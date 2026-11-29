@@ -264,9 +264,9 @@ abstract_to_path(const struct sockaddr *sa, socklen_t len,
 {
 	const unsigned char *name;
 	size_t namelen, off = offsetof(struct sockaddr_un, sun_path);
-	char hex[2 * SHIM_SUN_PATH_MAX + 1];
+	char hex[2 * SHIM_SUN_PATH_MAX + 16];
 	char path[PATH_MAX];
-	size_t plen;
+	size_t plen, nz;
 	int rv;
 
 	rv = abstract_name(sa, len, &name, &namelen);
@@ -278,9 +278,19 @@ abstract_to_path(const struct sockaddr *sa, socklen_t len,
 		errno = EACCES;
 		return (-1);
 	}
+	/*
+	 * Some callers (NCCL's ipcsocket) bind with sizeof(struct sockaddr_un)
+	 * as the length, so the name is the string plus NULs up to 107 bytes;
+	 * in hex that never fits a sun_path.  The NULs are part of the name on
+	 * Linux, so keep them, but as a count: <hex of the rest>z<count>.
+	 */
+	for (nz = 0; namelen > 0 && name[namelen - 1] == '\0'; nz++)
+		namelen--;
 	hex_encode(name, namelen, hex);
 	if (hex[0] == '\0')
 		strcpy(hex, "_empty");
+	if (nz > 0)
+		snprintf(hex + strlen(hex), sizeof(hex) - strlen(hex), "z%zu", nz);
 	plen = (size_t)snprintf(path, sizeof(path), "%s/%s", abstract_dir(), hex);
 	if (plen >= sizeof(path)) {
 		errno = ENAMETOOLONG;
@@ -313,8 +323,10 @@ path_to_abstract(struct sockaddr *sa, socklen_t *len)
 	const char *dir = abstract_dir();
 	size_t dlen = strlen(dir), off = offsetof(struct sockaddr_un, sun_path);
 	unsigned char raw[SHIM_SUN_PATH_MAX];
+	char hexbuf[2 * SHIM_SUN_PATH_MAX + 16];
 	const char *hex;
-	size_t rawlen;
+	char *z;
+	size_t rawlen, nz = 0;
 	int n;
 
 	if (sa == NULL || len == NULL || *len < off + 1)
@@ -326,7 +338,19 @@ path_to_abstract(struct sockaddr *sa, socklen_t *len)
 		return (0);			/* already abstract */
 	if (strncmp(un->sun_path, dir, dlen) != 0 || un->sun_path[dlen] != '/')
 		return (0);
-	hex = un->sun_path + dlen + 1;
+	if (strlen(un->sun_path + dlen + 1) >= sizeof(hexbuf))
+		return (0);
+	strcpy(hexbuf, un->sun_path + dlen + 1);
+	hex = hexbuf;
+	/* a trailing z<count> stands for that many NULs, see abstract_to_path() */
+	if ((z = strrchr(hexbuf, 'z')) != NULL) {
+		char *end;
+
+		nz = (size_t)strtoul(z + 1, &end, 10);
+		if (z[1] == '\0' || *end != '\0' || nz >= SHIM_SUN_PATH_MAX)
+			return (0);
+		*z = '\0';
+	}
 	if (strcmp(hex, "_empty") == 0)
 		rawlen = 0;
 	else {
@@ -335,11 +359,11 @@ path_to_abstract(struct sockaddr *sa, socklen_t *len)
 			return (0);
 		rawlen = (size_t)n;
 	}
-	if (rawlen > sizeof(un->sun_path) - 1)
+	if (rawlen + nz > sizeof(un->sun_path) - 1)
 		return (0);
 	memset(un->sun_path, 0, sizeof(un->sun_path));
 	memcpy(un->sun_path + 1, raw, rawlen);
-	*len = (socklen_t)(off + 1 + rawlen);
+	*len = (socklen_t)(off + 1 + rawlen + nz);
 	return (1);
 }
 
