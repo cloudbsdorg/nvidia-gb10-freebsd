@@ -34,8 +34,8 @@ history.
 It never falls back to a Vulkan device index or starts a Linuxulator path for
 NVIDIA.
 Native NVIDIA operation requires Mesa NVK on libnvrm; until that path can
-create a device, an NVIDIA invocation is refused with a reference to Track
-2379.
+create a device, an NVIDIA invocation is refused with a message saying that native
+accelerated rendering and Vulkan are not available yet.
 .Pp
 The utility performs these stages in order and records each stage in its JSON
 output:

@@ -7,7 +7,7 @@
  * BAR0 the way NVIDIA's own attach path does a little later, and refuses
  * every GPU older than GA10x (RTX 30) with ENXIO, so the device stays unattached and
  * has no dev.nvidia tree.  Each refused device is recorded once and listed in
- * hw.nvidia.refused; the decision itself is a pure function (see the header).
+ * hw.nvidia.flagged; the decision itself is a pure function (see the header).
  */
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -125,10 +125,9 @@ nv_arch_floor_keyword(enum nv_arch_floor_verdict verdict)
 /*
  * Whether the driver refuses a GPU that is older than the architecture
  * floor: 1 refuses it, 0 reports it and lets the device attach.  The
- * default is 0: the floor is not enforced until a test boot has proved the
- * register read on the hardware.  A refusal that has never run on hardware
- * can take the user's GPU away, so the safe default is the behaviour of the
- * driver without the floor.
+ * default is 0: the floor is reported, not enforced.  A refusal that is
+ * wrong can take the user's GPU away, so the safe default is the behaviour
+ * of the driver without the floor.
  *
  * The switch relaxes one verdict only: below-floor.  A device that does not
  * respond, cannot be read, has an architecture the table does not know or
@@ -328,53 +327,56 @@ nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
 }
 
 /*
- * The refused devices: the location, the parent, the device id, the verdict
- * and the line, one entry per location the probe refused.  A fixed array: a
+ * The flagged devices: the location, the parent, the device id, the verdict
+ * and the line, one entry per location the probe flagged.  A fixed array: a
  * probe can run at any time and must not allocate.
  *
  * Every location keeps its verdict here, not only the ones that fit the
- * published list: hw.nvidia.refused publishes the first
- * NV_ARCH_FLOOR_MAX_REFUSED entries, and a location past that keeps its
+ * published list: hw.nvidia.flagged publishes the first
+ * NV_ARCH_FLOOR_MAX_FLAGGED entries, and a location past that keeps its
  * verdict too, so that a re-probe of it with another verdict is recorded
  * and logged instead of being lost.  A device that does not fit the array
- * at all is still refused and logged, and counted in refused_count.
+ * at all is still refused and logged, and counted in flagged_count.
  */
-struct nv_arch_floor_refused {
+struct nv_arch_floor_flagged {
 	char location[NV_ARCH_FLOOR_LOCATION_SIZE];
 	char parent[NV_ARCH_FLOOR_NAME_SIZE];
 	uint16_t device_id;
 	/*
 	 * What the line is made from, and the outcome of the probe it is
-	 * about (1 refused, 0 attached).  hw.nvidia.refused formats the line
+	 * about (1 refused, 0 attached).  hw.nvidia.flagged formats the line
 	 * from these when it is read.  The outcome is the one of the last
 	 * probe: a probe after hw.nvidia.enforce_floor changed records the
 	 * new outcome and logs it, so the line is current for the device.
 	 */
 	struct nv_arch_floor_decision decision;
 	int refused;
-	char name[NV_ARCH_FLOOR_DEVNAME_SIZE];
-	int has_name;
+	/*
+	 * The line the probe logged, formatted once by
+	 * nv_arch_floor_format_outcome().  hw.nvidia.flagged prints this
+	 * line, so the log and the sysctl are the same text.
+	 */
+	char line[NV_ARCH_FLOOR_LINE_SIZE];
 };
 
 static struct mtx nv_arch_floor_mtx;
 /* MTX_SYSINIT also registers the matching mtx_destroy for module unload. */
 MTX_SYSINIT(nv_arch_floor_mtx, &nv_arch_floor_mtx, "nv_arch_floor", MTX_DEF);
 
-static struct nv_arch_floor_refused
-    nv_arch_floor_refused[NV_ARCH_FLOOR_MAX_LOCATIONS];
-static int nv_arch_floor_nrefused;	/* entries in use */
-static int nv_arch_floor_refused_count;	/* recorded plus overflow */
+static struct nv_arch_floor_flagged
+    nv_arch_floor_flagged[NV_ARCH_FLOOR_MAX_LOCATIONS];
+static int nv_arch_floor_nflagged;	/* entries in use */
+static int nv_arch_floor_flagged_count;	/* recorded plus overflow */
 
 static void
-nv_arch_floor_fill(struct nv_arch_floor_refused *entry, uint16_t device_id,
+nv_arch_floor_fill(struct nv_arch_floor_flagged *entry, uint16_t device_id,
     const struct nv_arch_floor_decision *decision, int refused,
-    const char *name)
+    const char *line)
 {
 	entry->device_id = device_id;
+	strlcpy(entry->line, line, sizeof(entry->line));
 	entry->refused = refused;
 	entry->decision = *decision;
-	entry->has_name = (name != NULL);
-	strlcpy(entry->name, name != NULL ? name : "", sizeof(entry->name));
 }
 
 /*
@@ -386,34 +388,34 @@ nv_arch_floor_fill(struct nv_arch_floor_refused *entry, uint16_t device_id,
 static int
 nv_arch_floor_record(const char *location, const char *parent,
     uint16_t device_id, const struct nv_arch_floor_decision *decision,
-    int refused, const char *name)
+    int refused, const char *line)
 {
-	struct nv_arch_floor_refused *entry;
+	struct nv_arch_floor_flagged *entry;
 	int changed, i, known;
 
 	changed = 0;
 	mtx_lock(&nv_arch_floor_mtx);
-	for (i = 0; i < nv_arch_floor_nrefused; i++)
-		if (strcmp(nv_arch_floor_refused[i].location, location) == 0)
+	for (i = 0; i < nv_arch_floor_nflagged; i++)
+		if (strcmp(nv_arch_floor_flagged[i].location, location) == 0)
 			break;
-	known = (i < nv_arch_floor_nrefused);
+	known = (i < nv_arch_floor_nflagged);
 	if (!known) {
-		nv_arch_floor_refused_count++;
-		if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_LOCATIONS) {
-			entry = &nv_arch_floor_refused[nv_arch_floor_nrefused++];
+		nv_arch_floor_flagged_count++;
+		if (nv_arch_floor_nflagged < NV_ARCH_FLOOR_MAX_LOCATIONS) {
+			entry = &nv_arch_floor_flagged[nv_arch_floor_nflagged++];
 			strlcpy(entry->location, location,
 			    sizeof(entry->location));
 			strlcpy(entry->parent, parent, sizeof(entry->parent));
 			nv_arch_floor_fill(entry, device_id, decision, refused,
-			    name);
+			    line);
 		}
 	} else {
-		entry = &nv_arch_floor_refused[i];
+		entry = &nv_arch_floor_flagged[i];
 		if (entry->decision.verdict != decision->verdict ||
 		    entry->refused != refused) {
 			strlcpy(entry->parent, parent, sizeof(entry->parent));
 			nv_arch_floor_fill(entry, device_id, decision, refused,
-			    name);
+			    line);
 			changed = 1;
 		}
 	}
@@ -423,7 +425,7 @@ nv_arch_floor_record(const char *location, const char *parent,
 
 /*
  * Forget a location that attached: it is not a refused GPU any more.  It
- * leaves the table and refused_count goes down by one.  A location that is
+ * leaves the table and flagged_count goes down by one.  A location that is
  * not in the table (past NV_ARCH_FLOOR_MAX_LOCATIONS) is not forgotten and
  * does not count down.
  */
@@ -433,14 +435,14 @@ nv_arch_floor_forget(const char *location)
 	int i, j;
 
 	mtx_lock(&nv_arch_floor_mtx);
-	for (i = 0; i < nv_arch_floor_nrefused; i++) {
-		if (strcmp(nv_arch_floor_refused[i].location, location) != 0)
+	for (i = 0; i < nv_arch_floor_nflagged; i++) {
+		if (strcmp(nv_arch_floor_flagged[i].location, location) != 0)
 			continue;
-		for (j = i; j + 1 < nv_arch_floor_nrefused; j++)
-			nv_arch_floor_refused[j] = nv_arch_floor_refused[j + 1];
-		nv_arch_floor_nrefused--;
-		if (nv_arch_floor_refused_count > 0)
-			nv_arch_floor_refused_count--;
+		for (j = i; j + 1 < nv_arch_floor_nflagged; j++)
+			nv_arch_floor_flagged[j] = nv_arch_floor_flagged[j + 1];
+		nv_arch_floor_nflagged--;
+		if (nv_arch_floor_flagged_count > 0)
+			nv_arch_floor_flagged_count--;
 		break;
 	}
 	mtx_unlock(&nv_arch_floor_mtx);
@@ -603,12 +605,12 @@ nv_arch_floor_probe(device_t dev, const char *name)
 	nv_arch_floor_format_outcome(&decision, refused, name, device_id, line,
 	    sizeof(line));
 	if (nv_arch_floor_record(location, parent, device_id, &decision,
-	    refused, name))
+	    refused, line))
 		device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\n", line);
 	/*
 	 * Only the below-floor verdict is relaxed by hw.nvidia.enforce_floor:
-	 * while it is 0 (the default, until a test boot has proved the read
-	 * on the hardware) a GPU older than the floor attaches.  Every other
+	 * while it is 0 (the default) a GPU older than the floor
+	 * attaches.  Every other
 	 * verdict refuses: a card that does not respond, cannot be read, has
 	 * an unknown architecture or lacks its firmware image cannot run.
 	 */
@@ -622,7 +624,7 @@ static char nv_arch_floor_min_architecture_name[] =
     NV_ARCH_FLOOR_MIN_ARCHITECTURE_NAME;
 
 /*
- * The buffer for hw.nvidia.refused: one line per refused device, each
+ * The buffer for hw.nvidia.flagged: one line per flagged device, each
  * "<location> <parent> 0x<id> <keyword> <message>".  The prefix is bounded
  * by the location, the parent name, the device id and the longest keyword,
  * and the message has a size of its own.  The bound of the keyword field is
@@ -631,37 +633,33 @@ static char nv_arch_floor_min_architecture_name[] =
  */
 #define NV_ARCH_FLOOR_KEYWORD_MAX	sizeof(NV_ARCH_FLOOR_KW_NOT_RESPONDING)
 
-#define NV_ARCH_FLOOR_REFUSED_BUF \
-	((size_t)NV_ARCH_FLOOR_MAX_REFUSED * \
+#define NV_ARCH_FLOOR_FLAGGED_BUF \
+	((size_t)NV_ARCH_FLOOR_MAX_FLAGGED * \
 	    (NV_ARCH_FLOOR_LOCATION_SIZE + NV_ARCH_FLOOR_NAME_SIZE + \
 	    sizeof(" 0x0000 ") + NV_ARCH_FLOOR_KEYWORD_MAX + 1 + \
 	    NV_ARCH_FLOOR_LINE_SIZE + 1))
 
 static int
-nv_arch_floor_sysctl_refused(SYSCTL_HANDLER_ARGS)
+nv_arch_floor_sysctl_flagged(SYSCTL_HANDLER_ARGS)
 {
-	const struct nv_arch_floor_refused *entry;
-	char line[NV_ARCH_FLOOR_LINE_SIZE];
+	const struct nv_arch_floor_flagged *entry;
 	char *buf;
 	size_t used, room;
 	int error, i, n;
 
-	buf = malloc(NV_ARCH_FLOOR_REFUSED_BUF, M_TEMP, M_WAITOK | M_ZERO);
+	buf = malloc(NV_ARCH_FLOOR_FLAGGED_BUF, M_TEMP, M_WAITOK | M_ZERO);
 	used = 0;
 	mtx_lock(&nv_arch_floor_mtx);
-	for (i = 0; i < nv_arch_floor_nrefused &&
-	    i < NV_ARCH_FLOOR_MAX_REFUSED; i++) {
-		entry = &nv_arch_floor_refused[i];
-		room = NV_ARCH_FLOOR_REFUSED_BUF - used;
-		nv_arch_floor_format_outcome(&entry->decision, entry->refused,
-		    entry->has_name ? entry->name : NULL, entry->device_id,
-		    line, sizeof(line));
+	for (i = 0; i < nv_arch_floor_nflagged &&
+	    i < NV_ARCH_FLOOR_MAX_FLAGGED; i++) {
+		entry = &nv_arch_floor_flagged[i];
+		room = NV_ARCH_FLOOR_FLAGGED_BUF - used;
 		n = snprintf(buf + used, room, "%s%s %s 0x%04x %s %s",
 		    used > 0 ? "\n" : "", entry->location, entry->parent,
 		    (unsigned)entry->device_id,
-		    nv_arch_floor_keyword(entry->decision.verdict), line);
+		    nv_arch_floor_keyword(entry->decision.verdict), entry->line);
 		if (n < 0 || (size_t)n >= room) {
-			used = NV_ARCH_FLOOR_REFUSED_BUF - 1;
+			used = NV_ARCH_FLOOR_FLAGGED_BUF - 1;
 			break;
 		}
 		used += n;
@@ -694,13 +692,26 @@ nv_arch_floor_sysctl_init(struct sysctl_ctx_list *ctx,
 	    "and let the device attach (0, the default); a device that cannot "
 	    "run is refused either way. Also a loader tunable");
 	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "refused_count", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
-	    &nv_arch_floor_refused_count, 0,
+	    "flagged_count", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
+	    &nv_arch_floor_flagged_count, 0,
 	    "GPUs the probe flagged (refused, or below the floor and only "
 	    "reported), including any that did not fit the list");
 	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "refused", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE |
-	    CTLFLAG_DYN, NULL, 0, nv_arch_floor_sysctl_refused, "A",
+	    "flagged", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE |
+	    CTLFLAG_DYN, NULL, 0, nv_arch_floor_sysctl_flagged, "A",
 	    "GPUs the probe flagged: location, parent, device id, verdict, "
 	    "reason");
+	/*
+	 * The names before November 2026: hw.nvidia.refused_count and
+	 * hw.nvidia.refused.  They are the same values as flagged_count
+	 * and flagged, kept so a script written against them still works.
+	 */
+	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
+	    "refused_count", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
+	    &nv_arch_floor_flagged_count, 0,
+	    "Deprecated name of hw.nvidia.flagged_count");
+	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
+	    "refused", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE |
+	    CTLFLAG_DYN, NULL, 0, nv_arch_floor_sysctl_flagged, "A",
+	    "Deprecated name of hw.nvidia.flagged");
 }

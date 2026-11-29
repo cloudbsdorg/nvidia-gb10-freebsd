@@ -44,6 +44,8 @@ case "$*" in
 "-n hw.nvidia.min_architecture") [ -f "$d/min" ] || exit 1; cat "$d/min" ;;
 "-n hw.nvidia.min_architecture_name") cat "$d/name" ;;
 "dev.nvidia") [ -f "$d/dev" ] || { echo "sysctl: unknown oid 'dev.nvidia'" >&2; exit 1; }; cat "$d/dev" ;;
+"-n hw.nvidia.flagged") [ -f "$d/legacy" ] && exit 1; cat "$d/refused" ;;
+"-n hw.nvidia.flagged_count") [ -f "$d/legacy" ] && exit 1; [ -f "$d/count" ] || exit 1; cat "$d/count" ;;
 "-n hw.nvidia.refused") cat "$d/refused" ;;
 "-n hw.nvidia.refused_count") [ -f "$d/count" ] || exit 1; cat "$d/count" ;;
 *) exit 1 ;;
@@ -484,11 +486,23 @@ if python3 -I - "$T/of.json" <<'PYEOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
 r = d["items"][0]["support"]["reason"]
-assert "refused more GPUs than hw.nvidia.refused lists (16)" in r, r
+assert "refused more GPUs than hw.nvidia.flagged lists (16)" in r, r
 assert "vgapci2: nvidia:" in r, r
 PYEOF
 then pass "more refusals than listed: the reason says so"
 else fail "the reason for a refusal that is not listed"; fi
+# a kernel older than this build names the sysctls refused: same answer
+: > "$FAKE/sysd/legacy"
+run_pf "$REPO" aarch64 "$T/of.json" --json
+if python3 -I - "$T/of.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+r = d["items"][0]["support"]["reason"]
+assert "refused more GPUs than hw.nvidia.flagged lists (16)" in r, r
+PYEOF
+then pass "an older kernel's hw.nvidia.refused names are still read"
+else fail "the older sysctl names are not read"; fi
+rm -f "$FAKE/sysd/legacy"
 # nothing refused and nothing attached: the plain unknown reason
 reset
 add_dev vgapci2@pci0:13:0:0 0x10de 0x1e84 'TU104 [x]'

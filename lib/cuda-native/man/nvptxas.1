@@ -137,7 +137,7 @@ ptxas -m64 -O0 --gpu-name sm_121 --output-file kernel.o kernel.ptx
 .Xr cuda-native-toolchain 7
 .Sh CAVEATS
 This is not an assembler.
-The real assembler is Track #2427.
+A real assembler is not provided yet.
 Its output is a cuda-native placeholder containing PTX text, not a real cubin
 or other GPU machine code.
 The explicit header prevents the payload from being mistaken for a bare PTX

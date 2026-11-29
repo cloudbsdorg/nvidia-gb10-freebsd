@@ -24,7 +24,7 @@ fail=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
-# Architecture (Track #2475).  On amd64 the DRM modules of the target system
+# Architecture.  On amd64 the DRM modules of the target system
 # come from FreeBSD's drm-kmod packages and this repository does not install
 # them; on aarch64 this repository builds and installs drm.ko and dmabuf.ko.
 # Every expectation below is architecture aware: the amd64 cases never expect

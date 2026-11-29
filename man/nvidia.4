@@ -62,8 +62,8 @@ and no
 .Va dev.nvidia.N
 tree, and the driver logs one line for it (see
 .Sx DIAGNOSTICS ) .
-The refused GPUs are listed in
-.Va hw.nvidia.refused .
+The GPUs the probe flagged, refused or only reported, are listed in
+.Va hw.nvidia.flagged .
 The GA100 needs the
 .Dq tu10x
 firmware image, which only the amd64 build carries, so the arm64 build refuses
@@ -390,9 +390,8 @@ uses in its own messages.
 .It Va hw.nvidia.enforce_floor
 Whether the driver refuses a GPU whose architecture is below the floor, as an
 integer: 1 refuses it at probe, 0 reports it and lets the device attach.
-The default is 0 until a test boot has proved the register read that decides
-the floor on the hardware: a refusal that has never run on hardware can take
-the user's GPU away.
+The default is 0 because a refusal that is wrong can take the user's GPU
+away.
 The switch decides the below-floor verdict only; every other refusal stands
 with either value.
 It is also a loader tunable, so it can be set before the first probe.
@@ -401,13 +400,13 @@ next probe of it records, and logs, the new outcome.
 With 1 the device has no
 .Va dev.nvidia.N
 tree and the line in
-.Va hw.nvidia.refused
+.Va hw.nvidia.flagged
 is a refusal; with 0 the same line is a report and the device attaches.
-.It Va hw.nvidia.refused_count
+.It Va hw.nvidia.flagged_count
 The number of GPUs the probe flagged, as an integer: those it refused and
 those below the floor that it only reported.
 They are the ones listed in
-.Va hw.nvidia.refused
+.Va hw.nvidia.flagged
 plus any that did not fit that list, which holds 16.
 A GPU that is probed again counts once: the driver remembers the
 locations of 64 refused devices, and a location past that is counted
@@ -415,7 +414,7 @@ and logged again.
 Past 64 refused locations the count can overstate the number of refused
 GPUs: a location that is not remembered is counted again on every probe
 and is never counted down.
-.It Va hw.nvidia.refused
+.It Va hw.nvidia.flagged
 One line per flagged GPU, refused or only reported, lines joined by a newline,
 an empty string when none was flagged:
 the PCI selector in the decimal form
@@ -434,6 +433,16 @@ The keywords are
 .Qq not-responding
 and
 .Qq unreadable .
+.It Va hw.nvidia.refused_count , Va hw.nvidia.refused
+The names of
+.Va hw.nvidia.flagged_count
+and
+.Va hw.nvidia.flagged
+before November 2026, kept as aliases that return the same values.
+They are deprecated; use the new names.
+The names changed because a GPU below the floor is only reported while
+.Va hw.nvidia.enforce_floor
+is 0, and a counter of refused GPUs said otherwise.
 .El
 .Sh LOADER TUNABLES
 .Bl -tag -width indent

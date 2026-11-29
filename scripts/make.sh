@@ -554,7 +554,7 @@ nvidia_devices() {
 # nvidia.ko attaches to GA10x (RTX 30) and later only.  preflight
 # says, for each NVIDIA display device, whether the driver will take it.
 # When nvidia.ko is loaded the kernel decides (what it attached, what it
-# refused: hw.nvidia.refused); otherwise the chip name pciconf -lv gives is
+# refused: hw.nvidia.flagged); otherwise the chip name pciconf -lv gives is
 # looked up in the table of src/gb10-archfloor/nv_arch_floor.h, which this
 # reads with awk: the values live in that one file and nowhere else.  Missing
 # the GPU is never a missing item: the build needs none.
@@ -840,15 +840,15 @@ sel_chip() {
 # kernel_support VGAPCI LOCATION KERNEL-DEV KERNEL-REFUSED KERNEL-REFUSED-COUNT:
 # "state|reason" from what nvidia.ko says about this device, which it decides
 # itself.  KERNEL-DEV is "sysctl dev.nvidia" output (the attached nvidia
-# children), KERNEL-REFUSED the text of hw.nvidia.refused, and
-# KERNEL-REFUSED-COUNT the value of hw.nvidia.refused_count.
-# The line of hw.nvidia.refused is "<pciconf selector> <parent name>
+# children), KERNEL-REFUSED the text of hw.nvidia.flagged, and
+# KERNEL-REFUSED-COUNT the value of hw.nvidia.flagged_count.
+# The line of hw.nvidia.flagged is "<pciconf selector> <parent name>
 # <device id> <keyword> <message>": the keyword is the fourth field, and it
 # is the only thing this build accepts; anything else is "unknown" with the
 # kernel's own message as the reason.
 kernel_support() {
 	# The verdict of the floor comes first: a GPU the floor refuses is in
-	# hw.nvidia.refused whether or not the refusal was enforced (while
+	# hw.nvidia.flagged whether or not the refusal was enforced (while
 	# hw.nvidia.enforce_floor is 0 the driver reports it and lets the
 	# device attach), and a GPU the floor refuses is not a supported GPU
 	# even when it attached.
@@ -883,7 +883,7 @@ kernel_support() {
 	''|*[!0-9]*) ;;
 	*)
 		if [ "$5" -gt "$_ks_lines" ]; then
-			printf 'unknown|nvidia.ko refused more GPUs than hw.nvidia.refused lists (16); see dmesg for %s: nvidia:\n' "$1"
+			printf 'unknown|nvidia.ko refused more GPUs than hw.nvidia.flagged lists (16); see dmesg for %s: nvidia:\n' "$1"
 			return 0
 		fi
 		;;
@@ -976,8 +976,11 @@ gpu_support_rows() {
 		_nvfamily=$(chip_family_name "$_nvname")
 		_minarch="$_nvmin|$_nvfamily|kernel"
 		_k_dev=$("$_sysctl" dev.nvidia 2>/dev/null) || _k_dev=
-		_k_ref=$("$_sysctl" -n hw.nvidia.refused 2>/dev/null) || _k_ref=
-		_k_count=$("$_sysctl" -n hw.nvidia.refused_count 2>/dev/null) || _k_count=
+		# hw.nvidia.flagged; a kernel older than this build calls it refused
+		_k_ref=$("$_sysctl" -n hw.nvidia.flagged 2>/dev/null) ||
+		    _k_ref=$("$_sysctl" -n hw.nvidia.refused 2>/dev/null) || _k_ref=
+		_k_count=$("$_sysctl" -n hw.nvidia.flagged_count 2>/dev/null) ||
+		    _k_count=$("$_sysctl" -n hw.nvidia.refused_count 2>/dev/null) || _k_count=
 	elif _fl=$(floor_from_header); then
 		_minarch="$_fl|header"
 	fi

@@ -99,6 +99,7 @@ check_man() {
 	fi
 }
 for _v in hw.nvidia.min_architecture hw.nvidia.min_architecture_name \
+    hw.nvidia.flagged_count hw.nvidia.flagged \
     hw.nvidia.refused_count hw.nvidia.refused; do
 	check_man "$_v" "the sysctl $_v"
 done
@@ -290,9 +291,9 @@ fi
 # parent device and the bound of the list are part of the format, and a
 # script written from the README has to parse the same line.  The bound is
 # the one in the header.
-_max=$(sed -n 's/^#define NV_ARCH_FLOOR_MAX_REFUSED[ 	]*\([0-9][0-9]*\).*/\1/p' \
+_max=$(sed -n 's/^#define NV_ARCH_FLOOR_MAX_FLAGGED[ 	]*\([0-9][0-9]*\).*/\1/p' \
     "$SRCDIR/nv_arch_floor.h")
-_ref=$(grep -A 5 'hw.nvidia.refused` has one line per' "$REPO/README.md" |
+_ref=$(grep -A 5 'hw.nvidia.flagged` has one line per' "$REPO/README.md" |
     head -6)
 if [ -n "$_ref" ] && [ -n "$_max" ] && printf '%s' "$_ref" | grep -q 'parent' &&
     printf '%s' "$_ref" | grep -q "$_max"; then
@@ -401,20 +402,20 @@ run_mutant decode-not-restored nv_arch_floor.c \
 run_mutant decode-not-enabled nv_arch_floor.c \
 	's/pci_enable_io(dev, SYS_RES_MEMORY);/(void)command;/'
 run_mutant dedupe-removed nv_arch_floor.c \
-	's/if (strcmp(nv_arch_floor_refused\[i\].location, location) == 0)/if (0)/'
+	's/if (strcmp(nv_arch_floor_flagged\[i\].location, location) == 0)/if (0)/'
 run_mutant alloc-rf-active nv_arch_floor.c \
 	's/SYS_RES_MEMORY, &rid, 0)/SYS_RES_MEMORY, \&rid, RF_ACTIVE)/'
 run_mutant lock-removed nv_arch_floor.c '/mtx_lock(&nv_arch_floor_mtx);/d'
 run_mutant overflow-not-counted nv_arch_floor.c \
-	's/^		nv_arch_floor_refused_count++;//'
+	's/^		nv_arch_floor_flagged_count++;//'
 run_mutant keyword-wrong nv_arch_floor.c \
 	's/"below-floor"/"below_floor"/'
 run_mutant keyword-bound-pointer nv_arch_floor.c \
 	's|^#define NV_ARCH_FLOOR_KEYWORD_MAX.*$|#define NV_ARCH_FLOOR_KEYWORD_MAX (sizeof(nv_arch_floor_keywords[NV_ARCH_FLOOR_NOT_RESPONDING]))|'
 run_mutant accept-count-not-down nv_arch_floor.c \
-	's/if (nv_arch_floor_refused_count > 0)/if (0)/'
+	's/if (nv_arch_floor_flagged_count > 0)/if (0)/'
 run_mutant accept-entry-kept nv_arch_floor.c \
-	's/^\t\tnv_arch_floor_nrefused--;$/\t\t;/'
+	's/^\t\tnv_arch_floor_nflagged--;$/\t\t;/'
 run_mutant verdict-not-replaced nv_arch_floor.c \
 	's/changed = 1;/changed = 0;/'
 run_mutant location-not-decimal nv_arch_floor.c \
@@ -462,7 +463,7 @@ run_mutant action-text-swapped nv_arch_floor.c \
 
 # A location past the published list keeps its verdict.
 run_mutant locations-16-only nv_arch_floor.c \
-	's/if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_LOCATIONS) {/if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_REFUSED) {/'
+	's/if (nv_arch_floor_nflagged < NV_ARCH_FLOOR_MAX_LOCATIONS) {/if (nv_arch_floor_nflagged < NV_ARCH_FLOOR_MAX_FLAGGED) {/'
 
 # The rule that carries the image has a plant for each side: the machine
 # list of the row, and the condition in the patch.

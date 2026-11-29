@@ -541,10 +541,10 @@ get_string(const char *name)
 }
 
 static const char *
-get_refused(void)
+get_flagged(void)
 {
 	static struct sysctl_req req;
-	struct sysctl_oid *oid = find_oid("refused");
+	struct sysctl_oid *oid = find_oid("flagged");
 
 	memset(&req, 0, sizeof(req));
 	if (oid == NULL || oid->kind != 3 || oid->handler == NULL) {
@@ -566,7 +566,7 @@ refused_line(const char *location)
 	static char line[512];
 	const char *all, *s, *end;
 
-	all = get_refused();
+	all = get_flagged();
 	if (all == NULL || *all == '\0')
 		return ("");
 	s = strstr(all, location);
@@ -790,10 +790,10 @@ test_accept(const char *label, uint16_t id, uint32_t boot_42, int bus)
  * and never get that far, but the buffer has to hold what it can be given.
  */
 static void
-test_refused_buffer(void)
+test_flagged_buffer(void)
 {
 	struct nv_arch_floor_decision d;
-	struct _device *dev[NV_ARCH_FLOOR_MAX_REFUSED];
+	struct _device *dev[NV_ARCH_FLOOR_MAX_FLAGGED];
 	char name[256];
 	char location[NV_ARCH_FLOOR_LOCATION_SIZE];
 	char parent[NV_ARCH_FLOOR_NAME_SIZE];
@@ -802,11 +802,11 @@ test_refused_buffer(void)
 	const char *refused;
 	int i, last, logs_before;
 
-	last = NV_ARCH_FLOOR_MAX_REFUSED - 1;
+	last = NV_ARCH_FLOOR_MAX_FLAGGED - 1;
 	logs_before = fake_log_count;
 	memset(name, 'N', sizeof(name) - 1);
 	name[sizeof(name) - 1] = '\0';
-	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED; i++) {
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_FLAGGED; i++) {
 		dev[i] = make_dev(0x10de, 0x2504, -1, -1, -1,
 		    NV_ARCH_FLOOR_ALL_ONES, NV_ARCH_FLOOR_ALL_ONES,
 		    PCIM_CMD_MEMEN);
@@ -834,27 +834,27 @@ test_refused_buffer(void)
 	    NV_ARCH_FLOOR_LINE_SIZE - 1);
 	snprintf(want, sizeof(want), "%s %s 0x%04x %s %s", location, parent,
 	    0x2504, "not-responding", message);
-	refused = get_refused();
+	refused = get_flagged();
 	check_int("the refused list holds every line", count_lines(refused),
-	    NV_ARCH_FLOOR_MAX_REFUSED);
+	    NV_ARCH_FLOOR_MAX_FLAGGED);
 	check_int("the refused list holds every byte", (int)strlen(refused),
-	    NV_ARCH_FLOOR_MAX_REFUSED * (int)strlen(want) +
-	    NV_ARCH_FLOOR_MAX_REFUSED - 1);
+	    NV_ARCH_FLOOR_MAX_FLAGGED * (int)strlen(want) +
+	    NV_ARCH_FLOOR_MAX_FLAGGED - 1);
 	check_true(ends_with(refused, want),
 	    "the last line of the refused list is truncated");
 	/*
 	 * The tables are global: let the devices attach again, so the tests
 	 * that follow see an empty list.
 	 */
-	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED; i++) {
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_FLAGGED; i++) {
 		dev[i]->page[0x000 / 4] = 0x170000a1;
 		dev[i]->page[0xA00 / 4] = BOOT42(0x17, 2);
 		check_int("the buffer test releases", probe(dev[i], name), 0);
 	}
 	fake_log_count = logs_before;
-	check_int("the refused list is empty again", get_int("refused_count"),
+	check_int("the refused list is empty again", get_int("flagged_count"),
 	    0);
-	check_str("the refused list is empty again", get_refused(), "");
+	check_str("the refused list is empty again", get_flagged(), "");
 }
 
 static void
@@ -875,8 +875,8 @@ test_refusals(void)
 	    FLOOR_TAIL NOT_ATTACHING "\n", parent_name(dev));
 	check_str("TU10x log line", last_log(), want);
 	check_hygiene("TU10x", dev, 1);
-	check_int("refused_count 1", get_int("refused_count"), 1);
-	refused = get_refused();
+	check_int("flagged_count 1", get_int("flagged_count"), 1);
+	refused = get_flagged();
 	snprintf(want, sizeof(want),
 	    "pci0:3:0:0 %s 0x1e84 below-floor "
 	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; "
@@ -887,8 +887,8 @@ test_refusals(void)
 	check_int("TU10x refused again",
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
 	check_int("re-probe logs nothing new", fake_log_count, 1);
-	check_int("re-probe counts once", get_int("refused_count"), 1);
-	check_int("re-probe adds no line", count_lines(get_refused()), 1);
+	check_int("re-probe counts once", get_int("flagged_count"), 1);
+	check_int("re-probe adds no line", count_lines(get_flagged()), 1);
 	check_hygiene("TU10x re-probe", dev, 1);
 
 	/* GP10x GP104 at another location */
@@ -898,8 +898,8 @@ test_refusals(void)
 	check_int("GP10x logged", fake_log_count, 2);
 	check_has("GP10x line", last_log(),
 	    "(0x1b80) is GP10x; " FLOOR_TAIL NOT_ATTACHING);
-	check_int("two locations count two", get_int("refused_count"), 2);
-	refused = get_refused();
+	check_int("two locations count two", get_int("flagged_count"), 2);
+	refused = get_flagged();
 	check_int("two lines", count_lines(refused), 2);
 	snprintf(want, sizeof(want),
 	    "\npci0:4:0:0 %s 0x1b80 below-floor "
@@ -913,7 +913,7 @@ test_refusals(void)
 	check_has("AMODEL line", last_log(),
 	    "NVIDIA GPU (0x7777) reports unknown architecture 0x1f");
 	check_hygiene("AMODEL", dev, 1);
-	check_has("AMODEL keyword", get_refused(), " 0x7777 unknown ");
+	check_has("AMODEL keyword", get_flagged(), " 0x7777 unknown ");
 
 	/* fallen off the bus */
 	dev = make_dev(0x10de, 0x2504, 6, 0, 0, NV_ARCH_FLOOR_ALL_ONES,
@@ -922,7 +922,7 @@ test_refusals(void)
 	    ENXIO);
 	check_has("dead card line", last_log(), "does not respond");
 	check_hygiene("dead card", dev, 1);
-	check_has("dead card keyword", get_refused(), " 0x2504 not-responding ");
+	check_has("dead card keyword", get_flagged(), " 0x2504 not-responding ");
 
 	/* accepted with decode off: the decode is given back */
 	dev = make_dev(0x10de, 0x2504, 6, 1, 0, 0x170000a1, BOOT42(0x17, 2), 0);
@@ -967,7 +967,7 @@ test_refusals_decode(void)
 	    0);
 	check_int("unreadable memory decode as before", dev->command,
 	    dev->command_initial);
-	check_has("unreadable keyword", get_refused(), " 0x2504 unreadable ");
+	check_has("unreadable keyword", get_flagged(), " 0x2504 unreadable ");
 
 	/* a device of another vendor: nothing at all */
 	count = fake_log_count;
@@ -976,7 +976,7 @@ test_refusals_decode(void)
 	check_int("non-NVIDIA refused", probe(dev, "AMD Radeon"), ENXIO);
 	check_int("non-NVIDIA logs nothing", fake_log_count, count);
 	check_hygiene("non-NVIDIA", dev, 0);
-	check_true(strstr(get_refused(), "pci0:8:0:0") == NULL,
+	check_true(strstr(get_flagged(), "pci0:8:0:0") == NULL,
 	    "non-NVIDIA is not recorded");
 }
 
@@ -986,13 +986,13 @@ test_ga100(void)
 	struct _device *dev = make_dev(0x10de, 0x20b0, 2, 0, 0, 0x170000a1,
 	    BOOT42(0x17, 0), PCIM_CMD_MEMEN);
 	char want[512];
-	int before = get_int("refused_count");
+	int before = get_int("flagged_count");
 	int rc = probe(dev, "NVIDIA A100-SXM4-40GB");
 
 	check_hygiene("GA100", dev, 1);
 	if (strcmp(NV_ARCH_FLOOR_MACHINE, "amd64") == 0) {
 		check_int("GA100 accepted with the image", rc, 0);
-		check_int("GA100 recorded nothing", get_int("refused_count"),
+		check_int("GA100 recorded nothing", get_int("flagged_count"),
 		    before);
 	} else {
 		check_int("GA100 refused without the image", rc, ENXIO);
@@ -1001,8 +1001,8 @@ test_ga100(void)
 		    "firmware; only the amd64 build carries it" NOT_ATTACHING);
 		snprintf(want, sizeof(want), "pci0:2:0:0 %s 0x20b0 no-firmware ",
 		    parent_name(dev));
-		check_has("GA100 keyword", get_refused(), want);
-		check_int("GA100 counted", get_int("refused_count"), before + 1);
+		check_has("GA100 keyword", get_flagged(), want);
+		check_int("GA100 counted", get_int("flagged_count"), before + 1);
 	}
 }
 
@@ -1012,32 +1012,32 @@ test_overflow(void)
 	struct _device *dev, *seventeenth = NULL;
 	int i, before_count, before_log;
 
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	before_log = fake_log_count;
 	/* distinct locations on buses 16 and up */
-	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED + 3; i++) {
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_FLAGGED + 3; i++) {
 		dev = make_dev(0x10de, 0x1e84, 16 + i, 0, 0, 0x164000a1,
 		    BOOT42(0x16, 4), PCIM_CMD_MEMEN);
-		if (i == NV_ARCH_FLOOR_MAX_REFUSED)
+		if (i == NV_ARCH_FLOOR_MAX_FLAGGED)
 			seventeenth = dev;
 		check_int("overflow device refused", probe(dev, "NVIDIA T"),
 		    ENXIO);
 		check_hygiene("overflow device", dev, 1);
 	}
 	check_int("every refusal logged", fake_log_count - before_log,
-	    NV_ARCH_FLOOR_MAX_REFUSED + 3);
-	check_int("overflow is counted", get_int("refused_count"),
-	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 3);
-	check_int("array is bounded", count_lines(get_refused()),
-	    NV_ARCH_FLOOR_MAX_REFUSED);
+	    NV_ARCH_FLOOR_MAX_FLAGGED + 3);
+	check_int("overflow is counted", get_int("flagged_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
+	check_int("array is bounded", count_lines(get_flagged()),
+	    NV_ARCH_FLOOR_MAX_FLAGGED);
 	/* the 17th device did not fit the list: it is still counted and
 	 * logged once, and a re-probe changes neither */
 	check_int("the 17th device refused again",
 	    probe(seventeenth, "NVIDIA T"), ENXIO);
 	check_int("the 17th device logs nothing new", fake_log_count,
-	    before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
-	check_int("the 17th device counts once", get_int("refused_count"),
-	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 3);
+	    before_log + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
+	check_int("the 17th device counts once", get_int("flagged_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
 }
 
 /* The refused list follows the device: a refusal that is accepted later
@@ -1053,19 +1053,19 @@ test_reprobe(void)
 	dev = make_dev(0x10de, 0x2504, 40, 0, 0, 0x170000a1, BOOT42(0x17, 2),
 	    PCIM_CMD_MEMEN);
 	dev->alloc_fails = 1;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	before_log = fake_log_count;
 	check_int("unreadable refused", probe(dev, "NVIDIA GeForce RTX 3060"),
 	    ENXIO);
-	check_int("unreadable counted", get_int("refused_count"),
+	check_int("unreadable counted", get_int("flagged_count"),
 	    before_count + 1);
-	check_has("unreadable listed", get_refused(), "pci0:40:0:0");
+	check_has("unreadable listed", get_flagged(), "pci0:40:0:0");
 	dev->alloc_fails = 0;
 	check_int("accepted after a refusal", probe(dev, "NVIDIA GeForce RTX 3060"),
 	    0);
-	check_int("the count goes down", get_int("refused_count"),
+	check_int("the count goes down", get_int("flagged_count"),
 	    before_count);
-	check_true(strstr(get_refused(), "pci0:40:0:0") == NULL,
+	check_true(strstr(get_flagged(), "pci0:40:0:0") == NULL,
 	    "the accepted device is not listed any more");
 	check_int("the accept logs nothing", fake_log_count, before_log + 1);
 
@@ -1073,16 +1073,16 @@ test_reprobe(void)
 	dev = make_dev(0x10de, 0x1e84, 41, 0, 0, 0x164000a1, BOOT42(0x16, 4),
 	    PCIM_CMD_MEMEN);
 	dev->alloc_fails = 1;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	before_log = fake_log_count;
 	check_int("unreadable refused first",
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
-	check_int("unreadable counted first", get_int("refused_count"),
+	check_int("unreadable counted first", get_int("flagged_count"),
 	    before_count + 1);
 	dev->alloc_fails = 0;
 	check_int("refused as TU10x next",
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
-	check_int("the count does not change", get_int("refused_count"),
+	check_int("the count does not change", get_int("flagged_count"),
 	    before_count + 1);
 	check_int("the second verdict is logged", fake_log_count,
 	    before_log + 2);
@@ -1098,8 +1098,8 @@ test_sysctls(void)
 	check_int("min_architecture", get_int("min_architecture"), 23);
 	check_str("min_architecture_name", get_string("min_architecture_name"),
 	    "GA10x");
-	check_true(find_oid("refused_count") != NULL, "refused_count exists");
-	check_true(find_oid("refused") != NULL, "refused exists");
+	check_true(find_oid("flagged_count") != NULL, "flagged_count exists");
+	check_true(find_oid("flagged") != NULL, "flagged exists");
 	{
 		int i;
 
@@ -1115,9 +1115,16 @@ test_sysctls(void)
 	check_true((find_oid("enforce_floor")->flags & CTLFLAG_RD) != 0 &&
 	    (find_oid("enforce_floor")->flags & CTLFLAG_WR) != 0,
 	    "enforce_floor is read and write");
-	check_true(find_oid("refused")->flags & CTLFLAG_MPSAFE,
-	    "refused handler is MPSAFE");
-	check_str("refused format", find_oid("refused")->fmt, "A");
+	check_true(find_oid("flagged")->flags & CTLFLAG_MPSAFE,
+	    "flagged handler is MPSAFE");
+	check_str("flagged format", find_oid("flagged")->fmt, "A");
+	/* the deprecated names answer from the same variable and handler */
+	check_true(find_oid("refused_count") != NULL &&
+	    find_oid("refused_count")->int_ptr == find_oid("flagged_count")->int_ptr,
+	    "refused_count is an alias of flagged_count");
+	check_true(find_oid("refused") != NULL &&
+	    find_oid("refused")->handler == find_oid("flagged")->handler,
+	    "refused is an alias of flagged");
 }
 
 /*
@@ -1146,7 +1153,7 @@ static void
 test_short_bar(void)
 {
 	struct _device *dev;
-	int before_count = get_int("refused_count");
+	int before_count = get_int("flagged_count");
 	int before_log = fake_log_count;
 
 	dev = make_dev(0x10de, 0x1e84, 50, 0, 0, 0x170000a1, BOOT42(0x16, 4),
@@ -1157,7 +1164,7 @@ test_short_bar(void)
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
 	check_has("the short BAR line", last_log(), "cannot read PMC_BOOT_42");
 	check_int("a short BAR maps nothing", dev->maps, 0);
-	check_int("a short BAR is counted", get_int("refused_count"),
+	check_int("a short BAR is counted", get_int("flagged_count"),
 	    before_count + 1);
 	check_hygiene("a short BAR", dev, 1);
 	check_int("the short BAR logged once", fake_log_count, before_log + 1);
@@ -1174,7 +1181,7 @@ static void
 test_map_fails(void)
 {
 	struct _device *dev;
-	int before_count = get_int("refused_count");
+	int before_count = get_int("flagged_count");
 
 	/* no mapping for the address */
 	dev = make_dev(0x10de, 0x1e84, 51, 0, 0, 0x170000a1, BOOT42(0x16, 4),
@@ -1185,14 +1192,14 @@ test_map_fails(void)
 	check_has("the failed mapping line", last_log(),
 	    "cannot read PMC_BOOT_42");
 	check_int("the failed mapping maps nothing", dev->maps, 0);
-	check_int("the failed mapping is counted", get_int("refused_count"),
+	check_int("the failed mapping is counted", get_int("flagged_count"),
 	    before_count + 1);
 	check_hygiene("a failed mapping", dev, 1);
 	release_dev(dev);
 
 	/* a range that mixes managed RAM with device memory: the policy
 	 * refuses the mapping */
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	dev = make_dev(0x10de, 0x1e84, 52, 0, 0, 0x170000a1, BOOT42(0x16, 4),
 	    PCIM_CMD_MEMEN);
 	dev->bar_is_ram = 1;
@@ -1203,7 +1210,7 @@ test_map_fails(void)
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
 	check_has("the mixed range line", last_log(), "cannot read PMC_BOOT_42");
 	check_int("the mixed range maps nothing", dev->maps, 0);
-	check_int("the mixed range is counted", get_int("refused_count"),
+	check_int("the mixed range is counted", get_int("flagged_count"),
 	    before_count + 1);
 	check_hygiene("a mixed range", dev, 1);
 	release_dev(dev);
@@ -1257,7 +1264,7 @@ test_enforce(void)
 
 	/* not enforced: the verdict is reported and the device attaches */
 	*find_oid("enforce_floor")->int_ptr = 0;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	reported = make_dev(0x10de, 0x1e84, 55, 0, 0, 0x164000a1, BOOT42(0x16, 4),
 	    PCIM_CMD_MEMEN);
 	check_int("a GPU below the floor attaches while it is not enforced",
@@ -1265,10 +1272,10 @@ test_enforce(void)
 	check_has("the reported line names the switch", last_log(),
 	    "hw.nvidia.enforce_floor is 0, so the architecture floor is only "
 	    "reported and the device attaches (1 refuses it)");
-	check_int("the reported GPU is counted", get_int("refused_count"),
+	check_int("the reported GPU is counted", get_int("flagged_count"),
 	    before_count + 1);
-	check_has("the reported GPU is listed", get_refused(), "pci0:55:0:0");
-	check_has("the reported GPU has its verdict", get_refused(),
+	check_has("the reported GPU is listed", get_flagged(), "pci0:55:0:0");
+	check_has("the reported GPU has its verdict", get_flagged(),
 	    " below-floor ");
 	check_hygiene("the reported GPU", reported, 1);
 
@@ -1284,7 +1291,7 @@ test_enforce(void)
 	check_true(strstr(refused_line("pci0:55:0:0"), NOT_ATTACHING) == NULL,
 	    "the attached device is not listed as not attaching");
 	before_log = fake_log_count;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	check_int("the same GPU is refused when the switch is set and it is "
 	    "probed again", probe(reported, "NVIDIA GeForce RTX 2070 SUPER"),
 	    ENXIO);
@@ -1295,7 +1302,7 @@ test_enforce(void)
 	check_has("the listed line follows the probe",
 	    refused_line("pci0:55:0:0"), NOT_ATTACHING);
 	check_int("the changed outcome does not count the GPU again",
-	    get_int("refused_count"), before_count);
+	    get_int("flagged_count"), before_count);
 	*find_oid("enforce_floor")->int_ptr = 0;
 	check_has("a refused device keeps saying it was refused after the "
 	    "switch is cleared", refused_line("pci0:55:0:0"), NOT_ATTACHING);
@@ -1312,13 +1319,13 @@ test_enforce(void)
 
 	/* enforced: the same GPU does not attach */
 	*find_oid("enforce_floor")->int_ptr = 1;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	dev = make_dev(0x10de, 0x1e84, 56, 0, 0, 0x164000a1, BOOT42(0x16, 4),
 	    PCIM_CMD_MEMEN);
 	check_int("a GPU below the floor is refused while it is enforced",
 	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
 	check_has("the enforced line", last_log(), "; not attaching");
-	check_int("the enforced GPU is counted", get_int("refused_count"),
+	check_int("the enforced GPU is counted", get_int("flagged_count"),
 	    before_count + 1);
 	release_dev(dev);
 	release_dev(reported);
@@ -1337,7 +1344,7 @@ test_enforce_off_other_refusals(void)
 	int before_count, i, n = 0;
 
 	*find_oid("enforce_floor")->int_ptr = 0;
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 
 	dev = make_dev(0x10de, 0x2504, 70, 0, 0, NV_ARCH_FLOOR_ALL_ONES,
 	    NV_ARCH_FLOOR_ALL_ONES, PCIM_CMD_MEMEN);
@@ -1398,7 +1405,7 @@ test_enforce_off_other_refusals(void)
 	devs[n++] = dev;
 
 	/* six paths, the GA100 among them only where the build lacks its image */
-	check_int("every refusal was counted once", get_int("refused_count"),
+	check_int("every refusal was counted once", get_int("flagged_count"),
 	    before_count + (strcmp(NV_ARCH_FLOOR_MACHINE, "amd64") == 0 ? 5 : 6));
 	for (i = 0; i < n; i++)
 		release_dev(devs[i]);
@@ -1444,43 +1451,43 @@ test_tunable(void)
 static void
 test_overflow_verdict(void)
 {
-	struct _device *dev[NV_ARCH_FLOOR_MAX_REFUSED + 2];
+	struct _device *dev[NV_ARCH_FLOOR_MAX_FLAGGED + 2];
 	int i, before_count, before_log;
 
-	before_count = get_int("refused_count");
+	before_count = get_int("flagged_count");
 	before_log = fake_log_count;
-	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED + 2; i++) {
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_FLAGGED + 2; i++) {
 		dev[i] = make_dev(0x10de, 0x1e84, 60 + i, 0, 0, 0x164000a1,
 		    BOOT42(0x16, 4), PCIM_CMD_MEMEN);
 		/* the ones past the published list are unreadable */
-		if (i >= NV_ARCH_FLOOR_MAX_REFUSED)
+		if (i >= NV_ARCH_FLOOR_MAX_FLAGGED)
 			dev[i]->alloc_fails = 1;
 		check_int("the overflow device refused", probe(dev[i], "NVIDIA T"),
 		    ENXIO);
 	}
-	check_int("every overflow device counted", get_int("refused_count"),
-	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 2);
-	check_int("the published list is bounded", count_lines(get_refused()),
-	    NV_ARCH_FLOOR_MAX_REFUSED);
+	check_int("every overflow device counted", get_int("flagged_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_FLAGGED + 2);
+	check_int("the published list is bounded", count_lines(get_flagged()),
+	    NV_ARCH_FLOOR_MAX_FLAGGED);
 	/* the 17th device: its verdict changes, and the change is logged */
-	dev[NV_ARCH_FLOOR_MAX_REFUSED]->alloc_fails = 0;
+	dev[NV_ARCH_FLOOR_MAX_FLAGGED]->alloc_fails = 0;
 	check_int("the 17th device refused again",
-	    probe(dev[NV_ARCH_FLOOR_MAX_REFUSED], "NVIDIA T"), ENXIO);
+	    probe(dev[NV_ARCH_FLOOR_MAX_FLAGGED], "NVIDIA T"), ENXIO);
 	check_int("the changed verdict of the 17th device is logged",
-	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
+	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
 	/* the 17th device was in the table: it is not counted a second time
 	 * (a table of the published size only would count it again) */
-	check_int("the 17th device is not counted twice", get_int("refused_count"),
-	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 2);
+	check_int("the 17th device is not counted twice", get_int("flagged_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_FLAGGED + 2);
 	/* and a third probe with the same verdict logs nothing: the verdict
 	 * was stored, not forgotten */
 	check_int("the 17th device refused a third time",
-	    probe(dev[NV_ARCH_FLOOR_MAX_REFUSED], "NVIDIA T"), ENXIO);
+	    probe(dev[NV_ARCH_FLOOR_MAX_FLAGGED], "NVIDIA T"), ENXIO);
 	check_int("the same verdict of the 17th device is not logged again",
-	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
+	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
 	check_has("the changed verdict is below-floor", last_log(),
 	    "is TU10x");
-	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED + 2; i++)
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_FLAGGED + 2; i++)
 		release_dev(dev[i]);
 }
 
@@ -1494,8 +1501,8 @@ main(void)
 	(void)signal(SIGSEGV, segv_handler);
 	memset(&parent, 0, sizeof(parent));
 	nv_arch_floor_sysctl_init(&ctx, &parent);
-	check_int("no refused devices at first", get_int("refused_count"), 0);
-	check_str("refused is empty at first", get_refused(), "");
+	check_int("no refused devices at first", get_int("flagged_count"), 0);
+	check_str("refused is empty at first", get_flagged(), "");
 	check_int("the floor is not enforced by default",
 	    get_int("enforce_floor"), 0);
 	/*
@@ -1514,9 +1521,9 @@ main(void)
 	test_accept("GB206", 0x2d04, BOOT42(0x1b, 6), 1);
 	test_accept("GB10", 0x2e12, BOOT42(0x1b, 0xb), 1);
 	test_accept("datacentre GB10x", 0x2901, BOOT42(0x1a, 0), 1);
-	check_int("accepted devices recorded nothing", get_int("refused_count"),
+	check_int("accepted devices recorded nothing", get_int("flagged_count"),
 	    0);
-	check_str("refused still empty", get_refused(), "");
+	check_str("refused still empty", get_flagged(), "");
 	check_int("accepted devices logged nothing", fake_log_count, 0);
 
 	/*
@@ -1534,7 +1541,7 @@ main(void)
 	/* the tests below count the log lines from the first one */
 	fake_log_count = 0;
 
-	test_refused_buffer();
+	test_flagged_buffer();
 
 	test_refusals();
 	test_refusals_decode();

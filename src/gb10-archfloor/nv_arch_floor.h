@@ -185,37 +185,30 @@ void nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
  */
 #define NV_ARCH_FLOOR_NAME_SIZE			16
 
-/*
- * The device name RM gives, kept for the line of hw.nvidia.refused: as long
- * as the line, so a name that fills the line is kept as the line shows it.
- */
-#define NV_ARCH_FLOOR_DEVNAME_SIZE		NV_ARCH_FLOOR_LINE_SIZE
-
 #ifdef _KERNEL
-/* Refused devices kept for hw.nvidia.refused. */
-#define NV_ARCH_FLOOR_MAX_REFUSED		16
+/* Flagged devices kept for hw.nvidia.flagged. */
+#define NV_ARCH_FLOOR_MAX_FLAGGED		16
 
 /*
  * The locations of the refused devices, for the dedupe: a device that did
  * not fit the list above is still counted once and logged once.  Past this
  * many locations a refusal is logged again every time it is probed, and it
  * is counted again every time as well: a location that is not in this table
- * is never forgotten, so past it refused_count can overstate the number of
+ * is never forgotten, so past it flagged_count can overstate the number of
  * refused GPUs.
  *
  * Every location in this table keeps its verdict, not only the ones that
  * fit the list above: a device past the 16th entry is refused, counted and
  * logged, and a re-probe of it with another verdict replaces the verdict
- * and is logged again.  Only the first NV_ARCH_FLOOR_MAX_REFUSED entries are
- * published in hw.nvidia.refused.
+ * and is logged again.  Only the first NV_ARCH_FLOOR_MAX_FLAGGED entries are
+ * published in hw.nvidia.flagged.
  */
 #define NV_ARCH_FLOOR_MAX_LOCATIONS		64
 
 /*
  * Whether the driver refuses a GPU that is older than the architecture
- * floor.  The default is 0: the floor is reported, not enforced, until a
- * test boot has proved the register read on the hardware (Track #2457).  A
- * refusal that is not proven can take the user's GPU away, so the safe
+ * floor.  The default is 0: the floor is reported, not enforced.  A
+ * refusal that is wrong can take the user's GPU away, so the safe
  * default is the behaviour of the driver without the floor: the device
  * attaches.  Only the below-floor verdict is relaxed; a device that does
  * not respond, cannot be read, has an unknown architecture or lacks its
@@ -230,7 +223,7 @@ void nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
  */
 int nv_arch_floor_probe(device_t dev, const char *name);
 
-/* hw.nvidia.min_architecture, min_architecture_name, refused_count, refused. */
+/* hw.nvidia.min_architecture, min_architecture_name, flagged_count, flagged. */
 void nv_arch_floor_sysctl_init(struct sysctl_ctx_list *ctx,
     struct sysctl_oid *parent);
 #endif /* _KERNEL */
