@@ -146,13 +146,25 @@ one extra ring entry that writes the progress point of the batch to the
 semaphore.
 .Fn nvrm_chan_gp_space
 reports free caller-element capacity after reserving that release entry.
-The GPU may move GP_GET past a ring slot before it has read the release
-segment the slot names, so a slot that holds a core release counts as free
-only once the progress semaphore has reached that release: a batch never
-rewrites a segment whose release has not run.
 .Pp
-A caller therefore sees less room than the slots GP_GET has passed: a slot
-whose core release has not run yet is not free.
+A ring slot is free again when the batch that wrote it has run: the GPU fetches
+the entries of a batch in order and runs the release segment that ends the
+batch, so a release that ran means the GPU fetched every entry of that batch and
+executed the pushbuffer the entry names.
+The room is counted with the progress semaphore alone, because the class of the
+channel may have no GP FIFO get offset at all: the newer-class control
+structures of the MIT-licensed open-gpu-kernel-modules
+.Pq clca6f.h , clc96f.h
+hold the put offset and nothing else, so the word at 0x88 that the older
+classes use for the get offset is reserved there and the RM has no get offset
+to publish.
+A backend may still be asked for one and the status reports it, but the count
+of the room does not wait for it.
+NVIDIA's own client counts the room the same way: it keeps its own put offset,
+writes it, and counts the work with semaphores.
+.Pp
+A caller therefore sees less room than the slots the GPU has passed: a slot
+whose batch has not run yet is not free.
 A submit with a zero timeout can return
 .Er NVRM_E_TIMEOUT
 after accepting part of its elements; the accepted count and the point of the
@@ -162,7 +174,8 @@ on that point frees the slots those batches held.
 .Fn nvrm_chan_submit
 splits a larger request into ordered batches.
 An incomplete run and its terminator are indivisible and never straddle batches.
-If the next unit does not fit, submission waits for GP_GET to advance.
+If the next unit does not fit, submission waits for the progress semaphore to
+reach the release of the batch that holds the slot it needs.
 .Vt nvrm_submit_opts
 may be
 .Dv NULL

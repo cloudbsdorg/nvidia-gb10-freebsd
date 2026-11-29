@@ -337,7 +337,8 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
-	"$MD/t" >/dev/null 2>&1
+	# a mutant that hangs the test is killed too: the deadline ends it
+	timeout 300 "$MD/t" >/dev/null 2>&1
 	if [ $? -ne 0 ]; then ok "mutant killed: $1"; else bad "mutant SURVIVED: $1"; fi
 }
 mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/&	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/' core_test
@@ -475,7 +476,7 @@ mutant fork-guard-gpu nvrm_rm.c 's/	if (nvrm_rm_owner(g->be)) {/	if (1) {/' rm_t
 mutant fork-guard-pid nvrm_owner.c 's/o->pid = my_pid();/o->pid = 0;/' rm_test
 mutant nogpu-error nvrm.c 's|/\* No GPU is a result, not an error: the context holds zero devices. \*/|if (rc == NVRM_OK \&\& n == 0) rc = NVRM_E_NODEV;|' core_test
 # channels: every rule has a focused mutant
-mutant chan-capacity nvrm_chan.c 's/return (ch->entries - 2 - pending);/return (ch->entries - 1 - pending);/' chan_test
+mutant chan-capacity nvrm_chan.c 's/for (run = 0; run < ch->entries - 1; run++) {/for (run = 0; run < ch->entries; run++) {/' chan_test
 mutant chan-incomplete-split nvrm_chan.c 's/unit = unit_len(e, n, pos + len);/unit = 1;/' chan_test
 mutant chan-ticket-order nvrm_chan.c 's/if (ch->q_head != \&sc->w) {/if (0) {/' chan_test
 mutant chan-queued-deadline nvrm_chan.c '/^wait_turn/,/^}/s/if (deadline_reached(deadline))/if (0)/' chan_test
@@ -1173,6 +1174,22 @@ if grep -q '^FAIL gpu 0 .* create: fake backend: the channel create failed (inje
 else
 	bad "chan_probe: the reason of a refused create was lost: $(grep -m1 '^FAIL gpu 0 .* create' "$W/chan-refused.out")"
 fi
+# A failed wait names what it waited for (never an empty reason), and one
+# failed wait does not stop the run: the stress and isolation steps still run.
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=stall BOOT_CHAN_WAIT_NS=100000000 "$W/chan_probe" >"$W/chan-stall.out" 2>&1
+rc=$?
+if grep -q '^FAIL gpu 0 .* latency: 1 of [0-9]* waits failed: submission [0-9]*: the wait failed (.*progress semaphore 0x[0-9a-f]* holds [0-9]*, the point waited for is [0-9]*.*gp_get [0-9]* gp_put [0-9]*' "$W/chan-stall.out"; then
+	ok "chan_probe: a failed wait names the semaphore, the point, the value seen and the ring"
+else
+	bad "chan_probe: the failed wait has no full reason: $(grep -m1 'latency:' "$W/chan-stall.out")"
+fi
+if grep -q ' stress: ' "$W/chan-stall.out" && ! grep -q 'stress: not reached' "$W/chan-stall.out" && grep -q ' isolation: ' "$W/chan-stall.out" && ! grep -q 'isolation: not reached' "$W/chan-stall.out"; then
+	ok "chan_probe: a failed latency wait still runs the stress and isolation steps"
+else
+	bad "chan_probe: the run stopped after the failed wait: $(grep -E 'stress|isolation' "$W/chan-stall.out")"
+fi
+[ $rc -ne 0 ]; rc=$?
+expect_rc "chan_probe: a failed wait still makes the probe exit non-zero" $rc 0
 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/chan_probe" --json >"$W/chan.json" 2>&1
 rc=$?
 expect_rc "chan_probe --json prints one document" $rc 0

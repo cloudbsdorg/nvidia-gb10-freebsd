@@ -55,7 +55,7 @@
 #define RELEASE_PAYLOAD		0x0000600d0000600dULL
 #define MAX_GPUS		16
 #define MAX_STEPS		16
-#define DETAIL_LEN		256
+#define DETAIL_LEN		512
 /*
  * The pushbuffer slots: one per submit, so that no submit fetches the same
  * address twice in a row (the way NVIDIA's own pushbuffer library always
@@ -107,6 +107,7 @@ typedef struct gpu_ctx {
 	unsigned	nch;
 	probe_mem	sem;	/* the semaphore the GPU writes */
 	probe_mem	pb;	/* the pushbuffer the GPU reads */
+	uint64_t	chan_sem_va;	/* the progress semaphore of the channel */
 	uint64_t	bad_va;	/* reserved, never mapped */
 	unsigned	pb_slot;	/* the pushbuffer slot of the next submit */
 	unsigned	submits;	/* the submits done so far */
@@ -337,6 +338,49 @@ sem_value(gpu_ctx *g)
 }
 
 /*
+ * Why a submit or a wait failed, in one string: what it waited for (the
+ * progress semaphore of the channel and the point it waited for), what it
+ * last saw (the value that semaphore holds and the payload the probe's own
+ * semaphore holds), where the ring stands (the get and the put offsets and
+ * the room that is left), which submission it was, and what the library said.
+ *
+ * The library's own message is copied out by the caller before any other
+ * call: the calls that follow (the status, the diagnostic lines) clear the
+ * client's message, and a reason that says nothing is no reason at all.
+ */
+static void
+why_text(char *buf, size_t len, gpu_ctx *g, const char *said, int waited,
+    uint64_t point, uint64_t payload, unsigned index)
+{
+	nvrm_chan_status st = { 0 };
+	uint64_t seen, completed = 0;
+	uint32_t gp_get = 0, gp_put = 0;
+	unsigned room = 0;
+	char room_text[48];
+
+	if (nvrm_chan_status_get(g->ch[0], &st) == NVRM_OK) {
+		gp_get = st.gp_get;
+		gp_put = st.gp_put;
+		completed = st.completed;
+	}
+	if (nvrm_chan_gp_space(g->ch[0], &room) == NVRM_OK)
+		snprintf(room_text, sizeof(room_text),
+		    ", %u entries are free", room);
+	else
+		snprintf(room_text, sizeof(room_text), "");
+	seen = sem_value(g);
+	snprintf(buf, len, "submission %u: the %s failed (%s); the progress "
+	    "semaphore 0x%016jx holds %ju, the point waited for is %ju; the "
+	    "semaphore 0x%016jx holds 0x%016jx, the payload waited for is "
+	    "0x%016jx; gp_get %u gp_put %u%s", index,
+	    waited ? "wait" : "submit",
+	    said != NULL && said[0] != '\0' ? said :
+	    "the library gave no message", (uintmax_t)g->chan_sem_va,
+	    (uintmax_t)completed, (uintmax_t)point, (uintmax_t)g->sem.va,
+	    (uintmax_t)seen, (uintmax_t)payload, gp_get, gp_put, room_text);
+}
+
+/*
  * What the channel and the pushbuffer say, for the log: the ring's ends, the
  * point the core is at, the value of the semaphore the GPU writes and the
  * words of the pushbuffer the GPU was told to fetch.  A boot that stops on a
@@ -349,6 +393,7 @@ print_submit(gpu_ctx *g, const char *what, unsigned n, uint64_t va,
 	nvrm_chan_status st = { 0 };
 	uint32_t w[FRAME_DWORDS];
 	char words[128];
+	unsigned room = 0;
 	size_t i, at;
 
 	if (g->ch[0] == NULL)
@@ -362,12 +407,14 @@ print_submit(gpu_ctx *g, const char *what, unsigned n, uint64_t va,
 			at += (size_t)snprintf(words + at, sizeof(words) - at,
 			    "%s%08x", i == 0 ? "" : " ", w[i]);
 	}
+	(void)nvrm_chan_gp_space(g->ch[0], &room);
 	info_line("submit", "%s %u: pb 0x%jx + 0x%jx, payload 0x%016jx, "
 	    "words %s", what, n, (uintmax_t)va, (uintmax_t)off,
 	    (uintmax_t)payload, words);
 	info_line("state", "%s %u: gp_get %u gp_put %u submitted %ju "
-	    "completed %ju, the semaphore holds 0x%016jx", what, n, st.gp_get,
-	    st.gp_put, (uintmax_t)st.submitted, (uintmax_t)st.completed,
+	    "completed %ju, %u entries are free, the semaphore holds "
+	    "0x%016jx", what, n, st.gp_get, st.gp_put,
+	    (uintmax_t)st.submitted, (uintmax_t)st.completed, room,
 	    (uintmax_t)sem_value(g));
 }
 
@@ -384,17 +431,29 @@ log_submit(gpu_ctx *g, const char *what, uint64_t va, uint64_t off,
 		print_submit(g, what, g->submits, va, off, payload);
 }
 
-/* Push one entry and wait for it: the error code of the submit or of the wait. */
-static int
-push_wait(nvrm_chan *ch, nvrm_gp_entry *e, nvrm_submit_opts *o,
-    nvrm_submit_result *r, uint64_t wait_ns)
-{
-	int rc;
+/* What one submit and the wait after it did. */
+typedef struct push_result {
+	int	rc;
+	int	waited;		/* 1: the wait was the part that failed */
+	uint64_t	point;		/* the point the wait was for */
+} push_result;
 
-	rc = nvrm_chan_submit(ch, e, 1, o, r);
-	if (rc != NVRM_OK)
-		return (rc);
-	return (nvrm_chan_wait(ch, r->point, wait_ns));
+/*
+ * Push one entry and wait for it: the error code of the submit or of the
+ * wait.  The result says which of the two failed and which point the wait
+ * was for, so that the caller can report what it waited for.
+ */
+static void
+push_wait(nvrm_chan *ch, nvrm_gp_entry *e, nvrm_submit_opts *o,
+    nvrm_submit_result *r, uint64_t wait_ns, push_result *out)
+{
+	out->rc = nvrm_chan_submit(ch, e, 1, o, r);
+	out->waited = 0;
+	out->point = r->point;
+	if (out->rc != NVRM_OK)
+		return;
+	out->waited = 1;
+	out->rc = nvrm_chan_wait(ch, r->point, wait_ns);
 }
 
 /*
@@ -409,9 +468,10 @@ release_once(gpu_ctx *g, uint64_t payload, char *why, size_t whylen,
 	nvrm_gp_entry e;
 	nvrm_submit_opts o;
 	nvrm_submit_result r;
-	nvrm_chan_status st = { 0 };
+	push_result p;
 	uint64_t value = 0;
 	uint64_t off = 0;
+	char said[192];
 	int rc;
 
 	rc = write_frame(g, g->sem.va, payload, &off);
@@ -426,21 +486,19 @@ release_once(gpu_ctx *g, uint64_t payload, char *why, size_t whylen,
 	o.flags = 0;
 	o.timeout_ns = SUBMIT_TIMEOUT_DEFAULT_NS;
 	r.size = sizeof(r);
-	rc = nvrm_chan_submit(g->ch[0], &e, 1, &o, &r);
-	if (rc != NVRM_OK) {
-		snprintf(why, whylen, "submit: %s", nvrm_client_errmsg(g->cl));
+	push_wait(g->ch[0], &e, &o, &r, wait_ns, &p);
+	if (p.rc != NVRM_OK) {
+		/* the reason is copied out before the diagnostic call below:
+		 * that call clears the client's message */
+		snprintf(said, sizeof(said), "%s", nvrm_client_errmsg(g->cl));
+		why_text(why, whylen, g, said, p.waited, p.point, payload,
+		    g->submits);
 		log_submit(g, "submit", e.va, off, payload, 1);
 		g->submits++;
-		return (rc);
+		return (p.rc);
 	}
-	rc = nvrm_chan_wait(g->ch[0], r.point, wait_ns);
-	log_submit(g, "submit", e.va, off, payload, rc != NVRM_OK);
+	log_submit(g, "submit", e.va, off, payload, 0);
 	g->submits++;
-	if (rc != NVRM_OK) {
-		snprintf(why, whylen, "wait: %s (%s)", nvrm_client_errmsg(g->cl),
-		    chan_status_text(g->ch[0], &st));
-		return (rc);
-	}
 	rc = nvrm_mem_read(g->sem.mem, 0, &value, sizeof(value));
 	if (rc != NVRM_OK) {
 		snprintf(why, whylen, "read back: %s",
@@ -448,8 +506,9 @@ release_once(gpu_ctx *g, uint64_t payload, char *why, size_t whylen,
 		return (rc);
 	}
 	if (value != payload) {
-		snprintf(why, whylen, "the semaphore holds 0x%016jx, not "
-		    "0x%016jx", (uintmax_t)value, (uintmax_t)payload);
+		snprintf(why, whylen, "the semaphore 0x%016jx holds 0x%016jx, not "
+		    "the payload 0x%016jx", (uintmax_t)g->sem.va,
+		    (uintmax_t)value, (uintmax_t)payload);
 		return (NVRM_E_RM);
 	}
 	return (0);
@@ -526,6 +585,7 @@ step_create(gpu_ctx *g)
 		info_line("chan_info", "%s", nvrm_client_errmsg(g->cl));
 		return (1);
 	}
+	g->chan_sem_va = info.sem_va;
 	info_line("chan_info", "cls_gpfifo %u, runlist %s, subch_class %s, "
 	    "sem_va 0x%jx", info.cls_gpfifo,
 	    info.runlist == NVRM_RUNLIST_GRAPHICS ? "graphics" : "copy",
@@ -559,8 +619,9 @@ step_latency(gpu_ctx *g)
 	nvrm_gp_entry e;
 	nvrm_submit_opts o;
 	nvrm_submit_result r;
+	push_result p;
 	unsigned i, failed = 0, done = 0;
-	char why[DETAIL_LEN], err[DETAIL_LEN];
+	char why[DETAIL_LEN], err[DETAIL_LEN], said[192];
 	int rc, timed_out = 0;
 
 	o.size = sizeof(o);
@@ -582,22 +643,35 @@ step_latency(gpu_ctx *g)
 		e.dwords = FRAME_DWORDS;
 		e.flags = 0;
 		t0 = now_ns();
-		if (rc == NVRM_OK)
-			rc = push_wait(g->ch[0], &e, &o, &r, wait_ns);
+		if (rc == NVRM_OK) {
+			push_wait(g->ch[0], &e, &o, &r, wait_ns, &p);
+			rc = p.rc;
+		} else {
+			p.rc = rc;
+			p.waited = 0;
+			p.point = 0;
+		}
 		t1 = now_ns();
 		samples[done++] = t1 - t0;
-		log_submit(g, "latency", e.va, off, (uint64_t)i + 1,
-		    rc != NVRM_OK);
-		g->submits++;
 		if (rc != NVRM_OK) {
 			failed++;
-			if (failed == 1)
-				snprintf(err, sizeof(err), "%s",
+			if (failed == 1) {
+				/* the reason is copied out before the
+				 * diagnostic call below: that call clears
+				 * the client's message */
+				snprintf(said, sizeof(said), "%s",
 				    nvrm_client_errmsg(g->cl));
+				why_text(err, sizeof(err), g, said, p.waited,
+				    p.point, (uint64_t)i + 1, g->submits);
+			}
+			log_submit(g, "latency", e.va, off, (uint64_t)i + 1, 1);
+			g->submits++;
 			/* the channel is not answering: the step stops here
 			 * instead of waiting a thousand times more */
 			break;
 		}
+		log_submit(g, "latency", e.va, off, (uint64_t)i + 1, 0);
+		g->submits++;
 	}
 	qsort(samples, done, sizeof(samples[0]), cmp_u64);
 	if (done != 0) {
@@ -631,7 +705,8 @@ step_stress(gpu_ctx *g)
 	nvrm_gp_entry e;
 	nvrm_submit_opts o;
 	nvrm_submit_result r;
-	char why[DETAIL_LEN];
+	push_result p;
+	char why[DETAIL_LEN], err[DETAIL_LEN], said[192];
 	int rc;
 
 	e.va = g->pb.va;
@@ -641,6 +716,7 @@ step_stress(gpu_ctx *g)
 	o.flags = 0;
 	o.timeout_ns = SUBMIT_TIMEOUT_DEFAULT_NS;
 	r.size = sizeof(r);
+	snprintf(err, sizeof(err), "none failed");
 	start = now_ns();
 	deadline = start + seconds * 1000000000ULL;
 	/* Time: O(planned) submissions; Space: O(1). */
@@ -651,8 +727,22 @@ step_stress(gpu_ctx *g)
 		e.va = g->pb.va + off;
 		e.dwords = FRAME_DWORDS;
 		e.flags = 0;
-		if (rc == NVRM_OK)
-			rc = push_wait(g->ch[0], &e, &o, &r, wait_ns);
+		if (rc == NVRM_OK) {
+			push_wait(g->ch[0], &e, &o, &r, wait_ns, &p);
+			rc = p.rc;
+		} else {
+			p.rc = rc;
+			p.waited = 0;
+			p.point = 0;
+		}
+		if (rc != NVRM_OK && failed == 0) {
+			/* the reason is copied out before the diagnostic
+			 * call below: that call clears the client's message */
+			snprintf(said, sizeof(said), "%s",
+			    nvrm_client_errmsg(g->cl));
+			why_text(err, sizeof(err), g, said, p.waited, p.point,
+			    RELEASE_PAYLOAD, g->submits);
+		}
 		log_submit(g, "stress", e.va, off, RELEASE_PAYLOAD, rc != NVRM_OK);
 		g->submits++;
 		done++;
@@ -666,8 +756,8 @@ step_stress(gpu_ctx *g)
 	cur->st_planned = planned;
 	cur->st_seconds = (now_ns() - start) / 1000000000ULL;
 	if (failed != 0)
-		snprintf(why, sizeof(why), "%ju of %ju waits failed",
-		    (uintmax_t)failed, (uintmax_t)done);
+		snprintf(why, sizeof(why), "%ju of %ju waits failed: %s",
+		    (uintmax_t)failed, (uintmax_t)done, err);
 	else
 		snprintf(why, sizeof(why), "every wait returned 0");
 	step(failed == 0, "stress", "done %ju/%ju in %ju s, %s",
@@ -820,10 +910,11 @@ run_gpu(nvrm_device *dev, gpu_rec *rec)
 		not_reached("release", 0);
 		goto out;
 	}
-	if (!step_latency(&g)) {
-		not_reached("latency", 0);
-		goto out;
-	}
+	/* One failed wait does not stop the run: the stress and the isolation
+	 * steps still run, so the boot says whether the channel was broken by
+	 * that failure or only slow.  The failure itself is counted and
+	 * reported by the step that found it. */
+	(void)step_latency(&g);
 	if (!step_stress(&g)) {
 		not_reached("stress", 0);
 		goto out;

@@ -14,7 +14,10 @@
  *                      fail, so callers' error paths run without hardware;
  *                      nogpu: list no GPU (a success with zero devices);
  *                      chancreate: refuse the channel create with a
- *                      message of its own.
+ *                      message of its own;
+ *                      stall: the first doorbell does not start the engine,
+ *                      so the work published for it is not answered (a
+ *                      wait for it runs into its deadline).
  *
  * Every query makes one real ioctl round trip on a descriptor the backend
  * owns, so the Capsicum limits (rights and the ioctl allow list) are

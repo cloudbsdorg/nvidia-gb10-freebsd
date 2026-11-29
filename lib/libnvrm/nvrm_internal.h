@@ -379,8 +379,9 @@ struct nvrm_chan {
 	pthread_mutex_t	lock;
 	pthread_cond_t	turn;		/* the queue head changed or a waiter left */
 	nvrm_chan_waiter *q_head, *q_tail;
-	uint64_t	*slot_point;	/* per ring slot: the release written
-					 * there, 0 for a caller entry */
+	uint64_t	*slot_point;	/* per ring slot: the point of the batch
+					 * that wrote it, 0 for a slot that
+					 * was never written */
 	uint32_t	gp_put;
 	uint32_t	gp_get;		/* atomic: waiters refresh peer channels */
 	uint32_t	state, error;	/* atomic for the same reason */

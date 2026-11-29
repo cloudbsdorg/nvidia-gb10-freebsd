@@ -512,7 +512,10 @@ test_create_smoke(void)
 	teardown(cl);
 }
 
-/* With one caller slot free, an indivisible pair waits for two ring entries. */
+/* With one caller slot free, an indivisible pair waits for two ring entries.
+ * The room is counted with the progress semaphore: the slots of a batch are
+ * free again when the release of that batch has run, so a batch of three
+ * entries and a batch of one leave two free slots and room for one entry. */
 static void
 test_incomplete_waits(void)
 {
@@ -536,7 +539,8 @@ test_incomplete_waits(void)
 	pair[0] = buf_entry(&pb, 4, NVRM_GP_INCOMPLETE);
 	pair[1] = buf_entry(&pb, 5, 0);
 	nvrm_fake_chan_manual(1);
-	CHECK_EQ(nvrm_chan_submit(ch, first, 4, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(ch, first, 3, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(ch, first + 3, 1, NULL, &r), NVRM_OK);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
 	CHECK_EQ(space, 1);
 	a.ch = ch;
@@ -547,8 +551,10 @@ test_incomplete_waits(void)
 	usleep(20000);
 	CHECK_EQ(a.phase, 1);
 	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
-	CHECK_EQ(st.gp_put, 5);
-	CHECK_EQ(nvrm_fake_chan_step(ch, 2), NVRM_OK);
+	CHECK_EQ(st.gp_put, 6);
+	/* the four entries of the first batch, its release among them: the
+	 * release runs and the room for the pair is there */
+	CHECK_EQ(nvrm_fake_chan_step(ch, 4), NVRM_OK);
 	submit_join(tid, &a);
 	CHECK_EQ(a.rc, NVRM_OK);
 	CHECK_EQ(a.r.accepted, 2);
@@ -784,7 +790,7 @@ test_ticket_order(void)
 	for (i = 0; i < 4; i++)
 		first[i] = buf_entry(&initial, i, 0);
 	for (i = 0; i < 6; i++)
-		ea[i] = buf_entry(&abuf, i, i == 0 ? NVRM_GP_INCOMPLETE : 0);
+		ea[i] = buf_entry(&abuf, i, i < 2 ? NVRM_GP_INCOMPLETE : 0);
 	eb[0] = buf_entry(&bbuf, 0, 0);
 	nvrm_fake_chan_manual(1);
 	CHECK_EQ(nvrm_chan_submit(w.ch, first, 4, NULL, &(nvrm_submit_result){
@@ -857,7 +863,9 @@ test_waiter_wake(void)
 	submit_start(&tid, &a);
 	wait_queued(ch, 1);
 	usleep(20000);
-	elapsed = step_and_wait(ch, 2, 2000, &a);
+	/* the room for the next entry comes when the release of the batch that
+	 * holds the ring has run: the seven entries of that batch */
+	elapsed = step_and_wait(ch, 7, 2000, &a);
 	if (a.phase != 2) {
 		CHECK(0 && "the waiter did not wake");
 		exit(1);
@@ -2430,6 +2438,7 @@ test_no_kick_space(void)
 
 static nvrm_chan *hook_chan;
 static unsigned hook_calls;
+static unsigned hook_steps = 2;
 
 /* Runs between the unlock and the sleep: the fake makes progress there. */
 static void
@@ -2437,7 +2446,7 @@ step_in_hook(void)
 {
 	hook_calls++;
 	nvrm_chan_presleep_hook = NULL;
-	(void)nvrm_fake_chan_step(hook_chan, 2);
+	(void)nvrm_fake_chan_step(hook_chan, hook_steps);
 }
 
 /* Progress between the check and the sleep is not lost, even with a slice
@@ -2459,6 +2468,9 @@ test_lost_wakeup(void)
 	CHECK_EQ(nvrm_chan_submit(ch, e, 6, NULL, &r), NVRM_OK);
 	hook_chan = ch;
 	hook_calls = 0;
+	/* the room for the next entry comes when the release of the batch that
+	 * holds the ring has run: the seven entries of that batch */
+	hook_steps = 7;
 	nvrm_chan_presleep_hook = step_in_hook;
 	began = monotime();
 	CHECK_EQ(nvrm_chan_submit(ch, e + 6, 1, &o, &r), NVRM_OK);
@@ -2470,6 +2482,7 @@ test_lost_wakeup(void)
 	drain(ch, 8);
 	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
 	hook_calls = 0;
+	hook_steps = 2;
 	nvrm_chan_presleep_hook = step_in_hook;
 	began = monotime();
 	CHECK_EQ(nvrm_chan_wait(ch, r.point, 3000000000ULL), NVRM_OK);
@@ -2584,7 +2597,7 @@ test_fork_no_backend(void)
 	backend_calls = 0;
 	nvrm_getpid_hook = other_pid;
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 4);
+	CHECK_EQ(space, 5);
 	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
 	CHECK_EQ(st.state, NVRM_CHAN_ALIVE);
 	CHECK_EQ(st.submitted, 2);
@@ -2887,6 +2900,105 @@ read_segment(const nvrm_chan *ch, unsigned slot, uint32_t *words)
 	    NVRM_CHAN_SEG_OFF(ch->entries, slot), NVRM_CHAN_SEG_BYTES);
 }
 
+/*
+ * The get offset of a class that has none.  The newer-class control structures
+ * of the MIT-licensed open-gpu-kernel-modules (clca6f.h and clc96f.h) hold
+ * the put offset and nothing else: the word at 0x88 that the older classes
+ * use for the get offset is reserved there, so the RM has no get offset to
+ * publish and the client never sees one move.
+ */
+static uint32_t
+stuck_gp_get(nvrm_bchan *b)
+{
+	(void)b;
+	return (0);
+}
+
+/*
+ * The ring wraps when the RM publishes no get offset.  The room is counted
+ * with the progress semaphore alone, so the submits keep going round the
+ * ring: with the get offset counted as well, the core waits for a get that
+ * never moves and the submit runs into its deadline.
+ */
+static void
+test_ring_wrap_without_get(void)
+{
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	const nvrm_backend_ops *saved;
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_chan_status st = { .size = sizeof(st) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	unsigned i;
+
+	setup();
+	cl = open_client();
+	saved = cl->ops;
+	co = nvrm_fake_chan_ops;
+	co.gp_get = stuck_gp_get;
+	be = *saved;
+	be.chan = &co;
+	cl->ops = &be;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 2);
+	e[0] = buf_entry(&pb, 0, 0);
+	e[1] = buf_entry(&pb, 1, 0);
+	/* ten times round the ring of eight entries: every submit must find
+	 * the room its batch needs */
+	for (i = 0; i < 40; i++) {
+		CHECK_EQ(nvrm_chan_submit(ch, e, 1, &o, &r), NVRM_OK);
+		CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
+	}
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_get, 0);
+	CHECK_EQ(st.gp_put, 80 & 7);
+	CHECK_EQ(st.submitted, 40);
+	CHECK_EQ(st.completed, 40);
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	cl->ops = saved;
+	teardown(cl);
+}
+
+/*
+ * The injected stall: the engine does not start for the second doorbell, so
+ * the work published for it is not answered and the wait runs into its
+ * deadline.  The next doorbell starts the engine, which picks the stalled
+ * work up with it.
+ */
+static void
+test_stalled_doorbell(void)
+{
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setenv("NVRM_FAKE_FAIL", "stall", 1);
+	ch = setup_nops(&cl, &pb, 2, e);
+	/* the first doorbell starts the engine */
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
+	/* the second one does not: the wait runs into its deadline */
+	CHECK_EQ(nvrm_chan_submit(ch, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	CHECK(strstr(nvrm_client_errmsg(cl), "timed out") != NULL);
+	/* the third doorbell starts the engine and the stalled work runs */
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, 2, 0), NVRM_OK);
+	unsetenv("NVRM_FAKE_FAIL");
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	teardown(cl);
+}
+
 /* A release segment is read by the GPU after GP_GET passes its ring slot.
  * With GP_GET moving at the fetch and the pushbuffer running later, a full
  * ring of single-element batches must not hand the segment of a release that
@@ -2916,9 +3028,9 @@ test_release_segment_reuse(void)
 	CHECK_EQ(st.completed, 0);
 	read_segment(ch, 1, before);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 2);
+	CHECK_EQ(space, 1);
 	CHECK_EQ(submit_now(ch, e, 3, &r), NVRM_E_TIMEOUT);
-	CHECK_EQ(r.accepted, 2);
+	CHECK_EQ(r.accepted, 1);
 	read_segment(ch, 1, after);
 	CHECK(memcmp(before, after, sizeof(before)) == 0);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
@@ -3342,6 +3454,8 @@ run_review_tests(const char *only)
 	RUN(test_destroy_failure);
 	RUN(test_refused_destroy_running);
 	RUN(test_release_segment_reuse);
+	RUN(test_ring_wrap_without_get);
+	RUN(test_stalled_doorbell);
 	RUN(test_fetch_read_failure);
 	RUN(test_submit_waits_for_space);
 	RUN(test_create_without_forget);

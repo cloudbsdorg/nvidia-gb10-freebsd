@@ -295,32 +295,37 @@ lost(nvrm_chan *ch)
 	    __atomic_load_n(&ch->error, __ATOMIC_ACQUIRE)));
 }
 
-/* The ring slots GP_GET has passed, less the E-2 rule. */
-static unsigned
-ring_space(nvrm_chan *ch)
-{
-	uint32_t get = __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE);
-	unsigned pending = (ch->gp_put - get) & (ch->entries - 1);
-
-	if (pending >= ch->entries - 1)
-		return (0);
-	return (ch->entries - 2 - pending);
-}
-
 /*
- * The caller entries a batch may place.  GP_GET moves when the GPU fetches a
- * ring entry, which can be before it reads the pushbuffer that entry names,
- * so the slot of a core release is free again only when the progress
- * semaphore has reached that release.  The slots a batch of ring_space()
- * entries and its release would write are checked from GP_PUT on, and the
- * batch ends before the first slot whose release has not run.
+ * The caller entries a batch may place.
+ *
+ * A ring slot is free again when the batch that wrote it has run: the GPU
+ * fetches the entries of a batch in order and runs the release segment that
+ * ends the batch, so a release that ran means the GPU fetched every entry of
+ * that batch and executed the pushbuffer the entry names.  The ring slot and
+ * the segment area that belong to the batch may then be written again.
+ *
+ * The GP FIFO get offset is no part of this count, and it cannot be: the
+ * class of the channel on this board has no get offset at all.  The
+ * newer-class control structures hold the put offset and nothing else (the
+ * MIT-licensed open-gpu-kernel-modules, clca6f.h and clc96f.h: the word at
+ * 0x88, which the older classes use for the get offset, is reserved there),
+ * so the RM has no get offset to publish and the core must not wait for one.
+ * A backend that publishes one may still be asked for it (the status shows
+ * it), but the room in the ring is counted without it.  NVIDIA's own client
+ * counts it the same way: it keeps its own put offset, writes it, and counts
+ * the work with semaphores (the host HAL of open-gpu-kernel-modules writes
+ * the put offset and never reads a get offset).
+ *
+ * The slots a batch of n entries and its release would write are checked
+ * from GP_PUT on, and the batch ends before the first slot whose batch has
+ * not run yet.
  */
 static unsigned
 space_locked(nvrm_chan *ch)
 {
-	unsigned space = ring_space(ch), run, slot;
+	unsigned run, slot;
 
-	for (run = 0; run <= space; run++) {
+	for (run = 0; run < ch->entries - 1; run++) {
 		slot = (ch->gp_put + run) & (ch->entries - 1);
 		if (ch->slot_point[slot] > ch->completed)
 			break;
@@ -589,16 +594,19 @@ place_batch(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n,
 	uint64_t point, seg_va;
 	unsigned i, dwords;
 
+	/* Every slot of the batch carries the point of the batch: the slot is
+	 * free again when that point has been reached (the release at the end
+	 * of the batch has run), and not before. */
+	point = ++ch->submitted;
 	for (i = 0; i < n; i++) {
 		idx = (ch->gp_put + i) & (ch->entries - 1);
 		ring[idx * 2] = nvrm_gp_entry0(e[i].va);
 		ring[idx * 2 + 1] = nvrm_gp_entry1(e[i].va, e[i].dwords,
 		    (e[i].flags & NVRM_GP_SYNC_WAIT) != 0);
-		ch->slot_point[idx] = 0;
+		ch->slot_point[idx] = point;
 	}
 	idx = (ch->gp_put + n) & (ch->entries - 1);
 	put = (idx + 1) & (ch->entries - 1);
-	point = ++ch->submitted;
 	dwords = nvrm_release_segment((uint32_t *)((char *)ch->cpu +
 	    NVRM_CHAN_SEG_OFF(ch->entries, idx)), ch->sem_va, point);
 	seg_va = ch->ring_va + NVRM_CHAN_SEG_OFF(ch->entries, idx);
@@ -676,9 +684,10 @@ submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 	if (!deadline_reached(sc->deadline))
 		return (STEP_SLEEP);
 	*rc = fail(ch->cl, NVRM_E_TIMEOUT, "timed out waiting for GPFIFO "
-	    "ring space: the put is %u, the get is %u and %u entries are "
-	    "free", ch->gp_put, __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE),
-	    space);
+	    "ring space: the put is %u, the get is %u, %u entries are free "
+	    "and the batch of %u entries (point %ju) does not fit",
+	    ch->gp_put, __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE),
+	    space, sc->n - sc->pos, (uintmax_t)ch->submitted);
 	return (STEP_DONE);
 }
 
