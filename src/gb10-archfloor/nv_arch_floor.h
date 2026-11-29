@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * The architecture floor of nvidia.ko (Track #2457): the driver attaches to
+ * The architecture floor of nvidia.ko: the driver attaches to
  * GA10x (RTX 30) and later GPUs and refuses anything older at probe time.
  * The floor lives here and nowhere else; scripts/make.sh (make preflight)
  * reads the NV_ARCH_FLOOR_TABLE and NV_ARCH_FLOOR_FIRMWARE rows of this very
@@ -158,8 +158,16 @@ void nv_arch_floor_decide(uint32_t boot_0, uint32_t boot_42,
 void nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
     const char *name, uint16_t device_id, char *buf, size_t len);
 
+/*
+ * The same line for a device whose probe refused it (REFUSED 1) or let it
+ * attach (0): the end of the line says what the driver did.  The format
+ * above uses what the driver does now, from the verdict and the switch.
+ */
+void nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
+    int refused, const char *name, uint16_t device_id, char *buf, size_t len);
+
 /* The one-line message length, including the terminating NUL. */
-#define NV_ARCH_FLOOR_LINE_SIZE			192
+#define NV_ARCH_FLOOR_LINE_SIZE			256
 
 /*
  * The PCI selector of a device, as pciconf(8) prints it: "pci" and the
@@ -176,6 +184,12 @@ void nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
  * enough for a PCI device name.
  */
 #define NV_ARCH_FLOOR_NAME_SIZE			16
+
+/*
+ * The device name RM gives, kept for the line of hw.nvidia.refused: as long
+ * as the line, so a name that fills the line is kept as the line shows it.
+ */
+#define NV_ARCH_FLOOR_DEVNAME_SIZE		NV_ARCH_FLOOR_LINE_SIZE
 
 #ifdef _KERNEL
 /* Refused devices kept for hw.nvidia.refused. */
@@ -198,11 +212,15 @@ void nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
 #define NV_ARCH_FLOOR_MAX_LOCATIONS		64
 
 /*
- * Whether the driver refuses a GPU the floor refuses.  The default is 0:
- * the floor is reported, not enforced, until a test boot has proved the
- * register read on the hardware (Track #2457).  A refusal that is not
- * proven can take the user's GPU away, so the safe default is the
- * behaviour of the driver without the floor: the device attaches.
+ * Whether the driver refuses a GPU that is older than the architecture
+ * floor.  The default is 0: the floor is reported, not enforced, until a
+ * test boot has proved the register read on the hardware (Track #2457).  A
+ * refusal that is not proven can take the user's GPU away, so the safe
+ * default is the behaviour of the driver without the floor: the device
+ * attaches.  Only the below-floor verdict is relaxed; a device that does
+ * not respond, cannot be read, has an unknown architecture or lacks its
+ * firmware image is refused either way.  The switch is the loader tunable
+ * and sysctl hw.nvidia.enforce_floor.
  */
 #define NV_ARCH_FLOOR_ENFORCE_DEFAULT		0
 

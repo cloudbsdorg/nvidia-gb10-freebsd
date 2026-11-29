@@ -313,7 +313,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | | Status |
 |---|---|
 | `nvidia.ko` loads and attaches to the GPU; GSP firmware boots | works |
-| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | reported at probe, not refused yet: one log line, listed in `hw.nvidia.refused`, and the card attaches; `sysctl hw.nvidia.enforce_floor=1` refuses them at probe (no `/dev/nvidiaN`) until a test boot has proved the read |
+| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | reported at probe, not refused: one log line, listed in `hw.nvidia.refused`, and the card attaches; `hw.nvidia.enforce_floor=1` (a loader tunable and a sysctl) refuses them at probe (no `/dev/nvidiaN`); it is off until a test boot has proved the read |
 | `nvidia-modeset.ko` and `nvidia-drm.ko` load | works |
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
@@ -571,8 +571,12 @@ Forcing `0` on an Altra brings back the unsafe Normal accesses to BARs. Use it o
 **reported**, not refused: the driver reads the chip once at probe, logs the verdict,
 lists it under `hw.nvidia`, and the card attaches as it always did. The register read
 that decides the floor has not run on the hardware yet, and a refusal that has never run
-can take the user's GPU away, so the switch that turns the report into a refusal is off
-by default:
+can take the user's GPU away, so the switch that turns the report into a refusal,
+`hw.nvidia.enforce_floor`, is off by default. It decides the below-floor verdict only: a
+card that does not respond, whose registers cannot be read, with an architecture the
+driver does not know, or whose firmware image this build lacks, is refused either way.
+Set it in `/boot/loader.conf` (`hw.nvidia.enforce_floor="1"`) to apply it from the first
+probe, or change it later with `sysctl`:
 
 ```sh
 sysctl hw.nvidia.min_architecture hw.nvidia.min_architecture_name   # 23 and GA10x
@@ -584,7 +588,7 @@ sysctl hw.nvidia.enforce_floor                                       # 0: report
 With `sysctl hw.nvidia.enforce_floor=1` a GPU below the floor is refused at probe: it
 never attaches, so it has no `dev.nvidia.N` tree, and the devd rule does not load
 `nvidia-drm` for it. The default is 0 until a test boot has proved the read on the
-hardware (Track #2457).
+hardware.
 
 The name is the chip family of that generation; the driver's own messages call
 it GA10x (RTX 30), so they do not read as the CPU on an Ampere Altra host.
@@ -608,7 +612,8 @@ The chip families and the chips they cover:
 The table is the one in `src/gb10-archfloor/nv_arch_floor.h`; `nvrm-info` publishes the same
 names for the family of a GPU, so the two can be compared as they are.
 
-`hw.nvidia.refused` has one line per refused GPU: the PCI location, the parent device
+`hw.nvidia.refused` has one line per flagged GPU (refused, or below the floor and only
+reported while the switch is 0): the PCI location, the parent device
 name, the device id, a verdict keyword (`below-floor`, `unknown`, `no-firmware`,
 `not-responding`, `unreadable`) and the message the driver logged once at probe. The
 list holds at most 16 entries; a GPU past that bound is still counted in

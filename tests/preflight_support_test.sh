@@ -647,6 +647,41 @@ plant_malformed row-not-indented 's/^	ROW(0x1b, /ROW(0x1b, /'
 plant_malformed row-space-after-macro 's/^	ROW(0x1b, /	ROW (0x1b, /'
 plant_malformed row-macro-misspelt 's/^	ROW(0x1b, /	ROWW(0x1b, /'
 
+# A line that only has the letters ROW inside is not a row: the reader
+# answers as before.  (The malformed plants above show the other side: a
+# line that starts with the macro and is wrong fails the read.)
+plant_harmless() {
+	_name=$1
+	_expr=$2
+	_pd=$T/harmless-$_name
+	mkdir -p "$_pd/scripts" "$_pd/src/gb10-archfloor"
+	for _e in "$REPO"/*; do
+		case $_e in
+		"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+		*) ln -s "$_e" "$_pd/$(basename "$_e")" ;;
+		esac
+	done
+	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
+	sed -e "$_expr" "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
+	    > "$_pd/src/gb10-archfloor/nv_arch_floor.h"
+	if cmp -s "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
+	    "$_pd/src/gb10-archfloor/nv_arch_floor.h"; then
+		fail "harmless $_name: substitution did not change the header"
+		return
+	fi
+	table_for "$_pd" > "$T/harmless.got" 2> /dev/null
+	if cmp -s "$T/want" "$T/harmless.got"; then
+		pass "a line with the letters ROW that is not a row is not read as one: $_name"
+	else
+		fail "harmless $_name: the reader took a line that is not a row for a row"
+	fi
+}
+
+plant_harmless word-in-code-line '/^#define NV_ARCH_FLOOR_ARCH_COUNT/a\
+static int ROWS_SEEN;'
+plant_harmless word-in-line-comment '/^#define NV_ARCH_FLOOR_ARCH_COUNT/a\
+// the ROW(0x99, "x", "XX00") of a table that is not here'
+
 # --- the naming rule in the published documents ---
 # The marketing name of an NVIDIA GPU generation is not a name of a chip
 # family, and the published documents - the schemas and the fixtures the
@@ -710,6 +745,10 @@ for name in sorted(os.listdir(os.path.join(repo, "schema"))):
 # the same command may not name two contracts
 bycmd = {}
 for s, v in rows:
+    # a frozen row names no command and no live contract: nothing emits it
+    if s.get("frozen"):
+        assert "command" not in s and v != current, (s, v)
+        continue
     bycmd.setdefault(s["command"], []).append(v)
 for cmd, vs in bycmd.items():
     assert len(set(vs)) == 1, (cmd, vs)
@@ -719,7 +758,7 @@ live = [s for s, v in rows if v == current]
 assert live, rows
 for s, v in rows:
     if v != current:
-        assert s["command"] != live[0]["command"], (s, v)
+        assert s.get("command") != live[0]["command"], (s, v)
 PYEOF
 then
 	pass "registration: every schema is registered and no command names two contracts"

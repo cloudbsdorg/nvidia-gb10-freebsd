@@ -26,6 +26,36 @@ struct malloc_type fake_m_temp;
 static int checks;
 static int test_failures;
 
+/* the loader tunables the source registered (see TUNABLE_INT in the fake) */
+#define MAX_TUNABLES 4
+static const char *tunable_names[MAX_TUNABLES];
+static int *tunable_ptrs[MAX_TUNABLES];
+static int ntunables;
+
+void
+fake_tunable_register(const char *name, int *ptr)
+{
+	if (ntunables >= MAX_TUNABLES) {
+		printf("FAIL the source registers more loader tunables than "
+		    "the test keeps (%d)\n", MAX_TUNABLES);
+		test_failures++;
+		return;
+	}
+	tunable_names[ntunables] = name;
+	tunable_ptrs[ntunables++] = ptr;
+}
+
+static int *
+find_tunable(const char *name)
+{
+	int i;
+
+	for (i = 0; i < ntunables; i++)
+		if (strcmp(tunable_names[i], name) == 0)
+			return (tunable_ptrs[i]);
+	return (NULL);
+}
+
 void
 fake_fail(const char *what)
 {
@@ -172,23 +202,6 @@ fake_pci_disable_io(device_t dev, int space)
 		fake_fail("pci_disable_io of a non-memory space");
 	dev->disables++;
 	dev->command &= (uint16_t)~PCIM_CMD_MEMEN;
-}
-
-void *
-fake_pmap_mapdev(uintptr_t pa, size_t len)
-{
-	struct _device *dev = find_by_pa(pa);
-
-	if (dev == NULL || dev->live_res <= 0) {
-		fake_fail("pmap_mapdev of an address that is not an allocated BAR");
-		return (NULL);
-	}
-	dev->maps++;
-	dev->live_map++;
-	dev->map_len = len;
-	/* real hardware answers all ones while memory decode is off */
-	return ((dev->command & PCIM_CMD_MEMEN) ? (void *)dev->page :
-	    (void *)dev->ones);
 }
 
 /*
@@ -727,6 +740,20 @@ test_pure_format(void)
 	check_int("small buffer terminated", (int)strlen(small),
 	    (int)sizeof(small) - 1);
 	check_true(strchr(buf, '\n') == NULL, "no newline in a line");
+
+	/* the outcome the line is about: refused, or attached */
+	nv_arch_floor_decide(0, BOOT42(0x16, 4), &d);
+	nv_arch_floor_format_outcome(&d, 1, "NVIDIA GeForce RTX 2070 SUPER",
+	    0x1e84, buf, sizeof(buf));
+	check_true(ends_with(buf, NOT_ATTACHING),
+	    "a refused outcome ends with not attaching");
+	nv_arch_floor_format_outcome(&d, 0, "NVIDIA GeForce RTX 2070 SUPER",
+	    0x1e84, buf, sizeof(buf));
+	check_true(ends_with(buf, "so the architecture floor is only reported "
+	    "and the device attaches (1 refuses it)"),
+	    "an attached outcome names the switch and what 1 does");
+	nv_arch_floor_format_outcome(&d, 0, NULL, 0x1e84, guarded, 0);
+	check_int("outcome len 0 writes nothing", guarded[0], 'X');
 }
 
 static void
@@ -1197,8 +1224,14 @@ test_map_attribute(void)
 	dev = make_dev(0x10de, 0x2204, 53, 0, 0, 0x170000a1, BOOT42(0x17, 2),
 	    PCIM_CMD_MEMEN);
 	check_int("the accepted device", probe(dev, "NVIDIA test GPU"), 0);
+#ifdef VM_MEMATTR_DEVICE
 	check_int("the BAR is mapped with the device attribute", dev->map_attr,
 	    VM_MEMATTR_DEVICE);
+#else
+	/* amd64: no device attribute exists, uncacheable is its mapping */
+	check_int("the BAR is mapped uncacheable where there is no device "
+	    "attribute", dev->map_attr, VM_MEMATTR_UNCACHEABLE);
+#endif
 	check_hygiene("the mapped attribute", dev, 1);
 
 	/* a BAR that is really managed RAM: the system policy */
@@ -1213,14 +1246,14 @@ test_map_attribute(void)
 
 /*
  * The floor is reported, not enforced, until a test boot has proved the
- * read on the hardware (Track #2457): a GPU below the floor attaches while
+ * read on the hardware: a GPU below the floor attaches while
  * hw.nvidia.enforce_floor is 0, and does not attach when it is 1.
  */
 static void
 test_enforce(void)
 {
 	struct _device *dev, *reported;
-	int before_count;
+	int before_count, before_log;
 
 	/* not enforced: the verdict is reported and the device attaches */
 	*find_oid("enforce_floor")->int_ptr = 0;
@@ -1229,13 +1262,53 @@ test_enforce(void)
 	    PCIM_CMD_MEMEN);
 	check_int("a GPU below the floor attaches while it is not enforced",
 	    probe(reported, "NVIDIA GeForce RTX 2070 SUPER"), 0);
-	check_has("the reported line", last_log(),
-	    "the floor is not enforced, the device attaches");
+	check_has("the reported line names the switch", last_log(),
+	    "hw.nvidia.enforce_floor is 0, so the architecture floor is only "
+	    "reported and the device attaches (1 refuses it)");
 	check_int("the reported GPU is counted", get_int("refused_count"),
 	    before_count + 1);
 	check_has("the reported GPU is listed", get_refused(), "pci0:55:0:0");
 	check_has("the reported GPU has its verdict", get_refused(),
 	    " below-floor ");
+	check_hygiene("the reported GPU", reported, 1);
+
+	/*
+	 * The listed line says what happened to that device: flipping the
+	 * switch does not make an attached device read "not attaching".  A
+	 * probe after the flip is a new outcome: it is logged, the line is
+	 * replaced, and the count does not change.
+	 */
+	*find_oid("enforce_floor")->int_ptr = 1;
+	check_has("the listed line of an attached device still says it attaches",
+	    refused_line("pci0:55:0:0"), "the device attaches");
+	check_true(strstr(refused_line("pci0:55:0:0"), NOT_ATTACHING) == NULL,
+	    "the attached device is not listed as not attaching");
+	before_log = fake_log_count;
+	before_count = get_int("refused_count");
+	check_int("the same GPU is refused when the switch is set and it is "
+	    "probed again", probe(reported, "NVIDIA GeForce RTX 2070 SUPER"),
+	    ENXIO);
+	check_int("the changed outcome is logged", fake_log_count,
+	    before_log + 1);
+	check_has("the logged line says it is not attaching", last_log(),
+	    NOT_ATTACHING);
+	check_has("the listed line follows the probe",
+	    refused_line("pci0:55:0:0"), NOT_ATTACHING);
+	check_int("the changed outcome does not count the GPU again",
+	    get_int("refused_count"), before_count);
+	*find_oid("enforce_floor")->int_ptr = 0;
+	check_has("a refused device keeps saying it was refused after the "
+	    "switch is cleared", refused_line("pci0:55:0:0"), NOT_ATTACHING);
+	check_int("the GPU attaches when it is probed with the switch cleared",
+	    probe(reported, "NVIDIA GeForce RTX 2070 SUPER"), 0);
+	check_has("the listed line follows that probe too",
+	    refused_line("pci0:55:0:0"), "hw.nvidia.enforce_floor is 0");
+	check_int("the same outcome is not logged twice", fake_log_count,
+	    before_log + 2);
+	check_int("the same outcome again attaches",
+	    probe(reported, "NVIDIA GeForce RTX 2070 SUPER"), 0);
+	check_int("the same outcome again logs nothing", fake_log_count,
+	    before_log + 2);
 
 	/* enforced: the same GPU does not attach */
 	*find_oid("enforce_floor")->int_ptr = 1;
@@ -1249,6 +1322,118 @@ test_enforce(void)
 	    before_count + 1);
 	release_dev(dev);
 	release_dev(reported);
+}
+
+/*
+ * The switch relaxes the below-floor verdict and no other: a card that does
+ * not respond, cannot be read, has an unknown architecture or lacks its
+ * firmware image is refused while the floor is not enforced.  Each refusal
+ * path of the probe is driven here with the switch at 0.
+ */
+static void
+test_enforce_off_other_refusals(void)
+{
+	struct _device *dev, *devs[8];
+	int before_count, i, n = 0;
+
+	*find_oid("enforce_floor")->int_ptr = 0;
+	before_count = get_int("refused_count");
+
+	dev = make_dev(0x10de, 0x2504, 70, 0, 0, NV_ARCH_FLOOR_ALL_ONES,
+	    NV_ARCH_FLOOR_ALL_ONES, PCIM_CMD_MEMEN);
+	check_int("a dead card is refused with the floor not enforced",
+	    probe(dev, "NVIDIA GeForce RTX 3060"), ENXIO);
+	check_has("the dead card line", last_log(), "does not respond");
+	check_has("the dead card line says it is not attaching", last_log(),
+	    NOT_ATTACHING);
+	check_hygiene("dead card, floor not enforced", dev, 1);
+	devs[n++] = dev;
+
+	dev = make_dev(0x10de, 0x7778, 71, 0, 0, 0x1f4000a1, BOOT42(0x1f, 0),
+	    PCIM_CMD_MEMEN);
+	check_int("an unknown architecture is refused with the floor not "
+	    "enforced", probe(dev, NULL), ENXIO);
+	check_has("the unknown architecture line", last_log(),
+	    "unknown architecture 0x1f");
+	check_hygiene("unknown architecture, floor not enforced", dev, 1);
+	devs[n++] = dev;
+
+	dev = make_dev(0x10de, 0x2504, 72, 0, 0, 0x170000a1, BOOT42(0x17, 2),
+	    PCIM_CMD_MEMEN);
+	dev->alloc_fails = 1;
+	check_int("an unreadable card is refused with the floor not enforced",
+	    probe(dev, "NVIDIA GeForce RTX 3060"), ENXIO);
+	check_has("the unreadable line", last_log(), "cannot read PMC_BOOT_42");
+	devs[n++] = dev;
+
+	dev = make_dev(0x10de, 0x2504, 73, 0, 0, 0x170000a1, BOOT42(0x17, 2),
+	    PCIM_CMD_MEMEN);
+	dev->bar_size = 0x100;
+	check_int("a short BAR is refused with the floor not enforced",
+	    probe(dev, "NVIDIA GeForce RTX 3060"), ENXIO);
+	check_hygiene("short BAR, floor not enforced", dev, 1);
+	devs[n++] = dev;
+
+	dev = make_dev(0x10de, 0x2504, 74, 0, 0, 0x170000a1, BOOT42(0x17, 2),
+	    PCIM_CMD_MEMEN);
+	dev->map_fails = 1;
+	check_int("a failed mapping is refused with the floor not enforced",
+	    probe(dev, "NVIDIA GeForce RTX 3060"), ENXIO);
+	check_hygiene("failed mapping, floor not enforced", dev, 1);
+	devs[n++] = dev;
+
+	dev = make_dev(0x10de, 0x20b0, 75, 0, 0, 0x170000a1, BOOT42(0x17, 0),
+	    PCIM_CMD_MEMEN);
+	if (strcmp(NV_ARCH_FLOOR_MACHINE, "amd64") == 0) {
+		check_int("GA100 attaches on amd64 with the image",
+		    probe(dev, "NVIDIA A100-SXM4-40GB"), 0);
+	} else {
+		check_int("GA100 without the image is refused with the floor "
+		    "not enforced", probe(dev, "NVIDIA A100-SXM4-40GB"),
+		    ENXIO);
+		check_has("the GA100 line", last_log(), "needs the gsp_tu10x");
+		check_has("the GA100 line says it is not attaching", last_log(),
+		    NOT_ATTACHING);
+	}
+	devs[n++] = dev;
+
+	/* six paths, the GA100 among them only where the build lacks its image */
+	check_int("every refusal was counted once", get_int("refused_count"),
+	    before_count + (strcmp(NV_ARCH_FLOOR_MACHINE, "amd64") == 0 ? 5 : 6));
+	for (i = 0; i < n; i++)
+		release_dev(devs[i]);
+	*find_oid("enforce_floor")->int_ptr = 1;
+}
+
+/*
+ * hw.nvidia.enforce_floor is a loader tunable: the module registers it when
+ * it loads (the fake records the registration before main runs, as the
+ * loader reads the environment before any probe), and the variable it sets
+ * is the one the probe reads and the sysctl shows.
+ */
+static void
+test_tunable(void)
+{
+	struct _device *dev;
+	int *tunable = find_tunable("hw.nvidia.enforce_floor");
+
+	check_true(tunable != NULL,
+	    "hw.nvidia.enforce_floor is registered as a loader tunable");
+	if (tunable == NULL)
+		return;
+	check_true(tunable == find_oid("enforce_floor")->int_ptr,
+	    "the loader tunable sets the variable the sysctl shows");
+	check_true(find_tunable("hw.nvidia.no_such_tunable") == NULL,
+	    "an unknown tunable is not registered");
+	*tunable = 0;
+	dev = make_dev(0x10de, 0x1e84, 76, 0, 0, 0x164000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	check_int("a tunable of 0 lets a below-floor GPU attach",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), 0);
+	*tunable = 1;
+	check_int("a tunable of 1 refuses the same GPU",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
+	release_dev(dev);
 }
 
 /*
@@ -1282,6 +1467,16 @@ test_overflow_verdict(void)
 	check_int("the 17th device refused again",
 	    probe(dev[NV_ARCH_FLOOR_MAX_REFUSED], "NVIDIA T"), ENXIO);
 	check_int("the changed verdict of the 17th device is logged",
+	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
+	/* the 17th device was in the table: it is not counted a second time
+	 * (a table of the published size only would count it again) */
+	check_int("the 17th device is not counted twice", get_int("refused_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 2);
+	/* and a third probe with the same verdict logs nothing: the verdict
+	 * was stored, not forgotten */
+	check_int("the 17th device refused a third time",
+	    probe(dev[NV_ARCH_FLOOR_MAX_REFUSED], "NVIDIA T"), ENXIO);
+	check_int("the same verdict of the 17th device is not logged again",
 	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
 	check_has("the changed verdict is below-floor", last_log(),
 	    "is TU10x");
@@ -1333,6 +1528,8 @@ main(void)
 	test_map_fails();
 	test_map_attribute();
 	test_enforce();
+	test_enforce_off_other_refusals();
+	test_tunable();
 	test_overflow_verdict();
 	/* the tests below count the log lines from the first one */
 	fake_log_count = 0;

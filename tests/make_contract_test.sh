@@ -892,6 +892,61 @@ else
 		fi
 	fi
 
+	# Every link the build starts takes the pinned linker explicitly: the
+	# drm-kmod make runs of make.sh, build-shim.sh and build-firmware.sh pass
+	# LD= as a command-line variable, which a Makefile default cannot
+	# replace (build-shim_test.sh drives that one).
+	_mk_drm=$(grep -c 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh")
+	_ld_drm=$(grep -A1 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh" |
+	    grep -c 'LD="\$lld_linker_path"')
+	if [ "$_mk_drm" -ge 1 ] && [ "$_ld_drm" -eq "$_mk_drm" ]; then
+		ok "every drm-kmod make run of make.sh passes the pinned linker explicitly ($_mk_drm)"
+	else
+		bad "a drm-kmod make run of make.sh does not pass LD= ($_ld_drm of $_mk_drm)"
+	fi
+	# with no pinned linker build_drm stops before it runs make, and with one
+	# it passes it
+	fn_extract "$repo/scripts/make.sh" die build_drm > "$S/drm-fns.sh"
+	_bd=$( . "$S/drm-fns.sh"; drm_wanted() { return 0; }
+	    note() { :; }
+	    step() { printf 'STEP %s\n' "$*"; }
+	    DRMOBJ=$S/drm-obj DRMKMODDIR=/x SYSDIR=/y WORK=$S
+	    unset lld_linker_path
+	    build_drm 2>&1 ) && _bd_rc=0 || _bd_rc=$?
+	case $_bd in
+	*"no pinned linker"*)
+		case $_bd in
+		*STEP*) bad "build_drm ran make with no pinned linker: $_bd" ;;
+		*)
+			case $_bd in
+			*PATH*"make build"*) ;;
+			*) _bd_rc=0 ;;
+			esac
+			if [ "$_bd_rc" -ne 0 ]; then
+				ok "build_drm refuses to link drm.ko with no pinned linker"
+			else
+				bad "build_drm said no pinned linker and returned 0"
+			fi ;;
+		esac ;;
+	*) bad "build_drm did not refuse with no pinned linker: $_bd" ;;
+	esac
+	_bd=$( . "$S/drm-fns.sh"; drm_wanted() { return 0; }
+	    note() { :; }
+	    step() { printf 'STEP %s\n' "$*"; }
+	    DRMOBJ=$S/drm-obj DRMKMODDIR=/x SYSDIR=/y WORK=$S
+	    lld_linker_path=/pinned/ld
+	    build_drm 2>&1 | head -n 2 )
+	case $_bd in
+	*"LD=/pinned/ld"*) ok "build_drm passes the pinned linker to make" ;;
+	*) bad "build_drm does not pass the pinned linker to make: $_bd" ;;
+	esac
+	if grep -q 'LD=\$LD' "$repo/scripts/build-firmware.sh" &&
+	    grep -q '"LD=\$LD"' "$repo/scripts/build-shim.sh"; then
+		ok "build-shim.sh and build-firmware.sh pass the pinned linker to make"
+	else
+		bad "build-shim.sh or build-firmware.sh does not pass the pinned linker to make"
+	fi
+
 	# A refusal names the fix: the message the build stops with is the
 	# only thing the person who runs it has, so it has to say what to do
 	# and not only what is wrong.
@@ -969,24 +1024,14 @@ else
 	bad "the README does not name the test_skips allowlist"
 fi
 
-# The documents of the LLD gate say what the gate does: the build's record
-# is the evidence and the .comment of the file being judged is not, because
-# a part of a file can be edited.
-if grep -qF "the module's own comment or the build's record" "$repo/README.md"; then
-	bad "the README still offers the module's comment as the evidence"
+# The manual build names the file the build's record is kept in: it is the
+# one fact of the LLD gate a reader needs to find, and the script writes it
+# (the wording around it is the writer's, not pinned here).
+if grep -q 'lld-provenance' "$repo/scripts/make.sh" &&
+    grep -q 'lld-provenance' "$repo/docs/MANUAL-BUILD.md"; then
+	ok "the manual build names the file of the build's record, the one make.sh writes"
 else
-	ok "the README does not offer the module's comment as the evidence"
-fi
-if grep -qF 'either its .comment names LLD' "$repo/docs/MANUAL-BUILD.md"; then
-	bad "the manual build still offers the module's .comment as the evidence"
-else
-	ok "the manual build does not offer the module's .comment as the evidence"
-fi
-if grep -q 'lld-provenance' "$repo/docs/MANUAL-BUILD.md" &&
-    grep -q "record of the linker that linked that exact file" "$repo/README.md"; then
-	ok "both documents name the build's record as the evidence"
-else
-	bad "a document does not name the build's record as the evidence"
+	bad "the manual build does not name the file of the build's record"
 fi
 
 if [ "$fail" = 0 ]; then

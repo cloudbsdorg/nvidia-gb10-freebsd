@@ -643,12 +643,15 @@ arch_floor_table() {
 	/^[ \t]*\*/ { next }
 	# A macro definition names the row macro; it is not a row either.
 	/^#define/ { next }
-	# Any line that names the row macro is a row: a row that is not
-	# indented, one with a space after the macro name and one whose
-	# fields are wrong are all rows the reader did not understand, and
-	# the reader says so instead of dropping the row and answering about
-	# a table it did not read.
-	/ROW/ {
+	# A line that starts with the row macro is a row, indented or not: a
+	# row that is not indented, one with a space after the macro name and
+	# one whose fields are wrong are all rows the reader did not
+	# understand, and the reader says so instead of dropping the row and
+	# answering about a table it did not read.  A line that only has the
+	# letters ROW inside (a word, a name, a comment) is not a row; a row
+	# whose macro name is misspelt is not seen here and is caught by the
+	# count of rows the header declares.
+	/^[ \t]*ROW[ \t]*\(/ {
 		line = $0
 		if (line !~ /^[ \t]+ROW\(/) {
 			bad("a row that is not an indented row")
@@ -1827,11 +1830,12 @@ build_drm() {
 		note "build: the packaged drm.ko is used; drm.ko and dmabuf.ko are not built here"
 		return 0
 	fi
+	[ -n "${lld_linker_path:-}" ] || die "no pinned linker for drm.ko. Put /usr/bin ahead of /usr/local/bin in PATH so the base ld.lld is found, then run make build again."
 	mkdir -p -- "$DRMOBJ"
 	step drm-obj env MAKEOBJDIRPREFIX="$DRMOBJ" /usr/bin/make -C "$DRMKMODDIR" \
-	    SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= obj
+	    LD="$lld_linker_path" SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= obj
 	step drm env MAKEOBJDIRPREFIX="$DRMOBJ" /usr/bin/make -C "$DRMKMODDIR" \
-	    SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= -j "$(sysctl -n hw.ncpu)" all
+	    LD="$lld_linker_path" SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= -j "$(sysctl -n hw.ncpu)" all
 	for _k in drm dmabuf; do
 		_f=$(find "$DRMOBJ" -name "$_k.ko" -type f | sed -n 1p)
 		[ -n "$_f" ] || die "build: $_k.ko not found under $DRMOBJ"

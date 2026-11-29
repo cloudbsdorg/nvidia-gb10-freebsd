@@ -100,7 +100,9 @@ plant_accepted ordinary-identifier "$M"
 # a published family value that is not a chip family
 for _v in ga10xxx ga1 ga10-beta; do
 	M=$(copy_core "plant-value-$_v")
-	sed -i '' "s/{ \"GB20x\", 0xCA6F/{ \"$_v\", 0xCA6F/" "$M/nvrm_table.c"
+	# no sed -i: its argument differs between BSD and GNU sed
+	sed "s/{ \"GB20x\", 0xCA6F/{ \"$_v\", 0xCA6F/" "$M/nvrm_table.c" > "$M/nvrm_table.c.new" &&
+	    mv "$M/nvrm_table.c.new" "$M/nvrm_table.c"
 	if cmp -s "$CORE/nvrm_table.c" "$M/nvrm_table.c"; then
 		bad "lint plant: the family value $_v was not planted"
 		continue

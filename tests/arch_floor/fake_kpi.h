@@ -110,9 +110,7 @@ void fake_pci_disable_io(device_t, int);
 #define pci_enable_io(d, s)		fake_pci_enable_io((d), (s))
 #define pci_disable_io(d, s)		fake_pci_disable_io((d), (s))
 
-void *fake_pmap_mapdev(uintptr_t, size_t);
 void fake_pmap_unmapdev(void *, size_t);
-#define pmap_mapdev(pa, len)		fake_pmap_mapdev((pa), (len))
 #define pmap_unmapdev(va, len)		fake_pmap_unmapdev((va), (len))
 
 /*
@@ -121,7 +119,9 @@ void fake_pmap_unmapdev(void *, size_t);
  * them: the test checks which one the driver asked for, not what the
  * machine calls it.
  */
+#ifndef FAKE_NO_MEMATTR_DEVICE
 #define VM_MEMATTR_DEVICE	0x4444
+#endif
 #define VM_MEMATTR_UNCACHEABLE	0x4445
 #define VM_MEMATTR_WRITE_BACK	0x4446
 
@@ -141,6 +141,16 @@ void *fake_vm_phys_paddr_to_vm_page(uintptr_t);
 int fake_device_printf(device_t, const char *, ...)
     __attribute__((format(printf, 2, 3)));
 #define device_printf			fake_device_printf
+
+/*
+ * Loader tunables: the real TUNABLE_INT registers the variable to be set
+ * from the kernel environment when the module loads, before any probe.  The
+ * fake records what was registered and the test plays the loader.
+ */
+void fake_tunable_register(const char *, int *);
+#define TUNABLE_INT(name, ptr) \
+	static void __attribute__((constructor)) fake_tunable_ctor(void) \
+	{ fake_tunable_register((name), (ptr)); }
 
 /* mutex, kernel, malloc */
 struct mtx {

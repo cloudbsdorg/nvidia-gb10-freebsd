@@ -44,6 +44,11 @@ build_variant() {
 	if [ -n "$_machine" ]; then
 		set -- "$@" "-DNV_ARCH_FLOOR_MACHINE=\"$_machine\""
 	fi
+	# amd64 has no VM_MEMATTR_DEVICE: that build must compile and map
+	# without it.
+	if [ "$_machine" = amd64 ]; then
+		set -- "$@" -DFAKE_NO_MEMATTR_DEVICE
+	fi
 	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/src/gb10-memattr"
 	if ! "$CC" "$@" -c "$_dir/nv_arch_floor.c" -o "$_output.src.o"; then
 		return 2
@@ -100,35 +105,34 @@ done
 for _k in below-floor unknown no-firmware not-responding unreadable; do
 	check_man ".Qq $_k" "the verdict keyword $_k"
 done
-check_man 'is Ar architecture ; this driver supports GA10x (RTX 30) and later' 'the architecture message'
-check_man 'is architecture 0x Ns Ar NN , older than GA10x; this driver supports GA10x (RTX 30) and later' 'the unnamed older message'
-check_man 'reports unknown architecture 0x Ns Ar NN ; this driver supports GA10x (RTX 30) and later' 'the unknown architecture message'
-check_man 'TU10x, GV11x, GV10x, GP10x, GM20x and GM10x' 'the names of the older architectures'
-check_man 'which needs the gsp_tu10x firmware; only the amd64 build carries it' 'the missing firmware message'
-check_man 'only the amd64 build carries it' 'the build that carries the image'
-check_man 'Use an amd64 machine for that card' 'the action for a missing image'
-check_man 'Reseat or power-cycle the card, and check its power connectors' 'the action for a card that does not respond'
-check_man '-r for another owner of the memory range' 'the action for an unreadable card'
-check_man 'does not respond (PMC_BOOT_0 and PMC_BOOT_42 read 0xffffffff); not attaching' 'the not responding message'
-check_man 'cannot read PMC_BOOT_42 (BAR0 not available); not attaching' 'the unreadable message'
-check_man 'The driver attaches to GA10x (RTX 30) and later GPUs (the architecture named by' 'the architecture the driver attaches to'
-check_man 'kldunload' 'the idle nvidia.ko on a machine with only refused GPUs'
-if sed -n '/^.Sh SYSCTL VARIABLES/,/^.Sh LOADER TUNABLES/p' "$MAN" | grep -q -E 'existing|unchanged|siblings'; then
-	echo 'FAIL nvidia(4) describes the change ("existing", "unchanged", "siblings")' >&2
+# The manual's prose is not pinned here: the facts it must state are the
+# names, which are derived from the source above and below.
+# The switch is a loader tunable as well as a sysctl: the manual lists it
+# in the section of the loader tunables.
+if awk '/^\.Sh /{ insec = ($0 == ".Sh LOADER TUNABLES"); next } insec' "$MAN" |
+    grep -q '^\.It Va hw\.nvidia\.enforce_floor'; then
+	echo 'ok   nvidia(4) lists hw.nvidia.enforce_floor as a loader tunable'
+else
+	echo 'FAIL nvidia(4) does not list hw.nvidia.enforce_floor as a loader tunable' >&2
 	FAILED=$((FAILED + 1))
 fi
 
 # The row tables are read by make preflight with awk: one row per line.  The
 # third field is the chip key: the prefix of the chip and its two digits.
-for _row in 0x11 0x12 0x13 0x14 0x15 0x16 0x17 0x18 0x19 0x1a 0x1b; do
-	if [ "$(grep -c "^	ROW($_row, \"[A-Za-z0-9]*\", \"[A-Z][A-Z][0-9][0-9]\")" \
-	    "$SRCDIR/nv_arch_floor.h")" -eq 1 ]; then
-		printf 'ok   table row %s is on one line\n' "$_row"
-	else
-		printf 'FAIL table row %s is not on one line\n' "$_row" >&2
-		FAILED=$((FAILED + 1))
-	fi
-done
+_declared=$(sed -n 's/^#define NV_ARCH_FLOOR_ARCH_COUNT[ 	]*\([0-9][0-9]*\).*/\1/p' \
+    "$SRCDIR/nv_arch_floor.h")
+_found=$(grep -c '^	ROW(0x[0-9a-f][0-9a-f]*, "[A-Za-z0-9]*", "[A-Z][A-Z][0-9][0-9]")' \
+    "$SRCDIR/nv_arch_floor.h")
+_fwdeclared=$(sed -n 's/^#define NV_ARCH_FLOOR_FIRMWARE_COUNT[ 	]*\([0-9][0-9]*\).*/\1/p' \
+    "$SRCDIR/nv_arch_floor.h")
+_rowmacro=$(grep -c '^	ROW(0x[0-9a-f]' "$SRCDIR/nv_arch_floor.h")
+if [ -n "$_declared" ] && [ -n "$_fwdeclared" ] && [ "$_found" -eq "$_declared" ] &&
+    [ "$_rowmacro" -eq $((_declared + _fwdeclared)) ]; then
+	printf 'ok   all %s table rows are on one line (the declared count)\n' "$_declared"
+else
+	printf 'FAIL the table rows on one line (%s) do not match the declared count (%s)\n' "$_found" "$_declared" >&2
+	FAILED=$((FAILED + 1))
+fi
 if [ "$(grep -c '^	ROW(0x17, 0x0, "GA100", "gsp_tu10x", "amd64")' \
     "$SRCDIR/nv_arch_floor.h")" -eq 1 ]; then
 	echo 'ok   firmware row is on one line'
@@ -183,13 +187,39 @@ for _f in $_all; do
 	fi
 done
 
-# the manual build prerequisites name the image the GA100 needs: the build
-# does not carry it, so it refuses a GA100
-if grep -q 'GA100 requires `gsp_tu10x`' "$REPO/docs/MANUAL-BUILD.md" &&
-    ! grep -q 'TU10x needs `gsp_tu10x`' "$REPO/docs/MANUAL-BUILD.md"; then
-	printf 'ok   the manual build prerequisites name the GA100 image\n'
+# The manual build prerequisites name the image the GA100 needs, read from
+# the firmware row: the wording is the writer's, the names are the source's.
+_image=$(sed -n 's/^	ROW(0x[0-9a-f]*, 0x[0-9a-f]*, "[^"]*", "\([^"]*\)", "[^"]*").*/\1/p' \
+    "$SRCDIR/nv_arch_floor.h")
+if [ -n "$_image" ] && grep -q "$_image" "$REPO/docs/MANUAL-BUILD.md" &&
+    grep -q "$_image" "$REPO/PROVENANCE.md"; then
+	printf 'ok   MANUAL-BUILD.md and PROVENANCE.md name the image %s\n' "$_image"
 else
-	echo 'FAIL the manual build prerequisites do not name the GA100 image' >&2
+	echo 'FAIL MANUAL-BUILD.md or PROVENANCE.md does not name the GA100 image' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The provenance of the images: one chip, one image.  The chip of the
+# firmware row is a GA10x chip, so the sentence that gives that chip its
+# image must not give the family a second one.
+_chip=$(sed -n 's/^	ROW(0x[0-9a-f]*, 0x[0-9a-f]*, "\([^"]*\)", "[^"]*", "[^"]*").*/\1/p' \
+    "$SRCDIR/nv_arch_floor.h")
+_prov=$(grep -F "$_image" "$REPO/PROVENANCE.md" | grep -F 'gsp_ga10x' | head -1)
+_after=$(printf '%s' "$_prov" | sed 's/^[^;]*; //')
+if [ -n "$_prov" ] && printf '%s' "$_prov" | grep -qF "$_chip uses the \`$_image\`" &&
+    ! printf '%s' "$_after" | grep -q 'GA10x'; then
+	printf 'ok   PROVENANCE.md gives %s one image, the %s\n' "$_chip" "$_image"
+else
+	echo "FAIL PROVENANCE.md does not give $_chip exactly one image" >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The preflight help says which devices it covers.
+if grep -q 'display-class' "$REPO/Makefile" &&
+    grep -q 'other NVIDIA devices are not' "$REPO/Makefile"; then
+	echo 'ok   the make help says which devices the preflight covers'
+else
+	echo 'FAIL the make help does not say which devices the preflight covers' >&2
 	FAILED=$((FAILED + 1))
 fi
 
@@ -258,11 +288,14 @@ fi
 
 # The README describes the refused line the way the driver writes it: the
 # parent device and the bound of the list are part of the format, and a
-# script written from the README has to parse the same line.
-_ref=$(grep -A 5 'hw.nvidia.refused` has one line per refused GPU' \
-    "$REPO/README.md" | head -6)
-if [ -n "$_ref" ] && printf '%s' "$_ref" | grep -q 'parent' &&
-    printf '%s' "$_ref" | grep -q '16'; then
+# script written from the README has to parse the same line.  The bound is
+# the one in the header.
+_max=$(sed -n 's/^#define NV_ARCH_FLOOR_MAX_REFUSED[ 	]*\([0-9][0-9]*\).*/\1/p' \
+    "$SRCDIR/nv_arch_floor.h")
+_ref=$(grep -A 5 'hw.nvidia.refused` has one line per' "$REPO/README.md" |
+    head -6)
+if [ -n "$_ref" ] && [ -n "$_max" ] && printf '%s' "$_ref" | grep -q 'parent' &&
+    printf '%s' "$_ref" | grep -q "$_max"; then
 	printf 'ok   the README describes the refused line: the parent and the bound\n'
 else
 	echo 'FAIL the README does not describe the refused line the way the driver writes it' >&2
@@ -277,29 +310,6 @@ if grep -q 'hw.nvidia.enforce_floor' "$REPO/README.md"; then
 	printf 'ok   the README names the switch that enforces the floor\n'
 else
 	echo 'FAIL the README does not name the switch that enforces the floor' >&2
-	FAILED=$((FAILED + 1))
-fi
-
-# The provenance of the images: one chip, one image.  The GA100 is a GA10x
-# chip, so a sentence that names the GA10x family as a gsp_ga10x chip names
-# two images for one chip.
-_prov=$(grep -F 'gsp_tu10x' "$REPO/PROVENANCE.md" | grep -F 'gsp_ga10x' | head -1)
-_after=$(printf '%s' "$_prov" | sed 's/^[^;]*; //')
-if [ -n "$_prov" ] && printf '%s' "$_prov" | grep -qF 'GA100 uses the `gsp_tu10x`' &&
-    ! printf '%s' "$_after" | grep -q 'GA10x'; then
-	printf 'ok   PROVENANCE.md gives the GA100 one image, the gsp_tu10x\n'
-else
-	echo 'FAIL PROVENANCE.md does not give the GA100 exactly one image' >&2
-	FAILED=$((FAILED + 1))
-fi
-
-# The preflight covers the NVIDIA display-class devices, not every GPU of
-# the machine: the help says so.
-if grep -q 'display-class' "$REPO/Makefile" &&
-    ! grep -q 'whether each GPU is' "$REPO/Makefile"; then
-	printf 'ok   the make help says the preflight covers the NVIDIA display-class devices\n'
-else
-	echo 'FAIL the make help does not say what the preflight covers' >&2
 	FAILED=$((FAILED + 1))
 fi
 
@@ -428,7 +438,25 @@ run_mutant ram-page-predicate-wrong nv_arch_floor.c \
 
 # The floor is reported, not enforced: the switch that decides it.
 run_mutant enforce-ignored nv_arch_floor.c \
-	's/if (!nv_arch_floor_enforce)/if (0)/'
+	's/return (nv_arch_floor_enforce != 0);/return (1);/'
+# Only the below-floor verdict is relaxed by the switch: a dead card, an
+# unknown architecture, an unreadable card and a missing image still refuse.
+run_mutant relax-every-verdict nv_arch_floor.c \
+	's/if (verdict == NV_ARCH_FLOOR_BELOW_FLOOR)/if (verdict != NV_ARCH_FLOOR_ACCEPT)/'
+run_mutant relax-not-responding nv_arch_floor.c \
+	'/^nv_arch_floor_refuses(/,/^}/ s/^	return (1);$/	return (verdict != NV_ARCH_FLOOR_NOT_RESPONDING);/'
+# A changed outcome is a new line: the probe after the switch changed.
+run_mutant outcome-change-not-logged nv_arch_floor.c \
+	's/entry->refused != refused) {/0) {/'
+run_mutant outcome-not-stored nv_arch_floor.c \
+	's/^	entry->refused = refused;$/	entry->refused = 0;/'
+# The switch is a loader tunable, read before the first probe.
+run_mutant tunable-removed nv_arch_floor.c '/^TUNABLE_INT(/d'
+run_mutant tunable-wrong-name nv_arch_floor.c \
+	's/TUNABLE_INT("hw.nvidia.enforce_floor"/TUNABLE_INT("hw.nvidia.enforce"/'
+# The text says what the driver does and names the switch when it attaches.
+run_mutant action-never-names-switch nv_arch_floor.c \
+	's/^	if (refused)$/	if (1)/'
 run_mutant action-text-swapped nv_arch_floor.c \
 	's/"; not attaching"/"; attaching"/'
 

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * The architecture floor of nvidia.ko (Track #2457).  nvidia_pci_probe()
+ * The architecture floor of nvidia.ko.  nvidia_pci_probe()
  * calls nv_arch_floor_probe(), which reads PMC_BOOT_0 and PMC_BOOT_42 from
  * BAR0 the way NVIDIA's own attach path does a little later, and refuses
  * every GPU older than GA10x (RTX 30) with ENXIO, so the device stays unattached and
@@ -123,25 +123,52 @@ nv_arch_floor_keyword(enum nv_arch_floor_verdict verdict)
 }
 
 /*
- * Whether the driver acts on the floor: 1 refuses a GPU the floor refuses,
- * 0 reports it and lets the device attach.  The default is 0: the floor is
- * not enforced until a test boot has proved the register read on the
- * hardware (Track #2457).  A refusal that has never run on hardware can
- * take the user's GPU away, so the safe default is the behaviour of the
- * driver without the floor.  hw.nvidia.enforce_floor changes it.
+ * Whether the driver refuses a GPU that is older than the architecture
+ * floor: 1 refuses it, 0 reports it and lets the device attach.  The
+ * default is 0: the floor is not enforced until a test boot has proved the
+ * register read on the hardware.  A refusal that has never run on hardware
+ * can take the user's GPU away, so the safe default is the behaviour of the
+ * driver without the floor.
+ *
+ * The switch relaxes one verdict only: below-floor.  A device that does not
+ * respond, cannot be read, has an architecture the table does not know or
+ * lacks the firmware image of this build is refused whatever the switch
+ * says: those are not a judgement of the floor, they are a device the
+ * driver cannot run.
+ *
+ * hw.nvidia.enforce_floor is a loader tunable as well as a sysctl: the
+ * tunable is read when the module loads, before the first probe.
  */
 int nv_arch_floor_enforce = NV_ARCH_FLOOR_ENFORCE_DEFAULT;
+TUNABLE_INT("hw.nvidia.enforce_floor", &nv_arch_floor_enforce);
 
 /*
- * The end of the message: what the driver does with the device.  While the
- * floor is enforced the device does not attach; while it is not, it does.
- * The message says which, because the line is all the reader has.
+ * Whether a verdict refuses the device.  Only the below-floor verdict
+ * depends on the switch.
+ */
+static int
+nv_arch_floor_refuses(enum nv_arch_floor_verdict verdict)
+{
+	if (verdict == NV_ARCH_FLOOR_ACCEPT)
+		return (0);
+	if (verdict == NV_ARCH_FLOOR_BELOW_FLOOR)
+		return (nv_arch_floor_enforce != 0);
+	return (1);
+}
+
+/*
+ * The end of the message: what the driver did with the device, and for a
+ * below-floor GPU that attaches, the switch that decided it.  REFUSED is the
+ * outcome of the probe the line is about, not the value of the switch when
+ * the line is read: a line says what happened to that device.
  */
 static const char *
-nv_arch_floor_action_text(void)
+nv_arch_floor_action_text(int refused)
 {
-	return (nv_arch_floor_enforce ? "; not attaching" :
-	    "; the floor is not enforced, the device attaches");
+	if (refused)
+		return ("; not attaching");
+	return ("; hw.nvidia.enforce_floor is 0, so the architecture floor "
+	    "is only reported and the device attaches (1 refuses it)");
 }
 
 /*
@@ -234,8 +261,17 @@ void
 nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
     const char *name, uint16_t device_id, char *buf, size_t len)
 {
+	nv_arch_floor_format_outcome(decision,
+	    nv_arch_floor_refuses(decision->verdict), name, device_id, buf,
+	    len);
+}
+
+void
+nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
+    int refused, const char *name, uint16_t device_id, char *buf, size_t len)
+{
 	const char *who = name != NULL ? name : "NVIDIA GPU";
-	const char *action = nv_arch_floor_action_text();
+	const char *action = nv_arch_floor_action_text(refused);
 
 	if (len == 0)
 		return;
@@ -307,8 +343,17 @@ struct nv_arch_floor_refused {
 	char location[NV_ARCH_FLOOR_LOCATION_SIZE];
 	char parent[NV_ARCH_FLOOR_NAME_SIZE];
 	uint16_t device_id;
-	enum nv_arch_floor_verdict verdict;
-	char line[NV_ARCH_FLOOR_LINE_SIZE];
+	/*
+	 * What the line is made from, and the outcome of the probe it is
+	 * about (1 refused, 0 attached).  hw.nvidia.refused formats the line
+	 * from these when it is read.  The outcome is the one of the last
+	 * probe: a probe after hw.nvidia.enforce_floor changed records the
+	 * new outcome and logs it, so the line is current for the device.
+	 */
+	struct nv_arch_floor_decision decision;
+	int refused;
+	char name[NV_ARCH_FLOOR_DEVNAME_SIZE];
+	int has_name;
 };
 
 static struct mtx nv_arch_floor_mtx;
@@ -320,14 +365,28 @@ static struct nv_arch_floor_refused
 static int nv_arch_floor_nrefused;	/* entries in use */
 static int nv_arch_floor_refused_count;	/* recorded plus overflow */
 
+static void
+nv_arch_floor_fill(struct nv_arch_floor_refused *entry, uint16_t device_id,
+    const struct nv_arch_floor_decision *decision, int refused,
+    const char *name)
+{
+	entry->device_id = device_id;
+	entry->refused = refused;
+	entry->decision = *decision;
+	entry->has_name = (name != NULL);
+	strlcpy(entry->name, name != NULL ? name : "", sizeof(entry->name));
+}
+
 /*
  * Record a refusal.  Returns 1 when the refusal must be logged, 0 when this
  * location was already recorded with the same verdict.  A re-probe with a
- * different verdict replaces the entry and is logged again.
+ * different verdict, or another outcome (the switch changed between the
+ * probes), replaces the entry and is logged again.
  */
 static int
 nv_arch_floor_record(const char *location, const char *parent,
-    uint16_t device_id, enum nv_arch_floor_verdict verdict, const char *line)
+    uint16_t device_id, const struct nv_arch_floor_decision *decision,
+    int refused, const char *name)
 {
 	struct nv_arch_floor_refused *entry;
 	int changed, i, known;
@@ -345,17 +404,16 @@ nv_arch_floor_record(const char *location, const char *parent,
 			strlcpy(entry->location, location,
 			    sizeof(entry->location));
 			strlcpy(entry->parent, parent, sizeof(entry->parent));
-			entry->device_id = device_id;
-			entry->verdict = verdict;
-			strlcpy(entry->line, line, sizeof(entry->line));
+			nv_arch_floor_fill(entry, device_id, decision, refused,
+			    name);
 		}
 	} else {
 		entry = &nv_arch_floor_refused[i];
-		if (entry->verdict != verdict) {
-			entry->verdict = verdict;
-			entry->device_id = device_id;
+		if (entry->decision.verdict != decision->verdict ||
+		    entry->refused != refused) {
 			strlcpy(entry->parent, parent, sizeof(entry->parent));
-			strlcpy(entry->line, line, sizeof(entry->line));
+			nv_arch_floor_fill(entry, device_id, decision, refused,
+			    name);
 			changed = 1;
 		}
 	}
@@ -392,7 +450,8 @@ nv_arch_floor_forget(const char *location)
  * Map the BAR page the way the driver's own attach path maps it: through
  * the memory-attribute policy of src/gb10-memattr (gb10_memattr.h).  A
  * range of device memory is mapped with the device attribute
- * (VM_MEMATTR_DEVICE: Device-nGnRE on arm64, uncacheable on amd64), and a
+ * (VM_MEMATTR_DEVICE: Device-nGnRE on arm64; amd64 has no such constant and
+ * uses VM_MEMATTR_UNCACHEABLE), and a
  * range that mixes managed system RAM with device memory is refused: no
  * single attribute is right for both halves of it.
  *
@@ -429,7 +488,13 @@ nv_arch_floor_map(vm_paddr_t pa, vm_size_t size)
 	}
 	switch (attr) {
 	case GB10_ATTR_DEVICE:
+#ifdef VM_MEMATTR_DEVICE
 		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE));
+#else
+		/* amd64 has no device attribute: uncacheable is its device
+		 * mapping. */
+		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE));
+#endif
 	case GB10_ATTR_NORMAL_NC:
 		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE));
 	default: /* GB10_ATTR_INVALID */
@@ -500,6 +565,7 @@ nv_arch_floor_probe(device_t dev, const char *name)
 	uint32_t boot_0, boot_42;
 	uint16_t device_id;
 	device_t pdev;
+	int refused;
 
 	if (pci_get_vendor(dev) != NV_ARCH_FLOOR_NVIDIA_VENDOR)
 		return (ENXIO);
@@ -533,18 +599,20 @@ nv_arch_floor_probe(device_t dev, const char *name)
 		nv_arch_floor_forget(location);
 		return (0);
 	}
-	nv_arch_floor_format(&decision, name, device_id, line, sizeof(line));
-	if (nv_arch_floor_record(location, parent, device_id, decision.verdict,
-	    line))
+	refused = nv_arch_floor_refuses(decision.verdict);
+	nv_arch_floor_format_outcome(&decision, refused, name, device_id, line,
+	    sizeof(line));
+	if (nv_arch_floor_record(location, parent, device_id, &decision,
+	    refused, name))
 		device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\n", line);
 	/*
-	 * The floor is enforced or it is only reported.  While it is not
-	 * enforced (the default, until a test boot has proved the read on
-	 * the hardware) the device attaches: a refusal that has never run on
-	 * hardware can take the user's GPU away, and the verdict is in
-	 * hw.nvidia.refused and in the preflight either way.
+	 * Only the below-floor verdict is relaxed by hw.nvidia.enforce_floor:
+	 * while it is 0 (the default, until a test boot has proved the read
+	 * on the hardware) a GPU older than the floor attaches.  Every other
+	 * verdict refuses: a card that does not respond, cannot be read, has
+	 * an unknown architecture or lacks its firmware image cannot run.
 	 */
-	if (!nv_arch_floor_enforce)
+	if (!refused)
 		return (0);
 	return (ENXIO);
 }
@@ -573,6 +641,7 @@ static int
 nv_arch_floor_sysctl_refused(SYSCTL_HANDLER_ARGS)
 {
 	const struct nv_arch_floor_refused *entry;
+	char line[NV_ARCH_FLOOR_LINE_SIZE];
 	char *buf;
 	size_t used, room;
 	int error, i, n;
@@ -584,10 +653,13 @@ nv_arch_floor_sysctl_refused(SYSCTL_HANDLER_ARGS)
 	    i < NV_ARCH_FLOOR_MAX_REFUSED; i++) {
 		entry = &nv_arch_floor_refused[i];
 		room = NV_ARCH_FLOOR_REFUSED_BUF - used;
+		nv_arch_floor_format_outcome(&entry->decision, entry->refused,
+		    entry->has_name ? entry->name : NULL, entry->device_id,
+		    line, sizeof(line));
 		n = snprintf(buf + used, room, "%s%s %s 0x%04x %s %s",
 		    used > 0 ? "\n" : "", entry->location, entry->parent,
 		    (unsigned)entry->device_id,
-		    nv_arch_floor_keyword(entry->verdict), entry->line);
+		    nv_arch_floor_keyword(entry->decision.verdict), line);
 		if (n < 0 || (size_t)n >= room) {
 			used = NV_ARCH_FLOOR_REFUSED_BUF - 1;
 			break;
@@ -618,17 +690,17 @@ nv_arch_floor_sysctl_init(struct sysctl_ctx_list *ctx,
 	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "enforce_floor", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_WR,
 	    &nv_arch_floor_enforce, NV_ARCH_FLOOR_ENFORCE_DEFAULT,
-	    "Refuse a GPU whose architecture is below the floor (1) or report "
-	    "it and let the device attach (0, the default until a test boot "
-	    "has proved the read)");
+	    "Refuse a GPU older than the architecture floor (1) or report it "
+	    "and let the device attach (0, the default); a device that cannot "
+	    "run is refused either way. Also a loader tunable");
 	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "refused_count", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
 	    &nv_arch_floor_refused_count, 0,
-	    "GPUs the floor refuses at probe, including any that did not fit "
-	    "the list");
+	    "GPUs the probe flagged (refused, or below the floor and only "
+	    "reported), including any that did not fit the list");
 	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "refused", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE |
 	    CTLFLAG_DYN, NULL, 0, nv_arch_floor_sysctl_refused, "A",
-	    "GPUs the floor refuses at probe: location, parent, device id, "
-	    "verdict, reason");
+	    "GPUs the probe flagged: location, parent, device id, verdict, "
+	    "reason");
 }

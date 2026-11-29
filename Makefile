@@ -62,8 +62,9 @@ help:
 		"  make help             this message (default)" \
 		"  make purpose          print REPO_PURPOSE (for machines)" \
 		"  make preflight        what is missing, and whether each NVIDIA" \
-		"                        display-class GPU is supported (JSON=1:" \
-		"                        JSON)" \
+		"                        graphics card (PCI display-class device) is" \
+		"                        supported; other NVIDIA devices are not" \
+		"                        listed (JSON=1: JSON)" \
 		"  make install-prereqs  packages, NVIDIA sources (licence shown)," \
 		"                        FreeBSD and drm-kmod sources (deps," \
 		"                        install-deps: the same)" \

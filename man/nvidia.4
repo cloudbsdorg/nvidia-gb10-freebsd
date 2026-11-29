@@ -367,7 +367,11 @@ A GPU below that floor is reported under
 .Va hw.nvidia
 and refused at probe only when
 .Va hw.nvidia.enforce_floor
-is 1; a refused GPU has no
+is 1.
+A GPU the driver cannot run is refused whatever that switch says: one that does
+not respond, one whose registers cannot be read, one with an architecture the
+driver does not know and one whose firmware image the build lacks.
+A refused GPU has no
 .Va dev.nvidia.N
 tree, so the list is here:
 .Bl -tag -width indent
@@ -389,13 +393,20 @@ integer: 1 refuses it at probe, 0 reports it and lets the device attach.
 The default is 0 until a test boot has proved the register read that decides
 the floor on the hardware: a refusal that has never run on hardware can take
 the user's GPU away.
+The switch decides the below-floor verdict only; every other refusal stands
+with either value.
+It is also a loader tunable, so it can be set before the first probe.
+A device that attached stays listed as attached when the switch changes; the
+next probe of it records, and logs, the new outcome.
 With 1 the device has no
 .Va dev.nvidia.N
 tree and the line in
 .Va hw.nvidia.refused
 is a refusal; with 0 the same line is a report and the device attaches.
 .It Va hw.nvidia.refused_count
-The number of GPUs below the floor, as an integer: the ones listed in
+The number of GPUs the probe flagged, as an integer: those it refused and
+those below the floor that it only reported.
+They are the ones listed in
 .Va hw.nvidia.refused
 plus any that did not fit that list, which holds 16.
 A GPU that is probed again counts once: the driver remembers the
@@ -405,8 +416,8 @@ Past 64 refused locations the count can overstate the number of refused
 GPUs: a location that is not remembered is counted again on every probe
 and is never counted down.
 .It Va hw.nvidia.refused
-One line per refused GPU, lines joined by a newline, an empty string when none
-was refused:
+One line per flagged GPU, refused or only reported, lines joined by a newline,
+an empty string when none was flagged:
 the PCI selector in the decimal form
 .Xr pciconf 8
 prints,
@@ -426,6 +437,16 @@ and
 .El
 .Sh LOADER TUNABLES
 .Bl -tag -width indent
+.It Va hw.nvidia.enforce_floor
+1 refuses a GPU older than GA10x (RTX 30) at probe, 0 (the default) reports it
+and lets it attach.
+It is read when the module loads, so it applies to the first probe; the
+variable of the same name can be changed later with
+.Xr sysctl 8 .
+Set it in
+.Xr loader.conf 5
+as
+.Dq hw.nvidia.enforce_floor="1" .
 .It Va hw.nvidia.registry.EnableGpuFirmware
 0 turns the GSP firmware off, 1 turns it on, 2 (the default) applies the
 driver's own policy.
@@ -540,11 +561,13 @@ The messages above that name an architecture end with
 .Qq \&; not attaching
 when the floor is enforced
 .Pq Va hw.nvidia.enforce_floor Ns = 1
-and with
-.Qq \&; the floor is not enforced, the device attaches
+and, for a GPU below the floor only, with
+.Qq \&; hw.nvidia.enforce_floor is 0, so the architecture floor is only reported and the device attaches (1 refuses it)
 when it is not
 .Pq Va hw.nvidia.enforce_floor Ns = 0 ,
 which is the default.
+The other messages always end with
+.Qq \&; not attaching .
 .Sh SEE ALSO
 .Xr nvidia_drm_render 4 ,
 .Xr nvidia_linux 4 ,
