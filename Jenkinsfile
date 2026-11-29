@@ -19,6 +19,11 @@
 // are fetched by scripts/fetch-sources.sh (pinned tag and commit in SOURCES,
 // checked), and run-suites.sh refuses to start without them.
 //
+// The kernel sys/ tree the suites compile against is the node's own
+// /usr/src/sys when it fits the running kernel, else the commit of
+// cloudbsd-src pinned in SOURCES, fetched by scripts/fetch-sys.sh (sys/ only).
+// A branch without the runner files fails at once and says so.
+//
 // Results: results/<suite>.log (the suite's own "ok"/"FAIL" lines) and
 // results/summary.json (per suite: status, ok, fail, exit code; plus arch).
 // No GitHub Actions: Jenkins is the only runner.
@@ -65,11 +70,38 @@ pipeline {
                 sh '''
                     set -eu
                     mkdir -p "$TMPDIR" "$GB10_WORK" results
-                    [ -d /usr/src/sys ] || { echo "no /usr/src/sys on this node" >&2; exit 1; }
+                    for f in tests/run_suites_test.sh scripts/run-suites.sh scripts/fetch-sys.sh tests/fetch-sys_test.sh; do
+                        [ -f "$f" ] || { echo "$f is missing: this branch predates the suite runner" >&2; exit 1; }
+                    done
                     git rev-parse HEAD > results/commit.txt
                     sh scripts/fetch-sources.sh "$GB10_WORK/sources"
                 '''
+                // The kernel sys/ tree: the node's own /usr/src/sys when it
+                // fits, else the pinned one fetched from cloudbsd-src with
+                // its read-only deploy key. The log says which was used.
+                sh 'sh tests/fetch-sys_test.sh'
+                script {
+                    // Exit 3: the pinned tree is needed and a deploy key is
+                    // required. Only then is the credential bound, so a node
+                    // that has a fitting tree never needs it.
+                    def rc = sh(returnStatus: true,
+                                script: 'sh scripts/fetch-sys.sh --work "$GB10_WORK" > "$GB10_WORK/sysdir"')
+                    if (rc == 3) {
+                        withCredentials([sshUserPrivateKey(credentialsId: 'gh-cloudbsd-src', keyFileVariable: 'GB10_SYS_KEY')]) {
+                            sh 'sh scripts/fetch-sys.sh --work "$GB10_WORK" > "$GB10_WORK/sysdir"'
+                        }
+                    } else if (rc != 0) {
+                        error("scripts/fetch-sys.sh failed (exit ${rc}): see its lines above")
+                    }
+                }
                 sh 'sh tests/run_suites_test.sh'
+                script {
+                    env.SYSDIR = readFile("${env.GB10_WORK}/sysdir").trim()
+                    if (!env.SYSDIR) {
+                        error("scripts/fetch-sys.sh printed no SYSDIR: refusing to run the suites on a default tree")
+                    }
+                    echo "SYSDIR for the suites: ${env.SYSDIR}"
+                }
                 sh "sh scripts/run-suites.sh ${params.ALLOW_ABSENT ? '--allow-absent' : ''} ${params.ARCH} results"
             }
             post {

@@ -20,6 +20,8 @@
 #   SUITE_TIMEOUT   seconds per suite (default 3600); a suite that runs
 #                   longer is killed and recorded fail with exit 124
 #   SOURCES_FILE    the pins file read for ogkm_tag (default: SOURCES at the root)
+#   SYSDIR          the FreeBSD kernel sys/ tree the suites read (default: the
+#                   suites' own default); refused when it is not a sys tree
 #   OGKM            the NVIDIA open-gpu-kernel-modules tree (default: the
 #                   directory scripts/fetch-sources.sh makes under
 #                   $GB10_WORK/sources for the tag pinned in SOURCES)
@@ -75,6 +77,11 @@ if [ -z "${OGKM:-}" ]; then
 fi
 [ -d "$OGKM" ] || die "NVIDIA sources not found at $OGKM (run scripts/fetch-sources.sh)"
 export OGKM
+# SYSDIR, when set (scripts/fetch-sys.sh prints it), must be a sys tree: a
+# suite that reads it would otherwise fail with a message about a header.
+if [ -n "${SYSDIR:-}" ] && [ ! -f "$SYSDIR/sys/param.h" ]; then
+	die "SYSDIR $SYSDIR is not a FreeBSD sys tree (no sys/param.h); run scripts/fetch-sys.sh"
+fi
 
 tsv=$out/summary.tsv
 : > "$tsv"

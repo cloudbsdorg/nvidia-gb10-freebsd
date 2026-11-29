@@ -131,5 +131,16 @@ env -u OGKM GB10_WORK="$W/gw" SOURCES_FILE="$W/SOURCES.other" SUITES=a SUITE_DIR
 	sh "$RS" "$ARCH" "$W/r16" > "$W/out.other" 2>&1
 expect_rc "a tag whose tree was not fetched is refused" $? 2
 
+# SYSDIR (from scripts/fetch-sys.sh): a sys tree is accepted, anything else
+# is refused before a suite runs.
+mkdir -p "$W/sysok/sys"
+: > "$W/sysok/sys/param.h"
+run sysok SYSDIR="$W/sysok" SUITES=a SUITE_DIR=$W/s1 sh "$RS" "$ARCH" "$W/r17"
+expect_rc "a SYSDIR that is a sys tree is accepted" $? 0
+run sysbad SYSDIR="$W/no-such-sys" SUITES=a SUITE_DIR=$W/s1 sh "$RS" "$ARCH" "$W/r18"
+expect_rc "a SYSDIR that is not a sys tree is refused" $? 2
+grep -Fq "is not a FreeBSD sys tree" "$W/out.sysbad" && ok "the SYSDIR refusal names the problem" || bad "SYSDIR refusal message"
+[ ! -f "$W/r18/summary.json" ] && ok "no suite ran after the SYSDIR refusal" || bad "a suite ran with a bad SYSDIR"
+
 echo "failures: $FAILS"
 exit "$FAILS"
