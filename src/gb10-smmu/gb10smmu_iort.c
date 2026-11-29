@@ -38,7 +38,6 @@
  * fields themselves are what the node has to hold.
  */
 #define	IORT_RC_DATASIZE	20	/* root complex: to PasidCapabilities */
-#define	IORT_NC_DATASIZE	17	/* named component: to the limit */
 #define	IORT_SMMUV3_DATASIZE	52	/* SMMUv3: to IdMappingIndex */
 #define	IORT_RMR_DATASIZE	12	/* RMR: to RmrOffset */
 
@@ -362,19 +361,6 @@ iort_read_root_complex(ACPI_IORT_NODE *node, uint32_t off,
 }
 
 /*
- * iort_read_named_component - the data of a named component node.
- *
- * The data is bounded like every other node's.  What it holds is of no
- * interest to the parser, so only the error is of interest to the caller.
- */
-static int
-iort_read_named_component(ACPI_IORT_NODE *node, uint32_t off,
-    const void **datap, struct gb10smmu_iort_error *err)
-{
-	return (iort_nodedata(node, off, IORT_NC_DATASIZE, datap, err));
-}
-
-/*
  * iort_read_smmuv3 - the data of an SMMUv3 node.
  */
 static int
@@ -586,34 +572,33 @@ static int iort_pass1_mappings(struct iort_parse *p, uint32_t off,
 /*
  * iort_pass1_node - what one node says about the GPU.
  *
- * A root complex holds the GPU's mappings when it is on the GPU's PCI
- * segment; a named component holds them wherever it is.  Every other node
- * holds nothing.
+ * Only a PCI root complex on the GPU's PCI segment holds the GPU's
+ * mappings.  The question the parser is asked is a PCI requester ID, and
+ * the root complex is the node whose ID space is the PCI requester-ID
+ * space.
+ *
+ * A named component is not one: its ID space is a device ID space, a
+ * different one, and resolving a PCI requester ID through it would give
+ * the GPU the stream IDs of another device.  FreeBSD's own reader keeps
+ * the two spaces apart: iort_pci_rc_map() walks the root complexes and
+ * serves acpi_iort_map_pci_smmuv3(seg, rid, ...), while
+ * iort_named_comp_map() walks the named components and is keyed by the
+ * component's device name.
  */
 static int
 iort_pass1_node(struct iort_parse *p, uint32_t off, ACPI_IORT_NODE *node,
     ACPI_IORT_ID_MAPPING *maps)
 {
 	const ACPI_IORT_ROOT_COMPLEX *rc;
-	const void *data;
-	int is_holder = 0;
 	int error;
 
-	if (node->Type == ACPI_IORT_NODE_PCI_ROOT_COMPLEX) {
-		error = iort_read_root_complex(node, off, &rc, p->err);
-		if (error != 0)
-			return (error);
-		if (rc->PciSegmentNumber != p->query->seg)
-			return (0);	/* another segment's GPU */
-		is_holder = 1;
-	} else if (node->Type == ACPI_IORT_NODE_NAMED_COMPONENT) {
-		error = iort_read_named_component(node, off, &data, p->err);
-		if (error != 0)
-			return (error);
-		is_holder = 1;
-	}
-	if (!is_holder)
+	if (node->Type != ACPI_IORT_NODE_PCI_ROOT_COMPLEX)
 		return (0);
+	error = iort_read_root_complex(node, off, &rc, p->err);
+	if (error != 0)
+		return (error);
+	if (rc->PciSegmentNumber != p->query->seg)
+		return (0);	/* another segment's GPU */
 	return (iort_pass1_mappings(p, off, node, maps));
 }
 
@@ -800,8 +785,7 @@ iort_pass2(struct iort_parse *p)
  * iort_pass3_rmr - the RMR node's regions, if they are the GPU's.
  *
  * An RMR node names the node the reservation is for in its ID mapping: the
- * output reference is the root complex (or named component) the reserved
- * memory belongs to.
+ * output reference is the root complex the reserved memory belongs to.
  */
 static int
 iort_pass3_rmr(struct iort_parse *p, uint32_t off, ACPI_IORT_NODE *node,
@@ -886,8 +870,8 @@ iort_pass3(struct iort_parse *p)
  *
  *   1. the node that covers the GPU's segment and requester ID, and the
  *      SMMUv3 node its mappings lead to;
- *   2. every mapping of that node (and of every other node that covers the
- *      GPU's requester ID) that leads to that SMMU: the GPU's stream IDs,
+ *   2. every mapping of that node (and of every other root complex on the
+ *      GPU's segment) that leads to that SMMU: the GPU's stream IDs,
  *      all of them, not the first one found;
  *   3. the RMR nodes that reserve memory for the GPU's node.
  *

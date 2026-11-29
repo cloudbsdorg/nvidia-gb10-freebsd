@@ -26,6 +26,11 @@
  *       that are not in it
  *   (n) a chain of root complex and SMMU: the stream ID of the SMMUv3
  *   (o) the requester ID of the GPU picks the SMMU
+ *   (p) a named component is not a holder of the GPU's mappings: its ID
+ *       space is a device ID space, not the PCI requester-ID space
+ *
+ * Each case says how many checks it makes, and the test fails when a case
+ * makes another number: a case that checks nothing tests nothing.
  *
  * Run: sh tests/gb10smmu_test.sh (this file is built and run by it)
  */
@@ -185,6 +190,26 @@ add_root_complex(struct tbl *t, uint32_t seg, uint32_t in_base,
 	rc = (ACPI_IORT_ROOT_COMPLEX *)(t->buf + node_data(t, 20));
 	rc->PciSegmentNumber = seg;
 	rc->MemoryAddressLimit = 40;
+	node_map(t, off, in_base, id_count, out_base, out_ref);
+	node_end(t, off);
+	return (off);
+}
+
+/*
+ * A named component node with one mapping; the offset is returned.
+ *
+ * A named component holds a device ID space, not the PCI requester-ID
+ * space: the GPU is a PCI device, so only a root complex can hold its
+ * mappings.  The node's own data is the device object ID and the length of
+ * the memory the component can address; the parser does not use them.
+ */
+static uint32_t
+add_named_component(struct tbl *t, uint32_t in_base, uint32_t id_count,
+    uint32_t out_base, uint32_t out_ref)
+{
+	uint32_t off = node_new(t, ACPI_IORT_NODE_NAMED_COMPONENT);
+
+	node_data(t, 17);
 	node_map(t, off, in_base, id_count, out_base, out_ref);
 	node_end(t, off);
 	return (off);
@@ -712,47 +737,100 @@ case_rid_picks_smmu(void)
 }
 
 /*
+ * case_named_component - (p) a named component is not a holder of the
+ * GPU's mappings.
+ *
+ * The question the parser is asked is a PCI requester ID.  Only a PCI root
+ * complex on the GPU's segment holds that ID: a named component holds a
+ * device ID space, which is a different space.  FreeBSD's own reader keeps
+ * the two apart (iort_pci_rc_map() walks the root complexes and serves
+ * acpi_iort_map_pci_smmuv3(); iort_named_comp_map() walks the named
+ * components and is keyed by the device name), so a named component whose
+ * range covers the GPU's requester ID must not give the GPU that
+ * component's stream IDs.
+ */
+static void
+case_named_component(void)
+{
+	struct tbl t;
+	uint32_t smmu, rc, nc;
+
+	tbl_init(&t);
+	smmu = add_smmuv3(&t, 0x13000000);
+	/* The root complex holds the GPU: stream IDs 0x000-0x1ff. */
+	rc = add_root_complex(&t, 0, 0x000, 0x1ff, 0x000, smmu);
+	/* A named component whose range covers the GPU's requester ID and
+	 * whose stream IDs are another device's. */
+	nc = add_named_component(&t, 0x000, 0x1ff, 0x400, smmu);
+	tbl_end(&t);
+	CHECK(parse(&t, 64) == GB10SMMU_IORT_OK,
+	    "(p) the table with a named component parses");
+	CHECK(out.nsid == 1,
+	    "(p) the named component gives the GPU no stream-ID range");
+	CHECK(out.nsid == 1 && out.sid[0].lo == 0x000 &&
+	    out.sid[0].hi == 0x1ff, "(p) the stream IDs are the root complex's");
+	CHECK(out.holder_node == rc, "(p) the holder is the root complex");
+	CHECK(out.holder_node != nc,
+	    "(p) the named component is not the holder of the mappings");
+}
+
+/*
  * The cases, in the order the file's comment lists them.
+ *
+ * Each case says how many checks it makes, and the test fails when a case
+ * makes another number: a case that quietly checks nothing is a case that
+ * tests nothing, and the count is what says so.
  */
 static const struct {
 	const char	*what;		/* what the case is about */
+	int		checks;		/* how many checks it makes */
 	void		(*run)(void);	/* what it does */
 } cases[] = {
-	{ "(a) a valid table", case_valid },
-	{ "(b) a node that ends outside the table", case_bad_node },
-	{ "(c) a mapping array that does not fit in its node",
+	{ "(a) a valid table", 8, case_valid },
+	{ "(b) a node that ends outside the table", 2, case_bad_node },
+	{ "(c) a mapping array that does not fit in its node", 2,
 	    case_bad_mapping },
-	{ "(d) two SMMUv3 nodes, the GPU on the second one", case_two_smmus },
-	{ "(e) two mappings for the GPU: both are the GPU's",
+	{ "(d) two SMMUv3 nodes, the GPU on the second one", 4, case_two_smmus },
+	{ "(e) two mappings for the GPU: both are the GPU's", 3,
 	    case_two_mappings },
-	{ "(f) more RMR regions than the caller can hold",
+	{ "(f) more RMR regions than the caller can hold", 4,
 	    case_too_many_rmrs },
-	{ "(g) an RMR descriptor array that does not fit in its node",
+	{ "(g) an RMR descriptor array that does not fit in its node", 1,
 	    case_bad_rmr_array },
-	{ "(h) a malformed node before the RMR node",
+	{ "(h) a malformed node before the RMR node", 2,
 	    case_bad_node_before_rmr },
-	{ "(i) a requester ID that leads to two SMMUs",
+	{ "(i) a requester ID that leads to two SMMUs", 1,
 	    case_two_smmus_one_rid },
-	{ "(j) a table that claims more nodes than it holds",
+	{ "(j) a table that claims more nodes than it holds", 4,
 	    case_short_node_list },
-	{ "(k) a table that holds more nodes than it claims",
+	{ "(k) a table that holds more nodes than it claims", 2,
 	    case_long_node_list },
-	{ "(l) a mapping whose count leaves the ID space",
-	    case_bad_count },
-	{ "(m) the count is the number of IDs minus one", case_count_range },
-	{ "(n) a chain of root complex and SMMU", case_nested_chain },
-	{ "(o) the requester ID of the GPU picks the SMMU",
+	{ "(l) a mapping whose count leaves the ID space", 2, case_bad_count },
+	{ "(m) the count is the number of IDs minus one", 7, case_count_range },
+	{ "(n) a chain of root complex and SMMU", 6, case_nested_chain },
+	{ "(o) the requester ID of the GPU picks the SMMU", 7,
 	    case_rid_picks_smmu },
+	{ "(p) a named component is not a holder of the mappings", 5,
+	    case_named_component },
 };
 
 int
 main(void)
 {
 	size_t i;
+	int before, made;
 
 	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		printf("# %s\n", cases[i].what);
+		before = passed + failed;
 		cases[i].run();
+		made = passed + failed - before;
+		if (made != cases[i].checks) {
+			failed++;
+			printf("FAIL %s: the case made %d checks, not the %d "
+			    "it says it makes\n", cases[i].what, made,
+			    cases[i].checks);
+		}
 	}
 	printf("passed: %d failed: %d\n", passed, failed);
 	return (failed == 0 ? 0 : 1);
