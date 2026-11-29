@@ -448,9 +448,9 @@ run_mutant relax-not-responding nv_arch_floor.c \
 	'/^nv_arch_floor_refuses(/,/^}/ s/^	return (1);$/	return (verdict != NV_ARCH_FLOOR_NOT_RESPONDING);/'
 # A changed outcome is a new line: the probe after the switch changed.
 run_mutant outcome-change-not-logged nv_arch_floor.c \
-	's/entry->refused != refused) {/0) {/'
+	's/entry->not_attached != refused) {/0) {/'
 run_mutant outcome-not-stored nv_arch_floor.c \
-	's/^	entry->refused = refused;$/	entry->refused = 0;/'
+	's/^	entry->not_attached = refused;$/	entry->not_attached = 0;/'
 # The switch is a loader tunable, read before the first probe.
 run_mutant tunable-removed nv_arch_floor.c '/^TUNABLE_INT(/d'
 run_mutant tunable-wrong-name nv_arch_floor.c \

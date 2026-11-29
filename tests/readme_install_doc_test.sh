@@ -664,13 +664,13 @@ else
 fi
 
 # Status wording: not-yet-verified statuses stay not-yet-verified.
-# Vulkan has one status in the README: not verified, waiting for a test boot.
+# Vulkan has one status in the README: not tested on hardware since the BAR0 fix.
 # The status row says so and no line says Vulkan works.
 vk_works=$(grep -E '^\| Vulkan \(.*\) \| works' "$readme" | head -n 1)
 vk_row=$(grep -F '| Vulkan (' "$readme" | head -n 1)
 case $vk_row in
-*'waits for a test boot'*) ok "README status table says Vulkan waits for a test boot" ;;
-*) bad "README status table does not say Vulkan waits for a test boot: $vk_row" ;;
+*'not tested on hardware since'*) ok "README status table says Vulkan is not tested on hardware since the fix" ;;
+*) bad "README status table does not say Vulkan is not tested on hardware: $vk_row" ;;
 esac
 if [ -z "$vk_works" ]; then
 	ok "README has no line that says Vulkan works"
@@ -681,8 +681,8 @@ check "README does not name an internal test boot number" no_match 'test boot [0
 # The PRIME status is its own table row, not the Vulkan row.
 pr_row=$(grep -F '| Cross-GPU buffer import (PRIME)' "$readme" | head -n 1)
 case $pr_row in
-*'waits for a test boot'*) ok "README status table says PRIME import waits for a test boot" ;;
-*) bad "README status table does not say PRIME import waits for a test boot: $pr_row" ;;
+*'not tested on hardware yet'*) ok "README status table says PRIME import is not tested on hardware yet" ;;
+*) bad "README status table does not say PRIME import is not tested on hardware: $pr_row" ;;
 esac
 check "README names the Vulkan fix, not 'the latest fix'" no_match 'latest (Vulkan )?fix' "$readme"
 check "README says where to report problems" has 'so expect rough edges. Report them at' "$readme"

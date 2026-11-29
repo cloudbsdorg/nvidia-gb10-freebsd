@@ -6,7 +6,7 @@
  * calls nv_arch_floor_probe(), which reads PMC_BOOT_0 and PMC_BOOT_42 from
  * BAR0 the way NVIDIA's own attach path does a little later, and refuses
  * every GPU older than GA10x (RTX 30) with ENXIO, so the device stays unattached and
- * has no dev.nvidia tree.  Each refused device is recorded once and listed in
+ * has no dev.nvidia tree.  Each flagged device is recorded once and listed in
  * hw.nvidia.flagged; the decision itself is a pure function (see the header).
  */
 #include <sys/param.h>
@@ -72,7 +72,7 @@ static const struct nv_arch_floor_fw nv_arch_floor_fws[] = {
 
 /*
  * No keyword is longer than not-responding, which is what makes it the
- * bound of the keyword field of the refused buffer.  The asserts name the
+ * bound of the keyword field of the flagged buffer.  The asserts name the
  * longest keyword and not the bound (NV_ARCH_FLOOR_KEYWORD_MAX) on purpose:
  * a bound that is too small has to fail the test, which sees the truncated
  * list, and not the build, so that the test can prove it.
@@ -344,13 +344,13 @@ struct nv_arch_floor_flagged {
 	uint16_t device_id;
 	/*
 	 * What the line is made from, and the outcome of the probe it is
-	 * about (1 refused, 0 attached).  hw.nvidia.flagged formats the line
+	 * about (not_attached 1, attached 0).  hw.nvidia.flagged formats the line
 	 * from these when it is read.  The outcome is the one of the last
 	 * probe: a probe after hw.nvidia.enforce_floor changed records the
 	 * new outcome and logs it, so the line is current for the device.
 	 */
 	struct nv_arch_floor_decision decision;
-	int refused;
+	int not_attached;
 	/*
 	 * The line the probe logged, formatted once by
 	 * nv_arch_floor_format_outcome().  hw.nvidia.flagged prints this
@@ -375,7 +375,7 @@ nv_arch_floor_fill(struct nv_arch_floor_flagged *entry, uint16_t device_id,
 {
 	entry->device_id = device_id;
 	strlcpy(entry->line, line, sizeof(entry->line));
-	entry->refused = refused;
+	entry->not_attached = refused;
 	entry->decision = *decision;
 }
 
@@ -412,7 +412,7 @@ nv_arch_floor_record(const char *location, const char *parent,
 	} else {
 		entry = &nv_arch_floor_flagged[i];
 		if (entry->decision.verdict != decision->verdict ||
-		    entry->refused != refused) {
+		    entry->not_attached != refused) {
 			strlcpy(entry->parent, parent, sizeof(entry->parent));
 			nv_arch_floor_fill(entry, device_id, decision, refused,
 			    line);
@@ -424,7 +424,7 @@ nv_arch_floor_record(const char *location, const char *parent,
 }
 
 /*
- * Forget a location that attached: it is not a refused GPU any more.  It
+ * Forget a location that attached: it is not a flagged GPU any more.  It
  * leaves the table and flagged_count goes down by one.  A location that is
  * not in the table (past NV_ARCH_FLOOR_MAX_LOCATIONS) is not forgotten and
  * does not count down.
@@ -597,7 +597,7 @@ nv_arch_floor_probe(device_t dev, const char *name)
 	}
 	/* An accepted device is logged by the attach path that follows. */
 	if (decision.verdict == NV_ARCH_FLOOR_ACCEPT) {
-		/* it is not a refused GPU any more */
+		/* it is not a flagged GPU any more */
 		nv_arch_floor_forget(location);
 		return (0);
 	}
@@ -702,7 +702,7 @@ nv_arch_floor_sysctl_init(struct sysctl_ctx_list *ctx,
 	    "GPUs the probe flagged: location, parent, device id, verdict, "
 	    "reason");
 	/*
-	 * The names before November 2026: hw.nvidia.refused_count and
+	 * The names in earlier builds: hw.nvidia.refused_count and
 	 * hw.nvidia.refused.  They are the same values as flagged_count
 	 * and flagged, kept so a script written against them still works.
 	 */

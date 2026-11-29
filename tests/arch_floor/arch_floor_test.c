@@ -549,19 +549,19 @@ get_flagged(void)
 	memset(&req, 0, sizeof(req));
 	if (oid == NULL || oid->kind != 3 || oid->handler == NULL) {
 		test_failures++;
-		printf("FAIL sysctl refused is not a handler\n");
+		printf("FAIL sysctl flagged is not a handler\n");
 		return ("");
 	}
-	check_int("refused handler returns 0",
+	check_int("flagged handler returns 0",
 	    oid->handler(oid, NULL, 0, &req), 0);
 	check_true(req.outlen > 0 && req.out[req.outlen - 1] == '\0',
-	    "refused output is NUL terminated");
+	    "flagged output is NUL terminated");
 	return (req.out);
 }
 
-/* The line of the refused list that names LOCATION, or an empty string. */
+/* The line of the flagged list that names LOCATION, or an empty string. */
 static const char *
-refused_line(const char *location)
+flagged_line(const char *location)
 {
 	static char line[512];
 	const char *all, *s, *end;
@@ -779,7 +779,7 @@ test_accept(const char *label, uint16_t id, uint32_t boot_42, int bus)
 }
 
 /*
- * The refused list at its worst case: every one of the 16 entries as long
+ * The flagged list at its worst case: every one of the 16 entries as long
  * as the fields allow, so the buffer the list is written into has to hold
  * all of it.  The accounting of that buffer reserves
  * NV_ARCH_FLOOR_LOCATION_SIZE bytes for the location,
@@ -799,7 +799,7 @@ test_flagged_buffer(void)
 	char parent[NV_ARCH_FLOOR_NAME_SIZE];
 	char message[NV_ARCH_FLOOR_LINE_SIZE];
 	char want[512];
-	const char *refused;
+	const char *flagged;
 	int i, last, logs_before;
 
 	last = NV_ARCH_FLOOR_MAX_FLAGGED - 1;
@@ -834,14 +834,14 @@ test_flagged_buffer(void)
 	    NV_ARCH_FLOOR_LINE_SIZE - 1);
 	snprintf(want, sizeof(want), "%s %s 0x%04x %s %s", location, parent,
 	    0x2504, "not-responding", message);
-	refused = get_flagged();
-	check_int("the refused list holds every line", count_lines(refused),
+	flagged = get_flagged();
+	check_int("the flagged list holds every line", count_lines(flagged),
 	    NV_ARCH_FLOOR_MAX_FLAGGED);
-	check_int("the refused list holds every byte", (int)strlen(refused),
+	check_int("the flagged list holds every byte", (int)strlen(flagged),
 	    NV_ARCH_FLOOR_MAX_FLAGGED * (int)strlen(want) +
 	    NV_ARCH_FLOOR_MAX_FLAGGED - 1);
-	check_true(ends_with(refused, want),
-	    "the last line of the refused list is truncated");
+	check_true(ends_with(flagged, want),
+	    "the last line of the flagged list is truncated");
 	/*
 	 * The tables are global: let the devices attach again, so the tests
 	 * that follow see an empty list.
@@ -852,16 +852,16 @@ test_flagged_buffer(void)
 		check_int("the buffer test releases", probe(dev[i], name), 0);
 	}
 	fake_log_count = logs_before;
-	check_int("the refused list is empty again", get_int("flagged_count"),
+	check_int("the flagged list is empty again", get_int("flagged_count"),
 	    0);
-	check_str("the refused list is empty again", get_flagged(), "");
+	check_str("the flagged list is empty again", get_flagged(), "");
 }
 
 static void
 test_refusals(void)
 {
 	struct _device *dev;
-	const char *refused;
+	const char *flagged;
 	char want[512];
 
 	/* TU10x TU104 */
@@ -876,12 +876,12 @@ test_refusals(void)
 	check_str("TU10x log line", last_log(), want);
 	check_hygiene("TU10x", dev, 1);
 	check_int("flagged_count 1", get_int("flagged_count"), 1);
-	refused = get_flagged();
+	flagged = get_flagged();
 	snprintf(want, sizeof(want),
 	    "pci0:3:0:0 %s 0x1e84 below-floor "
 	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; "
 	    FLOOR_TAIL NOT_ATTACHING, parent_name(dev));
-	check_str("refused one line", refused, want);
+	check_str("flagged one line", flagged, want);
 
 	/* the same location again: one log line, one entry */
 	check_int("TU10x refused again",
@@ -899,12 +899,12 @@ test_refusals(void)
 	check_has("GP10x line", last_log(),
 	    "(0x1b80) is GP10x; " FLOOR_TAIL NOT_ATTACHING);
 	check_int("two locations count two", get_int("flagged_count"), 2);
-	refused = get_flagged();
-	check_int("two lines", count_lines(refused), 2);
+	flagged = get_flagged();
+	check_int("two lines", count_lines(flagged), 2);
 	snprintf(want, sizeof(want),
 	    "\npci0:4:0:0 %s 0x1b80 below-floor "
 	    "NVIDIA GeForce GTX 1080 (0x1b80)", parent_name(dev));
-	check_has("second line", refused, want);
+	check_has("second line", flagged, want);
 
 	/* AMODEL */
 	dev = make_dev(0x10de, 0x7777, 5, 0, 0, 0x1f4000a1, BOOT42(0x1f, 0),
@@ -1040,7 +1040,7 @@ test_overflow(void)
 	    before_count + NV_ARCH_FLOOR_MAX_FLAGGED + 3);
 }
 
-/* The refused list follows the device: a refusal that is accepted later
+/* The flagged list follows the device: a refusal that is accepted later
  * leaves the list, and a re-probe with another verdict replaces it. */
 static void
 test_reprobe(void)
@@ -1086,7 +1086,7 @@ test_reprobe(void)
 	    before_count + 1);
 	check_int("the second verdict is logged", fake_log_count,
 	    before_log + 2);
-	line = refused_line("pci0:41:0:0");
+	line = flagged_line("pci0:41:0:0");
 	check_has("the line says below-floor", line, "below-floor");
 	check_true(strstr(line, "unreadable") == NULL,
 	    "the old verdict is gone");
@@ -1128,7 +1128,7 @@ test_sysctls(void)
 }
 
 /*
- * Let the device attach again: the entry leaves the refused list, so that
+ * Let the device attach again: the entry leaves the flagged list, so that
  * the next test reads a list it can see.
  */
 static void
@@ -1287,8 +1287,8 @@ test_enforce(void)
 	 */
 	*find_oid("enforce_floor")->int_ptr = 1;
 	check_has("the listed line of an attached device still says it attaches",
-	    refused_line("pci0:55:0:0"), "the device attaches");
-	check_true(strstr(refused_line("pci0:55:0:0"), NOT_ATTACHING) == NULL,
+	    flagged_line("pci0:55:0:0"), "the device attaches");
+	check_true(strstr(flagged_line("pci0:55:0:0"), NOT_ATTACHING) == NULL,
 	    "the attached device is not listed as not attaching");
 	before_log = fake_log_count;
 	before_count = get_int("flagged_count");
@@ -1300,16 +1300,16 @@ test_enforce(void)
 	check_has("the logged line says it is not attaching", last_log(),
 	    NOT_ATTACHING);
 	check_has("the listed line follows the probe",
-	    refused_line("pci0:55:0:0"), NOT_ATTACHING);
+	    flagged_line("pci0:55:0:0"), NOT_ATTACHING);
 	check_int("the changed outcome does not count the GPU again",
 	    get_int("flagged_count"), before_count);
 	*find_oid("enforce_floor")->int_ptr = 0;
 	check_has("a refused device keeps saying it was refused after the "
-	    "switch is cleared", refused_line("pci0:55:0:0"), NOT_ATTACHING);
+	    "switch is cleared", flagged_line("pci0:55:0:0"), NOT_ATTACHING);
 	check_int("the GPU attaches when it is probed with the switch cleared",
 	    probe(reported, "NVIDIA GeForce RTX 2070 SUPER"), 0);
 	check_has("the listed line follows that probe too",
-	    refused_line("pci0:55:0:0"), "hw.nvidia.enforce_floor is 0");
+	    flagged_line("pci0:55:0:0"), "hw.nvidia.enforce_floor is 0");
 	check_int("the same outcome is not logged twice", fake_log_count,
 	    before_log + 2);
 	check_int("the same outcome again attaches",
@@ -1502,7 +1502,7 @@ main(void)
 	memset(&parent, 0, sizeof(parent));
 	nv_arch_floor_sysctl_init(&ctx, &parent);
 	check_int("no refused devices at first", get_int("flagged_count"), 0);
-	check_str("refused is empty at first", get_flagged(), "");
+	check_str("flagged is empty at first", get_flagged(), "");
 	check_int("the floor is not enforced by default",
 	    get_int("enforce_floor"), 0);
 	/*
@@ -1523,12 +1523,12 @@ main(void)
 	test_accept("datacentre GB10x", 0x2901, BOOT42(0x1a, 0), 1);
 	check_int("accepted devices recorded nothing", get_int("flagged_count"),
 	    0);
-	check_str("refused still empty", get_flagged(), "");
+	check_str("flagged still empty", get_flagged(), "");
 	check_int("accepted devices logged nothing", fake_log_count, 0);
 
 	/*
 	 * The tests of the read and of the floor's switch come before the
-	 * ones that fill the refused list: they read the list, and it has
+	 * ones that fill the flagged list: they read the list, and it has
 	 * to have room.
 	 */
 	test_short_bar();

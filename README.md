@@ -619,7 +619,7 @@ list holds at most 16 entries; a GPU past that bound is still counted in
 keeps `nvidia.ko` and its firmware modules loaded and idle, and the devd rule does not
 load `nvidia-drm`; `kldunload nvidia` frees them. See `nvidia(4)`.
 
-The sysctls were named `hw.nvidia.refused` and `hw.nvidia.refused_count` before November 2026. Those names still work as deprecated aliases that return the same values; they
+The sysctls were named `hw.nvidia.refused` and `hw.nvidia.refused_count` in earlier builds. Those names still work as deprecated aliases that return the same values; they
 were renamed because a GPU below the floor is only reported while the switch is 0.
 
 ### Version and identity sysctls

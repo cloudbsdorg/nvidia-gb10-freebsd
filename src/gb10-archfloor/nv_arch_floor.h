@@ -190,12 +190,12 @@ void nv_arch_floor_format_outcome(const struct nv_arch_floor_decision *decision,
 #define NV_ARCH_FLOOR_MAX_FLAGGED		16
 
 /*
- * The locations of the refused devices, for the dedupe: a device that did
+ * The locations of the flagged devices, for the dedupe: a device that did
  * not fit the list above is still counted once and logged once.  Past this
  * many locations a refusal is logged again every time it is probed, and it
  * is counted again every time as well: a location that is not in this table
  * is never forgotten, so past it flagged_count can overstate the number of
- * refused GPUs.
+ * flagged GPUs.
  *
  * Every location in this table keeps its verdict, not only the ones that
  * fit the list above: a device past the 16th entry is refused, counted and

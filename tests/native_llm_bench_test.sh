@@ -237,12 +237,12 @@ fi
 setup_case b nvidia nvidia nvk
 rm "$ICD_DIR/$ICD_NAME"
 run_tool
-if basic_result "b no NVK" 3 refused "Track #2379" && python3 -I -c '
+if basic_result "b no NVK" 3 refused "not available yet" && python3 -I -c '
 import json, sys
 case = sys.argv[1]
 d = json.load(open(case + "/stdout.json"))
 message = ("no NVK-on-libnvrm Vulkan driver (nvk_nvrm_icd.<arch>.json) is installed; "
-           "it is Track #2379")
+           "native accelerated rendering and Vulkan are not available yet")
 assert d["error"] == message, d["error"]
 human = open(case + "/stderr.txt").read()
 assert human.count(message) == 1, human

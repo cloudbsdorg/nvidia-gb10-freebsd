@@ -19,9 +19,28 @@ bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 # a ticket number: "#2478" (three to five digits) or the word Track
 PAT='#[0-9]{3,5}([^0-9A-Fa-f]|$)|Track([ #]|$)'
 
-# git ls-files keeps scratch trees (work/, tmp/) out of the check
-docs=$(git ls-files 'README*' '*/README*' 'pkg-descr' '*/pkg-descr' \
-    'pkg-message' '*/pkg-message' '*.[1-9]' 2>/dev/null)
+# tracked_files PATTERN...: the repository files matching the patterns.
+# git ls-files keeps scratch trees (work/, tmp/) out of the check; where git
+# or a repository is absent, find does the same with those trees pruned.
+tracked_files() {
+	if command -v git >/dev/null 2>&1 &&
+	    git rev-parse --git-dir >/dev/null 2>&1; then
+		git ls-files "$@" 2>/dev/null
+		return
+	fi
+	set -f
+	set -- $(for _p in "$@"; do printf '%s\n' "${_p##*/}"; done | sort -u)
+	_fa=
+	for _p in "$@"; do
+		_fa="$_fa${_fa:+ -o} -name $_p"
+	done
+	# shellcheck disable=SC2086
+	find . \( -name .git -o -name work -o -name tmp \) -prune -o \
+	    -type f \( $_fa \) -print | sed 's|^\./||'
+	set +f
+}
+docs=$(tracked_files 'README*' '*/README*' 'pkg-descr' '*/pkg-descr' \
+    'pkg-message' '*/pkg-message' '*.[1-9]')
 [ -n "$docs" ] || { echo 'FAIL  no user documents found' >&2; exit 1; }
 
 # scan_docs: print file:line:text for every ticket number in the listed files
@@ -45,7 +64,7 @@ sysctl_hits() {
 	grep -oE '"([^"\\]|\\.)*"' | grep -E 'Track([ #]|$)|#[0-9]{3,5}'
 }
 scan_sysctl() {
-	git ls-files '*.c' '*.h' | while read -r f; do
+	tracked_files '*.c' '*.h' | while read -r f; do
 		sysctl_text < "$f" | sed "s|^|$f: |"
 	done | sysctl_hits || true
 }

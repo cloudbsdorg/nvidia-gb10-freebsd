@@ -503,6 +503,27 @@ PYEOF
 then pass "an older kernel's hw.nvidia.refused names are still read"
 else fail "the older sysctl names are not read"; fi
 rm -f "$FAKE/sysd/legacy"
+# the same older kernel with a populated list: the line is read from the
+# old name and the card is below-floor with the kernel's words
+reset
+add_dev vgapci2@pci0:13:0:0 0x10de 0x1e84 'TU104 [GeForce RTX 2070 SUPER]'
+printf '23\n' > "$FAKE/sysd/min"
+printf 'GA10x\n' > "$FAKE/sysd/name"
+: > "$FAKE/sysd/dev"
+printf 'pci0:13:0:0 vgapci2 0x1e84 below-floor NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; this driver supports GA10x (RTX 30) and later\n' > "$FAKE/sysd/refused"
+printf '1\n' > "$FAKE/sysd/count"
+: > "$FAKE/sysd/legacy"
+run_pf "$REPO" aarch64 "$T/lg.json" --json
+if python3 -I - "$T/lg.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+s = d["items"][0]["support"]
+assert s["source"] == "kernel" and s["state"] == "below-floor", s
+assert s["reason"].startswith("NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x"), s
+PYEOF
+then pass "an older kernel with a populated hw.nvidia.refused list: the line is read"
+else fail "the populated list of an older kernel is not read"; fi
+rm -f "$FAKE/sysd/legacy"
 # nothing refused and nothing attached: the plain unknown reason
 reset
 add_dev vgapci2@pci0:13:0:0 0x10de 0x1e84 'TU104 [x]'
