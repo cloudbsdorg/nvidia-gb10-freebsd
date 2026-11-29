@@ -40,6 +40,8 @@
 #   MK_DESTDIR    staging root for install, configure and deinstall
 #   MK_SYSDIR MK_BSDSRCTOP MK_DRMKMODDIR   trees to use instead of the
 #                 detected or fetched ones
+#   MK_OSRELDATE  the __FreeBSD_version the modules are built for, instead
+#                 of the running kernel's (package builds)
 #   MK_YES MK_ASSUME_YES   1: do not ask (never accepts a licence)
 #   MK_ACCEPT_NVIDIA_LICENSE  1: accept NVIDIA's driver licence
 #   MK_ACCEPT_ALL_LICENSES    1: accept every licence the install meets
@@ -177,8 +179,16 @@ destdir() {
 	esac
 }
 
+# The kernel the modules are for: MK_OSRELDATE when a package build names
+# it, else the running kernel.
 running_osreldate() {
-	sysctl -n kern.osreldate 2>/dev/null || true
+	case ${MK_OSRELDATE:-} in
+	'') sysctl -n kern.osreldate 2>/dev/null || true ;;
+	# called in a command substitution, where die would only leave the
+	# subshell: say why and answer nothing, which fits no tree
+	*[!0-9]*) echo "make.sh: OSRELDATE must be a __FreeBSD_version number: $MK_OSRELDATE" >&2 ;;
+	*) printf '%s\n' "$MK_OSRELDATE" ;;
+	esac
 }
 
 os_version_of() {
