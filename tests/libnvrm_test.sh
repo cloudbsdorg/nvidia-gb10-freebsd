@@ -12,6 +12,7 @@
 # core + fake unit tests at 100% line and branch coverage; RM backend tests
 # against the scripted kernel; memory and VA (mem_test on the fake software
 # GPU, rm_mem_test against a multi-session scripted kernel), each at 100%;
+# neg_test (every refusal with its exact code and message, with mutants);
 # Capsicum tests; JSON output of every mode
 # validated against the schema; validator and gate mutants; frozen identifiers
 # (reason ids, error codes, sources and capability names only grow); CLI behaviour;
@@ -199,6 +200,16 @@ expect_rc "rm_mem_test (RM memory backend against the scripted kernel)" $rc 0
 rc=$?
 expect_rc "chan_test (GPFIFO core, tickets, fake semaphores, copies and faults)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/chan_test.out" | head -20
+# The negative tests: every refusal of the core, memory, VA and channel API is
+# driven there and asserted by its exact code and message (#2437).
+cc $CINC -Werror -o "$W/cov/neg_test" "$T/neg_test.c" $LIBSRC >"$W/cc-neg.log" 2>&1
+rc=$?
+expect_rc "neg_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-neg.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W ./neg_test >"$W/neg_test.out" 2>&1)
+rc=$?
+expect_rc "neg_test (every refusal with its exact error and message)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/neg_test.out" | head -20
 # The client's message lock: two threads make failing waits and status queries
 # on one client; ThreadSanitizer must report no race.
 if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan_probe" >/dev/null 2>&1; then
@@ -329,7 +340,7 @@ rc=$?
 if [ $rc -eq 0 ] && tail -2 "$W/core-skipboot.out" | head -1 | grep -Eq '^subset run: ([0-9]+) of \1 entries ran$' && [ "$(tail -1 "$W/core-skipboot.out")" = "$(tail -1 "$W/core-all.out")" ]; then ok "core_test: NVRM_TEST_SKIP=boot still runs boot (required) and says how many entries ran"; else bad "core_test: NVRM_TEST_SKIP=boot changed what ran: $(tail -2 "$W/core-skipboot.out")"; fi
 
 # ---- source mutants: a wrong core must make a test fail ----------------------
-mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
+mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test|neg_test)
 	MD=$W/mutsrc.$1
 	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
 	sed -i '' "$3" "$MD/$2"
@@ -397,6 +408,24 @@ mutant rm-pci-nocard nvrm_rm.c 's/if (!g->have_card)/if (0)/' rm_test
 mutant gpc-width nvrm.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
 mutant enumerate-call-failure nvrm.c 's/if (info_has_call_failure(&ctx->dev\[i\].info))/if (0)/' core_test
 mutant rm-version-errno nvrm_rm.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
+# negative tests: removing a check must make neg_test fail
+mutant neg-enum-flags nvrm.c 's/(opts->flags \& ~NVRM_ENUM_KNOWN_FLAGS) != 0) {/0) {/' neg_test
+mutant neg-mem-kind nvrm_mem.c 's/if (p->kind != NVRM_MEM_VRAM \&\& p->kind != NVRM_MEM_SYSMEM)/if (0)/' neg_test
+mutant neg-mem-pagesize nvrm_mem.c 's/if (!page_size_ok(cl, p->page_size))/if (0)/' neg_test
+mutant neg-mem-wrap nvrm_mem.c 's/if (p->bytes > UINT64_MAX - (unit - 1))/if (0)/' neg_test
+mutant neg-map-align nvrm_mem.c 's/if ((p->va \& (pg - 1)) != 0 ||/if (0 \&\&/' neg_test
+mutant neg-map-range nvrm_mem.c 's/if (\*len > m->bytes - p->offset)/if (0)/' neg_test
+mutant neg-cpu-allow nvrm_mem.c 's/if (!cl->allow_map)/if (0)/' neg_test
+mutant neg-va-release nvrm_mem.c 's/if (r->nmaps != 0)/if (0)/' neg_test
+mutant neg-chan-engines nvrm_chan.c 's/if (p->engines == 0 || (p->engines \& ~NVRM_ENG_KNOWN) != 0)/if (0)/' neg_test
+mutant neg-chan-entries nvrm_chan.c 's/entries > NVRM_CHAN_ENTRIES_MAX || (entries \& (entries - 1)) != 0)/entries > NVRM_CHAN_ENTRIES_MAX)/' neg_test
+mutant neg-chan-allowmap nvrm_chan.c 's/if (!cl->allow_map) {/if (0) {/' neg_test
+mutant neg-chan-va nvrm_chan.c 's/e\[i\].va >= (1ULL << 40))/0)/' neg_test
+mutant neg-chan-dwords nvrm_chan.c 's/e\[i\].dwords >= (1U << 21))/0)/' neg_test
+mutant neg-chan-incomplete nvrm_chan.c 's/if ((e\[n - 1\].flags \& NVRM_GP_INCOMPLETE) != 0)/if (0)/' neg_test
+mutant neg-chan-point nvrm_chan.c 's/if (point > ch->submitted)/if (0)/' neg_test
+mutant neg-chan-owner nvrm_chan.c 's/if (nvrm_owner_is_me(\&cl->owner))/if (1)/' neg_test
+mutant neg-names-reason nvrm_names.c 's/return (-1);/return (0);/' neg_test
 # memory and VA: each rule has a mutant that one of the memory tests kills
 mutant owner-core nvrm_mem.c '/^nvrm_mem_alloc/,/^}/s/	rc = owner_check(cl);/	rc = NVRM_OK;/' mem_test
 mutant owner-skip-release nvrm_mem.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
