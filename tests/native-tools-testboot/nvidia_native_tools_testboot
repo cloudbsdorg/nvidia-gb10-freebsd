@@ -40,6 +40,7 @@
 # _normal_be (cloudbsd-current), _deadman (minutes, 30), _kit (/usr/local/share/nvidia-native-tools-test), _mods
 # (/boot/modules.nvnative-test), _work (/var/db/nvidia-native-tools-test), _fallback (/var/db/nvnt-testboot), _copyout,
 # _owner (the user the copy-out is given to: the person who ran make-be.sh), _return (/usr/local/sbin/testboot-return),
+# _lkpi (the LinuxKPI modules the guards compare with, space separated; default: those beside the running kernel),
 # _devdir (/dev), _vram (the board's nominal VRAM in bytes), _vram_reserve
 # (the most the driver may reserve of it, in bytes) and _sm (the compute capability, major.minor), for
 # boot_nvrm_info.sh (values: tests/libnvrm/board-amp001.env), _chan_stress and _chan_stress_seconds (how many
@@ -87,6 +88,7 @@ load_rc_config $name
 : "${nvidia_native_tools_testboot_rm_msg:=chan,Chan,fifo,Fifo}"
 : "${nvidia_native_tools_testboot_vram:=}"
 : "${nvidia_native_tools_testboot_vram_reserve:=}"
+: "${nvidia_native_tools_testboot_lkpi:=}"
 : "${nvidia_native_tools_testboot_sm:=}"
 : "${nvidia_native_tools_testboot_lockfile:=/var/run/noshutdown}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
@@ -398,6 +400,8 @@ run_body()
 	# LinuxKPI as this boot has it: the modules beside the running kernel
 	_kd=$(dirname "$(sysctl -n kern.bootfile 2> /dev/null)")
 	_lk=; for _m in "$_kd"/linuxkpi*.ko "$_kd"/lindebugfs.ko; do [ -f "$_m" ] && _lk="$_lk $_m"; done
+	# a machine with none beside its kernel (the kit's own test on a build node) names the set in rc.conf
+	[ -n "$_lk" ] || _lk=$nvidia_native_tools_testboot_lkpi
 	for _k in nvidia nvidia-modeset; do
 		_l=$(guard_ko_native "$MODS/$_k.ko" "$OUT/kodep" $_lk); _s=$?
 		guard_row "ko-native-$_k" "$_l" "$_s"
