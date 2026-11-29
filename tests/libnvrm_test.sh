@@ -477,6 +477,7 @@ mutant fork-guard-pid nvrm_owner.c 's/o->pid = my_pid();/o->pid = 0;/' rm_test
 mutant nogpu-error nvrm.c 's|/\* No GPU is a result, not an error: the context holds zero devices. \*/|if (rc == NVRM_OK \&\& n == 0) rc = NVRM_E_NODEV;|' core_test
 # channels: every rule has a focused mutant
 mutant chan-capacity nvrm_chan.c 's/for (run = 0; run < ch->entries - 1; run++) {/for (run = 0; run < ch->entries; run++) {/' chan_test
+mutant chan-slot-gating nvrm_chan.c 's/if (ch->slot_point\[slot\] > ch->completed) {/if (0) {/' chan_test
 mutant chan-incomplete-split nvrm_chan.c 's/unit = unit_len(e, n, pos + len);/unit = 1;/' chan_test
 mutant chan-ticket-order nvrm_chan.c 's/if (ch->q_head != \&sc->w) {/if (0) {/' chan_test
 mutant chan-queued-deadline nvrm_chan.c '/^wait_turn/,/^}/s/if (deadline_reached(deadline))/if (0)/' chan_test
@@ -1188,8 +1189,7 @@ if grep -q ' stress: ' "$W/chan-stall.out" && ! grep -q 'stress: not reached' "$
 else
 	bad "chan_probe: the run stopped after the failed wait: $(grep -E 'stress|isolation' "$W/chan-stall.out")"
 fi
-[ $rc -ne 0 ]; rc=$?
-expect_rc "chan_probe: a failed wait still makes the probe exit non-zero" $rc 0
+if [ $rc -ne 0 ]; then ok "chan_probe: a failed wait still makes the probe exit non-zero"; else bad "chan_probe: a failed wait left the probe exit status 0"; fi
 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/chan_probe" --json >"$W/chan.json" 2>&1
 rc=$?
 expect_rc "chan_probe --json prints one document" $rc 0

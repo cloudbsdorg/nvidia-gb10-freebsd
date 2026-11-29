@@ -120,6 +120,10 @@ or
 .Dv NVRM_CHAN_DEAD ,
 the error notifier, GP_GET and GP_PUT, and the submitted and completed progress
 points.
+GP_GET can stay 0 for the life of a channel: a class without a GP FIFO get
+offset publishes none (see
+.Sx Submission and capacity ) ,
+so the completed point is what shows that the GPU makes progress.
 .Ss Submission and capacity
 Each
 .Vt nvrm_gp_entry
@@ -137,8 +141,9 @@ requests a fetch only after prior work finishes.
 joins an element to the next one.
 The final element cannot be incomplete.
 .Pp
-A ring of E entries holds at most E-1 pending entries because equal GP_GET and
-GP_PUT means empty.
+A ring of E entries holds at most E-1 pending entries: one slot always stays
+empty, because a put that catches up with the slot the GPU fetches next reads
+as an empty ring.
 Every batch also needs one core entry that releases the progress semaphore, so
 a batch carries at most E-2 caller elements.
 That core release is the semaphore release the library appends to every batch:
@@ -158,6 +163,7 @@ structures of the MIT-licensed open-gpu-kernel-modules
 hold the put offset and nothing else, so the word at 0x88 that the older
 classes use for the get offset is reserved there and the RM has no get offset
 to publish.
+Counting from GP_GET would then wait for a get that never moves.
 A backend may still be asked for one and the status reports it, but the count
 of the room does not wait for it.
 NVIDIA's own client counts the room the same way: it keeps its own put offset,

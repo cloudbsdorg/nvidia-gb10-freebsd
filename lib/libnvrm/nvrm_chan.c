@@ -296,40 +296,48 @@ lost(nvrm_chan *ch)
 }
 
 /*
- * The caller entries a batch may place.
+ * The ring slots a batch may use from GP_PUT, and the point of the batch that
+ * holds the first slot that is not free (0 when the whole ring is free).
  *
  * A ring slot is free again when the batch that wrote it has run: the GPU
  * fetches the entries of a batch in order and runs the release segment that
- * ends the batch, so a release that ran means the GPU fetched every entry of
- * that batch and executed the pushbuffer the entry names.  The ring slot and
- * the segment area that belong to the batch may then be written again.
+ * ends the batch, so a release that ran means every entry of that batch is
+ * fetched and its pushbuffer executed.  The room is counted from the progress
+ * semaphore alone and never from GP_GET: why is in nvrm_chan(3).
  *
- * The GP FIFO get offset is no part of this count, and it cannot be: the
- * class of the channel on this board has no get offset at all.  The
- * newer-class control structures hold the put offset and nothing else (the
- * MIT-licensed open-gpu-kernel-modules, clca6f.h and clc96f.h: the word at
- * 0x88, which the older classes use for the get offset, is reserved there),
- * so the RM has no get offset to publish and the core must not wait for one.
- * A backend that publishes one may still be asked for it (the status shows
- * it), but the room in the ring is counted without it.  NVIDIA's own client
- * counts it the same way: it keeps its own put offset, writes it, and counts
- * the work with semaphores (the host HAL of open-gpu-kernel-modules writes
- * the put offset and never reads a get offset).
- *
- * The slots a batch of n entries and its release would write are checked
- * from GP_PUT on, and the batch ends before the first slot whose batch has
- * not run yet.
+ * One slot always stays empty: a put that catches up with the slot the GPU
+ * fetches next reads as an empty ring, so a batch never takes the slot in
+ * front of the oldest slot that is still held.
+ */
+static unsigned
+ring_slots(nvrm_chan *ch, uint64_t *holder)
+{
+	unsigned run, slot;
+
+	*holder = 0;
+	for (run = 0; run < ch->entries - 1; run++) {
+		slot = (ch->gp_put + run) & (ch->entries - 1);
+		if (ch->slot_point[slot] > ch->completed) {
+			*holder = ch->slot_point[slot];
+			return (run - (run != 0));
+		}
+	}
+	return (run);
+}
+
+/*
+ * The caller entries a batch may place: a batch of n entries also writes its
+ * release, so n entries need n + 1 free slots and the count is the free run
+ * less one (0 when no slot is free).  The slots are at most entries - 1, so the
+ * count is at most entries - 2, the most one batch can carry.
  */
 static unsigned
 space_locked(nvrm_chan *ch)
 {
-	unsigned run, slot;
+	uint64_t holder;
+	unsigned run;
 
-	for (run = 0; run < ch->entries - 1; run++) {
-		slot = (ch->gp_put + run) & (ch->entries - 1);
-		if (ch->slot_point[slot] > ch->completed)
-			break;
-	}
+	run = ring_slots(ch, &holder);
 	return (run - (run != 0));
 }
 
@@ -654,7 +662,8 @@ enum { STEP_DONE, STEP_AGAIN, STEP_SLEEP };
 static int
 submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 {
-	unsigned count, space, limit;
+	unsigned count, space, limit, run, need;
+	uint64_t holder;
 
 	if (is_dead(ch)) {
 		*rc = lost(ch);
@@ -683,11 +692,12 @@ submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 	}
 	if (!deadline_reached(sc->deadline))
 		return (STEP_SLEEP);
+	run = ring_slots(ch, &holder);
+	need = unit_len(sc->e, sc->n, sc->pos) + 1;
 	*rc = fail(ch->cl, NVRM_E_TIMEOUT, "timed out waiting for GPFIFO "
-	    "ring space: the put is %u, the get is %u, %u entries are free "
-	    "and the batch of %u entries (point %ju) does not fit",
-	    ch->gp_put, __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE),
-	    space, sc->n - sc->pos, (uintmax_t)ch->submitted);
+	    "ring space: need %u slots, %u free; full until point %ju "
+	    "(progress %ju): wait for it, or check the GPU runs", need, run,
+	    (uintmax_t)holder, (uintmax_t)ch->completed);
 	return (STEP_DONE);
 }
 

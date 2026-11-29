@@ -542,7 +542,7 @@ test_incomplete_waits(void)
 	CHECK_EQ(nvrm_chan_submit(ch, first, 3, NULL, &r), NVRM_OK);
 	CHECK_EQ(nvrm_chan_submit(ch, first + 3, 1, NULL, &r), NVRM_OK);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 1);
+	CHECK_EQ(space, 0);
 	a.ch = ch;
 	a.e = pair;
 	a.n = 2;
@@ -1202,6 +1202,15 @@ test_submit_arguments(void)
 	CHECK_EQ(r.accepted, 6);
 	CHECK_EQ(r.point, 1);
 	CHECK(strstr(nvrm_client_errmsg(cl), "ring space") != NULL);
+	/* the message names what blocks: the slots the next element needs
+	 * and the slots free, the point the ring is full until and the
+	 * progress, and the next step; the get offset is no part of it */
+	CHECK(strstr(nvrm_client_errmsg(cl), "need 2 slots, 0 free; full until "
+	    "point 1 (progress 0): wait for it, or check the GPU runs") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "held by batch 0") == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "the get is") == NULL);
+	/* the whole message fits the client's buffer (it is not cut) */
+	CHECK(strlen(nvrm_client_errmsg(cl)) < sizeof(cl->errmsg) - 1);
 	drain(ch, 7);
 	CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
 	r.size = sizeof(r);
@@ -2597,7 +2606,7 @@ test_fork_no_backend(void)
 	backend_calls = 0;
 	nvrm_getpid_hook = other_pid;
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 5);
+	CHECK_EQ(space, 4);
 	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
 	CHECK_EQ(st.state, NVRM_CHAN_ALIVE);
 	CHECK_EQ(st.submitted, 2);
@@ -2900,13 +2909,7 @@ read_segment(const nvrm_chan *ch, unsigned slot, uint32_t *words)
 	    NVRM_CHAN_SEG_OFF(ch->entries, slot), NVRM_CHAN_SEG_BYTES);
 }
 
-/*
- * The get offset of a class that has none.  The newer-class control structures
- * of the MIT-licensed open-gpu-kernel-modules (clca6f.h and clc96f.h) hold
- * the put offset and nothing else: the word at 0x88 that the older classes
- * use for the get offset is reserved there, so the RM has no get offset to
- * publish and the client never sees one move.
- */
+/* The get offset of a class that has none: it never moves (see nvrm_chan(3)). */
 static uint32_t
 stuck_gp_get(nvrm_bchan *b)
 {
@@ -2962,6 +2965,122 @@ test_ring_wrap_without_get(void)
 	nvrm_chan_destroy(ch);
 	buf_release(cl, &pb);
 	cl->ops = saved;
+	teardown(cl);
+}
+
+/*
+ * The room of a ring is counted from the slots whose batch has run, with no
+ * get offset to help: batches are put in without a wait, so the slots stay
+ * held until the engine runs them.  The count is the free run from GP_PUT
+ * less the release, and it follows the put round the ring.
+ */
+static void
+test_fill_without_wait_no_get(void)
+{
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	const nvrm_backend_ops *saved;
+	nvrm_gp_entry e[3];
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_chan_status st = { .size = sizeof(st) };
+	uint32_t before[NVRM_RELEASE_SEG_DWORDS], after[NVRM_RELEASE_SEG_DWORDS];
+	static const unsigned want[] = { 6, 4, 2, 0 };
+	unsigned i, space = 99;
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setup();
+	cl = open_client();
+	saved = cl->ops;
+	co = nvrm_fake_chan_ops;
+	co.gp_get = stuck_gp_get;
+	be = *saved;
+	be.chan = &co;
+	cl->ops = &be;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 3);
+	for (i = 0; i < 3; i++)
+		e[i] = buf_entry(&pb, i, 0);
+	nvrm_fake_chan_manual(1);
+	nvrm_fake_chan_lag(1);
+	/* every batch is two slots: the room falls 6, 4, 2, 0 (one slot of
+	 * the ring always stays empty) */
+	for (i = 0; i < 4; i++) {
+		CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+		CHECK_EQ(space, want[i]);
+		if (i < 3)
+			CHECK_EQ(submit_now(ch, e, 1, &r), NVRM_OK);
+	}
+	/* the engine has run nothing: the get offset reads 0 and the ring
+	 * holds three batches (six of the eight slots).  A batch of one
+	 * element would take the last two slots and put GP_PUT on slot 0, the
+	 * slot the GPU fetches next, which reads as an empty ring: nothing is
+	 * placed, and the release of the first batch stays as it was */
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_get, 0);
+	CHECK_EQ(st.completed, 0);
+	read_segment(ch, 1, before);
+	CHECK_EQ(submit_now(ch, e, 3, &r), NVRM_E_TIMEOUT);
+	CHECK_EQ(r.accepted, 0);
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_put, 6);
+	read_segment(ch, 1, after);
+	CHECK(memcmp(before, after, sizeof(before)) == 0);
+	/* the engine runs it all: the room is back in full */
+	drain(ch, 16);
+	CHECK_EQ(nvrm_chan_wait(ch, 3, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+	CHECK_EQ(space, 6);
+	/* a batch over the end of the ring: the room follows the put round */
+	CHECK_EQ(submit_now(ch, e, 1, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+	CHECK_EQ(space, 4);
+	drain(ch, 16);
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	cl->ops = saved;
+	teardown(cl);
+}
+
+/*
+ * The stall is per channel: the second doorbell of a channel is the one that
+ * is not answered, whatever the other channels did before.
+ */
+static void
+test_stall_per_channel(void)
+{
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *a, *b;
+
+	setenv("NVRM_FAKE_FAIL", "stall", 1);
+	a = setup_nops(&cl, &pb, 2, e);
+	b = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* channel a: the first doorbell runs; channel b: three doorbells in a
+	 * row, so the count of b, not the count of the process, picks the
+	 * second one */
+	CHECK_EQ(nvrm_chan_submit(a, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(b, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(b, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	/* channel a's second doorbell is not answered either */
+	CHECK_EQ(nvrm_chan_submit(a, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	/* a third doorbell runs the engine, which finishes what was stalled */
+	CHECK_EQ(nvrm_chan_submit(a, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, 2, 0), NVRM_OK);
+	unsetenv("NVRM_FAKE_FAIL");
+	nvrm_chan_destroy(b);
+	nvrm_chan_destroy(a);
+	buf_release(cl, &pb);
 	teardown(cl);
 }
 
@@ -3028,9 +3147,9 @@ test_release_segment_reuse(void)
 	CHECK_EQ(st.completed, 0);
 	read_segment(ch, 1, before);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 1);
+	CHECK_EQ(space, 0);
 	CHECK_EQ(submit_now(ch, e, 3, &r), NVRM_E_TIMEOUT);
-	CHECK_EQ(r.accepted, 1);
+	CHECK_EQ(r.accepted, 0);
 	read_segment(ch, 1, after);
 	CHECK(memcmp(before, after, sizeof(before)) == 0);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
@@ -3455,6 +3574,8 @@ run_review_tests(const char *only)
 	RUN(test_refused_destroy_running);
 	RUN(test_release_segment_reuse);
 	RUN(test_ring_wrap_without_get);
+	RUN(test_fill_without_wait_no_get);
+	RUN(test_stall_per_channel);
 	RUN(test_stalled_doorbell);
 	RUN(test_fetch_read_failure);
 	RUN(test_submit_waits_for_space);

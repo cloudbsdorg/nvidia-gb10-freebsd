@@ -151,7 +151,8 @@ mk_kenv_stub() {
 #!/bin/sh
 _f=${KENV_VALUE_FILE:?the stub needs the file that holds the value}
 case "$1" in
--d) rm -f "$_f"; exit 0 ;;
+-u) [ -n "$2" ] || exit 1; rm -f "$_f"; exit 0 ;;
+-*) echo "kenv: illegal option -- ${1#-}" >&2; exit 1 ;;
 *=*) v=${1#*=}; printf '%s' "$v" > "$_f"; exit 0 ;;
 *) [ -f "$_f" ] && cat "$_f"; exit 0 ;;
 esac
@@ -1475,6 +1476,22 @@ EOF
 		no "a run that failed left the RM message rule in the kernel environment: $(cat "$T/kenv-fail.value" 2>/dev/null)"
 	else
 		ok "a run that failed left no RM message rule in the kernel environment (the rule was in place before the failure)"
+	fi
+	# The restore must not have been refused by kenv (the boot 9 failure: an
+	# option kenv does not have): its log is empty, and the stub of kenv
+	# refuses an unknown option like the real one.
+	if [ -s "$_kf/rm-msg-restore.txt" ]; then
+		no "the restore of the RM message rule was refused by kenv: $(cat "$_kf/rm-msg-restore.txt")"
+	else
+		ok "the restore of the RM message rule drew no message from kenv"
+	fi
+	KENV_VALUE_FILE="$T/kenv-d.value" "$S/kenv" -d hw.nvidia.registry.RmMsg >/dev/null 2>&1 && no "the kenv stub accepts -d, which the real kenv refuses" || ok "the kenv stub refuses -d like the real kenv"
+	# A run with no value before it and a clean finish: rm-msg-off passes
+	# and no value stays.
+	if grep -q '"row":"rm-msg-off","status":"fail"' "$_kf/results.jsonl" 2> /dev/null; then
+		no "rm-msg-off failed in a run that had no value before it: $(grep '"row":"rm-msg-off"' "$_kf/results.jsonl")"
+	else
+		ok "rm-msg-off does not fail in a run that had no value before it"
 	fi
 	# A value another administrator puts there while the run is going is left
 	# alone: only the value the run itself put there is taken away.

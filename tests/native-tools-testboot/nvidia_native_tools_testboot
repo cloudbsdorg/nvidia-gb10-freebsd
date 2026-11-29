@@ -155,7 +155,7 @@ rm_msg_restore()
 	if [ "$_rm_msg_old_set" = 1 ]; then
 		kenv "$RM_MSG_VAR=$_rm_msg_old" >> "$OUT/rm-msg-restore.txt" 2>&1
 	else
-		kenv -d "$RM_MSG_VAR" >> "$OUT/rm-msg-restore.txt" 2>&1
+		kenv -u "$RM_MSG_VAR" >> "$OUT/rm-msg-restore.txt" 2>&1
 	fi
 	return 0
 }

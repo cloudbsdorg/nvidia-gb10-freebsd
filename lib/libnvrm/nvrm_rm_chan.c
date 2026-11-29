@@ -658,17 +658,10 @@ rm_forget(nvrm_bchan *b)
 }
 
 /*
- * The get offset of the channel: the RM's word in the userd page.  A
- * change is progress, and the client's progress count follows it.
- *
- * The word is not there on every class.  The newer-class control structures
- * (the MIT-licensed open-gpu-kernel-modules, clca6f.h and clc96f.h) hold
- * the put offset and nothing else: the offset at 0x88, which the older
- * classes use for the get offset, is reserved there, so the RM has no get
- * offset to publish and the value read here stays what the page holds.
- * The core does not count the room of its ring with it (it counts with the
- * progress semaphore, the way NVIDIA's own client does), so a class without
- * a get offset costs the client nothing but the number the status shows.
+ * The get offset of the channel: the RM's word in the userd page.  A change
+ * is progress, and the client's progress count follows it.  The word is not
+ * there on every class (see nvrm_chan(3)): where it is absent the value read
+ * stays what the page holds.
  */
 static uint32_t
 rm_gp_get(nvrm_bchan *b)

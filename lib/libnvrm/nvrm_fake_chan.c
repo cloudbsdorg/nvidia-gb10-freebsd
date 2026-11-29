@@ -44,6 +44,8 @@ struct nvrm_bchan {
 	unsigned	fetched;	/* lag mode: entries fetched, not run */
 	fake_copy	copy;
 	nvrm_fake_chan_counts_t counts;
+	int		stall;	/* the second doorbell of this channel does not
+				 * start the engine */
 };
 
 static pthread_mutex_t fake_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -51,7 +53,6 @@ static pthread_cond_t fake_cond = PTHREAD_COND_INITIALIZER;
 static nvrm_bchan *channels;
 static unsigned next_index;
 static int manual, lag;
-static int stall;	/* the first doorbell does not start the engine */
 static unsigned read_fail;
 static uint64_t progress_count;
 void (*nvrm_fake_chan_event_hook)(int);
@@ -119,16 +120,16 @@ fake_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
 		    "failed (injected)");
 		return (NVRM_E_RM);
 	}
-	/* The stall: the first doorbell of the process does not start the
-	 * engine, so the work published for it is not answered.  The next
-	 * doorbell runs the engine as usual, and the engine picks the
-	 * stalled work up with it. */
-	stall = (fail != NULL && strcmp(fail, "stall") == 0);
 	b = NVRM_CALLOC(1, sizeof(*b));
 	if (b == NULL) {
 		snprintf(err, errlen, "out of memory");
 		return (NVRM_E_NOMEM);
 	}
+	/* The stall, per channel: the second doorbell of this channel does
+	 * not start the engine, so the work published for it is not
+	 * answered.  The next doorbell (of any channel) runs the engine as
+	 * usual, and the engine picks the stalled work up with it. */
+	b->stall = (fail != NULL && strcmp(fail, "stall") == 0);
 	memset(out, 0, sizeof(*out));
 	out->cls_gpfifo = NVRM_FAKE_CLASS_GPFIFO;
 	if ((cfg->engines & NVRM_ENG_3D) != 0)
@@ -638,12 +639,9 @@ fake_doorbell(nvrm_bchan *b)
 	pthread_mutex_lock(&fake_lock);
 	trace(NVRM_CHAN_EV_DOORBELL);
 	b->counts.doorbells++;
-	if (stall && b->counts.doorbells == 2) {
+	if (b->stall && b->counts.doorbells == 2) {
 		/* The injected stall: the engine does not start for this
-		 * doorbell, so the work published for it is not answered.
-		 * The next doorbell runs the engine as usual, and the engine
-		 * picks the stalled work up with it. */
-		stall = 0;
+		 * doorbell, so the work published for it is not answered. */
 	} else if (!manual) {
 		run_auto();
 	}
