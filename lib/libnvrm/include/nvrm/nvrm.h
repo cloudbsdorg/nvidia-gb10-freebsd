@@ -7,7 +7,7 @@
  * nvrm(7).
  *
  * The library never names a chip: values come from the RM, and the chip
- * specific numbers (class ids, page sizes) from a generation table keyed by
+ * specific numbers (class ids, page sizes) from a chip family table keyed by
  * class ids.  Backends are providers in a registry: "rm" (the kernel driver)
  * and "fake" (no hardware; NVRM_BACKEND=fake).
  *
@@ -40,11 +40,11 @@
 #define NVRM_RM_VERSION		"580.178.04"
 /* Library API version (shared object nvrm.so.1; symbol versions NVRM_1.0 for
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
- * NVRM_1.3 for channels).
+ * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
-#define NVRM_API_MAJOR		1
-#define NVRM_API_MINOR		3
+#define NVRM_API_MAJOR		2
+#define NVRM_API_MINOR		0
 
 #define NVRM_MAX_GPUS		32
 #define NVRM_MAX_CLASSES	200
@@ -85,7 +85,7 @@ enum nvrm_reason {
 	NVRM_R_RM_FAILED,
 	NVRM_R_RM_UNSUPPORTED,
 	NVRM_R_OS_NOT_REPORTED,
-	NVRM_R_FAMILY_UNKNOWN,	/* the GPU matched no generation table row */
+	NVRM_R_FAMILY_UNKNOWN,	/* the GPU matched no chip family table row */
 	NVRM_R_INPUT_MISSING,
 	NVRM_R_NO_NUMA,
 	NVRM_R_BACKEND_NONE,
@@ -103,7 +103,7 @@ enum nvrm_source {
 	NVRM_S_RM = 0,		/* an RM control */
 	NVRM_S_OS,		/* the OS layer (sysctl, card info) */
 	NVRM_S_DERIVED,		/* computed from RM values */
-	NVRM_S_FAMILY,		/* the generation table */
+	NVRM_S_FAMILY,		/* the chip family table */
 	NVRM_S_BOARD,		/* a PCI-subsystem decorator */
 	NVRM_S__COUNT
 };
@@ -137,7 +137,7 @@ typedef struct nvrm_version_field {
 
 /*
  * Device model: abstract device (identity), then class (gpu), then family
- * (generation table), then board decorators.  Each layer fills or overrides
+ * (chip family table), then board decorators.  Each layer fills or overrides
  * only what it knows; the rest stays unavailable with a reason.  Callers use
  * the abstract and class members only.  The list of members is one definition
  * (nvrm_fields.h) that also generates the JSON schema.
@@ -156,7 +156,7 @@ typedef struct nvrm_device_info {
 	nvrm_u64	gpc_count, tpc_count, sm_count;
 	nvrm_u64	cls_gpfifo, cls_compute, cls_eng3d, cls_copy;
 	nvrm_list	classes;
-	/* family (generation table) */
+	/* family (chip family table) */
 	nvrm_str	family;
 	/* memory */
 	nvrm_u64	vram_size, bar1_size, max_page_size, numa_node;
@@ -183,6 +183,15 @@ typedef struct nvrm_field {
 	size_t		offset;		/* into nvrm_device_info */
 	int		hex;		/* text mode prints it in hex */
 	const char	*desc;
+	/* NVRM_2.0: the value is one of the published chip family names
+	 * (the family of a GPU).  The schema pins those names; the family
+	 * of the GPU is the same name the driver publishes.
+	 *
+	 * A flag, not a kind: the kind of a row is part of what a program
+	 * bound to NVRM_1.0 knows (the family row is one of its rows), and
+	 * a kind it does not know is a kind it cannot read.  The flag is
+	 * appended, so every member a 1.0 caller knows keeps its offset. */
+	int		chip_family;
 } nvrm_field;
 
 typedef struct nvrm_ctx nvrm_ctx;

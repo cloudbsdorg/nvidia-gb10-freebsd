@@ -149,6 +149,7 @@ if ! env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOBJDIR -u MAKEOBJDIRPREFIX \
     make -C "$TREE/firmware/gsp_ga10x" \
     MACHINE="$MACHINE" MACHINE_ARCH="$MACHINE_ARCH" \
     SYSDIR="$SYSDIR" \
+    ${LD:+"LD=$LD"} \
     all > "$LOG" 2>&1; then
 	echo "build-firmware: make failed; log: $LOG" >&2
 	tail -n 20 "$LOG" >&2 || true

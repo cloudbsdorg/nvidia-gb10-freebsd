@@ -128,7 +128,7 @@ static fake_profile profiles[] = {
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 	},
 	{
-		/* A GPU the generation table does not know. */
+		/* A GPU the chip family table does not know. */
 		.name = "unknown",
 		.val = {
 			PCI(0, 14, 0, 0x10de, 0x9999, 0x10de, 0x0001, 0x01),

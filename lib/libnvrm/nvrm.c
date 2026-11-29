@@ -4,7 +4,7 @@
  *
  * nvrm.c - the core: backend registry, enumeration, and the layered device
  * model (abstract device, class, family, board decorators).  Nothing here
- * names a chip or a vendor's board: the generation table and the decorator
+ * names a chip or a vendor's board: the chip family table and the decorator
  * table (nvrm_table.c) hold the data.
  */
 #include <pthread.h>
@@ -371,7 +371,7 @@ family_class(nvrm_u64 *f, const nvrm_device_info *info, uint32_t cls)
 		avail(f, cls, NVRM_S_FAMILY);
 }
 
-/* Layer 2, the family: values only the generation table knows. */
+/* Layer 2, the family: values only the chip family table knows. */
 void
 nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
     unsigned n)

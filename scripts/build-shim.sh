@@ -419,6 +419,12 @@ else
 		fi
 	done
 fi
+# The linker the build pinned (make.sh exports it as LD) is handed to make
+# as a command-line variable: a Makefile or a make default cannot replace it,
+# and the record of what linked the module names the linker that ran.
+if [ -n "${LD:-}" ]; then
+	set -- "LD=$LD" "$@"
+fi
 : > "$LOG"
 if [ "$need_clean" -eq 1 ]; then
 	echo "build-shim: running make clean first: $clean_why"

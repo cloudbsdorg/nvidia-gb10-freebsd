@@ -938,53 +938,57 @@ else
 	fi
 fi
 
-# (y) lld_check decides on the module and not on the host's linker: a
-# module whose .comment does not say LLD is refused even where /usr/bin/ld
-# is LLD, and so is a module linked by GNU ld.  The code under test is
-# make.sh's own lld_check(), run with a fake readelf.
+# (y) lld_check decides on the build's own record of what linked the
+# module, tied to the module's sha256, and never on the host's linker or on
+# a line a file says about itself: a module with no record is refused even
+# when its .comment says LLD, and so is a module linked by GNU ld.  The code
+# under test is make.sh's own lld_check(), run with a fake readelf.
 LLD=$TESTROOT/lld
 mkdir -p "$LLD/bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_COMMENT"\n' > "$LLD/bin/readelf"
+cat > "$LLD/bin/readelf" <<'EOF'
+#!/bin/sh
+case $1 in
+-h) printf '  Type: REL (Relocatable file)\n' ;;
+*) printf '%s\n' "$FAKE_COMMENT" ;;
+esac
+EOF
 chmod 755 "$LLD/bin/readelf"
+printf '#!/bin/sh\necho "LLD 21.1.8 (compatible with GNU linkers)"\n' > "$LLD/bin/ld.lld"
+chmod 755 "$LLD/bin/ld.lld"
+printf 'module bytes\n' > "$LLD/mod.ko"
 : > "$LLD/funcs.sh"
-for _fn in die lld_check; do
+for _fn in die lld_fix lld_check; do
 	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
 	    "$REPO/scripts/make.sh" >> "$LLD/funcs.sh"
 done
-_lld_run() {	# _lld_run <comment text>: rc of lld_check on a module with it
-	( PATH="$LLD/bin:$PATH" FAKE_COMMENT="$1" sh -c \
-	    '. "$1"; lld_check /nonexistent.ko' sh "$LLD/funcs.sh" ) \
+_lld_run() {	# _lld_run <comment text> <record file or empty>
+	( PATH="$LLD/bin:$PATH" FAKE_COMMENT="$1" lld_provenance="$2" sh -c \
+	    '. "$1"; lld_check "$2"' sh "$LLD/funcs.sh" "$LLD/mod.ko" ) \
 	    > "$LLD/out" 2>&1
 }
 if ! grep -q '^lld_check()' "$LLD/funcs.sh" || ! grep -q '^die()' "$LLD/funcs.sh"; then
 	fail "(y) make.sh has no lld_check() or die() to test"
 else
-	if _lld_run 'Linker: LLD 21.1.8'; then
-		ok "(y) a module linked by LLD passes"
+	printf '%s %s\n' "$(sha256 -q "$LLD/mod.ko")" "$LLD/bin/ld.lld" > "$LLD/record"
+	if _lld_run 'FreeBSD clang version 21.1.8' "$LLD/record"; then
+		ok "(y) a module the build recorded as linked by LLD passes"
 	else
-		fail "(y) a module linked by LLD is refused: $(cat "$LLD/out")"
+		fail "(y) a module the build recorded as linked by LLD is refused: $(cat "$LLD/out")"
 	fi
-	# A real .comment of a module linked by LLD on FreeBSD 16-CURRENT
-	# (clang line, then the linker line): it must pass.
-	if _lld_run "FreeBSD clang version 21.1.8 (https://github.com/llvm/llvm-project.git llvmorg-21.1.8-0-g2078da43e25a)
-Linker: LLD 21.1.8 (FreeBSD llvmorg-21.1.8-0-g2078da43e25a-1600001)"; then
-		ok "(y) the .comment a real FreeBSD 16 LLD-linked module has passes"
-	else
-		fail "(y) the .comment a real FreeBSD 16 LLD-linked module has is refused"
-	fi
-	if _lld_run 'GNU ld (GNU Binutils) 2.44'; then
+	if _lld_run 'GNU ld (GNU Binutils) 2.44' "$LLD/record"; then
 		fail "(y) a module linked by GNU ld passes"
-	elif grep -q 'LD=/usr/bin/ld.lld' "$LLD/out"; then
-		ok "(y) a module linked by GNU ld is refused, with the next step"
+	elif grep -q 'base toolchain' "$LLD/out" && grep -q 'GNU ld' "$LLD/out"; then
+		ok "(y) a module linked by GNU ld is refused, with the linker and the next step"
 	else
-		fail "(y) the GNU ld refusal says no next step: $(cat "$LLD/out")"
+		fail "(y) the GNU ld refusal names no linker or next step: $(cat "$LLD/out")"
 	fi
-	if _lld_run 'FreeBSD clang version 21.1.8'; then
-		fail "(y) a module that does not say LLD passes on the strength of the host linker"
-	elif grep -q 'LD=/usr/bin/ld.lld' "$LLD/out"; then
-		ok "(y) a module that does not say LLD is refused, with the next step"
+	: > "$LLD/empty"
+	if _lld_run 'Linker: LLD 21.1.8' "$LLD/empty"; then
+		fail "(y) a module with no record passes on the strength of its own .comment"
+	elif grep -q 'base toolchain' "$LLD/out"; then
+		ok "(y) a module with no record is refused, with the next step"
 	else
-		fail "(y) the refusal of a module without the LLD line says no next step: $(cat "$LLD/out")"
+		fail "(y) the refusal of a module with no record says no next step: $(cat "$LLD/out")"
 	fi
 fi
 

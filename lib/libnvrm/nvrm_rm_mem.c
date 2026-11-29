@@ -362,7 +362,7 @@ rmm_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
 /*
  * Page sizes and the RM's attribute fields: one table, used both ways.  The
  * big page is 64 KiB on every GPU generation that has huge pages (nvos.h,
- * NVOS32_ATTR_PAGE_SIZE), which the generation table's page sizes imply; the
+ * NVOS32_ATTR_PAGE_SIZE), which the chip family table's page sizes imply; the
  * huge page is chosen by ATTR2.
  */
 static const struct page_attr {
