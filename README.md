@@ -202,10 +202,12 @@ or one that changed since it wrote it):
 - `/boot/modules`: `nvidia_gsp_ga10x_fw.ko` (the GSP firmware), `nvidia.ko`,
   `nvidia-modeset.ko`, `nvidia-drm.ko`, `nvidia_linux.ko`, `nvidia_modeset_linux.ko`;
   on arm64 also `drm.ko` and `dmabuf.ko` (on amd64 those come from FreeBSD's drm-kmod
-  packages, not from this install); then `kldxref /boot/modules`, so the stock loader
-  and `kldload` find them and their dependencies by name.
+  packages, not from this install) and `gb10smmu.ko` (the SMMU in front of the GB10 GPU);
+  then `kldxref /boot/modules`, so the stock loader and `kldload` find them and their
+  dependencies by name.
 - under `/usr/local`: `etc/rc.d/nvidia_linux`, `etc/devd/nvidia_gb10.conf`, the manual pages
-  nvidia(4), nvidia_drm_render(4), nvidia_linux(4), nvrm(3), nvrm(7), nvrm-info(8), `lib/libnvrm`,
+  nvidia(4), nvidia_drm_render(4), nvidia_linux(4), gb10smmu(4), nvrm(3), nvrm(7), nvrm-info(8),
+  `lib/libnvrm`,
   `include/nvrm/nvrm.h`, `sbin/nvrm-info` and its JSON schema, and the licences in
   `share/licenses/nvidia-gb10-freebsd`.
 
@@ -306,7 +308,25 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute, Track #2379) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). Not tested yet: DGX Spark (GB10), other arm64 machines, other GPUs, amd64.
+5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
+GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
+what follows is what it is written to do, not a measured result.
+
+On the DGX Spark (GB10) FreeBSD leaves the SMMU in front of the GPU in global bypass, so the GPU's
+firmware cannot translate its own addresses.
+`gb10smmu.ko` (from Dave Cottlehuber (dch), [gb10smmu(4)](man/gb10smmu.4)) programs that SMMU from
+the facts in the ACPI IORT, and it has to be loaded before `nvidia.ko`.
+The module finds the GB10 in the device tree of the running machine and programs the SMMU that
+stands in front of that GPU and of no other one; a machine without the GPU has nothing for it to
+program, and it refuses to attach and says so.
+The mode it runs in comes from the loader variable `gb10smmu.mode`, which `make configure` writes
+into `/boot/loader.conf` on arm64.
+The loader is told to load the module only on a machine that has the GB10: `make configure` asks
+the running machine (`pciconf -lv`), `MK_GB10_PCI=1` says so when the configuration is written for
+another machine that has the GPU, and `MK_GB10_PCI=0` says that the machine it is written for has
+none, so the module is not loaded there.
+The module refuses to attach without the mode, refuses to attach while the nvidia driver is
+attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
 FreeBSD. It comes from the clean-room module
@@ -520,6 +540,21 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 |---|---|---|
 | `hw.nvidia.altra_device_wc` | loader tunable, read when `nvidia.ko` loads | `-1` decide from ACPI (default), `0` force Normal non-cacheable write-combining, `1` force Device-nGnRE write-combining |
 | `hw.nvidia.altra_device_wc_active` | read-only sysctl | `1` write-combining BAR mappings are Device-nGnRE, `0` they are Normal non-cacheable |
+| `hw.nvidia_gb10_max_page_size` | loader tunable and sysctl, in bytes | `4096` (default) NVIDIA's own page size, `4194304` the 4 MiB the GB10 wants |
+
+The largest system-memory page size the driver offers the resource manager is
+`hw.nvidia_gb10_max_page_size` (with an underscore between `nvidia` and `gb10`, not a dot). It is `4096` on every card: the 4 MiB offer is for the GB10, whose
+resource manager only describes a client's buffers in 4 KiB pages without it, and the driver is
+installed on every arm64 host whatever card is in it. The value has to be a power of two from 4096 to
+4194304; the sysctl refuses any other value (the old value stays) and the loader tunable ignores it
+with a message. `make configure` writes `hw.nvidia_gb10_max_page_size="4194304"` to
+`/boot/loader.conf` on a machine that has the GB10, so the GB10 gets the 4 MiB pages after a reboot.
+To ask for them by hand:
+
+```sh
+kenv hw.nvidia_gb10_max_page_size=4194304   # this boot only
+sysctl hw.nvidia_gb10_max_page_size=4194304  # until the next reboot
+```
 
 With the default `-1` the driver reads the ACPI MCFG table header. It treats the system as an
 Altra when the OEM ID is exactly `Ampere` and the OEM table ID starts with `Altra` (Altra and
@@ -667,6 +702,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/gb10-stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
 | `src/gb10-memattr/` | the memory-type policy for kernel mappings on arm64 |
 | `src/gb10-linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
+| `src/gb10-smmu/` | `gb10smmu.ko`, the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
 | `rc.d/nvidia_linux` | loads the providers when the Linuxulator is configured |
 | `src/nvidia-drm-render/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
 | `man/` | `nvidia_drm_render(4)`, the manual page of that interface; `nvidia(4)` and `nvidia_linux(4)`, the native driver and its Linux providers |

@@ -255,6 +255,9 @@ printf 'a\n' > "$L/lib/libnvrm.a"
 printf 'prog\n' > "$L/info/nvrm-info"
 printf 'drm\n' > "$W/build/drm.ko"
 printf 'dmabuf\n' > "$W/build/dmabuf.ko"
+# Our own module: the install writes it on arm64, and it refuses to
+# install a build that has not produced it.
+printf 'gb10smmu\n' > "$W/build/gb10smmu.ko"
 mkdir -p "$W/sources/$top/doc" "$W/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
     "$W/src/sys/sys" "$W/src/include" "$S/drm-kmod"
 printf 'NVIDIA Driver License Agreement (test copy)\n' > "$W/sources/$top/doc/license.txt"
@@ -332,11 +335,17 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	fi
 	grep -q '^/boot/modules dir' "$M" && bad "manifest claims /boot/modules, which existed before"
 	got=$(awk '$1 ~ /^\/boot\/modules\// { sub(/.*\//, "", $1); print $1 }' "$M" | sort)
+	# The modules we install: the NVIDIA ones, the DRM modules of ours
+	# (drm.ko and dmabuf.ko, only where drm_ours says so) and ours
+	# (gb10smmu.ko, arm64 only).
 	if [ "$drm_ours" = yes ]; then
 		want=$(printf '%s\n' $mods drm.ko dmabuf.ko | sed 's|.*/||' | sort)
 	else
 		want=$(printf '%s\n' $mods | sed 's|.*/||' | grep -E -v '(^|/)drm\.ko$|(^|/)dmabuf\.ko$' | sort)
 	fi
+	case $(uname -m) in
+	arm64|aarch64) want=$(printf '%s\n%s\n' "$want" gb10smmu.ko | sort) ;;
+	esac
 	[ "$got" = "$want" ] && ok "install: the modules are the module list" || bad "modules: $got"
 	if [ "$drm_ours" = no ]; then
 		# the packaged DRM modules stay as they are and are not ours
@@ -355,6 +364,47 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	[ "$n" = $((ns + 1)) ] && ok "install: $n files (the stage and the manifest)" || bad "install: $n files, stage $ns"
 else
 	bad "install YES=1 (rc $rc): $(tail -n 3 "$S/d.out")"
+fi
+
+# (d2) amd64: the DRM modules come from FreeBSD's drm-kmod packages, so
+# this repository does not build or install them there.  The test hook
+# GB10_TEST_ARCH asks the scripts what they do on amd64: the install must
+# leave the packaged modules alone and must not claim them.
+D8=$S/dest-amd64
+mkdir -p "$D8/boot/modules" "$D8/usr/local/etc" "$D8/etc"
+for _m in drm dmabuf; do
+	printf 'packaged %s\n' "$_m" > "$D8/boot/modules/$_m.ko"
+	chmod 555 "$D8/boot/modules/$_m.ko"
+done
+GB10_TEST_ARCH=amd64
+export GB10_TEST_ARCH
+rc=0
+inst "$D8" "$S/d8.out" || rc=$?
+unset GB10_TEST_ARCH
+M8=$D8/var/db/nvidia-gb10-freebsd/installed.manifest
+if [ "$rc" -eq 0 ] && [ -f "$M8" ]; then
+	if grep -q '^/boot/modules/drm.ko ' "$M8" || grep -q '^/boot/modules/dmabuf.ko ' "$M8"; then
+		bad "amd64: the manifest claims the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the manifest does not claim the DRM modules of FreeBSD's packages"
+	fi
+	if [ -f "$D8/boot/modules/drm.ko" ] && [ "$(cat "$D8/boot/modules/drm.ko")" = "packaged drm" ] \
+	    && [ -f "$D8/boot/modules/dmabuf.ko" ] && [ "$(cat "$D8/boot/modules/dmabuf.ko")" = "packaged dmabuf" ]; then
+		ok "amd64: the packaged DRM modules are kept"
+	else
+		bad "amd64: the packaged DRM modules were replaced"
+	fi
+	GB10_TEST_ARCH=amd64
+	export GB10_TEST_ARCH
+	_amdl=$(mk _install-module-list)
+	unset GB10_TEST_ARCH
+	if printf '%s\n' "$_amdl" | grep -qE '/boot/modules/(drm|dmabuf)\.ko'; then
+		bad "amd64: the install module list names the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the install module list does not name the DRM modules"
+	fi
+else
+	bad "amd64: install (rc $rc): $(tail -n 3 "$S/d8.out")"
 fi
 
 # (y) environment DESTDIR and PREFIX must survive make.  Before the fix,
@@ -733,7 +783,16 @@ done)
 # (owners as a root install sets them)
 awk '$1 ~ /^@/ || $2 == "dir" || $1 ~ /installed\.manifest$/ { next } { if ($2 == "link") print $1, "link", $4; else print $1, $2, "root:wheel" }' \
     "$S/q.manifest" 2>/dev/null | sort > "$S/q.got"
-grep -v '^#' "$repo/tests/install-e2e/expected.manifest" | awk 'NF' | sort > "$S/q.want.all"
+# The manifest of this architecture: the common file, plus the arm64-only
+# file on arm64.
+{
+	grep -v '^#' "$repo/tests/install-e2e/expected.manifest" | awk 'NF'
+	case $(uname -m) in
+	arm64|aarch64)
+		grep -v '^#' "$repo/tests/install-e2e/expected.manifest.arm64" | awk 'NF'
+		;;
+	esac
+} | sort > "$S/q.want.all"
 if [ "$drm_ours" = yes ]; then
 	cp "$S/q.want.all" "$S/q.want"
 else
@@ -744,6 +803,18 @@ else
 fi
 [ -s "$S/q.got" ] && cmp -s "$S/q.got" "$S/q.want" && ok "tests/install-e2e/expected.manifest matches what install writes" \
     || bad "expected.manifest differs: $(diff "$S/q.want" "$S/q.got" | head -4 | tr '\n' ' ')"
+# The arm64-only module is in the arm64 file and in no other file, so the
+# manifest of another architecture does not ask for a module that is not
+# installed there.
+if [ "$(uname -m)" = arm64 ] || [ "$(uname -m)" = aarch64 ]; then
+	grep -q '^/boot/modules/gb10smmu.ko ' "$repo/tests/install-e2e/expected.manifest.arm64" \
+	    && ok "the arm64-only module is in the arm64 manifest" \
+	    || bad "the arm64-only module is not in the arm64 manifest"
+else
+	grep -q 'gb10smmu.ko' "$repo/tests/install-e2e/expected.manifest" \
+	    && bad "the common manifest asks for the arm64-only module" \
+	    || ok "the common manifest does not ask for the arm64-only module"
+fi
 
 if [ "$fail" = 0 ]; then
 	echo "make_contract_test: PASS"
