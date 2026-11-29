@@ -606,6 +606,127 @@ plant kernel-state-unvalidated scripts/make.sh \
 plant chip-first-device scripts/make.sh 's/inblk = (\$1 == sel); next/inblk = 1; next/'
 plant arch-name-dropped scripts/make.sh 's/_parch=\${_parch%%|\*}/_parch=/'
 
+# --- a table the reader did not understand fails the read ---
+# A row that is not indented, a row with a space after the macro name and a
+# row whose macro name is misspelt are rows the reader did not read.  The
+# reader has to say so - every verdict unknown, the table unreadable -
+# instead of answering about a table it did not read: a dropped row would
+# leave the family of that chip unknown and the preflight would say
+# "support unknown" for a card the driver refuses.
+plant_malformed() {
+	_name=$1
+	_expr=$2
+	_pd=$T/malformed-$_name
+	mkdir -p "$_pd/scripts" "$_pd/src/gb10-archfloor"
+	for _e in "$REPO"/*; do
+		case $_e in
+		"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+		*) ln -s "$_e" "$_pd/$(basename "$_e")" ;;
+		esac
+	done
+	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
+	sed -e "$_expr" "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
+	    > "$_pd/src/gb10-archfloor/nv_arch_floor.h"
+	if cmp -s "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
+	    "$_pd/src/gb10-archfloor/nv_arch_floor.h"; then
+		fail "plant $_name: substitution did not change the header"
+		return
+	fi
+	table_for "$_pd" > "$T/malformed.got" 2> /dev/null
+	# every verdict that comes from the table has to be unknown: the
+	# reader did not read the table at all
+	if grep -E '^(arm64|amd64):' "$T/malformed.got" | grep -qv 'state=unknown'; then
+		fail "plant $_name survived: the reader answered about a table it did not read"
+	else
+		killed=$((killed + 1))
+		pass "plant killed: $_name"
+	fi
+}
+
+plant_malformed row-not-indented 's/^	ROW(0x1b, /ROW(0x1b, /'
+plant_malformed row-space-after-macro 's/^	ROW(0x1b, /	ROW (0x1b, /'
+plant_malformed row-macro-misspelt 's/^	ROW(0x1b, /	ROWW(0x1b, /'
+
+# --- the naming rule in the published documents ---
+# The marketing name of an NVIDIA GPU generation is not a name of a chip
+# family, and the published documents - the schemas and the fixtures the
+# schemas are checked against - may not carry one.  The Ampere Altra is the
+# CPU of the machine, not a GPU: its name stays.
+if python3 -I - "$REPO" <<'PYEOF'
+import os, re, sys
+
+repo = sys.argv[1]
+names = r"(?:ampere|ada|turing|volta|pascal|kepler|maxwell|hopper|blackwell)"
+pat = re.compile(r"\b" + names + r"\b", re.I)
+hits = []
+for d in ("schema", os.path.join("tests", "fixtures")):
+    dd = os.path.join(repo, d)
+    for name in sorted(os.listdir(dd)):
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(dd, name)
+        for i, line in enumerate(open(path), 1):
+            for m in pat.finditer(line):
+                # the CPU of the Ampere Altra is not an NVIDIA GPU
+                if re.search(r"ampere\s+altra", line, re.I):
+                    continue
+                hits.append("%s:%d: %s" % (path, i, m.group(0)))
+if hits:
+    print("\n".join(hits))
+    sys.exit(1)
+PYEOF
+then
+	pass "naming: no schema and no fixture names a generation of NVIDIA GPUs"
+else
+	fail "a schema or a fixture names a generation of NVIDIA GPUs"
+fi
+
+# --- the registration of the schemas ---
+# Every schema of the tree is registered with its fixture, and a row's
+# command is the command that produces a document of that row's contract:
+# two rows may not name the same command with two different contracts, and
+# a row that names a contract the tool no longer emits may not name the
+# tool's command.
+if python3 -I - "$REPO" <<'PYEOF'
+import json, os, re, sys
+
+repo = sys.argv[1]
+samples = json.load(open(os.path.join(repo, "schema/samples.json")))["samples"]
+mk = open(os.path.join(repo, "scripts/make.sh")).read()
+m = re.search(r"^PREFLIGHT_SCHEMA_VERSION=(\S+)$", mk, re.M)
+assert m, "make.sh has no PREFLIGHT_SCHEMA_VERSION"
+current = m.group(1)
+rows = []
+for s in samples:
+    sp = os.path.join(repo, s["schema"])
+    assert os.path.isfile(sp), s
+    assert os.path.isfile(os.path.join(repo, s["fixture"])), s
+    rows.append((s, json.load(open(sp)).get("version")))
+# every schema of the tree is registered
+for name in sorted(os.listdir(os.path.join(repo, "schema"))):
+    if not name.endswith(".schema.json"):
+        continue
+    assert any(s["schema"] == "schema/" + name for s in samples), name
+# the same command may not name two contracts
+bycmd = {}
+for s, v in rows:
+    bycmd.setdefault(s["command"], []).append(v)
+for cmd, vs in bycmd.items():
+    assert len(set(vs)) == 1, (cmd, vs)
+# a row that names a contract the tool no longer emits may not name the
+# tool's command
+live = [s for s, v in rows if v == current]
+assert live, rows
+for s, v in rows:
+    if v != current:
+        assert s["command"] != live[0]["command"], (s, v)
+PYEOF
+then
+	pass "registration: every schema is registered and no command names two contracts"
+else
+	fail "the registration of the schemas is wrong"
+fi
+
 if [ "$fails" -ne 0 ]; then
 	echo "preflight_support_test.sh: FAIL ($fails failures)" >&2
 	exit 1

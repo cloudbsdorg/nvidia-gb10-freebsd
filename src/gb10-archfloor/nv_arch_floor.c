@@ -24,7 +24,9 @@
 
 #include <vm/vm.h>
 #include <vm/pmap.h>
+#include <vm/vm_phys.h>
 
+#include "gb10_memattr.h"
 #include "nv_arch_floor.h"
 
 #define NV_ARCH_FLOOR_NVIDIA_VENDOR	0x10de
@@ -121,6 +123,28 @@ nv_arch_floor_keyword(enum nv_arch_floor_verdict verdict)
 }
 
 /*
+ * Whether the driver acts on the floor: 1 refuses a GPU the floor refuses,
+ * 0 reports it and lets the device attach.  The default is 0: the floor is
+ * not enforced until a test boot has proved the register read on the
+ * hardware (Track #2457).  A refusal that has never run on hardware can
+ * take the user's GPU away, so the safe default is the behaviour of the
+ * driver without the floor.  hw.nvidia.enforce_floor changes it.
+ */
+int nv_arch_floor_enforce = NV_ARCH_FLOOR_ENFORCE_DEFAULT;
+
+/*
+ * The end of the message: what the driver does with the device.  While the
+ * floor is enforced the device does not attach; while it is not, it does.
+ * The message says which, because the line is all the reader has.
+ */
+static const char *
+nv_arch_floor_action_text(void)
+{
+	return (nv_arch_floor_enforce ? "; not attaching" :
+	    "; the floor is not enforced, the device attaches");
+}
+
+/*
  * Whether MACHINE is one of the space-separated machine architectures of a
  * firmware row: the row says which builds carry the image.
  */
@@ -211,6 +235,7 @@ nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
     const char *name, uint16_t device_id, char *buf, size_t len)
 {
 	const char *who = name != NULL ? name : "NVIDIA GPU";
+	const char *action = nv_arch_floor_action_text();
 
 	if (len == 0)
 		return;
@@ -218,27 +243,27 @@ nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
 	case NV_ARCH_FLOOR_BELOW_FLOOR:
 		if (decision->architecture_name != NULL)
 			snprintf(buf, len, "%s (0x%04x) is %s; "
-			    "this driver supports %s and later", who,
+			    "this driver supports %s and later%s", who,
 			    (unsigned)device_id,
 			    decision->architecture_name,
-			    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL);
+			    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL, action);
 		else
 			snprintf(buf, len, "%s (0x%04x) is architecture "
 			    "0x%02x, older than %s; this driver supports %s "
-			    "and later", who, (unsigned)device_id,
+			    "and later%s", who, (unsigned)device_id,
 			    decision->architecture,
 			    NV_ARCH_FLOOR_MIN_ARCHITECTURE_NAME,
-			    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL);
+			    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL, action);
 		break;
 	case NV_ARCH_FLOOR_UNKNOWN:
 		snprintf(buf, len, "%s (0x%04x) reports unknown "
-		    "architecture 0x%02x; this driver supports %s and later",
+		    "architecture 0x%02x; this driver supports %s and later%s",
 		    who, (unsigned)device_id, decision->architecture,
-		    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL);
+		    NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL, action);
 		break;
 	case NV_ARCH_FLOOR_NO_FIRMWARE:
 		snprintf(buf, len, "%s (0x%04x) is %s %s, which needs the %s "
-		    "firmware; only the %s build carries it", who,
+		    "firmware; only the %s build carries it%s", who,
 		    (unsigned)device_id,
 		    decision->architecture_name != NULL ?
 		    decision->architecture_name : "an architecture",
@@ -246,17 +271,17 @@ nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
 		    decision->missing_image != NULL ?
 		    decision->missing_image : "GSP",
 		    decision->machines != NULL ?
-		    decision->machines : "supported");
+		    decision->machines : "supported", action);
 		break;
 	case NV_ARCH_FLOOR_NOT_RESPONDING:
 		snprintf(buf, len, "%s (0x%04x) does not respond "
-		    "(PMC_BOOT_0 and PMC_BOOT_42 read 0xffffffff); "
-		    "not attaching", who, (unsigned)device_id);
+		    "(PMC_BOOT_0 and PMC_BOOT_42 read 0xffffffff)%s",
+		    who, (unsigned)device_id, action);
 		break;
 	case NV_ARCH_FLOOR_UNREADABLE:
 		snprintf(buf, len, "%s (0x%04x): cannot read PMC_BOOT_42 "
-		    "(BAR0 not available); not attaching", who,
-		    (unsigned)device_id);
+		    "(BAR0 not available)%s", who,
+		    (unsigned)device_id, action);
 		break;
 	case NV_ARCH_FLOOR_ACCEPT:
 	default:
@@ -267,9 +292,16 @@ nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
 }
 
 /*
- * The refused devices, for hw.nvidia.refused.  A fixed array: a probe can
- * run at any time and must not allocate.  A device that does not fit is
- * still refused and logged, and counted in refused_count.
+ * The refused devices: the location, the parent, the device id, the verdict
+ * and the line, one entry per location the probe refused.  A fixed array: a
+ * probe can run at any time and must not allocate.
+ *
+ * Every location keeps its verdict here, not only the ones that fit the
+ * published list: hw.nvidia.refused publishes the first
+ * NV_ARCH_FLOOR_MAX_REFUSED entries, and a location past that keeps its
+ * verdict too, so that a re-probe of it with another verdict is recorded
+ * and logged instead of being lost.  A device that does not fit the array
+ * at all is still refused and logged, and counted in refused_count.
  */
 struct nv_arch_floor_refused {
 	char location[NV_ARCH_FLOOR_LOCATION_SIZE];
@@ -283,19 +315,10 @@ static struct mtx nv_arch_floor_mtx;
 /* MTX_SYSINIT also registers the matching mtx_destroy for module unload. */
 MTX_SYSINIT(nv_arch_floor_mtx, &nv_arch_floor_mtx, "nv_arch_floor", MTX_DEF);
 
-static struct nv_arch_floor_refused nv_arch_floor_refused[NV_ARCH_FLOOR_MAX_REFUSED];
-static int nv_arch_floor_nrefused;
+static struct nv_arch_floor_refused
+    nv_arch_floor_refused[NV_ARCH_FLOOR_MAX_LOCATIONS];
+static int nv_arch_floor_nrefused;	/* entries in use */
 static int nv_arch_floor_refused_count;	/* recorded plus overflow */
-
-/*
- * The locations of the refused devices, for the dedupe alone: a device that
- * did not fit the list above is still counted once and logged once.  Past
- * NV_ARCH_FLOOR_MAX_LOCATIONS locations a refusal is logged again every
- * time it is probed.
- */
-static char nv_arch_floor_locations[NV_ARCH_FLOOR_MAX_LOCATIONS]
-    [NV_ARCH_FLOOR_LOCATION_SIZE];
-static int nv_arch_floor_nlocations;
 
 /*
  * Record a refusal.  Returns 1 when the refusal must be logged, 0 when this
@@ -311,17 +334,13 @@ nv_arch_floor_record(const char *location, const char *parent,
 
 	changed = 0;
 	mtx_lock(&nv_arch_floor_mtx);
-	for (i = 0; i < nv_arch_floor_nlocations; i++)
-		if (strcmp(nv_arch_floor_locations[i], location) == 0)
+	for (i = 0; i < nv_arch_floor_nrefused; i++)
+		if (strcmp(nv_arch_floor_refused[i].location, location) == 0)
 			break;
-	known = (i < nv_arch_floor_nlocations);
+	known = (i < nv_arch_floor_nrefused);
 	if (!known) {
 		nv_arch_floor_refused_count++;
-		if (nv_arch_floor_nlocations < NV_ARCH_FLOOR_MAX_LOCATIONS) {
-			strlcpy(nv_arch_floor_locations[nv_arch_floor_nlocations++],
-			    location, sizeof(nv_arch_floor_locations[0]));
-		}
-		if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_REFUSED) {
+		if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_LOCATIONS) {
 			entry = &nv_arch_floor_refused[nv_arch_floor_nrefused++];
 			strlcpy(entry->location, location,
 			    sizeof(entry->location));
@@ -331,19 +350,13 @@ nv_arch_floor_record(const char *location, const char *parent,
 			strlcpy(entry->line, line, sizeof(entry->line));
 		}
 	} else {
-		for (i = 0; i < nv_arch_floor_nrefused; i++) {
-			entry = &nv_arch_floor_refused[i];
-			if (strcmp(entry->location, location) != 0)
-				continue;
-			if (entry->verdict != verdict) {
-				entry->verdict = verdict;
-				entry->device_id = device_id;
-				strlcpy(entry->parent, parent,
-				    sizeof(entry->parent));
-				strlcpy(entry->line, line, sizeof(entry->line));
-				changed = 1;
-			}
-			break;
+		entry = &nv_arch_floor_refused[i];
+		if (entry->verdict != verdict) {
+			entry->verdict = verdict;
+			entry->device_id = device_id;
+			strlcpy(entry->parent, parent, sizeof(entry->parent));
+			strlcpy(entry->line, line, sizeof(entry->line));
+			changed = 1;
 		}
 	}
 	mtx_unlock(&nv_arch_floor_mtx);
@@ -352,9 +365,9 @@ nv_arch_floor_record(const char *location, const char *parent,
 
 /*
  * Forget a location that attached: it is not a refused GPU any more.  It
- * leaves both tables and refused_count goes down by one.  A location that
- * is not in the locations table (past NV_ARCH_FLOOR_MAX_LOCATIONS) is not
- * forgotten and does not count down.
+ * leaves the table and refused_count goes down by one.  A location that is
+ * not in the table (past NV_ARCH_FLOOR_MAX_LOCATIONS) is not forgotten and
+ * does not count down.
  */
 static void
 nv_arch_floor_forget(const char *location)
@@ -368,16 +381,6 @@ nv_arch_floor_forget(const char *location)
 		for (j = i; j + 1 < nv_arch_floor_nrefused; j++)
 			nv_arch_floor_refused[j] = nv_arch_floor_refused[j + 1];
 		nv_arch_floor_nrefused--;
-		break;
-	}
-	for (i = 0; i < nv_arch_floor_nlocations; i++) {
-		if (strcmp(nv_arch_floor_locations[i], location) != 0)
-			continue;
-		for (j = i; j + 1 < nv_arch_floor_nlocations; j++)
-			memcpy(nv_arch_floor_locations[j],
-			    nv_arch_floor_locations[j + 1],
-			    sizeof(nv_arch_floor_locations[0]));
-		nv_arch_floor_nlocations--;
 		if (nv_arch_floor_refused_count > 0)
 			nv_arch_floor_refused_count--;
 		break;
@@ -386,12 +389,69 @@ nv_arch_floor_forget(const char *location)
 }
 
 /*
+ * Map the BAR page the way the driver's own attach path maps it: through
+ * the memory-attribute policy of src/gb10-memattr (gb10_memattr.h).  A
+ * range of device memory is mapped with the device attribute
+ * (VM_MEMATTR_DEVICE: Device-nGnRE on arm64, uncacheable on amd64), and a
+ * range that mixes managed system RAM with device memory is refused: no
+ * single attribute is right for both halves of it.
+ *
+ * The request is the uncached one: an uncached BAR request is Device-nGnRE
+ * on every arm64 system (the Ampere Altra quirk of Track #1908 changes the
+ * write-combining request only), so the policy needs no Altra flag here.
+ *
+ * Returns NULL when the range may not be mapped.
+ */
+static void *
+nv_arch_floor_map(vm_paddr_t pa, vm_size_t size)
+{
+	enum gb10_memattr attr;
+	unsigned long pages, ram_pages;
+	vm_paddr_t p;
+
+	pages = 0;
+	ram_pages = 0;
+	for (p = pa & ~(vm_paddr_t)(PAGE_SIZE - 1); p < pa + size;
+	    p += PAGE_SIZE) {
+		pages++;
+		if (vm_phys_paddr_to_vm_page(p) != NULL)
+			ram_pages++;
+	}
+	switch (gb10_range_action(gb10_range_class(ram_pages, pages))) {
+	case GB10_MAP_SYSTEM_POLICY:
+		attr = gb10_ram_memattr(GB10_CACHING_UNCACHED);
+		break;
+	case GB10_MAP_BAR_POLICY:
+		attr = gb10_bar_memattr(GB10_CACHING_UNCACHED, 0);
+		break;
+	default: /* GB10_MAP_REFUSE */
+		return (NULL);
+	}
+	switch (attr) {
+	case GB10_ATTR_DEVICE:
+		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE));
+	case GB10_ATTR_NORMAL_NC:
+		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE));
+	default: /* GB10_ATTR_INVALID */
+		return (NULL);
+	}
+}
+
+/*
  * Read PMC_BOOT_0 and PMC_BOOT_42 from BAR0.  The sequence is NVIDIA's own
  * (nvidia_alloc_hardware, nvidia_attach and rm_is_supported_device): BAR0 is
  * allocated without RF_ACTIVE, memory decode is switched on, one page is
  * mapped uncached and read.  Everything taken is given back, and decode is
  * switched off again when it was off, so attach finds the device as it was.
- * Returns ENXIO when BAR0 cannot be allocated.
+ *
+ * Three things can go wrong, and each of them refuses the device instead of
+ * reading a register that is not there:
+ *   - BAR0 cannot be allocated: no BAR0, nothing to read.
+ *   - BAR0 is smaller than PMC_BOOT_42 + 4: the address of the register is
+ *     outside the BAR, and the value there belongs to something else.
+ *   - the page cannot be mapped (no mapping for the address, or a range
+ *     the memory-attribute policy refuses): there is nothing to read.
+ * Returns ENXIO in all three cases and 0 when both registers were read.
  */
 static int
 nv_arch_floor_read(device_t dev, uint32_t *boot_0, uint32_t *boot_42)
@@ -406,8 +466,21 @@ nv_arch_floor_read(device_t dev, uint32_t *boot_0, uint32_t *boot_42)
 	if (res == NULL)
 		return (ENXIO);
 	command = pci_read_config(dev, PCIR_COMMAND, 2);
+	/* The read must be inside the BAR: a BAR that is too small has no
+	 * PMC_BOOT_42, and the address would name another device's
+	 * register. */
+	if (rman_get_size(res) < NV_ARCH_FLOOR_PMC_BOOT_42_SIZE) {
+		bus_release_resource(dev, SYS_RES_MEMORY, rid, res);
+		return (ENXIO);
+	}
 	pci_enable_io(dev, SYS_RES_MEMORY);
-	va = pmap_mapdev(rman_get_start(res), PAGE_SIZE);
+	va = nv_arch_floor_map(rman_get_start(res), PAGE_SIZE);
+	if (va == NULL) {
+		if ((command & PCIM_CMD_MEMEN) == 0)
+			pci_disable_io(dev, SYS_RES_MEMORY);
+		bus_release_resource(dev, SYS_RES_MEMORY, rid, res);
+		return (ENXIO);
+	}
 	*boot_0 = *(volatile uint32_t *)((char *)va + NV_ARCH_FLOOR_PMC_BOOT_0);
 	*boot_42 = *(volatile uint32_t *)((char *)va + NV_ARCH_FLOOR_PMC_BOOT_42);
 	pmap_unmapdev(va, PAGE_SIZE);
@@ -464,6 +537,15 @@ nv_arch_floor_probe(device_t dev, const char *name)
 	if (nv_arch_floor_record(location, parent, device_id, decision.verdict,
 	    line))
 		device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\n", line);
+	/*
+	 * The floor is enforced or it is only reported.  While it is not
+	 * enforced (the default, until a test boot has proved the read on
+	 * the hardware) the device attaches: a refusal that has never run on
+	 * hardware can take the user's GPU away, and the verdict is in
+	 * hw.nvidia.refused and in the preflight either way.
+	 */
+	if (!nv_arch_floor_enforce)
+		return (0);
 	return (ENXIO);
 }
 
@@ -498,7 +580,8 @@ nv_arch_floor_sysctl_refused(SYSCTL_HANDLER_ARGS)
 	buf = malloc(NV_ARCH_FLOOR_REFUSED_BUF, M_TEMP, M_WAITOK | M_ZERO);
 	used = 0;
 	mtx_lock(&nv_arch_floor_mtx);
-	for (i = 0; i < nv_arch_floor_nrefused; i++) {
+	for (i = 0; i < nv_arch_floor_nrefused &&
+	    i < NV_ARCH_FLOOR_MAX_REFUSED; i++) {
 		entry = &nv_arch_floor_refused[i];
 		room = NV_ARCH_FLOOR_REFUSED_BUF - used;
 		n = snprintf(buf + used, room, "%s%s %s 0x%04x %s %s",
@@ -533,11 +616,19 @@ nv_arch_floor_sysctl_init(struct sysctl_ctx_list *ctx,
 	    "Name of the oldest NVIDIA GPU architecture the driver attaches "
 	    "to");
 	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
+	    "enforce_floor", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_WR,
+	    &nv_arch_floor_enforce, NV_ARCH_FLOOR_ENFORCE_DEFAULT,
+	    "Refuse a GPU whose architecture is below the floor (1) or report "
+	    "it and let the device attach (0, the default until a test boot "
+	    "has proved the read)");
+	SYSCTL_ADD_INT(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "refused_count", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
 	    &nv_arch_floor_refused_count, 0,
-	    "GPUs refused at probe, including any that did not fit the list");
+	    "GPUs the floor refuses at probe, including any that did not fit "
+	    "the list");
 	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "refused", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE |
 	    CTLFLAG_DYN, NULL, 0, nv_arch_floor_sysctl_refused, "A",
-	    "GPUs refused at probe: location, device id, verdict, reason");
+	    "GPUs the floor refuses at probe: location, parent, device id, "
+	    "verdict, reason");
 }

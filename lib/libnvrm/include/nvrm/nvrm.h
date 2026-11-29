@@ -7,7 +7,7 @@
  * nvrm(7).
  *
  * The library never names a chip: values come from the RM, and the chip
- * specific numbers (class ids, page sizes) from a generation table keyed by
+ * specific numbers (class ids, page sizes) from a chip family table keyed by
  * class ids.  Backends are providers in a registry: "rm" (the kernel driver)
  * and "fake" (no hardware; NVRM_BACKEND=fake).
  *
@@ -103,7 +103,7 @@ enum nvrm_source {
 	NVRM_S_RM = 0,		/* an RM control */
 	NVRM_S_OS,		/* the OS layer (sysctl, card info) */
 	NVRM_S_DERIVED,		/* computed from RM values */
-	NVRM_S_FAMILY,		/* the generation table */
+	NVRM_S_FAMILY,		/* the chip family table */
 	NVRM_S_BOARD,		/* a PCI-subsystem decorator */
 	NVRM_S__COUNT
 };
@@ -137,7 +137,7 @@ typedef struct nvrm_version_field {
 
 /*
  * Device model: abstract device (identity), then class (gpu), then family
- * (generation table), then board decorators.  Each layer fills or overrides
+ * (chip family table), then board decorators.  Each layer fills or overrides
  * only what it knows; the rest stays unavailable with a reason.  Callers use
  * the abstract and class members only.  The list of members is one definition
  * (nvrm_fields.h) that also generates the JSON schema.
@@ -156,7 +156,7 @@ typedef struct nvrm_device_info {
 	nvrm_u64	gpc_count, tpc_count, sm_count;
 	nvrm_u64	cls_gpfifo, cls_compute, cls_eng3d, cls_copy;
 	nvrm_list	classes;
-	/* family (generation table) */
+	/* family (chip family table) */
 	nvrm_str	family;
 	/* memory */
 	nvrm_u64	vram_size, bar1_size, max_page_size, numa_node;

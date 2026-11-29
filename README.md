@@ -9,8 +9,9 @@ amd64**: NVIDIA's FreeBSD OS layer, linked to NVIDIA's open GPU kernel module co
 core rather than linking NVIDIA's prebuilt `nv-kernel.o`, so both architectures take
 the same path, from the same pinned source, and the kernel modules are linked with
 the base system's `ld.lld` (the build refuses a module that LLD did not link: the
-module's own comment or the build's record of the linker that linked that exact file
-has to name LLD, and a module that is not a readable ELF module fails the build).
+build's record of the linker that linked that exact file has to name LLD, and a
+module that is not a readable ELF module fails the build; the module's own comment
+is never that evidence, because a part of the file being judged can be edited).
 Driver version **580.178.04**.
 
 NVIDIA's sources and binaries are not stored here. The scripts fetch them and check them
@@ -193,7 +194,8 @@ The prerequisite phase does all of this without separate manual steps:
   system's `cc` and `ld.lld`; `/usr/bin` comes first on `PATH`, so a GNU `ld` from ports is never
   used, and the build refuses a module that LLD did not link (the linker that linked that
   exact file has to be in the build's record; the host's own linker is no evidence about
-  one file).
+  one file). The build resolves that linker once, before it links anything, and links
+  every module with it, so the record names the linker that ran.
 - fetches NVIDIA's FreeBSD driver tarball and `open-gpu-kernel-modules` 580.178.04, checked
   against the pins in `SOURCES`. The GSP firmware comes from that tarball; it is not shipped
   in this repository (its licence limits it to NVIDIA hardware), it is fetched on your machine.
@@ -311,7 +313,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | | Status |
 |---|---|
 | `nvidia.ko` loads and attaches to the GPU; GSP firmware boots | works |
-| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | refused at probe on purpose, for now: no `/dev/nvidiaN`, one log line, listed in `hw.nvidia.refused` |
+| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | reported at probe, not refused yet: one log line, listed in `hw.nvidia.refused`, and the card attaches; `sysctl hw.nvidia.enforce_floor=1` refuses them at probe (no `/dev/nvidiaN`) until a test boot has proved the read |
 | `nvidia-modeset.ko` and `nvidia-drm.ko` load | works |
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
@@ -565,14 +567,24 @@ Forcing `0` on an Altra brings back the unsafe Normal accesses to BARs. Use it o
 
 ### Supported architecture and refused GPUs
 
-`nvidia.ko` attaches to GA10x (RTX 30) and later GPUs only, for now. A GPU it refuses is
-never attached, so it has no `dev.nvidia.N` tree; the refusals are listed under `hw.nvidia`:
+`nvidia.ko` attaches to GA10x (RTX 30) and later GPUs only. A GPU below that floor is
+**reported**, not refused: the driver reads the chip once at probe, logs the verdict,
+lists it under `hw.nvidia`, and the card attaches as it always did. The register read
+that decides the floor has not run on the hardware yet, and a refusal that has never run
+can take the user's GPU away, so the switch that turns the report into a refusal is off
+by default:
 
 ```sh
 sysctl hw.nvidia.min_architecture hw.nvidia.min_architecture_name   # 23 and GA10x
 sysctl hw.nvidia.refused_count
 sysctl -n hw.nvidia.refused
+sysctl hw.nvidia.enforce_floor                                       # 0: report, 1: refuse
 ```
+
+With `sysctl hw.nvidia.enforce_floor=1` a GPU below the floor is refused at probe: it
+never attaches, so it has no `dev.nvidia.N` tree, and the devd rule does not load
+`nvidia-drm` for it. The default is 0 until a test boot has proved the read on the
+hardware (Track #2457).
 
 The name is the chip family of that generation; the driver's own messages call
 it GA10x (RTX 30), so they do not read as the CPU on an Ampere Altra host.
@@ -596,11 +608,13 @@ The chip families and the chips they cover:
 The table is the one in `src/gb10-archfloor/nv_arch_floor.h`; `nvrm-info` publishes the same
 names for the family of a GPU, so the two can be compared as they are.
 
-`hw.nvidia.refused` has one line per refused GPU: the PCI location, the device id, a verdict
-keyword (`below-floor`, `unknown`, `no-firmware`, `not-responding`, `unreadable`) and the
-message the driver logged once at probe. A machine whose NVIDIA GPUs are all refused keeps
-`nvidia.ko` and its firmware modules loaded and idle, and the devd rule does not load
-`nvidia-drm`; `kldunload nvidia` frees them. See `nvidia(4)`.
+`hw.nvidia.refused` has one line per refused GPU: the PCI location, the parent device
+name, the device id, a verdict keyword (`below-floor`, `unknown`, `no-firmware`,
+`not-responding`, `unreadable`) and the message the driver logged once at probe. The
+list holds at most 16 entries; a GPU past that bound is still counted in
+`hw.nvidia.refused_count` and still logged. A machine whose NVIDIA GPUs are all refused
+keeps `nvidia.ko` and its firmware modules loaded and idle, and the devd rule does not
+load `nvidia-drm`; `kldunload nvidia` frees them. See `nvidia(4)`.
 
 ### Version and identity sysctls
 
@@ -734,7 +748,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/nvidia-drm-render/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
 | `man/` | `nvidia_drm_render(4)`, the manual page of that interface; `nvidia(4)` and `nvidia_linux(4)`, the native driver and its Linux providers |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`RENDER-UAPI.md`](docs/RENDER-UAPI.md), the full semantics of the render uAPI |
-| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77; a test that exits 77 without saying so fails the run, so a check that never ran can never look like an approved skip |
+| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip |
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |

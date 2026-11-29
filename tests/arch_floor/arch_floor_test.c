@@ -9,6 +9,9 @@
 #include <sys/bus.h>
 #include <sys/sysctl.h>
 
+#include <signal.h>
+#include <unistd.h>
+
 #include "nv_arch_floor.h"
 
 struct _device *fake_devices[128];
@@ -76,6 +79,23 @@ check_has(const char *what, const char *got, const char *want)
 	}
 }
 
+/*
+ * A mapping that failed is a NULL the driver must not dereference: the
+ * kernel would panic in the probe of the first NVIDIA card on the machine.
+ * The fault is caught here, so that the test reports the defect instead of
+ * dying with it.
+ */
+static const char segv_msg[] =
+    "FAIL the driver dereferenced a mapping that failed\n";
+
+static void
+segv_handler(int sig)
+{
+	(void)sig;
+	(void)write(2, segv_msg, sizeof(segv_msg) - 1);
+	_exit(1);
+}
+
 /* --- fake KPI --- */
 
 static struct _device *
@@ -84,7 +104,9 @@ find_by_pa(uintptr_t pa)
 	int i;
 
 	for (i = 0; i < fake_ndevices; i++)
-		if ((uintptr_t)fake_devices[i]->page == pa)
+		if (pa >= (uintptr_t)fake_devices[i]->page &&
+		    pa < (uintptr_t)fake_devices[i]->page +
+		    sizeof(fake_devices[i]->page))
 			return (fake_devices[i]);
 	return (NULL);
 }
@@ -109,7 +131,8 @@ fake_bus_alloc_resource_any(device_t dev, int type, int *rid, u_int flags)
 		return (NULL);
 	dev->allocs++;
 	dev->live_res++;
-	dev->res.start = (rman_res_t)(uintptr_t)dev->page;
+	dev->res.start = (rman_res_t)(uintptr_t)dev->page + dev->bar_offset;
+	dev->res.size = dev->bar_size;
 	return (&dev->res);
 }
 
@@ -168,6 +191,51 @@ fake_pmap_mapdev(uintptr_t pa, size_t len)
 	    (void *)dev->ones);
 }
 
+/*
+ * The mapping the driver asks for: it names the memory attribute it wants
+ * (the policy of src/gb10-memattr decides which one), and it can fail the
+ * way a hole in the address space fails.
+ */
+void *
+fake_pmap_mapdev_attr(uintptr_t pa, size_t len, int attr)
+{
+	struct _device *dev = find_by_pa(pa);
+
+	if (dev == NULL || dev->live_res <= 0) {
+		fake_fail("pmap_mapdev_attr of an address that is not an "
+		    "allocated BAR");
+		return (NULL);
+	}
+	dev->map_attr = attr;
+	if (dev->map_fails)
+		return (NULL);
+	dev->maps++;
+	dev->live_map++;
+	dev->map_len = len;
+	/* real hardware answers all ones while memory decode is off */
+	return ((dev->command & PCIM_CMD_MEMEN) ?
+	    (void *)((uintptr_t)dev->page + dev->bar_offset) :
+	    (void *)dev->ones);
+}
+
+/*
+ * The page walk of the memory-attribute policy: a page the VM system
+ * manages as system RAM has a page, a device BAR has none.  Only the first
+ * page of the BAR is RAM: a range that reaches into the next page mixes
+ * managed RAM with device memory, and the policy refuses that.
+ */
+void *
+fake_vm_phys_paddr_to_vm_page(uintptr_t pa)
+{
+	struct _device *dev = find_by_pa(pa);
+
+	if (dev == NULL || !dev->bar_is_ram)
+		return (NULL);
+	if (pa != (uintptr_t)dev->page)
+		return (NULL);
+	return ((void *)dev->page);
+}
+
 void
 fake_pmap_unmapdev(void *va, size_t len)
 {
@@ -176,7 +244,15 @@ fake_pmap_unmapdev(void *va, size_t len)
 	for (i = 0; i < fake_ndevices; i++) {
 		struct _device *dev = fake_devices[i];
 
-		if (va == (void *)dev->page || va == (void *)dev->ones) {
+		if ((uintptr_t)va >= (uintptr_t)dev->page &&
+		    (uintptr_t)va < (uintptr_t)dev->page +
+		    sizeof(dev->page)) {
+			dev->unmaps++;
+			dev->live_map--;
+			dev->unmap_len = len;
+			return;
+		}
+		if (va == (void *)dev->ones) {
 			dev->unmaps++;
 			dev->live_map--;
 			dev->unmap_len = len;
@@ -313,11 +389,11 @@ fake_sysctl_out(struct sysctl_req *req, const void *ptr, size_t len)
 
 /* --- test helpers --- */
 
-static struct _device pool[64];
+static struct _device pool[256];
 static int npool;
 
 /* the parents: the PCI devices the driver sits on */
-static struct _device parents[64];
+static struct _device parents[256];
 static int nparents;
 
 static struct _device *
@@ -340,6 +416,8 @@ make_dev(uint16_t vendor, uint16_t device_id, int bus, int slot, int function,
 	dev->function = function;
 	dev->command = command;
 	dev->command_initial = command;
+	/* BAR0 is a page by default: the read of PMC_BOOT_42 fits in it */
+	dev->bar_size = PAGE_SIZE;
 	/* the register offsets are written out: the header is under test */
 	dev->page[0x000 / 4] = boot_0;
 	dev->page[0xA00 / 4] = boot_42;
@@ -394,12 +472,14 @@ check_hygiene(const char *what, struct _device *dev, int expect_alloc_tried)
 		if (dev->allocs > 0) {
 			check_int(HY("release rid is BAR0"), dev->release_rid,
 			    PCIR_BAR(0));
-			check_int(HY("mapped length is PAGE_SIZE"),
-			    (long)dev->map_len, PAGE_SIZE);
-			check_int(HY("unmapped length is PAGE_SIZE"),
-			    (long)dev->unmap_len, PAGE_SIZE);
-			check_int(HY("one mapping per allocation"), dev->maps,
-			    dev->allocs);
+			if (dev->maps > 0) {
+				check_int(HY("mapped length is PAGE_SIZE"),
+				    (long)dev->map_len, PAGE_SIZE);
+				check_int(HY("unmapped length is PAGE_SIZE"),
+				    (long)dev->unmap_len, PAGE_SIZE);
+				check_int(HY("one mapping per allocation"),
+				    dev->maps, dev->allocs);
+			}
 		}
 	} else {
 		check_int(HY("not touched"), dev->touched, 0);
@@ -513,6 +593,7 @@ last_log(void)
 }
 
 #define FLOOR_TAIL "this driver supports GA10x (RTX 30) and later"
+#define NOT_ATTACHING "; not attaching"
 
 /* --- tests --- */
 
@@ -593,18 +674,19 @@ test_pure_format(void)
 	nv_arch_floor_format(&d, "NVIDIA GeForce RTX 2070 SUPER", 0x1e84, buf,
 	    sizeof(buf));
 	check_str("format TU10x", buf,
-	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; " FLOOR_TAIL);
+	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; "
+	    FLOOR_TAIL NOT_ATTACHING);
 	nv_arch_floor_decide(0, BOOT42(0x0e, 4), &d);
 	nv_arch_floor_format(&d, "NVIDIA GeForce GT 710", 0x0fc6, buf,
 	    sizeof(buf));
 	check_str("format unnamed older", buf,
 	    "NVIDIA GeForce GT 710 (0x0fc6) is architecture 0x0e, older than "
-	    "GA10x; " FLOOR_TAIL);
+	    "GA10x; " FLOOR_TAIL NOT_ATTACHING);
 	nv_arch_floor_decide(0, BOOT42(0x1f, 0), &d);
 	nv_arch_floor_format(&d, "NVIDIA Future", 0x9999, buf, sizeof(buf));
 	check_str("format unknown", buf,
 	    "NVIDIA Future (0x9999) reports unknown architecture 0x1f; "
-	    FLOOR_TAIL);
+	    FLOOR_TAIL NOT_ATTACHING);
 	memset(&d, 0, sizeof(d));
 	d.verdict = NV_ARCH_FLOOR_NO_FIRMWARE;
 	d.architecture = 0x17;
@@ -616,7 +698,8 @@ test_pure_format(void)
 	    sizeof(buf));
 	check_str("format no firmware", buf,
 	    "NVIDIA A100-SXM4-40GB (0x20b0) is GA10x GA100, which needs the "
-	    "gsp_tu10x firmware; only the amd64 build carries it");
+	    "gsp_tu10x firmware; only the amd64 build carries it"
+	    NOT_ATTACHING);
 	nv_arch_floor_decide(NV_ARCH_FLOOR_ALL_ONES, NV_ARCH_FLOOR_ALL_ONES, &d);
 	nv_arch_floor_format(&d, "NVIDIA GeForce RTX 3060", 0x2504, buf,
 	    sizeof(buf));
@@ -753,7 +836,6 @@ test_refusals(void)
 	struct _device *dev;
 	const char *refused;
 	char want[512];
-	int count;
 
 	/* TU10x TU104 */
 	dev = make_dev(0x10de, 0x1e84, 3, 0, 0, 0x164000a1, BOOT42(0x16, 4),
@@ -763,15 +845,15 @@ test_refusals(void)
 	check_int("TU10x logged once", fake_log_count, 1);
 	snprintf(want, sizeof(want),
 	    "%s: nvidia: NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; "
-	    FLOOR_TAIL "\n", parent_name(dev));
+	    FLOOR_TAIL NOT_ATTACHING "\n", parent_name(dev));
 	check_str("TU10x log line", last_log(), want);
 	check_hygiene("TU10x", dev, 1);
 	check_int("refused_count 1", get_int("refused_count"), 1);
 	refused = get_refused();
 	snprintf(want, sizeof(want),
 	    "pci0:3:0:0 %s 0x1e84 below-floor "
-	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; " FLOOR_TAIL,
-	    parent_name(dev));
+	    "NVIDIA GeForce RTX 2070 SUPER (0x1e84) is TU10x; "
+	    FLOOR_TAIL NOT_ATTACHING, parent_name(dev));
 	check_str("refused one line", refused, want);
 
 	/* the same location again: one log line, one entry */
@@ -788,7 +870,7 @@ test_refusals(void)
 	check_int("GP10x refused", probe(dev, "NVIDIA GeForce GTX 1080"), ENXIO);
 	check_int("GP10x logged", fake_log_count, 2);
 	check_has("GP10x line", last_log(),
-	    "(0x1b80) is GP10x; " FLOOR_TAIL);
+	    "(0x1b80) is GP10x; " FLOOR_TAIL NOT_ATTACHING);
 	check_int("two locations count two", get_int("refused_count"), 2);
 	refused = get_refused();
 	check_int("two lines", count_lines(refused), 2);
@@ -821,6 +903,15 @@ test_refusals(void)
 	check_hygiene("decode off", dev, 1);
 	check_int("decode off enabled decode", dev->enables, 1);
 	check_int("decode off gave the decode back", dev->disables, 1);
+
+}
+
+/* The refusals that depend on the decode state and on BAR0 itself. */
+static void
+test_refusals_decode(void)
+{
+	struct _device *dev;
+	int count;
 
 	/* decode off and a dead card: all ones, and the decode is given back */
 	dev = make_dev(0x10de, 0x2504, 6, 2, 0, NV_ARCH_FLOOR_ALL_ONES,
@@ -880,7 +971,7 @@ test_ga100(void)
 		check_int("GA100 refused without the image", rc, ENXIO);
 		check_has("GA100 line", last_log(),
 		    "(0x20b0) is GA10x GA100, which needs the gsp_tu10x "
-		    "firmware; only the amd64 build carries it");
+		    "firmware; only the amd64 build carries it" NOT_ATTACHING);
 		snprintf(want, sizeof(want), "pci0:2:0:0 %s 0x20b0 no-firmware ",
 		    parent_name(dev));
 		check_has("GA100 keyword", get_refused(), want);
@@ -986,14 +1077,216 @@ test_sysctls(void)
 		int i;
 
 		for (i = 0; i < noids; i++) {
+			if (strcmp(oids[i].name, "enforce_floor") == 0)
+				continue;
 			check_true((oids[i].flags & CTLFLAG_RD) != 0 &&
 			    (oids[i].flags & CTLFLAG_WR) == 0,
-			    "every sysctl is read-only");
+			    "every sysctl but enforce_floor is read-only");
 		}
 	}
+	check_true(find_oid("enforce_floor") != NULL, "enforce_floor exists");
+	check_true((find_oid("enforce_floor")->flags & CTLFLAG_RD) != 0 &&
+	    (find_oid("enforce_floor")->flags & CTLFLAG_WR) != 0,
+	    "enforce_floor is read and write");
 	check_true(find_oid("refused")->flags & CTLFLAG_MPSAFE,
 	    "refused handler is MPSAFE");
 	check_str("refused format", find_oid("refused")->fmt, "A");
+}
+
+/*
+ * Let the device attach again: the entry leaves the refused list, so that
+ * the next test reads a list it can see.
+ */
+static void
+release_dev(struct _device *dev)
+{
+	dev->alloc_fails = 0;
+	dev->map_fails = 0;
+	dev->bar_size = PAGE_SIZE;
+	dev->bar_offset = 0;
+	dev->bar_is_ram = 0;
+	dev->page[0x000 / 4] = 0x170000a1;
+	dev->page[0xA00 / 4] = BOOT42(0x17, 2);
+	(void)probe(dev, "NVIDIA test GPU");
+}
+
+/*
+ * The BAR the register read needs: a BAR that is smaller than PMC_BOOT_42
+ * has no PMC_BOOT_42, and the address of the register belongs to something
+ * else.  The driver must refuse the device instead of reading there.
+ */
+static void
+test_short_bar(void)
+{
+	struct _device *dev;
+	int before_count = get_int("refused_count");
+	int before_log = fake_log_count;
+
+	dev = make_dev(0x10de, 0x1e84, 50, 0, 0, 0x170000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	/* a BAR of 512 bytes: PMC_BOOT_42 is at 0xA00 and does not fit */
+	dev->bar_size = 512;
+	check_int("a short BAR refuses the device",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
+	check_has("the short BAR line", last_log(), "cannot read PMC_BOOT_42");
+	check_int("a short BAR maps nothing", dev->maps, 0);
+	check_int("a short BAR is counted", get_int("refused_count"),
+	    before_count + 1);
+	check_hygiene("a short BAR", dev, 1);
+	check_int("the short BAR logged once", fake_log_count, before_log + 1);
+	release_dev(dev);
+}
+
+/*
+ * The mapping of the BAR page can fail: an address space hole has no
+ * mapping, and the policy refuses a range that mixes managed RAM with
+ * device memory.  The driver must refuse the device and not dereference
+ * the NULL the mapping returned.
+ */
+static void
+test_map_fails(void)
+{
+	struct _device *dev;
+	int before_count = get_int("refused_count");
+
+	/* no mapping for the address */
+	dev = make_dev(0x10de, 0x1e84, 51, 0, 0, 0x170000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	dev->map_fails = 1;
+	check_int("a failed mapping refuses the device",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
+	check_has("the failed mapping line", last_log(),
+	    "cannot read PMC_BOOT_42");
+	check_int("the failed mapping maps nothing", dev->maps, 0);
+	check_int("the failed mapping is counted", get_int("refused_count"),
+	    before_count + 1);
+	check_hygiene("a failed mapping", dev, 1);
+	release_dev(dev);
+
+	/* a range that mixes managed RAM with device memory: the policy
+	 * refuses the mapping */
+	before_count = get_int("refused_count");
+	dev = make_dev(0x10de, 0x1e84, 52, 0, 0, 0x170000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	dev->bar_is_ram = 1;
+	/* the BAR starts in the middle of the page: the range covers the
+	 * end of the RAM page and the start of the next one */
+	dev->bar_offset = PAGE_SIZE / 2;
+	check_int("a mixed range refuses the device",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
+	check_has("the mixed range line", last_log(), "cannot read PMC_BOOT_42");
+	check_int("the mixed range maps nothing", dev->maps, 0);
+	check_int("the mixed range is counted", get_int("refused_count"),
+	    before_count + 1);
+	check_hygiene("a mixed range", dev, 1);
+	release_dev(dev);
+}
+
+/*
+ * The BAR page is mapped with the attribute the memory-attribute policy of
+ * src/gb10-memattr asks for: a BAR is device memory (Device-nGnRE on
+ * arm64), and a Normal non-cacheable mapping of a PCIe BAR is what this
+ * project calls the wrong attribute on arm64.  A BAR that is really managed
+ * RAM gets the system policy instead.
+ */
+static void
+test_map_attribute(void)
+{
+	struct _device *dev;
+
+	dev = make_dev(0x10de, 0x2204, 53, 0, 0, 0x170000a1, BOOT42(0x17, 2),
+	    PCIM_CMD_MEMEN);
+	check_int("the accepted device", probe(dev, "NVIDIA test GPU"), 0);
+	check_int("the BAR is mapped with the device attribute", dev->map_attr,
+	    VM_MEMATTR_DEVICE);
+	check_hygiene("the mapped attribute", dev, 1);
+
+	/* a BAR that is really managed RAM: the system policy */
+	dev = make_dev(0x10de, 0x2204, 54, 0, 0, 0x170000a1, BOOT42(0x17, 2),
+	    PCIM_CMD_MEMEN);
+	dev->bar_is_ram = 1;
+	check_int("the RAM device is accepted", probe(dev, "NVIDIA test GPU"), 0);
+	check_int("a RAM range is mapped with the system attribute",
+	    dev->map_attr, VM_MEMATTR_UNCACHEABLE);
+	check_hygiene("the RAM attribute", dev, 1);
+}
+
+/*
+ * The floor is reported, not enforced, until a test boot has proved the
+ * read on the hardware (Track #2457): a GPU below the floor attaches while
+ * hw.nvidia.enforce_floor is 0, and does not attach when it is 1.
+ */
+static void
+test_enforce(void)
+{
+	struct _device *dev, *reported;
+	int before_count;
+
+	/* not enforced: the verdict is reported and the device attaches */
+	*find_oid("enforce_floor")->int_ptr = 0;
+	before_count = get_int("refused_count");
+	reported = make_dev(0x10de, 0x1e84, 55, 0, 0, 0x164000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	check_int("a GPU below the floor attaches while it is not enforced",
+	    probe(reported, "NVIDIA GeForce RTX 2070 SUPER"), 0);
+	check_has("the reported line", last_log(),
+	    "the floor is not enforced, the device attaches");
+	check_int("the reported GPU is counted", get_int("refused_count"),
+	    before_count + 1);
+	check_has("the reported GPU is listed", get_refused(), "pci0:55:0:0");
+	check_has("the reported GPU has its verdict", get_refused(),
+	    " below-floor ");
+
+	/* enforced: the same GPU does not attach */
+	*find_oid("enforce_floor")->int_ptr = 1;
+	before_count = get_int("refused_count");
+	dev = make_dev(0x10de, 0x1e84, 56, 0, 0, 0x164000a1, BOOT42(0x16, 4),
+	    PCIM_CMD_MEMEN);
+	check_int("a GPU below the floor is refused while it is enforced",
+	    probe(dev, "NVIDIA GeForce RTX 2070 SUPER"), ENXIO);
+	check_has("the enforced line", last_log(), "; not attaching");
+	check_int("the enforced GPU is counted", get_int("refused_count"),
+	    before_count + 1);
+	release_dev(dev);
+	release_dev(reported);
+}
+
+/*
+ * A location past the published list keeps its verdict: the 17th refused
+ * GPU is counted, and a re-probe of it with another verdict is recorded
+ * and logged.
+ */
+static void
+test_overflow_verdict(void)
+{
+	struct _device *dev[NV_ARCH_FLOOR_MAX_REFUSED + 2];
+	int i, before_count, before_log;
+
+	before_count = get_int("refused_count");
+	before_log = fake_log_count;
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED + 2; i++) {
+		dev[i] = make_dev(0x10de, 0x1e84, 60 + i, 0, 0, 0x164000a1,
+		    BOOT42(0x16, 4), PCIM_CMD_MEMEN);
+		/* the ones past the published list are unreadable */
+		if (i >= NV_ARCH_FLOOR_MAX_REFUSED)
+			dev[i]->alloc_fails = 1;
+		check_int("the overflow device refused", probe(dev[i], "NVIDIA T"),
+		    ENXIO);
+	}
+	check_int("every overflow device counted", get_int("refused_count"),
+	    before_count + NV_ARCH_FLOOR_MAX_REFUSED + 2);
+	check_int("the published list is bounded", count_lines(get_refused()),
+	    NV_ARCH_FLOOR_MAX_REFUSED);
+	/* the 17th device: its verdict changes, and the change is logged */
+	dev[NV_ARCH_FLOOR_MAX_REFUSED]->alloc_fails = 0;
+	check_int("the 17th device refused again",
+	    probe(dev[NV_ARCH_FLOOR_MAX_REFUSED], "NVIDIA T"), ENXIO);
+	check_int("the changed verdict of the 17th device is logged",
+	    fake_log_count, before_log + NV_ARCH_FLOOR_MAX_REFUSED + 3);
+	check_has("the changed verdict is below-floor", last_log(),
+	    "is TU10x");
+	for (i = 0; i < NV_ARCH_FLOOR_MAX_REFUSED + 2; i++)
+		release_dev(dev[i]);
 }
 
 int
@@ -1003,10 +1296,20 @@ main(void)
 	struct sysctl_ctx_list ctx;
 
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	(void)signal(SIGSEGV, segv_handler);
 	memset(&parent, 0, sizeof(parent));
 	nv_arch_floor_sysctl_init(&ctx, &parent);
 	check_int("no refused devices at first", get_int("refused_count"), 0);
 	check_str("refused is empty at first", get_refused(), "");
+	check_int("the floor is not enforced by default",
+	    get_int("enforce_floor"), 0);
+	/*
+	 * The rest of the tests run with the floor enforced: that is the
+	 * behaviour the driver has when the refusal has been proven.
+	 * test_enforce() covers the other mode.
+	 */
+	if (find_oid("enforce_floor") != NULL)
+		*find_oid("enforce_floor")->int_ptr = 1;
 
 	test_pure_decide();
 	test_pure_format();
@@ -1021,9 +1324,23 @@ main(void)
 	check_str("refused still empty", get_refused(), "");
 	check_int("accepted devices logged nothing", fake_log_count, 0);
 
+	/*
+	 * The tests of the read and of the floor's switch come before the
+	 * ones that fill the refused list: they read the list, and it has
+	 * to have room.
+	 */
+	test_short_bar();
+	test_map_fails();
+	test_map_attribute();
+	test_enforce();
+	test_overflow_verdict();
+	/* the tests below count the log lines from the first one */
+	fake_log_count = 0;
+
 	test_refused_buffer();
 
 	test_refusals();
+	test_refusals_decode();
 	test_ga100();
 	test_reprobe();
 	test_overflow();

@@ -824,10 +824,10 @@ else
 	else
 		bad "lld_check accepted a module linked by another linker"
 	fi
-	if [ -f "$LLD/lld.o" ] && ! lld_refuses "$LLD/lld.o"; then
-		ok "lld_check accepts a module whose comment says LLD linked it"
+	if [ -f "$LLD/lld.o" ] && lld_refuses "$LLD/lld.o"; then
+		ok "lld_check refuses a module whose comment says LLD linked it and the build recorded nothing"
 	else
-		bad "lld_check refused a module linked by LLD"
+		bad "lld_check accepted a module a forgeable comment claims LLD linked"
 	fi
 	# The record ties a linker to one exact file: the same bytes under
 	# another name are not covered by it.
@@ -873,6 +873,25 @@ else
 	else
 		ok "the build refuses a linker that is not LLD"
 	fi
+	# The record is written by the build, with the linker the build pinned
+	# before it linked anything: a record written with the host's linker
+	# after the fact says nothing about one file.
+	: > "$LLD_PROV"
+	_msg=$( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_record "$LLD/probe.o" 2>&1 )
+	case $_msg in
+	*"pin a linker"*) ok "the record needs the linker the build pinned" ;;
+	*) bad "the record does not need a pinned linker: [$_msg]" ;;
+	esac
+	if [ -x "$LLD_BIN" ]; then
+		: > "$LLD_PROV"
+		( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_linker_path=$LLD_BIN; lld_record "$LLD/probe.o" ) >/dev/null 2>&1
+		if grep -q "$LLD_BIN" "$LLD_PROV" && ! lld_refuses "$LLD/probe.o"; then
+			ok "the record names the pinned linker, and the check accepts the file it covers"
+		else
+			bad "the record does not name the pinned linker: [$(cat "$LLD_PROV")]"
+		fi
+	fi
+
 	# A refusal names the fix: the message the build stops with is the
 	# only thing the person who runs it has, so it has to say what to do
 	# and not only what is wrong.
@@ -913,6 +932,13 @@ if [ "$_rc" != 0 ] && printf '%s\n' "$_out" | grep -q 'FAIL  zz_quiet_test'; the
 else
 	bad "a test that exits 77 without a skip reason (rc $_rc): $(printf '%s\n' "$_out" | tr '\n' ' ')"
 fi
+# The refusal names the list: a contributor who followed the README needs to
+# know what to do, not only that the test failed.
+if printf '%s\n' "$_out" | grep -q 'test_skips'; then
+	ok "the refusal of an unapproved skip names the test_skips list"
+else
+	bad "the refusal of an unapproved skip does not name the test_skips list: $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
 
 # a test that is allowed to skip and says so: a skip
 rm -f "$FK/tests/zz_quiet_test.sh"
@@ -931,6 +957,36 @@ if [ "$_rc" != 0 ] && printf '%s\n' "$_out" | grep -q 'FAIL  abi_layout_test'; t
 	ok "a test that exits 77 without saying so fails, even when it may skip"
 else
 	bad "a test that exits 77 without saying so (rc $_rc): $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
+
+# The rule the runner applies is the rule the README documents: only a test
+# on the test_skips list of scripts/make.sh may skip, and it has to print
+# its own skip line.  A contributor who follows the README must not meet a
+# refusal the README does not explain.
+if grep -q 'test_skips' "$repo/README.md"; then
+	ok "the README names the allowlist a test has to be on to skip"
+else
+	bad "the README does not name the test_skips allowlist"
+fi
+
+# The documents of the LLD gate say what the gate does: the build's record
+# is the evidence and the .comment of the file being judged is not, because
+# a part of a file can be edited.
+if grep -qF "the module's own comment or the build's record" "$repo/README.md"; then
+	bad "the README still offers the module's comment as the evidence"
+else
+	ok "the README does not offer the module's comment as the evidence"
+fi
+if grep -qF 'either its .comment names LLD' "$repo/docs/MANUAL-BUILD.md"; then
+	bad "the manual build still offers the module's .comment as the evidence"
+else
+	ok "the manual build does not offer the module's .comment as the evidence"
+fi
+if grep -q 'lld-provenance' "$repo/docs/MANUAL-BUILD.md" &&
+    grep -q "record of the linker that linked that exact file" "$repo/README.md"; then
+	ok "both documents name the build's record as the evidence"
+else
+	bad "a document does not name the build's record as the evidence"
 fi
 
 if [ "$fail" = 0 ]; then

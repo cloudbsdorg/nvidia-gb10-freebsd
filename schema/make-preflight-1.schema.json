@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:cloudbsd:nvidia-gb10-freebsd:make-preflight:1.1",
   "version": "1.1",
-  "description": "1.1 adds items[].support and min_architecture, and both are required: nvidia.ko attaches to Ampere and later GPUs only.",
+  "description": "1.1 adds items[].support and min_architecture, and both are required: nvidia.ko attaches to GA10x and later GPUs only.",
   "title": "make preflight JSON=1 (sh scripts/make.sh preflight --json) of nvidia-gb10-freebsd",
   "type": "object",
   "required": ["schema_version", "tool", "purpose", "metadata", "status", "items", "min_architecture", "device", "missing"],

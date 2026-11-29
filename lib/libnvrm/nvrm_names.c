@@ -89,7 +89,7 @@ static const struct cn_name_entry reasons[NVRM_R__COUNT] = {
 	CN_NAME_ENTRY(NVRM_R_OS_NOT_REPORTED, "os_not_reported",
 	    "the OS layer does not report this value"),
 	CN_NAME_ENTRY(NVRM_R_FAMILY_UNKNOWN, "family_unknown",
-	    "the GPU is not in the generation table"),
+	    "the GPU is not in the chip family table"),
 	CN_NAME_ENTRY(NVRM_R_INPUT_MISSING, "input_unavailable",
 	    "a value this one is computed from is unavailable"),
 	CN_NAME_ENTRY(NVRM_R_NO_NUMA, "no_numa_node",

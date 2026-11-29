@@ -363,9 +363,13 @@ variables.
 .Pp
 The driver attaches to GA10x (RTX 30) and later GPUs (the architecture named by
 .Va hw.nvidia.min_architecture_name ) .
-A GPU it refuses has no
+A GPU below that floor is reported under
+.Va hw.nvidia
+and refused at probe only when
+.Va hw.nvidia.enforce_floor
+is 1; a refused GPU has no
 .Va dev.nvidia.N
-tree, so the refusals are listed here:
+tree, so the list is here:
 .Bl -tag -width indent
 .It Va hw.nvidia.min_architecture
 The lowest
@@ -379,8 +383,19 @@ The name of that architecture, for example
 .Qq GA10x .
 That is the chip family of that generation, the same name the driver
 uses in its own messages.
+.It Va hw.nvidia.enforce_floor
+Whether the driver refuses a GPU whose architecture is below the floor, as an
+integer: 1 refuses it at probe, 0 reports it and lets the device attach.
+The default is 0 until a test boot has proved the register read that decides
+the floor on the hardware: a refusal that has never run on hardware can take
+the user's GPU away.
+With 1 the device has no
+.Va dev.nvidia.N
+tree and the line in
+.Va hw.nvidia.refused
+is a refusal; with 0 the same line is a report and the device attaches.
 .It Va hw.nvidia.refused_count
-The number of GPUs refused at probe, as an integer: the ones listed in
+The number of GPUs below the floor, as an integer: the ones listed in
 .Va hw.nvidia.refused
 plus any that did not fit that list, which holds 16.
 A GPU that is probed again counts once: the driver remembers the
@@ -444,8 +459,12 @@ every file
 wrote, with its mode, owner and sha256
 .El
 .Sh DIAGNOSTICS
-Each of the following is logged once per PCI location, when the driver refuses
-a device at probe; the device stays unattached.
+Each of the following is logged once per PCI location, when the driver reads a
+GPU whose architecture is below the floor.
+With
+.Va hw.nvidia.enforce_floor
+at 1 the device is refused and stays unattached; with it at 0 (the default) the
+device attaches and the line says so.
 The line is logged against the PCI device the driver sits on, so it starts
 with that device's name
 .Pq Ar vgapci Ns Ar N
@@ -516,6 +535,16 @@ Load
 .Xr kldload 8
 as root before the first open.
 .El
+.Pp
+The messages above that name an architecture end with
+.Qq \&; not attaching
+when the floor is enforced
+.Pq Va hw.nvidia.enforce_floor Ns = 1
+and with
+.Qq \&; the floor is not enforced, the device attaches
+when it is not
+.Pq Va hw.nvidia.enforce_floor Ns = 0 ,
+which is the default.
 .Sh SEE ALSO
 .Xr nvidia_drm_render 4 ,
 .Xr nvidia_linux 4 ,

@@ -46,16 +46,27 @@ done
 if [ -f "$DIR/nvrm_table.c" ]; then
 	for _n in $(sed -n 's/^[[:space:]]*{[[:space:]]*"\([^"]*\)".*/\1/p' \
 	    "$DIR/nvrm_table.c"); do
-		case $(printf '%s' "$_n" | tr 'A-Z' 'a-z') in
-		ga[0-9]*|gb[0-9]*|gh[0-9]*|ad[0-9]*|tu[0-9]*|gm[0-9]*|gp[0-9]*|gv[0-9]*)
-			;;
-		*)
+		# a chip family is the prefix of the chip and its digits, with
+		# the x of a family name: GA10x, GH100, GB20x.  Nothing else
+		# is a family name, not ga10xxx, not ga1 and not ga10-beta.
+		if ! printf '%s' "$_n" | tr 'A-Z' 'a-z' |
+		    grep -Eq '^(ga|gb|gh|ad|tu|gm|gp|gv)[0-9]{2,3}x?$'; then
 			echo "lint_core: the published family value '$_n' is not a chip family" >&2
 			bad=1
-			;;
-		esac
+		fi
 	done
 fi
+# The table of the chip families is called that everywhere else in the
+# interface, and a core file that calls it the generation table names a
+# generation - the thing the naming rule does not allow.  The phrase is
+# refused in the whole core, comments included: the table has one name.
+for f in "$DIR"/*.c "$DIR"/*.h "$DIR"/include/nvrm/*.h; do
+	[ -f "$f" ] || continue
+	if grep -niE 'generation[[:space:]]+table' "$f"; then
+		echo "lint_core: the generation table named in core file $f" >&2
+		bad=1
+	fi
+done
 [ "$n" -gt 0 ] || { echo "lint_core: no sources in $DIR" >&2; exit 1; }
 for f in "$DIR"/*.c "$DIR"/*.h "$DIR"/include/nvrm/*.h "$DIR"/Makefile "$DIR"/nvrm-info/*.c "$DIR"/nvrm-info/Makefile; do
 	[ -f "$f" ] || continue

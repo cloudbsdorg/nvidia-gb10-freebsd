@@ -631,8 +631,29 @@ arch_floor_table() {
 		flabel = quoted($0)
 		if (flabel == "") bad("the floor label")
 	}
-	/^[ \t]+ROW\(/ {
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_ARCH_COUNT" {
+		acount = $3 + 0
+		if (acount < 1) bad("the number of architecture rows")
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_FIRMWARE_COUNT" {
+		fwcount = $3 + 0
+		if (fwcount < 0) bad("the number of firmware rows")
+	}
+	# A comment says what a row is; it is not a row.
+	/^[ \t]*\*/ { next }
+	# A macro definition names the row macro; it is not a row either.
+	/^#define/ { next }
+	# Any line that names the row macro is a row: a row that is not
+	# indented, one with a space after the macro name and one whose
+	# fields are wrong are all rows the reader did not understand, and
+	# the reader says so instead of dropping the row and answering about
+	# a table it did not read.
+	/ROW/ {
 		line = $0
+		if (line !~ /^[ \t]+ROW\(/) {
+			bad("a row that is not an indented row")
+			next
+		}
 		sub(/^[ \t]+ROW\(/, "", line)
 		if (match(line, /\)/) == 0) {
 			bad("a row without a closing parenthesis")
@@ -675,6 +696,17 @@ arch_floor_table() {
 		}
 		if (narch == 0) {
 			bad("no architecture row")
+			exit 1
+		}
+		# The number of rows has to be the number the header declares: a
+		# row the reader did not understand fails the read instead of
+		# making the table shorter.
+		if (narch != acount) {
+			bad("the number of architecture rows is " narch ", the header declares " acount)
+			exit 1
+		}
+		if (nfw != fwcount) {
+			bad("the number of firmware rows is " nfw ", the header declares " fwcount)
 			exit 1
 		}
 		if (chip == "") {
@@ -812,12 +844,11 @@ sel_chip() {
 # is the only thing this build accepts; anything else is "unknown" with the
 # kernel's own message as the reason.
 kernel_support() {
-	_ks_att=$(printf '%s\n' "$3" | awk -v v="$1" '
-	$1 ~ /^dev\.nvidia\.[0-9]+\.%parent:$/ && $2 == v { print "yes"; exit }')
-	if [ "$_ks_att" = yes ]; then
-		printf 'supported|nvidia.ko attached to it\n'
-		return 0
-	fi
+	# The verdict of the floor comes first: a GPU the floor refuses is in
+	# hw.nvidia.refused whether or not the refusal was enforced (while
+	# hw.nvidia.enforce_floor is 0 the driver reports it and lets the
+	# device attach), and a GPU the floor refuses is not a supported GPU
+	# even when it attached.
 	if [ -n "$2" ]; then
 		_ks_ref=$(printf '%s\n' "$4" | awk -v loc="$2" '
 		$1 == loc && NF >= 5 {
@@ -835,6 +866,12 @@ kernel_support() {
 			esac
 			return 0
 		fi
+	fi
+	_ks_att=$(printf '%s\n' "$3" | awk -v v="$1" '
+	$1 ~ /^dev\.nvidia\.[0-9]+\.%parent:$/ && $2 == v { print "yes"; exit }')
+	if [ "$_ks_att" = yes ]; then
+		printf 'supported|nvidia.ko attached to it\n'
+		return 0
 	fi
 	# The kernel refused more GPUs than it lists: it says so, and the
 	# number is the size of the list (NV_ARCH_FLOOR_MAX_REFUSED).
@@ -1634,28 +1671,35 @@ lld_linker() {
 # artifact to the linker that produced it, so a check never has to guess
 # from the host what linked one file, and an artifact that this build did
 # not link has no record.
+#
+# The linker is the one the build pinned before it linked anything (see
+# do_build): the record names the linker that ran, not the one that happens
+# to be on PATH when the record is written.
 lld_record() {
 	_lr_f=$1
 	[ -n "${lld_provenance:-}" ] || die "the build has nowhere to record what linked $_lr_f"
-	_lr_l=$(lld_linker) || die "the module link needs LLD: put /usr/bin ahead of /usr/local/bin in PATH (the base ld.lld is required) and run make build again"
+	_lr_l=${lld_linker_path:-}
+	[ -n "$_lr_l" ] || die "the build did not pin a linker for the module link: the linker has to be resolved before anything is linked (put /usr/bin ahead of /usr/local/bin in PATH, the base ld.lld is required) and run make build again"
 	_lr_h=$(sha256 -q "$_lr_f") || die "cannot read $_lr_f"
 	printf '%s %s\n' "$_lr_h" "$_lr_l" >> "$lld_provenance"
 }
 
 # lld_check FILE: fail the build unless FILE is a module LLD linked.  The
-# evidence is the artifact itself and the build's own record of what
-# linked it: FILE must be a readable ELF relocatable, its .comment must
-# not name another linker, and either the .comment names LLD or the build
-# recorded that LLD linked this exact file (its sha256 and the absolute
-# path of the linker).  A file whose linker cannot be shown to be LLD
-# fails the build: the host's linker is not evidence about one file, and
-# an unreadable or truncated file is not a module.  The .comment names
-# the linker only on some hosts: older FreeBSD wrote "Linker: LLD"
-# there, while FreeBSD 16 with LLD 21.1.8 writes only "FreeBSD clang
-# version 21.1.8" (ld.lld -r and /usr/bin/ld alike), so the record is
-# what the check falls back on.  Every refusal names the fix (lld_fix) and,
-# when the comment names another linker, names that linker too: the
-# message the user reads is an action, not a dead end.
+# evidence is the build's own record of what linked it: FILE must be a
+# readable ELF relocatable, its .comment must not name another linker, and
+# the build's record must cover this exact file (its sha256) and name a
+# linker that is still there and still reports LLD.
+#
+# The .comment of the file is never the evidence that it was linked by
+# LLD: it is a part of the file that is judged, and a part of a file can be
+# edited.  A file whose .comment says "Linker: LLD" and that the build
+# recorded nothing about is refused, like every other file the build did
+# not link.
+#
+# A file that cannot be read, or that is not an ELF relocatable, is refused
+# as well: an unreadable or truncated file is not a module.  Every refusal
+# names the fix (lld_fix) and, when the comment names another linker, names
+# that linker too: the message the user reads is an action, not a dead end.
 lld_check() {
 	_lck_f=$1
 	if [ ! -f "$_lck_f" ] || [ ! -r "$_lck_f" ]; then
@@ -1670,9 +1714,6 @@ lld_check() {
 	_lck_other=$(printf '%s\n' "$_lck_c" | grep -i -m1 'GNU ld\|GNU gold\|gold\|mold\|ld\.bfd\|BFD' 2>/dev/null | sed 's/^[[:space:]]*//' || true)
 	if [ -n "$_lck_other" ]; then
 		die "$_lck_f was not linked by LLD: its comment names another linker ($_lck_other). $(lld_fix)"
-	fi
-	if printf '%s\n' "$_lck_c" | grep -q 'Linker: LLD'; then
-		return 0
 	fi
 	# The comment does not name the linker, so the build's record is the
 	# evidence, and it is tied to this exact file.
@@ -1699,6 +1740,14 @@ do_build() {
 	LOGDIR=$WORK/logs/make-build
 	rm -rf -- "$LOGDIR"
 	mkdir -p -- "$LOGDIR"
+	# The linker every module is linked with: resolved once, before
+	# anything is linked, and passed to every link below (LD=).  The
+	# record the build writes names this linker, so the check can say
+	# which linker linked a file instead of reading the host's linker
+	# after the fact.
+	lld_linker_path=$(lld_linker) \
+	    || die "the module link needs LLD: put /usr/bin ahead of /usr/local/bin in PATH (the base ld.lld is required) and run make build again"
+	export LD="$lld_linker_path"
 	[ -f "$tarball" ] && [ -d "$ogkm_dir" ] || sh "$repo/scripts/fetch-sources.sh" "$WORK/sources"
 	licence_current || die "the NVIDIA driver licence in $tarball has not been accepted: the licence now required is $(licence_identity "$(licence_text_hash || true)"): run make install-prereqs ACCEPT_NVIDIA_LICENSE=1 (or on a terminal)"
 	tree_fits "$SYSDIR" || die "no kernel sources of the running kernel at $SYSDIR ($(os_version_of "$SYSDIR"), kernel $(running_osreldate)): run make install-prereqs"
@@ -1864,7 +1913,7 @@ do_test() {
 			if test_skip_ok "$_b" "$_d/$_b.log"; then
 				printf 'skip  %s\n' "$_b"
 			else
-				printf 'FAIL  %s (exit 77 without an approved skip; log %s)\n' "$_b" "$_d/$_b.log"
+				printf 'FAIL  %s (exit 77 without an approved skip: only a test on the test_skips list of scripts/make.sh may skip, and it has to print its own skip line; add %s to that list or make the test pass; log %s)\n' "$_b" "$_b" "$_d/$_b.log"
 				_fail=$((_fail + 1))
 			fi
 			;;

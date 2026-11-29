@@ -35,6 +35,15 @@ struct sysctl_oid;
 #define NV_ARCH_FLOOR_PMC_BOOT_0		0x0
 #define NV_ARCH_FLOOR_PMC_BOOT_42		0xA00
 #define NV_ARCH_FLOOR_ARCH_SHIFT		24
+
+/*
+ * The bytes the register read touches: the offset of PMC_BOOT_42 and the
+ * size of the register.  BAR0 has to be at least this big.  A BAR that is
+ * smaller is not a BAR the driver may read: the address the register would
+ * be at belongs to something else, and the value read there decides whether
+ * the user's GPU attaches.
+ */
+#define NV_ARCH_FLOOR_PMC_BOOT_42_SIZE	(NV_ARCH_FLOOR_PMC_BOOT_42 + 4)
 #define NV_ARCH_FLOOR_ARCH_MASK			0x3f
 #define NV_ARCH_FLOOR_IMPL_SHIFT		20
 #define NV_ARCH_FLOOR_IMPL_MASK			0xf
@@ -82,6 +91,18 @@ struct sysctl_oid;
 	ROW(0x19, "AD10x", "AD10") \
 	ROW(0x1a, "GB10x", "GB10") \
 	ROW(0x1b, "GB20x", "GB20")
+
+/*
+ * The number of rows of each table.  The reader of the table (make
+ * preflight, with awk) counts the rows it found and compares the number
+ * with the number declared here: a row it did not understand - one that is
+ * not indented, one whose macro name is misspelt, one that is not a row at
+ * all - makes the count too small, and the reader fails instead of
+ * answering about a table it did not read.  A row that is added to a table
+ * without the count here fails the same way.
+ */
+#define NV_ARCH_FLOOR_ARCH_COUNT			11
+#define NV_ARCH_FLOOR_FIRMWARE_COUNT		1
 
 /*
  * GSP images that a build may lack: ROW(architecture, implementation, "chip",
@@ -167,8 +188,23 @@ void nv_arch_floor_format(const struct nv_arch_floor_decision *decision,
  * is counted again every time as well: a location that is not in this table
  * is never forgotten, so past it refused_count can overstate the number of
  * refused GPUs.
+ *
+ * Every location in this table keeps its verdict, not only the ones that
+ * fit the list above: a device past the 16th entry is refused, counted and
+ * logged, and a re-probe of it with another verdict replaces the verdict
+ * and is logged again.  Only the first NV_ARCH_FLOOR_MAX_REFUSED entries are
+ * published in hw.nvidia.refused.
  */
 #define NV_ARCH_FLOOR_MAX_LOCATIONS		64
+
+/*
+ * Whether the driver refuses a GPU the floor refuses.  The default is 0:
+ * the floor is reported, not enforced, until a test boot has proved the
+ * register read on the hardware (Track #2457).  A refusal that is not
+ * proven can take the user's GPU away, so the safe default is the
+ * behaviour of the driver without the floor: the device attaches.
+ */
+#define NV_ARCH_FLOOR_ENFORCE_DEFAULT		0
 
 /*
  * 0 to accept the device, ENXIO to refuse it.  NAME is the device name RM

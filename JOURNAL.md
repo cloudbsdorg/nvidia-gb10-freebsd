@@ -474,7 +474,7 @@ Layout and names:
 - BE nvidia-native-tools-test-YYYYMMDD-N, N from -n (default 1). A clashing name is refused with a message that names the
   existing BE and the next free N.
 - the rc one-shot (root) writes to /var/db/nvidia-native-tools-test/<stamp>/ in the BE and copies the run to the copy-out
-  directory, a make-be.sh option whose default is /home/mlapointe/work/gb10/logs/native-tools-testboot (the home dataset
+  directory, a make-be.sh option whose default is GB10_WORK/logs/native-tools-testboot (the home dataset
   survives the return). check-be.sh fails when that directory is on the BE dataset (zfs list -H -o name for the path
   equals the BE dataset or lies below it).
 - shared pieces of the model kit (dead-man, rc skeleton, gpu-detect.sh, testboot-return) are vendored with a sha256 pin
@@ -613,7 +613,7 @@ STATUS, hand back.
 - 2026-11-22T21:40Z A6 on main 44617da (PR 15 merged): the three DEFECTs left open on 297e307 (fake leak sweep, dangling fake_map pointer, DEFAULT write-back advice) and three DEBTs (give_back helper, munmap delta, second session asserted). Started by Kimi k3.1-pro (round A6, stopped), finished by Sonnet (Kimi quota out); mem_test main() runs a test table (CPD, the copy-paste detector of PMD). Suite 490 ok. Next: gate 2 rounds, commit, push, PR. Answers: tmp/libnvrm-s3/answers/answers-A6.txt.
 
 ## 2026-11-22 (nvrm-info boot fixes and version sysctls, #2378 libnvrm, #2362 kit): PAUSED for a test boot
-Worktree /home/mlapointe/work/gb10/wt-2378-versions, branch agent/2378-version-numbers, cut from origin/main 8702134.
+Worktree wt-2378-versions under GB10_WORK, branch agent/2378-version-numbers, cut from origin/main 8702134.
 No code is written yet, and no opencode round has started. Baseline: tests/libnvrm_test.sh 412 ok, 0 FAILED on 8702134.
 
 Findings so far (evidence ~/work/gb10/logs/native-tools-testboot/20261122T095018Z/nvrm-info):
@@ -692,12 +692,12 @@ RESUME here:
   Gate 215f871d and e782961d. Code by opencode Kimi kimi-k3.1-pro (round A passes 1-7).
 - PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/22. `gh pr merge 22 --merge --author-email
   mark@cloudbsd.org` was denied by the permission check; stopped as the brief says.
-- Kernel change ready in /home/mlapointe/work/gb10/wt-2378-sysctl (branch agent/2378-nvidia-version-sysctls, staged,
+- Kernel change ready in the worktree wt-2378-sysctl under GB10_WORK (branch agent/2378-nvidia-version-sysctls, staged,
   not gated; holds a copy of nvrm_version.h). Code by Kimi (round B passes 1-3). nvidia.ko and nvidia-modeset.ko
   built with base LLD in build/tree-2378-sysctl; version_sysctl_test PASS (3 mutants), prepare-tree_test 15/0,
   kmod_symbols_test PASS, fw_depend_test 44/0.
 - Kit: brief ready at ~/work/gb10/tmp/briefs-2378/round-c.md, fixture capture copied to
-  /home/mlapointe/work/gb10/wt-2362-kit/tests/data/nvrm-info-boot-20261122T095018Z (worktree on f3286e3).
+  the worktree wt-2362-kit under GB10_WORK (tests/data/nvrm-info-boot-20261122T095018Z, worktree on f3286e3).
 RESUME:
 1. After PR 22 is on main: rebase the kernel worktree on main (drop its header copy, keep the rest), gate 2 rounds,
    commit, push, PR.
@@ -745,7 +745,7 @@ RESUME: orchestrator review and gate; nvidia.ko was built (never loaded); a test
 - Docs: man/nvidia.4 (mdoc placeholders in DIAGNOSTICS, the action under the three refusal entries, the refused line format), README.md (only GM10x to TU10x cards are named below the floor), PROVENANCE.md (no path from a workstation layout), devd/nvidia_gb10.conf and the schema (no tracker number).
 - Tests: arch_floor_test.sh (the row and the MODULE_DEPEND condition agree, 29 mutants, 2 plants), preflight_support_test.sh (17 plants), devd_rule_test.sh (no tracker number), make_contract_test.sh (the help fits 80 columns, the document's schema_version is 1.0).
 - Red first: tmp/2457/tmp/red-r2-arch_floor_test.log, red-r2-preflight_support_test.log, red-r2-devd_rule_test.log, red-r2-make_contract_test.log (the round-1 tree with the new tests).
-- Build: prepare-tree, then build-shim with PATH=/usr/bin:/bin:$PATH and SYSDIR=/home/mlapointe/rx7600/kc502/src/sys, reusing the RM objects: errors 0, nvidia.ko 13940208 bytes, sha256 e5b9e771b6bc9e575e8c21da44d90ba5c265cbbb80bae2211dbd9c3d59daf13e, readelf -p .comment says Linker: LLD 21.1.8, nm shows nv_arch_floor_probe. Never loaded.
+- Build: prepare-tree, then build-shim with PATH=/usr/bin:/bin:$PATH and SYSDIR pointing at the kernel source tree of the running kernel, reusing the RM objects: errors 0, nvidia.ko 13940208 bytes, sha256 e5b9e771b6bc9e575e8c21da44d90ba5c265cbbb80bae2211dbd9c3d59daf13e, readelf -p .comment says Linker: LLD 21.1.8, nm shows nv_arch_floor_probe. Never loaded.
 - Known failures on main as well, not fixed here: make_contract's expected.manifest (the nvrm_*.3 links) and make_install_flow's personal paths (tests/version_sysctl_test.sh:15).
 - Round 2b: NV_ARCH_FLOOR_KEYWORD_MAX is the size of the longest keyword string (sizeof(NV_ARCH_FLOOR_KW_NOT_RESPONDING)), not the size of a pointer to it; the keywords are string macros and a _Static_assert per keyword says no keyword is longer than not-responding; the _Static_assert that only restated the definition is gone. The test fills all 16 entries to the longest form and the whole list is whole; the keyword-bound-pointer mutant is killed.
 - Round 2b: past 64 refused locations refused_count can overstate the number of refused GPUs, because a location that is not remembered is counted on every probe and is never counted down; said so in nv_arch_floor.h and nvidia(4). The behaviour is unchanged.
@@ -895,7 +895,7 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 - Kernel messages now: "is TU10x; this driver supports GA10x (RTX 30) and later", "older than GA10x", "is GA10x GA100, which needs the gsp_tu10x firmware". scripts/make.sh reads DISPLAY and LABEL from the same header, so the preflight reason follows.
 - Docs and text: README.md, man/nvidia.4 (also the DIAGNOSTICS list and the new sentence that says the sysctl name is NVIDIA's name for the generation), docs/MANUAL-BUILD.md, PROVENANCE.md, devd/nvidia_gb10.conf, schema/make-preflight-1.schema.json, scripts/make.sh, scripts/prepare-tree.sh, patches/patch-zz-2457-arch-floor_nvidia_nvidia_pci.c.
 - Tests updated in the same change: tests/arch_floor/arch_floor_test.c, tests/arch_floor_test.sh, tests/preflight_support_test.sh, and the devd truth-table label, which named the generation, now names the chip family.
-- Kept on purpose in that round: every "Ampere Altra" (the CPU), the ACPI OEM ID "Ampere", the value of hw.nvidia.min_architecture_name and of the JSON architecture field (the marketing name of the generation), the libnvrm generation names ("<marketing>-<chip>"), the captured pciconf of the test host, and the JOURNAL headings of the earlier rounds. Round 2 moved the values to the chip families as well.
+- Kept on purpose in that round: every "Ampere Altra" (the CPU), the ACPI OEM ID "Ampere", the value of hw.nvidia.min_architecture_name and of the JSON architecture field (the marketing name of the generation), the libnvrm generation names ("<marketing>-<chip>"), the captured pciconf of the test host, and the JOURNAL headings of the earlier rounds. Round 2 moved the values to the chip families as well, and with it the names in the entries of the earlier rounds: the rule of round 2 is tree-wide, so an entry of 2026-11-22 names the chip family and its mutant where the round of that day wrote the name of the generation.
 - mandoc -T lint man/nvidia.4: the same two STYLE warnings as HEAD (referenced manual not found), no new one.
 
 ## 2026-11-24 #2476 GPU naming audit, round 2 (chip families everywhere: the values and the identifiers)

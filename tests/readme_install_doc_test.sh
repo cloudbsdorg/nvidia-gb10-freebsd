@@ -299,6 +299,18 @@ if [ -z "$scan_bad" ]; then
 else
 	bad "personal-path scan failed:$scan_bad"
 fi
+
+# The journal is a document of the tree as well: it may not name the home
+# directory of a machine.  The directory names are built from pieces so that
+# this file does not carry them itself.
+_hd1=/ho$(printf 'me')/
+_hd2=/Us$(printf 'ers')/
+if grep -q -F -e "$_hd1" -e "$_hd2" "$repo/JOURNAL.md"; then
+	bad "the journal names the home directory of a machine"
+	grep -n -F -e "$_hd1" -e "$_hd2" "$repo/JOURNAL.md" | head -3 >&2
+else
+	ok "no home directory of a machine in the journal"
+fi
 # The scan itself must catch each kind of path, for any account name.
 # (Built in pieces so this file holds no needle itself.)
 dollar=$

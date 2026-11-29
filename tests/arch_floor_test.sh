@@ -44,7 +44,7 @@ build_variant() {
 	if [ -n "$_machine" ]; then
 		set -- "$@" "-DNV_ARCH_FLOOR_MACHINE=\"$_machine\""
 	fi
-	set -- "$@" -I"$FAKE" -I"$_dir"
+	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/src/gb10-memattr"
 	if ! "$CC" "$@" -c "$_dir/nv_arch_floor.c" -o "$_output.src.o"; then
 		return 2
 	fi
@@ -193,6 +193,116 @@ else
 	FAILED=$((FAILED + 1))
 fi
 
+# One set of refusal keywords.  The set is written three times: the C that
+# logs the verdict, the shell that reads the kernel's answer and the JSON
+# schema that names the states.  A keyword that is in one of them and not
+# in the others makes the preflight emit a state its own schema refuses.
+if python3 -I - "$REPO" <<'PYEOF'
+import json, os, re, sys
+
+repo = sys.argv[1]
+c = open(os.path.join(repo, "src/gb10-archfloor/nv_arch_floor.c")).read()
+cset = set(re.findall(r"#define\s+NV_ARCH_FLOOR_KW_\w+\s+\"([^\"]+)\"", c))
+assert cset, "the C source names no keyword"
+assert "accept" in cset, cset
+cset.discard("accept")
+mk = open(os.path.join(repo, "scripts/make.sh")).read()
+sets = []
+for m in re.finditer(r"^[ \t]*([a-z-]+(?:\|[a-z-]+)+)\)[ \t]*$", mk, re.M):
+    s = set(m.group(1).split("|"))
+    if "below-floor" in s:
+        sets.append(s)
+assert len(sets) == 1, sets
+sset = sets[0]
+sch = json.load(open(os.path.join(repo, "schema/make-preflight-2.schema.json")))
+enum = set(sch["properties"]["items"]["items"]["properties"]["support"]
+           ["properties"]["state"]["enum"])
+assert enum - {"supported"} == sset, (enum, sset)
+assert sset == cset, (cset, sset)
+PYEOF
+then
+	printf 'ok   the refusal keywords: the C, the shell and the schema name the same set\n'
+else
+	echo 'FAIL the refusal keywords differ between the C, the shell and the schema' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# One set of chip families.  The table of record is the driver's header;
+# the schema names the families twice (the architecture of a device and
+# the name of the floor).  A family the schema does not name makes the
+# preflight emit a document its own schema refuses.
+if python3 -I - "$REPO" <<'PYEOF'
+import json, os, re, sys
+
+repo = sys.argv[1]
+hdr = open(os.path.join(repo, "src/gb10-archfloor/nv_arch_floor.h")).read()
+fams = re.findall(r"^\tROW\(0x[0-9a-f]+, \"([^\"]+)\"", hdr, re.M)
+assert fams, "the header names no family"
+fams = set(fams)
+sch = json.load(open(os.path.join(repo, "schema/make-preflight-2.schema.json")))
+for path in (("properties", "items", "items", "properties", "support",
+              "properties", "architecture"),
+             ("properties", "min_architecture", "properties", "name")):
+    node = sch
+    for k in path:
+        node = node[k]
+    enum = set(node["enum"]) - {None}
+    assert enum == fams, (path, sorted(enum), sorted(fams))
+PYEOF
+then
+	printf 'ok   the chip families: the schema names the families of the header\n'
+else
+	echo 'FAIL the chip families of the schema differ from the table of the header' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The README describes the refused line the way the driver writes it: the
+# parent device and the bound of the list are part of the format, and a
+# script written from the README has to parse the same line.
+_ref=$(grep -A 5 'hw.nvidia.refused` has one line per refused GPU' \
+    "$REPO/README.md" | head -6)
+if [ -n "$_ref" ] && printf '%s' "$_ref" | grep -q 'parent' &&
+    printf '%s' "$_ref" | grep -q '16'; then
+	printf 'ok   the README describes the refused line: the parent and the bound\n'
+else
+	echo 'FAIL the README does not describe the refused line the way the driver writes it' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The switch that turns the floor from a report into a refusal: it is the
+# difference between a card that attaches and a card that does not, so the
+# manual page and the README name it.
+check_man 'hw.nvidia.enforce_floor' 'the switch that enforces the floor'
+if grep -q 'hw.nvidia.enforce_floor' "$REPO/README.md"; then
+	printf 'ok   the README names the switch that enforces the floor\n'
+else
+	echo 'FAIL the README does not name the switch that enforces the floor' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The provenance of the images: one chip, one image.  The GA100 is a GA10x
+# chip, so a sentence that names the GA10x family as a gsp_ga10x chip names
+# two images for one chip.
+_prov=$(grep -F 'gsp_tu10x' "$REPO/PROVENANCE.md" | grep -F 'gsp_ga10x' | head -1)
+_after=$(printf '%s' "$_prov" | sed 's/^[^;]*; //')
+if [ -n "$_prov" ] && printf '%s' "$_prov" | grep -qF 'GA100 uses the `gsp_tu10x`' &&
+    ! printf '%s' "$_after" | grep -q 'GA10x'; then
+	printf 'ok   PROVENANCE.md gives the GA100 one image, the gsp_tu10x\n'
+else
+	echo 'FAIL PROVENANCE.md does not give the GA100 exactly one image' >&2
+	FAILED=$((FAILED + 1))
+fi
+
+# The preflight covers the NVIDIA display-class devices, not every GPU of
+# the machine: the help says so.
+if grep -q 'display-class' "$REPO/Makefile" &&
+    ! grep -q 'whether each GPU is' "$REPO/Makefile"; then
+	printf 'ok   the make help says the preflight covers the NVIDIA display-class devices\n'
+else
+	echo 'FAIL the make help does not say what the preflight covers' >&2
+	FAILED=$((FAILED + 1))
+fi
+
 # The image's rule lives in the row: the machines whose build carries it.
 # The MODULE_DEPEND that makes the image's firmware module a dependency of
 # nvidia.ko carries the same condition, and the two must agree.
@@ -275,13 +385,13 @@ run_mutant resource-not-released nv_arch_floor.c \
 	'/bus_release_resource(dev, SYS_RES_MEMORY, rid, res);/d'
 run_mutant mapping-not-unmapped nv_arch_floor.c '/pmap_unmapdev(va, PAGE_SIZE);/d'
 run_mutant map-length nv_arch_floor.c \
-	's/pmap_mapdev(rman_get_start(res), PAGE_SIZE)/pmap_mapdev(rman_get_start(res), 2 * PAGE_SIZE)/'
+	's/nv_arch_floor_map(rman_get_start(res), PAGE_SIZE)/nv_arch_floor_map(rman_get_start(res), 2 * PAGE_SIZE)/'
 run_mutant decode-not-restored nv_arch_floor.c \
 	's/pci_disable_io(dev, SYS_RES_MEMORY);/(void)command;/'
 run_mutant decode-not-enabled nv_arch_floor.c \
 	's/pci_enable_io(dev, SYS_RES_MEMORY);/(void)command;/'
 run_mutant dedupe-removed nv_arch_floor.c \
-	's/if (strcmp(nv_arch_floor_locations\[i\], location) == 0)/if (0)/'
+	's/if (strcmp(nv_arch_floor_refused\[i\].location, location) == 0)/if (0)/'
 run_mutant alloc-rf-active nv_arch_floor.c \
 	's/SYS_RES_MEMORY, &rid, 0)/SYS_RES_MEMORY, \&rid, RF_ACTIVE)/'
 run_mutant lock-removed nv_arch_floor.c '/mtx_lock(&nv_arch_floor_mtx);/d'
@@ -301,6 +411,30 @@ run_mutant location-not-decimal nv_arch_floor.c \
 	's/"pci%u:%u:%u:%u"/"pci%02x:%02x:%02x.%x"/'
 run_mutant log-not-against-parent nv_arch_floor.c \
 	's/device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\\n", line);/device_printf(dev, "%s\\n", line);/'
+
+# The three defects the merge review named: the read is not bounded by the
+# size of the BAR, the mapping is not tested for NULL, and the mapping does
+# not go through the memory-attribute policy of the project.
+run_mutant bar-size-check-removed nv_arch_floor.c \
+	's/if (rman_get_size(res) < NV_ARCH_FLOOR_PMC_BOOT_42_SIZE) {/if (0) {/'
+run_mutant map-null-check-removed nv_arch_floor.c \
+	's/if (va == NULL) {/if (0) {/'
+run_mutant map-attribute-wrong nv_arch_floor.c \
+	's/pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE)/pmap_mapdev_attr(pa, size, VM_MEMATTR_WRITE_BACK)/'
+run_mutant ram-policy-swapped nv_arch_floor.c \
+	's/attr = gb10_ram_memattr(GB10_CACHING_UNCACHED);/attr = gb10_bar_memattr(GB10_CACHING_UNCACHED, 0);/'
+run_mutant ram-page-predicate-wrong nv_arch_floor.c \
+	's/if (vm_phys_paddr_to_vm_page(p) != NULL)/if (0)/'
+
+# The floor is reported, not enforced: the switch that decides it.
+run_mutant enforce-ignored nv_arch_floor.c \
+	's/if (!nv_arch_floor_enforce)/if (0)/'
+run_mutant action-text-swapped nv_arch_floor.c \
+	's/"; not attaching"/"; attaching"/'
+
+# A location past the published list keeps its verdict.
+run_mutant locations-16-only nv_arch_floor.c \
+	's/if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_LOCATIONS) {/if (nv_arch_floor_nrefused < NV_ARCH_FLOOR_MAX_REFUSED) {/'
 
 # The rule that carries the image has a plant for each side: the machine
 # list of the row, and the condition in the patch.

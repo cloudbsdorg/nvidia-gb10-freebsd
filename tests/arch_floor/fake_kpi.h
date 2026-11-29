@@ -34,6 +34,7 @@ typedef unsigned int u_int;
 
 struct resource {
 	rman_res_t start;
+	rman_res_t size;
 };
 
 struct _device {
@@ -43,7 +44,13 @@ struct _device {
 	uint16_t command;
 	uint16_t command_initial;
 	int alloc_fails;
-	uint32_t page[PAGE_SIZE / 4];
+	/*
+	 * The BAR page.  It is page aligned: the policy walks the range in
+	 * PAGE_SIZE steps from the page the range starts in, and a page that
+	 * is not aligned would make the walk look at a page that is not the
+	 * BAR's.
+	 */
+	uint32_t page[PAGE_SIZE / 4 * 2] __attribute__((aligned(4096)));
 	uint32_t ones[PAGE_SIZE / 4];
 	struct resource res;
 	/* the parent device: the PCI device the driver sits on */
@@ -55,6 +62,17 @@ struct _device {
 	size_t map_len, unmap_len;
 	int live_res, live_map;
 	int touched;
+	/* the size of BAR0: a BAR that is too small has no PMC_BOOT_42 */
+	rman_res_t bar_size;
+	/* the BAR starts at this offset in the page: a BAR that is not
+	 * page aligned covers the end of one page and the start of the next */
+	unsigned bar_offset;
+	/* the page cannot be mapped */
+	int map_fails;
+	/* the page is managed system RAM, not device memory */
+	int bar_is_ram;
+	/* the memory attribute the mapping was asked for */
+	int map_attr;
 };
 
 extern int fake_mutex_held;
@@ -83,6 +101,7 @@ int fake_bus_release_resource(device_t, int, int, struct resource *);
 #define bus_release_resource(d, t, rid, r) \
 	fake_bus_release_resource((d), (t), (rid), (r))
 static inline rman_res_t rman_get_start(struct resource *r) { return (r->start); }
+static inline rman_res_t rman_get_size(struct resource *r) { return (r->size); }
 
 uint32_t fake_pci_read_config(device_t, int, int);
 void fake_pci_enable_io(device_t, int);
@@ -95,6 +114,29 @@ void *fake_pmap_mapdev(uintptr_t, size_t);
 void fake_pmap_unmapdev(void *, size_t);
 #define pmap_mapdev(pa, len)		fake_pmap_mapdev((pa), (len))
 #define pmap_unmapdev(va, len)		fake_pmap_unmapdev((va), (len))
+
+/*
+ * The memory attribute of a mapping.  The real VM_MEMATTR_* values are
+ * machine specific (arm64: an enum; amd64: a PAT index), so the fake names
+ * them: the test checks which one the driver asked for, not what the
+ * machine calls it.
+ */
+#define VM_MEMATTR_DEVICE	0x4444
+#define VM_MEMATTR_UNCACHEABLE	0x4445
+#define VM_MEMATTR_WRITE_BACK	0x4446
+
+void *fake_pmap_mapdev_attr(uintptr_t, size_t, int);
+#define pmap_mapdev_attr(pa, len, attr) \
+	fake_pmap_mapdev_attr((pa), (len), (attr))
+
+/*
+ * The page walk of the memory-attribute policy: the predicate is non-NULL
+ * exactly for a page the VM system manages as system RAM, and NULL for a
+ * device BAR or an MMIO hole.
+ */
+void *fake_vm_phys_paddr_to_vm_page(uintptr_t);
+#define vm_phys_paddr_to_vm_page(pa) \
+	fake_vm_phys_paddr_to_vm_page((pa))
 
 int fake_device_printf(device_t, const char *, ...)
     __attribute__((format(printf, 2, 3)));
