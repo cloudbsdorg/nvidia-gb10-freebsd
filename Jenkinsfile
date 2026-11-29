@@ -70,7 +70,7 @@ pipeline {
                 sh '''
                     set -eu
                     mkdir -p "$TMPDIR" "$GB10_WORK" results
-                    for f in tests/run_suites_test.sh scripts/run-suites.sh scripts/fetch-sys.sh tests/fetch-sys_test.sh; do
+                    for f in tests/run_suites_test.sh scripts/run-suites.sh scripts/fetch-sys.sh tests/fetch-sys_test.sh scripts/build-rm-cores.sh tests/build-rm-cores_test.sh; do
                         [ -f "$f" ] || { echo "$f is missing: this branch predates the suite runner" >&2; exit 1; }
                     done
                     git rev-parse HEAD > results/commit.txt
@@ -80,6 +80,7 @@ pipeline {
                 // fits, else the pinned one fetched from cloudbsd-src with
                 // its read-only deploy key. The log says which was used.
                 sh 'sh tests/fetch-sys_test.sh'
+                sh 'sh tests/build-rm-cores_test.sh'
                 script {
                     // Exit 3: the pinned tree is needed and a deploy key is
                     // required. Only then is the credential bound, so a node
@@ -102,6 +103,10 @@ pipeline {
                     }
                     echo "SYSDIR for the suites: ${env.SYSDIR}"
                 }
+                // The RM core objects the native tools kit test links its
+                // kernel modules against, built here from the pinned sources
+                // (never a stage from another machine).
+                sh 'sh scripts/build-rm-cores.sh "$GB10_WORK"'
                 sh "sh scripts/run-suites.sh ${params.ALLOW_ABSENT ? '--allow-absent' : ''} ${params.ARCH} results"
             }
             post {

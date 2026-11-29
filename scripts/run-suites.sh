@@ -102,6 +102,17 @@ for t in $SUITES; do
 	if [ "$rc" -ne 0 ] || [ "$nfail" -ne 0 ] || [ "$nok" -eq 0 ]; then
 		st=fail
 	fi
+	# The tail above shows only the last lines; the first FAIL lines of the
+	# suite (at most 100, to bound the log) go into the build log too, so a
+	# failure is read there and not by fetching an artifact.
+	if [ "$nfail" -ne 0 ]; then
+		max_fail_lines=100
+		shown=$nfail
+		[ "$shown" -le "$max_fail_lines" ] || shown=$max_fail_lines
+		echo "--- $t: FAIL lines (showing $shown of $nfail) ---"
+		grep -E '^FAIL([[:space:]]|$)' "$out/$t.log" | head -n "$max_fail_lines"
+		echo "--- end of the FAIL lines of $t ---"
+	fi
 	printf '%s\t%s\t%s\t%s\t%s\n' "$t" "$st" "$nok" "$nfail" "$rc" >> "$tsv"
 done
 

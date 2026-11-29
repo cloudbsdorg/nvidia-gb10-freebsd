@@ -142,5 +142,18 @@ expect_rc "a SYSDIR that is not a sys tree is refused" $? 2
 grep -Fq "is not a FreeBSD sys tree" "$W/out.sysbad" && ok "the SYSDIR refusal names the problem" || bad "SYSDIR refusal message"
 [ ! -f "$W/r18/summary.json" ] && ok "no suite ran after the SYSDIR refusal" || bad "a suite ran with a bad SYSDIR"
 
+# Every FAIL line reaches the build log, even when more than 25 lines follow it.
+stub "$W/s20" a 'echo "FAIL first problem"; i=0; while [ $i -lt 40 ]; do echo "ok   filler $i"; i=$((i + 1)); done; echo "FAIL second problem"; i=0; while [ $i -lt 30 ]; do echo "ok   more $i"; i=$((i + 1)); done; exit 1'
+run allfail SUITES=a SUITE_DIR=$W/s20 sh "$RS" "$ARCH" "$W/r20"
+expect_rc "a suite with FAIL lines far from its end fails" $? 1
+grep -Fq "FAIL first problem" "$W/out.allfail" && grep -Fq "FAIL second problem" "$W/out.allfail" && ok "every FAIL line is in the output, not only the tail" || bad "a FAIL line is missing from the output"
+grep -Fq "FAIL lines (showing 2 of 2)" "$W/out.allfail" && ok "the FAIL lines are counted" || bad "no FAIL count"
+[ -s "$W/out.all-pass" ] && ! grep -Fq "FAIL lines (showing" "$W/out.all-pass" && ok "a passing run prints no FAIL section" || bad "a passing run printed a FAIL section (or its output is missing)"
+stub "$W/s21" a 'i=1; while [ $i -le 150 ]; do echo "FAIL line $i"; i=$((i + 1)); done; echo "ok   one"; exit 1'
+run manyfail SUITES=a SUITE_DIR=$W/s21 sh "$RS" "$ARCH" "$W/r21"
+expect_rc "a suite with 150 FAIL lines fails" $? 1
+grep -Fq "FAIL lines (showing 100 of 150)" "$W/out.manyfail" && ok "the banner states the cut" || bad "the banner does not state the cut"
+grep -Fxq "FAIL line 100" "$W/out.manyfail" && ! grep -Fxq "FAIL line 101" "$W/out.manyfail" && ok "exactly the first 100 FAIL lines are printed" || bad "the cap is not 100 lines"
+
 echo "failures: $FAILS"
 exit "$FAILS"
