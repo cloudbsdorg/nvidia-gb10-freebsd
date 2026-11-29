@@ -1,6 +1,6 @@
 --- nvidia/nvidia_os.c.orig	2026-11-25 10:18:51.397216000 +0000
 +++ nvidia/nvidia_os.c	2026-11-25 10:18:58.493297000 +0000
-@@ -173,6 +173,23 @@
+@@ -173,6 +173,78 @@
 -NvU64 os_max_page_size = PAGE_SIZE;
 +#if defined(__aarch64__)
 +/*
@@ -18,9 +18,60 @@
 + *   hw.nvidia_gb10_max_page_size=4194304
 + */
 +NvU64 os_max_page_size = PAGE_SIZE;
-+SYSCTL_U64(_hw, OID_AUTO, nvidia_gb10_max_page_size, CTLFLAG_RWTUN,
-+    &os_max_page_size, 0,
-+    "GB10: largest system memory page size offered to the RM, in bytes");
++
++/*
++ * The value has to be a page size the RM can use: a power of two from
++ * PAGE_SIZE up to 4 MiB.  Anything else would make the RM build a mask
++ * of page sizes that nv_alloc_pages() cannot honour, so the sysctl and
++ * the loader tunable refuse it and keep the value they had.
++ */
++#define NV_GB10_MAX_PAGE_SIZE_LIMIT (4UL << 20)
++
++static int
++nv_gb10_max_page_size_ok(uint64_t v)
++{
++    return (v >= PAGE_SIZE && v <= NV_GB10_MAX_PAGE_SIZE_LIMIT &&
++        (v & (v - 1)) == 0);
++}
++
++static int
++nv_gb10_max_page_size_sysctl(SYSCTL_HANDLER_ARGS)
++{
++    uint64_t v = os_max_page_size;
++    int error;
++
++    error = sysctl_handle_64(oidp, &v, 0, req);
++    if (error != 0 || req->newptr == NULL)
++        return (error);
++    if (!nv_gb10_max_page_size_ok(v))
++        return (EINVAL);
++    os_max_page_size = v;
++    return (0);
++}
++SYSCTL_PROC(_hw, OID_AUTO, nvidia_gb10_max_page_size,
++    CTLTYPE_U64 | CTLFLAG_RW | CTLFLAG_MPSAFE, NULL, 0,
++    nv_gb10_max_page_size_sysctl, "QU",
++    "GB10: largest system memory page size offered to the RM, in bytes "
++    "(a power of two, PAGE_SIZE to 4 MiB)");
++
++static void
++nv_gb10_max_page_size_init(void *arg __unused)
++{
++    uint64_t v;
++
++    if (!TUNABLE_UINT64_FETCH("hw.nvidia_gb10_max_page_size", &v))
++        return;
++    if (!nv_gb10_max_page_size_ok(v)) {
++        printf("nvidia: hw.nvidia_gb10_max_page_size=%ju is not a power "
++            "of two from %ju to %ju bytes: ignored, the default stays; "
++            "set 4194304 in loader.conf\n", (uintmax_t)v,
++            (uintmax_t)PAGE_SIZE, (uintmax_t)NV_GB10_MAX_PAGE_SIZE_LIMIT);
++        return;
++    }
++    os_max_page_size = v;
++}
++SYSINIT(nv_gb10_max_page_size, SI_SUB_TUNABLES, SI_ORDER_ANY,
++    nv_gb10_max_page_size_init, NULL);
 +#else
 +NvU64 os_max_page_size = PAGE_SIZE;
 +#endif

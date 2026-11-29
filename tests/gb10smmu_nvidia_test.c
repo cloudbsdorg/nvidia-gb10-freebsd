@@ -40,8 +40,19 @@ static struct fake_device fake_gpu_other = { "pci0", { "other" },
 static struct fake_device fake_gpu_nvidia = { "pci0", { "nvidia" },
     { NULL }, 0 };
 
-/* A device the nvidia driver has claimed, in the tree. */
-static struct fake_device fake_nvidia0 = { "nvidia0", { NULL },
+/* A device the nvidia driver has claimed, in the tree: the name of a
+ * device is the name of its driver, without the unit; the driver is
+ * registered as DRIVER_MODULE(nvidia, vgapci, ...) in NVIDIA's
+ * nvidia_pci.c. */
+static struct fake_device fake_nvidia0 = { "nvidia", { NULL },
+    { NULL }, 0 };
+
+/* Devices whose names merely start with "nvidia". */
+static struct fake_device fake_nvidiafb = { "nvidiafb", { NULL },
+    { NULL }, 0 };
+static struct fake_device fake_nvidia_modeset = { "nvidia-modeset",
+    { NULL }, { NULL }, 0 };
+static struct fake_device fake_gpu_nvidiafb = { "pci0", { "nvidiafb" },
     { NULL }, 0 };
 
 /* The root of the tree, with that device under it. */
@@ -54,17 +65,26 @@ static struct {
 } sc;
 
 static device_t root_bus = &fake_root;
+static int fake_device_get_children_error;
+
+/* The malloc types differ, and fake_free() records the ones it is given:
+ * the list of children is the kernel's M_TEMP allocation, and freeing it
+ * with another type is a bug the test must see. */
+#define	M_TEMP		1
+#define	M_DEVBUF	2
+static int free_calls;
+static int free_wrong_type;
 
 static void
 fake_free(void *p, int type)
 {
 	(void)p;
-	(void)type;
+	free_calls++;
+	if (type != M_TEMP)
+		free_wrong_type++;
 }
 
 /* The module's free() is the kernel's free(ptr, type). */
-#define	M_TEMP		0
-#define	M_DEVBUF	0
 #define	free(p, t)	fake_free((p), (t))
 
 static const char *
@@ -82,6 +102,8 @@ device_get_driver(device_t dev)
 static int
 device_get_children(device_t dev, device_t **listp, int *countp)
 {
+	if (fake_device_get_children_error)
+		return (12);
 	*listp = dev->children;
 	*countp = dev->nchildren;
 	return (0);
@@ -91,10 +113,12 @@ device_get_children(device_t dev, device_t **listp, int *countp)
 #include "gb10smmu_nvidia_case.inc"
 
 static int failures;
+static int checks;
 
 static void
 check(int ok, const char *what)
 {
+	checks++;
 	if (ok) {
 		printf("ok   %s\n", what);
 		return;
@@ -123,11 +147,35 @@ main(void)
 	fake_root.nchildren = 1;
 	check(nvidia_attached() == 1,
 	    "a device the nvidia driver has claimed is found in the tree");
+	check(free_calls > 0 && free_wrong_type == 0,
+	    "the list of children is freed with M_TEMP");
+
+	/* A name that only starts with "nvidia" is not the nvidia driver. */
+	fake_root.children[0] = &fake_nvidiafb;
+	check(nvidia_attached() == 0,
+	    "a device named nvidiafb is not the nvidia driver");
+	fake_root.children[0] = &fake_nvidia_modeset;
+	check(nvidia_attached() == 0,
+	    "a device named nvidia-modeset is not the nvidia driver");
+	sc.gpu_dev = &fake_gpu_nvidiafb;
+	check(nvidia_attached() == 0,
+	    "a driver named nvidiafb on the GPU is not the nvidia driver");
+	fake_root.children[0] = &fake_nvidia0;
+	sc.gpu_dev = NULL;
+
+	/* No children at all, and the walk failing: nothing found. */
+	fake_root.nchildren = 0;
+	check(nvidia_attached() == 0, "an empty tree has no nvidia driver");
+	fake_root.nchildren = 1;
+	fake_device_get_children_error = 1;
+	check(nvidia_attached() == 0,
+	    "a tree that cannot be walked is not taken for the nvidia driver");
+	fake_device_get_children_error = 0;
 
 	if (failures != 0) {
-		printf("failed: %d\n", failures);
+		printf("failed: %d of %d\n", failures, checks);
 		return (1);
 	}
-	printf("passed: 3\n");
+	printf("passed: %d\n", checks);
 	return (0);
 }

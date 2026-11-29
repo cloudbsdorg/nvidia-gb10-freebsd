@@ -166,6 +166,14 @@ ensure_work() {
 	mkdir -p -- "$WORK/tmp"
 }
 
+# has_newline STRING: does STRING contain a newline?  Counting the
+# newlines of printf '%s' tells: a command substitution would eat a
+# trailing one, and a mark such as '@' put in its place would refuse any
+# path that merely has that character in it.
+has_newline() {
+	[ "$(printf '%s' "$1" | wc -l | tr -d ' ')" != 0 ]
+}
+
 prefix() {
 	_p=${MK_PREFIX:-}
 	[ -n "$_p" ] || _p=/usr/local
@@ -175,12 +183,8 @@ prefix() {
 	esac
 	# The next steps of an install travel one command per line, and a path
 	# with a newline in it would become two of them.  It is refused here,
-	# before any command is built from it.  tr turns the newline into a
-	# mark: a command substitution would eat it.
-	_inl=$(printf '%s' "$_p" | tr '\n' '@')
-	case $_inl in
-	*@*) die "PREFIX must not contain a newline" ;;
-	esac
+	# before any command is built from it.
+	has_newline "$_p" && die "PREFIX must not contain a newline: $(printf '%s' "$_p" | tr '\n' ' ')"
 	printf '%s\n' "$_p"
 }
 
@@ -190,12 +194,9 @@ destdir() {
 	''|/*) ;;
 	*) die "DESTDIR must be an absolute path: $_d" ;;
 	esac
-	# The same reason as in prefix(): a path with a newline in it would
-	# split a line of the summary into two.
-	_inl=$(printf '%s' "$_d" | tr '\n' '@')
-	case $_inl in
-	*@*) die "DESTDIR must not contain a newline" ;;
-	esac
+	# The same reason as in prefix(): a newline would split a line of the
+	# summary into two.
+	has_newline "$_d" && die "DESTDIR must not contain a newline: $(printf '%s' "$_d" | tr '\n' ' ')"
 	printf '%s\n' "$_d"
 }
 
@@ -1004,11 +1005,15 @@ kv_unset() {
 # has to carry both.  It comes first: the loader loads the modules of the
 # file in the order of the file, and the nvidia driver is loaded later, by
 # devd.  The module is only loaded on a machine that has the GB10 GPU: it
-# has nothing to program without it.
+# has nothing to program without it.  The same machine is offered the
+# 4 MiB system-memory page size (the driver's own default is PAGE_SIZE on
+# every card): it is the GB10's, so only a machine that has the GB10 is
+# configured for it.
 config_lines() {
 	if gb10smmu_wanted; then
 		printf '%s\n' "/boot/loader.conf gb10smmu_load YES" \
-		    "/boot/loader.conf gb10smmu.mode 2"
+		    "/boot/loader.conf gb10smmu.mode 2" \
+		    "/boot/loader.conf hw.nvidia_gb10_max_page_size 4194304"
 	fi
 	printf '%s\n' "/boot/loader.conf hw.nvidia.registry.EnableGpuFirmware 1" \
 	    "/etc/rc.conf nvidia_gb10_autoload YES"
@@ -1248,32 +1253,35 @@ install_module_list() {
 # else's drm.ko is installed.  On amd64 we never build them: FreeBSD's
 # drm-kmod packages provide the DRM module there.
 drm_wanted() {
-	_dw_arch=$(hookarch)
-	if [ "$_dw_arch" = amd64 ]; then
-		return 1
-	fi
+	drm_buildable || return 1
 	! foreign_drm "${DESTDIR:-}"
 }
 
+# drm_buildable: does this architecture build our DRM modules?  The answer
+# is the architecture alone.  Whether another drm.ko sits in the
+# destination is known at install time and can differ from the build
+# (a build for one DESTDIR, an install into another), so the build does
+# not ask: it builds the modules wherever they are ours to build, and
+# drm_wanted decides at install time whether they are installed.
+drm_buildable() {
+	[ "$(hookarch)" != amd64 ]
+}
+
 # lld_check FILE: fail the build unless FILE was linked by LLD.  The
-# .comment section names the linker only on some hosts: older FreeBSD
-# wrote "Linker: LLD" there, while FreeBSD 16 with LLD 21.1.8 writes only
-# "FreeBSD clang version 21.1.8" (ld.lld -r and /usr/bin/ld alike).  So
-# the historic signal passes, a module linked by GNU ld never passes, and
-# when .comment says nothing about the linker the base linker this tree
-# requires decides.
+# module is what is checked, never the linker of the host: the .comment
+# section of FILE says "Linker: LLD" when LLD linked it, and a module
+# without that line (or with a GNU ld line) is refused, whatever
+# /usr/bin/ld is.  A module linked by GNU ld is the one that cannot be
+# unloaded, so a host with a good linker must not vouch for it.
 lld_check() {
 	_lc=$(readelf -p .comment "$1" 2>/dev/null || true)
 	if printf '%s\n' "$_lc" | grep -q 'Linker: LLD'; then
 		return 0
 	fi
 	if printf '%s\n' "$_lc" | grep -qi 'GNU ld'; then
-		die "$1 was linked by GNU ld, not by LLD"
+		die "$1 was linked by GNU ld, not by LLD: build it with LD=/usr/bin/ld.lld (the base linker), not /usr/local/bin/ld"
 	fi
-	if /usr/bin/ld --version 2>/dev/null | grep -q LLD; then
-		return 0
-	fi
-	die "$1 was not linked by LLD"
+	die "$1 does not say that LLD linked it (no 'Linker: LLD' in its .comment): build it with LD=/usr/bin/ld.lld and check readelf -p .comment"
 }
 
 do_build() {
@@ -1351,8 +1359,7 @@ EOF
 	if gb10smmu_buildable; then
 		step gb10smmu sh "$repo/scripts/build-gb10smmu.sh"
 		[ -s "$WORK/build/gb10smmu.ko" ] || die "missing after the build: $WORK/build/gb10smmu.ko"
-		readelf -p .comment "$WORK/build/gb10smmu.ko" 2>/dev/null | grep -q 'Linker: LLD' \
-		    || die "$WORK/build/gb10smmu.ko was not linked by LLD"
+		lld_check "$WORK/build/gb10smmu.ko"
 	fi
 	build_stamp > "$WORK/build/stamp"
 	note "build: OK (logs in $LOGDIR)"
@@ -1360,11 +1367,12 @@ EOF
 
 # drm.ko and dmabuf.ko from DRMKMODDIR (only those two of drm-kmod: the
 # GPU drivers in it are not needed), objects under WORK.  They are built
-# only when drm_wanted says so; otherwise the DRM modules already
+# only where drm_buildable says so (the architecture, never the
+# destination: install decides with drm_wanted); otherwise the DRM modules already
 # installed are used (FreeBSD's drm-kmod packages on amd64, or a drm.ko
 # installed by someone else), so nothing is built, checked or copied here.
 build_drm() {
-	if ! drm_wanted; then
+	if ! drm_buildable; then
 		note "build: the packaged drm.ko is used; drm.ko and dmabuf.ko are not built here"
 		return 0
 	fi
