@@ -39,6 +39,17 @@ PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+# covgate FILE...: the coverage gate over an llvm-cov export on stdin.  An empty
+# export (llvm-cov missing, or it failed: its messages are in $W/cov.err) is a
+# FAIL line that says so, not a Python traceback.
+covgate() {
+	_cg=$(cat)
+	if [ -z "$_cg" ]; then
+		echo "FAIL coverage tool: no coverage export (llvm-profdata or llvm-cov failed or is missing; llvm-cov is $(command -v llvm-cov || echo 'not found')): $(tail -c 400 "$W/cov.err" 2> /dev/null | tr '\n' ' ')"
+		return 3
+	fi
+	printf '%s' "$_cg" | python3 -I "$T/coverage_gate.py" "$@"
+}
 # expect NAME RC WANT: rc captured by the caller on its own line before.
 expect_rc() {
 	if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi
@@ -287,30 +298,30 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 # their gate counts the discovery tests and the memory tests together.
 (cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw)
 GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c"
-(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c | python3 -I "$T/coverage_gate.py" $GATED)
+(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export ./rm_test -object ./rm_mem_test -instr-profile=rm.profdata --summary-only $L/nvrm_rm.c | python3 -I "$T/coverage_gate.py" nvrm_rm.c)
+(cd "$W/cov" && llvm-cov export ./rm_test -object ./rm_mem_test -instr-profile=rm.profdata --summary-only $L/nvrm_rm.c 2>> "$W/cov.err" | covgate nvrm_rm.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
-(cd "$W/cov" && llvm-cov export ./mem_test -instr-profile=mem.profdata --summary-only $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c | python3 -I "$T/coverage_gate.py" nvrm_va.c nvrm_mem.c nvrm_owner.c nvrm_fake_mem.c)
+(cd "$W/cov" && llvm-cov export ./mem_test -instr-profile=mem.profdata --summary-only $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem.c nvrm_owner.c nvrm_fake_mem.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export ./rm_mem_test -instr-profile=rmmem.profdata --summary-only $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c | python3 -I "$T/coverage_gate.py" nvrm_rm_mem.c nvrm_rm_chan.c)
+(cd "$W/cov" && llvm-cov export ./rm_mem_test -instr-profile=rmmem.profdata --summary-only $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c 2>> "$W/cov.err" | covgate nvrm_rm_mem.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export ./chan_test -instr-profile=chan.profdata --summary-only $L/nvrm_chan.c $L/nvrm_fake_chan.c | python3 -I "$T/coverage_gate.py" nvrm_chan.c nvrm_fake_chan.c)
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export ./chan_test -instr-profile=chan.profdata --summary-only $L/nvrm_chan.c $L/nvrm_fake_chan.c 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c)
 rc=$?
 expect_rc "channel core and fake GPFIFO: 100% line and branch coverage" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
-(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export ./mem_test -instr-profile=mskip.profdata --summary-only $L/nvrm_mem.c | python3 -I "$T/coverage_gate.py" nvrm_mem.c >"$W/mplant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export ./mem_test -instr-profile=mskip.profdata --summary-only $L/nvrm_mem.c 2>> "$W/cov.err" | covgate nvrm_mem.c >"$W/mplant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/mplant.out"; then ok "coverage gate plant: skipping the release tests fails the memory gate"; else bad "coverage gate plant (memory): not the gate's verdict (rc=$rc)"; fi
 
 # gate plant: a skipped test group must drop coverage and fail the gate
-(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export ./core_test -instr-profile=skip.profdata --summary-only $L/nvrm.c | python3 -I "$T/coverage_gate.py" nvrm.c >"$W/plant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export ./core_test -instr-profile=skip.profdata --summary-only $L/nvrm.c 2>> "$W/cov.err" | covgate nvrm.c >"$W/plant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/plant.out"; then ok "coverage gate plant: skipping the decorator tests fails the gate (BELOW 100%)"; else bad "coverage gate plant: not the gate's verdict (rc=$rc): $(cat "$W/plant.out")"; fi
 

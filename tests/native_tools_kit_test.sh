@@ -62,6 +62,16 @@ KIT=$repo/tests/native-tools-testboot
 . "$repo/tests/libnvrm/board-amp001.env"
 WORK=${GB10_WORK:-$repo/work}
 mkdir -p "$WORK/tmp"
+# check-be.sh finds the dataset of the copy-out directory with zfs(8) and refuses a copy-out it cannot place.  On a
+# machine whose work root is not on ZFS (a build node) the clone checks would all end in that one FAIL, "no dataset
+# found for it": it is the environment, not the kit, so it is named here and not counted against the checks that
+# would pass without it.  ENV_FAIL_RE is the pattern of FAIL lines left out of those checks (one that matches no line
+# when a dataset exists).
+ENV_FAIL_RE='^$^'
+if [ -z "$(zfs list -H -o name -- "$WORK" 2> /dev/null | sed -n 1p)" ]; then
+	ENV_FAIL_RE='no dataset found for it'
+	echo "skip check-be.sh copy-out dataset: no ZFS dataset holds $WORK (environment); its FAIL line is left out of the clone checks"
+fi
 T=$(mktemp -d "$WORK/tmp/nvnt-kit.XXXXXX") || exit 2
 # the stubs find the run directories through this: the work root of the kit
 # runs.  It is in the environment, never in a generated source, so a path
@@ -141,6 +151,9 @@ skip() { echo "skip $1: $2 not set ($3)"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
 	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1)"; fi
+}
+expect_msg() {	# expect_msg <want status> <got status> <what> <output of the check>: a failure carries the output
+	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1): $4"; fi
 }
 # mk_kenv_stub <path>: the stub of kenv(8) that keeps the value in the file
 # KENV_VALUE_FILE names.  The path is never written into the generated
@@ -905,7 +918,7 @@ EOF
 	# check-be.sh: the blocked module of the clone passes, and it is a FAIL that names it when it is not blocked
 	env TMPDIR="$T" NVNT_TEST_PATH="$T/blkstub" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_RB" -U -s "$SHAFILE" > "$T/cb-blk.out" 2>&1
 	grep -q '^ok   rc.conf: devmatch_blocklist names every module that depends on the Linux layer' "$T/cb-blk.out" && ok "check-be.sh: the module of the clone that depends on the Linux layer and is blocked passes the blocklist check" || no "check-be.sh: the blocklist check of the clone did not pass: $(grep -c '^FAIL' "$T/cb-blk.out") FAIL lines"
-	_cbf2=$(grep '^FAIL' "$T/cb-blk.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf2=$(grep '^FAIL' "$T/cb-blk.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf2" ] && ok "check-be.sh: the clone whose module that depends on the Linux layer is blocked passes every check but the commit comparison" || no "check-be.sh on the clone with the blocked module: $_cbf2"
 	_blkv2=$(sysrc -f "$_RB/etc/rc.conf" -n devmatch_blocklist 2> /dev/null | tr ' ' '\n' | grep -v '^if_rtw89$' | tr '\n' ' ')
 	sysrc -f "$_RB/etc/rc.conf" devmatch_blocklist="${_blkv2% }" > /dev/null 2>&1
@@ -968,7 +981,7 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb.out" 2>&1
 	# the commit comparisons (the version file, the files of the commit, the VENDOR pins read from the commit) cannot
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
-	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
 	# the clone holds seven staged files: the hash list counts seven and the probes are two of them
 	grep -q '^ok   the list holds seven entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds seven entries" || no "check-be.sh: the list of the clone does not hold seven entries: $(grep 'entries' "$T/cb.out")"
@@ -987,7 +1000,7 @@ EOF
 	    || no "check-be.sh: the clone with drm_ready enabled is not refused: $(grep '^FAIL' "$T/cb-drm.out" | head -3)"
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=NO > /dev/null
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-drm-fixed.out" 2>&1
-	_cbf2=$(grep '^FAIL' "$T/cb-drm-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf2=$(grep '^FAIL' "$T/cb-drm-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf2" ] && ok "check-be.sh: the clone with drm_ready turned off passes" || no "check-be.sh on the fixed clone: $_cbf2"
 	# the hwprobe service loads the KMS driver of the card it finds, unless its command is probe
 	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=apply > /dev/null
@@ -997,7 +1010,7 @@ EOF
 	    || no "check-be.sh: the clone with the hwprobe command apply is not refused: $(grep '^FAIL' "$T/cb-hp.out" | head -3)"
 	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=probe > /dev/null
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-hp-fixed.out" 2>&1
-	_cbf3=$(grep '^FAIL' "$T/cb-hp-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf3=$(grep '^FAIL' "$T/cb-hp-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf3" ] && ok "check-be.sh: the clone with the hwprobe command probe passes" || no "check-be.sh on the clone with the hwprobe command probe: $_cbf3"
 	# a service whose modules cannot be read is a FAIL: a service that is not read is a service that is not known
 	cat > "$R/usr/local/etc/rc.d/drm_unknown" <<'EOF'
@@ -1022,7 +1035,7 @@ required_modules="ng_bluetooth ng_hci ng_l2cap ng_btsocket"
 EOF
 	chmod 0755 "$R/usr/local/etc/rc.d/bluetooth"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-bt.out" 2>&1
-	_cbf4=$(grep '^FAIL' "$T/cb-bt.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf4=$(grep '^FAIL' "$T/cb-bt.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf4" ] && ok "check-be.sh: a clone with /etc/rc.d/bluetooth passes" || no "check-be.sh on the clone with bluetooth: $_cbf4"
 	rm -f "$R/usr/local/etc/rc.d/bluetooth"
 	# the same service with a forbidden module in its list is a FAIL: it cannot be turned off
@@ -1255,8 +1268,16 @@ EOF
 	( PATH="$T/nmstub:$PATH"; guard_undef "$STAGE/nvidia.ko" > /dev/null ); expect 2 $? "guard_undef: an nm that lists no symbol is an error"
 	guard_undef "$STAGE/nvidia.ko" > /dev/null; expect 0 $? "guard_undef: the staged nvidia.ko has no Linux symbol"
 	_kd=$(dirname "$(sysctl -n kern.bootfile)"); LK=; for _m in "$_kd"/linuxkpi*.ko "$_kd"/lindebugfs.ko; do [ -f "$_m" ] && LK="$LK $_m"; done
-	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia.ko of main is native (compared with$LK)"
-	guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native"
+	# A machine whose kernel directory has no LinuxKPI module (a jail, a build node) gets the reference set built from
+	# the kernel source tree in use: the guards compare with what LinuxKPI defines, so they need it.
+	if [ -z "$LK" ]; then
+		echo "note: no LinuxKPI module beside the kernel ($_kd): building the reference set from ${SYSDIR:-/usr/src/sys}"
+		LK=$(sh "$repo/scripts/build-lkpi-refs.sh" "${SYSDIR:-/usr/src/sys}" "$T/lkpi-refs") || { no "the LinuxKPI reference modules could not be built from ${SYSDIR:-/usr/src/sys}"; LK=; }
+		LK=$(printf '%s' "$LK" | tr '\n' ' ')
+		LK=" ${LK% }"
+	fi
+	_gk=$(guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia.ko of main is native" "$_gk"
+	_gk=$(guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native" "$_gk"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" > /dev/null; expect 2 $? "guard_ko_native: no LinuxKPI module to compare with is an error"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/elsewhere-dir" $LK > /dev/null; expect 2 $? "guard_ko_native: a scratch directory not ending in /kodep is refused"
 	if [ -n "${NVNT_PHASE0_KO:-}" ]; then
@@ -1280,7 +1301,7 @@ EOF
 	( PATH="$T/kldstub:$PATH"; guard_ko_native "$T/synthetic.ko" "$T/kodep" $LK > "$T/synthetic-deps.out" ); expect 1 $? "guard_ko_native: a synthetic module with Linux dependencies fails"
 	grep -q 'depends on linux64elf linux_common' "$T/synthetic-deps.out" && ok "guard_ko_native: the synthetic dependency plant is what fails" || no "guard_ko_native: the synthetic dependency plant did not fire"
 	# a module calling into LinuxKPI by unprefixed names, with no MODULE_DEPEND on it, is caught by its imports
-	guard_lkpi_imports "$STAGE/nvidia.ko" $LK > /dev/null; expect 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines"
+	_gk=$(guard_lkpi_imports "$STAGE/nvidia.ko" $LK); expect_msg 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines" "$_gk"
 	if [ -n "${NVNT_DRM_KO:-}" ]; then
 		guard_lkpi_imports "$NVNT_DRM_KO" $LK > "$T/lki.out"; expect 1 $? "guard_lkpi_imports: the real nvidia-drm.ko control fails: $(cut -c1-90 "$T/lki.out")"
 	else
