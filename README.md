@@ -493,9 +493,13 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 | `hw.nvidia_gb10_max_page_size` | loader tunable and sysctl, in bytes | `4096` (default) NVIDIA's own page size, `4194304` the 4 MiB the GB10 wants |
 
 The largest system-memory page size the driver offers the resource manager is
-`hw.nvidia_gb10_max_page_size`. It is `4096` on every card: the 4 MiB offer is for the GB10, whose
+`hw.nvidia_gb10_max_page_size` (with an underscore between `nvidia` and `gb10`, not a dot). It is `4096` on every card: the 4 MiB offer is for the GB10, whose
 resource manager only describes a client's buffers in 4 KiB pages without it, and the driver is
-installed on every arm64 host whatever card is in it. A GB10 asks for the 4 MiB pages:
+installed on every arm64 host whatever card is in it. The value has to be a power of two from 4096 to
+4194304; the sysctl refuses any other value (the old value stays) and the loader tunable ignores it
+with a message. `make configure` writes `hw.nvidia_gb10_max_page_size="4194304"` to
+`/boot/loader.conf` on a machine that has the GB10, so the GB10 gets the 4 MiB pages after a reboot.
+To ask for them by hand:
 
 ```sh
 kenv hw.nvidia_gb10_max_page_size=4194304   # this boot only

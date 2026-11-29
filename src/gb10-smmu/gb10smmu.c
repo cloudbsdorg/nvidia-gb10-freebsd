@@ -232,6 +232,11 @@ alloc_tbl(size_t size)
  * translation table it can no longer answer.
  *
  * The device tree is walked for a device the nvidia driver has claimed.
+ * The driver's name is exactly "nvidia" (DRIVER_MODULE(nvidia, vgapci, ...)
+ * in NVIDIA's nvidia_pci.c) and a device is named after its driver, so the
+ * names are compared whole: nvidiafb or nvidia-modeset are other things.
+ * A tree that cannot be walked reports "not attached": the load path
+ * refuses elsewhere when the GPU cannot be found.
  */
 static int
 nvidia_dev_attached(device_t dev)
@@ -241,7 +246,7 @@ nvidia_dev_attached(device_t dev)
 	int n, i, found = 0;
 
 	name = device_get_name(dev);
-	if (name != NULL && strncmp(name, "nvidia", 6) == 0)
+	if (name != NULL && strcmp(name, "nvidia") == 0)
 		return (1);
 	if (device_get_children(dev, &children, &n) != 0)
 		return (0);
@@ -274,7 +279,7 @@ nvidia_attached(void)
 	if (sc.gpu_dev != NULL) {
 		drv = device_get_driver(sc.gpu_dev);
 		if (drv != NULL && drv->name != NULL &&
-		    strncmp(drv->name, "nvidia", 6) == 0)
+		    strcmp(drv->name, "nvidia") == 0)
 			return (1);
 	}
 	return (nvidia_dev_attached(root_bus));
@@ -529,15 +534,15 @@ read_iort(void)
 	error = iort_parse(hdr, &query, &out, &err);
 	if (error != GB10SMMU_IORT_OK) {
 		printf("gb10smmu: refusing to attach: the IORT cannot be used: "
-		    "%s (node %#x, type %#x, length %u, value %ju, seen %u); "
-		    "the module programs the SMMU the machine's own table "
-		    "describes: use firmware that describes it, or set "
-		    "gb10smmu.seg and gb10smmu.rid when the firmware "
-		    "describes the GPU somewhere else; report this line "
-		    "with the table (acpidump -t)\n",
+		    "%s (node %#x, type %#x, length %u, value %ju, seen %u)\n",
 		    err.what != NULL ? err.what : "it does not make sense",
 		    err.node, err.node_type, err.node_len,
 		    (uintmax_t)err.value, err.seen);
+		printf("gb10smmu: the module programs the SMMU the machine's "
+		    "own table describes: use firmware that describes it, or "
+		    "set gb10smmu.seg and gb10smmu.rid when the firmware "
+		    "describes the GPU somewhere else; report the line above "
+		    "with the table (acpidump -t)\n");
 		free(sc.rmrs, M_GB10SMMU);
 		sc.rmrs = NULL;
 		AcpiPutTable(hdr);
@@ -744,11 +749,14 @@ l2_get(u_int gib)
 		return (EINVAL);
 	if (sc.l2[gib] == NULL) {
 		/*
-		 * One page: contigmalloc() with M_WAITOK waits for the
-		 * memory and cannot fail for a page, so there is no error
-		 * path here to hide another one.
+		 * One page.  contigmalloc() can return NULL even with
+		 * M_WAITOK when no contiguous page below the SMMU's output
+		 * limit can be found, so the result is checked: a NULL
+		 * table must not reach vtophys() or the stage-2 walk.
 		 */
 		sc.l2[gib] = alloc_tbl(PAGE_SIZE);
+		if (sc.l2[gib] == NULL)
+			return (ENOMEM);
 		sc.l1[gib] = vtophys(sc.l2[gib]) | S2_TABLE;
 	}
 	return (0);
@@ -781,7 +789,8 @@ build_s2(void)
 
 	sc.l1 = alloc_tbl(PAGE_SIZE);
 	if (sc.l1 == NULL) {
-		printf("gb10smmu: no memory for the stage-2 table\n");
+		printf("gb10smmu: no memory for the stage-2 table: free "
+		    "memory (or reboot) and load gb10smmu.ko again\n");
 		return (ENOMEM);
 	}
 	if (sc.mode == 2) {
@@ -907,7 +916,8 @@ gb10smmu_tunables(void)
 	}
 	if (sc.eats < 0 || sc.eats > 2) {
 		printf("gb10smmu: refusing to attach: gb10smmu.eats must be "
-		    "0, 1 or 2\n");
+		    "0, 1 or 2: fix the value in loader.conf and load the "
+		    "module again\n");
 		return (EINVAL);
 	}
 	return (0);
@@ -1101,7 +1111,8 @@ gb10smmu_alloc_tables(void)
 	sc.evtq = alloc_tbl((size_t)32 << EVTQ_LOG2);
 	if (sc.strtab == NULL || sc.cmdq == NULL || sc.evtq == NULL) {
 		printf("gb10smmu: no memory for the stream table or the "
-		    "queues: refusing to attach\n");
+		    "queues: refusing to attach; free memory (or reboot) "
+		    "and load gb10smmu.ko again\n");
 		return (ENOMEM);
 	}
 	return (0);
@@ -1118,7 +1129,8 @@ gb10smmu_stage2(void)
 	error = build_s2();
 	if (error != 0) {
 		printf("gb10smmu: the stage-2 table could not be built: the "
-		    "SMMU is left disabled\n");
+		    "SMMU is left disabled; the line above says why: fix "
+		    "that, then load gb10smmu.ko again\n");
 		return (error);
 	}
 	return (0);
@@ -1249,7 +1261,9 @@ gb10smmu_start_held(void)
 	if (!gb10smmu_find_gpu(root_bus)) {
 		printf("gb10smmu: refusing to attach: this machine has no "
 		    "NVIDIA GB10 GPU (PCI %04x:%04x); the module programs the "
-		    "SMMU in front of that GPU and nothing else\n",
+		    "SMMU in front of that GPU and nothing else: remove "
+		    "gb10smmu_load from loader.conf on this machine "
+		    "(make configure adds it only where the GPU is)\n",
 		    GB10SMMU_PCI_VENDOR, GB10SMMU_PCI_DEVICE);
 		return (ENXIO);
 	}

@@ -55,6 +55,13 @@
 #   (v) the largest system-memory page size the driver offers is NVIDIA's
 #       own on every card: the 4 MiB offer is the GB10's, and it is asked
 #       for with the tunable
+#   (w) l2_get: a failed table allocation is ENOMEM, not a NULL table
+#   (x) the page-size sysctl refuses what is not a power of two from
+#       PAGE_SIZE to 4 MiB
+#   (y) lld_check decides on the module, not on the host linker
+#   (z) prefix() and destdir() refuse a newline and accept an '@'
+#   (A) build and install agree about the DRM modules
+#   (B) every refusal says what to do next
 #
 # Run: sh tests/gb10smmu_test.sh
 
@@ -561,6 +568,13 @@ else
 	else
 		fail "(m) the probe did not find the GB10 in the PCI devices of the machine"
 	fi
+	# make configure offers the GB10 the 4 MiB page size in the loader
+	# configuration: the driver's own default is PAGE_SIZE.
+	if grep -q '^hw.nvidia_gb10_max_page_size="4194304"' "$CDIR3/boot/loader.conf"; then
+		ok "(m) make configure writes the 4 MiB page-size offer where the GB10 is"
+	else
+		fail "(m) make configure does not write hw.nvidia_gb10_max_page_size where the GB10 is"
+	fi
 	# The control: a machine without the GPU must not load the module.
 	CDIR4=$TESTROOT/destdir-probe-nogpu
 	mkdir -p "$CDIR4/boot" "$CDIR4/etc" "$CDIR4/var/db"
@@ -572,8 +586,8 @@ else
 	    sh "$REPO/scripts/make.sh" configure > "$TESTROOT/configure-probe-nogpu.log" 2>&1 || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		fail "(m) make configure failed (rc $rc): $(tail -n 3 "$TESTROOT/configure-probe-nogpu.log" | tr '\n' ' ')"
-	elif grep -q 'gb10smmu' "$CDIR4/boot/loader.conf"; then
-		fail "(m) the loader configuration loads gb10smmu.ko on a machine without the GPU"
+	elif grep -q 'gb10smmu\|nvidia_gb10_max_page_size' "$CDIR4/boot/loader.conf"; then
+		fail "(m) the loader configuration loads gb10smmu.ko or offers 4 MiB pages on a machine without the GPU"
 	else
 		ok "(m) the probe does not find a GPU that is not there"
 	fi
@@ -625,7 +639,7 @@ else
 		# The control: a module that takes any driver for the nvidia
 		# driver must fail the test, or the test sees nothing.
 		mkdir -p "$NVIDIA/mutant"
-		sed 's/strncmp(drv->name, "nvidia", 6) == 0/1/' \
+		sed 's/strcmp(drv->name, "nvidia") == 0/1/' \
 		    "$NVIDIA/gb10smmu_nvidia_case.inc" > "$NVIDIA/mutant/gb10smmu_nvidia_case.inc"
 		if cmp -s "$NVIDIA/gb10smmu_nvidia_case.inc" \
 		    "$NVIDIA/mutant/gb10smmu_nvidia_case.inc"; then
@@ -647,6 +661,21 @@ else
 					ok "(o) the control fails: the test sees a driver that is not the nvidia driver"
 				fi
 			fi
+		fi
+		# The control for the malloc type: a module that frees the
+		# list of children with another type must fail the test.
+		mkdir -p "$NVIDIA/mutant2"
+		sed 's/free(children, M_TEMP)/free(children, M_DEVBUF)/' \
+		    "$NVIDIA/gb10smmu_nvidia_case.inc" > "$NVIDIA/mutant2/gb10smmu_nvidia_case.inc"
+		if cmp -s "$NVIDIA/gb10smmu_nvidia_case.inc" "$NVIDIA/mutant2/gb10smmu_nvidia_case.inc"; then
+			fail "(o) the type control did not change the module's free"
+		elif cc -O2 -Wall -Wextra -I"$NVIDIA/mutant2" -I"$NVIDIA" \
+		    -o "$NVIDIA/nvidia_test_mutant2" "$REPO/tests/gb10smmu_nvidia_test.c" \
+		    > "$TESTROOT/nvidia_mutant2_build.log" 2>&1 && \
+		    ! "$NVIDIA/nvidia_test_mutant2" > "$TESTROOT/nvidia_mutant2.log" 2>&1; then
+			ok "(o) the control fails: the test sees a free with the wrong malloc type"
+		else
+			fail "(o) the type control passes or does not build: the M_TEMP fix is untested"
 		fi
 	fi
 fi
@@ -670,11 +699,11 @@ else
 	fail "(q) the module checks an allocation that cannot fail (lines: $_dead)"
 fi
 _l2_body=$(_body_any l2_get)
-_n=$(printf '%s\n' "$_l2_body" | grep -c 'sc.l2\[gib\] == NULL')
-if [ "$_n" = 1 ]; then
-	ok "(q) the second-level table is allocated once and checked once"
+if printf '%s\n' "$_l2_body" | grep -q 'sc.l2\[gib\] = alloc_tbl' && \
+    [ "$(printf '%s\n' "$_l2_body" | grep -c 'sc.l2\[gib\] == NULL')" = 2 ]; then
+	ok "(q) the second-level table is checked after its allocation"
 else
-	fail "(q) the second-level table is checked $_n times: the result of the allocation is a dead path"
+	fail "(q) the second-level table is not checked after its allocation: contigmalloc() can return NULL"
 fi
 # The module says where the segment and the requester ID come from: the
 # device tree of the running machine.
@@ -817,6 +846,224 @@ elif ! grep -q 'hw\.nvidia_gb10_max_page_size' "$REPO/README.md"; then
 	fail "(v) the README does not document the tunable for the 4 MiB offer"
 else
 	ok "(v) the default page size is NVIDIA's own; the 4 MiB offer is asked for"
+fi
+
+# (w) l2_get: an allocation that fails is an error and not a table that
+# is NULL.  The code under test is the module's own l2_get(), taken out of
+# the module source and compiled with a fake allocator that can fail.
+L2=$TESTROOT/l2
+mkdir -p "$L2/mutant"
+if ! _extract_func l2_get "$L2/gb10smmu_l2_case.inc"; then
+	fail "(w) the module has no l2_get() to test"
+else
+	{ grep '^#define[[:space:]]*\(S2_TABLE\|L1_ENTRIES\)' "$MODULE"
+	  cat "$L2/gb10smmu_l2_case.inc"; } > "$L2/case.inc"
+	mv "$L2/case.inc" "$L2/gb10smmu_l2_case.inc"
+	ok "(w) the module's own l2_get() is the code under test"
+	rc=0
+	cc -O2 -Wall -Wextra -I"$L2" -o "$L2/l2_test" \
+	    "$REPO/tests/gb10smmu_l2_test.c" > "$TESTROOT/l2_build.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(w) the l2_get test does not build: $(tail -n 3 "$TESTROOT/l2_build.log" | tr '\n' ' ')"
+	else
+		rc=0
+		"$L2/l2_test" > "$TESTROOT/l2_test.log" 2>&1 || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			ok "(w) a failed table allocation is an error: $(tail -n 1 "$TESTROOT/l2_test.log")"
+		else
+			fail "(w) l2_get does not handle a failed allocation: $(grep '^FAIL' "$TESTROOT/l2_test.log" | tr '\n' ' ')"
+		fi
+		# The control: l2_get without the NULL check after the
+		# allocation (the second "== NULL" of the function) must fail
+		# the test, or the test sees nothing.
+		awk '/sc.l2\[gib\] == NULL/ { n++; if (n == 2) sub(/sc.l2\[gib\] == NULL/, "0") } { print }' \
+		    "$L2/gb10smmu_l2_case.inc" > "$L2/mutant/gb10smmu_l2_case.inc"
+		if cmp -s "$L2/gb10smmu_l2_case.inc" "$L2/mutant/gb10smmu_l2_case.inc"; then
+			fail "(w) the control did not change l2_get"
+		else
+			rc=0
+			cc -O2 -Wall -Wextra -I"$L2/mutant" -I"$L2" -o "$L2/l2_test_mutant" \
+			    "$REPO/tests/gb10smmu_l2_test.c" > "$TESTROOT/l2_mutant_build.log" 2>&1 || rc=$?
+			if [ "$rc" -ne 0 ]; then
+				fail "(w) the control does not build"
+			elif "$L2/l2_test_mutant" > "$TESTROOT/l2_mutant.log" 2>&1; then
+				fail "(w) the control passes: the test cannot see a missing NULL check"
+			else
+				ok "(w) the control fails: the test sees a missing NULL check"
+			fi
+		fi
+	fi
+fi
+
+# (x) the writable page-size tunable is checked against its constraint (a
+# power of two from PAGE_SIZE to 4 MiB).  The code under test is the
+# patch's own check and sysctl handler, taken out of the patch.
+MP=$TESTROOT/maxpage
+mkdir -p "$MP/mutant"
+awk '/^\+#define NV_GB10_MAX_PAGE_SIZE_LIMIT/ { p = 1 }
+    /^\+SYSCTL_PROC/ { skip = 1 }
+    /^\+SYSINIT/ { p = 0 }
+    p && !skip { sub(/^\+/, ""); print }
+    skip && /\);$/ { skip = 0 }' \
+    "$MAXPAGE" > "$MP/gb10smmu_maxpage_case.inc"
+if ! grep -q 'nv_gb10_max_page_size_sysctl' "$MP/gb10smmu_maxpage_case.inc"; then
+	fail "(x) the patch has no checked handler for the page-size sysctl"
+else
+	ok "(x) the patch's own page-size check is the code under test"
+	rc=0
+	cc -O2 -Wall -Wextra -I"$MP" -o "$MP/maxpage_test" \
+	    "$REPO/tests/gb10smmu_maxpage_test.c" > "$TESTROOT/maxpage_build.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(x) the page-size test does not build: $(tail -n 3 "$TESTROOT/maxpage_build.log" | tr '\n' ' ')"
+	else
+		rc=0
+		"$MP/maxpage_test" > "$TESTROOT/maxpage_test.log" 2>&1 || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			ok "(x) the page-size sysctl refuses what it must: $(tail -n 1 "$TESTROOT/maxpage_test.log")"
+		else
+			fail "(x) the page-size sysctl accepts a bad value: $(grep '^FAIL' "$TESTROOT/maxpage_test.log" | tr '\n' ' ')"
+		fi
+		sed 's/(v & (v - 1)) == 0/1/' "$MP/gb10smmu_maxpage_case.inc" > "$MP/mutant/gb10smmu_maxpage_case.inc"
+		if cmp -s "$MP/gb10smmu_maxpage_case.inc" "$MP/mutant/gb10smmu_maxpage_case.inc"; then
+			fail "(x) the control did not change the check"
+		else
+			cc -O2 -Wall -Wextra -I"$MP/mutant" -I"$MP" -o "$MP/maxpage_test_mutant" \
+			    "$REPO/tests/gb10smmu_maxpage_test.c" > "$TESTROOT/maxpage_mutant_build.log" 2>&1
+			if "$MP/maxpage_test_mutant" > "$TESTROOT/maxpage_mutant.log" 2>&1; then
+				fail "(x) the control passes: the test cannot see a missing power-of-two check"
+			else
+				ok "(x) the control fails: the test sees a missing power-of-two check"
+			fi
+		fi
+	fi
+fi
+
+# (y) lld_check decides on the module and not on the host's linker: a
+# module whose .comment does not say LLD is refused even where /usr/bin/ld
+# is LLD, and so is a module linked by GNU ld.  The code under test is
+# make.sh's own lld_check(), run with a fake readelf.
+LLD=$TESTROOT/lld
+mkdir -p "$LLD/bin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$FAKE_COMMENT"\n' > "$LLD/bin/readelf"
+chmod 755 "$LLD/bin/readelf"
+: > "$LLD/funcs.sh"
+for _fn in die lld_check; do
+	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
+	    "$REPO/scripts/make.sh" >> "$LLD/funcs.sh"
+done
+_lld_run() {	# _lld_run <comment text>: rc of lld_check on a module with it
+	( PATH="$LLD/bin:$PATH" FAKE_COMMENT="$1" sh -c \
+	    '. "$1"; lld_check /nonexistent.ko' sh "$LLD/funcs.sh" ) \
+	    > "$LLD/out" 2>&1
+}
+if ! grep -q '^lld_check()' "$LLD/funcs.sh" || ! grep -q '^die()' "$LLD/funcs.sh"; then
+	fail "(y) make.sh has no lld_check() or die() to test"
+else
+	if _lld_run 'Linker: LLD 21.1.8'; then
+		ok "(y) a module linked by LLD passes"
+	else
+		fail "(y) a module linked by LLD is refused: $(cat "$LLD/out")"
+	fi
+	# A real .comment of a module linked by LLD on FreeBSD 16-CURRENT
+	# (clang line, then the linker line): it must pass.
+	if _lld_run "FreeBSD clang version 21.1.8 (https://github.com/llvm/llvm-project.git llvmorg-21.1.8-0-g2078da43e25a)
+Linker: LLD 21.1.8 (FreeBSD llvmorg-21.1.8-0-g2078da43e25a-1600001)"; then
+		ok "(y) the .comment a real FreeBSD 16 LLD-linked module has passes"
+	else
+		fail "(y) the .comment a real FreeBSD 16 LLD-linked module has is refused"
+	fi
+	if _lld_run 'GNU ld (GNU Binutils) 2.44'; then
+		fail "(y) a module linked by GNU ld passes"
+	elif grep -q 'LD=/usr/bin/ld.lld' "$LLD/out"; then
+		ok "(y) a module linked by GNU ld is refused, with the next step"
+	else
+		fail "(y) the GNU ld refusal says no next step: $(cat "$LLD/out")"
+	fi
+	if _lld_run 'FreeBSD clang version 21.1.8'; then
+		fail "(y) a module that does not say LLD passes on the strength of the host linker"
+	elif grep -q 'LD=/usr/bin/ld.lld' "$LLD/out"; then
+		ok "(y) a module that does not say LLD is refused, with the next step"
+	else
+		fail "(y) the refusal of a module without the LLD line says no next step: $(cat "$LLD/out")"
+	fi
+fi
+
+# (z) prefix() and destdir() refuse a newline and nothing else: a path
+# with an '@' in it is a path.  The code under test is make.sh's own.
+PD=$TESTROOT/prefixdir
+mkdir -p "$PD"
+: > "$PD/funcs.sh"
+for _fn in die has_newline prefix destdir; do
+	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
+	    "$REPO/scripts/make.sh" >> "$PD/funcs.sh"
+done
+_pd_run() {	# _pd_run <function> <variable> <value>
+	( env "$2=$3" sh -c '. "$1"; "$2"' sh "$PD/funcs.sh" "$1" ) > "$PD/out" 2>&1
+}
+_nl='
+'
+if ! grep -q '^has_newline()' "$PD/funcs.sh"; then
+	fail "(z) make.sh has no has_newline() to test"
+else
+	if _pd_run prefix MK_PREFIX "/opt/me@host/x" && [ "$(cat "$PD/out")" = "/opt/me@host/x" ]; then
+		ok "(z) a PREFIX with '@' is accepted"
+	else
+		fail "(z) a PREFIX with '@' is refused: $(cat "$PD/out")"
+	fi
+	if _pd_run destdir MK_DESTDIR "/stage/a@b" && [ "$(cat "$PD/out")" = "/stage/a@b" ]; then
+		ok "(z) a DESTDIR with '@' is accepted"
+	else
+		fail "(z) a DESTDIR with '@' is refused: $(cat "$PD/out")"
+	fi
+	if _pd_run prefix MK_PREFIX "/opt/a${_nl}b"; then
+		fail "(z) a PREFIX with a newline is accepted"
+	else
+		ok "(z) a PREFIX with a newline is refused"
+	fi
+	if _pd_run destdir MK_DESTDIR "/stage/a${_nl}b"; then
+		fail "(z) a DESTDIR with a newline is accepted"
+	else
+		ok "(z) a DESTDIR with a newline is refused"
+	fi
+	if _pd_run prefix MK_PREFIX "relative/x"; then
+		fail "(z) a relative PREFIX is accepted"
+	else
+		ok "(z) a relative PREFIX is refused"
+	fi
+	if _pd_run destdir MK_DESTDIR "relative/x"; then
+		fail "(z) a relative DESTDIR is accepted"
+	else
+		ok "(z) a relative DESTDIR is refused"
+	fi
+fi
+
+# (A) build and install agree about the DRM modules: the build asks the
+# architecture only (drm_buildable); the destination decides at install
+# time (drm_wanted).  A destination with another drm.ko must not make the
+# build skip modules an install into another destination needs.
+_bd=$(awk 'index($0, "build_drm() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' "$REPO/scripts/make.sh")
+if printf '%s\n' "$_bd" | grep -q 'drm_wanted'; then
+	fail "(A) build_drm decides with the destination (drm_wanted): build and install can disagree"
+elif printf '%s\n' "$_bd" | grep -q 'drm_buildable'; then
+	ok "(A) build_drm decides with the architecture only"
+else
+	fail "(A) build_drm decides with neither drm_buildable nor drm_wanted"
+fi
+
+# (B) refusal messages say what to do next, and the read_iort refusal is
+# two lines (the reason, then the next step), not one of 600 characters.
+_bad=
+for _pat in 'gb10smmu_load from' 'load gb10smmu.ko again' \
+    'fix the value in loader.conf' 'set gb10smmu.seg and gb10smmu.rid'; do
+	grep -q "$_pat" "$MODULE" || _bad="$_bad [$_pat]"
+done
+_long=$(awk '/printf\("gb10smmu: refusing to attach: the IORT cannot be used/ { p = 1 }
+    p && /acpidump/ { print "joined"; exit } p && /err\.seen\);/ { print "split"; exit }' "$MODULE")
+if [ "$_long" = split ] && [ -z "$_bad" ] && \
+    [ "$(grep -c 'gb10smmu: the module programs the SMMU the machine' "$MODULE")" = 1 ]; then
+	ok "(B) every refusal says what to do next; the read_iort one is split"
+else
+	fail "(B) a refusal says no next step or the read_iort one is not split (span $_long):$_bad"
 fi
 
 printf 'passed: %s failed: %s\n' "$PASSED" "$FAILED"

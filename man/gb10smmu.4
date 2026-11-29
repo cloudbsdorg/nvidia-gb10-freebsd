@@ -155,7 +155,7 @@ The module refuses to attach while the
 driver is attached to a device, and it says so.
 To load it on a machine where the driver is already loaded, unload the driver
 first
-.Pq kldunload nvidia
+.Pq Ic kldunload nvidia
 and load this module before the driver is loaded again.
 .Pp
 The check for the driver and the change of the SMMU are one thing: they
