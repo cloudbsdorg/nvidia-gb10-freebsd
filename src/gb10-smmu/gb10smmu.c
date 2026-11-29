@@ -48,7 +48,8 @@
  * BOOT 106 showed that the GPU's FWSEC sends ATS translation requests for
  * the GSP-FMC image), gb10smmu.seg and gb10smmu.rid (the PCI segment and
  * requester ID of the GPU, which say which node of the IORT is the GPU's;
- * they default to 0, which is where a single-segment machine has it).
+ * they default to the ones the GPU has in the device tree of the running
+ * machine, which is where a single-segment machine has them).
  *
  * Register and structure layouts follow the Arm SMMUv3 specification
  * (IHI 0070); names as in sys/arm64/iommu/smmureg.h.
@@ -248,17 +249,34 @@ nvidia_dev_attached(device_t dev)
 		if (nvidia_dev_attached(children[i]))
 			found = 1;
 	}
-	/* The list of the children is the kernel's own allocation. */
-	free(children, M_DEVBUF);
+	/*
+	 * The list of the children is the kernel's own allocation:
+	 * device_get_children() makes it with M_TEMP (sys/kern/subr_bus.c)
+	 * and every kernel caller frees it with M_TEMP.
+	 */
+	free(children, M_TEMP);
 	return (found);
 }
 
+/*
+ * nvidia_attached - is the nvidia driver attached to a device?
+ *
+ * The driver that is attached has to be the nvidia driver: any other
+ * driver is none of the module's business, and the message the module
+ * prints names the nvidia driver.  The GPU's own device says which
+ * driver drives it.
+ */
 static int
 nvidia_attached(void)
 {
-	/* The GPU's own device says who drives it. */
-	if (sc.gpu_dev != NULL && device_get_driver(sc.gpu_dev) != NULL)
-		return (1);
+	driver_t *drv;
+
+	if (sc.gpu_dev != NULL) {
+		drv = device_get_driver(sc.gpu_dev);
+		if (drv != NULL && drv->name != NULL &&
+		    strncmp(drv->name, "nvidia", 6) == 0)
+			return (1);
+	}
 	return (nvidia_dev_attached(root_bus));
 }
 
@@ -334,8 +352,12 @@ gb10smmu_find_gpu(device_t dev)
 		if (gb10smmu_find_gpu(children[i]))
 			found = 1;
 	}
-	/* The list of the children is the kernel's own allocation. */
-	free(children, M_DEVBUF);
+	/*
+	 * The list of the children is the kernel's own allocation:
+	 * device_get_children() makes it with M_TEMP (sys/kern/subr_bus.c)
+	 * and every kernel caller frees it with M_TEMP.
+	 */
+	free(children, M_TEMP);
 	return (found);
 }
 
@@ -366,26 +388,16 @@ gb10smmu_unhold(void)
 }
 
 /*
- * read_iort - the GPU's facts, out of the ACPI IORT table.
+ * iort_query - the question the IORT is asked.
  *
- * The table is read by the parser in gb10smmu_iort.c, which bounds every
- * read and fails on anything it cannot make sense of.  Every failure here
- * stops the module: it does not attach with half an answer.
- *
- * The question the table is asked is about the GPU the machine has: its
- * PCI segment number and its PCI requester ID come from the device tree,
- * so the table is read for that device and for no other.  The loader
- * variables override them for a machine whose firmware describes the GPU
- * somewhere else.
+ * The question is about the GPU the machine has: its PCI segment number
+ * and its PCI requester ID come from the device tree, so the table is
+ * read for that device and for no other.  The loader variables override
+ * them for a machine whose firmware describes the GPU somewhere else.
  */
 static int
-read_iort(void)
+iort_query(struct gb10smmu_iort_query *query)
 {
-	ACPI_TABLE_HEADER *hdr = NULL;
-	struct gb10smmu_iort out;
-	struct gb10smmu_iort_error err;
-	struct gb10smmu_iort_query query;
-	int error, i;
 	int seg, rid;
 
 	seg = (int)sc.gpu_seg;
@@ -397,65 +409,78 @@ read_iort(void)
 		    "not be negative\n");
 		return (EINVAL);
 	}
-	query.seg = (uint32_t)seg;
-	query.rid = (uint32_t)rid;
+	query->seg = (uint32_t)seg;
+	query->rid = (uint32_t)rid;
+	return (0);
+}
 
-	if (!ACPI_SUCCESS(AcpiGetTable(ACPI_SIG_IORT, 1, &hdr)) ||
-	    hdr == NULL) {
-		printf("gb10smmu: refusing to attach: this firmware does not "
-		    "expose the ACPI IORT the SMMU facts come from; use "
-		    "firmware that exposes it before loading nvidia.ko\n");
-		return (ENXIO);
-	}
+/*
+ * iort_parse - the facts in the table.
+ *
+ * The number of RMR regions comes from the table, so the array they go
+ * into is sized from it: the first pass counts them and says how many
+ * there are, the second one fills them.
+ */
+static int
+iort_parse(ACPI_TABLE_HEADER *hdr, const struct gb10smmu_iort_query *query,
+    struct gb10smmu_iort *out, struct gb10smmu_iort_error *err)
+{
+	int error;
 
-	/*
-	 * The number of RMR regions comes from the table, so the array they
-	 * go into is sized from it: the first pass counts them and says how
-	 * many there are, the second one fills them.
-	 */
-	memset(&out, 0, sizeof(out));
+	memset(out, 0, sizeof(*out));
 	for (;;) {
-		memset(&err, 0, sizeof(err));
-		error = gb10smmu_iort_parse(hdr, hdr->Length, &query,
-		    &out, &err);
-		if (error != GB10SMMU_IORT_ETOOBIG || out.nrmr_total == 0)
-			break;
+		memset(err, 0, sizeof(*err));
+		/*
+		 * The length of the table is the length its own header says:
+		 * ACPICA read the table from the firmware with that length,
+		 * so the copy the parser is given is that long, and the
+		 * parser's bounds are the ones that keep it inside it.
+		 */
+		error = gb10smmu_iort_parse(hdr, hdr->Length, query, out,
+		    err);
+		if (error != GB10SMMU_IORT_ETOOBIG || out->nrmr_total == 0)
+			return (error);
 		free(sc.rmrs, M_GB10SMMU);
-		sc.rmrs = malloc(sizeof(struct gb10smmu_rmr) * out.nrmr_total,
+		/*
+		 * malloc() with M_WAITOK does not fail: it waits for the
+		 * memory.  There is no error path here to hide another one.
+		 */
+		sc.rmrs = malloc(sizeof(struct gb10smmu_rmr) * out->nrmr_total,
 		    M_GB10SMMU, M_WAITOK | M_ZERO);
-		if (sc.rmrs == NULL) {
-			printf("gb10smmu: no memory for the %d memory regions "
-			    "the IORT reserves for the GPU\n", out.nrmr_total);
-			AcpiPutTable(hdr);
-			return (ENOMEM);
-		}
-		out.rmr = sc.rmrs;
-		out.nrmr_max = out.nrmr_total;
+		out->rmr = sc.rmrs;
+		out->nrmr_max = out->nrmr_total;
 	}
-	if (error != GB10SMMU_IORT_OK) {
-		printf("gb10smmu: refusing to attach: the IORT cannot be used: "
-		    "%s (node %#x, type %#x, length %u, value %ju, seen %u)\n",
-		    err.what != NULL ? err.what : "it does not make sense",
-		    err.node, err.node_type, err.node_len,
-		    (uintmax_t)err.value, err.seen);
-		free(sc.rmrs, M_GB10SMMU);
-		sc.rmrs = NULL;
-		AcpiPutTable(hdr);
-		return (EINVAL);
-	}
+}
 
-	sc.iort_base = out.smmu_base;
-	sc.iort_model = out.smmu_model;
-	sc.iort_flags = out.smmu_flags;
-	sc.iort_node = out.smmu_node;
-	sc.iort_holder = out.holder_node;
-	sc.iort_holder_type = out.holder_type;
-	sc.iort_rid_lo = out.rid_lo;
-	sc.iort_rid_hi = out.rid_hi;
-	sc.nsid = out.nsid;
-	for (i = 0; i < out.nsid; i++)
-		sc.sid[i] = out.sid[i];
-	sc.nrmrs = out.nrmr;
+/*
+ * iort_adopt - the facts the table gave, in the module's own place.
+ */
+static void
+iort_adopt(const struct gb10smmu_iort *out)
+{
+	int i;
+
+	sc.iort_base = out->smmu_base;
+	sc.iort_model = out->smmu_model;
+	sc.iort_flags = out->smmu_flags;
+	sc.iort_node = out->smmu_node;
+	sc.iort_holder = out->holder_node;
+	sc.iort_holder_type = out->holder_type;
+	sc.iort_rid_lo = out->rid_lo;
+	sc.iort_rid_hi = out->rid_hi;
+	sc.nsid = out->nsid;
+	for (i = 0; i < out->nsid; i++)
+		sc.sid[i] = out->sid[i];
+	sc.nrmrs = out->nrmr;
+}
+
+/*
+ * iort_report - what the table said.
+ */
+static void
+iort_report(void)
+{
+	int i;
 
 	printf("gb10smmu: IORT SMMUv3 node at %#x: base %#lx model %#x "
 	    "flags %#x\n", sc.iort_node, (u_long)sc.iort_base,
@@ -471,7 +496,55 @@ read_iort(void)
 		    (uintmax_t)sc.rmrs[i].base, (uintmax_t)sc.rmrs[i].length);
 	if (sc.nrmrs == 0)
 		printf("gb10smmu: the IORT reserves no memory for the GPU\n");
+}
 
+/*
+ * read_iort - the GPU's facts, out of the ACPI IORT table.
+ *
+ * The table is read by the parser in gb10smmu_iort.c, which bounds every
+ * read and fails on anything it cannot make sense of.  Every failure here
+ * stops the module: it does not attach with half an answer.
+ */
+static int
+read_iort(void)
+{
+	ACPI_TABLE_HEADER *hdr = NULL;
+	struct gb10smmu_iort out;
+	struct gb10smmu_iort_error err;
+	struct gb10smmu_iort_query query;
+	int error;
+
+	error = iort_query(&query);
+	if (error != 0)
+		return (error);
+
+	if (!ACPI_SUCCESS(AcpiGetTable(ACPI_SIG_IORT, 1, &hdr)) ||
+	    hdr == NULL) {
+		printf("gb10smmu: refusing to attach: this firmware does not "
+		    "expose the ACPI IORT the SMMU facts come from; use "
+		    "firmware that exposes it before loading nvidia.ko\n");
+		return (ENXIO);
+	}
+
+	error = iort_parse(hdr, &query, &out, &err);
+	if (error != GB10SMMU_IORT_OK) {
+		printf("gb10smmu: refusing to attach: the IORT cannot be used: "
+		    "%s (node %#x, type %#x, length %u, value %ju, seen %u); "
+		    "the module programs the SMMU the machine's own table "
+		    "describes: use firmware that describes it, or set "
+		    "gb10smmu.seg and gb10smmu.rid when the firmware "
+		    "describes the GPU somewhere else; report this line "
+		    "with the table (acpidump -t)\n",
+		    err.what != NULL ? err.what : "it does not make sense",
+		    err.node, err.node_type, err.node_len,
+		    (uintmax_t)err.value, err.seen);
+		free(sc.rmrs, M_GB10SMMU);
+		sc.rmrs = NULL;
+		AcpiPutTable(hdr);
+		return (EINVAL);
+	}
+	iort_adopt(&out);
+	iort_report();
 	AcpiPutTable(hdr);
 	return (0);
 }
@@ -670,9 +743,12 @@ l2_get(u_int gib)
 	if (gib >= L1_ENTRIES)
 		return (EINVAL);
 	if (sc.l2[gib] == NULL) {
+		/*
+		 * One page: contigmalloc() with M_WAITOK waits for the
+		 * memory and cannot fail for a page, so there is no error
+		 * path here to hide another one.
+		 */
 		sc.l2[gib] = alloc_tbl(PAGE_SIZE);
-		if (sc.l2[gib] == NULL)
-			return (ENOMEM);
 		sc.l1[gib] = vtophys(sc.l2[gib]) | S2_TABLE;
 	}
 	return (0);
@@ -825,7 +901,8 @@ gb10smmu_tunables(void)
 	if (sc.mode != 1 && sc.mode != 2) {
 		printf("gb10smmu: refusing to attach: set "
 		    "gb10smmu.mode=\"2\" in loader.conf before loading "
-		    "gb10smmu.ko (1 is the trap mode, 2 the identity mode)\n");
+		    "gb10smmu.ko (make configure writes it); 1 is the trap "
+		    "mode, 2 the identity mode\n");
 		return (EINVAL);
 	}
 	if (sc.eats < 0 || sc.eats > 2) {
@@ -848,7 +925,8 @@ gb10smmu_before_nvidia(void)
 	if (nvidia_attached()) {
 		printf("gb10smmu: refusing to attach: the nvidia driver is "
 		    "already attached to the GPU; load gb10smmu.ko before "
-		    "nvidia.ko\n");
+		    "nvidia.ko, or unload the driver first (kldunload nvidia) "
+		    "and load this module before it is loaded again\n");
 		return (EBUSY);
 	}
 	return (0);
@@ -924,34 +1002,35 @@ gb10smmu_free_l2(void)
 }
 
 /*
- * gb10smmu_fail_early - the facts are in, nothing else is.
+ * The rungs of the unwind: how far the load path got before it gave up.
+ * One ladder and one function, so a rung cannot be picked wrongly: the
+ * load path names the rung it reached and gb10smmu_unwind() gives back
+ * everything up to it.
  */
-static void
-gb10smmu_fail_early(void)
-{
-	free_rmrs();
-}
+#define	UNWIND_FACTS	1	/* the memory regions the IORT gave */
+#define	UNWIND_L2	2	/* the level-2 table's index */
+#define	UNWIND_REGS	3	/* the SMMU's register window */
+#define	UNWIND_TABLES	4	/* the stream table and the queues */
 
 /*
- * gb10smmu_fail_l2 - the level-2 index is there, the tables are not.
+ * gb10smmu_unwind - give back what the load path took, up to a rung.
+ *
+ * The order is the order the load path takes them in: the tables, then
+ * the register window, then the level-2 index, then the memory regions.
+ * A rung the load path never reached is given back as nothing: every
+ * helper below is safe to call on a module that never took it.
  */
 static void
-gb10smmu_fail_l2(void)
+gb10smmu_unwind(int rung)
 {
-	gb10smmu_free_l2();
-	free_rmrs();
-}
-
-/*
- * gb10smmu_fail_tables - the tables are there; give them, the mapping and
- * the memory back.
- */
-static void
-gb10smmu_fail_tables(void)
-{
-	free_tables();
-	gb10smmu_unmap_regs();
-	free_rmrs();
+	if (rung >= UNWIND_TABLES)
+		free_tables();
+	if (rung >= UNWIND_REGS)
+		gb10smmu_unmap_regs();
+	if (rung >= UNWIND_L2)
+		gb10smmu_free_l2();
+	if (rung >= UNWIND_FACTS)
+		free_rmrs();
 }
 
 /*
@@ -960,10 +1039,12 @@ gb10smmu_fail_tables(void)
 static int
 gb10smmu_alloc_l2(void)
 {
+	/*
+	 * malloc() with M_WAITOK does not fail: it waits for the memory.
+	 * There is no error path here to hide another one.
+	 */
 	sc.l2 = malloc(sizeof(uint64_t *) * L1_ENTRIES, M_GB10SMMU,
 	    M_WAITOK | M_ZERO);
-	if (sc.l2 == NULL)
-		return (ENOMEM);
 	return (0);
 }
 
@@ -988,10 +1069,22 @@ gb10smmu_map_regs(void)
 static int
 gb10smmu_check_fresh(void)
 {
-	if (rd4(R_CR0) != 0 || (rd4(R_IDR0) & 1) == 0 ||
-	    (rd4(R_IDR1) & (3u << 29)) != 0) {
-		printf("gb10smmu: SMMU already enabled, no stage 2, or preset "
-		    "tables/queues; not touching it\n");
+	if (rd4(R_CR0) != 0) {
+		printf("gb10smmu: the SMMU is already enabled; not touching "
+		    "it: the module does not take an SMMU that is in use, so "
+		    "leave it alone or unload what enabled it\n");
+		return (EBUSY);
+	}
+	if ((rd4(R_IDR0) & 1) == 0) {
+		printf("gb10smmu: the SMMU has no stage 2 translation; not "
+		    "touching it: there is nothing for this module to "
+		    "program\n");
+		return (EBUSY);
+	}
+	if ((rd4(R_IDR1) & (3u << 29)) != 0) {
+		printf("gb10smmu: the SMMU has preset tables or queues; not "
+		    "touching it: the module does not take over tables "
+		    "another driver or the firmware programmed\n");
 		return (EBUSY);
 	}
 	return (0);
@@ -1035,6 +1128,15 @@ gb10smmu_stage2(void)
  * gb10smmu_fill_strtab - one entry per stream.
  *
  * The GPU's streams are translated; every other stream is bypassed.
+ *
+ * The size of the stage-2 output range (STE2.S2T0SZ, bits 37:32) is
+ * written as 25.  Its encoding is the one of IHI 0070, and it has not
+ * been confirmed against the silicon: FreeBSD programs no stage 2, so
+ * there is no local reference for it (sys/arm64/iommu/smmureg.h names the
+ * field and its place in the word, and nothing more).  The table below
+ * covers 512 GiB (L1_ENTRIES entries of one GiB), so the value and the
+ * table have to agree; the value is the one this module has always used,
+ * and it is the one to confirm before the module is relied on.
  */
 static void
 gb10smmu_fill_strtab(void)
@@ -1046,7 +1148,7 @@ gb10smmu_fill_strtab(void)
 	ste1 = 1ULL << 44;			/* SHCFG = incoming */
 	ste1 |= (uint64_t)sc.eats << 28;	/* EATS: 0 refuse, 1 full ATS */
 	ste2 = 1 |				/* S2VMID 1 */
-	    (25ULL << 32) |			/* S2T0SZ: 39-bit IPA */
+	    (25ULL << 32) |			/* S2T0SZ: the output size */
 	    (1ULL << 38) |			/* S2SL0: start at level 1 */
 	    (1ULL << 40) | (1ULL << 42) |	/* S2IR0/S2OR0: WB */
 	    (3ULL << 44) |			/* S2SH0: inner shareable */
@@ -1133,6 +1235,29 @@ gb10smmu_start_held(void)
 	int error;
 
 	/*
+	 * The GPU has to be in the machine before anything else: the module
+	 * programs the SMMU of that GPU and of no other device.  A machine
+	 * without it has no SMMU of ours to program, and the module says so
+	 * instead of programming one that belongs to something else.
+	 *
+	 * The walk of the device tree happens under the holds: the tree may
+	 * change under the walk (device_get_children() takes the bus
+	 * topology lock, and a device that attaches while it is read
+	 * changes it), and the GPU the walk finds and the facts taken from
+	 * it must not change after it.
+	 */
+	if (!gb10smmu_find_gpu(root_bus)) {
+		printf("gb10smmu: refusing to attach: this machine has no "
+		    "NVIDIA GB10 GPU (PCI %04x:%04x); the module programs the "
+		    "SMMU in front of that GPU and nothing else\n",
+		    GB10SMMU_PCI_VENDOR, GB10SMMU_PCI_DEVICE);
+		return (ENXIO);
+	}
+	printf("gb10smmu: GPU %s: PCI %04x:%04x segment %u requester ID "
+	    "%#x\n", sc.gpu_name, sc.gpu_vendor, sc.gpu_device, sc.gpu_seg,
+	    sc.gpu_rid);
+
+	/*
 	 * The enable path, one step at a time.  Every step that fails stops
 	 * the enable: the module does not load and the SMMU stays off.
 	 */
@@ -1144,17 +1269,17 @@ gb10smmu_start_held(void)
 		return (error);
 	error = gb10smmu_check_facts();
 	if (error != 0) {
-		gb10smmu_fail_early();
+		gb10smmu_unwind(UNWIND_FACTS);
 		return (error);
 	}
 	error = gb10smmu_alloc_l2();
 	if (error != 0) {
-		gb10smmu_fail_early();
+		gb10smmu_unwind(UNWIND_FACTS);
 		return (error);
 	}
 	error = gb10smmu_map_regs();
 	if (error != 0) {
-		gb10smmu_fail_l2();
+		gb10smmu_unwind(UNWIND_L2);
 		return (error);
 	}
 	printf("gb10smmu: base %#lx IDR0 %08x IDR1 %08x IDR5 %08x CR0 %08x "
@@ -1162,19 +1287,18 @@ gb10smmu_start_held(void)
 	    rd4(R_CR0), rd4(R_GBPA));
 	error = gb10smmu_check_fresh();
 	if (error != 0) {
-		gb10smmu_unmap_regs();
-		gb10smmu_fail_l2();
+		gb10smmu_unwind(UNWIND_REGS);
 		return (error);
 	}
 
 	error = gb10smmu_alloc_tables();
 	if (error != 0) {
-		gb10smmu_fail_tables();
+		gb10smmu_unwind(UNWIND_TABLES);
 		return (error);
 	}
 	error = gb10smmu_stage2();
 	if (error != 0) {
-		gb10smmu_fail_tables();
+		gb10smmu_unwind(UNWIND_TABLES);
 		return (error);
 	}
 	gb10smmu_fill_strtab();
@@ -1182,7 +1306,7 @@ gb10smmu_start_held(void)
 	gb10smmu_program();
 	error = gb10smmu_enable();
 	if (error != 0) {
-		gb10smmu_fail_tables();
+		gb10smmu_unwind(UNWIND_TABLES);
 		return (error);
 	}
 	sc.enabled = 1;
@@ -1212,28 +1336,9 @@ gb10smmu_start(void)
 	}
 
 	/*
-	 * The GPU has to be in the machine before anything else: the module
-	 * programs the SMMU of that GPU and of no other device.  A machine
-	 * without it has no SMMU of ours to program, and the module says so
-	 * instead of programming one that belongs to something else.
-	 */
-	if (!gb10smmu_find_gpu(root_bus)) {
-		printf("gb10smmu: refusing to attach: this machine has no "
-		    "NVIDIA GB10 GPU (PCI %04x:%04x); the module programs the "
-		    "SMMU in front of that GPU and nothing else\n",
-		    GB10SMMU_PCI_VENDOR, GB10SMMU_PCI_DEVICE);
-		mtx_destroy(&sc_lock);
-		return (ENXIO);
-	}
-	printf("gb10smmu: GPU %s: PCI %04x:%04x segment %u requester ID "
-	    "%#x\n", sc.gpu_name, sc.gpu_vendor, sc.gpu_device, sc.gpu_seg,
-	    sc.gpu_rid);
-
-	/*
-	 * From here on the module's own lock and the bus topology are held:
-	 * the check for the nvidia driver and the change of the SMMU are one
-	 * thing, and a device that comes in between them waits for the
-	 * module.
+	 * The holds are taken: the check for the nvidia driver and the
+	 * change of the SMMU are one thing, and a device that comes in
+	 * between them waits for the module.
 	 */
 	gb10smmu_hold();
 	error = gb10smmu_start_held();
@@ -1256,7 +1361,8 @@ gb10smmu_stop_held(void)
 	 */
 	if (nvidia_attached()) {
 		printf("gb10smmu: refusing to unload: the nvidia driver is "
-		    "still attached to the GPU\n");
+		    "still attached to the GPU; unload the driver first "
+		    "(kldunload nvidia)\n");
 		return (EBUSY);
 	}
 	if (sc.enabled) {
@@ -1268,7 +1374,8 @@ gb10smmu_stop_held(void)
 		if (cr0_set(CR0_CMDQEN | CR0_EVENTQEN) != 0 ||
 		    cr0_set(0) != 0) {
 			printf("gb10smmu: could not disable the SMMU; refusing "
-			    "to unload\n");
+			    "to unload: the module stays loaded and the SMMU "
+			    "stays as it is\n");
 			sc.enabled = 1;
 			callout_reset(&sc.co, 1, evtq_poll, NULL);
 			return (EBUSY);

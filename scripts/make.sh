@@ -64,6 +64,8 @@
 # one (pkgs_needed_list passes those notices on; they are never part of a
 # package list or a failure reason).  Only the tests set them:
 #   GB10_TEST_ROOT_METHOD   root, doas, sudo, su or none: the root method
+#   GB10_TEST_ARCH          the architecture the scripts report, as uname -p
+#                           says it (amd64, arm64)
 #   GB10_TEST_PKG_NEEDED    a package name added to the packages to install
 #   GB10_TEST_PKG_FAIL      one word: the package query fails with that reason
 #   GB10_TEST_INSTALL       the program that writes each file, instead of
@@ -73,6 +75,8 @@
 #                           /bin/ln
 #   GB10_TEST_MKTEMP        the program that names a temporary neighbour,
 #                           instead of /usr/bin/mktemp
+#   GB10_TEST_PCICONF       the program that lists the PCI devices, instead
+#                           of /usr/sbin/pciconf
 #
 # Exit status: 0 done, 1 failed or something is missing, 2 usage.
 
@@ -248,6 +252,21 @@ mk_hook() {
 		fi
 	fi
 	test_hook make.sh "$_mh_name" "$2"
+}
+
+# hookarch: the architecture this run is for, as uname -p says it
+# (amd64, arm64).  The test hook GB10_TEST_ARCH pins the answer, so a
+# test can ask what the scripts do on an architecture it is not running
+# on.
+hookarch() {
+	_ha=$(uname -p 2>/dev/null || uname -m)
+	if [ "${GB10_TEST_HOOKS:-0}" = 1 ]; then
+		_ha=$(mk_hook GB10_TEST_ARCH "$_ha") || _ha=$(uname -p 2>/dev/null || uname -m)
+	fi
+	case $_ha in
+	'' | *[!A-Za-z0-9_./-]*) _ha=$(uname -p 2>/dev/null || uname -m) ;;
+	esac
+	printf '%s' "$_ha"
 }
 
 # --- root -----------------------------------------------------------------
@@ -1034,23 +1053,41 @@ gb10smmu_buildable() {
 }
 
 # The PCI identity of the GB10 GPU: the module programs the SMMU in front
-# of that GPU and of no other device.  The vendor is NVIDIA's, the device
-# ID is the GB10's.
-GB10_PCI_VENDOR=10de
-GB10_PCI_DEVICE=2e12
+# of that GPU and of no other device.  The identity is in the module's own
+# header, so there is one place that says it and the probe here and the
+# module cannot disagree about which device the GPU is.
+GB10_PCI_HEADER=src/gb10-smmu/gb10smmu_gpu.h
+
+# gb10_pci_id NAME: the value of a #define in the module's header, as the
+# PCI tools print it (0x10de).
+gb10_pci_id() {
+	_gp=$(sed -n "s/^#define[[:space:]]*$1[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p" \
+	    "$repo/$GB10_PCI_HEADER" 2>/dev/null | head -1)
+	[ -n "$_gp" ] || return 1
+	printf '0x%04x' "$((0x$_gp))"
+}
+
+GB10_PCI_VENDOR=$(gb10_pci_id GB10SMMU_PCI_VENDOR || true)
+GB10_PCI_DEVICE=$(gb10_pci_id GB10SMMU_PCI_DEVICE || true)
 
 # gb10_gpu_present - has this machine the GB10 GPU?
 #
 # The probe reads the PCI devices of the running machine.  A configuration
 # written for another machine (an image build) says what that machine has:
 # MK_GB10_PCI=1 for a machine with the GPU, MK_GB10_PCI=0 for one without.
+# When the variable is not given, the running machine is asked: pciconf
+# lists the PCI devices with -l and adds the details with -v, so the
+# listing is asked for with -lv.
 gb10_gpu_present() {
 	case ${MK_GB10_PCI:-} in
 	1) return 0 ;;
 	0) return 1 ;;
 	esac
-	pciconf -v 2>/dev/null |
-	    grep -q "vendor=0x$GB10_PCI_VENDOR device=0x$GB10_PCI_DEVICE"
+	[ -n "$GB10_PCI_VENDOR" ] && [ -n "$GB10_PCI_DEVICE" ] || return 1
+	_gp_pciconf=$(mk_hook GB10_TEST_PCICONF /usr/sbin/pciconf) ||
+		_gp_pciconf=/usr/sbin/pciconf
+	"$_gp_pciconf" -lv 2>/dev/null |
+	    grep -q "vendor=$GB10_PCI_VENDOR device=$GB10_PCI_DEVICE"
 }
 
 # gb10smmu_wanted - is the loader to load the module of ours?
@@ -1080,8 +1117,14 @@ install_module_list() {
 }
 
 # drm_wanted: build and install our drm.ko and dmabuf.ko unless someone
-# else's drm.ko is installed.
+# else's drm.ko is installed.  On amd64 the DRM modules come from FreeBSD's
+# drm-kmod packages and this repository does not build or install them
+# there.
 drm_wanted() {
+	_dw_arch=$(hookarch)
+	if [ "$_dw_arch" = amd64 ]; then
+		return 1
+	fi
 	! foreign_drm "${DESTDIR:-}"
 }
 
@@ -1150,10 +1193,15 @@ EOF
 }
 
 # drm.ko and dmabuf.ko from DRMKMODDIR (only those two of drm-kmod: the
-# GPU drivers in it are not needed), objects under WORK.  They are always
-# built (nvidia-drm.ko is built against the same tree); stage() leaves them
-# out when someone else's drm.ko is installed where make install writes.
+# GPU drivers in it are not needed), objects under WORK.  They are built
+# only when drm_wanted says so; otherwise the DRM modules already
+# installed are used (FreeBSD's drm-kmod packages on amd64, or a drm.ko
+# installed by someone else), so nothing is built, checked or copied here.
 build_drm() {
+	if ! drm_wanted; then
+		note "build: the packaged drm.ko is used; drm.ko and dmabuf.ko are not built here"
+		return 0
+	fi
 	mkdir -p -- "$DRMOBJ"
 	step drm-obj env MAKEOBJDIRPREFIX="$DRMOBJ" /usr/bin/make -C "$DRMKMODDIR" \
 	    SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= obj

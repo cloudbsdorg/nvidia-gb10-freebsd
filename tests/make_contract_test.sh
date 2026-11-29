@@ -125,6 +125,37 @@ mk() (
 )
 me=$(id -un):$(id -gn)
 
+# The DRM modules are architecture-dependent.  On amd64 drm.ko and
+# dmabuf.ko come from FreeBSD's drm-kmod packages and this repository
+# does not install them; on aarch64 this tree installs both, unless a
+# foreign drm.ko is already in place.
+arch=$(uname -p)
+case "$arch" in
+amd64)	drm_ours=no ;;
+aarch64)	drm_ours=yes ;;
+*)	drm_ours=yes
+	printf 'note: unknown architecture %s, keeping the aarch64 expectations\n' "$arch" ;;
+esac
+
+# plant_packaged_drm DESTDIR: leave the DRM modules in
+# DESTDIR/boot/modules the way `pkg install drm-kmod` leaves them.  On
+# amd64 the install has to find a packaged DRM module there, must keep
+# it and must not put it in our manifest; on aarch64 this tree installs
+# its own, so nothing is planted.  A module that is already there (a
+# foreign one) is left alone.
+plant_packaged_drm() {
+	[ "$drm_ours" = no ] || return 0
+	_p=$1
+	mkdir -p "$_p/boot/modules"
+	for _m in drm dmabuf; do
+		if [ ! -e "$_p/boot/modules/$_m.ko" ]; then
+			printf 'packaged %s\n' "$_m" > "$_p/boot/modules/$_m.ko"
+			chmod 555 "$_p/boot/modules/$_m.ko"
+		fi
+	done
+	return 0
+}
+
 # (a) help and purpose under both makes
 for m in make gmake; do
 	command -v "$m" >/dev/null 2>&1 || { bad "$m not installed"; continue; }
@@ -272,11 +303,24 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	    "/usr/local/share/man/man4/nvidia.4 444 $me" "/usr/local/lib/libnvrm.so.1 444 $me" \
 	    "/usr/local/sbin/nvrm-info 555 $me" "/usr/local/share/man/man8/nvrm-info.8 444 $me" \
 	    "/usr/local/lib/libnvrm.so link -> libnvrm.so.1" "/usr/local/share/man/man3/nvrm_enumerate.3 link -> nvrm.3" \
-	    "/usr/local/etc/devd/nvidia_gb10.conf 444 $me" "/boot/modules/drm.ko 555 $me" "/boot/modules/dmabuf.ko 555 $me" \
+	    "/usr/local/etc/devd/nvidia_gb10.conf 444 $me" \
 	    "/usr/local/share/licenses/nvidia-gb10-freebsd/NVIDIA-LICENSE 444 $me" \
 	    "/var/db/nvidia-gb10-freebsd dir" "/usr/local/include/nvrm dir" "/usr/local/etc/rc.d dir"; do
 		grep -q "^$want" "$M" || bad "manifest lacks: $want"
 	done
+	# The DRM modules are ours on aarch64 and FreeBSD's on amd64.
+	if [ "$drm_ours" = yes ]; then
+		for want in "/boot/modules/drm.ko 555 $me" "/boot/modules/dmabuf.ko 555 $me"; do
+			grep -q "^$want" "$M" || bad "manifest lacks: $want"
+		done
+	else
+		if grep -q '^/boot/modules/drm.ko ' "$M"; then
+			bad "manifest claims drm.ko, which comes from drm-kmod on $arch"
+		fi
+		if grep -q '^/boot/modules/dmabuf.ko ' "$M"; then
+			bad "manifest claims dmabuf.ko, which comes from drm-kmod on $arch"
+		fi
+	fi
 	grep -q '^/boot/modules dir' "$M" && bad "manifest claims /boot/modules, which existed before"
 	got=$(awk '$1 ~ /^\/boot\/modules\// { sub(/.*\//, "", $1); print $1 }' "$M" | sort)
 	# The modules we install: the NVIDIA ones, ours (gb10smmu.ko on arm64)
@@ -289,6 +333,47 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	[ "$n" = $((ns + 1)) ] && ok "install: $n files (the stage and the manifest)" || bad "install: $n files, stage $ns"
 else
 	bad "install YES=1 (rc $rc): $(tail -n 3 "$S/d.out")"
+fi
+
+# (d2) amd64: the DRM modules come from FreeBSD's drm-kmod packages, so
+# this repository does not build or install them there.  The test hook
+# GB10_TEST_ARCH asks the scripts what they do on amd64: the install must
+# leave the packaged modules alone and must not claim them.
+D8=$S/dest-amd64
+mkdir -p "$D8/boot/modules" "$D8/usr/local/etc" "$D8/etc"
+for _m in drm dmabuf; do
+	printf 'packaged %s\n' "$_m" > "$D8/boot/modules/$_m.ko"
+	chmod 555 "$D8/boot/modules/$_m.ko"
+done
+GB10_TEST_ARCH=amd64
+export GB10_TEST_ARCH
+rc=0
+inst "$D8" "$S/d8.out" || rc=$?
+unset GB10_TEST_ARCH
+M8=$D8/var/db/nvidia-gb10-freebsd/installed.manifest
+if [ "$rc" -eq 0 ] && [ -f "$M8" ]; then
+	if grep -q '^/boot/modules/drm.ko ' "$M8" || grep -q '^/boot/modules/dmabuf.ko ' "$M8"; then
+		bad "amd64: the manifest claims the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the manifest does not claim the DRM modules of FreeBSD's packages"
+	fi
+	if [ -f "$D8/boot/modules/drm.ko" ] && [ "$(cat "$D8/boot/modules/drm.ko")" = "packaged drm" ] \
+	    && [ -f "$D8/boot/modules/dmabuf.ko" ] && [ "$(cat "$D8/boot/modules/dmabuf.ko")" = "packaged dmabuf" ]; then
+		ok "amd64: the packaged DRM modules are kept"
+	else
+		bad "amd64: the packaged DRM modules were replaced"
+	fi
+	GB10_TEST_ARCH=amd64
+	export GB10_TEST_ARCH
+	_amdl=$(mk _install-module-list)
+	unset GB10_TEST_ARCH
+	if printf '%s\n' "$_amdl" | grep -qE '/boot/modules/(drm|dmabuf)\.ko'; then
+		bad "amd64: the install module list names the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the install module list does not name the DRM modules"
+	fi
+else
+	bad "amd64: install (rc $rc): $(tail -n 3 "$S/d8.out")"
 fi
 
 # (y) environment DESTDIR and PREFIX must survive make.  Before the fix,
@@ -644,8 +729,15 @@ else
 	bad "(v) arbitrary manifest path (rc $rc): $(tail -n 3 "$S/v.out")"
 fi
 
-# (u) every module of the module table is a path install may write
-bad_paths=$(printf '%s\n' $mods | sed 's|.*/|/boot/modules/|' | while read -r pth; do
+# (u) every module of the module table is a path install may write.  The
+# DRM modules are not ours on amd64, so they are not in the table we
+# expect to find installed.
+if [ "$drm_ours" = yes ]; then
+	modlist=$mods
+else
+	modlist=$(printf '%s\n' $mods | grep -E -v '(^|/)drm\.ko$|(^|/)dmabuf\.ko$')
+fi
+bad_paths=$(printf '%s\n' $modlist | sed 's|.*/|/boot/modules/|' | while read -r pth; do
 	grep -q "^$pth " "$S/q.manifest" || echo "$pth"
 done)
 [ -z "$bad_paths" ] && ok "every module of the module table is installed" || bad "not installed: $bad_paths"
@@ -663,7 +755,15 @@ awk '$1 ~ /^@/ || $2 == "dir" || $1 ~ /installed\.manifest$/ { next } { if ($2 =
 		grep -v '^#' "$repo/tests/install-e2e/expected.manifest.arm64" | awk 'NF'
 		;;
 	esac
-} | sort > "$S/q.want"
+} | sort > "$S/q.want.all"
+if [ "$drm_ours" = yes ]; then
+	cp "$S/q.want.all" "$S/q.want"
+else
+	# on amd64 the DRM modules come from FreeBSD's drm-kmod packages:
+	# this repository does not install them, so the expected list drops
+	# them (the file itself is not ours to edit here)
+	awk '$1 != "/boot/modules/drm.ko" && $1 != "/boot/modules/dmabuf.ko"' "$S/q.want.all" > "$S/q.want"
+fi
 [ -s "$S/q.got" ] && cmp -s "$S/q.got" "$S/q.want" && ok "tests/install-e2e/expected.manifest matches what install writes" \
     || bad "expected.manifest differs: $(diff "$S/q.want" "$S/q.got" | head -4 | tr '\n' ' ')"
 # The arm64-only module is in the arm64 file and in no other file, so the

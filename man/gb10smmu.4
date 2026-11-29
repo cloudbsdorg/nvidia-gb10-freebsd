@@ -16,7 +16,7 @@ gb10smmu_load="YES"
 gb10smmu.mode="2"
 .Ed
 .Pp
-The mode is required: without it the module refuses to load.
+The mode is required: without it the module refuses to attach.
 The loader loads the module before any other module of the package, so the
 GPU finds the SMMU answering while its firmware starts.
 .Pp
@@ -58,7 +58,7 @@ The module finds the GB10 in the device tree of the running machine before
 it touches anything, and it programs the SMMU that stands in front of that
 GPU and of no other SMMU.
 A machine without the GPU has nothing for the module to program: it refuses
-to load and says so.
+to attach and says so.
 The SMMU it programs is the one the machine's own description names, never
 one that is hardcoded in the module.
 .Pp
@@ -144,12 +144,19 @@ Set them when the machine's firmware describes the GPU somewhere else.
 .El
 .Sh LOAD ORDER
 .Nm
-must be loaded before the nvidia(4) driver.
+must be loaded before the
+.Xr nvidia 4
+driver.
 The GPU translates its addresses while its firmware starts, which is before
 the driver opens the device, so the SMMU has to be answering by then.
 .Pp
-The module refuses to load while the nvidia(4) driver is attached to a
-device, and it says so.
+The module refuses to attach while the
+.Xr nvidia 4
+driver is attached to a device, and it says so.
+To load it on a machine where the driver is already loaded, unload the driver
+first
+.Pq kldunload nvidia
+and load this module before the driver is loaded again.
 .Pp
 The check for the driver and the change of the SMMU are one thing: they
 happen under the same holds, the module's own lock and the bus-level
@@ -158,8 +165,9 @@ instead of finding the SMMU half programmed.
 .Pp
 Never unload
 .Nm
-while the nvidia(4) driver
-is loaded.
+while the
+.Xr nvidia 4
+driver is loaded.
 Unloading puts the SMMU back into global bypass, and a GPU that runs with a
 translation table it can no longer answer faults.
 The module refuses to unload when the driver is still attached, and when it
@@ -178,9 +186,13 @@ The module has three nodes under
 .It Va dump
 Writable.
 Writing 1 to it prints the state of the SMMU, the facts the IORT gave and
-the events the event queue holds:
+the events the event queue holds.
+The output goes to the kernel message buffer and to the console, not to the
+terminal that wrote the sysctl: read it with
+.Xr dmesg 8 .
 .Bd -literal -offset indent
 sysctl debug.gb10smmu.dump=1
+dmesg | grep gb10smmu
 .Ed
 .It Va events
 Read-only.
@@ -200,6 +212,8 @@ See
 .Xr sysctl 8 .
 .Sh SEE ALSO
 .Xr acpi 4 ,
+.Xr nvidia 4 ,
 .Xr loader.conf 5 ,
+.Xr dmesg 8 ,
 .Xr kldload 8 ,
 .Xr sysctl 8

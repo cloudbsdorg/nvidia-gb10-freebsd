@@ -258,9 +258,25 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute, Track #2379) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). Not tested yet: DGX Spark (GB10), other arm64 machines, other GPUs, amd64.
+5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
+GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
+what follows is what it is written to do, not a measured result.
 
-On the DGX Spark (GB10) FreeBSD leaves the SMMU in front of the GPU in global bypass, so the GPU's firmware cannot translate its own addresses: `gb10smmu.ko` (from Dave Cottlehuber (dch), [gb10smmu(4)](man/gb10smmu.4)) programs that SMMU from the facts in the ACPI IORT and has to be loaded before `nvidia.ko`. The module finds the GB10 in the device tree of the running machine and programs the SMMU that stands in front of that GPU and of no other one; a machine without the GPU has nothing for it to program, and it refuses to load and says so. The mode it runs in comes from the loader variable `gb10smmu.mode`, which `make configure` writes into `/boot/loader.conf` on arm64 (on a machine that has the GB10: the loader is told to load the module only there, and `MK_GB10_PCI=1` says so when the configuration is written for another machine); the module refuses to load without it, refuses to load while the nvidia driver is attached, and refuses to unload while it is.
+On the DGX Spark (GB10) FreeBSD leaves the SMMU in front of the GPU in global bypass, so the GPU's
+firmware cannot translate its own addresses.
+`gb10smmu.ko` (from Dave Cottlehuber (dch), [gb10smmu(4)](man/gb10smmu.4)) programs that SMMU from
+the facts in the ACPI IORT, and it has to be loaded before `nvidia.ko`.
+The module finds the GB10 in the device tree of the running machine and programs the SMMU that
+stands in front of that GPU and of no other one; a machine without the GPU has nothing for it to
+program, and it refuses to attach and says so.
+The mode it runs in comes from the loader variable `gb10smmu.mode`, which `make configure` writes
+into `/boot/loader.conf` on arm64.
+The loader is told to load the module only on a machine that has the GB10: `make configure` asks
+the running machine (`pciconf -lv`), `MK_GB10_PCI=1` says so when the configuration is written for
+another machine that has the GPU, and `MK_GB10_PCI=0` says that the machine it is written for has
+none, so the module is not loaded there.
+The module refuses to attach without the mode, refuses to attach while the nvidia driver is
+attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
 FreeBSD. It comes from the clean-room module
@@ -474,6 +490,17 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 |---|---|---|
 | `hw.nvidia.altra_device_wc` | loader tunable, read when `nvidia.ko` loads | `-1` decide from ACPI (default), `0` force Normal non-cacheable write-combining, `1` force Device-nGnRE write-combining |
 | `hw.nvidia.altra_device_wc_active` | read-only sysctl | `1` write-combining BAR mappings are Device-nGnRE, `0` they are Normal non-cacheable |
+| `hw.nvidia_gb10_max_page_size` | loader tunable and sysctl, in bytes | `4096` (default) NVIDIA's own page size, `4194304` the 4 MiB the GB10 wants |
+
+The largest system-memory page size the driver offers the resource manager is
+`hw.nvidia_gb10_max_page_size`. It is `4096` on every card: the 4 MiB offer is for the GB10, whose
+resource manager only describes a client's buffers in 4 KiB pages without it, and the driver is
+installed on every arm64 host whatever card is in it. A GB10 asks for the 4 MiB pages:
+
+```sh
+kenv hw.nvidia_gb10_max_page_size=4194304   # this boot only
+sysctl hw.nvidia_gb10_max_page_size=4194304  # until the next reboot
+```
 
 With the default `-1` the driver reads the ACPI MCFG table header. It treats the system as an
 Altra when the OEM ID is exactly `Ampere` and the OEM table ID starts with `Altra` (Altra and

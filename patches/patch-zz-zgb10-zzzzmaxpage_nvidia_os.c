@@ -9,11 +9,15 @@
 + * from os_page_size..os_max_page_size, contains it; otherwise every CUDA
 + * buffer is described and mapped on the GPU in 4 KiB pages.  Linux sets
 + * os_max_page_size to PAGE_SIZE << MAX_PAGE_ORDER (4 MiB with 4 KiB
-+ * pages), and so do we: nv_alloc_pages() honours the page size it is
-+ * passed.  Loader/kenv tunable and run-time sysctl, a power of two:
-+ * hw.nvidia_gb10_max_page_size (4096 = NVIDIA's FreeBSD behaviour).
++ * pages), and nv_alloc_pages() honours the page size it is passed.
++ *
++ * The default is NVIDIA's own (PAGE_SIZE) on every card: the 4 MiB offer
++ * is for the GB10, and this driver is installed on every arm64 host,
++ * whatever card is in it.  A GB10 asks for the 4 MiB pages with the
++ * loader tunable or the sysctl below:
++ *   hw.nvidia_gb10_max_page_size=4194304
 + */
-+NvU64 os_max_page_size = 4UL * 1024 * 1024;
++NvU64 os_max_page_size = PAGE_SIZE;
 +SYSCTL_U64(_hw, OID_AUTO, nvidia_gb10_max_page_size, CTLFLAG_RWTUN,
 +    &os_max_page_size, 0,
 +    "GB10: largest system memory page size offered to the RM, in bytes");

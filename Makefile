@@ -96,6 +96,10 @@ help:
 		"  E2E_OS= E2E_ARCH= E2E_BACKEND=vmm|ssh E2E_SSH=user@host" \
 		"  E2E_REPO_URL=     the test-install machine and source" \
 		"  E2E_REF=          ref to test (default: checkout HEAD)" \
+		"  MK_GB10_PCI=1     the machine this image is for has the" \
+		"                        NVIDIA GB10 GPU; MK_GB10_PCI=0 says" \
+		"                        it has none (the running machine is" \
+		"                        asked when the variable is not set)" \
 		"" \
 		"Environment: DESTDIR and PREFIX may come from the environment;" \
 		"YES, ASSUME_YES and the licence settings never do (only the command line)." \

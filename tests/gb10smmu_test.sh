@@ -10,7 +10,8 @@
 # Cases:
 #   (a) the module builds on this host and the result is gb10smmu.ko,
 #       linked by LLD (the module is arm64 only: on another architecture
-#       the build is refused and the case is skipped)
+#       the build is refused and the case is skipped; a host without a
+#       kernel tree that can build it skips it too)
 #   (b) the checkout keeps no build output: the module is built in the work
 #       root, not in the tree
 #   (c) make stage lays out /boot/modules/gb10smmu.ko and its file list
@@ -36,6 +37,24 @@
 #       under one hold: there is no check-then-use
 #   (l) the unload path: a refused unload keeps the module loaded, so the
 #       lock the module holds is still in use and is not destroyed
+#   (m) the runtime GPU probe: the probe has to see the GB10 in the PCI
+#       devices of the machine, and not to see one that is not there
+#   (n) the PCI identity of the GB10 has one home: the module's header
+#   (o) the driver that is attached has to be the nvidia driver: another
+#       driver is none of the module's business
+#   (p) the device tree is walked under the holds, not before them
+#   (q) the module checks no allocation that cannot fail, and says where
+#       the segment and the requester ID of the GPU come from
+#   (r) the manual page says where the output of the dump goes, and every
+#       refusal of the module says what to do next
+#   (s) MK_GB10_PCI is documented, with both of its values
+#   (t) the module build case skips when the kernel tree cannot build the
+#       module: a host without one must not make the suite red
+#   (u) the unwind of the load path: one ladder, one function; the rung
+#       the load path reached decides what is given back
+#   (v) the largest system-memory page size the driver offers is NVIDIA's
+#       own on every card: the 4 MiB offer is the GB10's, and it is asked
+#       for with the tunable
 #
 # Run: sh tests/gb10smmu_test.sh
 
@@ -81,9 +100,27 @@ case $(uname -m) in
 arm64|aarch64) _arm64=1 ;;
 esac
 
+# The kernel tree the tests use: the module of ours is built from it and
+# the IORT parser is compiled against its ACPI headers.
+SYSDIR=${SYSDIR:-/usr/src/sys}
+ACPIHDR=$SYSDIR/contrib/dev/acpica/include/acpi.h
+
+# kernel_tree_usable: can this tree build the module of ours?  A host
+# without a kernel tree (the work tree's placeholder, a host without the
+# kernel sources) cannot, and the case that needs it skips instead of
+# failing: the tree is not the code under test, and the same answer the
+# IORT parser case gives.
+kernel_tree_usable() {
+	[ -f "$ACPIHDR" ] || return 1
+	[ -f "$SYSDIR/Makefile" ] || return 1
+	return 0
+}
+
 # (a) the module builds.
 if [ "$_arm64" -eq 0 ]; then
 	printf 'skip (a) the module is arm64 only and this host is %s\n' "$(uname -m)"
+elif ! kernel_tree_usable; then
+	printf 'skip (a) no kernel tree at %s that can build the module\n' "$SYSDIR"
 else
 	rc=0
 	GB10_WORK="$WORK" sh "$REPO/scripts/build-gb10smmu.sh" > "$TESTROOT/build.log" 2>&1 || rc=$?
@@ -191,7 +228,13 @@ if [ ! -f "$PAGE" ]; then
 	fail "(e) man/gb10smmu.4 is missing"
 else
 	rc=0
-	mandoc -T lint "$PAGE" > "$TESTROOT/lint.out" 2>&1 || rc=$?
+	# The page names nvidia(4), which is a page of this repository and is
+	# not installed on the host that lints it: mandoc reports such a
+	# reference as a STYLE message and cannot be given a path to look in.
+	# The threshold is the one the repository's own page test uses
+	# (tests/manpages_test.sh): a WARNING or worse fails, a STYLE note
+	# does not.
+	mandoc -T lint -W warning "$PAGE" > "$TESTROOT/lint.out" 2>&1 || rc=$?
 	if [ "$rc" -eq 0 ] && [ ! -s "$TESTROOT/lint.out" ]; then
 		ok "(e) man/gb10smmu.4: mandoc -T lint is clean"
 	else
@@ -200,7 +243,7 @@ else
 	_miss=
 	for _word in IORT nvidia "Never unload" SMMUv3 "gb10smmu.mode" \
 	    "sysctl debug.gb10smmu.dump=1" "sysctl debug.gb10smmu.events" \
-	    "sysctl debug.gb10smmu.mode" "refuses to load"; do
+	    "sysctl debug.gb10smmu.mode" "refuses to attach"; do
 		grep -q -- "$_word" "$PAGE" 2>/dev/null || _miss="$_miss $_word"
 	done
 	if [ -z "$_miss" ]; then
@@ -310,8 +353,6 @@ fi
 
 # (f) the IORT parser: the same source the module builds, over tables the
 # test builds by hand.
-SYSDIR=${SYSDIR:-/usr/src/sys}
-ACPIHDR=$SYSDIR/contrib/dev/acpica/include/acpi.h
 if [ ! -f "$ACPIHDR" ]; then
 	printf 'skip (f) no ACPI headers at %s: the parser cannot be built\n' "$ACPIHDR"
 else
@@ -367,6 +408,10 @@ fi
 # under one hold: there is no check-then-use.
 _body() {
 	sed -n "/^$1(void)\$/,/^}/p" "$MODULE"
+}
+# _body_any NAME: the body of a function with any signature.
+_body_any() {
+	awk -v f="$1" 'index($0, f "(") == 1 { p = 1 } p { print } p && /^}$/ { exit }' "$MODULE"
 }
 _ln() {
 	printf '%s\n' "$1" | grep -n "$2" | head -1 | cut -d: -f1
@@ -460,6 +505,318 @@ else
 			fi
 		fi
 	fi
+fi
+
+# (m) the runtime GPU probe: the loader is told to load the module only on
+# a machine that has the GB10 GPU, and the probe has to be able to see it.
+# The probe reads the PCI devices of the running machine, so the test puts
+# a pciconf on the machine (the test hook) that answers like FreeBSD's:
+# with -l it lists the devices, and without it it prints the usage and
+# fails, so a probe that asks for the wrong thing sees nothing.
+STUB=$TESTROOT/stub
+mkdir -p "$STUB"
+_hdr=$REPO/src/gb10-smmu/gb10smmu_gpu.h
+_gb_vendor=$(sed -n 's/^#define[[:space:]]*GB10SMMU_PCI_VENDOR[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p' "$_hdr" | head -1)
+_gb_device=$(sed -n 's/^#define[[:space:]]*GB10SMMU_PCI_DEVICE[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p' "$_hdr" | head -1)
+cat > "$STUB/pciconf" <<EOF
+#!/bin/sh
+# A pciconf like FreeBSD's: -l lists the PCI devices, -v adds the details
+# to the listing, and without -l there is nothing to list.
+_list=no
+for _a in "\$@"; do
+	case \$_a in
+	-?*) ;;
+	*) continue ;;
+	esac
+	case \$(printf '%s' "\$_a" | tr -d '-') in
+	*l*) _list=yes ;;
+	esac
+done
+if [ \$_list = no ]; then
+	printf 'usage: pciconf -l [-BbcevV] [-C class] [device]\n' >&2
+	exit 1
+fi
+if [ "\${GB10_STUB_GPU:-1}" = 1 ]; then
+	printf 'nvidia0@pci0:1:0:0:\tclass=0x030000 rev=0xa1 hdr=0x00 vendor=0x$_gb_vendor device=0x$_gb_device subvendor=0x10de subdevice=0x14e2 class=0x030000\n'
+fi
+exit 0
+EOF
+chmod 755 "$STUB/pciconf"
+if [ "$_arm64" -ne 1 ]; then
+	printf 'skip (m) the module is arm64 only and this host is %s\n' "$(uname -m)"
+elif [ "$(id -u)" = 0 ]; then
+	printf 'skip (m) the test hooks are refused as root\n'
+else
+	CDIR3=$TESTROOT/destdir-probe
+	mkdir -p "$CDIR3/boot" "$CDIR3/etc" "$CDIR3/var/db"
+	rc=0
+	env -u MK_GB10_PCI GB10_TEST_HOOKS=1 GB10_TEST_PCICONF="$STUB/pciconf" \
+	    MK_WORK="$WORK" MK_DESTDIR="$CDIR3" MK_SYSDIR="$WORK/src/sys" \
+	    MK_BSDSRCTOP="$WORK/src" MK_DRMKMODDIR="$WORK/drm-kmod" MK_YES=1 \
+	    sh "$REPO/scripts/make.sh" configure > "$TESTROOT/configure-probe.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(m) make configure failed (rc $rc): $(tail -n 3 "$TESTROOT/configure-probe.log" | tr '\n' ' ')"
+	elif grep -q '^gb10smmu_load="YES"' "$CDIR3/boot/loader.conf"; then
+		ok "(m) the probe finds the GB10 in the PCI devices of the machine"
+	else
+		fail "(m) the probe did not find the GB10 in the PCI devices of the machine"
+	fi
+	# The control: a machine without the GPU must not load the module.
+	CDIR4=$TESTROOT/destdir-probe-nogpu
+	mkdir -p "$CDIR4/boot" "$CDIR4/etc" "$CDIR4/var/db"
+	rc=0
+	env -u MK_GB10_PCI GB10_TEST_HOOKS=1 GB10_TEST_PCICONF="$STUB/pciconf" \
+	    GB10_STUB_GPU=0 \
+	    MK_WORK="$WORK" MK_DESTDIR="$CDIR4" MK_SYSDIR="$WORK/src/sys" \
+	    MK_BSDSRCTOP="$WORK/src" MK_DRMKMODDIR="$WORK/drm-kmod" MK_YES=1 \
+	    sh "$REPO/scripts/make.sh" configure > "$TESTROOT/configure-probe-nogpu.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(m) make configure failed (rc $rc): $(tail -n 3 "$TESTROOT/configure-probe-nogpu.log" | tr '\n' ' ')"
+	elif grep -q 'gb10smmu' "$CDIR4/boot/loader.conf"; then
+		fail "(m) the loader configuration loads gb10smmu.ko on a machine without the GPU"
+	else
+		ok "(m) the probe does not find a GPU that is not there"
+	fi
+fi
+
+# (n) the PCI identity of the GB10 has one home: the module's header.  The
+# probe above is asked for the identity the header says, so the two agree;
+# the scripts must not state the identity themselves.
+if grep -q '2e12' "$REPO/scripts/make.sh" || \
+    grep -qE 'GB10_PCI_(VENDOR|DEVICE)=0x' "$REPO/scripts/make.sh"; then
+	fail "(n) scripts/make.sh states the PCI identity of the GB10 itself"
+else
+	ok "(n) the PCI identity of the GB10 is in the module's header only"
+fi
+
+# (o) the driver that is attached has to be the nvidia driver: another
+# driver is none of the module's business.  The code under test is the
+# module's own nvidia_attached() and nvidia_dev_attached(), taken out of
+# the module source and compiled with fakes.
+NVIDIA=$TESTROOT/nvidia
+mkdir -p "$NVIDIA"
+: > "$NVIDIA/gb10smmu_nvidia_case.inc"
+for _fn in nvidia_dev_attached nvidia_attached; do
+	if ! _extract_func "$_fn" "$NVIDIA/gb10smmu_nvidia_case.inc.append"; then
+		fail "(o) the module has no $_fn() to test"
+		: > "$NVIDIA/gb10smmu_nvidia_case.inc.append"
+	fi
+	cat "$NVIDIA/gb10smmu_nvidia_case.inc.append" >> "$NVIDIA/gb10smmu_nvidia_case.inc"
+	rm -f "$NVIDIA/gb10smmu_nvidia_case.inc.append"
+done
+if [ ! -s "$NVIDIA/gb10smmu_nvidia_case.inc" ]; then
+	fail "(o) the module's own nvidia_attached() is not the code under test"
+else
+	ok "(o) the module's own nvidia_attached() is the code under test"
+	rc=0
+	cc -O2 -Wall -Wextra -I"$NVIDIA" -o "$NVIDIA/nvidia_test" \
+	    "$REPO/tests/gb10smmu_nvidia_test.c" > "$TESTROOT/nvidia_build.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(o) the nvidia driver test does not build: $(tail -n 3 "$TESTROOT/nvidia_build.log" | tr '\n' ' ')"
+	else
+		ok "(o) the nvidia driver test builds"
+		rc=0
+		"$NVIDIA/nvidia_test" > "$TESTROOT/nvidia_test.log" 2>&1 || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			ok "(o) only the nvidia driver counts: $(tail -n 1 "$TESTROOT/nvidia_test.log")"
+		else
+			fail "(o) another driver on the GPU is taken for the nvidia driver: $(grep '^FAIL' "$TESTROOT/nvidia_test.log" | tr '\n' ' ')"
+		fi
+		# The control: a module that takes any driver for the nvidia
+		# driver must fail the test, or the test sees nothing.
+		mkdir -p "$NVIDIA/mutant"
+		sed 's/strncmp(drv->name, "nvidia", 6) == 0/1/' \
+		    "$NVIDIA/gb10smmu_nvidia_case.inc" > "$NVIDIA/mutant/gb10smmu_nvidia_case.inc"
+		if cmp -s "$NVIDIA/gb10smmu_nvidia_case.inc" \
+		    "$NVIDIA/mutant/gb10smmu_nvidia_case.inc"; then
+			fail "(o) the control did not change the module's driver check"
+		else
+			rc=0
+			cc -O2 -Wall -Wextra -I"$NVIDIA/mutant" -I"$NVIDIA" \
+			    -o "$NVIDIA/nvidia_test_mutant" \
+			    "$REPO/tests/gb10smmu_nvidia_test.c" \
+			    > "$TESTROOT/nvidia_mutant_build.log" 2>&1 || rc=$?
+			if [ "$rc" -ne 0 ]; then
+				fail "(o) the control does not build: $(tail -n 3 "$TESTROOT/nvidia_mutant_build.log" | tr '\n' ' ')"
+			else
+				rc=0
+				"$NVIDIA/nvidia_test_mutant" > "$TESTROOT/nvidia_mutant.log" 2>&1 || rc=$?
+				if [ "$rc" -eq 0 ]; then
+					fail "(o) the control passes: the test cannot see a driver that is not the nvidia driver"
+				else
+					ok "(o) the control fails: the test sees a driver that is not the nvidia driver"
+				fi
+			fi
+		fi
+	fi
+fi
+
+# (p) the device tree is walked under the holds: the walk takes the bus
+# topology lock, and the GPU it finds must not change after it.  The walk
+# is in the held part of the load path.
+if printf '%s\n' "$_held_body" | grep -q 'gb10smmu_find_gpu(root_bus)'; then
+	ok "(p) the device tree is walked under the holds"
+else
+	fail "(p) the device tree is walked outside the holds"
+fi
+
+# (q) the module checks no allocation that cannot fail: malloc() with
+# M_WAITOK waits for the memory, so a check on its result is dead code,
+# and dead code hides the errors that are not dead.
+_dead=$(awk '/M_WAITOK/ { w = 3; next } w > 0 { if ($0 ~ /== NULL/) print NR; w-- }' "$MODULE")
+if [ -z "$_dead" ]; then
+	ok "(q) the module checks no allocation that cannot fail"
+else
+	fail "(q) the module checks an allocation that cannot fail (lines: $_dead)"
+fi
+_l2_body=$(_body_any l2_get)
+_n=$(printf '%s\n' "$_l2_body" | grep -c 'sc.l2\[gib\] == NULL')
+if [ "$_n" = 1 ]; then
+	ok "(q) the second-level table is allocated once and checked once"
+else
+	fail "(q) the second-level table is checked $_n times: the result of the allocation is a dead path"
+fi
+# The module says where the segment and the requester ID come from: the
+# device tree of the running machine.
+if grep -q 'they default to the ones the GPU has in the device tree' "$MODULE"; then
+	ok "(q) the module says where the segment and the requester ID come from"
+else
+	fail "(q) the module does not say where the segment and the requester ID come from"
+fi
+
+# (r) the manual page says where the output of the dump goes, and every
+# refusal of the module says what to do next.
+if grep -q 'Xr dmesg 8' "$PAGE" && grep -q 'kernel message buffer' "$PAGE"; then
+	ok "(r) the page says where the output of the dump goes"
+else
+	fail "(r) the page does not say where the output of the dump goes"
+fi
+if grep -q 'refuses to attach' "$PAGE" && grep -q 'refusing to attach' "$MODULE"; then
+	ok "(r) the page and the module use the same words"
+else
+	fail "(r) the page and the module do not use the same words"
+fi
+if grep -q 'kldunload nvidia' "$MODULE" && grep -q 'make configure' "$MODULE" \
+    && grep -q 'gb10smmu.seg' "$MODULE"; then
+	ok "(r) the refusals of the module say what to do next"
+else
+	fail "(r) a refusal of the module does not say what to do next"
+fi
+
+# (s) MK_GB10_PCI is documented, with both of its values: it is read by
+# make configure, so it is in the help and in the README.
+if (cd "$REPO" && make -s help) | grep -q 'MK_GB10_PCI=1' && \
+    (cd "$REPO" && make -s help) | grep -q 'MK_GB10_PCI=0' && \
+    grep -q 'MK_GB10_PCI=1' "$REPO/README.md" && \
+    grep -q 'MK_GB10_PCI=0' "$REPO/README.md"; then
+	ok "(s) MK_GB10_PCI is in make help and in the README, with both values"
+else
+	fail "(s) MK_GB10_PCI is not documented with both of its values"
+fi
+
+# (t) the module build case skips when the kernel tree cannot build the
+# module: a host without one must not make the suite red.  The test runs
+# itself with a tree that has no ACPI headers; the guard keeps it from
+# running itself again.
+if [ "${GB10SMMU_TEST_NO_SELFTEST:-0}" = 1 ]; then
+	printf 'skip (t) the self-test does not run itself\n'
+else
+	NOSYS=$TESTROOT/nosys
+	mkdir -p "$NOSYS"
+	rc=0
+	GB10SMMU_TEST_NO_SELFTEST=1 SYSDIR="$NOSYS" \
+	    sh "$REPO/tests/gb10smmu_test.sh" > "$TESTROOT/selftest.log" 2>&1 || rc=$?
+	if [ "$rc" -eq 0 ] && grep -q '^skip (a)' "$TESTROOT/selftest.log"; then
+		ok "(t) the module build case skips when the kernel tree cannot build it"
+	else
+		fail "(t) the module build case fails when the kernel tree cannot build it (rc $rc)"
+	fi
+fi
+
+# (u) the unwind of the load path: one ladder, one function.  The load
+# path names the rung it reached and the unwind gives back everything up
+# to it, in one order.  The code under test is the module's own
+# gb10smmu_unwind(), taken out of the module source and compiled with
+# fakes.
+UNWIND=$TESTROOT/unwind
+mkdir -p "$UNWIND"
+if ! _extract_func gb10smmu_unwind "$UNWIND/gb10smmu_unwind_case.inc"; then
+	fail "(u) the module has no gb10smmu_unwind() to test"
+else
+	# The rungs it names are part of the code under test.
+	{ grep '^#define[[:space:]]*UNWIND_' "$MODULE"
+	  cat "$UNWIND/gb10smmu_unwind_case.inc"; } > "$UNWIND/case.inc"
+	mv "$UNWIND/case.inc" "$UNWIND/gb10smmu_unwind_case.inc"
+	if ! grep -q 'UNWIND_FACTS' "$UNWIND/gb10smmu_unwind_case.inc"; then
+		fail "(u) the module names no rungs for its unwind"
+	else
+		ok "(u) the module's own gb10smmu_unwind() is the code under test"
+		rc=0
+		cc -O2 -Wall -Wextra -I"$UNWIND" -o "$UNWIND/unwind_test" \
+		    "$REPO/tests/gb10smmu_unwind_test.c" > "$TESTROOT/unwind_build.log" 2>&1 || rc=$?
+		if [ "$rc" -ne 0 ]; then
+			fail "(u) the unwind test does not build: $(tail -n 3 "$TESTROOT/unwind_build.log" | tr '\n' ' ')"
+		else
+			ok "(u) the unwind test builds"
+			rc=0
+			"$UNWIND/unwind_test" > "$TESTROOT/unwind_test.log" 2>&1 || rc=$?
+			if [ "$rc" -eq 0 ]; then
+				ok "(u) the unwind gives back what the load path took: $(tail -n 1 "$TESTROOT/unwind_test.log")"
+			else
+				fail "(u) the unwind does not give back what the load path took: $(grep '^FAIL' "$TESTROOT/unwind_test.log" | tr '\n' ' ')"
+			fi
+			# The control: an unwind that gives back more than the
+			# rung it was given must fail the test, or the test
+			# sees nothing.
+			mkdir -p "$UNWIND/mutant"
+			sed 's/if (rung >= UNWIND_L2)/if (1)/' \
+			    "$UNWIND/gb10smmu_unwind_case.inc" \
+			    > "$UNWIND/mutant/gb10smmu_unwind_case.inc"
+			if cmp -s "$UNWIND/gb10smmu_unwind_case.inc" \
+			    "$UNWIND/mutant/gb10smmu_unwind_case.inc"; then
+				fail "(u) the control did not change the module's unwind"
+			else
+				rc=0
+				cc -O2 -Wall -Wextra -I"$UNWIND/mutant" -I"$UNWIND" \
+				    -o "$UNWIND/unwind_test_mutant" \
+				    "$REPO/tests/gb10smmu_unwind_test.c" \
+				    > "$TESTROOT/unwind_mutant_build.log" 2>&1 || rc=$?
+				if [ "$rc" -ne 0 ]; then
+					fail "(u) the control does not build: $(tail -n 3 "$TESTROOT/unwind_mutant_build.log" | tr '\n' ' ')"
+				else
+					rc=0
+					"$UNWIND/unwind_test_mutant" > "$TESTROOT/unwind_mutant.log" 2>&1 || rc=$?
+					if [ "$rc" -eq 0 ]; then
+						fail "(u) the control passes: the test cannot see an unwind that gives back too much"
+					else
+						ok "(u) the control fails: the test sees an unwind that gives back too much"
+					fi
+				fi
+			fi
+		fi
+	fi
+fi
+
+# (v) the largest system-memory page size the driver offers the resource
+# manager is NVIDIA's own on every card: the 4 MiB offer is the GB10's,
+# and the GB10 asks for it with the tunable.  The driver is installed on
+# every arm64 host, whatever card is in it, so the default must not be
+# the GB10's.
+MAXPAGE=$REPO/patches/patch-zz-zgb10-zzzzmaxpage_nvidia_os.c
+if [ ! -f "$MAXPAGE" ]; then
+	fail "(v) the driver has no patch for the largest page size"
+elif grep -q '^+.*os_max_page_size = 4UL' "$MAXPAGE"; then
+	fail "(v) the patch compiles the 4 MiB page size in: the offer must be the GB10's to ask for"
+elif ! grep -q '^+NvU64 os_max_page_size = PAGE_SIZE;' "$MAXPAGE"; then
+	fail "(v) the default page size is not NVIDIA's own"
+elif ! grep -q 'OID_AUTO, nvidia_gb10_max_page_size' "$MAXPAGE"; then
+	fail "(v) the patch has no tunable for the 4 MiB offer"
+elif grep -q 'hw\.nvidia\.gb10_max_page_size' "$MAXPAGE" "$REPO/README.md"; then
+	fail "(v) the patch or the README names the tunable hw.nvidia.gb10_max_page_size, which the patch does not register (it is hw.nvidia_gb10_max_page_size)"
+elif ! grep -q 'hw\.nvidia_gb10_max_page_size' "$REPO/README.md"; then
+	fail "(v) the README does not document the tunable for the 4 MiB offer"
+else
+	ok "(v) the default page size is NVIDIA's own; the 4 MiB offer is asked for"
 fi
 
 printf 'passed: %s failed: %s\n' "$PASSED" "$FAILED"
