@@ -62,6 +62,8 @@
 #   (z) prefix() and destdir() refuse a newline and accept an '@'
 #   (A) build and install agree about the DRM modules
 #   (B) every refusal says what to do next
+#   (C) the event queue is read in IHI 0070 order (barriers around the
+#       entries) and a non-coherent SMMU is refused, with a fake SMMU
 #
 # Run: sh tests/gb10smmu_test.sh
 
@@ -1064,6 +1066,62 @@ if [ "$_long" = split ] && [ -z "$_bad" ] && \
 	ok "(B) every refusal says what to do next; the read_iort one is split"
 else
 	fail "(B) a refusal says no next step or the read_iort one is not split (span $_long):$_bad"
+fi
+
+# (C) the event queue is read in the order IHI 0070 gives it (PROD, barrier,
+# entries, barrier, CONS) and the module refuses an SMMU that is not
+# coherent.  The code under test is the module's own evtq_poll() and
+# gb10smmu_check_coherent(), taken out of the module source and compiled
+# with a fake SMMU that logs every access and every barrier.
+EVTQ=$TESTROOT/evtq
+mkdir -p "$EVTQ"
+: > "$EVTQ/gb10smmu_evtq_case.inc"
+_evtq_ok=1
+for _fn in evtq_poll gb10smmu_check_coherent; do
+	if _extract_func "$_fn" "$EVTQ/part.inc"; then
+		cat "$EVTQ/part.inc" >> "$EVTQ/gb10smmu_evtq_case.inc"
+	else
+		_evtq_ok=0
+		fail "(C) the module has no $_fn() to test"
+	fi
+done
+if [ "$_evtq_ok" -eq 1 ]; then
+	ok "(C) the module's own evtq_poll() and gb10smmu_check_coherent() are the code under test"
+	rc=0
+	cc -O2 -Wall -Wextra -I"$EVTQ" -o "$EVTQ/evtq_test" \
+	    "$REPO/tests/gb10smmu_evtq_test.c" > "$TESTROOT/evtq_build.log" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then
+		fail "(C) the event-queue test does not build: $(tail -n 3 "$TESTROOT/evtq_build.log" | tr '\n' ' ')"
+	else
+		rc=0
+		"$EVTQ/evtq_test" > "$TESTROOT/evtq_test.log" 2>&1 || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			ok "(C) barrier order and coherency refusals hold: $(tail -n 1 "$TESTROOT/evtq_test.log")"
+		else
+			fail "(C) the event-queue test fails: $(grep '^FAIL' "$TESTROOT/evtq_test.log" | tr '\n' ' ')"
+		fi
+		# Controls: without the barriers, and with a check that
+		# accepts everything, the test has to fail.
+		mkdir -p "$EVTQ/m1" "$EVTQ/m2"
+		grep -v '^	rmb();$' "$EVTQ/gb10smmu_evtq_case.inc" > "$EVTQ/m1/gb10smmu_evtq_case.inc"
+		sed 's/ENODEV/0/' "$EVTQ/gb10smmu_evtq_case.inc" > "$EVTQ/m2/gb10smmu_evtq_case.inc"
+		for _m in m1 m2; do
+			if cmp -s "$EVTQ/gb10smmu_evtq_case.inc" "$EVTQ/$_m/gb10smmu_evtq_case.inc"; then
+				fail "(C) control $_m did not change the module code"
+				continue
+			fi
+			rc=0
+			cc -O2 -w -I"$EVTQ/$_m" -o "$EVTQ/test_$_m" \
+			    "$REPO/tests/gb10smmu_evtq_test.c" > /dev/null 2>&1 || rc=$?
+			if [ "$rc" -ne 0 ]; then
+				fail "(C) control $_m does not build"
+			elif "$EVTQ/test_$_m" > /dev/null 2>&1; then
+				fail "(C) control $_m passes: the test cannot see the defect"
+			else
+				ok "(C) control $_m fails: the test sees the defect"
+			fi
+		done
+	fi
 fi
 
 printf 'passed: %s failed: %s\n' "$PASSED" "$FAILED"
