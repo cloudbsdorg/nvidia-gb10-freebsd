@@ -53,6 +53,13 @@
 #       explanation; ACCEPT_NVIDIA_LICENSE=1 and ACCEPT_ALL_LICENSES=1
 #       accept and record it; a changed licence asks again; preflight and
 #       help say so
+# The DRM modules are architecture-dependent (uname -p).  On amd64 drm.ko
+# and dmabuf.ko come from FreeBSD's drm-kmod packages: this repository
+# does not install them, so the tests plant a packaged drm.ko and
+# dmabuf.ko in DESTDIR/boot/modules the way `pkg install drm-kmod` would,
+# expect the install to keep them and to leave them out of our manifest,
+# and compare with the expected manifest without them.  On aarch64 this
+# tree installs both and today's expectations stand.
 # The MK_* switches of a calling make (make test YES=1) are cleared first.
 # The planted build, source tarball and pinned-looking trees keep every
 # automatic install-prereqs run offline.  Scratch files live under WORK/tmp
@@ -260,6 +267,10 @@ printf '#define __FreeBSD_version %s\n' "$(sysctl -n kern.osreldate)" > "$W/src/
 MK_WORK=$W mk _build-stamp > "$W/build/stamp"
 D=$S/dest
 mkdir -p "$D/boot/modules" "$D/usr/local/etc" "$D/etc"
+# the packaged DRM modules are there before the snapshot: the install
+# must keep them, the manifest must not claim them and the deinstall
+# must leave them alone
+plant_packaged_drm "$D"
 snap() { (cd "$1" && find . | sort); }
 snap "$D" > "$S/before.list"
 
@@ -267,6 +278,7 @@ snap "$D" > "$S/before.list"
 # needed.  Use a separate destination so (d) still tests a first install.
 DC=$S/dest-no-yes
 mkdir -p "$DC/boot/modules" "$DC/usr/local/etc" "$DC/etc"
+plant_packaged_drm "$DC"
 (MK_WORK=$W MK_DESTDIR=$DC MK_YES=0 mk install < /dev/null) > "$S/c.out" 2>&1
 rc=$?
 if [ "$rc" = 0 ] && [ -f "$DC/boot/modules/nvidia.ko" ] \
@@ -308,7 +320,7 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	    "/var/db/nvidia-gb10-freebsd dir" "/usr/local/include/nvrm dir" "/usr/local/etc/rc.d dir"; do
 		grep -q "^$want" "$M" || bad "manifest lacks: $want"
 	done
-	# The DRM modules are ours on aarch64 and FreeBSD's on amd64.
+	# the DRM modules are ours on aarch64 and FreeBSD's on amd64
 	if [ "$drm_ours" = yes ]; then
 		for want in "/boot/modules/drm.ko 555 $me" "/boot/modules/dmabuf.ko 555 $me"; do
 			grep -q "^$want" "$M" || bad "manifest lacks: $want"
@@ -323,11 +335,30 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	fi
 	grep -q '^/boot/modules dir' "$M" && bad "manifest claims /boot/modules, which existed before"
 	got=$(awk '$1 ~ /^\/boot\/modules\// { sub(/.*\//, "", $1); print $1 }' "$M" | sort)
-	# The modules we install: the NVIDIA ones, ours (gb10smmu.ko on arm64)
-	# and the DRM modules of ours (drm.ko and dmabuf.ko).  The one list
-	# says all of them, so there is no second list here.
-	want=$(mk _install-module-list | sed 's|.*/||' | sort)
+	# The modules we install: the NVIDIA ones, the DRM modules of ours
+	# (drm.ko and dmabuf.ko, only where drm_ours says so) and ours
+	# (gb10smmu.ko, arm64 only).
+	if [ "$drm_ours" = yes ]; then
+		want=$(printf '%s\n' $mods drm.ko dmabuf.ko | sed 's|.*/||' | sort)
+	else
+		want=$(printf '%s\n' $mods | sed 's|.*/||' | grep -E -v '(^|/)drm\.ko$|(^|/)dmabuf\.ko$' | sort)
+	fi
+	case $(uname -m) in
+	arm64|aarch64) want=$(printf '%s\n%s\n' "$want" gb10smmu.ko | sort) ;;
+	esac
 	[ "$got" = "$want" ] && ok "install: the modules are the module list" || bad "modules: $got"
+	if [ "$drm_ours" = no ]; then
+		# the packaged DRM modules stay as they are and are not ours
+		if [ -f "$D/boot/modules/drm.ko" ] && [ -f "$D/boot/modules/dmabuf.ko" ] \
+		    && [ "$(cat "$D/boot/modules/drm.ko")" = "packaged drm" ] \
+		    && [ "$(cat "$D/boot/modules/dmabuf.ko")" = "packaged dmabuf" ] \
+		    && ! grep -q '^/boot/modules/drm.ko ' "$M" \
+		    && ! grep -q '^/boot/modules/dmabuf.ko ' "$M"; then
+			ok "the packaged drm.ko and dmabuf.ko are kept and are not in the manifest"
+		else
+			bad "the packaged DRM modules were replaced or claimed by the install"
+		fi
+	fi
 	n=$(awk '$2 ~ /^[0-7]+$/' "$M" | wc -l | tr -d ' ')
 	ns=$(find "$W/stage" -type f | wc -l | tr -d ' ')
 	[ "$n" = $((ns + 1)) ] && ok "install: $n files (the stage and the manifest)" || bad "install: $n files, stage $ns"
@@ -380,6 +411,7 @@ fi
 # avoid the live root install that the discarded DESTDIR would request.
 D9=$S/dest9
 mkdir -p "$D9/boot/modules" "$D9/etc"
+plant_packaged_drm "$D9"
 if [ "$(cd "$repo" && env DESTDIR="$D9" make -V DESTDIR)" = "$D9" ] \
     && [ "$(cd "$repo" && env PREFIX=/opt/gb10 make -V PREFIX)" = /opt/gb10 ]; then
 	(cd "$repo" && env DESTDIR="$D9" PREFIX=/opt/gb10 make install YES=1 ACCEPT_NVIDIA_LICENSE=1 \
@@ -401,6 +433,7 @@ fi
 # removes every file by using the prefix recorded at install time.
 D10=$S/dest10
 mkdir -p "$D10/boot/modules" "$D10/usr/local/etc" "$D10/etc"
+plant_packaged_drm "$D10"
 inst "$D10" "$S/z1.out"
 rc1=$?
 M10=$D10/var/db/nvidia-gb10-freebsd/installed.manifest
@@ -433,6 +466,7 @@ inst "$D" "$S/e.out" && ok "reinstall over the previous install" || bad "reinsta
 # (f) a foreign file is never replaced
 D2=$S/dest2
 mkdir -p "$D2/boot/modules"
+plant_packaged_drm "$D2"
 printf 'foreign\n' > "$D2/boot/modules/nvidia.ko"
 inst "$D2" "$S/f.out"
 rc=$?
@@ -569,6 +603,7 @@ fi
 # (n) a path planted in the stage is refused, and nothing is written
 D4=$S/dest4
 mkdir -p "$D4"
+plant_packaged_drm "$D4"
 cp -Rp "$W/stage" "$S/stage-evil"
 mkdir -p "$S/stage-evil/etc/rc.d"
 printf '#!/bin/sh\n' > "$S/stage-evil/etc/rc.d/evil"
@@ -648,6 +683,7 @@ rc=$?
 D5=$S/dest5
 mkdir -p "$D5/boot/modules"
 printf 'foreign drm\n' > "$D5/boot/modules/drm.ko"
+plant_packaged_drm "$D5"
 inst "$D5" "$S/s.out"
 rc=$?
 M5=$D5/var/db/nvidia-gb10-freebsd/installed.manifest
@@ -664,6 +700,7 @@ deinst "$D5" "$S/s2.out"
 # and deinstall still removes everything
 D6=$S/dest6
 mkdir -p "$D6/boot/modules" "$D6/usr/local/etc" "$D6/etc"
+plant_packaged_drm "$D6"
 snap "$D6" > "$S/t.before"
 inst "$D6" "$S/t1.out" || bad "(t) install: $(tail -n 2 "$S/t1.out")"
 mkdir -p "$D6/usr/local/share/nvidia-gb10-freebsd"
