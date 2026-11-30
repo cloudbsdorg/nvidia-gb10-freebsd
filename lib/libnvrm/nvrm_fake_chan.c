@@ -61,6 +61,14 @@ struct nvrm_bchan {
 	uint32_t	bound[8];	/* class bound on each subchannel */
 	uint64_t	pcas_qmd;	/* SEND_PCAS_A: the QMD address */
 	int		shared_win, local_win;	/* the compute windows are set */
+	/* The engine's instruction cache, as the hardware has it: one program,
+	 * kept by its address.  A launch runs what the cache holds for the
+	 * address, which is not what the memory holds now unless the cache was
+	 * dropped (INVALIDATE_SHADER_CACHES with the instruction bit) since the
+	 * code was written. */
+	int		icache_valid;
+	uint64_t	icache_va;
+	uint8_t		icache[sizeof(nvrm_fake_store_const_code)];
 	nvrm_fake_chan_counts_t counts;
 	int		stall;	/* the second doorbell of this channel does not
 				 * start the engine */
@@ -538,7 +546,14 @@ compute_launch(nvrm_bchan *b)
 	}
 	if (gpu_read(b, prog, code, sizeof(code)) != 0)
 		return (RUN_BAD);
-	if (memcmp(code, nvrm_fake_store_const_code, sizeof(code)) != 0) {
+	/* the cache fills on a miss and serves a hit, stale or not */
+	if (!b->icache_valid || b->icache_va != prog) {
+		memcpy(b->icache, code, sizeof(code));
+		b->icache_va = prog;
+		b->icache_valid = 1;
+	}
+	if (memcmp(b->icache, nvrm_fake_store_const_code,
+	    sizeof(b->icache)) != 0) {
 		fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 		return (RUN_BAD);
 	}
@@ -584,6 +599,13 @@ compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 	case NVRM_CMTHD_LOCAL_WINDOW_B:
 		rc = compute_bound(b);
 		b->local_win = 1;
+		return (rc);
+	case NVRM_CMTHD_INVALIDATE_SHADER_CACHES:
+		rc = compute_bound(b);
+		if ((data & NVRM_INVALIDATE_SHADER_INSTRUCTION) != 0) {
+			b->icache_valid = 0;
+			b->counts.icache_invals++;
+		}
 		return (rc);
 	case NVRM_CMTHD_SEND_PCAS_A:
 		rc = compute_bound(b);

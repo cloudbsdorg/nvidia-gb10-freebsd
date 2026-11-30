@@ -10,7 +10,7 @@
 .Nm
 .Op Fl -json | Fl -jsonl | Fl -schema
 .Nm
-.Fl -help
+.Op Fl h | Fl -help
 .Sh DESCRIPTION
 The
 .Nm
@@ -22,11 +22,13 @@ Device memory is reported in bytes.
 The attribute names are stable JSON keys and are also used in the text view.
 No Linux compatibility layer is used.
 .Pp
-The default nvrm provider is a stub in this release and reports an error.
+The default nvrm provider reports the devices of the real GPU through
+libnvrm, and reports an error when the native library or the driver is not
+there.
 Select the fake provider for a deterministic, hardware-free report.
 Fake device properties are synthetic test values.
 .Sh OPTIONS
-.Bl -tag -width ".Fl -schema"
+.Bl -tag -width ".Fl h , Fl -help"
 .It Fl -json
 Write one JSON document on one line.
 The document contains a device array and its count.
@@ -38,7 +40,7 @@ Write the JSON Schema shared by both JSON modes without initializing the
 provider.
 The schema identifier in each output record is
 .Dq cuda-native-info/1 .
-.It Fl -help
+.It Fl h , Fl -help
 Print usage and exit successfully.
 .El
 .Pp
@@ -81,6 +83,28 @@ and
 parts, so consumers do not need to parse the string for comparisons.
 Device records contain the ordinal, name, GPU UUID, total memory in bytes, and
 the attribute object.
+When
+.Ev CUDA_VISIBLE_DEVICES
+is set, the report carries the raw value of that variable in a
+.Dv visibility_filter
+field, which explains a list that parsing truncated.
+That value is escaped, so no control byte from the environment reaches the
+terminal.
+The text of the report is escaped by one rule: a code point of the table of
+the control code points is written as a \(rsuXXXX escape, a quote and a
+backslash are written as escapes, and every other code point is copied
+through byte for byte.
+The table of the control code points is the C0 controls and DEL, U+0000 to
+U+001F and U+007F, the C1 controls, U+0080 to U+009F, the Arabic letter
+mark, U+061C, the left-to-right and right-to-left marks, U+200E and
+U+200F, the line and paragraph separators, U+2028 and U+2029, the
+embeddings and the override, U+202A to U+202E, and the isolates, U+2066 to
+U+2069.
+So the DEL is written as \(rsu007f , a quote as \(rs" and a backslash as
+\(rs\\ , and the euro sign is copied through unchanged.
+A byte that is not part of a valid UTF-8 sequence is not copied through: it
+is written as the escape of the replacement character, \(rsufffd , so that
+the output is text.
 A query failure produces a JSON error record in either JSON mode and a diagnostic
 on standard error in text mode.
 The committed schema is installed as
@@ -93,14 +117,15 @@ a usage error.
 .Sh EXAMPLES
 Print two synthetic devices as text:
 .Bd -literal -offset indent
-env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 cuda-native-info
+env CUDA_NATIVE_BACKEND=fake \e
+    CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 cuda-native-info
 .Ed
 .Pp
 From a source checkout, validate a JSON Lines stream using the project's
 supported-keyword validator:
 .Bd -literal -offset indent
 env CUDA_NATIVE_BACKEND=fake cuda-native-info --jsonl |
-    python3 tests/libnvrm/schema_validate.py \
+    python3 tests/libnvrm/schema_validate.py \e
     lib/libcuda/schema/cuda-native-info-1.schema.json
 .Ed
 .Sh SEE ALSO

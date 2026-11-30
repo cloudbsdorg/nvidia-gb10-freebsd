@@ -325,7 +325,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
-| CUDA, native | in progress: full compile and link work with stubs; every launch returns `cudaErrorNotSupported` (801); no GPU execution yet |
+| CUDA, native | in progress: full compile and link work with stubs; every launch through the link-only stub returns `cudaErrorNotSupported` (801), while the native `libcudart` launches through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
 | Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
@@ -795,6 +795,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
+| `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
@@ -1093,7 +1094,7 @@ toolkit is used. The compiler is clang from the ports `llvm23` package (`pkg ins
 `sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree. Then
 `/usr/local/llvm23/bin/clang++ -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
 emits PTX for the GB10, and `sm_120` emits it for the RTX 50 series (`sm_120a` and `sm_121a` work too).
-The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, but every launch returns `cudaErrorNotSupported` (801); the libdevice math library, real compiler and runtime, device execution and `libcuda` are not there yet.
+The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, and a launch goes through `libcuda` (the fake provider runs no device code; a GPU run goes through the compute interface of `libnvrm`); the libdevice math library and the real device toolchain are not there yet.
 `fatbinary` is now a C program that collects the device images into one container of our own: LLVM's OffloadBinary layout, version 2, documented in `nvfatbin(5)`.
 It bundles only our own cubins, so the device image of a `-emit-llvm` compile (an LLVM IR file) is refused with `not a cuda-native cubin`; use `-c` or `-o` to build an object or an executable.
 Each member records its triple, its architecture, its format and the SHA-256 of its image, and a reader refuses any container that fails one of the checks `nvfatbin(5)` lists.
@@ -1104,10 +1105,63 @@ Man page: `cuda-native-toolchain(7)`. Tests: `sh tests/cuda_native_toolchain_tes
 
 ## libcuda (native CUDA Driver API)
 
-`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 16 device, context, error and entry-point calls.
-The default `nvrm` provider is a stub; `CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
+`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 51 device, context, memory, module, launch, error, entry-point and native-query calls.
+The default `nvrm` provider is the real GPU: it loads `libnvrm.so.1` when it is first used, discovers the devices through the resource manager and answers the device queries, the contexts, the allocations, the copies and the fills with what the resource manager says.
+The copies are made by the CPU, through the mapping of the memory: there is no copy engine and no work is submitted to the GPU.
+`CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
 `CUDA_NATIVE_FAKE_PROFILE=gb206,gb10` selects both fake profiles; `CUDA_VISIBLE_DEVICES` filters and reorders them.
 `cuda-native-info [--json | --jsonl | --schema]` reports versions and devices; its schema is under `lib/libcuda/schema/`.
 The C/C++ header is `lib/cuda-native/sdk/include/cuda.h`; manuals are `libcuda(3)` and `cuda-native-info(1)`.
+`tests/libcuda/cuda_mem_probe.c` is the probe of the next test boot: it creates a context, allocates video memory, copies a pattern in, copies it back, compares the bytes, fills the memory, frees it and destroys the context, on every GPU the library enumerates; the test-boot row `cuda-mem` runs it when the staged build carries it.
+Status: kernels run on the real GPU through the compute interface of libnvrm (`nvrm_compute_*`, the resource manager's channel and the QMD); a libnvrm without that interface makes a launch answer `CUDA_ERROR_NOT_SUPPORTED` with the reason, and the fake provider runs nothing.
+`cuCtxSynchronize` returns when the thread has a context: a launch of this library is synchronous, so there is nothing queued to wait for.
+`tests/libcuda/cuda_launch_probe.c` (`cuda_launch_probe(1)`, `--json`, `--jsonl`, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-native-launch`: it compiles a saxpy kernel (1M floats) and a shared-memory kernel with `bar.sync` using the staged `nvptx-compile`, loads and launches them through `libcuda.so.1` and checks every element; `tests/libcuda/build-cuda-stage.sh STAGEDIR COMPILER` builds libcuda and the probes and adds them and the compiler to a stage with their hashes.
+Modules are PTX text: `cuModuleLoadData`, `cuModuleGetFunction`, `cuModuleGetGlobal` and `cuLaunchKernel` scan the PTX for the kernels, the layout of their `.param` lists and the module globals.
+The code of the GPU comes from a helper program, the PTX compiler of our Mesa fork (PTX to NIR to NAK): `CUDA_NATIVE_PTX_COMPILER` names it, by default `/usr/local/libexec/cuda-native/nvptx-compile`; its contract is the header comment of `lib/libcuda/cuda_compiler.c`.
+The fake provider runs no code: a launch is counted and handed to a test executor.
+The nvrm provider calls the compute interface that libnvrm is to export (`lib/libcuda/cuda_nvrm_compute.h`); a libnvrm without it makes a module load answer `CUDA_ERROR_NOT_SUPPORTED`, and `cudaNativeFailureReason()` returns the reason.
+`CUDA_NATIVE_PTX_TIMEOUT_MS` bounds the time the compiler helper gets (default two minutes).
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcuda_test.sh`; the directory must already exist.
+The suite runs the memory API against both providers, and the native provider against the scripted kernel of libnvrm (`tests/libcuda/nvrm_scripted_test.c`, with the scripted kernel of `tests/libnvrm`): no hardware and no loaded driver are needed.
+
+## libcudart (native CUDA Runtime API)
+
+`lib/libcudart/` builds `libcudart-native.so.13`: the CUDA Runtime API surface a CUDA program
+calls, answered from `libcuda.so.1`. The header is
+`lib/cuda-native/sdk/include/cuda_runtime_api.h`; the manual is `libcudart(3)`.
+
+What the driver can do, the runtime does: the device count, the device of the thread, the primary
+context of a device, the properties of a device, the versions, device memory (`cudaMalloc`, `cudaFree`,
+`cudaMemcpy` host to device, device to host and device to device, `cudaMemset`, pinned host memory),
+kernel launches, `cudaDeviceSynchronize`, and the error state of the thread. A launch loads the PTX of the
+fat binary as a `libcuda` module on first use and runs `cuLaunchKernel`; `cudaLaunchKernel` and the
+`<<<>>>` form of clang's CUDA mode take the same path. A launch failure, a timeout and an illegal address
+are sticky until `cudaDeviceReset`. What the driver cannot do yet (streams, events, kernel attributes
+and occupancy) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
+`const char *`, valid until the next failing call of the thread) names the call that is not wired.
+The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
+runtime's own work.
+
+The soname of the runtime is `libcudart-native.so.13`, not `libcudart.so.13`: the SDK tree ships a
+link-only stub under that name for the toolchain, and a program that links against one of the two
+must never load the other. The directory that holds the runtime also holds a `libcudart.so` link,
+so `-lcudart` finds the runtime there.
+
+The registration contract of clang's CUDA mode is implemented: the fat binary, its kernels and the
+host stub a launch names are kept, and `cudaNativeKernelHostStub()` looks a kernel up by its host
+stub. Compile with `--cuda-include-ptx=sm_120` (or your arch) so the fat binary carries PTX, the one
+image `libcuda` loads. On the fake provider the kernel runs no device code; a test executor plays the
+GPU (`tests/libcudart/launch_test.c`: a vector add through the runtime, results compared).
+
+The fat binary clang's CUDA driver writes (with this SDK's `fatbinary`) is LLVM's OffloadBinary
+container, version 2 (`nvfatbin(5)`). The runtime reads it with the reader of the SDK, checks every offset
+and size against the object that holds it, refuses a truncated, garbage, wrong-version or empty container
+with a reason on stderr, skips a member of a triple other than `nvptx64-nvidia-cuda` (and says so when no PTX
+is left), and loads the first PTX member. The older text container is still read. The runtime needs
+`libmd` (the digest of the members) besides libc, libcuda and libthr.
+`tests/libcudart/offload_test.c` holds the parser cases, a fuzz loop (ASan and UBSan), four threads at
+once (ASan and TSan) and the N versus 10N allocation check.
+
+Tests run against the git index, not the working tree: run `git add` first.
+Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.

@@ -135,7 +135,8 @@ build_qmd_v5(const nvrm_compute_desc *k, uint32_t *q)
  * QMD, schedule it, and wait for the engine to go idle.  Returns the number
  * of dwords. */
 static unsigned
-launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, uint32_t *w)
+launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
+    uint32_t *w)
 {
 	unsigned n = 0;
 
@@ -150,6 +151,20 @@ launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, uint32_t *w)
 	    NVRM_MTHD_OP_INC);
 	w[n++] = (uint32_t)(NVRM_LOCAL_WINDOW_BASE >> 32);
 	w[n++] = (uint32_t)NVRM_LOCAL_WINDOW_BASE;
+	/* The caches of the shader cores are keyed by address, not by what the
+	 * memory holds.  Code written where other code ran (a kernel destroyed,
+	 * another made at its address) is not what they serve until the
+	 * instruction cache is dropped: the launch runs the old code with the
+	 * new kernel's parameters, succeeds, raises nothing and leaves the old
+	 * program's result (or nothing) behind.  The constant buffer of a slot
+	 * is rewritten at the same address on every launch, and the host
+	 * writes the data the kernel reads: those caches are dropped on every
+	 * launch, the instruction cache when the code is new.  The method
+	 * waits for the engine to go idle first. */
+	w[n++] = nvrm_method_immd(s, NVRM_CMTHD_INVALIDATE_SHADER_CACHES,
+	    NVRM_INVALIDATE_SHADER_DATA | NVRM_INVALIDATE_SHADER_CONSTANT |
+	    ((flags & NVRM_CS_LAUNCH_NEW_CODE) != 0 ?
+	    NVRM_INVALIDATE_SHADER_INSTRUCTION : 0));
 	w[n++] = nvrm_method_immd(s, NVRM_CMTHD_INVALIDATE_SKED_CACHES, 0);
 	w[n++] = nvrm_method_header(s, NVRM_CMTHD_SEND_PCAS_A, 1,
 	    NVRM_MTHD_OP_INC);

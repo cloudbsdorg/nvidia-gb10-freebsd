@@ -672,6 +672,7 @@ typedef struct nvrm_fake_chan_counts {
 	uint64_t	entries, methods, nops, releases, acquires;
 	uint64_t	copies, bytes_copied, ignored, doorbells;
 	uint64_t	launches;
+	uint64_t	icache_invals;	/* instruction cache invalidates */
 } nvrm_fake_chan_counts_t;
 nvrm_fake_chan_counts_t nvrm_fake_chan_counts(nvrm_chan *ch);
 /* Test seam: the class the fake grants on the compute subchannel (0: its own). */

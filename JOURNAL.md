@@ -416,7 +416,7 @@ Test: 161 passed, 0 failed, 0 skipped. Next: gate rounds 1 and 2, then commit.
 ## 2026-11-22T13:36Z after the ZFS panic and reboot (about 13:24Z)
 Both Kimi rounds died. Nothing was lost: the staged work of round B pass 4 is intact; items 1-10 were done and item 11 was half done (181 passed, 1 failed).
 Resumed with ~/work/gb10/briefs/2425-c1.1-r3e-resume.md (items 11-15). Commit 3b is still uncommitted. Its gate round 1 receipt fa052367 is spent; round 2 comes after this pass.
-C1.4a pass 3 is resumed in wt-cuda-c14a with ~/work/gb10/briefs/2428-c1.4a-r1d-resume.md. Its gate round 1 receipt 5ec434ec is spent.
+C1.4a pass 3 is resumed in the worktree with 2428-c1.4a-r1d-resume.md. Its gate round 1 receipt 5ec434ec is spent.
 # Journal native CUDA C1.4a (Track #2428), branch agent/2428-libcuda-api, worktree wt-cuda-c14a
 
 ## 2026-11-22T12:50Z round 1 (Kimi k3.1-pro in opencode)
@@ -428,7 +428,7 @@ Contents:
 - cuda-native-info with --json, --jsonl and --schema;
 - man pages libcuda(3) and cuda-native-info(1);
 - tests/libcuda_test.sh: 84 checks green, red first.
-Brief: ~/work/gb10/briefs/2428-c1.4a-r1-libcuda-api.md. Report: ~/work/gb10/tmp/2428-r1/ROUND-REPORT.md.
+Brief: 2428-c1.4a-r1-libcuda-api.md. Report: 2428-r1/ROUND-REPORT.md.
 Orchestrator finding: tests/libcuda/schema_validate.py duplicates tests/libnvrm/schema_validate.py; the brief said to reuse it.
 Next: gate rounds 1 and 2, commit, push.
 
@@ -457,6 +457,62 @@ Work in this commit:
 - Usage and man page fixes.
 - The README status row for native CUDA.
 Test: 219 passed. Next: rebase onto main, then gate rounds 1 and 2.
+## 2026-11-22T17:05Z C1.4a round 2 (Kimi k3.1-pro; the run hit its time limit right after it finished)
+All 12 items of the round are done.
+- cuGetProcAddress_v2 accepts a NULL symbolStatus.
+- A repeated device in CUDA_VISIBLE_DEVICES ends the list.
+- The cudaNative* queries make the library the only place that decides backend and profile defaults.
+- The per-entry introduction versions are removed; everything exported is documented as available at 13000.
+- Version.map is the only export list.
+- No process labels remain in sources or in cuda.h.
+- An empty system keeps success, because the public cuInit reference lists no NO_DEVICE return.
+- CLI messages are clearer, and -h is documented.
+Test: 151 checks green.
+pgrep -l shutdown showed a stub process from another agent's prime-kit test, not from this work (see the handback).
+Next: rebase onto main, then gate round 1.
+
+## 2026-11-22T17:25Z STOPPED: no opencode model left
+The model gateway has no kimi-k3.1-pro left: it has hit its monthly usage limit at Ollama (the gateway says "reached your monthly usage limit"). kimi-k3 and kimi-k2.7-code close the socket. Pass 2 of round 2 made no change.
+The review panel also runs on Kimi, so the gate cannot run either.
+State:
+- The C1.4a round 2 work is staged on main ea70019 and uncommitted.
+- Gate round 1 is receipt 5ad4fa69. Its findings are in obj/tmp/REVIEW-R2-1.md.
+- The brief for the next pass is 2428-c1.4a-r2d-resume.md.
+Resume:
+1. Run that pass on any available opencode model (or Sonnet/Haiku if the orchestrator allows).
+2. Gate round 2 with answers to 5ad4fa69.
+3. Commit with the Gate line, open a PR and merge it.
+
+## 2026-11-23T01:00Z checkpoint for the amp001 test boot (manager agent)
+Pass 3 of round 2 (2428-c1.4a-r2c-fixes.md, opencode MiniMax, own XDG_DATA_HOME obj/xdg-c14a-r2c) was STOPPED about 30 minutes in, for the queued test boot. Its edits so far are in the working tree, unstaged (cuda.h, Version.map, cuda-native-info.c, cuda_backend.c, cuda_fake.c, cuda_internal.h, cuda_registry.c, the schema). No report was written yet. Snapshot: snap-20261123T0100Z/c14a-staged.patch and snap-20261123T0100Z/c14a-unstaged.patch.
+Gate: round 1 5ad4fa69 spent; round 2 not run.
+Resume: rerun the pass with 2428-c1.4a-r2d-resume.md (keep the edits; finish the six findings; write 2428-r2c/ROUND-REPORT-3.md), review every line, full tests/ suite with main merged, answers file to 5ad4fa69, gate round 2, commit, push, PR.
+
+## 2026-11-23T02:45Z round 2 pass 3 finished (opencode MiniMax): the gate review's findings
+Finished the six findings of REVIEW-R2-1.md on top of the interrupted run's edits. Those edits did not compile: `visible_append()` took a `const cuda_device *` while the visible array holds `cuda_device *`; the parameter is now non-const. The attempts before the last one died with SseEventTooLarge from 22 GB of opencode state in obj/.
+What changed: the 65-entry test now asks for 65 fake devices and 65 valid visible indices, so it reaches the visible-list overflow return again, and a mutant that deletes that return is killed; the CLI takes the provider and profile lists from the library's `cudaNative*` queries only; the help prints a copyable profile list and the repeated-device rule; the visibility value is reported as `visibility_filter`, escaped in the text report and in JSON; one Version.map parser (`lib/libcuda/version_map.awk`) feeds both the man links and the proc table; the manual no longer calls the native queries process-independent; every finding of gate round 1 (5ad4fa69) is addressed.
+Suite: `sh tests/libcuda_test.sh` -> 176 checks passed, 0 failed (151 before this round).
+Report: 2428-r2c/ROUND-REPORT-3.md.
+Next: gate round 2 with answers to 5ad4fa69, commit, merge main, full tests/, PR.
+
+## 2026-11-23T05:25Z C1.4a round 3 (opencode MiniMax): the review-open items of the round-2 commit
+The ten review-open items of the round-2 commit are closed, each one with a check that was red first:
+- the generated proc-address table is a prerequisite of every object flavour of cuda_core, and the recipe generates it instead of a variable that folded its newlines;
+- the environment values in the diagnostics go through the one escaping helper, which now has a bounded buffer form;
+- the six undocumented cudaNative* exports have a synopsis line and a description, and the manual says they resolve through cuGetProcAddress;
+- the library exports cudaNativeProviderTakesFakeProfiles, the CLI asks the library instead of comparing provider names, and a check ties the schema's backend enum to the provider list the library reports;
+- the proc-table version rule is written by hand in the library, not in the Version.map parser;
+- the test's field-based oracle is one shell function now, called from both places;
+- the 64-device limit is documented, it applies with a filter and without one, and the CLI names it when the initialization fails with an invalid value;
+- the registry's release-store is gone: the state transition happens in cuInit only, so the store was dead;
+- the unknown-profile diagnostic joins the choices with ", ", and the help rows line up in one column;
+- this journal's C1.4a entries name their artifacts by file name and hold no home path and no gateway account.
+Chronology of this round: the first pass (03:56Z) had the ten items closed, but the model window closed before the report was written (the 04:06Z checkpoint below); the round was resumed with 2428-c1.4a-r3b-resume.md and finished at 05:25Z. The resumed pass added the checks the interruption had not left in place: the check that the once body of the registry holds no release-store, the one shell function for the field-based Version.map oracle, and the merged journal entries.
+Every item was red first: the implementation was put back into its pre-fix state while the new check stayed, and the check failed.
+Brief: 2428-c1.4a-r3-review-open.md. Resume: 2428-c1.4a-r3b-resume.md.
+Suite: `sh tests/libcuda_test.sh` -> 207 checks passed, 0 failed (201 at the 03:56Z checkpoint, 176 before this round).
+Report: 2428-r3/ROUND-REPORT-4.md.
+Next: gate round 2 with answers to the review, commit, push, PR.
 
 ## 2026-11-22 (native-tools test-boot kit, agent/native-tools-testboot, #2362): PAUSED after the survey, no kit code written; resume at Next 1
 Brief (Mark): "we have native tooling, we need native test results, not going through linux". A one-shot test-boot kit
@@ -928,3 +984,97 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 - A PREFIX is data. install_next_render() reads the next-step records through a pipe instead of an unquoted here-document, and the record encoding (blk) escapes "$" and "`" as well, so no shell that reads a record can expand what the user typed. The rendered command holds a command substitution in a prefix as text, and it never runs it.
 - A refusal names the fix and the linker it refused: every message the linker check stops the build with says what to do (put /usr/bin ahead of /usr/local/bin in PATH, the base ld.lld is required, and run make build again), and a module whose comment names another linker says which one. "Not linked by LLD" on its own is a dead end.
 - Docs: README.md (what the build refuses, the prefix guarantee, the skip rule), docs/MANUAL-BUILD.md (how the linker of a module is proved) and the usage header of scripts/make.sh.
+## 2026-11-23T04:06Z PAUSED: MiniMax quota (checkpoint, superseded)
+Round 3 (Review-open fixes of 15f7df5; brief 2428-c1.4a-r3-review-open.md, resume 2428-c1.4a-r3b-resume.md) stopped twice. The second run hit "Token Plan usage limit reached (2056)" at 04:04Z; the first run (04:02Z) most likely did too. Partial edits are in the working tree, staged and unstaged, and there is no report. Commits 15f7df5 and b8d471c (the main merge) are local; 15f7df5 is pushed. Resume in the next MiniMax 5-hour window: rerun the r3b resume brief, review, then the full tests/ suite. The gate also waits for a non-Claude voice chain.
+This checkpoint is not a completion record: the round resumed and finished, and the one canonical round-3 entry is the merged one of 05:25Z in the C1.4a section above.
+
+## 2026-11-23T05:25Z the native CUDA round-3 pass finished (opencode MiniMax): merged into the branch journal section
+The pause above is over: the round resumed in the next model window and finished the items of the 03:56Z checkpoint. The canonical record of the round is the merged entry of 05:25Z in the C1.4a section above; this note only points at it. Review round 1 of that round is 2428-r3/REVIEW-R3-1.md and its report is 2428-r3/ROUND-REPORT-4.md.
+
+## 2026-11-23T07:12Z PAUSED 07:12Z: MiniMax Token Plan usage limit reached (about 07:05Z). The running passes were stopped with partial edits on disk. Resume after the next 5-hour window (about 10:01Z). Round 3 pass 2 (brief 2428-c1.4a-r3d-review-r1.md): rerun it. The full suite matches main except three make-install suites, which fail only because obj/ in the worktree makes bmake chdir into it; move obj/ out and rerun them.
+
+## 2026-11-23T07:59Z PARKED 07:59Z for the amp001 drive swap. Nothing of the manager is running. Snapshot of the uncommitted work: snap-20261123T0715Z/c14a-staged.patch and snap-20261123T0715Z/c14a-unstaged.patch (also on zroot; the cloudbsd pool is not writable for this user). Resume: probe MiniMax; if it answers, rerun the pass named in the previous entry.
+
+## 2026-11-24T03:30Z native CUDA round 3 pass 2 (opencode): the gate round 1 findings of the round-3 change
+Brief: 2428-c1.4a-r3d-review-r1.md. Review: 2428-r3/REVIEW-R3-1.md. Report: 2428-r3/ROUND-REPORT-5.md.
+The twenty findings of the gate round 1 review of the round-3 change are closed, each one with a check that was red first:
+- the registry publishes its completed state once and after the data is written: the state has an initializing phase, the completed state is published with a release store, and every reader acquire-loads it. The stress case runs 200 rounds of 32 threads that call cuInit and cuDeviceGetCount at once, and the thread sanitizer build of it is clean;
+- the escaper rejects the C1 controls U+0080 to U+009F, the separators U+2028 and U+2029 and the bidirectional controls, so no terminal control reaches the terminal in the text report or in a JSON document;
+- the device-limit hint is printed for the device-limit reason only. The library reports why the initialization failed through cudaNativeInitFailureReason, so a bad visibility entry gets no limit hint and the overflow still gets one;
+- the profile list the diagnostic prints is a value that CUDA_NATIVE_FAKE_PROFILE accepts;
+- the generated proc table is written to a temporary file and renamed only when the parser succeeds, so a failed generation leaves no include behind;
+- the library names the proc-address introduction version in one constant, and the api_test checks the boundary by behaviour;
+- the CLI takes the provider names, the provider advice and the profile list from the library, and the provider capability is the provider kind, so it cannot drift from the profile handling;
+- the manual, the internal comment and the code state the device-limit policy the same way;
+- the provider query is named cudaNativeProviderTakesFakeProfiles in the header, the version map, the library, the CLI, the manual and the tests;
+- this journal names its artifacts by file name, has one round-3 entry and holds no home path and no gateway account.
+Every check was red first: the pre-fix state of the finding was applied to the tree, the check failed for the reviewed reason, and the tree was put back.
+Suite: `sh tests/libcuda_test.sh` -> 261 checks passed, 0 failed (207 at the round-3 entry of 05:25Z).
+Next: gate round 2 with answers to the review, commit, push, PR.
+
+# Journal native CUDA C1.4b (Track #2429), branch agent/2429-cuda-real-mem, worktree wt-cuda-real-mem2
+
+## 2026-11-27 the memory API of libcuda on the real GPU, through libnvrm
+Branch cut from the C1.4a head 3292ecc (agent/2428-libcuda-api).
+- lib/libcuda: the nvrm provider is no longer a stub. It loads libnvrm.so.1 when it is first
+  used (so a program that wants only the synthetic devices does not need it) and answers the
+  device queries from the device information of the resource manager: the name (the generation
+  the RM reports), the UUID, the size of the video memory, the number of multiprocessors, the
+  compute capability and the PCI identity. An attribute the RM does not report stays
+  unavailable, with a reason.
+- The memory API: cuCtxCreate/cuCtxDestroy (an RM client and a device of its own per context),
+  cuMemAlloc/cuMemFree (video memory), cuMemAllocHost/cuMemHostAlloc/cuMemFreeHost (system
+  memory), cuMemcpyHtoD/DtoH/DtoD, cuMemsetD8/D32 and cuMemGetInfo. The copies are made by the
+  CPU, through the mapping of the memory: no copy engine and no work is submitted to the GPU.
+  Every call that is not implemented returns CUDA_ERROR_NOT_SUPPORTED with a reason, which
+  cudaNativeFailureReason() reports for the calling thread.
+- The fake provider got the same memory model, so the memory API runs against both providers.
+- Tests: the libcuda suite runs the memory API against the synthetic provider and against the
+  native provider (with libnvrm built in the suite and its software GPU), and the native provider
+  runs against the scripted kernel of libnvrm (tests/libcuda/nvrm_scripted_test.c, with the
+  scripted kernel of tests/libnvrm, now shared through tests/libnvrm/scripted_mem.h).
+- The probe of the next test boot: tests/libcuda/cuda_mem_probe.c (alloc, copy in, copy out,
+  compare, fill, free, on every GPU), and the test-boot row cuda-mem that runs it when the
+  staged build carries it.
+Suite: `sh tests/libcuda_test.sh` -> 753 checks passed, 0 failed. `sh tests/libnvrm_test.sh` ->
+603 ok, 0 failed. `sh tests/native_tools_kit_test.sh` -> 252 passed, 0 failed.
+
+## 2026-11-29 libcuda modules and kernel launches (Track #2429)
+Branch agent/2429-cuda-launch from agent/2429-cuda-real-mem (93a3218).
+Added cuModuleLoadData(Ex), cuModuleUnload, cuModuleGetFunction, cuModuleGetGlobal and cuLaunchKernel.
+PTX is scanned in the library for kernels, .param layout and globals; the code comes from a helper
+(the PTX compiler of the Mesa fork), contract in lib/libcuda/cuda_compiler.c. Backend seam: the fake
+provider records launches for a test executor; the nvrm provider calls the compute interface that
+libnvrm is to export (lib/libcuda/cuda_nvrm_compute.h). Suite: sh tests/libcuda_test.sh, 0 failed.
+
+## 2026-11-27 native CUDA C1.5 (Track #2430): libcudart, the Runtime API on our own libcuda
+Worktree wt-cudart-2430, branch agent/2430-libcudart from agent/2428-libcuda-api (3292ecc).
+lib/libcudart is a new library: libcudart-native.so.13, the CUDA Runtime API surface a CUDA
+program calls, answered from libcuda.so.1. The soname is libcudart-native.so.13 and not
+libcudart.so.13, because the SDK tree ships a link-only stub under that name for the toolchain and
+a program that links against one of the two must never load the other; the directory that holds the
+runtime also holds a libcudart.so link, so -lcudart finds the runtime there.
+What the driver can do, the runtime does: the device count, the device of the thread, the primary
+context of a device, the properties of a device, the versions, the error state of the thread. What
+the runtime does not forward to the driver yet - memory on the device, copies to and from it, streams, events, occupancy
+and the launch of a kernel - is refused with cudaErrorNotSupported, and cudaNativeLastFailureReason
+names the call that is not wired (libcuda has the driver calls; the wiring is the next step). A copy between two host addresses is the runtime's own work.
+The registration contract of clang's CUDA mode is implemented: the fat binary, its kernels and the
+host stub a launch names are kept, and cudaNativeKernelHostStub looks a kernel up by its host stub.
+Headers: lib/cuda-native/sdk/include/cuda_runtime_api.h gains the whole Runtime API surface, and
+driver_types.h gains the error codes, the copy kinds, the flags, the device properties and the
+function attributes. The declarations carry no execution-space attribute: a function declared
+without one is a host function, and the runtime that implements them is plain C, where clang ignores
+the host attribute with a warning.
+Tests: tests/libcudart_test.sh (47 checks) on the fake backend, with the end-to-end clang -x cuda
+program (tests/cuda-native/launch_libcudart.cu) linked against the runtime, and three mutants that
+the suite catches: a runtime that claims a fake success, a runtime whose error state is shared by
+every thread, and a runtime that looks no launch up.
+Red first: the suite was run against a tree without the implementation and against a runtime that
+claims a fake success; both were red for the reviewed reason.
+
+## 2026-11-30 #2429 the native CUDA series on the new main (agent/2429-land)
+- The series (agent/2429-shared-mem 7be500d: libcuda API, modules and launches, libcudart, the nvptx compile path, the shader-cache drop at a launch) is one commit on main b4d1601. Its own copy of the libnvrm compute work was replaced by main's NVRM_2.1 (sized params, close and destroy return the wait error, schema 2); only the INVALIDATE_SHADER_CACHES fix and the scripted memory model (tests/libnvrm/scripted_mem.h) came over.
+- libcuda follows main's libnvrm: it includes nvrm_compute.h, sets .size, waits with UINT64_MAX (0 is now the two-second default), and reports the error of nvrm_compute_close and nvrm_compute_kernel_destroy to cuCtxDestroy and cuModuleUnload.
+- New tests/libcuda/robust_test.c (bad and stale handles, double free, use after context destroy, 4-thread launches, N versus 10N leaks; plain, TSan and ASan builds, two leak mutants). It found two races: the lazy open of a context's compute queue (a queue leaked per racing load) and the unlocked device address counter of the fake backend. Both fixed.
+- Kit rows: cuda-mem and cuda-native-launch on top of main's rows (42 planned).

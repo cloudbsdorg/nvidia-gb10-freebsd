@@ -209,6 +209,25 @@ QMD (SEND_PCAS_A), schedules it (SEND_SIGNALING_PCAS2_B with the invalidate,
 copy and schedule action) and waits for the engine to go idle.
 A Volta-and-later class has no program region to set: the QMD carries the
 address of the program.
+The shader cores cache code by address, and a kernel destroyed and another
+made after it can get the same address.
+A launch that finds the old code in the cache runs the old code with the new
+kernel's parameters (the constant buffer its QMD points at).
+The launch itself succeeds and reports no error, but it produces the old
+program's result; if that program reads the new parameters differently it may
+write no new result, leaving any value already at the destination unchanged.
+Every launch drops the data and constant caches of the shader cores, because
+the library rewrites the slot's constant buffer in place and the host writes
+the kernel's data.
+.Fn nvrm_compute_launch
+drops the instruction cache too at the first launch of a kernel, and
+.Fn nvrm_compute_launch_desc
+at every launch, because the code is the caller's.
+A launch of a kernel that has run before keeps the instruction cache: its code
+has not changed since.
+The method (INVALIDATE_SHADER_CACHES) waits for the engine to go idle.
+Only the instruction cache is modelled by the fake backend; the data and
+constant drops are the launch sequence NVK uses for them, unchecked here.
 The channel adds the release of its progress semaphore after the launch.
 The code and the constant buffers must not be in the windows, from 0xff000000 to
 8 GiB (the local window, and the 4 GiB shared window at 4 GiB): the library
