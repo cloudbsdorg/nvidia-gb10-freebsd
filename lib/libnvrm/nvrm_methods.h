@@ -20,6 +20,26 @@
 #define NVRM_MTHD_SEM_EXECUTE	0x6c
 #define NVRM_MTHD_WFI		0x78
 
+/*
+ * The compute class methods a launch uses (the values of the MIT-licensed
+ * clc3c0.h and clc6c0.h, which the newer compute classes inherit).
+ */
+#define NVRM_CMTHD_WAIT_FOR_IDLE	0x0110
+#define NVRM_CMTHD_INVALIDATE_SKED_CACHES	0x0298
+#define NVRM_CMTHD_SHARED_WINDOW_A	0x02a0
+#define NVRM_CMTHD_SHARED_WINDOW_B	0x02a4
+#define NVRM_CMTHD_SEND_PCAS_A		0x02b4
+#define NVRM_CMTHD_SEND_SIGNALING_PCAS2_B	0x02c0
+#define NVRM_CMTHD_LOCAL_WINDOW_A	0x07b0
+#define NVRM_CMTHD_LOCAL_WINDOW_B	0x07b4
+/* PCAS2_B's action: invalidate the QMD's caches, copy it and schedule it. */
+#define NVRM_PCAS_INVALIDATE_COPY_SCHEDULE	3U
+/* The windows NVK sets for a compute channel of these classes: the shared memory
+ * window at 4 GiB (the window wants 4 GiB alignment on the newer classes) and the local
+ * memory window at 0xff000000. */
+#define NVRM_SHARED_WINDOW_BASE		(1ULL << 32)
+#define NVRM_LOCAL_WINDOW_BASE		(0xffULL << 24)
+
 #define NVRM_MTHD_OP_INC	1U
 #define NVRM_MTHD_OP_NON_INC	3U
 #define NVRM_MTHD_OP_IMMD	4U

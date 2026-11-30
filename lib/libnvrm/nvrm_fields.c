@@ -72,6 +72,39 @@ const nvrm_field nvrm_fields[] = {
 	    "CUDA compute capability, minor"),
 	F("versions", vbios, NVRM_K_VERSION, "VBIOS version"),
 	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),
+	/* Added after NVRM_1.3: the device and engine limits, and what the
+	 * video memory holds. */
+	F("gpu", device_name, NVRM_K_STR, "the marketing name of the GPU"),
+	F("gpu", chipset_name, NVRM_K_STR, "the name of the chipset"),
+	F("gpu", mp_per_tpc, NVRM_K_U64, "multiprocessors per TPC"),
+	F("gpu", max_warps_per_mp, NVRM_K_U64, "warps per multiprocessor"),
+	F("gpu", max_blocks_per_mp, NVRM_K_U64,
+	    "thread blocks per multiprocessor"),
+	FH("gpu", cls_eng2d, NVRM_K_U64, "2D class"),
+	FH("gpu", cls_m2mf, NVRM_K_U64, "memory to memory class"),
+	FH("gpu", cls_vdec, NVRM_K_U64, "video decode class"),
+	F("gpu", nc_flush_granularity, NVRM_K_U64,
+	    "flush granularity in bytes: the host cache line size, or the "
+	    "host page size when the cache line size is not reported"),
+	F("gpu", max_smem_per_wg, NVRM_K_U64,
+	    "shared memory a work group may use, in bytes"),
+	F("gpu", sm_smem_sizes, NVRM_K_LIST,
+	    "shared memory sizes a multiprocessor may be given, in bytes"),
+	F("gpu", zcull_width_align_pixels, NVRM_K_U64,
+	    "zcull width alignment in pixels"),
+	F("gpu", zcull_height_align_pixels, NVRM_K_U64,
+	    "zcull height alignment in pixels"),
+	F("gpu", zcull_aliquot_total, NVRM_K_U64,
+	    "zcull aliquots the GPU has"),
+	F("gpu", zcull_region_multiplier, NVRM_K_U64,
+	    "the RM's multiplier of the zcull aliquot count (not a byte "
+	    "count; the RM calls it zcullRegionByteMultiplier)"),
+	F("gpu", zcull_region_header_bytes, NVRM_K_U64,
+	    "zcull region header size in bytes"),
+	F("gpu", zcull_subregion_header_bytes, NVRM_K_U64,
+	    "zcull subregion header size in bytes"),
+	F("memory", vram_used, NVRM_K_U64, "video memory in use, in bytes"),
+	F("memory", vram_free, NVRM_K_U64, "video memory still free, in bytes"),
 };
 
 /* CPD-ON */

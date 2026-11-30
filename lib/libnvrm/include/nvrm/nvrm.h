@@ -20,6 +20,10 @@
  * lock.  Only the registry of backends is shared by every context: it is
  * filled once, however many threads reach it first; nothing else is promised
  * across threads.
+ * The calls of one client (the memory and the virtual address calls of
+ * nvrm_mem(3)) take the client's own lock, so several threads may use one
+ * client at the same time.  The calls of a context (nvrm_enumerate,
+ * nvrm_device_refresh) do not, and nvrm_close must not race with them.
  * The fake backend keeps process-wide test state: use it from one thread.
  * After
  * fork() the child must not use a context except to call nvrm_close(), which
@@ -40,15 +44,17 @@
 #define NVRM_RM_VERSION		"580.178.04"
 /* Library API version (shared object nvrm.so.1; symbol versions NVRM_1.0 for
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
- * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names).
+ * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names,
+ * NVRM_2.1 for the extended device, memory and compute calls).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		2
-#define NVRM_API_MINOR		0
+#define NVRM_API_MINOR		1
 
 #define NVRM_MAX_GPUS		32
 #define NVRM_MAX_CLASSES	200
 #define NVRM_MAX_PAGE_SIZES	8
+#define NVRM_MAX_SMEM		8
 #define NVRM_STR_MAX		96
 #define NVRM_MAX_DECORATORS	4
 #define NVRM_NCAPS		7
@@ -97,6 +103,8 @@ enum nvrm_reason {
 	NVRM_R_FAMILY_NO_CLASS,	/* the family is known and has no class of this kind */
 	NVRM_R_VERSION_UNPARSED,	/* a version has no readable numeric scheme */
 	NVRM_R_VERSION_INCONSISTENT,	/* the version sysctls disagree */
+	NVRM_R_FAMILY_NO_VALUE,	/* the family is known but has no value of
+				   this kind */
 	NVRM_R__COUNT
 };
 
@@ -173,6 +181,35 @@ typedef struct nvrm_device_info {
 	nvrm_u64	compute_capability_major, compute_capability_minor;
 	/* firmware versions reported by the RM */
 	nvrm_version_field vbios, gsp_firmware;
+	/* NVRM_2.1: appended, so every earlier member keeps its offset.
+	 * device_name is the RM's marketing name; chipset_name is the name of
+	 * the chipset (the chip family table's row gives the family). */
+	nvrm_str	device_name;
+	nvrm_str	chipset_name;
+	/* The multiprocessors of a TPC, the warps of a multiprocessor and the
+	 * thread blocks a multiprocessor may hold. */
+	nvrm_u64	mp_per_tpc;
+	nvrm_u64	max_warps_per_mp;
+	nvrm_u64	max_blocks_per_mp;
+	/* The 2D, the memory-to-memory and the video decode classes. */
+	nvrm_u64	cls_eng2d, cls_m2mf, cls_vdec;
+	/* The granularity a flush to the GPU must use, in bytes: the host's
+	 * cache line size, or the host page size when the cache line size
+	 * is not reported. */
+	nvrm_u64	nc_flush_granularity;
+	/* The shared memory a work group may use, and the sizes a
+	 * multiprocessor may be given. */
+	nvrm_u64	max_smem_per_wg;
+	nvrm_list	sm_smem_sizes;
+	/* The zcull (zero cull) information of the graphics engine. */
+	nvrm_u64	zcull_width_align_pixels;
+	nvrm_u64	zcull_height_align_pixels;
+	nvrm_u64	zcull_aliquot_total;
+	nvrm_u64	zcull_region_multiplier;	/* the RM's multiplier of the aliquot count: not bytes */
+	nvrm_u64	zcull_region_header_bytes;
+	nvrm_u64	zcull_subregion_header_bytes;
+	/* The video memory in use and the video memory still free. */
+	nvrm_u64	vram_used, vram_free;
 } nvrm_device_info;
 
 /* Describes one member of nvrm_device_info (the one definition that drives
@@ -247,7 +284,8 @@ typedef struct nvrm_enum_opts {
  * aligned accesses of 1, 2, 4 or 8 bytes are safe; use nvrm_mem_read() and
  * nvrm_mem_write(), which obey the rule, or follow it in your own code.
  *
- * A client is not safe for concurrent use; use one thread per client or a lock.
+ * The calls of one client take the client's own lock, so several threads may
+ * use one client at the same time.
  * After fork() the RM client still belongs to the parent.  In the child, a
  * call that would create or act on RM objects is refused with NVRM_E_DENIED;
  * a release (unmap, free, VA release, close) succeeds and drops only the
@@ -320,7 +358,11 @@ typedef struct nvrm_va_params {
 } nvrm_va_params;
 
 typedef struct nvrm_mem_params {
-	uint32_t	size;		/* sizeof(nvrm_mem_params); 0 means that */
+	/* sizeof(nvrm_mem_params), or offsetof(nvrm_mem_params, pte_kind) for a
+	 * caller built against NVRM_2.0.  0 means the NVRM_2.0 structure (up to
+	 * pte_kind), never the grown one: pte_kind and compress are read only
+	 * when size says they are there. */
+	uint32_t	size;
 	uint32_t	kind;		/* NVRM_MEM_VRAM or NVRM_MEM_SYSMEM */
 	uint32_t	flags;		/* none yet: must be 0 */
 	uint32_t	reserved;	/* must be 0 */
@@ -333,7 +375,38 @@ typedef struct nvrm_mem_params {
 	 * against: what the object got, or for an import the smallest page
 	 * the RM's answer allows (nvrm_mem(3)). */
 	uint64_t	page_size;
+	/* The page kind of the object (the kind of the page table entries
+	 * the GPU builds for it) and whether the object may be compressed.
+	 * NVRM_2.1: appended, so an earlier member keeps its offset. */
+	uint32_t	pte_kind;	/* enum nvrm_pte_kind */
+	uint32_t	compress;	/* enum nvrm_compress */
 } nvrm_mem_params;
+
+/* The page kind (the PTE kind) of an allocation: how the GPU addresses the
+ * pages of the object.  NVRM_PTE_KIND_DEFAULT lets the library pick, which
+ * is the pitch layout every generation supports. */
+enum nvrm_pte_kind {
+	NVRM_PTE_KIND_DEFAULT = 0,
+	NVRM_PTE_KIND_PITCH = 1,
+	NVRM_PTE_KIND_BLOCK_LINEAR = 2,
+	NVRM_PTE_KIND_SWIZZLED = 3
+};
+/* The highest page kind this version knows: a request above it is refused.
+ * The value is an upper bound, not a bitmask: a caller tests a kind with
+ * "kind <= NVRM_PTE_KIND_MAX_KNOWN", never with a mask. */
+#define NVRM_PTE_KIND_MAX_KNOWN	NVRM_PTE_KIND_SWIZZLED
+
+/* Whether an allocation may be compressed.  NVRM_COMPRESS_NONE asks for no
+ * compression, NVRM_COMPRESS_REQUIRED asks for it, NVRM_COMPRESS_ANY lets
+ * the driver decide. */
+enum nvrm_compress {
+	NVRM_COMPRESS_NONE = 0,
+	NVRM_COMPRESS_REQUIRED = 1,
+	NVRM_COMPRESS_ANY = 2
+};
+/* The highest compression policy this version knows: a request above it is
+ * refused.  The value is an upper bound, not a bitmask. */
+#define NVRM_COMPRESS_MAX_KNOWN	NVRM_COMPRESS_ANY
 
 #define NVRM_MAP_READ_ONLY	0x1	/* the GPU may only read through this mapping */
 #define NVRM_MAP_KNOWN_FLAGS	NVRM_MAP_READ_ONLY
@@ -347,15 +420,46 @@ typedef struct nvrm_gpu_map_params {
 } nvrm_gpu_map_params;
 
 typedef struct nvrm_mem_info {
+	/* sizeof(nvrm_mem_info), or offsetof(nvrm_mem_info, handle) for a caller
+	 * built against NVRM_2.0.  0 means the NVRM_2.0 structure: nothing is
+	 * written past it.  Set sizeof for every member. */
 	uint32_t	size;
 	uint32_t	kind;		/* enum nvrm_mem_kind */
 	uint32_t	place;		/* enum nvrm_place */
 	uint32_t	cpu_attr;	/* enum nvrm_cpu_attr a CPU mapping gets */
 	uint64_t	bytes;
 	uint64_t	page_size;
-	uint32_t	cpu_mapped;
+	uint32_t	cpu_mapped;	/* 1 when the object has a CPU mapping */
 	uint32_t	gpu_maps;
+	/* NVRM_2.1: appended, so an earlier member keeps its offset. */
+	uint64_t	handle;		/* the driver's handle of the object */
+	uint32_t	cpu_mappings;	/* how many CPU mappings the object has */
+	uint32_t	pte_kind;	/* enum nvrm_pte_kind: the page kind the
+				 * object has.  A request of
+				 * NVRM_PTE_KIND_DEFAULT is resolved to the
+				 * pitch layout; NVRM_PTE_KIND_DEFAULT in a
+				 * report means the object has no page kind
+				 * of its own (registered user pages, an
+				 * imported object). */
+	/* enum nvrm_compress: the compression policy the object was made
+	 * with.  The driver decides whether it is compressed; this is
+	 * what was asked for. */
+	uint32_t	compress_policy;
 } nvrm_mem_info;
+
+/* Where and how a CPU mapping is made.  NVRM_2.1. */
+typedef struct nvrm_cpu_map_params {
+	uint32_t	size;		/* sizeof(nvrm_cpu_map_params); 0 means that */
+	uint32_t	prot;		/* NVRM_CPU_READ and/or NVRM_CPU_WRITE */
+	/* The address the mapping must have, or 0 for one the library
+	 * picks.  A fixed address must be a multiple of the host page
+	 * size, and the range it covers must be free of other mappings. */
+	uint64_t	fixed;
+	/* Room for later options.  Must be zero: a nonzero value is
+	 * refused with NVRM_E_INVAL, so a caller built for a later meaning
+	 * of the members cannot silently get this version's behaviour. */
+	uint32_t	reserved[4];
+} nvrm_cpu_map_params;
 
 /* What a client holds now and what it has done: leak checks read this.
  * size is 0 or sizeof(nvrm_client_stats) for the whole structure, or
@@ -407,7 +511,10 @@ int		nvrm_client_open(const nvrm_device *dev,
 		    const nvrm_open_opts *opts, nvrm_client **clp, char *err,
 		    size_t errlen);
 void		nvrm_client_close(nvrm_client *cl);
-/* One line about the most recent call on the client: "" when it succeeded. */
+/* One line about the most recent call on the client: "" when it succeeded.
+ * The message belongs to the client, so the calls of several threads write
+ * over one another; the string this returns is the calling thread's own
+ * copy, and the next call of that thread replaces it. */
 const char	*nvrm_client_errmsg(const nvrm_client *cl);
 int		nvrm_client_stats_get(nvrm_client *cl,
 		    nvrm_client_stats *st);
@@ -424,7 +531,24 @@ void		nvrm_mem_free(nvrm_mem *mem);
 int		nvrm_mem_info_get(const nvrm_mem *mem, nvrm_mem_info *info);
 int		nvrm_mem_map_gpu(nvrm_mem *mem, const nvrm_gpu_map_params *p);
 int		nvrm_mem_unmap_gpu(nvrm_mem *mem, uint64_t va);
+/* Unmap every GPU mapping that overlaps the range.  A mapping that only
+ * partly overlaps the range is unmapped in full. */
+int		nvrm_mem_unmap_gpu_range(nvrm_client *cl, uint64_t va,
+		    uint64_t length);
 int		nvrm_mem_map_cpu(nvrm_mem *mem, unsigned prot, void **addr);
+/* Map the object for the CPU at a chosen address, or at one the library
+ * picks.  An object may have more than one CPU mapping. */
+int		nvrm_mem_map_cpu_at(nvrm_mem *mem,
+		    const nvrm_cpu_map_params *p, void **addr);
+/* Unmap the CPU mapping at this address. */
+int		nvrm_mem_unmap_cpu_at(nvrm_mem *mem, uint64_t addr);
+/* Replace the CPU mapping at this address with anonymous memory, in place:
+ * the range stays mapped, and the driver is told to forget the mapping it
+ * made.  length is 0 or the exact length of the mapping at addr: a mapping
+ * is forgotten whole, so any other length, shorter or longer, is refused
+ * (NVRM_E_INVAL) and the mapping is left alone. */
+int		nvrm_mem_overmap_cpu(nvrm_mem *mem, uint64_t addr,
+		    uint64_t length);
 int		nvrm_mem_unmap_cpu(nvrm_mem *mem);
 int		nvrm_mem_read(nvrm_mem *mem, uint64_t offset, void *buf,
 		    size_t len);

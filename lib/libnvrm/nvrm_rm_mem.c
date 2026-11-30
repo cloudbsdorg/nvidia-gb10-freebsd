@@ -96,7 +96,6 @@ struct nvrm_bmem {
 	NvHandle	h;
 	uint64_t	bytes;
 	int		place;
-	NvP64		cookie;		/* the CPU mapping's RM address */
 };
 
 #define SYS	(nvrm_rm_get_sys())
@@ -524,6 +523,37 @@ import_coherency(NvU32 attr)
 	}
 }
 
+/* The page kind of an allocation: the format of the pages the GPU builds
+ * for it.  The default is the pitch layout every generation supports. */
+static NvU32
+pte_kind_attr(uint32_t kind)
+{
+	switch (kind) {
+	case NVRM_PTE_KIND_PITCH:
+		return (DRF_DEF(OS32, _ATTR, _FORMAT, _PITCH));
+	case NVRM_PTE_KIND_BLOCK_LINEAR:
+		return (DRF_DEF(OS32, _ATTR, _FORMAT, _BLOCK_LINEAR));
+	case NVRM_PTE_KIND_SWIZZLED:
+		return (DRF_DEF(OS32, _ATTR, _FORMAT, _SWIZZLED));
+	default:
+		return (DRF_DEF(OS32, _ATTR, _FORMAT, _PITCH));
+	}
+}
+
+/* Whether an allocation may be compressed. */
+static NvU32
+compress_attr(uint32_t compress)
+{
+	switch (compress) {
+	case NVRM_COMPRESS_REQUIRED:
+		return (DRF_DEF(OS32, _ATTR, _COMPR, _REQUIRED));
+	case NVRM_COMPRESS_ANY:
+		return (DRF_DEF(OS32, _ATTR, _COMPR, _ANY));
+	default:
+		return (DRF_DEF(OS32, _ATTR, _COMPR, _NONE));
+	}
+}
+
 typedef struct surface_raw {
 	uint64_t	bytes;
 	NvU32		attr, space;
@@ -673,6 +703,11 @@ surface_info(nvrm_bclient *c, NvHandle h, nvrm_bmem_info *out, char *err,
 		return (rc);
 	out->page_size = ps.bytes;
 	out->coherency = import_coherency(raw.attr);
+	/* An imported object was made elsewhere: this client made no
+	 * request for it, so it reports no page kind and no compression
+	 * policy of its own. */
+	out->pte_kind = NVRM_PTE_KIND_DEFAULT;
+	out->compress = NVRM_COMPRESS_NONE;
 	/* ctrl0041.h, NV0041_CTRL_SURFACE_INFO_INDEX_ADDR_SPACE_TYPE: "Returned
 	 * values are described by NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE". */
 	if (raw.space == NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE_VIDMEM)
@@ -714,7 +749,7 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 		return (NVRM_E_NOMEM);
 	}
 	fill_alloc(&p, a->bytes);
-	p.attr = DRF_DEF(OS32, _ATTR, _FORMAT, _PITCH) |
+	p.attr = pte_kind_attr(a->pte_kind) | compress_attr(a->compress) |
 	    (vid ? DRF_DEF(OS32, _ATTR, _LOCATION, _VIDMEM) |
 		DRF_DEF(OS32, _ATTR, _COHERENCY, _WRITE_COMBINE) :
 		DRF_DEF(OS32, _ATTR, _LOCATION, _PCI) |
@@ -791,6 +826,12 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	out->page_size = got;
 	out->place = a->place;
 	out->coherency = NVRM_COH_CACHED;
+	out->handle = (uint64_t)m->h;
+	/* The page kind the object has: a request of DEFAULT is the pitch
+	 * layout, which is what the RM lays an allocation out in. */
+	out->pte_kind = a->pte_kind == NVRM_PTE_KIND_DEFAULT ?
+	    NVRM_PTE_KIND_PITCH : a->pte_kind;
+	out->compress = a->compress;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -831,6 +872,11 @@ rmm_mem_register(nvrm_bclient *c, void *addr, uint64_t bytes, nvrm_bmem **mp,
 	out->page_size = 4096;
 	out->place = NVRM_PLACE_SYSMEM;
 	out->coherency = NVRM_COH_CACHED;
+	out->handle = (uint64_t)m->h;
+	/* Registered pages are the caller's own: they have no page kind
+	 * and no compression policy of their own. */
+	out->pte_kind = NVRM_PTE_KIND_DEFAULT;
+	out->compress = NVRM_COMPRESS_NONE;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -911,14 +957,21 @@ nvrm_rmm_handle(const nvrm_bmem *m)
 
 /* A CPU mapping of an RM object by handle: the RM names the address, the
  * OS layer maps the descriptor.  The cookie is the RM's address for the
- * mapping. */
+ * mapping.  A fixed address asks for the mapping at that address, never
+ * over another mapping (MAP_EXCL: the kernel refuses an occupied range
+ * and the check and the map are one step); 0 lets the kernel pick. */
 int
-nvrm_rmm_map_handle(nvrm_bclient *c, NvHandle h, uint64_t bytes,
-    unsigned prot, int fd, struct nvrm_rm_map *map, char *err, size_t errlen)
+nvrm_rmm_map_handle(nvrm_bclient *c, const struct nvrm_rm_map_req *req,
+    struct nvrm_rm_map *map, char *err, size_t errlen)
 {
+	const NvHandle h = req->h;
+	const uint64_t bytes = req->bytes, fixed = req->fixed;
+	const unsigned prot = req->prot;
+	const int fd = req->fd;
 	nv_ioctl_nvos33_parameters_with_fd p;
 	char scratch[8];
 	void *a;
+	int flags = MAP_SHARED;
 
 	memset(&p, 0, sizeof(p));
 	p.params.hClient = c->s->client;
@@ -936,15 +989,32 @@ nvrm_rmm_map_handle(nvrm_bclient *c, NvHandle h, uint64_t bytes,
 	map->cookie = p.params.pLinearAddress;
 	/* The OS layer set the mapping context on this descriptor; the
 	 * offset is not used (nvidia_mmap_dev_single). */
-	a = mmap(NULL, bytes, ((prot & NVRM_CPU_READ) ? PROT_READ : 0) |
-	    ((prot & NVRM_CPU_WRITE) ? PROT_WRITE : 0), MAP_SHARED, fd, 0);
+	if (fixed != 0)
+		flags |= MAP_FIXED | MAP_EXCL;
+	a = mmap(fixed != 0 ? (void *)(uintptr_t)fixed : NULL, bytes,
+	    ((prot & NVRM_CPU_READ) ? PROT_READ : 0) |
+	    ((prot & NVRM_CPU_WRITE) ? PROT_WRITE : 0), flags, fd, 0);
 	if (a == MAP_FAILED) {
-		snprintf(err, errlen, "mmap of the device failed: %s",
-		    strerror(errno));
-		/* The mmap error is the one to report. */
+		int e = errno;
+		int rc = NVRM_E_IO;
+
+		if (nvrm_mmap_range_taken(fixed, e)) {
+			/* The kernel refuses an occupied range
+			 * (MAP_FIXED|MAP_EXCL), with ENOMEM on FreeBSD and
+			 * EEXIST elsewhere: the range is taken, and the
+			 * mapping that is there stays. */
+			snprintf(err, errlen, "the range at 0x%jx is already "
+			    "mapped or the address space is exhausted (errno %d)",
+			    (uintmax_t)fixed, e);
+			rc = NVRM_E_BUSY;
+		} else
+			snprintf(err, errlen, "mmap of the device failed: %s",
+			    strerror(e));
+		/* The driver made a mapping for this descriptor: it must
+		 * not keep it.  The mmap error is the one to report. */
 		(void)nvrm_rmm_unmap_handle(c, h, map->cookie, NULL, bytes,
 		    scratch, sizeof(scratch));
-		return (NVRM_E_IO);
+		return (rc);
 	}
 	map->addr = a;
 	return (NVRM_OK);
@@ -972,36 +1042,98 @@ nvrm_rmm_unmap_handle(nvrm_bclient *c, NvHandle h, NvP64 cookie, void *addr,
 	    "NV_ESC_RM_UNMAP_MEMORY", p.status));
 }
 
+/* Tell the driver to forget the CPU mapping it made. */
 static int
-rm_unmap_memory(nvrm_bmem *m, int owner, char *err, size_t errlen)
+rm_forget_mapping(nvrm_bclient *c, NvHandle h, uint64_t cookie, char *err,
+    size_t errlen)
 {
-	if (!owner)
-		return (NVRM_OK);
-	return (nvrm_rmm_unmap_handle(m->c, m->h, m->cookie, NULL, m->bytes,
-	    err, errlen));
+	return (nvrm_rmm_unmap_handle(c, h, (NvP64)cookie, NULL, 0, err,
+	    errlen));
 }
 
 static int
-rmm_map_cpu(nvrm_bmem *m, int fd, unsigned prot, void **addr, char *err,
-    size_t errlen)
+rmm_map_cpu(nvrm_bmem *m, int fd, unsigned prot, uint64_t fixed, void **addr,
+    uint64_t *cookie, char *err, size_t errlen)
 {
 	struct nvrm_rm_map map;
 	int rc;
 
-	rc = nvrm_rmm_map_handle(m->c, m->h, m->bytes, prot, fd, &map, err,
-	    errlen);
+	const struct nvrm_rm_map_req req = {
+		.h = m->h, .bytes = m->bytes, .prot = prot, .fixed = fixed,
+		.fd = fd,
+	};
+
+	rc = nvrm_rmm_map_handle(m->c, &req, &map, err, errlen);
 	if (rc == NVRM_OK) {
-		m->cookie = map.cookie;
+		*cookie = (uint64_t)map.cookie;
 		*addr = map.addr;
 	}
 	return (rc);
 }
 
 static int
-rmm_unmap_cpu(nvrm_bmem *m, void *addr, int owner, char *err, size_t errlen)
+rmm_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie, int owner, char *err,
+    size_t errlen)
 {
 	munmap(addr, m->bytes);
-	return (rm_unmap_memory(m, owner, err, errlen));
+	if (!owner)
+		return (NVRM_OK);
+	return (rm_forget_mapping(m->c, m->h, cookie, err, errlen));
+}
+
+/*
+ * Replace the CPU mapping with anonymous memory, in place.  The range is
+ * replaced first, so that it stays mapped and no other thread can take
+ * the address in between; then the driver is told to forget the mapping
+ * it made, without the range being unmapped.
+ *
+ * The driver may refuse to forget the mapping.  Then the original mapping
+ * is put back over the anonymous memory, so that the range is what it was
+ * (the documented behaviour of a refused overmap).  If that fails too, the
+ * range holds memory that is not the object's any more: *replaced says so,
+ * and the caller drops the record of the mapping.
+ */
+static int
+rmm_overmap_cpu(nvrm_bmem *m, const nvrm_cmap_info *cm, void *addr,
+    int *replaced, char *err, size_t errlen)
+{
+	nvrm_bclient *c = m->c;
+	void *a;
+	int rc;
+
+	*replaced = 0;
+	a = mmap(addr, cm->length, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_ANON,
+	    -1, 0);
+	if (a == MAP_FAILED) {
+		snprintf(err, errlen, "the anonymous mapping failed: %s",
+		    strerror(errno));
+		return (NVRM_E_IO);
+	}
+	rc = rm_forget_mapping(c, m->h, cm->cookie, err, errlen);
+	if (rc == NVRM_OK) {
+		*replaced = 1;
+		return (NVRM_OK);
+	}
+	/* The driver refused: put the original mapping back.  The same
+	 * mapping as the one that was there: shared, as the mapping of the
+	 * object was. */
+	a = mmap(addr, cm->length,
+	    ((cm->prot & NVRM_CPU_READ) ? PROT_READ : 0) |
+	    ((cm->prot & NVRM_CPU_WRITE) ? PROT_WRITE : 0),
+	    MAP_SHARED | MAP_FIXED, cm->fd, 0);
+	if (a == MAP_FAILED) {
+		/* The range holds anonymous memory now: the caller must not
+		 * use it as the object's memory any more. */
+		*replaced = 1;
+		snprintf(err, errlen, "the driver refused to forget the "
+		    "mapping and the original mapping could not be put back: "
+		    "%s", strerror(errno));
+		return (rc);
+	}
+	/* The range is the object's again: the refusal is what the caller
+	 * is told about, and the record stays.  The driver still holds the
+	 * mapping it refused to forget, so nothing is told to it. */
+	return (rc);
 }
 
 /* ---- sharing ------------------------------------------------------------- */
@@ -1065,6 +1197,7 @@ rmm_import_fd(nvrm_bclient *c, int fd, nvrm_bmem **mp, nvrm_bmem_info *out,
 	}
 	m->bytes = out->bytes;
 	m->place = out->place;
+	out->handle = (uint64_t)m->h;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -1092,6 +1225,7 @@ const nvrm_mem_ops nvrm_rm_mem_ops = {
 	.unmap_gpu = rmm_unmap_gpu,
 	.map_cpu = rmm_map_cpu,
 	.unmap_cpu = rmm_unmap_cpu,
+	.overmap_cpu = rmm_overmap_cpu,
 	.export_fd = rmm_export_fd,
 	.import_fd = rmm_import_fd,
 	.host_arm64 = rmm_host_arm64,

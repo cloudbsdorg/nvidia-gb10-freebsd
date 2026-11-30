@@ -26,9 +26,9 @@
 #   9. records the rows that cannot run natively yet, with their evidence (needs-linux, needs-linuxkpi,
 #      not-available): the uvm-bsd ioctl suite and the #2373 probe and race tests (nvidia-uvm.ko depends on the
 #      Linuxulator), PRIME import (nvidia-drm.ko depends on LinuxKPI), the render uAPI (no kernel part yet); the
-#      S2 memory row and the S3 channel row are not one of them: mem_probe and chan_probe are staged beside
-#      nvrm-info and run with it, so the rows nvrm-s2-memory and nvrm-s3-channel are what the probes measured on
-#      the card;
+#      S2 memory row, the S3 channel row and the S4 launch row are not one of them: mem_probe, chan_probe and
+#      launch_probe are staged beside nvrm-info and run with it, so the rows nvrm-s2-memory, nvrm-s3-channel and
+#      nvrm-s4-launch are what the probes measured on the card;
 #  10. env-after: the guard a last time, and a delta against env-loaded;
 #  11. summarize.py writes summary.json and summary.txt; the run is copied to the copy-out directory;
 #  12. ALWAYS ends with testboot-return NORMAL_BE (a panic excepted: it reboots in 5 seconds, the one-shot is used up).
@@ -341,6 +341,32 @@ s2_memory_row()
 	return 1
 }
 
+# nvk_vulkan_row: the NVK row of the kit (Track #2379).  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
+# dispatch (nvk-nvrm-compute) through the staged NVK build (make-be.sh -K) and writes their PASS and FAIL lines, with
+# the full reason of a failure (the step, the VkResult, the reason, the driver's log lines), into results.txt.  The
+# row is pass when both passed, fail with those lines as the detail, and not-available when no build was staged.
+nvk_vulkan_row()
+{
+	_mr=$OUT/nvrm-info/results.txt
+	if [ ! -f "$_mr" ]; then
+		row nvk-nvrm-vulkan fail "boot_nvrm_info.sh wrote no results.txt"
+		return 1
+	fi
+	if grep -q '^INFO nvk not run' "$_mr"; then
+		row nvk-nvrm-vulkan not-available "no NVK build staged: make-be.sh -K NVKDIR stages one"
+		return 0
+	fi
+	if grep -q '^PASS nvk: vulkaninfo --summary lists' "$_mr" && grep -q '^PASS nvk: the device probe made a device' "$_mr" \
+	    && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$_mr" && ! grep -q '^FAIL nvk' "$_mr"; then
+		row nvk-nvrm-vulkan pass "$(grep '^PASS nvk:' "$_mr" | head -3 | tr '\n' ';')"
+		return 0
+	fi
+	_mf=$(grep '^FAIL nvk' "$_mr" 2> /dev/null | head -4 | tr '\n' ';')
+	[ -n "$_mf" ] || _mf="the NVK steps did not report: no PASS and no FAIL line of nvk in results.txt"
+	row nvk-nvrm-vulkan fail "$_mf"
+	return 1
+}
+
 # s3_channel_row: the S3 channel row of the kit.  The channel probe (chan_probe, staged beside mem_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # chan_probe.txt.  The row is pass when the probe passed every channel step on every GPU, and the detail is the
@@ -373,6 +399,40 @@ s3_channel_row()
 	return 1
 }
 
+# s4_launch_row: the S4 launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
+# inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
+# launch_probe.txt.  The row is pass when the probe passed every launch step on every GPU; the detail is the
+# line that says the GPU wrote the word (the first launch) and the latency of the repeated launches, or, when
+# a step failed, its FAIL lines with their full reasons.
+s4_launch_row()
+{
+	_mr=$OUT/nvrm-info/results.txt
+	_mp=$OUT/nvrm-info/launch_probe.txt
+	if [ ! -f "$_mr" ]; then
+		row nvrm-s4-launch fail "launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"
+		return 1
+	fi
+	if grep -q '^PASS launch_probe: every launch step passed on every GPU' "$_mr"; then
+		_ml=$(grep '^PASS .* launch_sys: ' "$_mp" 2> /dev/null | head -1)
+		_mv=$(grep '^PASS .* launch_vid: ' "$_mp" 2> /dev/null | head -1)
+		_mt=$(grep '^INFO .* latency_ns: ' "$_mp" 2> /dev/null | head -1)
+		row nvrm-s4-launch pass "${_ml:-no launch_sys line}; ${_mv:-no launch_vid line}; ${_mt:-no latency line}"
+		return 0
+	fi
+	_mf=
+	if [ -f "$_mp" ]; then
+		_mf=$(grep '^FAIL' "$_mp" 2> /dev/null | head -3 | tr '\n' ';')
+	fi
+	if [ -z "$_mf" ]; then
+		_mf=$(grep '^FAIL' "$_mr" 2> /dev/null | head -3 | tr '\n' ';')
+	fi
+	if [ -z "$_mf" ]; then
+		if [ -f "$_mp" ]; then _mf="launch_probe did not pass"; else _mf="launch_probe.txt missing"; fi
+	fi
+	row nvrm-s4-launch fail "$_mf"
+	return 1
+}
+
 run_body()
 {
 	deadman_arm	# check-be: deadman-arm
@@ -392,7 +452,7 @@ run_body()
 	case $_le in [Nn][Oo]) row linux-enable pass "linux_enable is $_le" ;; *) row linux-enable fail "linux_enable is '${_le:-unset}', not NO"; ok=0 ;; esac
 	env_snapshot env-before || ok=0
 	if kldstat -q -m nvidia > /dev/null 2>&1; then row preloaded fail "nvidia is loaded before the kit loads it"; ok=0; fi
-	for _f in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do
+	for _f in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 		if hash_ok "$_f"; then row "hash-$_f" pass "$(sha256 -q "$MODS/$_f")"; else row "hash-$_f" fail "$MODS/$_f is missing or not the hash of $KIT/SHA256.txt"; ok=0; fi
 	done
 	# the modules to load reference nothing of the Linuxulator or LinuxKPI: their declared dependencies (kldxref) and
@@ -491,10 +551,15 @@ run_body()
 		# check-be: nvrm-info (the next line)
 		running nvrm-info "boot_nvrm_info.sh runs nvrm-info against the driver: a panic from here leaves this row last"
 		kldstat -v > "$OUT/nvrm-info.kldstat-before" 2>&1
+		# the staged NVK build (make-be.sh -K): boot_nvrm_info.sh runs vulkaninfo and the compute probe with it
+		_nvk_dir=
+		[ -d "$MODS/nvk" ] && _nvk_dir=$MODS/nvk
 		( cd "$OUT" && env LD_LIBRARY_PATH="$MODS" BOOT_EXPECT_VRAM_BYTES="$nvidia_native_tools_testboot_vram" \
 		    BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES="$nvidia_native_tools_testboot_vram_reserve" BOOT_EXPECT_SM="$nvidia_native_tools_testboot_sm" \
 		    BOOT_MEM_PROBE="$MODS/mem_probe" \
 		    BOOT_CHAN_PROBE="$MODS/chan_probe" \
+		    BOOT_LAUNCH_PROBE="$MODS/launch_probe" \
+		    BOOT_NVK_DIR="$_nvk_dir" \
 		    BOOT_CHAN_STRESS="$nvidia_native_tools_testboot_chan_stress" \
 		    BOOT_CHAN_STRESS_SECONDS="$nvidia_native_tools_testboot_chan_stress_seconds" \
 		    BOOT_PROBE_TIMEOUT="$nvidia_native_tools_testboot_probe_timeout" \
@@ -506,14 +571,21 @@ run_body()
 		guard_row nvrm-info-native "$_tl" "$_ts"
 		_dl=$(guard_env_delta "$OUT/nvrm-info.kldstat-before" "$OUT/nvrm-info.kldstat-after"); _ds=$?
 		guard_row nvrm-info-no-new-module "$_dl" "$_ds"
-		_np=$(grep -c '^PASS' "$OUT/nvrm-info/results.txt" 2> /dev/null); _nf=$(grep -c '^FAIL' "$OUT/nvrm-info/results.txt" 2> /dev/null)
+		# the NVK rows are the row nvk-nvrm-vulkan's: a failed NVK step does not fail the nvrm-info row
+		_nvkf=$(grep -c '^FAIL nvk' "$OUT/nvrm-info/results.txt" 2> /dev/null); _nvkf=${_nvkf:-0}
+		_np=$(grep -c '^PASS' "$OUT/nvrm-info/results.txt" 2> /dev/null); _nf=$(grep '^FAIL' "$OUT/nvrm-info/results.txt" 2> /dev/null | grep -vc '^FAIL nvk')
+		# boot_nvrm_info.sh exits with the number of FAIL lines: what is left after the FAIL lines
+		# (nvk and the others) is a failure that has no line (a usage error, a killed script)
+		_nrc=$((_nrc - _nvkf - ${_nf:-0}))
 		if [ "$_nrc" = 0 ] && [ "${_nf:-0}" = 0 ] && [ "${_np:-0}" -gt 0 ]; then
 			row nvrm-info pass "boot_nvrm_info.sh: $_np checks passed, 0 failed (nvrm-info/results.txt, nvrm-info.json, nvrm-info.jsonl)"
 		else
-			row nvrm-info fail "boot_nvrm_info.sh exit $_nrc: ${_np:-0} passed, ${_nf:-unknown} failed: $(grep '^FAIL' "$OUT/nvrm-info/results.txt" 2> /dev/null | head -3 | tr '\n' ';')"
+			row nvrm-info fail "boot_nvrm_info.sh exit $_nrc: ${_np:-0} passed, ${_nf:-unknown} failed: $(grep '^FAIL' "$OUT/nvrm-info/results.txt" 2> /dev/null | grep -v '^FAIL nvk' | head -3 | tr '\n' ';')"
 		fi
 		s2_memory_row || :
 		s3_channel_row || :
+		s4_launch_row || :
+		nvk_vulkan_row || :
 		# The kernel log of the whole run, the channel probe included:
 		# what the driver and the RM said about the channel is in it.
 		# The capture boot_nvrm_info.sh makes is after the probes it runs;
@@ -541,7 +613,7 @@ run_body()
 			row rm-msg-off pass "the RM message rule of this run is gone again (the value that was in the kernel environment before this run is back, or there is none)"
 		fi
 	else
-		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel rm-msg-off; do
+		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan rm-msg-off; do
 			grep -q "^{\"row\":\"$_r\"," "$OUT/results.jsonl" || row "$_r" not-run "not reached: a step before it failed (see the rows above)"
 		done
 	fi

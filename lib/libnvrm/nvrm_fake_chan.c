@@ -4,8 +4,18 @@
  *
  * nvrm_fake_chan.c - a software GPFIFO engine for the fake backend.  It reads
  * entries and pushbuffers through the fake software GPU, executes host
- * semaphore methods and pitch copies, and isolates faults to their channel.
+ * semaphore methods, pitch copies and compute launches, and isolates faults
+ * to their channel.
+ *
+ * The compute engine takes the launch the way the hardware does (a class bound
+ * with SET_OBJECT, the two memory windows set, SEND_PCAS_A naming a QMD and
+ * SEND_SIGNALING_PCAS2_B scheduling it), checks the QMD it reads, and runs
+ * exactly one program: the "store a constant to a global address" kernel of
+ * nvrm_fake_kernel.h (it reads the address and the value from the parameters
+ * in constant buffer 0, at 0x20, and writes the value).  Any other program is not executed: the channel
+ * faults, because a software GPU cannot run SASS it does not know.
  */
+#include <sys/param.h>
 #include <sys/types.h>
 
 #include <stdint.h>
@@ -17,6 +27,11 @@
 #include "nvrm_internal.h"
 #include "nvrm_methods.h"
 #include "nvrm_fake.h"
+#include <nvrm/nvrm_compute.h>
+#include <nvrm/nvrm_compute_abi.h>
+#include "nvrm_cs.h"
+#include "nvrm_fake_kernel.h"
+#include "nvrm_qmd.h"
 
 #define RUN_OK		0
 #define RUN_WAIT	1
@@ -43,6 +58,9 @@ struct nvrm_bchan {
 	uint32_t	lag_entry[LAG_DEPTH][2]; /* fetched, oldest first */
 	unsigned	fetched;	/* lag mode: entries fetched, not run */
 	fake_copy	copy;
+	uint32_t	bound[8];	/* class bound on each subchannel */
+	uint64_t	pcas_qmd;	/* SEND_PCAS_A: the QMD address */
+	int		shared_win, local_win;	/* the compute windows are set */
 	nvrm_fake_chan_counts_t counts;
 	int		stall;	/* the second doorbell of this channel does not
 				 * start the engine */
@@ -53,6 +71,7 @@ static pthread_cond_t fake_cond = PTHREAD_COND_INITIALIZER;
 static nvrm_bchan *channels;
 static unsigned next_index;
 static int manual, lag;
+static uint32_t compute_class;	/* test seam: the compute class granted (0: the default) */
 static unsigned read_fail;
 static uint64_t progress_count;
 void (*nvrm_fake_chan_event_hook)(int);
@@ -120,6 +139,17 @@ fake_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
 		    "failed (injected)");
 		return (NVRM_E_RM);
 	}
+	/* The injected refusal of a copy object on a graphics channel: what
+	 * the RM backend answers today (a channel of the graphics engines
+	 * cannot bind the copy class), so a caller that has a fallback can
+	 * be tested against it. */
+	if (fail != NULL && strcmp(fail, "nocopygraphics") == 0 &&
+	    (cfg->engines & NVRM_ENG_COPY) != 0 &&
+	    (cfg->engines & ~NVRM_ENG_COPY) != 0) {
+		snprintf(err, errlen, "fake backend: the copy class cannot be "
+		    "bound on a graphics channel (injected)");
+		return (NVRM_E_NOTSUP);
+	}
 	b = NVRM_CALLOC(1, sizeof(*b));
 	if (b == NULL) {
 		snprintf(err, errlen, "out of memory");
@@ -135,7 +165,8 @@ fake_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
 	if ((cfg->engines & NVRM_ENG_3D) != 0)
 		out->subch_class[0] = NVRM_FAKE_CLASS_3D;
 	if ((cfg->engines & NVRM_ENG_COMPUTE) != 0)
-		out->subch_class[1] = NVRM_FAKE_CLASS_COMPUTE;
+		out->subch_class[1] = compute_class != 0 ? compute_class :
+		    NVRM_FAKE_CLASS_COMPUTE;
 	if ((cfg->engines & NVRM_ENG_I2M) != 0)
 		out->subch_class[2] = NVRM_FAKE_CLASS_I2M;
 	if ((cfg->engines & NVRM_ENG_2D) != 0)
@@ -322,6 +353,7 @@ host_method(nvrm_bchan *b, unsigned subch, unsigned off, uint32_t data)
 			fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
 			return (RUN_BAD);
 		}
+		b->bound[subch] = data;
 		break;
 	case NVRM_MTHD_NOP:
 		b->counts.nops++;
@@ -439,12 +471,147 @@ copy_method(nvrm_bchan *b, unsigned off, uint32_t data)
 	return (RUN_OK);
 }
 
+/* Fields of a QMD the hardware refuses when they are zero. */
+static const nvrm_qmd_field qmd_nonzero[] = {
+	NVRM_QMD_F_GRID_WIDTH, NVRM_QMD_F_GRID_HEIGHT, NVRM_QMD_F_GRID_DEPTH,
+	NVRM_QMD_F_THREADS_X, NVRM_QMD_F_THREADS_Y, NVRM_QMD_F_THREADS_Z,
+	NVRM_QMD_F_REGISTER_COUNT
+};
+
+/* Does the hardware take this QMD?  The version, the type, a grid and a
+ * block that are not empty, registers, a program at a 128-byte boundary and
+ * a constant buffer 0 that holds the parameters. */
+static int
+qmd_ok(const uint32_t *q, uint64_t prog)
+{
+	unsigned i;
+
+	if (nvrm_qmd_get(q, NVRM_QMD_F_MAJOR_VERSION) != NVRM_QMD_VERSION_MAJOR ||
+	    nvrm_qmd_get(q, NVRM_QMD_F_QMD_TYPE) != NVRM_QMD_TYPE_GRID_CTA)
+		return (0);
+	/* Time: O(fields).  Space: O(1). */
+	for (i = 0; i < nitems(qmd_nonzero); i++)
+		if (nvrm_qmd_get(q, qmd_nonzero[i]) == 0)
+			return (0);
+	if (prog == 0 || (prog % 128) != 0)
+		return (0);
+	/* The fake GPU runs the probe's kernel, which reads the grid, the block
+	 * and one parameter from constant buffer 0 (nvrm_compute_abi.h): a QMD
+	 * with no such buffer is one this fake cannot run, so it refuses it.
+	 * The library's description check does not ask for buffer 0, because
+	 * a kernel of another program need not read it: the two are
+	 * not the same rule on purpose (the fake models this one kernel). */
+	return (nvrm_qmd_get(q, NVRM_QMD_CBUF_VALID(0)) != 0 &&
+	    nvrm_qmd_get(q, NVRM_QMD_CBUF_SIZE(0)) >=
+	    (NVRM_CB0_PARAMS + 12 + NVRM_QMD_CBUF_UNIT_BYTES - 1) /
+	    NVRM_QMD_CBUF_UNIT_BYTES);
+}
+
+/*
+ * The compute launch: read the QMD, check it and run the one kernel the fake
+ * knows.  A QMD the hardware would refuse faults the channel, with the
+ * unsupported-method error.
+ */
+static int
+compute_launch(nvrm_bchan *b)
+{
+	uint32_t q[NVRM_QMD_DWORDS], cb[(NVRM_CB0_PARAMS + 12) / 4];
+	uint8_t code[sizeof(nvrm_fake_store_const_code)];
+	uint64_t prog, cb_addr, target;
+	uint32_t value;
+
+	if (!b->shared_win || !b->local_win) {
+		fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+		return (RUN_BAD);
+	}
+	/* SEND_PCAS_A holds the address shifted by 8: the QMD is 256-byte
+	 * aligned by construction.  An address that is not mapped faults the
+	 * channel in gpu_read(). */
+	if (gpu_read(b, b->pcas_qmd, q, sizeof(q)) != 0)
+		return (RUN_BAD);
+	prog = (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_LOWER) |
+	    (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_UPPER) << 32)) <<
+	    NVRM_QMD_PROGRAM_SHIFT;
+	if (!qmd_ok(q, prog)) {
+		fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+		return (RUN_BAD);
+	}
+	if (gpu_read(b, prog, code, sizeof(code)) != 0)
+		return (RUN_BAD);
+	if (memcmp(code, nvrm_fake_store_const_code, sizeof(code)) != 0) {
+		fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+		return (RUN_BAD);
+	}
+	cb_addr = (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_LOWER(0)) |
+	    (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_UPPER(0)) << 32)) <<
+	    NVRM_QMD_CBUF_ADDR_SHIFT;
+	if (gpu_read(b, cb_addr, cb, sizeof(cb)) != 0)
+		return (RUN_BAD);
+	target = (uint64_t)cb[NVRM_CB0_PARAMS / 4] |
+	    ((uint64_t)cb[NVRM_CB0_PARAMS / 4 + 1] << 32);
+	value = cb[NVRM_CB0_PARAMS / 4 + 2];
+	if (gpu_write(b, target, &value, sizeof(value)) != 0)
+		return (RUN_BAD);
+	b->counts.launches++;
+	progress();
+	return (RUN_OK);
+}
+
+/* A method the compute engine implements is refused while its class is not
+ * bound on the subchannel (the hardware refuses any method of an unbound
+ * subchannel; the fake knows the few it implements and ignores the others). */
+static int
+compute_bound(nvrm_bchan *b)
+{
+	if (b->bound[NVRM_SUBCH_COMPUTE] == b->granted[NVRM_SUBCH_COMPUTE])
+		return (RUN_OK);
+	fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
+	return (RUN_BAD);
+}
+
+static int
+compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
+{
+	int rc;
+
+	switch (off) {
+	case NVRM_CMTHD_SHARED_WINDOW_A:
+	case NVRM_CMTHD_SHARED_WINDOW_B:
+		rc = compute_bound(b);
+		b->shared_win = 1;
+		return (rc);
+	case NVRM_CMTHD_LOCAL_WINDOW_A:
+	case NVRM_CMTHD_LOCAL_WINDOW_B:
+		rc = compute_bound(b);
+		b->local_win = 1;
+		return (rc);
+	case NVRM_CMTHD_SEND_PCAS_A:
+		rc = compute_bound(b);
+		b->pcas_qmd = (uint64_t)data << 8;
+		return (rc);
+	case NVRM_CMTHD_SEND_SIGNALING_PCAS2_B:
+		rc = compute_bound(b);
+		if (rc == RUN_OK && data == NVRM_PCAS_INVALIDATE_COPY_SCHEDULE)
+			return (compute_launch(b));
+		if (rc == RUN_OK)
+			b->counts.ignored++;
+		return (rc);
+	default:
+		b->counts.ignored++;
+		break;
+	}
+	return (RUN_OK);
+}
+
 static int
 run_method(nvrm_bchan *b, unsigned subch, unsigned off, uint32_t data)
 {
 	b->counts.methods++;
 	if (off < 0x100)
 		return (host_method(b, subch, off, data));
+	if (subch == NVRM_SUBCH_COMPUTE &&
+	    nvrm_cs_class_find(b->granted[subch]) != NULL)
+		return (compute_method(b, off, data));
 	if (subch == 4 && b->granted[4] == NVRM_FAKE_CLASS_COPY)
 		return (copy_method(b, off, data));
 	b->counts.ignored++;
@@ -691,6 +858,12 @@ nvrm_fake_chan_fault(nvrm_chan *ch, uint32_t code)
 	pthread_mutex_lock(&fake_lock);
 	fault(ch->b, code);
 	pthread_mutex_unlock(&fake_lock);
+}
+
+void
+nvrm_fake_chan_compute_class(uint32_t cls)
+{
+	compute_class = cls;
 }
 
 nvrm_fake_chan_counts_t

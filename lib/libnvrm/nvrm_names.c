@@ -89,6 +89,8 @@ static const struct cn_name_entry names[NVRM_E__COUNT + NVRM_R__COUNT] = {
 	    "the version string has no readable numeric scheme"),
 	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_VERSION_INCONSISTENT, "version_inconsistent",
 	    "the kernel module version sysctls disagree with its version string"),
+	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_FAMILY_NO_VALUE, "family_has_no_value",
+	    "the GPU family is known but has no value of this kind"),
 };
 
 const char *

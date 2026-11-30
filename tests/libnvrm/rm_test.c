@@ -75,6 +75,215 @@ info0(nvrm_ctx *ctx)
 
 /* ---- tests -------------------------------------------------------------- */
 
+/* One more sysctl of the table. */
+static void
+set_sys(int slot, const char *key, const char *val, int err)
+{
+	K.in.sys[slot].key = key;
+	K.in.sys[slot].val = val;
+	K.in.sys[slot].err = err;
+}
+
+/* The PCI function: one test per way the location can be missing or wrong. */
+static void
+check_function(const char *what, int want_reason, uint64_t want_value)
+{
+	nvrm_ctx *ctx;
+	const nvrm_device_info *i;
+	typeof(K.in) in = K.in;
+	char err[300];
+	int rc;
+
+	/* a fresh kernel for each run, with the inputs the caller set */
+	reset_kernel();
+	K.in = in;
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK_EQ(rc, NVRM_OK);
+	i = info0(ctx);
+	if (i->pci_function.reason != want_reason ||
+	    (want_reason == NVRM_R_NONE && i->pci_function.value != want_value))
+		printf("  pci_function (%s): reason %d (want %d) value %ju\n",
+		    what, i->pci_function.reason, want_reason,
+		    (uintmax_t)i->pci_function.value);
+	CHECK_EQ(i->pci_function.reason, want_reason);
+	if (want_reason == NVRM_R_NONE)
+		CHECK_EQ(i->pci_function.value, want_value);
+	/* nothing else about the device depends on it */
+	CHECK(NVRM_HAVE(i->pci_bus));
+	CHECK(NVRM_HAVE(i->uuid));
+	if (K.bad)
+		printf("  kernel refused: %s\n", K.badmsg);
+	CHECK_EQ(K.bad, 0);
+	nvrm_close(ctx);
+}
+
+/* Where the location is: nvidia attaches under vgapci and its own %location
+ * is empty (the strings of the GB10 host this was found on). */
+static void
+test_pci_function_parent(void)
+{
+	/* the real host: unit 1, empty location, parent vgapci1; two other
+	 * vgapci units (an AMD card, an ASPEED one) are no GPU of ours */
+	reset_kernel();
+	K.in.card_domain = 13;
+	K.in.card_bus = 1;
+	K.in.unit_loc[1] = "";
+	K.in.unit_loc[2] = NULL;
+	set_sys(0, "dev.nvidia.1.%parent", "vgapci1", 0);
+	set_sys(1, "dev.vgapci.1.%location",
+	    "slot=0 function=0 dbsf=pci13:1:0:0", 0);
+	set_sys(2, "dev.vgapci.0.%location",
+	    "slot=0 function=0 dbsf=pci12:3:0:0", 0);
+	set_sys(3, "dev.vgapci.2.%location",
+	    "slot=0 function=0 dbsf=pci4:2:0:0", 0);
+	check_function("the real host", NVRM_R_NONE, 0);
+	/* the unit's own location wins over its parent's */
+	K.in.unit_loc[1] = "slot=0 function=2 dbsf=pci13:1:0:2";
+	check_function("own location first", NVRM_R_NONE, 2);
+
+	/* only a read that returned text counts as a location read */
+	reset_kernel();
+	K.in.unit_loc[2] = NULL;
+	K.in.sys[0].key = NULL;
+	K.in.sys[1].key = NULL;
+	check_function("nothing to read", NVRM_R_OS_NOT_REPORTED, 0);
+	CHECK_EQ(K.saw_unit_loc, 0);
+	/* an empty location and no parent to ask: not reported */
+	reset_kernel();
+	K.in.sys[0].key = NULL;
+	check_function("no %parent", NVRM_R_OS_NOT_REPORTED, 0);
+	set_sys(0, "dev.nvidia.2.%parent", "", 0);
+	check_function("empty %parent", NVRM_R_OS_NOT_REPORTED, 0);
+
+	/* a parent that cannot be read, or has no location to give */
+	reset_kernel();
+	set_sys(0, "dev.nvidia.2.%parent", "vgapci1", 0);
+	set_sys(1, "dev.vgapci.1.%location", NULL, EIO);
+	check_function("parent location read fails", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(1, "dev.vgapci.1.%location", "slot=0 function=3", 0);
+	check_function("parent location has no dbsf", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(1, NULL, NULL, 0);		/* no dev.vgapci.1 at all */
+	check_function("parent does not exist", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(1, "dev.vgapci.1.%location", "", 0);
+	check_function("parent location empty, no grandparent",
+	    NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(0, "dev.nvidia.2.%parent", NULL, EIO);
+	check_function("%parent read fails", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(0, "dev.nvidia.2.%parent", "vgapci", 0);	/* no unit number */
+	check_function("parent without a unit number", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(0, "dev.nvidia.2.%parent", "vgapci-", 0);	/* ends in a symbol */
+	check_function("parent ends in a symbol", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(0, "dev.nvidia.2.%parent", "7", 0);		/* no name */
+	check_function("parent without a name", NVRM_R_VALUE_UNUSABLE, 0);
+	set_sys(0, "dev.nvidia.2.%parent",
+	    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1", 0);
+	/* 65 characters: it is read whole (the buffer holds NVRM_STR_MAX) and
+	 * only split_devname's size check refuses it (its node holds 48) */
+	check_function("parent name too long", NVRM_R_VALUE_UNUSABLE, 0);
+
+	/* one parent is the cap: a location two parents up is not looked for */
+	reset_kernel();
+	set_sys(0, "dev.nvidia.2.%parent", "bus1", 0);
+	set_sys(1, "dev.bus.1.%location", "", 0);
+	set_sys(2, "dev.bus.1.%parent", "bus2", 0);
+	set_sys(3, "dev.bus.2.%location", "slot=0 dbsf=pci0:13:0:6", 0);
+	check_function("location two parents up", NVRM_R_VALUE_UNUSABLE, 0);
+	/* an empty location and an empty %parent one parent up */
+	set_sys(2, "dev.bus.1.%parent", "", 0);
+	check_function("empty %parent of the parent", NVRM_R_VALUE_UNUSABLE, 0);
+	/* a parent named as a path of nodes is not a device name */
+	reset_kernel();
+	set_sys(0, "dev.nvidia.2.%parent", "a.b1", 0);
+	check_function("parent named as a path", NVRM_R_VALUE_UNUSABLE, 0);
+
+	/* a unit with no location and no parent may be the card: a lone match
+	 * beside it is not trusted, no match is "not reported" */
+	reset_kernel();
+	K.in.unit_loc[2] = "";
+	K.in.sys[0].key = NULL;
+	K.in.unit_loc[4] = "slot=0 function=5 dbsf=pci0:13:0:5";
+	check_function("a unit with no location beside a match",
+	    NVRM_R_VALUE_UNUSABLE, 0);
+}
+
+static void
+test_pci_function(void)
+{
+	/* source unavailable: no dev.nvidia unit has a location at all */
+	reset_kernel();
+	K.in.unit_loc[2] = NULL;
+	check_function("no unit", NVRM_R_OS_NOT_REPORTED, 0);
+
+	/* unit mismatch: each of domain, bus and slot differs in turn, and the
+	 * unit that matches is not the first nor the last unit */
+	reset_kernel();
+	K.in.unit_loc[0] = "slot=0 function=1 dbsf=pci1:13:0:1";
+	K.in.unit_loc[1] = "slot=0 function=1 dbsf=pci0:14:0:1";
+	K.in.unit_loc[2] = "slot=1 function=1 dbsf=pci0:13:1:1";
+	check_function("only other devices", NVRM_R_OS_NOT_REPORTED, 0);
+	K.in.unit_loc[3] = "slot=0 function=5 dbsf=pci0:13:0:5";
+	check_function("the match among others", NVRM_R_NONE, 5);
+
+	/* more than one unit at the slot: two functions of one device */
+	reset_kernel();
+	K.in.unit_loc[4] = "slot=0 function=1 dbsf=pci0:13:0:1";
+	check_function("two units at the slot", NVRM_R_VALUE_UNUSABLE, 0);
+
+	/* a unit whose location cannot be parsed might have been the card */
+	reset_kernel();
+	K.in.unit_loc[2] = "slot=0 function=3";			/* no dbsf */
+	check_function("no dbsf", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[5] = "dbsf=pci0:13:0:oops";
+	check_function("two malformed units", NVRM_R_VALUE_UNUSABLE, 0);
+	reset_kernel();
+	K.in.unit_loc[5] = "dbsf=pci0:13:0:oops";
+	check_function("malformed unit, one match", NVRM_R_VALUE_UNUSABLE, 0);
+
+	/* a location read that fails for any reason but "no such unit": the
+	 * card's own unit, then another unit beside a good match */
+	reset_kernel();
+	K.in.unit_loc[2] = NULL;
+	K.in.unit_err[2] = EIO;
+	check_function("card unit read fails (EIO)", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_err[2] = ENOMEM;			/* a location longer than the buffer */
+	check_function("card unit read fails (ENOMEM)", NVRM_R_VALUE_UNUSABLE, 0);
+	reset_kernel();
+	K.in.unit_err[4] = EPERM;
+	check_function("other unit read fails beside a match", NVRM_R_VALUE_UNUSABLE, 0);
+	reset_kernel();
+	K.in.unit_err[4] = ENOENT;			/* ENOENT is an absent unit */
+	check_function("ENOENT is no unit", NVRM_R_NONE, 3);
+
+	/* the key is a whole word */
+	reset_kernel();
+	K.in.unit_loc[2] = "xdbsf=pci0:13:0:3";
+	check_function("key inside a longer word", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[2] = "slot=0 dbsf=pci0:13:0:3";
+	check_function("key after a space", NVRM_R_NONE, 3);
+
+	/* the malformed shapes: each is rejected, none is read as a number */
+	reset_kernel();
+	K.in.unit_loc[2] = NULL;
+	K.in.unit_loc[0] = "dbsf=pci:13:0:3";			/* empty domain */
+	check_function("empty field", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0";			/* three fields */
+	check_function("three fields", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0.13.0.3";			/* wrong separator */
+	check_function("separator", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0:3x";			/* trailing junk */
+	check_function("trailing junk", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0:99999999999";		/* over 32 bits */
+	check_function("too large", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0:99999999999999999999999999";	/* ERANGE */
+	check_function("out of range", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:-13:0:3";			/* a sign */
+	check_function("signed", NVRM_R_VALUE_UNUSABLE, 0);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0:3 pnpinfo=x";		/* more after a space */
+	check_function("space after", NVRM_R_NONE, 3);
+	K.in.unit_loc[0] = "dbsf=pci0:13:0:";			/* nothing after : */
+	check_function("empty last field", NVRM_R_VALUE_UNUSABLE, 0);
+}
+
 static void
 test_happy(void)
 {
@@ -97,8 +306,12 @@ test_happy(void)
 	i = info0(ctx);
 	t_check_common_device(i);
 	CHECK_EQ(i->pci_bus.value, 13);
-	CHECK(!NVRM_HAVE(i->pci_function));	/* the OS layer does not say */
-	CHECK_EQ(i->pci_function.reason, NVRM_R_OS_NOT_REPORTED);
+	/* the function comes from the unit at the card's location (unit 2,
+	 * function 3 in the scripted kernel), live: not assumed 0 */
+	CHECK(NVRM_HAVE(i->pci_function));
+	CHECK_EQ(i->pci_function.value, 3);
+	CHECK_EQ(i->pci_function.source, NVRM_S_OS);
+	CHECK(K.saw_unit_loc > 0);
 	CHECK_EQ(i->pci_revision.value, 0xa1);
 	CHECK_EQ(i->rm_gpu_id.value, 0x0d00);
 	CHECK_STR(i->uuid.value, "GPU-11111111-2222-4333-8444-555555555555");
@@ -1047,12 +1260,92 @@ test_running_reason_ids(void)
 	CHECK_EQ(be.running.reason, NVRM_R_NONE);
 }
 
+/* The engine information, the names and the video memory: what the RM
+ * answers for them. */
+static void
+test_engine_info(void)
+{
+	nvrm_ctx *ctx;
+	const nvrm_device_info *i;
+	char err[300];
+	int rc;
+
+	reset_kernel();
+	ctx = enum_rm(&rc, err, sizeof(err));
+	i = info0(ctx);
+	/* the marketing name of the GPU */
+	CHECK_STR(i->device_name.value, "NVIDIA Test Graphics Adapter");
+	CHECK(i->device_name.source == NVRM_S_RM);
+	/* the engine limits */
+	CHECK_EQ(i->max_warps_per_mp.value, 48);
+	CHECK_EQ(i->mp_per_tpc.value, 2);
+	/* the zcull information */
+	CHECK_EQ(i->zcull_width_align_pixels.value, 64);
+	CHECK_EQ(i->zcull_height_align_pixels.value, 32);
+	CHECK_EQ(i->zcull_aliquot_total.value, 1024);
+	CHECK_EQ(i->zcull_region_multiplier.value, 64);
+	CHECK_EQ(i->zcull_region_header_bytes.value, 32);
+	CHECK_EQ(i->zcull_subregion_header_bytes.value, 16);
+	/* the cache line the OS layer reports */
+	CHECK_EQ(i->nc_flush_granularity.value, 64);
+	CHECK(i->nc_flush_granularity.source == NVRM_S_OS);
+	/* the video memory */
+	CHECK_EQ(i->vram_free.value, 12ULL << 30);
+	CHECK_EQ(i->vram_used.value, 4ULL << 30);
+	CHECK(i->vram_used.source == NVRM_S_DERIVED);
+	nvrm_close(ctx);
+
+	/* a cache line of zero: the page size is the safe answer */
+	reset_kernel();
+	K.fn_cache_line = 0;
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK_EQ(info0(ctx)->nc_flush_granularity.value,
+	    (uint64_t)getpagesize());
+	nvrm_close(ctx);
+
+	/* no cache line at all: the page size is the safe answer */
+	reset_kernel();
+	K.fn_cache_line = -1;
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK_EQ(info0(ctx)->nc_flush_granularity.value,
+	    (uint64_t)getpagesize());
+	nvrm_close(ctx);
+
+	/* the name control fails */
+	reset_kernel();
+	K.fail_name = 1;
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK(!NVRM_HAVE(info0(ctx)->device_name));
+	CHECK_EQ(info0(ctx)->device_name.reason, NVRM_R_RM_UNSUPPORTED);
+	nvrm_close(ctx);
+
+	/* an empty name is not a name */
+	reset_kernel();
+	K.device_name = "";
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK(!NVRM_HAVE(info0(ctx)->device_name));
+	CHECK_EQ(info0(ctx)->device_name.reason, NVRM_R_RM_FAILED);
+	nvrm_close(ctx);
+
+	/* the zcull control fails */
+	reset_kernel();
+	K.fail_zcull = 1;
+	ctx = enum_rm(&rc, err, sizeof(err));
+	CHECK(!NVRM_HAVE(info0(ctx)->zcull_width_align_pixels));
+	CHECK_EQ(info0(ctx)->zcull_width_align_pixels.reason,
+	    NVRM_R_RM_UNSUPPORTED);
+	CHECK(!NVRM_HAVE(info0(ctx)->zcull_subregion_header_bytes));
+	nvrm_close(ctx);
+}
+
 int
 main(void)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	nvrm_rm_set_sys(&scripted);
 	test_happy();
+	test_pci_function();
+	test_pci_function_parent();
 	test_device_versions();
 	test_versions();
 	test_fork_close();
@@ -1065,5 +1358,6 @@ main(void)
 	test_least_privilege();
 	test_misc();
 	test_running_reason_ids();
+	test_engine_info();
 	return (t_done("rm_test"));
 }

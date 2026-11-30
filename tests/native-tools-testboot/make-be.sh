@@ -5,7 +5,7 @@
 # make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only
 # (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
 #
-# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-o COPYOUT]
+# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-d DRM_KO] [-c CHAN_STRESS]
 #                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
@@ -13,9 +13,15 @@
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
 #                 next free SEQ
 #   -m STAGEDIR   the staged build (default $GB10_WORK/logs/native-tools/stage): nvidia_gsp_ga10x_fw.ko,
-#                 nvidia.ko, nvidia-modeset.ko, nvrm-info, libnvrm.so.1, mem_probe and chan_probe, built from
+#                 nvidia.ko, nvidia-modeset.ko, nvrm-info, libnvrm.so.1, mem_probe, chan_probe and launch_probe, built from
 #                 nvidia-gb10-freebsd main
-#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): seven lines SHA256 (name) = <64 hex>
+#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>
+#   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
+#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
+#                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
+#                 hash and is a FreeBSD-branded ELF; they are installed into the new directory
+#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary and the compute
+#                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
 #   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
@@ -108,7 +114,8 @@ PROBE_TIMEOUT=120
 UVMKO=
 DRMKO=
 ACTIVATE=0
-FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe"
+NVKDIR=
+FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA).
 # The list is the one of guard.sh (GUARD_FORBID_RE), so the guard, this script and check-be.sh agree on it.
 FORBID_RE=$GUARD_FORBID_RE
@@ -125,6 +132,7 @@ while [ $# -gt 0 ]; do
 	-n) need "$1" "$#"; SEQ=$2; shift 2 ;;
 	-m) need "$1" "$#"; STAGE=$2; STAGE_GIVEN=1; shift 2 ;;
 	-s) need "$1" "$#"; SHAFILE=$2; SHAFILE_GIVEN=1; shift 2 ;;
+	-K) need "$1" "$#"; [ -d "$2" ] || usage "the NVK build $2 is not a directory"; NVKDIR=$2; shift 2 ;;
 	-o) need "$1" "$#"; COPYOUT=$2; COPYOUT_GIVEN=1; shift 2 ;;
 	-V) need "$1" "$#"; VRAM=$2; shift 2 ;;
 	-R) need "$1" "$#"; RESERVE=$2; shift 2 ;;
@@ -256,7 +264,7 @@ done
 # 2. the staged build
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
 [ -f "$SHAFILE" ] || { echo "make-be.sh: no hash list $SHAFILE" >&2; exit 1; }
-[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 7 ] || { echo "make-be.sh: $SHAFILE must hold exactly seven SHA256 lines: $FILES" >&2; exit 1; }
+[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 8 ] || { echo "make-be.sh: $SHAFILE must hold exactly eight SHA256 lines: $FILES" >&2; exit 1; }
 for _f in $FILES; do
 	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
 	[ -f "$STAGE/$_f" ] || { echo "make-be.sh: missing $STAGE/$_f" >&2; exit 1; }
@@ -274,10 +282,19 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	_l=$(guard_undef "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_k: depends on $(printf '%s\n' "$_d" | tr '\n' ' ')"
 done
-for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe; do
+for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_f: ${_l#* }"
 done
+# the NVK build (-K): the hash list, every file, and the files that are needed (guard_nvk_stage)
+NVKFILES=
+if [ -n "$NVKDIR" ]; then
+	NVKFILES=$(guard_nvk_stage "$NVKDIR") || { echo "make-be.sh: ${NVKFILES#* }" >&2; exit 1; }
+	# one path per line, read as it is (a "for _f in $NVKFILES" would split a name and expand a "*")
+	while IFS= read -r _f; do echo "native nvk/$_f: checked against $NVKDIR/SHA256.txt"; done <<EOF
+$NVKFILES
+EOF
+fi
 
 # 3. the rows that cannot run natively, with their evidence: first line the status, then the detail
 SR=$SCRATCH/static-rows
@@ -482,10 +499,22 @@ MODS=$MNT/boot/modules.nvnative-test
 [ ! -e "$MODS" ] || { echo "make-be.sh: $MODS already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$MODS"
 for _f in $FILES; do
-	case $_f in nvrm-info | mem_probe | chan_probe) _m=0555 ;; *) _m=0444 ;; esac
+	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe) _m=0555 ;; *) _m=0444 ;; esac
 	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
 	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
 done
+if [ -n "$NVKDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/nvk"
+	while IFS= read -r _f; do
+		run install -d $ROOTOWN -m 0755 "$MODS/nvk/$(dirname "$_f")"
+		run install $ROOTOWN -m 0555 "$NVKDIR/$_f" "$MODS/nvk/$_f"
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" { print $4 }' "$NVKDIR/SHA256.txt")
+		[ "$(sha256 -q "$MODS/nvk/$_f")" = "$_w" ] || { echo "make-be.sh: nvk/$_f differs after the copy" >&2; exit 1; }
+	done <<EOF
+$NVKFILES
+EOF
+	run install $ROOTOWN -m 0444 "$NVKDIR/SHA256.txt" "$MODS/nvk/SHA256.txt"
+fi
 KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 [ ! -e "$KROOT" ] || { echo "make-be.sh: $KROOT already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$KROOT" "$KROOT/repo" "$KROOT/static-rows" "$MNT/usr/local/sbin" "$MNT/usr/local/etc/rc.d" "$MNT/etc/rc.conf.d" "$MNT/var/db"

@@ -1373,6 +1373,31 @@ test_create_failures(void)
 	    "(injected)") != NULL);
 	check_live_stats(cl, &baseline);
 
+	/* the injected refusal of the copy class on a graphics channel: a
+	 * graphics channel with the copy engine is refused with
+	 * NVRM_E_NOTSUP, and the same engines without the copy engine, and
+	 * the copy engine alone, are not */
+	{
+		nvrm_chan_params gp = { .size = sizeof(gp),
+		    .engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE | NVRM_ENG_COPY };
+
+		setenv("NVRM_FAKE_FAIL", "nocopygraphics", 1);
+		ch = (nvrm_chan *)(uintptr_t)1;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_E_NOTSUP);
+		CHECK(ch == NULL);
+		CHECK(strstr(nvrm_client_errmsg(cl), "cannot be bound on a "
+		    "graphics channel (injected)") != NULL);
+		check_live_stats(cl, &baseline);
+		gp.engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		gp.engines = NVRM_ENG_COPY;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		unsetenv("NVRM_FAKE_FAIL");
+		check_live_stats(cl, &baseline);
+	}
+
 	/* another injected failure does not refuse the create: only the
 	 * channel-create mode does */
 	setenv("NVRM_FAKE_FAIL", "nogpu", 1);
@@ -3403,6 +3428,115 @@ test_errmsg_race(void)
 	teardown(cl);
 }
 
+/*
+ * The one lock order: a channel's lock, then the client's lock (errlock).
+ * Thread F takes the channel's lock and then the client's, the way every
+ * failing channel call does (nvrm_client_fail() under the channel's lock);
+ * thread C makes and destroys another channel of the same client and
+ * allocates and frees memory, which hold the client's lock for the whole call
+ * and never take a channel's lock.  A barrier starts both at once; each is
+ * given a deadline, because a lock cycle between them is a hang, not a
+ * failure the test could count.
+ *
+ * What the test cannot do is destroy the very channel whose lock the other
+ * thread holds: the handle is gone after the destroy, and the other thread's
+ * unlock would be a use after free.  That nvrm_chan_destroy() and
+ * nvrm_client_close() take no channel's lock is therefore a property of their
+ * code (nvrm_internal.h), and the test pins the order of the calls that can
+ * run side by side.
+ */
+typedef struct order_arg {
+	nvrm_client		*cl;
+	nvrm_chan		*ch;
+	pthread_barrier_t	*bar;
+	int			done;
+	unsigned		bad;
+} order_arg;
+
+#define ORDER_ROUNDS	300		/* of the client thread; the failing thread runs four times as many */
+#define ORDER_FAIL_ROUNDS	(4 * ORDER_ROUNDS)
+#define ORDER_DEADLINE_MS	10000	/* a cycle is a hang: this is how long to wait for one */
+#define SHORT_WAIT_NS	1000000ULL
+
+static void *
+order_fail_thread(void *arg)
+{
+	order_arg *a = arg;
+	unsigned i;
+
+	(void)pthread_barrier_wait(a->bar);
+	for (i = 0; i < ORDER_FAIL_ROUNDS; i++) {
+		/* a real failing channel call: the wait for a point that was
+		 * never submitted fails under the channel's lock and writes the
+		 * client's message (the client's lock, taken second) */
+		if (nvrm_chan_wait(a->ch, 1000000, SHORT_WAIT_NS) != NVRM_E_INVAL)
+			a->bad++;
+		/* and the same order made by hand, one call to the client's
+		 * message from inside the channel's lock */
+		(void)pthread_mutex_lock(&a->ch->lock);
+		(void)nvrm_client_fail(a->cl, NVRM_E_INVAL, "round %u", i);
+		(void)pthread_mutex_unlock(&a->ch->lock);
+	}
+	__atomic_store_n(&a->done, 1, __ATOMIC_RELEASE);
+	return (NULL);
+}
+
+static void *
+order_client_thread(void *arg)
+{
+	order_arg *a = arg;
+	nvrm_mem_params mp = { .kind = NVRM_MEM_SYSMEM, .bytes = 4096 };
+	nvrm_chan_params cp = { .engines = NVRM_ENG_COMPUTE, .entries = 8 };
+	unsigned i;
+
+	(void)pthread_barrier_wait(a->bar);
+	for (i = 0; i < ORDER_ROUNDS; i++) {
+		nvrm_chan *c2 = NULL;
+		nvrm_mem *m = NULL;
+
+		if (nvrm_chan_create(a->cl, &cp, &c2) == NVRM_OK)
+			nvrm_chan_destroy(c2);
+		if (nvrm_mem_alloc(a->cl, &mp, &m) == NVRM_OK)
+			nvrm_mem_free(m);
+	}
+	__atomic_store_n(&a->done, 1, __ATOMIC_RELEASE);
+	return (NULL);
+}
+
+static void
+test_lock_order(void)
+{
+	order_arg f, c;
+	pthread_barrier_t bar;
+	pthread_t tf, tc;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	unsigned i;
+
+	setup();
+	cl = open_client();
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(pthread_barrier_init(&bar, NULL, 2), 0);
+	f = (order_arg){ .cl = cl, .ch = ch, .bar = &bar };
+	c = (order_arg){ .cl = cl, .ch = ch, .bar = &bar };
+	CHECK_EQ(pthread_create(&tf, NULL, order_fail_thread, &f), 0);
+	CHECK_EQ(pthread_create(&tc, NULL, order_client_thread, &c), 0);
+	for (i = 0; i < ORDER_DEADLINE_MS && (!__atomic_load_n(&f.done, __ATOMIC_ACQUIRE) ||
+	    !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE)); i++)
+		usleep(1000);
+	if (!__atomic_load_n(&f.done, __ATOMIC_ACQUIRE) ||
+	    !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE)) {
+		CHECK(0 && "lock cycle: the channel and the client calls hang");
+		exit(1);
+	}
+	CHECK_EQ(pthread_join(tf, NULL), 0);
+	CHECK_EQ(pthread_join(tc, NULL), 0);
+	CHECK_EQ(pthread_barrier_destroy(&bar), 0);
+	CHECK_EQ(f.bad, 0);	/* every failing call failed the way it should */
+	nvrm_chan_destroy(ch);
+	teardown(cl);
+}
+
 /* NVRM_TEST_ONLY=name runs the one test test_name (the ThreadSanitizer run
  * of the message lock uses errmsg_race); without it every test runs. */
 #define RUN(fn) do { \
@@ -3587,6 +3721,7 @@ run_review_tests(const char *only)
 	RUN(test_copy);
 	RUN(test_lifetime);
 	RUN(test_errmsg_race);
+	RUN(test_lock_order);
 	RUN(test_chan_alloc);
 }
 

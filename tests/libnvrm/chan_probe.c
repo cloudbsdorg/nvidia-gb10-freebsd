@@ -31,6 +31,7 @@
 #include <nvrm/nvrm_chan.h>
 
 #include "probe_util.h"
+#include "probe_report.h"
 
 #define KiB	(1024ULL * 1024)
 
@@ -53,7 +54,7 @@
 #define STRESS_DEFAULT		100000ULL
 #define STRESS_SECONDS_DEFAULT	300ULL
 #define RELEASE_PAYLOAD		0x0000600d0000600dULL
-#define MAX_GPUS		16
+#define MAX_GPUS		NVRM_MAX_GPUS
 #define MAX_STEPS		16
 #define DETAIL_LEN		512
 /*
@@ -83,18 +84,9 @@ typedef struct probe_mem {
 	void		*cpu;
 } probe_mem;
 
-/* One step of the probe: its name, its verdict and the detail of the line. */
-typedef struct step_rec {
-	char	name[24];
-	char	status[8];
-	char	detail[DETAIL_LEN];
-} step_rec;
-
 /* What one GPU was measured: the steps, the latency and the stress. */
 typedef struct gpu_rec {
-	char	pci[32];
-	step_rec	steps[MAX_STEPS];
-	unsigned	nsteps;
+	PROBE_GPU_COMMON;
 	uint64_t	lat_p50, lat_p99, lat_max;
 	uint64_t	st_done, st_planned, st_seconds;
 } gpu_rec;
@@ -113,95 +105,25 @@ typedef struct gpu_ctx {
 	unsigned	submits;	/* the submits done so far */
 } gpu_ctx;
 
+#define NOT_REACHED(from, cleanup_too)				\
+	probe_not_reached(step_names, sizeof(step_names) / sizeof(step_names[0]), \
+	    (from), (cleanup_too))
+
 static const char *const step_names[] = {
 	"create", "release", "latency", "stress", "isolation", "cleanup"
 };
 
 static const uint8_t zeros[FRAME_BYTES];
 
-static int fails;
-static int json_mode;
-static char gpu_name[64];
 static gpu_rec gpus[MAX_GPUS];
 static unsigned ngpus;
-static gpu_rec *cur;
+/* the record of the GPU being measured (the common prefix is the reporter's) */
+#define cur ((gpu_rec *)probe_cur)
 /* The timeout of every wait, and the deadline of every step: both are set
  * from the environment, and both have a default, so that no wait and no
  * step can hold a test boot open. */
 static uint64_t wait_ns = WAIT_TIMEOUT_DEFAULT_NS;
 static uint64_t step_ns = STEP_SECONDS_DEFAULT * 1000000000ULL;
-
-/* Order of the samples, for the percentiles. */
-static int
-cmp_u64(const void *a, const void *b)
-{
-	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
-
-	return (x < y ? -1 : x > y ? 1 : 0);
-}
-
-/* One step of the probe, kept for the JSON document. */
-static void
-record(const char *name, const char *status, const char *detail)
-{
-	step_rec *s;
-
-	if (cur == NULL || cur->nsteps >= MAX_STEPS)
-		return;
-	s = &cur->steps[cur->nsteps++];
-	snprintf(s->name, sizeof(s->name), "%s", name);
-	snprintf(s->status, sizeof(s->status), "%s", status);
-	snprintf(s->detail, sizeof(s->detail), "%s", detail);
-}
-
-/* One line of the output: the verdict of a step and its detail. */
-static int
-step(int ok, const char *what, const char *fmt, ...)
-{
-	va_list ap;
-	char detail[DETAIL_LEN];
-
-	va_start(ap, fmt);
-	(void)vsnprintf(detail, sizeof(detail), fmt, ap);
-	va_end(ap);
-	if (!json_mode)
-		printf("%s %s %s: %s\n", ok ? "PASS" : "FAIL", gpu_name, what,
-		    detail);
-	record(what, ok ? "pass" : "fail", detail);
-	fails += !ok;
-	return (ok);
-}
-
-/* One line of the output that tells, it does not judge. */
-static void
-info_line(const char *what, const char *fmt, ...)
-{
-	va_list ap;
-	char detail[DETAIL_LEN];
-
-	va_start(ap, fmt);
-	(void)vsnprintf(detail, sizeof(detail), fmt, ap);
-	va_end(ap);
-	if (!json_mode)
-		printf("INFO %s %s: %s\n", gpu_name, what, detail);
-	record(what, "info", detail);
-}
-
-/* The steps after the one that failed: they are not reached. */
-static void
-not_reached(const char *from, int cleanup_too)
-{
-	unsigned i;
-	int seen = 0;
-
-	/* Time: O(1) (six names); Space: O(1). */
-	for (i = 0; i < sizeof(step_names) / sizeof(step_names[0]); i++) {
-		if (seen && (cleanup_too || strcmp(step_names[i], "cleanup") != 0))
-			step(0, step_names[i], "not reached");
-		if (!seen && strcmp(step_names[i], from) == 0)
-			seen = 1;
-	}
-}
 
 /* The header of a method: the subchannel, the method, the count and the op. */
 static uint32_t
@@ -209,24 +131,6 @@ method_header(unsigned subch, unsigned method, unsigned count, unsigned op)
 {
 	return (((method >> 2) & 0xfffU) | ((subch & 7U) << 13) |
 	    ((count & 0x1fffU) << 16) | ((op & 7U) << 29));
-}
-
-/* The class bound to each subchannel, the nonzero ones only: "1=3 2=5". */
-static const char *
-subch_classes(const nvrm_chan_info *info)
-{
-	static char buf[128];
-	size_t n = 0;
-	unsigned i;
-
-	/* Time: O(1) (eight subchannels); Space: O(1) (a fixed buffer). */
-	for (i = 0; i < 8 && n < sizeof(buf); i++) {
-		if (info->subch_class[i] == 0)
-			continue;
-		n += (size_t)snprintf(buf + n, sizeof(buf) - n, "%s%u=%u",
-		    n != 0 ? " " : "", i, info->subch_class[i]);
-	}
-	return (buf[0] == '\0' ? "none" : buf);
 }
 
 /* The channel status, in one string: the fields nvrm_chan_status holds. */
@@ -252,7 +156,7 @@ static int
 mem_setup(nvrm_client *cl, probe_mem *m, uint64_t bytes, uint32_t map_flags)
 {
 	nvrm_va_params vp = { 0, 0, bytes, 0, 0 };
-	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, bytes, 0, 0 };
+	nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, bytes, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	int rc;
 
@@ -417,10 +321,10 @@ print_submit(gpu_ctx *g, const char *what, unsigned n, uint64_t va,
 			    "%s%08x", i == 0 ? "" : " ", w[i]);
 	}
 	(void)nvrm_chan_gp_space(g->ch[0], &room);
-	info_line("submit", "%s %u: pb 0x%jx + 0x%jx, payload 0x%016jx, "
+	probe_info("submit", "%s %u: pb 0x%jx + 0x%jx, payload 0x%016jx, "
 	    "words %s", what, n, (uintmax_t)va, (uintmax_t)off,
 	    (uintmax_t)payload, words);
-	info_line("state", "%s %u: gp_get %u gp_put %u submitted %ju "
+	probe_info("state", "%s %u: gp_get %u gp_put %u submitted %ju "
 	    "completed %ju, %u entries are free, the semaphore holds "
 	    "0x%016jx", what, n, st.gp_get, st.gp_put,
 	    (uintmax_t)st.submitted, (uintmax_t)st.completed, room,
@@ -548,19 +452,19 @@ print_alloc(nvrm_client *cl)
 
 	rc = nvrm_chan_alloc_get(cl, &a);
 	if (rc == NVRM_E_NOENT) {
-		info_line("alloc", "no channel allocation was submitted to the "
+		probe_info("alloc", "no channel allocation was submitted to the "
 		    "RM: the create failed before it reached the RM");
 		return;
 	}
 	if (rc != NVRM_OK) {
-		info_line("alloc", "the parameters are not available: %s",
+		probe_info("alloc", "the parameters are not available: %s",
 		    nvrm_client_errmsg(cl));
 		return;
 	}
-	info_line("alloc", "hObjectError 0x%x hObjectEccError 0x%x "
+	probe_info("alloc", "hObjectError 0x%x hObjectEccError 0x%x "
 	    "hObjectBuffer 0x%x", a.h_object_error, a.h_object_ecc_error,
 	    a.h_object_buffer);
-	info_line("alloc", "gpFifoOffset 0x%jx gpFifoEntries %u flags 0x%x "
+	probe_info("alloc", "gpFifoOffset 0x%jx gpFifoEntries %u flags 0x%x "
 	    "hContextShare 0x%x hVASpace 0x%x", (uintmax_t)a.gp_fifo_offset,
 	    a.gp_fifo_entries, a.flags, a.h_context_share, a.h_vaspace);
 	users[0] = '\0';
@@ -572,9 +476,9 @@ print_alloc(nvrm_client *cl)
 		(void)snprintf(offs + strlen(offs), sizeof(offs) - strlen(offs),
 		    "%s0x%jx", i == 0 ? "" : " ", (uintmax_t)a.userd_offset[i]);
 	}
-	info_line("alloc", "hUserdMemory %s", users);
-	info_line("alloc", "userdOffset %s", offs);
-	info_line("alloc", "engineType 0x%x cid %u subDeviceId 0x%x "
+	probe_info("alloc", "hUserdMemory %s", users);
+	probe_info("alloc", "userdOffset %s", offs);
+	probe_info("alloc", "engineType 0x%x cid %u subDeviceId 0x%x "
 	    "internalFlags 0x%x", a.engine_type, a.cid, a.sub_device_id,
 	    a.internal_flags);
 }
@@ -597,21 +501,21 @@ step_create(gpu_ctx *g)
 	    nvrm_client_errmsg(g->cl));
 	/* the parameters the RM was given, whether it took them or not */
 	print_alloc(g->cl);
-	if (!step(rc == NVRM_OK, "create", "%s", rc == NVRM_OK ?
+	if (!probe_line(rc == NVRM_OK, "create", "%s", rc == NVRM_OK ?
 	    "a compute GPFIFO channel with the default entry count" :
 	    created))
 		return (0);
 	g->ch[g->nch++] = ch;
 	rc = nvrm_chan_info_get(ch, &info);
 	if (rc != NVRM_OK) {
-		info_line("chan_info", "%s", nvrm_client_errmsg(g->cl));
+		probe_info("chan_info", "%s", nvrm_client_errmsg(g->cl));
 		return (1);
 	}
 	g->chan_sem_va = info.sem_va;
-	info_line("chan_info", "cls_gpfifo %u, runlist %s, subch_class %s, "
+	probe_info("chan_info", "cls_gpfifo %u, runlist %s, subch_class %s, "
 	    "sem_va 0x%jx", info.cls_gpfifo,
 	    info.runlist == NVRM_RUNLIST_GRAPHICS ? "graphics" : "copy",
-	    subch_classes(&info), (uintmax_t)info.sem_va);
+	    probe_classes_text(info.subch_class), (uintmax_t)info.sem_va);
 	return (1);
 }
 
@@ -622,10 +526,10 @@ step_release(gpu_ctx *g)
 	char why[DETAIL_LEN];
 
 	if (release_once(g, RELEASE_PAYLOAD, why, sizeof(why), wait_ns) != 0) {
-		step(0, "release", "%s", why);
+		probe_line(0, "release", "%s", why);
 		return (0);
 	}
-	step(1, "release", "the GPU wrote the payload 0x%016jx into the "
+	probe_line(1, "release", "the GPU wrote the payload 0x%016jx into the "
 	    "semaphore and the wait returned", (uintmax_t)RELEASE_PAYLOAD);
 	return (1);
 }
@@ -672,7 +576,7 @@ step_latency(gpu_ctx *g)
 		log_submit(g, "latency", p.e.va, p.off, (uint64_t)i + 1, 0);
 		g->submits++;
 	}
-	qsort(samples, done, sizeof(samples[0]), cmp_u64);
+	qsort(samples, done, sizeof(samples[0]), probe_cmp_u64);
 	if (done != 0) {
 		cur->lat_p50 = samples[(done - 1) / 2];
 		cur->lat_p99 = samples[(done * 99) / 100];
@@ -686,8 +590,8 @@ step_latency(gpu_ctx *g)
 		    done, err);
 	else
 		snprintf(why, sizeof(why), "%u waits returned 0", done);
-	step(failed == 0 && !timed_out, "latency", "%s", why);
-	info_line("latency_ns", "p50 %ju ns, p99 %ju ns, max %ju ns",
+	probe_line(failed == 0 && !timed_out, "latency", "%s", why);
+	probe_info("latency_ns", "p50 %ju ns, p99 %ju ns, max %ju ns",
 	    (uintmax_t)cur->lat_p50, (uintmax_t)cur->lat_p99,
 	    (uintmax_t)cur->lat_max);
 	return (failed == 0 && !timed_out);
@@ -733,7 +637,7 @@ step_stress(gpu_ctx *g)
 		    (uintmax_t)failed, (uintmax_t)done, err);
 	else
 		snprintf(why, sizeof(why), "every wait returned 0");
-	step(failed == 0, "stress", "done %ju/%ju in %ju s, %s",
+	probe_line(failed == 0, "stress", "done %ju/%ju in %ju s, %s",
 	    (uintmax_t)done, (uintmax_t)planned, (uintmax_t)cur->st_seconds,
 	    why);
 	return (failed == 0);
@@ -757,14 +661,14 @@ step_isolation(gpu_ctx *g)
 
 	rc = nvrm_chan_create(g->cl, &p, &ch2);
 	if (rc != NVRM_OK) {
-		step(0, "isolation", "the second channel: %s",
+		probe_line(0, "isolation", "the second channel: %s",
 		    nvrm_client_errmsg(g->cl));
 		return (0);
 	}
 	g->ch[g->nch++] = ch2;
 	rc = nvrm_va_reserve(g->cl, &vp, &bad_va);
 	if (rc != NVRM_OK) {
-		step(0, "isolation", "the reservation: %s",
+		probe_line(0, "isolation", "the reservation: %s",
 		    nvrm_client_errmsg(g->cl));
 		return (0);
 	}
@@ -807,16 +711,14 @@ step_isolation(gpu_ctx *g)
 	snprintf(detail, sizeof(detail), "%s; %s; %s", dead_text, live_text,
 	    third ? "a third channel was created and destroyed" :
 	    "the third channel was refused");
-	return (step(dead && live && third, "isolation", "%s", detail));
+	return (probe_line(dead && live && third, "isolation", "%s", detail));
 }
 
 /* f: nothing left behind. */
 static int
 step_cleanup(gpu_ctx *g)
 {
-	nvrm_client_stats st = { 0 };
 	unsigned i;
-	int rc;
 
 	/* Time: O(channels); Space: O(1). */
 	for (i = 0; i < g->nch; i++) {
@@ -831,56 +733,42 @@ step_cleanup(gpu_ctx *g)
 		(void)nvrm_va_release(g->cl, g->bad_va);
 		g->bad_va = 0;
 	}
-	rc = nvrm_client_stats_get(g->cl, &st);
-	return (step(rc == NVRM_OK && st.live_channels == 0 &&
-	    st.live_mem == 0 && st.live_bytes == 0 &&
-	    st.live_reservations == 0 && st.live_gpu_maps == 0 &&
-	    st.live_cpu_maps == 0 && st.failed_releases == 0, "cleanup",
-	    "live_channels %ju, live_mem %ju, live_bytes %ju, "
-	    "live_reservations %ju, live_gpu_maps %ju, live_cpu_maps %ju, "
-	    "failed_releases %ju", (uintmax_t)st.live_channels,
-	    (uintmax_t)st.live_mem, (uintmax_t)st.live_bytes,
-	    (uintmax_t)st.live_reservations, (uintmax_t)st.live_gpu_maps,
-	    (uintmax_t)st.live_cpu_maps, (uintmax_t)st.failed_releases));
+	return (probe_cleanup_line(g->cl));
 }
 
 /* The whole probe of one GPU. */
 static void
-run_gpu(nvrm_device *dev, gpu_rec *rec)
+run_gpu(nvrm_device *dev, void *vrec)
 {
-	nvrm_open_opts o = { 0, NVRM_OPEN_ALLOW_MAP, 4, 4 };
+	gpu_rec *rec = vrec;
 	gpu_ctx g;
-	char err[200];
-	int rc;
 
 	memset(&g, 0, sizeof(g));
-	cur = rec;
-	rc = nvrm_client_open(dev, &o, &g.cl, err, sizeof(err));
-	if (rc != NVRM_OK) {
-		step(0, "client_open", "%s", err);
-		not_reached("create", 1);
+	g.cl = probe_client(dev, (probe_gpu *)rec);
+	if (g.cl == NULL) {
+		NOT_REACHED("create", 1);
 		return;
 	}
 	if (!step_create(&g)) {
-		not_reached("create", 0);
+		NOT_REACHED("create", 0);
 		goto out;
 	}
 	if (mem_setup(g.cl, &g.sem, FRAME_BYTES, 0) != NVRM_OK ||
 	    mem_setup(g.cl, &g.pb, FRAME_BYTES, NVRM_MAP_READ_ONLY) !=
 	    NVRM_OK) {
-		step(0, "release", "the objects of the release: %s",
+		probe_line(0, "release", "the objects of the release: %s",
 		    nvrm_client_errmsg(g.cl));
-		not_reached("release", 0);
+		NOT_REACHED("release", 0);
 		goto out;
 	}
 	if (nvrm_mem_write(g.sem.mem, 0, zeros, sizeof(zeros)) != NVRM_OK) {
-		step(0, "release", "the semaphore is not zeroed: %s",
+		probe_line(0, "release", "the semaphore is not zeroed: %s",
 		    nvrm_client_errmsg(g.cl));
-		not_reached("release", 0);
+		NOT_REACHED("release", 0);
 		goto out;
 	}
 	if (!step_release(&g)) {
-		not_reached("release", 0);
+		NOT_REACHED("release", 0);
 		goto out;
 	}
 	/* One failed wait does not stop the run: the stress and the isolation
@@ -889,11 +777,11 @@ run_gpu(nvrm_device *dev, gpu_rec *rec)
 	 * reported by the step that found it. */
 	(void)step_latency(&g);
 	if (!step_stress(&g)) {
-		not_reached("stress", 0);
+		NOT_REACHED("stress", 0);
 		goto out;
 	}
 	if (!step_isolation(&g)) {
-		not_reached("isolation", 0);
+		NOT_REACHED("isolation", 0);
 		goto out;
 	}
 out:
@@ -901,134 +789,45 @@ out:
 	nvrm_client_close(g.cl);
 }
 
-/* One JSON string, with the escapes the document needs. */
+/* What a GPU's JSON object has after its steps. */
 static void
-json_string(const char *s)
+json_tail(const void *rec)
 {
-	const unsigned char *p = (const unsigned char *)s;
+	const gpu_rec *g = rec;
 
-	putchar('"');
-	/* Time: O(len(s)); Space: O(1). */
-	for (; *p != '\0'; p++) {
-		switch (*p) {
-		case '"':
-			fputs("\\\"", stdout);
-			break;
-		case '\\':
-			fputs("\\\\", stdout);
-			break;
-		case '\n':
-			fputs("\\n", stdout);
-			break;
-		case '\r':
-			fputs("\\r", stdout);
-			break;
-		case '\t':
-			fputs("\\t", stdout);
-			break;
-		default:
-			if (*p < 0x20)
-				(void)printf("\\u%04x", *p);
-			else
-				(void)putchar(*p);
-		}
-	}
-	putchar('"');
+	(void)printf(",\"latency_ns\":{\"p50\":%ju,\"p99\":%ju,"
+	    "\"max\":%ju},\"stress\":{\"done\":%ju,\"planned\":%ju,"
+	    "\"seconds\":%ju}", (uintmax_t)g->lat_p50, (uintmax_t)g->lat_p99,
+	    (uintmax_t)g->lat_max, (uintmax_t)g->st_done,
+	    (uintmax_t)g->st_planned, (uintmax_t)g->st_seconds);
 }
 
 /* The whole probe as one JSON document. */
 static void
 print_json(void)
 {
-	unsigned i, s;
+	probe_json_doc("chan-probe/1", gpus, ngpus, sizeof(gpus[0]), json_tail);
+}
 
-	(void)printf("{\"schema\":\"chan-probe/1\",\"version\":1,\"gpus\":[");
-	/* Time: O(gpus x steps); Space: O(1) beyond the records. */
-	for (i = 0; i < ngpus; i++) {
-		if (i != 0)
-			(void)printf(",");
-		(void)printf("{\"pci\":");
-		json_string(gpus[i].pci);
-		(void)printf(",\"steps\":[");
-		for (s = 0; s < gpus[i].nsteps; s++) {
-			if (s != 0)
-				(void)printf(",");
-			(void)printf("{\"name\":");
-			json_string(gpus[i].steps[s].name);
-			(void)printf(",\"status\":");
-			json_string(gpus[i].steps[s].status);
-			(void)printf(",\"detail\":");
-			json_string(gpus[i].steps[s].detail);
-			(void)printf("}");
-		}
-		(void)printf("],\"latency_ns\":{\"p50\":%ju,\"p99\":%ju,"
-		    "\"max\":%ju},\"stress\":{\"done\":%ju,\"planned\":%ju,"
-		    "\"seconds\":%ju}}", (uintmax_t)gpus[i].lat_p50,
-		    (uintmax_t)gpus[i].lat_p99, (uintmax_t)gpus[i].lat_max,
-		    (uintmax_t)gpus[i].st_done, (uintmax_t)gpus[i].st_planned,
-		    (uintmax_t)gpus[i].st_seconds);
-	}
-	(void)printf("]}\n");
+static void
+banner(nvrm_ctx *ctx, unsigned n)
+{
+	printf("INFO backend %s, %u GPU(s), wait timeout %ju ns, step "
+	    "deadline %ju ns\n", nvrm_backend_name(ctx), n, (uintmax_t)wait_ns,
+	    (uintmax_t)step_ns);
 }
 
 int
 main(int argc, char **argv)
 {
-	nvrm_ctx *ctx;
-	const nvrm_device_info *i;
-	char err[300];
-	unsigned n, k;
-
-	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--json") != 0)) {
-		fprintf(stderr, "usage: %s [--json]\n", argv[0]);
+	if (probe_args(argc, argv) != 0)
 		return (2);
-	}
-	json_mode = argc == 2;
-	setvbuf(stdout, NULL, _IOLBF, 0);
 	/* The timeout of every wait and the deadline of every step: both have
 	 * a default and both are settable, so that a probe never waits for a
 	 * GPU that will not answer. */
 	wait_ns = env_u64("BOOT_CHAN_WAIT_NS", WAIT_TIMEOUT_DEFAULT_NS);
 	step_ns = env_u64("BOOT_CHAN_STEP_NS",
 	    STEP_SECONDS_DEFAULT * 1000000000ULL);
-	if (nvrm_enumerate(&ctx, NULL, err, sizeof(err)) != NVRM_OK) {
-		if (!json_mode)
-			printf("FAIL enumerate: %s\n", err);
-		else
-			print_json();
-		return (101);
-	}
-	n = nvrm_device_count(ctx);
-	if (!json_mode)
-		printf("INFO backend %s, %u GPU(s), wait timeout %ju ns, step "
-		    "deadline %ju ns\n", nvrm_backend_name(ctx), n,
-		    (uintmax_t)wait_ns, (uintmax_t)step_ns);
-	if (n == 0) {
-		if (!json_mode)
-			printf("FAIL enumerate: no GPU\n");
-		else
-			print_json();
-		nvrm_close(ctx);
-		return (101);
-	}
-	/* Time: O(gpus x steps); Space: O(gpus x steps). */
-	for (k = 0; k < n && k < MAX_GPUS; k++) {
-		i = nvrm_device_info_get(nvrm_device_get(ctx, k));
-		snprintf(gpu_name, sizeof(gpu_name),
-		    "gpu %u (%04jx:%02jx:%02jx.%jx %04jx:%04jx)", k,
-		    (uintmax_t)i->pci_domain.value, (uintmax_t)i->pci_bus.value,
-		    (uintmax_t)i->pci_slot.value,
-		    (uintmax_t)i->pci_function.value,
-		    (uintmax_t)i->pci_vendor.value, (uintmax_t)i->pci_device.value);
-		snprintf(gpus[ngpus].pci, sizeof(gpus[ngpus].pci),
-		    "%04jx:%02jx:%02jx.%jx", (uintmax_t)i->pci_domain.value,
-		    (uintmax_t)i->pci_bus.value, (uintmax_t)i->pci_slot.value,
-		    (uintmax_t)i->pci_function.value);
-		ngpus++;
-		run_gpu(nvrm_device_get(ctx, k), &gpus[ngpus - 1]);
-	}
-	nvrm_close(ctx);
-	if (json_mode)
-		print_json();
-	return (fails > 100 ? 100 : fails);
+	return (probe_main(banner, print_json, gpus, sizeof(gpus[0]), MAX_GPUS,
+	    &ngpus, run_gpu));
 }

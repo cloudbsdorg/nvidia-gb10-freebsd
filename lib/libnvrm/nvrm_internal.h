@@ -9,7 +9,9 @@
 
 #include <sys/types.h>
 
+#include <errno.h>
 #include <pthread.h>
+#include <stdarg.h>
 
 #include <nvrm/nvrm.h>
 #include <nvrm/nvrm_chan.h>
@@ -44,6 +46,10 @@ enum nvrm_prop {
 	NVRM_P_BAR1_KB,
 	NVRM_P_MAX_PAGE_SIZE,
 	NVRM_P_NUMA_NODE,		/* -1 reported as NVRM_R_NO_NUMA */
+	/* The warps of one multiprocessor, and the video memory heap. */
+	NVRM_P_MAX_WARPS_PER_MP,
+	NVRM_P_VRAM_HEAP,		/* the video memory heap, in kilobytes (the RM's unit) */
+	NVRM_P_VRAM_FREE,		/* the video memory still free, in kilobytes */
 	NVRM_P_CAP_DMABUF,		/* capability flags: value 0 or 1 */
 	NVRM_P_CAP_ATS,
 	NVRM_P_CAP_SELF_HOSTED,
@@ -58,12 +64,25 @@ enum nvrm_sprop {
 	NVRM_SP_UUID,
 	NVRM_SP_VBIOS,
 	NVRM_SP_GSP_FIRMWARE,
+	NVRM_SP_DEVICE_NAME,		/* the marketing name of the GPU */
 	NVRM_SP_COUNT
 };
 
+/* The zcull (zero cull) information of the graphics engine: what the
+ * driver needs to allocate and manage the zcull regions. */
+typedef struct nvrm_zcull_info {
+	uint64_t	width_align_pixels;
+	uint64_t	height_align_pixels;
+	uint64_t	aliquot_total;
+	uint64_t	region_multiplier;	/* the RM's multiplier of the aliquot count, not bytes */
+	uint64_t	region_header_bytes;
+	uint64_t	subregion_header_bytes;
+} nvrm_zcull_info;
+
 /* The order of the properties is part of the code: the capability flags are
  * the last NVRM_NCAPS properties, in the order of nvrm_cap_name(), and
- * rm_gpu_u64() dispatches on ranges (pci, gpu, memory, capabilities). */
+ * rm_gpu_u64() dispatches on ranges (pci, gpu, memory, engine, memory
+ * heap, capabilities). */
 _Static_assert(NVRM_P_CAP_OS_DEVICE_WC - NVRM_P_CAP_DMABUF + 1 == NVRM_NCAPS,
     "NVRM_NCAPS must equal the number of capability properties");
 _Static_assert(NVRM_P_CAP_OS_DEVICE_WC + 1 == NVRM_P_COUNT,
@@ -97,6 +116,11 @@ typedef struct nvrm_backend_ops {
 	/* Class ids the GPU supports; returns 0 or an enum nvrm_reason. */
 	int	(*gpu_classes)(nvrm_gpu *gpu, uint32_t *list, unsigned max,
 		    unsigned *n);
+	/* The zcull information of the graphics engine; returns 0 or an
+	 * enum nvrm_reason. */
+	int	(*gpu_zcull)(nvrm_gpu *gpu, nvrm_zcull_info *out);
+	/* The host's cache line size in bytes; returns 0 or a reason. */
+	int	(*host_atom_size)(nvrm_gpu *gpu, uint64_t *out);
 	/* Limit the descriptors for Capsicum.  Returns enum nvrm_error. */
 	int	(*limit)(nvrm_backend *be, int allow_alloc);
 	/* Memory and VA (S2); NULL when the backend has none. */
@@ -136,12 +160,27 @@ extern int (*nvrm_issetugid_hook)(void);
 typedef struct nvrm_family {
 	const char	*name;
 	uint32_t	cls_gpfifo, cls_compute, cls_eng3d, cls_copy;
+	uint32_t	cls_eng2d, cls_m2mf, cls_vdec;
+	/* The thread blocks a multiprocessor may hold, and the shared
+	 * memory a work group may use and a multiprocessor may be given
+	 * (in bytes).  A zero class means the family has no such class. */
+	uint64_t	max_blocks_per_mp;
+	uint64_t	max_smem_per_wg;
+	uint64_t	sm_smem_sizes[NVRM_MAX_SMEM];	/* 0 ends */
 	uint64_t	page_sizes[NVRM_MAX_PAGE_SIZES];	/* 0 ends */
 } nvrm_family;
 extern const nvrm_family nvrm_family_table[];
 extern const unsigned nvrm_family_count;
 int	nvrm_compute_capability_for(uint64_t architecture,
 	    uint64_t implementation, uint32_t *major, uint32_t *minor);
+/* The name of the chipset for an architecture and an implementation; 0
+ * when the table has no row for the pair. */
+const char *nvrm_chipset_name_for(uint64_t architecture,
+	    uint64_t implementation);
+/* The (architecture, implementation) pairs the chipset table and the compute
+ * capability table know, two numbers per pair (the test walks them). */
+unsigned nvrm_chipset_pairs(uint64_t *pairs, unsigned max);
+unsigned nvrm_compute_pairs(uint64_t *pairs, unsigned max);
 
 /* Board decorators: add or override options, never decide support. */
 typedef struct nvrm_decorator {
@@ -214,6 +253,8 @@ typedef struct nvrm_balloc {
 	int		kind;		/* NVRM_MEM_VRAM or NVRM_MEM_SYSMEM */
 	int		place;		/* enum nvrm_place */
 	uint64_t	bytes, alignment, page_size;
+	uint32_t	pte_kind;	/* enum nvrm_pte_kind */
+	uint32_t	compress;	/* enum nvrm_compress */
 } nvrm_balloc;
 
 /* How the CPU side of system memory is mapped, as the backend learned it
@@ -225,7 +266,26 @@ typedef struct nvrm_bmem_info {
 	uint64_t	bytes, page_size;
 	int		place;
 	int		coherency;	/* NVRM_COH_*; system memory only */
+	uint64_t	handle;		/* the driver's handle of the object */
+	/* The page kind the object has, and the compression policy it was
+	 * made with.  A request of NVRM_PTE_KIND_DEFAULT is resolved by
+	 * the backend to the layout the object really has (the pitch
+	 * layout).  An object this client did not allocate (registered
+	 * user pages, an imported object) reports NVRM_PTE_KIND_DEFAULT
+	 * and NVRM_COMPRESS_NONE: this client made no request for it. */
+	uint32_t	pte_kind;	/* enum nvrm_pte_kind */
+	uint32_t	compress;	/* enum nvrm_compress */
 } nvrm_bmem_info;
+
+/* What the backend needs to know about a CPU mapping it replaces: the
+ * descriptor that carries it, the protection it was made with, its length
+ * and the cookie the backend needs to unmap it. */
+typedef struct nvrm_cmap_info {
+	int		fd;
+	unsigned	prot;
+	uint64_t	length;
+	uint64_t	cookie;
+} nvrm_cmap_info;
 
 /*
  * Every call that can fail returns an enum nvrm_error and, with a message of
@@ -278,11 +338,30 @@ typedef struct nvrm_mem_ops {
 	int	(*unmap_gpu)(nvrm_bmem *m, nvrm_bres *r, uint64_t va,
 		    uint64_t length, int owner, char *err, size_t errlen);
 	/* The descriptor is consumed, mapped or not (the OS layer lets one
-	 * descriptor carry one mapping); the core closes it on unmap. */
-	int	(*map_cpu)(nvrm_bmem *m, int fd, unsigned prot, void **addr,
+	 * descriptor carry one mapping); the core closes it on unmap.
+	 * A fixed address asks for the mapping to be made at that address;
+	 * 0 lets the backend pick one.
+	 *
+	 * A fixed address must never replace another mapping: the backend
+	 * maps it atomically, so that the kernel refuses an occupied range
+	 * (MAP_FIXED|MAP_EXCL) and answers NVRM_E_BUSY.  A backend that
+	 * checked the range first and mapped it afterwards would let two
+	 * clients take the same address. */
+	int	(*map_cpu)(nvrm_bmem *m, int fd, unsigned prot, uint64_t fixed,
+		    void **addr, uint64_t *cookie, char *err, size_t errlen);
+	int	(*unmap_cpu)(nvrm_bmem *m, void *addr, uint64_t cookie, int owner,
 		    char *err, size_t errlen);
-	int	(*unmap_cpu)(nvrm_bmem *m, void *addr, int owner, char *err,
-		    size_t errlen);
+	/* Replace the mapping at addr with anonymous memory, in place, and
+	 * tell the driver to forget the mapping it made.  The range is not
+	 * unmapped: the caller may map over it again at once.
+	 *
+	 * The backend restores the original mapping when the driver refuses
+	 * to forget it, so a refused overmap leaves the range as it was.
+	 * *replaced says whether the range holds anonymous memory now: a
+	 * backend that could not restore says 1, and the caller then drops
+	 * the record of the mapping (the range is no longer the object's). */
+	int	(*overmap_cpu)(nvrm_bmem *m, const nvrm_cmap_info *cm,
+		    void *addr, int *replaced, char *err, size_t errlen);
 	int	(*export_fd)(nvrm_bmem *m, int fd, char *err, size_t errlen);
 	int	(*import_fd)(nvrm_bclient *bc, int fd, nvrm_bmem **m,
 		    nvrm_bmem_info *out, char *err, size_t errlen);
@@ -440,6 +519,17 @@ typedef struct nvrm_gmap {
 	nvrm_mem	*mem;
 } nvrm_gmap;
 
+/* One CPU mapping of an object: the address, the descriptor that carries
+ * it and the protection it was made with. */
+typedef struct nvrm_cmap {
+	struct nvrm_cmap	*next;
+	uint64_t	addr;		/* the address the mapping has */
+	uint64_t	length;
+	int		fd;		/* the descriptor carrying the mapping */
+	unsigned	prot;
+	uint64_t	cookie;		/* what the backend needs to unmap it */
+} nvrm_cmap;
+
 struct nvrm_mem {
 	nvrm_client	*cl;
 	struct nvrm_mem	*next;
@@ -447,9 +537,13 @@ struct nvrm_mem {
 	int		kind, place, cpu_attr;
 	uint64_t	bytes, page_size;
 	unsigned	ngmaps;
-	void		*cpu_addr;
-	int		cpu_fd;		/* the descriptor carrying the mapping */
-	unsigned	cpu_prot;
+	/* The CPU mappings of the object: there may be more than one, and
+	 * each has its own descriptor. */
+	nvrm_cmap	*cmaps;
+	unsigned	ncmaps;
+	uint64_t	handle;		/* the driver's handle of the object */
+	uint32_t	pte_kind;		/* enum nvrm_pte_kind the object got */
+	uint32_t	compress;		/* enum nvrm_compress the object got */
 };
 
 typedef struct nvrm_pool {
@@ -472,22 +566,91 @@ struct nvrm_client {
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;
 	nvrm_u64	max_page_size;
+	/* The warps and the blocks a multiprocessor holds (0 when the device
+	 * does not say): the compute QMD's occupancy is built with them. */
+	uint32_t	max_warps_per_mp, max_blocks_per_mp;
 	int		host_arm64;
 	int		allow_map;
 	nvrm_owner	owner;
 	nvrm_pool	pool[NVRM_DESC__COUNT];	/* indexed by NVRM_DESC_* */
 	nvrm_client_stats st;
-	/* Guards every clear and write of errmsg that a channel call makes:
-	 * channel calls may run on several threads of one client. */
+	/* The client's one lock.  Every call of nvrm_mem(3) holds it for the
+	 * whole call, so several threads may use one client at the same
+	 * time, and every clear and write of errmsg goes through it.  It is
+	 * recursive: the channel calls hold it across the memory calls they
+	 * make.  There is no second client lock under it: it is the only
+	 * lock of the client.
+	 * LOCK ORDER (one, for the whole library): a channel's lock, then
+	 * this lock, never the other way.  Channel calls that fail take this
+	 * lock (nvrm_client_fail()) while they hold the channel's lock;
+	 * nvrm_chan_destroy() and nvrm_client_close() hold this lock and
+	 * never take any channel's lock, so no thread waits for a channel
+	 * under it.  A close while another thread is inside a call on the
+	 * client's objects is not supported (the handles are gone). */
 	pthread_mutex_t	errlock;
 	char		errmsg[160];
 };
+
+/*
+ * The client's message.  Every clear and every write of it goes through the
+ * client's error lock, so that two threads of one client cannot write the
+ * buffer at the same time.  The lock is recursive (the channel calls hold
+ * it across the memory calls they make) and it is the client's only lock.
+ */
+static inline void
+nvrm_client_clear_err(nvrm_client *cl)
+{
+	(void)pthread_mutex_lock(&cl->errlock);
+	cl->errmsg[0] = '\0';
+	(void)pthread_mutex_unlock(&cl->errlock);
+}
+
+static inline int
+nvrm_client_fail(nvrm_client *cl, int rc, const char *fmt, ...)
+{
+	va_list ap;
+
+	(void)pthread_mutex_lock(&cl->errlock);
+	va_start(ap, fmt);
+	(void)vsnprintf(cl->errmsg, sizeof(cl->errmsg), fmt, ap);
+	va_end(ap);
+	(void)pthread_mutex_unlock(&cl->errlock);
+	return (rc);
+}
+
+/*
+ * What a failed fixed mmap(MAP_FIXED | MAP_EXCL) means: whether the range the
+ * caller named could not be had because something may be mapped there.  An
+ * occupied range is refused with ENOMEM on FreeBSD (checked on the running
+ * kernel) and with EEXIST by other systems that have MAP_EXCL.  ENOMEM is also
+ * what an exhausted address space gives, and the kernel does not tell the
+ * two apart for MAP_EXCL, so the caller reports NVRM_E_BUSY with a message
+ * that names both causes and the errno; any other errno, and every failure of
+ * a mapping that is not at a fixed address, is not about the range
+ * (NVRM_E_IO).
+ */
+static inline int
+nvrm_mmap_range_taken(uint64_t fixed, int e)
+{
+	return (fixed != 0 && (e == ENOMEM || e == EEXIST));
+}
+
+/* A message of an object copied, under the object's lock, into a buffer of
+ * the calling thread that belongs to the object (nvrm_mem.c). */
+#define NVRM_THREAD_MSG_BYTES	160
+const char *nvrm_thread_msg(const void *key, pthread_mutex_t *mu,
+	    const char *text);
 
 /* Index of the os_device_wc_active flag in nvrm_device_info.caps[]. */
 #define NVRM_CAPIDX_OS_DEVICE_WC (NVRM_P_CAP_OS_DEVICE_WC - NVRM_P_CAP_DMABUF)
 
 /* Test seam: nonzero stands for "this process is in capability mode". */
 extern int (*nvrm_capmode_hook)(void);
+/* Test seam: runs at the start of the adoption of a new object, before the
+ * client's list of objects is changed.  The client lock is held there: the
+ * test uses the seam to hold the threads at the same point, and to see that
+ * the lock keeps them apart. */
+extern void (*nvrm_mem_adopt_hook)(void);
 
 /* The fake backend's software GPU: read or write through a GPU address, as
  * the GPU would (tests).  Returns 0, or NVRM_FAKE_FAULT_*. */
@@ -508,8 +671,11 @@ void	nvrm_fake_chan_fault(nvrm_chan *ch, uint32_t code);
 typedef struct nvrm_fake_chan_counts {
 	uint64_t	entries, methods, nops, releases, acquires;
 	uint64_t	copies, bytes_copied, ignored, doorbells;
+	uint64_t	launches;
 } nvrm_fake_chan_counts_t;
 nvrm_fake_chan_counts_t nvrm_fake_chan_counts(nvrm_chan *ch);
+/* Test seam: the class the fake grants on the compute subchannel (0: its own). */
+void	nvrm_fake_chan_compute_class(uint32_t cls);
 /* Test trace: gp_put and doorbell report their enum nvrm_chan_event codes. */
 extern void (*nvrm_fake_chan_event_hook)(int);
 

@@ -21,7 +21,7 @@
  * the revisions of the line.  The identifier and the version string are
  * built from the two, so they cannot drift apart. */
 #define SCHEMA_MAJOR	2
-#define SCHEMA_MINOR	5
+#define SCHEMA_MINOR	6
 #define SCHEMA_ID	"nvrm-info/" NVRM_STRINGIFY(SCHEMA_MAJOR)
 #define SCHEMA_VERSION	NVRM_STRINGIFY(SCHEMA_MAJOR) "." \
 	NVRM_STRINGIFY(SCHEMA_MINOR)
