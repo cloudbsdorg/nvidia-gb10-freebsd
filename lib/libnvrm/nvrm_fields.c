@@ -96,9 +96,9 @@ const nvrm_field nvrm_fields[] = {
 	    "zcull height alignment in pixels"),
 	F("gpu", zcull_aliquot_total, NVRM_K_U64,
 	    "zcull aliquots the GPU has"),
-	F("gpu", zcull_region_bytes, NVRM_K_U64,
-	    "the RM's zcull region byte multiplier (a multiplier of the "
-	    "aliquot count, not a byte count)"),
+	F("gpu", zcull_region_multiplier, NVRM_K_U64,
+	    "the RM's multiplier of the zcull aliquot count (not a byte "
+	    "count; the RM calls it zcullRegionByteMultiplier)"),
 	F("gpu", zcull_region_header_bytes, NVRM_K_U64,
 	    "zcull region header size in bytes"),
 	F("gpu", zcull_subregion_header_bytes, NVRM_K_U64,

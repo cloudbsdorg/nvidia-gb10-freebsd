@@ -223,26 +223,26 @@ The
 .Li gpu
 group also holds what a consumer of the device needs and the class layer does
 not:
-.Fn device_name
+.Va device_name
 is the marketing name of the GPU, as the RM reports it, with source
 .Li rm ;
-.Fn chipset_name
+.Va chipset_name
 is the name of the chipset, which the architecture and the implementation
 identify, with source
 .Li derived ;
-.Fn mp_per_tpc
+.Va mp_per_tpc
 is the number of multiprocessors of a TPC, with source
 .Li rm ;
-.Fn max_warps_per_mp
+.Va max_warps_per_mp
 is the number of warps a multiprocessor holds, with source
 .Li rm ;
-.Fn max_blocks_per_mp
+.Va max_blocks_per_mp
 is the number of thread blocks a multiprocessor holds, with source
 .Li family ;
-.Fn cls_eng2d ,
-.Fn cls_m2mf
+.Va cls_eng2d ,
+.Va cls_m2mf
 and
-.Fn cls_vdec
+.Va cls_vdec
 are the 2D, the memory-to-memory and the video decode classes, with source
 .Li family ;
 a class the GPU does not list is unavailable with reason
@@ -250,27 +250,30 @@ a class the GPU does not list is unavailable with reason
 and the class is unavailable with reason
 .Li family_has_no_class
 when the matched family has no class of that kind;
-.Fn nc_flush_granularity
+.Va nc_flush_granularity
 is the granularity a flush to the GPU must use, in bytes, with source
 .Li os ;
 it is the host's cache line size, or the host page size when the cache line
 size is not reported;
-.Fn max_smem_per_wg
+.Va max_smem_per_wg
 and
-.Fn sm_smem_sizes
+.Va sm_smem_sizes
 are the shared memory a work group may use and the sizes a multiprocessor may
 be given, in bytes, with source
 .Li family ;
-the zcull members hold the alignment, the number of aliquots and the sizes of
-the zcull region, with source
+the zcull members hold the alignment, the number of aliquots, the RM's
+multiplier of the aliquot count
+.Pf ( Va zcull_region_multiplier ,
+not a byte count; the RM calls it zcullRegionByteMultiplier) and the sizes of
+the zcull headers in bytes, with source
 .Li rm .
 .Pp
 The
 .Li memory
 group holds
-.Fn vram_used
+.Va vram_used
 and
-.Fn vram_free ,
+.Va vram_free ,
 the video memory in use and the video memory still free, in bytes; the free
 memory comes from the RM with source
 .Li rm ,
@@ -653,6 +656,9 @@ Comma list of fake GPUs:
 .Dq unified ,
 .Dq untabled ,
 .Dq unknown ,
+.Dq gb100
+(a system-on-chip GPU of the GB100 family with 64 warps per multiprocessor and
+the inline-to-memory class),
 .Dq sparse ,
 .Dq altra
 (an arm64 discrete GPU with a 256 MiB BAR whose CPU maps of video memory allow

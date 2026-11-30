@@ -9,6 +9,7 @@
 
 #include <sys/types.h>
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdarg.h>
 
@@ -73,7 +74,7 @@ typedef struct nvrm_zcull_info {
 	uint64_t	width_align_pixels;
 	uint64_t	height_align_pixels;
 	uint64_t	aliquot_total;
-	uint64_t	region_bytes;		/* per aliquot */
+	uint64_t	region_multiplier;	/* the RM's multiplier of the aliquot count, not bytes */
 	uint64_t	region_header_bytes;
 	uint64_t	subregion_header_bytes;
 } nvrm_zcull_info;
@@ -575,7 +576,14 @@ struct nvrm_client {
 	 * time, and every clear and write of errmsg goes through it.  It is
 	 * recursive: the channel calls hold it across the memory calls they
 	 * make.  There is no second client lock under it: it is the only
-	 * lock of the client (a channel has its own, taken after it). */
+	 * lock of the client.
+	 * LOCK ORDER (one, for the whole library): a channel's lock, then
+	 * this lock, never the other way.  Channel calls that fail take this
+	 * lock (nvrm_client_fail()) while they hold the channel's lock;
+	 * nvrm_chan_destroy() and nvrm_client_close() hold this lock and
+	 * never take any channel's lock, so no thread waits for a channel
+	 * under it.  A close while another thread is inside a call on the
+	 * client's objects is not supported (the handles are gone). */
 	pthread_mutex_t	errlock;
 	char		errmsg[160];
 };
@@ -605,6 +613,23 @@ nvrm_client_fail(nvrm_client *cl, int rc, const char *fmt, ...)
 	va_end(ap);
 	(void)pthread_mutex_unlock(&cl->errlock);
 	return (rc);
+}
+
+/*
+ * What a failed fixed mmap(MAP_FIXED | MAP_EXCL) means: whether the range the
+ * caller named could not be had because something may be mapped there.  An
+ * occupied range is refused with ENOMEM on FreeBSD (checked on the running
+ * kernel) and with EEXIST by other systems that have MAP_EXCL.  ENOMEM is also
+ * what an exhausted address space gives, and the kernel does not tell the
+ * two apart for MAP_EXCL, so the caller reports NVRM_E_BUSY with a message
+ * that names both causes and the errno; any other errno, and every failure of
+ * a mapping that is not at a fixed address, is not about the range
+ * (NVRM_E_IO).
+ */
+static inline int
+nvrm_mmap_range_taken(uint64_t fixed, int e)
+{
+	return (fixed != 0 && (e == ENOMEM || e == EEXIST));
 }
 
 /* A message of an object copied, under the object's lock, into a buffer of

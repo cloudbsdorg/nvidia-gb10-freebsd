@@ -998,12 +998,14 @@ nvrm_rmm_map_handle(nvrm_bclient *c, const struct nvrm_rm_map_req *req,
 		int e = errno;
 		int rc = NVRM_E_IO;
 
-		if (fixed != 0 && e == ENOMEM) {
+		if (nvrm_mmap_range_taken(fixed, e)) {
 			/* The kernel refuses an occupied range
-			 * (MAP_FIXED|MAP_EXCL) with ENOMEM: the range is
-			 * taken, and the mapping that is there stays. */
+			 * (MAP_FIXED|MAP_EXCL), with ENOMEM on FreeBSD and
+			 * EEXIST elsewhere: the range is taken, and the
+			 * mapping that is there stays. */
 			snprintf(err, errlen, "the range at 0x%jx is already "
-			    "mapped", (uintmax_t)fixed);
+			    "mapped or the address space is exhausted (errno %d)",
+			    (uintmax_t)fixed, e);
 			rc = NVRM_E_BUSY;
 		} else
 			snprintf(err, errlen, "mmap of the device failed: %s",

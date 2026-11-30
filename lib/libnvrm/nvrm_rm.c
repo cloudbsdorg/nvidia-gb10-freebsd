@@ -1208,7 +1208,7 @@ rm_gpu_zcull(nvrm_gpu *g, nvrm_zcull_info *out)
 	out->width_align_pixels = p.widthAlignPixels;
 	out->height_align_pixels = p.heightAlignPixels;
 	out->aliquot_total = p.aliquotTotal;
-	out->region_bytes = p.zcullRegionByteMultiplier;
+	out->region_multiplier = p.zcullRegionByteMultiplier;
 	out->region_header_bytes = p.zcullRegionHeaderSize;
 	out->subregion_header_bytes = p.zcullSubregionHeaderSize;
 	return (0);

@@ -299,6 +299,38 @@ static fake_profile profiles[] = {
 };
 /* CPD-ON */
 #define NPROFILES	(sizeof(profiles) / sizeof(profiles[0]))
+/* room for a name and the ", " after it in the message about an unknown one
+ * (core_test checks that every name of the table is shorter) */
+#define PROFILE_NAME_MAX	24
+
+/* The profile table is the one list of the names: the refusal of an unknown
+ * name and the tests read it from here. */
+unsigned
+nvrm_fake_profile_count(void)
+{
+	return ((unsigned)NPROFILES);
+}
+
+const char *
+nvrm_fake_profile_name(unsigned i)
+{
+	return (i < NPROFILES ? profiles[i].name : NULL);
+}
+
+/* "discrete, unified, ..." for the message about an unknown name; a list
+ * longer than len is cut (strlcat), never overrun. */
+static void
+profile_names(char *buf, size_t len)
+{
+	unsigned i;
+
+	buf[0] = '\0';
+	for (i = 0; i < NPROFILES; i++) {
+		if (i != 0)
+			(void)strlcat(buf, ", ", len);
+		(void)strlcat(buf, profiles[i].name, len);
+	}
+}
 
 /* Per-run injection for the tests (property reasons override the profile). */
 static int inject_fail[NVRM_P_COUNT];
@@ -452,9 +484,12 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 			    strncmp(profiles[i].name, p, len) == 0)
 				break;
 		if (i == NPROFILES) {
+			char known[NPROFILES * PROFILE_NAME_MAX];
+
+			profile_names(known, sizeof(known));
 			snprintf(err, errlen, "fake backend: unknown profile "
-			    "\"%.*s\" in NVRM_FAKE_PROFILE (known: discrete, "
-			    "unified, untabled, gb100, unknown, sparse)", (int)len, p);
+			    "\"%.*s\" in NVRM_FAKE_PROFILE; exact names: %s",
+			    (int)(len > 32 ? 32 : len), p, known);
 			free(be);
 			return (NVRM_E_INVAL);
 		}

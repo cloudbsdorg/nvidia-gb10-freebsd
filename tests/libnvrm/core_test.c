@@ -340,7 +340,7 @@ static const char *const field_rm[] = {
 	"max_page_size", "numa_node", "vbios", "gsp_firmware",
 	"mp_per_tpc", "max_warps_per_mp",
 	"zcull_width_align_pixels", "zcull_height_align_pixels",
-	"zcull_aliquot_total", "zcull_region_bytes",
+	"zcull_aliquot_total", "zcull_region_multiplier",
 	"zcull_region_header_bytes", "zcull_subregion_header_bytes",
 	"vram_free",
 };
@@ -537,7 +537,7 @@ test_model_discrete(void)
 	CHECK_EQ(i->zcull_width_align_pixels.value, 64);
 	CHECK_EQ(i->zcull_height_align_pixels.value, 32);
 	CHECK_EQ(i->zcull_aliquot_total.value, 1024);
-	CHECK_EQ(i->zcull_region_bytes.value, 64);
+	CHECK_EQ(i->zcull_region_multiplier.value, 64);
 	CHECK_EQ(i->zcull_region_header_bytes.value, 32);
 	CHECK_EQ(i->zcull_subregion_header_bytes.value, 16);
 	/* the video memory in use and still free */
@@ -1093,6 +1093,17 @@ test_chipset_and_capability(void)
 	uint32_t major, minor;
 	unsigned n, i, j;
 
+	/* the direction of the lookup, one case each way: a chip with a
+	 * capability returns 1 and is in no gap, a chip in the table of the
+	 * gaps returns 0 */
+	CHECK_EQ(nvrm_compute_capability_for(0x1a0, 0x00, &major, &minor), 1);
+	for (j = 0; j < sizeof(no_capability) / sizeof(no_capability[0]); j++) {
+		CHECK(no_capability[j].architecture != 0x1a0 ||
+		    no_capability[j].implementation != 0x00);
+		CHECK_EQ(nvrm_compute_capability_for(
+		    no_capability[j].architecture,
+		    no_capability[j].implementation, &major, &minor), 0);
+	}
 	n = nvrm_chipset_pairs(pairs, sizeof(pairs) / sizeof(pairs[0]));
 	CHECK(n > 0);
 	for (i = 0; i < n; i += 2) {
@@ -1676,14 +1687,47 @@ test_fake_direct_profiles(const nvrm_backend_ops *o)
 {
 	nvrm_backend *be;
 	uint32_t ids[4];
-	char err[100], big[4096];
+	char err[100], long_err[160], big[4096];
 	unsigned n;
 	int i;
 
 	/* profile list: unknown name, empty items, too many */
 	setenv("NVRM_FAKE_PROFILE", "bogus", 1);
-	CHECK_EQ(o->open(&be, err, sizeof(err)), NVRM_E_INVAL);
-	CHECK(be == NULL && strstr(err, "unknown profile \"bogus\"") != NULL);
+	CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+	CHECK(be == NULL &&
+	    strstr(long_err, "unknown profile \"bogus\"") != NULL);
+	/* the refusal lists every profile the table has (gb100 and altra
+	 * included), as whole names between the separators */
+	CHECK(nvrm_fake_profile_count() > 0);
+	CHECK(nvrm_fake_profile_name(nvrm_fake_profile_count()) == NULL);
+	for (n = 0; n < nvrm_fake_profile_count(); n++) {
+		CHECK(strstr(long_err, nvrm_fake_profile_name(n)) != NULL);
+		CHECK(strlen(nvrm_fake_profile_name(n)) <= 22);
+	}
+	/* the message fits the 160-byte message of a client whole: the last
+	 * name of the table is the end of it, not cut */
+	{
+		const char *last = nvrm_fake_profile_name(
+		    nvrm_fake_profile_count() - 1);
+		size_t ll = strlen(last), el = strlen(long_err);
+
+		CHECK(el < sizeof(long_err) - 1);
+		CHECK(el >= ll && strcmp(long_err + el - ll, last) == 0);
+	}
+	/* a long wrong value is echoed cut, so that the names still end the message */
+	{
+		char bad[101];
+
+		memset(bad, 'x', 100);
+		bad[100] = '\0';
+		setenv("NVRM_FAKE_PROFILE", bad, 1);
+		CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+		CHECK(strstr(long_err, "altra") != NULL);
+		setenv("NVRM_FAKE_PROFILE", "bogus", 1);
+		CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+	}
+	CHECK(strstr(long_err, "gb100") != NULL &&
+	    strstr(long_err, "altra") != NULL);
 	big[0] = '\0';
 	for (i = 0; i < 33; i++)
 		strcat(big, i ? ",discrete" : "discrete");

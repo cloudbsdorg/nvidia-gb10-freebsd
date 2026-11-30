@@ -163,6 +163,10 @@ static struct {
 	int		ctl_opens;	/* the control device opened this often */
 	NVOS46_PARAMETERS last46;
 	NV_MEMORY_ALLOCATION_PARAMS last_alloc;
+	/* the attribute word of every one-page allocation, in order (the
+	 * channel's userd page and error notifier are two of them) */
+	NvU32		page_attr[8];
+	unsigned	npage_attr;
 	char		last_map_path[64];
 	struct { int fd; int obj; } ex[32];
 	int		nex;
@@ -598,6 +602,8 @@ alloc_memory(int fd, NVOS21_PARAMETERS *p)
 		return;
 	}
 	M.last_alloc = *a;
+	if (a->size == 4096 && M.npage_attr < 8)
+		M.page_attr[M.npage_attr++] = a->attr;
 	if (find(fd, p->hObjectParent) == NULL ||
 	    find(fd, p->hObjectParent)->cls != NV01_DEVICE_0)
 		bad("memory not allocated under the session's device");
@@ -2490,6 +2496,16 @@ test_chan_create(void)
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	/* the channel's own pages (userd, error notifier) ask the RM for the
+	 * pitch layout and no compression: what the backend sends is the
+	 * defaults, not what the stack held */
+	CHECK(M.npage_attr >= 2);
+	for (unsigned i = 0; i < 2 && i < M.npage_attr; i++) {
+		CHECK_EQ(DRF_VAL(OS32, _ATTR, _FORMAT, M.page_attr[i]),
+		    NVOS32_ATTR_FORMAT_PITCH);
+		CHECK_EQ(DRF_VAL(OS32, _ATTR, _COMPR, M.page_attr[i]),
+		    NVOS32_ATTR_COMPR_NONE);
+	}
 	/* the group names the graphics engine of the runlist */
 	CHECK_EQ(M.tsg_engine, NV2080_ENGINE_TYPE_GRAPHICS);
 	/* the classes bound: the channel and the compute engine */

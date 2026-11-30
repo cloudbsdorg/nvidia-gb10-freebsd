@@ -20,6 +20,7 @@
 #include <sys/user.h>
 
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
@@ -1968,6 +1969,13 @@ test_release_failures(void)
 	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
 	CHECK_EQ(nvrm_mem_unmap_cpu(m3), NVRM_E_RM);
 	CHECK_EQ(failed_releases(cl), 6);
+	/* the contract: a refused unmap still removed the mapping from the
+	 * caller's address space (no page of the range is mapped) */
+	{
+		char vec[16];
+
+		CHECK(mincore(cpu, 4096, vec) != 0 && errno == ENOMEM);
+	}
 	CHECK_EQ(nvrm_mem_info_get(m3, &mi), NVRM_OK);
 	CHECK_EQ(mi.cpu_mapped, 0);
 	stats_get(cl, &st);
@@ -2685,6 +2693,68 @@ test_errmsg_per_client(void)
 }
 
 /*
+ * The client's message belongs to the most recent call on the client, made by
+ * any thread; what a thread gets from nvrm_client_errmsg() is a copy in a
+ * buffer of its own (nvrm_client_errmsg(3)).  Thread A fails and reads; thread
+ * B then succeeds and reads: B's line is empty (the most recent call
+ * succeeded), A's copy is still the failure's (B did not touch A's buffer),
+ * the two copies are two buffers, and A reading again gets the most recent
+ * call's line, which is empty.
+ */
+typedef struct mline_arg {
+	nvrm_client		*cl;
+	pthread_barrier_t	*bar;
+	const char		*seen;
+	char			first[160];
+} mline_arg;
+
+static void *
+mline_a_thread(void *arg)
+{
+	mline_arg *a = arg;
+	nvrm_mem_params bad = { .kind = 99, .bytes = 4096 };
+	nvrm_mem *m = NULL;
+
+	CHECK_EQ(nvrm_mem_alloc(a->cl, &bad, &m), NVRM_E_INVAL);
+	a->seen = nvrm_client_errmsg(a->cl);
+	snprintf(a->first, sizeof(a->first), "%s", a->seen);
+	(void)pthread_barrier_wait(a->bar);	/* A has read */
+	(void)pthread_barrier_wait(a->bar);	/* B has succeeded and read */
+	CHECK_STR(a->seen, a->first);	/* B did not touch A's copy */
+	CHECK_STR(nvrm_client_errmsg(a->cl), "");	/* a new read is the latest call's */
+	return (NULL);
+}
+
+static void
+test_errmsg_threads(void)
+{
+	nvrm_client *cl;
+	pthread_barrier_t bar;
+	pthread_t ta;
+	mline_arg a;
+	nvrm_mem *m;
+	const char *mb;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(pthread_barrier_init(&bar, NULL, 2), 0);
+	a = (mline_arg){ .cl = cl, .bar = &bar };
+	CHECK_EQ(pthread_create(&ta, NULL, mline_a_thread, &a), 0);
+	(void)pthread_barrier_wait(&bar);
+	CHECK(strstr(a.first, "the kind is not VRAM or SYSMEM") != NULL);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	mb = nvrm_client_errmsg(cl);
+	CHECK_STR(mb, "");		/* the most recent call succeeded */
+	CHECK(mb != a.seen);		/* two threads, two buffers */
+	(void)pthread_barrier_wait(&bar);
+	CHECK_EQ(pthread_join(ta, NULL), 0);
+	nvrm_mem_free(m);
+	CHECK_EQ(pthread_barrier_destroy(&bar), 0);
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/*
  * The extended mapping calls: a CPU mapping at a chosen address, a second
  * mapping of an object, the overmap of a client mapping and the unmap of a
  * range of GPU addresses.
@@ -2852,10 +2922,23 @@ test_overmap_cpu(nvrm_client *cl, nvrm_mem *m, void *fixed)
 
 	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed, 1),
 	    NVRM_E_INVAL);		/* not the range of the mapping */
+	/* the exact boundary: the length of the mapping less one and plus
+	 * one are refused too, and the refusal leaves the mapping alone (the
+	 * driver forgets a mapping whole: no part of one is replaced) */
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK(mi.bytes > 1);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed,
+	    mi.bytes - 1), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed,
+	    mi.bytes + 1), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(mi.cpu_mappings, 1);
 	CHECK_EQ(nvrm_mem_overmap_cpu(m, 0x1234, 0), NVRM_E_INVAL);
 	/* the range holds a pattern before the overmap */
 	memset(fixed, 0x5a, sizeof(buf));
-	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed, 0),
+	/* the exact length of the mapping (the whole object here) is taken */
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed, mi.bytes),
 	    NVRM_OK);
 	/* and zeros after it: the range was replaced, not left alone */
 	for (i = 0; i < sizeof(buf); i++)
@@ -3370,6 +3453,7 @@ test_extended_maps(void)
 	X("alloc", test_alloc_v13_params) \
 	X("alloc", test_alloc_size_zero_is_old_structure) \
 	X("errmsg", test_errmsg_per_client) \
+	X("errmsg", test_errmsg_threads) \
 	X("attr", test_attr_rule) \
 	X("client", test_client_open) \
 	X("client", test_client_independent) \
@@ -3400,7 +3484,85 @@ test_extended_maps(void)
 	X("share", test_user_pages_twice) \
 	X("fork", test_fork_generation) \
 	X("stats", test_stats_v11_size) \
-	X("channel", test_close_with_channel)
+	X("channel", test_close_with_channel) \
+	X("mmap", test_mmap_fixed_rc) \
+	X("mmap", test_mmap_excl_errno) \
+	X("info", test_info_no_stack)
+
+/* nvrm_mmap_range_taken(): a fixed range that was refused with ENOMEM or
+ * EEXIST is taken (or out of address space); everything else is another
+ * failure, and so is any refusal of a mapping with no fixed address. */
+static void
+test_mmap_fixed_rc(void)
+{
+	CHECK(nvrm_mmap_range_taken(0x10000, ENOMEM));
+	CHECK(nvrm_mmap_range_taken(0x10000, EEXIST));
+	CHECK(!nvrm_mmap_range_taken(0x10000, EINVAL));
+	CHECK(!nvrm_mmap_range_taken(0x10000, EACCES));
+	CHECK(!nvrm_mmap_range_taken(0, ENOMEM));
+	CHECK(!nvrm_mmap_range_taken(0, EEXIST));
+}
+
+/* The real kernel gives the answer the helper names: a fixed, exclusive map
+ * over a taken range fails with an errno the helper calls taken. */
+static void
+test_mmap_excl_errno(void)
+{
+	void *a = mmap(NULL, 8192, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0);
+	void *b;
+
+	CHECK(a != MAP_FAILED);
+	b = mmap(a, 4096, PROT_READ, MAP_ANON | MAP_PRIVATE | MAP_FIXED |
+	    MAP_EXCL, -1, 0);
+	CHECK(b == MAP_FAILED);
+	CHECK(nvrm_mmap_range_taken((uint64_t)(uintptr_t)a, errno));
+	munmap(a, 8192);
+}
+
+static void __attribute__((noinline))
+poison_stack(void)
+{
+	volatile unsigned char junk[2048];
+	size_t i;
+
+	for (i = 0; i < sizeof(junk); i++)
+		junk[i] = 0xa5;
+}
+
+/* The structure nvrm_mem_info_get() returns has no stack in it: the bytes
+ * after the last member (the tail padding) are zero.  The stack under the
+ * call is filled with a pattern first, so that a copy of an unset local shows. */
+static void
+test_info_no_stack(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	union {
+		nvrm_mem_info	i;
+		unsigned char	b[sizeof(nvrm_mem_info)];
+	} u;
+	size_t end = offsetof(nvrm_mem_info, compress_policy) +
+	    sizeof(u.i.compress_policy), k;
+
+	/* compress_policy is the last member: only padding is after it */
+	_Static_assert(offsetof(nvrm_mem_info, compress_policy) +
+	    sizeof(uint32_t) + 8 > sizeof(nvrm_mem_info),
+	    "a member was added after compress_policy: end is not the end");
+
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	memset(&u, 0xcc, sizeof(u));
+	u.i.size = sizeof(u.i);
+	poison_stack();
+	CHECK_EQ(nvrm_mem_info_get(m, &u.i), NVRM_OK);
+	CHECK(end <= sizeof(u));
+	for (k = end; k < sizeof(u); k++)
+		CHECK_EQ(u.b[k], 0);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	teardown();
+}
 
 T_TABLE(tests, MEM_TESTS);
 

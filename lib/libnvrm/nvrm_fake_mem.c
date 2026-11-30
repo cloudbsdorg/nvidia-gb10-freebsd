@@ -665,13 +665,14 @@ fk_map_cpu(nvrm_bmem *m, int fd, unsigned prot, uint64_t fixed, void **addr,
 	p = mmap(fixed != 0 ? (void *)(uintptr_t)fixed : NULL, m->o->bytes, pr,
 	    flags, fd, (off_t)m->o->off);
 	if (p == MAP_FAILED) {
-		if (fixed != 0 && errno == ENOMEM) {
-			/* The kernel refuses an occupied range with
-			 * ENOMEM (MAP_FIXED|MAP_EXCL): the range is
-			 * taken, and the mapping that is there stays.  Any
-			 * other refusal is not about the range. */
+		if (nvrm_mmap_range_taken(fixed, errno)) {
+			/* The kernel refuses an occupied range (ENOMEM on
+			 * FreeBSD, EEXIST elsewhere) under MAP_FIXED|MAP_EXCL:
+			 * the range is taken, and the mapping that is there
+			 * stays.  Any other refusal is not about the range. */
 			snprintf(err, errlen, "fake backend: the range at "
-			    "0x%jx is already mapped", (uintmax_t)fixed);
+			    "0x%jx is already mapped or the address space is "
+			    "exhausted (errno %d)", (uintmax_t)fixed, errno);
 			return (NVRM_E_BUSY);
 		}
 		snprintf(err, errlen, "fake backend: mmap failed: %s",

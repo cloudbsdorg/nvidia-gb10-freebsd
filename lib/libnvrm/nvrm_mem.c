@@ -994,6 +994,8 @@ nvrm_mem_info_get(const nvrm_mem *m, nvrm_mem_info *info)
 		    "(offsetof handle), or sizeof(nvrm_mem_info)"));
 	nvrm_client_clear_err(cl);
 	lock_client(cl);
+	/* The padding is copied out with the members: it must not be stack. */
+	memset(&full, 0, sizeof(full));
 	full.size = (uint32_t)want;
 	full.kind = m->kind;
 	full.place = m->place;

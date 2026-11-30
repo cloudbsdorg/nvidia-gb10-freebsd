@@ -205,7 +205,7 @@ typedef struct nvrm_device_info {
 	nvrm_u64	zcull_width_align_pixels;
 	nvrm_u64	zcull_height_align_pixels;
 	nvrm_u64	zcull_aliquot_total;
-	nvrm_u64	zcull_region_bytes;	/* the RM's region byte multiplier */
+	nvrm_u64	zcull_region_multiplier;	/* the RM's multiplier of the aliquot count: not bytes */
 	nvrm_u64	zcull_region_header_bytes;
 	nvrm_u64	zcull_subregion_header_bytes;
 	/* The video memory in use and the video memory still free. */
@@ -544,7 +544,9 @@ int		nvrm_mem_map_cpu_at(nvrm_mem *mem,
 int		nvrm_mem_unmap_cpu_at(nvrm_mem *mem, uint64_t addr);
 /* Replace the CPU mapping at this address with anonymous memory, in place:
  * the range stays mapped, and the driver is told to forget the mapping it
- * made. */
+ * made.  length is 0 or the exact length of the mapping at addr: a mapping
+ * is forgotten whole, so any other length, shorter or longer, is refused
+ * (NVRM_E_INVAL) and the mapping is left alone. */
 int		nvrm_mem_overmap_cpu(nvrm_mem *mem, uint64_t addr,
 		    uint64_t length);
 int		nvrm_mem_unmap_cpu(nvrm_mem *mem);

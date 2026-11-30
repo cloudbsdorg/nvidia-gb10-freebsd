@@ -1283,7 +1283,7 @@ test_engine_info(void)
 	CHECK_EQ(i->zcull_width_align_pixels.value, 64);
 	CHECK_EQ(i->zcull_height_align_pixels.value, 32);
 	CHECK_EQ(i->zcull_aliquot_total.value, 1024);
-	CHECK_EQ(i->zcull_region_bytes.value, 64);
+	CHECK_EQ(i->zcull_region_multiplier.value, 64);
 	CHECK_EQ(i->zcull_region_header_bytes.value, 32);
 	CHECK_EQ(i->zcull_subregion_header_bytes.value, 16);
 	/* the cache line the OS layer reports */

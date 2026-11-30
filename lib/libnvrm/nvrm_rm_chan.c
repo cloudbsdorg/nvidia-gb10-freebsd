@@ -251,6 +251,10 @@ alloc_page(nvrm_bchan *b, struct bpage *pg, unsigned prot, const char *name,
 	a.place = NVRM_PLACE_SYSMEM;
 	a.bytes = PAGE_BYTES;
 	a.page_size = PAGE_BYTES;
+	/* no page kind and no compression of its own: set, not left to the
+	 * zero fill, so that the request says what it asks for */
+	a.pte_kind = NVRM_PTE_KIND_DEFAULT;
+	a.compress = NVRM_COMPRESS_NONE;
 	rc = nvrm_rm_mem_ops.mem_alloc(b->c, &a, &pg->m, &bi, detail,
 	    sizeof(detail));
 	if (rc != NVRM_OK) {

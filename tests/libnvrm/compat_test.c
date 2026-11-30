@@ -43,7 +43,7 @@ static const char *const later[] = {
 	"max_blocks_per_mp", "cls_eng2d", "cls_m2mf", "cls_vdec",
 	"nc_flush_granularity", "max_smem_per_wg", "sm_smem_sizes",
 	"zcull_width_align_pixels", "zcull_height_align_pixels",
-	"zcull_aliquot_total", "zcull_region_bytes",
+	"zcull_aliquot_total", "zcull_region_multiplier",
 	"zcull_region_header_bytes", "zcull_subregion_header_bytes",
 	"vram_used", "vram_free",
 };

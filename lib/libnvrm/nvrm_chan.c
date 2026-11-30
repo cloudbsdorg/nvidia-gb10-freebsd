@@ -32,7 +32,9 @@ uint64_t nvrm_chan_wait_default_ns = NVRM_CHAN_WAIT_DEFAULT_NS;
  * nvrm_client_clear_err(), in nvrm_internal.h).  The *_locked form is for
  * code that already holds it (create and destroy hold it for the whole
  * call, because the memory calls they make write the message).  Lock order:
- * a channel's lock, then the client's errlock.
+ * a channel's lock, then the client's errlock, and never the reverse:
+ * create, destroy and nvrm_client_close() hold the errlock and take no
+ * channel's lock (see the lock order in nvrm_internal.h).
  */
 static int
 fail_locked(nvrm_client *cl, int rc, const char *fmt, ...)

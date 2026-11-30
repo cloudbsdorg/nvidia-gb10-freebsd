@@ -101,7 +101,11 @@ one GPU virtual address space, and every object made through it.
 The client is independent of the context it was opened from and may outlive
 it.
 .Fn nvrm_client_close
-frees every object, mapping and reservation still in the client.
+frees every object, mapping and reservation still in the client, the
+channels and compute queues too.
+No other thread may be in a call on the client, or on an object of it, while it
+runs: the handles are invalid once it starts, as after
+.Xr free 3 .
 On failure
 .Pf * Fa clp
 is
@@ -379,7 +383,12 @@ The replacement is made before the driver is told, so that the range is never
 free and no other thread can take the address in between; the range is not
 unmapped, because the caller now owns it.
 .Fa length
-is the length of the range, or 0 for the length of the mapping.
+is 0 or the exact length of the mapping at
+.Fa addr :
+the driver forgets a mapping whole, so the range must be the whole mapping.
+Any other length, shorter or longer, is refused with
+.Dv NVRM_E_INVAL
+and the mapping is left alone.
 .Pp
 If the driver refuses to forget the mapping, the original mapping is put back
 over the anonymous memory, the range is what it was, and the call returns the

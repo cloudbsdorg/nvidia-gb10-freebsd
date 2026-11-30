@@ -385,8 +385,8 @@ set_zcull(nvrm_device_info *info, int reason, const nvrm_zcull_info *zc)
 	rows[1].v = zc->height_align_pixels;
 	rows[2].f = &info->zcull_aliquot_total;
 	rows[2].v = zc->aliquot_total;
-	rows[3].f = &info->zcull_region_bytes;
-	rows[3].v = zc->region_bytes;
+	rows[3].f = &info->zcull_region_multiplier;
+	rows[3].v = zc->region_multiplier;
 	rows[4].f = &info->zcull_region_header_bytes;
 	rows[4].v = zc->region_header_bytes;
 	rows[5].f = &info->zcull_subregion_header_bytes;
