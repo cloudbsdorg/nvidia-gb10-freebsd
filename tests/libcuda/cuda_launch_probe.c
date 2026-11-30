@@ -785,11 +785,15 @@ rt_fail(const rt_api *rt, const char *what, int err)
 static char *
 rt_fatbin(const char *ptx)
 {
-	size_t len = strlen(ptx) + 512;
-	char *buf = malloc(len);
+	/* The container lives in the data of the program, a loaded object:
+	 * the runtime reads a fat binary only where it knows the end.  One
+	 * container at a time: the probe registers one and the kernel is
+	 * small, so 16 KiB is the limit of its fixture. */
+	static char buf[16384];
+	size_t len = sizeof(buf);
 	int n;
 
-	if (buf == NULL)
+	if (strlen(ptx) + 512 > len)
 		return (NULL);
 	n = snprintf(buf, len, "CUDA-NATIVE-STUB-FATBIN 1\n"
 	    "member kind=ptx sm=%u size=%zu sha256="
@@ -892,7 +896,6 @@ rt_body(rt_api *rt, run *r)
 		rt->cuda_free((void *)r->d_out);
 	if (handle != NULL)
 		rt->unregister_fatbin(handle);
-	free(image);
 	return (ok);
 }
 

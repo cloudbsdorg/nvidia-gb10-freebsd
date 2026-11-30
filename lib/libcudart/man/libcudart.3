@@ -367,7 +367,7 @@ A container that is truncated, has the wrong magic or version, no members, an
 offset or a size that leaves the container, a member of an offload kind other
 than CUDA, or an image whose digest does not match is refused: the registration returns null and the reason is written to
 the standard error.
-An OffloadBinary container that is not part of a loaded object, such as one
+A container, of either format, that is not part of a loaded object, such as one
 allocated by a program, is refused unless its memory was first registered with
 .Fn cnfatbin_register_mapping .
 .Pp

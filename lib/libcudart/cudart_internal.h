@@ -102,6 +102,13 @@ struct cudart_container_info {
 int cudart_offload_scan(const void *data, size_t size,
     struct cudart_container_info *info);
 
+#ifdef CUDA_NATIVE_TESTING
+/* Test hooks: the cap on the PTX image of a member (a cap of zero takes no
+ * image) and its reset to the default. */
+void cudart_test_set_ptx_limit(unsigned long limit);
+void cudart_test_reset_ptx_limit(void);
+#endif
+
 /* The registration table of the clang registration contract. */
 const char *cudart_kernel_lookup(const void *host_stub);
 unsigned cudart_kernel_count(void);

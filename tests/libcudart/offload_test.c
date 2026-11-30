@@ -582,6 +582,99 @@ parse_register(void)
 	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
 }
 
+/* A PTX member over the cap is skipped, and the next one is taken; the cap
+ * is lowered by the test hook instead of building an image of 256 MB. */
+static void
+parse_oversize(void)
+{
+	struct cudart_container_info info;
+	size_t both = build(1, bad, sizeof(bad));
+
+	cudart_test_set_ptx_limit(sizeof(older_ptx) - 1);
+	CHECK_EQ(scan_exact(bad, both, &info), 0);
+	CHECK(info.ptx_length == sizeof(older_ptx) - 1);
+	CHECK(memcmp(bad + info.ptx_offset, older_ptx,
+	    sizeof(older_ptx) - 1) == 0);
+	CHECK(has(info.skip_reason, "bytes, over"));
+	/* every PTX member over the cap: nothing is taken, with the reason */
+	cudart_test_set_ptx_limit(8);
+	CHECK_EQ(scan_exact(bad, both, &info), 0);
+	CHECK_EQ(info.ptx_length, 0);
+	CHECK(has(info.skip_reason, "bytes, over"));
+	/* a cap of zero takes no image; the reset restores the default */
+	cudart_test_set_ptx_limit(0);
+	CHECK_EQ(scan_exact(bad, both, &info), 0);
+	CHECK_EQ(info.ptx_length, 0);
+	cudart_test_reset_ptx_limit();
+	CHECK_EQ(scan_exact(bad, both, &info), 0);
+	CHECK(info.ptx_length == sizeof(vadd_ptx) - 1);
+}
+
+/* A container with a cubin only registers; the first launch says there is no
+ * kernel image for the device; nothing is left behind. */
+static size_t
+cubin_only(uint8_t *out, size_t room)
+{
+	static const uint8_t cubin[] = CNFATBIN_CUBIN_MAGIC "x";
+	struct cnfatbin_input in;
+	uint8_t *buffer = NULL;
+	size_t n = 0;
+
+	memset(&in, 0, sizeof(in));
+	in.kind = CNFATBIN_KIND_CUBIN;
+	in.sm = 120;
+	in.data = cubin;
+	in.size = sizeof(cubin) - 1;
+	if (cnfatbin_write(&in, 1, &buffer, &n) != CNFATBIN_OK)
+		return (0);
+	if (n > room) {
+		cnfatbin_buffer_free(buffer, n);
+		return (0);
+	}
+	memcpy(out, buffer, n);
+	cnfatbin_buffer_free(buffer, n);
+	return (n);
+}
+
+static int
+cubin_launch_once(void)
+{
+	struct fatbin_wrapper w;
+	void **handle;
+	void *argument = NULL;
+	void *args[1];
+	int status;
+
+	w.magic = FATBIN_WRAPPER_MAGIC;
+	w.version = 1;
+	w.data = image;
+	w.unused = NULL;
+	handle = __cudaRegisterFatBinary(&w);
+	if (handle == NULL)
+		return (-1);
+	if (__cudaRegisterFunction(handle, (void *)(uintptr_t)0x5100, "vadd",
+	    "vadd", 1, NULL, NULL, NULL, NULL, NULL) != 0) {
+		__cudaUnregisterFatBinary(handle);
+		return (-2);
+	}
+	args[0] = &argument;
+	status = (int)cudaLaunchKernel((void *)(uintptr_t)0x5100,
+	    dim3_of(1, 1, 1), dim3_of(1, 1, 1), args, 0, 0);
+	__cudaUnregisterFatBinary(handle);
+	return (status);
+}
+
+static void
+parse_cubin_launch(void)
+{
+	size_t n = cubin_only(image, sizeof(image));
+
+	CHECK(n > 0);
+	CHECK_EQ(cubin_launch_once(), cudaErrorNoKernelImageForDevice);
+	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+	CHECK_EQ(cudart_kernel_count(), 0);
+}
+
 /* A legacy container whose first magic byte is the last byte before a page
  * nobody may read: the registration must not read the guard page. */
 static void
@@ -609,6 +702,12 @@ parse_guard(void)
 	memcpy(map + page - 40, "CUDA-NATIVE-STUB-FATBIN 1\nmember kind=pt", 40);
 	w.data = map + page - 40;
 	CHECK(__cudaRegisterFatBinary(&w) == NULL);
+	/* the whole magic and nothing after it, at the end of the page: the
+	 * header has no end inside the object, so it is refused unread past */
+	memset(map, 'a', (size_t)page);
+	memcpy(map + page - 26, "CUDA-NATIVE-STUB-FATBIN 1\n", 26);
+	w.data = map + page - 26;
+	CHECK(__cudaRegisterFatBinary(&w) == NULL);
 	/* the writer's buffer is given back when the room is too small */
 	{
 		uint8_t small[1];
@@ -616,9 +715,27 @@ parse_guard(void)
 		CHECK_EQ(build(0, small, sizeof(small)), 0);
 	}
 	munmap(map, 2 * (size_t)page);
+	/* a prefix of the legacy magic, and the whole magic, in short
+	 * allocations nobody registered: refused before any byte is read */
+	{
+		char *prefix = malloc(1);
+		char *whole = malloc(sizeof("CUDA-NATIVE-STUB-FATBIN 1\n") - 1);
+
+		CHECK(prefix != NULL && whole != NULL);
+		if (prefix == NULL || whole == NULL)
+			abort();
+		prefix[0] = 'C';
+		memcpy(whole, "CUDA-NATIVE-STUB-FATBIN 1\n",
+		    sizeof("CUDA-NATIVE-STUB-FATBIN 1\n") - 1);
+		w.data = prefix;
+		CHECK(__cudaRegisterFatBinary(&w) == NULL);
+		w.data = whole;
+		CHECK(__cudaRegisterFatBinary(&w) == NULL);
+		free(prefix);
+		free(whole);
+	}
 	/* memory no loaded object holds and no mapping covers: nothing says
-	 * where it ends, so a container in it is not taken for a legacy one
-	 * unless the whole magic is there */
+	 * where it ends, so it is refused outright */
 	{
 		char *one = malloc(1);
 
@@ -640,6 +757,8 @@ parse_mode(void)
 	parse_garbage();
 	parse_register();
 	parse_guard();
+	parse_oversize();
+	parse_cubin_launch();
 	return (t_done("parse"));
 }
 
@@ -908,6 +1027,27 @@ growth_mode(void)
 	CHECK(size > 0);
 	memcpy(image, good, size);
 	cycle(50);	/* warm-up: one-time setup is done */
+	/* the cubin-only path: register, launch refused, unregister */
+	{
+		long b0, i;
+
+		CHECK(cubin_only(image, sizeof(image)) > 0);
+		/* one call is the warm-up; the baseline follows it, and each
+		 * call must be the refusal of the launch, not a failure of
+		 * the registration */
+		CHECK_EQ(cubin_launch_once(), cudaErrorNoKernelImageForDevice);
+		b0 = atomic_load(&live_blocks);
+		for (i = 0; i < 2200; i++)
+			if (cubin_launch_once() !=
+			    cudaErrorNoKernelImageForDevice) {
+				CHECK(0);
+				break;
+			}
+		CHECK_EQ(atomic_load(&live_blocks), b0);
+		CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+		CHECK_EQ(cudart_kernel_count(), 0);
+		memcpy(image, good, size);
+	}
 	base = atomic_load(&live_blocks);
 	cycle(n);
 	after_n = atomic_load(&live_blocks);

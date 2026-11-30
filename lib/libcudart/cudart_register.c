@@ -36,7 +36,27 @@ struct cudart_fatbin_wrapper {
 /* The longest header line and the largest PTX image the runtime accepts; the
  * image limit is the one the driver holds. */
 #define CUDART_FATBIN_LINE_LIMIT 256
-#define CUDART_FATBIN_PTX_LIMIT (256UL * 1024 * 1024)
+#define CUDART_FATBIN_PTX_DEFAULT_LIMIT (256UL * 1024 * 1024)
+#ifdef CUDA_NATIVE_TESTING
+/* A test lowers the cap to reach the oversized-image path without an image
+ * of that size; zero is a cap of zero, and the reset restores the default.
+ * Declared in cudart_internal.h under the same macro. */
+static unsigned long ptx_limit = CUDART_FATBIN_PTX_DEFAULT_LIMIT;
+#define CUDART_FATBIN_PTX_LIMIT ptx_limit
+void
+cudart_test_set_ptx_limit(unsigned long limit)
+{
+	ptx_limit = limit;
+}
+
+void
+cudart_test_reset_ptx_limit(void)
+{
+	ptx_limit = CUDART_FATBIN_PTX_DEFAULT_LIMIT;
+}
+#else
+#define CUDART_FATBIN_PTX_LIMIT CUDART_FATBIN_PTX_DEFAULT_LIMIT
+#endif
 
 /* One registered kernel.  The list is in registration order. */
 struct cudart_kernel {
@@ -123,8 +143,8 @@ container_parse(const char *data, size_t bound, unsigned *members,
 		int nul = 0;
 
 		/* Where the object that holds the container ends, the scan
-		 * ends; bound is zero for a pointer no loaded object holds. */
-		if (bound != 0 && limit > (used < bound ? bound - used : 0))
+		 * ends. */
+		if (limit > (used < bound ? bound - used : 0))
 			limit = used < bound ? bound - used : 0;
 		if (limit == 0)
 			return (-1);
@@ -291,9 +311,8 @@ fatbin_refused(const char *reason)
 	    reason);
 	return (NULL);
 }
-/* The magic line of the legacy container, read one byte at a time so that a
- * pointer into memory of unknown length is read no further than the first
- * byte that differs. */
+/* The magic line of the legacy container; the caller has checked that the
+ * object holds all of it. */
 static int
 legacy_magic(const void *data)
 {
@@ -319,6 +338,14 @@ container_read(const void *data, unsigned *members_out, size_t *ptx_offset_out,
 	size_t ptx_offset = 0, ptx_length = 0, bound;
 
 	bound = cnfatbin_bound(data);
+	/* Nothing says where memory of no loaded object and no registered
+	 * mapping ends: no byte of it is read. */
+	if (bound == 0) {
+		snprintf(reason, reason_size, "%s", "the fat binary is not in "
+		    "a loaded object and its memory was not registered with "
+		    "cnfatbin_register_mapping()");
+		return (-1);
+	}
 	if (bound >= CNFATBIN_HEADER_SIZE &&
 	    cnfatbin_has_magic(data, bound)) {
 		struct cudart_container_info info;
@@ -353,20 +380,14 @@ container_read(const void *data, unsigned *members_out, size_t *ptx_offset_out,
 		members = info.members;
 		ptx_offset = info.ptx_offset;
 		ptx_length = info.ptx_length;
-	} else if ((bound != 0 && bound < sizeof(CUDART_FATBIN_MAGIC) - 1) ||
+	} else if (bound < sizeof(CUDART_FATBIN_MAGIC) - 1 ||
 	    !legacy_magic(data)) {
-		/* An OffloadBinary container can only be told from garbage
-		 * with a bound: memory no loaded object holds must be
-		 * registered first.  The legacy text container carries its
-		 * own end, and its header scan has a limit of its own. */
 		snprintf(reason, reason_size, "%s", "the fat binary data is not "
-		    "a container of this SDK, or it is not in a loaded object "
-		    "and its memory was not registered with "
-		    "cnfatbin_register_mapping()");
+		    "a container of this SDK; rebuild it with fatbinary");
 		return (-1);
 	} else if (container_parse(data, bound, &members, &ptx_offset,
-	    &ptx_length) != 0 || (bound != 0 && (ptx_offset > bound ||
-	    ptx_length > bound - ptx_offset))) {
+	    &ptx_length) != 0 || ptx_offset > bound ||
+	    ptx_length > bound - ptx_offset) {
 		snprintf(reason, reason_size, "%s",
 		    "the fat binary header does not end where it must");
 		return (-1);
