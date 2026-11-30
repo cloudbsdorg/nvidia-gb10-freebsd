@@ -3353,6 +3353,44 @@ if [ "$rc" -eq 0 ]; then
 		ok "mutant caught: the image read ahead of its NUL fails"
 	fi
 fi
+# The cancel guard of the retain can fail: without it a retain cancelled while
+# it waits for a teardown leaves the registry lock held, and the test turns
+# that hang into a failure with an alarm.
+rm -rf "$W/mut-retain"
+mkdir -p "$W/mut-retain"
+cp "$L"/*.c "$L"/*.h "$W/mut-retain/"
+awk '/^\t\(void\)pthread_setcancelstate\(PTHREAD_CANCEL_DISABLE, &old\);$/ { \
+    getline nxt; \
+    if (nxt ~ /primary_retain_body\(context, device\);/) \
+        print "\told = PTHREAD_CANCEL_ENABLE;"; \
+    else \
+        print; \
+    print nxt; next } { print }' "$L/cuda_registry.c" >"$W/mut-retain/cuda_registry.c"
+grep -q 'result = primary_retain_body(context, device);' "$W/mut-retain/cuda_registry.c"
+rc=$?
+expect_rc "the retain guard mutant still calls the retain" "$rc" 0
+cmp -s "$L/cuda_registry.c" "$W/mut-retain/cuda_registry.c"
+rc=$?
+[ "$rc" -ne 0 ]
+rc=$?
+expect_rc "the retain guard mutant differs from the source" "$rc" 0
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-retain" \
+    -I"$SDK" -I"$T" "$T/robust_test.c" "$W/mut-retain"/cuda_*.c -lthr \
+    -o "$W/bin/robust_test_retainmut" >"$W/build-retainmut.log" 2>&1
+rc=$?
+expect_rc "the retain guard mutant builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	env CUDA_NATIVE_BACKEND=fake "$W/bin/robust_test_retainmut" \
+	    review-held >"$W/robust-retainmut.out" 2>&1
+	rc=$?
+	# 142: the alarm of the test fired, the registry lock was left held
+	if [ "$rc" -eq 142 ]; then
+		ok "mutant caught: a retain cancelled in its wait strands the lock without the guard"
+	else
+		bad "mutant NOT caught: robust_test review-held ended with $rc, not the alarm (142), without the retain cancel guard"
+		sed -n '1,20p' "$W/robust-retainmut.out"
+	fi
+fi
 cc $CFLAGS -pthread -I"$SDK" -o "$W/bin/launch_abi" -x c - -L"$O/lib" -lcuda \
     -lthr >"$W/build-launch-abi.log" 2>&1 <<'EOC'
 #include <cuda.h>

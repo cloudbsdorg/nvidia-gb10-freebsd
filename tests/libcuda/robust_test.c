@@ -978,7 +978,8 @@ struct held {
 	CUresult result;
 };
 
-enum { HELD_DTOH, HELD_HTOD, HELD_FREE, HELD_FREEHOST, HELD_RELEASE };
+enum { HELD_DTOH, HELD_HTOD, HELD_FREE, HELD_FREEHOST, HELD_RELEASE,
+    HELD_RETAIN };
 
 static void *
 held_run(void *arg)
@@ -986,7 +987,7 @@ held_run(void *arg)
 	struct held *h = arg;
 	char buf[64] = { 0 };
 
-	if (h->what != HELD_RELEASE)
+	if (h->what != HELD_RELEASE && h->what != HELD_RETAIN)
 		(void)cuCtxSetCurrent(h->ctx);
 	switch (h->what) {
 	case HELD_DTOH:
@@ -1000,6 +1001,11 @@ held_run(void *arg)
 		break;
 	case HELD_FREEHOST:
 		h->result = cuMemFreeHost(h->host);
+		break;
+	case HELD_RETAIN:
+		/* the cancellation may land at any point once it is enabled */
+		(void)pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+		h->result = cuDevicePrimaryCtxRetain(&h->ctx, 0);
 		break;
 	case HELD_RELEASE:
 		h->result = cuDevicePrimaryCtxRelease(0);
@@ -1163,6 +1169,45 @@ fake_cancel_inside_call(void)
 	alarm(0);
 }
 
+/* A retain cancelled while it waits for the teardown of the last release
+ * leaves the registry lock free: the next retain and release go through.
+ * The cancel is acted on when the call is done (the gate is opened after it).
+ * A cancel that lands just after the retain took its reference kills the
+ * thread with that reference, as it would a moment later: at most one is
+ * left, and the balance below drains it. */
+static void
+fake_cancel_retain_waiting(void)
+{
+	CUcontext ctx = NULL;
+	CUdeviceptr p = 0;
+	struct held rel, ret;
+	unsigned drained;
+
+	alarm(60);	/* a lock left held is a hang: fail, do not wait */
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	gate_arm(CUDA_FAKE_OP_FREE);
+	held_start(&rel, ctx, HELD_RELEASE, 0, NULL);
+	gate_wait_entered();		/* the teardown is open: closing */
+	held_start(&ret, ctx, HELD_RETAIN, 0, NULL);
+	held_still_waiting(&ret);
+	CHECK_EQ(pthread_cancel(ret.thread), 0);
+	gate_open();
+	CHECK_EQ(pthread_join(rel.thread, NULL), 0);
+	CHECK_EQ(pthread_join(ret.thread, NULL), 0);
+	CHECK_EQ(rel.result, CUDA_SUCCESS);
+	/* the lock is free and the device is not closing */
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	for (drained = 0; drained < 4 &&
+	    cuDevicePrimaryCtxRelease(0) == CUDA_SUCCESS; drained++)
+		;
+	CHECK(drained >= 1 && drained <= 2);
+	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_ERROR_INVALID_CONTEXT);
+	alarm(0);
+}
+
 /* The review findings, all or one by name (a run of one is the red-green
  * evidence of that finding). */
 static unsigned review_ran;
@@ -1201,6 +1246,7 @@ fake_review_findings(const char *only)
 		fake_teardown_waits_for_free();
 		fake_cancel_while_waiting();
 		fake_cancel_inside_call();
+		fake_cancel_retain_waiting();
 	}
 	if (review_wants(only, "primary")) {
 		fake_primary_race(RACE_ROUNDS);

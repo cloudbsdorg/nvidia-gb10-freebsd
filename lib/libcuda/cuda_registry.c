@@ -532,8 +532,25 @@ cuda_registry_current_set(void *context)
 	return (result);
 }
 
+static CUresult primary_retain_body(CUcontext *context, cuda_device *device);
+
+/* The wait for a teardown is not cancelled with the lock held: a cancel is
+ * acted on when the call is done, like the other calls that change the
+ * registry. */
 CUresult
 cuda_registry_primary_retain(CUcontext *context, cuda_device *device)
+{
+	CUresult result;
+	int old;
+
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+	result = primary_retain_body(context, device);
+	(void)pthread_setcancelstate(old, &old);
+	return (result);
+}
+
+static CUresult
+primary_retain_body(CUcontext *context, cuda_device *device)
 {
 	CUresult result = CUDA_SUCCESS;
 	void *provider_context = NULL;
