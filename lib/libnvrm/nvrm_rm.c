@@ -26,6 +26,7 @@
 #include <sys/ioctl.h>
 #include <sys/sysctl.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -186,6 +187,10 @@ nvrm_rm_new_handle(nvrm_backend *be)
 
 /* ---- backend ops ------------------------------------------------------- */
 
+/* The host's cache line size, read when the backend opens. */
+static void
+read_atom_size(nvrm_backend *be);
+
 static int
 rm_probe(void)
 {
@@ -298,6 +303,173 @@ read_banner_version(nvrm_backend *be)
 		be->driver.reason = nvrm_reason_id(NVRM_R_VERSION_UNPARSED);
 }
 
+/* Parse "dbsf=pciD:B:S:F" (decimal, as the bus driver prints it) out of the
+ * %location string of a device.  Returns 0 with the four numbers, or -1 when
+ * the string has no dbsf field or the field is not four plain numbers. */
+static int
+parse_dbsf(const char *text, struct nvrm_unit_loc *loc)
+{
+	static const char key[] = "dbsf=pci";
+	const char *p = strstr(text, key);
+	unsigned long long v[4];
+	char *end;
+	int i;
+
+	/* the key is a whole word, not the tail of a longer one */
+	if (p == NULL || (p != text && p[-1] != ' '))
+		return (-1);
+	p += sizeof(key) - 1;
+	for (i = 0; i < 4; i++) {
+		if (*p < '0' || *p > '9')
+			return (-1);
+		errno = 0;
+		v[i] = strtoull(p, &end, 10);
+		if (errno != 0 || v[i] > 0xffffffffULL)
+			return (-1);
+		p = end;
+		if (i < 3 && *p++ != ':')
+			return (-1);
+	}
+	if (*p != '\0' && *p != ' ')
+		return (-1);
+	loc->domain = (uint32_t)v[0];
+	loc->bus = (uint32_t)v[1];
+	loc->slot = (uint32_t)v[2];
+	loc->function = (uint32_t)v[3];
+	return (0);
+}
+
+/* How far up the device tree a unit's location is looked for: the unit, then
+ * at most this many parents.  One: nvidia attaches directly under vgapci, the
+ * only chain seen on a real host; a deeper walk has no evidence behind it and
+ * could take a bridge's location for the GPU's. */
+#define NVRM_LOC_PARENTS	1
+
+enum { ULOC_OK, ULOC_ABSENT, ULOC_NONE, ULOC_BAD };
+
+/* "vgapci1" -> "vgapci.1": the sysctl node of a device named as newbus
+ * names it (letters, then its unit number).  0, or -1 when it is not so. */
+static int
+split_devname(const char *dev, char *out, size_t size)
+{
+	size_t n = strlen(dev), d = n, i;
+
+	while (d > 0 && dev[d - 1] >= '0' && dev[d - 1] <= '9')
+		d--;
+	if (d == 0 || d == n)
+		return (-1);
+	for (i = 0; i < d; i++)		/* a name, not a path of nodes */
+		if (!isalpha((unsigned char)dev[i]))
+			return (-1);
+	if (snprintf(out, size, "%.*s.%s", (int)d, dev, dev + d) >= (int)size)
+		return (-1);
+	return (0);
+}
+
+/* A unit or parent that gives no location: for the unit itself that is what
+ * kind says (not there, or there with nothing to place it by); for a parent
+ * the unit named, it is a failure. */
+static int
+unplaced(int depth, int kind)
+{
+	return (depth == 0 ? kind : ULOC_BAD);
+}
+
+/* The location of the device whose sysctl node is dev ("nvidia.1",
+ * "vgapci.1"): its own %location when it has one, else its parent's, up to
+ * NVRM_LOC_PARENTS parents.  nvidia attaches under vgapci, and the PCI
+ * location is on the parent: the unit's own is empty.
+ *   ULOC_OK    loc is filled
+ *   ULOC_ABSENT  there is no such unit
+ *   ULOC_NONE  the unit is there with an empty location and no parent to
+ *              ask (the library cannot place it, and says so as not
+ *              reported)
+ *   ULOC_BAD   something was there and could not be read or understood: a
+ *              read error other than ENOENT, a location with no dbsf, a
+ *              parent that is not named like a device, a parent that cannot
+ *              be read or has no location to give, a chain past the cap */
+static int
+device_location(const char *dev, int depth, struct nvrm_unit_loc *loc)
+{
+	char name[96], text[NVRM_STR_MAX * 2], parent[NVRM_STR_MAX], node[48];
+
+	snprintf(name, sizeof(name), "dev.%s.%%location", dev);
+	if (read_text_sysctl(name, text, sizeof(text)) != 0)
+		return (errno == ENOENT ? unplaced(depth, ULOC_ABSENT) :
+		    ULOC_BAD);
+	if (text[0] != '\0')
+		return (parse_dbsf(text, loc) == 0 ? ULOC_OK : ULOC_BAD);
+	/* empty: ask the parent */
+	snprintf(name, sizeof(name), "dev.%s.%%parent", dev);
+	if (read_text_sysctl(name, parent, sizeof(parent)) != 0)
+		return (errno == ENOENT ? unplaced(depth, ULOC_NONE) :
+		    ULOC_BAD);
+	if (parent[0] == '\0')
+		return (unplaced(depth, ULOC_NONE));
+	if (depth >= NVRM_LOC_PARENTS || split_devname(parent, node,
+	    sizeof(node)) != 0)
+		return (ULOC_BAD);
+	return (device_location(node, depth + 1, loc));
+}
+
+/* The PCI location of each dev.nvidia unit, from the bus driver: the PCI
+ * function of a GPU is not in any RM control and the OS layer's card list
+ * leaves it unset, so the library takes it from the FreeBSD device it
+ * already opened.  Units are scanned when the backend opens (one read per
+ * run, cached); none is assumed.  A unit that is absent (ENOENT) is not
+ * counted; one that is there and cannot be placed, because a read failed
+ * any other way or the text is not a location, is counted in unit_bad. */
+static void
+read_unit_locations(nvrm_backend *be)
+{
+	char dev[24];
+	struct nvrm_unit_loc loc;
+	unsigned u;
+
+	be->nunits = be->unit_bad = be->unit_none = 0;
+	for (u = 0; u < NV_MAX_DEVICES; u++) {
+		snprintf(dev, sizeof(dev), "nvidia.%u", u);
+		switch (device_location(dev, 0, &loc)) {
+		case ULOC_OK:
+			be->units[be->nunits++] = loc;
+			break;
+		case ULOC_BAD:
+			be->unit_bad++;
+			break;
+		case ULOC_NONE:		/* there, with no location to place it */
+			be->unit_none++;
+			break;
+		default:		/* ULOC_ABSENT */
+			break;
+		}
+	}
+}
+
+/* The PCI function of the card whose location is domain:bus:slot: the
+ * function of the one unit there.  Two units at one slot are two functions
+ * of one device and say nothing about which one is this GPU; a unit whose
+ * location could not be read may have been it, or a second function at the
+ * same slot, so one such unit makes the answer unusable.  A unit that exists
+ * with no location at all (unit_none) may be the card too: it leaves "not
+ * reported" alone when nothing matches, and makes a lone match unusable. */
+static int
+unit_function(const nvrm_backend *be, const nv_pci_info_t *pci, uint64_t *out)
+{
+	unsigned i, hits = 0;
+
+	for (i = 0; i < be->nunits; i++) {
+		if (be->units[i].domain != pci->domain ||
+		    be->units[i].bus != pci->bus ||
+		    be->units[i].slot != pci->slot)
+			continue;
+		*out = be->units[i].function;
+		hits++;
+	}
+	if (hits > 1 || be->unit_bad > 0 || (hits == 1 && be->unit_none > 0))
+		return (NVRM_R_VALUE_UNUSABLE);
+	return (hits == 1 ? 0 : NVRM_R_OS_NOT_REPORTED);
+}
+
 static void
 read_sysctls(nvrm_backend *be)
 {
@@ -316,6 +488,33 @@ read_sysctls(nvrm_backend *be)
 		be->wc = 0;
 		be->wc_reason = NVRM_R_OS_NOT_REPORTED;
 	}
+	read_atom_size(be);
+	read_unit_locations(be);
+}
+
+/*
+ * The granularity a flush to the GPU must use: the host's cache line size.
+ * The OS layer does not always report one, and the page size is then the
+ * answer, because the page size is always a multiple of the cache line
+ * size and a flush at that granularity is safe.  The value is read once,
+ * at open: a sysctl cannot be read in capability mode.
+ */
+static void
+read_atom_size(nvrm_backend *be)
+{
+	static const char *const names[] = {
+		"hw.dcache.line_size", "hw.icache.line_size"
+	};
+	size_t i;
+	int v;
+
+	for (i = 0; i < nitems(names); i++) {
+		if (read_int_sysctl(names[i], &v) == 0 && v > 0) {
+			be->atom_size = (uint64_t)v;
+			return;
+		}
+	}
+	be->atom_size = (uint64_t)sysconf(_SC_PAGESIZE);
 }
 
 static void
@@ -718,8 +917,11 @@ prop_pci(nvrm_gpu *g, enum nvrm_prop p, uint64_t *out)
 	case NVRM_P_PCI_SLOT:
 		return (card_value(g, g->card.pci_info.slot, out));
 	case NVRM_P_PCI_FUNCTION:
-		/* The FreeBSD OS layer does not fill the function number. */
-		return (NVRM_R_OS_NOT_REPORTED);
+		/* No RM control says it and the card list leaves it unset:
+		 * it comes from the FreeBSD device of the same location. */
+		if (!g->have_card)
+			return (NVRM_R_OS_NOT_REPORTED);
+		return (unit_function(g->be, &g->card.pci_info, out));
 	case NVRM_P_PCI_VENDOR:
 		return (card_value(g, g->card.pci_info.vendor_id, out));
 	case NVRM_P_PCI_DEVICE:
@@ -808,6 +1010,19 @@ prop_memory(nvrm_gpu *g, enum nvrm_prop p, uint64_t *out)
 	}
 }
 
+/* The engine: the warps of a multiprocessor, and the video memory. */
+static int
+prop_engine(nvrm_gpu *g, enum nvrm_prop p, uint64_t *out)
+{
+	if (p == NVRM_P_MAX_WARPS_PER_MP)
+		return (info_one_gr(g,
+		    NV2080_CTRL_GR_INFO_INDEX_MAX_WARPS_PER_SM, out));
+	if (p == NVRM_P_VRAM_HEAP)
+		return (info_one_fb(g, NV2080_CTRL_FB_INFO_INDEX_HEAP_SIZE,
+		    out));
+	return (info_one_fb(g, NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE, out));
+}
+
 /* GPU info index behind each capability flag that has one. */
 static const NvU32 cap_gpu_index[] = {
 	[NVRM_P_CAP_DMABUF - NVRM_P_CAP_DMABUF] =
@@ -855,6 +1070,8 @@ rm_gpu_u64(nvrm_gpu *g, enum nvrm_prop p, uint32_t arg, uint64_t *out)
 		return (prop_gpu(g, p, arg, out));
 	if (p <= NVRM_P_NUMA_NODE)
 		return (prop_memory(g, p, out));
+	if (p <= NVRM_P_VRAM_FREE)
+		return (prop_engine(g, p, out));
 	if (p <= NVRM_P_CAP_OS_DEVICE_WC)
 		return (prop_cap(g, p, out));
 	return (NVRM_R_BACKEND_NONE);
@@ -898,6 +1115,27 @@ rm_gpu_gsp(nvrm_gpu *g, char *buf, size_t len)
 	return (0);
 }
 
+/* The marketing name of the GPU. */
+static int
+rm_gpu_name(nvrm_gpu *g, char *buf, size_t len)
+{
+	NV2080_CTRL_GPU_GET_NAME_STRING_PARAMS p;
+	NvU32 st;
+
+	memset(&p, 0, sizeof(p));
+	p.gpuNameStringFlags =
+	    NV2080_CTRL_GPU_GET_NAME_STRING_FLAGS_TYPE_ASCII;
+	st = nvrm_rm_control(g->be, g->subdevice,
+	    NV2080_CTRL_CMD_GPU_GET_NAME_STRING, &p, sizeof(p));
+	if (st != NV_OK)
+		return (status_reason(st));
+	p.gpuNameString.ascii[sizeof(p.gpuNameString.ascii) - 1] = '\0';
+	if (p.gpuNameString.ascii[0] == '\0')
+		return (NVRM_R_RM_FAILED);
+	snprintf(buf, len, "%s", (const char *)p.gpuNameString.ascii);
+	return (0);
+}
+
 static int
 rm_gpu_str(nvrm_gpu *g, enum nvrm_sprop p, char *buf, size_t len)
 {
@@ -909,6 +1147,8 @@ rm_gpu_str(nvrm_gpu *g, enum nvrm_sprop p, char *buf, size_t len)
 		return (rm_gpu_vbios(g, buf, len));
 	if (p == NVRM_SP_GSP_FIRMWARE)
 		return (rm_gpu_gsp(g, buf, len));
+	if (p == NVRM_SP_DEVICE_NAME)
+		return (rm_gpu_name(g, buf, len));
 	if (p != NVRM_SP_UUID)
 		return (NVRM_R_BACKEND_NONE);
 	memset(&gid, 0, sizeof(gid));
@@ -953,6 +1193,35 @@ rm_gpu_classes(nvrm_gpu *g, uint32_t *list, unsigned max, unsigned *n)
 
 /* Descriptors: rights and the escape allow list.  After this the process may
  * enter capability mode and keep querying through the same descriptor. */
+/* The zcull information of the graphics engine. */
+static int
+rm_gpu_zcull(nvrm_gpu *g, nvrm_zcull_info *out)
+{
+	NV2080_CTRL_GR_GET_ZCULL_INFO_PARAMS p;
+	NvU32 st;
+
+	memset(&p, 0, sizeof(p));
+	st = nvrm_rm_control(g->be, g->subdevice,
+	    NV2080_CTRL_CMD_GR_GET_ZCULL_INFO, &p, sizeof(p));
+	if (st != NV_OK)
+		return (status_reason(st));
+	out->width_align_pixels = p.widthAlignPixels;
+	out->height_align_pixels = p.heightAlignPixels;
+	out->aliquot_total = p.aliquotTotal;
+	out->region_bytes = p.zcullRegionByteMultiplier;
+	out->region_header_bytes = p.zcullRegionHeaderSize;
+	out->subregion_header_bytes = p.zcullSubregionHeaderSize;
+	return (0);
+}
+
+/* The host's cache line size, read when the backend opened. */
+static int
+rm_host_atom_size(nvrm_gpu *g, uint64_t *out)
+{
+	*out = g->be->atom_size;
+	return (0);
+}
+
 static int
 rm_limit(nvrm_backend *be, int allow_alloc)
 {
@@ -1072,6 +1341,8 @@ const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.gpu_u64 = rm_gpu_u64,
 	.gpu_str = rm_gpu_str,
 	.gpu_classes = rm_gpu_classes,
+	.gpu_zcull = rm_gpu_zcull,
+	.host_atom_size = rm_host_atom_size,
 	.limit = rm_limit,
 	.mem = &nvrm_rm_mem_ops,
 	.chan = &nvrm_rm_chan_ops,

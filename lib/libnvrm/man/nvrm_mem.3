@@ -17,8 +17,12 @@
 .Nm nvrm_mem_info_get ,
 .Nm nvrm_mem_map_gpu ,
 .Nm nvrm_mem_unmap_gpu ,
+.Nm nvrm_mem_unmap_gpu_range ,
 .Nm nvrm_mem_map_cpu ,
+.Nm nvrm_mem_map_cpu_at ,
 .Nm nvrm_mem_unmap_cpu ,
+.Nm nvrm_mem_unmap_cpu_at ,
+.Nm nvrm_mem_overmap_cpu ,
 .Nm nvrm_mem_read ,
 .Nm nvrm_mem_write ,
 .Nm nvrm_mem_export_fd ,
@@ -55,9 +59,17 @@ libnvrm
 .Ft int
 .Fn nvrm_mem_unmap_gpu "nvrm_mem *mem" "uint64_t va"
 .Ft int
+.Fn nvrm_mem_unmap_gpu_range "nvrm_client *cl" "uint64_t va" "uint64_t length"
+.Ft int
 .Fn nvrm_mem_map_cpu "nvrm_mem *mem" "unsigned prot" "void **addr"
 .Ft int
+.Fn nvrm_mem_map_cpu_at "nvrm_mem *mem" "const nvrm_cpu_map_params *p" "void **addr"
+.Ft int
 .Fn nvrm_mem_unmap_cpu "nvrm_mem *mem"
+.Ft int
+.Fn nvrm_mem_unmap_cpu_at "nvrm_mem *mem" "uint64_t addr"
+.Ft int
+.Fn nvrm_mem_overmap_cpu "nvrm_mem *mem" "uint64_t addr" "uint64_t length"
 .Ft int
 .Fn nvrm_mem_read "nvrm_mem *mem" "uint64_t offset" "void *buf" "size_t len"
 .Ft int
@@ -147,6 +159,12 @@ value is refused with
 .Fn nvrm_client_errmsg
 returns one line about the most recent call on the client: the empty string
 when it succeeded.
+The message belongs to the client, so the calls of several threads of one
+client write over one another; the string the call returns is the calling
+thread's own copy, read under the client's lock, and the next call of that
+thread for the same client replaces it.
+Each thread keeps the line of up to eight clients at once, so reading the line
+of client B does not overwrite the line of client A the thread read before.
 .Fn nvrm_client_stats_get
 reports what the client holds and has done (objects, bytes, reservations, GPU
 and CPU mappings, unused spare descriptors, and
@@ -218,6 +236,25 @@ is 0 or a power of two.
 and
 .Va reserved
 must be 0.
+.Va pte_kind
+is the page kind of the object, that is the kind of the page table entries the
+GPU builds for it:
+.Dv NVRM_PTE_KIND_DEFAULT
+lets the library pick, which is the pitch layout every generation supports,
+.Dv NVRM_PTE_KIND_PITCH ,
+.Dv NVRM_PTE_KIND_BLOCK_LINEAR
+and
+.Dv NVRM_PTE_KIND_SWIZZLED
+ask for one of them.
+.Va compress
+is
+.Dv NVRM_COMPRESS_NONE ,
+.Dv NVRM_COMPRESS_REQUIRED
+or
+.Dv NVRM_COMPRESS_ANY ,
+which say whether the object may be compressed.
+A value this version does not know is refused with
+.Dv NVRM_E_INVAL .
 .Fn nvrm_mem_register_user
 makes an object of whole host pages of the caller's own address space; they
 must stay mapped until the object is freed.
@@ -227,6 +264,39 @@ unmaps the object everywhere and frees it.
 reports its kind, place
 .Pq Dv NVRM_PLACE_VIDMEM or Dv NVRM_PLACE_SYSMEM ,
 CPU attribute, size, page size and mappings.
+A caller built against NVRM_2.0 (or NVRM_1.3: the same layout) passes the size
+of the structure of that version (the offset of
+.Va handle )
+or leaves
+.Va size
+zero, and receives only the members before
+.Va handle ;
+the structure is never written past the size the caller asked for.
+A caller that wants every member sets
+.Va size
+to
+.Li sizeof(nvrm_mem_info) .
+It also reports the driver's handle of the object in
+.Va handle ,
+the number of CPU mappings in
+.Va cpu_mappings ,
+the page kind the object has in
+.Va pte_kind
+and the compression policy it was made with in
+.Va compress_policy .
+A request of
+.Dv NVRM_PTE_KIND_DEFAULT
+is resolved to the pitch layout, so the page kind reported is never
+.Dv NVRM_PTE_KIND_DEFAULT ;
+an object this client did not allocate (registered user pages, an imported
+object) reports
+.Dv NVRM_PTE_KIND_DEFAULT
+and
+.Dv NVRM_COMPRESS_NONE ,
+because this client made no request for it.
+The driver decides whether an object is compressed, so
+.Va compress_policy
+is what was asked for, not what the driver did.
 .Ss GPU mappings
 .Fn nvrm_mem_map_gpu
 maps
@@ -248,6 +318,17 @@ lets the GPU only read.
 .Fn nvrm_mem_unmap_gpu
 removes the object's mapping that starts at
 .Fa va .
+.Fn nvrm_mem_unmap_gpu_range
+removes every mapping of the client that overlaps the range of
+.Fa length
+bytes at
+.Fa va ,
+whatever object it was made from.
+A mapping that only partly overlaps the range is removed in full: the driver
+maps whole objects, and a part of a mapping cannot be left behind.
+The call stops at the first mapping the driver refuses to unmap and returns
+.Dv NVRM_E_RM ;
+the mappings it removed are gone, and the call can be repeated.
 .Ss CPU mappings
 .Fn nvrm_mem_map_cpu
 maps the whole object for the CPU, with
@@ -261,7 +342,51 @@ and refuses registered user pages, which are mapped already.
 The kernel module keeps one mapping per descriptor, so each CPU mapping holds
 one mapping descriptor until it is unmapped.
 .Fn nvrm_mem_unmap_cpu
-removes it.
+removes every CPU mapping of the object.
+.Pp
+An object may have more than one CPU mapping, and
+.Fn nvrm_mem_map_cpu_at
+makes one at an address the caller chooses:
+.Va fixed
+is that address, which must be a multiple of the host page size, or 0 for an
+address the library picks.
+The range that begins at
+.Va fixed
+must be free of every mapping of the process, the caller's own included: the
+mapping is made atomically (it never replaces anything), so an occupied
+range is refused with
+.Dv NVRM_E_BUSY
+and never replaces what is there.
+Choose a fixed range that overlaps no mapping, or set
+.Va fixed
+to 0 for an address the library picks.
+.Va prot
+is the protection, as above, and
+.Va size
+must be 0 or
+.Li sizeof(nvrm_cpu_map_params) ;
+.Va reserved
+must be 0.
+.Fn nvrm_mem_unmap_cpu_at
+removes the mapping at one address.
+.Pp
+.Fn nvrm_mem_overmap_cpu
+replaces the mapping at
+.Fa addr
+with anonymous memory, in place: the range stays mapped, reads as zeros, and
+the driver is told to forget the mapping it made.
+The replacement is made before the driver is told, so that the range is never
+free and no other thread can take the address in between; the range is not
+unmapped, because the caller now owns it.
+.Fa length
+is the length of the range, or 0 for the length of the mapping.
+.Pp
+If the driver refuses to forget the mapping, the original mapping is put back
+over the anonymous memory, the range is what it was, and the call returns the
+error.
+If it cannot be put back, the range holds memory that is not the object's any
+more: the record of the mapping is dropped, so that a later unmap does not
+take the caller's memory away.
 .Pp
 The memory attribute of the mapping is
 .Va cpu_attr
@@ -285,6 +410,11 @@ and
 .Fn nvrm_mem_write
 copy between the mapping and a buffer and obey the rule; code that reads or
 writes the mapping itself must follow it.
+An object may have several CPU mappings, and they may have different
+protections: a read goes through the first mapping that allows a read, and a
+write through the first mapping that allows a write.
+When no mapping allows the access, the call fails with
+.Dv NVRM_E_DENIED .
 .Ss Sharing
 .Fn nvrm_mem_export_fd
 returns a descriptor that names the object; it consumes one export
@@ -411,15 +541,18 @@ not allowed.
 No free VA range of that size or at that address; a GPU mapping outside one
 reservation or over another mapping; an offset or access outside the object.
 .It Bq Er NVRM_E_BUSY
-The reservation still has mappings, or the object is mapped already.
+The reservation still has mappings, or the fixed range of a CPU mapping
+overlaps a mapping of the process.
 .It Bq Er NVRM_E_DENIED
 The client was not opened with
 .Dv NVRM_OPEN_ALLOW_MAP ,
-the CPU mapping does not allow the access, or this process did not open the
+no mapping of the object allows the access, or this process did not open the
 client: in a
 .Xr fork 2
 child, a call that would allocate, register, map, export or import memory or
-reserve VA is refused.
+reserve VA is refused, and so is
+.Fn nvrm_mem_overmap_cpu ,
+which would tell the driver to forget a mapping the parent made.
 Releases succeed and release only what the child holds; in particular,
 .Fn nvrm_mem_unmap_cpu
 still removes the child's own mapping.
@@ -467,11 +600,30 @@ for the life of the client: do not retry.
 This interface is provisional.
 The symbol version
 .Li NVRM_1.1
-and the structures behind it are frozen at the first package release and not
+(and
+.Li NVRM_2.1
+for the extended calls) and the structures behind it are frozen at the first package release and not
 before.
 .Sh HISTORY
 These calls first appeared with API minor 1 of the library.
+.Fn nvrm_mem_map_cpu_at ,
+.Fn nvrm_mem_unmap_cpu_at ,
+.Fn nvrm_mem_overmap_cpu
+and
+.Fn nvrm_mem_unmap_gpu_range
+first appeared with API 2.1 (symbol version
+.Li NVRM_2.1 ) ,
+and so did the members
+.Va pte_kind
+and
+.Va compress
+of
+.Vt nvrm_mem_params
+and the members after
+.Va gpu_maps
+of
+.Vt nvrm_mem_info .
 .Sh CAVEATS
-A client is not safe for concurrent use: use one thread per client, or a lock
-of your own.
+The calls of one client take the client's own lock, so several threads may use
+one client at the same time.
 The fake backend keeps process-wide test state: use it from one thread.

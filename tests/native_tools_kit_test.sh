@@ -584,7 +584,7 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 37 ] && ok "summarize --planned lists the 37 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+[ "$(echo $planned | wc -w | tr -d ' ')" = 40 ] && ok "summarize --planned lists the 40 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
@@ -698,6 +698,175 @@ else
 	no "the S3 channel row: the row function of the rc script could not be read"
 fi
 
+# (d4) the S4 launch row of the rc one-shot: the row function itself, driven with a fixture
+sed -n '/^row()/,/^}/p; /^s4_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s4.sh"
+if [ -s "$T/s4.sh" ]; then
+	s4case() {	# s4case <line of results.txt> [content of launch_probe.txt]
+		rm -rf "$T/s4"; mkdir -p "$T/s4/nvrm-info"
+		if [ -n "${1:-}" ]; then printf '%s\n' "$1" > "$T/s4/nvrm-info/results.txt"; fi
+		if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$T/s4/nvrm-info/launch_probe.txt"; fi
+		OUT=$T/s4
+		( . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
+	}
+	s4summary() {	# the row the one-shot wrote, read through summarize.py like any other run
+		rm -rf "$T/s4run"; mkdir -p "$T/s4run"
+		mkrun "$T/s4run" pass
+		grep -v '"row":"nvrm-s4-launch"' "$T/s4run/results.jsonl" > "$T/s4run/x"
+		cat "$T/s4/results.jsonl" >> "$T/s4run/x"
+		mv "$T/s4run/x" "$T/s4run/results.jsonl"
+		$SUMM "$T/s4run" > "$T/s4run.out" 2>&1
+	}
+	# every step passed: the row is a pass and the detail holds both launches and the latency
+	s4case 'PASS launch_probe: every launch step passed on every GPU' 'PASS gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the program in system memory: the GPU wrote 0xc0def00d to 0x1e040 after the wait returned
+PASS gpu 0 (0000:01:00.0 10de:2d04) launch_vid: the program in video memory: the GPU wrote 0xc0def00d to 0x1e040 after the wait returned
+INFO gpu 0 (0000:01:00.0 10de:2d04) latency_ns: p50 9000 ns, p99 9400 ns, max 12000 ns (launch, wait and read back)'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	[ "$_s4s" = pass ] && ok "the S4 launch row: a probe that passed every step is a pass" || no "the S4 launch row: the pass fixture gave $_s4s"
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the S4 launch row: the detail holds the launch_sys line" || no "the S4 launch row: the detail does not hold the launch_sys line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the S4 launch row: the detail holds the launch_vid line" || no "the S4 launch row: the detail does not hold the launch_vid line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the S4 launch row: the detail holds the latency line" || no "the S4 launch row: the detail does not hold the latency line: $_s4d"
+	# a FAIL line of the probe: the row is a fail and the detail holds it with its reason
+	s4case 'FAIL launch_probe exited 1 (nvrm-info/launch_probe.txt)' 'FAIL gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the wait for point 1 returned, but the word at 0x1e040 holds 0xdeadbeef, not 0xc0def00d (it was reset to 0xdeadbeef): the kernel ran and wrote nothing, or did not run; state alive, error 0'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	[ "$_s4s" = fail ] && ok "the S4 launch row: a probe that failed is a fail" || no "the S4 launch row: the fail fixture gave $_s4s"
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the S4 launch row: the detail holds the FAIL line and its reason" || no "the S4 launch row: the detail does not hold the FAIL line: $_s4d"
+	# a probe that did not write its file: the FAIL lines of results.txt are the detail
+	s4case 'FAIL launch_probe: timed out after 120 s'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the S4 launch row: a probe that timed out is a fail and the detail says so"
+	else no "the S4 launch row: the timeout fixture gave $_s4s: $_s4d"; fi
+	# neither a FAIL line nor a probe file: the row names what is missing
+	s4case 'PASS something else'
+	s4summary
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the S4 launch row: no probe file and no FAIL line is a fail that says the file is missing"
+	else no "the S4 launch row: the missing-file fixture gave: $_s4d"; fi
+	# the same with a probe file that holds no FAIL line
+	s4case 'PASS something else' 'INFO backend rm, 1 GPU(s)'
+	s4summary
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the S4 launch row: a probe file with no FAIL line and no PASS summary is a fail"
+	else no "the S4 launch row: the no-FAIL fixture gave: $_s4d"; fi
+	# no results.txt at all
+	s4case ''
+	rm -f "$T/s4/nvrm-info/results.txt"
+	( OUT=$T/s4; . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
+	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the S4 launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the S4 launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
+else
+	no "the S4 launch row: the row function of the rc script could not be read"
+fi
+
+# (b2) guard_nvk_stage (make-be.sh -K): a staged NVK build is checked file by file
+nvkdir=$T/nvkstage
+mknvk() {	# mknvk <dir>: a build of FreeBSD ELF stand-ins and its hash list
+	rm -rf "$1"; mkdir -p "$1/lib" "$1/bin"
+	cp /bin/sh "$1/lib/libvulkan_nvk_nvrm.so"; cp /bin/sh "$1/lib/libnvrm.so.1"; cp /bin/sh "$1/bin/nvk-nvrm-compute"; cp /bin/sh "$1/bin/nvk-nvrm-probe"
+	chmod u+w "$1"/lib/* "$1"/bin/*
+	: > "$1/SHA256.txt"
+	for _nf in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+		printf 'SHA256 (%s) = %s\n' "$_nf" "$(sha256 -q "$1/$_nf")" >> "$1/SHA256.txt"
+	done
+}
+mknvk "$nvkdir"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = 4 ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'x' >> "$nvkdir/bin/nvk-nvrm-compute"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'bin/nvk-nvrm-compute differs from the list' && ok "guard_nvk_stage: a file that differs from its hash fails and is named" || no "guard_nvk_stage: the changed file gave $_ns: $_nl"
+mknvk "$nvkdir"; rm "$nvkdir/lib/libnvrm.so.1"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*libnvrm.so.1' && ok "guard_nvk_stage: a listed file that is missing fails" || no "guard_nvk_stage: the missing file gave $_ns: $_nl"
+mknvk "$nvkdir"; grep -v 'nvk-nvrm-compute' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-compute' && ok "guard_nvk_stage: a list without the compute probe fails" || no "guard_nvk_stage: the short list gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (../escape) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative and stay inside' && ok "guard_nvk_stage: a path that leaves the build is refused" || no "guard_nvk_stage: the escaping path gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (/etc/passwd) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative' && ok "guard_nvk_stage: an absolute path is refused" || no "guard_nvk_stage: the absolute path gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (lib/short) = abc\n' >> "$nvkdir/SHA256.txt"; : > "$nvkdir/lib/short"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'no single full sha256' && ok "guard_nvk_stage: a hash that is not 64 hex digits is refused" || no "guard_nvk_stage: the short hash gave $_ns: $_nl"
+mknvk "$nvkdir"; printf '#!/bin/sh\n' > "$nvkdir/lib/libnvrm.so.1"; printf 'x\n' > "$nvkdir/lib/libnvrm.so.1"
+sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$nvkdir/lib/libnvrm.so.1")|" "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'neither an ELF nor a #! script\|not an ELF' && ok "guard_nvk_stage: a file that is not an ELF is refused" || no "guard_nvk_stage: the text file gave $_ns: $_nl"
+# a name with a glob character is read as it is, never expanded against the working directory
+mknvk "$nvkdir"; printf 'SHA256 (*) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(cd "$T" && guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*/\*$' && ok "guard_nvk_stage: a glob character in a name is read as it is (the file named * is missing)" || no "guard_nvk_stage: the glob name gave $_ns: $_nl"
+mknvk "$nvkdir"; : > "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && ok "guard_nvk_stage: an empty hash list fails" || no "guard_nvk_stage: the empty list gave $_ns: $_nl"
+rm -rf "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 2 ] && ok "guard_nvk_stage: no hash list is an error" || no "guard_nvk_stage: no list gave $_ns: $_nl"
+mknvk "$nvkdir"; cp "$T/echo-linux" "$nvkdir/lib/libnvrm.so.1"; chmod u+w "$nvkdir/lib/libnvrm.so.1"
+sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$nvkdir/lib/libnvrm.so.1")|" "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q "brand 'Linux'" && ok "guard_nvk_stage: a Linux-branded file is refused" || no "guard_nvk_stage: the Linux file gave $_ns: $_nl"
+
+# (d4) the NVK row of the rc one-shot (Track #2379): the row function itself, driven with a fixture of results.txt
+sed -n '/^row()/,/^}/p; /^nvk_vulkan_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/nvk.sh"
+if [ -s "$T/nvk.sh" ]; then
+	nvkcase() {	# nvkcase <lines of results.txt>
+		rm -rf "$T/nvk"; mkdir -p "$T/nvk/nvrm-info"
+		printf '%s\n' "$1" > "$T/nvk/nvrm-info/results.txt"
+		OUT=$T/nvk
+		( . "$T/nvk.sh"; nvk_vulkan_row ) > "$T/nvk.out" 2>&1
+	}
+	nvksummary() {
+		rm -rf "$T/nvkrun"; mkdir -p "$T/nvkrun"
+		mkrun "$T/nvkrun" pass
+		grep -v '"row":"nvk-nvrm-vulkan"' "$T/nvkrun/results.jsonl" > "$T/nvkrun/x"
+		cat "$T/nvk/results.jsonl" >> "$T/nvkrun/x"
+		mv "$T/nvkrun/x" "$T/nvkrun/results.jsonl"
+		$SUMM "$T/nvkrun" > "$T/nvkrun.out" 2>&1
+	}
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the device probe made a device
+PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = pass ] && printf '%s' "$_nd" | grep -q 'compute dispatch wrote the buffer'; then ok "the NVK row: vulkaninfo and the dispatch passed is a pass and the detail holds both"
+	else no "the NVK row: the pass fixture gave $_ns: $_nd"; fi
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+FAIL nvk: the compute dispatch exited 1: step vkQueueSubmit returned VK_ERROR_DEVICE_LOST (-4): the submit failed (GPFIFO ring, channel or sync) driver log: MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost);'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'step vkQueueSubmit returned VK_ERROR_DEVICE_LOST' && printf '%s' "$_nd" | grep -q 'channel_lost'; then ok "the NVK row: a failed dispatch is a fail and the detail holds the step, the VkResult and the driver log"
+	else no "the NVK row: the fail fixture gave $_ns: $_nd"; fi
+	nvkcase 'FAIL nvk: vulkaninfo --summary exited 255: MESA: error: nvk-nvrm: cannot open an RM client: the RM refused the call (rm_refused);'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'cannot open an RM client'; then ok "the NVK row: a vulkaninfo that failed is a fail with the driver's reason"
+	else no "the NVK row: the vulkaninfo fixture gave $_ns: $_nd"; fi
+	# a PASS of one step and nothing for the other: not a pass
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: a run that reports only one of the two steps is a fail" || no "the NVK row: the half run gave $_ns"
+	nvkcase 'INFO nvk not run: BOOT_NVK_DIR is not set (no NVK build staged)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = not-available ] && ok "the NVK row: no staged build is not-available (the run reads incomplete, never pass)" || no "the NVK row: no staged build gave $_ns"
+	# nothing at all from boot_nvrm_info.sh: a fail
+	rm -rf "$T/nvk"; mkdir -p "$T/nvk/nvrm-info"; OUT=$T/nvk
+	( . "$T/nvk.sh"; nvk_vulkan_row ) > "$T/nvk.out" 2>&1
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: no results.txt is a fail" || no "the NVK row: no results.txt gave $_ns"
+else
+	no "the NVK row: the row function of the rc script could not be read"
+fi
+
 # (e) make-be.sh with the hooks and a fake clone.  The stage belongs to this run, not to a previous build.
 stage_error=
 stage_file() {
@@ -718,7 +887,7 @@ stage_step() {
 stage_hashes() {
 	_sh_out=$1
 	: > "$_sh_out" || { echo "cannot write the stage hash list $_sh_out"; return 1; }
-	for _sh_f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do
+	for _sh_f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 		_sh_hash=$(sha256 -q "$STAGE/$_sh_f" 2> /dev/null); _sh_s=$?
 		[ "$_sh_s" = 0 ] || { echo "sha256 failed for $STAGE/$_sh_f (exit $_sh_s)"; return 1; }
 		[ -n "$_sh_hash" ] || { echo "sha256 printed nothing for $STAGE/$_sh_f"; return 1; }
@@ -727,7 +896,7 @@ stage_hashes() {
 }
 mkdir -p "$STAGE"
 if [ -n "${NVNT_STAGE:-}" ]; then
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do stage_file "$NVNT_STAGE/$_f"; done
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do stage_file "$NVNT_STAGE/$_f"; done
 else
 	# A prepared build/tree may predate the checkout.  Prepare and build this checkout in scratch instead; only the
 	# expensive, already-built RM core objects and the pinned sources come from GB10_WORK.
@@ -942,7 +1111,7 @@ EOF
 	[ "$_css" = 300 ] && ok "make-be.sh: the channel stress seconds are written to rc.conf.d ($_css)" || no "make-be.sh: the channel stress seconds are '${_css:-unset}', wanted 300"
 	_cpt=$(sed -n 's/^nvidia_native_tools_testboot_probe_timeout="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
 	[ "$_cpt" = 120 ] && ok "make-be.sh: the probe timeout is written to rc.conf.d ($_cpt)" || no "make-be.sh: the probe timeout is '${_cpt:-unset}', wanted 120"
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 		cmp -s "$STAGE/$_f" "$R/boot/modules.nvnative-test/$_f" && ok "make-be.sh: $_f is installed" || no "make-be.sh: $_f is not installed"
 	done
 	[ "$(head -1 "$R/usr/local/share/nvidia-native-tools-test/static-rows/uvm-ioctl-suite" 2> /dev/null)" = "$UVM_WANT" ] && ok "make-be.sh: the uvm row is $UVM_WANT" || no "make-be.sh: the uvm row is $(head -1 "$R/usr/local/share/nvidia-native-tools-test/static-rows/uvm-ioctl-suite" 2> /dev/null), wanted $UVM_WANT"
@@ -983,14 +1152,75 @@ EOF
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
 	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
-	# the clone holds seven staged files: the hash list counts seven and the probes are two of them
-	grep -q '^ok   the list holds seven entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds seven entries" || no "check-be.sh: the list of the clone does not hold seven entries: $(grep 'entries' "$T/cb.out")"
+	# the clone holds eight staged files: the hash list counts eight and the probes are two of them
+	grep -q '^ok   the list holds eight entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds eight entries" || no "check-be.sh: the list of the clone does not hold eight entries: $(grep 'entries' "$T/cb.out")"
 	grep -q '^ok   mem_probe is ' "$T/cb.out" && ok "check-be.sh: mem_probe is checked in the clone" || no "check-be.sh: mem_probe is not checked in the clone: $(grep 'mem_probe' "$T/cb.out")"
 	grep -q '^ok   chan_probe is ' "$T/cb.out" && ok "check-be.sh: chan_probe is checked in the clone" || no "check-be.sh: chan_probe is not checked in the clone: $(grep 'chan_probe' "$T/cb.out")"
-	# a list of six files is refused: the kit stages seven
-	head -6 "$SHAFILE" > "$T/SHA256.six"
-	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$T/SHA256.six" > "$T/cb-six.out" 2>&1
-	grep -q 'does not hold exactly seven SHA256 entries' "$T/cb-six.out" && ok "check-be.sh: a hash list of six files is refused" || no "check-be.sh: a hash list of six files is not refused: $(grep 'entries' "$T/cb-six.out")"
+	grep -q '^ok   launch_probe is ' "$T/cb.out" && ok "check-be.sh: launch_probe is checked in the clone" || no "check-be.sh: launch_probe is not checked in the clone: $(grep 'launch_probe' "$T/cb.out")"
+	# the staged NVK build (make-be.sh -K): check-be.sh accepts nvk/ only when it is exactly its hash list
+	_NV=$R/boot/modules.nvnative-test/nvk
+	nvkbe() {	# nvkbe <out name>: check-be.sh on the clone; the FAIL lines land in $T/<name>.out
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/$1.out" 2>&1
+	}
+	nvkother() {	# nvkother <name>: the FAIL lines of a run that are not the comparison with a commit (a work tree clone has none)
+		grep '^FAIL' "$T/$1.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin'
+	}
+	nvkfail() {	# nvkfail <name> <pattern> <text>: the run FAILs on the pattern
+		nvkbe "$1"
+		_nf=$(nvkother "$1")
+		if printf '%s\n' "$_nf" | grep -q "$2"; then ok "check-be.sh: $3"; else no "check-be.sh: $3 (FAIL lines: $_nf)"; fi
+	}
+	nvkmk() {	# a good nvk/ in the clone, as make-be.sh -K installs it
+		rm -rf "$_NV"; mknvk "$_NV"
+		chmod 0555 "$_NV"/lib/* "$_NV"/bin/*; chmod 0444 "$_NV/SHA256.txt"; chmod 0755 "$_NV" "$_NV/lib" "$_NV/bin"
+	}
+	nvkmk
+	nvkbe cb-nvk
+	_nf=$(nvkother cb-nvk)
+	[ -z "$_nf" ] && grep -q '^ok   nvk/ holds the files of its list' "$T/cb-nvk.out" && grep -q '^ok   nvk/: the files are 0555' "$T/cb-nvk.out" && ok "check-be.sh: a good nvk/ passes (every other check unchanged)" || no "check-be.sh: a good nvk/ is not accepted: $_nf"
+	nvkmk; printf 'x' >> "$_NV/bin/nvk-nvrm-probe" 2> /dev/null || { chmod u+w "$_NV/bin/nvk-nvrm-probe"; printf 'x' >> "$_NV/bin/nvk-nvrm-probe"; chmod 0555 "$_NV/bin/nvk-nvrm-probe"; }
+	nvkfail cb-nvk-hash 'FAIL nvk/: .*differs from the list' "an nvk file that differs from its hash is a FAIL"
+	nvkmk; : > "$_NV/extra"; chmod 0555 "$_NV/extra"
+	nvkfail cb-nvk-extra 'FAIL nvk/ does not hold exactly.*extra' "an extra file in nvk/ is a FAIL"
+	nvkmk; rm "$_NV/bin/nvk-nvrm-probe"
+	nvkfail cb-nvk-missing 'FAIL nvk/: missing' "a listed file missing from nvk/ is a FAIL"
+	nvkmk; chmod 0755 "$_NV/lib/libnvrm.so.1"
+	nvkfail cb-nvk-mode 'FAIL nvk/: wrong mode.*libnvrm.so.1:mode-755' "an nvk file of mode 0755 is a FAIL"
+	nvkmk; chmod 0644 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-listmode 'FAIL nvk/: wrong mode.*SHA256.txt:mode-644' "an nvk hash list of mode 0644 is a FAIL"
+	nvkmk; ln -s libnvrm.so.1 "$_NV/lib/link"
+	nvkfail cb-nvk-link 'FAIL nvk/ holds a symbolic link' "a symbolic link in nvk/ is a FAIL"
+	nvkmk; rm "$_NV/lib/libnvrm.so.1"; ln -s /bin/sh "$_NV/lib/libnvrm.so.1"
+	nvkfail cb-nvk-linkfile 'FAIL nvk/ holds a symbolic link' "a listed nvk file that is a symbolic link is a FAIL"
+	nvkmk; chmod u+w "$_NV/lib/libnvrm.so.1"; cp "$T/echo-linux" "$_NV/lib/libnvrm.so.1"; chmod 0555 "$_NV/lib/libnvrm.so.1"
+	sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$_NV/lib/libnvrm.so.1")|" "$_NV/SHA256.txt" > "$T/nvk-list"; chmod u+w "$_NV/SHA256.txt"; cat "$T/nvk-list" > "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-linuxelf "FAIL nvk/: .*brand 'Linux'" "a Linux-branded nvk file is a FAIL"
+	nvkmk; cp /bin/sh "$_NV/lib/drm_helper.so"; chmod 0555 "$_NV/lib/drm_helper.so"; chmod u+w "$_NV/SHA256.txt"
+	printf 'SHA256 (lib/drm_helper.so) = %s\n' "$(sha256 -q /bin/sh)" >> "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-forbid 'FAIL nvk/ holds a forbidden name: lib/drm_helper.so' "a drm-named nvk file is a FAIL even when it is listed"
+	nvkmk; chmod 0777 "$_NV/bin"
+	nvkfail cb-nvk-dirmode 'FAIL nvk/: wrong mode.*nvk/bin:mode-777' "an nvk directory of mode 0777 is a FAIL"
+	nvkmk; mkdir "$_NV/junk"; chmod 0755 "$_NV/junk"
+	nvkfail cb-nvk-extradir 'FAIL nvk/ does not hold exactly.*junk' "an extra directory in nvk/ is a FAIL"
+	nvkmk; cp /bin/sh "$_NV/lib/a b.so"; chmod 0777 "$_NV/lib/a b.so"; chmod u+w "$_NV/SHA256.txt"
+	printf 'SHA256 (lib/a b.so) = %s\n' "$(sha256 -q /bin/sh)" >> "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-blank 'FAIL nvk/: .*a b.so:mode-777' "a listed nvk file with a blank in its name is checked for its mode"
+	nvkmk
+	if [ "$(id -u)" != 0 ]; then
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -s "$SHAFILE" > "$T/cb-nvk-owner.out" 2>&1
+		grep -q '^FAIL nvk/: wrong mode or owner.*-uid-[1-9]' "$T/cb-nvk-owner.out" && ok "check-be.sh: without -U an nvk file that root does not own is a FAIL" || no "check-be.sh: no owner FAIL for nvk without -U: $(grep nvk "$T/cb-nvk-owner.out")"
+	fi
+	rm -rf "$_NV"; : > "$_NV"
+	nvkfail cb-nvk-file 'FAIL other files are staged: nvk' "an nvk that is a plain file is an extra file"
+	rm -f "$_NV"; ln -s /bin "$_NV"
+	nvkfail cb-nvk-dirlink 'FAIL other files are staged: nvk' "an nvk that is a symbolic link is an extra file"
+	rm -f "$_NV"
+	nvkbe cb-nonvk
+	! grep -q 'nvk' "$T/cb-nonvk.out" && ok "check-be.sh: without nvk/ no nvk check runs and none fails" || no "check-be.sh: nvk appears without an nvk/ dir: $(grep nvk "$T/cb-nonvk.out")"
+	# a list of seven files is refused: the kit stages eight
+	head -7 "$SHAFILE" > "$T/SHA256.seven"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$T/SHA256.seven" > "$T/cb-seven.out" 2>&1
+	grep -q 'does not hold exactly eight SHA256 entries' "$T/cb-seven.out" && ok "check-be.sh: a hash list of seven files is refused" || no "check-be.sh: a hash list of seven files is not refused: $(grep 'entries' "$T/cb-seven.out")"
 	# the clone with the service that loads amdgpu by itself enabled again: check-be.sh must refuse it, naming the
 	# service and the module, and the fixed clone must pass
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=YES > /dev/null
@@ -1343,7 +1573,7 @@ EOF
 	# (f) the rc one-shot, foreground, stubbed system commands
 	S=$T/stubs; mkdir -p "$S" "$T/dev" "$T/kitroot/static-rows" "$T/mods" "$T/copyout"
 	ln -s /dev/null "$T/dev/nvidia1"; ln -s /dev/null "$T/dev/nvidiactl"; ln -s /dev/null "$T/dev/nvidia-modeset"
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do cp "$STAGE/$_f" "$T/mods/"; done
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do cp "$STAGE/$_f" "$T/mods/"; done
 	cp "$SHAFILE" "$T/kitroot/SHA256.txt"
 	for _f in guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
 	mkdir -p "$T/kitroot/repo"; ( cd "$repo" && tar -cf - tests/libnvrm SOURCES lib/libnvrm/schema ) | tar -xf - -C "$T/kitroot/repo"
@@ -1453,6 +1683,7 @@ newline"
 		_n=$(st nvrm-info); case $_n in pass | fail) ok "rc one-shot: nvrm-info ran (status $_n; no driver on the host, so fail is expected here)" ;; *) no "rc one-shot: nvrm-info is $_n" ;; esac
 		_n2=$(st nvrm-s2-memory); case $_n2 in pass | fail) ok "rc one-shot: nvrm-s2-memory ran (status $_n2; the memory probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s2-memory is $_n2" ;; esac
 		_n3=$(st nvrm-s3-channel); case $_n3 in pass | fail) ok "rc one-shot: nvrm-s3-channel ran (status $_n3; the channel probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s3-channel is $_n3" ;; esac
+		_n4=$(st nvrm-s4-launch); case $_n4 in pass | fail) ok "rc one-shot: nvrm-s4-launch ran (status $_n4; the launch probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s4-launch is $_n4" ;; esac
 		grep -q 'pass .*/mods/nvrm-info is a FreeBSD-branded ELF' "$RUN/nvrm-info.execs" && ok "rc one-shot: the trace checked nvrm-info itself" || no "rc one-shot: nvrm-info is not in nvrm-info.execs"
 		grep -q 'selected_node": "'"$T"'/dev/nvidia1"' "$RUN/gpu-detect.json" && ok "rc one-shot: gpu-detect chose nvidia1 (the BMC and the AMD card excluded)" || no "rc one-shot: gpu-detect did not choose nvidia1"
 		[ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "rc one-shot: testboot-return is called with the normal BE" || no "rc one-shot: testboot-return was not called: $(cat "$T/returned" 2> /dev/null)"

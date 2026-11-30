@@ -75,7 +75,8 @@ NVRM_1.2 {
 		nvrm_info_field;
 } NVRM_1.1;
 
-/* API minor 3: GPFIFO channels and ordered submission (nvrm_chan(3)). */
+/* API minor 3: GPFIFO channels and ordered submission (nvrm_chan(3)) and
+ * compute launches on them (nvrm_compute(3)). */
 NVRM_1.3 {
 	global:
 		nvrm_chan_create;
@@ -106,3 +107,29 @@ NVRM_2.0 {
 		nvrm_symbol_version;
 		nvrm_schema_version;
 } NVRM_1.3;
+
+/* API minor 2.1: the extended memory calls (a CPU mapping at a chosen
+ * address, a second CPU mapping of an object, the overmap of a client
+ * mapping and the unmap of a range of GPU addresses; nvrm_mem(3)) and
+ * compute launch (nvrm_compute(3)).  Additive: nothing in NVRM_2.0 moved. */
+NVRM_2.1 {
+	global:
+		nvrm_mem_map_cpu_at;
+		nvrm_mem_unmap_cpu_at;
+		nvrm_mem_overmap_cpu;
+		nvrm_mem_unmap_gpu_range;
+		nvrm_compute_open;
+		nvrm_compute_close;
+		nvrm_compute_kernel_create;
+		nvrm_compute_kernel_create_in;
+		nvrm_compute_kernel_destroy;
+		nvrm_compute_kernel_code_va;
+		nvrm_compute_launch;
+		nvrm_compute_wait;
+		nvrm_compute_errmsg;
+		nvrm_compute_launch_desc;
+		nvrm_compute_wait_point;
+		nvrm_compute_info_get;
+		nvrm_compute_status_get;
+		nvrm_compute_qmd_build;
+} NVRM_2.0;

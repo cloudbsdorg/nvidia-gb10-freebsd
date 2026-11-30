@@ -1,6 +1,9 @@
 # NVK on libnvrm: the nvkmd "nvrm" backend
 
-Track #2379 (epic #2362). Status: design, round 1. Nothing here is built yet.
+Track #2379 (epic #2362). Status: built. The backend creates a device and runs
+a compute dispatch on libnvrm's fake backend; its first run on a card is the
+test-boot row `nvk-nvrm-vulkan`. Section 3.2 is the plan; section 11 records
+what was built and how it differs from the plan.
 
 This design is for a Mesa NVK kernel-mode-driver backend that submits directly
 to NVIDIA's open RM through `libnvrm`. It uses no nouveau driver, no
@@ -609,7 +612,7 @@ S3 exit measures it.
 | `nc_atom_size_B` | **gap (#2439)**: the host CPU cache line size, read at run time (note 6.3) |
 | `vram_size_B` | `vram_size` |
 | `bar_size_B` | `bar1_size` only where BAR mappings are known to be Normal memory; otherwise 0 (note 6.2) |
-| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap (#2439)**: generation table |
+| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap (#2439)**: chip family table |
 | `zcull_info` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_ZCULL_INFO`; `has_zcull_info = false` until then |
 
 Without these gaps closed, NVK either refuses the device or computes wrong
@@ -785,3 +788,52 @@ Two risks remain:
 - NVK behaviour on GB206 with RM-placed memory (the PTE kinds behind
   `alloc_tiled_mem`). Compute-only llama.cpp paths need the tiled allocations
   only for images, so they can run before that gap closes.
+
+## 11. What was built, and where it differs from the plan
+
+The backend is `src/nouveau/vulkan/nvkmd/nvrm/` of the Mesa fork (branch
+`agent/2379-nvkmd-nvrm`). Against section 3.2:
+
+- **Device, memory, VA, bind, context, exec, sync** are implemented with
+  libnvrm's calls. Every memory object gets a VA of its own, bound over the
+  whole object, because NVK reads `mem->va`. A VA keeps its own list of
+  bindings: libnvrm unmaps a whole mapping that overlaps a range, so a
+  partly unbound binding is split and the part that stays is mapped again.
+  A binding holds a reference on its memory.
+- **Waits, signals and binds run on the CPU, in the calling thread.** There
+  is no worker thread (section 3.3). A wait blocks until the sync has its
+  value; a signal waits for the GPU to finish what the context submitted
+  (the channel's progress semaphore) and then signals the sync; a bind is
+  done when the call returns. The sync types are a binary sync and the
+  runtime's timeline sync made from it (`nvk_mem_stream_init` wants the
+  timeline type first). This is correct and simple, and it serialises a
+  queue with its GPU work. The single-thread sequence `vkQueueBindSparse`
+  then `vkQueueSubmit` that waits on the bind's semaphore is the one the
+  worker thread was for; with the runtime's threaded submit it is served by
+  the queue thread, and it is not proven here.
+- **Mappable LOCAL memory goes to system memory** when the GPU's BAR map is
+  not known to be safe (`bar_size_B` is 0 on a discrete GPU). NVK maps its
+  LOCAL memory (zero page, upload and descriptor heaps) with memcpy, and a
+  device mapping faults on that. Memory that asks for VRAM by name keeps
+  VRAM, and its CPU map is refused.
+- **Off for now:** `has_alloc_tiled` (libnvrm names three page kinds, not
+  the hardware's PTE kind numbers), `has_map_fixed` and `has_overmap`
+  (libnvrm's fixed map refuses an occupied range, and NVK maps over a range
+  the application reserved), `has_dma_buf`, `has_compression`, zcull, and the
+  GPU timestamp (the host clock stands in).
+- **Class of the 2D, memory-to-memory and video engines** comes from libnvrm;
+  where libnvrm has no memory-to-memory class (GB20x), `cls_m2mf` is the
+  newest Kepler class, because NVK reads 0 as "older than Fermi" and pushes
+  to an engine its queues do not have.
+- **The error log.** `vk_errorf()` asserts on a device-class code with a
+  physical device object, which NVK passes for some allocations. The backend
+  logs every failure itself and goes through the runtime only where that is
+  safe.
+- **Tests:** `cloudbsd/tests/nvkmd-nvrm-test.c` of the fork drives every
+  operation and every error path against libnvrm's fake backend; the fake's
+  channel classes now equal the GB20x classes of its own device (3D 0xce97,
+  compute 0xcec0), because NVK binds the classes the device reports.
+- **Test boot:** `make-be.sh -K` stages a build of the fork; the row
+  `nvk-nvrm-vulkan` runs `vulkaninfo --summary`, the device probe and the
+  compute dispatch (`nvk-nvrm-compute`), and a failure carries its full
+  reason.

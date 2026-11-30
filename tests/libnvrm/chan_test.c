@@ -1373,6 +1373,31 @@ test_create_failures(void)
 	    "(injected)") != NULL);
 	check_live_stats(cl, &baseline);
 
+	/* the injected refusal of the copy class on a graphics channel: a
+	 * graphics channel with the copy engine is refused with
+	 * NVRM_E_NOTSUP, and the same engines without the copy engine, and
+	 * the copy engine alone, are not */
+	{
+		nvrm_chan_params gp = { .size = sizeof(gp),
+		    .engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE | NVRM_ENG_COPY };
+
+		setenv("NVRM_FAKE_FAIL", "nocopygraphics", 1);
+		ch = (nvrm_chan *)(uintptr_t)1;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_E_NOTSUP);
+		CHECK(ch == NULL);
+		CHECK(strstr(nvrm_client_errmsg(cl), "cannot be bound on a "
+		    "graphics channel (injected)") != NULL);
+		check_live_stats(cl, &baseline);
+		gp.engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		gp.engines = NVRM_ENG_COPY;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		unsetenv("NVRM_FAKE_FAIL");
+		check_live_stats(cl, &baseline);
+	}
+
 	/* another injected failure does not refuse the create: only the
 	 * channel-create mode does */
 	setenv("NVRM_FAKE_FAIL", "nogpu", 1);

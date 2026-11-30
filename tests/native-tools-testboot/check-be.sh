@@ -19,11 +19,11 @@
 # uses it to give the kit a kldxref that reads the name of the file it is given.
 #
 # Checks, each printed "ok" or "FAIL"; exit 0 when all are ok, 1 when one failed, 2 on a usage error:
-#   - staged files: the seven files of the list equal their full hashes, are root-owned (0444, nvrm-info,
-#     mem_probe and chan_probe 0555), are
+#   - staged files: the eight files of the list equal their full hashes, are root-owned (0444, nvrm-info,
+#     mem_probe, chan_probe and launch_probe 0555), are
 #     not symbolic links; no other file is in /boot/modules.nvnative-test; each .ko has no Linuxulator, LinuxKPI or drm
 #     dependency (kldxref -d -v) and no undefined linux_, lkpi_ or linuxkpi_ symbol; nvrm-info, libnvrm.so.1,
-#     mem_probe and chan_probe are FreeBSD-branded;
+#     mem_probe, chan_probe and launch_probe are FreeBSD-branded;
 #   - no Linux: rc.conf has linux_enable="NO", kld_list holds no amdgpu, radeonkms, i915kms, drm, dmabuf, nvidia or
 #     linux module, devmatch_blocklist (rc.conf and loader.conf) names amdgpu and linuxkpi; no later rc.conf file and
 #     no rc.conf.d file for linux, kld or devmatch overrides them; no loader.conf loads such a module; no nvidia
@@ -118,7 +118,7 @@ MODS=$MNT/boot/modules.nvnative-test
 KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 RCS=$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot
 RCC=$MNT/etc/rc.conf
-FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe"
+FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # the modules a kld_list, a loader.conf or an rc.d service must not load.  The list is the one of guard.sh
 # (GUARD_FORBID_RE), so the guard, make-be.sh and this script agree on it.
 FORBID_RE=$GUARD_FORBID_RE
@@ -133,19 +133,59 @@ done
 
 # staged files
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
-[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 7 ] && ok "the list holds seven entries" || bad "the list $SHAFILE does not hold exactly seven SHA256 entries"
+[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 8 ] && ok "the list holds eight entries" || bad "the list $SHAFILE does not hold exactly eight SHA256 entries"
 for _f in $FILES; do
 	_w=$(literal "$_f") || { bad "the list has no single full entry for $_f"; continue; }
 	[ -f "$MODS/$_f" ] || { bad "$_f is not in /boot/modules.nvnative-test"; continue; }
 	_g=$(sha256 -q "$MODS/$_f")
 	[ "$_g" = "$_w" ] && ok "$_f is $_g" || bad "$_f is $_g, the list says $_w"
-	case $_f in nvrm-info | mem_probe | chan_probe) _wm=555 ;; *) _wm=444 ;; esac
+	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe) _wm=555 ;; *) _wm=444 ;; esac
 	_m=$(stat -f %Lp "$MODS/$_f"); _o=$(stat -f %u "$MODS/$_f")
 	if [ "$NOOWNER" = 1 ]; then [ "$_m" = "$_wm" ] && ok "$_f is mode 0$_m (owner not checked: -U)" || bad "$_f is mode $_m, not 0$_wm"
 	else [ "$_m $_o" = "$_wm 0" ] && ok "$_f is root-owned, mode 0$_m" || bad "$_f is mode $_m owner uid $_o: root-owned 0$_wm wanted"; fi
 done
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE 'nvidia_gsp_ga10x_fw\.ko|nvidia\.ko|nvidia-modeset\.ko|nvrm-info|libnvrm\.so\.1|mem_probe|chan_probe' | tr '\n' ' ')
+# nvk is allowed only as a real directory (make-be.sh -K); it is checked below, and any other nvk is an extra file
+_nvk=
+[ -d "$MODS/nvk" ] && [ ! -L "$MODS/nvk" ] && _nvk='|nvk'
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe$_nvk" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
+# the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
+# guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,
+# nothing else; files root-owned 0555, the list 0444, directories root-owned 0755.  Names are read line by line, so a
+# name with a blank or a glob character is checked like any other.
+if [ -n "$_nvk" ]; then
+	_nl=$(guard_nvk_stage "$MODS/nvk") && ok "nvk/: every file of the list equals its hash, is a FreeBSD-branded ELF, and the needed files are listed" || { bad "nvk/: ${_nl#error }"; _nl=; }
+	(cd "$MODS/nvk" && find . -mindepth 1 ! -type d | sed 's|^\./||' | sort) > "$SCR/nvk-files"
+	(cd "$MODS/nvk" && find . -mindepth 1 -type d | sed 's|^\./||' | sort) > "$SCR/nvk-dirs"
+	if [ -n "$_nl" ]; then
+		printf '%s\nSHA256.txt\n' "$_nl" | sort > "$SCR/nvk-want"
+		# every ancestor directory of a listed file, and no other directory
+		printf '%s\n' "$_nl" | while IFS= read -r _p; do
+			_d=$(dirname "$_p"); while [ "$_d" != . ]; do echo "$_d"; _d=$(dirname "$_d"); done
+		done | sort -u > "$SCR/nvk-wantdirs"
+		if cmp -s "$SCR/nvk-want" "$SCR/nvk-files" && cmp -s "$SCR/nvk-wantdirs" "$SCR/nvk-dirs"; then ok "nvk/ holds the files of its list, the list and the directories they need, nothing else"
+		else bad "nvk/ does not hold exactly the files of its SHA256.txt and their directories: $(cat "$SCR/nvk-files" "$SCR/nvk-dirs" | tr '\n' ' ')"; fi
+	fi
+	[ -z "$(find "$MODS/nvk" -type l 2> /dev/null)" ] || bad "nvk/ holds a symbolic link"
+	_nbad=
+	while IFS= read -r _p; do
+		printf '%s\n' "${_p##*/}" "$_p" | grep -Eiq "$FORBID_RE" && _nbad="$_nbad $_p"
+	done < "$SCR/nvk-files"
+	[ -z "$_nbad" ] && ok "nvk/ holds no Linux, LinuxKPI, drm or nvidia name" || bad "nvk/ holds a forbidden name:$_nbad"
+	_nm=
+	nvk_mode() {	# nvk_mode <path under nvk/> <wanted mode>: appends to _nm when the mode or the owner is not the wanted one
+		_nmo=$(stat -f %Lp "$MODS/nvk/$1"); _nuid=$(stat -f %u "$MODS/nvk/$1")
+		if [ "$NOOWNER" = 1 ]; then [ "$_nmo" = "$2" ] || _nm="$_nm nvk/$1:mode-$_nmo"
+		else [ "$_nmo $_nuid" = "$2 0" ] || _nm="$_nm nvk/$1:mode-$_nmo-uid-$_nuid"; fi
+	}
+	while IFS= read -r _p; do
+		[ -L "$MODS/nvk/$_p" ] && continue
+		if [ "$_p" = SHA256.txt ]; then nvk_mode "$_p" 444; else nvk_mode "$_p" 555; fi
+	done < "$SCR/nvk-files"
+	nvk_mode . 755
+	while IFS= read -r _p; do [ -L "$MODS/nvk/$_p" ] || nvk_mode "$_p" 755; done < "$SCR/nvk-dirs"
+	[ -z "$_nm" ] && ok "nvk/: the files are 0555, the list 0444, the directories 0755 (owner root unless -U)" || bad "nvk/: wrong mode or owner (0555 root files, 0444 root list, 0755 root directories wanted):$_nm"
+fi
 for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	[ -f "$MODS/$_k" ] || continue
 	_d=$(guard_kld_deps "$SCR/kd" "$MODS/$_k" | tr '\n' ' ')
@@ -154,7 +194,7 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	else ok "$_k depends only on $_d"; fi
 	_l=$(guard_undef "$MODS/$_k") && ok "${_l#* }" || bad "${_l#* }"
 done
-for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe; do
+for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 	[ -f "$MODS/$_f" ] || continue
 	_l=$(guard_elf "$MODS/$_f") && ok "${_l#* }" || bad "${_l#* }"
 done

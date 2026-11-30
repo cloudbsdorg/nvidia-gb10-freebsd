@@ -51,8 +51,18 @@ struct nvrm_backend {
 	uint32_t		next_handle;
 	nv_ioctl_card_info_t	cards[NV_MAX_DEVICES];
 	nvrm_str		running;
+	/* The PCI location of every dev.nvidia unit, read when the backend
+	 * opens (the RM does not say the function number, the bus driver
+	 * does).  unit_bad counts units whose location could not be read or
+	 * parsed, unit_none units that have no location and no parent. */
+	struct nvrm_unit_loc {
+		uint32_t	domain, bus, slot, function;
+	}			units[NV_MAX_DEVICES];
+	unsigned		nunits, unit_bad, unit_none;
 	nvrm_version		driver, rm_api;
 	int			wc, wc_reason;
+	/* The host's cache line size, read when the backend opens. */
+	uint64_t	atom_size;
 };
 
 /* Derive the running version (nvrm_rm_running_version) from the driver one. */
@@ -124,12 +134,22 @@ struct nvrm_rm_map {
 	NvP64	cookie;
 };
 
+/* What a CPU mapping by handle asks for: the object, how much of it, the
+ * protection, the fixed address (0: the kernel picks) and the descriptor of
+ * the mapping. */
+struct nvrm_rm_map_req {
+	NvHandle	h;
+	uint64_t	bytes;
+	unsigned	prot;
+	uint64_t	fixed;
+	int		fd;
+};
+
 /* A CPU mapping of an RM object by handle: the RM names the address, the OS
  * layer maps the descriptor.  The cookie is the RM's address for the
  * mapping; the unmap gives it back. */
-int	nvrm_rmm_map_handle(nvrm_bclient *c, NvHandle h, uint64_t bytes,
-	    unsigned prot, int fd, struct nvrm_rm_map *map, char *err,
-	    size_t errlen);
+int	nvrm_rmm_map_handle(nvrm_bclient *c, const struct nvrm_rm_map_req *req,
+	    struct nvrm_rm_map *map, char *err, size_t errlen);
 int	nvrm_rmm_unmap_handle(nvrm_bclient *c, NvHandle h, NvP64 cookie,
 	    void *addr, uint64_t bytes, char *err, size_t errlen);
 

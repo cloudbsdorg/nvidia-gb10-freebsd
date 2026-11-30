@@ -1,0 +1,367 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 29, 2026
+.Dt NVRM_COMPUTE 3
+.Os
+.Sh NAME
+.Nm nvrm_compute_open ,
+.Nm nvrm_compute_close ,
+.Nm nvrm_compute_kernel_create ,
+.Nm nvrm_compute_kernel_create_in ,
+.Nm nvrm_compute_kernel_code_va ,
+.Nm nvrm_compute_kernel_destroy ,
+.Nm nvrm_compute_launch ,
+.Nm nvrm_compute_wait ,
+.Nm nvrm_compute_errmsg ,
+.Nm nvrm_compute_launch_desc ,
+.Nm nvrm_compute_wait_point ,
+.Nm nvrm_compute_info_get ,
+.Nm nvrm_compute_status_get ,
+.Nm nvrm_compute_qmd_build
+.Nd compute kernel launches on a GPFIFO channel
+.Sh LIBRARY
+libnvrm
+.Sh SYNOPSIS
+.In nvrm/nvrm_compute.h
+.Vt "typedef struct nvrm_compute nvrm_compute;"
+.Vt "typedef struct nvrm_compute_kernel nvrm_compute_kernel;"
+.Vt nvrm_compute_kernel_params ;
+.Vt nvrm_compute_launch_params ;
+.Vt nvrm_compute_desc ;
+.Vt nvrm_compute_cbuf ;
+.Vt nvrm_compute_info ;
+.Vt nvrm_compute_launch_result ;
+.Ft int
+.Fn nvrm_compute_open "nvrm_client *cl" "const nvrm_device *dev" "nvrm_compute **cp"
+.Ft void
+.Fn nvrm_compute_close "nvrm_compute *c"
+.Ft int
+.Fn nvrm_compute_kernel_create "nvrm_compute *c" "const nvrm_compute_kernel_params *p" "nvrm_compute_kernel **kp"
+.Ft int
+.Fn nvrm_compute_kernel_create_in "nvrm_compute *c" "uint32_t kind" "const nvrm_compute_kernel_params *p" "nvrm_compute_kernel **kp"
+.Ft uint64_t
+.Fn nvrm_compute_kernel_code_va "const nvrm_compute_kernel *k"
+.Ft void
+.Fn nvrm_compute_kernel_destroy "nvrm_compute_kernel *k"
+.Ft int
+.Fn nvrm_compute_launch "nvrm_compute *c" "nvrm_compute_kernel *k" "const nvrm_compute_launch_params *p"
+.Ft int
+.Fn nvrm_compute_wait "nvrm_compute *c" "uint64_t timeout_ns"
+.Ft "const char *"
+.Fn nvrm_compute_errmsg "const nvrm_compute *c"
+.Ft int
+.Fn nvrm_compute_launch_desc "nvrm_compute *c" "const nvrm_compute_desc *d" "const nvrm_submit_opts *o" "nvrm_compute_launch_result *r"
+.Ft int
+.Fn nvrm_compute_wait_point "nvrm_compute *c" "uint64_t point" "uint64_t timeout_ns"
+.Ft int
+.Fn nvrm_compute_info_get "const nvrm_compute *c" "nvrm_compute_info *info"
+.Ft int
+.Fn nvrm_compute_status_get "nvrm_compute *c" "nvrm_chan_status *st"
+.Ft int
+.Fn nvrm_compute_qmd_build "uint32_t cls_compute" "const nvrm_compute_desc *d" "void *qmd" "size_t qmd_size" "char *err" "size_t errlen"
+.Sh DESCRIPTION
+These calls launch a compiled compute kernel.
+They are backend-neutral: a launch is a pushbuffer and a queue meta data
+(QMD) block that the GPU reads from memory, submitted through
+.Fn nvrm_chan_submit
+(see
+.Xr nvrm_chan 3 ) .
+Nothing in them is specific to the RM backend or to the fake backend, and the
+core names no GPU: what depends on the compute class (the layout of the QMD,
+the methods of the launch) is one row of a table, and a class that has no row
+is refused.
+The table's rows name the classes they serve, both ends included, and no class
+outside them is assumed to read the same layout.
+.Ss Queue
+A compute queue is one compute GPFIFO channel and the launch area of its
+launches.
+.Fn nvrm_compute_open
+makes it on a client (opened with
+.Dv NVRM_OPEN_ALLOW_MAP ;
+.Fa dev
+is reserved and may be
+.Dv NULL ) .
+The channel's compute engine object is allocated by the channel with the class
+the device lists, and the launches bind it to the subchannel
+.Dv NVRM_SUBCH_COMPUTE :
+the first method of every launch is SET_OBJECT.
+The launch area is system memory, mapped for the GPU and the CPU, of
+.Dv NVRM_COMPUTE_SLOTS
+slots; each holds the QMD and the pushbuffer of a launch (512 bytes) and a
+parameter buffer of
+.Dv NVRM_COMPUTE_PARAM_MAX
+bytes.
+.Fn nvrm_compute_close
+waits for the launches in flight (as long as the default wait allows), and
+gives back the channel first (it is what stops the GPU) and then the area.
+A queue must be closed before its client.
+.Fn nvrm_compute_info_get
+tells the class, the subchannel, the QMD version and size, the number of slots,
+the distance between slots and where constant buffer 0 is in one, the barrier
+count of the launches, the channel's class and subchannel classes and the addresses of the launch area
+and of the progress semaphore, and
+.Fn nvrm_compute_status_get
+the state of the queue's channel (see
+.Vt nvrm_chan_status
+in
+.Xr nvrm_chan 3 ) .
+.Fn nvrm_compute_errmsg
+is the message of the most recent call on the queue other than
+.Fn nvrm_compute_info_get
+(which reports in the client's message,
+.Fn nvrm_client_errmsg ) ,
+and is empty when that call succeeded; it says which field or which step a refusal is about.
+The queue's calls may run on several threads at once: the line is written under the queue's lock, and the string the call returns is the calling thread's own copy of it, replaced by the next call of that thread for the same queue.
+.Ss Kernels
+.Fn nvrm_compute_kernel_create
+places a kernel's code in GPU memory (system memory, mapped for the GPU, with a
+page of zero bytes after it, because the instruction fetch reads ahead) and
+remembers what the compiler said it needs.
+.Fn nvrm_compute_kernel_create_in
+names the memory:
+.Dv NVRM_MEM_SYSMEM
+or
+.Dv NVRM_MEM_VRAM
+(2 MiB at a 2 MiB boundary).
+In
+.Vt nvrm_compute_kernel_params ,
+.Va code
+and
+.Va code_bytes
+(at most
+.Dv NVRM_COMPUTE_CODE_MAX )
+are the code the compiler made,
+.Va gprs
+the registers per thread (1 to 255),
+.Va shared_bytes
+the static shared memory (at most 99 KiB),
+.Va param_bytes
+the size of the parameter buffer (at most 4096), and
+.Va local_bytes
+the local memory per thread: the library does not set the local memory area up
+yet, so any other value than 0 is refused.
+.Fn nvrm_compute_kernel_code_va
+is the GPU address of the code.
+.Fn nvrm_compute_kernel_destroy
+waits for the launches in flight, frees the code, and accepts
+.Dv NULL .
+A kernel is destroyed before its queue is closed.
+When the wait for the launches does not finish, the code stays mapped until the
+queue is closed, because the GPU may still be fetching it.
+.Ss Launches
+.Fn nvrm_compute_launch
+queues one launch of a kernel and rings the doorbell; it does not wait for it.
+Constant buffer 0 of the launch is made as
+.Pa nvrm/nvrm_compute_abi.h
+says, for every launch: the grid
+.Pq Va %nctaid
+at 0x00, the block
+.Pq Va %ntid
+at 0x0c, eight reserved zero bytes, and at 0x20 the parameter buffer
+.Va params
+(exactly the kernel's
+.Va param_bytes ,
+copied), laid out as the PTX
+.Li .param
+list says.
+This is what the kernels of the PTX compiler helper
+.Pq Li nvptx-compile
+read.
+.Va grid
+is the blocks (y and z at most 65535, none 0),
+.Va block
+the threads of a block (x and y at most 1024, z at most 64, at most 1024 in
+all, none 0) and
+.Va shared_bytes
+the dynamic shared memory, added to the kernel's static one (at most 99 KiB in
+all).
+The QMD is built with the largest number of control barriers (16): the kernel
+parameters carry no count of them.
+Launches on one queue are serialized inside the library, so any thread may call.
+A slot is reused only after the launch that used it has finished; when every
+slot is in flight the call waits for the oldest one, for at most the default
+wait.
+.Pp
+The launch binds the compute class, sets the shared memory and local memory
+windows (the values NVK sets for these classes: the shared window at 4 GiB and
+the local window at 0xff000000), invalidates the scheduler caches, names the
+QMD (SEND_PCAS_A), schedules it (SEND_SIGNALING_PCAS2_B with the invalidate,
+copy and schedule action) and waits for the engine to go idle.
+A Volta-and-later class has no program region to set: the QMD carries the
+address of the program.
+The channel adds the release of its progress semaphore after the launch.
+The code and the constant buffers must not be in the windows, from 0xff000000 to
+8 GiB (the local window, and the 4 GiB shared window at 4 GiB): the library
+refuses them with
+.Er NVRM_E_RANGE ,
+and refuses a queue or a kernel whose memory the RM placed there when it makes it.
+.Fn nvrm_compute_launch_desc
+checks the start of the code and the whole of each constant buffer it is given,
+and refuses
+.Dv NVRM_SUBMIT_NO_KICK
+(a compute queue has no kick call).
+A global address a kernel gets in its parameters cannot be checked: the generic
+accesses of a kernel read an address in the windows as local and shared memory.
+The RM places a client's VA reservations low, below them.
+.Pp
+.Fn nvrm_compute_wait
+waits until every launch of the queue is done.
+.Fa timeout_ns
+is the time the wait may take: 0 means the library's default,
+.Dv NVRM_CHAN_WAIT_DEFAULT_NS
+(never no limit), and
+.Dv UINT64_MAX
+means no limit.
+A wait that runs out of time returns
+.Er NVRM_E_TIMEOUT ,
+and the queue's message names what it waited for.
+.Ss Low level
+.Fn nvrm_compute_launch_desc
+launches a kernel that
+.Vt nvrm_compute_desc
+describes in full (the program's address, the values of the compiler's shader
+information, the shape, and up to
+.Dv NVRM_COMPUTE_MAX_CBUFS
+constant buffers that the caller has placed), with the options of
+.Fn nvrm_chan_submit ;
+the result tells the slot, the point and where the GPU was told to find the QMD.
+.Fn nvrm_compute_wait_point
+is
+.Fn nvrm_chan_wait
+on the queue's channel for that point.
+.Fn nvrm_compute_qmd_build
+builds the QMD of a description for a class without a queue: the bytes the GPU
+reads.
+.Fa qmd_size
+must be at least the QMD's size, and
+.Fa err
+(which may be
+.Dv NULL )
+receives the field and the reason when the description is refused.
+It is what the launches call, and the tests compare its output with the QMD NAK
+writes for the same kernel, byte for byte.
+.Ss Structure sizes
+The first member of
+.Vt nvrm_compute_desc ,
+.Vt nvrm_compute_info
+and
+.Vt nvrm_compute_launch_result
+is
+.Va size :
+zero or the current
+.Li sizeof
+selects this version; another value is invalid.
+.Sh IMPLEMENTATION NOTES
+The QMD is version 5.0 for the classes this library knows (96 dwords, 384
+bytes).
+Its fields are NVIDIA's own
+.Li QMDV05_00
+layout, from the MIT-licensed class headers.
+The shader the probe launches is compiled with NAK, the compiler of the
+CloudBSD Mesa fork, for the card's shader model; the fake backend's compute
+engine takes the launch the way the hardware does and runs that one program.
+.Sh RETURN VALUES
+The calls returning
+.Vt int
+return
+.Dv NVRM_OK
+on success or an error code below.
+.Fn nvrm_compute_close
+and
+.Fn nvrm_compute_kernel_destroy
+return no value.
+.Sh EXAMPLES
+The live proof of these calls is the launch probe of the test-boot kit:
+.Pa tests/libnvrm/launch_probe.c
+launches a kernel (PTX compiled by the PTX helper) that stores a value to a global
+address, places it in system memory and in video memory in turn, launches it on a
+compute queue, waits, and reads the word back.
+.Sh ERRORS
+.Bl -tag -width ".Fn nvrm_compute_kernel_create_in"
+.It Fn nvrm_compute_open
+returns
+.Er NVRM_E_INVAL
+for no client or no place for the queue,
+.Er NVRM_E_NOTSUP
+for a compute class the library has no QMD layout for,
+.Er NVRM_E_NOMEM
+when the queue cannot be allocated, and the errors of
+.Fn nvrm_chan_create
+and of
+.Xr nvrm_mem 3
+for the channel and the launch area, with the reason in the message.
+.It Fn nvrm_compute_kernel_create
+and
+.Fn nvrm_compute_kernel_create_in
+return
+.Er NVRM_E_INVAL
+for no queue, no place for the kernel, no code or an unknown kind of memory,
+.Er NVRM_E_RANGE
+for a field out of range,
+.Er NVRM_E_NOTSUP
+for local memory,
+.Er NVRM_E_NOMEM
+when the kernel cannot be allocated, and the errors of
+.Xr nvrm_mem 3 .
+.It Fn nvrm_compute_launch
+returns
+.Er NVRM_E_INVAL
+for no queue, kernel or parameters, a kernel of another queue, or a parameter
+buffer that is not the kernel's size,
+.Er NVRM_E_RANGE
+for a shape or a shared memory size out of range,
+.Er NVRM_E_TIMEOUT
+when no slot comes free by the deadline or the ring has no room, the errors of
+.Xr nvrm_mem 3
+when the launch area cannot be written, and
+.Er NVRM_E_LOST
+when the channel is dead.
+.It Fn nvrm_compute_launch_desc
+returns the errors of
+.Fn nvrm_compute_launch
+and
+.Er NVRM_E_INVAL
+for a result of an unsupported size or a description with an invalid structure
+size, flags or constant buffer list,
+.Er NVRM_E_RANGE
+for a field out of range and
+.Er NVRM_E_NOTSUP
+for local memory.
+.It Fn nvrm_compute_wait
+and
+.Fn nvrm_compute_wait_point
+return
+.Er NVRM_E_INVAL
+for no queue, and the errors of
+.Fn nvrm_chan_wait .
+.It Fn nvrm_compute_info_get
+returns
+.Er NVRM_E_INVAL
+for no queue, no structure or an unsupported structure size.
+.It Fn nvrm_compute_status_get
+returns
+.Er NVRM_E_INVAL
+for no queue.
+.It Fn nvrm_compute_qmd_build
+returns
+.Er NVRM_E_INVAL
+for no description, no buffer, a buffer that is too small or an invalid
+description,
+.Er NVRM_E_RANGE
+for a field out of range, and
+.Er NVRM_E_NOTSUP
+for local memory or a class the library has no layout for.
+.El
+.Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_mem 3 ,
+.Xr nvrm 7
+.Sh STABILITY
+This interface is provisional.
+The calls are
+.Li NVRM_2.1 ,
+and they and the structures behind them are frozen at the first package
+release and not before.
+.Sh HISTORY
+These calls first appeared with API 2.1 of the library.

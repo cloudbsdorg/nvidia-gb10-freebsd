@@ -5,8 +5,9 @@
 # lint_core.sh DIR - the core must not name a chip or a family, and nothing
 # may depend on Linux: refuses (rc 1) any hit in the core sources, the public
 # header and the build files.  The chip family table (nvrm_table.c), the fake
-# backend's data and channel model, and the RM backend's header-derived
-# constants are the data and are exempt from the chip check; the Linux check
+# backend's data and channel model, the RM backend's header-derived
+# constants and the compute class table (QMD layout, launch sequence, the
+# fake's one program) are the data and are exempt from the chip check; the Linux check
 # covers every file but the man pages (which say the library needs no Linux
 # layer).
 #
@@ -22,7 +23,7 @@ bad=0
 # backend's profile data and channel model and its header (data), and the RM backend with its
 # NVIDIA header constants.  Every other source and header is core and is checked,
 # so a new file is covered by default.
-EXEMPT=" nvrm_table.c nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm.c nvrm_rm_sys.h "
+EXEMPT=" nvrm_table.c nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm.c nvrm_rm_sys.h nvrm_cs_tab.c nvrm_qmd.h nvrm_fake_kernel.h "
 B='[[:<:]]'
 E='[[:>:]]'
 # the marketing names of the generations: never a name of a chip or a family

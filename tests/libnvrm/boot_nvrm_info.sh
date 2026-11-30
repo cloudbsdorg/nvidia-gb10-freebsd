@@ -92,9 +92,36 @@
 # BOOT_S1_ONLY=1 (a discovery-only kit) turns that into an INFO line, and the
 # run records that it was set.
 #
+# Launches (Track #2437): BOOT_LAUNCH_PROBE names the kit's launch_probe binary
+# (tests/libnvrm/launch_probe.c, linked to the libnvrm under test; default: a
+# launch_probe next to this script).  It runs after the channel probe, on every
+# GPU the library finds: a compute channel and a compute context, a kernel
+# (SASS that NAK compiled: one thread stores a constant to a global address)
+# launched with its program in system memory and again in video memory, a grid of
+# several blocks, a thousand launches in a row, a launch at an unmapped program
+# address that kills one channel while the other one keeps launching, and the
+# cleanup.  Its PASS, FAIL and INFO lines join results.txt, its whole output is
+# OUTDIR/launch_probe.txt and its --json document is OUTDIR/launch_probe.json.
+# A missing probe is a FAIL; only BOOT_S1_ONLY=1 turns that into an INFO line.
+#
+# NVK (Track #2379): BOOT_NVK_DIR names a staged NVK build (Mesa NVK on libnvrm,
+# the fork's cloudbsd/make.sh build): lib/libvulkan_nvk_nvrm.so with its libnvrm,
+# bin/nvk-nvrm-compute and bin/nvk-nvrm-probe.  It runs after the channel probe,
+# against the driver: "vulkaninfo --summary" through that ICD (the loader and
+# vulkaninfo are the system's), then the compute dispatch: a Vulkan compute
+# shader writes a buffer, the fence completes and the buffer is read back.
+# Their PASS and FAIL lines join results.txt; the whole outputs are
+# OUTDIR/nvk_vulkaninfo.txt, OUTDIR/nvk_compute.jsonl and OUTDIR/nvk_probe.jsonl.
+# A FAIL line holds the full reason: the step that failed, its VkResult and
+# the reason the probe gave, then the driver's own log lines (MESA: ...), which
+# name the libnvrm call and the RM status.  Without BOOT_NVK_DIR the run says
+# so in an INFO line and the kit's row is not-available.  BOOT_NVK_VULKANINFO
+# names another vulkaninfo (the tests use a stand-in).
+#
 # usage: BOOT_EXPECT_VRAM_BYTES=N BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES=R \
 #            BOOT_EXPECT_SM=M.m [BOOT_MEM_PROBE=path] [BOOT_CHAN_PROBE=path] \
-#            [BOOT_CHAN_STRESS=N] [BOOT_CHAN_STRESS_SECONDS=S] \
+#            [BOOT_LAUNCH_PROBE=path] \
+#            [BOOT_CHAN_STRESS=N] [BOOT_CHAN_STRESS_SECONDS=S] [BOOT_NVK_DIR=dir] \
 #            [BOOT_PROBE_TIMEOUT=S] \
 #            boot_nvrm_info.sh OUTDIR [NVRM_INFO [SCHEMA]]
 # BOOT_PROBE_TIMEOUT is the number of seconds a probe may run (default: 120): a probe that waits
@@ -289,6 +316,111 @@ elif [ "${BOOT_S1_ONLY:-}" = 1 ]; then
 	info "channel probe not run: BOOT_S1_ONLY=1 (a discovery-only kit)"
 else
 	fail "channel probe missing: $CPROBE is not an executable (set BOOT_CHAN_PROBE, or BOOT_S1_ONLY=1 for a discovery-only kit)"
+fi
+
+# the launch calls on the real driver
+LPROBE=${BOOT_LAUNCH_PROBE:-$HERE/launch_probe}
+if [ -x "$LPROBE" ]; then
+	if [ -n "$_probe_deadline" ]; then
+		timeout -k 5 "$_probe_deadline" "$LPROBE" >"$OUT/launch_probe.txt" 2>&1
+		rc=$?
+		grep -E '^(PASS|FAIL|INFO) ' "$OUT/launch_probe.txt" >>"$R"
+		if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+			echo "FAIL launch_probe: timed out after $_probe_deadline s" >>"$OUT/launch_probe.txt"
+			fail "launch_probe: timed out after $_probe_deadline s"
+			echo "NOTE launch_probe: the json run is skipped: the probe had already timed out" >>"$OUT/launch_probe.txt"
+		else
+			if [ $rc -eq 0 ]; then pass "launch_probe: every launch step passed on every GPU"
+			else fail "launch_probe exited $rc ($OUT/launch_probe.txt)"; fi
+			timeout -k 5 "$_probe_deadline" "$LPROBE" --json >"$OUT/launch_probe.json" 2>&1
+			jrc=$?
+			if [ $jrc -eq 124 ] || [ $jrc -eq 137 ]; then
+				fail "launch_probe --json: timed out after $_probe_deadline s"
+			fi
+		fi
+	else
+		fail "launch_probe not run: the row has no deadline (see the BOOT_PROBE_TIMEOUT row)"
+	fi
+elif [ "${BOOT_S1_ONLY:-}" = 1 ]; then
+	info "launch probe not run: BOOT_S1_ONLY=1 (a discovery-only kit)"
+else
+	fail "launch probe missing: $LPROBE is not an executable (set BOOT_LAUNCH_PROBE, or BOOT_S1_ONLY=1 for a discovery-only kit)"
+fi
+
+# NVK on libnvrm against the real driver (Track #2379).  nvk_reason prints the
+# failure of a JSON Lines run of nvk-nvrm-compute in one line: the first step
+# that did not return VK_SUCCESS, with its result and reason, then up to three
+# of the driver's own log lines.
+nvk_reason()
+{
+	_nj=$1; _ne=$2
+	_nr=$(grep -v '"result":"VK_SUCCESS"' "$_nj" 2>/dev/null | grep '"step"' | head -1 | \
+	    sed -n 's/.*"step":"\([^"]*\)","result":"\([^"]*\)","code":\(-*[0-9]*\),"reason":"\([^"]*\)".*/step \1 returned \2 (\3): \4/p')
+	_nm=$(grep -E '"mismatch"' "$_nj" 2>/dev/null | head -2 | tr '\n' ' ')
+	_nl=$(grep -E 'MESA: (error|warning)|nvk-nvrm|Assertion|panic' "$_ne" 2>/dev/null | head -3 | tr '\n' ';')
+	printf '%s%s%s' "${_nr:-no failing step in the output}" "${_nm:+ $_nm}" "${_nl:+ driver log: $_nl}"
+}
+
+nvk_run()
+{
+	_nd=$BOOT_NVK_DIR
+	_miss=
+	for _f in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute; do
+		[ -f "$_nd/$_f" ] || _miss="$_miss $_f"
+	done
+	if [ -n "$_miss" ]; then
+		fail "nvk: the staged build $_nd lacks:$_miss (restage it: make-be.sh -K <build dir> lists SHA256.txt; the evidence of the run is $OUT)"
+		return
+	fi
+	if [ -z "$_probe_deadline" ]; then
+		fail "nvk not run: the rows have no deadline (see the BOOT_PROBE_TIMEOUT row)"
+		return
+	fi
+	printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libvulkan_nvk_nvrm.so","api_version":"1.4.0"}}\n' \
+	    "$_nd" >"$OUT/nvk_icd.json"
+	# the real driver: no fake backend, only this ICD
+	_nenv="VK_ICD_FILENAMES=$OUT/nvk_icd.json LD_LIBRARY_PATH=$_nd/lib:/usr/local/lib NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1 TMPDIR=$OUT"
+	# vulkaninfo creates a device before it prints: this row proves the
+	# device, the memory, the VA and the first submits
+	env $_nenv timeout -k 5 "$_probe_deadline" "${BOOT_NVK_VULKANINFO:-vulkaninfo}" --summary >"$OUT/nvk_vulkaninfo.txt" 2>"$OUT/nvk_vulkaninfo.err"
+	rc=$?
+	cat "$OUT/nvk_vulkaninfo.err" >>"$OUT/nvk_vulkaninfo.txt"
+	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+		fail "nvk: vulkaninfo --summary timed out after $_probe_deadline s"
+	elif [ $rc -ne 0 ]; then
+		fail "nvk: vulkaninfo --summary exited $rc: $(grep -E 'ERROR|MESA: (error|warning)|nvk-nvrm' "$OUT/nvk_vulkaninfo.txt" | head -4 | tr '\n' ';')"
+	elif ! grep -q 'driverName *= NVK' "$OUT/nvk_vulkaninfo.txt"; then
+		fail "nvk: vulkaninfo --summary ran but lists no NVK device: $(grep -E 'deviceName|driverName' "$OUT/nvk_vulkaninfo.txt" | head -3 | tr '\n' ';')"
+	else
+		pass "nvk: vulkaninfo --summary lists $(sed -n 's/^[[:space:]]*deviceName *= *//p' "$OUT/nvk_vulkaninfo.txt" | head -1)"
+	fi
+	# the device probe: what the loader and NVK report, and the VkResult of the
+	# device creation
+	if [ -x "$_nd/bin/nvk-nvrm-probe" ]; then
+		env $_nenv timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-probe" >"$OUT/nvk_probe.jsonl" 2>"$OUT/nvk_probe.err"
+		rc=$?
+		if [ $rc -eq 0 ] && grep -q '"createDevice":"VK_SUCCESS"' "$OUT/nvk_probe.jsonl"; then
+			pass "nvk: the device probe made a device"
+		else
+			fail "nvk: the device probe exited $rc: $(grep -o '"createDevice":"[A-Z_]*"' "$OUT/nvk_probe.jsonl" | head -1) $(grep -E 'MESA: (error|warning)|nvk-nvrm' "$OUT/nvk_probe.err" | head -3 | tr '\n' ';')"
+		fi
+	fi
+	# the compute dispatch
+	env $_nenv timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-compute" >"$OUT/nvk_compute.jsonl" 2>"$OUT/nvk_compute.err"
+	rc=$?
+	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+		fail "nvk: the compute dispatch timed out after $_probe_deadline s: $(tail -1 "$OUT/nvk_compute.jsonl" | cut -c1-200)"
+	elif [ $rc -eq 0 ]; then
+		pass "nvk: the compute dispatch wrote the buffer ($(grep -c '"result":"VK_SUCCESS"' "$OUT/nvk_compute.jsonl") steps)"
+	else
+		fail "nvk: the compute dispatch exited $rc: $(nvk_reason "$OUT/nvk_compute.jsonl" "$OUT/nvk_compute.err")"
+	fi
+}
+
+if [ -n "${BOOT_NVK_DIR:-}" ]; then
+	nvk_run
+else
+	info "nvk not run: BOOT_NVK_DIR is not set (no NVK build staged)"
 fi
 
 # the Linux layer again, after the last nvrm-info run (and the memory probe)

@@ -74,14 +74,21 @@ static const struct {
 	{ NVRM_ENG_COPY, NVRM_RM_CLS_COPY, "copy" }
 };
 
+/* A page of system memory the backend mapped for the CPU: the object, the
+ * descriptor of its mapping, the address and the RM's cookie for it. */
+struct bpage {
+	nvrm_bmem	*m;
+	int		fd;
+	void		*cpu;
+	uint64_t	cookie;
+};
+
 /* What the backend holds of one channel. */
 struct nvrm_bchan {
 	nvrm_bclient	*c;
 	NvHandle	tsg, chan;	/* the group and the channel */
 	NvHandle	eng[8];		/* one per engine slot */
-	nvrm_bmem	*userd, *notif;
-	void		*userd_cpu, *notif_cpu;
-	int		userd_fd, notif_fd;
+	struct bpage	userd, notif;
 	uint32_t	token, last_get;
 };
 
@@ -148,9 +155,12 @@ map_usermode(nvrm_bclient *c, char *err, size_t errlen)
 	    detail, sizeof(detail));
 	if (rc != NVRM_OK)
 		return (named_fail(rc, err, errlen, what, detail));
-	rc = nvrm_rmm_map_handle(c, c->usermode, NVC361_NV_USERMODE__SIZE,
-	    NVRM_CPU_READ | NVRM_CPU_WRITE, c->usermode_fd, &map, detail,
-	    sizeof(detail));
+	const struct nvrm_rm_map_req req = {
+		.h = c->usermode, .bytes = NVC361_NV_USERMODE__SIZE,
+		.prot = NVRM_CPU_READ | NVRM_CPU_WRITE, .fd = c->usermode_fd,
+	};
+
+	rc = nvrm_rmm_map_handle(c, &req, &map, detail, sizeof(detail));
 	if (rc != NVRM_OK)
 		return (named_fail(rc, err, errlen, what, detail));
 	c->usermode_cpu = map.addr;
@@ -228,8 +238,8 @@ pick_class(nvrm_bchan *b, const nvrm_bchan_cfg *cfg, nvrm_bchan_info *out,
  * control device.  The name of the page is in front of every failure of
  * the step, so the next boot says which page it was. */
 static int
-alloc_page(nvrm_bchan *b, nvrm_bmem **mp, int *fdp, void **cp, unsigned prot,
-    const char *name, char *err, size_t errlen)
+alloc_page(nvrm_bchan *b, struct bpage *pg, unsigned prot, const char *name,
+    char *err, size_t errlen)
 {
 	nvrm_balloc a;
 	nvrm_bmem_info bi;
@@ -241,7 +251,7 @@ alloc_page(nvrm_bchan *b, nvrm_bmem **mp, int *fdp, void **cp, unsigned prot,
 	a.place = NVRM_PLACE_SYSMEM;
 	a.bytes = PAGE_BYTES;
 	a.page_size = PAGE_BYTES;
-	rc = nvrm_rm_mem_ops.mem_alloc(b->c, &a, mp, &bi, detail,
+	rc = nvrm_rm_mem_ops.mem_alloc(b->c, &a, &pg->m, &bi, detail,
 	    sizeof(detail));
 	if (rc != NVRM_OK) {
 		snprintf(what, sizeof(what), "allocate %s", name);
@@ -252,12 +262,13 @@ alloc_page(nvrm_bchan *b, nvrm_bmem **mp, int *fdp, void **cp, unsigned prot,
 	    sizeof(detail));
 	if (rc != NVRM_OK)
 		return (named_fail(rc, err, errlen, what, detail));
-	rc = nvrm_rm_mem_ops.map_cpu(*mp, fd, prot, cp, detail, sizeof(detail));
+	rc = nvrm_rm_mem_ops.map_cpu(pg->m, fd, prot, 0, &pg->cpu, &pg->cookie,
+	    detail, sizeof(detail));
 	if (rc != NVRM_OK) {
 		close(fd);
 		return (named_fail(rc, err, errlen, what, detail));
 	}
-	*fdp = fd;
+	pg->fd = fd;
 	return (NVRM_OK);
 }
 /* The channel group: one per channel, the parent of the channel. */
@@ -268,7 +279,7 @@ alloc_tsg(nvrm_bchan *b, uint32_t engine, char *err, size_t errlen)
 	NvU32 st;
 
 	memset(&p, 0, sizeof(p));
-	p.hObjectError = nvrm_rmm_handle(b->notif);
+	p.hObjectError = nvrm_rmm_handle(b->notif.m);
 	p.hObjectEccError = 0;
 	p.hVASpace = b->c->vaspace;
 	p.engineType = engine;
@@ -379,11 +390,11 @@ alloc_channel(nvrm_bchan *b, const nvrm_bchan_cfg *cfg, uint32_t engine,
 	NvU32 st;
 
 	memset(&p, 0, sizeof(p));
-	p.hObjectError = nvrm_rmm_handle(b->notif);
+	p.hObjectError = nvrm_rmm_handle(b->notif.m);
 	p.gpFifoOffset = cfg->ring_va;	/* the GPU address of the ring */
 	p.gpFifoEntries = cfg->entries;
 	p.hVASpace = 0;
-	p.hUserdMemory[0] = nvrm_rmm_handle(b->userd);
+	p.hUserdMemory[0] = nvrm_rmm_handle(b->userd.m);
 	p.userdOffset[0] = 0;
 	p.engineType = engine;
 	b->chan = nvrm_rm_new_handle(b->c->s);
@@ -487,19 +498,18 @@ rm_free(nvrm_bclient *c, NvHandle h, NvHandle parent, const char *what,
  * unmap and a refused free are different calls, and the message must say
  * which one the RM refused. */
 static int
-free_page(nvrm_bmem **mp, int *fdp, void **cp, const char *name, char *err,
-    size_t errlen)
+free_page(struct bpage *pg, const char *name, char *err, size_t errlen)
 {
-	nvrm_bmem *m = *mp;
+	nvrm_bmem *m = pg->m;
 	char what[32], detail[128];
 	int rc;
 
 	if (m == NULL)
 		return (NVRM_OK);
 	snprintf(what, sizeof(what), "unmap %s", name);
-	if (*cp != NULL) {
-		rc = nvrm_rm_mem_ops.unmap_cpu(m, *cp, 1, detail,
-		    sizeof(detail));
+	if (pg->cpu != NULL) {
+		rc = nvrm_rm_mem_ops.unmap_cpu(m, pg->cpu, pg->cookie, 1,
+		    detail, sizeof(detail));
 		if (rc != NVRM_OK)
 			return (named_fail(rc, err, errlen, what, detail));
 	}
@@ -507,11 +517,11 @@ free_page(nvrm_bmem **mp, int *fdp, void **cp, const char *name, char *err,
 	rc = nvrm_rm_mem_ops.mem_free(m, 1, detail, sizeof(detail));
 	if (rc != NVRM_OK)
 		return (named_fail(rc, err, errlen, what, detail));
-	if (*fdp >= 0)
-		close(*fdp);
-	*mp = NULL;
-	*fdp = -1;
-	*cp = NULL;
+	if (pg->fd >= 0)
+		close(pg->fd);
+	pg->m = NULL;
+	pg->fd = -1;
+	pg->cpu = NULL;
 	return (NVRM_OK);
 }
 
@@ -549,12 +559,10 @@ chan_unwind(nvrm_bchan *b, char *err, size_t errlen)
 			return (rc);
 		b->tsg = 0;
 	}
-	rc = free_page(&b->notif, &b->notif_fd, &b->notif_cpu, "NOTIFIER",
-	    err, errlen);
+	rc = free_page(&b->notif, "NOTIFIER", err, errlen);
 	if (rc != NVRM_OK)
 		return (rc);
-	return (free_page(&b->userd, &b->userd_fd, &b->userd_cpu, "USERD",
-	    err, errlen));
+	return (free_page(&b->userd, "USERD", err, errlen));
 }
 
 /* The client's own objects go back to the RM: the usermode object, then
@@ -603,19 +611,19 @@ rm_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
 		return (NVRM_E_NOMEM);
 	}
 	b->c = bc;
-	b->userd_fd = -1;
-	b->notif_fd = -1;
+	b->userd.fd = -1;
+	b->notif.fd = -1;
 	made = (bc->usermode == 0);
 	engine = engine_type(cfg->runlist);
 	rc = client_init(bc, err, errlen);
 	if (rc == NVRM_OK)
 		rc = pick_class(b, cfg, out, err, errlen);
 	if (rc == NVRM_OK)
-		rc = alloc_page(b, &b->userd, &b->userd_fd, &b->userd_cpu,
-		    NVRM_CPU_READ | NVRM_CPU_WRITE, "USERD", err, errlen);
+		rc = alloc_page(b, &b->userd, NVRM_CPU_READ | NVRM_CPU_WRITE,
+		    "USERD", err, errlen);
 	if (rc == NVRM_OK)
-		rc = alloc_page(b, &b->notif, &b->notif_fd, &b->notif_cpu,
-		    NVRM_CPU_READ, "NOTIFIER", err, errlen);
+		rc = alloc_page(b, &b->notif, NVRM_CPU_READ, "NOTIFIER", err,
+		    errlen);
 	if (rc == NVRM_OK)
 		rc = alloc_tsg(b, engine, err, errlen);
 	if (rc == NVRM_OK)
@@ -669,7 +677,7 @@ rm_gp_get(nvrm_bchan *b)
 	const volatile uint32_t *p;
 	uint32_t get;
 
-	p = (const volatile uint32_t *)((const char *)b->userd_cpu + GP_GET_OFF);
+	p = (const volatile uint32_t *)((const char *)b->userd.cpu + GP_GET_OFF);
 	get = *p;
 	if (get != b->last_get) {
 		b->last_get = get;
@@ -684,7 +692,7 @@ rm_gp_put(nvrm_bchan *b, uint32_t put)
 {
 	volatile uint32_t *p;
 
-	p = (volatile uint32_t *)((char *)b->userd_cpu + GP_PUT_OFF);
+	p = (volatile uint32_t *)((char *)b->userd.cpu + GP_PUT_OFF);
 	*p = put;
 }
 
@@ -711,7 +719,7 @@ rm_token(nvrm_bchan *b)
 {
 	const volatile NvNotification *n;
 
-	n = (const volatile NvNotification *)((char *)b->notif_cpu +
+	n = (const volatile NvNotification *)((char *)b->notif.cpu +
 	    (size_t)NV_CHANNELGPFIFO_NOTIFICATION_TYPE_WORK_SUBMIT_TOKEN *
 	    sizeof(NvNotification));
 	return ((uint32_t)n->info32);
@@ -735,7 +743,7 @@ rm_error(nvrm_bchan *b)
 {
 	const volatile NvNotification *n;
 
-	n = (const volatile NvNotification *)b->notif_cpu;
+	n = (const volatile NvNotification *)b->notif.cpu;
 	return ((uint32_t)n->status);
 }
 

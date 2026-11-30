@@ -321,6 +321,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
 | Device enumeration, native (`nvrm-info`, libnvrm) | untested on hardware (passes against a simulated device only) |
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
+| Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
@@ -924,15 +925,18 @@ NVIDIA's MIT nvidia-drm sources and by Mesa. Provenance: [`PROVENANCE.md`](PROVE
 LinuxKPI and no Linux layer. `nvrm_enumerate()` opens `/dev/nvidiactl`, checks that the kernel
 module is the RM version the library was built for (580.178.04), lists and attaches the probed
 GPUs and describes each one (PCI identity, UUID, architecture, SM version, GPC/TPC/SM counts,
-class list, VRAM, BAR1, page sizes, capability flags). Every value is available or carries a
-reason; the layers are abstract device, class, family (a generation table keyed by class ids)
+class list, VRAM, BAR1, page sizes, capability flags), and what the engine and the driver report
+about it (the marketing name, the chipset, the multiprocessors of a TPC, the warps and the thread
+blocks of a multiprocessor, the 2D, memory-to-memory and video decode classes, the shared
+memory, the zcull information, the video memory in use and still free). Every value is available or carries a
+reason; the layers are abstract device, class, family (a chip family table keyed by class ids)
 and board decorators (none yet). Backends are providers: `rm` and `fake`
 (`NVRM_BACKEND=fake`, for CI without a GPU). After enumeration the process may enter Capsicum
 capability mode (the descriptors keep RM control and free, plus allocate with `NVRM_ENUM_ALLOW_ALLOC`; the
 enumeration descriptors never carry a mapping right). No GPU is a success with zero devices. The interface is provisional
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
-`lib/libnvrm/schema/nvrm-info-1.schema.json`, generated from the field table of the library, and
+`lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
 
@@ -962,6 +966,23 @@ of an import names the import and not the pages, so it never answers for them.
 The class list of the device is read whole, as many entries as the RM's own class-list control
 holds (200 in this RM version); a device that lists more is refused by name, with both numbers,
 never cut.
+Compute launches are `nvrm_compute_*` (`nvrm_compute(3)`), on top of the channel calls and the same
+for every backend: a compute context holds a page of system memory with the QMD and the pushbuffer of
+each launch, and a launch binds the channel's compute class to its subchannel, sets the compute state
+the class needs, and schedules the QMD. The QMD layout and the launch sequence of a compute class are
+one row of a table (`nvrm_cs_tab.c`); the row there serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
+`nvrm/nvrm_compute_abi.h` (grid at 0x00, block at 0x0c, parameters at 0x20), the one the PTX compiler
+helper's kernels read. The kernel of the launch probe is PTX compiled by `nvptx-compile` for the card's
+shader model (`tests/libnvrm/kernels/regen.sh` regenerates it), and the tests compare the library's QMD with
+the QMD NAK writes for the same kernel, byte for byte.
+
+The extended memory calls (API 2.1, symbol version `NVRM_2.1`) are what a Vulkan driver needs
+on top of that: an allocation with a chosen page kind (the PTE kind) and compression, a CPU
+mapping at an address the caller chooses and a second CPU mapping of the same object, the
+overmap of a client mapping (the range is replaced with anonymous memory in place, and the driver
+is told to forget the mapping it made), the unmap of a range of GPU addresses, and the driver's
+handle of an object. The calls of one client take the client's own lock, so several threads may
+use one client at the same time; the calls of a context do not.
 
 ## Native test boot (no Linux layer)
 
@@ -997,6 +1018,15 @@ never cut.
   max in nanoseconds, a stress loop of releases, and the isolation: a push at an address that is not
   mapped kills one channel while the other one keeps releasing). It is a native row too: its status comes
   from the probe on the card, and its detail holds the latency line and the stress line of the probe.
+- `launch_probe` runs after it, in the same `boot_nvrm_info.sh` run: the row `nvrm-s4-launch` is the
+  compute launch measurement of the card (a compute channel and a compute context, a kernel that
+  nvptx-compile compiled from PTX (NAK underneath), one thread storing a constant to a global address, launched with its program in system
+  memory and in video memory, the launch's point waited for and the word the GPU wrote read back, a
+  grid of several blocks, a thousand launches in a row with their latency, and a launch at an unmapped
+  program address that kills one channel while the other one keeps launching). It is a native row too:
+  its status comes from the probe on the card, and its detail holds the two launch lines and the latency
+  line of the probe, or its FAIL lines with the word read, the word wanted, the channel's state and the
+  QMD. `libnvrm` has `nvrm_compute_*` for it (see `nvrm_compute(3)`).
 
 The environment check fails when a loaded file other than the kernel, or a module record in such a
 file, has a Linux-layer name listed by `guard_layer_name`, or when `compat.linux` answers. Module
