@@ -95,10 +95,10 @@ expect_rc "libcudart-native.so.13 was linked by LLD" "$rc" 0
 readelf -d "$LIB" >"$W/cudart-dynamic.out" 2>&1
 awk '/NEEDED/ { gsub(/[][]/, "", $NF); print $NF }' "$W/cudart-dynamic.out" |
     sort >"$W/needed.actual"
-printf '%s\n' libc.so.7 libcuda.so.1 libthr.so.3 | sort >"$W/needed.expected"
+printf '%s\n' libc.so.7 libcuda.so.1 libmd.so.7 libthr.so.3 | sort >"$W/needed.expected"
 cmp -s "$W/needed.actual" "$W/needed.expected"
 rc=$?
-expect_rc "the runtime needs only libc, libcuda and libthr" "$rc" 0
+expect_rc "the runtime needs only libc, libcuda, libmd (the digest of the container) and libthr" "$rc" 0
 readelf -d "$LIB" 2>/dev/null | grep -Eqi 'linux|nvidia' &&
     bad "the runtime has no Linux or NVIDIA binary dependency" ||
     ok "the runtime has no Linux or NVIDIA binary dependency"
@@ -188,7 +188,8 @@ run_case "the registration contract of clang's CUDA mode" \
 # executor of the fake provider, the part that plays the GPU.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
     -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" -I"$SDKINC" \
-    "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c "$L"/cudart_*.c -lthr \
+    -I"$CN/fatbin" "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c \
+    "$L"/cudart_*.c "$CN/fatbin/cnfatbin.c" -lmd -lthr \
     -o "$W/bin/launch_test" >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the sources of libcuda and libcudart" "$rc" 0
@@ -204,6 +205,115 @@ run_case "a launch that failed on the device is a sticky error until the reset" 
 run_case "threads launch the same kernel at once on both devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$LAUNCH" threads
+
+# ---- the OffloadBinary container of clang's CUDA driver -------------------
+# The parser, the fuzz loop, the handles, four threads and the growth of the
+# registrations run on the sources of both libraries in one program.  The
+# plain build counts every allocation; the address sanitizer runs the parser,
+# the fuzz loop, the handles and the threads; the thread sanitizer runs the
+# threads.
+OFFLOAD_SRCS="$T/offload_test.c $SRC/lib/libcuda/cuda_*.c $L/cudart_*.c $CN/fatbin/cnfatbin.c"
+OFFLOAD_INC="-DCUDA_NATIVE_TESTING -pthread -I$O/libcuda -I$SRC/lib/libcuda -I$SRC/lib/libnvrm/include -I$L -I$SDKINC -I$CN/fatbin"
+WRAP="-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup"
+# shellcheck disable=SC2086
+cc $CFLAGS $OFFLOAD_INC -DCOUNT_ALLOC $OFFLOAD_SRCS -lmd -lthr $WRAP \
+    -o "$W/bin/offload_plain" >"$W/build-offload.log" 2>&1
+rc=$?
+expect_rc "offload_test compiles with the sources of both libraries" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-offload.log"
+if [ "$rc" -eq 0 ]; then
+	for _m in parse fuzz handles threads growth; do
+		run_case "the OffloadBinary registration: $_m" \
+		    env CUDA_NATIVE_BACKEND=fake "$W/bin/offload_plain" "$_m"
+	done
+	# The growth check must see a leak: one planted block per cycle.
+	env CUDA_NATIVE_BACKEND=fake OFFLOAD_PLANT_LEAK=1 \
+	    "$W/bin/offload_plain" growth >"$W/leak.out" 2>&1
+	rc=$?
+	[ "$rc" -ne 0 ]
+	rc=$?
+	expect_rc "the growth check catches a planted leak" "$rc" 0
+fi
+# shellcheck disable=SC2086
+cc $CFLAGS $OFFLOAD_INC -g -fsanitize=address,undefined \
+    -fno-sanitize-recover=undefined $OFFLOAD_SRCS -lmd -lthr \
+    -o "$W/bin/offload_asan" >"$W/build-offload-asan.log" 2>&1
+rc=$?
+expect_rc "offload_test compiles under AddressSanitizer and UBSan" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-offload-asan.log"
+if [ "$rc" -eq 0 ]; then
+	for _m in parse fuzz handles threads; do
+		run_case "the OffloadBinary registration under ASan: $_m" \
+		    env CUDA_NATIVE_BACKEND=fake ASAN_OPTIONS=detect_leaks=0 \
+		    "$W/bin/offload_asan" "$_m"
+	done
+fi
+# shellcheck disable=SC2086
+cc $CFLAGS $OFFLOAD_INC -g -fsanitize=thread $OFFLOAD_SRCS -lmd -lthr \
+    -o "$W/bin/offload_tsan" >"$W/build-offload-tsan.log" 2>&1
+rc=$?
+expect_rc "offload_test compiles under ThreadSanitizer" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-offload-tsan.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "four threads register and unregister under TSan" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/offload_tsan" threads
+fi
+# A parser that does not skip a member of another triple is caught.
+MO=$W/m-offload-triple
+rm -rf "$MO"
+mkdir -p "$MO"
+cp "$L"/*.c "$L"/*.h "$MO/"
+python3 -I - "$MO/cudart_register.c" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+old = "strcmp(member->triple, CNFATBIN_TRIPLE) != 0) {"
+assert old in text, "the scan does not compare the triple"
+open(path, "w").write(text.replace(old, "0) {", 1))
+PY
+# shellcheck disable=SC2086
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
+    -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
+    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$MO"/cudart_*.c \
+    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+rc=$?
+expect_rc "the runtime that skips no foreign triple builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	env CUDA_NATIVE_BACKEND=fake "$MO/offload_test" parse >"$MO/out" 2>&1
+	rc=$?
+	[ "$rc" -ne 0 ]
+	rc=$?
+	expect_rc "the parser test catches a runtime that skips no foreign triple" "$rc" 0
+fi
+
+# A runtime that copies the PTX from the start of the container instead of
+# from its member is caught: the module it loads is not the PTX.
+MO=$W/m-offload-offset
+rm -rf "$MO"
+mkdir -p "$MO"
+cp "$L"/*.c "$L"/*.h "$MO/"
+python3 -I - "$MO/cudart_register.c" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+old = "(const char *)wrapper->data + ptx_offset,"
+assert old in text, "the registration does not copy from the PTX offset"
+open(path, "w").write(text.replace(old, "(const char *)wrapper->data,", 1))
+PY
+# shellcheck disable=SC2086
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
+    -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
+    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$MO"/cudart_*.c \
+    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+rc=$?
+expect_rc "the runtime that copies the PTX from the container start builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	env CUDA_NATIVE_BACKEND=fake "$MO/offload_test" parse >"$MO/out" 2>&1
+	rc=$?
+	[ "$rc" -ne 0 ]
+	rc=$?
+	expect_rc "the parser test catches a runtime that copies the PTX from the container start" "$rc" 0
+fi
 
 # The runtime on a provider whose native library is absent: every call
 # that needs the driver says so, and the reason names the provider.
@@ -317,7 +427,7 @@ rc=$?
 expect_rc "the runtime that claims a fake success was written" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	(cd "$MM" && MAKEOBJDIR="$MM/obj" LIBCUDA_OBJ="$O/libcuda" \
-	    SDKINC="$SDKINC" make) \
+	    SDKINC="$SDKINC" CNFATBIN="$CN/fatbin" make) \
 	    >"$MM/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime that claims a fake success builds" "$rc" 0
@@ -354,7 +464,7 @@ rc=$?
 expect_rc "the runtime with a shared error state was written" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	(cd "$MT" && MAKEOBJDIR="$MT/obj" LIBCUDA_OBJ="$O/libcuda" \
-	    SDKINC="$SDKINC" make) \
+	    SDKINC="$SDKINC" CNFATBIN="$CN/fatbin" make) \
 	    >"$MT/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime with a shared error state builds" "$rc" 0
@@ -391,7 +501,7 @@ rc=$?
 expect_rc "the runtime that looks no launch up was written" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	(cd "$ML" && MAKEOBJDIR="$ML/obj" LIBCUDA_OBJ="$O/libcuda" \
-	    SDKINC="$SDKINC" make) \
+	    SDKINC="$SDKINC" CNFATBIN="$CN/fatbin" make) \
 	    >"$ML/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime that looks no launch up builds" "$rc" 0
@@ -427,8 +537,9 @@ open(path, "w").write(text.replace(old, new, 1))
 	[ "$rc" -eq 0 ] || return
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$_dir" \
-	    -I"$SDKINC" "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c \
-	    "$_dir"/cudart_*.c -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
+	    -I"$SDKINC" -I"$CN/fatbin" "$T/launch_test.c" \
+	    "$SRC"/lib/libcuda/cuda_*.c "$_dir"/cudart_*.c \
+	    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime with $6 builds" "$rc" 0
 	[ "$rc" -eq 0 ] || { sed -n '1,20p' "$_dir/build.log"; return; }
@@ -472,7 +583,7 @@ rc=$?
 expect_rc "the runtime that checks no copy kind was written" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	(cd "$MK" && MAKEOBJDIR="$MK/obj" LIBCUDA_OBJ="$O/libcuda" \
-	    SDKINC="$SDKINC" make) >"$MK/build.log" 2>&1
+	    SDKINC="$SDKINC" CNFATBIN="$CN/fatbin" make) >"$MK/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime that checks no copy kind builds" "$rc" 0
 	if [ "$rc" -eq 0 ]; then

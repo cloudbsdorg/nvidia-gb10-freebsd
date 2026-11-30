@@ -11,7 +11,11 @@ LIB=		cudart-native
 SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		cudart_device.c cudart_error.c cudart_launch.c \
-		cudart_memory.c cudart_register.c cudart_stream.c
+		cudart_memory.c cudart_register.c cudart_stream.c \
+		cnfatbin.c
+# The reader of the fat binary container is the one of the SDK tools.
+CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
+.PATH:		${CNFATBIN}
 INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
@@ -19,11 +23,13 @@ INCS=		${SDKINC}/cuda.h ${SDKINC}/cuda_runtime_api.h
 MAN=		man/libcudart.3
 # The directory that holds libcuda.so.  The runtime links against it.
 LIBCUDA_OBJ?=	${.OBJDIR}/../libcuda
-CFLAGS+=	-I${.CURDIR} -I${SDKINC} \
+CFLAGS+=	-I${.CURDIR} -I${SDKINC} -I${CNFATBIN} \
 		-std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
 LDFLAGS+=	-L${LIBCUDA_OBJ}
-LDADD=		-lcuda -lthr
+# libmd gives the container reader its SHA-256; the static archive is not
+# position independent, so the runtime needs the base library.
+LDADD=		-lcuda -lthr -lmd
 DPADD=		${LIBCUDA_OBJ}/libcuda.so
 
 .include <bsd.lib.mk>

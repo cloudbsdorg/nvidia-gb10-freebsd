@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cnfatbin.h"
 #include "cudart_internal.h"
 
 /* The wrapper clang's generated code hands to the registration. */
@@ -104,8 +105,8 @@ fatbin_from_handle(void **handle)
  * the PTX one, and that one is copied by the caller.
  */
 static int
-container_parse(const char *data, unsigned *members, size_t *ptx_offset,
-    size_t *ptx_length)
+container_parse(const char *data, size_t bound, unsigned *members,
+    size_t *ptx_offset, size_t *ptx_length)
 {
 	size_t used = sizeof(CUDART_FATBIN_MAGIC) - 1;
 	const char *line = data + used;
@@ -121,6 +122,10 @@ container_parse(const char *data, unsigned *members, size_t *ptx_offset,
 		size_t length, offset;
 		int nul = 0;
 
+		/* Where the object that holds the container ends, the scan
+		 * ends; bound is zero for a pointer no loaded object holds. */
+		if (bound != 0 && limit > (used < bound ? bound - used : 0))
+			limit = used < bound ? bound - used : 0;
 		if (limit == 0)
 			return (-1);
 		newline = memchr(line, '\n', limit);
@@ -168,6 +173,117 @@ container_parse(const char *data, unsigned *members, size_t *ptx_offset,
 	}
 }
 
+
+/* Keep the reason a member was skipped, the first of the strongest kind: a
+ * member that is not PTX at all is the weakest reason, and the reason of a
+ * PTX member that was refused replaces it.  The text of a member is data of
+ * the container, so it is cut to printable characters. */
+static void
+skip(struct cudart_container_info *info, uint64_t index, const char *what,
+    const char *detail, int weak)
+{
+	size_t at;
+
+	info->skipped++;
+	/* A member that is not PTX at all is the weakest reason: a PTX member
+	 * that was refused explains more and takes its place. */
+	if (info->skip_reason[0] != '\0' && (weak || !info->skip_weak))
+		return;
+	info->skip_weak = weak;
+	snprintf(info->skip_reason, sizeof(info->skip_reason),
+	    "member %u %s %.48s", (unsigned)index, what, detail);
+	for (at = 0; info->skip_reason[at] != '\0'; at++)
+		if ((unsigned char)info->skip_reason[at] < 0x20 ||
+		    (unsigned char)info->skip_reason[at] > 0x7e)
+			info->skip_reason[at] = '?';
+}
+
+/*
+ * The OffloadBinary container (LLVM's layout, version 2) that clang's CUDA
+ * driver builds with this SDK's fatbinary: the reader of the SDK checks the
+ * header, the entries table, every string and every image against the size
+ * given, and the digest of every member that has one.  The runtime then
+ * takes the first PTX member of the nvptx64 triple; the driver loads PTX
+ * only.  A member of another triple, or of an offload kind that is not
+ * CUDA is refused by the reader.
+ */
+int
+cudart_offload_scan(const void *data, size_t size,
+    struct cudart_container_info *info)
+{
+	struct cnfatbin_container container;
+	enum cnfatbin_error err;
+	uint64_t i;
+
+	memset(info, 0, sizeof(*info));
+	if (data == NULL) {
+		snprintf(info->error, sizeof(info->error),
+		    "the fat binary carries no data");
+		return (-1);
+	}
+	err = cnfatbin_open(data, size, &container);
+	if (err != CNFATBIN_OK) {
+		snprintf(info->error, sizeof(info->error),
+		    "the OffloadBinary container is refused: %s",
+		    cnfatbin_strerror(err));
+		return (-1);
+	}
+	if (container.entries_count == 0) {
+		cnfatbin_close(&container);
+		snprintf(info->error, sizeof(info->error),
+		    "the OffloadBinary container holds no members");
+		return (-1);
+	}
+	info->members = (unsigned)container.entries_count;
+	for (i = 0; i < container.entries_count; i++) {
+		const struct cnfatbin_member *member = &container.members[i];
+		int is_ptx;
+
+		if (strcmp(member->triple, CNFATBIN_TRIPLE) != 0) {
+			skip(info, i, "is for the triple", member->triple, 0);
+			continue;
+		}
+		is_ptx = member->image_kind == CNFATBIN_IMG_PTX ||
+		    (member->image_kind == CNFATBIN_IMG_NONE &&
+		    member->has_format &&
+		    strcmp(member->format, CNFATBIN_FORMAT_PTX) == 0);
+		if (!is_ptx) {
+			skip(info, i, "is not PTX, its kind is",
+			    cnfatbin_image_kind_name(member->image_kind), 1);
+			continue;
+		}
+		if (member->image_size == 0) {
+			skip(info, i, "is PTX with", "no bytes", 0);
+			continue;
+		}
+		/* The reader checked the range; the limit of the driver is
+		 * the runtime's own, and a member over it is passed by. */
+		if (member->image_size > CUDART_FATBIN_PTX_LIMIT) {
+			char detail[48];
+
+			snprintf(detail, sizeof(detail), "%llu bytes, over %lu",
+			    (unsigned long long)member->image_size,
+			    CUDART_FATBIN_PTX_LIMIT);
+			skip(info, i, "is PTX of", detail, 0);
+			continue;
+		}
+		if (member->image_offset > size ||
+		    member->image_size > size - member->image_offset) {
+			cnfatbin_close(&container);
+			snprintf(info->error, sizeof(info->error),
+			    "the PTX image of member %u is outside the "
+			    "container; regenerate the fat binary",
+			    (unsigned)i);
+			return (-1);
+		}
+		info->ptx_offset = (size_t)member->image_offset;
+		info->ptx_length = (size_t)member->image_size;
+		break;
+	}
+	cnfatbin_close(&container);
+	return (0);
+}
+
 static void **
 fatbin_refused(const char *reason)
 {
@@ -175,6 +291,93 @@ fatbin_refused(const char *reason)
 	    reason);
 	return (NULL);
 }
+/* The magic line of the legacy container, read one byte at a time so that a
+ * pointer into memory of unknown length is read no further than the first
+ * byte that differs. */
+static int
+legacy_magic(const void *data)
+{
+	const unsigned char *p = data;
+	size_t i;
+
+	for (i = 0; i < sizeof(CUDART_FATBIN_MAGIC) - 1; i++)
+		if (p[i] != (unsigned char)CUDART_FATBIN_MAGIC[i])
+			return (0);
+	return (1);
+}
+
+/*
+ * Read the container the wrapper points at, whichever of the two formats it
+ * is in: the members, and where the PTX image is.  The reason of a refusal
+ * is written to reason.  Time: O(members).  Space: O(1).
+ */
+static int
+container_read(const void *data, unsigned *members_out, size_t *ptx_offset_out,
+    size_t *ptx_length_out, char *reason, size_t reason_size)
+{
+	unsigned members = 0;
+	size_t ptx_offset = 0, ptx_length = 0, bound;
+
+	bound = cnfatbin_bound(data);
+	if (bound >= CNFATBIN_HEADER_SIZE &&
+	    cnfatbin_has_magic(data, bound)) {
+		struct cudart_container_info info;
+		uint64_t claimed = 0;
+
+		/* The container names its own length, but a length is not a
+		 * bound: the bytes the pointer names end where the object
+		 * that holds it ends. */
+		enum cnfatbin_error peek = cnfatbin_peek_size(data, bound,
+		    &claimed);
+
+		if (peek != CNFATBIN_OK) {
+			snprintf(reason, reason_size, "the OffloadBinary "
+			    "container is refused: %s", cnfatbin_strerror(peek));
+			return (-1);
+		}
+		if (claimed > bound) {
+			snprintf(reason, reason_size, "the OffloadBinary "
+			    "container claims more bytes than its object holds");
+			return (-1);
+		}
+		if (cudart_offload_scan(data, (size_t)claimed, &info) != 0) {
+			snprintf(reason, reason_size, "%s", info.error);
+			return (-1);
+		}
+		if (info.ptx_length == 0)
+			fprintf(stderr, "libcudart: no PTX member for "
+			    "nvptx64-nvidia-cuda: %s; the fat binary needs "
+			    "PTX for that triple, within the size the "
+			    "runtime takes\n", info.skipped > 0 ?
+			    info.skip_reason : "the container holds none");
+		members = info.members;
+		ptx_offset = info.ptx_offset;
+		ptx_length = info.ptx_length;
+	} else if ((bound != 0 && bound < sizeof(CUDART_FATBIN_MAGIC) - 1) ||
+	    !legacy_magic(data)) {
+		/* An OffloadBinary container can only be told from garbage
+		 * with a bound: memory no loaded object holds must be
+		 * registered first.  The legacy text container carries its
+		 * own end, and its header scan has a limit of its own. */
+		snprintf(reason, reason_size, "%s", "the fat binary data is not "
+		    "a container of this SDK, or it is not in a loaded object "
+		    "and its memory was not registered with "
+		    "cnfatbin_register_mapping()");
+		return (-1);
+	} else if (container_parse(data, bound, &members, &ptx_offset,
+	    &ptx_length) != 0 || (bound != 0 && (ptx_offset > bound ||
+	    ptx_length > bound - ptx_offset))) {
+		snprintf(reason, reason_size, "%s",
+		    "the fat binary header does not end where it must");
+		return (-1);
+	}
+
+	*members_out = members;
+	*ptx_offset_out = ptx_offset;
+	*ptx_length_out = ptx_length;
+	return (0);
+}
+
 void **
 __cudaRegisterFatBinary(void *wrapper_pointer)
 {
@@ -182,19 +385,15 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 	struct cudart_fatbin *record;
 	unsigned members = 0;
 	size_t ptx_offset = 0, ptx_length = 0;
+	char reason[128];
 
 	if (wrapper == NULL || wrapper->magic != CUDART_FATBIN_WRAPPER_MAGIC)
 		return (fatbin_refused("the fat binary wrapper is not one of ours"));
 	if (wrapper->data == NULL)
 		return (fatbin_refused("the fat binary carries no data"));
-	if (memcmp(wrapper->data, CUDART_FATBIN_MAGIC,
-	    sizeof(CUDART_FATBIN_MAGIC) - 1) != 0)
-		return (fatbin_refused(
-		    "the fat binary data is not a container of this SDK"));
-	if (container_parse(wrapper->data, &members, &ptx_offset,
-	    &ptx_length) != 0)
-		return (fatbin_refused(
-		    "the fat binary header does not end where it must"));
+	if (container_read(wrapper->data, &members, &ptx_offset, &ptx_length,
+	    reason, sizeof(reason)) != 0)
+		return (fatbin_refused(reason));
 
 	pthread_mutex_lock(&registry_lock);
 	if (fatbin_count >= CUDART_MAX_FATBINS) {

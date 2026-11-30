@@ -1154,5 +1154,14 @@ stub. Compile with `--cuda-include-ptx=sm_120` (or your arch) so the fat binary 
 image `libcuda` loads. On the fake provider the kernel runs no device code; a test executor plays the
 GPU (`tests/libcudart/launch_test.c`: a vector add through the runtime, results compared).
 
+The fat binary clang's CUDA driver writes (with this SDK's `fatbinary`) is LLVM's OffloadBinary
+container, version 2 (`nvfatbin(5)`). The runtime reads it with the reader of the SDK, checks every offset
+and size against the object that holds it, refuses a truncated, garbage, wrong-version or empty container
+with a reason on stderr, skips a member of a triple other than `nvptx64-nvidia-cuda` (and says so when no PTX
+is left), and loads the first PTX member. The older text container is still read. The runtime needs
+`libmd` (the digest of the members) besides libc, libcuda and libthr.
+`tests/libcudart/offload_test.c` holds the parser cases, a fuzz loop (ASan and UBSan), four threads at
+once (ASan and TSan) and the N versus 10N allocation check.
+
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.

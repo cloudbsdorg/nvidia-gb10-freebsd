@@ -74,6 +74,34 @@ cudaError_t cudart_driver_ready(void);
 /* The number of devices the driver exposes. */
 cudaError_t cudart_device_count(int *count);
 
+/*
+ * What the scan of a fat binary container found.  The container is either
+ * the OffloadBinary container clang's CUDA driver builds with this SDK's
+ * fatbinary (LLVM OffloadBinary, version 2), or the older text container.
+ * The PTX image is named by its offset and length in the bytes scanned; it
+ * is the first PTX member written for the nvptx64 triple.  A member of
+ * another triple, or that is not PTX, is skipped; the reason kept is the
+ * first of the strongest kind (not being PTX is the weakest).  A member of an offload kind other than CUDA is refused by the reader.
+ */
+struct cudart_container_info {
+	unsigned members;
+	size_t ptx_offset;
+	size_t ptx_length;
+	unsigned skipped;
+	int skip_weak;
+	char skip_reason[128];
+	/* The reason of a refusal; empty when the scan succeeded. */
+	char error[128];
+};
+
+/*
+ * Scan the OffloadBinary container in the size bytes at data.  Every offset
+ * and size the container holds is checked against size; nothing is read
+ * past it.  Returns 0, or -1 with info->error naming the refusal.
+ */
+int cudart_offload_scan(const void *data, size_t size,
+    struct cudart_container_info *info);
+
 /* The registration table of the clang registration contract. */
 const char *cudart_kernel_lookup(const void *host_stub);
 unsigned cudart_kernel_count(void);

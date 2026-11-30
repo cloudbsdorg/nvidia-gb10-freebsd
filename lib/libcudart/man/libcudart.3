@@ -343,7 +343,35 @@ and popped with
 it is per thread, so two threads that launch at the same time have their
 own configuration.
 .Pp
-The container of this SDK is a magic line, one line per member
+The container clang's CUDA driver builds with the
+.Xr fatbinary 1
+of this SDK is LLVM's OffloadBinary container, version 2
+.Pq magic bytes 0x10 0xff 0x10 0xad ,
+the layout of
+.Xr nvfatbin 5 .
+The runtime reads it with the reader of the SDK and takes the first PTX
+member whose triple is
+.Li nvptx64-nvidia-cuda .
+Every offset and size in the container is checked against the bytes the
+object that holds it allows, and nothing is read past them.
+A member of another triple (an empty triple is another triple), a member that
+is not PTX, one with no bytes and one larger than the runtime takes is
+skipped; the first PTX member that is left is the one the runtime keeps, whatever
+architecture it names, so a fat binary that carries PTX for several
+architectures is loaded from the first.
+When no PTX member is left, the reason a member was skipped is
+written to the standard error, cut to printable characters, and the first
+launch of a kernel of the fat binary is
+.Dv cudaErrorNoKernelImageForDevice .
+A container that is truncated, has the wrong magic or version, no members, an
+offset or a size that leaves the container, a member of an offload kind other
+than CUDA, or an image whose digest does not match is refused: the registration returns null and the reason is written to
+the standard error.
+An OffloadBinary container that is not part of a loaded object, such as one
+allocated by a program, is refused unless its memory was first registered with
+.Fn cnfatbin_register_mapping .
+.Pp
+The older container of this SDK is a magic line, one line per member
 .Pq Dq member kind=ptx sm=120 size=N sha256=H ,
 a line of three dashes, and the images, each as long as its line says.
 The runtime copies the first PTX image of the container when the fat binary
