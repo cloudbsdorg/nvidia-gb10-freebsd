@@ -185,8 +185,20 @@ typedef struct nvrm_bclient nvrm_bclient;	/* backend: one client on one GPU */
 typedef struct nvrm_bmem nvrm_bmem;		/* backend: one memory object */
 typedef struct nvrm_bres nvrm_bres;		/* backend: one VA reservation */
 
-/* The kinds of spare descriptor a client pre-opens. */
-enum { NVRM_DESC_MAP = 1, NVRM_DESC_EXPORT, NVRM_DESC__COUNT };
+/*
+ * The kinds of spare descriptor a client pre-opens.
+ *
+ * NVRM_DESC_MAP is the GPU's own device node (/dev/nvidiaN): a CPU mapping
+ * of video memory is made on it, because the RM maps video memory through
+ * the GPU's BAR aperture.
+ *
+ * NVRM_DESC_MAP_CTL is the control device (/dev/nvidiactl): a CPU mapping of
+ * system memory is made on it, because the RM associates a system-memory
+ * mapping with the control device and refuses any other descriptor
+ * (NV_ERR_INVALID_ARGUMENT).  See the README, "CPU mappings".
+ */
+enum { NVRM_DESC_MAP = 1, NVRM_DESC_MAP_CTL, NVRM_DESC_EXPORT,
+    NVRM_DESC__COUNT };
 
 typedef struct nvrm_open_cfg {
 	int		allow_map;
@@ -224,6 +236,18 @@ typedef struct nvrm_bmem_info {
  * child: the backend releases its own records and does process-local work,
  * but does not act on the parent's RM client or fake GPU.
  */
+/*
+ * What the core asks a backend to reserve: the address the core picked, the
+ * size, the alignment, and whether the address is the caller's own.
+ */
+struct nvrm_va_req {
+	uint64_t	va;	/* the address the core picked */
+	uint64_t	bytes;
+	uint64_t	align;	/* a power of two, at least 4 KiB */
+	int		sparse;	/* unmapped addresses read as zero */
+	int		fixed;	/* the address is the caller's own */
+};
+
 typedef struct nvrm_mem_ops {
 	int	(*client_open)(nvrm_backend *be, nvrm_gpu *g,
 		    const nvrm_open_cfg *cfg, nvrm_bclient **bc,
@@ -231,8 +255,15 @@ typedef struct nvrm_mem_ops {
 	void	(*client_close)(nvrm_bclient *bc);
 	int	(*desc_open)(nvrm_bclient *bc, int kind, int *fd, char *err,
 		    size_t errlen);
-	int	(*va_reserve)(nvrm_bclient *bc, uint64_t va, uint64_t bytes,
-		    int sparse, nvrm_bres **r, char *err, size_t errlen);
+	/*
+	 * The VA reservation.  The request carries the address the core
+	 * picked (the caller's own address when req->fixed is set), and the
+	 * address the backend got comes back in *vap: the RM places the VA
+	 * inside the VA space, the way NVIDIA's own kernel client does, so
+	 * the address we asked for is not the address we get.
+	 */
+	int	(*va_reserve)(nvrm_bclient *bc, const struct nvrm_va_req *req,
+	    nvrm_bres **r, uint64_t *vap, char *err, size_t errlen);
 	int	(*va_release)(nvrm_bres *r, int owner, char *err, size_t errlen);
 	int	(*mem_alloc)(nvrm_bclient *bc, const nvrm_balloc *a,
 		    nvrm_bmem **m, nvrm_bmem_info *out, char *err,
@@ -323,6 +354,12 @@ typedef struct nvrm_chan_ops {
 	 * and the sleep is never lost. */
 	uint64_t (*progress_gen)(nvrm_bclient *bc);
 	int	(*wait)(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen);
+	/* The parameters the RM was given for the last channel allocation the
+	 * client submitted, whether the RM took them or refused them: the
+	 * caller prints them when the RM refused.  A backend without the
+	 * operation says so, and a client that submitted none is told so
+	 * too (NVRM_E_NOENT). */
+	int	(*alloc_get)(nvrm_bclient *bc, nvrm_chan_alloc *out);
 } nvrm_chan_ops;
 
 /* One queued submitter; the queue is a FIFO under the channel lock. */
@@ -342,8 +379,9 @@ struct nvrm_chan {
 	pthread_mutex_t	lock;
 	pthread_cond_t	turn;		/* the queue head changed or a waiter left */
 	nvrm_chan_waiter *q_head, *q_tail;
-	uint64_t	*slot_point;	/* per ring slot: the release written
-					 * there, 0 for a caller entry */
+	uint64_t	*slot_point;	/* per ring slot: the point of the batch
+					 * that wrote it, 0 for a slot that
+					 * was never written */
 	uint32_t	gp_put;
 	uint32_t	gp_get;		/* atomic: waiters refresh peer channels */
 	uint32_t	state, error;	/* atomic for the same reason */
@@ -360,6 +398,13 @@ extern void nvrm_fake_chan_read_fail(unsigned nth);
 /* Client close: forget and free the channels whose destroy was refused. */
 void	nvrm_chan_release_held(nvrm_client *cl);
 extern uint64_t nvrm_chan_slice_ns;
+/*
+ * The timeout a wait takes when the caller names none (timeout_ns 0).  It is
+ * NVRM_CHAN_WAIT_DEFAULT_NS (two seconds) unless a caller sets it; a test
+ * may set it to something short, so that a wait that runs out of time is
+ * quick to see.
+ */
+extern uint64_t nvrm_chan_wait_default_ns;
 /* Test seam: runs between the unlock and the sleep of a waiter. */
 extern void (*nvrm_chan_presleep_hook)(void);
 
@@ -370,6 +415,8 @@ void	nvrm_va_destroy(nvrm_va *va);
 int	nvrm_va_alloc(nvrm_va *va, uint64_t size, uint64_t align,
 	    int have_fixed, uint64_t fixed, uint64_t *out);
 int	nvrm_va_free(nvrm_va *va, uint64_t addr, uint64_t size);
+/* Mark a range a backend placed as used: the address it chose, not ours. */
+int	nvrm_va_take(nvrm_va *va, uint64_t addr, uint64_t size);
 uint64_t nvrm_va_free_bytes(const nvrm_va *va);
 unsigned nvrm_va_extents(const nvrm_va *va);
 

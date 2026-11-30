@@ -10,18 +10,28 @@
  * descriptor and RM client, opened the same way enumeration does it), with
  * only this GPU attached, one NV01_DEVICE_0 and one FERMI_VASPACE_A:
  *
- *   VA reservation   NV50_MEMORY_VIRTUAL at a fixed address inside the VA
- *                    space (sparse with NVOS32_ALLOC_FLAGS_SPARSE)
+ *   VA reservation   NV50_MEMORY_VIRTUAL, the RM places it inside the VA
+ *                    space and answers with the address it chose (sparse
+ *                    with NVOS32_ALLOC_FLAGS_SPARSE); a fixed address is
+ *                    the caller's own, and the RM refuses it when it is
+ *                    outside the space
  *   VRAM             NV01_MEMORY_LOCAL_USER, location video memory, write
  *                    combined
  *   system memory    NV01_MEMORY_SYSTEM, location PCI, cached
  *   user pages       NV01_MEMORY_SYSTEM_OS_DESCRIPTOR, a virtual address
  *   GPU map          NV_ESC_RM_MAP_MEMORY_DMA at a fixed DMA offset
- *   CPU map          NV_ESC_RM_MAP_MEMORY with the descriptor of
- *                    /dev/nvidiaN, then mmap(2) of that descriptor.  The OS
- *                    layer keeps one mapping context per descriptor
+ *   CPU map          NV_ESC_RM_MAP_MEMORY with the descriptor the mapping is
+ *                    made on, then mmap(2) of that descriptor.  The OS layer
+ *                    keeps one mapping context per descriptor
  *                    (nvidia_mmap_dev_single), so every CPU mapping consumes
  *                    one descriptor; the core keeps spares for capability mode.
+ *                    The descriptor's kind follows the memory: a video-memory
+ *                    mapping is made on /dev/nvidiaN (the RM maps it through
+ *                    the GPU's BAR aperture), a system-memory mapping on
+ *                    /dev/nvidiactl, because the RM associates a
+ *                    system-memory mapping with the control device and
+ *                    refuses any other descriptor with NV_ERR_INVALID_ARGUMENT
+ *                    (nvrm_internal.h, NVRM_DESC_MAP).
  *   export / import  NV0000_CTRL_CMD_OS_UNIX_EXPORT_OBJECT_TO_FD with the
  *                    descriptor of a second /dev/nvidiactl (the spare), and
  *                    ..._IMPORT_OBJECT_FROM_FD on the receiving client
@@ -174,6 +184,8 @@ alloc_device_and_vaspace(nvrm_bclient *c, uint32_t id, nvrm_vainfo *va,
 	}
 	va->base = vp.vaBase;
 	va->end = vp.vaSize;
+	c->va_base = vp.vaBase;
+	c->va_end = vp.vaSize;
 	return (NVRM_OK);
 }
 
@@ -256,8 +268,9 @@ rmm_client_close(nvrm_bclient *c)
 	free(c);
 }
 
-/* The spare descriptors: a mapping one is /dev/nvidiaN, an export one is
- * another /dev/nvidiactl.  Each is limited at once to what it is for. */
+/* The spare descriptors: a mapping one is /dev/nvidiaN, a control-device
+ * mapping one is another /dev/nvidiactl, an export one is another
+ * /dev/nvidiactl.  Each is limited at once to what it is for. */
 static int
 rmm_desc_open(nvrm_bclient *c, int kind, int *fd, char *err, size_t errlen)
 {
@@ -292,9 +305,32 @@ fill_alloc(NV_MEMORY_ALLOCATION_PARAMS *p, uint64_t bytes)
 	p->size = bytes;
 }
 
+/*
+ * The VA reservation.
+ *
+ * The RM places the address, the way NVIDIA's own kernel client does
+ * (nv_gpu_ops.c:4998-5060: no fixed address, the RM's own range, and the
+ * address it chose comes back in the params, which the client reads as
+ * memAllocParams.offset).  We pass the range the VA space's own limits make
+ * up, as the RM reported them: the RM clips it to the limits it holds and
+ * places the VA inside (vaspaceFillAllocParams_IMPL, vaspace.c:88-104).
+ *
+ * A fixed address is what the caller asked for, and the RM refuses it when
+ * it is outside the space: the low part of a space is reserved (0 is always
+ * reserved to represent NULL pointers, nvos.h,
+ * NV_VASPACE_ALLOCATION_PARAMETERS, "vaBase"), so a fixed range that leaves
+ * the space is not a valid placement.  That is what the board's RM said
+ * about our own request of boot 6: "virtmemAllocResources: VA Space alloc
+ * failed! Status Code: 0x1f Size: 0x400000 RangeLo: 0x0, RangeHi: 0x3fffff"
+ * (the status the client sees is NV_ERR_INSUFFICIENT_RESOURCES, 0x1a).
+ *
+ * No page size is named: the RM then keeps its own set of page sizes (the
+ * mask it reported, 0x211000: 4 KiB, 64 KiB and 2 MiB), and the pages of
+ * what is mapped there are the ones the mapping asks for.
+ */
 static int
-rmm_va_reserve(nvrm_bclient *c, uint64_t va, uint64_t bytes, int sparse,
-    nvrm_bres **rp, char *err, size_t errlen)
+rmm_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
+    nvrm_bres **rp, uint64_t *vap, char *err, size_t errlen)
 {
 	NV_MEMORY_ALLOCATION_PARAMS p;
 	nvrm_bres *r;
@@ -305,11 +341,23 @@ rmm_va_reserve(nvrm_bclient *c, uint64_t va, uint64_t bytes, int sparse,
 		snprintf(err, errlen, "out of memory");
 		return (NVRM_E_NOMEM);
 	}
-	fill_alloc(&p, bytes);
+	fill_alloc(&p, req->bytes);
 	p.flags = NVOS32_ALLOC_FLAGS_VIRTUAL |
-	    NVOS32_ALLOC_FLAGS_FIXED_ADDRESS_ALLOCATE |
-	    (sparse ? NVOS32_ALLOC_FLAGS_SPARSE : 0);
-	p.offset = va;
+	    (req->sparse ? NVOS32_ALLOC_FLAGS_SPARSE : 0);
+	if (req->fixed) {
+		p.flags |= NVOS32_ALLOC_FLAGS_FIXED_ADDRESS_ALLOCATE;
+		p.offset = req->va;
+	} else {
+		/* The range the VA may take: the space's own limits. */
+		p.flags |= NVOS32_ALLOC_FLAGS_USE_BEGIN_END;
+		p.rangeLo = c->va_base;
+		p.rangeHi = c->va_end - 1;
+	}
+	/* The alignment the caller asked for is a hint: the RM raises it to
+	 * its own policy (the largest page size and the compression page
+	 * size), and only a hint leaves the RM free to do that. */
+	p.alignment = req->align;
+	p.flags |= NVOS32_ALLOC_FLAGS_ALIGNMENT_HINT;
 	p.hVASpace = c->vaspace;
 	r->c = c;
 	r->h = nvrm_rm_new_handle(c->s);
@@ -323,6 +371,8 @@ rmm_va_reserve(nvrm_bclient *c, uint64_t va, uint64_t bytes, int sparse,
 	r->next = c->res;
 	c->res = r;
 	*rp = r;
+	/* The RM's answer: the address it placed the VA at. */
+	*vap = p.offset;
 	return (NVRM_OK);
 }
 
@@ -376,6 +426,14 @@ static const struct page_attr {
 	    NVOS32_ATTR2_PAGE_SIZE_HUGE_512MB },
 };
 
+/* What the RM says about the page size of an object.  The three answers
+ * need three different words, so they are kept apart. */
+enum page_answer {
+	PAGE_ANSWER_SIZED,	/* the RM named a size */
+	PAGE_ANSWER_NO_SIZE,	/* the RM named no size */
+	PAGE_ANSWER_NO_QUERY	/* the RM has no page size query */
+};
+
 static int
 page_size_attrs(uint64_t ps, NvU32 *attr, NvU32 *attr2)
 {
@@ -409,12 +467,29 @@ page_size_of(NvU32 attr, NvU32 attr2)
 	return (0);
 }
 
+/* Is this a page size the library can check a mapping against?  A size the
+ * table does not have is refused, never used. */
+static int
+page_size_known(uint64_t ps)
+{
+	unsigned i;
+
+	/* Time: O(the sizes the table has).  Space: O(1). */
+	for (i = 0; i < nitems(page_attrs); i++)
+		if (page_attrs[i].bytes == ps)
+			return (1);
+	return (0);
+}
+
 /*
- * The page size of an imported object.  Surface info reports the ATTR word
- * only, not ATTR2, so a huge page is 2 MiB or 512 MiB: 2 MiB is reported,
- * the granularity every huge-page object has.  A mapping that fits 2 MiB but
- * not a 512 MiB object's pages is refused by the RM (NVRM_E_RM), never made
- * wrong.  DEFAULT names no size at all; the import is refused, not guessed.
+ * The page size the attribute word of a surface info names.  This is the
+ * allocation path only: the surface info of an imported object names the
+ * import and not the pages, so its word must never be read as a page size.
+ * Surface info reports the ATTR word only, not ATTR2, so a huge page is
+ * 2 MiB or 512 MiB: 2 MiB is reported, the granularity every huge-page
+ * object has.  A mapping that fits 2 MiB but not a 512 MiB object's pages
+ * is refused by the RM (NVRM_E_RM), never made wrong.  DEFAULT names no
+ * size at all; the caller asks the RM then.
  */
 static int
 import_page_size(NvU32 attr, uint64_t *ps)
@@ -483,23 +558,120 @@ surface_query(nvrm_bclient *c, NvHandle h, surface_raw *out, char *err,
 	return (NVRM_OK);
 }
 
+/* The page size of an object, as the RM reports it. */
+struct page_size {
+	uint64_t	bytes;
+	enum page_answer answer;
+};
+
+/*
+ * The page size of an object, as the RM's own query answers it.  The query
+ * is the only authority for an imported object: the surface info of an
+ * import names the import and not the pages, so its attribute word must
+ * never be read as a page size.  The answer comes in three shapes and each
+ * is kept apart, because they need different words: the RM named a size,
+ * it named none, or it has no such query at all.
+ */
+static int
+query_page_size(nvrm_bclient *c, NvHandle h, struct page_size *ps, char *err,
+    size_t errlen)
+{
+	NV0041_CTRL_GET_MEM_PAGE_SIZE_PARAMS p;
+	NvU32 st;
+
+	ps->bytes = 0;
+	ps->answer = PAGE_ANSWER_NO_SIZE;
+	memset(&p, 0, sizeof(p));
+	st = nvrm_rm_control(c->s, h, NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE, &p,
+	    sizeof(p));
+	if (st == NV_ERR_NOT_SUPPORTED) {
+		/* An RM without that query names no size either. */
+		ps->answer = PAGE_ANSWER_NO_QUERY;
+		return (NVRM_OK);
+	}
+	if (st != NV_OK)
+		return (nvrm_rmm_status_fail(err, errlen,
+		    "NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE", st));
+	ps->bytes = p.pageSize;
+	ps->answer = ps->bytes != 0 ? PAGE_ANSWER_SIZED :
+	    PAGE_ANSWER_NO_SIZE;
+	return (NVRM_OK);
+}
+
+/*
+ * The page size of an object this client allocated: the attribute word
+ * names it when it names one, else the RM is asked for it.
+ */
+static int
+alloc_page_size(nvrm_bclient *c, NvHandle h, NvU32 attr, struct page_size *ps,
+    char *err, size_t errlen)
+{
+	ps->bytes = 0;
+	ps->answer = PAGE_ANSWER_NO_SIZE;
+	if (import_page_size(attr, &ps->bytes) == NVRM_OK) {
+		ps->answer = PAGE_ANSWER_SIZED;
+		return (NVRM_OK);
+	}
+	return (query_page_size(c, h, ps, err, errlen));
+}
+
+/*
+ * Refuse an object whose page size the library cannot use.  Every answer
+ * gets its own words: an object is not malformed when the page size is
+ * what the library cannot check a mapping against, and the message says
+ * which size was reported, so the reader is not sent to replace a valid
+ * object over a page size.
+ */
+static int
+page_size_refused(const struct page_size *ps, const char *what, char *err,
+    size_t errlen)
+{
+	if (ps->answer == PAGE_ANSWER_NO_QUERY) {
+		snprintf(err, errlen, "the RM does not support "
+		    "NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE, so the page size of "
+		    "%s cannot be known: an RM that supports the query is "
+		    "required", what);
+		return (NVRM_E_NOTSUP);
+	}
+	if (ps->answer == PAGE_ANSWER_NO_SIZE) {
+		snprintf(err, errlen, "the RM did not report a page size for "
+		    "%s, so its mappings cannot be checked", what);
+		return (NVRM_E_NOTSUP);
+	}
+	if (!page_size_known(ps->bytes)) {
+		snprintf(err, errlen, "the RM reported an unsupported page "
+		    "size of %ju bytes for %s: this library does not support "
+		    "that page size", (uintmax_t)ps->bytes, what);
+		return (NVRM_E_NOTSUP);
+	}
+	return (NVRM_OK);
+}
+
 /* Size, page size, place and CPU coherency of an imported object. */
 static int
 surface_info(nvrm_bclient *c, NvHandle h, nvrm_bmem_info *out, char *err,
     size_t errlen)
 {
 	surface_raw raw;
+	struct page_size ps;
 	int rc;
 
 	rc = surface_query(c, h, &raw, err, errlen);
 	if (rc != NVRM_OK)
 		return (rc);
 	out->bytes = raw.bytes;
-	if (import_page_size(raw.attr, &out->page_size) != NVRM_OK) {
-		snprintf(err, errlen, "the imported object does not say its "
-		    "page size, so its mappings cannot be checked");
-		return (NVRM_E_NOTSUP);
-	}
+	/*
+	 * The page size of an imported object: the RM's own query is the
+	 * only authority for it.  The attribute word of the surface info
+	 * names the import and not the pages, so it never answers.
+	 */
+	rc = query_page_size(c, h, &ps, err, errlen);
+	if (rc != NVRM_OK)
+		return (rc);
+	rc = page_size_refused(&ps, "the imported object", err, errlen);
+	if (rc != NVRM_OK)
+		return (rc);
+	out->page_size = ps.bytes;
 	out->coherency = import_coherency(raw.attr);
 	/* ctrl0041.h, NV0041_CTRL_SURFACE_INFO_INDEX_ADDR_SPACE_TYPE: "Returned
 	 * values are described by NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE". */
@@ -530,6 +702,7 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	NV_MEMORY_ALLOCATION_PARAMS p;
 	nvrm_bmem *m;
 	surface_raw surface;
+	struct page_size ps;
 	NvU32 st, cls;
 	uint64_t got;
 	int vid = a->place == NVRM_PLACE_VIDMEM;
@@ -566,8 +739,8 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 		    "allocation" : "system memory allocation", st));
 	}
 	/* attr and attr2 are IN/OUT: the RM writes back what it allocated.
-	 * DEFAULT names no size, so ask the new object's surface info instead of
-	 * assuming that the RM used the requested size. */
+	 * DEFAULT names no size, so ask the RM for the page size of the new
+	 * object instead of assuming that the RM used the requested size. */
 	got = page_size_of(p.attr, p.attr2);
 	if (got == 0 && DRF_VAL(OS32, _ATTR, _PAGE_SIZE, p.attr) ==
 	    NVOS32_ATTR_PAGE_SIZE_DEFAULT) {
@@ -575,8 +748,23 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 		if (rc != NVRM_OK) {
 			give_back(c, m);
 			return (rc);
-		} else if (DRF_VAL(OS32, _ATTR, _PAGE_SIZE, surface.attr) ==
-		    NVOS32_ATTR_PAGE_SIZE_DEFAULT) {
+		}
+		rc = alloc_page_size(c, m->h, surface.attr, &ps, err, errlen);
+		if (rc != NVRM_OK) {
+			give_back(c, m);
+			return (rc);
+		}
+		if (ps.answer == PAGE_ANSWER_NO_QUERY) {
+			give_back(c, m);
+			snprintf(err, errlen, "the RM does not support "
+			    "NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE, so the page "
+			    "size of the requested %ju KiB page of the new "
+			    "allocation cannot be known; the object was freed: "
+			    "this RM version cannot be used for that "
+			    "allocation", (uintmax_t)(a->page_size >> 10));
+			return (NVRM_E_NOTSUP);
+		}
+		if (ps.bytes == 0) {
 			give_back(c, m);
 			/* The core always passes a page size (the caller's or
 			 * its default), so 0 never reaches this backend. */
@@ -586,12 +774,12 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 			    "for that allocation",
 			    (uintmax_t)(a->page_size >> 10));
 			return (NVRM_E_NOTSUP);
-		} else
-			(void)import_page_size(surface.attr, &got);
+		}
+		got = ps.bytes;
 	}
 	/* A size the table does not have means the RM used a page this library
 	 * cannot check mappings against, so the object is given back. */
-	if (got == 0) {
+	if (!page_size_known(got)) {
 		give_back(c, m);
 		snprintf(err, errlen, "the RM allocated with a page size this "
 		    "library does not know");

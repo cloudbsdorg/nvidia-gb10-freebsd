@@ -112,6 +112,62 @@ test_va_basic(void)
 	nvrm_va_destroy(NULL);
 }
 
+/*
+ * The allocator takes a range a backend placed for us: the address the RM
+ * chose is not the address the core picked.  Every shape of the range is
+ * covered: the whole of an extent, its head, its tail, a range inside it,
+ * and the ranges that are not free.
+ */
+static void
+test_va_take(void)
+{
+	nvrm_va *va;
+	uint64_t a;
+
+	/* nothing to take, and a range that wraps */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_va_take(va, UINT64_MAX - 1, 4), NVRM_E_INVAL);
+	/* a range outside the space */
+	CHECK_EQ(nvrm_va_take(va, 0x30000, 0x1000), NVRM_E_RANGE);
+	/* a range with a hole in it: the middle is used */
+	CHECK_EQ(nvrm_va_alloc(va, 0x1000, 0x1000, 1, 0x4000, &a), NVRM_OK);
+	CHECK_EQ(nvrm_va_take(va, 0x2000, 0x4000), NVRM_E_RANGE);
+	nvrm_va_destroy(va);
+
+	/* the whole of an extent: the extent goes */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_alloc(va, 0x1000, 0x1000, 1, 0x2000, &a), NVRM_OK);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0x1000), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1000 - 0x1000);
+	nvrm_va_destroy(va);
+
+	/* the head of an extent: the part before the range stays free */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x2800, 0x1d800), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1800);
+	nvrm_va_destroy(va);
+
+	/* the tail of an extent: the part after the range stays free */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0x1800), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1800);
+	nvrm_va_destroy(va);
+
+	/* a range inside one extent: the extent is split in two */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x8000, 0x1000), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 2);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1000);
+	/* the allocator cannot allocate the memory for the split */
+	fail_calloc_at(1);
+	CHECK_EQ(nvrm_va_take(va, 0x1a000, 0x1000), NVRM_E_NOMEM);
+	fail_calloc_at(0);
+	nvrm_va_destroy(va);
+}
 static void
 test_va_fixed_and_free(void)
 {
@@ -477,13 +533,13 @@ test_client_open(void)
 	o = (nvrm_open_opts){ sizeof(o), NVRM_OPEN_ALLOW_MAP, 0, 2 };
 	CHECK_EQ(nvrm_client_open(d, &o, &cl, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(stats_get(cl, &st), NVRM_OK);
-	CHECK_EQ(st.spare_descriptors, NVRM_MAP_SLOTS_DEFAULT + 2);
+	CHECK_EQ(st.spare_descriptors, NVRM_MAP_SLOTS_DEFAULT * 2 + 2);
 	nvrm_client_close(cl);
 	st.size = sizeof(st);
 	o = (nvrm_open_opts){ 0, NVRM_OPEN_ALLOW_MAP, 3, 0 };
 	CHECK_EQ(nvrm_client_open(d, &o, &cl, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(stats_get(cl, &st), NVRM_OK);
-	CHECK_EQ(st.spare_descriptors, 3 + NVRM_EXPORT_SLOTS_DEFAULT);
+	CHECK_EQ(st.spare_descriptors, 3 * 2 + NVRM_EXPORT_SLOTS_DEFAULT);
 	nvrm_client_close(cl);
 	/* a pool bigger than one growth step (8 descriptors) */
 	o = (nvrm_open_opts){ 0, NVRM_OPEN_ALLOW_MAP, 20, 0 };
@@ -1165,14 +1221,16 @@ test_cpu_map(void)
 	CHECK_EQ(st.live_gpu_maps, 0);
 
 	/* two descriptors were pre-opened (map_slots 2): a third mapping is opened on
-	 * demand when the process is not in capability mode, and refused when it is */
+	 * demand when the process is not in capability mode, and refused when it is.
+	 * The two mappings are of system memory, so they took the control-device
+	 * descriptors; the device-node ones are all left, and the export one. */
 	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	m2 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	m3 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_OK);
 	CHECK_EQ(nvrm_mem_map_cpu(m2, NVRM_CPU_READ, &addr), NVRM_OK);
 	stats_get(cl, &st);
-	CHECK_EQ(st.spare_descriptors, 1);	/* only the export one is left */
+	CHECK_EQ(st.spare_descriptors, 3);	/* the export one and the two of the node */
 	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ, &addr), NVRM_OK);	/* opened on demand */
 	nvrm_mem_unmap_cpu(m3);
 	capmode = 1;
@@ -2468,12 +2526,48 @@ test_close_with_channel(void)
 	teardown();
 }
 
+/*
+ * The backend places the reservation at another address (the RM places the
+ * VA inside the VA space, the way NVIDIA's own kernel client has it done):
+ * the address the backend is given is the address the caller gets, and the
+ * core takes it.  A backend that places it outside the VA space cannot be
+ * followed: the reservation goes back and the call fails.
+ */
+static void
+test_va_placed(void)
+{
+	nvrm_va_params p = { 0, 0, 0x1000, 0, 0 };
+	nvrm_client *cl;
+	uint64_t va;
+	unsigned live;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	live = bstats().reservations;
+	/* the fake places the reservation at another address */
+	nvrm_fake_mem_va_place(0x30000);
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	CHECK_EQ(va, 0x30000);
+	CHECK_EQ(bstats().reservations, live + 1);
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	CHECK_EQ(bstats().reservations, live);
+	/* the fake places it outside the VA space: the reservation goes back */
+	nvrm_fake_mem_va_place(0x1000);
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_RANGE);
+	CHECK_EQ(bstats().reservations, live);
+	CHECK(strstr(nvrm_client_errmsg(cl), "not in the VA space") != NULL);
+	nvrm_client_close(cl);
+	teardown();
+}
+
 #define MEM_TESTS(X, N)						\
 	X("va", test_va_basic) \
+	X("va", test_va_take) \
 	X("va", test_va_fixed_and_free) \
 	X("va", test_va_edges) \
 	X("va", test_va_oom) \
 	X("va", test_va_shadow) \
+	X("va", test_va_placed) \
 	X("attr", test_attr_rule) \
 	X("client", test_client_open) \
 	X("client", test_client_independent) \

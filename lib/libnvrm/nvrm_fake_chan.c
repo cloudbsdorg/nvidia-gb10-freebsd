@@ -44,6 +44,8 @@ struct nvrm_bchan {
 	unsigned	fetched;	/* lag mode: entries fetched, not run */
 	fake_copy	copy;
 	nvrm_fake_chan_counts_t counts;
+	int		stall;	/* the second doorbell of this channel does not
+				 * start the engine */
 };
 
 static pthread_mutex_t fake_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -106,13 +108,28 @@ fake_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
     nvrm_bchan_info *out, char *err, size_t errlen)
 {
 	nvrm_bchan *b;
+	const char *fail;
 
 	*bp = NULL;
+	/* The injected failure: the create is refused with a message of its
+	 * own, so a caller that reads the reason of the refusal sees it
+	 * (and not the message of a later call). */
+	fail = getenv("NVRM_FAKE_FAIL");
+	if (fail != NULL && strcmp(fail, "chancreate") == 0) {
+		snprintf(err, errlen, "fake backend: the channel create "
+		    "failed (injected)");
+		return (NVRM_E_RM);
+	}
 	b = NVRM_CALLOC(1, sizeof(*b));
 	if (b == NULL) {
 		snprintf(err, errlen, "out of memory");
 		return (NVRM_E_NOMEM);
 	}
+	/* The stall, per channel: the second doorbell of this channel does
+	 * not start the engine, so the work published for it is not
+	 * answered.  The next doorbell (of any channel) runs the engine as
+	 * usual, and the engine picks the stalled work up with it. */
+	b->stall = (fail != NULL && strcmp(fail, "stall") == 0);
 	memset(out, 0, sizeof(*out));
 	out->cls_gpfifo = NVRM_FAKE_CLASS_GPFIFO;
 	if ((cfg->engines & NVRM_ENG_3D) != 0)
@@ -622,8 +639,12 @@ fake_doorbell(nvrm_bchan *b)
 	pthread_mutex_lock(&fake_lock);
 	trace(NVRM_CHAN_EV_DOORBELL);
 	b->counts.doorbells++;
-	if (!manual)
+	if (b->stall && b->counts.doorbells == 2) {
+		/* The injected stall: the engine does not start for this
+		 * doorbell, so the work published for it is not answered. */
+	} else if (!manual) {
 		run_auto();
+	}
 	pthread_mutex_unlock(&fake_lock);
 }
 
@@ -683,6 +704,19 @@ nvrm_fake_chan_counts(nvrm_chan *ch)
 	return (counts);
 }
 
+/*
+ * The fake backend talks to no RM: it has no parameters of a channel
+ * allocation to report, and says so.  The caller's structure is left
+ * alone: there is nothing to report.
+ */
+static int
+fake_alloc_get(nvrm_bclient *bc, nvrm_chan_alloc *out)
+{
+	(void)bc;
+	(void)out;
+	return (NVRM_E_NOTSUP);
+}
+
 nvrm_chan_ops nvrm_fake_chan_ops = {
 	.copy_on_graphics = 1,
 	.create = fake_create,
@@ -694,4 +728,5 @@ nvrm_chan_ops nvrm_fake_chan_ops = {
 	.error = fake_error,
 	.progress_gen = fake_progress_gen,
 	.wait = fake_wait,
+	.alloc_get = fake_alloc_get,
 };

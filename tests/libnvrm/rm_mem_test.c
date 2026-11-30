@@ -100,6 +100,8 @@ fail_calloc_at(int n)
 #define CLS_COPY	0xcab5		/* the copy engine */
 #define CLS_USERMODE	0xc761		/* the usermode object */
 #define CLS_MAX		200		/* the class list of a device */
+_Static_assert(CLS_MAX == NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE,
+    "the model's class list must be as long as the RM's own control holds");
 #define MAPS_MAX	32
 #define SESS_MAX	32
 
@@ -113,6 +115,7 @@ typedef struct mobj {
 	NvU32		attr, attr2, flags;
 	int		live;		/* not freed yet */
 	int		explicit_free;	/* freed by RM_FREE of the object itself */
+	int		imported;	/* an import of another client's object */
 } mobj;
 
 static struct {
@@ -121,13 +124,25 @@ static struct {
 	int		n;
 	/* configuration */
 	NvU64		va_base, va_size;
+	/* The low part of the VA space the RM reserves: 0 is always reserved
+	 * to represent NULL pointers (nvos.h, NV_VASPACE_ALLOCATION_PARAMETERS,
+	 * "vaBase"), and the RM hands out nothing below it. */
+	NvU64		va_low;
 	NvU32		wb_page, wb_huge;	/* page size written back, or NOVERRIDE */
 	NvU32		surf_attr, surf_space;	/* surface info answers, or NOVERRIDE */
 	uint64_t	surf_size;
-	int		map_dev_null;	/* /dev/nvidiaN is a node that cannot be mapped */
+	uint64_t	page_size;	/* the page size query answers, or NOVERRIDE */
+	int		no_page_query;	/* the RM has no page size query */
+	int		npagesize;	/* the page size query was asked */
 	int		fail_map_open;	/* opening /dev/nvidiaN fails */
+	int		map_dev_null;	/* /dev/nvidiaN is a node that cannot be mapped */
+	int		ctl_dev_null;	/* /dev/nvidiactl is a node that cannot be mapped */
+	int		ctl_dev_null_n;	/* the Nth /dev/nvidiactl cannot be mapped */
+	int		fail_usermode_map;	/* the usermode page cannot be mapped */
 	int		map_dev_null_n;	/* the Nth /dev/nvidiaN cannot be mapped */
 	int		fail_map_open_n;	/* the Nth /dev/nvidiaN cannot be opened */
+	int		fail_ctl_open;	/* opening /dev/nvidiactl fails */
+	int		fail_ctl_open_n;	/* the Nth /dev/nvidiactl cannot be opened */
 	/* hand out a descriptor limited already to less than the library
 	 * limits it to, so that its limit fails (rights only narrow) */
 	int		prelimit_session, prelimit_map;
@@ -143,6 +158,9 @@ static struct {
 	int		nversion, ndevice, nvaspace, nvirtual, nvid, nsys, nos;
 	int		nmapdma, nunmapdma, nmapmem, nunmapmem, nmunmap;
 	int		nexport, nimport, nsurf, nmine_free, map_opens, open_calls;
+	int		ctl_fds[128];	/* the control-device descriptors */
+	int		nctl_fds;
+	int		ctl_opens;	/* the control device opened this often */
 	NVOS46_PARAMETERS last46;
 	NV_MEMORY_ALLOCATION_PARAMS last_alloc;
 	char		last_map_path[64];
@@ -158,7 +176,9 @@ static struct {
 	int		fail_alloc_n;	/* the Nth allocation of the session fails */
 	int		fail_ctl_n;	/* the Nth control of the session fails */
 	int		fail_free_n;	/* the Nth free of the session fails */
+	NvHandle	fail_free_h;	/* the free of this handle fails */
 	uint32_t	tsg_engine;	/* the engine type of the group */
+	int		refuse_chan;	/* the RM refuses a channel allocation */
 	NvHandle	tsg_h, chan_h;
 	uint32_t	chan_cls;	/* the class of the channel */
 	uint32_t	chan_entries;	/* the ring size the channel was given */
@@ -219,6 +239,29 @@ sess_nfree(int fd)
 	return (S[sess_index(fd)].nfree);
 }
 
+/* The class list of the device: 126 classes, the shape of a GB20x, with
+ * the channel's class past the first 64 entries (a list of 64 cut it, and
+ * the channel could not be made).  The other values are filler: the backend
+ * binds the classes it knows, wherever the device lists them. */
+static void
+device_class_list(void)
+{
+	int i;
+
+	/* Time: O(the classes of the device).  Space: O(1). */
+	for (i = 0; i < CLS_MAX; i++)
+		M.classes[i] = 0x1000 + (uint32_t)i;
+	M.classes[65] = CLS_3D;
+	M.classes[66] = CLS_COMPUTE_B;
+	M.classes[67] = CLS_COMPUTE_A;
+	M.classes[68] = CLS_GPFIFO_A;
+	M.classes[69] = CLS_GPFIFO_B;
+	M.classes[70] = CLS_COPY;
+	M.classes[71] = CLS_I2M;
+	M.classes[72] = CLS_2D;
+	M.nclasses = 126;
+}
+
 /* A new session on a descriptor: its counters start again (a descriptor
  * that was closed may be given out again). */
 static void
@@ -246,19 +289,14 @@ reset_all(void)
 	M.va_size = 1ULL << 40;
 	M.wb_page = M.wb_huge = NOVERRIDE;
 	M.surf_attr = M.surf_space = NOVERRIDE;
+	M.page_size = NOVERRIDE;
 	M.fail_nr = M.status_nr = -1;
 	M.fail_cls = NOVERRIDE;
 	M.fail_ctl = NOVERRIDE;
-	/* the class list of a GB20x: every class the backend binds */
-	M.classes[0] = CLS_GPFIFO_B;
-	M.classes[1] = CLS_GPFIFO_A;
-	M.classes[2] = CLS_COMPUTE_B;
-	M.classes[3] = CLS_COMPUTE_A;
-	M.classes[4] = CLS_3D;
-	M.classes[5] = CLS_I2M;
-	M.classes[6] = CLS_2D;
-	M.classes[7] = CLS_COPY;
-	M.nclasses = 8;
+	/* the class list of a GB20x: every class the backend binds, and the
+	 * shape of the real device (the channel's class past the first 64
+	 * entries) */
+	device_class_list();
 	M.want_entries = NVRM_CHAN_ENTRIES_DEFAULT;
 	M.token = 0x1234;
 }
@@ -358,27 +396,46 @@ status_now(int nr)
 	return (M.status_val);
 }
 
+/* The control device: the RM keeps the mapping of system memory on it, so
+ * the kernel must know which descriptors are control-device ones. */
 static int
-m_open(const char *path, int flags)
+m_open_ctl(int flags)
+{
+	int fd;
+
+	M.ctl_opens++;
+	if (M.fail_ctl_open || M.fail_ctl_open_n == M.ctl_opens) {
+		errno = EACCES;
+		return (-1);
+	}
+	fd = k_open("/dev/nvidiactl", flags);
+	if (fd >= 0 && (M.ctl_dev_null || M.ctl_dev_null_n == M.ctl_opens)) {
+		/* the control device cannot be mapped */
+		close(fd);
+		fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+	}
+	if (M.enum_fd < 0)
+		M.enum_fd = fd;
+	else if (M.prelimit_session && fd >= 0) {
+		cap_rights_t r;
+
+		M.prelimit_session = 0;
+		cap_rights_init(&r, CAP_READ);
+		if (cap_rights_limit(fd, &r) != 0)
+			bad("cannot pre-limit a session descriptor");
+	}
+	if (fd >= 0 && M.nctl_fds < (int)nitems(M.ctl_fds))
+		M.ctl_fds[M.nctl_fds++] = fd;
+	return (fd);
+}
+
+/* The GPU's own device node: the RM maps video memory through it. */
+static int
+m_open_dev(const char *path, int flags)
 {
 	char want[32];
 	int fd;
 
-	M.open_calls++;
-	if (strcmp(path, "/dev/nvidiactl") == 0) {
-		fd = k_open(path, flags);
-		if (M.enum_fd < 0)
-			M.enum_fd = fd;
-		else if (M.prelimit_session && fd >= 0) {
-			cap_rights_t r;
-
-			M.prelimit_session = 0;
-			cap_rights_init(&r, CAP_READ);
-			if (cap_rights_limit(fd, &r) != 0)
-				bad("cannot pre-limit a session descriptor");
-		}
-		return (fd);
-	}
 	snprintf(want, sizeof(want), "/dev/nvidia%u", GPU_MINOR);
 	snprintf(M.last_map_path, sizeof(M.last_map_path), "%s", path);
 	if (strcmp(path, want) != 0)
@@ -406,7 +463,99 @@ m_open(const char *path, int flags)
 	return (fd);
 }
 
+static int
+m_open(const char *path, int flags)
+{
+	M.open_calls++;
+	if (strcmp(path, "/dev/nvidiactl") == 0)
+		return (m_open_ctl(flags));
+	return (m_open_dev(path, flags));
+}
+
 /* ---- allocations ---------------------------------------------------------- */
+
+/*
+ * The range the RM hands out VA in: the space's own range, less the low
+ * part it reserves.
+ */
+static uint64_t
+va_usable_lo(void)
+{
+	return (M.va_base + M.va_low);
+}
+
+static uint64_t
+va_usable_hi(void)
+{
+	return (M.va_base + M.va_size - 1);
+}
+
+/* The address the RM places a VA at: the first free address of the range,
+ * aligned as the RM aligns a VA (the big page). */
+static int
+va_place(int fd, uint64_t bytes, uint64_t lo, uint64_t hi, uint64_t *out)
+{
+	const uint64_t align = 65536;	/* the big page */
+	uint64_t a;
+	int i;
+
+	if (lo < align)
+		lo = align;
+	a = (lo + align - 1) & ~(align - 1);
+	while (a + bytes - 1 <= hi) {
+		int busy = 0;
+
+		for (i = 0; i < M.n; i++) {
+			mobj *o = &M.o[i];
+
+			if (o->fd != fd || o->cls != NV50_MEMORY_VIRTUAL || !o->live)
+				continue;
+			if (a < o->offset + o->size && o->offset < a + bytes) {
+				busy = 1;
+				break;
+			}
+		}
+		if (!busy) {
+			*out = a;
+			return (1);
+		}
+		a += align;
+	}
+	return (0);
+}
+
+/*
+ * The RM places the VA inside its own range, the way NVIDIA's own kernel
+ * client has it done (the address comes back in the params, and the client
+ * reads it there: nv_gpu_ops.c, "memDesc->address = (NvU64)
+ * memAllocParams.offset").  A fixed address outside the range is refused,
+ * the way the RM refuses it: "VA Space alloc failed!", and the client sees
+ * NV_ERR_INSUFFICIENT_RESOURCES (0x1a) for the RM's own
+ * NV_ERR_INVALID_ARGUMENT (0x1f).
+ */
+static NvU32
+place_va(int fd, NV_MEMORY_ALLOCATION_PARAMS *a)
+{
+	uint64_t lo = va_usable_lo(), hi = va_usable_hi();
+	uint64_t at;
+
+	if (a->flags & NVOS32_ALLOC_FLAGS_FIXED_ADDRESS_ALLOCATE) {
+		if (a->offset < lo || a->offset + a->size - 1 > hi)
+			return (NV_ERR_INSUFFICIENT_RESOURCES);
+		return (NV_OK);
+	}
+	if (a->flags & NVOS32_ALLOC_FLAGS_USE_BEGIN_END) {
+		/* The range of the request, clipped to the range the RM holds. */
+		if (a->rangeLo > lo)
+			lo = a->rangeLo;
+		if (a->rangeHi < hi)
+			hi = a->rangeHi;
+	}
+	if (!va_place(fd, a->size, lo, hi, &at))
+		return (NV_ERR_INSUFFICIENT_RESOURCES);
+	a->offset = at;
+	return (NV_OK);
+}
 
 static void
 check_memory_class(int fd, NVOS21_PARAMETERS *p,
@@ -418,9 +567,11 @@ check_memory_class(int fd, NVOS21_PARAMETERS *p,
 		vas = find(fd, a->hVASpace);
 		if (vas == NULL || vas->cls != FERMI_VASPACE_A)
 			bad("virtual memory not in the session's VA space");
-		if ((a->flags & NVOS32_ALLOC_FLAGS_VIRTUAL) == 0 ||
-		    (a->flags & NVOS32_ALLOC_FLAGS_FIXED_ADDRESS_ALLOCATE) == 0)
-			bad("virtual memory not at a fixed address");
+		if ((a->flags & NVOS32_ALLOC_FLAGS_VIRTUAL) == 0)
+			bad("virtual memory not virtual");
+		if ((a->flags & NVOS32_ALLOC_FLAGS_ALIGNMENT_HINT) != 0 &&
+		    (a->alignment & (a->alignment - 1)) != 0)
+			bad("the alignment hint is not a power of two");
 		M.nvirtual++;
 	} else if (p->hClass == NV01_MEMORY_LOCAL_USER) {
 		if (DRF_VAL(OS32, _ATTR, _LOCATION, a->attr) !=
@@ -453,6 +604,11 @@ alloc_memory(int fd, NVOS21_PARAMETERS *p)
 	if (a->owner == 0 || a->size == 0)
 		bad("memory allocation without owner or size");
 	check_memory_class(fd, p, a);
+	if (p->hClass == NV50_MEMORY_VIRTUAL) {
+		p->status = place_va(fd, a);
+		if (p->status != NV_OK)
+			return;
+	}
 	if (M.wb_page != NOVERRIDE)
 		a->attr = FLD_SET_DRF_NUM(OS32, _ATTR, _PAGE_SIZE, M.wb_page,
 		    a->attr);
@@ -465,6 +621,9 @@ alloc_memory(int fd, NVOS21_PARAMETERS *p)
 	o->attr = a->attr;
 	o->attr2 = a->attr2;
 	o->flags = a->flags;
+	/* The last allocation is the RM's answer, the address it placed
+	 * included. */
+	M.last_alloc = *a;
 }
 
 static void
@@ -604,8 +763,25 @@ chan_alloc_channel(int fd, NVOS21_PARAMETERS *p)
 		bad("the channel's userd memory is not live");
 	if (!live_system(fd, a->hObjectError))
 		bad("the channel's error notifier is not live");
-	if (a->hVASpace != S[sess_index(fd)].vaspace)
-		bad("the channel is not in the session's VA space");
+	/* The injected refusal: the RM says no to a channel allocation it
+	 * would otherwise take, so that a caller can see what it was given
+	 * when the RM refuses. */
+	if (M.refuse_chan) {
+		p->status = NV_ERR_INVALID_ARGUMENT;
+		return;
+	}
+	/* The rules the RM applies to a channel under a channel group: the
+	 * channel names no VA space (the group carries it) and its engine is
+	 * the engine of the group.  The RM refuses such a channel with
+	 * NV_ERR_INVALID_ARGUMENT. */
+	if (a->hVASpace != 0) {
+		p->status = NV_ERR_INVALID_ARGUMENT;
+		return;
+	}
+	if (a->engineType != M.tsg_engine) {
+		p->status = NV_ERR_INVALID_ARGUMENT;
+		return;
+	}
 	M.chan_cls = p->hClass;
 	M.chan_entries = a->gpFifoEntries;
 	M.chan_userd = a->hUserdMemory[0];
@@ -660,6 +836,10 @@ chan_alloc(int fd, NVOS21_PARAMETERS *p)
 		p->status = NV_ERR_INVALID_CLASS;
 		return;
 	}
+	if (p->status != NV_OK)
+		return;
+	/* The usermode page is not system memory: it is in the GPU's BAR,
+	 * like video memory, so the RM maps it through the device node. */
 	add(fd, p->hObjectNew, p->hClass);
 }
 
@@ -702,6 +882,36 @@ m_alloc(int fd, NVOS21_PARAMETERS *p)
 }
 
 /* ---- controls --------------------------------------------------------------- */
+
+/* The page size, in bytes, that an attribute word names; 0 when it names
+ * none. */
+static uint64_t
+page_bytes(NvU32 attr)
+{
+	switch (DRF_VAL(OS32, _ATTR, _PAGE_SIZE, attr)) {
+	case NVOS32_ATTR_PAGE_SIZE_4KB:
+		return (4096);
+	case NVOS32_ATTR_PAGE_SIZE_BIG:
+		return (65536);
+	case NVOS32_ATTR_PAGE_SIZE_HUGE:
+		return (2097152);
+	default:
+		return (0);
+	}
+}
+
+/* The page size the RM's own query answers for an object: the override
+ * when there is one, else the size the object was allocated with.  The
+ * answer never depends on the surface info: the query and the surface
+ * info are two different answers, and for an import the query is the one
+ * that counts. */
+static uint64_t
+page_size_answered(const mobj *o)
+{
+	if (M.page_size != NOVERRIDE)
+		return (M.page_size);
+	return (page_bytes(o->attr));
+}
 
 /* #lizard forgives -- the scripted kernel mirrors the RM control switch, one case per control (as scripted_rm.h) */
 static int
@@ -760,6 +970,9 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 		n->size = src->size;
 		n->attr = src->attr;
 		n->attr2 = src->attr2;
+		/* An imported object is a reference to another client's
+		 * object: its surface is the import, not the pages. */
+		n->imported = 1;
 		M.nimport++;
 		return (1);
 	}
@@ -800,6 +1013,24 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 			}
 		return (1);
 	}
+	case NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE: {
+		NV0041_CTRL_GET_MEM_PAGE_SIZE_PARAMS *a = NvP64_VALUE(p->params);
+
+		o = find(fd, p->hObject);
+		if (p->paramsSize != sizeof(*a) || o == NULL) {
+			bad("the page size is not asked of a live object");
+			p->status = NV_ERR_INVALID_OBJECT_HANDLE;
+			return (1);
+		}
+		M.npagesize++;
+		if (M.no_page_query) {
+			/* an RM without that query */
+			p->status = NV_ERR_NOT_SUPPORTED;
+			return (1);
+		}
+		a->pageSize = page_size_answered(o);
+		return (1);
+	}
 	case NV0080_CTRL_CMD_GPU_GET_CLASSLIST_V2: {
 		NV0080_CTRL_GPU_GET_CLASSLIST_V2_PARAMS *a =
 		    NvP64_VALUE(p->params);
@@ -808,8 +1039,12 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 		    p->hObject != S[sess_index(fd)].device)
 			bad("the class list is not asked of the device");
 		a->numClasses = M.nclasses;
+		/* The count is the RM's own: it may claim more classes than
+		 * the control holds (an RM that lies), and then the library
+		 * must refuse the list instead of taking the first part of
+		 * it.  Only what the control holds is written. */
 		/* Time: O(the classes the device lists).  Space: O(1). */
-		for (i = 0; i < (int)M.nclasses; i++)
+		for (i = 0; i < (int)M.nclasses && i < (int)CLS_MAX; i++)
 			a->classList[i] = M.classes[i];
 		return (1);
 	}
@@ -835,6 +1070,32 @@ m_control(int fd, NVOS54_PARAMETERS *p)
 	default:
 		return (0);	/* discovery: scripted_rm.h */
 	}
+}
+
+/* Is the object system memory?  The RM's own word for it: the location in
+ * the allocation's attributes.  The usermode page is not system memory: it
+ * is in the GPU's BAR, like video memory, and the RM maps it through the
+ * device node. */
+static int
+is_sysmem(const mobj *o)
+{
+	if (o->cls == CLS_USERMODE)
+		return (0);
+	return (DRF_VAL(OS32, _ATTR, _LOCATION, o->attr) ==
+	    NVOS32_ATTR_LOCATION_PCI);
+}
+
+/* Is the descriptor one of the control device's? */
+static int
+is_ctl_fd(int fd)
+{
+	int i;
+
+	/* Time: O(the descriptors of the test).  Space: O(1). */
+	for (i = 0; i < M.nctl_fds; i++)
+		if (M.ctl_fds[i] == fd)
+			return (1);
+	return (0);
 }
 
 /* ---- the escapes ------------------------------------------------------------- */
@@ -926,6 +1187,12 @@ m_ioctl(int fd, unsigned long cmd, void *arg)
 			M.nmine_free++;
 			return (0);
 		}
+		if (M.fail_free_h != 0 && p->hObjectOld == M.fail_free_h) {
+			p->status = M.status_val != NV_OK ? M.status_val :
+			    NV_ERR_INVALID_STATE;
+			M.nmine_free++;
+			return (0);
+		}
 		p->status = status_now(nr);
 		if (p->status == NV_OK) {
 			o->live = 0;
@@ -965,12 +1232,33 @@ m_ioctl(int fd, unsigned long cmd, void *arg)
 	}
 	case NV_ESC_RM_MAP_MEMORY: {
 		nv_ioctl_nvos33_parameters_with_fd *p = arg;
+		mobj *mem;
 
 		if (IOCPARM_LEN(cmd) != sizeof(*p) || p->params.hClient !=
 		    CLIENT || find(fd, p->params.hMemory) == NULL ||
 		    p->fd < 0 || p->params.length == 0)
 			bad("CPU map parameters");
+		mem = find(fd, p->params.hMemory);
 		M.nmapmem++;
+		/* The RM refuses the mapping of the usermode page. */
+		if (M.fail_usermode_map && mem->cls == CLS_USERMODE) {
+			M.nunmapmem++;
+			p->params.status = NV_ERR_INVALID_ARGUMENT;
+			return (0);
+		}
+		/*
+		 * The RM's rule: a CPU mapping of system memory belongs to
+		 * the control device and one of video memory to the GPU's
+		 * device node.  The RM maps the memory either way, and the
+		 * OS layer then refuses to keep the mapping on any other
+		 * file, so the RM undoes the map and answers
+		 * NV_ERR_INVALID_ARGUMENT.
+		 */
+		if (is_sysmem(mem) != is_ctl_fd(p->fd)) {
+			M.nunmapmem++;
+			p->params.status = NV_ERR_INVALID_ARGUMENT;
+			return (0);
+		}
 		/* The descriptor the mapping was made on: the test maps it
 		 * too, as the GPU would. */
 		if (M.nmaps < MAPS_MAX) {
@@ -1371,6 +1659,50 @@ test_reserve(void)
 	down("reserve");
 }
 
+/*
+ * The RM places the VA inside its own range, the way NVIDIA's own kernel
+ * client has it done.  The low part of a VA space is reserved (0 is always
+ * reserved to represent NULL pointers, nvos.h,
+ * NV_VASPACE_ALLOCATION_PARAMETERS, "vaBase"), and the RM refuses a fixed
+ * address that is not in the range it hands out: that is what the board's
+ * RM said about our own request of boot 6 ("virtmemAllocResources: VA Space
+ * alloc failed! Status Code: 0x1f Size: 0x400000 RangeLo: 0x0, RangeHi:
+ * 0x3fffff"), and the client saw NV_ERR_INSUFFICIENT_RESOURCES (0x1a).
+ */
+static void
+test_reserve_placed(void)
+{
+	nvrm_va_params p = { 0, 0, 1 * MiB, 0, 0 };
+	nvrm_client *cl;
+	uint64_t va;
+
+	up();
+	/* The RM reported a VA space whose base is 0 and reserves the low part
+	 * of it: the address the core picks (0) is not one the RM hands out. */
+	M.va_base = 0;
+	M.va_low = 0x100000;
+	cl = client(0);
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	CHECK_EQ(va, 0x100000);		/* the address the RM placed */
+	CHECK_EQ(M.last_alloc.offset, va);
+	CHECK((M.last_alloc.flags &
+	    NVOS32_ALLOC_FLAGS_FIXED_ADDRESS_ALLOCATE) == 0);
+	CHECK((M.last_alloc.flags & NVOS32_ALLOC_FLAGS_USE_BEGIN_END) != 0);
+	CHECK_EQ(M.last_alloc.rangeLo, M.va_base);
+	CHECK_EQ(M.last_alloc.rangeHi, M.va_base + M.va_size - 1);
+	/* a fixed address inside the range is the caller's own */
+	p.bytes = 0x1000;
+	p.fixed = 0x200000;
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	CHECK_EQ(va, 0x200000);
+	/* a fixed address in the reserved low part is refused */
+	p.fixed = 0x1000;
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_RM);
+	HAS(cl, "NV50_MEMORY_VIRTUAL allocation failed");
+	nvrm_client_close(cl);
+	down("reserve placed");
+}
+
 static void
 test_alloc(void)
 {
@@ -1415,7 +1747,6 @@ test_alloc_page_writeback(void)
 {
 	nvrm_client *cl;
 	nvrm_mem *m;
-	int frees;
 
 	up();
 	cl = client(0);
@@ -1433,6 +1764,74 @@ test_alloc_page_writeback(void)
 	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 4 * KiB, &m), NVRM_OK);
 	CHECK_EQ(page_of(m), 64 * KiB);
 	nvrm_mem_free(m);
+	/* The surface info names a 4 KiB page: that is the page the object
+	 * has. */
+	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
+	    NVOS32_ATTR_PAGE_SIZE_4KB);
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 4 * KiB, &m), NVRM_OK);
+	CHECK_EQ(page_of(m), 4 * KiB);
+	nvrm_mem_free(m);
+	/* The surface info names a huge page without saying 2 MiB or
+	 * 512 MiB: the page every huge-page object has is 2 MiB. */
+	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
+	    NVOS32_ATTR_PAGE_SIZE_HUGE);
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 4 * MiB, 2 * MiB, &m), NVRM_OK);
+	CHECK_EQ(page_of(m), 2 * MiB);
+	nvrm_mem_free(m);
+	/* Neither the write-back nor the surface info names a size: the RM's
+	 * own page-size query does. */
+	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
+	    NVOS32_ATTR_PAGE_SIZE_DEFAULT);
+	M.page_size = 64 * KiB;
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 4 * KiB, &m), NVRM_OK);
+	CHECK_EQ(page_of(m), 64 * KiB);
+	nvrm_mem_free(m);
+	M.surf_attr = NOVERRIDE;
+	M.page_size = NOVERRIDE;
+	nvrm_client_close(cl);
+	down("alloc page writeback");
+}
+
+/* The allocation path when the RM's own page-size query is the only answer
+ * there is: it is missing, it is refused, it names no size, or it names a
+ * size this library cannot use.  Every one of them undoes the allocation. */
+static void
+test_alloc_page_query(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	int frees;
+
+	up();
+	cl = client(0);
+	/* the RM writes back no page size: the query is the only answer */
+	M.wb_page = NVOS32_ATTR_PAGE_SIZE_DEFAULT;
+	M.wb_huge = NOVERRIDE;
+	/* An RM without that query names no size either: the allocation is
+	 * undone. */
+	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
+	    NVOS32_ATTR_PAGE_SIZE_DEFAULT);
+	M.no_page_query = 1;
+	frees = M.nmine_free;
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 4 * KiB, &m),
+	    NVRM_E_NOTSUP);
+	HAS(cl, "requested 4 KiB page");
+	CHECK(m == NULL);
+	CHECK_EQ(M.nmine_free, frees + 1);
+	M.no_page_query = 0;
+	M.page_size = NOVERRIDE;
+	/* The page-size query refused: the allocation is undone and the
+	 * status is the RM's own. */
+	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
+	    NVOS32_ATTR_PAGE_SIZE_DEFAULT);
+	M.fail_ctl = NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE;
+	M.status_val = NV_ERR_INVALID_OBJECT;
+	frees = M.nmine_free;
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 4 * KiB, &m), NVRM_E_RM);
+	HAS(cl, "GET_MEM_PAGE_SIZE failed");
+	CHECK(m == NULL);
+	CHECK_EQ(M.nmine_free, frees + 1);
+	M.fail_ctl = NOVERRIDE;
 	/* If neither answer names a size, the allocation is undone. */
 	M.surf_attr = DRF_NUM(OS32, _ATTR, _PAGE_SIZE,
 	    NVOS32_ATTR_PAGE_SIZE_DEFAULT);
@@ -1469,7 +1868,7 @@ test_alloc_page_writeback(void)
 	CHECK_EQ(not_freed_explicitly(), 0);
 	M.wb_page = M.wb_huge = NOVERRIDE;
 	nvrm_client_close(cl);
-	down("alloc page writeback");
+	down("alloc page query");
 }
 
 static void
@@ -1626,8 +2025,10 @@ test_map_cpu(void)
 	M.fail_nr = NV_ESC_RM_MAP_MEMORY;
 	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &p), NVRM_E_IO);
 	/* the RM side mapped but the mmap(2) fails: the RM side is undone,
-	 * and the mmap error is the one reported */
-	M.map_dev_null = 1;
+	 * and the mmap error is the one reported.  A mapping of system
+	 * memory is made on the control device, so that is the node that
+	 * cannot be mapped here. */
+	M.ctl_dev_null = 1;
 	nvrm_client_close(cl);
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	CHECK_EQ(alloc(cl, NVRM_MEM_SYSMEM, 64 * KiB, 0, &m), NVRM_OK);
@@ -1639,6 +2040,17 @@ test_map_cpu(void)
 	M.status_val = NV_ERR_INVALID_OBJECT;
 	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &p), NVRM_E_IO);
 	HAS(cl, "mmap of the device failed");
+	M.ctl_dev_null = 0;
+	nvrm_client_close(cl);
+	/* and the same for a mapping of video memory, which is made on the
+	 * device node */
+	M.map_dev_null = 1;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 0, &m), NVRM_OK);
+	M.nunmapmem = 0;
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &p), NVRM_E_IO);
+	HAS(cl, "mmap of the device failed");
+	CHECK_EQ(M.nunmapmem, 1);
 	M.map_dev_null = 0;
 	nvrm_client_close(cl);
 	/* an unmap the RM refuses, or whose call fails */
@@ -1659,15 +2071,86 @@ test_map_cpu(void)
 	down("map cpu");
 }
 
+/*
+ * The request the RM refused on the GPU: a CPU mapping of system memory
+ * named on the GPU's device node.  The RM maps the memory, the OS layer then
+ * refuses to keep the mapping on that file, so the RM undoes the map and
+ * answers NV_ERR_INVALID_ARGUMENT (0x1f).  A mapping of system memory
+ * belongs to the control device; a mapping of video memory belongs to the
+ * device node.
+ */
+static void
+test_map_cpu_kind(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	void *p;
+	nv_ioctl_nvos33_parameters_with_fd mp;
+	int devfd, maps;
+
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(alloc(cl, NVRM_MEM_SYSMEM, 64 * KiB, 0, &m), NVRM_OK);
+	/* The exact request RM rejected, sent by hand. */
+	devfd = m_open("/dev/nvidia1", O_RDWR);
+	CHECK(devfd >= 0);
+	memset(&mp, 0, sizeof(mp));
+	mp.params.hClient = CLIENT;
+	mp.params.hDevice = S[sess_index(M.session_fd)].device;
+	mp.params.hMemory = nvrm_rmm_handle(m->b);
+	mp.params.length = 64 * KiB;
+	mp.fd = devfd;
+	CHECK_EQ(m_ioctl(M.session_fd, IOC_MAP_MEMORY_T, &mp), 0);
+	CHECK_EQ(mp.params.status, NV_ERR_INVALID_ARGUMENT);
+	CHECK_EQ(M.nmapmem, 1);		/* the RM mapped it */
+	CHECK_EQ(M.nunmapmem, 1);	/* and undid the map */
+	/* The library's own mapping of the same object: the control device. */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &p),
+	    NVRM_OK);
+	CHECK_EQ(M.nmapmem, 2);
+	CHECK_EQ(M.nmaps, 1);
+	CHECK(is_ctl_fd(M.maps[0].fd));
+	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
+	nvrm_mem_free(m);
+	/* A mapping of video memory is made on the device node. */
+	CHECK_EQ(alloc(cl, NVRM_MEM_VRAM, 64 * KiB, 0, &m), NVRM_OK);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &p),
+	    NVRM_OK);
+	CHECK_EQ(M.nmapmem, 3);
+	CHECK_EQ(M.nmaps, 2);
+	CHECK(!is_ctl_fd(M.maps[1].fd));
+	/* The RM refuses the other way round as well: video memory named on
+	 * the control device. */
+	memset(&mp, 0, sizeof(mp));
+	mp.params.hClient = CLIENT;
+	mp.params.hDevice = S[sess_index(M.session_fd)].device;
+	mp.params.hMemory = nvrm_rmm_handle(m->b);
+	mp.params.length = 64 * KiB;
+	mp.fd = M.session_fd;
+	maps = M.nmaps;
+	CHECK_EQ(m_ioctl(M.session_fd, IOC_MAP_MEMORY_T, &mp), 0);
+	CHECK_EQ(mp.params.status, NV_ERR_INVALID_ARGUMENT);
+	CHECK_EQ(M.nmaps, maps);
+	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	down("map cpu kind");
+}
+
 /* ---- sharing ------------------------------------------------------------------- */
 
+/* An import as the scripted RM answers it: the surface info names the
+ * attribute, the space and the size of the import, and the RM's own query
+ * for the page size answers with the page given here (NOVERRIDE: with the
+ * page size the object was allocated with). */
 static int
 import_with(nvrm_client *b, int fd, NvU32 attr, NvU32 space, uint64_t size,
-    nvrm_mem **im)
+    uint64_t page, nvrm_mem **im)
 {
 	M.surf_attr = attr;
 	M.surf_space = space;
 	M.surf_size = size;
+	M.page_size = page;
 	*im = NULL;
 	return (nvrm_mem_import_fd(b, fd, im));
 }
@@ -1684,60 +2167,117 @@ test_share(void)
 	nvrm_client *a, *b;
 	nvrm_mem *m, *im;
 	nvrm_mem_info mi;
-	int fd;
+	int fd, npagesize;
 
 	up();
 	a = client(0);
 	b = client(NVRM_OPEN_ALLOW_MAP);
+	im = NULL;
 	CHECK_EQ(alloc(a, NVRM_MEM_VRAM, 1 * MiB, 64 * KiB, &m), NVRM_OK);
 	CHECK_EQ(nvrm_mem_export_fd(m, &fd), NVRM_OK);
 	CHECK_EQ(M.nexport, 1);
-	/* as the RM reports it: size, page size, place */
+	/* as the RM reports it: size, page size, place.  The page size of an
+	 * imported object is the one the RM's own query answers; the surface
+	 * info of an import names the import, not the pages. */
 	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_OK);
 	CHECK_EQ(M.nimport, 1);
 	CHECK_EQ(M.nsurf, 1);
-	mi = info_of(im);
+	CHECK_EQ(M.npagesize, 1);
+	mi = im != NULL ? info_of(im) : (nvrm_mem_info){ 0 };
 	CHECK_EQ(mi.kind, NVRM_MEM_IMPORTED);
 	CHECK_EQ(mi.bytes, 1 * MiB);
 	CHECK_EQ(mi.page_size, 64 * KiB);
 	CHECK_EQ(mi.place, NVRM_PLACE_VIDMEM);
+	if (im != NULL)
+		nvrm_mem_free(im);
+	/* an RM without the page-size query: the import is refused, and the
+	 * refusal says the query is the missing part */
+	M.no_page_query = 1;
+	im = NULL;
+	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_E_NOTSUP);
+	HAS(b, "does not support NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE");
+	CHECK(im == NULL);
+	M.no_page_query = 0;
+	/* the page-size query refused: the import keeps its own status */
+	M.fail_ctl = NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE;
+	M.status_val = NV_ERR_INVALID_OBJECT;
+	im = NULL;
+	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_E_RM);
+	HAS(b, "GET_MEM_PAGE_SIZE failed");
+	CHECK(im == NULL);
+	M.fail_ctl = NOVERRIDE;
+	/* a page size the library does not know: the import is refused, and
+	 * the refusal says which size was reported */
+	M.page_size = 256ULL << 20;
+	im = NULL;
+	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_E_NOTSUP);
+	HAS(b, "reported an unsupported page size");
+	HAS(b, "268435456");
+	CHECK(im == NULL);
+	M.page_size = NOVERRIDE;
+	/* the query is the authority: the surface info of the import says
+	 * 4 KiB and the query answers 64 KiB, so the import has 64 KiB and
+	 * the query was asked */
+	M.surf_attr = ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, 1);
+	M.page_size = 64 * KiB;
+	npagesize = M.npagesize;
+	im = NULL;
+	CHECK_EQ(nvrm_mem_import_fd(b, fd, &im), NVRM_OK);
+	CHECK_EQ(M.npagesize, npagesize + 1);
+	CHECK_EQ(info_of(im).page_size, 64 * KiB);
 	nvrm_mem_free(im);
-	/* page sizes: 4 KiB; huge is 2 MiB unless the size allows 512 MiB */
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, 1), VID, 0, &im), NVRM_OK);
+	M.surf_attr = M.surf_space = NOVERRIDE;
+	M.page_size = NOVERRIDE;
+	/* page sizes: the query answers them.  4 KiB, and a huge page of
+	 * 2 MiB. */
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, 1), VID, 0,
+	    4 * KiB, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).page_size, 4 * KiB);
 	nvrm_mem_free(im);
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_HUGE, 1), VID, 6 * MiB, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_HUGE, 1), VID,
+	    6 * MiB, 2 * MiB, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).page_size, 2 * MiB);
 	nvrm_mem_free(im);
-	/* a size 512 MiB pages would fit: still 2 MiB, the page every huge
-	 * object has; the RM refuses a map a real 512 MiB page would not take */
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_HUGE, 1), VID, 1024 * MiB, &im), NVRM_OK);
-	CHECK_EQ(info_of(im).page_size, 2 * MiB);
+	/* a huge page of 512 MiB: the query answers it and the import has
+	 * it, so a mapping that does not fit such a page is the RM's to
+	 * refuse */
+	npagesize = M.npagesize;
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_HUGE, 1), VID,
+	    1024 * MiB, 512 * MiB, &im), NVRM_OK);
+	CHECK_EQ(M.npagesize, npagesize + 1);
+	CHECK_EQ(info_of(im).page_size, 512 * MiB);
 	nvrm_mem_free(im);
 	/* no page size named: refused, and the imported handle freed */
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_DEFAULT, 1), VID, 0, &im), NVRM_E_NOTSUP);
-	HAS(b, "does not say its page size");
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_DEFAULT, 1), VID,
+	    0, 0, &im), NVRM_E_NOTSUP);
+	HAS(b, "did not report a page size");
 	CHECK(im == NULL);
 	/* system memory: the CPU attribute follows the coherency the RM keeps */
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_CACHED), SYSM, 0, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_CACHED), SYSM, 0,
+	    NOVERRIDE, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).place, NVRM_PLACE_SYSMEM);
 	CHECK_EQ(info_of(im).cpu_attr, NVRM_ATTR_CACHED);
 	nvrm_mem_free(im);
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_BACK), SYSM, 0, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_BACK), SYSM, 0,
+	    NOVERRIDE, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).cpu_attr, NVRM_ATTR_CACHED);
 	nvrm_mem_free(im);
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_COMBINE), SYSM, 0, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_COMBINE), SYSM, 0,
+	    NOVERRIDE, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).cpu_attr, NVRM_ATTR_WC);
 	nvrm_mem_free(im);
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_UNCACHED), SYSM, 0, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_UNCACHED), SYSM, 0,
+	    NOVERRIDE, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).cpu_attr, NVRM_ATTR_DEVICE);
 	nvrm_mem_free(im);
-	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_THROUGH), SYSM, 0, &im), NVRM_OK);
+	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, NVOS32_ATTR_COHERENCY_WRITE_THROUGH), SYSM, 0,
+	    NOVERRIDE, &im), NVRM_OK);
 	CHECK_EQ(info_of(im).cpu_attr, NVRM_ATTR_DEVICE);
 	nvrm_mem_free(im);
 	/* neither video nor system memory */
 	CHECK_EQ(import_with(b, fd, ATTR(NVOS32_ATTR_PAGE_SIZE_4KB, 1),
-	    NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE_FABRIC, 0, &im), NVRM_E_RM);
+	    NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE_FABRIC, 0, NOVERRIDE,
+	    &im), NVRM_E_RM);
 	HAS(b, "neither video nor system memory");
 	M.surf_attr = M.surf_space = NOVERRIDE;
 	M.surf_size = 0;
@@ -1885,6 +2425,20 @@ map_page(NvHandle h, size_t len)
 	return (p);
 }
 
+/* The work submit token the RM issues: the RM writes it into the channel's
+ * error notifier, in the notification slot the RM names
+ * NV_CHANNELGPFIFO_NOTIFICATION_TYPE_WORK_SUBMIT_TOKEN, and the client
+ * reads it from there before every kickoff.  The token the RM returned when
+ * the channel was made is the first one only. */
+static void
+set_token(void *notif, uint32_t token)
+{
+	volatile NvNotification *n = notif;
+
+	n[NV_CHANNELGPFIFO_NOTIFICATION_TYPE_WORK_SUBMIT_TOKEN].info32 =
+	    (NvV32)token;
+}
+
 /* The handle of the ring: the client's memory object of the ring's size. */
 static NvHandle
 ring_handle(int fd, uint64_t bytes)
@@ -1967,6 +2521,132 @@ test_chan_create(void)
 	down("chan create");
 }
 
+/*
+ * The RM's answer to a channel allocation with these parameters: the
+ * request is made as the library would make it, with the parameters the
+ * caller wants the RM to judge.
+ */
+static NvU32
+chan_alloc_refused(int fd, const NV_CHANNEL_ALLOC_PARAMS *a)
+{
+	NVOS21_PARAMETERS p;
+
+	memset(&p, 0, sizeof(p));
+	p.hRoot = CLIENT;
+	p.hObjectParent = M.tsg_h;
+	p.hObjectNew = 0xd1a0ffff;
+	p.hClass = M.chan_cls;
+	p.pAllocParms = NV_PTR_TO_NvP64(a);
+	p.paramsSize = sizeof(*a);
+	(void)m_ioctl(fd, NV_ESC_RM_ALLOC, &p);
+	return (p.status);
+}
+
+/*
+ * The parameters the RM is given for a channel: the ones the RM's own rules
+ * ask for, and the refusal of the ones they refuse.  The old parameters (a
+ * channel that names a VA space) are what a live driver refused with
+ * NV_ERR_INVALID_ARGUMENT.
+ */
+static void
+test_chan_params(void)
+{
+	NV_CHANNEL_ALLOC_PARAMS a;
+	nvrm_chan_params pc = { 0, NVRM_ENG_COPY, 0, 0 };
+	nvrm_chan_alloc al = { 0 };
+	nvrm_client *cl;
+	nvrm_chan *ch, *ch2 = NULL;
+	int fd, live_before;
+
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	/* a client that submitted no channel allocation is told so: the
+	 * answer is not the same as "the RM was given zeros" */
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOENT);
+	CHECK(strstr(nvrm_client_errmsg(cl), "submitted no channel allocation")
+	    != NULL);
+	/* the structure is left as the caller had it */
+	CHECK_EQ(al.size, 0);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	CHECK(ch != NULL);
+	live_before = live_in_session(fd);
+	/* the parameters the library sent */
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_OK);
+	CHECK_EQ(al.h_vaspace, 0);
+	CHECK(al.gp_fifo_offset != 0);	/* the GPU address of the ring */
+	CHECK_EQ(al.gp_fifo_entries, NVRM_CHAN_ENTRIES_DEFAULT);
+	CHECK_EQ(al.h_userd_memory[0], M.chan_userd);
+	CHECK_EQ(al.h_object_error, M.chan_notif);
+	CHECK_EQ(al.engine_type, NV2080_ENGINE_TYPE_GRAPHICS);
+	CHECK_EQ(al.flags, 0);
+	CHECK_EQ(al.h_context_share, 0);
+	CHECK_EQ(al.userd_offset[0], 0);
+	CHECK_EQ(al.size, sizeof(al));
+
+	/* the RM refuses a channel that names a VA space */
+	memset(&a, 0, sizeof(a));
+	a.hObjectError = M.chan_notif;
+	a.gpFifoEntries = NVRM_CHAN_ENTRIES_DEFAULT;
+	a.hVASpace = S[sess_index(fd)].vaspace;
+	a.hUserdMemory[0] = M.chan_userd;
+	a.engineType = NV2080_ENGINE_TYPE_GRAPHICS;
+	CHECK_EQ(chan_alloc_refused(fd, &a), NV_ERR_INVALID_ARGUMENT);
+
+	/* the RM refuses a channel whose engine is not the engine of its
+	 * group */
+	memset(&a, 0, sizeof(a));
+	a.hObjectError = M.chan_notif;
+	a.gpFifoEntries = NVRM_CHAN_ENTRIES_DEFAULT;
+	a.hUserdMemory[0] = M.chan_userd;
+	a.engineType = NV2080_ENGINE_TYPE_COPY0;
+	CHECK_EQ(chan_alloc_refused(fd, &a), NV_ERR_INVALID_ARGUMENT);
+
+	/* The RM refuses an allocation the library made: the parameters the
+	 * RM was given are still reported, so the boot log says what the RM
+	 * saw (a regression that records them only after the RM took them
+	 * would lose exactly this). */
+	M.refuse_chan = 1;
+	CHECK(nvrm_chan_create(cl, &pc, &ch2) != NVRM_OK);
+	CHECK(ch2 == NULL);
+	M.refuse_chan = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_OK);
+	CHECK_EQ(al.engine_type, NV2080_ENGINE_TYPE_COPY0);
+	CHECK_EQ(al.h_vaspace, 0);
+	CHECK_EQ(al.gp_fifo_entries, NVRM_CHAN_ENTRIES_DEFAULT);
+
+	/* A create that fails before the allocation reaches the RM submits
+	 * nothing: the parameters of the last request the RM did get are
+	 * still the ones reported. */
+	M.fail_cls = CLS_GROUP;
+	ch2 = NULL;
+	CHECK(nvrm_chan_create(cl, &p_compute, &ch2) != NVRM_OK);
+	CHECK(ch2 == NULL);
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_OK);
+	CHECK_EQ(al.engine_type, NV2080_ENGINE_TYPE_COPY0);
+
+	/* the refused allocations left the channel alone */
+	CHECK_EQ(live_in_session(fd), live_before);
+	nvrm_chan_destroy(ch);
+	/* the client keeps its own objects: the device, the VA space, the
+	 * subdevice and the usermode object */
+	CHECK_EQ(live_in_session(fd), 4);
+	nvrm_client_close(cl);
+	CHECK_EQ(live_in_session(fd), 0);
+
+	/* A client whose first create fails before the allocation submits
+	 * nothing: the getter says so, and it does not answer with a zeroed
+	 * structure that reads like "the RM was given zeros". */
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	M.fail_cls = CLS_GROUP;
+	ch = NULL;
+	CHECK(nvrm_chan_create(cl, &p_compute, &ch) != NVRM_OK);
+	CHECK(ch == NULL);
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOENT);
+	nvrm_client_close(cl);
+	down("chan params");
+}
+
 static void
 test_chan_copy(void)
 {
@@ -2042,6 +2722,7 @@ test_chan_submit(void)
 	nvrm_submit_result sr = { 0 };
 	nvrm_chan_status st = { 0 };
 	volatile uint32_t *userd, *um;
+	volatile NvNotification *notif;
 	int fd;
 
 	up();
@@ -2051,7 +2732,10 @@ test_chan_submit(void)
 	/* the pages the GPU sees: the userd page and the usermode page */
 	userd = map_page(M.chan_userd, 4096);
 	um = map_page(M.um_h, 65536);
-	CHECK(userd != NULL && um != NULL);
+	notif = map_page(M.chan_notif, 4096);
+	CHECK(userd != NULL && um != NULL && notif != NULL);
+	/* the RM wrote the token it issued into the notifier */
+	set_token(notif, M.token);
 	/* the submit publishes the put offset and rings the doorbell */
 	CHECK_EQ(nvrm_chan_submit(ch, e, 1, &so, &sr), NVRM_OK);
 	CHECK_EQ(sr.accepted, 1);
@@ -2069,6 +2753,53 @@ test_chan_submit(void)
 	nvrm_client_close(cl);
 	CHECK_EQ(live_in_session(fd), 0);
 	down("chan submit");
+}
+
+/* The doorbell must carry the token the RM has issued NOW.  The token the
+ * RM returned when the channel was made is the first one only: the RM
+ * issues a new token every time the channel has taken one, and a doorbell
+ * rung with a spent token does not start new work, so the second
+ * submission of a channel would never be picked up.  The RM writes each
+ * token it issues into the channel's error notifier, and the client reads
+ * it from there before every kickoff. */
+static void
+test_chan_token(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_gp_entry e[1] = { { 0x1000, 4, 0 } };
+	nvrm_submit_opts so = { 0, 0, 0 };
+	nvrm_submit_result sr = { 0 };
+	volatile uint32_t *um;
+	volatile NvNotification *notif;
+	uint32_t first, second;
+	int fd;
+
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	um = map_page(M.um_h, 65536);
+	notif = map_page(M.chan_notif, 4096);
+	CHECK(um != NULL && notif != NULL);
+	/* the token the RM issued for the channel */
+	first = M.token;
+	set_token(notif, first);
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, &so, &sr), NVRM_OK);
+	CHECK_EQ(um[DOORBELL_OFF / 4], first);
+	/* the RM issues the next token when the channel has taken the first
+	 * one: it writes it into the notifier */
+	second = first + 0x1000;
+	set_token(notif, second);
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, &so, &sr), NVRM_OK);
+	CHECK_EQ(sr.point, 2);
+	/* the doorbell carries the token the RM has issued now */
+	CHECK_EQ(um[DOORBELL_OFF / 4], second);
+	nvrm_chan_destroy(ch);
+	CHECK_EQ(live_in_session(fd), 4);
+	nvrm_client_close(cl);
+	CHECK_EQ(live_in_session(fd), 0);
+	down("chan token");
 }
 
 static void
@@ -2206,6 +2937,53 @@ test_chan_class(void)
 	down("chan class");
 }
 
+/* The device lists more classes than the first 64 entries: the channel's
+ * class is among them, and the backend must find it there. */
+static void
+test_chan_class_long(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_chan_params p = { 0, NVRM_ENG_COMPUTE, 0, 0 };
+	int fd;
+
+	up();
+	CHECK_EQ(M.nclasses, 126);
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	CHECK(ch != NULL);
+	/* the first of the two candidates the device lists */
+	CHECK_EQ(M.chan_cls, CLS_GPFIFO_B);
+	nvrm_chan_destroy(ch);
+	CHECK_EQ(live_in_session(fd), 4);
+	nvrm_client_close(cl);
+	down("chan class long");
+}
+
+/* A device that lists more classes than the class-list control holds is
+ * refused, by name and with both numbers: the list is never cut. */
+static void
+test_chan_class_over(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_chan_params p = { 0, NVRM_ENG_COMPUTE, 0, 0 };
+	char want[128];
+
+	up();
+	/* the RM claims more classes than its own control holds */
+	M.nclasses = 500;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	snprintf(want, sizeof(want), "the device lists %u classes, the most "
+	    "the library holds is %d", 500, CLS_MAX);
+	CHECK(strstr(nvrm_client_errmsg(cl), want) != NULL);
+	nvrm_client_close(cl);
+	down("chan class over");
+}
+
 static void
 test_chan_alloc_fail(void)
 {
@@ -2289,11 +3067,23 @@ test_chan_ctl_fail(void)
 	down("chan control fail");
 }
 
-/* A create whose device node cannot be opened: the create is refused,
+/* A create whose descriptor cannot be opened: the create is refused,
  * nothing is left behind, and the message says what failed.  n is the
- * device node the backend opens (0 = the first one). */
+ * control device the backend opens (0 = the first one).  The channel's
+ * pages are in system memory, so their mappings are made on the control
+ * device. */
+/* The kinds of descriptor the channel backend opens: the control device
+ * (a system-memory mapping) and the GPU's own device node (the doorbell
+ * page, which is in the GPU's BAR). */
+#define DESC_CTL	0
+#define DESC_GPU	1
+
+/* A create whose descriptor cannot be opened: the create is refused and
+ * nothing is left behind.  n counts the opens of the kind (0 is every one
+ * of them), dev is the kind of descriptor, what is the name of the object
+ * the failure has to name. */
 static void
-chan_open_fails(int n, const char *text)
+chan_open_fails(int n, int dev, const char *what, const char *text)
 {
 	nvrm_client *cl;
 	nvrm_chan *ch;
@@ -2302,23 +3092,33 @@ chan_open_fails(int n, const char *text)
 
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
-	if (n == 0)
-		M.fail_map_open = 1;
+	if (dev == DESC_GPU) {
+		if (n == 0)
+			M.fail_map_open = 1;
+		else
+			M.fail_map_open_n = M.map_opens + n;
+	} else if (n == 0)
+		M.fail_ctl_open = 1;
 	else
-		M.fail_map_open_n = M.map_opens + n;
+		M.fail_ctl_open_n = M.ctl_opens + n;
 	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), text) != NULL);
+	/* the failure names the object it was doing */
+	CHECK(strstr(nvrm_client_errmsg(cl), what) != NULL);
 	CHECK_EQ(live_in_session(fd), 2);
+	M.fail_ctl_open = 0;
+	M.fail_ctl_open_n = 0;
 	M.fail_map_open = 0;
 	M.fail_map_open_n = 0;
 	nvrm_client_close(cl);
 }
 
 /* A create whose mapping fails: the create is refused and nothing is left
- * behind.  n is the device node the backend opens. */
+ * behind.  n counts the descriptors of the kind, dev is the kind, what is
+ * the name of the object the failure has to name. */
 static void
-chan_mmap_fails(int n, const char *text)
+chan_mmap_fails(int n, int dev, const char *what, const char *text)
 {
 	nvrm_client *cl;
 	nvrm_chan *ch;
@@ -2327,11 +3127,17 @@ chan_mmap_fails(int n, const char *text)
 
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
-	M.map_dev_null_n = M.map_opens + n;
+	if (dev == DESC_GPU)
+		M.map_dev_null_n = M.map_opens + n;
+	else
+		M.ctl_dev_null_n = M.ctl_opens + n;
 	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), text) != NULL);
+	/* the failure names the object it was doing */
+	CHECK(strstr(nvrm_client_errmsg(cl), what) != NULL);
 	CHECK_EQ(live_in_session(fd), 2);
+	M.ctl_dev_null_n = 0;
 	M.map_dev_null_n = 0;
 	nvrm_client_close(cl);
 }
@@ -2345,7 +3151,7 @@ test_chan_map_fail(void)
 	int fd;
 
 	up();
-	/* the RM refuses a CPU mapping: the create is refused */
+	/* the RM refuses the CPU mapping: the create is refused */
 	cl = client(NVRM_OPEN_ALLOW_MAP);
 	fd = M.session_fd;
 	M.status_nr = NV_ESC_RM_MAP_MEMORY;
@@ -2357,16 +3163,39 @@ test_chan_map_fail(void)
 	M.status_nr = -1;
 	nvrm_client_close(cl);
 
-	/* the device node of the GPU cannot be opened: the usermode page
-	 * cannot be mapped */
-	chan_open_fails(0, "cannot open /dev/nvidia1");
-	/* the mapping of the userd page fails: the second device node the
-	 * backend opens is the one of the userd page */
-	chan_open_fails(2, "cannot open /dev/nvidia1");
+	/* the RM refuses the mapping of the usermode page: the create is
+	 * refused, and the failure names the object it was doing */
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	M.fail_usermode_map = 1;
+	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "NV_ESC_RM_MAP_MEMORY") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "map USERMODE") != NULL);
+	CHECK_EQ(live_in_session(fd), 2);
+	M.fail_usermode_map = 0;
+	nvrm_client_close(cl);
+
+	/* the GPU's device node cannot be opened: the usermode page cannot
+	 * be mapped */
+	chan_open_fails(0, DESC_GPU, "map USERMODE",
+	    "cannot open /dev/nvidia1");
+	/* the control device cannot be opened: the userd page cannot be
+	 * mapped */
+	chan_open_fails(0, DESC_CTL, "map USERD",
+	    "cannot open /dev/nvidiactl");
+	/* the second control device the backend opens is the one of the
+	 * notifier page */
+	chan_open_fails(2, DESC_CTL, "map NOTIFIER",
+	    "cannot open /dev/nvidiactl");
 	/* the mmap of the usermode page fails */
-	chan_mmap_fails(1, "mmap of the device failed");
+	chan_mmap_fails(1, DESC_GPU, "map USERMODE",
+	    "mmap of the device failed");
 	/* the mmap of the userd page fails */
-	chan_mmap_fails(2, "mmap of the device failed");
+	chan_mmap_fails(1, DESC_CTL, "map USERD", "mmap of the device failed");
+	/* the mmap of the notifier page fails */
+	chan_mmap_fails(2, DESC_CTL, "map NOTIFIER",
+	    "mmap of the device failed");
 	down("chan map fail");
 }
 
@@ -2425,6 +3254,34 @@ test_chan_free_failures(void)
 	nvrm_chan_destroy(ch);
 	CHECK_EQ(failed(cl), 1);
 	M.status_nr = -1;
+	nvrm_client_close(cl);
+	CHECK_EQ(live_in_session(fd), 0);
+	/* the RM refuses the free of the userd page: the unmap before it
+	 * succeeded, so the failure names the free and not the unmap */
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	M.fail_free_h = M.chan_userd;
+	M.status_val = NV_ERR_INVALID_STATE;
+	nvrm_chan_destroy(ch);
+	/* the message is read before the count: the count's call clears it */
+	HAS(cl, "free USERD");
+	CHECK(strstr(nvrm_client_errmsg(cl), "unmap USERD") == NULL);
+	CHECK_EQ(failed(cl), 1);
+	M.fail_free_h = 0;
+	nvrm_client_close(cl);
+	CHECK_EQ(live_in_session(fd), 0);
+	/* and the same for the notifier page */
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE);
+	M.fail_free_h = M.chan_notif;
+	M.status_val = NV_ERR_INVALID_STATE;
+	nvrm_chan_destroy(ch);
+	HAS(cl, "free NOTIFIER");
+	CHECK(strstr(nvrm_client_errmsg(cl), "unmap NOTIFIER") == NULL);
+	CHECK_EQ(failed(cl), 1);
+	M.fail_free_h = 0;
 	nvrm_client_close(cl);
 	CHECK_EQ(live_in_session(fd), 0);
 	down("chan free failures");
@@ -2555,19 +3412,26 @@ test_chan_two_clients(void)
 	X("open", test_open) \
 	X("open-fail", test_open_failures) \
 	X("reserve", test_reserve) \
+	X("reserve", test_reserve_placed) \
 	X("alloc", test_alloc) \
 	X("alloc-page", test_alloc_page_writeback) \
+	X("alloc-page-query", test_alloc_page_query) \
 	X("alloc-sysmem", test_alloc_sysmem) \
 	X("map-gpu", test_map_gpu) \
 	X("map-cpu", test_map_cpu) \
+	X("map-cpu-kind", test_map_cpu_kind) \
 	X("share", test_share) \
 	X("chan", test_chan_create) \
+	X("chan", test_chan_params) \
 	X("chan", test_chan_copy) \
 	X("chan", test_chan_engines) \
 	X("chan", test_chan_submit) \
+	X("chan", test_chan_token) \
 	X("chan", test_chan_wait) \
 	X("chan", test_chan_error) \
 	X("chan", test_chan_class) \
+	X("chan", test_chan_class_long) \
+	X("chan", test_chan_class_over) \
 	X("chan", test_chan_alloc_fail) \
 	X("chan", test_chan_ctl_fail) \
 	X("chan", test_chan_map_fail) \

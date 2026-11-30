@@ -13,6 +13,10 @@
 #include <nvos.h>
 #include <nv-ioctl.h>
 #include <nv_escape.h>
+#include <ctrl/ctrl0080/ctrl0080gpu.h>
+
+#include <nvrm/nvrm.h>
+#include <nvrm/nvrm_chan.h>
 
 #include "nvrm_internal.h"
 #include "nvrm_rm_sys.h"
@@ -69,6 +73,9 @@ struct nvrm_bres;
 struct nvrm_bclient {
 	nvrm_backend	*s;		/* the RM session: descriptor and client */
 	NvHandle	device, vaspace;
+	/* The limits of the VA space, as the RM reported them: the low part
+	 * of a space is reserved, so a reservation is placed inside them. */
+	uint64_t	va_base, va_end;
 	unsigned	minor;
 	int		have_minor;
 	struct nvrm_bres *res;		/* every reservation not yet released */
@@ -78,10 +85,19 @@ struct nvrm_bclient {
 	void		*usermode_cpu;	/* its CPU mapping (the doorbell) */
 	int		usermode_fd;	/* the descriptor it was mapped on */
 	NvP64		usermode_cookie;	/* the RM's address for it */
-	uint32_t	classes[64];	/* the class list of the device */
+	/* The class list of the device: as many entries as the RM's own
+	 * class-list control holds (NVIDIA's number, not one of ours: the
+	 * device lists more than 64 of them, and the channel's class is
+	 * among the ones past 64). */
+	uint32_t	classes[NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE];
 	unsigned	nclasses;
 	int		have_classes;	/* the list was asked for already */
 	uint64_t	progress;	/* the progress count of the client */
+	/* The parameters of the last channel allocation this client
+	 * submitted to the RM, whether the RM took them or refused them:
+	 * the caller prints them when the RM refused. */
+	nvrm_chan_alloc	last_alloc;
+	int	have_last_alloc;
 };
 
 /* RM calls on a session (a descriptor and its RM client). */
@@ -140,6 +156,9 @@ uint32_t nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot);
 
 /* The class of the channel group (one per channel). */
 uint32_t nvrm_rm_chan_group_class(void);
+
+/* The class of the usermode object: the doorbell page of the client. */
+uint32_t nvrm_rm_usermode_class(void);
 
 /* The client's own objects for the channel backend: a subdevice and the
  * usermode object under it. */

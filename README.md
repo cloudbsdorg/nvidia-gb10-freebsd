@@ -943,7 +943,12 @@ On it: VA reservations (sparse or not), video and system memory with a chosen pa
 64 KiB, 2 MiB, 512 MiB), registered user pages, GPU mappings at fixed addresses, CPU mappings,
 and sharing by descriptor (export, import). CPU mapping needs `NVRM_OPEN_ALLOW_MAP`: the client then
 opens spare descriptors of this GPU's own device node (`/dev/nvidiaN`, N reported by the driver), so
-it keeps working after `cap_enter()`; each CPU mapping or export uses one. The
+it keeps working after `cap_enter()`; each CPU mapping or export uses one. A CPU mapping of video
+memory is made on the device node and a CPU mapping of system memory on the control device
+(`/dev/nvidiactl`), because the RM keeps the mapping of system memory on the control device and
+refuses any other descriptor with `NV_ERR_INVALID_ARGUMENT`. Device memory that is not video
+memory is mapped on the device node as well: the doorbell page of the client (the usermode object)
+is in the GPU's BAR, and the RM refuses a mapping of it named on the control device. The
 CPU attribute of a mapping follows the rule in `nvrm(7)` (on arm64, video memory is Device unless the
 OS layer says write-combining is safe); `nvrm_mem_read()` and `nvrm_mem_write()` obey it. A release the
 RM refuses is counted (`failed_releases`) and its addresses are never reused. The fake backend is a
@@ -951,7 +956,12 @@ software GPU (video and system memory in one shared object, a VA table, sparse r
 API is tested without hardware; the RM backend is tested against a scripted kernel
 (`tests/libnvrm/rm_mem_test.c`). The RM backend's channels are real RM objects: a channel
 group, a GPFIFO channel, the engine objects, a userd page and an error notifier in system
-memory, and a usermode page the doorbell is written in.
+memory, and a usermode page the doorbell is written in. The page size of an imported object is
+the one the RM's own query for it answers (`NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE`): the surface info
+of an import names the import and not the pages, so it never answers for them.
+The class list of the device is read whole, as many entries as the RM's own class-list control
+holds (200 in this RM version); a device that lists more is refused by name, with both numbers,
+never cut.
 
 ## Native test boot (no Linux layer)
 

@@ -12,7 +12,12 @@
  *                      "discrete"): discrete, unified, untabled, unknown, sparse
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
- *                      nogpu: list no GPU (a success with zero devices).
+ *                      nogpu: list no GPU (a success with zero devices);
+ *                      chancreate: refuse the channel create with a
+ *                      message of its own;
+ *                      stall: the second doorbell of each channel does not
+ *                      start the engine, so the work published for it is
+ *                      not answered (a wait for it runs into its deadline).
  *
  * Every query makes one real ioctl round trip on a descriptor the backend
  * owns, so the Capsicum limits (rights and the ioctl allow list) are

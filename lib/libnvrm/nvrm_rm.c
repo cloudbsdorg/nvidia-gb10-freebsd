@@ -923,6 +923,12 @@ rm_gpu_str(nvrm_gpu *g, enum nvrm_sprop p, char *buf, size_t len)
 	return (0);
 }
 
+/* The class list of the device: the RM's answer to the class-list control.
+ * The storage is the caller's (it says how much room it has); the list
+ * itself is the RM's own, and the control holds at most
+ * NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE classes (NVIDIA's number).  An RM that
+ * claims more is refused, never cut: the answer cannot be trusted and the
+ * classes past the cut would be missing ones. */
 static int
 rm_gpu_classes(nvrm_gpu *g, uint32_t *list, unsigned max, unsigned *n)
 {
@@ -935,6 +941,8 @@ rm_gpu_classes(nvrm_gpu *g, uint32_t *list, unsigned max, unsigned *n)
 	    &c, sizeof(c));
 	if (st != NV_OK)
 		return (status_reason(st));
+	if (c.numClasses > NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE)
+		return (NVRM_R_VALUE_UNUSABLE);
 	lim = max < NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE ? max :
 	    NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE;
 	*n = 0;
@@ -1007,6 +1015,14 @@ nvrm_rm_chan_group_class(void)
 	return (KEPLER_CHANNEL_GROUP_A);
 }
 
+/* The class of the usermode object: the one the library allocates, and the
+ * one the channel backend names when a step of it fails. */
+uint32_t
+nvrm_rm_usermode_class(void)
+{
+	return (BLACKWELL_USERMODE_A);
+}
+
 /* The client's own objects for the channel backend: a subdevice of the
  * device and the usermode object under it, where the doorbell is written.
  * The class and the parameters are the RM backend's own. */
@@ -1032,7 +1048,7 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 	up.bPriv = NV_FALSE;
 	c->usermode = nvrm_rm_new_handle(c->s);
 	st = nvrm_rm_alloc(c->s, c->subdevice, &c->usermode,
-	    BLACKWELL_USERMODE_A, &up, sizeof(up));
+	    nvrm_rm_usermode_class(), &up, sizeof(up));
 	if (st != NV_OK) {
 		c->usermode = 0;
 		return (nvrm_rmm_status_fail(err, errlen,

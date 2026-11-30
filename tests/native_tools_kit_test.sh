@@ -62,7 +62,22 @@ KIT=$repo/tests/native-tools-testboot
 . "$repo/tests/libnvrm/board-amp001.env"
 WORK=${GB10_WORK:-$repo/work}
 mkdir -p "$WORK/tmp"
+# check-be.sh finds the dataset of the copy-out directory with zfs(8) and refuses a copy-out it cannot place.  On a
+# machine whose work root is not on ZFS (a build node) the clone checks would all end in that one FAIL, "no dataset
+# found for it": it is the environment, not the kit, so it is named here and not counted against the checks that
+# would pass without it.  ENV_FAIL_RE is the pattern of FAIL lines left out of those checks (one that matches no line
+# when a dataset exists).
+ENV_FAIL_RE='^$^'
+if [ -z "$(zfs list -H -o name -- "$WORK" 2> /dev/null | sed -n 1p)" ]; then
+	ENV_FAIL_RE='no dataset found for it'
+	echo "skip check-be.sh copy-out dataset: no ZFS dataset holds $WORK (environment); its FAIL line is left out of the clone checks"
+fi
 T=$(mktemp -d "$WORK/tmp/nvnt-kit.XXXXXX") || exit 2
+# the stubs find the run directories through this: the work root of the kit
+# runs.  It is in the environment, never in a generated source, so a path
+# with a space, a quote or a newline in it cannot become code.
+KIT_TEST_WORK=$T
+export KIT_TEST_WORK
 
 # (guard) no path reaches /sbin/shutdown during host tests.  G1: these sentinels and the override exist before any kit code runs.
 SENT=$T/sentinel
@@ -136,6 +151,26 @@ skip() { echo "skip $1: $2 not set ($3)"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
 	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1)"; fi
+}
+expect_msg() {	# expect_msg <want status> <got status> <what> <output of the check>: a failure carries the output
+	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1): $4"; fi
+}
+# mk_kenv_stub <path>: the stub of kenv(8) that keeps the value in the file
+# KENV_VALUE_FILE names.  The path is never written into the generated
+# source: the stub reads it from the environment, so a path with a space, a
+# quote or a newline in it cannot become code.
+mk_kenv_stub() {
+	cat > "$1" <<'EOF'
+#!/bin/sh
+_f=${KENV_VALUE_FILE:?the stub needs the file that holds the value}
+case "$1" in
+-u) [ -n "$2" ] || exit 1; rm -f "$_f"; exit 0 ;;
+-*) echo "kenv: illegal option -- ${1#-}" >&2; exit 1 ;;
+*=*) v=${1#*=}; printf '%s' "$v" > "$_f"; exit 0 ;;
+*) [ -f "$_f" ] && cat "$_f"; exit 0 ;;
+esac
+EOF
+	chmod 0755 "$1"
 }
 . "$KIT/bare-shutdown-check.sh"	# the one detector, shared with check-be.sh: bare_shutdown_lines FILE prints the offending lines
 bare_shutdown() {	# bare_shutdown <rc file>: 0 when the file calls shutdown other than through the guarded variable
@@ -826,6 +861,11 @@ EOF
 		expect 2 $? "make-be.sh -$_opt: a missing control module is a usage error"
 		grep -q "control module $T/missing-$_opt.ko is missing or unreadable" "$T/missing-$_opt.out" && ok "make-be.sh -$_opt: the usage error names the missing control" || no "make-be.sh -$_opt: $(cat "$T/missing-$_opt.out")"
 	done
+	# a probe timeout of zero is no deadline at all (timeout's duration zero means no limit), and a probe
+	# with no limit is the hang the deadline was made to stop: it is refused here, not written to rc.conf.d
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -T 0 > "$T/missing-t.out" 2>&1
+	expect 2 $? "make-be.sh -T 0: a probe timeout of zero is a usage error"
+	grep -q -- "-T must be more than zero seconds" "$T/missing-t.out" && ok "make-be.sh -T 0: the usage error says why" || no "make-be.sh -T 0: $(cat "$T/missing-t.out")"
 	mkclone "$T/clone/root"
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
@@ -878,7 +918,7 @@ EOF
 	# check-be.sh: the blocked module of the clone passes, and it is a FAIL that names it when it is not blocked
 	env TMPDIR="$T" NVNT_TEST_PATH="$T/blkstub" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_RB" -U -s "$SHAFILE" > "$T/cb-blk.out" 2>&1
 	grep -q '^ok   rc.conf: devmatch_blocklist names every module that depends on the Linux layer' "$T/cb-blk.out" && ok "check-be.sh: the module of the clone that depends on the Linux layer and is blocked passes the blocklist check" || no "check-be.sh: the blocklist check of the clone did not pass: $(grep -c '^FAIL' "$T/cb-blk.out") FAIL lines"
-	_cbf2=$(grep '^FAIL' "$T/cb-blk.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf2=$(grep '^FAIL' "$T/cb-blk.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf2" ] && ok "check-be.sh: the clone whose module that depends on the Linux layer is blocked passes every check but the commit comparison" || no "check-be.sh on the clone with the blocked module: $_cbf2"
 	_blkv2=$(sysrc -f "$_RB/etc/rc.conf" -n devmatch_blocklist 2> /dev/null | tr ' ' '\n' | grep -v '^if_rtw89$' | tr '\n' ' ')
 	sysrc -f "$_RB/etc/rc.conf" devmatch_blocklist="${_blkv2% }" > /dev/null 2>&1
@@ -900,6 +940,8 @@ EOF
 	[ "$_cst" = 100000 ] && ok "make-be.sh: the channel stress count is written to rc.conf.d ($_cst)" || no "make-be.sh: the channel stress count is '${_cst:-unset}', wanted 100000"
 	_css=$(sed -n 's/^nvidia_native_tools_testboot_chan_stress_seconds="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
 	[ "$_css" = 300 ] && ok "make-be.sh: the channel stress seconds are written to rc.conf.d ($_css)" || no "make-be.sh: the channel stress seconds are '${_css:-unset}', wanted 300"
+	_cpt=$(sed -n 's/^nvidia_native_tools_testboot_probe_timeout="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_cpt" = 120 ] && ok "make-be.sh: the probe timeout is written to rc.conf.d ($_cpt)" || no "make-be.sh: the probe timeout is '${_cpt:-unset}', wanted 120"
 	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe; do
 		cmp -s "$STAGE/$_f" "$R/boot/modules.nvnative-test/$_f" && ok "make-be.sh: $_f is installed" || no "make-be.sh: $_f is not installed"
 	done
@@ -939,7 +981,7 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb.out" 2>&1
 	# the commit comparisons (the version file, the files of the commit, the VENDOR pins read from the commit) cannot
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
-	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
 	# the clone holds seven staged files: the hash list counts seven and the probes are two of them
 	grep -q '^ok   the list holds seven entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds seven entries" || no "check-be.sh: the list of the clone does not hold seven entries: $(grep 'entries' "$T/cb.out")"
@@ -958,7 +1000,7 @@ EOF
 	    || no "check-be.sh: the clone with drm_ready enabled is not refused: $(grep '^FAIL' "$T/cb-drm.out" | head -3)"
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=NO > /dev/null
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-drm-fixed.out" 2>&1
-	_cbf2=$(grep '^FAIL' "$T/cb-drm-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf2=$(grep '^FAIL' "$T/cb-drm-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf2" ] && ok "check-be.sh: the clone with drm_ready turned off passes" || no "check-be.sh on the fixed clone: $_cbf2"
 	# the hwprobe service loads the KMS driver of the card it finds, unless its command is probe
 	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=apply > /dev/null
@@ -968,7 +1010,7 @@ EOF
 	    || no "check-be.sh: the clone with the hwprobe command apply is not refused: $(grep '^FAIL' "$T/cb-hp.out" | head -3)"
 	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=probe > /dev/null
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-hp-fixed.out" 2>&1
-	_cbf3=$(grep '^FAIL' "$T/cb-hp-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf3=$(grep '^FAIL' "$T/cb-hp-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf3" ] && ok "check-be.sh: the clone with the hwprobe command probe passes" || no "check-be.sh on the clone with the hwprobe command probe: $_cbf3"
 	# a service whose modules cannot be read is a FAIL: a service that is not read is a service that is not known
 	cat > "$R/usr/local/etc/rc.d/drm_unknown" <<'EOF'
@@ -993,7 +1035,7 @@ required_modules="ng_bluetooth ng_hci ng_l2cap ng_btsocket"
 EOF
 	chmod 0755 "$R/usr/local/etc/rc.d/bluetooth"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-bt.out" 2>&1
-	_cbf4=$(grep '^FAIL' "$T/cb-bt.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf4=$(grep '^FAIL' "$T/cb-bt.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf4" ] && ok "check-be.sh: a clone with /etc/rc.d/bluetooth passes" || no "check-be.sh on the clone with bluetooth: $_cbf4"
 	rm -f "$R/usr/local/etc/rc.d/bluetooth"
 	# the same service with a forbidden module in its list is a FAIL: it cannot be turned off
@@ -1226,8 +1268,16 @@ EOF
 	( PATH="$T/nmstub:$PATH"; guard_undef "$STAGE/nvidia.ko" > /dev/null ); expect 2 $? "guard_undef: an nm that lists no symbol is an error"
 	guard_undef "$STAGE/nvidia.ko" > /dev/null; expect 0 $? "guard_undef: the staged nvidia.ko has no Linux symbol"
 	_kd=$(dirname "$(sysctl -n kern.bootfile)"); LK=; for _m in "$_kd"/linuxkpi*.ko "$_kd"/lindebugfs.ko; do [ -f "$_m" ] && LK="$LK $_m"; done
-	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia.ko of main is native (compared with$LK)"
-	guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native"
+	# A machine whose kernel directory has no LinuxKPI module (a jail, a build node) gets the reference set built from
+	# the kernel source tree in use: the guards compare with what LinuxKPI defines, so they need it.
+	if [ -z "$LK" ]; then
+		echo "note: no LinuxKPI module beside the kernel ($_kd): building the reference set from ${SYSDIR:-/usr/src/sys}"
+		LK=$(sh "$repo/scripts/build-lkpi-refs.sh" "${SYSDIR:-/usr/src/sys}" "$T/lkpi-refs") || { no "the LinuxKPI reference modules could not be built from ${SYSDIR:-/usr/src/sys}"; LK=; }
+		LK=$(printf '%s' "$LK" | tr '\n' ' ')
+		LK=" ${LK% }"
+	fi
+	_gk=$(guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia.ko of main is native" "$_gk"
+	_gk=$(guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native" "$_gk"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" > /dev/null; expect 2 $? "guard_ko_native: no LinuxKPI module to compare with is an error"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/elsewhere-dir" $LK > /dev/null; expect 2 $? "guard_ko_native: a scratch directory not ending in /kodep is refused"
 	if [ -n "${NVNT_PHASE0_KO:-}" ]; then
@@ -1251,7 +1301,7 @@ EOF
 	( PATH="$T/kldstub:$PATH"; guard_ko_native "$T/synthetic.ko" "$T/kodep" $LK > "$T/synthetic-deps.out" ); expect 1 $? "guard_ko_native: a synthetic module with Linux dependencies fails"
 	grep -q 'depends on linux64elf linux_common' "$T/synthetic-deps.out" && ok "guard_ko_native: the synthetic dependency plant is what fails" || no "guard_ko_native: the synthetic dependency plant did not fire"
 	# a module calling into LinuxKPI by unprefixed names, with no MODULE_DEPEND on it, is caught by its imports
-	guard_lkpi_imports "$STAGE/nvidia.ko" $LK > /dev/null; expect 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines"
+	_gk=$(guard_lkpi_imports "$STAGE/nvidia.ko" $LK); expect_msg 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines" "$_gk"
 	if [ -n "${NVNT_DRM_KO:-}" ]; then
 		guard_lkpi_imports "$NVNT_DRM_KO" $LK > "$T/lki.out"; expect 1 $? "guard_lkpi_imports: the real nvidia-drm.ko control fails: $(cut -c1-90 "$T/lki.out")"
 	else
@@ -1334,7 +1384,36 @@ case "$*" in
 *) exit 0 ;;
 esac
 EOF
-	printf '#!/bin/sh\necho "dmesg stub"\n' > "$S/dmesg"; printf '#!/bin/sh\nprintf "t\\tNR\\n"\n' > "$S/bectl"
+	cat > "$S/dmesg" <<'EOF'
+#!/bin/sh
+echo "dmesg stub"
+# The marker of the channel probe: the kernel log of the run has to be
+# captured after the probe, so the marker is in it.  The probe's output
+# file is the proof that the probe ran.
+for _f in "$KIT_TEST_WORK"/work/*/nvrm-info/chan_probe.txt; do
+	if [ -f "$_f" ]; then echo "NVRM: kit-chan-probe-marker"; break; fi
+done
+EOF
+	printf '#!/bin/sh\nprintf "t\\tNR\\n"\n' > "$S/bectl"
+	# the RM message rule: the kit sets it in the kernel environment before
+	# the driver is loaded and takes it away after the probes.  The stub
+	# keeps the value in a file, so the run never touches the host's kernel
+	# environment and the rows mean something.
+	mk_kenv_stub "$S/kenv"
+	# The stub of kenv must not turn the path it was given into code: the
+	# file that holds the value is named in the environment, never written
+	# into the generated source.
+	mk_kenv_stub "$T/kenv-hostile"
+	# A path with a space, a quote and a newline in it keeps the value.
+	_hd="$T/kenv value\"quote
+newline"
+	KENV_VALUE_FILE="$_hd" "$T/kenv-hostile" 'hw.nvidia.registry.RmMsg=chan' >/dev/null 2>&1
+	_hv=$(KENV_VALUE_FILE="$_hd" "$T/kenv-hostile" hw.nvidia.registry.RmMsg 2>/dev/null)
+	[ "$_hv" = "chan" ] && ok "the kenv stub kept the value in the file it was given" || no "the kenv stub lost the value: '${_hv:-nothing}'"
+	# A path with a semicolon in it must not run the command it carries.
+	_hd2="$T/kenv; touch $T/kenv-pwned"
+	KENV_VALUE_FILE="$_hd2" "$T/kenv-hostile" 'hw.nvidia.registry.RmMsg=chan' >/dev/null 2>&1
+	[ -e "$T/kenv-pwned" ] && no "the kenv stub ran a command out of the path it was given" || ok "the kenv stub ran no command out of the path it was given"
 	printf '#!/bin/sh\n[ "$*" = "-n linux_enable" ] && echo NO\n' > "$S/sysrc"
 	printf '#!/bin/sh\necho "chown $*" >> "%s/chown.log"\n[ "${RC_CHOWN_FAIL:-0}" = 1 ] && exit 1\nexit 0\n' "$T" > "$S/chown"
 	printf '#!/bin/sh\necho "testboot-return $*" > "%s/returned"\n' "$T" > "$T/return"
@@ -1346,23 +1425,28 @@ EOF
 			env nvidia_native_tools_testboot_shutdown="${RC_SHUTDOWN:-$nvidia_native_tools_testboot_shutdown}" "$@"
 		fi
 	}
-	rcrun() {	# rcrun <work dir> <copy-out dir> <return script> [extra stub dir first in PATH]
-		rc_env PATH="${4:+$4:}$S:$PATH" nvidia_native_tools_testboot_enable=YES nvidia_native_tools_testboot_foreground=YES \
+	rcrun() {	# rcrun <work dir> <copy-out dir> <return script> [extra stub dir first in PATH] [the file the kenv stub keeps the value in]
+		rc_env PATH="${4:+$4:}$S:$PATH" KENV_VALUE_FILE="${5:-$T/kenv.value}" nvidia_native_tools_testboot_enable=YES nvidia_native_tools_testboot_foreground=YES \
 		    nvidia_native_tools_testboot_kit="$T/kitroot" nvidia_native_tools_testboot_mods="$T/mods" \
 		    nvidia_native_tools_testboot_work="$1" nvidia_native_tools_testboot_fallback="$1.fallback" \
 		    nvidia_native_tools_testboot_copyout="$2" nvidia_native_tools_testboot_return="$3" \
-		    nvidia_native_tools_testboot_devdir="$T/dev" nvidia_native_tools_testboot_vram=$BOARD_VRAM_BYTES nvidia_native_tools_testboot_vram_reserve=$BOARD_VRAM_RESERVE_MAX_BYTES nvidia_native_tools_testboot_sm=$BOARD_SM \
+		    nvidia_native_tools_testboot_devdir="$T/dev" nvidia_native_tools_testboot_lkpi="${LK# }" nvidia_native_tools_testboot_vram=$BOARD_VRAM_BYTES nvidia_native_tools_testboot_vram_reserve=$BOARD_VRAM_RESERVE_MAX_BYTES nvidia_native_tools_testboot_sm=$BOARD_SM \
 		    nvidia_native_tools_testboot_lockfile="${RC_LOCK:-$T/nolock}" nvidia_native_tools_testboot_version="$T/nover" nvidia_native_tools_testboot_owner="${RC_OWNER:-}" ${RC_EXTRA:-} \
 		    sh "${RC_SCRIPT:-$KIT/nvidia_native_tools_testboot}" onestart > "$1.out" 2>&1
 		ls -d "$1"/* 2> /dev/null | head -1
 	}
 	RC_OWNER=kitowner
+	# The value that was in the kernel environment before the run: the run
+	# must put it back when it ends, and must never lose it.
+	printf 'the administrators own rule' > "$T/kenv.value"
 	RUN=$(rcrun "$T/work" "$T/copyout" "$T/return")
 	reap_stub_children
+	_kv=$(cat "$T/kenv.value" 2> /dev/null)
+	[ "$_kv" = "the administrators own rule" ] && ok "rc one-shot: the value that was in the kernel environment before the run is back" || no "rc one-shot: the value that was in the kernel environment before the run is '${_kv:-gone}', not the one that was there"
 	grep -q '"row":"deadman","status":"pass","detail":".*stubbed shutdown .* is used' "$RUN/results.jsonl" 2> /dev/null && ok "G3 control: the same stub on a hand run (onestart) is used (decided: a stub cannot reboot)" || no "G3 control: the stub on a hand run was not used: $(grep '"row":"deadman"' "$RUN/results.jsonl" 2> /dev/null)"
 	if [ -z "$RUN" ]; then no "the rc one-shot made no run directory: $(cat "$T/work.out")"; else
 		st() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "${2:-$RUN}/summary.json" "$1" 2> /dev/null; }
-		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass done:info; do
+		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
 			_r=${_p%%:*}; _w=${_p#*:}; _g=$(st "$_r")
 			[ "$_g" = "$_w" ] && ok "rc one-shot: row $_r is $_w" || no "rc one-shot: row $_r is '${_g:-missing}', wanted $_w"
 		done
@@ -1381,6 +1465,76 @@ EOF
 		grep -q '^chown -h -- kitowner \.$' "$T/chown.log" 2> /dev/null && ok "rc one-shot: the run directory is given to the owner that make-be.sh recorded" || no "rc one-shot: the run directory was not given to the owner: $(head -2 "$T/chown.log" 2> /dev/null)"
 		grep -q '^chown -h -- kitowner summary\.json$' "$T/chown.log" 2> /dev/null && ok "rc one-shot: the files of the run are given to the owner" || no "rc one-shot: the files of the run were not given to the owner: $(head -2 "$T/chown.log" 2> /dev/null)"
 		grep -q '"verdict": "fail"\|"verdict": "incomplete"' "$RUN/summary.json" && ok "rc one-shot: the verdict is not pass with rows that cannot run natively" || no "rc one-shot: verdict $(grep '"verdict"' "$RUN/summary.json")"
+		# The kernel log of the run has to be taken after the channel probe:
+		# the marker the probe leaves is in it (the probe's output file is
+		# what the stub of dmesg looks for).
+		if [ -f "$RUN/nvrm-info/dmesg-nvrm.txt" ]; then
+			grep -q 'kit-chan-probe-marker' "$RUN/nvrm-info/dmesg-nvrm.txt" && ok "rc one-shot: the kernel log of the run was taken after the channel probe" || no "rc one-shot: the kernel log of the run was taken before the channel probe: $(wc -l < "$RUN/nvrm-info/dmesg-nvrm.txt") lines, no marker of the probe"
+			if [ -f "$RUN/nvrm-info/dmesg-nvrm-before.txt" ]; then
+				grep -q 'kit-chan-probe-marker' "$RUN/nvrm-info/dmesg-nvrm-before.txt" && no "rc one-shot: the kernel log before the probes holds the marker of the probe" || ok "rc one-shot: the kernel log before the probes has no marker of the probe"
+			else
+				no "rc one-shot: there is no kernel log from before the probes"
+			fi
+		else
+			no "rc one-shot: there is no kernel log of the run"
+		fi
+	fi
+	# A run that failed must not leave the RM message rule in the kernel
+	# environment: there was none before it, and there must be none after it.
+	mkdir -p "$T/stubs-fail"
+	cat > "$T/stubs-fail/kldload" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+	chmod 0755 "$T/stubs-fail/kldload"
+	echo > "$T/loaded"
+	rm -f "$T/kenv-fail.value"
+	rcrun "$T/work-fail" "$T/copyout-fail" "$T/return" "$T/stubs-fail" "$T/kenv-fail.value" >/dev/null 2>&1
+	_kf=$(ls -d "$T/work-fail"/* 2> /dev/null | head -1)
+	if ! grep -q '"row":"rm-msg","status":"pass"' "$_kf/results.jsonl" 2> /dev/null; then
+		no "the run that had to fail never put the RM message rule in place: the check proves nothing"
+	elif [ -e "$T/kenv-fail.value" ]; then
+		no "a run that failed left the RM message rule in the kernel environment: $(cat "$T/kenv-fail.value" 2>/dev/null)"
+	else
+		ok "a run that failed left no RM message rule in the kernel environment (the rule was in place before the failure)"
+	fi
+	# The restore must not have been refused by kenv (the boot 9 failure: an
+	# option kenv does not have): its log is empty, and the stub of kenv
+	# refuses an unknown option like the real one.
+	if [ -s "$_kf/rm-msg-restore.txt" ]; then
+		no "the restore of the RM message rule was refused by kenv: $(cat "$_kf/rm-msg-restore.txt")"
+	else
+		ok "the restore of the RM message rule drew no message from kenv"
+	fi
+	KENV_VALUE_FILE="$T/kenv-d.value" "$S/kenv" -d hw.nvidia.registry.RmMsg >/dev/null 2>&1 && no "the kenv stub accepts -d, which the real kenv refuses" || ok "the kenv stub refuses -d like the real kenv"
+	# A run with no value before it and a clean finish: rm-msg-off passes
+	# and no value stays.
+	if grep -q '"row":"rm-msg-off","status":"fail"' "$_kf/results.jsonl" 2> /dev/null; then
+		no "rm-msg-off failed in a run that had no value before it: $(grep '"row":"rm-msg-off"' "$_kf/results.jsonl")"
+	else
+		ok "rm-msg-off does not fail in a run that had no value before it"
+	fi
+	# A value another administrator puts there while the run is going is left
+	# alone: only the value the run itself put there is taken away.
+	mkdir -p "$T/stubs-other"
+	cat > "$T/stubs-other/kldload" <<'EOF'
+#!/bin/sh
+# another administrator changes the value while the run is going
+printf 'another administrators value' > "$KENV_VALUE_FILE"
+exit 1
+EOF
+	chmod 0755 "$T/stubs-other/kldload"
+	echo > "$T/loaded"
+	rm -f "$T/kenv-other.value"
+	rcrun "$T/work-other" "$T/copyout-other" "$T/return" "$T/stubs-other" "$T/kenv-other.value" >/dev/null 2>&1
+	_ko=$(cat "$T/kenv-other.value" 2>/dev/null)
+	_ko2=$(ls -d "$T/work-other"/* 2> /dev/null | head -1)
+	if ! grep -q '"row":"rm-msg","status":"pass"' "$_ko2/results.jsonl" 2> /dev/null; then
+		no "the run that had to fail never put the RM message rule in place: the check proves nothing"
+	elif [ "$_ko" = "another administrators value" ]; then
+		ok "a value another administrator put there while the run was going is left alone"
+	else
+		no "the value another administrator put there is '${_ko:-gone}'"
 	fi
 	# the hand-over of the copy to the owner, on its own: the function of the rc script, taken out of it
 	sed -n '/^own_run()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/own_run.sh"
