@@ -59,12 +59,18 @@ struct CUctx_st {
 	 * device for the nvrm provider, a synthetic model for the fake
 	 * one.  It is null when the provider has no memory backend. */
 	void *provider_context;
+	/* Allocations taken out of the registry whose provider free is not
+	 * done: the teardown of the context waits for them. */
+	unsigned pending;
 };
 
 struct cuda_device {
 	const cuda_provider *provider;
 	unsigned physical_index;
 	struct CUctx_st primary_state;
+	/* The last release of the primary context is tearing it down: a
+	 * retain waits for it, so it never meets what is being freed. */
+	int closing;
 };
 
 /*
@@ -115,6 +121,9 @@ typedef struct cuda_allocation {
 	int host;
 	/* A module global: the module owns it, the caller cannot free it. */
 	int module_owned;
+	/* Calls using the allocation now (a copy, a fill): the free waits for
+	 * them, so the memory a call reads is never freed under it. */
+	unsigned busy;
 	struct CUctx_st *context;
 	struct cuda_allocation *next;
 } cuda_allocation;
@@ -243,6 +252,13 @@ void cuda_fake_set_executor(cuda_fake_executor executor, void *user);
 unsigned cuda_fake_launch_count(void);
 /* Fresh fake device memory holds 0xa5 instead of zeros. */
 void cuda_fake_set_poison(int on);
+#ifdef CUDA_NATIVE_TESTING
+/* A hook the fake memory calls when it starts a read, a write or a free
+ * (before it touches the memory): tests block a call in flight with it. */
+enum { CUDA_FAKE_OP_READ, CUDA_FAKE_OP_WRITE, CUDA_FAKE_OP_FREE };
+typedef void (*cuda_fake_hook)(int op, void *user);
+void cuda_fake_set_hook(cuda_fake_hook hook, void *user);
+#endif
 
 struct cuda_device_ops {
 	const char *backend;
@@ -300,15 +316,34 @@ cuda_device *cuda_registry_context_device(CUcontext context);
  * goes away. */
 CUresult cuda_registry_allocate(struct CUctx_st *context, int host,
     size_t bytes, cuda_allocation **allocation);
-cuda_allocation *cuda_registry_find(CUdeviceptr device_ptr);
-/* The allocation whose range holds a device address. */
-cuda_allocation *cuda_registry_find_at(CUdeviceptr pointer);
-/* The host allocation of a host address. */
-cuda_allocation *cuda_registry_find_host(void *address);
-/* Take an allocation out of the registry.  The caller owns it afterwards
- * and frees it with the provider. */
+/* Use the allocation of the calling thread's context that holds a device
+ * address: the allocation stays alive until cuda_registry_release().  The
+ * result says why there is none. */
+cuda_allocation *cuda_registry_acquire_at(CUdeviceptr pointer,
+    struct CUctx_st *context, CUresult *result);
+void cuda_registry_release(cuda_allocation *entry);
+/* Use the registered host allocation that holds [address, address+bytes),
+ * for the host side of a copy: the allocation stays alive until
+ * cuda_registry_release(), so a free of it waits.  Null when no allocation
+ * holds the range: the memory is the caller's own, and the call goes on
+ * without a reference.  A host buffer used after its free is the caller's use
+ * after free, as with free(3). */
+cuda_allocation *cuda_registry_acquire_host(const void *address, size_t bytes);
+/* Take an allocation out of the registry, after the checks of a free (it is
+ * not a module global, it belongs to the context) made under the same lock
+ * as the removal, so a second free gets a clean refusal.  It waits for the
+ * calls that use the allocation.  The caller owns it afterwards and frees it
+ * with the provider; the result says why there is none. */
+cuda_allocation *cuda_registry_take_for(CUdeviceptr device_ptr,
+    struct CUctx_st *context, CUresult *result);
+/* The same for a host allocation, found by its host address. */
+cuda_allocation *cuda_registry_take_host_for(void *address,
+    struct CUctx_st *context, CUresult *result);
+/* Take an allocation out of the registry whatever it is (the globals of a
+ * module).  The caller owns it afterwards and frees it with the provider. */
 cuda_allocation *cuda_registry_take(CUdeviceptr device_ptr);
-/* Free an allocation with the provider it came from. */
+/* Free a taken allocation with the provider it came from, and let the
+ * teardown of its context go on. */
 void cuda_registry_free_allocation(cuda_allocation *entry);
 
 /* The reason of the last failure of the calling thread.  A failure that

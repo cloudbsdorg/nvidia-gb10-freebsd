@@ -505,8 +505,37 @@ the call.
 reports the size of the video memory of the device of the current context
 and what this library's own allocations hold of it.
 .Pp
-A context and the memory it holds are not safe for concurrent use: use one
-context per thread, or a lock of your own.
+Several threads may use one context and its memory, as long as no thread
+releases or destroys the context while another is using it.
+The binding of a thread to a context is per thread: each thread makes the
+shared context current with
+.Fn cuCtxSetCurrent
+before it uses it.
+Two threads that free one pointer get one success and one
+.Dv CUDA_ERROR_INVALID_VALUE ;
+a free waits for the copies and fills that are using the memory, and a call
+on device memory that starts after the free is refused with
+.Dv CUDA_ERROR_INVALID_VALUE .
+The free of a host buffer from
+.Fn cuMemHostAlloc
+waits for the copies that began before it; a copy that begins after the free
+uses memory the program has freed, as with
+.Xr free 3 .
+A thread that is cancelled while it is in one of these calls, or in the
+release of a primary context or the destruction of a context, is cancelled
+when the call is done.
+The contents of a memory are not locked: two threads that write one range, or
+one that writes while another reads it, are a race of the program, and need a
+lock of its own.
+A release of the last reference to a primary context finishes its teardown
+before a retain of the same device goes on, so the memory of the new context
+is never freed with the old one.
+A handle of a primary context that nothing holds any more is invalid: calls
+with it fail with
+.Dv CUDA_ERROR_INVALID_CONTEXT ,
+and
+.Fn cuDevicePrimaryCtxRetain
+gives a valid one again.
 .Ss Modules and kernel launches
 A module is PTX text.
 .Fn cuModuleLoadData

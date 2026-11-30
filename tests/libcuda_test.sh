@@ -3326,6 +3326,33 @@ for _mut in LEAK NOCLOSE; do
 		ok "mutant caught: robust_test with $_mut fails"
 	fi
 done
+# The image bounds check can fail: a library that reads four bytes of the
+# image before it looks for the NUL reads past a one-byte image, and the test
+# whose image ends at a guard page catches it.
+rm -rf "$W/mut-image"
+mkdir -p "$W/mut-image"
+cp "$L"/*.c "$L"/*.h "$W/mut-image/"
+sed 's/^\tconst unsigned char \*b = image;$/&\
+\tvolatile unsigned char w = b[0] | b[1] | b[2] | b[3];\
+\t(void)w;/' "$L/cuda_module.c" >"$W/mut-image/cuda_module.c"
+cmp -s "$L/cuda_module.c" "$W/mut-image/cuda_module.c"
+rc=$?
+[ "$rc" -ne 0 ]
+rc=$?
+expect_rc "the image bounds mutant differs from the source" "$rc" 0
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-image" \
+    -I"$SDK" -I"$T" "$T/robust_test.c" "$W/mut-image"/cuda_*.c -lthr \
+    -o "$W/bin/robust_test_imagemut" >"$W/build-imagemut.log" 2>&1
+rc=$?
+expect_rc "the image bounds mutant builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	if env CUDA_NATIVE_BACKEND=fake "$W/bin/robust_test_imagemut" \
+	    review-image >"$W/robust-imagemut.out" 2>&1; then
+		bad "mutant NOT caught: robust_test review-image passed with the read-ahead mutant"; sed -n "1,20p" "$W/robust-imagemut.out"
+	else
+		ok "mutant caught: the image read ahead of its NUL fails"
+	fi
+fi
 cc $CFLAGS -pthread -I"$SDK" -o "$W/bin/launch_abi" -x c - -L"$O/lib" -lcuda \
     -lthr >"$W/build-launch-abi.log" 2>&1 <<'EOC'
 #include <cuda.h>

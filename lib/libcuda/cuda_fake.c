@@ -7,6 +7,7 @@
  */
 #include <stdio.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -409,9 +410,42 @@ fake_device_alloc(void *context, size_t bytes, void **object,
 	return (CUDA_SUCCESS);
 }
 
+#ifdef CUDA_NATIVE_TESTING
+static pthread_mutex_t fake_hook_lock = PTHREAD_MUTEX_INITIALIZER;
+static cuda_fake_hook fake_hook;
+static void *fake_hook_user;
+
+void
+cuda_fake_set_hook(cuda_fake_hook hook, void *user)
+{
+	pthread_mutex_lock(&fake_hook_lock);
+	fake_hook = hook;
+	fake_hook_user = user;
+	pthread_mutex_unlock(&fake_hook_lock);
+}
+
+/* The hook and its user pointer are read as one pair. */
+static void
+fake_hook_call(int op)
+{
+	cuda_fake_hook hook;
+	void *user;
+
+	pthread_mutex_lock(&fake_hook_lock);
+	hook = fake_hook;
+	user = fake_hook_user;
+	pthread_mutex_unlock(&fake_hook_lock);
+	if (hook != NULL)
+		hook(op, user);
+}
+#else
+#define fake_hook_call(op)	((void)0)
+#endif
+
 static CUresult
 fake_device_free(void *object)
 {
+	fake_hook_call(CUDA_FAKE_OP_FREE);
 	if (object == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	free(object);
@@ -446,6 +480,7 @@ fake_host_free(void *object)
 static CUresult
 fake_read(void *object, uint64_t offset, void *buffer, size_t bytes)
 {
+	fake_hook_call(CUDA_FAKE_OP_READ);
 	if (object == NULL || buffer == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	memcpy(buffer, (const unsigned char *)object + offset, bytes);
@@ -455,6 +490,7 @@ fake_read(void *object, uint64_t offset, void *buffer, size_t bytes)
 static CUresult
 fake_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
 {
+	fake_hook_call(CUDA_FAKE_OP_WRITE);
 	if (object == NULL || buffer == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	memcpy((unsigned char *)object + offset, buffer, bytes);

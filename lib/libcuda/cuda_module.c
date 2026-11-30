@@ -255,7 +255,9 @@ jit_options(unsigned count, CUjit_option *options, void **values,
 }
 
 /* The image must be NUL-terminated PTX text: not a cubin, not a fat binary.
- * *len is the length of the text. */
+ * *len is the length of the text.  The image has no size of its own, so no
+ * byte is read before the bytes in front of it are known to be no NUL: each
+ * magic is compared with && left to right, and none of its bytes is NUL. */
 static CUresult
 image_check(const void *image, size_t *len)
 {

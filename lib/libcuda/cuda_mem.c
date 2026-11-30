@@ -11,6 +11,7 @@
  * The copies are made by the CPU, through the mapping the provider made.
  * There is no copy engine and no work is submitted to the GPU.
  */
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,6 +32,34 @@ context_backend(const struct CUctx_st *context)
 		return (NULL);
 	return (context->device->provider->mem);
 }
+
+/* A call that holds a reference on an allocation, or has one out of the
+ * registry, is not cancelled half way: the cancellation waits until the call
+ * is done, so a reference is never lost and an allocation never stranded. */
+static int
+cancel_off(void)
+{
+	int old;
+
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+	return (old);
+}
+
+static void
+cancel_restore(int old)
+{
+	int ignored;
+
+	(void)pthread_setcancelstate(old, &ignored);
+}
+
+static CUresult cuMemFree_body(CUdeviceptr dptr);
+static CUresult cuMemFreeHost_body(void *p);
+static CUresult cuMemcpyHtoD_body(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount);
+static CUresult cuMemcpyDtoH_body(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount);
+static CUresult cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount);
+static CUresult cuMemsetD8_body(CUdeviceptr dstDevice, unsigned char ui, size_t N);
+static CUresult cuMemsetD32_body(CUdeviceptr dstDevice, unsigned int ui, size_t N);
 
 CUresult
 cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev)
@@ -106,14 +135,6 @@ cuCtxSynchronize(void)
 	return (CUDA_SUCCESS);
 }
 
-/* The allocation of the calling thread's context that holds a device
- * address, or null when no allocation holds it. */
-static cuda_allocation *
-allocation_at(CUdeviceptr pointer)
-{
-	return (cuda_registry_find_at(pointer));
-}
-
 CUresult
 cuMemAlloc(CUdeviceptr *dptr, size_t bytesize)
 {
@@ -135,8 +156,8 @@ cuMemAlloc(CUdeviceptr *dptr, size_t bytesize)
 	return (CUDA_SUCCESS);
 }
 
-CUresult
-cuMemFree(CUdeviceptr dptr)
+static CUresult
+cuMemFree_body(CUdeviceptr dptr)
 {
 	struct CUctx_st *context;
 	cuda_allocation *allocation;
@@ -145,26 +166,13 @@ cuMemFree(CUdeviceptr dptr)
 	context = current_context();
 	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
-	allocation = cuda_registry_find(dptr);
-	if (allocation == NULL) {
-		cuda_reason_set("no allocation of this context has this address");
-		return (CUDA_ERROR_INVALID_VALUE);
-	}
-	if (allocation->module_owned) {
-		cuda_reason_set("the memory is a global of a module: the "
-		    "module frees it");
-		return (CUDA_ERROR_INVALID_VALUE);
-	}
-	if (allocation->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
-		return (CUDA_ERROR_INVALID_CONTEXT);
-	}
-	allocation = cuda_registry_take(dptr);
+	/* The lookup, the checks and the removal are one step: two threads
+	 * that free one pointer get one success and one refusal. */
+	allocation = cuda_registry_take_for(dptr, context, &result);
 	if (allocation == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	result = CUDA_SUCCESS;
+		return (result);
 	cuda_registry_free_allocation(allocation);
-	return (result);
+	return (CUDA_SUCCESS);
 }
 
 CUresult
@@ -203,59 +211,37 @@ cuMemAllocHost(void **pp, size_t bytesize)
 	return (cuMemHostAlloc(pp, bytesize, 0));
 }
 
-CUresult
-cuMemFreeHost(void *p)
+static CUresult
+cuMemFreeHost_body(void *p)
 {
 	struct CUctx_st *context;
 	cuda_allocation *allocation;
+	CUresult result;
 
 	context = current_context();
 	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
-	allocation = cuda_registry_find_host(p);
-	if (allocation == NULL) {
-		cuda_reason_set("no host allocation of this context has this "
-		    "address");
-		return (CUDA_ERROR_INVALID_VALUE);
-	}
-	if (allocation->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
-		return (CUDA_ERROR_INVALID_CONTEXT);
-	}
-	allocation = cuda_registry_take(allocation->device_ptr);
+	allocation = cuda_registry_take_host_for(p, context, &result);
 	if (allocation == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
+		return (result);
 	cuda_registry_free_allocation(allocation);
 	return (CUDA_SUCCESS);
 }
 
 /* The allocation of the calling thread's context that holds a device
- * address.  The result is the reason of the failure when there is none. */
+ * address, in use by the call until cuda_registry_release(): a free of it
+ * waits.  The result is the reason of the failure when there is none. */
 static cuda_allocation *
 allocation_for(CUdeviceptr pointer, CUresult *result)
 {
 	struct CUctx_st *context;
-	cuda_allocation *allocation;
 
 	context = current_context();
 	if (context == NULL) {
 		*result = CUDA_ERROR_INVALID_CONTEXT;
 		return (NULL);
 	}
-	allocation = allocation_at(pointer);
-	if (allocation == NULL) {
-		cuda_reason_set("no allocation of this context holds this "
-		    "device address");
-		*result = CUDA_ERROR_INVALID_VALUE;
-		return (NULL);
-	}
-	if (allocation->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
-		*result = CUDA_ERROR_INVALID_CONTEXT;
-		return (NULL);
-	}
-	*result = CUDA_SUCCESS;
-	return (allocation);
+	return (cuda_registry_acquire_at(pointer, context, result));
 }
 
 /* The copy of a range of one allocation into another, or out of one.  The
@@ -280,42 +266,60 @@ copy_range(cuda_allocation *allocation, uint64_t offset, void *buffer,
 	return (ops->read(allocation->object, offset, buffer, bytes));
 }
 
-CUresult
-cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
+static CUresult
+cuMemcpyHtoD_body(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
 {
-	cuda_allocation *allocation;
+	cuda_allocation *allocation, *host;
 	CUresult result;
 
 	if (srcHost == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	if (ByteCount == 0)
 		return (CUDA_SUCCESS);
+	/* A registered host buffer is in use as long as the copy runs: it is
+	 * taken first, so a free of it that comes later waits. */
+	host = cuda_registry_acquire_host(srcHost, ByteCount);
 	allocation = allocation_for(dstDevice, &result);
-	if (allocation == NULL)
+	if (allocation == NULL) {
+		if (host != NULL)
+			cuda_registry_release(host);
 		return (result);
-	return (copy_range(allocation, (uint64_t)(dstDevice -
-	    allocation->device_ptr), (void *)(uintptr_t)srcHost, ByteCount, 1));
+	}
+	result = copy_range(allocation, (uint64_t)(dstDevice -
+	    allocation->device_ptr), (void *)(uintptr_t)srcHost, ByteCount, 1);
+	if (host != NULL)
+		cuda_registry_release(host);
+	cuda_registry_release(allocation);
+	return (result);
 }
 
-CUresult
-cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
+static CUresult
+cuMemcpyDtoH_body(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
 {
-	cuda_allocation *allocation;
+	cuda_allocation *allocation, *host;
 	CUresult result;
 
 	if (dstHost == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	if (ByteCount == 0)
 		return (CUDA_SUCCESS);
+	host = cuda_registry_acquire_host(dstHost, ByteCount);
 	allocation = allocation_for(srcDevice, &result);
-	if (allocation == NULL)
+	if (allocation == NULL) {
+		if (host != NULL)
+			cuda_registry_release(host);
 		return (result);
-	return (copy_range(allocation, (uint64_t)(srcDevice -
-	    allocation->device_ptr), dstHost, ByteCount, 0));
+	}
+	result = copy_range(allocation, (uint64_t)(srcDevice -
+	    allocation->device_ptr), dstHost, ByteCount, 0);
+	if (host != NULL)
+		cuda_registry_release(host);
+	cuda_registry_release(allocation);
+	return (result);
 }
 
-CUresult
-cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
+static CUresult
+cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
 {
 	cuda_allocation *source, *destination;
 	unsigned char *buffer;
@@ -327,17 +331,23 @@ cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
 	if (source == NULL)
 		return (result);
 	destination = allocation_for(dstDevice, &result);
-	if (destination == NULL)
+	if (destination == NULL) {
+		cuda_registry_release(source);
 		return (result);
+	}
 	buffer = malloc(ByteCount);
 	if (buffer == NULL)
-		return (CUDA_ERROR_OUT_OF_MEMORY);
-	result = copy_range(source, (uint64_t)(srcDevice -
-	    source->device_ptr), buffer, ByteCount, 0);
-	if (result == CUDA_SUCCESS)
-		result = copy_range(destination, (uint64_t)(dstDevice -
-		    destination->device_ptr), buffer, ByteCount, 1);
-	free(buffer);
+		result = CUDA_ERROR_OUT_OF_MEMORY;
+	else {
+		result = copy_range(source, (uint64_t)(srcDevice -
+		    source->device_ptr), buffer, ByteCount, 0);
+		if (result == CUDA_SUCCESS)
+			result = copy_range(destination, (uint64_t)(dstDevice -
+			    destination->device_ptr), buffer, ByteCount, 1);
+		free(buffer);
+	}
+	cuda_registry_release(destination);
+	cuda_registry_release(source);
 	return (result);
 }
 
@@ -359,8 +369,8 @@ memset_range(cuda_allocation *allocation, uint64_t offset, unsigned char *byte,
 	return (ops->write(allocation->object, offset, byte, bytes));
 }
 
-CUresult
-cuMemsetD8(CUdeviceptr dstDevice, unsigned char ui, size_t N)
+static CUresult
+cuMemsetD8_body(CUdeviceptr dstDevice, unsigned char ui, size_t N)
 {
 	cuda_allocation *allocation;
 	unsigned char *buffer;
@@ -372,17 +382,20 @@ cuMemsetD8(CUdeviceptr dstDevice, unsigned char ui, size_t N)
 	if (allocation == NULL)
 		return (result);
 	buffer = malloc(N);
-	if (buffer == NULL)
+	if (buffer == NULL) {
+		cuda_registry_release(allocation);
 		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
 	memset(buffer, ui, N);
 	result = memset_range(allocation, (uint64_t)(dstDevice -
 	    allocation->device_ptr), buffer, N);
+	cuda_registry_release(allocation);
 	free(buffer);
 	return (result);
 }
 
-CUresult
-cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
+static CUresult
+cuMemsetD32_body(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 {
 	cuda_allocation *allocation;
 	unsigned int *buffer;
@@ -399,12 +412,15 @@ cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 	if (allocation == NULL)
 		return (result);
 	buffer = malloc(bytes);
-	if (buffer == NULL)
+	if (buffer == NULL) {
+		cuda_registry_release(allocation);
 		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
 	for (i = 0; i < N; i++)
 		buffer[i] = ui;
 	result = memset_range(allocation, (uint64_t)(dstDevice -
 	    allocation->device_ptr), (unsigned char *)buffer, bytes);
+	cuda_registry_release(allocation);
 	free(buffer);
 	return (result);
 }
@@ -427,4 +443,88 @@ cuMemGetInfo(size_t *free, size_t *total)
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
 	return (ops->info(context->provider_context, free, total));
+}
+
+CUresult
+cuMemFree(CUdeviceptr dptr)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemFree_body(dptr);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemFreeHost(void *p)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemFreeHost_body(p);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemcpyHtoD_body(dstDevice, srcHost, ByteCount);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemcpyDtoH_body(dstHost, srcDevice, ByteCount);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemcpyDtoD_body(dstDevice, srcDevice, ByteCount);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemsetD8(CUdeviceptr dstDevice, unsigned char ui, size_t N)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemsetD8_body(dstDevice, ui, N);
+	cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
+{
+	CUresult result;
+	int old;
+
+	old = cancel_off();
+	result = cuMemsetD32_body(dstDevice, ui, N);
+	cancel_restore(old);
+	return (result);
 }

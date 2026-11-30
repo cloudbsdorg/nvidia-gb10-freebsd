@@ -14,14 +14,19 @@
  *   nvrm  the launch ops of the nvrm provider against a scripted compute
  *         interface of libnvrm whose calls are safe to make from threads
  *
- * Usage: robust_test fake | nvrm | all
+ * Usage: robust_test fake | nvrm | all | review-image | review-zero |
+ *        review-free | review-copy | review-held | review-primary
  * The checks are made on the main thread: a worker records what it saw in
  * its own slot and the main thread checks the slots after the join, so the
  * counters of t.h are not shared.
  */
 #include <sys/types.h>
 
+#include <sys/mman.h>
+
+#include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <malloc_np.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -559,6 +564,651 @@ leak_counters_work(void)
 	free(leak);
 }
 
+/* ---- review findings of #2429: image bounds, racing frees, primary ------- */
+
+/* cuModuleLoadData takes no length: the text ends at its NUL.  An image that
+ * is cut short, or one that begins like a cubin or a fat binary and stops,
+ * is read no further than its NUL: each one ends on the last byte before an
+ * inaccessible page, so a read of one byte more is a fault. */
+static void
+fake_image_bounds(void)
+{
+	static const struct {
+		const unsigned char bytes[8];
+		size_t len;	/* with the NUL */
+	} images[] = {
+		{ { 0 }, 1 },
+		{ { 'a', 0 }, 2 },
+		{ { 0x7f, 0 }, 2 },
+		{ { 0x7f, 'E', 0 }, 3 },
+		{ { 0x7f, 'E', 'L', 0 }, 4 },
+		{ { 0x50, 0 }, 2 },
+		{ { 0x50, 0xed, 0 }, 3 },
+		{ { 0x50, 0xed, 0x55, 0 }, 4 },
+	};
+	size_t page = (size_t)getpagesize(), i;
+	unsigned char *map;
+	CUcontext ctx;
+
+	ctx = make_context();
+	map = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE,
+	    MAP_ANON | MAP_PRIVATE, -1, 0);
+	CHECK(map != MAP_FAILED);
+	if (map == MAP_FAILED)
+		return;
+	CHECK_EQ(mprotect(map + page, page, PROT_NONE), 0);
+	for (i = 0; i < sizeof(images) / sizeof(images[0]); i++) {
+		unsigned char *image = map + page - images[i].len;
+		CUmodule m = NULL;
+		CUresult r;
+
+		memcpy(image, images[i].bytes, images[i].len);
+		r = cuModuleLoadData(&m, image);
+		/* the text is not a PTX module: it is refused, never loaded */
+		CHECK(r != CUDA_SUCCESS);
+		CHECK(m == NULL);
+	}
+	munmap(map, 2 * page);
+	CHECK_EQ(cuCtxDestroy(ctx), CUDA_SUCCESS);
+}
+
+#define RACE_ROUNDS	1500
+#define RACE_THREADS	4
+
+struct race {
+	pthread_barrier_t start, end;
+	CUcontext ctx;
+	CUdeviceptr ptr;
+	unsigned rounds;
+	unsigned ok[RACE_THREADS];	/* answers: success */
+	unsigned invalid[RACE_THREADS];	/* answers: INVALID_VALUE */
+	unsigned other[RACE_THREADS];	/* any other answer */
+};
+
+struct race_arg {
+	struct race *r;
+	unsigned id;
+};
+
+static void
+race_count(struct race *r, unsigned id, CUresult res)
+{
+	if (res == CUDA_SUCCESS)
+		r->ok[id]++;
+	else if (res == CUDA_ERROR_INVALID_VALUE)
+		r->invalid[id]++;
+	else
+		r->other[id]++;
+}
+
+/* Every thread frees the one pointer at the same moment: one of them
+ * frees it and the others are refused cleanly. */
+static void *
+race_free_worker(void *arg)
+{
+	struct race_arg *a = arg;
+	struct race *r = a->r;
+	unsigned i;
+
+	if (cuCtxSetCurrent(r->ctx) != CUDA_SUCCESS)
+		r->other[a->id]++;
+	for (i = 0; i < r->rounds; i++) {
+		pthread_barrier_wait(&r->start);
+		race_count(r, a->id, cuMemFree(r->ptr));
+		pthread_barrier_wait(&r->end);
+	}
+	return (NULL);
+}
+
+/* One thread frees a pointer while the others copy to and from it: a copy
+ * in flight keeps the allocation alive, a copy after the free is refused,
+ * and the free itself succeeds. */
+static void *
+race_copy_worker(void *arg)
+{
+	struct race_arg *a = arg;
+	struct race *r = a->r;
+	char buf[64];
+	unsigned i, tries;
+	CUresult res;
+
+	memset(buf, a->id, sizeof(buf));
+	if (cuCtxSetCurrent(r->ctx) != CUDA_SUCCESS)
+		r->other[a->id]++;
+	for (i = 0; i < r->rounds; i++) {
+		pthread_barrier_wait(&r->start);
+		if (a->id == 0) {
+			sched_yield();
+			race_count(r, 0, cuMemFree(r->ptr));
+		} else {
+			for (tries = 0; tries < 100000; tries++) {
+				/* reads only: two writers of one memory are
+				 * a race of the caller, not of the library */
+				res = cuMemcpyDtoH(buf, r->ptr, sizeof(buf));
+				if (res != CUDA_SUCCESS) {
+					race_count(r, a->id, res);
+					break;
+				}
+			}
+			if (tries == 100000)
+				r->other[a->id]++;	/* never refused */
+		}
+		pthread_barrier_wait(&r->end);
+	}
+	return (NULL);
+}
+
+/* Run the workers over `rounds` fresh pointers; the totals are returned. */
+static void
+fake_race_run(void *(*worker)(void *), unsigned rounds, unsigned *ok,
+    unsigned *invalid, unsigned *other, unsigned *first_ok)
+{
+	struct race r;
+	struct race_arg a[RACE_THREADS];
+	pthread_t t[RACE_THREADS];
+	unsigned i, round;
+
+	memset(&r, 0, sizeof(r));
+	r.rounds = rounds;
+	r.ctx = make_context();
+	CHECK_EQ(pthread_barrier_init(&r.start, NULL, RACE_THREADS + 1), 0);
+	CHECK_EQ(pthread_barrier_init(&r.end, NULL, RACE_THREADS + 1), 0);
+	for (i = 0; i < RACE_THREADS; i++) {
+		a[i].r = &r;
+		a[i].id = i;
+		CHECK_EQ(pthread_create(&t[i], NULL, worker, &a[i]), 0);
+	}
+	for (round = 0; round < rounds; round++) {
+		char fill[64] = { 1 };
+
+		CHECK_EQ(cuMemAlloc(&r.ptr, 4096), CUDA_SUCCESS);
+		CHECK_EQ(cuMemcpyHtoD(r.ptr, fill, sizeof(fill)), CUDA_SUCCESS);
+		pthread_barrier_wait(&r.start);
+		pthread_barrier_wait(&r.end);
+	}
+	*ok = *invalid = *other = 0;
+	for (i = 0; i < RACE_THREADS; i++) {
+		CHECK_EQ(pthread_join(t[i], NULL), 0);
+		*ok += r.ok[i];
+		*invalid += r.invalid[i];
+		*other += r.other[i];
+	}
+	*first_ok = r.ok[0];
+	pthread_barrier_destroy(&r.start);
+	pthread_barrier_destroy(&r.end);
+	CHECK_EQ(cuCtxDestroy(r.ctx), CUDA_SUCCESS);
+}
+
+static void
+fake_free_race(unsigned rounds)
+{
+	unsigned ok, invalid, other, first;
+
+	fake_race_run(race_free_worker, rounds, &ok, &invalid, &other, &first);
+	/* one free per pointer, every other free refused: no other answer */
+	CHECK_EQ(ok, rounds);
+	CHECK_EQ(invalid, rounds * (RACE_THREADS - 1));
+	CHECK_EQ(other, 0);
+}
+
+static void
+fake_copy_free_race(unsigned rounds)
+{
+	unsigned ok, invalid, other, first;
+
+	fake_race_run(race_copy_worker, rounds, &ok, &invalid, &other, &first);
+	CHECK_EQ(first, rounds);	/* every free succeeded */
+	CHECK_EQ(ok, rounds);		/* no copy answered success last */
+	CHECK_EQ(invalid, rounds * (RACE_THREADS - 1));
+	CHECK_EQ(other, 0);
+}
+
+/* The last release of the primary context against a retain: the memory the
+ * new retain allocates is its own, and the old teardown does not free it. */
+struct primary_race {
+	pthread_barrier_t a, b, c;
+	unsigned rounds;
+	unsigned bad_release, bad_release2, bad_retain, lost, bad_free;
+};
+
+static void *
+primary_releaser(void *arg)
+{
+	struct primary_race *p = arg;
+	unsigned i;
+
+	for (i = 0; i < p->rounds; i++) {
+		pthread_barrier_wait(&p->a);
+		if (cuDevicePrimaryCtxRelease(0) != CUDA_SUCCESS)
+			p->bad_release++;
+		pthread_barrier_wait(&p->b);
+		pthread_barrier_wait(&p->c);
+	}
+	return (NULL);
+}
+
+static void *
+primary_retainer(void *arg)
+{
+	struct primary_race *p = arg;
+	CUcontext ctx;
+	CUdeviceptr q;
+	char in[32], out[32];
+	unsigned i;
+
+	memset(in, 0x5a, sizeof(in));
+	for (i = 0; i < p->rounds; i++) {
+		ctx = NULL;
+		q = 0;
+		pthread_barrier_wait(&p->a);
+		if (cuDevicePrimaryCtxRetain(&ctx, 0) != CUDA_SUCCESS ||
+		    cuCtxSetCurrent(ctx) != CUDA_SUCCESS ||
+		    cuMemAlloc(&q, 4096) != CUDA_SUCCESS ||
+		    cuMemcpyHtoD(q, in, sizeof(in)) != CUDA_SUCCESS)
+			p->bad_retain++;
+		pthread_barrier_wait(&p->b);
+		/* the release of the other thread is done: what this thread
+		 * allocated is still its own */
+		memset(out, 0, sizeof(out));
+		if (q == 0 || cuMemcpyDtoH(out, q, sizeof(out)) != CUDA_SUCCESS ||
+		    memcmp(in, out, sizeof(in)) != 0)
+			p->lost++;
+		if (q == 0 || cuMemFree(q) != CUDA_SUCCESS)
+			p->bad_free++;
+		if (cuDevicePrimaryCtxRelease(0) != CUDA_SUCCESS)
+			p->bad_release2++;
+		cuCtxSetCurrent(NULL);
+		pthread_barrier_wait(&p->c);
+	}
+	return (NULL);
+}
+
+static void
+fake_primary_race(unsigned rounds)
+{
+	struct primary_race p;
+	pthread_t rel, ret;
+	CUcontext ctx;
+	CUdeviceptr q;
+	unsigned round, k;
+
+	memset(&p, 0, sizeof(p));
+	p.rounds = rounds;
+	CHECK_EQ(pthread_barrier_init(&p.a, NULL, 3), 0);
+	CHECK_EQ(pthread_barrier_init(&p.b, NULL, 3), 0);
+	CHECK_EQ(pthread_barrier_init(&p.c, NULL, 3), 0);
+	CHECK_EQ(pthread_create(&rel, NULL, primary_releaser, &p), 0);
+	CHECK_EQ(pthread_create(&ret, NULL, primary_retainer, &p), 0);
+	for (round = 0; round < rounds; round++) {
+		/* the reference of this thread goes to the releaser, and
+		 * the context holds memory for the teardown to free */
+		CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+		CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+		for (k = 0; k < 32; k++)
+			CHECK_EQ(cuMemAlloc(&q, 4096), CUDA_SUCCESS);
+		cuCtxSetCurrent(NULL);
+		pthread_barrier_wait(&p.a);
+		pthread_barrier_wait(&p.b);
+		pthread_barrier_wait(&p.c);
+	}
+	CHECK_EQ(pthread_join(rel, NULL), 0);
+	CHECK_EQ(pthread_join(ret, NULL), 0);
+	CHECK_EQ(p.bad_release, 0);
+	CHECK_EQ(p.bad_release2, 0);
+	CHECK_EQ(p.bad_retain, 0);
+	CHECK_EQ(p.lost, 0);
+	CHECK_EQ(p.bad_free, 0);
+	pthread_barrier_destroy(&p.a);
+	pthread_barrier_destroy(&p.b);
+	pthread_barrier_destroy(&p.c);
+	/* nothing is held: the next release is refused */
+	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_ERROR_INVALID_CONTEXT);
+}
+
+/* A primary context nobody holds is not a context: its device and provider
+ * are not given out, and the reason says so. */
+static void
+fake_primary_zero_references(void)
+{
+	CUcontext ctx = NULL;
+
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK(cuda_registry_context_device(ctx) != NULL);
+	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_SUCCESS);
+	cuda_reason_clear();
+	CHECK(cuda_registry_context_device(ctx) == NULL);
+	CHECK(strstr(cudaNativeFailureReason(), "cuDevicePrimaryCtxRetain") != NULL);
+	cuda_reason_clear();
+	CHECK(cuda_registry_context_provider(ctx) == NULL);
+	CHECK(strstr(cudaNativeFailureReason(), "cuDevicePrimaryCtxRetain") != NULL);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_ERROR_INVALID_CONTEXT);
+	/* the next retain gives it life again */
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK(cuda_registry_context_device(ctx) != NULL);
+	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_SUCCESS);
+}
+
+static void
+fake_free_race_cycle(void)
+{
+	fake_free_race(8);
+}
+
+static void
+fake_copy_free_race_cycle(void)
+{
+	fake_copy_free_race(8);
+}
+
+static void
+fake_primary_race_cycle(void)
+{
+	fake_primary_race(8);
+}
+
+
+/* ---- a call held in flight: the deterministic side of the races --------- */
+
+/* The fake memory calls this hook when a read, a write or a free starts.  The
+ * first call of the armed kind waits until the test lets it go, so a copy or
+ * a free is in flight for as long as the test wants. */
+static struct {
+	pthread_mutex_t lock;
+	pthread_cond_t cond;
+	int op;			/* the kind that waits */
+	int armed;		/* the next call of that kind waits */
+	int entered;		/* a call waits now */
+	int open;		/* let it go */
+} gate = { PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0, 0 };
+
+static void
+gate_hook(int op, void *user)
+{
+	(void)user;
+	pthread_mutex_lock(&gate.lock);
+	if (gate.armed && op == gate.op) {
+		gate.armed = 0;
+		gate.entered = 1;
+		pthread_cond_broadcast(&gate.cond);
+		while (!gate.open)
+			pthread_cond_wait(&gate.cond, &gate.lock);
+	}
+	pthread_mutex_unlock(&gate.lock);
+}
+
+static void
+gate_arm(int op)
+{
+	pthread_mutex_lock(&gate.lock);
+	gate.op = op;
+	gate.armed = 1;
+	gate.entered = 0;
+	gate.open = 0;
+	pthread_mutex_unlock(&gate.lock);
+	cuda_fake_set_hook(gate_hook, NULL);
+}
+
+static void
+gate_wait_entered(void)
+{
+	pthread_mutex_lock(&gate.lock);
+	while (!gate.entered)
+		pthread_cond_wait(&gate.cond, &gate.lock);
+	pthread_mutex_unlock(&gate.lock);
+}
+
+static void
+gate_open(void)
+{
+	pthread_mutex_lock(&gate.lock);
+	gate.open = 1;
+	pthread_cond_broadcast(&gate.cond);
+	pthread_mutex_unlock(&gate.lock);
+	cuda_fake_set_hook(NULL, NULL);
+}
+
+/* One call on a thread of its own: the context is the one of the test. */
+struct held {
+	pthread_t thread;
+	CUcontext ctx;
+	int what;
+	CUdeviceptr dptr;
+	void *host;
+	atomic_int done;
+	CUresult result;
+};
+
+enum { HELD_DTOH, HELD_HTOD, HELD_FREE, HELD_FREEHOST, HELD_RELEASE };
+
+static void *
+held_run(void *arg)
+{
+	struct held *h = arg;
+	char buf[64] = { 0 };
+
+	if (h->what != HELD_RELEASE)
+		(void)cuCtxSetCurrent(h->ctx);
+	switch (h->what) {
+	case HELD_DTOH:
+		h->result = cuMemcpyDtoH(buf, h->dptr, sizeof(buf));
+		break;
+	case HELD_HTOD:
+		h->result = cuMemcpyHtoD(h->dptr, h->host, sizeof(buf));
+		break;
+	case HELD_FREE:
+		h->result = cuMemFree(h->dptr);
+		break;
+	case HELD_FREEHOST:
+		h->result = cuMemFreeHost(h->host);
+		break;
+	case HELD_RELEASE:
+		h->result = cuDevicePrimaryCtxRelease(0);
+		break;
+	}
+	atomic_store(&h->done, 1);
+	return (NULL);
+}
+
+static void
+held_start(struct held *h, CUcontext ctx, int what, CUdeviceptr dptr,
+    void *host)
+{
+	memset(h, 0, sizeof(*h));
+	h->ctx = ctx;
+	h->what = what;
+	h->dptr = dptr;
+	h->host = host;
+	CHECK_EQ(pthread_create(&h->thread, NULL, held_run, h), 0);
+}
+
+/* Not done within the time a free needs when nothing holds it back (it takes
+ * microseconds: a call that waits for nobody is done long before this). */
+static void
+held_still_waiting(struct held *h)
+{
+	usleep(150 * 1000);
+	CHECK_EQ(atomic_load(&h->done), 0);
+}
+
+/* A copy in flight keeps the memory it uses alive: the free of that memory
+ * waits for the copy.  The copy is held in the fake memory (a read, or a
+ * write), and the free is of the device memory or of the host buffer. */
+static void
+fake_free_waits(int op, int copy_what, int free_what)
+{
+	CUcontext ctx = make_context();
+	CUdeviceptr p = 0;
+	void *h = NULL;
+	struct held copy, fr;
+
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	CHECK_EQ(cuMemHostAlloc(&h, 4096, 0), CUDA_SUCCESS);
+	gate_arm(op);
+	held_start(&copy, ctx, copy_what, p, h);
+	gate_wait_entered();
+	held_start(&fr, ctx, free_what, p, h);
+	held_still_waiting(&fr);
+	gate_open();
+	CHECK_EQ(pthread_join(copy.thread, NULL), 0);
+	CHECK_EQ(pthread_join(fr.thread, NULL), 0);
+	CHECK_EQ(copy.result, CUDA_SUCCESS);
+	CHECK_EQ(fr.result, CUDA_SUCCESS);
+	/* what the free left is the other allocation; a copy that starts
+	 * after the free of the device memory is refused */
+	if (free_what == HELD_FREE) {
+		CHECK_EQ(cuMemcpyDtoH(h, p, 1), CUDA_ERROR_INVALID_VALUE);
+		CHECK_EQ(cuMemFreeHost(h), CUDA_SUCCESS);
+	} else {
+		CHECK_EQ(cuMemFree(p), CUDA_SUCCESS);
+	}
+	CHECK_EQ(cuCtxDestroy(ctx), CUDA_SUCCESS);
+}
+
+/* A free that is out of the registry and not done holds the teardown of the
+ * context back: the provider's context is not destroyed under it. */
+static void
+fake_teardown_waits_for_free(void)
+{
+	CUcontext ctx = NULL;
+	CUdeviceptr p = 0;
+	struct held fr, rel;
+
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	gate_arm(CUDA_FAKE_OP_FREE);
+	held_start(&fr, ctx, HELD_FREE, p, NULL);
+	gate_wait_entered();
+	held_start(&rel, ctx, HELD_RELEASE, 0, NULL);
+	held_still_waiting(&rel);
+	gate_open();
+	CHECK_EQ(pthread_join(fr.thread, NULL), 0);
+	CHECK_EQ(pthread_join(rel.thread, NULL), 0);
+	CHECK_EQ(fr.result, CUDA_SUCCESS);
+	CHECK_EQ(rel.result, CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+}
+
+/* A thread cancelled while its free waits does not leave the registry
+ * locked: the next call works. */
+static void
+fake_cancel_while_waiting(void)
+{
+	CUcontext ctx = make_context();
+	CUdeviceptr p = 0, q = 0;
+	struct held copy, fr;
+
+	alarm(60);	/* a registry left locked is a hang: fail, do not wait */
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	gate_arm(CUDA_FAKE_OP_READ);
+	held_start(&copy, ctx, HELD_DTOH, p, NULL);
+	gate_wait_entered();
+	held_start(&fr, ctx, HELD_FREE, p, NULL);
+	held_still_waiting(&fr);
+	CHECK_EQ(pthread_cancel(fr.thread), 0);
+	gate_open();
+	CHECK_EQ(pthread_join(copy.thread, NULL), 0);
+	CHECK_EQ(pthread_join(fr.thread, NULL), 0);
+	CHECK_EQ(cuMemAlloc(&q, 4096), CUDA_SUCCESS);
+	CHECK_EQ(cuMemFree(q), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxDestroy(ctx), CUDA_SUCCESS);
+	alarm(0);
+}
+
+/* A thread cancelled inside a call that holds a reference, or has taken an
+ * allocation out of the registry, is cancelled when the call is done: the
+ * reference is released, the allocation freed, and the teardown goes on. */
+static void
+fake_cancel_inside_call(void)
+{
+	CUcontext ctx = NULL;
+	CUdeviceptr p = 0, q = 0;
+	struct held copy, fr, rel;
+
+	alarm(60);
+	/* a copy cancelled while it holds its reference */
+	ctx = make_context();
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	gate_arm(CUDA_FAKE_OP_READ);
+	held_start(&copy, ctx, HELD_DTOH, p, NULL);
+	gate_wait_entered();
+	CHECK_EQ(pthread_cancel(copy.thread), 0);
+	gate_open();
+	CHECK_EQ(pthread_join(copy.thread, NULL), 0);
+	CHECK_EQ(cuMemFree(p), CUDA_SUCCESS);	/* no busy count is left */
+	CHECK_EQ(cuCtxDestroy(ctx), CUDA_SUCCESS);
+	/* a free cancelled after it took the allocation out, and the release
+	 * of the last primary reference cancelled in its teardown */
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAlloc(&q, 4096), CUDA_SUCCESS);
+	gate_arm(CUDA_FAKE_OP_FREE);
+	held_start(&fr, ctx, HELD_FREE, p, NULL);
+	gate_wait_entered();
+	CHECK_EQ(pthread_cancel(fr.thread), 0);
+	held_start(&rel, ctx, HELD_RELEASE, 0, NULL);
+	CHECK_EQ(pthread_cancel(rel.thread), 0);
+	gate_open();
+	CHECK_EQ(pthread_join(fr.thread, NULL), 0);
+	CHECK_EQ(pthread_join(rel.thread, NULL), 0);
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	/* the device is not left closing: a retain goes through */
+	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAlloc(&p, 4096), CUDA_SUCCESS);
+	CHECK_EQ(cuMemFree(p), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_SUCCESS);
+	alarm(0);
+}
+
+/* The review findings, all or one by name (a run of one is the red-green
+ * evidence of that finding). */
+static unsigned review_ran;
+
+static int
+review_wants(const char *only, const char *name)
+{
+	int yes = only == NULL || strcmp(only, name) == 0;
+
+	if (yes)
+		review_ran++;
+	return (yes);
+}
+
+static void
+fake_review_findings(const char *only)
+{
+	if (review_wants(only, "image"))
+		fake_image_bounds();
+	if (review_wants(only, "image"))
+		leak_check("image bounds cycle", fake_image_bounds, NULL);
+	if (review_wants(only, "zero"))
+		fake_primary_zero_references();
+	if (review_wants(only, "free")) {
+		fake_free_race(RACE_ROUNDS);
+		leak_check("racing free cycle", fake_free_race_cycle, NULL);
+	}
+	if (review_wants(only, "copy")) {
+		fake_copy_free_race(RACE_ROUNDS);
+		leak_check("copy against free cycle", fake_copy_free_race_cycle,
+		    NULL);
+	}
+	if (review_wants(only, "held")) {
+		fake_free_waits(CUDA_FAKE_OP_READ, HELD_DTOH, HELD_FREE);
+		fake_free_waits(CUDA_FAKE_OP_WRITE, HELD_HTOD, HELD_FREEHOST);
+		fake_teardown_waits_for_free();
+		fake_cancel_while_waiting();
+		fake_cancel_inside_call();
+	}
+	if (review_wants(only, "primary")) {
+		fake_primary_race(RACE_ROUNDS);
+		leak_check("primary release against retain cycle",
+		    fake_primary_race_cycle, NULL);
+	}
+}
+
 static int
 test_fake(void)
 {
@@ -570,6 +1220,7 @@ test_fake(void)
 	fake_cross_context();
 	fake_threads();
 	fake_threads_contexts();
+	fake_review_findings(NULL);
 	leak_check("fake cycle", fake_cycle, NULL);
 	leak_check("fake abandoned cycle", fake_cycle_abandoned, NULL);
 	return (0);
@@ -982,8 +1633,30 @@ main(int argc, char **argv)
 	const char *which = argc > 1 ? argv[1] : "all";
 	int all = strcmp(which, "all") == 0;
 
+	if (strncmp(which, "review-", 7) == 0) {
+		static const char *const names[] = { "image", "zero", "free",
+		    "copy", "held", "primary" };
+		unsigned i;
+
+		for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+			if (strcmp(which + 7, names[i]) == 0)
+				break;
+		if (i == sizeof(names) / sizeof(names[0])) {
+			fprintf(stderr, "usage: robust_test fake | nvrm | all | "
+			    "review-image | review-zero | review-free | "
+			    "review-copy | review-held | review-primary\n");
+			return (2);
+		}
+		CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+		fake_review_findings(which + 7);
+		if (review_ran == 0) {
+			fprintf(stderr, "robust_test: %s ran nothing\n", which);
+			return (2);
+		}
+		return (t_done("robust_test"));
+	}
 	if (!all && strcmp(which, "fake") != 0 && strcmp(which, "nvrm") != 0) {
-		fprintf(stderr, "usage: robust_test fake|nvrm|all\n");
+		fprintf(stderr, "usage: robust_test fake|nvrm|all|review-NAME (see the header)\n");
 		return (2);
 	}
 	if (all || strcmp(which, "fake") == 0)
