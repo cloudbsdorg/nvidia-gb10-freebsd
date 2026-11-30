@@ -584,7 +584,7 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 40 ] && ok "summarize --planned lists the 40 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+[ "$(echo $planned | wc -w | tr -d ' ')" = 42 ] && ok "summarize --planned lists the 42 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
@@ -760,6 +760,94 @@ INFO gpu 0 (0000:01:00.0 10de:2d04) latency_ns: p50 9000 ns, p99 9400 ns, max 12
 	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the S4 launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the S4 launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
 else
 	no "the S4 launch row: the row function of the rc script could not be read"
+fi
+
+# (d5) the cuda-native-launch row of the rc one-shot: cuda_launch_missing, cuda_launch_eval and cuda_launch_row driven
+# with fixtures (a stand-in probe and compiler: FreeBSD ELF copies of sh, so the hash and the trace guard see real files)
+sed -n '/^row()/,/^}/p; /^running()/,/^}/p; /^hash_ok()/,/^}/p; /^cuda_launch_missing()/,/^}/p; /^cuda_launch_eval()/,/^}/p; /^cuda_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/cl.sh"
+if [ -s "$T/cl.sh" ] && grep -q '^cuda_launch_eval()' "$T/cl.sh" && grep -q '^cuda_launch_row()' "$T/cl.sh"; then
+	PROBE_OK='PASS driver cuInit: cuInit returned CUDA_SUCCESS
+PASS saxpy compile: /mods/nvptx-compile --sm 120 made 391 bytes of NVPTXIMG 1 (4.5 ms)
+PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
+PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)
+PASS revblock launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
+PASS revblock verify: all 1048576 elements are their block reversed through shared memory
+SUMMARY: 6 passed, 0 failed, 0 not run (device NVIDIA GeForce RTX 5060 Ti)'
+	clcase() {	# clcase <name> <probe exit> <trace status> <delta status> <probe output> [execs]
+		rm -rf "$T/cl-$1"; mkdir -p "$T/cl-$1"
+		printf '%s\n' "$5" > "$T/cl-$1/cuda-native-launch.out"
+		printf '%s\n' "${6:-pass /mods/cuda_launch_probe is a FreeBSD-branded ELF
+pass /mods/nvptx-compile is a FreeBSD-branded ELF}" > "$T/cl-$1/cuda-native-launch.execs"
+		( OUT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=120; . "$T/cl.sh"
+		  cuda_launch_eval "$2" "x trace line" "$3" "x delta line" "$4" ) > "$T/cl-$1.out" 2>&1
+	}
+	clrow() { rowf "$T/clrun-$1/summary.json" cuda-native-launch "$2"; }
+	clsummary() {	# clsummary <name>: read the row through summarize.py like any other run
+		rm -rf "$T/clrun-$1"; mkdir -p "$T/clrun-$1"
+		mkrun "$T/clrun-$1" pass
+		grep -v '"row":"cuda-native-launch"' "$T/clrun-$1/results.jsonl" > "$T/clrun-$1/x"
+		cat "$T/cl-$1/results.jsonl" >> "$T/clrun-$1/x"
+		mv "$T/clrun-$1/x" "$T/clrun-$1/results.jsonl"
+		$SUMM "$T/clrun-$1" > "$T/clrun-$1.out" 2>&1
+	}
+	clwant() {	# clwant <name> <status> <detail pattern> <what>
+		clsummary "$1"
+		if [ "$(clrow "$1" status)" = "$2" ] && clrow "$1" detail | grep -q -- "$3"; then ok "the cuda-native-launch row: $4"
+		else no "the cuda-native-launch row: $4 (status $(clrow "$1" status): $(clrow "$1" detail))"; fi
+	}
+	clcase pass 0 0 0 "$PROBE_OK"
+	clwant pass pass 'saxpy verify: all 1048576 elements' "a probe that passed every step, with the compiler run and a clean trace, is a pass"
+	# every error path of the row is driven to its own fail
+	clcase rc1 1 0 0 "$PROBE_OK"
+	clwant rc1 fail 'the probe exited 1' "a probe that exits 1 is a fail even when every line says PASS"
+	clcase timeout 124 0 0 "$PROBE_OK"
+	clwant timeout fail 'stopped after 120 s' "a probe that timed out is a fail that says so"
+	clcase failline 1 0 0 'PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads
+FAIL saxpy verify: 17 of 1048576 elements wrong, the first at 99: got 0, want 148.25
+PASS revblock verify: all 1048576 elements are their block reversed through shared memory'
+	clwant failline fail 'FAIL saxpy verify: 17 of 1048576 elements wrong' "a wrong element is a fail and the detail holds the FAIL line with its reason"
+	clcase notrun 0 0 0 'PASS saxpy launch: x
+NOTRUN saxpy verify: this backend runs no kernel (--launch-only): the launch was accepted, the data was not checked
+NOTRUN revblock verify: this backend runs no kernel (--launch-only): the launch was accepted, the data was not checked'
+	clwant notrun fail 'step(s) not run' "a launch whose data was not checked (NOTRUN) is a fail, never a pass"
+	clcase noverify 0 0 0 'PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads
+PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
+	clwant noverify fail 'no PASS line for the check of the data of revblock' "a probe that never checked the second kernel is a fail"
+	clcase nopass 0 0 0 ''
+	clwant nopass fail 'no PASS line at all' "an empty probe output is a fail"
+	clcase trace 0 1 0 "$PROBE_OK"
+	clwant trace fail 'exec check: ' "a trace that finds a file that is not FreeBSD-branded is a fail"
+	clcase delta 0 0 1 "$PROBE_OK"
+	clwant delta fail 'module check: ' "a module that appeared during the run is a fail"
+	clcase nocomp 0 0 0 "$PROBE_OK" 'pass /mods/cuda_launch_probe is a FreeBSD-branded ELF'
+	clwant nocomp fail 'no exec of nvptx-compile' "a trace that shows no exec of the compiler is a fail"
+	# cuda_launch_row: the files the stage must carry
+	MODS_CL=$T/cl-mods
+	clrowrun() {	# clrowrun <name> <files to stage>: run the whole row against a stage of stand-ins
+		rm -rf "$T/cl-$1" "$MODS_CL"; mkdir -p "$T/cl-$1" "$MODS_CL"
+		: > "$T/cl-$1/SHA256.txt"
+		for _f in $2; do
+			cp /bin/sh "$MODS_CL/$_f"; chmod 755 "$MODS_CL/$_f"
+			printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$MODS_CL/$_f")" >> "$T/cl-$1/SHA256.txt"
+		done
+		( OUT=$T/cl-$1; MODS=$MODS_CL; KIT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=5
+		  . "$T/cl.sh"; cuda_launch_row ) > "$T/cl-$1.out" 2>&1
+	}
+	clrowrun none ''
+	clwant none fail 'does not carry libcuda.so.1 cuda_launch_probe nvptx-compile' "no native CUDA file staged: a fail that names all three, not a skip"
+	clrowrun nocompiler 'libcuda.so.1 cuda_launch_probe'
+	clwant nocompiler fail 'does not carry nvptx-compile' "the compiler missing: a fail that names it"
+	clrowrun noprobe 'libcuda.so.1 nvptx-compile'
+	clwant noprobe fail 'does not carry cuda_launch_probe' "the probe missing: a fail that names it"
+	clrowrun nolib 'cuda_launch_probe nvptx-compile'
+	clwant nolib fail 'does not carry libcuda.so.1' "the library missing: a fail that names it"
+	clrowrun badhash 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf 'x' >> "$MODS_CL/nvptx-compile"
+	( OUT=$T/cl-badhash; rm -f "$OUT/results.jsonl"; MODS=$MODS_CL; KIT=$T/cl-badhash; nvidia_native_tools_testboot_probe_timeout=5
+	  . "$T/cl.sh"; cuda_launch_row ) > "$T/cl-badhash.out" 2>&1
+	clwant badhash fail 'nvptx-compile is missing or not the hash of' "a staged compiler that is not the hash of the list is a fail"
+else
+	no "the cuda-native-launch row: the row functions of the rc script could not be read"
 fi
 
 # (b2) guard_nvk_stage (make-be.sh -K): a staged NVK build is checked file by file
@@ -1247,6 +1335,82 @@ EOF
 	head -7 "$SHAFILE" > "$T/SHA256.seven"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$T/SHA256.seven" > "$T/cb-seven.out" 2>&1
 	grep -q 'does not hold exactly eight SHA256 entries' "$T/cb-seven.out" && ok "check-be.sh: a hash list of seven files is refused" || no "check-be.sh: a hash list of seven files is not refused: $(grep 'entries' "$T/cb-seven.out")"
+	# the native CUDA files of the stage (row cuda-native-launch): a stage that carries libcuda.so.1, cuda_launch_probe
+	# and nvptx-compile (stand-ins: FreeBSD ELF copies of sh) is built into a clone, the clone is checked, and every
+	# way the files can be wrong is refused
+	CUDASTAGE=$T/stage-cuda
+	mkcudastage() {	# mkcudastage <files>: the stage of the run plus these stand-ins and a hash list that counts them
+		rm -rf "$CUDASTAGE"; mkdir -p "$CUDASTAGE"; cp "$STAGE"/* "$CUDASTAGE"/
+		for _f in $1; do cp /bin/sh "$CUDASTAGE/$_f"; chmod 755 "$CUDASTAGE/$_f"; done
+		cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+		for _f in $1; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$CUDASTAGE/$_f")" >> "$CUDASTAGE/SHA256.txt"; done
+	}
+	cudamb() {	# cudamb <name> <date>: make-be.sh on a fresh clone with the stage in CUDASTAGE
+		_cn=$1; _cd=$2; shift 2
+		mkclone "$T/$_cn/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/$_cn/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D "$_cd" -m "$CUDASTAGE" -s "$CUDASTAGE/SHA256.txt" "$@" > "$T/$_cn.out" 2>&1
+	}
+	cudacb() {	# cudacb <name> [list]: check-be.sh on that clone
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$T/$1/root" -U -s "${2:-$CUDASTAGE/SHA256.txt}" > "$T/$1-cb.out" 2>&1
+	}
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	cudamb clone-cuda 20990131
+	expect 0 $? "make-be.sh builds the fake clone with the three native CUDA launch files"
+	_cm=$T/clone-cuda/root/boot/modules.nvnative-test
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+		cmp -s "$CUDASTAGE/$_f" "$_cm/$_f" && ok "make-be.sh: $_f is installed" || no "make-be.sh: $_f is not installed"
+	done
+	[ "$(stat -f %Lp "$_cm/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$_cm/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$_cm/libcuda.so.1")" = 444 ] && ok "make-be.sh: the compiler and the probe are 0555, the library 0444" || no "make-be.sh: the modes of the native CUDA files are not 0555, 0555 and 0444"
+	cudacb clone-cuda
+	_cbf=$(grep '^FAIL' "$T/clone-cuda-cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	[ -z "$_cbf" ] && ok "check-be.sh: a clone with the native CUDA launch files passes every check but the comparison with the kit version" || no "check-be.sh on the CUDA clone: $_cbf"
+	grep -q '^ok   the list holds 11 entries (eight and the optional files: libcuda.so.1 cuda_launch_probe nvptx-compile)' "$T/clone-cuda-cb.out" && ok "check-be.sh: the list holds the eight and the three native CUDA entries" || no "check-be.sh: the entry count of the CUDA clone: $(grep 'entries' "$T/clone-cuda-cb.out")"
+	grep -q '^ok   the native CUDA launch files are all staged or none is' "$T/clone-cuda-cb.out" && ok "check-be.sh: the three launch files are all there" || no "check-be.sh: the launch files check: $(grep 'launch files' "$T/clone-cuda-cb.out")"
+	grep -q '^ok   .*nvptx-compile is a FreeBSD-branded ELF' "$T/clone-cuda-cb.out" && ok "check-be.sh: nvptx-compile is checked as a FreeBSD-branded ELF" || no "check-be.sh: nvptx-compile is not checked as an ELF"
+	# check-be.sh refuses: a launch file taken out of the clone, a list that does not count the files, a compiler that is not its hash
+	grep -v 'nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.cuda-short"
+	mv "$_cm/nvptx-compile" "$T/nvptx-compile.away"
+	cudacb clone-cuda "$T/SHA256.cuda-short"
+	grep -q '^FAIL the native CUDA launch files are staged in part: missing nvptx-compile' "$T/clone-cuda-cb.out" && ok "check-be.sh: a clone with the compiler missing is a FAIL that names it" || no "check-be.sh: the partial CUDA clone is not refused: $(grep '^FAIL' "$T/clone-cuda-cb.out" | head -2)"
+	mv "$T/nvptx-compile.away" "$_cm/nvptx-compile"
+	cudacb clone-cuda "$T/SHA256.cuda-short"
+	grep -q '^FAIL the list .* does not hold exactly 11 (eight and' "$T/clone-cuda-cb.out" && ok "check-be.sh: a list that does not count the staged CUDA files is refused" || no "check-be.sh: the uncounted CUDA files are not refused: $(grep 'entries' "$T/clone-cuda-cb.out")"
+	chmod u+w "$_cm/nvptx-compile"; printf 'x' >> "$_cm/nvptx-compile"; chmod 555 "$_cm/nvptx-compile"
+	cudacb clone-cuda
+	grep -q '^FAIL nvptx-compile is [0-9a-f]*, the list says' "$T/clone-cuda-cb.out" && ok "check-be.sh: a compiler that is not its hash is a FAIL" || no "check-be.sh: a changed compiler is not refused: $(grep '^FAIL' "$T/clone-cuda-cb.out" | head -2)"
+	# the memory-only stage (the library and cuda_mem_probe) is accepted and checked: it is the stage of the cuda-mem row
+	mkcudastage 'libcuda.so.1 cuda_mem_probe'
+	cudamb clone-cuda-mem 20990136
+	expect 0 $? "make-be.sh builds the fake clone with the library and the memory probe only"
+	cudacb clone-cuda-mem
+	grep -q '^ok   the native CUDA launch files are all staged or none is' "$T/clone-cuda-mem-cb.out" && ok "check-be.sh: a memory-only clone is not a partial launch stage" || no "check-be.sh: the memory-only clone: $(grep 'launch files\|cuda_mem' "$T/clone-cuda-mem-cb.out")"
+	mkcudastage 'cuda_mem_probe'
+	cudamb clone-cuda-nolib 20990137
+	expect 1 $? "make-be.sh refuses the memory probe without the library"
+	grep -q 'carries cuda_mem_probe but not libcuda.so.1' "$T/clone-cuda-nolib.out" && ok "make-be.sh: the refusal of the memory probe without the library names both" || no "make-be.sh: the memory-probe refusal: $(tail -2 "$T/clone-cuda-nolib.out")"
+	# make-be.sh refuses: a stage with the probe or the compiler and not all three, a list that does not count the
+	# files, a hash that differs, a compiler that is a script
+	mkcudastage 'libcuda.so.1 cuda_launch_probe'
+	cudamb clone-cuda-part 20990132
+	expect 1 $? "make-be.sh refuses a stage that carries the library and the probe but not the compiler"
+	grep -q 'carries libcuda.so.1 cuda_launch_probe but not nvptx-compile: the row cuda-native-launch needs' "$T/clone-cuda-part.out" && ok "make-be.sh: the refusal of a partial stage names the file that is missing" || no "make-be.sh: the partial stage refusal: $(tail -2 "$T/clone-cuda-part.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+	cudamb clone-cuda-uncounted 20990133
+	expect 1 $? "make-be.sh refuses a stage whose hash list does not count the CUDA files it carries"
+	grep -q 'must hold exactly 11 SHA256 lines' "$T/clone-cuda-uncounted.out" && ok "make-be.sh: the refusal says how many lines the list must hold" || no "make-be.sh: the uncounted-list refusal: $(tail -2 "$T/clone-cuda-uncounted.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf 'x' >> "$CUDASTAGE/nvptx-compile"
+	cudamb clone-cuda-hash 20990134
+	expect 1 $? "make-be.sh refuses a staged compiler that is not the hash of the list"
+	grep -q 'nvptx-compile differs from the list' "$T/clone-cuda-hash.out" && ok "make-be.sh: the refusal of a changed compiler names it" || no "make-be.sh: the changed-compiler refusal: $(tail -2 "$T/clone-cuda-hash.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf '#!/bin/sh\necho not an elf\n' > "$CUDASTAGE/nvptx-compile"; chmod 755 "$CUDASTAGE/nvptx-compile"
+	cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$CUDASTAGE/$_f")" >> "$CUDASTAGE/SHA256.txt"; done
+	cudamb clone-cuda-script 20990135
+	expect 1 $? "make-be.sh refuses a staged compiler that is a script and not a FreeBSD ELF"
+	grep -q 'nvptx-compile is not an ELF file' "$T/clone-cuda-script.out" && ok "make-be.sh: the refusal of a script as the compiler says it is not an ELF" || no "make-be.sh: the script-compiler refusal: $(tail -2 "$T/clone-cuda-script.out")"
 	# the clone with the service that loads amdgpu by itself enabled again: check-be.sh must refuse it, naming the
 	# service and the module, and the fixed clone must pass
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=YES > /dev/null
@@ -1702,7 +1866,7 @@ newline"
 	grep -q '"row":"deadman","status":"pass","detail":".*stubbed shutdown .* is used' "$RUN/results.jsonl" 2> /dev/null && ok "G3 control: the same stub on a hand run (onestart) is used (decided: a stub cannot reboot)" || no "G3 control: the stub on a hand run was not used: $(grep '"row":"deadman"' "$RUN/results.jsonl" 2> /dev/null)"
 	if [ -z "$RUN" ]; then no "the rc one-shot made no run directory: $(cat "$T/work.out")"; else
 		st() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "${2:-$RUN}/summary.json" "$1" 2> /dev/null; }
-		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
+		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass cuda-mem:not-available cuda-native-launch:fail uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
 			_r=${_p%%:*}; _w=${_p#*:}; _g=$(st "$_r")
 			[ "$_g" = "$_w" ] && ok "rc one-shot: row $_r is $_w" || no "rc one-shot: row $_r is '${_g:-missing}', wanted $_w"
 		done
@@ -1710,6 +1874,8 @@ newline"
 		_n2=$(st nvrm-s2-memory); case $_n2 in pass | fail) ok "rc one-shot: nvrm-s2-memory ran (status $_n2; the memory probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s2-memory is $_n2" ;; esac
 		_n3=$(st nvrm-s3-channel); case $_n3 in pass | fail) ok "rc one-shot: nvrm-s3-channel ran (status $_n3; the channel probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s3-channel is $_n3" ;; esac
 		_n4=$(st nvrm-s4-launch); case $_n4 in pass | fail) ok "rc one-shot: nvrm-s4-launch ran (status $_n4; the launch probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s4-launch is $_n4" ;; esac
+		_cl=$(rowf "$RUN/summary.json" cuda-native-launch detail)
+		printf '%s' "$_cl" | grep -q 'does not carry libcuda.so.1 cuda_launch_probe nvptx-compile' && ok "rc one-shot: a stage with no native CUDA file makes cuda-native-launch a fail that names the three missing files" || no "rc one-shot: the cuda-native-launch detail is: $_cl"
 		grep -q 'pass .*/mods/nvrm-info is a FreeBSD-branded ELF' "$RUN/nvrm-info.execs" && ok "rc one-shot: the trace checked nvrm-info itself" || no "rc one-shot: nvrm-info is not in nvrm-info.execs"
 		grep -q 'selected_node": "'"$T"'/dev/nvidia1"' "$RUN/gpu-detect.json" && ok "rc one-shot: gpu-detect chose nvidia1 (the BMC and the AMD card excluded)" || no "rc one-shot: gpu-detect did not choose nvidia1"
 		[ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "rc one-shot: testboot-return is called with the normal BE" || no "rc one-shot: testboot-return was not called: $(cat "$T/returned" 2> /dev/null)"
@@ -1849,7 +2015,7 @@ EOF
 	RUN4=$(rcrun "$T/work4" "$T/copyout4" "$T/return" "$T/kfail")
 	reap_stub_children
 	_bad=
-	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan; do
+	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module cuda-mem nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan; do
 		[ "$(st "$_r" "$RUN4")" = not-run ] || _bad="$_bad $_r=$(st "$_r" "$RUN4")"
 	done
 	[ -z "$_bad" ] && ok "rc one-shot: after a failed load every later row is not-run" || no "rc one-shot: after a failed load:$_bad"

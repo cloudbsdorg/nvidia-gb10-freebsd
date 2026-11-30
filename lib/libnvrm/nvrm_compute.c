@@ -377,12 +377,13 @@ nvrm_compute_errmsg(const nvrm_compute *c)
  * previous launch), write the QMD, the parameters and the pushbuffer into
  * it, submit.  With cb0 the constant buffer 0 of the launch is the slot's
  * own and holds the grid, the block and the parameters (nvrm_compute_abi.h);
- * the description's cbufs[0] is replaced.
+ * the description's cbufs[0] is replaced.  The flags are the launch sequence's
+ * (NVRM_CS_LAUNCH_NEW_CODE).
  */
 static int
 launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
     const nvrm_submit_opts *o, int cb0, const void *params, size_t nparams,
-    nvrm_compute_launch_result *r)
+    unsigned flags, nvrm_compute_launch_result *r)
 {
 	nvrm_compute_desc dd;
 	uint8_t qmd[NVRM_CS_QMD_MAX_BYTES], pbuf[CB0_MAX_BYTES];
@@ -438,7 +439,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	    sizeof(err));
 	memset(pb, 0, sizeof(pb));
 	n = c->row->launch_words(c->cls, NVRM_SUBCH_COMPUTE,
-	    base + SLOT_QMD_OFF, pb);
+	    base + SLOT_QMD_OFF, flags, pb);
 	rc = NVRM_OK;
 	if (cb0)
 		rc = nvrm_mem_write(c->mem, (uint64_t)slot * SLOT_BYTES +
@@ -495,7 +496,8 @@ nvrm_compute_launch_desc(nvrm_compute *c, const nvrm_compute_desc *d,
 	rc = check_desc(d, err, sizeof(err));
 	if (rc != NVRM_OK)
 		return (cfail(c, rc, "%s", err));
-	return (launch_slot(c, d, o, 0, NULL, 0, r));
+	/* the code is the caller's: it may be new at every launch */
+	return (launch_slot(c, d, o, 0, NULL, 0, NVRM_CS_LAUNCH_NEW_CODE, r));
 }
 
 int
@@ -546,7 +548,14 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	rc = check_desc(&d, err, sizeof(err));
 	if (rc != NVRM_OK)
 		return (cfail(c, rc, "%s", err));
-	return (launch_slot(c, &d, NULL, 1, p->params, p->param_bytes, NULL));
+	/* the instruction cache is dropped until a launch of this code has
+	 * been submitted; a launch that failed leaves the flag alone */
+	rc = launch_slot(c, &d, NULL, 1, p->params, p->param_bytes,
+	    __atomic_load_n(&k->launched, __ATOMIC_ACQUIRE) ? 0 :
+	    NVRM_CS_LAUNCH_NEW_CODE, NULL);
+	if (rc == NVRM_OK)
+		__atomic_store_n(&k->launched, 1, __ATOMIC_RELEASE);
+	return (rc);
 }
 
 int

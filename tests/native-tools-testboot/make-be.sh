@@ -15,7 +15,14 @@
 #   -m STAGEDIR   the staged build (default $GB10_WORK/logs/native-tools/stage): nvidia_gsp_ga10x_fw.ko,
 #                 nvidia.ko, nvidia-modeset.ko, nvrm-info, libnvrm.so.1, mem_probe, chan_probe and launch_probe, built from
 #                 nvidia-gb10-freebsd main
-#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>
+#                 The native CUDA files are optional in the stage: libcuda.so.1, cuda_mem_probe (row cuda-mem),
+#                 cuda_launch_probe and nvptx-compile (row cuda-native-launch: a CUDA program compiled by our compiler,
+#                 launched through our libcuda on the GPU).  libcuda.so.1, cuda_launch_probe and nvptx-compile go
+#                 together (a stage with the probe or the compiler and not all three is refused; libcuda.so.1 with
+#                 cuda_mem_probe alone is the memory-only stage and is accepted), and a stage with none of them gives
+#                 a boot whose cuda-native-launch row fails and names the missing files (never a skip).
+#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
+#                 for every optional file the stage carries
 #   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
 #                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
 #                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
@@ -119,6 +126,13 @@ FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1
 # a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA).
 # The list is the one of guard.sh (GUARD_FORBID_RE), so the guard, this script and check-be.sh agree on it.
 FORBID_RE=$GUARD_FORBID_RE
+# The native CUDA library, its memory probe, the launch probe and the PTX
+# compiler it drives are optional in the staged build: the memory row runs
+# the memory probe when it is there.  The launch row (cuda-native-launch)
+# needs libcuda.so.1, cuda_launch_probe and nvptx-compile together: a stage
+# that carries one of the three without the others is refused, and a stage
+# that carries none of them makes that row fail with the missing names.
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -264,7 +278,9 @@ done
 # 2. the staged build
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
 [ -f "$SHAFILE" ] || { echo "make-be.sh: no hash list $SHAFILE" >&2; exit 1; }
-[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 8 ] || { echo "make-be.sh: $SHAFILE must hold exactly eight SHA256 lines: $FILES" >&2; exit 1; }
+_want=8
+for _f in $OPTIONAL; do [ -f "$STAGE/$_f" ] && _want=$((_want + 1)); done
+[ "$(grep -c '^SHA256 (' "$SHAFILE")" = "$_want" ] || { echo "make-be.sh: $SHAFILE must hold exactly $_want SHA256 lines (the eight of $FILES plus the optional files of $OPTIONAL that the stage carries)" >&2; exit 1; }
 for _f in $FILES; do
 	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
 	[ -f "$STAGE/$_f" ] || { echo "make-be.sh: missing $STAGE/$_f" >&2; exit 1; }
@@ -295,6 +311,25 @@ if [ -n "$NVKDIR" ]; then
 $NVKFILES
 EOF
 fi
+# The optional files are checked the same way when the stage carries them.
+# the launch row needs the library, the probe and the compiler together: a stage that carries some of the three and
+# not all is refused here, before a boot is spent on it
+# (a memory-only stage, libcuda.so.1 with or without cuda_mem_probe, is a stage of its own and is accepted)
+_have=; _lack=
+for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+	if [ -f "$STAGE/$_f" ]; then _have="$_have $_f"; else _lack="$_lack $_f"; fi
+done
+if [ -f "$STAGE/cuda_launch_probe" ] || [ -f "$STAGE/nvptx-compile" ]; then
+	[ -z "$_lack" ] || { echo "make-be.sh: the stage $STAGE carries${_have} but not${_lack}: the row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile together" >&2; exit 1; }
+fi
+[ ! -f "$STAGE/cuda_mem_probe" ] || [ -f "$STAGE/libcuda.so.1" ] || { echo "make-be.sh: the stage $STAGE carries cuda_mem_probe but not libcuda.so.1: the row cuda-mem needs the library" >&2; exit 1; }
+for _f in $OPTIONAL; do
+	[ -f "$STAGE/$_f" ] || continue
+	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
+	[ "$(sha256 -q "$STAGE/$_f")" = "$_w" ] || { echo "make-be.sh: $STAGE/$_f differs from the list" >&2; exit 1; }
+	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+	echo "native $_f: ${_l#* }"
+done
 
 # 3. the rows that cannot run natively, with their evidence: first line the status, then the detail
 SR=$SCRATCH/static-rows
@@ -515,6 +550,13 @@ $NVKFILES
 EOF
 	run install $ROOTOWN -m 0444 "$NVKDIR/SHA256.txt" "$MODS/nvk/SHA256.txt"
 fi
+# The optional files are installed when the stage carries them.
+for _f in $OPTIONAL; do
+	[ -f "$STAGE/$_f" ] || continue
+	case $_f in cuda_mem_probe | cuda_launch_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
+	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
+	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
+done
 KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 [ ! -e "$KROOT" ] || { echo "make-be.sh: $KROOT already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$KROOT" "$KROOT/repo" "$KROOT/static-rows" "$MNT/usr/local/sbin" "$MNT/usr/local/etc/rc.d" "$MNT/etc/rc.conf.d" "$MNT/var/db"

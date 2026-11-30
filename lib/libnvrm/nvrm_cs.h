@@ -25,6 +25,9 @@
 /* The most dwords a launch sequence takes (the slot's pushbuffer holds 32). */
 #define NVRM_CS_MAX_WORDS	32
 
+#define NVRM_CS_LAUNCH_NEW_CODE	0x1	/* the code is new: drop the
+						   instruction cache too */
+
 typedef struct nvrm_cs_class {
 	const char	*name;
 	const uint32_t	*classes;	/* the classes this row serves: exactly
@@ -33,9 +36,11 @@ typedef struct nvrm_cs_class {
 	uint32_t	qmd_major, qmd_minor, qmd_bytes;
 	/* The pushbuffer of a launch of the QMD at qmd_va on the
 	 * subchannel; returns the number of dwords (at most
-	 * NVRM_CS_MAX_WORDS). */
+	 * NVRM_CS_MAX_WORDS).  With NVRM_CS_LAUNCH_NEW_CODE the launch first
+	 * drops the engine's shader caches: the code at the program address
+	 * may not be what they hold (see nvrm_compute_launch). */
 	unsigned (*launch_words)(uint32_t cls, unsigned subch,
-	    uint64_t qmd_va, uint32_t *w);
+	    uint64_t qmd_va, unsigned flags, uint32_t *w);
 	/* The QMD of a kernel the core has validated: qmd_bytes bytes, zeroed
 	 * by the caller. */
 	void	(*build_qmd)(const nvrm_compute_desc *k, uint32_t *qmd);
@@ -65,6 +70,10 @@ struct nvrm_compute_kernel {
 	char		name[64];
 	struct nvrm_compute_kernel *next;	/* the queue's list of kept kernels */
 	uint32_t	gprs, shared_bytes, param_bytes;
+	int		launched;	/* the engine has run this code since it
+					   was written: a later launch need not
+					   drop the caches (a miss refetches the
+					   code from memory) */
 };
 
 /* The row that serves a class, or NULL when the library has none (a class

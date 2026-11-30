@@ -32,7 +32,7 @@ PLANNED = [
     "load-nvidia_gsp_ga10x_fw", "load-nvidia", "load-nvidia-modeset", "load", "env-loaded",
     "gpu-node", "gpu-detect-native", "root-open", "gpu-verify", "nvidiactl-open", "modeset-open",
     "nvrm-info", "nvrm-info-native", "nvrm-info-no-new-module",
-    "uvm-ioctl-suite", "uvm-owner-probe", "uvm-owner-race", "prime-import", "render-uapi", "nvrm-s2-memory", "nvrm-s3-channel", "nvrm-s4-launch", "nvk-nvrm-vulkan",
+    "uvm-ioctl-suite", "uvm-owner-probe", "uvm-owner-race", "prime-import", "render-uapi", "nvrm-s2-memory", "nvrm-s3-channel", "nvrm-s4-launch", "nvk-nvrm-vulkan", "cuda-mem", "cuda-native-launch",
     "env-after", "env-after-delta", "done",
 ]
 RAN = {"pass", "fail", "error"}

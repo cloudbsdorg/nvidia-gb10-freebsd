@@ -399,6 +399,84 @@ s3_channel_row()
 	return 1
 }
 
+# cuda_launch_missing: the names of the files the cuda-native-launch row needs that the staged build does not carry
+cuda_launch_missing()
+{
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+		[ -f "$MODS/$_f" ] || printf '%s ' "$_f"
+	done
+}
+
+# cuda_launch_eval <probe exit status> <guard_trace line> <its status> <guard_env_delta line> <its status>: the
+# verdict of the cuda-native-launch row from what the run left in $OUT (cuda-native-launch.out is the probe's whole
+# output).  A pass needs every one of: the probe exited 0; it printed no FAIL line and no NOTRUN line; it printed
+# the PASS line of the check of the data for both kernels (saxpy and revblock): a launch that was accepted and a
+# result that was not checked is not a pass; the trace shows that the compiler ran (the nvptx-compile of the stage),
+# every file that ran was a FreeBSD-branded ELF and nothing called kldload; and no module appeared.  Anything else
+# is a fail whose detail says which of these it was.
+cuda_launch_eval()
+{
+	_po=$OUT/cuda-native-launch.out
+	_cp=$(grep -c '^PASS' "$_po" 2> /dev/null); _cp=${_cp:-0}
+	_cf=$(grep -c '^FAIL' "$_po" 2> /dev/null); _cf=${_cf:-0}
+	_cn=$(grep -c '^NOTRUN' "$_po" 2> /dev/null); _cn=${_cn:-0}
+	_why=
+	case $1 in
+	0) ;;
+	124 | 137) _why="$_why the probe was stopped after $nvidia_native_tools_testboot_probe_timeout s (exit $1);" ;;
+	*) _why="$_why the probe exited $1;" ;;
+	esac
+	[ "$_cf" = 0 ] || _why="$_why $_cf FAIL line(s): $(grep '^FAIL' "$_po" | head -3 | tr '\n' ';')"
+	[ "$_cn" = 0 ] || _why="$_why $_cn step(s) not run: $(grep '^NOTRUN' "$_po" | head -2 | tr '\n' ';')"
+	for _k in saxpy revblock; do
+		grep -q "^PASS $_k verify: " "$_po" 2> /dev/null || _why="$_why no PASS line for the check of the data of $_k;"
+	done
+	[ "$3" = 0 ] || _why="$_why exec check: ${2#* };"
+	[ "$5" = 0 ] || _why="$_why module check: ${4#* };"
+	if [ "$3" = 0 ] && ! grep -q '/nvptx-compile is ' "$OUT/cuda-native-launch.execs" 2> /dev/null; then
+		_why="$_why the trace shows no exec of nvptx-compile: the compiler of the stage did not run;"
+	fi
+	if [ -z "$_why" ] && [ "$_cp" -gt 0 ]; then
+		row cuda-native-launch pass "$_cp steps passed, 0 failed, 0 not run: $(grep -E '^PASS (saxpy|revblock) (launch|verify): ' "$_po" | sed 's/^PASS //' | head -4 | tr '\n' ';') compiler: $(grep -m1 '^PASS saxpy compile: ' "$_po" | cut -c1-160)"
+		return 0
+	fi
+	[ "$_cp" -gt 0 ] || _why="$_why no PASS line at all (cuda-native-launch.out);"
+	row cuda-native-launch fail "${_why# }"
+	return 1
+}
+
+# cuda_launch_row: the row cuda-native-launch.  A CUDA program, compiled by our compiler (nvptx-compile), loaded and
+# launched through our libcuda on the real GPU, with no Linux layer: the probe (cuda_launch_probe) compiles two PTX
+# kernels, loads and launches them through libcuda's nvrm provider and checks every element they wrote.  The row is
+# a fail, never a skip, when the staged build lacks libcuda.so.1, the probe or the compiler.  The run is traced (the
+# same trace guard as nvrm-info): every file that ran is a FreeBSD-branded ELF, nothing calls kldload, and no module
+# appears.
+cuda_launch_row()
+{
+	_cm=$(cuda_launch_missing)
+	if [ -n "$_cm" ]; then
+		row cuda-native-launch fail "the staged build does not carry ${_cm% }: stage libcuda.so.1, cuda_launch_probe and nvptx-compile (build-stage-from.sh) and make the boot environment again with make-be.sh"
+		return 1
+	fi
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+		if ! hash_ok "$_f"; then
+			row cuda-native-launch fail "$MODS/$_f is missing or not the hash of $KIT/SHA256.txt"
+			return 1
+		fi
+	done
+	running cuda-native-launch "the launch probe runs on the real GPU with the staged compiler: a panic from here leaves this row last"
+	kldstat -v > "$OUT/cuda-native-launch.kldstat-before" 2>&1
+	( cd "$OUT" && env LD_LIBRARY_PATH="$MODS" CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_PTX_COMPILER="$MODS/nvptx-compile" \
+	    ktrace -i -t cn -f "$OUT/cuda-native-launch.ktrace" \
+	    timeout -k 5 "$nvidia_native_tools_testboot_probe_timeout" "$MODS/cuda_launch_probe" --compiler "$MODS/nvptx-compile" ) > "$OUT/cuda-native-launch.out" 2>&1
+	_lrc=$?
+	kldstat -v > "$OUT/cuda-native-launch.kldstat-after" 2>&1
+	kdump -f "$OUT/cuda-native-launch.ktrace" > "$OUT/cuda-native-launch.kdump" 2>&1
+	_tl=$(guard_trace "$OUT/cuda-native-launch.kdump" "$MODS/cuda_launch_probe" "$OUT/cuda-native-launch.execs"); _ts=$?
+	_dl=$(guard_env_delta "$OUT/cuda-native-launch.kldstat-before" "$OUT/cuda-native-launch.kldstat-after"); _ds=$?
+	cuda_launch_eval "$_lrc" "$_tl" "$_ts" "$_dl" "$_ds"
+}
+
 # s4_launch_row: the S4 launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # launch_probe.txt.  The row is pass when the probe passed every launch step on every GPU; the detail is the
@@ -612,8 +690,27 @@ run_body()
 		else
 			row rm-msg-off pass "the RM message rule of this run is gone again (the value that was in the kernel environment before this run is back, or there is none)"
 		fi
+		# cuda-mem: the memory API of the native CUDA library on the real
+		# GPU.  The probe is optional in the staged build: when it is
+		# there, it runs; when it is not, the row says so.
+		if [ -x "$MODS/cuda_mem_probe" ]; then
+			running cuda-mem "the memory probe of the native CUDA library runs on the real GPU: a panic from here leaves this row last"
+			( cd "$OUT" && env LD_LIBRARY_PATH="$MODS" CUDA_NATIVE_BACKEND=nvrm \
+			    ktrace -i -t cn -f "$OUT/cuda-mem.ktrace" \
+			    "$MODS/cuda_mem_probe" ) > "$OUT/cuda-mem.out" 2>&1
+			_crc=$?
+			_cp=$(grep -c '^PASS' "$OUT/cuda-mem.out" 2> /dev/null); _cf=$(grep -c '^FAIL' "$OUT/cuda-mem.out" 2> /dev/null)
+			if [ "$_crc" = 0 ] && [ "${_cf:-1}" = 0 ] && [ "${_cp:-0}" -gt 0 ]; then
+				row cuda-mem pass "cuda_mem_probe: $_cp steps passed, 0 failed (cuda-mem.out)"
+			else
+				row cuda-mem fail "cuda_mem_probe exit $_crc: ${_cp:-0} passed, ${_cf:-unknown} failed: $(grep '^FAIL' "$OUT/cuda-mem.out" 2> /dev/null | head -3 | tr '\n' ';')"
+			fi
+		else
+			row cuda-mem not-available "the staged build carries no cuda_mem_probe: the native CUDA library is not staged in this kit yet"
+		fi
+		cuda_launch_row || :
 	else
-		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan rm-msg-off; do
+		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan cuda-mem cuda-native-launch rm-msg-off; do
 			grep -q "^{\"row\":\"$_r\"," "$OUT/results.jsonl" || row "$_r" not-run "not reached: a step before it failed (see the rows above)"
 		done
 	fi

@@ -5,7 +5,7 @@
 .Os
 .Sh NAME
 .Nm libcuda
-.Nd native CUDA Driver API device and context subset
+.Nd native CUDA Driver API device, context and memory subset
 .Sh LIBRARY
 libcuda
 .Sh SYNOPSIS
@@ -37,6 +37,46 @@ libcuda
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
 .Ft CUresult
+.Fn cuCtxCreate "CUcontext *pctx" "unsigned int flags" "CUdevice dev"
+.Ft CUresult
+.Fn cuCtxDestroy "CUcontext ctx"
+.Ft CUresult
+.Fn cuCtxSynchronize void
+.Ft CUresult
+.Fn cuMemAlloc "CUdeviceptr *dptr" "size_t bytesize"
+.Ft CUresult
+.Fn cuMemFree "CUdeviceptr dptr"
+.Ft CUresult
+.Fn cuMemAllocHost "void **pp" "size_t bytesize"
+.Ft CUresult
+.Fn cuMemHostAlloc "void **pp" "size_t bytesize" "unsigned int flags"
+.Ft CUresult
+.Fn cuMemFreeHost "void *p"
+.Ft CUresult
+.Fn cuMemcpyHtoD "CUdeviceptr dstDevice" "const void *srcHost" "size_t ByteCount"
+.Ft CUresult
+.Fn cuMemcpyDtoH "void *dstHost" "CUdeviceptr srcDevice" "size_t ByteCount"
+.Ft CUresult
+.Fn cuMemcpyDtoD "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount"
+.Ft CUresult
+.Fn cuMemsetD8 "CUdeviceptr dstDevice" "unsigned char ui" "size_t N"
+.Ft CUresult
+.Fn cuMemsetD32 "CUdeviceptr dstDevice" "unsigned int ui" "size_t N"
+.Ft CUresult
+.Fn cuMemGetInfo "size_t *free" "size_t *total"
+.Ft CUresult
+.Fn cuModuleLoadData "CUmodule *module" "const void *image"
+.Ft CUresult
+.Fn cuModuleLoadDataEx "CUmodule *module" "const void *image" "unsigned int numOptions" "CUjit_option *options" "void **optionValues"
+.Ft CUresult
+.Fn cuModuleUnload "CUmodule hmod"
+.Ft CUresult
+.Fn cuModuleGetFunction "CUfunction *hfunc" "CUmodule hmod" "const char *name"
+.Ft CUresult
+.Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
+.Ft CUresult
+.Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
+.Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
 .Fn cuGetErrorString "CUresult error" "const char **pStr"
@@ -44,6 +84,32 @@ libcuda
 .Fn cuGetProcAddress "const char *symbol" "void **pfn" "int cudaVersion" "cuuint64_t flags"
 .Ft CUresult
 .Fn cuGetProcAddress_v2 "const char *symbol" "void **pfn" "int cudaVersion" "cuuint64_t flags" "CUdriverProcAddressQueryResult *symbolStatus"
+.Ft const char *
+.Fn cudaNativeGetBackendName void
+.Ft const char *
+.Fn cudaNativeDefaultBackend void
+.Ft int
+.Fn cudaNativeProviderKnown "const char *name"
+.Ft unsigned
+.Fn cudaNativeProviderCount void
+.Ft const char *
+.Fn cudaNativeProviderName "unsigned index"
+.Ft int
+.Fn cudaNativeProviderTakesFakeProfiles "const char *name"
+.Ft int
+.Fn cudaNativeProviderHint "const char *name" "char *buffer" "size_t size"
+.Ft int
+.Fn cudaNativeFakeProfileKnown "const char *name" "size_t length"
+.Ft unsigned
+.Fn cudaNativeFakeProfileCount void
+.Ft const char *
+.Fn cudaNativeFakeProfileName "unsigned index"
+.Ft const char *
+.Fn cudaNativeFakeProfileDefault void
+.Ft cudaNativeInitReason
+.Fn cudaNativeInitFailureReason void
+.Ft const char *
+.Fn cudaNativeFailureReason void
 .Sh DESCRIPTION
 The
 .Nm
@@ -58,6 +124,50 @@ is 100, encoding version 0.1.0 as major * 10000 + minor * 100 + patch.
 The C declarations are also enclosed in C++ linkage guards.
 All exported functions have the provisional symbol version
 .Dv CUDA_1.0 .
+.Pp
+The calls that reach the real GPU are the ones of the nvrm provider: the
+device queries
+.Fn cuDeviceGetCount ,
+.Fn cuDeviceGet ,
+.Fn cuDeviceGetName ,
+.Fn cuDeviceGetUuid ,
+.Fn cuDeviceTotalMem
+and
+.Fn cuDeviceGetAttribute ;
+the contexts
+.Fn cuCtxCreate ,
+.Fn cuCtxDestroy
+and
+.Fn cuCtxSynchronize ;
+the allocations
+.Fn cuMemAlloc ,
+.Fn cuMemFree ,
+.Fn cuMemAllocHost ,
+.Fn cuMemHostAlloc
+and
+.Fn cuMemFreeHost ;
+the copies
+.Fn cuMemcpyHtoD ,
+.Fn cuMemcpyDtoH
+and
+.Fn cuMemcpyDtoD ;
+the fills
+.Fn cuMemsetD8
+and
+.Fn cuMemsetD32 ;
+the memory query
+.Fn cuMemGetInfo ;
+and the modules and kernel launches
+.Fn cuModuleLoadData ,
+.Fn cuModuleLoadDataEx ,
+.Fn cuModuleUnload ,
+.Fn cuModuleGetFunction ,
+.Fn cuModuleGetGlobal
+and
+.Fn cuLaunchKernel .
+Every other call of the Driver API is outside this subset: a name that this
+library does not export is not found by
+.Fn cuGetProcAddress .
 .Pp
 .Fn cuInit
 accepts only zero flags and initializes the provider registry once per process.
@@ -80,9 +190,22 @@ An unknown name makes
 .Fn cuInit
 fail with
 .Dv CUDA_ERROR_INVALID_VALUE .
-The nvrm provider is a stub in this release: enumeration returns
-.Dv CUDA_ERROR_NOT_SUPPORTED
-and no device is opened.
+Each provider has one kind, and the kind is what the provider does.
+The fake provider is the synthetic kind: it takes the fake profiles of
+.Ev CUDA_NATIVE_FAKE_PROFILE
+and applies them.
+The nvrm provider is the native kind: it takes no profile, and it discovers
+the devices through the resource manager of libnvrm.
+It loads
+.Li libnvrm.so.1
+when it is first used, so a program that wants only the synthetic devices
+does not need the native library.
+.Ev CUDA_NATIVE_NVRM_LIBRARY
+names the library it loads, for a site that installs it under another name.
+A provider of the synthetic kind that cannot apply a selection is refused, so
+the library never advertises a profile it would not apply; the reason of the
+failure is
+.Dv CUDA_NATIVE_INIT_PROVIDER_ERROR .
 .Pp
 The fake provider defaults to one synthetic GB206 device.
 .Ev CUDA_NATIVE_FAKE_PROFILE
@@ -96,10 +219,158 @@ provides GB206 followed by GB10.
 An unknown or empty profile is an invalid value.
 Fake names, UUIDs, memory sizes, and attributes are test data, not hardware
 measurements.
+.Pp
+The nvrm provider reports what the resource manager reports, and nothing
+else: a name it does not have is a generation with the board decorators the
+manager names, the UUID is the one the manager reports, the size of the
+video memory is the one the manager reports, and an attribute the manager
+does not report stays unavailable.
+Every such attribute returns
+.Dv CUDA_ERROR_NOT_SUPPORTED
+and leaves the destination unchanged.
+When the native library cannot be loaded, or the driver is not there, the
+enumeration returns
+.Dv CUDA_ERROR_NOT_SUPPORTED ;
+the library never reports a device it did not see.
+.Ss Native extension queries
+.Fn cudaNativeGetBackendName
+returns the value of
+.Ev CUDA_NATIVE_BACKEND
+when set, or the library's default provider name otherwise.
+.Fn cudaNativeDefaultBackend
+returns the name of the provider the library selects when the environment
+names none.
+.Fn cudaNativeProviderKnown
+returns nonzero only when its argument names a registered provider.
+.Fn cudaNativeProviderCount
+returns the number of registered providers.
+.Fn cudaNativeProviderName
+returns the name of the provider at the given index, or null past the end of
+the table.
+.Fn cudaNativeProviderTakesFakeProfiles
+returns nonzero only when its argument names a provider that takes the fake
+profiles of
+.Ev CUDA_NATIVE_FAKE_PROFILE ,
+the synthetic GPU profiles and not profiles of any other kind.
+It is how a caller learns that a provider takes fake profiles without knowing
+the provider names.
+The provider kind is the one fact about a provider: the library applies the
+profile selection under the same kind, so the answer of this function cannot
+drift from what the provider does with the variable.
+.Fn cudaNativeProviderInUse
+returns the name of the provider the registry selected, or null before the
+first initialization attempt and after an attempt that named no registered
+provider.
+It is the answer of the library about the provider that is in use: a caller
+that gives advice about a failure names the provider that failed and not the
+name the environment held.
+.Fn cudaNativeProviderHint
+writes into the caller's buffer the advice for a provider that needs
+something this process does not have, and returns nonzero when it wrote the
+whole of it.
+The advice names the provider and the provider to use instead, both of them
+the names the library itself uses.
+It returns zero and writes nothing for a provider that has no advice, for an
+unknown name, for a null buffer or a buffer of no size, and for a buffer
+that is too small to hold the whole advice.
+A truncated advice is not advice: a caller is never told that it wrote one
+when it wrote part of one, and the buffer of the caller keeps what it had.
+.Fn cudaNativeFakeProfileKnown
+returns nonzero only when the specified byte string names a fake profile in the
+library's profile table.
+.Fn cudaNativeFakeProfileCount
+returns the number of listed fake profiles, the ones the library advertises.
+.Fn cudaNativeFakeProfileName
+returns the name of the listed fake profile at the given index, or null past
+the end of the table.
+The listed profiles are the ones
+.Fn cudaNativeFakeProfileCount
+and
+.Fn cudaNativeFakeProfileName
+report;
+.Fn cudaNativeFakeProfileKnown
+accepts every profile in the library's table, listed or not.
+.Fn cudaNativeFakeProfileDefault
+returns the name of the profile the fake provider uses when
+.Ev CUDA_NATIVE_FAKE_PROFILE
+is unset.
+That name is fixed in the loaded library and is the same whatever backend is
+selected.
+.Pp
+.Fn cudaNativeInitFailureReason
+returns why the first initialization attempt of the process failed, as one of
+the
+.Vt cudaNativeInitReason
+values:
+.Dv CUDA_NATIVE_INIT_OK
+when the initialization succeeded,
+.Dv CUDA_NATIVE_INIT_UNKNOWN_PROVIDER
+when the selected backend names no provider,
+.Dv CUDA_NATIVE_INIT_DEVICE_LIMIT
+when more devices are selected than the library exposes,
+.Dv CUDA_NATIVE_INIT_PROVIDER_UNSUPPORTED
+when the provider could not discover its devices,
+.Dv CUDA_NATIVE_INIT_PROVIDER_DEVICE_LIMIT
+when the provider reports more devices than the registry holds, and
+.Dv CUDA_NATIVE_INIT_PROVIDER_ERROR
+when the provider failed for any other reason, and
+.Dv CUDA_NATIVE_INIT_NOT_ATTEMPTED
+when no initialization was attempted yet.
+The reason is the reason of one attempt, and it stays the same for the
+lifetime of the process.
+Read it after
+.Fn cuInit
+has returned.
+Before the first attempt the reason is
+.Dv CUDA_NATIVE_INIT_NOT_ATTEMPTED ,
+which is not a success: a caller that reads it before
+.Fn cuInit
+cannot mistake it for a completed initialization.
+.Pp
+These cuda-native extensions do not initialize a provider.
+.Fn cudaNativeGetBackendName
+reads the calling process's environment when it is called, so its answer
+follows
+.Ev CUDA_NATIVE_BACKEND
+and can change inside one process.
+Provider and profile table membership is fixed by the loaded library and does
+not depend on the environment.
+.Pp
+.Fn cudaNativeFailureReason
+returns the reason of the last failure of the calling thread that named one,
+or an empty string when there is none.
+The reason is per thread: a failure in one thread never names the failure of
+another one.
+A call that succeeds does not clear the reason of an earlier failure; the
+reason of a failure is the one to read right after it.
+.Pp
+Every cuda-native extension is an entry point of this library, so
+.Fn cuGetProcAddress
+and
+.Fn cuGetProcAddress_v2
+resolve it by name like every other exported function.
 .Ss Devices
 Device ordinals are contiguous in their visible enumeration order.
 Invalid ordinals return
 .Dv CUDA_ERROR_INVALID_DEVICE .
+The library exposes at most 64 devices at once.
+The limit counts the visible devices, the selected ones.
+The registry holds at most 128 provider devices.
+A provider that reports more devices than that is an invalid value, and the
+reason of the failure is
+.Dv CUDA_NATIVE_INIT_PROVIDER_DEVICE_LIMIT .
+For that reason the count of the provider is refused before the visibility
+filter is applied, so
+.Ev CUDA_VISIBLE_DEVICES
+cannot lower it.
+No setting of this library changes that count: the provider itself has to
+report at most 128 devices.
+A provider may report more devices than the limit of 64: the devices that no
+filter selects are not exposed.
+Without a filter the visible set is every provider device, so a provider that
+reports more devices than the limit is an invalid value.
+A visibility list that selects more devices than the limit is an invalid value
+too, and not a silently shortened list.
 .Fn cuDeviceGetName
 always terminates the destination and truncates a name to fit.
 .Fn cuDeviceTotalMem
@@ -119,11 +390,20 @@ Otherwise it is a comma-separated sequence of zero-based physical indices or
 UUID selectors of the form
 .Dq GPU-<uuid> .
 Entries filter and reorder the visible list.
-An invalid index ends parsing, so only entries before it are visible, matching
-the public CUDA environment-variable contract.
+An invalid index ends parsing, so only entries before it are visible.
 UUID selectors may be unambiguous prefixes of the canonical UUID text.
 An invalid or ambiguous UUID selector also ends parsing in this implementation.
-Repeated entries are retained.
+A repeated physical device is an invalid entry and ends parsing, so each visible
+ordinal has a distinct device identity.
+When no devices remain visible,
+.Fn cuInit
+returns
+.Dv CUDA_SUCCESS
+and
+.Fn cuDeviceGetCount
+reports zero.
+.Dv CUDA_ERROR_NO_DEVICE
+is not returned for an empty device set.
 MIG selectors are not implemented.
 .Ss Context state
 .Fn cuDevicePrimaryCtxRetain
@@ -145,6 +425,162 @@ returns the visible ordinal associated with that handle, or
 .Dv CUDA_ERROR_INVALID_CONTEXT
 when no active context is current.
 These calls manage user-space state only; they do not submit GPU work.
+.Ss Contexts and memory
+.Fn cuCtxCreate
+creates a context for a device and returns its handle.
+Only
+.Dv CU_CTX_SCHED_AUTO
+is implemented: this library submits no work to the GPU, so a schedule has
+nothing to schedule and a host mapping has nothing to map.
+Any other flag returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+Each context opens what it needs for itself: with the nvrm provider it is an
+RM client and a device of its own, so two contexts of the same device hold
+separate memory.
+.Fn cuCtxDestroy
+destroys a context, frees the memory it still holds and closes what it
+opened.
+Destroying a context that is not one of this library's returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+With the nvrm provider the context is gone whatever the answer, and the answer
+can say that the work of its kernel queue may not have run:
+.Dv CUDA_ERROR_LAUNCH_TIMEOUT
+when launches did not finish, and
+.Dv CUDA_ERROR_LAUNCH_FAILED
+when the channel is dead.
+.Fn cuModuleUnload
+answers the same way for the wait of its kernels, and the module is unloaded
+either way.
+The primary context of a device opens what it needs when it is retained for
+the first time and closes it when it is released for the last time.
+.Pp
+.Fn cuCtxSynchronize
+waits for the work of the calling thread's context.
+A launch of this library is synchronous, so the work is complete when
+.Fn cuLaunchKernel
+returns and there is nothing to wait for; the call returns
+.Dv CUDA_SUCCESS
+when the thread has a context, and
+.Dv CUDA_ERROR_INVALID_CONTEXT
+when it has none.
+.Pp
+The memory calls need a current context; without one they return
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemAlloc
+allocates memory in the video memory of the device of the current context.
+.Fn cuMemAllocHost
+and
+.Fn cuMemHostAlloc
+allocate system memory the caller writes to with ordinary stores.
+.Fn cuMemHostAlloc
+implements no flag: portable, device-mapped, write-combining and
+cache-mapped host memory are not implemented, and a flag returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+The device pointer of an allocation is the address the GPU knows the memory
+by: for the nvrm provider it is a range of the address space of the RM
+client of the context.
+.Fn cuMemFree
+and
+.Fn cuMemFreeHost
+free what the allocation calls made.
+An address that no allocation of the current context holds is an invalid
+value.
+.Pp
+.Fn cuMemcpyHtoD ,
+.Fn cuMemcpyDtoH
+and
+.Fn cuMemcpyDtoD
+copy through the CPU: the memory is mapped into the process and the copy is
+made there.
+There is no copy engine in this library and no work is submitted to the GPU,
+so a copy is not a submission and it does not need a channel.
+A copy that runs over the end of an allocation is an invalid value and
+copies nothing.
+.Fn cuMemsetD8
+fills a range of bytes and
+.Fn cuMemsetD32
+fills a range of 32-bit elements, the count of elements being the count of
+the call.
+.Fn cuMemGetInfo
+reports the size of the video memory of the device of the current context
+and what this library's own allocations hold of it.
+.Pp
+A context and the memory it holds are not safe for concurrent use: use one
+context per thread, or a lock of your own.
+.Ss Modules and kernel launches
+A module is PTX text.
+.Fn cuModuleLoadData
+and
+.Fn cuModuleLoadDataEx
+take a NUL-terminated PTX module and need a current context.
+A cubin or a fat binary is refused with
+.Dv CUDA_ERROR_NOT_SUPPORTED ;
+PTX that does not scan is refused with
+.Dv CUDA_ERROR_INVALID_PTX
+and the line in
+.Fn cudaNativeFailureReason .
+.Fn cuModuleLoadDataEx
+fills the buffer named by
+.Dv CU_JIT_ERROR_LOG_BUFFER
+with the same text; the other JIT options are accepted and ignored.
+.Pp
+The library scans the PTX for the kernels, the layout of the parameters of
+each kernel and the globals of the module.
+The parameters are laid out as the PTX ISA says: each at the next offset
+that is a multiple of its alignment.
+The globals are device memory of the context, zeroed at load and owned by the
+module: freeing one with
+.Fn cuMemFree
+fails;
+.Fn cuModuleGetGlobal
+returns the address and the size.
+A global with an initializer is not supported yet.
+.Pp
+A provider that runs compiled code gets the code from a helper program, the
+PTX compiler of the Mesa fork (PTX to NIR to NAK).
+.Ev CUDA_NATIVE_PTX_TIMEOUT_MS
+sets the time it gets in milliseconds (default 120000), and
+.Ev CUDA_NATIVE_PTX_COMPILER
+names it; the default is
+.Pa /usr/local/libexec/cuda-native/nvptx-compile .
+It is called as
+.Ql nvptx-compile --sm N ,
+reads the PTX on its standard input and writes the compiled kernels on its
+standard output.
+Without it a module load returns
+.Dv CUDA_ERROR_JIT_COMPILER_NOT_FOUND .
+The fake provider needs no compiler, and a launch on it succeeds and runs
+nothing: device memory is unchanged unless a test installs an executor.
+.Pp
+.Fn cuLaunchKernel
+packs the parameters of
+.Fa kernelParams
+(one pointer per parameter of the kernel) or of
+.Fa extra
+(the buffer pointer, the buffer size and the end marker; the size may be
+larger than the parameters, as for a padded struct) into the layout of
+the kernel and runs the launch synchronously.
+The null stream is the only stream.
+A zero dimension, a grid or block dimension over its limit, a block of more
+than 1024 threads, more threads than the
+.Li .maxntid
+of the kernel, a block that is not the
+.Li .reqntid
+shape, a missing or null parameter and a buffer of the wrong size
+return
+.Dv CUDA_ERROR_INVALID_VALUE .
+Static and dynamic shared memory over what the device offers a block return
+.Dv CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES .
+A handle of a module that is unloaded, or whose context is destroyed, returns
+.Dv CUDA_ERROR_INVALID_HANDLE ;
+a function of another context returns
+.Dv CUDA_ERROR_INVALID_CONTEXT ;
+an unknown kernel or global name returns
+.Dv CUDA_ERROR_NOT_FOUND .
+The nvrm provider hands the launch to the compute interface of libnvrm; where
+libnvrm has none, a module load returns
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with that reason.
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and
@@ -174,12 +610,12 @@ returns
 .Dv CUDA_ERROR_INVALID_VALUE
 and sets a supplied query status to
 .Dv CU_GET_PROC_ADDRESS_VERSION_NOT_SUFFICIENT .
-When the requested version predates an entry point, the current form returns
-.Dv CUDA_SUCCESS ,
-sets the function pointer to null, and sets the query status to
-.Dv CU_GET_PROC_ADDRESS_VERSION_NOT_SUFFICIENT ;
-the legacy form returns
-.Dv CUDA_ERROR_NOT_FOUND .
+Every listed entry point is available when querying
+.Dv CUDA_VERSION
+(13000).
+This implementation does not assign historical introduction versions to
+individual entry points; a lower requested version does not by itself suppress
+a table entry.
 An unknown name returns
 .Dv CUDA_ERROR_NOT_FOUND ,
 sets the function pointer to null, and sets a supplied status to
@@ -190,6 +626,9 @@ Every failed entry-point query sets
 .Va *pfn
 to null when that pointer is supplied; the current form also updates a supplied
 .Va symbolStatus .
+The current form accepts a null
+.Va symbolStatus
+when the caller does not need the query result.
 These writes are exceptions to the general unchanged-output rule below.
 .Sh RETURN VALUES
 Functions return
@@ -201,6 +640,8 @@ Unless documented otherwise, output pointers must not be null and are not
 changed on failure.
 .Sh SEE ALSO
 .Xr cuda-native-info 1 ,
+.Xr nvrm 3 ,
+.Xr nvrm_mem 3 ,
 .Xr pthread 3
 .Sh HISTORY
 This clean-room subset first appeared in cuda-native 0.1.0.

@@ -470,8 +470,8 @@ test_wire(void)
 		    NULL, 0), NVRM_E_NOTSUP);
 	}
 	CHECK_EQ(row->qmd_bytes, NVRM_QMD_BYTES);
-	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL, w);
-	CHECK_EQ(n, 13);
+	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL, 0, w);
+	CHECK_EQ(n, 14);
 	CHECK_EQ(nvrm_method_address(w[0]), NVRM_MTHD_SET_OBJECT);
 	CHECK_EQ(nvrm_method_subch(w[0]), NVRM_SUBCH_COMPUTE);
 	CHECK_EQ(w[1], LK_CLASS);
@@ -481,13 +481,27 @@ test_wire(void)
 	CHECK_EQ(nvrm_method_address(w[5]), 0x7b0);
 	CHECK_EQ(w[6], 0);
 	CHECK_EQ(w[7], 0xff000000U);
+	/* every launch drops the data and the constant caches (clc3c0.h:
+	 * INVALIDATE_SHADER_CACHES at 0x21c, bits 4 and 12), before the
+	 * scheduler caches and the QMD */
 	CHECK_EQ(nvrm_method_op(w[8]), NVRM_MTHD_OP_IMMD);
-	CHECK_EQ(nvrm_method_address(w[8]), 0x298);
-	CHECK_EQ(nvrm_method_address(w[9]), 0x2b4);
-	CHECK_EQ(w[10], 0x1234500ULL >> 8);
-	CHECK_EQ(nvrm_method_address(w[11]), 0x2c0);
-	CHECK_EQ(nvrm_method_count(w[11]), NVRM_PCAS_INVALIDATE_COPY_SCHEDULE);
-	CHECK_EQ(nvrm_method_address(w[12]), 0x110);
+	CHECK_EQ(nvrm_method_address(w[8]), 0x21c);
+	CHECK_EQ(nvrm_method_count(w[8]), 0x1010);
+	CHECK_EQ(nvrm_method_op(w[9]), NVRM_MTHD_OP_IMMD);
+	CHECK_EQ(nvrm_method_address(w[9]), 0x298);
+	CHECK_EQ(nvrm_method_address(w[10]), 0x2b4);
+	CHECK_EQ(w[11], 0x1234500ULL >> 8);
+	CHECK_EQ(nvrm_method_address(w[12]), 0x2c0);
+	CHECK_EQ(nvrm_method_count(w[12]), NVRM_PCAS_INVALIDATE_COPY_SCHEDULE);
+	CHECK_EQ(nvrm_method_address(w[13]), 0x110);
+	/* the first launch of code drops the instruction cache too (bit 0) */
+	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL,
+	    NVRM_CS_LAUNCH_NEW_CODE, w);
+	CHECK_EQ(n, 14);
+	CHECK_EQ(nvrm_method_address(w[8]), 0x21c);
+	CHECK_EQ(nvrm_method_count(w[8]), 0x1011);
+	CHECK_EQ(nvrm_method_address(w[9]), 0x298);
+	CHECK_EQ(nvrm_method_address(w[13]), 0x110);
 	/* the class the library names the QMD of is the one this kernel was
 	 * compiled for, and the QMD's own fields sit where the layout says */
 	CHECK_EQ(NVRM_QMD_VERSION_MAJOR, 5);
@@ -1026,6 +1040,8 @@ test_launch(void)
 	}
 	CHECK_EQ(nvrm_fake_chan_counts(r.ch).launches,
 	    2 * 3 * NVRM_COMPUTE_SLOTS);
+	/* each of the two kernels dropped the caches once, at its first launch */
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 2);
 	CHECK_EQ(nvrm_chan_status_get(r.ch, &cs), NVRM_OK);
 	CHECK_EQ(cs.state, NVRM_CHAN_ALIVE);
 	/* a bigger grid, dynamic shared memory, no parameter bytes needed by
@@ -1337,7 +1353,9 @@ test_launch_desc(void)
 	setup();
 	CHECK(rig_up(&r));
 	d = good_desc(&r);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 0);
 	CHECK_EQ(nvrm_compute_launch_desc(r.cx, &d, NULL, &lr), NVRM_OK);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 1);
 	CHECK_EQ(lr.size, sizeof(lr));
 	CHECK_EQ(lr.slot, 0);
 	CHECK(lr.point != 0);
@@ -1347,6 +1365,9 @@ test_launch_desc(void)
 	/* no result wanted */
 	CHECK_EQ(nvrm_compute_launch_desc(r.cx, &d, NULL, NULL), NVRM_OK);
 	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	/* the code of a description is the caller's: every launch drops the
+	 * instruction cache (one more than after the first) */
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 2);
 	/* limits named in the description win over the device's (48 warps):
 	 * 4 warps of 2560 bytes on 64 warps are 16 blocks, the 64 KiB
 	 * configuration (code 17); left 0 they are the device's, code 9 */
@@ -1415,6 +1436,66 @@ test_launch_desc(void)
 		    NVRM_E_RANGE);
 		r.cx->mem->bytes = bytes;
 	}
+	rig_down(&r);
+	teardown();
+}
+
+/*
+ * The GPU's instruction cache is keyed by address.  A kernel destroyed and
+ * another made after it get the same code address (the allocator is first
+ * fit), and a launch of the second runs the first one's code unless the
+ * cache was dropped after the code was written.  The fake engine keeps a
+ * cache as the hardware does: here the second kernel's code is not the
+ * program the fake knows, so an engine that saw it faults the channel; one
+ * that ran the stale code writes the constant and the launch looks fine
+ * (the first native CUDA run: the second kernel of the process wrote
+ * nothing).  A kernel's first launch drops the cache, its later launches
+ * do not, and a launch by description (code the caller owns) always does.
+ */
+static void
+test_icache(void)
+{
+	nvrm_compute_kernel_params p = kernel_params(), other = kernel_params();
+	uint8_t zero[sizeof(nvrm_fake_store_const_code)] = { 0 };
+	nvrm_compute_kernel *a = NULL, *b = NULL, *c = NULL;
+	nvrm_compute_launch_params lp;
+	uint64_t va;
+	kparams kp;
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &a), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, a, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(data_word(&r), PAYLOAD);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 1);
+	/* the same kernel again: its code did not change */
+	CHECK_EQ(nvrm_compute_launch(r.cx, a, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 1);
+	/* a second kernel alive beside it: its first launch drops the caches;
+	 * the first kernel's next launch does not, and the engine fetches its
+	 * code (another address) from the memory */
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &c), NVRM_OK);
+	CHECK(nvrm_compute_kernel_code_va(c) != nvrm_compute_kernel_code_va(a));
+	CHECK_EQ(nvrm_compute_launch(r.cx, c, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, a, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 2);
+	nvrm_compute_kernel_destroy(c);
+	va = nvrm_compute_kernel_code_va(a);
+	nvrm_compute_kernel_destroy(a);
+	/* another program at the same address */
+	other.code = zero;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &other, &b), NVRM_OK);
+	CHECK_EQ(nvrm_compute_kernel_code_va(b), va);
+	CHECK_EQ(nvrm_compute_launch(r.cx, b, &lp), NVRM_E_LOST);
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 3);
+	nvrm_compute_kernel_destroy(b);
 	rig_down(&r);
 	teardown();
 }
@@ -1694,6 +1775,19 @@ test_fake_sequence(void)
 	hmeth(&h, NVRM_CMTHD_LOCAL_WINDOW_A, 0);
 	CHECK(hrun(&r, &h, &err));
 	CHECK_EQ(nvrm_fake_chan_counts(r.ch).launches, 1);
+	/* INVALIDATE_SHADER_CACHES drops the instruction cache only when its
+	 * instruction bit is set */
+	hbuild(&h, H_BIND, qb.va, 0);
+	hput(&h, nvrm_method_immd(NVRM_SUBCH_COMPUTE,
+	    NVRM_CMTHD_INVALIDATE_SHADER_CACHES,
+	    NVRM_INVALIDATE_SHADER_DATA | NVRM_INVALIDATE_SHADER_CONSTANT));
+	CHECK(hrun(&r, &h, &err));
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 0);
+	hput(&h, nvrm_method_immd(NVRM_SUBCH_COMPUTE,
+	    NVRM_CMTHD_INVALIDATE_SHADER_CACHES,
+	    NVRM_INVALIDATE_SHADER_INSTRUCTION));
+	CHECK(hrun(&r, &h, &err));
+	CHECK_EQ(nvrm_fake_chan_counts(r.ch).icache_invals, 1);
 	buf_release(r.cl, &qb);
 	rig_down(&r);
 	teardown();
@@ -2085,6 +2179,7 @@ test_max_params(void)
 	X("launch", test_errmsg_under_lock)			\
 	X("qmd", test_qmd_fits)					\
 	X("launch", test_launch_desc)					\
+	X("launch", test_icache)					\
 	X("launch", test_close_inflight)				\
 	X("launch", test_close_unfinished)				\
 	X("launch", test_close_dead)					\
