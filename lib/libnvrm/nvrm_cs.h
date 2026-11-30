@@ -12,6 +12,7 @@
 #define _NVRM_CS_H_
 
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <nvrm/nvrm_compute.h>
@@ -26,8 +27,9 @@
 
 typedef struct nvrm_cs_class {
 	const char	*name;
-	uint32_t	first_class, last_class;	/* the classes this row
-					   serves, both included */
+	const uint32_t	*classes;	/* the classes this row serves: exactly
+					   these, no range */
+	unsigned	nclasses;
 	uint32_t	qmd_major, qmd_minor, qmd_bytes;
 	/* The pushbuffer of a launch of the QMD at qmd_va on the
 	 * subchannel; returns the number of dwords (at most
@@ -66,11 +68,14 @@ struct nvrm_compute_kernel {
 };
 
 /* The row that serves a class, or NULL when the library has none (a class
- * outside every row's range). */
+ * that is in no row's list). */
 const nvrm_cs_class *nvrm_cs_class_find(uint32_t cls);
-/* The range of classes the rows serve, lowest and highest (for the refusal's
- * message); with one row that is the row's range. */
+/* The lowest and the highest class any row serves (for the tests: a class
+ * below the lowest or above the highest is in no row). */
 uint32_t nvrm_cs_class_lowest(void);
 uint32_t nvrm_cs_class_highest(void);
+/* The classes the rows serve as text, ascending and comma separated (for the refusal's
+ * message); the text is cut to fit len. */
+void nvrm_cs_class_list(char *buf, size_t len);
 
 #endif /* _NVRM_CS_H_ */

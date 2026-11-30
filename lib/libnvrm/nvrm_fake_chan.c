@@ -495,6 +495,12 @@ qmd_ok(const uint32_t *q, uint64_t prog)
 			return (0);
 	if (prog == 0 || (prog % 128) != 0)
 		return (0);
+	/* The fake GPU runs the probe's kernel, which reads the grid, the block
+	 * and one parameter from constant buffer 0 (nvrm_compute_abi.h): a QMD
+	 * with no such buffer is one this fake cannot run, so it refuses it.
+	 * The library's description check does not ask for buffer 0, because
+	 * a kernel of another program need not read it: the two are
+	 * not the same rule on purpose (the fake models this one kernel). */
 	return (nvrm_qmd_get(q, NVRM_QMD_CBUF_VALID(0)) != 0 &&
 	    nvrm_qmd_get(q, NVRM_QMD_CBUF_SIZE(0)) >=
 	    (NVRM_CB0_PARAMS + 12 + NVRM_QMD_CBUF_UNIT_BYTES - 1) /

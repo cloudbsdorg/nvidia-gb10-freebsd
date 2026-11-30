@@ -19,6 +19,7 @@
 #include <sys/param.h>
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "nvrm_cs.h"
@@ -29,7 +30,11 @@
  * smallest one that holds the block's shared memory, the one for the blocks
  * an SM can hold and the largest. */
 static const uint32_t smem_config_kib[] = { 0, 8, 16, 32, 64, 100 };
-#define MAX_WARPS_PER_SM	48
+/* Without a limit from the device: the warps a multiprocessor of the parts
+ * these classes serve holds, and the blocks (the GB10 and GB20x rows of the
+ * family table, nvrm_table.c). */
+#define DEFAULT_WARPS_PER_MP	48
+#define DEFAULT_BLOCKS_PER_MP	24
 
 /* Smallest configuration (in the table's order) that holds bytes * blocks
  * of shared memory; the largest one when none does. */
@@ -65,7 +70,7 @@ smem_hw(unsigned idx)
 static void
 build_qmd_v5(const nvrm_compute_desc *k, uint32_t *q)
 {
-	unsigned warps, per_sm, i, lo, target;
+	unsigned warps, per_sm, i, lo, target, max_warps, max_blocks;
 	uint32_t smem;
 
 	/* the header: version 5.0, a CTA grid, the group NVIDIA's stack uses */
@@ -94,7 +99,16 @@ build_qmd_v5(const nvrm_compute_desc *k, uint32_t *q)
 	smem = (k->smem_bytes + 0xffU) & ~0xffU;
 	nvrm_qmd_set(q, NVRM_QMD_F_SHARED_SIZE, smem >> NVRM_QMD_SHARED_SHIFT);
 	warps = (unsigned)((k->block[0] * k->block[1] * k->block[2] + 31U) / 32U);
-	per_sm = MAX_WARPS_PER_SM / warps;	/* a block has at most 32 warps */
+	max_warps = k->max_warps_per_mp != 0 ? k->max_warps_per_mp :
+	    DEFAULT_WARPS_PER_MP;
+	max_blocks = k->max_blocks_per_mp != 0 ? k->max_blocks_per_mp :
+	    DEFAULT_BLOCKS_PER_MP;
+	/* a block has at most 32 warps; an SM holds at least one block */
+	per_sm = max_warps / warps;
+	if (per_sm > max_blocks)
+		per_sm = max_blocks;
+	if (per_sm == 0)
+		per_sm = 1;
 	lo = smem_pick(smem, 1);
 	target = smem_pick(smem, per_sm);
 	nvrm_qmd_set(q, NVRM_QMD_F_MIN_SM_CONFIG, smem_hw(lo));
@@ -146,11 +160,13 @@ launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, uint32_t *w)
 	return (n);
 }
 
+static const uint32_t qmd5_classes[] = { NVRM_QMD_CLASS_A, NVRM_QMD_CLASS_B };
+
 static const nvrm_cs_class cs_classes[] = {
 	{
 		.name = "QMD 5.0",
-		.first_class = NVRM_QMD_FIRST_CLASS,
-		.last_class = NVRM_QMD_LAST_CLASS,
+		.classes = qmd5_classes,
+		.nclasses = nitems(qmd5_classes),
 		.qmd_major = NVRM_QMD_VERSION_MAJOR,
 		.qmd_minor = NVRM_QMD_VERSION_MINOR,
 		.qmd_bytes = NVRM_QMD_BYTES,
@@ -162,25 +178,54 @@ static const nvrm_cs_class cs_classes[] = {
 const nvrm_cs_class *
 nvrm_cs_class_find(uint32_t cls)
 {
-	unsigned i;
+	unsigned i, j;
 
-	/* the row whose range holds cls
-	 * Time: O(rows).  Space: O(1). */
+	/* the row whose list holds cls: the classes in it, not the ones
+	 * between them
+	 * Time: O(rows * classes).  Space: O(1). */
 	for (i = 0; i < nitems(cs_classes); i++)
-		if (cls >= cs_classes[i].first_class &&
-		    cls <= cs_classes[i].last_class)
-			return (&cs_classes[i]);
+		for (j = 0; j < cs_classes[i].nclasses; j++)
+			if (cs_classes[i].classes[j] == cls)
+				return (&cs_classes[i]);
 	return (NULL);
 }
 
+/* The table lists its classes in ascending order, row after row: the lowest
+ * class is the first of the first row and the highest is the last of the
+ * last (the tests pin both). */
 uint32_t
 nvrm_cs_class_lowest(void)
 {
-	return (cs_classes[0].first_class);
+	return (cs_classes[0].classes[0]);
 }
 
 uint32_t
 nvrm_cs_class_highest(void)
 {
-	return (cs_classes[nitems(cs_classes) - 1].last_class);
+	const nvrm_cs_class *last = &cs_classes[nitems(cs_classes) - 1];
+
+	return (last->classes[last->nclasses - 1]);
+}
+
+void
+nvrm_cs_class_list(char *buf, size_t len)
+{
+	size_t n = 0;
+	unsigned i, j;
+	int r;	/* a negative count is a huge size_t below: cut like the rest */
+
+	if (len == 0)
+		return;
+	buf[0] = '\0';
+	/* Time: O(rows * classes).  Space: O(1). */
+	for (i = 0; i < nitems(cs_classes); i++) {
+		for (j = 0; j < cs_classes[i].nclasses; j++) {
+			r = snprintf(buf + n, len - n, "%s0x%04x",
+			    n == 0 ? "" : ", ", cs_classes[i].classes[j]);
+			/* cut to fit: what fitted is in buf, terminated */
+			if ((size_t)r >= len - n)
+				return;
+			n += (size_t)r;
+		}
+	}
 }

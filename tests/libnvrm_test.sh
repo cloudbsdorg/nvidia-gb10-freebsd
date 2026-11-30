@@ -1285,6 +1285,20 @@ expect_rc "launch_probe --json validates against the schema" $rc 0
 _gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/launch.json" 2>/dev/null)
 [ "$_gpus" = 2 ]; rc=$?
 expect_rc "launch_probe --json holds one entry per GPU" $rc 0
+# more GPUs than the old fixed limit of 16: every one is probed and reported
+_many=discrete; _k=1; while [ $_k -lt 20 ]; do _many="$_many,discrete"; _k=$((_k + 1)); done
+BOOT_LAUNCH_REPEAT=2 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=$_many "$W/launch_probe" --json >"$W/launch-many.json" 2>&1
+rc=$?
+_gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/launch-many.json" 2>/dev/null)
+[ $rc -eq 0 ] && [ "$_gpus" = 20 ]; rc=$?
+expect_rc "launch_probe --json reports all 20 GPUs (no limit of 16)" $rc 0
+# a probe with room for fewer GPUs than there are says so and fails
+cc -I"$L/include" -std=gnu11 -Wall -Wextra -Werror -DMAX_GPUS=2 -o "$W/launch_probe_max2" "$T/launch_probe.c" -L"$O/lib" -lnvrm -lthr >"$W/cc-launch-max2.log" 2>&1
+rc=$?
+expect_rc "launch_probe builds with room for two GPUs" $rc 0
+BOOT_LAUNCH_REPEAT=2 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,discrete,discrete "$W/launch_probe_max2" >"$W/launch-max2.out" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q '^FAIL probe: 3 GPUs enumerated, 2 probed: the other 1 were not covered' "$W/launch-max2.out"; then ok "launch_probe: GPUs beyond its room are a FAIL naming the count, never a quiet pass"; else bad "launch_probe: the truncation was silent or passed (rc=$rc)"; fi
 mkdir -p "$W/bootm"
 BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" BOOT_LAUNCH_PROBE="$W/launch_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootm" "$INFO" "$SCHEMA" >/dev/null 2>&1
 grep -q '^PASS mem_probe: every memory step passed on every GPU' "$W/bootm/results.txt" && grep -q '^PASS gpu 0 .* nothing_left' "$W/bootm/results.txt" && [ -s "$W/bootm/mem_probe.txt" ]; rc=$?
@@ -1879,6 +1893,8 @@ for _mb in device_name chipset_name mp_per_tpc max_warps_per_mp max_blocks_per_m
 	grep -q "$_mb" "$W/nvrm3.txt" && ! grep -q "$_mb()" "$W/nvrm3.txt"; rc=$?
 	expect_rc "nvrm(3) shows the member $_mb, and not as a function call" $rc 0
 done
+grep -q '8 slots of 4864 bytes' "$SRC/README.md" && grep -q 'A slot is 4864 bytes, and the area holds 8 of them' "$L/man/nvrm_compute.3"; rc=$?
+expect_rc "README and nvrm_compute(3) say what a compute queue's launch area holds" $rc 0
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
 cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"

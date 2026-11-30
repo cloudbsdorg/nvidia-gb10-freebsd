@@ -264,6 +264,17 @@ check_open_opts(const nvrm_open_opts *o, nvrm_open_cfg *cfg, char *err,
 	return (NVRM_OK);
 }
 
+/* A limit of the device as the client keeps it: 0 when the device does not
+ * say, and no more than 32 bits (a value beyond them is a bound that no
+ * launch can reach, not a small number). */
+static uint32_t
+limit32(const nvrm_u64 *v)
+{
+	if (!NVRM_HAVE(*v))
+		return (0);
+	return (v->value > UINT32_MAX ? UINT32_MAX : (uint32_t)v->value);
+}
+
 static void
 free_pools(nvrm_client *cl)
 {
@@ -324,6 +335,8 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	cl->vram_size = info->vram_size;
 	cl->wc_cap = info->caps[NVRM_CAPIDX_OS_DEVICE_WC];
 	cl->page_sizes = info->page_sizes;
+	cl->max_warps_per_mp = limit32(&info->max_warps_per_mp);
+	cl->max_blocks_per_mp = limit32(&info->max_blocks_per_mp);
 	cl->host_arm64 = mops->host_arm64();
 	cl->allow_map = cfg.allow_map;
 	rc = mops->client_open(dev->ctx->be, dev->gpu, &cfg, &cl->bc, &vi, err,

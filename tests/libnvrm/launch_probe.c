@@ -54,7 +54,9 @@
 #define SENTINEL	0xdeadbeefU
 #define PAYLOAD		0xc0def00dU
 #define TARGET_OFF	0x40		/* the word the kernel writes, in the data page */
-#define MAX_GPUS	16
+#ifndef MAX_GPUS
+#define MAX_GPUS	NVRM_MAX_GPUS	/* the library's own limit; a test may set less */
+#endif
 #define DETAIL_LEN	PROBE_DETAIL_LEN
 #define WAIT_DEFAULT_NS	(2ULL * 1000 * 1000 * 1000)
 #define REPEAT_DEFAULT	1000ULL
@@ -156,7 +158,7 @@ queue_make(gpu_ctx *g, char *why, size_t whylen)
 	int rc;
 
 	if (g->cx != NULL) {
-		nvrm_compute_close(g->cx);
+		(void)nvrm_compute_close(g->cx);	/* a dead queue is replaced */
 		g->cx = NULL;
 	}
 	rc = nvrm_compute_open(g->cl, NULL, &g->cx);
@@ -303,6 +305,24 @@ launch_once(gpu_ctx *g, nvrm_compute_kernel *k,
 	return (0);
 }
 
+/* A launch and its check, then the kernel is destroyed: a destroy that finds
+ * the launches unfinished is a failure of the step, said in why (the GPU may
+ * still be reading the code). */
+static int
+launch_destroy(gpu_ctx *g, nvrm_compute_kernel *k,
+    const nvrm_compute_launch_params *lp, char *why, size_t len)
+{
+	int rc = launch_once(g, k, lp, why, len);
+	int drc = nvrm_compute_kernel_destroy(k);
+
+	if (rc == 0 && drc != NVRM_OK) {
+		snprintf(why, len, "destroying the kernel after the launch: %s "
+		    "(its launches did not finish)", nvrm_error_id(drc));
+		return (drc);
+	}
+	return (rc);
+}
+
 /* The launch parameters of the probe's kernel: one thread, the target. */
 static nvrm_compute_launch_params
 launch_params(const gpu_ctx *g, kparams *kp)
@@ -402,8 +422,7 @@ step_launch(gpu_ctx *g, const char *name, uint32_t kind, const char *what)
 	    (uintmax_t)nvrm_compute_kernel_code_va(k));
 	lp = launch_params(g, &kp);
 	print_qmd(g, k, &lp);
-	rc = launch_once(g, k, &lp, why, sizeof(why));
-	nvrm_compute_kernel_destroy(k);
+	rc = launch_destroy(g, k, &lp, why, sizeof(why));
 	if (rc != 0) {
 		probe_line(0, name, "%s", why);
 		return (0);
@@ -434,8 +453,7 @@ step_grid(gpu_ctx *g)
 	lp.grid[1] = 2;
 	lp.block[0] = 32;
 	lp.block[1] = 2;
-	rc = launch_once(g, k, &lp, why, sizeof(why));
-	nvrm_compute_kernel_destroy(k);
+	rc = launch_destroy(g, k, &lp, why, sizeof(why));
 	if (rc != 0)
 		return (probe_line(0, "grid", "%s", why));
 	return (probe_line(1, "grid", "8 blocks of 64 threads: the GPU wrote 0x%08x",
@@ -489,7 +507,11 @@ step_repeat(gpu_ctx *g)
 		}
 		lat[done++] = now_ns() - t0;
 	}
-	nvrm_compute_kernel_destroy(k);
+	if (nvrm_compute_kernel_destroy(k) != NVRM_OK && ok) {
+		ok = 0;
+		snprintf(why, sizeof(why), "destroying the kernel after %ju "
+		    "launches: its launches did not finish", (uintmax_t)done);
+	}
 	cur->rep_done = done;
 	if (done != 0) {
 		qsort(lat, (size_t)done, sizeof(*lat), probe_cmp_u64);
@@ -576,8 +598,7 @@ step_bad(gpu_ctx *g)
 		return (probe_line(0, "bad", "the program is not placed: %s",
 		    nvrm_compute_errmsg(g->cx)));
 	lp = launch_params(g, &kp);
-	rc = launch_once(g, k, &lp, why, sizeof(why));
-	nvrm_compute_kernel_destroy(k);
+	rc = launch_destroy(g, k, &lp, why, sizeof(why));
 	if (rc != 0)
 		return (probe_line(0, "bad", "the second channel died (%s) but the "
 		    "first one did not keep launching: %s", dead_text, why));
@@ -589,12 +610,18 @@ step_bad(gpu_ctx *g)
 static int
 step_cleanup(gpu_ctx *g)
 {
+	int closed = NVRM_OK, ok;
+
 	if (g->cx != NULL) {
-		nvrm_compute_close(g->cx);
+		closed = nvrm_compute_close(g->cx);
 		g->cx = NULL;
 	}
 	mem_release(g->cl, &g->data);
-	return (probe_cleanup_line(g->cl));
+	ok = probe_cleanup_line(g->cl);
+	if (closed != NVRM_OK)
+		ok = probe_line(0, "cleanup", "the queue's launches did not "
+		    "finish before it was closed: %s", nvrm_error_id(closed));
+	return (ok);
 }
 
 /* The whole probe of one GPU. */

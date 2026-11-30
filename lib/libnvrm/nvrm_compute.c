@@ -66,6 +66,8 @@ _Static_assert(SLOT_BYTES % NVRM_CS_QMD_ALIGN == 0,
 /* The most the hardware options allow (the numbers NAK's QMD code uses). */
 #define MAX_GPRS	255
 #define MAX_BARRIERS	16
+#define MAX_WARPS_LIMIT	64
+#define MAX_BLOCKS_LIMIT	32
 #define MAX_BLOCK_XY	1024
 #define MAX_BLOCK_Z	64
 #define MAX_GRID_YZ	65535
@@ -149,6 +151,12 @@ check_resources(const nvrm_compute_desc *k, char *err, size_t errlen)
 	if (k->barriers > MAX_BARRIERS)
 		return (refuse(err, errlen, NVRM_E_RANGE, "barriers %u is "
 		    "above %u", k->barriers, MAX_BARRIERS));
+	if (k->max_warps_per_mp > MAX_WARPS_LIMIT ||
+	    k->max_blocks_per_mp > MAX_BLOCKS_LIMIT)
+		return (refuse(err, errlen, NVRM_E_RANGE, "max_warps_per_mp %u "
+		    "and max_blocks_per_mp %u are above %u and %u",
+		    k->max_warps_per_mp, k->max_blocks_per_mp, MAX_WARPS_LIMIT,
+		    MAX_BLOCKS_LIMIT));
 	if (k->smem_bytes > NVRM_COMPUTE_MAX_SMEM)
 		return (refuse(err, errlen, NVRM_E_RANGE, "smem_bytes %u is "
 		    "above %u", k->smem_bytes, NVRM_COMPUTE_MAX_SMEM));
@@ -262,11 +270,14 @@ nvrm_compute_qmd_build(uint32_t cls_compute, const nvrm_compute_desc *k,
 		return (refuse(err, errlen, NVRM_E_INVAL, "the QMD buffer is "
 		    "NULL"));
 	row = nvrm_cs_class_find(cls_compute);
-	if (row == NULL)
+	if (row == NULL) {
+		char known[64];
+
+		nvrm_cs_class_list(known, sizeof(known));
 		return (refuse(err, errlen, NVRM_E_NOTSUP, "the QMD layout of "
 		    "compute class 0x%04x is not implemented: the library "
-		    "knows classes 0x%04x to 0x%04x", cls_compute,
-		    nvrm_cs_class_lowest(), nvrm_cs_class_highest()));
+		    "knows the classes %s", cls_compute, known));
+	}
 	if (qmd_size < row->qmd_bytes)
 		return (refuse(err, errlen, NVRM_E_INVAL, "the QMD buffer "
 		    "holds %zu bytes, the QMD needs %u", qmd_size,
@@ -385,6 +396,17 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	int rc;
 
 	dd = *d;
+	/* what the description leaves to the device is the device's */
+	if (dd.max_warps_per_mp == 0)
+		dd.max_warps_per_mp = c->cl->max_warps_per_mp;
+	if (dd.max_blocks_per_mp == 0)
+		dd.max_blocks_per_mp = c->cl->max_blocks_per_mp;
+	/* a device that reports more than the hardware fields hold is held to
+	 * what the description check allows */
+	if (dd.max_warps_per_mp > MAX_WARPS_LIMIT)
+		dd.max_warps_per_mp = MAX_WARPS_LIMIT;
+	if (dd.max_blocks_per_mp > MAX_BLOCKS_LIMIT)
+		dd.max_blocks_per_mp = MAX_BLOCKS_LIMIT;
 	/* the buffer: the header, the parameters, up to the cbuf unit */
 	csize = (NVRM_CB0_HEADER_BYTES + nparams + NVRM_COMPUTE_CBUF_UNIT - 1) &
 	    ~(size_t)(NVRM_COMPUTE_CBUF_UNIT - 1);
@@ -493,6 +515,9 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	if (k->c != c)
 		return (cfail(c, NVRM_E_INVAL, "the kernel \"%s\" belongs to "
 		    "another queue", k->name));
+	if (!size_ok(p->size, sizeof(*p)))
+		return (cfail(c, NVRM_E_INVAL, "nvrm_compute_launch_params."
+		    "size must be 0 or sizeof(nvrm_compute_launch_params)"));
 	if (p->param_bytes != k->param_bytes)
 		return (cfail(c, NVRM_E_INVAL, "the launch has %zu bytes of "
 		    "parameters, the kernel \"%s\" takes %u", p->param_bytes,
@@ -666,11 +691,13 @@ nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev, nvrm_compute **cp)
 	c->cls = info.subch_class[NVRM_SUBCH_COMPUTE];
 	row = nvrm_cs_class_find(c->cls);
 	if (row == NULL) {
+		char known[64];
+
 		rc = NVRM_E_NOTSUP;
+		nvrm_cs_class_list(known, sizeof(known));
 		snprintf(why, sizeof(why), "the QMD layout of compute class "
-		    "0x%04x is not implemented: the library knows classes "
-		    "0x%04x to 0x%04x", c->cls, nvrm_cs_class_lowest(),
-		    nvrm_cs_class_highest());
+		    "0x%04x is not implemented: the library knows the classes "
+		    "%s", c->cls, known);
 		goto bad_msg;
 	}
 	c->row = row;
@@ -696,19 +723,26 @@ bad_msg:
 	return (nvrm_client_fail(cl, rc, "%s", why));
 }
 
-void
+int
 nvrm_compute_close(nvrm_compute *c)
 {
 	unsigned i;
+	int rc, first = NVRM_OK;
 
 	if (c == NULL)
-		return;
-	/* what is in flight must finish before its memory goes */
+		return (NVRM_OK);
+	/* what is in flight must finish before its memory goes; a wait that
+	 * does not finish is reported, and the queue is closed all the same:
+	 * the channel is destroyed before its memory is freed */
 	/* Time: O(slots).  Space: O(1). */
-	for (i = 0; i < NVRM_COMPUTE_SLOTS; i++)
-		if (c->slot_point[i] != 0)
-			(void)nvrm_chan_wait(c->ch, c->slot_point[i],
-			    NVRM_CHAN_WAIT_DEFAULT_NS);
+	for (i = 0; i < NVRM_COMPUTE_SLOTS; i++) {
+		if (c->slot_point[i] == 0)
+			continue;
+		rc = nvrm_chan_wait(c->ch, c->slot_point[i],
+		    NVRM_CHAN_WAIT_DEFAULT_NS);
+		if (rc != NVRM_OK && first == NVRM_OK)
+			first = rc;
+	}
 	release(c);
 	/* the channel is gone: the code of the kernels that were kept can go */
 	while (c->kept != NULL) {
@@ -720,6 +754,7 @@ nvrm_compute_close(nvrm_compute *c)
 	}
 	(void)pthread_mutex_destroy(&c->lock);
 	free(c);
+	return (first);
 }
 
 /* ---- kernels --------------------------------------------------------------- */
@@ -736,6 +771,12 @@ check_kernel_params(nvrm_compute *c, uint32_t kind,
 	if (p == NULL || p->code == NULL || p->code_bytes == 0)
 		return (cfail(c, NVRM_E_INVAL, "a kernel needs its code and "
 		    "the code's size"));
+	if (!size_ok(p->size, sizeof(*p)))
+		return (cfail(c, NVRM_E_INVAL, "nvrm_compute_kernel_params."
+		    "size must be 0 or sizeof(nvrm_compute_kernel_params)"));
+	if (p->reserved != 0)
+		return (cfail(c, NVRM_E_INVAL, "nvrm_compute_kernel_params."
+		    "reserved must be 0"));
 	if (kind != NVRM_MEM_SYSMEM && kind != NVRM_MEM_VRAM)
 		return (cfail(c, NVRM_E_INVAL, "the kernel's memory is "
 		    "system or video memory, not kind %u", kind));
@@ -848,7 +889,7 @@ nvrm_compute_kernel_code_va(const nvrm_compute_kernel *k)
 	return (k == NULL ? 0 : k->va);
 }
 
-void
+int
 nvrm_compute_kernel_destroy(nvrm_compute_kernel *k)
 {
 	nvrm_compute *c;
@@ -856,7 +897,7 @@ nvrm_compute_kernel_destroy(nvrm_compute_kernel *k)
 	int rc;
 
 	if (k == NULL)
-		return;
+		return (NVRM_OK);
 	c = k->c;
 	/* a launch in flight is reading the code */
 	(void)pthread_mutex_lock(&c->lock);
@@ -869,11 +910,12 @@ nvrm_compute_kernel_destroy(nvrm_compute_kernel *k)
 	if (rc == NVRM_OK) {
 		kernel_release(k);
 		free(k);
-		return;
+		return (NVRM_OK);
 	}
 	(void)pthread_mutex_lock(&c->lock);
 	k->next = c->kept;
 	c->kept = k;
 	c->leaked++;
 	(void)pthread_mutex_unlock(&c->lock);
+	return (rc);
 }

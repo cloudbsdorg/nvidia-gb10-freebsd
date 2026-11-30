@@ -566,6 +566,9 @@ struct nvrm_client {
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;
 	nvrm_u64	max_page_size;
+	/* The warps and the blocks a multiprocessor holds (0 when the device
+	 * does not say): the compute QMD's occupancy is built with them. */
+	uint32_t	max_warps_per_mp, max_blocks_per_mp;
 	int		host_arm64;
 	int		allow_map;
 	nvrm_owner	owner;

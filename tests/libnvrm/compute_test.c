@@ -30,6 +30,8 @@
 #include "t.h"
 #include "fault_calloc.h"
 
+#define CLASS_A		0xcdc0U	/* BLACKWELL_COMPUTE_A */
+#define CLASS_B		0xcec0U	/* BLACKWELL_COMPUTE_B */
 #define TARGET_OFF	0x40
 #define SENTINEL	0xdeadbeefU
 #define PAYLOAD		0xc0def00dU
@@ -109,6 +111,19 @@ setup(void)
 
 	setenv("NVRM_BACKEND", "fake", 1);
 	setenv("NVRM_FAKE_PROFILE", "discrete", 1);
+	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	nvrm_fake_chan_manual(0);
+	nvrm_fake_chan_lag(0);
+}
+
+/* The same, with the profile the caller set in NVRM_FAKE_PROFILE. */
+static void
+setup_keep_profile(void)
+{
+	nvrm_enum_opts o = { .backend = "fake" };
+	char err[200];
+
+	setenv("NVRM_BACKEND", "fake", 1);
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
 	nvrm_fake_chan_manual(0);
 	nvrm_fake_chan_lag(0);
@@ -392,6 +407,9 @@ test_qmd_smem(void)
 		{ 1024, 33, 3, 9, 26 },
 		/* 8 KiB: one block fits the 8 KiB configuration */
 		{ 8192, 1024, 3, 3, 26 },
+		/* 8 KiB, a warp: 24 blocks want 192 KiB, but the largest
+		 * configuration (100 KiB) holds 12 of them: the largest */
+		{ 8192, 32, 3, 26, 26 },
 	};
 	uint8_t qmd[NVRM_CS_QMD_MAX_BYTES];
 	unsigned i;
@@ -420,6 +438,37 @@ test_wire(void)
 	CHECK(row != NULL);
 	CHECK(nvrm_cs_class_find(nvrm_cs_class_lowest() - 1) == NULL);
 	CHECK(nvrm_cs_class_find(nvrm_cs_class_lowest()) == row);
+	/* the table serves two classes, exactly: not the ones between them */
+	CHECK_EQ(nvrm_cs_class_lowest(), CLASS_A);	/* the list is ascending: the first */
+	CHECK_EQ(nvrm_cs_class_highest(), CLASS_B);
+	CHECK(nvrm_cs_class_find(CLASS_A) == row);
+	CHECK(nvrm_cs_class_find(CLASS_B) == row);
+	CHECK(nvrm_cs_class_find(CLASS_A + 1) == NULL);
+	CHECK(nvrm_cs_class_find(CLASS_A + 2) == NULL);
+	CHECK(nvrm_cs_class_find(0xce00) == NULL);
+	CHECK(nvrm_cs_class_find(CLASS_B - 1) == NULL);
+	CHECK(nvrm_cs_class_find(CLASS_B + 1) == NULL);
+	{
+		char list[64];
+
+		nvrm_cs_class_list(list, sizeof(list));
+		CHECK_STR(list, "0xcdc0, 0xcec0");
+		/* a short place is cut, never overrun; none is no place */
+		memset(list, 'q', sizeof(list));
+		nvrm_cs_class_list(list, 8);
+		CHECK_EQ(strlen(list), 7);
+		memset(list, 'q', sizeof(list));
+		nvrm_cs_class_list(list, 0);
+		CHECK_EQ(list[0], 'q');
+	}
+	/* a class between the two is refused by the QMD build and by a queue */
+	{
+		uint8_t q[NVRM_CS_QMD_MAX_BYTES];
+		nvrm_compute_desc d = good_desc(NULL);
+
+		CHECK_EQ(nvrm_compute_qmd_build(CLASS_A + 1, &d, q, sizeof(q),
+		    NULL, 0), NVRM_E_NOTSUP);
+	}
 	CHECK_EQ(row->qmd_bytes, NVRM_QMD_BYTES);
 	n = row->launch_words(LK_CLASS, NVRM_SUBCH_COMPUTE, 0x1234500ULL, w);
 	CHECK_EQ(n, 13);
@@ -632,7 +681,7 @@ test_qmd_refusals(void)
 	/* a class above the rows is no more served than one below them */
 	CHECK_EQ(nvrm_compute_qmd_build(nvrm_cs_class_highest() + 1, &k, qmd,
 	    sizeof(qmd), err, sizeof(err)), NVRM_E_NOTSUP);
-	CHECK(strstr(err, "knows classes") != NULL);
+	CHECK(strstr(err, "knows the classes 0xcdc0, 0xcec0") != NULL);
 	CHECK_EQ(nvrm_compute_qmd_build(0xffff, &k, qmd, sizeof(qmd), NULL, 0),
 	    NVRM_E_NOTSUP);
 	CHECK(nvrm_cs_class_find(nvrm_cs_class_highest()) != NULL);
@@ -690,6 +739,9 @@ test_open(void)
 	CHECK_EQ(info.qmd_bytes, NVRM_QMD_BYTES);
 	CHECK_EQ(info.slots, NVRM_COMPUTE_SLOTS);
 	CHECK_EQ(info.cls_gpfifo, NVRM_FAKE_CLASS_GPFIFO);
+	/* the README and nvrm_compute(3) say 8 slots of 4864 bytes */
+	CHECK_EQ(info.slots, 8);
+	CHECK_EQ(info.slot_bytes, 4864);
 	CHECK_EQ(info.subch_class[NVRM_SUBCH_COMPUTE], NVRM_FAKE_CLASS_COMPUTE);
 	CHECK(info.area_va != 0 && (info.area_va % NVRM_QMD_ALIGN) == 0);
 	CHECK(info.sem_va != 0);
@@ -715,14 +767,17 @@ test_open(void)
 	CHECK_EQ(st.live_channels, 0);
 	/* the same on every compute class the fake can be told to grant */
 	for (i = 0; i < 2; i++) {
-		nvrm_fake_chan_compute_class(i == 0 ? NVRM_FAKE_CLASS_COMPUTE :
-		    0xcec0);
+		uint32_t want = i == 0 ? NVRM_FAKE_CLASS_COMPUTE : CLASS_A;
+
+		nvrm_fake_chan_compute_class(want);
 		CHECK_EQ(nvrm_compute_open(cl, NULL, &c), NVRM_OK);
 		CHECK_EQ(nvrm_compute_info_get(c, &info), NVRM_OK);
-		CHECK_EQ(info.cls_compute, i == 0 ? NVRM_FAKE_CLASS_COMPUTE :
-		    0xcec0);
+		CHECK_EQ(info.cls_compute, want);
+		CHECK_EQ(c->cls, want);
 		nvrm_compute_close(c);
 	}
+	/* the two are two classes */
+	CHECK(CLASS_A != NVRM_FAKE_CLASS_COMPUTE);
 	nvrm_fake_chan_compute_class(0);
 	nvrm_client_close(cl);
 	teardown();
@@ -1022,7 +1077,9 @@ test_launch(void)
 	teardown();
 }
 
-/* A queue on the other class of the table launches too. */
+/* A queue on the other class of the table (the one the fake does not grant
+ * by default) launches too: the class the queue holds, the class in the
+ * launch methods and the launch itself are that class's. */
 static void
 test_launch_class(void)
 {
@@ -1033,13 +1090,16 @@ test_launch_class(void)
 	rig r;
 
 	setup();
-	nvrm_fake_chan_compute_class(nvrm_cs_class_highest());
+	CHECK(CLASS_A != NVRM_FAKE_CLASS_COMPUTE);
+	nvrm_fake_chan_compute_class(CLASS_A);
 	CHECK(rig_up(&r));
 	kp.target = r.data.va + TARGET_OFF;
 	kp.value = PAYLOAD;
 	lp = launch_params(&kp);
 	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
-	CHECK_EQ(r.cx->cls, nvrm_cs_class_highest());
+	CHECK_EQ(r.cx->cls, CLASS_A);
+	/* the fake engine refuses a SET_OBJECT that names a class other than
+	 * the one it granted: a launch that completes named this class */
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
 	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
 	CHECK_EQ(data_word(&r), PAYLOAD);
@@ -1287,6 +1347,27 @@ test_launch_desc(void)
 	/* no result wanted */
 	CHECK_EQ(nvrm_compute_launch_desc(r.cx, &d, NULL, NULL), NVRM_OK);
 	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	/* limits named in the description win over the device's (48 warps):
+	 * 4 warps of 2560 bytes on 64 warps are 16 blocks, the 64 KiB
+	 * configuration (code 17); left 0 they are the device's, code 9 */
+	{
+		uint8_t qmd[NVRM_CS_QMD_MAX_BYTES];
+		nvrm_compute_desc dl = good_desc(&r);
+
+		dl.block[0] = 128;
+		dl.smem_bytes = 2560;
+		CHECK_EQ(nvrm_compute_launch_desc(r.cx, &dl, NULL, &lr), NVRM_OK);
+		CHECK_EQ(nvrm_mem_read(r.cx->mem, lr.qmd_va - r.cx->va, qmd,
+		    NVRM_QMD_BYTES), NVRM_OK);
+		CHECK_EQ(qget(qmd, NVRM_QMD_F_TARGET_SM_CONFIG), 9);
+		dl.max_warps_per_mp = 64;
+		dl.max_blocks_per_mp = 32;
+		CHECK_EQ(nvrm_compute_launch_desc(r.cx, &dl, NULL, &lr), NVRM_OK);
+		CHECK_EQ(nvrm_mem_read(r.cx->mem, lr.qmd_va - r.cx->va, qmd,
+		    NVRM_QMD_BYTES), NVRM_OK);
+		CHECK_EQ(qget(qmd, NVRM_QMD_F_TARGET_SM_CONFIG), 17);
+		CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	}
 	/* refusals: no queue, a result of a bad size, a bad description */
 	CHECK_EQ(nvrm_compute_launch_desc(NULL, &d, NULL, &lr), NVRM_E_INVAL);
 	lr.size = 9;
@@ -1358,8 +1439,10 @@ test_close_inflight(void)
 	nvrm_fake_chan_manual(1);
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
 	drain(&r);
-	nvrm_compute_kernel_destroy(k);
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_OK);
 	CHECK_EQ(r.cx->leaked, 0);
+	CHECK_EQ(nvrm_compute_kernel_destroy(NULL), NVRM_OK);
+	CHECK_EQ(nvrm_compute_close(NULL), NVRM_OK);
 	rig_down(&r);
 	teardown();
 }
@@ -1386,15 +1469,17 @@ test_close_unfinished(void)
 	CHECK_EQ(nvrm_client_stats_get(r.cl, &st0), NVRM_OK);
 	nvrm_fake_chan_manual(1);
 	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
-	/* the engine never runs: the wait of the destroy times out */
-	nvrm_compute_kernel_destroy(k);
+	/* the engine never runs: the wait of the destroy times out, and the
+	 * caller is told that the GPU may still read the code */
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_E_TIMEOUT);
 	CHECK_EQ(r.cx->leaked, 1);
 	CHECK_EQ(nvrm_client_stats_get(r.cl, &st), NVRM_OK);
 	CHECK_EQ(st.live_mem, st0.live_mem);
 	CHECK_EQ(st.live_reservations, st0.live_reservations);
 	CHECK_EQ(nvrm_fake_chan_counts(r.ch).launches, 0);
-	/* the queue closes: its channel is gone before its memory is */
-	nvrm_compute_close(r.cx);
+	/* the queue closes: its channel is gone before its memory is, and the
+	 * work that never ran is reported, not hidden */
+	CHECK_EQ(nvrm_compute_close(r.cx), NVRM_E_TIMEOUT);
 	r.cx = NULL;
 	CHECK_EQ(nvrm_client_stats_get(r.cl, &st), NVRM_OK);
 	CHECK_EQ(st.live_channels, 0);
@@ -1741,6 +1826,247 @@ test_fake_unbound(void)
 	teardown();
 }
 
+/* A queue whose channel died while a launch was in flight is closed all the
+ * same, and says so. */
+static void
+test_close_dead(void)
+{
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	nvrm_compute_launch_params lp;
+	nvrm_client_stats st = { .size = sizeof(st) };
+	kparams kp;
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	nvrm_fake_chan_manual(1);
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	nvrm_fake_chan_fault(r.ch, 21);
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_E_LOST);
+	CHECK_EQ(nvrm_compute_close(r.cx), NVRM_E_LOST);
+	r.cx = NULL;
+	CHECK_EQ(nvrm_client_stats_get(r.cl, &st), NVRM_OK);
+	CHECK_EQ(st.live_channels, 0);
+	rig_down(&r);
+	teardown();
+}
+
+/* The occupancy in the QMD: the target shared memory configuration is for as
+ * many blocks as the multiprocessor holds, by its warps and by its blocks. */
+static void
+test_qmd_occupancy(void)
+{
+	static const struct {
+		uint32_t smem, thr, warps, blocks;
+		unsigned target;
+		const char *why;
+	} t[] = {
+		/* 4 warps, 2560 bytes: 48/4 = 12 blocks want 30 KiB (the 32
+		 * KiB configuration, code 9); 64/4 = 16 want 40 KiB (64 KiB,
+		 * code 17) */
+		{ 2560, 128, 0, 0, 9, "defaults: 48 warps" },
+		{ 2560, 128, 48, 24, 9, "48 warps, as the defaults" },
+		{ 2560, 128, 64, 24, 17, "64 warps (GB100)" },
+		/* 1 warp, 1280 bytes: the 24 blocks of the default want 30 KiB
+		 * (code 9); 32 blocks want 40 KiB (code 17); 8 blocks want
+		 * 10 KiB (16 KiB, code 5) */
+		{ 1280, 32, 0, 0, 9, "defaults: 24 blocks" },
+		{ 1280, 32, 64, 32, 17, "32 blocks" },
+		{ 1280, 32, 64, 8, 5, "8 blocks" },
+		/* a block of 32 warps on an SM of 16: one block at least */
+		{ 2048, 1024, 16, 24, 3, "no fewer than one block" },
+	};
+	uint8_t qmd[NVRM_CS_QMD_MAX_BYTES];
+	nvrm_compute_desc k;
+	unsigned i;
+
+	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		k = good_desc(NULL);
+		k.smem_bytes = t[i].smem;
+		k.block[0] = t[i].thr;
+		k.max_warps_per_mp = t[i].warps;
+		k.max_blocks_per_mp = t[i].blocks;
+		CHECK_EQ(nvrm_compute_qmd_build(CLASS_A, &k, qmd, sizeof(qmd),
+		    NULL, 0), NVRM_OK);
+		if (qget(qmd, NVRM_QMD_F_TARGET_SM_CONFIG) != t[i].target)
+			printf("(occupancy case: %s)\n", t[i].why);
+		CHECK_EQ(qget(qmd, NVRM_QMD_F_TARGET_SM_CONFIG), t[i].target);
+	}
+	/* the limits are checked at the exact boundary */
+	k = good_desc(NULL);
+	k.max_warps_per_mp = 64;
+	k.max_blocks_per_mp = 32;
+	CHECK_EQ(nvrm_compute_qmd_build(CLASS_B, &k, qmd, sizeof(qmd), NULL, 0),
+	    NVRM_OK);
+	k.max_warps_per_mp = 65;
+	CHECK_EQ(nvrm_compute_qmd_build(CLASS_B, &k, qmd, sizeof(qmd), NULL, 0),
+	    NVRM_E_RANGE);
+	k.max_warps_per_mp = 64;
+	k.max_blocks_per_mp = 33;
+	CHECK_EQ(nvrm_compute_qmd_build(CLASS_B, &k, qmd, sizeof(qmd), NULL, 0),
+	    NVRM_E_RANGE);
+}
+
+/* A launch of a queue builds its QMD with the device's limits: the same
+ * kernel on the GB100 fake (64 warps) and on the default fake (48). */
+static uint32_t force_blocks;	/* the client's block limit, when a test sets one */
+
+static uint32_t
+queue_target_config(const char *profile)
+{
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	nvrm_compute_launch_params lp;
+	uint8_t qmd[NVRM_CS_QMD_MAX_BYTES];
+	nvrm_compute_launch_result lr = { 0 };
+	uint32_t cfg = 0;
+	kparams kp;
+	rig r;
+
+	setenv("NVRM_FAKE_PROFILE", profile, 1);
+	setup_keep_profile();
+	CHECK(rig_up(&r));
+	if (force_blocks != 0)
+		r.cl->max_blocks_per_mp = force_blocks;
+	p.shared_bytes = 2560;
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	lp.block[0] = 128;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(nvrm_compute_info_get(r.cx, &(nvrm_compute_info){ 0 }), NVRM_OK);
+	(void)lr;
+	CHECK_EQ(nvrm_mem_read(r.cx->mem, 0, qmd, NVRM_QMD_BYTES), NVRM_OK);
+	cfg = (uint32_t)qget(qmd, NVRM_QMD_F_TARGET_SM_CONFIG);
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_OK);
+	rig_down(&r);
+	teardown();
+	return (cfg);
+}
+
+static void
+test_queue_occupancy(void)
+{
+	/* a device that reports more than the hardware holds is held to 64
+	 * warps and 32 blocks: 1000 of each is the 64-warp result */
+	{
+		nvrm_fake_inject_value(NVRM_P_MAX_WARPS_PER_MP, 1000);
+		CHECK_EQ(queue_target_config("discrete"), 17);
+		force_blocks = 1000;
+		CHECK_EQ(queue_target_config("discrete"), 17);
+		force_blocks = 0;
+		nvrm_fake_inject_clear();
+	}
+	CHECK_EQ(queue_target_config("gb100"), 17);
+	CHECK_EQ(queue_target_config("discrete"), 9);
+}
+
+/* The structures of the kernel and the launch carry their size. */
+static void
+test_param_sizes(void)
+{
+	/* CPD-OFF -- the rig set-up every launch test repeats, kept inline so each test reads alone */
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	nvrm_compute_launch_params lp;
+	nvrm_client_stats st0 = { .size = sizeof(st0) }, st = { .size = sizeof(st) };
+	kparams kp;
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	/* CPD-ON */
+	CHECK_EQ(nvrm_client_stats_get(r.cl, &st0), NVRM_OK);
+	/* a size that is neither 0 nor this version's is refused, and the
+	 * boundaries (one less, one more) are refused too */
+	p.size = sizeof(p) - 1;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_compute_errmsg(r.cx), "nvrm_compute_kernel_params.size") != NULL);
+	p.size = sizeof(p) + 1;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_INVAL);
+	p.size = sizeof(p);
+	p.reserved = 1;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_compute_errmsg(r.cx), "reserved") != NULL);
+	p.reserved = 0;
+	CHECK(k == NULL);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	lp.size = sizeof(lp) - 1;
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_compute_errmsg(r.cx), "nvrm_compute_launch_params.size") != NULL);
+	lp.size = sizeof(lp) + 1;
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_E_INVAL);
+	lp.size = sizeof(lp);
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(data_word(&r), PAYLOAD);
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_OK);
+	/* the refusals made nothing */
+	CHECK_EQ(nvrm_client_stats_get(r.cl, &st), NVRM_OK);
+	CHECK_EQ(st.live_mem, st0.live_mem);
+	rig_down(&r);
+	teardown();
+}
+
+/* The largest parameter buffer fits the constant buffer of a slot, to the
+ * byte, and one byte more is refused: nothing is written past a slot. */
+static void
+test_max_params(void)
+{
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	nvrm_compute_launch_params lp;
+	static uint8_t big[NVRM_COMPUTE_PARAM_MAX + 1];
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	memset(big, 0x5c, sizeof(big));
+	p.param_bytes = NVRM_COMPUTE_PARAM_MAX;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	memset(&lp, 0, sizeof(lp));
+	lp.grid[0] = lp.grid[1] = lp.grid[2] = 1;
+	lp.block[0] = lp.block[1] = lp.block[2] = 1;
+	lp.params = big;
+	lp.param_bytes = NVRM_COMPUTE_PARAM_MAX;
+	/* the probe's kernel reads its target and value from the first 12
+	 * bytes; the rest of the buffer is the 0x5c pattern, and slot 1 holds
+	 * a guard pattern the launch of slot 0 must leave alone */
+	{
+		kparams kp = { .target = r.data.va + TARGET_OFF,
+		    .value = PAYLOAD };
+		uint8_t guard[64], after[64];
+		nvrm_compute_info ci = { 0 };
+
+		memcpy(big, &kp, sizeof(kp));
+		CHECK_EQ(nvrm_compute_info_get(r.cx, &ci), NVRM_OK);
+		memset(guard, 0xa7, sizeof(guard));
+		CHECK_EQ(nvrm_mem_write(r.cx->mem, ci.slot_bytes, guard,
+		    sizeof(guard)), NVRM_OK);
+		CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+		CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+		CHECK_EQ(data_word(&r), PAYLOAD);
+		CHECK_EQ(nvrm_mem_read(r.cx->mem, ci.slot_bytes, after,
+		    sizeof(after)), NVRM_OK);
+		CHECK(memcmp(guard, after, sizeof(guard)) == 0);
+	}
+	CHECK_EQ(nvrm_compute_kernel_destroy(k), NVRM_OK);
+	p.param_bytes = NVRM_COMPUTE_PARAM_MAX + 1;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_RANGE);
+	rig_down(&r);
+	teardown();
+}
+
 #define LIST(X, N)							\
 	X("qmd", test_qmd_golden)					\
 	X("qmd", test_qmd_fields)					\
@@ -1761,6 +2087,11 @@ test_fake_unbound(void)
 	X("launch", test_launch_desc)					\
 	X("launch", test_close_inflight)				\
 	X("launch", test_close_unfinished)				\
+	X("launch", test_close_dead)					\
+	X("qmd", test_qmd_occupancy)					\
+	X("qmd", test_queue_occupancy)				\
+	X("launch", test_param_sizes)					\
+	X("launch", test_max_params)					\
 	X("fake", test_fake_engine)					\
 	X("fake", test_fake_sequence)					\
 	X("fake", test_fake_program)					\

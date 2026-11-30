@@ -967,8 +967,8 @@ The class list of the device is read whole, as many entries as the RM's own clas
 holds (200 in this RM version); a device that lists more is refused by name, with both numbers,
 never cut.
 Compute launches are `nvrm_compute_*` (`nvrm_compute(3)`), on top of the channel calls and the same
-for every backend: a compute context holds a page of system memory with the QMD and the pushbuffer of
-each launch, and a launch binds the channel's compute class to its subchannel, sets the compute state
+for every backend: a compute context owns a launch area of system memory, 8 slots of 4864 bytes (the QMD
+and the pushbuffer of a launch in the first 512 bytes of a slot, then its constant buffer 0), and a launch binds the channel's compute class to its subchannel, sets the compute state
 the class needs, and schedules the QMD. The QMD layout and the launch sequence of a compute class are
 one row of a table (`nvrm_cs_tab.c`); the row there serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
 `nvrm/nvrm_compute_abi.h` (grid at 0x00, block at 0x0c, parameters at 0x20), the one the PTX compiler

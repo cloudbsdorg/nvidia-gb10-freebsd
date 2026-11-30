@@ -75,12 +75,21 @@ typedef struct nvrm_compute_desc {
 					   at most 1024 in all, none 0 */
 	uint32_t	grid[3];	/* blocks: x, y and z (y and z at most
 					   65535), none 0 */
+	/* The most warps and the most blocks one multiprocessor holds, from
+	 * nvrm_device_info (max_warps_per_mp, max_blocks_per_mp): the QMD
+	 * names the shared memory configuration for as many blocks as fit.
+	 * 0 means the limits of the class's row (the queue's own launches
+	 * use the device's).  At most 64 warps and 32 blocks. */
+	uint32_t	max_warps_per_mp;
+	uint32_t	max_blocks_per_mp;
 	uint32_t	ncbufs;		/* 0 .. NVRM_COMPUTE_MAX_CBUFS */
 	nvrm_compute_cbuf cbufs[NVRM_COMPUTE_MAX_CBUFS];
 } nvrm_compute_desc;
 
 /* One kernel: its code, as the compiler made it, and what it needs. */
 typedef struct nvrm_compute_kernel_params {
+	uint32_t size;		/* sizeof(nvrm_compute_kernel_params); 0 means that */
+	uint32_t reserved;	/* zero */
 	const char *name;
 	const void *code;	/* the code the compiler made */
 	size_t code_bytes;
@@ -91,6 +100,7 @@ typedef struct nvrm_compute_kernel_params {
 } nvrm_compute_kernel_params;
 
 typedef struct nvrm_compute_launch_params {
+	uint32_t size;		/* sizeof(nvrm_compute_launch_params); 0 means that */
 	uint32_t grid[3];
 	uint32_t block[3];
 	uint32_t shared_bytes;	/* dynamic shared memory */
@@ -137,8 +147,12 @@ typedef struct nvrm_compute_launch_result {
  */
 int	nvrm_compute_open(nvrm_client *cl, const nvrm_device *dev,
 	    nvrm_compute **cp);
-/* Wait for what is in flight, give back the queue's channel and memory. */
-void	nvrm_compute_close(nvrm_compute *c);
+/* Wait for what is in flight, give back the queue's channel and memory.  The
+ * queue is closed whatever the answer; the answer is NVRM_OK, or the first
+ * error of the waits (NVRM_E_TIMEOUT when launches did not finish in the
+ * library's default deadline, NVRM_E_LOST for a dead channel): the work
+ * may not have run.  Accepts NULL. */
+int	nvrm_compute_close(nvrm_compute *c);
 
 /*
  * Place a kernel's code in GPU memory (system memory; the _in call names
@@ -151,8 +165,12 @@ int	nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	    const nvrm_compute_kernel_params *p, nvrm_compute_kernel **kp);
 /* The GPU address of the kernel's code (0 for NULL). */
 uint64_t nvrm_compute_kernel_code_va(const nvrm_compute_kernel *k);
-/* Wait for what is in flight, then free the code.  Accepts NULL. */
-void	nvrm_compute_kernel_destroy(nvrm_compute_kernel *k);
+/* Wait for what is in flight, then free the code.  Accepts NULL.  NVRM_OK, or
+ * the error of the wait (NVRM_E_TIMEOUT, NVRM_E_LOST): the GPU may still read
+ * the code, so the code is kept mapped until the queue is closed.  The
+ * kernel is gone either way; it must not be launched while it is being
+ * destroyed, as with free(). */
+int	nvrm_compute_kernel_destroy(nvrm_compute_kernel *k);
 
 /*
  * Queue one launch of a kernel and ring the doorbell.  Constant buffer 0 of

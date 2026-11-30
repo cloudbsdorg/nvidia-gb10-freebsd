@@ -33,7 +33,7 @@ libnvrm
 .Vt nvrm_compute_launch_result ;
 .Ft int
 .Fn nvrm_compute_open "nvrm_client *cl" "const nvrm_device *dev" "nvrm_compute **cp"
-.Ft void
+.Ft int
 .Fn nvrm_compute_close "nvrm_compute *c"
 .Ft int
 .Fn nvrm_compute_kernel_create "nvrm_compute *c" "const nvrm_compute_kernel_params *p" "nvrm_compute_kernel **kp"
@@ -41,7 +41,7 @@ libnvrm
 .Fn nvrm_compute_kernel_create_in "nvrm_compute *c" "uint32_t kind" "const nvrm_compute_kernel_params *p" "nvrm_compute_kernel **kp"
 .Ft uint64_t
 .Fn nvrm_compute_kernel_code_va "const nvrm_compute_kernel *k"
-.Ft void
+.Ft int
 .Fn nvrm_compute_kernel_destroy "nvrm_compute_kernel *k"
 .Ft int
 .Fn nvrm_compute_launch "nvrm_compute *c" "nvrm_compute_kernel *k" "const nvrm_compute_launch_params *p"
@@ -91,9 +91,22 @@ slots; each holds the QMD and the pushbuffer of a launch (512 bytes) and a
 parameter buffer of
 .Dv NVRM_COMPUTE_PARAM_MAX
 bytes.
+A slot is 4864 bytes, and the area holds 8 of them
+.Pf ( Va slot_bytes
+and
+.Va slots
+of
+.Vt nvrm_compute_info ) .
 .Fn nvrm_compute_close
 waits for the launches in flight (as long as the default wait allows), and
 gives back the channel first (it is what stops the GPU) and then the area.
+The queue is closed whatever the wait found: the call returns
+.Dv NVRM_OK ,
+or the first error of the waits
+.Pf ( Er NVRM_E_TIMEOUT
+when launches did not finish in time,
+.Er NVRM_E_LOST
+for a dead channel), which says that the work may not have run.
 A queue must be closed before its client.
 .Fn nvrm_compute_info_get
 tells the class, the subchannel, the QMD version and size, the number of slots,
@@ -146,8 +159,15 @@ is the GPU address of the code.
 waits for the launches in flight, frees the code, and accepts
 .Dv NULL .
 A kernel is destroyed before its queue is closed.
-When the wait for the launches does not finish, the code stays mapped until the
-queue is closed, because the GPU may still be fetching it.
+When the wait for the launches does not finish, the call returns its error
+.Pf ( Er NVRM_E_TIMEOUT
+or
+.Er NVRM_E_LOST )
+and the code stays mapped until the queue is closed, because the GPU may still
+be fetching it.
+The kernel handle is gone either way, and a kernel must not be launched while
+it is being destroyed, as with
+.Xr free 3 .
 .Ss Launches
 .Fn nvrm_compute_launch
 queues one launch of a kernel and rings the doorbell; it does not wait for it.
@@ -238,12 +258,30 @@ must be at least the QMD's size, and
 (which may be
 .Dv NULL )
 receives the field and the reason when the description is refused.
+.Va max_warps_per_mp
+and
+.Va max_blocks_per_mp
+of the description are the warps and the blocks one multiprocessor holds: the
+QMD names the shared memory configuration for as many blocks as fit.
+A queue's launches use the device's values
+.Pf ( Va max_warps_per_mp
+and
+.Va max_blocks_per_mp
+of
+.Vt nvrm_device_info ,
+see
+.Xr nvrm 3 )
+when the description leaves them 0;
+.Fn nvrm_compute_qmd_build
+uses the limits of the class's row (48 warps and 24 blocks) for a 0.
 It is what the launches call, and the tests compare its output with the QMD NAK
 writes for the same kernel, byte for byte.
 .Ss Structure sizes
 The first member of
 .Vt nvrm_compute_desc ,
-.Vt nvrm_compute_info
+.Vt nvrm_compute_info ,
+.Vt nvrm_compute_kernel_params ,
+.Vt nvrm_compute_launch_params
 and
 .Vt nvrm_compute_launch_result
 is
@@ -269,7 +307,10 @@ on success or an error code below.
 .Fn nvrm_compute_close
 and
 .Fn nvrm_compute_kernel_destroy
-return no value.
+return
+.Dv NVRM_OK
+or the error of the wait for the launches in flight, after the queue or the
+kernel has been given back.
 .Sh EXAMPLES
 The live proof of these calls is the launch probe of the test-boot kit:
 .Pa tests/libnvrm/launch_probe.c

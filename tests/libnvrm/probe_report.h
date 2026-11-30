@@ -336,6 +336,13 @@ probe_run_gpus(nvrm_ctx *ctx, unsigned n, void *recs, size_t recsize,
 		probe_name_gpu(nvrm_device_get(ctx, k), k, (probe_gpu *)r);
 		run(nvrm_device_get(ctx, k), r);
 	}
+	/* GPUs the probe has no record for are not covered: say so, and fail,
+	 * so that "every GPU passed" is never said of a part of them. */
+	if (n > max) {
+		fprintf(stderr, "FAIL probe: %u GPUs enumerated, %u probed: "
+		    "the other %u were not covered\n", n, max, n - max);
+		probe_fails++;
+	}
 	return (k);
 }
 

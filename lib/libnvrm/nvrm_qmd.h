@@ -89,11 +89,11 @@ typedef struct nvrm_qmd_field {
 #define NVRM_QMD_SHARED_SHIFT	7
 #define NVRM_QMD_LOCAL_SHIFT	4
 
-/* The classes a QMD of this layout is for: the two Blackwell compute classes,
- * BLACKWELL_COMPUTE_A and BLACKWELL_COMPUTE_B.  A later class is not assumed
- * to read the same layout: it needs a row of its own. */
-#define NVRM_QMD_FIRST_CLASS	0xcdc0U
-#define NVRM_QMD_LAST_CLASS	0xcec0U
+/* The classes a QMD of this layout is for: BLACKWELL_COMPUTE_A and
+ * BLACKWELL_COMPUTE_B, and no class between or beside them.  A later class is
+ * not assumed to read the same layout: it needs its own entry. */
+#define NVRM_QMD_CLASS_A	0xcdc0U
+#define NVRM_QMD_CLASS_B	0xcec0U
 
 /* Does value v fit the field? */
 static inline int
