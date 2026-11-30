@@ -877,7 +877,7 @@ guard_copyout_dataset()
 
 # guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K).  The directory holds SHA256.txt, one line
 # "SHA256 (relative/path) = <64 hex>" for every file; a path is relative and stays inside the directory; the list
-# names lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1 and bin/nvk-nvrm-compute; every file listed exists, equals its hash
+# names lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe; every file listed exists, equals its hash
 # and is a FreeBSD-branded ELF.  On success it prints the listed paths, one per line, and returns 0; otherwise it
 # prints "error <what is wrong>" and returns 1 (a list that is not readable, 2).
 guard_nvk_stage()
@@ -895,12 +895,16 @@ guard_nvk_stage()
 		_h=$(_gn=$_f awk '$1 == "SHA256" && $2 == "(" ENVIRON["_gn"] ")" && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4 }' "$_nl")
 		[ "$(printf '%s\n' "$_h" | grep -c .)" = 1 ] || { echo "error $_nl has no single full sha256 for $_f"; return 1; }
 		[ -f "$_nd/$_f" ] || { echo "error missing $_nd/$_f"; return 1; }
+		# a path that is only lexically inside the build can leave it through a symbolic link (a file, or a
+		# directory of the path): the file read, hashed and installed must be the one inside the build
+		_gr=$(realpath "$_nd/$_f" 2> /dev/null); _gb=$(realpath "$_nd" 2> /dev/null)
+		case $_gr in "$_gb"/*) ;; *) echo "error $_nd/$_f resolves to ${_gr:-nothing}, outside the build"; return 1 ;; esac
 		[ "$(sha256 -q "$_nd/$_f")" = "$_h" ] || { echo "error $_nd/$_f differs from the list"; return 1; }
 		_e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; }
 	done <<EOF
 $_np
 EOF
-	for _need in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute; do
+	for _need in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
 		printf '%s\n' "$_np" | grep -qx "$_need" || { echo "error $_nl does not list $_need"; return 1; }
 	done
 	printf '%s\n' "$_np"

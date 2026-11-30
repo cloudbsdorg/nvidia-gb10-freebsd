@@ -3487,7 +3487,8 @@ test_extended_maps(void)
 	X("channel", test_close_with_channel) \
 	X("mmap", test_mmap_fixed_rc) \
 	X("mmap", test_mmap_excl_errno) \
-	X("info", test_info_no_stack)
+	X("info", test_info_no_stack) \
+	X("limits", test_client_limits)
 
 /* nvrm_mmap_range_taken(): a fixed range that was refused with ENOMEM or
  * EEXIST is taken (or out of address space); everything else is another
@@ -3532,6 +3533,28 @@ poison_stack(void)
 /* The structure nvrm_mem_info_get() returns has no stack in it: the bytes
  * after the last member (the tail padding) are zero.  The stack under the
  * call is filled with a pattern first, so that a copy of an unset local shows. */
+/* A device that reports a limit beyond 32 bits is kept at the largest 32-bit
+ * value, never wrapped to a small one; one that does not report is 0. */
+static void
+test_client_limits(void)
+{
+	nvrm_client *cl;
+
+	nvrm_fake_inject_value(NVRM_P_MAX_WARPS_PER_MP, 1ULL << 32);
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(cl->max_warps_per_mp, UINT32_MAX);
+	nvrm_client_close(cl);
+	teardown();
+	nvrm_fake_inject_value(NVRM_P_MAX_WARPS_PER_MP, 40);
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(cl->max_warps_per_mp, 40);
+	nvrm_client_close(cl);
+	teardown();
+	nvrm_fake_inject_clear();
+}
+
 static void
 test_info_no_stack(void)
 {

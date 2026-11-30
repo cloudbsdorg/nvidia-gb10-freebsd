@@ -356,8 +356,8 @@ nvk_vulkan_row()
 		row nvk-nvrm-vulkan not-available "no NVK build staged: make-be.sh -K NVKDIR stages one"
 		return 0
 	fi
-	if grep -q '^PASS nvk: vulkaninfo --summary lists' "$_mr" && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$_mr" \
-	    && ! grep -q '^FAIL nvk' "$_mr"; then
+	if grep -q '^PASS nvk: vulkaninfo --summary lists' "$_mr" && grep -q '^PASS nvk: the device probe made a device' "$_mr" \
+	    && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$_mr" && ! grep -q '^FAIL nvk' "$_mr"; then
 		row nvk-nvrm-vulkan pass "$(grep '^PASS nvk:' "$_mr" | head -3 | tr '\n' ';')"
 		return 0
 	fi
@@ -613,7 +613,7 @@ run_body()
 			row rm-msg-off pass "the RM message rule of this run is gone again (the value that was in the kernel environment before this run is back, or there is none)"
 		fi
 	else
-		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvk-nvrm-vulkan rm-msg-off; do
+		for _r in gpu-detect-native nvidiactl-open modeset-open rm-msg nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan rm-msg-off; do
 			grep -q "^{\"row\":\"$_r\"," "$OUT/results.jsonl" || row "$_r" not-run "not reached: a step before it failed (see the rows above)"
 		done
 	fi

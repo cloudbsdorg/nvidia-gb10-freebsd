@@ -1320,23 +1320,75 @@ esac
 STUB
 cat >"$W/nvkstub/bin/nvk-nvrm-compute" <<'STUB'
 #!/bin/sh
+[ "$NVKSTUB_CP" = empty ] && exit 0
 echo '{"schema":"nvk-nvrm-compute/1","step":"vkCreateDevice","result":"VK_SUCCESS","code":0,"reason":""}'
 case "$NVKSTUB_CP" in
 ok) echo '{"schema":"nvk-nvrm-compute/1","step":"vkWaitForFences","result":"VK_SUCCESS","code":0,"reason":""}'; exit 0 ;;
+empty) exit 0 ;;
+mismatch) echo '{"schema":"nvk-nvrm-compute/1","mismatch":3,"got":0,"want":16}'; exit 0 ;;
 wrong) echo '{"schema":"nvk-nvrm-compute/1","step":"verify","result":"VK_ERROR_UNKNOWN","code":-13,"reason":"the buffer does not hold 3 * i + 7"}'; echo '{"schema":"nvk-nvrm-compute/1","mismatch":0,"got":4008636142,"want":7}'; exit 3 ;;
 *) echo '{"schema":"nvk-nvrm-compute/1","step":"vkQueueSubmit","result":"VK_ERROR_DEVICE_LOST","code":-4,"reason":"the submit failed (GPFIFO ring, channel or sync)"}'; echo 'MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost)' >&2; exit 1 ;;
 esac
 STUB
-chmod 0755 "$W/nvkstub/vulkaninfo" "$W/nvkstub/bin/nvk-nvrm-compute"
-nvkboot() {	# nvkboot DIR VI CP: the boot script with the stand-ins, rows in DIR/results.txt
+cat >"$W/nvkstub/bin/nvk-nvrm-probe" <<'STUB'
+#!/bin/sh
+case "$NVKSTUB_PR" in
+none) echo '{"schema":"nvk-nvrm-probe/1","driverID":"VK_DRIVER_ID_MESA_NVK"}'; exit 0 ;;
+fail) echo '{"schema":"nvk-nvrm-probe/1","createDevice":"VK_ERROR_FEATURE_NOT_PRESENT"}'; exit 1 ;;
+*) echo '{"schema":"nvk-nvrm-probe/1","driverID":"VK_DRIVER_ID_MESA_NVK","createDevice":"VK_SUCCESS"}'; exit 0 ;;
+esac
+STUB
+chmod 0755 "$W/nvkstub/vulkaninfo" "$W/nvkstub/bin/nvk-nvrm-compute" "$W/nvkstub/bin/nvk-nvrm-probe"
+nvkboot() {	# nvkboot DIR VI CP: the boot script with the stand-ins, rows in DIR/results.txt (NVKSTUB_PR: the device probe's mode)
 	mkdir -p "$1"
-	NVKSTUB_VI=$2 NVKSTUB_CP=$3 BOOT_NVK_DIR="$W/nvkstub" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
+	NVKSTUB_PR=${NVKSTUB_PR:-ok} NVKSTUB_VI=$2 NVKSTUB_CP=$3 BOOT_NVK_DIR="$W/nvkstub" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
 	    BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 \
 	    NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$1" "$INFO" "$SCHEMA" >/dev/null 2>&1
 }
 nvkboot "$W/nvk-ok" ok ok
 grep -q '^PASS nvk: vulkaninfo --summary lists NVIDIA Stub (NVK GB206)' "$W/nvk-ok/results.txt" && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$W/nvk-ok/results.txt" && ! grep -q '^FAIL nvk' "$W/nvk-ok/results.txt"; rc=$?
 expect_rc "boot script NVK step: a working stand-in passes both rows" $rc 0
+grep -q '^PASS nvk: the device probe made a device' "$W/nvk-ok/results.txt"; rc=$?
+expect_rc "boot script NVK step: the device probe is run and its device is a PASS row" $rc 0
+nvkboot "$W/nvk-empty" ok empty
+grep -q '^FAIL nvk: the compute dispatch exited 0 but its output does not show the buffer written (0 steps passed' "$W/nvk-empty/results.txt" && ! grep -q '^PASS nvk: the compute dispatch' "$W/nvk-empty/results.txt"; rc=$?
+expect_rc "boot script NVK step: a dispatch that exits 0 and prints nothing is not a pass" $rc 0
+nvkboot "$W/nvk-mismatch" ok mismatch
+grep -q '^FAIL nvk: the compute dispatch exited 0 but its output does not show the buffer written (1 steps passed, 0 failed, 1 mismatches)' "$W/nvk-mismatch/results.txt" && ! grep -q '^PASS nvk: the compute dispatch' "$W/nvk-mismatch/results.txt"; rc=$?
+expect_rc "boot script NVK step: a dispatch that exits 0 with a mismatch is not a pass" $rc 0
+NVKSTUB_PR=none nvkboot "$W/nvk-noprobe-dev" ok ok
+grep -q '^FAIL nvk: the device probe exited 0:' "$W/nvk-noprobe-dev/results.txt" && ! grep -q '^PASS nvk: the device probe' "$W/nvk-noprobe-dev/results.txt"; rc=$?
+expect_rc "boot script NVK step: a device probe that reports no device is a FAIL row" $rc 0
+NVKSTUB_PR=fail nvkboot "$W/nvk-probefail" ok ok
+grep -q '^FAIL nvk: the device probe exited 1: "createDevice":"VK_ERROR_FEATURE_NOT_PRESENT"' "$W/nvk-probefail/results.txt"; rc=$?
+expect_rc "boot script NVK step: a failing device probe names its VkResult" $rc 0
+mv "$W/nvkstub/bin/nvk-nvrm-probe" "$W/nvkstub/bin/nvk-nvrm-probe.away"
+nvkboot "$W/nvk-noprobe" ok ok
+mv "$W/nvkstub/bin/nvk-nvrm-probe.away" "$W/nvkstub/bin/nvk-nvrm-probe"
+grep -q '^FAIL nvk: the staged build .* lacks: bin/nvk-nvrm-probe' "$W/nvk-noprobe/results.txt" && ! grep -q '^PASS nvk' "$W/nvk-noprobe/results.txt"; rc=$?
+expect_rc "boot script NVK step: a staged build without the device probe fails and passes no row" $rc 0
+# a directory name with a blank and an assignment in it stays one value of the one variable
+mkdir -p "$W/nvk sp LD_PRELOAD=/nonexistent/evil.so"
+cp -R "$W/nvkstub/." "$W/nvk sp LD_PRELOAD=/nonexistent/evil.so/"
+mkdir -p "$W/nvk-sp"
+NVKSTUB_VI=ok NVKSTUB_CP=ok BOOT_NVK_DIR="$W/nvk sp LD_PRELOAD=/nonexistent/evil.so" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
+    BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 \
+    NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/nvk-sp" "$INFO" "$SCHEMA" >/dev/null 2>&1
+grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$W/nvk-sp/results.txt" && ! grep -q 'LD_PRELOAD' "$W/nvk-sp/nvk_compute.err" 2>/dev/null; rc=$?
+expect_rc "boot script NVK step: a staged directory with a blank and an assignment in its name is one path, not an environment" $rc 0
+# a probe whose --json run fails while the normal run passes is a FAIL, never the PASS summary
+cat >"$W/jsonfail.sh" <<'STUB'
+#!/bin/sh
+case "$1" in --json) exit 1 ;; *) echo 'PASS gpu 0 (stub) step: ok'; exit 0 ;; esac
+STUB
+chmod 0755 "$W/jsonfail.sh"
+for _jp in LAUNCH CHAN; do
+	mkdir -p "$W/bootjf-$_jp"
+	env "BOOT_${_jp}_PROBE=$W/jsonfail.sh" BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootjf-$_jp" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	_lbl=$(printf '%s' "$_jp" | tr 'A-Z' 'a-z')
+	grep -q "^FAIL ${_lbl}_probe --json exited 1" "$W/bootjf-$_jp/results.txt" && ! grep -q "^PASS ${_lbl}_probe: every" "$W/bootjf-$_jp/results.txt"; rc=$?
+	expect_rc "boot script: a ${_lbl}_probe whose --json run fails is a FAIL and the PASS summary is not written" $rc 0
+done
 nvkboot "$W/nvk-bad" bad lost
 grep -q '^FAIL nvk: vulkaninfo --summary exited 255: .*cannot open an RM client: the RM refused the call' "$W/nvk-bad/results.txt"; rc=$?
 expect_rc "boot script NVK step: a vulkaninfo that fails gives its exit status and the driver's reason" $rc 0
@@ -1349,7 +1401,7 @@ grep -q '^FAIL nvk: the compute dispatch exited 3: step verify returned VK_ERROR
 expect_rc "boot script NVK step: a wrong buffer is a fail with the first mismatches" $rc 0
 mkdir -p "$W/nvk-miss"
 BOOT_NVK_DIR="$W/nvk-empty-dir" BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/nvk-miss" "$INFO" "$SCHEMA" >/dev/null 2>&1
-grep -q '^FAIL nvk: the staged build .* lacks: lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute (restage it' "$W/nvk-miss/results.txt"; rc=$?
+grep -q '^FAIL nvk: the staged build .* lacks: lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe (restage it' "$W/nvk-miss/results.txt"; rc=$?
 expect_rc "boot script NVK step: a staged build with missing files is a fail naming them" $rc 0
 grep -q '^INFO nvk not run: BOOT_NVK_DIR is not set' "$W/bootm/results.txt" && ! grep -q '^FAIL nvk' "$W/bootm/results.txt"; rc=$?
 expect_rc "boot script NVK step: without a staged build the run says so and does not fail" $rc 0
@@ -1886,15 +1938,16 @@ for _pn in $_names; do
 	sed -n '/^\.It Ev NVRM_FAKE_PROFILE/,/^\.It Ev NVRM_FAKE_FAIL/p' "$L/man/nvrm.3" | grep -q "^\.Dq $_pn"; rc=$?
 	expect_rc "nvrm(3) lists the fake profile $_pn that the backend accepts" $rc 0
 done
-mandoc -T ascii "$L/man/nvrm.3" >"$W/nvrm3.txt" 2>"$W/nvrm3.err"; rc=$?
+grep -q '8 slots of 4864 bytes' "$SRC/README.md" && grep -q 'A slot is 4864 bytes, and the area holds 8 of them' "$L/man/nvrm_compute.3"; rc=$?
+expect_rc "README and nvrm_compute(3) say what a compute queue's launch area holds" $rc 0
+mandoc -T ascii "$L/man/nvrm.3" >"$W/nvrm3.raw" 2>"$W/nvrm3.err"; rc=$?
 expect_rc "nvrm(3) renders with mandoc" $rc 0
+col -b <"$W/nvrm3.raw" >"$W/nvrm3.txt"
 # two-sided: each member is in the rendered page, and none of them is shown as a call
 for _mb in device_name chipset_name mp_per_tpc max_warps_per_mp max_blocks_per_mp cls_eng2d cls_m2mf cls_vdec nc_flush_granularity max_smem_per_wg sm_smem_sizes vram_used vram_free zcull_region_multiplier; do
 	grep -q "$_mb" "$W/nvrm3.txt" && ! grep -q "$_mb()" "$W/nvrm3.txt"; rc=$?
 	expect_rc "nvrm(3) shows the member $_mb, and not as a function call" $rc 0
 done
-grep -q '8 slots of 4864 bytes' "$SRC/README.md" && grep -q 'A slot is 4864 bytes, and the area holds 8 of them' "$L/man/nvrm_compute.3"; rc=$?
-expect_rc "README and nvrm_compute(3) say what a compute queue's launch area holds" $rc 0
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
 cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"

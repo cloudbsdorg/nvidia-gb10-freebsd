@@ -290,7 +290,10 @@ done
 NVKFILES=
 if [ -n "$NVKDIR" ]; then
 	NVKFILES=$(guard_nvk_stage "$NVKDIR") || { echo "make-be.sh: ${NVKFILES#* }" >&2; exit 1; }
-	for _f in $NVKFILES; do echo "native nvk/$_f: checked against $NVKDIR/SHA256.txt"; done
+	# one path per line, read as it is (a "for _f in $NVKFILES" would split a name and expand a "*")
+	while IFS= read -r _f; do echo "native nvk/$_f: checked against $NVKDIR/SHA256.txt"; done <<EOF
+$NVKFILES
+EOF
 fi
 
 # 3. the rows that cannot run natively, with their evidence: first line the status, then the detail
@@ -502,12 +505,14 @@ for _f in $FILES; do
 done
 if [ -n "$NVKDIR" ]; then
 	run install -d $ROOTOWN -m 0755 "$MODS/nvk"
-	for _f in $NVKFILES; do
+	while IFS= read -r _f; do
 		run install -d $ROOTOWN -m 0755 "$MODS/nvk/$(dirname "$_f")"
 		run install $ROOTOWN -m 0555 "$NVKDIR/$_f" "$MODS/nvk/$_f"
 		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" { print $4 }' "$NVKDIR/SHA256.txt")
 		[ "$(sha256 -q "$MODS/nvk/$_f")" = "$_w" ] || { echo "make-be.sh: nvk/$_f differs after the copy" >&2; exit 1; }
-	done
+	done <<EOF
+$NVKFILES
+EOF
 	run install $ROOTOWN -m 0444 "$NVKDIR/SHA256.txt" "$MODS/nvk/SHA256.txt"
 fi
 KROOT=$MNT/usr/local/share/nvidia-native-tools-test

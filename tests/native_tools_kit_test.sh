@@ -785,6 +785,9 @@ _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 mknvk "$nvkdir"; grep -v 'nvk-nvrm-compute' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-compute' && ok "guard_nvk_stage: a list without the compute probe fails" || no "guard_nvk_stage: the short list gave $_ns: $_nl"
+mknvk "$nvkdir"; grep -v 'nvk-nvrm-probe' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-probe' && ok "guard_nvk_stage: a list without the device probe fails" || no "guard_nvk_stage: the list without the probe gave $_ns: $_nl"
 mknvk "$nvkdir"; printf 'SHA256 (../escape) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative and stay inside' && ok "guard_nvk_stage: a path that leaves the build is refused" || no "guard_nvk_stage: the escaping path gave $_ns: $_nl"
@@ -802,6 +805,14 @@ _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 mknvk "$nvkdir"; printf 'SHA256 (*) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
 _nl=$(cd "$T" && guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*/\*$' && ok "guard_nvk_stage: a glob character in a name is read as it is (the file named * is missing)" || no "guard_nvk_stage: the glob name gave $_ns: $_nl"
+# a listed file that is a symbolic link out of the build, and a listed file under a directory that is one
+mknvk "$nvkdir"; rm "$nvkdir/lib/libnvrm.so.1"; ln -s /bin/sh "$nvkdir/lib/libnvrm.so.1"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'outside the build' && ok "guard_nvk_stage: a file that is a symbolic link out of the build is refused" || no "guard_nvk_stage: the linked file gave $_ns: $_nl"
+mknvk "$nvkdir"; mkdir -p "$T/nvkoutside"; cp /bin/sh "$T/nvkoutside/extra"; ln -s "$T/nvkoutside" "$nvkdir/link"
+printf 'SHA256 (link/extra) = %s\n' "$(sha256 -q "$T/nvkoutside/extra")" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'outside the build' && ok "guard_nvk_stage: a path under a directory that is a symbolic link out of the build is refused" || no "guard_nvk_stage: the linked directory gave $_ns: $_nl"
 mknvk "$nvkdir"; : > "$nvkdir/SHA256.txt"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && ok "guard_nvk_stage: an empty hash list fails" || no "guard_nvk_stage: the empty list gave $_ns: $_nl"
@@ -848,6 +859,12 @@ FAIL nvk: the compute dispatch exited 1: step vkQueueSubmit returned VK_ERROR_DE
 	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
 	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'cannot open an RM client'; then ok "the NVK row: a vulkaninfo that failed is a fail with the driver's reason"
 	else no "the NVK row: the vulkaninfo fixture gave $_ns: $_nd"; fi
+	# the dispatch and vulkaninfo passed but the device probe did not report: not a pass (the row needs all three)
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: without the device probe's PASS line the row is a fail" || no "the NVK row: no device probe line gave $_ns"
 	# a PASS of one step and nothing for the other: not a pass
 	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)'
 	nvksummary
@@ -1079,6 +1096,15 @@ EOF
 	cmp -s "$T/blkexpect" "$T/blkgot" && ok "make-be.sh: the blocklist is the list of the kit, the entry of the base and the discovered module" || no "make-be.sh: the blocklist is not that list: $(tr '\n' ' ' < "$T/blkgot")"
 	grep -q '^blocked if_rtw89' "$T/mb-blk.out" && ok "make-be.sh: the blocked module is printed" || no "make-be.sh: the blocked module is not printed: $(grep -c '^blocked' "$T/mb-blk.out") blocked lines"
 	grep -q '^devmatch_blocklist=".*if_rtw89' "$_RB/boot/loader.conf" && ok "make-be.sh: the loader.conf kenv names the blocked module" || no "make-be.sh: the loader.conf kenv does not name if_rtw89"
+	# make-be.sh -K reads the paths of the NVK build one per line: a file named "*" is that file, never a glob
+	# that expands against the working directory (every file of $T would be listed and installed)
+	mknvk "$T/nvkglob"; cp /bin/sh "$T/nvkglob/*"; chmod u+w "$T/nvkglob/*"
+	printf 'SHA256 (*) = %s\n' "$(sha256 -q "$T/nvkglob/*")" >> "$T/nvkglob/SHA256.txt"
+	mkclone "$T/clone-nvk/root"
+	( cd "$T" && env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-nvk/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990122 -m "$STAGE" -K "$T/nvkglob" > "$T/mb-nvk.out" 2>&1 )
+	expect 0 $? "make-be.sh -K builds the fake clone with a staged NVK build that has a file named *"
+	[ "$(grep -c '^native nvk/' "$T/mb-nvk.out")" = 5 ] && grep -q '^native nvk/\*: checked against' "$T/mb-nvk.out" && ok "make-be.sh -K: the five files of the list are checked, the one named * as itself" || no "make-be.sh -K: the checked files are: $(grep '^native nvk/' "$T/mb-nvk.out" | head -8 | tr '\n' ';')"
+	[ -f "$T/clone-nvk/root/boot/modules.nvnative-test/nvk/*" ] && [ "$(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f | wc -l | tr -d ' ')" = 6 ] && ok "make-be.sh -K: the clone holds the five files, the one named *, and the list" || no "make-be.sh -K: the clone holds $(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f 2> /dev/null | wc -l) files"
 	# the modules of the kit are never blocked: the kit loads its own nvidia.ko and refuses every other one
 	mkdir -p "$T/blkmods"; : > "$T/blkmods/if_rtw89.ko"; : > "$T/blkmods/nvidia_linux.ko"
 	_lkm=$( ( PATH="$T/blkstub:$PATH"; export PATH; guard_linux_modules "$T/blkscr" "$T/blkmods" ) )
@@ -1823,7 +1849,7 @@ EOF
 	RUN4=$(rcrun "$T/work4" "$T/copyout4" "$T/return" "$T/kfail")
 	reap_stub_children
 	_bad=
-	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module; do
+	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan; do
 		[ "$(st "$_r" "$RUN4")" = not-run ] || _bad="$_bad $_r=$(st "$_r" "$RUN4")"
 	done
 	[ -z "$_bad" ] && ok "rc one-shot: after a failed load every later row is not-run" || no "rc one-shot: after a failed load:$_bad"

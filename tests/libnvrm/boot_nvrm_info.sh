@@ -301,12 +301,15 @@ if [ -x "$CPROBE" ]; then
 			# probe that has already hung: it is not run
 			echo "NOTE chan_probe: the json run is skipped: the probe had already timed out" >>"$OUT/chan_probe.txt"
 		else
-			if [ $rc -eq 0 ]; then pass "chan_probe: every channel step passed on every GPU"
-			else fail "chan_probe exited $rc ($OUT/chan_probe.txt)"; fi
 			timeout -k 5 "$_probe_deadline" "$CPROBE" --json >"$OUT/chan_probe.json" 2>&1
 			jrc=$?
 			if [ $jrc -eq 124 ] || [ $jrc -eq 137 ]; then
 				fail "chan_probe --json: timed out after $_probe_deadline s"
+			elif [ $rc -eq 0 ] && [ $jrc -eq 0 ]; then
+				pass "chan_probe: every channel step passed on every GPU"
+			else
+				[ $rc -eq 0 ] || fail "chan_probe exited $rc ($OUT/chan_probe.txt)"
+				[ $jrc -eq 0 ] || fail "chan_probe --json exited $jrc ($OUT/chan_probe.json)"
 			fi
 		fi
 	else
@@ -330,12 +333,17 @@ if [ -x "$LPROBE" ]; then
 			fail "launch_probe: timed out after $_probe_deadline s"
 			echo "NOTE launch_probe: the json run is skipped: the probe had already timed out" >>"$OUT/launch_probe.txt"
 		else
-			if [ $rc -eq 0 ]; then pass "launch_probe: every launch step passed on every GPU"
-			else fail "launch_probe exited $rc ($OUT/launch_probe.txt)"; fi
+			# the JSON document is the second run of the same probe: a failure of
+			# either is a failure of the row (no PASS summary over a failed run)
 			timeout -k 5 "$_probe_deadline" "$LPROBE" --json >"$OUT/launch_probe.json" 2>&1
 			jrc=$?
 			if [ $jrc -eq 124 ] || [ $jrc -eq 137 ]; then
 				fail "launch_probe --json: timed out after $_probe_deadline s"
+			elif [ $rc -eq 0 ] && [ $jrc -eq 0 ]; then
+				pass "launch_probe: every launch step passed on every GPU"
+			else
+				[ $rc -eq 0 ] || fail "launch_probe exited $rc ($OUT/launch_probe.txt)"
+				[ $jrc -eq 0 ] || fail "launch_probe --json exited $jrc ($OUT/launch_probe.json)"
 			fi
 		fi
 	else
@@ -365,7 +373,7 @@ nvk_run()
 {
 	_nd=$BOOT_NVK_DIR
 	_miss=
-	for _f in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute; do
+	for _f in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
 		[ -f "$_nd/$_f" ] || _miss="$_miss $_f"
 	done
 	if [ -n "$_miss" ]; then
@@ -378,11 +386,16 @@ nvk_run()
 	fi
 	printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libvulkan_nvk_nvrm.so","api_version":"1.4.0"}}\n' \
 	    "$_nd" >"$OUT/nvk_icd.json"
-	# the real driver: no fake backend, only this ICD
-	_nenv="VK_ICD_FILENAMES=$OUT/nvk_icd.json LD_LIBRARY_PATH=$_nd/lib:/usr/local/lib NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1 TMPDIR=$OUT"
+	# the real driver: no fake backend, only this ICD.  Each assignment is one
+	# argument, so a directory name with a blank or a "=" in it stays one value.
+	nvk_env()
+	{
+		env "VK_ICD_FILENAMES=$OUT/nvk_icd.json" "LD_LIBRARY_PATH=$_nd/lib:/usr/local/lib" \
+		    NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1 "TMPDIR=$OUT" "$@"
+	}
 	# vulkaninfo creates a device before it prints: this row proves the
 	# device, the memory, the VA and the first submits
-	env $_nenv timeout -k 5 "$_probe_deadline" "${BOOT_NVK_VULKANINFO:-vulkaninfo}" --summary >"$OUT/nvk_vulkaninfo.txt" 2>"$OUT/nvk_vulkaninfo.err"
+	nvk_env timeout -k 5 "$_probe_deadline" "${BOOT_NVK_VULKANINFO:-vulkaninfo}" --summary >"$OUT/nvk_vulkaninfo.txt" 2>"$OUT/nvk_vulkaninfo.err"
 	rc=$?
 	cat "$OUT/nvk_vulkaninfo.err" >>"$OUT/nvk_vulkaninfo.txt"
 	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
@@ -396,8 +409,11 @@ nvk_run()
 	fi
 	# the device probe: what the loader and NVK report, and the VkResult of the
 	# device creation
-	if [ -x "$_nd/bin/nvk-nvrm-probe" ]; then
-		env $_nenv timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-probe" >"$OUT/nvk_probe.jsonl" 2>"$OUT/nvk_probe.err"
+	# (the probe is one of the staged files nvk_run requires above)
+	if [ ! -x "$_nd/bin/nvk-nvrm-probe" ]; then
+		fail "nvk: bin/nvk-nvrm-probe is not executable: the device probe could not run"
+	else
+		nvk_env timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-probe" >"$OUT/nvk_probe.jsonl" 2>"$OUT/nvk_probe.err"
 		rc=$?
 		if [ $rc -eq 0 ] && grep -q '"createDevice":"VK_SUCCESS"' "$OUT/nvk_probe.jsonl"; then
 			pass "nvk: the device probe made a device"
@@ -406,12 +422,22 @@ nvk_run()
 		fi
 	fi
 	# the compute dispatch
-	env $_nenv timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-compute" >"$OUT/nvk_compute.jsonl" 2>"$OUT/nvk_compute.err"
+	nvk_env timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-compute" >"$OUT/nvk_compute.jsonl" 2>"$OUT/nvk_compute.err"
 	rc=$?
 	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
 		fail "nvk: the compute dispatch timed out after $_probe_deadline s: $(tail -1 "$OUT/nvk_compute.jsonl" | cut -c1-200)"
 	elif [ $rc -eq 0 ]; then
-		pass "nvk: the compute dispatch wrote the buffer ($(grep -c '"result":"VK_SUCCESS"' "$OUT/nvk_compute.jsonl") steps)"
+		# an exit status of 0 is not the proof: the run must have said
+		# VK_SUCCESS for its steps, and no step may have failed and no
+		# element may have differed (the "mismatch" lines)
+		_nok=$(grep -c '"result":"VK_SUCCESS"' "$OUT/nvk_compute.jsonl" 2>/dev/null)
+		_nbad=$(grep '"step"' "$OUT/nvk_compute.jsonl" 2>/dev/null | grep -vc '"result":"VK_SUCCESS"')
+		_nmm=$(grep -c '"mismatch"' "$OUT/nvk_compute.jsonl" 2>/dev/null)
+		if [ "${_nok:-0}" -gt 0 ] && [ "${_nbad:-0}" -eq 0 ] && [ "${_nmm:-0}" -eq 0 ]; then
+			pass "nvk: the compute dispatch wrote the buffer ($_nok steps)"
+		else
+			fail "nvk: the compute dispatch exited 0 but its output does not show the buffer written ($_nok steps passed, ${_nbad:-0} failed, ${_nmm:-0} mismatches): $(nvk_reason "$OUT/nvk_compute.jsonl" "$OUT/nvk_compute.err")"
+		fi
 	else
 		fail "nvk: the compute dispatch exited $rc: $(nvk_reason "$OUT/nvk_compute.jsonl" "$OUT/nvk_compute.err")"
 	fi
