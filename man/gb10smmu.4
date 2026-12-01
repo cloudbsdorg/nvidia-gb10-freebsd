@@ -158,6 +158,14 @@ first
 .Pq Ic kldunload nvidia
 and load this module before the driver is loaded again.
 .Pp
+The module refuses to attach to an SMMU that does not report coherent
+access to memory (IDR0.COHACC clear), unless the ACPI IORT says the
+SMMU is coherent (the COHACC override flag of its node).
+Its tables and queues are cacheable memory and the module does no cache
+maintenance, so a non-coherent SMMU would read stale tables.
+The refusal says so; check that the IORT base address is the SMMU of the
+GB10.
+.Pp
 The check for the driver and the change of the SMMU are one thing: they
 happen under the same holds, the module's own lock and the bus-level
 hold, so a driver that attaches at that moment waits for the module

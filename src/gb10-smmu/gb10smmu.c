@@ -94,6 +94,7 @@ extern bool is_pci_device(device_t dev);
 
 #define	R_IDR0		0x000
 #define	R_IDR1		0x004
+#define	 IDR0_COHACC	(1u << 4)
 #define	R_IDR5		0x014
 #define	R_CR0		0x020
 #define	 CR0_SMMUEN	(1u << 0)
@@ -666,6 +667,15 @@ evtq_poll(void *arg)
 
 	prod = rd4(R_EVENTQ_PROD);
 	cons = rd4(R_EVENTQ_CONS);
+	/*
+	 * The SMMU writes an entry and then advances PROD (IHI 0070, the
+	 * event queue); the entries are read only after PROD says they are
+	 * there.  The PROD read is a Device load and the entry reads are
+	 * Normal loads: nothing orders them unless software does, so a
+	 * load barrier sits between them or an entry could be read from
+	 * before the SMMU wrote it.
+	 */
+	rmb();
 	if ((prod ^ cons) & 0x80000000u)
 		sc.noverflow++;
 	while ((prod & wmask) != (cons & wmask)) {
@@ -679,6 +689,11 @@ evtq_poll(void *arg)
 		cons = (cons + 1) & wmask;
 		n++;
 	}
+	/*
+	 * Writing CONS hands the slots back to the SMMU, which may then
+	 * overwrite them: every read of an entry has to be complete first.
+	 */
+	rmb();
 	if (n != 0 || ((prod ^ rd4(R_EVENTQ_CONS)) & 0x80000000u))
 		wr4(R_EVENTQ_CONS, cons | (prod & 0x80000000u));
 	/* Print the first few as they arrive; the rest on demand. */
@@ -1101,6 +1116,43 @@ gb10smmu_check_fresh(void)
 }
 
 /*
+ * gb10smmu_check_coherent - the SMMU must walk memory coherently.
+ *
+ * IDR0.COHACC (IHI 0070) says whether the SMMU's accesses to the stream
+ * table, the queues and the stage-2 tables are coherent with the CPUs'
+ * caches.  This module allocates all of them as ordinary write-back
+ * cacheable memory and asks for write-back, inner-shareable accesses in
+ * CR1, and it does no cache maintenance: on an SMMU that is not coherent
+ * it would walk stale tables and the CPU would read stale events.  The
+ * ACPI IORT may override a clear COHACC for an SMMU that is coherent on
+ * the platform (SMMUv3 node flag COHACC Override), and that is honoured.
+ *
+ * The module refuses rather than cleaning and invalidating: the tables are
+ * written once, but the event queue is written by the SMMU and read by
+ * the CPU, so a correct non-coherent path needs a clean of every table
+ * and an invalidate of every event slot, or non-cacheable mappings and a
+ * CR1 that says so.  That is a second, untested path for hardware this
+ * module is not known to meet: the GB10's SMMU is coherent (its IORT and
+ * IDR0 say so, and the platform is a cache-coherent Arm system), so a
+ * non-coherent report means the wrong SMMU or a wrong base address.
+ */
+static int
+gb10smmu_check_coherent(void)
+{
+	if ((rd4(R_IDR0) & IDR0_COHACC) == 0 &&
+	    (sc.iort_flags & ACPI_IORT_SMMU_V3_COHACC_OVERRIDE) == 0) {
+		printf("gb10smmu: the SMMU does not report coherent access "
+		    "(IDR0.COHACC is clear and the IORT does not override "
+		    "it); not touching it: the module keeps its tables in "
+		    "cacheable memory and does no cache maintenance, so it "
+		    "would walk stale tables; check that the IORT base "
+		    "address is the GB10's SMMU\n");
+		return (ENODEV);
+	}
+	return (0);
+}
+
+/*
  * gb10smmu_alloc_tables - the stream table and the queues.
  */
 static int
@@ -1300,6 +1352,11 @@ gb10smmu_start_held(void)
 	    "GBPA %08x\n", sc.base, rd4(R_IDR0), rd4(R_IDR1), rd4(R_IDR5),
 	    rd4(R_CR0), rd4(R_GBPA));
 	error = gb10smmu_check_fresh();
+	if (error != 0) {
+		gb10smmu_unwind(UNWIND_REGS);
+		return (error);
+	}
+	error = gb10smmu_check_coherent();
 	if (error != 0) {
 		gb10smmu_unwind(UNWIND_REGS);
 		return (error);
