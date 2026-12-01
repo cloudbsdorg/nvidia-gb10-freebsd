@@ -367,10 +367,41 @@ sysver=$(awk '$1 == "#define" && $2 == "__FreeBSD_version" { print $3; exit }' \
 # prints "build: OK" and the module has no Linuxulator dependency.
 # (The patched Makefiles take the legacy path only for the value "yes", so an
 # unset and an empty switch are the same build and the same stamp line.)
+# RACCT (Track #2374/#2376): the kernel's resource accounting.  <sys/racct.h>
+# turns racct_add_cred(), racct_sub_cred() and racct_get_available() into
+# inline no-ops unless the module is compiled with RACCT, and NVIDIA's own
+# opt_global.h does not carry the kernel's option set.  So the nvidia module
+# is compiled with -DRACCT exactly when the kernel has the option (the
+# patched Makefile reads GB10_RACCT=yes), and links the kernel's real
+# functions; without it the module says "kernel accounting is unavailable"
+# (hw.nvidia.gpu_kernel_accounting 0) and only its own limits apply.
+# GB10_RACCT is yes, no or auto (the default): auto asks the running kernel,
+# which has the kern.racct.enable sysctl only when RACCT is compiled in.
+# Set it to yes or no to build for a kernel other than the running one.
+GB10_RACCT=${GB10_RACCT:-auto}
+GB10_RACCT_SRC=$GB10_RACCT
+case $GB10_RACCT in
+yes|no) ;;
+auto)
+	if /sbin/sysctl -N kern.racct.enable >/dev/null 2>&1; then
+		GB10_RACCT=yes
+	else
+		GB10_RACCT=no
+	fi
+	;;
+*)
+	echo "build-shim: GB10_RACCT must be yes, no or auto, not '$GB10_RACCT'" >&2
+	exit 1
+	;;
+esac
+if [ "$MODULE" = nvidia ]; then
+	echo "build-shim: RACCT $GB10_RACCT ($(if [ "$GB10_RACCT" = yes ]; then echo "the kernel's accounting is linked"; else echo "kernel accounting is unavailable: rctl(8) rules on memorylocked will not apply; GB10_RACCT=$GB10_RACCT came from $([ "$GB10_RACCT_SRC" = auto ] && echo "the running kernel, which has no kern.racct.enable" || echo "the environment"); set GB10_RACCT=yes to build for a kernel with options RACCT"; fi))"
+fi
 sysstamp="sysdir $SYSDIR
 version $sysver
 nv_core_linux_compat ${NV_CORE_LINUX_COMPAT:-}
-nvkms_core_linux_compat ${NVKMS_CORE_LINUX_COMPAT:-}"
+nvkms_core_linux_compat ${NVKMS_CORE_LINUX_COMPAT:-}
+racct $GB10_RACCT"
 # The nvidia-drm module's objects are built against the drm-kmod tree's
 # headers and against the FreeBSD source tree BSDSRCTOP points at, so
 # both belong in the stamp: a changed one must clean the objects (the
@@ -425,6 +456,8 @@ fi
 if [ -n "${LD:-}" ]; then
 	set -- "LD=$LD" "$@"
 fi
+# the kernel's RACCT option for the patched nvidia Makefile (see above)
+set -- "GB10_RACCT=$GB10_RACCT" "$@"
 : > "$LOG"
 if [ "$need_clean" -eq 1 ]; then
 	echo "build-shim: running make clean first: $clean_why"
