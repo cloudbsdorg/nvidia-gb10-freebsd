@@ -550,4 +550,5 @@ const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.limit = fake_limit,
 	.mem = &nvrm_fake_mem_ops,
 	.chan = &nvrm_fake_chan_ops,
+	.event = &nvrm_fake_event_ops,
 };

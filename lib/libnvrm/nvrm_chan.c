@@ -47,13 +47,12 @@ static int
 fail(nvrm_client *cl, int rc, const char *fmt, ...)
 {
 	va_list ap;
+	int r;
 
-	(void)pthread_mutex_lock(&cl->errlock);
 	va_start(ap, fmt);
-	vsnprintf(cl->errmsg, sizeof(cl->errmsg), fmt, ap);
+	r = nvrm_client_failv(cl, rc, fmt, ap);
 	va_end(ap);
-	(void)pthread_mutex_unlock(&cl->errlock);
-	return (rc);
+	return (r);
 }
 
 static void
@@ -67,7 +66,7 @@ clear_err(nvrm_client *cl)
 static int
 size_ok(uint32_t size, size_t want)
 {
-	return (size == 0 || size == want);
+	return (nvrm_size_ok(size, want));
 }
 
 #define DENIED_FMT "this process did not open the client (it is a fork() " \
@@ -92,27 +91,19 @@ owner_check_locked(nvrm_client *cl)
 static uint64_t
 now_ns(void)
 {
-	struct timespec ts;
-
-	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+	return (nvrm_now_ns());
 }
 
 static uint64_t
 make_deadline(uint64_t timeout_ns)
 {
-	uint64_t now;
-
-	if (timeout_ns == UINT64_MAX)
-		return (UINT64_MAX);
-	now = now_ns();
-	return (timeout_ns > UINT64_MAX - now ? UINT64_MAX : now + timeout_ns);
+	return (nvrm_make_deadline(timeout_ns));
 }
 
 static int
 deadline_reached(uint64_t deadline)
 {
-	return (deadline != UINT64_MAX && now_ns() >= deadline);
+	return (nvrm_deadline_reached(deadline));
 }
 
 /* The turn condition runs on the monotonic clock, like every deadline here. */

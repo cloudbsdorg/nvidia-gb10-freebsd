@@ -267,6 +267,9 @@ sem_execute(nvrm_bchan *b, uint32_t data)
 		if (rc != 0)
 			return (RUN_BAD);
 		b->counts.releases++;
+		/* The GPU released a semaphore: the waiters of the client
+		 * wake, as they do on the device. */
+		nvrm_fake_event_raise(b->core->cl->bc);
 		progress();
 		break;
 	case NVRM_SEM_ACQUIRE:

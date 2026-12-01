@@ -90,3 +90,31 @@ NVRM_1.3 {
 		nvrm_chan_info_get;
 		nvrm_chan_destroy;
 } NVRM_1.2;
+
+/* API minor 4: the semaphore pool, the CPU wait and the CPU signal
+ * (nvrm_sem(3)). */
+NVRM_1.4 {
+	global:
+		nvrm_sem_pool_create;
+		nvrm_sem_pool_destroy;
+		nvrm_sem_pool_alloc;
+		nvrm_sem_pool_free;
+		nvrm_sem_pool_slot_va;
+		nvrm_sem_pool_read;
+		nvrm_sem_wait;
+		nvrm_sem_wait_any;
+		nvrm_sem_signal;
+		nvrm_sem_export;
+		nvrm_sem_import;
+} NVRM_1.3;
+
+/* API minor 5: the OS event of a client (nvrm_event(3)). */
+NVRM_1.5 {
+	global:
+		nvrm_event_open;
+		nvrm_event_close;
+		nvrm_event_fd;
+		nvrm_event_poll;
+		nvrm_event_drain;
+		nvrm_event_trigger;
+} NVRM_1.4;

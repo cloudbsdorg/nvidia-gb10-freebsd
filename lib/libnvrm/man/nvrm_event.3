@@ -1,0 +1,125 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 26, 2026
+.Dt NVRM_EVENT 3
+.Os
+.Sh NAME
+.Nm nvrm_event_open ,
+.Nm nvrm_event_close ,
+.Nm nvrm_event_fd ,
+.Nm nvrm_event_poll ,
+.Nm nvrm_event_drain ,
+.Nm nvrm_event_trigger
+.Nd the OS event of a client: a descriptor to wait on and a wake to raise
+.Sh LIBRARY
+libnvrm
+.Sh SYNOPSIS
+.In nvrm/nvrm_event.h
+.Vt "typedef struct nvrm_event nvrm_event;"
+.Ft int
+.Fn nvrm_event_open "nvrm_client *cl" "nvrm_event **evp"
+.Ft void
+.Fn nvrm_event_close "nvrm_event *ev"
+.Ft int
+.Fn nvrm_event_fd "const nvrm_event *ev"
+.Ft int
+.Fn nvrm_event_poll "nvrm_event *ev" "int timeout_ms"
+.Ft int
+.Fn nvrm_event_drain "nvrm_event *ev"
+.Ft int
+.Fn nvrm_event_trigger "nvrm_event *ev"
+.Sh DESCRIPTION
+The OS event of a client is the descriptor a waiter polls for a wake, and
+the trigger that raises one.
+The descriptor is the device's own: the character device the driver answers
+.Xr poll 2
+on.
+A waiter blocks in
+.Xr poll 2
+on it and is woken when the device raises its notification.
+.Pp
+.Fn nvrm_event_open
+opens the descriptor of a client.
+.Fn nvrm_event_fd
+returns it: the caller polls it, and must not close it and must not read
+from it, because the event drains it.
+.Fn nvrm_event_poll
+waits for the descriptor to become readable and returns 1 when it is, 0 when
+the timeout passed and -1 on failure, with
+.Er errno
+set.
+A timeout of -1 waits without a limit and 0 does not wait at all.
+A signal that interrupted the wait is reported as a failure with
+.Er errno
+set to
+.Dv EINTR :
+the caller owns its own deadline, and it must not be extended by a wait that
+was cut short.
+.Fn nvrm_event_drain
+consumes what arrived, so that the next poll waits again, and returns the
+number of bytes consumed.
+.Fn nvrm_event_trigger
+raises the wake: the notification the descriptor waits for.
+.Pp
+A descriptor belongs to the thread that opened it: it is opened, used and
+closed by one thread.
+A wake is never taken by another waiter, because draining the descriptor is
+that thread's own act.
+A descriptor still open when the client is closed is closed with it.
+.Pp
+A backend that has no device to poll has no event:
+.Fn nvrm_event_open
+returns
+.Er NVRM_E_NOTSUP
+for it, and the calls that need an event, the CPU wait of
+.Xr nvrm_sem 3
+among them, report the same.
+.Sh RETURN VALUES
+.Fn nvrm_event_open
+returns
+.Dv NVRM_OK
+on success or an error code below.
+.Fn nvrm_event_fd
+returns the descriptor.
+.Fn nvrm_event_poll
+returns 1 when the descriptor is readable, 0 when the timeout passed and
+-1 on failure.
+.Fn nvrm_event_drain
+returns the number of bytes consumed, or -1 on failure.
+.Fn nvrm_event_trigger
+returns
+.Dv NVRM_OK
+or an error code.
+.Fn nvrm_event_close
+returns no value and accepts
+.Dv NULL .
+.Sh ERRORS
+.Bl -tag -width ".Fn nvrm_event_open"
+.It Fn nvrm_event_open
+returns
+.Er NVRM_E_NOTSUP
+when the backend has no OS event,
+.Er NVRM_E_NOMEM
+when an allocation fails, and
+.Er NVRM_E_OPEN
+or
+.Er NVRM_E_IO
+when the descriptor cannot be opened.
+.It Fn nvrm_event_poll
+returns -1 with
+.Er errno
+set when the system call fails.
+.It Fn nvrm_event_drain
+returns -1 when the descriptor cannot be read.
+.It Fn nvrm_event_trigger
+returns
+.Er NVRM_E_NOTSUP
+when the backend cannot raise the wake.
+.El
+.Sh SEE ALSO
+.Xr poll 2 ,
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_mem 3 ,
+.Xr nvrm_sem 3 ,
+.Xr nvrm 7

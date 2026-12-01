@@ -40,11 +40,11 @@
 #define NVRM_RM_VERSION		"580.178.04"
 /* Library API version (shared object nvrm.so.1; symbol versions NVRM_1.0 for
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
- * NVRM_1.3 for channels).
+ * NVRM_1.3 for channels, NVRM_1.4 for semaphores and NVRM_1.5 for events).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		1
-#define NVRM_API_MINOR		3
+#define NVRM_API_MINOR		5
 
 #define NVRM_MAX_GPUS		32
 #define NVRM_MAX_CLASSES	200

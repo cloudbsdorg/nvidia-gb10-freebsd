@@ -1456,19 +1456,19 @@ static void
 test_public_versions(void)
 {
 	static const uint32_t built_for[] = { 580, 178, 4 };
-	static const uint32_t library[] = { 1, 3, 0 };
-	static const uint32_t symbols[] = { 1, 3 };
+	static const uint32_t library[] = { 1, 5, 0 };
+	static const uint32_t symbols[] = { 1, 5 };
 	static const uint32_t schema[] = { 1, 3 };
 	nvrm_ctx *ctx;
 	const nvrm_version *v;
 
 	CHECK_EQ(NVRM_API_MAJOR, 1);
-	CHECK_EQ(NVRM_API_MINOR, 3);
+	CHECK_EQ(NVRM_API_MINOR, 5);
 	t_check_version(nvrm_built_for_version(), NVRM_RM_VERSION, built_for, 3,
 	    "");
-	t_check_version(nvrm_library_version(), "1.3.0", library, 3, "");
+	t_check_version(nvrm_library_version(), "1.5.0", library, 3, "");
 	v = nvrm_symbol_version();
-	t_check_version(v, "NVRM_1.3", symbols, 2, "");
+	t_check_version(v, "NVRM_1.5", symbols, 2, "");
 	CHECK(v == nvrm_symbol_version());
 	t_check_version(nvrm_schema_version(), "1.3", schema, 2, "");
 	CHECK(nvrm_schema_version() == nvrm_schema_version());
@@ -1522,11 +1522,11 @@ test_json(void)
 	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
 	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library\":{\"available\":true,"
-	    "\"string\":\"1.3.0\",\"major\":1,\"minor\":3,\"patch\":0,"
-	    "\"parts\":[1,3,0],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"1.5.0\",\"major\":1,\"minor\":5,\"patch\":0,"
+	    "\"parts\":[1,5,0],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\":{\"available\":true,"
-	    "\"string\":\"NVRM_1.3\",\"major\":1,\"minor\":3,\"patch\":0,"
-	    "\"parts\":[1,3],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"NVRM_1.5\",\"major\":1,\"minor\":5,\"patch\":0,"
+	    "\"parts\":[1,5],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"1.3\","
 	    "\"major\":1,\"minor\":3,\"patch\":0,\"parts\":[1,3],"
 	    "\"source\":\"derived\"}") != NULL);

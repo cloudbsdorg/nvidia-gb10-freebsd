@@ -282,11 +282,11 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 1.3.0 .
+.Li 1.5.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_1.3
-with integer parts 1 and 3.
+.Li NVRM_1.5
+with integer parts 1 and 5.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
 .Li 1.3
@@ -505,9 +505,11 @@ The symbol versions
 .Li NVRM_1.0
 and its additive successors
 .Li NVRM_1.1 ,
-.Li NVRM_1.2
-and
+.Li NVRM_1.2 ,
 .Li NVRM_1.3 ,
+.Li NVRM_1.4
+and
+.Li NVRM_1.5 ,
 and the structures behind them, are frozen at the first package release and not
 before; a future version may still reshape them.
 The memory calls are
@@ -544,6 +546,16 @@ The channel calls are
 API minor 3
 (see
 .Xr nvrm_chan 3 ).
+The semaphore calls are
+.Li NVRM_1.4 ,
+API minor 4
+(see
+.Xr nvrm_sem 3 ),
+and the OS event calls are
+.Li NVRM_1.5 ,
+API minor 5
+(see
+.Xr nvrm_event 3 ).
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND
@@ -574,7 +586,11 @@ RM control device.
 JSON Schema of the JSON output.
 .El
 .Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_event 3 ,
 .Xr nvrm_mem 3 ,
+.Xr nvrm_sem 3 ,
 .Xr capsicum 4 ,
 .Xr nvrm 7 ,
 .Xr nvrm-info 8

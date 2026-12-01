@@ -9,10 +9,15 @@
 
 #include <sys/types.h>
 
+#include <poll.h>
 #include <pthread.h>
+#include <stdarg.h>
+#include <time.h>
 
 #include <nvrm/nvrm.h>
 #include <nvrm/nvrm_chan.h>
+#include <nvrm/nvrm_event.h>
+#include <nvrm/nvrm_sem.h>
 
 #include "nvrm_methods.h"
 
@@ -103,6 +108,8 @@ typedef struct nvrm_backend_ops {
 	const struct nvrm_mem_ops *mem;
 	/* GPFIFO channels (S3); NULL when the backend has none. */
 	const struct nvrm_chan_ops *chan;
+	/* OS events (S4); NULL when the backend has none. */
+	const struct nvrm_event_ops *event;
 } nvrm_backend_ops;
 
 /* Registry. */
@@ -325,6 +332,30 @@ typedef struct nvrm_chan_ops {
 	int	(*wait)(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen);
 } nvrm_chan_ops;
 
+/*
+ * The OS event of a client: a descriptor the waiter polls(2) for a wake,
+ * and the trigger that raises one.  The backend owns the descriptor; the
+ * core polls it and drains it.
+ *
+ * The descriptor is the device's own character device, so poll(2) on it is
+ * the operating system's own answer.  A backend that has no device to poll
+ * has no event: its clients cannot wait.
+ */
+typedef struct nvrm_bevent nvrm_bevent;
+typedef struct nvrm_event_ops {
+	/* Open the descriptor of one client.  The descriptor belongs to the
+	 * event: close() gives it back. */
+	int	(*open)(nvrm_bclient *bc, nvrm_bevent **bev, char *err,
+		    size_t errlen);
+	void	(*close)(nvrm_bevent *bev);
+	/* The descriptor to poll(2). */
+	int	(*fd)(nvrm_bevent *bev);
+	/* Consume what arrived: the number of bytes, or -1 on failure. */
+	int	(*drain)(nvrm_bevent *bev);
+	/* Raise the wake. */
+	int	(*trigger)(nvrm_bevent *bev);
+} nvrm_event_ops;
+
 /* One queued submitter; the queue is a FIFO under the channel lock. */
 typedef struct nvrm_chan_waiter {
 	struct nvrm_chan_waiter *next;
@@ -354,12 +385,26 @@ struct nvrm_chan {
 extern const nvrm_mem_ops nvrm_fake_mem_ops;
 extern const nvrm_mem_ops nvrm_rm_mem_ops;
 extern nvrm_chan_ops nvrm_fake_chan_ops;
+/* The fake backend's OS event: a pipe per event, and the raise the fake
+ * GPFIFO engine makes when the GPU releases a semaphore. */
+extern nvrm_event_ops nvrm_fake_event_ops;
+void	nvrm_fake_event_raise(nvrm_bclient *bc);
+/* Test seam: the next event open fails, or the trigger does (0 disarms
+ * both). */
+extern void nvrm_fake_event_fail(int mode);
+/* Test seam: called after a drain of the fake event, with the client the
+ * event belongs to (NULL disables it). */
+extern void (*nvrm_fake_event_drain_hook)(nvrm_bclient *bc);
 /* Test seam: the next nth GPU reads of the fake channel fail (0 disarms
  * it).  A read error is not a fault: the channel stays alive. */
 extern void nvrm_fake_chan_read_fail(unsigned nth);
 /* Client close: forget and free the channels whose destroy was refused. */
 void	nvrm_chan_release_held(nvrm_client *cl);
 extern uint64_t nvrm_chan_slice_ns;
+/* The bounded spin a semaphore waiter makes before it sleeps: the number of
+ * times it reads the value.  A test sets it to 0. */
+#define NVRM_SEM_SPIN_ITERS	4096
+extern uint64_t nvrm_sem_spin_iters;
 /* Test seam: runs between the unlock and the sleep of a waiter. */
 extern void (*nvrm_chan_presleep_hook)(void);
 
@@ -421,6 +466,8 @@ struct nvrm_client {
 	nvrm_mem	*mems;
 	nvrm_chan	*channels;
 	nvrm_chan	*held;		/* destroy refused: kept until close */
+	nvrm_event	*events;	/* the OS events open on this client */
+	nvrm_sem_pool	*pools;		/* the semaphore pools of this client */
 	nvrm_u64	vram_size;	/* from the device, as enumerated */
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;
@@ -435,6 +482,54 @@ struct nvrm_client {
 	pthread_mutex_t	errlock;
 	char		errmsg[160];
 };
+
+/* The client's one-line message about its most recent call, written under
+ * the client's lock and returned with the error code.  The v form takes an
+ * argument list that has already been started. */
+int	nvrm_client_failv(nvrm_client *cl, int rc, const char *fmt, va_list ap);
+int	nvrm_client_fail(nvrm_client *cl, int rc, const char *fmt, ...);
+/* Close every event of a client (the client is closing). */
+void	nvrm_event_release(nvrm_client *cl);
+/* Destroy every semaphore pool of a client that is still live (the client
+ * is closing). */
+void	nvrm_sem_pool_release(nvrm_client *cl);
+/* Test seam: stands in for poll(2); NULL is the real one. */
+extern int (*nvrm_poll_hook)(struct pollfd *, nfds_t, int);
+
+/* The monotonic clock and the deadlines the waits use. */
+static inline uint64_t
+nvrm_now_ns(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+}
+
+/* The deadline of a wait: UINT64_MAX means no limit. */
+static inline uint64_t
+nvrm_make_deadline(uint64_t timeout_ns)
+{
+	uint64_t now;
+
+	if (timeout_ns == UINT64_MAX)
+		return (UINT64_MAX);
+	now = nvrm_now_ns();
+	return (timeout_ns > UINT64_MAX - now ? UINT64_MAX : now + timeout_ns);
+}
+
+static inline int
+nvrm_deadline_reached(uint64_t deadline)
+{
+	return (deadline != UINT64_MAX && nvrm_now_ns() >= deadline);
+}
+
+/* A structure's size member: zero or the current size, else invalid. */
+static inline int
+nvrm_size_ok(uint32_t size, size_t want)
+{
+	return (size == 0 || size == want);
+}
 
 /* Index of the os_device_wc_active flag in nvrm_device_info.caps[]. */
 #define NVRM_CAPIDX_OS_DEVICE_WC (NVRM_P_CAP_OS_DEVICE_WC - NVRM_P_CAP_DMABUF)

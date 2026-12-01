@@ -323,6 +323,10 @@ nvrm_client_close(nvrm_client *cl)
 	while (cl->channels != NULL)
 		nvrm_chan_destroy(cl->channels);
 	nvrm_chan_release_held(cl);
+	/* The pools hold memory and an event of the client: they go
+	 * before the events and the memory are freed. */
+	nvrm_sem_pool_release(cl);
+	nvrm_event_release(cl);
 	while (cl->mems != NULL)
 		nvrm_mem_free(cl->mems);
 	/* Mappings whose unmap was refused while their object was freed: the

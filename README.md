@@ -296,6 +296,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
 | Device enumeration, native (`nvrm-info`, libnvrm) | untested on hardware (passes against a simulated device only) |
+| Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | waits for a test boot: it ran earlier on the tested machine (numbers below); the BAR0 mapping fix (register window as Device memory, not cached) is committed and not yet run on hardware; Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
@@ -813,7 +814,7 @@ enumeration descriptors never carry a mapping right). No GPU is a success with z
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
 `lib/libnvrm/schema/nvrm-info-1.schema.json`, generated from the field table of the library, and
-the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
+the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
 
 GPU memory (`nvrm_mem(3)`, API minor 1, symbol version `NVRM_1.1`) is what NVK and a native CUDA
@@ -830,6 +831,21 @@ RM refuses is counted (`failed_releases`) and its addresses are never reused. Th
 software GPU (video and system memory in one shared object, a VA table, sparse reads), so the whole
 API is tested without hardware; the RM backend is tested against a scripted kernel
 (`tests/libnvrm/rm_mem_test.c`).
+
+Semaphores and the OS event (`nvrm_sem(3)`, `nvrm_event(3)`, API minor 4 and 5, symbol versions
+`NVRM_1.4` and `NVRM_1.5`) are the user-space half of the S4 synchronisation. A semaphore pool is
+one object of system memory with 64-bit slots, mapped for the GPU and for the CPU; it is never a
+mapping of the device's own memory, because a CPU wait reads a slot constantly. `nvrm_sem_wait()`
+spins for a bounded time and then waits on the OS event of the client: `poll(2)` on the device's
+own character device, which the driver answers today. `nvrm_sem_wait_any()` waits for any of
+several slots, `nvrm_sem_signal()` writes a value and raises the wake, and a wait on a client whose
+channel is dead returns the device loss instead of waiting for its deadline. A semaphore is shared
+with another process by the export descriptor of the pool's memory and the documented
+`nvrm_sem_ext` descriptor that names the slot. The fake backend releases semaphores from its
+GPFIFO engine, so a submit and a wait complete in CI without hardware
+(`tests/libnvrm/sem_test.c`). The RM backend has no OS event yet: on the real device a wait
+reports that the backend has none, until the kernel half of S4 (`d_kqfilter` on the nvidia
+character devices, so that a waiter can use `kevent(2)`) and the test boot land.
 
 ## Native test boot (no Linux layer)
 
