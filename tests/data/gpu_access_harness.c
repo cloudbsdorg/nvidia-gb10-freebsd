@@ -44,6 +44,37 @@ struct prison nvga_fake_prison0;
 uid_t nvga_fake_racct_last_ruid;
 int nvga_fake_ratelimit;
 int nvga_fake_log_level;
+int nvga_fake_jail_gone[NVGA_FAKE_JAIL_MAX];
+void *nvga_fake_osd[NVGA_FAKE_JAIL_MAX];
+int nvga_fake_osd_slot;
+int nvga_fake_prison_holds;
+int nvga_fake_osd_fail;
+int nvga_fake_jail_dying[NVGA_FAKE_JAIL_MAX];
+struct sx allprison_lock;
+int nvga_fake_osd_set_calls;
+static struct prison nvga_fake_jails[NVGA_FAKE_JAIL_MAX];
+
+/* the running jail of an id, locked, as the kernel hands it back */
+struct prison *
+prison_find(int prid)
+{
+	struct prison *pr;
+
+	if (prid < 0 || prid >= NVGA_FAKE_JAIL_MAX || nvga_fake_jail_gone[prid])
+		return (NULL);
+	pr = &nvga_fake_jails[prid];
+	pr->pr_id = prid;
+	pr->pr_mtx.made = 1;
+	mtx_lock(&pr->pr_mtx);
+	return (pr);
+}
+
+/* the jail is destroyed: the kernel drops its OSD, and the id is free */
+void
+nvga_fake_jail_destroy(int prid)
+{
+	nvga_fake_osd[prid] = NULL;
+}
 
 int
 nvga_fake_sysctl_add(const char *name, int access,
@@ -212,8 +243,9 @@ sysctl_read_int_short(const char *name, size_t len)
 	return (nvga_fake_sysctls[i].handler(NULL, NULL, 0, &req));
 }
 
+/* a write of raw bytes: the width of the value is the caller's choice */
 static int
-sysctl_write_int(const char *name, int64_t value)
+sysctl_write_raw(const char *name, const void *value, size_t len)
 {
 	char buf[1024];
 	struct sysctl_req req;
@@ -224,12 +256,18 @@ sysctl_write_int(const char *name, int64_t value)
 		return (EINVAL);
 	memset(&req, 0, sizeof(req));
 	memset(buf, 0, sizeof(buf));
-	memcpy(buf, &value, sizeof(value));
+	memcpy(buf, value, len);
 	req.newbuf = buf;
-	req.newlen = sizeof(value);
+	req.newlen = len;
 	req.newidx = 0;
 	req.newptr = (void *)1;
 	return (nvga_fake_sysctls[i].handler(NULL, NULL, 0, &req));
+}
+
+static int
+sysctl_write_int(const char *name, int64_t value)
+{
+	return (sysctl_write_raw(name, &value, sizeof(value)));
 }
 
 static int
@@ -1690,7 +1728,7 @@ adv_owner_twice(void)
 		    "the client one too many is refused");
 		snprintf(msg, sizeof(msg), "%s", nvga_fake_log);
 		CHECK(strstr(msg, "3251634176") != NULL && strstr(msg, "32 clients") != NULL &&
-		    strstr(msg, "close one and retry") != NULL,
+		    strstr(msg, "close 1 of them and retry") != NULL,
 		    "the line names the GPU, the number and the remedy (%s)", msg);
 		for (i = 0; i <= NVGA_MAX_CLIENTS; i++)
 			nvga_client_forget(0xC1D00000, &owners[i]);
@@ -1807,6 +1845,354 @@ scenario_kacct(void)
 #endif
 }
 
+
+/* ---- the follow-up scenarios (Track #2374, review of d90d55b) ---- */
+
+static int
+sysctl_write_int32(const char *name, int32_t value)
+{
+	return (sysctl_write_raw(name, &value, sizeof(value)));
+}
+
+/*
+ * The policy, called directly: the wrap guard of the limit test, and the
+ * units that are not GPUs.  The glue answers the control device itself, so
+ * only a direct call reaches the policy's own rule for it.
+ */
+static void
+scenario_policy(void)
+{
+	struct nvga_cred plain, root, jailed, member;
+	struct nvga_rules rules;
+	struct nvga_limits lim;
+	uint32_t video = GID_VIDEO;
+	int unit;
+
+	/* the limit test, at its edges */
+	CHECK(!nvga_over(10, 90, 100), "a request that ends exactly at the limit is not over");
+	CHECK(nvga_over(10, 91, 100), "a request one byte past the limit is over");
+	CHECK(nvga_over(101, 0, 100), "a total already past the limit is over, whatever is asked");
+	CHECK(!nvga_over(UINT64_MAX, UINT64_MAX, 0), "a limit of 0 is no limit");
+	/* a sum that wraps: 10 + (2^64 - 6) is 4 as a 64-bit number */
+	CHECK(nvga_over(10, UINT64_MAX - 5, 100),
+	    "a request whose sum with the total wraps is over the limit");
+	CHECK(nvga_over(2, UINT64_MAX - 1, UINT64_MAX),
+	    "a sum that wraps to zero is over a limit of UINT64_MAX");
+	memset(&lim, 0, sizeof(lim));
+	lim.total = 100;
+	lim.rctl_available = NVGA_RCTL_NO_RULE;
+	CHECK(nvga_wired_refused_by(0, 0, 0, 10, UINT64_MAX - 5, &lim) == NVGA_REFUSE_HOST,
+	    "the host limit refuses a request whose sum wraps");
+	CHECK(nvga_wired_refused_by(0, 0, 0, 10, 50, &lim) == NVGA_REFUSE_NONE,
+	    "the host limit lets a request under it through");
+
+	/* the units: the control device, a GPU, and a device with no unit */
+	memset(&rules, 0, sizeof(rules));
+	rules.node_gid = GID_VIDEO;
+	rules.allow_root = 1;
+	memset(&plain, 0, sizeof(plain));
+	plain.uid = plain.ruid = plain.egid = 1000;
+	plain.jail_id = -1;
+	root = plain;
+	root.uid = root.ruid = 0;
+	member = plain;
+	member.groups = &video;
+	member.ngroups = 1;
+	jailed = plain;
+	jailed.jail_id = 3;
+	jailed.jail_gen = 7;
+
+	CHECK(nvga_may_use(&plain, NVGA_UNIT_CONTROL, &rules) == NVGA_ALLOW,
+	    "a user outside the group may ask about the control device");
+	CHECK(nvga_may_use(&jailed, NVGA_UNIT_CONTROL, &rules) == NVGA_ALLOW,
+	    "a jail with no grant may ask about the control device");
+	CHECK(nvga_may_use(&plain, 0, &rules) == NVGA_DENY_GROUP,
+	    "a user outside the group is refused a GPU");
+	CHECK(nvga_may_use(&jailed, 0, &rules) == NVGA_DENY_JAIL,
+	    "a jail with no grant is refused a GPU");
+	for (unit = NVGA_UNIT_UNKNOWN; unit >= -9; unit--) {
+		CHECK(nvga_may_use(&plain, unit, &rules) == NVGA_DENY_NO_UNIT,
+		    "a device with unit %d is refused to a user outside the group", unit);
+		CHECK(nvga_may_use(&member, unit, &rules) == NVGA_DENY_NO_UNIT,
+		    "a device with unit %d is refused to a member of the group", unit);
+		CHECK(nvga_may_use(&root, unit, &rules) == NVGA_DENY_NO_UNIT,
+		    "a device with unit %d is refused to the host root", unit);
+		CHECK(nvga_may_use(&jailed, unit, &rules) == NVGA_DENY_NO_UNIT,
+		    "a device with unit %d is refused to a jail", unit);
+	}
+
+	/* a grant is for one jail of an id: its generation must match */
+	rules.njails = 1;
+	rules.jails[0].jail_id = 3;
+	rules.jails[0].gen = 7;
+	rules.jails[0].nunits = 1;
+	rules.jails[0].units[0] = 0;
+	CHECK(nvga_may_use(&jailed, 0, &rules) == NVGA_ALLOW,
+	    "the jail the grant was written for may use the GPU");
+	jailed.jail_gen = 8;
+	CHECK(nvga_may_use(&jailed, 0, &rules) == NVGA_DENY_JAIL,
+	    "another jail with the same id does not get the grant");
+	jailed.jail_gen = 0;
+	CHECK(nvga_may_use(&jailed, 0, &rules) == NVGA_DENY_JAIL,
+	    "a jail no grant was written for does not get it");
+	rules.jails[0].gen = 0;
+	CHECK(nvga_may_use(&jailed, 0, &rules) == NVGA_DENY_JAIL,
+	    "a grant written for no running jail applies to no jail, not even one with no generation");
+
+	/* a string of grants binds none of them to a jail: the caller does that */
+	rules.jails[0].gen = 9;
+	CHECK(nvga_parse_jails("3:0", &rules) == 0 && rules.njails == 1 &&
+	    rules.jails[0].gen == 0,
+	    "a grant that was read from text is bound to no jail yet (%llu)",
+	    (unsigned long long)rules.jails[0].gen);
+
+	/* the accepted values of the clients limit */
+	CHECK(!nvga_clients_limit_valid(0), "0 clients is refused");
+	CHECK(nvga_clients_limit_valid(1), "1 client is accepted");
+	CHECK(nvga_clients_limit_valid(NVGA_MAX_CLIENTS), "the table's size is accepted");
+	CHECK(!nvga_clients_limit_valid(NVGA_MAX_CLIENTS + 1), "one past the table is refused");
+	CHECK(!nvga_clients_limit_valid(-1), "a negative number is refused");
+	CHECK(!nvga_clients_limit_valid(INT64_MAX), "a huge number is refused");
+}
+
+/* the unit the RM's gate asks about: only the control state is the control device */
+static void
+scenario_gate(void)
+{
+	CHECK(nvga_gate_unit(1, 0, 0) == NVGA_UNIT_CONTROL, "the control state is the control device");
+	CHECK(nvga_gate_unit(1, 1, 3) == NVGA_UNIT_CONTROL, "the control state is the control device, whatever else it holds");
+	CHECK(nvga_gate_unit(0, 1, 0) == 0, "GPU 0 is unit 0");
+	CHECK(nvga_gate_unit(0, 1, 7) == 7, "GPU 7 is unit 7");
+	CHECK(nvga_gate_unit(0, 0, 0) == NVGA_UNIT_UNKNOWN, "a state with no device is unknown");
+	CHECK(nvga_gate_unit(0, 0, 3) == NVGA_UNIT_UNKNOWN, "a state with no device is unknown, whatever unit it names");
+	/* the kernel's own "no unit" is -1, the number of the control device */
+	CHECK(nvga_gate_unit(0, 1, -1) == NVGA_UNIT_UNKNOWN,
+	    "a device with no unit (-1) is not taken for the control device");
+	CHECK(nvga_gate_unit(0, 1, -2) == NVGA_UNIT_UNKNOWN, "any negative raw unit is unknown");
+	CHECK(nvga_gate_unit(0, 1, INT32_MIN) == NVGA_UNIT_UNKNOWN, "the lowest raw unit is unknown");
+
+	/* and what the gate then answers, through the policy, for each kind of caller */
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(1, 0, 0)) == NVGA_ALLOW, "the control state is allowed");
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 1, -1)) != NVGA_ALLOW,
+	    "a device with no unit is refused to a user in the group");
+	nvga_fake_thread.td_ucred = &cred_root;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 1, -1)) != NVGA_ALLOW,
+	    "a device with no unit is refused to the host root");
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 0, 0)) != NVGA_ALLOW,
+	    "a state with no device is refused to a jail");
+}
+
+/* the gate fails closed for a device whose unit is not known */
+static void
+scenario_failclosed(void)
+{
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == 0, "a client holds GPU 0");
+	CHECK(nvga_may_use_unit(NVGA_UNIT_CONTROL) == NVGA_ALLOW, "the control device is allowed");
+	CHECK(nvga_may_use_unit(NVGA_UNIT_UNKNOWN) != NVGA_ALLOW,
+	    "a device with no unit is refused to a user in the group");
+	nvga_fake_thread.td_ucred = &cred_root;
+	CHECK(nvga_may_use_unit(NVGA_UNIT_UNKNOWN) != NVGA_ALLOW,
+	    "a device with no unit is refused to the host root");
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_may_use_unit(NVGA_UNIT_UNKNOWN) != NVGA_ALLOW,
+	    "a device with no unit is refused to a jail");
+	CHECK(rm_asks(NVGA_UNIT_UNKNOWN) != NVGA_ALLOW,
+	    "a device with no unit is refused to the RM's own thread, clients or not");
+	CHECK(rm_asks(0) == NVGA_ALLOW, "the GPU the client holds is still answered for it");
+	nvga_client_forget(0xC1D00000, &own_a);
+	assert_nothing_left("fail closed");
+}
+
+/* a descriptor does not carry the right: whoever uses it is asked for itself */
+static void
+scenario_fdpass(void)
+{
+	char buf[128];
+
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == 0, "the opener attaches GPU 0");
+	CHECK(nvga_may_use_unit(0) == NVGA_ALLOW, "the opener is allowed");
+
+	/* the descriptor is passed to a user outside the group */
+	nvga_fake_thread.td_ucred = &cred_plain;
+	CHECK(nvga_may_use_unit(0) == NVGA_DENY_GROUP,
+	    "the user the descriptor was passed to is refused where the gate asks");
+	/* and to a jail that was not granted the GPU */
+	nvga_fake_thread.td_ucred = &cred_jailroot;
+	CHECK(nvga_may_use_unit(0) == NVGA_DENY_JAIL,
+	    "the jail the descriptor was passed to is refused where the gate asks");
+	/* the RM's own threads are answered for the credential of the opener */
+	CHECK(rm_asks(0) == NVGA_ALLOW,
+	    "the RM's own question is answered for the credential the client attached with");
+
+	/* what the receiver allocates is charged to the receiver */
+	nvga_fake_thread.td_ucred = &cred_plain;
+	CHECK(nvga_wired_alloc(1, 4096, (void *)0x7100) == 0, "the receiver is charged");
+	CHECK(nvga_fake_racct_last_ruid == 1000, "the charge is the receiver's, not the opener's (%u)",
+	    (unsigned)nvga_fake_racct_last_ruid);
+	as_root();
+	CHECK(sysctl_read_string("gpu_wired_uids", buf, sizeof(buf)) == 0 &&
+	    strstr(buf, "u1000:4096") != NULL && strstr(buf, "u1001") == NULL,
+	    "the receiver's uid holds the bytes, the opener's holds none (%s)", buf);
+	nvga_wired_free((void *)0x7100);
+	nvga_client_forget(0xC1D00000, &own_a);
+	assert_nothing_left("passed descriptor");
+}
+
+/* a grant belongs to the jail it was written for, not to the id */
+static void
+scenario_jailreuse(void)
+{
+	char buf[64];
+
+	as_root();
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "jail 3 is granted GPU 0");
+	CHECK(nvga_fake_prison_holds == 0, "the jail was not kept held (%d)", nvga_fake_prison_holds);
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == 0, "the granted jail attaches GPU 0");
+
+	/* writing the same grants again does not make the jail another one */
+	as_root();
+	nvga_fake_osd_set_calls = 0;
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "the same grant is written again");
+	CHECK(rm_asks(0) == NVGA_ALLOW, "the granted jail still holds its right after a rewrite (%d)", rm_asks(0));
+	CHECK(nvga_fake_osd_set_calls == 0,
+	    "a rewrite does not give a running jail a new number (%d)", nvga_fake_osd_set_calls);
+	nvga_client_forget(0xC1D00000, &own_a);
+
+	/* jail 3 is removed and the id goes to a new jail */
+	nvga_fake_jail_destroy(3);
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == EPERM,
+	    "a new jail that took the id of a removed one does not inherit its grant");
+	CHECK(nvga_may_use_unit(0) == NVGA_DENY_JAIL, "the RM gate refuses the new jail as well");
+	as_root();
+	CHECK(sysctl_read_string("gpu_access_jails", buf, sizeof(buf)) == 0 &&
+	    strcmp(buf, "3:0") == 0, "the grant is still listed, for the administrator to see (%s)", buf);
+
+	/* the administrator grants the new jail on purpose */
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "the new jail is granted GPU 0");
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == 0, "the new jail attaches once it is granted");
+	nvga_client_forget(0xC1D00000, &own_a);
+
+	/* a grant written for a jail that is not running applies to nobody */
+	nvga_fake_jail_destroy(3);
+	as_root();
+	nvga_fake_jail_gone[3] = 1;
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "a grant for a jail that is not running is kept");
+	nvga_fake_jail_gone[3] = 0;
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == EPERM,
+	    "a jail that starts later with that id gets nothing until the grants are written again");
+
+	/* a jail that is being removed gets no number either */
+	as_root();
+	nvga_fake_jail_destroy(3);
+	nvga_fake_jail_dying[3] = 1;
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "a grant for a jail that is being removed is kept");
+	nvga_fake_jail_dying[3] = 0;
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == EPERM,
+	    "a jail that was being removed when the grant was written is not granted");
+	CHECK(allprison_lock.held == 0, "the list of the jails was let go (%d)", allprison_lock.held);
+
+	/* a jail whose number cannot be kept gets nothing: the grant fails closed */
+	as_root();
+	CHECK(sysctl_write_string("gpu_access_jails", "4:1") == 0, "a grant for another jail is in force");
+	/* jail 3 is running (the fake finds it) but has no number, and one cannot be kept */
+	nvga_fake_osd_fail = 1;
+	nvga_fake_jail_destroy(3);
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == ENOMEM,
+	    "a write whose jail number cannot be kept is refused, not reported as done");
+	nvga_fake_osd_fail = 0;
+	CHECK(sysctl_read_string("gpu_access_jails", buf, sizeof(buf)) == 0 &&
+	    strcmp(buf, "4:1") == 0, "the grants in force are the ones that were there (%s)", buf);
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_check_attach(0xC1D00000, &own_a) == EPERM,
+	    "a jail whose number could not be kept is not granted");
+	CHECK(nvga_fake_prison_holds == 0, "every hold on a jail was given back (%d)", nvga_fake_prison_holds);
+	assert_nothing_left("jail id reuse");
+}
+
+/* the clients one GPU holds: a sysctl with accepted values, strictly checked */
+static void
+scenario_maxclients(void)
+{
+	char buf[64];
+	static int owners[4];
+
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == NVGA_MAX_CLIENTS,
+	    "the default is the size of the table (%lld)",
+	    (long long)sysctl_read_int("gpu_access_max_clients", 4));
+	CHECK(sysctl_read_string("gpu_access_max_clients_values", buf, sizeof(buf)) == 0 &&
+	    strcmp(buf, "1-32") == 0, "the accepted values are told (%s)", buf);
+	CHECK((sysctl_flags("gpu_access_max_clients") & CTLFLAG_RW) != 0, "the limit can be written");
+	CHECK((sysctl_flags("gpu_access_max_clients_values") & CTLFLAG_RW) == 0,
+	    "the accepted values are read only");
+
+	/* only the host root writes it */
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(sysctl_write_int32("gpu_access_max_clients", 1) == EPERM, "a user cannot write the limit");
+	nvga_fake_thread.td_ucred = &cred_jailroot;
+	CHECK(sysctl_write_int32("gpu_access_max_clients", 1) == EPERM, "the root of a jail cannot write the limit");
+	as_root();
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == NVGA_MAX_CLIENTS, "the refused writes changed nothing");
+
+	/* strict: outside the range, or of the wrong size, is refused and changes nothing */
+	CHECK(sysctl_write_int32("gpu_access_max_clients", 0) == EINVAL, "0 is refused");
+	CHECK(sysctl_write_int32("gpu_access_max_clients", -1) == EINVAL, "a negative number is refused");
+	CHECK(sysctl_write_int32("gpu_access_max_clients", NVGA_MAX_CLIENTS + 1) == EINVAL, "33 is refused");
+	CHECK(sysctl_write_int32("gpu_access_max_clients", INT32_MAX) == EINVAL, "a huge number is refused");
+	CHECK(sysctl_write_int("gpu_access_max_clients", 2) == EINVAL, "an 8 byte write of a 4 byte value is refused");
+	CHECK(sysctl_write_string("gpu_access_max_clients", "") == EINVAL, "an empty write is refused");
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == NVGA_MAX_CLIENTS,
+	    "the refused values changed nothing (%lld)", (long long)sysctl_read_int("gpu_access_max_clients", 4));
+
+	/* a value in the range is taken, and the GPU holds that many clients */
+	CHECK(sysctl_write_int32("gpu_access_max_clients", 2) == 0, "2 is accepted");
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == 2, "the limit reads back");
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == 0, "the first client is held");
+	CHECK(nvga_check_attach(0xC1D00000, &owners[1]) == 0, "the second client is held");
+	CHECK(nvga_check_attach(0xC1D00000, &owners[2]) == EBUSY, "the third client is refused with EBUSY");
+	CHECK(nvga_check_attach(0xC1D00000, &owners[1]) == 0, "a client that holds the GPU asks again without a new slot");
+	CHECK(nvga_check_attach(0xC1D00001, &owners[2]) == 0, "the limit is per GPU: GPU 1 still takes a client");
+	nvga_client_forget(0xC1D00001, &owners[2]);
+	nvga_client_forget(0xC1D00000, &owners[0]);
+	CHECK(nvga_check_attach(0xC1D00000, &owners[2]) == 0, "a closed client frees its place");
+
+	/* a lower limit does not detach the ones that are held; it holds the next attach */
+	as_root();
+	CHECK(sysctl_write_int32("gpu_access_max_clients", 1) == 0, "1 is accepted");
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == EBUSY, "the limit holds the next attach");
+	CHECK(rm_asks(0) == NVGA_ALLOW, "the clients already held are still there");
+	/* the line says what is true: two are held, the limit is one, two must close */
+	CHECK(strstr(nvga_fake_log, "holds 2 clients") != NULL &&
+	    strstr(nvga_fake_log, "limit is 1") != NULL &&
+	    strstr(nvga_fake_log, "close 2 of them and retry") != NULL,
+	    "the line reports the clients held, the limit and how many to close (%s)", nvga_fake_log);
+	nvga_client_forget(0xC1D00000, &owners[1]);
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == EBUSY,
+	    "closing one client is not enough while the count is still at the limit");
+	nvga_client_forget(0xC1D00000, &owners[2]);
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == 0, "closing enough lets the next attach in");
+	nvga_client_forget(0xC1D00000, &owners[0]);
+	assert_nothing_left("clients limit");
+
+	/* the limit is part of the driver's state: it goes with the driver */
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == 1, "the limit is 1 before the unload");
+	nvga_fini();
+	nvga_init();
+	CHECK(sysctl_read_int("gpu_access_max_clients", 4) == NVGA_MAX_CLIENTS,
+	    "a reloaded driver starts at the default limit (%lld)",
+	    (long long)sysctl_read_int("gpu_access_max_clients", 4));
+}
+
 /* the scenarios by name: one table, so main() does not repeat a branch per scenario */
 static const struct {
 	const char	*name;
@@ -1830,6 +2216,12 @@ static const struct {
 	{ "format", scenario_format },
 	{ "adversarial", scenario_adversarial },
 	{ "kacct", scenario_kacct },
+	{ "policy", scenario_policy },
+	{ "failclosed", scenario_failclosed },
+	{ "gate", scenario_gate },
+	{ "fdpass", scenario_fdpass },
+	{ "jailreuse", scenario_jailreuse },
+	{ "maxclients", scenario_maxclients },
 };
 
 int
@@ -1867,6 +2259,8 @@ main(int argc, char **argv)
 	CHECK(nvga_fake_mtx_unmade == 0,
 	    "the lock was used %d time(s) before it was made",
 	    nvga_fake_mtx_unmade);
+	CHECK(nvga_fake_prison_holds == 0, "%d hold(s) on a jail were not given back",
+	    nvga_fake_prison_holds);
 
 	if (fails != 0) {
 		printf("FAIL %d check(s) in %s\n", fails, name);

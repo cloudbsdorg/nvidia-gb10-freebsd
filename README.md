@@ -572,6 +572,8 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 | `hw.nvidia.gpu_access_group` | read-only sysctl | the gid that owns the RM device nodes |
 | `hw.nvidia.gpu_access_denied` | read-only sysctl | the number of GPU attaches that were refused |
 | `hw.nvidia.gpu_access_jails` | read-write sysctl (string) | the GPUs each jail may use, as `jailid:unit,unit` separated by `;`; empty grants nothing |
+| `hw.nvidia.gpu_access_max_clients` | read-write sysctl (int) | the number of clients (open control nodes) after which a GPU refuses a new attach; the accepted values are in `_values` |
+| `hw.nvidia.gpu_access_max_clients_values` | read-only sysctl (string) | the accepted values of the limit above, as a range (`1-32`) |
 | `hw.nvidia.gpu_wired_bytes` | read-only sysctl | the wired memory of the GPU charged to the users, in bytes |
 | `hw.nvidia.gpu_wired_limit` | read-write sysctl | the wired memory of the GPU one user (or one jail) may hold, in bytes; `0` is no limit |
 | `hw.nvidia.gpu_wired_total_limit` | read-write sysctl | the wired memory of the GPU the whole host may hold, in bytes; `0` is no limit |
@@ -702,11 +704,37 @@ jail is granted nothing by default, and the administrator names the GPUs it
 may use with `hw.nvidia.gpu_access_jails`; only the host root writes it, the
 root of a jail may not. The check runs before the RM sees the attach, and the
 RM's own gate asks about every client that holds the GPU, so one client's
-right never covers another's. A descriptor passed to another credential does
-not carry the right with it: the attach is checked for the credential that
-makes it (revoking a grant does not detach a client that holds a GPU: close
-the descriptor or end the process), and the RM's own question is answered for the credential each
-client held when it attached.
+right never covers another's. A descriptor does not carry the right. The
+attach is checked once, for the credential that makes it. Where the RM asks
+whether a GPU may be used from the thread of a user, the answer is about that
+thread's own credential, so a descriptor passed to a credential without the
+right is refused wherever the RM asks; the memory that credential allocates is
+charged to it, not to the opener. Where the RM asks from its own threads, the
+answer is about every client that holds the GPU, each with the credential it
+attached with. Revoking a grant does not detach a client that holds a GPU
+(close the descriptor or end the process), but the RM's own question is refused
+from then on.
+
+**A grant belongs to the jail it was written for, not to its id.** The kernel
+hands the id of a removed jail to the next jail that asks for it, so
+`hw.nvidia.gpu_access_jails` binds each grant to the jail that is running with
+that id when the grant is written. A new jail that takes the id of a removed
+one gets nothing until the administrator writes the grants again; so does a
+jail that starts later than the grant. Writing the same grants again does not
+change a running jail. A stale grant stays in the list, inert, until it is
+rewritten. A write of grants that fails with `ENOMEM` changed nothing: the number
+that binds a grant to its jail could not be kept, and the write can be repeated.
+
+**The clients of a GPU.** A new attach is refused once a GPU holds `hw.nvidia.gpu_access_max_clients`
+clients (open control nodes), 32 by default. The accepted values are the whole
+numbers in the range that `hw.nvidia.gpu_access_max_clients_values` shows
+(`1-32`); a write of any other value, or of the wrong size, is refused with
+`EINVAL` and changes nothing. Only the host root may write it; any other
+credential, and the root of a jail, gets `EPERM`. A lower limit does not detach
+clients that are already there, so a GPU can hold more clients than the new
+limit until enough of them close: close as many as the clients held minus the
+limit, plus one. The driver also writes that number to the kernel log, at most a
+few lines a second.
 
 **A jail with one GPU.** The jail's own `devfs.rules` decides which nodes
 the jail can see; the grant decides which of those GPUs it may attach. The
@@ -757,6 +785,17 @@ sysctl hw.nvidia.gpu_wired_total_limit=8589934592
 A limit of 0 is no limit: the accounting is always on, and a limit is the
 administrator's decision. Inside a jail the limit of one user holds for the
 user and for the jail, and the tighter of the two holds.
+
+The limits of the driver are tested and charged in one step, so they are exact.
+The rule of `rctl(8)` is tested before the charge is made, and not in one step
+with it: allocations of one user or jail that run at the same moment can each
+pass the test and together go over a `memorylocked` rule, by at most the number
+of allocations in flight times the size asked. The kernel call that charges a
+credential does not test the rule, and the one that tests it charges a process
+and gives the charge back when the process exits while the GPU memory is still
+held, so neither is a reserve for this charge. Memory the RM allocates for a
+user from one of its own kernel threads is charged to the host total only; a run
+on hardware has not yet told which allocations those are.
 
 ## The UVM interface in nvidia.ko
 

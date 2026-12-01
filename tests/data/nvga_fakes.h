@@ -32,6 +32,9 @@
 extern int racct_enable;
 #endif
 
+typedef unsigned int u_int;
+#define	nitems(x)	(sizeof(x) / sizeof((x)[0]))
+
 #define	TUNABLE_INT_FETCH(path, var)	nvga_fake_tunable(path, var)
 
 /* the state the fakes share with the harness */
@@ -45,7 +48,15 @@ extern int nvga_fake_gid;
 extern uid_t nvga_fake_racct_last_ruid;
 extern int nvga_fake_ratelimit;
 
-struct prison { int pr_id; };
+/*
+ * The lock of the driver.
+ *
+ * A lock that is used before it is made is not a lock: the fake counts
+ * every use of a lock that was not made, so that the harness can see it.
+ */
+struct mtx { int held; int made; };
+
+struct prison { int pr_id; struct mtx pr_mtx; };
 
 /* the host is a prison too: prison0, with the id 0, as in the kernel */
 extern struct prison nvga_fake_prison0;
@@ -158,14 +169,6 @@ racct_get_available(struct proc *p, int resource)
 }
 
 /*
- * The lock of the driver.
- *
- * A lock that is used before it is made is not a lock: the fake counts
- * every use of a lock that was not made, so that the harness can see it.
- */
-struct mtx { int held; int made; };
-
-/*
  * How many fake mutexes are held, and how many allocations were made
  * while one was held.  An allocation that can wait (M_WAITOK) sleeps, and
  * a thread that sleeps while it holds a mutex panics the kernel: the
@@ -208,6 +211,88 @@ mtx_unlock(struct mtx *m)
 	m->held--;
 	nvga_fake_mtx_held--;
 }
+
+/*
+ * The jails.  prison_find() hands back the running jail of an id,
+ * locked, as the kernel does, and nothing for an id no jail has; the OSD of
+ * a jail is the kernel's per-jail slot, kept here by the id of the jail and
+ * dropped by nvga_fake_jail_destroy() as the kernel drops it when the jail
+ * is destroyed.  The harness checks that every hold is given back.
+ */
+#define	NVGA_FAKE_JAIL_MAX	4096
+extern int nvga_fake_jail_gone[NVGA_FAKE_JAIL_MAX];
+extern void *nvga_fake_osd[NVGA_FAKE_JAIL_MAX];
+extern int nvga_fake_osd_slot;
+extern int nvga_fake_prison_holds;
+extern int nvga_fake_osd_fail;
+extern int nvga_fake_osd_set_calls;
+struct prison *prison_find(int prid);
+extern int nvga_fake_jail_dying[NVGA_FAKE_JAIL_MAX];
+void nvga_fake_jail_destroy(int prid);
+
+static inline int
+prison_isalive(const struct prison *pr)
+{
+	return (!nvga_fake_jail_dying[pr->pr_id]);
+}
+
+static inline void
+prison_hold_locked(struct prison *pr)
+{
+	(void)pr;
+	nvga_fake_prison_holds++;
+}
+
+static inline void
+prison_free(struct prison *pr)
+{
+	(void)pr;
+	nvga_fake_prison_holds--;
+}
+
+static inline u_int
+osd_jail_register(void *destructor, void *methods)
+{
+	(void)destructor;
+	(void)methods;
+	return ((u_int)++nvga_fake_osd_slot);
+}
+
+static inline void
+osd_jail_deregister(u_int slot)
+{
+	(void)slot;
+}
+
+static inline void *
+osd_jail_get(struct prison *pr, u_int slot)
+{
+	(void)slot;
+	if (pr->pr_id < 0 || pr->pr_id >= NVGA_FAKE_JAIL_MAX)
+		return (NULL);
+	return (nvga_fake_osd[pr->pr_id]);
+}
+
+static inline int
+osd_jail_set(struct prison *pr, u_int slot, void *value)
+{
+	(void)slot;
+	nvga_fake_osd_set_calls++;
+	if (nvga_fake_osd_fail)
+		return (ENOMEM);
+	nvga_fake_osd[pr->pr_id] = value;
+	return (0);
+}
+
+/* the stamp lock and the list lock of the jails: sx(9) in the kernel */
+struct sx { int held; };
+static inline void sx_init(struct sx *x, const char *name) { (void)name; x->held = 0; }
+static inline void sx_destroy(struct sx *x) { x->held = 0; }
+static inline void sx_xlock(struct sx *x) { x->held++; }
+static inline void sx_xunlock(struct sx *x) { x->held--; }
+static inline void sx_slock(struct sx *x) { x->held++; }
+static inline void sx_sunlock(struct sx *x) { x->held--; }
+extern struct sx allprison_lock;
 
 /* the device class: the units of the GPUs */
 struct device { int unit; };

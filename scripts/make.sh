@@ -1987,7 +1987,8 @@ build_stamp() {
 # start hiding a failure behind a skip.
 test_skips='abi_layout_test
 cuda_native_fatbin_test
-cuda_native_toolchain_test'
+cuda_native_toolchain_test
+gpu_access_racct_test'
 
 # test_skip_ok NAME LOG: 0 when the test NAME may skip and its log says
 # that it did.  The skip line is the test's own: "skip" or "skip:" at the

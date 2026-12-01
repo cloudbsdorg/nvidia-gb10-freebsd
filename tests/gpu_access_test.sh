@@ -33,7 +33,7 @@ rc=0
 
 SRC=$REPO/src/gb10-gpu-access
 HARNESS=$REPO/tests/data/gpu_access_harness.c
-SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial"
+SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed gate fdpass jailreuse maxclients"
 
 # run_harness <glue source> <policy header>: compile and run every scenario;
 # 0 ok, 1 a scenario failed, 2 it did not build.
@@ -89,8 +89,26 @@ pmutant() {	# pmutant <name> <sed expression>
 }
 
 # the access check
-pmutant access-always-allows 's/^\([[:space:]]*\)if (unit < 0)$/\1if (1)/'
-pmutant jail-grant-ignored 's/^\([[:space:]]*\)if (nvga_jail_granted(rules, cred->jail_id, unit))$/\1if (1)/'
+pmutant access-always-allows 's/^\([[:space:]]*\)if (unit == NVGA_UNIT_CONTROL)$/\1if (1)/'
+pmutant jail-grant-ignored 's/^\([[:space:]]*\)if (nvga_jail_granted(rules, cred->jail_id, cred->jail_gen, unit))$/\1if (1)/'
+# the control device is allowed, and a device with no unit is refused
+pmutant control-unit-not-allowed 's/^\([[:space:]]*\)if (unit == NVGA_UNIT_CONTROL)$/\1if (0)/'
+pmutant gate-no-device-allowed 's/^\([[:space:]]*\)if (!has_device || raw_unit < 0)$/\1if (0)/'
+pmutant gate-negative-unit-kept 's/if (!has_device || raw_unit < 0)/if (!has_device)/'
+pmutant gate-control-ignored 's/^\([[:space:]]*\)if (is_control)$/\1if (0)/'
+pmutant gate-everything-control 's/^\([[:space:]]*\)if (is_control)$/\1if (1)/'
+pmutant unknown-unit-allowed 's/^\([[:space:]]*\)if (unit < NVGA_UNIT_CONTROL)$/\1if (0)/'
+# a grant is for one jail of an id
+pmutant grant-generation-ignored 's/^\([[:space:]]*\)if (rules->jails\[j\].gen == 0 || rules->jails\[j\].gen != jail_gen)$/\1if (0)/'
+pmutant grant-generation-zero-binds 's/rules->jails\[j\].gen == 0 || //'
+pmutant grant-generation-not-reset 's/^\([[:space:]]*\)parsed.jails\[njails\].gen = 0;$/\1(void)0;/'
+# the clients limit takes only the accepted values
+pmutant clients-limit-range-open 's/return (value >= NVGA_MIN_CLIENTS \&\& value <= NVGA_MAX_CLIENTS);/return (1);/'
+pmutant clients-limit-zero-accepted 's/value >= NVGA_MIN_CLIENTS/value >= 0/'
+pmutant clients-limit-top-open 's/value <= NVGA_MAX_CLIENTS/value <= 1000/'
+# the limit test must not add before it compares
+pmutant over-no-wrapguard 's/return (bytes > limit - total);/return (total + bytes > limit);/'
+pmutant over-total-past-limit-ignored 's/^\([[:space:]]*\)if (total > limit)$/\1if (0)/'
 pmutant group-check-skipped 's/^\([[:space:]]*\)if (nvga_cred_in_group(cred, rules->node_gid))$/\1if (1)/'
 pmutant root-not-allowed 's/^\([[:space:]]*\)if (rules->allow_root \&\& cred->uid == 0)$/\1if (0)/'
 pmutant wrong-group-allowed 's/nvga_cred_in_group(cred, rules->node_gid)/nvga_cred_in_group(cred, rules->node_gid + 1)/'
@@ -110,6 +128,19 @@ mutant total-not-taken 's/^\([[:space:]]*\)nvga_wired_total += ch->bytes;$/\1(vo
 mutant charge-not-given-back 's/^\([[:space:]]*\)if (nvga_wired_total >= bytes)$/\1if (0)/'
 mutant rctl-cap-ignored 's/^\([[:space:]]*\)limits.rctl_available = nvga_rctl_available();$/\1limits.rctl_available = NVGA_RCTL_NO_RULE;/'
 mutant rctl-cap-not-asked 's/avail = racct_get_available(curproc, RACCT_MEMLOCK);/avail = UINT64_MAX;/'
+mutant jail-generation-not-read 's/^\([[:space:]]*\)out->jail_gen = jailed(cred) ? nvga_jail_generation(cred->cr_prison) : 0;$/\1out->jail_gen = 0;/'
+mutant grant-not-stamped 's/^\([[:space:]]*\)error = nvga_jail_stamp(parsed.jails\[j\].jail_id,$/\1parsed.jails[j].gen = 1; error = 0; (void)sizeof(/'
+mutant stamp-error-dropped 's/^\([[:space:]]*\)if (error != 0) {$/\1if (0) {/'
+mutant crowd-line-count-wrong 's/held_now - limit + 1);/1);/'
+mutant stamp-keeps-no-number 's/^\([[:space:]]*\)if (gen == 0) {$/\1if (1) {/'
+mutant stamp-failure-trusted 's/if (osd_jail_set(pr, nvga_osd_slot, (void \*)(uintptr_t)gen) != 0)/if (0)/'
+mutant dying-jail-stamped 's/^\([[:space:]]*\)if (prison_isalive(pr)) {$/\1if (1) {/'
+mutant stamp-hold-leaked 's/^\([[:space:]]*\)prison_free(pr);$/\1(void)pr;/'
+mutant unit-unknown-allowed-in-glue 's/^\([[:space:]]*\)return (NVGA_DENY_NO_UNIT);\([[:space:]]*\)\/\* a device with no unit: refused \*\/$/\1return (NVGA_ALLOW);\2/'
+mutant clients-limit-ignored 's/held_now < limit/held_now < NVGA_MAX_CLIENTS/'
+mutant clients-limit-size-unchecked 's/^\([[:space:]]*\)if (req->newlen - req->newidx != sizeof(value))$/\1if (0)/'
+mutant clients-limit-range-unchecked 's/^\([[:space:]]*\)if (!nvga_clients_limit_valid(value))$/\1if (0)/'
+mutant clients-limit-not-reset 's/^\([[:space:]]*\)nvga_max_clients = NVGA_MAX_CLIENTS;$/\1(void)0;/'
 mutant jail-total-not-tracked 's/^\([[:space:]]*\)\*jail_total = nvga_jail_totals\[slot\].bytes;$/\1*jail_total = 0;/'
 mutant kernel-not-charged 's/^\([[:space:]]*\)racct_add_cred(cred, RACCT_MEMLOCK, bytes);$/\1(void)bytes;/'
 mutant unit-not-looked-up 's/^\([[:space:]]*\)unit = nvga_unit_of_gpu(gpu_id);$/\1unit = 0;/'
@@ -130,7 +161,7 @@ mutant owner-recorded-twice 's/held_already = 1;/held_already = 0;/'
 mutant driver-blamed-on-root 's/^\([[:space:]]*\)if (system) {$/\1if (0) {/'
 mutant grants-survive-reload 's/^\([[:space:]]*\)nvga_rules.njails = 0;$/\1(void)0;/'
 mutant counters-survive-unload 's/^\([[:space:]]*\)nvga_denied_attaches = 0;$/\1(void)0;/'
-mutant crowd-line-silent 's/close one and retry/ /'
+mutant crowd-line-silent 's/"them and retry\\n", gpu_id/"\\n", gpu_id/'
 pmutant duplicate-unit-accepted 's/if (grant->units\[n\] == (int)unit)/if (0)/'
 mutant forget-leaks-credential 's/old = nvga_clients\[unit\]\[j\].cred;/old = NULL;/'
 mutant system-thread-trusted 's/return (cred == NULL || (curproc->p_flag \& P_SYSTEM) != 0);/return (cred == NULL);/'
@@ -182,6 +213,34 @@ if [ -f "$PATCH_ACCESS" ]; then
 	pin_has "$pa" 'nvga_fini\(' || { echo "the access patch does not end the state with the driver"; rc=1; }
 	# the RM's own gate is answered with the same rule
 	pin_has "$pa" 'nvga_may_use_unit\(' || { echo "the access patch does not ask the policy about the RM gate"; rc=1; }
+	# the RM's gate fails closed: only the control state is allowed without
+	# a unit, and a state with no device is refused (the default of the
+	# gate must never be "allowed")
+	gate_pins() {
+		_gp=0
+		pin_has "$1" 'is_control = \(nv == &nvidia_ctl_state\);' || { echo "the gate does not tell the control state by its address"; _gp=1; }
+		pin_has "$1" 'sc = is_control \? NULL : nv->os_state;' || { echo "the gate reads the state of the control device"; _gp=1; }
+		pin_has "$1" 'nvga_gate_unit\(is_control, has_device' || { echo "the gate does not hand the control state to the policy helper"; _gp=1; }
+		pin_has "$1" 'has_device \? device_get_unit\(sc->dev\) : NVGA_UNIT_UNKNOWN' || { echo "the gate does not refuse a state with no device"; _gp=1; }
+		pin_has "$1" 'if \(decision != NVGA_ALLOW\)' || { echo "the gate does not refuse what the policy refuses"; _gp=1; }
+		pin_has "$1" 'return NV_FALSE;' || { echo "the gate never answers no"; _gp=1; }
+		printf '%s\n' "$1" | grep -Eq 'return NV_TRUE' && { echo "the gate answers yes on a path of its own"; _gp=1; }
+		return $_gp
+	}
+	gate_pins "$pa" >/dev/null || { gate_pins "$pa"; rc=1; }
+	for _m in 's/^\(.*\)unit = nvga_gate_unit(/\1return NV_TRUE; unit = nvga_gate_unit(/' \
+	    's/is_control = (nv == &nvidia_ctl_state);/is_control = 1;/' \
+	    's/sc = is_control ? NULL : nv->os_state;/sc = nv->os_state;/' \
+	    's/: NVGA_UNIT_UNKNOWN);/: NVGA_UNIT_CONTROL);/' \
+	    's/if (decision != NVGA_ALLOW)/if (decision == NVGA_ALLOW)/' \
+	    's/return NV_FALSE;/return NV_TRUE;/'; do
+		_mt=$(printf '%s\n' "$pa" | sed -e "$_m")
+		if gate_pins "$_mt" >/dev/null; then
+			echo "FAIL gate mutant $_m stays green"; rc=1
+		else
+			echo "ok   gate mutant $_m is red"
+		fi
+	done
 	# the patch does not open a GPU itself
 	printf '%s\n' "$pa" | grep -qF 'nvidia_open_dev_kernel' && {
 		echo "the access patch touches the open path itself"; rc=1; }
@@ -261,6 +320,9 @@ if [ -n "$NVSRC" ] && [ -d "$NVSRC" ]; then
 		# the RM's own gate asks the policy
 		grep -q 'nvga_may_use_unit' "$S/nvidia_subr.c" || {
 			echo "the RM gate does not ask the policy"; rc=1; }
+		# and fails closed for a state with no device
+		grep -q 'nvga_gate_unit(is_control, has_device' "$S/nvidia_subr.c" || {
+			echo "the RM gate does not refuse a state with no device"; rc=1; }
 		# the accounting is in the allocation path and in the free path
 		grep -q 'nvga_wired_alloc' "$S/nvidia_subr.c" || {
 			echo "the allocation path does not charge"; rc=1; }
@@ -295,6 +357,107 @@ if [ -n "$NVSRC" ] && [ -d "$NVSRC" ]; then
 else
 	echo "skip the tree pins: no NVIDIA sources (set GB10_WORK to the work root)"
 fi
+
+# ---- the documents: README and nvidia(4) say the same, and say what the code does ----
+#
+# A descriptor carries no right (the harness scenario fdpass holds the
+# code to that); a grant belongs to the jail it was written for (jailreuse);
+# the rctl test is not one step with the charge; the clients limit is a
+# sysctl with accepted values (maxclients).  Each statement is in both
+# documents, and the sentence the code contradicted is in neither.
+flat() { tr '\n' ' ' < "$1" | tr -s ' '; }
+doc_pins() {	# doc_pins <name> <file>
+	_dp=0
+	_d=$(flat "$2")
+	for _k in 'A descriptor does not carry the right' \
+	    'belongs to the jail it was written for' \
+	    'tested before the charge is made' \
+	    'hw.nvidia.gpu_access_max_clients_values' \
+	    'Only the host root may write it' \
+	    'the clients held minus the limit, plus one' \
+	    'changed nothing: the number that binds a grant to its jail could not be kept'; do
+		case $_d in
+		*"$_k"*) ;;
+		*) echo "$1 does not say: $_k"; _dp=1 ;;
+		esac
+	done
+	case $_d in
+	*'is not asked again'*) echo "$1 still says a passed descriptor is not asked again"; _dp=1 ;;
+	esac
+	case $_d in
+	*'open for review'*) echo "$1 carries a review status instead of the behaviour"; _dp=1 ;;
+	esac
+	case $_d in
+	*'Close one of the opens'*) echo "$1 still says closing one client is enough"; _dp=1 ;;
+	esac
+	case $_d in
+	*'as many clients (open control nodes) as it can, 32'*) echo "$1 still says the clients limit is fixed at 32"; _dp=1 ;;
+	esac
+	return $_dp
+}
+for _f in README.md man/nvidia.4; do
+	if doc_pins "$_f" "$REPO/$_f" >"$T/doc.out"; then
+		echo "ok   $_f states the access rules as the code has them"
+	else
+		cat "$T/doc.out"; rc=1
+	fi
+	# the same pin must fail on a document that lacks a statement, and on
+	# one that still carries the sentence the code contradicted
+	sed -e 's/A descriptor does not carry the right/A descriptor is trusted/' "$REPO/$_f" > "$T/doc.mut"
+	if doc_pins "$_f" "$T/doc.mut" >/dev/null; then
+		echo "FAIL doc mutant (right carried) of $_f stays green"; rc=1
+	else
+		echo "ok   doc mutant (right carried) of $_f is red"
+	fi
+	sed -e 's/Only the host root may write it/Anyone may write it/' "$REPO/$_f" > "$T/doc.mut"
+	if doc_pins "$_f" "$T/doc.mut" >/dev/null; then
+		echo "FAIL doc mutant (root only dropped) of $_f stays green"; rc=1
+	else
+		echo "ok   doc mutant (root only dropped) of $_f is red"
+	fi
+	{ cat "$REPO/$_f"; echo "A passed descriptor is not asked again when it is used."; } > "$T/doc.mut"
+	if doc_pins "$_f" "$T/doc.mut" >/dev/null; then
+		echo "FAIL doc mutant (not asked again) of $_f stays green"; rc=1
+	else
+		echo "ok   doc mutant (not asked again) of $_f is red"
+	fi
+done
+
+# ---- a test that exits 77 must be on the skip list of make test ----
+#
+# scripts/make.sh counts an exit 77 as a failure unless the test is on its
+# test_skips list; the racct test skips its nm check without the NVIDIA
+# sources, so it has to be there.
+skips_of() {	# skips_of <make.sh>: the names on test_skips, one a line
+	sed -n "/^test_skips='/,/'\$/p" "$1" | sed -e "s/^test_skips='//" -e "s/'\$//"
+}
+skip_listed() {	# skip_listed <list file> <test name>
+	grep -qx "$2" "$1"
+}
+skips_of "$REPO/scripts/make.sh" > "$T/skips"
+for _t in gpu_access_test gpu_access_racct_test; do
+	if grep -Eq '^[[:space:]]*exit 77' "$TESTSDIR/$_t.sh"; then
+		if skip_listed "$T/skips" "$_t"; then
+			echo "ok   $_t exits 77 and is on the skip list"
+		else
+			echo "FAIL $_t exits 77 and is not on test_skips in scripts/make.sh"; rc=1
+		fi
+	else
+		if skip_listed "$T/skips" "$_t"; then
+			echo "FAIL $_t is on test_skips but never skips"; rc=1
+		else
+			echo "ok   $_t never exits 77 and is not on the skip list"
+		fi
+	fi
+done
+grep -vx gpu_access_racct_test "$T/skips" > "$T/skips.mut"
+if skip_listed "$T/skips.mut" gpu_access_racct_test; then
+	echo "FAIL skip list mutant stays green"; rc=1
+else
+	echo "ok   a skip list without the racct test is seen"
+fi
+grep -q '^skip' "$TESTSDIR/gpu_access_racct_test.sh" || grep -q 'echo "skip' "$TESTSDIR/gpu_access_racct_test.sh" || {
+	echo "FAIL the racct test does not say 'skip' when it skips"; rc=1; }
 
 # the glue itself: no disabled-code form
 for f in "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$SRC/nvga_glue.c" \
