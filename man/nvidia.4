@@ -278,7 +278,10 @@ is the way to a GPU.
 .It Er ENODEV
 the GPU is not there, or the id names none.
 .It Er EBUSY
-the GPU already holds as many clients (open control nodes) as it can, 32.
+the GPU already holds as many clients (open control nodes) as it can; the
+limit is
+.Va hw.nvidia.gpu_access_max_clients ,
+32 by default.
 Close one of the opens and retry.
 .El
 .Pp
@@ -287,14 +290,41 @@ the host root gets
 .Er EPERM
 from the sysctl, and so does the root of a jail, by design.
 .Pp
-The attach is checked for the credential that makes it.
-A descriptor passed to another credential is not asked again when it is
-used: a client that already holds a GPU keeps it, and revoking a grant
-does not detach it; close the descriptor or end the process.
-When the driver itself asks about a GPU, the question is answered for the
-credential each client held when it attached, not for whoever holds the
-descriptor now, and a client whose credential was refused refuses the
-question.
+The attach is checked once, for the credential that makes it.
+A descriptor does not carry the right.
+Where the driver asks whether a GPU may be used from the thread of a user,
+the answer is about the credential of that thread, so a descriptor passed to
+a credential without the right is refused wherever the driver asks, and the
+memory that credential allocates is charged to it and not to the opener.
+Where the driver asks from its own threads, the answer is about every client
+that holds the GPU, each with the credential it attached with, and a client
+whose credential is refused makes the answer no.
+Revoking a grant does not detach a client that holds a GPU; close the
+descriptor or end the process.
+.Pp
+A jail id is not a jail: the kernel gives the id of a removed jail to the
+next jail that asks for it.
+A grant belongs to the jail it was written for, not to its id.
+Writing
+.Va hw.nvidia.gpu_access_jails
+binds each grant to the jail that is running with that id at that moment.
+A new jail that takes the id of a removed one gets nothing until the grants
+are written again, and so does a jail that starts after the grant was
+written.
+Writing the same grants again does not change a running jail.
+A grant that no longer binds a running jail stays in the list, and applies to
+no jail, until it is written again.
+.Pp
+One GPU holds at most
+.Va hw.nvidia.gpu_access_max_clients
+clients, 32 by default.
+.Va hw.nvidia.gpu_access_max_clients_values
+shows the accepted values as a range.
+A value outside it, or a write of the wrong size, is refused with
+.Er EINVAL
+and changes nothing.
+A lower limit does not detach the clients that are already there; it holds
+the next attach.
 .Pp
 Outside a jail a credential may use a GPU when it is in the group that owns
 the nodes; the host root may use every GPU.
@@ -399,9 +429,27 @@ sysctl hw.nvidia.gpu_wired_total_limit=8589934592
 A limit of 0 is no limit.
 The driver's own work, which has no credential, is held by the limit of the
 whole host only: a user at their limit cannot stop the system from working.
+The same holds for memory the resource manager allocates for a user from one
+of its own kernel threads; which allocations those are is open for review on
+hardware.
+.Pp
+The limits of the driver are tested and charged in one step, so they are
+exact.
+The rule of
+.Xr rctl 8
+is tested before the charge is made, and not in one step with it:
+allocations of one user or jail that run at the same moment can each pass the
+test and together go over a
+.Cm memorylocked
+rule, by at most the number of allocations in flight times the size asked.
+The kernel call that charges a credential does not test the rule, and the
+one that tests it charges a process and gives the charge back when the
+process exits while the GPU memory is still held, so neither is a reserve for
+this charge.
 .Sh SYSCTL VARIABLES
 All variables in this section are read-only, except
-.Va hw.nvidia.gpu_access_jails
+.Va hw.nvidia.gpu_access_jails ,
+.Va hw.nvidia.gpu_access_max_clients
 and the two limits of the wired memory of the GPU, which are read-write.
 .Pp
 .Va hw.nvidia.version
@@ -520,6 +568,17 @@ The GPUs each jail may use, as
 .Qq jailid:unit,unit
 separated by a semicolon.
 An empty string grants nothing.
+.It Va hw.nvidia.gpu_access_max_clients
+The clients (open control nodes) one GPU holds at most.
+The accepted values are the whole numbers that
+.Va hw.nvidia.gpu_access_max_clients_values
+shows.
+This variable is read-write.
+.It Va hw.nvidia.gpu_access_max_clients_values
+The accepted values of
+.Va hw.nvidia.gpu_access_max_clients ,
+as a range:
+.Qq 1-32 .
 .It Va hw.nvidia.gpu_wired_bytes
 The wired memory of the GPU charged to the users, in bytes.
 .It Va hw.nvidia.gpu_wired_limit

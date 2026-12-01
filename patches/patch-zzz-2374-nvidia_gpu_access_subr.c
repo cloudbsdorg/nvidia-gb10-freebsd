@@ -100,7 +100,7 @@
              nvidia_linux_exit();
              nv_uvm_glue_exit();
  
-@@ -2469,6 +2526,27 @@
+@@ -2469,6 +2526,37 @@
      nv_state_t *nv
  )
  {
@@ -108,7 +108,9 @@
 +     * Track #2374: the RM asks whether it may use this GPU.  The answer is
 +     * the right of the calling credential to use that GPU, decided per
 +     * credential and per jail (src/gb10-gpu-access/nvga_glue.h).  The
-+     * control device is not a GPU: it is always allowed.
++     * control device is not a GPU: it is the only state that is allowed
++     * without a unit.  Any other state that names no device is refused:
++     * the answer fails closed.
 +     */
 +    const struct nvidia_softc *sc;
 +    int unit, decision;
@@ -116,11 +118,19 @@
 +    if (nv == NULL)
 +        return NV_FALSE;
 +
-+    sc = nv->os_state;
-+    if (sc == NULL || sc->dev == NULL)
-+        return NV_TRUE;
++    if (nv == &nvidia_ctl_state)
++    {
++        unit = NVGA_UNIT_CONTROL;
++    }
++    else
++    {
++        sc = nv->os_state;
++        if (sc == NULL || sc->dev == NULL)
++            unit = NVGA_UNIT_UNKNOWN;
++        else
++            unit = device_get_unit(sc->dev);
++    }
 +
-+    unit = device_get_unit(sc->dev);
 +    decision = nvga_may_use_unit(unit);
 +    if (decision != NVGA_ALLOW)
 +        return NV_FALSE;

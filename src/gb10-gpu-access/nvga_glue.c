@@ -48,10 +48,12 @@
 #include <sys/jail.h>
 #include <sys/kernel.h>
 #include <sys/mutex.h>
+#include <sys/osd.h>
 #include <sys/racct.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/proc.h>
+#include <sys/sx.h>
 #include <sys/syslog.h>
 #include <sys/time.h>
 #include <sys/ucred.h>
@@ -104,6 +106,20 @@ static uint64_t nvga_wired_limit;		/* per credential, 0: unlimited */
 static uint64_t nvga_wired_total_limit;	/* host wide, 0: unlimited */
 static uint64_t nvga_denied_attaches;
 static uint64_t nvga_refused_allocs;
+static int nvga_max_clients = NVGA_MAX_CLIENTS;	/* per GPU, set by the administrator */
+
+/*
+ * Which jail is which.  A jail id is handed out again when a jail is
+ * removed, so a grant written for "jail 3" would otherwise pass to the
+ * next jail that takes the id 3.  Each jail that a grant is written for
+ * gets a generation number (never used twice), kept in the jail's own OSD
+ * slot: the kernel drops that data when the jail is destroyed, so a new
+ * jail with the same id has none and no grant applies to it until the
+ * administrator writes the grants again.
+ */
+static u_int nvga_osd_slot;		/* 0: no slot (the driver is not up) */
+static uint64_t nvga_jail_gen_next = 1;
+static struct sx nvga_stamp_sx;		/* one stamp at a time: the jail's value is set once */
 
 /*
  * The clients of each GPU unit: one record per attach, with the credential
@@ -164,6 +180,8 @@ nvga_init(void)
 	if (nvga_ready)
 		return;
 	mtx_init(&nvga_mtx, "nvga", NULL, MTX_DEF);
+	sx_init(&nvga_stamp_sx, "nvga stamp");
+	nvga_osd_slot = osd_jail_register(NULL, NULL);
 	nvga_ready = 1;
 	mtx_lock(&nvga_mtx);
 	nvga_rules.node_gid = (uint32_t)nvga_device_gid();
@@ -210,6 +228,7 @@ nvga_fini(void)
 	nvga_wired_total_limit = 0;
 	nvga_denied_attaches = 0;
 	nvga_refused_allocs = 0;
+	nvga_max_clients = NVGA_MAX_CLIENTS;
 	memset(&nvga_log_last, 0, sizeof(nvga_log_last));
 	nvga_log_count = 0;
 	mtx_unlock(&nvga_mtx);
@@ -227,6 +246,10 @@ nvga_fini(void)
 		}
 	}
 	mtx_destroy(&nvga_mtx);
+	if (nvga_osd_slot != 0)
+		osd_jail_deregister(nvga_osd_slot);
+	nvga_osd_slot = 0;
+	sx_destroy(&nvga_stamp_sx);
 
 	while ((ch = list) != NULL) {
 		list = ch->next;
@@ -238,6 +261,65 @@ nvga_fini(void)
 		}
 		free(ch, M_NVIDIA);
 	}
+}
+
+/*
+ * nvga_jail_generation - which jail of its id this is: the number the
+ * administrator's grants were stamped with, or 0 for a jail no grant was
+ * written for.
+ */
+static uint64_t
+nvga_jail_generation(struct prison *pr)
+{
+	if (pr == NULL || nvga_osd_slot == 0)
+		return (0);
+	return ((uint64_t)(uintptr_t)osd_jail_get(pr, nvga_osd_slot));
+}
+
+/*
+ * nvga_jail_stamp - the generation of the running jail with this id, given
+ * one when it has none; 0 when no live jail has the id or the number cannot
+ * be kept (the grant then applies to nobody: it fails closed).
+ *
+ * The jail is looked up under the list of the jails (a jail that is being
+ * removed does not count), and it is held, not locked, while the OSD is
+ * set: setting it may sleep.  The stamps are taken one at a time, so a
+ * jail is given one number.  No lock of the driver is held by the caller.
+ */
+static uint64_t
+nvga_jail_stamp(int jail_id)
+{
+	struct prison *pr;
+	uint64_t gen;
+
+	if (nvga_osd_slot == 0)
+		return (0);
+	sx_slock(&allprison_lock);
+	pr = prison_find(jail_id);
+	if (pr != NULL) {
+		if (prison_isalive(pr)) {
+			prison_hold_locked(pr);
+			mtx_unlock(&pr->pr_mtx);
+		} else {
+			mtx_unlock(&pr->pr_mtx);
+			pr = NULL;
+		}
+	}
+	sx_sunlock(&allprison_lock);
+	if (pr == NULL)
+		return (0);
+	sx_xlock(&nvga_stamp_sx);
+	gen = nvga_jail_generation(pr);
+	if (gen == 0) {
+		mtx_lock(&nvga_mtx);
+		gen = nvga_jail_gen_next++;
+		mtx_unlock(&nvga_mtx);
+		if (osd_jail_set(pr, nvga_osd_slot, (void *)(uintptr_t)gen) != 0)
+			gen = 0;
+	}
+	sx_xunlock(&nvga_stamp_sx);
+	prison_free(pr);
+	return (gen);
 }
 
 /*
@@ -279,6 +361,7 @@ nvga_cred_snapshot(const struct ucred *cred, struct nvga_cred *out)
 	 * a jail that is not there.
 	 */
 	out->jail_id = jailed(cred) ? cred->cr_prison->pr_id : -1;
+	out->jail_gen = jailed(cred) ? nvga_jail_generation(cred->cr_prison) : 0;
 }
 
 /*
@@ -340,6 +423,11 @@ nvga_decide(int unit, const struct ucred *cred)
  * A thread without a credential is one.  A thread of a system process is
  * one too: it carries the credential of the host root, and that is not the
  * credential of whoever the work is for.
+ *
+ * Review-open (Track #2374): memory the RM allocates for a user from one of
+ * its own kernel threads lands here, and is charged to the host total only,
+ * not to the user or to rctl(8).  Which RM allocations run in such a
+ * thread cannot be told without a run on hardware; it is audited there.
  */
 static int
 nvga_own_thread(const struct ucred *cred)
@@ -385,8 +473,10 @@ nvga_may_use_unit(int unit)
 {
 	const struct ucred *cred = curthread->td_ucred;
 
-	if (unit < 0)
+	if (unit == NVGA_UNIT_CONTROL)
 		return (NVGA_ALLOW);	/* the control device is not a GPU */
+	if (unit < 0)
+		return (NVGA_DENY_NO_UNIT);	/* a device with no unit: refused */
 	if (!nvga_ready)
 		return (NVGA_DENY_NOCRED);
 	if (nvga_own_thread(cred))
@@ -419,7 +509,7 @@ static int
 nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred)
 {
 	struct ucred *held;
-	int j, free_slot = -1, done = 0, held_already = 0;
+	int j, free_slot = -1, done = 0, held_already = 0, held_now = 0;
 
 	if (unit < 0 || unit >= NVGA_MAX_UNITS || owner == NULL)
 		return (EINVAL);
@@ -430,8 +520,10 @@ nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred
 			held_already = 1;
 		else if (nvga_clients[unit][j].owner == NULL && free_slot < 0)
 			free_slot = j;
+		if (nvga_clients[unit][j].owner != NULL)
+			held_now++;
 	}
-	if (!held_already && free_slot >= 0) {
+	if (!held_already && free_slot >= 0 && held_now < nvga_max_clients) {
 		nvga_clients[unit][free_slot].owner = owner;
 		nvga_clients[unit][free_slot].gpu_id = gpu_id;
 		nvga_clients[unit][free_slot].cred = held;
@@ -444,7 +536,7 @@ nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred
 		if (nvga_log_ok())
 			log(LOG_NOTICE, "nvidia: GPU %u already holds its %d "
 			    "clients (open control nodes): close one and retry\n",
-			    gpu_id, NVGA_MAX_CLIENTS);
+			    gpu_id, nvga_max_clients);
 		return (EBUSY);
 	}
 	return (0);
@@ -755,6 +847,17 @@ nvga_wired_alloc(uint64_t count, uint64_t page_size, void *private)
 	/*
 	 * The rctl answer is asked for before the lock is taken: the
 	 * kernel's racct lock is never taken under ours.
+	 *
+	 * Review-open (Track #2374): the rctl rule is therefore tested before
+	 * the charge is made, and not in one step with it, so parallel
+	 * allocations of one subject can each pass the test and overshoot a
+	 * memorylocked rule by up to the number of allocations in flight times
+	 * the size asked.  The driver's own limits are tested and charged in
+	 * one section and are exact.  The kernel call that charges a
+	 * credential (racct_add_cred) does not test the rule, and the one that
+	 * tests it (racct_add) charges a process, whose charge the kernel
+	 * takes back when the process exits while the GPU memory is still
+	 * held, so neither is an atomic reserve for this charge.
 	 */
 	limits.rctl_available = nvga_rctl_available();
 	limits.per_credential = 0;
@@ -1164,7 +1267,7 @@ nvga_sysctl_jails(SYSCTL_HANDLER_ARGS)
 {
 	char *buf;
 	struct nvga_rules parsed;
-	int error;
+	int error, j;
 	size_t len, newlen;
 
 	(void)oidp;
@@ -1210,11 +1313,74 @@ nvga_sysctl_jails(SYSCTL_HANDLER_ARGS)
 		free(buf, M_NVIDIA);
 		return (EINVAL);
 	}
+	/*
+	 * Each grant is bound to the jail that is running now with that id,
+	 * and to no other jail that takes the id later.  A jail that is not
+	 * running leaves its grant bound to nothing: it applies to nobody.
+	 */
+	for (j = 0; j < parsed.njails; j++)
+		parsed.jails[j].gen = nvga_jail_stamp(parsed.jails[j].jail_id);
 	mtx_lock(&nvga_mtx);
 	nvga_rules = parsed;
 	mtx_unlock(&nvga_mtx);
 	free(buf, M_NVIDIA);
 	return (0);
+}
+
+/*
+ * nvga_sysctl_max_clients - how many clients (open control nodes) one GPU
+ * holds at most.
+ *
+ * The accepted values are the whole numbers from NVGA_MIN_CLIENTS to
+ * NVGA_MAX_CLIENTS (hw.nvidia.gpu_access_max_clients_values says so).  A
+ * write of any other size, or of a value outside the range, is refused
+ * whole and changes nothing.  A lower limit does not detach the clients
+ * that are already there; it holds the next attach.
+ */
+static int
+nvga_sysctl_max_clients(SYSCTL_HANDLER_ARGS)
+{
+	int value, error;
+
+	(void)oidp;
+	(void)arg1;
+	(void)arg2;
+	if (req->newptr == NULL) {
+		mtx_lock(&nvga_mtx);
+		value = nvga_max_clients;
+		mtx_unlock(&nvga_mtx);
+		return (SYSCTL_OUT(req, &value, sizeof(value)));
+	}
+	error = nvga_sysctl_write_allowed();
+	if (error != 0)
+		return (error);
+	if (req->newlen - req->newidx != sizeof(value))
+		return (EINVAL);
+	error = SYSCTL_IN(req, &value, sizeof(value));
+	if (error)
+		return (error);
+	if (!nvga_clients_limit_valid(value))
+		return (EINVAL);
+	mtx_lock(&nvga_mtx);
+	nvga_max_clients = value;
+	mtx_unlock(&nvga_mtx);
+	return (0);
+}
+
+/*
+ * nvga_sysctl_max_clients_values - the accepted values of the limit above,
+ * as the text a person reads: "1-32".
+ */
+static int
+nvga_sysctl_max_clients_values(SYSCTL_HANDLER_ARGS)
+{
+	char text[24];
+
+	(void)oidp;
+	(void)arg1;
+	(void)arg2;
+	snprintf(text, sizeof(text), "%d-%d", NVGA_MIN_CLIENTS, NVGA_MAX_CLIENTS);
+	return (SYSCTL_OUT(req, text, strlen(text) + 1));
 }
 
 /*
@@ -1239,56 +1405,59 @@ nvga_sysctl_uids(SYSCTL_HANDLER_ARGS)
 }
 
 /*
- * nvga_sysctl_init - the state sysctls, under the hw.nvidia node.
+ * nvga_sysctl_init - the state sysctls, under the hw.nvidia node.  The type
+ * and the access of each are constants, as the kernel's macro needs them.
  */
+#define	NVGA_SYSCTL(name, access, handler, fmt, desc)			\
+	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO, name,	\
+	    (access) | CTLFLAG_DYN, NULL, 0, handler, fmt, desc)
+
 void
 nvga_sysctl_init(struct sysctl_ctx_list *ctx, struct sysctl_oid *parent)
 {
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO, "gpu_access",
-	    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
+	NVGA_SYSCTL("gpu_access", CTLTYPE_INT | CTLFLAG_RD,
 	    nvga_sysctl_access, "I",
 	    "GPU access check: 1 when the check is in force");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_kernel_accounting", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
-	    NULL, 0, nvga_sysctl_kernel_accounting, "I",
+	NVGA_SYSCTL("gpu_kernel_accounting", CTLTYPE_INT | CTLFLAG_RD,
+	    nvga_sysctl_kernel_accounting, "I",
 	    "1 when GPU wired memory is charged to the kernel's accounting "
 	    "(RACCT: rctl(8) rules apply); 0 when this build has none");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_access_group", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
+	NVGA_SYSCTL("gpu_access_group", CTLTYPE_INT | CTLFLAG_RD,
 	    nvga_sysctl_group, "I",
 	    "The group that owns the RM device nodes");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_access_denied", CTLTYPE_LONG | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
+	NVGA_SYSCTL("gpu_access_denied", CTLTYPE_LONG | CTLFLAG_RD,
 	    nvga_sysctl_denied, "L",
 	    "The number of GPU attaches that were refused");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_access_jails", CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_DYN,
-	    NULL, 0, nvga_sysctl_jails, "A",
+	NVGA_SYSCTL("gpu_access_jails", CTLTYPE_STRING | CTLFLAG_RW,
+	    nvga_sysctl_jails, "A",
 	    "The GPUs each jail may use, as jailid:unit[,unit] separated by ';'");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_wired_bytes", CTLTYPE_LONG | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
+	NVGA_SYSCTL("gpu_access_max_clients", CTLTYPE_INT | CTLFLAG_RW,
+	    nvga_sysctl_max_clients, "I",
+	    "The clients (open control nodes) one GPU holds at most; the "
+	    "accepted values are in gpu_access_max_clients_values");
+	NVGA_SYSCTL("gpu_access_max_clients_values", CTLTYPE_STRING | CTLFLAG_RD,
+	    nvga_sysctl_max_clients_values, "A",
+	    "The accepted values of gpu_access_max_clients, as a range");
+	NVGA_SYSCTL("gpu_wired_bytes", CTLTYPE_LONG | CTLFLAG_RD,
 	    nvga_sysctl_wired_bytes, "L",
 	    "The wired memory of the GPU charged in total, in bytes; the "
 	    "driver's own allocations are part of it");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_wired_limit", CTLTYPE_LONG | CTLFLAG_RW | CTLFLAG_DYN,
-	    NULL, 0, nvga_sysctl_wired_limit, "L",
+	NVGA_SYSCTL("gpu_wired_limit", CTLTYPE_LONG | CTLFLAG_RW,
+	    nvga_sysctl_wired_limit, "L",
 	    "The wired memory of the GPU one user (or one jail) may hold, in "
 	    "bytes; 0 is no limit");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_wired_total_limit", CTLTYPE_LONG | CTLFLAG_RW | CTLFLAG_DYN,
-	    NULL, 0, nvga_sysctl_wired_total_limit, "L",
+	NVGA_SYSCTL("gpu_wired_total_limit", CTLTYPE_LONG | CTLFLAG_RW,
+	    nvga_sysctl_wired_total_limit, "L",
 	    "The wired memory of the GPU the whole host may hold, in bytes; "
 	    "0 is no limit");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_wired_refused", CTLTYPE_LONG | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
+	NVGA_SYSCTL("gpu_wired_refused", CTLTYPE_LONG | CTLFLAG_RD,
 	    nvga_sysctl_wired_refused, "L",
 	    "The number of GPU allocations that were refused");
-	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
-	    "gpu_wired_uids", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_DYN,
-	    NULL, 0, nvga_sysctl_uids, "A",
+	NVGA_SYSCTL("gpu_wired_uids", CTLTYPE_STRING | CTLFLAG_RD,
+	    nvga_sysctl_uids, "A",
 	    "The wired memory of the GPU per user and per jail, in bytes");
 }
+#undef	NVGA_SYSCTL
 
 /*
  * nvga_sysctl_exit - the state is gone with the node.

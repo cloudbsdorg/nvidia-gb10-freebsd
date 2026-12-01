@@ -36,8 +36,14 @@
 #define	NVGA_MAX_JAILS		16
 /* the GPU units one jail can hold at once */
 #define	NVGA_MAX_UNITS		64
-/* the clients one GPU can hold at once (one per open of the control node) */
+/*
+ * The clients one GPU can hold at once (one per open of the control node):
+ * the size of the table, and the most the administrator can set
+ * hw.nvidia.gpu_access_max_clients to.  The least is one: a GPU that holds
+ * no client could not be used at all.
+ */
 #define	NVGA_MAX_CLIENTS	32
+#define	NVGA_MIN_CLIENTS	1
 /* the uids whose wired total is tracked at once */
 #define	NVGA_UID_SLOTS		128
 
@@ -67,6 +73,15 @@
 #define	NVGA_FMT_SIZE							\
 	(NVGA_TOTALS_SIZE > NVGA_GRANTS_SIZE ? NVGA_TOTALS_SIZE :	\
 	    NVGA_GRANTS_SIZE)
+
+/*
+ * The units the access check is asked about.  The control device is not a
+ * GPU and is allowed.  A question about a device whose unit cannot be told
+ * is not a question about the control device: it is refused, so a caller
+ * that cannot name the GPU never gets one by default.
+ */
+#define	NVGA_UNIT_CONTROL	(-1)	/* the control device: allowed */
+#define	NVGA_UNIT_UNKNOWN	(-2)	/* a device with no unit: refused */
 
 /* the answer of the access check */
 #define	NVGA_ALLOW		0	/* the credential may use the GPU */
@@ -99,11 +114,13 @@ struct nvga_cred {
 	const uint32_t	*groups;	/* the supplementary groups of the credential */
 	int		ngroups;	/* how many of them there are */
 	int		jail_id;	/* -1: not in a jail */
+	uint64_t	jail_gen;	/* which jail of that id: 0 when none was told */
 };
 
 /* what one jail may use */
 struct nvga_jail_grant {
 	int	jail_id;
+	uint64_t gen;		/* the jail the grant was written for; 0 binds none */
 	int	nunits;
 	int	units[NVGA_MAX_UNITS];
 };
@@ -155,15 +172,24 @@ nvga_cred_in_group(const struct nvga_cred *cred, uint32_t gid)
 
 /*
  * nvga_jail_granted - did the jail get this unit?
+ *
+ * A jail id is not a jail: the kernel hands the id of a jail that was
+ * removed to the next jail that asks for it.  A grant therefore names the
+ * jail it was written for by its generation as well, and it does not apply
+ * to a jail with the same id and another generation.  A grant that was
+ * written for no running jail (generation 0) applies to none.
  */
 static inline int
-nvga_jail_granted(const struct nvga_rules *rules, int jail_id, int unit)
+nvga_jail_granted(const struct nvga_rules *rules, int jail_id,
+    uint64_t jail_gen, int unit)
 {
 	int j, u;
 
 	for (j = 0; j < rules->njails; j++) {
 		if (rules->jails[j].jail_id != jail_id)
 			continue;
+		if (rules->jails[j].gen == 0 || rules->jails[j].gen != jail_gen)
+			return (0);
 		for (u = 0; u < rules->jails[j].nunits; u++) {
 			if (rules->jails[j].units[u] == unit)
 				return (1);
@@ -176,7 +202,9 @@ nvga_jail_granted(const struct nvga_rules *rules, int jail_id, int unit)
 /*
  * nvga_may_use - may this credential use this GPU unit?
  *
- * A unit below zero is not a GPU (the control device), and is allowed.
+ * The control device (NVGA_UNIT_CONTROL) is not a GPU, and is allowed.  Any
+ * other unit below zero is a device whose unit is not known, and it is
+ * refused: the check fails closed.
  * A credential in a jail is decided by the jail's grant alone: the jail's
  * root is not the host root, and the jail's devfs rules decide which nodes
  * the jail can see at all.
@@ -187,10 +215,12 @@ nvga_jail_granted(const struct nvga_rules *rules, int jail_id, int unit)
 static inline int
 nvga_may_use(const struct nvga_cred *cred, int unit, const struct nvga_rules *rules)
 {
-	if (unit < 0)
+	if (unit == NVGA_UNIT_CONTROL)
 		return (NVGA_ALLOW);
+	if (unit < NVGA_UNIT_CONTROL)
+		return (NVGA_DENY_NO_UNIT);
 	if (cred->jail_id >= 0) {
-		if (nvga_jail_granted(rules, cred->jail_id, unit))
+		if (nvga_jail_granted(rules, cred->jail_id, cred->jail_gen, unit))
 			return (NVGA_ALLOW);
 		return (NVGA_DENY_JAIL);
 	}
@@ -244,6 +274,17 @@ nvga_over(uint64_t total, uint64_t bytes, uint64_t limit)
 	if (total > limit)
 		return (1);
 	return (bytes > limit - total);
+}
+
+/*
+ * nvga_clients_limit_valid - may hw.nvidia.gpu_access_max_clients be set to
+ * this value?  The accepted values are the whole numbers from
+ * NVGA_MIN_CLIENTS to NVGA_MAX_CLIENTS; anything else is refused whole.
+ */
+static inline int
+nvga_clients_limit_valid(int64_t value)
+{
+	return (value >= NVGA_MIN_CLIENTS && value <= NVGA_MAX_CLIENTS);
 }
 
 /*
@@ -501,6 +542,8 @@ nvga_parse_jails(const char *s, struct nvga_rules *rules)
 			return (-1);
 		if (nvga_parse_jail_id(&p, &parsed.jails[njails].jail_id) != 0)
 			return (-1);
+		/* the caller binds the grant to the jail that is running */
+		parsed.jails[njails].gen = 0;
 		if (nvga_parse_grant_units(&p, &parsed.jails[njails]) != 0)
 			return (-1);
 		if (nvga_jail_seen(&parsed, njails, parsed.jails[njails].jail_id))
