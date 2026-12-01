@@ -15,12 +15,16 @@
  *         interface of libnvrm whose calls are safe to make from threads
  *
  * Usage: robust_test fake | nvrm | all | review-image | review-zero |
- *        review-free | review-copy | review-held | review-primary
+ *        review-free | review-copy | review-held | review-primary |
+ *        review-retain
  * The checks are made on the main thread: a worker records what it saw in
  * its own slot and the main thread checks the slots after the join, so the
  * counters of t.h are not shared.
  */
 #include <sys/types.h>
+#include <sys/param.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
 
 #include <sys/mman.h>
 
@@ -29,6 +33,7 @@
 #include <sched.h>
 #include <malloc_np.h>
 #include <pthread.h>
+#include <pthread_np.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -975,6 +980,7 @@ struct held {
 	CUdeviceptr dptr;
 	void *host;
 	atomic_int done;
+	atomic_int tid;		/* the kernel thread id, once the thread runs */
 	CUresult result;
 };
 
@@ -1005,6 +1011,7 @@ held_run(void *arg)
 	case HELD_RETAIN:
 		/* the cancellation may land at any point once it is enabled */
 		(void)pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS, NULL);
+		atomic_store(&h->tid, (int)pthread_getthreadid_np());
 		h->result = cuDevicePrimaryCtxRetain(&h->ctx, 0);
 		break;
 	case HELD_RELEASE:
@@ -1033,6 +1040,44 @@ static void
 held_still_waiting(struct held *h)
 {
 	usleep(150 * 1000);
+	CHECK_EQ(atomic_load(&h->done), 0);
+}
+
+/* The thread of a held call is asleep in the kernel on a user mutex or
+ * condition: it is inside the call and blocked, not on its way to it.  The
+ * kernel says so (the state and the wait message of the thread), so there is
+ * no window in which a cancel can land before the call.  Bounded: a thread
+ * that never blocks fails the check. */
+static void
+held_wait_blocked(struct held *h)
+{
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID | KERN_PROC_INC_THREAD,
+	    getpid() };
+	int blocked = 0, i;
+
+	for (i = 0; i < 10000 && !blocked; i++) {
+		size_t len = 0, n, k;
+		struct kinfo_proc *kp;
+		int tid = atomic_load(&h->tid);
+
+		if (tid != 0 && sysctl(mib, 4, NULL, &len, NULL, 0) == 0 &&
+		    (kp = malloc(len * 2)) != NULL) {
+			len *= 2;
+			if (sysctl(mib, 4, kp, &len, NULL, 0) == 0) {
+				n = len / sizeof(*kp);
+				for (k = 0; k < n; k++)
+					if (kp[k].ki_tid == tid &&
+					    kp[k].ki_stat == SSLEEP &&
+					    (strncmp(kp[k].ki_wmesg, "umtx", 4) == 0 ||
+					    strncmp(kp[k].ki_wmesg, "uwait", 5) == 0))
+						blocked = 1;
+			}
+			free(kp);
+		}
+		if (!blocked)
+			usleep(1000);
+	}
+	CHECK(blocked);
 	CHECK_EQ(atomic_load(&h->done), 0);
 }
 
@@ -1172,9 +1217,11 @@ fake_cancel_inside_call(void)
 /* A retain cancelled while it waits for the teardown of the last release
  * leaves the registry lock free: the next retain and release go through.
  * The cancel is acted on when the call is done (the gate is opened after it).
- * A cancel that lands just after the retain took its reference kills the
- * thread with that reference, as it would a moment later: at most one is
- * left, and the balance below drains it. */
+ * The retain thread is known to be in the call before it is cancelled (the
+ * kernel shows it asleep on a user lock, held_wait_blocked), so the guard defers
+ * the cancel to the end of the call: the retain took its reference and the
+ * thread dies with it.  Exactly two references are left, that one and the
+ * one of the retain below, and the balance drains exactly two. */
 static void
 fake_cancel_retain_waiting(void)
 {
@@ -1183,6 +1230,8 @@ fake_cancel_retain_waiting(void)
 	struct held rel, ret;
 	unsigned drained;
 
+	/* the name is printed first: an alarm ends the run without a report */
+	fprintf(stderr, "robust_test: fake_cancel_retain_waiting\n");
 	alarm(60);	/* a lock left held is a hang: fail, do not wait */
 	CHECK_EQ(cuDevicePrimaryCtxRetain(&ctx, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
@@ -1192,7 +1241,7 @@ fake_cancel_retain_waiting(void)
 	held_start(&rel, ctx, HELD_RELEASE, 0, NULL);
 	gate_wait_entered();		/* the teardown is open: closing */
 	held_start(&ret, ctx, HELD_RETAIN, 0, NULL);
-	held_still_waiting(&ret);
+	held_wait_blocked(&ret);	/* inside the retain, in its wait */
 	CHECK_EQ(pthread_cancel(ret.thread), 0);
 	gate_open();
 	CHECK_EQ(pthread_join(rel.thread, NULL), 0);
@@ -1203,7 +1252,7 @@ fake_cancel_retain_waiting(void)
 	for (drained = 0; drained < 4 &&
 	    cuDevicePrimaryCtxRelease(0) == CUDA_SUCCESS; drained++)
 		;
-	CHECK(drained >= 1 && drained <= 2);
+	CHECK_EQ(drained, 2);
 	CHECK_EQ(cuDevicePrimaryCtxRelease(0), CUDA_ERROR_INVALID_CONTEXT);
 	alarm(0);
 }
@@ -1248,6 +1297,9 @@ fake_review_findings(const char *only)
 		fake_cancel_inside_call();
 		fake_cancel_retain_waiting();
 	}
+	/* the retain cancel alone: the run of one test, named in its output */
+	if (review_wants(only, "retain") && only != NULL)
+		fake_cancel_retain_waiting();
 	if (review_wants(only, "primary")) {
 		fake_primary_race(RACE_ROUNDS);
 		leak_check("primary release against retain cycle",
@@ -1681,7 +1733,7 @@ main(int argc, char **argv)
 
 	if (strncmp(which, "review-", 7) == 0) {
 		static const char *const names[] = { "image", "zero", "free",
-		    "copy", "held", "primary" };
+		    "copy", "held", "primary", "retain" };
 		unsigned i;
 
 		for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
@@ -1690,7 +1742,8 @@ main(int argc, char **argv)
 		if (i == sizeof(names) / sizeof(names[0])) {
 			fprintf(stderr, "usage: robust_test fake | nvrm | all | "
 			    "review-image | review-zero | review-free | "
-			    "review-copy | review-held | review-primary\n");
+			    "review-copy | review-held | review-primary | "
+			    "review-retain\n");
 			return (2);
 		}
 		CHECK_EQ(cuInit(0), CUDA_SUCCESS);

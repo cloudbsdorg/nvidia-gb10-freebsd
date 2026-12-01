@@ -3381,13 +3381,16 @@ rc=$?
 expect_rc "the retain guard mutant builds" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	env CUDA_NATIVE_BACKEND=fake "$W/bin/robust_test_retainmut" \
-	    review-held >"$W/robust-retainmut.out" 2>&1
+	    review-retain >"$W/robust-retainmut.out" 2>&1
 	rc=$?
-	# 142: the alarm of the test fired, the registry lock was left held
-	if [ "$rc" -eq 142 ]; then
+	# 142: the alarm of the test fired, the registry lock was left held.
+	# Only the retain cancel test runs, and its own name is in the output:
+	# the hang of another test does not count as the catch.
+	if [ "$rc" -eq 142 ] &&
+	    grep -q 'fake_cancel_retain_waiting' "$W/robust-retainmut.out"; then
 		ok "mutant caught: a retain cancelled in its wait strands the lock without the guard"
 	else
-		bad "mutant NOT caught: robust_test review-held ended with $rc, not the alarm (142), without the retain cancel guard"
+		bad "mutant NOT caught: robust_test review-retain ended with $rc, not the alarm (142) of fake_cancel_retain_waiting, without the retain cancel guard"
 		sed -n '1,20p' "$W/robust-retainmut.out"
 	fi
 fi
