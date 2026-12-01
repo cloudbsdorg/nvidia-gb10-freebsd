@@ -78,6 +78,7 @@ struct nvrm_bclient {
 	uint64_t	va_base, va_end;
 	unsigned	minor;
 	int		have_minor;
+	const nvrm_profile *prof;	/* the platform profile of the device */
 	struct nvrm_bres *res;		/* every reservation not yet released */
 	/* the channel backend (nvrm_rm_chan.c) */
 	NvHandle	subdevice;	/* the subdevice of this client */

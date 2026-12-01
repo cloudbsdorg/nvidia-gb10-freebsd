@@ -550,10 +550,21 @@ API minor 3
 .Dq rm
 or
 .Dq fake .
+.It Ev NVRM_PLATFORM
+Names the platform profile of a client (see
+.Xr nvrm_mem 3 ,
+.Sx PLATFORM PROFILES )
+instead of the one the library picks from what the device reported:
+.Dq discrete
+(video memory behind a BAR1 aperture) or
+.Dq unified
+(one memory the GPU and the CPU share).
+It is ignored in a set-user-ID or set-group-ID process.
 .It Ev NVRM_FAKE_PROFILE
 Comma list of fake GPUs:
 .Dq discrete ,
 .Dq unified ,
+.Dq gb10 ,
 .Dq untabled ,
 .Dq unknown ,
 .Dq sparse .

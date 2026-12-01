@@ -54,7 +54,7 @@
 #define STRESS_SECONDS_DEFAULT	300ULL
 #define RELEASE_PAYLOAD		0x0000600d0000600dULL
 #define MAX_GPUS		16
-#define MAX_STEPS		16
+#define MAX_STEPS		24
 #define DETAIL_LEN		512
 /*
  * The pushbuffer slots: one per submit, so that no submit fetches the same
@@ -579,6 +579,46 @@ print_alloc(nvrm_client *cl)
 	    a.internal_flags);
 }
 
+/* What the platform is: the memory the device reports, and where the core
+ * puts a VRAM allocation (a unified machine has no video memory to put it
+ * in), so a run on a machine we have no profile for yet says how the
+ * library saw it.  Nothing here judges. */
+static void
+info_platform(nvrm_device *dev, nvrm_client *cl)
+{
+	const nvrm_device_info *di = nvrm_device_info_get(dev);
+	nvrm_mem_params mp = { 0, NVRM_MEM_VRAM, 0, 0, 64 * 1024, 0, 0 };
+	nvrm_mem_info mi = { 0 };
+	nvrm_mem *m = NULL;
+	const char *env = getenv("NVRM_PLATFORM");
+	const nvrm_u64 *soc = &di->caps[4], *coh = &di->caps[5];
+
+	info_line("platform", "host page %ld bytes, NVRM_PLATFORM %s",
+	    sysconf(_SC_PAGESIZE), env != NULL && env[0] != '\0' ? env :
+	    "(not set)");
+	info_line("platform", "vram_size %s%ju, bar1_size %s%ju, soc %s%ju, "
+	    "coherent_gpu_memory %s%ju",
+	    NVRM_HAVE(di->vram_size) ? "" : "unknown ",
+	    (uintmax_t)di->vram_size.value,
+	    NVRM_HAVE(di->bar1_size) ? "" : "unknown ",
+	    (uintmax_t)di->bar1_size.value,
+	    NVRM_HAVE(*soc) ? "" : "unknown ", (uintmax_t)soc->value,
+	    NVRM_HAVE(*coh) ? "" : "unknown ", (uintmax_t)coh->value);
+	if (nvrm_mem_alloc(cl, &mp, &m) != NVRM_OK) {
+		info_line("platform", "a VRAM allocation of 64 KiB failed: %s",
+		    nvrm_client_errmsg(cl));
+		return;
+	}
+	if (nvrm_mem_info_get(m, &mi) == NVRM_OK)
+		info_line("platform", "a VRAM allocation is %s memory, page "
+		    "%ju bytes, CPU attribute %s",
+		    mi.place == NVRM_PLACE_VIDMEM ? "video" : "system",
+		    (uintmax_t)mi.page_size, mi.cpu_attr == NVRM_ATTR_CACHED ?
+		    "cached" : mi.cpu_attr == NVRM_ATTR_WC ? "write-combining" :
+		    "device");
+	(void)nvrm_mem_free(m);
+}
+
 /* a: create the channel and tell what it is. */
 static int
 step_create(gpu_ctx *g)
@@ -861,6 +901,7 @@ run_gpu(nvrm_device *dev, gpu_rec *rec)
 		not_reached("create", 1);
 		return;
 	}
+	info_platform(dev, g.cl);
 	if (!step_create(&g)) {
 		not_reached("create", 0);
 		goto out;

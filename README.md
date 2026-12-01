@@ -840,6 +840,15 @@ group, a GPFIFO channel, the engine objects, a userd page and an error notifier 
 memory, and a usermode page the doorbell is written in. The page size of an imported object is
 the one the RM's own query for it answers (`NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE`): the surface info
 of an import names the import and not the pages, so it never answers for them.
+Platform profiles say how memory behaves on the machine, and the library picks one from what the
+device reported, never from a list of chips: a discrete card (video memory behind a BAR1 aperture) or a
+unified machine, where the GPU and the CPU share one memory and `NVRM_MEM_VRAM` is system memory,
+cached (the DGX Spark GB10 is one; its driver reports a framebuffer the size of its memory and no
+BAR1 aperture). A device is unified when it reports no video memory, is a system on a chip, or
+reports no BAR1 aperture. `NVRM_PLATFORM=discrete|unified` overrides the choice. A system-memory
+object's default page is the smallest size the GPU lists that covers the host page, so a host with
+64 KiB pages works, and the channel's own pages are whole host pages. How to run `chan_probe` on a
+GB10 and what to send back is in [docs/gb10-libnvrm-probe-plan.md](docs/gb10-libnvrm-probe-plan.md).
 The class list of the device is read whole, as many entries as the RM's own class-list control
 holds (200 in this RM version); a device that lists more is refused by name, with both numbers,
 never cut.

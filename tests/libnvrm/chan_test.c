@@ -170,6 +170,9 @@ monotime(void)
 	return ((uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec);
 }
 
+/* The fake profile of the next setup(). */
+static const char *setup_profile = "discrete";
+
 static void
 setup(void)
 {
@@ -177,7 +180,7 @@ setup(void)
 	char err[200];
 
 	setenv("NVRM_BACKEND", "fake", 1);
-	setenv("NVRM_FAKE_PROFILE", "discrete", 1);
+	setenv("NVRM_FAKE_PROFILE", setup_profile, 1);
 	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
 	nvrm_fake_chan_ops.copy_on_graphics = 1;
 	nvrm_fake_chan_manual(0);
@@ -3167,6 +3170,56 @@ test_release_segment_reuse(void)
 	teardown(cl);
 }
 
+
+static long
+host_page_64k(void)
+{
+	return (65536);
+}
+
+/* A unified machine (the GB10 shape) and a host with 64 KiB pages: the
+ * channel's memory object, its semaphore page and the pushbuffer all work
+ * in whole host pages, and a release still reaches the semaphore. */
+static void
+test_platform_channel(void)
+{
+	nvrm_chan_info info = { .size = sizeof(info) };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	unsigned pass;
+
+	for (pass = 0; pass < 3; pass++) {
+		setup_profile = pass == 0 ? "gb10" : "discrete";
+		if (pass == 2) {
+			nvrm_host_page_hook = host_page_64k;
+			nvrm_fake_mem_host_page(64 * 1024);
+		}
+		setup();
+		cl = open_client();
+		ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+		/* an object is whole pages: the buffer is a whole host page */
+		CHECK_EQ(buf_init(cl, &pb, nvrm_host_page()), NVRM_OK);
+		make_nops(&pb, 2);
+		e[0] = buf_entry(&pb, 0, 0);
+		e[1] = buf_entry(&pb, 1, 0);
+		CHECK_EQ(nvrm_chan_info_get(ch, &info), NVRM_OK);
+		/* the semaphore has a page of its own: whole host pages */
+		CHECK_EQ(info.sem_va & (nvrm_host_page() - 1), 0);
+		CHECK_EQ(submit_now(ch, e, 2, &r), NVRM_OK);
+		drain(ch, 4);
+		CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		buf_release(cl, &pb);
+		teardown(cl);
+		nvrm_host_page_hook = NULL;
+		nvrm_fake_mem_host_page(0);
+	}
+	setup_profile = "discrete";
+}
+
 /* A read of the ring that fails leaves the entry where it is: the ring
  * position does not move past an entry the GPU never saw, and the entry
  * runs once the read works again. */
@@ -3588,6 +3641,7 @@ run_review_tests(const char *only)
 	RUN(test_lifetime);
 	RUN(test_errmsg_race);
 	RUN(test_chan_alloc);
+	RUN(test_platform_channel);
 }
 
 int

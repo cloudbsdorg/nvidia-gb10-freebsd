@@ -9,7 +9,8 @@
  *
  * Environment:
  *   NVRM_FAKE_PROFILE  comma list of profiles, one GPU each (default
- *                      "discrete"): discrete, unified, untabled, unknown, sparse
+ *                      "discrete"): discrete, unified, gb10, untabled, unknown,
+ *                      sparse
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
  *                      nogpu: list no GPU (a success with zero devices);
@@ -110,6 +111,40 @@ static fake_profile profiles[] = {
 		.tpc_mask = { 0x1ff, 0xff },
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000b2",
 		.vbios = "97.06.1e.00.4a",
+		.gsp_firmware = "580.178.04",
+		.classes = classes_b,
+		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+	},
+	{
+		/*
+		 * A unified-memory machine that reports nothing a SoC reports
+		 * (the GB10 case): its video memory is the system memory (the
+		 * RM sizes the framebuffer as all of it), the SoC flag is
+		 * clear, but there is no BAR1 aperture.  Only the BAR1 size
+		 * tells the unified profile apart from a discrete card.  The
+		 * compute capability is not in the table, so it is
+		 * family_unknown until a run on the machine says otherwise.
+		 */
+		.name = "gb10",
+		.val = {
+			PCI(0, 1, 0, 0x10de, 0x2e12, 0x10de, 0x0000, 0xa1),
+			[NVRM_P_ARCHITECTURE] = 0x1a0,
+			[NVRM_P_IMPLEMENTATION] = 0xb,
+			[NVRM_P_SM_VERSION] = 0x0c01,
+			[NVRM_P_SM_PER_TPC] = 2,
+			[NVRM_P_GPC_MASK] = 0x3,
+			[NVRM_P_VRAM_KB] = 120ULL * 1024 * 1024,
+			[NVRM_P_BAR1_KB] = 0,
+			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
+			[NVRM_P_NUMA_NODE] = 0,
+			[NVRM_P_CAP_DMABUF] = 1,
+			[NVRM_P_CAP_DISPLAY] = 1,
+			[NVRM_P_CAP_COHERENT_MEMORY] = 1,
+			[NVRM_P_CAP_OS_DEVICE_WC] = 1,
+		},
+		.tpc_mask = { 0x1ff, 0xff },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000d4",
+		.vbios = "97.06.1e.00.4b",
 		.gsp_firmware = "580.178.04",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),

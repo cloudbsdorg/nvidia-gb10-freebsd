@@ -106,7 +106,7 @@ expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
 CINC="-pthread -I$L -I$L/include -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
-LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c"
+LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_profile.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c"
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
 rc=$?
@@ -256,7 +256,7 @@ sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-inf
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_profile.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
@@ -286,8 +286,8 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 # limit of a spare, the fake GPU's identity, the RM system call table), so
 # their gate counts the discovery tests and the memory tests together.
 (cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw)
-GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c"
-(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c | python3 -I "$T/coverage_gate.py" $GATED)
+GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c nvrm_profile.c"
+(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_profile.c | python3 -I "$T/coverage_gate.py" $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
 (cd "$W/cov" && llvm-cov export ./rm_test -object ./rm_mem_test -instr-profile=rm.profdata --summary-only $L/nvrm_rm.c | python3 -I "$T/coverage_gate.py" nvrm_rm.c)
@@ -334,7 +334,7 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
 	sed -i '' "$3" "$MD/$2"
 	if cmp -s "$MD/$2" "$L/$2"; then bad "mutant $1: the edit did not apply"; return; fi
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_profile.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	# a mutant that hangs the test is killed too: the deadline ends it
@@ -415,7 +415,7 @@ mutant busy-reserve nvrm_mem.c 's/if (r->nmaps != 0)/if (0)/' mem_test
 mutant release-retry nvrm_mem.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
 mutant release-orphan nvrm_mem.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
 mutant release-count nvrm_mem.c 's/cl->st.failed_releases++;/;/' mem_test
-mutant default-page nvrm_mem.c 's/return (65536);/return (MIN_PAGE);/' mem_test
+mutant default-page nvrm_mem.c 's/page_size_ok(cl, 65536) ? 65536 :/page_size_ok(cl, 65536) ? MIN_PAGE :/' mem_test
 mutant device-width nvrm_mem.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
 mutant size-zero nvrm_mem.c 's/return (size == 0 || size == want);/return (size == want);/' mem_test
 mutant fake-sparse nvrm_fake_mem.c 's/memset(p, 0, n);/(void)0;/' mem_test
@@ -429,7 +429,7 @@ mutant wb-default nvrm_rm_mem.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_
 mutant rm-import-page nvrm_rm_mem.c 's/ps->bytes = p.pageSize;/ps->bytes = 0;/' rm_mem_test
 mutant rm-import-no-query nvrm_rm_mem.c 's/if (st == NV_ERR_NOT_SUPPORTED)/if (0)/' rm_mem_test
 mutant rm-import-page-known nvrm_rm_mem.c 's/if (!page_size_known(ps->bytes))/if (0)/' rm_mem_test
-mutant chan-usermode-ctl nvrm_rm_chan.c 's/desc_open(c, NVRM_DESC_MAP, &c->usermode_fd/desc_open(c, NVRM_DESC_MAP_CTL, \&c->usermode_fd/' rm_mem_test
+mutant chan-usermode-ctl nvrm_rm_chan.c 's/desc_open(c, c->prof->usermode_desc, &c->usermode_fd/desc_open(c, NVRM_DESC_MAP_CTL, \&c->usermode_fd/' rm_mem_test
 mutant chan-no-name nvrm_rm_chan.c 's/snprintf(err, errlen, "%s: %s", what, detail);/snprintf(err, errlen, "%s", detail);/' rm_mem_test
 mutant chan-free-label nvrm_rm_chan.c 's/snprintf(what, sizeof(what), "free %s", name);/snprintf(what, sizeof(what), "unmap %s", name);/' rm_mem_test
 mutant rm-huge-import nvrm_rm_mem.c 's/		\*ps = 2097152;/		*ps = 536870912;/' rm_mem_test

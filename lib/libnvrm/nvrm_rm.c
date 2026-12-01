@@ -1044,7 +1044,7 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 		    "the subdevice allocation", st));
 	}
 	memset(&up, 0, sizeof(up));
-	up.bBar1Mapping = NV_FALSE;
+	up.bBar1Mapping = c->prof->usermode_bar1 != 0;
 	up.bPriv = NV_FALSE;
 	c->usermode = nvrm_rm_new_handle(c->s);
 	st = nvrm_rm_alloc(c->s, c->subdevice, &c->usermode,

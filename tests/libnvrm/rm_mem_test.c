@@ -183,6 +183,8 @@ static struct {
 	uint32_t	chan_cls;	/* the class of the channel */
 	uint32_t	chan_entries;	/* the ring size the channel was given */
 	NvHandle	chan_userd, chan_notif, um_h;
+	int		um_bar1;	/* the usermode page asked for BAR1 */
+	uint64_t	min_sys_size;	/* the smallest system memory object */
 	uint32_t	eng_cls[8];
 	struct { int fd; uint64_t length; NvHandle h; } maps[MAPS_MAX];
 	int		nmaps;
@@ -583,6 +585,8 @@ check_memory_class(int fd, NVOS21_PARAMETERS *p,
 		    NVOS32_ATTR_LOCATION_PCI)
 			bad("system memory without the PCI location");
 		M.nsys++;
+		if (M.min_sys_size == 0 || a->size < M.min_sys_size)
+			M.min_sys_size = a->size;
 	}
 }
 
@@ -799,6 +803,8 @@ chan_alloc_usermode(int fd, NVOS21_PARAMETERS *p)
 	if (par == NULL || par->cls != NV20_SUBDEVICE_0)
 		bad("the usermode object is not under the subdevice");
 	M.um_h = p->hObjectNew;
+	M.um_bar1 = ((NV_HOPPER_USERMODE_A_PARAMS *)
+	    NvP64_VALUE(p->pAllocParms))->bBar1Mapping;
 }
 
 /* An engine object: under the channel, in its subchannel slot. */
@@ -3199,6 +3205,110 @@ test_chan_map_fail(void)
 	down("chan map fail");
 }
 
+/* ---- platform profiles: what the RM is asked for ------------------------ */
+
+static int
+match_all(const nvrm_device_info *info)
+{
+	return (100);
+}
+
+static long
+host_page_64k(void)
+{
+	return (65536);
+}
+
+/* One profile at a time, registered ahead of the built-in ones: a client
+ * opened after it takes it. */
+static void
+use_profile(int desc, int bar1, int coherency)
+{
+	static nvrm_profile prof;
+
+	prof = (nvrm_profile){ "test", match_all, 0, desc, bar1, coherency };
+	nvrm_profile_builtin();
+	CHECK_EQ(nvrm_profile_register(&prof), NVRM_OK);
+}
+
+static void
+test_rm_profile(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_chan_params p = { 0, NVRM_ENG_COMPUTE, 0, 0 };
+	nvrm_mem *m;
+
+	/* the built-in profile: cached system memory, a register page for
+	 * the doorbell */
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(alloc(cl, NVRM_MEM_SYSMEM, 4 * KiB, 0, &m), NVRM_OK);
+	CHECK_EQ(DRF_VAL(OS32, _ATTR, _COHERENCY, M.last_alloc.attr),
+	    NVOS32_ATTR_COHERENCY_CACHED);
+	CHECK_EQ(info_of(m).cpu_attr, NVRM_ATTR_CACHED);
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	CHECK_EQ(M.um_bar1, 0);
+	nvrm_chan_destroy(ch);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	down("profile default");
+
+	/* write-combined system memory and a BAR1 usermode page */
+	up();
+	use_profile(NVRM_DESC_MAP, 1, NVRM_COH_WC);
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(alloc(cl, NVRM_MEM_SYSMEM, 4 * KiB, 0, &m), NVRM_OK);
+	CHECK_EQ(DRF_VAL(OS32, _ATTR, _COHERENCY, M.last_alloc.attr),
+	    NVOS32_ATTR_COHERENCY_WRITE_COMBINE);
+	CHECK_EQ(info_of(m).cpu_attr, NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	CHECK_EQ(M.um_bar1, 1);
+	nvrm_chan_destroy(ch);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	down("profile wc");
+
+	/* uncached system memory */
+	up();
+	use_profile(NVRM_DESC_MAP, 0, NVRM_COH_UNCACHED);
+	cl = client(0);
+	CHECK_EQ(alloc(cl, NVRM_MEM_SYSMEM, 4 * KiB, 0, &m), NVRM_OK);
+	CHECK_EQ(DRF_VAL(OS32, _ATTR, _COHERENCY, M.last_alloc.attr),
+	    NVOS32_ATTR_COHERENCY_UNCACHED);
+	CHECK_EQ(info_of(m).cpu_attr, NVRM_ATTR_DEVICE);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	down("profile uncached");
+
+	/* a profile that names the control device for the usermode page:
+	 * the RM refuses that mapping of a register page, and the failure
+	 * names the page */
+	up();
+	use_profile(NVRM_DESC_MAP_CTL, 0, NVRM_COH_CACHED);
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "map USERMODE") != NULL);
+	nvrm_client_close(cl);
+	down("profile usermode ctl");
+
+	/* a host with 64 KiB pages: every page of system memory the channel
+	 * backend and the core make is a whole host page */
+	up();
+	nvrm_profile_builtin();
+	nvrm_host_page_hook = host_page_64k;
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	CHECK(M.min_sys_size >= 64 * KiB);
+	nvrm_chan_destroy(ch);
+	nvrm_client_close(cl);
+	nvrm_host_page_hook = NULL;
+	down("profile host page");
+	nvrm_profile_builtin();
+}
+
+
 static void
 test_chan_free_refused(void)
 {
@@ -3435,6 +3545,7 @@ test_chan_two_clients(void)
 	X("chan", test_chan_alloc_fail) \
 	X("chan", test_chan_ctl_fail) \
 	X("chan", test_chan_map_fail) \
+	X("chan", test_rm_profile) \
 	X("chan", test_chan_free_refused) \
 	X("chan", test_chan_free_failures) \
 	X("chan", test_chan_no_memory) \

@@ -57,9 +57,6 @@
 #define GP_GET_OFF	0x88
 #define GP_PUT_OFF	0x8c
 
-/* A page of system memory: the userd page and the error notifier. */
-#define PAGE_BYTES	4096ULL
-
 /* The engines the mask asks for, and the class slot of each: the slots
  * are the subchannels in the RM's own order. */
 static const struct {
@@ -144,7 +141,7 @@ map_usermode(nvrm_bclient *c, char *err, size_t errlen)
 	snprintf(what, sizeof(what), "map USERMODE 0x%04x",
 	    nvrm_rm_usermode_class());
 	c->usermode_fd = -1;
-	rc = nvrm_rm_mem_ops.desc_open(c, NVRM_DESC_MAP, &c->usermode_fd,
+	rc = nvrm_rm_mem_ops.desc_open(c, c->prof->usermode_desc, &c->usermode_fd,
 	    detail, sizeof(detail));
 	if (rc != NVRM_OK)
 		return (named_fail(rc, err, errlen, what, detail));
@@ -239,8 +236,8 @@ alloc_page(nvrm_bchan *b, nvrm_bmem **mp, int *fdp, void **cp, unsigned prot,
 	memset(&a, 0, sizeof(a));
 	a.kind = NVRM_MEM_SYSMEM;
 	a.place = NVRM_PLACE_SYSMEM;
-	a.bytes = PAGE_BYTES;
-	a.page_size = PAGE_BYTES;
+	a.bytes = NVRM_CHAN_PAGE;
+	a.page_size = NVRM_CHAN_PAGE;
 	rc = nvrm_rm_mem_ops.mem_alloc(b->c, &a, mp, &bi, detail,
 	    sizeof(detail));
 	if (rc != NVRM_OK) {

@@ -231,6 +231,7 @@ rmm_client_open(nvrm_backend *be, nvrm_gpu *g, const nvrm_open_cfg *cfg,
 		free(c);
 		return (rc);
 	}
+	c->prof = cfg->prof;
 	c->have_minor = g->have_card;
 	c->minor = g->card.minor_number;
 	rc = attach_one(c->s, g->id, err, errlen);
@@ -695,6 +696,14 @@ give_back(nvrm_bclient *c, nvrm_bmem *m)
 	free(m);
 }
 
+/* The coherency the RM is asked for system memory, by NVRM_COH_*: the
+ * platform profile says which. */
+static const NvU32 sysmem_coherency_attr[] = {
+	[NVRM_COH_CACHED] = DRF_DEF(OS32, _ATTR, _COHERENCY, _CACHED),
+	[NVRM_COH_WC] = DRF_DEF(OS32, _ATTR, _COHERENCY, _WRITE_COMBINE),
+	[NVRM_COH_UNCACHED] = DRF_DEF(OS32, _ATTR, _COHERENCY, _UNCACHED),
+};
+
 static int
 rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
     nvrm_bmem_info *out, char *err, size_t errlen)
@@ -718,7 +727,7 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	    (vid ? DRF_DEF(OS32, _ATTR, _LOCATION, _VIDMEM) |
 		DRF_DEF(OS32, _ATTR, _COHERENCY, _WRITE_COMBINE) :
 		DRF_DEF(OS32, _ATTR, _LOCATION, _PCI) |
-		DRF_DEF(OS32, _ATTR, _COHERENCY, _CACHED));
+		sysmem_coherency_attr[c->prof->sysmem_coherency]);
 	if (page_size_attrs(a->page_size, &p.attr, &p.attr2) != NVRM_OK) {
 		free(m);
 		snprintf(err, errlen, "a page size of %ju bytes cannot be "
@@ -790,7 +799,7 @@ rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	out->bytes = p.size;
 	out->page_size = got;
 	out->place = a->place;
-	out->coherency = NVRM_COH_CACHED;
+	out->coherency = vid ? NVRM_COH_CACHED : c->prof->sysmem_coherency;
 	*mp = m;
 	return (NVRM_OK);
 }

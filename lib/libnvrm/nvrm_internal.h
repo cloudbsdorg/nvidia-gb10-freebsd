@@ -200,9 +200,37 @@ typedef struct nvrm_bres nvrm_bres;		/* backend: one VA reservation */
 enum { NVRM_DESC_MAP = 1, NVRM_DESC_MAP_CTL, NVRM_DESC_EXPORT,
     NVRM_DESC__COUNT };
 
+/*
+ * A platform profile: how the memory of one kind of machine behaves, as
+ * policy the core and the backends read, never as a list of chips.  A
+ * provider registers a profile with a match function that looks only at
+ * what the device reported (video memory size, BAR1 size, capability
+ * flags); the registered profile with the highest score wins.  The
+ * built-in providers (nvrm_profile.c) are the discrete card (video memory
+ * behind a BAR1 aperture) and the unified machine (one memory, the GPU
+ * and the CPU share it, no BAR1 aperture to map video memory through).
+ */
+typedef struct nvrm_profile {
+	const char	*name;
+	/* 0: not this machine; else the score (the highest wins) */
+	int		(*match)(const nvrm_device_info *info);
+	/* A VRAM allocation is video memory; 0: it is system memory. */
+	int		vidmem;
+	/* NVRM_DESC_MAP or NVRM_DESC_MAP_CTL: the descriptor kind that
+	 * carries the CPU mapping of the usermode (doorbell) page. */
+	int		usermode_desc;
+	/* The usermode page is allocated as a BAR1 mapping (1) or as a
+	 * register page (0). */
+	int		usermode_bar1;
+	/* NVRM_COH_*: the CPU side of system memory the RM is asked for. */
+	int		sysmem_coherency;
+} nvrm_profile;
+
 typedef struct nvrm_open_cfg {
 	int		allow_map;
 	unsigned	map_slots, export_slots;
+	/* the platform profile of the device, chosen by the core */
+	const nvrm_profile *prof;
 } nvrm_open_cfg;
 
 typedef struct nvrm_vainfo {
@@ -299,7 +327,7 @@ typedef struct nvrm_mem_ops {
  * progress semaphore has a page of its own, mapped read-write, so the GPU
  * can write nothing but the semaphore.  e is the entry count.
  */
-#define NVRM_CHAN_PAGE		4096ULL
+#define NVRM_CHAN_PAGE		nvrm_host_page()
 #define NVRM_CHAN_RING_OFF(e)	0ULL
 #define NVRM_CHAN_RELEASE_OFF(e) ((uint64_t)(e) * 8)
 #define NVRM_CHAN_SEG_BYTES	(NVRM_RELEASE_SEG_DWORDS * 4ULL)
@@ -425,6 +453,23 @@ unsigned nvrm_va_extents(const nvrm_va *va);
 int	nvrm_cpu_attr_rule(int place, int coherency, int host_arm64,
 	    const nvrm_u64 *wc);
 
+/* Platform profile registry (nvrm_profile.c), like the backend registry:
+ * providers register, the core selects. */
+int	nvrm_profile_register(const nvrm_profile *p);
+/* The best matching profile for a device, or the one named (NULL when no
+ * profile of that name is registered, or none matches). */
+const nvrm_profile *nvrm_profile_select(const nvrm_device_info *info,
+	    const char *name);
+void	nvrm_profile_reset(void);	/* tests: drop every profile */
+void	nvrm_profile_builtin(void);	/* tests: the built-in profiles */
+unsigned nvrm_profile_count(void);	/* tests: profiles registered */
+extern const nvrm_profile nvrm_profile_discrete, nvrm_profile_unified;
+
+/* The host's page size, at least 4 KiB and a power of two.  Test seam:
+ * nvrm_host_page_hook returns what sysconf(_SC_PAGESIZE) would. */
+uint64_t nvrm_host_page(void);
+extern long (*nvrm_host_page_hook)(void);
+
 typedef struct nvrm_reserve {
 	struct nvrm_reserve *next;
 	uint64_t	va, bytes;
@@ -468,7 +513,7 @@ struct nvrm_client {
 	nvrm_mem	*mems;
 	nvrm_chan	*channels;
 	nvrm_chan	*held;		/* destroy refused: kept until close */
-	nvrm_u64	vram_size;	/* from the device, as enumerated */
+	const nvrm_profile *prof;	/* the platform profile of the device */
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;
 	nvrm_u64	max_page_size;

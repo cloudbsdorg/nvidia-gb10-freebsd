@@ -250,6 +250,23 @@ client_free(nvrm_client *cl)
 	free(cl);
 }
 
+/* The platform profile of a device: NVRM_PLATFORM (not in a set-id
+ * process) names one, else the best match of what the device reported. */
+static const nvrm_profile *
+profile_for(const nvrm_device_info *info)
+{
+	const char *name = NULL;
+	int tainted;
+
+	tainted = nvrm_issetugid_hook != NULL ? nvrm_issetugid_hook() :
+	    issetugid();
+	if (!tainted)
+		name = getenv("NVRM_PLATFORM");
+	if (name != NULL && name[0] == '\0')
+		name = NULL;
+	return (nvrm_profile_select(info, name));
+}
+
 int
 nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
     nvrm_client **clp, char *err, size_t errlen)
@@ -271,6 +288,12 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 		set_err(err, errlen, "the backend has no memory support");
 		return (NVRM_E_NOTSUP);
 	}
+	cfg.prof = profile_for(&dev->info);
+	if (cfg.prof == NULL) {
+		set_err(err, errlen, "no platform profile matches this GPU "
+		    "(or NVRM_PLATFORM names none that is registered)");
+		return (NVRM_E_NOTSUP);
+	}
 	cl = NVRM_CALLOC(1, sizeof(*cl));
 	if (cl == NULL) {
 		set_err(err, errlen, "out of memory");
@@ -281,7 +304,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 	info = &dev->info;
 	cl->ops = dev->ctx->ops;
 	cl->mops = mops;
-	cl->vram_size = info->vram_size;
+	cl->prof = cfg.prof;
 	cl->wc_cap = info->caps[NVRM_CAPIDX_OS_DEVICE_WC];
 	cl->page_sizes = info->page_sizes;
 	cl->host_arm64 = mops->host_arm64();
@@ -581,31 +604,41 @@ check_mem_params(nvrm_client *cl, const nvrm_mem_params *p)
 	return (NVRM_OK);
 }
 
-/* Where an allocation of this kind lands.  A GPU with no video memory of its
- * own (vram_size known to be 0) places VRAM in system memory. */
+/* Where an allocation of this kind lands.  A platform profile without video
+ * memory of its own places VRAM in system memory. */
 static int
 place_for(const nvrm_client *cl, int kind)
 {
-	if (kind == NVRM_MEM_SYSMEM)
-		return (NVRM_PLACE_SYSMEM);
-	if (NVRM_HAVE(cl->vram_size) && cl->vram_size.value == 0)
+	if (kind == NVRM_MEM_SYSMEM || !cl->prof->vidmem)
 		return (NVRM_PLACE_SYSMEM);
 	return (NVRM_PLACE_VIDMEM);
 }
 
 /*
- * The page size of an allocation that did not name one: 64 KiB for video
- * memory of at least that size when the GPU lists 64 KiB, else 4 KiB.  The
+ * The page size of an allocation that did not name one.  Video memory of at
+ * least 64 KiB gets 64 KiB when the GPU lists it.  System memory gets the
+ * smallest page size the GPU lists that covers the host page: the CPU maps
+ * it in host pages, so a 4 KiB object on a 64 KiB host would share a host
+ * page with whatever follows it.  0 when the GPU lists no such size.  The
  * backend then asks the RM for exactly that, so the size the core checks
  * mappings against is the one the RM uses.
  */
 static uint64_t
 default_page(const nvrm_client *cl, int place, uint64_t bytes)
 {
-	if (place == NVRM_PLACE_VIDMEM && bytes >= 65536 &&
-	    page_size_ok(cl, 65536))
-		return (65536);
-	return (MIN_PAGE);
+	uint64_t host = nvrm_host_page(), best = 0;
+	unsigned i;
+
+	if (place == NVRM_PLACE_VIDMEM)
+		return (bytes >= 65536 && page_size_ok(cl, 65536) ? 65536 :
+		    MIN_PAGE);
+	if (host == MIN_PAGE || !NVRM_HAVE(cl->page_sizes))
+		return (MIN_PAGE);
+	for (i = 0; i < cl->page_sizes.count; i++)
+		if (cl->page_sizes.value[i] >= host && (best == 0 ||
+		    cl->page_sizes.value[i] < best))
+			best = cl->page_sizes.value[i];
+	return (best);
 }
 
 static nvrm_mem *
@@ -668,6 +701,10 @@ nvrm_mem_alloc(nvrm_client *cl, const nvrm_mem_params *p, nvrm_mem **memp)
 	a.place = place_for(cl, a.kind);
 	unit = p->page_size != 0 ? p->page_size : default_page(cl, a.place,
 	    p->bytes);
+	if (unit == 0)
+		return (fail(cl, NVRM_E_NOTSUP, "no page size of this GPU "
+		    "covers the host page (%ju bytes)",
+		    (uintmax_t)nvrm_host_page()));
 	if (p->bytes > UINT64_MAX - (unit - 1))
 		return (fail(cl, NVRM_E_INVAL, "the size is too large"));
 	a.bytes = (p->bytes + unit - 1) & ~(unit - 1);

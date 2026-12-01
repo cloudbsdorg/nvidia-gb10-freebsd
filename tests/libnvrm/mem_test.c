@@ -2092,6 +2092,294 @@ test_default_page(void)
 	teardown();
 }
 
+
+static long hook_host_4k(void) { return (4096); }
+static long hook_host_16k(void) { return (16384); }
+static long hook_host_64k(void) { return (65536); }
+static long hook_host_1g(void) { return (1L << 30); }
+static long hook_host_zero(void) { return (0); }
+static long hook_host_fail(void) { return (-1); }
+static long hook_host_odd(void) { return (6144); }
+
+/* ---- platform profiles and the host page ---------------------------------- */
+
+static int
+match_all(const nvrm_device_info *info)
+{
+	return (100);
+}
+
+static void
+known_u64(nvrm_u64 *f, uint64_t v)
+{
+	f->value = v;
+	f->reason = NVRM_R_NONE;
+}
+
+static const nvrm_profile test_profile = { "test", match_all, 0, NVRM_DESC_MAP,
+    0, NVRM_COH_CACHED };
+
+static void
+test_profile_registry(void)
+{
+	nvrm_profile bad = test_profile;
+	nvrm_device_info info;
+	unsigned i;
+
+	nvrm_profile_builtin();
+	CHECK_EQ(nvrm_profile_count(), 2);
+	nvrm_profile_reset();
+	CHECK_EQ(nvrm_profile_count(), 0);
+	nvrm_info_init(&info);
+	CHECK(nvrm_profile_select(&info, NULL) == NULL);
+	CHECK(nvrm_profile_select(&info, "test") == NULL);
+	/* a profile must name itself, match, and use the descriptors and
+	 * coherencies that exist */
+	bad.name = NULL;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad = test_profile;
+	bad.match = NULL;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad = test_profile;
+	bad.usermode_desc = 0;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad.usermode_desc = NVRM_DESC__COUNT;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad.usermode_desc = NVRM_DESC_EXPORT;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad = test_profile;
+	bad.sysmem_coherency = -1;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad.sysmem_coherency = NVRM_COH_UNCACHED + 1;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_E_INVAL);
+	bad = test_profile;
+	bad.usermode_desc = NVRM_DESC_MAP_CTL;
+	bad.sysmem_coherency = NVRM_COH_UNCACHED;
+	CHECK_EQ(nvrm_profile_register(&bad), NVRM_OK);
+	CHECK_EQ(nvrm_profile_count(), 1);
+	/* the registry holds eight */
+	for (i = 1; i < 8; i++)
+		CHECK_EQ(nvrm_profile_register(&test_profile), NVRM_OK);
+	CHECK_EQ(nvrm_profile_register(&test_profile), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_profile_count(), 8);
+	/* by name: the first of that name; no such name, none */
+	CHECK(nvrm_profile_select(&info, "test") == &bad);
+	CHECK(nvrm_profile_select(&info, "nothing") == NULL);
+	nvrm_profile_builtin();
+	CHECK_EQ(nvrm_profile_count(), 2);
+}
+
+/* The built-in match functions read only what the device reported. */
+static void
+test_profile_match(void)
+{
+	nvrm_device_info info;
+	const nvrm_profile *p;
+
+	nvrm_profile_builtin();
+	/* reports nothing: the discrete card is the default */
+	nvrm_info_init(&info);
+	p = nvrm_profile_select(&info, NULL);
+	CHECK(p == &nvrm_profile_discrete);
+	CHECK(p->vidmem);
+	/* video memory: discrete */
+	known_u64(&info.vram_size, 16 * MiB);
+	CHECK(nvrm_profile_select(&info, NULL) == &nvrm_profile_discrete);
+	/* no video memory of its own: unified, whatever else is said */
+	known_u64(&info.vram_size, 0);
+	known_u64(&info.bar1_size, 256 * MiB);
+	p = nvrm_profile_select(&info, NULL);
+	CHECK(p == &nvrm_profile_unified);
+	CHECK(!p->vidmem);
+	/* a system on a chip that reports a size */
+	nvrm_info_init(&info);
+	known_u64(&info.vram_size, 16 * MiB);
+	known_u64(&info.caps[NVRM_P_CAP_SOC - NVRM_P_CAP_DMABUF], 1);
+	CHECK(nvrm_profile_select(&info, NULL) == &nvrm_profile_unified);
+	known_u64(&info.caps[NVRM_P_CAP_SOC - NVRM_P_CAP_DMABUF], 0);
+	CHECK(nvrm_profile_select(&info, NULL) == &nvrm_profile_discrete);
+	/* no BAR1 aperture: video memory could not be mapped for the CPU, so
+	 * the machine is unified even though it reports a size */
+	known_u64(&info.bar1_size, 0);
+	CHECK(nvrm_profile_select(&info, NULL) == &nvrm_profile_unified);
+	known_u64(&info.bar1_size, 1 * MiB);
+	CHECK(nvrm_profile_select(&info, NULL) == &nvrm_profile_discrete);
+	/* the best score wins: a profile that scores higher takes over */
+	CHECK_EQ(nvrm_profile_register(&test_profile), NVRM_OK);
+	CHECK(nvrm_profile_select(&info, NULL) == &test_profile);
+	/* a name overrides the match */
+	CHECK(nvrm_profile_select(&info, "unified") == &nvrm_profile_unified);
+	nvrm_profile_builtin();
+}
+
+static void
+test_host_page(void)
+{
+	/* the OS says; below 4 KiB or not a power of two it is 4 KiB */
+	CHECK(nvrm_host_page() >= 4096);
+	nvrm_host_page_hook = hook_host_16k;
+	CHECK_EQ(nvrm_host_page(), 16 * KiB);
+	nvrm_host_page_hook = hook_host_64k;
+	CHECK_EQ(nvrm_host_page(), 64 * KiB);
+	nvrm_host_page_hook = hook_host_4k;
+	CHECK_EQ(nvrm_host_page(), 4 * KiB);
+	nvrm_host_page_hook = hook_host_zero;
+	CHECK_EQ(nvrm_host_page(), 4 * KiB);
+	nvrm_host_page_hook = hook_host_fail;
+	CHECK_EQ(nvrm_host_page(), 4 * KiB);
+	nvrm_host_page_hook = hook_host_odd;
+	CHECK_EQ(nvrm_host_page(), 4 * KiB);
+	nvrm_host_page_hook = NULL;
+}
+
+static int
+hook_taint(void)
+{
+	return (1);
+}
+
+/* The client takes the profile the device selects; NVRM_PLATFORM names
+ * another; what cannot be selected is refused. */
+static void
+test_client_profile(void)
+{
+	nvrm_client *cl;
+	nvrm_mem_info mi = { 0 };
+	nvrm_open_opts o = { 0, 0, 0, 0 };
+	nvrm_mem *m;
+	char err[200];
+
+	/* a discrete card: VRAM is video memory */
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	CHECK(cl->prof == &nvrm_profile_discrete);
+	m = alloc_mem(cl, NVRM_MEM_VRAM, 1 * MiB, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.place, NVRM_PLACE_VIDMEM);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	/* NVRM_PLATFORM makes the same card a unified machine */
+	setenv("NVRM_PLATFORM", "unified", 1);
+	cl = open_client(0, 0, 0);
+	CHECK(cl->prof == &nvrm_profile_unified);
+	m = alloc_mem(cl, NVRM_MEM_VRAM, 1 * MiB, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.place, NVRM_PLACE_SYSMEM);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	/* an empty name is no name */
+	setenv("NVRM_PLATFORM", "", 1);
+	cl = open_client(0, 0, 0);
+	CHECK(cl->prof == &nvrm_profile_discrete);
+	nvrm_client_close(cl);
+	/* a name nobody registered: the client is refused, with the reason */
+	setenv("NVRM_PLATFORM", "nosuch", 1);
+	cl = NULL;
+	CHECK_EQ(nvrm_client_open(nvrm_device_get(ctx, 0), &o, &cl, err,
+	    sizeof(err)), NVRM_E_NOTSUP);
+	CHECK(cl == NULL);
+	CHECK(strstr(err, "no platform profile") != NULL);
+	/* a set-user-ID process does not read the environment */
+	setenv("NVRM_PLATFORM", "nosuch", 1);
+	nvrm_issetugid_hook = hook_taint;
+	cl = open_client(0, 0, 0);
+	CHECK(cl->prof == &nvrm_profile_discrete);
+	nvrm_client_close(cl);
+	nvrm_issetugid_hook = NULL;
+	unsetenv("NVRM_PLATFORM");
+	/* no profile registered at all: refused */
+	nvrm_profile_reset();
+	CHECK_EQ(nvrm_client_open(nvrm_device_get(ctx, 0), &o, &cl, err,
+	    sizeof(err)), NVRM_E_NOTSUP);
+	CHECK(cl == NULL);
+	nvrm_profile_builtin();
+	teardown();
+	/* a machine that reports a framebuffer the size of its memory and no
+	 * BAR1: unified by the BAR1 rule, VRAM is system memory, cached */
+	setup("gb10", NULL);
+	cl = open_client(0, 0, 0);
+	CHECK(cl->prof == &nvrm_profile_unified);
+	m = alloc_mem(cl, NVRM_MEM_VRAM, 1 * MiB, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.place, NVRM_PLACE_SYSMEM);
+	CHECK_EQ(mi.cpu_attr, NVRM_ATTR_CACHED);
+	CHECK_EQ(mi.page_size, 4 * KiB);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	expect_clean("client profile");
+	teardown();
+}
+
+/* A system memory object's page covers the host page. */
+static void
+test_sysmem_host_page(void)
+{
+	nvrm_client *cl;
+	nvrm_mem_info mi = { 0 };
+	nvrm_mem_params p = { 0, NVRM_MEM_SYSMEM, 0, 0, 1, 0, 0 };
+	nvrm_mem *m = NULL;
+	nvrm_mem *mm = NULL;
+	uint64_t desc[3] = { 2 * MiB, 64 * KiB, 4 * KiB };
+	nvrm_list saved;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	/* a 4 KiB host: 4 KiB pages */
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.page_size, 4 * KiB);
+	nvrm_mem_free(m);
+	/* a 64 KiB host: the smallest listed size that covers it */
+	nvrm_host_page_hook = hook_host_64k;
+	nvrm_fake_mem_host_page(64 * KiB);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.page_size, 64 * KiB);
+	CHECK_EQ(mi.bytes, 64 * KiB);
+	nvrm_mem_free(m);
+	/* a 16 KiB host: 64 KiB, the next size the GPU lists */
+	nvrm_host_page_hook = hook_host_16k;
+	nvrm_fake_mem_host_page(16 * KiB);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.page_size, 64 * KiB);
+	nvrm_mem_free(m);
+	/* the sizes need not be in order: the smallest that covers wins */
+	saved = cl->page_sizes;
+	cl->page_sizes.count = 3;
+	memcpy(cl->page_sizes.value, desc, sizeof(desc));
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.page_size, 64 * KiB);
+	nvrm_mem_free(m);
+	/* a page the caller names is the caller's own */
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 2 * MiB);
+	nvrm_mem_free(m);
+	/* no listed size covers the host page: refused, not guessed */
+	nvrm_host_page_hook = hook_host_1g;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &mm), NVRM_E_NOTSUP);
+	CHECK(mm == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "covers the host page") != NULL);
+	cl->page_sizes = saved;
+	nvrm_host_page_hook = NULL;
+	nvrm_fake_mem_host_page(0);
+	nvrm_client_close(cl);
+	teardown();
+	/* a GPU whose page sizes are not known: 4 KiB, the one size always
+	 * valid, on any host */
+	setup("unknown", NULL);
+	nvrm_host_page_hook = hook_host_64k;
+	cl = open_client(0, 0, 0);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 1, 0);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.page_size, 4 * KiB);
+	nvrm_mem_free(m);
+	nvrm_host_page_hook = NULL;
+	nvrm_client_close(cl);
+	expect_clean("sysmem host page");
+	teardown();
+}
+
 /* ---- an import names only an exported object ------------------------------ */
 
 static void
@@ -2597,7 +2885,12 @@ test_va_placed(void)
 	X("share", test_user_pages_twice) \
 	X("fork", test_fork_generation) \
 	X("stats", test_stats_v11_size) \
-	X("channel", test_close_with_channel)
+	X("channel", test_close_with_channel) \
+	X("profile", test_profile_registry) \
+	X("profile", test_profile_match) \
+	X("profile", test_host_page) \
+	X("profile", test_client_profile) \
+	X("profile", test_sysmem_host_page)
 
 T_TABLE(tests, MEM_TESTS);
 

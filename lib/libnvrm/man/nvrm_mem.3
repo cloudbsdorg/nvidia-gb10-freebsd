@@ -211,7 +211,14 @@ rounded up to the page size, of
 is 4 KiB, 64 KiB, 2 MiB or 512 MiB, one the device lists in
 .Va page_sizes ,
 or 0, for which the library picks 64 KiB for video memory of at least 64 KiB
-where the device lists it, and 4 KiB otherwise.
+where the device lists it, and for system memory the smallest size the device
+lists that covers the host page (4 KiB on a host with 4 KiB pages, 64 KiB on one
+with 64 KiB pages).
+A device that lists no such size is refused with
+.Er NVRM_E_NOTSUP .
+.Fn nvrm_mem_alloc
+rounds up to that page, so the reservation of an object of system memory must
+cover the rounded size.
 .Va alignment
 is 0 or a power of two.
 .Va flags
@@ -364,6 +371,13 @@ turn a code into text and a stable identifier, and
 says more.
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_HOST"
+.It Ev NVRM_PLATFORM
+The platform profile of a client,
+.Dq discrete
+or
+.Dq unified
+(see
+.Sx PLATFORM PROFILES ) .
 .It Ev NVRM_FAKE_HOST
 For the fake backend:
 .Dq arm64
@@ -399,6 +413,34 @@ if (nvrm_mem_map_gpu(m, &gp) != 0 ||
 	errx(1, "%s", nvrm_client_errmsg(cl));
 nvrm_client_close(cl);
 .Ed
+.Sh PLATFORM PROFILES
+How memory behaves depends on the machine, and the library takes that from what
+the device reported, not from a list of chips.
+A discrete card has video memory behind a BAR1 aperture:
+.Dv NVRM_MEM_VRAM
+is video memory.
+A unified machine has one memory that the GPU and the CPU share, and no BAR1
+aperture to map video memory through (the GB10 is one): there
+.Dv NVRM_MEM_VRAM
+is system memory, mapped cached.
+The library treats a device as unified when it reports no video memory, when it
+is a system on a chip, or when it reports no BAR1 aperture (a device whose
+video memory is the system memory reports a size, so the size does not decide).
+.Fn nvrm_mem_info_get
+tells where an object is (the
+.Va place
+member).
+.Ev NVRM_PLATFORM
+names a profile,
+.Dq discrete
+or
+.Dq unified ,
+and overrides the choice, for a machine whose reports the library does not
+recognise yet; it is ignored in a set-user-ID or set-group-ID process.
+The probe
+.Nm chan_probe
+prints the memory the device reported and where a VRAM allocation went, for a
+run on a machine with no profile yet.
 .Sh ERRORS
 .Bl -tag -width Er
 .It Bq Er NVRM_E_INVAL
