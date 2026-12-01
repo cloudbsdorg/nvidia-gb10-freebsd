@@ -572,7 +572,7 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 | `hw.nvidia.gpu_access_group` | read-only sysctl | the gid that owns the RM device nodes |
 | `hw.nvidia.gpu_access_denied` | read-only sysctl | the number of GPU attaches that were refused |
 | `hw.nvidia.gpu_access_jails` | read-write sysctl (string) | the GPUs each jail may use, as `jailid:unit,unit` separated by `;`; empty grants nothing |
-| `hw.nvidia.gpu_access_max_clients` | read-write sysctl (int) | the clients (open control nodes) one GPU holds at most; the accepted values are in `_values` |
+| `hw.nvidia.gpu_access_max_clients` | read-write sysctl (int) | the number of clients (open control nodes) after which a GPU refuses a new attach; the accepted values are in `_values` |
 | `hw.nvidia.gpu_access_max_clients_values` | read-only sysctl (string) | the accepted values of the limit above, as a range (`1-32`) |
 | `hw.nvidia.gpu_wired_bytes` | read-only sysctl | the wired memory of the GPU charged to the users, in bytes |
 | `hw.nvidia.gpu_wired_limit` | read-write sysctl | the wired memory of the GPU one user (or one jail) may hold, in bytes; `0` is no limit |
@@ -722,14 +722,19 @@ that id when the grant is written. A new jail that takes the id of a removed
 one gets nothing until the administrator writes the grants again; so does a
 jail that starts later than the grant. Writing the same grants again does not
 change a running jail. A stale grant stays in the list, inert, until it is
-rewritten.
+rewritten. A write of grants that fails with `ENOMEM` changed nothing: the number
+that binds a grant to its jail could not be kept, and the write can be repeated.
 
-**The clients of a GPU.** One GPU holds at most `hw.nvidia.gpu_access_max_clients`
+**The clients of a GPU.** A new attach is refused once a GPU holds `hw.nvidia.gpu_access_max_clients`
 clients (open control nodes), 32 by default. The accepted values are the whole
 numbers in the range that `hw.nvidia.gpu_access_max_clients_values` shows
 (`1-32`); a write of any other value, or of the wrong size, is refused with
-`EINVAL` and changes nothing, and only the host root writes it. A lower limit
-does not detach clients that are already there; it holds the next attach.
+`EINVAL` and changes nothing. Only the host root may write it; any other
+credential, and the root of a jail, gets `EPERM`. A lower limit does not detach
+clients that are already there, so a GPU can hold more clients than the new
+limit until enough of them close: close as many as the clients held minus the
+limit, plus one. The driver also writes that number to the kernel log, at most a
+few lines a second.
 
 **A jail with one GPU.** The jail's own `devfs.rules` decides which nodes
 the jail can see; the grant decides which of those GPUs it may attach. The
@@ -789,8 +794,8 @@ of allocations in flight times the size asked. The kernel call that charges a
 credential does not test the rule, and the one that tests it charges a process
 and gives the charge back when the process exits while the GPU memory is still
 held, so neither is a reserve for this charge. Memory the RM allocates for a
-user from one of its own kernel threads is charged to the host total only. Both
-are open for review on hardware.
+user from one of its own kernel threads is charged to the host total only; a run
+on hardware has not yet told which allocations those are.
 
 ## The UVM interface in nvidia.ko
 

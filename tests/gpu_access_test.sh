@@ -33,7 +33,7 @@ rc=0
 
 SRC=$REPO/src/gb10-gpu-access
 HARNESS=$REPO/tests/data/gpu_access_harness.c
-SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed fdpass jailreuse maxclients"
+SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed gate fdpass jailreuse maxclients"
 
 # run_harness <glue source> <policy header>: compile and run every scenario;
 # 0 ok, 1 a scenario failed, 2 it did not build.
@@ -93,6 +93,10 @@ pmutant access-always-allows 's/^\([[:space:]]*\)if (unit == NVGA_UNIT_CONTROL)$
 pmutant jail-grant-ignored 's/^\([[:space:]]*\)if (nvga_jail_granted(rules, cred->jail_id, cred->jail_gen, unit))$/\1if (1)/'
 # the control device is allowed, and a device with no unit is refused
 pmutant control-unit-not-allowed 's/^\([[:space:]]*\)if (unit == NVGA_UNIT_CONTROL)$/\1if (0)/'
+pmutant gate-no-device-allowed 's/^\([[:space:]]*\)if (!has_device || raw_unit < 0)$/\1if (0)/'
+pmutant gate-negative-unit-kept 's/if (!has_device || raw_unit < 0)/if (!has_device)/'
+pmutant gate-control-ignored 's/^\([[:space:]]*\)if (is_control)$/\1if (0)/'
+pmutant gate-everything-control 's/^\([[:space:]]*\)if (is_control)$/\1if (1)/'
 pmutant unknown-unit-allowed 's/^\([[:space:]]*\)if (unit < NVGA_UNIT_CONTROL)$/\1if (0)/'
 # a grant is for one jail of an id
 pmutant grant-generation-ignored 's/^\([[:space:]]*\)if (rules->jails\[j\].gen == 0 || rules->jails\[j\].gen != jail_gen)$/\1if (0)/'
@@ -125,13 +129,15 @@ mutant charge-not-given-back 's/^\([[:space:]]*\)if (nvga_wired_total >= bytes)$
 mutant rctl-cap-ignored 's/^\([[:space:]]*\)limits.rctl_available = nvga_rctl_available();$/\1limits.rctl_available = NVGA_RCTL_NO_RULE;/'
 mutant rctl-cap-not-asked 's/avail = racct_get_available(curproc, RACCT_MEMLOCK);/avail = UINT64_MAX;/'
 mutant jail-generation-not-read 's/^\([[:space:]]*\)out->jail_gen = jailed(cred) ? nvga_jail_generation(cred->cr_prison) : 0;$/\1out->jail_gen = 0;/'
-mutant grant-not-stamped 's/parsed.jails\[j\].gen = nvga_jail_stamp(parsed.jails\[j\].jail_id);/parsed.jails[j].gen = 1;/'
+mutant grant-not-stamped 's/^\([[:space:]]*\)error = nvga_jail_stamp(parsed.jails\[j\].jail_id,$/\1parsed.jails[j].gen = 1; error = 0; (void)sizeof(/'
+mutant stamp-error-dropped 's/^\([[:space:]]*\)if (error != 0) {$/\1if (0) {/'
+mutant crowd-line-count-wrong 's/held_now - limit + 1);/1);/'
 mutant stamp-keeps-no-number 's/^\([[:space:]]*\)if (gen == 0) {$/\1if (1) {/'
 mutant stamp-failure-trusted 's/if (osd_jail_set(pr, nvga_osd_slot, (void \*)(uintptr_t)gen) != 0)/if (0)/'
 mutant dying-jail-stamped 's/^\([[:space:]]*\)if (prison_isalive(pr)) {$/\1if (1) {/'
 mutant stamp-hold-leaked 's/^\([[:space:]]*\)prison_free(pr);$/\1(void)pr;/'
 mutant unit-unknown-allowed-in-glue 's/^\([[:space:]]*\)return (NVGA_DENY_NO_UNIT);\([[:space:]]*\)\/\* a device with no unit: refused \*\/$/\1return (NVGA_ALLOW);\2/'
-mutant clients-limit-ignored 's/held_now < nvga_max_clients/held_now < NVGA_MAX_CLIENTS/'
+mutant clients-limit-ignored 's/held_now < limit/held_now < NVGA_MAX_CLIENTS/'
 mutant clients-limit-size-unchecked 's/^\([[:space:]]*\)if (req->newlen - req->newidx != sizeof(value))$/\1if (0)/'
 mutant clients-limit-range-unchecked 's/^\([[:space:]]*\)if (!nvga_clients_limit_valid(value))$/\1if (0)/'
 mutant clients-limit-not-reset 's/^\([[:space:]]*\)nvga_max_clients = NVGA_MAX_CLIENTS;$/\1(void)0;/'
@@ -155,7 +161,7 @@ mutant owner-recorded-twice 's/held_already = 1;/held_already = 0;/'
 mutant driver-blamed-on-root 's/^\([[:space:]]*\)if (system) {$/\1if (0) {/'
 mutant grants-survive-reload 's/^\([[:space:]]*\)nvga_rules.njails = 0;$/\1(void)0;/'
 mutant counters-survive-unload 's/^\([[:space:]]*\)nvga_denied_attaches = 0;$/\1(void)0;/'
-mutant crowd-line-silent 's/close one and retry/ /'
+mutant crowd-line-silent 's/"them and retry\\n", gpu_id/"\\n", gpu_id/'
 pmutant duplicate-unit-accepted 's/if (grant->units\[n\] == (int)unit)/if (0)/'
 mutant forget-leaks-credential 's/old = nvga_clients\[unit\]\[j\].cred;/old = NULL;/'
 mutant system-thread-trusted 's/return (cred == NULL || (curproc->p_flag \& P_SYSTEM) != 0);/return (cred == NULL);/'
@@ -212,17 +218,22 @@ if [ -f "$PATCH_ACCESS" ]; then
 	# gate must never be "allowed")
 	gate_pins() {
 		_gp=0
-		pin_has "$1" 'nv == &nvidia_ctl_state' || { echo "the gate does not tell the control state by its address"; _gp=1; }
-		pin_has "$1" 'unit = NVGA_UNIT_CONTROL;' || { echo "the gate does not name the control device"; _gp=1; }
-		pin_has "$1" 'unit = NVGA_UNIT_UNKNOWN;' || { echo "the gate does not refuse a state with no device"; _gp=1; }
+		pin_has "$1" 'is_control = \(nv == &nvidia_ctl_state\);' || { echo "the gate does not tell the control state by its address"; _gp=1; }
+		pin_has "$1" 'sc = is_control \? NULL : nv->os_state;' || { echo "the gate reads the state of the control device"; _gp=1; }
+		pin_has "$1" 'nvga_gate_unit\(is_control, has_device' || { echo "the gate does not hand the control state to the policy helper"; _gp=1; }
+		pin_has "$1" 'has_device \? device_get_unit\(sc->dev\) : NVGA_UNIT_UNKNOWN' || { echo "the gate does not refuse a state with no device"; _gp=1; }
+		pin_has "$1" 'if \(decision != NVGA_ALLOW\)' || { echo "the gate does not refuse what the policy refuses"; _gp=1; }
+		pin_has "$1" 'return NV_FALSE;' || { echo "the gate never answers no"; _gp=1; }
 		printf '%s\n' "$1" | grep -Eq 'return NV_TRUE' && { echo "the gate answers yes on a path of its own"; _gp=1; }
 		return $_gp
 	}
 	gate_pins "$pa" >/dev/null || { gate_pins "$pa"; rc=1; }
-	for _m in 's/unit = NVGA_UNIT_UNKNOWN;/return NV_TRUE;/' \
-	    's/nv == &nvidia_ctl_state/nv == NULL/' \
-	    's/unit = NVGA_UNIT_UNKNOWN;/unit = NVGA_UNIT_CONTROL;/' \
-	    's/unit = NVGA_UNIT_CONTROL;/unit = NVGA_UNIT_UNKNOWN;/'; do
+	for _m in 's/^\(.*\)unit = nvga_gate_unit(/\1return NV_TRUE; unit = nvga_gate_unit(/' \
+	    's/is_control = (nv == &nvidia_ctl_state);/is_control = 1;/' \
+	    's/sc = is_control ? NULL : nv->os_state;/sc = nv->os_state;/' \
+	    's/: NVGA_UNIT_UNKNOWN);/: NVGA_UNIT_CONTROL);/' \
+	    's/if (decision != NVGA_ALLOW)/if (decision == NVGA_ALLOW)/' \
+	    's/return NV_FALSE;/return NV_TRUE;/'; do
 		_mt=$(printf '%s\n' "$pa" | sed -e "$_m")
 		if gate_pins "$_mt" >/dev/null; then
 			echo "FAIL gate mutant $_m stays green"; rc=1
@@ -310,7 +321,7 @@ if [ -n "$NVSRC" ] && [ -d "$NVSRC" ]; then
 		grep -q 'nvga_may_use_unit' "$S/nvidia_subr.c" || {
 			echo "the RM gate does not ask the policy"; rc=1; }
 		# and fails closed for a state with no device
-		grep -q 'unit = NVGA_UNIT_UNKNOWN;' "$S/nvidia_subr.c" || {
+		grep -q 'nvga_gate_unit(is_control, has_device' "$S/nvidia_subr.c" || {
 			echo "the RM gate does not refuse a state with no device"; rc=1; }
 		# the accounting is in the allocation path and in the free path
 		grep -q 'nvga_wired_alloc' "$S/nvidia_subr.c" || {
@@ -361,7 +372,10 @@ doc_pins() {	# doc_pins <name> <file>
 	for _k in 'A descriptor does not carry the right' \
 	    'belongs to the jail it was written for' \
 	    'tested before the charge is made' \
-	    'hw.nvidia.gpu_access_max_clients_values'; do
+	    'hw.nvidia.gpu_access_max_clients_values' \
+	    'Only the host root may write it' \
+	    'the clients held minus the limit, plus one' \
+	    'changed nothing: the number that binds a grant to its jail could not be kept'; do
 		case $_d in
 		*"$_k"*) ;;
 		*) echo "$1 does not say: $_k"; _dp=1 ;;
@@ -369,6 +383,12 @@ doc_pins() {	# doc_pins <name> <file>
 	done
 	case $_d in
 	*'is not asked again'*) echo "$1 still says a passed descriptor is not asked again"; _dp=1 ;;
+	esac
+	case $_d in
+	*'open for review'*) echo "$1 carries a review status instead of the behaviour"; _dp=1 ;;
+	esac
+	case $_d in
+	*'Close one of the opens'*) echo "$1 still says closing one client is enough"; _dp=1 ;;
 	esac
 	case $_d in
 	*'as many clients (open control nodes) as it can, 32'*) echo "$1 still says the clients limit is fixed at 32"; _dp=1 ;;
@@ -388,6 +408,12 @@ for _f in README.md man/nvidia.4; do
 		echo "FAIL doc mutant (right carried) of $_f stays green"; rc=1
 	else
 		echo "ok   doc mutant (right carried) of $_f is red"
+	fi
+	sed -e 's/Only the host root may write it/Anyone may write it/' "$REPO/$_f" > "$T/doc.mut"
+	if doc_pins "$_f" "$T/doc.mut" >/dev/null; then
+		echo "FAIL doc mutant (root only dropped) of $_f stays green"; rc=1
+	else
+		echo "ok   doc mutant (root only dropped) of $_f is red"
 	fi
 	{ cat "$REPO/$_f"; echo "A passed descriptor is not asked again when it is used."; } > "$T/doc.mut"
 	if doc_pins "$_f" "$T/doc.mut" >/dev/null; then

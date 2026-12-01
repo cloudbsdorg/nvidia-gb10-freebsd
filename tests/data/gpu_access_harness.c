@@ -1728,7 +1728,7 @@ adv_owner_twice(void)
 		    "the client one too many is refused");
 		snprintf(msg, sizeof(msg), "%s", nvga_fake_log);
 		CHECK(strstr(msg, "3251634176") != NULL && strstr(msg, "32 clients") != NULL &&
-		    strstr(msg, "close one and retry") != NULL,
+		    strstr(msg, "close 1 of them and retry") != NULL,
 		    "the line names the GPU, the number and the remedy (%s)", msg);
 		for (i = 0; i <= NVGA_MAX_CLIENTS; i++)
 			nvga_client_forget(0xC1D00000, &owners[i]);
@@ -1955,6 +1955,35 @@ scenario_policy(void)
 	CHECK(!nvga_clients_limit_valid(INT64_MAX), "a huge number is refused");
 }
 
+/* the unit the RM's gate asks about: only the control state is the control device */
+static void
+scenario_gate(void)
+{
+	CHECK(nvga_gate_unit(1, 0, 0) == NVGA_UNIT_CONTROL, "the control state is the control device");
+	CHECK(nvga_gate_unit(1, 1, 3) == NVGA_UNIT_CONTROL, "the control state is the control device, whatever else it holds");
+	CHECK(nvga_gate_unit(0, 1, 0) == 0, "GPU 0 is unit 0");
+	CHECK(nvga_gate_unit(0, 1, 7) == 7, "GPU 7 is unit 7");
+	CHECK(nvga_gate_unit(0, 0, 0) == NVGA_UNIT_UNKNOWN, "a state with no device is unknown");
+	CHECK(nvga_gate_unit(0, 0, 3) == NVGA_UNIT_UNKNOWN, "a state with no device is unknown, whatever unit it names");
+	/* the kernel's own "no unit" is -1, the number of the control device */
+	CHECK(nvga_gate_unit(0, 1, -1) == NVGA_UNIT_UNKNOWN,
+	    "a device with no unit (-1) is not taken for the control device");
+	CHECK(nvga_gate_unit(0, 1, -2) == NVGA_UNIT_UNKNOWN, "any negative raw unit is unknown");
+	CHECK(nvga_gate_unit(0, 1, INT32_MIN) == NVGA_UNIT_UNKNOWN, "the lowest raw unit is unknown");
+
+	/* and what the gate then answers, through the policy, for each kind of caller */
+	nvga_fake_thread.td_ucred = &cred_group;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(1, 0, 0)) == NVGA_ALLOW, "the control state is allowed");
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 1, -1)) != NVGA_ALLOW,
+	    "a device with no unit is refused to a user in the group");
+	nvga_fake_thread.td_ucred = &cred_root;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 1, -1)) != NVGA_ALLOW,
+	    "a device with no unit is refused to the host root");
+	nvga_fake_thread.td_ucred = &cred_jail;
+	CHECK(nvga_may_use_unit(nvga_gate_unit(0, 0, 0)) != NVGA_ALLOW,
+	    "a state with no device is refused to a jail");
+}
+
 /* the gate fails closed for a device whose unit is not known */
 static void
 scenario_failclosed(void)
@@ -2073,10 +2102,15 @@ scenario_jailreuse(void)
 
 	/* a jail whose number cannot be kept gets nothing: the grant fails closed */
 	as_root();
+	CHECK(sysctl_write_string("gpu_access_jails", "4:1") == 0, "a grant for another jail is in force");
+	/* jail 3 is running (the fake finds it) but has no number, and one cannot be kept */
 	nvga_fake_osd_fail = 1;
 	nvga_fake_jail_destroy(3);
-	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == 0, "the grant is written");
+	CHECK(sysctl_write_string("gpu_access_jails", "3:0") == ENOMEM,
+	    "a write whose jail number cannot be kept is refused, not reported as done");
 	nvga_fake_osd_fail = 0;
+	CHECK(sysctl_read_string("gpu_access_jails", buf, sizeof(buf)) == 0 &&
+	    strcmp(buf, "4:1") == 0, "the grants in force are the ones that were there (%s)", buf);
 	nvga_fake_thread.td_ucred = &cred_jail;
 	CHECK(nvga_check_attach(0xC1D00000, &own_a) == EPERM,
 	    "a jail whose number could not be kept is not granted");
@@ -2137,8 +2171,17 @@ scenario_maxclients(void)
 	nvga_fake_thread.td_ucred = &cred_group;
 	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == EBUSY, "the limit holds the next attach");
 	CHECK(rm_asks(0) == NVGA_ALLOW, "the clients already held are still there");
+	/* the line says what is true: two are held, the limit is one, two must close */
+	CHECK(strstr(nvga_fake_log, "holds 2 clients") != NULL &&
+	    strstr(nvga_fake_log, "limit is 1") != NULL &&
+	    strstr(nvga_fake_log, "close 2 of them and retry") != NULL,
+	    "the line reports the clients held, the limit and how many to close (%s)", nvga_fake_log);
 	nvga_client_forget(0xC1D00000, &owners[1]);
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == EBUSY,
+	    "closing one client is not enough while the count is still at the limit");
 	nvga_client_forget(0xC1D00000, &owners[2]);
+	CHECK(nvga_check_attach(0xC1D00000, &owners[0]) == 0, "closing enough lets the next attach in");
+	nvga_client_forget(0xC1D00000, &owners[0]);
 	assert_nothing_left("clients limit");
 
 	/* the limit is part of the driver's state: it goes with the driver */
@@ -2175,6 +2218,7 @@ static const struct {
 	{ "kacct", scenario_kacct },
 	{ "policy", scenario_policy },
 	{ "failclosed", scenario_failclosed },
+	{ "gate", scenario_gate },
 	{ "fdpass", scenario_fdpass },
 	{ "jailreuse", scenario_jailreuse },
 	{ "maxclients", scenario_maxclients },

@@ -277,23 +277,28 @@ nvga_jail_generation(struct prison *pr)
 }
 
 /*
- * nvga_jail_stamp - the generation of the running jail with this id, given
- * one when it has none; 0 when no live jail has the id or the number cannot
- * be kept (the grant then applies to nobody: it fails closed).
+ * nvga_jail_stamp - give the running jail with this id its generation
+ * (through genp), numbering it when it has no number yet; 0 when no live jail
+ * has the id.  A jail that is not running binds the grant to nobody (0, and
+ * no error); a number that cannot be kept is ENOMEM (nothing was written, and
+ * the write of the grants fails with it, so a write that succeeded did record
+ * what it said); a driver with no OSD slot is ENXIO.
  *
  * The jail is looked up under the list of the jails (a jail that is being
  * removed does not count), and it is held, not locked, while the OSD is
  * set: setting it may sleep.  The stamps are taken one at a time, so a
  * jail is given one number.  No lock of the driver is held by the caller.
  */
-static uint64_t
-nvga_jail_stamp(int jail_id)
+static int
+nvga_jail_stamp(int jail_id, uint64_t *genp)
 {
 	struct prison *pr;
 	uint64_t gen;
+	int error = 0;
 
+	*genp = 0;
 	if (nvga_osd_slot == 0)
-		return (0);
+		return (ENXIO);
 	sx_slock(&allprison_lock);
 	pr = prison_find(jail_id);
 	if (pr != NULL) {
@@ -307,19 +312,22 @@ nvga_jail_stamp(int jail_id)
 	}
 	sx_sunlock(&allprison_lock);
 	if (pr == NULL)
-		return (0);
+		return (0);		/* no live jail has the id: the grant binds none */
 	sx_xlock(&nvga_stamp_sx);
 	gen = nvga_jail_generation(pr);
 	if (gen == 0) {
 		mtx_lock(&nvga_mtx);
 		gen = nvga_jail_gen_next++;
 		mtx_unlock(&nvga_mtx);
-		if (osd_jail_set(pr, nvga_osd_slot, (void *)(uintptr_t)gen) != 0)
+		if (osd_jail_set(pr, nvga_osd_slot, (void *)(uintptr_t)gen) != 0) {
 			gen = 0;
+			error = ENOMEM;
+		}
 	}
 	sx_xunlock(&nvga_stamp_sx);
 	prison_free(pr);
-	return (gen);
+	*genp = gen;
+	return (error);
 }
 
 /*
@@ -509,7 +517,7 @@ static int
 nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred)
 {
 	struct ucred *held;
-	int j, free_slot = -1, done = 0, held_already = 0, held_now = 0;
+	int j, free_slot = -1, done = 0, held_already = 0, held_now = 0, limit;
 
 	if (unit < 0 || unit >= NVGA_MAX_UNITS || owner == NULL)
 		return (EINVAL);
@@ -523,7 +531,8 @@ nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred
 		if (nvga_clients[unit][j].owner != NULL)
 			held_now++;
 	}
-	if (!held_already && free_slot >= 0 && held_now < nvga_max_clients) {
+	limit = nvga_max_clients;
+	if (!held_already && free_slot >= 0 && held_now < limit) {
 		nvga_clients[unit][free_slot].owner = owner;
 		nvga_clients[unit][free_slot].gpu_id = gpu_id;
 		nvga_clients[unit][free_slot].cred = held;
@@ -534,9 +543,10 @@ nvga_client_set(int unit, uint32_t gpu_id, const void *owner, struct ucred *cred
 		crfree(held);
 	if (!done && !held_already) {
 		if (nvga_log_ok())
-			log(LOG_NOTICE, "nvidia: GPU %u already holds its %d "
-			    "clients (open control nodes): close one and retry\n",
-			    gpu_id, nvga_max_clients);
+			log(LOG_NOTICE, "nvidia: GPU %u holds %d clients (open "
+			    "control nodes) and the limit is %d: close %d of "
+			    "them and retry\n", gpu_id, held_now, limit,
+			    held_now - limit + 1);
 		return (EBUSY);
 	}
 	return (0);
@@ -1318,8 +1328,14 @@ nvga_sysctl_jails(SYSCTL_HANDLER_ARGS)
 	 * and to no other jail that takes the id later.  A jail that is not
 	 * running leaves its grant bound to nothing: it applies to nobody.
 	 */
-	for (j = 0; j < parsed.njails; j++)
-		parsed.jails[j].gen = nvga_jail_stamp(parsed.jails[j].jail_id);
+	for (j = 0; j < parsed.njails; j++) {
+		error = nvga_jail_stamp(parsed.jails[j].jail_id,
+		    &parsed.jails[j].gen);
+		if (error != 0) {
+			free(buf, M_NVIDIA);
+			return (error);
+		}
+	}
 	mtx_lock(&nvga_mtx);
 	nvga_rules = parsed;
 	mtx_unlock(&nvga_mtx);

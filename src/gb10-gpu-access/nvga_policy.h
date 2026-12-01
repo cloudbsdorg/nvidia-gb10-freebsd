@@ -148,6 +148,25 @@ struct nvga_counter {
 };
 
 /*
+ * nvga_gate_unit - the unit the RM's gate asks the policy about.
+ *
+ * The control state is the one state that is not a GPU: it is
+ * NVGA_UNIT_CONTROL, and nothing else is.  A state with no device, or a
+ * device whose unit the kernel could not tell (a negative number, which
+ * includes the kernel's own "no unit" value, -1), is NVGA_UNIT_UNKNOWN, so
+ * a raw unit can never be taken for the control device.
+ */
+static inline int
+nvga_gate_unit(int is_control, int has_device, int raw_unit)
+{
+	if (is_control)
+		return (NVGA_UNIT_CONTROL);
+	if (!has_device || raw_unit < 0)
+		return (NVGA_UNIT_UNKNOWN);
+	return (raw_unit);
+}
+
+/*
  * nvga_cred_in_group - is the credential in this group?
  *
  * The effective gid counts as a group of its own: the kernel's own access

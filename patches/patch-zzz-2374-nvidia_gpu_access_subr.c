@@ -100,7 +100,7 @@
              nvidia_linux_exit();
              nv_uvm_glue_exit();
  
-@@ -2469,6 +2526,37 @@
+@@ -2469,6 +2526,31 @@
      nv_state_t *nv
  )
  {
@@ -109,27 +109,21 @@
 +     * the right of the calling credential to use that GPU, decided per
 +     * credential and per jail (src/gb10-gpu-access/nvga_glue.h).  The
 +     * control device is not a GPU: it is the only state that is allowed
-+     * without a unit.  Any other state that names no device is refused:
-+     * the answer fails closed.
++     * without a unit.  Any other state that names no device, or a device
++     * with no unit, is refused: the answer fails closed.
 +     */
 +    const struct nvidia_softc *sc;
-+    int unit, decision;
++    int unit, decision, has_device, is_control;
 +
 +    if (nv == NULL)
 +        return NV_FALSE;
 +
-+    if (nv == &nvidia_ctl_state)
-+    {
-+        unit = NVGA_UNIT_CONTROL;
-+    }
-+    else
-+    {
-+        sc = nv->os_state;
-+        if (sc == NULL || sc->dev == NULL)
-+            unit = NVGA_UNIT_UNKNOWN;
-+        else
-+            unit = device_get_unit(sc->dev);
-+    }
++    /* the control state is told by its address; its os_state is never read */
++    is_control = (nv == &nvidia_ctl_state);
++    sc = is_control ? NULL : nv->os_state;
++    has_device = (sc != NULL && sc->dev != NULL);
++    unit = nvga_gate_unit(is_control, has_device,
++                          has_device ? device_get_unit(sc->dev) : NVGA_UNIT_UNKNOWN);
 +
 +    decision = nvga_may_use_unit(unit);
 +    if (decision != NVGA_ALLOW)
