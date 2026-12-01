@@ -1285,13 +1285,14 @@ build_drm() {
 	done
 }
 
-# libnvrm and nvrm-info build with their objects under WORK (MAKEOBJDIR),
-# so the checkout stays clean.
+# libnvrm, nvrm-info and gpu-smi build with their objects under WORK
+# (MAKEOBJDIR), so the checkout stays clean.
 build_libnvrm() {
 	rm -rf -- "$LIBOBJ"
-	mkdir -p -- "$LIBOBJ/lib" "$LIBOBJ/info"
+	mkdir -p -- "$LIBOBJ/lib" "$LIBOBJ/info" "$LIBOBJ/gpusmi"
 	step libnvrm env MAKEOBJDIR="$LIBOBJ/lib" OGKM="$ogkm_dir" /usr/bin/make -C "$repo/lib/libnvrm"
 	step nvrm-info env MAKEOBJDIR="$LIBOBJ/info" LIBNVRM_OBJ="$LIBOBJ/lib" /usr/bin/make -C "$repo/lib/libnvrm/nvrm-info"
+	step gpu-smi env MAKEOBJDIR="$LIBOBJ/gpusmi" LIBNVRM_OBJ="$LIBOBJ/lib" /usr/bin/make -C "$repo/lib/libnvrm/gpu-smi"
 }
 
 # Build stamp: what the modules were built from.  install rebuilds when it
@@ -1392,6 +1393,9 @@ stage() {
 	install -m 555 -- "$LIBOBJ/info/nvrm-info" "$_p/sbin/nvrm-info"
 	install -m 444 -- "$_l/nvrm-info/nvrm-info.8" "$_p/share/man/man8/nvrm-info.8"
 	install -m 444 -- "$_l/schema/nvrm-info-1.schema.json" "$_p/share/nvrm/schema/"
+	install -m 555 -- "$LIBOBJ/gpusmi/gpu-smi" "$_p/sbin/gpu-smi"
+	install -m 444 -- "$_l/gpu-smi/gpu-smi.8" "$_p/share/man/man8/gpu-smi.8"
+	install -m 444 -- "$_l/schema/gpu-smi-v1.schema.json" "$_p/share/nvrm/schema/"
 }
 
 # allowed_path PATH PREFIX: the fixed set of paths make install may write.
@@ -1410,8 +1414,10 @@ allowed_path() {
 	case ${_ap#"$_pp"} in
 	"$_ap") return 1 ;;
 	/etc/rc.d/nvidia_linux|/etc/devd/nvidia_gb10.conf|/lib/libnvrm.so.1|/lib/libnvrm.so|/lib/libnvrm.a|\
-	/include/nvrm/nvrm.h|/sbin/nvrm-info|/share/man/man7/nvrm.7|/share/man/man8/nvrm-info.8|\
-	/share/nvrm/schema/nvrm-info-1.schema.json|/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
+	/include/nvrm/nvrm.h|/sbin/nvrm-info|/sbin/gpu-smi|/share/man/man7/nvrm.7|/share/man/man8/nvrm-info.8|\
+	/share/man/man8/gpu-smi.8|\
+	/share/nvrm/schema/nvrm-info-1.schema.json|/share/nvrm/schema/gpu-smi-v1.schema.json|\
+	/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
 		return 0 ;;
 	/share/man/man4/nvidia*.4|/share/man/man3/nvrm*.3)
 		case ${_ap##*/} in
@@ -2112,6 +2118,7 @@ do_install() {
 		[ -f "$TREE/$_ko" ] || _ok=0
 	done
 	[ -f "$LIBOBJ/info/nvrm-info" ] || _ok=0
+	[ -f "$LIBOBJ/gpusmi/gpu-smi" ] || _ok=0
 	if [ "$_ok" = 1 ] && [ -f "$WORK/build/stamp" ] && [ "$(build_stamp)" = "$(cat "$WORK/build/stamp")" ]; then
 		install_progress build "is current"
 	else

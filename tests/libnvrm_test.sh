@@ -106,7 +106,7 @@ expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
 CINC="-pthread -I$L -I$L/include -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
-LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c"
+LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c $L/nvrm_rm_monitor.c"
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
 rc=$?
@@ -215,7 +215,33 @@ else
 	ok "ThreadSanitizer is not available with this compiler: the errmsg_race run is skipped"
 fi
 
-cc $CINC -o "$W/cov/info_test" "$T/info_test.c" $LIBSRC >"$W/cc-info.log" 2>&1
+cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/monitor_test" "$T/monitor_test.c" $LIBSRC >"$W/cc-mon.log" 2>&1
+rc=$?
+expect_rc "monitor_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-mon.log"
+cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/rm_monitor_test" "$T/rm_monitor_test.c" $LIBSRC >"$W/cc-rmmon.log" 2>&1
+rc=$?
+expect_rc "rm_monitor_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-rmmon.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mon.%p.profraw ./monitor_test >"$W/monitor_test.out" 2>&1)
+rc=$?
+expect_rc "monitor_test (the core API, the fake provider and the JSON)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/monitor_test.out" | head -20
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=rmmon.%p.profraw ./rm_monitor_test >"$W/rm_monitor_test.out" 2>&1)
+rc=$?
+expect_rc "rm_monitor_test (the NVIDIA provider against the scripted kernel)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/rm_monitor_test.out" | head -20
+
+cc $CINC -I$L/tool -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/tool_test" "$T/tool_test.c" "$L/tool/nvrm_tool.c" $LIBSRC >"$W/cc-tool.log" 2>&1
+rc=$?
+expect_rc "tool_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-tool.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=tool.%p.profraw ./tool_test >"$W/tool_test.out" 2>&1)
+rc=$?
+expect_rc "tool_test (the shared options, the open in capability mode, the JSON helpers)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/tool_test.out" | head -20
+
+cc $CINC -I$L/tool -o "$W/cov/info_test" "$T/info_test.c" $LIBSRC "$L/tool/nvrm_tool.c" >"$W/cc-info.log" 2>&1
 rc=$?
 expect_rc "scripted nvrm-info test compiles" $rc 0
 [ $rc -eq 0 ] || cat "$W/cc-info.log"
@@ -256,8 +282,8 @@ sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-inf
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
-	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC >"$MD/cc.log" 2>&1
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c"
+	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
 		bad "mutant schema-text-source: does not compile"
@@ -275,7 +301,7 @@ PY
 	fi
 fi
 
-SYSDIR="$W/no-such-sys" sh "$SRC/tests/libnvrm_test.sh" >"$W/invalid-sysdir.log" 2>&1
+OGKM="$OGKM" SYSDIR="$W/no-such-sys" sh "$SRC/tests/libnvrm_test.sh" >"$W/invalid-sysdir.log" 2>&1
 rc=$?
 expect_rc "an invalid SYSDIR fails the kernel header check" $rc 1
 grep -Fq "FAIL kernel header check: $W/no-such-sys is not a FreeBSD sys tree; set SYSDIR=..." "$W/invalid-sysdir.log"
@@ -285,12 +311,12 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 # The discovery files carry a few helpers of the memory calls (the Capsicum
 # limit of a spare, the fake GPU's identity, the RM system call table), so
 # their gate counts the discovery tests and the memory tests together.
-(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw)
-GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c"
-(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c | python3 -I "$T/coverage_gate.py" $GATED)
+(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw)
+GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c"
+(cd "$W/cov" && llvm-cov export ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only $L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c | python3 -I "$T/coverage_gate.py" $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export ./rm_test -object ./rm_mem_test -instr-profile=rm.profdata --summary-only $L/nvrm_rm.c | python3 -I "$T/coverage_gate.py" nvrm_rm.c)
+(cd "$W/cov" && llvm-cov export ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only $L/nvrm_rm.c $L/nvrm_rm_monitor.c | python3 -I "$T/coverage_gate.py" nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
@@ -334,7 +360,7 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
 	sed -i '' "$3" "$MD/$2"
 	if cmp -s "$MD/$2" "$L/$2"; then bad "mutant $1: the edit did not apply"; return; fi
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c"
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c"
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	"$MD/t" >/dev/null 2>&1
@@ -707,11 +733,18 @@ mod("drop-cap", drop_cap)
 mod("add-cap", add_cap)
 mod("cap-unpinned", lambda x: x["$defs"]["device"]["properties"]["capabilities"].pop("prefixItems"))
 base = open(sys.argv[2]).read().splitlines()
+# The number of the reason the plants add is the one the schema gives it: the
+# reasons are numbered from 1 (FIRST in ids_check.py), so the reason the plant
+# appends to the enum is 1 + the number of reasons the schema has.  It is
+# computed, never written down: a hardcoded number collides with the next
+# identifier the library adds and the plant then tests the wrong thing.
+NEWID = 1 + len(schema["$defs"]["reason_id"]["enum"])
+open(w + "/ids-newid.txt", "w").write("%d\n" % NEWID)
 open(w + "/ids-empty.txt", "w").write("# nothing\n")
 open(w + "/ids-nocap.txt", "w").write("\n".join(l for l in base if not l.startswith("capability ")) + "\n")
-open(w + "/ids-extra.txt", "w").write("\n".join(base + ["reason 15 never_existed 0"]) + "\n")
-open(w + "/ids-new-m0.txt", "w").write("\n".join(base + ["reason 15 a_new_reason %d" % CUR]) + "\n")
-open(w + "/ids-new-m1.txt", "w").write("\n".join(base + ["reason 15 a_new_reason %d" % NEXT]) + "\n")
+open(w + "/ids-extra.txt", "w").write("\n".join(base + ["reason %d never_existed 0" % NEWID]) + "\n")
+open(w + "/ids-new-m0.txt", "w").write("\n".join(base + ["reason %d a_new_reason %d" % (NEWID, CUR)]) + "\n")
+open(w + "/ids-new-m1.txt", "w").write("\n".join(base + ["reason %d a_new_reason %d" % (NEWID, NEXT)]) + "\n")
 open(w + "/ids-renamed.txt", "w").write("\n".join(l.replace("family_unknown", "no_family_entry") for l in base) + "\n")
 def bump(x):
     add_reason(x)
@@ -731,6 +764,11 @@ open(w + "/ids-gap.txt", "w").write("\n".join(l for l in base if not l.startswit
 open(w + "/ids-dup.txt", "w").write("\n".join(base + ["reason 5 family_unknown 0"]) + "\n")
 open(w + "/ids-trunc.txt", "w").write("\n".join(l for l in base if not (l.startswith("reason ") and int(l.split()[1]) >= 9)) + "\n")
 PY
+# the number of the reason the plants above added (computed by the plants
+# themselves, so it follows the schema and not a number written down here)
+NEWID=$(cat "$W/ids-newid.txt")
+[ -n "$NEWID" ]; rc=$?
+expect_rc "identifiers: the plants computed the number of the added reason" $rc 0
 for m in rename-reason renumber-reason drop-reason rename-error rename-source rename-cap drop-cap cap-unpinned; do
 	$IDCHK "$W/ids-$m.json" "$IDS" >"$W/ids-$m.out" 2>&1; rc=$?
 	if [ $rc -eq 1 ] && [ -s "$W/ids-$m.out" ]; then ok "identifiers plant refused: $m"; else bad "identifiers plant NOT refused: $m (rc=$rc)"; fi
@@ -764,7 +802,7 @@ if [ $rc -eq 1 ]; then ok "identifiers: an id added to the schema must be append
 $IDCHK 2>&1 >/dev/null | grep -q '^usage: ids_check.py'; rc=$?
 expect_rc "identifiers: the usage message is printed (not None)" $rc 0
 $IDCHK "$SCHEMA" "$W/ids-extra.txt" >"$W/ids-extra.out" 2>&1; rc=$?
-if [ $rc -eq 1 ] && grep -q 'never_existed (number 15) is gone' "$W/ids-extra.out"; then ok "identifiers: a baseline id the schema lacks FAILs (and the check that says so is compare, not the gap check)"; else bad "identifiers: extra baseline id gave rc=$rc"; fi
+if [ $rc -eq 1 ] && grep -q "never_existed (number $NEWID) is gone" "$W/ids-extra.out"; then ok "identifiers: a baseline id the schema lacks FAILs (and the check that says so is compare, not the gap check)"; else bad "identifiers: extra baseline id gave rc=$rc"; fi
 # the minor of each id: a line cannot name a minor above the schema's, and an id
 # added since the parent commit must raise it
 $IDCHK --strict "$W/ids-add-reason.json" "$W/ids-new-m1.txt" >"$W/ids-m1.out" 2>&1; rc=$?
@@ -955,7 +993,7 @@ grep -v '^#' "$IDS" | cmp -s - "$W/emitted.ids"; rc=$?
 expect_rc "identifiers: --emit writes exactly the baseline (minors included)" $rc 0
 $IDCHK --emit "$W/ids-add-reason-m1.json" "$IDS" >"$W/emitted-m1.ids"; rc=$?
 expect_rc "identifiers: --emit with the old baseline runs" $rc 0
-grep -q "^reason 15 a_new_reason $((MINOR + 1))\$" "$W/emitted-m1.ids" && grep -q '^reason 5 family_unknown 0$' "$W/emitted-m1.ids"; rc=$?
+grep -q "^reason $NEWID a_new_reason $((MINOR + 1))\$" "$W/emitted-m1.ids" && grep -q '^reason 5 family_unknown 0$' "$W/emitted-m1.ids"; rc=$?
 expect_rc "identifiers: --emit keeps the old lines at their minor and gives the new id the schema minor" $rc 0
 $IDCHK --frozen "$IDS" "$W/emitted-m1.ids" "$W/ids-add-reason-m1.json" >/dev/null 2>&1; rc=$?
 expect_rc "identifiers: a baseline regenerated with --emit and the old baseline passes --frozen" $rc 0
@@ -1004,7 +1042,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 1.3.0' 'library symbol version NVRM_1.3' 'schema version 1.3'; do
+for v in 'RM API version 580.178.04' 'library version 1.4.0' 'library symbol version NVRM_1.4' 'schema version 1.4'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -1534,7 +1572,7 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_monitor.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
@@ -1545,15 +1583,16 @@ nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.0$/
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported11.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported12.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported13.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2 or NVRM_1.3, and all are used" $rc 0
-readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3'; rc=$?
-expect_rc "readelf: discovery, memory and channel symbol versions" $rc 0
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.4$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported14.txt"
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported14.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported14.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3 or NVRM_1.4, and all are used" $rc 0
+readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_1\.4'; rc=$?
+expect_rc "readelf: discovery, memory, channel and monitor symbol versions" $rc 0
 # (LLD does not write the parent of a version node into the object, so the
 # inheritance is checked where it is declared)
-grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map"; rc=$?
-expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1 and NVRM_1.3 NVRM_1.2" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3; do
+grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map"; rc=$?
+expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2 and NVRM_1.4 NVRM_1.3" $rc 0
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_1.4; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -1564,7 +1603,7 @@ for f in nvrm_driver_version nvrm_rm_api_version nvrm_built_for_version nvrm_lib
 done
 
 # ---- man pages ---------------------------------------------------------------
-for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8"; do
+for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm_monitor.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8" "$L/gpu-smi/gpu-smi.8"; do
 	mandoc -T lint -W warning "$m" >"$W/mandoc.out" 2>&1; rc=$?
 	expect_rc "mandoc -T lint: $(basename "$m")" $rc 0
 done
@@ -1575,7 +1614,7 @@ for code in $(grep -oE 'NVRM_E_[A-Z]+' "$L/include/nvrm/nvrm.h" | sort -u | grep
 	grep -q "$code" "$L/man/nvrm.3" "$L/man/nvrm_chan.3"; rc=$?
 	expect_rc "nvrm(3) or nvrm_chan(3) documents $code" $rc 0
 done
-for r in not_queried rm_control_failed rm_not_supported os_not_reported family_unknown family_has_no_class input_unavailable no_numa_node backend_does_not_provide class_absent os_call_failed value_unusable version_unparsed version_inconsistent; do
+for r in not_queried rm_control_failed rm_not_supported os_not_reported family_unknown family_has_no_class input_unavailable no_numa_node backend_does_not_provide class_absent os_call_failed value_unusable version_unparsed version_inconsistent no_sample no_control; do
 	grep -q "$r" "$L/man/nvrm.7"; rc=$?
 	expect_rc "nvrm(7) documents reason $r" $rc 0
 done
@@ -1616,8 +1655,8 @@ for f in nvrm_version nvrm_version_parse nvrm_version_find nvrm_version_format; 
 done
 grep -q 'versions' "$L/man/nvrm.3" && grep -q 'parts' "$L/man/nvrm.3" && grep -q 'source' "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) documents the JSON version object and its integer parts" $rc 0
-grep -q 'compute_capability_major' "$L/man/nvrm.7" && grep -q 'rm_sm_version' "$L/man/nvrm.7" && grep -q 'minor 3;' "$L/man/nvrm.7"; rc=$?
-expect_rc "nvrm(7) distinguishes compute capability from RM SM numbering and names schema minor 3" $rc 0
+grep -q 'compute_capability_major' "$L/man/nvrm.7" && grep -q 'rm_sm_version' "$L/man/nvrm.7" && grep -q "minor $MINOR;" "$L/man/nvrm.7"; rc=$?
+expect_rc "nvrm(7) distinguishes compute capability from RM SM numbering and names schema minor $MINOR" $rc 0
 for s in version_string version_major version_minor version_patch version_suffix version_available; do
 	grep -q "hw.nvidia.$s" "$L/nvrm-info/nvrm-info.8"; rc=$?
 	expect_rc "nvrm-info(8) documents hw.nvidia.$s" $rc 0

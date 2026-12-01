@@ -90,3 +90,17 @@ NVRM_1.3 {
 		nvrm_chan_info_get;
 		nvrm_chan_destroy;
 } NVRM_1.2;
+
+/* API minor 4: the monitor (nvrm_monitor(3)). */
+NVRM_1.4 {
+	global:
+		nvrm_monitor_query;
+		nvrm_monitor_processes;
+		nvrm_engine_name;
+		nvrm_monitor_json_document;
+		nvrm_monitor_json_header;
+		nvrm_monitor_json_sample;
+		nvrm_monitor_json_end;
+		nvrm_monitor_json_error;
+		nvrm_monitor_json_schema;
+} NVRM_1.3;

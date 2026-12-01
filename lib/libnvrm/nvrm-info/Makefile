@@ -6,10 +6,11 @@
 
 PROG=		nvrm-info
 BINDIR?=	/usr/sbin
-SRCS=		nvrm-info.c
+SRCS=		nvrm-info.c nvrm_tool.c
+.PATH:		${.CURDIR}/../tool
 MAN=		nvrm-info.8
 LIBNVRM_OBJ?=	${.CURDIR}/..
-CFLAGS+=	-I${.CURDIR}/../include -std=gnu11 -Wall -Wextra -Werror
+CFLAGS+=	-I${.CURDIR}/../include -I${.CURDIR}/../tool -std=gnu11 -Wall -Wextra -Werror
 LDFLAGS+=	-L${LIBNVRM_OBJ}
 LDADD=		-lnvrm
 DPADD=		${LIBNVRM_OBJ}/libnvrm.a

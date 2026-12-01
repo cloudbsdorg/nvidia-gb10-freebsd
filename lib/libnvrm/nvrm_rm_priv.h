@@ -60,6 +60,14 @@ struct nvrm_gpu {
 	NvHandle		device, subdevice;
 	nv_ioctl_card_info_t	card;
 	int			have_card;
+	/* The newest perfmon sample the monitor read: the utilization of
+	 * each engine and the process that was active on it.  The process
+	 * list comes from it, so the RM is not asked a second time. */
+	struct {
+		uint64_t	util[NVRM_ENGINE__COUNT];
+		int32_t		pid[NVRM_ENGINE__COUNT];
+		int		valid;
+	} mon;
 };
 
 struct nvrm_bres;

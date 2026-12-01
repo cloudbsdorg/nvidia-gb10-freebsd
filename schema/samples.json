@@ -3,5 +3,6 @@
   {"schema": "schema/make-install-2.schema.json", "fixture": "tests/fixtures/make-install.json", "format": "json", "command": "make install ACCEPT_NVIDIA_LICENSE=1 JSON=1"},
   {"schema": "schema/make-install-2.schema.json", "fixture": "tests/fixtures/make-install-progress.jsonl", "format": "jsonl", "command": "make install JSONL=1"},
   {"schema": "schema/stock-install-step-1.schema.json", "fixture": "tests/fixtures/stock-install-steps.jsonl", "format": "jsonl", "command": "sh tests/install-e2e/guest.sh ... (RESULTS/steps.jsonl)"},
-  {"schema": "schema/stock-install-summary-1.schema.json", "fixture": "tests/fixtures/stock-install-summary.json", "format": "json", "command": "sh tests/install-e2e/run.sh ... (RESULTS/summary.json)"}
+  {"schema": "schema/stock-install-summary-1.schema.json", "fixture": "tests/fixtures/stock-install-summary.json", "format": "json", "command": "sh tests/install-e2e/run.sh ... (RESULTS/summary.json)"},
+  {"schema": "schema/gpu-smi-1.schema.json", "fixture": "tests/fixtures/gpu-smi.json", "format": "json", "command": "NVRM_BACKEND=fake gpu-smi --json"}
 ]}

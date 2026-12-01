@@ -20,6 +20,44 @@ void	nvrm_fake_inject_clear(void);
 int	nvrm_fake_fd(void);
 
 /*
+ * The monitor of the fake backend: the values a profile reports, and what a
+ * profile has no control for.  The fake stands in for the RM provider, so
+ * its values are reported as coming from the RM.
+ */
+#define NVRM_FAKE_MON_NO_SAMPLE	0x1	/* no utilization sample yet */
+#define NVRM_FAKE_MON_NO_CLOCKS	0x2	/* no control for the clocks */
+#define NVRM_FAKE_MON_NO_POWER	0x4	/* no control for the power */
+#define NVRM_FAKE_MON_NO_TEMP	0x8	/* no control for the temperature */
+
+typedef struct nvrm_fake_process {
+	int32_t		pid;
+	uint32_t	engine;		/* enum nvrm_engine */
+	uint64_t	utilization;	/* percent */
+	const char	*name;
+} nvrm_fake_process;
+
+typedef struct nvrm_fake_monitor {
+	unsigned	flags;		/* NVRM_FAKE_MON_* */
+	uint64_t	util[NVRM_ENGINE__COUNT];
+	uint64_t	memory_total, memory_used, memory_free;
+	uint64_t	clock_sm, clock_memory, clock_video;
+	uint64_t	power_draw, power_limit;
+	uint64_t	temperature_gpu, temperature_memory;
+	uint64_t	ecc_corrected, ecc_uncorrected;
+	uint64_t	xid_last, xid_count;
+	uint64_t	pstate;
+	unsigned	nprocs;
+	nvrm_fake_process procs[4];
+} nvrm_fake_monitor;
+
+/* The flags every profile reports with (the tests set them). */
+void	nvrm_fake_inject_monitor(unsigned flags);
+/* The engine the fake reports its processes on (NVRM_ENGINE__COUNT: the
+ * engine of the profile).  An engine out of range is what a provider that
+ * does not know the engine would report. */
+void	nvrm_fake_inject_process_engine(uint32_t engine);
+
+/*
  * The memory model (nvrm_fake_mem.c).  A software GPU: video and system memory
  * are regions of one anonymous shared object per GPU, the VA space is a table
  * of reservations and mappings, and nvrm_fake_gpu_access() reads or writes

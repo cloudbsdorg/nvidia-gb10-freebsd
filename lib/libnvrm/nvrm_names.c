@@ -102,6 +102,10 @@ static const struct { const char *id, *text; } reasons[NVRM_R__COUNT] = {
 	    "the version string has no readable numeric scheme" },
 	[NVRM_R_VERSION_INCONSISTENT] = { "version_inconsistent",
 	    "the kernel module version sysctls disagree with its version string" },
+	[NVRM_R_NO_SAMPLE] = { "no_sample",
+	    "the provider has no sample of this value yet" },
+	[NVRM_R_NO_CONTROL] = { "no_control",
+	    "the provider has no control that reports this value" },
 };
 
 const char *

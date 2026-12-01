@@ -250,14 +250,15 @@ Developers who need the individual build and test-load commands should use
 ### What works today and what does not
 
 - KMS and Xorg modesetting work, with software rendering only.
-- Native NVIDIA user space is limited to `nvrm-info` device enumeration through
-  [libnvrm](#libnvrm-and-nvrm-info). It passes against a simulated device but is untested on
+- Native NVIDIA user space is limited to `nvrm-info` device enumeration and the `gpu-smi` monitor
+  through [libnvrm](#libnvrm-and-nvrm-info). They pass against a simulated device but are untested on
   hardware. Native NVK and CUDA have not reached a workload.
-- CUDA, Vulkan and `nvidia-smi` monitoring are Linux-only fallbacks through NVIDIA's Linux
+- CUDA, Vulkan and NVIDIA's own `nvidia-smi` monitoring are Linux-only fallbacks through NVIDIA's Linux
   libraries and the Linuxulator. They need `nvidia_linux.ko` and `nvidia_modeset_linux.ko`;
   CUDA additionally needs `nvidia-uvm.ko` and Linuxulator changes that are not in a stock
   FreeBSD kernel. See [Linux dependencies](docs/LINUX-DEPENDENCY-AUDIT.md) and
-  [Linux bridges](#linux-bridges-nvidia_linuxko).
+  [Linux bridges](#linux-bridges-nvidia_linuxko). The native `gpu-smi` of this repository is
+  the replacement for the monitoring part.
 - Wayfire cannot yet use the NVIDIA output, cross-GPU PRIME import is not merged, and no
   packages are published.
 - Report problems at <https://github.com/cloudbsdorg/nvidia-gb10-freebsd/issues> with the
@@ -296,6 +297,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
 | Device enumeration, native (`nvrm-info`, libnvrm) | untested on hardware (passes against a simulated device only) |
+| GPU monitoring, native (`gpu-smi`, libnvrm) | in the tree, against the fake backend and a scripted kernel; the test-boot kit runs it on the card, not yet on hardware |
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | waits for a test boot: it ran earlier on the tested machine (numbers below); the BAR0 mapping fix (register window as Device memory, not cached) is committed and not yet run on hardware; Linux-only, last resort |
@@ -584,9 +586,36 @@ UVM specification, the interrupt order and the manifest.
 The module itself lives in its own repository (uvm-bsd), written clean-room
 from a specification; this repository holds only the `nvidia.ko` side.
 
+## gpu-smi (the native monitor)
+
+`gpu-smi` is the monitor of this repository: what the GPUs are doing now, read through the RM
+control interface of the driver by [libnvrm](#libnvrm-and-nvrm-info) (API minor 4, symbol
+version `NVRM_1.4`, man page `nvrm_monitor(3)`). It is native on arm64 and amd64 and needs
+neither the Linuxulator nor `nvidia_linux.ko`.
+
+```sh
+gpu-smi                      # text: utilization, memory, ECC, the processes
+gpu-smi --json               # one JSON document (schema gpu-smi.v1)
+gpu-smi --jsonl --watch      # a JSON Lines stream, one sample record per second
+gpu-smi --schema             # the JSON Schema of every output
+```
+
+The values are the utilization of every engine, the video memory, the clocks, the power, the
+temperature, the ECC counters, the Xid errors and the processes on the card. A value the driver
+does not report carries the reason it is not there (`no_control`, `no_sample`,
+`rm_not_supported`, `rm_control_failed`, `os_not_reported`); nothing is invented to fill it.
+The JSON output is generated from the same field table as the text, and the schema is generated
+from the table too, so the output and the schema cannot drift apart. The registered sample is
+`tests/fixtures/gpu-smi.json` and the schema `lib/libnvrm/schema/gpu-smi-v1.schema.json`.
+
+The parity with NVIDIA's `nvidia-smi` and with the NVML fields is written out in
+[`docs/GPU-SMI-PARITY.md`](docs/GPU-SMI-PARITY.md): which fields are there, which are not, and
+why. The RM controls the monitor sends are named there as well, so a test boot knows what to
+exercise. Man page: `gpu-smi(8)`. Tests: `sh tests/gpu_smi_test.sh`.
+
 ## nvidia-smi
 
-Not built here. NVIDIA's Linux arm64 `nvidia-smi` of the same version runs through the
+NVIDIA's own tool. Not built here: NVIDIA's Linux arm64 `nvidia-smi` of the same version runs through the
 Linuxulator. `scripts/fetch-nvidia-smi.sh` fetches NVIDIA's Linux arm64 installer pinned in
 `SOURCES`, checks its sha256, and unpacks only `nvidia-smi` and `libnvidia-ml.so` from it;
 NVIDIA's installer is never run. On any failure it stops with a message and a non-zero exit,
@@ -816,6 +845,13 @@ until the first package release. A context is not thread-safe, and a forked chil
 `lib/libnvrm/schema/nvrm-info-1.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
+
+The monitor (`nvrm_monitor(3)`, API minor 4, symbol version `NVRM_1.4`) is the same library's
+answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and
+`nvrm_monitor_processes()` the processes the provider saw on it. It is a provider capability, not
+a vendor one: the NVIDIA provider reads the RM controls, the fake provider fills the values from
+the test profiles, and every value is either available or carries the reason it is not. The tool
+that prints them is [`gpu-smi`](#gpu-smi-the-native-monitor).
 
 GPU memory (`nvrm_mem(3)`, API minor 1, symbol version `NVRM_1.1`) is what NVK and a native CUDA
 runtime build on. `nvrm_client_open()` makes a client for one GPU: its own RM session, its own GPU

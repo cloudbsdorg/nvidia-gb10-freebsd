@@ -852,3 +852,45 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 ## 2026-11-23 02:20Z follow-up merged with main again, PR 43 (#2378)
 - The 01:30Z checkpoint is over: the cbe6ca3 merge is committed as 25c145d (overlap gate a870276a), and main
   b1f8736 is merged in on top (only this journal conflicted). PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/43.
+
+# JOURNAL - native GPU monitor (gpu-smi) on RM control calls (#2364)
+
+## 2026-11-26 05:20Z continuation round (the previous run stopped on a hung model request)
+- Read the tree as the previous run left it (staged): the monitor API (NVRM_1.4), the RM provider,
+  the fake provider, the JSON emitter, the gpu-smi tool, the schema, the man pages, the parity
+  matrix and the tests were already written. The report was never filled in.
+- Fixed the eight failures the previous run left in tests/libnvrm_test.sh:
+  - the identifier plants wrote "reason 15" for the reason they add; reason 15 is now no_sample,
+    so the plants collided with the baseline. The number is computed from the schema now
+    (1 + the number of reasons), never written down.
+  - the Version.map inheritance check wanted a "} NVRM_1.4;" line, which would need a 1.5 node;
+    the four closings (1.0 to 1.3) are the four inheritances.
+  - nvrm(7) names the schema minor; the grep was hardcoded to 3 and the minor is 4 now.
+- Wired gpu-smi into the build and the install (scripts/make.sh): it is built next to nvrm-info
+  and installed as /usr/local/sbin/gpu-smi with its man page and its schema; the allowed-path
+  list, the manifest and the two install tests know about it. Red first: with the old make.sh
+  make_contract_test FAILs "manifest lacks: /usr/local/sbin/gpu-smi" (and the man page and the
+  schema); green after.
+- README: the gpu-smi section, the "what works" row and the libnvrm paragraph.
+- gpu-smi(8): the dangling ".Xr libnvrm 3" is now ".Xr nvrm 3".
+- Not committed (the manager gates and commits); everything is staged with git add -A.
+- Next: the full suite, the comparison with the main baseline, the round report and the Honcho
+  lessons.
+- Open: a test boot must exercise the five RM controls the monitor sends (see
+  docs/GPU-SMI-PARITY.md); no kldload and no reboot from this round.
+
+## 2026-11-26 06:40Z continuation round (the previous run stopped on a closed MCP socket)
+- Read the tree as the two earlier runs left it (staged): the monitor API (NVRM_1.4), the RM
+  provider, the fake provider, the JSON emitter, the gpu-smi tool, the schema, the man pages,
+  the parity matrix and the tests were all written; the report was never filled in.
+- Re-verified the library suite green (639 ok, 0 FAILED) and ran the full suite against the
+  worktree: 63 suites, one new (gpu_smi_test, 36 checks). Compared with the main baseline by
+  suite name: no suite is worse. Four suites that fail on main pass here; prime_import_test
+  fails identically on both (18 ok, 1 failed in each log).
+- Three suites (build-rmcore_test, fetch-nvidia-smi_test, fetch-sources_test) failed on the
+  first pass only because the fresh worktree had no <repo>/work/tmp scratch directory; after
+  "mkdir -p work/tmp" all three pass. Nothing of theirs was changed by this work.
+- The round report is written; the Honcho lessons are recorded in the session
+  lessons-native-nvidia.
+- Open: a test boot must exercise the five RM controls the monitor sends (see
+  docs/GPU-SMI-PARITY.md); no kldload and no reboot from this round.
