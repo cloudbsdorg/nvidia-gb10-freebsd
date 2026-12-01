@@ -26,6 +26,11 @@
 #define	M_NVIDIA	0
 #define	M_WAITOK	0
 #define	RACCT_MEMLOCK	5
+/* the fake kernel has RACCT unless the test asks for a kernel without it */
+#ifndef NVGA_FAKE_NO_RACCT
+#define	RACCT	1
+extern int racct_enable;
+#endif
 
 #define	TUNABLE_INT_FETCH(path, var)	nvga_fake_tunable(path, var)
 

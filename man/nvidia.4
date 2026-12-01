@@ -287,10 +287,14 @@ the host root gets
 .Er EPERM
 from the sysctl, and so does the root of a jail, by design.
 .Pp
-A descriptor passed to another credential does not carry the right with it:
-the new holder is asked the same question and refused the same way.
-When the driver itself asks about a GPU, every client that holds it is
-asked, and one that has lost its right refuses the question.
+The attach is checked for the credential that makes it.
+A descriptor passed to another credential is not asked again when it is
+used: a client that already holds a GPU keeps it, and revoking a grant
+does not detach it; close the descriptor or end the process.
+When the driver itself asks about a GPU, the question is answered for the
+credential each client held when it attached, not for whoever holds the
+descriptor now, and a client whose credential was refused refuses the
+question.
 .Pp
 Outside a jail a credential may use a GPU when it is in the group that owns
 the nodes; the host root may use every GPU.
@@ -361,7 +365,29 @@ A rule of
 .Xr rctl 8
 on the
 .Cm memorylocked
-resource of a user or of a jail is honoured as well.
+resource of a user or of a jail is honoured as well, but only when the
+module was built for a kernel with the
+.Dv RACCT
+option.
+A kernel has it when it is built with
+.Dq options RACCT
+and
+.Xr sysctl 8
+knows
+.Va kern.racct.enable ;
+set that to 1 in
+.Xr loader.conf 5 .
+The build looks at the running kernel and says which it did; the module
+logs the same at load, and
+.Va hw.nvidia.gpu_kernel_accounting
+is 1 when the kernel's accounting is used and 0 when it is not.
+Without
+.Dv RACCT
+the memory is not charged to the kernel's containers,
+.Xr rctl 8
+rules do not apply to it and
+.Xr rctl 8
+does not show it; the limits of the driver above still hold.
 The limits are set with the
 .Xr sysctl 8
 utility, in bytes:

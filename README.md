@@ -703,7 +703,10 @@ may use with `hw.nvidia.gpu_access_jails`; only the host root writes it, the
 root of a jail may not. The check runs before the RM sees the attach, and the
 RM's own gate asks about every client that holds the GPU, so one client's
 right never covers another's. A descriptor passed to another credential does
-not carry the right with it.
+not carry the right with it: the attach is checked for the credential that
+makes it (revoking a grant does not detach a client that holds a GPU: close
+the descriptor or end the process), and the RM's own question is answered for the credential each
+client held when it attached.
 
 **A jail with one GPU.** The jail's own `devfs.rules` decides which nodes
 the jail can see; the grant decides which of those GPUs it may attach. The
@@ -732,9 +735,13 @@ default. `nvidia(4)` has the whole story.
 **The memory.** On this board the GPU has no memory of its own: every GPU
 allocation is wired system RAM, so an allocation without a limit lets one
 user take the memory of the host. The driver charges every allocation to
-the credential that asked for it, per uid and per jail, and charges the
-kernel's own racct containers too, so the uid and the jail see the wired
-memory of the GPU under `memorylocked`. An allocation over a limit is
+the credential that asked for it, per uid and per jail, and charges the kernel's own racct
+containers too, so the uid and the jail see the wired memory of the GPU
+under `memorylocked`, when the kernel has the `RACCT` option (`options
+RACCT`, and `kern.racct.enable=1` in `loader.conf`; the build checks the
+running kernel with `sysctl kern.racct.enable` and says so, and
+`hw.nvidia.gpu_kernel_accounting` is 1). Without `RACCT` that sysctl is 0, `rctl(8)` rules do
+not apply, and the driver's own limits still hold. An allocation over a limit is
 refused before the memory is handed out, and the RM's allocation fails with
 `NV_ERR_NO_MEMORY`: the host keeps its memory. The limits are
 `hw.nvidia.gpu_wired_limit` (one user or one jail),

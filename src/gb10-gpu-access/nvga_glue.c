@@ -58,6 +58,22 @@
 #endif
 
 #include "nvga_glue.h"
+
+/*
+ * NVGA_KERNEL_ACCOUNTING - 1 when this module was built against a kernel
+ * that has the RACCT option, so racct_add_cred(), racct_sub_cred() and
+ * racct_get_available() are the kernel's own functions; 0 when it was not.
+ * Without RACCT, <sys/racct.h> turns the three calls into inline no-ops
+ * that charge nothing and report no rule, so the module does not make
+ * them: the memory is then charged to the driver's own per-uid and per-jail
+ * buckets only, and hw.nvidia.gpu_kernel_accounting says 0.  The build
+ * (scripts/build-shim.sh) passes -DRACCT exactly when the kernel has it.
+ */
+#ifdef RACCT
+#define	NVGA_KERNEL_ACCOUNTING	1
+#else
+#define	NVGA_KERNEL_ACCOUNTING	0
+#endif
 #include "nvga_nodes.h"
 
 /*
@@ -154,6 +170,14 @@ nvga_init(void)
 	nvga_rules.allow_root = 1;
 	nvga_rules.njails = 0;
 	mtx_unlock(&nvga_mtx);
+	if (NVGA_KERNEL_ACCOUNTING)
+		printf("nvidia: GPU wired memory is charged to the kernel's "
+		    "accounting (memorylocked): rctl(8) rules apply\n");
+	else
+		printf("nvidia: built without RACCT: rctl(8) memorylocked rules "
+		    "do not apply to GPU memory; hw.nvidia.gpu_wired_limit "
+		    "still does; rebuild with GB10_RACCT=yes for a kernel "
+		    "with options RACCT\n");
 }
 
 /*
@@ -207,7 +231,9 @@ nvga_fini(void)
 	while ((ch = list) != NULL) {
 		list = ch->next;
 		if (ch->cred != NULL) {
+#ifdef RACCT
 			racct_sub_cred(ch->cred, RACCT_MEMLOCK, ch->bytes);
+#endif
 			crfree(ch->cred);
 		}
 		free(ch, M_NVIDIA);
@@ -544,6 +570,7 @@ nvga_check_attach(uint32_t gpu_id, const void *owner)
 static uint64_t
 nvga_rctl_available(void)
 {
+#ifdef RACCT
 	uint64_t avail;
 
 	if (curproc == NULL)
@@ -552,6 +579,10 @@ nvga_rctl_available(void)
 	if (avail >= INT64_MAX)
 		return (NVGA_RCTL_NO_RULE);	/* no rule names the resource */
 	return (avail);
+#else
+	/* no kernel accounting in this build: there is no rule to ask */
+	return (NVGA_RCTL_NO_RULE);
+#endif
 }
 
 /*
@@ -776,8 +807,10 @@ nvga_wired_alloc(uint64_t count, uint64_t page_size, void *private)
 	mtx_unlock(&nvga_mtx);
 
 	/* the kernel's own accounting: the uid and the jail see the memory */
+#ifdef RACCT
 	if (cred != NULL)
 		racct_add_cred(cred, RACCT_MEMLOCK, bytes);
+#endif
 	return (0);
 }
 
@@ -840,7 +873,9 @@ nvga_wired_free(void *private)
 	free(ch, M_NVIDIA);
 
 	if (cred != NULL) {
+#ifdef RACCT
 		racct_sub_cred(cred, RACCT_MEMLOCK, bytes);
+#endif
 		crfree(cred);
 	}
 }
@@ -971,6 +1006,22 @@ nvga_sysctl_access(SYSCTL_HANDLER_ARGS)
 {
 	int value = 1;
 
+	(void)oidp;
+	(void)arg1;
+	(void)arg2;
+	return (SYSCTL_OUT(req, &value, sizeof(value)));
+}
+
+static int
+nvga_sysctl_kernel_accounting(SYSCTL_HANDLER_ARGS)
+{
+	int value = NVGA_KERNEL_ACCOUNTING;
+
+#ifdef RACCT
+	/* options RACCT is compiled in, but kern.racct.enable=0 charges nothing */
+	if (racct_enable == 0)
+		value = 0;
+#endif
 	(void)oidp;
 	(void)arg1;
 	(void)arg2;
@@ -1197,6 +1248,11 @@ nvga_sysctl_init(struct sysctl_ctx_list *ctx, struct sysctl_oid *parent)
 	    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
 	    nvga_sysctl_access, "I",
 	    "GPU access check: 1 when the check is in force");
+	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
+	    "gpu_kernel_accounting", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN,
+	    NULL, 0, nvga_sysctl_kernel_accounting, "I",
+	    "1 when GPU wired memory is charged to the kernel's accounting "
+	    "(RACCT: rctl(8) rules apply); 0 when this build has none");
 	SYSCTL_ADD_PROC(ctx, SYSCTL_CHILDREN(parent), OID_AUTO,
 	    "gpu_access_group", CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN, NULL, 0,
 	    nvga_sysctl_group, "I",
