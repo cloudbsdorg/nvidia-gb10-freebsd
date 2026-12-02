@@ -8,7 +8,10 @@ amd64**: NVIDIA's FreeBSD OS layer, linked to NVIDIA's open GPU kernel module co
 `nv-kernel-aarch64.o` and `nv-kernel-amd64.o`. On amd64 we still rebuild that open
 core rather than linking NVIDIA's prebuilt `nv-kernel.o`, so both architectures take
 the same path, from the same pinned source, and the kernel modules are linked with
-the base system's `ld.lld` (the build refuses a module that LLD did not link).
+the base system's `ld.lld` (the build refuses a module that LLD did not link: the
+build's record of the linker that linked that exact file has to name LLD, and a
+module that is not a readable ELF module fails the build; the module's own comment
+is never that evidence, because a part of the file being judged can be edited).
 Driver version **580.178.04**.
 
 NVIDIA's sources and binaries are not stored here. The scripts fetch them and check them
@@ -133,7 +136,8 @@ nvrm-info --json
 
 With a PREFIX of your own, the last line names the installed tool
 (`'/opt/gb10/sbin/nvrm-info' --json`), because it is not on your PATH. The path is quoted,
-so a prefix with a space in it is still one command.
+so a prefix with a space in it is still one command. A prefix is data: a command
+substitution or a backtick in it is never run, and it reaches the command as text.
 
 ### Blocked
 
@@ -164,6 +168,18 @@ add `ACCEPT_ALL_LICENSES=1`, or run the command on a terminal and answer the lic
 question. `make preflight` shows the same checks without installing, with `make install-prereqs`
 in its fix. For a missing kernel change, see [`kernel-patches/README.md`](kernel-patches/README.md).
 
+`make preflight` also says, for each NVIDIA display device, whether the driver will take it
+(it attaches to GA10x (RTX 30) and later only): with `nvidia.ko` loaded the answer is the kernel's (attached,
+or refused with its message), otherwise it comes from the chip name `pciconf -lv` gives and the
+architecture table in `src/gb10-archfloor/nv_arch_floor.h`. A GM10x, GM20x, GP10x, GV10x, GV11x
+or TU10x card below the floor prints `present, below the supported floor: ...`; an older card
+(one the table has no row for) has no name in it and prints `present, support unknown: ...` until
+`nvidia.ko` has probed it, and the kernel then refuses it as below the floor. It is never a
+missing item, because the build needs no GPU. In the JSON each item has a `support` object
+(`state`, `architecture`, `source`, `reason`) and the document has `min_architecture`; both are
+required (schema 2.0: the document carries `schema_version` as a string and `schema_major` and
+`schema_minor` as the same version as integers).
+
 For machines, `JSON=1` makes preflight or install print one JSON object on stdout; `JSONL=1`
 streams install progress objects followed by the summary and wins when both are set. When a
 run fails, BSD make's own error lines are mixed in, so a machine should call the
@@ -176,7 +192,10 @@ The prerequisite phase does all of this without separate manual steps:
 - installs the packages the build needs with `pkg` (`git` and `gmake`; on a system
   where pkg is not set up yet it bootstraps pkg first). The compiler and linker are the base
   system's `cc` and `ld.lld`; `/usr/bin` comes first on `PATH`, so a GNU `ld` from ports is never
-  used, and the build refuses a module that LLD did not link.
+  used, and the build refuses a module that LLD did not link (the linker that linked that
+  exact file has to be in the build's record; the host's own linker is no evidence about
+  one file). The build resolves that linker once, before it links anything, and links
+  every module with it, so the record names the linker that ran.
 - fetches NVIDIA's FreeBSD driver tarball and `open-gpu-kernel-modules` 580.178.04, checked
   against the pins in `SOURCES`. The GSP firmware comes from that tarball; it is not shipped
   in this repository (its licence limits it to NVIDIA hardware), it is fetched on your machine.
@@ -202,10 +221,12 @@ or one that changed since it wrote it):
 - `/boot/modules`: `nvidia_gsp_ga10x_fw.ko` (the GSP firmware), `nvidia.ko`,
   `nvidia-modeset.ko`, `nvidia-drm.ko`, `nvidia_linux.ko`, `nvidia_modeset_linux.ko`;
   on arm64 also `drm.ko` and `dmabuf.ko` (on amd64 those come from FreeBSD's drm-kmod
-  packages, not from this install); then `kldxref /boot/modules`, so the stock loader
-  and `kldload` find them and their dependencies by name.
+  packages, not from this install) and `gb10smmu.ko` (the SMMU in front of the GB10 GPU);
+  then `kldxref /boot/modules`, so the stock loader and `kldload` find them and their
+  dependencies by name.
 - under `/usr/local`: `etc/rc.d/nvidia_linux`, `etc/devd/nvidia_gb10.conf`, the manual pages
-  nvidia(4), nvidia_drm_render(4), nvidia_linux(4), nvrm(3), nvrm(7), nvrm-info(8), `lib/libnvrm`,
+  nvidia(4), nvidia_drm_render(4), nvidia_linux(4), gb10smmu(4), nvrm(3), nvrm(7), nvrm-info(8),
+  `lib/libnvrm`,
   `include/nvrm/nvrm.h`, `sbin/nvrm-info` and its JSON schema, and the licences in
   `share/licenses/nvidia-gb10-freebsd`.
 
@@ -267,8 +288,10 @@ Developers who need the individual build and test-load commands should use
 ## Firmware
 
 `nvidia.ko` depends on the GSP firmware module for its GPUs. `nvidia_gsp_ga10x_fw` serves
-Ampere other than GA100, Ada, Hopper and Blackwell, on every architecture. `nvidia_gsp_tu10x_fw`
-serves Turing and GA100 (GA100 uses the tu10x firmware) and is built on amd64 only. Once the
+GA10x other than GA100, AD10x, GH100, GB10x and GB20x, on every architecture. `nvidia_gsp_tu10x_fw`
+serves the GA100 (it uses the tu10x firmware) and is built on amd64 only, so an arm64 build
+refuses a GA100 when it probes it. The driver attaches to nothing older than GA10x (RTX 30), so no
+TU10x GPU needs that image. Once the
 modules are installed next to `nvidia.ko` and `kldxref` has indexed the directory, `kldload nvidia`
 loads them first, as root, so the first open of the GPU by an unprivileged process finds the
 firmware already registered. The kernel names the module after the file with `_fw` appended, so
@@ -293,30 +316,50 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | | Status |
 |---|---|
 | `nvidia.ko` loads and attaches to the GPU; GSP firmware boots | works |
+| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | reported at probe, not refused: one log line, listed in `hw.nvidia.flagged`, and the card attaches; `hw.nvidia.enforce_floor=1` (a loader tunable and a sysctl) refuses them at probe (no `/dev/nvidiaN`); it is off by default, because a wrong refusal can take the user's GPU away |
 | `nvidia-modeset.ko` and `nvidia-drm.ko` load | works |
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
 | Device enumeration, native (`nvrm-info`, libnvrm) | untested on hardware (passes against a simulated device only) |
 | GPU monitoring, native (`gpu-smi`, libnvrm) | in the tree, against the fake backend and a scripted kernel; the test-boot kit runs it on the card, not yet on hardware |
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
+| Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
-| Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | waits for a test boot: it ran earlier on the tested machine (numbers below); the BAR0 mapping fix (register window as Device memory, not cached) is committed and not yet run on hardware; Linux-only, last resort |
+| Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
-| CUDA, native | in progress: full compile and link work with stubs; every launch returns `cudaErrorNotSupported` (801); no GPU execution yet (Track #2362) |
+| CUDA, native | in progress: full compile and link work with stubs; every launch through the link-only stub returns `cudaErrorNotSupported` (801), while the native `libcudart` launches through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
-| Cross-GPU buffer import (PRIME) of system-memory buffers | implemented (#2228), waits for a test boot; not merged; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) and Track #2228 |
-| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute, Track #2379) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
+| Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
+| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). Not tested yet: DGX Spark (GB10), other arm64 machines, other GPUs, amd64.
+5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
+GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
+what follows is what it is written to do, not a measured result.
+
+On the DGX Spark (GB10) FreeBSD leaves the SMMU in front of the GPU in global bypass, so the GPU's
+firmware cannot translate its own addresses.
+`gb10smmu.ko` (from Dave Cottlehuber (dch), [gb10smmu(4)](man/gb10smmu.4)) programs that SMMU from
+the facts in the ACPI IORT, and it has to be loaded before `nvidia.ko`.
+The module finds the GB10 in the device tree of the running machine and programs the SMMU that
+stands in front of that GPU and of no other one; a machine without the GPU has nothing for it to
+program, and it refuses to attach and says so.
+The mode it runs in comes from the loader variable `gb10smmu.mode`, which `make configure` writes
+into `/boot/loader.conf` on arm64.
+The loader is told to load the module only on a machine that has the GB10: `make configure` asks
+the running machine (`pciconf -lv`), `MK_GB10_PCI=1` says so when the configuration is written for
+another machine that has the GPU, and `MK_GB10_PCI=0` says that the machine it is written for has
+none, so the module is not loaded there.
+The module refuses to attach without the mode, refuses to attach while the nvidia driver is
+attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
 FreeBSD. It comes from the clean-room module
 [uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd) (tested at commit 256297e; the version 2 `nvidia.ko` below needs a newer one, see Versions). It also needs
 Linuxulator additions in the kernel: the `/proc` files `libcuda` reads, and Linux abstract
-UNIX sockets. Those are in the cloudbsd-src tree, not here (Track #2101).
+UNIX sockets. Those are kernel changes in the base system, not in this repository.
 
-**Numbers.** These predate the BAR0 mapping fix, which waits for a test boot. Linux-only, last resort: the official Ubuntu arm64 llama.cpp b12531 builds on
+**Numbers.** These predate the BAR0 mapping fix, which has not been run on hardware yet. Linux-only, last resort: the official Ubuntu arm64 llama.cpp b12531 builds on
 NVIDIA's Linux libraries, under the Linuxulator (`llama-bench`, defaults otherwise), in tokens per
 second. They are not native numbers; there is no native NVIDIA path to measure yet. pp512 is the prompt-processing speed over a 512-token prompt, and tg128 the generation
 speed over 128 tokens.
@@ -383,9 +426,13 @@ from the ACPI MCFG table and reports the decision in `hw.nvidia.altra_device_wc_
   programs, or install `rc.d/nvidia_linux` in `/usr/local/etc/rc.d`, put `nvidia` (and `nvidia_modeset` if you use it) in `kld_list`, set
   `linux_enable=YES` and let it do it at boot (`nvidia_linux_mode=AUTO` loads a provider only for a
   driver that is already loaded).
-- An Ampere-generation or newer GPU (RTX 30 series and later, and data-centre parts of the
-  same generations). Those run the `gsp_ga10x` firmware this repository builds; Turing needs
-  `gsp_tu10x`, which is not built yet.
+- A GPU of the GA10x (RTX 30) generation or newer (the RTX 30 series and later, and data-centre parts of the
+  same generations). For now the driver attaches to nothing older: when it probes a device it
+  reads the architecture from `PMC_BOOT_42` and refuses an earlier one (TU10x, GV10x, GP10x,
+  GM10x) with `ENXIO`, so only the GPUs this repository is tested on are claimed.
+  GA10x (RTX 30) and later run the `gsp_ga10x` firmware this repository builds. The
+  GA100 runs `gsp_tu10x`, which only the amd64 build carries, so the arm64 build
+  refuses a GA100 as well.
 
 ## Memory attributes on arm64
 
@@ -483,7 +530,7 @@ How it works, in one paragraph. `nvidia-drm` walks the buffer's scatter list and
 `vm_page` pointer per page; anything that is not a whole number of managed RAM pages (a partial
 page, a buffer in the other card's video memory, an empty or over-4-GiB buffer, a list that
 disagrees with the size) is refused with `EINVAL` and a line in the log saying why, and the GEM
-object is created without an NVKMS handle, so it cannot become a framebuffer (the guard of #2228
+object is created without an NVKMS handle, so it cannot become a framebuffer (the guard
 answers `ADDFB2` with `EINVAL`). Otherwise `nvidia.ko` wires the pages (`nv_import_pages()`) and
 the KAPI entry `getSystemMemoryHandleFromPageArray()` gives them to the RM as a write-back
 page-array descriptor; the RM's own teardown unwires and frees them. The export ioctl always goes through the SGT entry points (`nv_register_sgt()` and friends)
@@ -506,9 +553,8 @@ last (`SI_ORDER_LAST`) so that it is unloaded first; the boot kit checks that wi
 (docs/PRIME-IMPORT.md 7.7).
 
 What does not work yet: a buffer in the other GPU's video memory (needs a copy), the dma-buf file
-descriptor interface the NVIDIA userspace driver uses (Track #2307), and scanning an imported
-system-memory buffer out directly (NVIDIA's own rule: a card with video memory does not; Track
-#2308).
+descriptor interface the NVIDIA userspace driver uses, and scanning an imported
+system-memory buffer out directly (NVIDIA's own rule: a card with video memory does not).
 
 Tests. `tests/pageimport_test.sh` (the conversion, wiring and SGT logic against a fake VM, with
 mutants that must fail), `tests/kapi_table_test.sh` (both copies of the KAPI table header agree;
@@ -522,6 +568,33 @@ one-shot test-boot kit and `prime_import_probe(8)`; nothing here is loaded on a 
 |---|---|---|
 | `hw.nvidia.altra_device_wc` | loader tunable, read when `nvidia.ko` loads | `-1` decide from ACPI (default), `0` force Normal non-cacheable write-combining, `1` force Device-nGnRE write-combining |
 | `hw.nvidia.altra_device_wc_active` | read-only sysctl | `1` write-combining BAR mappings are Device-nGnRE, `0` they are Normal non-cacheable |
+| `hw.nvidia_gb10_max_page_size` | loader tunable and sysctl, in bytes | `4096` (default) NVIDIA's own page size, `4194304` the 4 MiB the GB10 wants |
+| `hw.nvidia.gpu_gid` | loader tunable, read when `nvidia.ko` loads | the gid that owns the RM device nodes; the default is the `video` group (44) |
+| `hw.nvidia.gpu_access` | read-only sysctl | `1` when the GPU access check is in force |
+| `hw.nvidia.gpu_access_group` | read-only sysctl | the gid that owns the RM device nodes |
+| `hw.nvidia.gpu_access_denied` | read-only sysctl | the number of GPU attaches that were refused |
+| `hw.nvidia.gpu_access_jails` | read-write sysctl (string) | the GPUs each jail may use, as `jailid:unit,unit` separated by `;`; empty grants nothing |
+| `hw.nvidia.gpu_access_max_clients` | read-write sysctl (int) | the number of clients (open control nodes) after which a GPU refuses a new attach; the accepted values are in `_values` |
+| `hw.nvidia.gpu_access_max_clients_values` | read-only sysctl (string) | the accepted values of the limit above, as a range (`1-32`) |
+| `hw.nvidia.gpu_wired_bytes` | read-only sysctl | the wired memory of the GPU charged to the users, in bytes |
+| `hw.nvidia.gpu_wired_limit` | read-write sysctl | the wired memory of the GPU one user (or one jail) may hold, in bytes; `0` is no limit |
+| `hw.nvidia.gpu_wired_total_limit` | read-write sysctl | the wired memory of the GPU the whole host may hold, in bytes; `0` is no limit |
+| `hw.nvidia.gpu_wired_refused` | read-only sysctl | the number of GPU allocations that were refused |
+| `hw.nvidia.gpu_wired_uids` | read-only sysctl (string) | the wired memory of the GPU per user and per jail, in bytes |
+
+The largest system-memory page size the driver offers the resource manager is
+`hw.nvidia_gb10_max_page_size` (with an underscore between `nvidia` and `gb10`, not a dot). It is `4096` on every card: the 4 MiB offer is for the GB10, whose
+resource manager only describes a client's buffers in 4 KiB pages without it, and the driver is
+installed on every arm64 host whatever card is in it. The value has to be a power of two from 4096 to
+4194304; the sysctl refuses any other value (the old value stays) and the loader tunable ignores it
+with a message. `make configure` writes `hw.nvidia_gb10_max_page_size="4194304"` to
+`/boot/loader.conf` on a machine that has the GB10, so the GB10 gets the 4 MiB pages after a reboot.
+To ask for them by hand:
+
+```sh
+kenv hw.nvidia_gb10_max_page_size=4194304   # this boot only
+sysctl hw.nvidia_gb10_max_page_size=4194304  # until the next reboot
+```
 
 With the default `-1` the driver reads the ACPI MCFG table header. It treats the system as an
 Altra when the OEM ID is exactly `Ampere` and the OEM table ID starts with `Altra` (Altra and
@@ -541,6 +614,64 @@ sysctl hw.nvidia.altra_device_wc_active
 
 Forcing `0` on an Altra brings back the unsafe Normal accesses to BARs. Use it only to test.
 
+### Supported architecture and refused GPUs
+
+`nvidia.ko` attaches to GA10x (RTX 30) and later GPUs only. A GPU below that floor is
+**reported**, not refused: the driver reads the chip once at probe, logs the verdict,
+lists it under `hw.nvidia`, and the card attaches as it always did. The register read
+that decides the floor has not run on the hardware yet, and a refusal that has never run
+can take the user's GPU away, so the switch that turns the report into a refusal,
+`hw.nvidia.enforce_floor`, is off by default. It decides the below-floor verdict only: a
+card that does not respond, whose registers cannot be read, with an architecture the
+driver does not know, or whose firmware image this build lacks, is refused either way.
+Set it in `/boot/loader.conf` (`hw.nvidia.enforce_floor="1"`) to apply it from the first
+probe, or change it later with `sysctl`:
+
+```sh
+sysctl hw.nvidia.min_architecture hw.nvidia.min_architecture_name   # 23 and GA10x
+sysctl hw.nvidia.flagged_count
+sysctl -n hw.nvidia.flagged
+sysctl hw.nvidia.enforce_floor                                       # 0: report, 1: refuse
+```
+
+With `sysctl hw.nvidia.enforce_floor=1` a GPU below the floor is refused at probe: it
+never attaches, so it has no `dev.nvidia.N` tree, and the devd rule does not load
+`nvidia-drm` for it. The default is 0, because a wrong refusal can take the user's GPU away.
+
+The name is the chip family of that generation; the driver's own messages call
+it GA10x (RTX 30), so they do not read as the CPU on an Ampere Altra host.
+
+The chip families and the chips they cover:
+
+| family | chips | product |
+|---|---|---|
+| GM10x | GM100 | the M40 |
+| GM20x | GM200 | the M60 |
+| GP10x | GP104 | the GTX 1080 |
+| GV10x | GV100 | the V100 |
+| GV11x | GV110 | the P100 |
+| TU10x | TU104, TU106 | the RTX 20 series |
+| GA10x | GA100, GA102, GA104 | the RTX 30 series, the A100 |
+| GH100 | GH100 | the H100 |
+| AD10x | AD102 | the RTX 40 series |
+| GB10x | GB100 | the B200 |
+| GB20x | GB200, GB206 | the RTX 50 series |
+
+The table is the one in `src/gb10-archfloor/nv_arch_floor.h`; `nvrm-info` publishes the same
+names for the family of a GPU, so the two can be compared as they are.
+
+`hw.nvidia.flagged` has one line per flagged GPU (refused, or below the floor and only
+reported while the switch is 0): the PCI location, the parent device
+name, the device id, a verdict keyword (`below-floor`, `unknown`, `no-firmware`,
+`not-responding`, `unreadable`) and the message the driver logged once at probe. The
+list holds at most 16 entries; a GPU past that bound is still counted in
+`hw.nvidia.flagged_count` and still logged. A machine whose NVIDIA GPUs are all refused
+keeps `nvidia.ko` and its firmware modules loaded and idle, and the devd rule does not
+load `nvidia-drm`; `kldunload nvidia` frees them. See `nvidia(4)`.
+
+The sysctls were named `hw.nvidia.refused` and `hw.nvidia.refused_count` in earlier builds. Those names still work as deprecated aliases that return the same values; they
+were renamed because a GPU below the floor is only reported while the switch is 0.
+
 ### Version and identity sysctls
 
 The driver exposes its version as integers, so a script never has to parse a version
@@ -555,6 +686,118 @@ sysctl dev.nvidia.0.uuid dev.nvidia.0.pci_bus_id
 `nvidia-modeset.ko` has the same `version_*` variables under `hw.nvidiamodeset`. The full
 list, the meaning of the `*_available` flags and what a read returns before the GPU is
 initialized are in `nvidia(4)`.
+
+## GPU access, and the memory of the GPU
+
+**The nodes.** `/dev/nvidiactl`, one `/dev/nvidiaN` per GPU and
+`/dev/nvidia-modeset` are owned by `root` and by one group, the `video` group
+by default, and their mode is `0660`. A user outside that group cannot open
+them. The group is read when the driver loads, from the loader tunable
+`hw.nvidia.gpu_gid`.
+
+**Who may use a GPU.** Opening a node is not enough: the driver decides,
+per credential and per jail, whether the caller may use the GPU it asks
+for, and refuses the request otherwise, with the reason: `EACCES` (not in
+the group that owns the nodes), `EPERM` (the jail was not granted the GPU),
+`ENODEV` (no such GPU) or `EBUSY` (the GPU holds as many clients as it can).
+Outside a jail a credential may use a GPU when it is in the group that owns
+the nodes; the host root may use every GPU. In a jail the grant decides: a
+jail is granted nothing by default, and the administrator names the GPUs it
+may use with `hw.nvidia.gpu_access_jails`; only the host root writes it, the
+root of a jail may not. The check runs before the RM sees the attach, and the
+RM's own gate asks about every client that holds the GPU, so one client's
+right never covers another's. A descriptor does not carry the right. The
+attach is checked once, for the credential that makes it. Where the RM asks
+whether a GPU may be used from the thread of a user, the answer is about that
+thread's own credential, so a descriptor passed to a credential without the
+right is refused wherever the RM asks; the memory that credential allocates is
+charged to it, not to the opener. Where the RM asks from its own threads, the
+answer is about every client that holds the GPU, each with the credential it
+attached with. Revoking a grant does not detach a client that holds a GPU
+(close the descriptor or end the process), but the RM's own question is refused
+from then on.
+
+**A grant belongs to the jail it was written for, not to its id.** The kernel
+hands the id of a removed jail to the next jail that asks for it, so
+`hw.nvidia.gpu_access_jails` binds each grant to the jail that is running with
+that id when the grant is written. A new jail that takes the id of a removed
+one gets nothing until the administrator writes the grants again; so does a
+jail that starts later than the grant. Writing the same grants again does not
+change a running jail. A stale grant stays in the list, inert, until it is
+rewritten. A write of grants that fails with `ENOMEM` changed nothing: the number
+that binds a grant to its jail could not be kept, and the write can be repeated.
+
+**The clients of a GPU.** A new attach is refused once a GPU holds `hw.nvidia.gpu_access_max_clients`
+clients (open control nodes), 32 by default. The accepted values are the whole
+numbers in the range that `hw.nvidia.gpu_access_max_clients_values` shows
+(`1-32`); a write of any other value, or of the wrong size, is refused with
+`EINVAL` and changes nothing. Only the host root may write it; any other
+credential, and the root of a jail, gets `EPERM`. A lower limit does not detach
+clients that are already there, so a GPU can hold more clients than the new
+limit until enough of them close: close as many as the clients held minus the
+limit, plus one. The driver also writes that number to the kernel log, at most a
+few lines a second.
+
+**A jail with one GPU.** The jail's own `devfs.rules` decides which nodes
+the jail can see; the grant decides which of those GPUs it may attach. The
+two are independent, so a jail that sees only the node of GPU 0 still cannot
+attach GPU 1 unless it was granted it. `devd/nvidia_gb10.rules` holds a
+ruleset that gives a jail the control node and one GPU:
+
+```
+[devfsrules_nvidia_gpu=10]
+add include $devfsrules_hide_all
+add include $devfsrules_unhide_basic
+add path nvidiactl mode 0660 uid 0 gid 44 unhide
+add path nvidia0 mode 0660 uid 0 gid 44 unhide
+```
+
+with `devfs_ruleset=10` in the jail's parameters, and
+
+```sh
+sysctl hw.nvidia.gpu_access_jails="3:0"
+```
+
+for jail 3 and GPU 0. The gid in the rules is the group the jail's users are
+in: 44 is the `video` group, the group the driver owns its nodes with by
+default. `nvidia(4)` has the whole story.
+
+**The memory.** On this board the GPU has no memory of its own: every GPU
+allocation is wired system RAM, so an allocation without a limit lets one
+user take the memory of the host. The driver charges every allocation to
+the credential that asked for it, per uid and per jail, and charges the kernel's own racct
+containers too, so the uid and the jail see the wired memory of the GPU
+under `memorylocked`, when the kernel has the `RACCT` option (`options
+RACCT`, and `kern.racct.enable=1` in `loader.conf`; the build checks the
+running kernel with `sysctl kern.racct.enable` and says so, and
+`hw.nvidia.gpu_kernel_accounting` is 1). Without `RACCT` that sysctl is 0, `rctl(8)` rules do
+not apply, and the driver's own limits still hold. An allocation over a limit is
+refused before the memory is handed out, and the RM's allocation fails with
+`NV_ERR_NO_MEMORY`: the host keeps its memory. The limits are
+`hw.nvidia.gpu_wired_limit` (one user or one jail),
+`hw.nvidia.gpu_wired_total_limit` (the whole host), and a rule of
+`rctl(8)` on the `memorylocked` resource of a user or of a jail. They are
+set in bytes:
+
+```sh
+sysctl hw.nvidia.gpu_wired_limit=1073741824
+sysctl hw.nvidia.gpu_wired_total_limit=8589934592
+```
+
+A limit of 0 is no limit: the accounting is always on, and a limit is the
+administrator's decision. Inside a jail the limit of one user holds for the
+user and for the jail, and the tighter of the two holds.
+
+The limits of the driver are tested and charged in one step, so they are exact.
+The rule of `rctl(8)` is tested before the charge is made, and not in one step
+with it: allocations of one user or jail that run at the same moment can each
+pass the test and together go over a `memorylocked` rule, by at most the number
+of allocations in flight times the size asked. The kernel call that charges a
+credential does not test the rule, and the one that tests it charges a process
+and gives the charge back when the process exits while the GPU memory is still
+held, so neither is a reserve for this charge. Memory the RM allocates for a
+user from one of its own kernel threads is charged to the host total only; a run
+on hardware has not yet told which allocations those are.
 
 ## The UVM interface in nvidia.ko
 
@@ -589,8 +832,8 @@ from a specification; this repository holds only the `nvidia.ko` side.
 ## gpu-smi (the native monitor)
 
 `gpu-smi` is the monitor of this repository: what the GPUs are doing now, read through the RM
-control interface of the driver by [libnvrm](#libnvrm-and-nvrm-info) (API minor 4, symbol
-version `NVRM_1.4`, man page `nvrm_monitor(3)`). It is native on arm64 and amd64 and needs
+control interface of the driver by [libnvrm](#libnvrm-and-nvrm-info) (API minor 2.2, symbol
+version `NVRM_2.2`, man page `nvrm_monitor(3)`). It is native on arm64 and amd64 and needs
 neither the Linuxulator nor `nvidia_linux.ko`.
 
 ```sh
@@ -668,7 +911,7 @@ $R/noble/lib/ld-linux-aarch64.so.1 --library-path "$R/noble/lib/aarch64-linux-gn
     <program> ...
 ```
 
-Status: waits for a test boot (see [What works](#what-works)). Before the BAR0 mapping fix,
+Status: not tested on hardware yet (see [What works](#what-works)). Before the BAR0 mapping fix,
 `vulkaninfo --summary` listed "NVIDIA GeForce RTX 5060 Ti" on the tested machine. The USERMODE
 register window uses the mapping rule in [Memory attributes on arm64](#memory-attributes-on-arm64).
 The ioctl `0xc23046d7` failing with `EINVAL` ("unknown NVRM ioctl") in a `ktrace` is harmless.
@@ -696,14 +939,16 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/gb10-stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
 | `src/gb10-memattr/` | the memory-type policy for kernel mappings on arm64 |
 | `src/gb10-linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
+| `src/gb10-smmu/` | `gb10smmu.ko`, the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
 | `rc.d/nvidia_linux` | loads the providers when the Linuxulator is configured |
 | `src/nvidia-drm-render/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
 | `man/` | `nvidia_drm_render(4)`, the manual page of that interface; `nvidia(4)` and `nvidia_linux(4)`, the native driver and its Linux providers |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`RENDER-UAPI.md`](docs/RENDER-UAPI.md), the full semantics of the render uAPI |
-| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh` |
+| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip |
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
+| `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
@@ -834,19 +1079,22 @@ NVIDIA's MIT nvidia-drm sources and by Mesa. Provenance: [`PROVENANCE.md`](PROVE
 LinuxKPI and no Linux layer. `nvrm_enumerate()` opens `/dev/nvidiactl`, checks that the kernel
 module is the RM version the library was built for (580.178.04), lists and attaches the probed
 GPUs and describes each one (PCI identity, UUID, architecture, SM version, GPC/TPC/SM counts,
-class list, VRAM, BAR1, page sizes, capability flags). Every value is available or carries a
-reason; the layers are abstract device, class, family (a generation table keyed by class ids)
+class list, VRAM, BAR1, page sizes, capability flags), and what the engine and the driver report
+about it (the marketing name, the chipset, the multiprocessors of a TPC, the warps and the thread
+blocks of a multiprocessor, the 2D, memory-to-memory and video decode classes, the shared
+memory, the zcull information, the video memory in use and still free). Every value is available or carries a
+reason; the layers are abstract device, class, family (a chip family table keyed by class ids)
 and board decorators (none yet). Backends are providers: `rm` and `fake`
 (`NVRM_BACKEND=fake`, for CI without a GPU). After enumeration the process may enter Capsicum
 capability mode (the descriptors keep RM control and free, plus allocate with `NVRM_ENUM_ALLOW_ALLOC`; the
 enumeration descriptors never carry a mapping right). No GPU is a success with zero devices. The interface is provisional
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
-`lib/libnvrm/schema/nvrm-info-1.schema.json`, generated from the field table of the library, and
+`lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
 
-The monitor (`nvrm_monitor(3)`, API minor 4, symbol version `NVRM_1.4`) is the same library's
+The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and
 `nvrm_monitor_processes()` the processes the provider saw on it. It is a provider capability, not
 a vendor one: the NVIDIA provider reads the RM controls, the fake provider fills the values from
@@ -860,7 +1108,12 @@ On it: VA reservations (sparse or not), video and system memory with a chosen pa
 64 KiB, 2 MiB, 512 MiB), registered user pages, GPU mappings at fixed addresses, CPU mappings,
 and sharing by descriptor (export, import). CPU mapping needs `NVRM_OPEN_ALLOW_MAP`: the client then
 opens spare descriptors of this GPU's own device node (`/dev/nvidiaN`, N reported by the driver), so
-it keeps working after `cap_enter()`; each CPU mapping or export uses one. The
+it keeps working after `cap_enter()`; each CPU mapping or export uses one. A CPU mapping of video
+memory is made on the device node and a CPU mapping of system memory on the control device
+(`/dev/nvidiactl`), because the RM keeps the mapping of system memory on the control device and
+refuses any other descriptor with `NV_ERR_INVALID_ARGUMENT`. Device memory that is not video
+memory is mapped on the device node as well: the doorbell page of the client (the usermode object)
+is in the GPU's BAR, and the RM refuses a mapping of it named on the control device. The
 CPU attribute of a mapping follows the rule in `nvrm(7)` (on arm64, video memory is Device unless the
 OS layer says write-combining is safe); `nvrm_mem_read()` and `nvrm_mem_write()` obey it. A release the
 RM refuses is counted (`failed_releases`) and its addresses are never reused. The fake backend is a
@@ -868,7 +1121,29 @@ software GPU (video and system memory in one shared object, a VA table, sparse r
 API is tested without hardware; the RM backend is tested against a scripted kernel
 (`tests/libnvrm/rm_mem_test.c`). The RM backend's channels are real RM objects: a channel
 group, a GPFIFO channel, the engine objects, a userd page and an error notifier in system
-memory, and a usermode page the doorbell is written in.
+memory, and a usermode page the doorbell is written in. The page size of an imported object is
+the one the RM's own query for it answers (`NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE`): the surface info
+of an import names the import and not the pages, so it never answers for them.
+The class list of the device is read whole, as many entries as the RM's own class-list control
+holds (200 in this RM version); a device that lists more is refused by name, with both numbers,
+never cut.
+Compute launches are `nvrm_compute_*` (`nvrm_compute(3)`), on top of the channel calls and the same
+for every backend: a compute context owns a launch area of system memory, 8 slots of 4864 bytes (the QMD
+and the pushbuffer of a launch in the first 512 bytes of a slot, then its constant buffer 0), and a launch binds the channel's compute class to its subchannel, sets the compute state
+the class needs, and schedules the QMD. The QMD layout and the launch sequence of a compute class are
+one row of a table (`nvrm_cs_tab.c`); the row there serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
+`nvrm/nvrm_compute_abi.h` (grid at 0x00, block at 0x0c, parameters at 0x20), the one the PTX compiler
+helper's kernels read. The kernel of the launch probe is PTX compiled by `nvptx-compile` for the card's
+shader model (`tests/libnvrm/kernels/regen.sh` regenerates it), and the tests compare the library's QMD with
+the QMD NAK writes for the same kernel, byte for byte.
+
+The extended memory calls (API 2.1, symbol version `NVRM_2.1`) are what a Vulkan driver needs
+on top of that: an allocation with a chosen page kind (the PTE kind) and compression, a CPU
+mapping at an address the caller chooses and a second CPU mapping of the same object, the
+overmap of a client mapping (the range is replaced with anonymous memory in place, and the driver
+is told to forget the mapping it made), the unmap of a range of GPU addresses, and the driver's
+handle of an object. The calls of one client take the client's own lock, so several threads may
+use one client at the same time; the calls of a context do not.
 
 ## Native test boot (no Linux layer)
 
@@ -891,7 +1166,7 @@ memory, and a usermode page the doorbell is written in.
   refuses a base with such a rule (devd runs it when the device appears, and the kit cannot make it
   safe);
 - only the GSP firmware module, `nvidia.ko` and `nvidia-modeset.ko` of main, none of which has a
-  Linux dependency since #2363;
+  Linux dependency;
 - `gpu-detect.sh` and `nvrm-info` traced under `ktrace`, so that every file they execute is checked.
 - `mem_probe` runs beside `nvrm-info`, in the same `boot_nvrm_info.sh` run: the row `nvrm-s2-memory` is the
   memory measurement of the card (a client with CPU mapping, a VA reservation, video and system memory, GPU
@@ -904,6 +1179,15 @@ memory, and a usermode page the doorbell is written in.
   max in nanoseconds, a stress loop of releases, and the isolation: a push at an address that is not
   mapped kills one channel while the other one keeps releasing). It is a native row too: its status comes
   from the probe on the card, and its detail holds the latency line and the stress line of the probe.
+- `launch_probe` runs after it, in the same `boot_nvrm_info.sh` run: the row `nvrm-s4-launch` is the
+  compute launch measurement of the card (a compute channel and a compute context, a kernel that
+  nvptx-compile compiled from PTX (NAK underneath), one thread storing a constant to a global address, launched with its program in system
+  memory and in video memory, the launch's point waited for and the word the GPU wrote read back, a
+  grid of several blocks, a thousand launches in a row with their latency, and a launch at an unmapped
+  program address that kills one channel while the other one keeps launching). It is a native row too:
+  its status comes from the probe on the card, and its detail holds the two launch lines and the latency
+  line of the probe, or its FAIL lines with the word read, the word wanted, the channel's state and the
+  QMD. `libnvrm` has `nvrm_compute_*` for it (see `nvrm_compute(3)`).
 
 The environment check fails when a loaded file other than the kernel, or a module record in such a
 file, has a Linux-layer name listed by `guard_layer_name`, or when `compat.linux` answers. Module
@@ -963,14 +1247,14 @@ it is missing; its exit status is the number of failures, or 99 when it cannot m
 
 ## Native CUDA toolchain (cuda-native)
 
-`lib/cuda-native/` is the first piece of native CUDA (Track #2380, stage C1.1 #2425). It holds the
+`lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
 SDK tree that clang takes as `--cuda-path`. Its headers are written from the public CUDA
 references and from what clang's CUDA runtime wrapper includes by name; no file of NVIDIA's CUDA
 toolkit is used. The compiler is clang from the ports `llvm23` package (`pkg install llvm23`).
 `sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree. Then
 `/usr/local/llvm23/bin/clang++ -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
 emits PTX for the GB10, and `sm_120` emits it for the RTX 50 series (`sm_120a` and `sm_121a` work too).
-The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, but every launch returns `cudaErrorNotSupported` (801); the libdevice math library, real compiler and runtime, device execution and `libcuda` are not there yet.
+The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, and a launch goes through `libcuda` (the fake provider runs no device code; a GPU run goes through the compute interface of `libnvrm`); the libdevice math library and the real device toolchain are not there yet.
 `fatbinary` is now a C program that collects the device images into one container of our own: LLVM's OffloadBinary layout, version 2, documented in `nvfatbin(5)`.
 It bundles only our own cubins, so the device image of a `-emit-llvm` compile (an LLVM IR file) is refused with `not a cuda-native cubin`; use `-c` or `-o` to build an object or an executable.
 Each member records its triple, its architecture, its format and the SHA-256 of its image, and a reader refuses any container that fails one of the checks `nvfatbin(5)` lists.
@@ -981,10 +1265,63 @@ Man page: `cuda-native-toolchain(7)`. Tests: `sh tests/cuda_native_toolchain_tes
 
 ## libcuda (native CUDA Driver API)
 
-`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 16 device, context, error and entry-point calls.
-The default `nvrm` provider is a stub; `CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
+`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 51 device, context, memory, module, launch, error, entry-point and native-query calls.
+The default `nvrm` provider is the real GPU: it loads `libnvrm.so.1` when it is first used, discovers the devices through the resource manager and answers the device queries, the contexts, the allocations, the copies and the fills with what the resource manager says.
+The copies are made by the CPU, through the mapping of the memory: there is no copy engine and no work is submitted to the GPU.
+`CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
 `CUDA_NATIVE_FAKE_PROFILE=gb206,gb10` selects both fake profiles; `CUDA_VISIBLE_DEVICES` filters and reorders them.
 `cuda-native-info [--json | --jsonl | --schema]` reports versions and devices; its schema is under `lib/libcuda/schema/`.
 The C/C++ header is `lib/cuda-native/sdk/include/cuda.h`; manuals are `libcuda(3)` and `cuda-native-info(1)`.
+`tests/libcuda/cuda_mem_probe.c` is the probe of the next test boot: it creates a context, allocates video memory, copies a pattern in, copies it back, compares the bytes, fills the memory, frees it and destroys the context, on every GPU the library enumerates; the test-boot row `cuda-mem` runs it when the staged build carries it.
+Status: kernels run on the real GPU through the compute interface of libnvrm (`nvrm_compute_*`, the resource manager's channel and the QMD); a libnvrm without that interface makes a launch answer `CUDA_ERROR_NOT_SUPPORTED` with the reason, and the fake provider runs nothing.
+`cuCtxSynchronize` returns when the thread has a context: a launch of this library is synchronous, so there is nothing queued to wait for.
+`tests/libcuda/cuda_launch_probe.c` (`cuda_launch_probe(1)`, `--json`, `--jsonl`, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-native-launch`: it compiles a saxpy kernel (1M floats) and a shared-memory kernel with `bar.sync` using the staged `nvptx-compile`, loads and launches them through `libcuda.so.1` and checks every element; `tests/libcuda/build-cuda-stage.sh STAGEDIR COMPILER` builds libcuda and the probes and adds them and the compiler to a stage with their hashes.
+Modules are PTX text: `cuModuleLoadData`, `cuModuleGetFunction`, `cuModuleGetGlobal` and `cuLaunchKernel` scan the PTX for the kernels, the layout of their `.param` lists and the module globals.
+The code of the GPU comes from a helper program, the PTX compiler of our Mesa fork (PTX to NIR to NAK): `CUDA_NATIVE_PTX_COMPILER` names it, by default `/usr/local/libexec/cuda-native/nvptx-compile`; its contract is the header comment of `lib/libcuda/cuda_compiler.c`.
+The fake provider runs no code: a launch is counted and handed to a test executor.
+The nvrm provider calls the compute interface that libnvrm is to export (`lib/libcuda/cuda_nvrm_compute.h`); a libnvrm without it makes a module load answer `CUDA_ERROR_NOT_SUPPORTED`, and `cudaNativeFailureReason()` returns the reason.
+`CUDA_NATIVE_PTX_TIMEOUT_MS` bounds the time the compiler helper gets (default two minutes).
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcuda_test.sh`; the directory must already exist.
+The suite runs the memory API against both providers, and the native provider against the scripted kernel of libnvrm (`tests/libcuda/nvrm_scripted_test.c`, with the scripted kernel of `tests/libnvrm`): no hardware and no loaded driver are needed.
+
+## libcudart (native CUDA Runtime API)
+
+`lib/libcudart/` builds `libcudart-native.so.13`: the CUDA Runtime API surface a CUDA program
+calls, answered from `libcuda.so.1`. The header is
+`lib/cuda-native/sdk/include/cuda_runtime_api.h`; the manual is `libcudart(3)`.
+
+What the driver can do, the runtime does: the device count, the device of the thread, the primary
+context of a device, the properties of a device, the versions, device memory (`cudaMalloc`, `cudaFree`,
+`cudaMemcpy` host to device, device to host and device to device, `cudaMemset`, pinned host memory),
+kernel launches, `cudaDeviceSynchronize`, and the error state of the thread. A launch loads the PTX of the
+fat binary as a `libcuda` module on first use and runs `cuLaunchKernel`; `cudaLaunchKernel` and the
+`<<<>>>` form of clang's CUDA mode take the same path. A launch failure, a timeout and an illegal address
+are sticky until `cudaDeviceReset`. What the driver cannot do yet (streams, events, kernel attributes
+and occupancy) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
+`const char *`, valid until the next failing call of the thread) names the call that is not wired.
+The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
+runtime's own work.
+
+The soname of the runtime is `libcudart-native.so.13`, not `libcudart.so.13`: the SDK tree ships a
+link-only stub under that name for the toolchain, and a program that links against one of the two
+must never load the other. The directory that holds the runtime also holds a `libcudart.so` link,
+so `-lcudart` finds the runtime there.
+
+The registration contract of clang's CUDA mode is implemented: the fat binary, its kernels and the
+host stub a launch names are kept, and `cudaNativeKernelHostStub()` looks a kernel up by its host
+stub. Compile with `--cuda-include-ptx=sm_120` (or your arch) so the fat binary carries PTX, the one
+image `libcuda` loads. On the fake provider the kernel runs no device code; a test executor plays the
+GPU (`tests/libcudart/launch_test.c`: a vector add through the runtime, results compared).
+
+The fat binary clang's CUDA driver writes (with this SDK's `fatbinary`) is LLVM's OffloadBinary
+container, version 2 (`nvfatbin(5)`). The runtime reads it with the reader of the SDK, checks every offset
+and size against the object that holds it, refuses a truncated, garbage, wrong-version or empty container
+with a reason on stderr, skips a member of a triple other than `nvptx64-nvidia-cuda` (and says so when no PTX
+is left), and loads the first PTX member. The older text container is still read. The runtime needs
+`libmd` (the digest of the members) besides libc, libcuda and libthr.
+`tests/libcudart/offload_test.c` holds the parser cases, a fuzz loop (ASan and UBSan), four threads at
+once (ASan and TSan) and the N versus 10N allocation check.
+
+Tests run against the git index, not the working tree: run `git add` first.
+Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.

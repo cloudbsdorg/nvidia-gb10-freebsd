@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+#include <nvrm/nvrm_monitor.h>
+
 void	nvrm_fake_inject(int prop, int reason);
 void	nvrm_fake_inject_value(int prop, uint64_t value);
 void	nvrm_fake_inject_tpc_fail(int gpc);
@@ -16,8 +18,13 @@ void	nvrm_fake_inject_uuid_fail(int reason);
 void	nvrm_fake_inject_str_fail(int prop, int reason);
 void	nvrm_fake_inject_classes(const uint32_t *list, unsigned n);
 void	nvrm_fake_inject_classes_fail(int reason);
+void	nvrm_fake_inject_zcull_fail(int reason);
+void	nvrm_fake_inject_atom_size(uint64_t bytes, int reason);
 void	nvrm_fake_inject_clear(void);
 int	nvrm_fake_fd(void);
+/* The names of the fake GPUs NVRM_FAKE_PROFILE accepts, in table order. */
+unsigned nvrm_fake_profile_count(void);
+const char *nvrm_fake_profile_name(unsigned i);
 
 /*
  * The monitor of the fake backend: the values a profile reports, and what a
@@ -72,7 +79,10 @@ enum {
 	NVRM_FAKE_OP_RIGHTS, NVRM_FAKE_OP_DESC_SIZE,
 	/* releases the "RM" refuses: what they hold stays until client close */
 	NVRM_FAKE_OP_VA_RELEASE, NVRM_FAKE_OP_FREE, NVRM_FAKE_OP_UNMAP_GPU,
-	NVRM_FAKE_OP_UNMAP_CPU,
+	NVRM_FAKE_OP_UNMAP_CPU, NVRM_FAKE_OP_OVERMAP_CPU,
+	/* the overmap replaces the range and then fails: the range is not
+	 * the object's any more, but the call did not succeed */
+	NVRM_FAKE_OP_OVERMAP_CPU_REFUSED,
 	NVRM_FAKE_OP__COUNT
 };
 
@@ -89,6 +99,10 @@ void	nvrm_fake_mem_fail(int op, unsigned nth);
 void	nvrm_fake_mem_fail_clear(void);
 /* The host page size the fake aligns objects to (0: sysconf's). */
 void	nvrm_fake_mem_host_page(uint64_t bytes);
+/* The address the fake places the next VA reservation at (0: the address
+ * the core picked): the RM places the VA inside the VA space, so the core
+ * has to take the address it is given. */
+void	nvrm_fake_mem_va_place(uint64_t addr);
 void	nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st);
 
 /*
@@ -96,8 +110,8 @@ void	nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st);
  * the copy-engine methods it executes (offsets in bytes) and the launch bits
  * it understands.  Tests build pushbuffers from these names.
  */
-#define NVRM_FAKE_CLASS_3D		0xcd97
-#define NVRM_FAKE_CLASS_COMPUTE		0xcdc0
+#define NVRM_FAKE_CLASS_3D		0xce97
+#define NVRM_FAKE_CLASS_COMPUTE		0xcec0
 #define NVRM_FAKE_CLASS_I2M		0xcd40
 #define NVRM_FAKE_CLASS_2D		0x902d
 #define NVRM_FAKE_CLASS_COPY		0xcab5

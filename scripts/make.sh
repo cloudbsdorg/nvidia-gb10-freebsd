@@ -12,16 +12,22 @@
 # Usage: sh scripts/make.sh TARGET
 #   preflight [--json] [--purpose NAME]
 #                    report what is missing (--json or MK_JSON=1: the JSON
-#                    contract, schema/make-preflight-1.schema.json); exit 1
-#                    when something is missing
+#                    contract, schema/make-preflight-2.schema.json); exit 1
+#                    when something is missing.  Each NVIDIA display device
+#                    also gets a support verdict (nvidia.ko attaches to
+#                    GA10x (RTX 30) and later only); a card below that is
+#                    reported, never counted as missing
 #   install-prereqs  install the missing packages (pkg), fetch the NVIDIA
 #                    sources (showing the NVIDIA licence first), the FreeBSD
 #                    source tree of the running kernel and drm-kmod
 #   configure        show the boot configuration change (loader.conf and
 #                    rc.conf), back the files up, ask, apply
 #   build            build every module, drm.ko and dmabuf.ko when no other
-#                    drm.ko is installed, libnvrm and nvrm-info
-#   test             run the repository unit tests
+#                    drm.ko is installed, libnvrm and nvrm-info; every
+#                    module must be one LLD linked, and the build refuses
+#                    one it cannot prove that of
+#   test             run the repository unit tests; a test that skips says
+#                    so, and one that exits 77 without saying so fails
 #   install          block before writing when a prerequisite cannot be fixed;
 #                    otherwise ask once, up front, for everything that runs as
 #                    root (YES=1 answers; no terminal and no YES=1 is a
@@ -77,6 +83,12 @@
 #                           /bin/ln
 #   GB10_TEST_MKTEMP        the program that names a temporary neighbour,
 #                           instead of /usr/bin/mktemp
+#   GB10_TEST_PCICONF       the program that lists the PCI devices (the GB10
+#                           probe and preflight), instead of /usr/sbin/pciconf
+#   GB10_TEST_SYSCTL        the program preflight runs instead of sysctl to ask
+#                           a loaded nvidia.ko about its GPUs
+#   GB10_TEST_MACHINE_ARCH  the machine architecture (amd64, aarch64) preflight
+#                           uses for the GSP image check, instead of uname -p
 #
 # Exit status: 0 done, 1 failed or something is missing, 2 usage.
 
@@ -96,6 +108,14 @@ name=nvidia-gb10-freebsd
 # tree_fits_osrel); sourcing it only defines functions
 . "$repo/scripts/lib.sh"
 STATEDIR=/var/db/$name
+
+# The JSON contract of make preflight: schema/make-preflight-2.schema.json.
+# The version of the document is published three ways, so no consumer has to
+# parse the string: the string, and the two integers.  Keep the three in
+# step with the schema file (tests/preflight_support_test.sh checks that).
+PREFLIGHT_SCHEMA_VERSION=2.0
+PREFLIGHT_SCHEMA_MAJOR=2
+PREFLIGHT_SCHEMA_MINOR=0
 
 die() {
 	printf 'make.sh: %s\n' "$*" >&2
@@ -164,6 +184,14 @@ ensure_work() {
 	mkdir -p -- "$WORK/tmp"
 }
 
+# has_newline STRING: does STRING contain a newline?  Counting the
+# newlines of printf '%s' tells: a command substitution would eat a
+# trailing one, and a mark such as '@' put in its place would refuse any
+# path that merely has that character in it.
+has_newline() {
+	[ "$(printf '%s' "$1" | wc -l | tr -d ' ')" != 0 ]
+}
+
 prefix() {
 	_p=${MK_PREFIX:-}
 	[ -n "$_p" ] || _p=/usr/local
@@ -173,12 +201,8 @@ prefix() {
 	esac
 	# The next steps of an install travel one command per line, and a path
 	# with a newline in it would become two of them.  It is refused here,
-	# before any command is built from it.  tr turns the newline into a
-	# mark: a command substitution would eat it.
-	_inl=$(printf '%s' "$_p" | tr '\n' '@')
-	case $_inl in
-	*@*) die "PREFIX must not contain a newline" ;;
-	esac
+	# before any command is built from it.
+	has_newline "$_p" && die "PREFIX must not contain a newline: $(printf '%s' "$_p" | tr '\n' ' ')"
 	printf '%s\n' "$_p"
 }
 
@@ -188,12 +212,9 @@ destdir() {
 	''|/*) ;;
 	*) die "DESTDIR must be an absolute path: $_d" ;;
 	esac
-	# The same reason as in prefix(): a path with a newline in it would
-	# split a line of the summary into two.
-	_inl=$(printf '%s' "$_d" | tr '\n' '@')
-	case $_inl in
-	*@*) die "DESTDIR must not contain a newline" ;;
-	esac
+	# The same reason as in prefix(): a newline would split a line of the
+	# summary into two.
+	has_newline "$_d" && die "DESTDIR must not contain a newline: $(printf '%s' "$_d" | tr '\n' ' ')"
 	printf '%s\n' "$_d"
 }
 
@@ -234,6 +255,11 @@ setup() {
 	STAGE=$WORK/stage
 	LIBOBJ=$WORK/build/libnvrm-obj
 	DRMOBJ=$WORK/build/drm-obj
+	# The record of what linked each module: the sha256 of the artifact
+	# and the absolute path of the linker that linked it.  lld_check reads
+	# it, so a module is checked against the linker that produced it and
+	# never against the linker the host happens to have.
+	lld_provenance=$WORK/build/lld-provenance
 	GB10_WORK=$WORK
 	TMPDIR=$WORK/tmp
 	export GB10_WORK TMPDIR SYSDIR BSDSRCTOP DRMKMODDIR
@@ -447,7 +473,10 @@ add_item() {
 #   MODE json  backslash, quote, and every control character 0x00-0x1f and
 #              0x7f as a JSON escape (\n \r \t \b \f, or \u00XX).
 #   MODE blk   backslash as \\, "|" as \p, newline as \n, carriage return as
-#              \r, every other control character 0x00-0x1f and 0x7f as \xHH.
+#              \r, "$" as \$, "`" as \`, every other control character
+#              0x00-0x1f and 0x7f as \xHH.  A dollar sign and a backtick
+#              are escaped as well: a record holds data the user typed (a
+#              PREFIX), and no shell that reads a record may expand it.
 #   MODE unblk the inverse of blk: any byte round-trips.
 # The escapes the two encodings share (92 10 13) are written once, below.
 esc_bytes() {
@@ -460,7 +489,13 @@ esc_bytes() {
 		if (mode == "json") {
 			split("34 9 8 12", xcode, " "); split("\" t b f", xletter, " ")
 		} else {
-			split("124", xcode, " "); split("p", xletter, " ")
+			# the pipe, the dollar sign and the backtick: a record
+			# that carries one of them raw would be split by the
+			# reader, or expanded by any shell that reads it
+			split("124 36 96", xcode, " ")
+			split("p", xletter, " ")
+			xletter[2] = "$"
+			xletter[3] = "`"
 		}
 		for (k = 1; k in xcode; k++) { ncode++; code[ncode] = xcode[k]; letter[ncode] = xletter[k] }
 		for (k = 1; k <= ncode; k++) { enc[code[k]] = letter[k]; dec[letter[k]] = code[k] }
@@ -503,7 +538,7 @@ json_str() {
 # device pciconf(8) reports (vendor 0x10de, class 0x03); never a guessed
 # device node.  Fails when pciconf itself fails.
 nvidia_devices() {
-	_pci=$(pciconf -l 2>/dev/null) || return 1
+	_pci=$("$_pciconf" -l 2>/dev/null) || return 1
 	printf '%s\n' "$_pci" | awk '
 		{
 			sel = $1; sub(/:$/, "", sel); v = ""; d = ""; c = ""
@@ -514,6 +549,360 @@ nvidia_devices() {
 			}
 			if (v == "0x10de" && c ~ /^0x03/) print sel, v, d, c
 		}'
+}
+
+# --- GPU support verdicts (Track #2457) ----------------------------------
+#
+# nvidia.ko attaches to GA10x (RTX 30) and later only.  preflight
+# says, for each NVIDIA display device, whether the driver will take it.
+# When nvidia.ko is loaded the kernel decides (what it attached, what it
+# refused: hw.nvidia.flagged); otherwise the chip name pciconf -lv gives is
+# looked up in the table of src/gb10-archfloor/nv_arch_floor.h, which this
+# reads with awk: the values live in that one file and nowhere else.  Missing
+# the GPU is never a missing item: the build needs none.
+
+arch_floor_header() {
+	printf '%s\n' "$repo/src/gb10-archfloor/nv_arch_floor.h"
+}
+
+# arch_floor_table CHIP MACHINE: with no chip, the architecture table of the
+# header, one record per line:
+#   floor <value> <name> <label>
+#   arch  <value> <name> <chip key>
+#   fw    <architecture> <implementation> <chip> <image> <machines>
+# and with a chip the verdict for it: "state|architecture|reason".
+# This is the one program that reads the header: a value is 0x and one or two
+# hexadecimal digits, the numbers are compared as numbers, and anything
+# malformed prints nothing and fails.  Every caller then fails closed: no
+# verdict at all, and no floor.
+arch_floor_table() {
+	[ -r "$(arch_floor_header)" ] || return 1
+	awk -v chip="${1:-}" -v machine="${2:-}" '
+	function hexnum(s,   i, c, v, d) {
+		if (s !~ /^0x[0-9a-fA-F]{1,2}$/) return -1
+		d = 0
+		for (i = 3; i <= length(s); i++) {
+			c = tolower(substr(s, i, 1))
+			# the value of the digit: a number, not a difference of
+			# two strings (awk reads a non-numeric string as 0, so
+			# "b" - "a" is 0 and every digit from b to f would be
+			# read as ten)
+			v = index("0123456789abcdef", c) - 1
+			if (v < 0) return -1
+			d = d * 16 + v
+		}
+		return d
+	}
+	function quoted(s) {
+		if (match(s, /"[^"]*"/) == 0) return ""
+		return substr(s, RSTART + 1, RLENGTH - 2)
+	}
+	function unquoted(s) {
+		if (s !~ /^"[^"]*"$/) return ""
+		return substr(s, 2, length(s) - 2)
+	}
+	function bad(what) {
+		printf "the architecture table is malformed: %s\n", what > "/dev/stderr"
+		malformed = 1
+	}
+	function machine_in(list, m,   n, f, i) {
+		n = split(list, f, "[ \t]+")
+		for (i = 1; i <= n; i++)
+			if (f[i] == m) return 1
+		return 0
+	}
+	function chip_matches(c, row,   rest) {
+		if (substr(c, 1, length(row)) != row) return 0
+		rest = substr(c, length(row) + 1, 1)
+		return (rest !~ /^[0-9]$/)
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_MIN_ARCHITECTURE" {
+		fv = hexnum($3)
+		if (fv < 0) {
+			bad("the floor value")
+		} else {
+			floor = fv
+		}
+		havefloor = 1
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_MIN_ARCHITECTURE_NAME" {
+		fname = quoted($0)
+		if (fname == "") bad("the floor name")
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_MIN_ARCHITECTURE_LABEL" {
+		flabel = quoted($0)
+		if (flabel == "") bad("the floor label")
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_ARCH_COUNT" {
+		acount = $3 + 0
+		if (acount < 1) bad("the number of architecture rows")
+	}
+	$1 == "#define" && $2 == "NV_ARCH_FLOOR_FIRMWARE_COUNT" {
+		fwcount = $3 + 0
+		if (fwcount < 0) bad("the number of firmware rows")
+	}
+	# A comment says what a row is; it is not a row.
+	/^[ \t]*\*/ { next }
+	# A macro definition names the row macro; it is not a row either.
+	/^#define/ { next }
+	# A line that starts with the row macro is a row, indented or not: a
+	# row that is not indented, one with a space after the macro name and
+	# one whose fields are wrong are all rows the reader did not
+	# understand, and the reader says so instead of dropping the row and
+	# answering about a table it did not read.  A line that only has the
+	# letters ROW inside (a word, a name, a comment) is not a row; a row
+	# whose macro name is misspelt is not seen here and is caught by the
+	# count of rows the header declares.
+	/^[ \t]*ROW[ \t]*\(/ {
+		line = $0
+		if (line !~ /^[ \t]+ROW\(/) {
+			bad("a row that is not an indented row")
+			next
+		}
+		sub(/^[ \t]+ROW\(/, "", line)
+		if (match(line, /\)/) == 0) {
+			bad("a row without a closing parenthesis")
+			next
+		}
+		line = substr(line, 1, RSTART - 1)
+		n = split(line, a, ",[ \t]*")
+		if (n == 3) {
+			v = hexnum(a[1]); nm = unquoted(a[2]); pre = unquoted(a[3])
+			if (v < 0 || nm == "" || pre == "") {
+				bad("an architecture row")
+				next
+			}
+			narch++
+			archval[narch] = v; archname[narch] = nm; archpre[narch] = pre
+			for (j = 1; j < narch; j++)
+				if (archpre[j] == pre) {
+					bad("two architecture rows with the chip key " pre)
+					next
+				}
+		} else if (n == 5) {
+			av = hexnum(a[1]); iv = hexnum(a[2])
+			ch = unquoted(a[3]); im = unquoted(a[4]); mac = unquoted(a[5])
+			if (av < 0 || iv < 0 || ch == "" || im == "" || mac == "") {
+				bad("a firmware row")
+				next
+			}
+			nfw++
+			fwarch[nfw] = av; fwimpl[nfw] = iv; fwchip[nfw] = ch
+			fwimage[nfw] = im; fwmach[nfw] = mac
+		} else {
+			bad("a row with the wrong number of fields")
+		}
+	}
+	END {
+		if (malformed) exit 1
+		if (!havefloor || floor < 0 || fname == "" || flabel == "") {
+			bad("the floor, its name or its label")
+			exit 1
+		}
+		if (narch == 0) {
+			bad("no architecture row")
+			exit 1
+		}
+		# The number of rows has to be the number the header declares: a
+		# row the reader did not understand fails the read instead of
+		# making the table shorter.
+		if (narch != acount) {
+			bad("the number of architecture rows is " narch ", the header declares " acount)
+			exit 1
+		}
+		if (nfw != fwcount) {
+			bad("the number of firmware rows is " nfw ", the header declares " fwcount)
+			exit 1
+		}
+		if (chip == "") {
+			printf "floor %d %s %s\n", floor, fname, flabel
+			for (i = 1; i <= narch; i++)
+				printf "arch %d %s %s\n", archval[i], archname[i], archpre[i]
+			for (i = 1; i <= nfw; i++)
+				printf "fw %d %d %s %s %s\n", fwarch[i], fwimpl[i], fwchip[i], \
+			    fwimage[i], fwmach[i]
+			exit 0
+		}
+		if (chip !~ /^[A-Z][A-Z][0-9][0-9]/) {
+			print "unknown||no chip name in the PCI device name; nvidia.ko decides when it probes"
+			exit 0
+		}
+		# The chip key is the first four characters of the chip name
+		# (GM10, GM20, GV11, ...): the key tells the families apart,
+		# which the two-letter prefix cannot.
+		p = substr(chip, 1, 4); best = -1; an = ""
+		for (i = 1; i <= narch; i++)
+			if (archpre[i] == p && archval[i] > best) {
+				best = archval[i]; an = archname[i]
+			}
+		if (best < 0) {
+			print "unknown||unknown chip " chip "; nvidia.ko decides when it probes"
+			exit 0
+		}
+		# Every name in the table is a chip family; the value column
+		# carries the name of the row the chip belongs to.
+		if (best < floor) {
+			print "below-floor|" an "|" chip " belongs to the " an \
+			    " chip family; this driver supports " flabel " and later"
+			exit 0
+		}
+		for (j = 1; j <= nfw; j++)
+			if (chip_matches(chip, fwchip[j]) && !machine_in(fwmach[j], machine)) {
+				print "no-firmware|" an "|" chip " belongs to the " \
+				    an " chip family and needs the " fwimage[j] \
+				    " firmware; only the " fwmach[j] " build carries it"
+				exit 0
+			}
+		print "supported|" an "|" chip " belongs to the " an " chip family"
+		exit 0
+	}
+	' "$(arch_floor_header)"
+}
+
+# floor_from_header: "value|name" of the floor the header declares; fails when
+# the header cannot be read or does not declare one.
+floor_from_header() {
+	_t=$(arch_floor_table) || return 1
+	_f=$(printf '%s\n' "$_t" | awk '$1 == "floor" { print $2 "|" $3; exit }')
+	[ -n "$_f" ] || return 1
+	printf '%s\n' "$_f"
+}
+
+# arch_floor_families: the chip family names the header's table has, one per
+# line.  The header is the one source of the names.
+arch_floor_families() {
+	_t=$(arch_floor_table) || return 1
+	printf '%s\n' "$_t" | awk '$1 == "arch" { print $3 }'
+}
+
+# chip_family_name NAME: NAME as a chip family of the header's table.  Prints
+# nothing when NAME is not one of them.
+#
+# A nvidia.ko older than this build answers hw.nvidia.min_architecture_name
+# with the marketing name of the generation ("Ampere").  The names this build
+# publishes are chip families, so a document that carried the old name would
+# be a document its own schema rejects.  The old names that name exactly one
+# chip family are translated here; the ones that name two ("Volta" was GV10x
+# or GV11x, "Maxwell" GM10x or GM20x, "Blackwell" GB10x or GB20x) are
+# refused: the name is left out rather than guessed.
+chip_family_name() {
+	_n=$1
+	[ -n "$_n" ] || return 0
+	for _f in $(arch_floor_families); do
+		if [ "$_f" = "$_n" ]; then
+			printf '%s\n' "$_n"
+			return 0
+		fi
+	done
+	case $_n in
+	Ampere) printf 'GA10x\n' ;;
+	Turing) printf 'TU10x\n' ;;
+	Pascal) printf 'GP10x\n' ;;
+	Ada) printf 'AD10x\n' ;;
+	Hopper) printf 'GH100\n' ;;
+	*) return 0 ;;
+	esac
+}
+
+# pci_vendors_support CHIP MACHINE: "state|architecture|reason" from the chip
+# name (first word of the pciconf device name, for example TU104) and the
+# header's tables.  A GSP image this build lacks is no-firmware.
+pci_vendors_support() {
+	if ! _t=$(arch_floor_table "$1" "$2"); then
+		printf 'unknown||the architecture table is unreadable; nvidia.ko decides when it probes\n'
+		return 0
+	fi
+	printf '%s\n' "$_t"
+}
+
+# sel_location SELECTOR: the PCI location of a pciconf selector such as
+# vgapci1@pci0:13:0:0: the part after the @, in the decimal form pciconf
+# prints.  Prints nothing for any other shape.
+sel_location() {
+	printf '%s\n' "$1" | awk '
+	{
+		s = $0; if (!sub(/^[^@]*@/, "", s)) exit
+		if (s !~ /^pci[0-9]+:[0-9]+:[0-9]+:[0-9]+$/) exit
+		print s
+	}'
+}
+
+# sel_chip SELECTOR PCICONF-LV-OUTPUT: the first word of the device name pciconf
+# -lv gives that selector (GB206 for 'GB206 [GeForce RTX 5060 Ti]'); nothing
+# when there is none.
+sel_chip() {
+	printf '%s\n' "$2" | awk -v sel="$1:" -v q="'" '
+	/^[^ \t]/ { inblk = ($1 == sel); next }
+	inblk && /^[ \t]+device[ \t]*=/ {
+		s = substr($0, index($0, q) + 1); s = substr(s, 1, index(s, q) - 1)
+		split(s, w, " "); print w[1]; exit
+	}'
+}
+
+# kernel_support VGAPCI LOCATION KERNEL-DEV KERNEL-REFUSED KERNEL-REFUSED-COUNT:
+# "state|reason" from what nvidia.ko says about this device, which it decides
+# itself.  KERNEL-DEV is "sysctl dev.nvidia" output (the attached nvidia
+# children), KERNEL-REFUSED the text of hw.nvidia.flagged, and
+# KERNEL-REFUSED-COUNT the value of hw.nvidia.flagged_count.
+# The line of hw.nvidia.flagged is "<pciconf selector> <parent name>
+# <device id> <keyword> <message>": the keyword is the fourth field, and it
+# is the only thing this build accepts; anything else is "unknown" with the
+# kernel's own message as the reason.
+kernel_support() {
+	# The verdict of the floor comes first: a GPU the floor refuses is in
+	# hw.nvidia.flagged whether or not the refusal was enforced (while
+	# hw.nvidia.enforce_floor is 0 the driver reports it and lets the
+	# device attach), and a GPU the floor refuses is not a supported GPU
+	# even when it attached.
+	if [ -n "$2" ]; then
+		_ks_ref=$(printf '%s\n' "$4" | awk -v loc="$2" '
+		$1 == loc && NF >= 5 {
+			m = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "", m)
+			print $4 "|" m; exit
+		}')
+		if [ -n "$_ks_ref" ]; then
+			case ${_ks_ref%%|*} in
+			below-floor|no-firmware|unknown|not-responding|unreadable)
+				printf '%s\n' "$_ks_ref"
+				;;
+			*)
+				printf 'unknown|%s\n' "${_ks_ref#*|}"
+				;;
+			esac
+			return 0
+		fi
+	fi
+	_ks_att=$(printf '%s\n' "$3" | awk -v v="$1" '
+	$1 ~ /^dev\.nvidia\.[0-9]+\.%parent:$/ && $2 == v { print "yes"; exit }')
+	if [ "$_ks_att" = yes ]; then
+		printf 'supported|nvidia.ko attached to it\n'
+		return 0
+	fi
+	# The kernel refused more GPUs than it lists: it says so, and the
+	# number is the size of the list (NV_ARCH_FLOOR_MAX_REFUSED).
+	_ks_lines=$(printf '%s\n' "$4" | grep -c . || true)
+	case $5 in
+	''|*[!0-9]*) ;;
+	*)
+		if [ "$5" -gt "$_ks_lines" ]; then
+			printf 'unknown|nvidia.ko refused more GPUs than hw.nvidia.flagged lists (16); see dmesg for %s: nvidia:\n' "$1"
+			return 0
+		fi
+		;;
+	esac
+	printf 'unknown|nvidia.ko has neither attached nor refused it; see dmesg | grep %s\n' "$1"
+}
+
+# gpu_support_text STATE: the verdict of a device, without the reason: the
+# reason goes on the line under it.
+gpu_support_text() {
+	case $1 in
+	supported) printf 'present, supported' ;;
+	below-floor) printf 'present, below the supported floor' ;;
+	no-firmware) printf 'present, cannot attach' ;;
+	not-responding|unreadable) printf 'present, not attaching' ;;
+	*) printf 'present, support unknown' ;;
+	esac
 }
 
 # foreign_drm DESTDIR: 0 when DESTDIR/boot/modules/drm.ko exists and our
@@ -567,11 +956,70 @@ kernel_patch_items() {
 	esac
 }
 
+# gpu_support_rows: fill $_devrows, one line per NVIDIA display device,
+# "selector|vendor|device|class|state|architecture|source|reason" (the reason
+# escaped as blk_esc does), and $_minarch ("value|name|source").  Nothing here
+# can fail preflight: a device nobody can classify is "unknown".
+gpu_support_rows() {
+	_devrows=
+	_minarch=
+	_k_on=0
+	_nvmin=$("$_sysctl" -n hw.nvidia.min_architecture 2>/dev/null) || _nvmin=
+	case $_nvmin in
+	''|*[!0-9]*) ;;
+	*) _k_on=1 ;;
+	esac
+	if [ "$_k_on" = 1 ]; then
+		_nvname=$("$_sysctl" -n hw.nvidia.min_architecture_name 2>/dev/null) || _nvname=
+		# a kernel older than this build answers with the marketing
+		# name of the generation: the document must carry a chip
+		# family, so the name is translated (chip_family_name) and
+		# an ambiguous one is left out.
+		_nvfamily=$(chip_family_name "$_nvname")
+		_minarch="$_nvmin|$_nvfamily|kernel"
+		_k_dev=$("$_sysctl" dev.nvidia 2>/dev/null) || _k_dev=
+		# hw.nvidia.flagged; a kernel older than this build calls it refused
+		_k_ref=$("$_sysctl" -n hw.nvidia.flagged 2>/dev/null) ||
+		    _k_ref=$("$_sysctl" -n hw.nvidia.refused 2>/dev/null) || _k_ref=
+		_k_count=$("$_sysctl" -n hw.nvidia.flagged_count 2>/dev/null) ||
+		    _k_count=$("$_sysctl" -n hw.nvidia.refused_count 2>/dev/null) || _k_count=
+	elif _fl=$(floor_from_header); then
+		_minarch="$_fl|header"
+	fi
+	[ -n "$_devs" ] || return 0
+	_pcv=$("$_pciconf" -lv 2>/dev/null) || _pcv=
+	while read -r _sel _v _d _c; do
+		[ -n "$_sel" ] || continue
+		_loc=$(sel_location "$_sel")
+		_chip=$(sel_chip "$_sel" "$_pcv")
+		_ps=$(pci_vendors_support "$_chip" "$_machine") || _ps='unknown||no verdict'
+		_parch=${_ps#*|}
+		_parch=${_parch%%|*}
+		if [ "$_k_on" = 1 ]; then
+			_ksp=$(kernel_support "${_sel%%@*}" "$_loc" "$_k_dev" "$_k_ref" "$_k_count")
+			_st=${_ksp%%|*}
+			_rs=${_ksp#*|}
+			_src=kernel
+		else
+			_st=${_ps%%|*}
+			_rs=${_ps#*|*|}
+			_src=pci_vendors
+		fi
+		_devrows="$_devrows$_sel|$_v|$_d|$_c|$_st|$_parch|$_src|$(blk_esc "$_rs")
+"
+	done <<EOF
+$_devs
+EOF
+}
+
 collect_preflight() {
 	setup
 	items=
+	_pciconf=$(mk_hook GB10_TEST_PCICONF pciconf) || _pciconf=pciconf
+	_sysctl=$(mk_hook GB10_TEST_SYSCTL sysctl) || _sysctl=sysctl
 	_os=$(HookOS)
 	_arch=$(hookarch)
+	_machine=$(mk_hook GB10_TEST_MACHINE_ARCH "$_arch") || _machine=$_arch
 	_run=$(running_osreldate)
 	if [ "$_os" = FreeBSD ] && { [ "$_arch" = aarch64 ] || [ "$_arch" = amd64 ]; }; then
 		add_item platform ok "FreeBSD $(uname -r) $_arch" ""
@@ -677,6 +1125,7 @@ EOF
 	# reported, and it does not fail preflight (the build needs no GPU)
 	_pcierr=0
 	_devs=$(nvidia_devices) || _pcierr=1
+	gpu_support_rows
 	if [ "$_pcierr" = 1 ]; then
 		_device="device check unavailable"
 	elif [ -n "$_devs" ]; then
@@ -692,7 +1141,8 @@ EOF
 # incompatible report in its JSON and JSONL modes.
 render_preflight() {
 	if [ "${MK_JSON:-0}" = 1 ]; then
-		printf '{\n  "schema_version": "1.0",\n  "tool": "preflight",\n'
+		printf '{\n  "schema_version": "%s", "schema_major": %s, "schema_minor": %s,\n  "tool": "preflight",\n' \
+		    "$PREFLIGHT_SCHEMA_VERSION" "$PREFLIGHT_SCHEMA_MAJOR" "$PREFLIGHT_SCHEMA_MINOR"
 		printf '  "purpose": "%s",\n' "$(json_str "${MK_PURPOSE:-application}")"
 		printf '  "metadata": {"os": "%s", "arch": "%s", "release": "%s", "osreldate": "%s", "work": "%s"},\n' \
 		    "$(json_str "$_os")" "$(json_str "$_arch")" "$(json_str "$(uname -r)")" "$(json_str "$_run")" "$(json_str "$WORK")"
@@ -707,14 +1157,31 @@ render_preflight() {
 		done
 		printf '\n  ],\n  "items": ['
 		_i=0
-		printf '%s\n' "$_devs" | while read -r _sel _v _d _c; do
+		printf '%s' "$_devrows" | while IFS='|' read -r _sel _v _d _c _st _ar _src _rs; do
 			[ -n "$_sel" ] || continue
 			[ "$_i" = 0 ] || printf ','
-			printf '\n    {"index": %s, "selector": "%s", "vendor": "%s", "device": "%s", "class": "%s"}' \
-			    "$_i" "$(json_str "$_sel")" "$_v" "$_d" "$_c"
+			if [ -n "$_ar" ]; then _arj="\"$(json_str "$_ar")\""; else _arj=null; fi
+			printf '\n    {"index": %s, "selector": "%s", "vendor": "%s", "device": "%s", "class": "%s", "support": {"state": "%s", "architecture": %s, "source": "%s", "reason": "%s"}}' \
+			    "$_i" "$(json_str "$_sel")" "$_v" "$_d" "$_c" "$_st" "$_arj" "$_src" \
+			    "$(json_str "$(blk_unesc "$_rs")")"
 			_i=$((_i + 1))
 		done
-		printf '\n  ],\n  "device": "%s",\n  "missing": %s\n}\n' "$_device" "$_missing"
+		printf '\n  ],\n'
+		if [ -n "$_minarch" ]; then
+			IFS='|' read -r _mv _mn _ms <<EOF
+$_minarch
+EOF
+			if [ -n "$_mn" ]; then
+				_mnj="\"$(json_str "$_mn")\""
+			else
+				_mnj=null
+			fi
+			printf '  "min_architecture": {"value": %s, "name": %s, "source": "%s"},\n' \
+			    "$_mv" "$_mnj" "$_ms"
+		else
+			printf '  "min_architecture": {"value": null, "name": null, "source": "unavailable"},\n'
+		fi
+		printf '  "device": "%s",\n  "missing": %s\n}\n' "$_device" "$_missing"
 	else
 		printf 'preflight: purpose=%s os=%s arch=%s work=%s\n' "${MK_PURPOSE:-application}" "$_os" "$_arch" "$WORK"
 		printf '%s' "$items" | while IFS='|' read -r _n _s _r _f; do
@@ -726,8 +1193,13 @@ render_preflight() {
 				printf 'miss  %s: %s%s\n' "$_n" "$_r" "${_f:+ (fix: $_f)}"
 			fi
 		done
-		if [ -n "$_devs" ]; then
-			printf '%s\n' "$_devs" | sed 's/^/gpu   /'
+		if [ -n "$_devrows" ]; then
+			printf '%s' "$_devrows" | while IFS='|' read -r _sel _v _d _c _st _ar _src _rs; do
+				[ -n "$_sel" ] || continue
+				printf 'gpu   %s %s %s %s: %s\n' "$_sel" "$_v" "$_d" "$_c" \
+				    "$(gpu_support_text "$_st")"
+				printf '      %s\n' "$(blk_unesc "$_rs")"
+			done
 		fi
 		if [ "$_pcierr" = 1 ]; then
 			printf 'gpu   %s: pciconf -l failed (the build and install need no GPU)\n' "$_device"
@@ -995,7 +1467,23 @@ kv_unset() {
 # runs the GPU through GSP), and nvidia_gb10_autoload in rc.conf, which the
 # installed devd rule reads before it loads nvidia-drm when an NVIDIA
 # display device appears.
+#
+# On arm64 the module of ours goes in as well: gb10smmu.ko has to answer
+# the GPU's translation requests before the nvidia driver opens the
+# device, and the mode it needs is required, so the loader configuration
+# has to carry both.  It comes first: the loader loads the modules of the
+# file in the order of the file, and the nvidia driver is loaded later, by
+# devd.  The module is only loaded on a machine that has the GB10 GPU: it
+# has nothing to program without it.  The same machine is offered the
+# 4 MiB system-memory page size (the driver's own default is PAGE_SIZE on
+# every card): it is the GB10's, so only a machine that has the GB10 is
+# configured for it.
 config_lines() {
+	if gb10smmu_wanted; then
+		printf '%s\n' "/boot/loader.conf gb10smmu_load YES" \
+		    "/boot/loader.conf gb10smmu.mode 2" \
+		    "/boot/loader.conf hw.nvidia_gb10_max_page_size 4194304"
+	fi
 	printf '%s\n' "/boot/loader.conf hw.nvidia.registry.EnableGpuFirmware 1" \
 	    "/etc/rc.conf nvidia_gb10_autoload YES"
 }
@@ -1156,36 +1644,199 @@ module_list() {
 	module_table | cut -d '|' -f 2
 }
 
+# gb10smmu.ko is ours, not NVIDIA's: it programs the SMMUv3 in front of the
+# GB10 GPU and is built from src/gb10-smmu on its own.  It is an arm64
+# thing, so it is built and installed on arm64 only.
+gb10smmu_buildable() {
+	case $(uname -m) in
+	arm64|aarch64) return 0 ;;
+	esac
+	return 1
+}
+
+# The PCI identity of the GB10 GPU: the module programs the SMMU in front
+# of that GPU and of no other device.  The identity is in the module's own
+# header, so there is one place that says it and the probe here and the
+# module cannot disagree about which device the GPU is.
+GB10_PCI_HEADER=src/gb10-smmu/gb10smmu_gpu.h
+
+# gb10_pci_id NAME: the value of a #define in the module's header, as the
+# PCI tools print it (0x10de).
+gb10_pci_id() {
+	_gp=$(sed -n "s/^#define[[:space:]]*$1[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p" \
+	    "$repo/$GB10_PCI_HEADER" 2>/dev/null | head -1)
+	[ -n "$_gp" ] || return 1
+	printf '0x%04x' "$((0x$_gp))"
+}
+
+GB10_PCI_VENDOR=$(gb10_pci_id GB10SMMU_PCI_VENDOR || true)
+GB10_PCI_DEVICE=$(gb10_pci_id GB10SMMU_PCI_DEVICE || true)
+
+# gb10_gpu_present - has this machine the GB10 GPU?
+#
+# The probe reads the PCI devices of the running machine.  A configuration
+# written for another machine (an image build) says what that machine has:
+# MK_GB10_PCI=1 for a machine with the GPU, MK_GB10_PCI=0 for one without.
+# When the variable is not given, the running machine is asked: pciconf
+# lists the PCI devices with -l and adds the details with -v, so the
+# listing is asked for with -lv.
+gb10_gpu_present() {
+	case ${MK_GB10_PCI:-} in
+	1) return 0 ;;
+	0) return 1 ;;
+	esac
+	[ -n "$GB10_PCI_VENDOR" ] && [ -n "$GB10_PCI_DEVICE" ] || return 1
+	_gp_pciconf=$(mk_hook GB10_TEST_PCICONF /usr/sbin/pciconf) ||
+		_gp_pciconf=/usr/sbin/pciconf
+	"$_gp_pciconf" -lv 2>/dev/null |
+	    grep -q "vendor=$GB10_PCI_VENDOR device=$GB10_PCI_DEVICE"
+}
+
+# gb10smmu_wanted - is the loader to load the module of ours?
+#
+# The module is loaded on arm64, but only on a machine that has the GB10
+# GPU: it has nothing to program without the GPU, and a machine that has
+# the GPU without the module answering faults the GPU's firmware.
+gb10smmu_wanted() {
+	gb10smmu_buildable || return 1
+	gb10_gpu_present || return 1
+	return 0
+}
+
+# Every module this repository installs, by the path it is installed at:
+# the ones out of the NVIDIA tree, ours (gb10smmu.ko, arm64 only), and the
+# DRM modules of ours (drm.ko and dmabuf.ko) when no other drm.ko is
+# installed.  The install list, the staged file list, the manifest and the
+# deinstall all read this one list.
+install_module_list() {
+	module_list | sed 's|.*/|/boot/modules/|'
+	if drm_wanted; then
+		printf '%s\n' "/boot/modules/drm.ko" "/boot/modules/dmabuf.ko"
+	fi
+	if gb10smmu_buildable; then
+		printf '%s\n' "/boot/modules/gb10smmu.ko"
+	fi
+}
+
 # drm_wanted: build and install our drm.ko and dmabuf.ko unless someone
 # else's drm.ko is installed.  On amd64 we never build them: FreeBSD's
 # drm-kmod packages provide the DRM module there.
 drm_wanted() {
-	_dw_arch=$(hookarch)
-	if [ "$_dw_arch" = amd64 ]; then
-		return 1
-	fi
-	! foreign_drm "$DESTDIR"
+	drm_buildable || return 1
+	! foreign_drm "${DESTDIR:-}"
 }
 
-# lld_check FILE: fail the build unless FILE was linked by LLD.  The
-# .comment section names the linker only on some hosts: older FreeBSD
-# wrote "Linker: LLD" there, while FreeBSD 16 with LLD 21.1.8 writes only
-# "FreeBSD clang version 21.1.8" (ld.lld -r and /usr/bin/ld alike).  So
-# the historic signal passes, a module linked by GNU ld never passes, and
-# when .comment says nothing about the linker the base linker this tree
-# requires decides.
+# drm_buildable: does this architecture build our DRM modules?  The answer
+# is the architecture alone.  Whether another drm.ko sits in the
+# destination is known at install time and can differ from the build
+# (a build for one DESTDIR, an install into another), so the build does
+# not ask: it builds the modules wherever they are ours to build, and
+# drm_wanted decides at install time whether they are installed.
+drm_buildable() {
+	[ "$(hookarch)" != amd64 ]
+}
+
+# lld_fix: the fix for a module the linker check refuses.  Every refusal
+# names it: "not linked by LLD" on its own is a dead end, and the person
+# who reads it has to know what to do next.
+lld_fix() {
+	printf '%s' "rebuild the module with the base toolchain: put /usr/bin ahead of /usr/local/bin in PATH (the base ld.lld is required) and run make build again"
+}
+
+# lld_linker: the absolute path of the linker this build links modules
+# with, when that linker is LLD.  The base kernel build links a module
+# with "ld" from PATH, so that is what is resolved, and the path is made
+# absolute: the record below then names the linker that ran, not the one
+# PATH happened to name.  A linker that does not report LLD is refused: a
+# module linked by GNU ld does not load on FreeBSD 16.  The reason goes to
+# stderr and the path to stdout, so a caller can say what was wrong.
+lld_linker() {
+	_llk=$(command -v ld 2>/dev/null || true)
+	if [ -z "$_llk" ]; then
+		printf '%s\n' "ld is not on PATH" >&2
+		return 1
+	fi
+	case $_llk in
+	/*) ;;
+	*)
+		printf '%s\n' "the linker $_llk is not an absolute path" >&2
+		return 1
+		;;
+	esac
+	if ! "$_llk" --version 2>/dev/null | head -n 1 | grep -q LLD; then
+		printf '%s\n' "$_llk is not LLD: put /usr/bin ahead of /usr/local/bin in PATH (the base ld.lld is required) and run make build again" >&2
+		return 1
+	fi
+	printf '%s\n' "$_llk"
+}
+
+# lld_record FILE: record that the linker this build links with linked
+# FILE.  One line per artifact: the sha256 of the artifact and the
+# absolute path of the linker that linked it.  The record is what ties an
+# artifact to the linker that produced it, so a check never has to guess
+# from the host what linked one file, and an artifact that this build did
+# not link has no record.
+#
+# The linker is the one the build pinned before it linked anything (see
+# do_build): the record names the linker that ran, not the one that happens
+# to be on PATH when the record is written.
+lld_record() {
+	_lr_f=$1
+	[ -n "${lld_provenance:-}" ] || die "the build has nowhere to record what linked $_lr_f"
+	_lr_l=${lld_linker_path:-}
+	[ -n "$_lr_l" ] || die "the build did not pin a linker for the module link: the linker has to be resolved before anything is linked (put /usr/bin ahead of /usr/local/bin in PATH, the base ld.lld is required) and run make build again"
+	_lr_h=$(sha256 -q "$_lr_f") || die "cannot read $_lr_f"
+	printf '%s %s\n' "$_lr_h" "$_lr_l" >> "$lld_provenance"
+}
+
+# lld_check FILE: fail the build unless FILE is a module LLD linked.  The
+# evidence is the build's own record of what linked it: FILE must be a
+# readable ELF relocatable, its .comment must not name another linker, and
+# the build's record must cover this exact file (its sha256) and name a
+# linker that is still there and still reports LLD.
+#
+# The .comment of the file is never the evidence that it was linked by
+# LLD: it is a part of the file that is judged, and a part of a file can be
+# edited.  A file whose .comment says "Linker: LLD" and that the build
+# recorded nothing about is refused, like every other file the build did
+# not link.
+#
+# A file that cannot be read, or that is not an ELF relocatable, is refused
+# as well: an unreadable or truncated file is not a module.  Every refusal
+# names the fix (lld_fix) and, when the comment names another linker, names
+# that linker too: the message the user reads is an action, not a dead end.
 lld_check() {
-	_lc=$(readelf -p .comment "$1" 2>/dev/null || true)
-	if printf '%s\n' "$_lc" | grep -q 'Linker: LLD'; then
-		return 0
+	_lck_f=$1
+	if [ ! -f "$_lck_f" ] || [ ! -r "$_lck_f" ]; then
+		die "$_lck_f cannot be read: a module that cannot be read is not a module. $(lld_fix)"
 	fi
-	if printf '%s\n' "$_lc" | grep -qi 'GNU ld'; then
-		die "$1 was linked by GNU ld, not by LLD"
+	if ! readelf -h "$_lck_f" 2>/dev/null | grep -q 'Relocatable file'; then
+		die "$_lck_f is not an ELF module: readelf does not read it as a relocatable file. $(lld_fix)"
 	fi
-	if /usr/bin/ld --version 2>/dev/null | grep -q LLD; then
-		return 0
+	_lck_c=$(readelf -p .comment "$_lck_f" 2>/dev/null || true)
+	# The comment names the linker that did it when it names one at all:
+	# the refusal says which linker it was, not only that it was not LLD.
+	_lck_other=$(printf '%s\n' "$_lck_c" | grep -i -m1 'GNU ld\|GNU gold\|gold\|mold\|ld\.bfd\|BFD' 2>/dev/null | sed 's/^[[:space:]]*//' || true)
+	if [ -n "$_lck_other" ]; then
+		die "$_lck_f was not linked by LLD: its comment names another linker ($_lck_other). $(lld_fix)"
 	fi
-	die "$1 was not linked by LLD"
+	# The comment does not name the linker, so the build's record is the
+	# evidence, and it is tied to this exact file.
+	if [ -z "${lld_provenance:-}" ] || [ ! -f "$lld_provenance" ]; then
+		die "$_lck_f was not linked by LLD: the build recorded no linker for it. $(lld_fix)"
+	fi
+	_lck_h=$(sha256 -q "$_lck_f") || die "cannot read $_lck_f"
+	_lck_l=$(awk -v h="$_lck_h" '$1 == h { print $2; exit }' "$lld_provenance" 2>/dev/null || true)
+	if [ -z "$_lck_l" ]; then
+		die "$_lck_f was not linked by LLD: the build recorded no linker for it. $(lld_fix)"
+	fi
+	if [ ! -x "$_lck_l" ]; then
+		die "$_lck_f was not linked by LLD: the recorded linker $_lck_l is not there. $(lld_fix)"
+	fi
+	if ! "$_lck_l" --version 2>/dev/null | head -n 1 | grep -q LLD; then
+		die "$_lck_f was not linked by LLD: the recorded linker $_lck_l does not report LLD. $(lld_fix)"
+	fi
+	return 0
 }
 
 do_build() {
@@ -1194,6 +1845,14 @@ do_build() {
 	LOGDIR=$WORK/logs/make-build
 	rm -rf -- "$LOGDIR"
 	mkdir -p -- "$LOGDIR"
+	# The linker every module is linked with: resolved once, before
+	# anything is linked, and passed to every link below (LD=).  The
+	# record the build writes names this linker, so the check can say
+	# which linker linked a file instead of reading the host's linker
+	# after the fact.
+	lld_linker_path=$(lld_linker) \
+	    || die "the module link needs LLD: put /usr/bin ahead of /usr/local/bin in PATH (the base ld.lld is required) and run make build again"
+	export LD="$lld_linker_path"
 	[ -f "$tarball" ] && [ -d "$ogkm_dir" ] || sh "$repo/scripts/fetch-sources.sh" "$WORK/sources"
 	licence_current || die "the NVIDIA driver licence in $tarball has not been accepted: the licence now required is $(licence_identity "$(licence_text_hash || true)"): run make install-prereqs ACCEPT_NVIDIA_LICENSE=1 (or on a terminal)"
 	tree_fits "$SYSDIR" || die "no kernel sources of the running kernel at $SYSDIR ($(os_version_of "$SYSDIR"), kernel $(running_osreldate)): run make install-prereqs"
@@ -1256,30 +1915,41 @@ EOF
 	build_libnvrm
 	for _ko in $(module_list); do
 		[ -f "$TREE/$_ko" ] || die "missing after the build: $TREE/$_ko"
+		lld_record "$TREE/$_ko"
 		lld_check "$TREE/$_ko"
 	done
+	# Our own module, next to the other ones: the SMMU in front of the
+	# GB10 GPU.  It is arm64 only and it is built, never loaded.
+	if gb10smmu_buildable; then
+		step gb10smmu sh "$repo/scripts/build-gb10smmu.sh"
+		[ -s "$WORK/build/gb10smmu.ko" ] || die "missing after the build: $WORK/build/gb10smmu.ko"
+		lld_check "$WORK/build/gb10smmu.ko"
+	fi
 	build_stamp > "$WORK/build/stamp"
 	note "build: OK (logs in $LOGDIR)"
 }
 
 # drm.ko and dmabuf.ko from DRMKMODDIR (only those two of drm-kmod: the
 # GPU drivers in it are not needed), objects under WORK.  They are built
-# only when drm_wanted says so; otherwise the DRM modules already
+# only where drm_buildable says so (the architecture, never the
+# destination: install decides with drm_wanted); otherwise the DRM modules already
 # installed are used (FreeBSD's drm-kmod packages on amd64, or a drm.ko
 # installed by someone else), so nothing is built, checked or copied here.
 build_drm() {
-	if ! drm_wanted; then
+	if ! drm_buildable; then
 		note "build: the packaged drm.ko is used; drm.ko and dmabuf.ko are not built here"
 		return 0
 	fi
+	[ -n "${lld_linker_path:-}" ] || die "no pinned linker for drm.ko. Put /usr/bin ahead of /usr/local/bin in PATH so the base ld.lld is found, then run make build again."
 	mkdir -p -- "$DRMOBJ"
 	step drm-obj env MAKEOBJDIRPREFIX="$DRMOBJ" /usr/bin/make -C "$DRMKMODDIR" \
-	    SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= obj
+	    LD="$lld_linker_path" SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= obj
 	step drm env MAKEOBJDIRPREFIX="$DRMOBJ" /usr/bin/make -C "$DRMKMODDIR" \
-	    SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= -j "$(sysctl -n hw.ncpu)" all
+	    LD="$lld_linker_path" SYSDIR="$SYSDIR" KMODS="dmabuf drm" WITHOUT_CTF=yes DEBUG_FLAGS= -j "$(sysctl -n hw.ncpu)" all
 	for _k in drm dmabuf; do
 		_f=$(find "$DRMOBJ" -name "$_k.ko" -type f | sed -n 1p)
 		[ -n "$_f" ] || die "build: $_k.ko not found under $DRMOBJ"
+		lld_record "$_f"
 		lld_check "$_f"
 		cp -- "$_f" "$WORK/build/$_k.ko"
 	done
@@ -1310,6 +1980,28 @@ build_stamp() {
 
 # --- test -----------------------------------------------------------------
 
+# test_skips: the tests that may skip themselves.  77 is the conventional
+# skip status, but only a test that says it skipped may use it, and only
+# one that is on this list: a test that exits 77 without saying why never
+# ran its assertions, and that is a failure, not a skip.  A test that
+# needs to skip is put on this list on purpose, so a new test cannot
+# start hiding a failure behind a skip.
+test_skips='abi_layout_test
+cuda_native_fatbin_test
+cuda_native_toolchain_test
+gpu_access_racct_test'
+
+# test_skip_ok NAME LOG: 0 when the test NAME may skip and its log says
+# that it did.  The skip line is the test's own: "skip" or "skip:" at the
+# start of a line, with the reason after it.
+test_skip_ok() {
+	_tso_n=$1
+	_tso_l=$2
+	printf '%s\n' "$test_skips" | grep -qx "$_tso_n" || return 1
+	grep -qE '^skip([:[:space:]]|$)' "$_tso_l" 2>/dev/null || return 1
+	return 0
+}
+
 do_test() {
 	setup
 	ensure_work
@@ -1321,10 +2013,12 @@ do_test() {
 	for _t in "$repo"/tests/*_test.sh; do
 		_b=$(basename "$_t" .sh)
 		_n=$((_n + 1))
-		# The exit status is what counts: 77 is the conventional skip
-		# status (autotools), so a test that skipped itself is not a
-		# failure.  The status is captured with "|| _rc=$?" because
-		# set -e would stop the run at the first non-zero test.
+		# The exit status is what counts.  77 is the conventional skip
+		# status (autotools), and it is a skip only for a test that says
+		# so: a test that exits 77 without saying it skipped never ran
+		# its assertions, and that is a failure.  The status is captured
+		# with "|| _rc=$?" because set -e would stop the run at the first
+		# non-zero test.
 		_rc=0
 		(cd "$repo" && sh "$_t") > "$_d/$_b.log" 2>&1 || _rc=$?
 		case $_rc in
@@ -1332,7 +2026,12 @@ do_test() {
 			printf 'ok    %s\n' "$_b"
 			;;
 		77)
-			printf 'skip  %s\n' "$_b"
+			if test_skip_ok "$_b" "$_d/$_b.log"; then
+				printf 'skip  %s\n' "$_b"
+			else
+				printf 'FAIL  %s (exit 77 without an approved skip: only a test on the test_skips list of scripts/make.sh may skip, and it has to print its own skip line; add %s to that list or make the test pass; log %s)\n' "$_b" "$_b" "$_d/$_b.log"
+				_fail=$((_fail + 1))
+			fi
 			;;
 		*)
 			printf 'FAIL  %s (log %s)\n' "$_b" "$_d/$_b.log"
@@ -1364,6 +2063,10 @@ stage() {
 	for _ko in $(module_list); do
 		install -m 555 -- "$TREE/$_ko" "$_m/"
 	done
+	if gb10smmu_buildable; then
+		[ -s "$WORK/build/gb10smmu.ko" ] || die "stage: $WORK/build/gb10smmu.ko is missing: run make build"
+		install -m 555 -- "$WORK/build/gb10smmu.ko" "$_m/gb10smmu.ko"
+	fi
 	if drm_wanted; then
 		install -m 555 -- "$WORK/build/drm.ko" "$_m/drm.ko"
 		install -m 555 -- "$WORK/build/dmabuf.ko" "$_m/dmabuf.ko"
@@ -1407,8 +2110,8 @@ allowed_path() {
 	case $_ap in
 	/boot/modules/drm.ko|/boot/modules/dmabuf.ko) return 0 ;;
 	/boot/modules/*)
-		# the modules of module_table, and nothing else
-		module_list | sed 's|.*/|/boot/modules/|' | grep -qxF -- "$_ap"
+		# the modules we install, and nothing else
+		install_module_list | grep -qxF -- "$_ap"
 		return ;;
 	esac
 	case ${_ap#"$_pp"} in
@@ -1419,7 +2122,7 @@ allowed_path() {
 	/share/nvrm/schema/nvrm-info-1.schema.json|/share/nvrm/schema/gpu-smi-v1.schema.json|\
 	/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
 		return 0 ;;
-	/share/man/man4/nvidia*.4|/share/man/man3/nvrm*.3)
+	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man3/nvrm*.3)
 		case ${_ap##*/} in
 		*[!A-Za-z0-9_.-]*) return 1 ;;
 		esac
@@ -1776,41 +2479,68 @@ install_next_list() {
 # a root shell and the prose of the boot-load note, all from the records.
 # The index of a step is its place in the list, so a step that comes before
 # the privileged ones moves them.
+# The records are read as data: they are printed into a pipe and read back
+# from it, never expanded by the shell.  A record holds a path the user
+# typed (a PREFIX), and a path is not a command: a substitution in it has
+# to reach the output as text, never to run.
 install_next_render() {
-	install_next_cmds=
-	install_next_root=
-	install_next_load=
-	_inr_i=0
-	_inr_lbls=
-	while IFS='|' read -r _inr_lbl _inr_cmd _inr_rs _inr_load; do
-		[ -n "$_inr_lbl" ] || continue
-		_inr_cmd=$(blk_unesc "$_inr_cmd")
-		if [ -z "$install_next_cmds" ]; then
-			install_next_cmds=$_inr_cmd
-		else
-			install_next_cmds="$install_next_cmds
-$_inr_cmd"
-		fi
-		if [ "$_inr_rs" = root ]; then
-			if [ -z "$install_next_root" ]; then
-				install_next_root=$_inr_i
-			else
-				install_next_root="$install_next_root
-$_inr_i"
-			fi
-		fi
-		if [ "$_inr_load" = load ]; then
-			if [ -z "$_inr_lbls" ]; then
-				_inr_lbls=$_inr_lbl
-			else
-				_inr_lbls="$_inr_lbls and $_inr_lbl"
-			fi
-		fi
-		_inr_i=$((_inr_i + 1))
-	done <<EOF
-$install_next_records
-EOF
-	install_next_load=$_inr_lbls
+	install_next_cmds=$(install_next_parse cmds)
+	install_next_root=$(install_next_parse root)
+	install_next_load=$(install_next_parse load)
+}
+
+# install_next_parse WHAT: one part of the next steps, read from the
+# records: the commands (cmds), the indexes of the steps that need a root
+# shell (root) or the labels of the steps the boot-time load replaces
+# (load).  The records are printed into a pipe and read from it, so the
+# shell never expands what they hold; the group after the pipe is the
+# subshell that reads them, and it prints what it read.
+install_next_parse() {
+	printf '%s\n' "$install_next_records" | {
+		_inp_cmds=
+		_inp_root=
+		_inp_lbls=
+		_inp_i=0
+		while IFS='|' read -r _inp_lbl _inp_cmd _inp_rs _inp_load; do
+			[ -n "$_inp_lbl" ] || continue
+			_inp_cmd=$(blk_unesc "$_inp_cmd")
+			case $1 in
+			cmds)
+				if [ -z "$_inp_cmds" ]; then
+					_inp_cmds=$_inp_cmd
+				else
+					_inp_cmds="$_inp_cmds
+$_inp_cmd"
+				fi
+				;;
+			root)
+				if [ "$_inp_rs" = root ]; then
+					if [ -z "$_inp_root" ]; then
+						_inp_root=$_inp_i
+					else
+						_inp_root="$_inp_root
+$_inp_i"
+					fi
+				fi
+				;;
+			load)
+				if [ "$_inp_load" = load ]; then
+					if [ -z "$_inp_lbls" ]; then
+						_inp_lbls=$_inp_lbl
+					else
+						_inp_lbls="$_inp_lbls and $_inp_lbl"
+					fi
+				fi
+				;;
+			esac
+			_inp_i=$((_inp_i + 1))
+		done
+		case $1 in
+		cmds) printf '%s' "$_inp_cmds" ;;
+		root) printf '%s' "$_inp_root" ;;
+		load) printf '%s' "$_inp_lbls" ;;
+		esac
+	}
 }
 
 # install_next_steps: the next steps, one command per line.
@@ -2117,6 +2847,9 @@ do_install() {
 	for _ko in $(module_list); do
 		[ -f "$TREE/$_ko" ] || _ok=0
 	done
+	if gb10smmu_buildable; then
+		[ -s "$WORK/build/gb10smmu.ko" ] || _ok=0
+	fi
 	[ -f "$LIBOBJ/info/nvrm-info" ] || _ok=0
 	[ -f "$LIBOBJ/gpusmi/gpu-smi" ] || _ok=0
 	if [ "$_ok" = 1 ] && [ -f "$WORK/build/stamp" ] && [ "$(build_stamp)" = "$(cat "$WORK/build/stamp")" ]; then
@@ -2523,6 +3256,9 @@ install_stage() {
 	_d=$2
 	_pfx=$3
 	_mode=${4:-root}
+	# The allow-list reads the DESTDIR to know whether somebody else's
+	# drm.ko is in the way, so it has to be the one being installed into.
+	DESTDIR=$_d
 	_own="-o root -g wheel"
 	[ "$_mode" = user ] && _own=
 	_man=$_d$STATEDIR/installed.manifest
@@ -2755,7 +3491,7 @@ EOF
 
 # kernel module names (as kldstat -n takes them) of every module we install
 module_names() {
-	module_list | while read -r _ko; do
+	install_module_list | while read -r _ko; do
 		basename "$_ko" .ko
 	done
 }
@@ -2954,6 +3690,7 @@ _configure)
 	apply_config "$2"
 	;;
 _module-list) module_list ;;
+_install-module-list) DESTDIR=$(destdir); install_module_list ;;
 _next-steps)
 	setup
 	install_next_steps

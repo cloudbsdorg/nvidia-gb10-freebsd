@@ -106,6 +106,9 @@ test_values(void)
 	K.mon_ecc_volatile = 7;
 	nvrm_rm_set_sys(&scripted);
 	ctx = must_enum();
+	/* the enumeration reads the free heap too (the device information's
+	 * vram_free): count only what the monitor asks for */
+	K.saw_fb_free = 0;
 	query(ctx, &st);
 
 	/* the newest sample of the ring, not the older one */

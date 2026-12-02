@@ -115,6 +115,10 @@ struct nvrm_bclient {
 
 static fake_dev *devs;
 static unsigned fail_nth[NVRM_FAKE_OP__COUNT];
+/* The address the fake places the next VA reservation at (0: the address
+ * the core picked).  The RM places the VA inside the VA space, so the
+ * address the core picked is not the address the caller gets. */
+static uint64_t va_place_at;
 static uint64_t n_traps, n_checked;
 static uint64_t next_serial = 1;	/* objects */
 static uint64_t next_wrapper = 1;	/* nvrm_bmem wrappers */
@@ -139,6 +143,14 @@ void
 nvrm_fake_mem_host_page(uint64_t bytes)
 {
 	host_page = bytes;
+}
+
+/* The fake places the next VA reservation at this address (0: the address
+ * the core picked). */
+void
+nvrm_fake_mem_va_place(uint64_t addr)
+{
+	va_place_at = addr;
 }
 
 /* 1 when this call of the operation is to fail. */
@@ -381,7 +393,9 @@ fk_desc_open(nvrm_bclient *c, int kind, int *fd, char *err, size_t errlen)
 	int rc;
 
 	INJECT(NVRM_FAKE_OP_DESC, err, errlen);
-	if (kind == NVRM_DESC_MAP)
+	/* A mapping descriptor is the software GPU's own node, whichever kind
+	 * it is: the fake GPU has one node for both. */
+	if (kind == NVRM_DESC_MAP || kind == NVRM_DESC_MAP_CTL)
 		*fd = dup(c->dev->fd);
 	else
 		*fd = shm_open(SHM_ANON, O_RDWR, 0600);
@@ -399,8 +413,8 @@ fk_desc_open(nvrm_bclient *c, int kind, int *fd, char *err, size_t errlen)
 		close(*fd);
 		return (NVRM_E_IO);
 	}
-	rc = kind == NVRM_DESC_MAP ? nvrm_cap_limit_desc(*fd, kind) :
-	    export_spare_limit(*fd);
+	rc = kind == NVRM_DESC_EXPORT ? export_spare_limit(*fd) :
+	    nvrm_cap_limit_desc(*fd, kind);
 	if (injected(NVRM_FAKE_OP_LIMIT))
 		rc = NVRM_E_CAPSICUM;
 	if (rc != NVRM_OK) {
@@ -414,9 +428,15 @@ fk_desc_open(nvrm_bclient *c, int kind, int *fd, char *err, size_t errlen)
 
 /* ---- VA ------------------------------------------------------------------ */
 
+/*
+ * The VA reservation.  The fake GPU takes the address the core picked: it
+ * has no RM to place it (the RM backend asks the RM, and the RM places the
+ * VA inside the space, so the address the core picked is not the address the
+ * caller gets).
+ */
 static int
-fk_va_reserve(nvrm_bclient *c, uint64_t va, uint64_t bytes, int sparse,
-    nvrm_bres **rp, char *err, size_t errlen)
+fk_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
+    nvrm_bres **rp, uint64_t *vap, char *err, size_t errlen)
 {
 	nvrm_bres *r;
 
@@ -433,13 +453,15 @@ fk_va_reserve(nvrm_bclient *c, uint64_t va, uint64_t bytes, int sparse,
 		return (NVRM_E_NOMEM);
 	}
 	r->c = c;
-	r->r->va = va;
-	r->r->bytes = bytes;
-	r->r->sparse = sparse;
+	r->r->va = va_place_at != 0 ? va_place_at : req->va;
+	r->r->bytes = req->bytes;
+	r->r->sparse = req->sparse;
 	r->r->next = c->res;
 	c->res = r->r;
 	live_res++;
 	*rp = r;
+	*vap = r->r->va;
+	va_place_at = 0;
 	return (NVRM_OK);
 }
 
@@ -493,6 +515,12 @@ fk_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	out->bytes = o->bytes;
 	out->page_size = ps;
 	out->place = a->place;
+	out->handle = o->serial;
+	/* The page kind the object has: a request of DEFAULT is the pitch
+	 * layout, which is what the fake lays the object out in. */
+	out->pte_kind = a->pte_kind == NVRM_PTE_KIND_DEFAULT ?
+	    NVRM_PTE_KIND_PITCH : a->pte_kind;
+	out->compress = a->compress;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -516,6 +544,11 @@ fk_mem_register(nvrm_bclient *c, void *addr, uint64_t bytes, nvrm_bmem **mp,
 	out->bytes = bytes;
 	out->page_size = 4096;
 	out->place = NVRM_PLACE_SYSMEM;
+	out->handle = m->serial;
+	/* Registered pages are the caller's own: they have no page kind
+	 * and no compression policy of their own. */
+	out->pte_kind = NVRM_PTE_KIND_DEFAULT;
+	out->compress = NVRM_COMPRESS_NONE;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -615,31 +648,78 @@ fk_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t length,
 }
 
 static int
-fk_map_cpu(nvrm_bmem *m, int fd, unsigned prot, void **addr, char *err,
-    size_t errlen)
+fk_map_cpu(nvrm_bmem *m, int fd, unsigned prot, uint64_t fixed, void **addr,
+    uint64_t *cookie, char *err, size_t errlen)
 {
 	void *p;
 	int pr = ((prot & NVRM_CPU_READ) ? PROT_READ : 0) |
 	    ((prot & NVRM_CPU_WRITE) ? PROT_WRITE : 0);
+	int flags = MAP_SHARED;
 
 	INJECT(NVRM_FAKE_OP_MAP_CPU, err, errlen);
-	p = mmap(NULL, m->o->bytes, pr, MAP_SHARED, fd, (off_t)m->o->off);
+	/* MAP_EXCL with MAP_FIXED: the kernel refuses an occupied range
+	 * instead of replacing what is there.  A fixed mapping must never
+	 * replace another mapping, and the check and the map are one step. */
+	if (fixed != 0)
+		flags |= MAP_FIXED | MAP_EXCL;
+	p = mmap(fixed != 0 ? (void *)(uintptr_t)fixed : NULL, m->o->bytes, pr,
+	    flags, fd, (off_t)m->o->off);
 	if (p == MAP_FAILED) {
+		if (nvrm_mmap_range_taken(fixed, errno)) {
+			/* The kernel refuses an occupied range (ENOMEM on
+			 * FreeBSD, EEXIST elsewhere) under MAP_FIXED|MAP_EXCL:
+			 * the range is taken, and the mapping that is there
+			 * stays.  Any other refusal is not about the range. */
+			snprintf(err, errlen, "fake backend: the range at "
+			    "0x%jx is already mapped or the address space is "
+			    "exhausted (errno %d)", (uintmax_t)fixed, errno);
+			return (NVRM_E_BUSY);
+		}
 		snprintf(err, errlen, "fake backend: mmap failed: %s",
 		    strerror(errno));
 		return (NVRM_E_IO);
 	}
 	*addr = p;
+	*cookie = m->serial;
 	return (NVRM_OK);
 }
 
 static int
-fk_unmap_cpu(nvrm_bmem *m, void *addr, int owner, char *err, size_t errlen)
+fk_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie, int owner, char *err,
+    size_t errlen)
 {
+	(void)cookie;
 	munmap(addr, m->o->bytes);
 	if (!owner)
 		return (NVRM_OK);
 	INJECT(NVRM_FAKE_OP_UNMAP_CPU, err, errlen);
+	return (NVRM_OK);
+}
+
+/* Replace the mapping with anonymous memory, in place: the range stays
+ * mapped and reads as zeros.  The fake has no driver to tell, so the
+ * replacement is the whole of it: the range holds anonymous memory when the
+ * call succeeds, and still holds the mapping when it does not. */
+static int
+fk_overmap_cpu(nvrm_bmem *m, const nvrm_cmap_info *cm, void *addr,
+    int *replaced, char *err, size_t errlen)
+{
+	void *p;
+
+	(void)m;
+	*replaced = 0;
+	INJECT(NVRM_FAKE_OP_OVERMAP_CPU, err, errlen);
+	p = mmap(addr, cm->length, PROT_READ | PROT_WRITE,
+	    MAP_FIXED | MAP_ANON, -1, 0);
+	if (p == MAP_FAILED) {
+		snprintf(err, errlen, "fake backend: the anonymous mapping "
+		    "failed: %s", strerror(errno));
+		return (NVRM_E_IO);
+	}
+	*replaced = 1;
+	/* The driver refuses to forget the mapping: the range is replaced
+	 * and the call fails. */
+	INJECT(NVRM_FAKE_OP_OVERMAP_CPU_REFUSED, err, errlen);
 	return (NVRM_OK);
 }
 
@@ -729,6 +809,12 @@ fk_import_fd(nvrm_bclient *c, int fd, nvrm_bmem **mp, nvrm_bmem_info *out,
 	out->bytes = o->bytes;
 	out->page_size = o->page_size;
 	out->place = o->place;
+	out->handle = o->serial;
+	/* An imported object was made elsewhere: this client made no
+	 * request for it, so it reports no page kind and no compression
+	 * policy of its own. */
+	out->pte_kind = NVRM_PTE_KIND_DEFAULT;
+	out->compress = NVRM_COMPRESS_NONE;
 	*mp = m;
 	return (NVRM_OK);
 }
@@ -779,6 +865,7 @@ const nvrm_mem_ops nvrm_fake_mem_ops = {
 	.unmap_gpu = fk_unmap_gpu,
 	.map_cpu = fk_map_cpu,
 	.unmap_cpu = fk_unmap_cpu,
+	.overmap_cpu = fk_overmap_cpu,
 	.export_fd = fk_export_fd,
 	.import_fd = fk_import_fd,
 	.host_arm64 = fk_host_arm64,

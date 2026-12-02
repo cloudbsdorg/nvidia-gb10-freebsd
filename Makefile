@@ -61,15 +61,18 @@ help:
 		"Targets (same names on every OS):" \
 		"  make help             this message (default)" \
 		"  make purpose          print REPO_PURPOSE (for machines)" \
-		"  make preflight        what is missing (JSON=1: JSON)" \
+		"  make preflight        what is missing, and whether each NVIDIA" \
+		"                        graphics card (PCI display-class device) is" \
+		"                        supported; other NVIDIA devices are not" \
+		"                        listed (JSON=1: JSON)" \
 		"  make install-prereqs  packages, NVIDIA sources (licence shown)," \
 		"                        FreeBSD and drm-kmod sources (deps," \
 		"                        install-deps: the same)" \
 		"  make configure        loader.conf and rc.conf for boot loading:" \
 		"                        shows the change, backs up, asks" \
-		"  make build            every module, libnvrm, nvrm-info" \
-		"                        (drm.ko: from drm-kmod packages on amd64;" \
-		"                        built here on arm64)" \
+		"  make build            every module, gb10smmu.ko (arm64), libnvrm," \
+		"                        nvrm-info (drm.ko: from drm-kmod packages" \
+		"                        on amd64; built here on arm64)" \
 		"  make test             the repository unit tests" \
 		"  make install          prerequisites, build if needed, then install" \
 		"  make deinstall        remove what install and configure wrote" \
@@ -98,6 +101,10 @@ help:
 		"  E2E_OS= E2E_ARCH= E2E_BACKEND=vmm|ssh E2E_SSH=user@host" \
 		"  E2E_REPO_URL=     the test-install machine and source" \
 		"  E2E_REF=          ref to test (default: checkout HEAD)" \
+		"  MK_GB10_PCI=1     the machine this is configured for has the" \
+		"                        NVIDIA GB10 GPU" \
+		"  MK_GB10_PCI=0     it has none (not set: the running machine" \
+		"                        is asked)" \
 		"" \
 		"Environment: DESTDIR and PREFIX may come from the environment;" \
 		"YES, ASSUME_YES and the licence settings never do (only the command line)." \

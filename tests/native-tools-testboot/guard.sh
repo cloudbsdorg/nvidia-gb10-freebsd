@@ -874,3 +874,40 @@ guard_copyout_dataset()
 	echo "pass copy-out $_co is on $_ds, outside the boot environment root(s)$_roots"
 	return 0
 }
+
+# guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K).  The directory holds SHA256.txt, one line
+# "SHA256 (relative/path) = <64 hex>" for every file; a path is relative and stays inside the directory; the list
+# names lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe; every file listed exists, equals its hash
+# and is a FreeBSD-branded ELF.  On success it prints the listed paths, one per line, and returns 0; otherwise it
+# prints "error <what is wrong>" and returns 1 (a list that is not readable, 2).
+guard_nvk_stage()
+{
+	_nd=$1; _nl=$_nd/SHA256.txt
+	[ -r "$_nl" ] || { echo "error no readable hash list $_nl"; return 2; }
+	_np=$(awk '$1 == "SHA256" && NF == 4 && $3 == "=" { print $2 }' "$_nl" | sed -n 's/^(\(.*\))$/\1/p')
+	_nlines=$(grep -c '^SHA256 (' "$_nl")
+	[ -n "$_np" ] && [ "$(printf '%s\n' "$_np" | grep -c .)" = "$_nlines" ] \
+	    || { echo "error $_nl has a line that is not SHA256 (path) = <64 hex>, or no line"; return 1; }
+	# one path per line, read as it is: an unquoted "for _f in $_np" would split a name at a blank and expand a "*"
+	# against the caller's working directory (the here-document keeps the loop in this shell, so return works)
+	while IFS= read -r _f; do
+		case $_f in /* | ../* | */../* | */.. | ..) echo "error $_nl lists $_f: a path must be relative and stay inside the build"; return 1 ;; esac
+		_h=$(_gn=$_f awk '$1 == "SHA256" && $2 == "(" ENVIRON["_gn"] ")" && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4 }' "$_nl")
+		[ "$(printf '%s\n' "$_h" | grep -c .)" = 1 ] || { echo "error $_nl has no single full sha256 for $_f"; return 1; }
+		[ -f "$_nd/$_f" ] || { echo "error missing $_nd/$_f"; return 1; }
+		# a path that is only lexically inside the build can leave it through a symbolic link (a file, or a
+		# directory of the path): the file read, hashed and installed must be the one inside the build
+		_gr=$(realpath "$_nd/$_f" 2> /dev/null); _gb=$(realpath "$_nd" 2> /dev/null)
+		case $_gr in "$_gb"/*) ;; *) echo "error $_nd/$_f resolves to ${_gr:-nothing}, outside the build"; return 1 ;; esac
+		[ "$(sha256 -q "$_nd/$_f")" = "$_h" ] || { echo "error $_nd/$_f differs from the list"; return 1; }
+		_e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; }
+	done <<EOF
+$_np
+EOF
+	for _need in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+		printf '%s\n' "$_np" | grep -qx "$_need" || { echo "error $_nl does not list $_need"; return 1; }
+	done
+	printf '%s\n' "$_np"
+	return 0
+}
+

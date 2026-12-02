@@ -20,6 +20,7 @@
 #include <sys/user.h>
 
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stddef.h>
@@ -112,6 +113,62 @@ test_va_basic(void)
 	nvrm_va_destroy(NULL);
 }
 
+/*
+ * The allocator takes a range a backend placed for us: the address the RM
+ * chose is not the address the core picked.  Every shape of the range is
+ * covered: the whole of an extent, its head, its tail, a range inside it,
+ * and the ranges that are not free.
+ */
+static void
+test_va_take(void)
+{
+	nvrm_va *va;
+	uint64_t a;
+
+	/* nothing to take, and a range that wraps */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_va_take(va, UINT64_MAX - 1, 4), NVRM_E_INVAL);
+	/* a range outside the space */
+	CHECK_EQ(nvrm_va_take(va, 0x30000, 0x1000), NVRM_E_RANGE);
+	/* a range with a hole in it: the middle is used */
+	CHECK_EQ(nvrm_va_alloc(va, 0x1000, 0x1000, 1, 0x4000, &a), NVRM_OK);
+	CHECK_EQ(nvrm_va_take(va, 0x2000, 0x4000), NVRM_E_RANGE);
+	nvrm_va_destroy(va);
+
+	/* the whole of an extent: the extent goes */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_alloc(va, 0x1000, 0x1000, 1, 0x2000, &a), NVRM_OK);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0x1000), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1000 - 0x1000);
+	nvrm_va_destroy(va);
+
+	/* the head of an extent: the part before the range stays free */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x2800, 0x1d800), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1800);
+	nvrm_va_destroy(va);
+
+	/* the tail of an extent: the part after the range stays free */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x1000, 0x1800), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 1);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1800);
+	nvrm_va_destroy(va);
+
+	/* a range inside one extent: the extent is split in two */
+	va = nvrm_va_new(0x1000, 0x20000);
+	CHECK_EQ(nvrm_va_take(va, 0x8000, 0x1000), NVRM_OK);
+	CHECK_EQ(nvrm_va_extents(va), 2);
+	CHECK_EQ(nvrm_va_free_bytes(va), 0x1f000 - 0x1000);
+	/* the allocator cannot allocate the memory for the split */
+	fail_calloc_at(1);
+	CHECK_EQ(nvrm_va_take(va, 0x1a000, 0x1000), NVRM_E_NOMEM);
+	fail_calloc_at(0);
+	nvrm_va_destroy(va);
+}
 static void
 test_va_fixed_and_free(void)
 {
@@ -335,7 +392,7 @@ open_client(unsigned flags, unsigned map_slots, unsigned export_slots)
 static nvrm_mem *
 alloc_mem(nvrm_client *cl, int kind, uint64_t bytes, uint64_t page_size)
 {
-	nvrm_mem_params p = { 0, (uint32_t)kind, 0, 0, bytes, 0, page_size };
+	nvrm_mem_params p = { 0, (uint32_t)kind, 0, 0, bytes, 0, page_size, 0, 0 };
 	nvrm_mem *m = NULL;
 
 	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_OK);
@@ -477,13 +534,13 @@ test_client_open(void)
 	o = (nvrm_open_opts){ sizeof(o), NVRM_OPEN_ALLOW_MAP, 0, 2 };
 	CHECK_EQ(nvrm_client_open(d, &o, &cl, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(stats_get(cl, &st), NVRM_OK);
-	CHECK_EQ(st.spare_descriptors, NVRM_MAP_SLOTS_DEFAULT + 2);
+	CHECK_EQ(st.spare_descriptors, NVRM_MAP_SLOTS_DEFAULT * 2 + 2);
 	nvrm_client_close(cl);
 	st.size = sizeof(st);
 	o = (nvrm_open_opts){ 0, NVRM_OPEN_ALLOW_MAP, 3, 0 };
 	CHECK_EQ(nvrm_client_open(d, &o, &cl, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(stats_get(cl, &st), NVRM_OK);
-	CHECK_EQ(st.spare_descriptors, 3 + NVRM_EXPORT_SLOTS_DEFAULT);
+	CHECK_EQ(st.spare_descriptors, 3 * 2 + NVRM_EXPORT_SLOTS_DEFAULT);
 	nvrm_client_close(cl);
 	/* a pool bigger than one growth step (8 descriptors) */
 	o = (nvrm_open_opts){ 0, NVRM_OPEN_ALLOW_MAP, 20, 0 };
@@ -806,7 +863,7 @@ test_alloc(void)
 	nvrm_client_close(cl);
 	teardown();
 
-	/* a GPU the generation table does not know: only 4 KiB pages */
+	/* a GPU the chip family table does not know: only 4 KiB pages */
 	setup("unknown", "amd64");
 	cl = open_client(0, 0, 0);
 	p = (nvrm_mem_params){ 0, NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 64 * KiB };
@@ -1129,9 +1186,14 @@ test_cpu_map(void)
 	CHECK(addr != NULL);
 	nvrm_mem_info_get(m, &mi);
 	CHECK_EQ(mi.cpu_mapped, 1);
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr2), NVRM_E_BUSY);
+	/* a second mapping of the same object is allowed */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr2), NVRM_OK);
+	CHECK(addr2 != addr);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mapped, 1);
+	CHECK_EQ(mi.cpu_mappings, 2);
 	stats_get(cl, &st);
-	CHECK_EQ(st.live_cpu_maps, 1);
+	CHECK_EQ(st.live_cpu_maps, 2);
 	/* the accessors: bounds, and the bytes arrive */
 	fill(buf, sizeof(buf), 3);
 	CHECK_EQ(nvrm_mem_write(m, 5, buf, 4096), NVRM_OK);
@@ -1148,6 +1210,7 @@ test_cpu_map(void)
 	CHECK_EQ(map_gpu(m, va, 0, 0, 0), NVRM_OK);
 	CHECK_EQ(nvrm_fake_gpu_access(cl, va + 5, back, 4096, 0), 0);
 	CHECK(memcmp(buf, back, 4096) == 0);
+	/* the unmap removes every mapping of the object */
 	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
 	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_E_INVAL);
 	stats_get(cl, &st);
@@ -1165,14 +1228,16 @@ test_cpu_map(void)
 	CHECK_EQ(st.live_gpu_maps, 0);
 
 	/* two descriptors were pre-opened (map_slots 2): a third mapping is opened on
-	 * demand when the process is not in capability mode, and refused when it is */
+	 * demand when the process is not in capability mode, and refused when it is.
+	 * The two mappings are of system memory, so they took the control-device
+	 * descriptors; the device-node ones are all left, and the export one. */
 	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	m2 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	m3 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
 	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_OK);
 	CHECK_EQ(nvrm_mem_map_cpu(m2, NVRM_CPU_READ, &addr), NVRM_OK);
 	stats_get(cl, &st);
-	CHECK_EQ(st.spare_descriptors, 1);	/* only the export one is left */
+	CHECK_EQ(st.spare_descriptors, 3);	/* the export one and the two of the node */
 	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ, &addr), NVRM_OK);	/* opened on demand */
 	nvrm_mem_unmap_cpu(m3);
 	capmode = 1;
@@ -1904,6 +1969,13 @@ test_release_failures(void)
 	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
 	CHECK_EQ(nvrm_mem_unmap_cpu(m3), NVRM_E_RM);
 	CHECK_EQ(failed_releases(cl), 6);
+	/* the contract: a refused unmap still removed the mapping from the
+	 * caller's address space (no page of the range is mapped) */
+	{
+		char vec[16];
+
+		CHECK(mincore(cpu, 4096, vec) != 0 && errno == ENOMEM);
+	}
 	CHECK_EQ(nvrm_mem_info_get(m3, &mi), NVRM_OK);
 	CHECK_EQ(mi.cpu_mapped, 0);
 	stats_get(cl, &st);
@@ -2196,8 +2268,16 @@ test_fork_child(void)
 	CHILD_DENIED(nvrm_mem_import_fd(cl, fd, &x));
 	CHECK_EQ(stats_get(cl, &st), NVRM_OK);
 	CHECK_EQ(st.spare_descriptors, spare);
+	/* the overmap would tell the driver to forget the parent's mapping */
+	CHILD_DENIED(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)p, 0));
 	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
 	CHILD_DENIED(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &p));
+	{
+		nvrm_cpu_map_params mp = { sizeof(mp) };
+
+		mp.prot = NVRM_CPU_READ;
+		CHILD_DENIED(nvrm_mem_map_cpu_at(m, &mp, &p));
+	}
 #undef CHILD_DENIED
 	CHECK_EQ(nvrm_mem_unmap_gpu(m, va), NVRM_OK);
 	nvrm_mem_free(unmapped);
@@ -2468,12 +2548,912 @@ test_close_with_channel(void)
 	teardown();
 }
 
+/*
+ * The backend places the reservation at another address (the RM places the
+ * VA inside the VA space, the way NVIDIA's own kernel client has it done):
+ * the address the backend is given is the address the caller gets, and the
+ * core takes it.  A backend that places it outside the VA space cannot be
+ * followed: the reservation goes back and the call fails.
+ */
+static void
+test_va_placed(void)
+{
+	nvrm_va_params p = { 0, 0, 0x1000, 0, 0 };
+	nvrm_client *cl;
+	uint64_t va;
+	unsigned live;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	live = bstats().reservations;
+	/* the fake places the reservation at another address */
+	nvrm_fake_mem_va_place(0x30000);
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_OK);
+	CHECK_EQ(va, 0x30000);
+	CHECK_EQ(bstats().reservations, live + 1);
+	CHECK_EQ(nvrm_va_release(cl, va), NVRM_OK);
+	CHECK_EQ(bstats().reservations, live);
+	/* the fake places it outside the VA space: the reservation goes back */
+	nvrm_fake_mem_va_place(0x1000);
+	CHECK_EQ(nvrm_va_reserve(cl, &p, &va), NVRM_E_RANGE);
+	CHECK_EQ(bstats().reservations, live);
+	CHECK(strstr(nvrm_client_errmsg(cl), "not in the VA space") != NULL);
+	/* the refused call released the client's lock: the client works
+	 * (a call that kept it would block here for good) */
+	{
+		nvrm_client_stats st = { sizeof(st) };
+
+		CHECK_EQ(nvrm_client_stats_get(cl, &st), NVRM_OK);
+	}
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/*
+ * A caller built against NVRM_1.3 passes the size of nvrm_mem_params up to
+ * pte_kind: the members it does not have are 0, so the object has the
+ * default page kind and no compression.  A size in between is refused.
+ */
+static void
+test_alloc_v13_params(void)
+{
+	nvrm_mem_params p = { .kind = NVRM_MEM_SYSMEM, .bytes = 4096 };
+	nvrm_mem_info mi = { .size = sizeof(mi) };
+	nvrm_client *cl;
+	nvrm_mem *m = NULL;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	p.size = offsetof(nvrm_mem_params, pte_kind);
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_OK);
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(mi.pte_kind, NVRM_PTE_KIND_PITCH);
+	CHECK_EQ(mi.compress_policy, NVRM_COMPRESS_NONE);
+	nvrm_mem_free(m);
+	p.size = offsetof(nvrm_mem_params, pte_kind) + 4;
+	m = NULL;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m), NVRM_E_INVAL);
+	CHECK(m == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "NVRM_2.0 size") != NULL);
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/*
+ * A caller built against NVRM_2.0 has a structure that ends at pte_kind and
+ * may leave size 0.  The library must not read the members past that size: the
+ * bytes after the caller's structure are poisoned here (an out-of-range page
+ * kind and compression), and a size of 0 must still allocate, with the
+ * default page kind and no compression.  The same bytes in a structure that
+ * says it has the grown members are refused, and the message names the
+ * values the library accepts.
+ */
+static void
+test_alloc_size_zero_is_old_structure(void)
+{
+	struct {
+		nvrm_mem_params	p;
+		uint32_t	pad;
+	} buf;
+	nvrm_mem_info mi = { .size = sizeof(mi) };
+	nvrm_client *cl;
+	nvrm_mem *m = NULL;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	memset(&buf, 0, sizeof(buf));
+	buf.p.kind = NVRM_MEM_SYSMEM;
+	buf.p.bytes = 4096;
+	buf.p.pte_kind = 0xffffffffU;	/* what lies past a 2.0 structure */
+	buf.p.compress = 0xffffffffU;
+	buf.p.size = 0;
+	CHECK_EQ(nvrm_mem_alloc(cl, &buf.p, &m), NVRM_OK);
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(mi.pte_kind, NVRM_PTE_KIND_PITCH);
+	CHECK_EQ(mi.compress_policy, NVRM_COMPRESS_NONE);
+	nvrm_mem_free(m);
+	m = NULL;
+	buf.p.size = sizeof(buf.p);
+	CHECK_EQ(nvrm_mem_alloc(cl, &buf.p, &m), NVRM_E_INVAL);
+	CHECK(m == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "page kind 4294967295") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "(0 to 3)") != NULL);
+	buf.p.pte_kind = NVRM_PTE_KIND_PITCH;
+	CHECK_EQ(nvrm_mem_alloc(cl, &buf.p, &m), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "compression 4294967295") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "(0 to 2)") != NULL);
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/* The message of one client survives the message of another on one thread. */
+static void
+test_errmsg_per_client(void)
+{
+	nvrm_mem_params bad = { .kind = 99, .bytes = 4096 };
+	nvrm_mem *m = NULL;
+	nvrm_client *a, *b;
+	const char *ma, *mb;
+
+	setup("discrete", NULL);
+	a = open_client(0, 0, 0);
+	b = open_client(0, 0, 0);
+	CHECK_EQ(nvrm_mem_alloc(a, &bad, &m), NVRM_E_INVAL);
+	bad.kind = NVRM_MEM_SYSMEM;
+	bad.bytes = 0;
+	CHECK_EQ(nvrm_mem_alloc(b, &bad, &m), NVRM_E_INVAL);
+	ma = nvrm_client_errmsg(a);
+	mb = nvrm_client_errmsg(b);
+	CHECK(ma != mb);
+	CHECK(strstr(ma, "the kind is not VRAM or SYSMEM") != NULL);
+	CHECK(strstr(mb, "the size is zero") != NULL);
+	nvrm_client_close(a);
+	nvrm_client_close(b);
+	teardown();
+}
+
+/*
+ * The client's message belongs to the most recent call on the client, made by
+ * any thread; what a thread gets from nvrm_client_errmsg() is a copy in a
+ * buffer of its own (nvrm_client_errmsg(3)).  Thread A fails and reads; thread
+ * B then succeeds and reads: B's line is empty (the most recent call
+ * succeeded), A's copy is still the failure's (B did not touch A's buffer),
+ * the two copies are two buffers, and A reading again gets the most recent
+ * call's line, which is empty.
+ */
+typedef struct mline_arg {
+	nvrm_client		*cl;
+	pthread_barrier_t	*bar;
+	const char		*seen;
+	char			first[160];
+} mline_arg;
+
+static void *
+mline_a_thread(void *arg)
+{
+	mline_arg *a = arg;
+	nvrm_mem_params bad = { .kind = 99, .bytes = 4096 };
+	nvrm_mem *m = NULL;
+
+	CHECK_EQ(nvrm_mem_alloc(a->cl, &bad, &m), NVRM_E_INVAL);
+	a->seen = nvrm_client_errmsg(a->cl);
+	snprintf(a->first, sizeof(a->first), "%s", a->seen);
+	(void)pthread_barrier_wait(a->bar);	/* A has read */
+	(void)pthread_barrier_wait(a->bar);	/* B has succeeded and read */
+	CHECK_STR(a->seen, a->first);	/* B did not touch A's copy */
+	CHECK_STR(nvrm_client_errmsg(a->cl), "");	/* a new read is the latest call's */
+	return (NULL);
+}
+
+static void
+test_errmsg_threads(void)
+{
+	nvrm_client *cl;
+	pthread_barrier_t bar;
+	pthread_t ta;
+	mline_arg a;
+	nvrm_mem *m;
+	const char *mb;
+
+	setup("discrete", NULL);
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(pthread_barrier_init(&bar, NULL, 2), 0);
+	a = (mline_arg){ .cl = cl, .bar = &bar };
+	CHECK_EQ(pthread_create(&ta, NULL, mline_a_thread, &a), 0);
+	(void)pthread_barrier_wait(&bar);
+	CHECK(strstr(a.first, "the kind is not VRAM or SYSMEM") != NULL);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	mb = nvrm_client_errmsg(cl);
+	CHECK_STR(mb, "");		/* the most recent call succeeded */
+	CHECK(mb != a.seen);		/* two threads, two buffers */
+	(void)pthread_barrier_wait(&bar);
+	CHECK_EQ(pthread_join(ta, NULL), 0);
+	nvrm_mem_free(m);
+	CHECK_EQ(pthread_barrier_destroy(&bar), 0);
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/*
+ * The extended mapping calls: a CPU mapping at a chosen address, a second
+ * mapping of an object, the overmap of a client mapping and the unmap of a
+ * range of GPU addresses.
+ */
+
+/*
+ * The parameters of the CPU mapping call are checked, a mapping is made at
+ * a fixed address of the caller's own and the mapping made by the call is
+ * unmapped again by its address.  The mapping at the fixed address is left
+ * mapped: the caller needs it.
+ */
+static void *
+test_map_cpu_at_params(nvrm_client *cl, nvrm_mem *m)
+{
+	nvrm_cpu_map_params mp = { sizeof(mp) };
+	nvrm_mem_info mi = { sizeof(mi) };
+	nvrm_client_stats st = { sizeof(st) };
+	void *addr, *area, *fixed;
+
+	/* the parameters of the call are checked */
+	mp.size = 1;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_INVAL);
+	mp.size = sizeof(mp);
+	mp.reserved[0] = 1;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_INVAL);
+	mp.reserved[0] = 0;
+	mp.prot = NVRM_CPU_READ | NVRM_CPU_WRITE;
+	/* a fixed address that is not a multiple of the page size */
+	mp.fixed = 0x1001;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_INVAL);
+	/* a fixed address that is already mapped */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &addr),
+	    NVRM_OK);
+	mp.fixed = (uint64_t)(uintptr_t)addr & ~(uint64_t)4095;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_BUSY);
+	/* the message says what the caller can do about it */
+	CHECK(strstr(nvrm_client_errmsg(cl), "overlaps") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "choose") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "fixed = 0") != NULL);
+	/* an address above the user address space is refused by the kernel for
+	 * another reason than an occupied range: not BUSY */
+	mp.fixed = 1ULL << 62;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_IO);
+	CHECK(strstr(nvrm_client_errmsg(cl), "mmap failed") != NULL);
+	mp.fixed = (uint64_t)(uintptr_t)addr & ~(uint64_t)4095;
+	/* the mapping that is there is untouched */
+	memset(addr, 0x5a, 4096);
+	CHECK_EQ(((unsigned char *)addr)[0], 0x5a);
+
+	/* a mapping at a fixed address of its own */
+	area = mmap(NULL, 8192, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(area != MAP_FAILED);
+	munmap(area, 8192);
+	mp.fixed = (uint64_t)(uintptr_t)area;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_OK);
+	CHECK_EQ((uint64_t)(uintptr_t)fixed, mp.fixed);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 2);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 2);
+
+	/* the unmap of one mapping, by its address */
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr), NVRM_OK);
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr),
+	    NVRM_E_INVAL);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 1);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 1);
+	return (fixed);
+}
+
+/*
+ * A fixed address never replaces another mapping.  The range is refused
+ * with NVRM_E_BUSY, the mapping that is there keeps its bytes, and the
+ * message says what the caller can do about it.
+ */
+static void
+test_fixed_busy(nvrm_client *cl)
+{
+	nvrm_cpu_map_params mp = { sizeof(mp) };
+	nvrm_mem *m;
+	uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+	void *area, *addr;
+
+	/* two pages of the caller's own */
+	area = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(area != MAP_FAILED);
+	munmap(area, 2 * page);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 2 * page, 0);
+
+	/* only the second page of the range is taken */
+	mp.prot = NVRM_CPU_READ | NVRM_CPU_WRITE;
+	mp.fixed = (uint64_t)(uintptr_t)area;
+	CHECK(mmap((void *)(uintptr_t)((char *)area + page), page,
+	    PROT_READ | PROT_WRITE, MAP_FIXED | MAP_ANONYMOUS, -1, 0) !=
+	    MAP_FAILED);
+	memset((void *)(uintptr_t)((char *)area + page), 0x5a, page);
+
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &addr), NVRM_E_BUSY);
+	CHECK(strstr(nvrm_client_errmsg(cl), "overlaps") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "choose") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "fixed = 0") != NULL);
+	/* the page that was there is untouched */
+	CHECK_EQ(((unsigned char *)(uintptr_t)((char *)area + page))[0], 0x5a);
+	munmap((void *)(uintptr_t)((char *)area + page), page);
+	nvrm_mem_free(m);
+}
+
+/*
+ * The backend maps a fixed address atomically: the kernel refuses an
+ * occupied range instead of replacing what is there.  This is what keeps
+ * two clients from taking the same address.
+ */
+static void
+test_fixed_atomic(nvrm_client *cl)
+{
+	nvrm_client *cl2;
+	nvrm_mem *m, *m2;
+	nvrm_cpu_map_params mp = { sizeof(mp) };
+	uint64_t cookie = 0;
+	char err[160];
+	void *area, *addr, *addr2;
+	int fd;
+
+	area = mmap(NULL, 8192, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(area != MAP_FAILED);
+	munmap(area, 8192);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
+	mp.prot = NVRM_CPU_READ | NVRM_CPU_WRITE;
+	mp.fixed = (uint64_t)(uintptr_t)area;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &addr), NVRM_OK);
+	memset(addr, 0x5a, 8192);
+
+	/* the backend itself refuses an occupied range */
+	cl2 = open_client(NVRM_OPEN_ALLOW_MAP, 1, 1);
+	m2 = alloc_mem(cl2, NVRM_MEM_SYSMEM, 8192, 0);
+	CHECK_EQ(cl2->mops->desc_open(cl2->bc, NVRM_DESC_MAP, &fd, err,
+	    sizeof(err)), NVRM_OK);
+	CHECK_EQ(cl2->mops->map_cpu(m2->b, fd,
+	    NVRM_CPU_READ | NVRM_CPU_WRITE, mp.fixed, &addr2, &cookie, err,
+	    sizeof(err)), NVRM_E_BUSY);
+	close(fd);
+	/* the mapping that is there keeps its bytes */
+	CHECK_EQ(((unsigned char *)addr)[0], 0x5a);
+	CHECK_EQ(((unsigned char *)addr)[8191], 0x5a);
+	nvrm_mem_free(m2);
+	nvrm_client_close(cl2);
+	nvrm_mem_free(m);
+}
+
+/* The overmap of a client mapping: the range stays mapped and reads as
+ * zeros. */
+static void
+test_overmap_cpu(nvrm_client *cl, nvrm_mem *m, void *fixed)
+{
+	nvrm_mem_info mi = { sizeof(mi) };
+	nvrm_client_stats st = { sizeof(st) };
+	uint8_t buf[4096];
+	char vec[64];
+	size_t i;
+
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed, 1),
+	    NVRM_E_INVAL);		/* not the range of the mapping */
+	/* the exact boundary: the length of the mapping less one and plus
+	 * one are refused too, and the refusal leaves the mapping alone (the
+	 * driver forgets a mapping whole: no part of one is replaced) */
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK(mi.bytes > 1);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed,
+	    mi.bytes - 1), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed,
+	    mi.bytes + 1), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(mi.cpu_mappings, 1);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, 0x1234, 0), NVRM_E_INVAL);
+	/* the range holds a pattern before the overmap */
+	memset(fixed, 0x5a, sizeof(buf));
+	/* the exact length of the mapping (the whole object here) is taken */
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)fixed, mi.bytes),
+	    NVRM_OK);
+	/* and zeros after it: the range was replaced, not left alone */
+	for (i = 0; i < sizeof(buf); i++)
+		if (((uint8_t *)fixed)[i] != 0)
+			break;
+	CHECK_EQ(i, sizeof(buf));
+	/* and the range is usable */
+	memset(fixed, 0x3c, sizeof(buf));
+	CHECK_EQ(((uint8_t *)fixed)[0], 0x3c);
+	CHECK_EQ(((uint8_t *)fixed)[sizeof(buf) - 1], 0x3c);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 0);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 0);
+	/* the range is still mapped: it is the caller's now */
+	CHECK(mincore(fixed, sizeof(buf), vec) == 0);
+	munmap(fixed, 8192);
+}
+
+/* A refused overmap leaves the mapping alone. */
+static void
+test_overmap_cpu_fail(nvrm_client *cl, nvrm_mem *m)
+{
+	nvrm_mem_info mi = { sizeof(mi) };
+	void *addr;
+
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_OK);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_OVERMAP_CPU, 1);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)addr, 0),
+	    NVRM_E_RM);
+	nvrm_fake_mem_fail_clear();
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 1);
+	/* the fake refuses an overmap it cannot make */
+	{
+		char err[128];
+		int replaced = 0;
+
+		nvrm_cmap_info ci = { .fd = -1, .prot = NVRM_CPU_READ,
+		    .length = 4096 };
+
+		CHECK_EQ(cl->mops->overmap_cpu(m->b, &ci, (void *)0x1001,
+		    &replaced, err, sizeof(err)), NVRM_E_IO);
+		CHECK_EQ(replaced, 0);
+	}
+	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
+}
+
+/*
+ * An overmap that replaces the range and then fails: the range is not the
+ * object's any more, so the record of the mapping goes with it.  A later
+ * unmap must not take the caller's memory away.
+ */
+static void
+test_overmap_cpu_replaced(nvrm_client *cl, nvrm_mem *m)
+{
+	nvrm_mem_info mi = { sizeof(mi) };
+	char vec[64];
+	void *addr;
+
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &addr),
+	    NVRM_OK);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_OVERMAP_CPU_REFUSED, 1);
+	CHECK_EQ(nvrm_mem_overmap_cpu(m, (uint64_t)(uintptr_t)addr, 0),
+	    NVRM_E_RM);
+	nvrm_fake_mem_fail_clear();
+	/* the record of the mapping is gone: the range is the caller's */
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 0);
+	/* and the range is still mapped, with anonymous memory in it */
+	CHECK(mincore(addr, 4096, vec) == 0);
+	CHECK_EQ(((unsigned char *)addr)[0], 0);
+	munmap(addr, 4096);
+}
+
+/* The unmap of a range of GPU addresses. */
+static void
+test_unmap_gpu_range(nvrm_client *cl)
+{
+	nvrm_client_stats st = { sizeof(st) };
+	nvrm_mem *m2;
+	uint64_t va, va2;
+
+	va = reserve(cl, 1 * MiB, 0, 0);
+	va2 = reserve(cl, 1 * MiB, 0, 0);
+	m2 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	CHECK_EQ(map_gpu(m2, va, 0, 0, 0), NVRM_OK);
+	CHECK_EQ(map_gpu(m2, va2, 0, 0, 0), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 2);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va, 0), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, UINT64_MAX, 2), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va, 4096), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 1);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va2, 4096), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 0);
+
+	/* a mapping that lies below the range is left alone */
+	CHECK_EQ(map_gpu(m2, va, 0, 0, 0), NVRM_OK);
+	CHECK_EQ(map_gpu(m2, va2, 0, 0, 0), NVRM_OK);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va2 + 4096, 4096), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 2);
+	/* a refused unmap stops the call and says so */
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_GPU, 1);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va, 4096), NVRM_E_RM);
+	nvrm_fake_mem_fail_clear();
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 2);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va, 4096), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 1);
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va2, 4096), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 0);
+}
+
+/*
+ * A mapping that only partly overlaps the range is removed in full: the
+ * driver maps whole objects.  A range of one byte inside the mapping is
+ * enough.
+ */
+static void
+test_unmap_gpu_range_partial(nvrm_client *cl)
+{
+	nvrm_client_stats st = { sizeof(st) };
+	nvrm_mem *m;
+	uint64_t va;
+
+	va = reserve(cl, 1 * MiB, 0, 0);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
+	CHECK_EQ(map_gpu(m, va, 0, 0, 0), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 1);
+	/* one byte, one byte into the mapping */
+	CHECK_EQ(nvrm_mem_unmap_gpu_range(cl, va + 1, 1), NVRM_OK);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_gpu_maps, 0);
+	nvrm_mem_free(m);
+}
+
+/* More mappings: the list of the mappings is walked. */
+static void
+test_map_list(nvrm_mem *m)
+{
+	nvrm_mem_info mi = { sizeof(mi) };
+	void *addr3, *addr4, *addr5;
+
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr3), NVRM_OK);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr4), NVRM_OK);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr5), NVRM_OK);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mappings, 3);
+	/* the second mapping is found by walking the list */
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr4), NVRM_OK);
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr4),
+	    NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr3), NVRM_OK);
+	CHECK_EQ(nvrm_mem_unmap_cpu_at(m, (uint64_t)(uintptr_t)addr5), NVRM_OK);
+}
+
+/* A fixed address that is too high, and the record of the mapping that
+ * cannot be made: the mapping is given back. */
+static void
+test_map_cpu_refused(nvrm_client *cl, nvrm_mem *m)
+{
+	nvrm_cpu_map_params mp = { sizeof(mp) };
+	nvrm_client_stats st = { sizeof(st) };
+	void *addr, *fixed;
+
+	/* a fixed address that is too high */
+	mp.prot = NVRM_CPU_READ | NVRM_CPU_WRITE;
+	mp.fixed = UINT64_MAX - 4095;
+	CHECK_EQ(nvrm_mem_map_cpu_at(m, &mp, &fixed), NVRM_E_INVAL);
+	mp.fixed = 0;
+
+	/* the record of the mapping cannot be made: the mapping is given back */
+	calloc_calls = 0;
+	fail_calloc_at(1);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_E_NOMEM);
+	fail_calloc_at(0);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 0);
+}
+
+/* The page kind and the compression of an allocation. */
+static void
+test_alloc_page_kind(nvrm_client *cl)
+{
+	nvrm_mem_params p = { sizeof(p) };
+	nvrm_mem_info mi = { sizeof(mi) };
+	nvrm_mem *m2;
+
+	p.kind = NVRM_MEM_SYSMEM;
+	p.bytes = 4096;
+	p.pte_kind = NVRM_PTE_KIND_BLOCK_LINEAR;
+	p.compress = NVRM_COMPRESS_ANY;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m2), NVRM_OK);
+	nvrm_mem_info_get(m2, &mi);
+	CHECK_EQ(mi.pte_kind, NVRM_PTE_KIND_BLOCK_LINEAR);
+	CHECK_EQ(mi.compress_policy, NVRM_COMPRESS_ANY);
+	CHECK(mi.handle != 0);
+	nvrm_mem_free(m2);
+	/* the default page kind is the pitch layout the object really has */
+	p.pte_kind = NVRM_PTE_KIND_DEFAULT;
+	p.compress = NVRM_COMPRESS_NONE;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m2), NVRM_OK);
+	nvrm_mem_info_get(m2, &mi);
+	CHECK_EQ(mi.pte_kind, NVRM_PTE_KIND_PITCH);
+	CHECK_EQ(mi.compress_policy, NVRM_COMPRESS_NONE);
+	nvrm_mem_free(m2);
+	/* registered pages have no page kind and no compression of their own */
+	{
+		static char pages[65536] __attribute__((aligned(65536)));
+
+		CHECK_EQ(nvrm_mem_register_user(cl, pages, sizeof(pages), &m2),
+		    NVRM_OK);
+		nvrm_mem_info_get(m2, &mi);
+		CHECK_EQ(mi.pte_kind, NVRM_PTE_KIND_DEFAULT);
+		CHECK_EQ(mi.compress_policy, NVRM_COMPRESS_NONE);
+		nvrm_mem_free(m2);
+	}
+	/* a value this version does not know is refused */
+	p.pte_kind = NVRM_PTE_KIND_SWIZZLED + 1;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m2), NVRM_E_INVAL);
+	p.pte_kind = 0;
+	p.compress = NVRM_COMPRESS_ANY + 1;
+	CHECK_EQ(nvrm_mem_alloc(cl, &p, &m2), NVRM_E_INVAL);
+}
+
+/*
+ * The information structure grew after NVRM_1.3: a caller built against
+ * NVRM_1.3 passes the old size and gets only that much back, and nothing
+ * is written past it.
+ */
+static void
+test_mem_info_size(nvrm_client *cl, nvrm_mem *m)
+{
+	struct {
+		nvrm_mem_info	info;
+		uint8_t		guard[64];
+	} buf;
+	nvrm_mem_info mi = { sizeof(mi) };
+	size_t v13 = offsetof(nvrm_mem_info, handle);
+	size_t i;
+
+	/* the old size is accepted, and only the old prefix is written */
+	memset(&buf, 0xa5, sizeof(buf));
+	buf.info.size = (uint32_t)v13;
+	CHECK_EQ(nvrm_mem_info_get(m, &buf.info), NVRM_OK);
+	CHECK_EQ(buf.info.size, v13);
+	CHECK(buf.info.bytes != 0);
+	for (i = 0; i < sizeof(buf.guard); i++)
+		if (buf.guard[i] != 0xa5)
+			break;
+	CHECK_EQ(i, sizeof(buf.guard));
+	/* the whole size; and size 0, which is the old structure: nothing is
+	 * written past it, so a NVRM_2.0 caller that leaves size 0 is safe */
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_OK);
+	CHECK_EQ(mi.size, sizeof(mi));
+	memset(&buf, 0xa5, sizeof(buf));
+	buf.info.size = 0;
+	CHECK_EQ(nvrm_mem_info_get(m, &buf.info), NVRM_OK);
+	CHECK_EQ(buf.info.size, v13);
+	CHECK(buf.info.bytes != 0);
+	for (i = 0; i < sizeof(buf.guard); i++)
+		if (buf.guard[i] != 0xa5)
+			break;
+	CHECK_EQ(i, sizeof(buf.guard));
+	CHECK_EQ(buf.info.handle, 0xa5a5a5a5a5a5a5a5ULL);
+	/* a size that is neither is refused */
+	mi.size = 3;
+	CHECK_EQ(nvrm_mem_info_get(m, &mi), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "nvrm_mem_info.size") != NULL);
+}
+
+/*
+ * An access goes through a mapping that allows it: an object with a
+ * read-only mapping and a read/write one can be written to.
+ */
+static void
+test_cpu_rw_mapping(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	uint32_t v = 0x1234, back = 0;
+	void *ro, *rw;
+
+	setup("discrete", "amd64");
+	cl = open_client(NVRM_OPEN_ALLOW_MAP, 8, 1);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	/* the read-only mapping is the first one */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &ro), NVRM_OK);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &rw),
+	    NVRM_OK);
+	CHECK_EQ(nvrm_mem_write(m, 0, &v, sizeof(v)), NVRM_OK);
+	CHECK_EQ(nvrm_mem_read(m, 0, &back, sizeof(back)), NVRM_OK);
+	CHECK_EQ(back, v);
+	nvrm_mem_free(m);
+
+	/* a mapping that allows nothing is no mapping at all */
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &ro), NVRM_OK);
+	CHECK_EQ(nvrm_mem_write(m, 0, &v, sizeof(v)), NVRM_E_DENIED);
+	CHECK(strstr(nvrm_client_errmsg(cl), "no mapping") != NULL);
+	CHECK_EQ(nvrm_mem_read(m, 0, &back, sizeof(back)), NVRM_OK);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	teardown();
+}
+
+/*
+ * The client's lock covers the adoption of a new object: two threads that
+ * allocate at the same time both get their object into the client's list,
+ * and the counters count each of them once.
+ */
+struct alloc_arg {
+	nvrm_client	*cl;
+	nvrm_mem	*m;
+	int		rc;
+};
+
+static pthread_mutex_t adopt_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned adopt_inside;
+static unsigned adopt_max;
+
+/*
+ * The test seam at the start of the adoption.  The thread stays here a
+ * little while, so that the other threads reach the same place: the
+ * client's lock must keep them out, one at a time.  A second thread inside
+ * the seam at the same time means the lock does not cover the adoption.
+ */
+static void
+adopt_hook(void)
+{
+	struct timespec ts = { 0, 50000000 };	/* 50 ms */
+
+	pthread_mutex_lock(&adopt_lock);
+	adopt_inside++;
+	if (adopt_inside > adopt_max)
+		adopt_max = adopt_inside;
+	pthread_mutex_unlock(&adopt_lock);
+	(void)nanosleep(&ts, NULL);
+	pthread_mutex_lock(&adopt_lock);
+	adopt_inside--;
+	pthread_mutex_unlock(&adopt_lock);
+}
+
+static void *
+alloc_thread(void *arg)
+{
+	struct alloc_arg *a = arg;
+	nvrm_mem_params p = { sizeof(p) };
+
+	p.kind = NVRM_MEM_SYSMEM;
+	p.bytes = 4096;
+	a->rc = nvrm_mem_alloc(a->cl, &p, &a->m);
+	return (NULL);
+}
+
+/* The objects the client holds: the list the core keeps. */
+static unsigned
+client_mems(nvrm_client *cl)
+{
+	const nvrm_mem *m;
+	unsigned n = 0;
+
+	for (m = cl->mems; m != NULL; m = m->next)
+		n++;
+	return (n);
+}
+
+static void
+test_concurrent_alloc(nvrm_client *cl)
+{
+	nvrm_client_stats st = { sizeof(st) };
+	struct alloc_arg args[4];
+	pthread_t th[4];
+	unsigned i, base, base_mem;
+
+	stats_get(cl, &st);
+	base_mem = st.live_mem;
+	base = client_mems(cl);
+	adopt_inside = 0;
+	adopt_max = 0;
+	nvrm_mem_adopt_hook = adopt_hook;
+	for (i = 0; i < 4; i++) {
+		args[i].cl = cl;
+		args[i].m = NULL;
+		args[i].rc = -1;
+		CHECK_EQ(pthread_create(&th[i], NULL, alloc_thread, &args[i]),
+		    0);
+	}
+	for (i = 0; i < 4; i++)
+		CHECK_EQ(pthread_join(th[i], NULL), 0);
+	nvrm_mem_adopt_hook = NULL;
+	/* the client's lock kept the threads apart: one at a time in the
+	 * adoption, and every object in the list */
+	CHECK_EQ(adopt_max, 1);
+	for (i = 0; i < 4; i++)
+		CHECK_EQ(args[i].rc, NVRM_OK);
+	/* every object is in the client's list, and counted once */
+	CHECK_EQ(client_mems(cl), base + 4);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_mem, base_mem + 4);
+	for (i = 0; i < 4; i++)
+		nvrm_mem_free(args[i].m);
+	CHECK_EQ(client_mems(cl), base);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_mem, base_mem);
+}
+
+/*
+ * The message of a call is written and read under the client's error lock:
+ * a thread that reads it never sees half a message, and the calls of the
+ * threads do not disturb one another.
+ */
+struct msg_arg {
+	nvrm_mem	*m;
+	int		which;
+	int		rc;
+	char		msg[160];
+};
+
+static void *
+msg_thread(void *arg)
+{
+	struct msg_arg *a = arg;
+	nvrm_cpu_map_params mp = { sizeof(mp) };
+	void *addr;
+
+	mp.prot = NVRM_CPU_READ;
+	if (a->which == 0)
+		mp.size = 1;		/* the size is wrong */
+	else
+		mp.fixed = 0x1001;	/* the address is not page aligned */
+	a->rc = nvrm_mem_map_cpu_at(a->m, &mp, &addr);
+	strlcpy(a->msg, nvrm_client_errmsg(a->m->cl), sizeof(a->msg));
+	return (NULL);
+}
+
+static void
+test_thread_messages(nvrm_client *cl, nvrm_mem *m)
+{
+	struct msg_arg args[4];
+	pthread_t th[4];
+	unsigned i;
+
+	for (i = 0; i < 4; i++) {
+		args[i].m = m;
+		args[i].which = (int)(i % 2);
+		args[i].rc = -1;
+		args[i].msg[0] = '\0';
+		CHECK_EQ(pthread_create(&th[i], NULL, msg_thread, &args[i]), 0);
+	}
+	for (i = 0; i < 4; i++)
+		CHECK_EQ(pthread_join(th[i], NULL), 0);
+	for (i = 0; i < 4; i++) {
+		CHECK_EQ(args[i].rc, NVRM_E_INVAL);
+		/* the message is one whole message, never half of one; it may
+		 * be empty, because another thread's call clears it */
+		if (strcmp(args[i].msg, "") == 0)
+			continue;
+		CHECK(strstr(args[i].msg, "nvrm_cpu_map_params.size") != NULL ||
+		    strstr(args[i].msg,
+		    "not a multiple of the host page size") != NULL);
+	}
+}
+
+static void
+test_extended_maps(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	void *fixed;
+
+	setup("discrete", "amd64");
+	cl = open_client(NVRM_OPEN_ALLOW_MAP, 8, 1);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
+
+	fixed = test_map_cpu_at_params(cl, m);
+	test_fixed_busy(cl);
+	test_fixed_atomic(cl);
+	test_overmap_cpu(cl, m, fixed);
+	test_overmap_cpu_fail(cl, m);
+	test_overmap_cpu_replaced(cl, m);
+	test_unmap_gpu_range(cl);
+	test_unmap_gpu_range_partial(cl);
+	test_map_list(m);
+	test_map_cpu_refused(cl, m);
+	test_alloc_page_kind(cl);
+	test_mem_info_size(cl, m);
+	test_concurrent_alloc(cl);
+	test_thread_messages(cl, m);
+
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	teardown();
+	test_cpu_rw_mapping();
+}
+
 #define MEM_TESTS(X, N)						\
 	X("va", test_va_basic) \
+	X("va", test_va_take) \
 	X("va", test_va_fixed_and_free) \
 	X("va", test_va_edges) \
 	X("va", test_va_oom) \
 	X("va", test_va_shadow) \
+	X("va", test_va_placed) \
+	X("alloc", test_alloc_v13_params) \
+	X("alloc", test_alloc_size_zero_is_old_structure) \
+	X("errmsg", test_errmsg_per_client) \
+	X("errmsg", test_errmsg_threads) \
 	X("attr", test_attr_rule) \
 	X("client", test_client_open) \
 	X("client", test_client_independent) \
@@ -2484,6 +3464,7 @@ test_close_with_channel(void)
 	X("gpu", test_gpu_model) \
 	X("sparse", test_sparse) \
 	X("cpu", test_cpu_map) \
+	X("cpu", test_extended_maps) \
 	X("cpu", test_device_attr) \
 	X("readback", test_readback) \
 	X("loop", test_loop) \
@@ -2503,7 +3484,108 @@ test_close_with_channel(void)
 	X("share", test_user_pages_twice) \
 	X("fork", test_fork_generation) \
 	X("stats", test_stats_v11_size) \
-	X("channel", test_close_with_channel)
+	X("channel", test_close_with_channel) \
+	X("mmap", test_mmap_fixed_rc) \
+	X("mmap", test_mmap_excl_errno) \
+	X("info", test_info_no_stack) \
+	X("limits", test_client_limits)
+
+/* nvrm_mmap_range_taken(): a fixed range that was refused with ENOMEM or
+ * EEXIST is taken (or out of address space); everything else is another
+ * failure, and so is any refusal of a mapping with no fixed address. */
+static void
+test_mmap_fixed_rc(void)
+{
+	CHECK(nvrm_mmap_range_taken(0x10000, ENOMEM));
+	CHECK(nvrm_mmap_range_taken(0x10000, EEXIST));
+	CHECK(!nvrm_mmap_range_taken(0x10000, EINVAL));
+	CHECK(!nvrm_mmap_range_taken(0x10000, EACCES));
+	CHECK(!nvrm_mmap_range_taken(0, ENOMEM));
+	CHECK(!nvrm_mmap_range_taken(0, EEXIST));
+}
+
+/* The real kernel gives the answer the helper names: a fixed, exclusive map
+ * over a taken range fails with an errno the helper calls taken. */
+static void
+test_mmap_excl_errno(void)
+{
+	void *a = mmap(NULL, 8192, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0);
+	void *b;
+
+	CHECK(a != MAP_FAILED);
+	b = mmap(a, 4096, PROT_READ, MAP_ANON | MAP_PRIVATE | MAP_FIXED |
+	    MAP_EXCL, -1, 0);
+	CHECK(b == MAP_FAILED);
+	CHECK(nvrm_mmap_range_taken((uint64_t)(uintptr_t)a, errno));
+	munmap(a, 8192);
+}
+
+static void __attribute__((noinline))
+poison_stack(void)
+{
+	volatile unsigned char junk[2048];
+	size_t i;
+
+	for (i = 0; i < sizeof(junk); i++)
+		junk[i] = 0xa5;
+}
+
+/* The structure nvrm_mem_info_get() returns has no stack in it: the bytes
+ * after the last member (the tail padding) are zero.  The stack under the
+ * call is filled with a pattern first, so that a copy of an unset local shows. */
+/* A device that reports a limit beyond 32 bits is kept at the largest 32-bit
+ * value, never wrapped to a small one; one that does not report is 0. */
+static void
+test_client_limits(void)
+{
+	nvrm_client *cl;
+
+	nvrm_fake_inject_value(NVRM_P_MAX_WARPS_PER_MP, 1ULL << 32);
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(cl->max_warps_per_mp, UINT32_MAX);
+	nvrm_client_close(cl);
+	teardown();
+	nvrm_fake_inject_value(NVRM_P_MAX_WARPS_PER_MP, 40);
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	CHECK_EQ(cl->max_warps_per_mp, 40);
+	nvrm_client_close(cl);
+	teardown();
+	nvrm_fake_inject_clear();
+}
+
+static void
+test_info_no_stack(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	union {
+		nvrm_mem_info	i;
+		unsigned char	b[sizeof(nvrm_mem_info)];
+	} u;
+	size_t end = offsetof(nvrm_mem_info, compress_policy) +
+	    sizeof(u.i.compress_policy), k;
+
+	/* compress_policy is the last member: only padding is after it */
+	_Static_assert(offsetof(nvrm_mem_info, compress_policy) +
+	    sizeof(uint32_t) + 8 > sizeof(nvrm_mem_info),
+	    "a member was added after compress_policy: end is not the end");
+
+	setup("discrete", "amd64");
+	cl = open_client(0, 0, 0);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	memset(&u, 0xcc, sizeof(u));
+	u.i.size = sizeof(u.i);
+	poison_stack();
+	CHECK_EQ(nvrm_mem_info_get(m, &u.i), NVRM_OK);
+	CHECK(end <= sizeof(u));
+	for (k = end; k < sizeof(u); k++)
+		CHECK_EQ(u.b[k], 0);
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+	teardown();
+}
 
 T_TABLE(tests, MEM_TESTS);
 

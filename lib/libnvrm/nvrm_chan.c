@@ -23,14 +23,18 @@
 void (*nvrm_barrier_hook)(int);
 void (*nvrm_chan_presleep_hook)(void);
 uint64_t nvrm_chan_slice_ns = NVRM_CHAN_SLICE_DEFAULT_NS;
+uint64_t nvrm_chan_wait_default_ns = NVRM_CHAN_WAIT_DEFAULT_NS;
 
 /*
  * The client's message belongs to its most recent call.  Channel calls on
  * several threads may all clear and write it, so every clear and write goes
- * through the client's errlock.  The *_locked forms are for code that
- * already holds it (create and destroy hold it for the whole call, because
- * the memory calls they make write the message without a lock).  Lock order:
- * a channel's lock, then the client's errlock.
+ * through the client's errlock (nvrm_client_fail() and
+ * nvrm_client_clear_err(), in nvrm_internal.h).  The *_locked form is for
+ * code that already holds it (create and destroy hold it for the whole
+ * call, because the memory calls they make write the message).  Lock order:
+ * a channel's lock, then the client's errlock, and never the reverse:
+ * create, destroy and nvrm_client_close() hold the errlock and take no
+ * channel's lock (see the lock order in nvrm_internal.h).
  */
 static int
 fail_locked(nvrm_client *cl, int rc, const char *fmt, ...)
@@ -41,27 +45,6 @@ fail_locked(nvrm_client *cl, int rc, const char *fmt, ...)
 	vsnprintf(cl->errmsg, sizeof(cl->errmsg), fmt, ap);
 	va_end(ap);
 	return (rc);
-}
-
-static int
-fail(nvrm_client *cl, int rc, const char *fmt, ...)
-{
-	va_list ap;
-
-	(void)pthread_mutex_lock(&cl->errlock);
-	va_start(ap, fmt);
-	vsnprintf(cl->errmsg, sizeof(cl->errmsg), fmt, ap);
-	va_end(ap);
-	(void)pthread_mutex_unlock(&cl->errlock);
-	return (rc);
-}
-
-static void
-clear_err(nvrm_client *cl)
-{
-	(void)pthread_mutex_lock(&cl->errlock);
-	cl->errmsg[0] = '\0';
-	(void)pthread_mutex_unlock(&cl->errlock);
 }
 
 static int
@@ -78,7 +61,7 @@ owner_check(nvrm_client *cl)
 {
 	if (nvrm_owner_is_me(&cl->owner))
 		return (NVRM_OK);
-	return (fail(cl, NVRM_E_DENIED, DENIED_FMT));
+	return (nvrm_client_fail(cl, NVRM_E_DENIED, DENIED_FMT));
 }
 
 static int
@@ -113,6 +96,19 @@ static int
 deadline_reached(uint64_t deadline)
 {
 	return (deadline != UINT64_MAX && now_ns() >= deadline);
+}
+
+/*
+ * The timeout a wait takes: the caller's, the library's default when the
+ * caller names none, and no limit when the caller asks for one.  A wait
+ * that names none still has a deadline: the default.
+ */
+static uint64_t
+wait_timeout(uint64_t timeout_ns)
+{
+	if (timeout_ns == 0)
+		return (nvrm_chan_wait_default_ns);
+	return (timeout_ns);
 }
 
 /* The turn condition runs on the monotonic clock, like every deadline here. */
@@ -162,7 +158,8 @@ wait_turn(nvrm_chan *ch, uint64_t deadline)
 	struct timespec ts;
 
 	if (deadline_reached(deadline))
-		return (fail(ch->cl, NVRM_E_TIMEOUT, "timed out waiting for "
+		return (nvrm_client_fail(ch->cl, NVRM_E_TIMEOUT,
+		    "timed out waiting for "
 		    "earlier submits on the channel"));
 	if (deadline == UINT64_MAX)
 		(void)pthread_cond_wait(&ch->turn, &ch->lock);
@@ -276,41 +273,55 @@ is_dead(nvrm_chan *ch)
 static int
 lost(nvrm_chan *ch)
 {
-	return (fail(ch->cl, NVRM_E_LOST, "the channel is dead (error "
+	return (nvrm_client_fail(ch->cl, NVRM_E_LOST,
+	    "the channel is dead (error "
 	    "notifier %u): destroy it and create a new channel",
 	    __atomic_load_n(&ch->error, __ATOMIC_ACQUIRE)));
 }
 
-/* The ring slots GP_GET has passed, less the E-2 rule. */
+/*
+ * The ring slots a batch may use from GP_PUT, and the point of the batch that
+ * holds the first slot that is not free (0 when the whole ring is free).
+ *
+ * A ring slot is free again when the batch that wrote it has run: the GPU
+ * fetches the entries of a batch in order and runs the release segment that
+ * ends the batch, so a release that ran means every entry of that batch is
+ * fetched and its pushbuffer executed.  The room is counted from the progress
+ * semaphore alone and never from GP_GET: why is in nvrm_chan(3).
+ *
+ * One slot always stays empty: a put that catches up with the slot the GPU
+ * fetches next reads as an empty ring, so a batch never takes the slot in
+ * front of the oldest slot that is still held.
+ */
 static unsigned
-ring_space(nvrm_chan *ch)
+ring_slots(nvrm_chan *ch, uint64_t *holder)
 {
-	uint32_t get = __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE);
-	unsigned pending = (ch->gp_put - get) & (ch->entries - 1);
+	unsigned run, slot;
 
-	if (pending >= ch->entries - 1)
-		return (0);
-	return (ch->entries - 2 - pending);
+	*holder = 0;
+	for (run = 0; run < ch->entries - 1; run++) {
+		slot = (ch->gp_put + run) & (ch->entries - 1);
+		if (ch->slot_point[slot] > ch->completed) {
+			*holder = ch->slot_point[slot];
+			return (run - (run != 0));
+		}
+	}
+	return (run);
 }
 
 /*
- * The caller entries a batch may place.  GP_GET moves when the GPU fetches a
- * ring entry, which can be before it reads the pushbuffer that entry names,
- * so the slot of a core release is free again only when the progress
- * semaphore has reached that release.  The slots a batch of ring_space()
- * entries and its release would write are checked from GP_PUT on, and the
- * batch ends before the first slot whose release has not run.
+ * The caller entries a batch may place: a batch of n entries also writes its
+ * release, so n entries need n + 1 free slots and the count is the free run
+ * less one (0 when no slot is free).  The slots are at most entries - 1, so the
+ * count is at most entries - 2, the most one batch can carry.
  */
 static unsigned
 space_locked(nvrm_chan *ch)
 {
-	unsigned space = ring_space(ch), run, slot;
+	uint64_t holder;
+	unsigned run;
 
-	for (run = 0; run <= space; run++) {
-		slot = (ch->gp_put + run) & (ch->entries - 1);
-		if (ch->slot_point[slot] > ch->completed)
-			break;
-	}
+	run = ring_slots(ch, &holder);
 	return (run - (run != 0));
 }
 
@@ -495,10 +506,12 @@ check_submit_opts(nvrm_chan *ch, const nvrm_submit_opts *o, uint32_t *flags,
 		return (NVRM_OK);
 	}
 	if (!size_ok(o->size, sizeof(*o)))
-		return (fail(ch->cl, NVRM_E_INVAL, "nvrm_submit_opts.size "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "nvrm_submit_opts.size "
 		    "must be 0 or sizeof(nvrm_submit_opts)"));
 	if ((o->flags & ~NVRM_SUBMIT_NO_KICK) != 0)
-		return (fail(ch->cl, NVRM_E_INVAL, "unknown submit flags"));
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+	"unknown submit flags"));
 	*flags = o->flags;
 	*timeout = o->timeout_ns;
 	return (NVRM_OK);
@@ -523,27 +536,33 @@ check_elements(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n)
 	unsigned i, run;
 
 	if (n == 0)
-		return (fail(ch->cl, NVRM_E_INVAL, "a submit needs at least "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "a submit needs at least "
 		    "one element"));
 	for (i = 0; i < n; i++) {
 		if (e[i].va == 0 || (e[i].va & 3) != 0 ||
 		    e[i].va >= (1ULL << 40))
-			return (fail(ch->cl, NVRM_E_INVAL, "element %u has "
+			return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+			    "element %u has "
 			    "an invalid GPU address", i));
 		if (e[i].dwords == 0 || e[i].dwords >= (1U << 21))
-			return (fail(ch->cl, NVRM_E_INVAL, "element %u has "
+			return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+			    "element %u has "
 			    "an invalid dword count", i));
 		if ((e[i].flags & ~NVRM_GP_KNOWN) != 0)
-			return (fail(ch->cl, NVRM_E_INVAL, "element %u has "
+			return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+			    "element %u has "
 			    "unknown flags", i));
 	}
 	if ((e[n - 1].flags & NVRM_GP_INCOMPLETE) != 0)
-		return (fail(ch->cl, NVRM_E_INVAL, "element %u is INCOMPLETE "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "element %u is INCOMPLETE "
 		    "without a terminator", n - 1));
 	for (i = 0; i < n; i += run) {
 		run = unit_len(e, n, i);
 		if (run > ch->entries - 2)
-			return (fail(ch->cl, NVRM_E_INVAL, "the INCOMPLETE "
+			return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+			    "the INCOMPLETE "
 			    "run starting at element %u needs %u slots; at "
 			    "most %u fit in a batch", i, run, ch->entries - 2));
 	}
@@ -575,16 +594,19 @@ place_batch(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n,
 	uint64_t point, seg_va;
 	unsigned i, dwords;
 
+	/* Every slot of the batch carries the point of the batch: the slot is
+	 * free again when that point has been reached (the release at the end
+	 * of the batch has run), and not before. */
+	point = ++ch->submitted;
 	for (i = 0; i < n; i++) {
 		idx = (ch->gp_put + i) & (ch->entries - 1);
 		ring[idx * 2] = nvrm_gp_entry0(e[i].va);
 		ring[idx * 2 + 1] = nvrm_gp_entry1(e[i].va, e[i].dwords,
-		    (e[i].flags & NVRM_GP_NO_PREFETCH) != 0);
-		ch->slot_point[idx] = 0;
+		    (e[i].flags & NVRM_GP_SYNC_WAIT) != 0);
+		ch->slot_point[idx] = point;
 	}
 	idx = (ch->gp_put + n) & (ch->entries - 1);
 	put = (idx + 1) & (ch->entries - 1);
-	point = ++ch->submitted;
 	dwords = nvrm_release_segment((uint32_t *)((char *)ch->cpu +
 	    NVRM_CHAN_SEG_OFF(ch->entries, idx)), ch->sem_va, point);
 	seg_va = ch->ring_va + NVRM_CHAN_SEG_OFF(ch->entries, idx);
@@ -632,7 +654,8 @@ enum { STEP_DONE, STEP_AGAIN, STEP_SLEEP };
 static int
 submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 {
-	unsigned count, space, limit;
+	unsigned count, space, limit, run, need;
+	uint64_t holder;
 
 	if (is_dead(ch)) {
 		*rc = lost(ch);
@@ -661,8 +684,12 @@ submit_step(nvrm_chan *ch, submit_ctx *sc, int *rc)
 	}
 	if (!deadline_reached(sc->deadline))
 		return (STEP_SLEEP);
-	*rc = fail(ch->cl, NVRM_E_TIMEOUT, "timed out waiting for GPFIFO "
-	    "ring space");
+	run = ring_slots(ch, &holder);
+	need = unit_len(sc->e, sc->n, sc->pos) + 1;
+	*rc = nvrm_client_fail(ch->cl, NVRM_E_TIMEOUT, "timed out waiting for GPFIFO "
+	    "ring space: need %u slots, %u free; full until point %ju "
+	    "(progress %ju): wait for it, or check the GPU runs", need, run,
+	    (uintmax_t)holder, (uintmax_t)ch->completed);
 	return (STEP_DONE);
 }
 
@@ -674,7 +701,7 @@ nvrm_chan_submit(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n,
 	uint64_t timeout, gen;
 	int rc, step;
 
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	rc = owner_check(ch->cl);
 	if (rc != NVRM_OK)
 		return (rc);
@@ -682,7 +709,8 @@ nvrm_chan_submit(nvrm_chan *ch, const nvrm_gp_entry *e, unsigned n,
 	if (rc != NVRM_OK)
 		return (rc);
 	if (!size_ok(r->size, sizeof(*r)))
-		return (fail(ch->cl, NVRM_E_INVAL, "nvrm_submit_result.size "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "nvrm_submit_result.size "
 		    "must be 0 or sizeof(nvrm_submit_result)"));
 	r->size = sizeof(*r);
 	r->accepted = 0;
@@ -710,7 +738,7 @@ nvrm_chan_kick(nvrm_chan *ch)
 {
 	int rc;
 
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	rc = owner_check(ch->cl);
 	if (rc != NVRM_OK)
 		return (rc);
@@ -734,7 +762,7 @@ nvrm_chan_gp_space(nvrm_chan *ch, unsigned *n)
 {
 	int rc = NVRM_OK;
 
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	(void)pthread_mutex_lock(&ch->lock);
 	refresh_all(ch);
 	if (is_dead(ch))
@@ -755,7 +783,8 @@ wait_check(nvrm_chan *ch, uint64_t point)
 	if (is_dead(ch))
 		return (lost(ch));
 	if (point > ch->submitted)
-		return (fail(ch->cl, NVRM_E_INVAL, "point %ju exceeds "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "point %ju exceeds "
 		    "submitted point %ju", (uintmax_t)point, ch->submitted));
 	return (NVRM_OK);
 }
@@ -773,9 +802,12 @@ wait_loop(nvrm_chan *ch, uint64_t point, uint64_t deadline)
 		if (is_dead(ch))
 			return (lost(ch));
 		if (deadline_reached(deadline))
-			return (fail(ch->cl, NVRM_E_TIMEOUT, "timed out "
-			    "waiting for progress point %ju",
-			    (uintmax_t)point));
+			return (nvrm_client_fail(ch->cl, NVRM_E_TIMEOUT, "timed out "
+			    "waiting for progress point %ju: the semaphore "
+			    "0x%jx holds %ju, the put is %u and the get is %u",
+			    (uintmax_t)point, (uintmax_t)ch->sem_va,
+			    (uintmax_t)ch->completed, ch->gp_put,
+			    __atomic_load_n(&ch->gp_get, __ATOMIC_ACQUIRE)));
 		sleep_for_progress(ch, gen, deadline);
 	}
 }
@@ -783,10 +815,10 @@ wait_loop(nvrm_chan *ch, uint64_t point, uint64_t deadline)
 int
 nvrm_chan_wait(nvrm_chan *ch, uint64_t point, uint64_t timeout_ns)
 {
-	uint64_t deadline = make_deadline(timeout_ns);
+	uint64_t deadline = make_deadline(wait_timeout(timeout_ns));
 	int rc = NVRM_OK;
 
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	(void)pthread_mutex_lock(&ch->lock);
 	refresh_all(ch);
 	if (point != 0 && point > ch->completed) {
@@ -801,9 +833,10 @@ nvrm_chan_wait(nvrm_chan *ch, uint64_t point, uint64_t timeout_ns)
 int
 nvrm_chan_status_get(nvrm_chan *ch, nvrm_chan_status *st)
 {
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	if (!size_ok(st->size, sizeof(*st)))
-		return (fail(ch->cl, NVRM_E_INVAL, "nvrm_chan_status.size "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "nvrm_chan_status.size "
 		    "must be 0 or sizeof(nvrm_chan_status)"));
 	(void)pthread_mutex_lock(&ch->lock);
 	refresh_all(ch);
@@ -822,9 +855,10 @@ nvrm_chan_status_get(nvrm_chan *ch, nvrm_chan_status *st)
 int
 nvrm_chan_info_get(const nvrm_chan *ch, nvrm_chan_info *info)
 {
-	clear_err(ch->cl);
+	nvrm_client_clear_err(ch->cl);
 	if (!size_ok(info->size, sizeof(*info)))
-		return (fail(ch->cl, NVRM_E_INVAL, "nvrm_chan_info.size "
+		return (nvrm_client_fail(ch->cl, NVRM_E_INVAL,
+		    "nvrm_chan_info.size "
 		    "must be 0 or sizeof(nvrm_chan_info)"));
 	info->size = sizeof(*info);
 	info->engines = ch->engines;
@@ -834,6 +868,46 @@ nvrm_chan_info_get(const nvrm_chan *ch, nvrm_chan_info *info)
 	memcpy(info->subch_class, ch->info.subch_class,
 	    sizeof(info->subch_class));
 	info->sem_va = ch->sem_va;
+	return (NVRM_OK);
+}
+
+/*
+ * The parameters the RM was given for the last channel allocation this
+ * client submitted, whether the RM took them or refused them: the caller
+ * prints them when the RM refused, so the boot log says what the RM was
+ * given.  The parameters do not say which field the RM refused: only the
+ * status of the allocation does, and the caller has it.
+ *
+ * The backend holds them; a backend that keeps none says so, and a client
+ * that submitted none is told so too (NVRM_E_NOENT), so that "nothing was
+ * submitted" and "everything was submitted" are not the same answer.
+ */
+#define ALLOC_NOSUP_MSG "this backend does not record the parameters of a " \
+	"channel allocation: run against the RM backend to see them"
+
+int
+nvrm_chan_alloc_get(nvrm_client *cl, nvrm_chan_alloc *out)
+{
+	int rc;
+
+	nvrm_client_clear_err(cl);
+	if (out == NULL)
+		return (nvrm_client_fail(cl, NVRM_E_INVAL, "nvrm_chan_alloc_get() wants a "
+		    "structure to fill"));
+	if (!size_ok(out->size, sizeof(*out)))
+		return (nvrm_client_fail(cl, NVRM_E_INVAL, "nvrm_chan_alloc.size "
+		    "must be 0 or sizeof(nvrm_chan_alloc)"));
+	if (cl->ops->chan == NULL || cl->ops->chan->alloc_get == NULL)
+		return (nvrm_client_fail(cl, NVRM_E_NOTSUP, ALLOC_NOSUP_MSG));
+	rc = cl->ops->chan->alloc_get(cl->bc, out);
+	if (rc == NVRM_E_NOENT)
+		return (nvrm_client_fail(cl, rc, "this client submitted no channel "
+		    "allocation to the RM"));
+	if (rc == NVRM_E_NOTSUP)
+		return (nvrm_client_fail(cl, rc, ALLOC_NOSUP_MSG));
+	if (rc != NVRM_OK)
+		return (nvrm_client_fail(cl, rc, "the backend did not give the parameters "
+		    "of the last channel allocation"));
 	return (NVRM_OK);
 }
 

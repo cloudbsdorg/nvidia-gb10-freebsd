@@ -12,8 +12,9 @@ repository root and check its result before continuing.
   `nv-kernel-amd64.o`). On amd64 the open core is still rebuilt; NVIDIA's prebuilt
   `nv-kernel.o` is not what the final `nvidia.ko` links. Kernel modules are linked with
   the base system's `ld.lld` (`/usr/bin` ahead of `/usr/local/bin`).
-- An Ampere-generation or newer NVIDIA GPU (RTX 30 series and later, and data-centre parts of
-  the same generations). Turing needs `gsp_tu10x`, which this build does not produce.
+- A GPU of the GA10x (RTX 30) generation or newer (the RTX 30 series and later, and data-centre parts of
+  the same generations). The GA100 requires `gsp_tu10x`, and this build does not carry that image, so it
+  refuses a GA100 when it probes it.
 - `git`, `gmake` and `zstd`, plus the base system's `clang` and `ld.lld`:
 
   ```sh
@@ -88,13 +89,18 @@ build: FAILED (make rc 1)
 On amd64 that prebuilt object is an amd64 object, so pass 1 may link it and exit 0.
 That is only a compile check: `build-stubs.sh` and the second `build-shim.sh` pass
 still replace it with the open core (`nv-kernel-gb10.o`) before `nvidia.ko` is the
-finished module. The second pass must print `build: OK`, and `readelf -p .comment`
-on the module must name LLD.
+finished module. The second pass must print `build: OK`, and the module must be one
+LLD linked. `make.sh` proves that from the record the build writes
+(`work/build/lld-provenance`): the module has to be a readable ELF module whose
+`.comment` does not name another linker, and the record has to cover that exact
+file and name a linker that is still there and still reports LLD. The build
+resolves that linker once, before it links anything, and links every module with
+it, so the record names the linker that ran. The `.comment` of the file is never
+the evidence: a part of the file being judged can be edited.
 
 Any other error, or a failure at any other step, means stop and investigate. The second pass
 links `nvidia.ko`. `build-stubs.sh` checks the core against the compiled OS layer between the
 two passes and links the fail-closed stubs onto the core.
-
 The modeset commands build NVIDIA's open modeset core from `src/nvidia-modeset` and link
 `nvidia-modeset.ko`. That module calls six symbols in `nvidia.ko`; a kernel module exports a
 symbol only when its Makefile names it in `EXPORT_SYMS`. `patches/patch-nvidia_Makefile` makes

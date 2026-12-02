@@ -9,13 +9,22 @@
  *
  * Environment:
  *   NVRM_FAKE_PROFILE  comma list of profiles, one GPU each (default
- *                      "discrete"): discrete, unified, untabled, unknown, sparse
+ *                      "discrete"): discrete, unified, untabled, unknown, sparse,
+ *                      altra
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
  *                      nogpu: list no GPU (a success with zero devices);
  *                      processes, monitor: the process list, or the
  *                      statistics, fail (NVRM_E_IO), so the callers'
  *                      provider-failure paths run.
+ *                      chancreate: refuse the channel create with a
+ *                      message of its own;
+ *                      nocopygraphics: refuse a channel that has the copy
+ *                      engine and a graphics engine (NVRM_E_NOTSUP), as the
+ *                      RM backend does today;
+ *                      stall: the second doorbell of each channel does not
+ *                      start the engine, so the work published for it is
+ *                      not answered (a wait for it runs into its deadline).
  *
  * Every query makes one real ioctl round trip on a descriptor the backend
  * owns, so the Capsicum limits (rights and the ioctl allow list) are
@@ -44,15 +53,27 @@ typedef struct fake_profile {
 	const char	*uuid;
 	const char	*vbios;
 	const char	*gsp_firmware;
+	const char	*device_name;
 	int		sfail[NVRM_SP_COUNT];
 	const uint32_t	*classes;
 	unsigned	nclasses;
 	int		classes_fail;
 	nvrm_fake_monitor mon;
+	/* The zcull information of the graphics engine. */
+	nvrm_zcull_info	zcull;
+	int		zcull_fail;
+	/* The host's cache line size. */
+	uint64_t	atom_size;
+	int		atom_fail;
 } fake_profile;
 
-static const uint32_t classes_b[] = { 0x0080, 0x2080, 0xcec0, 0xce97, 0xcab5,
-    0xca6f };
+/* The classes of a GB20x part: the channel, the compute, the 3D and the
+ * copy class, the 2D class and the video decoder. */
+static const uint32_t classes_b[] = { 0x0080, 0x2080, 0xca6f, 0xcec0, 0xce97,
+    0xcab5, 0x902d, 0xceb0 };
+/* The classes of a GB100 part: with the inline-to-memory class. */
+static const uint32_t classes_gb100[] = { 0x0080, 0x2080, 0xc96f, 0xcdc0,
+    0xcd97, 0xc9b5, 0x902d, 0xcd40, 0xcdb0 };
 static const uint32_t classes_unknown[] = { 0x0080, 0x2080, 0x1234, 0x5678 };
 
 #define PCI(dom, bus, slot, ven, dev, sven, sdev, rev) \
@@ -140,6 +161,9 @@ static fake_profile profiles[] = {
 			[NVRM_P_VRAM_KB] = 16ULL * 1024 * 1024,
 			[NVRM_P_BAR1_KB] = 16ULL * 1024 * 1024,
 			[NVRM_P_MAX_PAGE_SIZE] = 512ULL << 20,
+			[NVRM_P_MAX_WARPS_PER_MP] = 48,
+			[NVRM_P_VRAM_HEAP] = 16ULL << 20,
+			[NVRM_P_VRAM_FREE] = 12ULL << 20,
 			[NVRM_P_CAP_DMABUF] = 1,
 			[NVRM_P_CAP_DISPLAY] = 1,
 		},
@@ -149,9 +173,12 @@ static fake_profile profiles[] = {
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000a1",
 		.vbios = "96.06.1e.00.4a",
 		.gsp_firmware = "580.178.04",
+		.device_name = "NVIDIA Test Graphics Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
 	},
 	{
 		.name = "unified",
@@ -166,6 +193,9 @@ static fake_profile profiles[] = {
 			[NVRM_P_BAR1_KB] = 0,
 			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
 			[NVRM_P_NUMA_NODE] = 0,
+			[NVRM_P_MAX_WARPS_PER_MP] = 48,
+			[NVRM_P_VRAM_HEAP] = 0,
+			[NVRM_P_VRAM_FREE] = 0,
 			[NVRM_P_CAP_DMABUF] = 1,
 			[NVRM_P_CAP_SOC] = 1,
 			[NVRM_P_CAP_COHERENT_MEMORY] = 1,
@@ -175,9 +205,12 @@ static fake_profile profiles[] = {
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000b2",
 		.vbios = "97.06.1e.00.4a",
 		.gsp_firmware = "580.178.04",
+		.device_name = "NVIDIA Test Unified Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 		.mon = mon_unified,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
 	},
 	{
 		/* GB20C: architecture and implementation known, no compute table
@@ -194,12 +227,15 @@ static fake_profile profiles[] = {
 		},
 		.tpc_mask = { 0x1 },
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000c2",
+		.device_name = "NVIDIA Test Untabled Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
 		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
 	},
 	{
-		/* A GPU the generation table does not know. */
+		/* A GPU the chip family table does not know. */
 		.name = "unknown",
 		.val = {
 			PCI(0, 14, 0, 0x10de, 0x9999, 0x10de, 0x0001, 0x01),
@@ -214,9 +250,43 @@ static fake_profile profiles[] = {
 		},
 		.tpc_mask = { 0x1 },
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000c3",
+		.device_name = "NVIDIA Test Unknown Adapter",
 		.classes = classes_unknown,
 		.nclasses = sizeof(classes_unknown) / sizeof(classes_unknown[0]),
 		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
+	},
+	{
+		/* A GB100 part: the family with the inline-to-memory class. */
+		.name = "gb100",
+		.val = {
+			PCI(0, 3, 0, 0x10de, 0x2e10, 0x10de, 0x0000, 0xa1),
+			[NVRM_P_ARCHITECTURE] = 0x1a0,
+			[NVRM_P_IMPLEMENTATION] = 0,
+			[NVRM_P_SM_VERSION] = 0x0a00,
+			[NVRM_P_SM_PER_TPC] = 2,
+			[NVRM_P_GPC_MASK] = 0x1,
+			[NVRM_P_VRAM_KB] = 0,
+			[NVRM_P_BAR1_KB] = 0,
+			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
+			[NVRM_P_MAX_WARPS_PER_MP] = 64,
+			[NVRM_P_VRAM_HEAP] = 0,
+			[NVRM_P_VRAM_FREE] = 0,
+			[NVRM_P_NUMA_NODE] = 0,
+			[NVRM_P_CAP_SOC] = 1,
+			[NVRM_P_CAP_COHERENT_MEMORY] = 1,
+		},
+		.tpc_mask = { 0x1ff },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000d4",
+		.vbios = "97.06.1e.00.4a",
+		.gsp_firmware = "580.178.04",
+		.device_name = "NVIDIA Test System-on-Chip Adapter",
+		.classes = classes_gb100,
+		.nclasses = sizeof(classes_gb100) / sizeof(classes_gb100[0]),
+		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
 	},
 	{
 		/* Everything optional is missing: the reasons are the output. */
@@ -242,6 +312,9 @@ static fake_profile profiles[] = {
 			[NVRM_P_BAR1_KB] = NVRM_R_RM_FAILED,
 			[NVRM_P_MAX_PAGE_SIZE] = NVRM_R_RM_UNSUPPORTED,
 			[NVRM_P_NUMA_NODE] = NVRM_R_NO_NUMA,
+			[NVRM_P_MAX_WARPS_PER_MP] = NVRM_R_RM_UNSUPPORTED,
+			[NVRM_P_VRAM_HEAP] = NVRM_R_RM_FAILED,
+			[NVRM_P_VRAM_FREE] = NVRM_R_RM_FAILED,
 			[NVRM_P_CAP_DMABUF] = NVRM_R_BACKEND_NONE,
 			[NVRM_P_CAP_ATS] = NVRM_R_BACKEND_NONE,
 			[NVRM_P_CAP_SELF_HOSTED] = NVRM_R_BACKEND_NONE,
@@ -251,16 +324,88 @@ static fake_profile profiles[] = {
 			[NVRM_P_CAP_OS_DEVICE_WC] = NVRM_R_BACKEND_NONE,
 		},
 		.uuid = NULL,
+		.device_name = NULL,
 		.sfail = {
 			[NVRM_SP_GSP_FIRMWARE] = NVRM_R_RM_UNSUPPORTED,
+			[NVRM_SP_DEVICE_NAME] = NVRM_R_RM_FAILED,
 		},
 		.classes = NULL, .nclasses = 0,
 		.classes_fail = NVRM_R_RM_FAILED,
 		.mon = mon_sparse,
+		.zcull_fail = NVRM_R_RM_FAILED,
+		.atom_fail = NVRM_R_OS_NOT_REPORTED,
+	},
+	{
+		/* A discrete GPU on a host whose OS layer maps device memory
+		 * write-combined as Device-nGnRE (the Ampere Altra,
+		 * hw.nvidia.altra_device_wc_active is 1): a BAR of 256 MiB, and
+		 * CPU maps of video memory that allow only aligned accesses of
+		 * 1, 2, 4 and 8 bytes.  Run it with NVRM_FAKE_HOST=arm64. */
+		.name = "altra",
+		.val = {
+			PCI(0, 13, 0, 0x10de, 0x2d04, 0x1462, 0x5351, 0xa1),
+			[NVRM_P_ARCHITECTURE] = 0x1b0,
+			[NVRM_P_IMPLEMENTATION] = 6,
+			[NVRM_P_SM_VERSION] = 0x0a04,
+			[NVRM_P_SM_PER_TPC] = 2,
+			[NVRM_P_GPC_MASK] = 0x7,
+			[NVRM_P_VRAM_KB] = 16ULL * 1024 * 1024,
+			[NVRM_P_BAR1_KB] = 256 * 1024,
+			[NVRM_P_MAX_PAGE_SIZE] = 512ULL << 20,
+			[NVRM_P_MAX_WARPS_PER_MP] = 48,
+			[NVRM_P_VRAM_HEAP] = 16ULL << 20,
+			[NVRM_P_VRAM_FREE] = 12ULL << 20,
+			[NVRM_P_CAP_DMABUF] = 1,
+			[NVRM_P_CAP_DISPLAY] = 1,
+			[NVRM_P_CAP_OS_DEVICE_WC] = 1,
+		},
+		.tpc_mask = { 0x3f, 0x3f, 0x3f },
+		.fail = { [NVRM_P_NUMA_NODE] = NVRM_R_NO_NUMA },
+		.uuid = "GPU-00000000-0000-4000-8000-0000000000e5",
+		.vbios = "96.06.1e.00.4a",
+		.gsp_firmware = "580.178.04",
+		.device_name = "NVIDIA Test Altra Adapter",
+		.classes = classes_b,
+		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
+		.zcull = { 64, 32, 1024, 64, 32, 16 },
+		.atom_size = 64,
 	},
 };
 /* CPD-ON */
 #define NPROFILES	(sizeof(profiles) / sizeof(profiles[0]))
+/* room for a name and the ", " after it in the message about an unknown one
+ * (core_test checks that every name of the table is shorter) */
+#define PROFILE_NAME_MAX	24
+
+/* The profile table is the one list of the names: the refusal of an unknown
+ * name and the tests read it from here. */
+unsigned
+nvrm_fake_profile_count(void)
+{
+	return ((unsigned)NPROFILES);
+}
+
+const char *
+nvrm_fake_profile_name(unsigned i)
+{
+	return (i < NPROFILES ? profiles[i].name : NULL);
+}
+
+/* "discrete, unified, ..." for the message about an unknown name; a list
+ * longer than len is cut (strlcat), never overrun. */
+static void
+profile_names(char *buf, size_t len)
+{
+	unsigned i;
+
+	buf[0] = '\0';
+	for (i = 0; i < NPROFILES; i++) {
+		if (i != 0)
+			(void)strlcat(buf, ", ", len);
+		(void)strlcat(buf, profiles[i].name, len);
+	}
+}
 
 /* Per-run injection for the tests (property reasons override the profile). */
 static int inject_fail[NVRM_P_COUNT];
@@ -276,6 +421,9 @@ static int inject_classes_fail;
 static unsigned inject_monitor_flags;
 static int inject_monitor_set;
 static uint32_t inject_process_engine = NVRM_ENGINE__COUNT;
+static int inject_zcull_fail;
+static int inject_atom_fail;
+static uint64_t inject_atom_size;
 
 void
 nvrm_fake_inject(int prop, int reason)
@@ -335,6 +483,19 @@ nvrm_fake_inject_process_engine(uint32_t engine)
 }
 
 void
+nvrm_fake_inject_zcull_fail(int reason)
+{
+	inject_zcull_fail = reason;
+}
+
+void
+nvrm_fake_inject_atom_size(uint64_t bytes, int reason)
+{
+	inject_atom_size = bytes;
+	inject_atom_fail = reason;
+}
+
+void
 nvrm_fake_inject_clear(void)
 {
 	inject_monitor_set = 0;
@@ -343,6 +504,9 @@ nvrm_fake_inject_clear(void)
 	inject_classes_fail = 0;
 	inject_classes = NULL;
 	inject_nclasses = 0;
+	inject_zcull_fail = 0;
+	inject_atom_fail = 0;
+	inject_atom_size = 0;
 	memset(inject_fail, 0, sizeof(inject_fail));
 	memset(inject_has_val, 0, sizeof(inject_has_val));
 	inject_tpc_fail_gpc = -1;
@@ -414,9 +578,12 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 			    strncmp(profiles[i].name, p, len) == 0)
 				break;
 		if (i == NPROFILES) {
+			char known[NPROFILES * PROFILE_NAME_MAX];
+
+			profile_names(known, sizeof(known));
 			snprintf(err, errlen, "fake backend: unknown profile "
-			    "\"%.*s\" in NVRM_FAKE_PROFILE (known: discrete, "
-			    "unified, untabled, unknown, sparse)", (int)len, p);
+			    "\"%.*s\" in NVRM_FAKE_PROFILE; exact names: %s",
+			    (int)(len > 32 ? 32 : len), p, known);
 			free(be);
 			return (NVRM_E_INVAL);
 		}
@@ -566,6 +733,9 @@ fake_gpu_str(nvrm_gpu *g, enum nvrm_sprop p, char *buf, size_t len)
 	case NVRM_SP_GSP_FIRMWARE:
 		value = g->p->gsp_firmware;
 		break;
+	case NVRM_SP_DEVICE_NAME:
+		value = g->p->device_name;
+		break;
 	default:
 		return (NVRM_R_BACKEND_NONE);
 	}
@@ -598,6 +768,30 @@ fake_gpu_classes(nvrm_gpu *g, uint32_t *list, unsigned max, unsigned *n)
 	*n = 0;
 	for (i = 0; i < nc && i < max; i++)
 		list[(*n)++] = cls[i];
+	return (0);
+}
+
+static int
+fake_gpu_zcull(nvrm_gpu *g, nvrm_zcull_info *out)
+{
+	if (roundtrip(g) != 0)
+		return (NVRM_R_OS_CALL_FAILED);
+	if (inject_zcull_fail != 0)
+		return (inject_zcull_fail);
+	if (g->p->zcull_fail != 0)
+		return (g->p->zcull_fail);
+	*out = g->p->zcull;
+	return (0);
+}
+
+static int
+fake_host_atom_size(nvrm_gpu *g, uint64_t *out)
+{
+	if (inject_atom_fail != 0)
+		return (inject_atom_fail);
+	if (g->p->atom_fail != 0)
+		return (g->p->atom_fail);
+	*out = inject_atom_size != 0 ? inject_atom_size : g->p->atom_size;
 	return (0);
 }
 
@@ -735,6 +929,7 @@ fake_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list, unsigned max,
 	return (NVRM_OK);
 }
 
+/* CPD-OFF -- the backend operations table: one entry per operation, the same shape in every backend */
 const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.name = "fake",
 	.score = 0,
@@ -750,9 +945,12 @@ const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.gpu_u64 = fake_gpu_u64,
 	.gpu_str = fake_gpu_str,
 	.gpu_classes = fake_gpu_classes,
+	.gpu_zcull = fake_gpu_zcull,
+	.host_atom_size = fake_host_atom_size,
 	.limit = fake_limit,
 	.gpu_monitor = fake_gpu_monitor,
 	.gpu_processes = fake_gpu_processes,
 	.mem = &nvrm_fake_mem_ops,
 	.chan = &nvrm_fake_chan_ops,
 };
+/* CPD-ON */

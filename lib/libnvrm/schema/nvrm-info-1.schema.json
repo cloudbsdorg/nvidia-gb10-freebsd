@@ -12,7 +12,7 @@
   ],
   "$defs": {
     "source": { "enum": ["rm", "os", "derived", "family", "board"] },
-    "reason_id": { "enum": ["not_queried", "rm_control_failed", "rm_not_supported", "os_not_reported", "family_unknown", "input_unavailable", "no_numa_node", "backend_does_not_provide", "class_absent", "os_call_failed", "value_unusable", "family_has_no_class", "version_unparsed", "version_inconsistent", "no_sample", "no_control"] },
+    "reason_id": { "enum": ["not_queried", "rm_control_failed", "rm_not_supported", "os_not_reported", "family_unknown", "input_unavailable", "no_numa_node", "backend_does_not_provide", "class_absent", "os_call_failed", "value_unusable", "family_has_no_class", "version_unparsed", "version_inconsistent"] },
     "unavailable": {
       "type": "object",
       "additionalProperties": false,
@@ -306,7 +306,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["no_backend", "open_failed", "version_mismatch", "rm_call_failed", "out_of_memory", "invalid_argument", "no_gpu", "capsicum_limit_failed", "rm_refused", "denied", "no_spare_descriptor", "range_unavailable", "not_supported", "busy", "timeout", "channel_lost"] },
+            "code": { "enum": ["no_backend", "open_failed", "version_mismatch", "rm_call_failed", "out_of_memory", "invalid_argument", "no_gpu", "capsicum_limit_failed", "rm_refused", "denied", "no_spare_descriptor", "range_unavailable", "not_supported", "busy", "timeout", "channel_lost", "nothing_to_report"] },
             "message": { "type": "string" }
           }
         }

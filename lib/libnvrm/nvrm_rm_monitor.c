@@ -279,6 +279,7 @@ nvrm_rm_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out)
 
 	/* The clocks, the power and the temperature: the MIT headers hold no
 	 * control that reports them, so the values are not there. */
+	/* CPD-OFF -- one unavailable value per member, as the device information's */
 	nvrm_monitor_unavail(&out->clock_sm, NVRM_R_NO_CONTROL, NVRM_S_RM);
 	nvrm_monitor_unavail(&out->clock_memory, NVRM_R_NO_CONTROL, NVRM_S_RM);
 	nvrm_monitor_unavail(&out->clock_video, NVRM_R_NO_CONTROL, NVRM_S_RM);
@@ -292,6 +293,7 @@ nvrm_rm_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out)
 	 * the RM does not keep them. */
 	nvrm_monitor_unavail(&out->xid_last, NVRM_R_OS_NOT_REPORTED, NVRM_S_OS);
 	nvrm_monitor_unavail(&out->xid_count, NVRM_R_OS_NOT_REPORTED, NVRM_S_OS);
+	/* CPD-ON */
 	return (NVRM_OK);
 }
 
