@@ -2312,5 +2312,15 @@ _fo=$(cd "$_fc" && sh tests/libnvrm/boot_fixture_test.sh 2>&1); _forc=$?
 _fo=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" /dev/null/nope 2>&1); _forc=$?
 [ "$_forc" = 99 ] && printf '%s\n' "$_fo" | grep -q 'cannot create a scratch directory under /dev/null/nope' && ok "boot_fixture_test.sh: a scratch directory that cannot be made exits 99 with a message (not a failure count)" || no "boot_fixture_test.sh with an unusable scratch dir: rc=$_forc: $_fo"
 
+# make-be.sh's EXIT trap with a scratch directory the clone's umount has already emptied of its mount point: exit status
+# of the run is kept (0) and the scratch directory goes (it used to exit 1 and leave /var/run/nvnt.* behind)
+_cl=$T/cleanup-fn.sh
+sed -n '/^cleanup() {$/,/^}$/p' "$KIT/make-be.sh" > "$_cl"
+_sd=$T/cleanup-scratch; mkdir -p "$_sd"; : > "$_sd/devd-loaders.txt"; : > "$_sd/rc-offenders.txt"
+sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNTBASE=$2; MNT=$2/root; SR=$2/static-rows; trap cleanup EXIT; exit 0' sh "$_cl" "$_sd" > "$T/cleanup-run.out" 2>&1; _clrc=$?
+[ "$_clrc" = 0 ] && [ ! -e "$_sd" ] && ok "make-be.sh: the EXIT cleanup of a good run exits 0 and removes the scratch directory (mount point already gone)" || no "make-be.sh cleanup: rc=$_clrc, scratch left: $(ls "$_sd" 2>&1) $(cat "$T/cleanup-run.out")"
+sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNTBASE=$2; MNT=$2/root; SR=$2/static-rows; trap cleanup EXIT; exit 7' sh "$_cl" "$T/cleanup-scratch2" > "$T/cleanup-run2.out" 2>&1; _clrc=$?
+[ "$_clrc" = 7 ] && ok "make-be.sh: the EXIT cleanup keeps a failing run's exit status" || no "make-be.sh cleanup: a run that exits 7 left rc=$_clrc"
+
 echo "native_tools_kit_test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -378,8 +378,14 @@ cleanup() {
 		$BECTL umount -f "$BE" > /dev/null 2>&1 || true
 		$BECTL destroy -F "$BE" > /dev/null 2>&1 && echo "make-be.sh: $BE is removed" >&2 || echo "make-be.sh: COULD NOT remove $BE: remove it with bectl destroy" >&2
 	fi
-	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep"
-	[ -z "${MNTBASE:-}" ] || { rmdir "$MNT" 2> /dev/null; rmdir "$MNTBASE" 2> /dev/null; }
+	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep" "$SCRATCH/lkmod"
+	# set -e is on inside this trap: bectl umount has already removed $MNT, so a bare rmdir of it failed, ended the
+	# trap with exit 1 and left $MNTBASE (with the two scratch lists) behind in /var/run after every good run
+	[ -z "${MNTBASE:-}" ] || {
+		rm -f "$SCRATCH/rc-offenders.txt" "$SCRATCH/devd-loaders.txt"
+		rmdir "$MNT" 2> /dev/null || true
+		rmdir "$MNTBASE" 2> /dev/null || true
+	}
 	exit "$_rc"
 }
 trap cleanup EXIT
