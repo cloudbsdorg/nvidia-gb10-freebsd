@@ -171,6 +171,10 @@ device, or exceeds what the library can count).
 a version string has no readable numeric scheme or exceeds the parser bounds.
 .It Li version_inconsistent
 the kernel module version sysctls disagree with its version string.
+.It Li no_sample
+the provider has no sample of the value yet.
+.It Li no_control
+the provider has no control that reports the value.
 .El
 .Ss Capabilities
 A fixed, indexed set of flags; the index is stable and new flags are only
@@ -283,7 +287,7 @@ a dead channel from the other channels of its client.
 .Ss JSON
 Schema
 .Li nvrm-info/2 ,
-minor 6;
+minor 7;
 documents name it in the
 .Li schema
 member.
@@ -325,9 +329,15 @@ multiprocessor limits, the 2D, memory-to-memory and video classes, the
 shared memory, the zcull values and the video memory in use) and the reason
 .Dq family_has_no_value ,
 and the PCI function of a device read from the bus driver.
+Minor 7 added the reasons
+.Dq no_sample
+and
+.Dq no_control ,
+which the monitor uses for a value the provider has no sample of yet and for a
+value no control of the provider reports.
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
-and this schema is minor 6 of it.
+and this schema is minor 7 of it.
 .Sh SEE ALSO
 .Xr cap_enter 2 ,
 .Xr nvrm 3 ,

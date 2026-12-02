@@ -501,6 +501,7 @@ nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
 	if (fam == NULL) {
 		info->family.reason = reason;
 		info->family.value[0] = '\0';
+		/* CPD-OFF -- one unavailable value per member, as the monitor's */
 		unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);
 		unavail(&info->cls_compute, reason, NVRM_S_FAMILY);
 		unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);
@@ -510,6 +511,7 @@ nvrm_apply_family(nvrm_device_info *info, const nvrm_family *table,
 		unavail(&info->cls_vdec, reason, NVRM_S_FAMILY);
 		unavail(&info->max_blocks_per_mp, reason, NVRM_S_FAMILY);
 		unavail(&info->max_smem_per_wg, reason, NVRM_S_FAMILY);
+		/* CPD-ON */
 		info->sm_smem_sizes.source = NVRM_S_FAMILY;
 		info->sm_smem_sizes.reason = reason;
 		info->sm_smem_sizes.count = 0;
@@ -764,6 +766,8 @@ nvrm_enumerate(nvrm_ctx **ctxp, const nvrm_enum_opts *opts, char *err,
 		free_ctx(ctx);
 		return (rc);
 	}
+	/* Before the tool enters capability mode: see nvrm_monitor.c. */
+	nvrm_monitor_names_snapshot();
 	*ctxp = ctx;
 	return (NVRM_OK);
 }

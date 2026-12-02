@@ -10,6 +10,10 @@
 #ifndef _SCRIPTED_RM_H_
 #define _SCRIPTED_RM_H_
 
+/* The controls the scripted kernel answers, with NVIDIA's own headers. */
+#include <ctrl/ctrl2080/ctrl2080ecc.h>
+#include <ctrl/ctrl2080/ctrl2080gpumon.h>
+#include <ctrl/ctrl2080/ctrl2080perf.h>
 #include <sys/mman.h>
 
 #define CLIENT		0xc1100001u
@@ -89,6 +93,17 @@ static struct {
 		int		card_domain, card_bus;	/* the card's PCI location */
 	} in;
 	int		saw_unit_loc;	/* a dev.* sysctl was read with success */
+	/* the monitor: what the RM answers about the GPU now */
+	int		mon_no_sample;	/* the perfmon ring is empty */
+	int		mon_two_processes;	/* a second process on the card */
+	int		mon_util_old;	/* the utilization of the older sample */
+	int		mon_util_new;	/* the utilization of the newer sample */
+	int		mon_pstate;
+	int		mon_ecc_corrected, mon_ecc_uncorrected;
+	int		mon_ecc_volatile;
+	unsigned	mon_mem_total_kb, mon_mem_usable_kb, mon_mem_free_kb;
+	int		saw_perfmon, saw_pstate, saw_ecc, saw_ecc_volatile;
+	int		saw_fb_total, saw_fb_usable, saw_fb_free;
 } K;
 
 static void
@@ -143,6 +158,17 @@ reset_kernel(void)
 	K.fail_alloc_class = -1;
 	K.fail_ctl_cmd = -1;
 	K.fail_ioctl_nr = -1;
+	/* the monitor: a card with 16 GiB of video memory, half of it free */
+	K.mon_two_processes = 0;
+	K.mon_util_old = 1000;		/* 10 % on the older sample */
+	K.mon_util_new = 5000;		/* 50 % on the newer one */
+	K.mon_pstate = 0;
+	K.mon_ecc_corrected = 3;
+	K.mon_ecc_uncorrected = 0;
+	K.mon_ecc_volatile = 0;
+	K.mon_mem_total_kb = 16 * 1024 * 1024;
+	K.mon_mem_usable_kb = 16702464;
+	K.mon_mem_free_kb = 12 * 1024 * 1024;
 }
 
 static int
@@ -571,26 +597,120 @@ handle_control(NVOS54_PARAMETERS *p)
 	}
 	case NV2080_CTRL_CMD_FB_GET_INFO_V2: {
 		NV2080_CTRL_FB_GET_INFO_V2_PARAMS *a = NvP64_VALUE(p->params);
+		unsigned i;
 
 		NEED(0, NV2080_CTRL_FB_GET_INFO_V2_PARAMS);
-		if (a->fbInfoListSize != 1)
-			bad("FB info asked for more than one index");
-		switch (a->fbInfoList[0].index) {
-		case NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE:
-			a->fbInfoList[0].data = 16 * 1024 * 1024;	/* KiB */
-			break;
-		case NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE:
-			a->fbInfoList[0].data = 8 * 1024 * 1024;
-			break;
-		case NV2080_CTRL_FB_INFO_INDEX_HEAP_SIZE:
-			a->fbInfoList[0].data = K.vram_heap;
-			break;
-		case NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE:
-			a->fbInfoList[0].data = K.vram_free;
-			break;
-		default:
-			p->status = NV_ERR_INVALID_ARGUMENT;
+		if (a->fbInfoListSize == 0 ||
+		    a->fbInfoListSize > NV2080_CTRL_FB_INFO_MAX_LIST_SIZE)
+			bad("FB info asked for a wrong number of indices");
+		for (i = 0; i < a->fbInfoListSize; i++) {
+			switch (a->fbInfoList[i].index) {
+			case NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE:
+				a->fbInfoList[i].data = 16 * 1024 * 1024; /* KiB */
+				break;
+			case NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE:
+				a->fbInfoList[i].data = 8 * 1024 * 1024;
+				break;
+			case NV2080_CTRL_FB_INFO_INDEX_HEAP_SIZE:
+				a->fbInfoList[i].data = K.vram_heap;
+				break;
+			case NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE:
+				K.saw_fb_total++;
+				a->fbInfoList[i].data = K.mon_mem_total_kb;
+				break;
+			case NV2080_CTRL_FB_INFO_INDEX_USABLE_RAM_SIZE:
+				K.saw_fb_usable++;
+				a->fbInfoList[i].data = K.mon_mem_usable_kb;
+				break;
+			case NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE:
+				K.saw_fb_free++;
+				/* the monitor's free memory when a test sets it,
+				 * the device information's free heap otherwise */
+				a->fbInfoList[i].data = K.mon_mem_free_kb != 0 ?
+				    K.mon_mem_free_kb : K.vram_free;
+				break;
+			default:
+				bad("FB info index not expected");
+				p->status = NV_ERR_INVALID_ARGUMENT;
+				return;
+			}
 		}
+		return;
+	}
+	case NV2080_CTRL_CMD_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2: {
+		NV2080_CTRL_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2_PARAMS *a =
+		    NvP64_VALUE(p->params);
+
+		NEED(0, NV2080_CTRL_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2_PARAMS);
+		K.saw_perfmon++;
+		if (a->type != NV2080_CTRL_GPUMON_SAMPLE_TYPE_PERFMON_UTIL)
+			bad("perfmon samples asked for another type");
+		if (a->bufSize !=
+		    NV2080_CTRL_PERF_GPUMON_PERFMON_UTIL_BUFFER_SIZE)
+			bad("perfmon samples asked for a wrong buffer size");
+		if (K.mon_no_sample) {
+			a->count = 0;
+			a->tracker = 0;
+			return;
+		}
+		/* Two samples: the older one and the newer one.  The
+		 * library must take the newer one. */
+		a->samples[0].base.timeStamp = 1000;
+		a->samples[0].gr.util = K.mon_util_old;
+		a->samples[0].gr.procId = 4242;
+		a->samples[0].fb.util = K.mon_util_old;
+		a->samples[0].fb.procId = 4242;
+		a->samples[5].base.timeStamp = 5000;
+		a->samples[5].gr.util = K.mon_util_new / 2;
+		a->samples[5].gr.procId = 4242;
+		a->samples[5].fb.util = K.mon_util_new;
+		a->samples[5].fb.procId = 4242;
+		a->samples[5].nvenc.util = 0;
+		a->samples[5].nvenc.procId = 4242;
+		a->samples[5].nvdec.util = 2500;
+		a->samples[5].nvdec.procId = K.mon_two_processes ? 4343 :
+		    NV2080_GPUMON_PID_INVALID;
+		/* An older sample: the newest one is the one above. */
+		a->samples[10].base.timeStamp = 2000;
+		a->samples[10].gr.util = 100;
+		a->samples[10].gr.procId = 4242;
+		a->count = 3;
+		a->tracker = 5;
+		return;
+	}
+	case NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE: {
+		NV2080_CTRL_PERF_GET_CURRENT_PSTATE_PARAMS *a =
+		    NvP64_VALUE(p->params);
+
+		NEED(0, NV2080_CTRL_PERF_GET_CURRENT_PSTATE_PARAMS);
+		K.saw_pstate++;
+		a->currPstate = K.mon_pstate;
+		return;
+	}
+	case NV2080_CTRL_CMD_ECC_GET_CLIENT_EXPOSED_COUNTERS: {
+		NV2080_CTRL_ECC_GET_CLIENT_EXPOSED_COUNTERS_PARAMS *a =
+		    NvP64_VALUE(p->params);
+
+		NEED(0, NV2080_CTRL_ECC_GET_CLIENT_EXPOSED_COUNTERS_PARAMS);
+		K.saw_ecc++;
+		a->sramCorrectedUnique = K.mon_ecc_corrected;
+		a->dramCorrectedTotal = 0;
+		a->sramParityUncorrectedUnique = 0;
+		a->sramSecDedUncorrectedUnique = 0;
+		a->dramUncorrectedTotal = K.mon_ecc_uncorrected;
+		return;
+	}
+	case NV2080_CTRL_CMD_ECC_GET_VOLATILE_COUNTS: {
+		NV2080_CTRL_ECC_GET_VOLATILE_COUNTS_PARAMS *a =
+		    NvP64_VALUE(p->params);
+
+		NEED(0, NV2080_CTRL_ECC_GET_VOLATILE_COUNTS_PARAMS);
+		K.saw_ecc_volatile++;
+		a->sramCorUni = 0;
+		a->sramUncParityUni = 0;
+		a->sramUncSecDedUni = 0;
+		a->dramCorTot = 0;
+		a->dramUncTot = K.mon_ecc_volatile;
 		return;
 	}
 	case NV2080_CTRL_CMD_GPU_GET_MAX_SUPPORTED_PAGE_SIZE: {

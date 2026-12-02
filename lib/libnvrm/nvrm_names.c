@@ -91,6 +91,10 @@ static const struct cn_name_entry names[NVRM_E__COUNT + NVRM_R__COUNT] = {
 	    "the kernel module version sysctls disagree with its version string"),
 	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_FAMILY_NO_VALUE, "family_has_no_value",
 	    "the GPU family is known but has no value of this kind"),
+	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_NO_SAMPLE, "no_sample",
+	    "the provider has no sample of this value yet"),
+	CN_NAME_ENTRY(NVRM_NAME_REASONS + NVRM_R_NO_CONTROL, "no_control",
+	    "the provider has no control that reports this value"),
 };
 
 const char *

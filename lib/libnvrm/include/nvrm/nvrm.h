@@ -45,11 +45,12 @@
 /* Library API version (shared object nvrm.so.1; symbol versions NVRM_1.0 for
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
  * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names,
- * NVRM_2.1 for the extended device, memory and compute calls).
+ * NVRM_2.1 for the extended device, memory and compute calls,
+ * NVRM_2.2 for the monitor).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		2
-#define NVRM_API_MINOR		1
+#define NVRM_API_MINOR		2
 
 #define NVRM_MAX_GPUS		32
 #define NVRM_MAX_CLASSES	200
@@ -105,6 +106,8 @@ enum nvrm_reason {
 	NVRM_R_VERSION_INCONSISTENT,	/* the version sysctls disagree */
 	NVRM_R_FAMILY_NO_VALUE,	/* the family is known but has no value of
 				   this kind */
+	NVRM_R_NO_SAMPLE,	/* the provider has no sample of it yet */
+	NVRM_R_NO_CONTROL,	/* the provider has no control that reports it */
 	NVRM_R__COUNT
 };
 

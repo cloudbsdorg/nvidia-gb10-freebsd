@@ -14,6 +14,9 @@
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
  *                      nogpu: list no GPU (a success with zero devices);
+ *                      processes, monitor: the process list, or the
+ *                      statistics, fail (NVRM_E_IO), so the callers'
+ *                      provider-failure paths run.
  *                      chancreate: refuse the channel create with a
  *                      message of its own;
  *                      nocopygraphics: refuse a channel that has the copy
@@ -55,6 +58,7 @@ typedef struct fake_profile {
 	const uint32_t	*classes;
 	unsigned	nclasses;
 	int		classes_fail;
+	nvrm_fake_monitor mon;
 	/* The zcull information of the graphics engine. */
 	nvrm_zcull_info	zcull;
 	int		zcull_fail;
@@ -78,6 +82,70 @@ static const uint32_t classes_unknown[] = { 0x0080, 0x2080, 0x1234, 0x5678 };
 	[NVRM_P_PCI_VENDOR] = (ven), [NVRM_P_PCI_DEVICE] = (dev), \
 	[NVRM_P_PCI_SUBSYSTEM_VENDOR] = (sven), \
 	[NVRM_P_PCI_SUBSYSTEM_DEVICE] = (sdev), [NVRM_P_PCI_REVISION] = (rev)
+
+/*
+ * The monitor values of the profiles: made-up examples, not measurements.
+ * The discrete one is shaped like a card with 16 GiB of video memory; the
+ * unified one has no local memory at all; the sparse one has no control
+ * for the clocks, the power, the temperature and no sample yet.
+ */
+static const nvrm_fake_monitor mon_full = {
+	.util = { 37, 12, 0, 0 },
+	.memory_total = 17179869184ULL,	/* 16 GiB */
+	.memory_used = 4294967296ULL,	/* 4 GiB */
+	.memory_free = 12884901888ULL,	/* 12 GiB */
+	.clock_sm = 2415,
+	.clock_memory = 14001,
+	.clock_video = 2100,
+	.power_draw = 118000,
+	.power_limit = 200000,
+	.temperature_gpu = 47,
+	.temperature_memory = 41,
+	.ecc_corrected = 3,
+	.ecc_uncorrected = 0,
+	.xid_last = 0,
+	.xid_count = 0,
+	.pstate = 0,
+	.nprocs = 2,
+	.procs = {
+		{ 4242, NVRM_ENGINE_GRAPHICS, 37, "gpu-demo" },
+		{ 4343, NVRM_ENGINE_MEMORY, 12, "llama-bench" },
+	},
+};
+
+static const nvrm_fake_monitor mon_unified = {
+	.util = { 4, 1, 0, 0 },
+	.memory_total = 0,
+	.memory_used = 0,
+	.memory_free = 0,
+	.clock_sm = 1200,
+	.clock_memory = 6000,
+	.clock_video = 900,
+	.power_draw = 15000,
+	.power_limit = 30000,
+	.temperature_gpu = 52,
+	.temperature_memory = 48,
+	.ecc_corrected = 0,
+	.ecc_uncorrected = 0,
+	.xid_last = 0,
+	.xid_count = 0,
+	.pstate = 0,
+	.nprocs = 0,
+};
+
+static const nvrm_fake_monitor mon_sparse = {
+	.flags = NVRM_FAKE_MON_NO_SAMPLE | NVRM_FAKE_MON_NO_CLOCKS |
+	    NVRM_FAKE_MON_NO_POWER | NVRM_FAKE_MON_NO_TEMP,
+	.memory_total = 17179869184ULL,
+	.memory_used = 0,
+	.memory_free = 17179869184ULL,
+	.ecc_corrected = 0,
+	.ecc_uncorrected = 0,
+	.xid_last = 0,
+	.xid_count = 0,
+	.pstate = 0,
+	.nprocs = 0,
+};
 
 /* CPD-OFF -- profile data: tables of synthetic values, one row per property */
 static fake_profile profiles[] = {
@@ -108,6 +176,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Graphics Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -139,6 +208,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Unified Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_unified,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -160,6 +230,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Untabled Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -182,6 +253,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Unknown Adapter",
 		.classes = classes_unknown,
 		.nclasses = sizeof(classes_unknown) / sizeof(classes_unknown[0]),
+		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -212,6 +284,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test System-on-Chip Adapter",
 		.classes = classes_gb100,
 		.nclasses = sizeof(classes_gb100) / sizeof(classes_gb100[0]),
+		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -258,6 +331,7 @@ static fake_profile profiles[] = {
 		},
 		.classes = NULL, .nclasses = 0,
 		.classes_fail = NVRM_R_RM_FAILED,
+		.mon = mon_sparse,
 		.zcull_fail = NVRM_R_RM_FAILED,
 		.atom_fail = NVRM_R_OS_NOT_REPORTED,
 	},
@@ -293,6 +367,7 @@ static fake_profile profiles[] = {
 		.device_name = "NVIDIA Test Altra Adapter",
 		.classes = classes_b,
 		.nclasses = sizeof(classes_b) / sizeof(classes_b[0]),
+		.mon = mon_full,
 		.zcull = { 64, 32, 1024, 64, 32, 16 },
 		.atom_size = 64,
 	},
@@ -343,6 +418,9 @@ static int last_fd = -1;
 static const uint32_t *inject_classes;
 static unsigned inject_nclasses;
 static int inject_classes_fail;
+static unsigned inject_monitor_flags;
+static int inject_monitor_set;
+static uint32_t inject_process_engine = NVRM_ENGINE__COUNT;
 static int inject_zcull_fail;
 static int inject_atom_fail;
 static uint64_t inject_atom_size;
@@ -392,6 +470,19 @@ nvrm_fake_inject_classes_fail(int reason)
 }
 
 void
+nvrm_fake_inject_monitor(unsigned flags)
+{
+	inject_monitor_flags = flags;
+	inject_monitor_set = 1;
+}
+
+void
+nvrm_fake_inject_process_engine(uint32_t engine)
+{
+	inject_process_engine = engine;
+}
+
+void
 nvrm_fake_inject_zcull_fail(int reason)
 {
 	inject_zcull_fail = reason;
@@ -407,6 +498,9 @@ nvrm_fake_inject_atom_size(uint64_t bytes, int reason)
 void
 nvrm_fake_inject_clear(void)
 {
+	inject_monitor_set = 0;
+	inject_monitor_flags = 0;
+	inject_process_engine = NVRM_ENGINE__COUNT;
 	inject_classes_fail = 0;
 	inject_classes = NULL;
 	inject_nclasses = 0;
@@ -724,6 +818,118 @@ fake_limit(nvrm_backend *be, int allow_alloc)
 	return (nvrm_cap_limit_fd(be->fd, cmds, 1));
 }
 
+/* ---- the monitor (the fake provider) ----------------------------------- */
+
+/*
+ * The monitor of the fake backend: the values of the profile.  The fake
+ * stands in for the NVIDIA provider, so its values are reported as coming
+ * from the RM; they are made-up examples, not measurements.
+ */
+static unsigned
+fake_monitor_flags(const fake_profile *p)
+{
+	return (inject_monitor_set ? inject_monitor_flags : p->mon.flags);
+}
+
+static int
+fake_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out)
+{
+	const nvrm_fake_monitor *m = &g->p->mon;
+	unsigned flags = fake_monitor_flags(g->p);
+	unsigned i, e;
+
+	if (strcmp(g->be->fail, "monitor") == 0)
+		return (NVRM_E_IO);
+	if (roundtrip(g) != 0) {
+		for (i = 0; i < nvrm_monitor_nfields; i++)
+			nvrm_monitor_unavail((nvrm_u64 *)((char *)out +
+			    nvrm_monitor_fields[i].offset),
+			    NVRM_R_OS_CALL_FAILED, NVRM_S_RM);
+		return (NVRM_OK);
+	}
+	for (e = 0; e < NVRM_ENGINE__COUNT; e++) {
+		if (flags & NVRM_FAKE_MON_NO_SAMPLE)
+			nvrm_monitor_unavail(&out->utilization[e],
+			    NVRM_R_NO_SAMPLE, NVRM_S_RM);
+		else
+			nvrm_monitor_set(&out->utilization[e], m->util[e],
+			    NVRM_S_RM);
+	}
+	nvrm_monitor_set(&out->memory_total, m->memory_total, NVRM_S_RM);
+	nvrm_monitor_set(&out->memory_used, m->memory_used, NVRM_S_RM);
+	nvrm_monitor_set(&out->memory_free, m->memory_free, NVRM_S_RM);
+	if (flags & NVRM_FAKE_MON_NO_CLOCKS) {
+		nvrm_monitor_unavail(&out->clock_sm, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->clock_memory, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->clock_video, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+	} else {
+		nvrm_monitor_set(&out->clock_sm, m->clock_sm, NVRM_S_RM);
+		nvrm_monitor_set(&out->clock_memory, m->clock_memory, NVRM_S_RM);
+		nvrm_monitor_set(&out->clock_video, m->clock_video, NVRM_S_RM);
+	}
+	if (flags & NVRM_FAKE_MON_NO_POWER) {
+		nvrm_monitor_unavail(&out->power_draw, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->power_limit, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+	} else {
+		nvrm_monitor_set(&out->power_draw, m->power_draw, NVRM_S_RM);
+		nvrm_monitor_set(&out->power_limit, m->power_limit, NVRM_S_RM);
+	}
+	if (flags & NVRM_FAKE_MON_NO_TEMP) {
+		nvrm_monitor_unavail(&out->temperature_gpu, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->temperature_memory, NVRM_R_NO_CONTROL,
+		    NVRM_S_RM);
+	} else {
+		nvrm_monitor_set(&out->temperature_gpu, m->temperature_gpu,
+		    NVRM_S_RM);
+		nvrm_monitor_set(&out->temperature_memory,
+		    m->temperature_memory, NVRM_S_RM);
+	}
+	nvrm_monitor_set(&out->ecc_corrected, m->ecc_corrected, NVRM_S_RM);
+	nvrm_monitor_set(&out->ecc_uncorrected, m->ecc_uncorrected, NVRM_S_RM);
+	nvrm_monitor_set(&out->xid_last, m->xid_last, NVRM_S_OS);
+	nvrm_monitor_set(&out->xid_count, m->xid_count, NVRM_S_OS);
+	nvrm_monitor_set(&out->pstate, m->pstate, NVRM_S_RM);
+	return (NVRM_OK);
+}
+
+static int
+fake_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list, unsigned max,
+    unsigned *count, int *reason)
+{
+	const nvrm_fake_monitor *m = &g->p->mon;
+	unsigned i, n = 0;
+
+	*count = 0;
+	if (reason != NULL)
+		*reason = NVRM_R_NONE;
+	if (roundtrip(g) != 0)
+		return (NVRM_E_IO);
+	if (strcmp(g->be->fail, "processes") == 0) {
+		if (reason != NULL)
+			*reason = NVRM_R_OS_CALL_FAILED;
+		return (NVRM_E_IO);
+	}
+	for (i = 0; i < m->nprocs && n < max; i++) {
+		list[n].pid = m->procs[i].pid;
+		list[n].engine = inject_process_engine != NVRM_ENGINE__COUNT ?
+		    inject_process_engine : m->procs[i].engine;
+		nvrm_monitor_set(&list[n].utilization,
+		    m->procs[i].utilization, NVRM_S_RM);
+		nvrm_monitor_process_name(m->procs[i].pid, list[n].name,
+		    sizeof(list[n].name));
+		n++;
+	}
+	*count = n;
+	return (NVRM_OK);
+}
+
+/* CPD-OFF -- the backend operations table: one entry per operation, the same shape in every backend */
 const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.name = "fake",
 	.score = 0,
@@ -742,6 +948,9 @@ const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.gpu_zcull = fake_gpu_zcull,
 	.host_atom_size = fake_host_atom_size,
 	.limit = fake_limit,
+	.gpu_monitor = fake_gpu_monitor,
+	.gpu_processes = fake_gpu_processes,
 	.mem = &nvrm_fake_mem_ops,
 	.chan = &nvrm_fake_chan_ops,
 };
+/* CPD-ON */

@@ -1326,6 +1326,7 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 	return (NVRM_OK);
 }
 
+/* CPD-OFF -- the backend operations table: one entry per operation, the same shape in every backend */
 const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.name = "rm",
 	.score = 100,
@@ -1344,6 +1345,9 @@ const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.gpu_zcull = rm_gpu_zcull,
 	.host_atom_size = rm_host_atom_size,
 	.limit = rm_limit,
+	.gpu_monitor = nvrm_rm_gpu_monitor,
+	.gpu_processes = nvrm_rm_gpu_processes,
 	.mem = &nvrm_rm_mem_ops,
 	.chan = &nvrm_rm_chan_ops,
 };
+/* CPD-ON */

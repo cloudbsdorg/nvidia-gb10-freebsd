@@ -17,6 +17,7 @@
 /usr/local/lib/libnvrm.a 444 root:wheel
 /usr/local/lib/libnvrm.so link libnvrm.so.1
 /usr/local/lib/libnvrm.so.1 444 root:wheel
+/usr/local/sbin/gpu-smi 555 root:wheel
 /usr/local/sbin/nvrm-info 555 root:wheel
 /usr/local/share/licenses/nvidia-gb10-freebsd/LICENSE 444 root:wheel
 /usr/local/share/licenses/nvidia-gb10-freebsd/NVIDIA-LICENSE 444 root:wheel
@@ -55,5 +56,7 @@
 /usr/local/share/man/man4/nvidia_drm_render.4 444 root:wheel
 /usr/local/share/man/man4/nvidia_linux.4 444 root:wheel
 /usr/local/share/man/man7/nvrm.7 444 root:wheel
+/usr/local/share/man/man8/gpu-smi.8 444 root:wheel
 /usr/local/share/man/man8/nvrm-info.8 444 root:wheel
+/usr/local/share/nvrm/schema/gpu-smi-v1.schema.json 444 root:wheel
 /usr/local/share/nvrm/schema/nvrm-info-1.schema.json 444 root:wheel

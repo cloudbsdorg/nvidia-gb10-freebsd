@@ -70,12 +70,13 @@ plant_work() {
 		printf 'planted %s\n' "$_ko" > "$_t/$_ko"
 	done
 	_l=$_w/build/libnvrm-obj
-	mkdir -p -- "$_l/lib" "$_l/info" "$_w/sources/$top/doc" \
+	mkdir -p -- "$_l/lib" "$_l/info" "$_l/gpusmi" "$_w/sources/$top/doc" \
 	    "$_w/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
 	    "$_w/src/sys/sys" "$_w/src/include" "$_drm"
 	printf 'so\n' > "$_l/lib/libnvrm.so.1"
 	printf 'a\n' > "$_l/lib/libnvrm.a"
 	printf 'prog\n' > "$_l/info/nvrm-info"
+	printf 'prog\n' > "$_l/gpusmi/gpu-smi"
 	printf 'drm\n' > "$_w/build/drm.ko"
 	printf 'dmabuf\n' > "$_w/build/dmabuf.ko"
 	# Our own module: the install writes it on arm64, and it refuses to
