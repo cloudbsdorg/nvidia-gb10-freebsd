@@ -12,7 +12,10 @@
  *                      "discrete"): discrete, unified, untabled, unknown, sparse
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
- *                      nogpu: list no GPU (a success with zero devices).
+ *                      nogpu: list no GPU (a success with zero devices);
+ *                      processes, monitor: the process list, or the
+ *                      statistics, fail (NVRM_E_IO), so the callers'
+ *                      provider-failure paths run.
  *
  * Every query makes one real ioctl round trip on a descriptor the backend
  * owns, so the Capsicum limits (rights and the ioctl allow list) are
@@ -641,6 +644,8 @@ fake_gpu_monitor(nvrm_gpu *g, nvrm_monitor_stats *out)
 	unsigned flags = fake_monitor_flags(g->p);
 	unsigned i, e;
 
+	if (strcmp(g->be->fail, "monitor") == 0)
+		return (NVRM_E_IO);
 	if (roundtrip(g) != 0) {
 		for (i = 0; i < nvrm_monitor_nfields; i++)
 			nvrm_monitor_unavail((nvrm_u64 *)((char *)out +
@@ -711,6 +716,11 @@ fake_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list, unsigned max,
 		*reason = NVRM_R_NONE;
 	if (roundtrip(g) != 0)
 		return (NVRM_E_IO);
+	if (strcmp(g->be->fail, "processes") == 0) {
+		if (reason != NULL)
+			*reason = NVRM_R_OS_CALL_FAILED;
+		return (NVRM_E_IO);
+	}
 	for (i = 0; i < m->nprocs && n < max; i++) {
 		list[n].pid = m->procs[i].pid;
 		list[n].engine = inject_process_engine != NVRM_ENGINE__COUNT ?

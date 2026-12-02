@@ -68,8 +68,16 @@ is the number of processes filled, never more than
 and
 .Fa reason
 is
-.Li available
-when the provider answered.
+.Dv NVRM_R_NONE
+when there are processes, and says why there are none when there are not.
+A provider that failed to read returns
+.Dv NVRM_E_IO ,
+not an empty list.
+.Fa list
+may be NULL only when
+.Fa max
+is 0; otherwise the call returns
+.Dv NVRM_E_INVAL .
 .Pp
 The units are named in the members of
 .Ft nvrm_monitor_stats :
@@ -98,6 +106,13 @@ print the records of a stream;
 .Fn nvrm_monitor_json_error
 prints the record of a failure.
 Each returns 0, or -1 when the stream failed.
+.Fn nvrm_monitor_json_document
+and
+.Fn nvrm_monitor_json_sample
+return
+.Dv NVRM_MONITOR_JSON_PROVIDER
+\&(-2) when the provider failed to read a GPU: every GPU is read before the
+record is written, so nothing of that record is written.
 The schema is generated from the same field table as the output, so the two
 cannot drift apart.
 .Sh RETURN VALUES
@@ -105,7 +120,8 @@ The functions that read return
 .Dv NVRM_OK ,
 or a negative
 .Ft enum nvrm_error .
-The JSON functions return 0, or -1.
+The JSON functions return 0, -1, or
+.Dv NVRM_MONITOR_JSON_PROVIDER .
 .Sh SEE ALSO
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,

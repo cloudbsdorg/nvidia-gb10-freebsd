@@ -30,7 +30,7 @@ VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_compat.c nvrm_fake.c \
 		nvrm_fake_chan.c nvrm_fake_mem.c nvrm_fields.c nvrm_json.c \
 		nvrm_mem.c nvrm_monitor.c nvrm_monitor_json.c nvrm_names.c \
-		nvrm_owner.c nvrm_rm.c nvrm_rm_chan.c nvrm_rm_mem.c \
+		nvrm_owner.c nvrm_procname.c nvrm_rm.c nvrm_rm_chan.c nvrm_rm_mem.c \
 		nvrm_rm_monitor.c nvrm_table.c nvrm_va.c
 INCSDIR=	${INCLUDEDIR}/nvrm
 INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \

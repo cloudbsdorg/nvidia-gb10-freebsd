@@ -12,12 +12,9 @@
  *       the utilization of each engine, in percent, and the process that
  *       was active on it;
  *   NV2080_CTRL_CMD_FB_GET_INFO_V2
- *       the video memory: the total size, the usable size and the free
- *       heap, in KiB;
+ *       the video memory: the total size and the free heap, in KiB;
  *   NV2080_CTRL_CMD_ECC_GET_CLIENT_EXPOSED_COUNTERS
  *       the ECC error counters;
- *   NV2080_CTRL_CMD_ECC_GET_VOLATILE_COUNTS
- *       the volatile ECC error counters;
  *   NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE
  *       the performance state of the GPU.
  *
@@ -42,6 +39,15 @@
 
 #include "nvrm_internal.h"
 #include "nvrm_rm_priv.h"
+
+/* What an RM refusal means for a value: the control is not supported, or
+ * it failed. */
+static int
+refusal_reason(NvU32 st)
+{
+	return (st == NV_ERR_NOT_SUPPORTED ? NVRM_R_RM_UNSUPPORTED :
+	    NVRM_R_RM_FAILED);
+}
 
 /* The sample buffer of the perfmon control: the RM answers with the whole
  * ring, so the structure is large and lives on the heap. */
@@ -115,7 +121,11 @@ read_samples(nvrm_gpu *g, nvrm_monitor_stats *out)
 	unsigned index, e;
 	NvU32 st;
 
-	/* out may be NULL: the caller only wants the cache. */
+	/* out may be NULL: the caller only wants the cache.  The cache is
+	 * dropped first: a failed or empty read must not leave the sample of
+	 * an earlier reading behind to be reported as the current one. */
+	g->mon.valid = 0;
+	g->mon.reason = NVRM_R_NOT_QUERIED;
 
 	p = NVRM_CALLOC(1, sizeof(*p));
 	if (p == NULL)
@@ -126,13 +136,13 @@ read_samples(nvrm_gpu *g, nvrm_monitor_stats *out)
 	    NV2080_CTRL_CMD_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2, p,
 	    sizeof(*p));
 	if (st != NV_OK) {
-		int reason = st == NV_ERR_NOT_SUPPORTED ? NVRM_R_RM_UNSUPPORTED :
-		    NVRM_R_RM_FAILED;
+		int reason = refusal_reason(st);
 
 		if (out != NULL)
 			for (e = 0; e < NVRM_ENGINE__COUNT; e++)
 				nvrm_monitor_unavail(&out->utilization[e],
 				    reason, NVRM_S_RM);
+		g->mon.reason = reason;
 		free(p);
 		return (NVRM_OK);
 	}
@@ -142,6 +152,7 @@ read_samples(nvrm_gpu *g, nvrm_monitor_stats *out)
 			for (e = 0; e < NVRM_ENGINE__COUNT; e++)
 				nvrm_monitor_unavail(&out->utilization[e],
 				    NVRM_R_NO_SAMPLE, NVRM_S_RM);
+		g->mon.reason = NVRM_R_NO_SAMPLE;
 		free(p);
 		return (NVRM_OK);
 	}
@@ -158,28 +169,27 @@ read_samples(nvrm_gpu *g, nvrm_monitor_stats *out)
 		    (int32_t)s->procId;
 	}
 	g->mon.valid = 1;
+	g->mon.reason = NVRM_R_NONE;
 	free(p);
 	return (NVRM_OK);
 }
 
-/* The video memory: the total size, the usable size and the free heap. */
+/* The video memory: the total size and the free heap. */
 static int
 read_memory(nvrm_gpu *g, nvrm_monitor_stats *out)
 {
 	NV2080_CTRL_FB_GET_INFO_V2_PARAMS p;
 	NvU32 st;
-	uint64_t total_kb = 0, usable_kb = 0, free_kb = 0;
+	uint64_t total_kb, free_kb;
 
 	memset(&p, 0, sizeof(p));
-	p.fbInfoListSize = 3;
+	p.fbInfoListSize = 2;
 	p.fbInfoList[0].index = NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE;
-	p.fbInfoList[1].index = NV2080_CTRL_FB_INFO_INDEX_USABLE_RAM_SIZE;
-	p.fbInfoList[2].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE;
+	p.fbInfoList[1].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE;
 	st = nvrm_rm_control(g->be, g->subdevice,
 	    NV2080_CTRL_CMD_FB_GET_INFO_V2, &p, sizeof(p));
 	if (st != NV_OK) {
-		int reason = st == NV_ERR_NOT_SUPPORTED ? NVRM_R_RM_UNSUPPORTED :
-		    NVRM_R_RM_FAILED;
+		int reason = refusal_reason(st);
 
 		nvrm_monitor_unavail(&out->memory_total, reason, NVRM_S_RM);
 		nvrm_monitor_unavail(&out->memory_used, reason, NVRM_S_RM);
@@ -187,15 +197,22 @@ read_memory(nvrm_gpu *g, nvrm_monitor_stats *out)
 		return (NVRM_OK);
 	}
 	total_kb = p.fbInfoList[0].data;
-	usable_kb = p.fbInfoList[1].data;
-	free_kb = p.fbInfoList[2].data;
+	free_kb = p.fbInfoList[1].data;
+	if (free_kb > total_kb) {
+		/* The two numbers contradict each other: the used memory
+		 * would be a guess, so it is not reported. */
+		nvrm_monitor_unavail(&out->memory_total, NVRM_R_VALUE_UNUSABLE,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->memory_used, NVRM_R_VALUE_UNUSABLE,
+		    NVRM_S_RM);
+		nvrm_monitor_unavail(&out->memory_free, NVRM_R_VALUE_UNUSABLE,
+		    NVRM_S_RM);
+		return (NVRM_OK);
+	}
 	nvrm_monitor_set(&out->memory_total, total_kb * 1024, NVRM_S_RM);
 	nvrm_monitor_set(&out->memory_free, free_kb * 1024, NVRM_S_RM);
-	nvrm_monitor_set(&out->memory_used,
-	    total_kb > free_kb ? (total_kb - free_kb) * 1024 : 0, NVRM_S_RM);
-	/* The usable size is what the driver may hand out; the device
-	 * information (nvrm-info) reports it as the video memory size. */
-	(void)usable_kb;
+	nvrm_monitor_set(&out->memory_used, (total_kb - free_kb) * 1024,
+	    NVRM_S_RM);
 	return (NVRM_OK);
 }
 
@@ -204,15 +221,13 @@ static int
 read_ecc(nvrm_gpu *g, nvrm_monitor_stats *out)
 {
 	NV2080_CTRL_ECC_GET_CLIENT_EXPOSED_COUNTERS_PARAMS c;
-	NV2080_CTRL_ECC_GET_VOLATILE_COUNTS_PARAMS v;
 	NvU32 st;
 
 	memset(&c, 0, sizeof(c));
 	st = nvrm_rm_control(g->be, g->subdevice,
 	    NV2080_CTRL_CMD_ECC_GET_CLIENT_EXPOSED_COUNTERS, &c, sizeof(c));
 	if (st != NV_OK) {
-		int reason = st == NV_ERR_NOT_SUPPORTED ? NVRM_R_RM_UNSUPPORTED :
-		    NVRM_R_RM_FAILED;
+		int reason = refusal_reason(st);
 
 		nvrm_monitor_unavail(&out->ecc_corrected, reason, NVRM_S_RM);
 		nvrm_monitor_unavail(&out->ecc_uncorrected, reason, NVRM_S_RM);
@@ -224,16 +239,9 @@ read_ecc(nvrm_gpu *g, nvrm_monitor_stats *out)
 	    c.sramParityUncorrectedUnique + c.sramSecDedUncorrectedUnique +
 	    c.dramUncorrectedTotal, NVRM_S_RM);
 
-	/* The volatile counters are the errors the GPU has not retired yet;
-	 * they are a second reading of the same thing, and a card that has
-	 * none of them says so. */
-	memset(&v, 0, sizeof(v));
-	st = nvrm_rm_control(g->be, g->subdevice,
-	    NV2080_CTRL_CMD_ECC_GET_VOLATILE_COUNTS, &v, sizeof(v));
-	if (st == NV_OK)
-		nvrm_monitor_set(&out->ecc_uncorrected,
-		    out->ecc_uncorrected.value + v.dramUncTot +
-		    v.sramUncParityUni + v.sramUncSecDedUni, NVRM_S_RM);
+	/* The volatile counts (NV2080_CTRL_CMD_ECC_GET_VOLATILE_COUNTS) are
+	 * not read: they may overlap the exposed counters above, and adding
+	 * them could count one error twice. */
 	return (NVRM_OK);
 }
 
@@ -248,8 +256,7 @@ read_pstate(nvrm_gpu *g, nvrm_monitor_stats *out)
 	st = nvrm_rm_control(g->be, g->subdevice,
 	    NV2080_CTRL_CMD_PERF_GET_CURRENT_PSTATE, &p, sizeof(p));
 	if (st != NV_OK) {
-		int reason = st == NV_ERR_NOT_SUPPORTED ? NVRM_R_RM_UNSUPPORTED :
-		    NVRM_R_RM_FAILED;
+		int reason = refusal_reason(st);
 
 		nvrm_monitor_unavail(&out->pstate, reason, NVRM_S_RM);
 		return (NVRM_OK);
@@ -302,10 +309,16 @@ nvrm_rm_gpu_processes(nvrm_gpu *g, nvrm_monitor_process *list, unsigned max,
 	*count = 0;
 	/* The processes come from the perfmon sample: read it when nobody
 	 * has read it yet. */
-	if (!g->mon.valid)
-		(void)read_samples(g, NULL);
+	if (!g->mon.valid) {
+		int rc = read_samples(g, NULL);
+
+		if (rc != NVRM_OK)
+			return (rc);
+	}
 	if (reason != NULL)
-		*reason = g->mon.valid ? NVRM_R_NONE : NVRM_R_NO_SAMPLE;
+		*reason = g->mon.reason;
+	if (g->mon.reason == NVRM_R_RM_FAILED)
+		return (NVRM_E_IO);	/* a failure is not an empty list */
 	if (!g->mon.valid)
 		return (NVRM_OK);
 	for (e = 0; e < NVRM_ENGINE__COUNT && n < max; e++) {

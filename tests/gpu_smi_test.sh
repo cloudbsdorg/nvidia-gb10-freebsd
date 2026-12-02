@@ -171,6 +171,8 @@ expect_rc "two output modes are a usage error" $? 2
 expect_rc "--schema with --backend is a usage error" $? 2
 "$SMI" --watch >/dev/null 2>&1
 expect_rc "--watch without --jsonl is a usage error" $? 2
+"$SMI" --jsonl --interval 2 >/dev/null 2>&1
+expect_rc "--interval without --watch is a usage error" $? 2
 "$SMI" --interval 0 --jsonl --watch >/dev/null 2>&1
 expect_rc "an interval of zero is a usage error" $? 2
 "$SMI" --interval abc --jsonl --watch >/dev/null 2>&1
@@ -192,6 +194,53 @@ else
 	bad "the failure prints no error record"
 fi
 
+# A provider that fails to read the processes is a failure, never an empty
+# list printed as success: no half record, an error record, status 1.
+NVRM_FAKE_FAIL=processes "$SMI" --json >"$W/pfail.json" 2>"$W/pfail.err"
+rc=$?
+expect_rc "a provider failure in --json is a failure" $rc 1
+if grep -q '"kind":"error"' "$W/pfail.json" && ! grep -q '"gpus"' "$W/pfail.json"; then
+	ok "the --json failure is one error record and no half document"
+else
+	bad "the --json failure printed a document or no error record"
+fi
+$VAL "$W/pfail.json" >"$W/pfail.val" 2>&1
+expect_rc "the provider failure record validates against the schema" $? 0
+NVRM_FAKE_FAIL=processes "$SMI" --jsonl >"$W/pfail.jsonl" 2>"$W/pfail2.err"
+rc=$?
+expect_rc "a provider failure in --jsonl is a failure" $rc 1
+if ! grep -q '"kind":"sample"' "$W/pfail.jsonl" && \
+    ! grep -q '"kind":"end"' "$W/pfail.jsonl" && \
+    grep -q '"kind":"error"' "$W/pfail.jsonl"; then
+	ok "the --jsonl failure prints an error record, no sample and no end"
+else
+	bad "the --jsonl failure printed a sample, an end or no error record"
+fi
+NVRM_FAKE_FAIL=processes "$SMI" >"$W/pfail.txt" 2>"$W/pfail3.err"
+rc=$?
+expect_rc "a provider failure in text mode is a failure" $rc 1
+if grep -q 'processes *unavailable' "$W/pfail.txt" && [ -s "$W/pfail3.err" ]; then
+	ok "text mode says the processes are unavailable and explains on stderr"
+else
+	bad "text mode printed the failed process list as a success"
+fi
+
+# A provider that fails to read the statistics: no number of it is printed.
+NVRM_FAKE_FAIL=monitor "$SMI" >"$W/mfail.txt" 2>"$W/mfail.err"
+rc=$?
+expect_rc "a statistics failure in text mode is a failure" $rc 1
+if grep -q 'statistics *unavailable' "$W/mfail.txt" && \
+    ! grep -q 'utilization' "$W/mfail.txt" && \
+    ! grep -q 'processes *none' "$W/mfail.txt"; then
+	ok "text mode prints no number and no empty process list for a failed read"
+else
+	bad "text mode printed numbers or an empty process list for a failed read"
+fi
+NVRM_FAKE_FAIL=monitor "$SMI" --json >"$W/mfail.json" 2>/dev/null
+expect_rc "a statistics failure in --json is a failure" $? 1
+grep -q '"kind":"error"' "$W/mfail.json"
+expect_rc "a statistics failure in --json prints an error record" $? 0
+
 # ---- (h) the registered sample --------------------------------------------
 FIX=$REPO/tests/fixtures/gpu-smi.json
 if [ -f "$FIX" ]; then
@@ -204,6 +253,10 @@ import json, sys
 fix = json.load(open(sys.argv[1]))
 doc = json.load(open(sys.argv[2]))
 # The versions move with the library; everything else must not.
+# The versions move with the library, except the schema version of the
+# versions object: a stale one in the sample is what this line catches.
+assert fix["versions"]["schema"] == doc["versions"]["schema"], \
+    (fix["versions"]["schema"], doc["versions"]["schema"])
 for d in (fix, doc):
     d.pop("versions", None)
 assert fix == doc, "the registered sample is not what the tool prints now"
@@ -277,6 +330,39 @@ EOF
 else
 	bad "the recorded boot capture is not in the tree"
 fi
+
+# ---- (k) the text output names its units ------------------------------------
+"$SMI" >"$W/text.out" 2>&1
+if grep -q 'memory total *[0-9]* bytes' "$W/text.out" && \
+    grep -q 'utilization graphics *[0-9]* %' "$W/text.out"; then
+	ok "the text output names the units"
+else
+	bad "the text output has numbers without units"
+fi
+
+# ---- (l) the library header is installed ------------------------------------
+if grep -q 'pid 4242 .* 37 % busy' "$W/text.out"; then
+	ok "the process line names its unit"
+else
+	bad "the process line has a number without a unit"
+fi
+"$SMI" --help 2>&1 | grep -q '^usage: gpu-smi \[--backend name\]'
+expect_rc "the usage shows plain gpu-smi with --backend" $? 0
+
+# Every header the library's man pages name is on the install list, and the
+# file is there to install.
+INCS=$(cd "$REPO/lib/libnvrm" && PATH=/usr/bin:/bin:$PATH make -V INCS 2>/dev/null)
+for h in nvrm.h nvrm_version.h nvrm_chan.h nvrm_monitor.h; do
+	case " $INCS " in
+	*" include/nvrm/$h "*)
+		if [ -f "$REPO/lib/libnvrm/include/nvrm/$h" ]; then
+			ok "the install list has nvrm/$h and the file is there"
+		else
+			bad "nvrm/$h is on the install list and not in the tree"
+		fi ;;
+	*) bad "nvrm/$h is not on the install list (INCS)" ;;
+	esac
+done
 
 # ---- (j) the man page ------------------------------------------------------
 if command -v mandoc >/dev/null 2>&1; then

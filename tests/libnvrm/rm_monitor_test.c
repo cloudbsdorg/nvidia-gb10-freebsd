@@ -101,6 +101,9 @@ test_values(void)
 	nvrm_monitor_stats st;
 
 	reset_kernel();
+	/* volatile ECC counts the card reports: they must not be added to the
+	 * exposed counters (every error would be counted twice) */
+	K.mon_ecc_volatile = 7;
 	nvrm_rm_set_sys(&scripted);
 	ctx = must_enum();
 	query(ctx, &st);
@@ -125,6 +128,7 @@ test_values(void)
 	CHECK_EQ(st.ecc_corrected.value, 3);
 	CHECK(NVRM_HAVE(st.ecc_uncorrected));
 	CHECK_EQ(st.ecc_uncorrected.value, 0);
+	CHECK_EQ(K.saw_ecc_volatile, 0);
 
 	/* the performance state */
 	CHECK(NVRM_HAVE(st.pstate));
@@ -134,9 +138,7 @@ test_values(void)
 	CHECK_EQ(K.saw_perfmon, 1);
 	CHECK_EQ(K.saw_pstate, 1);
 	CHECK_EQ(K.saw_ecc, 1);
-	CHECK_EQ(K.saw_ecc_volatile, 1);
 	CHECK_EQ(K.saw_fb_total, 1);
-	CHECK_EQ(K.saw_fb_usable, 1);
 	CHECK_EQ(K.saw_fb_free, 1);
 	CHECK_EQ(K.bad, 0);
 	nvrm_close(ctx);
@@ -367,7 +369,7 @@ test_no_memory(void)
 	nvrm_close(ctx);
 }
 
-/* The perfmon control refuses: there is no sample, and no process. */
+/* The perfmon control fails: that is an error, not an empty list. */
 static void
 test_no_sample_no_process(void)
 {
@@ -384,9 +386,121 @@ test_no_sample_no_process(void)
 	ctx = must_enum();
 	query(ctx, &st);
 	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
+	    NVRM_MONITOR_MAX_PROCESSES, &n, &reason), NVRM_E_IO);
+	CHECK_EQ(n, 0);
+	CHECK_EQ(reason, NVRM_R_RM_FAILED);
+	/* the reason is optional there too */
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
+	    NVRM_MONITOR_MAX_PROCESSES, &n, NULL), NVRM_E_IO);
+	nvrm_close(ctx);
+}
+
+/* The perfmon control is not supported: no process, and no failure. */
+static void
+test_processes_unsupported(void)
+{
+	nvrm_ctx *ctx;
+	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
+	unsigned n = 99;
+	int reason = NVRM_R_NONE;
+
+	reset_kernel();
+	K.fail_ctl_cmd = (int)NV2080_CTRL_CMD_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2;
+	K.fail_ctl_status = NV_ERR_NOT_SUPPORTED;
+	nvrm_rm_set_sys(&scripted);
+	ctx = must_enum();
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
+	    NVRM_MONITOR_MAX_PROCESSES, &n, &reason), NVRM_OK);
+	CHECK_EQ(n, 0);
+	CHECK_EQ(reason, NVRM_R_RM_UNSUPPORTED);
+	nvrm_close(ctx);
+}
+
+/* A failed reading must not leave the sample of the reading before it: the
+ * processes of the card would contradict the utilization. */
+static void
+test_stale_cache_failed(void)
+{
+	nvrm_ctx *ctx;
+	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
+	unsigned n = 99;
+	int reason = NVRM_R_NONE;
+	nvrm_monitor_stats st;
+
+	reset_kernel();
+	nvrm_rm_set_sys(&scripted);
+	ctx = must_enum();
+	query(ctx, &st);
+	CHECK(NVRM_HAVE(st.utilization[NVRM_ENGINE_GRAPHICS]));
+	K.fail_ctl_cmd = (int)NV2080_CTRL_CMD_PERF_GET_GPUMON_PERFMON_UTIL_SAMPLES_V2;
+	K.fail_ctl_status = NV_ERR_GENERIC;
+	query(ctx, &st);
+	CHECK(!NVRM_HAVE(st.utilization[NVRM_ENGINE_GRAPHICS]));
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
+	    NVRM_MONITOR_MAX_PROCESSES, &n, &reason), NVRM_E_IO);
+	CHECK_EQ(n, 0);
+	nvrm_close(ctx);
+}
+
+/* An empty ring after a good reading: no process either. */
+static void
+test_stale_cache_empty(void)
+{
+	nvrm_ctx *ctx;
+	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
+	unsigned n = 99;
+	int reason = NVRM_R_NONE;
+	nvrm_monitor_stats st;
+
+	reset_kernel();
+	nvrm_rm_set_sys(&scripted);
+	ctx = must_enum();
+	query(ctx, &st);
+	K.mon_no_sample = 1;
+	query(ctx, &st);
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
 	    NVRM_MONITOR_MAX_PROCESSES, &n, &reason), NVRM_OK);
 	CHECK_EQ(n, 0);
 	CHECK_EQ(reason, NVRM_R_NO_SAMPLE);
+	nvrm_close(ctx);
+}
+
+/* A NULL list with room for entries: refused, not written through. */
+static void
+test_processes_null_list(void)
+{
+	nvrm_ctx *ctx;
+	unsigned n = 99;
+	int reason = NVRM_R_NONE;
+
+	reset_kernel();
+	nvrm_rm_set_sys(&scripted);
+	ctx = must_enum();
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), NULL, 4, &n,
+	    &reason), NVRM_E_INVAL);
+	CHECK_EQ(n, 0);
+	/* a NULL list with no room is a count query: fine */
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), NULL, 0, &n,
+	    &reason), NVRM_OK);
+	nvrm_close(ctx);
+}
+
+/* The processes read fails to allocate: the error comes back. */
+static void
+test_processes_no_memory(void)
+{
+	nvrm_ctx *ctx;
+	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
+	unsigned n = 99;
+	int reason = NVRM_R_NONE;
+
+	reset_kernel();
+	nvrm_rm_set_sys(&scripted);
+	ctx = must_enum();
+	fail_calloc_at(1);
+	CHECK_EQ(nvrm_monitor_processes(nvrm_device_get(ctx, 0), list,
+	    NVRM_MONITOR_MAX_PROCESSES, &n, &reason), NVRM_E_NOMEM);
+	fail_calloc_at(0);
 	nvrm_close(ctx);
 }
 
@@ -428,26 +542,8 @@ test_control_not_supported(void)
 	nvrm_close(ctx);
 }
 
-/* The volatile ECC counters refuse: the counters of the client stay. */
-static void
-test_volatile_refused(void)
-{
-	nvrm_ctx *ctx;
-	nvrm_monitor_stats st;
-
-	reset_kernel();
-	K.fail_ctl_cmd = (int)NV2080_CTRL_CMD_ECC_GET_VOLATILE_COUNTS;
-	K.fail_ctl_status = NV_ERR_GENERIC;
-	nvrm_rm_set_sys(&scripted);
-	ctx = must_enum();
-	query(ctx, &st);
-	CHECK_EQ(st.ecc_corrected.value, 3);
-	CHECK_EQ(st.ecc_uncorrected.value, 0);
-	nvrm_close(ctx);
-}
-
-/* The free heap is bigger than the total: the used memory is zero, not a
- * number below zero. */
+/* The free heap is bigger than the total: the numbers contradict each other,
+ * so the memory values say so and no used memory is invented. */
 static void
 test_memory_more_free_than_total(void)
 {
@@ -460,9 +556,7 @@ test_memory_more_free_than_total(void)
 	nvrm_rm_set_sys(&scripted);
 	ctx = must_enum();
 	query(ctx, &st);
-	CHECK_EQ(st.memory_total.value, 1024ULL * 1024);
-	CHECK_EQ(st.memory_free.value, 4096ULL * 1024);
-	CHECK_EQ(st.memory_used.value, 0);
+	CHECK(memory_unavail_is(&st, NVRM_R_VALUE_UNUSABLE));
 	nvrm_close(ctx);
 }
 
@@ -522,7 +616,11 @@ main(void)
 	test_no_memory();
 	test_no_sample_no_process();
 	test_control_not_supported();
-	test_volatile_refused();
+	test_processes_unsupported();
+	test_stale_cache_failed();
+	test_stale_cache_empty();
+	test_processes_null_list();
+	test_processes_no_memory();
 	test_memory_more_free_than_total();
 	test_no_sample_no_process_list();
 	test_processes_no_reason();

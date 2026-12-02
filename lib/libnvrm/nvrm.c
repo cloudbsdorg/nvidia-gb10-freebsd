@@ -618,6 +618,8 @@ nvrm_enumerate(nvrm_ctx **ctxp, const nvrm_enum_opts *opts, char *err,
 		free_ctx(ctx);
 		return (rc);
 	}
+	/* Before the tool enters capability mode: see nvrm_monitor.c. */
+	nvrm_monitor_names_snapshot();
 	*ctxp = ctx;
 	return (NVRM_OK);
 }

@@ -67,6 +67,7 @@ struct nvrm_gpu {
 		uint64_t	util[NVRM_ENGINE__COUNT];
 		int32_t		pid[NVRM_ENGINE__COUNT];
 		int		valid;
+		int		reason;	/* why there is no sample */
 	} mon;
 };
 

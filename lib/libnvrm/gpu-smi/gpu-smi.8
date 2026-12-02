@@ -8,10 +8,10 @@
 .Nd what the GPUs are doing now
 .Sh SYNOPSIS
 .Nm
+.Op Fl -backend Ar name
 .Op Fl -json | Fl -jsonl
 .Op Fl -watch
 .Op Fl -interval Ar seconds
-.Op Fl -backend Ar name
 .Nm
 .Fl -schema
 .Nm
@@ -51,11 +51,11 @@ Output is flushed per line; a closed pipe ends the program quietly.
 .It Fl -watch
 Keep reading: one sample record per interval, until the program is
 interrupted.
-Only with
+Needs
 .Fl -jsonl .
 .It Fl -interval Ar seconds
 The seconds between two readings, 1 to 3600; the default is 1.
-Only with
+Needs
 .Fl -watch .
 .It Fl -schema
 Print the JSON Schema that every JSON mode validates against.
@@ -71,6 +71,19 @@ Print usage.
 .El
 .Pp
 In the JSON modes a failure prints one error record on standard output.
+A provider that fails to read a GPU is a failure too: the record that GPU
+belongs to is not printed, and the process list is never an empty list that
+stands for a failure.
+In text mode the line of the processes says they are unavailable, the reason
+goes to standard error and the status is 1.
+Process names are read when the library enumerates the GPUs, before
+capability mode, and cannot be read again afterwards: a process that starts
+later is listed without a name, and a process id the system reuses shows the
+name of the process that had it.
+The parity of the fields with
+.Xr nvidia-smi 8
+and NVML is written out in the source repository, in
+.Pa docs/GPU-SMI-PARITY.md .
 .Sh THE VALUES
 Every value of every GPU is an object.
 An available value has
@@ -90,6 +103,8 @@ The reasons are the ones the library defines:
 when the GPU has no sample of the value yet,
 .Li no_control
 when the provider has no control that reports it,
+.Li value_unusable
+when the RM answered with numbers that contradict each other,
 .Li rm_not_supported
 when the RM says the control is not supported on this GPU,
 .Li rm_control_failed
@@ -111,10 +126,10 @@ The groups of a GPU are
 .Li ecc
 .Pq corrected and uncorrected ,
 .Li xid
-.Pq last and count )
+.Pq last and count
 and
 .Li performance
-.Pq pstate ).
+.Pq pstate .
 The processes are a list of objects with
 .Li pid ,
 .Li name ,
@@ -125,10 +140,6 @@ and
 The clocks, the power and the temperature are unavailable on the NVIDIA
 provider: the RM controls of the open driver sources report none of them.
 The Xid errors are counted by the OS layer, which does not export them.
-The parity matrix of the fields of
-.Xr nvidia-smi 8
-and NVML is in
-.Pa docs/GPU-SMI-PARITY.md .
 .Sh ENVIRONMENT
 .Ev NVRM_BACKEND ,
 .Ev NVRM_FAKE_PROFILE
@@ -149,10 +160,13 @@ Status 2 means a usage error, including two output modes,
 .Fl -schema
 with
 .Fl -backend ,
-or
 .Fl -watch
 without
-.Fl -jsonl .
+.Fl -jsonl ,
+or
+.Fl -interval
+without
+.Fl -watch .
 .Sh EXAMPLES
 Print one JSON document:
 .Bd -literal -offset indent

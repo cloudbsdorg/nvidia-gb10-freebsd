@@ -20,7 +20,9 @@
 #include <err.h>
 #include <errno.h>
 #include <getopt.h>
+#include <poll.h>
 #include <signal.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,16 +47,18 @@ static void
 usage(FILE *fp)
 {
 	fprintf(fp,
-	    "usage: gpu-smi [--json | --jsonl] [--watch] [--interval seconds]\n"
-	    "       gpu-smi [--backend name] [--schema]\n"
+	    "usage: gpu-smi [--backend name] [--json | --jsonl]\n"
+	    "                [--watch [--interval seconds]]\n"
+	    "       gpu-smi --schema\n"
 	    "       gpu-smi --help\n"
 	    "\n"
+	    "  (none)      text, one block per GPU\n"
 	    "  --json      one JSON document (schema gpu-smi.v1); versions are\n"
 	    "              strings plus integer parts\n"
 	    "  --jsonl     JSON Lines: a header record, one sample record per\n"
 	    "              reading and, without --watch, an end record\n"
-	    "  --watch     keep reading, one sample record per interval; only\n"
-	    "              with --jsonl\n"
+	    "  --watch     keep reading, one sample record per interval; needs\n"
+	    "              --jsonl\n"
 	    "  --interval  the seconds between two readings (1 to 3600,\n"
 	    "              default 1); only with --watch\n"
 	    "  --schema    print the JSON Schema of every output\n"
@@ -67,54 +71,73 @@ usage(FILE *fp)
 /* ---- text -------------------------------------------------------------- */
 
 static void
-text_value(const char *name, const nvrm_u64 *v)
+text_value(const char *name, const char *unit, const nvrm_u64 *v)
 {
 	printf("  %-22s ", name);
 	if (NVRM_HAVE(*v))
-		printf("%ju (%s)\n", (uintmax_t)v->value,
+		printf("%ju%s%s (%s)\n", (uintmax_t)v->value,
+		    unit[0] != '\0' ? " " : "", unit,
 		    nvrm_source_name(v->source));
 	else
 		printf("unavailable: %s\n", nvrm_reason_text(v->reason));
 }
 
-static void
+/* Print one GPU.  Returns 0, or the error of the provider. */
+static int
 text_device(const nvrm_device *dev, unsigned index)
 {
 	const nvrm_device_info *info = nvrm_device_info_get(dev);
 	nvrm_monitor_stats st;
 	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
 	unsigned n = 0, i;
-	int reason = NVRM_R_NOT_QUERIED;
+	int reason = NVRM_R_NOT_QUERIED, rc;
 
 	memset(&st, 0, sizeof(st));
-	(void)nvrm_monitor_query(dev, &st);
+	rc = nvrm_monitor_query(dev, &st);
 	printf("GPU %u\n", index);
+	if (rc != NVRM_OK && rc != NVRM_E_NOTSUP) {
+		/* No number of a failed read is printed: the structure holds
+		 * nothing the provider vouched for. */
+		printf("  %-22s unavailable: the provider failed\n",
+		    "statistics");
+		fprintf(stderr, "gpu-smi: GPU %u: the provider failed to read "
+		    "the statistics (%s)\n", index, nvrm_error_id(rc));
+		return (-1);
+	}
 	if (NVRM_HAVE(info->uuid))
 		printf("  %-22s %s\n", "uuid", info->uuid.value);
-	text_value("utilization graphics", &st.utilization[NVRM_ENGINE_GRAPHICS]);
-	text_value("utilization memory", &st.utilization[NVRM_ENGINE_MEMORY]);
-	text_value("utilization video enc",
+	text_value("utilization graphics", "%", &st.utilization[NVRM_ENGINE_GRAPHICS]);
+	text_value("utilization memory", "%", &st.utilization[NVRM_ENGINE_MEMORY]);
+	text_value("utilization video enc", "%",
 	    &st.utilization[NVRM_ENGINE_VIDEO_ENCODER]);
-	text_value("utilization video dec",
+	text_value("utilization video dec", "%",
 	    &st.utilization[NVRM_ENGINE_VIDEO_DECODER]);
-	text_value("memory total", &st.memory_total);
-	text_value("memory used", &st.memory_used);
-	text_value("memory free", &st.memory_free);
-	text_value("clock sm", &st.clock_sm);
-	text_value("clock memory", &st.clock_memory);
-	text_value("clock video", &st.clock_video);
-	text_value("power draw", &st.power_draw);
-	text_value("power limit", &st.power_limit);
-	text_value("temperature gpu", &st.temperature_gpu);
-	text_value("temperature memory", &st.temperature_memory);
-	text_value("ecc corrected", &st.ecc_corrected);
-	text_value("ecc uncorrected", &st.ecc_uncorrected);
-	text_value("xid last", &st.xid_last);
-	text_value("xid count", &st.xid_count);
-	text_value("performance state", &st.pstate);
+	text_value("memory total", "bytes", &st.memory_total);
+	text_value("memory used", "bytes", &st.memory_used);
+	text_value("memory free", "bytes", &st.memory_free);
+	text_value("clock sm", "MHz", &st.clock_sm);
+	text_value("clock memory", "MHz", &st.clock_memory);
+	text_value("clock video", "MHz", &st.clock_video);
+	text_value("power draw", "mW", &st.power_draw);
+	text_value("power limit", "mW", &st.power_limit);
+	text_value("temperature gpu", "C", &st.temperature_gpu);
+	text_value("temperature memory", "C", &st.temperature_memory);
+	text_value("ecc corrected", "", &st.ecc_corrected);
+	text_value("ecc uncorrected", "", &st.ecc_uncorrected);
+	text_value("xid last", "", &st.xid_last);
+	text_value("xid count", "", &st.xid_count);
+	text_value("performance state", "", &st.pstate);
 
-	(void)nvrm_monitor_processes(dev, list, NVRM_MONITOR_MAX_PROCESSES, &n,
+	rc = nvrm_monitor_processes(dev, list, NVRM_MONITOR_MAX_PROCESSES, &n,
 	    &reason);
+	if (rc != NVRM_OK && rc != NVRM_E_NOTSUP) {
+		/* A provider that failed has not seen "no process". */
+		printf("  %-22s unavailable: %s\n", "processes",
+		    nvrm_reason_text(reason));
+		fprintf(stderr, "gpu-smi: GPU %u: the provider failed to read "
+		    "the processes (%s)\n", index, nvrm_error_id(rc));
+		return (-1);
+	}
 	if (n == 0) {
 		printf("  %-22s none (%s)\n", "processes",
 		    nvrm_reason_text(reason));
@@ -128,6 +151,7 @@ text_device(const nvrm_device *dev, unsigned index)
 			    nvrm_engine_name(list[i].engine) : "unknown",
 			    (uintmax_t)list[i].utilization.value);
 	}
+	return (0);
 }
 
 /* ---- the modes --------------------------------------------------------- */
@@ -143,6 +167,7 @@ static int
 emit_text(nvrm_ctx *ctx)
 {
 	unsigned i, n = nvrm_device_count(ctx);
+	int failed = 0;
 
 	printf("backend %s, built for RM %s, running RM %s\n",
 	    nvrm_backend_name(ctx), NVRM_RM_VERSION,
@@ -150,8 +175,11 @@ emit_text(nvrm_ctx *ctx)
 	if (n == 0)
 		printf("no GPU is attached\n");
 	for (i = 0; i < n; i++)
-		text_device(nvrm_device_get(ctx, i), i);
-	return (fflush(stdout) == 0 ? 0 : -1);
+		if (text_device(nvrm_device_get(ctx, i), i) != 0)
+			failed = 1;
+	if (fflush(stdout) != 0)
+		return (-1);
+	return (failed ? NVRM_MONITOR_JSON_PROVIDER : 0);
 }
 
 /* Report a failure in the chosen mode; the exit status is always 1. */
@@ -220,7 +248,7 @@ parse_args(int argc, char **argv, enum nvrm_tool_mode *mode,
 	int ch, rc, nmodes = 0;
 
 	*watch = 0;
-	*interval = 1;
+	*interval = 0;
 	while ((ch = getopt_long(argc, argv, "h", longopts, NULL)) != -1) {
 		if (nvrm_tool_option(ch, optarg, mode, &nmodes, opts))
 			continue;
@@ -233,6 +261,14 @@ parse_args(int argc, char **argv, enum nvrm_tool_mode *mode,
 		usage(stderr);
 		return (2);
 	}
+	/* The interval is the pause between two readings of --watch. */
+	if (*interval != 0 && !*watch) {
+		fprintf(stderr, "gpu-smi: --interval needs --watch\n");
+		usage(stderr);
+		return (2);
+	}
+	if (*interval == 0)
+		*interval = 1;
 	/* The watch mode is a stream of readings: it needs --jsonl. */
 	if (*watch && *mode != NVRM_TOOL_JSONL) {
 		fprintf(stderr, "gpu-smi: --watch needs --jsonl\n");
@@ -248,6 +284,8 @@ static int
 emit_jsonl(nvrm_ctx *ctx, int watch, unsigned interval)
 {
 	struct sigaction sa;
+	sigset_t block, old;
+	struct timespec ts;
 	unsigned long seq = 0;
 	int rc = nvrm_monitor_json_header(ctx, stdout);
 
@@ -264,11 +302,25 @@ emit_jsonl(nvrm_ctx *ctx, int watch, unsigned interval)
 	sa.sa_handler = on_signal;
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
+	sigemptyset(&block);
+	sigaddset(&block, SIGINT);
+	sigaddset(&block, SIGTERM);
 	while (!stop_now) {
+		/* The signals stay open while the provider is read, so an
+		 * interrupt is never held back by a slow read. */
 		rc = nvrm_monitor_json_sample(ctx, stdout, ++seq);
-		if (rc != 0 || stop_now)
+		if (rc != 0)
 			break;
-		sleep(interval);
+		/* Block them to check the flag and wait: ppoll() opens them
+		 * atomically, so one that arrives between the check and the
+		 * sleep is not lost. */
+		sigprocmask(SIG_BLOCK, &block, &old);
+		if (!stop_now) {
+			ts.tv_sec = interval;
+			ts.tv_nsec = 0;
+			(void)ppoll(NULL, 0, &ts, &old);
+		}
+		sigprocmask(SIG_SETMASK, &old, NULL);
 	}
 	return (rc);
 }
@@ -304,6 +356,14 @@ main(int argc, char **argv)
 	default:
 		rc = emit_text(ctx);
 		break;
+	}
+	if (rc == NVRM_MONITOR_JSON_PROVIDER) {
+		/* The provider failed to read a GPU: nothing of that record
+		 * was printed, the failure is. */
+		nvrm_close(ctx);
+		return (report_failure(mode, nvrm_error_id(NVRM_E_IO),
+		    "a GPU could not be read: the provider failed (check "
+		    "that the nvidia module is loaded and the GPU is healthy)"));
 	}
 	wrote = rc == 0 ? 0 : out_failed();	/* before close changes errno */
 	nvrm_close(ctx);

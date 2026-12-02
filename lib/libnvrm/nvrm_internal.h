@@ -42,6 +42,8 @@ extern const unsigned nvrm_monitor_ngroups;
 void	nvrm_monitor_set(nvrm_u64 *v, uint64_t value, int source);
 void	nvrm_monitor_unavail(nvrm_u64 *v, int reason, int source);
 /* The name of a process, from the OS; empty when the OS does not say. */
+void	nvrm_monitor_names_snapshot(void);
+int	nvrm_procname_lookup(int32_t pid, char *buf, size_t len);
 void	nvrm_monitor_process_name(int32_t pid, char *buf, size_t len);
 /* The same, from a file: the status file of a process holds its name. */
 int	nvrm_monitor_process_name_from_file(const char *path, char *buf,

@@ -95,7 +95,9 @@ int	nvrm_monitor_query(const nvrm_device *dev, nvrm_monitor_stats *out);
  * The processes the provider saw on one GPU.  Returns NVRM_OK, or an enum
  * nvrm_error.  *count is the number of processes filled (never more than
  * max); *reason is an enum nvrm_reason: NVRM_R_NONE when there are
- * processes, and why there are none when there are not.
+ * processes, and why there are none when there are not.  A provider that
+ * failed to read returns NVRM_E_IO, not an empty list.  list may be NULL
+ * only when max is 0; otherwise NVRM_E_INVAL.
  */
 int	nvrm_monitor_processes(const nvrm_device *dev,
 	    nvrm_monitor_process *list, unsigned max, unsigned *count,
@@ -106,7 +108,9 @@ const char *nvrm_engine_name(unsigned index);
 
 /*
  * The JSON output of the monitor (schema gpu-smi.v1).  Each returns 0, or
- * -1 when the stream failed.
+ * -1 when the stream failed.  The document and the sample return
+ * NVRM_MONITOR_JSON_PROVIDER when the provider failed to read a GPU: nothing
+ * of that record is written, and the caller reports the failure.
  *
  * nvrm_monitor_json_document() prints one document with every GPU.
  * nvrm_monitor_json_header() prints the header of a stream,
@@ -115,6 +119,8 @@ const char *nvrm_engine_name(unsigned index);
  * nvrm_monitor_json_error() prints the record of a failure.
  * nvrm_monitor_json_schema() prints the schema of every one of them.
  */
+#define NVRM_MONITOR_JSON_PROVIDER	(-2)
+
 int	nvrm_monitor_json_document(const nvrm_ctx *ctx, FILE *fp);
 int	nvrm_monitor_json_header(const nvrm_ctx *ctx, FILE *fp);
 int	nvrm_monitor_json_sample(const nvrm_ctx *ctx, FILE *fp,

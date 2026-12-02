@@ -165,6 +165,8 @@ nvrm_monitor_process_name(int32_t pid, char *buf, size_t len)
 	buf[0] = '\0';
 	if (pid <= 0)
 		return;
+	if (nvrm_procname_lookup(pid, buf, len))
+		return;
 	snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
 	(void)nvrm_monitor_process_name_from_file(path, buf, len);
 }
@@ -205,6 +207,8 @@ nvrm_monitor_processes(const nvrm_device *dev, nvrm_monitor_process *list,
 	*count = 0;
 	if (reason != NULL)
 		*reason = NVRM_R_NOT_QUERIED;
+	if (list == NULL && max != 0)
+		return (NVRM_E_INVAL);
 	if (dev->ctx == NULL || dev->ctx->ops == NULL)
 		return (NVRM_E_INVAL);
 	ops = dev->ctx->ops;

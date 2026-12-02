@@ -15,6 +15,7 @@
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "nvrm_internal.h"
@@ -39,27 +40,51 @@ put_head(const nvrm_ctx *ctx, FILE *fp, const char *kind)
 	nvrm_json_put_versions(ctx, fp);
 }
 
-/* The processes of one GPU: the ones the provider saw. */
-static void
-put_processes(const nvrm_device *dev, FILE *fp)
-{
-	nvrm_monitor_process list[NVRM_MONITOR_MAX_PROCESSES];
-	unsigned n = 0, i;
-	int reason = NVRM_R_NOT_QUERIED;
+/* What the provider told about one GPU. */
+struct gpu_read {
+	nvrm_monitor_stats	st;
+	nvrm_monitor_process	list[NVRM_MONITOR_MAX_PROCESSES];
+	unsigned		nproc;
+};
 
-	memset(list, 0, sizeof(list));
-	(void)nvrm_monitor_processes(dev, list, NVRM_MONITOR_MAX_PROCESSES,
-	    &n, &reason);
+/*
+ * Read one GPU: the statistics and the processes.  Returns 0, or the error
+ * of the provider: a provider that failed has not seen "no process", and an
+ * empty list would say so.  A provider with no monitor (NVRM_E_NOTSUP) is
+ * not a failure: every value says why it is not there.
+ */
+static int
+read_gpu(const nvrm_device *dev, struct gpu_read *r)
+{
+	int reason = NVRM_R_NOT_QUERIED, rc;
+
+	memset(r, 0, sizeof(*r));
+	rc = nvrm_monitor_query(dev, &r->st);
+	if (rc != NVRM_OK && rc != NVRM_E_NOTSUP)
+		return (rc);
+	rc = nvrm_monitor_processes(dev, r->list, NVRM_MONITOR_MAX_PROCESSES,
+	    &r->nproc, &reason);
+	if (rc != NVRM_OK && rc != NVRM_E_NOTSUP)
+		return (rc);
+	return (0);
+}
+
+/* The processes of one GPU. */
+static void
+put_processes(const struct gpu_read *r, FILE *fp)
+{
+	unsigned i;
+
 	fputs("\"processes\":[", fp);
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < r->nproc; i++) {
 		fprintf(fp, "%s{\"pid\":%d,\"name\":", i != 0 ? "," : "",
-		    (int)list[i].pid);
-		nvrm_json_put_str(fp, list[i].name);
+		    (int)r->list[i].pid);
+		nvrm_json_put_str(fp, r->list[i].name);
 		fputs(",\"engine\":", fp);
-		nvrm_json_put_str(fp, nvrm_engine_name(list[i].engine) != NULL ?
-		    nvrm_engine_name(list[i].engine) : "unknown");
+		nvrm_json_put_str(fp, nvrm_engine_name(r->list[i].engine) !=
+		    NULL ? nvrm_engine_name(r->list[i].engine) : "unknown");
 		fputs(",\"utilization\":", fp);
-		nvrm_json_put_u64(fp, &list[i].utilization);
+		nvrm_json_put_u64(fp, &r->list[i].utilization);
 		fputc('}', fp);
 	}
 	fputc(']', fp);
@@ -67,9 +92,10 @@ put_processes(const nvrm_device *dev, FILE *fp)
 
 /* One GPU: its identity and every value of the monitor. */
 static void
-put_gpu(const nvrm_device *dev, const nvrm_monitor_stats *st, FILE *fp)
+put_gpu(const nvrm_device *dev, const struct gpu_read *r, FILE *fp)
 {
 	const nvrm_device_info *info = nvrm_device_info_get(dev);
+	const nvrm_monitor_stats *st = &r->st;
 	unsigned g, i, k;
 
 	fprintf(fp, "{\"index\":%u,\"uuid\":", dev->index);
@@ -88,26 +114,51 @@ put_gpu(const nvrm_device *dev, const nvrm_monitor_stats *st, FILE *fp)
 		fputc('}', fp);
 	}
 	fputc(',', fp);
-	put_processes(dev, fp);
+	put_processes(r, fp);
 	fputc('}', fp);
 }
 
-/* Every GPU with the statistics read now. */
+/*
+ * Read every GPU before the first byte of the record is written: when the
+ * provider fails on one, nothing of the record reaches the stream and the
+ * caller reports the failure.  Returns 0 (*out holds one entry per GPU),
+ * -1 for an error of ours (memory), or NVRM_MONITOR_JSON_PROVIDER when the
+ * provider failed to read.
+ */
+static int
+read_gpus(const nvrm_ctx *ctx, struct gpu_read **out)
+{
+	unsigned i, n = nvrm_device_count(ctx);
+	struct gpu_read *r = NVRM_CALLOC(n != 0 ? n : 1, sizeof(*r));
+	int rc;
+
+	if (r == NULL)
+		return (-1);
+	for (i = 0; i < n; i++) {
+		rc = read_gpu(nvrm_device_get(ctx, i), &r[i]);
+		if (rc != 0) {
+			free(r);
+			/* Only a failed read is the provider's: running out
+			 * of memory or a bad call is ours. */
+			return (rc == NVRM_E_IO ? NVRM_MONITOR_JSON_PROVIDER :
+			    -1);
+		}
+	}
+	*out = r;
+	return (0);
+}
+
+/* Every GPU, as read. */
 static void
-put_gpus(const nvrm_ctx *ctx, FILE *fp)
+put_gpus(const nvrm_ctx *ctx, const struct gpu_read *r, FILE *fp)
 {
 	unsigned i;
 
 	fputs("\"gpus\":[", fp);
 	for (i = 0; i < nvrm_device_count(ctx); i++) {
-		const nvrm_device *dev = nvrm_device_get(ctx, i);
-		nvrm_monitor_stats st;
-
 		if (i != 0)
 			fputc(',', fp);
-		memset(&st, 0, sizeof(st));
-		(void)nvrm_monitor_query(dev, &st);
-		put_gpu(dev, &st, fp);
+		put_gpu(nvrm_device_get(ctx, i), &r[i], fp);
 	}
 	fputc(']', fp);
 }
@@ -121,14 +172,30 @@ finish(FILE *fp)
 	return (0);
 }
 
+/* A record with the GPUs in it (a sample has a sequence number). */
+static int
+put_record(const nvrm_ctx *ctx, FILE *fp, const char *kind, int has_seq,
+    unsigned long seq)
+{
+	struct gpu_read *r;
+	int rc = read_gpus(ctx, &r);
+
+	if (rc != 0)
+		return (rc);
+	put_head(ctx, fp, kind);
+	if (has_seq)
+		fprintf(fp, ",\"sequence\":%lu", seq);
+	fputc(',', fp);
+	put_gpus(ctx, r, fp);
+	fputc('}', fp);
+	free(r);
+	return (finish(fp));
+}
+
 int
 nvrm_monitor_json_document(const nvrm_ctx *ctx, FILE *fp)
 {
-	put_head(ctx, fp, "document");
-	fputc(',', fp);
-	put_gpus(ctx, fp);
-	fputc('}', fp);
-	return (finish(fp));
+	return (put_record(ctx, fp, "document", 0, 0));
 }
 
 int
@@ -142,12 +209,7 @@ nvrm_monitor_json_header(const nvrm_ctx *ctx, FILE *fp)
 int
 nvrm_monitor_json_sample(const nvrm_ctx *ctx, FILE *fp, unsigned long seq)
 {
-	put_head(ctx, fp, "sample");
-	fprintf(fp, ",\"sequence\":%lu", seq);
-	fputc(',', fp);
-	put_gpus(ctx, fp);
-	fputc('}', fp);
-	return (finish(fp));
+	return (put_record(ctx, fp, "sample", 1, seq));
 }
 
 int
