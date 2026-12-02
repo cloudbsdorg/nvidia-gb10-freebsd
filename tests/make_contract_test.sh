@@ -257,10 +257,11 @@ for ko in $mods; do
 	printf 'planted %s\n' "$ko" > "$T/$ko"
 done
 L=$W/build/libnvrm-obj
-mkdir -p "$L/lib" "$L/info"
+mkdir -p "$L/lib" "$L/info" "$L/gpusmi"
 printf 'so\n' > "$L/lib/libnvrm.so.1"
 printf 'a\n' > "$L/lib/libnvrm.a"
 printf 'prog\n' > "$L/info/nvrm-info"
+printf 'prog\n' > "$L/gpusmi/gpu-smi"
 printf 'drm\n' > "$W/build/drm.ko"
 printf 'dmabuf\n' > "$W/build/dmabuf.ko"
 # Our own module: the install writes it on arm64, and it refuses to
@@ -322,6 +323,8 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	for want in "/usr/local/etc/rc.d/nvidia_linux 555 $me" \
 	    "/usr/local/share/man/man4/nvidia.4 444 $me" "/usr/local/lib/libnvrm.so.1 444 $me" \
 	    "/usr/local/sbin/nvrm-info 555 $me" "/usr/local/share/man/man8/nvrm-info.8 444 $me" \
+	    "/usr/local/sbin/gpu-smi 555 $me" "/usr/local/share/man/man8/gpu-smi.8 444 $me" \
+	    "/usr/local/share/nvrm/schema/gpu-smi-v1.schema.json 444 $me" \
 	    "/usr/local/lib/libnvrm.so link -> libnvrm.so.1" "/usr/local/share/man/man3/nvrm_enumerate.3 link -> nvrm.3" \
 	    "/usr/local/etc/devd/nvidia_gb10.conf 444 $me" \
 	    "/usr/local/share/licenses/nvidia-gb10-freebsd/NVIDIA-LICENSE 444 $me" \

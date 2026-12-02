@@ -22,7 +22,8 @@
 
 #include <nvrm/nvrm.h>
 
-enum mode { M_TEXT, M_JSON, M_JSONL, M_SCHEMA };
+#include "nvrm_tool.h"
+
 
 static void
 usage(FILE *fp)
@@ -132,7 +133,7 @@ out_failed(void)
 
 /* Parse the options.  Returns -1 to go on, else the exit status. */
 static int
-parse_args(int argc, char **argv, enum mode *mode, nvrm_enum_opts *opts)
+parse_args(int argc, char **argv, enum nvrm_tool_mode *mode, nvrm_enum_opts *opts)
 {
 	static const struct option longopts[] = {
 		{ "json", no_argument, NULL, 'j' },
@@ -145,38 +146,17 @@ parse_args(int argc, char **argv, enum mode *mode, nvrm_enum_opts *opts)
 	int ch, nmodes = 0;
 
 	while ((ch = getopt_long(argc, argv, "h", longopts, NULL)) != -1) {
-		switch (ch) {
-		case 'j':
-			*mode = M_JSON;
-			nmodes++;
-			break;
-		case 'l':
-			*mode = M_JSONL;
-			nmodes++;
-			break;
-		case 's':
-			*mode = M_SCHEMA;
-			nmodes++;
-			break;
-		case 'b':
-			opts->backend = optarg;
-			break;
-		case 'h':
+		if (nvrm_tool_option(ch, optarg, mode, &nmodes, opts))
+			continue;
+		if (ch == 'h') {
 			usage(stdout);
 			return (0);
-		default:
-			usage(stderr);
-			return (2);
 		}
+		usage(stderr);
+		return (2);
 	}
-	/* the modes exclude each other; --schema takes no backend */
-	if (nmodes > 1)
-		fprintf(stderr, "nvrm-info: --json, --jsonl and --schema "
-		    "exclude each other\n");
-	else if (*mode == M_SCHEMA && opts->backend != NULL)
-		fprintf(stderr, "nvrm-info: --schema takes no --backend\n");
-	if (argc != optind || nmodes > 1 ||
-	    (*mode == M_SCHEMA && opts->backend != NULL)) {
+	if (argc != optind || nvrm_tool_modes_fit("nvrm-info", *mode, nmodes,
+	    opts) != 0) {
 		usage(stderr);
 		return (2);
 	}
@@ -185,15 +165,15 @@ parse_args(int argc, char **argv, enum mode *mode, nvrm_enum_opts *opts)
 
 /* Print the GPUs in the chosen mode.  Returns 0, or -1 when output failed. */
 static int
-emit(nvrm_ctx *ctx, enum mode mode)
+emit(nvrm_ctx *ctx, enum nvrm_tool_mode mode)
 {
 	unsigned i, n = nvrm_device_count(ctx);
 	int rc = 0;
 
 	switch (mode) {
-	case M_JSON:
+	case NVRM_TOOL_JSON:
 		return (nvrm_json_document(ctx, stdout));
-	case M_JSONL:
+	case NVRM_TOOL_JSONL:
 		rc = nvrm_json_header(ctx, stdout);
 		for (i = 0; rc == 0 && i < n; i++)
 			rc = nvrm_json_device(nvrm_device_get(ctx, i), stdout);
@@ -228,9 +208,9 @@ emit(nvrm_ctx *ctx, enum mode mode)
 
 /* Report a failure in the chosen mode; the exit status is always 1. */
 static int
-report_failure(enum mode mode, const char *code, const char *msg)
+report_failure(enum nvrm_tool_mode mode, const char *code, const char *msg)
 {
-	if (mode == M_TEXT)
+	if (mode == NVRM_TOOL_TEXT)
 		fprintf(stderr, "nvrm-info: %s\n", msg);
 	else
 		nvrm_json_error(code, msg, stdout);	/* EPIPE is not news */
@@ -242,9 +222,9 @@ main(int argc, char **argv)
 {
 	nvrm_enum_opts opts = { .backend = NULL };	/* no flags: least privilege */
 	nvrm_ctx *ctx;
-	enum mode mode = M_TEXT;
+	enum nvrm_tool_mode mode = NVRM_TOOL_TEXT;
 	char msg[512];
-	unsigned i;
+	const char *code;
 	int rc, wrote;
 
 	rc = parse_args(argc, argv, &mode, &opts);
@@ -252,36 +232,11 @@ main(int argc, char **argv)
 		return (rc);
 	signal(SIGPIPE, SIG_IGN);
 
-	if (mode == M_SCHEMA)
+	if (mode == NVRM_TOOL_SCHEMA)
 		return (nvrm_json_schema(stdout) == 0 ? 0 : out_failed());
 
-	rc = nvrm_enumerate(&ctx, &opts, msg, sizeof(msg));
-	if (rc != NVRM_OK) {
-		if (rc == NVRM_E_NOBACKEND && opts.backend == NULL)
-			strlcat(msg, " (for nvrm-info: --backend fake)",
-			    sizeof(msg));
-		return (report_failure(mode, nvrm_error_id(rc), msg));
-	}
-	/* Capability mode: from here on only the open descriptors work.  A
-	 * kernel without it is a failure, not a silent unsandboxed run. */
-	if (cap_enter() != 0) {
-		snprintf(msg, sizeof(msg), "cannot enter capability mode: %s%s",
-		    strerror(errno), errno == ENOSYS ? " (this kernel lacks "
-		    "Capsicum: build it with options CAPABILITY_MODE)" : "");
-		nvrm_close(ctx);
-		return (report_failure(mode,
-		    nvrm_error_id(NVRM_E_CAPSICUM), msg));
-	}
-	for (i = 0; i < nvrm_device_count(ctx); i++)
-		if (nvrm_device_refresh(nvrm_device_get(ctx, i)) != NVRM_OK) {
-			snprintf(msg, sizeof(msg), "GPU %u: a system call to "
-			    "the driver failed while reading it in capability "
-			    "mode; check that the nvidia module is still "
-			    "loaded (kldstat, dmesg)", i);
-			nvrm_close(ctx);
-			return (report_failure(mode, nvrm_error_id(NVRM_E_IO),
-			    msg));
-		}
+	if (nvrm_tool_open(&ctx, &opts, "nvrm-info", &code, msg, sizeof(msg)))
+		return (report_failure(mode, code, msg));
 
 	rc = emit(ctx, mode);
 	wrote = rc == 0 ? 0 : out_failed();	/* before close changes errno */

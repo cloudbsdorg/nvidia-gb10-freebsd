@@ -133,3 +133,18 @@ NVRM_2.1 {
 		nvrm_compute_status_get;
 		nvrm_compute_qmd_build;
 } NVRM_2.0;
+
+/* API minor 2.2: the monitor (nvrm_monitor(3)).  Additive: nothing in
+ * NVRM_2.1 moved. */
+NVRM_2.2 {
+	global:
+		nvrm_monitor_query;
+		nvrm_monitor_processes;
+		nvrm_engine_name;
+		nvrm_monitor_json_document;
+		nvrm_monitor_json_header;
+		nvrm_monitor_json_sample;
+		nvrm_monitor_json_end;
+		nvrm_monitor_json_error;
+		nvrm_monitor_json_schema;
+} NVRM_2.1;
