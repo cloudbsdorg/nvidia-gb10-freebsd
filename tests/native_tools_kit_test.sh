@@ -2404,8 +2404,15 @@ if [ "\$*" = "-v" ]; then
 fi
 exec "$S/kldstat" "\$@"
 EOF
+	# stat(1) for the RM node: the group of the fake node is FAKE_NODE_GROUP ("gid,name", default 44,video), whatever /dev/null has
+	cat > "$T/uvm-stubs/stat" <<'EOF'
+#!/bin/sh
+for _a do :; done
+case $_a in */nvidiactl) [ -e "$_a" ] && { echo "${FAKE_NODE_GROUP:-44,video}" | tr , ' '; exit 0; } ;; esac
+exec /usr/bin/stat "$@"
+EOF
 	CHROOT_ARGS=$T/chroot.args; export CHROOT_ARGS
-	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat"
+	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat" "$T/uvm-stubs/stat"
 	uvmrun() {	# uvmrun <name> <FAKE_UVM mode or -> <mods dir> [extra rc variables]: one run; sets URUN to the run directory
 		: > "$T/loaded"; : > "$T/kldunload.log"; : > "$T/chroot.args"; rm -f "$T/returned"
 		ln -sf /dev/null "$T/dev/nvidia-uvm"
@@ -2425,7 +2432,7 @@ EOF
 		done
 		_ln() { grep -n "\"row\":\"$1\"" "$URUN/results.jsonl" | head -1 | cut -d: -f1; }
 		[ "$(_ln load-nvidia-modeset)" -lt "$(_ln load-nvidia-uvm)" ] && [ "$(_ln load-nvidia-uvm)" -lt "$(_ln uvm-ioctl-suite)" ] && [ "$(_ln uvm-owner-race)" -lt "$(_ln uvm-unload)" ] && ok "uvm one-shot: nvidia-uvm.ko is loaded after nvidia-modeset.ko, the rows run, then it is unloaded" || no "uvm one-shot: the order of the load, the rows and the unload is wrong"
-		_ng=$(stat -L -f %g "$T/dev/nvidiactl")
+		_ng=44
 		grep -q -- "-u nobody -g $_ng /" "$T/chroot.args" && grep -q -- "-g $_ng " "$URUN/uvm-owner-probe.out" && grep -q -- "-g $_ng " "$URUN/uvm-owner-race.out" && ok "uvm one-shot: the ioctl suite, the probe and the race loops are given the group of the RM nodes ($_ng), read from the node" || no "uvm one-shot: the node group $_ng is not passed: chroot '$(cat "$T/chroot.args")', probe '$(head -1 "$URUN/uvm-owner-probe.out")'"
 		grep -q 'nvidia_uvm' "$URUN/env-uvm-loaded.kldstat" && ok "uvm one-shot: the listing holds the file and the module record of nvidia-uvm (the delta compares them as one module)" || no "uvm one-shot: the kldstat stub printed no module record"
 		[ "$(cat "$T/kldunload.log")" = "nvidia-uvm" ] && ok "uvm one-shot: the only module unloaded is nvidia-uvm" || no "uvm one-shot: kldunload calls: $(cat "$T/kldunload.log")"
@@ -2445,6 +2452,32 @@ EOF
 	rm -rf "$T/dev-nogrp"; mkdir -p "$T/dev-nogrp"; ln -s /dev/null "$T/dev-nogrp/nvidia1"; ln -s /dev/null "$T/dev-nogrp/nvidia-modeset"; ln -s /dev/null "$T/dev-nogrp/nvidia-uvm"
 	uvmrun nogrp - "$_UM" "nvidia_native_tools_testboot_devdir=$T/dev-nogrp"
 	[ "$(ust uvm-node-group)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: an unreadable node group fails uvm-node-group and runs no uvm row" || no "uvm one-shot: no node group: '$(ust uvm-node-group)' ioctl '$(ust uvm-ioctl-suite)'"
+	# the group of the RM nodes is refused when it is gid 0 / wheel (the privileged groups), and when it is not one the
+	# administrator expects; nothing is loaded and no uvm row runs; a group in the expected set is accepted
+	for _c in "0,wheel:privileged" "5,operator:privileged" "9,kmem:privileged" "200,gpu:not in the expected set"; do
+		_gv=${_c%%:*}; _gp=${_c#*:}
+		uvmrun "grp-${_gv%%,*}" "-" "$_UM" "FAKE_NODE_GROUP=$_gv"
+		_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+		[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q "$_gp" && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: the node group '$_gv' fails closed ($_gp): no uvm row runs, nothing is loaded" || no "uvm one-shot: the node group '$_gv': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)'"
+	done
+	uvmrun grp2 - "$_UM" "FAKE_NODE_GROUP=200,gpu nvidia_native_tools_testboot_node_groups=video,gpu"
+	[ "$(ust uvm-node-group)" = pass ] && [ "$(ust uvm-ioctl-suite)" = pass ] && ok "uvm one-shot: a group named in nvidia_native_tools_testboot_node_groups is accepted" || no "uvm one-shot: the expected group 'gpu' gave '$(ust uvm-node-group)' / ioctl '$(ust uvm-ioctl-suite)'"
+	uvmrun grp3 - "$_UM" "FAKE_NODE_GROUP=200,gpu nvidia_native_tools_testboot_node_groups=video,200"
+	[ "$(ust uvm-node-group)" = pass ] && ok "uvm one-shot: an expected group can be named by its number" || no "uvm one-shot: the group given by number gave '$(ust uvm-node-group)'"
+	# a value that is not a number in the deadline arithmetic fails that row only: the shell survives, the run ends, the
+	# return to the safe boot environment is called
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_uvm_race_seconds=0" "nvidia_native_tools_testboot_uvm_race_seconds=99999999" "nvidia_native_tools_testboot_probe_timeout=abc"; do
+		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'not a number in range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	# an unload that never returns is stopped at its own deadline: a failed row, then the run goes on to the return
+	rm -rf "$T/uvm-stubs-hang"; cp -R "$T/uvm-stubs" "$T/uvm-stubs-hang"
+	printf '#!/bin/sh\nexec sleep 60\n' > "$T/uvm-stubs-hang/kldunload"; chmod 0755 "$T/uvm-stubs-hang/kldunload"
+	uvmrun unl - "$_UM" "nvidia_native_tools_testboot_probe_timeout=2" "$T/uvm-stubs-hang"
+	_d=$(rowf "$URUN/summary.json" uvm-unload detail)
+	[ "$(ust uvm-unload)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 2 s' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a hanging unload is stopped at its deadline, recorded as a fail, and the run goes on to the return" || no "uvm one-shot: the hanging unload: '$(ust uvm-unload)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
 	# a program that hangs is stopped at its deadline and its row says so
 	uvmrun hang "ioctl-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2"
 	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
@@ -2468,7 +2501,7 @@ EOF
 	uvmrun kohash - "$_UM4"
 	[ "$(ust load-nvidia-uvm)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: a module that is not its hash is not loaded, and its rows are not run" || no "uvm one-shot: the changed module: load '$(ust load-nvidia-uvm)', ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
 	# a Linux-dependent module that reaches the boot is refused: ko-native-nvidia-uvm fails, nothing is loaded
-	cp "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs-linux/"
+	cp "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/stat" "$T/uvm-stubs/kldstat" "$T/uvm-stubs-linux/"
 	uvmrun linux - "$_UM" "" "$T/uvm-stubs-linux"
 	_d=$(rowf "$URUN/summary.json" ko-native-nvidia-uvm detail)
 	[ "$(ust ko-native-nvidia-uvm)" = fail ] && printf '%s' "$_d" | grep -q 'linux64elf' && ! grep -q 'nvidia-uvm' "$T/loaded" && [ "$(ust uvm-ioctl-suite)" = not-run ] && [ ! -s "$T/kldunload.log" ] && ok "uvm one-shot: a Linux-dependent nvidia-uvm.ko is refused at boot: never loaded, its rows not run, nothing unloaded" || no "uvm one-shot: the Linux-dependent module: ko-native '$(ust ko-native-nvidia-uvm)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
@@ -2491,10 +2524,10 @@ for _f in make-be.sh check-be.sh bare-shutdown-check.sh guard.sh nvidia_native_t
 done
 sh -n "$repo/tests/libnvrm/build-probes.sh" && ok "build-probes.sh is valid sh" || no "build-probes.sh has a syntax error"
 /usr/local/bin/python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], \"exec\")" "$KIT/summarize.py" 2> /dev/null && ok "summarize.py compiles" || no "summarize.py does not compile"
-grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
 # the filter that allows the one unload of nvidia-uvm exempts that exact line only: an rc script that adds another unload, a
 # Linux load or a BE activation on the same line, or elsewhere, is still caught (the filter of check-be.sh, run on copies)
-rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
+rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
 rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (one unload of nvidia-uvm, nothing else)"
 for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia'; do
 	{ cat "$KIT/nvidia_native_tools_testboot"; printf '%s\n' "$_v"; } > "$T/rc-allow-copy"

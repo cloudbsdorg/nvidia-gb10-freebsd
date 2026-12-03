@@ -390,7 +390,7 @@ if [ -f "$RCS" ]; then
 	[ -n "$_lo" ] && ok "order: the firmware module is loaded first, then nvidia.ko and nvidia-modeset.ko (line $_lo)" || bad "order: no load loop with the firmware first"
 	_ro=$(markof root-open); _ni=$(markof nvrm-info)
 	[ -n "$_ro" ] && [ -n "$_ni" ] && [ "$_ro" -lt "$_ni" ] && ok "order: root opens the GPU (line $_ro) before nvrm-info runs (line $_ni)" || bad "order: the root open is not before nvrm-info"
-	grep -v '^[[:space:]]*#' "$RCS" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing but nvidia-uvm, activates no BE"
+	grep -v '^[[:space:]]*#' "$RCS" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing but nvidia-uvm, activates no BE"
 else
 	bad "the rc script is not installed"
 fi

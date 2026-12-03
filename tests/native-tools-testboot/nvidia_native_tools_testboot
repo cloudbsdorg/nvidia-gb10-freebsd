@@ -49,7 +49,7 @@
 # _devdir (/dev), _vram (the board's nominal VRAM in bytes), _vram_reserve
 # (the most the driver may reserve of it, in bytes) and _sm (the compute capability, major.minor), for
 # boot_nvrm_info.sh (values: tests/libnvrm/board-amp001.env), _chan_stress and _chan_stress_seconds (how many
-# semaphore releases the channel probe pushes and how long it may run), _uvm_race_seconds (how long each of the five
+# semaphore releases the channel probe pushes and how long it may run), _node_groups (the groups, names or numbers, separated by spaces or commas, that the RM nodes may belong to for the uvm rows to hand it to their test users, video; gid 0 and the privileged groups are always refused), _uvm_race_seconds (how long each of the five
 # uvm race loops runs, 20; with a native nvidia-uvm.ko staged), _probe_timeout (how long a row that runs a
 # probe may run, in seconds), _rm_msg (the RM's own rule for its debug
 # messages, set in the kernel environment before the driver is loaded and taken away after the probes: the rule is
@@ -89,6 +89,7 @@ load_rc_config $name
 # boot open.  The row says "timed out" and the boot carries on.
 : "${nvidia_native_tools_testboot_probe_timeout:=120}"
 : "${nvidia_native_tools_testboot_uvm_race_seconds:=20}"
+: "${nvidia_native_tools_testboot_node_groups:=video}"
 # The RM's own rule for its debug messages (the RmMsg registry value): the
 # file names and function names of the RM that match are printed.  The
 # channel and the fifo are what this kit asks about.
@@ -751,6 +752,13 @@ run_body()
 # the programs that are traced the exec check and the module check.  A missing or wrong file is a failed row that says
 # which file; nothing is loaded for it.
 
+# uvm_num_ok <value> <min> <max>: digits only (at most 6), within the range; never arithmetic on anything else
+uvm_num_ok()
+{
+	case $1 in '' | *[!0-9]* | ???????*) return 1 ;; esac
+	[ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+}
+
 # uvm_hash_ok <file under uvm/>: the file has the single full sha256 of $MODS/uvm/SHA256.txt
 uvm_hash_ok()
 {
@@ -848,6 +856,12 @@ uvm_race_row()
 		row uvm-owner-race fail "another process holds /dev/nvidiactl, and the race loops free handles next to its own: not started ($(printf '%s\n' "$_rh" | awk '{ print $2 "[" $3 "]" }' | sort -u | tr '\n' ' '))"
 		return 1
 	fi
+	# the deadline is computed from two rc values: each is checked first, because a non-number in shell arithmetic ends the
+	# shell, and with it the return to the safe boot environment
+	uvm_num_ok "$nvidia_native_tools_testboot_uvm_race_seconds" 1 3600 && uvm_num_ok "$nvidia_native_tools_testboot_probe_timeout" 1 86400 || {
+		row uvm-owner-race fail "nvidia_native_tools_testboot_uvm_race_seconds ('$nvidia_native_tools_testboot_uvm_race_seconds', 1 to 3600) or nvidia_native_tools_testboot_probe_timeout ('$nvidia_native_tools_testboot_probe_timeout', 1 to 86400) is not a number in range: the race loops are not started"
+		return 1
+	}
 	_rs=$nvidia_native_tools_testboot_uvm_race_seconds
 	_rd=$((5 * _rs + nvidia_native_tools_testboot_probe_timeout))
 	running uvm-owner-race "the five race loops run ($_rs s each): a panic from here leaves this row last"
@@ -875,7 +889,8 @@ uvm_rows()
 	_ud=$MODS/uvm
 	# the group that owns the RM nodes, read from the live node (never assumed): the driver lets a credential attach when
 	# it is in that group (mode 0660), so the test users take it; the modes are not loosened
-	UVM_GID=$(stat -L -f %g "$nvidia_native_tools_testboot_devdir/nvidiactl" 2> /dev/null)
+	_ng=$(stat -L -f '%g %Sg' "$nvidia_native_tools_testboot_devdir/nvidiactl" 2> /dev/null)
+	UVM_GID=${_ng%% *}; UVM_GNAME=${_ng#* }
 	if ! kldstat -q -n nvidia.ko > /dev/null 2>&1 || [ -z "$GPUNODE" ] || [ ! -f "$OUT/env-loaded.kldstat" ]; then
 		uvm_rows_all not-run "not reached: nvidia.ko is not loaded or no GPU node was chosen (see the rows above)"
 		return 1
@@ -885,7 +900,24 @@ uvm_rows()
 		uvm_rows_all not-run "not reached: no node group"
 		return 1 ;;
 	esac
-	row uvm-node-group pass "the RM nodes belong to group $UVM_GID: the test users take it (nodes stay 0660)"
+	# an unprivileged test program is given this group: refuse gid 0 and the privileged groups (hw.nvidia.gpu_gid may name
+	# any group), and any group that is not in the set the administrator expects (_node_groups); fail closed
+	case $UVM_GID:$UVM_GNAME in
+	0:* | *:wheel | *:kmem | *:sys | *:operator | *:tty)
+		row uvm-node-group fail "the RM nodes belong to the privileged group $UVM_GNAME ($UVM_GID): the test users are not given it; set hw.nvidia.gpu_gid to a group of its own"
+		uvm_rows_all not-run "not reached: the node group is privileged"
+		return 1 ;;
+	esac
+	_gok=0
+	for _g in $(printf '%s' "$nvidia_native_tools_testboot_node_groups" | tr ',' ' '); do
+		[ "$_g" = "$UVM_GNAME" ] || [ "$_g" = "$UVM_GID" ] && _gok=1
+	done
+	if [ "$_gok" != 1 ]; then
+		row uvm-node-group fail "the RM nodes belong to group $UVM_GNAME ($UVM_GID), which is not in the expected set '$nvidia_native_tools_testboot_node_groups' (rc.conf: nvidia_native_tools_testboot_node_groups): the test users are not given it"
+		uvm_rows_all not-run "not reached: the node group is not an expected one"
+		return 1
+	fi
+	row uvm-node-group pass "the RM nodes belong to group $UVM_GNAME ($UVM_GID): the test users take it (nodes stay 0660)"
 	if [ ! -f "$_ud/nvidia-uvm.ko" ] || ! uvm_hash_ok nvidia-uvm.ko; then
 		row load-nvidia-uvm fail "$_ud/nvidia-uvm.ko is missing or is not the hash of $_ud/SHA256.txt: nothing is loaded"
 		uvm_rows_all not-run "not reached: nvidia-uvm.ko was not loaded"
@@ -930,10 +962,16 @@ uvm_rows()
 	grep -qiE 'panic|KASSERT|witness|lock order|ownership bug' "$OUT/dmesg-uvm-new.txt" && _lw="$_lw the kernel log has a new line of panic, assertion, witness or ownership-bug: $(grep -iE 'panic|KASSERT|witness|lock order|ownership bug' "$OUT/dmesg-uvm-new.txt" | head -2 | cut -c1-160 | tr '\n' ';')"
 	if [ -z "$_lw" ]; then row uvm-leftovers pass "no thread in nvcobusy, no bug line in the new kernel messages (dmesg-uvm-new.txt)"; else row uvm-leftovers fail "${_lw# }"; fi
 	# unload, and the listing is the one before the load again
-	if kldunload nvidia-uvm > "$OUT/nvidia-uvm-unload.txt" 2>&1; then
+	# the unload has a deadline of its own (a thread that will not leave would hold the run, and the return to the safe
+	# boot environment, for ever); an unusable deadline value is replaced by the default 120 s
+	_ut=$nvidia_native_tools_testboot_probe_timeout
+	uvm_num_ok "$_ut" 1 86400 || _ut=120
+	if timeout -k 5 "$_ut" kldunload nvidia-uvm > "$OUT/nvidia-uvm-unload.txt" 2>&1; then
 		row uvm-unload pass "nvidia-uvm.ko is unloaded"
 	else
-		row uvm-unload fail "the unload of nvidia-uvm failed: $(cat "$OUT/nvidia-uvm-unload.txt")"
+		_urc=$?
+		case $_urc in 124 | 137) _uwhy="was stopped after $_ut s (exit $_urc)" ;; *) _uwhy="failed (exit $_urc)" ;; esac
+		row uvm-unload fail "the unload of nvidia-uvm $_uwhy: $(cat "$OUT/nvidia-uvm-unload.txt")"
 	fi
 	kldstat -v > "$OUT/env-uvm-unloaded.kldstat" 2>&1
 	guard_kld_names "$OUT/env-uvm-unloaded.kldstat" | sort -u > "$OUT/env-uvm.names-unloaded"
