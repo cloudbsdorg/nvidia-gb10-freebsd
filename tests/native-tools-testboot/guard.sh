@@ -875,14 +875,14 @@ guard_copyout_dataset()
 	return 0
 }
 
-# guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K).  The directory holds SHA256.txt, one line
+# guard_stage_dir <dir> <needed paths>: a staged directory (the NVK build of make-be.sh -K, the uvm-bsd files of -u and
+# -t).  The directory holds SHA256.txt, one line
 # "SHA256 (relative/path) = <64 hex>" for every file; a path is relative and stays inside the directory; the list
-# names lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe; every file listed exists, equals its hash
-# and is a FreeBSD-branded ELF.  On success it prints the listed paths, one per line, and returns 0; otherwise it
+# names every needed path; every file listed exists, equals its hash and is a FreeBSD-branded ELF (a .ko: an ELF, only when the caller says the stage holds a module).  On success it prints the listed paths, one per line, and returns 0; otherwise it
 # prints "error <what is wrong>" and returns 1 (a list that is not readable, 2).
-guard_nvk_stage()
+guard_stage_dir()
 {
-	_nd=$1; _nl=$_nd/SHA256.txt
+	_nd=$1; _nneed=$2; _nko=${3:-}; _nl=$_nd/SHA256.txt
 	[ -r "$_nl" ] || { echo "error no readable hash list $_nl"; return 2; }
 	_np=$(awk '$1 == "SHA256" && NF == 4 && $3 == "=" { print $2 }' "$_nl" | sed -n 's/^(\(.*\))$/\1/p')
 	_nlines=$(grep -c '^SHA256 (' "$_nl")
@@ -900,14 +900,30 @@ guard_nvk_stage()
 		_gr=$(realpath "$_nd/$_f" 2> /dev/null); _gb=$(realpath "$_nd" 2> /dev/null)
 		case $_gr in "$_gb"/*) ;; *) echo "error $_nd/$_f resolves to ${_gr:-nothing}, outside the build"; return 1 ;; esac
 		[ "$(sha256 -q "$_nd/$_f")" = "$_h" ] || { echo "error $_nd/$_f differs from the list"; return 1; }
-		_e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; }
+		case $_f in
+		*.ko) [ -n "$_nko" ] || { echo "error $_nd/$_f is a module: only a stage that expects one may list it"; return 1; }
+			[ "$(head -c 4 "$_nd/$_f" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || { echo "error $_nd/$_f is not an ELF module"; return 1; } ;;
+		*) _e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; } ;;
+		esac
 	done <<EOF
 $_np
 EOF
-	for _need in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+	for _need in $_nneed; do
 		printf '%s\n' "$_np" | grep -qx "$_need" || { echo "error $_nl does not list $_need"; return 1; }
 	done
 	printf '%s\n' "$_np"
 	return 0
+}
+
+# guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K); it lists the four NVK files
+guard_nvk_stage()
+{
+	guard_stage_dir "$1" "lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe"
+}
+
+# guard_uvm_stage <dir>: the staged uvm-bsd files (make-be.sh -u and -t): the module and the three test programs
+guard_uvm_stage()
+{
+	guard_stage_dir "$1" "nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race" modules
 }
 

@@ -245,19 +245,26 @@ BOOT_PROBE_TIMEOUT=${BOOT_PROBE_TIMEOUT:-120}
 # duration zero means no limit at all, and a probe with no limit is exactly
 # the hang this deadline was made to stop: so a value that is not a
 # positive number is refused here, and the rows that run a probe fail
-# instead of running a probe without a deadline.
+# instead of running a probe without a deadline.  A number here has no
+# leading zero either: the shell's arithmetic reads "08" as an octal
+# constant (and "08" is not a valid one), and "010" is the wrong number
+# (10 written as octal is 8).  "0" itself is refused by the test below.
 _probe_deadline=
 case $BOOT_PROBE_TIMEOUT in
-'' | *[!0-9]*) : ;;
+'' | *[!0-9]*)
+	fail "BOOT_PROBE_TIMEOUT='$BOOT_PROBE_TIMEOUT' is not a number of seconds greater than zero: the probe rows have no deadline and are refused"
+	;;
+0[0-9]*)
+	fail "BOOT_PROBE_TIMEOUT='$BOOT_PROBE_TIMEOUT' has a leading zero: write the seconds as a decimal number greater than zero without a leading zero: the probe rows have no deadline and are refused"
+	;;
 *)
 	if [ "$BOOT_PROBE_TIMEOUT" -gt 0 ]; then
 		_probe_deadline=$BOOT_PROBE_TIMEOUT
+	else
+		fail "BOOT_PROBE_TIMEOUT='$BOOT_PROBE_TIMEOUT' is not a number of seconds greater than zero: the probe rows have no deadline and are refused"
 	fi
 	;;
 esac
-if [ -z "$_probe_deadline" ]; then
-	fail "BOOT_PROBE_TIMEOUT='$BOOT_PROBE_TIMEOUT' is not a number of seconds greater than zero: the probe rows have no deadline and are refused"
-fi
 PROBE=${BOOT_MEM_PROBE:-$HERE/mem_probe}
 if [ -x "$PROBE" ]; then
 	if [ -n "$_probe_deadline" ]; then
@@ -287,9 +294,28 @@ fi
 # the channel calls on the real driver
 BOOT_CHAN_STRESS=${BOOT_CHAN_STRESS:-100000}
 BOOT_CHAN_STRESS_SECONDS=${BOOT_CHAN_STRESS_SECONDS:-300}
-export BOOT_CHAN_STRESS BOOT_CHAN_STRESS_SECONDS
+# A number here has no leading zero: the probe reads these as decimal numbers, and the shell's arithmetic reads a
+# value with a leading zero as an octal one, so "010" is not the same number in every reader of the kit.  A value with
+# a leading zero is refused here, before the channel row is run, and the row says so.  It is refused and not left to
+# the probe, which would quietly fall back to its own default.
+_chan_bad=
+case $BOOT_CHAN_STRESS in
+'' | *[!0-9]*) _chan_bad="BOOT_CHAN_STRESS='$BOOT_CHAN_STRESS' is not a number: write it as a decimal number of releases without a leading zero" ;;
+0[0-9]*) _chan_bad="BOOT_CHAN_STRESS='$BOOT_CHAN_STRESS' has a leading zero: write it without a leading zero, as a decimal number of releases" ;;
+esac
+case $BOOT_CHAN_STRESS_SECONDS in
+'' | *[!0-9]*) _chan_bad="${_chan_bad:+$_chan_bad; }BOOT_CHAN_STRESS_SECONDS='$BOOT_CHAN_STRESS_SECONDS' is not a number: write it as a decimal number of seconds without a leading zero" ;;
+0[0-9]*) _chan_bad="${_chan_bad:+$_chan_bad; }BOOT_CHAN_STRESS_SECONDS='$BOOT_CHAN_STRESS_SECONDS' has a leading zero: write it without a leading zero, as a decimal number of seconds" ;;
+esac
+if [ -z "$_chan_bad" ]; then
+	export BOOT_CHAN_STRESS BOOT_CHAN_STRESS_SECONDS
+fi
 CPROBE=${BOOT_CHAN_PROBE:-$HERE/chan_probe}
-if [ -x "$CPROBE" ]; then
+if [ -n "$_chan_bad" ]; then
+	# the value is refused whether the probe is there or not: a bad value that is only refused when the probe
+	# happens to exist is a value the kit accepts on a kit without the probe
+	fail "chan_probe not run: $_chan_bad: the channel stress is not run"
+elif [ -x "$CPROBE" ]; then
 	if [ -n "$_probe_deadline" ]; then
 		timeout -k 5 "$_probe_deadline" "$CPROBE" >"$OUT/chan_probe.txt" 2>&1
 		rc=$?

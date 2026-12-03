@@ -6,7 +6,7 @@
 # (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
 #
 # Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
-#                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-d DRM_KO] [-c CHAN_STRESS]
+#                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
 #                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
@@ -38,8 +38,16 @@
 #                 as the boot would); the reported VRAM must lie in [nominal - reserve, nominal];
 #                 -S the COMPUTE CAPABILITY major.minor, compared with compute_capability_major/minor, not
 #                 with the RM's own SM numbering
-#   -u UVM_KO     the nvidia-uvm.ko whose dependencies decide the uvm rows; without it they are not-available;
-#                 the module is read, never installed
+#   -u UVM_KO     the nvidia-uvm.ko whose dependencies decide the uvm rows; without it they are not-available.
+#                 A module that depends on the Linuxulator (or LinuxKPI) is only read, never installed: its rows are
+#                 needs-linux (needs-linuxkpi).  A NATIVE module (no Linux or LinuxKPI dependency, no undefined Linux
+#                 symbol) is installed into /boot/modules.nvnative-test/uvm and the one-shot loads it after
+#                 nvidia.ko, runs the uvm-bsd tests as the rows uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race,
+#                 and unloads it again; that needs -t
+#   -t UVM_TESTS  the uvm-bsd test programs of the same commit, built natively (cc -I sys, tests/ioctl in
+#                 nvidia-uvm-freebsd): a directory with uvm_ioctl_test, uvm_owner_probe, uvm_owner_race and
+#                 SHA256.txt (SHA256 (name) = <64 hex> for each of the three).  Refused without a native -u, and a
+#                 native -u is refused without it; each file is hashed and must be a FreeBSD-branded ELF
 #   -d DRM_KO     the nvidia-drm.ko whose dependencies decide the PRIME row; without it that row is not-available;
 #                 the module is read, never installed
 #   -c N          how many semaphore releases the channel probe pushes in its stress loop (default 100000)
@@ -119,6 +127,8 @@ CHAN_STRESS=100000
 CHAN_STRESS_SECONDS=300
 PROBE_TIMEOUT=120
 UVMKO=
+UVMTESTS=
+UVMSTAGE=0
 DRMKO=
 ACTIVATE=0
 NVKDIR=
@@ -152,6 +162,7 @@ while [ $# -gt 0 ]; do
 	-R) need "$1" "$#"; RESERVE=$2; shift 2 ;;
 	-S) need "$1" "$#"; SM=$2; shift 2 ;;
 	-u) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "control module $2 is missing or unreadable"; UVMKO=$2; shift 2 ;;
+	-t) need "$1" "$#"; [ -d "$2" ] || usage "the uvm-bsd test directory $2 is not a directory"; UVMTESTS=$2; shift 2 ;;
 	-d) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "control module $2 is missing or unreadable"; DRMKO=$2; shift 2 ;;
 	-c) need "$1" "$#"; CHAN_STRESS=$2; shift 2 ;;
 	-C) need "$1" "$#"; CHAN_STRESS_SECONDS=$2; shift 2 ;;
@@ -162,6 +173,7 @@ while [ $# -gt 0 ]; do
 	*) usage "unknown argument: $1" ;;
 	esac
 done
+[ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -169,20 +181,33 @@ _root_opts=
 if [ -n "$_root_opts" ]; then guard_work_default "$(id -u)" make-be.sh "${_root_opts# }" || exit $?; fi
 [ -n "$BASE" ] || BASE=$NORMAL
 [ -n "$SHAFILE" ] || SHAFILE=$STAGE/SHA256.txt
+# a date is not a number: a date from January to September starts with 0, and -D keeps it
 case $DATE in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "make-be.sh: -D must be YYYYMMDD" >&2; exit 2 ;; esac
-case $SEQ in '' | *[!0-9]* | 0*) echo "make-be.sh: -n must be a positive number" >&2; exit 2 ;; esac
-case $VRAM in '' | *[!0-9]*) echo "make-be.sh: -V must be a number of bytes" >&2; exit 2 ;; esac
-case $RESERVE in '' | *[!0-9]*) echo "make-be.sh: -R must be a number of bytes" >&2; exit 2 ;; esac
+# A number in this kit has no leading zero.  The shell's arithmetic reads "08" as an octal constant, "08" is not a
+# valid one, and the arithmetic then ends the shell of the one-shot (and with it the return to the safe boot
+# environment); "010" is a valid one but the wrong number (10 written as octal is 8).  So a value with a leading zero
+# is refused here, before it is written to rc.conf.d.  "0" itself is a number and is allowed where 0 means something.
+# Every refusal says what the value must be, so that the operator does not fix the leading zero and meet the next
+# rule (a zero that is not allowed, a value below another one).
+case $SEQ in '' | *[!0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $SEQ in 0 | 0[0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $VRAM in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -V must be a decimal number of bytes without a leading zero (0 for none)" >&2; exit 2 ;; esac
+case $RESERVE in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -R must be a decimal number of bytes without a leading zero (below -V, unless -V is 0)" >&2; exit 2 ;; esac
 # the rule boot_compare.py applies at boot: a reserve below the nominal VRAM, unless that is 0
 [ "$VRAM" -eq 0 ] || [ "$RESERVE" -lt "$VRAM" ] || { echo "make-be.sh: -R $RESERVE must be below -V $VRAM (unless -V is 0): the boot would reject it" >&2; exit 2; }
 case $SM in [0-9]*.[0-9]*) ;; *) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
 case $SM in *[!0-9.]* | *.*.*) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
-case $CHAN_STRESS in '' | *[!0-9]*) echo "make-be.sh: -c must be a number of releases" >&2; exit 2 ;; esac
-case $CHAN_STRESS_SECONDS in '' | *[!0-9]*) echo "make-be.sh: -C must be a number of seconds" >&2; exit 2 ;; esac
-case $PROBE_TIMEOUT in '' | *[!0-9]*) echo "make-be.sh: -T must be a number of seconds" >&2; exit 2 ;; esac
+# each part of the pair is a number: "08.1" is 8.1 written in another way, not the compute capability 8.1
+_smj=${SM%%.*}; _smn=${SM#*.}
+case "$_smj:$_smn" in
+*[!0-9:]* | 0[0-9]* | *:0[0-9]*) echo "make-be.sh: -S must be major.minor, each part a decimal number without a leading zero" >&2; exit 2 ;;
+esac
+case $CHAN_STRESS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -c must be a decimal number of releases without a leading zero" >&2; exit 2 ;; esac
+case $CHAN_STRESS_SECONDS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -C must be a decimal number of seconds without a leading zero" >&2; exit 2 ;; esac
+case $PROBE_TIMEOUT in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -T must be a decimal number of seconds greater than zero without a leading zero" >&2; exit 2 ;; esac
 # timeout's duration zero means no limit at all: a probe row with no limit is the hang the
 # deadline was made to stop, so zero is refused here rather than written to rc.conf.d
-if [ "$PROBE_TIMEOUT" -lt 1 ]; then echo "make-be.sh: -T must be more than zero seconds" >&2; exit 2; fi
+if [ "$PROBE_TIMEOUT" -lt 1 ]; then echo "make-be.sh: -T must be more than zero seconds (a decimal number of seconds without a leading zero)" >&2; exit 2; fi
 _l=$(guard_plain_path "$COPYOUT") || { echo "make-be.sh: -o: ${_l#* }" >&2; exit 2; }
 # The person who runs the kit is the one who has to read the results: record who that is, so the one-shot can give
 # the run directory to them.  doas and sudo tell it (DOAS_USER, SUDO_USER); without them the owner of the copy-out
@@ -242,7 +267,7 @@ else
 fi
 SCRATCH=$(dirname "$MNT")
 mkdir -p "$SCRATCH"
-early_cleanup() { rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SCRATCH/static-rows" "$SCRATCH/kodep"; [ -z "${MNTBASE:-}" ] || rmdir "$MNTBASE" 2> /dev/null; }
+early_cleanup() { rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SCRATCH/static-rows" "$SCRATCH/kodep" "$SCRATCH/uvmstage"; [ -z "${MNTBASE:-}" ] || rmdir "$MNTBASE" 2> /dev/null; }
 trap early_cleanup EXIT
 
 # 1. the kit: committed; installed from git archive of the commit
@@ -334,7 +359,7 @@ done
 # 3. the rows that cannot run natively, with their evidence: first line the status, then the detail
 SR=$SCRATCH/static-rows
 rm -rf "$SR"; mkdir "$SR"
-classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or not-available (native but not loaded by this kit, or not inspectable), with the evidence
+classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or not-available (not inspectable), or native (the kit stages and loads it), with the evidence
 	if [ -z "$1" ]; then printf 'not-available\nno control module was supplied for %s\n' "$2"; return; fi
 	[ -r "$1" ] || { echo "make-be.sh: control module $1 is missing or unreadable" >&2; return 2; }
 	_d=$(deps "$1") || { printf 'not-available\nkldxref could not read %s\n' "$1"; return; }
@@ -350,14 +375,45 @@ classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or no
 	elif [ -n "$_kp" ]; then
 		printf 'needs-linuxkpi\n%s (%s, sha256 %s) depends on LinuxKPI or drm-kmod: %sundefined symbols: %s\n' "$(basename "$1")" "$2" "$_h" "$_kp" "${_u:-none}"
 	else
-		printf 'not-available\n%s (%s, sha256 %s) has no Linux or LinuxKPI dependency, but this kit does not load it yet: add its rows\n' "$(basename "$1")" "$2" "$_h"
+		printf 'native\n%s (%s, sha256 %s) has no Linux or LinuxKPI dependency; undefined symbols: %s\n' "$(basename "$1")" "$2" "$_h" "${_u:-none}"
 	fi
 }
 _uvm=$(classify "$UVMKO" "uvm-bsd nvidia-uvm.ko")
-for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
-	{ printf '%s\n' "$_uvm" | head -1; printf 'the uvm-bsd tests open /dev/nvidia-uvm, which only nvidia-uvm.ko provides. '; printf '%s\n' "$_uvm" | sed -n '2,$p'; } > "$SR/$_r"
-done
-{ _p=$(classify "$DRMKO" "nvidia-drm.ko, the NVIDIA side of PRIME import"); printf '%s\n' "$_p" | head -1
+_uvm1=$(printf '%s\n' "$_uvm" | head -1)
+if [ "$_uvm1" = native ]; then
+	# a native module: the one-shot loads it and runs the three rows; it needs the test programs, and the module and
+	# the programs are staged as a directory of their own (uvm/) with a hash list made here
+	if [ -z "$UVMTESTS" ]; then
+		echo "make-be.sh: $UVMKO is a native nvidia-uvm.ko, so its rows run at boot, and they need the uvm-bsd test programs: pass -t DIR (uvm_ioctl_test, uvm_owner_probe, uvm_owner_race and SHA256.txt, built from the same nvidia-uvm-freebsd commit)" >&2
+		exit 1
+	fi
+	UVMSTAGE=1
+	UVMST=$SCRATCH/uvmstage
+	rm -rf "$UVMST"; mkdir "$UVMST"
+	cp "$UVMKO" "$UVMST/nvidia-uvm.ko"
+	_ul=$(sha256 -q "$UVMST/nvidia-uvm.ko") || { echo "make-be.sh: sha256 failed for $UVMKO" >&2; exit 1; }
+	printf 'SHA256 (nvidia-uvm.ko) = %s\n' "$_ul" > "$UVMST/SHA256.txt"
+	for _f in uvm_ioctl_test uvm_owner_probe uvm_owner_race; do
+		[ -f "$UVMTESTS/$_f" ] || { echo "make-be.sh: the uvm-bsd test program $UVMTESTS/$_f is missing: the row for it would have nothing to run" >&2; exit 1; }
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$UVMTESTS/SHA256.txt" 2> /dev/null) || { echo "make-be.sh: $UVMTESTS/SHA256.txt has no single full sha256 for $_f" >&2; exit 1; }
+		[ "$(sha256 -q "$UVMTESTS/$_f")" = "$_w" ] || { echo "make-be.sh: $UVMTESTS/$_f differs from its hash in $UVMTESTS/SHA256.txt" >&2; exit 1; }
+		cp "$UVMTESTS/$_f" "$UVMST/$_f"
+		printf 'SHA256 (%s) = %s\n' "$_f" "$_w" >> "$UVMST/SHA256.txt"
+	done
+	_ul=$(guard_uvm_stage "$UVMST") || { echo "make-be.sh: ${_ul#* }" >&2; exit 1; }
+	echo "native uvm/: nvidia-uvm.ko (sha256 $(sha256 -q "$UVMST/nvidia-uvm.ko")) and the three uvm-bsd test programs, each checked against its hash"
+else
+	if [ -n "$UVMTESTS" ]; then
+		echo "make-be.sh: -t is for a native nvidia-uvm.ko, and $UVMKO is $_uvm1 ($(printf '%s\n' "$_uvm" | sed -n 2p | cut -c1-200)): drop -t to record the uvm rows as $_uvm1, or pass a native nvidia-uvm.ko" >&2
+		exit 1
+	fi
+	for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+		{ printf '%s\n' "$_uvm1"; printf 'the uvm-bsd tests open /dev/nvidia-uvm, which only nvidia-uvm.ko provides. '; printf '%s\n' "$_uvm" | sed -n '2,$p'; } > "$SR/$_r"
+	done
+fi
+{ _p=$(classify "$DRMKO" "nvidia-drm.ko, the NVIDIA side of PRIME import")
+  case $(printf '%s\n' "$_p" | head -1) in native) _p=$(printf 'not-available\nnative, but this kit has no PRIME row that loads it; nothing was installed (%s)\n' "$(printf '%s\n' "$_p" | sed -n 2p | cut -c1-120)") ;; esac
+  printf '%s\n' "$_p" | head -1
   printf 'PRIME import needs nvidia-drm.ko and the AMD amdgpu driver (drm-kmod, LinuxKPI) on the other side. '; printf '%s\n' "$_p" | sed -n '2,$p'; } > "$SR/prime-import"
 if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT" -- src/nvidia-drm-render | grep -q '\.c$'; then
 	printf 'not-available\nthe commit has a render uAPI implementation under src/nvidia-drm-render, but this kit has no row for it yet\n' > "$SR/render-uapi"
@@ -365,7 +421,8 @@ else
 	printf 'not-available\nthe render uAPI is a header and documents only (src/nvidia-drm-render/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
 fi
 # the S2 memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
-for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race prime-import render-uapi; do echo "static row $_r: $(head -1 "$SR/$_r")"; done
+for _p in "$SR"/*; do echo "static row ${_p##*/}: $(head -1 "$_p")"; done
+[ "$UVMSTAGE" = 0 ] || echo "uvm rows: uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race run at boot (no static row)"
 
 run() { echo "+ $*"; "$@"; }
 BE_MADE=0
@@ -378,7 +435,7 @@ cleanup() {
 		$BECTL umount -f "$BE" > /dev/null 2>&1 || true
 		$BECTL destroy -F "$BE" > /dev/null 2>&1 && echo "make-be.sh: $BE is removed" >&2 || echo "make-be.sh: COULD NOT remove $BE: remove it with bectl destroy" >&2
 	fi
-	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep" "$SCRATCH/lkmod"
+	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep" "$SCRATCH/lkmod" "$SCRATCH/uvmstage"
 	# set -e is on inside this trap: bectl umount has already removed $MNT, so a bare rmdir of it failed, ended the
 	# trap with exit 1 and left $MNTBASE (with the two scratch lists) behind in /var/run after every good run
 	[ -z "${MNTBASE:-}" ] || {
@@ -555,6 +612,16 @@ if [ -n "$NVKDIR" ]; then
 $NVKFILES
 EOF
 	run install $ROOTOWN -m 0444 "$NVKDIR/SHA256.txt" "$MODS/nvk/SHA256.txt"
+fi
+if [ "$UVMSTAGE" = 1 ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/uvm"
+	for _f in nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race; do
+		case $_f in nvidia-uvm.ko) _m=0444 ;; *) _m=0555 ;; esac
+		run install $ROOTOWN -m "$_m" "$UVMST/$_f" "$MODS/uvm/$_f"
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" { print $4 }' "$UVMST/SHA256.txt")
+		[ "$(sha256 -q "$MODS/uvm/$_f")" = "$_w" ] || { echo "make-be.sh: uvm/$_f differs after the copy" >&2; exit 1; }
+	done
+	run install $ROOTOWN -m 0444 "$UVMST/SHA256.txt" "$MODS/uvm/SHA256.txt"
 fi
 # The optional files are installed when the stage carries them.
 for _f in $OPTIONAL; do
