@@ -1167,8 +1167,26 @@ EOF
 	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-sm/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" -S 0.9 > "$T/mb-sm.out" 2>&1
 	expect 0 $? "make-be.sh: a compute capability of 0.9 is accepted (a part that is a plain zero is a number)"
 	grep -q '^nvidia_native_tools_testboot_sm="0.9"$' "$T/clone-sm/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null && ok "make-be.sh: the compute capability 0.9 is written to rc.conf.d" || no "make-be.sh: the compute capability 0.9 was not written: $(cat "$T/mb-sm.out")"
-	# the refused value never reached a rc.conf.d: the tool stops at the option, before it writes anything
-	[ ! -e "$T/missing-t/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d" || no "make-be.sh: a number with a leading zero was written to rc.conf.d: $(cat "$T/missing-t/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)"
+	# a refused value never reaches a rc.conf.d: the tool stops at the option, before it writes anything.  The run is
+	# against a real clone with every argument a good run has (the -S 0.9 run above is the positive control: it writes
+	# the file), so a refusal that moved after the write would leave the file behind and fail here; a missing mount
+	# would fail the run for another reason and prove nothing.
+	_lzbad=
+	for _o in "-T 08" "-V 08" "-R 08" "-c 08" "-C 08" "-n 08" "-S 08.1" "-T 010" "-T 00"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		mkclone "$T/clone-lz/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-lz/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$_opt" "$_val" > "$T/mb-lz.out" 2>&1
+		[ $? = 2 ] && grep -q -- "without a leading zero" "$T/mb-lz.out" && [ ! -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [$_o]"
+	done
+	# the positive control of each option whose plain value is usable on its own: the same run with the zero taken off
+	# is accepted and writes the file, so the refusal above is the leading-zero check and not some other usage error
+	for _o in "-T 8" "-c 8" "-C 8" "-n 8"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		mkclone "$T/clone-lz/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-lz/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$_opt" "$_val" > "$T/mb-lz.out" 2>&1
+		[ $? = 0 ] && [ -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [control $_o: $(head -c 200 "$T/mb-lz.out")]"
+	done
+	[ -z "$_lzbad" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d (a real clone, a good run's arguments)" || no "make-be.sh: a number with a leading zero was written to rc.conf.d or the run did not stop at the option:$_lzbad"
 	mkclone "$T/clone/root"
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
@@ -2550,7 +2568,7 @@ EOF
 	# check is there to keep the return path whole.  The row says out of range and the run goes on to the return.
 	uvmrun num-big - "$_UM" "nvidia_native_tools_testboot_uvm_race_seconds=99999999999999999999"
 	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
-	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && ! grep -q ': out of range' "$T/work-num-big.out" 2> /dev/null && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a 20-digit race value fails the race row as out of range, without an integer diagnostic, and the return is called" || no "uvm one-shot: a 20-digit race value: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', the run said: $(grep ': out of range' "$T/work-num-big.out" 2> /dev/null | head -1)"
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && [ -s "$URUN/rc.log" ] && ! grep -q ': out of range' "$URUN/rc.log" && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a 20-digit race value fails the race row as out of range, without an integer diagnostic, and the return is called" || no "uvm one-shot: a 20-digit race value: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', the run said: $(grep ': out of range' "$T/work-num-big.out" 2> /dev/null | head -1)"
 	[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with a 20-digit race value the module is still unloaded" || no "uvm one-shot: with a 20-digit race value the unload is '$(ust uvm-unload)'"
 	# a number with a leading zero is refused by the same check, and it must be: the shell's arithmetic reads "08" as an
 	# octal constant, "08" is not a valid one, and the arithmetic then ends the shell (and with it the return to the
