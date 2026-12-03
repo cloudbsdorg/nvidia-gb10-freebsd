@@ -802,8 +802,8 @@ uvm_run()
 uvm_ioctl_row()
 {
 	uvm_prog_ok uvm-ioctl-suite uvm_ioctl_test || return 1
-	running uvm-ioctl-suite "the uvm-bsd ioctl suite runs as an ordinary user against /dev/nvidia-uvm: a panic from here leaves this row last"
-	uvm_run uvm-ioctl-suite "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_ioctl_test" chroot -u nobody -g nobody / "$MODS/uvm/uvm_ioctl_test"
+	running uvm-ioctl-suite "the uvm-bsd ioctl suite runs as an ordinary user (in the group of the RM nodes) against /dev/nvidia-uvm: a panic from here leaves this row last"
+	uvm_run uvm-ioctl-suite "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_ioctl_test" chroot -u nobody -g "$UVM_GID" / "$MODS/uvm/uvm_ioctl_test"
 	_us=$(sed -n 's/^uvm_ioctl_test: \([0-9][0-9]*\) passed, \([0-9][0-9]*\) failed.*/\1 \2/p' "$OUT/uvm-ioctl-suite.out" | tail -1)
 	_up=${_us% *}; _uf=${_us#* }
 	[ -n "$_us" ] || UVM_WHY="$UVM_WHY the summary line 'uvm_ioctl_test: N passed, M failed' is missing;"
@@ -822,7 +822,7 @@ uvm_probe_row()
 		return 1
 	fi
 	running uvm-owner-probe "the two-user ownership probe runs: a panic from here leaves this row last"
-	uvm_run uvm-owner-probe "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_owner_probe" "$MODS/uvm/uvm_owner_probe" -j -d "$GPUNODE"
+	uvm_run uvm-owner-probe "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_owner_probe" "$MODS/uvm/uvm_owner_probe" -j -g "$UVM_GID" -d "$GPUNODE"
 	_po=$OUT/uvm-owner-probe.out
 	_pr=$(grep -c '"row"' "$_po" 2> /dev/null); _pnok=$(grep -c '"ok":false' "$_po" 2> /dev/null)
 	_neg=$(grep -c '"expected":"refused"' "$_po" 2> /dev/null); _pos=$(grep -c '"expected":"not refused"' "$_po" 2> /dev/null)
@@ -852,7 +852,7 @@ uvm_race_row()
 	_rd=$((5 * _rs + nvidia_native_tools_testboot_probe_timeout))
 	running uvm-owner-race "the five race loops run ($_rs s each): a panic from here leaves this row last"
 	# not traced: the loops make millions of system calls, which a trace file would not hold
-	uvm_run uvm-owner-race "$_rd" 0 "$MODS/uvm/uvm_owner_race" "$MODS/uvm/uvm_owner_race" -j -t "$_rs"
+	uvm_run uvm-owner-race "$_rd" 0 "$MODS/uvm/uvm_owner_race" "$MODS/uvm/uvm_owner_race" -j -g "$UVM_GID" -t "$_rs"
 	_ro=$OUT/uvm-owner-race.out
 	_rl=$(grep -c '"schema":"uvm-owner-race/1"' "$_ro" 2> /dev/null)
 	[ "${_rl:-0}" = 5 ] || UVM_WHY="$UVM_WHY ${_rl:-0} loop(s) reported, 5 expected ($(head -c 160 "$OUT/uvm-owner-race.err" 2> /dev/null | tr '\n' ' '));"
@@ -873,10 +873,19 @@ uvm_race_row()
 uvm_rows()
 {
 	_ud=$MODS/uvm
+	# the group that owns the RM nodes, read from the live node (never assumed): the driver lets a credential attach when
+	# it is in that group (mode 0660), so the test users take it; the modes are not loosened
+	UVM_GID=$(stat -L -f %g "$nvidia_native_tools_testboot_devdir/nvidiactl" 2> /dev/null)
 	if ! kldstat -q -n nvidia.ko > /dev/null 2>&1 || [ -z "$GPUNODE" ] || [ ! -f "$OUT/env-loaded.kldstat" ]; then
 		uvm_rows_all not-run "not reached: nvidia.ko is not loaded or no GPU node was chosen (see the rows above)"
 		return 1
 	fi
+	case $UVM_GID in '' | *[!0-9]*)
+		row uvm-node-group fail "the group of $nvidia_native_tools_testboot_devdir/nvidiactl could not be read: the test users cannot be given access to the RM nodes"
+		uvm_rows_all not-run "not reached: no node group"
+		return 1 ;;
+	esac
+	row uvm-node-group pass "the RM nodes belong to group $UVM_GID: the test users take it (nodes stay 0660)"
 	if [ ! -f "$_ud/nvidia-uvm.ko" ] || ! uvm_hash_ok nvidia-uvm.ko; then
 		row load-nvidia-uvm fail "$_ud/nvidia-uvm.ko is missing or is not the hash of $_ud/SHA256.txt: nothing is loaded"
 		uvm_rows_all not-run "not reached: nvidia-uvm.ko was not loaded"
@@ -899,8 +908,10 @@ uvm_rows()
 	row load-nvidia-uvm pass "loaded $_ud/nvidia-uvm.ko after nvidia.ko"
 	env_snapshot env-uvm-loaded nvidia.ko nvidia-uvm.ko || :
 	_nn=$(guard_kld_names "$OUT/env-loaded.kldstat" | sort -u > "$OUT/env-uvm.names-before"; guard_kld_names "$OUT/env-uvm-loaded.kldstat" | sort -u > "$OUT/env-uvm.names-after"; comm -13 "$OUT/env-uvm.names-before" "$OUT/env-uvm.names-after" | tr '\n' ' ')
-	_xx=$(printf '%s\n' $_nn | grep -vxE 'nvidia-uvm(\.ko)?' | tr '\n' ' ')
-	if [ -z "$_xx" ] && printf '%s\n' $_nn | grep -q 'nvidia-uvm'; then row env-uvm-delta pass "loading nvidia-uvm.ko added only: ${_nn% }"
+	# the file (nvidia-uvm.ko) and the module record (nvidia_uvm) of the one module: names are compared without the .ko and
+	# with - and _ alike
+	_xx=$(printf '%s\n' $_nn | sed 's/\.ko$//; s/-/_/g' | grep -vx 'nvidia_uvm' | tr '\n' ' ')
+	if [ -z "$_xx" ] && printf '%s\n' $_nn | sed 's/\.ko$//; s/-/_/g' | grep -qx 'nvidia_uvm'; then row env-uvm-delta pass "loading nvidia-uvm.ko added only: ${_nn% }"
 	else row env-uvm-delta fail "expected only nvidia-uvm to appear; appeared: ${_nn:-nothing}"; fi
 	if [ -c "$nvidia_native_tools_testboot_devdir/nvidia-uvm" ]; then
 		row uvm-node pass "$nvidia_native_tools_testboot_devdir/nvidia-uvm exists"

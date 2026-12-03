@@ -2262,8 +2262,12 @@ EOF
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-int main(void) {
+int main(int argc, char **argv) {
 	const char *m = getenv("FAKE_UVM");
+	int i;
+	printf("{\"args\":\"");
+	for (i = 1; i < argc; i++) printf("%s ", argv[i]);
+	puts("\"}");
 	puts("{\"row\":\"stranger\",\"ok\":true,\"expected\":\"refused\",\"refusal\":true}");
 	if (m == NULL || strcmp(m, "probe-nopos") != 0)
 		puts("{\"row\":\"owner\",\"ok\":true,\"expected\":\"not refused\",\"refusal\":false}");
@@ -2277,9 +2281,12 @@ EOF
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-int main(void) {
+int main(int argc, char **argv) {
 	const char *m = getenv("FAKE_UVM");
-	int n;
+	int n, i;
+	printf("{\"args\":\"");
+	for (i = 1; i < argc; i++) printf("%s ", argv[i]);
+	puts("\"}");
 	if (m != NULL && strcmp(m, "race-hang") == 0) sleep(60);
 	for (n = 1; n <= 5; n++)
 		printf("{\"schema\":\"uvm-owner-race/1\",\"loop\":%d,\"what\":\"w%d\",\"iterations_a\":10,\"iterations_b\":10,\"open_failed\":0,\"failed\":false,\"vacuous\":%s}\n",
@@ -2382,13 +2389,25 @@ grep -vx "\$1" "$T/loaded" > "$T/loaded.new"; mv "$T/loaded.new" "$T/loaded"
 EOF
 	cat > "$T/uvm-stubs/chroot" <<'EOF'
 #!/bin/sh
-# the stand-in of chroot(8) -u nobody -g nobody / prog: the host test is not root, so it runs the program as it is
+# the stand-in of chroot(8) -u nobody -g GID / prog: the host test is not root, so it runs the program as it is
+echo "$*" >> "$CHROOT_ARGS"
 while [ "$#" -gt 0 ]; do case $1 in -u | -g) shift 2 ;; /) shift; break ;; *) break ;; esac; done
 exec "$@"
 EOF
-	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot"
+	# kldstat as the kernel prints it: the file and, below it, the module record of the same module
+	cat > "$T/uvm-stubs/kldstat" <<EOF
+#!/bin/sh
+if [ "\$*" = "-v" ]; then
+	"$S/kldstat" -v
+	if grep -qx nvidia-uvm "$T/loaded"; then echo "                1 nvidia_uvm"; fi
+	exit 0
+fi
+exec "$S/kldstat" "\$@"
+EOF
+	CHROOT_ARGS=$T/chroot.args; export CHROOT_ARGS
+	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat"
 	uvmrun() {	# uvmrun <name> <FAKE_UVM mode or -> <mods dir> [extra rc variables]: one run; sets URUN to the run directory
-		: > "$T/loaded"; : > "$T/kldunload.log"; rm -f "$T/returned"
+		: > "$T/loaded"; : > "$T/kldunload.log"; : > "$T/chroot.args"; rm -f "$T/returned"
 		ln -sf /dev/null "$T/dev/nvidia-uvm"
 		RC_EXTRA="FAKE_UVM=${2:--} nvidia_native_tools_testboot_mods=$3 ${4:-}"
 		RC_OWNER=kitowner
@@ -2400,12 +2419,15 @@ EOF
 	_UM=$T/mods-uvm; rm -rf "$_UM"; cp -R "$T/mods" "$_UM"; mkdir "$_UM/uvm"; cp "$UVMT"/nvidia-uvm.ko "$UVMT"/uvm_ioctl_test "$UVMT"/uvm_owner_probe "$UVMT"/uvm_owner_race "$UVMT"/SHA256.txt "$_UM/uvm/"
 	uvmrun good - "$_UM"
 	if [ -z "$URUN" ]; then no "the uvm one-shot made no run directory: $(cat "$T/work-good.out")"; else
-		for _p in ko-native-nvidia-uvm:pass load-nvidia-uvm:pass uvm-node:pass env-uvm-loaded:pass env-uvm-delta:pass uvm-ioctl-suite:pass uvm-owner-probe:pass uvm-owner-race:pass uvm-leftovers:pass uvm-unload:pass env-uvm-unloaded-delta:pass env-after-delta:pass done:info; do
+		for _p in uvm-node-group:pass ko-native-nvidia-uvm:pass load-nvidia-uvm:pass uvm-node:pass env-uvm-loaded:pass env-uvm-delta:pass uvm-ioctl-suite:pass uvm-owner-probe:pass uvm-owner-race:pass uvm-leftovers:pass uvm-unload:pass env-uvm-unloaded-delta:pass env-after-delta:pass done:info; do
 			_r=${_p%%:*}; _w=${_p#*:}; _g=$(ust "$_r")
 			[ "$_g" = "$_w" ] && ok "uvm one-shot: row $_r is $_w" || no "uvm one-shot: row $_r is '${_g:-missing}', wanted $_w ($(grep "\"row\":\"$_r\"" "$URUN/results.jsonl" | tail -1 | cut -c1-240))"
 		done
 		_ln() { grep -n "\"row\":\"$1\"" "$URUN/results.jsonl" | head -1 | cut -d: -f1; }
 		[ "$(_ln load-nvidia-modeset)" -lt "$(_ln load-nvidia-uvm)" ] && [ "$(_ln load-nvidia-uvm)" -lt "$(_ln uvm-ioctl-suite)" ] && [ "$(_ln uvm-owner-race)" -lt "$(_ln uvm-unload)" ] && ok "uvm one-shot: nvidia-uvm.ko is loaded after nvidia-modeset.ko, the rows run, then it is unloaded" || no "uvm one-shot: the order of the load, the rows and the unload is wrong"
+		_ng=$(stat -L -f %g "$T/dev/nvidiactl")
+		grep -q -- "-u nobody -g $_ng /" "$T/chroot.args" && grep -q -- "-g $_ng " "$URUN/uvm-owner-probe.out" && grep -q -- "-g $_ng " "$URUN/uvm-owner-race.out" && ok "uvm one-shot: the ioctl suite, the probe and the race loops are given the group of the RM nodes ($_ng), read from the node" || no "uvm one-shot: the node group $_ng is not passed: chroot '$(cat "$T/chroot.args")', probe '$(head -1 "$URUN/uvm-owner-probe.out")'"
+		grep -q 'nvidia_uvm' "$URUN/env-uvm-loaded.kldstat" && ok "uvm one-shot: the listing holds the file and the module record of nvidia-uvm (the delta compares them as one module)" || no "uvm one-shot: the kldstat stub printed no module record"
 		[ "$(cat "$T/kldunload.log")" = "nvidia-uvm" ] && ok "uvm one-shot: the only module unloaded is nvidia-uvm" || no "uvm one-shot: kldunload calls: $(cat "$T/kldunload.log")"
 		grep -q 'nvidia-uvm' "$T/loaded" && no "uvm one-shot: nvidia-uvm is still loaded at the end" || ok "uvm one-shot: nvidia-uvm is not loaded at the end"
 		[ -f "$URUN/uvm-ioctl-suite.execs" ] && [ -f "$URUN/uvm-owner-probe.execs" ] && grep -q '/uvm/uvm_ioctl_test is a FreeBSD-branded ELF' "$URUN/uvm-ioctl-suite.execs" && ok "uvm one-shot: the ioctl suite and the probe are traced (the exec check saw the program)" || no "uvm one-shot: no exec record of the ioctl suite"
@@ -2419,6 +2441,10 @@ EOF
 		[ "$_g" = fail ] && printf '%s' "$_d" | grep -q "$_pat" && ok "uvm one-shot: $_m fails row $_r with its reason" || no "uvm one-shot: $_m gave $_r '$_g': $_d"
 		[ "$(ust uvm-unload)" = pass ] && [ "$(ust done)" = info ] && ok "uvm one-shot: after $_m the module is unloaded and the run completes" || no "uvm one-shot: after $_m the run did not unload or complete"
 	done
+	# the group of the RM nodes cannot be read (no nvidiactl): the rows are not run, the module is not loaded
+	rm -rf "$T/dev-nogrp"; mkdir -p "$T/dev-nogrp"; ln -s /dev/null "$T/dev-nogrp/nvidia1"; ln -s /dev/null "$T/dev-nogrp/nvidia-modeset"; ln -s /dev/null "$T/dev-nogrp/nvidia-uvm"
+	uvmrun nogrp - "$_UM" "nvidia_native_tools_testboot_devdir=$T/dev-nogrp"
+	[ "$(ust uvm-node-group)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: an unreadable node group fails uvm-node-group and runs no uvm row" || no "uvm one-shot: no node group: '$(ust uvm-node-group)' ioctl '$(ust uvm-ioctl-suite)'"
 	# a program that hangs is stopped at its deadline and its row says so
 	uvmrun hang "ioctl-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2"
 	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
