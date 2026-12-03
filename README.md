@@ -1233,6 +1233,17 @@ the boot would reject, as `make-be.sh` does:
   stops earlier when it is done, and `make-be.sh` writes it as
   `nvidia_native_tools_testboot_chan_stress_seconds`.
 
+A number in the kit is written without a leading zero. `make-be.sh` refuses a value with one (`-T 08` is a usage
+error, and so are `-V 08`, `-R 08`, `-c 08`, `-C 08`, `-n 08` and `-S 08.1`) before it is written to `rc.conf.d`: the
+shell's arithmetic reads `08` as an octal constant, `08` is not a valid one, and the arithmetic then ends the shell
+of the one-shot (and with it the return to the safe boot environment); `010` is a valid octal constant but the wrong
+number (10 written as octal is 8). The values the kit reads back at boot refuse one as well: the race seconds, the
+probe timeout, the group of the RM nodes, the channel stress and its seconds and the dead-man timer, and the pid of
+the dead-man child is not confirmed with one. Every refusal says what the value must be, so that a value that is
+refused is not refused twice for two different faults. The date (`-D 01012024`) is not a number and keeps its leading
+zero; the nominal VRAM, the reserve and the compute capability are read by a program, which reads them as the decimal
+numbers they are.
+
 The GPU uuid is found through the device unit whose `dev.nvidia.<unit>.pci_bus_id` is the device's
 PCI location (000d:01:00.0 on amp001; the units are not nvrm-info's indexes: a BMC display can take
 unit 0). When the unit was found that way (a module with the new sysctls),

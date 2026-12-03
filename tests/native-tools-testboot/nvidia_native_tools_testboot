@@ -213,7 +213,9 @@ dm_child_pid()	# dm_child_pid FILE: the pid in the "[pid N]" line, digits only, 
 
 dm_confirm()	# dm_confirm <pid> <uid>: 0 only when that exact pid is a shutdown owned by <uid>
 {
-	case ${1:-} in '' | *[!0-9]*) return 1 ;; esac
+	# a number in this kit has no leading zero: a pid is never 0, and "08" is not the pid 8 (it would name another
+	# process, or none), so a pid that is not a plain number is refused here and the dead-man is not confirmed
+	case ${1:-} in '' | *[!0-9]* | 0*) return 1 ;; esac
 	_dm_ps=$(ps -o uid= -o comm= -p "$1" 2> /dev/null | tr -d ' ')
 	[ "$_dm_ps" = "$2shutdown" ]
 }
@@ -752,11 +754,26 @@ run_body()
 # the programs that are traced the exec check and the module check.  A missing or wrong file is a failed row that says
 # which file; nothing is loaded for it.
 
-# uvm_num_ok <value> <min> <max>: digits only (at most 6), within the range; never arithmetic on anything else
+# uvm_num_why <value> <name> <min> <max>: empty when the value is a number in range that the shell's arithmetic can use;
+# otherwise why it is not, naming the variable and the domain it must be in.  The faults are told apart, and the order
+# of the cases is the order of the faults: "20s" and "08x" are not numbers at all (removing a zero from them leaves a
+# value that is still not a number), "010" is a number and it is in range but the shell reads it as the octal 8, and a
+# value with more digits than the range has is out of range.
+uvm_num_why()
+{
+	case $1 in
+	'' | *[!0-9]*) printf '%s (%s) is not a number: write it as a decimal number of seconds from %s to %s, without a leading zero' "$2" "$1" "$3" "$4"; return 0 ;;
+	0[0-9]*) printf '%s (%s) has a leading zero: write it without a leading zero, as a decimal number of seconds from %s to %s (the shell reads 010 as the octal 8)' "$2" "$1" "$3" "$4"; return 0 ;;
+	???????*) printf '%s (%s) is out of range (%s to %s): it has more digits than any number of seconds in that range' "$2" "$1" "$3" "$4"; return 0 ;;
+	esac
+	if [ "$1" -ge "$3" ] && [ "$1" -le "$4" ]; then return 0; fi
+	printf '%s (%s) is out of range (%s to %s): write it as a decimal number of seconds from %s to %s, without a leading zero' "$2" "$1" "$3" "$4" "$3" "$4"
+}
+
+# uvm_num_ok <value> <min> <max>: 0 only when the value is a number in range that the shell's arithmetic can use
 uvm_num_ok()
 {
-	case $1 in '' | *[!0-9]* | ???????*) return 1 ;; esac
-	[ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+	[ -z "$(uvm_num_why "$1" value "$2" "$3")" ]
 }
 
 # uvm_hash_ok <file under uvm/>: the file has the single full sha256 of $MODS/uvm/SHA256.txt
@@ -858,12 +875,15 @@ uvm_race_row()
 	fi
 	# the deadline is computed from two rc values: each is checked first, because a non-number in shell arithmetic ends the
 	# shell, and with it the return to the safe boot environment
-	uvm_num_ok "$nvidia_native_tools_testboot_uvm_race_seconds" 1 3600 && uvm_num_ok "$nvidia_native_tools_testboot_probe_timeout" 1 86400 || {
-		row uvm-owner-race fail "nvidia_native_tools_testboot_uvm_race_seconds ('$nvidia_native_tools_testboot_uvm_race_seconds', 1 to 3600) or nvidia_native_tools_testboot_probe_timeout ('$nvidia_native_tools_testboot_probe_timeout', 1 to 86400) is not a number in range: the race loops are not started"
-		return 1
-	}
 	_rs=$nvidia_native_tools_testboot_uvm_race_seconds
-	_rd=$((5 * _rs + nvidia_native_tools_testboot_probe_timeout))
+	_rt=$nvidia_native_tools_testboot_probe_timeout
+	_why=$(uvm_num_why "$_rs" nvidia_native_tools_testboot_uvm_race_seconds 1 3600)
+	[ -n "$_why" ] || _why=$(uvm_num_why "$_rt" nvidia_native_tools_testboot_probe_timeout 1 86400)
+	if [ -n "$_why" ]; then
+		row uvm-owner-race fail "$_why: the race loops are not started"
+		return 1
+	fi
+	_rd=$((5 * _rs + _rt))
 	running uvm-owner-race "the five race loops run ($_rs s each): a panic from here leaves this row last"
 	# not traced: the loops make millions of system calls, which a trace file would not hold
 	uvm_run uvm-owner-race "$_rd" 0 "$MODS/uvm/uvm_owner_race" "$MODS/uvm/uvm_owner_race" -j -g "$UVM_GID" -t "$_rs"
@@ -895,13 +915,29 @@ uvm_rows()
 		uvm_rows_all not-run "not reached: nvidia.ko is not loaded or no GPU node was chosen (see the rows above)"
 		return 1
 	fi
-	case $UVM_GID in '' | *[!0-9]*)
+	case $UVM_GID in '')
 		row uvm-node-group fail "the group of $nvidia_native_tools_testboot_devdir/nvidiactl could not be read: the test users cannot be given access to the RM nodes"
 		uvm_rows_all not-run "not reached: no node group"
 		return 1 ;;
+	*[!0-9]*)
+		row uvm-node-group fail "the group of $nvidia_native_tools_testboot_devdir/nvidiactl is '$UVM_GID', which is not a number: set hw.nvidia.gpu_gid to a group of its own; the test users are not given a group of an unknown number"
+		uvm_rows_all not-run "not reached: the node group is not a number"
+		return 1 ;;
+	0[0-9]*)
+		# a leading zero: a group written "00" is gid 0 (the privileged group) in another way, and the rule that
+		# refuses gid 0 compares the number as it is, so it would not have seen it.  The repair is the
+		# administrator's: the group comes from hw.nvidia.gpu_gid, and the number that rule reads is the plain one.
+		case $UVM_GID in
+		*[!0]*) _gwhy="which has a leading zero: set hw.nvidia.gpu_gid to a group number written without a leading zero" ;;
+		*) _gwhy="which is the privileged group 0 written with leading zeros: set hw.nvidia.gpu_gid to a group of its own" ;;
+		esac
+		row uvm-node-group fail "the group of $nvidia_native_tools_testboot_devdir/nvidiactl is '$UVM_GID', $_gwhy: the test users are not given it"
+		uvm_rows_all not-run "not reached: the node group is not a plain number"
+		return 1 ;;
 	esac
 	# an unprivileged test program is given this group: refuse gid 0 and the privileged groups (hw.nvidia.gpu_gid may name
-	# any group), and any group that is not in the set the administrator expects (_node_groups); fail closed
+	# any group), and any group that is not in the set the administrator expects (_node_groups); fail closed.  The check
+	# above is what makes the "0" below exact: a gid written "00" is refused there, so it cannot slip past this rule.
 	case $UVM_GID:$UVM_GNAME in
 	0:* | *:wheel | *:kmem | *:sys | *:operator | *:tty)
 		row uvm-node-group fail "the RM nodes belong to the privileged group $UVM_GNAME ($UVM_GID): the test users are not given it; set hw.nvidia.gpu_gid to a group of its own"

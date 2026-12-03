@@ -1140,6 +1140,35 @@ EOF
 	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -T 0 > "$T/missing-t.out" 2>&1
 	expect 2 $? "make-be.sh -T 0: a probe timeout of zero is a usage error"
 	grep -q -- "-T must be more than zero seconds" "$T/missing-t.out" && ok "make-be.sh -T 0: the usage error says why" || no "make-be.sh -T 0: $(cat "$T/missing-t.out")"
+	# a number with a leading zero is refused by every numeric option, before the value is written to rc.conf.d: the
+	# shell's arithmetic reads "08" as an octal constant, "08" is not a valid one, and the arithmetic then ends the
+	# shell of the one-shot (and with it the return to the safe boot environment); "010" is a valid octal constant but
+	# the wrong number (10 written as octal is 8).  A value the kit writes must be a number the kit can use.  Every
+	# option is tried with all three forms, so a check that refuses "08" but lets "010" through is caught.  "00" is
+	# tried as well: it is a leading zero, and the zero itself is not a number of seconds.  Every refusal says what the
+	# value must be ("a decimal number ... without a leading zero"), so that the operator does not fix the leading zero
+	# and meet the next rule.
+	for _o in "-T 08" "-T 09" "-T 010" "-T 00" "-V 08" "-V 09" "-V 010" "-V 00" "-R 08" "-R 09" "-R 010" "-R 00" \
+	    "-c 08" "-c 09" "-c 010" "-c 00" "-C 08" "-C 09" "-C 010" "-C 00" "-n 08" "-n 09" "-n 010" "-n 00"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$_opt" "$_val" > "$T/missing-lz.out" 2>&1
+		expect 2 $? "make-be.sh $_o: a number with a leading zero is a usage error"
+		grep -q -- "without a leading zero" "$T/missing-lz.out" && grep -q -- "decimal number" "$T/missing-lz.out" && ok "make-be.sh $_o: the usage error says why and what the value must be" || no "make-be.sh $_o: $(cat "$T/missing-lz.out")"
+	done
+	# the compute capability is two numbers: a leading zero in either part is refused ("08.1" is not the capability
+	# 8.1), and a part that is a plain zero is a number and is not refused ("0.9" and "1.0" are capabilities)
+	for _o in "-S 08.1" "-S 1.08" "-S 010.1" "-S 1.010"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$_opt" "$_val" > "$T/missing-lz.out" 2>&1
+		expect 2 $? "make-be.sh $_o: a part with a leading zero is a usage error"
+		grep -q -- "without a leading zero" "$T/missing-lz.out" && ok "make-be.sh $_o: the usage error says why" || no "make-be.sh $_o: $(cat "$T/missing-lz.out")"
+	done
+	mkclone "$T/clone-sm/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-sm/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" -S 0.9 > "$T/mb-sm.out" 2>&1
+	expect 0 $? "make-be.sh: a compute capability of 0.9 is accepted (a part that is a plain zero is a number)"
+	grep -q '^nvidia_native_tools_testboot_sm="0.9"$' "$T/clone-sm/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null && ok "make-be.sh: the compute capability 0.9 is written to rc.conf.d" || no "make-be.sh: the compute capability 0.9 was not written: $(cat "$T/mb-sm.out")"
+	# the refused value never reached a rc.conf.d: the tool stops at the option, before it writes anything
+	[ ! -e "$T/missing-t/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d" || no "make-be.sh: a number with a leading zero was written to rc.conf.d: $(cat "$T/missing-t/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)"
 	mkclone "$T/clone/root"
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
@@ -2076,6 +2105,28 @@ EOF
 	grep -q '"row":"deadman-cancel","status":"fail","detail":"dead-man pid .* is no longer a shutdown owned by uid .*; killed nothing"' "$RUNG/results.jsonl" \
 	    && ok "cancellation of an already-gone pid says so and kills nothing" || no "cancellation of an already-gone pid did not produce the refusal row"
 	reap_stub_children
+	# A pid with a leading zero is not the pid it looks like: the shell's ps reads "08" as the pid 8, so the dead-man
+	# would be confirmed (and another process killed) on a pid the caller never named.  The stub ps answers for every
+	# pid, so only the check itself can refuse one.
+	mkdir -p "$T/psstub"
+	printf '#!/bin/sh\necho "$(id -u)shutdown"\n' > "$T/psstub/ps"
+	chmod 0755 "$T/psstub/ps"
+	sed -n '/^dm_confirm[[:space:]]*()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/dm_confirm.fn"
+	[ -s "$T/dm_confirm.fn" ] && ok "the dead-man pid confirmation is in the rc script" || no "dm_confirm is missing from the rc script"
+	sh -c 'PATH="$1:$PATH"; . "$2"; dm_confirm "$3" "$4"' dm "$T/psstub" "$T/dm_confirm.fn" 12345 "$(id -u)"
+	[ $? -eq 0 ] && ok "the dead-man confirms a plain pid (control: the stub and the check agree)" || no "the dead-man refused the plain pid 12345: the stub or the check is wrong"
+	for _p in 08 09 010 0; do
+		sh -c 'PATH="$1:$PATH"; . "$2"; dm_confirm "$3" "$4"' dm "$T/psstub" "$T/dm_confirm.fn" "$_p" "$(id -u)"
+		[ $? -ne 0 ] && ok "the dead-man confirms no pid with a leading zero ('$_p')" || no "the dead-man confirmed the pid '$_p': the shell's ps reads it as another pid"
+	done
+	# the dead-man minutes refuse a leading zero as well (that check was already there): the row fails, the run ends
+	# and the return to the safe boot environment is called
+	RC_EXTRA="nvidia_native_tools_testboot_deadman=08"
+	RUND=$(rcrun "$T/work-dm08" "$T/copyout-dm08" "$T/return")
+	RC_EXTRA=
+	reap_stub_children
+	_d=$(rowf "$RUND/summary.json" deadman detail 2> /dev/null)
+	[ "$(st deadman "$RUND")" = fail ] && printf '%s' "$_d" | grep -q 'not a positive number of minutes' && [ "$(st done "$RUND")" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "rc one-shot: a dead-man value with a leading zero ('08') fails the deadman row; the run ends and the return is called" || no "rc one-shot: the dead-man value '08': deadman '$(st deadman "$RUND")' $_d, done '$(st done "$RUND")', returned '$(cat "$T/returned" 2> /dev/null)'"
 
 	# G3: replace the sole real-path literal in a copy, then run that copy as non-root with no override.
 	RC_G3=$T/rc-g3-sentinel
@@ -2464,12 +2515,55 @@ EOF
 	[ "$(ust uvm-node-group)" = pass ] && [ "$(ust uvm-ioctl-suite)" = pass ] && ok "uvm one-shot: a group named in nvidia_native_tools_testboot_node_groups is accepted" || no "uvm one-shot: the expected group 'gpu' gave '$(ust uvm-node-group)' / ioctl '$(ust uvm-ioctl-suite)'"
 	uvmrun grp3 - "$_UM" "FAKE_NODE_GROUP=200,gpu nvidia_native_tools_testboot_node_groups=video,200"
 	[ "$(ust uvm-node-group)" = pass ] && ok "uvm one-shot: an expected group can be named by its number" || no "uvm one-shot: the group given by number gave '$(ust uvm-node-group)'"
+	# a group number with a leading zero is refused before it is used: "00" is gid 0 (the privileged group) written in
+	# another way, and the rule that refuses gid 0 compares the number as it is, so it would not see it.  The row says
+	# what the number is (the privileged group) and where the administrator changes it (hw.nvidia.gpu_gid), and it does
+	# not call the group an unknown value: it is known, it is just written in a way the kit cannot use.  The group is
+	# read, so the node exists; nothing is loaded and no uvm row runs, and the run goes on to the return.
+	uvmrun grp-lz - "$_UM" "FAKE_NODE_GROUP=00,gpu nvidia_native_tools_testboot_node_groups=video,gpu"
+	_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+	[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'privileged' && printf '%s' "$_d" | grep -q 'hw.nvidia.gpu_gid' && ! printf '%s' "$_d" | grep -q 'unknown value' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a node group with a leading zero ('00') is refused: the row names the privileged group and hw.nvidia.gpu_gid, no uvm row runs, nothing is loaded, no test user is given the group, and the run ends with the return" || no "uvm one-shot: the node group '00,gpu': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', loaded $(cat "$T/loaded")"
+	# a group that is not a number at all is refused the same way
+	uvmrun grp-nan - "$_UM" "FAKE_NODE_GROUP=gpu,video nvidia_native_tools_testboot_node_groups=video"
+	_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+	[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'is not a number' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: a node group that is not a number ('gpu') is refused: no uvm row runs, nothing is loaded" || no "uvm one-shot: the node group 'gpu,video': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
 	# a value that is not a number in the deadline arithmetic fails that row only: the shell survives, the run ends, the
-	# return to the safe boot environment is called
-	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_uvm_race_seconds=0" "nvidia_native_tools_testboot_uvm_race_seconds=99999999" "nvidia_native_tools_testboot_probe_timeout=abc"; do
+	# return to the safe boot environment is called.  A value that is not a number, a value that is out of range and a
+	# value with a leading zero are three faults, and the row says which one it is.  A value that is not a number at all
+	# is not a number with a leading zero: "08x" stays invalid when the zero is taken away, so the row must not tell
+	# the operator to write it without one.
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_probe_timeout=abc" \
+	    "nvidia_native_tools_testboot_uvm_race_seconds=08x" "nvidia_native_tools_testboot_probe_timeout=08s"; do
 		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
 		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
-		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'not a number in range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is not a number' && ! printf '%s' "$_d" | grep -q 'has a leading zero' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=0" "nvidia_native_tools_testboot_uvm_race_seconds=99999999" "nvidia_native_tools_testboot_probe_timeout=0"; do
+		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	# a value with more digits than the range has is out of range, and it is refused before the shell's integer
+	# comparison sees it: that comparison answers "out of range" on the terminal and writes a diagnostic, and the
+	# check is there to keep the return path whole.  The row says out of range and the run goes on to the return.
+	uvmrun num-big - "$_UM" "nvidia_native_tools_testboot_uvm_race_seconds=99999999999999999999"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && ! grep -q ': out of range' "$T/work-num-big.out" 2> /dev/null && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a 20-digit race value fails the race row as out of range, without an integer diagnostic, and the return is called" || no "uvm one-shot: a 20-digit race value: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', the run said: $(grep ': out of range' "$T/work-num-big.out" 2> /dev/null | head -1)"
+	[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with a 20-digit race value the module is still unloaded" || no "uvm one-shot: with a 20-digit race value the unload is '$(ust uvm-unload)'"
+	# a number with a leading zero is refused by the same check, and it must be: the shell's arithmetic reads "08" as an
+	# octal constant, "08" is not a valid one, and the arithmetic then ends the shell (and with it the return to the
+	# safe boot environment); "010" is a valid octal constant but the wrong number (10 written as octal is 8).  The row
+	# fails, the run ends, the return is called: the shell is not ended.  The row says the value has a leading zero and
+	# does not call it out of range: "010" is a number and it is in range.  "00" is refused as well: it is a leading
+	# zero, and the zero itself is not a number of seconds.
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=08" "nvidia_native_tools_testboot_uvm_race_seconds=09" "nvidia_native_tools_testboot_uvm_race_seconds=010" \
+	    "nvidia_native_tools_testboot_uvm_race_seconds=00" "nvidia_native_tools_testboot_probe_timeout=08" "nvidia_native_tools_testboot_probe_timeout=09" \
+	    "nvidia_native_tools_testboot_probe_timeout=010" "nvidia_native_tools_testboot_probe_timeout=00"; do
+		uvmrun "lz-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'has a leading zero: write it without a leading zero' && ! printf '%s' "$_d" | grep -q 'is out of range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', summary $([ -f "$URUN/summary.json" ] && echo present || echo missing)"
 		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
 	done
 	# an unload that never returns is stopped at its own deadline: a failed row, then the run goes on to the return

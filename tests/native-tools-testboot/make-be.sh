@@ -181,20 +181,33 @@ _root_opts=
 if [ -n "$_root_opts" ]; then guard_work_default "$(id -u)" make-be.sh "${_root_opts# }" || exit $?; fi
 [ -n "$BASE" ] || BASE=$NORMAL
 [ -n "$SHAFILE" ] || SHAFILE=$STAGE/SHA256.txt
+# a date is not a number: a date from January to September starts with 0, and -D keeps it
 case $DATE in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "make-be.sh: -D must be YYYYMMDD" >&2; exit 2 ;; esac
-case $SEQ in '' | *[!0-9]* | 0*) echo "make-be.sh: -n must be a positive number" >&2; exit 2 ;; esac
-case $VRAM in '' | *[!0-9]*) echo "make-be.sh: -V must be a number of bytes" >&2; exit 2 ;; esac
-case $RESERVE in '' | *[!0-9]*) echo "make-be.sh: -R must be a number of bytes" >&2; exit 2 ;; esac
+# A number in this kit has no leading zero.  The shell's arithmetic reads "08" as an octal constant, "08" is not a
+# valid one, and the arithmetic then ends the shell of the one-shot (and with it the return to the safe boot
+# environment); "010" is a valid one but the wrong number (10 written as octal is 8).  So a value with a leading zero
+# is refused here, before it is written to rc.conf.d.  "0" itself is a number and is allowed where 0 means something.
+# Every refusal says what the value must be, so that the operator does not fix the leading zero and meet the next
+# rule (a zero that is not allowed, a value below another one).
+case $SEQ in '' | *[!0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $SEQ in 0 | 0[0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $VRAM in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -V must be a decimal number of bytes without a leading zero (0 for none)" >&2; exit 2 ;; esac
+case $RESERVE in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -R must be a decimal number of bytes without a leading zero (below -V, unless -V is 0)" >&2; exit 2 ;; esac
 # the rule boot_compare.py applies at boot: a reserve below the nominal VRAM, unless that is 0
 [ "$VRAM" -eq 0 ] || [ "$RESERVE" -lt "$VRAM" ] || { echo "make-be.sh: -R $RESERVE must be below -V $VRAM (unless -V is 0): the boot would reject it" >&2; exit 2; }
 case $SM in [0-9]*.[0-9]*) ;; *) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
 case $SM in *[!0-9.]* | *.*.*) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
-case $CHAN_STRESS in '' | *[!0-9]*) echo "make-be.sh: -c must be a number of releases" >&2; exit 2 ;; esac
-case $CHAN_STRESS_SECONDS in '' | *[!0-9]*) echo "make-be.sh: -C must be a number of seconds" >&2; exit 2 ;; esac
-case $PROBE_TIMEOUT in '' | *[!0-9]*) echo "make-be.sh: -T must be a number of seconds" >&2; exit 2 ;; esac
+# each part of the pair is a number: "08.1" is 8.1 written in another way, not the compute capability 8.1
+_smj=${SM%%.*}; _smn=${SM#*.}
+case "$_smj:$_smn" in
+*[!0-9:]* | 0[0-9]* | *:0[0-9]*) echo "make-be.sh: -S must be major.minor, each part a decimal number without a leading zero" >&2; exit 2 ;;
+esac
+case $CHAN_STRESS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -c must be a decimal number of releases without a leading zero" >&2; exit 2 ;; esac
+case $CHAN_STRESS_SECONDS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -C must be a decimal number of seconds without a leading zero" >&2; exit 2 ;; esac
+case $PROBE_TIMEOUT in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -T must be a decimal number of seconds greater than zero without a leading zero" >&2; exit 2 ;; esac
 # timeout's duration zero means no limit at all: a probe row with no limit is the hang the
 # deadline was made to stop, so zero is refused here rather than written to rc.conf.d
-if [ "$PROBE_TIMEOUT" -lt 1 ]; then echo "make-be.sh: -T must be more than zero seconds" >&2; exit 2; fi
+if [ "$PROBE_TIMEOUT" -lt 1 ]; then echo "make-be.sh: -T must be more than zero seconds (a decimal number of seconds without a leading zero)" >&2; exit 2; fi
 _l=$(guard_plain_path "$COPYOUT") || { echo "make-be.sh: -o: ${_l#* }" >&2; exit 2; }
 # The person who runs the kit is the one who has to read the results: record who that is, so the one-shot can give
 # the run directory to them.  doas and sudo tell it (DOAS_USER, SUDO_USER); without them the owner of the copy-out

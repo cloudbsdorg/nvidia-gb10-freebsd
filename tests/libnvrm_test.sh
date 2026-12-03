@@ -1522,6 +1522,50 @@ grep -q '^FAIL BOOT_PROBE_TIMEOUT=.*is not a number of seconds greater than zero
 expect_rc "boot script: a probe timeout of zero is refused: it is no deadline at all" $rc 0
 grep -q '^FAIL mem_probe not run: the row has no deadline' "$W/bootz/results.txt"; rc=$?
 expect_rc "boot script: a probe row without a deadline fails instead of running the probe" $rc 0
+# a deadline with a leading zero is refused as well: the shell's arithmetic reads
+# "08" as an octal constant, "08" is not a valid one, and "010" is the wrong
+# number (10 written as octal is 8).  The row says the value has a leading
+# zero; it does not claim the value is not a number of seconds.  "00" is
+# refused as well: it is a leading zero, and the zero itself is not a number
+# of seconds.
+for _t in 08 09 010 00; do
+	mkdir -p "$W/bootl$_t"
+	BOOT_MEM_PROBE="$W/hangprobe.sh" BOOT_PROBE_TIMEOUT=$_t BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootl$_t" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	grep -q "^FAIL BOOT_PROBE_TIMEOUT='$_t' has a leading zero: write the seconds as a decimal number greater than zero without a leading zero" "$W/bootl$_t/results.txt"; rc=$?
+	expect_rc "boot script: a probe timeout of $_t is refused with the leading-zero reason" $rc 0
+	grep -q '^FAIL mem_probe not run: the row has no deadline' "$W/bootl$_t/results.txt"; rc=$?
+	expect_rc "boot script: a probe row with a leading-zero timeout fails instead of running the probe" $rc 0
+	! grep -q 'is not a number of seconds greater than zero' "$W/bootl$_t/results.txt"; rc=$?
+	expect_rc "boot script: the leading-zero reason does not claim the value is not a number of seconds" $rc 0
+done
+# the channel stress and its seconds are numbers too: a leading zero is refused and the channel row is not run
+for _v in 08 09 010 00; do
+	mkdir -p "$W/bootc$_v"
+	BOOT_CHAN_PROBE="$W/hangprobe.sh" BOOT_CHAN_STRESS=$_v BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootc$_v" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	grep -q "^FAIL chan_probe not run: BOOT_CHAN_STRESS='$_v' has a leading zero: write it without a leading zero" "$W/bootc$_v/results.txt"; rc=$?
+	expect_rc "boot script: a channel stress of $_v is refused and the channel row is not run" $rc 0
+	mkdir -p "$W/bootcs$_v"
+	BOOT_CHAN_PROBE="$W/hangprobe.sh" BOOT_CHAN_STRESS_SECONDS=$_v BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootcs$_v" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	grep -q "^FAIL chan_probe not run: BOOT_CHAN_STRESS_SECONDS='$_v' has a leading zero: write it without a leading zero" "$W/bootcs$_v/results.txt"; rc=$?
+	expect_rc "boot script: a channel stress of $_v seconds is refused and the channel row is not run" $rc 0
+done
+# a value that is not a number at all is refused as well, and it says so
+mkdir -p "$W/bootcnan"
+BOOT_CHAN_PROBE="$W/hangprobe.sh" BOOT_CHAN_STRESS=12k BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootcnan" "$INFO" "$SCHEMA" >/dev/null 2>&1
+grep -q "^FAIL chan_probe not run: BOOT_CHAN_STRESS='12k' is not a number" "$W/bootcnan/results.txt"; rc=$?
+expect_rc "boot script: a channel stress that is not a number is refused and the channel row is not run" $rc 0
+# the refusal does not depend on the probe being there: a bad value that is only refused when the probe happens to
+# exist is a value the kit accepts on a kit without the probe
+for _v in 08 09; do
+	mkdir -p "$W/bootcnp$_v"
+	BOOT_CHAN_PROBE="$W/no-such-probe" BOOT_CHAN_STRESS=$_v BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootcnp$_v" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	grep -q "^FAIL chan_probe not run: BOOT_CHAN_STRESS='$_v' has a leading zero" "$W/bootcnp$_v/results.txt"; rc=$?
+	expect_rc "boot script: a channel stress of $_v is refused even when the probe is not there" $rc 0
+	mkdir -p "$W/bootcnps$_v"
+	BOOT_CHAN_PROBE="$W/no-such-probe" BOOT_CHAN_STRESS_SECONDS=$_v BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/bootcnps$_v" "$INFO" "$SCHEMA" >/dev/null 2>&1
+	grep -q "^FAIL chan_probe not run: BOOT_CHAN_STRESS_SECONDS='$_v' has a leading zero" "$W/bootcnps$_v/results.txt"; rc=$?
+	expect_rc "boot script: a channel stress of $_v seconds is refused even when the probe is not there" $rc 0
+done
 grep -q '^PASS GPU 0 sm_count' "$W/boot/results.txt"; rc=$?
 expect_rc "boot script: compares GPU values" $rc 0
 
