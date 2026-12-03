@@ -1233,6 +1233,19 @@ the boot would reject, as `make-be.sh` does:
   stops earlier when it is done, and `make-be.sh` writes it as
   `nvidia_native_tools_testboot_chan_stress_seconds`.
 
+Two more settings are read from `rc.conf.d` at boot and have no `make-be.sh` option (they matter only with a native
+`nvidia-uvm.ko`, `-u` and `-t`): `nvidia_native_tools_testboot_node_groups` (default `video`; the groups, names or
+numbers, separated by spaces or commas, that the RM nodes may belong to before the uvm rows give that group to their
+test users; gid 0, wheel, kmem, sys, operator and tty are always refused) and
+`nvidia_native_tools_testboot_uvm_race_seconds` (default 20, from 1 to 3600; how long each of the five race loops runs).
+
+The deadline of every program the kit runs (`-T`, written as `nvidia_native_tools_testboot_probe_timeout`, default 120
+seconds) is checked once, when the run starts: it must be a plain decimal number from 1 to 86400. `timeout(1)` reads
+`0`, `00`, `0s`, `0.0` and `nan` as "no limit", so none of them is passed to it: a value that is not such a number
+(including an empty one) fails every row that would run a program under it (`cuda-native-launch`, `uvm-ioctl-suite`,
+`uvm-owner-probe`, `uvm-owner-race` and the probe rows of `nvrm-info`), the programs are not started, and the run
+still ends with the return to the safe boot environment. The race loops get 5 x their seconds plus this deadline. Only the checked value reaches `timeout(1)` for a program; the unload of `nvidia-uvm` alone is given a fixed 120 seconds when the value is refused (and 5 more before it is killed; an unload stuck in a kernel wait that takes no signals outlives it, and the dead-man timer is the backstop).
+
 A number in the kit is written without a leading zero. `make-be.sh` refuses a value with one (`-T 08` is a usage
 error, and so are `-V 08`, `-R 08`, `-c 08`, `-C 08`, `-n 08` and `-S 08.1`) before it is written to `rc.conf.d`: the
 shell's arithmetic reads `08` as an octal constant, `08` is not a valid one, and the arithmetic then ends the shell
@@ -1240,8 +1253,7 @@ of the one-shot (and with it the return to the safe boot environment); `010` is 
 number (10 written as octal is 8). The values the kit reads back at boot refuse one as well: the race seconds, the
 probe timeout, the group of the RM nodes, the channel stress and its seconds and the dead-man timer, and the pid of
 the dead-man child is not confirmed with one. Every refusal says what the value must be, so that a value that is
-refused is not refused twice for two different faults. The date (`-D 01012024`) is not a number and keeps its leading
-zero; the nominal VRAM, the reserve and the compute capability are read by a program, which reads them as the decimal
+refused is not refused twice for two different faults. The date (`-D 20240105`, YYYYMMDD) is a date, not a number option, and is not read as one; the nominal VRAM, the reserve and the compute capability are read by a program, which reads them as the decimal
 numbers they are.
 
 The GPU uuid is found through the device unit whose `dev.nvidia.<unit>.pci_bus_id` is the device's

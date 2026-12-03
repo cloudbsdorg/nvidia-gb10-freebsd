@@ -46,7 +46,7 @@
 #       the hand-over of the copy (own_run) gives away only the files of the run, leaves a planted link alone and says
 #       which directory it could not give away;
 #   (g) every script is valid sh; the rc script (comments left out) has no kldload of a linux module, no kldunload
-#       and no bectl activate; the README states the rule of the guard, not the history of the change.
+#       other than the one of nvidia-uvm, and no bectl activate; the README states the rule of the guard, not the history of the change.
 # (e) and (f) make a stage in the test scratch directory, from NVNT_STAGE when set, else by building the modules from
 # this checkout (with the already-built RM cores) and building libnvrm/nvrm-info in scratch.  Real Linux-dependent
 # control modules are optional: NVNT_PHASE0_KO, NVNT_UVM_KO and NVNT_DRM_KO.  Their absence prints a named skip;
@@ -764,7 +764,7 @@ fi
 
 # (d5) the cuda-native-launch row of the rc one-shot: cuda_launch_missing, cuda_launch_eval and cuda_launch_row driven
 # with fixtures (a stand-in probe and compiler: FreeBSD ELF copies of sh, so the hash and the trace guard see real files)
-sed -n '/^row()/,/^}/p; /^running()/,/^}/p; /^hash_ok()/,/^}/p; /^cuda_launch_missing()/,/^}/p; /^cuda_launch_eval()/,/^}/p; /^cuda_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/cl.sh"
+sed -n '/^row()/,/^}/p; /^running()/,/^}/p; /^hash_ok()/,/^}/p; /^cuda_launch_missing()/,/^}/p; /^cuda_launch_eval()/,/^}/p; /^cuda_launch_row()/,/^}/p; /^uvm_num_why()/,/^}/p; /^probe_timeout_init()/,/^}/p; /^pt_refused()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/cl.sh"
 if [ -s "$T/cl.sh" ] && grep -q '^cuda_launch_eval()' "$T/cl.sh" && grep -q '^cuda_launch_row()' "$T/cl.sh"; then
 	PROBE_OK='PASS driver cuInit: cuInit returned CUDA_SUCCESS
 PASS saxpy compile: /mods/nvptx-compile --sm 120 made 391 bytes of NVPTXIMG 1 (4.5 ms)
@@ -778,7 +778,7 @@ SUMMARY: 6 passed, 0 failed, 0 not run (device NVIDIA GeForce RTX 5060 Ti)'
 		printf '%s\n' "$5" > "$T/cl-$1/cuda-native-launch.out"
 		printf '%s\n' "${6:-pass /mods/cuda_launch_probe is a FreeBSD-branded ELF
 pass /mods/nvptx-compile is a FreeBSD-branded ELF}" > "$T/cl-$1/cuda-native-launch.execs"
-		( OUT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=120; . "$T/cl.sh"
+		( OUT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=120; . "$T/cl.sh"; probe_timeout_init
 		  cuda_launch_eval "$2" "x trace line" "$3" "x delta line" "$4" ) > "$T/cl-$1.out" 2>&1
 	}
 	clrow() { rowf "$T/clrun-$1/summary.json" cuda-native-launch "$2"; }
@@ -823,6 +823,9 @@ PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
 	clwant nocomp fail 'no exec of nvptx-compile' "a trace that shows no exec of the compiler is a fail"
 	# cuda_launch_row: the files the stage must carry
 	MODS_CL=$T/cl-mods
+	# a timeout(1) that records its arguments and then runs the real one: what reaches it is what the row asked for
+	mkdir -p "$T/cl-stubs"
+	printf '#!/bin/sh\necho "$*" >> "$TIMEOUT_LOG"\nexec /usr/bin/timeout "$@"\n' > "$T/cl-stubs/timeout"; chmod 0755 "$T/cl-stubs/timeout"
 	clrowrun() {	# clrowrun <name> <files to stage>: run the whole row against a stage of stand-ins
 		rm -rf "$T/cl-$1" "$MODS_CL"; mkdir -p "$T/cl-$1" "$MODS_CL"
 		: > "$T/cl-$1/SHA256.txt"
@@ -830,8 +833,11 @@ PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
 			cp /bin/sh "$MODS_CL/$_f"; chmod 755 "$MODS_CL/$_f"
 			printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$MODS_CL/$_f")" >> "$T/cl-$1/SHA256.txt"
 		done
-		( OUT=$T/cl-$1; MODS=$MODS_CL; KIT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=5
-		  . "$T/cl.sh"; cuda_launch_row ) > "$T/cl-$1.out" 2>&1
+		rm -f "$T/cl-$1.timeout"
+		( OUT=$T/cl-$1; MODS=$MODS_CL; KIT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=${CL_PT-5}
+		  PATH=$T/cl-stubs:$PATH; TIMEOUT_LOG=$T/cl-$1.timeout; export PATH TIMEOUT_LOG
+		  [ -z "${CL_ENVPT:-}" ] || { PT=$CL_ENVPT; export PT; }
+		  . "$T/cl.sh"; [ -n "${CL_NOINIT:-}" ] || probe_timeout_init; cuda_launch_row ) > "$T/cl-$1.out" 2>&1
 	}
 	clrowrun none ''
 	clwant none fail 'does not carry libcuda.so.1 cuda_launch_probe nvptx-compile' "no native CUDA file staged: a fail that names all three, not a skip"
@@ -844,8 +850,30 @@ PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
 	clrowrun badhash 'libcuda.so.1 cuda_launch_probe nvptx-compile'
 	printf 'x' >> "$MODS_CL/nvptx-compile"
 	( OUT=$T/cl-badhash; rm -f "$OUT/results.jsonl"; MODS=$MODS_CL; KIT=$T/cl-badhash; nvidia_native_tools_testboot_probe_timeout=5
-	  . "$T/cl.sh"; cuda_launch_row ) > "$T/cl-badhash.out" 2>&1
+	  . "$T/cl.sh"; probe_timeout_init; cuda_launch_row ) > "$T/cl-badhash.out" 2>&1
 	clwant badhash fail 'nvptx-compile is missing or not the hash of' "a staged compiler that is not the hash of the list is a fail"
+	# the deadline is validated once, and the row runs the program under the validated value only: a value that timeout(1)
+	# reads as "no limit" (0, 00, 0s, 0.0, nan), or that is not a plain number in range, fails the row and the program is
+	# not started.  The control: the same stage with a good value starts it (the row has its output file).
+	CL_PT=5; clrowrun ptgood 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+	[ -e "$T/cl-ptgood/cuda-native-launch.out" ] && grep -q -- '^-k 5 5 .*cuda_launch_probe' "$T/cl-ptgood.timeout" && ok "the cuda-native-launch row: with a good deadline (5) the program is started under timeout -k 5 5 (control of the deadline tests)" || no "the cuda-native-launch row: with a good deadline the program was not started: $(cat "$T/cl-ptgood.out" 2> /dev/null)"
+	# the range is inclusive: 1 and 86400 are good deadlines and reach timeout(1) as written
+	for _v in 1 86400; do
+		CL_PT=$_v; clrowrun "ptb$_v" 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+		[ -e "$T/cl-ptb$_v/cuda-native-launch.out" ] && grep -q -- "^-k 5 $_v .*cuda_launch_probe" "$T/cl-ptb$_v.timeout" && ok "the cuda-native-launch row: a deadline of $_v (an end of the range) is accepted and reaches timeout -k 5 $_v" || no "the cuda-native-launch row: a deadline of $_v was not accepted: $(cat "$T/cl-ptb$_v.timeout" 2> /dev/null)"
+	done
+	# a PT that is only in the environment (the init never ran) is not a checked deadline: the row fails closed
+	CL_ENVPT=0; CL_NOINIT=1; clrowrun ptenv 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_ENVPT CL_NOINIT
+	clwant ptenv fail 'the program is not started' "a deadline that was never checked (PT=0 in the environment, no init) fails the row"
+	[ ! -s "$T/cl-ptenv.timeout" ] && ok "the cuda-native-launch row: with an unchecked PT=0 timeout is never called" || no "the cuda-native-launch row: timeout was called with an unchecked PT: $(cat "$T/cl-ptenv.timeout")"
+	_clpt=0
+	for _v in 0 00 0s 0.0 nan -1 '' 86401 9223372036854775808 18446744073709551617; do
+		_clpt=$((_clpt + 1))
+		CL_PT=$_v; clrowrun "pt$_clpt" 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+		case $_v in 00) _pp='has a leading zero' ;; 0 | 86401 | 9223372036854775808 | 18446744073709551617) _pp='is out of range' ;; *) _pp='is not a number' ;; esac
+		clwant "pt$_clpt" fail "$_pp.*the program is not started" "a deadline of '$_v' fails the row, for the reason that probe_timeout_init found ($_pp)"
+		[ ! -e "$T/cl-pt$_clpt/cuda-native-launch.out" ] && [ ! -s "$T/cl-pt$_clpt.timeout" ] && ok "the cuda-native-launch row: with a deadline of '$_v' the program is not started" || no "the cuda-native-launch row: with a deadline of '$_v' the program was started (no deadline, or a deadline of the shell's reading)"
+	done
 else
 	no "the cuda-native-launch row: the row functions of the rc script could not be read"
 fi
@@ -2480,10 +2508,17 @@ for _a do :; done
 case $_a in */nvidiactl) [ -e "$_a" ] && { echo "${FAKE_NODE_GROUP:-44,video}" | tr , ' '; exit 0; } ;; esac
 exec /usr/bin/stat "$@"
 EOF
+	cat > "$T/uvm-stubs/timeout" <<'TMEOF'
+#!/bin/sh
+# records what reaches timeout(1) (the real one runs): the test reads the deadline each program was given
+echo "$*" >> "$TIMEOUT_LOG"
+exec /usr/bin/timeout "$@"
+TMEOF
+	TIMEOUT_LOG=$T/timeout.log; export TIMEOUT_LOG
 	CHROOT_ARGS=$T/chroot.args; export CHROOT_ARGS
-	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat" "$T/uvm-stubs/stat"
+	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat" "$T/uvm-stubs/stat" "$T/uvm-stubs/timeout"
 	uvmrun() {	# uvmrun <name> <FAKE_UVM mode or -> <mods dir> [extra rc variables]: one run; sets URUN to the run directory
-		: > "$T/loaded"; : > "$T/kldunload.log"; : > "$T/chroot.args"; rm -f "$T/returned"
+		: > "$T/loaded"; : > "$T/kldunload.log"; : > "$T/chroot.args"; : > "$T/timeout.log"; rm -f "$T/returned"
 		ln -sf /dev/null "$T/dev/nvidia-uvm"
 		RC_EXTRA="FAKE_UVM=${2:--} nvidia_native_tools_testboot_mods=$3 ${4:-}"
 		RC_OWNER=kitowner
@@ -2545,12 +2580,21 @@ EOF
 	uvmrun grp-nan - "$_UM" "FAKE_NODE_GROUP=gpu,video nvidia_native_tools_testboot_node_groups=video"
 	_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
 	[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'is not a number' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: a node group that is not a number ('gpu') is refused: no uvm row runs, nothing is loaded" || no "uvm one-shot: the node group 'gpu,video': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
-	# a value that is not a number in the deadline arithmetic fails that row only: the shell survives, the run ends, the
+	# a privileged group is refused by its own rule even when the administrator names it in _node_groups: the allow-list
+	# would accept it, so this is the case where the privileged rule is the only guard
+	for _c in "0,wheel:video,wheel" "5,operator:video,operator" "2,kmem:video,kmem" "3,sys:video,3" "4,tty:tty"; do
+		_gv=${_c%%:*}; _gl=${_c#*:}
+		uvmrun "grpp-${_gv%%,*}" "-" "$_UM" "FAKE_NODE_GROUP=$_gv nvidia_native_tools_testboot_node_groups=$_gl"
+		_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+		[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'privileged group' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: the privileged group '$_gv' is refused although _node_groups names it ($_gl): nothing is loaded, no uvm row runs" || no "uvm one-shot: the privileged group '$_gv' with _node_groups=$_gl: '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	done
+	# a value that is not a number in the deadline arithmetic fails the race row (a bad race duration: that row only; a bad
+	# probe deadline: every row that would run a program, see the pt loop above): the shell survives, the run ends, the
 	# return to the safe boot environment is called.  A value that is not a number, a value that is out of range and a
 	# value with a leading zero are three faults, and the row says which one it is.  A value that is not a number at all
 	# is not a number with a leading zero: "08x" stays invalid when the zero is taken away, so the row must not tell
 	# the operator to write it without one.
-	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_probe_timeout=abc" \
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_probe_timeout=abc" "nvidia_native_tools_testboot_uvm_race_seconds=" \
 	    "nvidia_native_tools_testboot_uvm_race_seconds=08x" "nvidia_native_tools_testboot_probe_timeout=08s"; do
 		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
 		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
@@ -2584,6 +2628,33 @@ EOF
 		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'has a leading zero: write it without a leading zero' && ! printf '%s' "$_d" | grep -q 'is out of range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', summary $([ -f "$URUN/summary.json" ] && echo present || echo missing)"
 		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
 	done
+	# the deadline (_probe_timeout) is validated ONCE and every program runs under the validated value only.  timeout(1)
+	# reads 0, 00, 0s, 0.0 and nan as "no limit", so a hanging program would hold the run, and the return to the safe boot
+	# environment, for ever.  For each of these values, and for -1, an empty value and a value above the bound, all three
+	# uvm rows fail and say the program is not started (the stand-in programs and chroot leave no trace: they never ran),
+	# the unload still runs under the default, the run ends, and the return is called.  The control is the same run with
+	# a good value, which starts every program (below, "num-ok").
+	uvmrun num-ok - "$_UM" "nvidia_native_tools_testboot_probe_timeout=30"
+	[ "$(ust uvm-ioctl-suite)" = pass ] && [ "$(ust uvm-owner-probe)" = pass ] && [ "$(ust uvm-owner-race)" = pass ] && [ -s "$T/chroot.args" ] && [ -e "$URUN/uvm-owner-probe.out" ] && grep -q -- '^-k 5 30 chroot .*uvm_ioctl_test' "$T/timeout.log" && grep -q -- '^-k 5 30 .*uvm_owner_probe' "$T/timeout.log" && grep -q -- '^-k 5 130 .*uvm_owner_race' "$T/timeout.log" && grep -q -- '^-k 5 30 kldunload nvidia-uvm$' "$T/timeout.log" && ! grep -q "FAIL BOOT_PROBE_TIMEOUT" "$URUN/nvrm-info/results.txt" && ok "uvm one-shot: with a good deadline (30) the three programs are started and pass, under timeout -k 5 30 (the race 5 x 20 + 30 = 130, the unload 30; control of the deadline tests)" || no "uvm one-shot: the control with a deadline of 30: ioctl '$(ust uvm-ioctl-suite)', probe '$(ust uvm-owner-probe)', race '$(ust uvm-owner-race)'"
+	_ptn=0
+	for _v in 0 00 0s 0.0 nan -1 '' 86401 9223372036854775808 18446744073709551617; do
+		_ptn=$((_ptn + 1))
+		uvmrun "pt$_ptn" - "$_UM" "nvidia_native_tools_testboot_probe_timeout=$_v"
+		_bad=
+		case $_v in 00) _pp='has a leading zero' ;; 0 | 86401 | 9223372036854775808 | 18446744073709551617) _pp='is out of range' ;; *) _pp='is not a number' ;; esac
+		for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+			_d=$(rowf "$URUN/summary.json" "$_r" detail)
+			[ "$(ust "$_r")" = fail ] && printf '%s' "$_d" | grep -qE "$_pp.*the program is not started" && [ ! -e "$URUN/$_r.out" ] || _bad="$_bad $_r('$(ust "$_r")': $_d)"
+		done
+		[ -z "$_bad" ] && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: a deadline of '$_v' fails the three uvm rows and none of the programs is started" || no "uvm one-shot: a deadline of '$_v':$_bad chroot '$(cat "$T/chroot.args")'"
+		[ -z "$(grep -v 'kldunload nvidia-uvm$' "$T/timeout.log")" ] && grep -q "FAIL BOOT_PROBE_TIMEOUT='invalid' is not a number" "$URUN/nvrm-info/results.txt" && [ "$(ust nvrm-info)" = fail ] && grep -q "^== .*nvidia_native_tools_testboot_probe_timeout" "$URUN/rc.log" && ok "uvm one-shot: with a deadline of '$_v' timeout(1) is called for nothing but the unload, and the nvrm-info probes are refused by their own check" || no "uvm one-shot: with a deadline of '$_v' timeout(1) was called with: $(grep -v 'kldunload nvidia-uvm$' "$T/timeout.log" | head -3 | tr '\n' ';'); nvrm-info: $(grep BOOT_PROBE_TIMEOUT "$URUN/nvrm-info/results.txt" | head -1)"
+		[ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: with a deadline of '$_v' the run ends and the return is called" || no "uvm one-shot: with a deadline of '$_v': done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && [ "$(cat "$T/kldunload.log")" = nvidia-uvm ] && grep -q -- '^-k 5 120 kldunload nvidia-uvm$' "$T/timeout.log" && rowf "$URUN/summary.json" uvm-unload detail | grep -q 'the default 120 s' && ok "uvm one-shot: with a deadline of '$_v' the module is still unloaded, under the default deadline (timeout -k 5 120)" || no "uvm one-shot: with a deadline of '$_v' the unload is '$(ust uvm-unload)'"
+	done
+	# the case the value is for: a program that never returns, with a deadline of no limit, must not hold the run
+	uvmrun pt-hang ioctl-hang "$_UM" "nvidia_native_tools_testboot_probe_timeout=0"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'the program is not started' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a hanging ioctl suite with a deadline of 0 is not started, and the run reaches the return" || no "uvm one-shot: the hanging ioctl suite with a deadline of 0: '$(ust uvm-ioctl-suite)' $_d, done '$(ust done)'"
 	# an unload that never returns is stopped at its own deadline: a failed row, then the run goes on to the return
 	rm -rf "$T/uvm-stubs-hang"; cp -R "$T/uvm-stubs" "$T/uvm-stubs-hang"
 	printf '#!/bin/sh\nexec sleep 60\n' > "$T/uvm-stubs-hang/kldunload"; chmod 0755 "$T/uvm-stubs-hang/kldunload"

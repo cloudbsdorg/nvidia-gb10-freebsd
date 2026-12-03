@@ -50,17 +50,21 @@
 # (the most the driver may reserve of it, in bytes) and _sm (the compute capability, major.minor), for
 # boot_nvrm_info.sh (values: tests/libnvrm/board-amp001.env), _chan_stress and _chan_stress_seconds (how many
 # semaphore releases the channel probe pushes and how long it may run), _node_groups (the groups, names or numbers, separated by spaces or commas, that the RM nodes may belong to for the uvm rows to hand it to their test users, video; gid 0 and the privileged groups are always refused), _uvm_race_seconds (how long each of the five
-# uvm race loops runs, 20; with a native nvidia-uvm.ko staged), _probe_timeout (how long a row that runs a
-# probe may run, in seconds), _rm_msg (the RM's own rule for its debug
+# uvm race loops runs, 20; with a native nvidia-uvm.ko staged), _probe_timeout (the deadline, in seconds, of every program the kit
+# runs under timeout(1): the memory and channel probes, the cuda launch probe, the three uvm programs and the unload;
+# checked once, see below), _rm_msg (the RM's own rule for its debug
 # messages, set in the kernel environment before the driver is loaded and taken away after the probes: the rule is
 # the RM's own, a comma-separated list of file names or function names of the RM, matched as a substring; it is on
 # for this boot only and off by default everywhere else, and the value that was in the kernel environment before the
 # run is put back on every way out of it, so an administrator's value is never lost), _lockfile, _version.
 # _foreground=YES runs the recorder in the foreground: only
 # tests/native_tools_kit_test.sh sets it, so that it can wait for the run; make-be.sh never writes it.
-# _probe_timeout (seconds, 120) is the deadline of the rows that run a probe (the memory probe and
-# the channel probe): a probe that waits for a GPU that will not answer is killed when the time is
-# up, and the row records "timed out" instead of waiting for ever.
+# _probe_timeout (seconds, 120) is the deadline of every program the kit runs under timeout(1): a probe that
+# waits for a GPU that will not answer is killed when the time is
+# up, and the row records "timed out" instead of waiting for ever.  It is checked once, at the start of
+# the run (probe_timeout_init): a plain decimal number from 1 to 86400, without a leading zero.  timeout(1)
+# reads 0, 00, 0s, 0.0 and nan as "no limit", so a value that is not such a number fails every row that
+# would run a program under it, and the program is not started.
 
 . /etc/rc.subr
 
@@ -84,11 +88,15 @@ load_rc_config $name
 : "${nvidia_native_tools_testboot_devdir:=/dev}"
 : "${nvidia_native_tools_testboot_chan_stress:=100000}"
 : "${nvidia_native_tools_testboot_chan_stress_seconds:=300}"
-# The deadline of the rows that run a probe (the memory probe and the channel
-# probe): a probe that waits for a GPU that will not answer must not hold the
-# boot open.  The row says "timed out" and the boot carries on.
-: "${nvidia_native_tools_testboot_probe_timeout:=120}"
-: "${nvidia_native_tools_testboot_uvm_race_seconds:=20}"
+# The deadline of every program the kit runs under timeout(1) (the probes, the cuda launch
+# probe, the uvm programs, the unload): a program that waits for a GPU that will not answer must
+# not hold the boot open.  The row says "timed out" and the boot carries on.  It is checked
+# once, by probe_timeout_init.
+# unset is 120; an empty value stays empty and is refused by probe_timeout_init, never replaced by the default
+: "${nvidia_native_tools_testboot_probe_timeout=120}"
+# the checked deadline (probe_timeout_init) and whether it was checked: nothing from the environment stands for them
+PT=; PT_OK=; PT_WHY=
+: "${nvidia_native_tools_testboot_uvm_race_seconds=20}"
 : "${nvidia_native_tools_testboot_node_groups:=video}"
 # The RM's own rule for its debug messages (the RmMsg registry value): the
 # file names and function names of the RM that match are printed.  The
@@ -433,7 +441,7 @@ cuda_launch_eval()
 	_why=
 	case $1 in
 	0) ;;
-	124 | 137) _why="$_why the probe was stopped after $nvidia_native_tools_testboot_probe_timeout s (exit $1);" ;;
+	124 | 137) _why="$_why the probe was stopped after ${PT:-?} s (exit $1);" ;;
 	*) _why="$_why the probe exited $1;" ;;
 	esac
 	[ "$_cf" = 0 ] || _why="$_why $_cf FAIL line(s): $(grep '^FAIL' "$_po" | head -3 | tr '\n' ';')"
@@ -474,11 +482,12 @@ cuda_launch_row()
 			return 1
 		fi
 	done
+	pt_refused cuda-native-launch && return 1
 	running cuda-native-launch "the launch probe runs on the real GPU with the staged compiler: a panic from here leaves this row last"
 	kldstat -v > "$OUT/cuda-native-launch.kldstat-before" 2>&1
 	( cd "$OUT" && env LD_LIBRARY_PATH="$MODS" CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_PTX_COMPILER="$MODS/nvptx-compile" \
 	    ktrace -i -t cn -f "$OUT/cuda-native-launch.ktrace" \
-	    timeout -k 5 "$nvidia_native_tools_testboot_probe_timeout" "$MODS/cuda_launch_probe" --compiler "$MODS/nvptx-compile" ) > "$OUT/cuda-native-launch.out" 2>&1
+	    timeout -k 5 "$PT" "$MODS/cuda_launch_probe" --compiler "$MODS/nvptx-compile" ) > "$OUT/cuda-native-launch.out" 2>&1
 	_lrc=$?
 	kldstat -v > "$OUT/cuda-native-launch.kldstat-after" 2>&1
 	kdump -f "$OUT/cuda-native-launch.ktrace" > "$OUT/cuda-native-launch.kdump" 2>&1
@@ -523,6 +532,8 @@ s4_launch_row()
 
 run_body()
 {
+	probe_timeout_init
+	[ -z "$PT_WHY" ] || echo "== $PT_WHY: every program that would run under this deadline is not started"
 	deadman_arm	# check-be: deadman-arm
 	row kit-version info "kit commit $(cat "$nvidia_native_tools_testboot_version" 2> /dev/null || echo unknown), BE $(bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'), kernel $(sysctl -n kern.bootfile 2> /dev/null)"
 	# a dot of a missing file would end this shell and skip testboot-return: check first
@@ -650,7 +661,7 @@ run_body()
 		    BOOT_NVK_DIR="$_nvk_dir" \
 		    BOOT_CHAN_STRESS="$nvidia_native_tools_testboot_chan_stress" \
 		    BOOT_CHAN_STRESS_SECONDS="$nvidia_native_tools_testboot_chan_stress_seconds" \
-		    BOOT_PROBE_TIMEOUT="$nvidia_native_tools_testboot_probe_timeout" \
+		    BOOT_PROBE_TIMEOUT="$([ "${PT_OK:-}" = 1 ] && printf '%s' "$PT" || printf invalid)" \
 		    ktrace -i -t cn -f "$OUT/nvrm-info.ktrace" /bin/sh "$_t" "$OUT/nvrm-info" "$MODS/nvrm-info" ) > "$OUT/nvrm-info.out" 2>&1
 		_nrc=$?
 		kldstat -v > "$OUT/nvrm-info.kldstat-after" 2>&1
@@ -770,10 +781,24 @@ uvm_num_why()
 	printf '%s (%s) is out of range (%s to %s): write it as a decimal number of seconds from %s to %s, without a leading zero' "$2" "$1" "$3" "$4" "$3" "$4"
 }
 
-# uvm_num_ok <value> <min> <max>: 0 only when the value is a number in range that the shell's arithmetic can use
-uvm_num_ok()
+# probe_timeout_init: the deadline of every program the kit runs under timeout(1), checked ONCE for the whole run.  Sets
+# PT to the value when it is a plain decimal number of seconds from 1 to 86400, otherwise PT is empty and PT_WHY says why.
+# Every use of the deadline reads PT, never the rc variable: timeout(1) reads 0, 00, 0s, 0.0 and nan as "no limit", and
+# a program with no limit holds the run, and the return to the safe boot environment, for ever.
+probe_timeout_init()
 {
-	[ -z "$(uvm_num_why "$1" value "$2" "$3")" ]
+	PT=; PT_OK=; PT_WHY=
+	PT_WHY=$(uvm_num_why "$nvidia_native_tools_testboot_probe_timeout" nvidia_native_tools_testboot_probe_timeout 1 86400)
+	[ -n "$PT_WHY" ] || { PT=$nvidia_native_tools_testboot_probe_timeout; PT_OK=1; }
+}
+
+# pt_refused <row>: 0 (and the row is a fail that says the program is not started) when there is no validated deadline.
+# A run that never called probe_timeout_init has none either: it fails closed.
+pt_refused()
+{
+	[ "${PT_OK:-}" != 1 ] || return 1
+	row "$1" fail "${PT_WHY:-the deadline was not checked}: the program is not started"
+	return 0
 }
 
 # uvm_hash_ok <file under uvm/>: the file has the single full sha256 of $MODS/uvm/SHA256.txt
@@ -827,8 +852,9 @@ uvm_run()
 uvm_ioctl_row()
 {
 	uvm_prog_ok uvm-ioctl-suite uvm_ioctl_test || return 1
+	pt_refused uvm-ioctl-suite && return 1
 	running uvm-ioctl-suite "the uvm-bsd ioctl suite runs as an ordinary user (in the group of the RM nodes) against /dev/nvidia-uvm: a panic from here leaves this row last"
-	uvm_run uvm-ioctl-suite "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_ioctl_test" chroot -u nobody -g "$UVM_GID" / "$MODS/uvm/uvm_ioctl_test"
+	uvm_run uvm-ioctl-suite "$PT" 1 "$MODS/uvm/uvm_ioctl_test" chroot -u nobody -g "$UVM_GID" / "$MODS/uvm/uvm_ioctl_test"
 	_us=$(sed -n 's/^uvm_ioctl_test: \([0-9][0-9]*\) passed, \([0-9][0-9]*\) failed.*/\1 \2/p' "$OUT/uvm-ioctl-suite.out" | tail -1)
 	_up=${_us% *}; _uf=${_us#* }
 	[ -n "$_us" ] || UVM_WHY="$UVM_WHY the summary line 'uvm_ioctl_test: N passed, M failed' is missing;"
@@ -842,12 +868,13 @@ uvm_ioctl_row()
 uvm_probe_row()
 {
 	uvm_prog_ok uvm-owner-probe uvm_owner_probe || return 1
+	pt_refused uvm-owner-probe && return 1
 	if { kenv; sysctl hw.nvidia.registry; } 2> /dev/null | grep -qi 'RmValidateClientData'; then
 		row uvm-owner-probe fail "found RmValidateClientData in the kernel environment (kenv) or in hw.nvidia.registry (value not parsed): the probe's refusals mean nothing when validation is off; if it is 0, remove it from /boot/loader.conf or the registry setting and boot again"
 		return 1
 	fi
 	running uvm-owner-probe "the two-user ownership probe runs: a panic from here leaves this row last"
-	uvm_run uvm-owner-probe "$nvidia_native_tools_testboot_probe_timeout" 1 "$MODS/uvm/uvm_owner_probe" "$MODS/uvm/uvm_owner_probe" -j -g "$UVM_GID" -d "$GPUNODE"
+	uvm_run uvm-owner-probe "$PT" 1 "$MODS/uvm/uvm_owner_probe" "$MODS/uvm/uvm_owner_probe" -j -g "$UVM_GID" -d "$GPUNODE"
 	_po=$OUT/uvm-owner-probe.out
 	_pr=$(grep -c '"row"' "$_po" 2> /dev/null); _pnok=$(grep -c '"ok":false' "$_po" 2> /dev/null)
 	_neg=$(grep -c '"expected":"refused"' "$_po" 2> /dev/null); _pos=$(grep -c '"expected":"not refused"' "$_po" 2> /dev/null)
@@ -874,16 +901,16 @@ uvm_race_row()
 		return 1
 	fi
 	# the deadline is computed from two rc values: each is checked first, because a non-number in shell arithmetic ends the
-	# shell, and with it the return to the safe boot environment
+	# shell, and with it the return to the safe boot environment (the probe deadline was checked by probe_timeout_init)
 	_rs=$nvidia_native_tools_testboot_uvm_race_seconds
-	_rt=$nvidia_native_tools_testboot_probe_timeout
 	_why=$(uvm_num_why "$_rs" nvidia_native_tools_testboot_uvm_race_seconds 1 3600)
-	[ -n "$_why" ] || _why=$(uvm_num_why "$_rt" nvidia_native_tools_testboot_probe_timeout 1 86400)
+	[ -z "$_why" ] || [ "${PT_OK:-}" = 1 ] || _why="$_why; and ${PT_WHY:-the deadline was not checked}"
 	if [ -n "$_why" ]; then
 		row uvm-owner-race fail "$_why: the race loops are not started"
 		return 1
 	fi
-	_rd=$((5 * _rs + _rt))
+	pt_refused uvm-owner-race && return 1
+	_rd=$((5 * _rs + PT))
 	running uvm-owner-race "the five race loops run ($_rs s each): a panic from here leaves this row last"
 	# not traced: the loops make millions of system calls, which a trace file would not hold
 	uvm_run uvm-owner-race "$_rd" 0 "$MODS/uvm/uvm_owner_race" "$MODS/uvm/uvm_owner_race" -j -g "$UVM_GID" -t "$_rs"
@@ -999,15 +1026,15 @@ uvm_rows()
 	if [ -z "$_lw" ]; then row uvm-leftovers pass "no thread in nvcobusy, no bug line in the new kernel messages (dmesg-uvm-new.txt)"; else row uvm-leftovers fail "${_lw# }"; fi
 	# unload, and the listing is the one before the load again
 	# the unload has a deadline of its own (a thread that will not leave would hold the run, and the return to the safe
-	# boot environment, for ever); an unusable deadline value is replaced by the default 120 s
-	_ut=$nvidia_native_tools_testboot_probe_timeout
-	uvm_num_ok "$_ut" 1 86400 || _ut=120
+	# boot environment, for ever); the unload must happen, so an unusable deadline value is replaced by the default 120 s
+	_ut=120; _udef=
+	if [ "${PT_OK:-}" = 1 ]; then _ut=$PT; else _udef=" (the deadline is the default 120 s: nvidia_native_tools_testboot_probe_timeout was refused)"; fi
 	if timeout -k 5 "$_ut" kldunload nvidia-uvm > "$OUT/nvidia-uvm-unload.txt" 2>&1; then
-		row uvm-unload pass "nvidia-uvm.ko is unloaded"
+		row uvm-unload pass "nvidia-uvm.ko is unloaded$_udef"
 	else
 		_urc=$?
 		case $_urc in 124 | 137) _uwhy="was stopped after $_ut s (exit $_urc)" ;; *) _uwhy="failed (exit $_urc)" ;; esac
-		row uvm-unload fail "the unload of nvidia-uvm $_uwhy: $(cat "$OUT/nvidia-uvm-unload.txt")"
+		row uvm-unload fail "the unload of nvidia-uvm $_uwhy$_udef: $(cat "$OUT/nvidia-uvm-unload.txt")"
 	fi
 	kldstat -v > "$OUT/env-uvm-unloaded.kldstat" 2>&1
 	guard_kld_names "$OUT/env-uvm-unloaded.kldstat" | sort -u > "$OUT/env-uvm.names-unloaded"
