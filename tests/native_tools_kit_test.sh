@@ -2240,6 +2240,223 @@ EOF
 	else
 		ok "control: comments, the allowlisted lines and row/echo/printf messages that hold the word shutdown are not flagged"
 	fi
+
+# --- the uvm rows (Track #2362, #2363): a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
+# its three rows run, and it is unloaded again --------------------------------------------------------------------
+mkuvm() {	# mkuvm <dir> <nvidia-uvm.ko to stage>: the three uvm-bsd programs as FreeBSD ELF stand-ins, and the hash list
+	rm -rf "$1"; mkdir -p "$1/src"
+	cat > "$1/src/ioctl.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+	const char *m = getenv("FAKE_UVM");
+	if (m != NULL && strcmp(m, "ioctl-hang") == 0) sleep(60);
+	if (m != NULL && strcmp(m, "ioctl-fail") == 0) { puts("FAIL ioctl.c:1: a check failed"); puts("uvm_ioctl_test: 3 passed, 1 failed"); return 1; }
+	puts("uvm_ioctl_test: 7 passed, 0 failed");
+	return 0;
+}
+EOF
+	cat > "$1/src/probe.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+	const char *m = getenv("FAKE_UVM");
+	puts("{\"row\":\"stranger\",\"ok\":true,\"expected\":\"refused\",\"refusal\":true}");
+	if (m == NULL || strcmp(m, "probe-nopos") != 0)
+		puts("{\"row\":\"owner\",\"ok\":true,\"expected\":\"not refused\",\"refusal\":false}");
+	if (m != NULL && strcmp(m, "probe-notok") == 0) puts("{\"row\":\"x\",\"ok\":false}");
+	puts("{\"summary\":true}");
+	return 0;
+}
+EOF
+	cat > "$1/src/race.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+	const char *m = getenv("FAKE_UVM");
+	int n;
+	if (m != NULL && strcmp(m, "race-hang") == 0) sleep(60);
+	for (n = 1; n <= 5; n++)
+		printf("{\"schema\":\"uvm-owner-race/1\",\"loop\":%d,\"what\":\"w%d\",\"iterations_a\":10,\"iterations_b\":10,\"open_failed\":0,\"failed\":false,\"vacuous\":%s}\n",
+		    n, n, (m != NULL && strcmp(m, "race-vacuous") == 0 && n == 3) ? "true" : "false");
+	return 0;
+}
+EOF
+	cc -o "$1/uvm_ioctl_test" "$1/src/ioctl.c" && cc -o "$1/uvm_owner_probe" "$1/src/probe.c" && cc -o "$1/uvm_owner_race" "$1/src/race.c" || return 1
+	rm -rf "$1/src"
+	: > "$1/SHA256.txt"
+	for _uf in uvm_ioctl_test uvm_owner_probe uvm_owner_race; do printf 'SHA256 (%s) = %s\n' "$_uf" "$(sha256 -q "$1/$_uf")" >> "$1/SHA256.txt"; done
+	if [ -n "${2:-}" ]; then cp "$2" "$1/nvidia-uvm.ko"; chmod u+w "$1/nvidia-uvm.ko"; printf 'SHA256 (nvidia-uvm.ko) = %s\n' "$(sha256 -q "$1/nvidia-uvm.ko")" >> "$1/SHA256.txt"; fi
+}
+UVMT=$T/uvm-tests
+if mkuvm "$UVMT" "$STAGE/nvidia.ko"; then
+	_u=$(guard_uvm_stage "$UVMT"); _us=$?
+	[ "$_us" = 0 ] && [ "$(printf '%s\n' "$_u" | grep -c .)" = 4 ] && ok "guard_uvm_stage: the module and the three programs, each equal to its hash, pass and are listed" || no "guard_uvm_stage: the good directory gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad1"; printf 'x' >> "$T/uvm-bad1/uvm_owner_race"
+	_u=$(guard_uvm_stage "$T/uvm-bad1"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'uvm_owner_race differs from the list' && ok "guard_uvm_stage: a program that differs from its hash fails and is named" || no "guard_uvm_stage: the changed program gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad2"; rm "$T/uvm-bad2/uvm_owner_probe"
+	_u=$(guard_uvm_stage "$T/uvm-bad2"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'missing .*uvm_owner_probe' && ok "guard_uvm_stage: a listed program that is missing fails" || no "guard_uvm_stage: the missing program gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad3"; grep -v 'nvidia-uvm.ko' "$T/uvm-bad3/SHA256.txt" > "$T/uvm-bad3/x"; mv "$T/uvm-bad3/x" "$T/uvm-bad3/SHA256.txt"
+	_u=$(guard_uvm_stage "$T/uvm-bad3"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'does not list nvidia-uvm.ko' && ok "guard_uvm_stage: a list without the module fails" || no "guard_uvm_stage: the short list gave $_us: $_u"
+
+	# make-be.sh: a native module with its programs is staged (and has no static rows); the refusals
+	_UB=$T/uvm-be; _UBK=$T/native-uvm.ko; cp "$STAGE/nvidia.ko" "$_UBK"
+	mkclone "$T/clone-uvm/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$UVMT" -D 20990110 > "$T/mb-uvm.out" 2>&1
+	expect_msg 0 $? "make-be.sh: a native nvidia-uvm.ko with its test programs is accepted" "$(tail -3 "$T/mb-uvm.out")"
+	_R2=$T/clone-uvm/root; _M2=$_R2/boot/modules.nvnative-test/uvm
+	for _uf in nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race SHA256.txt; do
+		[ -f "$_M2/$_uf" ] && ok "make-be.sh: uvm/$_uf is installed" || no "make-be.sh: uvm/$_uf is not installed"
+	done
+	cmp -s "$_UBK" "$_M2/nvidia-uvm.ko" && ok "make-be.sh: the installed nvidia-uvm.ko is the one given with -u" || no "make-be.sh: uvm/nvidia-uvm.ko differs from -u"
+	for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+		[ ! -e "$_R2/usr/local/share/nvidia-native-tools-test/static-rows/$_r" ] && ok "make-be.sh: a native module leaves no static row for $_r (the boot runs it)" || no "make-be.sh: a static row for $_r exists although the module is native"
+	done
+	[ -f "$_R2/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" ] && ok "make-be.sh: the PRIME row stays a static row" || no "make-be.sh: no static row for prime-import"
+	grep -q '^uvm rows: ' "$T/mb-uvm.out" && ok "make-be.sh says that the uvm rows run at boot" || no "make-be.sh does not say that the uvm rows run at boot"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm.out" 2>&1
+	_cbf=$(grep '^FAIL' "$T/cb-uvm.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf" ] && ok "check-be.sh: a clone with a native uvm/ passes every check but the commit comparison" || no "check-be.sh on the clone with uvm/: $_cbf"
+	grep -q '^ok   uvm/ holds the module, the three programs and the list' "$T/cb-uvm.out" && grep -q '^ok   row uvm-owner-race runs at boot' "$T/cb-uvm.out" && ok "check-be.sh: uvm/ and the missing static rows are checked" || no "check-be.sh did not check uvm/: $(grep uvm "$T/cb-uvm.out" | head -3)"
+	# a Linux-dependent module in uvm/ is a FAIL; so is a changed program, an extra file, a symbolic link
+	mkdir -p "$T/uvm-stubs-linux"
+	cat > "$T/uvm-stubs-linux/kldxref" <<'EOF'
+#!/bin/sh
+for _d do :; done
+for _k in "$_d"/*; do
+	_n=${_k##*/}; printf '  module %s\n    depends on kernel.\n' "${_n%.ko}"
+	case $_n in nvidia-uvm.ko) printf '    depends on linux64elf.\n' ;; esac
+done
+EOF
+	chmod 0755 "$T/uvm-stubs-linux/kldxref"
+	env NVNT_TEST_PATH="$T/uvm-stubs-linux" TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-linux.out" 2>&1
+	grep -q '^FAIL uvm/nvidia-uvm.ko depends on .*linux64elf' "$T/cb-uvm-linux.out" && ok "check-be.sh: a Linux-dependent nvidia-uvm.ko in uvm/ is a FAIL" || no "check-be.sh did not FAIL on a Linux-dependent nvidia-uvm.ko: $(grep -i 'uvm' "$T/cb-uvm-linux.out" | head -3)"
+	chmod u+w "$_M2" "$_M2"/*; printf 'x' >> "$_M2/uvm_owner_race"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-hash.out" 2>&1
+	grep -q '^FAIL uvm/: .*uvm_owner_race differs from the list' "$T/cb-uvm-hash.out" && ok "check-be.sh: a changed uvm program is a FAIL" || no "check-be.sh did not FAIL on a changed uvm program"
+	cp "$UVMT/uvm_owner_race" "$_M2/uvm_owner_race"; : > "$_M2/extra"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-extra.out" 2>&1
+	grep -q '^FAIL uvm/ does not hold exactly' "$T/cb-uvm-extra.out" && ok "check-be.sh: an extra file in uvm/ is a FAIL" || no "check-be.sh did not FAIL on an extra file in uvm/"
+	rm -f "$_M2/extra"
+
+	# make-be.sh refusals: a native module without its programs, programs without a native module, a Linux module
+	# with programs, a program that differs from its hash, a program that is missing
+	mkclone "$T/clone-uvm2/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -D 20990111 > "$T/mb-uvm2.out" 2>&1
+	expect 1 $? "make-be.sh refuses a native nvidia-uvm.ko without -t"
+	grep -q 'need the uvm-bsd test programs' "$T/mb-uvm2.out" && ok "make-be.sh: the refusal of a native module without -t says what is missing" || no "make-be.sh: the refusal text is $(cat "$T/mb-uvm2.out" | tail -2)"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -t "$UVMT" -D 20990111 > "$T/mb-uvm3.out" 2>&1
+	expect 2 $? "make-be.sh refuses -t without -u"
+	[ -f "$T/synthetic-uvm.ko" ] || no "the Linux-dependent control module of the earlier test is missing"
+	mkclone "$T/clone-uvm3/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm3/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 NVNT_TEST_PATH="$T/classify-stub" GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$T/synthetic-uvm.ko" -t "$UVMT" -D 20990112 > "$T/mb-uvm4.out" 2>&1
+	expect 1 $? "make-be.sh refuses -t with a Linux-dependent nvidia-uvm.ko (it is never installed)"
+	grep -q 'needs-linux' "$T/mb-uvm4.out" && ok "make-be.sh: the refusal names the status needs-linux" || no "make-be.sh: refusal text is $(tail -2 "$T/mb-uvm4.out")"
+	grep -q 'drop -t' "$T/mb-uvm4.out" && ok "make-be.sh: the -t refusal says to drop -t or pass a native module" || no "make-be.sh: the -t refusal does not say what to do: $(tail -2 "$T/mb-uvm4.out")"
+	mkclone "$T/clone-uvm5/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm5/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -d "$_UBK" -D 20990114 > "$T/mb-uvm7.out" 2>&1
+	[ "$(head -1 "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" 2> /dev/null)" = not-available ] && grep -q 'no PRIME row' "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" && ok "make-be.sh: a native -d module gives the PRIME row not-available (never the status native)" || no "make-be.sh: the PRIME row of a native -d module is $(head -1 "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" 2> /dev/null)"
+	cp -R "$UVMT" "$T/uvm-bad4"; printf 'x' >> "$T/uvm-bad4/uvm_ioctl_test"
+	mkclone "$T/clone-uvm4/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm4/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$T/uvm-bad4" -D 20990113 > "$T/mb-uvm5.out" 2>&1
+	expect 1 $? "make-be.sh refuses a uvm test program that differs from its hash"
+	cp -R "$UVMT" "$T/uvm-bad5"; rm "$T/uvm-bad5/uvm_owner_probe"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm4/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$T/uvm-bad5" -D 20990113 > "$T/mb-uvm6.out" 2>&1
+	expect 1 $? "make-be.sh refuses a missing uvm test program"
+	grep -q 'uvm_owner_probe is missing' "$T/mb-uvm6.out" && ok "make-be.sh: the missing program is named" || no "make-be.sh: refusal text is $(tail -2 "$T/mb-uvm6.out")"
+
+	# the one-shot with uvm/ staged, run in the foreground with stubbed system commands
+	mkdir -p "$T/uvm-stubs"
+	cat > "$T/uvm-stubs/kldunload" <<EOF
+#!/bin/sh
+echo "\$*" >> "$T/kldunload.log"
+grep -vx "\$1" "$T/loaded" > "$T/loaded.new"; mv "$T/loaded.new" "$T/loaded"
+EOF
+	cat > "$T/uvm-stubs/chroot" <<'EOF'
+#!/bin/sh
+# the stand-in of chroot(8) -u nobody -g nobody / prog: the host test is not root, so it runs the program as it is
+while [ "$#" -gt 0 ]; do case $1 in -u | -g) shift 2 ;; /) shift; break ;; *) break ;; esac; done
+exec "$@"
+EOF
+	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot"
+	uvmrun() {	# uvmrun <name> <FAKE_UVM mode or -> <mods dir> [extra rc variables]: one run; sets URUN to the run directory
+		: > "$T/loaded"; : > "$T/kldunload.log"; rm -f "$T/returned"
+		ln -sf /dev/null "$T/dev/nvidia-uvm"
+		RC_EXTRA="FAKE_UVM=${2:--} nvidia_native_tools_testboot_mods=$3 ${4:-}"
+		RC_OWNER=kitowner
+		URUN=$(rcrun "$T/work-$1" "$T/copyout-$1" "$T/return" "${5:-$T/uvm-stubs}")
+		RC_EXTRA=
+		reap_stub_children
+	}
+	ust() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$URUN/summary.json" "$1" 2> /dev/null; }
+	_UM=$T/mods-uvm; rm -rf "$_UM"; cp -R "$T/mods" "$_UM"; mkdir "$_UM/uvm"; cp "$UVMT"/nvidia-uvm.ko "$UVMT"/uvm_ioctl_test "$UVMT"/uvm_owner_probe "$UVMT"/uvm_owner_race "$UVMT"/SHA256.txt "$_UM/uvm/"
+	uvmrun good - "$_UM"
+	if [ -z "$URUN" ]; then no "the uvm one-shot made no run directory: $(cat "$T/work-good.out")"; else
+		for _p in ko-native-nvidia-uvm:pass load-nvidia-uvm:pass uvm-node:pass env-uvm-loaded:pass env-uvm-delta:pass uvm-ioctl-suite:pass uvm-owner-probe:pass uvm-owner-race:pass uvm-leftovers:pass uvm-unload:pass env-uvm-unloaded-delta:pass env-after-delta:pass done:info; do
+			_r=${_p%%:*}; _w=${_p#*:}; _g=$(ust "$_r")
+			[ "$_g" = "$_w" ] && ok "uvm one-shot: row $_r is $_w" || no "uvm one-shot: row $_r is '${_g:-missing}', wanted $_w ($(grep "\"row\":\"$_r\"" "$URUN/results.jsonl" | tail -1 | cut -c1-240))"
+		done
+		_ln() { grep -n "\"row\":\"$1\"" "$URUN/results.jsonl" | head -1 | cut -d: -f1; }
+		[ "$(_ln load-nvidia-modeset)" -lt "$(_ln load-nvidia-uvm)" ] && [ "$(_ln load-nvidia-uvm)" -lt "$(_ln uvm-ioctl-suite)" ] && [ "$(_ln uvm-owner-race)" -lt "$(_ln uvm-unload)" ] && ok "uvm one-shot: nvidia-uvm.ko is loaded after nvidia-modeset.ko, the rows run, then it is unloaded" || no "uvm one-shot: the order of the load, the rows and the unload is wrong"
+		[ "$(cat "$T/kldunload.log")" = "nvidia-uvm" ] && ok "uvm one-shot: the only module unloaded is nvidia-uvm" || no "uvm one-shot: kldunload calls: $(cat "$T/kldunload.log")"
+		grep -q 'nvidia-uvm' "$T/loaded" && no "uvm one-shot: nvidia-uvm is still loaded at the end" || ok "uvm one-shot: nvidia-uvm is not loaded at the end"
+		[ -f "$URUN/uvm-ioctl-suite.execs" ] && [ -f "$URUN/uvm-owner-probe.execs" ] && grep -q '/uvm/uvm_ioctl_test is a FreeBSD-branded ELF' "$URUN/uvm-ioctl-suite.execs" && ok "uvm one-shot: the ioctl suite and the probe are traced (the exec check saw the program)" || no "uvm one-shot: no exec record of the ioctl suite"
+		grep -q '"row":"uvm-ioctl-suite","status":"pass"' "$URUN/results.jsonl" && [ ! -e "$T/kitroot/static-rows/uvm-ioctl-suite.used" ] && ok "uvm one-shot: the uvm rows come from the run, not from a static row" || no "uvm one-shot: static row used"
+	fi
+	# a failing program fails its row only; the module is still unloaded
+	for _c in "ioctl-fail:uvm-ioctl-suite:1 check(s) failed" "probe-nopos:uvm-owner-probe:no positive owner row" "probe-notok:uvm-owner-probe:not ok" "race-vacuous:uvm-owner-race:loop 3 did too little"; do
+		_m=${_c%%:*}; _rest=${_c#*:}; _r=${_rest%%:*}; _pat=${_rest#*:}
+		uvmrun "f-$_m" "$_m" "$_UM"
+		_g=$(ust "$_r"); _d=$(rowf "$URUN/summary.json" "$_r" detail)
+		[ "$_g" = fail ] && printf '%s' "$_d" | grep -q "$_pat" && ok "uvm one-shot: $_m fails row $_r with its reason" || no "uvm one-shot: $_m gave $_r '$_g': $_d"
+		[ "$(ust uvm-unload)" = pass ] && [ "$(ust done)" = info ] && ok "uvm one-shot: after $_m the module is unloaded and the run completes" || no "uvm one-shot: after $_m the run did not unload or complete"
+	done
+	# a program that hangs is stopped at its deadline and its row says so
+	uvmrun hang "ioctl-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 2 s' && ok "uvm one-shot: a hanging ioctl suite is stopped at its deadline and the row says so" || no "uvm one-shot: the hang gave '$(ust uvm-ioctl-suite)': $_d"
+	uvmrun hang2 "race-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2 nvidia_native_tools_testboot_uvm_race_seconds=1"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 7 s' && ok "uvm one-shot: hanging race loops are stopped after 5 x seconds + the deadline and the row says so" || no "uvm one-shot: the race hang gave '$(ust uvm-owner-race)': $_d"
+	# a missing test program is a failed row naming the file; the others still run; nothing crashes
+	_UM2=$T/mods-uvm-missing; rm -rf "$_UM2"; cp -R "$_UM" "$_UM2"; rm "$_UM2/uvm/uvm_owner_race"
+	uvmrun miss - "$_UM2"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'uvm_owner_race is missing' && ok "uvm one-shot: a missing test program is a failed row that names it" || no "uvm one-shot: the missing program gave '$(ust uvm-owner-race)': $_d"
+	[ "$(ust uvm-ioctl-suite)" = pass ] && [ "$(ust uvm-owner-probe)" = pass ] && [ "$(ust uvm-unload)" = pass ] && [ "$(ust done)" = info ] && ok "uvm one-shot: with a program missing the other rows still run and the module is unloaded" || no "uvm one-shot: a missing program stopped the other rows"
+	# a changed program is a failed row (not run)
+	_UM3=$T/mods-uvm-hash; rm -rf "$_UM3"; cp -R "$_UM" "$_UM3"; printf 'x' >> "$_UM3/uvm/uvm_ioctl_test"
+	uvmrun hash - "$_UM3"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'not the hash' && ok "uvm one-shot: a test program that is not its hash is a failed row" || no "uvm one-shot: the changed program gave '$(ust uvm-ioctl-suite)': $_d"
+	# a module that is not its hash is never loaded
+	_UM4=$T/mods-uvm-kohash; rm -rf "$_UM4"; cp -R "$_UM" "$_UM4"; chmod u+w "$_UM4/uvm/nvidia-uvm.ko"; printf 'x' >> "$_UM4/uvm/nvidia-uvm.ko"
+	uvmrun kohash - "$_UM4"
+	[ "$(ust load-nvidia-uvm)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: a module that is not its hash is not loaded, and its rows are not run" || no "uvm one-shot: the changed module: load '$(ust load-nvidia-uvm)', ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	# a Linux-dependent module that reaches the boot is refused: ko-native-nvidia-uvm fails, nothing is loaded
+	cp "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs-linux/"
+	uvmrun linux - "$_UM" "" "$T/uvm-stubs-linux"
+	_d=$(rowf "$URUN/summary.json" ko-native-nvidia-uvm detail)
+	[ "$(ust ko-native-nvidia-uvm)" = fail ] && printf '%s' "$_d" | grep -q 'linux64elf' && ! grep -q 'nvidia-uvm' "$T/loaded" && [ "$(ust uvm-ioctl-suite)" = not-run ] && [ ! -s "$T/kldunload.log" ] && ok "uvm one-shot: a Linux-dependent nvidia-uvm.ko is refused at boot: never loaded, its rows not run, nothing unloaded" || no "uvm one-shot: the Linux-dependent module: ko-native '$(ust ko-native-nvidia-uvm)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	[ "$(ust done)" = info ] && ok "uvm one-shot: the run with a refused module still completes" || no "uvm one-shot: the refused module run did not complete"
+	# without uvm/ the three rows stay static rows, as before, and nothing is loaded or unloaded for them
+	uvmrun nouvm - "$T/mods"
+	[ "$(ust uvm-ioctl-suite)" = not-available ] && [ ! -s "$T/kldunload.log" ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: without uvm/ the uvm rows are static rows and nothing is loaded or unloaded" || no "uvm one-shot: without uvm/ the ioctl row is '$(ust uvm-ioctl-suite)'"
+	# a module in an NVK stage list is refused (the .ko exemption is the uvm stage's only)
+	mknvk "$T/nvk-ko"; cp "$STAGE/nvidia.ko" "$T/nvk-ko/lib/evil.ko"; printf 'SHA256 (lib/evil.ko) = %s\n' "$(sha256 -q "$T/nvk-ko/lib/evil.ko")" >> "$T/nvk-ko/SHA256.txt"
+	_u=$(guard_nvk_stage "$T/nvk-ko"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'is a module' && ok "guard_nvk_stage: a .ko in the NVK list is refused" || no "guard_nvk_stage: a .ko in the list gave $_us: $_u"
+else
+	no "mkuvm could not build the uvm stand-ins (cc)"
+fi
 fi
 
 # (g) static checks
@@ -2248,7 +2465,15 @@ for _f in make-be.sh check-be.sh bare-shutdown-check.sh guard.sh nvidia_native_t
 done
 sh -n "$repo/tests/libnvrm/build-probes.sh" && ok "build-probes.sh is valid sh" || no "build-probes.sh has a syntax error"
 /usr/local/bin/python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], \"exec\")" "$KIT/summarize.py" 2> /dev/null && ok "summarize.py compiles" || no "summarize.py does not compile"
-grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+# the filter that allows the one unload of nvidia-uvm exempts that exact line only: an rc script that adds another unload, a
+# Linux load or a BE activation on the same line, or elsewhere, is still caught (the filter of check-be.sh, run on copies)
+rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
+rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (one unload of nvidia-uvm, nothing else)"
+for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia'; do
+	{ cat "$KIT/nvidia_native_tools_testboot"; printf '%s\n' "$_v"; } > "$T/rc-allow-copy"
+	rc_allow_filter "$T/rc-allow-copy" && ok "the allow filter catches an rc script with the line: $_v" || no "the allow filter lets through: $_v"
+done
 # the README states the rule of the guard, not the history of the change that made it
 grep -n '2026-11-23' "$repo/README.md" > /dev/null && no "the README tells the history of the guard instead of its rule" || ok "the README states the rule of the guard, not the history of the change"
 

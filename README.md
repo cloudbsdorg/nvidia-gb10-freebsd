@@ -1206,6 +1206,9 @@ the uvm rows `needs-linux` and PRIME `needs-linuxkpi`. Results are `summary.json
 `make-be.sh`: the user is recorded (`DOAS_USER`, else `SUDO_USER`, else the owner of the copy-out
 parent directory), it must be a user of the boot environment, and the one-shot gives the copy to
 them, the directory 0700 and the files 0600.
+With `-u` a native `nvidia-uvm.ko` (no Linux or LinuxKPI dependency) and `-t` the uvm-bsd test programs built
+natively, the one-shot also loads that module after `nvidia.ko`, runs `uvm-ioctl-suite`, `uvm-owner-probe` and
+`uvm-owner-race`, and unloads it again; a Linux-dependent module is only classified (needs-linux), never installed.
 See
 [tests/native-tools-testboot/ROWS.md](tests/native-tools-testboot/ROWS.md) for the rows, the
 statuses, the files and the build, check and arm commands. `sh tests/native_tools_kit_test.sh`

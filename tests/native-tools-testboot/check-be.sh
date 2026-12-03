@@ -165,7 +165,10 @@ done
 # nvk is allowed only as a real directory (make-be.sh -K); it is checked below, and any other nvk is an extra file
 _nvk=
 [ -d "$MODS/nvk" ] && [ ! -L "$MODS/nvk" ] && _nvk='|nvk'
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile$_nvk" | tr '\n' ' ')
+# uvm is allowed only as a real directory (make-be.sh -u native, -t): checked below
+_uvmd=0; _uvmx=
+[ -d "$MODS/uvm" ] && [ ! -L "$MODS/uvm" ] && { _uvmd=1; _uvmx='|uvm'; }
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile$_nvk$_uvmx" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
 # the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
 # guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,
@@ -203,6 +206,31 @@ if [ -n "$_nvk" ]; then
 	nvk_mode . 755
 	while IFS= read -r _p; do [ -L "$MODS/nvk/$_p" ] || nvk_mode "$_p" 755; done < "$SCR/nvk-dirs"
 	[ -z "$_nm" ] && ok "nvk/: the files are 0555, the list 0444, the directories 0755 (owner root unless -U)" || bad "nvk/: wrong mode or owner (0555 root files, 0444 root list, 0755 root directories wanted):$_nm"
+fi
+# the staged uvm-bsd files (make-be.sh -u native and -t): uvm/ holds exactly the module, the three test programs and the
+# list; every hash equals, the programs are FreeBSD-branded ELF, the module has no Linux or LinuxKPI dependency; root-owned
+# 0444 (module, list) and 0555 (programs); no symbolic link
+if [ "$_uvmd" = 1 ]; then
+	_ul=$(guard_uvm_stage "$MODS/uvm") && ok "uvm/: every file of the list equals its hash, the programs are FreeBSD-branded ELF, and the module and the three programs are listed" || { bad "uvm/: ${_ul#error }"; _ul=; }
+	(cd "$MODS/uvm" && find . -mindepth 1 | sed 's|^\./||' | sort | tr '\n' ' ') > "$SCR/uvm-files"
+	[ "$(cat "$SCR/uvm-files")" = "SHA256.txt nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race " ] && ok "uvm/ holds the module, the three programs and the list, nothing else" || bad "uvm/ does not hold exactly the module, the three programs and the list: $(cat "$SCR/uvm-files")"
+	[ -z "$(find "$MODS/uvm" -type l 2> /dev/null)" ] || bad "uvm/ holds a symbolic link"
+	_um=
+	for _p in . SHA256.txt nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race; do
+		[ -e "$MODS/uvm/$_p" ] || continue
+		case $_p in .) _w=755 ;; SHA256.txt | nvidia-uvm.ko) _w=444 ;; *) _w=555 ;; esac
+		_mo=$(stat -f %Lp "$MODS/uvm/$_p"); _uid=$(stat -f %u "$MODS/uvm/$_p")
+		if [ "$NOOWNER" = 1 ]; then [ "$_mo" = "$_w" ] || _um="$_um uvm/$_p:mode-$_mo"
+		else [ "$_mo $_uid" = "$_w 0" ] || _um="$_um uvm/$_p:mode-$_mo-uid-$_uid"; fi
+	done
+	[ -z "$_um" ] && ok "uvm/: the module and the list are 0444, the programs 0555, the directory 0755 (owner root unless -U)" || bad "uvm/: wrong mode or owner:$_um"
+	if [ -f "$MODS/uvm/nvidia-uvm.ko" ]; then
+		_d=$(guard_kld_deps "$SCR/kd" "$MODS/uvm/nvidia-uvm.ko" | tr '\n' ' ')
+		if [ -z "$_d" ]; then bad "kldxref reports no dependency for uvm/nvidia-uvm.ko: it could not read it"
+		elif printf '%s\n' $_d | grep -Eiq 'linux|drm|dmabuf'; then bad "uvm/nvidia-uvm.ko depends on $_d: not native, and a Linux-dependent module is never staged to be loaded"
+		else ok "uvm/nvidia-uvm.ko depends only on $_d"; fi
+		_l=$(guard_undef "$MODS/uvm/nvidia-uvm.ko") && ok "uvm/nvidia-uvm.ko: ${_l#* }" || bad "uvm/nvidia-uvm.ko: ${_l#* }"
+	fi
 fi
 for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	[ -f "$MODS/$_k" ] || continue
@@ -323,6 +351,12 @@ for _p in gpu-detect.sh:"$KROOT/gpu-detect.sh" testboot-return:"$MNT/usr/local/s
 	[ -n "$_w" ] && [ "$(sha256 -q "${_p#*:}" 2> /dev/null)" = "$_w" ] && ok "$_n equals its VENDOR pin" || bad "$_n does not equal its VENDOR pin ${_w:-none}"
 done
 for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race prime-import render-uapi; do
+	case $_r in uvm-*)
+		if [ "$_uvmd" = 1 ]; then
+			[ ! -e "$KROOT/static-rows/$_r" ] && ok "row $_r runs at boot (a native nvidia-uvm.ko is staged): no static row" || bad "row $_r has a static row although a native nvidia-uvm.ko is staged"
+			continue
+		fi ;;
+	esac
 	_s=$(head -1 "$KROOT/static-rows/$_r" 2> /dev/null)
 	case $_s in needs-linux | needs-linuxkpi | not-available) ok "static row $_r: $_s" ;; *) bad "static row $_r has status '${_s:-none}'" ;; esac
 done
@@ -356,7 +390,7 @@ if [ -f "$RCS" ]; then
 	[ -n "$_lo" ] && ok "order: the firmware module is loaded first, then nvidia.ko and nvidia-modeset.ko (line $_lo)" || bad "order: no load loop with the firmware first"
 	_ro=$(markof root-open); _ni=$(markof nvrm-info)
 	[ -n "$_ro" ] && [ -n "$_ni" ] && [ "$_ro" -lt "$_ni" ] && ok "order: root opens the GPU (line $_ro) before nvrm-info runs (line $_ni)" || bad "order: the root open is not before nvrm-info"
-	grep -v '^[[:space:]]*#' "$RCS" | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module, unloads a module or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+	grep -v '^[[:space:]]*#' "$RCS" | grep -vxE '[[:space:]]*if kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing but nvidia-uvm, activates no BE"
 else
 	bad "the rc script is not installed"
 fi
