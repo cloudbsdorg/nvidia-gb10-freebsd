@@ -441,6 +441,8 @@ typedef struct nvrm_mem_ops {
  * can write nothing but the semaphore.  e is the entry count.
  */
 #define NVRM_CHAN_PAGE		4096ULL
+/* One second in nanoseconds: the unit of the timeouts and of struct timespec. */
+#define NVRM_NSEC_PER_SEC	1000000000ULL
 #define NVRM_CHAN_RING_OFF(e)	0ULL
 #define NVRM_CHAN_RELEASE_OFF(e) ((uint64_t)(e) * 8)
 #define NVRM_CHAN_SEG_BYTES	(NVRM_RELEASE_SEG_DWORDS * 4ULL)

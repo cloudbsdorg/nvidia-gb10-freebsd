@@ -767,8 +767,8 @@ rm_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 
 	(void)bc;
 	(void)gen;
-	ts.tv_sec = (time_t)(slice_ns / 1000000000ULL);
-	ts.tv_nsec = (long)(slice_ns % 1000000000ULL);
+	ts.tv_sec = (time_t)(slice_ns / NVRM_NSEC_PER_SEC);
+	ts.tv_nsec = (long)(slice_ns % NVRM_NSEC_PER_SEC);
 	(void)clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
 	return (0);
 }

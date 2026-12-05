@@ -36,6 +36,8 @@
 #include "nvrm_internal.h"
 
 #define MIN_PAGE	4096ULL
+/* The big page of video memory. */
+#define BIG_PAGE	65536ULL
 
 int (*nvrm_capmode_hook)(void);
 void (*nvrm_mem_adopt_hook)(void);
@@ -754,9 +756,9 @@ place_for(const nvrm_client *cl, int kind)
 static uint64_t
 default_page(const nvrm_client *cl, int place, uint64_t bytes)
 {
-	if (place == NVRM_PLACE_VIDMEM && bytes >= 65536 &&
-	    page_size_ok(cl, 65536))
-		return (65536);
+	if (place == NVRM_PLACE_VIDMEM && bytes >= BIG_PAGE &&
+	    page_size_ok(cl, BIG_PAGE))
+		return (BIG_PAGE);
 	return (MIN_PAGE);
 }
 
@@ -1463,19 +1465,19 @@ dev_access(volatile void *p, unsigned w, void *buf, int write)
 	if (write)
 		memcpy(&v, buf, w);
 	switch (w) {
-	case 8:
+	case sizeof(uint64_t):
 		if (write)
 			*(volatile uint64_t *)p = v;
 		else
 			v = *(volatile uint64_t *)p;
 		break;
-	case 4:
+	case sizeof(uint32_t):
 		if (write)
 			*(volatile uint32_t *)p = (uint32_t)v;
 		else
 			v = *(volatile uint32_t *)p;
 		break;
-	case 2:
+	case sizeof(uint16_t):
 		if (write)
 			*(volatile uint16_t *)p = (uint16_t)v;
 		else

@@ -303,6 +303,41 @@ read_banner_version(nvrm_backend *be)
 		be->driver.reason = nvrm_reason_id(NVRM_R_VERSION_UNPARSED);
 }
 
+/* The fields of a PCI location: domain, bus, slot, function. */
+#define DBSF_FIELDS	4
+
+/* A PCI id word holds two 16-bit halves: the low and the high one. */
+#define PCI_ID_HALF_BITS	16
+#define PCI_ID_HALF_MASK	0xffffU
+
+/* The four numbers of a BIOS revision word, most significant byte first. */
+#define BIOS_REV_BYTE_BITS	8
+#define BIOS_REV_BYTE_MASK	0xffU
+#define BIOS_REV_BYTES		4
+
+/* Each channel class slot has two candidates; the first the device lists wins. */
+#define CHAN_CLASS_CANDIDATES	2
+
+static unsigned
+pci_id_low(uint32_t id)
+{
+	return (id & PCI_ID_HALF_MASK);
+}
+
+static unsigned
+pci_id_high(uint32_t id)
+{
+	return (id >> PCI_ID_HALF_BITS);
+}
+
+/* Byte n (0 is the most significant) of a BIOS revision word. */
+static unsigned
+bios_rev_byte(uint32_t rev, unsigned n)
+{
+	return ((rev >> (BIOS_REV_BYTE_BITS * (BIOS_REV_BYTES - 1 - n))) &
+	    BIOS_REV_BYTE_MASK);
+}
+
 /* Parse "dbsf=pciD:B:S:F" (decimal, as the bus driver prints it) out of the
  * %location string of a device.  Returns 0 with the four numbers, or -1 when
  * the string has no dbsf field or the field is not four plain numbers. */
@@ -311,7 +346,7 @@ parse_dbsf(const char *text, struct nvrm_unit_loc *loc)
 {
 	static const char key[] = "dbsf=pci";
 	const char *p = strstr(text, key);
-	unsigned long long v[4];
+	unsigned long long v[DBSF_FIELDS];
 	char *end;
 	int i;
 
@@ -319,15 +354,15 @@ parse_dbsf(const char *text, struct nvrm_unit_loc *loc)
 	if (p == NULL || (p != text && p[-1] != ' '))
 		return (-1);
 	p += sizeof(key) - 1;
-	for (i = 0; i < 4; i++) {
+	for (i = 0; i < DBSF_FIELDS; i++) {
 		if (*p < '0' || *p > '9')
 			return (-1);
 		errno = 0;
 		v[i] = strtoull(p, &end, 10);
-		if (errno != 0 || v[i] > 0xffffffffULL)
+		if (errno != 0 || v[i] > UINT32_MAX)
 			return (-1);
 		p = end;
-		if (i < 3 && *p++ != ':')
+		if (i < DBSF_FIELDS - 1 && *p++ != ':')
 			return (-1);
 	}
 	if (*p != '\0' && *p != ' ')
@@ -871,13 +906,13 @@ pci_info(nvrm_gpu *g, enum nvrm_prop p, uint64_t *out)
 	 * (the live run on a real driver confirms the subsystem half). */
 	if (!g->have_card)
 		return (NVRM_R_OS_NOT_REPORTED);
-	if ((b.pciDeviceId & 0xffff) != g->card.pci_info.vendor_id ||
-	    (b.pciDeviceId >> 16) != g->card.pci_info.device_id)
+	if (pci_id_low(b.pciDeviceId) != g->card.pci_info.vendor_id ||
+	    pci_id_high(b.pciDeviceId) != g->card.pci_info.device_id)
 		return (NVRM_R_VALUE_UNUSABLE);
 	if (p == NVRM_P_PCI_SUBSYSTEM_VENDOR)
-		*out = b.pciSubSystemId & 0xffff;
+		*out = pci_id_low(b.pciSubSystemId);
 	else if (p == NVRM_P_PCI_SUBSYSTEM_DEVICE)
-		*out = b.pciSubSystemId >> 16;
+		*out = pci_id_high(b.pciSubSystemId);
 	else
 		*out = b.pciRevisionId;
 	return (0);
@@ -1090,10 +1125,9 @@ rm_gpu_vbios(nvrm_gpu *g, char *buf, size_t len)
 	if (r != 0)
 		return (r);
 	snprintf(buf, len, "%02x.%02x.%02x.%02x.%02x",
-	    (unsigned)((revision >> 24) & 0xff),
-	    (unsigned)((revision >> 16) & 0xff),
-	    (unsigned)((revision >> 8) & 0xff),
-	    (unsigned)(revision & 0xff), (unsigned)(oem & 0xff));
+	    bios_rev_byte(revision, 0), bios_rev_byte(revision, 1),
+	    bios_rev_byte(revision, 2), bios_rev_byte(revision, 3),
+	    (unsigned)(oem & BIOS_REV_BYTE_MASK));
 	return (0);
 }
 
@@ -1247,7 +1281,7 @@ rm_limit(nvrm_backend *be, int allow_alloc)
  * them: the rest of it does not have to know which chip it talks to.  Each
  * slot has two candidates and the first the device lists wins.
  */
-static const uint32_t chan_class_tab[NVRM_RM_CLS__COUNT][2] = {
+static const uint32_t chan_class_tab[NVRM_RM_CLS__COUNT][CHAN_CLASS_CANDIDATES] = {
 	{ BLACKWELL_B, 0 },
 	{ BLACKWELL_COMPUTE_B, BLACKWELL_COMPUTE_A },
 	{ BLACKWELL_INLINE_TO_MEMORY_A, 0 },
@@ -1265,7 +1299,7 @@ nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot)
 
 	/* Time: O(the candidates and the classes of the device).  Space:
 	 * O(1). */
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < CHAN_CLASS_CANDIDATES; i++) {
 		uint32_t cls = chan_class_tab[slot][i];
 
 		if (cls == 0)
