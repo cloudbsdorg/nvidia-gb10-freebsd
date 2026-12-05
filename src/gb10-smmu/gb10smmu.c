@@ -94,7 +94,10 @@ extern bool is_pci_device(device_t dev);
 
 #define	R_IDR0		0x000
 #define	R_IDR1		0x004
+#define	 IDR0_S2P	(1u << 0)	/* stage 2 translation present */
 #define	 IDR0_COHACC	(1u << 4)
+#define	 IDR1_TABLES_PRESET	(1u << 30)	/* tables already programmed */
+#define	 IDR1_QUEUES_PRESET	(1u << 29)	/* queues already programmed */
 #define	R_IDR5		0x014
 #define	R_CR0		0x020
 #define	 CR0_SMMUEN	(1u << 0)
@@ -102,7 +105,18 @@ extern bool is_pci_device(device_t dev);
 #define	 CR0_CMDQEN	(1u << 3)
 #define	R_CR0ACK	0x024
 #define	R_CR1		0x028
+/* CR1: shareability and cacheability of the tables (TABLE_*) and queues. */
+#define	 CR1_SH_ISH		3u	/* inner shareable */
+#define	 CR1_CACHE_WB		1u	/* write-back, read/write allocate */
+#define	 CR1_TABLE_SH_SHIFT	10
+#define	 CR1_TABLE_OC_SHIFT	8
+#define	 CR1_TABLE_IC_SHIFT	6
+#define	 CR1_QUEUE_SH_SHIFT	4
+#define	 CR1_QUEUE_OC_SHIFT	2
+#define	 CR1_QUEUE_IC_SHIFT	0
 #define	R_CR2		0x02c
+#define	 CR2_RECINVSID	(1u << 1)	/* invalid StreamID is recorded */
+#define	 CR2_PTM	(1u << 2)	/* private TLB maintenance */
 #define	R_GBPA		0x044
 #define	R_IRQ_CTRL	0x050
 #define	R_GERROR	0x060
@@ -122,6 +136,66 @@ extern bool is_pci_device(device_t dev);
 #define	EVTQ_LOG2	10
 #define	NSAVED		256
 
+/* How many times a register is polled (1 us apart) before giving up. */
+#define	POLL_TRIES	100000
+/* How many events are printed as they arrive; the rest on demand. */
+#define	EVENTS_PRINTED_MAX	48
+
+/* gb10smmu.mode: what the SMMU does with the traffic of the GPU. */
+#define	MODE_TRAP	1	/* stage 2 traps what the RMR regions do not map */
+#define	MODE_IDENTITY	2	/* stage 2 maps everything one to one */
+
+/* gb10smmu.eats (STE.EATS): what the SMMU does with ATS from the device. */
+#define	EATS_ABORT	0	/* ATS translated requests are refused */
+#define	EATS_FULL_ATS	1	/* full ATS */
+#define	EATS_SPLIT	2	/* split-stage ATS */
+#define	EATS_MAX	EATS_SPLIT
+
+/* The size of the stage-2 output range the tables are allocated below. */
+#define	SMMU_OAS_BITS	40
+
+/* A queue index carries its wrap bit; the event queue's PROD also its overflow flag. */
+#define	EVTQ_OVFLG	0x80000000u
+
+/* Event record (IHI 0070, the event queue): 4 doublewords. */
+#define	EVT_DWORDS	4
+#define	EVT_BYTES	(EVT_DWORDS * sizeof(uint64_t))
+#define	EVT_TYPE_MASK	0xffULL		/* dword 0, bits 7:0 */
+#define	EVT_TYPE_ATS_TREQ	0x05	/* translation request over ATS */
+#define	EVT_SID_SHIFT	32		/* dword 0, bits 63:32 */
+#define	EVT1_RNW	(1ULL << 35)	/* the access was a read */
+#define	EVT1_S2		(1ULL << 39)	/* the fault is in stage 2 */
+
+/* Command queue: 2 doublewords an entry. */
+#define	CMD_DWORDS	2
+#define	CMD_CFGI_STE_RANGE	0x04
+#define	 CMD_CFGI_RANGE_ALL	31	/* the range is every StreamID */
+#define	CMD_TLBI_NSNH_ALL	0x30
+#define	CMD_SYNC	0x46
+
+/* Stream table entry: 8 doublewords. */
+#define	STE_DWORDS	8
+#define	STE0_V		1ULL
+#define	STE0_CONFIG_SHIFT	1
+#define	 STE_CONFIG_BYPASS	0x4ULL
+#define	 STE_CONFIG_S2		0x6ULL	/* stage-2 translation, stage 1 bypass */
+#define	STE1_SHCFG_INCOMING	(1ULL << 44)	/* shareability as the device sends it */
+#define	STE1_EATS_SHIFT	28
+#define	STE2_S2VMID	1ULL		/* the one VMID the module uses */
+#define	STE2_S2T0SZ_SHIFT	32
+#define	 STE2_S2T0SZ_512GIB	25	/* 64 - 25 = 39 bits: 512 GiB */
+#define	STE2_S2SL0_L1	(1ULL << 38)	/* walk starts at level 1 */
+#define	STE2_S2IR0_WB	(1ULL << 40)	/* inner write-back */
+#define	STE2_S2OR0_WB	(1ULL << 42)	/* outer write-back */
+#define	STE2_S2SH0_ISH	(3ULL << 44)	/* inner shareable */
+#define	STE2_S2PS_40	(2ULL << 48)	/* 40-bit output */
+#define	STE2_S2AA64	(1ULL << 51)	/* AArch64 stage-2 tables */
+#define	STE2_S2R	(1ULL << 58)	/* record the faults */
+#define	STE3_S2TTB_MASK	0x000ffffffffffff0ULL
+
+/* STRTAB_BASE, CMDQ_BASE and EVENTQ_BASE: read-allocate hint. */
+#define	BASE_RA		(1ULL << 62)
+
 #define	GIB		(1ULL << 30)
 #define	MIB2		(1ULL << 21)
 
@@ -137,6 +211,9 @@ extern bool is_pci_device(device_t dev);
 
 /* The stage-2 table covers 512 GiB; one L1 entry per GiB. */
 #define	L1_ENTRIES	512
+
+/* The first GiB entries of the address space are MMIO. */
+#define	MMIO_GIB	2
 
 /*
  * The facts the first version of this module hardcoded.  They are the
@@ -220,7 +297,7 @@ alloc_tbl(size_t size)
 {
 	/* Naturally aligned, zeroed, below the SMMU's 40-bit output size. */
 	return (contigmalloc(size, M_GB10SMMU, M_WAITOK | M_ZERO, 0,
-	    (1ULL << 40) - 1, MAX(size, PAGE_SIZE), 0));
+	    (1ULL << SMMU_OAS_BITS) - 1, MAX(size, PAGE_SIZE), 0));
 }
 
 /*
@@ -597,7 +674,7 @@ cr0_set(uint32_t v)
 	int i;
 
 	wr4(R_CR0, v);
-	for (i = 0; i < 100000; i++) {
+	for (i = 0; i < POLL_TRIES; i++) {
 		if (rd4(R_CR0ACK) == v)
 			return (0);
 		DELAY(1);
@@ -612,8 +689,8 @@ cmd_put(uint64_t w0, uint64_t w1)
 {
 	u_int idx = sc.cmd_prod & ((1u << CMDQ_LOG2) - 1);
 
-	sc.cmdq[idx * 2] = w0;
-	sc.cmdq[idx * 2 + 1] = w1;
+	sc.cmdq[idx * CMD_DWORDS] = w0;
+	sc.cmdq[idx * CMD_DWORDS + 1] = w1;
 	sc.cmd_prod = (sc.cmd_prod + 1) & ((1u << (CMDQ_LOG2 + 1)) - 1);
 }
 
@@ -623,10 +700,10 @@ cmd_flush(void)
 	uint32_t cons;
 	int i;
 
-	cmd_put(0x46, 0);			/* CMD_SYNC, no signal */
+	cmd_put(CMD_SYNC, 0);			/* no signal */
 	wmb();
 	wr4(R_CMDQ_PROD, sc.cmd_prod);
-	for (i = 0; i < 100000; i++) {
+	for (i = 0; i < POLL_TRIES; i++) {
 		cons = rd4(R_CMDQ_CONS);
 		if ((cons & ((1u << (CMDQ_LOG2 + 1)) - 1)) == sc.cmd_prod &&
 		    ((rd4(R_GERROR) ^ rd4(R_GERRORN)) & 1) == 0)
@@ -639,6 +716,18 @@ cmd_flush(void)
 	return (ETIMEDOUT);
 }
 
+static u_int
+evt_type(const uint64_t *e)
+{
+	return ((u_int)(e[0] & EVT_TYPE_MASK));
+}
+
+static u_int
+evt_sid(const uint64_t *e)
+{
+	return ((u_int)(e[0] >> EVT_SID_SHIFT));
+}
+
 static void
 print_event(u_int i)
 {
@@ -648,10 +737,10 @@ print_event(u_int i)
 	    "%#018jx ipa %#018jx raw %016jx %016jx\n", i,
 	    (intmax_t)(sc.saved_t[i] / SBT_1S),
 	    (intmax_t)((sc.saved_t[i] % SBT_1S) / SBT_1US),
-	    (u_int)(e[0] & 0xff), (u_int)(e[0] >> 32),
-	    (e[0] & 0xff) == 0x05 ? "ATS-TREQ" :
-	    (e[1] & (1ULL << 35)) ? "read" : "write",
-	    (e[1] & (1ULL << 39)) ? " S2" : "",
+	    evt_type(e), evt_sid(e),
+	    evt_type(e) == EVT_TYPE_ATS_TREQ ? "ATS-TREQ" :
+	    (e[1] & EVT1_RNW) ? "read" : "write",
+	    (e[1] & EVT1_S2) ? " S2" : "",
 	    (uintmax_t)e[2], (uintmax_t)e[3], (uintmax_t)e[0],
 	    (uintmax_t)e[1]);
 }
@@ -676,13 +765,13 @@ evtq_poll(void *arg)
 	 * before the SMMU wrote it.
 	 */
 	rmb();
-	if ((prod ^ cons) & 0x80000000u)
+	if ((prod ^ cons) & EVTQ_OVFLG)
 		sc.noverflow++;
 	while ((prod & wmask) != (cons & wmask)) {
-		e = &sc.evtq[(cons & imask) * 4];
+		e = &sc.evtq[(cons & imask) * EVT_DWORDS];
 		sc.nevents++;
 		if (sc.nsaved < NSAVED) {
-			memcpy(sc.saved[sc.nsaved], e, 32);
+			memcpy(sc.saved[sc.nsaved], e, EVT_BYTES);
 			sc.saved_t[sc.nsaved] = sbinuptime();
 			sc.nsaved++;
 		}
@@ -694,10 +783,10 @@ evtq_poll(void *arg)
 	 * overwrite them: every read of an entry has to be complete first.
 	 */
 	rmb();
-	if (n != 0 || ((prod ^ rd4(R_EVENTQ_CONS)) & 0x80000000u))
-		wr4(R_EVENTQ_CONS, cons | (prod & 0x80000000u));
+	if (n != 0 || ((prod ^ rd4(R_EVENTQ_CONS)) & EVTQ_OVFLG))
+		wr4(R_EVENTQ_CONS, cons | (prod & EVTQ_OVFLG));
 	/* Print the first few as they arrive; the rest on demand. */
-	while (sc.nprinted < sc.nsaved && sc.nprinted < 48)
+	while (sc.nprinted < sc.nsaved && sc.nprinted < EVENTS_PRINTED_MAX)
 		print_event(sc.nprinted++);
 	if (sc.enabled)
 		callout_schedule(&sc.co, 1);
@@ -808,11 +897,11 @@ build_s2(void)
 		    "memory (or reboot) and load gb10smmu.ko again\n");
 		return (ENOMEM);
 	}
-	if (sc.mode == 2) {
+	if (sc.mode == MODE_IDENTITY) {
 		/* 0-2 GiB is MMIO (the MSI doorbell too): device. */
 		for (i = 0; i < L1_ENTRIES; i++)
 			sc.l1[i] = (i * GIB) | blk |
-			    (i < 2 ? (S2_MEM_DEV | S2_XN) : S2_MEM_WB);
+			    (i < MMIO_GIB ? (S2_MEM_DEV | S2_XN) : S2_MEM_WB);
 		return (0);
 	}
 	if (!sc.rmr)
@@ -918,18 +1007,18 @@ static int
 gb10smmu_tunables(void)
 {
 	sc.rmr = 1;
-	sc.eats = 1;
+	sc.eats = EATS_FULL_ATS;
 	TUNABLE_INT_FETCH("gb10smmu.rmr", &sc.rmr);
 	TUNABLE_INT_FETCH("gb10smmu.eats", &sc.eats);
 	TUNABLE_INT_FETCH("gb10smmu.mode", &sc.mode);
-	if (sc.mode != 1 && sc.mode != 2) {
+	if (sc.mode != MODE_TRAP && sc.mode != MODE_IDENTITY) {
 		printf("gb10smmu: refusing to attach: set "
 		    "gb10smmu.mode=\"2\" in loader.conf before loading "
 		    "gb10smmu.ko (make configure writes it); 1 is the trap "
 		    "mode, 2 the identity mode\n");
 		return (EINVAL);
 	}
-	if (sc.eats < 0 || sc.eats > 2) {
+	if (sc.eats < EATS_ABORT || sc.eats > EATS_MAX) {
 		printf("gb10smmu: refusing to attach: gb10smmu.eats must be "
 		    "0, 1 or 2: fix the value in loader.conf and load the "
 		    "module again\n");
@@ -1100,13 +1189,13 @@ gb10smmu_check_fresh(void)
 		    "leave it alone or unload what enabled it\n");
 		return (EBUSY);
 	}
-	if ((rd4(R_IDR0) & 1) == 0) {
+	if ((rd4(R_IDR0) & IDR0_S2P) == 0) {
 		printf("gb10smmu: the SMMU has no stage 2 translation; not "
 		    "touching it: there is nothing for this module to "
 		    "program\n");
 		return (EBUSY);
 	}
-	if ((rd4(R_IDR1) & (3u << 29)) != 0) {
+	if ((rd4(R_IDR1) & (IDR1_TABLES_PRESET | IDR1_QUEUES_PRESET)) != 0) {
 		printf("gb10smmu: the SMMU has preset tables or queues; not "
 		    "touching it: the module does not take over tables "
 		    "another driver or the firmware programmed\n");
@@ -1158,9 +1247,9 @@ gb10smmu_check_coherent(void)
 static int
 gb10smmu_alloc_tables(void)
 {
-	sc.strtab = alloc_tbl((size_t)64 << STRTAB_LOG2);
+	sc.strtab = alloc_tbl((size_t)(STE_DWORDS * sizeof(uint64_t)) << STRTAB_LOG2);
 	sc.cmdq = alloc_tbl(PAGE_SIZE);
-	sc.evtq = alloc_tbl((size_t)32 << EVTQ_LOG2);
+	sc.evtq = alloc_tbl((size_t)EVT_BYTES << EVTQ_LOG2);
 	if (sc.strtab == NULL || sc.cmdq == NULL || sc.evtq == NULL) {
 		printf("gb10smmu: no memory for the stream table or the "
 		    "queues: refusing to attach; free memory (or reboot) "
@@ -1208,26 +1297,22 @@ gb10smmu_fill_strtab(void)
 	uint64_t ste0, ste1, ste2, ste3;
 	u_long sid;
 
-	ste0 = 1 | (0x6ULL << 1);		/* V, stage-2 translation */
-	ste1 = 1ULL << 44;			/* SHCFG = incoming */
-	ste1 |= (uint64_t)sc.eats << 28;	/* EATS: 0 refuse, 1 full ATS */
-	ste2 = 1 |				/* S2VMID 1 */
-	    (25ULL << 32) |			/* S2T0SZ: the output size */
-	    (1ULL << 38) |			/* S2SL0: start at level 1 */
-	    (1ULL << 40) | (1ULL << 42) |	/* S2IR0/S2OR0: WB */
-	    (3ULL << 44) |			/* S2SH0: inner shareable */
-	    (2ULL << 48) |			/* S2PS: 40 bits */
-	    (1ULL << 51) |			/* S2AA64 */
-	    (1ULL << 58);			/* S2R: record the faults */
-	ste3 = vtophys(sc.l1) & 0x000ffffffffffff0ULL;
+	ste0 = STE0_V | (STE_CONFIG_S2 << STE0_CONFIG_SHIFT);
+	ste1 = STE1_SHCFG_INCOMING;
+	ste1 |= (uint64_t)sc.eats << STE1_EATS_SHIFT;
+	ste2 = STE2_S2VMID |
+	    ((uint64_t)STE2_S2T0SZ_512GIB << STE2_S2T0SZ_SHIFT) |
+	    STE2_S2SL0_L1 | STE2_S2IR0_WB | STE2_S2OR0_WB |
+	    STE2_S2SH0_ISH | STE2_S2PS_40 | STE2_S2AA64 | STE2_S2R;
+	ste3 = vtophys(sc.l1) & STE3_S2TTB_MASK;
 	for (sid = 0; sid < (1u << STRTAB_LOG2); sid++) {
-		uint64_t *s = &sc.strtab[sid * 8];
+		uint64_t *s = &sc.strtab[sid * STE_DWORDS];
 
 		if (sid_is_gpu(sid)) {
 			s[0] = ste0; s[1] = ste1; s[2] = ste2; s[3] = ste3;
 		} else {
-			s[0] = 1 | (0x4ULL << 1);	/* V, bypass */
-			s[1] = 1ULL << 44;
+			s[0] = STE0_V | (STE_CONFIG_BYPASS << STE0_CONFIG_SHIFT);
+			s[1] = STE1_SHCFG_INCOMING;
 		}
 	}
 	wmb();
@@ -1241,15 +1326,19 @@ gb10smmu_program(void)
 {
 	wr4(R_IRQ_CTRL, 0);
 	/* Tables and queues: inner shareable, write-back cacheable. */
-	wr4(R_CR1, (3u << 10) | (1u << 8) | (1u << 6) | (3u << 4) | (1u << 2) |
-	    (1u << 0));
-	wr4(R_CR2, (1u << 2) | (1u << 1));	/* PTM, RECINVSID */
-	wr8(R_STRTAB_BASE, vtophys(sc.strtab) | (1ULL << 62));
+	wr4(R_CR1, (CR1_SH_ISH << CR1_TABLE_SH_SHIFT) |
+	    (CR1_CACHE_WB << CR1_TABLE_OC_SHIFT) |
+	    (CR1_CACHE_WB << CR1_TABLE_IC_SHIFT) |
+	    (CR1_SH_ISH << CR1_QUEUE_SH_SHIFT) |
+	    (CR1_CACHE_WB << CR1_QUEUE_OC_SHIFT) |
+	    (CR1_CACHE_WB << CR1_QUEUE_IC_SHIFT));
+	wr4(R_CR2, CR2_PTM | CR2_RECINVSID);
+	wr8(R_STRTAB_BASE, vtophys(sc.strtab) | BASE_RA);
 	wr4(R_STRTAB_CFG, STRTAB_LOG2);		/* linear */
-	wr8(R_CMDQ_BASE, vtophys(sc.cmdq) | (1ULL << 62) | CMDQ_LOG2);
+	wr8(R_CMDQ_BASE, vtophys(sc.cmdq) | BASE_RA | CMDQ_LOG2);
 	wr4(R_CMDQ_PROD, 0);
 	wr4(R_CMDQ_CONS, 0);
-	wr8(R_EVENTQ_BASE, vtophys(sc.evtq) | (1ULL << 62) | EVTQ_LOG2);
+	wr8(R_EVENTQ_BASE, vtophys(sc.evtq) | BASE_RA | EVTQ_LOG2);
 	wr4(R_EVENTQ_PROD, 0);
 	wr4(R_EVENTQ_CONS, 0);
 }
@@ -1268,8 +1357,8 @@ gb10smmu_enable(void)
 
 	error = cr0_set(CR0_CMDQEN);
 	if (error == 0) {
-		cmd_put(0x04, 31);		/* CMD_CFGI_STE_RANGE, all */
-		cmd_put(0x30, 0);		/* CMD_TLBI_NSNH_ALL */
+		cmd_put(CMD_CFGI_STE_RANGE, CMD_CFGI_RANGE_ALL);
+		cmd_put(CMD_TLBI_NSNH_ALL, 0);
 		error = cmd_flush();
 	}
 	if (error == 0)
@@ -1385,8 +1474,8 @@ gb10smmu_start_held(void)
 	callout_reset(&sc.co, 1, evtq_poll, NULL);
 	printf("gb10smmu: enabled, mode %s%s, %d stream-ID range(s) of the "
 	    "GPU translated, others bypass; strtab %#jx l1 %#jx evtq %#jx\n",
-	    sc.mode == 1 ? "trap" : "identity",
-	    sc.mode == 1 ? (sc.rmr ? " (RMR regions mapped)" : " (nothing "
+	    sc.mode == MODE_TRAP ? "trap" : "identity",
+	    sc.mode == MODE_TRAP ? (sc.rmr ? " (RMR regions mapped)" : " (nothing "
 	    "mapped)") : "", sc.nsid,
 	    (uintmax_t)vtophys(sc.strtab), (uintmax_t)vtophys(sc.l1),
 	    (uintmax_t)vtophys(sc.evtq));

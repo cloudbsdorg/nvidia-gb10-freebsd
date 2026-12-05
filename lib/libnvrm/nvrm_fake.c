@@ -43,6 +43,15 @@
 #include "nvrm_internal.h"
 #include "nvrm_fake.h"
 
+/* Sizes of the fake memory, in the unit they are written in. */
+#define FAKE_KIB(n)	((uint64_t)(n) * 1024)
+#define FAKE_MIB(n)	(FAKE_KIB(n) * 1024)
+/* The longest part of an unknown profile name the refusal repeats. */
+#define PROFILE_NAME_ECHO_MAX	32
+/* A GPU id of the fake backend: the index is above, the profile below. */
+#define FAKE_GPU_ID_INDEX_SHIFT	8
+#define FAKE_GPU_ID_PROFILE_MASK	0xffU
+
 #define NO_REASON	0
 
 typedef struct fake_profile {
@@ -160,10 +169,10 @@ static fake_profile profiles[] = {
 			[NVRM_P_GPC_MASK] = 0x7,
 			[NVRM_P_VRAM_KB] = 16ULL * 1024 * 1024,
 			[NVRM_P_BAR1_KB] = 16ULL * 1024 * 1024,
-			[NVRM_P_MAX_PAGE_SIZE] = 512ULL << 20,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(512),
 			[NVRM_P_MAX_WARPS_PER_MP] = 48,
-			[NVRM_P_VRAM_HEAP] = 16ULL << 20,
-			[NVRM_P_VRAM_FREE] = 12ULL << 20,
+			[NVRM_P_VRAM_HEAP] = FAKE_MIB(16),
+			[NVRM_P_VRAM_FREE] = FAKE_MIB(12),
 			[NVRM_P_CAP_DMABUF] = 1,
 			[NVRM_P_CAP_DISPLAY] = 1,
 		},
@@ -191,7 +200,7 @@ static fake_profile profiles[] = {
 			[NVRM_P_GPC_MASK] = 0x3,
 			[NVRM_P_VRAM_KB] = 0,
 			[NVRM_P_BAR1_KB] = 0,
-			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(2),
 			[NVRM_P_NUMA_NODE] = 0,
 			[NVRM_P_MAX_WARPS_PER_MP] = 48,
 			[NVRM_P_VRAM_HEAP] = 0,
@@ -223,7 +232,7 @@ static fake_profile profiles[] = {
 			[NVRM_P_SM_VERSION] = 0x0a04,
 			[NVRM_P_SM_PER_TPC] = 2,
 			[NVRM_P_GPC_MASK] = 0x1,
-			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(2),
 		},
 		.tpc_mask = { 0x1 },
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000c2",
@@ -246,7 +255,7 @@ static fake_profile profiles[] = {
 			[NVRM_P_GPC_MASK] = 0x1,
 			[NVRM_P_VRAM_KB] = 1024,
 			[NVRM_P_BAR1_KB] = 256 * 1024,
-			[NVRM_P_MAX_PAGE_SIZE] = 64ULL << 10,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_KIB(64),
 		},
 		.tpc_mask = { 0x1 },
 		.uuid = "GPU-00000000-0000-4000-8000-0000000000c3",
@@ -269,7 +278,7 @@ static fake_profile profiles[] = {
 			[NVRM_P_GPC_MASK] = 0x1,
 			[NVRM_P_VRAM_KB] = 0,
 			[NVRM_P_BAR1_KB] = 0,
-			[NVRM_P_MAX_PAGE_SIZE] = 2ULL << 20,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(2),
 			[NVRM_P_MAX_WARPS_PER_MP] = 64,
 			[NVRM_P_VRAM_HEAP] = 0,
 			[NVRM_P_VRAM_FREE] = 0,
@@ -351,10 +360,10 @@ static fake_profile profiles[] = {
 			[NVRM_P_GPC_MASK] = 0x7,
 			[NVRM_P_VRAM_KB] = 16ULL * 1024 * 1024,
 			[NVRM_P_BAR1_KB] = 256 * 1024,
-			[NVRM_P_MAX_PAGE_SIZE] = 512ULL << 20,
+			[NVRM_P_MAX_PAGE_SIZE] = FAKE_MIB(512),
 			[NVRM_P_MAX_WARPS_PER_MP] = 48,
-			[NVRM_P_VRAM_HEAP] = 16ULL << 20,
-			[NVRM_P_VRAM_FREE] = 12ULL << 20,
+			[NVRM_P_VRAM_HEAP] = FAKE_MIB(16),
+			[NVRM_P_VRAM_FREE] = FAKE_MIB(12),
 			[NVRM_P_CAP_DMABUF] = 1,
 			[NVRM_P_CAP_DISPLAY] = 1,
 			[NVRM_P_CAP_OS_DEVICE_WC] = 1,
@@ -583,7 +592,7 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 			profile_names(known, sizeof(known));
 			snprintf(err, errlen, "fake backend: unknown profile "
 			    "\"%.*s\" in NVRM_FAKE_PROFILE; exact names: %s",
-			    (int)(len > 32 ? 32 : len), p, known);
+			    (int)(len > PROFILE_NAME_ECHO_MAX ? PROFILE_NAME_ECHO_MAX : len), p, known);
 			free(be);
 			return (NVRM_E_INVAL);
 		}
@@ -648,7 +657,7 @@ fake_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max, unsigned *n,
 	if (strcmp(be->fail, "nogpu") == 0)
 		return (NVRM_OK);
 	for (i = 0; i < be->nprofiles && i < max; i++)
-		ids[(*n)++] = ((i + 1) << 8) | (uint32_t)(be->sel[i] - profiles);
+		ids[(*n)++] = ((i + 1) << FAKE_GPU_ID_INDEX_SHIFT) | (uint32_t)(be->sel[i] - profiles);
 	return (NVRM_OK);
 }
 
@@ -670,7 +679,7 @@ fake_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpu, char *err,
 	}
 	g->be = be;
 	g->id = id;
-	g->p = &profiles[id & 0xff];
+	g->p = &profiles[id & FAKE_GPU_ID_PROFILE_MASK];
 	*gpu = g;
 	return (NVRM_OK);
 }

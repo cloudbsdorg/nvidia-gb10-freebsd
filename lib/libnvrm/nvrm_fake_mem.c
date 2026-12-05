@@ -47,10 +47,14 @@
 #include "nvrm_internal.h"
 #include "nvrm_fake.h"
 
-#define FAKE_VRAM_MAX	(64ULL << 20)
-#define FAKE_SYS_BYTES	(256ULL << 20)
+#define FAKE_VRAM_MAX	(64ULL * 1024 * 1024)
+#define FAKE_SYS_BYTES	(256ULL * 1024 * 1024)
 #define FAKE_VA_BASE	0x10000ULL
-#define FAKE_VA_END	(1ULL << 49)
+/* The fake address space is 49 bits. */
+#define FAKE_VA_BITS	49
+#define FAKE_VA_END	(1ULL << FAKE_VA_BITS)
+/* The widest access (bytes) the CPU makes to device memory. */
+#define ACCESS_MAX_WIDTH ((unsigned)sizeof(uint64_t))
 #define EXPORT_MAGIC	0x6e76726d65787030ULL
 
 typedef struct fake_obj {
@@ -844,7 +848,7 @@ fk_cpu_access(int attr, const volatile void *p, unsigned w, int write)
 	n_checked++;
 	if (attr != NVRM_ATTR_DEVICE)
 		return (0);
-	if (w == 0 || w > 8 || (w & (w - 1)) != 0 ||
+	if (w == 0 || w > ACCESS_MAX_WIDTH || (w & (w - 1)) != 0 ||
 	    ((uintptr_t)p & (w - 1)) != 0) {
 		n_traps++;
 		return (-1);

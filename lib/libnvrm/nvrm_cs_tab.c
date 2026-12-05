@@ -82,9 +82,9 @@ build_qmd_v5(const nvrm_compute_desc *k, uint32_t *q)
 	nvrm_qmd_set(q, NVRM_QMD_F_QMD_GROUP_ID, NVRM_QMD_GROUP_ID);
 	/* the program and the shape of a block and of the grid */
 	nvrm_qmd_set(q, NVRM_QMD_F_PROGRAM_ADDRESS_LOWER,
-	    (k->code_va >> NVRM_QMD_PROGRAM_SHIFT) & 0xffffffffULL);
+	    (k->code_va >> NVRM_QMD_PROGRAM_SHIFT) & NVRM_WORD_MASK);
 	nvrm_qmd_set(q, NVRM_QMD_F_PROGRAM_ADDRESS_UPPER,
-	    k->code_va >> (NVRM_QMD_PROGRAM_SHIFT + 32));
+	    k->code_va >> (NVRM_QMD_PROGRAM_SHIFT + NVRM_WORD_BITS));
 	nvrm_qmd_set(q, NVRM_QMD_F_THREADS_X, k->block[0]);
 	nvrm_qmd_set(q, NVRM_QMD_F_THREADS_Y, k->block[1]);
 	nvrm_qmd_set(q, NVRM_QMD_F_THREADS_Z, k->block[2]);
@@ -122,8 +122,8 @@ build_qmd_v5(const nvrm_compute_desc *k, uint32_t *q)
 		uint64_t a = c->va >> NVRM_QMD_CBUF_ADDR_SHIFT;
 
 		nvrm_qmd_set(q, NVRM_QMD_CBUF_ADDR_LOWER(c->index),
-		    a & 0xffffffffULL);
-		nvrm_qmd_set(q, NVRM_QMD_CBUF_ADDR_UPPER(c->index), a >> 32);
+		    a & NVRM_WORD_MASK);
+		nvrm_qmd_set(q, NVRM_QMD_CBUF_ADDR_UPPER(c->index), a >> NVRM_WORD_BITS);
 		nvrm_qmd_set(q, NVRM_QMD_CBUF_SIZE(c->index),
 		    c->size >> NVRM_QMD_CBUF_SIZE_SHIFT);
 		nvrm_qmd_set(q, NVRM_QMD_CBUF_VALID(c->index), 1);
@@ -142,14 +142,14 @@ launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
 
 	w[n++] = nvrm_method_header(s, NVRM_MTHD_SET_OBJECT, 1,
 	    NVRM_MTHD_OP_INC);
-	w[n++] = cls & 0xffffU;			/* CLASS_ID 15:0, ENGINE_ID 0 */
+	w[n++] = cls & NVRM_SET_OBJECT_CLASS_MASK;	/* ENGINE_ID 0 */
 	w[n++] = nvrm_method_header(s, NVRM_CMTHD_SHARED_WINDOW_A, 2,
 	    NVRM_MTHD_OP_INC);
-	w[n++] = (uint32_t)(NVRM_SHARED_WINDOW_BASE >> 32);
+	w[n++] = (uint32_t)(NVRM_SHARED_WINDOW_BASE >> NVRM_WORD_BITS);
 	w[n++] = (uint32_t)NVRM_SHARED_WINDOW_BASE;
 	w[n++] = nvrm_method_header(s, NVRM_CMTHD_LOCAL_WINDOW_A, 2,
 	    NVRM_MTHD_OP_INC);
-	w[n++] = (uint32_t)(NVRM_LOCAL_WINDOW_BASE >> 32);
+	w[n++] = (uint32_t)(NVRM_LOCAL_WINDOW_BASE >> NVRM_WORD_BITS);
 	w[n++] = (uint32_t)NVRM_LOCAL_WINDOW_BASE;
 	/* The caches of the shader cores are keyed by address, not by what the
 	 * memory holds.  Code written where other code ran (a kernel destroyed,
@@ -168,7 +168,7 @@ launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
 	w[n++] = nvrm_method_immd(s, NVRM_CMTHD_INVALIDATE_SKED_CACHES, 0);
 	w[n++] = nvrm_method_header(s, NVRM_CMTHD_SEND_PCAS_A, 1,
 	    NVRM_MTHD_OP_INC);
-	w[n++] = (uint32_t)(qmd_va >> 8);
+	w[n++] = (uint32_t)(qmd_va >> NVRM_PCAS_QMD_SHIFT);
 	w[n++] = nvrm_method_immd(s, NVRM_CMTHD_SEND_SIGNALING_PCAS2_B,
 	    NVRM_PCAS_INVALIDATE_COPY_SCHEDULE);
 	w[n++] = nvrm_method_immd(s, NVRM_CMTHD_WAIT_FOR_IDLE, 0);

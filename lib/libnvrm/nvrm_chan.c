@@ -78,7 +78,7 @@ now_ns(void)
 	struct timespec ts;
 
 	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+	return ((uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec);
 }
 
 static uint64_t
@@ -164,8 +164,8 @@ wait_turn(nvrm_chan *ch, uint64_t deadline)
 	if (deadline == UINT64_MAX)
 		(void)pthread_cond_wait(&ch->turn, &ch->lock);
 	else {
-		ts.tv_sec = (time_t)(deadline / 1000000000ULL);
-		ts.tv_nsec = (long)(deadline % 1000000000ULL);
+		ts.tv_sec = (time_t)(deadline / NVRM_NSEC_PER_SEC);
+		ts.tv_nsec = (long)(deadline % NVRM_NSEC_PER_SEC);
 		(void)pthread_cond_timedwait(&ch->turn, &ch->lock, &ts);
 	}
 	return (NVRM_OK);

@@ -81,13 +81,27 @@ skip_space(scan *sc)
 	}
 }
 
+/* The largest .align a declaration may ask for, in bytes. */
+#define ALIGN_MAX 4096
+/* The most a .maxntid or .reqntid dimension may be. */
+#define NTID_DIM_MAX 65535
+/* .maxntid and .reqntid name up to three dimensions: x, y, z. */
+#define NTID_DIMS 3
+/* The most elements a declared array may have. */
+#define ARRAY_COUNT_MAX (1UL << 31)
+/* The two characters of a comment delimiter: slash-slash, slash-star, star-slash. */
+#define COMMENT_DELIM_LEN 2
+/* The pointer widths PTX has: only 64 is supported. */
+#define PTX_ADDR_BITS_32 32
+#define PTX_ADDR_BITS_64 64
+
 /* Skip one comment if one starts here: 1 skipped, 0 none, -1 not closed. */
 static int
 skip_comment(scan *sc)
 {
 	unsigned start = sc->line;
 
-	if (sc->end - sc->p < 2 || sc->p[0] != '/')
+	if (sc->end - sc->p < COMMENT_DELIM_LEN || sc->p[0] != '/')
 		return (0);
 	if (sc->p[1] == '/') {
 		while (sc->p < sc->end && *sc->p != '\n')
@@ -96,15 +110,15 @@ skip_comment(scan *sc)
 	}
 	if (sc->p[1] != '*')
 		return (0);
-	sc->p += 2;
-	while (sc->end - sc->p >= 2 && !(sc->p[0] == '*' && sc->p[1] == '/')) {
+	sc->p += COMMENT_DELIM_LEN;
+	while (sc->end - sc->p >= COMMENT_DELIM_LEN && !(sc->p[0] == '*' && sc->p[1] == '/')) {
 		if (*sc->p == '\n')
 			sc->line++;
 		sc->p++;
 	}
-	if (sc->end - sc->p < 2)
+	if (sc->end - sc->p < COMMENT_DELIM_LEN)
 		return (fail(sc, start, "a comment is not closed"));
-	sc->p += 2;
+	sc->p += COMMENT_DELIM_LEN;
 	return (1);
 }
 
@@ -252,7 +266,7 @@ read_align(scan *sc, decl *d)
 
 	if (next_token(sc, &t) != 0)
 		return (-1);
-	if (parse_uint(&t, &v) != 0 || v == 0 || v > 4096 ||
+	if (parse_uint(&t, &v) != 0 || v == 0 || v > ALIGN_MAX ||
 	    (v & (v - 1)) != 0)
 		return (fail(sc, t.line, "the .align value is not a power of "
 		    "two"));
@@ -319,7 +333,7 @@ read_array(scan *sc, decl *d, token *t)
 		d->unsized = 1;
 	} else {
 		if (parse_uint(t, &d->count) != 0 || d->count == 0 ||
-		    d->count > (1UL << 31))
+		    d->count > ARRAY_COUNT_MAX)
 			return (fail(sc, t->line, "the array size is not a "
 			    "number in range"));
 		if (next_token(sc, t) != 0)
@@ -433,13 +447,13 @@ static int
 parse_ntid(scan *sc, cuda_ptx_entry *entry, token *t, int exact)
 {
 	unsigned long prod = 1, v;
-	unsigned dims[3] = { 1, 1, 1 };
+	unsigned dims[NTID_DIMS] = { 1, 1, 1 };
 	int n = 0;
 
 	do {
 		if (next_token(sc, t) != 0)
 			return (-1);
-		if (parse_uint(t, &v) != 0 || v == 0 || v > 65535)
+		if (parse_uint(t, &v) != 0 || v == 0 || v > NTID_DIM_MAX)
 			return (fail(sc, t->line, "a thread count is not a "
 			    "number in range"));
 		prod *= v;
@@ -447,12 +461,12 @@ parse_ntid(scan *sc, cuda_ptx_entry *entry, token *t, int exact)
 		n++;
 		if (next_token(sc, t) != 0)
 			return (-1);
-	} while (t->punct == ',' && n < 3);
+	} while (t->punct == ',' && n < NTID_DIMS);
 	if (exact) {
 		memcpy(entry->req_block, dims, sizeof(dims));
 		entry->have_req = 1;
 	} else {
-		entry->max_threads = prod > 0xffffffffUL ? 0xffffffffU :
+		entry->max_threads = prod > UINT32_MAX ? UINT32_MAX :
 		    (unsigned)prod;
 	}
 	return (0);
@@ -500,7 +514,7 @@ body_shared(scan *sc, cuda_ptx_entry *entry)
 		return (-1);
 	if (d.unsized || d.extern_)
 		return (0);
-	if (d.count > (1UL << 30) / d.elem)
+	if (d.count > SHARED_TOTAL_MAX / d.elem)
 		return (fail(sc, endt.line, "the shared array %s is too "
 		    "large", d.name));
 	if (d.align == 0)
@@ -730,9 +744,9 @@ dir_address_size(scan *sc, module_state *st)
 	(void)st;
 	if (next_token(sc, &t) != 0)
 		return (-1);
-	if (parse_uint(&t, &v) != 0 || (v != 32 && v != 64))
+	if (parse_uint(&t, &v) != 0 || (v != PTX_ADDR_BITS_32 && v != PTX_ADDR_BITS_64))
 		return (fail(sc, t.line, "the address size is not 32 or 64"));
-	if (v != 64)
+	if (v != PTX_ADDR_BITS_64)
 		return (fail(sc, t.line, "only 64-bit PTX is supported"));
 	return (0);
 }
