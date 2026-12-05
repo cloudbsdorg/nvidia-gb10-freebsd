@@ -23,10 +23,15 @@ version_invalid(cuda_native_version *version, const char *reason)
 	return (-1);
 }
 
+/* A version has major, minor and patch: one to three numeric components. */
+#define VERSION_PARTS_MAX	3
+/* A suffix is a '-' or '+' and at least one more character. */
+#define VERSION_SUFFIX_MIN	2
+
 int
 cuda_version_parse(cuda_native_version *version, const char *raw)
 {
-	uint32_t parts[3] = { 0, 0, 0 };
+	uint32_t parts[VERSION_PARTS_MAX] = { 0, 0, 0 };
 	const char *cursor, *suffix;
 	size_t length, suffix_length;
 	unsigned part;
@@ -65,7 +70,7 @@ cuda_version_parse(cuda_native_version *version, const char *raw)
 			break;
 		if (*cursor == '-' || *cursor == '+')
 			break;
-		if (*cursor != '.' || part == 3)
+		if (*cursor != '.' || part == VERSION_PARTS_MAX)
 			return (version_invalid(version,
 			    "version must have one to three numeric components"));
 		cursor++;
@@ -76,7 +81,7 @@ cuda_version_parse(cuda_native_version *version, const char *raw)
 		if (*suffix != '-' && *suffix != '+')
 			return (version_invalid(version, "invalid version suffix"));
 		suffix_length = strlen(suffix);
-		if (suffix_length < 2 || suffix_length >= sizeof(version->suffix))
+		if (suffix_length < VERSION_SUFFIX_MIN || suffix_length >= sizeof(version->suffix))
 			return (version_invalid(version, "invalid version suffix"));
 		memcpy(version->suffix, suffix, suffix_length + 1);
 	}
@@ -95,11 +100,11 @@ cuda_version_make(cuda_native_version *version, uint32_t major, uint32_t minor,
 	char raw[64];
 	int length;
 
-	if (version == NULL || parts == 0 || parts > 3)
+	if (version == NULL || parts == 0 || parts > VERSION_PARTS_MAX)
 		return (-1);
 	if (parts == 1)
 		length = snprintf(raw, sizeof(raw), "%" PRIu32, major);
-	else if (parts == 2)
+	else if (parts == VERSION_PARTS_MAX - 1)
 		length = snprintf(raw, sizeof(raw), "%" PRIu32 ".%" PRIu32,
 		    major, minor);
 	else

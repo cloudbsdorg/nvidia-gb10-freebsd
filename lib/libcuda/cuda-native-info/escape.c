@@ -36,6 +36,35 @@ is_control_code(uint32_t code)
 	return (0);
 }
 
+/*
+ * UTF-8 (RFC 3629): the first byte says how long the sequence is and holds
+ * its first bits; every other byte is 10xxxxxx and holds six more.
+ */
+#define UTF8_NON_ASCII		0x80	/* first byte >= this: not ASCII */
+#define UTF8_LEAD2_MIN		0xc2	/* 110xxxxx (c0 and c1 are overlong) */
+#define UTF8_LEAD2_MAX		0xdf
+#define UTF8_LEAD2_PAYLOAD	0x1f
+#define UTF8_LEAD3_MIN		0xe0	/* 1110xxxx */
+#define UTF8_LEAD3_MAX		0xef
+#define UTF8_LEAD3_PAYLOAD	0x0f
+#define UTF8_LEAD4_MIN		0xf0	/* 11110xxx (above f4 is past U+10FFFF) */
+#define UTF8_LEAD4_MAX		0xf4
+#define UTF8_LEAD4_PAYLOAD	0x07
+#define UTF8_LEN2		2
+#define UTF8_LEN3		3
+#define UTF8_LEN4		4
+/* The smallest code point each length may encode (shorter is overlong). */
+#define UTF8_MIN2		0x80
+#define UTF8_MIN3		0x800
+#define UTF8_MIN4		0x10000
+#define UTF8_CONT_MASK		0xc0	/* a continuation byte is 10xxxxxx */
+#define UTF8_CONT_TAG		0x80
+#define UTF8_CONT_PAYLOAD	0x3f
+#define UTF8_CONT_BITS		6
+#define UNICODE_MAX		0x10ffff
+#define UTF16_SURROGATE_MIN	0xd800	/* not characters */
+#define UTF16_SURROGATE_MAX	0xdfff
+
 /* The length of the UTF-8 sequence at p, and the code point it encodes.  A
  * zero length means the bytes are not a valid sequence.  The decoder reads
  * no byte past the available ones: a sequence that the buffer ends in the
@@ -49,18 +78,18 @@ utf8_decode(const unsigned char *p, size_t available, uint32_t *code)
 
 	if (available == 0)
 		return (0);
-	if (p[0] >= 0xc2 && p[0] <= 0xdf) {
-		length = 2;
-		*code = p[0] & 0x1f;
-		minimum = 0x80;
-	} else if (p[0] >= 0xe0 && p[0] <= 0xef) {
-		length = 3;
-		*code = p[0] & 0x0f;
-		minimum = 0x800;
-	} else if (p[0] >= 0xf0 && p[0] <= 0xf4) {
-		length = 4;
-		*code = p[0] & 0x07;
-		minimum = 0x10000;
+	if (p[0] >= UTF8_LEAD2_MIN && p[0] <= UTF8_LEAD2_MAX) {
+		length = UTF8_LEN2;
+		*code = p[0] & UTF8_LEAD2_PAYLOAD;
+		minimum = UTF8_MIN2;
+	} else if (p[0] >= UTF8_LEAD3_MIN && p[0] <= UTF8_LEAD3_MAX) {
+		length = UTF8_LEN3;
+		*code = p[0] & UTF8_LEAD3_PAYLOAD;
+		minimum = UTF8_MIN3;
+	} else if (p[0] >= UTF8_LEAD4_MIN && p[0] <= UTF8_LEAD4_MAX) {
+		length = UTF8_LEN4;
+		*code = p[0] & UTF8_LEAD4_PAYLOAD;
+		minimum = UTF8_MIN4;
 	} else {
 		return (0);
 	}
@@ -71,12 +100,12 @@ utf8_decode(const unsigned char *p, size_t available, uint32_t *code)
 		return (0);
 	/* Time: O(sequence length), at most four bytes; Space: O(1). */
 	for (i = 1; i < length; i++) {
-		if ((p[i] & 0xc0) != 0x80)
+		if ((p[i] & UTF8_CONT_MASK) != UTF8_CONT_TAG)
 			return (0);
-		*code = (*code << 6) | (p[i] & 0x3f);
+		*code = (*code << UTF8_CONT_BITS) | (p[i] & UTF8_CONT_PAYLOAD);
 	}
-	if (*code < minimum || *code > 0x10ffff ||
-	    (*code >= 0xd800 && *code <= 0xdfff))
+	if (*code < minimum || *code > UNICODE_MAX ||
+	    (*code >= UTF16_SURROGATE_MIN && *code <= UTF16_SURROGATE_MAX))
 		return (0);
 	return (length);
 }
@@ -121,7 +150,7 @@ escape_bytes(escape_sink *sink, const char *text, size_t length)
 
 	/* Time: O(length); Space: O(1). */
 	for (i = 0; i < length; i++) {
-		if (p[i] >= 0x80) {
+		if (p[i] >= UTF8_NON_ASCII) {
 			used = utf8_decode(p + i, length - i, &code);
 			if (used == 0) {
 				/* A byte that is not part of a valid UTF-8
