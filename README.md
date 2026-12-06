@@ -1034,10 +1034,12 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
 | `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display) and `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) |
+| `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
+| `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
 
 ## RM client ownership for nvidia-uvm
@@ -1180,6 +1182,25 @@ until the first package release. A context is not thread-safe, and a forked chil
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
+
+Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
+them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in
+its own directory, named once in a `.def` file. (The fake backend's made-up profiles are still in `nvrm_fake.c`.)
+
+| Domain | Files |
+|---|---|
+| core: backends, enumeration, the device model, JSON | `nvrm.c`, `nvrm_fields.c`, `nvrm_json.c`, `nvrm_names.c`, `nvrm_cap.c`, `nvrm_owner.c` |
+| memory core (client, VA, objects, GPU and CPU mappings, sharing, the attribute rule) | `nvrm_mem_*.c`, `nvrm_va.c`; the contract is in `nvrm_mem_priv.h` |
+| RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
+| fake backend (profiles, channels, the software GPU memory model, semaphores) | `nvrm_fake*.c` |
+| channels, compute, semaphores and events, monitor | `nvrm_chan.c`, `nvrm_compute.c`, `nvrm_cs.c`, `nvrm_sem.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
+| chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
+| platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
+
+To add a chip family: its directory `chips/<family>/<family>.c` with one `NVRM_CHIP_DEFINE`, and one line in
+`chips/nvrm_chips.def`, newest family first. To add a platform: `platform/<arch>/nvrm_platform_<arch>.c` and one line
+in `platform/nvrm_platforms.def`. Nothing in the framework changes. `tests/libnvrm/chip_test.c` registers a made-up chip
+(`tests/libnvrm/fixtures/`) through the same call the built-in chips use.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and

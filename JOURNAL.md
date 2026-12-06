@@ -1424,3 +1424,28 @@ claims a fake success; both were red for the reviewed reason.
   branch no test can reach and the 100% gate refuses it); defer_release has the guards (a caller can reach it).
 - Resume point: run `sh tests/libnvrm_test.sh` (OGKM set), fix what it says, the other suites by name against main,
   the commit gate (review-and-record, tag 2438-fix), commit, report. Do not push.
+
+## libnvrm domain layout (F1 of the domain-layout audit), branch agent/libnvrm-domain-layout, #2438
+Rules: domain-layout: "Three axes, in this order: framework / domain / platform. Framework: matching, decision,
+registration, words, sysctl plumbing. It holds no vendor, product, board or erratum name ... Platform data: its own
+directory ... never a row inside a generic table. One registration point per platform. Size budget: one concern per
+file ... Names say the domain, never the provenance." named-values: "Name every meaningful value: an enum for codes,
+states, modes, reasons and tri-states; a named constant for widths, masks, shifts, limits and sizes. Interfaces people
+read use words, one value per knob, with a <knob>_values entry ... No vendor erratum or ticket numbers as identifiers."
+Done, one commit each (suite per commit: mutants limited to the files of the commit, full counts in the messages):
+suite finds the library sources and four stale mutants re-aimed; nvrm_mem.c split (+ contract in the private header);
+mutant copy keeps the tree; chip registry (chips/<family>/, nvrm_chip.[ch], chips/nvrm_chips.def); nvrm_rm_mem.c,
+nvrm_fake_mem.c and nvrm_rm.c split; channel classes, usermode class and the QMD 5.0 layout in the chips
+(chips/shared/); host attribute rule in platform/<arch>/; made-up chip fixture + registry test + registry hardening;
+README layout rows and a nvrm(7) FILES section.
+Checks used: the dump of the family rows, compute capabilities and chipset names is byte-identical to main's
+(tool dump_table.c); nvrm-info for every fake profile (--json, --jsonl, text, --schema) identical; nm of
+libnvrm.so.1 global symbols identical; compute_test 1906, chan_test 201642, mem_test 1500, core_test 3150 checks as on main.
+Not done: fake profiles out of the shipped library (nvrm_fake.c, 966 lines, still carries them; gpu_smi_test.sh,
+libcuda_test.sh and most of libnvrm_test.sh use them through the shipped library, so they need a fixtures object
+linked into test builds of nvrm-info and gpu-smi); splitting the other files over the budget (nvrm_chan.c, nvrm.c,
+nvrm_compute.c, nvrm_fake_chan.c, nvrm_rm_chan.c, nvrm_json.c, nvrm_sem.c, nvrm_internal.h, include/nvrm/nvrm.h,
+nvrm_monitor_json.c) and the tests over 500 lines; the cosmetic follow-ups listed as Review-open in the split commits
+(comments the splits cut, SYS macro, per-file constants, include discipline); the full suite on the final tree.
+Resume point: run `GB10_WORK=<work> sh tests/libnvrm_test.sh` (full, ~30 min) on the branch tip and compare with the
+baseline (852 ok, 4 FAILED of main, the four fixed in the first commit); then the Review-open follow-ups, then the fake profiles.

@@ -356,6 +356,30 @@ and reports them with the source
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
 and this schema is minor 8 of it.
+.Sh FILES
+The sources of the library are sorted by domain.
+The core, the registries and the lookups are in the top directory of
+.Pa lib/libnvrm
+and name no chip and no architecture.
+The data that differs is one directory per chip family and one per host
+platform, each named once in a registry file.
+.Bl -tag -width ".Pa platform/<arch>/"
+.It Pa chips/<family>/
+The family rows, the compute capabilities, the chipset names, the channel
+classes and the launch row of one chip family, and
+.Pa chips/nvrm_chips.def ,
+which lists the families, newest first.
+.It Pa chips/shared/
+What several chip families share.
+.It Pa platform/<arch>/
+What differs by host CPU architecture, the memory attribute of a CPU mapping
+of video memory, and
+.Pa platform/nvrm_platforms.def ,
+which lists the platforms.
+.El
+.Pp
+A chip family or a platform is added by its directory and one line in the
+registry file.
 .Sh SEE ALSO
 .Xr cap_enter 2 ,
 .Xr nvrm 3 ,
