@@ -7,7 +7,7 @@
 # usage: build-probes.sh LIBDIR OUTDIR [PROBE...]
 #   LIBDIR   the directory holding libnvrm.so.1 (the library the probe is built against)
 #   OUTDIR   where the probes are written
-#   PROBE    the name of a probe to build (default: mem_probe and chan_probe); the source is
+#   PROBE    the name of a probe to build (default: mem_probe, chan_probe and launch_probe); the source is
 #            $REPO/tests/libnvrm/<probe>.c
 #
 # The compile line is the one of tests/libnvrm_test.sh: the same flags, the same library, the same
@@ -36,7 +36,7 @@ OUTDIR=$2
 shift 2
 [ -d "$LIBDIR" ] || { echo "build-probes.sh: $LIBDIR is not a directory" >&2; usage; }
 [ -n "$OUTDIR" ] || usage
-[ $# -gt 0 ] || set -- mem_probe chan_probe
+[ $# -gt 0 ] || set -- mem_probe chan_probe launch_probe
 
 mkdir -p "$OUTDIR" || { echo "build-probes.sh: $OUTDIR cannot be made" >&2; exit 1; }
 

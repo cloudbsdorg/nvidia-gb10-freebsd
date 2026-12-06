@@ -15,23 +15,91 @@ Consumers use the abstract and class members only.
 .Bl -tag -width "board decorators"
 .It abstract device
 Identity: PCI location and identifiers, subsystem identifiers, RM GPU id, UUID.
+The RM backend takes the PCI function from the bus driver, because no RM
+control returns it and the card list leaves it unset.
+It reads the
+.Va %location
+of each
+.Va dev.nvidia.N
+unit and uses the function of the one unit at the card's domain, bus and slot.
+The driver attaches under
+.Xr vgapci 4 ,
+so the unit's own location is empty and the location is on its parent.
+A unit with an empty location is therefore asked for its parent.
+No further parent is followed.
+To see what the library saw, run
+.Dl sysctl dev.nvidia dev.vgapci
+.Pp
+The function is unavailable with reason
+.Li os_not_reported
+when no unit is at that location, or a unit has no location and no parent
+and nothing else matches.
+It is unavailable with reason
+.Li value_unusable
+when two units are at that location, when a unit with no location and no
+parent sits beside a lone match, or when the library cannot place a unit:
+a location or parent that cannot be read, a location with no
+.Li dbsf=
+field or one that is not four numbers, a parent that is not named like a
+device, or a parent with no location (a location two parents up is not
+looked for).
+Such a unit may be the GPU or a second function at its slot.
+Make sure exactly one unit sits at the card's slot and compare its location,
+or its parent's, with the card.
 .It class
 What any compute or graphics GPU reports: architecture, implementation, chip
 id, raw RM SM version and compute capability, GPC, TPC and SM counts, the class
 list, memory sizes, page sizes and the capability flags.
 .It family
-Values only a generation table knows, selected by the pair of GPFIFO and
-compute classes the GPU lists: family name, the channel, compute, 3D and copy
-classes and the page size candidates.
+Values only a chip family table knows, selected by the pair of GPFIFO and
+compute classes the GPU lists: family name, the channel, compute, 3D, copy,
+2D, memory-to-memory and video decode classes, the thread blocks a
+multiprocessor holds, the shared memory, and the page size candidates.
+The family name is a chip family, and the same name the driver publishes:
+.Dq GB20x ,
+.Dq GB10x ,
+.Dq GH100 ,
+.Dq AD10x ,
+.Dq GA10x
+or
+.Dq TU10x .
+Those are the values the JSON schema pins.
 A GPU the table does not know is still described; the family values are then
 unavailable with the reason
 .Li family_unknown .
-The library core names no chip.
+The library core names no chip, and a family is named after its chip family
+(GA10x, AD10x, GB10x, GB20x and the like), never after an architecture.
 .It board decorators
 Entries keyed by PCI subsystem identifiers that only add or override options.
 A decorator never decides whether a GPU is supported.
 None exists yet: none is added without a real board that needs it.
 .El
+.Ss The device and its engine
+The marketing name of the GPU is in
+.Li device_name ,
+and the name of the chipset in
+.Li chipset_name ;
+the chipset is what the architecture and the implementation identify, and the
+family is the group of chipsets the chip family table knows.
+.Li mp_per_tpc
+is the number of multiprocessors of a TPC,
+.Li max_warps_per_mp
+the number of warps a multiprocessor holds, and
+.Li max_blocks_per_mp
+the number of thread blocks it holds.
+.Li nc_flush_granularity
+is the granularity a flush to the GPU must use, in bytes: the host's cache
+line size, or the host page size when the cache line size is not reported.
+The zcull members hold what the graphics engine needs to place a surface:
+the width and height alignment in pixels, the number of aliquots the GPU has,
+the bytes one aliquot takes, and the sizes of the region and the subregion
+headers.
+The video memory in use is in
+.Li vram_used ,
+and the video memory still free in
+.Li vram_free ;
+the free memory is what the RM reports and the used memory is the difference
+between the heap and the free memory.
 .Ss Availability
 Every value is available, or carries a reason identifier and a source:
 .Li rm ,
@@ -81,9 +149,11 @@ the RM reports the control is not supported on this GPU.
 .It Li os_not_reported
 the OS layer does not report the value.
 .It Li family_unknown
-the GPU matched no row of the generation table (the family is unknown).
+the GPU matched no row of the chip family table (the family is unknown).
 .It Li family_has_no_class
 the family is known and has no class of this kind.
+.It Li family_has_no_value
+the family is known but has no value of this kind.
 .It Li input_unavailable
 a value this one is computed from is unavailable.
 .It Li no_numa_node
@@ -101,6 +171,10 @@ device, or exceeds what the library can count).
 a version string has no readable numeric scheme or exceeds the parser bounds.
 .It Li version_inconsistent
 the kernel module version sysctls disagree with its version string.
+.It Li no_sample
+the provider has no sample of the value yet.
+.It Li no_control
+the provider has no control that reports the value.
 .El
 .Ss Capabilities
 A fixed, indexed set of flags; the index is stable and new flags are only
@@ -212,11 +286,17 @@ submits ordered GPFIFO work, reports progress through a semaphore, and isolates
 a dead channel from the other channels of its client.
 .Ss JSON
 Schema
-.Li nvrm-info/1 ,
-minor 3;
+.Li nvrm-info/2 ,
+minor 7;
 documents name it in the
 .Li schema
 member.
+Major 2 names the chip family of a GPU by its chip family (GB20x, GB10x,
+GH100, AD10x, GA10x, TU10x) and pins those names; the documents of major 1,
+which carry the older generation names, are described by
+.Pa nvrm-info-1.schema.json .
+The minor counts the revisions of the interface: the identifiers of the
+schema have their own baseline and keep their numbers.
 Document and header records have a
 .Li versions
 object whose members preserve each version string and, when available, expose
@@ -240,9 +320,24 @@ Minor 3 added the channel error codes
 .Dq timeout
 and
 .Dq channel_lost .
+Minor 5 added the error code
+.Dq nothing_to_report ,
+which the library returns when a client asks for the parameters of a channel
+allocation it has not submitted.
+Minor 6 added the device information for a Vulkan driver (the names, the
+multiprocessor limits, the 2D, memory-to-memory and video classes, the
+shared memory, the zcull values and the video memory in use) and the reason
+.Dq family_has_no_value ,
+and the PCI function of a device read from the bus driver.
+Minor 7 added the reasons
+.Dq no_sample
+and
+.Dq no_control ,
+which the monitor uses for a value the provider has no sample of yet and for a
+value no control of the provider reports.
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
-and this schema is minor 3 of it.
+and this schema is minor 7 of it.
 .Sh SEE ALSO
 .Xr cap_enter 2 ,
 .Xr nvrm 3 ,

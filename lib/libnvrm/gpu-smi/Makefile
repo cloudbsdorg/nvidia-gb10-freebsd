@@ -1,0 +1,30 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# gpu-smi, and the schema drift check: the build fails when the committed
+# schema is not what the library generates from its monitor field table.
+
+PROG=		gpu-smi
+BINDIR?=	/usr/sbin
+SRCS=		gpu-smi.c nvrm_tool.c
+.PATH:		${.CURDIR}/../tool
+MAN=		gpu-smi.8
+LIBNVRM_OBJ?=	${.CURDIR}/..
+CFLAGS+=	-I${.CURDIR}/../include -I${.CURDIR}/../tool -std=gnu11 -Wall -Wextra -Werror
+LDFLAGS+=	-L${LIBNVRM_OBJ}
+LDADD=		-lnvrm
+DPADD=		${LIBNVRM_OBJ}/libnvrm.a
+SCHEMA=		${.CURDIR}/../schema/gpu-smi-v1.schema.json
+
+FILES=		${SCHEMA}
+FILESDIR=	${SHAREDIR}/nvrm/schema
+
+all: schema-check
+schema-check: ${PROG}
+	@LD_LIBRARY_PATH=${LIBNVRM_OBJ} ./${PROG} --schema | cmp -s - ${SCHEMA} || \
+	    { echo "gpu-smi: schema drift: ${SCHEMA} is not what the" \
+	    "library generates (make regen-schema)"; exit 1; }
+regen-schema: ${PROG}
+	LD_LIBRARY_PATH=${LIBNVRM_OBJ} ./${PROG} --schema > ${SCHEMA}
+
+.include <bsd.prog.mk>

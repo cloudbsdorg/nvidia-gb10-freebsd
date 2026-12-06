@@ -6,16 +6,19 @@
 
 PROG=		nvrm-info
 BINDIR?=	/usr/sbin
-SRCS=		nvrm-info.c
+SRCS=		nvrm-info.c nvrm_tool.c
+.PATH:		${.CURDIR}/../tool
 MAN=		nvrm-info.8
 LIBNVRM_OBJ?=	${.CURDIR}/..
-CFLAGS+=	-I${.CURDIR}/../include -std=gnu11 -Wall -Wextra -Werror
+CFLAGS+=	-I${.CURDIR}/../include -I${.CURDIR}/../tool -std=gnu11 -Wall -Wextra -Werror
 LDFLAGS+=	-L${LIBNVRM_OBJ}
 LDADD=		-lnvrm
 DPADD=		${LIBNVRM_OBJ}/libnvrm.a
-SCHEMA=		${.CURDIR}/../schema/nvrm-info-1.schema.json
+SCHEMA=		${.CURDIR}/../schema/nvrm-info-2.schema.json
 
-FILES=		${SCHEMA}
+# The schema of major 1 is installed beside the current one: a consumer of
+# the old contract (the generation names) needs the file that describes it.
+FILES=		${SCHEMA} ${.CURDIR}/../schema/nvrm-info-1.schema.json
 FILESDIR=	${SHAREDIR}/nvrm/schema
 
 all: schema-check

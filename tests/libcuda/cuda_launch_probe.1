@@ -1,0 +1,151 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 30, 2026
+.Dt CUDA_LAUNCH_PROBE 1
+.Os
+.Sh NAME
+.Nm cuda_launch_probe
+.Nd compile, load, launch and check two PTX kernels through native CUDA
+.Sh SYNOPSIS
+.Nm
+.Op Fl Fl json | Fl Fl jsonl
+.Op Fl Fl compiler Ar path
+.Op Fl Fl sm Ar n
+.Op Fl Fl count Ar n
+.Op Fl Fl device Ar n
+.Op Fl Fl timeout Ar ms
+.Op Fl Fl launch-only
+.Op Fl Fl cudart Op Ar library
+.Nm
+.Fl Fl help
+.Sh DESCRIPTION
+The
+.Nm
+utility proves the whole native CUDA chain on one GPU, with no Linux
+compatibility layer: a CUDA program is compiled by our own compiler, loaded
+and launched through
+.Xr libcuda 3 ,
+and every element it wrote is checked.
+.Pp
+Two kernels run.
+.Sy saxpy
+writes
+.Li out[i] = a * in[i] + b
+over one million floats, and the result is compared bit for bit with
+.Xr fmaf 3 .
+.Sy revblock
+reverses each block of 256 integers through shared memory, around a
+.Li bar.sync
+barrier, and every element is compared with the one it must hold.
+.Pp
+Each kernel is compiled first by the compiler named by
+.Fl Fl compiler
+(or the environment variable
+.Ev CUDA_NATIVE_PTX_COMPILER ) ,
+which is the
+.Li nvptx-compile
+program of our Mesa fork: a compiler that is missing, not executable or that
+refuses the kernel is a failed step that names it.
+The same compiler is the one
+.Xr libcuda 3
+starts inside
+.Fn cuModuleLoadData .
+The driver calls follow:
+.Fn cuInit ,
+.Fn cuDeviceGet ,
+.Fn cuCtxCreate ,
+.Fn cuModuleLoadData ,
+.Fn cuModuleGetFunction ,
+.Fn cuMemAlloc ,
+.Fn cuMemcpyHtoD ,
+.Fn cuLaunchKernel ,
+.Fn cuCtxSynchronize
+and
+.Fn cuMemcpyDtoH .
+With
+.Fl Fl cudart
+the saxpy kernel also runs through the runtime:
+.Fn cudaMalloc ,
+.Fn cudaMemcpy ,
+.Fn cudaLaunchKernel
+and
+.Fn cudaDeviceSynchronize ,
+with the kernel registered the way clang's CUDA mode registers it.
+.Sh OPTIONS
+.Bl -tag -width "--compiler path"
+.It Fl Fl json
+Write one JSON document on standard output.
+.It Fl Fl jsonl
+Write one JSON record per step and a last summary record.
+.It Fl Fl compiler Ar path
+The PTX compiler.
+The default is the value of
+.Ev CUDA_NATIVE_PTX_COMPILER .
+.It Fl Fl sm Ar n
+The target, as major times ten plus minor (default 120).
+It is the target the compiler is asked for and the
+.Li .target
+line of the PTX that is compiled and loaded.
+.It Fl Fl timeout Ar ms
+The most the compiler may take, in milliseconds (default 60000).
+A compiler that is still running at the deadline is killed and the step fails.
+.It Fl Fl count Ar n
+The number of elements, a multiple of 256 (default 1048576).
+.It Fl Fl device Ar n
+The device ordinal (default 0).
+.It Fl Fl launch-only
+For a backend that runs no kernel, such as the fake devices of
+.Xr libcuda 3 .
+Every step up to and including the launch runs; the check of the data does
+not, and its record has the status
+.Dq not-run
+with that reason.
+It is never a pass.
+.It Fl Fl cudart Op Ar library
+Also run saxpy through the runtime.
+The library is loaded with
+.Xr dlopen 3
+(default
+.Pa libcudart-native.so.13 ) .
+.It Fl Fl help
+Print the usage.
+.El
+.Sh OUTPUT
+The default output is one line per step,
+.Dq PASS kernel step: detail ,
+.Dq FAIL kernel step: reason
+or
+.Dq NOTRUN kernel step: reason ,
+and a last
+.Dq SUMMARY
+line.
+The JSON forms are described by
+.Pa tests/libcuda/schema/cuda-launch-probe-1.schema.json ;
+they carry the version of the tool as a string and as three integers (the
+.Fl Fl jsonl
+form on its last record), and times are whole microseconds.
+Validate them with
+.Pp
+.Dl python3 tests/libnvrm/schema_validate.py \e
+.Dl \ \ \ tests/libcuda/schema/cuda-launch-probe-1.schema.json FILE
+.Sh ENVIRONMENT
+.Bl -tag -width "CUDA_NATIVE_PTX_COMPILER"
+.It Ev CUDA_NATIVE_PTX_COMPILER
+The PTX compiler, when
+.Fl Fl compiler
+is not given.
+.It Ev CUDA_NATIVE_BACKEND
+The provider of
+.Xr libcuda 3 :
+.Dq nvrm
+for the real GPU, or
+.Dq fake .
+.El
+.Sh EXIT STATUS
+Exit status 0 means no step failed; with
+.Fl Fl launch-only
+the check of the data is not run, by request, and is reported as such.
+Exit status 1 means a step failed, and 2 a wrong command line.
+.Sh SEE ALSO
+.Xr cuda-native-info 1 ,
+.Xr libcuda 3

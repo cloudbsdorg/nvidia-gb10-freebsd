@@ -1,0 +1,194 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 26, 2026
+.Dt GPU-SMI 8
+.Os
+.Sh NAME
+.Nm gpu-smi
+.Nd what the GPUs are doing now
+.Sh SYNOPSIS
+.Nm
+.Op Fl -backend Ar name
+.Op Fl -json | Fl -jsonl
+.Op Fl -watch
+.Op Fl -interval Ar seconds
+.Nm
+.Fl -schema
+.Nm
+.Fl h | Fl -help
+.Sh DESCRIPTION
+The
+.Nm
+utility shows what the GPUs of this machine are doing now: the utilization
+of their engines, their video memory, their clocks, their power, their
+temperature, their ECC errors, their Xid errors and the processes on them.
+The numbers come from the GPU provider of
+.Xr nvrm 3 :
+the RM backend talks to the driver, and the fake backend
+.Pq Dv NVRM_BACKEND=fake
+answers with synthetic data.
+A value that cannot be read says why it cannot be read; no number is ever
+invented to fill it.
+.Pp
+The utility needs no Linux compatibility layer.
+After it has opened its descriptors it enters capability mode and queries the
+GPUs again through them; if capability mode is not available it fails.
+.Bl -tag -width ".Fl -backend Ar name"
+.It Fl -json
+Print one JSON document on one line, schema
+.Li gpu-smi.v1 .
+Every version is an object containing its preserved string and, when available,
+its integer parts.
+.It Fl -jsonl
+Print JSON Lines: a header record, then one sample record per reading, and
+without
+.Fl -watch
+an end record.
+A sample record carries a
+.Li sequence
+number and the statistics of every GPU.
+Output is flushed per line; a closed pipe ends the program quietly.
+.It Fl -watch
+Keep reading: one sample record per interval, until the program is
+interrupted.
+Needs
+.Fl -jsonl .
+.It Fl -interval Ar seconds
+The seconds between two readings, 1 to 3600; the default is 1.
+Needs
+.Fl -watch .
+.It Fl -schema
+Print the JSON Schema that every JSON mode validates against.
+.It Fl -backend Ar name
+.Dq rm
+or
+.Dq fake ;
+the default is
+.Ev NVRM_BACKEND ,
+else the kernel driver.
+.It Fl h , Fl -help
+Print usage.
+.El
+.Pp
+In the JSON modes a failure prints one error record on standard output.
+A provider that fails to read a GPU is a failure too: the record that GPU
+belongs to is not printed, and the process list is never an empty list that
+stands for a failure.
+In text mode the line of the processes says they are unavailable, the reason
+goes to standard error and the status is 1.
+Process names are read when the library enumerates the GPUs, before
+capability mode, and cannot be read again afterwards: a process that starts
+later is listed without a name, and a process id the system reuses shows the
+name of the process that had it.
+The parity of the fields with
+.Xr nvidia-smi 8
+and NVML is written out in the source repository, in
+.Pa docs/GPU-SMI-PARITY.md .
+.Sh THE VALUES
+Every value of every GPU is an object.
+An available value has
+.Li available ,
+.Li value
+and
+.Li source ;
+an unavailable one has
+.Li available ,
+.Li reason_id ,
+.Li reason
+and
+.Li source ,
+and no value.
+The reasons are the ones the library defines:
+.Li no_sample
+when the GPU has no sample of the value yet,
+.Li no_control
+when the provider has no control that reports it,
+.Li value_unusable
+when the RM answered with numbers that contradict each other,
+.Li rm_not_supported
+when the RM says the control is not supported on this GPU,
+.Li rm_control_failed
+when the RM refused the call, and
+.Li os_not_reported
+when the OS layer does not report it.
+.Pp
+The groups of a GPU are
+.Li utilization
+.Pq graphics, memory, video_encoder and video_decoder ,
+.Li memory
+.Pq total, used and free ,
+.Li clocks
+.Pq sm, memory and video ,
+.Li power
+.Pq draw and limit ,
+.Li temperature
+.Pq gpu and memory ,
+.Li ecc
+.Pq corrected and uncorrected ,
+.Li xid
+.Pq last and count
+and
+.Li performance
+.Pq pstate .
+The processes are a list of objects with
+.Li pid ,
+.Li name ,
+.Li engine
+and
+.Li utilization .
+.Pp
+The clocks, the power and the temperature are unavailable on the NVIDIA
+provider: the RM controls of the open driver sources report none of them.
+The Xid errors are counted by the OS layer, which does not export them.
+.Sh ENVIRONMENT
+.Ev NVRM_BACKEND ,
+.Ev NVRM_FAKE_PROFILE
+and
+.Ev NVRM_FAKE_FAIL ;
+see
+.Xr nvrm 3 .
+.Sh EXIT STATUS
+.Ex -std
+A machine with the driver loaded and no GPU is not a failure: the status is 0.
+Text mode prints "no GPU is attached",
+.Fl -json
+prints an empty list of GPUs, and
+.Fl -jsonl
+prints the header and an end record with count 0.
+No usable backend is a failure.
+Status 2 means a usage error, including two output modes,
+.Fl -schema
+with
+.Fl -backend ,
+.Fl -watch
+without
+.Fl -jsonl ,
+or
+.Fl -interval
+without
+.Fl -watch .
+.Sh EXAMPLES
+Print one JSON document:
+.Bd -literal -offset indent
+gpu-smi --json
+.Ed
+.Pp
+Follow the GPUs, one sample record per second:
+.Bd -literal -offset indent
+gpu-smi --jsonl --watch --interval 2
+.Ed
+.Pp
+Print the schema the JSON output validates against:
+.Bd -literal -offset indent
+gpu-smi --schema
+.Ed
+.Pp
+Run on a machine without a GPU, against synthetic data:
+.Bd -literal -offset indent
+NVRM_BACKEND=fake gpu-smi --json
+.Ed
+.Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_monitor 3 ,
+.Xr nvrm 7 ,
+.Xr nvrm-info 8

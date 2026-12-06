@@ -13,6 +13,10 @@
 #include <nvos.h>
 #include <nv-ioctl.h>
 #include <nv_escape.h>
+#include <ctrl/ctrl0080/ctrl0080gpu.h>
+
+#include <nvrm/nvrm.h>
+#include <nvrm/nvrm_chan.h>
 
 #include "nvrm_internal.h"
 #include "nvrm_rm_sys.h"
@@ -47,8 +51,18 @@ struct nvrm_backend {
 	uint32_t		next_handle;
 	nv_ioctl_card_info_t	cards[NV_MAX_DEVICES];
 	nvrm_str		running;
+	/* The PCI location of every dev.nvidia unit, read when the backend
+	 * opens (the RM does not say the function number, the bus driver
+	 * does).  unit_bad counts units whose location could not be read or
+	 * parsed, unit_none units that have no location and no parent. */
+	struct nvrm_unit_loc {
+		uint32_t	domain, bus, slot, function;
+	}			units[NV_MAX_DEVICES];
+	unsigned		nunits, unit_bad, unit_none;
 	nvrm_version		driver, rm_api;
 	int			wc, wc_reason;
+	/* The host's cache line size, read when the backend opens. */
+	uint64_t	atom_size;
 };
 
 /* Derive the running version (nvrm_rm_running_version) from the driver one. */
@@ -60,6 +74,15 @@ struct nvrm_gpu {
 	NvHandle		device, subdevice;
 	nv_ioctl_card_info_t	card;
 	int			have_card;
+	/* The newest perfmon sample the monitor read: the utilization of
+	 * each engine and the process that was active on it.  The process
+	 * list comes from it, so the RM is not asked a second time. */
+	struct {
+		uint64_t	util[NVRM_ENGINE__COUNT];
+		int32_t		pid[NVRM_ENGINE__COUNT];
+		int		valid;
+		int		reason;	/* why there is no sample */
+	} mon;
 };
 
 struct nvrm_bres;
@@ -69,6 +92,9 @@ struct nvrm_bres;
 struct nvrm_bclient {
 	nvrm_backend	*s;		/* the RM session: descriptor and client */
 	NvHandle	device, vaspace;
+	/* The limits of the VA space, as the RM reported them: the low part
+	 * of a space is reserved, so a reservation is placed inside them. */
+	uint64_t	va_base, va_end;
 	unsigned	minor;
 	int		have_minor;
 	struct nvrm_bres *res;		/* every reservation not yet released */
@@ -78,10 +104,19 @@ struct nvrm_bclient {
 	void		*usermode_cpu;	/* its CPU mapping (the doorbell) */
 	int		usermode_fd;	/* the descriptor it was mapped on */
 	NvP64		usermode_cookie;	/* the RM's address for it */
-	uint32_t	classes[64];	/* the class list of the device */
+	/* The class list of the device: as many entries as the RM's own
+	 * class-list control holds (NVIDIA's number, not one of ours: the
+	 * device lists more than 64 of them, and the channel's class is
+	 * among the ones past 64). */
+	uint32_t	classes[NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE];
 	unsigned	nclasses;
 	int		have_classes;	/* the list was asked for already */
 	uint64_t	progress;	/* the progress count of the client */
+	/* The parameters of the last channel allocation this client
+	 * submitted to the RM, whether the RM took them or refused them:
+	 * the caller prints them when the RM refused. */
+	nvrm_chan_alloc	last_alloc;
+	int	have_last_alloc;
 };
 
 /* RM calls on a session (a descriptor and its RM client). */
@@ -108,12 +143,22 @@ struct nvrm_rm_map {
 	NvP64	cookie;
 };
 
+/* What a CPU mapping by handle asks for: the object, how much of it, the
+ * protection, the fixed address (0: the kernel picks) and the descriptor of
+ * the mapping. */
+struct nvrm_rm_map_req {
+	NvHandle	h;
+	uint64_t	bytes;
+	unsigned	prot;
+	uint64_t	fixed;
+	int		fd;
+};
+
 /* A CPU mapping of an RM object by handle: the RM names the address, the OS
  * layer maps the descriptor.  The cookie is the RM's address for the
  * mapping; the unmap gives it back. */
-int	nvrm_rmm_map_handle(nvrm_bclient *c, NvHandle h, uint64_t bytes,
-	    unsigned prot, int fd, struct nvrm_rm_map *map, char *err,
-	    size_t errlen);
+int	nvrm_rmm_map_handle(nvrm_bclient *c, const struct nvrm_rm_map_req *req,
+	    struct nvrm_rm_map *map, char *err, size_t errlen);
 int	nvrm_rmm_unmap_handle(nvrm_bclient *c, NvHandle h, NvP64 cookie,
 	    void *addr, uint64_t bytes, char *err, size_t errlen);
 
@@ -140,6 +185,9 @@ uint32_t nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot);
 
 /* The class of the channel group (one per channel). */
 uint32_t nvrm_rm_chan_group_class(void);
+
+/* The class of the usermode object: the doorbell page of the client. */
+uint32_t nvrm_rm_usermode_class(void);
 
 /* The client's own objects for the channel backend: a subdevice and the
  * usermode object under it. */

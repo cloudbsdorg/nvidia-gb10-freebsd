@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cloudbsd.org/schema/cuda-launch-probe-1.schema.json",
+  "title": "cuda_launch_probe JSON output, version 1",
+  "description": "The output of cuda_launch_probe: with --json one document, with --jsonl one record per step and a last summary record.  Times are whole microseconds.  Copyright (c) 2026 REVYTECH, Inc.; SPDX-License-Identifier: BSD-2-Clause",
+  "oneOf": [
+    { "$ref": "#/$defs/document" },
+    { "$ref": "#/$defs/record" },
+    { "$ref": "#/$defs/summary" }
+  ],
+  "$defs": {
+    "version": {
+      "type": "object",
+      "required": ["string", "major", "minor", "patch"],
+      "additionalProperties": false,
+      "properties": {
+        "string": { "type": "string" },
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "patch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["schema_version", "kernel", "step", "status", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "const": 1 },
+        "kernel": { "type": "string" },
+        "step": { "type": "string" },
+        "status": { "enum": ["pass", "fail", "not-run"] },
+        "detail": { "type": "string" },
+        "us": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["schema_version", "summary", "tool", "version", "passed", "failed", "not_run"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "const": 1 },
+        "summary": { "const": true },
+        "tool": { "const": "cuda-launch-probe" },
+        "version": { "$ref": "#/$defs/version" },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "not_run": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "document": {
+      "type": "object",
+      "required": ["schema_version", "tool", "version", "sm", "elements", "compiler", "device", "passed", "failed", "not_run", "records"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "const": 1 },
+        "tool": { "const": "cuda-launch-probe" },
+        "version": { "$ref": "#/$defs/version" },
+        "sm": { "type": "integer", "minimum": 0 },
+        "elements": { "type": "integer", "minimum": 0 },
+        "compiler": { "type": "string" },
+        "device": { "type": "string" },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "not_run": { "type": "integer", "minimum": 0 },
+        "records": { "type": "array", "items": { "$ref": "#/$defs/record" } }
+      }
+    }
+  }
+}

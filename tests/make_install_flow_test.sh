@@ -70,14 +70,18 @@ plant_work() {
 		printf 'planted %s\n' "$_ko" > "$_t/$_ko"
 	done
 	_l=$_w/build/libnvrm-obj
-	mkdir -p -- "$_l/lib" "$_l/info" "$_w/sources/$top/doc" \
+	mkdir -p -- "$_l/lib" "$_l/info" "$_l/gpusmi" "$_w/sources/$top/doc" \
 	    "$_w/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
 	    "$_w/src/sys/sys" "$_w/src/include" "$_drm"
 	printf 'so\n' > "$_l/lib/libnvrm.so.1"
 	printf 'a\n' > "$_l/lib/libnvrm.a"
 	printf 'prog\n' > "$_l/info/nvrm-info"
+	printf 'prog\n' > "$_l/gpusmi/gpu-smi"
 	printf 'drm\n' > "$_w/build/drm.ko"
 	printf 'dmabuf\n' > "$_w/build/dmabuf.ko"
+	# Our own module: the install writes it on arm64, and it refuses to
+	# install a build that has not produced it.
+	printf 'gb10smmu\n' > "$_w/build/gb10smmu.ko"
 	printf 'NVIDIA Driver License Agreement (test copy)\n' > "$_w/sources/$top/doc/license.txt"
 	tar -cJf "$_w/sources/$top.tar.xz" -C "$_w/sources" "$top"
 	printf 'X=1\n' > "$_drm/linuxkpi_version.mk"
@@ -1626,14 +1630,43 @@ if [ "$_rt" = "$_all" ] && [ "$_hi" = c3a9ff ]; then
 else
 	bad "byte round trip: blk=[$([ "$_rt" = "$_all" ] && echo same || echo differs)] json high bytes=[$_hi]"
 fi
-# one decoder and one table: the blk decoder is esc_bytes in its own mode
-if [ "$(grep -c 'index("0123456789abcdef"' "$repo/scripts/make.sh")" = 1 ] \
-    && [ "$(grep -c 'function hv' "$repo/scripts/make.sh")" = 1 ] \
+# one decoder and one table: the blk decoder is esc_bytes in its own mode.
+# The rule is about the byte decoder: the escape table and the hexadecimal
+# digit table inside esc_bytes are written once, the byte-at-a-time pipeline
+# is written once, and json_str, blk_esc and blk_unesc call the decoder
+# instead of carrying a copy of it.  The count is scoped to the decoder: the
+# architecture table's own parser (arch_floor_table) reads the hexadecimal
+# constants of the header, and that is a different program with a different
+# job.  The rule that program has is checked below.
+_dec=$(sed -n '/^esc_bytes() {/,/^}/p' "$repo/scripts/make.sh")
+if [ "$(grep -c 'od -An -v -tx1' "$repo/scripts/make.sh")" = 1 ] \
+    && [ "$(grep -c '^esc_bytes() {' "$repo/scripts/make.sh")" = 1 ] \
+    && [ "$(printf '%s\n' "$_dec" | grep -c 'index("0123456789abcdef"')" = 1 ] \
+    && [ "$(printf '%s\n' "$_dec" | grep -c 'function hv')" = 1 ] \
+    && [ "$(grep -c '^blk_esc() {' "$repo/scripts/make.sh")" = 1 ] \
     && [ "$(grep -c '^blk_unesc() {' "$repo/scripts/make.sh")" = 1 ] \
-    && sed -n '/^blk_unesc() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes unblk'; then
+    && [ "$(grep -c '^json_str() {' "$repo/scripts/make.sh")" = 1 ] \
+    && sed -n '/^blk_esc() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes blk' \
+    && sed -n '/^blk_unesc() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes unblk' \
+    && sed -n '/^json_str() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes json'; then
 	ok "the byte decoder and the escape table are written once"
 else
 	bad "make.sh has more than one byte decoder"
+fi
+
+# The hexadecimal constants of the architecture table are read as numbers: the
+# digit b is eleven, not ten.  The GB20x row is 0x1b (27) and the GB10x row
+# is 0x1a (26); a parser that reads every digit from b to f as ten reads the
+# GB20x row as 0x1a, the value of the GB10x row, and the two chip families
+# stop telling themselves apart.
+fn_extract "$repo/scripts/make.sh" arch_floor_header arch_floor_table > "$S/arch-fns.sh"
+_at=$(. "$S/arch-fns.sh"; repo="$repo"; arch_floor_table 2>/dev/null)
+_gb10=$(printf '%s\n' "$_at" | awk '$1 == "arch" && $3 == "GB10x" { print $2; exit }')
+_gb20=$(printf '%s\n' "$_at" | awk '$1 == "arch" && $3 == "GB20x" { print $2; exit }')
+if [ "$_gb10" = 26 ] && [ "$_gb20" = 27 ]; then
+	ok "the architecture table reads a hexadecimal digit as its number (GB10x 26, GB20x 27)"
+else
+	bad "the architecture table reads the hexadecimal digits wrongly: GB10x=$_gb10 GB20x=$_gb20"
 fi
 
 # A test hook never reaches the package step, which runs as root on the live
@@ -1702,12 +1735,12 @@ fi
 fn_extract "$repo/scripts/make.sh" install_summary install_next_list install_next_steps \
     install_next_note install_next_root_note install_next_staged_note install_next_notes \
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
-    install_next_add install_next_render install_resume_command \
+    install_next_add install_next_render install_next_parse install_resume_command \
     >> "$S/hook-fns.sh"
 for _fn in install_summary install_next_list install_next_steps install_next_note \
     install_next_root_note install_next_staged_note install_next_notes \
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
-    install_next_add install_next_render install_resume_command; do
+    install_next_add install_next_render install_next_parse install_resume_command; do
 	( . "$S/hook-fns.sh"; command -v "$_fn" > /dev/null ) \
 	    || bad "the function $_fn is missing from make.sh"
 done
@@ -1908,6 +1941,45 @@ if [ ! -e "$SENT" ]; then
 else
 	bad "the command for a PREFIX with a metacharacter ran it: [$_inj_last]"
 fi
+# A PREFIX with a command substitution in it is data: the substitution is
+# never run, and the rendered command holds it as text.
+SENT2=$INJ/sentinel-substitution
+_sub=$(env GB10_TEST_HOOKS=1 GB10_TEST_ROOT_METHOD=doas MK_DESTDIR= \
+    MK_PREFIX="$INJ/pfx\$(touch $SENT2)" \
+    sh "$repo/scripts/make.sh" _next-steps 2>/dev/null)
+if [ ! -e "$SENT2" ] && printf '%s\n' "$_sub" | grep -qF '$(touch '; then
+	ok "a PREFIX with a command substitution in it is data: it is not run"
+else
+	bad "a PREFIX with a command substitution ran it: [$_sub]"
+fi
+# The same with a backtick: the record holds it as text as well.
+SENT3=$INJ/sentinel-backtick
+_sub2=$(env GB10_TEST_HOOKS=1 GB10_TEST_ROOT_METHOD=doas MK_DESTDIR= \
+    MK_PREFIX="$INJ/pfx\`touch $SENT3\`" \
+    sh "$repo/scripts/make.sh" _next-steps 2>/dev/null)
+if [ ! -e "$SENT3" ] && printf '%s\n' "$_sub2" | grep -qF '`touch '; then
+	ok "a PREFIX with a backtick in it is data: it is not run"
+else
+	bad "a PREFIX with a backtick ran it: [$_sub2]"
+fi
+# A record never carries a raw dollar sign or a raw backtick: every one of
+# them is escaped, so no shell that reads a record can expand what the
+# user typed, and the bytes round-trip.
+_rec_in='a$(touch x)b`touch y`c'
+_rec_enc=$(. "$S/hook-fns.sh"; blk_esc "$_rec_in")
+_rec_rt=$(. "$S/hook-fns.sh"; blk_unesc "$_rec_enc")
+_rec_raw=$(printf '%s' "$_rec_enc" | LC_ALL=C awk '{
+	n = length($0)
+	for (i = 1; i <= n; i++) {
+		c = substr($0, i, 1)
+		if ((c == "$" || c == "`") && (i == 1 || substr($0, i - 1, 1) != "\\")) bad = 1
+	}
+} END { print bad + 0 }')
+if [ "$_rec_raw" = 0 ] && [ "$_rec_rt" = "$_rec_in" ]; then
+	ok "a record escapes every dollar sign and backtick, and gives the bytes back"
+else
+	bad "a record carries a raw dollar sign or backtick: [$_rec_enc]"
+fi
 # A PREFIX with a newline in it is refused: the next steps travel one
 # command per line, and a newline in a path would make two of them.
 _nl=$(env GB10_TEST_HOOKS=1 MK_DESTDIR= MK_PREFIX="$INJ/pfx
@@ -1965,7 +2037,7 @@ fi
 cp "$repo/scripts/make.sh" "$S/make-extra-step.sh"
 sed "s|^\tinstall_next_add 'the firmware setting'|\tinstall_next_add 'a first check' 'true' '' ''\n&|" \
     "$S/make-extra-step.sh" > "$S/make-extra-step.patched.sh"
-fn_extract "$S/make-extra-step.patched.sh" install_next_list install_next_add install_next_render \
+fn_extract "$S/make-extra-step.patched.sh" install_next_list install_next_add install_next_render install_next_parse \
     >> "$S/hook-fns.sh"
 _extra=$( . "$S/hook-fns.sh"; root_method() { printf 'none\n'; }; DESTDIR=; PREFIX=/usr/local; \
     install_next_list installed; printf '%s' "$install_next_root" )
@@ -2048,7 +2120,7 @@ else bad "the blocked summary: $(head -c 200 "$S/blocked-live.json")"; fi
 fn_extract "$repo/scripts/make.sh" install_summary install_next_list install_next_steps \
     install_next_note install_next_root_note install_next_staged_note install_next_notes \
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
-    install_next_add install_next_render install_resume_command \
+    install_next_add install_next_render install_next_parse install_resume_command \
     > "$S/summary-fns.sh"
 summary_outcome() {
 	(

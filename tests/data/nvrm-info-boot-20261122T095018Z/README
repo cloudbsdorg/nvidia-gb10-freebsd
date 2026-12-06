@@ -1,4 +1,4 @@
-nvrm-info on a real board, 2026-11-22 (Track #2362)
+nvrm-info on a real board, 2026-11-22
 ====================================================
 
 Real, captured by tests/libnvrm/boot_nvrm_info.sh in a test boot of amp001 (an

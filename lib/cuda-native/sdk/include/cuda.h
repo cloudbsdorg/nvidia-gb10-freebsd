@@ -2,9 +2,9 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda.h> - cuda-native SDK (Track #2380).  This is the clean-room Driver
- * API surface implemented by libcuda (Track #2428).  Numeric ABI values come
- * from NVIDIA's public Driver API reference, not from a CUDA toolkit header.
+ * <cuda.h> - cuda-native SDK: the clean-room Driver API subset implemented by
+ * libcuda(3).  Numeric ABI values come from NVIDIA's public Driver API
+ * reference, not from a CUDA toolkit header.
  */
 #ifndef CUDA_NATIVE_CUDA_H_
 #define CUDA_NATIVE_CUDA_H_
@@ -34,14 +34,48 @@ typedef enum CUresult_enum {
 	CUDA_ERROR_DEINITIALIZED = 4,
 	CUDA_ERROR_NO_DEVICE = 100,
 	CUDA_ERROR_INVALID_DEVICE = 101,
+	CUDA_ERROR_INVALID_IMAGE = 200,
 	CUDA_ERROR_INVALID_CONTEXT = 201,
+	CUDA_ERROR_INVALID_PTX = 218,
+	CUDA_ERROR_JIT_COMPILER_NOT_FOUND = 221,
+	CUDA_ERROR_INVALID_HANDLE = 400,
 	CUDA_ERROR_NOT_FOUND = 500,
+	CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES = 701,
+	CUDA_ERROR_LAUNCH_TIMEOUT = 702,
+	CUDA_ERROR_LAUNCH_FAILED = 719,
 	CUDA_ERROR_NOT_SUPPORTED = 801,
 	CUDA_ERROR_UNKNOWN = 999
 } CUresult;
 
 typedef int CUdevice;
 typedef struct CUctx_st *CUcontext;
+
+/* A device address: the address of an allocation in the GPU's address
+ * space.  The value is the one the resource manager reserves for the
+ * allocation; libcuda(3) says which one it is. */
+typedef unsigned long long CUdeviceptr;
+
+/* Flags of cuCtxCreate.  Only the automatic schedule is implemented: no
+ * work is submitted by this library, so a schedule has nothing to
+ * schedule, and a host mapping has nothing to map. */
+typedef enum CUctx_flags_enum {
+	CU_CTX_SCHED_AUTO = 0x00,
+	CU_CTX_SCHED_SPIN = 0x01,
+	CU_CTX_SCHED_YIELD = 0x02,
+	CU_CTX_SCHED_BLOCKING_SYNC = 0x04,
+	CU_CTX_MAP_HOST = 0x08,
+	CU_CTX_LMEM_RESIZE_TO_MAX = 0x10,
+	CU_CTX_COREDUMP_ENABLE = 0x20,
+	CU_CTX_SYNC_MEMOPS = 0x40
+} CUctx_flags;
+
+/* Flags of cuMemHostAlloc.  Only zero is implemented: the memory handed
+ * out is ordinary system memory, not write-combining and not
+ * cache-mapped. */
+#define CU_MEMHOSTALLOC_PORTABLE	0x01
+#define CU_MEMHOSTALLOC_DEVICEMAP	0x02
+#define CU_MEMHOSTALLOC_WRITECOMBINED	0x04
+#define CU_MEMHOSTALLOC_CACHEMAPPED	0x08
 
 typedef struct CUuuid_st {
 	char bytes[16];
@@ -90,6 +124,61 @@ CUresult cuDevicePrimaryCtxRelease(CUdevice dev);
 CUresult cuCtxGetCurrent(CUcontext *pctx);
 CUresult cuCtxSetCurrent(CUcontext ctx);
 CUresult cuCtxGetDevice(CUdevice *device);
+CUresult cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev);
+CUresult cuCtxDestroy(CUcontext ctx);
+CUresult cuCtxSynchronize(void);
+
+CUresult cuMemAlloc(CUdeviceptr *dptr, size_t bytesize);
+CUresult cuMemFree(CUdeviceptr dptr);
+CUresult cuMemAllocHost(void **pp, size_t bytesize);
+CUresult cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags);
+CUresult cuMemFreeHost(void *p);
+CUresult cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost,
+    size_t ByteCount);
+CUresult cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount);
+CUresult cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice,
+    size_t ByteCount);
+CUresult cuMemsetD8(CUdeviceptr dstDevice, unsigned char ui, size_t N);
+CUresult cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N);
+CUresult cuMemGetInfo(size_t *free, size_t *total);
+
+/* Modules and kernels.  The module image is PTX text; see libcuda(3). */
+typedef struct CUmod_st *CUmodule;
+typedef struct CUfunc_st *CUfunction;
+typedef struct CUstream_st *CUstream;
+
+typedef enum CUjit_option_enum {
+	CU_JIT_MAX_REGISTERS = 0,
+	CU_JIT_THREADS_PER_BLOCK = 1,
+	CU_JIT_WALL_TIME = 2,
+	CU_JIT_INFO_LOG_BUFFER = 3,
+	CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES = 4,
+	CU_JIT_ERROR_LOG_BUFFER = 5,
+	CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES = 6,
+	CU_JIT_OPTIMIZATION_LEVEL = 7,
+	CU_JIT_TARGET_FROM_CUCONTEXT = 8,
+	CU_JIT_TARGET = 9,
+	CU_JIT_FALLBACK_STRATEGY = 10
+} CUjit_option;
+
+/* The "extra" launch form: a packed parameter buffer and its size. */
+#define CU_LAUNCH_PARAM_END ((void *)0x00)
+#define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
+#define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
+
+CUresult cuModuleLoadData(CUmodule *module, const void *image);
+CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
+    unsigned int numOptions, CUjit_option *options, void **optionValues);
+CUresult cuModuleUnload(CUmodule hmod);
+CUresult cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod,
+    const char *name);
+CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
+    const char *name);
+CUresult cuLaunchKernel(CUfunction f, unsigned int gridDimX,
+    unsigned int gridDimY, unsigned int gridDimZ, unsigned int blockDimX,
+    unsigned int blockDimY, unsigned int blockDimZ,
+    unsigned int sharedMemBytes, CUstream hStream, void **kernelParams,
+    void **extra);
 
 CUresult cuGetErrorName(CUresult error, const char **pStr);
 CUresult cuGetErrorString(CUresult error, const char **pStr);
@@ -98,6 +187,49 @@ CUresult cuGetProcAddress(const char *symbol, void **pfn, int cudaVersion,
 CUresult cuGetProcAddress_v2(const char *symbol, void **pfn, int cudaVersion,
     cuuint64_t flags, CUdriverProcAddressQueryResult *symbolStatus);
 #define cuGetProcAddress cuGetProcAddress_v2
+
+/* Why the first initialization attempt of the process failed.  The reason is
+ * one of the cuda-native extensions: it tells a caller what the library could
+ * not do, so the caller does not have to guess from a generic error value.
+ * The reason of an initialization that succeeded is CUDA_NATIVE_INIT_OK.
+ * Before any initialization is attempted the reason is
+ * CUDA_NATIVE_INIT_NOT_ATTEMPTED, which is not a success. */
+typedef enum cudaNativeInitReason_enum {
+	/* The initialization succeeded. */
+	CUDA_NATIVE_INIT_OK = 0,
+	/* The selected backend names no registered provider. */
+	CUDA_NATIVE_INIT_UNKNOWN_PROVIDER,
+	/* More devices are selected than the library exposes. */
+	CUDA_NATIVE_INIT_DEVICE_LIMIT,
+	/* The provider could not discover its devices. */
+	CUDA_NATIVE_INIT_PROVIDER_UNSUPPORTED,
+	/* The provider reports more devices than the registry holds. */
+	CUDA_NATIVE_INIT_PROVIDER_DEVICE_LIMIT,
+	/* The provider failed for another reason. */
+	CUDA_NATIVE_INIT_PROVIDER_ERROR,
+	/* No initialization was attempted yet.  The value is last so that
+	 * the values before it keep their numbers. */
+	CUDA_NATIVE_INIT_NOT_ATTEMPTED
+} cudaNativeInitReason;
+
+/* cuda-native extensions; these queries do not initialize a provider. */
+const char *cudaNativeGetBackendName(void);
+const char *cudaNativeDefaultBackend(void);
+int cudaNativeProviderKnown(const char *name);
+unsigned cudaNativeProviderCount(void);
+const char *cudaNativeProviderName(unsigned index);
+int cudaNativeProviderTakesFakeProfiles(const char *name);
+const char *cudaNativeProviderInUse(void);
+int cudaNativeProviderHint(const char *name, char *buffer, size_t size);
+int cudaNativeFakeProfileKnown(const char *name, size_t length);
+unsigned cudaNativeFakeProfileCount(void);
+const char *cudaNativeFakeProfileName(unsigned index);
+const char *cudaNativeFakeProfileDefault(void);
+cudaNativeInitReason cudaNativeInitFailureReason(void);
+/* The reason of the last failure of the calling thread that named one, or
+ * an empty string when there is none.  The reason is per thread: a failure
+ * in one thread never names the failure of another. */
+const char *cudaNativeFailureReason(void);
 
 #ifdef __cplusplus
 }
