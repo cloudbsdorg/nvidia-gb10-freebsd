@@ -48,7 +48,8 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c nvrm_rm_mem_obj.c \
 		nvrm_rm_mem_share.c nvrm_rm_mem_surface.c nvrm_rm_mem_va.c \
 		nvrm_rm_monitor.c nvrm_rm_open.c nvrm_rm_osinfo.c \
-		nvrm_rm_prop.c nvrm_sem.c nvrm_va.c
+		nvrm_rm_prop.c nvrm_sem_pool.c nvrm_sem_slot.c \
+		nvrm_sem_wait.c nvrm_va.c
 # The chip data is one directory per family, chips/<family>/, named once in
 # chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
 CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_chips.def

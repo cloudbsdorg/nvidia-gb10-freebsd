@@ -429,7 +429,7 @@ expect_rc "RM memory backend and RM channel backend: 100% line and branch covera
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap
-(cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem.c nvrm_event.c nvrm_fake_sem.c)
+(cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem_pool.c $L/nvrm_sem_slot.c $L/nvrm_sem_wait.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem_pool.c nvrm_sem_slot.c nvrm_sem_wait.c nvrm_event.c nvrm_fake_sem.c)
 rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
@@ -662,42 +662,42 @@ mutant chan-quiesce-fail-free nvrm_chan.c '/^release_held_owner/,/^}/s/^	if (rc 
 mutant chan-child-forget nvrm_chan.c '/^release_held_child/,/^}/s/forget_record(cl, ch);//' chan_test
 mutant chan-live-held nvrm_chan.c 's/^	if (held == 0)$/	if (1)/' chan_test
 # the semaphores and the OS event: every rule has a focused mutant
-mutant sem-compare nvrm_sem.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
-mutant sem-lost nvrm_sem.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
-mutant sem-deadline nvrm_sem.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
-mutant sem-sysmem nvrm_sem.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
-mutant sem-slot-of-pool nvrm_sem.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
-mutant sem-slot-table-end nvrm_sem.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
-mutant sem-slot-table-align nvrm_sem.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
-mutant sem-slot-given-back nvrm_sem.c 's/if (!slot->used)/if (0)/' sem_test
-mutant sem-import-mem-bound nvrm_sem.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
-mutant sem-import-cap nvrm_sem.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
+mutant sem-compare nvrm_sem_wait.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
+mutant sem-lost nvrm_sem_wait.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
+mutant sem-deadline nvrm_sem_wait.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
+mutant sem-sysmem nvrm_sem_pool.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
+mutant sem-slot-of-pool nvrm_sem_slot.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
+mutant sem-slot-table-end nvrm_sem_slot.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
+mutant sem-slot-table-align nvrm_sem_slot.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
+mutant sem-slot-given-back nvrm_sem_slot.c 's/if (!slot->used)/if (0)/' sem_test
+mutant sem-import-mem-bound nvrm_sem_slot.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
+mutant sem-import-cap nvrm_sem_slot.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
 mutant event-open-null nvrm_event.c 's/if (evp == NULL)/if (0)/' sem_test
 mutant event-alive nvrm_event.c 's/return (ev != NULL \&\& nvrm_live_has(\&live_events, ev));/return (1);/' sem_test
 mutant event-dead-poll nvrm_event.c '/^nvrm_event_poll/,/^}/s/if (!event_alive(ev))/if (0)/' sem_test
 mutant rm-res-forget-unlist nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/nvrm_rmm_res_unlink(r);//' rm_mem_test
 mutant chan-defer-mem-walk nvrm_chan.c '/^defer_release/,/^}/s/\*pp != NULL \&\& \*pp != m/*pp != m/' chan_test
 mutant chan-defer-res-walk nvrm_chan.c '/^defer_release/,/^}/s/\*rp != NULL \&\& (\*rp)->va != ch->ring_va/(*rp)->va != ch->ring_va/' chan_test
-mutant sem-slot-va nvrm_sem.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
-mutant sem-ext-magic nvrm_sem.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
-mutant sem-ext-slot nvrm_sem.c 's/if (ext->slot >= slots)/if (0)/' sem_test
-mutant sem-export-fd nvrm_sem.c 's/rc = nvrm_mem_export_fd(pool->mem, fd);/rc = NVRM_OK;/' sem_test
-mutant sem-imported-va nvrm_sem.c 's/if (pool->imported)/if (0)/' sem_test
-mutant sem-no-event nvrm_sem.c 's/if (pool->event == NULL)/if (0)/' sem_test
+mutant sem-slot-va nvrm_sem_slot.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
+mutant sem-ext-magic nvrm_sem_slot.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
+mutant sem-ext-slot nvrm_sem_slot.c 's/if (ext->slot >= slots)/if (0)/' sem_test
+mutant sem-export-fd nvrm_sem_slot.c 's/rc = nvrm_mem_export_fd(pool->mem, fd);/rc = NVRM_OK;/' sem_test
+mutant sem-imported-va nvrm_sem_slot.c 's/if (pool->imported)/if (0)/' sem_test
+mutant sem-no-event nvrm_sem_slot.c+nvrm_sem_wait.c 's/if (pool->event == NULL)/if (0)/' sem_test
 mutant event-pollnval nvrm_event.c 's/errno = EBADF;/errno = 0;/' sem_test
 mutant event-poll-read nvrm_event.c 's/return ((pfd.revents \& (POLLIN | POLLHUP | POLLERR)) != 0 ? 1 : 0);/return (1);/' sem_test
 mutant event-open-noevent nvrm_event.c 's/if (ops == NULL)/if (0)/' sem_test
 # the timeout is an error, the pool gives back what it holds, the fork child
 # makes no device call, a handle that is not alive is refused, an event is
 # closed once, and the wait goes on with poll(2) when the kqueue is refused
-mutant sem-timeout-ok nvrm_sem.c 's/return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "/return (nvrm_client_fail(pool->cl, NVRM_OK, "timed out after "/' sem_test
-mutant sem-timeout-message nvrm_sem.c 's/waiting for point %ju of slot %u (the first of %u): the "/waiting for a semaphore (%ju %u %u): the "/' sem_test
-mutant sem-forget-free nvrm_sem.c 's/^		nvrm_mem_free(pool->mem);$/		;/' sem_test
-mutant sem-forget-va nvrm_sem.c 's/(void)nvrm_va_release(pool->cl, pool->va);/;/' sem_test
-mutant sem-forget-event nvrm_sem.c 's/(void)nvrm_event_close(pool->event);/;/' sem_test
-mutant sem-stale-pool nvrm_sem.c 's/if (!nvrm_live_has(&live_pools, pool))/if (0)/' sem_test
-mutant sem-stale-client nvrm_sem.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
-mutant sem-null-out nvrm_sem.c 's/if (value == NULL)/if (0)/' sem_test
+mutant sem-timeout-ok nvrm_sem_wait.c 's/return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "/return (nvrm_client_fail(pool->cl, NVRM_OK, "timed out after "/' sem_test
+mutant sem-timeout-message nvrm_sem_wait.c 's/waiting for point %ju of slot %u (the first of %u): the "/waiting for a semaphore (%ju %u %u): the "/' sem_test
+mutant sem-forget-free nvrm_sem_pool.c 's/^		nvrm_mem_free(pool->mem);$/		;/' sem_test
+mutant sem-forget-va nvrm_sem_pool.c 's/(void)nvrm_va_release(pool->cl, pool->va);/;/' sem_test
+mutant sem-forget-event nvrm_sem_pool.c 's/(void)nvrm_event_close(pool->event);/;/' sem_test
+mutant sem-stale-pool nvrm_sem_pool.c+nvrm_sem_slot.c+nvrm_sem_wait.c 's/if (!nvrm_live_has(&nvrm_sem_live_pools, pool))/if (0)/' sem_test
+mutant sem-stale-client nvrm_sem_pool.c+nvrm_sem_slot.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
+mutant sem-null-out nvrm_sem_slot.c 's/if (value == NULL)/if (0)/' sem_test
 mutant sem-fork-device nvrm_chan.c '/^nvrm_chan_release_held/,/^}/s/if (nvrm_owner_is_me(&cl->owner))/if (1)/' sem_test
 mutant sem-fork-mem-owner nvrm_mem_obj.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
 mutant event-double-close nvrm_event.c 's/if (!nvrm_live_del(&live_events, ev))/if (0)/' sem_test
