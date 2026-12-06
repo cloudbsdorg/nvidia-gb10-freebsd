@@ -5,6 +5,7 @@
  * nvrm_mem_gmap.c - GPU mappings of the memory core.
  */
 
+#include <stdint.h>
 #include <stdlib.h>
 
 #include "nvrm_mem_priv.h"

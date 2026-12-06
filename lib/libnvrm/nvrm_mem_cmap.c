@@ -5,7 +5,9 @@
  * nvrm_mem_cmap.c - CPU mappings and access of the memory core.
  */
 
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "nvrm_mem_priv.h"

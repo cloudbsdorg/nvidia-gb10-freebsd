@@ -2,11 +2,16 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_mem_client.c - the memory core's per-device client: spare descriptors, open and close, the client's statistics and thread messages.
+ * nvrm_mem_client.c - the memory core's per-device client: spare descriptors,
+ *   open and close, the client's statistics and thread messages.
  */
 #include <sys/capsicum.h>
 
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "nvrm_mem_priv.h"

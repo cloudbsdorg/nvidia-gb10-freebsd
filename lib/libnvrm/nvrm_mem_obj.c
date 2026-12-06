@@ -5,7 +5,10 @@
  * nvrm_mem_obj.c - memory objects of the memory core.
  */
 
+#include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "nvrm_mem_priv.h"
@@ -126,8 +129,8 @@ mem_new(nvrm_client *cl, int kind, nvrm_bmem *b, const nvrm_bmem_info *bi)
  * lose one another's object.
  */
 int
-nvrm_mem_adopt(nvrm_client *cl, int kind, nvrm_bmem *b, const nvrm_bmem_info *bi,
-    nvrm_mem **memp)
+nvrm_mem_adopt(nvrm_client *cl, int kind, nvrm_bmem *b,
+    const nvrm_bmem_info *bi, nvrm_mem **memp)
 {
 	char scratch[sizeof(cl->errmsg)];
 

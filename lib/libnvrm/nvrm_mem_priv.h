@@ -2,7 +2,28 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_mem_priv.h - what the files of the memory core share (nvrm_mem*.c).
+ * nvrm_mem_priv.h - what the files of the memory core share (nvrm_mem_*.c),
+ * and the contract of the core, carried from the file they were split out of.
+ *
+ * The libnvrm memory core (Track #2419): the per-device client, the VA
+ * reservations, memory objects, GPU and CPU mappings and buffer sharing.
+ * Everything here is backend neutral: the core owns the bookkeeping and the
+ * argument rules, a backend (nvrm_mem_ops) only talks to the GPU.  The core
+ * never names a chip or a vendor.
+ *
+ * Rules the core enforces for every backend:
+ *   - one RM client, one VA space and one allocator per nvrm_client;
+ *   - every address a mapping uses lies inside a reservation, and no two GPU
+ *     mappings overlap;
+ *   - CPU mapping needs NVRM_OPEN_ALLOW_MAP, consumes one pre-opened spare
+ *     descriptor (the OS layer lets a descriptor carry one mapping), and
+ *     obeys the memory attribute rule;
+ *   - only the process that opened a client may create or act on its objects;
+ *     a fork child releases only its own records;
+ *   - closing a client frees everything still in it;
+ *   - every public call of nvrm_mem(3), in whichever nvrm_mem_*.c file it is
+ *     defined, takes the client's own lock, so that several threads may use
+ *     one client at the same time.
  */
 #ifndef NVRM_MEM_PRIV_H
 #define NVRM_MEM_PRIV_H
