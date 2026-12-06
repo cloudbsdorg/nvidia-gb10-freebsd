@@ -189,8 +189,8 @@ expect_rc "NVRM_1.0 field table: dlvsym returns the 1.0 rows in 1.0 order, no ve
 M=$W/mut-compat
 [ -n "$W" ] && rm -rf "$M" "$W/mo-compat"
 mkdir -p "$M" && cp -R "$SRC/lib" "$M/lib" && cp "$SRC/SOURCES" "$M/SOURCES"
-sed -i '' 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	35/' "$M/lib/libnvrm/nvrm_internal.h"
-grep -q 'NFIELDS_1_0	35' "$M/lib/libnvrm/nvrm_internal.h"
+sed -i '' 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	35/' "$M/lib/libnvrm/nvrm_support.h"
+grep -q 'NFIELDS_1_0	35' "$M/lib/libnvrm/nvrm_support.h"
 rc=$?
 expect_rc "compat mutant: the edit is in place" $rc 0
 mkdir -p "$W/mo-compat"
@@ -481,7 +481,7 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	if [ $? -ne 0 ]; then ok "mutant killed: $1"; else bad "mutant SURVIVED: $1"; fi
 }
 mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/&	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/' core_test
-mutant nfields-1-0-low nvrm_internal.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
+mutant nfields-1-0-low nvrm_support.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
 mutant sm-shift nvrm_query.c 's/>>= 8;/>>= 7;/' core_test
 mutant sm-mask nvrm_query.c 's/&= 0xff;/\&= 0x7f;/' core_test
 mutant compute-table-minor gb20x.c 's/COMPUTE(GB200, GB206, 12, 0)/COMPUTE(GB200, GB206, 12, 1)/' core_test
