@@ -112,20 +112,9 @@ nvrm_rmm_sys(void)
 
 void	nvrm_rmm_res_link(nvrm_bclient *c, nvrm_bres *r);
 void	nvrm_rmm_res_unlink(nvrm_bres *r);
-int	nvrm_rmm_client_open(nvrm_backend *be, nvrm_gpu *g,
-	    const nvrm_open_cfg *cfg, nvrm_bclient **bcp, nvrm_vainfo *va,
-	    char *err, size_t errlen);
-void	nvrm_rmm_client_close(nvrm_bclient *c);
-int	nvrm_rmm_desc_open(nvrm_bclient *c, int kind, int *fd, char *err,
-	    size_t errlen);
 int	nvrm_rmm_free_object(nvrm_bclient *c, NvHandle h, int owner,
 	    const char *what, char *err, size_t errlen);
 void	nvrm_rmm_fill_alloc(NV_MEMORY_ALLOCATION_PARAMS *p, uint64_t bytes);
-int	nvrm_rmm_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
-	    nvrm_bres **rp, uint64_t *vap, char *err, size_t errlen);
-int	nvrm_rmm_va_release(nvrm_bres *r, int owner, char *err,
-	    size_t errlen);
-void	nvrm_rmm_res_forget(nvrm_bres *r);
 int	nvrm_rmm_page_size_attrs(uint64_t ps, NvU32 *attr, NvU32 *attr2);
 uint64_t	nvrm_rmm_page_size_of(NvU32 attr, NvU32 attr2);
 int	nvrm_rmm_page_size_known(uint64_t ps);
@@ -137,27 +126,8 @@ int	nvrm_rmm_alloc_page_size(nvrm_bclient *c, NvHandle h, NvU32 attr,
 	    struct page_size *ps, char *err, size_t errlen);
 int	nvrm_rmm_surface_info(nvrm_bclient *c, NvHandle h,
 	    nvrm_bmem_info *out, char *err, size_t errlen);
-int	nvrm_rmm_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a,
-	    nvrm_bmem **mp, nvrm_bmem_info *out, char *err, size_t errlen);
-int	nvrm_rmm_mem_register(nvrm_bclient *c, void *addr, uint64_t bytes,
-	    nvrm_bmem **mp, nvrm_bmem_info *out, char *err, size_t errlen);
-int	nvrm_rmm_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen);
-void	nvrm_rmm_mem_forget(nvrm_bmem *m);
-int	nvrm_rmm_map_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va,
-	    uint64_t offset, uint64_t length, int read_only, char *err,
-	    size_t errlen);
-int	nvrm_rmm_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va,
-	    uint64_t length, int owner, char *err, size_t errlen);
-int	nvrm_rmm_map_cpu(nvrm_bmem *m, int fd, unsigned prot,
-	    uint64_t fixed, void **addr, uint64_t *cookie, char *err,
-	    size_t errlen);
-int	nvrm_rmm_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie,
-	    int owner, char *err, size_t errlen);
-int	nvrm_rmm_overmap_cpu(nvrm_bmem *m, const nvrm_cmap_info *cm,
-	    void *addr, int *replaced, char *err, size_t errlen);
-int	nvrm_rmm_export_fd(nvrm_bmem *m, int fd, char *err, size_t errlen);
-int	nvrm_rmm_import_fd(nvrm_bclient *c, int fd, nvrm_bmem **mp,
-	    nvrm_bmem_info *out, char *err, size_t errlen);
-int	nvrm_rmm_host_arm64(void);
+
+/* The operations of the table (nvrm_rm_mem.c), by the types of its members. */
+NVRM_MEM_OPS_DECLARE(nvrm_rmm);
 
 #endif

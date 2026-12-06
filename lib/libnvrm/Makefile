@@ -29,7 +29,10 @@ SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chip.c nvrm_compat.c \
 		nvrm_compute.c nvrm_cs_tab.c nvrm_event.c nvrm_fake.c \
-		nvrm_fake_chan.c nvrm_fake_mem.c nvrm_fake_sem.c \
+		nvrm_fake_chan.c nvrm_fake_mem_attr.c \
+		nvrm_fake_mem_client.c nvrm_fake_mem_ctl.c \
+		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
+		nvrm_fake_mem_share.c nvrm_fake_mem_va.c nvrm_fake_sem.c \
 		nvrm_fields.c nvrm_json.c nvrm_mem_attr.c nvrm_mem_client.c \
 		nvrm_mem_cmap.c nvrm_mem_gmap.c nvrm_mem_obj.c \
 		nvrm_mem_share.c nvrm_mem_va.c nvrm_monitor.c \

@@ -424,29 +424,41 @@ typedef struct nvrm_mem_ops {
 
 /*
  * The operations every memory backend provides under the same names: a backend
- * with prefix p defines p_client_open, p_client_close and so on, and its table
- * is { NVRM_MEM_OPS_COMMON(p), .cpu_access = ... }.  One list, so a new
+ * with prefix p defines p_client_open, p_client_close and so on.  The list is
+ * kept once, in NVRM_MEM_OPS_LIST: NVRM_MEM_OPS_COMMON(p) is the entries of
+ * the backend's table, NVRM_MEM_OPS_DECLARE(p) the declarations of its
+ * functions with the types of the table's members (in the backend's private
+ * header).  A table is { NVRM_MEM_OPS_COMMON(p) .cpu_access = ... }.  A new
  * operation is added once and no backend can forget it.
  */
-#define	NVRM_MEM_OPS_COMMON(p)					\
-	.client_open = p##_client_open,				\
-	.client_close = p##_client_close,			\
-	.desc_open = p##_desc_open,				\
-	.va_reserve = p##_va_reserve,				\
-	.va_release = p##_va_release,				\
-	.mem_alloc = p##_mem_alloc,				\
-	.mem_register = p##_mem_register,			\
-	.mem_free = p##_mem_free,				\
-	.mem_forget = p##_mem_forget,				\
-	.res_forget = p##_res_forget,				\
-	.map_gpu = p##_map_gpu,					\
-	.unmap_gpu = p##_unmap_gpu,				\
-	.map_cpu = p##_map_cpu,					\
-	.unmap_cpu = p##_unmap_cpu,				\
-	.overmap_cpu = p##_overmap_cpu,				\
-	.export_fd = p##_export_fd,				\
-	.import_fd = p##_import_fd,				\
-	.host_arm64 = p##_host_arm64
+#define NVRM_MEM_OPS_LIST(X, p)						\
+	X(p, client_open) \
+	X(p, client_close) \
+	X(p, desc_open) \
+	X(p, va_reserve) \
+	X(p, va_release) \
+	X(p, mem_alloc) \
+	X(p, mem_register) \
+	X(p, mem_free) \
+	X(p, mem_forget) \
+	X(p, res_forget) \
+	X(p, map_gpu) \
+	X(p, unmap_gpu) \
+	X(p, map_cpu) \
+	X(p, unmap_cpu) \
+	X(p, overmap_cpu) \
+	X(p, export_fd) \
+	X(p, import_fd) \
+	X(p, host_arm64)
+
+/* The entries end in a comma: a table puts none after the macro. */
+#define NVRM_MEM_OP_ENTRY(p, op)	.op = p##_##op,
+#define NVRM_MEM_OPS_COMMON(p)	NVRM_MEM_OPS_LIST(NVRM_MEM_OP_ENTRY, p)
+
+#define NVRM_MEM_OP_DECLARE(p, op)					\
+	extern __typeof__(*((nvrm_mem_ops *)0)->op) p##_##op
+#define NVRM_MEM_OP_DECLARE_ENTRY(p, op)	NVRM_MEM_OP_DECLARE(p, op);
+#define NVRM_MEM_OPS_DECLARE(p)	NVRM_MEM_OPS_LIST(NVRM_MEM_OP_DECLARE_ENTRY, p)
 
 /*
  * The layout of a channel's memory object, named once.  The ring and the

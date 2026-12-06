@@ -413,7 +413,7 @@ rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
-(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem.c)
+(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan.c)
@@ -550,11 +550,11 @@ mutant release-count nvrm_mem_client.c 's/cl->st.failed_releases++;/;/' mem_test
 mutant default-page nvrm_mem_obj.c 's/return (BIG_PAGE);/return (MIN_PAGE);/' mem_test
 mutant device-width nvrm_mem_cmap.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
 mutant size-zero nvrm_mem_priv.h 's/return (size == 0 || size == want);/return (size == want);/' mem_test
-mutant fake-sparse nvrm_fake_mem.c 's/memset(p, 0, n);/(void)0;/' mem_test
-mutant fake-exported nvrm_fake_mem.c 's/ || !o->exported//' mem_test
-mutant fake-spare-limit nvrm_fake_mem.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
-mutant fake-host-page nvrm_fake_mem.c 's/		align = host;/		;/' mem_test
-mutant fake-obj-leak nvrm_fake_mem.c '/^fk_mem_free/,/^}/s/		obj_unref(m->o);//' mem_test
+mutant fake-sparse nvrm_fake_mem_gpu.c 's/memset(p, 0, n);/(void)0;/' mem_test
+mutant fake-exported nvrm_fake_mem_share.c 's/ || !o->exported//' mem_test
+mutant fake-spare-limit nvrm_fake_mem_client.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
+mutant fake-host-page nvrm_fake_mem_obj.c 's/		align = host;/		;/' mem_test
+mutant fake-obj-leak nvrm_fake_mem_obj.c '/^nvrm_fake_mem_free/,/^}/s/		nvrm_fake_mem_obj_unref(m->o);//' mem_test
 mutant rm-unmap-status nvrm_rm_mem_obj.c+nvrm_rm_mem_cpu.c 's/	return (p.status == NV_OK ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,$/	return (1 ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,/' rm_mem_test
 mutant rm-page-writeback nvrm_rm_mem_obj.c 's/out->page_size = got;/out->page_size = a->page_size;/' rm_mem_test
 mutant wb-default nvrm_rm_mem_obj.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_test
@@ -572,9 +572,9 @@ mutant rm-snoop nvrm_rm_mem_obj.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, 
 mutant rm-close-sweep nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
 mutant rm-alloc-unknown-page nvrm_rm_mem_obj.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
 mutant rm-node nvrm_rm_mem_client.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
-mutant fake-orphan-mark nvrm_fake_mem.c 's/			m->o->orphans++;/			(void)0;/' mem_test
-mutant fake-map-user nvrm_fake_mem.c 's/	return (g->wrapper == m->serial);/	return (g->o == m->o \&\& g->user == m->user);/' mem_test
-mutant fake-leak-count nvrm_fake_mem.c 's/	leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
+mutant fake-orphan-mark nvrm_fake_mem_obj.c 's/			m->o->orphans++;/			(void)0;/' mem_test
+mutant fake-map-user nvrm_fake_mem_obj.c 's/	return (g->wrapper == m->serial);/	return (g->o == m->o \&\& g->user == m->user);/' mem_test
+mutant fake-leak-count nvrm_fake_mem_dev.c 's/	nvrm_fake_mem_st.leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
 mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
 mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
 mutant rm-leak nvrm_rm.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test

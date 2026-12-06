@@ -20,6 +20,6 @@ nvrm_rmm_host_arm64(void)
 }
 
 const nvrm_mem_ops nvrm_rm_mem_ops = {
-	NVRM_MEM_OPS_COMMON(nvrm_rmm),
+	NVRM_MEM_OPS_COMMON(nvrm_rmm)
 	.cpu_access = NULL,
 };
