@@ -405,7 +405,7 @@ rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
-(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem.c nvrm_owner.c nvrm_fake_mem.c)
+(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem.c nvrm_rm_chan.c)
@@ -419,7 +419,7 @@ expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute l
 rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
-(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem.c >"$W/mplant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/mplant.out"; then ok "coverage gate plant: skipping the release tests fails the memory gate"; else bad "coverage gate plant (memory): not the gate's verdict (rc=$rc)"; fi
 
@@ -514,26 +514,26 @@ mutant gpc-width nvrm.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
 mutant enumerate-call-failure nvrm.c 's/if (info_has_call_failure(&ctx->dev\[i\].info))/if (0)/' core_test
 mutant rm-version-errno nvrm_rm.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
 # memory and VA: each rule has a mutant that one of the memory tests kills
-mutant owner-core nvrm_mem.c '/^nvrm_mem_alloc/,/^}/s/	rc = owner_check(cl);/	rc = NVRM_OK;/' mem_test
-mutant owner-skip-release nvrm_mem.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
-mutant owner-flag-gmap nvrm_mem.c '/^gmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
-mutant owner-flag-cpu nvrm_mem.c '/^cmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
-mutant owner-flag-va nvrm_mem.c '/^nvrm_va_release/,/^}/s/r->b, nvrm_owner_is_me(\&cl->owner)/r->b, 1/' rm_mem_test
-mutant owner-flag-close nvrm_mem.c '/^nvrm_client_close/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
+mutant owner-core nvrm_mem_obj.c '/^nvrm_mem_alloc/,/^}/s/	rc = nvrm_mem_owner_check(cl);/	rc = NVRM_OK;/' mem_test
+mutant owner-skip-release nvrm_mem_obj.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
+mutant owner-flag-gmap nvrm_mem_obj.c '/^nvrm_mem_gmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
+mutant owner-flag-cpu nvrm_mem_obj.c '/^nvrm_mem_cmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
+mutant owner-flag-va nvrm_mem_va.c '/^nvrm_va_release/,/^}/s/r->b, nvrm_owner_is_me(\&cl->owner)/r->b, 1/' rm_mem_test
+mutant owner-flag-close nvrm_mem_client.c '/^nvrm_client_close/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
 mutant rm-free-owner nvrm_rm_mem.c '/^free_object/,/^}/s/if (!owner)/if (0)/' rm_mem_test
 mutant rm-unmap-local nvrm_rm_mem.c '/^rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
 mutant va-merge nvrm_va.c 's/prev->end == addr/0/' mem_test
-mutant attr-uncached nvrm_mem.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
-mutant attr-arm64 nvrm_mem.c 's/if (!host_arm64)/if (1)/' mem_test
-mutant overlap nvrm_mem.c 's/if (overlaps(cl, p->va, len))/if (0)/' mem_test
-mutant allow-map nvrm_mem.c 's/if (!cl->allow_map)/if (0)/' mem_test
-mutant busy-reserve nvrm_mem.c 's/if (r->nmaps != 0)/if (0)/' mem_test
-mutant release-retry nvrm_mem.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
-mutant release-orphan nvrm_mem.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
-mutant release-count nvrm_mem.c 's/cl->st.failed_releases++;/;/' mem_test
-mutant default-page nvrm_mem.c 's/return (BIG_PAGE);/return (MIN_PAGE);/' mem_test
-mutant device-width nvrm_mem.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
-mutant size-zero nvrm_mem.c 's/return (size == 0 || size == want);/return (size == want);/' mem_test
+mutant attr-uncached nvrm_mem_attr.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
+mutant attr-arm64 nvrm_mem_attr.c 's/if (!host_arm64)/if (1)/' mem_test
+mutant overlap nvrm_mem_gmap.c 's/if (overlaps(cl, p->va, len))/if (0)/' mem_test
+mutant allow-map nvrm_mem_cmap.c 's/if (!cl->allow_map)/if (0)/' mem_test
+mutant busy-reserve nvrm_mem_va.c 's/if (r->nmaps != 0)/if (0)/' mem_test
+mutant release-retry nvrm_mem_obj.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
+mutant release-orphan nvrm_mem_obj.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
+mutant release-count nvrm_mem_client.c 's/cl->st.failed_releases++;/;/' mem_test
+mutant default-page nvrm_mem_obj.c 's/return (BIG_PAGE);/return (MIN_PAGE);/' mem_test
+mutant device-width nvrm_mem_cmap.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
+mutant size-zero nvrm_mem_priv.h 's/return (size == 0 || size == want);/return (size == want);/' mem_test
 mutant fake-sparse nvrm_fake_mem.c 's/memset(p, 0, n);/(void)0;/' mem_test
 mutant fake-exported nvrm_fake_mem.c 's/ || !o->exported//' mem_test
 mutant fake-spare-limit nvrm_fake_mem.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
@@ -615,7 +615,7 @@ mutant chan-lost-wakeup nvrm_fake_chan.c 's/if (progress_count == gen)/if (1)/' 
 mutant chan-sleep-past-deadline nvrm_chan.c 's/return (left < nvrm_chan_slice_ns ? left : nvrm_chan_slice_ns);/return (nvrm_chan_slice_ns);/' chan_test
 mutant chan-set-object-any nvrm_fake_chan.c 's/if (data != 0 \&\& data != b->granted\[subch\]) {/if (0) {/' chan_test
 mutant chan-ring-writable nvrm_chan.c 's/	    .flags = NVRM_MAP_READ_ONLY };/	    .flags = 0 };/' chan_test
-mutant chan-stats-v11 nvrm_mem.c 's/if (want != sizeof(full) \&\& want != v11)/if (want != sizeof(full))/' mem_test
+mutant chan-stats-v11 nvrm_mem_client.c 's/if (want != sizeof(full) \&\& want != v11)/if (want != sizeof(full))/' mem_test
 # the channel mutants pin: the ring space rule, the ordered submit queue, the
 # release segment reuse, a refused destroy kept until close and forgotten at
 # close, the fork child that makes no backend call, the fake engine running
@@ -625,7 +625,7 @@ mutant chan-segment-reuse nvrm_chan.c 's/if (ch->slot_point\[slot\] > ch->comple
 mutant chan-held-forget nvrm_chan.c '/^release_held_owner/,/create_unwind(ch);/s/forget_record(cl, ch);//' chan_test
 mutant chan-foreign-run nvrm_fake_chan.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
 mutant chan-forget-required nvrm_chan.c 's/^	if (!chan_ops_ready(cl->ops->chan))$/	if (0)/' chan_test
-mutant chan-stats-zero-size nvrm_mem.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
+mutant chan-stats-zero-size nvrm_mem_client.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
 mutant chan-quiesce-skip nvrm_chan.c 's/cl->ops->chan->quiesce(ch->b, cl->errmsg, sizeof(cl->errmsg));/NVRM_OK;/' chan_test
 mutant chan-quiesce-fail-free nvrm_chan.c '/^release_held_owner/,/^}/s/^	if (rc == NVRM_OK) {$/	if (1) {/' chan_test
 mutant chan-child-forget nvrm_chan.c '/^release_held_child/,/^}/s/forget_record(cl, ch);//' chan_test
@@ -668,7 +668,7 @@ mutant sem-stale-pool nvrm_sem.c 's/if (!nvrm_live_has(&live_pools, pool))/if (0
 mutant sem-stale-client nvrm_sem.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
 mutant sem-null-out nvrm_sem.c 's/if (value == NULL)/if (0)/' sem_test
 mutant sem-fork-device nvrm_chan.c '/^nvrm_chan_release_held/,/^}/s/if (nvrm_owner_is_me(&cl->owner))/if (1)/' sem_test
-mutant sem-fork-mem-owner nvrm_mem.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
+mutant sem-fork-mem-owner nvrm_mem_obj.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
 mutant event-double-close nvrm_event.c 's/if (!nvrm_live_del(&live_events, ev))/if (0)/' sem_test
 mutant event-no-demote nvrm_event.c 's/ev_demote(ev, "the kevent wait was refused", errno);/;/' sem_test
 mutant event-register-ignored nvrm_event.c 's/if (ev_kevent(ev->kq, \&kev, 1, NULL, 0, NULL) < 0)/if (0)/' sem_test

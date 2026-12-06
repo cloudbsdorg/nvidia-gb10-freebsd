@@ -5,7 +5,7 @@
  * mem_test.c - libnvrm S2 (Track #2419): the VA allocator, the memory
  * attribute rule, and the memory core on the fake backend's software GPU.
  * Built with the library sources and coverage; the gate demands 100% line
- * and branch coverage of nvrm_va.c, nvrm_mem.c and nvrm_fake_mem.c.  No
+ * and branch coverage of nvrm_va.c, the nvrm_mem_*.c files and nvrm_fake_mem.c.  No
  * hardware and no driver: everything runs on the fake memory model.
  *
  * Acceptance of the plan row S2: read-back of VRAM and system memory through
