@@ -419,7 +419,7 @@ expect_rc "memory core, VA allocator and fake memory model: 100% line and branch
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs_tab.c)
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs.c qmd5.c)
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap
@@ -2119,7 +2119,7 @@ done
 # driver does not know is a failure here.
 FLOORHDR=$SRC/src/gb10-archfloor/nv_arch_floor.h
 sed -n 's/^	ROW(0x[0-9a-f]*, "\([^"]*\)".*/\1/p' "$FLOORHDR" | sort -u > "$W/families-driver.txt"
-sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$L"/chips/*/*.c | sort -u > "$W/families-libnvrm.txt"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' $(ls "$L"/chips/*/*.c | grep -v /chips/shared/) | sort -u > "$W/families-libnvrm.txt"
 _fam_missing=$(comm -13 "$W/families-driver.txt" "$W/families-libnvrm.txt")
 if [ -z "$_fam_missing" ]; then
 	ok "the chip families the library publishes are the families the driver publishes"
@@ -2129,7 +2129,7 @@ fi
 # the plant: a family the driver does not know is refused
 M=$W/mut-family
 mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' '/^		\.name = "GA10x",$/{s/GA10x/GA11x/;}' "$M/libnvrm/chips/ga10x/ga10x.c"
-sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$M"/libnvrm/chips/*/*.c | sort -u > "$W/families-plant.txt"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' $(ls "$M"/libnvrm/chips/*/*.c | grep -v /chips/shared/) | sort -u > "$W/families-plant.txt"
 _fam_plant=$(comm -13 "$W/families-driver.txt" "$W/families-plant.txt")
 if [ -n "$_fam_plant" ]; then
 	ok "family plant: a family the driver does not know is refused"

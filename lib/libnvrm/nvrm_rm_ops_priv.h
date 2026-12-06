@@ -46,10 +46,6 @@
 #define BIOS_REV_BYTE_MASK	0xffU
 #define BIOS_REV_BYTES		4
 
-/* Each channel class slot has two candidates; the first the device lists wins.
- * */
-#define CHAN_CLASS_CANDIDATES	2
-
 /* The system call table in use (nvrm_rm_call.c). */
 #define SYS	(nvrm_rm_get_sys())
 

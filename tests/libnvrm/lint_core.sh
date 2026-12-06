@@ -24,7 +24,7 @@ bad=0
 # backend's profile data and channel model and its header (data), and the RM backend with its
 # NVIDIA header constants.  Every other source and header is core and is checked,
 # so a new file is covered by default.
-EXEMPT=" nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_cs_tab.c nvrm_qmd.h nvrm_fake_kernel.h "
+EXEMPT=" nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h "
 B='[[:<:]]'
 E='[[:>:]]'
 # the marketing names of the generations: never a name of a chip or a family
@@ -47,6 +47,8 @@ done
 # values nvrm-info publishes, so the naming rule applies to them as well.
 for _f in "$DIR"/chips/*/*.c; do
 	[ -f "$_f" ] || continue
+	# chips/shared/ holds what several chips use (launch rows), not family rows
+	case "$_f" in */chips/shared/*) continue ;; esac
 	for _n in $(sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$_f"); do
 		# a chip family is the prefix of the chip and its digits, with
 		# the x of a family name: GA10x, GH100, GB20x.  Nothing else

@@ -28,7 +28,7 @@ LIB=		nvrm
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chip.c nvrm_compat.c \
-		nvrm_compute.c nvrm_cs_tab.c nvrm_event.c nvrm_fake.c \
+		nvrm_compute.c nvrm_cs.c nvrm_event.c nvrm_fake.c \
 		nvrm_fake_chan.c nvrm_fake_mem_attr.c \
 		nvrm_fake_mem_client.c nvrm_fake_mem_ctl.c \
 		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
@@ -50,6 +50,10 @@ CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR}/chips/nvrm_ch
 .PATH:		${.CURDIR}/chips/${d}
 SRCS+=		${d}.c
 .endfor
+# What several chips use (the launch row both Blackwell families name) is in
+# chips/shared/.
+.PATH:		${.CURDIR}/chips/shared
+SRCS+=		qmd5.c
 INCSDIR=	${INCLUDEDIR}/nvrm
 INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \
 		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \

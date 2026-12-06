@@ -106,7 +106,7 @@ nvrm_qmd_fits(nvrm_qmd_field f, uint64_t v)
 
 /* Write v into the field.  v must fit (nvrm_qmd_fits()): a value that does
  * not is cut to the field's width, never written outside it.  The callers
- * in nvrm_cs_tab.c write only values the checks of the launch description
+ * in qmd5.c write only values the checks of the launch description
  * (check_desc in nvrm_compute.c) have bounded, and compute_test.c writes the
  * largest accepted value of every such field and reads it back.  The field
  * may span dword boundaries.  Time: O(width / 32); Space: O(1). */

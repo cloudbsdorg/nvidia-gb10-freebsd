@@ -31,7 +31,7 @@
 #include <nvrm/nvrm_compute_abi.h>
 #include "nvrm_cs.h"
 #include "nvrm_fake_kernel.h"
-#include "nvrm_qmd.h"
+#include "chips/shared/nvrm_qmd.h"
 
 #define RUN_OK		0
 #define RUN_WAIT	1

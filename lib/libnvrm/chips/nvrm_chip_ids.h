@@ -81,7 +81,8 @@
 
 /* The chip a directory defines: its family rows, compute capability rows and
  * chipset names (the arrays NAME_families, NAME_compute and NAME_chipset of
- * the file), the architecture of its chipset names, and what follows. */
+ * the file), the architecture of its chipset names, and what follows (the
+ * classes a channel binds, the launch row). */
 #define NVRM_CHIP_DEFINE(name, arch_name, ...) \
 const nvrm_chip nvrm_chip_##name = { \
 	.dir = #name, \
@@ -96,5 +97,8 @@ const nvrm_chip nvrm_chip_##name = { \
 	}, \
 	__VA_ARGS__ \
 }
+
+/* The QMD 5.0 launch row the Blackwell chips share (chips/shared/qmd5.c). */
+extern const struct nvrm_cs_class nvrm_cs_qmd5;
 
 #endif /* _NVRM_CHIP_IDS_H_ */

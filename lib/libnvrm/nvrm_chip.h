@@ -4,8 +4,9 @@
  *
  * nvrm_chip.h - the chip registry: the framework half of what is known per
  * chip family.  A chip family is one directory, chips/<family>/, that defines
- * one nvrm_chip (its family rows, its compute capability and chipset names)
- * and names it once in chips/nvrm_chips.def.  Nothing in the framework names a
+ * one nvrm_chip (its family rows, its compute capability and chipset names,
+ * the classes a channel binds and the launch row of its compute classes) and
+ * names it once in chips/nvrm_chips.def.  Nothing in the framework names a
  * chip: matching, lookup and registration only walk what the directories
  * supply.  Not installed.
  *
@@ -21,6 +22,20 @@
 #include <stdint.h>
 
 #include <nvrm/nvrm.h>
+
+struct nvrm_cs_class;
+
+/* The slots of the classes a channel is made of (the RM backend binds one
+ * class per slot, the first the device lists). */
+enum nvrm_class_slot {
+	NVRM_RM_CLS_3D = 0,
+	NVRM_RM_CLS_COMPUTE,
+	NVRM_RM_CLS_I2M,
+	NVRM_RM_CLS_2D,
+	NVRM_RM_CLS_COPY,
+	NVRM_RM_CLS_GPFIFO,
+	NVRM_RM_CLS__COUNT
+};
 
 /* One row of the chip family table.  Rows are keyed by the pair (cls_gpfifo,
  * cls_compute); a zero class means the family has no such class. */
@@ -65,6 +80,11 @@ typedef struct nvrm_chip {
 	const nvrm_compute_row	*compute;
 	unsigned		ncompute;
 	nvrm_chipset_arch	chipset;	/* count 0: none */
+	/* The class this family binds in each slot of a channel, 0 for none. */
+	uint32_t		chan_class[NVRM_RM_CLS__COUNT];
+	uint32_t		usermode_class;	/* 0: none */
+	const struct nvrm_cs_class *cs;	/* the launch row of its compute
+					 * classes, or NULL */
 } nvrm_chip;
 
 #define NVRM_CHIP_MAX		16	/* chips, built in and made up */
@@ -82,6 +102,12 @@ const char *nvrm_chipset_name_for(uint64_t architecture,
  * capability rows know, two numbers per pair (the test walks them). */
 unsigned nvrm_chipset_pairs(uint64_t *pairs, unsigned max);
 unsigned nvrm_compute_pairs(uint64_t *pairs, unsigned max);
+/* The class a channel binds in a slot: the first chip's class for it that
+ * the device lists, or 0 when it lists none. */
+uint32_t nvrm_chip_chan_class(unsigned slot, const uint32_t *classes,
+	    unsigned nclasses);
+/* The class of the usermode object (0: no chip names one). */
+uint32_t nvrm_chip_usermode_class(void);
 /* The chips, newest first. */
 const nvrm_chip *const *nvrm_chip_list(unsigned *count);
 /* Add a made-up chip as the newest; refused (-1) when the registry is full. */

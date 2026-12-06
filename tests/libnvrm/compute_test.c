@@ -25,7 +25,7 @@
 #include "nvrm_fake.h"
 #include "nvrm_internal.h"
 #include "nvrm_methods.h"
-#include "nvrm_qmd.h"
+#include "chips/shared/nvrm_qmd.h"
 #include "lk_params.h"
 #include "t.h"
 #include "fault_calloc.h"

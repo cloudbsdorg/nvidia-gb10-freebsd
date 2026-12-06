@@ -2,11 +2,11 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_cs_tab.c - the table of compute classes the launch path knows (data,
- * like nvrm_table.c: the one place of the launch path that names chips and
- * classes).
+ * qmd5.c - the QMD 5.0 layout and launch sequence of the compute classes
+ * the Blackwell chips share (chips/gb10x and chips/gb20x name the row in their
+ * nvrm_chip).  The core (nvrm_cs.c) walks the rows the chips name.
  *
- * The row below serves the Blackwell compute classes, BLACKWELL_COMPUTE_A
+ * The row serves the Blackwell compute classes, BLACKWELL_COMPUTE_A
  * (0xCDC0) and BLACKWELL_COMPUTE_B (0xCEC0): QMD version 5.0 and the launch
  * sequence NVK's dispatch uses for them (SET_OBJECT, the two memory windows,
  * the scheduler cache invalidate, SEND_PCAS_A, SEND_SIGNALING_PCAS2_B,
@@ -177,70 +177,13 @@ launch_words_v5(uint32_t cls, unsigned s, uint64_t qmd_va, unsigned flags,
 
 static const uint32_t qmd5_classes[] = { NVRM_QMD_CLASS_A, NVRM_QMD_CLASS_B };
 
-static const nvrm_cs_class cs_classes[] = {
-	{
-		.name = "QMD 5.0",
-		.classes = qmd5_classes,
-		.nclasses = nitems(qmd5_classes),
-		.qmd_major = NVRM_QMD_VERSION_MAJOR,
-		.qmd_minor = NVRM_QMD_VERSION_MINOR,
-		.qmd_bytes = NVRM_QMD_BYTES,
-		.launch_words = launch_words_v5,
-		.build_qmd = build_qmd_v5,
-	},
+const nvrm_cs_class nvrm_cs_qmd5 = {
+	.name = "QMD 5.0",
+	.classes = qmd5_classes,
+	.nclasses = nitems(qmd5_classes),
+	.qmd_major = NVRM_QMD_VERSION_MAJOR,
+	.qmd_minor = NVRM_QMD_VERSION_MINOR,
+	.qmd_bytes = NVRM_QMD_BYTES,
+	.launch_words = launch_words_v5,
+	.build_qmd = build_qmd_v5,
 };
-
-const nvrm_cs_class *
-nvrm_cs_class_find(uint32_t cls)
-{
-	unsigned i, j;
-
-	/* the row whose list holds cls: the classes in it, not the ones
-	 * between them
-	 * Time: O(rows * classes).  Space: O(1). */
-	for (i = 0; i < nitems(cs_classes); i++)
-		for (j = 0; j < cs_classes[i].nclasses; j++)
-			if (cs_classes[i].classes[j] == cls)
-				return (&cs_classes[i]);
-	return (NULL);
-}
-
-/* The table lists its classes in ascending order, row after row: the lowest
- * class is the first of the first row and the highest is the last of the
- * last (the tests pin both). */
-uint32_t
-nvrm_cs_class_lowest(void)
-{
-	return (cs_classes[0].classes[0]);
-}
-
-uint32_t
-nvrm_cs_class_highest(void)
-{
-	const nvrm_cs_class *last = &cs_classes[nitems(cs_classes) - 1];
-
-	return (last->classes[last->nclasses - 1]);
-}
-
-void
-nvrm_cs_class_list(char *buf, size_t len)
-{
-	size_t n = 0;
-	unsigned i, j;
-	int r;	/* a negative count is a huge size_t below: cut like the rest */
-
-	if (len == 0)
-		return;
-	buf[0] = '\0';
-	/* Time: O(rows * classes).  Space: O(1). */
-	for (i = 0; i < nitems(cs_classes); i++) {
-		for (j = 0; j < cs_classes[i].nclasses; j++) {
-			r = snprintf(buf + n, len - n, "%s0x%04x",
-			    n == 0 ? "" : ", ", cs_classes[i].classes[j]);
-			/* cut to fit: what fitted is in buf, terminated */
-			if ((size_t)r >= len - n)
-				return;
-			n += (size_t)r;
-		}
-	}
-}

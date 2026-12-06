@@ -11,7 +11,7 @@
  * channel).  What this file does is validate the kernel and place a launch in
  * a slot of the launch area; the QMD of the kernel and the launch sequence
  * (the subchannel binding, the compute state the class needs, the launch
- * method) come from the row of the class in nvrm_cs_tab.c.
+ * method) come from the row of the class in the chips' launch rows (nvrm_cs.c).
  *
  * The launch area is system memory the GPU reads: NVRM_COMPUTE_SLOTS slots, each
  * a QMD (384 bytes, at the slot's 256-byte aligned start), the 128 bytes of

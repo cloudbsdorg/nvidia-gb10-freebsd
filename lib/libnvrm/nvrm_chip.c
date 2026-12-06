@@ -235,6 +235,38 @@ nvrm_compute_pairs(uint64_t *pairs, unsigned max)
 	return (count);
 }
 
+uint32_t
+nvrm_chip_chan_class(unsigned slot, const uint32_t *classes, unsigned nclasses)
+{
+	const nvrm_chip *const *list;
+	unsigned c, j, n;
+
+	list = nvrm_chip_list(&n);
+	for (c = 0; c < n; c++) {
+		uint32_t cls = list[c]->chan_class[slot];
+
+		if (cls == 0)
+			continue;
+		for (j = 0; j < nclasses; j++)
+			if (classes[j] == cls)
+				return (cls);
+	}
+	return (0);
+}
+
+uint32_t
+nvrm_chip_usermode_class(void)
+{
+	const nvrm_chip *const *list;
+	unsigned c, n;
+
+	list = nvrm_chip_list(&n);
+	for (c = 0; c < n; c++)
+		if (list[c]->usermode_class != 0)
+			return (list[c]->usermode_class);
+	return (0);
+}
+
 /* No board needs a decorator yet; the terminator keeps the table non-empty. */
 const nvrm_decorator nvrm_decorator_table[] = {
 	{ .name = NULL, .caps = { { .index = -1 } } },
