@@ -360,7 +360,14 @@ and this schema is minor 8 of it.
 The sources of the library are sorted by domain.
 The core, the registries and the lookups are in the top directory of
 .Pa lib/libnvrm
-and name no chip and no architecture.
+and name no chip and no architecture; its files are named for the domain they
+serve (the channels, the compute launches, the semaphores, the JSON output, the
+monitor, the RM backend, the fake backend), none is over 500 lines, and the
+public header
+.Pa nvrm/nvrm.h
+includes one header for each subsystem.
+The fake backend's profiles are test data, kept with the tests, and are in no
+installed library.
 The data that differs is one directory per chip family and one per host
 platform, each named once in a registry file.
 .Bl -tag -width ".Pa platform/<arch>/"

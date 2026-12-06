@@ -1189,18 +1189,19 @@ its own directory, named once in a `.def` file. (The fake backend's made-up prof
 
 | Domain | Files |
 |---|---|
-| core: backends, enumeration, the device model, JSON | `nvrm.c`, `nvrm_fields.c`, `nvrm_json.c`, `nvrm_names.c`, `nvrm_cap.c`, `nvrm_owner.c` |
+| core: backends, enumeration, the device model, JSON | `nvrm.c`, `nvrm_registry.c`, `nvrm_query.c`, `nvrm_family.c`, `nvrm_fields.c`, `nvrm_json.c`, `nvrm_json_schema.c`, `nvrm_names.c`, `nvrm_cap.c`, `nvrm_owner.c`; the private contracts are `nvrm_internal.h`, an umbrella of `nvrm_backend.h`, `nvrm_mem_ops.h`, `nvrm_chan_ops.h`, `nvrm_client.h` and `nvrm_support.h` |
 | memory core (client, VA, objects, GPU and CPU mappings, sharing, the attribute rule) | `nvrm_mem_*.c`, `nvrm_va.c`; the contract is in `nvrm_mem_priv.h` |
 | RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
-| fake backend (profiles, channels, the software GPU memory model, semaphores) | `nvrm_fake*.c` |
-| channels, compute, semaphores and events, monitor | `nvrm_chan.c`, `nvrm_compute.c`, `nvrm_cs.c`, `nvrm_sem.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
+| fake backend (channels, the software GPU memory model, semaphores, events, the monitor provider, the lookup of profiles) | `nvrm_fake*.c`; the made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c` |
+| channels, compute, semaphores and events, monitor | `nvrm_chan*.c`, `nvrm_compute*.c`, `nvrm_cs.c`, `nvrm_sem*.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
+| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
 | chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
 | platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
 
 To add a chip family: its directory `chips/<family>/<family>.c` with one `NVRM_CHIP_DEFINE`, and one line in
 `chips/nvrm_chips.def`, newest family first. To add a platform: `platform/<arch>/nvrm_platform_<arch>.c` and one line
 in `platform/nvrm_platforms.def`. Nothing in the framework changes. `tests/libnvrm/chip_test.c` registers a made-up chip
-(`tests/libnvrm/fixtures/`) through the same call the built-in chips use.
+(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and

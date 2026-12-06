@@ -1449,3 +1449,22 @@ nvrm_monitor_json.c) and the tests over 500 lines; the cosmetic follow-ups liste
 (comments the splits cut, SYS macro, per-file constants, include discipline); the full suite on the final tree.
 Resume point: run `GB10_WORK=<work> sh tests/libnvrm_test.sh` (full, ~30 min) on the branch tip and compare with the
 baseline (852 ok, 4 FAILED of main, the four fixed in the first commit); then the Review-open follow-ups, then the fake profiles.
+
+## libnvrm domain layout, pass 2 (F1 of the domain-layout audit), branch agent/libnvrm-domain-layout, #2438
+Rules quoted in the briefs: domain-layout: "Three axes, in this order: framework / domain / platform ... Size budget: one
+concern per file; a file that needs a second section comment is two files. Tests are split per domain and concern with
+shared fixtures. Names say the domain, never the provenance." named-values: "Name every meaningful value: an enum for
+codes, states, modes, reasons and tri-states; a named constant for widths, masks, shifts, limits and sizes."
+Done, one commit each: nvrm_chan.c, nvrm_fake_chan.c, nvrm.c, nvrm_compute.c, nvrm_rm_chan.c, nvrm_json.c, nvrm_sem.c,
+nvrm_monitor_json.c, nvrm_fake.c split along their section comments (every lib/libnvrm .c <= 500, .h <= 400); nvrm_internal.h is an
+umbrella of five private headers and include/nvrm/nvrm.h an umbrella of four public ones (no API change); the fake profiles are
+tests/libnvrm/fixtures/nvrm_fake_profiles.c, linked into test builds only (make NVRM_FAKE_FIXTURES=<file>), the installed library
+links an empty table and refuses every profile name; thirteen test files over the budget are cut into slices of at most 350 lines
+(the program's own file includes them in order). Checks used per commit: nm -g --defined-only of libnvrm.so.1 identical, nvrm-info
+output of every fake profile (text, --json, --jsonl, --schema) identical, the suite with the touched mutants, check counts of every
+test program identical old -> new. Lessons: nm and the dumps do not see a static table copied into a header or an undefined helper
+(sem_test caught one; the build check now links with -z defs); the suite's coverage list used a variable (GATED) that the file
+split did not update; a header split must update the doc checks that read the header text.
+Not done: the tests are included text, not separate objects (the declaration lists of the cases trip the duplicate detector); the
+include discipline of the split files (each file names what it uses) and the regrouping of declarations by header are Review-open
+in the commit messages.
