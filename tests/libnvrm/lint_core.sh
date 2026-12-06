@@ -24,7 +24,7 @@ bad=0
 # backend's profile data and channel model and its header (data), and the RM backend with its
 # NVIDIA header constants.  Every other source and header is core and is checked,
 # so a new file is covered by default.
-EXEMPT=" nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h "
+EXEMPT=" nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fake_priv.h nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h "
 B='[[:<:]]'
 E='[[:>:]]'
 # the marketing names of the generations: never a name of a chip or a family

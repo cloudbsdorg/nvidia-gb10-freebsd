@@ -36,7 +36,8 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_fake_chan_run.c nvrm_fake_mem_attr.c \
 		nvrm_fake_mem_client.c nvrm_fake_mem_ctl.c \
 		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
-		nvrm_fake_mem_share.c nvrm_fake_mem_va.c nvrm_fake_sem.c \
+		nvrm_fake_mem_share.c nvrm_fake_mem_va.c \
+		nvrm_fake_monitor.c nvrm_fake_profile.c nvrm_fake_sem.c \
 		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c \
 		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
 		nvrm_mem_gmap.c nvrm_mem_obj.c nvrm_mem_share.c \
