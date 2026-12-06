@@ -944,6 +944,48 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 - The 01:30Z checkpoint is over: the cbe6ca3 merge is committed as 25c145d (overlap gate a870276a), and main
   b1f8736 is merged in on top (only this journal conflicted). PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/43.
 
+## 2026-11-23T07:15Z #2455 phase 2 slice 1 (gpu-decide core), branch agent/2455-p2-s1, on main b1b6c2e
+- Brief tmp/2455-s1/task-s1a.md (MiniMax): libgpudecide core, fake provider, gpu-decide tool, schema, tests, lint.
+- The round stopped at 07:11Z on "Token Plan usage limit reached" after writing part of lib/libgpudecide (core, text and
+  JSON writers, util, fake provider; no tests yet). Nothing staged or committed.
+- RESUME: at the next 5-hour MiniMax window (about 10:01Z) rerun the brief as a continuation; no Claude fallback.
+- 2026-11-23T07:20Z PARKED for the amp001 drive swap. Nothing running. The slice 1 files under lib/libgpudecide/ are
+  untracked and NOT pushed: a commit needs a gate receipt, and the MiniMax gate is out of quota (no Claude fallback).
+  A copy is in tmp/2455-s1/backup-libgpudecide.tar.gz (same disk). RESUME: rerun tmp/2455-s1/task-s1a.md as a
+  continuation in the next MiniMax window, then the gate rounds.
+
+## 2026-12-06T02:40Z #2455 phase 2 slice 1 (gpu-decide core) DONE, branch agent/2455-p2-s1
+- The slice is written and green: `sh tests/gpu_decide_test.sh` prints 128 ok and 0 FAIL and exits 0. Nothing is
+  committed (the brief forbids it): every new file is staged (`git add`), so the fresh-copy test sees it.
+- Files (all under the worktree): lib/libgpudecide/{Makefile,Version.map,include/gpudecide/gpudecide.h,
+  gpudecide_core.c,gpudecide_fake.c,gpudecide_internal.h,gpudecide_json.c,gpudecide_parse.c,gpudecide_text.c,
+  gpudecide_util.c,man/gpudecide.3,schema/gpu-decision-1.schema.json,gpu-decide/{Makefile,gpu_decide.c,
+  gpu-decide.8}}; tests/gpu_decide_test.sh; tests/gpu_decide/{core_test.c,lint_core.sh,schema_validate.py,
+  compare_english.py,fixtures/*.txt}; README.md (the "gpu-decide (in progress)" section).
+- The design is at /home/mlapointe/work/gb10/nvidia-gb10-freebsd/docs/DEVICE-DECISION.md (NOT in this branch, on
+  purpose). Sections 4, 6, 12 and 14 were read in full before the code.
+- DECISIONS a later slice must not undo without reading this entry:
+  1. The installed library and the installed tool carry NO provider. The fake provider (vendor 0xfa4e) is built into
+     the test program only, so the installed gpu-decide reports every device as unclaimed and exits 3. The brief says
+     the fake is "not into the installed library"; the README says so in words.
+  2. --json prints ONE line (the house rule of nvrm-info), so the schema validator can read it line by line.
+  3. The refusal codes: below_policy; not_built_<arch>; no_provider_yet (the record names the device and offers no
+     candidate at all); uncovered (the record offers candidates and none is built for any architecture).
+  4. A provider that fails decides the device (provider_error), even when another provider would have claimed it:
+     the factory of the design has no score-based exception.
+  5. The tool maps uname -p: aarch64/arm64 -> arm64, amd64/x86_64 -> amd64; anything else is a usage error (2).
+  6. The default input runs /usr/sbin/pciconf -l with posix_spawn and a fixed argv: no shell, ever.
+- Lizard (the gate's limits: CCN > 20, NLOC > 100): the worst function is decide_device, CCN 17, NLOC 59.
+- Six mutants, all killed: policy check removed, per-arch firmware check removed, provider_error falls through,
+  candidate tie warning dropped, selector bound off by one, english/json mismatch.
+- NOT done, on purpose: scripts/make.sh (slice 8) is untouched; tests/make_contract_test.sh does not require it.
+  The man pages of libgpudecide are linted by the gpu-decide suite; tests/manpages_test.sh checks its own list of
+  three unrelated pages and was left alone.
+- RESUME: the next step is the commit gate (two rounds) and the Track comment; the files are staged and ready.
+
+## 2026-12-06T04:13:36Z landing: staged all, running gate run 1 (log tmp/land-2455/gate.log). Next: commit with tmp/land-2455/msg, merge origin/main, gate, push.
+- gate run 1: cpd duplicates in core_test.c; fixed with run_one/check_decision helpers; gate run 2 started
+
 ## 2026-11-24 #2476 GPU naming audit, round 1
 - The GPU generation's name meant three things in this tree: the NVIDIA GPU generation (GA10x, RTX 30), the Ampere Altra CPU of amp001, and the agent's own seat name. Only the second one is ours to write "Ampere": on an Ampere Altra host a bare "Ampere" in a GPU message reads as the CPU.
 - Rule applied: user-facing text about the GPU generation names the chip family and the product, never the marketing name of the generation: "GA10x (RTX 30) and later". The CPU stays "Ampere Altra"; the ACPI MCFG OEM ID stays "Ampere".
@@ -1241,3 +1283,12 @@ claims a fake success; both were red for the reviewed reason.
   family_has_no_value (15), so their ids are 16 and 17 and the baseline lines name minor 7. The major 1
   schema file stays as main has it (frozen).
 - Kept both sides everywhere: main's compute, memory and chip family work and the monitor.
+
+## 2026-12-06T04:18:35Z #2455 merge origin/main into agent/2455-p2-s1 (landing)
+- Slice commit 25c20eb done. origin/main merged with --no-commit; only JOURNAL.md conflicted, kept both sides. Next: tests/gpu_decide_test.sh, gate the merge, commit, push.
+
+## 2026-12-06T04:20:44Z #2455 landed locally, push refused by Track hook
+- Commits 25c20eb (slice) and 82ebd78 (merge of origin/main), both gated. Push to origin agent/2455-p2-s1 refused: no Track comment since 04:18Z. RESUME: orchestrator posts the comment from tmp/land-2455/REPORT.md, then git push -u origin agent/2455-p2-s1.
+
+## 2026-12-06T04:26:36Z #2455 fix pass on slice 1 (on top of 82ebd78; the orchestrator pushes)
+- Done: unknown_generation refusal (fail closed), unnamed candidates take no part in binding, fdopen failure closes fd and reaps child, warnings calloc failure -> ENOMEM run error, fault_test.c (seams, MAX bounds, no pciconf), fake_low serves what fake errs on, man page No-/--act fixed. Suite 175 ok. Next: gate (2 rounds max), commit, report sha; the orchestrator posts Track and pushes.

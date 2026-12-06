@@ -1,0 +1,150 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 6, 2026
+.Dt GPU-DECIDE 8
+.Os
+.Sh NAME
+.Nm gpu-decide
+.Nd decide what to do with the display devices of the machine
+.Sh SYNOPSIS
+.Nm
+.Op Fl -json | Fl -jsonl
+.Op Fl -pciconf Ar file
+.Op Fl -arch Ar arch
+.Nm
+.Fl -help
+.Sh DESCRIPTION
+.Nm
+reads the device list of
+.Xr pciconf 8 ,
+asks every provider of the decision library which one claims each device,
+and prints the decision of each one.
+.Pp
+A provider is a record of what a device gets: the family it belongs to, the
+firmware it needs, the backends that cover it and the policy floor it has
+to pass.
+.Nm
+never names a chip, a vendor or a family itself: every number it compares
+comes from the record of a provider.
+.Pp
+In this release
+.Nm
+decides and prints, and loads nothing.
+The provider of the slice is the test provider of the test suite, so the
+installed library carries none: every device of the machine is reported as
+unclaimed until the real providers land.
+.Pp
+The decisions are:
+.Bl -tag -width Ds
+.It Li supported
+A provider claims the device and a backend of ours covers it.
+.It Li refused
+A provider claims the device and refuses it: the reason carries a code
+a plain text and the step that would change it.
+The codes are
+.Li below_policy ,
+.Li unknown_generation ,
+.Li not_built_<arch> ,
+.Li no_provider_yet
+and
+.Li uncovered .
+.It Li no_provider
+Nothing anywhere names the device.
+.It Li provider_error
+A provider failed while it was asked; the run does not fall through to
+another provider.
+.El
+.Pp
+One line per device, in text:
+.Pp
+.Dl gpu0 (pci12:3:0:0): fake fa4e:1001 (Fake New) supported, backend fake-a, firmware fw_x
+.Pp
+The line names the device, its numbers, the decision, the backend it binds
+to and the firmware it needs.
+A refused line carries the reason and the step that would change it:
+.Pp
+.Dl gpu1 (pci12:4:0:0): fake fa4e:1002 (Fake Old) refused: generation gen1 is below the policy floor (rank 1 of 2); next: use a device of a newer generation
+.Pp
+A warning is appended to the line as
+.Dq Li ;\ warning:\  <code> ,
+and the same codes are in the
+.No warnings
+list of the JSON output.
+The JSON
+.No english
+field of a device holds the bytes of the text line.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -arch Ar arch
+The architecture of the host, which decides what is built for it:
+.No amd64
+or
+.No arm64 .
+The default is the machine architecture of the kernel.
+.It Fl -act
+Reserved for a later release, where the tool will act on the decisions.
+It is accepted and refused: the tool prints that it is not in this release
+and exits 2.
+.It Fl -help
+Print the usage and exit.
+.It Fl -json
+Print one JSON document: the schema version, the host, the enumeration and
+the devices.
+.It Fl -jsonl
+Print JSON Lines: a header record, one record per device and an end record.
+.It Fl -pciconf Ar file
+Read this file instead of the output of
+.Xr pciconf 8 .
+.El
+.Sh FILES
+.Bl -tag -width /usr/sbin/pciconf
+.It Pa /usr/sbin/pciconf
+The device list the tool reads when no file is given.
+.It Pa /lib/libgpudecide.so.1
+The decision library.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It Cm 0
+Every claimed device would be served.
+.It Cm 1
+The output could not be written.
+.It Cm 2
+A usage error.
+.It Cm 3
+Nothing is claimed: every device of the machine is unclaimed, or the machine
+has no display device.
+.It Cm 4
+The device list could not be read.
+.It Cm 6
+Partial: some claimed device is served and some is refused.
+.It Cm 7
+No claimed device is served: every claimed device is refused or the
+provider failed.
+.El
+.Pp
+A reader that closes the pipe is not an error: the run exits 0.
+.Sh EXAMPLES
+A file of device lines, as
+.Xr pciconf 8
+writes them:
+.Bd -literal -offset indent
+vgapci0@pci12:3:0:0:	class=0x030000 rev=0xcf hdr=0x00 vendor=0xfa4e device=0x1001 subvendor=0x0000 subdevice=0x0000
+.Ed
+.Pp
+and the decision of that file:
+.Bd -literal -offset indent
+$ gpu-decide --pciconf devices.txt
+gpu0 (pci12:3:0:0): fake fa4e:1001 (Fake New) supported, backend fake-a, firmware fw_x
+.Ed
+.Pp
+The same file as JSON:
+.Bd -literal -offset indent
+$ gpu-decide --json --pciconf devices.txt
+.Ed
+.Sh COMPATIBILITY
+The name of the tool and the aliases of the modules it loads come from the
+alias layer, which is a later slice: a rebrand renames data, not code.
+.Sh SEE ALSO
+.Xr devd.conf 5 ,
+.Xr pciconf 8
