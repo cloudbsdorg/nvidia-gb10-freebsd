@@ -1925,6 +1925,14 @@ EOF
 		[ -s "$WORK/build/gb10smmu.ko" ] || die "missing after the build: $WORK/build/gb10smmu.ko"
 		lld_check "$WORK/build/gb10smmu.ko"
 	fi
+	# The console modules: vt_share.ko and nvidia_console.ko.  Built and
+	# checked here, never loaded and not installed: the console backend
+	# is switched on by a test boot, not by make install.
+	step console sh "$repo/scripts/build-console.sh"
+	for _ko in vt_share nvidia_console; do
+		[ -s "$WORK/build/$_ko.ko" ] || die "missing after the build: $WORK/build/$_ko.ko"
+		lld_check "$WORK/build/$_ko.ko"
+	done
 	build_stamp > "$WORK/build/stamp"
 	note "build: OK (logs in $LOGDIR)"
 }
@@ -1989,7 +1997,8 @@ build_stamp() {
 test_skips='abi_layout_test
 cuda_native_fatbin_test
 cuda_native_toolchain_test
-gpu_access_racct_test'
+gpu_access_racct_test
+build_console_test'
 
 # test_skip_ok NAME LOG: 0 when the test NAME may skip and its log says
 # that it did.  The skip line is the test's own: "skip" or "skip:" at the
@@ -2122,7 +2131,7 @@ allowed_path() {
 	/share/nvrm/schema/nvrm-info-1.schema.json|/share/nvrm/schema/gpu-smi-v1.schema.json|\
 	/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
 		return 0 ;;
-	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man3/nvrm*.3)
+	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man4/vt_share.4|/share/man/man3/nvrm*.3)
 		case ${_ap##*/} in
 		*[!A-Za-z0-9_.-]*) return 1 ;;
 		esac
@@ -2850,6 +2859,9 @@ do_install() {
 	if gb10smmu_buildable; then
 		[ -s "$WORK/build/gb10smmu.ko" ] || _ok=0
 	fi
+	for _ko in vt_share nvidia_console; do
+		[ -s "$WORK/build/$_ko.ko" ] || _ok=0
+	done
 	[ -f "$LIBOBJ/info/nvrm-info" ] || _ok=0
 	[ -f "$LIBOBJ/gpusmi/gpu-smi" ] || _ok=0
 	if [ "$_ok" = 1 ] && [ -f "$WORK/build/stamp" ] && [ "$(build_stamp)" = "$(cat "$WORK/build/stamp")" ]; then

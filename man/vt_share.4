@@ -1,0 +1,208 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 22, 2026
+.Dt VT_SHARE 4
+.Os
+.Sh NAME
+.Nm vt_share
+.Nd vendor-neutral framebuffer fan-out backend for vt(4)
+.Sh SYNOPSIS
+Place the following line in
+.Pa /boot/loader.conf :
+.Bd -literal -offset indent
+vt_share_load="YES"
+.Ed
+.Pp
+Provider modules load
+.Nm
+through their module dependencies and register their outputs with it.
+.Sh DESCRIPTION
+The
+.Nm
+kernel module is a
+.Xr vt 4
+backend that draws one console into a RAM canvas and copies the changed pixels
+to every selected output.
+A provider supplies and owns each output mapping;
+.Nm
+never chooses a provider mapping's memory attribute.
+.Pp
+The canvas uses 32-bit XRGB pixels.
+By default, its width and height are the smallest width and height among the
+live outputs.
+Each output uses the largest integer scale that fits, or a configured scale,
+and centres the canvas.
+The remaining border is filled with the console background colour.
+.Pp
+When a provider first registers an output,
+.Nm
+also registers the firmware framebuffer supplied by UEFI, if one exists.
+Its mapping and memory-attribute selection mirror the firmware framebuffer
+backend.
+If a provider registers an output on the same PCI device as the firmware
+framebuffer, the firmware output is retired unless the output list explicitly
+names it.
+A retired firmware output is never drawn again.
+.Pp
+.Fn vt_share_firmware_live "device_t dev"
+returns 1 while an active, unretired firmware output scans out from the
+specified PCI device, and 0 otherwise.
+A provider uses this query before allowing the firmware framebuffer resources
+to be released.
+.Pp
+Console output during a panic or while in ddb is copied to every live output.
+These paths use direct stores and take no locks.
+An output parked while a kernel mode-setting client owns its head is not
+copied to until it is unparked.
+.Sh LOADER TUNABLES
+The following strings are read when the module loads.
+An invalid value is logged and its default is retained.
+.Bl -tag -width "hw.console_share.outputs"
+.It Cm hw.console_share.mode
+.Cm all
+(the default),
+.Cm primary ,
+or
+.Cm list .
+.It Cm hw.console_share.outputs
+A comma-separated list of stable output ids used by
+.Cm list
+mode.
+The default is empty.
+.It Cm hw.console_share.primary
+A stable output id, or
+.Cm firmware
+(the default).
+.It Cm hw.console_share.scale
+.Cm auto
+(the default), or an integer from 1 through 4.
+.It Cm hw.console_share.canvas
+.Cm auto
+(the default),
+.Cm primary ,
+or
+.Ar width Ns x Ns Ar height
+(see
+.Va kern.vt.share.canvas_values
+for the range).
+.El
+.Sh SYSCTL VARIABLES
+The writable variables accept the same values as their corresponding loader
+tunables.
+A malformed write fails with
+.Er EINVAL
+and leaves the configuration unchanged.
+.Bl -tag -width "kern.vt.share.version_minor"
+.It Va kern.vt.share.mode
+Output selection mode.
+.It Va kern.vt.share.outputs
+Comma-separated stable output ids.
+Writing this variable adds or removes selected outputs at run time.
+A valid id that is not registered is reported as absent.
+.It Va kern.vt.share.primary
+Primary output id, or
+.Cm firmware .
+.It Va kern.vt.share.scale
+.Cm auto ,
+or an integer scale from 1 through 4.
+.It Va kern.vt.share.canvas
+.Cm auto
+(the default),
+.Cm primary ,
+or an explicit width and height in
+.Ar width Ns Cm x Ns Ar height
+form.
+.It Va kern.vt.share.mode_values
+.It Va kern.vt.share.outputs_values
+.It Va kern.vt.share.primary_values
+.It Va kern.vt.share.scale_values
+.It Va kern.vt.share.canvas_values
+Read-only strings that list the words each knob above accepts, or describe the
+accepted range.
+A write outside them is refused with
+.Er EINVAL
+and leaves the setting unchanged.
+.It Va kern.vt.share.status
+Read-only JSON status document.
+.It Va kern.vt.share.version
+Read-only module version string.
+.It Va kern.vt.share.version_major
+Read-only major version number.
+.It Va kern.vt.share.version_minor
+Read-only minor version number.
+.It Va kern.vt.share.version_patch
+Read-only patch version number.
+.It Va kern.vt.share.abi
+Read-only provider ABI number.
+.It Va kern.vt.share.panic_test
+Write-only, root-only test hook.
+Writing 1 draws eight vertical colour bars over the canvas through the panic
+blit path, then requests a full console redraw.
+.El
+.Pp
+A provider output id has the form
+.Sm off
+.Cm pci Ar domain : bus : slot : function / connector .
+.Sm on
+The PCI address identifies the device that scans out the framebuffer.
+The connector contains 1 through 31 letters, digits, periods, underscores, or
+hyphens.
+Examples are
+.Cm pci13:1:0:0/DP-1 ,
+.Cm pci13:1:0:0/HDMI-0 ,
+and the MST form
+.Cm pci13:1:0:0/DP-1-1.2 .
+The firmware output uses the same form with the connector
+.Cm efifb ,
+for example
+.Cm pci12:3:0:0/efifb .
+If no PCI BAR contains the firmware framebuffer, its id is
+.Cm efi/efifb .
+.Sh EXAMPLES
+Load the module at boot and show the console on every output:
+.Bd -literal -offset indent
+vt_share_load="YES"
+hw.console_share.mode="all"
+.Ed
+.Pp
+Select two outputs at boot:
+.Bd -literal -offset indent
+vt_share_load="YES"
+hw.console_share.mode="list"
+hw.console_share.outputs="pci13:1:0:0/DP-1,pci12:3:0:0/efifb"
+.Ed
+.Pp
+Change a live list selection to two outputs:
+.Bd -literal -offset indent
+sysctl kern.vt.share.mode=list
+sysctl kern.vt.share.outputs="pci13:1:0:0/DP-1,pci13:1:0:0/HDMI-0"
+.Ed
+.Pp
+Read the JSON status document:
+.Bd -literal -offset indent
+sysctl -n kern.vt.share.status
+.Ed
+.Sh SEE ALSO
+.Xr nvidia_console 4 ,
+.Xr vt 4
+.Sh CAVEATS
+The loader line above needs the module in the module path.
+The module is built by
+.Pa scripts/build-console.sh
+into the work directory's
+.Pa build
+directory and is not installed by
+.Dq make install ;
+load it from there with
+.Xr kldload 8
+until a package carries it.
+.Pp
+In phase 1, a drm-kmod driver that loads later can take the console from
+.Nm
+just as it takes the console from another vt backend today.
+Provider outputs remain registered but are not shown while another backend
+owns the console.
+.Pp
+Panic and ddb output does not reach a head owned by a kernel mode-setting
+client.
+It continues to reach every other live, unparked output.
