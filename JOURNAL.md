@@ -1374,3 +1374,53 @@ claims a fake success; both were red for the reviewed reason.
 - Gate 1 of this change: harness gid-44 case now in all three states; gpu_access_test fails (not skips) when the modeset patch is
   missing. Review-open: other nvkms ioctls reachable by a video-group user without a grant are not audited here; the 0660 claim
   repeats in several docs.
+## 2026-12-05 libnvrm S4 merged with main and landed, with the held-channel fixes (#2438, #2437)
+- Merged origin/main (NVRM_2.2, schema 2.7) into the S4 branch (it was on NVRM_1.4 and 1.5): every S4
+  symbol is now in `NVRM_2.3 { ... } NVRM_2.2;`, API 2.3, library 2.3.0, schema minor 8. Main's inline
+  `nvrm_client_fail()` replaced the branch's function; the Makefile links (`nvrm_sem(3)`, `nvrm_event(3)`)
+  and the man page checks follow Version.map.
+- Held channels (PR 44 D1-D3), reapplied by hand on main: a backend channel op `quiesce` (the device side)
+  next to `forget` (local); the owner quiesces every held channel at the client close, a refusal defers the
+  ring memory and its VA to the close of the backend client (`mem_forget`, `res_forget`), a fork child only
+  forgets, and `live_channels` stays counted while a destroy is refused. The RM backend's quiesce is its
+  resumable unwind.
+- New in S4: a handle that is not alive (a destroyed pool, the pool of a closed client, a closed event, a
+  closed client) is refused by a set of live handles (`nvrm_live_*`); a pool frees the slots nobody freed;
+  NULL where a call returns something is an error; a timeout names the deadline, slot, value and what the
+  slot held; the event waits with `kevent(2)` and falls back to `poll(2)` with a reason
+  (`nvrm_event_wait_kind()`, seams for kqueue and kevent); `nvrm_event_close()` returns an int;
+  capabilities `semaphores` and `events` (`lib_caps`, appended to `nvrm_device_info`).
+- Tests: sem_test 495 checks, chan_test 201632, core_test 3150, mem_test 1500; 37 new mutant names (40 mutant lines added or edited).
+  (Corrected on 2026-12-06: this line said 492 checks and 17 mutants; the suite printed 495 and the diff has 37 new names.)
+
+## 2026-12-06 S4 merge-review HOLD fixes (#2438)
+- Merged origin/main (79f735c, #2708 named constants) into the branch (uncommitted, `git merge --no-commit`):
+  one conflict, `now_ns()` in nvrm_chan.c (kept the shared `nvrm_now_ns()`); `nvrm_now_ns()` and the semaphore
+  and event waits now use `NVRM_NSEC_PER_SEC` and a new `NVRM_NSEC_PER_MSEC` instead of bare numbers.
+  Baseline after the merge, before any fix: every check of libnvrm_test.sh passed up to the mutants; four
+  mutants of main's own (vbios-byte-order, rm-subsys, rm-pci-check, default-page) say "the edit did not apply"
+  because #2708 renamed the text they edit: stale on main too, not caused by this branch.
+- Findings (red first, then green):
+  - a H1 / b A: import trusts the peer's pool size -> `test_import_peer_lengths` (sem_test). Fix in
+    `nvrm_sem_import`: cap by NVRM_SEM_SLOTS_MAX in 64 bits before the cast, then by `mem->bytes`.
+  - a H2: `nvrm_event_open(cl, NULL)` -> `test_event_null_and_dead`. Fix: NVRM_E_INVAL.
+  - a H3: closed event used -> same test; every event call asks `event_alive()` (new `NVRM_EVENT_WAIT_NONE`).
+  - a H4: freed slot dereferenced -> `test_slot_after_free`; the slot is a place in the pool's own table.
+  - a H5: forgotten reservation record stays listed -> `test_reserve` two-reservation close in rm_mem_test
+    (allocator junk fill makes the read fail); fix: `res_link`/`res_unlink` with a back pointer in nvrm_rm_mem.c.
+  - b B: client list race -> `test_client_lists_threads` (sem_test, under ThreadSanitizer); fix: the lists
+    change under `cl->errlock`; the test's calloc counter is atomic now.
+  - b D: `defer_release` walks -> `test_deferred_release_missing_records` (chan_test); NULL guards.
+  - E: counts agree (see the commit message and REPORT.md); F: comment on `wait_reached`.
+- Review-open kept: R1 (ABA on a freed address reused by a new object) and R2 (pthread_atfork for the
+  live-set mutexes): neither reviewer showed a live path (their failure cases are by reading, no PoC), both stay.
+- New suite stages: sem_test under AddressSanitizer, and the coverage run of sem_test skips the threads group (the
+  profile counters race under threads, the 100% gate flaked 80/81 on a run that passed 81/81 before); the threads
+  test runs under ThreadSanitizer and AddressSanitizer; 11 new mutants and one edited (sem-slot-of-pool), all killed.
+- Counts after the fixes: sem_test 582 checks (495 before), chan_test 201642 (201632), rm_mem_test 909 (907),
+  core_test 3150 and mem_test 1500 (unchanged); libnvrm_test.sh: every stage ok except four mutants of main's own
+  that say "the edit did not apply" (their text was renamed by #2708; same on main).
+- Also: the 2 pool/event list walks keep no NULL guard (a live object is on its list by construction; a guard is a
+  branch no test can reach and the 100% gate refuses it); defer_release has the guards (a caller can reach it).
+- Resume point: run `sh tests/libnvrm_test.sh` (OGKM set), fix what it says, the other suites by name against main,
+  the commit gate (review-and-record, tag 2438-fix), commit, report. Do not push.

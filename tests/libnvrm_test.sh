@@ -117,7 +117,7 @@ expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
 CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
-LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c $L/nvrm_compute.c $L/nvrm_cs_tab.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c $L/nvrm_rm_monitor.c $L/nvrm_procname.c"
+LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c $L/nvrm_compute.c $L/nvrm_cs_tab.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c $L/nvrm_rm_monitor.c $L/nvrm_procname.c $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c"
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
 rc=$?
@@ -233,6 +233,49 @@ else
 	ok "ThreadSanitizer is not available with this compiler: the errmsg_race run is skipped"
 fi
 
+cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/sem_test" "$T/sem_test.c" $LIBSRC >"$W/cc8.log" 2>&1
+rc=$?
+expect_rc "sem_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc8.log"
+# the threads test runs in the sanitizer runs below: the coverage counters are
+# not atomic, and a count that threads race on must not decide the gate
+(cd "$W/cov" && HOME=$W TMPDIR=$W NVRM_TEST_SKIP=threads LLVM_PROFILE_FILE=sem.%m.profraw ./sem_test >"$W/sem_test.out" 2>&1)
+rc=$?
+expect_rc "sem_test (semaphore pool, CPU wait, signal, export and the OS event)" $rc 0
+[ $rc -eq 0 ] || grep -E '^(FAIL|not ok)' "$W/sem_test.out" | head -20
+# the semaphore wait and the signal run in threads: ThreadSanitizer must
+# report no race
+if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan_probe2" >/dev/null 2>&1; then
+	cc $CINC -Werror -fsanitize=thread -g -o "$W/cov/sem_tsan" "$T/sem_test.c" $LIBSRC >"$W/cc9.log" 2>&1
+	rc=$?
+	expect_rc "sem_test compiles with ThreadSanitizer" $rc 0
+	(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_tsan >"$W/sem-tsan.out" 2>&1)
+	rc=$?
+	expect_rc "sem_test under ThreadSanitizer: the test passes" $rc 0
+	! grep -q 'ThreadSanitizer' "$W/sem-tsan.out"
+	rc=$?
+	expect_rc "sem_test under ThreadSanitizer: no data race is reported" $rc 0
+else
+	ok "ThreadSanitizer is not available with this compiler: the sem_test run is skipped"
+fi
+
+# a handle that is not alive, a slot that was given back and a peer's length
+# are refused without the library reading what they name: the address
+# sanitizer sees any read of freed or foreign memory
+if echo 'int main(void) { return 0; }' | cc -fsanitize=address -x c - -o "$W/asan_probe" >/dev/null 2>&1; then
+	cc $CINC -Werror -fsanitize=address -g -o "$W/cov/sem_asan" "$T/sem_test.c" $LIBSRC >"$W/cc9a.log" 2>&1
+	rc=$?
+	expect_rc "sem_test compiles with AddressSanitizer" $rc 0
+	(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_asan >"$W/sem-asan.out" 2>&1)
+	rc=$?
+	expect_rc "sem_test under AddressSanitizer: the test passes" $rc 0
+	! grep -q 'AddressSanitizer' "$W/sem-asan.out"
+	rc=$?
+	expect_rc "sem_test under AddressSanitizer: no bad access is reported" $rc 0
+else
+	ok "AddressSanitizer is not available with this compiler: the sem_test run is skipped"
+fi
+
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/monitor_test" "$T/monitor_test.c" $LIBSRC >"$W/cc-mon.log" 2>&1
 rc=$?
 expect_rc "monitor_test compiles" $rc 0
@@ -300,7 +343,7 @@ sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-inf
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c"
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
@@ -348,6 +391,10 @@ expect_rc "RM memory backend and RM channel backend: 100% line and branch covera
 (cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs_tab.c)
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
+# the semaphore gate counts sem_test alone: the other tests must not hide a gap
+(cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem.c nvrm_event.c nvrm_fake_sem.c)
+rc=$?
+expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
 (cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem.c >"$W/mplant.out" 2>&1)
 rc=$?
@@ -378,7 +425,7 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
 	sed -i '' "$3" "$MD/$2"
 	if cmp -s "$MD/$2" "$L/$2"; then bad "mutant $1: the edit did not apply"; return; fi
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c"
+	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	# a mutant that hangs the test is killed too: the deadline ends it
@@ -481,7 +528,7 @@ mutant rm-coherency nvrm_rm_mem.c 's/		return (NVRM_COH_WC);/		return (NVRM_COH_
 mutant rm-va-end nvrm_rm_mem.c 's/va->end = vp.vaSize;/va->end = vp.vaBase + vp.vaSize;/' rm_mem_test
 mutant rm-session-map nvrm_rm_mem.c 's/(allow_map ? 0 : SESSION_CPU_MAP)/0/' rm_mem_test
 mutant rm-snoop nvrm_rm_mem.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, _ENABLE) : DRF_DEF(OS46, _FLAGS, _CACHE_SNOOP, _ENABLE));/' rm_mem_test
-mutant rm-close-sweep nvrm_rm_mem.c '/^rmm_client_close/,/^}/s/		free(r);//' rm_mem_test
+mutant rm-close-sweep nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
 mutant rm-alloc-unknown-page nvrm_rm_mem.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
 mutant rm-node nvrm_rm_mem.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
 mutant fake-orphan-mark nvrm_fake_mem.c 's/			m->o->orphans++;/			(void)0;/' mem_test
@@ -550,10 +597,62 @@ mutant chan-stats-v11 nvrm_mem.c 's/if (want != sizeof(full) \&\& want != v11)/i
 # one process's channels only, a backend without forget refused, and the
 # client stats size rule
 mutant chan-segment-reuse nvrm_chan.c 's/if (ch->slot_point\[slot\] > ch->completed)/if (0)/' chan_test
-mutant chan-held-forget nvrm_chan.c 's/cl->ops->chan->forget(ch->b);//' chan_test
+mutant chan-held-forget nvrm_chan.c '/^release_held_owner/,/create_unwind(ch);/s/forget_record(cl, ch);//' chan_test
 mutant chan-foreign-run nvrm_fake_chan.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
-mutant chan-forget-required nvrm_chan.c 's/if (cl->ops->chan->destroy == NULL || cl->ops->chan->forget == NULL)/if (0)/' chan_test
+mutant chan-forget-required nvrm_chan.c 's/^	if (!chan_ops_ready(cl->ops->chan))$/	if (0)/' chan_test
 mutant chan-stats-zero-size nvrm_mem.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
+mutant chan-quiesce-skip nvrm_chan.c 's/cl->ops->chan->quiesce(ch->b, cl->errmsg, sizeof(cl->errmsg));/NVRM_OK;/' chan_test
+mutant chan-quiesce-fail-free nvrm_chan.c '/^release_held_owner/,/^}/s/^	if (rc == NVRM_OK) {$/	if (1) {/' chan_test
+mutant chan-child-forget nvrm_chan.c '/^release_held_child/,/^}/s/forget_record(cl, ch);//' chan_test
+mutant chan-live-held nvrm_chan.c 's/^	if (held == 0)$/	if (1)/' chan_test
+# the semaphores and the OS event: every rule has a focused mutant
+mutant sem-compare nvrm_sem.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
+mutant sem-lost nvrm_sem.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
+mutant sem-deadline nvrm_sem.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
+mutant sem-sysmem nvrm_sem.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
+mutant sem-slot-of-pool nvrm_sem.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
+mutant sem-slot-table-end nvrm_sem.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
+mutant sem-slot-table-align nvrm_sem.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
+mutant sem-slot-given-back nvrm_sem.c 's/if (!slot->used)/if (0)/' sem_test
+mutant sem-import-mem-bound nvrm_sem.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
+mutant sem-import-cap nvrm_sem.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
+mutant event-open-null nvrm_event.c 's/if (evp == NULL)/if (0)/' sem_test
+mutant event-alive nvrm_event.c 's/return (ev != NULL \&\& nvrm_live_has(\&live_events, ev));/return (1);/' sem_test
+mutant event-dead-poll nvrm_event.c '/^nvrm_event_poll/,/^}/s/if (!event_alive(ev))/if (0)/' sem_test
+mutant rm-res-forget-unlist nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/res_unlink(r);//' rm_mem_test
+mutant chan-defer-mem-walk nvrm_chan.c '/^defer_release/,/^}/s/\*pp != NULL \&\& \*pp != m/*pp != m/' chan_test
+mutant chan-defer-res-walk nvrm_chan.c '/^defer_release/,/^}/s/\*rp != NULL \&\& (\*rp)->va != ch->ring_va/(*rp)->va != ch->ring_va/' chan_test
+mutant sem-slot-va nvrm_sem.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
+mutant sem-ext-magic nvrm_sem.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
+mutant sem-ext-slot nvrm_sem.c 's/if (ext->slot >= slots)/if (0)/' sem_test
+mutant sem-export-fd nvrm_sem.c 's/rc = nvrm_mem_export_fd(pool->mem, fd);/rc = NVRM_OK;/' sem_test
+mutant sem-imported-va nvrm_sem.c 's/if (pool->imported)/if (0)/' sem_test
+mutant sem-no-event nvrm_sem.c 's/if (pool->event == NULL)/if (0)/' sem_test
+mutant event-pollnval nvrm_event.c 's/errno = EBADF;/errno = 0;/' sem_test
+mutant event-poll-read nvrm_event.c 's/return ((pfd.revents \& (POLLIN | POLLHUP | POLLERR)) != 0 ? 1 : 0);/return (1);/' sem_test
+mutant event-open-noevent nvrm_event.c 's/if (ops == NULL)/if (0)/' sem_test
+# the timeout is an error, the pool gives back what it holds, the fork child
+# makes no device call, a handle that is not alive is refused, an event is
+# closed once, and the wait goes on with poll(2) when the kqueue is refused
+mutant sem-timeout-ok nvrm_sem.c 's/return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "/return (nvrm_client_fail(pool->cl, NVRM_OK, "timed out after "/' sem_test
+mutant sem-timeout-message nvrm_sem.c 's/waiting for point %ju of slot %u (the first of %u): the "/waiting for a semaphore (%ju %u %u): the "/' sem_test
+mutant sem-forget-free nvrm_sem.c 's/^		nvrm_mem_free(pool->mem);$/		;/' sem_test
+mutant sem-forget-va nvrm_sem.c 's/(void)nvrm_va_release(pool->cl, pool->va);/;/' sem_test
+mutant sem-forget-event nvrm_sem.c 's/(void)nvrm_event_close(pool->event);/;/' sem_test
+mutant sem-stale-pool nvrm_sem.c 's/if (!nvrm_live_has(&live_pools, pool))/if (0)/' sem_test
+mutant sem-stale-client nvrm_sem.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
+mutant sem-null-out nvrm_sem.c 's/if (value == NULL)/if (0)/' sem_test
+mutant sem-fork-device nvrm_chan.c '/^nvrm_chan_release_held/,/^}/s/if (nvrm_owner_is_me(&cl->owner))/if (1)/' sem_test
+mutant sem-fork-mem-owner nvrm_mem.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
+mutant event-double-close nvrm_event.c 's/if (!nvrm_live_del(&live_events, ev))/if (0)/' sem_test
+mutant event-no-demote nvrm_event.c 's/ev_demote(ev, "the kevent wait was refused", errno);/;/' sem_test
+mutant event-register-ignored nvrm_event.c 's/if (ev_kevent(ev->kq, \&kev, 1, NULL, 0, NULL) < 0)/if (0)/' sem_test
+mutant event-error-flag nvrm_event.c 's/if ((out.flags \& EV_ERROR) != 0) {/if (0) {/' sem_test
+mutant event-wait-kind nvrm_event.c 's/return (ev->kq >= 0 ? NVRM_EVENT_WAIT_KEVENT : NVRM_EVENT_WAIT_POLL);/return (NVRM_EVENT_WAIT_KEVENT);/' sem_test
+mutant lib-caps-events nvrm.c 's/ops->event != NULL,/1,/' core_test
+mutant lib-caps-semaphores nvrm.c 's/ops->chan != NULL,/1,/' core_test
+mutant fake-event-raise nvrm_fake_sem.c 's/if (b->bc != bc)/if (0)/' sem_test
+mutant fake-event-drain nvrm_fake_sem.c 's/total += (int)n;/(void)n;/' sem_test
 
 # ---- JSON modes against the schema --------------------------------------
 export NVRM_BACKEND=fake
@@ -622,7 +721,11 @@ for g in ("identity", "gpu", "memory"):
         else:
             assert "value" in v and "reason" not in v, (g, k)
 assert n_un >= 20, n_un
-assert all(not c["available"] and c["reason_id"] for c in d["capabilities"])
+caps = d["capabilities"]
+# the first seven are reported by the backend, which knows nothing of the sparse GPU;
+# the two the library derives from the backend are there with the source derived
+assert all(not c["available"] and c["reason_id"] for c in caps[:7])
+assert all(c["available"] and c["source"] == "derived" for c in caps[7:])
 PY
 rc=$?
 expect_rc "sparse GPU: every missing value says available:false with a reason" $rc 0
@@ -752,7 +855,7 @@ def drop_cap(x):
     p = x["$defs"]["device"]["properties"]["capabilities"]["prefixItems"]; p.pop()
 def add_cap(x):
     p = x["$defs"]["device"]["properties"]["capabilities"]["prefixItems"]
-    q = copy.deepcopy(p[-1]); q["properties"]["index"]["const"] = 7; q["properties"]["name"]["const"] = "new_cap"; p.append(q)
+    q = copy.deepcopy(p[-1]); q["properties"]["index"]["const"] = len(p); q["properties"]["name"]["const"] = "new_cap"; p.append(q)
 mod("rename-reason", rename_reason)
 mod("renumber-reason", renumber_reason)
 mod("drop-reason", drop_reason)
@@ -1078,7 +1181,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.2.0' 'library symbol version NVRM_2.2' 'schema version 2.7'; do
+for v in 'RM API version 580.178.04' 'library version 2.3.0' 'library symbol version NVRM_2.3' 'schema version 2.8'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -1921,13 +2024,14 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
 # symbol versions: discovery is NVRM_1.0, memory and VA NVRM_1.1, version
 # numbers NVRM_1.2, channels NVRM_1.3, the version numbers that moved with
-# the major NVRM_2.0, the compute and extended memory calls NVRM_2.1, and
+# the major NVRM_2.0, the compute and extended memory calls NVRM_2.1, the
+# monitor NVRM_2.2, the semaphores and the OS event NVRM_2.3, and
 # each version's calls are the ones its man page documents
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.0$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported10.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_1\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported11.txt"
@@ -1937,16 +2041,19 @@ grep '^nvrm_chan_' "$W/exported13.txt" >"$W/exported13c.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.0$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported20.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported21.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported22.txt"
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported23.txt"
 grep '^nvrm_compute_' "$W/exported21.txt" >"$W/exported21p.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1 or NVRM_2.2, and all are used" $rc 0
-readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2'; rc=$?
-expect_rc "readelf: discovery, memory, channel and monitor symbol versions" $rc 0
+grep '^nvrm_sem_' "$W/exported23.txt" >"$W/exported23s.txt"
+grep '^nvrm_event_' "$W/exported23.txt" >"$W/exported23e.txt"
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2 or NVRM_2.3, and all are used" $rc 0
+readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3'; rc=$?
+expect_rc "readelf: discovery, memory, channel, monitor, semaphore and event symbol versions" $rc 0
 # (LLD does not write the parent of a version node into the object, so the
 # inheritance is checked where it is declared)
-grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map"; rc=$?
-expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0 and NVRM_2.2 NVRM_2.1" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2; do
+grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map"; rc=$?
+expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 and NVRM_2.3 NVRM_2.2" $rc 0
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -1990,7 +2097,7 @@ else
 fi
 
 # ---- man pages ---------------------------------------------------------------
-for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm_compute.3" "$L/man/nvrm_monitor.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8" "$L/gpu-smi/gpu-smi.8"; do
+for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm_compute.3" "$L/man/nvrm_monitor.3" "$L/man/nvrm_sem.3" "$L/man/nvrm_event.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8" "$L/gpu-smi/gpu-smi.8"; do
 	mandoc -T lint -W warning "$m" >"$W/mandoc.out" 2>&1; rc=$?
 	expect_rc "mandoc -T lint: $(basename "$m")" $rc 0
 done
@@ -2034,13 +2141,15 @@ done
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
 cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"
-for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS; do
+for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS; do
 	_page=${pg%%:*}; _rest=${pg#*:}; _v=${_rest%%:*}; _var=${_rest#*:}
 	case $_v in
 	10_12) _lbl="NVRM_1.0, NVRM_1.2 and NVRM_2.0" ;;
 	11_21m) _lbl="NVRM_1.1 and the memory calls of NVRM_2.1" ;;
 	13c) _lbl="NVRM_1.3 nvrm_chan_" ;;
 	21p) _lbl="NVRM_2.1 nvrm_compute_" ;;
+	23s) _lbl="NVRM_2.3 nvrm_sem_" ;;
+	23e) _lbl="NVRM_2.3 nvrm_event_" ;;
 	*) _lbl="$_v" ;;
 	esac
 	: >"$W/exported-$_v.txt"
@@ -2049,6 +2158,8 @@ for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVR
 	11_21m) cat "$W/exported11.txt" >>"$W/exported-$_v.txt"; grep -v '^nvrm_compute_' "$W/exported21.txt" >>"$W/exported-$_v.txt" ;;
 	13c) cat "$W/exported13c.txt" >>"$W/exported-$_v.txt" ;;
 	21p) cat "$W/exported21p.txt" >>"$W/exported-$_v.txt" ;;
+	23s) cat "$W/exported23s.txt" >>"$W/exported-$_v.txt" ;;
+	23e) cat "$W/exported23e.txt" >>"$W/exported-$_v.txt" ;;
 	esac
 	sort -o "$W/exported-$_v.txt" "$W/exported-$_v.txt"
 	sed -n '/^\.Sh SYNOPSIS/,/^\.Sh DESCRIPTION/p' "$L/man/$_page.3" | grep -oE '^\.Fn nvrm_[a-z_0-9]+' | awk '{print $2}' | sort -u >"$W/man-fn-$_page.txt"
@@ -2202,7 +2313,7 @@ expect_rc "libnvrm installs" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
-for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
+for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done

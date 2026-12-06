@@ -89,7 +89,34 @@ struct nvrm_bres {
 	nvrm_bclient	*c;
 	NvHandle	h;
 	struct nvrm_bres *next;		/* in nvrm_bclient.res */
+	struct nvrm_bres **pprev;	/* what points here: NULL when not listed */
 };
+
+/* A record joins the client's list. */
+static void
+res_link(nvrm_bclient *c, nvrm_bres *r)
+{
+	r->next = c->res;
+	if (c->res != NULL)
+		c->res->pprev = &r->next;
+	r->pprev = &c->res;
+	c->res = r;
+}
+
+/* A record leaves the list it is in; one that is in none (the client closed
+ * and let go of its list) is left as it is.  No walk: what points at the
+ * record is known, so a record that is not listed cannot be searched for. */
+static void
+res_unlink(nvrm_bres *r)
+{
+	if (r->pprev == NULL)
+		return;
+	*r->pprev = r->next;
+	if (r->next != NULL)
+		r->next->pprev = r->pprev;
+	r->next = NULL;
+	r->pprev = NULL;
+}
 
 struct nvrm_bmem {
 	nvrm_bclient	*c;
@@ -252,16 +279,19 @@ rmm_client_open(nvrm_backend *be, nvrm_gpu *g, const nvrm_open_cfg *cfg,
 static void
 rmm_client_close(nvrm_bclient *c)
 {
-	nvrm_bres *r;
-
 	/* The channel backend's own objects (the subdevice and the usermode
 	 * object) go back to the RM first. */
 	nvrm_rm_chan_client_close(c);
-	/* Reservations whose release the RM refused: the client's free below
-	 * takes them in the RM; here only the records go. */
-	while ((r = c->res) != NULL) {
-		c->res = r->next;
-		free(r);
+	/* The reservation records are the core's to forget: it forgets the
+	 * ones it released, the ones the RM refused and the one it deferred
+	 * to this close.  The RM objects themselves go with the client.  The
+	 * records that are left let go of the list, which is about to go: a
+	 * forget after the close must not write into it. */
+	while (c->res != NULL) {
+		nvrm_bres *r = c->res;
+
+		res_unlink(r);
+		r->c = NULL;
 	}
 	nvrm_rm_close(c->s);
 	free(c);
@@ -367,8 +397,7 @@ rmm_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
 		return (nvrm_rmm_status_fail(err, errlen, "NV50_MEMORY_VIRTUAL "
 		    "allocation", st));
 	}
-	r->next = c->res;
-	c->res = r;
+	res_link(c, r);
 	*rp = r;
 	/* The RM's answer: the address it placed the VA at. */
 	*vap = p.offset;
@@ -392,16 +421,13 @@ free_object(nvrm_bclient *c, NvHandle h, int owner, const char *what,
 static int
 rmm_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
 {
-	nvrm_bres **pp;
 	int rc;
 
 	rc = free_object(r->c, r->h, owner, "freeing the VA reservation", err,
 	    errlen);
 	if (rc != NVRM_OK)
 		return (rc);
-	for (pp = &r->c->res; *pp != r; pp = &(*pp)->next)
-		;
-	*pp = r->next;
+	res_unlink(r);
 	free(r);
 	return (NVRM_OK);
 }
@@ -894,6 +920,27 @@ rmm_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
 	return (rc);
 }
 
+/*
+ * The local half of a release: the backend record goes, the RM object
+ * stays (the device may still be using it) and dies with the RM client.
+ * No ioctl, no RM call: the core calls this after the client closed.
+ */
+static void
+rmm_mem_forget(nvrm_bmem *m)
+{
+	free(m);
+}
+
+/* The same for a VA reservation. */
+static void
+rmm_res_forget(nvrm_bres *r)
+{
+	/* The client may be open still (a release refused at its close) and
+	 * others are behind this record in the list: it leaves the list. */
+	res_unlink(r);
+	free(r);
+}
+
 /* ---- GPU mappings -------------------------------------------------------- */
 
 static int
@@ -1213,21 +1260,6 @@ rmm_host_arm64(void)
 }
 
 const nvrm_mem_ops nvrm_rm_mem_ops = {
-	.client_open = rmm_client_open,
-	.client_close = rmm_client_close,
-	.desc_open = rmm_desc_open,
-	.va_reserve = rmm_va_reserve,
-	.va_release = rmm_va_release,
-	.mem_alloc = rmm_mem_alloc,
-	.mem_register = rmm_mem_register,
-	.mem_free = rmm_mem_free,
-	.map_gpu = rmm_map_gpu,
-	.unmap_gpu = rmm_unmap_gpu,
-	.map_cpu = rmm_map_cpu,
-	.unmap_cpu = rmm_unmap_cpu,
-	.overmap_cpu = rmm_overmap_cpu,
-	.export_fd = rmm_export_fd,
-	.import_fd = rmm_import_fd,
-	.host_arm64 = rmm_host_arm64,
+	NVRM_MEM_OPS_COMMON(rmm),
 	.cpu_access = NULL,
 };

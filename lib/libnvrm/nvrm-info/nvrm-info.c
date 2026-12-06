@@ -109,8 +109,9 @@ text_device(const nvrm_device *dev, unsigned index)
 	printf("GPU %u\n", index);
 	for (f = 0; f < nvrm_info_nfields(); f++)
 		text_value(nvrm_info_field(f), (const char *)i);
-	for (c = 0; c < NVRM_NCAPS; c++) {
-		const nvrm_u64 *cap = &i->caps[c];
+	for (c = 0; c < NVRM_NCAPS_ALL; c++) {
+		const nvrm_u64 *cap = c < NVRM_NCAPS ? &i->caps[c] :
+		    &i->lib_caps[c - NVRM_NCAPS];
 
 		if (NVRM_HAVE(*cap))
 			printf("  cap %-18s %s (%s)\n", nvrm_cap_name(c),

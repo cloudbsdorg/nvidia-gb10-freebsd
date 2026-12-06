@@ -81,6 +81,7 @@ struct bpage {
 	int		fd;
 	void		*cpu;
 	uint64_t	cookie;
+	int		stuck;	/* the RM refused the free: it keeps the object */
 };
 
 /* What the backend holds of one channel. */
@@ -496,6 +497,15 @@ rm_free(nvrm_bclient *c, NvHandle h, NvHandle parent, const char *what,
 	return (NVRM_OK);
 }
 
+/* Close the descriptor a page was mapped on, when it has one. */
+static void
+page_close_fd(struct bpage *pg)
+{
+	if (pg->fd >= 0)
+		close(pg->fd);
+	pg->fd = -1;
+}
+
 /* Give back a page the backend mapped: the mapping first, then the
  * object.  A page that was never mapped (the descriptor could not be
  * opened) has no mapping to give back.  Each step names itself: a refused
@@ -508,6 +518,14 @@ free_page(struct bpage *pg, const char *name, char *err, size_t errlen)
 	char what[32], detail[128];
 	int rc;
 
+	/* The RM refused the free once: the backend record went with that
+	 * call and the RM keeps the object until the client closes, so a
+	 * retry cannot free it and says so. */
+	if (pg->stuck) {
+		snprintf(err, errlen, "free %s: the RM refused it before and "
+		    "keeps the object until the client closes", name);
+		return (NVRM_E_RM);
+	}
 	if (m == NULL)
 		return (NVRM_OK);
 	snprintf(what, sizeof(what), "unmap %s", name);
@@ -516,15 +534,21 @@ free_page(struct bpage *pg, const char *name, char *err, size_t errlen)
 		    detail, sizeof(detail));
 		if (rc != NVRM_OK)
 			return (named_fail(rc, err, errlen, what, detail));
+		/* The mapping is given back: a retry after a refused free
+		 * (the quiesce of a held channel) must not unmap it twice. */
+		pg->cpu = NULL;
 	}
 	snprintf(what, sizeof(what), "free %s", name);
 	rc = nvrm_rm_mem_ops.mem_free(m, 1, detail, sizeof(detail));
-	if (rc != NVRM_OK)
+	if (rc != NVRM_OK) {
+		/* The record is gone whatever the RM said (rmm_mem_free). */
+		pg->m = NULL;
+		pg->stuck = 1;
+		page_close_fd(pg);
 		return (named_fail(rc, err, errlen, what, detail));
-	if (pg->fd >= 0)
-		close(pg->fd);
+	}
+	page_close_fd(pg);
 	pg->m = NULL;
-	pg->fd = -1;
 	pg->cpu = NULL;
 	return (NVRM_OK);
 }
@@ -659,6 +683,16 @@ rm_destroy(nvrm_bchan *b, char *err, size_t errlen)
 		return (rc);
 	free(b);
 	return (NVRM_OK);
+}
+
+/* The device side of a channel whose destroy was refused: the unwind is
+ * made again, and every object it frees is forgotten, so a second try
+ * starts where the first one stopped.  NVRM_OK means the RM holds nothing
+ * of the channel; the backend record stays for rm_forget(). */
+static int
+rm_quiesce(nvrm_bchan *b, char *err, size_t errlen)
+{
+	return (chan_unwind(b, err, errlen));
 }
 
 /* The channel is gone from the core's point of view: the record goes
@@ -805,6 +839,7 @@ const nvrm_chan_ops nvrm_rm_chan_ops = {
 	.copy_on_graphics = 0,
 	.create = rm_create,
 	.destroy = rm_destroy,
+	.quiesce = rm_quiesce,
 	.forget = rm_forget,
 	.gp_get = rm_gp_get,
 	.gp_put = rm_gp_put,

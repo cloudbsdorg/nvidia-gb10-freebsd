@@ -148,3 +148,28 @@ NVRM_2.2 {
 		nvrm_monitor_json_error;
 		nvrm_monitor_json_schema;
 } NVRM_2.1;
+
+/* API minor 2.3: the semaphore pool, the CPU wait and the CPU signal
+ * (nvrm_sem(3)) and the OS event of a client (nvrm_event(3)).  Additive:
+ * nothing in NVRM_2.2 moved. */
+NVRM_2.3 {
+	global:
+		nvrm_sem_pool_create;
+		nvrm_sem_pool_destroy;
+		nvrm_sem_pool_alloc;
+		nvrm_sem_pool_free;
+		nvrm_sem_pool_slot_va;
+		nvrm_sem_pool_read;
+		nvrm_sem_wait;
+		nvrm_sem_wait_any;
+		nvrm_sem_signal;
+		nvrm_sem_export;
+		nvrm_sem_import;
+		nvrm_event_open;
+		nvrm_event_close;
+		nvrm_event_fd;
+		nvrm_event_poll;
+		nvrm_event_drain;
+		nvrm_event_trigger;
+		nvrm_event_wait_kind;
+} NVRM_2.2;

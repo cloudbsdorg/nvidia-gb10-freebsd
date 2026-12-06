@@ -70,7 +70,7 @@ other_pid(void)
 	return (getpid() + 1);
 }
 
-static unsigned destroy_calls, backend_calls, forget_calls;
+static unsigned destroy_calls, backend_calls, forget_calls, quiesce_calls;
 static int destroy_fails;
 
 static int
@@ -84,11 +84,20 @@ counting_destroy(nvrm_bchan *b, char *err, size_t errlen)
 	return (nvrm_fake_chan_ops.destroy(b, err, errlen));
 }
 
+/* The device side of a refused destroy: it is a backend call. */
+static int
+counting_quiesce(nvrm_bchan *b, char *err, size_t errlen)
+{
+	quiesce_calls++;
+	backend_calls++;
+	return (nvrm_fake_chan_ops.quiesce(b, err, errlen));
+}
+
+/* Forget is local: it touches no device state, so it is no backend call. */
 static void
 counting_forget(nvrm_bchan *b)
 {
 	forget_calls++;
-	backend_calls++;
 	nvrm_fake_chan_ops.forget(b);
 }
 
@@ -119,6 +128,102 @@ counting_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 {
 	backend_calls++;
 	return (nvrm_fake_chan_ops.wait(bc, slice_ns, gen));
+}
+
+/*
+ * The memory calls of one memory object: the test watches the object of a
+ * channel whose release was deferred.  No release of it may happen before
+ * the backend client closes; the two local operations (the forgets) may
+ * only happen after it closed.
+ */
+static nvrm_client_stats client_stats(nvrm_client *cl);
+
+static nvrm_bmem *watch_bmem;
+static nvrm_bres *watch_bres;
+static nvrm_client *watch_client;
+static nvrm_client_stats watch_stats;
+static unsigned count_mem_free, count_unmap_gpu, count_unmap_cpu;
+static unsigned count_va_release, count_mem_forget, count_res_forget;
+static unsigned close_mem_free, close_unmap_gpu, close_unmap_cpu;
+static unsigned close_va_release;
+
+static int
+counting_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_mem_free++;
+	return (nvrm_fake_mem_ops.mem_free(m, owner, err, errlen));
+}
+
+static void
+counting_mem_forget(nvrm_bmem *m)
+{
+	if (m == watch_bmem) {
+		count_mem_forget++;
+		/* The core records are gone by now: the counters of the
+		 * client end where they must. */
+		watch_stats = client_stats(watch_client);
+	}
+	nvrm_fake_mem_ops.mem_forget(m);
+}
+
+static void
+counting_res_forget(nvrm_bres *r)
+{
+	if (r == watch_bres)
+		count_res_forget++;
+	nvrm_fake_mem_ops.res_forget(r);
+}
+
+static int
+counting_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
+{
+	if (r == watch_bres)
+		count_va_release++;
+	return (nvrm_fake_mem_ops.va_release(r, owner, err, errlen));
+}
+
+static int
+counting_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t length,
+    int owner, char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_unmap_gpu++;
+	return (nvrm_fake_mem_ops.unmap_gpu(m, r, va, length, owner, err,
+	    errlen));
+}
+
+static int
+counting_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie, int owner,
+    char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_unmap_cpu++;
+	return (nvrm_fake_mem_ops.unmap_cpu(m, addr, cookie, owner, err, errlen));
+}
+
+/* The memory ops of a test that watches one memory object. */
+static nvrm_mem_ops
+counting_mem_ops(void)
+{
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+
+	watch_bmem = NULL;
+	watch_bres = NULL;
+	watch_client = NULL;
+	count_mem_free = 0;
+	count_unmap_gpu = 0;
+	count_unmap_cpu = 0;
+	count_va_release = 0;
+	count_mem_forget = 0;
+	count_res_forget = 0;
+	mo.mem_free = counting_mem_free;
+	mo.mem_forget = counting_mem_forget;
+	mo.res_forget = counting_res_forget;
+	mo.va_release = counting_va_release;
+	mo.unmap_gpu = counting_unmap_gpu;
+	mo.unmap_cpu = counting_unmap_cpu;
+	return (mo);
 }
 
 static int
@@ -219,6 +324,7 @@ teardown(nvrm_client *cl)
 	nvrm_fake_chan_manual(0);
 	nvrm_fake_chan_lag(0);
 	nvrm_fake_chan_read_fail(0);
+	nvrm_fake_chan_quiesce_fail(0);
 	nvrm_fake_chan_event_hook = NULL;
 	nvrm_barrier_hook = NULL;
 	nvrm_chan_slice_ns = NVRM_CHAN_SLICE_DEFAULT_NS;
@@ -1231,6 +1337,7 @@ swap_destroy_ops(nvrm_client *cl, nvrm_backend_ops *be, nvrm_chan_ops *co,
 	*saved = cl->ops;
 	*co = nvrm_fake_chan_ops;
 	co->destroy = counting_destroy;
+	co->quiesce = counting_quiesce;
 	co->forget = counting_forget;
 	co->gp_get = counting_gp_get;
 	co->error = counting_error;
@@ -1242,6 +1349,7 @@ swap_destroy_ops(nvrm_client *cl, nvrm_backend_ops *be, nvrm_chan_ops *co,
 	destroy_calls = 0;
 	backend_calls = 0;
 	forget_calls = 0;
+	quiesce_calls = 0;
 	destroy_fails = 0;
 }
 
@@ -2839,7 +2947,8 @@ test_destroy_failure(void)
 	    NULL);
 	after = client_stats(cl);
 	CHECK_EQ(after.failed_releases, before.failed_releases + 1);
-	CHECK_EQ(after.live_channels, before.live_channels - 1);
+	/* The channel is still live on the device: it stays counted. */
+	CHECK_EQ(after.live_channels, before.live_channels);
 	CHECK_EQ(after.live_mem, before.live_mem);
 	CHECK_EQ(after.live_reservations, before.live_reservations);
 	CHECK_EQ(after.live_gpu_maps, before.live_gpu_maps);
@@ -2850,7 +2959,9 @@ test_destroy_failure(void)
 	CHECK_EQ(nvrm_va_release(cl, again), NVRM_OK);
 	destroy_fails = 0;
 	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
 	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
 	CHECK_EQ(forget_calls, 1);
 	CHECK_EQ(destroy_calls, 1);
 	nvrm_fake_mem_stats_get(&bs);
@@ -2906,13 +3017,271 @@ test_refused_destroy_running(void)
 	buf_release(cl, &pba);
 	buf_release(cl, &pb);
 	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
 	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
 	CHECK_EQ(forget_calls, 1);
 	CHECK_EQ(destroy_calls, 2);
 	nvrm_fake_mem_stats_get(&bs);
 	CHECK_EQ(bs.objects, 0);
 	CHECK_EQ(bs.reservations, 0);
 	teardown(NULL);
+}
+
+/* What the fake backend held when the client closed, and what it holds
+ * after the client closed: the ring of a channel the device refused to stop
+ * must stay mapped and readable until then. */
+static unsigned close_objects, close_reservations, close_maps;
+static unsigned close_objects_after, close_reservations_after;
+static unsigned close_maps_after;
+static uint64_t close_failed;
+static int close_ring_readable;
+static nvrm_client *close_client;
+static uint64_t close_ring_va;
+
+static void
+watch_client_close(nvrm_bclient *bc)
+{
+	nvrm_fake_mem_stats bs;
+	uint32_t word = 0;
+
+	nvrm_fake_mem_stats_get(&bs);
+	close_objects = bs.objects;
+	close_reservations = bs.reservations;
+	close_maps = bs.gpu_maps;
+	close_failed = close_client->st.failed_releases;
+	close_ring_readable = (nvrm_fake_gpu_access(close_client, close_ring_va,
+	    &word, sizeof(word), 0) == 0);
+	/* The backend calls the deferred channel's records got, as they
+	 * were when the backend client closed. */
+	close_mem_free = count_mem_free;
+	close_unmap_gpu = count_unmap_gpu;
+	close_unmap_cpu = count_unmap_cpu;
+	close_va_release = count_va_release;
+	nvrm_fake_mem_ops.client_close(bc);
+	nvrm_fake_mem_stats_get(&bs);
+	close_objects_after = bs.objects;
+	close_reservations_after = bs.reservations;
+	close_maps_after = bs.gpu_maps;
+}
+
+/* A refused destroy whose channel the device stops at the close: the memory
+ * is freed before the backend client closes, and nothing leaks. */
+static void
+test_quiesce_success_at_close(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_client_stats before;
+	nvrm_fake_mem_stats bs;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setup();
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	CHECK_EQ(destroy_calls, 1);
+	CHECK_EQ(quiesce_calls, 0);
+	CHECK_EQ(forget_calls, 0);
+	before = client_stats(cl);
+	CHECK_EQ(before.failed_releases, 1);
+	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
+	CHECK_EQ(forget_calls, 1);
+	CHECK_EQ(close_failed, 1);
+	/* The memory was gone before the backend client closed. */
+	CHECK_EQ(close_objects, 0);
+	CHECK_EQ(close_reservations, 0);
+	CHECK_EQ(close_maps, 0);
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+}
+
+/* A refused destroy whose channel the device refuses to stop at the close:
+ * the ring memory stays mapped and readable until the backend client closes,
+ * and is gone then. */
+static void
+test_quiesce_refused_at_close(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_fake_mem_stats bs;
+	nvrm_fake_mem_test_stats ts;
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	uint64_t leaked;
+
+	setup();
+	nvrm_fake_mem_test_stats_get(&ts);
+	leaked = ts.leaked_objects;
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* A buffer after the channel: the channel's memory and its
+	 * reservation are not the first of their lists. */
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	nvrm_fake_chan_quiesce_fail(1);
+	nvrm_client_close(cl);
+	nvrm_fake_chan_quiesce_fail(0);
+	CHECK_EQ(quiesce_calls, 1);
+	CHECK_EQ(forget_calls, 1);
+	/* Both refusals are counted. */
+	CHECK_EQ(close_failed, 2);
+	/* The ring was still there when the backend client closed: the
+	 * device may still use it. */
+	CHECK_EQ(close_objects, 1);
+	CHECK_EQ(close_reservations, 1);
+	CHECK_EQ(close_maps, 2);
+	CHECK_EQ(close_ring_readable, 1);
+	/* And it is gone now. */
+	CHECK_EQ(close_objects_after, 0);
+	CHECK_EQ(close_reservations_after, 0);
+	CHECK_EQ(close_maps_after, 0);
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+	nvrm_fake_mem_test_stats_get(&ts);
+	CHECK_EQ(ts.leaked_objects, leaked);
+}
+
+/*
+ * The deferral looks for the ring's memory and its reservation on the
+ * client's lists.  A list that does not have them (the lists are the
+ * client's own and a caller may not touch them, but the walk must not run
+ * off the end of a list when it does) ends the walk: nothing is unlinked
+ * that is not there, and the close goes on.  The first round has no memory
+ * on the list, the second has no reservation.
+ */
+static void
+test_deferred_release_missing_records(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_mem **mp;
+	nvrm_reserve **rp;
+	int round;
+
+	for (round = 0; round < 2; round++) {
+		setup();
+		cl = open_client();
+		swap_destroy_ops(cl, &be, &co, &saved);
+		cl->mops = &mo;
+		ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+		if (round == 0) {
+			for (mp = &cl->mems; *mp != ch->mem; mp = &(*mp)->next)
+				;
+			*mp = ch->mem->next;
+		} else {
+			for (rp = &cl->reserves; (*rp)->va != ch->ring_va;
+			    rp = &(*rp)->next)
+				;
+			*rp = (*rp)->next;
+		}
+		destroy_fails = 1;
+		nvrm_chan_destroy(ch);
+		destroy_fails = 0;
+		nvrm_fake_chan_quiesce_fail(1);
+		nvrm_client_close(cl);
+		nvrm_fake_chan_quiesce_fail(0);
+		CHECK_EQ(forget_calls, 1);
+		teardown(NULL);
+	}
+}
+
+/*
+ * The release of a channel the device refused to stop is deferred to the
+ * close of the backend client: no memory or VA call may reach the backend
+ * before that close, the ring stays readable through the fake GPU until
+ * then, and the backend records are forgotten after it.  The counters end
+ * where they must.
+ */
+static void
+test_deferred_release(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = counting_mem_ops();
+	nvrm_fake_mem_stats bs;
+	nvrm_fake_mem_test_stats ts;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_reserve *r;
+	uint64_t leaked;
+
+	setup();
+	nvrm_fake_mem_test_stats_get(&ts);
+	leaked = ts.leaked_objects;
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* The records of the ring: its memory object and its reservation. */
+	watch_bmem = ch->mem->b;
+	watch_client = cl;
+	for (r = cl->reserves; r->va != ch->ring_va; r = r->next)
+		;
+	watch_bres = r->b;
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	nvrm_fake_chan_quiesce_fail(1);
+	nvrm_client_close(cl);
+	nvrm_fake_chan_quiesce_fail(0);
+	/* No memory or VA call reached the backend before it closed. */
+	CHECK_EQ(close_mem_free, 0);
+	CHECK_EQ(close_unmap_gpu, 0);
+	CHECK_EQ(close_unmap_cpu, 0);
+	CHECK_EQ(close_va_release, 0);
+	/* The ring was still readable then: the device may still use it. */
+	CHECK_EQ(close_ring_readable, 1);
+	/* The backend records were forgotten after the client closed. */
+	CHECK_EQ(count_mem_forget, 1);
+	CHECK_EQ(count_res_forget, 1);
+	/* And the counters of the client end where they must. */
+	CHECK_EQ(watch_stats.live_mem, 0);
+	CHECK_EQ(watch_stats.live_bytes, 0);
+	CHECK_EQ(watch_stats.live_reservations, 0);
+	CHECK_EQ(watch_stats.live_gpu_maps, 0);
+	CHECK_EQ(watch_stats.live_cpu_maps, 0);
+	CHECK_EQ(watch_stats.live_channels, 0);
+	/* Nothing leaked. */
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+	nvrm_fake_mem_test_stats_get(&ts);
+	CHECK_EQ(ts.leaked_objects, leaked);
 }
 
 /* Submit n entries with a zero timeout: a ring without room returns
@@ -3304,20 +3673,31 @@ test_create_without_forget(void)
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "destroy") != NULL);
+	co.destroy = nvrm_fake_chan_ops.destroy;
+	co.quiesce = NULL;
+	cl->ops = &be;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "quiesce") != NULL);
 	cl->ops = saved;
 	teardown(cl);
 }
 
 /* A fork child owns no backend record: the close of a client whose channel
- * destroy was refused makes no backend call at all. */
+ * destroy was refused makes no device call at all.  It forgets the record
+ * (a local operation), so the fake backend keeps no record that points at
+ * the core record the child freed: its auto scan would use it after free. */
 static void
 test_fork_child_release_held(void)
 {
 	const nvrm_backend_ops *saved;
 	nvrm_backend_ops be;
 	nvrm_chan_ops co;
-	nvrm_client *cl;
-	nvrm_chan *ch;
+	nvrm_gp_entry e;
+	nvrm_submit_result r = { .size = sizeof(r) };
+	test_buf pb;
+	nvrm_client *cl, *other;
+	nvrm_chan *ch, *och;
 	unsigned calls;
 
 	setup();
@@ -3333,8 +3713,22 @@ test_fork_child_release_held(void)
 	nvrm_getpid_hook = other_pid;
 	nvrm_client_close(cl);
 	CHECK_EQ(backend_calls, calls);
-	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
+	CHECK_EQ(forget_calls, 1);
 	nvrm_getpid_hook = NULL;
+	CHECK_EQ(nvrm_fake_chan_count(), 0);
+	/* The fake still runs: the auto scan finds no stale record. */
+	other = open_client();
+	och = make_chan(other, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(nvrm_fake_chan_count(), 1);
+	CHECK_EQ(buf_init(other, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 1);
+	e = buf_entry(&pb, 0, 0);
+	CHECK_EQ(nvrm_chan_submit(och, &e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(och, r.point, UINT64_MAX), NVRM_OK);
+	nvrm_chan_destroy(och);
+	buf_release(other, &pb);
+	nvrm_client_close(other);
 	teardown(NULL);
 }
 
@@ -3706,6 +4100,10 @@ run_review_tests(const char *only)
 	RUN(test_semaphore_sanity);
 	RUN(test_destroy_failure);
 	RUN(test_refused_destroy_running);
+	RUN(test_quiesce_success_at_close);
+	RUN(test_quiesce_refused_at_close);
+	RUN(test_deferred_release);
+	RUN(test_deferred_release_missing_records);
 	RUN(test_release_segment_reuse);
 	RUN(test_ring_wrap_without_get);
 	RUN(test_fill_without_wait_no_get);

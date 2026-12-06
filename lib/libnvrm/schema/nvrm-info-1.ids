@@ -66,3 +66,5 @@ capability 3 display_enabled 0
 capability 4 soc 0
 capability 5 coherent_gpu_memory 0
 capability 6 os_device_wc_active 0
+capability 7 semaphores 8
+capability 8 events 8

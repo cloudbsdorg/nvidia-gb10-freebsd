@@ -344,15 +344,15 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 2.1.0 .
+.Li 2.3.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_2.1
-with integer parts 2 and 1.
+.Li NVRM_2.3
+with integer parts 2 and 3.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
-.Li 2.6
-with integer parts 2 and 6.
+.Li 2.8
+with integer parts 2 and 8.
 The built-for, library, symbol and schema versions have source
 .Li derived .
 The schema version is also the
@@ -584,9 +584,11 @@ and its additive successors
 .Li NVRM_1.1 ,
 .Li NVRM_1.2 ,
 .Li NVRM_1.3 ,
-.Li NVRM_2.0
-and
+.Li NVRM_2.0 ,
 .Li NVRM_2.1 ,
+.Li NVRM_2.2
+and
+.Li NVRM_2.3 ,
 and the structures behind them, are frozen at the first package release and not
 before; a future version may still reshape them.
 The memory calls are
@@ -644,6 +646,17 @@ API major 2, minor 1
 .Xr nvrm_mem 3
 and
 .Xr nvrm_compute 3 ).
+The monitor calls are
+.Li NVRM_2.2
+(see
+.Xr nvrm_monitor 3 ).
+The semaphore calls and the OS event calls are
+.Li NVRM_2.3 ,
+API minor 2.3
+(see
+.Xr nvrm_sem 3
+and
+.Xr nvrm_event 3 ).
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND
@@ -689,7 +702,11 @@ RM control device.
 JSON Schema of the JSON output.
 .El
 .Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_event 3 ,
 .Xr nvrm_mem 3 ,
+.Xr nvrm_sem 3 ,
 .Xr capsicum 4 ,
 .Xr nvrm 7 ,
 .Xr nvrm-info 8

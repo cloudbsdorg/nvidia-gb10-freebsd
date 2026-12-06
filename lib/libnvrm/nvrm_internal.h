@@ -10,12 +10,16 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <time.h>
 
 #include <nvrm/nvrm.h>
 #include <nvrm/nvrm_chan.h>
+#include <nvrm/nvrm_event.h>
 #include <nvrm/nvrm_monitor.h>
+#include <nvrm/nvrm_sem.h>
 
 #include "nvrm_methods.h"
 
@@ -185,6 +189,8 @@ typedef struct nvrm_backend_ops {
 	const struct nvrm_mem_ops *mem;
 	/* GPFIFO channels (S3); NULL when the backend has none. */
 	const struct nvrm_chan_ops *chan;
+	/* OS events (S4); NULL when the backend has none. */
+	const struct nvrm_event_ops *event;
 } nvrm_backend_ops;
 
 /* Registry. */
@@ -394,6 +400,13 @@ typedef struct nvrm_mem_ops {
 		    nvrm_bmem **m, nvrm_bmem_info *out, char *err,
 		    size_t errlen);
 	int	(*mem_free)(nvrm_bmem *m, int owner, char *err, size_t errlen);
+	/* The local half of a release: drop the backend record of an object
+	 * or of a reservation without touching device state.  The device may
+	 * still be using them, so the core calls this only after the backend
+	 * client closed: the objects died with the client, and only the
+	 * backend records are left.  No system call, no ioctl. */
+	void	(*mem_forget)(nvrm_bmem *m);
+	void	(*res_forget)(nvrm_bres *r);
 	int	(*map_gpu)(nvrm_bmem *m, nvrm_bres *r, uint64_t va,
 		    uint64_t offset, uint64_t length, int read_only, char *err,
 		    size_t errlen);
@@ -435,6 +448,32 @@ typedef struct nvrm_mem_ops {
 } nvrm_mem_ops;
 
 /*
+ * The operations every memory backend provides under the same names: a backend
+ * with prefix p defines p_client_open, p_client_close and so on, and its table
+ * is { NVRM_MEM_OPS_COMMON(p), .cpu_access = ... }.  One list, so a new
+ * operation is added once and no backend can forget it.
+ */
+#define	NVRM_MEM_OPS_COMMON(p)					\
+	.client_open = p##_client_open,				\
+	.client_close = p##_client_close,			\
+	.desc_open = p##_desc_open,				\
+	.va_reserve = p##_va_reserve,				\
+	.va_release = p##_va_release,				\
+	.mem_alloc = p##_mem_alloc,				\
+	.mem_register = p##_mem_register,			\
+	.mem_free = p##_mem_free,				\
+	.mem_forget = p##_mem_forget,				\
+	.res_forget = p##_res_forget,				\
+	.map_gpu = p##_map_gpu,					\
+	.unmap_gpu = p##_unmap_gpu,				\
+	.map_cpu = p##_map_cpu,					\
+	.unmap_cpu = p##_unmap_cpu,				\
+	.overmap_cpu = p##_overmap_cpu,				\
+	.export_fd = p##_export_fd,				\
+	.import_fd = p##_import_fd,				\
+	.host_arm64 = p##_host_arm64
+
+/*
  * The layout of a channel's memory object, named once.  The ring and the
  * release segments come first and are mapped read-only for the GPU; the
  * progress semaphore has a page of its own, mapped read-write, so the GPU
@@ -443,6 +482,8 @@ typedef struct nvrm_mem_ops {
 #define NVRM_CHAN_PAGE		4096ULL
 /* One second in nanoseconds: the unit of the timeouts and of struct timespec. */
 #define NVRM_NSEC_PER_SEC	1000000000ULL
+/* One millisecond in nanoseconds: the unit of poll(2) and kevent(2) timeouts. */
+#define NVRM_NSEC_PER_MSEC	1000000ULL
 #define NVRM_CHAN_RING_OFF(e)	0ULL
 #define NVRM_CHAN_RELEASE_OFF(e) ((uint64_t)(e) * 8)
 #define NVRM_CHAN_SEG_BYTES	(NVRM_RELEASE_SEG_DWORDS * 4ULL)
@@ -483,9 +524,15 @@ typedef struct nvrm_chan_ops {
 		    nvrm_bchan **b, nvrm_bchan_info *out, char *err,
 		    size_t errlen);
 	int	(*destroy)(nvrm_bchan *b, char *err, size_t errlen);
+	/* The device side of a channel whose destroy was refused: it tries
+	 * again to stop and free the channel on the device.  NVRM_OK means
+	 * the device will not touch the ring, the USERD or the core record
+	 * again; a failure means it may still use them. */
+	int	(*quiesce)(nvrm_bchan *b, char *err, size_t errlen);
 	/* Drop the backend record of a channel whose destroy was refused,
 	 * without touching device state: the client is closing and the core
-	 * is about to free the memory the record refers to. */
+	 * is about to free the memory the record refers to.  It touches no
+	 * device state, so a fork child may call it too. */
 	void	(*forget)(nvrm_bchan *b);
 	uint32_t (*gp_get)(nvrm_bchan *b);
 	void	(*gp_put)(nvrm_bchan *b, uint32_t put);
@@ -505,6 +552,30 @@ typedef struct nvrm_chan_ops {
 	int	(*alloc_get)(nvrm_bclient *bc, nvrm_chan_alloc *out);
 } nvrm_chan_ops;
 
+/*
+ * The OS event of a client: a descriptor the waiter polls(2) for a wake,
+ * and the trigger that raises one.  The backend owns the descriptor; the
+ * core polls it and drains it.
+ *
+ * The descriptor is the device's own character device, so poll(2) on it is
+ * the operating system's own answer.  A backend that has no device to poll
+ * has no event: its clients cannot wait.
+ */
+typedef struct nvrm_bevent nvrm_bevent;
+typedef struct nvrm_event_ops {
+	/* Open the descriptor of one client.  The descriptor belongs to the
+	 * event: close() gives it back. */
+	int	(*open)(nvrm_bclient *bc, nvrm_bevent **bev, char *err,
+		    size_t errlen);
+	void	(*close)(nvrm_bevent *bev);
+	/* The descriptor to poll(2). */
+	int	(*fd)(nvrm_bevent *bev);
+	/* Consume what arrived: the number of bytes, or -1 on failure. */
+	int	(*drain)(nvrm_bevent *bev);
+	/* Raise the wake. */
+	int	(*trigger)(nvrm_bevent *bev);
+} nvrm_event_ops;
+
 /* One queued submitter; the queue is a FIFO under the channel lock. */
 typedef struct nvrm_chan_waiter {
 	struct nvrm_chan_waiter *next;
@@ -515,6 +586,9 @@ struct nvrm_chan {
 	struct nvrm_chan *next;
 	nvrm_bchan	*b;
 	nvrm_mem	*mem;
+	/* The reservation of a channel whose release was deferred: it stays
+	 * out of use until the backend client closes. */
+	struct nvrm_reserve *deferred_res;
 	void		*cpu;
 	uint64_t	ring_va, sem_va;
 	uint32_t	engines, entries, runlist;
@@ -535,12 +609,33 @@ struct nvrm_chan {
 extern const nvrm_mem_ops nvrm_fake_mem_ops;
 extern const nvrm_mem_ops nvrm_rm_mem_ops;
 extern nvrm_chan_ops nvrm_fake_chan_ops;
+/* The fake backend's OS event: a pipe per event, and the raise the fake
+ * GPFIFO engine makes when the GPU releases a semaphore. */
+extern nvrm_event_ops nvrm_fake_event_ops;
+void	nvrm_fake_event_raise(nvrm_bclient *bc);
+/* Test seam: the next event open fails, or the trigger does (0 disarms
+ * both). */
+extern void nvrm_fake_event_fail(int mode);
+/* Test seam: called after a drain of the fake event, with the client the
+ * event belongs to (NULL disables it). */
+extern void (*nvrm_fake_event_drain_hook)(nvrm_bclient *bc);
 /* Test seam: the next nth GPU reads of the fake channel fail (0 disarms
  * it).  A read error is not a fault: the channel stays alive. */
 extern void nvrm_fake_chan_read_fail(unsigned nth);
+/* Test seam: the fake device refuses to stop a channel whose destroy was
+ * refused (0 disarms it). */
+extern void nvrm_fake_chan_quiesce_fail(int on);
 /* Client close: forget and free the channels whose destroy was refused. */
 void	nvrm_chan_release_held(nvrm_client *cl);
+/* Client close, after the backend client is gone: the host-side records of
+ * the channels whose release was deferred. */
+void	nvrm_chan_free_deferred(nvrm_client *cl);
 extern uint64_t nvrm_chan_slice_ns;
+/* The bounded spin a semaphore waiter makes before it sleeps: the number of
+ * times it reads the value.  A test sets it to 0. */
+#define NVRM_SEM_SPIN_ITERS	4096
+extern uint64_t nvrm_sem_spin_iters;
+
 /*
  * The timeout a wait takes when the caller names none (timeout_ns 0).  It is
  * NVRM_CHAN_WAIT_DEFAULT_NS (two seconds) unless a caller sets it; a test
@@ -585,6 +680,29 @@ typedef struct nvrm_gmap {
 
 /* One CPU mapping of an object: the address, the descriptor that carries
  * it and the protection it was made with. */
+/*
+ * A set of the handles that are alive.  A handle is a pointer the caller
+ * keeps: after the object is destroyed, or the client that holds it is
+ * closed, a call that names it would read freed memory.  The calls that
+ * must refuse such a handle keep their objects in a set and look the handle
+ * up before they touch it.  The link is the first member of the object, so
+ * the pointer of the object is the pointer of the link.  The lock is a
+ * leaf: nothing is called while it is held, and a set is as safe in a fork
+ * child as the lock is (a child only releases what it holds).
+ */
+typedef struct nvrm_live {
+	struct nvrm_live	*next;
+} nvrm_live;
+typedef struct nvrm_live_set {
+	pthread_mutex_t	lock;
+	nvrm_live	*head;
+} nvrm_live_set;
+#define NVRM_LIVE_SET_INIT	{ PTHREAD_MUTEX_INITIALIZER, NULL }
+void	nvrm_live_add(nvrm_live_set *set, nvrm_live *obj);
+int	nvrm_live_has(nvrm_live_set *set, const void *obj);
+/* Returns 1 when the object was in the set, 0 when it was not. */
+int	nvrm_live_del(nvrm_live_set *set, const void *obj);
+
 typedef struct nvrm_cmap {
 	struct nvrm_cmap	*next;
 	uint64_t	addr;		/* the address the mapping has */
@@ -616,6 +734,7 @@ typedef struct nvrm_pool {
 } nvrm_pool;
 
 struct nvrm_client {
+	nvrm_live	live;		/* first: the set of live clients */
 	const nvrm_backend_ops *ops;
 	const nvrm_mem_ops *mops;
 	nvrm_bclient	*bc;
@@ -626,6 +745,10 @@ struct nvrm_client {
 	nvrm_mem	*mems;
 	nvrm_chan	*channels;
 	nvrm_chan	*held;		/* destroy refused: kept until close */
+	nvrm_chan	*deferred;	/* release deferred: kept until the
+					 * backend client is gone */
+	nvrm_event	*events;	/* the OS events open on this client */
+	nvrm_sem_pool	*pools;		/* the semaphore pools of this client */
 	nvrm_u64	vram_size;	/* from the device, as enumerated */
 	nvrm_u64	wc_cap;
 	nvrm_list	page_sizes;
@@ -705,6 +828,78 @@ nvrm_mmap_range_taken(uint64_t fixed, int e)
 const char *nvrm_thread_msg(const void *key, pthread_mutex_t *mu,
 	    const char *text);
 
+/* Whether a client handle is alive (nvrm_client_open() made it and
+ * nvrm_client_close() has not been called on it). */
+int	nvrm_client_is_live(const nvrm_client *cl);
+/* Close every event of a client (the client is closing). */
+void	nvrm_event_release(nvrm_client *cl);
+/* Destroy every semaphore pool of a client that is still live (the client
+ * is closing). */
+void	nvrm_sem_pool_release(nvrm_client *cl);
+/* Test seams: stand in for poll(2), kqueue(2) and kevent(2); NULL is the
+ * real one. */
+extern int (*nvrm_poll_hook)(struct pollfd *, nfds_t, int);
+extern int (*nvrm_kqueue_hook)(void);
+struct kevent;
+struct timespec;
+extern int (*nvrm_kevent_hook)(int, const struct kevent *, int,
+    struct kevent *, int, const struct timespec *);
+/* The room of the reason an event gave the kqueue up. */
+#define NVRM_EVENT_NOTE_BYTES	160
+/* The reason an event waits with poll(2) and not with the kqueue; empty
+ * when it waits with the kqueue. */
+const char *nvrm_event_note(const nvrm_event *ev);
+
+/* The monotonic clock and the deadlines the waits use. */
+static inline uint64_t
+nvrm_now_ns(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ((uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec);
+}
+
+/* The deadline of a wait: UINT64_MAX means no limit. */
+static inline uint64_t
+nvrm_make_deadline(uint64_t timeout_ns)
+{
+	uint64_t now;
+
+	if (timeout_ns == UINT64_MAX)
+		return (UINT64_MAX);
+	now = nvrm_now_ns();
+	return (timeout_ns > UINT64_MAX - now ? UINT64_MAX : now + timeout_ns);
+}
+
+static inline int
+nvrm_deadline_reached(uint64_t deadline)
+{
+	return (deadline != UINT64_MAX && nvrm_now_ns() >= deadline);
+}
+
+/* A structure's size member: zero or the current size, else invalid. */
+static inline int
+nvrm_size_ok(uint32_t size, size_t want)
+{
+	return (size == 0 || size == want);
+}
+
+/* The capability of an index below NVRM_NCAPS_ALL: the ones the backend
+ * reports, then the ones the library derives. */
+static inline const nvrm_u64 *
+nvrm_info_cap(const nvrm_device_info *info, unsigned index)
+{
+	return (index < NVRM_NCAPS ? &info->caps[index] :
+	    &info->lib_caps[index - NVRM_NCAPS]);
+}
+
+/* The index of the semaphores and events capabilities. */
+enum nvrm_libcap {
+	NVRM_LIBCAP_SEMAPHORES = 0,
+	NVRM_LIBCAP_EVENTS
+};
+
 /* Index of the os_device_wc_active flag in nvrm_device_info.caps[]. */
 #define NVRM_CAPIDX_OS_DEVICE_WC (NVRM_P_CAP_OS_DEVICE_WC - NVRM_P_CAP_DMABUF)
 
@@ -739,6 +934,8 @@ typedef struct nvrm_fake_chan_counts {
 	uint64_t	icache_invals;	/* instruction cache invalidates */
 } nvrm_fake_chan_counts_t;
 nvrm_fake_chan_counts_t nvrm_fake_chan_counts(nvrm_chan *ch);
+/* How many channels the fake backend holds (tests). */
+extern unsigned nvrm_fake_chan_count(void);
 /* Test seam: the class the fake grants on the compute subchannel (0: its own). */
 void	nvrm_fake_chan_compute_class(uint32_t cls);
 /* Test trace: gp_put and doorbell report their enum nvrm_chan_event codes. */

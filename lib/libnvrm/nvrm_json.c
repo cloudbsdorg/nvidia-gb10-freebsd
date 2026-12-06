@@ -21,7 +21,7 @@
  * the revisions of the line.  The identifier and the version string are
  * built from the two, so they cannot drift apart. */
 #define SCHEMA_MAJOR	2
-#define SCHEMA_MINOR	7
+#define SCHEMA_MINOR	8
 #define SCHEMA_ID	"nvrm-info/" NVRM_STRINGIFY(SCHEMA_MAJOR)
 #define SCHEMA_VERSION	NVRM_STRINGIFY(SCHEMA_MAJOR) "." \
 	NVRM_STRINGIFY(SCHEMA_MINOR)
@@ -197,8 +197,8 @@ put_device(FILE *fp, const nvrm_device *dev, const nvrm_field *tab, unsigned n)
 		fputc('}', fp);
 	}
 	fputs(",\"capabilities\":[", fp);
-	for (i = 0; i < NVRM_NCAPS; i++) {
-		const nvrm_u64 *c = &info->caps[i];
+	for (i = 0; i < NVRM_NCAPS_ALL; i++) {
+		const nvrm_u64 *c = nvrm_info_cap(info, i);
 
 		fprintf(fp, "%s{\"index\":%u,\"name\":\"%s\",", i != 0 ? "," : "",
 		    i, nvrm_cap_name(i));
@@ -633,12 +633,12 @@ schema_device(FILE *fp)
 	    "          \"type\": \"array\",\n"
 	    "          \"minItems\": %d,\n"
 	    "          \"maxItems\": %d,\n"
-	    "          \"prefixItems\": [\n", NVRM_NCAPS, NVRM_NCAPS);
-	for (i = 0; i < NVRM_NCAPS; i++)
+	    "          \"prefixItems\": [\n", NVRM_NCAPS_ALL, NVRM_NCAPS_ALL);
+	for (i = 0; i < NVRM_NCAPS_ALL; i++)
 		fprintf(fp, "            { \"$ref\": \"#/$defs/capability\", "
 		    "\"properties\": { \"index\": { \"const\": %u }, "
 		    "\"name\": { \"const\": \"%s\" } } }%s\n", i,
-		    nvrm_cap_name(i), i + 1 != NVRM_NCAPS ? "," : "");
+		    nvrm_cap_name(i), i + 1 != NVRM_NCAPS_ALL ? "," : "");
 	fprintf(fp, "          ]\n"
 	    "        },\n"
 	    "        \"decorators\": {\n"
