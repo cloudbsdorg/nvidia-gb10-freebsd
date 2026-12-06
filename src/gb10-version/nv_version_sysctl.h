@@ -46,6 +46,13 @@ int nv_version_sysctl_gpu_pci_bus_id(SYSCTL_HANDLER_ARGS);
 #else
 void nv_version_sysctl_modeset_init(const char *);
 void nv_version_sysctl_modeset_exit(void);
+/*
+ * The context and the node of hw.nvidiamodeset, so that another module of
+ * the same driver (the seat policy of Track #2375) can add its leaves to
+ * that node: one context owns the node and every leaf under it.
+ */
+struct sysctl_ctx_list *nv_version_sysctl_modeset_ctx(void);
+struct sysctl_oid *nv_version_sysctl_modeset_node(void);
 #endif
 
 #endif /* _NV_VERSION_SYSCTL_H_ */

@@ -274,6 +274,7 @@ fi
 # the modeset node is an RM node too: it is made by nvidia-modeset.ko, which
 # has no symbol of ours, so it asks the shared header for the mode and the
 # group.
+[ -f "$PATCH_MODESET" ] || { echo "the modeset node patch is missing: the node would stay 0666"; rc=1; }
 if [ -f "$PATCH_MODESET" ]; then
 	added "$PATCH_MODESET" > "$T/pms.c"
 	pin_strip "$T/pms.c" > "$T/pms.stripped"

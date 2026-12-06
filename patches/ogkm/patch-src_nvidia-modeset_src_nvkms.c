@@ -1,6 +1,7 @@
 --- src/nvidia-modeset/src/nvkms.c.orig
 +++ src/nvidia-modeset/src/nvkms.c
-@@ -936,4 +936,24 @@
+@@ -935,6 +935,26 @@
+                 nvAllDpyIdList();
          }
      }
 +}
@@ -25,7 +26,37 @@
 +                              pDevEvo, pOpenDevExclude);
  }
  
-@@ -963,5 +983,11 @@
+ static void AssignFullNvKmsPermissions(
+@@ -950,19 +970,40 @@
+ /*!
+  * Set the modeset owner to pOpenDev
+  *
++ * \param   pOpen       The per-open structure of the client that asks.
+  * \param   pOpenDev    The per-open device structure for the new modeset owner.
+  * \return  FALSE if there was already a modeset owner. TRUE otherwise.
+  */
+-static NvBool GrabModesetOwnership(struct NvKmsPerOpenDev *pOpenDev)
++static NvBool GrabModesetOwnership(struct NvKmsPerOpen *pOpen,
++                                   struct NvKmsPerOpenDev *pOpenDev)
+ {
+     NVDevEvoPtr pDevEvo = pOpenDev->pDevEvo;
+ 
++    /*
++     * CloudBSD (Track #2375): the display belongs to the seat.  The seat
++     * daemon (root) owns it, and a user-space client may take it only
++     * while the seat daemon has granted it to that credential.  The OS
++     * layer owns the policy; ask it before anything changes, so a client
++     * that may not have the display cannot make the console owner give it
++     * up either.
++     */
++    if (!nvkms_cbsd_modeset_grab_allowed(
++            pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE)) {
++        return FALSE;
++    }
++
+     if (pDevEvo->modesetOwner == pOpenDev) {
+         return TRUE;
+     }
  
      if (pDevEvo->modesetOwner != NULL) {
 -        return FALSE;
@@ -38,12 +69,11 @@
 +        }
      }
  
-@@ -1102,4 +1128,22 @@
-             }
-         }
-+    }
-+}
-+
+     /*
+@@ -1104,6 +1145,24 @@
+     }
+ }
+ 
 +static void RestoreConsole(NVDevEvoPtr pDevEvo);
 +
 +static void
@@ -59,18 +89,23 @@
 +        RestoreConsole(pDevEvo);
 +    } else {
 +        pDevEvo->handleConsoleHotplugs = FALSE;
-     }
- }
-@@ -1147,15 +1191,14 @@
++    }
++}
++
+ static void RestoreConsole(NVDevEvoPtr pDevEvo)
+ {
+     // Try to issue a modeset and flip to the framebuffer console surface.
+@@ -1146,17 +1205,16 @@
+         return FALSE;
      }
  
 -    FreeSwapGroups(pOpenDev);
--
++    CbsdDropModesetOwner(pOpenDev, NULL /* pOpenDevExclude */);
+ 
 -    pDevEvo->modesetOwner = NULL;
 -    pDevEvo->modesetOwnerOrSubOwnerChanged = TRUE;
 -    pDevEvo->handleConsoleHotplugs = TRUE;
-+    CbsdDropModesetOwner(pOpenDev, NULL /* pOpenDevExclude */);
- 
+-
 -    RestoreConsole(pDevEvo);
 -    RevokePermissionsInternal(NVBIT(NV_KMS_PERMISSIONS_TYPE_FLIPPING) |
 -                              NVBIT(NV_KMS_PERMISSIONS_TYPE_MODESET) |
@@ -86,7 +121,9 @@
 +    }
      return TRUE;
  }
-@@ -1619,4 +1662,8 @@
+ 
+@@ -1618,6 +1676,10 @@
+ static void FreeDeviceReference(struct NvKmsPerOpen *pOpen,
                                  struct NvKmsPerOpenDev *pOpenDev)
  {
 +    if (pOpenDev->pDevEvo->cbsdConsoleOwner == pOpenDev) {
@@ -95,10 +132,20 @@
 +
      /* Disable all client-owned vblank sync objects that still exist. */
      DisableRemainingVblankSyncObjects(pOpen, pOpenDev);
-@@ -4985,5 +5032,50 @@
+ 
+@@ -3402,7 +3464,7 @@
+     }
+ 
+     // The only kind of ownership right now is modeset ownership.
+-    return GrabModesetOwnership(pOpenDev);
++    return GrabModesetOwnership(pOpen, pOpenDev);
+ }
+ 
+ static NvBool ReleaseOwnership(struct NvKmsPerOpen *pOpen, void *pParamsVoid)
+@@ -4985,6 +5047,51 @@
      return TRUE;
  }
-+
+ 
 +static NvBool CbsdSetConsoleOwner(
 +    struct NvKmsPerOpen *pOpen,
 +    void *pParamsVoid)
@@ -115,7 +162,7 @@
 +    if (pOpen->clientType != NVKMS_CLIENT_KERNEL_SPACE) {
 +        return FALSE;
 +    }
- 
++
 +    if ((pParams->request.yield == NULL) !=
 +        (pParams->request.reclaim == NULL)) {
 +        return FALSE;
@@ -146,13 +193,17 @@
 +
  static NvBool FramebufferConsoleDisabled(
      struct NvKmsPerOpen *pOpen,
-@@ -5138,4 +5230,5 @@
+     void *pParamsVoid)
+@@ -5137,6 +5244,7 @@
+         ENTRY(NVKMS_IOCTL_ACCEL_VBLANK_SEM_CONTROLS, AccelVblankSemControls),
          ENTRY(NVKMS_IOCTL_VRR_SIGNAL_SEMAPHORE, VrrSignalSemaphore),
          ENTRY(NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED, FramebufferConsoleDisabled),
 +        ENTRY(NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER, CbsdSetConsoleOwner),
      };
  
-@@ -6397,7 +6490,12 @@
+     struct NvKmsPerOpen *pOpen = pOpenVoid;
+@@ -6396,9 +6504,14 @@
+ {
      NVDevEvoPtr pDevEvo = dataPtr;
  
 -    if (pDevEvo->modesetOwner == NULL && pDevEvo->handleConsoleHotplugs) {
@@ -167,7 +218,9 @@
 +        }
      }
  }
-@@ -6883,5 +6981,9 @@
+ 
+@@ -6882,7 +6995,11 @@
+                     // Hardware state was lost, so we need to force a console
                      // restore.
                      pDevEvo->skipConsoleRestore = FALSE;
 -                    RestoreConsole(pDevEvo);
@@ -178,3 +231,4 @@
 +                    }
                  }
              }
+         }

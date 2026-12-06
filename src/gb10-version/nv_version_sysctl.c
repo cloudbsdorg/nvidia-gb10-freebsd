@@ -277,8 +277,27 @@ nv_version_sysctl_gpu_init(nv_state_t *nv, struct sysctl_oid *parent)
 #endif /* !NV_VERSION_SYSCTL_MODESET */
 
 #ifdef NV_VERSION_SYSCTL_MODESET
-static struct sysctl_ctx_list nv_version_sysctl_modeset_ctx;
+static struct sysctl_ctx_list nv_version_sysctl_modeset_ctx_list;
+static struct sysctl_oid *nv_version_sysctl_modeset_node_oid;
 static struct nv_version_sysctl_state nv_version_sysctl_modeset_state;
+
+/*
+ * The context and the node of hw.nvidiamodeset, for the seat policy of
+ * Track #2375, which adds its leaves to the same node.  The node is NULL
+ * until the version sysctls are registered, and NULL again after they are
+ * removed.
+ */
+struct sysctl_ctx_list *
+nv_version_sysctl_modeset_ctx(void)
+{
+	return &nv_version_sysctl_modeset_ctx_list;
+}
+
+struct sysctl_oid *
+nv_version_sysctl_modeset_node(void)
+{
+	return nv_version_sysctl_modeset_node_oid;
+}
 
 /*
  * Version sysctls are informational: when the parent node cannot be created
@@ -289,24 +308,27 @@ nv_version_sysctl_modeset_init(const char *banner)
 {
 	struct sysctl_oid *parent;
 
-	sysctl_ctx_init(&nv_version_sysctl_modeset_ctx);
-	parent = SYSCTL_ADD_NODE(&nv_version_sysctl_modeset_ctx,
+	sysctl_ctx_init(&nv_version_sysctl_modeset_ctx_list);
+	parent = SYSCTL_ADD_NODE(&nv_version_sysctl_modeset_ctx_list,
 	    SYSCTL_STATIC_CHILDREN(_hw), OID_AUTO, "nvidiamodeset",
 	    CTLFLAG_RD | CTLFLAG_DYN, 0, "NVIDIA modeset SYSCTL parent node");
 	if (parent == NULL) {
-		sysctl_ctx_free(&nv_version_sysctl_modeset_ctx);
+		sysctl_ctx_free(&nv_version_sysctl_modeset_ctx_list);
 		return;
 	}
-	SYSCTL_ADD_STRING(&nv_version_sysctl_modeset_ctx, SYSCTL_CHILDREN(parent),
+	nv_version_sysctl_modeset_node_oid = parent;
+	SYSCTL_ADD_STRING(&nv_version_sysctl_modeset_ctx_list,
+	    SYSCTL_CHILDREN(parent),
 	    OID_AUTO, "version", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_DYN,
 	    (char *)(uintptr_t)banner, 0, "NVIDIA modeset version");
-	nv_version_sysctl_init(&nv_version_sysctl_modeset_ctx, parent, banner,
-	    &nv_version_sysctl_modeset_state);
+	nv_version_sysctl_init(&nv_version_sysctl_modeset_ctx_list, parent,
+	    banner, &nv_version_sysctl_modeset_state);
 }
 
 void
 nv_version_sysctl_modeset_exit(void)
 {
-	sysctl_ctx_free(&nv_version_sysctl_modeset_ctx);
+	nv_version_sysctl_modeset_node_oid = NULL;
+	sysctl_ctx_free(&nv_version_sysctl_modeset_ctx_list);
 }
 #endif /* NV_VERSION_SYSCTL_MODESET */

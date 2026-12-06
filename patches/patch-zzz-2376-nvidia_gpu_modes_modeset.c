@@ -16,11 +16,9 @@
   * makes nvidia-modeset.ko dependent on linux.ko; if you don't need
   * Linux compatibility, then you can safely unset this flag.
   */
-@@ -1397,15 +1398,15 @@
-         nvkms_module.is_unloading = NV_FALSE;
- 
-         LIST_INIT(&nvkms_timers.list);
-         mtx_init(&nvkms_timers.lock, "nvidia-modeset timer lock", NULL, MTX_SPIN);
+@@ -1481,9 +1482,9 @@
+          */
+         nv_seat_init();
  
          nvkms_dev = make_dev(&nvkms_cdevsw,
                               NVKMS_CDEV_MINOR,
@@ -29,7 +27,3 @@
                               "nvidia-modeset");
  
          if (nvkms_dev == NULL) {
-             nv_kthread_q_stop(&nvkms_kthread_q);
-             sx_destroy(&nvkms_module.lock);
-             mtx_destroy(&nvkms_timers.lock);
-             sx_destroy(&nvkms_lock);
