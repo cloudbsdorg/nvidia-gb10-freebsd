@@ -7,7 +7,16 @@
 #   (a) guard_env: a listing with a linux module (linux64, nvidia_linux.ko without linux64, linuxkpi) fails; a
 #       compat.linux that answers fails; a kldstat that failed, printed nothing or lacks kernel or a required file is
 #       an error; a sysctl failure that is not "unknown oid" is an error; a clean listing passes; guard_env_delta finds
-#       a module that appeared;
+#       a module that appeared; the capture of the 2026-11-23 boot fails, and the failure names the loader it can see
+#       (the loader list, an rc.d service with required_modules, devd) and points at check-be.sh; it names no service
+#       when it cannot see one; guard_rc_loaders names that service and that devd rule (and stops naming them when
+#       the probe only probes), resolves the rcvar built from the name of the script and the defaults of the script,
+#       and reports a service it cannot read as unknown; a service whose enable state cannot be read (it has no
+#       rcvar: devd starts it per device) is an offender only when the modules it loads are forbidden, and one that
+#       loads none of them is skipped; guard_rc_expand keeps the default of ${var-default}; the
+#       defaults of a script and the rc.conf are read with the same rule; a service that its own script enables is
+#       enabled; a devd rule that starts a service which loads a driver is a loader too; the summary of the capture
+#       has the layout summarize.py writes today;
 #   (b) guard_brand: /bin/sh passes, a #! script passes, a copy of /bin/echo branded Linux fails, a text file fails, a
 #       missing file is an error;
 #   (c) guard_trace on real ktrace runs: a script that runs the Linux-branded copy by absolute path (not declared
@@ -19,13 +28,25 @@
 #       refused;
 #   (e) make-be.sh with the test hooks and a fake clone: amdgpu and linux64 are stripped from kld_list, linux_enable
 #       becomes NO, devmatch_blocklist is set in rc.conf and loader.conf, the staged files are installed, the static
-#       rows are written; a base whose loader.conf loads linux is refused; an existing BE name is refused with the next
-#       free number; check-be.sh -m -U on the fake clone passes every check but the commit comparison;
+#       rows are written; the enabled rc.d service whose required_modules loads amdgpu (drm_ready) is turned off, the
+#       service whose rcvar is built from its name is turned off too, a service that cannot be read is refused, a base
+#       with /etc/rc.d/bluetooth (a service whose enable state cannot be read and whose modules are no driver) is
+#       built, one with a forbidden module in that list is refused, the
+#       hwprobe service gets the command probe (and the base is refused when another rc.conf file sets it back), a base
+#       with a devd rule that starts a service which loads a driver is refused, the
+#       owner of the run directory is recorded (and refused when it is not a user of the boot environment), a
+#       copy-out whose parent is owned by root is refused; a base whose loader.conf loads linux is refused; an existing
+#       BE name is refused with the next free number; check-be.sh -m -U on the fake clone passes every check but the
+#       commit comparison, and refuses a clone with drm_ready enabled, with a service it cannot read, with a devd rule
+#       that loads a driver or starts a service which loads one, or with the hwprobe command apply (naming the service
+#       and the module);
 #   (f) the rc one-shot, run in the foreground with stubbed system commands: the rows come out in order, env-before
 #       and env-loaded pass, nvrm-info-native passes (the real nvrm-info, traced), the static rows carry their status,
-#       testboot-return is called last, the run is copied out;
+#       testboot-return is called last, the run is copied out and given to the recorded owner (0700, the files 0600);
+#       the hand-over of the copy (own_run) gives away only the files of the run, leaves a planted link alone and says
+#       which directory it could not give away;
 #   (g) every script is valid sh; the rc script (comments left out) has no kldload of a linux module, no kldunload
-#       and no bectl activate.
+#       other than the one of nvidia-uvm, and no bectl activate; the README states the rule of the guard, not the history of the change.
 # (e) and (f) make a stage in the test scratch directory, from NVNT_STAGE when set, else by building the modules from
 # this checkout (with the already-built RM cores) and building libnvrm/nvrm-info in scratch.  Real Linux-dependent
 # control modules are optional: NVNT_PHASE0_KO, NVNT_UVM_KO and NVNT_DRM_KO.  Their absence prints a named skip;
@@ -41,7 +62,22 @@ KIT=$repo/tests/native-tools-testboot
 . "$repo/tests/libnvrm/board-amp001.env"
 WORK=${GB10_WORK:-$repo/work}
 mkdir -p "$WORK/tmp"
+# check-be.sh finds the dataset of the copy-out directory with zfs(8) and refuses a copy-out it cannot place.  On a
+# machine whose work root is not on ZFS (a build node) the clone checks would all end in that one FAIL, "no dataset
+# found for it": it is the environment, not the kit, so it is named here and not counted against the checks that
+# would pass without it.  ENV_FAIL_RE is the pattern of FAIL lines left out of those checks (one that matches no line
+# when a dataset exists).
+ENV_FAIL_RE='^$^'
+if [ -z "$(zfs list -H -o name -- "$WORK" 2> /dev/null | sed -n 1p)" ]; then
+	ENV_FAIL_RE='no dataset found for it'
+	echo "skip check-be.sh copy-out dataset: no ZFS dataset holds $WORK (environment); its FAIL line is left out of the clone checks"
+fi
 T=$(mktemp -d "$WORK/tmp/nvnt-kit.XXXXXX") || exit 2
+# the stubs find the run directories through this: the work root of the kit
+# runs.  It is in the environment, never in a generated source, so a path
+# with a space, a quote or a newline in it cannot become code.
+KIT_TEST_WORK=$T
+export KIT_TEST_WORK
 
 # (guard) no path reaches /sbin/shutdown during host tests.  G1: these sentinels and the override exist before any kit code runs.
 SENT=$T/sentinel
@@ -115,6 +151,26 @@ skip() { echo "skip $1: $2 not set ($3)"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
 	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1)"; fi
+}
+expect_msg() {	# expect_msg <want status> <got status> <what> <output of the check>: a failure carries the output
+	if [ "$1" = "$2" ]; then ok "$3"; else no "$3 (exit $2, wanted $1): $4"; fi
+}
+# mk_kenv_stub <path>: the stub of kenv(8) that keeps the value in the file
+# KENV_VALUE_FILE names.  The path is never written into the generated
+# source: the stub reads it from the environment, so a path with a space, a
+# quote or a newline in it cannot become code.
+mk_kenv_stub() {
+	cat > "$1" <<'EOF'
+#!/bin/sh
+_f=${KENV_VALUE_FILE:?the stub needs the file that holds the value}
+case "$1" in
+-u) [ -n "$2" ] || exit 1; rm -f "$_f"; exit 0 ;;
+-*) echo "kenv: illegal option -- ${1#-}" >&2; exit 1 ;;
+*=*) v=${1#*=}; printf '%s' "$v" > "$_f"; exit 0 ;;
+*) [ -f "$_f" ] && cat "$_f"; exit 0 ;;
+esac
+EOF
+	chmod 0755 "$1"
 }
 . "$KIT/bare-shutdown-check.sh"	# the one detector, shared with check-be.sh: bare_shutdown_lines FILE prints the offending lines
 bare_shutdown() {	# bare_shutdown <rc file>: 0 when the file calls shutdown other than through the guarded variable
@@ -230,6 +286,237 @@ guard_env "$T/fix-nml" 0 "$T/sys-absent" 1 > /dev/null; expect 1 $? "guard_env: 
 { cat "$FIX"; echo '99    1 0xffff0005ea000000    63000 linsysfs.ko (/boot/kernel/linsysfs.ko)'; } > "$T/fix-lsfs"
 guard_env "$T/fix-lsfs" 0 "$T/sys-absent" 1 > /dev/null; expect 1 $? "guard_env: the boot listing plus linsysfs.ko fails"
 guard_env "$FIX" 0 "$T/sys-present" 0 > /dev/null; expect 1 $? "guard_env: the boot listing with compat.linux answering fails"
+# the capture of the 2026-11-23 native-tools boot: the clone had kld_list stripped, yet amdgpu.ko, drm.ko,
+# linuxkpi_video.ko, dmabuf.ko, lindebugfs.ko and ttm.ko were loaded (an rc.d service loads them by itself)
+FIX23=$repo/tests/data/native-tools-boot-20261123T013024Z/env-before.kldstat
+SUM23=$repo/tests/data/native-tools-boot-20261123T013024Z/summary.txt
+if [ -f "$FIX23" ]; then ok "the capture of the 2026-11-23 boot is in the tree"; else no "the capture of the 2026-11-23 boot is missing"; fi
+guard_env "$FIX23" 0 "$T/sys-absent" 1 > "$T/fix23.out"; expect 1 $? "guard_env: the 2026-11-23 boot listing (amdgpu.ko, drm.ko, linuxkpi_video.ko, dmabuf.ko, lindebugfs.ko, ttm.ko) fails"
+_g23=$(head -1 "$T/fix23.out")
+# the message points at check-be.sh, it does not blame kld_list alone, and it names no service it cannot see
+printf '%s' "$_g23" | grep -q 'check-be.sh' && ok "guard_env: the failure of the 2026-11-23 capture points at check-be.sh" || no "guard_env: the failure does not point at check-be.sh: $_g23"
+printf '%s' "$_g23" | grep -q 'not kld_list alone' && no "guard_env: the failure still blames kld_list alone: $_g23" || ok "guard_env: the failure does not blame kld_list alone"
+printf '%s' "$_g23" | grep -q 'drm_ready' && no "guard_env: the failure names drm_ready although no tree was read: $_g23" || ok "guard_env: the failure names no service when no tree was read"
+# the summary of that boot is a fixture of the capture: it must name the files the capture shows
+if [ -f "$SUM23" ]; then
+	ok "the summary of the 2026-11-23 boot is in the tree"
+	_bad=
+	for _f in amdgpu.ko drm.ko linuxkpi_video.ko dmabuf.ko lindebugfs.ko ttm.ko; do
+		grep -q "$_f" "$SUM23" || _bad="$_bad (not in the summary)$_f"
+		grep -q "$_f" "$FIX23" || _bad="$_bad (not in the capture)$_f"
+	done
+	[ -z "$_bad" ] && ok "the summary of the 2026-11-23 boot names the files the capture shows" || no "the summary of the 2026-11-23 boot and its capture disagree:$_bad"
+	[ "$(tail -1 "$SUM23")" = FAIL ] && ok "the summary of the 2026-11-23 boot ends with FAIL" || no "the summary of the 2026-11-23 boot ends with $(tail -1 "$SUM23")"
+	# the summary of the capture has the layout summarize.py writes today: a row line is rendered and the fixture
+	# must start with the same prefix, so the fixture cannot drift away from the format
+	mkdir -p "$T/fmt23"
+	/usr/local/bin/python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"row":"env-before","status":"fail","detail":"x"})+"\n")' "$T/fmt23/results.jsonl"
+	/usr/local/bin/python3 -I "$KIT/summarize.py" "$T/fmt23" > "$T/fmt23.txt" 2>&1
+	_pre=$(printf '%s\n' "$(grep '^fail  *env-before' "$T/fmt23.txt" | head -1)" | sed -e 's/.$//')
+	case "$(grep '^fail  *env-before' "$SUM23" | head -1)" in
+	"$_pre"*) ok "the summary of the 2026-11-23 boot has the layout summarize.py writes today" ;;
+	*) no "the summary of the 2026-11-23 boot does not have the layout summarize.py writes today" ;;
+	esac
+	case "fail env-before x" in
+	"$_pre"*) no "the summary layout: the control cannot fail: a row line with another layout is accepted" ;;
+	*) ok "control: the summary layout: a row line with another layout is seen (the check can fail)" ;;
+	esac
+else
+	no "the summary of the 2026-11-23 boot is missing"
+fi
+# a fake root with a service that loads amdgpu by itself, and a devd rule that starts the probe: the guard names them
+mkdir -p "$T/fakeroot/etc/rc.d" "$T/fakeroot/usr/local/etc/rc.d" "$T/fakeroot/usr/local/etc/devd"
+printf 'drm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ncloudbsd_hwprobe_enable="YES"\n' > "$T/fakeroot/etc/rc.conf"
+cat > "$T/fakeroot/usr/local/etc/rc.d/drm_ready" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_ready
+name="drm_ready"
+rcvar="drm_ready_enable"
+load_rc_config $name
+required_modules="${drm_ready_modules:-amdgpu}"
+run_rc_command "$1"
+EOF
+cat > "$T/fakeroot/usr/local/etc/rc.d/cloudbsd_hwprobe" <<'EOF'
+#!/bin/sh
+# PROVIDE: cloudbsd_hwprobe
+name="cloudbsd_hwprobe"
+rcvar="cloudbsd_hwprobe_enable"
+: "${cloudbsd_hwprobe_command:="apply"}"
+load_rc_config $name
+run_rc_command "$1"
+EOF
+chmod 0755 "$T/fakeroot/usr/local/etc/rc.d/drm_ready" "$T/fakeroot/usr/local/etc/rc.d/cloudbsd_hwprobe"
+cat > "$T/fakeroot/usr/local/etc/devd/cloudbsd-gpu-hotplug.conf" <<'EOF'
+attach 100 {
+	match "class" "0x03.*";
+	match "vendor" "0x1002";
+	action "/usr/sbin/service cloudbsd_hwprobe quietstart &";
+};
+EOF
+# a second tree with the idioms a script can use: the rcvar built from the name of the script, the modules as a
+# default of the script, a module list that cannot be read, and a Linux-layer module the first list did not hold
+mkdir -p "$T/fakeroot-idioms/etc/rc.d" "$T/fakeroot-idioms/usr/local/etc/rc.d"
+printf 'drm_named_enable="YES"\ndrm_default_enable="YES"\ndrm_unknown_enable="YES"\ndrm_lsfs_enable="YES"\n' > "$T/fakeroot-idioms/etc/rc.conf"
+cat > "$T/fakeroot-idioms/usr/local/etc/rc.d/drm_named" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_named
+name="drm_named"
+rcvar="${name}_enable"
+required_modules="amdgpu"
+run_rc_command "$1"
+EOF
+cat > "$T/fakeroot-idioms/usr/local/etc/rc.d/drm_default" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_default
+name="drm_default"
+rcvar="drm_default_enable"
+: "${drm_default_modules:=amdgpu}"
+required_modules="$drm_default_modules"
+run_rc_command "$1"
+EOF
+cat > "$T/fakeroot-idioms/usr/local/etc/rc.d/drm_unknown" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_unknown
+name="drm_unknown"
+rcvar="drm_unknown_enable"
+required_modules="${drm_unknown_modules}"
+run_rc_command "$1"
+EOF
+cat > "$T/fakeroot-idioms/usr/local/etc/rc.d/drm_lsfs" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_lsfs
+name="drm_lsfs"
+rcvar="drm_lsfs_enable"
+required_modules="linsysfs"
+run_rc_command "$1"
+EOF
+# a service that its own script enables: the rc.conf says nothing about it
+cat > "$T/fakeroot-idioms/usr/local/etc/rc.d/drm_enab" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_enab
+name="drm_enab"
+rcvar="drm_enab_enable"
+: "${drm_enab_enable:="YES"}"
+required_modules="amdgpu"
+run_rc_command "$1"
+EOF
+chmod 0755 "$T/fakeroot-idioms/usr/local/etc/rc.d/"*
+_l23=$(guard_rc_loaders "$T/fakeroot")
+printf '%s\n' "$_l23" | grep -q 'rc.d service drm_ready (required_modules amdgpu)' && ok "guard_rc_loaders: the service that loads amdgpu by itself is named" || no "guard_rc_loaders: the service is not named: $_l23"
+printf '%s\n' "$_l23" | grep -q 'devd rule cloudbsd-gpu-hotplug.conf starts cloudbsd_hwprobe' && ok "guard_rc_loaders: the devd rule that starts the probe is named" || no "guard_rc_loaders: the devd rule is not named: $_l23"
+_l23i=$(guard_rc_loaders "$T/fakeroot-idioms")
+# the rcvar built from the name of the script is resolved, so the service is known
+printf '%s\n' "$_l23i" | grep -q 'rc.d service drm_named (required_modules amdgpu)' && ok "guard_rc_loaders: a service whose rcvar is built from its name is named" || no "guard_rc_loaders: the service with rcvar=\${name}_enable is not named: $_l23i"
+# the default of the script itself is the module list
+printf '%s\n' "$_l23i" | grep -q 'rc.d service drm_default (required_modules amdgpu)' && ok "guard_rc_loaders: a service whose modules are a default of the script is named" || no "guard_rc_loaders: the service with a script default is not named: $_l23i"
+# the Linux-layer names of the guard list, not only the ones of the first list
+printf '%s\n' "$_l23i" | grep -q 'rc.d service drm_lsfs (required_modules linsysfs)' && ok "guard_rc_loaders: a service that loads linsysfs is named" || no "guard_rc_loaders: the service that loads linsysfs is not named: $_l23i"
+# a service that its own script enables is enabled: the rc.conf says nothing about it
+printf '%s\n' "$(guard_rc_services "$T/fakeroot-idioms")" | grep -q '^drm_enab|drm_enab_enable|yes|amdgpu' \
+    && ok "guard_rc_services: a service that its own script enables is enabled" \
+    || no "guard_rc_services: the service its own script enables is not enabled: $(guard_rc_services "$T/fakeroot-idioms")"
+printf '%s\n' "$_l23i" | grep -q 'rc.d service drm_enab (required_modules amdgpu)' \
+    && ok "guard_rc_loaders: the service that its own script enables is named" \
+    || no "guard_rc_loaders: the service that its own script enables is not named: $_l23i"
+# the control: the reader of the old code, which ignored the defaults of the script, does not know the service
+_ct=$( . "$KIT/guard.sh"; guard_rc_service_defaults() { :; }; guard_rc_services "$T/fakeroot-idioms" | grep '^drm_enab|' )
+printf '%s' "$_ct" | grep -q '|yes|' \
+    && no "guard_rc_services: the check cannot fail: the service is enabled even without the defaults of the script" \
+    || ok "control: guard_rc_services: without the defaults of the script the service is not enabled (the check can fail)"
+# a service that cannot be read is reported as unknown, not ignored
+_l23u=$(guard_rc_offenders "$T/fakeroot-idioms")
+printf '%s\n' "$_l23u" | grep -q '^drm_unknown|?|unknown|' && ok "guard_rc_offenders: a service whose modules cannot be read is reported as unknown" || no "guard_rc_offenders: the service that cannot be read is not reported: $_l23u"
+printf '%s\n' "$_l23u" | grep -q '^drm_unknown|drm_unknown_enable|' && no "guard_rc_offenders: the service that cannot be read is reported as a known offender" || ok "guard_rc_offenders: the service that cannot be read is not reported as a known offender"
+# a service whose enable state cannot be read (it has no rcvar: devd starts it per device) and whose modules are
+# known is an offender only when the modules it loads are forbidden: the kit refused a base because of
+# /etc/rc.d/bluetooth, whose modules are ng_bluetooth and friends, and none of them is a driver (Track #2437)
+mkdir -p "$T/fakeroot-bt/etc/rc.d"
+cat > "$T/fakeroot-bt/etc/rc.d/bluetooth" <<'EOF'
+#!/bin/sh
+# PROVIDE: bluetooth
+# REQUIRE: DEVFS
+required_modules="ng_bluetooth ng_hci ng_l2cap ng_btsocket"
+EOF
+cat > "$T/fakeroot-bt/etc/rc.d/bt_amd" <<'EOF'
+#!/bin/sh
+# PROVIDE: bt_amd
+required_modules="ng_bluetooth amdgpu ng_btsocket"
+EOF
+cat > "$T/fakeroot-bt/etc/rc.d/bt_unreadable" <<'EOF'
+#!/bin/sh
+# PROVIDE: bt_unreadable
+required_modules="${bt_unreadable_modules}"
+EOF
+chmod 0755 "$T/fakeroot-bt/etc/rc.d/"*
+_l24=$(guard_rc_offenders "$T/fakeroot-bt")
+printf '%s\n' "$_l24" | grep -q '^bluetooth|' \
+    && no "guard_rc_offenders: a service whose enable state is unknown and whose modules are not forbidden is an offender: $_l24" \
+    || ok "guard_rc_offenders: a service whose enable state is unknown and whose modules are not forbidden is not an offender"
+printf '%s\n' "$_l24" | grep -q '^bt_amd|?|unknown-enable|amdgpu' \
+    && ok "guard_rc_offenders: a service whose enable state is unknown and whose modules are forbidden is an offender" \
+    || no "guard_rc_offenders: the service whose modules are forbidden is not an offender: $_l24"
+printf '%s\n' "$_l24" | grep -q '^bt_unreadable|?|unknown|' \
+    && ok "guard_rc_offenders: a service whose enable state and modules are unknown is refused" \
+    || no "guard_rc_offenders: the service that cannot be read is not refused: $_l24"
+printf '%s\n' "$_l24" | grep -q '^bt_unreadable|?|unknown-enable|' \
+    && no "guard_rc_offenders: the service that cannot be read is reported as one whose enable state is unknown" \
+    || ok "guard_rc_offenders: the service that cannot be read is not reported as one whose enable state is unknown"
+GUARD_ROOT=$T/fakeroot; export GUARD_ROOT
+guard_env "$FIX23" 0 "$T/sys-absent" 1 > "$T/fix23-known.out"; expect 1 $? "guard_env with GUARD_ROOT fails the 2026-11-23 capture"
+grep -q 'rc.d service drm_ready (required_modules amdgpu)' "$T/fix23-known.out" && ok "guard_env: the failure names the loader it can see" || no "guard_env: the failure names no loader: $(head -1 "$T/fix23-known.out")"
+grep -q 'check-be.sh' "$T/fix23-known.out" && ok "guard_env: the failure that names the loader points at check-be.sh" || no "guard_env: the failure does not point at check-be.sh: $(head -1 "$T/fix23-known.out")"
+unset GUARD_ROOT
+# a tree whose only loader is the loader list: the failure names it, and does not claim the loader list is not the
+# loader
+mkdir -p "$T/fakeroot-kl/etc"
+printf 'kld_list="amdgpu"\n' > "$T/fakeroot-kl/etc/rc.conf"
+GUARD_ROOT=$T/fakeroot-kl; export GUARD_ROOT
+guard_env "$FIX23" 0 "$T/sys-absent" 1 > "$T/fix23-kl.out"; expect 1 $? "guard_env with a loader list fails the 2026-11-23 capture"
+_gkl=$(head -1 "$T/fix23-kl.out")
+printf '%s' "$_gkl" | grep -q 'loaded by kld_list amdgpu' && ok "guard_env: the failure names the loader list when it is the loader" || no "guard_env: the loader list is not named: $_gkl"
+printf '%s' "$_gkl" | grep -q 'not kld_list alone' && no "guard_env: the failure claims the loader list is not the loader: $_gkl" || ok "guard_env: the failure does not claim the loader list is not the loader"
+unset GUARD_ROOT
+# the cause comes first: the truncated summary of the failed boot still names the loader and check-be.sh
+mkdir -p "$T/sum23"
+/usr/local/bin/python3 -I -c 'import json,sys; open(sys.argv[1],"w").write(json.dumps({"row":"env-before","status":"fail","detail":sys.argv[2]})+"\n")' "$T/sum23/results.jsonl" "$(head -1 "$T/fix23-known.out")"
+/usr/local/bin/python3 -I "$KIT/summarize.py" "$T/sum23" > "$T/sum23.txt" 2>&1
+_sum=$(grep 'env-before' "$T/sum23.txt" | head -1)
+printf '%s' "$_sum" | grep -q 'check-be.sh' && ok "summarize: the truncated env-before line still points at check-be.sh" || no "summarize: the truncated env-before line lost the pointer: $_sum"
+printf '%s' "$_sum" | grep -q 'drm_ready' && ok "summarize: the truncated env-before line still names the loader" || no "summarize: the truncated env-before line lost the loader: $_sum"
+# the same tree with the probe that only probes: the devd rule loads no KMS driver and is not named any more
+printf 'cloudbsd_hwprobe_command="probe"\n' >> "$T/fakeroot/etc/rc.conf"
+_l23=$(guard_rc_loaders "$T/fakeroot")
+printf '%s\n' "$_l23" | grep -q 'devd rule' && no "guard_rc_loaders: the devd rule is named although the probe only probes: $_l23" || ok "guard_rc_loaders: the devd rule is not named when the probe only probes"
+printf '%s\n' "$_l23" | grep -q 'rc.d service drm_ready' && ok "guard_rc_loaders: the service that loads amdgpu is still named" || no "guard_rc_loaders: the service is not named any more: $_l23"
+# the expansion of a variable reference: a variable that is not set is not one that is set to nothing
+printf '' | guard_rc_expand '${x-amdgpu}' | grep -qx 'amdgpu' && ok "guard_rc_expand: \${x-default} takes the default when the variable is not set" || no "guard_rc_expand: \${x-default} gives $(printf '' | guard_rc_expand '${x-amdgpu}')"
+printf 'x\t\n' | guard_rc_expand '${x-amdgpu}' | grep -qx '' && ok "guard_rc_expand: \${x-default} keeps the value when the variable is set to nothing" || no "guard_rc_expand: \${x-default} gives $(printf 'x\t\n' | guard_rc_expand '${x-amdgpu}')"
+printf '' | guard_rc_expand '${x:=amdgpu}' | grep -qx 'amdgpu' && ok "guard_rc_expand: \${x:=default} takes the default when the variable is not set" || no "guard_rc_expand: \${x:=default} gives $(printf '' | guard_rc_expand '${x:=amdgpu}')"
+printf '' | guard_rc_expand '${x+amdgpu}' | grep -qx '' && ok "guard_rc_expand: \${x+word} is empty when the variable is not set" || no "guard_rc_expand: \${x+word} gives $(printf '' | guard_rc_expand '${x+word}')"
+# the rc.conf.d file of a service is read for that service, and no other file of rc.conf.d is read at all
+mkdir -p "$T/fakeroot/etc/rc.conf.d"
+printf 'drm_ready_enable="NO"\n' > "$T/fakeroot/etc/rc.conf.d/drm_ready"
+guard_rc_services "$T/fakeroot" | grep -q '^drm_ready|drm_ready_enable|no|' && ok "guard_rc_services: the rc.conf.d file of the service wins" || no "guard_rc_services: the rc.conf.d file of the service is not read: $(guard_rc_services "$T/fakeroot")"
+rm "$T/fakeroot/etc/rc.conf.d/drm_ready"
+printf 'drm_ready_enable="NO"\n' > "$T/fakeroot/etc/rc.conf.d/other"
+guard_rc_services "$T/fakeroot" | grep -q '^drm_ready|drm_ready_enable|yes|' && ok "guard_rc_services: a file of rc.conf.d that is not the file of the service is not read" || no "guard_rc_services: a file of rc.conf.d that is not the file of the service was read: $(guard_rc_services "$T/fakeroot")"
+rm "$T/fakeroot/etc/rc.conf.d/other"
+# the value of a variable is read the same way by every reader
+printf 'drm_ready_modules="amdgpu radeonkms" # x\n' > "$T/rcconf"
+_v=$(guard_rcconf_pairs "$T/rcconf" | guard_rcconf_value drm_ready_modules)
+_e=$(guard_rcconf_pairs "$T/rcconf" | guard_rc_expand '$drm_ready_modules' '')
+[ "$_v" = 'amdgpu radeonkms' ] && ok "guard_rcconf_value: the value of a quoted assignment is read as it is" || no "guard_rcconf_value: the value is '$_v'"
+[ "$_e" = "$_v" ] && ok "guard_rcconf_value and guard_rc_expand read the same value" || no "guard_rcconf_value gives '$_v' and guard_rc_expand gives '$_e'"
+# the defaults of a script are read with the same rule as the rc.conf: one rule, one reader
+printf ': "${drm_ready_modules:="amdgpu radeonkms"}" # x\n' > "$T/scriptdef"
+_d=$(guard_rc_service_defaults "$T/scriptdef" | guard_rcconf_value drm_ready_modules)
+[ "$_d" = "$_v" ] && ok "guard_rc_service_defaults and guard_rcconf_pairs read the value with the same rule" || no "guard_rcconf_pairs gives '$_v' and guard_rc_service_defaults gives '$_d'"
+# the control: another value is another value (the check can fail)
+printf ': "${drm_ready_modules:="radeonkms"}"\n' > "$T/scriptdef2"
+_d2=$(guard_rc_service_defaults "$T/scriptdef2" | guard_rcconf_value drm_ready_modules)
+[ "$_d2" = "$_v" ] \
+    && no "guard_rc_service_defaults: the control cannot fail: another value is read like this one" \
+    || ok "control: guard_rc_service_defaults: another value is another value (the check can fail)"
 _live=$T/kld-live; kldstat -v > "$_live" 2>&1; _ks=$?; sysctl compat.linux > "$T/sys-live" 2>&1; _ss=$?
 _l=$(guard_env "$_live" "$_ks" "$T/sys-live" "$_ss"); _s=$?
 if kldstat -q -m linux64elf 2> /dev/null || kldstat -q -m linuxkpi 2> /dev/null || kldstat -q -m linux 2> /dev/null; then
@@ -297,13 +584,13 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 34 ] && ok "summarize --planned lists the 34 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+[ "$(echo $planned | wc -w | tr -d ' ')" = 42 ] && ok "summarize --planned lists the 42 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
 		case $_r in
 		done) _s=info ;;
-		uvm-* | prime-import | render-uapi | nvrm-s2-memory) _s=$2 ;;
+		uvm-* | prime-import | render-uapi) _s=$2 ;;
 		*) _s=pass ;;
 		esac
 		printf '{"row":"%s","status":"%s","detail":"d"}\n' "$_r" "$_s" >> "$1/results.jsonl"
@@ -330,6 +617,389 @@ $SUMM "$T/r7" > /dev/null; [ "$(rowf "$T/r7/summary.json" load-nvidia status)" =
 mkrun "$T/r6" pass; grep -v '"row":"gpu-verify"' "$T/r6/results.jsonl" > "$T/r6/x"; mv "$T/r6/x" "$T/r6/results.jsonl"; $SUMM "$T/r6" > /dev/null; expect 1 $? "summarize: a planned row missing with no earlier failure fails"
 [ "$(rowf "$T/r6/summary.json" gpu-verify status)" = error ] && ok "summarize: the missing row is an error" || no "summarize: the missing row is not an error"
 
+# (d2) the S2 memory row of the rc one-shot: the row function itself, driven with a fixture
+sed -n '/^row()/,/^}/p; /^s2_memory_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s2.sh"
+if [ -s "$T/s2.sh" ]; then
+	s2case() {	# s2case <line of results.txt> [content of mem_probe.txt]
+		rm -rf "$T/s2"; mkdir -p "$T/s2/nvrm-info"
+		printf '%s\n' "$1" > "$T/s2/nvrm-info/results.txt"
+		if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$T/s2/nvrm-info/mem_probe.txt"; fi
+		OUT=$T/s2
+		( . "$T/s2.sh"; s2_memory_row ) > "$T/s2.out" 2>&1
+	}
+	s2summary() {	# the row the one-shot wrote, read through summarize.py like any other run
+		rm -rf "$T/s2run"; mkdir -p "$T/s2run"
+		mkrun "$T/s2run" pass
+		grep -v '"row":"nvrm-s2-memory"' "$T/s2run/results.jsonl" > "$T/s2run/x"
+		cat "$T/s2/results.jsonl" >> "$T/s2run/x"
+		mv "$T/s2run/x" "$T/s2run/results.jsonl"
+		$SUMM "$T/s2run" > "$T/s2run.out" 2>&1
+	}
+	s2case 'PASS mem_probe: every memory step passed on every GPU' 'PASS gpu 0 (0000:01:00.0) client_open: ok
+PASS gpu 0 (0000:01:00.0) nothing_left: ok'
+	s2summary
+	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
+	[ "$_s2s" = pass ] && ok "the S2 memory row: a probe that passed every step is a pass" || no "the S2 memory row: the pass fixture gave $_s2s"
+	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
+	printf '%s' "$_s2d" | grep -q '2 GPU' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	s2case 'FAIL mem_probe exited 3 (nvrm-info/mem_probe.txt)'
+	s2summary
+	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
+	[ "$_s2s" = fail ] && ok "the S2 memory row: a probe that failed is a fail" || no "the S2 memory row: the fail fixture gave $_s2s"
+	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
+	printf '%s' "$_s2d" | grep -q 'FAIL mem_probe exited 3' && ok "the S2 memory row: the detail holds the FAIL line" || no "the S2 memory row: the detail does not hold the FAIL line: $_s2d"
+else
+	no "the S2 memory row: the row function of the rc script could not be read"
+fi
+
+# (d3) the S3 channel row of the rc one-shot: the row function itself, driven with a fixture
+sed -n '/^row()/,/^}/p; /^s3_channel_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s3.sh"
+if [ -s "$T/s3.sh" ]; then
+	s3case() {	# s3case <line of results.txt> [content of chan_probe.txt]
+		rm -rf "$T/s3"; mkdir -p "$T/s3/nvrm-info"
+		printf '%s\n' "$1" > "$T/s3/nvrm-info/results.txt"
+		if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$T/s3/nvrm-info/chan_probe.txt"; fi
+		OUT=$T/s3
+		( . "$T/s3.sh"; s3_channel_row ) > "$T/s3.out" 2>&1
+	}
+	s3summary() {	# the row the one-shot wrote, read through summarize.py like any other run
+		rm -rf "$T/s3run"; mkdir -p "$T/s3run"
+		mkrun "$T/s3run" pass
+		grep -v '"row":"nvrm-s3-channel"' "$T/s3run/results.jsonl" > "$T/s3run/x"
+		cat "$T/s3/results.jsonl" >> "$T/s3run/x"
+		mv "$T/s3run/x" "$T/s3run/results.jsonl"
+		$SUMM "$T/s3run" > "$T/s3run.out" 2>&1
+	}
+	# every step passed: the row is a pass and the detail holds the latency and the stress
+	s3case 'PASS chan_probe: every channel step passed on every GPU' 'INFO gpu 0 (0000:01:00.0) latency_ns: p50 6000 ns, p99 6400 ns, max 9000 ns
+PASS gpu 0 (0000:01:00.0) stress: done 100000/100000 in 3 s, every wait returned 0
+PASS gpu 0 (0000:01:00.0) isolation: the second channel died (state dead, error 31, gp_get 0, gp_put 2, submitted 1, completed 0)'
+	s3summary
+	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
+	[ "$_s3s" = pass ] && ok "the S3 channel row: a probe that passed every step is a pass" || no "the S3 channel row: the pass fixture gave $_s3s"
+	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
+	printf '%s' "$_s3d" | grep -q 'p50 6000 ns' && ok "the S3 channel row: the detail holds the latency line" || no "the S3 channel row: the detail does not hold the latency line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'done 100000/100000' && ok "the S3 channel row: the detail holds the stress line" || no "the S3 channel row: the detail does not hold the stress line: $_s3d"
+	# a FAIL line of the probe: the row is a fail and the detail holds it
+	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) release: wait: the channel is dead (state dead, error 31)'
+	s3summary
+	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
+	[ "$_s3s" = fail ] && ok "the S3 channel row: a probe that failed is a fail" || no "the S3 channel row: the fail fixture gave $_s3s"
+	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
+	printf '%s' "$_s3d" | grep -q 'FAIL gpu 0' && ok "the S3 channel row: the detail holds the FAIL line" || no "the S3 channel row: the detail does not hold the FAIL line: $_s3d"
+	# a channel that timed out: the row is a fail and the status is in the detail
+	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) isolation: the second channel is alive (state alive, error 0, gp_get 0, gp_put 2, submitted 1, completed 0)'
+	s3summary
+	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
+	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
+	if [ "$_s3s" = fail ] && printf '%s' "$_s3d" | grep -q 'state alive'; then ok "the S3 channel row: a channel that did not die is a fail and the detail holds its status"
+	else no "the S3 channel row: the timeout fixture gave $_s3s: $_s3d"; fi
+else
+	no "the S3 channel row: the row function of the rc script could not be read"
+fi
+
+# (d4) the S4 launch row of the rc one-shot: the row function itself, driven with a fixture
+sed -n '/^row()/,/^}/p; /^s4_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s4.sh"
+if [ -s "$T/s4.sh" ]; then
+	s4case() {	# s4case <line of results.txt> [content of launch_probe.txt]
+		rm -rf "$T/s4"; mkdir -p "$T/s4/nvrm-info"
+		if [ -n "${1:-}" ]; then printf '%s\n' "$1" > "$T/s4/nvrm-info/results.txt"; fi
+		if [ -n "${2:-}" ]; then printf '%s\n' "$2" > "$T/s4/nvrm-info/launch_probe.txt"; fi
+		OUT=$T/s4
+		( . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
+	}
+	s4summary() {	# the row the one-shot wrote, read through summarize.py like any other run
+		rm -rf "$T/s4run"; mkdir -p "$T/s4run"
+		mkrun "$T/s4run" pass
+		grep -v '"row":"nvrm-s4-launch"' "$T/s4run/results.jsonl" > "$T/s4run/x"
+		cat "$T/s4/results.jsonl" >> "$T/s4run/x"
+		mv "$T/s4run/x" "$T/s4run/results.jsonl"
+		$SUMM "$T/s4run" > "$T/s4run.out" 2>&1
+	}
+	# every step passed: the row is a pass and the detail holds both launches and the latency
+	s4case 'PASS launch_probe: every launch step passed on every GPU' 'PASS gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the program in system memory: the GPU wrote 0xc0def00d to 0x1e040 after the wait returned
+PASS gpu 0 (0000:01:00.0 10de:2d04) launch_vid: the program in video memory: the GPU wrote 0xc0def00d to 0x1e040 after the wait returned
+INFO gpu 0 (0000:01:00.0 10de:2d04) latency_ns: p50 9000 ns, p99 9400 ns, max 12000 ns (launch, wait and read back)'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	[ "$_s4s" = pass ] && ok "the S4 launch row: a probe that passed every step is a pass" || no "the S4 launch row: the pass fixture gave $_s4s"
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the S4 launch row: the detail holds the launch_sys line" || no "the S4 launch row: the detail does not hold the launch_sys line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the S4 launch row: the detail holds the launch_vid line" || no "the S4 launch row: the detail does not hold the launch_vid line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the S4 launch row: the detail holds the latency line" || no "the S4 launch row: the detail does not hold the latency line: $_s4d"
+	# a FAIL line of the probe: the row is a fail and the detail holds it with its reason
+	s4case 'FAIL launch_probe exited 1 (nvrm-info/launch_probe.txt)' 'FAIL gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the wait for point 1 returned, but the word at 0x1e040 holds 0xdeadbeef, not 0xc0def00d (it was reset to 0xdeadbeef): the kernel ran and wrote nothing, or did not run; state alive, error 0'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	[ "$_s4s" = fail ] && ok "the S4 launch row: a probe that failed is a fail" || no "the S4 launch row: the fail fixture gave $_s4s"
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the S4 launch row: the detail holds the FAIL line and its reason" || no "the S4 launch row: the detail does not hold the FAIL line: $_s4d"
+	# a probe that did not write its file: the FAIL lines of results.txt are the detail
+	s4case 'FAIL launch_probe: timed out after 120 s'
+	s4summary
+	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the S4 launch row: a probe that timed out is a fail and the detail says so"
+	else no "the S4 launch row: the timeout fixture gave $_s4s: $_s4d"; fi
+	# neither a FAIL line nor a probe file: the row names what is missing
+	s4case 'PASS something else'
+	s4summary
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the S4 launch row: no probe file and no FAIL line is a fail that says the file is missing"
+	else no "the S4 launch row: the missing-file fixture gave: $_s4d"; fi
+	# the same with a probe file that holds no FAIL line
+	s4case 'PASS something else' 'INFO backend rm, 1 GPU(s)'
+	s4summary
+	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the S4 launch row: a probe file with no FAIL line and no PASS summary is a fail"
+	else no "the S4 launch row: the no-FAIL fixture gave: $_s4d"; fi
+	# no results.txt at all
+	s4case ''
+	rm -f "$T/s4/nvrm-info/results.txt"
+	( OUT=$T/s4; . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
+	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the S4 launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the S4 launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
+else
+	no "the S4 launch row: the row function of the rc script could not be read"
+fi
+
+# (d5) the cuda-native-launch row of the rc one-shot: cuda_launch_missing, cuda_launch_eval and cuda_launch_row driven
+# with fixtures (a stand-in probe and compiler: FreeBSD ELF copies of sh, so the hash and the trace guard see real files)
+sed -n '/^row()/,/^}/p; /^running()/,/^}/p; /^hash_ok()/,/^}/p; /^cuda_launch_missing()/,/^}/p; /^cuda_launch_eval()/,/^}/p; /^cuda_launch_row()/,/^}/p; /^uvm_num_why()/,/^}/p; /^probe_timeout_init()/,/^}/p; /^pt_refused()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/cl.sh"
+if [ -s "$T/cl.sh" ] && grep -q '^cuda_launch_eval()' "$T/cl.sh" && grep -q '^cuda_launch_row()' "$T/cl.sh"; then
+	PROBE_OK='PASS driver cuInit: cuInit returned CUDA_SUCCESS
+PASS saxpy compile: /mods/nvptx-compile --sm 120 made 391 bytes of NVPTXIMG 1 (4.5 ms)
+PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
+PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)
+PASS revblock launch: cuLaunchKernel accepted 4096 blocks of 256 threads (0.2 ms)
+PASS revblock verify: all 1048576 elements are their block reversed through shared memory
+SUMMARY: 6 passed, 0 failed, 0 not run (device NVIDIA GeForce RTX 5060 Ti)'
+	clcase() {	# clcase <name> <probe exit> <trace status> <delta status> <probe output> [execs]
+		rm -rf "$T/cl-$1"; mkdir -p "$T/cl-$1"
+		printf '%s\n' "$5" > "$T/cl-$1/cuda-native-launch.out"
+		printf '%s\n' "${6:-pass /mods/cuda_launch_probe is a FreeBSD-branded ELF
+pass /mods/nvptx-compile is a FreeBSD-branded ELF}" > "$T/cl-$1/cuda-native-launch.execs"
+		( OUT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=120; . "$T/cl.sh"; probe_timeout_init
+		  cuda_launch_eval "$2" "x trace line" "$3" "x delta line" "$4" ) > "$T/cl-$1.out" 2>&1
+	}
+	clrow() { rowf "$T/clrun-$1/summary.json" cuda-native-launch "$2"; }
+	clsummary() {	# clsummary <name>: read the row through summarize.py like any other run
+		rm -rf "$T/clrun-$1"; mkdir -p "$T/clrun-$1"
+		mkrun "$T/clrun-$1" pass
+		grep -v '"row":"cuda-native-launch"' "$T/clrun-$1/results.jsonl" > "$T/clrun-$1/x"
+		cat "$T/cl-$1/results.jsonl" >> "$T/clrun-$1/x"
+		mv "$T/clrun-$1/x" "$T/clrun-$1/results.jsonl"
+		$SUMM "$T/clrun-$1" > "$T/clrun-$1.out" 2>&1
+	}
+	clwant() {	# clwant <name> <status> <detail pattern> <what>
+		clsummary "$1"
+		if [ "$(clrow "$1" status)" = "$2" ] && clrow "$1" detail | grep -q -- "$3"; then ok "the cuda-native-launch row: $4"
+		else no "the cuda-native-launch row: $4 (status $(clrow "$1" status): $(clrow "$1" detail))"; fi
+	}
+	clcase pass 0 0 0 "$PROBE_OK"
+	clwant pass pass 'saxpy verify: all 1048576 elements' "a probe that passed every step, with the compiler run and a clean trace, is a pass"
+	# every error path of the row is driven to its own fail
+	clcase rc1 1 0 0 "$PROBE_OK"
+	clwant rc1 fail 'the probe exited 1' "a probe that exits 1 is a fail even when every line says PASS"
+	clcase timeout 124 0 0 "$PROBE_OK"
+	clwant timeout fail 'stopped after 120 s' "a probe that timed out is a fail that says so"
+	clcase failline 1 0 0 'PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads
+FAIL saxpy verify: 17 of 1048576 elements wrong, the first at 99: got 0, want 148.25
+PASS revblock verify: all 1048576 elements are their block reversed through shared memory'
+	clwant failline fail 'FAIL saxpy verify: 17 of 1048576 elements wrong' "a wrong element is a fail and the detail holds the FAIL line with its reason"
+	clcase notrun 0 0 0 'PASS saxpy launch: x
+NOTRUN saxpy verify: this backend runs no kernel (--launch-only): the launch was accepted, the data was not checked
+NOTRUN revblock verify: this backend runs no kernel (--launch-only): the launch was accepted, the data was not checked'
+	clwant notrun fail 'step(s) not run' "a launch whose data was not checked (NOTRUN) is a fail, never a pass"
+	clcase noverify 0 0 0 'PASS saxpy launch: cuLaunchKernel accepted 4096 blocks of 256 threads
+PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
+	clwant noverify fail 'no PASS line for the check of the data of revblock' "a probe that never checked the second kernel is a fail"
+	clcase nopass 0 0 0 ''
+	clwant nopass fail 'no PASS line at all' "an empty probe output is a fail"
+	clcase trace 0 1 0 "$PROBE_OK"
+	clwant trace fail 'exec check: ' "a trace that finds a file that is not FreeBSD-branded is a fail"
+	clcase delta 0 0 1 "$PROBE_OK"
+	clwant delta fail 'module check: ' "a module that appeared during the run is a fail"
+	clcase nocomp 0 0 0 "$PROBE_OK" 'pass /mods/cuda_launch_probe is a FreeBSD-branded ELF'
+	clwant nocomp fail 'no exec of nvptx-compile' "a trace that shows no exec of the compiler is a fail"
+	# cuda_launch_row: the files the stage must carry
+	MODS_CL=$T/cl-mods
+	# a timeout(1) that records its arguments and then runs the real one: what reaches it is what the row asked for
+	mkdir -p "$T/cl-stubs"
+	printf '#!/bin/sh\necho "$*" >> "$TIMEOUT_LOG"\nexec /usr/bin/timeout "$@"\n' > "$T/cl-stubs/timeout"; chmod 0755 "$T/cl-stubs/timeout"
+	clrowrun() {	# clrowrun <name> <files to stage>: run the whole row against a stage of stand-ins
+		rm -rf "$T/cl-$1" "$MODS_CL"; mkdir -p "$T/cl-$1" "$MODS_CL"
+		: > "$T/cl-$1/SHA256.txt"
+		for _f in $2; do
+			cp /bin/sh "$MODS_CL/$_f"; chmod 755 "$MODS_CL/$_f"
+			printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$MODS_CL/$_f")" >> "$T/cl-$1/SHA256.txt"
+		done
+		rm -f "$T/cl-$1.timeout"
+		( OUT=$T/cl-$1; MODS=$MODS_CL; KIT=$T/cl-$1; nvidia_native_tools_testboot_probe_timeout=${CL_PT-5}
+		  PATH=$T/cl-stubs:$PATH; TIMEOUT_LOG=$T/cl-$1.timeout; export PATH TIMEOUT_LOG
+		  [ -z "${CL_ENVPT:-}" ] || { PT=$CL_ENVPT; export PT; }
+		  . "$T/cl.sh"; [ -n "${CL_NOINIT:-}" ] || probe_timeout_init; cuda_launch_row ) > "$T/cl-$1.out" 2>&1
+	}
+	clrowrun none ''
+	clwant none fail 'does not carry libcuda.so.1 cuda_launch_probe nvptx-compile' "no native CUDA file staged: a fail that names all three, not a skip"
+	clrowrun nocompiler 'libcuda.so.1 cuda_launch_probe'
+	clwant nocompiler fail 'does not carry nvptx-compile' "the compiler missing: a fail that names it"
+	clrowrun noprobe 'libcuda.so.1 nvptx-compile'
+	clwant noprobe fail 'does not carry cuda_launch_probe' "the probe missing: a fail that names it"
+	clrowrun nolib 'cuda_launch_probe nvptx-compile'
+	clwant nolib fail 'does not carry libcuda.so.1' "the library missing: a fail that names it"
+	clrowrun badhash 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf 'x' >> "$MODS_CL/nvptx-compile"
+	( OUT=$T/cl-badhash; rm -f "$OUT/results.jsonl"; MODS=$MODS_CL; KIT=$T/cl-badhash; nvidia_native_tools_testboot_probe_timeout=5
+	  . "$T/cl.sh"; probe_timeout_init; cuda_launch_row ) > "$T/cl-badhash.out" 2>&1
+	clwant badhash fail 'nvptx-compile is missing or not the hash of' "a staged compiler that is not the hash of the list is a fail"
+	# the deadline is validated once, and the row runs the program under the validated value only: a value that timeout(1)
+	# reads as "no limit" (0, 00, 0s, 0.0, nan), or that is not a plain number in range, fails the row and the program is
+	# not started.  The control: the same stage with a good value starts it (the row has its output file).
+	CL_PT=5; clrowrun ptgood 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+	[ -e "$T/cl-ptgood/cuda-native-launch.out" ] && grep -q -- '^-k 5 5 .*cuda_launch_probe' "$T/cl-ptgood.timeout" && ok "the cuda-native-launch row: with a good deadline (5) the program is started under timeout -k 5 5 (control of the deadline tests)" || no "the cuda-native-launch row: with a good deadline the program was not started: $(cat "$T/cl-ptgood.out" 2> /dev/null)"
+	# the range is inclusive: 1 and 86400 are good deadlines and reach timeout(1) as written
+	for _v in 1 86400; do
+		CL_PT=$_v; clrowrun "ptb$_v" 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+		[ -e "$T/cl-ptb$_v/cuda-native-launch.out" ] && grep -q -- "^-k 5 $_v .*cuda_launch_probe" "$T/cl-ptb$_v.timeout" && ok "the cuda-native-launch row: a deadline of $_v (an end of the range) is accepted and reaches timeout -k 5 $_v" || no "the cuda-native-launch row: a deadline of $_v was not accepted: $(cat "$T/cl-ptb$_v.timeout" 2> /dev/null)"
+	done
+	# a PT that is only in the environment (the init never ran) is not a checked deadline: the row fails closed
+	CL_ENVPT=0; CL_NOINIT=1; clrowrun ptenv 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_ENVPT CL_NOINIT
+	clwant ptenv fail 'the program is not started' "a deadline that was never checked (PT=0 in the environment, no init) fails the row"
+	[ ! -s "$T/cl-ptenv.timeout" ] && ok "the cuda-native-launch row: with an unchecked PT=0 timeout is never called" || no "the cuda-native-launch row: timeout was called with an unchecked PT: $(cat "$T/cl-ptenv.timeout")"
+	_clpt=0
+	for _v in 0 00 0s 0.0 nan -1 '' 86401 9223372036854775808 18446744073709551617; do
+		_clpt=$((_clpt + 1))
+		CL_PT=$_v; clrowrun "pt$_clpt" 'libcuda.so.1 cuda_launch_probe nvptx-compile'; unset CL_PT
+		case $_v in 00) _pp='has a leading zero' ;; 0 | 86401 | 9223372036854775808 | 18446744073709551617) _pp='is out of range' ;; *) _pp='is not a number' ;; esac
+		clwant "pt$_clpt" fail "$_pp.*the program is not started" "a deadline of '$_v' fails the row, for the reason that probe_timeout_init found ($_pp)"
+		[ ! -e "$T/cl-pt$_clpt/cuda-native-launch.out" ] && [ ! -s "$T/cl-pt$_clpt.timeout" ] && ok "the cuda-native-launch row: with a deadline of '$_v' the program is not started" || no "the cuda-native-launch row: with a deadline of '$_v' the program was started (no deadline, or a deadline of the shell's reading)"
+	done
+else
+	no "the cuda-native-launch row: the row functions of the rc script could not be read"
+fi
+
+# (b2) guard_nvk_stage (make-be.sh -K): a staged NVK build is checked file by file
+nvkdir=$T/nvkstage
+mknvk() {	# mknvk <dir>: a build of FreeBSD ELF stand-ins and its hash list
+	rm -rf "$1"; mkdir -p "$1/lib" "$1/bin"
+	cp /bin/sh "$1/lib/libvulkan_nvk_nvrm.so"; cp /bin/sh "$1/lib/libnvrm.so.1"; cp /bin/sh "$1/bin/nvk-nvrm-compute"; cp /bin/sh "$1/bin/nvk-nvrm-probe"
+	chmod u+w "$1"/lib/* "$1"/bin/*
+	: > "$1/SHA256.txt"
+	for _nf in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+		printf 'SHA256 (%s) = %s\n' "$_nf" "$(sha256 -q "$1/$_nf")" >> "$1/SHA256.txt"
+	done
+}
+mknvk "$nvkdir"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = 4 ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'x' >> "$nvkdir/bin/nvk-nvrm-compute"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'bin/nvk-nvrm-compute differs from the list' && ok "guard_nvk_stage: a file that differs from its hash fails and is named" || no "guard_nvk_stage: the changed file gave $_ns: $_nl"
+mknvk "$nvkdir"; rm "$nvkdir/lib/libnvrm.so.1"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*libnvrm.so.1' && ok "guard_nvk_stage: a listed file that is missing fails" || no "guard_nvk_stage: the missing file gave $_ns: $_nl"
+mknvk "$nvkdir"; grep -v 'nvk-nvrm-compute' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-compute' && ok "guard_nvk_stage: a list without the compute probe fails" || no "guard_nvk_stage: the short list gave $_ns: $_nl"
+mknvk "$nvkdir"; grep -v 'nvk-nvrm-probe' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-probe' && ok "guard_nvk_stage: a list without the device probe fails" || no "guard_nvk_stage: the list without the probe gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (../escape) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative and stay inside' && ok "guard_nvk_stage: a path that leaves the build is refused" || no "guard_nvk_stage: the escaping path gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (/etc/passwd) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative' && ok "guard_nvk_stage: an absolute path is refused" || no "guard_nvk_stage: the absolute path gave $_ns: $_nl"
+mknvk "$nvkdir"; printf 'SHA256 (lib/short) = abc\n' >> "$nvkdir/SHA256.txt"; : > "$nvkdir/lib/short"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'no single full sha256' && ok "guard_nvk_stage: a hash that is not 64 hex digits is refused" || no "guard_nvk_stage: the short hash gave $_ns: $_nl"
+mknvk "$nvkdir"; printf '#!/bin/sh\n' > "$nvkdir/lib/libnvrm.so.1"; printf 'x\n' > "$nvkdir/lib/libnvrm.so.1"
+sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$nvkdir/lib/libnvrm.so.1")|" "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'neither an ELF nor a #! script\|not an ELF' && ok "guard_nvk_stage: a file that is not an ELF is refused" || no "guard_nvk_stage: the text file gave $_ns: $_nl"
+# a name with a glob character is read as it is, never expanded against the working directory
+mknvk "$nvkdir"; printf 'SHA256 (*) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
+_nl=$(cd "$T" && guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*/\*$' && ok "guard_nvk_stage: a glob character in a name is read as it is (the file named * is missing)" || no "guard_nvk_stage: the glob name gave $_ns: $_nl"
+# a listed file that is a symbolic link out of the build, and a listed file under a directory that is one
+mknvk "$nvkdir"; rm "$nvkdir/lib/libnvrm.so.1"; ln -s /bin/sh "$nvkdir/lib/libnvrm.so.1"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'outside the build' && ok "guard_nvk_stage: a file that is a symbolic link out of the build is refused" || no "guard_nvk_stage: the linked file gave $_ns: $_nl"
+mknvk "$nvkdir"; mkdir -p "$T/nvkoutside"; cp /bin/sh "$T/nvkoutside/extra"; ln -s "$T/nvkoutside" "$nvkdir/link"
+printf 'SHA256 (link/extra) = %s\n' "$(sha256 -q "$T/nvkoutside/extra")" >> "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'outside the build' && ok "guard_nvk_stage: a path under a directory that is a symbolic link out of the build is refused" || no "guard_nvk_stage: the linked directory gave $_ns: $_nl"
+mknvk "$nvkdir"; : > "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && ok "guard_nvk_stage: an empty hash list fails" || no "guard_nvk_stage: the empty list gave $_ns: $_nl"
+rm -rf "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 2 ] && ok "guard_nvk_stage: no hash list is an error" || no "guard_nvk_stage: no list gave $_ns: $_nl"
+mknvk "$nvkdir"; cp "$T/echo-linux" "$nvkdir/lib/libnvrm.so.1"; chmod u+w "$nvkdir/lib/libnvrm.so.1"
+sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$nvkdir/lib/libnvrm.so.1")|" "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q "brand 'Linux'" && ok "guard_nvk_stage: a Linux-branded file is refused" || no "guard_nvk_stage: the Linux file gave $_ns: $_nl"
+
+# (d4) the NVK row of the rc one-shot (Track #2379): the row function itself, driven with a fixture of results.txt
+sed -n '/^row()/,/^}/p; /^nvk_vulkan_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/nvk.sh"
+if [ -s "$T/nvk.sh" ]; then
+	nvkcase() {	# nvkcase <lines of results.txt>
+		rm -rf "$T/nvk"; mkdir -p "$T/nvk/nvrm-info"
+		printf '%s\n' "$1" > "$T/nvk/nvrm-info/results.txt"
+		OUT=$T/nvk
+		( . "$T/nvk.sh"; nvk_vulkan_row ) > "$T/nvk.out" 2>&1
+	}
+	nvksummary() {
+		rm -rf "$T/nvkrun"; mkdir -p "$T/nvkrun"
+		mkrun "$T/nvkrun" pass
+		grep -v '"row":"nvk-nvrm-vulkan"' "$T/nvkrun/results.jsonl" > "$T/nvkrun/x"
+		cat "$T/nvk/results.jsonl" >> "$T/nvkrun/x"
+		mv "$T/nvkrun/x" "$T/nvkrun/results.jsonl"
+		$SUMM "$T/nvkrun" > "$T/nvkrun.out" 2>&1
+	}
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the device probe made a device
+PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = pass ] && printf '%s' "$_nd" | grep -q 'compute dispatch wrote the buffer'; then ok "the NVK row: vulkaninfo and the dispatch passed is a pass and the detail holds both"
+	else no "the NVK row: the pass fixture gave $_ns: $_nd"; fi
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+FAIL nvk: the compute dispatch exited 1: step vkQueueSubmit returned VK_ERROR_DEVICE_LOST (-4): the submit failed (GPFIFO ring, channel or sync) driver log: MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost);'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'step vkQueueSubmit returned VK_ERROR_DEVICE_LOST' && printf '%s' "$_nd" | grep -q 'channel_lost'; then ok "the NVK row: a failed dispatch is a fail and the detail holds the step, the VkResult and the driver log"
+	else no "the NVK row: the fail fixture gave $_ns: $_nd"; fi
+	nvkcase 'FAIL nvk: vulkaninfo --summary exited 255: MESA: error: nvk-nvrm: cannot open an RM client: the RM refused the call (rm_refused);'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'cannot open an RM client'; then ok "the NVK row: a vulkaninfo that failed is a fail with the driver's reason"
+	else no "the NVK row: the vulkaninfo fixture gave $_ns: $_nd"; fi
+	# the dispatch and vulkaninfo passed but the device probe did not report: not a pass (the row needs all three)
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: without the device probe's PASS line the row is a fail" || no "the NVK row: no device probe line gave $_ns"
+	# a PASS of one step and nothing for the other: not a pass
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: a run that reports only one of the two steps is a fail" || no "the NVK row: the half run gave $_ns"
+	nvkcase 'INFO nvk not run: BOOT_NVK_DIR is not set (no NVK build staged)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = not-available ] && ok "the NVK row: no staged build is not-available (the run reads incomplete, never pass)" || no "the NVK row: no staged build gave $_ns"
+	# nothing at all from boot_nvrm_info.sh: a fail
+	rm -rf "$T/nvk"; mkdir -p "$T/nvk/nvrm-info"; OUT=$T/nvk
+	( . "$T/nvk.sh"; nvk_vulkan_row ) > "$T/nvk.out" 2>&1
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	[ "$_ns" = fail ] && ok "the NVK row: no results.txt is a fail" || no "the NVK row: no results.txt gave $_ns"
+else
+	no "the NVK row: the row function of the rc script could not be read"
+fi
+
 # (e) make-be.sh with the hooks and a fake clone.  The stage belongs to this run, not to a previous build.
 stage_error=
 stage_file() {
@@ -350,7 +1020,7 @@ stage_step() {
 stage_hashes() {
 	_sh_out=$1
 	: > "$_sh_out" || { echo "cannot write the stage hash list $_sh_out"; return 1; }
-	for _sh_f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1; do
+	for _sh_f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 		_sh_hash=$(sha256 -q "$STAGE/$_sh_f" 2> /dev/null); _sh_s=$?
 		[ "$_sh_s" = 0 ] || { echo "sha256 failed for $STAGE/$_sh_f (exit $_sh_s)"; return 1; }
 		[ -n "$_sh_hash" ] || { echo "sha256 printed nothing for $STAGE/$_sh_f"; return 1; }
@@ -359,7 +1029,7 @@ stage_hashes() {
 }
 mkdir -p "$STAGE"
 if [ -n "${NVNT_STAGE:-}" ]; then
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1; do stage_file "$NVNT_STAGE/$_f"; done
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do stage_file "$NVNT_STAGE/$_f"; done
 else
 	# A prepared build/tree may predate the checkout.  Prepare and build this checkout in scratch instead; only the
 	# expensive, already-built RM core objects and the pinned sources come from GB10_WORK.
@@ -367,7 +1037,12 @@ else
 	if ! (
 		mkdir -p "$BW/build" "$BW/logs" "$BW/tmp" &&
 		ln -s "$WORK/sources" "$BW/sources" &&
-		cp "$WORK/build/nv-kernel-gb10.o" "$WORK/build/nv-modeset-kernel-aarch64.o" "$BW/build/" &&
+		_nt_arch=$(uname -p)
+		case $_nt_arch in
+		x86_64) _nt_arch=amd64 ;;
+		arm64) _nt_arch=aarch64 ;;
+		esac
+		cp "$WORK/build/nv-kernel-gb10.o" "$WORK/build/nv-modeset-kernel-${_nt_arch}.o" "$BW/build/" &&
 		stage_step prepare-tree env GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/prepare-tree.sh" &&
 		stage_step build-nvidia env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/build-shim.sh" &&
 		stage_step build-firmware env GB10_WORK="$BW" TMPDIR="$BW/tmp" sh "$repo/scripts/build-firmware.sh" &&
@@ -393,6 +1068,10 @@ else
 			stage_file "$T/obj/lib/libnvrm.so.1"
 			stage_file "$T/obj/info/nvrm-info"
 		fi
+		# the probes of the S2 and S3 rows, built against the library that was just built: the same line as the suite's
+		if ! stage_step probes sh "$repo/tests/libnvrm/build-probes.sh" "$T/obj/lib" "$STAGE"; then
+			stage_error="$stage_error probes-build-failed"
+		fi
 	fi
 fi
 if [ -z "$stage_error" ]; then
@@ -413,10 +1092,53 @@ if [ -n "$stage_error" ]; then
 else
 	mkclone() {
 		rm -rf "$1"; mkdir -p "$1/etc/rc.conf.d" "$1/boot/modules" "$1/boot/kernel" "$1/sbin" "$1/usr/local/etc/rc.d"
-		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\n' > "$1/etc/rc.conf"
+		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\ndrm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ndrm_named_enable="YES"\ncloudbsd_hwprobe_enable="YES"\n' > "$1/etc/rc.conf"
 		printf 'zfs_load="YES"\n' > "$1/boot/loader.conf"
 		printf '#!/bin/sh\nexit 0\n' > "$1/sbin/shutdown"; chmod 0755 "$1/sbin/shutdown"
 		mkdir -p "$1/usr/local/bin"; printf '#!/bin/sh\n' > "$1/usr/local/bin/python3"; chmod 0755 "$1/usr/local/bin/python3"
+		# the users of the clone: the owner of the run directory must be one of them (the one-shot gives the run to
+		# it with chown(8)), and the one the tests name
+		# the home directories are the one FreeBSD gives system users: no home of a person, so no personal path
+		printf 'root:*:0:0:root:/root:/bin/sh\n%s:*:%s:%s:%s:/nonexistent:/bin/sh\nkitowner:*:1002:1002:kitowner:/nonexistent:/bin/sh\n' \
+		    "$(id -un)" "$(id -u)" "$(id -g)" "$(id -un)" > "$1/etc/master.passwd"
+		# the two services of the base BE that load a driver by themselves: drm_ready through its required_modules
+		# entry, the hwprobe through the probe it runs
+		cat > "$1/usr/local/etc/rc.d/drm_ready" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_ready
+# REQUIRE: kld
+name="drm_ready"
+rcvar="drm_ready_enable"
+start_precmd="drm_ready_wait"
+start_cmd=":"
+stop_cmd=":"
+load_rc_config $name
+required_modules="${drm_ready_modules:-amdgpu}"
+run_rc_command "$1"
+EOF
+		# the same, with the rcvar built from the name of the script: the common ports idiom
+		cat > "$1/usr/local/etc/rc.d/drm_named" <<'EOF'
+#!/bin/sh
+# PROVIDE: drm_named
+name="drm_named"
+rcvar="${name}_enable"
+load_rc_config $name
+required_modules="amdgpu"
+run_rc_command "$1"
+EOF
+		cat > "$1/usr/local/etc/rc.d/cloudbsd_hwprobe" <<'EOF'
+#!/bin/sh
+# PROVIDE: cloudbsd_hwprobe
+name="cloudbsd_hwprobe"
+rcvar="cloudbsd_hwprobe_enable"
+start_cmd="cloudbsd_hwprobe_start"
+stop_cmd=":"
+: "${cloudbsd_hwprobe_enable:="NO"}"
+: "${cloudbsd_hwprobe_command:="apply"}"
+load_rc_config $name
+run_rc_command "$1"
+EOF
+		chmod 0755 "$1/usr/local/etc/rc.d/drm_ready" "$1/usr/local/etc/rc.d/drm_named" "$1/usr/local/etc/rc.d/cloudbsd_hwprobe"
 	}
 	cat > "$T/bectl" <<EOF
 #!/bin/sh
@@ -432,13 +1154,67 @@ EOF
 	MB() {
 		[ -z "$UVMKO" ] || set -- -u "$UVMKO" "$@"
 		[ -z "$DRMKO" ] || set -- -d "$DRMKO" "$@"
-		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$@"
+		# DOAS_USER and SUDO_USER are unset: the owner of the run directory is then the owner of the copy-out
+		# parent, which is what the test checks
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$@"
 	}
 	for _opt in u d; do
 		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-$_opt/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -$_opt "$T/missing-$_opt.ko" > "$T/missing-$_opt.out" 2>&1
 		expect 2 $? "make-be.sh -$_opt: a missing control module is a usage error"
 		grep -q "control module $T/missing-$_opt.ko is missing or unreadable" "$T/missing-$_opt.out" && ok "make-be.sh -$_opt: the usage error names the missing control" || no "make-be.sh -$_opt: $(cat "$T/missing-$_opt.out")"
 	done
+	# a probe timeout of zero is no deadline at all (timeout's duration zero means no limit), and a probe
+	# with no limit is the hang the deadline was made to stop: it is refused here, not written to rc.conf.d
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -T 0 > "$T/missing-t.out" 2>&1
+	expect 2 $? "make-be.sh -T 0: a probe timeout of zero is a usage error"
+	grep -q -- "-T must be more than zero seconds" "$T/missing-t.out" && ok "make-be.sh -T 0: the usage error says why" || no "make-be.sh -T 0: $(cat "$T/missing-t.out")"
+	# a number with a leading zero is refused by every numeric option, before the value is written to rc.conf.d: the
+	# shell's arithmetic reads "08" as an octal constant, "08" is not a valid one, and the arithmetic then ends the
+	# shell of the one-shot (and with it the return to the safe boot environment); "010" is a valid octal constant but
+	# the wrong number (10 written as octal is 8).  A value the kit writes must be a number the kit can use.  Every
+	# option is tried with all three forms, so a check that refuses "08" but lets "010" through is caught.  "00" is
+	# tried as well: it is a leading zero, and the zero itself is not a number of seconds.  Every refusal says what the
+	# value must be ("a decimal number ... without a leading zero"), so that the operator does not fix the leading zero
+	# and meet the next rule.
+	for _o in "-T 08" "-T 09" "-T 010" "-T 00" "-V 08" "-V 09" "-V 010" "-V 00" "-R 08" "-R 09" "-R 010" "-R 00" \
+	    "-c 08" "-c 09" "-c 010" "-c 00" "-C 08" "-C 09" "-C 010" "-C 00" "-n 08" "-n 09" "-n 010" "-n 00"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$_opt" "$_val" > "$T/missing-lz.out" 2>&1
+		expect 2 $? "make-be.sh $_o: a number with a leading zero is a usage error"
+		grep -q -- "without a leading zero" "$T/missing-lz.out" && grep -q -- "decimal number" "$T/missing-lz.out" && ok "make-be.sh $_o: the usage error says why and what the value must be" || no "make-be.sh $_o: $(cat "$T/missing-lz.out")"
+	done
+	# the compute capability is two numbers: a leading zero in either part is refused ("08.1" is not the capability
+	# 8.1), and a part that is a plain zero is a number and is not refused ("0.9" and "1.0" are capabilities)
+	for _o in "-S 08.1" "-S 1.08" "-S 010.1" "-S 1.010"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/missing-t/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" "$_opt" "$_val" > "$T/missing-lz.out" 2>&1
+		expect 2 $? "make-be.sh $_o: a part with a leading zero is a usage error"
+		grep -q -- "without a leading zero" "$T/missing-lz.out" && ok "make-be.sh $_o: the usage error says why" || no "make-be.sh $_o: $(cat "$T/missing-lz.out")"
+	done
+	mkclone "$T/clone-sm/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-sm/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" -S 0.9 > "$T/mb-sm.out" 2>&1
+	expect 0 $? "make-be.sh: a compute capability of 0.9 is accepted (a part that is a plain zero is a number)"
+	grep -q '^nvidia_native_tools_testboot_sm="0.9"$' "$T/clone-sm/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null && ok "make-be.sh: the compute capability 0.9 is written to rc.conf.d" || no "make-be.sh: the compute capability 0.9 was not written: $(cat "$T/mb-sm.out")"
+	# a refused value never reaches a rc.conf.d: the tool stops at the option, before it writes anything.  The run is
+	# against a real clone with every argument a good run has (the -S 0.9 run above is the positive control: it writes
+	# the file), so a refusal that moved after the write would leave the file behind and fail here; a missing mount
+	# would fail the run for another reason and prove nothing.
+	_lzbad=
+	for _o in "-T 08" "-V 08" "-R 08" "-c 08" "-C 08" "-n 08" "-S 08.1" "-T 010" "-T 00"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		mkclone "$T/clone-lz/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-lz/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$_opt" "$_val" > "$T/mb-lz.out" 2>&1
+		[ $? = 2 ] && grep -q -- "without a leading zero" "$T/mb-lz.out" && [ ! -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [$_o]"
+	done
+	# the positive control of each option whose plain value is usable on its own: the same run with the zero taken off
+	# is accepted and writes the file, so the refusal above is the leading-zero check and not some other usage error
+	for _o in "-T 8" "-c 8" "-C 8" "-n 8"; do
+		_opt=${_o%% *}; _val=${_o##* }
+		mkclone "$T/clone-lz/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-lz/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$_opt" "$_val" > "$T/mb-lz.out" 2>&1
+		[ $? = 0 ] && [ -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [control $_o: $(head -c 200 "$T/mb-lz.out")]"
+	done
+	[ -z "$_lzbad" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d (a real clone, a good run's arguments)" || no "make-be.sh: a number with a leading zero was written to rc.conf.d or the run did not stop at the option:$_lzbad"
 	mkclone "$T/clone/root"
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
@@ -450,8 +1226,81 @@ EOF
 	[ "$(sysrc -f "$R/etc/rc.conf" -n kld_list)" = filemon ] && ok "make-be.sh: amdgpu and linux64 are stripped from kld_list" || no "make-be.sh: kld_list is $(sysrc -f "$R/etc/rc.conf" -n kld_list)"
 	sysrc -f "$R/etc/rc.conf" -n devmatch_blocklist | grep -q 'amdgpu .*linuxkpi' && ok "make-be.sh: devmatch_blocklist is set in rc.conf" || no "make-be.sh: no devmatch_blocklist in rc.conf"
 	grep -q '^devmatch_blocklist=".*amdgpu' "$R/boot/loader.conf" && ok "make-be.sh: devmatch_blocklist kenv in loader.conf" || no "make-be.sh: no devmatch_blocklist kenv"
+	# A module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
+	# it sees the device of it (Track #2437: a Wi-Fi card in the host brought if_rtw89.ko, which pulled in
+	# linuxkpi_wlan.ko).  The stub of kldxref reads the name of the file it is given.
+	mkdir -p "$T/blkstub"
+	cat > "$T/blkstub/kldxref" <<'EOF'
+#!/bin/sh
+for _d do :; done
+for _k in "$_d"/*; do
+	_n=${_k##*/}; printf '  module %s\n' "${_n%.ko}"
+	case $_n in
+	if_rtw89.ko) printf '    depends on kernel.\n    depends on linuxkpi_wlan.1\n' ;;
+	nvidia_linux.ko) printf '    depends on kernel.\n    depends on linux64elf.1\n' ;;
+	*) printf '    depends on kernel.\n' ;;
+	esac
+done
+EOF
+	chmod 0755 "$T/blkstub/kldxref"
+	mkclone "$T/clone-blk/root"
+	: > "$T/clone-blk/root/boot/modules/if_rtw89.ko"
+	printf 'devmatch_blocklist="basewifi"\n' >> "$T/clone-blk/root/etc/rc.conf"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-blk/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 NVNT_TEST_PATH="$T/blkstub" GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990121 -m "$STAGE" > "$T/mb-blk.out" 2>&1
+	expect 0 $? "make-be.sh builds the fake clone with a module that depends on the Linux layer"
+	_RB=$T/clone-blk/root
+	_blkv=$(sysrc -f "$_RB/etc/rc.conf" -n devmatch_blocklist 2> /dev/null)
+	case "$_blkv" in *if_rtw89*) ok "make-be.sh: the module that depends on the Linux layer is blocked" ;; *) no "make-be.sh: if_rtw89 is not in the blocklist: '$_blkv'" ;; esac
+	case "$_blkv" in *basewifi*) ok "make-be.sh: the blocklist entry of the base is kept" ;; *) no "make-be.sh: the blocklist entry of the base is gone: '$_blkv'" ;; esac
+	# the blocklist of this clone is the list of the kit, the entry of the base and the discovered module, and nothing else
+	_blkkit=$(sysrc -f "$R/etc/rc.conf" -n devmatch_blocklist 2> /dev/null)
+	printf '%s\n' $_blkkit basewifi if_rtw89 | tr ' ' '\n' | sort -u > "$T/blkexpect"
+	printf '%s\n' $_blkv | tr ' ' '\n' | sort -u > "$T/blkgot"
+	cmp -s "$T/blkexpect" "$T/blkgot" && ok "make-be.sh: the blocklist is the list of the kit, the entry of the base and the discovered module" || no "make-be.sh: the blocklist is not that list: $(tr '\n' ' ' < "$T/blkgot")"
+	grep -q '^blocked if_rtw89' "$T/mb-blk.out" && ok "make-be.sh: the blocked module is printed" || no "make-be.sh: the blocked module is not printed: $(grep -c '^blocked' "$T/mb-blk.out") blocked lines"
+	grep -q '^devmatch_blocklist=".*if_rtw89' "$_RB/boot/loader.conf" && ok "make-be.sh: the loader.conf kenv names the blocked module" || no "make-be.sh: the loader.conf kenv does not name if_rtw89"
+	# make-be.sh -K reads the paths of the NVK build one per line: a file named "*" is that file, never a glob
+	# that expands against the working directory (every file of $T would be listed and installed)
+	mknvk "$T/nvkglob"; cp /bin/sh "$T/nvkglob/*"; chmod u+w "$T/nvkglob/*"
+	printf 'SHA256 (*) = %s\n' "$(sha256 -q "$T/nvkglob/*")" >> "$T/nvkglob/SHA256.txt"
+	mkclone "$T/clone-nvk/root"
+	( cd "$T" && env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-nvk/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990122 -m "$STAGE" -K "$T/nvkglob" > "$T/mb-nvk.out" 2>&1 )
+	expect 0 $? "make-be.sh -K builds the fake clone with a staged NVK build that has a file named *"
+	[ "$(grep -c '^native nvk/' "$T/mb-nvk.out")" = 5 ] && grep -q '^native nvk/\*: checked against' "$T/mb-nvk.out" && ok "make-be.sh -K: the five files of the list are checked, the one named * as itself" || no "make-be.sh -K: the checked files are: $(grep '^native nvk/' "$T/mb-nvk.out" | head -8 | tr '\n' ';')"
+	[ -f "$T/clone-nvk/root/boot/modules.nvnative-test/nvk/*" ] && [ "$(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f | wc -l | tr -d ' ')" = 6 ] && ok "make-be.sh -K: the clone holds the five files, the one named *, and the list" || no "make-be.sh -K: the clone holds $(find "$T/clone-nvk/root/boot/modules.nvnative-test/nvk" -type f 2> /dev/null | wc -l) files"
+	# the modules of the kit are never blocked: the kit loads its own nvidia.ko and refuses every other one
+	mkdir -p "$T/blkmods"; : > "$T/blkmods/if_rtw89.ko"; : > "$T/blkmods/nvidia_linux.ko"
+	_lkm=$( ( PATH="$T/blkstub:$PATH"; export PATH; guard_linux_modules "$T/blkscr" "$T/blkmods" ) )
+	case "$_lkm" in *if_rtw89*) ok "guard_linux_modules: the module that depends on the Linux layer is named" ;; *) no "guard_linux_modules: if_rtw89 is not named: '$_lkm'" ;; esac
+	case "$_lkm" in *nvidia*) no "guard_linux_modules: an nvidia module is named: '$_lkm'" ;; *) ok "guard_linux_modules: no nvidia module is named" ;; esac
+	# check-be.sh: the blocked module of the clone passes, and it is a FAIL that names it when it is not blocked
+	env TMPDIR="$T" NVNT_TEST_PATH="$T/blkstub" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_RB" -U -s "$SHAFILE" > "$T/cb-blk.out" 2>&1
+	grep -q '^ok   rc.conf: devmatch_blocklist names every module that depends on the Linux layer' "$T/cb-blk.out" && ok "check-be.sh: the module of the clone that depends on the Linux layer and is blocked passes the blocklist check" || no "check-be.sh: the blocklist check of the clone did not pass: $(grep -c '^FAIL' "$T/cb-blk.out") FAIL lines"
+	_cbf2=$(grep '^FAIL' "$T/cb-blk.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf2" ] && ok "check-be.sh: the clone whose module that depends on the Linux layer is blocked passes every check but the commit comparison" || no "check-be.sh on the clone with the blocked module: $_cbf2"
+	_blkv2=$(sysrc -f "$_RB/etc/rc.conf" -n devmatch_blocklist 2> /dev/null | tr ' ' '\n' | grep -v '^if_rtw89$' | tr '\n' ' ')
+	sysrc -f "$_RB/etc/rc.conf" devmatch_blocklist="${_blkv2% }" > /dev/null 2>&1
+	env TMPDIR="$T" NVNT_TEST_PATH="$T/blkstub" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_RB" -U -s "$SHAFILE" > "$T/cb-blkmiss.out" 2>&1
+	grep -q '^FAIL rc.conf: devmatch_blocklist does not name if_rtw89' "$T/cb-blkmiss.out" && ok "check-be.sh: a module that depends on the Linux layer and is not blocked is a FAIL that names it" || no "check-be.sh: the module that is not blocked is not reported: $(grep '^FAIL' "$T/cb-blkmiss.out" | head -3 | tr '\n' ' ')"
 	grep -q '^other_testboot_enable="NO"' "$R/etc/rc.conf" && ok "make-be.sh: another kit is turned off" || no "make-be.sh: the other kit is still on"
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1; do
+	# an enabled rc.d service that loads a forbidden module by itself must be turned off in the clone
+	[ "$(sysrc -f "$R/etc/rc.conf" -n drm_ready_enable)" = NO ] && ok "make-be.sh: the service whose required_modules loads amdgpu is turned off" || no "make-be.sh: drm_ready_enable is $(sysrc -f "$R/etc/rc.conf" -n drm_ready_enable)"
+	grep -q '^disabled drm_ready: loads amdgpu' "$T/mb.out" && ok "make-be.sh: the disabled service and the module it loads are printed" || no "make-be.sh: the disabled service is not printed: $(grep -c disabled "$T/mb.out") disabled lines"
+	[ "$(sysrc -f "$R/etc/rc.conf" -n drm_named_enable)" = NO ] && ok "make-be.sh: the service whose rcvar is built from its name is turned off" || no "make-be.sh: drm_named_enable is $(sysrc -f "$R/etc/rc.conf" -n drm_named_enable)"
+	grep -q '^disabled drm_named: loads amdgpu' "$T/mb.out" && ok "make-be.sh: the service with rcvar=\${name}_enable is disabled and printed" || no "make-be.sh: the service with rcvar=\${name}_enable is not printed: $(grep '^disabled' "$T/mb.out")"
+	[ "$(sysrc -f "$R/etc/rc.conf" -n cloudbsd_hwprobe_command)" = probe ] && ok "make-be.sh: the hwprobe service gets the command probe (it loads no KMS driver)" || no "make-be.sh: cloudbsd_hwprobe_command is $(sysrc -f "$R/etc/rc.conf" -n cloudbsd_hwprobe_command)"
+	grep -q '^cloudbsd_hwprobe: command=probe' "$T/mb.out" && ok "make-be.sh: the hwprobe command is printed" || no "make-be.sh: the hwprobe command is not printed"
+	_own=$(sed -n 's/^nvidia_native_tools_testboot_owner="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ -n "$_own" ] && ok "make-be.sh: the owner of the run directory is recorded ($_own)" || no "make-be.sh: no owner of the run directory is recorded"
+	[ "$_own" = "$(stat -f %Su "$WORK/logs" 2> /dev/null)" ] && ok "make-be.sh: the recorded owner is the owner of the copy-out parent ($_own)" || no "make-be.sh: the recorded owner is '$_own', the copy-out parent is owned by $(stat -f %Su "$WORK/logs" 2> /dev/null)"
+	# the two channel knobs of the one-shot, with their defaults
+	_cst=$(sed -n 's/^nvidia_native_tools_testboot_chan_stress="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_cst" = 100000 ] && ok "make-be.sh: the channel stress count is written to rc.conf.d ($_cst)" || no "make-be.sh: the channel stress count is '${_cst:-unset}', wanted 100000"
+	_css=$(sed -n 's/^nvidia_native_tools_testboot_chan_stress_seconds="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_css" = 300 ] && ok "make-be.sh: the channel stress seconds are written to rc.conf.d ($_css)" || no "make-be.sh: the channel stress seconds are '${_css:-unset}', wanted 300"
+	_cpt=$(sed -n 's/^nvidia_native_tools_testboot_probe_timeout="\(.*\)"$/\1/p' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_cpt" = 120 ] && ok "make-be.sh: the probe timeout is written to rc.conf.d ($_cpt)" || no "make-be.sh: the probe timeout is '${_cpt:-unset}', wanted 120"
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
 		cmp -s "$STAGE/$_f" "$R/boot/modules.nvnative-test/$_f" && ok "make-be.sh: $_f is installed" || no "make-be.sh: $_f is not installed"
 	done
 	[ "$(head -1 "$R/usr/local/share/nvidia-native-tools-test/static-rows/uvm-ioctl-suite" 2> /dev/null)" = "$UVM_WANT" ] && ok "make-be.sh: the uvm row is $UVM_WANT" || no "make-be.sh: the uvm row is $(head -1 "$R/usr/local/share/nvidia-native-tools-test/static-rows/uvm-ioctl-suite" 2> /dev/null), wanted $UVM_WANT"
@@ -490,8 +1339,248 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb.out" 2>&1
 	# the commit comparisons (the version file, the files of the commit, the VENDOR pins read from the commit) cannot
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
-	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
+	# the clone holds eight staged files: the hash list counts eight and the probes are two of them
+	grep -q '^ok   the list holds eight entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds eight entries" || no "check-be.sh: the list of the clone does not hold eight entries: $(grep 'entries' "$T/cb.out")"
+	grep -q '^ok   mem_probe is ' "$T/cb.out" && ok "check-be.sh: mem_probe is checked in the clone" || no "check-be.sh: mem_probe is not checked in the clone: $(grep 'mem_probe' "$T/cb.out")"
+	grep -q '^ok   chan_probe is ' "$T/cb.out" && ok "check-be.sh: chan_probe is checked in the clone" || no "check-be.sh: chan_probe is not checked in the clone: $(grep 'chan_probe' "$T/cb.out")"
+	grep -q '^ok   launch_probe is ' "$T/cb.out" && ok "check-be.sh: launch_probe is checked in the clone" || no "check-be.sh: launch_probe is not checked in the clone: $(grep 'launch_probe' "$T/cb.out")"
+	# the staged NVK build (make-be.sh -K): check-be.sh accepts nvk/ only when it is exactly its hash list
+	_NV=$R/boot/modules.nvnative-test/nvk
+	nvkbe() {	# nvkbe <out name>: check-be.sh on the clone; the FAIL lines land in $T/<name>.out
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/$1.out" 2>&1
+	}
+	nvkother() {	# nvkother <name>: the FAIL lines of a run that are not the comparison with a commit (a work tree clone has none)
+		grep '^FAIL' "$T/$1.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin'
+	}
+	nvkfail() {	# nvkfail <name> <pattern> <text>: the run FAILs on the pattern
+		nvkbe "$1"
+		_nf=$(nvkother "$1")
+		if printf '%s\n' "$_nf" | grep -q "$2"; then ok "check-be.sh: $3"; else no "check-be.sh: $3 (FAIL lines: $_nf)"; fi
+	}
+	nvkmk() {	# a good nvk/ in the clone, as make-be.sh -K installs it
+		rm -rf "$_NV"; mknvk "$_NV"
+		chmod 0555 "$_NV"/lib/* "$_NV"/bin/*; chmod 0444 "$_NV/SHA256.txt"; chmod 0755 "$_NV" "$_NV/lib" "$_NV/bin"
+	}
+	nvkmk
+	nvkbe cb-nvk
+	_nf=$(nvkother cb-nvk)
+	[ -z "$_nf" ] && grep -q '^ok   nvk/ holds the files of its list' "$T/cb-nvk.out" && grep -q '^ok   nvk/: the files are 0555' "$T/cb-nvk.out" && ok "check-be.sh: a good nvk/ passes (every other check unchanged)" || no "check-be.sh: a good nvk/ is not accepted: $_nf"
+	nvkmk; printf 'x' >> "$_NV/bin/nvk-nvrm-probe" 2> /dev/null || { chmod u+w "$_NV/bin/nvk-nvrm-probe"; printf 'x' >> "$_NV/bin/nvk-nvrm-probe"; chmod 0555 "$_NV/bin/nvk-nvrm-probe"; }
+	nvkfail cb-nvk-hash 'FAIL nvk/: .*differs from the list' "an nvk file that differs from its hash is a FAIL"
+	nvkmk; : > "$_NV/extra"; chmod 0555 "$_NV/extra"
+	nvkfail cb-nvk-extra 'FAIL nvk/ does not hold exactly.*extra' "an extra file in nvk/ is a FAIL"
+	nvkmk; rm "$_NV/bin/nvk-nvrm-probe"
+	nvkfail cb-nvk-missing 'FAIL nvk/: missing' "a listed file missing from nvk/ is a FAIL"
+	nvkmk; chmod 0755 "$_NV/lib/libnvrm.so.1"
+	nvkfail cb-nvk-mode 'FAIL nvk/: wrong mode.*libnvrm.so.1:mode-755' "an nvk file of mode 0755 is a FAIL"
+	nvkmk; chmod 0644 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-listmode 'FAIL nvk/: wrong mode.*SHA256.txt:mode-644' "an nvk hash list of mode 0644 is a FAIL"
+	nvkmk; ln -s libnvrm.so.1 "$_NV/lib/link"
+	nvkfail cb-nvk-link 'FAIL nvk/ holds a symbolic link' "a symbolic link in nvk/ is a FAIL"
+	nvkmk; rm "$_NV/lib/libnvrm.so.1"; ln -s /bin/sh "$_NV/lib/libnvrm.so.1"
+	nvkfail cb-nvk-linkfile 'FAIL nvk/ holds a symbolic link' "a listed nvk file that is a symbolic link is a FAIL"
+	nvkmk; chmod u+w "$_NV/lib/libnvrm.so.1"; cp "$T/echo-linux" "$_NV/lib/libnvrm.so.1"; chmod 0555 "$_NV/lib/libnvrm.so.1"
+	sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "$_NV/lib/libnvrm.so.1")|" "$_NV/SHA256.txt" > "$T/nvk-list"; chmod u+w "$_NV/SHA256.txt"; cat "$T/nvk-list" > "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-linuxelf "FAIL nvk/: .*brand 'Linux'" "a Linux-branded nvk file is a FAIL"
+	nvkmk; cp /bin/sh "$_NV/lib/drm_helper.so"; chmod 0555 "$_NV/lib/drm_helper.so"; chmod u+w "$_NV/SHA256.txt"
+	printf 'SHA256 (lib/drm_helper.so) = %s\n' "$(sha256 -q /bin/sh)" >> "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-forbid 'FAIL nvk/ holds a forbidden name: lib/drm_helper.so' "a drm-named nvk file is a FAIL even when it is listed"
+	nvkmk; chmod 0777 "$_NV/bin"
+	nvkfail cb-nvk-dirmode 'FAIL nvk/: wrong mode.*nvk/bin:mode-777' "an nvk directory of mode 0777 is a FAIL"
+	nvkmk; mkdir "$_NV/junk"; chmod 0755 "$_NV/junk"
+	nvkfail cb-nvk-extradir 'FAIL nvk/ does not hold exactly.*junk' "an extra directory in nvk/ is a FAIL"
+	nvkmk; cp /bin/sh "$_NV/lib/a b.so"; chmod 0777 "$_NV/lib/a b.so"; chmod u+w "$_NV/SHA256.txt"
+	printf 'SHA256 (lib/a b.so) = %s\n' "$(sha256 -q /bin/sh)" >> "$_NV/SHA256.txt"; chmod 0444 "$_NV/SHA256.txt"
+	nvkfail cb-nvk-blank 'FAIL nvk/: .*a b.so:mode-777' "a listed nvk file with a blank in its name is checked for its mode"
+	nvkmk
+	if [ "$(id -u)" != 0 ]; then
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -s "$SHAFILE" > "$T/cb-nvk-owner.out" 2>&1
+		grep -q '^FAIL nvk/: wrong mode or owner.*-uid-[1-9]' "$T/cb-nvk-owner.out" && ok "check-be.sh: without -U an nvk file that root does not own is a FAIL" || no "check-be.sh: no owner FAIL for nvk without -U: $(grep nvk "$T/cb-nvk-owner.out")"
+	fi
+	rm -rf "$_NV"; : > "$_NV"
+	nvkfail cb-nvk-file 'FAIL other files are staged: nvk' "an nvk that is a plain file is an extra file"
+	rm -f "$_NV"; ln -s /bin "$_NV"
+	nvkfail cb-nvk-dirlink 'FAIL other files are staged: nvk' "an nvk that is a symbolic link is an extra file"
+	rm -f "$_NV"
+	nvkbe cb-nonvk
+	! grep -q 'nvk' "$T/cb-nonvk.out" && ok "check-be.sh: without nvk/ no nvk check runs and none fails" || no "check-be.sh: nvk appears without an nvk/ dir: $(grep nvk "$T/cb-nonvk.out")"
+	# a list of seven files is refused: the kit stages eight
+	head -7 "$SHAFILE" > "$T/SHA256.seven"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$T/SHA256.seven" > "$T/cb-seven.out" 2>&1
+	grep -q 'does not hold exactly eight SHA256 entries' "$T/cb-seven.out" && ok "check-be.sh: a hash list of seven files is refused" || no "check-be.sh: a hash list of seven files is not refused: $(grep 'entries' "$T/cb-seven.out")"
+	# the native CUDA files of the stage (row cuda-native-launch): a stage that carries libcuda.so.1, cuda_launch_probe
+	# and nvptx-compile (stand-ins: FreeBSD ELF copies of sh) is built into a clone, the clone is checked, and every
+	# way the files can be wrong is refused
+	CUDASTAGE=$T/stage-cuda
+	mkcudastage() {	# mkcudastage <files>: the stage of the run plus these stand-ins and a hash list that counts them
+		rm -rf "$CUDASTAGE"; mkdir -p "$CUDASTAGE"; cp "$STAGE"/* "$CUDASTAGE"/
+		for _f in $1; do cp /bin/sh "$CUDASTAGE/$_f"; chmod 755 "$CUDASTAGE/$_f"; done
+		cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+		for _f in $1; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$CUDASTAGE/$_f")" >> "$CUDASTAGE/SHA256.txt"; done
+	}
+	cudamb() {	# cudamb <name> <date>: make-be.sh on a fresh clone with the stage in CUDASTAGE
+		_cn=$1; _cd=$2; shift 2
+		mkclone "$T/$_cn/root"
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/$_cn/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D "$_cd" -m "$CUDASTAGE" -s "$CUDASTAGE/SHA256.txt" "$@" > "$T/$_cn.out" 2>&1
+	}
+	cudacb() {	# cudacb <name> [list]: check-be.sh on that clone
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$T/$1/root" -U -s "${2:-$CUDASTAGE/SHA256.txt}" > "$T/$1-cb.out" 2>&1
+	}
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	cudamb clone-cuda 20990131
+	expect 0 $? "make-be.sh builds the fake clone with the three native CUDA launch files"
+	_cm=$T/clone-cuda/root/boot/modules.nvnative-test
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+		cmp -s "$CUDASTAGE/$_f" "$_cm/$_f" && ok "make-be.sh: $_f is installed" || no "make-be.sh: $_f is not installed"
+	done
+	[ "$(stat -f %Lp "$_cm/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$_cm/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$_cm/libcuda.so.1")" = 444 ] && ok "make-be.sh: the compiler and the probe are 0555, the library 0444" || no "make-be.sh: the modes of the native CUDA files are not 0555, 0555 and 0444"
+	cudacb clone-cuda
+	_cbf=$(grep '^FAIL' "$T/clone-cuda-cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	[ -z "$_cbf" ] && ok "check-be.sh: a clone with the native CUDA launch files passes every check but the comparison with the kit version" || no "check-be.sh on the CUDA clone: $_cbf"
+	grep -q '^ok   the list holds 11 entries (eight and the optional files: libcuda.so.1 cuda_launch_probe nvptx-compile)' "$T/clone-cuda-cb.out" && ok "check-be.sh: the list holds the eight and the three native CUDA entries" || no "check-be.sh: the entry count of the CUDA clone: $(grep 'entries' "$T/clone-cuda-cb.out")"
+	grep -q '^ok   the native CUDA launch files are all staged or none is' "$T/clone-cuda-cb.out" && ok "check-be.sh: the three launch files are all there" || no "check-be.sh: the launch files check: $(grep 'launch files' "$T/clone-cuda-cb.out")"
+	grep -q '^ok   .*nvptx-compile is a FreeBSD-branded ELF' "$T/clone-cuda-cb.out" && ok "check-be.sh: nvptx-compile is checked as a FreeBSD-branded ELF" || no "check-be.sh: nvptx-compile is not checked as an ELF"
+	# check-be.sh refuses: a launch file taken out of the clone, a list that does not count the files, a compiler that is not its hash
+	grep -v 'nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.cuda-short"
+	mv "$_cm/nvptx-compile" "$T/nvptx-compile.away"
+	cudacb clone-cuda "$T/SHA256.cuda-short"
+	grep -q '^FAIL the native CUDA launch files are staged in part: missing nvptx-compile' "$T/clone-cuda-cb.out" && ok "check-be.sh: a clone with the compiler missing is a FAIL that names it" || no "check-be.sh: the partial CUDA clone is not refused: $(grep '^FAIL' "$T/clone-cuda-cb.out" | head -2)"
+	mv "$T/nvptx-compile.away" "$_cm/nvptx-compile"
+	cudacb clone-cuda "$T/SHA256.cuda-short"
+	grep -q '^FAIL the list .* does not hold exactly 11 (eight and' "$T/clone-cuda-cb.out" && ok "check-be.sh: a list that does not count the staged CUDA files is refused" || no "check-be.sh: the uncounted CUDA files are not refused: $(grep 'entries' "$T/clone-cuda-cb.out")"
+	chmod u+w "$_cm/nvptx-compile"; printf 'x' >> "$_cm/nvptx-compile"; chmod 555 "$_cm/nvptx-compile"
+	cudacb clone-cuda
+	grep -q '^FAIL nvptx-compile is [0-9a-f]*, the list says' "$T/clone-cuda-cb.out" && ok "check-be.sh: a compiler that is not its hash is a FAIL" || no "check-be.sh: a changed compiler is not refused: $(grep '^FAIL' "$T/clone-cuda-cb.out" | head -2)"
+	# the memory-only stage (the library and cuda_mem_probe) is accepted and checked: it is the stage of the cuda-mem row
+	mkcudastage 'libcuda.so.1 cuda_mem_probe'
+	cudamb clone-cuda-mem 20990136
+	expect 0 $? "make-be.sh builds the fake clone with the library and the memory probe only"
+	cudacb clone-cuda-mem
+	grep -q '^ok   the native CUDA launch files are all staged or none is' "$T/clone-cuda-mem-cb.out" && ok "check-be.sh: a memory-only clone is not a partial launch stage" || no "check-be.sh: the memory-only clone: $(grep 'launch files\|cuda_mem' "$T/clone-cuda-mem-cb.out")"
+	mkcudastage 'cuda_mem_probe'
+	cudamb clone-cuda-nolib 20990137
+	expect 1 $? "make-be.sh refuses the memory probe without the library"
+	grep -q 'carries cuda_mem_probe but not libcuda.so.1' "$T/clone-cuda-nolib.out" && ok "make-be.sh: the refusal of the memory probe without the library names both" || no "make-be.sh: the memory-probe refusal: $(tail -2 "$T/clone-cuda-nolib.out")"
+	# make-be.sh refuses: a stage with the probe or the compiler and not all three, a list that does not count the
+	# files, a hash that differs, a compiler that is a script
+	mkcudastage 'libcuda.so.1 cuda_launch_probe'
+	cudamb clone-cuda-part 20990132
+	expect 1 $? "make-be.sh refuses a stage that carries the library and the probe but not the compiler"
+	grep -q 'carries libcuda.so.1 cuda_launch_probe but not nvptx-compile: the row cuda-native-launch needs' "$T/clone-cuda-part.out" && ok "make-be.sh: the refusal of a partial stage names the file that is missing" || no "make-be.sh: the partial stage refusal: $(tail -2 "$T/clone-cuda-part.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+	cudamb clone-cuda-uncounted 20990133
+	expect 1 $? "make-be.sh refuses a stage whose hash list does not count the CUDA files it carries"
+	grep -q 'must hold exactly 11 SHA256 lines' "$T/clone-cuda-uncounted.out" && ok "make-be.sh: the refusal says how many lines the list must hold" || no "make-be.sh: the uncounted-list refusal: $(tail -2 "$T/clone-cuda-uncounted.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf 'x' >> "$CUDASTAGE/nvptx-compile"
+	cudamb clone-cuda-hash 20990134
+	expect 1 $? "make-be.sh refuses a staged compiler that is not the hash of the list"
+	grep -q 'nvptx-compile differs from the list' "$T/clone-cuda-hash.out" && ok "make-be.sh: the refusal of a changed compiler names it" || no "make-be.sh: the changed-compiler refusal: $(tail -2 "$T/clone-cuda-hash.out")"
+	mkcudastage 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	printf '#!/bin/sh\necho not an elf\n' > "$CUDASTAGE/nvptx-compile"; chmod 755 "$CUDASTAGE/nvptx-compile"
+	cp "$SHAFILE" "$CUDASTAGE/SHA256.txt"
+	for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$CUDASTAGE/$_f")" >> "$CUDASTAGE/SHA256.txt"; done
+	cudamb clone-cuda-script 20990135
+	expect 1 $? "make-be.sh refuses a staged compiler that is a script and not a FreeBSD ELF"
+	grep -q 'nvptx-compile is not an ELF file' "$T/clone-cuda-script.out" && ok "make-be.sh: the refusal of a script as the compiler says it is not an ELF" || no "make-be.sh: the script-compiler refusal: $(tail -2 "$T/clone-cuda-script.out")"
+	# the clone with the service that loads amdgpu by itself enabled again: check-be.sh must refuse it, naming the
+	# service and the module, and the fixed clone must pass
+	sysrc -f "$R/etc/rc.conf" drm_ready_enable=YES > /dev/null
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-drm.out" 2>&1
+	grep -q '^FAIL the rc.d service drm_ready (drm_ready_enable) is enabled and its required_modules loads amdgpu' "$T/cb-drm.out" \
+	    && ok "check-be.sh: a clone with drm_ready enabled is a FAIL that names the service and the module" \
+	    || no "check-be.sh: the clone with drm_ready enabled is not refused: $(grep '^FAIL' "$T/cb-drm.out" | head -3)"
+	sysrc -f "$R/etc/rc.conf" drm_ready_enable=NO > /dev/null
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-drm-fixed.out" 2>&1
+	_cbf2=$(grep '^FAIL' "$T/cb-drm-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf2" ] && ok "check-be.sh: the clone with drm_ready turned off passes" || no "check-be.sh on the fixed clone: $_cbf2"
+	# the hwprobe service loads the KMS driver of the card it finds, unless its command is probe
+	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=apply > /dev/null
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-hp.out" 2>&1
+	grep -q '^FAIL cloudbsd_hwprobe is enabled with command' "$T/cb-hp.out" \
+	    && ok "check-be.sh: an enabled cloudbsd_hwprobe without the command probe is a FAIL" \
+	    || no "check-be.sh: the clone with the hwprobe command apply is not refused: $(grep '^FAIL' "$T/cb-hp.out" | head -3)"
+	sysrc -f "$R/etc/rc.conf" cloudbsd_hwprobe_command=probe > /dev/null
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-hp-fixed.out" 2>&1
+	_cbf3=$(grep '^FAIL' "$T/cb-hp-fixed.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf3" ] && ok "check-be.sh: the clone with the hwprobe command probe passes" || no "check-be.sh on the clone with the hwprobe command probe: $_cbf3"
+	# a service whose modules cannot be read is a FAIL: a service that is not read is a service that is not known
+	cat > "$R/usr/local/etc/rc.d/drm_unknown" <<'EOF'
+#!/bin/sh
+name="drm_unknown"
+rcvar="drm_unknown_enable"
+required_modules="${drm_unknown_modules}"
+EOF
+	chmod 0755 "$R/usr/local/etc/rc.d/drm_unknown"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-unknown.out" 2>&1
+	grep -q '^FAIL the rc.d service drm_unknown has a required_modules entry that could not be read' "$T/cb-unknown.out" \
+	    && ok "check-be.sh: a service whose modules cannot be read is a FAIL" \
+	    || no "check-be.sh: the service that cannot be read is not refused: $(grep '^FAIL' "$T/cb-unknown.out" | head -3)"
+	rm -f "$R/usr/local/etc/rc.d/drm_unknown"
+	# a service whose enable state cannot be read (its script has no rcvar) and whose modules are not forbidden is not
+	# a FAIL: the base of a machine with /etc/rc.d/bluetooth must pass (Track #2437)
+	cat > "$R/usr/local/etc/rc.d/bluetooth" <<'EOF'
+#!/bin/sh
+# PROVIDE: bluetooth
+# REQUIRE: DEVFS
+required_modules="ng_bluetooth ng_hci ng_l2cap ng_btsocket"
+EOF
+	chmod 0755 "$R/usr/local/etc/rc.d/bluetooth"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-bt.out" 2>&1
+	_cbf4=$(grep '^FAIL' "$T/cb-bt.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf4" ] && ok "check-be.sh: a clone with /etc/rc.d/bluetooth passes" || no "check-be.sh on the clone with bluetooth: $_cbf4"
+	rm -f "$R/usr/local/etc/rc.d/bluetooth"
+	# the same service with a forbidden module in its list is a FAIL: it cannot be turned off
+	cat > "$R/usr/local/etc/rc.d/bt_amd" <<'EOF'
+#!/bin/sh
+# PROVIDE: bt_amd
+required_modules="ng_bluetooth amdgpu ng_btsocket"
+EOF
+	chmod 0755 "$R/usr/local/etc/rc.d/bt_amd"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-btamd.out" 2>&1
+	grep -q '^FAIL the rc.d service bt_amd has an enable state that cannot be read and its required_modules loads amdgpu' "$T/cb-btamd.out" \
+	    && ok "check-be.sh: a service whose enable state cannot be read and whose modules are forbidden is a FAIL" \
+	    || no "check-be.sh: the service whose enable state cannot be read is not refused: $(grep '^FAIL' "$T/cb-btamd.out" | head -3)"
+	rm -f "$R/usr/local/etc/rc.d/bt_amd"
+	# a devd rule that loads a driver by itself is a FAIL
+	mkdir -p "$R/usr/local/etc/devd"
+	cat > "$R/usr/local/etc/devd/cloudbsd-gpu-hotplug.conf" <<'EOF'
+attach 100 {
+	match "class" "0x03.*";
+	match "vendor" "0x1002";
+	action "/usr/sbin/kldload -v /boot/kernel/amdgpu.ko";
+};
+EOF
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-devd.out" 2>&1
+	grep -q '^FAIL the devd rule cloudbsd-gpu-hotplug.conf kldloads' "$T/cb-devd.out" \
+	    && ok "check-be.sh: a devd rule that loads a driver by itself is a FAIL" \
+	    || no "check-be.sh: the devd rule that loads a driver is not refused: $(grep '^FAIL' "$T/cb-devd.out" | head -3)"
+	rm -rf "$R/usr/local/etc/devd"
+	# a devd rule that starts a service which loads a driver by itself is a loader too: service X onestart runs the
+	# service even when its rcvar is NO, so the rule is refused although the service itself is off in the clone
+	mkdir -p "$R/usr/local/etc/devd"
+	cat > "$R/usr/local/etc/devd/drm-hotplug.conf" <<'EOF'
+attach 100 {
+	match "class" "0x03.*";
+	match "vendor" "0x1002";
+	action "/usr/sbin/service drm_ready quietstart &";
+};
+EOF
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-devd2.out" 2>&1
+	grep -q '^FAIL the devd rule drm-hotplug.conf starts drm_ready' "$T/cb-devd2.out" \
+	    && ok "check-be.sh: a devd rule that starts a service which loads a driver is a FAIL" \
+	    || no "check-be.sh: the devd rule that starts a driver-loading service is not refused: $(grep '^FAIL' "$T/cb-devd2.out" | head -3)"
+	rm -rf "$R/usr/local/etc/devd"
+	# the owner of the run directory must be a user of the boot environment
+	sed -i.bak 's/^nvidia_native_tools_testboot_owner=.*/nvidia_native_tools_testboot_owner="nobodyhere"/' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-owner.out" 2>&1
+	grep -q '^FAIL the owner of the run directory (nobodyhere) is not a user of this boot environment' "$T/cb-owner.out" \
+	    && ok "check-be.sh: an owner that is not a user of the boot environment is a FAIL" \
+	    || no "check-be.sh: the owner that is not a user of the boot environment is not refused: $(grep '^FAIL' "$T/cb-owner.out" | head -3)"
+	mv "$R/etc/rc.conf.d/nvidia_native_tools_testboot.bak" "$R/etc/rc.conf.d/nvidia_native_tools_testboot"
 	chmod u+w "$_marker"; printf 'wrong-be\n' > "$_marker"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-marker-mutant.out" 2>&1
 	grep -q "^FAIL the marker holds 'wrong-be'" "$T/cb-marker-mutant.out" && ok "G6 control: a wrong marker is seen" || no "G6 control: check-be.sh did not reject the wrong marker"
@@ -529,6 +1618,114 @@ EOF
 	mkclone "$T/clone2/root"; printf 'linux_load="YES"\n' >> "$T/clone2/root/boot/loader.conf"
 	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/make-be.sh" -D 20990102 -m "$STAGE" > "$T/mb2.out" 2>&1
 	expect 1 $? "make-be.sh refuses a base whose loader.conf loads linux"
+	# the copy-out parent is owned by root and nobody says who the user is: the run directory would be root-owned and
+	# unreadable by the person who has to read it
+	_bcl=$(wc -l < "$T/bectl.log" 2> /dev/null || echo 0)
+	mkclone "$T/clone-owner/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990107 -m "$STAGE" -o /usr/local/etc/nvnt-testboot-owner > "$T/mb-owner.out" 2>&1
+	expect 2 $? "make-be.sh refuses a copy-out whose parent is owned by root when nobody says who the user is"
+	grep -q 'is root and neither DOAS_USER nor SUDO_USER is set' "$T/mb-owner.out" && ok "make-be.sh: the refusal of the root-owned copy-out parent says why" || no "make-be.sh: the refusal is not clear: $(head -2 "$T/mb-owner.out")"
+	[ "$(wc -l < "$T/bectl.log" 2> /dev/null || echo 0)" = "$_bcl" ] && ok "make-be.sh: the refused run created no boot environment" || no "make-be.sh: the refused run still called bectl"
+	# the channel knobs of the one-shot: -c and -C reach rc.conf.d
+	mkclone "$T/clone-chan/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-chan/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990103 -m "$STAGE" -c 500 -C 10 > "$T/mb-chan.out" 2>&1
+	expect 0 $? "make-be.sh builds the fake clone with the channel knobs"
+	_cst=$(sed -n 's/^nvidia_native_tools_testboot_chan_stress="\(.*\)"$/\1/p' "$T/clone-chan/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	_css=$(sed -n 's/^nvidia_native_tools_testboot_chan_stress_seconds="\(.*\)"$/\1/p' "$T/clone-chan/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_cst" = 500 ] && [ "$_css" = 10 ] && ok "make-be.sh: -c and -C reach rc.conf.d ($_cst releases, $_css seconds)" || no "make-be.sh: -c and -C wrote '$_cst' and '$_css' to rc.conf.d, wanted 500 and 10"
+	# a later rc.conf file that enables the service again: make-be.sh cannot turn it off and must refuse the base
+	mkclone "$T/clone-drmready/root"; printf 'drm_ready_enable="YES"\n' > "$T/clone-drmready/root/etc/rc.conf.local"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-drmready/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990109 -m "$STAGE" > "$T/mb-drmready.out" 2>&1
+	expect 1 $? "make-be.sh refuses a base whose rc.conf.local enables a service that loads a forbidden module"
+	grep -q 'is still enabled and its required_modules loads amdgpu' "$T/mb-drmready.out" && ok "make-be.sh: the refusal names the service and the module" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-drmready.out")"
+	# with DOAS_USER the owner is the one doas names
+	mkclone "$T/clone-owner2/root"
+	env DOAS_USER=kitowner GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990108 -m "$STAGE" > "$T/mb-owner2.out" 2>&1
+	expect 0 $? "make-be.sh builds the clone with the owner doas names"
+	_o2=$(sed -n 's/^nvidia_native_tools_testboot_owner="\(.*\)"$/\1/p' "$T/clone-owner2/root/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null)
+	[ "$_o2" = kitowner ] && ok "make-be.sh: DOAS_USER is the recorded owner of the run directory" || no "make-be.sh: the recorded owner is '$_o2', DOAS_USER said kitowner: $(tail -2 "$T/mb-owner2.out")"
+	# an owner name that starts with a dash would be read as an option by chown(8)
+	mkclone "$T/clone-owner3/root"
+	env DOAS_USER=-h GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner3/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990111 -m "$STAGE" > "$T/mb-owner3.out" 2>&1
+	expect 2 $? "make-be.sh refuses an owner name that starts with a dash"
+	grep -q 'starts with a dash' "$T/mb-owner3.out" && ok "make-be.sh: the refusal of a dash in the owner name says why" || no "make-be.sh: the refusal is not clear: $(head -2 "$T/mb-owner3.out")"
+	# a number is not a user name, and 0 would bypass the root rule
+	mkclone "$T/clone-owner4/root"
+	env DOAS_USER=0 GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner4/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990112 -m "$STAGE" > "$T/mb-owner4.out" 2>&1
+	expect 2 $? "make-be.sh refuses a number as the owner name"
+	grep -q 'a number is not a user name' "$T/mb-owner4.out" && ok "make-be.sh: the refusal of a number as the owner says why" || no "make-be.sh: the refusal is not clear: $(head -2 "$T/mb-owner4.out")"
+	# the owner must be a user of the boot environment: the one-shot gives the run to it with chown(8)
+	mkclone "$T/clone-owner5/root"
+	env DOAS_USER=nobodyhere GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner5/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990113 -m "$STAGE" > "$T/mb-owner5.out" 2>&1
+	expect 1 $? "make-be.sh refuses an owner that is not a user of the boot environment"
+	grep -q 'is not a user of this boot environment' "$T/mb-owner5.out" && ok "make-be.sh: the refusal of an unknown owner says why" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-owner5.out")"
+	# a service whose modules cannot be read is refused, not ignored
+	mkclone "$T/clone-unknown/root"
+	cat > "$T/clone-unknown/root/usr/local/etc/rc.d/drm_unknown" <<'EOF'
+#!/bin/sh
+name="drm_unknown"
+rcvar="drm_unknown_enable"
+required_modules="${drm_unknown_modules}"
+EOF
+	chmod 0755 "$T/clone-unknown/root/usr/local/etc/rc.d/drm_unknown"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-unknown/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990114 -m "$STAGE" > "$T/mb-unknown.out" 2>&1
+	expect 1 $? "make-be.sh refuses a base with a service whose required_modules cannot be read"
+	grep -q 'drm_unknown has a required_modules entry that could not be read' "$T/mb-unknown.out" && ok "make-be.sh: the refusal names the service that cannot be read" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-unknown.out")"
+	# a base with /etc/rc.d/bluetooth is not refused: its enable state cannot be read (the script has no rcvar) but
+	# the modules it loads are none of the drivers the kit refuses (Track #2437)
+	mkclone "$T/clone-bt/root"
+	cat > "$T/clone-bt/root/usr/local/etc/rc.d/bluetooth" <<'EOF'
+#!/bin/sh
+# PROVIDE: bluetooth
+# REQUIRE: DEVFS
+required_modules="ng_bluetooth ng_hci ng_l2cap ng_btsocket"
+EOF
+	chmod 0755 "$T/clone-bt/root/usr/local/etc/rc.d/bluetooth"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-bt/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990119 -m "$STAGE" > "$T/mb-bt.out" 2>&1
+	expect 0 $? "make-be.sh builds a base with /etc/rc.d/bluetooth"
+	grep -q 'bluetooth' "$T/mb-bt.out" && no "make-be.sh: a base with /etc/rc.d/bluetooth is refused: $(grep bluetooth "$T/mb-bt.out" | head -2)" || ok "make-be.sh: a base with /etc/rc.d/bluetooth is not refused"
+	# the same service with a forbidden module in its list is refused: it cannot be turned off
+	mkclone "$T/clone-btamd/root"
+	cat > "$T/clone-btamd/root/usr/local/etc/rc.d/bt_amd" <<'EOF'
+#!/bin/sh
+# PROVIDE: bt_amd
+required_modules="ng_bluetooth amdgpu ng_btsocket"
+EOF
+	chmod 0755 "$T/clone-btamd/root/usr/local/etc/rc.d/bt_amd"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-btamd/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990120 -m "$STAGE" > "$T/mb-btamd.out" 2>&1
+	expect 1 $? "make-be.sh refuses a base with a service whose enable state cannot be read and whose modules are forbidden"
+	grep -q 'bt_amd has an enable state that cannot be read and its required_modules loads amdgpu' "$T/mb-btamd.out" && ok "make-be.sh: the refusal names the service and the module it loads" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-btamd.out")"
+	# a devd rule that starts a service which loads a driver by itself is refused: devd runs it when the device
+	# appears, and the kit cannot make such a rule safe
+	mkclone "$T/clone-devd/root"
+	mkdir -p "$T/clone-devd/root/usr/local/etc/devd"
+	cat > "$T/clone-devd/root/usr/local/etc/devd/drm-hotplug.conf" <<'EOF'
+attach 100 {
+	match "class" "0x03.*";
+	match "vendor" "0x1002";
+	action "/usr/sbin/service drm_ready quietstart &";
+};
+EOF
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-devd/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990117 -m "$STAGE" > "$T/mb-devd.out" 2>&1
+	expect 1 $? "make-be.sh refuses a base with a devd rule that starts a service which loads a driver"
+	grep -q 'the devd rule drm-hotplug.conf starts drm_ready' "$T/mb-devd.out" && ok "make-be.sh: the refusal names the devd rule and the service" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-devd.out")"
+	# the control: the same base without that rule is built, so the refusal is the rule and nothing else
+	mkclone "$T/clone-devd2/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-devd2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990118 -m "$STAGE" > "$T/mb-devd2.out" 2>&1
+	expect 0 $? "control: make-be.sh builds the same base without the devd rule"
+	# the owner of the copy-out parent cannot be read: the refusal says so, and does not claim the owner is root
+	mkdir -p "$T/stub-stat"
+	printf '#!/bin/sh\nexit 1\n' > "$T/stub-stat/stat"; chmod 0755 "$T/stub-stat/stat"
+	mkclone "$T/clone-owner6/root"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-owner6/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 NVNT_TEST_PATH="$T/stub-stat" GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990116 -m "$STAGE" -o "$T/copyout-owner6/out" > "$T/mb-owner6.out" 2>&1
+	expect 2 $? "make-be.sh refuses a copy-out whose parent cannot be read"
+	grep -q 'could not be read' "$T/mb-owner6.out" && ok "make-be.sh: the refusal of an unreadable copy-out parent says so" || no "make-be.sh: the refusal is not clear: $(head -2 "$T/mb-owner6.out")"
+	grep -q 'is root' "$T/mb-owner6.out" && no "make-be.sh: the refusal claims the parent is root although it could not be read" || ok "make-be.sh: the refusal does not claim the parent is root"
+	# the hwprobe command must really be probe: another rc.conf file of the base may set it again
+	mkclone "$T/clone-hwprobe/root"; printf 'cloudbsd_hwprobe_command="apply"\n' > "$T/clone-hwprobe/root/etc/rc.conf.local"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-hwprobe/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990115 -m "$STAGE" > "$T/mb-hwprobe.out" 2>&1
+	expect 1 $? "make-be.sh refuses a base whose rc.conf.local sets the hwprobe command back to apply"
+	grep -q 'cloudbsd_hwprobe_command is' "$T/mb-hwprobe.out" && ok "make-be.sh: the refusal names the hwprobe command" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-hwprobe.out")"
 	sh "$KIT/make-be.sh" -h > "$T/help.out" 2>&1; grep -q 'NVNT_NO_GIT_CHECK (the work tree is installed)' "$T/help.out" && ok "make-be.sh -h prints the whole header" || no "make-be.sh -h is cut short"
 	grep -q "logs/native-tools-testboot" "$R/etc/rc.conf.d/nvidia_native_tools_testboot" && grep -q "^nvidia_native_tools_testboot_copyout=\"$WORK/logs/native-tools-testboot\"" "$R/etc/rc.conf.d/nvidia_native_tools_testboot" && ok "make-be.sh: the copy-out is under GB10_WORK by default" || no "make-be.sh: copy-out $(grep copyout "$R/etc/rc.conf.d/nvidia_native_tools_testboot")"
 	# the VRAM reserve (make-be.sh -R): written to rc.conf.d (the board default), checked by check-be.sh, malformed refused
@@ -566,8 +1763,16 @@ EOF
 	( PATH="$T/nmstub:$PATH"; guard_undef "$STAGE/nvidia.ko" > /dev/null ); expect 2 $? "guard_undef: an nm that lists no symbol is an error"
 	guard_undef "$STAGE/nvidia.ko" > /dev/null; expect 0 $? "guard_undef: the staged nvidia.ko has no Linux symbol"
 	_kd=$(dirname "$(sysctl -n kern.bootfile)"); LK=; for _m in "$_kd"/linuxkpi*.ko "$_kd"/lindebugfs.ko; do [ -f "$_m" ] && LK="$LK $_m"; done
-	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia.ko of main is native (compared with$LK)"
-	guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK > /dev/null; expect 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native"
+	# A machine whose kernel directory has no LinuxKPI module (a jail, a build node) gets the reference set built from
+	# the kernel source tree in use: the guards compare with what LinuxKPI defines, so they need it.
+	if [ -z "$LK" ]; then
+		echo "note: no LinuxKPI module beside the kernel ($_kd): building the reference set from ${SYSDIR:-/usr/src/sys}"
+		LK=$(sh "$repo/scripts/build-lkpi-refs.sh" "${SYSDIR:-/usr/src/sys}" "$T/lkpi-refs") || { no "the LinuxKPI reference modules could not be built from ${SYSDIR:-/usr/src/sys}"; LK=; }
+		LK=$(printf '%s' "$LK" | tr '\n' ' ')
+		LK=" ${LK% }"
+	fi
+	_gk=$(guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia.ko of main is native" "$_gk"
+	_gk=$(guard_ko_native "$STAGE/nvidia-modeset.ko" "$T/kodep" $LK); expect_msg 0 $? "guard_ko_native: the staged nvidia-modeset.ko of main is native" "$_gk"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/kodep" > /dev/null; expect 2 $? "guard_ko_native: no LinuxKPI module to compare with is an error"
 	guard_ko_native "$STAGE/nvidia.ko" "$T/elsewhere-dir" $LK > /dev/null; expect 2 $? "guard_ko_native: a scratch directory not ending in /kodep is refused"
 	if [ -n "${NVNT_PHASE0_KO:-}" ]; then
@@ -591,7 +1796,7 @@ EOF
 	( PATH="$T/kldstub:$PATH"; guard_ko_native "$T/synthetic.ko" "$T/kodep" $LK > "$T/synthetic-deps.out" ); expect 1 $? "guard_ko_native: a synthetic module with Linux dependencies fails"
 	grep -q 'depends on linux64elf linux_common' "$T/synthetic-deps.out" && ok "guard_ko_native: the synthetic dependency plant is what fails" || no "guard_ko_native: the synthetic dependency plant did not fire"
 	# a module calling into LinuxKPI by unprefixed names, with no MODULE_DEPEND on it, is caught by its imports
-	guard_lkpi_imports "$STAGE/nvidia.ko" $LK > /dev/null; expect 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines"
+	_gk=$(guard_lkpi_imports "$STAGE/nvidia.ko" $LK); expect_msg 0 $? "guard_lkpi_imports: nvidia.ko of main imports nothing LinuxKPI defines" "$_gk"
 	if [ -n "${NVNT_DRM_KO:-}" ]; then
 		guard_lkpi_imports "$NVNT_DRM_KO" $LK > "$T/lki.out"; expect 1 $? "guard_lkpi_imports: the real nvidia-drm.ko control fails: $(cut -c1-90 "$T/lki.out")"
 	else
@@ -633,7 +1838,7 @@ EOF
 	# (f) the rc one-shot, foreground, stubbed system commands
 	S=$T/stubs; mkdir -p "$S" "$T/dev" "$T/kitroot/static-rows" "$T/mods" "$T/copyout"
 	ln -s /dev/null "$T/dev/nvidia1"; ln -s /dev/null "$T/dev/nvidiactl"; ln -s /dev/null "$T/dev/nvidia-modeset"
-	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1; do cp "$STAGE/$_f" "$T/mods/"; done
+	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do cp "$STAGE/$_f" "$T/mods/"; done
 	cp "$SHAFILE" "$T/kitroot/SHA256.txt"
 	for _f in guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
 	mkdir -p "$T/kitroot/repo"; ( cd "$repo" && tar -cf - tests/libnvrm SOURCES lib/libnvrm/schema ) | tar -xf - -C "$T/kitroot/repo"
@@ -674,8 +1879,38 @@ case "$*" in
 *) exit 0 ;;
 esac
 EOF
-	printf '#!/bin/sh\necho "dmesg stub"\n' > "$S/dmesg"; printf '#!/bin/sh\nprintf "t\\tNR\\n"\n' > "$S/bectl"
+	cat > "$S/dmesg" <<'EOF'
+#!/bin/sh
+echo "dmesg stub"
+# The marker of the channel probe: the kernel log of the run has to be
+# captured after the probe, so the marker is in it.  The probe's output
+# file is the proof that the probe ran.
+for _f in "$KIT_TEST_WORK"/work/*/nvrm-info/chan_probe.txt; do
+	if [ -f "$_f" ]; then echo "NVRM: kit-chan-probe-marker"; break; fi
+done
+EOF
+	printf '#!/bin/sh\nprintf "t\\tNR\\n"\n' > "$S/bectl"
+	# the RM message rule: the kit sets it in the kernel environment before
+	# the driver is loaded and takes it away after the probes.  The stub
+	# keeps the value in a file, so the run never touches the host's kernel
+	# environment and the rows mean something.
+	mk_kenv_stub "$S/kenv"
+	# The stub of kenv must not turn the path it was given into code: the
+	# file that holds the value is named in the environment, never written
+	# into the generated source.
+	mk_kenv_stub "$T/kenv-hostile"
+	# A path with a space, a quote and a newline in it keeps the value.
+	_hd="$T/kenv value\"quote
+newline"
+	KENV_VALUE_FILE="$_hd" "$T/kenv-hostile" 'hw.nvidia.registry.RmMsg=chan' >/dev/null 2>&1
+	_hv=$(KENV_VALUE_FILE="$_hd" "$T/kenv-hostile" hw.nvidia.registry.RmMsg 2>/dev/null)
+	[ "$_hv" = "chan" ] && ok "the kenv stub kept the value in the file it was given" || no "the kenv stub lost the value: '${_hv:-nothing}'"
+	# A path with a semicolon in it must not run the command it carries.
+	_hd2="$T/kenv; touch $T/kenv-pwned"
+	KENV_VALUE_FILE="$_hd2" "$T/kenv-hostile" 'hw.nvidia.registry.RmMsg=chan' >/dev/null 2>&1
+	[ -e "$T/kenv-pwned" ] && no "the kenv stub ran a command out of the path it was given" || ok "the kenv stub ran no command out of the path it was given"
 	printf '#!/bin/sh\n[ "$*" = "-n linux_enable" ] && echo NO\n' > "$S/sysrc"
+	printf '#!/bin/sh\necho "chown $*" >> "%s/chown.log"\n[ "${RC_CHOWN_FAIL:-0}" = 1 ] && exit 1\nexit 0\n' "$T" > "$S/chown"
 	printf '#!/bin/sh\necho "testboot-return $*" > "%s/returned"\n' "$T" > "$T/return"
 	chmod 0755 "$S"/* "$T/return"
 	rc_env() {
@@ -685,34 +1920,148 @@ EOF
 			env nvidia_native_tools_testboot_shutdown="${RC_SHUTDOWN:-$nvidia_native_tools_testboot_shutdown}" "$@"
 		fi
 	}
-	rcrun() {	# rcrun <work dir> <copy-out dir> <return script> [extra stub dir first in PATH]
-		rc_env PATH="${4:+$4:}$S:$PATH" nvidia_native_tools_testboot_enable=YES nvidia_native_tools_testboot_foreground=YES \
+	rcrun() {	# rcrun <work dir> <copy-out dir> <return script> [extra stub dir first in PATH] [the file the kenv stub keeps the value in]
+		rc_env PATH="${4:+$4:}$S:$PATH" KENV_VALUE_FILE="${5:-$T/kenv.value}" nvidia_native_tools_testboot_enable=YES nvidia_native_tools_testboot_foreground=YES \
 		    nvidia_native_tools_testboot_kit="$T/kitroot" nvidia_native_tools_testboot_mods="$T/mods" \
 		    nvidia_native_tools_testboot_work="$1" nvidia_native_tools_testboot_fallback="$1.fallback" \
 		    nvidia_native_tools_testboot_copyout="$2" nvidia_native_tools_testboot_return="$3" \
-		    nvidia_native_tools_testboot_devdir="$T/dev" nvidia_native_tools_testboot_vram=$BOARD_VRAM_BYTES nvidia_native_tools_testboot_vram_reserve=$BOARD_VRAM_RESERVE_MAX_BYTES nvidia_native_tools_testboot_sm=$BOARD_SM \
-		    nvidia_native_tools_testboot_lockfile="${RC_LOCK:-$T/nolock}" nvidia_native_tools_testboot_version="$T/nover" ${RC_EXTRA:-} \
+		    nvidia_native_tools_testboot_devdir="$T/dev" nvidia_native_tools_testboot_lkpi="${LK# }" nvidia_native_tools_testboot_vram=$BOARD_VRAM_BYTES nvidia_native_tools_testboot_vram_reserve=$BOARD_VRAM_RESERVE_MAX_BYTES nvidia_native_tools_testboot_sm=$BOARD_SM \
+		    nvidia_native_tools_testboot_lockfile="${RC_LOCK:-$T/nolock}" nvidia_native_tools_testboot_version="$T/nover" nvidia_native_tools_testboot_owner="${RC_OWNER:-}" ${RC_EXTRA:-} \
 		    sh "${RC_SCRIPT:-$KIT/nvidia_native_tools_testboot}" onestart > "$1.out" 2>&1
 		ls -d "$1"/* 2> /dev/null | head -1
 	}
+	RC_OWNER=kitowner
+	# The value that was in the kernel environment before the run: the run
+	# must put it back when it ends, and must never lose it.
+	printf 'the administrators own rule' > "$T/kenv.value"
 	RUN=$(rcrun "$T/work" "$T/copyout" "$T/return")
 	reap_stub_children
+	_kv=$(cat "$T/kenv.value" 2> /dev/null)
+	[ "$_kv" = "the administrators own rule" ] && ok "rc one-shot: the value that was in the kernel environment before the run is back" || no "rc one-shot: the value that was in the kernel environment before the run is '${_kv:-gone}', not the one that was there"
 	grep -q '"row":"deadman","status":"pass","detail":".*stubbed shutdown .* is used' "$RUN/results.jsonl" 2> /dev/null && ok "G3 control: the same stub on a hand run (onestart) is used (decided: a stub cannot reboot)" || no "G3 control: the stub on a hand run was not used: $(grep '"row":"deadman"' "$RUN/results.jsonl" 2> /dev/null)"
 	if [ -z "$RUN" ]; then no "the rc one-shot made no run directory: $(cat "$T/work.out")"; else
 		st() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "${2:-$RUN}/summary.json" "$1" 2> /dev/null; }
-		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available nvrm-s2-memory:not-available env-after:pass env-after-delta:pass done:info; do
+		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass cuda-mem:not-available cuda-native-launch:fail uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
 			_r=${_p%%:*}; _w=${_p#*:}; _g=$(st "$_r")
 			[ "$_g" = "$_w" ] && ok "rc one-shot: row $_r is $_w" || no "rc one-shot: row $_r is '${_g:-missing}', wanted $_w"
 		done
 		_n=$(st nvrm-info); case $_n in pass | fail) ok "rc one-shot: nvrm-info ran (status $_n; no driver on the host, so fail is expected here)" ;; *) no "rc one-shot: nvrm-info is $_n" ;; esac
+		_n2=$(st nvrm-s2-memory); case $_n2 in pass | fail) ok "rc one-shot: nvrm-s2-memory ran (status $_n2; the memory probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s2-memory is $_n2" ;; esac
+		_n3=$(st nvrm-s3-channel); case $_n3 in pass | fail) ok "rc one-shot: nvrm-s3-channel ran (status $_n3; the channel probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s3-channel is $_n3" ;; esac
+		_n4=$(st nvrm-s4-launch); case $_n4 in pass | fail) ok "rc one-shot: nvrm-s4-launch ran (status $_n4; the launch probe needs the driver, so fail is expected here)" ;; *) no "rc one-shot: nvrm-s4-launch is $_n4" ;; esac
+		_cl=$(rowf "$RUN/summary.json" cuda-native-launch detail)
+		printf '%s' "$_cl" | grep -q 'does not carry libcuda.so.1 cuda_launch_probe nvptx-compile' && ok "rc one-shot: a stage with no native CUDA file makes cuda-native-launch a fail that names the three missing files" || no "rc one-shot: the cuda-native-launch detail is: $_cl"
 		grep -q 'pass .*/mods/nvrm-info is a FreeBSD-branded ELF' "$RUN/nvrm-info.execs" && ok "rc one-shot: the trace checked nvrm-info itself" || no "rc one-shot: nvrm-info is not in nvrm-info.execs"
 		grep -q 'selected_node": "'"$T"'/dev/nvidia1"' "$RUN/gpu-detect.json" && ok "rc one-shot: gpu-detect chose nvidia1 (the BMC and the AMD card excluded)" || no "rc one-shot: gpu-detect did not choose nvidia1"
-		[ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-rx7600" ] && ok "rc one-shot: testboot-return is called with the normal BE" || no "rc one-shot: testboot-return was not called"
+		[ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "rc one-shot: testboot-return is called with the normal BE" || no "rc one-shot: testboot-return was not called: $(cat "$T/returned" 2> /dev/null)"
 		_c=$T/copyout/$(basename "$RUN")
 		[ -f "$_c/summary.json" ] && ok "rc one-shot: the run is copied out" || no "rc one-shot: the run is not copied out"
 		[ -f "$_c/testboot-return.txt" ] && grep -q 'testboot-return exit' "$_c/rc.log" && ok "rc one-shot: testboot-return.txt and the full rc.log reach the copy-out" || no "rc one-shot: the return record is not in the copy-out"
 		[ "$(stat -f %Lp "$_c")" = 700 ] && ok "rc one-shot: the copy-out directory is 0700" || no "rc one-shot: the copy-out directory is $(stat -f %Lp "$_c")"
+		_m=$(stat -f %Lp "$_c/summary.json" 2> /dev/null)
+		[ "$_m" = 600 ] && ok "rc one-shot: the files of the copy-out are 0600" || no "rc one-shot: summary.json of the copy-out is mode ${_m:-none}, not 0600"
+		grep -q '^chown -h -- kitowner \.$' "$T/chown.log" 2> /dev/null && ok "rc one-shot: the run directory is given to the owner that make-be.sh recorded" || no "rc one-shot: the run directory was not given to the owner: $(head -2 "$T/chown.log" 2> /dev/null)"
+		grep -q '^chown -h -- kitowner summary\.json$' "$T/chown.log" 2> /dev/null && ok "rc one-shot: the files of the run are given to the owner" || no "rc one-shot: the files of the run were not given to the owner: $(head -2 "$T/chown.log" 2> /dev/null)"
 		grep -q '"verdict": "fail"\|"verdict": "incomplete"' "$RUN/summary.json" && ok "rc one-shot: the verdict is not pass with rows that cannot run natively" || no "rc one-shot: verdict $(grep '"verdict"' "$RUN/summary.json")"
+		# The kernel log of the run has to be taken after the channel probe:
+		# the marker the probe leaves is in it (the probe's output file is
+		# what the stub of dmesg looks for).
+		if [ -f "$RUN/nvrm-info/dmesg-nvrm.txt" ]; then
+			grep -q 'kit-chan-probe-marker' "$RUN/nvrm-info/dmesg-nvrm.txt" && ok "rc one-shot: the kernel log of the run was taken after the channel probe" || no "rc one-shot: the kernel log of the run was taken before the channel probe: $(wc -l < "$RUN/nvrm-info/dmesg-nvrm.txt") lines, no marker of the probe"
+			if [ -f "$RUN/nvrm-info/dmesg-nvrm-before.txt" ]; then
+				grep -q 'kit-chan-probe-marker' "$RUN/nvrm-info/dmesg-nvrm-before.txt" && no "rc one-shot: the kernel log before the probes holds the marker of the probe" || ok "rc one-shot: the kernel log before the probes has no marker of the probe"
+			else
+				no "rc one-shot: there is no kernel log from before the probes"
+			fi
+		else
+			no "rc one-shot: there is no kernel log of the run"
+		fi
+	fi
+	# A run that failed must not leave the RM message rule in the kernel
+	# environment: there was none before it, and there must be none after it.
+	mkdir -p "$T/stubs-fail"
+	cat > "$T/stubs-fail/kldload" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+	chmod 0755 "$T/stubs-fail/kldload"
+	echo > "$T/loaded"
+	rm -f "$T/kenv-fail.value"
+	rcrun "$T/work-fail" "$T/copyout-fail" "$T/return" "$T/stubs-fail" "$T/kenv-fail.value" >/dev/null 2>&1
+	_kf=$(ls -d "$T/work-fail"/* 2> /dev/null | head -1)
+	if ! grep -q '"row":"rm-msg","status":"pass"' "$_kf/results.jsonl" 2> /dev/null; then
+		no "the run that had to fail never put the RM message rule in place: the check proves nothing"
+	elif [ -e "$T/kenv-fail.value" ]; then
+		no "a run that failed left the RM message rule in the kernel environment: $(cat "$T/kenv-fail.value" 2>/dev/null)"
+	else
+		ok "a run that failed left no RM message rule in the kernel environment (the rule was in place before the failure)"
+	fi
+	# The restore must not have been refused by kenv (the boot 9 failure: an
+	# option kenv does not have): its log is empty, and the stub of kenv
+	# refuses an unknown option like the real one.
+	if [ -s "$_kf/rm-msg-restore.txt" ]; then
+		no "the restore of the RM message rule was refused by kenv: $(cat "$_kf/rm-msg-restore.txt")"
+	else
+		ok "the restore of the RM message rule drew no message from kenv"
+	fi
+	KENV_VALUE_FILE="$T/kenv-d.value" "$S/kenv" -d hw.nvidia.registry.RmMsg >/dev/null 2>&1 && no "the kenv stub accepts -d, which the real kenv refuses" || ok "the kenv stub refuses -d like the real kenv"
+	# A run with no value before it and a clean finish: rm-msg-off passes
+	# and no value stays.
+	if grep -q '"row":"rm-msg-off","status":"fail"' "$_kf/results.jsonl" 2> /dev/null; then
+		no "rm-msg-off failed in a run that had no value before it: $(grep '"row":"rm-msg-off"' "$_kf/results.jsonl")"
+	else
+		ok "rm-msg-off does not fail in a run that had no value before it"
+	fi
+	# A value another administrator puts there while the run is going is left
+	# alone: only the value the run itself put there is taken away.
+	mkdir -p "$T/stubs-other"
+	cat > "$T/stubs-other/kldload" <<'EOF'
+#!/bin/sh
+# another administrator changes the value while the run is going
+printf 'another administrators value' > "$KENV_VALUE_FILE"
+exit 1
+EOF
+	chmod 0755 "$T/stubs-other/kldload"
+	echo > "$T/loaded"
+	rm -f "$T/kenv-other.value"
+	rcrun "$T/work-other" "$T/copyout-other" "$T/return" "$T/stubs-other" "$T/kenv-other.value" >/dev/null 2>&1
+	_ko=$(cat "$T/kenv-other.value" 2>/dev/null)
+	_ko2=$(ls -d "$T/work-other"/* 2> /dev/null | head -1)
+	if ! grep -q '"row":"rm-msg","status":"pass"' "$_ko2/results.jsonl" 2> /dev/null; then
+		no "the run that had to fail never put the RM message rule in place: the check proves nothing"
+	elif [ "$_ko" = "another administrators value" ]; then
+		ok "a value another administrator put there while the run was going is left alone"
+	else
+		no "the value another administrator put there is '${_ko:-gone}'"
+	fi
+	# the hand-over of the copy to the owner, on its own: the function of the rc script, taken out of it
+	sed -n '/^own_run()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/own_run.sh"
+	if [ -s "$T/own_run.sh" ]; then
+		. "$T/own_run.sh"
+		nvidia_native_tools_testboot_owner=$(id -un)
+		# a run directory that is a link in its place: the directory it points at must not be touched
+		mkdir -p "$T/own-target"; chmod 0700 "$T/own-target"
+		ln -s "$T/own-target" "$T/own-link"
+		own_run "$T/own-link" "1:2" > "$T/own-link.out" 2>&1
+		[ "$(stat -f %Lp "$T/own-target")" = 700 ] && ok "own_run: a run directory that is a link is not touched" || no "own_run: the directory the link points at is mode $(stat -f %Lp "$T/own-target")"
+		# a file with more than one link is not given away: it is a file the owner could have planted
+		printf 'planted\n' > "$T/own-sentinel"; chmod 0644 "$T/own-sentinel"
+		mkdir -p "$T/own-dir"; printf 'x\n' > "$T/own-dir/f"; ln "$T/own-sentinel" "$T/own-dir/hard"
+		own_run "$T/own-dir" "$(stat -f '%d:%i' "$T/own-dir")" > "$T/own-dir.out" 2>&1
+		[ "$(stat -f %Lp "$T/own-sentinel")" = 644 ] && ok "own_run: a file with more than one link is left alone" || no "own_run: the planted link was given away: the sentinel is mode $(stat -f %Lp "$T/own-sentinel")"
+		[ "$(stat -f %Lp "$T/own-dir/f")" = 600 ] && ok "own_run: the files of the run are 0600" || no "own_run: the file of the run is mode $(stat -f %Lp "$T/own-dir/f")"
+		[ "$(stat -f %Lp "$T/own-dir")" = 700 ] && ok "own_run: the run directory is 0700" || no "own_run: the run directory is mode $(stat -f %Lp "$T/own-dir")"
+		# a chown that fails: the message names the directory, and the run stays as it is
+		mkdir -m 0700 "$T/own-fail"; printf 'x\n' > "$T/own-fail/f"
+		nvidia_native_tools_testboot_owner=nosuchuserhere
+		own_run "$T/own-fail" "$(stat -f '%d:%i' "$T/own-fail")" > "$T/own-fail.out" 2>&1
+		grep -q "the run directory $T/own-fail could not be given to nosuchuserhere" "$T/own-fail.out" \
+		    && ok "own_run: a failed chown says which directory could not be given" \
+		    || no "own_run: the failed chown is not reported with the directory: $(cat "$T/own-fail.out")"
+		[ "$(stat -f %Lp "$T/own-fail")" = 700 ] && ok "own_run: a failed chown leaves the run directory as it was" || no "own_run: the run directory is mode $(stat -f %Lp "$T/own-fail")"
+		nvidia_native_tools_testboot_owner=$(id -un)
+	else
+		no "own_run: the function of the rc script could not be read"
 	fi
 	# a copy-out path with a symbolic link in it is refused; the run stays in the boot environment
 	mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$T/linked"
@@ -724,13 +2073,24 @@ EOF
 	RUN3=$(rcrun "$T/work3" "$T/copyout3" "$T/return-bad")
 	reap_stub_children
 	grep -q 'bectl activate failed' "$T/copyout3/$(basename "$RUN3")/testboot-return.txt" 2> /dev/null && ok "rc one-shot: a failed return is recorded in the copy-out" || no "rc one-shot: the failed return is not in the copy-out"
+	# the chown of the copy fails: the log says which directory could not be given, and the run stays as it is
+	echo > "$T/loaded"
+	RC_CHOWN_FAIL=1; export RC_CHOWN_FAIL
+	RUN3b=$(rcrun "$T/work3b" "$T/copyout3b" "$T/return")
+	unset RC_CHOWN_FAIL
+	reap_stub_children
+	_c3b=$T/copyout3b/$(basename "$RUN3b")
+	grep -q "the run directory $_c3b could not be given to kitowner" "$RUN3b/rc.log" 2> /dev/null \
+	    && ok "rc one-shot: a failed chown of the copy says which directory could not be given" \
+	    || no "rc one-shot: the failed chown is not reported with the directory: $(grep 'could not be given' "$RUN3b/rc.log" 2> /dev/null)"
+	[ "$(stat -f %Lp "$_c3b" 2> /dev/null)" = 700 ] && ok "rc one-shot: a failed chown leaves the copy as it was" || no "rc one-shot: the copy is mode $(stat -f %Lp "$_c3b" 2> /dev/null)"
 	# a module that does not load: the rows after it are not-run
 	mkdir -p "$T/kfail"; printf '#!/bin/sh\necho "kldload: cannot load $1" >&2\nexit 1\n' > "$T/kfail/kldload"; chmod 0755 "$T/kfail/kldload"
 	echo > "$T/loaded"
 	RUN4=$(rcrun "$T/work4" "$T/copyout4" "$T/return" "$T/kfail")
 	reap_stub_children
 	_bad=
-	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module; do
+	for _r in gpu-node root-open gpu-verify nvidiactl-open modeset-open nvrm-info nvrm-info-native nvrm-info-no-new-module cuda-mem nvrm-s2-memory nvrm-s3-channel nvrm-s4-launch nvk-nvrm-vulkan; do
 		[ "$(st "$_r" "$RUN4")" = not-run ] || _bad="$_bad $_r=$(st "$_r" "$RUN4")"
 	done
 	[ -z "$_bad" ] && ok "rc one-shot: after a failed load every later row is not-run" || no "rc one-shot: after a failed load:$_bad"
@@ -791,6 +2151,28 @@ EOF
 	grep -q '"row":"deadman-cancel","status":"fail","detail":"dead-man pid .* is no longer a shutdown owned by uid .*; killed nothing"' "$RUNG/results.jsonl" \
 	    && ok "cancellation of an already-gone pid says so and kills nothing" || no "cancellation of an already-gone pid did not produce the refusal row"
 	reap_stub_children
+	# A pid with a leading zero is not the pid it looks like: the shell's ps reads "08" as the pid 8, so the dead-man
+	# would be confirmed (and another process killed) on a pid the caller never named.  The stub ps answers for every
+	# pid, so only the check itself can refuse one.
+	mkdir -p "$T/psstub"
+	printf '#!/bin/sh\necho "$(id -u)shutdown"\n' > "$T/psstub/ps"
+	chmod 0755 "$T/psstub/ps"
+	sed -n '/^dm_confirm[[:space:]]*()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/dm_confirm.fn"
+	[ -s "$T/dm_confirm.fn" ] && ok "the dead-man pid confirmation is in the rc script" || no "dm_confirm is missing from the rc script"
+	sh -c 'PATH="$1:$PATH"; . "$2"; dm_confirm "$3" "$4"' dm "$T/psstub" "$T/dm_confirm.fn" 12345 "$(id -u)"
+	[ $? -eq 0 ] && ok "the dead-man confirms a plain pid (control: the stub and the check agree)" || no "the dead-man refused the plain pid 12345: the stub or the check is wrong"
+	for _p in 08 09 010 0; do
+		sh -c 'PATH="$1:$PATH"; . "$2"; dm_confirm "$3" "$4"' dm "$T/psstub" "$T/dm_confirm.fn" "$_p" "$(id -u)"
+		[ $? -ne 0 ] && ok "the dead-man confirms no pid with a leading zero ('$_p')" || no "the dead-man confirmed the pid '$_p': the shell's ps reads it as another pid"
+	done
+	# the dead-man minutes refuse a leading zero as well (that check was already there): the row fails, the run ends
+	# and the return to the safe boot environment is called
+	RC_EXTRA="nvidia_native_tools_testboot_deadman=08"
+	RUND=$(rcrun "$T/work-dm08" "$T/copyout-dm08" "$T/return")
+	RC_EXTRA=
+	reap_stub_children
+	_d=$(rowf "$RUND/summary.json" deadman detail 2> /dev/null)
+	[ "$(st deadman "$RUND")" = fail ] && printf '%s' "$_d" | grep -q 'not a positive number of minutes' && [ "$(st done "$RUND")" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "rc one-shot: a dead-man value with a leading zero ('08') fails the deadman row; the run ends and the return is called" || no "rc one-shot: the dead-man value '08': deadman '$(st deadman "$RUND")' $_d, done '$(st done "$RUND")', returned '$(cat "$T/returned" 2> /dev/null)'"
 
 	# G3: replace the sole real-path literal in a copy, then run that copy as non-root with no override.
 	RC_G3=$T/rc-g3-sentinel
@@ -955,14 +2337,387 @@ EOF
 	else
 		ok "control: comments, the allowlisted lines and row/echo/printf messages that hold the word shutdown are not flagged"
 	fi
+
+# --- the uvm rows (Track #2362, #2363): a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
+# its three rows run, and it is unloaded again --------------------------------------------------------------------
+mkuvm() {	# mkuvm <dir> <nvidia-uvm.ko to stage>: the three uvm-bsd programs as FreeBSD ELF stand-ins, and the hash list
+	rm -rf "$1"; mkdir -p "$1/src"
+	cat > "$1/src/ioctl.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+	const char *m = getenv("FAKE_UVM");
+	if (m != NULL && strcmp(m, "ioctl-hang") == 0) sleep(60);
+	if (m != NULL && strcmp(m, "ioctl-fail") == 0) { puts("FAIL ioctl.c:1: a check failed"); puts("uvm_ioctl_test: 3 passed, 1 failed"); return 1; }
+	puts("uvm_ioctl_test: 7 passed, 0 failed");
+	return 0;
+}
+EOF
+	cat > "$1/src/probe.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+	const char *m = getenv("FAKE_UVM");
+	int i;
+	printf("{\"args\":\"");
+	for (i = 1; i < argc; i++) printf("%s ", argv[i]);
+	puts("\"}");
+	puts("{\"row\":\"stranger\",\"ok\":true,\"expected\":\"refused\",\"refusal\":true}");
+	if (m == NULL || strcmp(m, "probe-nopos") != 0)
+		puts("{\"row\":\"owner\",\"ok\":true,\"expected\":\"not refused\",\"refusal\":false}");
+	if (m != NULL && strcmp(m, "probe-notok") == 0) puts("{\"row\":\"x\",\"ok\":false}");
+	puts("{\"summary\":true}");
+	return 0;
+}
+EOF
+	cat > "$1/src/race.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+	const char *m = getenv("FAKE_UVM");
+	int n, i;
+	printf("{\"args\":\"");
+	for (i = 1; i < argc; i++) printf("%s ", argv[i]);
+	puts("\"}");
+	if (m != NULL && strcmp(m, "race-hang") == 0) sleep(60);
+	for (n = 1; n <= 5; n++)
+		printf("{\"schema\":\"uvm-owner-race/1\",\"loop\":%d,\"what\":\"w%d\",\"iterations_a\":10,\"iterations_b\":10,\"open_failed\":0,\"failed\":false,\"vacuous\":%s}\n",
+		    n, n, (m != NULL && strcmp(m, "race-vacuous") == 0 && n == 3) ? "true" : "false");
+	return 0;
+}
+EOF
+	cc -o "$1/uvm_ioctl_test" "$1/src/ioctl.c" && cc -o "$1/uvm_owner_probe" "$1/src/probe.c" && cc -o "$1/uvm_owner_race" "$1/src/race.c" || return 1
+	rm -rf "$1/src"
+	: > "$1/SHA256.txt"
+	for _uf in uvm_ioctl_test uvm_owner_probe uvm_owner_race; do printf 'SHA256 (%s) = %s\n' "$_uf" "$(sha256 -q "$1/$_uf")" >> "$1/SHA256.txt"; done
+	if [ -n "${2:-}" ]; then cp "$2" "$1/nvidia-uvm.ko"; chmod u+w "$1/nvidia-uvm.ko"; printf 'SHA256 (nvidia-uvm.ko) = %s\n' "$(sha256 -q "$1/nvidia-uvm.ko")" >> "$1/SHA256.txt"; fi
+}
+UVMT=$T/uvm-tests
+if mkuvm "$UVMT" "$STAGE/nvidia.ko"; then
+	_u=$(guard_uvm_stage "$UVMT"); _us=$?
+	[ "$_us" = 0 ] && [ "$(printf '%s\n' "$_u" | grep -c .)" = 4 ] && ok "guard_uvm_stage: the module and the three programs, each equal to its hash, pass and are listed" || no "guard_uvm_stage: the good directory gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad1"; printf 'x' >> "$T/uvm-bad1/uvm_owner_race"
+	_u=$(guard_uvm_stage "$T/uvm-bad1"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'uvm_owner_race differs from the list' && ok "guard_uvm_stage: a program that differs from its hash fails and is named" || no "guard_uvm_stage: the changed program gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad2"; rm "$T/uvm-bad2/uvm_owner_probe"
+	_u=$(guard_uvm_stage "$T/uvm-bad2"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'missing .*uvm_owner_probe' && ok "guard_uvm_stage: a listed program that is missing fails" || no "guard_uvm_stage: the missing program gave $_us: $_u"
+	cp -R "$UVMT" "$T/uvm-bad3"; grep -v 'nvidia-uvm.ko' "$T/uvm-bad3/SHA256.txt" > "$T/uvm-bad3/x"; mv "$T/uvm-bad3/x" "$T/uvm-bad3/SHA256.txt"
+	_u=$(guard_uvm_stage "$T/uvm-bad3"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'does not list nvidia-uvm.ko' && ok "guard_uvm_stage: a list without the module fails" || no "guard_uvm_stage: the short list gave $_us: $_u"
+
+	# make-be.sh: a native module with its programs is staged (and has no static rows); the refusals
+	_UB=$T/uvm-be; _UBK=$T/native-uvm.ko; cp "$STAGE/nvidia.ko" "$_UBK"
+	mkclone "$T/clone-uvm/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$UVMT" -D 20990110 > "$T/mb-uvm.out" 2>&1
+	expect_msg 0 $? "make-be.sh: a native nvidia-uvm.ko with its test programs is accepted" "$(tail -3 "$T/mb-uvm.out")"
+	_R2=$T/clone-uvm/root; _M2=$_R2/boot/modules.nvnative-test/uvm
+	for _uf in nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race SHA256.txt; do
+		[ -f "$_M2/$_uf" ] && ok "make-be.sh: uvm/$_uf is installed" || no "make-be.sh: uvm/$_uf is not installed"
+	done
+	cmp -s "$_UBK" "$_M2/nvidia-uvm.ko" && ok "make-be.sh: the installed nvidia-uvm.ko is the one given with -u" || no "make-be.sh: uvm/nvidia-uvm.ko differs from -u"
+	for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+		[ ! -e "$_R2/usr/local/share/nvidia-native-tools-test/static-rows/$_r" ] && ok "make-be.sh: a native module leaves no static row for $_r (the boot runs it)" || no "make-be.sh: a static row for $_r exists although the module is native"
+	done
+	[ -f "$_R2/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" ] && ok "make-be.sh: the PRIME row stays a static row" || no "make-be.sh: no static row for prime-import"
+	grep -q '^uvm rows: ' "$T/mb-uvm.out" && ok "make-be.sh says that the uvm rows run at boot" || no "make-be.sh does not say that the uvm rows run at boot"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm.out" 2>&1
+	_cbf=$(grep '^FAIL' "$T/cb-uvm.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
+	[ -z "$_cbf" ] && ok "check-be.sh: a clone with a native uvm/ passes every check but the commit comparison" || no "check-be.sh on the clone with uvm/: $_cbf"
+	grep -q '^ok   uvm/ holds the module, the three programs and the list' "$T/cb-uvm.out" && grep -q '^ok   row uvm-owner-race runs at boot' "$T/cb-uvm.out" && ok "check-be.sh: uvm/ and the missing static rows are checked" || no "check-be.sh did not check uvm/: $(grep uvm "$T/cb-uvm.out" | head -3)"
+	# a Linux-dependent module in uvm/ is a FAIL; so is a changed program, an extra file, a symbolic link
+	mkdir -p "$T/uvm-stubs-linux"
+	cat > "$T/uvm-stubs-linux/kldxref" <<'EOF'
+#!/bin/sh
+for _d do :; done
+for _k in "$_d"/*; do
+	_n=${_k##*/}; printf '  module %s\n    depends on kernel.\n' "${_n%.ko}"
+	case $_n in nvidia-uvm.ko) printf '    depends on linux64elf.\n' ;; esac
+done
+EOF
+	chmod 0755 "$T/uvm-stubs-linux/kldxref"
+	env NVNT_TEST_PATH="$T/uvm-stubs-linux" TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-linux.out" 2>&1
+	grep -q '^FAIL uvm/nvidia-uvm.ko depends on .*linux64elf' "$T/cb-uvm-linux.out" && ok "check-be.sh: a Linux-dependent nvidia-uvm.ko in uvm/ is a FAIL" || no "check-be.sh did not FAIL on a Linux-dependent nvidia-uvm.ko: $(grep -i 'uvm' "$T/cb-uvm-linux.out" | head -3)"
+	chmod u+w "$_M2" "$_M2"/*; printf 'x' >> "$_M2/uvm_owner_race"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-hash.out" 2>&1
+	grep -q '^FAIL uvm/: .*uvm_owner_race differs from the list' "$T/cb-uvm-hash.out" && ok "check-be.sh: a changed uvm program is a FAIL" || no "check-be.sh did not FAIL on a changed uvm program"
+	cp "$UVMT/uvm_owner_race" "$_M2/uvm_owner_race"; : > "$_M2/extra"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_R2" -U -s "$SHAFILE" > "$T/cb-uvm-extra.out" 2>&1
+	grep -q '^FAIL uvm/ does not hold exactly' "$T/cb-uvm-extra.out" && ok "check-be.sh: an extra file in uvm/ is a FAIL" || no "check-be.sh did not FAIL on an extra file in uvm/"
+	rm -f "$_M2/extra"
+
+	# make-be.sh refusals: a native module without its programs, programs without a native module, a Linux module
+	# with programs, a program that differs from its hash, a program that is missing
+	mkclone "$T/clone-uvm2/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -D 20990111 > "$T/mb-uvm2.out" 2>&1
+	expect 1 $? "make-be.sh refuses a native nvidia-uvm.ko without -t"
+	grep -q 'need the uvm-bsd test programs' "$T/mb-uvm2.out" && ok "make-be.sh: the refusal of a native module without -t says what is missing" || no "make-be.sh: the refusal text is $(cat "$T/mb-uvm2.out" | tail -2)"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -t "$UVMT" -D 20990111 > "$T/mb-uvm3.out" 2>&1
+	expect 2 $? "make-be.sh refuses -t without -u"
+	[ -f "$T/synthetic-uvm.ko" ] || no "the Linux-dependent control module of the earlier test is missing"
+	mkclone "$T/clone-uvm3/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm3/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 NVNT_TEST_PATH="$T/classify-stub" GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$T/synthetic-uvm.ko" -t "$UVMT" -D 20990112 > "$T/mb-uvm4.out" 2>&1
+	expect 1 $? "make-be.sh refuses -t with a Linux-dependent nvidia-uvm.ko (it is never installed)"
+	grep -q 'needs-linux' "$T/mb-uvm4.out" && ok "make-be.sh: the refusal names the status needs-linux" || no "make-be.sh: refusal text is $(tail -2 "$T/mb-uvm4.out")"
+	grep -q 'drop -t' "$T/mb-uvm4.out" && ok "make-be.sh: the -t refusal says to drop -t or pass a native module" || no "make-be.sh: the -t refusal does not say what to do: $(tail -2 "$T/mb-uvm4.out")"
+	mkclone "$T/clone-uvm5/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm5/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -d "$_UBK" -D 20990114 > "$T/mb-uvm7.out" 2>&1
+	[ "$(head -1 "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" 2> /dev/null)" = not-available ] && grep -q 'no PRIME row' "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" && ok "make-be.sh: a native -d module gives the PRIME row not-available (never the status native)" || no "make-be.sh: the PRIME row of a native -d module is $(head -1 "$T/clone-uvm5/root/usr/local/share/nvidia-native-tools-test/static-rows/prime-import" 2> /dev/null)"
+	cp -R "$UVMT" "$T/uvm-bad4"; printf 'x' >> "$T/uvm-bad4/uvm_ioctl_test"
+	mkclone "$T/clone-uvm4/root"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm4/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$T/uvm-bad4" -D 20990113 > "$T/mb-uvm5.out" 2>&1
+	expect 1 $? "make-be.sh refuses a uvm test program that differs from its hash"
+	cp -R "$UVMT" "$T/uvm-bad5"; rm "$T/uvm-bad5/uvm_owner_probe"
+	env GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-uvm4/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -m "$STAGE" -u "$_UBK" -t "$T/uvm-bad5" -D 20990113 > "$T/mb-uvm6.out" 2>&1
+	expect 1 $? "make-be.sh refuses a missing uvm test program"
+	grep -q 'uvm_owner_probe is missing' "$T/mb-uvm6.out" && ok "make-be.sh: the missing program is named" || no "make-be.sh: refusal text is $(tail -2 "$T/mb-uvm6.out")"
+
+	# the one-shot with uvm/ staged, run in the foreground with stubbed system commands
+	mkdir -p "$T/uvm-stubs"
+	cat > "$T/uvm-stubs/kldunload" <<EOF
+#!/bin/sh
+echo "\$*" >> "$T/kldunload.log"
+grep -vx "\$1" "$T/loaded" > "$T/loaded.new"; mv "$T/loaded.new" "$T/loaded"
+EOF
+	cat > "$T/uvm-stubs/chroot" <<'EOF'
+#!/bin/sh
+# the stand-in of chroot(8) -u nobody -g GID / prog: the host test is not root, so it runs the program as it is
+echo "$*" >> "$CHROOT_ARGS"
+while [ "$#" -gt 0 ]; do case $1 in -u | -g) shift 2 ;; /) shift; break ;; *) break ;; esac; done
+exec "$@"
+EOF
+	# kldstat as the kernel prints it: the file and, below it, the module record of the same module
+	cat > "$T/uvm-stubs/kldstat" <<EOF
+#!/bin/sh
+if [ "\$*" = "-v" ]; then
+	"$S/kldstat" -v
+	if grep -qx nvidia-uvm "$T/loaded"; then echo "                1 nvidia_uvm"; fi
+	exit 0
+fi
+exec "$S/kldstat" "\$@"
+EOF
+	# stat(1) for the RM node: the group of the fake node is FAKE_NODE_GROUP ("gid,name", default 44,video), whatever /dev/null has
+	cat > "$T/uvm-stubs/stat" <<'EOF'
+#!/bin/sh
+for _a do :; done
+case $_a in */nvidiactl) [ -e "$_a" ] && { echo "${FAKE_NODE_GROUP:-44,video}" | tr , ' '; exit 0; } ;; esac
+exec /usr/bin/stat "$@"
+EOF
+	cat > "$T/uvm-stubs/timeout" <<'TMEOF'
+#!/bin/sh
+# records what reaches timeout(1) (the real one runs): the test reads the deadline each program was given
+echo "$*" >> "$TIMEOUT_LOG"
+exec /usr/bin/timeout "$@"
+TMEOF
+	TIMEOUT_LOG=$T/timeout.log; export TIMEOUT_LOG
+	CHROOT_ARGS=$T/chroot.args; export CHROOT_ARGS
+	chmod 0755 "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/kldstat" "$T/uvm-stubs/stat" "$T/uvm-stubs/timeout"
+	uvmrun() {	# uvmrun <name> <FAKE_UVM mode or -> <mods dir> [extra rc variables]: one run; sets URUN to the run directory
+		: > "$T/loaded"; : > "$T/kldunload.log"; : > "$T/chroot.args"; : > "$T/timeout.log"; rm -f "$T/returned"
+		ln -sf /dev/null "$T/dev/nvidia-uvm"
+		RC_EXTRA="FAKE_UVM=${2:--} nvidia_native_tools_testboot_mods=$3 ${4:-}"
+		RC_OWNER=kitowner
+		URUN=$(rcrun "$T/work-$1" "$T/copyout-$1" "$T/return" "${5:-$T/uvm-stubs}")
+		RC_EXTRA=
+		reap_stub_children
+	}
+	ust() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$URUN/summary.json" "$1" 2> /dev/null; }
+	_UM=$T/mods-uvm; rm -rf "$_UM"; cp -R "$T/mods" "$_UM"; mkdir "$_UM/uvm"; cp "$UVMT"/nvidia-uvm.ko "$UVMT"/uvm_ioctl_test "$UVMT"/uvm_owner_probe "$UVMT"/uvm_owner_race "$UVMT"/SHA256.txt "$_UM/uvm/"
+	uvmrun good - "$_UM"
+	if [ -z "$URUN" ]; then no "the uvm one-shot made no run directory: $(cat "$T/work-good.out")"; else
+		for _p in uvm-node-group:pass ko-native-nvidia-uvm:pass load-nvidia-uvm:pass uvm-node:pass env-uvm-loaded:pass env-uvm-delta:pass uvm-ioctl-suite:pass uvm-owner-probe:pass uvm-owner-race:pass uvm-leftovers:pass uvm-unload:pass env-uvm-unloaded-delta:pass env-after-delta:pass done:info; do
+			_r=${_p%%:*}; _w=${_p#*:}; _g=$(ust "$_r")
+			[ "$_g" = "$_w" ] && ok "uvm one-shot: row $_r is $_w" || no "uvm one-shot: row $_r is '${_g:-missing}', wanted $_w ($(grep "\"row\":\"$_r\"" "$URUN/results.jsonl" | tail -1 | cut -c1-240))"
+		done
+		_ln() { grep -n "\"row\":\"$1\"" "$URUN/results.jsonl" | head -1 | cut -d: -f1; }
+		[ "$(_ln load-nvidia-modeset)" -lt "$(_ln load-nvidia-uvm)" ] && [ "$(_ln load-nvidia-uvm)" -lt "$(_ln uvm-ioctl-suite)" ] && [ "$(_ln uvm-owner-race)" -lt "$(_ln uvm-unload)" ] && ok "uvm one-shot: nvidia-uvm.ko is loaded after nvidia-modeset.ko, the rows run, then it is unloaded" || no "uvm one-shot: the order of the load, the rows and the unload is wrong"
+		_ng=44
+		grep -q -- "-u nobody -g $_ng /" "$T/chroot.args" && grep -q -- "-g $_ng " "$URUN/uvm-owner-probe.out" && grep -q -- "-g $_ng " "$URUN/uvm-owner-race.out" && ok "uvm one-shot: the ioctl suite, the probe and the race loops are given the group of the RM nodes ($_ng), read from the node" || no "uvm one-shot: the node group $_ng is not passed: chroot '$(cat "$T/chroot.args")', probe '$(head -1 "$URUN/uvm-owner-probe.out")'"
+		grep -q 'nvidia_uvm' "$URUN/env-uvm-loaded.kldstat" && ok "uvm one-shot: the listing holds the file and the module record of nvidia-uvm (the delta compares them as one module)" || no "uvm one-shot: the kldstat stub printed no module record"
+		[ "$(cat "$T/kldunload.log")" = "nvidia-uvm" ] && ok "uvm one-shot: the only module unloaded is nvidia-uvm" || no "uvm one-shot: kldunload calls: $(cat "$T/kldunload.log")"
+		grep -q 'nvidia-uvm' "$T/loaded" && no "uvm one-shot: nvidia-uvm is still loaded at the end" || ok "uvm one-shot: nvidia-uvm is not loaded at the end"
+		[ -f "$URUN/uvm-ioctl-suite.execs" ] && [ -f "$URUN/uvm-owner-probe.execs" ] && grep -q '/uvm/uvm_ioctl_test is a FreeBSD-branded ELF' "$URUN/uvm-ioctl-suite.execs" && ok "uvm one-shot: the ioctl suite and the probe are traced (the exec check saw the program)" || no "uvm one-shot: no exec record of the ioctl suite"
+		grep -q '"row":"uvm-ioctl-suite","status":"pass"' "$URUN/results.jsonl" && [ ! -e "$T/kitroot/static-rows/uvm-ioctl-suite.used" ] && ok "uvm one-shot: the uvm rows come from the run, not from a static row" || no "uvm one-shot: static row used"
+	fi
+	# a failing program fails its row only; the module is still unloaded
+	for _c in "ioctl-fail:uvm-ioctl-suite:1 check(s) failed" "probe-nopos:uvm-owner-probe:no positive owner row" "probe-notok:uvm-owner-probe:not ok" "race-vacuous:uvm-owner-race:loop 3 did too little"; do
+		_m=${_c%%:*}; _rest=${_c#*:}; _r=${_rest%%:*}; _pat=${_rest#*:}
+		uvmrun "f-$_m" "$_m" "$_UM"
+		_g=$(ust "$_r"); _d=$(rowf "$URUN/summary.json" "$_r" detail)
+		[ "$_g" = fail ] && printf '%s' "$_d" | grep -q "$_pat" && ok "uvm one-shot: $_m fails row $_r with its reason" || no "uvm one-shot: $_m gave $_r '$_g': $_d"
+		[ "$(ust uvm-unload)" = pass ] && [ "$(ust done)" = info ] && ok "uvm one-shot: after $_m the module is unloaded and the run completes" || no "uvm one-shot: after $_m the run did not unload or complete"
+	done
+	# the group of the RM nodes cannot be read (no nvidiactl): the rows are not run, the module is not loaded
+	rm -rf "$T/dev-nogrp"; mkdir -p "$T/dev-nogrp"; ln -s /dev/null "$T/dev-nogrp/nvidia1"; ln -s /dev/null "$T/dev-nogrp/nvidia-modeset"; ln -s /dev/null "$T/dev-nogrp/nvidia-uvm"
+	uvmrun nogrp - "$_UM" "nvidia_native_tools_testboot_devdir=$T/dev-nogrp"
+	[ "$(ust uvm-node-group)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: an unreadable node group fails uvm-node-group and runs no uvm row" || no "uvm one-shot: no node group: '$(ust uvm-node-group)' ioctl '$(ust uvm-ioctl-suite)'"
+	# the group of the RM nodes is refused when it is gid 0 / wheel (the privileged groups), and when it is not one the
+	# administrator expects; nothing is loaded and no uvm row runs; a group in the expected set is accepted
+	for _c in "0,wheel:privileged" "5,operator:privileged" "9,kmem:privileged" "200,gpu:not in the expected set"; do
+		_gv=${_c%%:*}; _gp=${_c#*:}
+		uvmrun "grp-${_gv%%,*}" "-" "$_UM" "FAKE_NODE_GROUP=$_gv"
+		_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+		[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q "$_gp" && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: the node group '$_gv' fails closed ($_gp): no uvm row runs, nothing is loaded" || no "uvm one-shot: the node group '$_gv': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)'"
+	done
+	uvmrun grp2 - "$_UM" "FAKE_NODE_GROUP=200,gpu nvidia_native_tools_testboot_node_groups=video,gpu"
+	[ "$(ust uvm-node-group)" = pass ] && [ "$(ust uvm-ioctl-suite)" = pass ] && ok "uvm one-shot: a group named in nvidia_native_tools_testboot_node_groups is accepted" || no "uvm one-shot: the expected group 'gpu' gave '$(ust uvm-node-group)' / ioctl '$(ust uvm-ioctl-suite)'"
+	uvmrun grp3 - "$_UM" "FAKE_NODE_GROUP=200,gpu nvidia_native_tools_testboot_node_groups=video,200"
+	[ "$(ust uvm-node-group)" = pass ] && ok "uvm one-shot: an expected group can be named by its number" || no "uvm one-shot: the group given by number gave '$(ust uvm-node-group)'"
+	# a group number with a leading zero is refused before it is used: "00" is gid 0 (the privileged group) written in
+	# another way, and the rule that refuses gid 0 compares the number as it is, so it would not see it.  The row says
+	# what the number is (the privileged group) and where the administrator changes it (hw.nvidia.gpu_gid), and it does
+	# not call the group an unknown value: it is known, it is just written in a way the kit cannot use.  The group is
+	# read, so the node exists; nothing is loaded and no uvm row runs, and the run goes on to the return.
+	uvmrun grp-lz - "$_UM" "FAKE_NODE_GROUP=00,gpu nvidia_native_tools_testboot_node_groups=video,gpu"
+	_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+	[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'privileged' && printf '%s' "$_d" | grep -q 'hw.nvidia.gpu_gid' && ! printf '%s' "$_d" | grep -q 'unknown value' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a node group with a leading zero ('00') is refused: the row names the privileged group and hw.nvidia.gpu_gid, no uvm row runs, nothing is loaded, no test user is given the group, and the run ends with the return" || no "uvm one-shot: the node group '00,gpu': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', loaded $(cat "$T/loaded")"
+	# a group that is not a number at all is refused the same way
+	uvmrun grp-nan - "$_UM" "FAKE_NODE_GROUP=gpu,video nvidia_native_tools_testboot_node_groups=video"
+	_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+	[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'is not a number' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: a node group that is not a number ('gpu') is refused: no uvm row runs, nothing is loaded" || no "uvm one-shot: the node group 'gpu,video': '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	# a privileged group is refused by its own rule even when the administrator names it in _node_groups: the allow-list
+	# would accept it, so this is the case where the privileged rule is the only guard
+	for _c in "0,wheel:video,wheel" "5,operator:video,operator" "2,kmem:video,kmem" "3,sys:video,3" "4,tty:tty"; do
+		_gv=${_c%%:*}; _gl=${_c#*:}
+		uvmrun "grpp-${_gv%%,*}" "-" "$_UM" "FAKE_NODE_GROUP=$_gv nvidia_native_tools_testboot_node_groups=$_gl"
+		_d=$(rowf "$URUN/summary.json" uvm-node-group detail)
+		[ "$(ust uvm-node-group)" = fail ] && printf '%s' "$_d" | grep -q 'privileged group' && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: the privileged group '$_gv' is refused although _node_groups names it ($_gl): nothing is loaded, no uvm row runs" || no "uvm one-shot: the privileged group '$_gv' with _node_groups=$_gl: '$(ust uvm-node-group)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	done
+	# a value that is not a number in the deadline arithmetic fails the race row (a bad race duration: that row only; a bad
+	# probe deadline: every row that would run a program, see the pt loop above): the shell survives, the run ends, the
+	# return to the safe boot environment is called.  A value that is not a number, a value that is out of range and a
+	# value with a leading zero are three faults, and the row says which one it is.  A value that is not a number at all
+	# is not a number with a leading zero: "08x" stays invalid when the zero is taken away, so the row must not tell
+	# the operator to write it without one.
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=20s" "nvidia_native_tools_testboot_probe_timeout=abc" "nvidia_native_tools_testboot_uvm_race_seconds=" \
+	    "nvidia_native_tools_testboot_uvm_race_seconds=08x" "nvidia_native_tools_testboot_probe_timeout=08s"; do
+		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is not a number' && ! printf '%s' "$_d" | grep -q 'has a leading zero' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=0" "nvidia_native_tools_testboot_uvm_race_seconds=99999999" "nvidia_native_tools_testboot_probe_timeout=0"; do
+		uvmrun "num-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	# a value with more digits than the range has is out of range, and it is refused before the shell's integer
+	# comparison sees it: that comparison answers "out of range" on the terminal and writes a diagnostic, and the
+	# check is there to keep the return path whole.  The row says out of range and the run goes on to the return.
+	uvmrun num-big - "$_UM" "nvidia_native_tools_testboot_uvm_race_seconds=99999999999999999999"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'is out of range' && [ -s "$URUN/rc.log" ] && ! grep -q ': out of range' "$URUN/rc.log" && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a 20-digit race value fails the race row as out of range, without an integer diagnostic, and the return is called" || no "uvm one-shot: a 20-digit race value: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', the run said: $(grep ': out of range' "$T/work-num-big.out" 2> /dev/null | head -1)"
+	[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with a 20-digit race value the module is still unloaded" || no "uvm one-shot: with a 20-digit race value the unload is '$(ust uvm-unload)'"
+	# a number with a leading zero is refused by the same check, and it must be: the shell's arithmetic reads "08" as an
+	# octal constant, "08" is not a valid one, and the arithmetic then ends the shell (and with it the return to the
+	# safe boot environment); "010" is a valid octal constant but the wrong number (10 written as octal is 8).  The row
+	# fails, the run ends, the return is called: the shell is not ended.  The row says the value has a leading zero and
+	# does not call it out of range: "010" is a number and it is in range.  "00" is refused as well: it is a leading
+	# zero, and the zero itself is not a number of seconds.
+	for _c in "nvidia_native_tools_testboot_uvm_race_seconds=08" "nvidia_native_tools_testboot_uvm_race_seconds=09" "nvidia_native_tools_testboot_uvm_race_seconds=010" \
+	    "nvidia_native_tools_testboot_uvm_race_seconds=00" "nvidia_native_tools_testboot_probe_timeout=08" "nvidia_native_tools_testboot_probe_timeout=09" \
+	    "nvidia_native_tools_testboot_probe_timeout=010" "nvidia_native_tools_testboot_probe_timeout=00"; do
+		uvmrun "lz-$(printf %s "$_c" | tr -c 'A-Za-z0-9' _)" - "$_UM" "$_c"
+		_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+		[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'has a leading zero: write it without a leading zero' && ! printf '%s' "$_d" | grep -q 'is out of range' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: $_c fails the race row only; the run ends and the return is called" || no "uvm one-shot: $_c: race '$(ust uvm-owner-race)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)', summary $([ -f "$URUN/summary.json" ] && echo present || echo missing)"
+		[ "$(ust uvm-unload)" = pass ] && ok "uvm one-shot: with $_c the module is still unloaded" || no "uvm one-shot: with $_c the unload is '$(ust uvm-unload)'"
+	done
+	# the deadline (_probe_timeout) is validated ONCE and every program runs under the validated value only.  timeout(1)
+	# reads 0, 00, 0s, 0.0 and nan as "no limit", so a hanging program would hold the run, and the return to the safe boot
+	# environment, for ever.  For each of these values, and for -1, an empty value and a value above the bound, all three
+	# uvm rows fail and say the program is not started (the stand-in programs and chroot leave no trace: they never ran),
+	# the unload still runs under the default, the run ends, and the return is called.  The control is the same run with
+	# a good value, which starts every program (below, "num-ok").
+	uvmrun num-ok - "$_UM" "nvidia_native_tools_testboot_probe_timeout=30"
+	[ "$(ust uvm-ioctl-suite)" = pass ] && [ "$(ust uvm-owner-probe)" = pass ] && [ "$(ust uvm-owner-race)" = pass ] && [ -s "$T/chroot.args" ] && [ -e "$URUN/uvm-owner-probe.out" ] && grep -q -- '^-k 5 30 chroot .*uvm_ioctl_test' "$T/timeout.log" && grep -q -- '^-k 5 30 .*uvm_owner_probe' "$T/timeout.log" && grep -q -- '^-k 5 130 .*uvm_owner_race' "$T/timeout.log" && grep -q -- '^-k 5 30 kldunload nvidia-uvm$' "$T/timeout.log" && ! grep -q "FAIL BOOT_PROBE_TIMEOUT" "$URUN/nvrm-info/results.txt" && ok "uvm one-shot: with a good deadline (30) the three programs are started and pass, under timeout -k 5 30 (the race 5 x 20 + 30 = 130, the unload 30; control of the deadline tests)" || no "uvm one-shot: the control with a deadline of 30: ioctl '$(ust uvm-ioctl-suite)', probe '$(ust uvm-owner-probe)', race '$(ust uvm-owner-race)'"
+	_ptn=0
+	for _v in 0 00 0s 0.0 nan -1 '' 86401 9223372036854775808 18446744073709551617; do
+		_ptn=$((_ptn + 1))
+		uvmrun "pt$_ptn" - "$_UM" "nvidia_native_tools_testboot_probe_timeout=$_v"
+		_bad=
+		case $_v in 00) _pp='has a leading zero' ;; 0 | 86401 | 9223372036854775808 | 18446744073709551617) _pp='is out of range' ;; *) _pp='is not a number' ;; esac
+		for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+			_d=$(rowf "$URUN/summary.json" "$_r" detail)
+			[ "$(ust "$_r")" = fail ] && printf '%s' "$_d" | grep -qE "$_pp.*the program is not started" && [ ! -e "$URUN/$_r.out" ] || _bad="$_bad $_r('$(ust "$_r")': $_d)"
+		done
+		[ -z "$_bad" ] && [ ! -s "$T/chroot.args" ] && ok "uvm one-shot: a deadline of '$_v' fails the three uvm rows and none of the programs is started" || no "uvm one-shot: a deadline of '$_v':$_bad chroot '$(cat "$T/chroot.args")'"
+		[ -z "$(grep -v 'kldunload nvidia-uvm$' "$T/timeout.log")" ] && grep -q "FAIL BOOT_PROBE_TIMEOUT='invalid' is not a number" "$URUN/nvrm-info/results.txt" && [ "$(ust nvrm-info)" = fail ] && grep -q "^== .*nvidia_native_tools_testboot_probe_timeout" "$URUN/rc.log" && ok "uvm one-shot: with a deadline of '$_v' timeout(1) is called for nothing but the unload, and the nvrm-info probes are refused by their own check" || no "uvm one-shot: with a deadline of '$_v' timeout(1) was called with: $(grep -v 'kldunload nvidia-uvm$' "$T/timeout.log" | head -3 | tr '\n' ';'); nvrm-info: $(grep BOOT_PROBE_TIMEOUT "$URUN/nvrm-info/results.txt" | head -1)"
+		[ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: with a deadline of '$_v' the run ends and the return is called" || no "uvm one-shot: with a deadline of '$_v': done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+		[ "$(ust uvm-unload)" = pass ] && [ "$(cat "$T/kldunload.log")" = nvidia-uvm ] && grep -q -- '^-k 5 120 kldunload nvidia-uvm$' "$T/timeout.log" && rowf "$URUN/summary.json" uvm-unload detail | grep -q 'the default 120 s' && ok "uvm one-shot: with a deadline of '$_v' the module is still unloaded, under the default deadline (timeout -k 5 120)" || no "uvm one-shot: with a deadline of '$_v' the unload is '$(ust uvm-unload)'"
+	done
+	# the case the value is for: a program that never returns, with a deadline of no limit, must not hold the run
+	uvmrun pt-hang ioctl-hang "$_UM" "nvidia_native_tools_testboot_probe_timeout=0"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'the program is not started' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a hanging ioctl suite with a deadline of 0 is not started, and the run reaches the return" || no "uvm one-shot: the hanging ioctl suite with a deadline of 0: '$(ust uvm-ioctl-suite)' $_d, done '$(ust done)'"
+	# an unload that never returns is stopped at its own deadline: a failed row, then the run goes on to the return
+	rm -rf "$T/uvm-stubs-hang"; cp -R "$T/uvm-stubs" "$T/uvm-stubs-hang"
+	printf '#!/bin/sh\nexec sleep 60\n' > "$T/uvm-stubs-hang/kldunload"; chmod 0755 "$T/uvm-stubs-hang/kldunload"
+	uvmrun unl - "$_UM" "nvidia_native_tools_testboot_probe_timeout=2" "$T/uvm-stubs-hang"
+	_d=$(rowf "$URUN/summary.json" uvm-unload detail)
+	[ "$(ust uvm-unload)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 2 s' && [ "$(ust done)" = info ] && [ "$(cat "$T/returned" 2> /dev/null)" = "testboot-return cloudbsd-current" ] && ok "uvm one-shot: a hanging unload is stopped at its deadline, recorded as a fail, and the run goes on to the return" || no "uvm one-shot: the hanging unload: '$(ust uvm-unload)' $_d, done '$(ust done)', returned '$(cat "$T/returned" 2> /dev/null)'"
+	# a program that hangs is stopped at its deadline and its row says so
+	uvmrun hang "ioctl-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 2 s' && ok "uvm one-shot: a hanging ioctl suite is stopped at its deadline and the row says so" || no "uvm one-shot: the hang gave '$(ust uvm-ioctl-suite)': $_d"
+	uvmrun hang2 "race-hang" "$_UM" "nvidia_native_tools_testboot_probe_timeout=2 nvidia_native_tools_testboot_uvm_race_seconds=1"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'stopped after 7 s' && ok "uvm one-shot: hanging race loops are stopped after 5 x seconds + the deadline and the row says so" || no "uvm one-shot: the race hang gave '$(ust uvm-owner-race)': $_d"
+	# a missing test program is a failed row naming the file; the others still run; nothing crashes
+	_UM2=$T/mods-uvm-missing; rm -rf "$_UM2"; cp -R "$_UM" "$_UM2"; rm "$_UM2/uvm/uvm_owner_race"
+	uvmrun miss - "$_UM2"
+	_d=$(rowf "$URUN/summary.json" uvm-owner-race detail)
+	[ "$(ust uvm-owner-race)" = fail ] && printf '%s' "$_d" | grep -q 'uvm_owner_race is missing' && ok "uvm one-shot: a missing test program is a failed row that names it" || no "uvm one-shot: the missing program gave '$(ust uvm-owner-race)': $_d"
+	[ "$(ust uvm-ioctl-suite)" = pass ] && [ "$(ust uvm-owner-probe)" = pass ] && [ "$(ust uvm-unload)" = pass ] && [ "$(ust done)" = info ] && ok "uvm one-shot: with a program missing the other rows still run and the module is unloaded" || no "uvm one-shot: a missing program stopped the other rows"
+	# a changed program is a failed row (not run)
+	_UM3=$T/mods-uvm-hash; rm -rf "$_UM3"; cp -R "$_UM" "$_UM3"; printf 'x' >> "$_UM3/uvm/uvm_ioctl_test"
+	uvmrun hash - "$_UM3"
+	_d=$(rowf "$URUN/summary.json" uvm-ioctl-suite detail)
+	[ "$(ust uvm-ioctl-suite)" = fail ] && printf '%s' "$_d" | grep -q 'not the hash' && ok "uvm one-shot: a test program that is not its hash is a failed row" || no "uvm one-shot: the changed program gave '$(ust uvm-ioctl-suite)': $_d"
+	# a module that is not its hash is never loaded
+	_UM4=$T/mods-uvm-kohash; rm -rf "$_UM4"; cp -R "$_UM" "$_UM4"; chmod u+w "$_UM4/uvm/nvidia-uvm.ko"; printf 'x' >> "$_UM4/uvm/nvidia-uvm.ko"
+	uvmrun kohash - "$_UM4"
+	[ "$(ust load-nvidia-uvm)" = fail ] && [ "$(ust uvm-ioctl-suite)" = not-run ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: a module that is not its hash is not loaded, and its rows are not run" || no "uvm one-shot: the changed module: load '$(ust load-nvidia-uvm)', ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	# a Linux-dependent module that reaches the boot is refused: ko-native-nvidia-uvm fails, nothing is loaded
+	cp "$T/uvm-stubs/kldunload" "$T/uvm-stubs/chroot" "$T/uvm-stubs/stat" "$T/uvm-stubs/kldstat" "$T/uvm-stubs-linux/"
+	uvmrun linux - "$_UM" "" "$T/uvm-stubs-linux"
+	_d=$(rowf "$URUN/summary.json" ko-native-nvidia-uvm detail)
+	[ "$(ust ko-native-nvidia-uvm)" = fail ] && printf '%s' "$_d" | grep -q 'linux64elf' && ! grep -q 'nvidia-uvm' "$T/loaded" && [ "$(ust uvm-ioctl-suite)" = not-run ] && [ ! -s "$T/kldunload.log" ] && ok "uvm one-shot: a Linux-dependent nvidia-uvm.ko is refused at boot: never loaded, its rows not run, nothing unloaded" || no "uvm one-shot: the Linux-dependent module: ko-native '$(ust ko-native-nvidia-uvm)' $_d, ioctl '$(ust uvm-ioctl-suite)', loaded $(cat "$T/loaded")"
+	[ "$(ust done)" = info ] && ok "uvm one-shot: the run with a refused module still completes" || no "uvm one-shot: the refused module run did not complete"
+	# without uvm/ the three rows stay static rows, as before, and nothing is loaded or unloaded for them
+	uvmrun nouvm - "$T/mods"
+	[ "$(ust uvm-ioctl-suite)" = not-available ] && [ ! -s "$T/kldunload.log" ] && ! grep -q 'nvidia-uvm' "$T/loaded" && ok "uvm one-shot: without uvm/ the uvm rows are static rows and nothing is loaded or unloaded" || no "uvm one-shot: without uvm/ the ioctl row is '$(ust uvm-ioctl-suite)'"
+	# a module in an NVK stage list is refused (the .ko exemption is the uvm stage's only)
+	mknvk "$T/nvk-ko"; cp "$STAGE/nvidia.ko" "$T/nvk-ko/lib/evil.ko"; printf 'SHA256 (lib/evil.ko) = %s\n' "$(sha256 -q "$T/nvk-ko/lib/evil.ko")" >> "$T/nvk-ko/SHA256.txt"
+	_u=$(guard_nvk_stage "$T/nvk-ko"); _us=$?
+	[ "$_us" = 1 ] && printf '%s' "$_u" | grep -q 'is a module' && ok "guard_nvk_stage: a .ko in the NVK list is refused" || no "guard_nvk_stage: a .ko in the list gave $_us: $_u"
+else
+	no "mkuvm could not build the uvm stand-ins (cc)"
+fi
 fi
 
 # (g) static checks
 for _f in make-be.sh check-be.sh bare-shutdown-check.sh guard.sh nvidia_native_tools_testboot gpu-detect.sh testboot-return; do
 	sh -n "$KIT/$_f" && ok "$_f is valid sh" || no "$_f has a syntax error"
 done
+sh -n "$repo/tests/libnvrm/build-probes.sh" && ok "build-probes.sh is valid sh" || no "build-probes.sh has a syntax error"
 /usr/local/bin/python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], \"exec\")" "$KIT/summarize.py" 2> /dev/null && ok "summarize.py compiles" || no "summarize.py does not compile"
-grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+# the filter that allows the one unload of nvidia-uvm exempts that exact line only: an rc script that adds another unload, a
+# Linux load or a BE activation on the same line, or elsewhere, is still caught (the filter of check-be.sh, run on copies)
+rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
+rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (one unload of nvidia-uvm, nothing else)"
+for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia'; do
+	{ cat "$KIT/nvidia_native_tools_testboot"; printf '%s\n' "$_v"; } > "$T/rc-allow-copy"
+	rc_allow_filter "$T/rc-allow-copy" && ok "the allow filter catches an rc script with the line: $_v" || no "the allow filter lets through: $_v"
+done
+# the README states the rule of the guard, not the history of the change that made it
+grep -n '2026-11-23' "$repo/README.md" > /dev/null && no "the README tells the history of the guard instead of its rule" || ok "the README states the rule of the guard, not the history of the change"
 
 # G4: run the complete static contract on the real rc, not on either sentinel copy.
 if guard_static "$KIT/nvidia_native_tools_testboot" "$T/g4-static.out"; then
@@ -1012,14 +2767,27 @@ _bf=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" "$T" 2>&1); _bfrc=$?
 
 # the documented standalone run (no argument) works on a fresh checkout, which has no tmp/, and says so when it cannot
 _fc=$T/fresh-checkout
-mkdir -p "$_fc/tests/libnvrm" "$_fc/tests/data"
+mkdir -p "$_fc/tests/libnvrm" "$_fc/tests/data" "$_fc/lib/libnvrm"
 cp "$repo/tests/libnvrm/boot_fixture_test.sh" "$repo/tests/libnvrm/boot_compare.py" "$repo/tests/libnvrm/board-amp001.env" "$_fc/tests/libnvrm/"
 cp -R "$repo/tests/data/nvrm-info-boot-20261122T095018Z" "$_fc/tests/data/"
+# the chip family table: the boot fixture test translates the recorded family
+# value to the chip family this table gives for the classes of the capture
+cp "$repo/lib/libnvrm/nvrm_table.c" "$_fc/lib/libnvrm/"
 cp "$repo/SOURCES" "$_fc/"
 _fo=$(cd "$_fc" && sh tests/libnvrm/boot_fixture_test.sh 2>&1); _forc=$?
 [ "$_forc" = 0 ] && [ -d "$_fc/tmp" ] && printf '%s\n' "$_fo" | grep -q '^== boot_fixture_test: 0 failures' && ok "boot_fixture_test.sh with no argument on a checkout without tmp/ runs and exits 0" || no "boot_fixture_test.sh with no argument on a fresh checkout: rc=$_forc: $(printf '%s\n' "$_fo" | tail -2)"
 _fo=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" /dev/null/nope 2>&1); _forc=$?
 [ "$_forc" = 99 ] && printf '%s\n' "$_fo" | grep -q 'cannot create a scratch directory under /dev/null/nope' && ok "boot_fixture_test.sh: a scratch directory that cannot be made exits 99 with a message (not a failure count)" || no "boot_fixture_test.sh with an unusable scratch dir: rc=$_forc: $_fo"
+
+# make-be.sh's EXIT trap with a scratch directory the clone's umount has already emptied of its mount point: exit status
+# of the run is kept (0) and the scratch directory goes (it used to exit 1 and leave /var/run/nvnt.* behind)
+_cl=$T/cleanup-fn.sh
+sed -n '/^cleanup() {$/,/^}$/p' "$KIT/make-be.sh" > "$_cl"
+_sd=$T/cleanup-scratch; mkdir -p "$_sd"; : > "$_sd/devd-loaders.txt"; : > "$_sd/rc-offenders.txt"
+sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNTBASE=$2; MNT=$2/root; SR=$2/static-rows; trap cleanup EXIT; exit 0' sh "$_cl" "$_sd" > "$T/cleanup-run.out" 2>&1; _clrc=$?
+[ "$_clrc" = 0 ] && [ ! -e "$_sd" ] && ok "make-be.sh: the EXIT cleanup of a good run exits 0 and removes the scratch directory (mount point already gone)" || no "make-be.sh cleanup: rc=$_clrc, scratch left: $(ls "$_sd" 2>&1) $(cat "$T/cleanup-run.out")"
+sh -c 'set -eu; . "$1"; BE_MADE=1; BE_DONE=1; BE=x; BECTL=false; SCRATCH=$2; MNTBASE=$2; MNT=$2/root; SR=$2/static-rows; trap cleanup EXIT; exit 7' sh "$_cl" "$T/cleanup-scratch2" > "$T/cleanup-run2.out" 2>&1; _clrc=$?
+[ "$_clrc" = 7 ] && ok "make-be.sh: the EXIT cleanup keeps a failing run's exit status" || no "make-be.sh cleanup: a run that exits 7 left rc=$_clrc"
 
 echo "native_tools_kit_test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

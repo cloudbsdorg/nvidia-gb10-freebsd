@@ -81,6 +81,10 @@ set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
+# Pin the aarch64 path so these cases stay valid on amd64 hosts (Track #2475).
+GB10_TEST_HOOKS=1
+GB10_TEST_ARCH=aarch64
+export GB10_TEST_HOOKS GB10_TEST_ARCH
 
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCRIPT="$TESTSDIR/../scripts/build-shim.sh"
@@ -572,6 +576,33 @@ else
 fi
 t_case nvidia nvidia.ko nvidia NV_CORE_LINUX_COMPAT
 t_case nvidia-modeset nvidia-modeset.ko nvidia-modeset NVKMS_CORE_LINUX_COMPAT
+
+# (u) the linker the build pinned is a command-line variable of make: a
+# Makefile that sets LD itself (the line below does, as a make default
+# would) cannot replace it, so the module is linked with the pinned linker
+# and the record of what linked it names the linker that ran.  Without LD in
+# the environment nothing is passed.
+mkdir -p "$TREE/nvidia"
+printf 'LD= makefile-default-ld\n\nall: nvidia.ko\n\nnvidia.ko: fake.o\n\tcat fake.o > nvidia.ko\n\nfake.o:\n\techo "ld ${LD}" > fake.o\n\nclean:\n\trm -f fake.o nvidia.ko\n' \
+	> "$TREE/nvidia/Makefile"
+rm -f "$TREE/nvidia/.gb10-sysdir"
+rc=0
+GB10_WORK="$TESTROOT" SYSDIR="$SYSA" LD=/pinned/base/ld \
+	sh "$SCRIPT" "$TREE" "$LOG" >"$TESTROOT/out" 2>"$TESTROOT/err" || rc=$?
+if [ "$rc" -eq 0 ] && grep -q '^ld /pinned/base/ld$' "$TREE/nvidia/nvidia.ko"; then
+	ok "(u) the pinned linker reaches make as a command-line variable"
+else
+	fail "(u) the pinned linker: rc=$rc ko=$(cat "$TREE/nvidia/nvidia.ko" 2>/dev/null)"
+fi
+rm -f "$TREE/nvidia/.gb10-sysdir"
+rc=0
+env -u LD GB10_WORK="$TESTROOT" SYSDIR="$SYSA" \
+	sh "$SCRIPT" "$TREE" "$LOG" >"$TESTROOT/out" 2>"$TESTROOT/err" || rc=$?
+if [ "$rc" -eq 0 ] && grep -q '^ld makefile-default-ld$' "$TREE/nvidia/nvidia.ko"; then
+	ok "(u) with no pinned linker nothing is passed: the Makefile's own default stands"
+else
+	fail "(u) no pinned linker: rc=$rc ko=$(cat "$TREE/nvidia/nvidia.ko" 2>/dev/null)"
+fi
 
 echo "passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -gt 0 ]; then

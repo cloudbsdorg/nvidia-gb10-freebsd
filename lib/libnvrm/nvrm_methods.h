@@ -20,6 +20,41 @@
 #define NVRM_MTHD_SEM_EXECUTE	0x6c
 #define NVRM_MTHD_WFI		0x78
 
+/*
+ * The compute class methods a launch uses (the values of the MIT-licensed
+ * clc3c0.h and clc6c0.h, which the newer compute classes inherit).
+ */
+#define NVRM_CMTHD_WAIT_FOR_IDLE	0x0110
+#define NVRM_CMTHD_INVALIDATE_SHADER_CACHES	0x021c
+/* The caches INVALIDATE_SHADER_CACHES drops (clc3c0.h: INSTRUCTION 0:0,
+ * DATA 4:4, CONSTANT 12:12). */
+#define NVRM_INVALIDATE_SHADER_INSTRUCTION	(1U << 0)
+#define NVRM_INVALIDATE_SHADER_DATA		(1U << 4)
+#define NVRM_INVALIDATE_SHADER_CONSTANT		(1U << 12)
+#define NVRM_CMTHD_INVALIDATE_SKED_CACHES	0x0298
+#define NVRM_CMTHD_SHARED_WINDOW_A	0x02a0
+#define NVRM_CMTHD_SHARED_WINDOW_B	0x02a4
+#define NVRM_CMTHD_SEND_PCAS_A		0x02b4
+#define NVRM_CMTHD_SEND_SIGNALING_PCAS2_B	0x02c0
+#define NVRM_CMTHD_LOCAL_WINDOW_A	0x07b0
+#define NVRM_CMTHD_LOCAL_WINDOW_B	0x07b4
+/* A 64-bit address or value is carried in two 32-bit method words. */
+#define NVRM_WORD_BITS		32
+#define NVRM_WORD_MASK		0xffffffffULL
+/* The upper word of a GPU virtual address holds 25 bits (VA 56:32). */
+#define NVRM_VA_UPPER_MASK	0x1ffffffU
+/* SET_OBJECT: CLASS_ID is bits 15:0, ENGINE_ID 20:16. */
+#define NVRM_SET_OBJECT_CLASS_MASK	0xffffU
+/* SEND_PCAS_A carries the QMD address shifted right by this many bits. */
+#define NVRM_PCAS_QMD_SHIFT	8
+/* PCAS2_B's action: invalidate the QMD's caches, copy it and schedule it. */
+#define NVRM_PCAS_INVALIDATE_COPY_SCHEDULE	3U
+/* The windows NVK sets for a compute channel of these classes: the shared memory
+ * window at 4 GiB (the window wants 4 GiB alignment on the newer classes) and the local
+ * memory window at 0xff000000. */
+#define NVRM_SHARED_WINDOW_BASE		(1ULL << 32)
+#define NVRM_LOCAL_WINDOW_BASE		(0xffULL << 24)
+
 #define NVRM_MTHD_OP_INC	1U
 #define NVRM_MTHD_OP_NON_INC	3U
 #define NVRM_MTHD_OP_IMMD	4U
@@ -69,6 +104,32 @@ nvrm_method_op(uint32_t hdr)
 	return ((hdr >> 29) & 7U);
 }
 
+/*
+ * The GPFIFO entry of a pushbuffer fetch, in the wire format of the class
+ * the board's channel has (and of every class that came before it):
+ *
+ *   the first word   the pushbuffer's address, its bits 31:2 in the field
+ *                    GET (31:2) and the FETCH bit (0) below it;
+ *   the second word  the length of the pushbuffer in dwords (LENGTH, 30:10),
+ *                    the SYNC bit (31) and the address's bits 39:32
+ *                    (GET_HI, 7:0).
+ *
+ * The GET_HI field is what NVIDIA's own client writes: the host HAL of
+ * open-gpu-kernel-modules (kernel-open/nvidia-uvm/, the set_gpfifo_entry
+ * function of the host HAL) puts NvU64_HI32(pushbuffer_va) there, and the
+ * push library of the same tree
+ * (src/common/unix/nvidia-push/src/nvidia-push.c, FillGpEntry) does the
+ * same.  The same bits are named OPCODE in the class headers (clc36f.h,
+ * cla06f.h, clc86f.h and clca6f.h), because a control entry - one that
+ * sets the pushbuffer segment's extended base - spells its opcode there
+ * (the set_gpfifo_pushbuffer_segment_base function of the same HAL); a
+ * fetch entry carries the address's high byte there instead.
+ *
+ * The fetch takes the low 40 bits of the address: the upper bits are the
+ * channel's pushbuffer segment's extended base, which the core sets with a
+ * control entry of its own and does not change from submit to submit.  So
+ * an address at or above 2^40 cannot be fetched, and the core refuses it.
+ */
 static inline uint32_t
 nvrm_gp_entry0(uint64_t va)
 {
@@ -76,12 +137,13 @@ nvrm_gp_entry0(uint64_t va)
 }
 
 static inline uint32_t
-nvrm_gp_entry1(uint64_t va, uint32_t dwords, int no_prefetch)
+nvrm_gp_entry1(uint64_t va, uint32_t dwords, int sync)
 {
 	return ((uint32_t)((va >> 32) & 0xffU) | (dwords << 10) |
-	    (no_prefetch ? (1U << 31) : 0));
+	    (sync ? (1U << 31) : 0));
 }
 
+/* The address an entry names: its low 40 bits. */
 static inline uint64_t
 nvrm_gp_decode_va(uint32_t e0, uint32_t e1)
 {
@@ -95,10 +157,18 @@ nvrm_gp_decode_dwords(uint32_t e1)
 	return ((e1 >> 10) & 0x1fffffU);
 }
 
+/* The SYNC bit of an entry: the fetch waits for the work before it.  The
+ * name the library has always used is the older one. */
 static inline int
 nvrm_gp_decode_no_prefetch(uint32_t e1)
 {
 	return ((e1 >> 31) != 0);
+}
+
+static inline int
+nvrm_gp_decode_sync(uint32_t e1)
+{
+	return (nvrm_gp_decode_no_prefetch(e1));
 }
 
 /* A release segment holds eight dwords; the incrementing header and five

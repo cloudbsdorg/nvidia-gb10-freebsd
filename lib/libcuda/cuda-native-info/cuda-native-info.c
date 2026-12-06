@@ -4,7 +4,7 @@
  *
  * Print the small native Driver API surface.  The fake provider makes every
  * output mode testable without a GPU; the default nvrm provider is deliberately
- * unsupported in this round.
+ * unsupported in cuda-native 0.1.0.
  */
 #include <errno.h>
 #include <getopt.h>
@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "escape.h"
 
 static const char schema_text[] =
 #include "schema.inc"
@@ -66,6 +67,7 @@ typedef struct device_info {
 
 typedef struct native_info {
 	const char *backend;
+	const char *visibility;
 	cuda_native_version cuda;
 	cuda_native_version native;
 	int count;
@@ -73,20 +75,60 @@ typedef struct native_info {
 } native_info;
 
 static void
+join_names(char *buffer, size_t size, const char *separator, unsigned count,
+    const char *(*name)(unsigned index))
+{
+	unsigned i;
+	const char *text;
+	size_t used;
+	int written;
+
+	buffer[0] = '\0';
+	/* Time: O(names * name length); Space: O(1) besides the buffer. */
+	for (i = 0; i < count; i++) {
+		text = name(i);
+		if (text == NULL)
+			continue;
+		used = strlen(buffer);
+		if (used + 1 >= size)
+			break;
+		written = snprintf(buffer + used, size - used, "%s%s",
+		    used == 0 ? "" : separator, text);
+		if (written < 0 || (size_t)written >= size - used)
+			break;
+	}
+}
+
+static void
 usage(FILE *stream)
 {
+	char list[512];
+
 	fprintf(stream,
 	    "usage: cuda-native-info [--json | --jsonl | --schema]\n"
-	    "       cuda-native-info --help\n"
+	    "       cuda-native-info [-h | --help]\n"
 	    "\n"
-	    "  --json    write one JSON document on one line\n"
-	    "  --jsonl   write a header, one record per device, and an end record\n"
-	    "  --schema  write the JSON Schema shared by both JSON modes\n"
-	    "  --help    show this help\n"
-	    "\n"
-	    "CUDA_NATIVE_BACKEND selects fake or nvrm (default nvrm).\n"
-	    "CUDA_NATIVE_FAKE_PROFILE is a comma-separated list of gb206 and gb10 (default gb206).\n"
-	    "CUDA_VISIBLE_DEVICES filters and reorders devices by index or GPU UUID.\n"
+	    "  --json     write one JSON document on one line\n"
+	    "  --jsonl    write a header, one record per device, and an end record\n"
+	    "  --schema   write the JSON Schema shared by both JSON modes\n"
+	    "  -h, --help show this help\n"
+	    "\n");
+	join_names(list, sizeof(list), ", ", cudaNativeProviderCount(),
+	    cudaNativeProviderName);
+	fprintf(stream,
+	    "CUDA_NATIVE_BACKEND selects a provider: %s (default %s).\n", list,
+	    cudaNativeDefaultBackend());
+	join_names(list, sizeof(list), ",", cudaNativeFakeProfileCount(),
+	    cudaNativeFakeProfileName);
+	fprintf(stream,
+	    "CUDA_NATIVE_FAKE_PROFILE takes a comma-separated list of fake"
+	    " profiles:\n  %s (default %s).\n", list,
+	    cudaNativeFakeProfileDefault());
+	fprintf(stream,
+	    "CUDA_VISIBLE_DEVICES: comma-separated indices or GPU-<uuid>"
+	    " prefixes;\n"
+	    "  stops at the first invalid entry (libcuda(3)).\n"
+	    "  Repeated devices also stop parsing.\n"
 	    "Exit status: 0 success, 1 query or output failure, 2 usage error.\n");
 }
 
@@ -135,34 +177,27 @@ parse_args(int argc, char **argv, enum output_mode *mode)
 }
 
 static int
-fake_profile_known(const char *profile, size_t length)
-{
-	if ((length == 5 && memcmp(profile, "gb206", 5) == 0) ||
-	    (length == 4 && memcmp(profile, "gb10", 4) == 0))
-		return (1);
-#ifdef CUDA_NATIVE_TESTING
-	if (length == 4 && memcmp(profile, "utf8", 4) == 0)
-		return (1);
-#endif
-	return (0);
-}
-
-static int
 validate_environment(char *detail, size_t detail_size)
 {
-	const char *backend = getenv("CUDA_NATIVE_BACKEND");
+	const char *backend = cudaNativeGetBackendName();
 	const char *profiles, *start, *comma;
 	size_t length;
 	int shown;
+	char list[512];
+	char escaped[512];
 
-	if (backend != NULL && strcmp(backend, "fake") != 0 &&
-	    strcmp(backend, "nvrm") != 0) {
+	if (!cudaNativeProviderKnown(backend)) {
+		join_names(list, sizeof(list), ", ",
+		    cudaNativeProviderCount(), cudaNativeProviderName);
+		escaped_buffer(escaped, sizeof(escaped), backend, strlen(backend));
 		snprintf(detail, detail_size,
-		    "CUDA_NATIVE_BACKEND=%s is not a provider; use fake or nvrm",
-		    backend);
+		    "CUDA_NATIVE_BACKEND=%s is not a provider; use one of: %s",
+		    escaped, list);
 		return (-1);
 	}
-	if (backend == NULL || strcmp(backend, "fake") != 0)
+	/* The library says which provider takes the fake profiles; the tool
+	 * does not carry the provider names of its own. */
+	if (!cudaNativeProviderTakesFakeProfiles(backend))
 		return (0);
 	profiles = getenv("CUDA_NATIVE_FAKE_PROFILE");
 	if (profiles == NULL)
@@ -172,12 +207,23 @@ validate_environment(char *detail, size_t detail_size)
 	for (;;) {
 		comma = strchr(start, ',');
 		length = comma != NULL ? (size_t)(comma - start) : strlen(start);
-		if (!fake_profile_known(start, length)) {
+		if (!cudaNativeFakeProfileKnown(start, length)) {
 			shown = length > 80 ? 80 : (int)length;
+			escaped_buffer(escaped, sizeof(escaped), start,
+			    (size_t)shown);
+			/* The list is printed without spaces, so a reader can
+			 * copy it into the variable and it is accepted. */
+			join_names(list, sizeof(list), ",",
+			    cudaNativeFakeProfileCount(),
+			    cudaNativeFakeProfileName);
+			/* The value is wrapped in double quotes, the one
+			 * delimiter the escaping helper escapes: a value
+			 * that holds a quote cannot close the quoted
+			 * value and hide what follows it. */
 			snprintf(detail, detail_size,
-			    "CUDA_NATIVE_FAKE_PROFILE: unknown profile '%.*s%s'; "
-			    "use gb206, gb10 or a comma-separated list", shown,
-			    start, length > 80 ? "..." : "");
+			    "CUDA_NATIVE_FAKE_PROFILE: unknown profile \"%s%s\"; "
+			    "known profiles: %s; give one or several separated by "
+			    "commas", escaped, length > 80 ? "..." : "", list);
 			return (-1);
 		}
 		if (comma == NULL)
@@ -208,7 +254,8 @@ query(native_info *info)
 	    cuda_version_make(&info->native, CUDA_NATIVE_VERSION / 10000,
 	    (CUDA_NATIVE_VERSION / 100) % 100, CUDA_NATIVE_VERSION % 100, 3) != 0)
 		return (CUDA_ERROR_UNKNOWN);
-	info->backend = cuda_default_backend();
+	info->backend = cudaNativeGetBackendName();
+	info->visibility = getenv("CUDA_VISIBLE_DEVICES");
 	result = cuDeviceGetCount(&count);
 	if (result != CUDA_SUCCESS)
 		return (result);
@@ -246,78 +293,6 @@ query(native_info *info)
 	return (CUDA_SUCCESS);
 }
 
-static size_t
-utf8_length(const unsigned char *p)
-{
-	uint32_t code, minimum;
-	size_t i, length;
-
-	if (p[0] >= 0xc2 && p[0] <= 0xdf) {
-		length = 2;
-		code = p[0] & 0x1f;
-		minimum = 0x80;
-	} else if (p[0] >= 0xe0 && p[0] <= 0xef) {
-		length = 3;
-		code = p[0] & 0x0f;
-		minimum = 0x800;
-	} else if (p[0] >= 0xf0 && p[0] <= 0xf4) {
-		length = 4;
-		code = p[0] & 0x07;
-		minimum = 0x10000;
-	} else {
-		return (0);
-	}
-	/* Time: O(sequence length), at most four bytes; Space: O(1). */
-	for (i = 1; i < length; i++) {
-		if ((p[i] & 0xc0) != 0x80)
-			return (0);
-		code = (code << 6) | (p[i] & 0x3f);
-	}
-	if (code < minimum || code > 0x10ffff ||
-	    (code >= 0xd800 && code <= 0xdfff))
-		return (0);
-	return (length);
-}
-
-static void
-json_string(const char *text)
-{
-	const unsigned char *p = (const unsigned char *)text;
-	size_t length;
-
-	putchar('"');
-	/* Time: O(text bytes); Space: O(1). */
-	while (*p != '\0') {
-		if (*p >= 0x80) {
-			length = utf8_length(p);
-			if (length == 0) {
-				fputs("\\ufffd", stdout);
-				p++;
-			} else {
-				fwrite(p, 1, length, stdout);
-				p += length;
-			}
-			continue;
-		}
-		switch (*p) {
-		case '"':
-			fputs("\\\"", stdout);
-			break;
-		case '\\':
-			fputs("\\\\", stdout);
-			break;
-		default:
-			if (*p < 0x20 || *p == 0x7f)
-				printf("\\u%04x", (unsigned)*p);
-			else
-				putchar(*p);
-			break;
-		}
-		p++;
-	}
-	putchar('"');
-}
-
 static void
 json_version(const cuda_native_version *version)
 {
@@ -326,7 +301,7 @@ json_version(const cuda_native_version *version)
 	if (cuda_version_format(version, text, sizeof(text)) != 0)
 		text[0] = '\0';
 	printf("{\"string\":");
-	json_string(text);
+	escaped_string(text);
 	printf(",\"major\":%" PRIu32 ",\"minor\":%" PRIu32
 	    ",\"patch\":%" PRIu32 "}", version->major, version->minor,
 	    version->patch);
@@ -336,14 +311,19 @@ static void
 json_common(const native_info *info, const char *kind)
 {
 	printf("{\"schema\":\"cuda-native-info/1\",\"kind\":");
-	json_string(kind);
+	escaped_string(kind);
 	printf(",\"backend\":");
-	json_string(info->backend);
+	escaped_string(info->backend);
 	printf(",\"cuda_version\":");
 	json_version(&info->cuda);
 	printf(",\"cuda_native_version\":");
 	json_version(&info->native);
 	printf(",\"device_count\":%d", info->count);
+	/* The raw filter is reported so a truncated list can be explained. */
+	if (info->visibility != NULL) {
+		printf(",\"visibility_filter\":");
+		escaped_string(info->visibility);
+	}
 }
 
 static void
@@ -353,15 +333,15 @@ json_device(const device_info *device)
 
 	printf("{\"schema\":\"cuda-native-info/1\",\"kind\":\"device\","
 	    "\"ordinal\":%d,\"name\":", device->ordinal);
-	json_string(device->name);
+	escaped_string(device->name);
 	printf(",\"uuid\":");
-	json_string(device->uuid);
+	escaped_string(device->uuid);
 	printf(",\"total_memory_bytes\":%zu,\"attributes\":{", device->memory);
 	/* Time: O(attributes); Space: O(1). */
 	for (a = 0; a < NATTRIBUTES; a++) {
 		if (a != 0)
 			putchar(',');
-		json_string(attribute_specs[a].name);
+		escaped_string(attribute_specs[a].name);
 		if (device->attribute_supported[a])
 			printf(":%d", device->attributes[a]);
 		else
@@ -403,6 +383,7 @@ emit_jsonl(const native_info *info)
 static void
 emit_text(const native_info *info)
 {
+	const char *visibility = info->visibility;
 	int i;
 	size_t a;
 
@@ -414,14 +395,21 @@ emit_text(const native_info *info)
 	    ")\n", info->native.string, info->native.major, info->native.minor,
 	    info->native.patch);
 	printf("device_count %d\n", info->count);
+	/* The filter names the devices the library was asked to expose, not the
+	 * devices it exposes; it is escaped so no control byte reaches the
+	 * terminal. */
+	if (visibility != NULL) {
+		printf("visibility_filter ");
+		escaped_string(visibility);
+		printf("\n");
+	}
 	if (info->count == 0) {
-		const char *visibility = getenv("CUDA_VISIBLE_DEVICES");
-
-		if (visibility != NULL)
+		if (visibility != NULL) {
 			printf("no CUDA devices are visible (filtered by "
-			    "CUDA_VISIBLE_DEVICES=\"%s\"; see libcuda(3))\n",
-			    visibility);
-		else
+			    "CUDA_VISIBLE_DEVICES=");
+			escaped_string(visibility);
+			printf("; see libcuda(3))\n");
+		} else
 			printf("no CUDA devices are visible\n");
 	}
 	for (i = 0; i < info->count; i++) {
@@ -444,34 +432,96 @@ emit_text(const native_info *info)
 static int
 report_error(enum output_mode mode, CUresult result, const char *detail)
 {
-	const char *backend = cuda_default_backend();
+	const char *backend = cudaNativeGetBackendName();
+	/* The provider that is in use: the library answers with the provider
+	 * the registry selected and not with the name the environment held.
+	 * The name of the environment is the fallback for the case where no
+	 * provider is in use. */
+	const char *provider = cudaNativeProviderInUse();
 	const char *name = NULL, *message = NULL, *hint = NULL;
+	char hint_text[256];
 
+	if (provider == NULL)
+		provider = backend;
 	if (cuGetErrorName(result, &name) != CUDA_SUCCESS)
 		name = "CUDA_ERROR_UNKNOWN";
 	if (cuGetErrorString(result, &message) != CUDA_SUCCESS)
 		message = "The native CUDA query failed.";
 	if (detail != NULL)
 		message = detail;
-	if (strcmp(backend, "nvrm") == 0 && result == CUDA_ERROR_NOT_SUPPORTED)
-		hint = "native NVRM discovery is not implemented yet; set "
-		    "CUDA_NATIVE_BACKEND=fake for synthetic devices";
+	/* The library gives the advice for a provider it cannot use, and it
+	 * says why the initialization failed; the tool carries no provider
+	 * name of its own. */
+	if (result == CUDA_ERROR_NOT_SUPPORTED &&
+	    cudaNativeProviderHint(provider, hint_text, sizeof(hint_text)))
+		hint = hint_text;
+	else if (detail == NULL &&
+	    cudaNativeInitFailureReason() == CUDA_NATIVE_INIT_DEVICE_LIMIT) {
+		/* The initialization failed because more devices are selected
+		 * than the library exposes: name the limit and the filter that
+		 * lowers it.  No other failure is a device count overflow. */
+		snprintf(hint_text, sizeof(hint_text),
+		    "the library exposes at most %d devices; set "
+		    "CUDA_VISIBLE_DEVICES to select fewer of them",
+		    CUDA_NATIVE_MAX_DEVICES);
+		hint = hint_text;
+	} else if (detail == NULL &&
+	    cudaNativeInitFailureReason() ==
+	    CUDA_NATIVE_INIT_PROVIDER_DEVICE_LIMIT) {
+		/* The provider reported more devices than the registry holds.
+		 * The registry refuses that count before it applies the
+		 * visibility filter, so CUDA_VISIBLE_DEVICES cannot lower
+		 * it.  The advice is about the provider that is in use: the
+		 * library answers with the provider the registry selected
+		 * and not with the name the environment held.  The step it
+		 * names can be taken: a provider that takes the fake
+		 * profiles is shortened by naming fewer of them, and a
+		 * provider that takes none is shortened by the provider
+		 * itself.  No setting of this library changes the count of
+		 * such a provider, and the advice says so instead of naming
+		 * a setting that does not exist. */
+		if (cudaNativeProviderTakesFakeProfiles(provider))
+			snprintf(hint_text, sizeof(hint_text),
+			    "the %s provider reports more devices than the "
+			    "registry holds, at most %d; name fewer profiles in "
+			    "CUDA_NATIVE_FAKE_PROFILE",
+			    provider, CUDA_NATIVE_MAX_PHYSICAL_DEVICES);
+		else
+			snprintf(hint_text, sizeof(hint_text),
+			    "the %s provider reports more devices than the "
+			    "registry holds, at most %d; no setting of this "
+			    "library changes that count, so the provider itself "
+			    "has to report fewer devices",
+			    provider, CUDA_NATIVE_MAX_PHYSICAL_DEVICES);
+		hint = hint_text;
+	} else if (detail == NULL &&
+	    cudaNativeInitFailureReason() == CUDA_NATIVE_INIT_PROVIDER_ERROR) {
+		/* The provider failed for a reason of its own: say what the
+		 * library knows and what the caller can do about it. */
+		snprintf(hint_text, sizeof(hint_text),
+		    "the provider failed to report its devices; check the "
+		    "provider and retry the query");
+		hint = hint_text;
+	}
 	if (mode == MODE_TEXT) {
-		fprintf(stderr, "cuda-native-info: %s provider: %s: %s\n",
-		    backend, name, message);
+		if (detail != NULL)
+			fprintf(stderr, "cuda-native-info: %s\n", message);
+		else
+			fprintf(stderr, "cuda-native-info: %s provider: %s: %s\n",
+			    backend, name, message);
 		if (hint != NULL)
 			fprintf(stderr, "cuda-native-info: %s\n", hint);
 	} else {
 		printf("{\"schema\":\"cuda-native-info/1\",\"kind\":\"error\","
 		    "\"backend\":");
-		json_string(backend);
+		escaped_string(backend);
 		printf(",\"error\":{\"code\":%d,\"name\":", (int)result);
-		json_string(name);
+		escaped_string(name);
 		fputs(",\"message\":", stdout);
-		json_string(message);
+		escaped_string(message);
 		if (hint != NULL) {
 			fputs(",\"hint\":", stdout);
-			json_string(hint);
+			escaped_string(hint);
 		}
 		fputs("}}\n", stdout);
 	}
@@ -492,7 +542,7 @@ main(int argc, char **argv)
 	enum output_mode mode = MODE_TEXT;
 	native_info info;
 	CUresult result;
-	char input_error[512];
+	char input_error[1024];
 	int parsed;
 
 	parsed = parse_args(argc, argv, &mode);

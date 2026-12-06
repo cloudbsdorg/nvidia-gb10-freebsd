@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stddef.h>
+#include <stdio.h>
 
-#include <cuda.h>
+#include "cuda_internal.h"
 
 typedef struct error_text {
 	CUresult result;
@@ -12,6 +13,7 @@ typedef struct error_text {
 	const char *description;
 } error_text;
 
+/* CPD-OFF -- the names and texts of the driver API codes: a table of data, not logic; the runtime has its own table of other codes and other texts, and only the shape of a row repeats */
 static const error_text errors[] = {
 	{ CUDA_SUCCESS, "CUDA_SUCCESS", "The operation completed successfully." },
 	{ CUDA_ERROR_INVALID_VALUE, "CUDA_ERROR_INVALID_VALUE",
@@ -32,10 +34,26 @@ static const error_text errors[] = {
 	    "The requested symbol or object was not found." },
 	{ CUDA_ERROR_NOT_SUPPORTED, "CUDA_ERROR_NOT_SUPPORTED",
 	    "The requested operation is not supported by this provider." },
+	{ CUDA_ERROR_INVALID_IMAGE, "CUDA_ERROR_INVALID_IMAGE",
+	    "The module image is not valid." },
+	{ CUDA_ERROR_INVALID_PTX, "CUDA_ERROR_INVALID_PTX",
+	    "The PTX text is not valid." },
+	{ CUDA_ERROR_JIT_COMPILER_NOT_FOUND, "CUDA_ERROR_JIT_COMPILER_NOT_FOUND",
+	    "The PTX compiler is not installed: install it or set CUDA_NATIVE_PTX_COMPILER." },
+	{ CUDA_ERROR_INVALID_HANDLE, "CUDA_ERROR_INVALID_HANDLE",
+	    "The handle is not valid." },
+	{ CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES, "CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES",
+	    "The launch asks for more resources than the device has." },
+	{ CUDA_ERROR_LAUNCH_TIMEOUT, "CUDA_ERROR_LAUNCH_TIMEOUT",
+	    "The launch did not finish in time." },
+	{ CUDA_ERROR_LAUNCH_FAILED, "CUDA_ERROR_LAUNCH_FAILED",
+	    "The launch failed." },
 	{ CUDA_ERROR_UNKNOWN, "CUDA_ERROR_UNKNOWN",
 	    "The driver reported an unknown error." }
 };
+/* CPD-ON */
 
+/* CPD-OFF -- the lookup and the two getters of a table of codes, once for the driver API and once for the runtime API: the types and the success values differ, and a shared version would be a macro that hides the code */
 static const error_text *
 find_error(CUresult result)
 {
@@ -77,4 +95,32 @@ cuGetErrorString(CUresult error, const char **pStr)
 	}
 	*pStr = entry->description;
 	return (CUDA_SUCCESS);
+}
+/* CPD-ON */
+
+/* The reason of the last failure of the calling thread.  It is per thread:
+ * a failure in one thread never names the failure of another one, and a
+ * thread that never failed has no reason. */
+static __thread char failure_reason[256];
+
+void
+cuda_reason_set(const char *text)
+{
+	if (text == NULL) {
+		failure_reason[0] = '\0';
+		return;
+	}
+	snprintf(failure_reason, sizeof(failure_reason), "%s", text);
+}
+
+void
+cuda_reason_clear(void)
+{
+	failure_reason[0] = '\0';
+}
+
+const char *
+cudaNativeFailureReason(void)
+{
+	return (failure_reason);
 }

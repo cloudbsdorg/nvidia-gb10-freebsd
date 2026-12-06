@@ -11,3 +11,5 @@ drm_kmod_612_tag drm_v6.12.110_1
 drm_kmod_612_commit 1d054ae55685c45c23aa86541427dfc72afa9ca1
 drm_kmod_66_tag drm_v6.6.25_14
 drm_kmod_66_commit 699fa27c36d85bd9c98ef9ae44dc264a460ad163
+sys_repo git@github.com:cloudbsdorg/cloudbsd-src.git
+sys_commit f09a1f52d540e277dce45e70f058579a70e87695

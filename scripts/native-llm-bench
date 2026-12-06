@@ -27,7 +27,7 @@ ICD_LIBRARIES = {"nvidia": "libvulkan_nvk_nvrm.so", "radeon": "libvulkan_radeon.
 DRIVER_NAMES = {"nvidia": "NVK (CloudBSD, libnvrm)", "radeon": "radv"}
 NOUVEAU_LIBRARY = "libvulkan_nouveau.so"
 NO_NVK = ("no NVK-on-libnvrm Vulkan driver (nvk_nvrm_icd.<arch>.json) is installed; "
-          "it is Track #2379")
+          "native accelerated rendering and Vulkan are not available yet")
 LOADER_VARIABLES = (
     "VK_ADD_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_DRIVER_FILES",
     "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",

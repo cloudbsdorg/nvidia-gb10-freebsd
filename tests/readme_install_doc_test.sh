@@ -24,6 +24,14 @@ fail=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 
+# Architecture.  On amd64 the DRM modules of the target system
+# come from FreeBSD's drm-kmod packages and this repository does not install
+# them; on aarch64 this repository builds and installs drm.ko and dmabuf.ko.
+# Every expectation below is architecture aware: the amd64 cases never expect
+# this repository to install drm.ko or dmabuf.ko, and the arm64 cases keep
+# the wording they always required.
+arch=$(uname -p)
+
 for need in README.md docs/MANUAL-BUILD.md docs/llm.md scripts/make.sh; do
 	if [ -f "$repo/$need" ] && [ -r "$repo/$need" ]; then
 		ok "$need exists and is readable"
@@ -291,6 +299,18 @@ if [ -z "$scan_bad" ]; then
 else
 	bad "personal-path scan failed:$scan_bad"
 fi
+
+# The journal is a document of the tree as well: it may not name the home
+# directory of a machine.  The directory names are built from pieces so that
+# this file does not carry them itself.
+_hd1=/ho$(printf 'me')/
+_hd2=/Us$(printf 'ers')/
+if grep -q -F -e "$_hd1" -e "$_hd2" "$repo/JOURNAL.md"; then
+	bad "the journal names the home directory of a machine"
+	grep -n -F -e "$_hd1" -e "$_hd2" "$repo/JOURNAL.md" | head -3 >&2
+else
+	ok "no home directory of a machine in the journal"
+fi
 # The scan itself must catch each kind of path, for any account name.
 # (Built in pieces so this file holds no needle itself.)
 dollar=$
@@ -321,6 +341,13 @@ check() {  # check DESCRIPTION COMMAND...
 # (0 found, 1 not found; 2 is an error and fails either way).
 no_match() { grep -E -- "$1" "$2" >/dev/null 2>&1; [ $? = 1 ]; }
 has() { grep -F -- "$1" "$2" >/dev/null 2>&1; [ $? = 0 ]; }
+# doc_has PHRASE FILE: 0 when FILE holds PHRASE, ignoring how Markdown wraps
+# it: the words of the phrase may be split over two lines.  A missing or
+# unreadable file fails, like no_match does.
+doc_has() {
+	[ -r "$2" ] || return 1
+	tr '\n' ' ' < "$2" | tr -s ' ' | grep -qF -- "$1"
+}
 
 # The doas setup block, run in /bin/sh against a scratch file.
 check "README doas setup has no <user> placeholder" no_match '<user>' "$readme"
@@ -485,10 +512,18 @@ mkdir -p "$S/samples"
 # Sample-only mode of the flow test: it runs the planted blocked install, the
 # planted install and the doas next steps, and exits non-zero if any of them
 # misbehaves.  Its other checks are its own business.
+# The planted install goes into a scratch destination of the flow test.  On
+# amd64 that destination carries a packaged drm.ko and dmabuf.ko of its own
+# (the policy of tests/make_install_flow_test.sh), because on amd64 the DRM
+# modules come from FreeBSD's drm-kmod packages and this repository does not
+# install them.  Without that stand-in the install is blocked on drm.ko
+# ("pkg install drm-kmod") and none of the quoted output below can be read.
 if GB10_FLOW_SAMPLES_ONLY=1 GB10_FLOW_SAMPLES=$S/samples sh "$repo/tests/make_install_flow_test.sh" > "$S/flow.log" 2>&1 \
     && [ -s "$S/samples/blocked.out" ] && [ -s "$S/samples/installed.out" ] \
     && [ -s "$S/samples/next-doas.out" ] && [ -s "$S/samples/next-note.out" ]; then
 	ok "the planted blocked run, install and next steps ran and wrote their output"
+elif [ "$arch" = amd64 ]; then
+	bad "the planted runs behind the quoted output failed (on amd64 the destination needs a packaged drm.ko, the one FreeBSD's drm-kmod packages provide): $(tail -n 3 "$S/flow.log" | tr '\n' ' ')"
 else
 	bad "the planted runs behind the quoted output failed: $(tail -n 3 "$S/flow.log" | tr '\n' ' ')"
 fi
@@ -518,45 +553,124 @@ fi
 # The other quoted lines (not next:) must be lines make.sh printed.
 grep -E '^install: ' "$S/installed" > "$S/install-lines"
 [ -s "$S/install-lines" ] || bad "README Installed has no quoted install: lines"
+# A quoted line that names drm.ko or dmabuf.ko describes an install that
+# wrote the DRM modules.  On amd64 this repository does not write them: they
+# come from FreeBSD's drm-kmod packages.  Such a line then describes another
+# architecture, and must not fail the check here.  nvidia-drm.ko is ours on
+# every architecture and does not count.
+drm_quoted_line() {
+	[ "$arch" = amd64 ] || return 1
+	case $1 in
+	*/drm.ko|*/drm.ko\ *|*/dmabuf.ko|*/dmabuf.ko\ *) return 0 ;;
+	esac
+	return 1
+}
 while IFS= read -r il; do
 	[ -n "$il" ] || continue
 	if grep -qxF -- "$il" "$S/samples/installed.out" 2>/dev/null; then
 		ok "Installed line is what make.sh printed: $il"
+	elif drm_quoted_line "$il"; then
+		ok "Installed line names a DRM module this repository does not install on $arch: $il"
 	else
 		bad "Installed line is not what make.sh printed: $il"
 	fi
 done < "$S/install-lines"
+# The DRM modules of the installed sample: on arm64 this repository builds
+# and installs drm.ko and dmabuf.ko itself; on amd64 they come from FreeBSD's
+# drm-kmod packages and this repository must not claim them.
+if [ ! -s "$S/samples/installed.out" ]; then
+	bad "the install sample is missing, so the DRM modules cannot be checked"
+elif [ "$arch" = amd64 ]; then
+	if grep -qE '^installed /boot/modules/(drm|dmabuf)\.ko' "$S/samples/installed.out" 2>/dev/null; then
+		bad "amd64: the install sample claims drm.ko or dmabuf.ko, which come from FreeBSD's drm-kmod packages"
+	else
+		ok "amd64: the install sample does not claim drm.ko or dmabuf.ko (FreeBSD's drm-kmod packages provide them)"
+	fi
+else
+	_drm_missing=
+	grep -q '^installed /boot/modules/drm\.ko' "$S/samples/installed.out" 2>/dev/null || _drm_missing="$_drm_missing drm.ko"
+	grep -q '^installed /boot/modules/dmabuf\.ko' "$S/samples/installed.out" 2>/dev/null || _drm_missing="$_drm_missing dmabuf.ko"
+	if [ -z "$_drm_missing" ]; then
+		ok "the install sample lists drm.ko and dmabuf.ko, which this repository installs on arm64"
+	else
+		bad "the install sample does not list:$_drm_missing"
+	fi
+fi
 check "README Installed says the root tool in the kldload line is the one you have" has 'root tool in that line is the one' "$S/installed"
 check "README Installed puts EnableGpuFirmware=1 with the load instructions" has 'hw.nvidia.registry.EnableGpuFirmware=1' "$S/installed"
+# The quoted output of a successful install is an excerpt: a successful run
+# prints its progress lines too, and the block must say so.
+check "README Installed marks its example output as an excerpt" has 'an excerpt' "$S/installed"
+# The load commands belong to a live install: a staged install has no driver
+# to load, and the README says not to run them there.
+check "README Installed scopes the load commands to a live install" has 'For a live install, load the driver now' "$S/installed"
+check "README Installed tells a staged install not to run the load commands" has 'Do not run the load commands' "$S/installed"
 grep -v '^next: ' "$readme" > "$S/readme-unquoted"
 check "README never hardcodes doas for kenv or kldload, in code or inline, outside the quoted output" no_match 'doas +(kenv|kldload)' "$S/readme-unquoted"
 
-# Blocked: every quoted line is a line make.sh printed in the test run.
+# Blocked: every quoted line is a line make.sh printed in the test run.  The
+# settings that change where the install goes (the DESTDIR of the planted run)
+# are in the fix line of that run, so they are taken out before the
+# comparison: the README quotes the fix of a plain install.
+sed "s/ DESTDIR='[^']*'//g; s/ PREFIX='[^']*'//g" "$S/samples/blocked.out" 2>/dev/null > "$S/blocked.plain"
 awk '/^```text$/ { i = 1; next } /^```$/ { i = 0 } i' "$S/blocked" > "$S/blocked-lines"
 [ -s "$S/blocked-lines" ] || bad "README Blocked quotes no output"
 while IFS= read -r bl; do
 	[ -n "$bl" ] || continue
-	if grep -qxF -- "$bl" "$S/samples/blocked.out" 2>/dev/null; then
+	if grep -qxF -- "$bl" "$S/blocked.plain" 2>/dev/null; then
 		ok "Blocked line is what make.sh printed: $bl"
 	else
 		bad "Blocked line is not what make.sh printed: $bl"
 	fi
 done < "$S/blocked-lines"
+# The run's own fix line keeps the settings that change where it installs.
+if grep -q "fix: make install DESTDIR='[^']*' ACCEPT_NVIDIA_LICENSE=1" "$S/samples/blocked.out" 2>/dev/null; then
+	ok "the licence fix of the run keeps the DESTDIR it was given"
+else
+	bad "the licence fix of the run does not keep its DESTDIR: $(grep '^fix:' "$S/samples/blocked.out" 2>/dev/null | tr '\n' ' ')"
+fi
 check "README Blocked says what a blocked install writes and leaves" has 'stay installed' "$S/blocked"
 check "README never calls a sample real output" no_match '[Rr]eal ([Ee]nglish )?[Oo]utput' "$readme"
 check "README labels the samples as example output from make.sh" has 'Example output (from `scripts/make.sh`' "$readme"
+check "README does not call the example a planted install" no_match 'planted install' "$readme"
 check "README says JSON=1 output is on stdout and make adds its own lines" has "BSD make's own error lines are mixed in" "$readme"
 check "README Blocked says the setting works on make install" has 'make install ACCEPT_NVIDIA_LICENSE=1' "$S/blocked"
+check "README Blocked says the fix keeps the settings that change where the install goes" has 'keeps the settings that' "$S/blocked"
+# The promise of one pasteable command is the licence fix's: the other
+# blockers name their fix in words, because each has more than one way.
+check "README Blocked promises one command for the licence fix only" has 'fix:` line of the licence blocker' "$S/blocked"
+check "README Blocked does not promise one command for every blocker" no_match 'fix:` line for each blocker' "$S/blocked"
+# The blocked example must not be a line the reader has to scroll sideways
+# to read: every quoted line of it fits a narrow screen.
+_long=$(awk '/^```text$/ { i = 1; next } /^```$/ { i = 0 } i { if (length($0) > 80) print length($0) ": " $0 }' "$S/blocked")
+if [ -z "$_long" ]; then
+	ok "no quoted line of the blocked example is wider than 80 columns"
+else
+	bad "the blocked example has a wide line: $(printf '%s' "$_long" | head -n 1 | cut -c1-90)"
+fi
+# The explanation of the blocker is prose now, and it still names the two
+# other ways to accept the licence.
+check "README Blocked names the other ways to accept the licence" has 'ACCEPT_ALL_LICENSES=1' "$S/blocked"
+check "README Blocked names the terminal way to accept the licence" has 'answer the licence' "$S/blocked"
 check "README names 15.1-RELEASE with 16.0-CURRENT" has '15.1-RELEASE' "$S/install"
+# One sentence for preflight, not two: the paragraph that tells the reader
+# what to follow after a blocker says what preflight shows, once.
+awk '/^Follow the `fix:` line/{p=1;next} p&&/^$/{exit} p{print}' "$S/blocked" > "$S/blocked-follow"
+_pf=$(grep -c 'make preflight' "$S/blocked-follow")
+if [ "$_pf" = 1 ]; then
+	ok "README Blocked says what preflight shows in one sentence"
+else
+	bad "README Blocked mentions make preflight $_pf times in the paragraph after the example, not once"
+fi
 
 # Status wording: not-yet-verified statuses stay not-yet-verified.
-# Vulkan has one status in the README: not verified, waiting for a test boot.
+# Vulkan has one status in the README: not tested on hardware since the BAR0 fix.
 # The status row says so and no line says Vulkan works.
 vk_works=$(grep -E '^\| Vulkan \(.*\) \| works' "$readme" | head -n 1)
 vk_row=$(grep -F '| Vulkan (' "$readme" | head -n 1)
 case $vk_row in
-*'waits for a test boot'*) ok "README status table says Vulkan waits for a test boot" ;;
-*) bad "README status table does not say Vulkan waits for a test boot: $vk_row" ;;
+*'not tested on hardware since'*) ok "README status table says Vulkan is not tested on hardware since the fix" ;;
+*) bad "README status table does not say Vulkan is not tested on hardware: $vk_row" ;;
 esac
 if [ -z "$vk_works" ]; then
 	ok "README has no line that says Vulkan works"
@@ -567,8 +681,8 @@ check "README does not name an internal test boot number" no_match 'test boot [0
 # The PRIME status is its own table row, not the Vulkan row.
 pr_row=$(grep -F '| Cross-GPU buffer import (PRIME)' "$readme" | head -n 1)
 case $pr_row in
-*'waits for a test boot'*) ok "README status table says PRIME import waits for a test boot" ;;
-*) bad "README status table does not say PRIME import waits for a test boot: $pr_row" ;;
+*'not tested on hardware yet'*) ok "README status table says PRIME import is not tested on hardware yet" ;;
+*) bad "README status table does not say PRIME import is not tested on hardware: $pr_row" ;;
 esac
 check "README names the Vulkan fix, not 'the latest fix'" no_match 'latest (Vulkan )?fix' "$readme"
 check "README says where to report problems" has 'so expect rough edges. Report them at' "$readme"
@@ -653,6 +767,25 @@ else
 	bad "MANUAL-BUILD Load at boot has no loader.conf block ending in a closing brace"
 fi
 check "MANUAL-BUILD Test-load names the trust in the user who owns the work tree" has 'trust' "$S/load-section"
+
+# The DRM modules in the documents.  On arm64 this repository builds and
+# installs drm.ko and dmabuf.ko; on amd64 they come from FreeBSD's drm-kmod
+# packages and this repository installs neither.  Each document must say so
+# for the architecture it is read on: the amd64 wording is the one the
+# documents carry for amd64, the arm64 wording stays required on arm64.
+case $arch in
+amd64)
+	check "README says the DRM module comes from FreeBSD's drm-kmod packages on amd64" doc_has "FreeBSD's drm-kmod packages are amd64-only" "$readme"
+	check "README says that on amd64 this repository does not build its own drm.ko" doc_has "On amd64, \`make build\` does not build our own \`drm.ko\`" "$readme"
+	check "README says that on amd64 the install writes no drm.ko and no dmabuf.ko" doc_has "on amd64 those come from FreeBSD's drm-kmod packages, not from this install" "$readme"
+	check "MANUAL-BUILD says the DRM module comes from FreeBSD's drm-kmod packages on amd64" doc_has "On amd64 that \`drm.ko\` comes from FreeBSD's drm-kmod packages (\`pkg install drm-kmod\`); this tree does not build its own" "$manual"
+	;;
+*)
+	check "README says that on arm64 this repository builds drm.ko and dmabuf.ko" doc_has "On arm64 \`make build\` builds \`drm.ko\` and \`dmabuf.ko\` from the pinned tree" "$readme"
+	check "README says that on arm64 the install writes drm.ko and dmabuf.ko" doc_has "on arm64 also \`drm.ko\` and \`dmabuf.ko\`" "$readme"
+	check "MANUAL-BUILD says that on arm64 the build produces drm.ko and dmabuf.ko" doc_has "On arm64 the build produces \`drm.ko\` and \`dmabuf.ko\` from the pinned drm-kmod sources" "$manual"
+	;;
+esac
 
 # MANUAL-BUILD.md names only files the build scripts produce.
 grep -o '\$T/[A-Za-z0-9_./-]*' "$repo/docs/MANUAL-BUILD.md" | sort -u > "$S/manual-paths"

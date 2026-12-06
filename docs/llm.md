@@ -350,7 +350,7 @@ benchmark paths are native, checks memory before each model, and records history
 published-median comparisons. For NVIDIA it pins only `nvk_nvrm_icd.<arch>.json` with library
 `libvulkan_nvk_nvrm.so`; any `libvulkan_nouveau.so` ICD or inherited override to another ICD is
 refused. It refuses Linux ICDs, Linux binaries and loaded Linux compatibility modules; until that
-native path exists, it exits with the Track #2379 refusal instead of running the Linux path.
+native path exists, it exits with the "not available yet" refusal instead of running the Linux path.
 
 Check the working Radeon path without starting a benchmark:
 

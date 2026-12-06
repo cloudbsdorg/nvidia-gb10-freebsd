@@ -53,6 +53,13 @@
 #       explanation; ACCEPT_NVIDIA_LICENSE=1 and ACCEPT_ALL_LICENSES=1
 #       accept and record it; a changed licence asks again; preflight and
 #       help say so
+# The DRM modules are architecture-dependent (uname -p).  On amd64 drm.ko
+# and dmabuf.ko come from FreeBSD's drm-kmod packages: this repository
+# does not install them, so the tests plant a packaged drm.ko and
+# dmabuf.ko in DESTDIR/boot/modules the way `pkg install drm-kmod` would,
+# expect the install to keep them and to leave them out of our manifest,
+# and compare with the expected manifest without them.  On aarch64 this
+# tree installs both and today's expectations stand.
 # The MK_* switches of a calling make (make test YES=1) are cleared first.
 # The planted build, source tarball and pinned-looking trees keep every
 # automatic install-prereqs run offline.  Scratch files live under WORK/tmp
@@ -125,6 +132,37 @@ mk() (
 )
 me=$(id -un):$(id -gn)
 
+# The DRM modules are architecture-dependent.  On amd64 drm.ko and
+# dmabuf.ko come from FreeBSD's drm-kmod packages and this repository
+# does not install them; on aarch64 this tree installs both, unless a
+# foreign drm.ko is already in place.
+arch=$(uname -p)
+case "$arch" in
+amd64)	drm_ours=no ;;
+aarch64)	drm_ours=yes ;;
+*)	drm_ours=yes
+	printf 'note: unknown architecture %s, keeping the aarch64 expectations\n' "$arch" ;;
+esac
+
+# plant_packaged_drm DESTDIR: leave the DRM modules in
+# DESTDIR/boot/modules the way `pkg install drm-kmod` leaves them.  On
+# amd64 the install has to find a packaged DRM module there, must keep
+# it and must not put it in our manifest; on aarch64 this tree installs
+# its own, so nothing is planted.  A module that is already there (a
+# foreign one) is left alone.
+plant_packaged_drm() {
+	[ "$drm_ours" = no ] || return 0
+	_p=$1
+	mkdir -p "$_p/boot/modules"
+	for _m in drm dmabuf; do
+		if [ ! -e "$_p/boot/modules/$_m.ko" ]; then
+			printf 'packaged %s\n' "$_m" > "$_p/boot/modules/$_m.ko"
+			chmod 555 "$_p/boot/modules/$_m.ko"
+		fi
+	done
+	return 0
+}
+
 # (a) help and purpose under both makes
 for m in make gmake; do
 	command -v "$m" >/dev/null 2>&1 || { bad "$m not installed"; continue; }
@@ -139,6 +177,13 @@ for m in make gmake; do
 	(cd "$repo" && "$m" -r -n install deinstall deps install-deps >/dev/null 2>&1) \
 	    && ok "$m -n install deinstall deps install-deps" || bad "$m -n of the install targets"
 done
+
+# The help fits an 80-column terminal.
+if (cd "$repo" && make -s help) | awk 'length > 79 { exit 1 }'; then
+	ok "make help fits in 80 columns"
+else
+	bad "make help has a line longer than 79 columns"
+fi
 
 # (y) the environment rule is part of the user-facing contract: staging
 # roots may come from the environment, but confirmation and licence choices
@@ -181,7 +226,8 @@ rc=$?
 if python3 -I - "$S/pf.json" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["schema_version"] == "1.0" and d["tool"] == "preflight"
+assert d["schema_version"] == "2.0" and d["tool"] == "preflight"
+assert d["schema_major"] == 2 and d["schema_minor"] == 0
 assert d["purpose"] == "application"
 assert d["device"] in ("no NVIDIA device", "NVIDIA device present", "device check unavailable")
 assert isinstance(d["status"], list) and isinstance(d["items"], list)
@@ -211,12 +257,16 @@ for ko in $mods; do
 	printf 'planted %s\n' "$ko" > "$T/$ko"
 done
 L=$W/build/libnvrm-obj
-mkdir -p "$L/lib" "$L/info"
+mkdir -p "$L/lib" "$L/info" "$L/gpusmi"
 printf 'so\n' > "$L/lib/libnvrm.so.1"
 printf 'a\n' > "$L/lib/libnvrm.a"
 printf 'prog\n' > "$L/info/nvrm-info"
+printf 'prog\n' > "$L/gpusmi/gpu-smi"
 printf 'drm\n' > "$W/build/drm.ko"
 printf 'dmabuf\n' > "$W/build/dmabuf.ko"
+# Our own module: the install writes it on arm64, and it refuses to
+# install a build that has not produced it.
+printf 'gb10smmu\n' > "$W/build/gb10smmu.ko"
 mkdir -p "$W/sources/$top/doc" "$W/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
     "$W/src/sys/sys" "$W/src/include" "$S/drm-kmod"
 printf 'NVIDIA Driver License Agreement (test copy)\n' > "$W/sources/$top/doc/license.txt"
@@ -226,6 +276,10 @@ printf '#define __FreeBSD_version %s\n' "$(sysctl -n kern.osreldate)" > "$W/src/
 MK_WORK=$W mk _build-stamp > "$W/build/stamp"
 D=$S/dest
 mkdir -p "$D/boot/modules" "$D/usr/local/etc" "$D/etc"
+# the packaged DRM modules are there before the snapshot: the install
+# must keep them, the manifest must not claim them and the deinstall
+# must leave them alone
+plant_packaged_drm "$D"
 snap() { (cd "$1" && find . | sort); }
 snap "$D" > "$S/before.list"
 
@@ -233,6 +287,7 @@ snap "$D" > "$S/before.list"
 # needed.  Use a separate destination so (d) still tests a first install.
 DC=$S/dest-no-yes
 mkdir -p "$DC/boot/modules" "$DC/usr/local/etc" "$DC/etc"
+plant_packaged_drm "$DC"
 (MK_WORK=$W MK_DESTDIR=$DC MK_YES=0 mk install < /dev/null) > "$S/c.out" 2>&1
 rc=$?
 if [ "$rc" = 0 ] && [ -f "$DC/boot/modules/nvidia.ko" ] \
@@ -268,16 +323,53 @@ if [ "$rc" = 0 ] && [ -f "$M" ]; then
 	for want in "/usr/local/etc/rc.d/nvidia_linux 555 $me" \
 	    "/usr/local/share/man/man4/nvidia.4 444 $me" "/usr/local/lib/libnvrm.so.1 444 $me" \
 	    "/usr/local/sbin/nvrm-info 555 $me" "/usr/local/share/man/man8/nvrm-info.8 444 $me" \
+	    "/usr/local/sbin/gpu-smi 555 $me" "/usr/local/share/man/man8/gpu-smi.8 444 $me" \
+	    "/usr/local/share/nvrm/schema/gpu-smi-v1.schema.json 444 $me" \
 	    "/usr/local/lib/libnvrm.so link -> libnvrm.so.1" "/usr/local/share/man/man3/nvrm_enumerate.3 link -> nvrm.3" \
-	    "/usr/local/etc/devd/nvidia_gb10.conf 444 $me" "/boot/modules/drm.ko 555 $me" "/boot/modules/dmabuf.ko 555 $me" \
+	    "/usr/local/etc/devd/nvidia_gb10.conf 444 $me" \
 	    "/usr/local/share/licenses/nvidia-gb10-freebsd/NVIDIA-LICENSE 444 $me" \
 	    "/var/db/nvidia-gb10-freebsd dir" "/usr/local/include/nvrm dir" "/usr/local/etc/rc.d dir"; do
 		grep -q "^$want" "$M" || bad "manifest lacks: $want"
 	done
+	# the DRM modules are ours on aarch64 and FreeBSD's on amd64
+	if [ "$drm_ours" = yes ]; then
+		for want in "/boot/modules/drm.ko 555 $me" "/boot/modules/dmabuf.ko 555 $me"; do
+			grep -q "^$want" "$M" || bad "manifest lacks: $want"
+		done
+	else
+		if grep -q '^/boot/modules/drm.ko ' "$M"; then
+			bad "manifest claims drm.ko, which comes from drm-kmod on $arch"
+		fi
+		if grep -q '^/boot/modules/dmabuf.ko ' "$M"; then
+			bad "manifest claims dmabuf.ko, which comes from drm-kmod on $arch"
+		fi
+	fi
 	grep -q '^/boot/modules dir' "$M" && bad "manifest claims /boot/modules, which existed before"
 	got=$(awk '$1 ~ /^\/boot\/modules\// { sub(/.*\//, "", $1); print $1 }' "$M" | sort)
-	want=$(printf '%s\n' $mods drm.ko dmabuf.ko | sed 's|.*/||' | sort)
+	# The modules we install: the NVIDIA ones, the DRM modules of ours
+	# (drm.ko and dmabuf.ko, only where drm_ours says so) and ours
+	# (gb10smmu.ko, arm64 only).
+	if [ "$drm_ours" = yes ]; then
+		want=$(printf '%s\n' $mods drm.ko dmabuf.ko | sed 's|.*/||' | sort)
+	else
+		want=$(printf '%s\n' $mods | sed 's|.*/||' | grep -E -v '(^|/)drm\.ko$|(^|/)dmabuf\.ko$' | sort)
+	fi
+	case $(uname -m) in
+	arm64|aarch64) want=$(printf '%s\n%s\n' "$want" gb10smmu.ko | sort) ;;
+	esac
 	[ "$got" = "$want" ] && ok "install: the modules are the module list" || bad "modules: $got"
+	if [ "$drm_ours" = no ]; then
+		# the packaged DRM modules stay as they are and are not ours
+		if [ -f "$D/boot/modules/drm.ko" ] && [ -f "$D/boot/modules/dmabuf.ko" ] \
+		    && [ "$(cat "$D/boot/modules/drm.ko")" = "packaged drm" ] \
+		    && [ "$(cat "$D/boot/modules/dmabuf.ko")" = "packaged dmabuf" ] \
+		    && ! grep -q '^/boot/modules/drm.ko ' "$M" \
+		    && ! grep -q '^/boot/modules/dmabuf.ko ' "$M"; then
+			ok "the packaged drm.ko and dmabuf.ko are kept and are not in the manifest"
+		else
+			bad "the packaged DRM modules were replaced or claimed by the install"
+		fi
+	fi
 	n=$(awk '$2 ~ /^[0-7]+$/' "$M" | wc -l | tr -d ' ')
 	ns=$(find "$W/stage" -type f | wc -l | tr -d ' ')
 	[ "$n" = $((ns + 1)) ] && ok "install: $n files (the stage and the manifest)" || bad "install: $n files, stage $ns"
@@ -285,10 +377,52 @@ else
 	bad "install YES=1 (rc $rc): $(tail -n 3 "$S/d.out")"
 fi
 
+# (d2) amd64: the DRM modules come from FreeBSD's drm-kmod packages, so
+# this repository does not build or install them there.  The test hook
+# GB10_TEST_ARCH asks the scripts what they do on amd64: the install must
+# leave the packaged modules alone and must not claim them.
+D8=$S/dest-amd64
+mkdir -p "$D8/boot/modules" "$D8/usr/local/etc" "$D8/etc"
+for _m in drm dmabuf; do
+	printf 'packaged %s\n' "$_m" > "$D8/boot/modules/$_m.ko"
+	chmod 555 "$D8/boot/modules/$_m.ko"
+done
+GB10_TEST_ARCH=amd64
+export GB10_TEST_ARCH
+rc=0
+inst "$D8" "$S/d8.out" || rc=$?
+unset GB10_TEST_ARCH
+M8=$D8/var/db/nvidia-gb10-freebsd/installed.manifest
+if [ "$rc" -eq 0 ] && [ -f "$M8" ]; then
+	if grep -q '^/boot/modules/drm.ko ' "$M8" || grep -q '^/boot/modules/dmabuf.ko ' "$M8"; then
+		bad "amd64: the manifest claims the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the manifest does not claim the DRM modules of FreeBSD's packages"
+	fi
+	if [ -f "$D8/boot/modules/drm.ko" ] && [ "$(cat "$D8/boot/modules/drm.ko")" = "packaged drm" ] \
+	    && [ -f "$D8/boot/modules/dmabuf.ko" ] && [ "$(cat "$D8/boot/modules/dmabuf.ko")" = "packaged dmabuf" ]; then
+		ok "amd64: the packaged DRM modules are kept"
+	else
+		bad "amd64: the packaged DRM modules were replaced"
+	fi
+	GB10_TEST_ARCH=amd64
+	export GB10_TEST_ARCH
+	_amdl=$(mk _install-module-list)
+	unset GB10_TEST_ARCH
+	if printf '%s\n' "$_amdl" | grep -qE '/boot/modules/(drm|dmabuf)\.ko'; then
+		bad "amd64: the install module list names the DRM modules of FreeBSD's packages"
+	else
+		ok "amd64: the install module list does not name the DRM modules"
+	fi
+else
+	bad "amd64: install (rc $rc): $(tail -n 3 "$S/d8.out")"
+fi
+
 # (y) environment DESTDIR and PREFIX must survive make.  Before the fix,
 # avoid the live root install that the discarded DESTDIR would request.
 D9=$S/dest9
 mkdir -p "$D9/boot/modules" "$D9/etc"
+plant_packaged_drm "$D9"
 if [ "$(cd "$repo" && env DESTDIR="$D9" make -V DESTDIR)" = "$D9" ] \
     && [ "$(cd "$repo" && env PREFIX=/opt/gb10 make -V PREFIX)" = /opt/gb10 ]; then
 	(cd "$repo" && env DESTDIR="$D9" PREFIX=/opt/gb10 make install YES=1 ACCEPT_NVIDIA_LICENSE=1 \
@@ -310,6 +444,7 @@ fi
 # removes every file by using the prefix recorded at install time.
 D10=$S/dest10
 mkdir -p "$D10/boot/modules" "$D10/usr/local/etc" "$D10/etc"
+plant_packaged_drm "$D10"
 inst "$D10" "$S/z1.out"
 rc1=$?
 M10=$D10/var/db/nvidia-gb10-freebsd/installed.manifest
@@ -342,6 +477,7 @@ inst "$D" "$S/e.out" && ok "reinstall over the previous install" || bad "reinsta
 # (f) a foreign file is never replaced
 D2=$S/dest2
 mkdir -p "$D2/boot/modules"
+plant_packaged_drm "$D2"
 printf 'foreign\n' > "$D2/boot/modules/nvidia.ko"
 inst "$D2" "$S/f.out"
 rc=$?
@@ -478,6 +614,7 @@ fi
 # (n) a path planted in the stage is refused, and nothing is written
 D4=$S/dest4
 mkdir -p "$D4"
+plant_packaged_drm "$D4"
 cp -Rp "$W/stage" "$S/stage-evil"
 mkdir -p "$S/stage-evil/etc/rc.d"
 printf '#!/bin/sh\n' > "$S/stage-evil/etc/rc.d/evil"
@@ -557,6 +694,7 @@ rc=$?
 D5=$S/dest5
 mkdir -p "$D5/boot/modules"
 printf 'foreign drm\n' > "$D5/boot/modules/drm.ko"
+plant_packaged_drm "$D5"
 inst "$D5" "$S/s.out"
 rc=$?
 M5=$D5/var/db/nvidia-gb10-freebsd/installed.manifest
@@ -573,6 +711,7 @@ deinst "$D5" "$S/s2.out"
 # and deinstall still removes everything
 D6=$S/dest6
 mkdir -p "$D6/boot/modules" "$D6/usr/local/etc" "$D6/etc"
+plant_packaged_drm "$D6"
 snap "$D6" > "$S/t.before"
 inst "$D6" "$S/t1.out" || bad "(t) install: $(tail -n 2 "$S/t1.out")"
 mkdir -p "$D6/usr/local/share/nvidia-gb10-freebsd"
@@ -638,8 +777,15 @@ else
 	bad "(v) arbitrary manifest path (rc $rc): $(tail -n 3 "$S/v.out")"
 fi
 
-# (u) every module of the module table is a path install may write
-bad_paths=$(printf '%s\n' $mods | sed 's|.*/|/boot/modules/|' | while read -r pth; do
+# (u) every module of the module table is a path install may write.  The
+# DRM modules are not ours on amd64, so they are not in the table we
+# expect to find installed.
+if [ "$drm_ours" = yes ]; then
+	modlist=$mods
+else
+	modlist=$(printf '%s\n' $mods | grep -E -v '(^|/)drm\.ko$|(^|/)dmabuf\.ko$')
+fi
+bad_paths=$(printf '%s\n' $modlist | sed 's|.*/|/boot/modules/|' | while read -r pth; do
 	grep -q "^$pth " "$S/q.manifest" || echo "$pth"
 done)
 [ -z "$bad_paths" ] && ok "every module of the module table is installed" || bad "not installed: $bad_paths"
@@ -648,9 +794,321 @@ done)
 # (owners as a root install sets them)
 awk '$1 ~ /^@/ || $2 == "dir" || $1 ~ /installed\.manifest$/ { next } { if ($2 == "link") print $1, "link", $4; else print $1, $2, "root:wheel" }' \
     "$S/q.manifest" 2>/dev/null | sort > "$S/q.got"
-grep -v '^#' "$repo/tests/install-e2e/expected.manifest" | awk 'NF' | sort > "$S/q.want"
+# The manifest of this architecture: the common file, plus the arm64-only
+# file on arm64.
+{
+	grep -v '^#' "$repo/tests/install-e2e/expected.manifest" | awk 'NF'
+	case $(uname -m) in
+	arm64|aarch64)
+		grep -v '^#' "$repo/tests/install-e2e/expected.manifest.arm64" | awk 'NF'
+		;;
+	esac
+} | sort > "$S/q.want.all"
+if [ "$drm_ours" = yes ]; then
+	cp "$S/q.want.all" "$S/q.want"
+else
+	# on amd64 the DRM modules come from FreeBSD's drm-kmod packages:
+	# this repository does not install them, so the expected list drops
+	# them (the file itself is not ours to edit here)
+	awk '$1 != "/boot/modules/drm.ko" && $1 != "/boot/modules/dmabuf.ko"' "$S/q.want.all" > "$S/q.want"
+fi
 [ -s "$S/q.got" ] && cmp -s "$S/q.got" "$S/q.want" && ok "tests/install-e2e/expected.manifest matches what install writes" \
     || bad "expected.manifest differs: $(diff "$S/q.want" "$S/q.got" | head -4 | tr '\n' ' ')"
+# The arm64-only module is in the arm64 file and in no other file, so the
+# manifest of another architecture does not ask for a module that is not
+# installed there.
+if [ "$(uname -m)" = arm64 ] || [ "$(uname -m)" = aarch64 ]; then
+	grep -q '^/boot/modules/gb10smmu.ko ' "$repo/tests/install-e2e/expected.manifest.arm64" \
+	    && ok "the arm64-only module is in the arm64 manifest" \
+	    || bad "the arm64-only module is not in the arm64 manifest"
+else
+	grep -q 'gb10smmu.ko' "$repo/tests/install-e2e/expected.manifest" \
+	    && bad "the common manifest asks for the arm64-only module" \
+	    || ok "the common manifest does not ask for the arm64-only module"
+fi
+
+# ---- the linker that linked a module, and the status a test may report --
+
+# fn_extract FILE NAME...: the named top-level shell functions of FILE, so
+# a check can be called on its own, without running the whole script.
+fn_extract() {
+	_fe_file=$1
+	shift
+	for _fe_n in "$@"; do
+		awk -v n="$_fe_n" '$0 ~ "^" n "\\(\\) \\{" { copy = 1 } copy { print } copy && /^}/ { copy = 0 }' "$_fe_file"
+	done
+}
+
+# lld_check: the build refuses a module that LLD did not link.  The check
+# reads the artifact and the build's own record of what linked it: the
+# host's linker is not evidence about one file, so a module with no
+# linker identity of its own has to be one the build recorded.
+fn_extract "$repo/scripts/make.sh" die lld_fix lld_linker lld_record lld_check > "$S/lld-fns.sh"
+for _fn in die lld_fix lld_linker lld_record lld_check; do
+	( . "$S/lld-fns.sh"; command -v "$_fn" > /dev/null ) \
+	    || bad "the function $_fn is missing from make.sh"
+done
+
+# lld_refuses FILE: 0 when lld_check refuses FILE.  The check dies when it
+# refuses, so it runs in a subshell of its own, and the record it reads is
+# the planted one.
+LLD_PROV=$S/lld-provenance
+lld_refuses() {
+	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" ) >/dev/null 2>&1
+	[ $? -ne 0 ]
+}
+
+# lld_refuse_msg FILE: the message lld_check refuses FILE with.  The
+# message is what the person who runs the build reads, so it has to name
+# the fix and not only the verdict.
+lld_refuse_msg() {
+	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" ) 2>&1 >/dev/null
+}
+
+LLD=$S/lld
+mkdir -p "$LLD"
+printf 'int lld_probe(void) { return 0; }\n' > "$LLD/probe.c"
+: > "$LLD/provenance"
+if ! cc -c -o "$LLD/probe.o" "$LLD/probe.c" > "$LLD/cc.log" 2>&1; then
+	bad "the fixture object did not compile: $(tail -n 2 "$LLD/cc.log" | tr '\n' ' ')"
+else
+	OBJCOPY=$(command -v llvm-objcopy 2>/dev/null || command -v objcopy 2>/dev/null || true)
+	LLD_BIN=$(command -v ld.lld 2>/dev/null || true)
+	[ -n "$LLD_BIN" ] || LLD_BIN=/usr/bin/ld.lld
+	: > "$LLD/empty.ko"
+	printf 'Linker: GNU gold\n' > "$LLD/gold.txt"
+	printf 'Linker: LLD\n' > "$LLD/lld.txt"
+	if [ -n "$OBJCOPY" ]; then
+		"$OBJCOPY" --update-section ".comment=$LLD/gold.txt" "$LLD/probe.o" "$LLD/gold.o" >> "$LLD/cc.log" 2>&1
+		"$OBJCOPY" --update-section ".comment=$LLD/lld.txt" "$LLD/probe.o" "$LLD/lld.o" >> "$LLD/cc.log" 2>&1
+		"$OBJCOPY" --remove-section .comment "$LLD/probe.o" "$LLD/plain.o" >> "$LLD/cc.log" 2>&1
+	fi
+	if lld_refuses "$LLD/empty.ko"; then
+		ok "lld_check refuses a module that cannot be read as an ELF module"
+	else
+		bad "lld_check accepted an empty file"
+	fi
+	if lld_refuses "$LLD/probe.o"; then
+		ok "lld_check refuses a module with no linker identity and no record"
+	else
+		bad "lld_check accepted a module nothing recorded and no comment identifies"
+	fi
+	if [ -f "$LLD/gold.o" ] && lld_refuses "$LLD/gold.o"; then
+		ok "lld_check refuses a module whose comment names another linker"
+	else
+		bad "lld_check accepted a module linked by another linker"
+	fi
+	if [ -f "$LLD/lld.o" ] && lld_refuses "$LLD/lld.o"; then
+		ok "lld_check refuses a module whose comment says LLD linked it and the build recorded nothing"
+	else
+		bad "lld_check accepted a module a forgeable comment claims LLD linked"
+	fi
+	# The record ties a linker to one exact file: the same bytes under
+	# another name are not covered by it.
+	_h=$(sha256 -q "$LLD/probe.o")
+	printf '%s %s\n' "$_h" "$LLD_BIN" > "$LLD_PROV"
+	if ! lld_refuses "$LLD/probe.o"; then
+		ok "lld_check accepts a module the build recorded as LLD-linked"
+	else
+		bad "lld_check refused a module the build recorded as LLD-linked"
+	fi
+	if [ -f "$LLD/plain.o" ] && lld_refuses "$LLD/plain.o"; then
+		ok "lld_check refuses a file the record does not cover"
+	else
+		bad "lld_check accepted a file the record does not cover"
+	fi
+	if [ -x "$LLD_BIN" ]; then
+		printf '%s %s\n' "$_h" "$LLD/not-a-linker" > "$LLD_PROV"
+		if lld_refuses "$LLD/probe.o"; then
+			ok "lld_check refuses a module whose recorded linker is not LLD"
+		else
+			bad "lld_check accepted a module whose recorded linker is not LLD"
+		fi
+	else
+		bad "no LLD on this host ($LLD_BIN): the linker check cannot be proved"
+	fi
+	# The linker the build links with has to be LLD, and the record has to
+	# name it by its absolute path.
+	_ll=$(. "$S/lld-fns.sh"; lld_linker 2>/dev/null)
+	case $_ll in
+	/*) ;;
+	*) _ll= ;;
+	esac
+	if [ -n "$_ll" ]; then
+		ok "the linker the build links with is LLD, named by an absolute path"
+	else
+		bad "the linker the build links with is not LLD on this host"
+	fi
+	mkdir -p "$LLD/fakebin"
+	printf '#!/bin/sh\necho "GNU ld (GNU Binutils) 2.40"\n' > "$LLD/fakebin/ld"
+	chmod 755 "$LLD/fakebin/ld"
+	if ( PATH="$LLD/fakebin:$PATH"; . "$S/lld-fns.sh"; lld_linker ) >/dev/null 2>&1; then
+		bad "the build would link with a linker that is not LLD"
+	else
+		ok "the build refuses a linker that is not LLD"
+	fi
+	# The record is written by the build, with the linker the build pinned
+	# before it linked anything: a record written with the host's linker
+	# after the fact says nothing about one file.
+	: > "$LLD_PROV"
+	_msg=$( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_record "$LLD/probe.o" 2>&1 )
+	case $_msg in
+	*"pin a linker"*) ok "the record needs the linker the build pinned" ;;
+	*) bad "the record does not need a pinned linker: [$_msg]" ;;
+	esac
+	if [ -x "$LLD_BIN" ]; then
+		: > "$LLD_PROV"
+		( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_linker_path=$LLD_BIN; lld_record "$LLD/probe.o" ) >/dev/null 2>&1
+		if grep -q "$LLD_BIN" "$LLD_PROV" && ! lld_refuses "$LLD/probe.o"; then
+			ok "the record names the pinned linker, and the check accepts the file it covers"
+		else
+			bad "the record does not name the pinned linker: [$(cat "$LLD_PROV")]"
+		fi
+	fi
+
+	# Every link the build starts takes the pinned linker explicitly: the
+	# drm-kmod make runs of make.sh, build-shim.sh and build-firmware.sh pass
+	# LD= as a command-line variable, which a Makefile default cannot
+	# replace (build-shim_test.sh drives that one).
+	_mk_drm=$(grep -c 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh")
+	_ld_drm=$(grep -A1 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh" |
+	    grep -c 'LD="\$lld_linker_path"')
+	if [ "$_mk_drm" -ge 1 ] && [ "$_ld_drm" -eq "$_mk_drm" ]; then
+		ok "every drm-kmod make run of make.sh passes the pinned linker explicitly ($_mk_drm)"
+	else
+		bad "a drm-kmod make run of make.sh does not pass LD= ($_ld_drm of $_mk_drm)"
+	fi
+	# with no pinned linker build_drm stops before it runs make, and with one
+	# it passes it
+	fn_extract "$repo/scripts/make.sh" die build_drm > "$S/drm-fns.sh"
+	_bd=$( . "$S/drm-fns.sh"; drm_wanted() { return 0; }
+	    drm_buildable() { return 0; }
+	    note() { :; }
+	    step() { printf 'STEP %s\n' "$*"; }
+	    DRMOBJ=$S/drm-obj DRMKMODDIR=/x SYSDIR=/y WORK=$S
+	    unset lld_linker_path
+	    build_drm 2>&1 ) && _bd_rc=0 || _bd_rc=$?
+	case $_bd in
+	*"no pinned linker"*)
+		case $_bd in
+		*STEP*) bad "build_drm ran make with no pinned linker: $_bd" ;;
+		*)
+			case $_bd in
+			*PATH*"make build"*) ;;
+			*) _bd_rc=0 ;;
+			esac
+			if [ "$_bd_rc" -ne 0 ]; then
+				ok "build_drm refuses to link drm.ko with no pinned linker"
+			else
+				bad "build_drm said no pinned linker and returned 0"
+			fi ;;
+		esac ;;
+	*) bad "build_drm did not refuse with no pinned linker: $_bd" ;;
+	esac
+	_bd=$( . "$S/drm-fns.sh"; drm_wanted() { return 0; }
+	    drm_buildable() { return 0; }
+	    note() { :; }
+	    step() { printf 'STEP %s\n' "$*"; }
+	    DRMOBJ=$S/drm-obj DRMKMODDIR=/x SYSDIR=/y WORK=$S
+	    lld_linker_path=/pinned/ld
+	    build_drm 2>&1 | head -n 2 )
+	case $_bd in
+	*"LD=/pinned/ld"*) ok "build_drm passes the pinned linker to make" ;;
+	*) bad "build_drm does not pass the pinned linker to make: $_bd" ;;
+	esac
+	if grep -q 'LD=\$LD' "$repo/scripts/build-firmware.sh" &&
+	    grep -q '"LD=\$LD"' "$repo/scripts/build-shim.sh"; then
+		ok "build-shim.sh and build-firmware.sh pass the pinned linker to make"
+	else
+		bad "build-shim.sh or build-firmware.sh does not pass the pinned linker to make"
+	fi
+
+	# A refusal names the fix: the message the build stops with is the
+	# only thing the person who runs it has, so it has to say what to do
+	# and not only what is wrong.
+	: > "$LLD_PROV"
+	_msg=$(lld_refuse_msg "$LLD/probe.o")
+	case $_msg in
+	*"PATH"*"make build"*) ok "a refusal names the fix: PATH and the command to run" ;;
+	*) bad "a refusal does not name the fix: [$_msg]" ;;
+	esac
+	if [ -f "$LLD/gold.o" ]; then
+		_msg=$(lld_refuse_msg "$LLD/gold.o")
+		case $_msg in
+		*"GNU gold"*) ok "a refusal names the linker that linked the module" ;;
+		*) bad "a refusal does not name the other linker: [$_msg]" ;;
+		esac
+	fi
+	_msg=$( PATH="$LLD/fakebin:$PATH"; . "$S/lld-fns.sh"; lld_linker 2>&1 )
+	case $_msg in
+	*"PATH"*"make build"*) ok "the refusal of a linker that is not LLD names the fix" ;;
+	*) bad "the refusal of a linker that is not LLD does not name the fix: [$_msg]" ;;
+	esac
+fi
+
+# 77 is the conventional skip status, but only a test that says it skipped
+# may use it: a test that exits 77 without saying so never ran its
+# assertions, and that is a failure, not a skip.  The rule is checked on a
+# planted tree, so the real tests are not touched.
+FK=$S/fake-repo
+mkdir -p "$FK/scripts" "$FK/tests"
+cp "$repo/scripts/make.sh" "$repo/scripts/lib.sh" "$FK/scripts/"
+cp "$repo/SOURCES" "$FK/SOURCES"
+
+# a test that exits 77 and says nothing: a failure, not a skip
+printf '#!/bin/sh\nexit 77\n' > "$FK/tests/zz_quiet_test.sh"
+_out=$(env MK_WORK="$S/fake-work-quiet" sh "$FK/scripts/make.sh" test 2>&1); _rc=$?
+if [ "$_rc" != 0 ] && printf '%s\n' "$_out" | grep -q 'FAIL  zz_quiet_test'; then
+	ok "a test that exits 77 without saying it skipped fails the run"
+else
+	bad "a test that exits 77 without a skip reason (rc $_rc): $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
+# The refusal names the list: a contributor who followed the README needs to
+# know what to do, not only that the test failed.
+if printf '%s\n' "$_out" | grep -q 'test_skips'; then
+	ok "the refusal of an unapproved skip names the test_skips list"
+else
+	bad "the refusal of an unapproved skip does not name the test_skips list: $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
+
+# a test that is allowed to skip and says so: a skip
+rm -f "$FK/tests/zz_quiet_test.sh"
+printf '#!/bin/sh\necho "skip: no such tool on this host"\nexit 77\n' > "$FK/tests/abi_layout_test.sh"
+_out=$(env MK_WORK="$S/fake-work-skip" sh "$FK/scripts/make.sh" test 2>&1); _rc=$?
+if [ "$_rc" = 0 ] && printf '%s\n' "$_out" | grep -q 'skip  abi_layout_test'; then
+	ok "a test that says it skipped is a skip, not a failure"
+else
+	bad "a test that says it skipped (rc $_rc): $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
+
+# a test that is allowed to skip but does not say so: a failure
+printf '#!/bin/sh\nexit 77\n' > "$FK/tests/abi_layout_test.sh"
+_out=$(env MK_WORK="$S/fake-work-unsaid" sh "$FK/scripts/make.sh" test 2>&1); _rc=$?
+if [ "$_rc" != 0 ] && printf '%s\n' "$_out" | grep -q 'FAIL  abi_layout_test'; then
+	ok "a test that exits 77 without saying so fails, even when it may skip"
+else
+	bad "a test that exits 77 without saying so (rc $_rc): $(printf '%s\n' "$_out" | tr '\n' ' ')"
+fi
+
+# The rule the runner applies is the rule the README documents: only a test
+# on the test_skips list of scripts/make.sh may skip, and it has to print
+# its own skip line.  A contributor who follows the README must not meet a
+# refusal the README does not explain.
+if grep -q 'test_skips' "$repo/README.md"; then
+	ok "the README names the allowlist a test has to be on to skip"
+else
+	bad "the README does not name the test_skips allowlist"
+fi
+
+# The manual build names the file the build's record is kept in: it is the
+# one fact of the LLD gate a reader needs to find, and the script writes it
+# (the wording around it is the writer's, not pinned here).
+if grep -q 'lld-provenance' "$repo/scripts/make.sh" &&
+    grep -q 'lld-provenance' "$repo/docs/MANUAL-BUILD.md"; then
+	ok "the manual build names the file of the build's record, the one make.sh writes"
+else
+	bad "the manual build does not name the file of the build's record"
+fi
 
 if [ "$fail" = 0 ]; then
 	echo "make_contract_test: PASS"

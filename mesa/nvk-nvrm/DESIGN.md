@@ -1,6 +1,9 @@
 # NVK on libnvrm: the nvkmd "nvrm" backend
 
-Track #2379 (epic #2362). Status: design, round 1. Nothing here is built yet.
+Track #2379 (epic #2362). Status: built. The backend creates a device and runs
+a compute dispatch on libnvrm's fake backend; its first run on a card is the
+test-boot row `nvk-nvrm-vulkan`. Section 3.2 is the plan; section 11 records
+what was built and how it differs from the plan.
 
 This design is for a Mesa NVK kernel-mode-driver backend that submits directly
 to NVIDIA's open RM through `libnvrm`. It uses no nouveau driver, no
@@ -322,7 +325,7 @@ One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
 - a **TSG** (`KEPLER_CHANNEL_GROUP_A`, 0xa06c) on the client's VA space, with
   engine type graphics (which covers 3D, compute, 2D and I2M) or copy;
 - one **GPFIFO channel** in it (`BLACKWELL_CHANNEL_GPFIFO_B` 0xca6f on GB20x, `_A`
-  0xc96f on GB10; libnvrm picks it from `cls_gpfifo` in its generation table).
+  0xc96f on GB10x; libnvrm picks it from `cls_gpfifo` in its chip family table).
   The channel has:
   - `NV_CHANNEL_ALLOC_PARAMS` with `hVASpace`;
   - `hUserdMemory` in system memory, CPU-mapped (uvm-bsd already uses sysmem USERD);
@@ -331,9 +334,9 @@ One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
 - the **engine objects** bound to fixed subchannels, the way NVK's push code
   expects: 3D `BLACKWELL_B` 0xce97, compute `BLACKWELL_COMPUTE_B` 0xcec0, I2M
   `BLACKWELL_INLINE_TO_MEMORY_A` 0xcd40 and 2D (class from the class list),
-  each `_A` on GB10. NVK already emits the `SET_OBJECT` methods in its init
+  each `_A` on GB10x. NVK already emits the `SET_OBJECT` methods in its init
   push, so libnvrm only allocates the RM objects;
-- **copy** (`BLACKWELL_DMA_COPY_B` 0xcab5, `_A` on GB10): a context that asks
+- **copy** (`BLACKWELL_DMA_COPY_B` 0xcab5, `_A` on GB10x): a context that asks
   for `COPY` only gets a TSG and channel on a copy engine. Whether a channel
   on the graphics runlist can also host the copy class, which NVK's graphics
   queue uses in the same push stream, is **not known**. The S3 spike answers
@@ -513,7 +516,7 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   row checks that a GPU release wakes a CPU waiter within T_wake with the
   slice at 10 s. Mesa's copy of `clc96f.h` and the RM copy
   are both trimmed: they carry no `ACQ_CIRC_GEQ` and no 64-bit payload value.
-  Both are in `clc86f.h`, and the Blackwell values are **to be verified** in the
+  Both are in `clc86f.h`, and the GB10x and GB20x values are **to be verified** in the
   S3 spike (a fake-backend decode test plus one hardware release).
 - **GPU wait:** semaphore acquire on the 64-bit value. The acquire in
   `clc86f.h` is `ACQ_CIRC_GEQ`, a wraparound compare: it passes when
@@ -523,7 +526,7 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   - `maxTimelineSemaphoreValueDifference` is reported as at most `2^63 - 1`.
 
   If the S3 spike finds a strict (non-circular) 64-bit GEQ acquire on
-  Blackwell, it may replace this, with the CPU side changed to match. Fake
+  GB10x and GB20x, it may replace this, with the CPU side changed to match. Fake
   decode tests, with the GPU acquire and the CPU wait checked separately:
   - `current = 0`, `wanted = 2^63 - 1` (inside the advertised difference):
     both must **not** pass (the in-range check);
@@ -598,18 +601,18 @@ S3 exit measures it.
 | `type` | `SOC` only on a positive signal, otherwise `DIS` (note 6.1) |
 | `pci.{domain,bus,dev,func,revision_id}`, `device_id` | `pci_*` |
 | `chipset` | `architecture` + `implementation` (e.g. 0x1b0 + 0x6 = GB206). Check against the NVK chipset table |
-| `device_name`, `chipset_name` | **gap (#2439)**: the RM marketing name (`NV2080_CTRL_CMD_GPU_GET_NAME_STRING`) and a family name from the generation table |
+| `device_name`, `chipset_name` | **gap (#2439)**: the RM marketing name (`NV2080_CTRL_CMD_GPU_GET_NAME_STRING`) and a family name from the chip family table |
 | `sm` | `sm_version_major * 10 + minor` (120 / 121) |
 | `gpc_count`, `tpc_count` | `gpc_count`, `tpc_count` |
-| `mp_per_tpc`, `max_warps_per_mp`, `max_blocks_per_mp` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_INFO` indices, or the generation table |
+| `mp_per_tpc`, `max_warps_per_mp`, `max_blocks_per_mp` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_INFO` indices, or the chip family table |
 | `cls_gpfifo`, `cls_compute`, `cls_eng3d`, `cls_copy` | as is |
-| `cls_eng2d`, `cls_m2mf`, `cls_vdec` | **gap (#2439)**: pick from `classes` (2D `FERMI_TWOD_A` 0x902d, I2M 0xcd40, NVDEC) in the generation table |
+| `cls_eng2d`, `cls_m2mf`, `cls_vdec` | **gap (#2439)**: pick from `classes` (2D `FERMI_TWOD_A` 0x902d, I2M 0xcd40, NVDEC) in the chip family table |
 | `has_transfer_queue` | `cls_copy != 0` |
 | `has_video` | false in V0/V1 |
 | `nc_atom_size_B` | **gap (#2439)**: the host CPU cache line size, read at run time (note 6.3) |
 | `vram_size_B` | `vram_size` |
 | `bar_size_B` | `bar1_size` only where BAR mappings are known to be Normal memory; otherwise 0 (note 6.2) |
-| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap (#2439)**: generation table |
+| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap (#2439)**: chip family table |
 | `zcull_info` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_ZCULL_INFO`; `has_zcull_info = false` until then |
 
 Without these gaps closed, NVK either refuses the device or computes wrong
@@ -625,7 +628,7 @@ is sysmem only. On GB10 there is one heap, device-local and host-visible
 Notes:
 
 - **6.1 `type`.** `SOC` needs a positive signal: the GB10 architecture and
-  implementation in the generation table, or an RM SoC/C2C flag. A discrete
+  implementation in the chip family table, or an RM SoC/C2C flag. A discrete
   chip that reports 0 VRAM (for example because the FB query failed) is
   **refused**, rather than given the GB10 heap layout, since that layout would
   put host-visible maps on BAR memory. Fake test: the `discrete` profile with
@@ -745,7 +748,7 @@ and the hardware-preflight-and-verify skill (by PCI address or UUID), never by
 | Device info fields NVK needs (section 6), the SoC signal | #2439 (S1 and S2 extensions) |
 | PTE kind and compression on alloc; fixed-address and second CPU mapping; replace-first overmap; `mem_info.handle`; unmap by VA | #2439 |
 | TSG, GPFIFO, USERD, engine objects, token, doorbell and both barriers, GP_GET tracking with the E - 2 batch bound, splitting and arrival order, progress-semaphore entry, the copy-engine question, mapped error notifiers, torn-free GPU timestamp, fake GPFIFO | **#2437** (libnvrm S3) |
-| Verify the Blackwell host-class semaphore fields (64-bit payload, `ACQ_CIRC_GEQ`, any strict GEQ), the non-stall interrupt method after a release, the copy class on a graphics channel, and the chipset value against the NVK chipset table | #2437 (S3 spike) |
+| Verify the GB10x and GB20x host-class semaphore fields (64-bit payload, `ACQ_CIRC_GEQ`, any strict GEQ), the non-stall interrupt method after a release, the copy class on a graphics channel, and the chipset value against the NVK chipset table | #2437 (S3 spike) |
 | Semaphore pool, per-export `NV_SEMAPHORE_SURFACE` syncs with the class check on import, per-(thread, device) event descriptors bound at device level, SET_TRIGGER wake, the fixed wait loop, CPU-side waits for imported syncs, CPU wait (spin then poll, kevent after `d_kqfilter`), device-loss events | **#2438** (libnvrm S4) |
 | Check against `vk_queue.c` that the section 5 feature set selects immediate submit with no `vk_sync_timeline` emulation | #2379 |
 | Re-pin S2: done at `4a745c7` (section 1) | #2379 |
@@ -785,3 +788,52 @@ Two risks remain:
 - NVK behaviour on GB206 with RM-placed memory (the PTE kinds behind
   `alloc_tiled_mem`). Compute-only llama.cpp paths need the tiled allocations
   only for images, so they can run before that gap closes.
+
+## 11. What was built, and where it differs from the plan
+
+The backend is `src/nouveau/vulkan/nvkmd/nvrm/` of the Mesa fork (branch
+`agent/2379-nvkmd-nvrm`). Against section 3.2:
+
+- **Device, memory, VA, bind, context, exec, sync** are implemented with
+  libnvrm's calls. Every memory object gets a VA of its own, bound over the
+  whole object, because NVK reads `mem->va`. A VA keeps its own list of
+  bindings: libnvrm unmaps a whole mapping that overlaps a range, so a
+  partly unbound binding is split and the part that stays is mapped again.
+  A binding holds a reference on its memory.
+- **Waits, signals and binds run on the CPU, in the calling thread.** There
+  is no worker thread (section 3.3). A wait blocks until the sync has its
+  value; a signal waits for the GPU to finish what the context submitted
+  (the channel's progress semaphore) and then signals the sync; a bind is
+  done when the call returns. The sync types are a binary sync and the
+  runtime's timeline sync made from it (`nvk_mem_stream_init` wants the
+  timeline type first). This is correct and simple, and it serialises a
+  queue with its GPU work. The single-thread sequence `vkQueueBindSparse`
+  then `vkQueueSubmit` that waits on the bind's semaphore is the one the
+  worker thread was for; with the runtime's threaded submit it is served by
+  the queue thread, and it is not proven here.
+- **Mappable LOCAL memory goes to system memory** when the GPU's BAR map is
+  not known to be safe (`bar_size_B` is 0 on a discrete GPU). NVK maps its
+  LOCAL memory (zero page, upload and descriptor heaps) with memcpy, and a
+  device mapping faults on that. Memory that asks for VRAM by name keeps
+  VRAM, and its CPU map is refused.
+- **Off for now:** `has_alloc_tiled` (libnvrm names three page kinds, not
+  the hardware's PTE kind numbers), `has_map_fixed` and `has_overmap`
+  (libnvrm's fixed map refuses an occupied range, and NVK maps over a range
+  the application reserved), `has_dma_buf`, `has_compression`, zcull, and the
+  GPU timestamp (the host clock stands in).
+- **Class of the 2D, memory-to-memory and video engines** comes from libnvrm;
+  where libnvrm has no memory-to-memory class (GB20x), `cls_m2mf` is the
+  newest Kepler class, because NVK reads 0 as "older than Fermi" and pushes
+  to an engine its queues do not have.
+- **The error log.** `vk_errorf()` asserts on a device-class code with a
+  physical device object, which NVK passes for some allocations. The backend
+  logs every failure itself and goes through the runtime only where that is
+  safe.
+- **Tests:** `cloudbsd/tests/nvkmd-nvrm-test.c` of the fork drives every
+  operation and every error path against libnvrm's fake backend; the fake's
+  channel classes now equal the GB20x classes of its own device (3D 0xce97,
+  compute 0xcec0), because NVK binds the classes the device reports.
+- **Test boot:** `make-be.sh -K` stages a build of the fork; the row
+  `nvk-nvrm-vulkan` runs `vulkaninfo --summary`, the device probe and the
+  compute dispatch (`nvk-nvrm-compute`), and a failure carries its full
+  reason.

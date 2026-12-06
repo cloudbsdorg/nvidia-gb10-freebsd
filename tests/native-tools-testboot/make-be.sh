@@ -5,15 +5,30 @@
 # make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only
 # (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
 #
-# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-o COPYOUT]
-#                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-d DRM_KO] [--dry-run] [--activate]      (run as root)
-#   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-rx7600)
+# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
+#                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
+#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [--dry-run] [--activate]      (run as root)
+#   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
 #                 next free SEQ
 #   -m STAGEDIR   the staged build (default $GB10_WORK/logs/native-tools/stage): nvidia_gsp_ga10x_fw.ko,
-#                 nvidia.ko, nvidia-modeset.ko, nvrm-info and libnvrm.so.1, built from nvidia-gb10-freebsd main
-#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): five lines SHA256 (name) = <64 hex>
+#                 nvidia.ko, nvidia-modeset.ko, nvrm-info, libnvrm.so.1, mem_probe, chan_probe and launch_probe, built from
+#                 nvidia-gb10-freebsd main
+#                 The native CUDA files are optional in the stage: libcuda.so.1, cuda_mem_probe (row cuda-mem),
+#                 cuda_launch_probe and nvptx-compile (row cuda-native-launch: a CUDA program compiled by our compiler,
+#                 launched through our libcuda on the GPU).  libcuda.so.1, cuda_launch_probe and nvptx-compile go
+#                 together (a stage with the probe or the compiler and not all three is refused; libcuda.so.1 with
+#                 cuda_mem_probe alone is the memory-only stage and is accepted), and a stage with none of them gives
+#                 a boot whose cuda-native-launch row fails and names the missing files (never a skip).
+#   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
+#                 for every optional file the stage carries
+#   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
+#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
+#                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
+#                 hash and is a FreeBSD-branded ELF; they are installed into the new directory
+#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary and the compute
+#                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
 #   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
@@ -23,31 +38,57 @@
 #                 as the boot would); the reported VRAM must lie in [nominal - reserve, nominal];
 #                 -S the COMPUTE CAPABILITY major.minor, compared with compute_capability_major/minor, not
 #                 with the RM's own SM numbering
-#   -u UVM_KO     the nvidia-uvm.ko whose dependencies decide the uvm rows; without it they are not-available;
-#                 the module is read, never installed
+#   -u UVM_KO     the nvidia-uvm.ko whose dependencies decide the uvm rows; without it they are not-available.
+#                 A module that depends on the Linuxulator (or LinuxKPI) is only read, never installed: its rows are
+#                 needs-linux (needs-linuxkpi).  A NATIVE module (no Linux or LinuxKPI dependency, no undefined Linux
+#                 symbol) is installed into /boot/modules.nvnative-test/uvm and the one-shot loads it after
+#                 nvidia.ko, runs the uvm-bsd tests as the rows uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race,
+#                 and unloads it again; that needs -t
+#   -t UVM_TESTS  the uvm-bsd test programs of the same commit, built natively (cc -I sys, tests/ioctl in
+#                 nvidia-uvm-freebsd): a directory with uvm_ioctl_test, uvm_owner_probe, uvm_owner_race and
+#                 SHA256.txt (SHA256 (name) = <64 hex> for each of the three).  Refused without a native -u, and a
+#                 native -u is refused without it; each file is hashed and must be a FreeBSD-branded ELF
 #   -d DRM_KO     the nvidia-drm.ko whose dependencies decide the PRIME row; without it that row is not-available;
 #                 the module is read, never installed
+#   -c N          how many semaphore releases the channel probe pushes in its stress loop (default 100000)
+#   -C S          how long that stress loop may run, in seconds (default 300); the probe stops earlier when it is done
+#   -T S          how long a probe row may run, in seconds (default 120); a probe that waits for a GPU that will not
+#                 answer is killed when the time is up, and its row says "timed out"
 #   --dry-run     build and check the boot environment, never arm it (the default)
 #   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
 #
 # What it does, in order (a failure after the clone exists removes the half-built boot environment):
-#   1. the kit must be committed (tests/native-tools-testboot, tests/libnvrm, lib/libnvrm, SOURCES); what is
+#   1. the kit must be committed (tests/native-tools-testboot, tests/libnvrm, lib/libnvrm,
+#      lib/cuda-native/fatbin/cn_names.h, SOURCES); what is
 #      installed is git archive of that commit; the vendored gpu-detect.sh and testboot-return equal their pins in
 #      VENDOR;
 #   2. each staged file equals its full hash; each staged .ko has no dependency and no undefined symbol of the
-#      Linuxulator or LinuxKPI (kldxref -d -v, nm -u); nvrm-info and libnvrm.so.1 are FreeBSD-branded ELF;
+#      Linuxulator or LinuxKPI (kldxref -d -v, nm -u); nvrm-info, libnvrm.so.1, mem_probe and chan_probe are
+#      FreeBSD-branded ELF;
 #   3. writes the evidence of the rows that cannot run natively (static-rows/): the uvm rows from UVM_KO's
-#      dependencies, PRIME from DRM_KO's, the render uAPI and libnvrm S2 from the commit's tree;
+#      dependencies, PRIME from DRM_KO's, the render uAPI from the commit's tree; the S2 memory row and the S3
+#      channel row are not one of them: mem_probe and chan_probe are staged and run, so their rows are measured
+#      on the card;
 #   4. bectl create -e BASE BE, mounts it under a new root-owned directory of /var/run, refuses a clone with an
 #      nvidia module in /boot/modules or /boot/kernel or a loader.conf that loads a Linux, LinuxKPI, drm or nvidia
 #      module;
 #   5. in the clone only: linux_enable="NO", kld_list without amdgpu, radeonkms, i915kms, drm, dmabuf, nvidia or any
 #      name containing linux, devmatch_blocklist (rc.conf and the loader kenv) with those drivers, every other
-#      *_testboot_enable="NO", the panic settings in loader.conf;
-#   6. installs the staged files into the new directory /boot/modules.nvnative-test (root, 0444; nvrm-info 0555), the
-#      kit into /usr/local/share/nvidia-native-tools-test, the rc one-shot and testboot-return;
+#      *_testboot_enable="NO", every enabled rc.d service whose required_modules loads one of those drivers turned
+#      off (drm_ready loads amdgpu by itself), cloudbsd_hwprobe_command="probe" (the probe loads no KMS driver), the
+#      panic settings in loader.conf; a base with a devd rule that loads a driver by itself (a kldload, or the start
+#      of a service that loads one) is refused: devd runs it when the device appears, and the kit cannot make it safe;
+#   6. installs the staged files into the new directory /boot/modules.nvnative-test (root, 0444; nvrm-info,
+#      mem_probe and chan_probe 0555), the kit into /usr/local/share/nvidia-native-tools-test, the rc one-shot and
+#      testboot-return;
 #   7. unmounts; with --activate arms the one-shot boot.
 # The running system is not touched: nothing is loaded, unloaded or rebooted.
+#
+# The copy-out of the run belongs to the person who runs this script: DOAS_USER, else SUDO_USER, else the owner of
+# the copy-out parent directory (root is refused there: a root-owned run directory cannot be read by the person who
+# has to read it).  The name is recorded as nvidia_native_tools_testboot_owner, and the one-shot gives the run
+# directory to that user.  The name must be a user of this boot environment, and must not be root in it: the one-shot
+# gives the run to it with chown(8), which fails for a name the boot environment does not know.
 #
 # Environment: GB10_WORK (default $HOME/work/gb10).  Test hooks, honoured only with GB10_TEST_HOOKS=1 and
 # when not root: NVNT_BECTL (the bectl to run), NVNT_MNT (the clone's mount point), NVNT_NOT_ROOT (no root
@@ -68,7 +109,7 @@ if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ "$(id -u)" != 0 ]; then
 	HOOKS=1; BECTL=${NVNT_BECTL:-bectl}
 	[ -z "${NVNT_TEST_PATH:-}" ] || { PATH=$NVNT_TEST_PATH:$PATH; export PATH; }
 fi
-NORMAL=cloudbsd-rx7600
+NORMAL=cloudbsd-current
 BASE=
 DATE=$(date -u +%Y%m%d)
 SEQ=1
@@ -82,12 +123,26 @@ COPYOUT_GIVEN=0
 VRAM=$BOARD_VRAM_BYTES
 RESERVE=$BOARD_VRAM_RESERVE_MAX_BYTES
 SM=$BOARD_SM
+CHAN_STRESS=100000
+CHAN_STRESS_SECONDS=300
+PROBE_TIMEOUT=120
 UVMKO=
+UVMTESTS=
+UVMSTAGE=0
 DRMKO=
 ACTIVATE=0
-FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1"
-# a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA)
-FORBID_RE='(linux|^amdgpu|^radeonkms|^i915kms|^drm|^dmabuf|^nvidia|^lindebugfs)'
+NVKDIR=
+FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
+# a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA).
+# The list is the one of guard.sh (GUARD_FORBID_RE), so the guard, this script and check-be.sh agree on it.
+FORBID_RE=$GUARD_FORBID_RE
+# The native CUDA library, its memory probe, the launch probe and the PTX
+# compiler it drives are optional in the staged build: the memory row runs
+# the memory probe when it is there.  The launch row (cuda-native-launch)
+# needs libcuda.so.1, cuda_launch_probe and nvptx-compile together: a stage
+# that carries one of the three without the others is refused, and a stage
+# that carries none of them makes that row fail with the missing names.
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -101,18 +156,24 @@ while [ $# -gt 0 ]; do
 	-n) need "$1" "$#"; SEQ=$2; shift 2 ;;
 	-m) need "$1" "$#"; STAGE=$2; STAGE_GIVEN=1; shift 2 ;;
 	-s) need "$1" "$#"; SHAFILE=$2; SHAFILE_GIVEN=1; shift 2 ;;
+	-K) need "$1" "$#"; [ -d "$2" ] || usage "the NVK build $2 is not a directory"; NVKDIR=$2; shift 2 ;;
 	-o) need "$1" "$#"; COPYOUT=$2; COPYOUT_GIVEN=1; shift 2 ;;
 	-V) need "$1" "$#"; VRAM=$2; shift 2 ;;
 	-R) need "$1" "$#"; RESERVE=$2; shift 2 ;;
 	-S) need "$1" "$#"; SM=$2; shift 2 ;;
 	-u) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "control module $2 is missing or unreadable"; UVMKO=$2; shift 2 ;;
+	-t) need "$1" "$#"; [ -d "$2" ] || usage "the uvm-bsd test directory $2 is not a directory"; UVMTESTS=$2; shift 2 ;;
 	-d) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "control module $2 is missing or unreadable"; DRMKO=$2; shift 2 ;;
+	-c) need "$1" "$#"; CHAN_STRESS=$2; shift 2 ;;
+	-C) need "$1" "$#"; CHAN_STRESS_SECONDS=$2; shift 2 ;;
+	-T) need "$1" "$#"; PROBE_TIMEOUT=$2; shift 2 ;;
 	--dry-run) ACTIVATE=0; shift ;;
 	--activate) ACTIVATE=1; shift ;;
 	-h | --help) help ;;
 	*) usage "unknown argument: $1" ;;
 	esac
 done
+[ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -120,15 +181,66 @@ _root_opts=
 if [ -n "$_root_opts" ]; then guard_work_default "$(id -u)" make-be.sh "${_root_opts# }" || exit $?; fi
 [ -n "$BASE" ] || BASE=$NORMAL
 [ -n "$SHAFILE" ] || SHAFILE=$STAGE/SHA256.txt
+# a date is not a number: a date from January to September starts with 0, and -D keeps it
 case $DATE in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) echo "make-be.sh: -D must be YYYYMMDD" >&2; exit 2 ;; esac
-case $SEQ in '' | *[!0-9]* | 0*) echo "make-be.sh: -n must be a positive number" >&2; exit 2 ;; esac
-case $VRAM in '' | *[!0-9]*) echo "make-be.sh: -V must be a number of bytes" >&2; exit 2 ;; esac
-case $RESERVE in '' | *[!0-9]*) echo "make-be.sh: -R must be a number of bytes" >&2; exit 2 ;; esac
+# A number in this kit has no leading zero.  The shell's arithmetic reads "08" as an octal constant, "08" is not a
+# valid one, and the arithmetic then ends the shell of the one-shot (and with it the return to the safe boot
+# environment); "010" is a valid one but the wrong number (10 written as octal is 8).  So a value with a leading zero
+# is refused here, before it is written to rc.conf.d.  "0" itself is a number and is allowed where 0 means something.
+# Every refusal says what the value must be, so that the operator does not fix the leading zero and meet the next
+# rule (a zero that is not allowed, a value below another one).
+case $SEQ in '' | *[!0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $SEQ in 0 | 0[0-9]*) echo "make-be.sh: -n must be a positive decimal number without a leading zero" >&2; exit 2 ;; esac
+case $VRAM in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -V must be a decimal number of bytes without a leading zero (0 for none)" >&2; exit 2 ;; esac
+case $RESERVE in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -R must be a decimal number of bytes without a leading zero (below -V, unless -V is 0)" >&2; exit 2 ;; esac
 # the rule boot_compare.py applies at boot: a reserve below the nominal VRAM, unless that is 0
 [ "$VRAM" -eq 0 ] || [ "$RESERVE" -lt "$VRAM" ] || { echo "make-be.sh: -R $RESERVE must be below -V $VRAM (unless -V is 0): the boot would reject it" >&2; exit 2; }
 case $SM in [0-9]*.[0-9]*) ;; *) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
 case $SM in *[!0-9.]* | *.*.*) echo "make-be.sh: -S must be major.minor" >&2; exit 2 ;; esac
+# each part of the pair is a number: "08.1" is 8.1 written in another way, not the compute capability 8.1
+_smj=${SM%%.*}; _smn=${SM#*.}
+case "$_smj:$_smn" in
+*[!0-9:]* | 0[0-9]* | *:0[0-9]*) echo "make-be.sh: -S must be major.minor, each part a decimal number without a leading zero" >&2; exit 2 ;;
+esac
+case $CHAN_STRESS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -c must be a decimal number of releases without a leading zero" >&2; exit 2 ;; esac
+case $CHAN_STRESS_SECONDS in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -C must be a decimal number of seconds without a leading zero" >&2; exit 2 ;; esac
+case $PROBE_TIMEOUT in '' | *[!0-9]* | 0[0-9]*) echo "make-be.sh: -T must be a decimal number of seconds greater than zero without a leading zero" >&2; exit 2 ;; esac
+# timeout's duration zero means no limit at all: a probe row with no limit is the hang the
+# deadline was made to stop, so zero is refused here rather than written to rc.conf.d
+if [ "$PROBE_TIMEOUT" -lt 1 ]; then echo "make-be.sh: -T must be more than zero seconds (a decimal number of seconds without a leading zero)" >&2; exit 2; fi
 _l=$(guard_plain_path "$COPYOUT") || { echo "make-be.sh: -o: ${_l#* }" >&2; exit 2; }
+# The person who runs the kit is the one who has to read the results: record who that is, so the one-shot can give
+# the run directory to them.  doas and sudo tell it (DOAS_USER, SUDO_USER); without them the owner of the copy-out
+# parent directory is the person the results are for.  Root is refused there: a root-owned run directory cannot be
+# read by the person who has to read it.
+_OWNER=
+if [ -n "${DOAS_USER:-}" ]; then
+	_OWNER=$DOAS_USER
+elif [ -n "${SUDO_USER:-}" ]; then
+	_OWNER=$SUDO_USER
+else
+	_p=$(dirname "$COPYOUT")
+	while [ ! -d "$_p" ] && [ "$_p" != / ]; do _p=$(dirname "$_p"); done
+	_u=$(stat -f %u "$_p" 2> /dev/null || echo "")
+	if [ -z "$_u" ]; then
+		echo "make-be.sh: the owner of $_p (the parent of the copy-out) could not be read: the run directory could not be given to a user; set DOAS_USER or SUDO_USER, or put the copy-out in a directory you own (-o <dir>)" >&2
+		exit 2
+	fi
+	if [ "$_u" = 0 ]; then
+		echo "make-be.sh: the owner of $_p (the parent of the copy-out) is root and neither DOAS_USER nor SUDO_USER is set: the run directory would be root-owned and unreadable by the person who has to read it; run this with doas or sudo, set DOAS_USER or SUDO_USER, or put the copy-out in a directory you own (-o <dir>)" >&2
+		exit 2
+	fi
+	_OWNER=$(id -un "$_u" 2> /dev/null || echo "")
+	[ -n "$_OWNER" ] || { echo "make-be.sh: the owner of $_p (uid $_u) has no name: the run directory could not be given to a user" >&2; exit 2; }
+fi
+# the name goes to chown(8) and to the passwd of the boot environment: it must be a user name, and a name that
+# starts with a dash would be read as an option
+case $_OWNER in
+'' | *[!A-Za-z0-9._-]*) echo "make-be.sh: unusable owner name '$_OWNER' for the run directory" >&2; exit 2 ;;
+-*) echo "make-be.sh: unusable owner name '$_OWNER' for the run directory: it starts with a dash" >&2; exit 2 ;;
+[0-9]*) echo "make-be.sh: unusable owner name '$_OWNER' for the run directory: a number is not a user name" >&2; exit 2 ;;
+root) echo "make-be.sh: warning: the recorded owner of the run directory is root: only root can read the results" >&2 ;;
+esac
 for _n in "$NORMAL" "$BASE"; do
 	case $_n in *[!A-Za-z0-9._-]* | -* | '') echo "make-be.sh: unusable boot environment name: $_n" >&2; exit 2 ;; esac
 done
@@ -155,13 +267,13 @@ else
 fi
 SCRATCH=$(dirname "$MNT")
 mkdir -p "$SCRATCH"
-early_cleanup() { rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SCRATCH/static-rows" "$SCRATCH/kodep"; [ -z "${MNTBASE:-}" ] || rmdir "$MNTBASE" 2> /dev/null; }
+early_cleanup() { rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SCRATCH/static-rows" "$SCRATCH/kodep" "$SCRATCH/uvmstage"; [ -z "${MNTBASE:-}" ] || rmdir "$MNTBASE" 2> /dev/null; }
 trap early_cleanup EXIT
 
 # 1. the kit: committed; installed from git archive of the commit
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 git_() { git -c safe.directory="$REPO" --no-optional-locks -C "$REPO" "$@"; }
-PATHS="tests/native-tools-testboot tests/libnvrm lib/libnvrm SOURCES"
+PATHS="tests/native-tools-testboot tests/libnvrm lib/libnvrm lib/cuda-native/fatbin/cn_names.h SOURCES"
 if [ "$HOOKS" = 1 ] && [ -n "${NVNT_NO_GIT_CHECK:-}" ]; then
 	COMMIT=unchecked-test-hook
 	( cd "$REPO" && tar -cf "$SCRATCH/kit.tar" $PATHS )
@@ -191,18 +303,18 @@ done
 # 2. the staged build
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
 [ -f "$SHAFILE" ] || { echo "make-be.sh: no hash list $SHAFILE" >&2; exit 1; }
-[ "$(grep -c '^SHA256 (' "$SHAFILE")" = 5 ] || { echo "make-be.sh: $SHAFILE must hold exactly five SHA256 lines: $FILES" >&2; exit 1; }
+_want=8
+for _f in $OPTIONAL; do [ -f "$STAGE/$_f" ] && _want=$((_want + 1)); done
+[ "$(grep -c '^SHA256 (' "$SHAFILE")" = "$_want" ] || { echo "make-be.sh: $SHAFILE must hold exactly $_want SHA256 lines (the eight of $FILES plus the optional files of $OPTIONAL that the stage carries)" >&2; exit 1; }
 for _f in $FILES; do
 	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
 	[ -f "$STAGE/$_f" ] || { echo "make-be.sh: missing $STAGE/$_f" >&2; exit 1; }
 	[ "$(sha256 -q "$STAGE/$_f")" = "$_w" ] || { echo "make-be.sh: $STAGE/$_f differs from the list" >&2; exit 1; }
 	echo "checked $_f $_w"
 done
-# deps <ko>: the dependency names kldxref reads from one module (a copy in its own directory: kldxref reads a directory)
-deps() {
-	rm -rf "$SCRATCH/kodep"; mkdir "$SCRATCH/kodep"; cp "$1" "$SCRATCH/kodep/" || return 2
-	kldxref -d -v "$SCRATCH/kodep" 2> /dev/null | sed -n 's/^[[:space:]]*depends on \([^.[:space:]]*\)\..*/\1/p' | sort -u
-}
+# deps <ko>: the dependency names kldxref reads from one module (guard_kld_deps copies the file into a directory of
+# its own: kldxref reads a directory)
+deps() { guard_kld_deps "$SCRATCH/kodep" "$1"; }
 for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	_d=$(deps "$STAGE/$_k") || { echo "make-be.sh: cannot read the dependencies of $_k" >&2; exit 1; }
 	[ -n "$_d" ] || { echo "make-be.sh: kldxref reports no dependency at all for $_k (not even kernel): it could not read it" >&2; exit 1; }
@@ -211,7 +323,35 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	_l=$(guard_undef "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_k: depends on $(printf '%s\n' "$_d" | tr '\n' ' ')"
 done
-for _f in nvrm-info libnvrm.so.1; do
+for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do
+	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+	echo "native $_f: ${_l#* }"
+done
+# the NVK build (-K): the hash list, every file, and the files that are needed (guard_nvk_stage)
+NVKFILES=
+if [ -n "$NVKDIR" ]; then
+	NVKFILES=$(guard_nvk_stage "$NVKDIR") || { echo "make-be.sh: ${NVKFILES#* }" >&2; exit 1; }
+	# one path per line, read as it is (a "for _f in $NVKFILES" would split a name and expand a "*")
+	while IFS= read -r _f; do echo "native nvk/$_f: checked against $NVKDIR/SHA256.txt"; done <<EOF
+$NVKFILES
+EOF
+fi
+# The optional files are checked the same way when the stage carries them.
+# the launch row needs the library, the probe and the compiler together: a stage that carries some of the three and
+# not all is refused here, before a boot is spent on it
+# (a memory-only stage, libcuda.so.1 with or without cuda_mem_probe, is a stage of its own and is accepted)
+_have=; _lack=
+for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
+	if [ -f "$STAGE/$_f" ]; then _have="$_have $_f"; else _lack="$_lack $_f"; fi
+done
+if [ -f "$STAGE/cuda_launch_probe" ] || [ -f "$STAGE/nvptx-compile" ]; then
+	[ -z "$_lack" ] || { echo "make-be.sh: the stage $STAGE carries${_have} but not${_lack}: the row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile together" >&2; exit 1; }
+fi
+[ ! -f "$STAGE/cuda_mem_probe" ] || [ -f "$STAGE/libcuda.so.1" ] || { echo "make-be.sh: the stage $STAGE carries cuda_mem_probe but not libcuda.so.1: the row cuda-mem needs the library" >&2; exit 1; }
+for _f in $OPTIONAL; do
+	[ -f "$STAGE/$_f" ] || continue
+	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
+	[ "$(sha256 -q "$STAGE/$_f")" = "$_w" ] || { echo "make-be.sh: $STAGE/$_f differs from the list" >&2; exit 1; }
 	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_f: ${_l#* }"
 done
@@ -219,7 +359,7 @@ done
 # 3. the rows that cannot run natively, with their evidence: first line the status, then the detail
 SR=$SCRATCH/static-rows
 rm -rf "$SR"; mkdir "$SR"
-classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or not-available (native but not loaded by this kit, or not inspectable), with the evidence
+classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or not-available (not inspectable), or native (the kit stages and loads it), with the evidence
 	if [ -z "$1" ]; then printf 'not-available\nno control module was supplied for %s\n' "$2"; return; fi
 	[ -r "$1" ] || { echo "make-be.sh: control module $1 is missing or unreadable" >&2; return 2; }
 	_d=$(deps "$1") || { printf 'not-available\nkldxref could not read %s\n' "$1"; return; }
@@ -235,27 +375,54 @@ classify() {	# classify <ko> <what it is for>: needs-linux, needs-linuxkpi or no
 	elif [ -n "$_kp" ]; then
 		printf 'needs-linuxkpi\n%s (%s, sha256 %s) depends on LinuxKPI or drm-kmod: %sundefined symbols: %s\n' "$(basename "$1")" "$2" "$_h" "$_kp" "${_u:-none}"
 	else
-		printf 'not-available\n%s (%s, sha256 %s) has no Linux or LinuxKPI dependency, but this kit does not load it yet: add its rows\n' "$(basename "$1")" "$2" "$_h"
+		printf 'native\n%s (%s, sha256 %s) has no Linux or LinuxKPI dependency; undefined symbols: %s\n' "$(basename "$1")" "$2" "$_h" "${_u:-none}"
 	fi
 }
 _uvm=$(classify "$UVMKO" "uvm-bsd nvidia-uvm.ko")
-for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
-	{ printf '%s\n' "$_uvm" | head -1; printf 'the uvm-bsd tests open /dev/nvidia-uvm, which only nvidia-uvm.ko provides. '; printf '%s\n' "$_uvm" | sed -n '2,$p'; } > "$SR/$_r"
-done
-{ _p=$(classify "$DRMKO" "nvidia-drm.ko, the NVIDIA side of PRIME import"); printf '%s\n' "$_p" | head -1
+_uvm1=$(printf '%s\n' "$_uvm" | head -1)
+if [ "$_uvm1" = native ]; then
+	# a native module: the one-shot loads it and runs the three rows; it needs the test programs, and the module and
+	# the programs are staged as a directory of their own (uvm/) with a hash list made here
+	if [ -z "$UVMTESTS" ]; then
+		echo "make-be.sh: $UVMKO is a native nvidia-uvm.ko, so its rows run at boot, and they need the uvm-bsd test programs: pass -t DIR (uvm_ioctl_test, uvm_owner_probe, uvm_owner_race and SHA256.txt, built from the same nvidia-uvm-freebsd commit)" >&2
+		exit 1
+	fi
+	UVMSTAGE=1
+	UVMST=$SCRATCH/uvmstage
+	rm -rf "$UVMST"; mkdir "$UVMST"
+	cp "$UVMKO" "$UVMST/nvidia-uvm.ko"
+	_ul=$(sha256 -q "$UVMST/nvidia-uvm.ko") || { echo "make-be.sh: sha256 failed for $UVMKO" >&2; exit 1; }
+	printf 'SHA256 (nvidia-uvm.ko) = %s\n' "$_ul" > "$UVMST/SHA256.txt"
+	for _f in uvm_ioctl_test uvm_owner_probe uvm_owner_race; do
+		[ -f "$UVMTESTS/$_f" ] || { echo "make-be.sh: the uvm-bsd test program $UVMTESTS/$_f is missing: the row for it would have nothing to run" >&2; exit 1; }
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$UVMTESTS/SHA256.txt" 2> /dev/null) || { echo "make-be.sh: $UVMTESTS/SHA256.txt has no single full sha256 for $_f" >&2; exit 1; }
+		[ "$(sha256 -q "$UVMTESTS/$_f")" = "$_w" ] || { echo "make-be.sh: $UVMTESTS/$_f differs from its hash in $UVMTESTS/SHA256.txt" >&2; exit 1; }
+		cp "$UVMTESTS/$_f" "$UVMST/$_f"
+		printf 'SHA256 (%s) = %s\n' "$_f" "$_w" >> "$UVMST/SHA256.txt"
+	done
+	_ul=$(guard_uvm_stage "$UVMST") || { echo "make-be.sh: ${_ul#* }" >&2; exit 1; }
+	echo "native uvm/: nvidia-uvm.ko (sha256 $(sha256 -q "$UVMST/nvidia-uvm.ko")) and the three uvm-bsd test programs, each checked against its hash"
+else
+	if [ -n "$UVMTESTS" ]; then
+		echo "make-be.sh: -t is for a native nvidia-uvm.ko, and $UVMKO is $_uvm1 ($(printf '%s\n' "$_uvm" | sed -n 2p | cut -c1-200)): drop -t to record the uvm rows as $_uvm1, or pass a native nvidia-uvm.ko" >&2
+		exit 1
+	fi
+	for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do
+		{ printf '%s\n' "$_uvm1"; printf 'the uvm-bsd tests open /dev/nvidia-uvm, which only nvidia-uvm.ko provides. '; printf '%s\n' "$_uvm" | sed -n '2,$p'; } > "$SR/$_r"
+	done
+fi
+{ _p=$(classify "$DRMKO" "nvidia-drm.ko, the NVIDIA side of PRIME import")
+  case $(printf '%s\n' "$_p" | head -1) in native) _p=$(printf 'not-available\nnative, but this kit has no PRIME row that loads it; nothing was installed (%s)\n' "$(printf '%s\n' "$_p" | sed -n 2p | cut -c1-120)") ;; esac
+  printf '%s\n' "$_p" | head -1
   printf 'PRIME import needs nvidia-drm.ko and the AMD amdgpu driver (drm-kmod, LinuxKPI) on the other side. '; printf '%s\n' "$_p" | sed -n '2,$p'; } > "$SR/prime-import"
-_tree=$(cd "$SCRATCH/kit" && find . -type f | sed 's|^\./||')
 if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT" -- src/nvidia-drm-render | grep -q '\.c$'; then
 	printf 'not-available\nthe commit has a render uAPI implementation under src/nvidia-drm-render, but this kit has no row for it yet\n' > "$SR/render-uapi"
 else
 	printf 'not-available\nthe render uAPI is a header and documents only (src/nvidia-drm-render/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
 fi
-if printf '%s\n' "$_tree" | grep -q '^lib/libnvrm/man/nvrm_mem.3$'; then
-	printf 'not-available\nlibnvrm S2 (memory) is in the commit, but this kit has no S2 rows yet: add the allocation and copy timing rows\n' > "$SR/nvrm-s2-memory"
-else
-	printf 'not-available\nlibnvrm S2 (RM-direct memory allocation and copy) is not in commit %s: its allocation and copy timing rows are added when it lands on main\n' "$COMMIT" > "$SR/nvrm-s2-memory"
-fi
-for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race prime-import render-uapi nvrm-s2-memory; do echo "static row $_r: $(head -1 "$SR/$_r")"; done
+# the S2 memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
+for _p in "$SR"/*; do echo "static row ${_p##*/}: $(head -1 "$_p")"; done
+[ "$UVMSTAGE" = 0 ] || echo "uvm rows: uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race run at boot (no static row)"
 
 run() { echo "+ $*"; "$@"; }
 BE_MADE=0
@@ -268,8 +435,14 @@ cleanup() {
 		$BECTL umount -f "$BE" > /dev/null 2>&1 || true
 		$BECTL destroy -F "$BE" > /dev/null 2>&1 && echo "make-be.sh: $BE is removed" >&2 || echo "make-be.sh: COULD NOT remove $BE: remove it with bectl destroy" >&2
 	fi
-	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep"
-	[ -z "${MNTBASE:-}" ] || { rmdir "$MNT" 2> /dev/null; rmdir "$MNTBASE" 2> /dev/null; }
+	rm -rf "$SCRATCH/kit" "$SCRATCH/kit.tar" "$SR" "$SCRATCH/kodep" "$SCRATCH/lkmod" "$SCRATCH/uvmstage"
+	# set -e is on inside this trap: bectl umount has already removed $MNT, so a bare rmdir of it failed, ended the
+	# trap with exit 1 and left $MNTBASE (with the two scratch lists) behind in /var/run after every good run
+	[ -z "${MNTBASE:-}" ] || {
+		rm -f "$SCRATCH/rc-offenders.txt" "$SCRATCH/devd-loaders.txt"
+		rmdir "$MNT" 2> /dev/null || true
+		rmdir "$MNTBASE" 2> /dev/null || true
+	}
 	exit "$_rc"
 }
 trap cleanup EXIT
@@ -286,6 +459,9 @@ run $BECTL mount "$BE" "$MNT"
 for _d in boot/modules boot/kernel; do
 	if ls "$MNT/$_d"/nvidia*.ko > /dev/null 2>&1; then echo "make-be.sh: $_d of $BASE holds an nvidia module" >&2; exit 1; fi
 done
+# the modules of the clone that depend on the Linux layer: devmatch loads a driver of its own when it sees the device
+# of it (a Wi-Fi card in the host brings a LinuxKPI driver with it), so every one of them is blocked below
+_lkm=$(guard_linux_modules "$SCRATCH/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
 _lf=
 for _f in boot/loader.conf boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lf="$_lf $MNT/$_f"; done
 [ -d "$MNT/boot/loader.conf.d" ] && _lf="$_lf $(find "$MNT/boot/loader.conf.d" -type f | tr '\n' ' ')"
@@ -303,6 +479,17 @@ done
 
 # 5. the clone's configuration: no Linux ABI, no LinuxKPI driver, nothing that loads nvidia by itself
 RCC=$MNT/etc/rc.conf
+# the owner of the run directory must be a user of this boot environment, and must not be root in it: the one-shot
+# gives the run to it, and root would leave the results unreadable by the person who has to read them
+_owu=$(awk -F: -v n="$_OWNER" '$1 == n { print $3 }' "$MNT/etc/master.passwd" 2> /dev/null)
+if [ -z "$_owu" ]; then
+	echo "make-be.sh: the owner of the run directory ($_OWNER) is not a user of this boot environment: the one-shot could not give the results to it; create the user in the boot environment, or name another one (DOAS_USER or SUDO_USER)" >&2
+	exit 1
+fi
+if [ "$_owu" = 0 ]; then
+	echo "make-be.sh: the owner of the run directory ($_OWNER) is root in this boot environment: the results would be root-owned and unreadable by the person who has to read them; name another user (DOAS_USER or SUDO_USER)" >&2
+	exit 1
+fi
 _kl=$(sysrc -f "$RCC" -n kld_list 2> /dev/null || :)
 _keep=
 for _k in $_kl; do
@@ -311,7 +498,16 @@ for _k in $_kl; do
 done
 run sysrc -f "$RCC" linux_enable=NO
 run sysrc -f "$RCC" kld_list="${_keep# }"
-run sysrc -f "$RCC" devmatch_blocklist="$BLOCK"
+# the blocklist of the clone: what the kit blocks, what the base blocked and every module of the clone that depends
+# on the Linux layer (devmatch would load such a module by itself)
+_prev=$(sysrc -f "$RCC" -n devmatch_blocklist 2> /dev/null || :)
+_blk=
+for _b in $_prev $BLOCK $_lkm; do
+	case " $_blk " in *" $_b "*) continue ;; esac
+	_blk="$_blk $_b"
+done
+run sysrc -f "$RCC" devmatch_blocklist="${_blk# }"
+for _m in $_lkm; do echo "blocked $_m: it depends on the Linux layer"; done
 for _f in etc/rc.conf.local usr/local/etc/rc.conf usr/local/etc/rc.conf.local; do
 	[ -f "$MNT/$_f" ] || continue
 	if grep -Eq '^[[:space:]]*(linux_enable|kld_list|devmatch_blocklist)[[:space:]]*=' "$MNT/$_f"; then
@@ -334,14 +530,103 @@ for _n in etc/rc.conf.d usr/local/etc/rc.conf.d; do
 	[ -d "$MNT/$_n" ] || continue
 	find "$MNT/$_n" -type f | while IFS= read -r _g; do turn_off "$_g"; done
 done
-printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "$BLOCK" >> "$MNT/boot/loader.conf"
+# An enabled rc.d service that loads a forbidden module by itself must not run in the clone: rc(8) loads the module of
+# its required_modules entry after kld_list was stripped (drm_ready loads amdgpu).  The rule is generic: every rc
+# script of the clone is read, and the modules its required_modules names are expanded with the rc.conf variables it
+# uses (drm_ready_modules for drm_ready).  A service whose modules cannot be read is refused, not ignored: a service
+# that is not read is a service that is not known.  A service whose enable state cannot be read (its script has no
+# rcvar: devd starts it per device) cannot be turned off, so it is refused only when the modules it loads are
+# forbidden.  Only cloudbsd_hwprobe is named: its loading is not through a required_modules entry, but through the
+# probe it runs.
+# rc_refuse <service> <modules>: the reason the service cannot be turned off safely, on standard error
+rc_refuse()
+{
+	case $2 in
+	unknown-enable\|*)
+		echo "make-be.sh: the rc.d service $1 has an enable state that cannot be read and its required_modules loads ${2#unknown-enable|}: it cannot be turned off safely; use a base without it" >&2
+		;;
+	*)
+		echo "make-be.sh: the rc.d service $1 has a required_modules entry that could not be read ($2): it cannot be turned off safely; use a base without it" >&2
+		;;
+	esac
+}
+guard_rc_offenders "$MNT" "$FORBID_RE" > "$SCRATCH/rc-offenders.txt"
+while IFS='|' read -r _svc _rcvar _mods; do
+	if [ "$_rcvar" = '?' ]; then
+		rc_refuse "$_svc" "$_mods"
+		exit 1
+	fi
+	run sysrc -f "$RCC" "$_rcvar=NO"
+	echo "disabled $_svc: loads $_mods"
+done < "$SCRATCH/rc-offenders.txt"
+# the service must really be off now: another rc.conf file of the base may set it again
+guard_rc_offenders "$MNT" "$FORBID_RE" > "$SCRATCH/rc-offenders.txt"
+while IFS='|' read -r _svc _rcvar _mods; do
+	if [ "$_rcvar" = '?' ]; then
+		rc_refuse "$_svc" "$_mods"
+		exit 1
+	fi
+	echo "make-be.sh: $_svc ($_rcvar) is still enabled and its required_modules loads $_mods: another rc.conf file of the base sets it; use a base without it" >&2
+	exit 1
+done < "$SCRATCH/rc-offenders.txt"
+# the hwprobe service loads the KMS driver of the card it finds, unless its command is "probe" (the Server command).
+# Its loading is not through a required_modules entry, but through the probe it runs.
+if [ -f "$MNT/usr/local/etc/rc.d/cloudbsd_hwprobe" ]; then
+	run sysrc -f "$RCC" cloudbsd_hwprobe_command=probe
+	# the value must really be probe: another rc.conf file of the base may set it again (it is read after rc.conf)
+	_hpc=$(guard_rc_values "$MNT" cloudbsd_hwprobe | guard_rcconf_value cloudbsd_hwprobe_command)
+	if [ "$_hpc" != probe ]; then
+		echo "make-be.sh: cloudbsd_hwprobe_command is '$_hpc' after it was set to probe: another rc.conf file of the base sets it; use a base without it" >&2
+		exit 1
+	fi
+	echo "cloudbsd_hwprobe: command=probe (no KMS load)"
+fi
+# a devd rule that loads a driver by itself must not be in the clone: devd runs it when the device appears, and the
+# kit cannot make such a rule safe (a rule that starts a service loads the driver of its required_modules entry even
+# when the service is off in the rc.conf)
+guard_devd_loaders "$MNT" "$FORBID_RE" > "$SCRATCH/devd-loaders.txt"
+while IFS='|' read -r _f _w; do
+	[ -n "$_f" ] || continue
+	echo "make-be.sh: the devd rule $_f $_w loads a driver by itself: it cannot be made safe in the clone; use a base without it" >&2
+	exit 1
+done < "$SCRATCH/devd-loaders.txt"
+printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "${_blk# }" >> "$MNT/boot/loader.conf"
 
 # 6. the staged files and the kit
 MODS=$MNT/boot/modules.nvnative-test
 [ ! -e "$MODS" ] || { echo "make-be.sh: $MODS already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$MODS"
 for _f in $FILES; do
-	case $_f in nvrm-info) _m=0555 ;; *) _m=0444 ;; esac
+	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe) _m=0555 ;; *) _m=0444 ;; esac
+	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
+	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
+done
+if [ -n "$NVKDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/nvk"
+	while IFS= read -r _f; do
+		run install -d $ROOTOWN -m 0755 "$MODS/nvk/$(dirname "$_f")"
+		run install $ROOTOWN -m 0555 "$NVKDIR/$_f" "$MODS/nvk/$_f"
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" { print $4 }' "$NVKDIR/SHA256.txt")
+		[ "$(sha256 -q "$MODS/nvk/$_f")" = "$_w" ] || { echo "make-be.sh: nvk/$_f differs after the copy" >&2; exit 1; }
+	done <<EOF
+$NVKFILES
+EOF
+	run install $ROOTOWN -m 0444 "$NVKDIR/SHA256.txt" "$MODS/nvk/SHA256.txt"
+fi
+if [ "$UVMSTAGE" = 1 ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/uvm"
+	for _f in nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race; do
+		case $_f in nvidia-uvm.ko) _m=0444 ;; *) _m=0555 ;; esac
+		run install $ROOTOWN -m "$_m" "$UVMST/$_f" "$MODS/uvm/$_f"
+		_w=$(awk -v n="($_f)" '$1 == "SHA256" && $2 == n && $3 == "=" { print $4 }' "$UVMST/SHA256.txt")
+		[ "$(sha256 -q "$MODS/uvm/$_f")" = "$_w" ] || { echo "make-be.sh: uvm/$_f differs after the copy" >&2; exit 1; }
+	done
+	run install $ROOTOWN -m 0444 "$UVMST/SHA256.txt" "$MODS/uvm/SHA256.txt"
+fi
+# The optional files are installed when the stage carries them.
+for _f in $OPTIONAL; do
+	[ -f "$STAGE/$_f" ] || continue
+	case $_f in cuda_mem_probe | cuda_launch_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
 	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
 	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
 done
@@ -359,8 +644,8 @@ run install $ROOTOWN -m 0555 "$A/nvidia_native_tools_testboot" "$MNT/usr/local/e
 printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.version"
 printf '%s\n' "$BE" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 chmod 0444 "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
-printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_normal_be="%s"\nnvidia_native_tools_testboot_copyout="%s"\nnvidia_native_tools_testboot_vram="%s"\nnvidia_native_tools_testboot_vram_reserve="%s"\nnvidia_native_tools_testboot_sm="%s"\n' \
-    "$NORMAL" "$COPYOUT" "$VRAM" "$RESERVE" "$SM" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_normal_be="%s"\nnvidia_native_tools_testboot_copyout="%s"\nnvidia_native_tools_testboot_owner="%s"\nnvidia_native_tools_testboot_vram="%s"\nnvidia_native_tools_testboot_vram_reserve="%s"\nnvidia_native_tools_testboot_sm="%s"\nnvidia_native_tools_testboot_chan_stress="%s"\nnvidia_native_tools_testboot_chan_stress_seconds="%s"\nnvidia_native_tools_testboot_probe_timeout="%s"\n' \
+    "$NORMAL" "$COPYOUT" "$_OWNER" "$VRAM" "$RESERVE" "$SM" "$CHAN_STRESS" "$CHAN_STRESS_SECONDS" "$PROBE_TIMEOUT" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 
 # 7. done
 run $BECTL umount "$BE"
