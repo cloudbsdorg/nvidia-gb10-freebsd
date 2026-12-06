@@ -64,6 +64,29 @@ if [ ! -f "$SYSDIR/sys/param.h" ]; then
 	exit 1
 fi
 
+# libfiles DIR: the library's files under DIR, one path per line: its C files and
+# headers, in any subdirectory (the sources may sit in chips/<family>/ and platform/<arch>/),
+# but not the public headers, the tools or the nvrm-info source.  The exclusions are relative
+# to DIR, so a DIR that has a tool component in its own path is not emptied.
+# libsrc DIR: the C files; libcopy FROM TO: all of them, flat, for the mutants (a basename
+# that two files share is refused: the flat copy would lose one of them).
+libfiles() {
+	(cd "$1" && find . \( -name '*.c' -o -name '*.h' \) -not -path './include/*' \
+	    -not -path './tool/*' -not -path './nvrm-info/*' -not -path './gpu-smi/*' \
+	    -not -name nvrm-info.c | sort | sed "s|^\./|$1/|")
+}
+libsrc() {
+	libfiles "$1" | grep '\.c$'
+}
+libcopy() {
+	_dup=$(libfiles "$1" | sed 's|.*/||' | sort | uniq -d)
+	if [ -n "$_dup" ]; then
+		bad "libcopy: files with the same name in two directories: $_dup"
+		return 1
+	fi
+	libfiles "$1" | while read -r _f; do cp "$_f" "$2"/; done
+}
+
 # ---- fresh copy ----------------------------------------------------------
 SRC=$W/src
 mkdir -p "$SRC"
@@ -117,7 +140,7 @@ expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
 CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
-LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c $L/nvrm_compute.c $L/nvrm_cs_tab.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c $L/nvrm_rm_monitor.c $L/nvrm_procname.c $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c"
+LIBSRC=$(libsrc "$L")
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
 rc=$?
@@ -336,14 +359,14 @@ rc=$?
 expect_rc "text schema version equals versions.schema.string" $rc 0
 MD=$W/mutsrc.schema-text-source
 mkdir -p "$MD"
-cp "$L"/*.c "$L"/*.h "$MD"/
+libcopy "$L" "$MD"
 cp -R "$L/include" "$MD/include"
 cp "$L/nvrm-info/nvrm-info.c" "$MD/nvrm-info.c"
 sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-info.c"
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
+	MUTSRC=$(libsrc "$MD")
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
@@ -422,10 +445,12 @@ if [ $rc -eq 0 ] && tail -2 "$W/core-skipboot.out" | head -1 | grep -Eq '^subset
 # ---- source mutants: a wrong core must make a test fail ----------------------
 mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	MD=$W/mutsrc.$1
-	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
+	rm -rf "$MD"; mkdir -p "$MD"; libcopy "$L" "$MD"; cp -R "$L/include" "$MD/include"
+	[ -f "$MD/$2" ] || { bad "mutant $1: no file $2 in the library"; return; }
+	cp "$MD/$2" "$MD/$2.orig"
 	sed -i '' "$3" "$MD/$2"
-	if cmp -s "$MD/$2" "$L/$2"; then bad "mutant $1: the edit did not apply"; return; fi
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
+	if cmp -s "$MD/$2" "$MD/$2.orig"; then bad "mutant $1: the edit did not apply"; return; fi
+	MUTSRC=$(libsrc "$MD")
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	# a mutant that hangs the test is killed too: the deadline ends it
@@ -443,7 +468,7 @@ mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = 
 mutant version-suffix include/nvrm/nvrm_version.h 's/if (\*p == .-. || \*p == .+.) {/if (0) {/' version_test
 mutant version-banner-parts include/nvrm/nvrm_version.h 's/out->nparts >= 2/out->nparts >= 1/' version_test
 mutant version-long-input include/nvrm/nvrm_version.h 's/if (s\[i\] != .\\0. || (base != 10/if (0 || (base != 10/' version_test
-mutant vbios-byte-order nvrm_rm.c 's/(revision >> 24) & 0xff/revision \& 0xff/' rm_test
+mutant vbios-byte-order nvrm_rm.c 's/BIOS_REV_BYTE_BITS \* (BIOS_REV_BYTES - 1 - n)/BIOS_REV_BYTE_BITS * n/' rm_test
 mutant vbios-base10 nvrm.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
 mutant gsp-bvalid nvrm_rm.c 's/if (!gsp.bValid)/if (0)/' rm_test
 mutant vram-scale nvrm.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
@@ -459,13 +484,13 @@ mutant unavail-reason nvrm.c 's/f->reason = reason;/f->reason = 0;/' core_test
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
 mutant cap-rights nvrm_cap.c 's/CAP_IOCTL, CAP_EVENT/CAP_IOCTL, CAP_EVENT, CAP_MMAP_RW/' cap_test
-mutant rm-subsys nvrm_rm.c 's/b.pciSubSystemId \& 0xffff;/b.pciSubSystemId >> 16;/' rm_test
+mutant rm-subsys nvrm_rm.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test
 mutant rm-bar1 nvrm_rm.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test
 mutant rm-strict nvrm_rm.c 's/NV_RM_API_VERSION_CMD_STRICT/NV_RM_API_VERSION_CMD_RELAXED/' rm_test
 mutant rm-order nvrm_rm_priv.h 's/NV_ESC_CHECK_VERSION_STR, \\/NV_ESC_CARD_INFO, \\/' rm_test
 mutant rm-device nvrm_rm.c 's/rm_alloc(be, g->device, \&g->subdevice/rm_alloc(be, be->client, \&g->subdevice/' rm_test
 mutant rm-reply nvrm_rm.c 's/v.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED/0/' rm_test
-mutant rm-pci-check nvrm_rm.c 's/(b.pciDeviceId \& 0xffff) != g->card.pci_info.vendor_id/0/' rm_test
+mutant rm-pci-check nvrm_rm.c 's/pci_id_low(b.pciDeviceId) != g->card.pci_info.vendor_id/0/' rm_test
 mutant rm-classes-max nvrm_rm.c 's/lim = max < /lim = 1000 < /' rm_test
 # the class list of the device: a list of 64 cut the channel's class, and
 # an RM that claims more classes than the control holds must be refused
@@ -506,7 +531,7 @@ mutant busy-reserve nvrm_mem.c 's/if (r->nmaps != 0)/if (0)/' mem_test
 mutant release-retry nvrm_mem.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
 mutant release-orphan nvrm_mem.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
 mutant release-count nvrm_mem.c 's/cl->st.failed_releases++;/;/' mem_test
-mutant default-page nvrm_mem.c 's/return (65536);/return (MIN_PAGE);/' mem_test
+mutant default-page nvrm_mem.c 's/return (BIG_PAGE);/return (MIN_PAGE);/' mem_test
 mutant device-width nvrm_mem.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
 mutant size-zero nvrm_mem.c 's/return (size == 0 || size == want);/return (size == want);/' mem_test
 mutant fake-sparse nvrm_fake_mem.c 's/memset(p, 0, n);/(void)0;/' mem_test
