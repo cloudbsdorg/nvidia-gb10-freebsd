@@ -10,7 +10,9 @@
 # path and the OS interface), and the contract is checked on the patched
 # files:
 #
-#   * /dev/nvidia-modeset is created 0600, not 0666;
+#   * /dev/nvidia-modeset keeps the group and mode of the group policy
+#     (0660 root:video, the seat patch does not narrow it) and the seat check
+#     is on top of that;
 #   * GrabModesetOwnership() asks the OS layer before it changes anything,
 #     and it asks before the console owner yields, so a stranger cannot make
 #     the console give the display up;
@@ -112,15 +114,17 @@ checks() {	# checks <dir>
 	_core=$_d/ogkm/src/nvidia-modeset/src/nvkms.c
 	_ogkmhdr=$_d/ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 
-	# 1. the node is 0600
-	if grep -q '0666' "$_os"; then
-		echo "the modeset node is still created 0666"
+	# 1. the node's group and mode are the group policy's (patch-zzz-2376,
+	# checked by gpu_access_test.sh: 0660 root:video); the seat patch leaves
+	# the make_dev line alone and adds the grab check on top of it
+	if grep -qE 'GID_WHEEL, 0600' "$_os"; then
+		echo "the seat patch makes the node 0600 root:wheel again: the node is 0660 root:video"
 	fi
 	if ! grep -qE 'make_dev\(&nvkms_cdevsw,' "$_os"; then
 		echo "the modeset node is not created by make_dev any more"
 	fi
-	if ! grep -qE 'UID_ROOT, GID_WHEEL, 0600,' "$_os"; then
-		echo "the modeset node is not created 0600 root:wheel"
+	if ! grep -qE 'UID_ROOT, GID_WHEEL, 0666,' "$_os"; then
+		echo "the seat patch no longer leaves the node mode to the group policy patch"
 	fi
 
 	# 2. the grab path asks the OS layer, and it asks first
@@ -256,9 +260,9 @@ break_and_expect() {	# break_and_expect <name> <file> <sed or perl>
 	fi
 }
 
-break_and_expect "the node is 0666 again" \
+break_and_expect "the seat patch makes the node 0600 root:wheel" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
-    's/UID_ROOT, GID_WHEEL, 0600,/UID_ROOT, GID_WHEEL, 0666,/'
+    's/UID_ROOT, GID_WHEEL, 0666,/UID_ROOT, GID_WHEEL, 0600,/'
 break_and_expect "the grab path does not ask" \
     ogkm/src/nvidia-modeset/src/nvkms.c \
     's/nvkms_cbsd_modeset_grab_allowed(/nvkms_cbsd_modeset_grab_allowed_disabled(/'

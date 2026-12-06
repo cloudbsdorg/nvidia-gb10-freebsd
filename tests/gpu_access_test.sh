@@ -271,14 +271,20 @@ if [ -f "$PATCH_DEV" ] && [ -f "$PATCH_CTL" ]; then
 	done
 fi
 
-# the modeset node is not an RM node of this policy: the display belongs to the
-# seat (Track #2375), so the node is 0600 root:wheel and made by that patch;
-# this patch must not make the node.
+# the modeset node is an RM node too: it is made by nvidia-modeset.ko, which
+# has no symbol of ours, so it asks the shared header for the mode and the
+# group.
+[ -f "$PATCH_MODESET" ] || { echo "the modeset node patch is missing: the node would stay 0666"; rc=1; }
 if [ -f "$PATCH_MODESET" ]; then
 	added "$PATCH_MODESET" > "$T/pms.c"
-	if grep -q 'nvga_nodes_gid\|NVGA_NODES_MODE\|make_dev' "$T/pms.c"; then
-		echo "the modeset patch of the group policy makes the node: it belongs to the seat"; rc=1
-	fi
+	pin_strip "$T/pms.c" > "$T/pms.stripped"
+	pms=$(cat "$T/pms.stripped")
+	pin_dead "$pms" || { echo "the modeset node patch has a disabled-code form"; rc=1; }
+	pin_has "$pms" 'nvga_nodes_gid\(\)' || { echo "the modeset node patch does not ask for the group"; rc=1; }
+	pin_has "$pms" 'NVGA_NODES_MODE' || { echo "the modeset node patch does not ask for the mode"; rc=1; }
+	pin_has "$pms" 'UID_ROOT' || { echo "the modeset node patch does not keep the node owned by root"; rc=1; }
+	printf '%s\n' "$pms" | grep -qE '0666' && {
+		echo "the modeset node patch still makes the node 0666"; rc=1; }
 fi
 
 # ---- the tree: the patches applied, and the code they make ----
@@ -332,12 +338,15 @@ if [ -n "$NVSRC" ] && [ -d "$NVSRC" ]; then
 			grep -q 'nvga_device_gid()' "$S/$f" || {
 				echo "$f does not ask for the group"; rc=1; }
 		done
-		# the modeset node belongs to the seat: 0600 root:wheel
+		# the modeset node is an RM node too: it is made by
+		# nvidia-modeset.ko, so it asks the shared header
 		M=$TT/src/nvidia-modeset/nvidia-modeset-freebsd.c
 		grep -q '0666' "$M" && {
 			echo "the modeset node is still 0666"; rc=1; }
-		grep -q 'UID_ROOT, GID_WHEEL, 0600' "$M" || {
-			echo "the modeset node is not 0600 root:wheel (the seat)"; rc=1; }
+		grep -q 'nvga_nodes_gid()' "$M" || {
+			echo "the modeset node does not ask for the group"; rc=1; }
+		grep -q 'NVGA_NODES_MODE' "$M" || {
+			echo "the modeset node does not ask for the mode"; rc=1; }
 		# the state sysctls are registered under the hw.nvidia node
 		grep -q 'nvga_sysctl_init(&sysctl_ctx, oid_nvidia)' "$S/nvidia_sysctl.c" || {
 			echo "the state sysctls are not registered under the hw.nvidia node"; rc=1; }

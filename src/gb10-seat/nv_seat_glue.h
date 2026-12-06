@@ -4,8 +4,9 @@
  *
  * nv_seat_glue.h - the seat policy of nvidia-modeset.ko (Track #2375).
  *
- * The display belongs to the seat.  /dev/nvidia-modeset is 0600 and root's,
- * so only the seat daemon can open it; the seat daemon keeps it open and
+ * The display belongs to the seat.  /dev/nvidia-modeset is 0660 root:video
+ * like the other RM nodes, so the group decides who may open it, and this
+ * check decides who may take the display; the seat daemon keeps its file open and
  * stays the owner of the display, and it grants the display to the session
  * user while a session runs (a user-space client may then take modeset
  * ownership) and revokes the grant when the session ends.  This file holds

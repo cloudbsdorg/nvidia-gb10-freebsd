@@ -10,10 +10,10 @@
  * the test drives.
  *
  * The display belongs to the seat.  The seat daemon (root) opens
- * /dev/nvidia-modeset, which is 0600 and root's, keeps it open and stays
+ * /dev/nvidia-modeset, which is 0660 root:video (a video-group user may open
+ * it and still takes the display only with a grant), keeps it open and stays
  * the owner of the display.  It grants the display to the session user when
- * a session starts and revokes the grant when the session ends; it never
- * gives the node to anybody else.  Nobody else may take modeset ownership:
+ * a session starts and revokes the grant when the session ends.  Nobody else may take modeset ownership:
  * not before a session, not between two sessions, not after one, and not
  * from another host over ssh.
  *

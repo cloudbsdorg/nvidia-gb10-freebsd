@@ -84,14 +84,18 @@ The
 .Nm nvidia-modeset
 module creates
 .Pa /dev/nvidia-modeset
-with mode 0600 and owner
-.Dq root:wheel ,
-so only root can open it.
+with mode 0660 and owner
+.Dq root:video ,
+like the other nodes of the section
+.Sx GPU ACCESS :
+the group decides who may open it.
+The seat check is on top of that: a user of the group who is not the seat
+owner and holds no grant may open the node and is still refused the display.
 The seat daemon opens the node, keeps the file open and stays the owner of
 the display.
 It grants the display to the session user while a session runs, and revokes
-the grant when the session ends; it never gives anybody else the right to open
-the node, which stays 0600 and root's.
+the grant when the session ends; opening the node is the group's business, taking
+the display is the grant's.
 The greeter is a session too: the seat daemon grants the display to the
 greeter before anybody logs in, and to the user when the user session
 starts.
@@ -332,6 +336,8 @@ The resource manager nodes,
 and one
 .Pa /dev/nvidia Ns Ar N
 per GPU,
+and the node of the modeset module,
+.Pa /dev/nvidia-modeset ,
 are owned by
 .Ql root
 and by one group, the
@@ -339,9 +345,8 @@ and by one group, the
 group by default, and their mode is
 .Cm 0660 .
 A user outside that group cannot open them.
-The node of the modeset module,
-.Pa /dev/nvidia-modeset ,
-is not one of them: it belongs to the seat, see
+The modeset node has one more check: taking the display needs the seat
+daemon's grant, see
 .Sx DISPLAY OWNERSHIP .
 The group is read when the driver loads, from the loader tunable
 .Va hw.nvidia.gpu_gid ;
@@ -860,9 +865,9 @@ of the driver.
 .It Pa /dev/nvidiactl
 .It Pa /dev/nvidia Ns Ar N
 .It Pa /dev/nvidia-modeset
-mode 0600, owner
-.Dq root:wheel ;
-only the seat daemon opens it
+mode 0660, owner
+.Dq root:video ;
+the group opens it, only the seat daemon's grant takes the display
 .It Pa /boot/modules/nvidia_gsp_ga10x_fw.ko
 .It Pa /boot/modules/nvidia_gsp_tu10x_fw.ko
 (amd64 only)

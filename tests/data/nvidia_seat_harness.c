@@ -19,6 +19,9 @@
 
 #include "nv_seat_glue.h"
 
+/* The group that owns the RM nodes by default (hw.nvidia.gpu_gid). */
+#define NV_SEAT_VIDEO_GID	44u
+
 /* ------------------------------------------------------------------ */
 /* the fakes							      */
 /* ------------------------------------------------------------------ */
@@ -249,6 +252,8 @@ check_group_grant_and_revoke(struct NvKmsCbsdSeatParams *p)
 	CHECK(may_grab(0, 1003, 2002) == 0,
 	    "a user whose primary group is the granted group may take the display after the "
 	    "session");
+	CHECK(may_grab(0, 1002, NV_SEAT_VIDEO_GID) == 0,
+	    "a video-group user may take the display after the session");
 	CHECK(may_grab(0, 0, 0) != 0,
 	    "the seat daemon may not take the display after the session");
 	CHECK(may_grab(1, 1001, 1001) != 0,
@@ -289,6 +294,10 @@ main(void)
 	    "an ordinary user may take the display before a session");
 	CHECK(may_grab(0, 1002, 1002) == 0,
 	    "a stranger may take the display before a session");
+	/* The node is 0660 video: a video-group user may open it, and still
+	 * may not take the display without the seat daemon's grant. */
+	CHECK(may_grab(0, 1002, NV_SEAT_VIDEO_GID) == 0,
+	    "a video-group user without a grant may take the display");
 	CHECK(may_grab(0, 0, 0) != 0,
 	    "the seat daemon may not take the display");
 	CHECK(may_grab(1, 1001, 1001) != 0,
@@ -324,6 +333,8 @@ main(void)
 	    "the session user may not take the display during a session");
 	CHECK(may_grab(0, 1002, 1002) == 0,
 	    "a stranger may take the display during a session");
+	CHECK(may_grab(0, 1002, NV_SEAT_VIDEO_GID) == 0,
+	    "a video-group user without the grant may take the display during a session");
 	CHECK(may_grab(0, 0, 0) != 0,
 	    "the seat daemon may not take the display during a session");
 	CHECK(may_grab(1, 1001, 1001) != 0,

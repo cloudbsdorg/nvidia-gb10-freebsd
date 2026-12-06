@@ -109,19 +109,18 @@
          mtx_init(&nvkms_timers.lock, "nvidia-modeset timer lock", NULL, MTX_SPIN);
  
 +        /*
-+         * CloudBSD (Track #2375): the node is 0600 and root's, so only the
-+         * seat daemon can open it.  It keeps the file open and stays the
-+         * owner of the display; the users of the seat (the session
-+         * compositor) work on the file it hands them, and the grab path
-+         * refuses anybody the seat daemon has not granted the display to.
++         * CloudBSD (Track #2375): the node is 0660 root:video (the group
++         * policy patch sets that, after this one).  The seat daemon keeps
++         * its file open and stays the owner of the display; a user of the
++         * video group may open the node, but the grab path refuses anybody
++         * the seat daemon has not granted the display to.
 +         * The seat lock and policy exist before the node can be opened.
 +         */
 +        nv_seat_init();
 +
          nvkms_dev = make_dev(&nvkms_cdevsw,
                               NVKMS_CDEV_MINOR,
--                             UID_ROOT, GID_WHEEL, 0666,
-+                             UID_ROOT, GID_WHEEL, 0600,
+                              UID_ROOT, GID_WHEEL, 0666,
                               "nvidia-modeset");
  
          if (nvkms_dev == NULL) {

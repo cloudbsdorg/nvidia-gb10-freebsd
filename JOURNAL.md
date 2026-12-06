@@ -1311,3 +1311,15 @@ claims a fake success; both were red for the reviewed reason.
   manpages 8/0, version_sysctl, gpu_access, arch_floor, devd_rule pass. cuda_native_toolchain 1 failed (same as main),
   gb10smmu 2 failed (same as main), libcuda 1 and libcudart 2 failed (userland libs, not touched, not compared with main).
 - Resume: gate the merge commit (tag 2375-land-m), commit it, report. Do not push.
+
+## 2026-12-06 #2375 modeset node back to 0660 root:video (Mark's card, via the coordinator)
+- Decision: /dev/nvidia-modeset stays 0660 group video as #2376 made it. The seat patch no longer narrows the node (its
+  make_dev line is context again); patch-zzz-2376 has its modeset hunk back (written against the tree after the seat patch).
+  The seat grant and grab check stay on top: a video-group user who is not root and holds no grant opens the node and is refused
+  the display (harness case with gid 44). README, nvidia(4), rc.d/nvidia_linux and the source comments say 0660 video plus the seat check.
+- Tests: gpu_access_test expects the nvga mode/group again; seat_owner_patch_test pins that the seat patch does not make the
+  node 0600 (mutant added); both were red before the patch change. Suites rerun green, nvidia-modeset.ko rebuilt with LLD 21.1.8.
+- Resume: gate (2 rounds max), commit, push origin agent/2375-modeset-owner; if the hook refuses, report and stop.
+- Gate 1 of this change: harness gid-44 case now in all three states; gpu_access_test fails (not skips) when the modeset patch is
+  missing. Review-open: other nvkms ioctls reachable by a video-group user without a grant are not audited here; the 0660 claim
+  repeats in several docs.

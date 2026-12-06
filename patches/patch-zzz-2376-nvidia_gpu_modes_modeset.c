@@ -16,3 +16,14 @@
   * makes nvidia-modeset.ko dependent on linux.ko; if you don't need
   * Linux compatibility, then you can safely unset this flag.
   */
+@@ -1481,9 +1482,9 @@
+          */
+         nv_seat_init();
+ 
+         nvkms_dev = make_dev(&nvkms_cdevsw,
+                              NVKMS_CDEV_MINOR,
+-                             UID_ROOT, GID_WHEEL, 0666,
++                             UID_ROOT, nvga_nodes_gid(), NVGA_NODES_MODE,
+                              "nvidia-modeset");
+ 
+         if (nvkms_dev == NULL) {

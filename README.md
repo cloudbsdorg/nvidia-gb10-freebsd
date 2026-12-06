@@ -696,13 +696,15 @@ screen: before the greeter started, on every VT switch and after a compositor cr
 
 **The rule: the display belongs to the seat.**
 
-- `nvidia-modeset.ko` creates `/dev/nvidia-modeset` **0600**, owner `root:wheel`. Only
-  root can open it, so only the seat daemon can.
+- `nvidia-modeset.ko` creates `/dev/nvidia-modeset` **0660**, owner `root:video`, like the
+  other RM nodes (the group policy, below): the group decides who may open it. The seat
+  check is on top of that: a user of the `video` group who is not the seat owner and holds
+  no grant may open the node and is still refused the display.
 - The seat daemon keeps that file open and stays the owner of the display. It grants the
   display to the session user when a session starts and revokes the grant when the
-  session ends. It never gives anybody else the right to open the node (the node stays
-  0600 root); it passes its open file to the session, and ownership is decided by the
-  caller's credential. The greeter is a session too: the seat
+  session ends. Opening the node is the group's business; taking the
+  display is the grant's: the seat daemon passes its open file to the session, and
+  ownership is decided by the caller's credential, never by who opened the file. The greeter is a session too: the seat
   daemon grants the display to the greeter before anybody logs in, and to the user when
   the user session starts.
 - A user-space client may take modeset ownership only while the grant names its
@@ -765,16 +767,17 @@ the policy. `nvidia(4)` has the section.
 userland against fakes of the kernel and drives the three states of a seat (before a
 session, during one, after it), with mutants that must fail.
 `tests/seat_owner_patch_test.sh` applies the patches to the pinned sources and holds
-them to the contract: the node is 0600, the grab path asks the OS layer before the
+them to the contract: the seat patch leaves the node to the group policy (0660 root:video), the grab path asks the OS layer before the
 console owner yields, both copies of the OS interface header declare the same hook, and
 the seat ioctl is dispatched with the caller's uid.
 
 ## GPU access, and the memory of the GPU
 
-**The nodes.** `/dev/nvidiactl` and one `/dev/nvidiaN` per GPU are owned by `root` and
-by one group, the `video` group by default, and their mode is `0660`. A user outside that
-group cannot open them. `/dev/nvidia-modeset` is not one of them: it belongs to the seat
-([Display ownership](#display-ownership-the-seat-daemon)). The group is read when the driver loads, from the loader tunable
+**The nodes.** `/dev/nvidiactl`, one `/dev/nvidiaN` per GPU and
+`/dev/nvidia-modeset` are owned by `root` and by one group, the `video` group
+by default, and their mode is `0660`. A user outside that group cannot open
+them. `/dev/nvidia-modeset` has one more check: taking the display needs the seat
+daemon's grant ([Display ownership](#display-ownership-the-seat-daemon)). The group is read when the driver loads, from the loader tunable
 `hw.nvidia.gpu_gid`.
 
 **Who may use a GPU.** Opening a node is not enough: the driver decides,
