@@ -408,7 +408,7 @@ GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c nvrm
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm.c nvrm_rm_monitor.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
@@ -484,9 +484,9 @@ mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = 
 mutant version-suffix include/nvrm/nvrm_version.h 's/if (\*p == .-. || \*p == .+.) {/if (0) {/' version_test
 mutant version-banner-parts include/nvrm/nvrm_version.h 's/out->nparts >= 2/out->nparts >= 1/' version_test
 mutant version-long-input include/nvrm/nvrm_version.h 's/if (s\[i\] != .\\0. || (base != 10/if (0 || (base != 10/' version_test
-mutant vbios-byte-order nvrm_rm.c 's/BIOS_REV_BYTE_BITS \* (BIOS_REV_BYTES - 1 - n)/BIOS_REV_BYTE_BITS * n/' rm_test
+mutant vbios-byte-order nvrm_rm_ops_priv.h 's/BIOS_REV_BYTE_BITS \* (BIOS_REV_BYTES - 1 - n)/BIOS_REV_BYTE_BITS * n/' rm_test
 mutant vbios-base10 nvrm.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
-mutant gsp-bvalid nvrm_rm.c 's/if (!gsp.bValid)/if (0)/' rm_test
+mutant gsp-bvalid nvrm_rm_prop.c 's/if (!gsp.bValid)/if (0)/' rm_test
 mutant vram-scale nvrm.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
 mutant chip-id nvrm.c 's/info->architecture.value +/info->architecture.value |/' core_test
 mutant sm-count nvrm.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
@@ -500,13 +500,13 @@ mutant unavail-reason nvrm.c 's/f->reason = reason;/f->reason = 0;/' core_test
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
 mutant cap-rights nvrm_cap.c 's/CAP_IOCTL, CAP_EVENT/CAP_IOCTL, CAP_EVENT, CAP_MMAP_RW/' cap_test
-mutant rm-subsys nvrm_rm.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test
-mutant rm-bar1 nvrm_rm.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test
-mutant rm-strict nvrm_rm.c 's/NV_RM_API_VERSION_CMD_STRICT/NV_RM_API_VERSION_CMD_RELAXED/' rm_test
+mutant rm-subsys nvrm_rm_prop.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test
+mutant rm-bar1 nvrm_rm_prop.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test
+mutant rm-strict nvrm_rm_open.c 's/NV_RM_API_VERSION_CMD_STRICT/NV_RM_API_VERSION_CMD_RELAXED/' rm_test
 mutant rm-order nvrm_rm_priv.h 's/NV_ESC_CHECK_VERSION_STR, \\/NV_ESC_CARD_INFO, \\/' rm_test
-mutant rm-device nvrm_rm.c 's/rm_alloc(be, g->device, \&g->subdevice/rm_alloc(be, be->client, \&g->subdevice/' rm_test
-mutant rm-reply nvrm_rm.c 's/v.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED/0/' rm_test
-mutant rm-pci-check nvrm_rm.c 's/pci_id_low(b.pciDeviceId) != g->card.pci_info.vendor_id/0/' rm_test
+mutant rm-device nvrm_rm_gpu.c 's/rm_alloc(be, g->device, \&g->subdevice/rm_alloc(be, be->client, \&g->subdevice/' rm_test
+mutant rm-reply nvrm_rm_osinfo.c+nvrm_rm_open.c 's/v.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED/0/' rm_test
+mutant rm-pci-check nvrm_rm_prop.c 's/pci_id_low(b.pciDeviceId) != g->card.pci_info.vendor_id/0/' rm_test
 mutant rm-classes-max nvrm_rm.c 's/lim = max < /lim = 1000 < /' rm_test
 # the class list of the device: a list of 64 cut the channel's class, and
 # an RM that claims more classes than the control holds must be refused
@@ -524,11 +524,11 @@ mutant fake-str-swap nvrm_fake.c '/case NVRM_SP_VBIOS:/,/break;/s/g->p->vbios/g-
 mutant fields-bound nvrm_fields.c 's/index < nvrm_nfields ?/1 ?/' core_test
 mutant fields-abort nvrm_fields.c 's/abort();/return (NULL);/' core_test
 mutant family-no-value nvrm.c 's/NVRM_R_FAMILY_NO_CLASS, NVRM_S_FAMILY/NVRM_R_FAMILY_UNKNOWN, NVRM_S_FAMILY/' core_test
-mutant pci-unusable nvrm_rm.c 's/return (NVRM_R_VALUE_UNUSABLE);/return (NVRM_R_RM_FAILED);/' rm_test
-mutant rm-pci-nocard nvrm_rm.c 's/if (!g->have_card)/if (0)/' rm_test
+mutant pci-unusable nvrm_rm_osinfo.c+nvrm_rm_prop.c+nvrm_rm.c 's/return (NVRM_R_VALUE_UNUSABLE);/return (NVRM_R_RM_FAILED);/' rm_test
+mutant rm-pci-nocard nvrm_rm_prop.c 's/if (!g->have_card)/if (0)/' rm_test
 mutant gpc-width nvrm.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
 mutant enumerate-call-failure nvrm.c 's/if (info_has_call_failure(&ctx->dev\[i\].info))/if (0)/' core_test
-mutant rm-version-errno nvrm_rm.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
+mutant rm-version-errno nvrm_rm_open.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
 # memory and VA: each rule has a mutant that one of the memory tests kills
 mutant owner-core nvrm_mem_obj.c '/^nvrm_mem_alloc/,/^}/s/	rc = nvrm_mem_owner_check(cl);/	rc = NVRM_OK;/' mem_test
 mutant owner-skip-release nvrm_mem_obj.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
@@ -577,7 +577,7 @@ mutant fake-map-user nvrm_fake_mem_obj.c 's/	return (g->wrapper == m->serial);/	
 mutant fake-leak-count nvrm_fake_mem_dev.c 's/	nvrm_fake_mem_st.leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
 mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
 mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
-mutant rm-leak nvrm_rm.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
+mutant rm-leak nvrm_rm_gpu.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
 # merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
 mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
 mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
@@ -603,8 +603,8 @@ mutant fork-guard nvrm_owner.c 's/return (my_pid() == o->pid \&\& fork_generatio
 mutant fork-generation nvrm_owner.c 's/fork_generation++;/;/' rm_test
 mutant fork-pid-only nvrm_owner.c 's/ \&\& fork_generation == o->generation//' rm_test
 mutant fork-generation-open nvrm_owner.c 's/o->generation = fork_generation;/o->generation = fork_generation + 1;/' rm_test
-mutant fd-leak-version nvrm_rm.c '/NVRM_RM_VERSION, NVRM_RM_VERSION);/,/NVRM_E_VERSION/s/sys->close(be->fd);//' rm_test
-mutant fork-guard-gpu nvrm_rm.c 's/	if (nvrm_rm_owner(g->be)) {/	if (1) {/' rm_test
+mutant fd-leak-version nvrm_rm_open.c '/NVRM_RM_VERSION, NVRM_RM_VERSION);/,/NVRM_E_VERSION/s/SYS->close(be->fd);//' rm_test
+mutant fork-guard-gpu nvrm_rm_gpu.c 's/	if (nvrm_rm_owner(g->be)) {/	if (1) {/' rm_test
 mutant fork-guard-pid nvrm_owner.c 's/o->pid = my_pid();/o->pid = 0;/' rm_test
 mutant nogpu-error nvrm.c 's|/\* No GPU is a result, not an error: the context holds zero devices. \*/|if (rc == NVRM_OK \&\& n == 0) rc = NVRM_E_NODEV;|' core_test
 # channels: every rule has a focused mutant
