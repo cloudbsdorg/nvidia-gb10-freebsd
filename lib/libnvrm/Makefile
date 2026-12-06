@@ -35,17 +35,18 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_fake_mem_attr.c nvrm_fake_mem_client.c \
 		nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c \
 		nvrm_fake_mem_obj.c nvrm_fake_mem_share.c \
-		nvrm_fake_mem_va.c nvrm_fake_sem.c nvrm_fields.c \
-		nvrm_json.c nvrm_mem_attr.c nvrm_mem_client.c \
+		nvrm_fake_mem_va.c nvrm_fake_sem.c nvrm_family.c \
+		nvrm_fields.c nvrm_json.c nvrm_mem_attr.c nvrm_mem_client.c \
 		nvrm_mem_cmap.c nvrm_mem_gmap.c nvrm_mem_obj.c \
 		nvrm_mem_share.c nvrm_mem_va.c nvrm_monitor.c \
 		nvrm_monitor_json.c nvrm_names.c nvrm_owner.c \
-		nvrm_platform.c nvrm_procname.c nvrm_rm.c nvrm_rm_call.c \
-		nvrm_rm_chan.c nvrm_rm_chan_class.c nvrm_rm_gpu.c \
-		nvrm_rm_mem.c nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c \
-		nvrm_rm_mem_obj.c nvrm_rm_mem_share.c nvrm_rm_mem_surface.c \
-		nvrm_rm_mem_va.c nvrm_rm_monitor.c nvrm_rm_open.c \
-		nvrm_rm_osinfo.c nvrm_rm_prop.c nvrm_sem.c nvrm_va.c
+		nvrm_platform.c nvrm_procname.c nvrm_query.c \
+		nvrm_registry.c nvrm_rm.c nvrm_rm_call.c nvrm_rm_chan.c \
+		nvrm_rm_chan_class.c nvrm_rm_gpu.c nvrm_rm_mem.c \
+		nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c nvrm_rm_mem_obj.c \
+		nvrm_rm_mem_share.c nvrm_rm_mem_surface.c nvrm_rm_mem_va.c \
+		nvrm_rm_monitor.c nvrm_rm_open.c nvrm_rm_osinfo.c \
+		nvrm_rm_prop.c nvrm_sem.c nvrm_va.c
 # The chip data is one directory per family, chips/<family>/, named once in
 # chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
 CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_chips.def

@@ -438,7 +438,7 @@ rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/mplant.out"; then ok "coverage gate plant: skipping the release tests fails the memory gate"; else bad "coverage gate plant (memory): not the gate's verdict (rc=$rc)"; fi
 
 # gate plant: a skipped test group must drop coverage and fail the gate
-(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm.c >"$W/plant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_registry.c nvrm_query.c nvrm_family.c nvrm.c >"$W/plant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/plant.out"; then ok "coverage gate plant: skipping the decorator tests fails the gate (BELOW 100%)"; else bad "coverage gate plant: not the gate's verdict (rc=$rc): $(cat "$W/plant.out")"; fi
 
@@ -482,28 +482,28 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 }
 mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/&	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/' core_test
 mutant nfields-1-0-low nvrm_internal.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
-mutant sm-shift nvrm.c 's/>>= 8;/>>= 7;/' core_test
-mutant sm-mask nvrm.c 's/&= 0xff;/\&= 0x7f;/' core_test
+mutant sm-shift nvrm_query.c 's/>>= 8;/>>= 7;/' core_test
+mutant sm-mask nvrm_query.c 's/&= 0xff;/\&= 0x7f;/' core_test
 mutant compute-table-minor gb20x.c 's/COMPUTE(GB200, GB206, 12, 0)/COMPUTE(GB200, GB206, 12, 1)/' core_test
-mutant compute-raw-fallback nvrm.c 's/unavail(&info->compute_capability_minor, reason, NVRM_S_DERIVED);/if (reason == NVRM_R_FAMILY_UNKNOWN) { avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else unavail(\&info->compute_capability_minor, reason, NVRM_S_DERIVED);/' core_test
+mutant compute-raw-fallback nvrm_query.c 's/nvrm_core_unavail(&info->compute_capability_minor, reason,/if (reason == NVRM_R_FAMILY_UNKNOWN) { nvrm_core_avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); nvrm_core_avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else nvrm_core_unavail(\&info->compute_capability_minor, reason,/' core_test
 mutant version-overflow include/nvrm/nvrm_version.h 's/value > (UINT32_MAX - (uint32_t)d) \/ base/0/' version_test
 mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = (uint8_t)width/out->width[out->nparts] = 1/' version_test
 mutant version-suffix include/nvrm/nvrm_version.h 's/if (\*p == .-. || \*p == .+.) {/if (0) {/' version_test
 mutant version-banner-parts include/nvrm/nvrm_version.h 's/out->nparts >= 2/out->nparts >= 1/' version_test
 mutant version-long-input include/nvrm/nvrm_version.h 's/if (s\[i\] != .\\0. || (base != 10/if (0 || (base != 10/' version_test
 mutant vbios-byte-order nvrm_rm_ops_priv.h 's/BIOS_REV_BYTE_BITS \* (BIOS_REV_BYTES - 1 - n)/BIOS_REV_BYTE_BITS * n/' rm_test
-mutant vbios-base10 nvrm.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
+mutant vbios-base10 nvrm_family.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
 mutant gsp-bvalid nvrm_rm_prop.c 's/if (!gsp.bValid)/if (0)/' rm_test
-mutant vram-scale nvrm.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
-mutant chip-id nvrm.c 's/info->architecture.value +/info->architecture.value |/' core_test
-mutant sm-count nvrm.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
-mutant tpc-popcount nvrm.c 's/tpcs += __builtin_popcountll(tpc_mask)/tpcs += 1/' core_test
-mutant family-order nvrm.c 's/if (gpfifo \&\& compute)/if (gpfifo || compute)/' core_test
-mutant page-cap nvrm.c 's/fam->page_sizes\[i\] <= info->max_page_size.value/fam->page_sizes[i] >= info->max_page_size.value/' core_test
-mutant decorator-source nvrm.c 's/d->caps\[i\].value != 0, NVRM_S_BOARD/d->caps[i].value != 0, NVRM_S_RM/' core_test
-mutant decorator-vendor nvrm.c 's/d->subsystem_vendor != info->pci_subsystem_vendor.value ||/0 ||/' core_test
-mutant unavail-value nvrm.c 's/f->value = 0;/f->value = 1;/' core_test
-mutant unavail-reason nvrm.c 's/f->reason = reason;/f->reason = 0;/' core_test
+mutant vram-scale nvrm_family.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
+mutant chip-id nvrm_query.c 's/info->architecture.value +/info->architecture.value |/' core_test
+mutant sm-count nvrm_query.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
+mutant tpc-popcount nvrm_query.c 's/tpcs += __builtin_popcountll(tpc_mask)/tpcs += 1/' core_test
+mutant family-order nvrm_family.c 's/if (gpfifo \&\& compute)/if (gpfifo || compute)/' core_test
+mutant page-cap nvrm_family.c 's/fam->page_sizes\[i\] <= info->max_page_size.value/fam->page_sizes[i] >= info->max_page_size.value/' core_test
+mutant decorator-source nvrm_family.c 's/d->caps\[i\].value != 0, NVRM_S_BOARD/d->caps[i].value != 0, NVRM_S_RM/' core_test
+mutant decorator-vendor nvrm_family.c 's/d->subsystem_vendor != info->pci_subsystem_vendor.value ||/0 ||/' core_test
+mutant unavail-value nvrm_query.c 's/f->value = 0;/f->value = 1;/' core_test
+mutant unavail-reason nvrm_query.c 's/f->reason = reason;/f->reason = 0;/' core_test
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
 mutant chip-order nvrm_chip.c 's/chips\[nchips++\] = extras\[i - 1\];/chips[nchips++] = extras[nextras - i];/' chip_test
@@ -526,7 +526,7 @@ mutant rm-classes-cap nvrm_rm_priv.h 's/classes\[NV0080_CTRL_GPU_CLASSLIST_MAX_S
 mutant rm-classes-over nvrm_rm.c 's/if (c.numClasses > NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE)/if (0)/' rm_test
 mutant rm-classes-chan-over nvrm_rm_chan.c 's/if (p.numClasses > nitems(c->classes))/if (0)/' rm_mem_test
 mutant json-comma nvrm_json.c 's/k++ != 0 ? "," : ""/i != 0 ? "," : ""/' core_test
-mutant decorator-bound nvrm.c 's/if ((unsigned)d->caps\[i\].index >= NVRM_NCAPS)/if (0)/' core_test
+mutant decorator-bound nvrm_family.c 's/if ((unsigned)d->caps\[i\].index >= NVRM_NCAPS)/if (0)/' core_test
 mutant refresh-status nvrm.c 's/NVRM_E_IO : NVRM_OK/NVRM_OK : NVRM_OK/' core_test
 mutant rm-least-privilege nvrm_rm.c 's/if (!allow_alloc)/if (0)/' cap_test
 mutant opts-default nvrm.c 's/(opts->flags \& NVRM_ENUM_ALLOW_ALLOC) != 0);/1);/' cap_test
@@ -535,10 +535,10 @@ mutant struct-member include/nvrm/nvrm.h 's/nvrm_u64	vram_size, bar1_size/nvrm_u
 mutant fake-str-swap nvrm_fake.c '/case NVRM_SP_VBIOS:/,/break;/s/g->p->vbios/g->p->gsp_firmware/' core_test
 mutant fields-bound nvrm_fields.c 's/index < nvrm_nfields ?/1 ?/' core_test
 mutant fields-abort nvrm_fields.c 's/abort();/return (NULL);/' core_test
-mutant family-no-value nvrm.c 's/NVRM_R_FAMILY_NO_CLASS, NVRM_S_FAMILY/NVRM_R_FAMILY_UNKNOWN, NVRM_S_FAMILY/' core_test
+mutant family-no-value nvrm_family.c 's/NVRM_R_FAMILY_NO_CLASS, NVRM_S_FAMILY/NVRM_R_FAMILY_UNKNOWN, NVRM_S_FAMILY/' core_test
 mutant pci-unusable nvrm_rm_osinfo.c+nvrm_rm_prop.c+nvrm_rm.c 's/return (NVRM_R_VALUE_UNUSABLE);/return (NVRM_R_RM_FAILED);/' rm_test
 mutant rm-pci-nocard nvrm_rm_prop.c 's/if (!g->have_card)/if (0)/' rm_test
-mutant gpc-width nvrm.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
+mutant gpc-width nvrm_query.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
 mutant enumerate-call-failure nvrm.c 's/if (info_has_call_failure(&ctx->dev\[i\].info))/if (0)/' core_test
 mutant rm-version-errno nvrm_rm_open.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
 # memory and VA: each rule has a mutant that one of the memory tests kills
@@ -596,12 +596,12 @@ mutant rm-leak nvrm_rm_gpu.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);/
 # merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
 mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
 mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
-mutant unknown-gpfifo nvrm.c 's/unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-compute nvrm.c 's/unavail(&info->cls_compute, reason, NVRM_S_FAMILY);/unavail(\&info->cls_compute, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-eng3d nvrm.c 's/unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);/unavail(\&info->cls_eng3d, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-copy nvrm.c 's/unavail(&info->cls_copy, reason, NVRM_S_FAMILY);/unavail(\&info->cls_copy, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-family-reason nvrm.c 's/reason = NVRM_R_FAMILY_UNKNOWN;/reason = NVRM_R_INPUT_MISSING;/' core_test
-mutant unknown-family-name nvrm.c 's/info->family.reason = reason;/info->family.reason = NVRM_R_INPUT_MISSING;/' core_test
+mutant unknown-gpfifo nvrm_family.c 's/nvrm_core_unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-compute nvrm_family.c 's/nvrm_core_unavail(&info->cls_compute, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_compute, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-eng3d nvrm_family.c 's/nvrm_core_unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_eng3d, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-copy nvrm_family.c 's/nvrm_core_unavail(&info->cls_copy, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_copy, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-family-reason nvrm_query.c+nvrm_family.c 's/reason = NVRM_R_FAMILY_UNKNOWN;/reason = NVRM_R_INPUT_MISSING;/' core_test
+mutant unknown-family-name nvrm_family.c 's/info->family.reason = reason;/info->family.reason = NVRM_R_INPUT_MISSING;/' core_test
 mutant cap-name-1 nvrm_names.c 's/^	"ats",/	"ats_x",/' core_test
 mutant cap-name-6 nvrm_names.c 's/^	"os_device_wc_active",/	"os_wc",/' core_test
 mutant cap-dup-0 nvrm_names.c 's/^	"dmabuf_export",/	"ats",/' core_test
@@ -609,11 +609,11 @@ mutant member-after-caps include/nvrm/nvrm.h 's/^	unsigned	ndecorators;/	nvrm_u6
 	unsigned	ndecorators;/' core_test
 mutant member-after-decorators include/nvrm/nvrm.h 's/^	const char	\*decorators\[NVRM_MAX_DECORATORS\];/&\
 	nvrm_u64	l2_size;/' core_test
-mutant source-rm-gpu-id nvrm.c 's/\[NVRM_P_RM_GPU_ID\] = NVRM_S_RM,/[NVRM_P_RM_GPU_ID] = NVRM_S_OS,/' core_test
-mutant source-subsystem nvrm.c 's/\[NVRM_P_PCI_SUBSYSTEM_VENDOR\] = NVRM_S_RM,/[NVRM_P_PCI_SUBSYSTEM_VENDOR] = NVRM_S_OS,/' core_test
-mutant source-cap-os nvrm.c 's/\[NVRM_P_CAP_OS_DEVICE_WC\] = NVRM_S_OS,/[NVRM_P_CAP_OS_DEVICE_WC] = NVRM_S_RM,/' core_test
-mutant source-derived nvrm.c 's/info->implementation.value, NVRM_S_DERIVED);/info->implementation.value, NVRM_S_RM);/' core_test
-mutant registry-once nvrm.c '/^nvrm_backend_select/,/^}/s/pthread_once(&builtins_once, register_builtins);/if (nregistered == 0) register_builtins();/' core_test
+mutant source-rm-gpu-id nvrm_query.c 's/\[NVRM_P_RM_GPU_ID\] = NVRM_S_RM,/[NVRM_P_RM_GPU_ID] = NVRM_S_OS,/' core_test
+mutant source-subsystem nvrm_query.c 's/\[NVRM_P_PCI_SUBSYSTEM_VENDOR\] = NVRM_S_RM,/[NVRM_P_PCI_SUBSYSTEM_VENDOR] = NVRM_S_OS,/' core_test
+mutant source-cap-os nvrm_query.c 's/\[NVRM_P_CAP_OS_DEVICE_WC\] = NVRM_S_OS,/[NVRM_P_CAP_OS_DEVICE_WC] = NVRM_S_RM,/' core_test
+mutant source-derived nvrm_query.c 's/info->implementation.value, NVRM_S_DERIVED);/info->implementation.value, NVRM_S_RM);/' core_test
+mutant registry-once nvrm_registry.c '/^nvrm_backend_select/,/^}/s/pthread_once(&builtins_once, register_builtins);/if (nregistered == 0) register_builtins();/' core_test
 mutant fork-guard nvrm_owner.c 's/return (my_pid() == o->pid \&\& fork_generation == o->generation);/return (1);/' rm_test
 mutant fork-generation nvrm_owner.c 's/fork_generation++;/;/' rm_test
 mutant fork-pid-only nvrm_owner.c 's/ \&\& fork_generation == o->generation//' rm_test
@@ -705,8 +705,8 @@ mutant event-no-demote nvrm_event.c 's/ev_demote(ev, "the kevent wait was refuse
 mutant event-register-ignored nvrm_event.c 's/if (ev_kevent(ev->kq, \&kev, 1, NULL, 0, NULL) < 0)/if (0)/' sem_test
 mutant event-error-flag nvrm_event.c 's/if ((out.flags \& EV_ERROR) != 0) {/if (0) {/' sem_test
 mutant event-wait-kind nvrm_event.c 's/return (ev->kq >= 0 ? NVRM_EVENT_WAIT_KEVENT : NVRM_EVENT_WAIT_POLL);/return (NVRM_EVENT_WAIT_KEVENT);/' sem_test
-mutant lib-caps-events nvrm.c 's/ops->event != NULL,/1,/' core_test
-mutant lib-caps-semaphores nvrm.c 's/ops->chan != NULL,/1,/' core_test
+mutant lib-caps-events nvrm_family.c 's/ops->event != NULL,/1,/' core_test
+mutant lib-caps-semaphores nvrm_family.c 's/ops->chan != NULL,/1,/' core_test
 mutant fake-event-raise nvrm_fake_sem.c 's/if (b->bc != bc)/if (0)/' sem_test
 mutant fake-event-drain nvrm_fake_sem.c 's/total += (int)n;/(void)n;/' sem_test
 
