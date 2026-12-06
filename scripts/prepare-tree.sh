@@ -60,6 +60,9 @@
 # nvrm_version.h parser go to both TREE/nvidia/ and TREE/nvidia-modeset/; each
 # of those copies has its own manifest line with a third column, the
 # destination relative to TREE, so a stale copy is named by the freshness check.
+# The seat policy of the NVIDIA display (src/gb10-seat/nv_seat_policy.h and
+# nv_seat_glue.h, Track #2375) goes to TREE/nvidia-modeset/, the module that
+# owns the display.
 # Nothing is written outside TREE and /tmp is never used.
 
 set -eu
@@ -190,6 +193,15 @@ copy_repo_src() {
 			printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 			    "$_module/$(basename "$_f")" >> "$TREE/.prepared.patches"
 		done
+	done
+	# The seat policy of the NVIDIA display (Track #2375): the pure policy
+	# and the kernel glue are compiled into nvidia-modeset.ko, which is the
+	# module that owns the display.
+	for _f in src/gb10-seat/nv_seat_policy.h \
+	    src/gb10-seat/nv_seat_glue.h; do
+		cp "$REPO/$_f" "$TREE/nvidia-modeset/$(basename "$_f")"
+		printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
+		    "nvidia-modeset/$(basename "$_f")" >> "$TREE/.prepared.patches"
 	done
 	for _f in src/nvidia/interface/nv_uvm_types.h \
 	    src/nvidia/interface/nv_uvm_user_types.h \

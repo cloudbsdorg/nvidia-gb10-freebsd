@@ -34,6 +34,93 @@ on the Linuxulator
 .Pq Dv linux , linux64elf , linux_common
 and imports no Linux symbol, so it loads and works on a host with no Linux
 layer.
+.Sh DISPLAY OWNERSHIP
+The display belongs to the seat.
+.Pp
+The
+.Nm nvidia-modeset
+module creates
+.Pa /dev/nvidia-modeset
+with mode 0600 and owner
+.Dq root:wheel ,
+so only root can open it.
+The seat daemon opens the node, keeps the file open and stays the owner of
+the display.
+It grants the display to the session user while a session runs, and revokes
+the grant when the session ends; it never gives anybody else the right to open
+the node, which stays 0600 and root's.
+The greeter is a session too: the seat daemon grants the display to the
+greeter before anybody logs in, and to the user when the user session
+starts.
+.Pp
+A user-space client may take modeset ownership only while the grant names
+its credential: the user id of the session user, and optionally a group id, matched against the primary group of the caller.
+The check is made in the grab path, before any ownership changes, so a
+client that may not have the display cannot make the console owner give it
+up either.
+Before a session, between two sessions and after one, no user-space client
+may take the display (root, the seat daemon, always may; a caller inside a
+jail never does): it belongs to the seat daemon, or to the firmware
+console.
+.Pp
+The credential is the one of the caller, not the one of the file.
+The seat daemon passes its open file to the session, and the session may pass
+it on; ownership is decided by the credential of the caller, and a file that
+reaches somebody else gives them nothing.
+.Pp
+The seat daemon changes the grant with the seat control ioctl on the node,
+which only root may use.
+The request is
+.Dv NVKMS_IOCTL_CBSD_SEAT ,
+defined with the parameter structure in
+.Pa nvkms-ioctl.h
+of the modeset sources:
+.Bd -literal -offset indent
+struct NvKmsCbsdSeatParams {
+    NvU32 op;      /* NVKMS_CBSD_SEAT_GRANT or NVKMS_CBSD_SEAT_REVOKE */
+    NvU32 uid;     /* the user id to grant the display to */
+    NvU32 gid;     /* the group id, when NVKMS_CBSD_SEAT_HAS_GID is set */
+    NvU32 flags;   /* NVKMS_CBSD_SEAT_HAS_GID */
+};
+.Ed
+.Pp
+The ioctl fails with
+.Er EINVAL
+when the user id is above 0x7fffffff (which includes \-1, no user; the user
+.Dq nobody ,
+uid 65534, may be granted),
+when
+.Dv NVKMS_CBSD_SEAT_HAS_GID
+is set and the group id is above 0x7fffffff,
+when the operation is unknown, or when the parameter size is not that of the
+structure;
+an ioctl from anybody but root fails with
+.Er EPERM .
+The grant stays until it is revoked, so the seat daemon must revoke it when
+the session ends, and must call
+.Xr revoke 2
+on the file it handed to the session:
+a file that is still open keeps working for the holder.
+.Xr revoke 2
+invalidates every open of the node, the seat daemon's own included, so the
+daemon reopens
+.Pa /dev/nvidia-modeset
+afterwards.
+The revoke operation of the ioctl ends the grant;
+it does not take the display from a client that already owns it,
+which ends with its file.
+.Pp
+A refused grab looks like an owned display to the client.
+The module logs
+.Dq display grab refused for uid N ,
+at most once a second;
+.Va hw.nvidiamodeset.seat_granted
+and
+.Va hw.nvidiamodeset.seat_grant_uid
+say whether, and to whom, the seat daemon has granted the display.
+.Pp
+The policy in force is reported by the variables of the section
+.Sx SYSCTL VARIABLES .
 .Sh LINUX COMPATIBILITY
 Linux binaries (the Linux
 .Nm nvidia-smi ,
@@ -297,6 +384,24 @@ and
 have the same meanings and availability rules as the corresponding
 .Va hw.nvidia.version
 variables.
+.Pp
+The
+.Nm nvidia-modeset
+module also reports the display ownership policy of the section
+.Sx DISPLAY OWNERSHIP :
+.Bl -tag -width indent
+.It Va hw.nvidiamodeset.seat_policy
+The name of the policy in force, always
+.Qq seat-daemon .
+.It Va hw.nvidiamodeset.seat_granted
+1 while the seat daemon has granted the display to a session, otherwise 0.
+.It Va hw.nvidiamodeset.seat_grant_uid
+The user id the seat daemon has granted the display to, or -1 when there is
+no grant.
+.It Va hw.nvidiamodeset.seat_grant_gid
+The group id the seat daemon has granted the display to, or -1 when there is
+no grant or no group was named.
+.El
 .Sh LOADER TUNABLES
 .Bl -tag -width indent
 .It Va hw.nvidia.registry.EnableGpuFirmware
@@ -317,6 +422,10 @@ of the driver.
 .Bl -tag -width indent -compact
 .It Pa /dev/nvidiactl
 .It Pa /dev/nvidia Ns Ar N
+.It Pa /dev/nvidia-modeset
+mode 0600, owner
+.Dq root:wheel ;
+only the seat daemon opens it
 .It Pa /boot/modules/nvidia_gsp_ga10x_fw.ko
 .It Pa /boot/modules/nvidia_gsp_tu10x_fw.ko
 (amd64 only)

@@ -852,3 +852,61 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 ## 2026-11-23 02:20Z follow-up merged with main again, PR 43 (#2378)
 - The 01:30Z checkpoint is over: the cbe6ca3 merge is committed as 25c145d (overlap gate a870276a), and main
   b1f8736 is merged in on top (only this journal conflicted). PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/43.
+
+## 2026-11-26 03:00Z #2375 display ownership by the seat daemon
+- Worktree wt-2375-modeset-owner, branch from origin/main 4cd016d. Not committed; staged for the manager.
+- The hole: /dev/nvidia-modeset was 0666 and GrabModesetOwnership() asked nobody, so any local user (over ssh
+  too) could take the display before the greeter started, on every VT switch and after a compositor crash.
+- The rule: the display belongs to the seat. The node is 0600 root:wheel, the seat daemon keeps it open and
+  stays the owner, and it grants the display to the session user while a session runs. A user-space client may
+  take modeset ownership only while the grant names its credential; the check sits in the grab path, before the
+  console owner of #2448 yields. The credential is the caller's, not the file's, so a file handed on gives nobody
+  anything. Kernel-space clients (the console owner, the native DRM module) are always allowed.
+- Files: src/gb10-seat/nv_seat_policy.h (the pure rule) and nv_seat_glue.h (the state, the seat ioctl, the
+  sysctls); patches/patch-nvidia-modeset_nvkms-ioctl.h (new), the regenerated
+  patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c (0600 node, the ioctl, the hook, the sysctls) and
+  patches/patch-nvidia-modeset_nvidia-modeset-os-interface.h (the hook), and
+  patches/ogkm/patch-zz-2375-seat-owner_src_nvidia-modeset_os-interface_include_nvidia-modeset-os-interface.h
+  (the hook in the core's copy of the header). The grab check went into the existing
+  patches/ogkm/patch-src_nvidia-modeset_src_nvkms.c: the build-rmcore test builds one pre-image per patched
+  file, so two patches on one file would break it.
+- The seat leaves live in the context of the version sysctls (hw.nvidiamodeset): one context owns the node and
+  every leaf under it, and two contexts sharing a node panic at unload (sysctl_ctx_free removes the node with
+  children still under it).
+- Tests: tests/seat_policy_test.sh (the real glue in userland against fakes, three states of a seat, 21 mutants)
+  and tests/seat_owner_patch_test.sh (the patched sources hold the contract, 10 mutants).
+- Build: the modeset core and nvidia-modeset.ko build clean with the base LLD (Linker: LLD 21.1.8).
+- Next: the gate rounds, the commit, the push, the PR.
+
+## 2026-12-06 04:05Z landing #2375 (agent, brief 2375-land-modeset-owner)
+- Path chosen (cannot lose work): commit the staged work on the branch first, then `git merge --no-ff origin/main`
+  and union-resolve JOURNAL/PROVENANCE/README/man. Nothing reverted, stashed or deleted.
+- Tests on the branch before the merge: seat_policy_test 23 ok lines/0 fail (21 mutants + 3 glue pins), seat_owner_patch_test
+  11 checks/10 mutants, version_sysctl_test pass (375+96 checks, 12 mutants), prepare-tree_test 15/0, build-rmcore_test 23/0,
+  console_owner_patch_test 42/0, manpages_test 8/0. mandoc -T lint -W warning man/nvidia.4 clean.
+- Build: build-rmcore --core=nvidia-modeset (aarch64) + nvidia-modeset.ko with LD=/usr/bin/ld.lld, "Linker: LLD 21.1.8".
+- Resume: gate (REVIEW_RUN_TAG=2375-land) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 1 stopped: cpd could not lex patches/patch-nvidia-modeset_nvkms-ioctl.h (apostrophe in a trailing context line); regenerated the patch with 2 context lines, same changes. Rerun gate (tag 2375-land-2).
+- Gate 2 still failed cpd (open /*! comment in the trailing context); hunk rewritten so contexts are closed, verified with pmd cpd. Gate 3 tag 2375-land-3.
+- Gate 3 (tag 2375-land-3, scanners clean, cpd clean) gave FINDINGS, all taken: docs said the daemon never gives the node
+  but also hands its file on (reworded); EINVAL cases listed; request name and header named; the "nobody" wording fixed;
+  revoke(2) wording; a refused grab is logged (ppsratecheck, once a second) with a troubleshooting paragraph; gids above
+  NV_SEAT_ID_MAX are refused like uids (named constant, negative tests and mutants added). Module rebuilt with LLD.
+- Resume: gate 4 (tag 2375-land-4) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 4: lizard length on tests/data/nvidia_seat_harness.c main; split into check_malformed_grants and check_group_grant_and_revoke. Gate 5 tag 2375-land-5.
+- Gate 5 (reviewed the harness mid-fix) FINDINGS taken: memset sizeof(*p); failure counter counted twice; the seat lock was
+  a spin mutex used with mtx_lock (now MTX_DEF; the fake mutex aborts on the mismatch); lock and policy now exist before
+  make_dev (nv_seat_init) and are destroyed at unload (nv_seat_exit); the untested own-node fallback is gone (no version
+  node, no seat leaves); a jailed root counts as a stranger in the ioctl and the grab check; docs: primary group, revoke(2)
+  invalidates the daemon's own open so it reopens, and the revoke operation does not evict a current owner.
+- Review-open (not done): REVOKE does not drop a user-space modeset owner already holding the display (needs a core hook
+  like the console owner's drop); supplementary groups are not consulted (primary group only, documented).
+- Resume: gate 6 (tag 2375-land-6) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 6 FINDINGS taken: a jailed caller matched a gid grant (the policy now refuses uid NONE, which the OS layer passes for a
+  jailed credential; harness case and mutant added); docs say root always may and a jailed caller never does.
+- Review-open stays: REVOKE does not evict a user-space owner already holding the display (needs a core drop hook);
+  the kernel glue (jail mapping, NULL cred, rate-limited log) is checked by source pins only, no kernel runtime test.
+- Resume: gate 7 (tag 2375-land-7) -> commit with Review-open lines -> merge origin/main -> gate the merge -> report.
+- Gate 7 FINDINGS: new one taken (a failed load now calls nv_seat_exit; pinned, mutant added). The rest is Review-open:
+  REVOKE does not evict a user-space owner; the jail mapping is written twice (ioctl and grab); kernel glue is source-pinned only.
+- Resume: gate 8 (tag 2375-land-8), commit, merge origin/main, gate the merge, report.

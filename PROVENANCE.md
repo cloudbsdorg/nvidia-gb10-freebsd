@@ -109,3 +109,30 @@ no comments; `mksdk.sh` generates it from `cuda.h`.
 The test checks this. It fails if any file under `lib/cuda-native` or `tests/cuda-native` lacks
 the header, names NVIDIA Corporation, or carries another copyright line in any spelling. Two
 planted mutants prove that the check works.
+
+# Provenance: display ownership by the seat daemon (Track #2375)
+
+## Consulted (read)
+
+| Source | Licence checked | Used for |
+|---|---|---|
+| open-gpu-kernel-modules 580.178.04 (`src/nvidia-modeset/src/nvkms.c`, `src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h`, `src/nvidia-modeset/include/nvkms.h`) | MIT (the SPDX line of each file was checked before reading) | where the grab path is (`GrabModesetOwnership()`), what the modeset core may ask of the OS layer, and the console-owner hooks of Track #2448 that the grab path already used |
+| NVIDIA's FreeBSD driver 580.178.04 (`src/nvidia-modeset/nvidia-modeset-freebsd.c`, `nvidia-modeset-os-interface.h`, `nvkms-ioctl.h`) | NVIDIA's FreeBSD package (the repository already patches these files; permitted by the brief) | the device node, the ioctl entry point, and the credential of the caller |
+| this repository (`docs/CONSOLE-SHARING.md`, `patches/ogkm/patch-src_nvidia-modeset_src_nvkms.c`, the tests) | ours (BSD-3-Clause) | the console owner that yields and reclaims the display, and the shape of the patch and test harness |
+| `~/git/skills/skills/desktop-multi-user-isolation/SKILL.md` | ours | rule 4: a device goes to the person at the seat, not to a broad group |
+| FreeBSD source, `~/rx7600/kc502/src/sys` (`sys/kern/kern_sysctl.c`, `sys/sys/ucred.h`, `sys/sys/sysctl.h`) | BSD | which sysctl context frees a node and its leaves, and where the credential of a thread is |
+
+## Not consulted
+
+- No Linux kernel source, local or online: no file of `drivers/gpu/drm`, `drivers/video`, or any
+  other GPL tree.
+- No file of the Linux nouveau driver, and no file of the clean-room dirty-notes.
+- No GPL file of any kind.
+
+## Licence of the result
+
+`src/gb10-seat/nv_seat_policy.h` and `src/gb10-seat/nv_seat_glue.h` are ours and carry the
+repository header (`Copyright (c) 2026 REVYTECH, Inc.`, `SPDX-License-Identifier:
+BSD-2-Clause`). The patches to NVIDIA's files keep NVIDIA's notices: a patch is a diff, and the
+file it patches keeps its header. `tests/data/nvidia_seat_harness.c` and the fakes under
+`tests/seat_policy/` are ours.
