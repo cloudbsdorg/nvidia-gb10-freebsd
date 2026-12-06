@@ -176,6 +176,12 @@ expect_rc "version header compiles alone for the kernel" $rc 0
 printf '%s\n' '#include <nvrm/nvrm_version.h>' | cc -I"$L/include" -fsyntax-only -x c - >"$W/cc-version-user.log" 2>&1
 rc=$?
 expect_rc "version header compiles alone for user space" $rc 0
+# each public header compiles alone: nvrm.h is the umbrella, not the only way in
+for _h in nvrm_info nvrm_device nvrm_mem nvrm_fields; do
+	echo "#include <nvrm/$_h.h>" | cc -std=gnu11 -Wall -Wextra -Werror -I"$L/include" -fsyntax-only -x c - >"$W/hdr-$_h.log" 2>&1
+	rc=$?
+	expect_rc "public header $_h.h compiles alone" $rc 0
+done
 
 # NVRM_1.0 callers: dlvsym on the built library; the 1.0 symbols return only
 # the 1.0 rows, in 1.0 order (security: no row of a kind 1.0 does not know)
@@ -2080,7 +2086,7 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
@@ -2210,7 +2216,7 @@ done
 printf '.Dd November 21, 2026\n.Dt BAD 3\n.Os\n.Sh NAME\n.Nm bad\n.Xx nonsense\n' >"$W/bad.3"
 mandoc -T lint -W warning "$W/bad.3" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "man lint plant: a broken page fails mandoc"; else bad "man lint plant: broken page passed"; fi
-for code in $(grep -oE 'NVRM_E_[A-Z]+' "$L/include/nvrm/nvrm.h" | sort -u | grep -v -e NVRM_E__COUNT); do
+for code in $(grep -oE 'NVRM_E_[A-Z]+' "$L/include/nvrm/nvrm_info.h" | sort -u | grep -v -e NVRM_E__COUNT); do
 	grep -q "$code" "$L/man/nvrm.3" "$L/man/nvrm_chan.3"; rc=$?
 	expect_rc "nvrm(3) or nvrm_chan(3) documents $code" $rc 0
 done
@@ -2312,20 +2318,20 @@ doc_checks() {
 		_chk sh -c 'grep -q "enumeration descriptors never carry a mapping right" "$1" || { echo "docs: $1 omits that the enumeration descriptors never map"; false; }' sh "$f"
 		_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem 3" "$1" || { echo "docs: $1 does not say where mapping is (nvrm_mem(3), NVRM_OPEN_ALLOW_MAP)"; false; }' sh "$f"
 	done
-	_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem_map_cpu() is refused with NVRM_E_DENIED" "$1" || { echo "docs: nvrm.h does not state the mapping opt-in"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem_map_cpu() is refused with NVRM_E_DENIED" "$1" || { echo "docs: nvrm_mem.h does not state the mapping opt-in"; false; }' sh "$_l/include/nvrm/nvrm_mem.h"
 	_chk sh -c 'grep -q "^.Sh ERRORS" "$1" && grep -q "NVRM_E_NOSLOT" "$1" && grep -q "failed_releases" "$1" && grep -q "Device" "$1" || { echo "docs: nvrm_mem(3) lacks errors, slots, refused releases or the Device rule"; false; }' sh "$_l/man/nvrm_mem.3"
 	_chk sh -c 'grep -q "^.Ss Memory attributes" "$1" || { echo "docs: nvrm(7) lacks the memory attribute rule"; false; }' sh "$_l/man/nvrm.7"
-	_chk sh -c '! grep -q "nvrm_mem(7)" "$1" || { echo "docs: $1 names a page that does not exist"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -q "nvrm_mem(7)" "$@" || { echo "docs: $1 names a page that does not exist"; false; }' sh "$_l"/include/nvrm/nvrm.h "$_l"/include/nvrm/nvrm_info.h "$_l"/include/nvrm/nvrm_device.h "$_l"/include/nvrm/nvrm_mem.h "$_l"/include/nvrm/nvrm_fields.h
 	# the fork rule as the code has it, the arm64 rule with both constants,
 	# and the memory page in plain words
-	_chk sh -c '! grep -q "every other call is refused" "$1" && grep -q "a release (unmap, free, VA release, close) succeeds" "$1" && grep -q "INHERIT_NONE" "$1" || { echo "docs: nvrm.h states a fork rule the code does not have"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -q "every other call is refused" "$1" && grep -q "a release (unmap, free, VA release, close) succeeds" "$1" && grep -q "INHERIT_NONE" "$1" || { echo "docs: nvrm_mem.h states a fork rule the code does not have"; false; }' sh "$_l/include/nvrm/nvrm_mem.h"
 	_chk sh -c 'grep -q "Releases succeed and release only what the child holds" "$1" && grep -q "GPU mappings only" "$1" && ! grep -q "(0: " "$1" && ! grep -q "card list" "$1" || { echo "docs: nvrm_mem(3) fork rule, NOTSUP wording, (0: N) notation or card list"; false; }' sh "$_l/man/nvrm_mem.3"
 	_chk sh -c 'sed -n "/^.It video memory, arm64/,/^.El/p" "$1" | grep -q "NVRM_ATTR_WC" && sed -n "/^.It video memory, arm64/,/^.El/p" "$1" | grep -q "is 0" || { echo "docs: nvrm(7) arm64 rule lacks NVRM_ATTR_WC or the flag value"; false; }' sh "$_l/man/nvrm.7"
 	# installed docs say "this version", never a planning label
-	for f in "$_l/man/nvrm.3" "$_l/man/nvrm_mem.3" "$_l/man/nvrm.7" "$_l/include/nvrm/nvrm.h" "$_readme"; do
+	for f in "$_l/man/nvrm.3" "$_l/man/nvrm_mem.3" "$_l/man/nvrm.7" "$_l/include/nvrm/nvrm.h" "$_l/include/nvrm/nvrm_info.h" "$_l/include/nvrm/nvrm_device.h" "$_l/include/nvrm/nvrm_mem.h" "$_l/include/nvrm/nvrm_fields.h" "$_readme"; do
 		_chk sh -c '! grep -nE "\\bS[12]\\b|later step|future version provides" "$1" || { echo "docs: $1 uses a planning label (S1, S2, later step)"; false; }' sh "$f"
 	done
-	_chk sh -c '! grep -nE "Track #" "$1" || { echo "docs: the installed header names a ticket"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -nE "Track #" "$@" || { echo "docs: the installed header names a ticket"; false; }' sh "$_l"/include/nvrm/nvrm.h "$_l"/include/nvrm/nvrm_info.h "$_l"/include/nvrm/nvrm_device.h "$_l"/include/nvrm/nvrm_mem.h "$_l"/include/nvrm/nvrm_fields.h
 	_chk sh -c 'grep -q "^.Xr rfork 2" "$1" && grep -q "^.Xr vfork 2" "$1" || { echo "docs: nvrm(3) does not name the calls that run no fork handler"; false; }' sh "$_l/man/nvrm.3"
 	_chk sh -c 'grep -q "NVRM_ENUM_ALLOW_ALLOC" "$1" || { echo "docs: the README does not name the flag that allows allocation"; false; }' sh "$_readme"
 	# the class list of the device is read whole: an RM that claims more
@@ -2373,10 +2379,10 @@ doc_plant() {	# doc_plant NAME FILE(relative to the lib dir) SED
 doc_plant mapping-promise man/nvrm.3 's/^A caller that will allocate RM objects after/A caller that will allocate RM objects or map memory after/'
 doc_plant mapping-flag man/nvrm.7 's/NVRM_ENUM_ALLOW_ALLOC$/NVRM_ENUM_ALLOW_ALLOC_MAP/'
 doc_plant mapping-limit-gone man/nvrm.3 's/enumeration descriptors never carry a mapping right/enumeration descriptors may map/'
-doc_plant header-mapping include/nvrm/nvrm.h 's/nvrm_mem_map_cpu() is refused with NVRM_E_DENIED/nvrm_mem_map_cpu() works/'
+doc_plant header-mapping include/nvrm/nvrm_mem.h 's/nvrm_mem_map_cpu() is refused with NVRM_E_DENIED/nvrm_mem_map_cpu() works/'
 doc_plant mapping-hedge man/nvrm.7 's/one for each CPU mapping it can make there\./CPU mapping in capability mode is not available./'
 doc_plant mem-errors man/nvrm_mem.3 's/^\.Sh ERRORS/.Sh DIAGNOSTICS/'
-doc_plant fork-claim include/nvrm/nvrm.h 's/a release (unmap, free, VA release, close) succeeds/every other call is refused/'
+doc_plant fork-claim include/nvrm/nvrm_mem.h 's/a release (unmap, free, VA release, close) succeeds/every other call is refused/'
 doc_plant notsup-backwards man/nvrm_mem.3 's/GPU mappings only/CPU mappings/'
 doc_plant class-list-cut man/nvrm_chan.3 's/The class list of the device is read whole/The class list of the device is cut/'
 doc_plant class-list-readme README.md 's/The class list of the device is read whole/The class list of the device is cut/'
@@ -2388,9 +2394,9 @@ doc_plant chan-alloc-pp man/nvrm_chan.3 '/^\.Pp$/{N;/\.Fn nvrm_chan_status_get/s
 doc_plant zero-notation man/nvrm_mem.3 's/(0 means 4) spare/(0: 4) spare/'
 doc_plant arm64-wc man/nvrm.7 's/^is 0;$/is clear;/'
 doc_plant mem-attr-rule man/nvrm.7 's/^\.Ss Memory attributes/.Ss Memory/'
-doc_plant mem-page-name include/nvrm/nvrm.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
+doc_plant mem-page-name include/nvrm/nvrm_mem.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
 doc_plant label-s2 man/nvrm_mem.3 's/^These calls allocate GPU memory/These S2 calls allocate GPU memory/'
-doc_plant label-track include/nvrm/nvrm.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
+doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
 doc_plant rfork-gone man/nvrm.3 's/^\.Xr rfork 2/.Xr setsid 2/'
 doc_plant readme-flag README.md 's/NVRM_ENUM_ALLOW_ALLOC/NVRM_ENUM_ALLOW/'
 doc_plant threads-gone man/nvrm.3 's/^\.Sh THREADS AND FORK/.Sh CAVEATS/'
@@ -2399,7 +2405,7 @@ doc_plant provisional-gone man/nvrm.3 's/This interface is provisional\./This in
 doc_plant versionmap-provisional Version.map 's/PROVISIONAL/FIXED/'
 doc_plant nodev-doc man/nvrm.3 's/is no longer returned/is returned/'
 doc_plant nogpu-doc nvrm-info/nvrm-info.8 's/^Text mode prints/Text mode shows/'
-doc_plant label-header include/nvrm/nvrm.h 's/this version of libnvrm$/S1/'
+doc_plant label-header include/nvrm/nvrm_device.h 's/this version of libnvrm$/S1/'
 doc_plant label-man3 man/nvrm.3 's/a future version may still reshape them\./a later step may still reshape them./'
 doc_plant label-readme README.md 's/^GPU memory (`nvrm_mem(3)`/S2 GPU memory (`nvrm_mem(3)`/'
 doc_plant label-future man/nvrm.3 's/a future version may still reshape them\./a future version provides them./'
@@ -2419,7 +2425,7 @@ expect_rc "libnvrm installs" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
-for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
+for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done

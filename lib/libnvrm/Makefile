@@ -72,7 +72,9 @@ SRCS+=		nvrm_platform_${d}.c
 .PATH:		${.CURDIR}/chips/shared
 SRCS+=		qmd5.c
 INCSDIR=	${INCLUDEDIR}/nvrm
-INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \
+INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_info.h \
+		include/nvrm/nvrm_device.h include/nvrm/nvrm_mem.h \
+		include/nvrm/nvrm_fields.h include/nvrm/nvrm_version.h \
 		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \
 		include/nvrm/nvrm_compute_abi.h include/nvrm/nvrm_event.h \
 		include/nvrm/nvrm_monitor.h include/nvrm/nvrm_sem.h
