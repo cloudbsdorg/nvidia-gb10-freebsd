@@ -410,7 +410,7 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 # limit of a spare, the fake GPU's identity, the RM system call table), so
 # their gate counts the discovery tests and the memory tests together.
 (cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw)
-GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c"
+GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c"
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
@@ -850,24 +850,24 @@ $IDCHK --strict "$W/built-schema.json" "$IDS"; rc=$?
 expect_rc "identifiers: the schema the built tool prints and the frozen baseline list the same identifiers" $rc 0
 # the schema minor is one number: SCHEMA_MINOR in the library, the constant in the
 # schema file, the schema_minor of the output and the minor nvrm(7) names
-minor_ok() {	# minor_ok DIR (nvrm_json.c, schema/, man/nvrm.7): 0 when they agree
-	_m=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1/nvrm_json.c")
+minor_ok() {	# minor_ok DIR (nvrm_json_priv.h, schema/, man/nvrm.7): 0 when they agree
+	_m=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1/nvrm_json_priv.h")
 	[ -n "$_m" ] || return 1
 	_s=$(sed -n 's/.*"schema_minor": { "const": \([0-9]*\) }.*/\1/p' "$1/schema/nvrm-info-2.schema.json" | sort -u)
 	[ "$_s" = "$_m" ] && grep -q "^minor $_m;\$" "$1/man/nvrm.7"
 }
 minor_ok "$L"; rc=$?
 expect_rc "schema minor: SCHEMA_MINOR, the schema file and nvrm(7) agree" $rc 0
-MINOR=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$L/nvrm_json.c")
+MINOR=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$L/nvrm_json_priv.h")
 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete $INFO --json | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['schema_minor']==int(sys.argv[1]) else 1)" "$MINOR"; rc=$?
 expect_rc "the output says schema_minor $MINOR (the library's SCHEMA_MINOR)" $rc 0
 minor_plant() {	# minor_plant NAME WANT(ok|bad) [lib|schema|man]...: bump that file's minor
 	_p=$W/minorplant.$1; _w=$2; shift 2; rm -rf "$_p"; mkdir -p "$_p"
-	cp "$L/nvrm_json.c" "$_p/"; cp -R "$L/schema" "$L/man" "$_p/"
+	cp "$L/nvrm_json_priv.h" "$_p/"; cp -R "$L/schema" "$L/man" "$_p/"
 	_n=$((MINOR + 1))
 	for _f in "$@"; do
 		case $_f in
-		lib) sed -i '' "s/^#define SCHEMA_MINOR\([[:space:]]*\)$MINOR/#define SCHEMA_MINOR\1$_n/" "$_p/nvrm_json.c" ;;
+		lib) sed -i '' "s/^#define SCHEMA_MINOR\([[:space:]]*\)$MINOR/#define SCHEMA_MINOR\1$_n/" "$_p/nvrm_json_priv.h" ;;
 		schema) sed -i '' "s/\"schema_minor\": { \"const\": $MINOR }/\"schema_minor\": { \"const\": $_n }/" "$_p/schema/nvrm-info-2.schema.json" ;;
 		man) sed -i '' "s/^minor $MINOR;\$/minor $_n;/" "$_p/man/nvrm.7" ;;
 		esac
