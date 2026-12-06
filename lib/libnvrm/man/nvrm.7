@@ -284,10 +284,16 @@ allocations in system memory.
 .Xr nvrm_chan 3
 submits ordered GPFIFO work, reports progress through a semaphore, and isolates
 a dead channel from the other channels of its client.
+.Ss Semaphores and events
+.Xr nvrm_sem 3
+keeps a pool of 64-bit semaphore slots in system memory, which the GPU releases
+and acquires and the CPU reads, waits for and writes;
+.Xr nvrm_event 3
+is the OS event the CPU wait sleeps on.
 .Ss JSON
 Schema
 .Li nvrm-info/2 ,
-minor 7;
+minor 8;
 documents name it in the
 .Li schema
 member.
@@ -335,12 +341,26 @@ and
 .Dq no_control ,
 which the monitor uses for a value the provider has no sample of yet and for a
 value no control of the provider reports.
+Minor 8 added the capabilities
+.Li semaphores
+and
+.Li events ,
+at the capability indexes 7 and 8: the library derives them from the backend
+(a channel that releases and acquires GPU semaphores, an OS event that wakes a
+CPU wait; see
+.Xr nvrm_sem 3
+and
+.Xr nvrm_event 3 ) ,
+and reports them with the source
+.Li derived .
 Until the first package release the interface is provisional (see
 .Xr nvrm 3 ) ,
-and this schema is minor 7 of it.
+and this schema is minor 8 of it.
 .Sh SEE ALSO
 .Xr cap_enter 2 ,
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,
+.Xr nvrm_event 3 ,
 .Xr nvrm_mem 3 ,
+.Xr nvrm_sem 3 ,
 .Xr nvrm-info 8

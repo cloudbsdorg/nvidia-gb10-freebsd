@@ -91,6 +91,7 @@ struct nvrm_bmem {
 	uint64_t	bytes;
 	uint64_t	serial;		/* this wrapper, never reused */
 	struct nvrm_bmem *held_next;	/* next in nvrm_bclient.held, while on it */
+	struct nvrm_bmem *next;		/* next in nvrm_bclient.wrappers */
 };
 
 typedef struct fake_map {
@@ -115,6 +116,7 @@ struct nvrm_bclient {
 	fake_obj	**exports;	/* references held for exports */
 	unsigned	nexports;
 	nvrm_bmem	*held;		/* objects whose free was refused */
+	nvrm_bmem	*wrappers;	/* every wrapper the client still holds */
 };
 
 static fake_dev *devs;
@@ -320,6 +322,30 @@ obj_new(fake_dev *d, int place, uint64_t bytes, uint64_t align,
 
 /* ---- client -------------------------------------------------------------- */
 
+/*
+ * Every wrapper the client made: the client close releases the objects
+ * they hold, as the RM frees everything in a client.  A wrapper leaves the
+ * list when it is freed; the one the core still holds (the memory of a
+ * channel the device refused to stop) leaves it when the core forgets it.
+ */
+static void
+wrapper_add(nvrm_bclient *c, nvrm_bmem *m)
+{
+	m->next = c->wrappers;
+	c->wrappers = m;
+}
+
+static void
+wrapper_del(nvrm_bclient *c, nvrm_bmem *m)
+{
+	nvrm_bmem **pp;
+
+	for (pp = &c->wrappers; *pp != m; pp = &(*pp)->next)
+		;
+	*pp = m->next;
+	m->next = NULL;
+}
+
 static int
 fk_client_open(nvrm_backend *be, nvrm_gpu *g, const nvrm_open_cfg *cfg,
     nvrm_bclient **bcp, nvrm_vainfo *va, char *err, size_t errlen)
@@ -353,6 +379,12 @@ fk_client_close(nvrm_bclient *c)
 	fake_res *r;
 	unsigned i;
 
+	/* The objects the wrappers of this client hold die with the client:
+	 * the RM frees everything in the client too.  The wrappers themselves
+	 * are the core's: it forgets the one it still holds. */
+	for (m = c->wrappers; m != NULL; m = m->next)
+		if (m->o != NULL)
+			obj_unref(m->o);
 	/* What refused releases left behind goes with the client, as with the
 	 * RM, where freeing the client frees everything in it. */
 	while ((g = c->maps) != NULL) {
@@ -367,8 +399,6 @@ fk_client_close(nvrm_bclient *c)
 	}
 	while ((m = c->held) != NULL) {
 		c->held = m->held_next;
-		if (m->o != NULL)
-			obj_unref(m->o);
 		free(m);
 	}
 	for (i = 0; i < c->nexports; i++)
@@ -516,6 +546,7 @@ fk_mem_alloc(nvrm_bclient *c, const nvrm_balloc *a, nvrm_bmem **mp,
 	m->o = o;
 	m->serial = next_wrapper++;
 	m->bytes = o->bytes;
+	wrapper_add(c, m);
 	out->bytes = o->bytes;
 	out->page_size = ps;
 	out->place = a->place;
@@ -545,6 +576,7 @@ fk_mem_register(nvrm_bclient *c, void *addr, uint64_t bytes, nvrm_bmem **mp,
 	m->user = addr;
 	m->serial = next_wrapper++;
 	m->bytes = bytes;
+	wrapper_add(c, m);
 	out->bytes = bytes;
 	out->page_size = 4096;
 	out->place = NVRM_PLACE_SYSMEM;
@@ -581,6 +613,7 @@ static int
 fk_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
 {
 	if (!owner) {
+		wrapper_del(m->c, m);
 		if (m->o != NULL)
 			m->o->orphans++;
 		free(m);
@@ -600,10 +633,30 @@ fk_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
 		    "(injected)", NVRM_FAKE_OP_FREE);
 		return (NVRM_E_RM);
 	}
+	wrapper_del(m->c, m);
 	if (m->o != NULL)
 		obj_unref(m->o);
 	free(m);
 	return (NVRM_OK);
+}
+
+/*
+ * The local half of a release: the backend record goes, the device state
+ * stays (the device may still be using the memory).  The core calls this
+ * after the backend client closed, when the object died with the client.
+ */
+static void
+fk_mem_forget(nvrm_bmem *m)
+{
+	free(m);
+}
+
+/* The same for a VA reservation: its record goes, the reservation died
+ * with the client. */
+static void
+fk_res_forget(nvrm_bres *r)
+{
+	free(r);
 }
 
 static int
@@ -810,6 +863,7 @@ fk_import_fd(nvrm_bclient *c, int fd, nvrm_bmem **mp, nvrm_bmem_info *out,
 	m->o = o;
 	m->serial = next_wrapper++;
 	m->bytes = o->bytes;
+	wrapper_add(c, m);
 	out->bytes = o->bytes;
 	out->page_size = o->page_size;
 	out->place = o->place;
@@ -857,22 +911,7 @@ fk_cpu_access(int attr, const volatile void *p, unsigned w, int write)
 }
 
 const nvrm_mem_ops nvrm_fake_mem_ops = {
-	.client_open = fk_client_open,
-	.client_close = fk_client_close,
-	.desc_open = fk_desc_open,
-	.va_reserve = fk_va_reserve,
-	.va_release = fk_va_release,
-	.mem_alloc = fk_mem_alloc,
-	.mem_register = fk_mem_register,
-	.mem_free = fk_mem_free,
-	.map_gpu = fk_map_gpu,
-	.unmap_gpu = fk_unmap_gpu,
-	.map_cpu = fk_map_cpu,
-	.unmap_cpu = fk_unmap_cpu,
-	.overmap_cpu = fk_overmap_cpu,
-	.export_fd = fk_export_fd,
-	.import_fd = fk_import_fd,
-	.host_arm64 = fk_host_arm64,
+	NVRM_MEM_OPS_COMMON(fk),
 	.cpu_access = fk_cpu_access,
 };
 

@@ -158,7 +158,7 @@ nvrm_source_name(int source)
 	return (source_names[source]);
 }
 
-static const char *const cap_names[NVRM_NCAPS] = {
+static const char *const cap_names[NVRM_NCAPS_ALL] = {
 	"dmabuf_export",
 	"ats",
 	"self_hosted",
@@ -166,12 +166,14 @@ static const char *const cap_names[NVRM_NCAPS] = {
 	"soc",
 	"coherent_gpu_memory",
 	"os_device_wc_active",
+	"semaphores",
+	"events",
 };
 
 const char *
 nvrm_cap_name(unsigned index)
 {
-	if (index >= NVRM_NCAPS)
+	if (index >= NVRM_NCAPS_ALL)
 		return (NULL);
 	return (cap_names[index]);
 }

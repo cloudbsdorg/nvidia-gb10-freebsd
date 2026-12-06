@@ -46,11 +46,11 @@
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
  * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names,
  * NVRM_2.1 for the extended device, memory and compute calls,
- * NVRM_2.2 for the monitor).
+ * NVRM_2.2 for the monitor, NVRM_2.3 for semaphores and events).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		2
-#define NVRM_API_MINOR		2
+#define NVRM_API_MINOR		3
 
 #define NVRM_MAX_GPUS		32
 #define NVRM_MAX_CLASSES	200
@@ -59,6 +59,13 @@
 #define NVRM_STR_MAX		96
 #define NVRM_MAX_DECORATORS	4
 #define NVRM_NCAPS		7
+/* NVRM_2.3: capabilities the library derives from the backend it runs on
+ * (the semaphore pool, the OS event).  They follow the NVRM_NCAPS ones in
+ * the capability index and name order (nvrm_cap_name()), and live in the
+ * appended member lib_caps of nvrm_device_info, so every earlier member
+ * keeps its offset. */
+#define NVRM_NLIBCAPS		2
+#define NVRM_NCAPS_ALL		(NVRM_NCAPS + NVRM_NLIBCAPS)
 
 /* Return values.  0 is success. */
 enum nvrm_error {
@@ -213,6 +220,11 @@ typedef struct nvrm_device_info {
 	nvrm_u64	zcull_subregion_header_bytes;
 	/* The video memory in use and the video memory still free. */
 	nvrm_u64	vram_used, vram_free;
+	/* NVRM_2.3: appended.  The capabilities the library derives from the
+	 * backend, at the capability indexes NVRM_NCAPS and after:
+	 * semaphores (a GPU semaphore can be released and acquired) and
+	 * events (a CPU wait can sleep on an OS event). */
+	nvrm_u64	lib_caps[NVRM_NLIBCAPS];
 } nvrm_device_info;
 
 /* Describes one member of nvrm_device_info (the one definition that drives
@@ -567,7 +579,7 @@ const char	*nvrm_reason_text(int reason);
 int		nvrm_reason_from_id(const char *id);
 const char	*nvrm_source_name(int source);
 /* Capability flag name for a stable index, NULL when out of range. */
-const char	*nvrm_cap_name(unsigned index);
+const char	*nvrm_cap_name(unsigned index);	/* below NVRM_NCAPS_ALL */
 /* The member descriptors; NULL when index is out of range. */
 unsigned	nvrm_info_nfields(void);
 const nvrm_field *nvrm_info_field(unsigned index);

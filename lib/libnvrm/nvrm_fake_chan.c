@@ -81,6 +81,7 @@ static unsigned next_index;
 static int manual, lag;
 static uint32_t compute_class;	/* test seam: the compute class granted (0: the default) */
 static unsigned read_fail;
+static int quiesce_fails;
 static uint64_t progress_count;
 void (*nvrm_fake_chan_event_hook)(int);
 
@@ -217,6 +218,27 @@ fake_destroy(nvrm_bchan *b, char *err, size_t errlen)
 	return (NVRM_OK);
 }
 
+/*
+ * The device side of a channel whose destroy was refused: the fake tries
+ * again to stop the channel.  It succeeds unless the test seam says the
+ * device refuses, which leaves the ring in use.
+ */
+static int
+fake_quiesce(nvrm_bchan *b, char *err, size_t errlen)
+{
+	int refuse;
+
+	pthread_mutex_lock(&fake_lock);
+	refuse = quiesce_fails;
+	pthread_mutex_unlock(&fake_lock);
+	if (refuse) {
+		snprintf(err, errlen, "fake backend: the device refused to "
+		    "stop the channel");
+		return (NVRM_E_RM);
+	}
+	return (NVRM_OK);
+}
+
 static uint32_t
 fake_gp_get(nvrm_bchan *b)
 {
@@ -323,6 +345,9 @@ sem_execute(nvrm_bchan *b, uint32_t data)
 		if (rc != 0)
 			return (RUN_BAD);
 		b->counts.releases++;
+		/* The GPU released a semaphore: the waiters of the client
+		 * wake, as they do on the device. */
+		nvrm_fake_event_raise(b->core->cl->bc);
 		progress();
 		break;
 	case NVRM_SEM_ACQUIRE:
@@ -877,6 +902,30 @@ nvrm_fake_chan_read_fail(unsigned nth)
 	pthread_mutex_unlock(&fake_lock);
 }
 
+/* The fake device refuses to stop a channel whose destroy was refused
+ * (0 disarms it): the ring stays in use until the client closes. */
+void
+nvrm_fake_chan_quiesce_fail(int on)
+{
+	pthread_mutex_lock(&fake_lock);
+	quiesce_fails = on;
+	pthread_mutex_unlock(&fake_lock);
+}
+
+/* How many channels the fake backend holds (tests). */
+unsigned
+nvrm_fake_chan_count(void)
+{
+	nvrm_bchan *b;
+	unsigned n;
+
+	pthread_mutex_lock(&fake_lock);
+	for (n = 0, b = channels; b != NULL; b = b->next)
+		n++;
+	pthread_mutex_unlock(&fake_lock);
+	return (n);
+}
+
 void
 nvrm_fake_chan_fault(nvrm_chan *ch, uint32_t code)
 {
@@ -919,6 +968,7 @@ nvrm_chan_ops nvrm_fake_chan_ops = {
 	.copy_on_graphics = 1,
 	.create = fake_create,
 	.destroy = fake_destroy,
+	.quiesce = fake_quiesce,
 	.forget = fake_forget,
 	.gp_get = fake_gp_get,
 	.gp_put = fake_gp_put,

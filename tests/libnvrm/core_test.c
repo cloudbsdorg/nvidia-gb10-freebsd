@@ -1341,8 +1341,11 @@ test_abi_1_0_layout(void)
 	CHECK_EQ(offsetof(nvrm_device_info, device_name),
 	    offsetof(nvrm_device_info, gsp_firmware) +
 	    sizeof(nvrm_version_field));
+	/* NVRM_2.3 appended the capabilities the library derives */
+	CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
+	    offsetof(nvrm_device_info, vram_free) + sizeof(nvrm_u64));
 	CHECK_EQ(sizeof(nvrm_device_info), offsetof(nvrm_device_info,
-	    vram_free) + sizeof(nvrm_u64));
+	    lib_caps) + NVRM_NLIBCAPS * sizeof(nvrm_u64));
 }
 
 static void
@@ -1392,17 +1395,18 @@ test_names_and_fields(void)
 	CHECK_STR(nvrm_source_name(NVRM_S_BOARD), "board");
 	CHECK_STR(nvrm_source_name(-1), "unknown");
 	CHECK_STR(nvrm_source_name(NVRM_S__COUNT), "unknown");
-	CHECK(nvrm_cap_name(NVRM_NCAPS) == NULL);
+	CHECK(nvrm_cap_name(NVRM_NCAPS_ALL) == NULL);
 	/* the capability index is a contract: every index has its name */
 	{
 		static const char *const want[] = { "dmabuf_export", "ats",
 		    "self_hosted", "display_enabled", "soc",
-		    "coherent_gpu_memory", "os_device_wc_active" };
+		    "coherent_gpu_memory", "os_device_wc_active", "semaphores",
+		    "events" };
 		unsigned c;
 
 		/* the names already released keep their index; a flag appended
 		 * later adds a name here, it never moves one */
-		CHECK(sizeof(want) / sizeof(want[0]) <= NVRM_NCAPS);
+		CHECK(sizeof(want) / sizeof(want[0]) <= NVRM_NCAPS_ALL);
 		for (c = 0; c < sizeof(want) / sizeof(want[0]); c++)
 			CHECK_STR(nvrm_cap_name(c), want[c]);
 	}
@@ -1490,9 +1494,13 @@ test_field_table(void)
 		CHECK_EQ(offsetof(nvrm_device_info, rm_sm_version),
 		    offsetof(nvrm_device_info, decorators) +
 		    sizeof(np->decorators));
-		CHECK_EQ(sizeof(nvrm_device_info),
+		CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
 		    offsetof(nvrm_device_info, vram_free) +
 		    sizeof(np->vram_free));
+		CHECK_EQ(sizeof(nvrm_device_info),
+		    offsetof(nvrm_device_info, lib_caps) + sizeof(np->lib_caps));
+		CHECK_EQ(sizeof(np->lib_caps) / sizeof(np->lib_caps[0]),
+		    NVRM_NLIBCAPS);
 		CHECK_EQ(sizeof(np->caps) / sizeof(np->caps[0]), NVRM_NCAPS);
 		CHECK_EQ(sizeof(np->decorators) / sizeof(np->decorators[0]),
 		    NVRM_MAX_DECORATORS);
@@ -1663,6 +1671,69 @@ test_field_reason_and_masks(void)
 }
 
 /* ---- Capsicum helper ----------------------------------------------------- */
+
+/* The capabilities the library derives from the backend: semaphores need a
+ * channel, events need an OS event.  The fake has both; a backend with one
+ * of them missing says so, with the source derived. */
+static void
+check_libcaps(const char *name, const nvrm_backend_ops *be, int sems,
+    int events)
+{
+	nvrm_enum_opts o = { name };
+	nvrm_ctx *ctx = NULL;
+	const nvrm_device_info *i;
+	char err[200];
+
+	nvrm_registry_reset();
+	CHECK_EQ(nvrm_backend_register(be), NVRM_OK);
+	setenv("NVRM_FAKE_PROFILE", "discrete", 1);
+	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	i = info_of(ctx, 0);
+	CHECK(NVRM_HAVE(i->lib_caps[NVRM_LIBCAP_SEMAPHORES]));
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_SEMAPHORES].value, sems);
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_SEMAPHORES].source, NVRM_S_DERIVED);
+	CHECK(NVRM_HAVE(i->lib_caps[NVRM_LIBCAP_EVENTS]));
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_EVENTS].value, events);
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_EVENTS].source, NVRM_S_DERIVED);
+	/* the index of the library capabilities follows the others */
+	CHECK_STR(nvrm_cap_name(NVRM_NCAPS + NVRM_LIBCAP_SEMAPHORES),
+	    "semaphores");
+	CHECK_STR(nvrm_cap_name(NVRM_NCAPS + NVRM_LIBCAP_EVENTS), "events");
+	nvrm_close(ctx);
+}
+
+static void
+test_library_capabilities(void)
+{
+	nvrm_backend_ops be = nvrm_backend_fake_ops;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *fp;
+	nvrm_ctx *ctx;
+
+	be.name = "fake-libcaps";
+	check_libcaps("fake-libcaps", &be, 1, 1);
+	be.event = NULL;
+	check_libcaps("fake-libcaps", &be, 1, 0);
+	be.chan = NULL;
+	check_libcaps("fake-libcaps", &be, 0, 0);
+	nvrm_registry_reset();
+	nvrm_registry_builtin();
+	/* the JSON lists them in the capabilities array, after the others */
+	ctx = must_enum("discrete");
+	fp = open_memstream(&buf, &len);
+	nvrm_json_device(nvrm_device_get(ctx, 0), fp);
+	fflush(fp);
+	CHECK(strstr(buf, "{\"index\":7,\"name\":\"semaphores\","
+	    "\"available\":true,\"value\":true,\"source\":\"derived\"}") !=
+	    NULL);
+	CHECK(strstr(buf, "{\"index\":8,\"name\":\"events\","
+	    "\"available\":true,\"value\":true,\"source\":\"derived\"}") !=
+	    NULL);
+	fclose(fp);
+	free(buf);
+	nvrm_close(ctx);
+}
 
 static void
 test_cap_helper(void)
@@ -1866,21 +1937,21 @@ static void
 test_public_versions(void)
 {
 	static const uint32_t built_for[] = { 580, 178, 4 };
-	static const uint32_t library[] = { 2, 2, 0 };
-	static const uint32_t symbols[] = { 2, 2 };
-	static const uint32_t schema[] = { 2, 7 };
+	static const uint32_t library[] = { 2, 3, 0 };
+	static const uint32_t symbols[] = { 2, 3 };
+	static const uint32_t schema[] = { 2, 8 };
 	nvrm_ctx *ctx;
 	const nvrm_version *v;
 
 	CHECK_EQ(NVRM_API_MAJOR, 2);
-	CHECK_EQ(NVRM_API_MINOR, 2);
+	CHECK_EQ(NVRM_API_MINOR, 3);
 	t_check_version(nvrm_built_for_version(), NVRM_RM_VERSION, built_for, 3,
 	    "");
-	t_check_version(nvrm_library_version(), "2.2.0", library, 3, "");
+	t_check_version(nvrm_library_version(), "2.3.0", library, 3, "");
 	v = nvrm_symbol_version();
-	t_check_version(v, "NVRM_2.2", symbols, 2, "");
+	t_check_version(v, "NVRM_2.3", symbols, 2, "");
 	CHECK(v == nvrm_symbol_version());
-	t_check_version(nvrm_schema_version(), "2.7", schema, 2, "");
+	t_check_version(nvrm_schema_version(), "2.8", schema, 2, "");
 	CHECK(nvrm_schema_version() == nvrm_schema_version());
 	CHECK(nvrm_built_for_version() == nvrm_built_for_version());
 	CHECK(nvrm_library_version() == nvrm_library_version());
@@ -1920,7 +1991,7 @@ test_json(void)
 	CHECK(strstr(buf, "{,") == NULL && strstr(buf, ",,") == NULL &&
 	    strstr(buf, ",}") == NULL && strstr(buf, "}\"") == NULL);
 	CHECK(strstr(buf, "\"kind\":\"document\"") != NULL);
-	CHECK(strstr(buf, "\"schema_minor\":7") != NULL);
+	CHECK(strstr(buf, "\"schema_minor\":8") != NULL);
 	CHECK(strstr(buf, "\"built_for_rm_version\":\"580.178.04\"") != NULL);
 	CHECK(strstr(buf, "\"running_rm_version\":{\"available\":true,"
 	    "\"value\":\"580.178.04\",\"source\":\"os\"}") != NULL);
@@ -1932,13 +2003,13 @@ test_json(void)
 	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
 	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library\":{\"available\":true,"
-	    "\"string\":\"2.2.0\",\"major\":2,\"minor\":2,\"patch\":0,"
-	    "\"parts\":[2,2,0],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"2.3.0\",\"major\":2,\"minor\":3,\"patch\":0,"
+	    "\"parts\":[2,3,0],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\":{\"available\":true,"
-	    "\"string\":\"NVRM_2.2\",\"major\":2,\"minor\":2,\"patch\":0,"
-	    "\"parts\":[2,2],\"source\":\"derived\"}") != NULL);
-	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"2.7\","
-	    "\"major\":2,\"minor\":7,\"patch\":0,\"parts\":[2,7],"
+	    "\"string\":\"NVRM_2.3\",\"major\":2,\"minor\":3,\"patch\":0,"
+	    "\"parts\":[2,3],\"source\":\"derived\"}") != NULL);
+	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"2.8\","
+	    "\"major\":2,\"minor\":8,\"patch\":0,\"parts\":[2,8],"
 	    "\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"pci_vendor\":{\"available\":true,\"value\":4318,"
 	    "\"source\":\"os\"}") != NULL);
@@ -2044,7 +2115,7 @@ test_json_versions_and_errors(nvrm_ctx *ctx)
 	CHECK_EQ(nvrm_json_schema(fp), 0);
 	fflush(fp);
 	CHECK(strstr(buf, "urn:cloudbsd:nvrm:schema:nvrm-info/2") != NULL);
-	CHECK(strstr(buf, "major version 2, minor 7") != NULL);
+	CHECK(strstr(buf, "major version 2, minor 8") != NULL);
 	CHECK(strstr(buf, "\"version\": {") != NULL);
 	CHECK(strstr(buf, "\"versions\": {") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\": { \"$ref\": "
@@ -2156,6 +2227,7 @@ test_boot_select(void)
 	X("names", test_accessors_refresh_json_table) \
 	X("names", test_field_reason_and_masks) \
 	X("cap", test_cap_helper) \
+	X("cap", test_library_capabilities) \
 	X("fake", test_fake_direct) \
 	X("version", test_public_versions) \
 	X("json", test_field_schema) \

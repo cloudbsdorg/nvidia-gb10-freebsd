@@ -1,0 +1,299 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 5, 2026
+.Dt NVRM_SEM 3
+.Os
+.Sh NAME
+.Nm nvrm_sem_pool_create ,
+.Nm nvrm_sem_pool_destroy ,
+.Nm nvrm_sem_pool_alloc ,
+.Nm nvrm_sem_pool_free ,
+.Nm nvrm_sem_pool_slot_va ,
+.Nm nvrm_sem_pool_read ,
+.Nm nvrm_sem_wait ,
+.Nm nvrm_sem_wait_any ,
+.Nm nvrm_sem_signal ,
+.Nm nvrm_sem_export ,
+.Nm nvrm_sem_import
+.Nd the semaphore pool of a device, the CPU wait and the CPU signal
+.Sh LIBRARY
+libnvrm
+.Sh SYNOPSIS
+.In nvrm/nvrm_sem.h
+.Vt "typedef struct nvrm_sem_pool nvrm_sem_pool;"
+.Vt "typedef struct nvrm_sem_slot nvrm_sem_slot;"
+.Vt nvrm_sem_pool_params ;
+.Vt nvrm_sem_ext ;
+.Vt nvrm_sem_wait_req ;
+.Ft int
+.Fn nvrm_sem_pool_create "nvrm_client *cl" "const nvrm_sem_pool_params *p" "nvrm_sem_pool **poolp"
+.Ft void
+.Fn nvrm_sem_pool_destroy "nvrm_sem_pool *pool"
+.Ft int
+.Fn nvrm_sem_pool_alloc "nvrm_sem_pool *pool" "nvrm_sem_slot **slotp"
+.Ft int
+.Fn nvrm_sem_pool_free "nvrm_sem_pool *pool" "nvrm_sem_slot *slot"
+.Ft int
+.Fn nvrm_sem_pool_slot_va "nvrm_sem_pool *pool" "nvrm_sem_slot *slot" "uint64_t *va"
+.Ft int
+.Fn nvrm_sem_pool_read "nvrm_sem_pool *pool" "nvrm_sem_slot *slot" "uint64_t *value"
+.Ft int
+.Fn nvrm_sem_wait "nvrm_sem_pool *pool" "nvrm_sem_slot *slot" "uint64_t value" "uint64_t timeout_ns"
+.Ft int
+.Fn nvrm_sem_wait_any "nvrm_sem_pool *pool" "const nvrm_sem_wait_req *reqs" "unsigned n" "unsigned *which" "uint64_t timeout_ns"
+.Ft int
+.Fn nvrm_sem_signal "nvrm_sem_pool *pool" "nvrm_sem_slot *slot" "uint64_t value"
+.Ft int
+.Fn nvrm_sem_export "nvrm_sem_pool *pool" "nvrm_sem_slot *slot" "int *fd" "nvrm_sem_ext *ext"
+.Ft int
+.Fn nvrm_sem_import "nvrm_client *cl" "int fd" "const nvrm_sem_ext *ext" "nvrm_sem_pool **poolp" "nvrm_sem_slot **slotp"
+.Sh DESCRIPTION
+A semaphore is a 64-bit value a GPU writes and a CPU waits for.
+.Ss The pool
+The pool is one object of system memory, made for one device:
+.Fn nvrm_sem_pool_create
+makes it and
+.Fn nvrm_sem_pool_destroy
+releases it.
+The slots of a pool are numbered, and each of them is one 64-bit value.
+The pool is mapped for the GPU and for the CPU, and the GPU reaches a slot
+at the address
+.Fn nvrm_sem_pool_slot_va
+reports.
+.Pp
+The pool is never a mapping of the device's own memory: a CPU wait reads the
+value of a slot constantly, and device memory is not memory the CPU may read
+that way.
+The value of a slot is read by
+.Fn nvrm_sem_pool_read .
+.Pp
+.Vt nvrm_sem_pool_params
+gives the number of slots;
+.Va slots
+is zero for
+.Dv NVRM_SEM_SLOTS_DEFAULT
+and at most
+.Dv NVRM_SEM_SLOTS_MAX ,
+and
+.Va flags
+must be zero.
+.Fn nvrm_sem_pool_create
+needs a client opened with
+.Dv NVRM_OPEN_ALLOW_MAP ,
+because the pool is mapped for the CPU.
+.Fn nvrm_sem_pool_alloc
+hands out a free slot and
+.Fn nvrm_sem_pool_free
+gives it back.
+.Pp
+A GPU releases a slot by writing its address and the value in a pushbuffer,
+with the host class semaphore release method, like the progress semaphore of
+a channel.
+The release and the acquire of the same slot are the two halves of one
+timeline value.
+.Ss The wait
+.Fn nvrm_sem_wait
+waits until the value of a slot has reached
+.Fa value .
+The value has reached it when the difference between the two, read as a
+signed number, is not negative: the same circular compare the GPU acquire
+uses, so that both sides agree on values that are far apart.
+.Pp
+The wait spins for a short bounded time first, reading the value, and then
+waits on the OS event of the client
+.Pq Xr nvrm_event 3 ,
+with
+.Xr kevent 2
+when the event's descriptor takes a kqueue and with
+.Xr poll 2
+when it does not.
+A wait that went on with
+.Xr poll 2
+says so in the message of the client, with the reason the kqueue was given
+up
+.Pq Xr nvrm_client_errmsg 3 :
+the wait still succeeds.
+A wait that fails because the kqueue was refused and
+.Xr poll 2
+failed too returns
+.Er NVRM_E_IO
+with both reasons in the message.
+Every round reads the values, drains the event, reads them again and only
+then sleeps: a wake that arrives between the first read and the sleep is not
+lost.
+Every round also reads the deadline and the health of the device.
+.Pp
+.Fa timeout_ns
+is zero for no wait,
+.Dv UINT64_MAX
+means no limit, and any other value is a limit in nanoseconds.
+.Fn nvrm_sem_wait_any
+waits for any of several slots, each with the value it wants, and reports in
+.Fa which
+the index of the one that was reached.
+.Pp
+A wait ends at its deadline with
+.Er NVRM_E_TIMEOUT ;
+the message names the deadline, the slot and the value that was waited for,
+and the value the slot held then.
+It ends with
+.Er NVRM_E_LOST
+when a channel of the client is dead: a semaphore is not bound to one
+channel, so the waiter asks every channel of the client for its status.
+.Ss The signal
+.Fn nvrm_sem_signal
+writes
+.Fa value
+into a slot and raises the wake, so that a waiter of that pool stops
+waiting.
+The write happens first: when the backend cannot raise the wake, the value
+is stored anyway and the call says so.
+.Ss Sharing a semaphore
+A semaphore is shared by handing over two things: the export descriptor of
+the pool's memory and the index of the slot inside it.
+.Fn nvrm_sem_export
+gives the export descriptor and fills
+.Vt nvrm_sem_ext ,
+the documented form of the second.
+The descriptor travels beside it, over a socket or any other channel that
+carries a descriptor.
+.Pp
+.Vt nvrm_sem_ext
+has a magic and a version, the index of the slot, the size of a slot, the
+size of the pool and one member that must be zero.
+A peer that reads another magic or another version refuses the descriptor
+instead of guessing.
+.Fn nvrm_sem_import
+reads a descriptor, imports the memory of the pool and returns the pool and
+the slot it names.
+An imported pool is mapped for the CPU only: it has no GPU mapping of its
+own, so
+.Fn nvrm_sem_pool_slot_va
+refuses it, and it cannot be exported again.
+.Ss Threads and fork
+Several threads of one client may make and destroy pools and open and close
+events: the lists of the client are changed under the client's lock.
+Reading, waiting on and signalling a slot may be done from several threads.
+Handing slots out and giving them back
+.Pq Fn nvrm_sem_pool_alloc , Fn nvrm_sem_pool_free
+is for one thread at a time.
+After
+.Xr fork 2
+the child must not use a pool: it may only destroy it, which drops the
+child's copy of the memory and the descriptor.
+.Pp
+.Fn nvrm_client_close
+destroys every pool of the client that is still live, with the memory and the
+event it holds, so a pool must not be used after the client is closed.
+A call that names a pool that was destroyed, or the pool of a client that was
+closed, is refused with
+.Er NVRM_E_INVAL
+and writes nothing: no client is left to carry a message.
+.Sh RETURN VALUES
+The calls returning
+.Vt int
+return
+.Dv NVRM_OK
+on success or an error code below.
+.Fn nvrm_sem_pool_destroy
+returns no value and accepts
+.Dv NULL .
+.Sh ERRORS
+.Bl -tag -width ".Fn nvrm_sem_import"
+.It Fn nvrm_sem_pool_create
+returns
+.Er NVRM_E_INVAL
+for a client that is not alive, a missing parameter block or a missing
+place to return the pool,
+.Er NVRM_E_DENIED
+in a
+.Xr fork 2
+child or for a client without
+.Dv NVRM_OPEN_ALLOW_MAP ,
+.Er NVRM_E_INVAL
+for an invalid size, flags or number of slots,
+.Er NVRM_E_NOMEM
+when an allocation fails,
+.Er NVRM_E_NOTSUP
+when the backend has no OS event, and
+.Er NVRM_E_RANGE ,
+.Er NVRM_E_RM
+or
+.Er NVRM_E_IO
+when the reservation, the allocation or a mapping reports that failure.
+.It Fn nvrm_sem_pool_alloc
+returns
+.Er NVRM_E_INVAL
+for a pool that is not alive or a missing place to return the slot,
+.Er NVRM_E_NOSLOT
+when every slot is in use and
+.Er NVRM_E_NOMEM
+when an allocation fails.
+.It Fn nvrm_sem_pool_free ,
+.Fn nvrm_sem_pool_slot_va ,
+.Fn nvrm_sem_pool_read ,
+.Fn nvrm_sem_wait ,
+.Fn nvrm_sem_signal
+and
+.Fn nvrm_sem_export
+return
+.Er NVRM_E_INVAL
+for a pool that is not alive, for a slot that is not one of the pool's, for a
+slot that was given back with
+.Fn nvrm_sem_pool_free
+(a slot is a place of the pool's own table: a handle that was given back is
+refused, and it is valid again when the same place is handed out again) and
+for a missing place to return the value, the address or the descriptors.
+.It Fn nvrm_sem_wait
+and
+.Fn nvrm_sem_wait_any
+return
+.Er NVRM_E_INVAL
+for a pool that is not alive and for no slot at all,
+.Er NVRM_E_TIMEOUT
+when the value is not reached by the deadline,
+.Er NVRM_E_LOST
+when a channel of the client is dead, and
+.Er NVRM_E_NOTSUP
+when the backend has no OS event.
+.It Fn nvrm_sem_wait_any
+returns
+.Er NVRM_E_INVAL
+for a request that names a slot of another pool.
+.It Fn nvrm_sem_signal
+returns
+.Er NVRM_E_NOTSUP
+when the backend has no OS event: the value is stored anyway.
+.It Fn nvrm_sem_export
+returns
+.Er NVRM_E_NOTSUP
+for an imported pool, which cannot be exported again, and
+.Er NVRM_E_NOSLOT ,
+.Er NVRM_E_DENIED
+or
+.Er NVRM_E_IO
+when the export descriptor cannot be made.
+.It Fn nvrm_sem_import
+returns
+.Er NVRM_E_INVAL
+for a client that is not alive, a missing descriptor or a missing place to
+return the pool and the slot, and for a descriptor with another magic, another version, another slot size or
+a slot outside the pool, a pool size that is not a whole number of slots, that
+is larger than a pool may be
+.Pq Dv NVRM_SEM_SLOTS_MAX
+or larger than the memory the descriptor was imported with (the descriptor is
+a peer's word and is checked against the memory it names),
+.Er NVRM_E_RM
+when the descriptor is not an export descriptor of this device, and
+.Er NVRM_E_NOMEM
+when an allocation fails.
+.El
+.Sh SEE ALSO
+.Xr fork 2 ,
+.Xr kevent 2 ,
+.Xr poll 2 ,
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_event 3 ,
+.Xr nvrm_mem 3 ,
+.Xr nvrm 7

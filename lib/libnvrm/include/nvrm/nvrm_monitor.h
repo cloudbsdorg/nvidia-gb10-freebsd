@@ -29,7 +29,7 @@
 #include <nvrm/nvrm.h>
 
 /* The monitor interface: API minor 1 of the monitor itself (the library's
- * symbol version is NVRM_1.4). */
+ * symbol version is NVRM_2.2). */
 #define NVRM_MONITOR_API_MAJOR	1
 #define NVRM_MONITOR_API_MINOR	0
 

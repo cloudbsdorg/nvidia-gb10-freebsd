@@ -289,6 +289,18 @@ free_pools(nvrm_client *cl)
 	}
 }
 
+/* The clients that are alive: the calls that make an object on a client
+ * (the OS event, the semaphore pool) refuse a client that was closed. */
+static nvrm_live_set live_clients = NVRM_LIVE_SET_INIT;
+_Static_assert(offsetof(nvrm_client, live) == 0,
+    "the live link is the first member: the pointer of the client is the link");
+
+int
+nvrm_client_is_live(const nvrm_client *cl)
+{
+	return (nvrm_live_has(&live_clients, cl));
+}
+
 static void
 client_free(nvrm_client *cl)
 {
@@ -368,6 +380,7 @@ nvrm_client_open(const nvrm_device *dev, const nvrm_open_opts *opts,
 		nvrm_client_close(cl);
 		return (rc);
 	}
+	nvrm_live_add(&live_clients, &cl->live);
 	*clp = cl;
 	return (NVRM_OK);
 }
@@ -385,6 +398,7 @@ nvrm_client_close(nvrm_client *cl)
 {
 	nvrm_reserve *r;
 	nvrm_gmap *g;
+	int rc;
 
 	if (cl == NULL)
 		return;
@@ -393,6 +407,10 @@ nvrm_client_close(nvrm_client *cl)
 	while (cl->channels != NULL)
 		nvrm_chan_destroy(cl->channels);
 	nvrm_chan_release_held(cl);
+	/* The pools hold memory and an event of the client: they go
+	 * before the events and the memory are freed. */
+	nvrm_sem_pool_release(cl);
+	nvrm_event_release(cl);
 	while (cl->mems != NULL)
 		nvrm_mem_free(cl->mems);
 	/* Mappings whose unmap was refused while their object was freed: the
@@ -403,14 +421,23 @@ nvrm_client_close(nvrm_client *cl)
 	}
 	while ((r = cl->reserves) != NULL) {
 		cl->reserves = r->next;
-		count_failed(cl, cl->mops->va_release(r->b,
-		    nvrm_owner_is_me(&cl->owner), cl->errmsg,
-		    sizeof(cl->errmsg)));
+		rc = cl->mops->va_release(r->b, nvrm_owner_is_me(&cl->owner),
+		    cl->errmsg, sizeof(cl->errmsg));
+		if (rc != NVRM_OK) {
+			count_failed(cl, rc);
+			/* The backend record goes with the client: a release
+			 * that was refused cannot be retried after the close. */
+			cl->mops->res_forget(r->b);
+		}
 		free(r);
 	}
 	free_pools(cl);
 	nvrm_va_destroy(cl->va);
+	(void)nvrm_live_del(&live_clients, cl);
 	cl->mops->client_close(cl->bc);
+	/* The channels whose release was deferred: the backend client is
+	 * gone, so only their host-side records are freed. */
+	nvrm_chan_free_deferred(cl);
 	unlock_err(cl);
 	client_free(cl);
 }

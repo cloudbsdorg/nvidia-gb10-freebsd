@@ -145,6 +145,8 @@ nvrm_info_init(nvrm_device_info *info)
 	}
 	for (i = 0; i < NVRM_NCAPS; i++)
 		info->caps[i].reason = NVRM_R_NOT_QUERIED;
+	for (i = 0; i < NVRM_NLIBCAPS; i++)
+		info->lib_caps[i].reason = NVRM_R_NOT_QUERIED;
 }
 
 /* CPD-OFF -- a table of one entry per property, like the fake's profile data */
@@ -615,6 +617,12 @@ nvrm_query_device(const nvrm_backend_ops *ops, nvrm_gpu *g,
 	get_u64(ops, g, &info->numa_node, NVRM_P_NUMA_NODE, 0, 1);
 	for (i = 0; i < NVRM_NCAPS; i++)
 		get_u64(ops, g, &info->caps[i], NVRM_P_CAP_DMABUF + i, 0, 1);
+	/* What the library derives from the backend: a channel releases and
+	 * acquires GPU semaphores, an OS event wakes a CPU wait. */
+	avail(&info->lib_caps[NVRM_LIBCAP_SEMAPHORES], ops->chan != NULL,
+	    NVRM_S_DERIVED);
+	avail(&info->lib_caps[NVRM_LIBCAP_EVENTS], ops->event != NULL,
+	    NVRM_S_DERIVED);
 
 	nvrm_apply_family(info, nvrm_family_table, nvrm_family_count);
 	nvrm_apply_decorators(info, nvrm_decorator_table);

@@ -324,6 +324,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | GPU monitoring, native (`gpu-smi`, libnvrm) | in the tree, against the fake backend and a scripted kernel; the test-boot kit runs it on the card, not yet on hardware |
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
 | Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
+| Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
@@ -1177,7 +1178,7 @@ enumeration descriptors never carry a mapping right). No GPU is a success with z
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
-the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
+the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
@@ -1251,6 +1252,36 @@ decisions as text, as one JSON document or as JSON Lines; the schema is
 `lib/libgpudecide/schema/gpu-decision-1.schema.json`, and the `english` field of a
 device holds the bytes of its text line. Man pages: `gpudecide(3)`, `gpu-decide(8)`.
 Tests: `sh tests/gpu_decide_test.sh`.
+Semaphores and the OS event (`nvrm_sem(3)`, `nvrm_event(3)`, API minor 2.3, symbol version
+`NVRM_2.3`) are the user-space half of the S4 synchronisation. A semaphore pool is
+one object of system memory with 64-bit slots, mapped for the GPU and for the CPU; it is never a
+mapping of the device's own memory, because a CPU wait reads a slot constantly. `nvrm_sem_wait()`
+spins for a bounded time and then waits on the OS event of the client: `kevent(2)` on a kqueue of
+the event when the device's character device can be registered there, and `poll(2)` on it when it
+cannot, which is what the driver answers today (`nvrm_event_wait_kind()` says which one; a wait
+that fell back says why in the client's message). A timeout names the deadline, the slot, the
+value waited for and the value the slot held. `nvrm_sem_wait_any()` waits for any of
+several slots, `nvrm_sem_signal()` writes a value and raises the wake, and a wait on a client whose
+channel is dead returns the device loss instead of waiting for its deadline. A semaphore is shared
+with another process by the export descriptor of the pool's memory and the documented
+`nvrm_sem_ext` descriptor that names the slot. The fake backend releases semaphores from its
+GPFIFO engine, so a submit and a wait complete in CI without hardware
+(`tests/libnvrm/sem_test.c`). A pool, an event or a client that is not alive (destroyed or closed)
+is refused with an error and nothing is written, so a stale handle never reads freed memory (a slot
+that was given back is a place of the pool's own table, so it is refused without being read, and a
+peer's `nvrm_sem_ext` is checked against the memory it was imported with, and against the cap of a
+pool of our own, before any slot is read or written). The
+RM backend has no OS event yet: on the real device a wait reports that the backend has none, until
+the kernel half of S4 (`d_kqfilter` on the nvidia character devices, so that a waiter can use
+`kevent(2)`) and the test boot land. `nvrm-info --json` reports the capabilities `semaphores` and
+`events` (schema minor 8): derived from the backend, so the fake has both and the RM backend has
+semaphores only.
+
+A channel whose destroy the device refused stays counted as live and is held. When the client
+closes, the owner asks the device to stop it (a quiesce): if the device stops it, the memory is
+freed before the connection closes; if it refuses, the ring stays mapped until the connection
+closes and only the host-side records go after it. A fork child only forgets the backend record
+(a local operation) and makes no device call.
 
 ## Native test boot (no Linux layer)
 

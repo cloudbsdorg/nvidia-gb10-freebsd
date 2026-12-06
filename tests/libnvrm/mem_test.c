@@ -567,6 +567,28 @@ test_client_open(void)
 	CHECK_EQ(nvrm_client_open(d, NULL, &cl, NULL, 0), NVRM_OK);
 	nvrm_client_close(cl);
 
+	/* a client is alive from its open to its close; a pointer that is
+	 * not one never is */
+	CHECK_EQ(nvrm_client_open(d, NULL, &cl, err, sizeof(err)), NVRM_OK);
+	CHECK(nvrm_client_is_live(cl));
+	CHECK(!nvrm_client_is_live(NULL));
+	{
+		const nvrm_client *gone = cl;
+
+		nvrm_client_close(cl);
+		CHECK(!nvrm_client_is_live(gone));
+	}
+	/* a reservation the RM refuses to release when the client closes:
+	 * the refusal is counted and the record goes with the client */
+	CHECK_EQ(nvrm_client_open(d, NULL, &cl, err, sizeof(err)), NVRM_OK);
+	(void)reserve(cl, 1 * MiB, 0, 0);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_VA_RELEASE, 1);
+	nvrm_client_close(cl);
+	nvrm_fake_mem_fail_clear();
+	/* forgetting nothing is nothing (the channel tests forget real
+	 * records, after the backend client closed) */
+	nvrm_fake_mem_ops.mem_forget(NULL);
+
 	test_client_open_failures(d);
 	teardown();
 }

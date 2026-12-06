@@ -8,6 +8,7 @@
  * rings the doorbell, reports errors and provides a timed sleep.
  */
 #include <sys/types.h>
+#include <sys/mman.h>
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "nvrm_internal.h"
 #include "nvrm_barrier.h"
@@ -50,7 +52,7 @@ fail_locked(nvrm_client *cl, int rc, const char *fmt, ...)
 static int
 size_ok(uint32_t size, size_t want)
 {
-	return (size == 0 || size == want);
+	return (nvrm_size_ok(size, want));
 }
 
 #define DENIED_FMT "this process did not open the client (it is a fork() " \
@@ -75,27 +77,19 @@ owner_check_locked(nvrm_client *cl)
 static uint64_t
 now_ns(void)
 {
-	struct timespec ts;
-
-	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec);
+	return (nvrm_now_ns());
 }
 
 static uint64_t
 make_deadline(uint64_t timeout_ns)
 {
-	uint64_t now;
-
-	if (timeout_ns == UINT64_MAX)
-		return (UINT64_MAX);
-	now = now_ns();
-	return (timeout_ns > UINT64_MAX - now ? UINT64_MAX : now + timeout_ns);
+	return (nvrm_make_deadline(timeout_ns));
 }
 
 static int
 deadline_reached(uint64_t deadline)
 {
-	return (deadline != UINT64_MAX && now_ns() >= deadline);
+	return (nvrm_deadline_reached(deadline));
 }
 
 /*
@@ -415,6 +409,15 @@ chan_free(nvrm_chan *ch)
 	free(ch);
 }
 
+/* A backend must be able to destroy a channel, to stop one whose destroy
+ * was refused, and to forget the record of a channel it did not destroy. */
+static int
+chan_ops_ready(const nvrm_chan_ops *ops)
+{
+	return (ops->destroy != NULL && ops->quiesce != NULL &&
+	    ops->forget != NULL);
+}
+
 static int
 create_locked(nvrm_client *cl, const nvrm_chan_params *p, nvrm_chan **chp)
 {
@@ -430,9 +433,9 @@ create_locked(nvrm_client *cl, const nvrm_chan_params *p, nvrm_chan **chp)
 	if (cl->ops->chan == NULL)
 		return (fail_locked(cl, NVRM_E_NOTSUP, "the backend has no "
 		    "channels"));
-	if (cl->ops->chan->destroy == NULL || cl->ops->chan->forget == NULL)
+	if (!chan_ops_ready(cl->ops->chan))
 		return (fail_locked(cl, NVRM_E_NOTSUP, "the backend has no "
-		    "channel destroy or forget operation"));
+		    "channel destroy, quiesce or forget operation"));
 	ch = NVRM_CALLOC(1, sizeof(*ch));
 	if (ch == NULL)
 		return (fail_locked(cl, NVRM_E_NOMEM, "out of memory"));
@@ -911,12 +914,22 @@ nvrm_chan_alloc_get(nvrm_client *cl, nvrm_chan_alloc *out)
 	return (NVRM_OK);
 }
 
+/* A channel that is gone is no longer live.  A held channel is still live on
+ * the device: it stays counted until the close drops it. */
+static void
+live_gone(nvrm_client *cl, int held)
+{
+	if (held == 0)
+		cl->st.live_channels--;
+}
+
 /*
  * Destroy a channel.  When the backend refuses to destroy its channel, the
  * ring memory and VA stay held (the backend may still use them) and so does
  * the core record, which the backend may still point to: the failure is
  * counted and its message kept, the channel moves to the client's held list,
- * and the client's close forgets the backend record, then frees them.
+ * and the client's close stops the channel and frees them.  A held channel
+ * is still live on the device: it stays counted until the close drops it.
  */
 void
 nvrm_chan_destroy(nvrm_chan *ch)
@@ -940,7 +953,7 @@ nvrm_chan_destroy(nvrm_chan *ch)
 	for (pp = &cl->channels; *pp != ch; pp = &(*pp)->next)
 		;
 	*pp = ch->next;
-	cl->st.live_channels--;
+	live_gone(cl, held);
 	if (held) {
 		ch->next = cl->held;
 		cl->held = ch;
@@ -951,11 +964,89 @@ nvrm_chan_destroy(nvrm_chan *ch)
 	chan_free(ch);
 }
 
-/* Client close: the channels whose destroy was refused.  The backend record
- * goes first, because it points to the core record and the ring memory that
- * are freed here.  A fork child owns no backend record: it forgets nothing,
- * drops the record and lets the memory go through the public memory calls,
+/* The memory of a channel the device may still use.  No backend operation
+ * is made here: the device may still read the ring, and the RM would free
+ * the memory and unmap it under the device.  The memory and the
+ * reservation leave the client's lists, so that the close of the client
+ * does not release them through the backend; the ring memory, its mappings
+ * and its VA stay as they are until the backend client closes. */
+static void
+defer_release(nvrm_client *cl, nvrm_chan *ch)
+{
+	nvrm_mem *m = ch->mem;
+	nvrm_mem **pp;
+	nvrm_reserve **rp;
+
+	/* The memory leaves the client's list: the close of the client must
+	 * not free it while the device may still use the ring. */
+	for (pp = &cl->mems; *pp != NULL && *pp != m; pp = &(*pp)->next)
+		;
+	if (*pp != NULL)
+		*pp = m->next;
+	/* The reservation stays as well: its addresses must not be handed
+	 * out again while the device may still write to them.  A reservation
+	 * that is not on the list is not kept: there is nothing to defer. */
+	for (rp = &cl->reserves; *rp != NULL && (*rp)->va != ch->ring_va;
+	    rp = &(*rp)->next)
+		;
+	ch->deferred_res = *rp;
+	if (*rp != NULL)
+		*rp = (*rp)->next;
+}
+
+/* Drop the backend record of a channel.  It touches no device state, so a
+ * fork child may do it too. */
+static void
+forget_record(nvrm_client *cl, nvrm_chan *ch)
+{
+	cl->ops->chan->forget(ch->b);
+	ch->b = NULL;
+}
+
+/* The owner asks the device to stop a channel whose destroy was refused.
+ * On success the device will not touch the ring, the USERD or the core
+ * record again: the memory and the record are freed here.  When the device
+ * refuses, it may still use the ring: the backend record is forgotten (a
+ * local operation), the failure is counted, its message is kept, and the
+ * memory waits for the close of the backend client. */
+static void
+release_held_owner(nvrm_client *cl, nvrm_chan *ch)
+{
+	char saved[sizeof(cl->errmsg)];
+	int rc;
+
+	rc = cl->ops->chan->quiesce(ch->b, cl->errmsg, sizeof(cl->errmsg));
+	if (rc == NVRM_OK) {
+		forget_record(cl, ch);
+		create_unwind(ch);
+		chan_free(ch);
+		cl->st.live_channels--;
+		return;
+	}
+	strlcpy(saved, cl->errmsg, sizeof(saved));
+	cl->st.failed_releases++;
+	forget_record(cl, ch);
+	defer_release(cl, ch);
+	strlcpy(cl->errmsg, saved, sizeof(cl->errmsg));
+	ch->next = cl->deferred;
+	cl->deferred = ch;
+}
+
+/* A fork child owns no device state: it forgets the backend record (a
+ * local operation) and drops the memory through the public memory calls,
  * which pass owner 0 there. */
+static void
+release_held_child(nvrm_client *cl, nvrm_chan *ch)
+{
+	forget_record(cl, ch);
+	create_unwind(ch);
+	chan_free(ch);
+	cl->st.live_channels--;
+}
+
+/* Client close: the channels whose destroy was refused.  The owner asks the
+ * device to stop each of them; a fork child owns no device state and only
+ * drops its own records. */
 void
 nvrm_chan_release_held(nvrm_client *cl)
 {
@@ -963,10 +1054,68 @@ nvrm_chan_release_held(nvrm_client *cl)
 
 	while ((ch = cl->held) != NULL) {
 		cl->held = ch->next;
+		ch->next = NULL;
 		if (nvrm_owner_is_me(&cl->owner))
-			cl->ops->chan->forget(ch->b);
-		ch->b = NULL;
-		create_unwind(ch);
+			release_held_owner(cl, ch);
+		else
+			release_held_child(cl, ch);
+	}
+}
+
+/*
+ * A memory whose release was deferred to the close of the backend client:
+ * the backend is gone, so the host-side records go here.  The GPU mappings
+ * were never unmapped (the device may still be using them) and died with
+ * the device; the CPU mappings are host mappings and go now.
+ *
+ * Time: O(m) in the number of CPU mappings of the object.
+ */
+static void
+mem_free_deferred(nvrm_client *cl, nvrm_mem *m)
+{
+	nvrm_cmap *c;
+
+	while ((c = m->cmaps) != NULL) {
+		m->cmaps = c->next;
+		(void)munmap((void *)(uintptr_t)c->addr, c->length);
+		(void)close(c->fd);
+		free(c);
+		m->ncmaps--;
+		cl->st.live_cpu_maps--;
+	}
+	cl->st.live_gpu_maps -= m->ngmaps;
+	cl->st.live_mem--;
+	cl->st.live_bytes -= m->bytes;
+	free(m);
+}
+
+/* Client close, after the backend client is gone: the host-side records of
+ * the channels whose release was deferred.  The ring memory, its mappings
+ * and its VA were held until now; the core records go with them and the
+ * counters end where they must.  Their backend records died with the
+ * backend client, so they are forgotten now, with no device call. */
+void
+nvrm_chan_free_deferred(nvrm_client *cl)
+{
+	nvrm_bmem *b;
+	nvrm_bres *rb;
+	nvrm_chan *ch;
+
+	while ((ch = cl->deferred) != NULL) {
+		cl->deferred = ch->next;
+		b = ch->mem->b;
+		rb = ch->deferred_res != NULL ? ch->deferred_res->b : NULL;
+		mem_free_deferred(cl, ch->mem);
+		ch->mem = NULL;
+		if (ch->deferred_res != NULL) {
+			free(ch->deferred_res);
+			ch->deferred_res = NULL;
+			cl->st.live_reservations--;
+		}
+		cl->st.live_channels--;
+		cl->mops->mem_forget(b);
+		if (rb != NULL)
+			cl->mops->res_forget(rb);
 		chan_free(ch);
 	}
 }
