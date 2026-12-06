@@ -33,6 +33,24 @@
 
 #include "fault_calloc.h"
 
+/* The family rows of every chip (nvrm_chip.h), newest chip first. */
+static const nvrm_family *
+fam_table(void)
+{
+	unsigned n;
+
+	return (nvrm_family_rows(&n));
+}
+
+static unsigned
+fam_count(void)
+{
+	unsigned n;
+
+	(void)nvrm_family_rows(&n);
+	return (n);
+}
+
 static void
 fail_calloc_at(int n)
 {
@@ -1051,21 +1069,21 @@ test_family_names(void)
 {
 	unsigned i, j, nga100 = 0;
 
-	for (i = 0; i < nvrm_family_count; i++) {
-		CHECK(nvrm_family_table[i].name != NULL);
+	for (i = 0; i < fam_count(); i++) {
+		CHECK(fam_table()[i].name != NULL);
 		/* the compute class is the key of a row: it is unique */
-		for (j = i + 1; j < nvrm_family_count; j++)
-			CHECK(nvrm_family_table[i].cls_compute !=
-			    nvrm_family_table[j].cls_compute);
+		for (j = i + 1; j < fam_count(); j++)
+			CHECK(fam_table()[i].cls_compute !=
+			    fam_table()[j].cls_compute);
 		/* a name is shared only by the rows of one family: the GA100
 		 * row is a profile of the GA10x family and is named so */
-		for (j = i + 1; j < nvrm_family_count; j++)
-			if (strcmp(nvrm_family_table[i].name,
-			    nvrm_family_table[j].name) == 0)
-				CHECK_STR(nvrm_family_table[i].name, "GA10x");
-		if (nvrm_family_table[i].cls_compute == 0xC6C0) {
+		for (j = i + 1; j < fam_count(); j++)
+			if (strcmp(fam_table()[i].name,
+			    fam_table()[j].name) == 0)
+				CHECK_STR(fam_table()[i].name, "GA10x");
+		if (fam_table()[i].cls_compute == 0xC6C0) {
 			nga100++;
-			CHECK_STR(nvrm_family_table[i].name, "GA10x");
+			CHECK_STR(fam_table()[i].name, "GA10x");
 		}
 	}
 	CHECK_EQ(nga100, 1);
@@ -1172,22 +1190,22 @@ test_family_match(void)
 	}
 	/* the production table: every row is reachable by its own key pair
 	 * (a duplicated row would be shadowed by first-match-wins) */
-	CHECK(nvrm_family_count >= 7);
+	CHECK(fam_count() >= 7);
 	{
 		unsigned a, b;
 
-		for (a = 0; a < nvrm_family_count; a++) {
+		for (a = 0; a < fam_count(); a++) {
 			uint64_t key[2];
 
-			key[0] = nvrm_family_table[a].cls_gpfifo;
-			key[1] = nvrm_family_table[a].cls_compute;
-			CHECK(nvrm_family_match(nvrm_family_table,
-			    nvrm_family_count, key, 2) == &nvrm_family_table[a]);
-			for (b = a + 1; b < nvrm_family_count; b++)
-				CHECK(nvrm_family_table[a].cls_gpfifo !=
-				    nvrm_family_table[b].cls_gpfifo ||
-				    nvrm_family_table[a].cls_compute !=
-				    nvrm_family_table[b].cls_compute);
+			key[0] = fam_table()[a].cls_gpfifo;
+			key[1] = fam_table()[a].cls_compute;
+			CHECK(nvrm_family_match(fam_table(),
+			    fam_count(), key, 2) == &fam_table()[a]);
+			for (b = a + 1; b < fam_count(); b++)
+				CHECK(fam_table()[a].cls_gpfifo !=
+				    fam_table()[b].cls_gpfifo ||
+				    fam_table()[a].cls_compute !=
+				    fam_table()[b].cls_compute);
 		}
 	}
 }

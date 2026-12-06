@@ -4,8 +4,8 @@
  *
  * nvrm.c - the core: backend registry, enumeration, and the layered device
  * model (abstract device, class, family, board decorators).  Nothing here
- * names a chip or a vendor's board: the chip family table and the decorator
- * table (nvrm_table.c) hold the data.
+ * names a chip or a vendor's board: the chip registry (nvrm_chip.c), the
+ * family rows of chips/<family>/ and the decorator table hold the data.
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -601,7 +601,8 @@ void
 nvrm_query_device(const nvrm_backend_ops *ops, nvrm_gpu *g,
     nvrm_device_info *info)
 {
-	unsigned i;
+	const nvrm_family *rows;
+	unsigned i, nrows;
 
 	nvrm_info_init(info);
 	query_identity(ops, g, info);
@@ -624,7 +625,8 @@ nvrm_query_device(const nvrm_backend_ops *ops, nvrm_gpu *g,
 	avail(&info->lib_caps[NVRM_LIBCAP_EVENTS], ops->event != NULL,
 	    NVRM_S_DERIVED);
 
-	nvrm_apply_family(info, nvrm_family_table, nvrm_family_count);
+	rows = nvrm_family_rows(&nrows);
+	nvrm_apply_family(info, rows, nrows);
 	nvrm_apply_decorators(info, nvrm_decorator_table);
 }
 

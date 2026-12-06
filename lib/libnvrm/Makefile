@@ -27,15 +27,23 @@ OGKM?=	${GB10_WORK:U${.CURDIR}/../../work}/sources/open-gpu-kernel-modules-${OGK
 LIB=		nvrm
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_compat.c nvrm_compute.c \
-		nvrm_cs_tab.c nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
+SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chip.c nvrm_compat.c \
+		nvrm_compute.c nvrm_cs_tab.c nvrm_event.c nvrm_fake.c \
+		nvrm_fake_chan.c \
 		nvrm_fake_mem.c nvrm_fake_sem.c nvrm_fields.c nvrm_json.c \
 		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
 		nvrm_mem_gmap.c nvrm_mem_obj.c nvrm_mem_share.c \
 		nvrm_mem_va.c nvrm_monitor.c nvrm_monitor_json.c \
 		nvrm_names.c nvrm_owner.c nvrm_procname.c nvrm_rm.c \
 		nvrm_rm_chan.c nvrm_rm_mem.c nvrm_rm_monitor.c nvrm_sem.c \
-		nvrm_table.c nvrm_va.c
+		nvrm_va.c
+# The chip data is one directory per family, chips/<family>/, named once in
+# chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
+CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR}/chips/nvrm_chips.def
+.for d in ${CHIP_DIRS}
+.PATH:		${.CURDIR}/chips/${d}
+SRCS+=		${d}.c
+.endfor
 INCSDIR=	${INCLUDEDIR}/nvrm
 INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \
 		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \

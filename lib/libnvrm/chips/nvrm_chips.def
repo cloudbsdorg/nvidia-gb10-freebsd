@@ -1,0 +1,13 @@
+/*
+ * The chip families built into libnvrm, newest first: one line per
+ * chips/<family>/ directory (the first family row whose key classes a GPU
+ * lists wins, so the order is the order of the generations).  Adding a chip
+ * family is its directory and one line here.  Included twice by nvrm_chip.c
+ * with NVRM_CHIP(dir) defined.
+ */
+NVRM_CHIP(gb20x)
+NVRM_CHIP(gb10x)
+NVRM_CHIP(gh100)
+NVRM_CHIP(ad10x)
+NVRM_CHIP(ga10x)
+NVRM_CHIP(tu10x)

@@ -477,7 +477,7 @@ mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERS
 mutant nfields-1-0-low nvrm_internal.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
 mutant sm-shift nvrm.c 's/>>= 8;/>>= 7;/' core_test
 mutant sm-mask nvrm.c 's/&= 0xff;/\&= 0x7f;/' core_test
-mutant compute-table-minor nvrm_table.c 's/{ 0x1b0, 0x06, 12, 0 }/{ 0x1b0, 0x06, 12, 1 }/' core_test
+mutant compute-table-minor gb20x.c 's/COMPUTE(GB200, GB206, 12, 0)/COMPUTE(GB200, GB206, 12, 1)/' core_test
 mutant compute-raw-fallback nvrm.c 's/unavail(&info->compute_capability_minor, reason, NVRM_S_DERIVED);/if (reason == NVRM_R_FAMILY_UNKNOWN) { avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else unavail(\&info->compute_capability_minor, reason, NVRM_S_DERIVED);/' core_test
 mutant version-overflow include/nvrm/nvrm_version.h 's/value > (UINT32_MAX - (uint32_t)d) \/ base/0/' version_test
 mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = (uint8_t)width/out->width[out->nparts] = 1/' version_test
@@ -579,8 +579,8 @@ mutant rm-give-back nvrm_rm_mem.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, 
 mutant rm-writeback-text nvrm_rm_mem.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
 mutant rm-leak nvrm_rm.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
 # merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
-mutant ad10x-copy nvrm_table.c 's/0xC997, 0xC7B5,/0xC997, 0,/' core_test
-mutant ad10x-copy-wrong nvrm_table.c 's/0xC997, 0xC7B5,/0xC997, 0xC6B5,/' core_test
+mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
+mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
 mutant unknown-gpfifo nvrm.c 's/unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
 mutant unknown-compute nvrm.c 's/unavail(&info->cls_compute, reason, NVRM_S_FAMILY);/unavail(\&info->cls_compute, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
 mutant unknown-eng3d nvrm.c 's/unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);/unavail(\&info->cls_eng3d, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
@@ -2016,7 +2016,7 @@ sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ]; then ok "lint plant: an ordinary identifier is not a chip"; else bad "lint plant: an ordinary identifier was refused"; fi
 # the published values: a marketing name in the family table is refused
 M=$W/mut-lint-value
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/{ "GB20x", 0xCA6F/{ "blackwell-b", 0xCA6F/' "$M/libnvrm/nvrm_table.c"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/\.name = "GB20x",/.name = "blackwell-b",/' "$M/libnvrm/chips/gb20x/gb20x.c"
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a marketing name in a published family value is caught"; else bad "lint plant: a marketing name in a published value was not caught"; fi
 M=$W/mut-newfile
@@ -2024,7 +2024,7 @@ mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0;\n' >"$M/libn
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a chip id in a NEW core file is caught"; else bad "lint plant: new file not caught"; fi
 M=$W/mut-exempt
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0; /* see nvrm_table */\n' >>"$M/libnvrm/nvrm.c"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0; /* see chips/gb20x */\n' >>"$M/libnvrm/nvrm.c"
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a mention of the table does not exempt a line"; else bad "lint plant: exemption by comment"; fi
 sh "$T/lint_core.sh" "$W/no-such-dir" >/dev/null 2>&1; rc=$?
@@ -2119,7 +2119,7 @@ done
 # driver does not know is a failure here.
 FLOORHDR=$SRC/src/gb10-archfloor/nv_arch_floor.h
 sed -n 's/^	ROW(0x[0-9a-f]*, "\([^"]*\)".*/\1/p' "$FLOORHDR" | sort -u > "$W/families-driver.txt"
-sed -n 's/^	{ "\([^"]*\)".*/\1/p' "$L/nvrm_table.c" | sort -u > "$W/families-libnvrm.txt"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$L"/chips/*/*.c | sort -u > "$W/families-libnvrm.txt"
 _fam_missing=$(comm -13 "$W/families-driver.txt" "$W/families-libnvrm.txt")
 if [ -z "$_fam_missing" ]; then
 	ok "the chip families the library publishes are the families the driver publishes"
@@ -2128,14 +2128,38 @@ else
 fi
 # the plant: a family the driver does not know is refused
 M=$W/mut-family
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/{ "GA10x", 0xC56F, 0xC7C0/{ "GA11x", 0xC56F, 0xC7C0/' "$M/libnvrm/nvrm_table.c"
-sed -n 's/^	{ "\([^"]*\)".*/\1/p' "$M/libnvrm/nvrm_table.c" | sort -u > "$W/families-plant.txt"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' '/^		\.name = "GA10x",$/{s/GA10x/GA11x/;}' "$M/libnvrm/chips/ga10x/ga10x.c"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$M"/libnvrm/chips/*/*.c | sort -u > "$W/families-plant.txt"
 _fam_plant=$(comm -13 "$W/families-driver.txt" "$W/families-plant.txt")
 if [ -n "$_fam_plant" ]; then
 	ok "family plant: a family the driver does not know is refused"
 else
 	bad "family plant: a family the driver does not know was not refused"
 fi
+
+# ---- the chip registry: one line per chip directory, no two sources of a name ------
+# A chip directory (chips/<name>/ with a <name>.c) is named once in chips/nvrm_chips.def and
+# every name there is such a directory: a directory the registry does not name would be
+# built and never reached.  The sources of the library have distinct basenames (the mutants
+# and the build name a file by it).
+chip_dirs() {	# DIR: the chip directories of a library directory, sorted
+	(cd "$1/chips" && for d in */; do [ -f "${d}${d%/}.c" ] && printf '%s\n' "${d%/}"; done) | sort
+}
+chip_names() {
+	sed -n 's/^NVRM_CHIP(\(.*\))$/\1/p' "$1/chips/nvrm_chips.def" | sort
+}
+[ "$(chip_dirs "$L")" = "$(chip_names "$L")" ]
+rc=$?
+expect_rc "every chip directory is named once in chips/nvrm_chips.def, and every name is a directory" $rc 0
+M=$W/mut-chip-orphan
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && mkdir "$M/libnvrm/chips/orphan" && : >"$M/libnvrm/chips/orphan/orphan.c"
+[ "$(chip_dirs "$M/libnvrm")" != "$(chip_names "$M/libnvrm")" ]
+rc=$?
+expect_rc "chip registry plant: a chip directory the registry does not name is refused" $rc 0
+_dup=$(libfiles "$L" | sed 's|.*/||' | sort | uniq -d)
+[ -z "$_dup" ]
+rc=$?
+expect_rc "no two sources of the library share a name ($_dup)" $rc 0
 
 # ---- man pages ---------------------------------------------------------------
 for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm_compute.3" "$L/man/nvrm_monitor.3" "$L/man/nvrm_sem.3" "$L/man/nvrm_event.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8" "$L/gpu-smi/gpu-smi.8"; do

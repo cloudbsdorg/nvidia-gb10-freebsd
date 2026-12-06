@@ -535,7 +535,10 @@ schema_prelude(FILE *fp)
 static void
 schema_values(FILE *fp)
 {
-	unsigned i, j, n;
+	const nvrm_family *rows;
+	unsigned i, j, n, nrows;
+
+	rows = nvrm_family_rows(&nrows);
 
 	nvrm_json_schema_value(fp, "u64", "{ \"type\": \"integer\", \"minimum\": 0 }", 0);
 	nvrm_json_schema_value(fp, "text", "{ \"type\": \"string\" }", 0);
@@ -556,15 +559,15 @@ schema_values(FILE *fp)
 	    "          \"properties\": {\n"
 	    "            \"available\": { \"const\": true },\n"
 	    "            \"value\": { \"enum\": [", fp);
-	for (i = 0, n = 0; i < nvrm_family_count; i++) {
+	for (i = 0, n = 0; i < nrows; i++) {
 		for (j = 0; j < i; j++)
-			if (strcmp(nvrm_family_table[j].name,
-			    nvrm_family_table[i].name) == 0)
+			if (strcmp(rows[j].name,
+			    rows[i].name) == 0)
 				break;
 		if (j < i)
 			continue;	/* already named */
 		fprintf(fp, "%s\"%s\"", n++ != 0 ? ", " : "",
-		    nvrm_family_table[i].name);
+		    rows[i].name);
 	}
 	fputs("] },\n"
 	    "            \"source\": { \"$ref\": \"#/$defs/source\" }\n"

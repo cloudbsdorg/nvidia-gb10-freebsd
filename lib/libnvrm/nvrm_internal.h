@@ -21,6 +21,7 @@
 #include <nvrm/nvrm_monitor.h>
 #include <nvrm/nvrm_sem.h>
 
+#include "nvrm_chip.h"
 #include "nvrm_methods.h"
 
 #include "nvrm_fake.h"
@@ -223,32 +224,6 @@ extern pid_t (*nvrm_getpid_hook)(void);
 void	nvrm_owner_fork_seam(void);
 /* Test seam: stands in for issetugid(); NULL = the real one. */
 extern int (*nvrm_issetugid_hook)(void);
-
-/* Chip family table (nvrm_table.c). */
-typedef struct nvrm_family {
-	const char	*name;
-	uint32_t	cls_gpfifo, cls_compute, cls_eng3d, cls_copy;
-	uint32_t	cls_eng2d, cls_m2mf, cls_vdec;
-	/* The thread blocks a multiprocessor may hold, and the shared
-	 * memory a work group may use and a multiprocessor may be given
-	 * (in bytes).  A zero class means the family has no such class. */
-	uint64_t	max_blocks_per_mp;
-	uint64_t	max_smem_per_wg;
-	uint64_t	sm_smem_sizes[NVRM_MAX_SMEM];	/* 0 ends */
-	uint64_t	page_sizes[NVRM_MAX_PAGE_SIZES];	/* 0 ends */
-} nvrm_family;
-extern const nvrm_family nvrm_family_table[];
-extern const unsigned nvrm_family_count;
-int	nvrm_compute_capability_for(uint64_t architecture,
-	    uint64_t implementation, uint32_t *major, uint32_t *minor);
-/* The name of the chipset for an architecture and an implementation; 0
- * when the table has no row for the pair. */
-const char *nvrm_chipset_name_for(uint64_t architecture,
-	    uint64_t implementation);
-/* The (architecture, implementation) pairs the chipset table and the compute
- * capability table know, two numbers per pair (the test walks them). */
-unsigned nvrm_chipset_pairs(uint64_t *pairs, unsigned max);
-unsigned nvrm_compute_pairs(uint64_t *pairs, unsigned max);
 
 /* Board decorators: add or override options, never decide support. */
 typedef struct nvrm_decorator {
