@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Symbol versions of libgpudecide.so.1.  Additive changes add to
+ * GPUDECIDE_1.0's successor (GPUDECIDE_1.1, ...); a new major keeps the old
+ * library installed.
+ *
+ * PROVISIONAL: GPUDECIDE_1.0 is frozen at the first package release and not
+ * before.  Until then the structures behind these calls may still change.
+ */
+GPUDECIDE_1.0 {
+	global:
+		gpudecide_run;
+		gpudecide_run_free;
+		gpudecide_write_text;
+		gpudecide_write_json;
+		gpudecide_write_jsonl;
+	local:
+		*;
+};
