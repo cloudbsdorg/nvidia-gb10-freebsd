@@ -1161,7 +1161,10 @@ with another process by the export descriptor of the pool's memory and the docum
 `nvrm_sem_ext` descriptor that names the slot. The fake backend releases semaphores from its
 GPFIFO engine, so a submit and a wait complete in CI without hardware
 (`tests/libnvrm/sem_test.c`). A pool, an event or a client that is not alive (destroyed or closed)
-is refused with an error and nothing is written, so a stale handle never reads freed memory. The
+is refused with an error and nothing is written, so a stale handle never reads freed memory (a slot
+that was given back is a place of the pool's own table, so it is refused without being read, and a
+peer's `nvrm_sem_ext` is checked against the memory it was imported with, and against the cap of a
+pool of our own, before any slot is read or written). The
 RM backend has no OS event yet: on the real device a wait reports that the backend has none, until
 the kernel half of S4 (`d_kqfilter` on the nvidia character devices, so that a waiter can use
 `kevent(2)`) and the test boot land. `nvrm-info --json` reports the capabilities `semaphores` and

@@ -3168,6 +3168,54 @@ test_quiesce_refused_at_close(void)
 }
 
 /*
+ * The deferral looks for the ring's memory and its reservation on the
+ * client's lists.  A list that does not have them (the lists are the
+ * client's own and a caller may not touch them, but the walk must not run
+ * off the end of a list when it does) ends the walk: nothing is unlinked
+ * that is not there, and the close goes on.  The first round has no memory
+ * on the list, the second has no reservation.
+ */
+static void
+test_deferred_release_missing_records(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_mem **mp;
+	nvrm_reserve **rp;
+	int round;
+
+	for (round = 0; round < 2; round++) {
+		setup();
+		cl = open_client();
+		swap_destroy_ops(cl, &be, &co, &saved);
+		cl->mops = &mo;
+		ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+		if (round == 0) {
+			for (mp = &cl->mems; *mp != ch->mem; mp = &(*mp)->next)
+				;
+			*mp = ch->mem->next;
+		} else {
+			for (rp = &cl->reserves; (*rp)->va != ch->ring_va;
+			    rp = &(*rp)->next)
+				;
+			*rp = (*rp)->next;
+		}
+		destroy_fails = 1;
+		nvrm_chan_destroy(ch);
+		destroy_fails = 0;
+		nvrm_fake_chan_quiesce_fail(1);
+		nvrm_client_close(cl);
+		nvrm_fake_chan_quiesce_fail(0);
+		CHECK_EQ(forget_calls, 1);
+		teardown(NULL);
+	}
+}
+
+/*
  * The release of a channel the device refused to stop is deferred to the
  * close of the backend client: no memory or VA call may reach the backend
  * before that close, the ring stays readable through the fake GPU until
@@ -4055,6 +4103,7 @@ run_review_tests(const char *only)
 	RUN(test_quiesce_success_at_close);
 	RUN(test_quiesce_refused_at_close);
 	RUN(test_deferred_release);
+	RUN(test_deferred_release_missing_records);
 	RUN(test_release_segment_reuse);
 	RUN(test_ring_wrap_without_get);
 	RUN(test_fill_without_wait_no_get);

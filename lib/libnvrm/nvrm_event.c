@@ -89,7 +89,7 @@ nvrm_live_del(nvrm_live_set *set, const void *obj)
 }
 
 /* The nanoseconds of a millisecond, for the timeout of a kevent(2) wait. */
-#define EV_NS_PER_MS	1000000L
+#define EV_NS_PER_MS	((long)NVRM_NSEC_PER_MSEC)
 #define EV_MS_PER_SEC	1000
 
 struct nvrm_event {
@@ -158,9 +158,13 @@ nvrm_event_open(nvrm_client *cl, nvrm_event **evp)
 	nvrm_event *ev;
 	int rc;
 
-	*evp = NULL;
+	if (evp != NULL)
+		*evp = NULL;
 	if (!nvrm_client_is_live(cl))
 		return (NVRM_E_INVAL);
+	if (evp == NULL)
+		return (nvrm_client_fail(cl, NVRM_E_INVAL, "an event needs "
+		    "somewhere to be returned"));
 	ops = cl->ops->event;
 	if (ops == NULL)
 		return (nvrm_client_fail(cl, NVRM_E_NOTSUP, "the backend has "
@@ -179,8 +183,12 @@ nvrm_event_open(nvrm_client *cl, nvrm_event **evp)
 	ev->fd = ops->fd(ev->b);
 	ev->kq = -1;
 	ev_register(ev);
+	/* The client's list is the client's own: it is changed under the
+	 * client's lock, like every other list of the client. */
+	(void)pthread_mutex_lock(&cl->errlock);
 	ev->next = cl->events;
 	cl->events = ev;
+	(void)pthread_mutex_unlock(&cl->errlock);
 	nvrm_live_add(&live_events, &ev->live);
 	*evp = ev;
 	return (NVRM_OK);
@@ -200,6 +208,8 @@ nvrm_event_close(nvrm_event *ev)
 		return (NVRM_E_INVAL);
 	cl = ev->cl;
 	(void)pthread_mutex_lock(&cl->errlock);
+	/* A live event is on its client's list: it joined the list before the
+	 * set, and it leaves the set (above) before the list. */
 	for (pp = &cl->events; *pp != ev; pp = &(*pp)->next)
 		;
 	*pp = ev->next;
@@ -219,22 +229,32 @@ nvrm_event_release(nvrm_client *cl)
 		(void)nvrm_event_close(cl->events);
 }
 
+/* An event that is not alive (closed, or its client closed) is refused by
+ * every call that names it, and nothing of it is read: its memory is gone. */
+static int
+event_alive(const nvrm_event *ev)
+{
+	return (ev != NULL && nvrm_live_has(&live_events, ev));
+}
+
 int
 nvrm_event_fd(const nvrm_event *ev)
 {
-	return (ev->fd);
+	return (event_alive(ev) ? ev->fd : -1);
 }
 
 int
 nvrm_event_wait_kind(const nvrm_event *ev)
 {
+	if (!event_alive(ev))
+		return (NVRM_EVENT_WAIT_NONE);
 	return (ev->kq >= 0 ? NVRM_EVENT_WAIT_KEVENT : NVRM_EVENT_WAIT_POLL);
 }
 
 const char *
 nvrm_event_note(const nvrm_event *ev)
 {
-	return (ev->note);
+	return (event_alive(ev) ? ev->note : "");
 }
 
 /* Wait on the kqueue: 1 readable, 0 timed out, -1 failed. */
@@ -295,6 +315,10 @@ nvrm_event_poll(nvrm_event *ev, int timeout_ms)
 {
 	int rc;
 
+	if (!event_alive(ev)) {
+		errno = EINVAL;
+		return (-1);
+	}
 	if (ev->kq >= 0) {
 		rc = wait_kevent(ev, timeout_ms);
 		if (rc >= 0 || errno == EINTR)
@@ -308,11 +332,17 @@ nvrm_event_poll(nvrm_event *ev, int timeout_ms)
 int
 nvrm_event_drain(nvrm_event *ev)
 {
+	if (!event_alive(ev)) {
+		errno = EINVAL;
+		return (-1);
+	}
 	return (ev->cl->ops->event->drain(ev->b));
 }
 
 int
 nvrm_event_trigger(nvrm_event *ev)
 {
+	if (!event_alive(ev))
+		return (NVRM_E_INVAL);
 	return (ev->cl->ops->event->trigger(ev->b));
 }

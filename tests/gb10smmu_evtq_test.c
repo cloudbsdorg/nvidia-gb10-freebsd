@@ -34,6 +34,10 @@ typedef int64_t sbintime_t;
 #define	IDR0_COHACC	(1u << 4)
 #define	EVTQ_LOG2	10
 #define	NSAVED		256
+#define	EVENTS_PRINTED_MAX	48
+#define	EVTQ_OVFLG	0x80000000u
+#define	EVT_DWORDS	4
+#define	EVT_BYTES	(EVT_DWORDS * sizeof(uint64_t))
 #define	ACPI_IORT_SMMU_V3_COHACC_OVERRIDE	(1)
 
 static struct {

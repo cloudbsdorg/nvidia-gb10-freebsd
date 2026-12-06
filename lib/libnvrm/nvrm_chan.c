@@ -158,8 +158,8 @@ wait_turn(nvrm_chan *ch, uint64_t deadline)
 	if (deadline == UINT64_MAX)
 		(void)pthread_cond_wait(&ch->turn, &ch->lock);
 	else {
-		ts.tv_sec = (time_t)(deadline / 1000000000ULL);
-		ts.tv_nsec = (long)(deadline % 1000000000ULL);
+		ts.tv_sec = (time_t)(deadline / NVRM_NSEC_PER_SEC);
+		ts.tv_nsec = (long)(deadline % NVRM_NSEC_PER_SEC);
 		(void)pthread_cond_timedwait(&ch->turn, &ch->lock, &ts);
 	}
 	return (NVRM_OK);
@@ -979,15 +979,19 @@ defer_release(nvrm_client *cl, nvrm_chan *ch)
 
 	/* The memory leaves the client's list: the close of the client must
 	 * not free it while the device may still use the ring. */
-	for (pp = &cl->mems; *pp != m; pp = &(*pp)->next)
+	for (pp = &cl->mems; *pp != NULL && *pp != m; pp = &(*pp)->next)
 		;
-	*pp = m->next;
+	if (*pp != NULL)
+		*pp = m->next;
 	/* The reservation stays as well: its addresses must not be handed
-	 * out again while the device may still write to them. */
-	for (rp = &cl->reserves; (*rp)->va != ch->ring_va; rp = &(*rp)->next)
+	 * out again while the device may still write to them.  A reservation
+	 * that is not on the list is not kept: there is nothing to defer. */
+	for (rp = &cl->reserves; *rp != NULL && (*rp)->va != ch->ring_va;
+	    rp = &(*rp)->next)
 		;
 	ch->deferred_res = *rp;
-	*rp = (*rp)->next;
+	if (*rp != NULL)
+		*rp = (*rp)->next;
 }
 
 /* Drop the backend record of a channel.  It touches no device state, so a
@@ -1100,15 +1104,18 @@ nvrm_chan_free_deferred(nvrm_client *cl)
 	while ((ch = cl->deferred) != NULL) {
 		cl->deferred = ch->next;
 		b = ch->mem->b;
-		rb = ch->deferred_res->b;
+		rb = ch->deferred_res != NULL ? ch->deferred_res->b : NULL;
 		mem_free_deferred(cl, ch->mem);
 		ch->mem = NULL;
-		free(ch->deferred_res);
-		ch->deferred_res = NULL;
-		cl->st.live_reservations--;
+		if (ch->deferred_res != NULL) {
+			free(ch->deferred_res);
+			ch->deferred_res = NULL;
+			cl->st.live_reservations--;
+		}
 		cl->st.live_channels--;
 		cl->mops->mem_forget(b);
-		cl->mops->res_forget(rb);
+		if (rb != NULL)
+			cl->mops->res_forget(rb);
 		chan_free(ch);
 	}
 }

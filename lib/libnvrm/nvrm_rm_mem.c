@@ -89,7 +89,34 @@ struct nvrm_bres {
 	nvrm_bclient	*c;
 	NvHandle	h;
 	struct nvrm_bres *next;		/* in nvrm_bclient.res */
+	struct nvrm_bres **pprev;	/* what points here: NULL when not listed */
 };
+
+/* A record joins the client's list. */
+static void
+res_link(nvrm_bclient *c, nvrm_bres *r)
+{
+	r->next = c->res;
+	if (c->res != NULL)
+		c->res->pprev = &r->next;
+	r->pprev = &c->res;
+	c->res = r;
+}
+
+/* A record leaves the list it is in; one that is in none (the client closed
+ * and let go of its list) is left as it is.  No walk: what points at the
+ * record is known, so a record that is not listed cannot be searched for. */
+static void
+res_unlink(nvrm_bres *r)
+{
+	if (r->pprev == NULL)
+		return;
+	*r->pprev = r->next;
+	if (r->next != NULL)
+		r->next->pprev = r->pprev;
+	r->next = NULL;
+	r->pprev = NULL;
+}
 
 struct nvrm_bmem {
 	nvrm_bclient	*c;
@@ -257,7 +284,15 @@ rmm_client_close(nvrm_bclient *c)
 	nvrm_rm_chan_client_close(c);
 	/* The reservation records are the core's to forget: it forgets the
 	 * ones it released, the ones the RM refused and the one it deferred
-	 * to this close.  The RM objects themselves go with the client. */
+	 * to this close.  The RM objects themselves go with the client.  The
+	 * records that are left let go of the list, which is about to go: a
+	 * forget after the close must not write into it. */
+	while (c->res != NULL) {
+		nvrm_bres *r = c->res;
+
+		res_unlink(r);
+		r->c = NULL;
+	}
 	nvrm_rm_close(c->s);
 	free(c);
 }
@@ -362,8 +397,7 @@ rmm_va_reserve(nvrm_bclient *c, const struct nvrm_va_req *req,
 		return (nvrm_rmm_status_fail(err, errlen, "NV50_MEMORY_VIRTUAL "
 		    "allocation", st));
 	}
-	r->next = c->res;
-	c->res = r;
+	res_link(c, r);
 	*rp = r;
 	/* The RM's answer: the address it placed the VA at. */
 	*vap = p.offset;
@@ -387,16 +421,13 @@ free_object(nvrm_bclient *c, NvHandle h, int owner, const char *what,
 static int
 rmm_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
 {
-	nvrm_bres **pp;
 	int rc;
 
 	rc = free_object(r->c, r->h, owner, "freeing the VA reservation", err,
 	    errlen);
 	if (rc != NVRM_OK)
 		return (rc);
-	for (pp = &r->c->res; *pp != r; pp = &(*pp)->next)
-		;
-	*pp = r->next;
+	res_unlink(r);
 	free(r);
 	return (NVRM_OK);
 }
@@ -904,6 +935,9 @@ rmm_mem_forget(nvrm_bmem *m)
 static void
 rmm_res_forget(nvrm_bres *r)
 {
+	/* The client may be open still (a release refused at its close) and
+	 * others are behind this record in the list: it leaves the list. */
+	res_unlink(r);
 	free(r);
 }
 

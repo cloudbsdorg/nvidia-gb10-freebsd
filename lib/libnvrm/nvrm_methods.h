@@ -38,6 +38,15 @@
 #define NVRM_CMTHD_SEND_SIGNALING_PCAS2_B	0x02c0
 #define NVRM_CMTHD_LOCAL_WINDOW_A	0x07b0
 #define NVRM_CMTHD_LOCAL_WINDOW_B	0x07b4
+/* A 64-bit address or value is carried in two 32-bit method words. */
+#define NVRM_WORD_BITS		32
+#define NVRM_WORD_MASK		0xffffffffULL
+/* The upper word of a GPU virtual address holds 25 bits (VA 56:32). */
+#define NVRM_VA_UPPER_MASK	0x1ffffffU
+/* SET_OBJECT: CLASS_ID is bits 15:0, ENGINE_ID 20:16. */
+#define NVRM_SET_OBJECT_CLASS_MASK	0xffffU
+/* SEND_PCAS_A carries the QMD address shifted right by this many bits. */
+#define NVRM_PCAS_QMD_SHIFT	8
 /* PCAS2_B's action: invalidate the QMD's caches, copy it and schedule it. */
 #define NVRM_PCAS_INVALIDATE_COPY_SCHEDULE	3U
 /* The windows NVK sets for a compute channel of these classes: the shared memory

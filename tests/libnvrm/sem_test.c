@@ -33,6 +33,10 @@
 #include "fault_calloc.h"
 
 #define NSEC_PER_MSEC	1000000ULL
+/* The memory of a pool is made in whole pages. */
+#define TEST_PAGE_BYTES	4096ULL
+/* A memory that holds more slots than a pool may have. */
+#define TEST_BIG_BYTES	(1024ULL * 1024)
 
 static nvrm_ctx *ctx;
 
@@ -402,10 +406,13 @@ test_pool_slots(void)
 	CHECK_EQ(nvrm_sem_pool_alloc(pool, &c), NVRM_E_NOSLOT);
 	CHECK(c == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "no free slot") != NULL);
-	/* the allocation of a slot can fail */
+	/* a slot is a place in the table of the pool: handing one out
+	 * allocates nothing, so it cannot fail for memory */
 	fail_calloc_at(1);
-	CHECK_EQ(nvrm_sem_pool_alloc(other, &c), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_sem_pool_alloc(other, &c), NVRM_OK);
+	CHECK_EQ(calloc_calls, 0);
 	fail_calloc_at(0);
+	CHECK_EQ(nvrm_sem_pool_free(other, c), NVRM_OK);
 	/* a slot of another pool is not a slot of this one */
 	CHECK_EQ(nvrm_sem_pool_alloc(other, &d), NVRM_OK);
 	CHECK_EQ(nvrm_sem_pool_free(pool, d), NVRM_E_INVAL);
@@ -1531,6 +1538,229 @@ test_fork_child_release(void)
 	teardown(NULL);
 }
 
+/* ---- what the merge review found: peer input, NULL, dead handles ------- */
+
+/* A peer's descriptor is untrusted: its pool size is checked against the
+ * memory that was imported, and the slot count is capped like the creator's
+ * own.  The honest descriptor at the edge of the memory still imports. */
+static void
+test_import_peer_lengths(void)
+{
+	nvrm_sem_pool *pool, *imported = NULL;
+	nvrm_sem_slot *slot, *islot = NULL;
+	nvrm_sem_ext ext, bad;
+	nvrm_client *cl, *cl2;
+	uint64_t value = 1;
+	int fd = -1;
+
+	setup();
+	cl = open_client();
+	pool = make_pool(cl, 4);
+	CHECK_EQ(nvrm_sem_pool_alloc(pool, &slot), NVRM_OK);
+	CHECK_EQ(nvrm_sem_export(pool, slot, &fd, &ext), NVRM_OK);
+	cl2 = open_client();
+	/* more than the memory holds: 16 MiB of slots over one page */
+	bad = ext;
+	bad.pool_bytes = 16ULL * 1024 * 1024;
+	bad.slot = 1000000;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	CHECK(imported == NULL && islot == NULL);
+	/* one slot more than the page holds */
+	bad = ext;
+	bad.pool_bytes = TEST_PAGE_BYTES + NVRM_SEM_SLOT_BYTES;
+	bad.slot = (unsigned)(TEST_PAGE_BYTES / NVRM_SEM_SLOT_BYTES);
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	/* a size that does not fit the slot count of a 32-bit word */
+	bad = ext;
+	bad.pool_bytes = 0xfffffffffffffff8ULL;
+	bad.slot = 0;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	bad.pool_bytes = (1ULL << 32) * NVRM_SEM_SLOT_BYTES;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	/* more slots than a pool may have, even when the memory is there */
+	bad = ext;
+	bad.pool_bytes = ((uint64_t)NVRM_SEM_SLOTS_MAX + 1) * NVRM_SEM_SLOT_BYTES;
+	bad.slot = 0;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl2), "pool size") != NULL);
+	/* more than the memory holds, with the memory named in the message */
+	bad = ext;
+	bad.pool_bytes = 2 * TEST_PAGE_BYTES;
+	bad.slot = 0;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl2), "the imported memory holds") != NULL);
+	/* the last slot of the memory is fine, and it reads */
+	bad = ext;
+	bad.pool_bytes = TEST_PAGE_BYTES;
+	bad.slot = (unsigned)(TEST_PAGE_BYTES / NVRM_SEM_SLOT_BYTES) - 1;
+	CHECK_EQ(nvrm_sem_import(cl2, fd, &bad, &imported, &islot), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_read(imported, islot, &value), NVRM_OK);
+	CHECK_EQ(value, 0);
+	CHECK_EQ(nvrm_sem_signal(imported, islot, 3), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_read(imported, islot, &value), NVRM_OK);
+	CHECK_EQ(value, 3);
+	close(fd);
+	/* a memory that is big enough for more slots than a pool may have:
+	 * the descriptor is held to the cap of a pool of our own, and the
+	 * cap itself is the edge that still imports */
+	{
+		nvrm_mem_params mp = { .kind = NVRM_MEM_SYSMEM,
+		    .bytes = TEST_BIG_BYTES };
+		nvrm_mem *big = NULL;
+		int bigfd = -1;
+
+		CHECK_EQ(nvrm_mem_alloc(cl, &mp, &big), NVRM_OK);
+		CHECK_EQ(nvrm_mem_export_fd(big, &bigfd), NVRM_OK);
+		bad = ext;
+		bad.pool_bytes = ((uint64_t)NVRM_SEM_SLOTS_MAX + 1) *
+		    NVRM_SEM_SLOT_BYTES;
+		bad.slot = 0;
+		CHECK_EQ(nvrm_sem_import(cl2, bigfd, &bad, &imported, &islot),
+		    NVRM_E_INVAL);
+		CHECK(strstr(nvrm_client_errmsg(cl2), "pool size") != NULL);
+		bad.pool_bytes = (uint64_t)NVRM_SEM_SLOTS_MAX *
+		    NVRM_SEM_SLOT_BYTES;
+		bad.slot = NVRM_SEM_SLOTS_MAX - 1;
+		CHECK_EQ(nvrm_sem_import(cl2, bigfd, &bad, &imported, &islot),
+		    NVRM_OK);
+		CHECK_EQ(nvrm_sem_pool_read(imported, islot, &value), NVRM_OK);
+		close(bigfd);
+		nvrm_mem_free(big);
+	}
+	nvrm_client_close(cl2);
+	nvrm_sem_pool_destroy(pool);
+	teardown(cl);
+}
+
+/* NULL where a call returns something is an error, never a crash; a closed
+ * event is refused by every call that names it. */
+static void
+test_event_null_and_dead(void)
+{
+	nvrm_event *ev = NULL;
+	nvrm_client *cl;
+
+	setup();
+	cl = open_client();
+	CHECK_EQ(nvrm_event_open(cl, NULL), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "somewhere to be returned") != NULL);
+	CHECK_EQ(nvrm_event_open(cl, &ev), NVRM_OK);
+	CHECK(nvrm_event_fd(ev) >= 0);
+	CHECK_EQ(nvrm_event_wait_kind(ev) != NVRM_EVENT_WAIT_NONE, 1);
+	CHECK_EQ(nvrm_event_close(ev), NVRM_OK);
+	/* the event is gone: nothing below may read it */
+	errno = 0;
+	CHECK_EQ(nvrm_event_poll(ev, 0), -1);
+	CHECK_EQ(errno, EINVAL);
+	errno = 0;
+	CHECK_EQ(nvrm_event_drain(ev), -1);
+	CHECK_EQ(errno, EINVAL);
+	CHECK_EQ(nvrm_event_trigger(ev), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_event_fd(ev), -1);
+	CHECK_EQ(nvrm_event_wait_kind(ev), NVRM_EVENT_WAIT_NONE);
+	CHECK_EQ(strcmp(nvrm_event_note(ev), ""), 0);
+	CHECK_EQ(nvrm_event_close(ev), NVRM_E_INVAL);
+	/* and the same for a NULL event */
+	errno = 0;
+	CHECK_EQ(nvrm_event_poll(NULL, 0), -1);
+	CHECK_EQ(errno, EINVAL);
+	errno = 0;
+	CHECK_EQ(nvrm_event_drain(NULL), -1);
+	CHECK_EQ(errno, EINVAL);
+	CHECK_EQ(nvrm_event_trigger(NULL), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_event_fd(NULL), -1);
+	CHECK_EQ(nvrm_event_wait_kind(NULL), NVRM_EVENT_WAIT_NONE);
+	teardown(cl);
+}
+
+/* A slot that was given back is refused by every call, without anybody
+ * reading it: the slot is a place in the pool's own table. */
+static void
+test_slot_after_free(void)
+{
+	nvrm_sem_pool *pool;
+	nvrm_sem_slot *slot, *again, *other;
+	nvrm_sem_wait_req req;
+	nvrm_client *cl;
+	uint64_t value = 0, va = 0;
+	unsigned which;
+	int fd = -1;
+	nvrm_sem_ext ext;
+
+	setup();
+	cl = open_client();
+	pool = make_pool(cl, 4);
+	CHECK_EQ(nvrm_sem_pool_alloc(pool, &slot), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_alloc(pool, &other), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_free(pool, slot), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_read(pool, slot, &value), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_pool_slot_va(pool, slot, &va), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_signal(pool, slot, 1), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_wait(pool, slot, 0, 0), NVRM_E_INVAL);
+	req.slot = slot;
+	req.value = 0;
+	CHECK_EQ(nvrm_sem_wait_any(pool, &req, 1, &which, 0), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_export(pool, slot, &fd, &ext), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_pool_free(pool, slot), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "not in use") != NULL);
+	/* a pointer that is none of the pool's slots */
+	CHECK_EQ(nvrm_sem_pool_read(pool, (nvrm_sem_slot *)(uintptr_t)8,
+	    &value), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_pool_read(pool, (nvrm_sem_slot *)((char *)other + 1),
+	    &value), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_sem_pool_read(pool, (nvrm_sem_slot *)((char *)other +
+	    TEST_PAGE_BYTES), &value), NVRM_E_INVAL);
+	/* the other slot lives on, and the freed place is handed out again */
+	CHECK_EQ(nvrm_sem_signal(pool, other, 5), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_read(pool, other, &value), NVRM_OK);
+	CHECK_EQ(value, 5);
+	CHECK_EQ(nvrm_sem_pool_alloc(pool, &again), NVRM_OK);
+	CHECK_EQ(nvrm_sem_pool_read(pool, again, &value), NVRM_OK);
+	nvrm_sem_pool_destroy(pool);
+	teardown(cl);
+}
+
+/* Several threads of one client make and destroy pools and open and close
+ * events: the client's lists are used under the client's lock. */
+#define LIST_THREADS	4
+#define LIST_ROUNDS	200
+
+static void *
+list_thread(void *arg)
+{
+	nvrm_client *cl = arg;
+	nvrm_sem_pool_params p = { .slots = 2 };
+	nvrm_sem_pool *pool;
+	nvrm_event *ev;
+	int i;
+
+	for (i = 0; i < LIST_ROUNDS; i++) {
+		if (nvrm_sem_pool_create(cl, &p, &pool) == NVRM_OK)
+			nvrm_sem_pool_destroy(pool);
+		if (nvrm_event_open(cl, &ev) == NVRM_OK)
+			(void)nvrm_event_close(ev);
+	}
+	return (NULL);
+}
+
+static void
+test_client_lists_threads(void)
+{
+	pthread_t t[LIST_THREADS];
+	nvrm_client *cl;
+	int i;
+
+	setup();
+	cl = open_client();
+	for (i = 0; i < LIST_THREADS; i++)
+		CHECK_EQ(pthread_create(&t[i], NULL, list_thread, cl), 0);
+	for (i = 0; i < LIST_THREADS; i++)
+		CHECK_EQ(pthread_join(t[i], NULL), 0);
+	CHECK(cl->pools == NULL);
+	CHECK(cl->events == NULL);
+	teardown(cl);
+}
+
 #define LIST(X, N)						\
 	X("pool", test_pool_arguments)			\
 	X("pool", test_pool_slots)			\
@@ -1550,6 +1780,10 @@ test_fork_child_release(void)
 	X("wait", test_wait_fallback_message)		\
 	X("handle", test_dead_handles)			\
 	X("handle", test_null_arguments)		\
+	X("peerlen", test_import_peer_lengths)		\
+	X("evdead", test_event_null_and_dead)		\
+	X("slotfree", test_slot_after_free)		\
+	X("threads", test_client_lists_threads)		\
 	X("fork", test_fork_child_release)		\
 	X("signal", test_signal)				\
 	X("export", test_export_import)			\

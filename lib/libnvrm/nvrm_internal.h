@@ -454,6 +454,10 @@ typedef struct nvrm_mem_ops {
  * can write nothing but the semaphore.  e is the entry count.
  */
 #define NVRM_CHAN_PAGE		4096ULL
+/* One second in nanoseconds: the unit of the timeouts and of struct timespec. */
+#define NVRM_NSEC_PER_SEC	1000000000ULL
+/* One millisecond in nanoseconds: the unit of poll(2) and kevent(2) timeouts. */
+#define NVRM_NSEC_PER_MSEC	1000000ULL
 #define NVRM_CHAN_RING_OFF(e)	0ULL
 #define NVRM_CHAN_RELEASE_OFF(e) ((uint64_t)(e) * 8)
 #define NVRM_CHAN_SEG_BYTES	(NVRM_RELEASE_SEG_DWORDS * 4ULL)
@@ -827,7 +831,7 @@ nvrm_now_ns(void)
 	struct timespec ts;
 
 	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
+	return ((uint64_t)ts.tv_sec * NVRM_NSEC_PER_SEC + (uint64_t)ts.tv_nsec);
 }
 
 /* The deadline of a wait: UINT64_MAX means no limit. */

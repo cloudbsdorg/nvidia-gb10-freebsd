@@ -237,7 +237,9 @@ cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/sem_test
 rc=$?
 expect_rc "sem_test compiles" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc8.log"
-(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=sem.%m.profraw ./sem_test >"$W/sem_test.out" 2>&1)
+# the threads test runs in the sanitizer runs below: the coverage counters are
+# not atomic, and a count that threads race on must not decide the gate
+(cd "$W/cov" && HOME=$W TMPDIR=$W NVRM_TEST_SKIP=threads LLVM_PROFILE_FILE=sem.%m.profraw ./sem_test >"$W/sem_test.out" 2>&1)
 rc=$?
 expect_rc "sem_test (semaphore pool, CPU wait, signal, export and the OS event)" $rc 0
 [ $rc -eq 0 ] || grep -E '^(FAIL|not ok)' "$W/sem_test.out" | head -20
@@ -255,6 +257,23 @@ if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan
 	expect_rc "sem_test under ThreadSanitizer: no data race is reported" $rc 0
 else
 	ok "ThreadSanitizer is not available with this compiler: the sem_test run is skipped"
+fi
+
+# a handle that is not alive, a slot that was given back and a peer's length
+# are refused without the library reading what they name: the address
+# sanitizer sees any read of freed or foreign memory
+if echo 'int main(void) { return 0; }' | cc -fsanitize=address -x c - -o "$W/asan_probe" >/dev/null 2>&1; then
+	cc $CINC -Werror -fsanitize=address -g -o "$W/cov/sem_asan" "$T/sem_test.c" $LIBSRC >"$W/cc9a.log" 2>&1
+	rc=$?
+	expect_rc "sem_test compiles with AddressSanitizer" $rc 0
+	(cd "$W/cov" && HOME=$W TMPDIR=$W ./sem_asan >"$W/sem-asan.out" 2>&1)
+	rc=$?
+	expect_rc "sem_test under AddressSanitizer: the test passes" $rc 0
+	! grep -q 'AddressSanitizer' "$W/sem-asan.out"
+	rc=$?
+	expect_rc "sem_test under AddressSanitizer: no bad access is reported" $rc 0
+else
+	ok "AddressSanitizer is not available with this compiler: the sem_test run is skipped"
 fi
 
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/monitor_test" "$T/monitor_test.c" $LIBSRC >"$W/cc-mon.log" 2>&1
@@ -591,7 +610,18 @@ mutant sem-compare nvrm_sem.c 's/return ((int64_t)(current - wanted) >= 0);/retu
 mutant sem-lost nvrm_sem.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
 mutant sem-deadline nvrm_sem.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
 mutant sem-sysmem nvrm_sem.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
-mutant sem-slot-of-pool nvrm_sem.c 's/if (slot == NULL || slot->pool != pool)/if (slot == NULL)/' sem_test
+mutant sem-slot-of-pool nvrm_sem.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
+mutant sem-slot-table-end nvrm_sem.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
+mutant sem-slot-table-align nvrm_sem.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
+mutant sem-slot-given-back nvrm_sem.c 's/if (!slot->used)/if (0)/' sem_test
+mutant sem-import-mem-bound nvrm_sem.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
+mutant sem-import-cap nvrm_sem.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
+mutant event-open-null nvrm_event.c 's/if (evp == NULL)/if (0)/' sem_test
+mutant event-alive nvrm_event.c 's/return (ev != NULL \&\& nvrm_live_has(\&live_events, ev));/return (1);/' sem_test
+mutant event-dead-poll nvrm_event.c '/^nvrm_event_poll/,/^}/s/if (!event_alive(ev))/if (0)/' sem_test
+mutant rm-res-forget-unlist nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/res_unlink(r);//' rm_mem_test
+mutant chan-defer-mem-walk nvrm_chan.c '/^defer_release/,/^}/s/\*pp != NULL \&\& \*pp != m/*pp != m/' chan_test
+mutant chan-defer-res-walk nvrm_chan.c '/^defer_release/,/^}/s/\*rp != NULL \&\& (\*rp)->va != ch->ring_va/(*rp)->va != ch->ring_va/' chan_test
 mutant sem-slot-va nvrm_sem.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
 mutant sem-ext-magic nvrm_sem.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
 mutant sem-ext-slot nvrm_sem.c 's/if (ext->slot >= slots)/if (0)/' sem_test

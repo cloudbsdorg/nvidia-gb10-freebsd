@@ -177,11 +177,11 @@ fake_create(nvrm_bclient *bc, const nvrm_bchan_cfg *cfg, nvrm_bchan **bp,
 		out->subch_class[1] = compute_class != 0 ? compute_class :
 		    NVRM_FAKE_CLASS_COMPUTE;
 	if ((cfg->engines & NVRM_ENG_I2M) != 0)
-		out->subch_class[2] = NVRM_FAKE_CLASS_I2M;
+		out->subch_class[NVRM_FAKE_SUBCH_I2M] = NVRM_FAKE_CLASS_I2M;
 	if ((cfg->engines & NVRM_ENG_2D) != 0)
-		out->subch_class[3] = NVRM_FAKE_CLASS_2D;
+		out->subch_class[NVRM_FAKE_SUBCH_2D] = NVRM_FAKE_CLASS_2D;
 	if ((cfg->engines & NVRM_ENG_COPY) != 0)
-		out->subch_class[4] = NVRM_FAKE_CLASS_COPY;
+		out->subch_class[NVRM_FAKE_SUBCH_COPY] = NVRM_FAKE_CLASS_COPY;
 	memcpy(b->granted, out->subch_class, sizeof(b->granted));
 	b->core = cfg->core;
 	b->ring_va = cfg->ring_va;
@@ -287,11 +287,11 @@ fake_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 	struct timespec ts;
 
 	(void)clock_gettime(CLOCK_REALTIME, &ts);
-	ts.tv_sec += (time_t)(slice_ns / 1000000000ULL);
-	ts.tv_nsec += (long)(slice_ns % 1000000000ULL);
-	if (ts.tv_nsec >= 1000000000L) {
+	ts.tv_sec += (time_t)(slice_ns / NVRM_NSEC_PER_SEC);
+	ts.tv_nsec += (long)(slice_ns % NVRM_NSEC_PER_SEC);
+	if (ts.tv_nsec >= (long)NVRM_NSEC_PER_SEC) {
 		ts.tv_sec++;
-		ts.tv_nsec -= 1000000000L;
+		ts.tv_nsec -= (long)NVRM_NSEC_PER_SEC;
 	}
 	pthread_mutex_lock(&fake_lock);
 	if (progress_count == gen)
@@ -303,14 +303,14 @@ fake_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 static uint64_t
 sem_address(const nvrm_bchan *b)
 {
-	return ((uint64_t)(b->sem_lo & 0xfffffffcU) |
-	    ((uint64_t)(b->sem_hi & 0x1ffffffU) << 32));
+	return ((uint64_t)(b->sem_lo & NVRM_FAKE_SEM_ADDR_LOW_MASK) |
+	    ((uint64_t)(b->sem_hi & NVRM_VA_UPPER_MASK) << NVRM_WORD_BITS));
 }
 
 static uint64_t
 sem_payload(const nvrm_bchan *b)
 {
-	return ((uint64_t)b->payload_lo | ((uint64_t)b->payload_hi << 32));
+	return ((uint64_t)b->payload_lo | ((uint64_t)b->payload_hi << NVRM_WORD_BITS));
 }
 
 static int
@@ -470,18 +470,18 @@ copy_method(nvrm_bchan *b, unsigned off, uint32_t data)
 {
 	switch (off) {
 	case NVRM_FAKE_COPY_OFFSET_IN_UPPER:
-		b->copy.in = (b->copy.in & 0xffffffffULL) |
-		    ((uint64_t)(data & 0x1ffffffU) << 32);
+		b->copy.in = (b->copy.in & NVRM_WORD_MASK) |
+		    ((uint64_t)(data & NVRM_VA_UPPER_MASK) << NVRM_WORD_BITS);
 		break;
 	case NVRM_FAKE_COPY_OFFSET_IN_LOWER:
-		b->copy.in = (b->copy.in & ~0xffffffffULL) | data;
+		b->copy.in = (b->copy.in & ~NVRM_WORD_MASK) | data;
 		break;
 	case NVRM_FAKE_COPY_OFFSET_OUT_UPPER:
-		b->copy.out = (b->copy.out & 0xffffffffULL) |
-		    ((uint64_t)(data & 0x1ffffffU) << 32);
+		b->copy.out = (b->copy.out & NVRM_WORD_MASK) |
+		    ((uint64_t)(data & NVRM_VA_UPPER_MASK) << NVRM_WORD_BITS);
 		break;
 	case NVRM_FAKE_COPY_OFFSET_OUT_LOWER:
-		b->copy.out = (b->copy.out & ~0xffffffffULL) | data;
+		b->copy.out = (b->copy.out & ~NVRM_WORD_MASK) | data;
 		break;
 	case NVRM_FAKE_COPY_PITCH_IN:
 		b->copy.pitch_in = data;
@@ -563,7 +563,8 @@ compute_launch(nvrm_bchan *b)
 	if (gpu_read(b, b->pcas_qmd, q, sizeof(q)) != 0)
 		return (RUN_BAD);
 	prog = (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_LOWER) |
-	    (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_UPPER) << 32)) <<
+	    (nvrm_qmd_get(q, NVRM_QMD_F_PROGRAM_ADDRESS_UPPER) <<
+	    NVRM_WORD_BITS)) <<
 	    NVRM_QMD_PROGRAM_SHIFT;
 	if (!qmd_ok(q, prog)) {
 		fault(b, NVRM_FAKE_CHAN_ERR_UNSUPPORTED);
@@ -583,12 +584,13 @@ compute_launch(nvrm_bchan *b)
 		return (RUN_BAD);
 	}
 	cb_addr = (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_LOWER(0)) |
-	    (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_UPPER(0)) << 32)) <<
+	    (nvrm_qmd_get(q, NVRM_QMD_CBUF_ADDR_UPPER(0)) <<
+	    NVRM_WORD_BITS)) <<
 	    NVRM_QMD_CBUF_ADDR_SHIFT;
 	if (gpu_read(b, cb_addr, cb, sizeof(cb)) != 0)
 		return (RUN_BAD);
 	target = (uint64_t)cb[NVRM_CB0_PARAMS / 4] |
-	    ((uint64_t)cb[NVRM_CB0_PARAMS / 4 + 1] << 32);
+	    ((uint64_t)cb[NVRM_CB0_PARAMS / 4 + 1] << NVRM_WORD_BITS);
 	value = cb[NVRM_CB0_PARAMS / 4 + 2];
 	if (gpu_write(b, target, &value, sizeof(value)) != 0)
 		return (RUN_BAD);
@@ -634,7 +636,7 @@ compute_method(nvrm_bchan *b, unsigned off, uint32_t data)
 		return (rc);
 	case NVRM_CMTHD_SEND_PCAS_A:
 		rc = compute_bound(b);
-		b->pcas_qmd = (uint64_t)data << 8;
+		b->pcas_qmd = (uint64_t)data << NVRM_PCAS_QMD_SHIFT;
 		return (rc);
 	case NVRM_CMTHD_SEND_SIGNALING_PCAS2_B:
 		rc = compute_bound(b);
@@ -654,12 +656,13 @@ static int
 run_method(nvrm_bchan *b, unsigned subch, unsigned off, uint32_t data)
 {
 	b->counts.methods++;
-	if (off < 0x100)
+	if (off < NVRM_FAKE_HOST_METHOD_LIMIT)
 		return (host_method(b, subch, off, data));
 	if (subch == NVRM_SUBCH_COMPUTE &&
 	    nvrm_cs_class_find(b->granted[subch]) != NULL)
 		return (compute_method(b, off, data));
-	if (subch == 4 && b->granted[4] == NVRM_FAKE_CLASS_COPY)
+	if (subch == NVRM_FAKE_SUBCH_COPY &&
+	    b->granted[NVRM_FAKE_SUBCH_COPY] == NVRM_FAKE_CLASS_COPY)
 		return (copy_method(b, off, data));
 	b->counts.ignored++;
 	return (RUN_OK);
@@ -853,7 +856,7 @@ fake_doorbell(nvrm_bchan *b)
 	pthread_mutex_lock(&fake_lock);
 	trace(NVRM_CHAN_EV_DOORBELL);
 	b->counts.doorbells++;
-	if (b->stall && b->counts.doorbells == 2) {
+	if (b->stall && b->counts.doorbells == NVRM_FAKE_STALL_DOORBELL) {
 		/* The injected stall: the engine does not start for this
 		 * doorbell, so the work published for it is not answered. */
 	} else if (!manual) {

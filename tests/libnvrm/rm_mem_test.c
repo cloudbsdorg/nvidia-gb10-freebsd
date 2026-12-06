@@ -74,6 +74,11 @@
 #include "scripted_rm.h"
 #include "scripted_mem.h"
 
+/* The allocator fills what is freed with a pattern: a record that is read
+ * after it was freed holds a pointer that goes nowhere, and the read fails
+ * at once instead of finding the old value by luck. */
+const char *malloc_conf = "junk:true";
+
 static void
 fail_calloc_at(int n)
 {
@@ -371,6 +376,7 @@ test_reserve(void)
 	nvrm_va_params p = { 0, 0, 2 * MiB, 0, 0 };
 	nvrm_client *cl;
 	uint64_t va;
+	int kept;
 
 	up();
 	cl = client(0);
@@ -417,6 +423,27 @@ test_reserve(void)
 	 * the round leaves on the heap what a round with no refusal leaves */
 	(void)close_round(0);
 	CHECK_EQ(close_round(1), close_round(0));
+	/* a release refused while the client closes, with another reservation
+	 * behind it: the record that is forgotten leaves the backend's list
+	 * first, so the release of the other one walks no freed record (the
+	 * address sanitizer run of this test is what sees the read) */
+	kept = not_freed_explicitly();
+	cl = client(0);
+	(void)reserve(cl, 1 * MiB, 0);
+	(void)reserve(cl, 1 * MiB, 0);
+	M.fail_free_n = 1;
+	nvrm_client_close(cl);
+	M.fail_free_n = 0;
+	CHECK_EQ(not_freed_explicitly() - kept, 1);
+	/* and the same with the refusal on the older one */
+	kept = not_freed_explicitly();
+	cl = client(0);
+	(void)reserve(cl, 1 * MiB, 0);
+	(void)reserve(cl, 1 * MiB, 0);
+	M.fail_free_n = 2;
+	nvrm_client_close(cl);
+	M.fail_free_n = 0;
+	CHECK_EQ(not_freed_explicitly() - kept, 1);
 	down("reserve");
 }
 

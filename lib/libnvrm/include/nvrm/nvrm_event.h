@@ -24,7 +24,15 @@ __BEGIN_DECLS
 typedef struct nvrm_event nvrm_event;
 
 /*
- * Open the event descriptor of a client.  On failure *evp is NULL.
+ * Open the event descriptor of a client.  On failure *evp is NULL.  A NULL
+ * evp is NVRM_E_INVAL.
+ *
+ * Every call that names an event refuses one that is not alive (it was
+ * closed, or its client was closed) and reads nothing of it: nvrm_event_fd()
+ * returns -1, nvrm_event_poll() returns -1 with errno EINVAL,
+ * nvrm_event_wait_kind() returns NVRM_EVENT_WAIT_NONE, nvrm_event_drain() returns
+ * -1 with errno EINVAL and nvrm_event_trigger() returns NVRM_E_INVAL.  A call that races with the
+ * close of the same event is not supported.
  */
 int	nvrm_event_open(nvrm_client *cl, nvrm_event **evp);
 
@@ -63,6 +71,7 @@ int	nvrm_event_poll(nvrm_event *ev, int timeout_ms);
  * say so in the client's message.
  */
 enum nvrm_event_wait {
+	NVRM_EVENT_WAIT_NONE = -1,	/* the event is not alive: it was closed */
 	NVRM_EVENT_WAIT_POLL = 0,	/* poll(2) */
 	NVRM_EVENT_WAIT_KEVENT		/* kevent(2) */
 };

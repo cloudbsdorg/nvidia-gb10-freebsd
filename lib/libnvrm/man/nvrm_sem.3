@@ -171,7 +171,12 @@ own, so
 .Fn nvrm_sem_pool_slot_va
 refuses it, and it cannot be exported again.
 .Ss Threads and fork
-A pool is not safe for concurrent use, like the client that made it.
+Several threads of one client may make and destroy pools and open and close
+events: the lists of the client are changed under the client's lock.
+Reading, waiting on and signalling a slot may be done from several threads.
+Handing slots out and giving them back
+.Pq Fn nvrm_sem_pool_alloc , Fn nvrm_sem_pool_free
+is for one thread at a time.
 After
 .Xr fork 2
 the child must not use a pool: it may only destroy it, which drops the
@@ -233,7 +238,11 @@ and
 .Fn nvrm_sem_export
 return
 .Er NVRM_E_INVAL
-for a pool that is not alive, for a slot that is not one of the pool's and
+for a pool that is not alive, for a slot that is not one of the pool's, for a
+slot that was given back with
+.Fn nvrm_sem_pool_free
+(a slot is a place of the pool's own table: a handle that was given back is
+refused, and it is valid again when the same place is handed out again) and
 for a missing place to return the value, the address or the descriptors.
 .It Fn nvrm_sem_wait
 and
@@ -269,7 +278,11 @@ returns
 .Er NVRM_E_INVAL
 for a client that is not alive, a missing descriptor or a missing place to
 return the pool and the slot, and for a descriptor with another magic, another version, another slot size or
-a slot outside the pool,
+a slot outside the pool, a pool size that is not a whole number of slots, that
+is larger than a pool may be
+.Pq Dv NVRM_SEM_SLOTS_MAX
+or larger than the memory the descriptor was imported with (the descriptor is
+a peer's word and is checked against the memory it names),
 .Er NVRM_E_RM
 when the descriptor is not an export descriptor of this device, and
 .Er NVRM_E_NOMEM

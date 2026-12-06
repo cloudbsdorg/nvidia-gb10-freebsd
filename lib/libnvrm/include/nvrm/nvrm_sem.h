@@ -15,8 +15,11 @@
  * when the value has reached the one it wants, under the same circular
  * compare the GPU acquire uses.
  *
- * Threads and fork: a pool is not safe for concurrent use, like the client
- * that made it.  After fork() the child must not use a pool: it may only
+ * Threads and fork: several threads of one client may make and destroy pools
+ * (the client's lists are under the client's lock) and read, wait on and
+ * signal a slot; handing slots out and giving them back is for one thread at
+ * a time.  A slot that was given back is refused by every call, without being
+ * read.  After fork() the child must not use a pool: it may only
  * close it, which drops the child's copy of the memory and the descriptor.
  * The client close destroys every pool that is still live, so a pool must
  * not be used after the client is closed.

@@ -52,9 +52,11 @@ all leave the event waiting with
 the answer is the same, and nothing fails because of it.
 .Fn nvrm_event_wait_kind
 says which one the event waits with now:
-.Dv NVRM_EVENT_WAIT_KEVENT
+.Dv NVRM_EVENT_WAIT_KEVENT ,
+.Dv NVRM_EVENT_WAIT_POLL ,
 or
-.Dv NVRM_EVENT_WAIT_POLL .
+.Dv NVRM_EVENT_WAIT_NONE
+for an event that is not alive.
 The calls of
 .Xr nvrm_sem 3
 that waited with
@@ -92,6 +94,10 @@ A wake is never taken by another waiter, because draining the descriptor is
 that thread's own act.
 A descriptor still open when the client is closed is closed with it.
 .Pp
+An event that is not alive (it was closed, or its client was closed) is
+refused by every call that names it, and nothing of it is read.
+A call that races with the close of the same event is not supported.
+.Pp
 A backend that has no device to poll has no event:
 .Fn nvrm_event_open
 returns
@@ -105,7 +111,7 @@ returns
 .Dv NVRM_OK
 on success or an error code below.
 .Fn nvrm_event_fd
-returns the descriptor.
+returns the descriptor, or -1 for an event that is not alive.
 .Fn nvrm_event_poll
 returns 1 when the descriptor is readable, 0 when the timeout passed and
 -1 on failure.
@@ -122,15 +128,20 @@ and accepts
 .Dv NULL .
 .Fn nvrm_event_wait_kind
 returns
-.Dv NVRM_EVENT_WAIT_KEVENT
+.Dv NVRM_EVENT_WAIT_KEVENT ,
+.Dv NVRM_EVENT_WAIT_POLL ,
 or
-.Dv NVRM_EVENT_WAIT_POLL .
+.Dv NVRM_EVENT_WAIT_NONE
+for an event that is not alive.
 .Sh ERRORS
 .Bl -tag -width ".Fn nvrm_event_open"
 .It Fn nvrm_event_open
 returns
 .Er NVRM_E_INVAL
-when the client is not alive (it was closed),
+when the client is not alive (it was closed) or
+.Fa evp
+is
+.Dv NULL ,
 .Er NVRM_E_NOTSUP
 when the backend has no OS event,
 .Er NVRM_E_NOMEM
@@ -148,11 +159,19 @@ Nothing is closed and nothing is written then.
 .It Fn nvrm_event_poll
 returns -1 with
 .Er errno
-set when the system call fails.
+set when the system call fails, and with
+.Er EINVAL
+when the event is not alive.
 .It Fn nvrm_event_drain
-returns -1 when the descriptor cannot be read.
+returns -1 when the descriptor cannot be read, and with
+.Er errno
+set to
+.Er EINVAL
+when the event is not alive.
 .It Fn nvrm_event_trigger
 returns
+.Er NVRM_E_INVAL
+when the event is not alive and
 .Er NVRM_E_NOTSUP
 when the backend cannot raise the wake.
 .El

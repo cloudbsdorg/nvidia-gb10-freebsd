@@ -117,6 +117,18 @@ void	nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st);
 #define NVRM_FAKE_CLASS_COPY		0xcab5
 #define NVRM_FAKE_CLASS_GPFIFO		0xca6f
 
+/* The subchannel each engine's class is bound to (compute is NVRM_SUBCH_COMPUTE). */
+#define NVRM_FAKE_SUBCH_I2M		2
+#define NVRM_FAKE_SUBCH_2D		3
+#define NVRM_FAKE_SUBCH_COPY		4
+
+/* Methods below this offset (in bytes) are the host's, not the engine's. */
+#define NVRM_FAKE_HOST_METHOD_LIMIT	0x100
+/* The semaphore address is 4-byte aligned: its low two bits are not address. */
+#define NVRM_FAKE_SEM_ADDR_LOW_MASK	0xfffffffcU
+/* The doorbell that an injected stall swallows: the second one rung. */
+#define NVRM_FAKE_STALL_DOORBELL	2
+
 #define NVRM_FAKE_COPY_OFFSET_IN_UPPER	0x400
 #define NVRM_FAKE_COPY_OFFSET_IN_LOWER	0x404
 #define NVRM_FAKE_COPY_OFFSET_OUT_UPPER	0x408

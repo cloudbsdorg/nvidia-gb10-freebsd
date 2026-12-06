@@ -258,17 +258,30 @@ jit_options(unsigned count, CUjit_option *options, void **values,
  * *len is the length of the text.  The image has no size of its own, so no
  * byte is read before the bytes in front of it are known to be no NUL: each
  * magic is compared with && left to right, and none of its bytes is NUL. */
+/* The first four bytes of an ELF file (a cubin) and of a fat binary (the
+ * little-endian bytes of 0xba55ed50). */
+#define ELF_MAGIC0	0x7f
+#define ELF_MAGIC1	'E'
+#define ELF_MAGIC2	'L'
+#define ELF_MAGIC3	'F'
+#define FATBIN_MAGIC0	0x50
+#define FATBIN_MAGIC1	0xed
+#define FATBIN_MAGIC2	0x55
+#define FATBIN_MAGIC3	0xba
+
 static CUresult
 image_check(const void *image, size_t *len)
 {
 	const unsigned char *b = image;
 
-	if (b[0] == 0x7f && b[1] == 'E' && b[2] == 'L' && b[3] == 'F') {
+	if (b[0] == ELF_MAGIC0 && b[1] == ELF_MAGIC1 && b[2] == ELF_MAGIC2 &&
+	    b[3] == ELF_MAGIC3) {
 		cuda_reason_set("a cubin is not supported: a module is PTX "
 		    "text");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
-	if (b[0] == 0x50 && b[1] == 0xed && b[2] == 0x55 && b[3] == 0xba) {
+	if (b[0] == FATBIN_MAGIC0 && b[1] == FATBIN_MAGIC1 &&
+	    b[2] == FATBIN_MAGIC2 && b[3] == FATBIN_MAGIC3) {
 		cuda_reason_set("a fat binary is not supported: a module is "
 		    "PTX text");
 		return (CUDA_ERROR_NOT_SUPPORTED);
@@ -712,6 +725,9 @@ device_limit(const struct CUctx_st *context, CUdevice_attribute attribute,
 #define GRID_YZ_MAX 65535U
 #define BLOCK_XY_MAX 1024U
 #define BLOCK_Z_MAX 64U
+/* A launch has a grid and a block of three axes each. */
+#define GRID_AXES 3
+#define LAUNCH_AXES (GRID_AXES + 3)
 
 static CUresult
 config_axis(unsigned value, unsigned limit, const char *name)
@@ -763,7 +779,7 @@ config_dimensions(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 	static const struct {
 		const char *name;
 		unsigned limit;
-	} axes[6] = {
+	} axes[LAUNCH_AXES] = {
 		{ "gridDimX", GRID_X_MAX }, { "gridDimY", GRID_YZ_MAX },
 		{ "gridDimZ", GRID_YZ_MAX }, { "blockDimX", BLOCK_XY_MAX },
 		{ "blockDimY", BLOCK_XY_MAX }, { "blockDimZ", BLOCK_Z_MAX }
@@ -772,8 +788,9 @@ config_dimensions(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 	CUresult result;
 	unsigned i;
 
-	for (i = 0; i < 6; i++) {
-		result = config_axis(i < 3 ? c->grid[i] : c->block[i - 3],
+	for (i = 0; i < LAUNCH_AXES; i++) {
+		result = config_axis(i < GRID_AXES ? c->grid[i] :
+		    c->block[i - GRID_AXES],
 		    axes[i].limit, axes[i].name);
 		if (result != CUDA_SUCCESS)
 			return (result);
