@@ -425,7 +425,7 @@ expect_rc "memory core, VA allocator and fake memory model: 100% line and branch
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs.c qmd5.c)
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute.c nvrm_cs.c qmd5.c)
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap
@@ -632,8 +632,8 @@ mutant chan-turn-broadcast nvrm_chan_state.c 's/(void)pthread_cond_broadcast(\&c
 mutant chan-flush-order nvrm_chan_submit.c 's/nvrm_barrier_normal();/ch->cl->ops->chan->gp_put(ch->b, put);/' chan_test
 mutant chan-release-wfi nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_SEM_PAYLOAD_64/NVRM_SEM_RELEASE | NVRM_SEM_PAYLOAD_64/' chan_test
 mutant chan-payload-64 nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_SEM_PAYLOAD_64/NVRM_SEM_RELEASE | NVRM_SEM_WFI/' chan_test
-mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = channels; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
-mutant chan-acq-geq nvrm_fake_chan.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
+mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = nvrm_fake_chan_list; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
+mutant chan-acq-geq nvrm_fake_chan_methods.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
 mutant chan-copy-on-graphics nvrm_chan_create.c 's/if (ch->runlist == NVRM_RUNLIST_GRAPHICS \&\&/if (0 \&\&/' chan_test
 # review round 1: the wire encoding, the kick before a space wait, fork children,
 # the semaphore sanity check, a refused destroy, wakeups, deadlines and grants
@@ -642,9 +642,9 @@ mutant chan-no-kick-before-wait nvrm_chan_submit.c '/^submit_step/,/^}/s/if (ch-
 mutant chan-fork-refresh nvrm_chan_state.c '/^nvrm_chan_refresh_all/,/^}/s/if (!nvrm_owner_is_me(\&ch->cl->owner))/if (0)/' chan_test
 mutant chan-no-sem-check nvrm_chan_state.c '/^sem_update/,/^}/s/if (value > ch->submitted || value < ch->completed)/if (0)/' chan_test
 mutant chan-free-on-destroy-failure nvrm_chan.c '/^nvrm_chan_destroy/,/^}/s/if (!held)/if (1)/' chan_test
-mutant chan-lost-wakeup nvrm_fake_chan.c 's/if (progress_count == gen)/if (1)/' chan_test
+mutant chan-lost-wakeup nvrm_fake_chan.c 's/if (nvrm_fake_chan_progress_count == gen)/if (1)/' chan_test
 mutant chan-sleep-past-deadline nvrm_chan_state.c 's/return (left < nvrm_chan_slice_ns ? left : nvrm_chan_slice_ns);/return (nvrm_chan_slice_ns);/' chan_test
-mutant chan-set-object-any nvrm_fake_chan.c 's/if (data != 0 \&\& data != b->granted\[subch\]) {/if (0) {/' chan_test
+mutant chan-set-object-any nvrm_fake_chan_methods.c 's/if (data != 0 \&\& data != b->granted\[subch\]) {/if (0) {/' chan_test
 mutant chan-ring-writable nvrm_chan_create.c 's/	    .flags = NVRM_MAP_READ_ONLY };/	    .flags = 0 };/' chan_test
 mutant chan-stats-v11 nvrm_mem_client.c 's/if (want != sizeof(full) \&\& want != v11)/if (want != sizeof(full))/' mem_test
 # the channel mutants pin: the ring space rule, the ordered submit queue, the
@@ -654,7 +654,7 @@ mutant chan-stats-v11 nvrm_mem_client.c 's/if (want != sizeof(full) \&\& want !=
 # client stats size rule
 mutant chan-segment-reuse nvrm_chan_submit.c 's/if (ch->slot_point\[slot\] > ch->completed)/if (0)/' chan_test
 mutant chan-held-forget nvrm_chan.c '/^release_held_owner/,/nvrm_chan_create_unwind(ch);/s/forget_record(cl, ch);//' chan_test
-mutant chan-foreign-run nvrm_fake_chan.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
+mutant chan-foreign-run nvrm_fake_chan_run.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
 mutant chan-forget-required nvrm_chan_create.c 's/^	if (!chan_ops_ready(cl->ops->chan))$/	if (0)/' chan_test
 mutant chan-stats-zero-size nvrm_mem_client.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
 mutant chan-quiesce-skip nvrm_chan.c 's/cl->ops->chan->quiesce(ch->b, cl->errmsg, sizeof(cl->errmsg));/NVRM_OK;/' chan_test
