@@ -22,6 +22,7 @@
 #include <nvrm/nvrm_sem.h>
 
 #include "nvrm_chip.h"
+#include "nvrm_platform.h"
 #include "nvrm_methods.h"
 
 #include "nvrm_fake.h"
@@ -415,8 +416,9 @@ typedef struct nvrm_mem_ops {
 	int	(*export_fd)(nvrm_bmem *m, int fd, char *err, size_t errlen);
 	int	(*import_fd)(nvrm_bclient *bc, int fd, nvrm_bmem **m,
 		    nvrm_bmem_info *out, char *err, size_t errlen);
-	/* 1 when the host is arm64 (the memory attribute rule differs). */
-	int	(*host_arm64)(void);
+	/* The host platform (nvrm_platform.h): the memory attribute rule of a
+	 * CPU mapping of video memory is the platform's. */
+	const nvrm_platform *(*host)(void);
 	/* NULL, or a check of each primitive CPU access (the fake traps). */
 	int	(*cpu_access)(int attr, const volatile void *p, unsigned width,
 		    int write);
@@ -449,7 +451,7 @@ typedef struct nvrm_mem_ops {
 	X(p, overmap_cpu) \
 	X(p, export_fd) \
 	X(p, import_fd) \
-	X(p, host_arm64)
+	X(p, host)
 
 /* The entries end in a comma: a table puts none after the macro. */
 #define NVRM_MEM_OP_ENTRY(p, op)	.op = p##_##op,
@@ -647,7 +649,7 @@ unsigned nvrm_va_extents(const nvrm_va *va);
 
 /* The CPU memory attribute rule (nvrm_mem.c).  wc is the capability flag
  * os_device_wc_active as the device reports it; coherency is NVRM_COH_*. */
-int	nvrm_cpu_attr_rule(int place, int coherency, int host_arm64,
+int	nvrm_cpu_attr_rule(int place, int coherency, const nvrm_platform *host,
 	    const nvrm_u64 *wc);
 
 typedef struct nvrm_reserve {
@@ -743,7 +745,7 @@ struct nvrm_client {
 	/* The warps and the blocks a multiprocessor holds (0 when the device
 	 * does not say): the compute QMD's occupancy is built with them. */
 	uint32_t	max_warps_per_mp, max_blocks_per_mp;
-	int		host_arm64;
+	const nvrm_platform *host;
 	int		allow_map;
 	nvrm_owner	owner;
 	nvrm_pool	pool[NVRM_DESC__COUNT];	/* indexed by NVRM_DESC_* */

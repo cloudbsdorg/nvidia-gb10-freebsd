@@ -9,14 +9,11 @@
 
 #include "nvrm_rm_mem_priv.h"
 
-int
-nvrm_rmm_host_arm64(void)
+/* The RM backend runs on the host it was built for. */
+const nvrm_platform *
+nvrm_rmm_host(void)
 {
-#ifdef __aarch64__
-	return (1);
-#else
-	return (0);
-#endif
+	return (nvrm_platform_host());
 }
 
 const nvrm_mem_ops nvrm_rm_mem_ops = {

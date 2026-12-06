@@ -14,20 +14,15 @@
 
 /* ---- the host and the attribute check ------------------------------------ */
 
-int
-nvrm_fake_host_arm64(void)
+/* The host the attribute rule sees: NVRM_FAKE_HOST names a platform; any
+ * other value (or none) is the host the library runs on. */
+const nvrm_platform *
+nvrm_fake_host(void)
 {
 	const char *h = getenv("NVRM_FAKE_HOST");
+	const nvrm_platform *p = h != NULL ? nvrm_platform_by_name(h) : NULL;
 
-	if (h != NULL && strcmp(h, "arm64") == 0)
-		return (1);
-	if (h != NULL && strcmp(h, "amd64") == 0)
-		return (0);
-#ifdef __aarch64__
-	return (1);
-#else
-	return (0);
-#endif
+	return (p != NULL ? p : nvrm_platform_host());
 }
 
 int

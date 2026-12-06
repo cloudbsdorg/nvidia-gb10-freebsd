@@ -36,6 +36,10 @@
 
 #include "fault_calloc.h"
 
+/* The two host platforms the attribute rule is checked on (platform/<arch>/). */
+#define HOST_ARM64	nvrm_platform_by_name("arm64")
+#define HOST_AMD64	nvrm_platform_by_name("amd64")
+
 #define KiB	1024ULL
 #define MiB	(1024ULL * KiB)
 
@@ -331,23 +335,23 @@ test_attr_rule(void)
 	const int C = NVRM_COH_CACHED;
 
 	/* cached system memory is write-back everywhere, whatever the flag says */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, 1, &on), NVRM_ATTR_CACHED);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, 1, &unk), NVRM_ATTR_CACHED);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, 0, &off), NVRM_ATTR_CACHED);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, HOST_ARM64, &on), NVRM_ATTR_CACHED);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, HOST_ARM64, &unk), NVRM_ATTR_CACHED);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, C, HOST_AMD64, &off), NVRM_ATTR_CACHED);
 	/* system memory its owner made write-combined, or uncached (an import):
 	 * write-combining, and the Device rule on every host */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_WC, 1, &off), NVRM_ATTR_WC);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_WC, 0, &off), NVRM_ATTR_WC);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_UNCACHED, 1, &off), NVRM_ATTR_DEVICE);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_UNCACHED, 0, &off), NVRM_ATTR_DEVICE);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_WC, HOST_ARM64, &off), NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_WC, HOST_AMD64, &off), NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_UNCACHED, HOST_ARM64, &off), NVRM_ATTR_DEVICE);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_SYSMEM, NVRM_COH_UNCACHED, HOST_AMD64, &off), NVRM_ATTR_DEVICE);
 	/* video memory off arm64: write-combined, whatever the flag says */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, 0, &on), NVRM_ATTR_WC);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, 0, &unk), NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, HOST_AMD64, &on), NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, HOST_AMD64, &unk), NVRM_ATTR_WC);
 	/* arm64: Device where the OS layer falls back, or does not say */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, 1, &on), NVRM_ATTR_DEVICE);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, 1, &unk), NVRM_ATTR_DEVICE);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, HOST_ARM64, &on), NVRM_ATTR_DEVICE);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, HOST_ARM64, &unk), NVRM_ATTR_DEVICE);
 	/* arm64 where write-combining is Normal non-cacheable */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, 1, &off), NVRM_ATTR_WC);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, C, HOST_ARM64, &off), NVRM_ATTR_WC);
 }
 
 /* ---- helpers for the memory core --------------------------------------- */

@@ -110,7 +110,7 @@ mem_new(nvrm_client *cl, int kind, nvrm_bmem *b, const nvrm_bmem_info *bi)
 	m->bytes = bi->bytes;
 	m->page_size = bi->page_size;
 	m->cpu_attr = nvrm_cpu_attr_rule(bi->place, bi->coherency,
-	    cl->host_arm64, &cl->wc_cap);
+	    cl->host, &cl->wc_cap);
 	m->handle = bi->handle;
 	m->pte_kind = bi->pte_kind;
 	m->compress = bi->compress;

@@ -540,7 +540,10 @@ mutant rm-free-owner nvrm_rm_mem_client.c '/^nvrm_rmm_free_object/,/^}/s/if (!ow
 mutant rm-unmap-local nvrm_rm_mem_cpu.c '/^nvrm_rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
 mutant va-merge nvrm_va.c 's/prev->end == addr/0/' mem_test
 mutant attr-uncached nvrm_mem_attr.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
-mutant attr-arm64 nvrm_mem_attr.c 's/if (!host_arm64)/if (1)/' mem_test
+mutant attr-host-platform nvrm_mem_attr.c 's/return (host->vidmem_attr(wc));/return (NVRM_ATTR_WC);/' mem_test
+mutant attr-arm64-device nvrm_platform_arm64.c 's/return (NVRM_ATTR_DEVICE);/return (NVRM_ATTR_WC);/' mem_test
+mutant attr-arm64-reported nvrm_platform_arm64.c 's/if (!NVRM_HAVE(\*device_wc) || device_wc->value != 0)/if (0)/' mem_test
+mutant attr-amd64-wc nvrm_platform_amd64.c 's/return (NVRM_ATTR_WC);/return (NVRM_ATTR_DEVICE);/' mem_test
 mutant overlap nvrm_mem_gmap.c 's/if (overlaps(cl, p->va, len))/if (0)/' mem_test
 mutant allow-map nvrm_mem_cmap.c 's/if (!cl->allow_map)/if (0)/' mem_test
 mutant busy-reserve nvrm_mem_va.c 's/if (r->nmaps != 0)/if (0)/' mem_test
@@ -2137,25 +2140,51 @@ else
 	bad "family plant: a family the driver does not know was not refused"
 fi
 
-# ---- the chip registry: one line per chip directory, no two sources of a name ------
-# A chip directory (chips/<name>/ with a <name>.c) is named once in chips/nvrm_chips.def and
-# every name there is such a directory: a directory the registry does not name would be
-# built and never reached.  The sources of the library have distinct basenames (the mutants
-# and the build name a file by it).
-chip_dirs() {	# DIR: the chip directories of a library directory, sorted
-	(cd "$1/chips" && for d in */; do [ -f "${d}${d%/}.c" ] && printf '%s\n' "${d%/}"; done) | sort
+# ---- the chip and platform registries: one line per directory, no two sources of a name ----
+# Every directory under chips/ (but chips/shared/) and under platform/ is named once in its
+# registry file, every name there is such a directory, and each has its main source
+# (chips/<name>/<name>.c, platform/<name>/nvrm_platform_<name>.c): a directory the registry
+# does not name would be built or left out and never reached.  The sources of the library
+# have distinct basenames (the mutants and the build name a file by it).
+reg_dirs() {	# DIR SUBDIR: the directories of a library directory's SUBDIR, sorted (not shared)
+	(cd "$1/$2" && for d in */; do [ "${d%/}" != shared ] && printf '%s\n' "${d%/}"; done) | sort
 }
-chip_names() {
-	sed -n 's/^NVRM_CHIP(\(.*\))$/\1/p' "$1/chips/nvrm_chips.def" | sort
+reg_names() {	# DIR SUBDIR MACRO: the names a registry file lists, sorted
+	sed -n "s/^$3(\(.*\))\$/\1/p" "$1/$2/$4" | sort
 }
-[ "$(chip_dirs "$L")" = "$(chip_names "$L")" ]
-rc=$?
-expect_rc "every chip directory is named once in chips/nvrm_chips.def, and every name is a directory" $rc 0
-M=$W/mut-chip-orphan
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && mkdir "$M/libnvrm/chips/orphan" && : >"$M/libnvrm/chips/orphan/orphan.c"
-[ "$(chip_dirs "$M/libnvrm")" != "$(chip_names "$M/libnvrm")" ]
-rc=$?
-expect_rc "chip registry plant: a chip directory the registry does not name is refused" $rc 0
+reg_sources() {	# DIR SUBDIR: the directories that lack their main source
+	for _n in $(reg_dirs "$1" "$2"); do
+		case $2 in
+		chips) [ -f "$1/chips/$_n/$_n.c" ] || printf '%s\n' "$_n" ;;
+		platform) [ -f "$1/platform/$_n/nvrm_platform_$_n.c" ] || printf '%s\n' "$_n" ;;
+		esac
+	done
+}
+for _r in "chips NVRM_CHIP nvrm_chips.def" "platform NVRM_PLATFORM nvrm_platforms.def"; do
+	_s=$(echo $_r | cut -d" " -f1); _m=$(echo $_r | cut -d" " -f2); _f=$(echo $_r | cut -d" " -f3)
+	[ "$(reg_dirs "$L" "$_s")" = "$(reg_names "$L" "$_s" "$_m" "$_f")" ] && [ -z "$(reg_sources "$L" "$_s")" ]
+	rc=$?
+	expect_rc "every $_s directory is named once in $_f, every name is a directory, and each has its main source" $rc 0
+	# the plants: an empty directory, one with a stale source, one the registry does not name
+	for _plant in orphan-empty orphan-stale; do
+		M=$W/mut-$_s-$_plant
+		mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && mkdir "$M/libnvrm/$_s/orphan"
+		[ "$_plant" = orphan-stale ] && : >"$M/libnvrm/$_s/orphan/old.c"
+		[ "$(reg_dirs "$M/libnvrm" "$_s")" != "$(reg_names "$M/libnvrm" "$_s" "$_m" "$_f")" ]
+		rc=$?
+		expect_rc "$_s registry plant ($_plant): a directory the registry does not name is refused" $rc 0
+	done
+	M=$W/mut-$_s-nosource
+	mkdir -p "$M" && cp -R "$L" "$M/libnvrm"
+	_first=$(reg_names "$L" "$_s" "$_m" "$_f" | sed -n 1p)
+	case $_s in
+	chips) rm -f "$M/libnvrm/chips/$_first/$_first.c" ;;
+	platform) rm -f "$M/libnvrm/platform/$_first/nvrm_platform_$_first.c" ;;
+	esac
+	[ -n "$(reg_sources "$M/libnvrm" "$_s")" ]
+	rc=$?
+	expect_rc "$_s registry plant (no source): a registered directory without its main source is refused" $rc 0
+done
 _dup=$(libfiles "$L" | sed 's|.*/||' | sort | uniq -d)
 [ -z "$_dup" ]
 rc=$?

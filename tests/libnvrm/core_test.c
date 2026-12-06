@@ -33,6 +33,10 @@
 
 #include "fault_calloc.h"
 
+/* The two host platforms the attribute rule is checked on (platform/<arch>/). */
+#define HOST_ARM64	nvrm_platform_by_name("arm64")
+#define HOST_AMD64	nvrm_platform_by_name("amd64")
+
 /* The family rows of every chip (nvrm_chip.h), newest chip first. */
 static const nvrm_family *
 fam_table(void)
@@ -634,9 +638,9 @@ test_model_altra(void)
 	/* what the memory rule makes of it: video memory is mapped as
 	 * Device memory (aligned 1, 2, 4 and 8 byte accesses only) on an arm64
 	 * host, and write-combined on any other */
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, 1,
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, HOST_ARM64,
 	    &i->caps[6]), NVRM_ATTR_DEVICE);
-	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, 0,
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, HOST_AMD64,
 	    &i->caps[6]), NVRM_ATTR_WC);
 	nvrm_close(ctx);
 }

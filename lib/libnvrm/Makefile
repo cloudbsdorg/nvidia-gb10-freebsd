@@ -37,18 +37,27 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chip.c nvrm_compat.c \
 		nvrm_mem_cmap.c nvrm_mem_gmap.c nvrm_mem_obj.c \
 		nvrm_mem_share.c nvrm_mem_va.c nvrm_monitor.c \
 		nvrm_monitor_json.c nvrm_names.c nvrm_owner.c \
-		nvrm_procname.c nvrm_rm.c nvrm_rm_call.c nvrm_rm_chan.c \
-		nvrm_rm_chan_class.c nvrm_rm_gpu.c nvrm_rm_mem.c \
+		nvrm_platform.c nvrm_procname.c nvrm_rm.c nvrm_rm_call.c \
+		nvrm_rm_chan.c nvrm_rm_chan_class.c nvrm_rm_gpu.c \
+		nvrm_rm_mem.c \
 		nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c nvrm_rm_mem_obj.c \
 		nvrm_rm_mem_share.c nvrm_rm_mem_surface.c nvrm_rm_mem_va.c \
 		nvrm_rm_monitor.c nvrm_rm_open.c nvrm_rm_osinfo.c \
 		nvrm_rm_prop.c nvrm_sem.c nvrm_va.c
 # The chip data is one directory per family, chips/<family>/, named once in
 # chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
-CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR}/chips/nvrm_chips.def
+CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_chips.def
 .for d in ${CHIP_DIRS}
 .PATH:		${.CURDIR}/chips/${d}
 SRCS+=		${d}.c
+.endfor
+# What differs by host CPU architecture is one directory per platform,
+# platform/<arch>/, named once in platform/nvrm_platforms.def; the source of
+# each is platform/<arch>/nvrm_platform_<arch>.c.
+PLATFORM_DIRS!=	awk -F'[()]' '/^NVRM_PLATFORM\(/ { print $$2 }' ${.CURDIR:Q}/platform/nvrm_platforms.def
+.for d in ${PLATFORM_DIRS}
+.PATH:		${.CURDIR}/platform/${d}
+SRCS+=		nvrm_platform_${d}.c
 .endfor
 # What several chips use (the launch row both Blackwell families name) is in
 # chips/shared/.
