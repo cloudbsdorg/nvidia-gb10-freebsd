@@ -67,6 +67,9 @@
  *
  *   below_policy      the generation of the device is below the floor of the
  *                     policy of its provider
+ *   unknown_generation the policy of the provider has a floor and the
+ *                     provider does not know the generation of the device:
+ *                     an unrated device never passes a floor
  *   not_built_<arch>  a backend of ours, or the firmware the device needs, is
  *                     not built for the architecture of the host
  *   no_provider_yet   the record of the provider names the device and offers
@@ -75,9 +78,13 @@
  *                     for any architecture
  */
 #define GPUDECIDE_BELOW_POLICY	"below_policy"
+#define GPUDECIDE_UNKNOWN_GENERATION "unknown_generation"
 #define GPUDECIDE_NOT_BUILT	"not_built"	/* with _<arch> appended */
 #define GPUDECIDE_NO_PROVIDER_YET "no_provider_yet"
 #define GPUDECIDE_UNCOVERED	"uncovered"
+
+/* The generation rank and the policy floor of a record that says nothing. */
+#define GPUDECIDE_RANK_NONE	(-1)
 
 /* The warnings the core adds when it resolves a tie. */
 #define GPUDECIDE_PROVIDER_TIE	"provider_score_tie"

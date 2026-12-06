@@ -265,6 +265,30 @@ case_refused(const char *dir, const char *file, const char *arch,
 	gpudecide_run_free(&run);
 }
 
+/* A score tie where one candidate has no name: the unnamed candidate cannot
+ * be bound and takes no part in the tie, so the named one is bound and no
+ * tie is reported. */
+static void
+case_unnamed(const char *dir)
+{
+	struct gpudecide_run run;
+
+	if (run_one(dir, "unnamed.txt", GPUDECIDE_ARCH_ARM64, "unnamed tie",
+	    &run) != 0)
+		return;
+	check_decision(&run, "unnamed tie: the decision",
+	    GPUDECIDE_SUPPORTED, "fake", NULL);
+	if (is(run.devices[0].backend, "fake-named"))
+		ok("unnamed tie: the named candidate is bound");
+	else
+		bad("unnamed tie: the named candidate is bound", "wrong backend");
+	if (!has_warning(&run.devices[0], GPUDECIDE_CANDIDATE_TIE))
+		ok("unnamed tie: no tie is reported");
+	else
+		bad("unnamed tie: no tie is reported", "a tie warning");
+	gpudecide_run_free(&run);
+}
+
 static void
 case_no_provider(const char *dir)
 {
@@ -306,6 +330,12 @@ case_provider_error(const char *dir)
 	}
 	check_decision(&run, "provider error: the decision",
 	    GPUDECIDE_PROVIDER_ERROR, "fake", NULL);
+	if (is(run.devices[0].provider, "fake") &&
+	    !is(run.devices[0].provider, "fake_low"))
+		ok("provider error: the lower provider did not serve it");
+	else
+		bad("provider error: the lower provider did not serve it",
+		    "wrong provider");
 	if (run.devices[0].backend == NULL)
 		ok("provider error: no backend is bound");
 	else
@@ -597,6 +627,13 @@ main(int argc, char *argv[])
 	case_refused(dir, "uncovered.txt", GPUDECIDE_ARCH_ARM64,
 	    GPUDECIDE_UNCOVERED, "no backend of ours", GPUDECIDE_EXIT_NONE,
 	    "uncovered: the decision");
+	case_refused(dir, "unrated.txt", GPUDECIDE_ARCH_ARM64,
+	    GPUDECIDE_UNKNOWN_GENERATION, "not known", GPUDECIDE_EXIT_NONE,
+	    "unknown generation under a floor: the decision");
+	case_refused(dir, "unnamed_only.txt", GPUDECIDE_ARCH_ARM64,
+	    GPUDECIDE_UNCOVERED, "no backend of ours", GPUDECIDE_EXIT_NONE,
+	    "only a candidate with no name: the decision");
+	case_unnamed(dir);
 	case_no_provider(dir);
 	case_provider_error(dir);
 	case_warnings(dir);

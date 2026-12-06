@@ -170,6 +170,8 @@ run_factory(const struct dev_id *id, struct gpudecide_claim *claims,
 		if (p->match == NULL)
 			continue;
 		memset(&cm, 0, sizeof(cm));
+		cm.generation_rank = GPUDECIDE_RANK_NONE;
+		cm.policy_min_rank = GPUDECIDE_RANK_NONE;
 		rc = p->match(id, &cm);
 		if (rc == DEV_NOT_MINE)
 			continue;
@@ -205,13 +207,32 @@ run_factory(const struct dev_id *id, struct gpudecide_claim *claims,
 
 /* ---- the decision of one device ----------------------------------------- */
 
+/* Is the rank one a provider set?  GPUDECIDE_RANK_NONE says it did not. */
+static int
+rank_known(int rank)
+{
+	return (rank > GPUDECIDE_RANK_NONE);
+}
+
 /* 3. the policy check comes before every architecture check. */
 static int
 policy_refuses(const struct dev_match *m, struct gpudecide_device *dev)
 {
 	char why[256];
 
-	if (m->generation_rank >= 0 && m->policy_min_rank >= 0 &&
+	/* A floor with no known generation fails closed: an unrated device
+	 * never passes a floor. */
+	if (rank_known(m->policy_min_rank) && !rank_known(m->generation_rank)) {
+		snprintf(why, sizeof(why),
+		    "the generation of the device is not known, so it cannot "
+		    "be checked against the policy floor (rank %d)",
+		    m->policy_min_rank);
+		set_refusal(dev, GPUDECIDE_REFUSED,
+		    GPUDECIDE_UNKNOWN_GENERATION, why,
+		    "update the provider record for this device");
+		return (1);
+	}
+	if (rank_known(m->generation_rank) && rank_known(m->policy_min_rank) &&
 	    m->generation_rank < m->policy_min_rank) {
 		snprintf(why, sizeof(why),
 		    "generation %s is below the policy floor (rank %d of %d)",
@@ -270,23 +291,33 @@ arch_refuses(const struct dev_match *m, const char *arch,
 	return (0);
 }
 
+/* Can the candidate be bound on this host: it has a name and covers the
+ * architecture.  Both loops of bind_backend use this one test. */
+static int
+candidate_binds(const struct dev_candidate *c, const char *arch)
+{
+	return (c->name != NULL && arch_in(c->archs, c->narchs, arch));
+}
+
 /* 5 and 6. the core arch filter and the binding: the highest candidate
- * score that covers the host wins, a tie is broken by the name. */
+ * score that covers the host wins, a tie is broken by the name (the name
+ * that sorts first).  A candidate with no name cannot be bound and takes no
+ * part in the tie: a record that names nothing offers nothing to load. */
 static int
 bind_backend(const struct dev_match *m, const char *arch,
     struct gpudecide_device *dev, int *tie)
 {
 	size_t i, best = 0;
-	int ncov = 0;
+	int nbind = 0;
 
 	for (i = 0; i < m->ncandidates; i++) {
 		const struct dev_candidate *c = &m->candidates[i];
 
-		if (!arch_in(c->archs, c->narchs, arch))
+		if (!candidate_binds(c, arch))
 			continue;
-		if (ncov == 0) {
+		if (nbind == 0) {
 			best = i;
-			ncov = 1;
+			nbind = 1;
 			continue;
 		}
 		if (c->score > m->candidates[best].score ||
@@ -294,7 +325,7 @@ bind_backend(const struct dev_match *m, const char *arch,
 		    strcmp(c->name, m->candidates[best].name) < 0))
 			best = i;
 	}
-	if (ncov == 0) {
+	if (nbind == 0) {
 		set_refusal(dev, GPUDECIDE_REFUSED, GPUDECIDE_UNCOVERED,
 		    "no backend of ours covers this device",
 		    "a backend for this device is not built yet");
@@ -303,7 +334,7 @@ bind_backend(const struct dev_match *m, const char *arch,
 	for (i = 0; i < m->ncandidates; i++) {
 		const struct dev_candidate *c = &m->candidates[i];
 
-		if (i == best || !arch_in(c->archs, c->narchs, arch))
+		if (i == best || !candidate_binds(c, arch))
 			continue;
 		if (c->score == m->candidates[best].score)
 			*tie = 1;
@@ -354,7 +385,9 @@ provider_refuses(const struct dev_match *m, struct gpudecide_device *dev)
 	return (1);
 }
 
-static void
+/* Returns 0, or -1 when the warnings of the device could not be stored: a
+ * decision whose warnings are lost is not reported. */
+static int
 decide_device(struct gpudecide_device *dev, const char *arch)
 {
 	struct gpudecide_claim claims[GPUDECIDE_MAX_PROVIDERS];
@@ -426,11 +459,12 @@ done:
 		    sizeof(*dev->warnings));
 		if (dev->warnings == NULL) {
 			dev->nwarnings = 0;
-			return;
+			return (-1);
 		}
 		memcpy(dev->warnings, warnings, nwarnings * sizeof(*warnings));
 		dev->nwarnings = nwarnings;
 	}
+	return (0);
 }
 
 /* ---- the input ---------------------------------------------------------- */
@@ -505,11 +539,18 @@ open_input(const struct gpudecide_config *cfg, FILE **fpp, int *ownp,
 		    GPUDECIDE_PCICONF_PATH, strerror(errno));
 		return (-1);
 	}
-	fp = fdopen(fd, "r");
+	fp = GPUDECIDE_FDOPEN(fd, "r");
 	if (fp == NULL) {
-		run->error = errno;
+		int err = errno;
+
+		/* The child and the pipe are ours: close the read end (the
+		 * child then ends on SIGPIPE or EOF) and reap it. */
+		close(fd);
+		(void)waitpid(*childp, NULL, 0);
+		*childp = -1;
+		run->error = err;
 		snprintf(run->error_text, sizeof(run->error_text), "%s: %s",
-		    GPUDECIDE_PCICONF_PATH, strerror(errno));
+		    GPUDECIDE_PCICONF_PATH, strerror(err));
 		return (-1);
 	}
 	*fpp = fp;
@@ -556,8 +597,14 @@ read_devices(FILE *fp, const char *arch, struct gpudecide_run *run)
 		dev->id = id;
 		snprintf(dev->label, sizeof(dev->label), "gpu%zu",
 		    run->ndevices);
-		decide_device(dev, arch);
-		run->ndevices++;
+		run->ndevices++;	/* counted first: the free reaches it */
+		if (decide_device(dev, arch) != 0) {
+			run->error = ENOMEM;
+			snprintf(run->error_text, sizeof(run->error_text),
+			    "cannot allocate the warnings of a device");
+			free(line);
+			return (-1);
+		}
 	}
 	free(line);
 	if (ferror(fp)) {

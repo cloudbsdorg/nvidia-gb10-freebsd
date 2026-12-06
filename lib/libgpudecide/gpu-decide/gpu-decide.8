@@ -40,11 +40,14 @@ The decisions are:
 A provider claims the device and a backend of ours covers it.
 .It Li refused
 A provider claims the device and refuses it: the reason carries a code
-( No - below_policy ,
-No - not_built_<arch> ,
-No - no_provider_yet ,
-No - uncovered ),
 a plain text and the step that would change it.
+The codes are
+.Li below_policy ,
+.Li unknown_generation ,
+.Li not_built_<arch> ,
+.Li no_provider_yet
+and
+.Li uncovered .
 .It Li no_provider
 Nothing anywhere names the device.
 .It Li provider_error
@@ -78,6 +81,10 @@ The architecture of the host, which decides what is built for it:
 or
 .No arm64 .
 The default is the machine architecture of the kernel.
+.It Fl -act
+Reserved for a later release, where the tool will act on the decisions.
+It is accepted and refused: the tool prints that it is not in this release
+and exits 2.
 .It Fl -help
 Print the usage and exit.
 .It Fl -json

@@ -23,9 +23,13 @@
 #ifdef GPUDECIDE_FAULT_INJECT
 void	*gpudecide_test_calloc(size_t n, size_t sz);
 #define GPUDECIDE_CALLOC(n, sz)	gpudecide_test_calloc((n), (sz))
+FILE	*gpudecide_test_fdopen(int fd, const char *mode);
+#define GPUDECIDE_FDOPEN(fd, mode)	gpudecide_test_fdopen((fd), (mode))
 #else
 #define GPUDECIDE_CALLOC(n, sz)	calloc((n), (sz))
+#define GPUDECIDE_FDOPEN(fd, mode)	fdopen((fd), (mode))
 #endif
+
 
 /* The schema of the output (schema/gpu-decision-1.schema.json). */
 #define GPUDECIDE_SCHEMA_ID	"gpu-decision/1"
@@ -42,9 +46,6 @@ void	*gpudecide_test_calloc(size_t n, size_t sz);
 #define GPUDECIDE_MAX_PROVIDERS	64
 #endif
 #define GPUDECIDE_MAX_WARNINGS	32
-#define GPUDECIDE_MAX_FEATURES	64
-#define GPUDECIDE_MAX_CANDIDATES 64
-#define GPUDECIDE_MAX_FIRMWARE	16
 
 /* The longest word of a pciconf(8) line the parser accepts.  A word
  * longer than this is an error, never a truncation. */

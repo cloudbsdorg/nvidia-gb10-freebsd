@@ -119,6 +119,43 @@ else
 	bad "the decision core passes every case (rc=$rc)"
 fi
 
+# ---- the failure paths behind the seams ------------------------------------
+# The library is built with the allocation and fdopen seams and with lowered
+# bounds, so an oversized run, a failing calloc and a failing fdopen are
+# driven without a hundred-device fixture.
+FCSRC="$COREDIR/gpudecide_core.c $COREDIR/gpudecide_json.c $COREDIR/gpudecide_parse.c $COREDIR/gpudecide_text.c $COREDIR/gpudecide_util.c $COREDIR/gpudecide_fake.c"
+cc $CINC -DGPUDECIDE_FAULT_INJECT -DGPUDECIDE_MAX_DEVICES=2 \
+    -DGPUDECIDE_MAX_PROVIDERS=1 -o "$W/fault_test" "$T/fault_test.c" \
+    $FCSRC >"$W/cc-fault.log" 2>&1
+rc=$?
+expect_rc "fault_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,30p "$W/cc-fault.log"
+"$W/fault_test" "$F" >"$W/fault.out" 2>&1
+rc=$?
+cat "$W/fault.out"
+PASS=$((PASS + $(grep -c '^ok   ' "$W/fault.out")))
+if [ "$rc" -eq 0 ]; then
+	ok "the failure paths pass every case"
+else
+	bad "the failure paths pass every case (rc=$rc)"
+fi
+cc $CINC -DGPUDECIDE_FAULT_INJECT -DFAULT_NO_PCICONF \
+    '-DGPUDECIDE_PCICONF_PATH="/nonexistent/pciconf"' \
+    -o "$W/fault_nopciconf" "$T/fault_test.c" $FCSRC \
+    >"$W/cc-fault2.log" 2>&1
+rc=$?
+expect_rc "fault_test (no pciconf) compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,30p "$W/cc-fault2.log"
+"$W/fault_nopciconf" "$F" >"$W/fault2.out" 2>&1
+rc=$?
+cat "$W/fault2.out"
+PASS=$((PASS + $(grep -c '^ok   ' "$W/fault2.out")))
+if [ "$rc" -eq 0 ]; then
+	ok "a pciconf that cannot start fails closed"
+else
+	bad "a pciconf that cannot start fails closed (rc=$rc)"
+fi
+
 # ---- the tool ------------------------------------------------------------
 # The installed tool carries no provider: the library of this slice has
 # none.  The tool of the tests carries the test provider, so the CLI is
@@ -253,6 +290,18 @@ for opt in json jsonl pciconf arch; do
 	rc=$?
 	expect_rc "the man page names -$opt" $rc 0
 done
+grep -qE 'Fl -act([^a-z]|$)' "$L/gpu-decide/gpu-decide.8"
+rc=$?
+expect_rc "the man page documents --act" $rc 0
+mandoc -T ascii "$L/gpu-decide/gpu-decide.8" >"$W/man.txt" 2>"$W/man.err"
+rc=$?
+expect_rc "the man page renders" $rc 0
+grep -q 'below_policy' "$W/man.txt"
+rc=$?
+expect_rc "the rendered man page names its codes" $rc 0
+grep -q 'No -' "$W/man.txt"
+rc=$?
+expect_rc "the man page renders no literal No -" $rc 1
 "$TOOL" --act >"$W/act.out" 2>"$W/act.err"
 rc=$?
 expect_rc "--act exits 2" $rc 2
@@ -272,6 +321,9 @@ expect_rc "too many arguments is a usage error" $rc 2
 rc=$?
 expect_rc "--json and --jsonl together are a usage error" $rc 2
 
+# A mutant may crash on purpose: no core files.
+ulimit -c 0
+
 # ---- source mutants: a wrong core must make a test fail -------------------
 mutant() {	# mutant NAME FILE SED-EXPR
 	MD=$W/mutsrc.$1
@@ -283,8 +335,13 @@ mutant() {	# mutant NAME FILE SED-EXPR
 	    >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	cc $CINC -o "$MD/tool" "$L/gpu-decide/gpu_decide.c" "$MD"/gpudecide_*.c \
 	    >"$MD/cc2.log" 2>&1 || { bad "mutant $1: the tool does not compile"; return; }
+	cc $CINC -DGPUDECIDE_FAULT_INJECT -DGPUDECIDE_MAX_DEVICES=2 \
+	    -DGPUDECIDE_MAX_PROVIDERS=1 -o "$MD/fault_test" "$T/fault_test.c" \
+	    "$MD"/gpudecide_*.c >"$MD/cc3.log" 2>&1 ||
+	    { bad "mutant $1: fault_test does not compile"; return; }
 	killed=0
 	"$MD/core_test" "$F" >"$MD/core.out" 2>&1 || killed=1
+	"$MD/fault_test" "$F" >"$MD/fault.out" 2>&1 || killed=1
 	"$MD/tool" --pciconf "$F/seven.txt" --arch arm64 >"$MD/text.out" 2>/dev/null
 	"$MD/tool" --pciconf "$F/seven.txt" --arch arm64 --json >"$MD/json.out" 2>/dev/null
 	python3 -I "$T/compare_english.py" "$MD/text.out" "$MD/json.out" \
@@ -295,6 +352,12 @@ mutant policy-check-removed gpudecide_core.c 's/m->generation_rank < m->policy_m
 mutant firmware-check-removed gpudecide_core.c '/m->nfirmware; i++)/,/continue;/s/if (arch_in(f->archs, f->narchs, arch))/if (1)/'
 mutant provider-error-falls-through gpudecide_core.c '/rc != DEV_MINE) {/,/continue;/s/fr.outcome = FACTORY_ERROR;/fr.outcome = FACTORY_NONE;/'
 mutant tie-warning-dropped gpudecide_core.c 's/warnings\[nwarnings++\] = GPUDECIDE_CANDIDATE_TIE;/(void)0;/'
+mutant unknown-rank-passes gpudecide_core.c 's/rank_known(m->policy_min_rank) && !rank_known(m->generation_rank)/0/'
+mutant lower-provider-wins-over-error gpudecide_core.c 's/fr.outcome == FACTORY_ERROR || nclaims == 0/nclaims == 0/'
+mutant unnamed-candidate-binds gpudecide_core.c 's/c->name != NULL && //'
+mutant device-bound-removed gpudecide_core.c 's/run->ndevices == GPUDECIDE_MAX_DEVICES/0/'
+mutant warnings-failure-ignored gpudecide_core.c '/dev->warnings == NULL/,/return (-1);/s/return (-1);/return (0);/'
+mutant fdopen-fd-leak gpudecide_core.c '/int err = errno;/,/run->error = err;/s/close(fd);/(void)fd;/'
 mutant selector-bound-off-by-one gpudecide_parse.c 's/sellen >= sellen_max/sellen > sellen_max/'
 mutant english-json-mismatch gpudecide_json.c 's/gpudecide_json_str(fp, d->english);/gpudecide_json_str(fp, "x");/'
 

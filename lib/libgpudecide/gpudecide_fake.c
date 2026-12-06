@@ -22,12 +22,16 @@
  *   fake_tie       two candidates with the same score
  *   fake_decorated a board decorator that adds a warning
  *   fake_uncovered a candidate that is built for no architecture
+ *   fake_unrated   no generation rank, under a policy floor
+ *   fake_unnamed   two candidates of one score, one of them with no name
+ *   fake_unnamed_only  one candidate, with no name
  *
  * Three providers are registered: "fake" claims every family, "fake_alt"
  * claims one of them with the same score (the name breaks the tie) and
  * "fake_low" claims two of them with a lower score (the score loses), one
- * of them the one "fake" fails on: an error of a provider never falls
- * through to a lower-scoring provider.
+ * of them the one "fake" fails on, where "fake_low" does not fail and
+ * would serve the device: an error of a provider never falls through to a
+ * lower-scoring provider.
  */
 #include <sys/cdefs.h>
 
@@ -71,14 +75,21 @@ static const struct dev_candidate cand_old = {
 static const struct dev_candidate cand_arch = {
 	"fake-amd", archs_both, 2, 15, branch_200
 };
-static const struct dev_candidate cand_tie_a = {
-	"fake-tie-a", archs_both, 2, 12, branch_100
-};
-static const struct dev_candidate cand_tie_b = {
-	"fake-tie-b", archs_both, 2, 12, branch_100
-};
 static const struct dev_candidate cand_none_arch = {
 	"fake-unbuilt", NULL, 0, 5, branch_100
+};
+
+/* Two candidates of the same score; the second has no name. */
+static const struct dev_candidate cand_unnamed[] = {
+	{ NULL, archs_both, 2, 12, branch_100 },
+	{ "fake-named", archs_both, 2, 12, branch_100 }
+};
+static const struct dev_candidate cand_unnamed_only[] = {
+	{ NULL, archs_both, 2, 12, branch_100 }
+};
+static const struct dev_candidate tie_candidates[] = {
+	{ "fake-tie-a", archs_both, 2, 12, branch_100 },
+	{ "fake-tie-b", archs_both, 2, 12, branch_100 }
 };
 
 static const struct dev_firmware fw_both = {
@@ -113,7 +124,7 @@ struct fake_family {
 	size_t nfirmware;
 	const struct dev_feature *features;
 	size_t nfeatures;
-	int error;			/* the match fails */
+	int error;			/* the match fails (for a provider that errs) */
 	int decorate;			/* the board decorator applies */
 };
 
@@ -129,21 +140,23 @@ static const struct fake_family families[] = {
 	{ "fake_error", "Fake Error", 0x1005, "gen3", 3,
 	  &cand_old, 1, NULL, 0, features_one, 1, 1, 0 },
 	{ "fake_tie", "Fake Tie", 0x1006, "gen3", 3,
-	  NULL, 0, NULL, 0, features_one, 1, 0, 0 },
+	  tie_candidates, 2, NULL, 0, features_one, 1, 0, 0 },
 	{ "fake_decorated", "Fake Decorated", 0x1007, "gen3", 3,
 	  &cand_new, 1, &fw_both, 1, features_new, 3, 0, 1 },
 	{ "fake_uncovered", "Fake Uncovered", 0x1008, "gen3", 3,
-	  &cand_none_arch, 1, NULL, 0, features_one, 1, 0, 0 }
-};
-
-/* The candidates of the family with two candidates of the same score. */
-static const struct dev_candidate tie_candidates[] = {
-	cand_tie_a, cand_tie_b
+	  &cand_none_arch, 1, NULL, 0, features_one, 1, 0, 0 },
+	{ "fake_unrated", "Fake Unrated", 0x1009, "unrated", GPUDECIDE_RANK_NONE,
+	  &cand_new, 1, &fw_both, 1, features_one, 1, 0, 0 },
+	{ "fake_unnamed", "Fake Unnamed", 0x100a, "gen3", 3,
+	  cand_unnamed, 2, NULL, 0, features_one, 1, 0, 0 },
+	{ "fake_unnamed_only", "Fake Unnamed Only", 0x100b, "gen3", 3,
+	  cand_unnamed_only, 1, NULL, 0, features_one, 1, 0, 0 }
 };
 
 /* The devices every provider of the fake claims. */
 static const uint16_t devices_fake[] = {
-	0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007, 0x1008
+	0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007, 0x1008,
+	0x1009, 0x100a, 0x100b
 };
 static const uint16_t devices_fake_alt[] = {
 	0x1001
@@ -180,7 +193,7 @@ fake_family_by_id(const char *id)
 
 static int
 fake_match_devices(const struct dev_id *id, struct dev_match *m,
-    const uint16_t *claimed, size_t nclaimed)
+    const uint16_t *claimed, size_t nclaimed, int errs)
 {
 	const struct fake_family *f;
 	size_t i;
@@ -196,7 +209,7 @@ fake_match_devices(const struct dev_id *id, struct dev_match *m,
 	f = fake_family_by_device(id->device);
 	if (f == NULL)
 		return (DEV_NOT_MINE);
-	if (f->error)
+	if (f->error && errs)
 		return (EIO);
 
 	m->family = f->id;
@@ -209,12 +222,6 @@ fake_match_devices(const struct dev_id *id, struct dev_match *m,
 	m->nfirmware = f->nfirmware;
 	m->features = f->features;
 	m->nfeatures = f->nfeatures;
-
-	/* The family with two candidates of the same score. */
-	if (strcmp(f->id, "fake_tie") == 0) {
-		m->candidates = tie_candidates;
-		m->ncandidates = 2;
-	}
 
 	/* The board decorator: keyed by the subsystem, it only adds a
 	 * warning.  It never decides whether the device is supported. */
@@ -230,21 +237,21 @@ static int
 fake_match(const struct dev_id *id, struct dev_match *m)
 {
 	return (fake_match_devices(id, m, devices_fake,
-	    sizeof(devices_fake) / sizeof(devices_fake[0])));
+	    sizeof(devices_fake) / sizeof(devices_fake[0]), 1));
 }
 
 static int
 fake_alt_match(const struct dev_id *id, struct dev_match *m)
 {
 	return (fake_match_devices(id, m, devices_fake_alt,
-	    sizeof(devices_fake_alt) / sizeof(devices_fake_alt[0])));
+	    sizeof(devices_fake_alt) / sizeof(devices_fake_alt[0]), 1));
 }
 
 static int
 fake_low_match(const struct dev_id *id, struct dev_match *m)
 {
 	return (fake_match_devices(id, m, devices_fake_low,
-	    sizeof(devices_fake_low) / sizeof(devices_fake_low[0])));
+	    sizeof(devices_fake_low) / sizeof(devices_fake_low[0]), 0));
 }
 
 static int

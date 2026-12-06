@@ -1286,3 +1286,9 @@ claims a fake success; both were red for the reviewed reason.
 
 ## 2026-12-06T04:18:35Z #2455 merge origin/main into agent/2455-p2-s1 (landing)
 - Slice commit 25c20eb done. origin/main merged with --no-commit; only JOURNAL.md conflicted, kept both sides. Next: tests/gpu_decide_test.sh, gate the merge, commit, push.
+
+## 2026-12-06T04:20:44Z #2455 landed locally, push refused by Track hook
+- Commits 25c20eb (slice) and 82ebd78 (merge of origin/main), both gated. Push to origin agent/2455-p2-s1 refused: no Track comment since 04:18Z. RESUME: orchestrator posts the comment from tmp/land-2455/REPORT.md, then git push -u origin agent/2455-p2-s1.
+
+## 2026-12-06T04:26:36Z #2455 fix pass on slice 1 (on top of 82ebd78; the orchestrator pushes)
+- Done: unknown_generation refusal (fail closed), unnamed candidates take no part in binding, fdopen failure closes fd and reaps child, warnings calloc failure -> ENOMEM run error, fault_test.c (seams, MAX bounds, no pciconf), fake_low serves what fake errs on, man page No-/--act fixed. Suite 175 ok. Next: gate (2 rounds max), commit, report sha; the orchestrator posts Track and pushes.
