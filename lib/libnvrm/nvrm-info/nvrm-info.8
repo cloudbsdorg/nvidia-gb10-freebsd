@@ -206,7 +206,8 @@ Print the schema the JSON output validates against:
 nvrm-info --schema
 .Ed
 .Pp
-Run on a machine without a GPU, against synthetic data:
+Run against the made-up profiles of a test build of the library (the installed
+library has none, and lists no GPU):
 .Bd -literal -offset indent
 NVRM_BACKEND=fake nvrm-info --json
 .Ed

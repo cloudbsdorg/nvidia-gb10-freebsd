@@ -59,6 +59,19 @@ CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_
 .PATH:		${.CURDIR}/chips/${d}
 SRCS+=		${d}.c
 .endfor
+# The fake backend's profiles are made-up test data, not part of the library:
+# a test build names the file that holds them (make NVRM_FAKE_FIXTURES=<file>,
+# tests/libnvrm/fixtures/nvrm_fake_profiles.c); the installed library links
+# the empty table of nvrm_fake_profile_none.c.
+.if defined(NVRM_FAKE_FIXTURES) && !empty(NVRM_FAKE_FIXTURES)
+.if make(install) || make(realinstall) || make(installincludes) || make(beforeinstall)
+.error libnvrm: NVRM_FAKE_FIXTURES names test data; an installed library carries no fake profile (build without it to install)
+.endif
+.PATH:		${NVRM_FAKE_FIXTURES:H}
+SRCS+=		${NVRM_FAKE_FIXTURES:T}
+.else
+SRCS+=		nvrm_fake_profile_none.c
+.endif
 # What differs by host CPU architecture is one directory per platform,
 # platform/<arch>/, named once in platform/nvrm_platforms.def; the source of
 # each is platform/<arch>/nvrm_platform_<arch>.c.

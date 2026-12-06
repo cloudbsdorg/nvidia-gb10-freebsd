@@ -1174,7 +1174,7 @@ blocks of a multiprocessor, the 2D, memory-to-memory and video decode classes, t
 memory, the zcull information, the video memory in use and still free). Every value is available or carries a
 reason; the layers are abstract device, class, family (a chip family table keyed by class ids)
 and board decorators (none yet). Backends are providers: `rm` and `fake`
-(`NVRM_BACKEND=fake`, for CI without a GPU). After enumeration the process may enter Capsicum
+(`NVRM_BACKEND=fake`, for tests without a GPU; its made-up profiles are test data linked into test builds only, so the installed library's fake backend lists no GPU). After enumeration the process may enter Capsicum
 capability mode (the descriptors keep RM control and free, plus allocate with `NVRM_ENUM_ALLOW_ALLOC`; the
 enumeration descriptors never carry a mapping right). No GPU is a success with zero devices. The interface is provisional
 until the first package release. A context is not thread-safe, and a forked child must only
@@ -1185,7 +1185,7 @@ the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_tes
 
 Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
 them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in
-its own directory, named once in a `.def` file. (The fake backend's made-up profiles are still in `nvrm_fake.c`.)
+its own directory, named once in a `.def` file. (The fake backend's made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c`, linked into test builds with `make NVRM_FAKE_FIXTURES=<file>` and into no installed library.)
 
 | Domain | Files |
 |---|---|

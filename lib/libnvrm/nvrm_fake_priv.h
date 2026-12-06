@@ -9,10 +9,14 @@
  *
  *
  * Environment:
- *   NVRM_FAKE_PROFILE  comma list of profiles, one GPU each (default
- *                      "discrete"): discrete, unified, untabled, unknown,
- * sparse,
- *                      altra
+ *   NVRM_FAKE_PROFILE  comma list of profiles, one GPU each.  The profiles
+ *                      are made-up test data, linked into test builds only
+ *                      (tests/libnvrm/fixtures/nvrm_fake_profiles.c): discrete
+ *                      (the default), unified, untabled, unknown, gb100,
+ *                      sparse, altra.  The installed library has none: it
+ *                      refuses every name, and a run without the variable
+ *                      lists no GPU.
+ *   NVRM_FAKE_HOST     arm64: the host the altra profile stands for.
  *   NVRM_FAKE_FAIL     open, version, list, gpu_open, limit: make that step
  *                      fail, so callers' error paths run without hardware;
  *                      nogpu: list no GPU (a success with zero devices);
@@ -101,8 +105,11 @@ struct nvrm_gpu {
  * message about an unknown one. */
 #define NVRM_FAKE_PROFILES_MAX	16
 extern const unsigned nvrm_fake_profile_total;
+/* The profile a run without NVRM_FAKE_PROFILE uses: the first made-up one in a
+ * test build, none (an empty name: no GPU) in the installed library. */
+extern const char *const nvrm_fake_profile_default;
 
-extern fake_profile nvrm_fake_profiles[];
+extern const fake_profile *const nvrm_fake_profiles;
 extern int nvrm_fake_inject_monitor_on;
 extern unsigned nvrm_fake_inject_monitor_bits;
 extern uint32_t nvrm_fake_inject_engine;

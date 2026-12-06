@@ -164,7 +164,7 @@ fake_open(nvrm_backend **bep, char *err, size_t errlen)
 		return (NVRM_E_VERSION);
 	}
 	env = getenv("NVRM_FAKE_PROFILE");
-	p = env != NULL && env[0] != '\0' ? env : "discrete";
+	p = env != NULL && env[0] != '\0' ? env : nvrm_fake_profile_default;
 	while (*p != '\0') {
 		q = strchr(p, ',');
 		len = q != NULL ? (size_t)(q - p) : strlen(p);

@@ -664,8 +664,15 @@ and
 or
 .Dq fake .
 .It Ev NVRM_FAKE_PROFILE
-Comma list of fake GPUs:
-.Dq discrete ,
+Comma list of fake GPUs.
+The profiles are made-up test data, linked into test builds of the library
+only
+.Pq Ql make NVRM_FAKE_FIXTURES=tests/libnvrm/fixtures/nvrm_fake_profiles.c ;
+the installed library has none: it refuses every name, and without the
+variable the fake backend lists no GPU.
+A test build has
+.Dq discrete
+.Pq the default ,
 .Dq unified ,
 .Dq untabled ,
 .Dq unknown ,

@@ -78,7 +78,8 @@ libfiles() {
 	    -not -name nvrm-info.c | sort | sed "s|^\./|$1/|")
 }
 libsrc() {
-	libfiles "$1" | grep '\.c$'
+	libfiles "$1" | grep '\.c$' | grep -v '/nvrm_fake_profile_none\.c$'
+	printf '%s\n' "$T/fixtures/nvrm_fake_profiles.c"
 }
 libcopy() {
 	cp -R "$1/." "$2/" || return 1
@@ -117,7 +118,7 @@ expect_rc "base ld is LLD" $rc 0
 # ---- build ---------------------------------------------------------------
 O=$W/obj
 mkdir -p "$O/lib" "$O/info"
-(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM make >"$W/build-lib.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make >"$W/build-lib.log" 2>&1)
 rc=$?
 expect_rc "libnvrm builds (WARNS=3 -Werror)" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make >"$W/build-info.log" 2>&1)
@@ -127,6 +128,52 @@ expect_rc "nvrm-info builds, schema matches the library (drift check)" $rc 0
 readelf -p .comment "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q 'Linker: LLD'
 rc=$?
 expect_rc "libnvrm.so.1 was linked by LLD" $rc 0
+# The made-up fake profiles are test data: the build above links them from
+# tests/libnvrm/fixtures/, the build the install step uses does not, and the library
+# of that build holds none of their names, devices or ids.
+mkdir -p "$O/shipped"
+(cd "$L" && MAKEOBJDIR=$O/shipped OGKM=$OGKM make >"$W/build-shipped.log" 2>&1)
+rc=$?
+expect_rc "libnvrm builds without the fake profiles (the installed library)" $rc 0
+strings -a -n 3 "$O/shipped/libnvrm.so.1" >"$W/shipped.strings"
+nm "$O/shipped/libnvrm.so.1" >"$W/shipped.nm" 2>&1
+_names=$(sed -n 's/^[[:space:]]*\.name = "\([a-z0-9]*\)",.*/\1/p' "$T/fixtures/nvrm_fake_profiles.c")
+_n=$(printf '%s\n' $_names | wc -l | tr -d ' ')
+[ "$_n" -ge 7 ]
+rc=$?
+expect_rc "the fixture names the fake profiles ($_n found)" $rc 0
+_hit=0
+# a profile name that is also an ordinary string of the library ("unknown") is not a leak
+for _w in $_names; do
+	grep -qF "\"$_w\"" "$L"/*.c && continue
+	grep -Fxq "$_w" "$W/shipped.strings" && _hit=$((_hit + 1))
+done
+expect_rc "the installed library holds no fake profile name" $_hit 0
+sed -n 's/^[[:space:]]*\.\(device_name\|uuid\|vbios\) = "\(.*\)",.*/\2/p' "$T/fixtures/nvrm_fake_profiles.c" | sort -u >"$W/fixture.values"
+_hit=0
+while read -r _v; do grep -Fq "$_v" "$W/shipped.strings" && _hit=$((_hit + 1)); done <"$W/fixture.values"
+expect_rc "the installed library holds no fake device name, uuid or vbios" $_hit 0
+grep -qE ' [a-zA-Z] (mon_|classes_|profiles$)' "$W/shipped.nm"
+rc=$?
+expect_rc "the installed library has no profile table symbol" $rc 1
+LD_LIBRARY_PATH=$O/shipped NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete "$O/info/nvrm-info" >"$W/shipped.out" 2>&1
+rc=$?
+expect_rc "the installed library refuses a fake profile name" $rc 1
+grep -q 'unknown profile "discrete"' "$W/shipped.out"
+rc=$?
+expect_rc "the refusal names the profile" $rc 0
+LD_LIBRARY_PATH=$O/shipped NVRM_BACKEND=fake "$O/info/nvrm-info" --json >"$W/shipped.json" 2>&1
+rc=$?
+expect_rc "the fake backend of the installed library lists no GPU" $rc 0
+grep -q '"devices":\[\]\|"device_count":0' "$W/shipped.json"
+rc=$?
+expect_rc "the listing of the installed library says zero devices" $rc 0
+(cd "$L" && MAKEOBJDIR=$W/mo-fixinst NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make install DESTDIR=$W/fixinst >"$W/fixinst.log" 2>&1)
+rc=$?
+expect_rc "an install with the fake profiles named is refused" $rc 1
+grep -q 'carries no fake profile' "$W/fixinst.log"
+rc=$?
+expect_rc "the refusal says why" $rc 0
 INFO=$O/info/nvrm-info
 export LD_LIBRARY_PATH=$O/lib
 SCHEMA=$L/schema/nvrm-info-2.schema.json
@@ -2419,10 +2466,10 @@ D=$W/dest
 U=$(id -un); G=$(id -gn)
 OWN="LIBOWN=$U LIBGRP=$G SHLIBOWN=$U SHLIBGRP=$G SHAREOWN=$U SHAREGRP=$G MANOWN=$U MANGRP=$G BINOWN=$U BINGRP=$G INCOWN=$U INCGRP=$G FILESOWN=$U FILESGRP=$G DIROWN=$U DIRGRP=$G"
 mkdir -p "$D/usr/include/nvrm" "$D/usr/lib" "$D/usr/sbin" "$D/usr/share/nvrm/schema" "$D/usr/share/man/man3" "$D/usr/share/man/man7" "$D/usr/share/man/man8"
-(cd "$L" && MAKEOBJDIR=$O/lib make install DESTDIR=$D $OWN >"$W/inst1.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/shipped make install DESTDIR=$D $OWN >"$W/inst1.log" 2>&1)
 rc=$?
 expect_rc "libnvrm installs" $rc 0
-(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
+(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/shipped make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
 for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do

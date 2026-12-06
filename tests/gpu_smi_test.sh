@@ -58,7 +58,8 @@ fi
 # ---- build --------------------------------------------------------------
 mkdir -p "$W/lib" "$W/smi"
 (cd "$REPO/lib/libnvrm" && PATH=/usr/bin:/bin:$PATH MAKEOBJDIR="$W/lib" \
-    OGKM="$OGKM" make) >"$W/build-lib.log" 2>&1
+    OGKM="$OGKM" NVRM_FAKE_FIXTURES="$REPO/tests/libnvrm/fixtures/nvrm_fake_profiles.c" \
+    make) >"$W/build-lib.log" 2>&1
 rc=$?
 expect_rc "libnvrm builds" $rc 0
 if [ $rc -ne 0 ]; then sed -n 1,20p "$W/build-lib.log"; exit 1; fi
