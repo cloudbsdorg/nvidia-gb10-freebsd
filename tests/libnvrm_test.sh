@@ -416,7 +416,7 @@ expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc
 (cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem.c nvrm_rm_chan.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
 (cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs_tab.c)
@@ -536,8 +536,8 @@ mutant owner-flag-gmap nvrm_mem_obj.c '/^nvrm_mem_gmap_drop/,/^}/s/nvrm_owner_is
 mutant owner-flag-cpu nvrm_mem_obj.c '/^nvrm_mem_cmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
 mutant owner-flag-va nvrm_mem_va.c '/^nvrm_va_release/,/^}/s/r->b, nvrm_owner_is_me(\&cl->owner)/r->b, 1/' rm_mem_test
 mutant owner-flag-close nvrm_mem_client.c '/^nvrm_client_close/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
-mutant rm-free-owner nvrm_rm_mem.c '/^free_object/,/^}/s/if (!owner)/if (0)/' rm_mem_test
-mutant rm-unmap-local nvrm_rm_mem.c '/^rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
+mutant rm-free-owner nvrm_rm_mem_client.c '/^nvrm_rmm_free_object/,/^}/s/if (!owner)/if (0)/' rm_mem_test
+mutant rm-unmap-local nvrm_rm_mem_cpu.c '/^nvrm_rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
 mutant va-merge nvrm_va.c 's/prev->end == addr/0/' mem_test
 mutant attr-uncached nvrm_mem_attr.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
 mutant attr-arm64 nvrm_mem_attr.c 's/if (!host_arm64)/if (1)/' mem_test
@@ -555,28 +555,28 @@ mutant fake-exported nvrm_fake_mem.c 's/ || !o->exported//' mem_test
 mutant fake-spare-limit nvrm_fake_mem.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
 mutant fake-host-page nvrm_fake_mem.c 's/		align = host;/		;/' mem_test
 mutant fake-obj-leak nvrm_fake_mem.c '/^fk_mem_free/,/^}/s/		obj_unref(m->o);//' mem_test
-mutant rm-unmap-status nvrm_rm_mem.c 's/	return (p.status == NV_OK ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,$/	return (1 ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,/' rm_mem_test
-mutant rm-page-writeback nvrm_rm_mem.c 's/out->page_size = got;/out->page_size = a->page_size;/' rm_mem_test
-mutant wb-default nvrm_rm_mem.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_test
-mutant rm-import-page nvrm_rm_mem.c 's/ps->bytes = p.pageSize;/ps->bytes = 0;/' rm_mem_test
-mutant rm-import-no-query nvrm_rm_mem.c 's/if (st == NV_ERR_NOT_SUPPORTED)/if (0)/' rm_mem_test
-mutant rm-import-page-known nvrm_rm_mem.c 's/if (!page_size_known(ps->bytes))/if (0)/' rm_mem_test
+mutant rm-unmap-status nvrm_rm_mem_obj.c+nvrm_rm_mem_cpu.c 's/	return (p.status == NV_OK ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,$/	return (1 ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,/' rm_mem_test
+mutant rm-page-writeback nvrm_rm_mem_obj.c 's/out->page_size = got;/out->page_size = a->page_size;/' rm_mem_test
+mutant wb-default nvrm_rm_mem_obj.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_test
+mutant rm-import-page nvrm_rm_mem_surface.c 's/ps->bytes = p.pageSize;/ps->bytes = 0;/' rm_mem_test
+mutant rm-import-no-query nvrm_rm_mem_surface.c 's/if (st == NV_ERR_NOT_SUPPORTED)/if (0)/' rm_mem_test
+mutant rm-import-page-known nvrm_rm_mem_surface.c 's/if (!nvrm_rmm_page_size_known(ps->bytes))/if (0)/' rm_mem_test
 mutant chan-usermode-ctl nvrm_rm_chan.c 's/desc_open(c, NVRM_DESC_MAP, &c->usermode_fd/desc_open(c, NVRM_DESC_MAP_CTL, \&c->usermode_fd/' rm_mem_test
 mutant chan-no-name nvrm_rm_chan.c 's/snprintf(err, errlen, "%s: %s", what, detail);/snprintf(err, errlen, "%s", detail);/' rm_mem_test
 mutant chan-free-label nvrm_rm_chan.c 's/snprintf(what, sizeof(what), "free %s", name);/snprintf(what, sizeof(what), "unmap %s", name);/' rm_mem_test
-mutant rm-huge-import nvrm_rm_mem.c 's/		\*ps = 2097152;/		*ps = 536870912;/' rm_mem_test
-mutant rm-coherency nvrm_rm_mem.c 's/		return (NVRM_COH_WC);/		return (NVRM_COH_CACHED);/' rm_mem_test
-mutant rm-va-end nvrm_rm_mem.c 's/va->end = vp.vaSize;/va->end = vp.vaBase + vp.vaSize;/' rm_mem_test
-mutant rm-session-map nvrm_rm_mem.c 's/(allow_map ? 0 : SESSION_CPU_MAP)/0/' rm_mem_test
-mutant rm-snoop nvrm_rm_mem.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, _ENABLE) : DRF_DEF(OS46, _FLAGS, _CACHE_SNOOP, _ENABLE));/' rm_mem_test
-mutant rm-close-sweep nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
-mutant rm-alloc-unknown-page nvrm_rm_mem.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
-mutant rm-node nvrm_rm_mem.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
+mutant rm-huge-import nvrm_rm_mem_surface.c 's/		\*ps = 2097152;/		*ps = 536870912;/' rm_mem_test
+mutant rm-coherency nvrm_rm_mem_surface.c 's/		return (NVRM_COH_WC);/		return (NVRM_COH_CACHED);/' rm_mem_test
+mutant rm-va-end nvrm_rm_mem_client.c 's/va->end = vp.vaSize;/va->end = vp.vaBase + vp.vaSize;/' rm_mem_test
+mutant rm-session-map nvrm_rm_mem_client.c 's/(allow_map ? 0 : SESSION_CPU_MAP)/0/' rm_mem_test
+mutant rm-snoop nvrm_rm_mem_obj.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, _ENABLE) : DRF_DEF(OS46, _FLAGS, _CACHE_SNOOP, _ENABLE));/' rm_mem_test
+mutant rm-close-sweep nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
+mutant rm-alloc-unknown-page nvrm_rm_mem_obj.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
+mutant rm-node nvrm_rm_mem_client.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
 mutant fake-orphan-mark nvrm_fake_mem.c 's/			m->o->orphans++;/			(void)0;/' mem_test
 mutant fake-map-user nvrm_fake_mem.c 's/	return (g->wrapper == m->serial);/	return (g->o == m->o \&\& g->user == m->user);/' mem_test
 mutant fake-leak-count nvrm_fake_mem.c 's/	leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
-mutant rm-give-back nvrm_rm_mem.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
-mutant rm-writeback-text nvrm_rm_mem.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
+mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
+mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
 mutant rm-leak nvrm_rm.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
 # merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
 mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
@@ -660,7 +660,7 @@ mutant sem-import-cap nvrm_sem.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLO
 mutant event-open-null nvrm_event.c 's/if (evp == NULL)/if (0)/' sem_test
 mutant event-alive nvrm_event.c 's/return (ev != NULL \&\& nvrm_live_has(\&live_events, ev));/return (1);/' sem_test
 mutant event-dead-poll nvrm_event.c '/^nvrm_event_poll/,/^}/s/if (!event_alive(ev))/if (0)/' sem_test
-mutant rm-res-forget-unlist nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/res_unlink(r);//' rm_mem_test
+mutant rm-res-forget-unlist nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/nvrm_rmm_res_unlink(r);//' rm_mem_test
 mutant chan-defer-mem-walk nvrm_chan.c '/^defer_release/,/^}/s/\*pp != NULL \&\& \*pp != m/*pp != m/' chan_test
 mutant chan-defer-res-walk nvrm_chan.c '/^defer_release/,/^}/s/\*rp != NULL \&\& (\*rp)->va != ch->ring_va/(*rp)->va != ch->ring_va/' chan_test
 mutant sem-slot-va nvrm_sem.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
