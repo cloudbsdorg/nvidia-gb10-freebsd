@@ -687,12 +687,97 @@ sysctl dev.nvidia.0.uuid dev.nvidia.0.pci_bus_id
 list, the meaning of the `*_available` flags and what a read returns before the GPU is
 initialized are in `nvidia(4)`.
 
+## Display ownership: the seat daemon
+
+**The problem.** `/dev/nvidia-modeset` used to be mode 0666, and NVKMS's grab path
+(`GrabModesetOwnership()` in the modeset core) asked nobody who was asking. Any local
+user, over ssh as well, could take modeset ownership and put a fake greeter on the
+screen: before the greeter started, on every VT switch and after a compositor crash.
+
+**The rule: the display belongs to the seat.**
+
+- `nvidia-modeset.ko` creates `/dev/nvidia-modeset` **0660**, owner `root:video`, like the
+  other RM nodes (the group policy, below): the group decides who may open it. The seat
+  check is on top of that: a user of the `video` group who is not the seat owner and holds
+  no grant may open the node and is still refused the display.
+- The seat daemon keeps that file open and stays the owner of the display. It grants the
+  display to the session user when a session starts and revokes the grant when the
+  session ends. Opening the node is the group's business; taking the
+  display is the grant's: the seat daemon passes its open file to the session, and
+  ownership is decided by the caller's credential, never by who opened the file. The greeter is a session too: the seat
+  daemon grants the display to the greeter before anybody logs in, and to the user when
+  the user session starts.
+- A user-space client may take modeset ownership only while the grant names its
+  credential: the session user's uid, and optionally a gid (matched against the caller's primary group). The check sits in the grab
+  path, before any ownership changes, so a client that may not have the display cannot
+  make the console owner ([`docs/CONSOLE-SHARING.md`](docs/CONSOLE-SHARING.md)) give it
+  up either.
+- The credential is the one of the caller, not the one of the file. The seat daemon passes
+  its open file to the session, the session may pass it on, and a file that reaches a
+  stranger gives them nothing.
+- The kernel-space clients (the console owner and the native DRM module) are always
+  allowed.
+
+Before a session, between two sessions and after one, no user-space client may take the
+display (root, the seat daemon, always may; a caller inside a jail never does): it belongs to the seat daemon or to the firmware console. Without a seat daemon
+the display stays with the firmware console. That is the fail-closed side of the rule.
+
+**The seat daemon's side.** It changes the grant with the seat control ioctl on the node,
+which only root may use:
+
+```c
+struct NvKmsCbsdSeatParams {
+    NvU32 op;      /* NVKMS_CBSD_SEAT_GRANT or NVKMS_CBSD_SEAT_REVOKE */
+    NvU32 uid;     /* the user id to grant the display to */
+    NvU32 gid;     /* the group id, when NVKMS_CBSD_SEAT_HAS_GID is set */
+    NvU32 flags;   /* NVKMS_CBSD_SEAT_HAS_GID */
+};
+```
+
+The request is `NVKMS_IOCTL_CBSD_SEAT`, defined with `struct NvKmsCbsdSeatParams` in
+`nvkms-ioctl.h` of the modeset sources. It fails with `EINVAL` when the user id is above
+`0x7fffffff` (which includes -1, "nobody as no user"; the user `nobody`, uid 65534, may be
+granted), when `NVKMS_CBSD_SEAT_HAS_GID` is set and the group id is above `0x7fffffff`,
+when the operation is unknown, or when the parameter size is not that of the struct; an
+ioctl from anybody but root fails with `EPERM`. The grant stays until it is revoked, so the
+seat daemon revokes it when the session ends and calls `revoke(2)` on the file it handed
+to the session: a file that is still open keeps working for its holder. `revoke(2)`
+invalidates every open of the node, the seat daemon's own included, so the daemon reopens
+`/dev/nvidia-modeset` afterwards. The revoke operation of the ioctl ends the grant; it does
+not take the display from a client that already owns it, which ends with its file.
+
+**When a client is refused.** A refused grab looks like "somebody already owns the
+display" to the client. The module logs `display grab refused for uid N`, at most once a
+second; check `hw.nvidiamodeset.seat_granted` and `hw.nvidiamodeset.seat_grant_uid`: the
+seat daemon has not granted the display to that user.
+
+**What the operator sees.** The policy in force is reported by the sysctls:
+
+```sh
+sysctl hw.nvidiamodeset.seat_policy hw.nvidiamodeset.seat_granted
+sysctl hw.nvidiamodeset.seat_grant_uid hw.nvidiamodeset.seat_grant_gid
+```
+
+`seat_granted` is 1 while a grant is in force, `seat_grant_uid` and `seat_grant_gid` are
+the credential the display was granted to (-1 when there is none), and `seat_policy` names
+the policy. `nvidia(4)` has the section.
+
+**Tests.** `tests/seat_policy_test.sh` compiles the real glue
+(`src/gb10-seat/nv_seat_glue.h` and the pure policy `src/gb10-seat/nv_seat_policy.h`) in
+userland against fakes of the kernel and drives the three states of a seat (before a
+session, during one, after it), with mutants that must fail.
+`tests/seat_owner_patch_test.sh` applies the patches to the pinned sources and holds
+them to the contract: the seat patch leaves the node to the group policy (0660 root:video), the grab path asks the OS layer before the
+console owner yields, both copies of the OS interface header declare the same hook, and
+the seat ioctl is dispatched with the caller's uid.
+
 ## GPU access, and the memory of the GPU
 
 **The nodes.** `/dev/nvidiactl`, one `/dev/nvidiaN` per GPU and
 `/dev/nvidia-modeset` are owned by `root` and by one group, the `video` group
 by default, and their mode is `0660`. A user outside that group cannot open
-them. The group is read when the driver loads, from the loader tunable
+them. `/dev/nvidia-modeset` has one more check: taking the display needs the seat
+daemon's grant ([Display ownership](#display-ownership-the-seat-daemon)). The group is read when the driver loads, from the loader tunable
 `hw.nvidia.gpu_gid`.
 
 **Who may use a GPU.** Opening a node is not enough: the driver decides,
@@ -947,6 +1032,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip |
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
+| `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display) and `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |

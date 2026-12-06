@@ -1292,3 +1292,85 @@ claims a fake success; both were red for the reviewed reason.
 
 ## 2026-12-06T04:26:36Z #2455 fix pass on slice 1 (on top of 82ebd78; the orchestrator pushes)
 - Done: unknown_generation refusal (fail closed), unnamed candidates take no part in binding, fdopen failure closes fd and reaps child, warnings calloc failure -> ENOMEM run error, fault_test.c (seams, MAX bounds, no pciconf), fake_low serves what fake errs on, man page No-/--act fixed. Suite 175 ok. Next: gate (2 rounds max), commit, report sha; the orchestrator posts Track and pushes.
+## 2026-11-26 03:00Z #2375 display ownership by the seat daemon
+- Worktree wt-2375-modeset-owner, branch from origin/main 4cd016d. Not committed; staged for the manager.
+- The hole: /dev/nvidia-modeset was 0666 and GrabModesetOwnership() asked nobody, so any local user (over ssh
+  too) could take the display before the greeter started, on every VT switch and after a compositor crash.
+- The rule: the display belongs to the seat. The node is 0600 root:wheel, the seat daemon keeps it open and
+  stays the owner, and it grants the display to the session user while a session runs. A user-space client may
+  take modeset ownership only while the grant names its credential; the check sits in the grab path, before the
+  console owner of #2448 yields. The credential is the caller's, not the file's, so a file handed on gives nobody
+  anything. Kernel-space clients (the console owner, the native DRM module) are always allowed.
+- Files: src/gb10-seat/nv_seat_policy.h (the pure rule) and nv_seat_glue.h (the state, the seat ioctl, the
+  sysctls); patches/patch-nvidia-modeset_nvkms-ioctl.h (new), the regenerated
+  patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c (0600 node, the ioctl, the hook, the sysctls) and
+  patches/patch-nvidia-modeset_nvidia-modeset-os-interface.h (the hook), and
+  patches/ogkm/patch-zz-2375-seat-owner_src_nvidia-modeset_os-interface_include_nvidia-modeset-os-interface.h
+  (the hook in the core's copy of the header). The grab check went into the existing
+  patches/ogkm/patch-src_nvidia-modeset_src_nvkms.c: the build-rmcore test builds one pre-image per patched
+  file, so two patches on one file would break it.
+- The seat leaves live in the context of the version sysctls (hw.nvidiamodeset): one context owns the node and
+  every leaf under it, and two contexts sharing a node panic at unload (sysctl_ctx_free removes the node with
+  children still under it).
+- Tests: tests/seat_policy_test.sh (the real glue in userland against fakes, three states of a seat, 21 mutants)
+  and tests/seat_owner_patch_test.sh (the patched sources hold the contract, 10 mutants).
+- Build: the modeset core and nvidia-modeset.ko build clean with the base LLD (Linker: LLD 21.1.8).
+- Next: the gate rounds, the commit, the push, the PR.
+
+## 2026-12-06 04:05Z landing #2375 (agent, brief 2375-land-modeset-owner)
+- Path chosen (cannot lose work): commit the staged work on the branch first, then `git merge --no-ff origin/main`
+  and union-resolve JOURNAL/PROVENANCE/README/man. Nothing reverted, stashed or deleted.
+- Tests on the branch before the merge: seat_policy_test 23 ok lines/0 fail (21 mutants + 3 glue pins), seat_owner_patch_test
+  11 checks/10 mutants, version_sysctl_test pass (375+96 checks, 12 mutants), prepare-tree_test 15/0, build-rmcore_test 23/0,
+  console_owner_patch_test 42/0, manpages_test 8/0. mandoc -T lint -W warning man/nvidia.4 clean.
+- Build: build-rmcore --core=nvidia-modeset (aarch64) + nvidia-modeset.ko with LD=/usr/bin/ld.lld, "Linker: LLD 21.1.8".
+- Resume: gate (REVIEW_RUN_TAG=2375-land) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 1 stopped: cpd could not lex patches/patch-nvidia-modeset_nvkms-ioctl.h (apostrophe in a trailing context line); regenerated the patch with 2 context lines, same changes. Rerun gate (tag 2375-land-2).
+- Gate 2 still failed cpd (open /*! comment in the trailing context); hunk rewritten so contexts are closed, verified with pmd cpd. Gate 3 tag 2375-land-3.
+- Gate 3 (tag 2375-land-3, scanners clean, cpd clean) gave FINDINGS, all taken: docs said the daemon never gives the node
+  but also hands its file on (reworded); EINVAL cases listed; request name and header named; the "nobody" wording fixed;
+  revoke(2) wording; a refused grab is logged (ppsratecheck, once a second) with a troubleshooting paragraph; gids above
+  NV_SEAT_ID_MAX are refused like uids (named constant, negative tests and mutants added). Module rebuilt with LLD.
+- Resume: gate 4 (tag 2375-land-4) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 4: lizard length on tests/data/nvidia_seat_harness.c main; split into check_malformed_grants and check_group_grant_and_revoke. Gate 5 tag 2375-land-5.
+- Gate 5 (reviewed the harness mid-fix) FINDINGS taken: memset sizeof(*p); failure counter counted twice; the seat lock was
+  a spin mutex used with mtx_lock (now MTX_DEF; the fake mutex aborts on the mismatch); lock and policy now exist before
+  make_dev (nv_seat_init) and are destroyed at unload (nv_seat_exit); the untested own-node fallback is gone (no version
+  node, no seat leaves); a jailed root counts as a stranger in the ioctl and the grab check; docs: primary group, revoke(2)
+  invalidates the daemon's own open so it reopens, and the revoke operation does not evict a current owner.
+- Review-open (not done): REVOKE does not drop a user-space modeset owner already holding the display (needs a core hook
+  like the console owner's drop); supplementary groups are not consulted (primary group only, documented).
+- Resume: gate 6 (tag 2375-land-6) -> commit -> merge origin/main -> gate the merge -> report. Do not push.
+- Gate 6 FINDINGS taken: a jailed caller matched a gid grant (the policy now refuses uid NONE, which the OS layer passes for a
+  jailed credential; harness case and mutant added); docs say root always may and a jailed caller never does.
+- Review-open stays: REVOKE does not evict a user-space owner already holding the display (needs a core drop hook);
+  the kernel glue (jail mapping, NULL cred, rate-limited log) is checked by source pins only, no kernel runtime test.
+- Resume: gate 7 (tag 2375-land-7) -> commit with Review-open lines -> merge origin/main -> gate the merge -> report.
+- Gate 7 FINDINGS: new one taken (a failed load now calls nv_seat_exit; pinned, mutant added). The rest is Review-open:
+  REVOKE does not evict a user-space owner; the jail mapping is written twice (ioctl and grab); kernel glue is source-pinned only.
+- Resume: gate 8 (tag 2375-land-8), commit, merge origin/main, gate the merge, report.
+
+## 2026-12-06 04:40Z #2375 merged with origin/main (agent, brief 2375-land-modeset-owner)
+- Branch commit e6ca054 (gate 8 receipt, Review-open lines in the message). Then `git merge --no-ff origin/main`:
+  JOURNAL, PROVENANCE, README and man/nvidia.4 were append conflicts and are resolved as the union (main's entries first,
+  ours last; PROVENANCE keeps main's document and ours as a second one).
+- A real conflict in intent: main's patch-zzz-2376 (group policy) made /dev/nvidia-modeset 0660 owned by the video group;
+  the seat rule needs 0600 root:wheel. The seat rule wins: patch-zzz-2376 keeps only its include hunk and no longer makes
+  the node; tests/gpu_access_test.sh now expects the seat node; README and nvidia(4) say /dev/nvidia-modeset is not a group
+  node. The owner decides whether a video-group modeset node is wanted back (it would need the seat check to stay).
+- Tests after the merge: seat_policy, seat_owner_patch (17), prepare-tree 15/0, build-rmcore 23/0, console_owner_patch 42/0,
+  manpages 8/0, version_sysctl, gpu_access, arch_floor, devd_rule pass. cuda_native_toolchain 1 failed (same as main),
+  gb10smmu 2 failed (same as main), libcuda 1 and libcudart 2 failed (userland libs, not touched, not compared with main).
+- Resume: gate the merge commit (tag 2375-land-m), commit it, report. Do not push.
+
+## 2026-12-06 #2375 modeset node back to 0660 root:video (Mark's card, via the coordinator)
+- Decision: /dev/nvidia-modeset stays 0660 group video as #2376 made it. The seat patch no longer narrows the node (its
+  make_dev line is context again); patch-zzz-2376 has its modeset hunk back (written against the tree after the seat patch).
+  The seat grant and grab check stay on top: a video-group user who is not root and holds no grant opens the node and is refused
+  the display (harness case with gid 44). README, nvidia(4), rc.d/nvidia_linux and the source comments say 0660 video plus the seat check.
+- Tests: gpu_access_test expects the nvga mode/group again; seat_owner_patch_test pins that the seat patch does not make the
+  node 0600 (mutant added); both were red before the patch change. Suites rerun green, nvidia-modeset.ko rebuilt with LLD 21.1.8.
+- Resume: gate (2 rounds max), commit, push origin agent/2375-modeset-owner; if the hook refuses, report and stop.
+- Gate 1 of this change: harness gid-44 case now in all three states; gpu_access_test fails (not skips) when the modeset patch is
+  missing. Review-open: other nvkms ioctls reachable by a video-group user without a grant are not audited here; the 0660 claim
+  repeats in several docs.

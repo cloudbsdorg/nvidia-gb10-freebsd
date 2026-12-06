@@ -1,14 +1,20 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -36,6 +36,7 @@
- #include "nvkms.h"
+@@ -27,4 +27,6 @@
+ #include <sys/file.h>
+ #include <sys/proc.h>
++#include <sys/jail.h>
++#include <sys/ucred.h>
+ #include <sys/stack.h>
+ #include <sys/sysproto.h>
+@@ -37,4 +39,6 @@
  #include "nv-modeset-interface.h"
  #include "nv-kthread-q.h"
++#include "nv_seat_glue.h"
 +#include "nv_version_sysctl.h"
  
  #include "nv-retpoline.h"
- 
-@@ -55,4 +56,11 @@
+@@ -55,4 +59,11 @@
      #include "machine/../linux32/linux.h"
      #include "machine/../linux32/linux32_proto.h"
 +  #elif defined(NVCPU_AARCH64)
@@ -20,25 +26,124 @@
 +    #include <arm64/linux/linux_proto.h>
    #endif
    #include <compat/linux/linux_ioctl.h>
-@@ -1353,7 +1361,8 @@
+@@ -1105,4 +1116,27 @@
+     nr = cmd & 0xFF;
  
++    /*
++     * CloudBSD (Track #2375): the seat control ioctl.  It says who may
++     * take the display, so it is the seat daemon's alone; the seat glue
++     * refuses it for anybody else.
++     */
++    if (nr == NVKMS_IOCTL_CBSD_SEAT_CMD) {
++        if (size != sizeof(struct NvKmsCbsdSeatParams)) {
++            return EINVAL;
++        }
++
++        if (curthread->td_ucred == NULL) {
++            return EPERM;
++        }
++
++        /*
++         * A root inside a jail is not the seat daemon: a jailed
++         * credential is passed as no user at all.
++         */
++        return nv_seat_ioctl((struct NvKmsCbsdSeatParams *)data,
++                             jailed(curthread->td_ucred) ? NV_SEAT_UID_NONE :
++                             (unsigned int)curthread->td_ucred->cr_uid);
++    }
++
+     /* The only supported ioctl is NVKMS_IOCTL_CMD. */
+ 
+@@ -1120,4 +1154,50 @@
+ }
+ 
++/*
++ * CloudBSD (Track #2375): may this client take modeset ownership?
++ *
++ * The credential is the one of the caller, not the one of the file: the
++ * seat daemon hands its file to the session, and the session may hand it
++ * on.  A file that reaches somebody else must not give them the display.
++ *
++ * A kernel-space client (the console owner of Track #2448 and the native
++ * DRM module) asks from a kernel thread now and then, and has no
++ * credential of its own; it is always allowed.
++ */
++static struct timeval nv_seat_denied_last;
++static int nv_seat_denied_pps;
++
++NvBool
++nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient)
++{
++    struct ucred *cred = curthread->td_ucred;
++    unsigned int uid = 0, gid = 0;
++
++    if (!isKernelClient) {
++        if (cred == NULL) {
++            return NV_FALSE;
++        }
++
++        /* A root inside a jail is no better than a stranger. */
++        uid = jailed(cred) ? NV_SEAT_UID_NONE : (unsigned int)cred->cr_uid;
++        gid = (unsigned int)cred->cr_gid;
++    }
++
++    if (nv_seat_grab_allowed(isKernelClient ? 1 : 0, uid, gid)) {
++        return NV_TRUE;
++    }
++
++    /*
++     * A refusal looks like "somebody already owns the display" to the
++     * client, so say why, at most once a second.
++     */
++    if (ppsratecheck(&nv_seat_denied_last, &nv_seat_denied_pps, 1)) {
++        printf("nvidia-modeset: display grab refused for uid %u: the seat "
++               "daemon has not granted it the display "
++               "(see hw.nvidiamodeset.seat_granted)\n", uid);
++    }
++    return NV_FALSE;
++}
++
+ static int nvkms_open(
+     struct cdev *dev,
+@@ -1324,12 +1404,23 @@
+         mtx_init(&nvkms_timers.lock, "nvidia-modeset timer lock", NULL, MTX_SPIN);
+ 
++        /*
++         * CloudBSD (Track #2375): the node is 0660 root:video (the group
++         * policy patch sets that, after this one).  The seat daemon keeps
++         * its file open and stays the owner of the display; a user of the
++         * video group may open the node, but the grab path refuses anybody
++         * the seat daemon has not granted the display to.
++         * The seat lock and policy exist before the node can be opened.
++         */
++        nv_seat_init();
++
+         nvkms_dev = make_dev(&nvkms_cdevsw,
+                              NVKMS_CDEV_MINOR,
+                              UID_ROOT, GID_WHEEL, 0666,
+                              "nvidia-modeset");
+ 
+         if (nvkms_dev == NULL) {
+             nv_kthread_q_stop(&nvkms_kthread_q);
+             sx_destroy(&nvkms_module.lock);
+             mtx_destroy(&nvkms_timers.lock);
++            nv_seat_exit();
+             sx_destroy(&nvkms_lock);
+@@ -1354,4 +1445,6 @@
          nvkms_linux_compat_load();
  
--        return 0;
 +        nv_version_sysctl_modeset_init(NV_VERSION_STRING);
-+        return 0;
++        nv_seat_sysctl_init();
+         return 0;
  
-     case MOD_QUIESCE:
-         if (!nvkms_module_loaded) {
-@@ -1436,6 +1445,7 @@
-         sx_destroy(&nvkms_lock);
+@@ -1437,4 +1530,6 @@
  
          nvkms_free_rm();
++        nv_seat_exit();
 +        nv_version_sysctl_modeset_exit();
          return 0;
  
-     default:
-@@ -1457,5 +1467,6 @@
+@@ -1457,5 +1552,6 @@
                 SI_ORDER_ANY);               /* initialization order */
  
 -MODULE_VERSION(nvidia_modeset, 1);
@@ -46,7 +151,7 @@
 +MODULE_VERSION(nvidia_modeset, 3);
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
-@@ -1464,8 +1475,15 @@
+@@ -1464,8 +1560,15 @@
  
  #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
 +#if defined(NVCPU_AARCH64)
