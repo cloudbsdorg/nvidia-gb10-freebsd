@@ -202,7 +202,7 @@ Round 1: scanners clean after lizard/cpd fixes; five Opus voices, all FINDINGS. 
 
 ## 2026-11-22 libnvrm S1 combined merge-review fix commit (Opus A R1-R6, Opus B 1-10), branch agent/2378-libnvrm-s1 on 890b9b8
 Both merge reviews: MERGE AFTER FIXES. One fix commit, its own 2-round budget. Tagged by consequence, all DEFECT (fixed with a test and a plant):
-- DEFECT (A R1, B 9) Ada cls_copy 0xC7B5 (table), tested; the family_has_no_class reason stays for a table row with a 0 class (tested with a custom row).
+- DEFECT (A R1, B 9) AD10x cls_copy 0xC7B5 (table), tested; the family_has_no_class reason stays for a table row with a 0 class (tested with a custom row).
 - DEFECT (A R2) boot script compares VRAM and SM with BOOT_EXPECT_VRAM_BYTES / BOOT_EXPECT_SM (both required) and bar1_size with a memory BAR of the device in pciconf -lvb; zero GPUs is a FAIL. Stand-ins BOOT_PCICONF / BOOT_SYSCTL (with BOOT_ALLOW_FAKE only). Cases B and C of Opus A now live in tests/libnvrm_test.sh.
 - DEFECT (A R3) Linux ABI = exact ^(linux|linux64|linux_common)\.ko$ plus an answering compat.linux.osrelease; linuxkpi* never. The test BE must set linux_enable="NO" (documented in the script).
 - DEFECT (A R4) the kldstat test needs the file to exist, to name kernel, and to lack the stub; a plant script writing kldstat.log fails it.
@@ -215,7 +215,7 @@ Both merge reviews: MERGE AFTER FIXES. One fix commit, its own 2-round budget. T
 - DEFECT (B 7) rm_gpu_id labelled rm; every source label pinned in core_test (a new field needs a row).
 - DEFECT (B 8) zero GPUs is OK: library returns NVRM_OK with count 0, nvrm-info exit 0 with devices [], schema minItems 0, text mode says "no GPU is attached"; NVRM_E_NODEV stays defined, never returned. No backend stays an error.
 - DEFECT (B 10) nvrm(3) STABILITY, Version.map and nvrm.h: NVRM_1.0 provisional until the first package release.
-Evidence (red at 890b9b8, green here): Opus A's boot cases B (false pass) and C (false fail) and Opus B's probes (cap rename passes the suite, zero GPUs exit 1, rm_gpu_id source os) are all red at 890b9b8 and clean on this tree; the same cases now run inside tests/libnvrm_test.sh (boot script, doctored report; linuxkpi; kld-late; sysctl-broken). Every fix has mutants in that suite's mutant table (ada-copy, unknown-gpfifo, unknown-copy, cap-name-1, member-after-caps, source-rm-gpu-id, registry-once, fork-guard, fork-generation, nogpu-error, cap-rights, opts-null, ...) and plants for the shell-level checks (ids plants, doc_plant, minor_plant, the kldstat plant); Opus B's 26 mutants and Opus A's plants run against the final tree outside the repository (the hand-back lists them).
+Evidence (red at 890b9b8, green here): Opus A's boot cases B (false pass) and C (false fail) and Opus B's probes (cap rename passes the suite, zero GPUs exit 1, rm_gpu_id source os) are all red at 890b9b8 and clean on this tree; the same cases now run inside tests/libnvrm_test.sh (boot script, doctored report; linuxkpi; kld-late; sysctl-broken). Every fix has mutants in that suite's mutant table (ad10x-copy, unknown-gpfifo, unknown-copy, cap-name-1, member-after-caps, source-rm-gpu-id, registry-once, fork-guard, fork-generation, nogpu-error, cap-rights, opts-null, ...) and plants for the shell-level checks (ids plants, doc_plant, minor_plant, the kldstat plant); Opus B's 26 mutants and Opus A's plants run against the final tree outside the repository (the hand-back lists them).
 Gate: round 1 receipt 540b18e5 (24 findings, 23 accepted, quality.7 rejected with the measurement that LIBADD adds nothing out of tree); one round-2 attempt was REFUSED (a voice skipped a ruling: no receipt) and its new findings were fixed before the counted round 2: ids numbering single definition and --emit round trip, per-line minors and --frozen against the parent commit's baseline, race precondition counted, fork generation (pid reuse) with a getpid seam, fake backend limited to one thread, boot FAILs say what to do, the mapping sentence says what this version cannot do. NVRM_FAKE_FAIL=nogpu stays (Opus B named it as the contract).
 
 ## 2026-11-21T04:13:44Z (#2373 sec)
@@ -416,7 +416,7 @@ Test: 161 passed, 0 failed, 0 skipped. Next: gate rounds 1 and 2, then commit.
 ## 2026-11-22T13:36Z after the ZFS panic and reboot (about 13:24Z)
 Both Kimi rounds died. Nothing was lost: the staged work of round B pass 4 is intact; items 1-10 were done and item 11 was half done (181 passed, 1 failed).
 Resumed with ~/work/gb10/briefs/2425-c1.1-r3e-resume.md (items 11-15). Commit 3b is still uncommitted. Its gate round 1 receipt fa052367 is spent; round 2 comes after this pass.
-C1.4a pass 3 is resumed in wt-cuda-c14a with ~/work/gb10/briefs/2428-c1.4a-r1d-resume.md. Its gate round 1 receipt 5ec434ec is spent.
+C1.4a pass 3 is resumed in the worktree with 2428-c1.4a-r1d-resume.md. Its gate round 1 receipt 5ec434ec is spent.
 # Journal native CUDA C1.4a (Track #2428), branch agent/2428-libcuda-api, worktree wt-cuda-c14a
 
 ## 2026-11-22T12:50Z round 1 (Kimi k3.1-pro in opencode)
@@ -428,7 +428,7 @@ Contents:
 - cuda-native-info with --json, --jsonl and --schema;
 - man pages libcuda(3) and cuda-native-info(1);
 - tests/libcuda_test.sh: 84 checks green, red first.
-Brief: ~/work/gb10/briefs/2428-c1.4a-r1-libcuda-api.md. Report: ~/work/gb10/tmp/2428-r1/ROUND-REPORT.md.
+Brief: 2428-c1.4a-r1-libcuda-api.md. Report: 2428-r1/ROUND-REPORT.md.
 Orchestrator finding: tests/libcuda/schema_validate.py duplicates tests/libnvrm/schema_validate.py; the brief said to reuse it.
 Next: gate rounds 1 and 2, commit, push.
 
@@ -457,6 +457,62 @@ Work in this commit:
 - Usage and man page fixes.
 - The README status row for native CUDA.
 Test: 219 passed. Next: rebase onto main, then gate rounds 1 and 2.
+## 2026-11-22T17:05Z C1.4a round 2 (Kimi k3.1-pro; the run hit its time limit right after it finished)
+All 12 items of the round are done.
+- cuGetProcAddress_v2 accepts a NULL symbolStatus.
+- A repeated device in CUDA_VISIBLE_DEVICES ends the list.
+- The cudaNative* queries make the library the only place that decides backend and profile defaults.
+- The per-entry introduction versions are removed; everything exported is documented as available at 13000.
+- Version.map is the only export list.
+- No process labels remain in sources or in cuda.h.
+- An empty system keeps success, because the public cuInit reference lists no NO_DEVICE return.
+- CLI messages are clearer, and -h is documented.
+Test: 151 checks green.
+pgrep -l shutdown showed a stub process from another agent's prime-kit test, not from this work (see the handback).
+Next: rebase onto main, then gate round 1.
+
+## 2026-11-22T17:25Z STOPPED: no opencode model left
+The model gateway has no kimi-k3.1-pro left: it has hit its monthly usage limit at Ollama (the gateway says "reached your monthly usage limit"). kimi-k3 and kimi-k2.7-code close the socket. Pass 2 of round 2 made no change.
+The review panel also runs on Kimi, so the gate cannot run either.
+State:
+- The C1.4a round 2 work is staged on main ea70019 and uncommitted.
+- Gate round 1 is receipt 5ad4fa69. Its findings are in obj/tmp/REVIEW-R2-1.md.
+- The brief for the next pass is 2428-c1.4a-r2d-resume.md.
+Resume:
+1. Run that pass on any available opencode model (or Sonnet/Haiku if the orchestrator allows).
+2. Gate round 2 with answers to 5ad4fa69.
+3. Commit with the Gate line, open a PR and merge it.
+
+## 2026-11-23T01:00Z checkpoint for the amp001 test boot (manager agent)
+Pass 3 of round 2 (2428-c1.4a-r2c-fixes.md, opencode MiniMax, own XDG_DATA_HOME obj/xdg-c14a-r2c) was STOPPED about 30 minutes in, for the queued test boot. Its edits so far are in the working tree, unstaged (cuda.h, Version.map, cuda-native-info.c, cuda_backend.c, cuda_fake.c, cuda_internal.h, cuda_registry.c, the schema). No report was written yet. Snapshot: snap-20261123T0100Z/c14a-staged.patch and snap-20261123T0100Z/c14a-unstaged.patch.
+Gate: round 1 5ad4fa69 spent; round 2 not run.
+Resume: rerun the pass with 2428-c1.4a-r2d-resume.md (keep the edits; finish the six findings; write 2428-r2c/ROUND-REPORT-3.md), review every line, full tests/ suite with main merged, answers file to 5ad4fa69, gate round 2, commit, push, PR.
+
+## 2026-11-23T02:45Z round 2 pass 3 finished (opencode MiniMax): the gate review's findings
+Finished the six findings of REVIEW-R2-1.md on top of the interrupted run's edits. Those edits did not compile: `visible_append()` took a `const cuda_device *` while the visible array holds `cuda_device *`; the parameter is now non-const. The attempts before the last one died with SseEventTooLarge from 22 GB of opencode state in obj/.
+What changed: the 65-entry test now asks for 65 fake devices and 65 valid visible indices, so it reaches the visible-list overflow return again, and a mutant that deletes that return is killed; the CLI takes the provider and profile lists from the library's `cudaNative*` queries only; the help prints a copyable profile list and the repeated-device rule; the visibility value is reported as `visibility_filter`, escaped in the text report and in JSON; one Version.map parser (`lib/libcuda/version_map.awk`) feeds both the man links and the proc table; the manual no longer calls the native queries process-independent; every finding of gate round 1 (5ad4fa69) is addressed.
+Suite: `sh tests/libcuda_test.sh` -> 176 checks passed, 0 failed (151 before this round).
+Report: 2428-r2c/ROUND-REPORT-3.md.
+Next: gate round 2 with answers to 5ad4fa69, commit, merge main, full tests/, PR.
+
+## 2026-11-23T05:25Z C1.4a round 3 (opencode MiniMax): the review-open items of the round-2 commit
+The ten review-open items of the round-2 commit are closed, each one with a check that was red first:
+- the generated proc-address table is a prerequisite of every object flavour of cuda_core, and the recipe generates it instead of a variable that folded its newlines;
+- the environment values in the diagnostics go through the one escaping helper, which now has a bounded buffer form;
+- the six undocumented cudaNative* exports have a synopsis line and a description, and the manual says they resolve through cuGetProcAddress;
+- the library exports cudaNativeProviderTakesFakeProfiles, the CLI asks the library instead of comparing provider names, and a check ties the schema's backend enum to the provider list the library reports;
+- the proc-table version rule is written by hand in the library, not in the Version.map parser;
+- the test's field-based oracle is one shell function now, called from both places;
+- the 64-device limit is documented, it applies with a filter and without one, and the CLI names it when the initialization fails with an invalid value;
+- the registry's release-store is gone: the state transition happens in cuInit only, so the store was dead;
+- the unknown-profile diagnostic joins the choices with ", ", and the help rows line up in one column;
+- this journal's C1.4a entries name their artifacts by file name and hold no home path and no gateway account.
+Chronology of this round: the first pass (03:56Z) had the ten items closed, but the model window closed before the report was written (the 04:06Z checkpoint below); the round was resumed with 2428-c1.4a-r3b-resume.md and finished at 05:25Z. The resumed pass added the checks the interruption had not left in place: the check that the once body of the registry holds no release-store, the one shell function for the field-based Version.map oracle, and the merged journal entries.
+Every item was red first: the implementation was put back into its pre-fix state while the new check stayed, and the check failed.
+Brief: 2428-c1.4a-r3-review-open.md. Resume: 2428-c1.4a-r3b-resume.md.
+Suite: `sh tests/libcuda_test.sh` -> 207 checks passed, 0 failed (201 at the 03:56Z checkpoint, 176 before this round).
+Report: 2428-r3/ROUND-REPORT-4.md.
+Next: gate round 2 with answers to the review, commit, push, PR.
 
 ## 2026-11-22 (native-tools test-boot kit, agent/native-tools-testboot, #2362): PAUSED after the survey, no kit code written; resume at Next 1
 Brief (Mark): "we have native tooling, we need native test results, not going through linux". A one-shot test-boot kit
@@ -474,7 +530,7 @@ Layout and names:
 - BE nvidia-native-tools-test-YYYYMMDD-N, N from -n (default 1). A clashing name is refused with a message that names the
   existing BE and the next free N.
 - the rc one-shot (root) writes to /var/db/nvidia-native-tools-test/<stamp>/ in the BE and copies the run to the copy-out
-  directory, a make-be.sh option whose default is /home/mlapointe/work/gb10/logs/native-tools-testboot (the home dataset
+  directory, a make-be.sh option whose default is GB10_WORK/logs/native-tools-testboot (the home dataset
   survives the return). check-be.sh fails when that directory is on the BE dataset (zfs list -H -o name for the path
   equals the BE dataset or lies below it).
 - shared pieces of the model kit (dead-man, rc skeleton, gpu-detect.sh, testboot-return) are vendored with a sha256 pin
@@ -613,7 +669,7 @@ STATUS, hand back.
 - 2026-11-22T21:40Z A6 on main 44617da (PR 15 merged): the three DEFECTs left open on 297e307 (fake leak sweep, dangling fake_map pointer, DEFAULT write-back advice) and three DEBTs (give_back helper, munmap delta, second session asserted). Started by Kimi k3.1-pro (round A6, stopped), finished by Sonnet (Kimi quota out); mem_test main() runs a test table (CPD, the copy-paste detector of PMD). Suite 490 ok. Next: gate 2 rounds, commit, push, PR. Answers: tmp/libnvrm-s3/answers/answers-A6.txt.
 
 ## 2026-11-22 (nvrm-info boot fixes and version sysctls, #2378 libnvrm, #2362 kit): PAUSED for a test boot
-Worktree /home/mlapointe/work/gb10/wt-2378-versions, branch agent/2378-version-numbers, cut from origin/main 8702134.
+Worktree wt-2378-versions under GB10_WORK, branch agent/2378-version-numbers, cut from origin/main 8702134.
 No code is written yet, and no opencode round has started. Baseline: tests/libnvrm_test.sh 412 ok, 0 FAILED on 8702134.
 
 Findings so far (evidence ~/work/gb10/logs/native-tools-testboot/20261122T095018Z/nvrm-info):
@@ -692,12 +748,12 @@ RESUME here:
   Gate 215f871d and e782961d. Code by opencode Kimi kimi-k3.1-pro (round A passes 1-7).
 - PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/22. `gh pr merge 22 --merge --author-email
   mark@cloudbsd.org` was denied by the permission check; stopped as the brief says.
-- Kernel change ready in /home/mlapointe/work/gb10/wt-2378-sysctl (branch agent/2378-nvidia-version-sysctls, staged,
+- Kernel change ready in the worktree wt-2378-sysctl under GB10_WORK (branch agent/2378-nvidia-version-sysctls, staged,
   not gated; holds a copy of nvrm_version.h). Code by Kimi (round B passes 1-3). nvidia.ko and nvidia-modeset.ko
   built with base LLD in build/tree-2378-sysctl; version_sysctl_test PASS (3 mutants), prepare-tree_test 15/0,
   kmod_symbols_test PASS, fw_depend_test 44/0.
 - Kit: brief ready at ~/work/gb10/tmp/briefs-2378/round-c.md, fixture capture copied to
-  /home/mlapointe/work/gb10/wt-2362-kit/tests/data/nvrm-info-boot-20261122T095018Z (worktree on f3286e3).
+  the worktree wt-2362-kit under GB10_WORK (tests/data/nvrm-info-boot-20261122T095018Z, worktree on f3286e3).
 RESUME:
 1. After PR 22 is on main: rebase the kernel worktree on main (drop its header copy, keep the rest), gate 2 rounds,
    commit, push, PR.
@@ -727,6 +783,41 @@ then kit round C; then the staged build, make-be dry run and check-be.
 ## 2026-11-22T22:22Z #2448 kapi logdevice round 2
 - Review-gate fixes: checks split so each failure names one cause (called, defined, warning level, own device argument, unconditional and never undefined, same prefix as the Debug macro); 11 new plant controls; one OGKM_PATCHES list for the required check and the apply loop; patch comment says operator and kernel log; test header states the missing macro is a clang implicit-declaration warning and an undefined symbol in the .ko.
 - console_owner_patch_test 42 passed 0 failed; kapi_table_test 30/0; build-rmcore_test 23/0. All ogkm patches apply in lexical order, fuzz 0.
+
+## 2026-11-23 #2457 GA10x floor, round 1 (written by a Claude Sonnet sub-agent: every opencode model out of quota)
+- src/gb10-archfloor/nv_arch_floor.{h,c}: the floor (0x17) in one place; pure decide and format; probe reads BOOT_0 and BOOT_42 from BAR0 the way NVIDIA's attach does, gives everything back; refused devices recorded once per PCI location in a 16-entry array under a mutex; hw.nvidia.min_architecture, min_architecture_name, refused_count, refused.
+- patches/patch-zz-2457-arch-floor_nvidia_nvidia_pci.c, _nvidia_nvidia_sysctl.c, _nvidia_Makefile; prepare-tree.sh copies both files to TREE/nvidia. The patches sort before patch-zz-nvidia_*; every patch applies with no fuzz.
+- devd/nvidia_gb10.conf: nvidia first, then nvidia-drm only if dev.nvidia lists this event's vgapci as a %parent. Finding: devd expands $device-name to $'value', so the variable must be outside single quotes ('%parent: '$device-name); the form in the brief ('%parent: $device-name') would grep for a literal dollar sign. tests/devd_rule_test.sh has a plant for it.
+- make preflight: per-GPU support verdict (kernel answer when nvidia.ko is loaded, else pciconf -lv chip name and the header table); schema 1.1 (support, min_architecture); new test hooks GB10_TEST_PCICONF, GB10_TEST_SYSCTL, GB10_TEST_MACHINE_ARCH.
+- Red first: tmp/2457/red-arch-floor.log, red-devd-rule.log, red-preflight-support.log.
+- Docs: man/nvidia.4, README.md, PROVENANCE.md.
+RESUME: orchestrator review and gate; nvidia.ko was built (never loaded); a test boot would need a TU10x card to see a real refusal.
+
+## 2026-11-23 #2457 GA10x floor, round 2 (the review fixes)
+- src/gb10-archfloor/nv_arch_floor.h: the firmware row carries the machines whose build carries the image (ROW(0x17, 0x0, "GA100", "gsp_tu10x", "amd64")); NV_ARCH_FLOOR_MACHINE replaces NV_ARCH_FLOOR_HAVE_GSP_TU10X and defaults to MACHINE_ARCH (<machine/param.h>), so the image name is in no code any more.
+- src/gb10-archfloor/nv_arch_floor.c: the refusal line is "<pciconf selector> <parent name> <device id> <keyword> <message>" and is logged against the parent (vgapci1: nvidia: ...); the locations have their own 64-entry table, so a device that did not fit the 16-entry list is still counted and logged once (past 64 locations it is logged again); a location that attaches later leaves both tables and the count; a re-probe with another verdict replaces the entry and is logged again; the no-firmware message names the build that carries the image; the refused buffer is derived from its parts and a _Static_assert.
+- scripts/make.sh: one awk program reads the header (the floor, its name and label, the architecture rows and the firmware rows) and validates it; a malformed table fails closed (no verdict, and no floor); the chip match takes a suffix but not a digit (GA100GL); the kernel's keyword is checked against the schema's enum; a refusal that the kernel does not list says so; the text render puts the verdict and the reason on two lines.
+- schema/make-preflight-1.schema.json: 1.1 requires items[].support and min_architecture, and schema_version stays "1.0" (it names the 1.x contract line). schema-check on the staged tree: clean, "additive change, 1.0 -> 1.1"; the enum form of round 1 is refused (a non-additive change needs a new major version).
+- Docs: man/nvidia.4 (mdoc placeholders in DIAGNOSTICS, the action under the three refusal entries, the refused line format), README.md (only GM10x to TU10x cards are named below the floor), PROVENANCE.md (no path from a workstation layout), devd/nvidia_gb10.conf and the schema (no tracker number).
+- Tests: arch_floor_test.sh (the row and the MODULE_DEPEND condition agree, 29 mutants, 2 plants), preflight_support_test.sh (17 plants), devd_rule_test.sh (no tracker number), make_contract_test.sh (the help fits 80 columns, the document's schema_version is 1.0).
+- Red first: tmp/2457/tmp/red-r2-arch_floor_test.log, red-r2-preflight_support_test.log, red-r2-devd_rule_test.log, red-r2-make_contract_test.log (the round-1 tree with the new tests).
+- Build: prepare-tree, then build-shim with PATH=/usr/bin:/bin:$PATH and SYSDIR pointing at the kernel source tree of the running kernel, reusing the RM objects: errors 0, nvidia.ko 13940208 bytes, sha256 e5b9e771b6bc9e575e8c21da44d90ba5c265cbbb80bae2211dbd9c3d59daf13e, readelf -p .comment says Linker: LLD 21.1.8, nm shows nv_arch_floor_probe. Never loaded.
+- Known failures on main as well, not fixed here: make_contract's expected.manifest (the nvrm_*.3 links) and make_install_flow's personal paths (tests/version_sysctl_test.sh:15).
+- Round 2b: NV_ARCH_FLOOR_KEYWORD_MAX is the size of the longest keyword string (sizeof(NV_ARCH_FLOOR_KW_NOT_RESPONDING)), not the size of a pointer to it; the keywords are string macros and a _Static_assert per keyword says no keyword is longer than not-responding; the _Static_assert that only restated the definition is gone. The test fills all 16 entries to the longest form and the whole list is whole; the keyword-bound-pointer mutant is killed.
+- Round 2b: past 64 refused locations refused_count can overstate the number of refused GPUs, because a location that is not remembered is counted on every probe and is never counted down; said so in nv_arch_floor.h and nvidia(4). The behaviour is unchanged.
+
+## 2026-11-23 #2457 orchestrator
+- Round 1 code: Claude Sonnet sub-agent (opencode models out). Rounds 2 and 2b: MiniMax (opencode). Gate round 1 receipt 31dbec101b05833a3be3d61dc47d326af873eb4e39d6685536f16074195b04bd (5/5, Opus fallback), all voices FINDINGS; the WIP commit was refused by schema-check (schema_version const to enum), fixed in round 2 (const kept, new properties required, version 1.1).
+- Re-run after round 2b: arch_floor, devd_rule, preflight_support, prepare-tree, manpages, readme_install_doc, version_sysctl PASS; schema-check clean (additive 1.0 -> 1.1).
+- Answers to round 1: tmp/2457/REVIEW_ANSWERS-r2.txt (falsification.6 is a QUESTION: live probe needs a test boot).
+RESUME: gate round 2 with REVIEW_ANSWERS=tmp/2457/REVIEW_ANSWERS-r2.txt once the Kimi voices answer (Mark 11-23: no Claude fallback; wait and probe again); then commit, push, full suite, PR. hw-preflight (skills repo) is a follow-up.
+
+## 2026-11-26 #2457 merge of main (4cd016d) and the one cpd refusal
+- The merge of origin/main 4cd016d into the branch head e63ef89 is in the worktree, not committed (MERGE_HEAD is still there). Four files conflicted; each was resolved by hand. JOURNAL.md keeps both sides. docs/MANUAL-BUILD.md keeps main's platform paragraph (arm64 or amd64, the RM core rebuilt for the running architecture, the base ld.lld) and the branch's GA10x paragraph. scripts/make.sh keeps main's HookOS/hookarch and the branch's GB10_TEST_PCICONF, GB10_TEST_SYSCTL and GB10_TEST_MACHINE_ARCH hooks, with the chip-family naming (GA10x, TU10x, ...) and the preflight schema majors (2.0, with schema_major and schema_minor as integers) as they are.
+- schema/samples.json lists every schema of the merged tree: preflight 1 and 2, install 2 with its two fixtures, and the two stock-install schemas. Main's install contract is 2.x and its 1.x file is gone, so the branch's 1.x row is not registered: schema-check refuses a row that names a schema the tree does not hold, and every schema in the tree must be named by a row.
+- The gate's one refusal: cpd reported the fatbin reader's error table (lib/cuda-native/fatbin/cnfatbin.c, from main, PR 50) as a copy of libnvrm's reason table (lib/libnvrm/nvrm_names.c, this branch): 23 lines, 121 tokens. One implementation now: lib/cuda-native/fatbin/cn_names.h carries struct cn_name_entry, the CN_NAME_ENTRY(code, id, text) macro and cn_name_code_valid(code, count). Both libraries include that one file; libnvrm reaches it with -I${.CURDIR}/../cuda-native/fatbin, the way lib/libcuda reaches ../cuda-native/sdk/include, and mksdk.sh copies it next to the reader it compiles (that reader is compiled without an include path of its own, so the header has to sit next to it). The fatbin table keeps its designated initializers (tests/cuda_native_fatbin_test.sh reads that table out of the source text and compares it with the enum in cnfatbin.h); libnvrm's table is written with the macro. The two are the same data in the same struct but not the same token shape, which is what cpd compares. The behaviour is unchanged: the same names, the same texts, the same answers for a code that is not in the table.
+- scan-cpd --root . lib/cuda-native/fatbin/*.c lib/libnvrm/*.c: CLEAN. The gate's own form (SCAN_REPO set, so the whole fatbin and libnvrm trees are the context) is CLEAN too. The largest clone left in that pair is the fatbin table against itself at 89 tokens (the threshold is 100); before the change the same pair was reported at 121.
+- The boot kit of tests/native-tools-testboot carries the shared header too (make-be.sh PATHS), so the copy of lib/libnvrm in the kit still builds.
 
 ## 2026-11-22T23:25Z #2455 device decision phase 1 (design)
 Worktree wt-2455, branch agent/2455-device-decision from origin/main cbe6ca3.
@@ -852,3 +943,319 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
 ## 2026-11-23 02:20Z follow-up merged with main again, PR 43 (#2378)
 - The 01:30Z checkpoint is over: the cbe6ca3 merge is committed as 25c145d (overlap gate a870276a), and main
   b1f8736 is merged in on top (only this journal conflicted). PR https://github.com/cloudbsdorg/nvidia-gb10-freebsd/pull/43.
+
+## 2026-11-24 #2476 GPU naming audit, round 1
+- The GPU generation's name meant three things in this tree: the NVIDIA GPU generation (GA10x, RTX 30), the Ampere Altra CPU of amp001, and the agent's own seat name. Only the second one is ours to write "Ampere": on an Ampere Altra host a bare "Ampere" in a GPU message reads as the CPU.
+- Rule applied: user-facing text about the GPU generation names the chip family and the product, never the marketing name of the generation: "GA10x (RTX 30) and later". The CPU stays "Ampere Altra"; the ACPI MCFG OEM ID stays "Ampere".
+- src/gb10-archfloor/nv_arch_floor.h: DISPLAY and LABEL name the chip family and the product ("GA10x", "GA10x (RTX 30)"); NAME was the marketing name of the generation (it is the value of hw.nvidia.min_architecture_name and of the preflight JSON) and the row 0x17 kept its name.
+- Kernel messages now: "is TU10x; this driver supports GA10x (RTX 30) and later", "older than GA10x", "is GA10x GA100, which needs the gsp_tu10x firmware". scripts/make.sh reads DISPLAY and LABEL from the same header, so the preflight reason follows.
+- Docs and text: README.md, man/nvidia.4 (also the DIAGNOSTICS list and the new sentence that says the sysctl name is NVIDIA's name for the generation), docs/MANUAL-BUILD.md, PROVENANCE.md, devd/nvidia_gb10.conf, schema/make-preflight-1.schema.json, scripts/make.sh, scripts/prepare-tree.sh, patches/patch-zz-2457-arch-floor_nvidia_nvidia_pci.c.
+- Tests updated in the same change: tests/arch_floor/arch_floor_test.c, tests/arch_floor_test.sh, tests/preflight_support_test.sh, and the devd truth-table label, which named the generation, now names the chip family.
+- Kept on purpose in that round: every "Ampere Altra" (the CPU), the ACPI OEM ID "Ampere", the value of hw.nvidia.min_architecture_name and of the JSON architecture field (the marketing name of the generation), the libnvrm generation names ("<marketing>-<chip>"), the captured pciconf of the test host, and the JOURNAL headings of the earlier rounds. Round 2 moved the values to the chip families as well, and with it the names in the entries of the earlier rounds: the rule of round 2 is tree-wide, so an entry of 2026-11-22 names the chip family and its mutant where the round of that day wrote the name of the generation.
+- mandoc -T lint man/nvidia.4: the same two STYLE warnings as HEAD (referenced manual not found), no new one.
+
+## 2026-11-24 #2476 GPU naming audit, round 2 (chip families everywhere: the values and the identifiers)
+- Rule: no marketing name for an NVIDIA GPU anywhere in this tree, values and identifiers alike. The architecture rows are chip families: the chip prefix with the last digit of the family's first chip replaced by an x, or the chip name where the family has a single chip (GH100). 0x11 GM10x, 0x12 GM20x, 0x13 GP10x, 0x14 GV10x, 0x15 GV11x, 0x16 TU10x, 0x17 GA10x, 0x18 GH100, 0x19 AD10x, 0x1a GB10x, 0x1b GB20x (the names come from the PMC_BOOT_42 constants of nv_ref.h).
+- Values moved with it: hw.nvidia.min_architecture_name returns GA10x, the preflight JSON carries the chip family in min_architecture.name and in every items[].support.architecture, the preflight text prints arch=GA10x, and the kernel messages print the same names ("is TU10x; this driver supports GA10x (RTX 30) and later").
+- libnvrm: the table rows are chip families now (gb20x, gb10x, gh100, ad10x, ga10x, ga100, tu10x), so the published family value of nvrm-info is a chip family; the schema pins the names (nvrm-info schema minor 4 with a chip_family def) and the core lint matches the chip prefixes with a digit after them.
+- Schemas: make-preflight 1.2 (min_architecture.name and items[].support.architecture are an enum of the chip families) and nvrm-info 1.4 (the family value is an enum of the chip families). The fixtures follow.
+- Docs: man/nvidia.4, lib/libnvrm/man/nvrm.7, README.md, docs/MANUAL-BUILD.md, docs/RENDER-UAPI.md, PROVENANCE.md, mesa/nvk-nvrm/DESIGN.md.
+- A defect the rename exposed: the awk hexnum of scripts/make.sh read "b" to "f" as ten (awk reads a non-numeric string as 0, so "b"-"a" is 0), so 0x1a and 0x1b both read as 26 and the first of the two won. The old names were the same on both rows, so it was invisible; now it would name an RTX 50 card GB10x. Fixed with index("0123456789abcdef", c).
+- Kept on purpose: every "Ampere Altra" (the CPU), the ACPI MCFG OEM ID "Ampere", NVIDIA's own class names (BLACKWELL_*, FERMI_VASPACE_A) quoted from their headers, the captured pciconf of the test host, and the captured kldstat listing (its module named "ada" is not the GPU generation).
+
+## 2026-11-24 #2476 GPU naming audit, round 3 (the schemas take a major version, the tables agree)
+- The commit gate refused the change: "schema/make-preflight-1.schema.json: a non-additive change (type, removal, narrowing, new enum value...) needs a new major version; it is 1.1 -> 1.2". Renaming an enum value is not additive, so the schemas take a new major and the old ones stay as they were.
+- schema/make-preflight-1.schema.json is exactly the file of the last commit; schema/make-preflight-2.schema.json (version 2.0) is the new contract: min_architecture.name and items[].support.architecture are an enum of the chip families. Both are registered in schema/samples.json with their own captured fixture (tests/fixtures/make-preflight.json is the capture of the old contract, make-preflight-2.json the capture of the new one). The document carries the version three ways: schema_version "2.0" and the integers schema_major and schema_minor.
+- nvrm-info: the schema is major 2 now (lib/libnvrm/schema/nvrm-info-2.schema.json, generated by the library; major 1 stays beside it for the consumers of the old contract), the family value is an enum of the chip families, and the library's API version is major 2: NVRM_API_MAJOR 2, NVRM_API_MINOR 0, the symbol version NVRM_2.0, and nvrm(7) says so.
+- One family table: the architecture table of src/gb10-archfloor/nv_arch_floor.h is the one list of the names, and the rows of the chip family table of libnvrm publish the same names (the GA100 row is a profile of the GA10x family; the product identity is in chip_id and implementation). tests/libnvrm_test.sh compares the two and fails when the library publishes a family the driver does not know.
+- The lint names the rule again: the marketing names of the generations (Ampere, Blackwell, ...) are refused in the core and in the published family values, and the check matches whole words, so an ordinary identifier (read1024, payload123) is not a chip. Four plants in tests/libnvrm_test.sh: two were red before the fix, two are green.
+- The magic exception in nvrm_json.c is gone: the schema of a field comes from its kind and its chip family flag (nvrm_field_schema), never from its name; a synthetic string field named "family" in another group stays a string. The flag is appended to nvrm_field, not a new kind: the family row is one of the rows a program bound to NVRM_1.0 walks, and a kind it does not know is a kind it cannot read.
+- The raw captures are records again: tests/data/nvrm-info-boot-20261122T095018Z is exactly the capture of that boot (the family value it carries is the one the library published then), and the test translates it to the chip family the tree's table gives for its classes.
+- A kernel older than this build answers hw.nvidia.min_architecture_name with the marketing name of the generation: preflight translates the names that name exactly one chip family and leaves out the ones that name two, so the document is never a document its own schema rejects.
+- The chip key: the third column of the architecture table is the first four characters of the chip names of the family (GM10, GM20, GV11, ...), because the two-letter prefix cannot tell GM10x from GM20x (a GB100 was reported as GB20x).
+- The floor has one name: DISPLAY is gone, the messages print the name of the row they name.
+- The docs name every family the code knows (the legend of the README and of nvidia(4)), and the below-floor list names all six.
+- Every remaining "ampere" in the tree is the CPU vendor (Ampere Computing, the Altra platform, the ACPI OEM ID) or a recorded value: the table of the classification is in the round report.
+
+## 2026-11-26 #2457 fix-first: the three review-open items in scripts/make.sh
+- The review of PR 45 left three items open in scripts/make.sh. This round fixes each of them, with a test that fails before the change and passes after it.
+- lld_check() no longer accepts an artifact it cannot prove LLD linked. The host's default linker is no longer evidence about one file: the file has to be a readable ELF relocatable, its .comment must not name another linker, and either the .comment says "Linker: LLD" or the build's own record (work/build/lld-provenance: the sha256 of the artifact and the absolute path of the linker that linked it) names LLD for that exact file. The build writes that record as it links (lld_record, with the linker resolved to an absolute path and refused when it is not LLD). A module nothing recorded, a module the record does not cover, a module whose recorded linker is gone, and a module whose recorded linker is not LLD all fail the build, and so does a file that is not an ELF module at all.
+- A test can no longer hide a failure behind the skip status. 77 is a skip only for a test that says it skipped (a "skip:" line of its own) and only for a test on the list in scripts/make.sh (test_skips: abi_layout_test, cuda_native_fatbin_test, cuda_native_toolchain_test). A test that exits 77 without saying so fails the run, so a check that never ran can no longer look like an approved skip.
+- A PREFIX is data. install_next_render() reads the next-step records through a pipe instead of an unquoted here-document, and the record encoding (blk) escapes "$" and "`" as well, so no shell that reads a record can expand what the user typed. The rendered command holds a command substitution in a prefix as text, and it never runs it.
+- A refusal names the fix and the linker it refused: every message the linker check stops the build with says what to do (put /usr/bin ahead of /usr/local/bin in PATH, the base ld.lld is required, and run make build again), and a module whose comment names another linker says which one. "Not linked by LLD" on its own is a dead end.
+- Docs: README.md (what the build refuses, the prefix guarantee, the skip rule), docs/MANUAL-BUILD.md (how the linker of a module is proved) and the usage header of scripts/make.sh.
+## 2026-11-23T04:06Z PAUSED: MiniMax quota (checkpoint, superseded)
+Round 3 (Review-open fixes of 15f7df5; brief 2428-c1.4a-r3-review-open.md, resume 2428-c1.4a-r3b-resume.md) stopped twice. The second run hit "Token Plan usage limit reached (2056)" at 04:04Z; the first run (04:02Z) most likely did too. Partial edits are in the working tree, staged and unstaged, and there is no report. Commits 15f7df5 and b8d471c (the main merge) are local; 15f7df5 is pushed. Resume in the next MiniMax 5-hour window: rerun the r3b resume brief, review, then the full tests/ suite. The gate also waits for a non-Claude voice chain.
+This checkpoint is not a completion record: the round resumed and finished, and the one canonical round-3 entry is the merged one of 05:25Z in the C1.4a section above.
+
+## 2026-11-23T05:25Z the native CUDA round-3 pass finished (opencode MiniMax): merged into the branch journal section
+The pause above is over: the round resumed in the next model window and finished the items of the 03:56Z checkpoint. The canonical record of the round is the merged entry of 05:25Z in the C1.4a section above; this note only points at it. Review round 1 of that round is 2428-r3/REVIEW-R3-1.md and its report is 2428-r3/ROUND-REPORT-4.md.
+
+## 2026-11-23T07:12Z PAUSED 07:12Z: MiniMax Token Plan usage limit reached (about 07:05Z). The running passes were stopped with partial edits on disk. Resume after the next 5-hour window (about 10:01Z). Round 3 pass 2 (brief 2428-c1.4a-r3d-review-r1.md): rerun it. The full suite matches main except three make-install suites, which fail only because obj/ in the worktree makes bmake chdir into it; move obj/ out and rerun them.
+
+## 2026-11-23T07:59Z PARKED 07:59Z for the amp001 drive swap. Nothing of the manager is running. Snapshot of the uncommitted work: snap-20261123T0715Z/c14a-staged.patch and snap-20261123T0715Z/c14a-unstaged.patch (also on zroot; the cloudbsd pool is not writable for this user). Resume: probe MiniMax; if it answers, rerun the pass named in the previous entry.
+
+## 2026-11-24T03:30Z native CUDA round 3 pass 2 (opencode): the gate round 1 findings of the round-3 change
+Brief: 2428-c1.4a-r3d-review-r1.md. Review: 2428-r3/REVIEW-R3-1.md. Report: 2428-r3/ROUND-REPORT-5.md.
+The twenty findings of the gate round 1 review of the round-3 change are closed, each one with a check that was red first:
+- the registry publishes its completed state once and after the data is written: the state has an initializing phase, the completed state is published with a release store, and every reader acquire-loads it. The stress case runs 200 rounds of 32 threads that call cuInit and cuDeviceGetCount at once, and the thread sanitizer build of it is clean;
+- the escaper rejects the C1 controls U+0080 to U+009F, the separators U+2028 and U+2029 and the bidirectional controls, so no terminal control reaches the terminal in the text report or in a JSON document;
+- the device-limit hint is printed for the device-limit reason only. The library reports why the initialization failed through cudaNativeInitFailureReason, so a bad visibility entry gets no limit hint and the overflow still gets one;
+- the profile list the diagnostic prints is a value that CUDA_NATIVE_FAKE_PROFILE accepts;
+- the generated proc table is written to a temporary file and renamed only when the parser succeeds, so a failed generation leaves no include behind;
+- the library names the proc-address introduction version in one constant, and the api_test checks the boundary by behaviour;
+- the CLI takes the provider names, the provider advice and the profile list from the library, and the provider capability is the provider kind, so it cannot drift from the profile handling;
+- the manual, the internal comment and the code state the device-limit policy the same way;
+- the provider query is named cudaNativeProviderTakesFakeProfiles in the header, the version map, the library, the CLI, the manual and the tests;
+- this journal names its artifacts by file name, has one round-3 entry and holds no home path and no gateway account.
+Every check was red first: the pre-fix state of the finding was applied to the tree, the check failed for the reviewed reason, and the tree was put back.
+Suite: `sh tests/libcuda_test.sh` -> 261 checks passed, 0 failed (207 at the round-3 entry of 05:25Z).
+Next: gate round 2 with answers to the review, commit, push, PR.
+
+# Journal native CUDA C1.4b (Track #2429), branch agent/2429-cuda-real-mem, worktree wt-cuda-real-mem2
+
+## 2026-11-27 the memory API of libcuda on the real GPU, through libnvrm
+Branch cut from the C1.4a head 3292ecc (agent/2428-libcuda-api).
+- lib/libcuda: the nvrm provider is no longer a stub. It loads libnvrm.so.1 when it is first
+  used (so a program that wants only the synthetic devices does not need it) and answers the
+  device queries from the device information of the resource manager: the name (the generation
+  the RM reports), the UUID, the size of the video memory, the number of multiprocessors, the
+  compute capability and the PCI identity. An attribute the RM does not report stays
+  unavailable, with a reason.
+- The memory API: cuCtxCreate/cuCtxDestroy (an RM client and a device of its own per context),
+  cuMemAlloc/cuMemFree (video memory), cuMemAllocHost/cuMemHostAlloc/cuMemFreeHost (system
+  memory), cuMemcpyHtoD/DtoH/DtoD, cuMemsetD8/D32 and cuMemGetInfo. The copies are made by the
+  CPU, through the mapping of the memory: no copy engine and no work is submitted to the GPU.
+  Every call that is not implemented returns CUDA_ERROR_NOT_SUPPORTED with a reason, which
+  cudaNativeFailureReason() reports for the calling thread.
+- The fake provider got the same memory model, so the memory API runs against both providers.
+- Tests: the libcuda suite runs the memory API against the synthetic provider and against the
+  native provider (with libnvrm built in the suite and its software GPU), and the native provider
+  runs against the scripted kernel of libnvrm (tests/libcuda/nvrm_scripted_test.c, with the
+  scripted kernel of tests/libnvrm, now shared through tests/libnvrm/scripted_mem.h).
+- The probe of the next test boot: tests/libcuda/cuda_mem_probe.c (alloc, copy in, copy out,
+  compare, fill, free, on every GPU), and the test-boot row cuda-mem that runs it when the
+  staged build carries it.
+Suite: `sh tests/libcuda_test.sh` -> 753 checks passed, 0 failed. `sh tests/libnvrm_test.sh` ->
+603 ok, 0 failed. `sh tests/native_tools_kit_test.sh` -> 252 passed, 0 failed.
+
+## 2026-11-29 libcuda modules and kernel launches (Track #2429)
+Branch agent/2429-cuda-launch from agent/2429-cuda-real-mem (93a3218).
+Added cuModuleLoadData(Ex), cuModuleUnload, cuModuleGetFunction, cuModuleGetGlobal and cuLaunchKernel.
+PTX is scanned in the library for kernels, .param layout and globals; the code comes from a helper
+(the PTX compiler of the Mesa fork), contract in lib/libcuda/cuda_compiler.c. Backend seam: the fake
+provider records launches for a test executor; the nvrm provider calls the compute interface that
+libnvrm is to export (lib/libcuda/cuda_nvrm_compute.h). Suite: sh tests/libcuda_test.sh, 0 failed.
+
+## 2026-11-27 native CUDA C1.5 (Track #2430): libcudart, the Runtime API on our own libcuda
+Worktree wt-cudart-2430, branch agent/2430-libcudart from agent/2428-libcuda-api (3292ecc).
+lib/libcudart is a new library: libcudart-native.so.13, the CUDA Runtime API surface a CUDA
+program calls, answered from libcuda.so.1. The soname is libcudart-native.so.13 and not
+libcudart.so.13, because the SDK tree ships a link-only stub under that name for the toolchain and
+a program that links against one of the two must never load the other; the directory that holds the
+runtime also holds a libcudart.so link, so -lcudart finds the runtime there.
+What the driver can do, the runtime does: the device count, the device of the thread, the primary
+context of a device, the properties of a device, the versions, the error state of the thread. What
+the runtime does not forward to the driver yet - memory on the device, copies to and from it, streams, events, occupancy
+and the launch of a kernel - is refused with cudaErrorNotSupported, and cudaNativeLastFailureReason
+names the call that is not wired (libcuda has the driver calls; the wiring is the next step). A copy between two host addresses is the runtime's own work.
+The registration contract of clang's CUDA mode is implemented: the fat binary, its kernels and the
+host stub a launch names are kept, and cudaNativeKernelHostStub looks a kernel up by its host stub.
+Headers: lib/cuda-native/sdk/include/cuda_runtime_api.h gains the whole Runtime API surface, and
+driver_types.h gains the error codes, the copy kinds, the flags, the device properties and the
+function attributes. The declarations carry no execution-space attribute: a function declared
+without one is a host function, and the runtime that implements them is plain C, where clang ignores
+the host attribute with a warning.
+Tests: tests/libcudart_test.sh (47 checks) on the fake backend, with the end-to-end clang -x cuda
+program (tests/cuda-native/launch_libcudart.cu) linked against the runtime, and three mutants that
+the suite catches: a runtime that claims a fake success, a runtime whose error state is shared by
+every thread, and a runtime that looks no launch up.
+Red first: the suite was run against a tree without the implementation and against a runtime that
+claims a fake success; both were red for the reviewed reason.
+
+## 2026-11-30 #2429 the native CUDA series on the new main (agent/2429-land)
+- The series (agent/2429-shared-mem 7be500d: libcuda API, modules and launches, libcudart, the nvptx compile path, the shader-cache drop at a launch) is one commit on main b4d1601. Its own copy of the libnvrm compute work was replaced by main's NVRM_2.1 (sized params, close and destroy return the wait error, schema 2); only the INVALIDATE_SHADER_CACHES fix and the scripted memory model (tests/libnvrm/scripted_mem.h) came over.
+- libcuda follows main's libnvrm: it includes nvrm_compute.h, sets .size, waits with UINT64_MAX (0 is now the two-second default), and reports the error of nvrm_compute_close and nvrm_compute_kernel_destroy to cuCtxDestroy and cuModuleUnload.
+- New tests/libcuda/robust_test.c (bad and stale handles, double free, use after context destroy, 4-thread launches, N versus 10N leaks; plain, TSan and ASan builds, two leak mutants). It found two races: the lazy open of a context's compute queue (a queue leaked per racing load) and the unlocked device address counter of the fake backend. Both fixed.
+- Kit rows: cuda-mem and cuda-native-launch on top of main's rows (42 planned).
+
+## 2026-11-26 #2374 + #2376 GPU access confinement and the wired memory of the GPU
+- Access: the driver decides per credential and per jail whether the caller may use the GPU it asks
+  for.  Outside a jail the group that owns the RM nodes decides (the `video` group by default, the
+  loader tunable `hw.nvidia.gpu_gid` moves it); in a jail the grant decides, and a jail is granted
+  nothing by default (`hw.nvidia.gpu_access_jails`).  The check runs in `NV_ESC_ATTACH_GPUS_TO_FD`
+  before any GPU is opened, and the RM's own gate (`nv_is_gpu_accessible()`, always NV_TRUE before)
+  asks the same rule.  A GPU whose unit cannot be found is refused: no unit, no right to prove.
+- Nodes: `/dev/nvidiactl` and `/dev/nvidiaN` are 0660, owned by root and the group, instead of 0666
+  root:wheel.  The mode and the group come from `nvga_device_mode()` and `nvga_device_gid()`.
+  `/dev/nvidia-modeset` is an RM node too, and it was 0666 as well: `nvidia-modeset.ko` makes it, so
+  it asks the shared header (`src/gb10-gpu-access/nvga_nodes.h`, compiled into both modules) for the
+  same mode and the same group.
+- Accounting: the GPU has no memory of its own on this board, so every allocation the RM takes is
+  wired system RAM.  The charge is inside the RM's allocation path (`nv_alloc_pages()`), where the
+  size is known: counting in the ioctl handler cannot work, the RM's calls pass through unread.  The
+  bytes go to the uid and to the jail, and to the kernel's racct containers (`RACCT_MEMLOCK`, at the
+  credential, so the VM's own racct_set of that resource cannot take the charge away).  An allocation
+  over a limit is refused before the memory is handed out and the RM's allocation fails with
+  `NV_ERR_NO_MEMORY`: the host keeps its memory.
+- Code: `src/gb10-gpu-access/` (the rules in `nvga_policy.h`, no kernel type; the interface in
+  `nvga_glue.h`; the glue in `nvga_glue.c`, compiled into nvidia.ko; the mode and the group of the
+  nodes in `nvga_nodes.h`, compiled into nvidia.ko and nvidia-modeset.ko).  Seven patches, all under
+  the `zzz-` prefix so they apply after the client-ownership patches.
+- Tests: `tests/gpu_access_test.sh` compiles the real glue against fakes of the kernel
+  (`tests/data/nvga_fakes.h`) and runs eight scenarios (access, jail, wired, jail wiring, the rctl cap,
+  the nodes, the driver's own work, a byte count over 2 GiB); 22 mutants are red.  The pins hold on
+  the patched tree: the check before the GPU is opened, the accounting in the allocation path, the
+  nodes at 0660, the modeset node at 0660.
+- nvidia.ko and nvidia-modeset.ko build with base LLD ("Linker: LLD 21.1.8"), and kmod_symbols_test
+  resolves every symbol (the racct, credential and device class calls all resolve).
+- Docs: `nvidia(4)` has a "GPU ACCESS" section (the nodes, the group, the grant, how to give a jail
+  one GPU, the accounting and its limits), the README has the same in prose, and
+  `devd/nvidia_gb10.rules` holds a devfs ruleset for a jail with one GPU.
+- Next: the full suite, then the manager's gate.  Not committed.
+
+## 2026-11-26 continuation round of #2374 + #2376 (the previous run stopped at the full suite)
+- Read the tree as the previous run left it (staged) and finished it: the full suite and its
+  comparison with the main baseline, the round report, the Honcho lessons.
+- Three defects found by reading the previous run's own code, all fixed here, each with a red run
+  first (`tmp/2374-r1/red-run-continuation.txt`):
+  - the byte count of the wired memory was read into an `int` and the sysctl was `CTLTYPE_INT`: the
+    number was cut at 2 GiB, and the wired memory of the GPU on a board with this much RAM is
+    larger than that.  The count and the two counters are 64 bits now (`CTLTYPE_LONG`), and the fake
+    kernel records the type of every sysctl so the harness reads the value with the width it was
+    registered with.
+  - the driver's own work (a thread of the kernel has no credential) was held by a user's limit: a
+    user at their limit could stop the system from working.  The host's own limit still holds it.
+  - `/dev/nvidia-modeset` was still 0666: it is an RM node, made by `nvidia-modeset.ko`, which has
+    no symbol of ours, so it now asks the shared header (`nvga_nodes.h`) for the mode and the group.
+- The devfs rules sample named gid 80, a group that exists nowhere, while the man page said the
+  video group is 44: the sample now uses 44 and says what the gid is for.
+- `tests/linux_bridge_test.sh` caught the modeset patch: it applies every patch to a fresh
+  extraction of NVIDIA's archive with `patch -F0` (no fuzz), and the include hunk of the new patch
+  did not apply there, because the earlier patches had already changed the lines around it (they
+  add their own includes after `nv-retpoline.h`).  The patch was written again against the file as
+  the earlier patches leave it, and every patch now applies with fuzz 0 and leaves no reject.
+- Not committed (the manager gates and commits); everything is staged with `git add -A`.
+
+## 2026-11-26 second continuation round of #2374 + #2376 (the previous run stopped at the full suite)
+- The previous run stopped with the full suite half done (the round died on a transport error to the
+  model gateway).  This round finished it, and found one more defect in the code the previous round
+  had written.
+- **DEFECT (the string sysctls):** `nvga_jails_format()` and `nvga_uids_format()` added to the
+  buffer with `snprintf()` and added the length `snprintf()` *reports* (the length the text would
+  have had) to the offset, without asking whether the text fitted.  When it did not fit, the
+  offset went past the end of the buffer, `len - off` became a huge `size_t`, and the next
+  `snprintf()` wrote past the end of the buffer: a kernel stack buffer overflow, in the code that
+  formats the state the two string sysctls show.  The length the handler reported was the same
+  nonsense, so the read handed the reader bytes from behind the string.
+  The form of the grants (16 jails, each of them every unit) and the list of the users that hold
+  memory (128 of them) are both longer than a page, so this was reachable.
+  - red run first: `tmp/2374-r1/red-run-format.txt` (the glue of the
+    previous round against the new scenario: "the read handed over exactly the list (1034 bytes,
+    1024 in it)" and the read of the grants came back empty).
+  - the fix: the text is added only when it fits whole, by `nvga_fmt_add()` in `nvga_policy.h` (the
+    rule lives with the other rules, so the harness calls it with a buffer that is too small and
+    watches it refuse to write past the end); the length reported is the length that was written;
+    the buffer of the two sysctls is taken from the kernel's memory (8192 bytes, the longest of
+    the two forms) instead of the stack, so a read brings the whole string and a read followed by
+    a write cannot drop a grant; the write path refuses a length that does not fit and a
+    `newidx` that is past `newlen`.
+  - two more mutants are red with it: a formatter that does not check that the text fits, and one
+    that reports more than it wrote.
+- The harness now runs nine scenarios (the new one is "format": the whole form of the grants, the
+  whole list of the users, and the fit check itself) and 25 mutants.
+- nvidia.ko builds again with base LLD ("Linker: LLD 21.1.8"), 0 errors, and kmod_symbols_test
+  resolves every symbol (unresolved: 0).
+- **DEFECT (an allocation that can sleep under the driver's lock):** `nvga_wired_alloc()` took the
+  record of the charge with `malloc(M_NVIDIA, M_WAITOK)` **while it held `nvga_mtx`**.  An
+  allocation that can wait sleeps, and a thread that sleeps while it holds a mutex panics the
+  kernel ("sleeping while holding a mutex"), so the first GPU allocation that had to wait for
+  memory could have taken the host down.  The record is now taken before the lock and freed again
+  with the lock dropped (in `nvga_wired_free()` too).
+  - red run first: `tmp/2374-r1/red-run-lock.txt` ("3 allocation(s) were
+    made while the lock was held").
+  - the fake kernel counts the allocations that were made while a mutex was held, and every
+    scenario checks that the count is zero.
+- **DEFECT (the limit of one user did not hold inside a jail):** inside a jail the accounting
+  replaced the user's own total with the jail's total, so the limit of one user was not enforced
+  there: one user of a jail could hold the whole allowance of the jail.  The limit is now checked
+  for the user and for the jail, and the tighter of the two holds (the man page and the README say
+  so).  A new mutant (the jail's own check turned off) is red with it.
+  - red run first: `tmp/2374-r1/red-run-jail-limit.txt` ("the limit of
+    the user holds inside a jail too").
+- Not committed (the manager gates and commits); everything is staged with `git add -A`.
+
+## 2026-12-01 #2374 + #2376 landing on main
+- The branch carried the gate's review-open list as uncommitted edits; they are committed (1e91850) and the whole series is one squashed commit on top of main.
+- Four rounds of the gate drove the last changes: the RM's own question is about every client of the GPU (one record per owner and GPU), a host credential is in prison0 and not decided by a jail's grant, a thread of a system process is the RM's own although it carries root's credential, accounting follows the real uid, unload gives everything back and calls after it change nothing, and the grants and the limits are written by the host root only.
+- The first build of nvidia.ko with the glue found `stdint.h` missing in the kernel: the policy header takes `sys/stdint.h`.
+- Open, said plainly: the rctl allowance is read and then charged (two concurrent allocations of one subject can both pass the rctl rule; the driver's own limits are exact); the harness runs one thread, so races are written as orders of calls. Kernel behaviour needs a test boot.
+
+# JOURNAL - native GPU monitor (gpu-smi) on RM control calls (#2364)
+
+## 2026-11-26 05:20Z continuation round (the previous run stopped on a hung model request)
+- Read the tree as the previous run left it (staged): the monitor API (NVRM_1.4), the RM provider,
+  the fake provider, the JSON emitter, the gpu-smi tool, the schema, the man pages, the parity
+  matrix and the tests were already written. The report was never filled in.
+- Fixed the eight failures the previous run left in tests/libnvrm_test.sh:
+  - the identifier plants wrote "reason 15" for the reason they add; reason 15 is now no_sample,
+    so the plants collided with the baseline. The number is computed from the schema now
+    (1 + the number of reasons), never written down.
+  - the Version.map inheritance check wanted a "} NVRM_1.4;" line, which would need a 1.5 node;
+    the four closings (1.0 to 1.3) are the four inheritances.
+  - nvrm(7) names the schema minor; the grep was hardcoded to 3 and the minor is 4 now.
+- Wired gpu-smi into the build and the install (scripts/make.sh): it is built next to nvrm-info
+  and installed as /usr/local/sbin/gpu-smi with its man page and its schema; the allowed-path
+  list, the manifest and the two install tests know about it. Red first: with the old make.sh
+  make_contract_test FAILs "manifest lacks: /usr/local/sbin/gpu-smi" (and the man page and the
+  schema); green after.
+- README: the gpu-smi section, the "what works" row and the libnvrm paragraph.
+- gpu-smi(8): the dangling ".Xr libnvrm 3" is now ".Xr nvrm 3".
+- Not committed (the manager gates and commits); everything is staged with git add -A.
+- Next: the full suite, the comparison with the main baseline, the round report and the Honcho
+  lessons.
+- Open: a test boot must exercise the five RM controls the monitor sends (see
+  docs/GPU-SMI-PARITY.md); no kldload and no reboot from this round.
+
+## 2026-11-26 06:40Z continuation round (the previous run stopped on a closed MCP socket)
+- Read the tree as the two earlier runs left it (staged): the monitor API (NVRM_1.4), the RM
+  provider, the fake provider, the JSON emitter, the gpu-smi tool, the schema, the man pages,
+  the parity matrix and the tests were all written; the report was never filled in.
+- Re-verified the library suite green (639 ok, 0 FAILED) and ran the full suite against the
+  worktree: 63 suites, one new (gpu_smi_test, 36 checks). Compared with the main baseline by
+  suite name: no suite is worse. Four suites that fail on main pass here; prime_import_test
+  fails identically on both (18 ok, 1 failed in each log).
+- Three suites (build-rmcore_test, fetch-nvidia-smi_test, fetch-sources_test) failed on the
+  first pass only because the fresh worktree had no <repo>/work/tmp scratch directory; after
+  "mkdir -p work/tmp" all three pass. Nothing of theirs was changed by this work.
+- The round report is written; the Honcho lessons are recorded in the session
+  lessons-native-nvidia.
+- Open: a test boot must exercise the five RM controls the monitor sends (see
+  docs/GPU-SMI-PARITY.md); no kldload and no reboot from this round.
+
+## 2026-12-02 forward merge of origin/main (fcf4cac) into agent/2364-gpu-monitor
+- Main moved the library to API major 2 (NVRM_2.0 for the version calls, NVRM_2.1 for the extended memory
+  calls and compute) and the nvrm-info schema to major 2. The monitor symbols moved from NVRM_1.4 to a new
+  node NVRM_2.2 that inherits NVRM_2.1; API 2.2, library 2.2.0, symbols NVRM_2.2.
+- Schema minor 7 (nvrm-info/2): the reasons no_sample (16) and no_control (17) were appended after main's
+  family_has_no_value (15), so their ids are 16 and 17 and the baseline lines name minor 7. The major 1
+  schema file stays as main has it (frozen).
+- Kept both sides everywhere: main's compute, memory and chip family work and the monitor.
+
+## 2026-12-05 libnvrm S4 merged with main and landed, with the held-channel fixes (#2438, #2437)
+- Merged origin/main (NVRM_2.2, schema 2.7) into the S4 branch (it was on NVRM_1.4 and 1.5): every S4
+  symbol is now in `NVRM_2.3 { ... } NVRM_2.2;`, API 2.3, library 2.3.0, schema minor 8. Main's inline
+  `nvrm_client_fail()` replaced the branch's function; the Makefile links (`nvrm_sem(3)`, `nvrm_event(3)`)
+  and the man page checks follow Version.map.
+- Held channels (PR 44 D1-D3), reapplied by hand on main: a backend channel op `quiesce` (the device side)
+  next to `forget` (local); the owner quiesces every held channel at the client close, a refusal defers the
+  ring memory and its VA to the close of the backend client (`mem_forget`, `res_forget`), a fork child only
+  forgets, and `live_channels` stays counted while a destroy is refused. The RM backend's quiesce is its
+  resumable unwind.
+- New in S4: a handle that is not alive (a destroyed pool, the pool of a closed client, a closed event, a
+  closed client) is refused by a set of live handles (`nvrm_live_*`); a pool frees the slots nobody freed;
+  NULL where a call returns something is an error; a timeout names the deadline, slot, value and what the
+  slot held; the event waits with `kevent(2)` and falls back to `poll(2)` with a reason
+  (`nvrm_event_wait_kind()`, seams for kqueue and kevent); `nvrm_event_close()` returns an int;
+  capabilities `semaphores` and `events` (`lib_caps`, appended to `nvrm_device_info`).
+- Tests: sem_test 492 checks (ASan clean), chan_test 201632, core_test 3150, mem_test 1500; 17 new mutants.

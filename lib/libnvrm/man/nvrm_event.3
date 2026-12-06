@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 26, 2026
+.Dd December 5, 2026
 .Dt NVRM_EVENT 3
 .Os
 .Sh NAME
@@ -9,7 +9,8 @@
 .Nm nvrm_event_fd ,
 .Nm nvrm_event_poll ,
 .Nm nvrm_event_drain ,
-.Nm nvrm_event_trigger
+.Nm nvrm_event_trigger ,
+.Nm nvrm_event_wait_kind
 .Nd the OS event of a client: a descriptor to wait on and a wake to raise
 .Sh LIBRARY
 libnvrm
@@ -18,7 +19,7 @@ libnvrm
 .Vt "typedef struct nvrm_event nvrm_event;"
 .Ft int
 .Fn nvrm_event_open "nvrm_client *cl" "nvrm_event **evp"
-.Ft void
+.Ft int
 .Fn nvrm_event_close "nvrm_event *ev"
 .Ft int
 .Fn nvrm_event_fd "const nvrm_event *ev"
@@ -28,15 +29,39 @@ libnvrm
 .Fn nvrm_event_drain "nvrm_event *ev"
 .Ft int
 .Fn nvrm_event_trigger "nvrm_event *ev"
+.Ft int
+.Fn nvrm_event_wait_kind "const nvrm_event *ev"
 .Sh DESCRIPTION
 The OS event of a client is the descriptor a waiter polls for a wake, and
 the trigger that raises one.
 The descriptor is the device's own: the character device the driver answers
 .Xr poll 2
 on.
-A waiter blocks in
+A waiter blocks on it and is woken when the device raises its notification.
+.Pp
+The wait is
+.Xr kevent 2
+on a kqueue of the event when the descriptor can be registered there, and
 .Xr poll 2
-on it and is woken when the device raises its notification.
+when it cannot.
+A descriptor the kqueue refuses (the character device of a driver that answers
+.Xr poll 2
+only), a kqueue that cannot be made and a kqueue that fails while it waits
+all leave the event waiting with
+.Xr poll 2 :
+the answer is the same, and nothing fails because of it.
+.Fn nvrm_event_wait_kind
+says which one the event waits with now:
+.Dv NVRM_EVENT_WAIT_KEVENT
+or
+.Dv NVRM_EVENT_WAIT_POLL .
+The calls of
+.Xr nvrm_sem 3
+that waited with
+.Xr poll 2
+after the kqueue was given up say so, with the reason, in the message of the
+client
+.Pq Xr nvrm_client_errmsg 3 .
 .Pp
 .Fn nvrm_event_open
 opens the descriptor of a client.
@@ -91,12 +116,21 @@ returns
 .Dv NVRM_OK
 or an error code.
 .Fn nvrm_event_close
-returns no value and accepts
+returns
+.Dv NVRM_OK
+and accepts
 .Dv NULL .
+.Fn nvrm_event_wait_kind
+returns
+.Dv NVRM_EVENT_WAIT_KEVENT
+or
+.Dv NVRM_EVENT_WAIT_POLL .
 .Sh ERRORS
 .Bl -tag -width ".Fn nvrm_event_open"
 .It Fn nvrm_event_open
 returns
+.Er NVRM_E_INVAL
+when the client is not alive (it was closed),
 .Er NVRM_E_NOTSUP
 when the backend has no OS event,
 .Er NVRM_E_NOMEM
@@ -105,6 +139,12 @@ when an allocation fails, and
 or
 .Er NVRM_E_IO
 when the descriptor cannot be opened.
+.It Fn nvrm_event_close
+returns
+.Er NVRM_E_INVAL
+when the event is not alive: it was closed already, or its client was
+closed.
+Nothing is closed and nothing is written then.
 .It Fn nvrm_event_poll
 returns -1 with
 .Er errno
@@ -117,6 +157,7 @@ returns
 when the backend cannot raise the wake.
 .El
 .Sh SEE ALSO
+.Xr kevent 2 ,
 .Xr poll 2 ,
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,

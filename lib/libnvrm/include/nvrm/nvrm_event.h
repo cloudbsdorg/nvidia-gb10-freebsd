@@ -30,9 +30,11 @@ int	nvrm_event_open(nvrm_client *cl, nvrm_event **evp);
 
 /*
  * Close a descriptor.  It accepts NULL.  A descriptor still open when the
- * client is closed is closed with it.
+ * client is closed is closed with it.  It returns NVRM_OK, or NVRM_E_INVAL
+ * when the event is not alive (it was closed already, or its client was
+ * closed): nothing is closed then, and nothing is written.
  */
-void	nvrm_event_close(nvrm_event *ev);
+int	nvrm_event_close(nvrm_event *ev);
 
 /*
  * The descriptor to poll(2).  It is owned by the event: the caller must not
@@ -50,6 +52,21 @@ int	nvrm_event_fd(const nvrm_event *ev);
  * extended by a wait that was cut short.
  */
 int	nvrm_event_poll(nvrm_event *ev, int timeout_ms);
+
+/*
+ * What a wait on the event uses.  The event registers its descriptor with a
+ * kqueue when the descriptor can be registered there, and then waits with
+ * kevent(2); a descriptor the kqueue refuses (a driver that answers poll(2)
+ * only), a kqueue that cannot be made and a kqueue that fails while it
+ * waits all leave the event waiting with poll(2).  Nothing fails because of
+ * it: the answer is the same, and the semaphore calls that waited this way
+ * say so in the client's message.
+ */
+enum nvrm_event_wait {
+	NVRM_EVENT_WAIT_POLL = 0,	/* poll(2) */
+	NVRM_EVENT_WAIT_KEVENT		/* kevent(2) */
+};
+int	nvrm_event_wait_kind(const nvrm_event *ev);
 
 /*
  * Consume what the descriptor has, so the next poll waits again.  It

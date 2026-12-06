@@ -1,3 +1,44 @@
+# Provenance: GPU access confinement and the wired memory of the GPU (Track #2374, #2376)
+
+Date: 2026-11-26.  Applies to `src/gb10-gpu-access/`, the patches
+`patches/patch-zzz-2374-nvidia_gpu_access_subr.c`,
+`patches/patch-zzz-2376-nvidia_gpu_wired_subr.c`,
+`patches/patch-zzz-2376-nvidia_gpu_modes_nvidia_dev.c`,
+`patches/patch-zzz-2376-nvidia_gpu_modes_nvidia_ctl.c`,
+`patches/patch-zzz-2376-nvidia_gpu_modes_modeset.c`,
+`patches/patch-zzz-2376-nvidia_gpu_access_sysctl.c`,
+`patches/patch-zzz-2376-nvidia_gpu_access_Makefile`, `devd/nvidia_gb10.rules`,
+and `tests/gpu_access_test.sh`.
+
+## Consulted (read)
+
+| Source | Licence checked | Used for |
+|---|---|---|
+| NVIDIA's FreeBSD driver 580.178.04 (`~/work/gb10/sources/NVIDIA-FreeBSD-x86_64-580.178.04/src/nvidia`): `nvidia_subr.c`, `nvidia_dev.c`, `nvidia_ctl.c`, `nvidia_sysctl.c`, `nv-freebsd.h`, `nv.h` | NVIDIA's FreeBSD package (the repo already patches these files; permitted by the brief) | the attach ioctl (`NV_ESC_ATTACH_GPUS_TO_FD`), the RM's own gate (`nv_is_gpu_accessible()`), the RM's allocation path (`nv_alloc_pages()`, `nv_free_pages()`, `nv_alloc_system_pages()`), the device nodes (`make_dev()`), the sysctl node (`oid_nvidia`), the credential and the device class types |
+| NVIDIA's modeset module, same tarball (`.../src/nvidia-modeset/nvidia-modeset-freebsd.c`) | NVIDIA's FreeBSD package (the repo already patches this file; permitted by the brief) | the third RM node, `/dev/nvidia-modeset`, which `nvidia-modeset.ko` makes and which was 0666 as well |
+| open-gpu-kernel-modules 580.178.04 (`~/work/gb10/sources/open-gpu-kernel-modules-580.178.04`): `src/nvidia/arch/nvalloc/unix/src/os.c` (the `osAllocPagesInternal()`, `osAllocPagesNode()` and `osIsGpuAccessible()` calls), `src/nvidia/arch/nvalloc/unix/src/osmemdesc.c` | MIT (the SPDX line of each file was checked before reading) | who calls the OS layer's allocation entry point, and who asks the OS layer whether a GPU is accessible |
+| FreeBSD `sys/` (`/usr/src/sys`): `sys/racct.h`, `kern/kern_racct.c`, `kern/kern_rctl.c`, `kern/kern_sysctl.c`, `vm/vm_unix.c`, `vm/vm_mmap.c`, `sys/ucred.h`, `kern/kern_prot.c`, `sys/jail.h`, `sys/bus.h`, `sys/sysctl.h`, `sys/conf.h`, `fs/devfs/devfs_vnops.c`, `fs/devfs/devfs_rule.c` | BSD-2-Clause | the racct containers and their rules (`racct_add_cred()`, `racct_sub_cred()`, `racct_get_limit()`, `RACCT_MEMLOCK`), the credential reference counting (`crhold()`, `crfree()`), the jail id, the device class (`devclass_get_softc()`, `devclass_get_maxunit()`, `device_get_unit()`), the sysctl handler shape and the write path (`sysctl_new_kernel()`, `sysctl_handle_int()`, `sysctl_handle_long()`), the `video` group (`GID_VIDEO`), and the devfs rules that decide which nodes a jail sees |
+| this repository (`src/`, `patches/`, `tests/`, `docs/`) and the kernel headers of the tree the module is built against | BSD-3-Clause | everything else, and the patterns the work follows (the client ownership table of `src/gb10-client-owner/`, the fake-kernel harness of `tests/client_owner_glue_test.sh`) |
+
+## Not consulted
+
+- No Linux kernel source, local or online: no file of `drivers/gpu/drm`, no
+  `nouveau` file, no other file of a GPL tree.
+- No GPL file of any kind, and no `cleanroom/dirty-notes`.
+- NVIDIA's closed `nv-kernel.o` was not disassembled; the RM core was built
+  from the pinned open-gpu-kernel-modules checkout.
+- The Linux driver's own device and memory accounting was not consulted:
+  the rules here are FreeBSD's (ucred, jail, devfs rules, racct/rctl).
+
+## Licence of the files
+
+Everything under `src/gb10-gpu-access/` is ours and carries the repository
+header (`Copyright (c) 2026 REVYTECH, Inc.`, `SPDX-License-Identifier:
+BSD-3-Clause`); so do `tests/gpu_access_test.sh`,
+`tests/data/gpu_access_harness.c`, `tests/data/nvga_fakes.h` and
+`devd/nvidia_gb10.rules`.  The patches to NVIDIA's files are diffs and keep
+NVIDIA's notices in the files they patch.
+
 # Provenance: nvidia-drm render uAPI (Track #2314, N2)
 
 Date: 2026-11-20. Applies to `src/nvidia-drm-render/`,
@@ -11,7 +52,7 @@ Date: 2026-11-20. Applies to `src/nvidia-drm-render/`,
 | `docs/NATIVE-NVIDIA-RENDERING.md` (our design study) sections 2.1, 3.1, 3.3, 3.5, 10, 11 | ours | what NVK needs, the placement, the section 3.5 points |
 | open-gpu-kernel-modules 580.178.04, `kernel-open/nvidia-drm/nvidia-drm-ioctl.h` | MIT text in the file header (NVIDIA) | the existing `DRM_NVIDIA_*` command numbers 0x00-0x18 (the collision table) |
 | open-gpu-kernel-modules 580.178.04, `kernel-open/nvidia-drm/nvidia-drm-drv.c` (the `DRM_IOCTL_DEF_DRV` table and driver features only) | MIT | all NVIDIA ioctls are `DRM_RENDER_ALLOW` and `DRM_UNLOCKED`; the driver has `DRIVER_RENDER` and `DRIVER_SYNCOBJ` |
-| open-gpu-kernel-modules 580.178.04, `kernel-open/nvidia-uvm/hwref/*/dev_mmu.h` (grep of `NV_MMU_PTE_KIND_*` only) | SPDX MIT | PTE kind 0x00 (PITCH) and 0x06 (GENERIC_MEMORY) valid on Turing and Hopper; 0xfe (GENERIC_16BX2) on older GPUs |
+| open-gpu-kernel-modules 580.178.04, `kernel-open/nvidia-uvm/hwref/*/dev_mmu.h` (grep of `NV_MMU_PTE_KIND_*` only) | SPDX MIT | PTE kind 0x00 (PITCH) and 0x06 (GENERIC_MEMORY) valid on TU10x and GH100; 0xfe (GENERIC_16BX2) on older GPUs |
 | this repository's `src/gb10-memattr/gb10_memattr.h` and README | ours (BSD-3-Clause) | the attribute rule of section 5 of the document |
 | open-gpu-kernel-modules 580.178.04, `src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h` (the `NV2080_CTRL_MC_ARCH_INFO_*` values only) | SPDX MIT | architecture and implementation values: GB206 `0x1b6`, GB20B `0x1bb` (the GB10 SoC), datacenter GB10x `0x1a0`-`0x1af` |
 | open-gpu-kernel-modules 580.178.04, `src/common/sdk/nvidia/inc/class/clc36f.h` (the `GP_ENTRY1_LENGTH` and `SYNC` fields only) | SPDX MIT | the 21-bit dword length of a GPFIFO entry (8 MiB push maximum) and the SYNC_WAIT bit behind NO_PREFETCH |
@@ -109,3 +150,66 @@ no comments; `mksdk.sh` generates it from `cuda.h`.
 The test checks this. It fails if any file under `lib/cuda-native` or `tests/cuda-native` lacks
 the header, names NVIDIA Corporation, or carries another copyright line in any spelling. Two
 planted mutants prove that the check works.
+
+# Provenance: nvidia.ko architecture floor (Track #2457)
+
+Applies to `src/gb10-archfloor/`, `patches/patch-zz-2457-arch-floor_*`, the preflight support
+verdict in `scripts/make.sh`, `devd/nvidia_gb10.conf`, `tests/arch_floor*`,
+`tests/devd_rule_test.sh` and `tests/preflight_support_test.sh`.
+
+## Consulted (read)
+
+| Source | Licence checked | Used for |
+|---|---|---|
+| open-gpu-kernel-modules 580.178.04, `src/common/inc/swref/published/nv_ref.h` (`NV_PMC_BOOT_0`, `NV_PMC_BOOT_42` and its `ARCHITECTURE` and `IMPLEMENTATION` fields, the architecture values only) | SPDX MIT | `PMC_BOOT_0` at 0x0, `PMC_BOOT_42` at 0xA00, architecture in bits 29:24 and implementation in bits 23:20; the values GM100 0x11, GM200 0x12, GP100 0x13, GV100 0x14, GV110 0x15, TU100 0x16, GA100 0x17, GH100 0x18, AD100 0x19, GB100 0x1A, GB200 0x1B, AMODEL 0x1F. They are not chronological, but every GA10x (RTX 30) or later value is at least 0x17 and every older one is below it, so the floor is the integer 0x17 |
+| open-gpu-kernel-modules 580.178.04, `src/common/inc/swref/published/nv_arch.h` (the implementation values only) | SPDX MIT | implementations GA100 0x0, GA102 0x2, AD102 0x2, GB206 0x6, GB20B 0xB (the DGX GB10 SoC; the render uAPI provenance above records 0x1bb for it), TU104 0x4, GP104 0x4: the test cases |
+| open-gpu-kernel-modules 580.178.04, `kernel-open/common/inc/nv-firmware.h` and `src/nvidia/arch/nvalloc/common/inc/nv-firmware-chip-family-select.h` | SPDX MIT | GA100 uses the `gsp_tu10x` GSP image; GA102, GA104, AD10x, GH100, GB10x and GB20x use `gsp_ga10x` |
+| NVIDIA FreeBSD driver 580.178.04, `src/nvidia/nvidia_pci.c` (`nvidia_pci_probe`, `nvidia_pci_identify`) | NVIDIA's licence in the tarball, the file the patch edits | the probe flow: `rm_is_supported_pci_device()`, `rm_get_device_name()`, `device_set_desc_copy()`; where the check goes |
+| NVIDIA FreeBSD driver 580.178.04, `src/nvidia/nvidia_subr.c` (`nvidia_alloc_hardware`), `src/nvidia/nvidia_sysctl.c`, `src/nvidia/Makefile` | same | BAR0 is allocated with flags 0 (not `RF_ACTIVE`); where the `hw.nvidia` node is created; the `SRCS` list |
+| open-gpu-kernel-modules 580.178.04, `src/nvidia/arch/nvalloc/unix/src/osapi.c` (`rm_is_supported_device`) | SPDX MIT | the attach path maps one page of BAR0 uncached, reads BOOT_0, BOOT_1 and BOOT_42, unmaps, and treats BOOT_0 equal to BOOT_42 equal to 0xffffffff as a device that fell off the bus; our probe does the same sequence earlier |
+| FreeBSD `sys/dev/pci/vga_pci.c`, `sys/dev/pci/pcivar.h`, `sys/sys/bus.h`, `sys/sys/mutex.h`, `sys/sys/sysctl.h`, `sys/arm64/include/pmap.h` (a FreeBSD 16.0-CURRENT source tree (/usr/src/sys)) | BSD | vgapci caches BAR resources and releases them when the last child reference goes, so a probe that allocates and releases BAR0 leaves nothing for attach; `pci_enable_io`, `pci_disable_io`, `pmap_mapdev`, `pmap_unmapdev`, the resource calls and the sysctl macros; `MTX_SYSINIT` registers the matching destroy |
+| FreeBSD `devd.conf(5)` (installed manual page) | BSD | variable expansion: `$name` becomes `$'value'`, which is wrong inside single quotes, so `$device-name` sits outside them in the rule |
+| this repository: `patches/patch-zz-nvidia_fw_depend_pci.c`, `src/gb10-version/nv_version_sysctl.c`, `tests/version_sysctl_test.sh`, `docs/DEVICE-DECISION.md` of the provider-registry branch (sections 8 and 8.2) | ours | `gsp_tu10x` is depended on for amd64 only; the code and test style; where the floor goes when the registry lands (the named constant moves to a generated value) |
+
+## Not consulted
+
+- No Linux kernel source, no GPL source and no nouveau source, local or online, not even a grep.
+- Nothing of NVIDIA's Linux driver beyond the MIT files of open-gpu-kernel-modules named above.
+
+## Licence of the result
+
+`src/gb10-archfloor/` is ours, BSD-2-Clause (SPDX line in each file); the tests are BSD-3-Clause
+like the repository. The patches apply to NVIDIA's FreeBSD OS layer files and keep NVIDIA's
+licence for those files; they add two small calls and one `SRCS` line. The register offsets and
+field positions are facts of the MIT `nv_ref.h`; no NVIDIA header is included or copied.
+
+# Provenance: the native CUDA runtime, libcudart (Track #2430)
+
+## Consulted (read)
+
+- The CUDA headers of clang 23 in `/usr/local/llvm23/lib/clang/23/include/`
+  (`__clang_cuda_runtime_wrapper.h`; Apache-2.0 with LLVM exception), for the header names the
+  wrapper includes by name and the order in which it includes them.
+- The behaviour of the clang 23 CUDA mode, by experiment: the LLVM IR of a CUDA module
+  (`-S -emit-llvm` of a `.cu` compiled against our SDK), which shows the shape of the registration
+  contract — the wrapper the generated code hands to `__cudaRegisterFatBinary`, the host stub and
+  the device name it hands to `__cudaRegisterFunction`, and the pointer a launch names.
+- The public CUDA documentation, for the API names, the signatures, the documented values and the
+  documented behaviour: the Runtime API reference (the `cudaError_t` values, the copy kinds, the
+  stream and event flags, the device properties, the function attributes, the registration
+  functions) and the CUDA C++ Programming Guide (a function declared without an execution space is
+  a host function).
+- This repository's `lib/libcuda` (BSD-2-Clause): the Driver API the runtime answers from.
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit was opened, copied or diffed: no `cudart` source of any kind, no
+header of the CUDA toolkit, no `libdevice.bc`, no binary. The runtime of this work package is our
+own implementation over our own `libcuda`; it is not a port, a wrapper or a reimplementation of
+NVIDIA's `libcudart`. The Linux CUDA tree was not read. No GPL source.
+
+## Licence of the files
+
+Everything under `lib/libcudart/` is ours, and so are `tests/libcudart/` and the CUDA program
+`tests/cuda-native/launch_libcudart.cu`. All of it is BSD-2-Clause, like `lib/libcuda` and
+`lib/cuda-native`, and every file carries the licence header.

@@ -1362,8 +1362,8 @@ rc=$?
 [ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3=' \
     "$W/stray.err" && [ ! -e "$W/stray.fatbin" ]
 expect_rc "fatbinary reports a stray operand as an unexpected argument" $? 0
-grep -Fq 'real assembler is Track #2427' "$CN/man/nvptxas.1"
-expect_rc "nvptxas(1), not an error diagnostic, carries the real-assembler track" $? 0
+grep -Fq 'A real assembler is not provided yet' "$CN/man/nvptxas.1"
+expect_rc "nvptxas(1), not an error diagnostic, says the real assembler is not provided yet" $? 0
 "$SDK/bin/ptxas" -m64 --gpu-name sm_120 "$W/direct.ptx" >/dev/null 2>&1
 expect_rc "ptxas requires --output-file" $? 2
 "$SDK/bin/fatbinary" -64 --create "$W/refused.fatbin" >/dev/null 2>&1
@@ -1421,9 +1421,10 @@ assert len(rows) == 1, rows
 row = rows[0]
 assert "not started" not in row, row
 for text in ("in progress", "full compile and link work with stubs",
-             "`cudaErrorNotSupported` (801)", "no GPU execution yet", "Track #2362"):
+             "`cudaErrorNotSupported` (801)", "no GPU execution yet"):
     assert text in row, (text, row)
 assert "in progress (" not in row, row
+assert "Track" not in row, row
 PY
 expect_rc "README native CUDA status says in progress without a milestone code" $? 0
 mkdir -p "$W/manual-example/obj" "$W/manual-example/elsewhere"

@@ -27,26 +27,34 @@ OGKM?=	${GB10_WORK:U${.CURDIR}/../../work}/sources/open-gpu-kernel-modules-${OGK
 LIB=		nvrm
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_compat.c nvrm_event.c \
-		nvrm_fake.c nvrm_fake_chan.c nvrm_fake_mem.c nvrm_fake_sem.c \
-		nvrm_fields.c nvrm_json.c nvrm_mem.c nvrm_names.c nvrm_owner.c \
-		nvrm_rm.c nvrm_rm_mem.c nvrm_sem.c nvrm_table.c nvrm_va.c
+SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_compat.c nvrm_compute.c \
+		nvrm_cs_tab.c nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
+		nvrm_fake_mem.c nvrm_fake_sem.c nvrm_fields.c nvrm_json.c \
+		nvrm_mem.c nvrm_monitor.c nvrm_monitor_json.c nvrm_names.c \
+		nvrm_owner.c nvrm_procname.c nvrm_rm.c nvrm_rm_chan.c nvrm_rm_mem.c \
+		nvrm_rm_monitor.c nvrm_sem.c nvrm_table.c nvrm_va.c
 INCSDIR=	${INCLUDEDIR}/nvrm
 INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \
-		include/nvrm/nvrm_chan.h include/nvrm/nvrm_event.h \
-		include/nvrm/nvrm_sem.h
-MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_sem.3 \
-		man/nvrm_event.3 man/nvrm.7
+		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \
+		include/nvrm/nvrm_compute_abi.h include/nvrm/nvrm_event.h \
+		include/nvrm/nvrm_monitor.h include/nvrm/nvrm_sem.h
+MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_compute.3 \
+		man/nvrm_monitor.3 man/nvrm_sem.3 man/nvrm_event.3 \
+		man/nvrm.7
 # The man links come from Version.map, the one list of the exported calls:
-# NVRM_1.0 (discovery) and NVRM_1.2 (version numbers) link to nvrm.3,
-# NVRM_1.1 (memory and VA) to nvrm_mem.3, NVRM_1.3 (channels) to
-# nvrm_chan.3, NVRM_1.4 (semaphores) to nvrm_sem.3 and NVRM_1.5 (events) to
-# nvrm_event.3.
-NVRM_FUNCS!=	awk '/^NVRM_1\.[02] /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
-NVRM_MEM_FUNCS!=	awk '/^NVRM_1\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+# NVRM_1.0 (discovery), NVRM_1.2 (version numbers) and NVRM_2.0 (the version
+# numbers that moved with the major) link to nvrm.3, NVRM_1.1 (memory and VA)
+# and the memory calls of NVRM_2.1 to nvrm_mem.3, NVRM_1.3 (channels) to
+# nvrm_chan.3, the nvrm_compute_ calls of NVRM_2.1 to nvrm_compute.3, NVRM_2.2
+# (monitor) to nvrm_monitor.3 and the nvrm_sem_ and nvrm_event_ calls of
+# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3.
+NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.0) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
+NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.1) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_CHAN_FUNCS!=	awk '/^NVRM_1\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
-NVRM_SEM_FUNCS!=	awk '/^NVRM_1\.4 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
-NVRM_EVENT_FUNCS!=	awk '/^NVRM_1\.5 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_COMPUTE_FUNCS!=	awk '/^NVRM_2\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_MON_FUNCS!=	awk '/^NVRM_2\.2 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_SEM_FUNCS!=	awk '/^NVRM_2\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_sem_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_EVENT_FUNCS!=	awk '/^NVRM_2\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_event_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 .for f in ${NVRM_FUNCS}
 MLINKS+=	nvrm.3 ${f}.3
 .endfor
@@ -56,6 +64,12 @@ MLINKS+=	nvrm_mem.3 ${f}.3
 .for f in ${NVRM_CHAN_FUNCS}
 MLINKS+=	nvrm_chan.3 ${f}.3
 .endfor
+.for f in ${NVRM_COMPUTE_FUNCS}
+MLINKS+=	nvrm_compute.3 ${f}.3
+.endfor
+.for f in ${NVRM_MON_FUNCS}
+MLINKS+=	nvrm_monitor.3 ${f}.3
+.endfor
 .for f in ${NVRM_SEM_FUNCS}
 MLINKS+=	nvrm_sem.3 ${f}.3
 .endfor
@@ -64,6 +78,11 @@ MLINKS+=	nvrm_event.3 ${f}.3
 .endfor
 CFLAGS+=	-I${.CURDIR} -I${.CURDIR}/include -std=gnu11 -Wall -Wextra \
 		-Wno-unused-parameter -Werror
+# The table of names is shared with the fatbin reader: cn_names.h lives in
+# lib/cuda-native/fatbin (the fatbin reader is compiled without an include
+# path of its own, so the header has to sit next to it) and libnvrm reaches
+# it the way lib/libcuda reaches ../cuda-native/sdk/include.
+CFLAGS+=	-I${.CURDIR}/../cuda-native/fatbin
 CFLAGS+=	-I${OGKM}/src/common/sdk/nvidia/inc \
 		-I${OGKM}/src/common/sdk/nvidia/inc/ctrl \
 		-I${OGKM}/src/nvidia/arch/nvalloc/unix/include \

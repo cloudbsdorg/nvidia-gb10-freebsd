@@ -15,9 +15,16 @@
 
 #include "nvrm_internal.h"
 
-#define SCHEMA_ID	"nvrm-info/1"
-#define SCHEMA_MINOR	3
-#define SCHEMA_VERSION	"1." NVRM_STRINGIFY(SCHEMA_MINOR)
+/* The schema of the output.  The major is the contract line: it moves when
+ * a published value changes (the family of a GPU is a chip family now, so
+ * the values of major 1 are not the values of major 2).  The minor counts
+ * the revisions of the line.  The identifier and the version string are
+ * built from the two, so they cannot drift apart. */
+#define SCHEMA_MAJOR	2
+#define SCHEMA_MINOR	8
+#define SCHEMA_ID	"nvrm-info/" NVRM_STRINGIFY(SCHEMA_MAJOR)
+#define SCHEMA_VERSION	NVRM_STRINGIFY(SCHEMA_MAJOR) "." \
+	NVRM_STRINGIFY(SCHEMA_MINOR)
 
 static nvrm_version schema_version;
 static pthread_once_t schema_once = PTHREAD_ONCE_INIT;
@@ -37,8 +44,12 @@ nvrm_schema_version(void)
 
 /* ---- emitter ----------------------------------------------------------- */
 
-static void
-put_str(FILE *fp, const char *s)
+/*
+ * The writers below are shared with the monitor's emitter (nvrm_monitor_json.c):
+ * one shape for a value, one shape for a version, one shape for a string.
+ */
+void
+nvrm_json_put_str(FILE *fp, const char *s)
 {
 	const unsigned char *p;
 
@@ -66,17 +77,17 @@ put_str(FILE *fp, const char *s)
 	fputc('"', fp);
 }
 
-static void
-put_unavail(FILE *fp, int reason, int source)
+void
+nvrm_json_put_unavail(FILE *fp, int reason, int source)
 {
 	fprintf(fp, "\"available\":false,\"reason_id\":\"%s\","
 	    "\"reason\":", nvrm_reason_id(reason));
-	put_str(fp, nvrm_reason_text(reason));
+	nvrm_json_put_str(fp, nvrm_reason_text(reason));
 	fprintf(fp, ",\"source\":\"%s\"}", nvrm_source_name(source));
 }
 
-static void
-put_u64(FILE *fp, const nvrm_u64 *v)
+void
+nvrm_json_put_u64(FILE *fp, const nvrm_u64 *v)
 {
 	fputc('{', fp);
 	if (NVRM_HAVE(*v))
@@ -84,23 +95,23 @@ put_u64(FILE *fp, const nvrm_u64 *v)
 		    "\"source\":\"%s\"}", (uintmax_t)v->value,
 		    nvrm_source_name(v->source));
 	else
-		put_unavail(fp, v->reason, v->source);
+		nvrm_json_put_unavail(fp, v->reason, v->source);
 }
 
-static void
-put_strv(FILE *fp, const nvrm_str *v)
+void
+nvrm_json_put_strv(FILE *fp, const nvrm_str *v)
 {
 	fputc('{', fp);
 	if (NVRM_HAVE(*v)) {
 		fputs("\"available\":true,\"value\":", fp);
-		put_str(fp, v->value);
+		nvrm_json_put_str(fp, v->value);
 		fprintf(fp, ",\"source\":\"%s\"}", nvrm_source_name(v->source));
 	} else
-		put_unavail(fp, v->reason, v->source);
+		nvrm_json_put_unavail(fp, v->reason, v->source);
 }
 
-static void
-put_version(FILE *fp, const nvrm_version *v, int source)
+void
+nvrm_json_put_version(FILE *fp, const nvrm_version *v, int source)
 {
 	unsigned i;
 	int reason;
@@ -108,7 +119,7 @@ put_version(FILE *fp, const nvrm_version *v, int source)
 	fputc('{', fp);
 	if (v->available) {
 		fputs("\"available\":true,\"string\":", fp);
-		put_str(fp, v->string);
+		nvrm_json_put_str(fp, v->string);
 		fprintf(fp, ",\"major\":%ju,\"minor\":%ju,\"patch\":%ju,"
 		    "\"parts\":[", (uintmax_t)v->parts[0],
 		    (uintmax_t)v->parts[1], (uintmax_t)v->parts[2]);
@@ -118,7 +129,7 @@ put_version(FILE *fp, const nvrm_version *v, int source)
 		fputc(']', fp);
 		if (v->suffix[0] != '\0') {
 			fputs(",\"suffix\":", fp);
-			put_str(fp, v->suffix);
+			nvrm_json_put_str(fp, v->suffix);
 		}
 	} else {
 		reason = nvrm_reason_from_id(v->reason);
@@ -130,10 +141,10 @@ put_version(FILE *fp, const nvrm_version *v, int source)
 #endif
 		}
 		fputs("\"available\":false,\"string\":", fp);
-		put_str(fp, v->string);
+		nvrm_json_put_str(fp, v->string);
 		fprintf(fp, ",\"reason_id\":\"%s\",\"reason\":",
 		    nvrm_reason_id(reason));
-		put_str(fp, nvrm_reason_text(reason));
+		nvrm_json_put_str(fp, nvrm_reason_text(reason));
 	}
 	fprintf(fp, ",\"source\":\"%s\"}", nvrm_source_name(source));
 }
@@ -151,7 +162,7 @@ put_list(FILE *fp, const nvrm_list *v)
 			    (uintmax_t)v->value[i]);
 		fprintf(fp, "],\"source\":\"%s\"}", nvrm_source_name(v->source));
 	} else
-		put_unavail(fp, v->reason, v->source);
+		nvrm_json_put_unavail(fp, v->reason, v->source);
 }
 
 static void
@@ -171,23 +182,23 @@ put_device(FILE *fp, const nvrm_device *dev, const nvrm_field *tab, unsigned n)
 				continue;
 			fprintf(fp, "%s\"%s\":", k++ != 0 ? "," : "", f->name);
 			if (f->kind == NVRM_K_U64)
-				put_u64(fp, (const nvrm_u64 *)(base + f->offset));
+				nvrm_json_put_u64(fp, (const nvrm_u64 *)(base + f->offset));
 			else if (f->kind == NVRM_K_STR)
-				put_strv(fp, (const nvrm_str *)(base + f->offset));
+				nvrm_json_put_strv(fp, (const nvrm_str *)(base + f->offset));
 			else if (f->kind == NVRM_K_LIST)
 				put_list(fp, (const nvrm_list *)(base + f->offset));
 			else {
 				const nvrm_version_field *v =
 				    (const nvrm_version_field *)(base + f->offset);
 
-				put_version(fp, &v->version, v->source);
+				nvrm_json_put_version(fp, &v->version, v->source);
 			}
 		}
 		fputc('}', fp);
 	}
 	fputs(",\"capabilities\":[", fp);
-	for (i = 0; i < NVRM_NCAPS; i++) {
-		const nvrm_u64 *c = &info->caps[i];
+	for (i = 0; i < NVRM_NCAPS_ALL; i++) {
+		const nvrm_u64 *c = nvrm_info_cap(info, i);
 
 		fprintf(fp, "%s{\"index\":%u,\"name\":\"%s\",", i != 0 ? "," : "",
 		    i, nvrm_cap_name(i));
@@ -196,13 +207,13 @@ put_device(FILE *fp, const nvrm_device *dev, const nvrm_field *tab, unsigned n)
 			    "\"source\":\"%s\"}", c->value ? "true" : "false",
 			    nvrm_source_name(c->source));
 		else
-			put_unavail(fp, c->reason, c->source);
+			nvrm_json_put_unavail(fp, c->reason, c->source);
 	}
 	fputs("],\"decorators\":[", fp);
 	for (i = 0; i < info->ndecorators; i++) {
 		if (i != 0)
 			fputc(',', fp);
-		put_str(fp, info->decorators[i]);
+		nvrm_json_put_str(fp, info->decorators[i]);
 	}
 	fputs("]}", fp);
 }
@@ -216,21 +227,21 @@ finish(FILE *fp)
 	return (0);
 }
 
-static void
-put_versions(const nvrm_ctx *ctx, FILE *fp)
+void
+nvrm_json_put_versions(const nvrm_ctx *ctx, FILE *fp)
 {
 	fputs(",\"versions\":{\"driver\":", fp);
-	put_version(fp, nvrm_driver_version(ctx), NVRM_S_OS);
+	nvrm_json_put_version(fp, nvrm_driver_version(ctx), NVRM_S_OS);
 	fputs(",\"rm_api\":", fp);
-	put_version(fp, nvrm_rm_api_version(ctx), NVRM_S_RM);
+	nvrm_json_put_version(fp, nvrm_rm_api_version(ctx), NVRM_S_RM);
 	fputs(",\"built_for\":", fp);
-	put_version(fp, nvrm_built_for_version(), NVRM_S_DERIVED);
+	nvrm_json_put_version(fp, nvrm_built_for_version(), NVRM_S_DERIVED);
 	fputs(",\"library\":", fp);
-	put_version(fp, nvrm_library_version(), NVRM_S_DERIVED);
+	nvrm_json_put_version(fp, nvrm_library_version(), NVRM_S_DERIVED);
 	fputs(",\"library_symbols\":", fp);
-	put_version(fp, nvrm_symbol_version(), NVRM_S_DERIVED);
+	nvrm_json_put_version(fp, nvrm_symbol_version(), NVRM_S_DERIVED);
 	fputs(",\"schema\":", fp);
-	put_version(fp, nvrm_schema_version(), NVRM_S_DERIVED);
+	nvrm_json_put_version(fp, nvrm_schema_version(), NVRM_S_DERIVED);
 	fputc('}', fp);
 }
 
@@ -241,8 +252,8 @@ put_head(const nvrm_ctx *ctx, FILE *fp, const char *kind)
 	    "\"backend\":\"%s\",\"built_for_rm_version\":\"%s\","
 	    "\"running_rm_version\":", SCHEMA_ID, SCHEMA_MINOR, kind,
 	    nvrm_backend_name(ctx), NVRM_RM_VERSION);
-	put_strv(fp, nvrm_rm_running_version(ctx));
-	put_versions(ctx, fp);
+	nvrm_json_put_strv(fp, nvrm_rm_running_version(ctx));
+	nvrm_json_put_versions(ctx, fp);
 }
 
 int
@@ -300,17 +311,17 @@ nvrm_json_error(const char *code, const char *message, FILE *fp)
 {
 	fprintf(fp, "{\"schema\":\"%s\",\"schema_minor\":%d,\"kind\":\"error\","
 	    "\"error\":{\"code\":", SCHEMA_ID, SCHEMA_MINOR);
-	put_str(fp, code);
+	nvrm_json_put_str(fp, code);
 	fputs(",\"message\":", fp);
-	put_str(fp, message);
+	nvrm_json_put_str(fp, message);
 	fputs("}}", fp);
 	return (finish(fp));
 }
 
 /* ---- schema generator -------------------------------------------------- */
 
-static void
-schema_value(FILE *fp, const char *name, const char *vtype, int is_list)
+void
+nvrm_json_schema_value(FILE *fp, const char *name, const char *vtype, int is_list)
 {
 	fprintf(fp, "    \"%s\": {\n      \"oneOf\": [\n"
 	    "        {\n"
@@ -333,56 +344,95 @@ schema_value(FILE *fp, const char *name, const char *vtype, int is_list)
 	    "    },\n", fp);
 }
 
+/* The opening of one group of values, up to the list of its names. */
+void
+nvrm_json_schema_group_begin(FILE *fp, const char *group)
+{
+	fprintf(fp, "    \"group_%s\": {\n"
+	    "      \"type\": \"object\",\n"
+	    "      \"additionalProperties\": false,\n"
+	    "      \"required\": [", group);
+}
+
+/* A name in the required list (n counts from 0). */
+void
+nvrm_json_schema_group_name(FILE *fp, unsigned n, const char *name)
+{
+	fprintf(fp, "%s\"%s\"", n != 0 ? ", " : "", name);
+}
+
+/* The end of the required list and the start of the properties. */
+void
+nvrm_json_schema_group_props(FILE *fp)
+{
+	fputs("],\n      \"properties\": {\n", fp);
+}
+
+/* One property of a group: a reference to a shape, and what it is. */
+void
+nvrm_json_schema_group_prop(FILE *fp, unsigned n, const char *name,
+    const char *ref, const char *desc)
+{
+	fprintf(fp, "%s        \"%s\": { \"$ref\": \"#/$defs/%s\", "
+	    "\"description\": \"%s\" }", n != 0 ? ",\n" : "", name, ref, desc);
+}
+
+/* The closing of the group. */
+void
+nvrm_json_schema_group_end(FILE *fp)
+{
+	fputs("\n      }\n    },\n", fp);
+}
+
+/* The JSON schema of a field: the shape of its value.  A chip family value
+ * (the family of a GPU) has a schema of its own, which pins the names it
+ * may carry; every other value has the shape of its kind.  The decision is
+ * the kind of the field and its flag, never its name: a field named
+ * "family" in another group is a string like any other. */
+const char *
+nvrm_field_schema(const nvrm_field *f)
+{
+	if (f->chip_family)
+		return ("chip_family");
+	switch (f->kind) {
+	case NVRM_K_U64:
+		return ("u64");
+	case NVRM_K_STR:
+		return ("text");
+	case NVRM_K_LIST:
+		return ("list");
+	default:
+		return ("version");
+	}
+}
+
 static void
 schema_group(FILE *fp, const char *group)
 {
 	unsigned i, n = 0;
 
-	fprintf(fp, "    \"group_%s\": {\n"
-	    "      \"type\": \"object\",\n"
-	    "      \"additionalProperties\": false,\n"
-	    "      \"required\": [", group);
+	nvrm_json_schema_group_begin(fp, group);
 	for (i = 0; i < nvrm_nfields; i++)
 		if (strcmp(nvrm_fields[i].group, group) == 0)
-			fprintf(fp, "%s\"%s\"", n++ != 0 ? ", " : "",
-			    nvrm_fields[i].name);
-	fputs("],\n      \"properties\": {\n", fp);
+			nvrm_json_schema_group_name(fp, n++, nvrm_fields[i].name);
+	nvrm_json_schema_group_props(fp);
 	for (i = 0, n = 0; i < nvrm_nfields; i++) {
 		const nvrm_field *f = &nvrm_fields[i];
 
 		if (strcmp(f->group, group) != 0)
 			continue;
-		fprintf(fp, "%s        \"%s\": { \"$ref\": \"#/$defs/%s\", "
-		    "\"description\": \"%s\" }", n++ != 0 ? ",\n" : "",
-		    f->name, f->kind == NVRM_K_U64 ? "u64" :
-		    f->kind == NVRM_K_STR ? "text" :
-		    f->kind == NVRM_K_LIST ? "list" : "version", f->desc);
+		nvrm_json_schema_group_prop(fp, n++, f->name,
+		    nvrm_field_schema(f), f->desc);
 	}
-	fputs("\n      }\n    },\n", fp);
+	nvrm_json_schema_group_end(fp);
 }
 
-/* The header of the schema, the enums and the unavailable shape. */
-static void
-schema_prelude(FILE *fp)
+/* The enums, the unavailable shape and the version shapes both schemas share. */
+void
+nvrm_json_schema_common(FILE *fp)
 {
 	unsigned i;
 
-	fprintf(fp, "{\n"
-	    "  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n"
-	    "  \"$id\": \"urn:cloudbsd:nvrm:schema:%s\",\n"
-	    "  \"title\": \"nvrm-info output, major version 1, minor %d\",\n"
-	    "  \"description\": \"One schema for every nvrm-info mode: "
-	    "--json prints one document; --jsonl prints a header, one device "
-	    "per line and an end record; a failure prints an error. Generated "
-	    "by nvrm-info --schema from the library's field table; do not edit.\",\n"
-	    "  \"oneOf\": [\n"
-	    "    { \"$ref\": \"#/$defs/document\" },\n"
-	    "    { \"$ref\": \"#/$defs/header\" },\n"
-	    "    { \"$ref\": \"#/$defs/device_record\" },\n"
-	    "    { \"$ref\": \"#/$defs/end\" },\n"
-	    "    { \"$ref\": \"#/$defs/error\" }\n"
-	    "  ],\n"
-	    "  \"$defs\": {\n", SCHEMA_ID, SCHEMA_MINOR);
 	fputs("    \"source\": { \"enum\": [", fp);
 	for (i = 0; i < NVRM_S__COUNT; i++)
 		fprintf(fp, "%s\"%s\"", i != 0 ? ", " : "", nvrm_source_name(i));
@@ -455,15 +505,74 @@ schema_prelude(FILE *fp)
 	    "    },\n", fp);
 }
 
+/* The header of the schema, the enums and the unavailable shape. */
+static void
+schema_prelude(FILE *fp)
+{
+	fprintf(fp, "{\n"
+	    "  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n"
+	    "  \"$id\": \"urn:cloudbsd:nvrm:schema:%s\",\n"
+	    "  \"title\": \"nvrm-info output, major version %d, minor %d\",\n"
+	    "  \"description\": \"One schema for every nvrm-info mode: "
+	    "--json prints one document; --jsonl prints a header, one device "
+	    "per line and an end record; a failure prints an error. Major 2 "
+	    "names the chip family of a GPU by its chip family and pins those "
+	    "names; the documents of major 1 (with the older generation "
+	    "names) are described by nvrm-info-1.schema.json. Generated by "
+	    "nvrm-info --schema from the library's field table; do not edit.\",\n"
+	    "  \"oneOf\": [\n"
+	    "    { \"$ref\": \"#/$defs/document\" },\n"
+	    "    { \"$ref\": \"#/$defs/header\" },\n"
+	    "    { \"$ref\": \"#/$defs/device_record\" },\n"
+	    "    { \"$ref\": \"#/$defs/end\" },\n"
+	    "    { \"$ref\": \"#/$defs/error\" }\n"
+	    "  ],\n"
+	    "  \"$defs\": {\n", SCHEMA_ID, SCHEMA_MAJOR, SCHEMA_MINOR);
+	nvrm_json_schema_common(fp);
+}
+
 /* The three value shapes, the capability flag and the field groups. */
 static void
 schema_values(FILE *fp)
 {
-	unsigned i;
+	unsigned i, j, n;
 
-	schema_value(fp, "u64", "{ \"type\": \"integer\", \"minimum\": 0 }", 0);
-	schema_value(fp, "text", "{ \"type\": \"string\" }", 0);
-	schema_value(fp, "list", NULL, 1);
+	nvrm_json_schema_value(fp, "u64", "{ \"type\": \"integer\", \"minimum\": 0 }", 0);
+	nvrm_json_schema_value(fp, "text", "{ \"type\": \"string\" }", 0);
+	nvrm_json_schema_value(fp, "list", NULL, 1);
+	/*
+	 * The chip family of a GPU: the name of the row of the chip family
+	 * table that matched it, so the schema pins the names it may carry
+	 * and a name from an older interface is refused.  A family with
+	 * more than one row (one family has a row for the data centre chip
+	 * and one for the rest) is named once.
+	 */
+	fputs("    \"chip_family\": {\n"
+	    "      \"oneOf\": [\n"
+	    "        {\n"
+	    "          \"type\": \"object\",\n"
+	    "          \"additionalProperties\": false,\n"
+	    "          \"required\": [\"available\", \"value\", \"source\"],\n"
+	    "          \"properties\": {\n"
+	    "            \"available\": { \"const\": true },\n"
+	    "            \"value\": { \"enum\": [", fp);
+	for (i = 0, n = 0; i < nvrm_family_count; i++) {
+		for (j = 0; j < i; j++)
+			if (strcmp(nvrm_family_table[j].name,
+			    nvrm_family_table[i].name) == 0)
+				break;
+		if (j < i)
+			continue;	/* already named */
+		fprintf(fp, "%s\"%s\"", n++ != 0 ? ", " : "",
+		    nvrm_family_table[i].name);
+	}
+	fputs("] },\n"
+	    "            \"source\": { \"$ref\": \"#/$defs/source\" }\n"
+	    "          }\n"
+	    "        },\n"
+	    "        { \"$ref\": \"#/$defs/unavailable\" }\n"
+	    "      ]\n"
+	    "    },\n", fp);
 	fputs("    \"capability\": {\n"
 	    "      \"oneOf\": [\n"
 	    "        {\n"
@@ -524,12 +633,12 @@ schema_device(FILE *fp)
 	    "          \"type\": \"array\",\n"
 	    "          \"minItems\": %d,\n"
 	    "          \"maxItems\": %d,\n"
-	    "          \"prefixItems\": [\n", NVRM_NCAPS, NVRM_NCAPS);
-	for (i = 0; i < NVRM_NCAPS; i++)
+	    "          \"prefixItems\": [\n", NVRM_NCAPS_ALL, NVRM_NCAPS_ALL);
+	for (i = 0; i < NVRM_NCAPS_ALL; i++)
 		fprintf(fp, "            { \"$ref\": \"#/$defs/capability\", "
 		    "\"properties\": { \"index\": { \"const\": %u }, "
 		    "\"name\": { \"const\": \"%s\" } } }%s\n", i,
-		    nvrm_cap_name(i), i + 1 != NVRM_NCAPS ? "," : "");
+		    nvrm_cap_name(i), i + 1 != NVRM_NCAPS_ALL ? "," : "");
 	fprintf(fp, "          ]\n"
 	    "        },\n"
 	    "        \"decorators\": {\n"

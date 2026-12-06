@@ -96,6 +96,30 @@ must_enum(const char *profile)
 	return (ctx);
 }
 
+/*
+ * A value the device cannot report: it is absent, and it says why.  The
+ * reason of a value is read through its address, so one helper serves every
+ * kind of value the device model has.  An expected reason of -1 says that
+ * the value must be absent but that which reason it carries does not
+ * matter.
+ */
+struct absent_value {
+	const int	*reason;	/* the reason field of the value */
+	int		expected;	/* the reason it must carry, or -1 */
+};
+
+static void
+expect_absent(const struct absent_value *values, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < n; i++) {
+		CHECK(*values[i].reason != NVRM_R_NONE);
+		if (values[i].expected >= 0)
+			CHECK_EQ(*values[i].reason, values[i].expected);
+	}
+}
+
 /* ---- registry ---------------------------------------------------------- */
 
 static int probe_yes(void) { return (1); }
@@ -171,76 +195,77 @@ test_two_gpus(void)
 	nvrm_close(ctx);
 }
 
+/* the backend the environment names, and the set-id rule. */
 static void
-test_enumerate(void)
+test_enumerate_selection(nvrm_enum_opts *o, char *err, size_t errlen)
 {
 	nvrm_ctx *ctx;
-	nvrm_enum_opts o = { NULL };
-	char err[256];
 	int rc;
-
-	reset_env();
-	nvrm_registry_reset();
-	nvrm_registry_builtin();
-	nvrm_rm_set_sys(&stub_sys);
-	rm_access_result = -1;
 
 	/* no backend: no rm device, no selection */
 	ctx = (nvrm_ctx *)1;
-	rc = nvrm_enumerate(&ctx, NULL, err, sizeof(err));
+	rc = nvrm_enumerate(&ctx, NULL, err, errlen);
 	CHECK_EQ(rc, NVRM_E_NOBACKEND);
 	CHECK(ctx == NULL);
 	CHECK(strstr(err, "kernel module is not loaded") != NULL);
 	CHECK(strstr(err, "NVRM_BACKEND=fake") != NULL && strstr(err, "set-user-ID") != NULL);
 	/* an unknown name is a different message */
-	o.backend = "nope";
-	rc = nvrm_enumerate(&ctx, &o, err, sizeof(err));
+	o->backend = "nope";
+	rc = nvrm_enumerate(&ctx, o, err, errlen);
 	CHECK_EQ(rc, NVRM_E_NOBACKEND);
 	CHECK(strstr(err, "no such backend") != NULL);
-	o.backend = NULL;
+	o->backend = NULL;
 	/* a NULL error buffer, and a zero length, are allowed */
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, NULL, 0), NVRM_E_NOBACKEND);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, 0), NVRM_E_NOBACKEND);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, NULL, 0), NVRM_E_NOBACKEND);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, 0), NVRM_E_NOBACKEND);
 
 	/* the environment selects the backend; an empty value means none */
 	setenv("NVRM_BACKEND", "fake", 1);
-	rc = nvrm_enumerate(&ctx, NULL, err, sizeof(err));
+	rc = nvrm_enumerate(&ctx, NULL, err, errlen);
 	CHECK_EQ(rc, NVRM_OK);
 	CHECK_STR(nvrm_backend_name(ctx), "fake");
 	CHECK_EQ(nvrm_device_count(ctx), 1);
 	nvrm_close(ctx);
 	setenv("NVRM_BACKEND", "", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, sizeof(err)),
+	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, errlen),
 	    NVRM_E_NOBACKEND);
 	/* a set-id program ignores the environment (control: not set-id) */
 	setenv("NVRM_BACKEND", "fake", 1);
 	nvrm_issetugid_hook = probe_yes;
-	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, sizeof(err)),
+	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, errlen),
 	    NVRM_E_NOBACKEND);
 	nvrm_issetugid_hook = probe_no;
-	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, sizeof(err)), NVRM_OK);
+	CHECK_EQ(nvrm_enumerate(&ctx, NULL, err, errlen), NVRM_OK);
 	nvrm_close(ctx);
 	/* an explicit option still works for a set-id program */
 	nvrm_issetugid_hook = probe_yes;
-	o.backend = "fake";
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	o->backend = "fake";
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_OK);
 	nvrm_close(ctx);
 	nvrm_close(NULL);
 	reset_env();
+}
+
+/* an injected failure at every step, and out of memory at every
+ * allocation: each leaves no context behind. */
+static void
+test_enumerate_failures(nvrm_enum_opts *o, char *err, size_t errlen)
+{
+	nvrm_ctx *ctx = NULL;
 
 	/* injected failures at every step, each leaves no context behind */
-	o.backend = "fake";
+	o->backend = "fake";
 	setenv("NVRM_FAKE_FAIL", "open", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_OPEN);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_OPEN);
 	CHECK(ctx == NULL);
 	setenv("NVRM_FAKE_FAIL", "version", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_VERSION);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_VERSION);
 	CHECK(strstr(err, NVRM_RM_VERSION) != NULL);
 	setenv("NVRM_FAKE_FAIL", "list", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_IO);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_IO);
 	/* zero GPUs is a result, not an error: OK, an empty context */
 	setenv("NVRM_FAKE_FAIL", "nogpu", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_OK);
 	CHECK(ctx != NULL);
 	CHECK_EQ(nvrm_device_count(ctx), 0);
 	CHECK(nvrm_device_get(ctx, 0) == NULL);
@@ -248,9 +273,9 @@ test_enumerate(void)
 	nvrm_close(ctx);
 	ctx = NULL;
 	setenv("NVRM_FAKE_FAIL", "gpu_open", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_IO);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_IO);
 	setenv("NVRM_FAKE_FAIL", "limit", 1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_CAPSICUM);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_CAPSICUM);
 	CHECK(strstr(err, "capability mode") != NULL);
 	unsetenv("NVRM_FAKE_FAIL");
 
@@ -258,17 +283,33 @@ test_enumerate(void)
 	 * (the second GPU's failure frees the first) */
 	setenv("NVRM_FAKE_PROFILE", "discrete,unified", 1);
 	fail_calloc_at(1);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_NOMEM);
 	fail_calloc_at(2);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_NOMEM);
 	fail_calloc_at(3);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_NOMEM);
 	fail_calloc_at(4);
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_E_NOMEM);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_E_NOMEM);
 	CHECK(ctx == NULL);
 	fail_calloc_at(5);			/* control: one past the last */
-	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	CHECK_EQ(nvrm_enumerate(&ctx, o, err, errlen), NVRM_OK);
 	nvrm_close(ctx);
+}
+
+static void
+test_enumerate(void)
+{
+	nvrm_enum_opts o = { NULL };
+	char err[256];
+
+	reset_env();
+	nvrm_registry_reset();
+	nvrm_registry_builtin();
+	nvrm_rm_set_sys(&stub_sys);
+	rm_access_result = -1;
+
+	test_enumerate_selection(&o, err, sizeof(err));
+	test_enumerate_failures(&o, err, sizeof(err));
 
 	test_two_gpus();
 	nvrm_rm_set_sys(NULL);
@@ -293,21 +334,31 @@ static const char *const field_os[] = {
 };
 static const char *const field_rm[] = {
 	"pci_subsystem_vendor", "pci_subsystem_device", "pci_revision",
-	"rm_gpu_id", "uuid", "architecture", "implementation",
+	"rm_gpu_id", "uuid", "device_name", "architecture", "implementation",
 	"sm_version_major", "sm_version_minor", "rm_sm_version",
 	"gpc_count", "tpc_count", "classes", "vram_size", "bar1_size",
 	"max_page_size", "numa_node", "vbios", "gsp_firmware",
+	"mp_per_tpc", "max_warps_per_mp",
+	"zcull_width_align_pixels", "zcull_height_align_pixels",
+	"zcull_aliquot_total", "zcull_region_multiplier",
+	"zcull_region_header_bytes", "zcull_subregion_header_bytes",
+	"vram_free",
 };
 static const char *const field_derived[] = {
 	"chip_id", "compute_capability_major", "compute_capability_minor",
-	"sm_count",
+	"sm_count", "chipset_name", "vram_used",
 };
 static const char *const field_family[] = {
 	"cls_gpfifo", "cls_compute", "cls_eng3d", "cls_copy", "family",
-	"page_sizes",
+	"page_sizes", "cls_eng2d", "cls_m2mf", "cls_vdec",
+	"max_blocks_per_mp", "max_smem_per_wg", "sm_smem_sizes",
+};
+static const char *const field_os_new[] = {
+	"nc_flush_granularity",
 };
 static const source_group field_sources[] = {
 	SOURCE_GROUP(NVRM_S_OS, field_os),
+	SOURCE_GROUP(NVRM_S_OS, field_os_new),
 	SOURCE_GROUP(NVRM_S_RM, field_rm),
 	SOURCE_GROUP(NVRM_S_DERIVED, field_derived),
 	SOURCE_GROUP(NVRM_S_FAMILY, field_family),
@@ -364,9 +415,9 @@ check_source_labels(const nvrm_device_info *i)
 		    field_sources, SOURCE_COUNT(field_sources));
 	}
 	CHECK_EQ(matched, nvrm_nfields);
-	CHECK_EQ(SOURCE_COUNT(field_os) + SOURCE_COUNT(field_rm) +
-	    SOURCE_COUNT(field_derived) + SOURCE_COUNT(field_family),
-	    nvrm_nfields);
+	CHECK_EQ(SOURCE_COUNT(field_os) + SOURCE_COUNT(field_os_new) +
+	    SOURCE_COUNT(field_rm) + SOURCE_COUNT(field_derived) +
+	    SOURCE_COUNT(field_family), nvrm_nfields);
 	/* Capability names, not positions, pin the labels of appended flags. */
 	for (c = 0; c < NVRM_NCAPS; c++)
 		rows += check_source_label(nvrm_cap_name(c), i->caps[c].source,
@@ -457,7 +508,43 @@ test_model_discrete(void)
 	CHECK_EQ(i->cls_compute.value, 0xCEC0);
 	CHECK_EQ(i->cls_eng3d.value, 0xCE97);
 	CHECK_EQ(i->cls_copy.value, 0xCAB5);
-	CHECK_EQ(i->classes.count, 6);
+	/* the chip family, never an architecture name */
+	CHECK_STR(i->family.value, "GB20x");
+	/* the chipset the architecture and the implementation name */
+	CHECK_STR(i->chipset_name.value, "GB206");
+	CHECK(i->chipset_name.source == NVRM_S_DERIVED);
+	/* the marketing name of the GPU */
+	CHECK_STR(i->device_name.value, "NVIDIA Test Graphics Adapter");
+	CHECK(i->device_name.source == NVRM_S_RM);
+	/* the engine limits */
+	CHECK_EQ(i->mp_per_tpc.value, 2);
+	CHECK_EQ(i->max_warps_per_mp.value, 48);
+	CHECK_EQ(i->max_blocks_per_mp.value, 24);
+	CHECK(i->max_blocks_per_mp.source == NVRM_S_FAMILY);
+	CHECK_EQ(i->cls_eng2d.value, 0x902D);
+	CHECK_EQ(i->cls_vdec.value, 0xCEB0);
+	/* this family has no inline-to-memory class: said, not guessed */
+	CHECK(!NVRM_HAVE(i->cls_m2mf));
+	CHECK_EQ(i->cls_m2mf.reason, NVRM_R_FAMILY_NO_CLASS);
+	/* the shared memory */
+	CHECK_EQ(i->max_smem_per_wg.value, 99ULL << 10);
+	CHECK_EQ(i->sm_smem_sizes.count, 5);
+	CHECK_EQ(i->sm_smem_sizes.value[0], 8ULL << 10);
+	CHECK_EQ(i->sm_smem_sizes.value[4], 100ULL << 10);
+	/* the host's cache line and the zcull information */
+	CHECK_EQ(i->nc_flush_granularity.value, 64);
+	CHECK(i->nc_flush_granularity.source == NVRM_S_OS);
+	CHECK_EQ(i->zcull_width_align_pixels.value, 64);
+	CHECK_EQ(i->zcull_height_align_pixels.value, 32);
+	CHECK_EQ(i->zcull_aliquot_total.value, 1024);
+	CHECK_EQ(i->zcull_region_multiplier.value, 64);
+	CHECK_EQ(i->zcull_region_header_bytes.value, 32);
+	CHECK_EQ(i->zcull_subregion_header_bytes.value, 16);
+	/* the video memory in use and still free */
+	CHECK_EQ(i->vram_free.value, 12ULL << 30);
+	CHECK_EQ(i->vram_used.value, 4ULL << 30);
+	CHECK(i->vram_used.source == NVRM_S_DERIVED);
+	CHECK_EQ(i->classes.count, 8);
 	CHECK_EQ(i->page_sizes.count, 4);	/* 4K 64K 2M 512M under cap */
 	CHECK_EQ(i->page_sizes.value[3], 512ULL << 20);
 	/* no NUMA node: unavailable with the reason, not a made-up -1 */
@@ -509,6 +596,34 @@ test_model_unified(void)
 }
 
 static void
+test_model_altra(void)
+{
+	nvrm_ctx *ctx;
+	const nvrm_device_info *i;
+
+	reset_env();
+	ctx = must_enum("altra");
+	i = info_of(ctx, 0);
+	CHECK_EQ(i->chip_id.value, 0x1b6);
+	/* a 256 MiB BAR, and the OS layer reports that write-combining is
+	 * Device-nGnRE (capability 6 is 1): the value 1 does not mean that
+	 * CPU maps allow any access */
+	CHECK(NVRM_HAVE(i->bar1_size));
+	CHECK_EQ(i->bar1_size.value, 256ULL << 20);
+	CHECK(NVRM_HAVE(i->caps[6]) && i->caps[6].value == 1);
+	CHECK(i->caps[6].source == NVRM_S_OS);
+	CHECK(i->caps[4].value == 0);	/* not a SoC */
+	/* what the memory rule makes of it: video memory is mapped as
+	 * Device memory (aligned 1, 2, 4 and 8 byte accesses only) on an arm64
+	 * host, and write-combined on any other */
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, 1,
+	    &i->caps[6]), NVRM_ATTR_DEVICE);
+	CHECK_EQ(nvrm_cpu_attr_rule(NVRM_PLACE_VIDMEM, NVRM_COH_WC, 0,
+	    &i->caps[6]), NVRM_ATTR_WC);
+	nvrm_close(ctx);
+}
+
+static void
 test_model_unknown_and_sparse(void)
 {
 	nvrm_ctx *ctx;
@@ -532,6 +647,8 @@ test_model_unknown_and_sparse(void)
 	CHECK_EQ(i->cls_eng3d.reason, NVRM_R_FAMILY_UNKNOWN);
 	CHECK_EQ(i->cls_copy.reason, NVRM_R_FAMILY_UNKNOWN);
 	CHECK_EQ(i->page_sizes.reason, NVRM_R_FAMILY_UNKNOWN);
+	/* the source of a value that is not there */
+	CHECK_EQ(i->sm_smem_sizes.source, NVRM_S_FAMILY);
 	CHECK_STR(nvrm_reason_id(i->cls_gpfifo.reason), "family_unknown");
 	CHECK_STR(nvrm_reason_id(i->cls_copy.reason), "family_unknown");
 	/* With no architecture/implementation row, raw RM bytes are not CUDA. */
@@ -565,15 +682,19 @@ test_model_unknown_and_sparse(void)
 	nvrm_fake_inject_value(NVRM_P_SM_VERSION, 0);
 	ctx = must_enum("unknown");
 	i = info_of(ctx, 0);
-	CHECK(!NVRM_HAVE(i->sm_version_major));
-	CHECK_EQ(i->sm_version_major.reason, NVRM_R_RM_UNSUPPORTED);
-	CHECK(!NVRM_HAVE(i->sm_version_minor));
-	CHECK(!NVRM_HAVE(i->rm_sm_version));
-	CHECK_EQ(i->rm_sm_version.reason, NVRM_R_RM_UNSUPPORTED);
-	CHECK(!NVRM_HAVE(i->compute_capability_major));
-	CHECK_EQ(i->compute_capability_major.reason, NVRM_R_FAMILY_UNKNOWN);
-	CHECK(!NVRM_HAVE(i->compute_capability_minor));
-	CHECK_EQ(i->compute_capability_minor.reason, NVRM_R_FAMILY_UNKNOWN);
+	{
+		const struct absent_value absent[] = {
+			{ &i->sm_version_major.reason, NVRM_R_RM_UNSUPPORTED },
+			{ &i->sm_version_minor.reason, -1 },
+			{ &i->rm_sm_version.reason, NVRM_R_RM_UNSUPPORTED },
+			{ &i->compute_capability_major.reason,
+			    NVRM_R_FAMILY_UNKNOWN },
+			{ &i->compute_capability_minor.reason,
+			    NVRM_R_FAMILY_UNKNOWN },
+		};
+
+		expect_absent(absent, sizeof(absent) / sizeof(absent[0]));
+	}
 	nvrm_close(ctx);
 
 	/* everything missing: every value says why, nothing is a fake zero */
@@ -604,41 +725,41 @@ test_model_unknown_and_sparse(void)
 	nvrm_close(ctx);
 }
 
-/* The Ada row and the families that have no class of a kind. */
+/* The AD10x row and the families that have no class of a kind. */
 static void
-test_model_ada(void)
+test_model_ad10x(void)
 {
 	nvrm_ctx *ctx;
 	const nvrm_device_info *i;
-	static const uint32_t ada[] = { 0xc56f, 0xc9c0, 0xc997, 0xc7b5 };
-	static const uint32_t ada_nocopy[] = { 0xc56f, 0xc9c0, 0xc997 };
+	static const uint32_t ad10x[] = { 0xc56f, 0xc9c0, 0xc997, 0xc7b5 };
+	static const uint32_t ad10x_nocopy[] = { 0xc56f, 0xc9c0, 0xc997 };
 
-	/* the Ada row: its copy class is the one of the generation before,
+	/* the AD10x row: its copy class is the one of the generation before,
 	 * so the family reports it available, from the table */
 	reset_env();
-	nvrm_fake_inject_classes(ada, 4);
+	nvrm_fake_inject_classes(ad10x, 4);
 	ctx = must_enum("discrete");
 	i = info_of(ctx, 0);
-	CHECK_STR(i->family.value, "ada");
+	CHECK_STR(i->family.value, "AD10x");
 	CHECK(NVRM_HAVE(i->cls_eng3d));
 	CHECK(NVRM_HAVE(i->cls_copy));
 	CHECK_EQ(i->cls_copy.value, 0xC7B5);
 	CHECK(i->cls_copy.source == NVRM_S_FAMILY);
 	nvrm_close(ctx);
-	/* an Ada GPU whose class list lacks the copy class: absent, and not
+	/* an AD10x GPU whose class list lacks the copy class: absent, and not
 	 * "the family has none" (that statement would be false) */
 	reset_env();
-	nvrm_fake_inject_classes(ada_nocopy, 3);
+	nvrm_fake_inject_classes(ad10x_nocopy, 3);
 	ctx = must_enum("discrete");
 	i = info_of(ctx, 0);
-	CHECK_STR(i->family.value, "ada");
+	CHECK_STR(i->family.value, "AD10x");
 	CHECK(!NVRM_HAVE(i->cls_copy));
 	CHECK_EQ(i->cls_copy.reason, NVRM_R_CLASS_ABSENT);
 	nvrm_close(ctx);
 	/* a table row with no class of a kind: the table says so */
 	{
 		static const nvrm_family row[] = {
-			{ "row", 1, 2, 3, 0, { 0 } },
+			{ "row", 1, 2, 3, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
 		};
 		nvrm_device_info info;
 
@@ -652,7 +773,122 @@ test_model_ada(void)
 		CHECK(!NVRM_HAVE(info.cls_copy));
 		CHECK_EQ(info.cls_copy.reason, NVRM_R_FAMILY_NO_CLASS);
 		CHECK(NVRM_HAVE(info.cls_eng3d));
+		/* the row has no class of the new kinds, and no value of them */
+		CHECK(!NVRM_HAVE(info.cls_eng2d));
+		CHECK_EQ(info.cls_eng2d.reason, NVRM_R_FAMILY_NO_CLASS);
+		CHECK(!NVRM_HAVE(info.cls_m2mf));
+		CHECK(!NVRM_HAVE(info.cls_vdec));
+		CHECK(!NVRM_HAVE(info.max_blocks_per_mp));
+		CHECK_EQ(info.max_blocks_per_mp.reason, NVRM_R_FAMILY_NO_VALUE);
+		CHECK(!NVRM_HAVE(info.max_smem_per_wg));
+		CHECK_EQ(info.max_smem_per_wg.reason, NVRM_R_FAMILY_NO_VALUE);
+		CHECK(!NVRM_HAVE(info.sm_smem_sizes));
+		CHECK_EQ(info.sm_smem_sizes.reason, NVRM_R_FAMILY_NO_VALUE);
 	}
+}
+
+/* The names, the engine limits, the zcull information and the video
+ * memory: what a consumer of the device needs. */
+static void
+test_model_engine(void)
+{
+	nvrm_ctx *ctx;
+	const nvrm_device_info *i;
+
+	/* a GPU the table does not know: no family values and no chipset name */
+	reset_env();
+	ctx = must_enum("unknown");
+	i = info_of(ctx, 0);
+	CHECK(!NVRM_HAVE(i->chipset_name));
+	CHECK_EQ(i->chipset_name.reason, NVRM_R_FAMILY_UNKNOWN);
+	CHECK(!NVRM_HAVE(i->cls_eng2d));
+	CHECK_EQ(i->cls_eng2d.reason, NVRM_R_FAMILY_UNKNOWN);
+	CHECK(!NVRM_HAVE(i->cls_m2mf));
+	CHECK(!NVRM_HAVE(i->cls_vdec));
+	CHECK(!NVRM_HAVE(i->max_blocks_per_mp));
+	CHECK_EQ(i->max_blocks_per_mp.reason, NVRM_R_FAMILY_UNKNOWN);
+	CHECK(!NVRM_HAVE(i->max_smem_per_wg));
+	CHECK(!NVRM_HAVE(i->sm_smem_sizes));
+	CHECK_EQ(i->sm_smem_sizes.reason, NVRM_R_FAMILY_UNKNOWN);
+	nvrm_close(ctx);
+
+	/* the GB100 part: the family that has the inline-to-memory class */
+	reset_env();
+	ctx = must_enum("gb100");
+	i = info_of(ctx, 0);
+	CHECK_STR(i->family.value, "GB10x");
+	CHECK_STR(i->chipset_name.value, "GB100");
+	CHECK_EQ(i->cls_m2mf.value, 0xCD40);
+	CHECK_EQ(i->cls_vdec.value, 0xCDB0);
+	CHECK_EQ(i->cls_eng2d.value, 0x902D);
+	CHECK_EQ(i->max_warps_per_mp.value, 64);
+	CHECK_EQ(i->max_blocks_per_mp.value, 24);
+	CHECK_EQ(i->max_smem_per_wg.value, 99ULL << 10);
+	CHECK_EQ(i->sm_smem_sizes.count, 5);
+	nvrm_close(ctx);
+
+	/* the sparse GPU: the zcull information, the cache line and the names
+	 * are all missing, and each one says why */
+	reset_env();
+	ctx = must_enum("sparse");
+	i = info_of(ctx, 0);
+	{
+		const struct absent_value absent[] = {
+			{ &i->zcull_width_align_pixels.reason, NVRM_R_RM_FAILED },
+			{ &i->nc_flush_granularity.reason,
+			    NVRM_R_OS_NOT_REPORTED },
+			{ &i->device_name.reason, NVRM_R_RM_FAILED },
+			{ &i->chipset_name.reason, NVRM_R_INPUT_MISSING },
+			/* no heap and no free memory: the used memory cannot be
+			 * computed */
+			{ &i->vram_used.reason, NVRM_R_INPUT_MISSING },
+		};
+
+		expect_absent(absent, sizeof(absent) / sizeof(absent[0]));
+		/* the two values the sparse GPU names no reason for */
+		CHECK(!NVRM_HAVE(i->zcull_subregion_header_bytes));
+		CHECK(!NVRM_HAVE(i->vram_free));
+	}
+	nvrm_close(ctx);
+
+	/* an injected cache line size, and an injected failure of the zcull
+	 * call and of the cache line */
+	reset_env();
+	nvrm_fake_inject_atom_size(128, 0);
+	ctx = must_enum("discrete");
+	CHECK_EQ(info_of(ctx, 0)->nc_flush_granularity.value, 128);
+	nvrm_close(ctx);
+	reset_env();
+	nvrm_fake_inject_zcull_fail(NVRM_R_RM_UNSUPPORTED);
+	nvrm_fake_inject_atom_size(128, NVRM_R_OS_NOT_REPORTED);
+	ctx = must_enum("discrete");
+	i = info_of(ctx, 0);
+	CHECK(!NVRM_HAVE(i->zcull_aliquot_total));
+	CHECK_EQ(i->zcull_aliquot_total.reason, NVRM_R_RM_UNSUPPORTED);
+	CHECK(!NVRM_HAVE(i->nc_flush_granularity));
+	CHECK_EQ(i->nc_flush_granularity.reason, NVRM_R_OS_NOT_REPORTED);
+	nvrm_close(ctx);
+
+	/* the heap is there but the free memory is not: the used memory
+	 * cannot be computed either */
+	reset_env();
+	nvrm_fake_inject(NVRM_P_VRAM_FREE, NVRM_R_RM_FAILED);
+	ctx = must_enum("discrete");
+	i = info_of(ctx, 0);
+	CHECK(!NVRM_HAVE(i->vram_free));
+	CHECK(!NVRM_HAVE(i->vram_used));
+	CHECK_EQ(i->vram_used.reason, NVRM_R_INPUT_MISSING);
+	nvrm_close(ctx);
+
+	/* a heap smaller than the free memory: the answer cannot be right */
+	reset_env();
+	nvrm_fake_inject_value(NVRM_P_VRAM_HEAP, 1024);
+	ctx = must_enum("discrete");
+	i = info_of(ctx, 0);
+	CHECK(!NVRM_HAVE(i->vram_used));
+	CHECK_EQ(i->vram_used.reason, NVRM_R_VALUE_UNUSABLE);
+	CHECK(NVRM_HAVE(i->vram_free));
+	nvrm_close(ctx);
 }
 
 static const nvrm_device_info *
@@ -761,7 +997,7 @@ test_model_injections(void)
 	CHECK(NVRM_HAVE(i->cls_copy));
 	nvrm_close(ctx);
 
-	test_model_ada();
+	test_model_ad10x();
 	reset_env();
 }
 
@@ -806,12 +1042,101 @@ test_compute_capability_table(void)
 	CHECK_EQ(nvrm_compute_capability_for(0xfff0, 1, &major, &minor), 0);
 }
 
+/*
+ * The rows of the chip family table are told apart by the compute class;
+ * only the rows of one chip family share its name.
+ */
+static void
+test_family_names(void)
+{
+	unsigned i, j, nga100 = 0;
+
+	for (i = 0; i < nvrm_family_count; i++) {
+		CHECK(nvrm_family_table[i].name != NULL);
+		/* the compute class is the key of a row: it is unique */
+		for (j = i + 1; j < nvrm_family_count; j++)
+			CHECK(nvrm_family_table[i].cls_compute !=
+			    nvrm_family_table[j].cls_compute);
+		/* a name is shared only by the rows of one family: the GA100
+		 * row is a profile of the GA10x family and is named so */
+		for (j = i + 1; j < nvrm_family_count; j++)
+			if (strcmp(nvrm_family_table[i].name,
+			    nvrm_family_table[j].name) == 0)
+				CHECK_STR(nvrm_family_table[i].name, "GA10x");
+		if (nvrm_family_table[i].cls_compute == 0xC6C0) {
+			nga100++;
+			CHECK_STR(nvrm_family_table[i].name, "GA10x");
+		}
+	}
+	CHECK_EQ(nga100, 1);
+}
+
+/*
+ * The chipset table names the chips; the compute capability table gives the
+ * capability of the chips whose capability is known.  The two must not
+ * drift: a chip that has a capability has a name, and a chip that has a
+ * name has a capability unless the table of the gaps below says so.  A chip
+ * added to one table and not the other is caught here.
+ */
+static void
+test_chipset_and_capability(void)
+{
+	static const struct {
+		uint64_t	architecture, implementation;
+	} no_capability[] = {
+		{ 0x1a0, 0x03 },	/* GB110: the capability is not known */
+		{ 0x1a0, 0x04 },	/* GB112: the capability is not known */
+		{ 0x1b0, 0x00 },	/* GB200: the capability is not known */
+		{ 0x1b0, 0x0c },	/* GB20C: the capability is not known */
+	};
+	uint64_t pairs[128];
+	uint32_t major, minor;
+	unsigned n, i, j;
+
+	/* the direction of the lookup, one case each way: a chip with a
+	 * capability returns 1 and is in no gap, a chip in the table of the
+	 * gaps returns 0 */
+	CHECK_EQ(nvrm_compute_capability_for(0x1a0, 0x00, &major, &minor), 1);
+	for (j = 0; j < sizeof(no_capability) / sizeof(no_capability[0]); j++) {
+		CHECK(no_capability[j].architecture != 0x1a0 ||
+		    no_capability[j].implementation != 0x00);
+		CHECK_EQ(nvrm_compute_capability_for(
+		    no_capability[j].architecture,
+		    no_capability[j].implementation, &major, &minor), 0);
+	}
+	n = nvrm_chipset_pairs(pairs, sizeof(pairs) / sizeof(pairs[0]));
+	CHECK(n > 0);
+	for (i = 0; i < n; i += 2) {
+		int gap = 0;
+
+		CHECK(nvrm_chipset_name_for(pairs[i], pairs[i + 1]) != NULL);
+		for (j = 0;
+		    j < sizeof(no_capability) / sizeof(no_capability[0]); j++)
+			if (no_capability[j].architecture == pairs[i] &&
+			    no_capability[j].implementation == pairs[i + 1])
+				gap = 1;
+		if (nvrm_compute_capability_for(pairs[i], pairs[i + 1], &major,
+		    &minor) == 0)
+			CHECK(gap);
+		else
+			CHECK(!gap);
+	}
+	/* every chip of the compute capability table has a name */
+	n = nvrm_compute_pairs(pairs, sizeof(pairs) / sizeof(pairs[0]));
+	CHECK(n > 0);
+	for (i = 0; i < n; i += 2) {
+		if (pairs[i + 1] == UINT64_MAX)
+			continue;	/* the whole architecture */
+		CHECK(nvrm_chipset_name_for(pairs[i], pairs[i + 1]) != NULL);
+	}
+}
+
 static void
 test_family_match(void)
 {
 	static const nvrm_family tab[] = {
-		{ "new", 10, 20, 0, 0, { 0 } },
-		{ "old", 1, 2, 0, 0, { 0 } },
+		{ "new", 10, 20, 0, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
+		{ "old", 1, 2, 0, 0, 0, 0, 0, 0, 0, { 0 }, { 0 } },
 	};
 	uint64_t both_old[] = { 2, 1 }, only_gpfifo[] = { 10 };
 	uint64_t only_compute[] = { 20 }, all[] = { 1, 2, 10, 20 };
@@ -825,7 +1150,8 @@ test_family_match(void)
 	/* a row with every page-size slot used: the scan ends on the count */
 	{
 		static const nvrm_family wide[] = {
-			{ "wide", 1, 2, 0, 0, { 1, 2, 3, 4, 5, 6, 7, 8 } },
+			{ "wide", 1, 2, 0, 0, 0, 0, 0, 0, 0,
+			    { 1, 2, 3, 4, 5, 6, 7, 8 }, { 1, 2, 3, 4, 5, 6, 7, 8 } },
 		};
 		nvrm_device_info info;
 
@@ -838,6 +1164,8 @@ test_family_match(void)
 		info.max_page_size.value = 6;
 		nvrm_apply_family(&info, wide, 1);
 		CHECK_EQ(info.page_sizes.count, 6);
+		/* every shared memory slot is used: the scan ends on the count */
+		CHECK_EQ(info.sm_smem_sizes.count, 8);
 		info.max_page_size.value = 100;
 		nvrm_apply_family(&info, wide, 1);
 		CHECK_EQ(info.page_sizes.count, 8);
@@ -1009,8 +1337,15 @@ test_abi_1_0_layout(void)
 	CHECK_EQ(offsetof(nvrm_device_info, vbios), 4056);
 	CHECK_EQ(offsetof(nvrm_device_info, gsp_firmware),
 	    4056 + sizeof(nvrm_version_field));
+	/* the members added after NVRM_1.3 follow the version fields */
+	CHECK_EQ(offsetof(nvrm_device_info, device_name),
+	    offsetof(nvrm_device_info, gsp_firmware) +
+	    sizeof(nvrm_version_field));
+	/* NVRM_2.3 appended the capabilities the library derives */
+	CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
+	    offsetof(nvrm_device_info, vram_free) + sizeof(nvrm_u64));
 	CHECK_EQ(sizeof(nvrm_device_info), offsetof(nvrm_device_info,
-	    gsp_firmware) + sizeof(nvrm_version_field));
+	    lib_caps) + NVRM_NLIBCAPS * sizeof(nvrm_u64));
 }
 
 static void
@@ -1060,17 +1395,18 @@ test_names_and_fields(void)
 	CHECK_STR(nvrm_source_name(NVRM_S_BOARD), "board");
 	CHECK_STR(nvrm_source_name(-1), "unknown");
 	CHECK_STR(nvrm_source_name(NVRM_S__COUNT), "unknown");
-	CHECK(nvrm_cap_name(NVRM_NCAPS) == NULL);
+	CHECK(nvrm_cap_name(NVRM_NCAPS_ALL) == NULL);
 	/* the capability index is a contract: every index has its name */
 	{
 		static const char *const want[] = { "dmabuf_export", "ats",
 		    "self_hosted", "display_enabled", "soc",
-		    "coherent_gpu_memory", "os_device_wc_active" };
+		    "coherent_gpu_memory", "os_device_wc_active", "semaphores",
+		    "events" };
 		unsigned c;
 
 		/* the names already released keep their index; a flag appended
 		 * later adds a name here, it never moves one */
-		CHECK(sizeof(want) / sizeof(want[0]) <= NVRM_NCAPS);
+		CHECK(sizeof(want) / sizeof(want[0]) <= NVRM_NCAPS_ALL);
 		for (c = 0; c < sizeof(want) / sizeof(want[0]); c++)
 			CHECK_STR(nvrm_cap_name(c), want[c]);
 	}
@@ -1128,7 +1464,7 @@ test_field_table(void)
 		 * and a duplicated row is caught by the count and by the
 		 * pairwise distinct offsets. */
 		CHECK_EQ(nvrm_nfields - appended, NVRM_NFIELDS_1_0);
-		CHECK_EQ(appended, 5);
+		CHECK_EQ(appended, 5 + 19);
 		for (j = 0; j < nvrm_nfields; j++) {
 			unsigned k;
 
@@ -1158,9 +1494,13 @@ test_field_table(void)
 		CHECK_EQ(offsetof(nvrm_device_info, rm_sm_version),
 		    offsetof(nvrm_device_info, decorators) +
 		    sizeof(np->decorators));
+		CHECK_EQ(offsetof(nvrm_device_info, lib_caps),
+		    offsetof(nvrm_device_info, vram_free) +
+		    sizeof(np->vram_free));
 		CHECK_EQ(sizeof(nvrm_device_info),
-		    offsetof(nvrm_device_info, gsp_firmware) +
-		    sizeof(np->gsp_firmware));
+		    offsetof(nvrm_device_info, lib_caps) + sizeof(np->lib_caps));
+		CHECK_EQ(sizeof(np->lib_caps) / sizeof(np->lib_caps[0]),
+		    NVRM_NLIBCAPS);
 		CHECK_EQ(sizeof(np->caps) / sizeof(np->caps[0]), NVRM_NCAPS);
 		CHECK_EQ(sizeof(np->decorators) / sizeof(np->decorators[0]),
 		    NVRM_MAX_DECORATORS);
@@ -1332,6 +1672,69 @@ test_field_reason_and_masks(void)
 
 /* ---- Capsicum helper ----------------------------------------------------- */
 
+/* The capabilities the library derives from the backend: semaphores need a
+ * channel, events need an OS event.  The fake has both; a backend with one
+ * of them missing says so, with the source derived. */
+static void
+check_libcaps(const char *name, const nvrm_backend_ops *be, int sems,
+    int events)
+{
+	nvrm_enum_opts o = { name };
+	nvrm_ctx *ctx = NULL;
+	const nvrm_device_info *i;
+	char err[200];
+
+	nvrm_registry_reset();
+	CHECK_EQ(nvrm_backend_register(be), NVRM_OK);
+	setenv("NVRM_FAKE_PROFILE", "discrete", 1);
+	CHECK_EQ(nvrm_enumerate(&ctx, &o, err, sizeof(err)), NVRM_OK);
+	i = info_of(ctx, 0);
+	CHECK(NVRM_HAVE(i->lib_caps[NVRM_LIBCAP_SEMAPHORES]));
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_SEMAPHORES].value, sems);
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_SEMAPHORES].source, NVRM_S_DERIVED);
+	CHECK(NVRM_HAVE(i->lib_caps[NVRM_LIBCAP_EVENTS]));
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_EVENTS].value, events);
+	CHECK_EQ(i->lib_caps[NVRM_LIBCAP_EVENTS].source, NVRM_S_DERIVED);
+	/* the index of the library capabilities follows the others */
+	CHECK_STR(nvrm_cap_name(NVRM_NCAPS + NVRM_LIBCAP_SEMAPHORES),
+	    "semaphores");
+	CHECK_STR(nvrm_cap_name(NVRM_NCAPS + NVRM_LIBCAP_EVENTS), "events");
+	nvrm_close(ctx);
+}
+
+static void
+test_library_capabilities(void)
+{
+	nvrm_backend_ops be = nvrm_backend_fake_ops;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *fp;
+	nvrm_ctx *ctx;
+
+	be.name = "fake-libcaps";
+	check_libcaps("fake-libcaps", &be, 1, 1);
+	be.event = NULL;
+	check_libcaps("fake-libcaps", &be, 1, 0);
+	be.chan = NULL;
+	check_libcaps("fake-libcaps", &be, 0, 0);
+	nvrm_registry_reset();
+	nvrm_registry_builtin();
+	/* the JSON lists them in the capabilities array, after the others */
+	ctx = must_enum("discrete");
+	fp = open_memstream(&buf, &len);
+	nvrm_json_device(nvrm_device_get(ctx, 0), fp);
+	fflush(fp);
+	CHECK(strstr(buf, "{\"index\":7,\"name\":\"semaphores\","
+	    "\"available\":true,\"value\":true,\"source\":\"derived\"}") !=
+	    NULL);
+	CHECK(strstr(buf, "{\"index\":8,\"name\":\"events\","
+	    "\"available\":true,\"value\":true,\"source\":\"derived\"}") !=
+	    NULL);
+	fclose(fp);
+	free(buf);
+	nvrm_close(ctx);
+}
+
 static void
 test_cap_helper(void)
 {
@@ -1349,38 +1752,53 @@ test_cap_helper(void)
 
 /* ---- the fake backend's own ops ------------------------------------------ */
 
+/* the profile list: an unknown name, empty items, too many. */
 static void
-test_fake_direct(void)
+test_fake_direct_profiles(const nvrm_backend_ops *o)
 {
-	const nvrm_backend_ops *o = &nvrm_backend_fake_ops;
 	nvrm_backend *be;
-	nvrm_gpu *g, *g2;
-	uint32_t ids[4], cl[2];
+	uint32_t ids[4];
+	char err[100], long_err[160], big[4096];
 	unsigned n;
-	uint64_t v;
-	char err[100], buf[64], big[4096];
-	nvrm_str rv;
 	int i;
-
-	reset_env();
-	/* an injected class list replaces the profile's, even a failing one */
-	nvrm_registry_reset();
-	nvrm_registry_builtin();
-	{
-		static const uint32_t some[] = { 7, 8, 9 };
-		nvrm_ctx *c2;
-
-		nvrm_fake_inject_classes(some, 3);
-		c2 = must_enum("sparse");
-		CHECK_EQ(info_of(c2, 0)->classes.count, 3);
-		nvrm_close(c2);
-		nvrm_fake_inject_clear();
-	}
 
 	/* profile list: unknown name, empty items, too many */
 	setenv("NVRM_FAKE_PROFILE", "bogus", 1);
-	CHECK_EQ(o->open(&be, err, sizeof(err)), NVRM_E_INVAL);
-	CHECK(be == NULL && strstr(err, "unknown profile \"bogus\"") != NULL);
+	CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+	CHECK(be == NULL &&
+	    strstr(long_err, "unknown profile \"bogus\"") != NULL);
+	/* the refusal lists every profile the table has (gb100 and altra
+	 * included), as whole names between the separators */
+	CHECK(nvrm_fake_profile_count() > 0);
+	CHECK(nvrm_fake_profile_name(nvrm_fake_profile_count()) == NULL);
+	for (n = 0; n < nvrm_fake_profile_count(); n++) {
+		CHECK(strstr(long_err, nvrm_fake_profile_name(n)) != NULL);
+		CHECK(strlen(nvrm_fake_profile_name(n)) <= 22);
+	}
+	/* the message fits the 160-byte message of a client whole: the last
+	 * name of the table is the end of it, not cut */
+	{
+		const char *last = nvrm_fake_profile_name(
+		    nvrm_fake_profile_count() - 1);
+		size_t ll = strlen(last), el = strlen(long_err);
+
+		CHECK(el < sizeof(long_err) - 1);
+		CHECK(el >= ll && strcmp(long_err + el - ll, last) == 0);
+	}
+	/* a long wrong value is echoed cut, so that the names still end the message */
+	{
+		char bad[101];
+
+		memset(bad, 'x', 100);
+		bad[100] = '\0';
+		setenv("NVRM_FAKE_PROFILE", bad, 1);
+		CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+		CHECK(strstr(long_err, "altra") != NULL);
+		setenv("NVRM_FAKE_PROFILE", "bogus", 1);
+		CHECK_EQ(o->open(&be, long_err, sizeof(long_err)), NVRM_E_INVAL);
+	}
+	CHECK(strstr(long_err, "gb100") != NULL &&
+	    strstr(long_err, "altra") != NULL);
 	big[0] = '\0';
 	for (i = 0; i < 33; i++)
 		strcat(big, i ? ",discrete" : "discrete");
@@ -1395,6 +1813,20 @@ test_fake_direct(void)
 	CHECK_EQ(o->list_gpus(be, ids, 4, &n, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(n, 4);			/* bounded by the caller's maximum */
 	o->close(be);
+}
+
+/* the queries of one GPU, and what they say when the descriptor is gone. */
+static void
+test_fake_direct_queries(const nvrm_backend_ops *o)
+{
+	nvrm_backend *be;
+	nvrm_gpu *g, *g2;
+	uint32_t ids[4], cl[2];
+	uint64_t v;
+	char err[100], buf[64];
+	nvrm_str rv;
+	unsigned n;
+
 	setenv("NVRM_FAKE_PROFILE", "", 1);	/* empty = the default */
 	CHECK_EQ(o->open(&be, err, sizeof(err)), NVRM_OK);
 	CHECK_EQ(o->list_gpus(be, ids, 4, &n, err, sizeof(err)), NVRM_OK);
@@ -1449,28 +1881,77 @@ test_fake_direct(void)
 		CHECK(strstr(err, "pipe2") != NULL);
 		setrlimit(RLIMIT_NOFILE, &saved);
 	}
+}
+
+static void
+test_fake_direct(void)
+{
+	const nvrm_backend_ops *o = &nvrm_backend_fake_ops;
+
 	reset_env();
+	/* an injected class list replaces the profile's, even a failing one */
+	nvrm_registry_reset();
+	nvrm_registry_builtin();
+	{
+		static const uint32_t some[] = { 7, 8, 9 };
+		nvrm_ctx *c2;
+
+		nvrm_fake_inject_classes(some, 3);
+		c2 = must_enum("sparse");
+		CHECK_EQ(info_of(c2, 0)->classes.count, 3);
+		nvrm_close(c2);
+		nvrm_fake_inject_clear();
+	}
+
+	test_fake_direct_profiles(o);
+	test_fake_direct_queries(o);
+	reset_env();
+}
+
+/* The schema of a field comes from its kind and its flag, not from its
+ * name: a string field named "family" in another group is a string. */
+static void
+test_field_schema(void)
+{
+	nvrm_field f;
+
+	memset(&f, 0, sizeof(f));
+	f.group = "memory";
+	f.name = "family";
+	f.kind = NVRM_K_STR;
+	CHECK_STR(nvrm_field_schema(&f), "text");
+	f.chip_family = 1;
+	CHECK_STR(nvrm_field_schema(&f), "chip_family");
+	f.chip_family = 0;
+	f.kind = NVRM_K_U64;
+	CHECK_STR(nvrm_field_schema(&f), "u64");
+	f.kind = NVRM_K_LIST;
+	CHECK_STR(nvrm_field_schema(&f), "list");
+	f.kind = NVRM_K_VERSION;
+	CHECK_STR(nvrm_field_schema(&f), "version");
+	/* the family of a GPU is the one field that is a chip family */
+	CHECK_STR(nvrm_field_schema(&nvrm_fields[0]), "u64");
 }
 
 static void
 test_public_versions(void)
 {
 	static const uint32_t built_for[] = { 580, 178, 4 };
-	static const uint32_t library[] = { 1, 5, 0 };
-	static const uint32_t symbols[] = { 1, 5 };
-	static const uint32_t schema[] = { 1, 3 };
+	static const uint32_t library[] = { 2, 3, 0 };
+	static const uint32_t symbols[] = { 2, 3 };
+	static const uint32_t schema[] = { 2, 8 };
 	nvrm_ctx *ctx;
 	const nvrm_version *v;
 
-	CHECK_EQ(NVRM_API_MAJOR, 1);
-	CHECK_EQ(NVRM_API_MINOR, 5);
+	CHECK_EQ(NVRM_API_MAJOR, 2);
+	CHECK_EQ(NVRM_API_MINOR, 3);
 	t_check_version(nvrm_built_for_version(), NVRM_RM_VERSION, built_for, 3,
 	    "");
-	t_check_version(nvrm_library_version(), "1.5.0", library, 3, "");
+	t_check_version(nvrm_library_version(), "2.3.0", library, 3, "");
 	v = nvrm_symbol_version();
-	t_check_version(v, "NVRM_1.5", symbols, 2, "");
+	t_check_version(v, "NVRM_2.3", symbols, 2, "");
 	CHECK(v == nvrm_symbol_version());
-	t_check_version(nvrm_schema_version(), "1.3", schema, 2, "");
+	t_check_version(nvrm_schema_version(), "2.8", schema, 2, "");
 	CHECK(nvrm_schema_version() == nvrm_schema_version());
 	CHECK(nvrm_built_for_version() == nvrm_built_for_version());
 	CHECK(nvrm_library_version() == nvrm_library_version());
@@ -1510,7 +1991,7 @@ test_json(void)
 	CHECK(strstr(buf, "{,") == NULL && strstr(buf, ",,") == NULL &&
 	    strstr(buf, ",}") == NULL && strstr(buf, "}\"") == NULL);
 	CHECK(strstr(buf, "\"kind\":\"document\"") != NULL);
-	CHECK(strstr(buf, "\"schema_minor\":3") != NULL);
+	CHECK(strstr(buf, "\"schema_minor\":8") != NULL);
 	CHECK(strstr(buf, "\"built_for_rm_version\":\"580.178.04\"") != NULL);
 	CHECK(strstr(buf, "\"running_rm_version\":{\"available\":true,"
 	    "\"value\":\"580.178.04\",\"source\":\"os\"}") != NULL);
@@ -1522,13 +2003,13 @@ test_json(void)
 	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
 	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library\":{\"available\":true,"
-	    "\"string\":\"1.5.0\",\"major\":1,\"minor\":5,\"patch\":0,"
-	    "\"parts\":[1,5,0],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"2.3.0\",\"major\":2,\"minor\":3,\"patch\":0,"
+	    "\"parts\":[2,3,0],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\":{\"available\":true,"
-	    "\"string\":\"NVRM_1.5\",\"major\":1,\"minor\":5,\"patch\":0,"
-	    "\"parts\":[1,5],\"source\":\"derived\"}") != NULL);
-	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"1.3\","
-	    "\"major\":1,\"minor\":3,\"patch\":0,\"parts\":[1,3],"
+	    "\"string\":\"NVRM_2.3\",\"major\":2,\"minor\":3,\"patch\":0,"
+	    "\"parts\":[2,3],\"source\":\"derived\"}") != NULL);
+	CHECK(strstr(buf, "\"schema\":{\"available\":true,\"string\":\"2.8\","
+	    "\"major\":2,\"minor\":8,\"patch\":0,\"parts\":[2,8],"
 	    "\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"pci_vendor\":{\"available\":true,\"value\":4318,"
 	    "\"source\":\"os\"}") != NULL);
@@ -1633,8 +2114,8 @@ test_json_versions_and_errors(nvrm_ctx *ctx)
 	fp = open_memstream(&buf, &len);
 	CHECK_EQ(nvrm_json_schema(fp), 0);
 	fflush(fp);
-	CHECK(strstr(buf, "urn:cloudbsd:nvrm:schema:nvrm-info/1") != NULL);
-	CHECK(strstr(buf, "major version 1, minor 3") != NULL);
+	CHECK(strstr(buf, "urn:cloudbsd:nvrm:schema:nvrm-info/2") != NULL);
+	CHECK(strstr(buf, "major version 2, minor 8") != NULL);
 	CHECK(strstr(buf, "\"version\": {") != NULL);
 	CHECK(strstr(buf, "\"versions\": {") != NULL);
 	CHECK(strstr(buf, "\"library_symbols\": { \"$ref\": "
@@ -1730,10 +2211,14 @@ test_boot_select(void)
 	X("enumerate", test_enumerate) \
 	X("model", test_model_discrete) \
 	X("model", test_model_unified) \
+	X("model", test_model_altra) \
 	X("model", test_model_unknown_and_sparse) \
 	X("model", test_device_versions) \
 	X("model", test_model_injections) \
+	X("model", test_model_engine) \
 	X("model", test_compute_capability_table) \
+	X("model", test_family_names) \
+	X("model", test_chipset_and_capability) \
 	X("model", test_family_match) \
 	X("decorators", test_decorators) \
 	X("abi", test_abi_1_0_layout) \
@@ -1742,8 +2227,10 @@ test_boot_select(void)
 	X("names", test_accessors_refresh_json_table) \
 	X("names", test_field_reason_and_masks) \
 	X("cap", test_cap_helper) \
+	X("cap", test_library_capabilities) \
 	X("fake", test_fake_direct) \
 	X("version", test_public_versions) \
+	X("json", test_field_schema) \
 	X("json", test_json)
 
 T_TABLE(tests, CORE_TESTS);

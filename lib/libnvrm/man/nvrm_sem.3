@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 26, 2026
+.Dd December 5, 2026
 .Dt NVRM_SEM 3
 .Os
 .Sh NAME
@@ -101,7 +101,23 @@ uses, so that both sides agree on values that are far apart.
 .Pp
 The wait spins for a short bounded time first, reading the value, and then
 waits on the OS event of the client
-.Pq Xr nvrm_event 3 .
+.Pq Xr nvrm_event 3 ,
+with
+.Xr kevent 2
+when the event's descriptor takes a kqueue and with
+.Xr poll 2
+when it does not.
+A wait that went on with
+.Xr poll 2
+says so in the message of the client, with the reason the kqueue was given
+up
+.Pq Xr nvrm_client_errmsg 3 :
+the wait still succeeds.
+A wait that fails because the kqueue was refused and
+.Xr poll 2
+failed too returns
+.Er NVRM_E_IO
+with both reasons in the message.
 Every round reads the values, drains the event, reads them again and only
 then sleeps: a wake that arrives between the first read and the sleep is not
 lost.
@@ -117,8 +133,10 @@ waits for any of several slots, each with the value it wants, and reports in
 the index of the one that was reached.
 .Pp
 A wait ends at its deadline with
-.Er NVRM_E_TIMEOUT ,
-or with
+.Er NVRM_E_TIMEOUT ;
+the message names the deadline, the slot and the value that was waited for,
+and the value the slot held then.
+It ends with
 .Er NVRM_E_LOST
 when a channel of the client is dead: a semaphore is not bound to one
 channel, so the waiter asks every channel of the client for its status.
@@ -162,6 +180,10 @@ child's copy of the memory and the descriptor.
 .Fn nvrm_client_close
 destroys every pool of the client that is still live, with the memory and the
 event it holds, so a pool must not be used after the client is closed.
+A call that names a pool that was destroyed, or the pool of a client that was
+closed, is refused with
+.Er NVRM_E_INVAL
+and writes nothing: no client is left to carry a message.
 .Sh RETURN VALUES
 The calls returning
 .Vt int
@@ -175,6 +197,9 @@ returns no value and accepts
 .Bl -tag -width ".Fn nvrm_sem_import"
 .It Fn nvrm_sem_pool_create
 returns
+.Er NVRM_E_INVAL
+for a client that is not alive, a missing parameter block or a missing
+place to return the pool,
 .Er NVRM_E_DENIED
 in a
 .Xr fork 2
@@ -193,6 +218,8 @@ or
 when the reservation, the allocation or a mapping reports that failure.
 .It Fn nvrm_sem_pool_alloc
 returns
+.Er NVRM_E_INVAL
+for a pool that is not alive or a missing place to return the slot,
 .Er NVRM_E_NOSLOT
 when every slot is in use and
 .Er NVRM_E_NOMEM
@@ -206,13 +233,14 @@ and
 .Fn nvrm_sem_export
 return
 .Er NVRM_E_INVAL
-for a slot that is not one of the pool's.
+for a pool that is not alive, for a slot that is not one of the pool's and
+for a missing place to return the value, the address or the descriptors.
 .It Fn nvrm_sem_wait
 and
 .Fn nvrm_sem_wait_any
 return
 .Er NVRM_E_INVAL
-for no slot at all,
+for a pool that is not alive and for no slot at all,
 .Er NVRM_E_TIMEOUT
 when the value is not reached by the deadline,
 .Er NVRM_E_LOST
@@ -239,7 +267,8 @@ when the export descriptor cannot be made.
 .It Fn nvrm_sem_import
 returns
 .Er NVRM_E_INVAL
-for a descriptor with another magic, another version, another slot size or
+for a client that is not alive, a missing descriptor or a missing place to
+return the pool and the slot, and for a descriptor with another magic, another version, another slot size or
 a slot outside the pool,
 .Er NVRM_E_RM
 when the descriptor is not an export descriptor of this device, and
@@ -248,6 +277,8 @@ when an allocation fails.
 .El
 .Sh SEE ALSO
 .Xr fork 2 ,
+.Xr kevent 2 ,
+.Xr poll 2 ,
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,
 .Xr nvrm_event 3 ,

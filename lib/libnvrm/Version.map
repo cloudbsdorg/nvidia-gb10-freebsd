@@ -68,9 +68,6 @@ NVRM_1.2 {
 		nvrm_driver_version;
 		nvrm_rm_api_version;
 		nvrm_built_for_version;
-		nvrm_library_version;
-		nvrm_symbol_version;
-		nvrm_schema_version;
 		nvrm_reason_from_id;
 		/* the default versions: they grew rows after 1.0; the 1.0 versions
 		 * (nvrm_compat.c, .symver) return only the rows 1.0 had */
@@ -78,7 +75,8 @@ NVRM_1.2 {
 		nvrm_info_field;
 } NVRM_1.1;
 
-/* API minor 3: GPFIFO channels and ordered submission (nvrm_chan(3)). */
+/* API minor 3: GPFIFO channels and ordered submission (nvrm_chan(3)) and
+ * compute launches on them (nvrm_compute(3)). */
 NVRM_1.3 {
 	global:
 		nvrm_chan_create;
@@ -88,12 +86,73 @@ NVRM_1.3 {
 		nvrm_chan_wait;
 		nvrm_chan_status_get;
 		nvrm_chan_info_get;
+		nvrm_chan_alloc_get;
 		nvrm_chan_destroy;
 } NVRM_1.2;
 
-/* API minor 4: the semaphore pool, the CPU wait and the CPU signal
- * (nvrm_sem(3)). */
-NVRM_1.4 {
+/* API major 2: the published chip family names.
+ *
+ * The calls that report the version of the interface moved here, because
+ * their answers changed with the major: the library version, the symbol
+ * version and the schema version are the versions of this interface, and a
+ * caller that compares them needs the new node.  The other calls are the
+ * same as in 1.3 and keep their symbols.
+ *
+ * The published values changed with the major: the family of a GPU is a chip
+ * family (the same name the driver publishes) and not the marketing name of
+ * the generation. */
+NVRM_2.0 {
+	global:
+		nvrm_library_version;
+		nvrm_symbol_version;
+		nvrm_schema_version;
+} NVRM_1.3;
+
+/* API minor 2.1: the extended memory calls (a CPU mapping at a chosen
+ * address, a second CPU mapping of an object, the overmap of a client
+ * mapping and the unmap of a range of GPU addresses; nvrm_mem(3)) and
+ * compute launch (nvrm_compute(3)).  Additive: nothing in NVRM_2.0 moved. */
+NVRM_2.1 {
+	global:
+		nvrm_mem_map_cpu_at;
+		nvrm_mem_unmap_cpu_at;
+		nvrm_mem_overmap_cpu;
+		nvrm_mem_unmap_gpu_range;
+		nvrm_compute_open;
+		nvrm_compute_close;
+		nvrm_compute_kernel_create;
+		nvrm_compute_kernel_create_in;
+		nvrm_compute_kernel_destroy;
+		nvrm_compute_kernel_code_va;
+		nvrm_compute_launch;
+		nvrm_compute_wait;
+		nvrm_compute_errmsg;
+		nvrm_compute_launch_desc;
+		nvrm_compute_wait_point;
+		nvrm_compute_info_get;
+		nvrm_compute_status_get;
+		nvrm_compute_qmd_build;
+} NVRM_2.0;
+
+/* API minor 2.2: the monitor (nvrm_monitor(3)).  Additive: nothing in
+ * NVRM_2.1 moved. */
+NVRM_2.2 {
+	global:
+		nvrm_monitor_query;
+		nvrm_monitor_processes;
+		nvrm_engine_name;
+		nvrm_monitor_json_document;
+		nvrm_monitor_json_header;
+		nvrm_monitor_json_sample;
+		nvrm_monitor_json_end;
+		nvrm_monitor_json_error;
+		nvrm_monitor_json_schema;
+} NVRM_2.1;
+
+/* API minor 2.3: the semaphore pool, the CPU wait and the CPU signal
+ * (nvrm_sem(3)) and the OS event of a client (nvrm_event(3)).  Additive:
+ * nothing in NVRM_2.2 moved. */
+NVRM_2.3 {
 	global:
 		nvrm_sem_pool_create;
 		nvrm_sem_pool_destroy;
@@ -106,15 +165,11 @@ NVRM_1.4 {
 		nvrm_sem_signal;
 		nvrm_sem_export;
 		nvrm_sem_import;
-} NVRM_1.3;
-
-/* API minor 5: the OS event of a client (nvrm_event(3)). */
-NVRM_1.5 {
-	global:
 		nvrm_event_open;
 		nvrm_event_close;
 		nvrm_event_fd;
 		nvrm_event_poll;
 		nvrm_event_drain;
 		nvrm_event_trigger;
-} NVRM_1.4;
+		nvrm_event_wait_kind;
+} NVRM_2.2;

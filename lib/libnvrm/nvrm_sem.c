@@ -19,6 +19,7 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,7 @@ sem_relax(void)
 }
 
 struct nvrm_sem_pool {
+	nvrm_live	live;		/* first: the set of live pools */
 	nvrm_client	*cl;
 	nvrm_mem	*mem;
 	nvrm_event	*event;		/* NULL when the backend has none */
@@ -56,10 +58,17 @@ struct nvrm_sem_pool {
 	void		*cpu;		/* the CPU mapping */
 	uint64_t	bytes;
 	unsigned	nslots;
-	unsigned char	*used;		/* one byte per slot: in use */
+	nvrm_sem_slot	**slots;	/* the slots in use, by index */
 	int		imported;	/* the memory came from a peer */
 	struct nvrm_sem_pool *next;	/* the next pool of the client */
 };
+
+/* The pools that are alive: see nvrm_live in nvrm_internal.h.  A call that
+ * names a pool that was destroyed (or whose client was closed) is refused
+ * with NVRM_E_INVAL, and writes nothing, since no client is left to say so. */
+static nvrm_live_set live_pools = NVRM_LIVE_SET_INIT;
+_Static_assert(offsetof(nvrm_sem_pool, live) == 0,
+    "the live link is the first member: the pointer of the pool is the link");
 
 struct nvrm_sem_slot {
 	nvrm_sem_pool	*pool;
@@ -161,6 +170,42 @@ client_lost(nvrm_client *cl)
 	return (0);
 }
 
+/* The wait timed out: the message names the point (the slot and the value
+ * wanted), the value the slot held at the deadline and the deadline. */
+static int
+wait_timeout(nvrm_sem_pool *pool, const nvrm_sem_wait_req *reqs, unsigned n,
+    uint64_t timeout_ns)
+{
+	return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "
+	    "%ju ns waiting for point %ju of slot %u (the first of %u): the "
+	    "slot holds %ju", (uintmax_t)timeout_ns, (uintmax_t)reqs[0].value,
+	    reqs[0].slot->index, n,
+	    (uintmax_t)slot_read(pool, reqs[0].slot->index)));
+}
+
+/* A wait that went on with poll(2) says so: the client's message holds the
+ * reason the event gave the kqueue up. */
+static void
+wait_note(nvrm_sem_pool *pool)
+{
+	const char *note = nvrm_event_note(pool->event);
+
+	if (note[0] != '\0')
+		(void)nvrm_client_fail(pool->cl, NVRM_OK, "the wait used "
+		    "poll(2): %s", note);
+}
+
+/* The event could not be waited for.  A wait reaches poll(2) only after the
+ * event gave the kqueue up, so the note always holds the kevent reason: the
+ * message names it and the errno of the poll(2) that failed too. */
+static int
+wait_failed(nvrm_sem_pool *pool)
+{
+	return (nvrm_client_fail(pool->cl, NVRM_E_IO, "the event of the client "
+	    "could not be waited for: %s, and then poll(2) failed too: %s",
+	    nvrm_event_note(pool->event), strerror(errno)));
+}
+
 /* The wait itself: the bounded spin, then the rounds of the event. */
 static int
 sem_wait(nvrm_sem_pool *pool, const nvrm_sem_wait_req *reqs, unsigned n,
@@ -181,50 +226,58 @@ sem_wait(nvrm_sem_pool *pool, const nvrm_sem_wait_req *reqs, unsigned n,
 	for (;;) {
 		int nbytes, rc;
 
-		if (wait_reached(pool, reqs, n, which))
+		if (wait_reached(pool, reqs, n, which)) {
+			wait_note(pool);
 			return (NVRM_OK);
+		}
 		if (client_lost(pool->cl))
 			return (nvrm_client_fail(pool->cl, NVRM_E_LOST, "the "
 			    "device is lost: a channel of the client is dead"));
 		if (nvrm_deadline_reached(deadline))
-			return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT,
-			    "timed out waiting for a semaphore value"));
+			return (wait_timeout(pool, reqs, n, timeout_ns));
 		nbytes = nvrm_event_drain(pool->event);
 		if (nbytes < 0)
 			return (nvrm_client_fail(pool->cl, NVRM_E_IO, "the "
 			    "event of the client could not be drained"));
-		if (wait_reached(pool, reqs, n, which))
+		if (wait_reached(pool, reqs, n, which)) {
+			wait_note(pool);
 			return (NVRM_OK);
+		}
 		rc = nvrm_event_poll(pool->event, poll_ms(deadline));
 		if (rc < 0) {
 			if (errno == EINTR)
 				continue;
-			return (nvrm_client_fail(pool->cl, NVRM_E_IO, "the "
-			    "event of the client could not be waited for: %s",
-			    strerror(errno)));
+			return (wait_failed(pool));
 		}
 		if (rc > 0) {
-			if (wait_reached(pool, reqs, n, which))
+			if (wait_reached(pool, reqs, n, which)) {
+				wait_note(pool);
 				return (NVRM_OK);
+			}
 			short_sleep();
 		}
 	}
 }
 
-/* Release what the pool holds: the event, the mapping, the memory and the
- * address space. */
+/* Release what the pool holds: the event, the mapping, the memory, the
+ * address space and the slots nobody freed.
+ * Time: O(s) in the slots of the pool.  Space: O(1). */
 static void
 pool_release(nvrm_sem_pool *pool)
 {
+	unsigned i;
+
 	if (pool->event != NULL)
-		nvrm_event_close(pool->event);
+		(void)nvrm_event_close(pool->event);
 	if (pool->cpu != NULL)
 		(void)nvrm_mem_unmap_cpu(pool->mem);
 	if (pool->mem != NULL)
 		nvrm_mem_free(pool->mem);
 	if (pool->va != 0)
 		(void)nvrm_va_release(pool->cl, pool->va);
-	free(pool->used);
+	for (i = 0; i < pool->nslots; i++)
+		free(pool->slots[i]);
+	free(pool->slots);
 	free(pool);
 }
 
@@ -240,6 +293,11 @@ nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
 	unsigned slots;
 	int rc;
 
+	if (!nvrm_client_is_live(cl))
+		return (NVRM_E_INVAL);
+	if (p == NULL || poolp == NULL)
+		return (nvrm_client_fail(cl, NVRM_E_INVAL, "a semaphore pool "
+		    "needs its parameters and somewhere to be returned"));
 	*poolp = NULL;
 	if (!nvrm_size_ok(p->size, sizeof(*p)))
 		return (nvrm_client_fail(cl, NVRM_E_INVAL, "nvrm_sem_pool_"
@@ -267,8 +325,8 @@ nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
 	pool->cl = cl;
 	pool->nslots = slots;
 	pool->bytes = bytes;
-	pool->used = NVRM_CALLOC(slots, sizeof(*pool->used));
-	if (pool->used == NULL) {
+	pool->slots = NVRM_CALLOC(slots, sizeof(*pool->slots));
+	if (pool->slots == NULL) {
 		free(pool);
 		return (nvrm_client_fail(cl, NVRM_E_NOMEM, "out of memory"));
 	}
@@ -296,6 +354,7 @@ nvrm_sem_pool_create(nvrm_client *cl, const nvrm_sem_pool_params *p,
 	}
 	pool->next = cl->pools;
 	cl->pools = pool;
+	nvrm_live_add(&live_pools, &pool->live);
 	*poolp = pool;
 	return (NVRM_OK);
 
@@ -309,8 +368,9 @@ nvrm_sem_pool_destroy(nvrm_sem_pool *pool)
 {
 	nvrm_sem_pool **pp;
 
-	if (pool == NULL)
+	if (pool == NULL || !nvrm_live_has(&live_pools, pool))
 		return;
+	(void)nvrm_live_del(&live_pools, pool);
 	/* The pool leaves the client's list before it goes: the list is
 	 * what the client close walks, and a pool that is still on it must
 	 * not be freed twice. */
@@ -335,9 +395,14 @@ nvrm_sem_pool_alloc(nvrm_sem_pool *pool, nvrm_sem_slot **slotp)
 	nvrm_sem_slot *slot;
 	unsigned i;
 
+	if (!nvrm_live_has(&live_pools, pool))
+		return (NVRM_E_INVAL);
+	if (slotp == NULL)
+		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "a slot needs "
+		    "somewhere to be returned"));
 	*slotp = NULL;
 	for (i = 0; i < pool->nslots; i++)
-		if (pool->used[i] == 0)
+		if (pool->slots[i] == NULL)
 			break;
 	if (i == pool->nslots)
 		return (nvrm_client_fail(pool->cl, NVRM_E_NOSLOT, "the "
@@ -348,15 +413,19 @@ nvrm_sem_pool_alloc(nvrm_sem_pool *pool, nvrm_sem_slot **slotp)
 		    "memory"));
 	slot->pool = pool;
 	slot->index = i;
-	pool->used[i] = 1;
+	pool->slots[i] = slot;
 	*slotp = slot;
 	return (NVRM_OK);
 }
 
-/* The slot must be one of this pool's. */
+/* The pool must be alive (a destroyed pool, and the pool of a closed
+ * client, have no client left to say so: the call returns NVRM_E_INVAL and
+ * writes nothing), and the slot must be one of its own. */
 static int
 slot_check(nvrm_sem_pool *pool, nvrm_sem_slot *slot)
 {
+	if (!nvrm_live_has(&live_pools, pool))
+		return (NVRM_E_INVAL);
 	if (slot == NULL || slot->pool != pool)
 		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "the slot does "
 		    "not belong to this semaphore pool"));
@@ -370,7 +439,7 @@ nvrm_sem_pool_free(nvrm_sem_pool *pool, nvrm_sem_slot *slot)
 
 	if (rc != NVRM_OK)
 		return (rc);
-	pool->used[slot->index] = 0;
+	pool->slots[slot->index] = NULL;
 	free(slot);
 	return (NVRM_OK);
 }
@@ -382,6 +451,9 @@ nvrm_sem_pool_slot_va(nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t *va)
 
 	if (rc != NVRM_OK)
 		return (rc);
+	if (va == NULL)
+		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "the address "
+		    "needs somewhere to be returned"));
 	if (pool->imported)
 		return (nvrm_client_fail(pool->cl, NVRM_E_NOTSUP, "an "
 		    "imported pool has no GPU mapping of its own"));
@@ -396,6 +468,9 @@ nvrm_sem_pool_read(nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t *value)
 
 	if (rc != NVRM_OK)
 		return (rc);
+	if (value == NULL)
+		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "the value "
+		    "needs somewhere to be returned"));
 	*value = slot_read(pool, slot->index);
 	return (NVRM_OK);
 }
@@ -420,6 +495,8 @@ nvrm_sem_wait_any(nvrm_sem_pool *pool, const nvrm_sem_wait_req *reqs,
 {
 	unsigned i;
 
+	if (!nvrm_live_has(&live_pools, pool))
+		return (NVRM_E_INVAL);
 	if (reqs == NULL || n == 0)
 		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "a wait needs "
 		    "at least one slot"));
@@ -457,6 +534,10 @@ nvrm_sem_export(nvrm_sem_pool *pool, nvrm_sem_slot *slot, int *fd,
 	if (pool->imported)
 		return (nvrm_client_fail(pool->cl, NVRM_E_NOTSUP, "an imported "
 		    "pool cannot be exported again"));
+	if (fd == NULL || ext == NULL)
+		return (nvrm_client_fail(pool->cl, NVRM_E_INVAL, "the export "
+		    "needs somewhere to return the descriptor and the "
+		    "external semaphore descriptor"));
 	rc = nvrm_mem_export_fd(pool->mem, fd);
 	if (rc != NVRM_OK)
 		return (rc);
@@ -479,6 +560,12 @@ nvrm_sem_import(nvrm_client *cl, int fd, const nvrm_sem_ext *ext,
 	unsigned slots;
 	int rc;
 
+	if (!nvrm_client_is_live(cl))
+		return (NVRM_E_INVAL);
+	if (ext == NULL || poolp == NULL || slotp == NULL)
+		return (nvrm_client_fail(cl, NVRM_E_INVAL, "the import needs "
+		    "the external semaphore descriptor and somewhere to return "
+		    "the pool and the slot"));
 	*poolp = NULL;
 	*slotp = NULL;
 	if (ext->magic != NVRM_SEM_EXT_MAGIC ||
@@ -509,8 +596,8 @@ nvrm_sem_import(nvrm_client *cl, int fd, const nvrm_sem_ext *ext,
 	pool->bytes = ext->pool_bytes;
 	pool->nslots = slots;
 	pool->imported = 1;
-	pool->used = NVRM_CALLOC(slots, sizeof(*pool->used));
-	if (pool->used == NULL) {
+	pool->slots = NVRM_CALLOC(slots, sizeof(*pool->slots));
+	if (pool->slots == NULL) {
 		nvrm_mem_free(mem);
 		free(pool);
 		return (nvrm_client_fail(cl, NVRM_E_NOMEM, "out of memory"));
@@ -530,9 +617,10 @@ nvrm_sem_import(nvrm_client *cl, int fd, const nvrm_sem_ext *ext,
 	}
 	slot->pool = pool;
 	slot->index = ext->slot;
-	pool->used[ext->slot] = 1;
+	pool->slots[ext->slot] = slot;
 	pool->next = cl->pools;
 	cl->pools = pool;
+	nvrm_live_add(&live_pools, &pool->live);
 	*poolp = pool;
 	*slotp = slot;
 	return (NVRM_OK);

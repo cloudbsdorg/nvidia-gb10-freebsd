@@ -6,67 +6,162 @@
  * for a wake, and the trigger that raises one.
  *
  * The descriptor belongs to the backend (it is the device's own character
- * device); the core polls it, drains it and asks the backend to raise the
+ * device); the core waits on it, drains it and asks the backend to raise the
  * wake.  The client's events are listed, so that closing the client closes
  * them: a descriptor that outlives its client would be a descriptor of a
  * device the client no longer holds.
+ *
+ * The wait is a kevent(2) on a kqueue of the event when the descriptor can
+ * be registered there, and poll(2) when it cannot: the descriptor of a
+ * driver that answers poll(2) only is refused by the kqueue, and a kqueue
+ * that fails later is given up.  Either way the event says which one it
+ * waits with, and why it gave the other up.
  */
 #include <sys/types.h>
+#include <sys/event.h>
 
 #include <errno.h>
 #include <poll.h>
-#include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "nvrm_internal.h"
 
 int (*nvrm_poll_hook)(struct pollfd *, nfds_t, int);
+int (*nvrm_kqueue_hook)(void);
+int (*nvrm_kevent_hook)(int, const struct kevent *, int, struct kevent *,
+    int, const struct timespec *);
 
-struct nvrm_event {
-	nvrm_client	*cl;
-	nvrm_bevent	*b;
-	int		fd;
-	nvrm_event	*next;
-};
+/* The events that are alive: a second close of an event is an error, not a
+ * second free. */
+static nvrm_live_set live_events = NVRM_LIVE_SET_INIT;
 
 /*
- * The client's one-line message about its most recent call.  Several
- * threads may call into one client, so the message is written under the
- * client's lock, like the channel calls do.  The v form takes an argument
- * list that has already been started.
+ * The sets of live handles.  Time: O(n) in the live handles of the set.
+ * Space: O(1).
  */
-int
-nvrm_client_failv(nvrm_client *cl, int rc, const char *fmt, va_list ap)
+void
+nvrm_live_add(nvrm_live_set *set, nvrm_live *obj)
 {
-	(void)pthread_mutex_lock(&cl->errlock);
-	(void)vsnprintf(cl->errmsg, sizeof(cl->errmsg), fmt, ap);
-	(void)pthread_mutex_unlock(&cl->errlock);
-	return (rc);
+	(void)pthread_mutex_lock(&set->lock);
+	obj->next = set->head;
+	set->head = obj;
+	(void)pthread_mutex_unlock(&set->lock);
 }
 
 int
-nvrm_client_fail(nvrm_client *cl, int rc, const char *fmt, ...)
+nvrm_live_has(nvrm_live_set *set, const void *obj)
 {
-	va_list ap;
-	int r;
+	const nvrm_live *it;
+	int found = 0;
 
-	va_start(ap, fmt);
-	r = nvrm_client_failv(cl, rc, fmt, ap);
-	va_end(ap);
-	return (r);
+	(void)pthread_mutex_lock(&set->lock);
+	for (it = set->head; it != NULL; it = it->next) {
+		if (it == obj) {
+			found = 1;
+			break;
+		}
+	}
+	(void)pthread_mutex_unlock(&set->lock);
+	return (found);
+}
+
+int
+nvrm_live_del(nvrm_live_set *set, const void *obj)
+{
+	nvrm_live **pp;
+	int found = 0;
+
+	(void)pthread_mutex_lock(&set->lock);
+	for (pp = &set->head; *pp != NULL; pp = &(*pp)->next) {
+		if (*pp == obj) {
+			*pp = (*pp)->next;
+			found = 1;
+			break;
+		}
+	}
+	(void)pthread_mutex_unlock(&set->lock);
+	return (found);
+}
+
+/* The nanoseconds of a millisecond, for the timeout of a kevent(2) wait. */
+#define EV_NS_PER_MS	1000000L
+#define EV_MS_PER_SEC	1000
+
+struct nvrm_event {
+	nvrm_live	live;		/* first: the set of live events */
+	nvrm_client	*cl;
+	nvrm_bevent	*b;
+	int		fd;
+	int		kq;		/* the kqueue, or -1: wait with poll(2) */
+	char		note[NVRM_EVENT_NOTE_BYTES];	/* why not the kqueue */
+	nvrm_event	*next;
+};
+
+_Static_assert(offsetof(nvrm_event, live) == 0,
+    "the live link is the first member: the pointer of the event is the link");
+
+static int
+ev_kqueue(void)
+{
+	return (nvrm_kqueue_hook != NULL ? nvrm_kqueue_hook() : kqueue());
+}
+
+static int
+ev_kevent(int kq, const struct kevent *chg, int nchg, struct kevent *out,
+    int nout, const struct timespec *to)
+{
+	if (nvrm_kevent_hook != NULL)
+		return (nvrm_kevent_hook(kq, chg, nchg, out, nout, to));
+	return (kevent(kq, chg, nchg, out, nout, to));
+}
+
+/* Give the kqueue up: the event waits with poll(2) from now on, and the
+ * note says why. */
+static void
+ev_demote(nvrm_event *ev, const char *what, int err)
+{
+	if (ev->kq >= 0) {
+		(void)close(ev->kq);
+		ev->kq = -1;
+	}
+	(void)snprintf(ev->note, sizeof(ev->note), "%s: %s", what,
+	    strerror(err));
+}
+
+/* Register the descriptor with a kqueue of its own for reading.  A refusal
+ * is not a failure of the event: it waits with poll(2) and keeps the
+ * reason. */
+static void
+ev_register(nvrm_event *ev)
+{
+	struct kevent kev;
+
+	ev->kq = ev_kqueue();
+	if (ev->kq < 0) {
+		ev_demote(ev, "kqueue() was refused", errno);
+		return;
+	}
+	EV_SET(&kev, ev->fd, EVFILT_READ, EV_ADD, 0, 0, NULL);
+	if (ev_kevent(ev->kq, &kev, 1, NULL, 0, NULL) < 0)
+		ev_demote(ev, "the kevent registration was refused", errno);
 }
 
 int
 nvrm_event_open(nvrm_client *cl, nvrm_event **evp)
 {
-	const nvrm_event_ops *ops = cl->ops->event;
+	const nvrm_event_ops *ops;
 	nvrm_event *ev;
 	int rc;
 
 	*evp = NULL;
+	if (!nvrm_client_is_live(cl))
+		return (NVRM_E_INVAL);
+	ops = cl->ops->event;
 	if (ops == NULL)
 		return (nvrm_client_fail(cl, NVRM_E_NOTSUP, "the backend has "
 		    "no OS event: a CPU wait needs one"));
@@ -82,28 +177,38 @@ nvrm_event_open(nvrm_client *cl, nvrm_event **evp)
 	}
 	ev->cl = cl;
 	ev->fd = ops->fd(ev->b);
+	ev->kq = -1;
+	ev_register(ev);
 	ev->next = cl->events;
 	cl->events = ev;
+	nvrm_live_add(&live_events, &ev->live);
 	*evp = ev;
 	return (NVRM_OK);
 }
 
-void
+int
 nvrm_event_close(nvrm_event *ev)
 {
 	nvrm_client *cl;
 	nvrm_event **pp;
 
 	if (ev == NULL)
-		return;
+		return (NVRM_OK);
+	/* An event that is not alive was closed already (or its client was
+	 * closed): there is nothing to close, and nobody to tell. */
+	if (!nvrm_live_del(&live_events, ev))
+		return (NVRM_E_INVAL);
 	cl = ev->cl;
 	(void)pthread_mutex_lock(&cl->errlock);
 	for (pp = &cl->events; *pp != ev; pp = &(*pp)->next)
 		;
 	*pp = ev->next;
 	(void)pthread_mutex_unlock(&cl->errlock);
+	if (ev->kq >= 0)
+		(void)close(ev->kq);
 	cl->ops->event->close(ev->b);
 	free(ev);
+	return (NVRM_OK);
 }
 
 /* Close every event of a client: the client is closing. */
@@ -111,7 +216,7 @@ void
 nvrm_event_release(nvrm_client *cl)
 {
 	while (cl->events != NULL)
-		nvrm_event_close(cl->events);
+		(void)nvrm_event_close(cl->events);
 }
 
 int
@@ -121,7 +226,45 @@ nvrm_event_fd(const nvrm_event *ev)
 }
 
 int
-nvrm_event_poll(nvrm_event *ev, int timeout_ms)
+nvrm_event_wait_kind(const nvrm_event *ev)
+{
+	return (ev->kq >= 0 ? NVRM_EVENT_WAIT_KEVENT : NVRM_EVENT_WAIT_POLL);
+}
+
+const char *
+nvrm_event_note(const nvrm_event *ev)
+{
+	return (ev->note);
+}
+
+/* Wait on the kqueue: 1 readable, 0 timed out, -1 failed. */
+static int
+wait_kevent(nvrm_event *ev, int timeout_ms)
+{
+	struct kevent out;
+	struct timespec ts, *tp = NULL;
+	int rc;
+
+	if (timeout_ms >= 0) {
+		ts.tv_sec = timeout_ms / EV_MS_PER_SEC;
+		ts.tv_nsec = (timeout_ms % EV_MS_PER_SEC) * EV_NS_PER_MS;
+		tp = &ts;
+	}
+	rc = ev_kevent(ev->kq, NULL, 0, &out, 1, tp);
+	if (rc < 0)
+		return (-1);
+	if (rc == 0)
+		return (0);
+	if ((out.flags & EV_ERROR) != 0) {
+		errno = (int)out.data;
+		return (-1);
+	}
+	return (1);
+}
+
+/* Wait with poll(2): 1 readable, 0 timed out, -1 failed. */
+static int
+wait_poll(nvrm_event *ev, int timeout_ms)
 {
 	struct pollfd pfd;
 	int rc;
@@ -145,6 +288,21 @@ nvrm_event_poll(nvrm_event *ev, int timeout_ms)
 		return (-1);
 	}
 	return ((pfd.revents & (POLLIN | POLLHUP | POLLERR)) != 0 ? 1 : 0);
+}
+
+int
+nvrm_event_poll(nvrm_event *ev, int timeout_ms)
+{
+	int rc;
+
+	if (ev->kq >= 0) {
+		rc = wait_kevent(ev, timeout_ms);
+		if (rc >= 0 || errno == EINTR)
+			return (rc);
+		/* The kqueue is refused: the wait goes on with poll(2). */
+		ev_demote(ev, "the kevent wait was refused", errno);
+	}
+	return (wait_poll(ev, timeout_ms));
 }
 
 int

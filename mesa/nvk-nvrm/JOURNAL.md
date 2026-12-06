@@ -210,3 +210,19 @@ Next (open work only):
    an exact message; say what an operator can report on device loss (Xid,
    channel, devd event); state the wait and device-loss rules once and refer
    to them.
+
+## 2026-11-29 (#2379, the backend)
+- Base: libnvrm at 214e0a0 (the channel code proven on the card) plus the #2439
+  extensions (07bb1f7, 1d21a35) applied as one change on top of it; the two
+  branches had each bumped the schema to 4, so the merge is schema minor 5
+  (the frozen identifiers test says so). The CPU-mapping code of 214e0a0 (system
+  memory mapped through the control device) and #2439's fixed and second
+  mappings are one: `nvrm_rmm_map_handle()` takes the fixed address and
+  `nvrm_bmem` keeps no cookie, the core keeps one per mapping.
+- Fork: the nvrm backend (device, memory, VA, bind, context, exec, sync), unit
+  tests, the compute probe, `make test` rows; the build needs LLVM 19 named
+  (`LLVM_CONFIG`) where LLVM 23 is installed too.
+- Kit: `make-be.sh -K`, `boot_nvrm_info.sh` NVK step, row `nvk-nvrm-vulkan`.
+- Open: the first run on the card; the libnvrm interface requests in the
+  report of this change.
+

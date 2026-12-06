@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd November 27, 2026
 .Dt NVRM_CHAN 3
 .Os
 .Sh NAME
@@ -11,6 +11,7 @@
 .Nm nvrm_chan_wait ,
 .Nm nvrm_chan_status_get ,
 .Nm nvrm_chan_info_get ,
+.Nm nvrm_chan_alloc_get ,
 .Nm nvrm_chan_destroy
 .Nd ordered GPFIFO submission and channel progress
 .Sh LIBRARY
@@ -38,6 +39,8 @@ libnvrm
 .Fn nvrm_chan_status_get "nvrm_chan *ch" "nvrm_chan_status *st"
 .Ft int
 .Fn nvrm_chan_info_get "const nvrm_chan *ch" "nvrm_chan_info *info"
+.Ft int
+.Fn nvrm_chan_alloc_get "nvrm_client *cl" "nvrm_chan_alloc *out"
 .Ft void
 .Fn nvrm_chan_destroy "nvrm_chan *ch"
 .Sh DESCRIPTION
@@ -90,6 +93,24 @@ pushbuffer that writes them faults its channel; the semaphore has a page of its
 own, mapped read-write, so the GPU can write nothing else.
 Subchannels 0 through 4 are respectively 3D, compute, inline-to-memory, 2D and
 copy.
+.Pp
+.Fn nvrm_chan_alloc_get
+fills
+.Vt nvrm_chan_alloc
+with the parameters the RM was given for the last channel allocation this
+client submitted, whether the RM took them or refused them.
+The field names are the RM's own and the handles are the RM's own numbers, so
+a caller can print every field of what was sent.
+The parameters do not say which field the RM refused: they are the whole
+request, and only the status of the allocation says which request the RM
+refused, so a caller that wants to know which field was wrong must compare
+the two itself.
+A client that submitted no channel allocation to the RM is told so with
+.Dv NVRM_E_NOENT ,
+and its structure is left as it was; a backend that keeps no such parameters
+refuses the call with
+.Dv NVRM_E_NOTSUP .
+.Pp
 .Fn nvrm_chan_status_get
 fills
 .Vt nvrm_chan_status
@@ -99,6 +120,10 @@ or
 .Dv NVRM_CHAN_DEAD ,
 the error notifier, GP_GET and GP_PUT, and the submitted and completed progress
 points.
+GP_GET can stay 0 for the life of a channel: a class without a GP FIFO get
+offset publishes none (see
+.Sx Submission and capacity ) ,
+so the completed point is what shows that the GPU makes progress.
 .Ss Submission and capacity
 Each
 .Vt nvrm_gp_entry
@@ -109,13 +134,16 @@ and length in
 Addresses are nonzero, four-byte aligned and below 2^40; lengths are from 1
 through 2^21-1.
 .Dv NVRM_GP_NO_PREFETCH
+(the same bit is named
+.Dv NVRM_GP_SYNC_WAIT )
 requests a fetch only after prior work finishes.
 .Dv NVRM_GP_INCOMPLETE
 joins an element to the next one.
 The final element cannot be incomplete.
 .Pp
-A ring of E entries holds at most E-1 pending entries because equal GP_GET and
-GP_PUT means empty.
+A ring of E entries holds at most E-1 pending entries: one slot always stays
+empty, because a put that catches up with the slot the GPU fetches next reads
+as an empty ring.
 Every batch also needs one core entry that releases the progress semaphore, so
 a batch carries at most E-2 caller elements.
 That core release is the semaphore release the library appends to every batch:
@@ -123,13 +151,26 @@ one extra ring entry that writes the progress point of the batch to the
 semaphore.
 .Fn nvrm_chan_gp_space
 reports free caller-element capacity after reserving that release entry.
-The GPU may move GP_GET past a ring slot before it has read the release
-segment the slot names, so a slot that holds a core release counts as free
-only once the progress semaphore has reached that release: a batch never
-rewrites a segment whose release has not run.
 .Pp
-A caller therefore sees less room than the slots GP_GET has passed: a slot
-whose core release has not run yet is not free.
+A ring slot is free again when the batch that wrote it has run: the GPU fetches
+the entries of a batch in order and runs the release segment that ends the
+batch, so a release that ran means the GPU fetched every entry of that batch and
+executed the pushbuffer the entry names.
+The room is counted with the progress semaphore alone, because the class of the
+channel may have no GP FIFO get offset at all: the newer-class control
+structures of the MIT-licensed open-gpu-kernel-modules
+.Pq clca6f.h , clc96f.h
+hold the put offset and nothing else, so the word at 0x88 that the older
+classes use for the get offset is reserved there and the RM has no get offset
+to publish.
+Counting from GP_GET would then wait for a get that never moves.
+A backend may still be asked for one and the status reports it, but the count
+of the room does not wait for it.
+NVIDIA's own client counts the room the same way: it keeps its own put offset,
+writes it, and counts the work with semaphores.
+.Pp
+A caller therefore sees less room than the slots the GPU has passed: a slot
+whose batch has not run yet is not free.
 A submit with a zero timeout can return
 .Er NVRM_E_TIMEOUT
 after accepting part of its elements; the accepted count and the point of the
@@ -139,7 +180,8 @@ on that point frees the slots those batches held.
 .Fn nvrm_chan_submit
 splits a larger request into ordered batches.
 An incomplete run and its terminator are indivisible and never straddle batches.
-If the next unit does not fit, submission waits for GP_GET to advance.
+If the next unit does not fit, submission waits for the progress semaphore to
+reach the release of the batch that holds the slot it needs.
 .Vt nvrm_submit_opts
 may be
 .Dv NULL
@@ -183,9 +225,14 @@ child is refused, then a dead channel is lost, and only then is a point above
 the submitted count invalid.
 A zero
 .Fa timeout_ns
-does not sleep;
+takes the library's default, two seconds
+.Pq Dv NVRM_CHAN_WAIT_DEFAULT_NS ;
 .Dv UINT64_MAX
 means no limit.
+A wait that runs out of time fails with
+.Er NVRM_E_TIMEOUT ,
+and its message names what it waited for: the semaphore's address, the point,
+the value the semaphore holds and the ring's get and put offsets.
 .Pp
 An execution fault kills only its channel.
 A dead channel stays dead: submission and kicking fail, while status,
@@ -245,6 +292,30 @@ structure is
 Zero or the structure's current
 .Li sizeof
 selects this version; another value is invalid.
+.Sh IMPLEMENTATION NOTES
+The RM backend makes one channel group (a TSG) per channel, with the engine
+of the runlist, the channel itself of the GPFIFO class, and one engine object
+per engine the mask asks for.
+The userd page is one 4 KiB page of system memory that the GPU reads and the
+CPU writes: the GPFIFO control words (the get and the put offsets) are in it.
+The error notifier is one more page of system memory, read-only for the CPU.
+The usermode page of the client is the only device mapping the backend makes:
+the doorbell is one aligned 32-bit store of the work submit token in it.
+The page is in the GPU's BAR, so it is device memory and its CPU mapping is
+made on the GPU's own device node, not on the control device: the RM maps
+device memory through the BAR aperture and refuses a mapping of it named on
+the control device.
+The copy class is not bound on a graphics runlist yet: a channel that asks
+for both is refused.
+The class list of the device is read whole: it holds as many entries as the
+RM's own class-list control does (200 in this RM version), and a device that
+lists more classes than that is refused by name, with both numbers, not cut.
+The channel names no VA space: the channel group carries it, and a channel
+under a group that names one is refused by the RM with
+.Dv NV_ERR_INVALID_ARGUMENT .
+The GP FIFO offset is the GPU address of the channel's ring: the field is
+the virtual offset of the GP FIFO, the same kind of value the RM's own
+kernel client passes.
 .Sh RETURN VALUES
 The calls returning
 .Vt int
@@ -256,6 +327,16 @@ returns a one-line explanation for the channel's client.
 .Fn nvrm_chan_destroy
 returns no value and accepts
 .Dv NULL .
+.Sh EXAMPLES
+The live proof of these calls is the channel probe of the test-boot kit:
+.Pa tests/libnvrm/chan_probe.c
+creates a compute channel, pushes a semaphore release through it and reads the
+payload the GPU wrote back, measures the latency of a thousand releases, runs
+a stress loop, and shows that a push at an address that is not mapped kills
+one channel while another one keeps working.
+.Pp
+.Pa tests/libnvrm/mem_probe.c
+measures the memory calls of the same kit.
 .Sh ERRORS
 .Bl -tag -width ".Fn nvrm_chan_status_get"
 .It Fn nvrm_chan_create
@@ -315,6 +396,14 @@ and
 return
 .Er NVRM_E_INVAL
 for an unsupported structure size.
+.It Fn nvrm_chan_alloc_get
+returns
+.Er NVRM_E_INVAL
+for a null structure or an unsupported structure size,
+.Er NVRM_E_NOENT
+when the client submitted no channel allocation to the RM, and
+.Er NVRM_E_NOTSUP
+when the backend records no channel allocation parameters.
 .El
 .Sh SEE ALSO
 .Xr fork 2 ,

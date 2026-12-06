@@ -1,0 +1,130 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 26, 2026
+.Dt NVRM_MONITOR 3
+.Os
+.Sh NAME
+.Nm nvrm_monitor_query ,
+.Nm nvrm_monitor_processes ,
+.Nm nvrm_engine_name ,
+.Nm nvrm_monitor_json_document ,
+.Nm nvrm_monitor_json_header ,
+.Nm nvrm_monitor_json_sample ,
+.Nm nvrm_monitor_json_end ,
+.Nm nvrm_monitor_json_error ,
+.Nm nvrm_monitor_json_schema
+.Nd what a GPU is doing now
+.Sh LIBRARY
+libnvrm
+.Sh SYNOPSIS
+.In nvrm/nvrm_monitor.h
+.Ft int
+.Fn nvrm_monitor_query "const nvrm_device *dev" "nvrm_monitor_stats *out"
+.Ft int
+.Fn nvrm_monitor_processes "const nvrm_device *dev" "nvrm_monitor_process *list" "unsigned max" "unsigned *count" "int *reason"
+.Ft const char *
+.Fn nvrm_engine_name "unsigned index"
+.Ft int
+.Fn nvrm_monitor_json_document "const nvrm_ctx *ctx" "FILE *fp"
+.Ft int
+.Fn nvrm_monitor_json_header "const nvrm_ctx *ctx" "FILE *fp"
+.Ft int
+.Fn nvrm_monitor_json_sample "const nvrm_ctx *ctx" "FILE *fp" "unsigned long seq"
+.Ft int
+.Fn nvrm_monitor_json_end "unsigned count" "FILE *fp"
+.Ft int
+.Fn nvrm_monitor_json_error "const char *code" "const char *message" "FILE *fp"
+.Ft int
+.Fn nvrm_monitor_json_schema "FILE *fp"
+.Sh DESCRIPTION
+The monitor tells what a GPU is doing now: the utilization of its engines,
+its video memory, its clocks, its power, its temperature, its ECC errors, its
+Xid errors and the processes on it.
+It is a provider capability, not a vendor one: the provider registry of the
+library fills the values, the NVIDIA provider
+.Pq the RM backend
+is the first one, and the fake provider
+.Pq Dv NVRM_BACKEND=fake
+is the one the tests use.
+No provider of another kind is needed for the interface to work.
+.Pp
+.Fn nvrm_monitor_query
+reads the statistics of one GPU into
+.Fa out .
+Every value is either available or carries the reason it is not; nothing is
+ever a made-up number.
+It returns
+.Dv NVRM_OK ,
+or
+.Dv NVRM_E_NOTSUP
+when the provider has no monitor at all, in which case every value is
+unavailable with reason
+.Li backend_does_not_provide .
+.Fn nvrm_monitor_processes
+lists the processes the provider saw on the GPU.
+.Fa count
+is the number of processes filled, never more than
+.Fa max ,
+and
+.Fa reason
+is
+.Dv NVRM_R_NONE
+when there are processes, and says why there are none when there are not.
+A provider that failed to read returns
+.Dv NVRM_E_IO ,
+not an empty list.
+.Fa list
+may be NULL only when
+.Fa max
+is 0; otherwise the call returns
+.Dv NVRM_E_INVAL .
+.Pp
+The units are named in the members of
+.Ft nvrm_monitor_stats :
+the utilization in percent, the video memory in bytes, the clocks in MHz, the
+power in milliwatts, the temperatures in degrees Celsius.
+The graphics engine carries the graphics and the compute work together.
+.Pp
+.Fn nvrm_engine_name
+names an engine of
+.Ft enum nvrm_engine ,
+and returns NULL for an index out of range.
+.Sh JSON
+The JSON output of the monitor has the schema
+.Li gpu-smi.v1 ,
+the one
+.Xr gpu-smi 8
+prints with
+.Fl -schema .
+.Fn nvrm_monitor_json_document
+prints one document with every GPU;
+.Fn nvrm_monitor_json_header ,
+.Fn nvrm_monitor_json_sample
+and
+.Fn nvrm_monitor_json_end
+print the records of a stream;
+.Fn nvrm_monitor_json_error
+prints the record of a failure.
+Each returns 0, or -1 when the stream failed.
+.Fn nvrm_monitor_json_document
+and
+.Fn nvrm_monitor_json_sample
+return
+.Dv NVRM_MONITOR_JSON_PROVIDER
+\&(-2) when the provider failed to read a GPU: every GPU is read before the
+record is written, so nothing of that record is written.
+The schema is generated from the same field table as the output, so the two
+cannot drift apart.
+.Sh RETURN VALUES
+The functions that read return
+.Dv NVRM_OK ,
+or a negative
+.Ft enum nvrm_error .
+The JSON functions return 0, -1, or
+.Dv NVRM_MONITOR_JSON_PROVIDER .
+.Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_mem 3 ,
+.Xr nvrm 7 ,
+.Xr gpu-smi 8

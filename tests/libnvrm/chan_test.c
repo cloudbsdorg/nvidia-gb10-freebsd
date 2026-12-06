@@ -6,9 +6,11 @@
  * submit queue, semaphore methods, copies, faults, lifetime and concurrency.
  */
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include <inttypes.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,7 +70,7 @@ other_pid(void)
 	return (getpid() + 1);
 }
 
-static unsigned destroy_calls, backend_calls, forget_calls;
+static unsigned destroy_calls, backend_calls, forget_calls, quiesce_calls;
 static int destroy_fails;
 
 static int
@@ -82,11 +84,20 @@ counting_destroy(nvrm_bchan *b, char *err, size_t errlen)
 	return (nvrm_fake_chan_ops.destroy(b, err, errlen));
 }
 
+/* The device side of a refused destroy: it is a backend call. */
+static int
+counting_quiesce(nvrm_bchan *b, char *err, size_t errlen)
+{
+	quiesce_calls++;
+	backend_calls++;
+	return (nvrm_fake_chan_ops.quiesce(b, err, errlen));
+}
+
+/* Forget is local: it touches no device state, so it is no backend call. */
 static void
 counting_forget(nvrm_bchan *b)
 {
 	forget_calls++;
-	backend_calls++;
 	nvrm_fake_chan_ops.forget(b);
 }
 
@@ -117,6 +128,102 @@ counting_wait(nvrm_bclient *bc, uint64_t slice_ns, uint64_t gen)
 {
 	backend_calls++;
 	return (nvrm_fake_chan_ops.wait(bc, slice_ns, gen));
+}
+
+/*
+ * The memory calls of one memory object: the test watches the object of a
+ * channel whose release was deferred.  No release of it may happen before
+ * the backend client closes; the two local operations (the forgets) may
+ * only happen after it closed.
+ */
+static nvrm_client_stats client_stats(nvrm_client *cl);
+
+static nvrm_bmem *watch_bmem;
+static nvrm_bres *watch_bres;
+static nvrm_client *watch_client;
+static nvrm_client_stats watch_stats;
+static unsigned count_mem_free, count_unmap_gpu, count_unmap_cpu;
+static unsigned count_va_release, count_mem_forget, count_res_forget;
+static unsigned close_mem_free, close_unmap_gpu, close_unmap_cpu;
+static unsigned close_va_release;
+
+static int
+counting_mem_free(nvrm_bmem *m, int owner, char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_mem_free++;
+	return (nvrm_fake_mem_ops.mem_free(m, owner, err, errlen));
+}
+
+static void
+counting_mem_forget(nvrm_bmem *m)
+{
+	if (m == watch_bmem) {
+		count_mem_forget++;
+		/* The core records are gone by now: the counters of the
+		 * client end where they must. */
+		watch_stats = client_stats(watch_client);
+	}
+	nvrm_fake_mem_ops.mem_forget(m);
+}
+
+static void
+counting_res_forget(nvrm_bres *r)
+{
+	if (r == watch_bres)
+		count_res_forget++;
+	nvrm_fake_mem_ops.res_forget(r);
+}
+
+static int
+counting_va_release(nvrm_bres *r, int owner, char *err, size_t errlen)
+{
+	if (r == watch_bres)
+		count_va_release++;
+	return (nvrm_fake_mem_ops.va_release(r, owner, err, errlen));
+}
+
+static int
+counting_unmap_gpu(nvrm_bmem *m, nvrm_bres *r, uint64_t va, uint64_t length,
+    int owner, char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_unmap_gpu++;
+	return (nvrm_fake_mem_ops.unmap_gpu(m, r, va, length, owner, err,
+	    errlen));
+}
+
+static int
+counting_unmap_cpu(nvrm_bmem *m, void *addr, uint64_t cookie, int owner,
+    char *err, size_t errlen)
+{
+	if (m == watch_bmem)
+		count_unmap_cpu++;
+	return (nvrm_fake_mem_ops.unmap_cpu(m, addr, cookie, owner, err, errlen));
+}
+
+/* The memory ops of a test that watches one memory object. */
+static nvrm_mem_ops
+counting_mem_ops(void)
+{
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+
+	watch_bmem = NULL;
+	watch_bres = NULL;
+	watch_client = NULL;
+	count_mem_free = 0;
+	count_unmap_gpu = 0;
+	count_unmap_cpu = 0;
+	count_va_release = 0;
+	count_mem_forget = 0;
+	count_res_forget = 0;
+	mo.mem_free = counting_mem_free;
+	mo.mem_forget = counting_mem_forget;
+	mo.res_forget = counting_res_forget;
+	mo.va_release = counting_va_release;
+	mo.unmap_gpu = counting_unmap_gpu;
+	mo.unmap_cpu = counting_unmap_cpu;
+	return (mo);
 }
 
 static int
@@ -217,6 +324,7 @@ teardown(nvrm_client *cl)
 	nvrm_fake_chan_manual(0);
 	nvrm_fake_chan_lag(0);
 	nvrm_fake_chan_read_fail(0);
+	nvrm_fake_chan_quiesce_fail(0);
 	nvrm_fake_chan_event_hook = NULL;
 	nvrm_barrier_hook = NULL;
 	nvrm_chan_slice_ns = NVRM_CHAN_SLICE_DEFAULT_NS;
@@ -510,7 +618,10 @@ test_create_smoke(void)
 	teardown(cl);
 }
 
-/* With one caller slot free, an indivisible pair waits for two ring entries. */
+/* With one caller slot free, an indivisible pair waits for two ring entries.
+ * The room is counted with the progress semaphore: the slots of a batch are
+ * free again when the release of that batch has run, so a batch of three
+ * entries and a batch of one leave two free slots and room for one entry. */
 static void
 test_incomplete_waits(void)
 {
@@ -534,9 +645,10 @@ test_incomplete_waits(void)
 	pair[0] = buf_entry(&pb, 4, NVRM_GP_INCOMPLETE);
 	pair[1] = buf_entry(&pb, 5, 0);
 	nvrm_fake_chan_manual(1);
-	CHECK_EQ(nvrm_chan_submit(ch, first, 4, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(ch, first, 3, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(ch, first + 3, 1, NULL, &r), NVRM_OK);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 1);
+	CHECK_EQ(space, 0);
 	a.ch = ch;
 	a.e = pair;
 	a.n = 2;
@@ -545,8 +657,10 @@ test_incomplete_waits(void)
 	usleep(20000);
 	CHECK_EQ(a.phase, 1);
 	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
-	CHECK_EQ(st.gp_put, 5);
-	CHECK_EQ(nvrm_fake_chan_step(ch, 2), NVRM_OK);
+	CHECK_EQ(st.gp_put, 6);
+	/* the four entries of the first batch, its release among them: the
+	 * release runs and the room for the pair is there */
+	CHECK_EQ(nvrm_fake_chan_step(ch, 4), NVRM_OK);
 	submit_join(tid, &a);
 	CHECK_EQ(a.rc, NVRM_OK);
 	CHECK_EQ(a.r.accepted, 2);
@@ -782,7 +896,7 @@ test_ticket_order(void)
 	for (i = 0; i < 4; i++)
 		first[i] = buf_entry(&initial, i, 0);
 	for (i = 0; i < 6; i++)
-		ea[i] = buf_entry(&abuf, i, i == 0 ? NVRM_GP_INCOMPLETE : 0);
+		ea[i] = buf_entry(&abuf, i, i < 2 ? NVRM_GP_INCOMPLETE : 0);
 	eb[0] = buf_entry(&bbuf, 0, 0);
 	nvrm_fake_chan_manual(1);
 	CHECK_EQ(nvrm_chan_submit(w.ch, first, 4, NULL, &(nvrm_submit_result){
@@ -855,7 +969,9 @@ test_waiter_wake(void)
 	submit_start(&tid, &a);
 	wait_queued(ch, 1);
 	usleep(20000);
-	elapsed = step_and_wait(ch, 2, 2000, &a);
+	/* the room for the next entry comes when the release of the batch that
+	 * holds the ring has run: the seven entries of that batch */
+	elapsed = step_and_wait(ch, 7, 2000, &a);
 	if (a.phase != 2) {
 		CHECK(0 && "the waiter did not wake");
 		exit(1);
@@ -1192,6 +1308,15 @@ test_submit_arguments(void)
 	CHECK_EQ(r.accepted, 6);
 	CHECK_EQ(r.point, 1);
 	CHECK(strstr(nvrm_client_errmsg(cl), "ring space") != NULL);
+	/* the message names what blocks: the slots the next element needs
+	 * and the slots free, the point the ring is full until and the
+	 * progress, and the next step; the get offset is no part of it */
+	CHECK(strstr(nvrm_client_errmsg(cl), "need 2 slots, 0 free; full until "
+	    "point 1 (progress 0): wait for it, or check the GPU runs") != NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "held by batch 0") == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "the get is") == NULL);
+	/* the whole message fits the client's buffer (it is not cut) */
+	CHECK(strlen(nvrm_client_errmsg(cl)) < sizeof(cl->errmsg) - 1);
 	drain(ch, 7);
 	CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
 	r.size = sizeof(r);
@@ -1212,6 +1337,7 @@ swap_destroy_ops(nvrm_client *cl, nvrm_backend_ops *be, nvrm_chan_ops *co,
 	*saved = cl->ops;
 	*co = nvrm_fake_chan_ops;
 	co->destroy = counting_destroy;
+	co->quiesce = counting_quiesce;
 	co->forget = counting_forget;
 	co->gp_get = counting_gp_get;
 	co->error = counting_error;
@@ -1223,6 +1349,7 @@ swap_destroy_ops(nvrm_client *cl, nvrm_backend_ops *be, nvrm_chan_ops *co,
 	destroy_calls = 0;
 	backend_calls = 0;
 	forget_calls = 0;
+	quiesce_calls = 0;
 	destroy_fails = 0;
 }
 
@@ -1341,6 +1468,53 @@ test_create_failures(void)
 	CHECK(strstr(nvrm_client_errmsg(cl), "channel create") != NULL);
 	check_live_stats(cl, &baseline);
 	cl->ops = saved;
+
+	/* the fake backend's own injected refusal: the create is refused
+	 * with a message of its own, so a caller that reads the reason sees
+	 * it */
+	setenv("NVRM_FAKE_FAIL", "chancreate", 1);
+	ch = (nvrm_chan *)(uintptr_t)1;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_RM);
+	unsetenv("NVRM_FAKE_FAIL");
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "the channel create failed "
+	    "(injected)") != NULL);
+	check_live_stats(cl, &baseline);
+
+	/* the injected refusal of the copy class on a graphics channel: a
+	 * graphics channel with the copy engine is refused with
+	 * NVRM_E_NOTSUP, and the same engines without the copy engine, and
+	 * the copy engine alone, are not */
+	{
+		nvrm_chan_params gp = { .size = sizeof(gp),
+		    .engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE | NVRM_ENG_COPY };
+
+		setenv("NVRM_FAKE_FAIL", "nocopygraphics", 1);
+		ch = (nvrm_chan *)(uintptr_t)1;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_E_NOTSUP);
+		CHECK(ch == NULL);
+		CHECK(strstr(nvrm_client_errmsg(cl), "cannot be bound on a "
+		    "graphics channel (injected)") != NULL);
+		check_live_stats(cl, &baseline);
+		gp.engines = NVRM_ENG_3D | NVRM_ENG_COMPUTE;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		gp.engines = NVRM_ENG_COPY;
+		CHECK_EQ(nvrm_chan_create(cl, &gp, &ch), NVRM_OK);
+		nvrm_chan_destroy(ch);
+		unsetenv("NVRM_FAKE_FAIL");
+		check_live_stats(cl, &baseline);
+	}
+
+	/* another injected failure does not refuse the create: only the
+	 * channel-create mode does */
+	setenv("NVRM_FAKE_FAIL", "nogpu", 1);
+	ch = NULL;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	unsetenv("NVRM_FAKE_FAIL");
+	CHECK(ch != NULL);
+	nvrm_chan_destroy(ch);
+	check_live_stats(cl, &baseline);
 	teardown(cl);
 }
 
@@ -2061,6 +2235,103 @@ test_wait_rules(void)
 	teardown(cl);
 }
 
+/*
+ * The child of the deadline test: it opens a client of its own (a forked
+ * child may not use the client's of its parent: the owner is the process
+ * that opened it), submits, and waits for a GPU that never answers.  It
+ * returns 0 when the wait stopped at its deadline and said what it waited
+ * for.
+ */
+static int
+wait_deadline_child(void)
+{
+	nvrm_gp_entry e;
+	nvrm_submit_opts o = { .size = sizeof(o) };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_chan_info info = { .size = sizeof(info) };
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	test_buf pb;
+	const char *msg;
+	uint64_t began, took;
+	char want[64];
+	int rc;
+
+	nvrm_fake_chan_manual(1);
+	cl = open_client();
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	if (buf_init(cl, &pb, 4096) != NVRM_OK)
+		return (1);
+	make_nops(&pb, 1);
+	e = buf_entry(&pb, 0, 0);
+	if (nvrm_chan_submit(ch, &e, 1, &o, &r) != NVRM_OK)
+		return (1);
+	if (nvrm_chan_info_get(ch, &info) != NVRM_OK)
+		return (1);
+	began = monotime();
+	rc = nvrm_chan_wait(ch, r.point, 0);
+	took = monotime() - began;
+	if (rc != NVRM_E_TIMEOUT)
+		return (1);
+	/* the wait stopped at the deadline, and not a moment sooner or
+	 * later: a wait that names no timeout takes the library's default */
+	if (took < nvrm_chan_wait_default_ns / 2 ||
+	    took > nvrm_chan_wait_default_ns * 4)
+		return (1);
+	/* the message says what it waited for: the semaphore's address, the
+	 * point it was waiting for, and the ring's two ends */
+	msg = nvrm_client_errmsg(cl);
+	if (msg == NULL || strstr(msg, "semaphore") == NULL ||
+	    strstr(msg, "put is") == NULL || strstr(msg, "get is") == NULL)
+		return (1);
+	snprintf(want, sizeof(want), "0x%jx", (uintmax_t)info.sem_va);
+	if (strstr(msg, want) == NULL)
+		return (1);
+	snprintf(want, sizeof(want), "progress point %ju:", (uintmax_t)r.point);
+	if (strstr(msg, want) == NULL)
+		return (1);
+	return (0);
+}
+
+/*
+ * A fake GPU that never releases: the wait must stop at its deadline and
+ * say what it waited for.  The wait runs in a child process under a
+ * timeout, so that a wait that never stops fails the test instead of
+ * hanging the suite.
+ */
+static void
+test_wait_default_deadline(void)
+{
+	pid_t pid;
+	int status;
+	unsigned i;
+	int stopped = 0;
+
+	setup();
+	pid = fork();
+	CHECK(pid >= 0);
+	if (pid == 0)
+		_exit(wait_deadline_child());
+	/* the child must stop: it waits at most a minute */
+	for (i = 0; i < 600; i++) {
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			stopped = 1;
+			break;
+		}
+		usleep(100000);
+	}
+	if (!stopped) {
+		(void)kill(pid, SIGKILL);
+		(void)waitpid(pid, &status, 0);
+	}
+	CHECK(stopped);
+	if (stopped) {
+		CHECK(WIFEXITED(status));
+		CHECK_EQ(WEXITSTATUS(status), 0);
+	}
+	teardown(NULL);
+}
+
 static void
 check_copy_results(const test_buf *src, const test_buf *dst)
 {
@@ -2309,6 +2580,7 @@ test_no_kick_space(void)
 
 static nvrm_chan *hook_chan;
 static unsigned hook_calls;
+static unsigned hook_steps = 2;
 
 /* Runs between the unlock and the sleep: the fake makes progress there. */
 static void
@@ -2316,7 +2588,7 @@ step_in_hook(void)
 {
 	hook_calls++;
 	nvrm_chan_presleep_hook = NULL;
-	(void)nvrm_fake_chan_step(hook_chan, 2);
+	(void)nvrm_fake_chan_step(hook_chan, hook_steps);
 }
 
 /* Progress between the check and the sleep is not lost, even with a slice
@@ -2338,6 +2610,9 @@ test_lost_wakeup(void)
 	CHECK_EQ(nvrm_chan_submit(ch, e, 6, NULL, &r), NVRM_OK);
 	hook_chan = ch;
 	hook_calls = 0;
+	/* the room for the next entry comes when the release of the batch that
+	 * holds the ring has run: the seven entries of that batch */
+	hook_steps = 7;
 	nvrm_chan_presleep_hook = step_in_hook;
 	began = monotime();
 	CHECK_EQ(nvrm_chan_submit(ch, e + 6, 1, &o, &r), NVRM_OK);
@@ -2349,6 +2624,7 @@ test_lost_wakeup(void)
 	drain(ch, 8);
 	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
 	hook_calls = 0;
+	hook_steps = 2;
 	nvrm_chan_presleep_hook = step_in_hook;
 	began = monotime();
 	CHECK_EQ(nvrm_chan_wait(ch, r.point, 3000000000ULL), NVRM_OK);
@@ -2671,7 +2947,8 @@ test_destroy_failure(void)
 	    NULL);
 	after = client_stats(cl);
 	CHECK_EQ(after.failed_releases, before.failed_releases + 1);
-	CHECK_EQ(after.live_channels, before.live_channels - 1);
+	/* The channel is still live on the device: it stays counted. */
+	CHECK_EQ(after.live_channels, before.live_channels);
 	CHECK_EQ(after.live_mem, before.live_mem);
 	CHECK_EQ(after.live_reservations, before.live_reservations);
 	CHECK_EQ(after.live_gpu_maps, before.live_gpu_maps);
@@ -2682,7 +2959,9 @@ test_destroy_failure(void)
 	CHECK_EQ(nvrm_va_release(cl, again), NVRM_OK);
 	destroy_fails = 0;
 	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
 	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
 	CHECK_EQ(forget_calls, 1);
 	CHECK_EQ(destroy_calls, 1);
 	nvrm_fake_mem_stats_get(&bs);
@@ -2738,13 +3017,223 @@ test_refused_destroy_running(void)
 	buf_release(cl, &pba);
 	buf_release(cl, &pb);
 	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
 	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
 	CHECK_EQ(forget_calls, 1);
 	CHECK_EQ(destroy_calls, 2);
 	nvrm_fake_mem_stats_get(&bs);
 	CHECK_EQ(bs.objects, 0);
 	CHECK_EQ(bs.reservations, 0);
 	teardown(NULL);
+}
+
+/* What the fake backend held when the client closed, and what it holds
+ * after the client closed: the ring of a channel the device refused to stop
+ * must stay mapped and readable until then. */
+static unsigned close_objects, close_reservations, close_maps;
+static unsigned close_objects_after, close_reservations_after;
+static unsigned close_maps_after;
+static uint64_t close_failed;
+static int close_ring_readable;
+static nvrm_client *close_client;
+static uint64_t close_ring_va;
+
+static void
+watch_client_close(nvrm_bclient *bc)
+{
+	nvrm_fake_mem_stats bs;
+	uint32_t word = 0;
+
+	nvrm_fake_mem_stats_get(&bs);
+	close_objects = bs.objects;
+	close_reservations = bs.reservations;
+	close_maps = bs.gpu_maps;
+	close_failed = close_client->st.failed_releases;
+	close_ring_readable = (nvrm_fake_gpu_access(close_client, close_ring_va,
+	    &word, sizeof(word), 0) == 0);
+	/* The backend calls the deferred channel's records got, as they
+	 * were when the backend client closed. */
+	close_mem_free = count_mem_free;
+	close_unmap_gpu = count_unmap_gpu;
+	close_unmap_cpu = count_unmap_cpu;
+	close_va_release = count_va_release;
+	nvrm_fake_mem_ops.client_close(bc);
+	nvrm_fake_mem_stats_get(&bs);
+	close_objects_after = bs.objects;
+	close_reservations_after = bs.reservations;
+	close_maps_after = bs.gpu_maps;
+}
+
+/* A refused destroy whose channel the device stops at the close: the memory
+ * is freed before the backend client closes, and nothing leaks. */
+static void
+test_quiesce_success_at_close(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_client_stats before;
+	nvrm_fake_mem_stats bs;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setup();
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	CHECK_EQ(destroy_calls, 1);
+	CHECK_EQ(quiesce_calls, 0);
+	CHECK_EQ(forget_calls, 0);
+	before = client_stats(cl);
+	CHECK_EQ(before.failed_releases, 1);
+	nvrm_client_close(cl);
+	CHECK_EQ(quiesce_calls, 1);
+	CHECK_EQ(forget_calls, 1);
+	CHECK_EQ(close_failed, 1);
+	/* The memory was gone before the backend client closed. */
+	CHECK_EQ(close_objects, 0);
+	CHECK_EQ(close_reservations, 0);
+	CHECK_EQ(close_maps, 0);
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+}
+
+/* A refused destroy whose channel the device refuses to stop at the close:
+ * the ring memory stays mapped and readable until the backend client closes,
+ * and is gone then. */
+static void
+test_quiesce_refused_at_close(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = nvrm_fake_mem_ops;
+	nvrm_fake_mem_stats bs;
+	nvrm_fake_mem_test_stats ts;
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	uint64_t leaked;
+
+	setup();
+	nvrm_fake_mem_test_stats_get(&ts);
+	leaked = ts.leaked_objects;
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* A buffer after the channel: the channel's memory and its
+	 * reservation are not the first of their lists. */
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	nvrm_fake_chan_quiesce_fail(1);
+	nvrm_client_close(cl);
+	nvrm_fake_chan_quiesce_fail(0);
+	CHECK_EQ(quiesce_calls, 1);
+	CHECK_EQ(forget_calls, 1);
+	/* Both refusals are counted. */
+	CHECK_EQ(close_failed, 2);
+	/* The ring was still there when the backend client closed: the
+	 * device may still use it. */
+	CHECK_EQ(close_objects, 1);
+	CHECK_EQ(close_reservations, 1);
+	CHECK_EQ(close_maps, 2);
+	CHECK_EQ(close_ring_readable, 1);
+	/* And it is gone now. */
+	CHECK_EQ(close_objects_after, 0);
+	CHECK_EQ(close_reservations_after, 0);
+	CHECK_EQ(close_maps_after, 0);
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+	nvrm_fake_mem_test_stats_get(&ts);
+	CHECK_EQ(ts.leaked_objects, leaked);
+}
+
+/*
+ * The release of a channel the device refused to stop is deferred to the
+ * close of the backend client: no memory or VA call may reach the backend
+ * before that close, the ring stays readable through the fake GPU until
+ * then, and the backend records are forgotten after it.  The counters end
+ * where they must.
+ */
+static void
+test_deferred_release(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_mem_ops mo = counting_mem_ops();
+	nvrm_fake_mem_stats bs;
+	nvrm_fake_mem_test_stats ts;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_reserve *r;
+	uint64_t leaked;
+
+	setup();
+	nvrm_fake_mem_test_stats_get(&ts);
+	leaked = ts.leaked_objects;
+	cl = open_client();
+	swap_destroy_ops(cl, &be, &co, &saved);
+	mo.client_close = watch_client_close;
+	cl->mops = &mo;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* The records of the ring: its memory object and its reservation. */
+	watch_bmem = ch->mem->b;
+	watch_client = cl;
+	for (r = cl->reserves; r->va != ch->ring_va; r = r->next)
+		;
+	watch_bres = r->b;
+	close_client = cl;
+	close_ring_va = ch->ring_va;
+	destroy_fails = 1;
+	nvrm_chan_destroy(ch);
+	destroy_fails = 0;
+	nvrm_fake_chan_quiesce_fail(1);
+	nvrm_client_close(cl);
+	nvrm_fake_chan_quiesce_fail(0);
+	/* No memory or VA call reached the backend before it closed. */
+	CHECK_EQ(close_mem_free, 0);
+	CHECK_EQ(close_unmap_gpu, 0);
+	CHECK_EQ(close_unmap_cpu, 0);
+	CHECK_EQ(close_va_release, 0);
+	/* The ring was still readable then: the device may still use it. */
+	CHECK_EQ(close_ring_readable, 1);
+	/* The backend records were forgotten after the client closed. */
+	CHECK_EQ(count_mem_forget, 1);
+	CHECK_EQ(count_res_forget, 1);
+	/* And the counters of the client end where they must. */
+	CHECK_EQ(watch_stats.live_mem, 0);
+	CHECK_EQ(watch_stats.live_bytes, 0);
+	CHECK_EQ(watch_stats.live_reservations, 0);
+	CHECK_EQ(watch_stats.live_gpu_maps, 0);
+	CHECK_EQ(watch_stats.live_cpu_maps, 0);
+	CHECK_EQ(watch_stats.live_channels, 0);
+	/* Nothing leaked. */
+	nvrm_fake_mem_stats_get(&bs);
+	CHECK_EQ(bs.objects, 0);
+	CHECK_EQ(bs.reservations, 0);
+	teardown(NULL);
+	nvrm_fake_mem_test_stats_get(&ts);
+	CHECK_EQ(ts.leaked_objects, leaked);
 }
 
 /* Submit n entries with a zero timeout: a ring without room returns
@@ -2764,6 +3253,215 @@ read_segment(const nvrm_chan *ch, unsigned slot, uint32_t *words)
 {
 	memcpy(words, (const char *)ch->cpu +
 	    NVRM_CHAN_SEG_OFF(ch->entries, slot), NVRM_CHAN_SEG_BYTES);
+}
+
+/* The get offset of a class that has none: it never moves (see nvrm_chan(3)). */
+static uint32_t
+stuck_gp_get(nvrm_bchan *b)
+{
+	(void)b;
+	return (0);
+}
+
+/*
+ * The ring wraps when the RM publishes no get offset.  The room is counted
+ * with the progress semaphore alone, so the submits keep going round the
+ * ring: with the get offset counted as well, the core waits for a get that
+ * never moves and the submit runs into its deadline.
+ */
+static void
+test_ring_wrap_without_get(void)
+{
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	const nvrm_backend_ops *saved;
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_chan_status st = { .size = sizeof(st) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	unsigned i;
+
+	setup();
+	cl = open_client();
+	saved = cl->ops;
+	co = nvrm_fake_chan_ops;
+	co.gp_get = stuck_gp_get;
+	be = *saved;
+	be.chan = &co;
+	cl->ops = &be;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 2);
+	e[0] = buf_entry(&pb, 0, 0);
+	e[1] = buf_entry(&pb, 1, 0);
+	/* ten times round the ring of eight entries: every submit must find
+	 * the room its batch needs */
+	for (i = 0; i < 40; i++) {
+		CHECK_EQ(nvrm_chan_submit(ch, e, 1, &o, &r), NVRM_OK);
+		CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
+	}
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_get, 0);
+	CHECK_EQ(st.gp_put, 80 & 7);
+	CHECK_EQ(st.submitted, 40);
+	CHECK_EQ(st.completed, 40);
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	cl->ops = saved;
+	teardown(cl);
+}
+
+/*
+ * The room of a ring is counted from the slots whose batch has run, with no
+ * get offset to help: batches are put in without a wait, so the slots stay
+ * held until the engine runs them.  The count is the free run from GP_PUT
+ * less the release, and it follows the put round the ring.
+ */
+static void
+test_fill_without_wait_no_get(void)
+{
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	const nvrm_backend_ops *saved;
+	nvrm_gp_entry e[3];
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_chan_status st = { .size = sizeof(st) };
+	uint32_t before[NVRM_RELEASE_SEG_DWORDS], after[NVRM_RELEASE_SEG_DWORDS];
+	static const unsigned want[] = { 6, 4, 2, 0 };
+	unsigned i, space = 99;
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setup();
+	cl = open_client();
+	saved = cl->ops;
+	co = nvrm_fake_chan_ops;
+	co.gp_get = stuck_gp_get;
+	be = *saved;
+	be.chan = &co;
+	cl->ops = &be;
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(buf_init(cl, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 3);
+	for (i = 0; i < 3; i++)
+		e[i] = buf_entry(&pb, i, 0);
+	nvrm_fake_chan_manual(1);
+	nvrm_fake_chan_lag(1);
+	/* every batch is two slots: the room falls 6, 4, 2, 0 (one slot of
+	 * the ring always stays empty) */
+	for (i = 0; i < 4; i++) {
+		CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+		CHECK_EQ(space, want[i]);
+		if (i < 3)
+			CHECK_EQ(submit_now(ch, e, 1, &r), NVRM_OK);
+	}
+	/* the engine has run nothing: the get offset reads 0 and the ring
+	 * holds three batches (six of the eight slots).  A batch of one
+	 * element would take the last two slots and put GP_PUT on slot 0, the
+	 * slot the GPU fetches next, which reads as an empty ring: nothing is
+	 * placed, and the release of the first batch stays as it was */
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_get, 0);
+	CHECK_EQ(st.completed, 0);
+	read_segment(ch, 1, before);
+	CHECK_EQ(submit_now(ch, e, 3, &r), NVRM_E_TIMEOUT);
+	CHECK_EQ(r.accepted, 0);
+	CHECK_EQ(nvrm_chan_status_get(ch, &st), NVRM_OK);
+	CHECK_EQ(st.gp_put, 6);
+	read_segment(ch, 1, after);
+	CHECK(memcmp(before, after, sizeof(before)) == 0);
+	/* the engine runs it all: the room is back in full */
+	drain(ch, 16);
+	CHECK_EQ(nvrm_chan_wait(ch, 3, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+	CHECK_EQ(space, 6);
+	/* a batch over the end of the ring: the room follows the put round */
+	CHECK_EQ(submit_now(ch, e, 1, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
+	CHECK_EQ(space, 4);
+	drain(ch, 16);
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	cl->ops = saved;
+	teardown(cl);
+}
+
+/*
+ * The stall is per channel: the second doorbell of a channel is the one that
+ * is not answered, whatever the other channels did before.
+ */
+static void
+test_stall_per_channel(void)
+{
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *a, *b;
+
+	setenv("NVRM_FAKE_FAIL", "stall", 1);
+	a = setup_nops(&cl, &pb, 2, e);
+	b = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	/* channel a: the first doorbell runs; channel b: three doorbells in a
+	 * row, so the count of b, not the count of the process, picks the
+	 * second one */
+	CHECK_EQ(nvrm_chan_submit(a, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(b, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_submit(b, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	/* channel a's second doorbell is not answered either */
+	CHECK_EQ(nvrm_chan_submit(a, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	/* a third doorbell runs the engine, which finishes what was stalled */
+	CHECK_EQ(nvrm_chan_submit(a, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(a, r.point, 0), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(b, 2, 0), NVRM_OK);
+	unsetenv("NVRM_FAKE_FAIL");
+	nvrm_chan_destroy(b);
+	nvrm_chan_destroy(a);
+	buf_release(cl, &pb);
+	teardown(cl);
+}
+
+/*
+ * The injected stall: the engine does not start for the second doorbell, so
+ * the work published for it is not answered and the wait runs into its
+ * deadline.  The next doorbell starts the engine, which picks the stalled
+ * work up with it.
+ */
+static void
+test_stalled_doorbell(void)
+{
+	nvrm_submit_opts o = { .size = sizeof(o), .timeout_ns = 100000000ULL };
+	nvrm_submit_result r = { .size = sizeof(r) };
+	nvrm_gp_entry e[2];
+	test_buf pb;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+
+	setenv("NVRM_FAKE_FAIL", "stall", 1);
+	ch = setup_nops(&cl, &pb, 2, e);
+	/* the first doorbell starts the engine */
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, r.point, 0), NVRM_OK);
+	/* the second one does not: the wait runs into its deadline */
+	CHECK_EQ(nvrm_chan_submit(ch, e + 1, 1, &o, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, r.point, 100000000ULL), NVRM_E_TIMEOUT);
+	CHECK(strstr(nvrm_client_errmsg(cl), "timed out") != NULL);
+	/* the third doorbell starts the engine and the stalled work runs */
+	CHECK_EQ(nvrm_chan_submit(ch, e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(ch, 2, 0), NVRM_OK);
+	unsetenv("NVRM_FAKE_FAIL");
+	nvrm_chan_destroy(ch);
+	buf_release(cl, &pb);
+	teardown(cl);
 }
 
 /* A release segment is read by the GPU after GP_GET passes its ring slot.
@@ -2795,9 +3493,9 @@ test_release_segment_reuse(void)
 	CHECK_EQ(st.completed, 0);
 	read_segment(ch, 1, before);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
-	CHECK_EQ(space, 2);
+	CHECK_EQ(space, 0);
 	CHECK_EQ(submit_now(ch, e, 3, &r), NVRM_E_TIMEOUT);
-	CHECK_EQ(r.accepted, 2);
+	CHECK_EQ(r.accepted, 0);
 	read_segment(ch, 1, after);
 	CHECK(memcmp(before, after, sizeof(before)) == 0);
 	CHECK_EQ(nvrm_chan_gp_space(ch, &space), NVRM_OK);
@@ -2927,20 +3625,31 @@ test_create_without_forget(void)
 	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
 	CHECK(ch == NULL);
 	CHECK(strstr(nvrm_client_errmsg(cl), "destroy") != NULL);
+	co.destroy = nvrm_fake_chan_ops.destroy;
+	co.quiesce = NULL;
+	cl->ops = &be;
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_E_NOTSUP);
+	CHECK(ch == NULL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "quiesce") != NULL);
 	cl->ops = saved;
 	teardown(cl);
 }
 
 /* A fork child owns no backend record: the close of a client whose channel
- * destroy was refused makes no backend call at all. */
+ * destroy was refused makes no device call at all.  It forgets the record
+ * (a local operation), so the fake backend keeps no record that points at
+ * the core record the child freed: its auto scan would use it after free. */
 static void
 test_fork_child_release_held(void)
 {
 	const nvrm_backend_ops *saved;
 	nvrm_backend_ops be;
 	nvrm_chan_ops co;
-	nvrm_client *cl;
-	nvrm_chan *ch;
+	nvrm_gp_entry e;
+	nvrm_submit_result r = { .size = sizeof(r) };
+	test_buf pb;
+	nvrm_client *cl, *other;
+	nvrm_chan *ch, *och;
 	unsigned calls;
 
 	setup();
@@ -2956,8 +3665,22 @@ test_fork_child_release_held(void)
 	nvrm_getpid_hook = other_pid;
 	nvrm_client_close(cl);
 	CHECK_EQ(backend_calls, calls);
-	CHECK_EQ(forget_calls, 0);
+	CHECK_EQ(quiesce_calls, 0);
+	CHECK_EQ(forget_calls, 1);
 	nvrm_getpid_hook = NULL;
+	CHECK_EQ(nvrm_fake_chan_count(), 0);
+	/* The fake still runs: the auto scan finds no stale record. */
+	other = open_client();
+	och = make_chan(other, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(nvrm_fake_chan_count(), 1);
+	CHECK_EQ(buf_init(other, &pb, 4096), NVRM_OK);
+	make_nops(&pb, 1);
+	e = buf_entry(&pb, 0, 0);
+	CHECK_EQ(nvrm_chan_submit(och, &e, 1, NULL, &r), NVRM_OK);
+	CHECK_EQ(nvrm_chan_wait(och, r.point, UINT64_MAX), NVRM_OK);
+	nvrm_chan_destroy(och);
+	buf_release(other, &pb);
+	nvrm_client_close(other);
 	teardown(NULL);
 }
 
@@ -3051,6 +3774,115 @@ test_errmsg_race(void)
 	teardown(cl);
 }
 
+/*
+ * The one lock order: a channel's lock, then the client's lock (errlock).
+ * Thread F takes the channel's lock and then the client's, the way every
+ * failing channel call does (nvrm_client_fail() under the channel's lock);
+ * thread C makes and destroys another channel of the same client and
+ * allocates and frees memory, which hold the client's lock for the whole call
+ * and never take a channel's lock.  A barrier starts both at once; each is
+ * given a deadline, because a lock cycle between them is a hang, not a
+ * failure the test could count.
+ *
+ * What the test cannot do is destroy the very channel whose lock the other
+ * thread holds: the handle is gone after the destroy, and the other thread's
+ * unlock would be a use after free.  That nvrm_chan_destroy() and
+ * nvrm_client_close() take no channel's lock is therefore a property of their
+ * code (nvrm_internal.h), and the test pins the order of the calls that can
+ * run side by side.
+ */
+typedef struct order_arg {
+	nvrm_client		*cl;
+	nvrm_chan		*ch;
+	pthread_barrier_t	*bar;
+	int			done;
+	unsigned		bad;
+} order_arg;
+
+#define ORDER_ROUNDS	300		/* of the client thread; the failing thread runs four times as many */
+#define ORDER_FAIL_ROUNDS	(4 * ORDER_ROUNDS)
+#define ORDER_DEADLINE_MS	10000	/* a cycle is a hang: this is how long to wait for one */
+#define SHORT_WAIT_NS	1000000ULL
+
+static void *
+order_fail_thread(void *arg)
+{
+	order_arg *a = arg;
+	unsigned i;
+
+	(void)pthread_barrier_wait(a->bar);
+	for (i = 0; i < ORDER_FAIL_ROUNDS; i++) {
+		/* a real failing channel call: the wait for a point that was
+		 * never submitted fails under the channel's lock and writes the
+		 * client's message (the client's lock, taken second) */
+		if (nvrm_chan_wait(a->ch, 1000000, SHORT_WAIT_NS) != NVRM_E_INVAL)
+			a->bad++;
+		/* and the same order made by hand, one call to the client's
+		 * message from inside the channel's lock */
+		(void)pthread_mutex_lock(&a->ch->lock);
+		(void)nvrm_client_fail(a->cl, NVRM_E_INVAL, "round %u", i);
+		(void)pthread_mutex_unlock(&a->ch->lock);
+	}
+	__atomic_store_n(&a->done, 1, __ATOMIC_RELEASE);
+	return (NULL);
+}
+
+static void *
+order_client_thread(void *arg)
+{
+	order_arg *a = arg;
+	nvrm_mem_params mp = { .kind = NVRM_MEM_SYSMEM, .bytes = 4096 };
+	nvrm_chan_params cp = { .engines = NVRM_ENG_COMPUTE, .entries = 8 };
+	unsigned i;
+
+	(void)pthread_barrier_wait(a->bar);
+	for (i = 0; i < ORDER_ROUNDS; i++) {
+		nvrm_chan *c2 = NULL;
+		nvrm_mem *m = NULL;
+
+		if (nvrm_chan_create(a->cl, &cp, &c2) == NVRM_OK)
+			nvrm_chan_destroy(c2);
+		if (nvrm_mem_alloc(a->cl, &mp, &m) == NVRM_OK)
+			nvrm_mem_free(m);
+	}
+	__atomic_store_n(&a->done, 1, __ATOMIC_RELEASE);
+	return (NULL);
+}
+
+static void
+test_lock_order(void)
+{
+	order_arg f, c;
+	pthread_barrier_t bar;
+	pthread_t tf, tc;
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	unsigned i;
+
+	setup();
+	cl = open_client();
+	ch = make_chan(cl, NVRM_ENG_COMPUTE, 8);
+	CHECK_EQ(pthread_barrier_init(&bar, NULL, 2), 0);
+	f = (order_arg){ .cl = cl, .ch = ch, .bar = &bar };
+	c = (order_arg){ .cl = cl, .ch = ch, .bar = &bar };
+	CHECK_EQ(pthread_create(&tf, NULL, order_fail_thread, &f), 0);
+	CHECK_EQ(pthread_create(&tc, NULL, order_client_thread, &c), 0);
+	for (i = 0; i < ORDER_DEADLINE_MS && (!__atomic_load_n(&f.done, __ATOMIC_ACQUIRE) ||
+	    !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE)); i++)
+		usleep(1000);
+	if (!__atomic_load_n(&f.done, __ATOMIC_ACQUIRE) ||
+	    !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE)) {
+		CHECK(0 && "lock cycle: the channel and the client calls hang");
+		exit(1);
+	}
+	CHECK_EQ(pthread_join(tf, NULL), 0);
+	CHECK_EQ(pthread_join(tc, NULL), 0);
+	CHECK_EQ(pthread_barrier_destroy(&bar), 0);
+	CHECK_EQ(f.bad, 0);	/* every failing call failed the way it should */
+	nvrm_chan_destroy(ch);
+	teardown(cl);
+}
+
 /* NVRM_TEST_ONLY=name runs the one test test_name (the ThreadSanitizer run
  * of the message lock uses errmsg_race); without it every test runs. */
 #define RUN(fn) do { \
@@ -3093,6 +3925,121 @@ run_semantic_tests(const char *only)
 	RUN(test_create_failures);
 }
 
+/*
+ * A backend that keeps the parameters of a channel allocation.
+ */
+static int
+alloc_get_ok(nvrm_bclient *bc, nvrm_chan_alloc *out)
+{
+	(void)bc;
+	memset(out, 0, sizeof(*out));
+	out->size = sizeof(*out);
+	out->gp_fifo_entries = 512;
+	out->h_vaspace = 0;
+	return (NVRM_OK);
+}
+
+/*
+ * A backend that has nothing to report: the client submitted nothing.
+ */
+static int
+alloc_get_none(nvrm_bclient *bc, nvrm_chan_alloc *out)
+{
+	(void)bc;
+	(void)out;
+	return (NVRM_E_NOENT);
+}
+
+/*
+ * A backend that fails for another reason.
+ */
+static int
+alloc_get_failed(nvrm_bclient *bc, nvrm_chan_alloc *out)
+{
+	(void)bc;
+	(void)out;
+	return (NVRM_E_IO);
+}
+
+/*
+ * The parameters of a channel allocation: the core asks the backend for
+ * them, and a backend that keeps none says so.
+ */
+static void
+test_chan_alloc(void)
+{
+	const nvrm_backend_ops *saved;
+	nvrm_backend_ops be;
+	nvrm_chan_ops co;
+	nvrm_chan_alloc al = { 0 };
+	nvrm_client *cl;
+
+	setup();
+	cl = open_client();
+
+	/* the size of the structure is checked */
+	al.size = sizeof(al) + 1;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "nvrm_chan_alloc.size") != NULL);
+
+	/* a null structure is refused, not a crash */
+	CHECK_EQ(nvrm_chan_alloc_get(cl, NULL), NVRM_E_INVAL);
+	CHECK(strstr(nvrm_client_errmsg(cl), "wants a structure") != NULL);
+
+	/* the fake backend talks to no RM: it has no parameters to give */
+	al.size = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOTSUP);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not record") != NULL);
+
+	/* a backend without the operation, and one without channels */
+	saved = cl->ops;
+	co = nvrm_fake_chan_ops;
+	co.alloc_get = NULL;
+	be = *saved;
+	be.chan = &co;
+	cl->ops = &be;
+	al.size = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOTSUP);
+	CHECK(strstr(nvrm_client_errmsg(cl), "does not record") != NULL);
+	be.chan = NULL;
+	cl->ops = &be;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOTSUP);
+
+	/* a backend that has nothing to report says so, and the caller's
+	 * structure is left alone */
+	co = nvrm_fake_chan_ops;
+	co.alloc_get = alloc_get_none;
+	be.chan = &co;
+	cl->ops = &be;
+	al.size = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_NOENT);
+	CHECK(strstr(nvrm_client_errmsg(cl), "submitted no channel allocation")
+	    != NULL);
+	CHECK_EQ(al.size, 0);
+
+	/* a backend that fails for another reason says so too */
+	co.alloc_get = alloc_get_failed;
+	be.chan = &co;
+	cl->ops = &be;
+	al.size = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_E_IO);
+	CHECK(strstr(nvrm_client_errmsg(cl), "did not give the parameters")
+	    != NULL);
+
+	/* a backend that keeps them */
+	co = nvrm_fake_chan_ops;
+	co.alloc_get = alloc_get_ok;
+	be.chan = &co;
+	cl->ops = &be;
+	al.size = 0;
+	CHECK_EQ(nvrm_chan_alloc_get(cl, &al), NVRM_OK);
+	CHECK_EQ(al.gp_fifo_entries, 512);
+	CHECK_EQ(al.h_vaspace, 0);
+	CHECK_EQ(al.size, sizeof(al));
+	cl->ops = saved;
+	teardown(cl);
+}
+
 static void
 run_review_tests(const char *only)
 {
@@ -3105,16 +4052,26 @@ run_review_tests(const char *only)
 	RUN(test_semaphore_sanity);
 	RUN(test_destroy_failure);
 	RUN(test_refused_destroy_running);
+	RUN(test_quiesce_success_at_close);
+	RUN(test_quiesce_refused_at_close);
+	RUN(test_deferred_release);
 	RUN(test_release_segment_reuse);
+	RUN(test_ring_wrap_without_get);
+	RUN(test_fill_without_wait_no_get);
+	RUN(test_stall_per_channel);
+	RUN(test_stalled_doorbell);
 	RUN(test_fetch_read_failure);
 	RUN(test_submit_waits_for_space);
 	RUN(test_create_without_forget);
 	RUN(test_fork_child_release_held);
 	RUN(test_fork_child_scan);
 	RUN(test_wait_rules);
+	RUN(test_wait_default_deadline);
 	RUN(test_copy);
 	RUN(test_lifetime);
 	RUN(test_errmsg_race);
+	RUN(test_lock_order);
+	RUN(test_chan_alloc);
 }
 
 int

@@ -219,6 +219,68 @@ an alias or the raw RM SM code is never presented as compute capability.
 The raw code remains in
 .Li rm_sm_version .
 .Pp
+The
+.Li gpu
+group also holds what a consumer of the device needs and the class layer does
+not:
+.Va device_name
+is the marketing name of the GPU, as the RM reports it, with source
+.Li rm ;
+.Va chipset_name
+is the name of the chipset, which the architecture and the implementation
+identify, with source
+.Li derived ;
+.Va mp_per_tpc
+is the number of multiprocessors of a TPC, with source
+.Li rm ;
+.Va max_warps_per_mp
+is the number of warps a multiprocessor holds, with source
+.Li rm ;
+.Va max_blocks_per_mp
+is the number of thread blocks a multiprocessor holds, with source
+.Li family ;
+.Va cls_eng2d ,
+.Va cls_m2mf
+and
+.Va cls_vdec
+are the 2D, the memory-to-memory and the video decode classes, with source
+.Li family ;
+a class the GPU does not list is unavailable with reason
+.Li class_absent ,
+and the class is unavailable with reason
+.Li family_has_no_class
+when the matched family has no class of that kind;
+.Va nc_flush_granularity
+is the granularity a flush to the GPU must use, in bytes, with source
+.Li os ;
+it is the host's cache line size, or the host page size when the cache line
+size is not reported;
+.Va max_smem_per_wg
+and
+.Va sm_smem_sizes
+are the shared memory a work group may use and the sizes a multiprocessor may
+be given, in bytes, with source
+.Li family ;
+the zcull members hold the alignment, the number of aliquots, the RM's
+multiplier of the aliquot count
+.Pf ( Va zcull_region_multiplier ,
+not a byte count; the RM calls it zcullRegionByteMultiplier) and the sizes of
+the zcull headers in bytes, with source
+.Li rm .
+.Pp
+The
+.Li memory
+group holds
+.Va vram_used
+and
+.Va vram_free ,
+the video memory in use and the video memory still free, in bytes; the free
+memory comes from the RM with source
+.Li rm ,
+and the used memory is the difference between the heap and the free memory,
+with source
+.Li derived .
+.Pp
 .Fn nvrm_device_refresh
 queries the GPU again through the descriptors that are already open.
 It works in capability mode.
@@ -282,15 +344,15 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 1.5.0 .
+.Li 2.3.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_1.5
-with integer parts 1 and 5.
+.Li NVRM_2.3
+with integer parts 2 and 3.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
-.Li 1.3
-with integer parts 1 and 3.
+.Li 2.8
+with integer parts 2 and 8.
 The built-for, library, symbol and schema versions have source
 .Li derived .
 The schema version is also the
@@ -323,7 +385,7 @@ a capability flag by its stable index.
 .Pp
 .Fn nvrm_json_document
 writes the whole description as one JSON line, schema
-.Li nvrm-info/1 .
+.Li nvrm-info/2 .
 The related
 .Fn nvrm_json_header ,
 .Fn nvrm_json_device ,
@@ -476,6 +538,21 @@ and a program that links it statically needs
 Nothing else is promised across threads.
 The fake backend keeps process-wide test state: use it from one thread.
 .Pp
+The calls of one client are the exception: they take the client's own lock, so
+several threads may use one client at the same time.
+This holds for every call of
+.Xr nvrm_mem 3
+(the memory and the virtual address calls), and for the channel calls of
+.Xr nvrm_chan 3 ,
+which have a lock of their own for the work they submit.
+The calls of a context do not have one:
+.Fn nvrm_enumerate ,
+.Fn nvrm_device_refresh
+and
+.Fn nvrm_close
+must not run at the same time as each other, or as a call that reads the
+information they rewrite.
+.Pp
 The control descriptor is close-on-exec but survives
 .Xr fork 2 ,
 and the RM client belongs to the open file, which a child shares with its
@@ -507,9 +584,11 @@ and its additive successors
 .Li NVRM_1.1 ,
 .Li NVRM_1.2 ,
 .Li NVRM_1.3 ,
-.Li NVRM_1.4
+.Li NVRM_2.0 ,
+.Li NVRM_2.1 ,
+.Li NVRM_2.2
 and
-.Li NVRM_1.5 ,
+.Li NVRM_2.3 ,
 and the structures behind them, are frozen at the first package release and not
 before; a future version may still reshape them.
 The memory calls are
@@ -524,6 +603,20 @@ only
 .Li NVRM_1.0
 or
 .Li NVRM_1.1 .
+.Pp
+The calls that report the version of the interface itself
+.Fn nvrm_library_version ,
+.Fn nvrm_symbol_version
+and
+.Fn nvrm_schema_version
+are
+.Li NVRM_2.0 ,
+API major 2: their answers changed with the major, so a program that reads
+them needs the new node.
+The published values changed with that major: the family of a GPU is a chip
+family (the same name the driver publishes) and not the marketing name of the
+generation, so a program that compares the family with a name of its own must
+be built against the new major.
 .Pp
 The field table grew after
 .Li NVRM_1.0 ,
@@ -546,15 +639,23 @@ The channel calls are
 API minor 3
 (see
 .Xr nvrm_chan 3 ).
-The semaphore calls are
-.Li NVRM_1.4 ,
-API minor 4
+The extended memory calls and the compute calls are
+.Li NVRM_2.1 ,
+API major 2, minor 1
 (see
-.Xr nvrm_sem 3 ),
-and the OS event calls are
-.Li NVRM_1.5 ,
-API minor 5
+.Xr nvrm_mem 3
+and
+.Xr nvrm_compute 3 ).
+The monitor calls are
+.Li NVRM_2.2
 (see
+.Xr nvrm_monitor 3 ).
+The semaphore calls and the OS event calls are
+.Li NVRM_2.3 ,
+API minor 2.3
+(see
+.Xr nvrm_sem 3
+and
 .Xr nvrm_event 3 ).
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
@@ -568,7 +669,16 @@ Comma list of fake GPUs:
 .Dq unified ,
 .Dq untabled ,
 .Dq unknown ,
-.Dq sparse .
+.Dq gb100
+(a system-on-chip GPU of the GB100 family with 64 warps per multiprocessor and
+the inline-to-memory class),
+.Dq sparse ,
+.Dq altra
+(an arm64 discrete GPU with a 256 MiB BAR whose CPU maps of video memory allow
+only aligned accesses of 1, 2, 4 and 8 bytes: the capability
+.Li os_device_wc_active
+is 1; run it as
+.Ql NVRM_FAKE_PROFILE=altra NVRM_FAKE_HOST=arm64 ) .
 .It Ev NVRM_FAKE_FAIL
 Make a step of the fake backend fail:
 .Dq open ,
@@ -576,13 +686,19 @@ Make a step of the fake backend fail:
 .Dq list ,
 .Dq nogpu ,
 .Dq gpu_open ,
-.Dq limit .
+.Dq limit ,
+.Dq chancreate
+(the channel create is refused with a message of its own),
+.Dq nocopygraphics
+(a channel with the copy engine and a graphics engine is refused with
+.Dv NVRM_E_NOTSUP ,
+as the RM backend does today).
 .El
 .Sh FILES
 .Bl -tag -width ".Pa /dev/nvidiactl"
 .It Pa /dev/nvidiactl
 RM control device.
-.It Pa share/nvrm/schema/nvrm-info-1.schema.json
+.It Pa share/nvrm/schema/nvrm-info-2.schema.json
 JSON Schema of the JSON output.
 .El
 .Sh SEE ALSO
