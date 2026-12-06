@@ -425,7 +425,7 @@ expect_rc "memory core, VA allocator and fake memory model: 100% line and branch
 (cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute.c nvrm_cs.c qmd5.c)
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd5.c)
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap

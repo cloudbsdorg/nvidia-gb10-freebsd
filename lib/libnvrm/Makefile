@@ -29,18 +29,19 @@ SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_chan_state.c nvrm_chan_submit.c nvrm_chip.c \
-		nvrm_compat.c nvrm_compute.c nvrm_cs.c nvrm_event.c \
-		nvrm_fake.c nvrm_fake_chan.c nvrm_fake_chan_compute.c \
-		nvrm_fake_chan_methods.c nvrm_fake_chan_run.c \
-		nvrm_fake_mem_attr.c nvrm_fake_mem_client.c \
-		nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c \
-		nvrm_fake_mem_obj.c nvrm_fake_mem_share.c \
-		nvrm_fake_mem_va.c nvrm_fake_sem.c nvrm_family.c \
-		nvrm_fields.c nvrm_json.c nvrm_mem_attr.c nvrm_mem_client.c \
-		nvrm_mem_cmap.c nvrm_mem_gmap.c nvrm_mem_obj.c \
-		nvrm_mem_share.c nvrm_mem_va.c nvrm_monitor.c \
-		nvrm_monitor_json.c nvrm_names.c nvrm_owner.c \
-		nvrm_platform.c nvrm_procname.c nvrm_query.c \
+		nvrm_compat.c nvrm_compute.c nvrm_compute_check.c \
+		nvrm_compute_kernel.c nvrm_compute_launch.c nvrm_cs.c \
+		nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
+		nvrm_fake_chan_compute.c nvrm_fake_chan_methods.c \
+		nvrm_fake_chan_run.c nvrm_fake_mem_attr.c \
+		nvrm_fake_mem_client.c nvrm_fake_mem_ctl.c \
+		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
+		nvrm_fake_mem_share.c nvrm_fake_mem_va.c nvrm_fake_sem.c \
+		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_mem_attr.c \
+		nvrm_mem_client.c nvrm_mem_cmap.c nvrm_mem_gmap.c \
+		nvrm_mem_obj.c nvrm_mem_share.c nvrm_mem_va.c \
+		nvrm_monitor.c nvrm_monitor_json.c nvrm_names.c \
+		nvrm_owner.c nvrm_platform.c nvrm_procname.c nvrm_query.c \
 		nvrm_registry.c nvrm_rm.c nvrm_rm_call.c nvrm_rm_chan.c \
 		nvrm_rm_chan_class.c nvrm_rm_gpu.c nvrm_rm_mem.c \
 		nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c nvrm_rm_mem_obj.c \
