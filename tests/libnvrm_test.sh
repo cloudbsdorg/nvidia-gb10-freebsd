@@ -65,11 +65,13 @@ if [ ! -f "$SYSDIR/sys/param.h" ]; then
 fi
 
 # libfiles DIR: the library's files under DIR, one path per line: its C files and
-# headers, in any subdirectory (the sources may sit in chips/<family>/ and platform/<arch>/),
+# headers, in any subdirectory (the sources sit in chips/<family>/ and platform/<arch>/),
 # but not the public headers, the tools or the nvrm-info source.  The exclusions are relative
 # to DIR, so a DIR that has a tool component in its own path is not emptied.
-# libsrc DIR: the C files; libcopy FROM TO: all of them, flat, for the mutants (a basename
-# that two files share is refused: the flat copy would lose one of them).
+# libsrc DIR: the C files.  libcopy FROM TO: the whole library directory, tree and all, for
+# the mutants (a source includes its headers by relative path).  libfind DIR FILE: the path
+# of FILE under DIR, FILE being a path under DIR (it has a /) or a basename that exactly one
+# file has; rc 1 when there is none, rc 2 when several have it.
 libfiles() {
 	(cd "$1" && find . \( -name '*.c' -o -name '*.h' \) -not -path './include/*' \
 	    -not -path './tool/*' -not -path './nvrm-info/*' -not -path './gpu-smi/*' \
@@ -79,12 +81,19 @@ libsrc() {
 	libfiles "$1" | grep '\.c$'
 }
 libcopy() {
-	_dup=$(libfiles "$1" | sed 's|.*/||' | sort | uniq -d)
-	if [ -n "$_dup" ]; then
-		bad "libcopy: files with the same name in two directories: $_dup"
-		return 1
-	fi
-	libfiles "$1" | while read -r _f; do cp "$_f" "$2"/; done
+	cp -R "$1/." "$2/" || return 1
+}
+libfind() {
+	case "$2" in
+	*/*) [ -f "$1/$2" ] && { printf '%s\n' "$1/$2"; return 0; }; return 1 ;;
+	esac
+	_hits=$(libfiles "$1" | awk -v want="/$2" '{ n = length($0) - length(want) + 1; if (n > 0 && substr($0, n) == want) print }')
+	case "$_hits" in
+	'') return 1 ;;
+	*"
+"*) return 2 ;;
+	esac
+	printf '%s\n' "$_hits"
 }
 
 # ---- fresh copy ----------------------------------------------------------
@@ -360,7 +369,6 @@ expect_rc "text schema version equals versions.schema.string" $rc 0
 MD=$W/mutsrc.schema-text-source
 mkdir -p "$MD"
 libcopy "$L" "$MD"
-cp -R "$L/include" "$MD/include"
 cp "$L/nvrm-info/nvrm-info.c" "$MD/nvrm-info.c"
 sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-info.c"
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
@@ -445,11 +453,19 @@ if [ $rc -eq 0 ] && tail -2 "$W/core-skipboot.out" | head -1 | grep -Eq '^subset
 # ---- source mutants: a wrong core must make a test fail ----------------------
 mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	MD=$W/mutsrc.$1
-	rm -rf "$MD"; mkdir -p "$MD"; libcopy "$L" "$MD"; cp -R "$L/include" "$MD/include"
-	[ -f "$MD/$2" ] || { bad "mutant $1: no file $2 in the library"; return; }
-	cp "$MD/$2" "$MD/$2.orig"
-	sed -i '' "$3" "$MD/$2"
-	if cmp -s "$MD/$2" "$MD/$2.orig"; then bad "mutant $1: the edit did not apply"; return; fi
+	rm -rf "$MD"; mkdir -p "$MD"; libcopy "$L" "$MD" || { bad "mutant $1: the library copy failed"; return; }
+	# FILE: a path under the library or a unique basename; several joined by + (the edit
+	# is made in each, and has to change each)
+	for _f in $(printf '%s' "$2" | tr + ' '); do
+		_p=$(libfind "$MD" "$_f"); _rc=$?
+		case $_rc in
+		1) bad "mutant $1: no file $_f in the library"; return ;;
+		2) bad "mutant $1: several files are called $_f: name the path"; return ;;
+		esac
+		cp "$_p" "$_p.orig"
+		sed -i '' "$3" "$_p"
+		if cmp -s "$_p" "$_p.orig"; then bad "mutant $1: the edit did not apply to $_f"; return; fi
+	done
 	MUTSRC=$(libsrc "$MD")
 	if [ "$4" = version_test ]; then MUTSRC=; fi
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
