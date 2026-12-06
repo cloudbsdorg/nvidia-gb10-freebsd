@@ -82,6 +82,8 @@ plant_work() {
 	# Our own module: the install writes it on arm64, and it refuses to
 	# install a build that has not produced it.
 	printf 'gb10smmu\n' > "$_w/build/gb10smmu.ko"
+	printf 'vt_share\n' > "$_w/build/vt_share.ko"
+	printf 'nvidia_console\n' > "$_w/build/nvidia_console.ko"
 	printf 'NVIDIA Driver License Agreement (test copy)\n' > "$_w/sources/$top/doc/license.txt"
 	tar -cJf "$_w/sources/$top.tar.xz" -C "$_w/sources" "$top"
 	printf 'X=1\n' > "$_drm/linuxkpi_version.mk"

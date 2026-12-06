@@ -53,8 +53,10 @@
 /usr/local/share/man/man3/nvrm_symbol_version.3 link nvrm.3
 /usr/local/share/man/man4/gb10smmu.4 444 root:wheel
 /usr/local/share/man/man4/nvidia.4 444 root:wheel
+/usr/local/share/man/man4/nvidia_console.4 444 root:wheel
 /usr/local/share/man/man4/nvidia_drm_render.4 444 root:wheel
 /usr/local/share/man/man4/nvidia_linux.4 444 root:wheel
+/usr/local/share/man/man4/vt_share.4 444 root:wheel
 /usr/local/share/man/man7/nvrm.7 444 root:wheel
 /usr/local/share/man/man8/gpu-smi.8 444 root:wheel
 /usr/local/share/man/man8/nvrm-info.8 444 root:wheel

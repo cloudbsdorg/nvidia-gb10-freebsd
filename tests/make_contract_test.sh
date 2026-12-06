@@ -267,6 +267,8 @@ printf 'dmabuf\n' > "$W/build/dmabuf.ko"
 # Our own module: the install writes it on arm64, and it refuses to
 # install a build that has not produced it.
 printf 'gb10smmu\n' > "$W/build/gb10smmu.ko"
+printf 'vt_share\n' > "$W/build/vt_share.ko"
+printf 'nvidia_console\n' > "$W/build/nvidia_console.ko"
 mkdir -p "$W/sources/$top/doc" "$W/sources/open-gpu-kernel-modules-$ogkm_tag/.git" \
     "$W/src/sys/sys" "$W/src/include" "$S/drm-kmod"
 printf 'NVIDIA Driver License Agreement (test copy)\n' > "$W/sources/$top/doc/license.txt"

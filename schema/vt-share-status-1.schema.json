@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt-share-status-1.schema.json",
+  "title": "vt_share status, schema 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "abi", "mode", "primary", "scale", "canvas", "outputs"],
+  "properties": {
+    "schema": {"const": "vt-share-status-1"},
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["string", "major", "minor", "patch"],
+      "properties": {
+        "string": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "major": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "minor": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "patch": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
+    "abi": {"type": "integer", "const": 1},
+    "mode": {"enum": ["all", "primary", "list"]},
+    "primary": {"type": ["string", "null"]},
+    "scale": {"type": "string", "pattern": "^(auto|[1-4])$"},
+    "canvas": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height"],
+          "properties": {
+            "width": {"type": "integer", "minimum": 0, "maximum": 4096},
+            "height": {"type": "integer", "minimum": 0, "maximum": 2400}
+          }
+        }
+      ]
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider", "state", "selected", "primary", "width", "height", "bpp", "scale", "offset", "memattr", "verified", "reason"],
+        "properties": {
+          "id": {"type": "string"},
+          "provider": {"type": ["string", "null"]},
+          "state": {"type": ["string", "null"], "enum": ["live", "parked", "retired", "absent", "failed", "no-head", "idle", null]},
+          "selected": {"type": "boolean"},
+          "primary": {"type": "boolean"},
+          "width": {"type": ["integer", "null"], "minimum": 0},
+          "height": {"type": ["integer", "null"], "minimum": 0},
+          "bpp": {"type": ["integer", "null"], "enum": [16, 24, 32, null]},
+          "scale": {"type": ["integer", "null"], "minimum": 1},
+          "offset": {
+            "oneOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y"],
+                "properties": {
+                  "x": {"type": "integer"},
+                  "y": {"type": "integer"}
+                }
+              }
+            ]
+          },
+          "memattr": {"type": ["string", "null"]},
+          "verified": {"type": "boolean"},
+          "reason": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

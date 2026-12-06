@@ -1,0 +1,170 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 22, 2026
+.Dt NVIDIA_CONSOLE 4
+.Os
+.Sh NAME
+.Nm nvidia_console
+.Nd NVIDIA NVKMS console provider for vt_share
+.Sh SYNOPSIS
+Place the following lines in
+.Pa /boot/loader.conf ,
+in this order:
+.Bd -literal -offset indent
+nvidia_modeset_load="YES"
+nvidia_console_load="YES"
+.Ed
+.Sh DESCRIPTION
+The
+.Nm
+kernel module is a native
+.Fx
+kernel client of the NVIDIA NVKMS KAPI.
+After
+.Nm nvidia-modeset
+loads, the module enumerates the GPUs reported by NVKMS and lights each
+connected display with its own pitch-linear 32-bit surface.
+It does not use a GPU index or a fixed device node to select a GPU.
+.Pp
+Each lit display is registered as a
+.Xr vt_share 4
+output on the PCI device that scans it out.
+The provider assigns one free head to each display in display order and never
+shares a head between displays.
+The module chooses X8R8G8B8 when the primary layer supports it and otherwise
+uses A8R8G8B8.
+.Pp
+The default mode policy keeps the firmware resolution when the UEFI
+framebuffer belongs to the same GPU and that resolution is available.
+Otherwise it selects the display's preferred mode, the largest valid mode not
+above 3840x2160, or the largest valid mode when no mode is within that limit.
+.Pp
+A kernel mode-setting client, an X server, or a Wayland compositor can request
+NVKMS ownership.
+The console provider then parks all of that GPU's
+.Nm vt_share
+outputs without calling back into NVKMS.
+When the client releases ownership, a queued task grabs ownership, restores
+the saved surfaces and mode configuration, and unparks the outputs.
+.Pp
+Panic and ddb output uses
+.Nm vt_share Ns 's
+direct drawing path and makes no NVKMS calls.
+It reaches every live, unparked output.
+.Pp
+On aarch64, the reported memory attribute is Device-nGnRE when
+.Va hw.nvidia.altra_device_wc_active
+is 1, Normal-NC when it is 0, and unknown when that sysctl is unavailable.
+On amd64, it is WC when NVKMS permits write combining and UC otherwise.
+The provider does not choose or replace the mapping attribute supplied by the
+NVIDIA OS layer.
+.Pp
+At unload, the module drains its tasks, unregisters its outputs, clears the
+console-owner callbacks, turns its heads off, destroys the surfaces, unmaps
+and frees their memory, releases NVKMS ownership, and frees the KAPI devices.
+Unload is refused during a panic or while ddb is active.
+.Sh LOADER TUNABLES
+These values are read when the module loads.
+.Bl -tag -width "hw.nvidia_console.enable"
+.It Cm hw.nvidia_console.enable
+Set to
+.Cm on
+(the default) to enable the provider, or
+.Cm off
+to disable it.
+Any other word is refused with a console message listing the accepted words,
+and the provider stays off, so that a mistyped disable never lights a console.
+.It Cm hw.nvidia_console.mode
+.Cm auto
+(the default),
+.Cm native ,
+.Cm firmware ,
+or an explicit
+.Ar width Ns Cm x Ns Ar height .
+Both dimensions must be from 1 through 16384.
+.Cm native
+ignores the firmware resolution and starts with the preferred mode.
+.Cm firmware
+uses only the firmware resolution and lights no head where it is unavailable.
+An explicit size selects its highest-refresh variant and falls back to
+.Cm auto
+when the display does not offer it.
+.El
+.Sh SYSCTL VARIABLES
+The variables under
+.Va hw.nvidia_console
+are read-only.
+They exist whether or not the provider is enabled, so the tunables can be
+read back when it is off.
+.Bl -tag -width "hw.nvidia_console.version_major"
+.It Va hw.nvidia_console.version
+Module version string.
+.It Va hw.nvidia_console.version_major
+Module major version number.
+.It Va hw.nvidia_console.version_minor
+Module minor version number.
+.It Va hw.nvidia_console.version_patch
+Module patch version number.
+.It Va hw.nvidia_console.gpus
+Number of GPUs with at least one lit head.
+.It Va hw.nvidia_console.enable
+The enable word read at module load, off or on.
+.It Va hw.nvidia_console.mode
+The mode policy read at module load.
+.It Va hw.nvidia_console.enable_values
+The words accepted by the enable tunable.
+.It Va hw.nvidia_console.mode_values
+The words accepted by the mode tunable, and the range of each dimension of an
+explicit size.
+.El
+.Sh EXAMPLES
+Load the provider with automatic mode selection:
+.Bd -literal -offset indent
+nvidia_modeset_load="YES"
+nvidia_console_load="YES"
+hw.nvidia_console.enable="on"
+hw.nvidia_console.mode="auto"
+.Ed
+.Pp
+Request a particular console mode:
+.Bd -literal -offset indent
+nvidia_modeset_load="YES"
+nvidia_console_load="YES"
+hw.nvidia_console.mode="2560x1440"
+.Ed
+.Pp
+Read the provider version and active GPU count:
+.Bd -literal -offset indent
+sysctl hw.nvidia_console.version hw.nvidia_console.gpus
+.Ed
+.Sh SEE ALSO
+.Xr nvidia 4 ,
+.Xr vt 4 ,
+.Xr vt_share 4
+.Sh CAVEATS
+The loader lines above need the modules in the module path.
+The modules are built by
+.Pa scripts/build-console.sh
+into the work directory's
+.Pa build
+directory and are not installed by
+.Dq make install ;
+load them from there with
+.Xr kldload 8
+until a package carries it.
+.Pp
+A head parked for a kernel mode-setting client does not show panic or ddb
+output.
+Other live, unparked outputs and the serial console remain available.
+.Pp
+If
+.Nm nvidia-drm
+or a compositor already holds NVKMS ownership when the provider probes a GPU,
+the provider logs the conflict and lights nothing on that GPU.
+.Pp
+The NVKMS KAPI layout is versioned.
+.Nm ,
+.Nm nvidia ,
+and
+.Nm nvidia-modeset
+must come from one build.

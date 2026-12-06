@@ -406,7 +406,7 @@ firmware output and the NVIDIA heads are.
 | `hw.console_share.scale` | `auto`, `1`, `2`, `3`, `4` | `auto` |
 | `hw.console_share.canvas` | `auto`, `primary`, `WxH` | `auto` |
 | `hw.nvidia_console.mode` | `auto`, `native`, `firmware`, `WxH` | `auto` |
-| `hw.nvidia_console.enable` | `0`, `1` | `1` |
+| `hw.nvidia_console.enable` | `off`, `on` | `on` |
 
 ### 12.2 Sysctls (writable at run time)
 
