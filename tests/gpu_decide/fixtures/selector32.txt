@@ -1,0 +1,1 @@
+vgapci0@pci01234567890123456789012345678:	class=0x030000 rev=0xcf hdr=0x00 vendor=0xfa4e device=0x1001 subvendor=0x0000 subdevice=0x0000

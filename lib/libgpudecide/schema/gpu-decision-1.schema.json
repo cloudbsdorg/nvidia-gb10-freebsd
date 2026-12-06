@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:gpudecide:schema:gpu-decision/1",
+  "title": "gpu-decide output, major version 1, minor 0",
+  "description": "One schema for every gpu-decide mode: --json prints one document; --jsonl prints a header, one record per device and an end record. The english field of a device holds the bytes of its text line. A version is an object: its string and its parts, or its string and the reason it could not be read.",
+  "oneOf": [
+    { "$ref": "#/$defs/document" },
+    { "$ref": "#/$defs/header" },
+    { "$ref": "#/$defs/device_record" },
+    { "$ref": "#/$defs/end" }
+  ],
+  "$defs": {
+    "version_part": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "version": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["string", "major", "minor", "patch"],
+          "properties": {
+            "string": { "type": "string" },
+            "major": { "$ref": "#/$defs/version_part" },
+            "minor": { "$ref": "#/$defs/version_part" },
+            "patch": { "$ref": "#/$defs/version_part" },
+            "suffix": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["string", "available", "reason"],
+          "properties": {
+            "string": { "type": "string" },
+            "available": { "const": false },
+            "reason": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "nullable_string": {
+      "oneOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ]
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arch", "os", "os_release"],
+      "properties": {
+        "arch": { "enum": ["amd64", "arm64"] },
+        "os": { "type": "string" },
+        "os_release": { "$ref": "#/$defs/version" }
+      }
+    },
+    "enumeration_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selector", "label", "vendor", "device", "subvendor", "subdevice", "class", "revision"],
+      "properties": {
+        "selector": { "type": "string" },
+        "label": { "type": "string" },
+        "vendor": { "type": "string" },
+        "device": { "type": "string" },
+        "subvendor": { "type": "string" },
+        "subdevice": { "type": "string" },
+        "class": { "type": "string" },
+        "revision": { "type": "string" }
+      }
+    },
+    "feature": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "name", "available"],
+          "properties": {
+            "index": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "name": { "type": "string" },
+            "available": { "const": true },
+            "value": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "name", "available", "reason"],
+          "properties": {
+            "index": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "name": { "type": "string" },
+            "available": { "const": false },
+            "reason": { "type": "string" },
+            "value": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "firmware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "archs"],
+      "properties": {
+        "image": { "type": "string" },
+        "archs": {
+          "type": "array",
+          "items": { "enum": ["amd64", "arm64"] }
+        }
+      }
+    },
+    "driver_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module_file", "kernel_module", "kind"],
+      "properties": {
+        "module_file": { "type": "string" },
+        "kernel_module": { "$ref": "#/$defs/nullable_string" },
+        "kind": { "enum": ["kld", "package"] }
+      }
+    },
+    "reason": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "text"],
+          "properties": {
+            "code": { "type": "string" },
+            "text": { "type": "string" }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "device_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "selector", "decision", "provider", "family", "generation", "generation_rank", "backend", "record_version", "warnings", "english", "reason", "next", "firmware", "driver", "features"],
+      "properties": {
+        "label": { "type": "string" },
+        "selector": { "type": "string" },
+        "decision": { "enum": ["supported", "refused", "no_provider", "provider_error"] },
+        "provider": { "$ref": "#/$defs/nullable_string" },
+        "family": { "$ref": "#/$defs/nullable_string" },
+        "generation": { "$ref": "#/$defs/nullable_string" },
+        "generation_rank": { "type": "integer", "minimum": -1, "maximum": 2147483647 },
+        "backend": { "$ref": "#/$defs/nullable_string" },
+        "record_version": { "$ref": "#/$defs/version" },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "english": { "type": "string" },
+        "reason": { "$ref": "#/$defs/reason" },
+        "next": { "$ref": "#/$defs/nullable_string" },
+        "firmware": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/firmware" }
+        },
+        "driver": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/driver_step" }
+        },
+        "features": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/feature" }
+        }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tool", "host", "enumeration", "devices", "exit"],
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/version" },
+        "tool": { "const": "gpu-decide" },
+        "host": { "$ref": "#/$defs/host" },
+        "enumeration": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/enumeration_entry" }
+        },
+        "devices": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/device_record" }
+        },
+        "exit": { "enum": [0, 1, 2, 3, 4, 6, 7] }
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "tool", "host", "enumeration"],
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/version" },
+        "tool": { "const": "gpu-decide" },
+        "host": { "$ref": "#/$defs/host" },
+        "enumeration": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/enumeration_entry" }
+        }
+      }
+    },
+    "end": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exit"],
+      "properties": {
+        "exit": { "enum": [0, 1, 2, 3, 4, 6, 7] }
+      }
+    }
+  }
+}

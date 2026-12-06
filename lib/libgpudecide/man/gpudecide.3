@@ -1,0 +1,117 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 6, 2026
+.Dt GPUDECIDE 3
+.Os
+.Sh NAME
+.Nm gpudecide_run ,
+.Nm gpudecide_run_free ,
+.Nm gpudecide_write_text ,
+.Nm gpudecide_write_json ,
+.Nm gpudecide_write_jsonl
+.Nd the vendor-free device decision core
+.Sh SYNOPSIS
+.Lb libgpudecide
+.Ft #include <gpudecide/gpudecide.h>
+.Ft int
+.Fn gpudecide_run "const struct gpudecide_config *" "struct gpudecide_run *"
+.Ft void
+.Fn gpudecide_run_free "struct gpudecide_run *"
+.Ft int
+.Fn gpudecide_write_text "const struct gpudecide_run *" "FILE *"
+.Ft int
+.Fn gpudecide_write_json "const struct gpudecide_run *" "FILE *"
+.Ft int
+.Fn gpudecide_write_jsonl "const struct gpudecide_run *" "FILE *"
+.Sh DESCRIPTION
+The library reads a device list, asks every provider which one claims each
+device, and decides what to do with each one.
+It names no chip, no vendor and no family: every number it compares comes
+from the record of a provider.
+.Pp
+.Fn gpudecide_run
+reads the devices of
+.Xr pciconf 8 ,
+decides each one and fills the
+.Vt struct gpudecide_run .
+The
+.Vt struct gpudecide_config
+says which architecture the run is for, and where the device list comes from:
+a stream, a file, or the device list of the running system when neither is
+given.
+It returns 0, or -1 when the device list could not be read or parsed: the
+run then carries the errno and the text of the failure, and its exit code
+is
+.Dv GPUDECIDE_EXIT_NO_LOOK .
+.Pp
+.Fn gpudecide_run_free
+releases the run.
+.Pp
+.Fn gpudecide_write_text ,
+.Fn gpudecide_write_json
+and
+.Fn gpudecide_write_jsonl
+write the run: one line per device, one JSON document, or JSON Lines.
+Each returns 0, or -1 when the stream failed.
+The
+.No english
+field of a device in the JSON holds the bytes of its text line.
+.Pp
+The decisions are
+.Dv GPUDECIDE_SUPPORTED ,
+.Dv GPUDECIDE_REFUSED ,
+.Dv GPUDECIDE_NO_PROVIDER
+and
+.Dv GPUDECIDE_PROVIDER_ERROR .
+A refusal carries a code, a plain reason and the step that would change it:
+the codes are
+.Dv GPUDECIDE_BELOW_POLICY ,
+.Dv GPUDECIDE_NOT_BUILT
+with the architecture appended,
+.Dv GPUDECIDE_NO_PROVIDER_YET
+and
+.Dv GPUDECIDE_UNCOVERED .
+.Sh PROVIDERS
+A provider is a
+.Vt struct dev_provider_ops
+and one registration in the linker set
+.Nm gpudecide_providers :
+.Bd -literal -offset indent
+static const struct dev_provider_ops gpudecide_provider_name = {
+	"NAME", SCORE, RECORD_VERSION, NAME_match, NAME_describe
+};
+GPUDECIDE_PROVIDER(name);
+.Ed
+.Pp
+The core asks every provider for every device.
+The highest provider score claims the device, and a tie is broken by the
+provider name; a tie is reported as a warning.
+A provider that fails never falls through to a lower-scoring provider.
+.Pp
+The
+.Fn match
+function returns
+.Dv DEV_NOT_MINE
+when the provider does not name the device,
+.Dv DEV_MINE
+with the
+.Vt struct dev_match
+filled when it does, and any other value is an error of the provider.
+.Pp
+The
+.Vt struct dev_match
+carries everything the core needs to decide: the generation and its rank, the
+floor of the policy, the firmware the family needs with the architectures it
+is built for, the candidate backends with their architectures, their scores
+and their branches, and the features of the device.
+The core compares those numbers and never interprets them.
+.Sh EXIT STATUS
+.Fn gpudecide_run
+returns 0 or -1.
+The other functions return 0 or -1.
+.Sh SEE ALSO
+.Xr gpu-decide 8 ,
+.Xr pciconf 8
+.Sh CAVEATS
+The interface and the structures are provisional: they are frozen at the
+first package release and not before.
