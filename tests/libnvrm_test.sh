@@ -148,7 +148,7 @@ rc=$?
 expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
-CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
+CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -I$T/fixtures -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
 LIBSRC=$(libsrc "$L")
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
@@ -160,6 +160,9 @@ expect_rc "rm_test compiles" $rc 0
 cc $CINC -o "$W/cov/cap_test" "$T/cap_test.c" $LIBSRC >"$W/cc3.log" 2>&1
 rc=$?
 expect_rc "cap_test compiles" $rc 0
+cc $CINC -o "$W/cov/chip_test" "$T/chip_test.c" "$T/fixtures/chip_fixture.c" $LIBSRC >"$W/cc-chip.log" 2>&1
+rc=$?
+expect_rc "chip_test compiles" $rc 0
 cc $CINC -o "$W/cov/version_test" "$T/version_test.c" >"$W/cc-version.log" 2>&1
 rc=$?
 expect_rc "version_test compiles" $rc 0
@@ -217,6 +220,9 @@ expect_rc "rm_test (RM backend against the scripted kernel)" $rc 0
 (cd "$W/cov" && ./cap_test)
 rc=$?
 expect_rc "cap_test (works in Capsicum capability mode, fake, rm and memory)" $rc 0
+(cd "$W/cov" && ./chip_test)
+rc=$?
+expect_rc "chip_test (the chip registry with made-up chips: order, lookups, refusals, bounds)" $rc 0
 (cd "$W/cov" && ./version_test)
 rc=$?
 expect_rc "version_test (parser, banner finder and formatter)" $rc 0
@@ -468,7 +474,8 @@ mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	done
 	MUTSRC=$(libsrc "$MD")
 	if [ "$4" = version_test ]; then MUTSRC=; fi
-	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
+	if [ "$4" = chip_test ]; then MUTSRC="$MUTSRC $T/fixtures/chip_fixture.c"; fi
+	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$T/fixtures" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	# a mutant that hangs the test is killed too: the deadline ends it
 	timeout 300 "$MD/t" >/dev/null 2>&1
 	if [ $? -ne 0 ]; then ok "mutant killed: $1"; else bad "mutant SURVIVED: $1"; fi
@@ -499,6 +506,11 @@ mutant unavail-value nvrm.c 's/f->value = 0;/f->value = 1;/' core_test
 mutant unavail-reason nvrm.c 's/f->reason = reason;/f->reason = 0;/' core_test
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
+mutant chip-order nvrm_chip.c 's/chips\[nchips++\] = extras\[i - 1\];/chips[nchips++] = extras[nextras - i];/' chip_test
+mutant chip-empty-group nvrm_chip.c 's/if (a->count == 0 || a->architecture != architecture)/if (a->architecture != architecture)/' chip_test
+mutant chip-rows-overflow nvrm_chip.c 's/chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows/nfamily_rows + chip->nfamilies > NVRM_CHIP_FAMILIES_MAX/' chip_test
+mutant chip-same-arch nvrm_chip.c 's/chips\[i\]->chipset.count != 0 \&\&/0 \&\&/' chip_test
+mutant chip-null nvrm_chip.c 's/if (chip == NULL || /if (/' chip_test
 mutant cap-rights nvrm_cap.c 's/CAP_IOCTL, CAP_EVENT/CAP_IOCTL, CAP_EVENT, CAP_MMAP_RW/' cap_test
 mutant rm-subsys nvrm_rm_prop.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test
 mutant rm-bar1 nvrm_rm_prop.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test

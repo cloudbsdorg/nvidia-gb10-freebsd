@@ -82,8 +82,8 @@ nvrm_chip_list(unsigned *count)
 int
 nvrm_chip_register(const nvrm_chip *chip)
 {
-	unsigned i, rows;
-	int rc = -1;
+	unsigned i;
+	int rc = 0;
 
 	if (chip == NULL || (chip->nfamilies != 0 && chip->families == NULL) ||
 	    (chip->ncompute != 0 && chip->compute == NULL) ||
@@ -91,16 +91,14 @@ nvrm_chip_register(const nvrm_chip *chip)
 		return (-1);
 	(void)pthread_mutex_lock(&chip_lock);
 	chips_build();
-	rows = nfamily_rows + chip->nfamilies;
-	if (nchips < NVRM_CHIP_MAX && rows <= NVRM_CHIP_FAMILIES_MAX) {
-		rc = 0;
-		for (i = 0; i < nchips; i++)
-			if (chip->chipset.count != 0 &&
-			    chips[i]->chipset.count != 0 &&
-			    chips[i]->chipset.architecture ==
-			    chip->chipset.architecture)
-				rc = -1;
-	}
+	/* nfamily_rows is at most the bound, so the subtraction cannot wrap */
+	if (nchips >= NVRM_CHIP_MAX ||
+	    chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows)
+		rc = -1;
+	for (i = 0; rc == 0 && i < nchips; i++)
+		if (chip->chipset.count != 0 && chips[i]->chipset.count != 0 &&
+		    chips[i]->chipset.architecture == chip->chipset.architecture)
+			rc = -1;
 	if (rc == 0) {
 		extras[nextras++] = chip;
 		dirty = true;
@@ -163,7 +161,7 @@ nvrm_chipset_name_for(uint64_t architecture, uint64_t implementation)
 	for (c = 0; c < n; c++) {
 		const nvrm_chipset_arch *a = &list[c]->chipset;
 
-		if (a->architecture != architecture)
+		if (a->count == 0 || a->architecture != architecture)
 			continue;
 		for (i = 0; i < a->count; i++)
 			if (a->chips[i].implementation == implementation)
