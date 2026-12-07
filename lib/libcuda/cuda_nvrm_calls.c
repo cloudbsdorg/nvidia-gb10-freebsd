@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cuda_internal.h"
 #include "cuda_nvrm.h"
@@ -22,12 +23,16 @@ int cuda_nvrm_calls_ready;
 
 /* The library the provider loads.  The name may be another one for a site
  * that installs the library under another name; the tests use it to have
- * the library missing. */
+ * the library missing.  A process that runs with another's privilege
+ * (issetugid) does not take a library from its environment: the name of the
+ * environment is ignored and the default library is the one loaded. */
 const char *
 cuda_nvrm_library_name(void)
 {
 	const char *name = getenv("CUDA_NATIVE_NVRM_LIBRARY");
 
+	if (issetugid())
+		return (NVRM_LIBRARY);
 	return (name != NULL && *name != '\0' ? name : NVRM_LIBRARY);
 }
 

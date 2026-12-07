@@ -2,20 +2,34 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * A guard of the nvrm provider, driven through the sources compiled into
+ * Two guards of the nvrm provider, driven through the sources compiled into
  * this program:
  *
  *   enumerate  the resource manager reports more devices than the provider
  *              holds: the enumeration is refused and no count is kept, so
  *              no device lookup trusts it.
+ *   env        CUDA_NATIVE_NVRM_LIBRARY names a library to load.  A process
+ *              that runs with another's privilege (issetugid) ignores it.
+ *              This program defines issetugid, so the run is "setuid-style"
+ *              without a setuid binary.
  */
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cuda_internal.h"
 #include "cuda_nvrm.h"
 #include "cuda_nvrm_internal.h"
 #include "t.h"
+
+static int privileged;
+
+/* The program decides what the library is told about its privilege. */
+int
+issetugid(void)
+{
+	return (privileged);
+}
 
 static nvrm_ctx *const fake_ctx = (nvrm_ctx *)(uintptr_t)0x10;
 static nvrm_device *const fake_dev = (nvrm_device *)(uintptr_t)0x20;
@@ -87,13 +101,26 @@ check_enumerate(void)
 	    CUDA_ERROR_INVALID_VALUE);
 }
 
+/* The library named by the environment has a constructor that leaves a
+ * marker file; the marker says whether it was loaded. */
+static void
+check_env(int is_privileged)
+{
+	privileged = is_privileged;
+	/* The binding fails either way (the object has no libnvrm calls) or
+	 * the default library is not installed; only the load matters. */
+	(void)cuda_nvrm_ready();
+}
+
 int
 main(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "enumerate") == 0)
 		check_enumerate();
+	else if (argc >= 2 && strcmp(argv[1], "env") == 0)
+		check_env(argc >= 3 && strcmp(argv[2], "privileged") == 0);
 	else {
-		printf("usage: nvrm_guard_test enumerate\n");
+		printf("usage: nvrm_guard_test enumerate | env [privileged]\n");
 		return (2);
 	}
 	return (t_done("nvrm guard"));
