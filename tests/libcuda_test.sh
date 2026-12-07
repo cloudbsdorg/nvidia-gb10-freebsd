@@ -3465,6 +3465,20 @@ PY
 rc=$?
 expect_rc "every new source, script, Makefile and man page has BSD-2-Clause provenance" "$rc" 0
 
+# ---- guards of the nvrm provider (negative tests) -------------------------
+# The library sources are compiled into the program: the enumeration over the
+# limit is refused and keeps no count.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
+    -I"$T" "$T/nvrm_guard_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c \
+    -lthr -o "$W/bin/nvrm_guard_test" >"$W/build-guard.log" 2>&1
+rc=$?
+expect_rc "nvrm_guard_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-guard.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "the enumeration over the device limit is refused and keeps no count" \
+	    env CUDA_NATIVE_BACKEND=nvrm "$W/bin/nvrm_guard_test" enumerate
+fi
+
 printf 'SUMMARY: %d checks passed, %d failed' "$PASS" "$FAIL"
 if [ "$SKIP" -gt 0 ]; then
 	printf ', %d skipped' "$SKIP"

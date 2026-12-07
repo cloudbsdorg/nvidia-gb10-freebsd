@@ -86,7 +86,7 @@ CUresult
 cuda_nvrm_provider_enumerate(unsigned *count)
 {
 	char error[256];
-	unsigned i;
+	unsigned i, reported;
 	int rc;
 
 	if (count == NULL)
@@ -105,13 +105,16 @@ cuda_nvrm_provider_enumerate(unsigned *count)
 			return (CUDA_ERROR_NOT_SUPPORTED);
 		}
 	}
-	cuda_nvrm_state.count = cuda_nvrm_calls.device_count(
-	    cuda_nvrm_state.ctx);
-	if (cuda_nvrm_state.count > NVRM_MAX_GPUS) {
+	reported = cuda_nvrm_calls.device_count(cuda_nvrm_state.ctx);
+	if (reported > NVRM_MAX_GPUS) {
+		/* The count is checked before it is kept: the device lookups
+		 * trust the kept count, so a refused enumeration keeps none. */
+		cuda_nvrm_state.count = 0;
 		cuda_reason_set("the resource manager reported more devices "
 		    "than the provider can hold");
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
+	cuda_nvrm_state.count = reported;
 	for (i = 0; i < cuda_nvrm_state.count; i++)
 		cuda_nvrm_state.device[i] = cuda_nvrm_calls.device_get(
 		    cuda_nvrm_state.ctx, i);
