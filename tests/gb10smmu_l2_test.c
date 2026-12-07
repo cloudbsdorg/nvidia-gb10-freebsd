@@ -9,7 +9,7 @@
  * page below the SMMU's output limit exists.  l2_get() has to turn that
  * into ENOMEM and leave the first-level entry alone; a NULL table that
  * reaches the stage-2 walk is a kernel fault.  The code under test is the
- * module's own l2_get(), taken out of src/gb10-smmu/gb10smmu.c into
+ * module's own l2_get(), taken out of driver/platform/nvidia/gb10/smmu/gb10smmu_*.c into
  * gb10smmu_l2_case.inc beside this file.
  */
 #include <errno.h>

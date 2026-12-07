@@ -99,7 +99,7 @@ helper_problems() {
 	cc -std=gnu11 -w -I "$T/hh" -I "$T/inc" -I "$PRISTINE/common/inc" -o "$T/hh/p" "$T/probe.c" > "$T/hh/b.out" 2>&1 || { echo "the probe does not build: $(head -2 "$T/hh/b.out" | tr '\n' ' ')"; return; }
 	"$T/hh/p" > "$T/hh/r.out" 2>&1 || echo "the helper is wrong: $(head -3 "$T/hh/r.out" | tr '\n' ' ')"
 }
-HDR=$REPO/src/nvidia-drm-seat/nv_drm_seat_scanout.h
+HDR=$REPO/driver/core/seat/nv_drm_seat_scanout.h
 out=$(helper_problems "$HDR")
 [ -z "$out" ] && ok "the helper refuses exactly the marked buffers the seat refuses" || { echo "$out"; bad "the helper is wrong"; }
 

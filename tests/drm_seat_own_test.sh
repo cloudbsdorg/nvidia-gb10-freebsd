@@ -71,7 +71,7 @@ stage() {
 	PATCH_FUZZ=0 apply_series_files "$REPO/patches/freebsd" "$_d/tree" common/inc/nvkms-kapi.h ||
 	    { echo "FAIL the KAPI header patch does not apply"; exit 1; }
 	cp "$_d/tree/common/inc/nvkms-kapi.h" "$_d/inc/nvkms-kapi.h"
-	cp "$REPO/src/nvidia-drm-seat/nv_drm_seat.h" "$_d/inc/nv_drm_seat.h"
+	cp "$REPO/driver/core/seat/nv_drm_seat.h" "$_d/inc/nv_drm_seat.h"
 	printf '#include <drm.h>\n' > "$_d/inc/drm/drm.h"
 }
 

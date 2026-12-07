@@ -20,7 +20,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-SOURCE=$REPO/src/gb10-version/nv_version_sysctl.c
+SOURCE=$REPO/driver/core/version/nv_version_sysctl.c
 FAKE=$TESTSDIR/version_sysctl
 TESTC=$FAKE/version_sysctl_test.c
 VERSION_HEADER=$REPO/lib/libnvrm/include/nvrm
@@ -45,13 +45,13 @@ build_variant() {
 	fi
 	# shellcheck disable=SC2086
 	if ! "$CC" -std=c99 -Wall -Werror $_defs \
-	    -I"$FAKE" -I"$REPO/src/gb10-version" -I"$VERSION_HEADER" \
+	    -I"$FAKE" -I"$REPO/driver/core/version" -I"$VERSION_HEADER" \
 	    -c "$_source" -o "$_output.src.o"; then
 		return 2
 	fi
 	# shellcheck disable=SC2086
 	if ! "$CC" -std=gnu99 -Wall -Werror $_defs $_relax \
-	    -I"$FAKE" -I"$REPO/src/gb10-version" -I"$VERSION_HEADER" \
+	    -I"$FAKE" -I"$REPO/driver/core/version" -I"$VERSION_HEADER" \
 	    -c "$TESTC" -o "$_output.test.o"; then
 		return 2
 	fi

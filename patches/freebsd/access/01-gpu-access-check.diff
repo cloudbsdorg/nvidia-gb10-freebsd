@@ -7,10 +7,10 @@
 +# Our own BSD-licensed GPU access check and wired memory accounting
 +# (Track #2374 and #2376), copied here by scripts/prepare-tree.sh.
 +SRCS+=		nvga_glue.c
-+# The kernel's RACCT option (scripts/build-shim.sh passes GB10_RACCT=yes
++# The kernel's RACCT option (scripts/build-shim.sh passes NVGA_RACCT=yes
 +# when the kernel has it): without -DRACCT <sys/racct.h> makes the racct
 +# calls inline no-ops and rctl(8) never sees the GPU's memory.
-+.if defined(GB10_RACCT) && ${GB10_RACCT} == "yes"
++.if defined(NVGA_RACCT) && ${NVGA_RACCT} == "yes"
 +CFLAGS+=	-DRACCT
 +.endif
  SRCS+=		acpi_if.h bus_if.h device_if.h opt_acpi.h pci_if.h vnode_if.h
@@ -23,7 +23,7 @@
  #include "nv-firmware.h"
  #include "nv-uvm-interface.h"	/* UVM top half, suspend/resume hooks (gb10) */
 +#include "nvga_glue.h"		/* GPU access check, wired memory accounting (gb10) */
- #include "gb10_pageimport.h"	/* cross-GPU import core, docs/PRIME-IMPORT.md */
+ #include "nv_pageimport.h"	/* cross-GPU import core, docs/PRIME-IMPORT.md */
  
  #include <sys/consio.h>
 @@ -497,6 +498,12 @@
@@ -131,7 +131,7 @@
 +    /*
 +     * Track #2374: the RM asks whether it may use this GPU.  The answer is
 +     * the right of the calling credential to use that GPU, decided per
-+     * credential and per jail (src/gb10-gpu-access/nvga_glue.h).  The
++     * credential and per jail (driver/core/gpu-access/nvga_glue.h).  The
 +     * control device is not a GPU: it is the only state that is allowed
 +     * without a unit.  Any other state that names no device, or a device
 +     * with no unit, is refused: the answer fails closed.

@@ -171,7 +171,7 @@ in its fix. For a missing kernel change, see [`kernel-patches/README.md`](kernel
 `make preflight` also says, for each NVIDIA display device, whether the driver will take it
 (it attaches to GA10x (RTX 30) and later only): with `nvidia.ko` loaded the answer is the kernel's (attached,
 or refused with its message), otherwise it comes from the chip name `pciconf -lv` gives and the
-architecture table in `src/gb10-archfloor/nv_arch_floor.h`. A GM10x, GM20x, GP10x, GV10x, GV11x
+architecture table in `driver/core/archfloor/nv_arch_floor.h`. A GM10x, GM20x, GP10x, GV10x, GV11x
 or TU10x card below the floor prints `present, below the supported floor: ...`; an older card
 (one the table has no row for) has no name in it and prints `present, support unknown: ...` until
 `nvidia.ko` has probed it, and the kernel then refuses it as below the floor. It is never a
@@ -330,7 +330,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | CUDA, native | in progress: full compile and link work with stubs; every launch through the link-only stub returns `cudaErrorNotSupported` (801), while the native `libcudart` launches through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
-| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](src/nvidia-drm-render/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
+| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
 5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
@@ -440,7 +440,7 @@ from the ACPI MCFG table and reports the decision in `hw.nvidia.altra_device_wc_
 On x86 NVIDIA's driver picks a PAT type for each mapping, and the BAR's MTRR keeps register
 pages uncached whatever the driver asks for. arm64 has no MTRRs: the attribute in the page
 table is the only one, so a wrong choice reaches the hardware. The policy for a physical range
-lives in [`src/gb10-memattr/gb10_memattr.h`](src/gb10-memattr/gb10_memattr.h). Both mapping
+lives in [`driver/core/memattr/nv_memattr.h`](driver/core/memattr/nv_memattr.h). Both mapping
 paths in `nvidia.ko` use it: kernel mappings (`os_map_kernel_space`) and the device mappings
 that user clients `mmap` (`nvidia_mmap_dev_single`).
 
@@ -658,7 +658,7 @@ The chip families and the chips they cover:
 | GB10x | GB100 | the B200 |
 | GB20x | GB200, GB206 | the RTX 50 series |
 
-The table is the one in `src/gb10-archfloor/nv_arch_floor.h`; `nvrm-info` publishes the same
+The table is the one in `driver/core/archfloor/nv_arch_floor.h`; `nvrm-info` publishes the same
 names for the family of a GPU, so the two can be compared as they are.
 
 `hw.nvidia.flagged` has one line per flagged GPU (refused, or below the floor and only
@@ -790,7 +790,7 @@ the credential the display was granted to (-1 when there is none), and `seat_pol
 the policy. `nvidia(4)` has the section.
 
 **Tests.** `tests/seat_policy_test.sh` compiles the real glue
-(`src/gb10-seat/nv_seat_glue.h` and the pure policy `src/gb10-seat/nv_seat_policy.h`) in
+(`driver/core/seat/nv_seat_glue.h` and the pure policy `driver/core/seat/nv_seat_policy.h`) in
 userland against fakes of the kernel and drives the three states of a seat (before a
 session, during one, after it), with mutants that must fail.
 `tests/seat_owner_patch_test.sh` applies the patches to the pinned sources and holds
@@ -853,7 +853,7 @@ few lines a second.
 **A jail with one GPU.** The jail's own `devfs.rules` decides which nodes
 the jail can see; the grant decides which of those GPUs it may attach. The
 two are independent, so a jail that sees only the node of GPU 0 still cannot
-attach GPU 1 unless it was granted it. `devd/nvidia_gb10.rules` holds a
+attach GPU 1 unless it was granted it. `driver/platform/nvidia/gb10/devd/nvidia_gb10.rules` holds a
 ruleset that gives a jail the control node and one GPU:
 
 ```
@@ -916,7 +916,7 @@ on hardware has not yet told which allocations those are.
 CUDA needs `nvidia-uvm.ko`, a separate kernel module that is a client of the resource
 manager (RM) inside `nvidia.ko`. NVIDIA's FreeBSD OS layer does not export the kernel
 interface that module needs, although the open RM core already contains the implementation
-("gpu-ops"). `src/gb10-uvm/nv-uvm-interface.[ch]`, built into `nvidia.ko`, adds it:
+("gpu-ops"). `driver/core/uvm-interface/nv-uvm-interface.[ch]`, built into `nvidia.ko`, adds it:
 
 - the `nvUvmInterface*` entry points, each a wrapper that allocates an RM stack and calls
   the matching gpu-ops function of the core; `nvidia.ko` exports them
@@ -1048,21 +1048,21 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `patches/freebsd/` | the patch series on NVIDIA's FreeBSD OS layer: `series` lists `<domain>/NN-<what>.diff` in the order they apply; platform-specific diffs sit under `platform/<name>/` |
 | `patches/ogkm/` | patches to the open-gpu-kernel-modules build for FreeBSD aarch64 |
 | `kernel-patches/` | patches to the FreeBSD kernel itself (the platform quirk registry and the Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
-| `src/gb10-stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
-| `src/gb10-memattr/` | the memory-type policy for kernel mappings on arm64 |
-| `src/gb10-linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
-| `src/gb10-smmu/` | `gb10smmu.ko`, the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
+| `driver/platform/nvidia/gb10/stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
+| `driver/core/memattr/` | the memory-type policy for kernel mappings on arm64 |
+| `driver/core/linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
+| `driver/platform/nvidia/gb10/smmu/` | `gb10smmu.ko` (gb10smmu_main.c and its concern files), the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
 | `rc.d/nvidia_linux` | loads the providers when the Linuxulator is configured |
-| `src/nvidia-drm-render/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
+| `driver/core/render-uapi/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
 | `man/` | `nvidia_drm_render(4)`, the manual page of that interface; `nvidia(4)` and `nvidia_linux(4)`, the native driver and its Linux providers |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`RENDER-UAPI.md`](docs/RENDER-UAPI.md), the full semantics of the render uAPI |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip |
 | `src/vt-share/`, `src/nvidia-console/` | console sharing ([design](docs/CONSOLE-SHARING.md)): `vt_share.ko` is a vendor-neutral vt(4) backend that draws the console on every registered output ([vt_share(4)](man/vt_share.4); status JSON schema `schema/vt-share-status-1.schema.json`), `nvidia_console.ko` lights the heads of every NVIDIA GPU through the NVKMS KAPI and registers them with it ([nvidia_console(4)](man/nvidia_console.4)). `scripts/build-console.sh` builds both with the base LLD (`make build` runs it; they are built and checked, never loaded and not installed). Every knob has a `<knob>_values` entry |
-| `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
-| `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
-| `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
-| `src/nvidia-drm-seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `drm_seat_probe`) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
+| `driver/core/pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
+| `driver/core/seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
+| `driver/core/seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `drm_seat_probe`) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
 | `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
+| `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
@@ -1076,7 +1076,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 **What and why.** The RM resolves a client handle with kernel privilege and never asks who
 is calling, and handles are predictable (`0xC1D00000` is the first client of a boot). So
 `nvidia.ko` records which open `/dev/nvidiactl` file each client was allocated on
-(`src/gb10-client-owner/nv_client_owner.h`, hooked into `nvidia_handle_ioctl` and
+(`driver/core/client-owner/nv_client_owner.h`, hooked into `nvidia_handle_ioctl` and
 `nvidia_close_ctl` by `patches/freebsd/owner/01-client-owner.diff`) and exports two
 functions for `nvidia-uvm.ko` (the clean-room UVM driver, uvm-bsd):
 
@@ -1144,7 +1144,7 @@ unrecorded is in flight), any control file may free it and the RM decides: if th
 loses that client. `nvUvmInterfaceClientHold` must be called from a sleepable context with
 no RM lock held, never from an RM callback; the same goes for `nvUvmInterfaceClientRelease`.
 
-**Tests.** `tests/client_owner_glue_test.sh` compiles the real glue (`src/gb10-client-owner/nvco_glue.h`)
+**Tests.** `tests/client_owner_glue_test.sh` compiles the real glue (`driver/core/client-owner/nvco_glue.h`)
 against fakes of the kernel and runs it, with mutants that must fail. `tests/client_owner_test.sh` reads `GB10_WORK` (a directory with `sources/` holding the
 pinned open-gpu-kernel-modules 580.178.04 checkout and the NVIDIA FreeBSD tarball) and `TMPDIR`;
 without them the layout and prepare-tree checks are skipped (a failure under `CI` or
@@ -1187,7 +1187,7 @@ module metadata, the imports and the fuzz 0 patch apply; see `nvidia_linux(4)` a
 
 Our scripts, patches and sources are BSD-3-Clause (see [`LICENSE`](LICENSE)). NVIDIA's code,
 fetched at build time, keeps NVIDIA's licences: MIT for open-gpu-kernel-modules, NVIDIA's own
-licence for the FreeBSD driver package and the firmware. `src/nvidia-drm-render/nvidia-drm-render.h`
+licence for the FreeBSD driver package and the firmware. `driver/core/render-uapi/nvidia-drm-render.h`
 is MIT, because its layouts follow Mesa's MIT nouveau uAPI header and it is meant to be included by
 NVIDIA's MIT nvidia-drm sources and by Mesa. Provenance: [`PROVENANCE.md`](PROVENANCE.md).
 

@@ -5,7 +5,7 @@
 # gpu_access_test.sh - Track #2374 and #2376: the behaviour of the REAL
 # GPU access check and of the REAL wired memory accounting.
 #
-# src/gb10-gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)
+# driver/core/gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)
 # and nvga_glue.c (the kernel glue) are compiled in userland against fakes
 # of the kernel (tests/data/nvga_fakes.h) and run: a user without access
 # cannot attach a GPU, a jail with only one GPU cannot attach another one,
@@ -31,8 +31,13 @@ trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 . "$TESTSDIR/pins_lib.sh"
 rc=0
 
-SRC=$REPO/src/gb10-gpu-access
+SRC=$REPO/driver/core/gpu-access
 HARNESS=$REPO/tests/data/gpu_access_harness.c
+# The glue is one translation unit made of parts (nvga_*.inc, included by
+# nvga_glue.c); the harness and the mutants work on the text with the parts
+# put back in place.
+FLAT=$T/nvga_glue_flat.c
+awk -v dir="$SRC" '/^#include "nvga_[a-z]*\.inc"$/ { f = $2; gsub(/"/, "", f); while ((getline l < (dir "/" f)) > 0) print l; close(dir "/" f); next } { print }' "$SRC/nvga_glue.c" > "$FLAT"
 SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed gate fdpass jailreuse maxclients"
 
 # run_harness <glue source> <policy header>: compile and run every scenario;
@@ -52,7 +57,7 @@ run_harness() {
 	return 0
 }
 
-if run_harness "$SRC/nvga_glue.c" "$SRC/nvga_policy.h"; then
+if run_harness "$FLAT" "$SRC/nvga_policy.h"; then
 	echo "ok   the real policy and glue pass every scenario"
 else
 	cat "$T/b/out" 2>/dev/null || true
@@ -62,8 +67,8 @@ fi
 
 # a mutant of the glue: sed on nvga_glue.c
 mutant() {	# mutant <name> <sed expression>
-	sed -e "$2" "$SRC/nvga_glue.c" > "$T/mut.c"
-	if cmp -s "$SRC/nvga_glue.c" "$T/mut.c"; then
+	sed -e "$2" "$FLAT" > "$T/mut.c"
+	if cmp -s "$FLAT" "$T/mut.c"; then
 		echo "FAIL mutant $1 changed nothing"; rc=1; return
 	fi
 	run_harness "$T/mut.c" "$SRC/nvga_policy.h" && r=0 || r=$?
@@ -80,7 +85,7 @@ pmutant() {	# pmutant <name> <sed expression>
 	if cmp -s "$SRC/nvga_policy.h" "$T/mut.policy"; then
 		echo "FAIL policy mutant $1 changed nothing"; rc=1; return
 	fi
-	run_harness "$SRC/nvga_glue.c" "$T/mut.policy" && r=0 || r=$?
+	run_harness "$FLAT" "$T/mut.policy" && r=0 || r=$?
 	case $r in
 	1) echo "ok   policy mutant $1 is red" ;;
 	2) echo "FAIL policy mutant $1 did not build: $(head -3 "$T/b/out" | tr '\n' ' ')"; rc=1 ;;
@@ -474,7 +479,7 @@ grep -q '^skip' "$TESTSDIR/gpu_access_racct_test.sh" || grep -q 'echo "skip' "$T
 	echo "FAIL the racct test does not say 'skip' when it skips"; rc=1; }
 
 # the glue itself: no disabled-code form
-for f in "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$SRC/nvga_glue.c" \
+for f in "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc \
     "$SRC/nvga_nodes.h"; do
 	pin_strip "$f" > "$T/g.stripped"
 	g=$(cat "$T/g.stripped")

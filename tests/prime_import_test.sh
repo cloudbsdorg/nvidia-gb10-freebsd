@@ -20,7 +20,7 @@
 #       the RM took the array, by looking at the descriptor the RM clears
 #       (the rule RmCreateOsDescriptor() in the RM uses);
 #  nvidia-drm (patches/freebsd/display/03-drm-os-layer.diff)
-#   D1  the import converts the scatter list (gb10_pi_fill) before it wires
+#   D1  the import converts the scatter list (nvpi_fill) before it wires
 #       (nv_import_pages) and before it calls the KAPI, tries the RM's own
 #       dma-buf import first, gives the array back (nv_unimport_pages) when
 #       the RM did not take it, refuses an nvidia-modeset.ko without the new
@@ -32,24 +32,24 @@
 #       that has none; whenever the pages were imported the export goes
 #       through the SGT path (a reference on the GEM object), never straight
 #       from the page-array handle (no reference on the exporter);
-#   D4  the exporter's dma-buf is held (gb10_pi_life_take) when the pages
+#   D4  the exporter's dma-buf is held (nvpi_life_take) when the pages
 #       are imported and dropped last, after the RM handle, the attachment
 #       and the page array; the KAPI is called with size - 1, not size
 #       (the RM rounds the limit up: one page past the array);
 #   D5  the screening and the OS layer's re-check are the same function,
-#       gb10_pi_page_claimable (one place decides what may be imported);
+#       nvpi_page_claimable (one place decides what may be imported);
 #  OS layer (patches/freebsd/core/01-os-layer.diff)
-#   O1  nv_import_pages() (in src/gb10-pageimport/gb10_pageimport_os.c, our
+#   O1  nv_import_pages() (in driver/core/pageimport/nv_pageimport_os.c, our
 #       BSD file, not in NVIDIA's proprietary nvidia_subr.c) allocates with
-#       os_alloc_mem(), checks the count with gb10_pi_array_ok(), wires
+#       os_alloc_mem(), checks the count with nvpi_array_ok(), wires
 #       through the core, and frees the array when the wiring fails;
 #       nv_unimport_pages() unwires and frees;
 #   O2  the unwire the OS layer does is the one the RM's teardown does
 #       (vm_page_unwire(..., PQ_ACTIVE), as os_unlock_user_pages()), the
 #       wire is vm_page_wire() with the page busied (vm_page_tryxbusy,
-#       vm_page_xunbusy) and re-checked by gb10_pi_page_claimable(); the
-#       dirty step of os_unlock_user_pages() is gb10_pi_os_dirty(), which
-#       busies the page and dirties it only as gb10_pi_dirty_action() says
+#       vm_page_xunbusy) and re-checked by nvpi_page_claimable(); the
+#       dirty step of os_unlock_user_pages() is nvpi_os_dirty(), which
+#       busies the page and dirties it only as nvpi_dirty_action() says
 #       (vm_page_all_valid at the dirty site) and counts a refusal in a
 #       read-only sysctl; no NVIDIA file carries our logic;
 #   O3  nv_register_sgt() is not a stub that returns success: it registers
@@ -161,7 +161,7 @@ DMABUFH=nvidia-drm/nvidia-drm-gem-dma-buf.h
 LKPI=nvidia-drm/nvidia-drm-freebsd-lkpi.c
 DRV=nvidia-drm/nvidia-drm-drv.c
 SUBR=nvidia/nvidia_subr.c
-OSF=nvidia/gb10_pageimport_os.c
+OSF=nvidia/nv_pageimport_os.c
 OSC=nvidia/nvidia_os.c
 MKF=nvidia/Makefile
 OSMEM=src/nvidia/arch/nvalloc/unix/src/osmemdesc.c
@@ -179,7 +179,7 @@ make_tree() {
 	for _f in $DMABUF $DMABUFH $LKPI $DRV $SUBR $OSC $MKF; do cp "$PRISTINE/$_f" "$_d/$_f" || return 1; done
 	for _f in $OSMEM $KAPIC; do cp "$OGKMSRC/$_f" "$_d/ogkm/$_f" || return 1; done
 	[ "$2" -eq 1 ] || return 0
-	cp "$repo/src/gb10-pageimport/gb10_pageimport_os.c" "$_d/nvidia/gb10_pageimport_os.c" || return 1
+	cp "$repo/driver/core/pageimport/nv_pageimport_os.c" "$_d/nvidia/nv_pageimport_os.c" || return 1
 	. "$repo/tests/patch_lib.sh"
 	_fb=$repo/patches/freebsd
 	# the three diffs of the series that carry these files, in series order
@@ -467,10 +467,10 @@ check_tree() {
 	before "$TMPD/ip.c" 'getSystemMemoryHandleFromPageArray[[:space:]]*==[[:space:]]*NULL' 'nv_import_pages(' || {
 		echo "D1: an nvidia-modeset.ko without the page-array entry is not refused before the pages are wired"; return; }
 	grep -Eq 'extern[^;]*nv_(un)?import_pages' "$_t/$DMABUF" && { echo "D1: nvidia-drm declares nv_import_pages itself instead of using the shared header"; return; }
-	before "$TMPD/ip.c" 'gb10_pi_fill(' 'nv_import_pages(' || { echo "D1: the pages are wired before the scatter list is checked"; return; }
+	before "$TMPD/ip.c" 'nvpi_fill(' 'nv_import_pages(' || { echo "D1: the pages are wired before the scatter list is checked"; return; }
 	before "$TMPD/ip.c" 'nv_import_pages(' 'getSystemMemoryHandleFromPageArray(' || { echo "D1: the KAPI is called before the pages are wired"; return; }
-	grep -q 'GB10_PI_DESC_MAGIC' "$TMPD/ip.c" || { echo "D1: the descriptor for the export is not set up"; return; }
-	grep -q 'gb10_pi_str(' "$TMPD/ip.c" || { echo "D1: a refusal does not say why"; return; }
+	grep -q 'NVPI_DESC_MAGIC' "$TMPD/ip.c" || { echo "D1: the descriptor for the export is not set up"; return; }
+	grep -q 'nvpi_str(' "$TMPD/ip.c" || { echo "D1: a refusal does not say why"; return; }
 	grep -q 'NV_DRM_DEV_LOG_ERR' "$TMPD/ip.c" || { echo "D1: a refusal is not logged"; return; }
 	before "$TMPD/ip.c" 'getSystemMemoryHandleFromPageArray(' 'nv_unimport_pages(' || {
 		echo "D1: the array is not given back when the RM did not take it"; return; }
@@ -482,15 +482,15 @@ check_tree() {
 	tr '\n' ' ' < "$TMPD/ip.c" > "$TMPD/ipflat.c"
 	grep -Eq 'getSystemMemoryHandleFromPageArray\([^;]*[[:space:],]size[[:space:]]*-[[:space:]]*1[[:space:]]*,' "$TMPD/ipflat.c" || {
 		echo "D4: the KAPI limit is not size - 1 (the RM would read one page past the array)"; return; }
-	grep -q 'gb10_pi_life_take(' "$TMPD/ip.c" || { echo "D4: the exporter's dma-buf is not held when the pages are imported"; return; }
-	grep -q 'gb10_pi_page_claimable(' "$TMPD/dp.c" || { echo "D5: nvidia-drm does not use the shared page check"; return; }
+	grep -q 'nvpi_life_take(' "$TMPD/ip.c" || { echo "D4: the exporter's dma-buf is not held when the pages are imported"; return; }
+	grep -q 'nvpi_page_claimable(' "$TMPD/dp.c" || { echo "D5: nvidia-drm does not use the shared page check"; return; }
 	# D2
 	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_free "$TMPD/fr.c" || { echo "D2: no free function"; return; }
 	before "$TMPD/fr.c" 'nvKms->freeMemory(' 'drm_prime_gem_destroy(' || { echo "D2: the GEM object is destroyed before the RM handle is freed"; return; }
 	before "$TMPD/fr.c" 'drm_prime_gem_destroy(' 'nv_drm_free(nv_dma_buf->pages)' || { echo "D2: the retained page array is not freed after the GEM object"; return; }
-	before "$TMPD/fr.c" 'nv_drm_free(nv_dma_buf->pages)' 'gb10_pi_life_drop(' || { echo "D4: the exporter's dma-buf is dropped before the pages are released"; return; }
-	before "$TMPD/fr.c" 'nvKms->freeMemory(' 'gb10_pi_life_drop(' || { echo "D4: the exporter's dma-buf is dropped before the RM handle is freed"; return; }
-	before "$TMPD/fr.c" 'gb10_pi_life_drop(' 'nv_drm_free(nv_dma_buf);' || { echo "D4: the exporter's dma-buf is not dropped as the last step"; return; }
+	before "$TMPD/fr.c" 'nv_drm_free(nv_dma_buf->pages)' 'nvpi_life_drop(' || { echo "D4: the exporter's dma-buf is dropped before the pages are released"; return; }
+	before "$TMPD/fr.c" 'nvKms->freeMemory(' 'nvpi_life_drop(' || { echo "D4: the exporter's dma-buf is dropped before the RM handle is freed"; return; }
+	before "$TMPD/fr.c" 'nvpi_life_drop(' 'nv_drm_free(nv_dma_buf);' || { echo "D4: the exporter's dma-buf is not dropped as the last step"; return; }
 	# D3
 	body "$_t/$DMABUF" nv_drm_gem_export_dmabuf_memory_ioctl "$TMPD/ex.c" || { echo "D3: no export ioctl"; return; }
 	grep -Fq '&nv_dma_buf->pi_desc' "$TMPD/ex.c" || { echo "D3: the export is not served from the retained descriptor"; return; }
@@ -504,14 +504,14 @@ check_tree() {
 		echo "D3: the export prefers the page-array handle over the SGT one"; return; }
 	# O1
 	body "$_t/$OSF" nv_import_pages "$TMPD/ni.c" || { echo "O1: no nv_import_pages in $OSF"; return; }
-	grep -q 'gb10_pi_array_ok(' "$TMPD/ni.c" || { echo "O1: nv_import_pages does not check the page count with gb10_pi_array_ok"; return; }
-	before "$TMPD/ni.c" 'os_alloc_mem(' 'gb10_pi_wire(' || { echo "O1: the array is not allocated with os_alloc_mem before the wiring"; return; }
-	before "$TMPD/ni.c" 'gb10_pi_wire(' 'os_free_mem(' || { echo "O1: a failed wiring does not free the array"; return; }
+	grep -q 'nvpi_array_ok(' "$TMPD/ni.c" || { echo "O1: nv_import_pages does not check the page count with nvpi_array_ok"; return; }
+	before "$TMPD/ni.c" 'os_alloc_mem(' 'nvpi_wire(' || { echo "O1: the array is not allocated with os_alloc_mem before the wiring"; return; }
+	before "$TMPD/ni.c" 'nvpi_wire(' 'os_free_mem(' || { echo "O1: a failed wiring does not free the array"; return; }
 	grep -q 'nv_pi_status(' "$TMPD/ni.c" || { echo "O1: the wiring result is not mapped by the one status function"; return; }
-	body "$_t/$OSF" nv_pi_status "$TMPD/st.c" && grep -q 'GB10_PI_PAGE_BUSY' "$TMPD/st.c" && grep -q 'NV_ERR_BUSY_RETRY' "$TMPD/st.c" || { echo "O1: a page the exporter holds busy is not reported as a retry"; return; }
-	grep -q 'GB10_PI_PAGE_CHANGED' "$TMPD/st.c" && ! grep -A1 'GB10_PI_PAGE_CHANGED' "$TMPD/st.c" | grep -q 'BUSY_RETRY' || { echo "O1: a page that changed for good is reported as a retry"; return; }
+	body "$_t/$OSF" nv_pi_status "$TMPD/st.c" && grep -q 'NVPI_PAGE_BUSY' "$TMPD/st.c" && grep -q 'NV_ERR_BUSY_RETRY' "$TMPD/st.c" || { echo "O1: a page the exporter holds busy is not reported as a retry"; return; }
+	grep -q 'NVPI_PAGE_CHANGED' "$TMPD/st.c" && ! grep -A1 'NVPI_PAGE_CHANGED' "$TMPD/st.c" | grep -q 'BUSY_RETRY' || { echo "O1: a page that changed for good is reported as a retry"; return; }
 	body "$_t/$OSF" nv_unimport_pages "$TMPD/nu.c" || { echo "O1: no nv_unimport_pages"; return; }
-	before "$TMPD/nu.c" 'gb10_pi_unwire(' 'os_free_mem(' || { echo "O1: nv_unimport_pages does not unwire and free"; return; }
+	before "$TMPD/nu.c" 'nvpi_unwire(' 'os_free_mem(' || { echo "O1: nv_unimport_pages does not unwire and free"; return; }
 	# O2: the wire path, in the bodies of its own operations
 	grep -Eq 'vm_page_unwire\(.*,[[:space:]]*PQ_ACTIVE\)' "$_t/$OSF" || { echo "O2: the unwire is not vm_page_unwire(..., PQ_ACTIVE)"; return; }
 	grep -Eq 'vm_page_unwire\(.*,[[:space:]]*PQ_ACTIVE\)' "$_t/$OSC" || { echo "O2: the RM's own unwire changed; revisit the parity"; return; }
@@ -521,23 +521,23 @@ check_tree() {
 	grep -Eq '\.try_busy[[:space:]]*=[[:space:]]*nv_busy_try' "$_t/$OSF" && grep -Eq '\.unbusy[[:space:]]*=[[:space:]]*nv_busy_release' "$_t/$OSF" || { echo "O2: the wire or dirty operations do not use the busy operations"; return; }
 	grep -c '\.try_busy[[:space:]]*=[[:space:]]*nv_busy_try' "$_t/$OSF" | grep -q '^2$' || { echo "O2: the wiring and the dirty step do not both busy through nv_busy_try"; return; }
 	body "$_t/$OSF" nv_pi_claimable "$TMPD/pa.c" || { echo "O2: no nv_pi_claimable"; return; }
-	grep -q 'gb10_pi_page_claimable(' "$TMPD/pa.c" && grep -q 'PG_FICTITIOUS' "$TMPD/pa.c" && grep -q 'object[[:space:]]*!=[[:space:]]*NULL' "$TMPD/pa.c" || {
+	grep -q 'nvpi_page_claimable(' "$TMPD/pa.c" && grep -q 'PG_FICTITIOUS' "$TMPD/pa.c" && grep -q 'object[[:space:]]*!=[[:space:]]*NULL' "$TMPD/pa.c" || {
 		echo "O2: the OS layer's re-check of a page is not the shared check with the fictitious and object tests"; return; }
-	grep -q 'object[[:space:]]*!=[[:space:]]*NULL\|gb10_pi_page_claimable' "$TMPD/dp.c" || {
+	grep -q 'object[[:space:]]*!=[[:space:]]*NULL\|nvpi_page_claimable' "$TMPD/dp.c" || {
 		echo "O2: a page that belongs to a VM object is not refused in nvidia-drm"; return; }
 	# the dirty step: in our file, decided by the core, every operation real
 	body "$_t/$OSC" os_unlock_user_pages "$TMPD/ou.c" || { echo "O2: no os_unlock_user_pages"; return; }
-	grep -q 'gb10_pi_os_dirty(' "$TMPD/ou.c" || { echo "O2: os_unlock_user_pages does not use the guarded dirty step (vm_page_dirty panics on a page that is not valid)"; return; }
+	grep -q 'nvpi_os_dirty(' "$TMPD/ou.c" || { echo "O2: os_unlock_user_pages does not use the guarded dirty step (vm_page_dirty panics on a page that is not valid)"; return; }
 	grep -q 'vm_page_dirty(' "$TMPD/ou.c" && { echo "O2: os_unlock_user_pages still calls vm_page_dirty() itself"; return; }
-	body "$_t/$OSF" nv_dirty_delay "$TMPD/d2.c" && grep -q 'DELAY(GB10_PI_DIRTY_SPIN_US)' "$TMPD/d2.c" || { echo "O2: the dirty step does not spin for a busy page with DELAY(GB10_PI_DIRTY_SPIN_US)"; return; }
+	body "$_t/$OSF" nv_dirty_delay "$TMPD/d2.c" && grep -q 'DELAY(NVPI_DIRTY_SPIN_US)' "$TMPD/d2.c" || { echo "O2: the dirty step does not spin for a busy page with DELAY(NVPI_DIRTY_SPIN_US)"; return; }
 	grep -q 'vm_page_busy_acquire(\|pause(\|THREAD_CAN_SLEEP\|msleep(' "$TMPD/d2.c" && { echo "O2: the dirty step sleeps in the RM's teardown, which may hold locks the sleep check does not see"; return; }
 	grep -Eq '\.delay[[:space:]]*=[[:space:]]*nv_dirty_delay' "$_t/$OSF" || { echo "O2: the dirty operations do not use nv_dirty_delay"; return; }
-	grep -Eq '^[[:space:]]+int[[:space:]]+dirty_spin[[:space:]]*=[[:space:]]*GB10_PI_DIRTY_SPIN_BUDGET;' "$TMPD/ou.c" && grep -q 'gb10_pi_os_dirty(user_pages\[i\],[[:space:]]*&dirty_spin)' "$TMPD/ou.c" || { echo "O2: the spin budget is not one per os_unlock_user_pages call, shared by all its pages"; return; }
+	grep -Eq '^[[:space:]]+int[[:space:]]+dirty_spin[[:space:]]*=[[:space:]]*NVPI_DIRTY_SPIN_BUDGET;' "$TMPD/ou.c" && grep -q 'nvpi_os_dirty(user_pages\[i\],[[:space:]]*&dirty_spin)' "$TMPD/ou.c" || { echo "O2: the spin budget is not one per os_unlock_user_pages call, shared by all its pages"; return; }
 	body "$_t/$OSF" nv_dirty_all_valid "$TMPD/d4.c" && grep -q 'vm_page_all_valid(' "$TMPD/d4.c" || { echo "O2: the validity is not asked with vm_page_all_valid"; return; }
 	body "$_t/$OSF" nv_dirty_dirty "$TMPD/d5.c" && grep -q 'vm_page_dirty(' "$TMPD/d5.c" || { echo "O2: the dirty step does not dirty"; return; }
-	body "$_t/$OSF" gb10_pi_os_dirty "$TMPD/od.c" || { echo "O2: no gb10_pi_os_dirty"; return; }
-	grep -q 'gb10_pi_dirty_page(' "$TMPD/od.c" || { echo "O2: the dirty decision is not the core's (gb10_pi_dirty_page)"; return; }
-	grep -q 'atomic_add_long(&gb10_pi_dirty_refused' "$TMPD/od.c" && grep -q 'atomic_add_long(&gb10_pi_dirty_busy_fallback' "$TMPD/od.c" || { echo "O2: a refusal or a busy fallback is not counted"; return; }
+	body "$_t/$OSF" nvpi_os_dirty "$TMPD/od.c" || { echo "O2: no nvpi_os_dirty"; return; }
+	grep -q 'nvpi_dirty_page(' "$TMPD/od.c" || { echo "O2: the dirty decision is not the core's (nvpi_dirty_page)"; return; }
+	grep -q 'atomic_add_long(&nvpi_dirty_refused' "$TMPD/od.c" && grep -q 'atomic_add_long(&nvpi_dirty_busy_fallback' "$TMPD/od.c" || { echo "O2: a refusal or a busy fallback is not counted"; return; }
 	grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_refused, CTLFLAG_RD' "$_t/$OSF" && grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_busy_fallback, CTLFLAG_RD' "$_t/$OSF" || { echo "O2: the counters are not read-only sysctls"; return; }
 	grep -Eq 'printf\([^;]*%p' "$TMPD/od.c" && { echo "O2: the tripwire prints a kernel pointer"; return; }
 	grep -q 'VM_PAGE_TO_PHYS' "$TMPD/od.c" && { echo "O2: the tripwire log line prints a physical address to an unprivileged reader of dmesg"; return; }
@@ -546,39 +546,39 @@ check_tree() {
 	grep -q 'ppsratecheck(' "$TMPD/od.c" || { echo "O2: the tripwire log is not rate limited"; return; }
 	# NVIDIA's proprietary files carry no logic of ours, only calls into our file
 	# only the lines our patch adds count: the file itself is full of NVIDIA's vm_page_ calls
-	diff "$PRISTINE/$SUBR" "$_t/$SUBR" | grep '^>' | grep -v 'gb10_pi_os_' | grep -Eq 'vm_page_|nv_pi_|gb10_pi_(import|release|register|unregister|wire|unwire)\(' && { echo "SRC: logic of ours sits in NVIDIA's proprietary nvidia_subr.c"; return; }
-	head -20 "$repo/src/gb10-pageimport/gb10_pageimport_os.c" | grep -q 'SPDX-License-Identifier: BSD-3-Clause' || { echo "SRC: the OS file lacks its BSD SPDX line"; return; }
+	diff "$PRISTINE/$SUBR" "$_t/$SUBR" | grep '^>' | grep -v 'nvpi_os_' | grep -Eq 'vm_page_|nv_pi_|nvpi_(import|release|register|unregister|wire|unwire)\(' && { echo "SRC: logic of ours sits in NVIDIA's proprietary nvidia_subr.c"; return; }
+	head -20 "$repo/driver/core/pageimport/nv_pageimport_os.c" | grep -q 'SPDX-License-Identifier: BSD-3-Clause' || { echo "SRC: the OS file lacks its BSD SPDX line"; return; }
 	# O3
 	body "$_t/$SUBR" nv_register_sgt "$TMPD/rs.c" || { echo "O3: no nv_register_sgt"; return; }
-	grep -q 'gb10_pi_os_register(' "$TMPD/rs.c" || { echo "O3: nv_register_sgt does not register (a stub that lies)"; return; }
-	grep -q 'NV_ERR_' "$TMPD/rs.c" && { echo "SRC: nv_register_sgt decides refusals itself instead of calling gb10_pi_os_register"; return; }
-	body "$_t/$OSF" gb10_pi_os_register "$TMPD/rg.c" || { echo "O3: no gb10_pi_os_register"; return; }
-	grep -q 'gb10_pi_register(' "$TMPD/rg.c" && grep -Eq '\*priv_data[[:space:]]*=[[:space:]]*import_sgt' "$TMPD/rg.c" || { echo "O3: the registration does not go through the core or sets no private data (the RM asserts on it)"; return; }
+	grep -q 'nvpi_os_register(' "$TMPD/rs.c" || { echo "O3: nv_register_sgt does not register (a stub that lies)"; return; }
+	grep -q 'NV_ERR_' "$TMPD/rs.c" && { echo "SRC: nv_register_sgt decides refusals itself instead of calling nvpi_os_register"; return; }
+	body "$_t/$OSF" nvpi_os_register "$TMPD/rg.c" || { echo "O3: no nvpi_os_register"; return; }
+	grep -q 'nvpi_register(' "$TMPD/rg.c" && grep -Eq '\*priv_data[[:space:]]*=[[:space:]]*import_sgt' "$TMPD/rg.c" || { echo "O3: the registration does not go through the core or sets no private data (the RM asserts on it)"; return; }
 	grep -q 'nv_pi_status(' "$TMPD/rg.c" || { echo "O3: the registration result is not mapped by the one status function"; return; }
 	grep -q 'printf(' "$TMPD/rg.c" "$TMPD/ni.c" && { echo "O3: an unprivileged caller can drive an unlimited log line from the wiring"; return; }
 	body "$_t/$OSF" nv_pi_rewire_ok "$TMPD/rw.c" && grep -q 'PG_FICTITIOUS' "$TMPD/rw.c" && grep -q 'vm_page_wired(' "$TMPD/rw.c" || { echo "O3: the second wiring of an imported buffer does not accept a wired page with an object (the exporter's mapping faults pages in)"; return; }
 	grep -q 'is_peer_mmio' "$TMPD/rg.c" || { echo "O3: the peer MMIO refusal is gone"; return; }
 	body "$_t/$SUBR" nv_unregister_sgt "$TMPD/us.c" || { echo "O3: no nv_unregister_sgt"; return; }
-	grep -q 'gb10_pi_os_unregister(' "$TMPD/us.c" || { echo "O3: nv_unregister_sgt does not call gb10_pi_os_unregister"; return; }
-	body "$_t/$OSF" gb10_pi_os_unregister "$TMPD/ug.c" || { echo "O3: no gb10_pi_os_unregister"; return; }
-	grep -q 'gb10_pi_unregister(' "$TMPD/ug.c" && grep -Eq '\*import_sgt[[:space:]]*=' "$TMPD/ug.c" && grep -Eq '\*import_priv[[:space:]]*=' "$TMPD/ug.c" || { echo "O3: gb10_pi_os_unregister does not unwire and hand back the descriptor and the owner"; return; }
+	grep -q 'nvpi_os_unregister(' "$TMPD/us.c" || { echo "O3: nv_unregister_sgt does not call nvpi_os_unregister"; return; }
+	body "$_t/$OSF" nvpi_os_unregister "$TMPD/ug.c" || { echo "O3: no nvpi_os_unregister"; return; }
+	grep -q 'nvpi_unregister(' "$TMPD/ug.c" && grep -Eq '\*import_sgt[[:space:]]*=' "$TMPD/ug.c" && grep -Eq '\*import_priv[[:space:]]*=' "$TMPD/ug.c" || { echo "O3: nvpi_os_unregister does not unwire and hand back the descriptor and the owner"; return; }
 	body "$_t/$SUBR" nv_dma_import_sgt "$TMPD/is.c" || { echo "O3: no nv_dma_import_sgt"; return; }
-	grep -q 'gb10_pi_os_import(' "$TMPD/is.c" || { echo "O3: nv_dma_import_sgt does not take the owner"; return; }
-	body "$_t/$OSF" gb10_pi_os_import "$TMPD/oi.c" && grep -q 'GB10_PI_CLOSING' "$TMPD/oi.c" && grep -q 'ppsratecheck(&gb10_pi_closing_lasttime' "$TMPD/oi.c" && grep -q 'printf(' "$TMPD/oi.c" || { echo "O3: a refused export (closed gate) is not logged, rate limited on its own"; return; }
-	grep -q 'gb10_pi_import(' "$TMPD/oi.c" || { echo "O3: gb10_pi_os_import does not take the owner through the core"; return; }
+	grep -q 'nvpi_os_import(' "$TMPD/is.c" || { echo "O3: nv_dma_import_sgt does not take the owner"; return; }
+	body "$_t/$OSF" nvpi_os_import "$TMPD/oi.c" && grep -q 'NVPI_CLOSING' "$TMPD/oi.c" && grep -q 'ppsratecheck(&nvpi_closing_lasttime' "$TMPD/oi.c" && grep -q 'printf(' "$TMPD/oi.c" || { echo "O3: a refused export (closed gate) is not logged, rate limited on its own"; return; }
+	grep -q 'nvpi_import(' "$TMPD/oi.c" || { echo "O3: nvpi_os_import does not take the owner through the core"; return; }
 	body "$_t/$SUBR" nv_dma_release_sgt "$TMPD/rl.c" || { echo "O3: no nv_dma_release_sgt"; return; }
-	grep -q 'gb10_pi_os_release(' "$TMPD/rl.c" || { echo "O3: nv_dma_release_sgt does not drop the owner"; return; }
-	body "$_t/$OSF" gb10_pi_os_release "$TMPD/or.c" && grep -q 'gb10_pi_release(' "$TMPD/or.c" || { echo "O3: gb10_pi_os_release does not drop the owner through the core"; return; }
+	grep -q 'nvpi_os_release(' "$TMPD/rl.c" || { echo "O3: nv_dma_release_sgt does not drop the owner"; return; }
+	body "$_t/$OSF" nvpi_os_release "$TMPD/or.c" && grep -q 'nvpi_release(' "$TMPD/or.c" || { echo "O3: nvpi_os_release does not drop the owner through the core"; return; }
 	# O4
 	grep -Eq '(^|[[:space:]])nv_import_pages([[:space:]\\]|$)' "$_t/$MKF" && grep -Eq '(^|[[:space:]])nv_unimport_pages([[:space:]\\]|$)' "$_t/$MKF" || {
 		echo "O4: nvidia.ko does not export nv_import_pages and nv_unimport_pages"; return; }
-	grep -Eq '^SRCS\+=[[:space:]]*gb10_pageimport_os\.c' "$_t/$MKF" || { echo "O4: the nvidia/Makefile does not build gb10_pageimport_os.c"; return; }
+	grep -Eq '^SRCS\+=[[:space:]]*nv_pageimport_os\.c' "$_t/$MKF" || { echo "O4: the nvidia/Makefile does not build nv_pageimport_os.c"; return; }
 	for _f in $SUBR $OSC $OSF; do
-		grep -q '"gb10_pageimport.h"' "$_t/$_f" || { echo "O4: $_f does not include the core header"; return; }
+		grep -q '"nv_pageimport.h"' "$_t/$_f" || { echo "O4: $_f does not include the core header"; return; }
 	done
-	grep -q 'gb10_pageimport.h' "$_t/$DMABUF" "$_t/$DMABUFH" || { echo "O4: nvidia-drm does not include the core header"; return; }
+	grep -q 'nv_pageimport.h' "$_t/$DMABUF" "$_t/$DMABUFH" || { echo "O4: nvidia-drm does not include the core header"; return; }
 	# no preprocessor line but #include may be added to the nvidia-drm sources by the patches: a #define of a name the
-	# glue checks rely on (a macro for gb10_pi_gate_quiesce, SI_ORDER_LAST, nv_drm_pi_quiesce) or an #if 0 copy of a
+	# glue checks rely on (a macro for nvpi_gate_quiesce, SI_ORDER_LAST, nv_drm_pi_quiesce) or an #if 0 copy of a
 	# function would defeat every check below, which read the text and compile the extracted functions
 	for _f in $DMABUF $DMABUFH $LKPI $DRV; do
 		[ -f "$PRISTINE/$_f" ] && [ -f "$_t/$_f" ] || { echo "D6: cannot compare $_f with the pristine source (a file is missing: $PRISTINE/$_f)"; return; }
@@ -598,23 +598,23 @@ check_tree() {
 	done
 	# the core header is part of what the checks read: its preprocessor lines are pinned to the list below, so a
 	# #define of a gate function under an #ifdef _KERNEL (which no kernel-less test would see) is caught
-	[ -f "$_t/_core/gb10_pageimport.h" ] || { echo "D6: no copy of the core header in the tree under test"; return; }
-	pp_lines "$_t/_core/gb10_pageimport.h" | grep -E '^[[:space:]]*(#|%:)' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' > "$TMPD/core-pp.txt"
+	[ -f "$_t/_core/nv_pageimport.h" ] || { echo "D6: no copy of the core header in the tree under test"; return; }
+	pp_lines "$_t/_core/nv_pageimport.h" | grep -E '^[[:space:]]*(#|%:)' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' > "$TMPD/core-pp.txt"
 	cat > "$TMPD/core-pp.want" <<'CORE_PP_END'
-#ifndef _GB10_PAGEIMPORT_H_
-#define _GB10_PAGEIMPORT_H_
+#ifndef _NV_PAGEIMPORT_H_
+#define _NV_PAGEIMPORT_H_
 #ifndef NULL
 #define NULL ((void *)0)
 #endif
-#define GB10_PI_MAX_BYTES (1ULL << 32)
-#define GB10_PI_STATUS_RETRY 3U
-#define GB10_PI_STATUS_REFUSED 0x56U
-#define GB10_PI_DESC_MAGIC 0x0000474232305049ULL
-#define GB10_PI_DIRTY_SPIN_BUDGET 100
-#define GB10_PI_DIRTY_SPIN_US 10
+#define NVPI_MAX_BYTES (1ULL << 32)
+#define NVPI_STATUS_RETRY 3U
+#define NVPI_STATUS_REFUSED 0x56U
+#define NVPI_DESC_MAGIC 0x0000474232305049ULL
+#define NVPI_DIRTY_SPIN_BUDGET 100
+#define NVPI_DIRTY_SPIN_US 10
 #endif
 CORE_PP_END
-	cmp -s "$TMPD/core-pp.txt" "$TMPD/core-pp.want" || { echo "D6: the preprocessor lines of gb10_pageimport.h are not the pinned list: $(diff "$TMPD/core-pp.want" "$TMPD/core-pp.txt" | head -2 | tr '\n' ' ')"; return; }
+	cmp -s "$TMPD/core-pp.txt" "$TMPD/core-pp.want" || { echo "D6: the preprocessor lines of nv_pageimport.h are not the pinned list: $(diff "$TMPD/core-pp.want" "$TMPD/core-pp.txt" | head -2 | tr '\n' ' ')"; return; }
 	# no trigraph in anything the patches add, in the OS file or in the core header: phase 1 would turn ??= into a
 	# # (a directive the checks above never saw) when the build asks for it.  The files built from the patches are
 	# compared with the pristine ones (what a patch adds, whatever the patch file is called), and the patch files
@@ -629,7 +629,7 @@ CORE_PP_END
 		[ "$_rc" -eq 0 ] || { echo "D6: cannot compare $_f with the pristine source for trigraphs (diff failed)"; return; }
 		[ -z "$_tri" ] || { echo "D6: the patches add a trigraph to $_f ($_tri)"; return; }
 	done
-	for _f in nvidia/gb10_pageimport_os.c _core/gb10_pageimport.h; do
+	for _f in nvidia/nv_pageimport_os.c _core/nv_pageimport.h; do
 		_tri=$(trigraph_added /dev/null "$_t/$_f"); _rc=$?
 		[ "$_rc" -eq 0 ] || { echo "D6: cannot read $_f for trigraphs (diff failed)"; return; }
 		[ -z "$_tri" ] || { echo "D6: $_f holds a trigraph ($_tri)"; return; }
@@ -664,7 +664,7 @@ $(cat "$@" | grep '^+')"
 	# reference, the device destroy and the pdev detach are counters.
 	_g="$TMPD/glue"; rm -rf "$_g"; mkdir -p "$_g"
 	strip_comments "$_t/$DMABUF" "$_g/dma-nocomment.c"
-	grep -E '^static (struct gb10_pi_gate __nv_drm_pi_gate;|DEFINE_SPINLOCK\(__nv_drm_pi_gate_lock\);)' "$_g/dma-nocomment.c" > "$_g/glue_decls.h"
+	grep -E '^static (struct nvpi_gate __nv_drm_pi_gate;|DEFINE_SPINLOCK\(__nv_drm_pi_gate_lock\);)' "$_g/dma-nocomment.c" > "$_g/glue_decls.h"
 	[ "$(wc -l < "$_g/glue_decls.h" | tr -d ' ')" = 2 ] || { echo "D6: the gate and its lock are not declared as the harness expects"; return; }
 	: > "$_g/glue_funcs.h"
 	# the list is "<file> <function>[|<return type line>]": the extractor starts at the line that holds the
@@ -678,7 +678,7 @@ $(cat "$@" | grep '^+')"
 		cat "$_g/one.c" >> "$_g/glue_funcs.h"
 		echo >> "$_g/glue_funcs.h"
 	done
-	cc -std=gnu11 -w -I"$repo/src/gb10-pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "D6: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
+	cc -std=gnu11 -w -I"$repo/driver/core/pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "D6: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
 	"$_g/harness" > "$_g/out.txt" 2>&1
 	_gf=$(grep '^FAIL' "$_g/out.txt" | head -1)
 	[ -z "$_gf" ] || { echo "D6 behaviour: ${_gf#FAIL }"; return; }
@@ -689,20 +689,20 @@ $(cat "$@" | grep '^+')"
 	case $_mid in *return*|*nv_drm_free\(nv_dma_buf\)*|*ERR_PTR*|*goto*) echo "D4: the GEM object is not created after every import result, so the exporter reference taken at import could leak"; return ;; esac
 	# the exporter reference is dropped in exactly one place, the free of the GEM object (comments stripped)
 	strip_comments "$_t/$DMABUF" "$TMPD/dmabuf-nocomment.c"
-	[ "$(grep -c 'gb10_pi_life_drop(' "$TMPD/dmabuf-nocomment.c")" -eq 1 ] || { echo "D4: gb10_pi_life_drop( does not appear exactly once in nvidia-drm-gem-dma-buf.c"; return; }
-	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_free "$TMPD/fr2.c" && grep -q 'gb10_pi_life_drop(' "$TMPD/fr2.c" || { echo "D4: the one gb10_pi_life_drop( is not in the free of the GEM object"; return; }
+	[ "$(grep -c 'nvpi_life_drop(' "$TMPD/dmabuf-nocomment.c")" -eq 1 ] || { echo "D4: nvpi_life_drop( does not appear exactly once in nvidia-drm-gem-dma-buf.c"; return; }
+	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_free "$TMPD/fr2.c" && grep -q 'nvpi_life_drop(' "$TMPD/fr2.c" || { echo "D4: the one nvpi_life_drop( is not in the free of the GEM object"; return; }
 	# D6: an RM file descriptor that holds an export calls back into this module: a gate refuses the unload while one is held
-	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_hold "$TMPD/h6.c" && grep -q 'spin_lock(&__nv_drm_pi_gate_lock)' "$TMPD/h6.c" && grep -q 'gb10_pi_gate_hold(&__nv_drm_pi_gate)' "$TMPD/h6.c" || { echo "D6: the hold the RM takes on an export does not go through the closing gate under its lock"; return; }
-	before "$TMPD/h6.c" 'gb10_pi_gate_hold(' 'drm_gem_object_get(' || { echo "D6: the GEM reference is taken before the gate agreed"; return; }
+	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_hold "$TMPD/h6.c" && grep -q 'spin_lock(&__nv_drm_pi_gate_lock)' "$TMPD/h6.c" && grep -q 'nvpi_gate_hold(&__nv_drm_pi_gate)' "$TMPD/h6.c" || { echo "D6: the hold the RM takes on an export does not go through the closing gate under its lock"; return; }
+	before "$TMPD/h6.c" 'nvpi_gate_hold(' 'drm_gem_object_get(' || { echo "D6: the GEM reference is taken before the gate agreed"; return; }
 	body "$_t/$DMABUF" __nv_drm_gem_dma_buf_pi_release "$TMPD/r6.c" && grep -q 'nv_drm_gem_object_unreference_unlocked(' "$TMPD/r6.c" || { echo "D6: no release"; return; }
 	grep -q 'gate_drop\|atomic_\|holds' "$TMPD/r6.c" && { echo "D6: this module counts the hold down itself: the core does it in nvidia.ko after the release has returned"; return; }
 	grep -Eq 'pi_desc\.gate[[:space:]]*=[[:space:]]*&__nv_drm_pi_gate;' "$_t/$DMABUF" || { echo "D6: the descriptor does not carry the gate, so the release is never counted down"; return; }
-	body "$_t/$DMABUF" nv_drm_pi_quiesce "$TMPD/q6.c" && grep -q 'spin_lock(' "$TMPD/q6.c" && grep -q 'gb10_pi_gate_quiesce(&__nv_drm_pi_gate)' "$TMPD/q6.c" && grep -q 'EBUSY' "$TMPD/q6.c" || { echo "D6: the quiesce is not the gate's, under the lock, answering EBUSY"; return; }
+	body "$_t/$DMABUF" nv_drm_pi_quiesce "$TMPD/q6.c" && grep -q 'spin_lock(' "$TMPD/q6.c" && grep -q 'nvpi_gate_quiesce(&__nv_drm_pi_gate)' "$TMPD/q6.c" && grep -q 'EBUSY' "$TMPD/q6.c" || { echo "D6: the quiesce is not the gate's, under the lock, answering EBUSY"; return; }
 	strip_comments "$TMPD/h6.c" "$TMPD/h6s.c"; strip_comments "$TMPD/q6.c" "$TMPD/q6s.c"
-	before "$TMPD/q6s.c" 'spin_lock(' 'gb10_pi_gate_quiesce(' && before "$TMPD/q6s.c" 'gb10_pi_gate_quiesce(' 'spin_unlock(' || { echo "D6: the quiesce does not decide between the lock and the unlock"; return; }
-	before "$TMPD/h6s.c" 'spin_lock(' 'gb10_pi_gate_hold(' && before "$TMPD/h6s.c" 'gb10_pi_gate_hold(' 'spin_unlock(' || { echo "D6: the hold does not decide between the lock and the unlock"; return; }
+	before "$TMPD/q6s.c" 'spin_lock(' 'nvpi_gate_quiesce(' && before "$TMPD/q6s.c" 'nvpi_gate_quiesce(' 'spin_unlock(' || { echo "D6: the quiesce does not decide between the lock and the unlock"; return; }
+	before "$TMPD/h6s.c" 'spin_lock(' 'nvpi_gate_hold(' && before "$TMPD/h6s.c" 'nvpi_gate_hold(' 'spin_unlock(' || { echo "D6: the hold does not decide between the lock and the unlock"; return; }
 	awk '/if \(rc != 0\) \{/ { on = 1; next } on && /\}/ { exit } on { gsub(/[[:space:]]/, ""); print }' "$TMPD/h6s.c" | tr -d '\n' | grep -qx 'returnrc;' || { echo "D6: a refused hold does more than return (a reference taken for an export that was refused leaks)"; return; }
-	body "$_t/$DMABUF" nv_drm_pi_keep "$TMPD/k6.c" && grep -q 'spin_lock(' "$TMPD/k6.c" && grep -q 'gb10_pi_gate_keep(&__nv_drm_pi_gate)' "$TMPD/k6.c" || { echo "D6: no way to mark the devices as kept, so a later unload is not refused for good"; return; }
+	body "$_t/$DMABUF" nv_drm_pi_keep "$TMPD/k6.c" && grep -q 'spin_lock(' "$TMPD/k6.c" && grep -q 'nvpi_gate_keep(&__nv_drm_pi_gate)' "$TMPD/k6.c" || { echo "D6: no way to mark the devices as kept, so a later unload is not refused for good"; return; }
 	grep -q 'nv_drm_pi_live_holds' "$_t/$DMABUFH" && grep -q 'nv_drm_pi_quiesce' "$_t/$DMABUFH" || { echo "D6: the gate functions are not declared for the other files of nvidia-drm"; return; }
 	strip_comments "$_t/$LKPI" "$TMPD/lkpi-nocomment.c"
 	tr '\n' ' ' < "$TMPD/lkpi-nocomment.c" > "$TMPD/lkpi-flat.c"
@@ -759,16 +759,16 @@ check_rm_rule() {
 }
 
 check_script() {
-	grep -q 'gb10_pageimport.h' "$repo/scripts/prepare-tree.sh" || {
-		echo "O5: scripts/prepare-tree.sh does not install gb10_pageimport.h"; return; }
-	grep -Eq 'common/inc/gb10_pageimport\.h' "$repo/scripts/prepare-tree.sh" || {
+	grep -q 'nv_pageimport.h' "$repo/scripts/prepare-tree.sh" || {
+		echo "O5: scripts/prepare-tree.sh does not install nv_pageimport.h"; return; }
+	grep -Eq 'common/inc/nv_pageimport\.h' "$repo/scripts/prepare-tree.sh" || {
 		echo "O5: the core header is not installed into common/inc, which both modules include"; return; }
 }
 
 # --- the patched sources must pass ---------------------------------------
 mkdir -p "$TMPD/good" "$TMPD/pristine"
 if r=$(make_tree "$TMPD/good" 1) && [ -z "$r" ]; then
-	mkdir -p "$TMPD/good/_core"; cp "$repo/src/gb10-pageimport/gb10_pageimport.h" "$TMPD/good/_core/"
+	mkdir -p "$TMPD/good/_core"; cp "$repo/driver/core/pageimport/nv_pageimport.h" "$TMPD/good/_core/"
 	r=$(check_tree "$TMPD/good")
 	[ -z "$r" ] && ok "the patched sources pass every check" || bad "patched sources: $r"
 else
@@ -863,43 +863,43 @@ if [ -z "$(check_tree "$TMPD/good")" ]; then
 	mutant write-combine ogkm/$KAPIC '/GetSystemMemoryHandleFromPageArray/,/^}/s/_WRITE_BACK/_WRITE_COMBINE/'
 	mutant no-ownership-check ogkm/$KAPIC '/GetSystemMemoryHandleFromPageArray/,/^}/s/descriptor == NvP64_NULL/descriptor != NvP64_NULL/'
 	mutant no-give-back $DMABUF 's/nv_unimport_pages(/nv_unimport_pagesX(/'
-	mutant wire-before-check $DMABUF 's/gb10_pi_fill(/gb10_pi_fillX(/'
+	mutant wire-before-check $DMABUF 's/nvpi_fill(/nvpi_fillX(/'
 	mutant no-rm-free $DMABUF 's/nvKms->freeMemory(/nvKms->freeMemoryX(/'
 	mutant export-from-sgt $DMABUF 's/&nv_dma_buf->pi_desc/nv_dma_buf->sgt/'
 	mutant unwire-queue $OSF 's/PQ_ACTIVE/PQ_INACTIVE/'
-	mutant register-stub $OSF 's/gb10_pi_register(/gb10_pi_registerX(/'
-	mutant no-release $SUBR 's/gb10_pi_os_release(/gb10_pi_os_releaseX(/'
+	mutant register-stub $OSF 's/nvpi_register(/nvpi_registerX(/'
+	mutant no-release $SUBR 's/nvpi_os_release(/nvpi_os_releaseX(/'
 	mutant no-fictitious-check $OSF 's/PG_FICTITIOUS/0/'
 	mutant no-modeset-guard $DMABUF 's/getSystemMemoryHandleFromPageArray == NULL/getSystemMemoryHandleFromPageArray != NULL/'
 	mutant no-object-check $OSF 's/m->object != NULL))/0))/'
 	mutant kapi-limit-size $DMABUF 's/array, size - 1,/array, size,/'
 	mutant export-direct-handle $DMABUF 's/if (!nv_dma_buf->base.pMemory || nv_dma_buf->pages != NULL)/if (!nv_dma_buf->base.pMemory)/'
 	mutant export-prefers-page-array $DMABUF 's/pTmpMemory ?/nv_dma_buf->base.pMemory ?/'
-	mutant no-life-take $DMABUF 's/gb10_pi_life_take(/gb10_pi_life_takeX(/'
-	mutant life-dropped-first $DMABUF 's/gb10_pi_life_drop(&nv_dma_buf->life);/;/;s/nvKms->freeMemory(nv_dev->pDevice, nv_dma_buf->base.pMemory);/gb10_pi_life_drop(\&nv_dma_buf->life); nvKms->freeMemory(nv_dev->pDevice, nv_dma_buf->base.pMemory);/'
-	mutant unload-no-gate-in-hold $DMABUF 's/rc = gb10_pi_gate_hold(&__nv_drm_pi_gate);/rc = 0;/'
+	mutant no-life-take $DMABUF 's/nvpi_life_take(/nvpi_life_takeX(/'
+	mutant life-dropped-first $DMABUF 's/nvpi_life_drop(&nv_dma_buf->life);/;/;s/nvKms->freeMemory(nv_dev->pDevice, nv_dma_buf->base.pMemory);/nvpi_life_drop(\&nv_dma_buf->life); nvKms->freeMemory(nv_dev->pDevice, nv_dma_buf->base.pMemory);/'
+	mutant unload-no-gate-in-hold $DMABUF 's/rc = nvpi_gate_hold(&__nv_drm_pi_gate);/rc = 0;/'
 	mutant unload-hold-without-lock $DMABUF '/^static int __nv_drm_gem_dma_buf_pi_hold/,/^}/s/spin_lock(&__nv_drm_pi_gate_lock);//'
 	mutant unload-unload-does-not-close $LKPI '/^    case MOD_UNLOAD:/,/^    default:/s/if (nv_drm_pi_quiesce(&held, &kept) != 0) {/if (nv_drm_pi_live_holds() > 0) {/'
-	mutant unload-module-counts-down $DMABUF '/^static void __nv_drm_gem_dma_buf_pi_release/,/^}/s/nv_drm_gem_object_unreference_unlocked(nv_gem);/nv_drm_gem_object_unreference_unlocked(nv_gem); gb10_pi_gate_drop(\&__nv_drm_pi_gate);/'
+	mutant unload-module-counts-down $DMABUF '/^static void __nv_drm_gem_dma_buf_pi_release/,/^}/s/nv_drm_gem_object_unreference_unlocked(nv_gem);/nv_drm_gem_object_unreference_unlocked(nv_gem); nvpi_gate_drop(\&__nv_drm_pi_gate);/'
 	mutant unload-no-gate-on-desc $DMABUF 's/nv_dma_buf->pi_desc.gate = &__nv_drm_pi_gate;//'
-	mutant unload-quiesce-ignores-gate $DMABUF 's/rc = gb10_pi_gate_quiesce(&__nv_drm_pi_gate);/rc = 0;/'
+	mutant unload-quiesce-ignores-gate $DMABUF 's/rc = nvpi_gate_quiesce(&__nv_drm_pi_gate);/rc = 0;/'
 	mutant unload-quiesce-ok $LKPI 's/if (nv_drm_pi_quiesce(&held, &kept) != 0) {/if (0) {/'
 	mutant unload-only-on-unload $LKPI 's/    case MOD_QUIESCE:/    case MOD_QUIESCE + 1000:/'
 	mutant unload-unload-ok $LKPI '/^    case MOD_UNLOAD:/,/^    default:/s/return EBUSY;/return 0;/'
-	mutant closing-export-silent $OSF '/^gb10_pi_os_import/,/^}/s/printf("nvidia: cross-GPU export refused/(void)("nvidia: cross-GPU export refused/'
+	mutant closing-export-silent $OSF '/^nvpi_os_import/,/^}/s/printf("nvidia: cross-GPU export refused/(void)("nvidia: cross-GPU export refused/'
 	mutant unload-guard-silent $LKPI 's/printf("nvidia_drm: unload refused/(void)("nvidia_drm: unload refused/'
 	mutant unload-no-guard-module $LKPI 's/DECLARE_MODULE(nvidia_drm_pi_guard,/DECLARE_MODULE(nvidia_drm_pi_guardX,/'
 	mutant unload-guard-loads-first $LKPI 's/SI_ORDER_LAST);/SI_ORDER_FIRST);/'
 	mutant unload-guard-same-order $LKPI 's/SI_ORDER_LAST);/SI_ORDER_ANY);/'
 	mutant unload-guard-before-sub $LKPI 's/SI_SUB_DRIVERS, SI_ORDER_LAST);/SI_SUB_KLD, SI_ORDER_LAST);/'
-	mutant quiesce-outside-lock $DMABUF '/^int nv_drm_pi_quiesce/,/^}/{s/    spin_lock(&__nv_drm_pi_gate_lock);//;s/    rc = gb10_pi_gate_quiesce(&__nv_drm_pi_gate);/    rc = gb10_pi_gate_quiesce(\&__nv_drm_pi_gate);\n    spin_lock(\&__nv_drm_pi_gate_lock);/;}'
+	mutant quiesce-outside-lock $DMABUF '/^int nv_drm_pi_quiesce/,/^}/{s/    spin_lock(&__nv_drm_pi_gate_lock);//;s/    rc = nvpi_gate_quiesce(&__nv_drm_pi_gate);/    rc = nvpi_gate_quiesce(\&__nv_drm_pi_gate);\n    spin_lock(\&__nv_drm_pi_gate_lock);/;}'
 	mutant refused-hold-takes-a-reference $DMABUF 's/^        return rc;/        drm_gem_object_get(\&nv_gem->base); return rc;/'
 	mutant remove-devices-keep-then-fall-through $DRV 's/^        nv_drm_pi_keep();/        nv_drm_pi_keep(); if (0)/'
 	mutant exit-keep-then-fall-through $LKPI 's/^        nv_drm_pi_keep();/        nv_drm_pi_keep(); if (0)/'
-	mutant quiesce-forgets-rc $DMABUF 's/^    rc = gb10_pi_gate_quiesce(&__nv_drm_pi_gate);/    rc = gb10_pi_gate_quiesce(\&__nv_drm_pi_gate); rc = 0;/'
-	mutant quiesce-never-closes $DMABUF '/^int nv_drm_pi_quiesce/,/^}/s/rc = gb10_pi_gate_quiesce(&__nv_drm_pi_gate);/rc = 0;/'
-	mutant hold-after-closing $DMABUF '/^static int __nv_drm_gem_dma_buf_pi_hold/,/^}/s/rc = gb10_pi_gate_hold(&__nv_drm_pi_gate);/rc = 0;/'
-	mutant pp-define-gate-quiesce $DMABUF 's/^static struct gb10_pi_gate __nv_drm_pi_gate;/#define gb10_pi_gate_quiesce(g) (0)\
+	mutant quiesce-forgets-rc $DMABUF 's/^    rc = nvpi_gate_quiesce(&__nv_drm_pi_gate);/    rc = nvpi_gate_quiesce(\&__nv_drm_pi_gate); rc = 0;/'
+	mutant quiesce-never-closes $DMABUF '/^int nv_drm_pi_quiesce/,/^}/s/rc = nvpi_gate_quiesce(&__nv_drm_pi_gate);/rc = 0;/'
+	mutant hold-after-closing $DMABUF '/^static int __nv_drm_gem_dma_buf_pi_hold/,/^}/s/rc = nvpi_gate_hold(&__nv_drm_pi_gate);/rc = 0;/'
+	mutant pp-define-gate-quiesce $DMABUF 's/^static struct nvpi_gate __nv_drm_pi_gate;/#define nvpi_gate_quiesce(g) (0)\
 &/'
 	mutant pp-define-si-order $LKPI 's/^extern int nv_drm_pi_live_holds(void);/#define SI_ORDER_LAST SI_ORDER_FIRST\
 &/'
@@ -1026,8 +1026,8 @@ static int gate_dq(void) { return 0; }\
 	mutant pp-splice-digraph-ws $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/.*/%\\ \
 :define SI_ORDER_LAST SI_ORDER_FIRST\
 &/'
-	mutant core-define-under-kernel _core/gb10_pageimport.h '/^#endif \/\* _GB10_PAGEIMPORT_H_ \*\//s/.*/#ifdef _KERNEL\
-#define gb10_pi_gate_quiesce(g) (0)\
+	mutant core-define-under-kernel _core/nv_pageimport.h '/^#endif \/\* _NV_PAGEIMPORT_H_ \*\//s/.*/#ifdef _KERNEL\
+#define nvpi_gate_quiesce(g) (0)\
 #endif\
 &/'
 	mutant pp-if0-decoy $DMABUF 's/^int nv_drm_pi_quiesce(int \*held, int \*kept)$/#if 0\
@@ -1038,28 +1038,28 @@ int nv_drm_pi_quiesce(int *held, int *kept) { *held = 0; *kept = 0; return 0; }\
 	mutant exit-disabled $LKPI '/^static void nv_bsd_drm_exit/,/^}/s/^    if (nv_drm_pi_live_holds() > 0) {/    if (0 \&\& nv_drm_pi_live_holds() > 0) {/'
 	mutant remove-devices-not-kept $DRV 's/^        nv_drm_pi_keep();//'
 	mutant exit-not-kept $LKPI 's/^        nv_drm_pi_keep();//'
-	mutant keep-sets-nothing $DMABUF '/^void nv_drm_pi_keep/,/^}/s/gb10_pi_gate_keep(&__nv_drm_pi_gate);//'
+	mutant keep-sets-nothing $DMABUF '/^void nv_drm_pi_keep/,/^}/s/nvpi_gate_keep(&__nv_drm_pi_gate);//'
 	mutant remove-devices-ignores-holds $DRV '/^void nv_drm_remove_devices/,/^}/s/if (nv_drm_pi_live_holds() > 0) {/if (0) {/'
 	mutant remove-devices-falls-through $DRV '/nv_drm_pi_live_holds() > 0) {/,/^    }/s/^        return;/        ;/'
 	mutant exit-frees-pdevs $LKPI '/^static void nv_bsd_drm_exit/,/^}/s/if (nv_drm_pi_live_holds() > 0) {/if (0) {/'
-	mutant life-dropped-twice $DMABUF 's/    nv_drm_free(nv_dma_buf->pages);/    gb10_pi_life_drop(\&nv_dma_buf->life); nv_drm_free(nv_dma_buf->pages);/'
-	mutant spin-budget-static $OSC 's/    int dirty_spin = GB10_PI_DIRTY_SPIN_BUDGET;/    static int dirty_spin = GB10_PI_DIRTY_SPIN_BUDGET;/'
-	mutant spin-budget-per-page $OSC 's/gb10_pi_os_dirty(user_pages\[i\], \&dirty_spin)/gb10_pi_os_dirty(user_pages[i], NULL)/'
-	mutant dirty-in-nvidia-file $OSC 's/gb10_pi_os_dirty(user_pages\[i\], &dirty_spin);/vm_page_dirty(user_pages[i]);/'
+	mutant life-dropped-twice $DMABUF 's/    nv_drm_free(nv_dma_buf->pages);/    nvpi_life_drop(\&nv_dma_buf->life); nv_drm_free(nv_dma_buf->pages);/'
+	mutant spin-budget-static $OSC 's/    int dirty_spin = NVPI_DIRTY_SPIN_BUDGET;/    static int dirty_spin = NVPI_DIRTY_SPIN_BUDGET;/'
+	mutant spin-budget-per-page $OSC 's/nvpi_os_dirty(user_pages\[i\], \&dirty_spin)/nvpi_os_dirty(user_pages[i], NULL)/'
+	mutant dirty-in-nvidia-file $OSC 's/nvpi_os_dirty(user_pages\[i\], &dirty_spin);/vm_page_dirty(user_pages[i]);/'
 	mutant busy-try-always-ok $OSF '/^nv_busy_try/,/^}/s/return (vm_page_tryxbusy((vm_page_t)page) != 0 ? 0 : -1);/return (0);/'
 	mutant busy-never-released $OSF '/^nv_busy_release/,/^}/s/vm_page_xunbusy((vm_page_t)page);/(void)page;/'
-	mutant dirty-never-waits $OSF '/^nv_dirty_delay/,/^}/s/DELAY(GB10_PI_DIRTY_SPIN_US);/pause("x", 1);/'
+	mutant dirty-never-waits $OSF '/^nv_dirty_delay/,/^}/s/DELAY(NVPI_DIRTY_SPIN_US);/pause("x", 1);/'
 	mutant dirty-prints-address $OSF 's/not marked dirty.  Expected "/not marked dirty (VM_PAGE_TO_PHYS).  Expected "/'
-	mutant dirty-not-core $OSF 's/gb10_pi_dirty_page(/gb10_pi_dirty_pageX(/'
-	mutant no-refuse-count $OSF 's/atomic_add_long(&gb10_pi_dirty_refused, 1);//'
-	mutant no-fallback-count $OSF 's/atomic_add_long(&gb10_pi_dirty_busy_fallback, 1);//'
-	mutant logic-in-nvidia-file $SUBR 's/return gb10_pi_os_register(import_sgt, page_count, phys_addr, priv_data,/if (is_peer_mmio) return NV_ERR_NOT_SUPPORTED; return gb10_pi_os_register(import_sgt, page_count, phys_addr, priv_data,/'
+	mutant dirty-not-core $OSF 's/nvpi_dirty_page(/nvpi_dirty_pageX(/'
+	mutant no-refuse-count $OSF 's/atomic_add_long(&nvpi_dirty_refused, 1);//'
+	mutant no-fallback-count $OSF 's/atomic_add_long(&nvpi_dirty_busy_fallback, 1);//'
+	mutant logic-in-nvidia-file $SUBR 's/return nvpi_os_register(import_sgt, page_count, phys_addr, priv_data,/if (is_peer_mmio) return NV_ERR_NOT_SUPPORTED; return nvpi_os_register(import_sgt, page_count, phys_addr, priv_data,/'
 	mutant busy-reported-as-oom $OSF '/^nv_pi_status/,/^}/s/return (NV_ERR_BUSY_RETRY);/return (NV_ERR_INSUFFICIENT_RESOURCES);/'
 	mutant changed-reported-as-retry $OSF '/^nv_pi_status/,/^}/s/return (NV_ERR_NOT_SUPPORTED);/return (NV_ERR_BUSY_RETRY);/'
 	mutant rewire-refuses-objects $OSF '/^nv_pi_rewire_ok/,/^}/s/ && vm_page_wired(m)/ \&\& m->object == NULL/'
-	mutant wiring-logs-unlimited $OSF '/^gb10_pi_os_register/,/^}/s/return (nv_pi_status(rc));/{ printf("x"); return (nv_pi_status(rc)); }/'
-	mutant no-srcs $MKF 's/gb10_pageimport_os.c/gb10_pageimport_osX.c/'
-	mutant drm-own-check $DMABUF 's/gb10_pi_page_claimable(/gb10_pi_page_claimableX(/'
+	mutant wiring-logs-unlimited $OSF '/^nvpi_os_register/,/^}/s/return (nv_pi_status(rc));/{ printf("x"); return (nv_pi_status(rc)); }/'
+	mutant no-srcs $MKF 's/nv_pageimport_os.c/nv_pageimport_osX.c/'
+	mutant drm-own-check $DMABUF 's/nvpi_page_claimable(/nvpi_page_claimableX(/'
 	mutant no-export $MKF 's/nv_unimport_pages/nv_unimport_pagesX/'
 fi
 

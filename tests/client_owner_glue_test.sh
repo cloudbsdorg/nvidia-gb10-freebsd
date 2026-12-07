@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # client_owner_glue_test.sh - Track #2373: behaviour tests of the REAL nvidia.ko glue.
-# src/gb10-client-owner/nvco_glue.h (file owner lookup, the exported hold and
+# driver/core/client-owner/nvco_glue.h (file owner lookup, the exported hold and
 # release, the ioctl begin/end hook, the close-time forget) is compiled in
 # userland against fakes of the kernel
 # (tests/data/nvidia_glue_harness.c), then run.  Mutants of the extracted code
@@ -34,13 +34,13 @@ rc=0
 
 # the added text of the patch (leading + removed)
 added() { awk '/^\+/ && !/^\+\+\+/ { print substr($0, 2) }' "$1"; }
-cp "$REPO/src/gb10-client-owner/nvco_glue.h" "$T/real.inc"
-REAL_GLUE=$REPO/src/gb10-client-owner/nvco_glue.h
+cp "$REPO/driver/core/client-owner/nvco_glue.h" "$T/real.inc"
+REAL_GLUE=$REPO/driver/core/client-owner/nvco_glue.h
 
 run_glue() {	# run_glue <glue file> <out>: compile and run; 0 ok, 1 harness failed, 2 did not build
 	mkdir -p "$T/b"
 	cp "$1" "$T/b/nvco_glue.h"
-	cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -I "$T/b" -I "$REPO/src/gb10-client-owner" \
+	cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -I "$T/b" -I "$REPO/driver/core/client-owner" \
 	    -o "$T/b/h" "$REPO/tests/data/nvidia_glue_harness.c" >"$2" 2>&1 || return 2
 	"$T/b/h" >"$2" 2>&1 || return 1
 	return 0
@@ -100,13 +100,13 @@ pmut() {
 pmut free-lock-held-across-rm 's/(c->counted = nvco_begin_free.*?\n)    sx_xunlock\(&nvco_sx\);\n    return wait_error;/$1    if (wait_error != 0)\n        sx_xunlock(&nvco_sx);\n    return wait_error;/s; s/(    if \(!c->client_op && !c->free_ok\)\n        return;\n)    sx_xlock\(&nvco_sx\);/$1    if (!sx_xlocked(&nvco_sx))\n        sx_xlock(&nvco_sx);/'
 
 # mutants of the table logic, run against the glue harness (a header copy first on the include path)
-HDR=$REPO/src/gb10-client-owner/nv_client_owner.h
+HDR=$REPO/driver/core/client-owner/nv_client_owner.h
 hmutant() {	# hmutant <name> <sed on the header>
 	mkdir -p "$T/hm"
 	sed -e "$2" "$HDR" > "$T/hm/nv_client_owner.h"
 	if cmp -s "$HDR" "$T/hm/nv_client_owner.h"; then echo "FAIL header mutant $1 changed nothing"; rc=1; return; fi
 	mkdir -p "$T/b"; cp "$T/real.inc" "$T/b/nvco_glue.h"
-	if ! cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -I "$T/hm" -I "$T/b" -I "$REPO/src/gb10-client-owner" \
+	if ! cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Werror -I "$T/hm" -I "$T/b" -I "$REPO/driver/core/client-owner" \
 	    -o "$T/b/hm" "$REPO/tests/data/nvidia_glue_harness.c" >"$T/hm/out" 2>&1; then
 		echo "FAIL header mutant $1 did not build: $(head -2 "$T/hm/out" | tr '\n' ' ')"; rc=1; return
 	fi

@@ -11,7 +11,7 @@
 # registers a callback with the OS layer of nvidia-modeset.ko, which calls
 # it after every revoke.
 #
-#   (a) the registry (src/gb10-seat/nv_seat_watch.h) is compiled in user
+#   (a) the registry (driver/core/seat/nv_seat_watch.h) is compiled in user
 #       space against a fake shared-exclusive lock and driven: a revoke
 #       calls every entry once with its data, under the shared lock; a
 #       duplicate and a full registry are refused; a removed entry is not
@@ -37,7 +37,7 @@ WORK=${GB10_WORK:-$REPO/work}
 ver=$(sources_get "$REPO/SOURCES" ogkm_tag) || { echo "FAIL: no ogkm_tag in SOURCES"; exit 1; }
 OGKMSRC=$WORK/sources/open-gpu-kernel-modules-$ver
 TARBALLSRC=$WORK/sources/NVIDIA-FreeBSD-x86_64-$ver/src/nvidia-modeset
-HEADER=$REPO/src/gb10-seat/nv_seat_watch.h
+HEADER=$REPO/driver/core/seat/nv_seat_watch.h
 HARNESS=$TESTSDIR/data/nvidia_seat_watch_harness.c
 FAKE=$TESTSDIR/seat_policy
 KAPI_C=src/nvidia-modeset/kapi/src/nvkms-kapi.c

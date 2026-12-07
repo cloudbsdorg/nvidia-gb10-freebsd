@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # render_uapi_layout_test.sh - layout and numbering test for the render uAPI
-# header src/nvidia-drm-render/nvidia-drm-render.h (Track #2314).
+# header driver/core/render-uapi/nvidia-drm-render.h (Track #2314).
 #
 # Checks (all through tests/render_uapi_layout.c):
 #   1. user space: the probe compiles (-std=c11 -Wall -Wextra -Werror) and runs:
@@ -69,7 +69,7 @@ WORK=${GB10_WORK:-$REPO/work}
 TMPDIR=${TMPDIR:-$REPO/tmp}
 export TMPDIR
 SYSDIR=${SYSDIR:-}
-HDR_DIR=$REPO/src/nvidia-drm-render
+HDR_DIR=$REPO/driver/core/render-uapi
 PROBE=$TESTSDIR/render_uapi_layout.c
 
 die2() { echo "render_uapi_layout_test: $*" >&2; exit 2; }

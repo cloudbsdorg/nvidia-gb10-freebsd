@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nvidia_glue_harness.c - runs the REAL glue of patches/freebsd/owner/01-client-owner.diff
- * (src/gb10-client-owner/nvco_glue.h, or a mutant of it) in userland against fakes
+ * (driver/core/client-owner/nvco_glue.h, or a mutant of it) in userland against fakes
  * of the kernel: sx locks that refuse recursion and know who holds them, a
  * file with a reference count, sx_sleep that runs a scripted "other thread",
  * KASSERT that counts.  The ioctl hook is driven the way nvidia_handle_ioctl

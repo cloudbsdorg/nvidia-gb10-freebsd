@@ -2,7 +2,7 @@
 
 NVR is the ioctl interface that nvidia-drm offers to a user-space Vulkan driver: buffers, a
 GPU address space the caller manages, queues and job submission. This file is the full
-semantics; the layouts and numbers are in `src/nvidia-drm-render/nvidia-drm-render.h` and the
+semantics; the layouts and numbers are in `driver/core/render-uapi/nvidia-drm-render.h` and the
 manual page is `nvidia_drm_render(4)` (`man/nvidia_drm_render.4`). Where the header and this
 file disagree, the header's layout wins and this file is a defect to fix. Section 10 says
 which kernel work package implements which part and what each must test.
@@ -308,23 +308,23 @@ for the fences of an imported or exported BO (implicit sync). Unknown flags are 
 
 ## 5. The memory attribute rule for CPU mappings (Altra and arm64)
 
-This is the contract between the kernel and `src/gb10-memattr/gb10_memattr.h`. The attribute of
+This is the contract between the kernel and `driver/core/memattr/nv_memattr.h`. The attribute of
 a user mapping depends only on **what the pages are**, never on what the caller would like:
 
 ### 5.1 Two kinds of pages
 
 - **Video memory through BAR1** (`VRAM|MAPPABLE`): the pages are a PCIe BAR. A BAR is never
-  cacheable on arm64. The mapping is `gb10_bar_memattr()`: write-combining requests become
+  cacheable on arm64. The mapping is `nv_memattr_bar()`: write-combining requests become
   Normal non-cacheable, **except on Ampere Altra and Altra Max**, where Normal accesses to
   PCIe BARs are not safe (the root complex mishandles some of them) and the mapping is **Device-nGnRE**. GETINFO reports it
   as `BAR_DEVICE_MEM`.
 - **System memory** (`GART`, and `VRAM` on `NO_VRAM`): the pages are managed RAM. The mapping
-  is `gb10_ram_memattr()`: Normal write-back for a `COHERENT` BO on a `CPU_COHERENT` device,
+  is `nv_memattr_ram()`: Normal write-back for a `COHERENT` BO on a `CPU_COHERENT` device,
   otherwise Normal non-cacheable (write-combining). **A BAR attribute MUST NEVER be applied to
   a RAM page, and a RAM attribute never to a BAR**: `pmap` rewrites the page's direct-map alias,
   and a Device attribute left on a RAM page makes every later unaligned kernel access to it
   fault. The kernel decides by walking the BO's pages with the
-  `gb10_range_class()` classification and refuses a mixed range.
+  `nv_memattr_range_class()` classification and refuses a mixed range.
 
 ### 5.2 COHERENT
 

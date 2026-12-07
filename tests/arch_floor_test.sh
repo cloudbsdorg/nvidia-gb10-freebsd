@@ -23,7 +23,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-SRCDIR=${ARCH_FLOOR_SRC:-$REPO/src/gb10-archfloor}
+SRCDIR=${ARCH_FLOOR_SRC:-$REPO/driver/core/archfloor}
 FAKE=$TESTSDIR/arch_floor
 TESTC=$FAKE/arch_floor_test.c
 FWPATCH=$REPO/patches/freebsd/lifecycle/01-firmware-depend.diff
@@ -49,7 +49,7 @@ build_variant() {
 	if [ "$_machine" = amd64 ]; then
 		set -- "$@" -DFAKE_NO_MEMATTR_DEVICE
 	fi
-	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/src/gb10-memattr"
+	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/driver/core/memattr"
 	if ! "$CC" "$@" -c "$_dir/nv_arch_floor.c" -o "$_output.src.o"; then
 		return 2
 	fi
@@ -232,7 +232,7 @@ if python3 -I - "$REPO" <<'PYEOF'
 import json, os, re, sys
 
 repo = sys.argv[1]
-c = open(os.path.join(repo, "src/gb10-archfloor/nv_arch_floor.c")).read()
+c = open(os.path.join(repo, "driver/core/archfloor/nv_arch_floor.c")).read()
 cset = set(re.findall(r"#define\s+NV_ARCH_FLOOR_KW_\w+\s+\"([^\"]+)\"", c))
 assert cset, "the C source names no keyword"
 assert "accept" in cset, cset
@@ -266,7 +266,7 @@ if python3 -I - "$REPO" <<'PYEOF'
 import json, os, re, sys
 
 repo = sys.argv[1]
-hdr = open(os.path.join(repo, "src/gb10-archfloor/nv_arch_floor.h")).read()
+hdr = open(os.path.join(repo, "driver/core/archfloor/nv_arch_floor.h")).read()
 fams = re.findall(r"^\tROW\(0x[0-9a-f]+, \"([^\"]+)\"", hdr, re.M)
 assert fams, "the header names no family"
 fams = set(fams)
@@ -433,7 +433,7 @@ run_mutant map-null-check-removed nv_arch_floor.c \
 run_mutant map-attribute-wrong nv_arch_floor.c \
 	's/pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE)/pmap_mapdev_attr(pa, size, VM_MEMATTR_WRITE_BACK)/'
 run_mutant ram-policy-swapped nv_arch_floor.c \
-	's/attr = gb10_ram_memattr(GB10_CACHING_UNCACHED);/attr = gb10_bar_memattr(GB10_CACHING_UNCACHED, 0);/'
+	's/attr = nv_memattr_ram(NV_MEMATTR_CACHING_UNCACHED);/attr = nv_memattr_bar(NV_MEMATTR_CACHING_UNCACHED, 0);/'
 run_mutant ram-page-predicate-wrong nv_arch_floor.c \
 	's/if (vm_phys_paddr_to_vm_page(p) != NULL)/if (0)/'
 

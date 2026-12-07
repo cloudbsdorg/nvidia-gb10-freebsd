@@ -557,12 +557,12 @@ nvidia_devices() {
 # says, for each NVIDIA display device, whether the driver will take it.
 # When nvidia.ko is loaded the kernel decides (what it attached, what it
 # refused: hw.nvidia.flagged); otherwise the chip name pciconf -lv gives is
-# looked up in the table of src/gb10-archfloor/nv_arch_floor.h, which this
+# looked up in the table of driver/core/archfloor/nv_arch_floor.h, which this
 # reads with awk: the values live in that one file and nowhere else.  Missing
 # the GPU is never a missing item: the build needs none.
 
 arch_floor_header() {
-	printf '%s\n' "$repo/src/gb10-archfloor/nv_arch_floor.h"
+	printf '%s\n' "$repo/driver/core/archfloor/nv_arch_floor.h"
 }
 
 # arch_floor_table CHIP MACHINE: with no chip, the architecture table of the
@@ -1480,11 +1480,7 @@ kv_unset() {
 # every card): it is the GB10's, so only a machine that has the GB10 is
 # configured for it.
 config_lines() {
-	if gb10smmu_wanted; then
-		printf '%s\n' "/boot/loader.conf gb10smmu_load YES" \
-		    "/boot/loader.conf gb10smmu.mode 2" \
-		    "/boot/loader.conf hw.nvidia_gb10_max_page_size 4194304"
-	fi
+	for _pl in $PLATFORMS; do ${_pl}_platform_loader; done
 	printf '%s\n' "/boot/loader.conf hw.nvidia.registry.EnableGpuFirmware 1" \
 	    "/etc/rc.conf nvidia_gb10_autoload YES"
 }
@@ -1645,64 +1641,17 @@ module_list() {
 	module_table | cut -d '|' -f 2
 }
 
-# gb10smmu.ko is ours, not NVIDIA's: it programs the SMMUv3 in front of the
-# GB10 GPU and is built from src/gb10-smmu on its own.  It is an arm64
-# thing, so it is built and installed on arm64 only.
-gb10smmu_buildable() {
-	case $(uname -m) in
-	arm64|aarch64) return 0 ;;
-	esac
-	return 1
+# The platforms this repository knows.  A platform is a directory under
+# driver/platform/<vendor>/<product>/ with a platform.sh that defines the
+# hooks <name>_platform_loader, _modules, _build, _built and _stage (see
+# the one of the GB10); this is the only place make.sh names a platform,
+# and a new platform adds one register_platform line here.
+PLATFORMS=
+register_platform() {	# register_platform NAME DIR-OF-PLATFORM.SH
+	. "$repo/$2/platform.sh"
+	PLATFORMS="$PLATFORMS $1"
 }
-
-# The PCI identity of the GB10 GPU: the module programs the SMMU in front
-# of that GPU and of no other device.  The identity is in the module's own
-# header, so there is one place that says it and the probe here and the
-# module cannot disagree about which device the GPU is.
-GB10_PCI_HEADER=src/gb10-smmu/gb10smmu_gpu.h
-
-# gb10_pci_id NAME: the value of a #define in the module's header, as the
-# PCI tools print it (0x10de).
-gb10_pci_id() {
-	_gp=$(sed -n "s/^#define[[:space:]]*$1[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p" \
-	    "$repo/$GB10_PCI_HEADER" 2>/dev/null | head -1)
-	[ -n "$_gp" ] || return 1
-	printf '0x%04x' "$((0x$_gp))"
-}
-
-GB10_PCI_VENDOR=$(gb10_pci_id GB10SMMU_PCI_VENDOR || true)
-GB10_PCI_DEVICE=$(gb10_pci_id GB10SMMU_PCI_DEVICE || true)
-
-# gb10_gpu_present - has this machine the GB10 GPU?
-#
-# The probe reads the PCI devices of the running machine.  A configuration
-# written for another machine (an image build) says what that machine has:
-# MK_GB10_PCI=1 for a machine with the GPU, MK_GB10_PCI=0 for one without.
-# When the variable is not given, the running machine is asked: pciconf
-# lists the PCI devices with -l and adds the details with -v, so the
-# listing is asked for with -lv.
-gb10_gpu_present() {
-	case ${MK_GB10_PCI:-} in
-	1) return 0 ;;
-	0) return 1 ;;
-	esac
-	[ -n "$GB10_PCI_VENDOR" ] && [ -n "$GB10_PCI_DEVICE" ] || return 1
-	_gp_pciconf=$(mk_hook GB10_TEST_PCICONF /usr/sbin/pciconf) ||
-		_gp_pciconf=/usr/sbin/pciconf
-	"$_gp_pciconf" -lv 2>/dev/null |
-	    grep -q "vendor=$GB10_PCI_VENDOR device=$GB10_PCI_DEVICE"
-}
-
-# gb10smmu_wanted - is the loader to load the module of ours?
-#
-# The module is loaded on arm64, but only on a machine that has the GB10
-# GPU: it has nothing to program without the GPU, and a machine that has
-# the GPU without the module answering faults the GPU's firmware.
-gb10smmu_wanted() {
-	gb10smmu_buildable || return 1
-	gb10_gpu_present || return 1
-	return 0
-}
+register_platform gb10 driver/platform/nvidia/gb10
 
 # Every module this repository installs, by the path it is installed at:
 # the ones out of the NVIDIA tree, ours (gb10smmu.ko, arm64 only), and the
@@ -1714,9 +1663,7 @@ install_module_list() {
 	if drm_wanted; then
 		printf '%s\n' "/boot/modules/drm.ko" "/boot/modules/dmabuf.ko"
 	fi
-	if gb10smmu_buildable; then
-		printf '%s\n' "/boot/modules/gb10smmu.ko"
-	fi
+	for _pl in $PLATFORMS; do ${_pl}_platform_modules; done
 }
 
 # drm_wanted: build and install our drm.ko and dmabuf.ko unless someone
@@ -1919,13 +1866,8 @@ EOF
 		lld_record "$TREE/$_ko"
 		lld_check "$TREE/$_ko"
 	done
-	# Our own module, next to the other ones: the SMMU in front of the
-	# GB10 GPU.  It is arm64 only and it is built, never loaded.
-	if gb10smmu_buildable; then
-		step gb10smmu sh "$repo/scripts/build-gb10smmu.sh"
-		[ -s "$WORK/build/gb10smmu.ko" ] || die "missing after the build: $WORK/build/gb10smmu.ko"
-		lld_check "$WORK/build/gb10smmu.ko"
-	fi
+	# The modules of the platforms, next to the other ones.
+	for _pl in $PLATFORMS; do ${_pl}_platform_build; done
 	# The console modules: vt_share.ko and nvidia_console.ko.  Built and
 	# checked here, never loaded and not installed: the console backend
 	# is switched on by a test boot, not by make install.
@@ -1984,7 +1926,7 @@ build_stamp() {
 	[ -f "$DRMKMODDIR/linuxkpi_version.mk" ] && _drm=$(sha256 -q "$DRMKMODDIR/linuxkpi_version.mk")
 	[ -d "$DRMKMODDIR/.git" ] && _drm="$_drm $(git -C "$DRMKMODDIR" rev-parse HEAD 2>/dev/null || true)"
 	printf 'drmkmoddir %s %s\n' "$DRMKMODDIR" "$_drm"
-	printf 'tree %s\n' "$(cd "$repo" && find SOURCES patches scripts src lib rc.d man devd -type f | sort | xargs sha256 -q | sha256 -q)"
+	printf 'tree %s\n' "$(cd "$repo" && find SOURCES patches scripts src driver lib rc.d man -type f | sort | xargs sha256 -q | sha256 -q)"
 }
 
 # --- test -----------------------------------------------------------------
@@ -2075,16 +2017,13 @@ stage() {
 	for _ko in $(module_list); do
 		install -m 555 -- "$TREE/$_ko" "$_m/"
 	done
-	if gb10smmu_buildable; then
-		[ -s "$WORK/build/gb10smmu.ko" ] || die "stage: $WORK/build/gb10smmu.ko is missing: run make build"
-		install -m 555 -- "$WORK/build/gb10smmu.ko" "$_m/gb10smmu.ko"
-	fi
+	for _pl in $PLATFORMS; do ${_pl}_platform_stage "$_m"; done
 	if drm_wanted; then
 		install -m 555 -- "$WORK/build/drm.ko" "$_m/drm.ko"
 		install -m 555 -- "$WORK/build/dmabuf.ko" "$_m/dmabuf.ko"
 	fi
 	install -m 555 -- "$repo/rc.d/nvidia_linux" "$_p/etc/rc.d/nvidia_linux"
-	install -m 444 -- "$repo/devd/nvidia_gb10.conf" "$_p/etc/devd/nvidia_gb10.conf"
+	install -m 444 -- "$repo/driver/platform/nvidia/gb10/devd/nvidia_gb10.conf" "$_p/etc/devd/nvidia_gb10.conf"
 	for _man in "$repo"/man/*.4; do
 		install -m 444 -- "$_man" "$_p/share/man/man4/"
 	done
@@ -2859,9 +2798,7 @@ do_install() {
 	for _ko in $(module_list); do
 		[ -f "$TREE/$_ko" ] || _ok=0
 	done
-	if gb10smmu_buildable; then
-		[ -s "$WORK/build/gb10smmu.ko" ] || _ok=0
-	fi
+	for _pl in $PLATFORMS; do ${_pl}_platform_built || _ok=0; done
 	for _ko in vt_share nvidia_console; do
 		[ -s "$WORK/build/$_ko.ko" ] || _ok=0
 	done

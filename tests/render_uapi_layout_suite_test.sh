@@ -183,8 +183,8 @@ else
 fi
 # A copy of the test with the header but without the probe: the probe is
 # missing.
-mkdir -p -- "$NOREPO/src/nvidia-drm-render"
-cp "$repo/src/nvidia-drm-render/nvidia-drm-render.h" "$NOREPO/src/nvidia-drm-render/"
+mkdir -p -- "$NOREPO/driver/core/render-uapi"
+cp "$repo/driver/core/render-uapi/nvidia-drm-render.h" "$NOREPO/driver/core/render-uapi/"
 env -u SYSDIR -u CI -u REQUIRE_INPUTS -u NVIDIA_IOCTL_H -u RENDER_UAPI_ALLOW_SKIP \
     GB10_WORK="$NOSRC" TMPDIR="$SCRATCH" sh "$NOREPO/tests/render_uapi_layout_test.sh" \
     > "$S/noprobe.out" 2>&1
@@ -208,8 +208,8 @@ fi
 # get one.  The copy of the test has no compiler on its PATH; it lives where
 # its own REPO still resolves, so it finds its header and its probe.
 NOCC=$S/no-cc
-mkdir -p "$NOCC/tests" "$NOCC/src/nvidia-drm-render" "$NOCC/bin"
-cp "$repo/src/nvidia-drm-render/nvidia-drm-render.h" "$NOCC/src/nvidia-drm-render/"
+mkdir -p "$NOCC/tests" "$NOCC/driver/core/render-uapi" "$NOCC/bin"
+cp "$repo/driver/core/render-uapi/nvidia-drm-render.h" "$NOCC/driver/core/render-uapi/"
 cp "$repo/tests/render_uapi_layout.c" "$NOCC/tests/"
 # The copy keeps the one tool it needs to find its own directory; the
 # compiler is what is missing.
