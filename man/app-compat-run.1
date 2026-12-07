@@ -111,7 +111,8 @@ The total budget of the run (default 1500).
 A cell is not started when it could not finish inside what is left; the cells not started read
 .Cm missing ,
 the results so far are kept and summarized.
-The test-boot step passes what is left of its dead-man timer.
+The budget is counted on the wall clock from the moment the script starts, so the checks of the host before the first cell are inside it.
+The test-boot step passes what is left of its dead-man timer, less a reserve, and the run stops cleanly before the timer fires.
 .It Fl L Ar command
 Prints how many refusal lines the NVIDIA module has logged so far (default: the kernel log and
 .Xr grep 1

@@ -1468,7 +1468,7 @@ python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 
 A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
 log is counted); any other failure is a harness error and turns the run red. The run has a total
-budget (`-T`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
+budget (`-T`, on the wall clock from the start of `run.sh`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
 cleanly, results kept, when the next cell could not finish inside it.
 
 The baseline is the `results.jsonl` of a `-B` run on the stock driver, loaded as it is installed

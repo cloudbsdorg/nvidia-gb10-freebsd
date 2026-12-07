@@ -334,6 +334,15 @@ if [ "$(wc -l < "$W/budget/results.jsonl")" -eq 3 ] && [ -s "$W/budget/summary.j
 for t in 0 08 abc ''; do
 	refuse "budget-$t" '-T must be' -u tester -m "$W/budget.tsv" -T "$t"
 done
+# -T counts from the start of run.sh (wall clock), so the host checks before the first cell are inside it: the test-boot
+# step computes the budget from the dead-man timer before it starts the script
+printf '#!/bin/sh\nif [ "$1" = query ]; then sleep 3; echo nvidia-driver-1; exit 0; fi\n[ "$1" = info ]\n' > "$W/slowpkg"
+chmod 755 "$W/slowpkg"
+{ mrow quick - fk-ok 'fk-ok' exit - works works works; } > "$W/clock.tsv"
+( APPC_PKG=$W/slowpkg; export APPC_PKG; run_it clock "$W/clock.tsv" -P "$W/probe" -C '' -t 2 -T 4 )
+expect_rc "b: a budget already spent by the host checks leaves nothing to start, exit 3" "$(rc_of clock)" 3
+expect_outcome clock quick ungranted missing
+expect_in "b: and the cell says the budget is why" "$W/clock/results.jsonl" 'total budget of 4 seconds is used'
 if grep -q '^PROGRAM_TIMEOUT_SECONDS=' "$RUN" && grep -q '^TOTAL_BUDGET_SECONDS=' "$RUN"; then ok "b: the per-cell timeout and the total budget are named constants"; else bad "b: the timeout or the budget is not a named constant"; fi
 sh "$RUN" -n -S "$STAGE" -m "$W/budget.tsv" > "$W/dry-b.out" 2>&1
 expect_in "b: the dry run names the budget" "$W/dry-b.out" 'total budget [0-9]+ s'

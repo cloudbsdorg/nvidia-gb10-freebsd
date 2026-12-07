@@ -21,7 +21,8 @@
 #   -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp)
 #   -m MATRIX   the matrix (default: matrix.tsv beside this script)
 #   -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
-#   -T SECONDS  the total budget of the run (default 1500): a cell is not started when it could not finish
+#   -T SECONDS  the total budget of the run (default 1500), counted on the wall clock from the moment run.sh starts
+#               (the host checks before the first cell are inside it): a cell is not started when it could not finish
 #               inside what is left of it; the cells that were not started read missing, the results so far
 #               are kept and summarized (the test-boot step passes what is left of its dead-man timer)
 #   -L COMMAND  prints how many refusal lines the NVIDIA module has logged so far (default: dmesg and grep for the
@@ -59,6 +60,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin:/usr/local/sbin
 LC_ALL=C
 export PATH LC_ALL
 
+run_start=$(date +%s)	# the clock of -T: wall clock from here, so the checks before the first cell count
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TAB=$(printf '\t')
 
@@ -285,7 +287,6 @@ results=$out/results.jsonl
 	fi
 }
 
-run_start=$(date +%s)
 granted_by_us=0
 revoke_seat() {
 	[ "$granted_by_us" = 1 ] || return 0
