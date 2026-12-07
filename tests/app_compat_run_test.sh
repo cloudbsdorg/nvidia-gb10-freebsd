@@ -68,8 +68,10 @@ fake() { # NAME BODY
 fake fk-ok 'echo "frame 1"; echo "frame 2"; echo ready; exit 0'
 fake fk-deny 'echo "open: permission denied" >&2; exit 1'
 fake fk-gated 'echo "$APPC_IDENTITY $(cat "$FK_STATE" 2>/dev/null || echo none)" >> "$FK_ORDER"
-if [ "$APPC_IDENTITY" = ungranted ]; then echo "set mode: operation not permitted" >&2; exit 1; fi
+if [ "$APPC_IDENTITY" = ungranted ]; then echo x >> "$FK_REFUSALS"; echo "set mode: operation not permitted" >&2; exit 1; fi
 echo gated-ok; exit 0'
+# the driver's refusal is the log line the module writes: this fake fails the way a refused ioctl does, with no words
+fake fk-logonly 'echo x >> "$FK_REFUSALS"; exit 1'
 fake fk-crash 'kill -SEGV $$'
 fake fk-hang 'sleep 30'
 fake fk-slow 'sleep 3; echo slow-done'
@@ -109,6 +111,11 @@ chmod 755 "$W/fakepkg"
 
 FK_STATE=$W/probe.state
 FK_ORDER=$W/order.log
+# the refusals of the driver, as the runner counts them: one byte for each log line the fakes write
+FK_REFUSALS=$W/refusals
+: > "$FK_REFUSALS"
+APPC_REFUSAL_COUNT="wc -c < $FK_REFUSALS"
+export FK_REFUSALS APPC_REFUSAL_COUNT
 FK_MARK=$W/mark.log
 export FK_STATE FK_ORDER FK_MARK APPC_TEST_HOOKS=1 APPC_PKG=$W/fakepkg
 
@@ -125,6 +132,14 @@ run_it() {
 	echo $? > "$W/$_n.rc"
 }
 rc_of() { cat "$W/$1.rc"; }
+refuse() { # NAME PATTERN ARGS...: exit 2 and a message
+	_n=$1
+	_p=$2
+	shift 2
+	sh "$RUN" "$@" > "$W/f-$_n.out" 2> "$W/f-$_n.err" < /dev/null
+	expect_rc "f: $_n exits 2" $? 2
+	expect_in "f: $_n says why" "$W/f-$_n.err" "$_p"
+}
 outcome_of() { # RUN APP IDENTITY
 	grep -F "\"app\":\"$2\",\"identity\":\"$3\"" "$W/$1/results.jsonl" | sed -n 's/.*"outcome":"\([a-z]*\)".*/\1/p'
 }
@@ -238,6 +253,7 @@ then ok "a: the outcome, identity and console words and the schema version of ru
 	mrow fewframes - fk-frames 'fk-frames' frames 'frame:5' works works works
 	mrow black - fk-shot-black 'fk-shot-black' shot s.ppm works works works
 	mrow denied - fk-deny 'fk-deny' exit - works works works
+	mrow logonly - fk-logonly 'fk-logonly' exit - works refused works
 	mrow succeeds - fk-ok 'fk-ok' exit - works refused works
 	mrow gone fakepkg fk-absent 'fk-absent' exit - works works works
 } > "$W/all.tsv"
@@ -253,9 +269,20 @@ expect_outcome b silent session failed
 expect_outcome b nosig session nosignal
 expect_outcome b fewframes session nosignal
 expect_outcome b black session nosignal
-expect_outcome b denied session refused
-expect_in "b: a refusal keeps the message of the program" "$W/b/results.jsonl" 'permission denied'
-expect_outcome b succeeds ungranted works
+# a refusal is proven by the driver's own log line during the cell, never by words in the output
+expect_outcome b denied session error
+expect_in "b: words that say denied, with no refusal logged by the driver, are a harness error" "$W/b/results.jsonl" 'harness-error: .*permission denied'
+expect_outcome b logonly ungranted refused
+expect_in "b: a refusal the driver logged is refused, whatever the output says" "$W/b/results.jsonl" '"app":"logonly","identity":"ungranted".*"outcome":"refused"'
+expect_in "b: a harness error is flagged and turns the run red" "$W/b.out" '^unexpected: denied as session: error'
+{ mrow denied - fk-deny 'fk-deny' exit - works works works; } > "$W/denied.tsv"
+run_it blind "$W/denied.tsv" -P "$W/probe" -C '' -L false
+expect_outcome blind denied ungranted error
+expect_in "b: a refusal log that cannot be read is a harness error that says so" "$W/blind/results.jsonl" 'harness-error: the refusal log could not be read'
+{ mrow gated - fk-gated 'fk-gated' exit - works refused works; } > "$W/gate0.tsv"
+run_it eperm "$W/gate0.tsv" -P "$W/probe" -C ''
+expect_outcome eperm gated ungranted refused
+expect_in "b: a refusal the driver logged during the cell is proven" "$W/eperm/results.jsonl" '"detail":"the driver refused'expect_outcome b succeeds ungranted works
 expect_in "b: an unexpected success is flagged" "$W/b.out" '^unexpected: succeeds as ungranted: works, the matrix says refused \(unexpected-success\)'
 expect_in "b: the crash is flagged" "$W/b.out" '^unexpected: crashy as session: crash'
 expect_in "b: the hang is flagged" "$W/b.out" '^unexpected: hangy as session: hang'
@@ -270,6 +297,22 @@ if [ ! -e "$W/b/gone.session/output.txt" ]; then ok "b: a missing program is not
 run_it gap "$W/gap.tsv" -P "$W/probe" -C ''
 expect_rc "b: a missing program alone is incomplete, exit 3" "$(rc_of gap)" 3
 expect_in "b: the table ends in INCOMPLETE" "$W/gap.out" '^INCOMPLETE$'
+
+# ---- the total budget: cells stop being started when the next one could not finish inside it
+{ mrow slow - fk-slow 'fk-slow' exit - works works works; } > "$W/budget.tsv"
+run_it budget "$W/budget.tsv" -P "$W/probe" -C '' -t 4 -T 7
+expect_rc "b: a run that ran out of budget is incomplete, exit 3" "$(rc_of budget)" 3
+expect_outcome budget slow ungranted works
+expect_outcome budget slow session works
+expect_outcome budget slow root missing
+expect_in "b: the cell that did not start says the budget is why" "$W/budget/results.jsonl" 'total budget of 7 seconds'
+if [ "$(wc -l < "$W/budget/results.jsonl")" -eq 3 ] && [ -s "$W/budget/summary.json" ]; then ok "b: the results so far are kept and summarized"; else bad "b: the results of a run out of budget are not kept"; fi
+for t in 0 08 abc ''; do
+	refuse "budget-$t" '-T must be' -u tester -m "$W/budget.tsv" -T "$t"
+done
+if grep -q '^PROGRAM_TIMEOUT_SECONDS=' "$RUN" && grep -q '^TOTAL_BUDGET_SECONDS=' "$RUN"; then ok "b: the per-cell timeout and the total budget are named constants"; else bad "b: the timeout or the budget is not a named constant"; fi
+sh "$RUN" -n -S "$STAGE" -m "$W/budget.tsv" > "$W/dry-b.out" 2>&1
+expect_in "b: the dry run names the budget" "$W/dry-b.out" 'total budget [0-9]+ s'
 
 # ---- (c) the dry run ---------------------------------------------------------------------------------
 {
@@ -353,14 +396,6 @@ else
 fi
 
 # ---- (f) setup refusals ----------------------------------------------------------------------------------
-refuse() { # NAME PATTERN ARGS...: exit 2 and a message
-	_n=$1
-	_p=$2
-	shift 2
-	sh "$RUN" "$@" > "$W/f-$_n.out" 2> "$W/f-$_n.err" < /dev/null
-	expect_rc "f: $_n exits 2" $? 2
-	expect_in "f: $_n says why" "$W/f-$_n.err" "$_p"
-}
 refuse nouser 'usage' -m "$W/one.tsv"
 for t in 0 08 3601 abc ''; do
 	refuse "timeout-$t" '-t must be' -u tester -m "$W/one.tsv" -t "$t"
@@ -496,13 +531,36 @@ cat > "$W/bin-v/grim" <<'EOF2'
 #!/bin/sh
 if [ -n "$FK_BLACK" ]; then head -c 200 /dev/zero > "$3"; else head -c 200 /dev/urandom > "$3"; fi
 EOF2
+cat > "$W/bin-v/swaylock" <<'EOF2'
+#!/bin/sh
+echo "swaylock $*" >> "$FK_MARK"
+[ -z "$FK_LOCK_FAIL" ] || { echo "swaylock: cannot lock" >&2; exit 1; }
+EOF2
+cat > "$W/bin-v/pkill" <<'EOF2'
+#!/bin/sh
+echo "pkill $*" >> "$FK_MARK"
+EOF2
 chmod 755 "$W/bin-v"/*
 mkdir -p "$W/out-v"
 rm -f "$W/mark.log"
 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10.out" 2>&1 < /dev/null
 expect_rc "g: vt-return.sh passes when both switches work and the capture is not black" $? 0
 expect_in "g: it says so" "$W/g10.out" '^vt-return-ok$'
-if [ "$(tr '\n' ' ' < "$W/mark.log")" = "-s 2 -s 1 " ]; then ok "g: it switched to VT 2 and back to VT 1, in that order"; else bad "g: switches: $(tr '\n' ' ' < "$W/mark.log")"; fi
+if [ "$(grep -c '^-s' "$W/mark.log")" -eq 2 ] && [ "$(grep '^-s' "$W/mark.log" | tr '\n' ' ')" = "-s 2 -s 1 " ]; then ok "g: it switched to VT 2 and back to VT 1, in that order"; else bad "g: switches: $(tr '\n' ' ' < "$W/mark.log")"; fi
+expect_in "g: it locked the session before the first switch, and took the lock off at the end" "$W/mark.log" '^swaylock '
+expect_in "g: the lock is taken off" "$W/mark.log" '^pkill '
+rm -f "$W/mark.log"
+mv "$W/bin-v/swaylock" "$W/bin-v/swaylock.away"
+APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10b.out" 2>&1 < /dev/null
+expect_rc "g: vt-return.sh exits 3 when the lock is requested and there is no swaylock" $? 3
+expect_in "g: and calls it a harness error" "$W/g10b.out" '^harness-error: swaylock'
+if ! grep -q '^-s' "$W/mark.log" 2> /dev/null; then ok "g: no switch was made without the lock"; else bad "g: a switch was made without the lock"; fi
+APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10c.out" 2>&1 < /dev/null
+expect_rc "g: with the lock not requested (APPC_LOCK=no) the step goes on without swaylock" $? 0
+mv "$W/bin-v/swaylock.away" "$W/bin-v/swaylock"
+FK_LOCK_FAIL=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10d.out" 2>&1 < /dev/null
+expect_rc "g: vt-return.sh exits 3 when swaylock fails" $? 3
+expect_in "g: and says swaylock failed, as a harness error" "$W/g10d.out" '^harness-error: swaylock failed'
 FK_NO_SWITCH=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g11.out" 2>&1 < /dev/null
 expect_rc "g: vt-return.sh exits 1 when a switch is refused" $? 1
 expect_in "g: and says which" "$W/g11.out" 'the switch to VT 2 was refused'
@@ -519,6 +577,9 @@ for app in xorg-nvidia sway-wayland vt-return; do
 done
 expect_in "h: the plan has a line for the missing packages (empty or not)" "$W/h2.out" '^missing packages:'
 expect_in "h: the plan names the hard timeout" "$W/h2.out" 'hard timeout 60 s'
+# no bare exit code in the runner or its steps: a status that means something has a name (the signal exits and 0 stay)
+bare=$(grep -nE '(exit|return) [1-9][0-9]*' "$RUN" "$KIT"/steps/*.sh | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -v '"[^"]*\(exit\|return\) [1-9]' || true)
+if [ -z "$bare" ]; then ok "h: no bare exit or return code in run.sh and the steps"; else bad "h: bare exit codes: $(echo "$bare" | head -3 | tr '\n' ' ')"; fi
 for f in "$RUN" "$KIT"/steps/*.sh; do
 	if sh -n "$f" 2> /dev/null; then ok "h: $(basename "$f") is valid sh"; else bad "h: $(basename "$f") is not valid sh"; fi
 done

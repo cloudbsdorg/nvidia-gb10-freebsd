@@ -82,6 +82,7 @@ step() { # NAME [VARIABLE=VALUE...]: run the function in a clean shell; rows in 
 		nvidia_native_tools_testboot_app_compat_user=
 		nvidia_native_tools_testboot_app_compat_probe=
 		nvidia_native_tools_testboot_app_compat_drm_node=
+		nvidia_native_tools_testboot_deadman=30
 		for _v in "$@"; do export "${_v?}"; done
 		. "$W/step.sh"
 		$FUNCTION
@@ -121,7 +122,23 @@ step norun $ON
 expect_in "b: a missing runner is a fail row naming it" "$OUT/rows.txt" '^app-compat fail .*run.sh'
 mv "$W/run.sh.away" "$KIT/repo/tests/app-compat/run.sh"
 step table $ON STUB_RC=0
+# the time: the dead-man timer is the limit; the step stops before it, and passes the budget to the runner
+NOW=$(date +%s)
+step budget1 $ON STUB_RC=0 DM_OK=1 DM_ARMED_AT=$NOW
+expect_in "b: a fresh dead-man timer gives the runner the capped total budget" "$STUB_ARGS" '(^| )-T 1[45][0-9][0-9]( |$)'
+step budget2 $ON STUB_RC=0 DM_OK=1 DM_ARMED_AT=$((NOW - 900))
+expect_in "b: after 900 seconds of a 30 minute timer the budget is what remains less the reserve" "$STUB_ARGS" '(^| )-T (59[0-9]|60[0-9])( |$)'
+step budget3 $ON STUB_RC=0 DM_OK=1 DM_ARMED_AT=$((NOW - 1700))
+expect_in "b: with no time left the step does not start and says so" "$OUT/rows.txt" '^app-compat not-available .*dead-man'
+if [ ! -e "$STUB_ARGS" ]; then ok "b: and the runner is not called"; else bad "b: the runner was called with no time left"; fi
+step budget4 $ON STUB_RC=0 DM_OK=0
+expect_in "b: with no dead-man timer the capped budget is still passed" "$STUB_ARGS" '(^| )-T 1500( |$)'
 expect_in "b: the table of the runner is in the log of the run" "$W/table.out" 'stub table'
+
+# ---- the named values of the step: the reserve kept for the summary and the return, and the budget cap
+expect_in "c: the reserve of the step is a named value" "$RC" '^APP_COMPAT_RESERVE_SECONDS=[0-9]+'
+expect_in "c: the budget cap of the step is a named value" "$RC" '^APP_COMPAT_MAX_BUDGET_SECONDS=[0-9]+'
+expect_in "c: the arm time of the dead-man timer is recorded" "$RC" 'DM_ARMED_AT=\$\(date'
 
 # ---- (c) where the step is called -------------------------------------------------------------------
 call=$(grep -n "^[[:space:]]*${FUNCTION}[[:space:]]*\(||\|;\|$\)" "$RC" | head -1 | cut -d: -f1)
@@ -138,6 +155,8 @@ if ! grep -q 'app-compat' "$KITDIR/summarize.py"; then ok "c: the step is not a 
 
 # ---- (d) make-be.sh -------------------------------------------------------------------------------------
 sh "$MAKEBE" -h > "$W/help.out" 2>&1
+expect_in "d: the help of -A names the three rows of the matrix" "$W/help.out" 'sway.*VT switch.*Xorg|Xorg.*sway'
+if grep -qiE 'kmscube|modetest|glxgears|vkcube|chromium' "$W/help.out"; then bad "d: the help of -A still names removed rows"; else ok "d: the help of -A names no removed row"; fi
 expect_in "d: make-be.sh -h documents -A" "$W/help.out" '^#?[[:space:]]*-A[[:space:]]'
 expect_in "d: make-be.sh -h documents -Q" "$W/help.out" '^#?[[:space:]]*-Q[[:space:]]'
 printf '#!/bin/sh\nexit 0\n' > "$W/probe-stub"

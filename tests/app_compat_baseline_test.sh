@@ -201,7 +201,11 @@ then ok "f: the JSON counts and the list of changes match"; else bad "f: the JSO
 STAGE=$W/stage
 mkdir -p "$STAGE"
 printf '#!/bin/sh\necho ready\n' > "$STAGE/fk-ok"
-printf '#!/bin/sh\nif [ "$APPC_IDENTITY" = ungranted ] && [ -z "$FK_LIFTED" ]; then echo "operation not permitted" >&2; exit 1; fi\necho ready\n' > "$STAGE/fk-gate"
+: > "$W/refusals"
+FK_REFUSALS=$W/refusals
+APPC_REFUSAL_COUNT="wc -c < $W/refusals"
+export FK_REFUSALS APPC_REFUSAL_COUNT
+printf '#!/bin/sh\nif [ "$APPC_IDENTITY" = ungranted ] && [ -z "$FK_LIFTED" ]; then echo x >> "$FK_REFUSALS"; echo "operation not permitted" >&2; exit 1; fi\necho ready\n' > "$STAGE/fk-gate"
 chmod 755 "$STAGE"/fk-*
 printf '#!/bin/sh\nexit 0\n' > "$W/probe"
 chmod 755 "$W/probe"
@@ -227,7 +231,7 @@ sh "$RUN" -u tester -S "$STAGE" -o "$W/b5" -m "$W/m.tsv" -P "$W/probe" -C '' -B 
 expect_rc "g: -B with -g is refused, exit 2" $? 2
 
 # a stock driver has no seat policy: -B needs no probe, and the session user runs without a grant
-fake_sysctl() { printf '#!/bin/sh\ncase $2 in hw.nvidia.version) echo "NVIDIA UNIX x86_64 Kernel Module  580.119.02" ;; *) exit 1 ;; esac\n' > "$STAGE/sysctl"; chmod 755 "$STAGE/sysctl"; }
+fake_sysctl() { printf '#!/bin/sh\ncase $2 in hw.nvidia.version) echo "NVIDIA UNIX x86_64 Kernel Module  ${FK_VERSION:-580.119.02}" ;; *) exit 1 ;; esac\n' > "$STAGE/sysctl"; chmod 755 "$STAGE/sysctl"; printf '#!/bin/sh\n[ -n "$FK_DRM_LOADED" ]\n' > "$STAGE/kldstat"; chmod 755 "$STAGE/kldstat"; }
 fake_sysctl
 sh "$RUN" -u tester -S "$STAGE" -o "$W/b6" -m "$W/m.tsv" -C '' -B > "$W/g-stock.out" 2>&1 < /dev/null
 expect_rc "g: -B on a stock driver needs no probe and exits 0" $? 0
@@ -240,6 +244,49 @@ else
 	bad "g: the session or ungranted cell of the stock-driver baseline is wrong"
 fi
 rm -f "$STAGE/sysctl"
+
+# baselines are comparable inside one driver series and one nvidia-drm state only
+series() { # NAME SEDEXPR: the golden file with a sed expression applied to every line
+	sed "$2" "$W/golden.jsonl" > "$W/$1.jsonl"
+}
+series s-major 's/"driver_version":"580.119.02","driver_version_major":580/"driver_version":"600.1.0","driver_version_major":600/'
+cmp_run s1 "$W/golden.jsonl" "$W/s-major.jsonl"
+expect_rc "s: a run of another driver major is refused, exit 2" "$(rc_of s1)" 2
+expect_in "s: and the message names both majors" "$W/s1.err" 'driver major 580 .* 600'
+series s-drm 's/"nvidia_drm_loaded":false/"nvidia_drm_loaded":true/'
+cmp_run s2 "$W/golden.jsonl" "$W/s-drm.jsonl"
+expect_rc "s: a run with another nvidia-drm state is refused, exit 2" "$(rc_of s2)" 2
+expect_in "s: and the message names the states" "$W/s2.err" 'nvidia-drm loaded false .* true'
+{ golden; res kms root works; } | sed '1s/"driver_version_major":580/"driver_version_major":600/' > "$W/s-mixed.jsonl"
+cmp_run s3 "$W/s-mixed.jsonl" "$W/golden.jsonl"
+expect_rc "s: a baseline that mixes two driver majors is refused, exit 2" "$(rc_of s3)" 2
+expect_in "s: and says it mixes" "$W/s3.err" 'mixes'
+series s-minor 's/"driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119/"driver_version":"580.126.0","driver_version_major":580,"driver_version_minor":126/'
+cmp_run s4 "$W/golden.jsonl" "$W/s-minor.jsonl"
+expect_rc "s: another minor of the same major compares" "$(rc_of s4)" 0
+series s-seat 's/"seat_policy":"absent"/"seat_policy":"present"/'
+cmp_run s5 "$W/golden.jsonl" "$W/s-seat.jsonl"
+expect_rc "s: a seat policy that appeared is the point of the comparison, not a refusal" "$(rc_of s5)" 0
+expect_in "s: and is printed" "$W/s5.out" '^seat policy: absent -> present'
+cmp_run s6 "$W/golden.jsonl" "$W/golden.jsonl"
+expect_in "s: the driver series is printed" "$W/s6.out" '^driver: 580 \(580.119.02\), nvidia-drm loaded false'
+
+# baselines are stored by host and driver major, and found the same way
+fake_sysctl
+HOST=$(hostname -s)
+sh "$RUN" -u tester -S "$STAGE" -o "$W/k1" -m "$W/m.tsv" -C '' -B -D "$W/store" > "$W/g-k1.out" 2>&1 < /dev/null
+expect_rc "k: -B -D stores the baseline" $? 0
+if [ -s "$W/store/$HOST/580/baseline.jsonl" ]; then ok "k: the baseline is stored under the host and the driver major"; else bad "k: no $W/store/$HOST/580/baseline.jsonl"; fi
+sh "$RUN" -u tester -S "$STAGE" -o "$W/k2" -m "$W/m.tsv" -C '' -g "$W/store" > "$W/g-k2.out" 2>&1 < /dev/null
+expect_rc "k: -g with the store finds the baseline of this host and driver major" $? 0
+expect_in "k: and compares with it" "$W/g-k2.out" '^cells: 6 same'
+FK_VERSION=600.2.1 sh "$RUN" -u tester -S "$STAGE" -o "$W/k3" -m "$W/m.tsv" -C '' -g "$W/store" > "$W/g-k3.out" 2>&1 < /dev/null
+expect_rc "k: a driver major with no stored baseline is refused, exit 2" $? 2
+expect_in "k: and the message names the host and the major" "$W/g-k3.out" "no baseline for host $HOST and driver major 600"
+FK_VERSION=600.2.1 sh "$RUN" -u tester -S "$STAGE" -o "$W/k4" -m "$W/m.tsv" -C '' -g "$W/k1/baseline.jsonl" > "$W/g-k4.out" 2>&1 < /dev/null
+expect_rc "k: -g with a file of another driver major is refused, exit 2" $? 2
+expect_in "k: and says so before anything is run" "$W/g-k4.out" 'driver major 580 .* 600'
+rm -f "$STAGE/sysctl" "$STAGE/kldstat"
 
 # (h) the schema
 if python3 -I - "$BASELINE" "$REPO" <<'PYEOF'
