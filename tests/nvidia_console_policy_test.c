@@ -19,6 +19,7 @@ main(void)
 	test_version_macros();
 	test_slots();
 	test_replay_after_refusal();
+	test_lost_work();
 	test_gate();
 	test_gate_refusals();
 	test_gate_threads();

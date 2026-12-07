@@ -25,6 +25,7 @@ if cc -std=c99 -pthread -Wall -Wextra -Werror -pedantic \
     -I "$REPO/tests" "$REPO"/tests/nvidia_console_policy_test*.c \
     "$REPO/tests/nvidia_console_test_util.c" \
     "$REPO/src/nvidia-console/nvidia_console_policy.c" \
+    "$REPO/src/nvidia-console/nvidia_console_lost.c" \
     "$REPO"/src/vt-share/vt_share_[a-z]*.c -lsbuf \
     >"$T/cc.out" 2>&1; then
 	ok "C99 build with warnings as errors"

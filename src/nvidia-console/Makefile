@@ -3,7 +3,8 @@
 
 KMOD=nvidia_console
 SRCS=nvidia_console.c nvc_sysctl.c nvc_events.c nvc_modeset.c nvc_gpu.c
-SRCS+=nvc_start.c nvidia_console_policy.c nvidia_console_memattr.c
+SRCS+=nvc_start.c nvidia_console_policy.c nvidia_console_lost.c
+SRCS+=nvidia_console_memattr.c
 SRCS+=device_if.h bus_if.h pci_if.h
 
 # One platform file per platform: the only build line a platform adds.

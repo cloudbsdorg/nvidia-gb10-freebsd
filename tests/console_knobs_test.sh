@@ -62,7 +62,8 @@ check() { # check LABEL SRC MAN PREFIX
 VS=$W/vt-share-all.c
 NC=$W/nvidia-console-all.c
 cat "$REPO"/src/vt-share/vt_share.c "$REPO"/src/vt-share/vs_*.c > "$VS"
-cat "$REPO"/src/nvidia-console/nvidia_console.c "$REPO"/src/nvidia-console/nvc_*.c > "$NC"
+cat "$REPO"/src/nvidia-console/nvidia_console.c "$REPO"/src/nvidia-console/nvc_*.c \
+    "$REPO"/src/nvidia-console/nvidia_console_lost.c > "$NC"
 check vt_share "$VS" "$REPO/man/vt_share.4" kern.vt.share
 check nvidia_console "$NC" "$REPO/man/nvidia_console.4" hw.nvidia_console
 
@@ -303,8 +304,131 @@ else
 	bad "the suppression marker pattern is broken"
 fi
 
+# A refused unload offers the work that was lost to the gate again, but the
+# offer is conditional: a rescan waits for the reclaim while a client owns
+# NVKMS, and a reclaim waits for a client that owns NVKMS.  Both pages must
+# carry the clauses that say so, and the check itself must catch a page that
+# contradicts them.
+LOST_CLAUSES='the work stays owed until the gate takes it
+while a client owns NVKMS the rescan waits for the reclaim
+while no client owns NVKMS it stays owed'
+
+# fold_text FILE: the text of a page with the line breaks folded, so a
+# clause is found however the page wraps it.
+fold_text() {
+	tr '\n' ' ' < "$1" | tr '\t' ' ' | tr -s ' '
+}
+
+# lost_missing FILE: the clauses the page does not carry.
+lost_missing() {
+	_text=$(fold_text "$1")
+	printf '%s\n' "$LOST_CLAUSES" | while IFS= read -r _clause; do
+		[ -n "$_clause" ] || continue
+		printf '%s' "$_text" | grep -qiF "$_clause" || printf '%s; ' "$_clause"
+	done
+}
+
+# lost_overpromise FILE: the page promises a replay that it does not do.
+lost_overpromise() {
+	fold_text "$1" | grep -Eqi \
+	    'every (refusal|unload) (rescans|scans)|always rescans|rescans the outputs again|are scanned again instead of staying parked'
+}
+
+for page in "$REPO/docs/CONSOLE-SHARING.md" "$REPO/man/nvidia_console.4"; do
+	name=$(basename "$page")
+	missing=$(lost_missing "$page")
+	if [ -z "$missing" ]; then
+		ok "$name says the lost work stays owed and names the NVKMS condition"
+	else
+		bad "$name is missing the wording: $missing"
+	fi
+	if lost_overpromise "$page"; then
+		bad "$name promises that a refusal scans the outputs by itself"
+	else
+		ok "$name does not promise that a refusal scans the outputs by itself"
+	fi
+	if fold_text "$page" | grep -qi 'retry the unload'; then
+		ok "$name says what to do about a refused unload"
+	else
+		bad "$name does not say what to do about a refused unload"
+	fi
+done
+
+# The check catches a page that contradicts the policy.
+sed 's/the work stays owed until the gate takes it/the work is not owed while a client owns NVKMS/' \
+    "$REPO/man/nvidia_console.4" > "$W/nc-contradiction.4"
+if [ -n "$(lost_missing "$W/nc-contradiction.4")" ]; then
+	ok "a page that contradicts the lost-work policy is caught"
+else
+	bad "the lost-work policy check accepts a contradictory page"
+fi
+# The check catches a page that promises a replay it does not do.
+sed 's/the work stays owed until the gate takes it/Every refusal rescans the outputs again./' \
+    "$REPO/man/nvidia_console.4" > "$W/nc-promise.4"
+if lost_overpromise "$W/nc-promise.4"; then
+	ok "a page that promises an unconditional replay is caught"
+else
+	bad "the over-promising check accepts a page that promises a replay"
+fi
+
+# The pages and the source name one gate: the unload gate.
+if grep -q 'event gate' "$REPO/docs/CONSOLE-SHARING.md" "$REPO/man/nvidia_console.4" \
+    "$REPO/src/nvidia-console/nvc_events.c"; then
+	bad "a page or the source names a second gate (the event gate)"
+else
+	ok "the pages and the source name one gate (the unload gate)"
+fi
+
+# A deferred rescan says that the work stays owed: the admin whose second
+# monitor never came back reads the console, not the source.
+if awk '/case NCP_RESCAN_DEFER:/,/break;/' "$REPO/src/nvidia-console/nvc_events.c" |
+    grep -q 'nvc_lost_report' && body nvc_lost_report "$NC" | grep -q 'printf'; then
+	ok "a deferred rescan says that the work stays owed"
+else
+	bad "a deferred rescan says nothing about the work it leaves owed"
+fi
+
+# The replay names each work the unload gate refused: a rescan and a reclaim
+# have different remedies.
+if body nvc_replay_refused "$NC" | grep -q 'NCP_REPLAY_RESCAN' &&
+    body nvc_replay_refused "$NC" | grep -q 'NCP_REPLAY_RECLAIM'; then
+	ok "the replay names each work the unload gate refused"
+else
+	bad "the replay does not name each work the unload gate refused"
+fi
+
+# The reclaim hands the owed rescan to the gate through the shared hand-off,
+# the one the test drives.
+if body nvc_reclaim_task_fn "$NC" | grep -q 'ncp_lost_hand_off'; then
+	ok "the reclaim hands the owed rescan to the gate through the shared hand-off"
+else
+	bad "the reclaim does not hand the owed rescan to the gate"
+fi
+
+# The kernel's lost-work flags are atomic: the NVKMS callback sets them
+# without the lock the replay reads them under.
+if grep -q 'atomic_load_acq_int(&lost->flags\[kind\])' "$REPO/src/nvidia-console/nvc_events.c" &&
+    grep -q 'atomic_cmpset_int(&lost->flags\[kind\], 1, 0)' "$REPO/src/nvidia-console/nvc_events.c" &&
+    grep -q 'atomic_store_rel_int(&lost->flags\[kind\], 1)' "$REPO/src/nvidia-console/nvc_events.c"; then
+	ok "the kernel's lost-work flags are accessed atomically"
+else
+	bad "the kernel's lost-work flags are not accessed atomically"
+fi
+
+# The lost-work flags are one array in the shared struct: the kernel's ops
+# and the policy test's fake both address them by kind, so a copy/paste
+# cannot point one kind at the other's flag.
+if grep -q 'flags\[kind\]' "$REPO/src/nvidia-console/nvc_events.c" &&
+    grep -q 'flags\[kind\]' "$REPO/tests/nvidia_console_policy_test_lost.c"; then
+	ok "the kernel and the test address the lost-work flags by kind"
+else
+	bad "the lost-work flags are not addressed by kind in one place"
+fi
+
 # Every vt_share symbol the provider uses is exported by vt_share.
-used=$(grep -ohE '\b(vt_share_[a-z_]+|vsc_[a-z_]+)\(' "$NC" "$REPO/src/nvidia-console/nvidia_console_policy.c" | tr -d '(' | sort -u)
+used=$(grep -ohE '\b(vt_share_[a-z_]+|vsc_[a-z_]+)\(' "$NC" \
+    "$REPO/src/nvidia-console/nvidia_console_policy.c" \
+    "$REPO/src/nvidia-console/nvidia_console_lost.c" | tr -d '(' | sort -u)
 exported=$(sed -n '/^EXPORT_SYMS=/,/^$/p' "$REPO/src/vt-share/Makefile" | tr -d '\\' | tr '\t' ' ')
 missing=
 for sym in $used; do

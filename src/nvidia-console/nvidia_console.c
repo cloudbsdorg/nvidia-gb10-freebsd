@@ -112,6 +112,11 @@ nvc_provider_start(void)
 		nvc_gpu[index].slots.ops = &nvc_slot_ops;
 		nvc_gpu[index].slots.ctx = &nvc_gpu[index];
 		nvc_gpu[index].slots.n = NVKMS_KAPI_MAX_HEADS;
+		/* The context first, the ops last: a callback that arrives
+		 * while the state is published sees the ops only when the
+		 * context is there. */
+		nvc_gpu[index].lost.ctx = &nvc_gpu[index].lost;
+		nvc_gpu[index].lost.ops = &nvc_lost_ops;
 	}
 	nvc_initialized = 1;
 	(void)vsc_gate_submit(&nvc_gate, &nvc_probe_task);
