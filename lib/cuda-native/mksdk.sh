@@ -101,7 +101,8 @@ check_llvm || exit 2
 # Time: O(number of required source files).  Space: O(1).
 for src in sdk/include/cuda.h libdevice/libdevice.ll tools/nvptxas.sh \
     tools/cuda-native-tool-lib.sh fatbin/cnfatbin.h fatbin/cnfatbin.c \
-    fatbin/cn_names.h fatbin/cntool.h fatbin/cntool.c fatbin/nvfatbin.c \
+    fatbin/cnfatbin_wire.h fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c \
+    fatbin/cnfatbin_writer.c fatbin/cn_names.h fatbin/cntool.h fatbin/cntool.c fatbin/nvfatbin.c \
     fatbin/cuda-objdump.c libcudart-stub/cudart_stub.c; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
@@ -169,12 +170,14 @@ cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
 # Time: O(sources + total bytes).  Space: O(total bytes).
 BUILD=$NEW/build
 mkdir -p "$BUILD" || exit 1
-for src in fatbin/cnfatbin.c fatbin/cntool.c fatbin/nvfatbin.c \
+for src in fatbin/cnfatbin.c fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c \
+    fatbin/cnfatbin_writer.c fatbin/cntool.c fatbin/nvfatbin.c \
     fatbin/cuda-objdump.c; do
 	base=${src#fatbin/}
 	substitute "$HERE/$src" "$BUILD/$base" || exit 1
 done
 cp "$HERE/fatbin/cnfatbin.h" "$BUILD/cnfatbin.h" || exit 1
+cp "$HERE/fatbin/cnfatbin_wire.h" "$BUILD/cnfatbin_wire.h" || exit 1
 cp "$HERE/fatbin/cn_names.h" "$BUILD/cn_names.h" || exit 1
 cp "$HERE/fatbin/cntool.h" "$BUILD/cntool.h" || exit 1
 # The schema cuda-objdump prints with --schema, as a C string.
@@ -187,10 +190,10 @@ command -v "$CC" >/dev/null 2>&1 || {
 	exit 1
 }
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
-    -o "$NEW/bin/nvfatbin" "$BUILD/nvfatbin.c" "$BUILD/cnfatbin.c" \
+    -o "$NEW/bin/nvfatbin" "$BUILD/nvfatbin.c" "$BUILD"/cnfatbin*.c \
     "$BUILD/cntool.c" -lmd || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
-    -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD/cnfatbin.c" \
+    -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD"/cnfatbin*.c \
     "$BUILD/cntool.c" -lelf -lmd || exit 1
 chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" || exit 1
 cp "$NEW/bin/nvfatbin" "$NEW/bin/fatbinary" || exit 1
@@ -211,7 +214,7 @@ printf '{"cuda":{"name":"cuda-native","version":"%d.%d.%d"},"cuda_native":{"vers
     "$LLVM/bin/llvm-as" -o "$NEW/nvvm/libdevice/libdevice.10.bc" || exit 1
 "$LLVM/bin/clang" -std=c11 -O2 -fPIC -Wall -Wextra -Werror -shared \
     -fuse-ld=lld -Wl,-soname,libcudart.so.13 -o "$NEW/lib64/libcudart.so.13" \
-    "$HERE/libcudart-stub/cudart_stub.c" "$HERE/fatbin/cnfatbin.c" -lmd || exit 1
+    "$HERE/libcudart-stub/cudart_stub.c" "$HERE"/fatbin/cnfatbin*.c -lmd || exit 1
 ln -s libcudart.so.13 "$NEW/lib64/libcudart.so" || exit 1
 
 # mktemp made NEW mode 0700; give the tree the usual directory mode.

@@ -121,7 +121,7 @@ done
 # reader the tools use, so a check there is a check of the tools.
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$CN/fatbin" \
     -o "$W/fatbin_reader_test" "$K/fatbin_reader_test.c" \
-    "$CN/fatbin/cnfatbin.c" -lmd >"$W/reader-build.log" 2>&1
+    "$CN"/fatbin/cnfatbin*.c -lmd >"$W/reader-build.log" 2>&1
 expect_rc "the reader test builds with the base compiler" $? 0
 "$W/fatbin_reader_test" >"$W/reader.out" 2>&1
 rc=$?
@@ -304,7 +304,8 @@ expect_rc "only the C reader test crafts a broken container" $? 0
 
 # ---- one table of errors -------------------------------------------------
 # Every code has one short name and one message, and both live in one table.
-python3 -I - "$CN/fatbin/cnfatbin.c" "$CN/fatbin/cnfatbin.h" <<'PY'
+cat "$CN"/fatbin/cnfatbin*.c >"$W/cnfatbin-all.c"
+python3 -I - "$W/cnfatbin-all.c" "$CN/fatbin/cnfatbin.h" <<'PY'
 import re
 import sys
 
@@ -324,7 +325,7 @@ PY
 expect_rc "the error codes have one table with a name and a message each" $? 0
 
 # ---- one magic check and one file reader ---------------------------------
-python3 -I - "$CN/fatbin/cnfatbin.c" "$CN/fatbin/cnfatbin.h" \
+python3 -I - "$W/cnfatbin-all.c" "$CN/fatbin/cnfatbin.h" \
     "$CN/fatbin/cuda-objdump.c" "$CN/fatbin/nvfatbin.c" "$CN/fatbin/cntool.c" \
     <<'PY'
 import glob
@@ -346,7 +347,7 @@ assert "CNFATBIN_MAGIC" not in objdump_source
 assert "CNFATBIN_MAGIC" not in nvfatbin_source
 # One file reader: it is defined once, and both tools call it.
 definitions = []
-for path in glob.glob(os.path.dirname(cnfatbin_c) + "/*.c"):
+for path in glob.glob(os.path.dirname(cnfatbin_h) + "/*.c"):
     text = open(path, encoding="utf-8").read()
     if re.search(r"^cntool_read_file\(", text, re.M):
         definitions.append(path)
@@ -675,13 +676,14 @@ expect_rc "the object JSON validates against cuda-objdump-1" $? 0
 # The reader without the check on image_offset + image_size accepts a
 # container whose image leaves the container.  The case above must catch it.
 mkdir -p "$W/mutant"
+cp "$CN"/fatbin/cnfatbin*.c "$W/mutant/"
 sed -e '/if (!in_range(image_offset, image_size, total))/,+1d' \
-    "$CN/fatbin/cnfatbin.c" >"$W/mutant/cnfatbin.c"
-grep -q 'in_range(image_offset, image_size, total)' "$W/mutant/cnfatbin.c"
+    "$CN/fatbin/cnfatbin_reader.c" >"$W/mutant/cnfatbin_reader.c"
+grep -q 'in_range(image_offset, image_size, total)' "$W/mutant/cnfatbin_reader.c"
 expect_rc "the mutant fixture still holds the check that is removed" $? 1
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$CN/fatbin" \
     -o "$W/mutant/fatbin_reader_test" "$K/fatbin_reader_test.c" \
-    "$W/mutant/cnfatbin.c" -lmd >"$W/mutant-build.log" 2>&1
+    "$W/mutant"/cnfatbin*.c -lmd >"$W/mutant-build.log" 2>&1
 expect_rc "the mutant reader builds" $? 0
 "$W/mutant/fatbin_reader_test" "$W/cases/image.bin" >"$W/mutant.out" 2>&1
 rc=$?
@@ -696,7 +698,8 @@ for man in nvfatbin.1 nvfatbin.5 cuda-objdump.1; do
 	[ $rc -eq 0 ] && [ ! -s "$W/$man.mandoc" ]
 	expect_rc "$man is mandoc -T lint -W warning clean" $rc 0
 done
-for file in fatbin/cnfatbin.h fatbin/cnfatbin.c fatbin/cn_names.h \
+for file in fatbin/cnfatbin.h fatbin/cnfatbin.c fatbin/cnfatbin_wire.h \
+    fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c fatbin/cnfatbin_writer.c fatbin/cn_names.h \
     fatbin/cntool.h fatbin/cntool.c fatbin/nvfatbin.c fatbin/cuda-objdump.c \
     man/nvfatbin.1 man/nvfatbin.5 man/cuda-objdump.1; do
 	grep -q 'SPDX-License-Identifier: BSD-2-Clause' "$CN/$file" &&

@@ -1142,7 +1142,8 @@ expect_rc "a trace that cannot be written leaves the container in place" $? 0
 rc=$?
 [ $rc -eq 0 ] && cmp -s "$W/direct.o" "$W/direct-extracted.o"
 expect_rc "the container gives the cubin member back byte for byte" $? 0
-python3 -I - "$CN/fatbin/nvfatbin.c" "$CN/fatbin/cnfatbin.c" <<'PY'
+cat "$CN"/fatbin/cnfatbin*.c >"$W/cnfatbin-all.c"
+python3 -I - "$CN/fatbin/nvfatbin.c" "$W/cnfatbin-all.c" <<'PY'
 import sys
 nvfatbin = open(sys.argv[1], encoding="utf-8").read()
 cnfatbin = open(sys.argv[2], encoding="utf-8").read()
@@ -1512,7 +1513,7 @@ main(int argc, char **argv)
 }
 EOF
 "$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/libcudart-stub" \
-    "$W/trace_setid.c" "$CN/fatbin/cnfatbin.c" -lmd \
+    "$W/trace_setid.c" "$CN"/fatbin/cnfatbin*.c -lmd \
     -o "$W/trace_setid" >"$W/trace-setid-build.log" 2>&1 &&
     "$W/trace_setid" "$W/setid-must-not-exist.jsonl" \
     >"$W/trace-setid.out" 2>"$W/trace-setid.err"
@@ -1563,7 +1564,7 @@ main(void)
 }
 EOF
 "$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/libcudart-stub" \
-    "$W/register_oom.c" "$CN/fatbin/cnfatbin.c" -lmd \
+    "$W/register_oom.c" "$CN"/fatbin/cnfatbin*.c -lmd \
     -o "$W/register_oom" >"$W/register-oom-build.log" 2>&1 &&
     "$W/register_oom" >"$W/register-oom.out" 2>"$W/register-oom.err"
 rc=$?
@@ -2019,7 +2020,7 @@ sed -i '' 's/bound = cnfatbin_bound(data);/bound = CNFATBIN_MAX_SIZE;/' \
 "$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$W/cn-unbounded/fatbin" \
     -I"$W/cn-unbounded/libcudart-stub" "$W/bad_fatbin.c" \
     "$W/cn-unbounded/libcudart-stub/cudart_stub.c" \
-    "$W/cn-unbounded/fatbin/cnfatbin.c" -lmd \
+    "$W/cn-unbounded"/fatbin/cnfatbin*.c -lmd \
     -o "$W/bad_fatbin-unbounded" >"$W/unbounded-build.log" 2>&1
 unbounded_build=$?
 unbounded_rc=99
@@ -2054,10 +2055,10 @@ awk '
 	next
 }
 { print }
-' "$W/cn-extra-header-error/fatbin/cnfatbin.c" \
-    >"$W/cn-extra-header-error/cnfatbin.c.new" &&
-    mv "$W/cn-extra-header-error/cnfatbin.c.new" \
-    "$W/cn-extra-header-error/fatbin/cnfatbin.c"
+' "$W/cn-extra-header-error/fatbin/cnfatbin_reader.c" \
+    >"$W/cn-extra-header-error/cnfatbin_reader.c.new" &&
+    mv "$W/cn-extra-header-error/cnfatbin_reader.c.new" \
+    "$W/cn-extra-header-error/fatbin/cnfatbin_reader.c"
 sh "$W/cn-extra-header-error/mksdk.sh" "$W/sdk-extra-header-error" \
     >"$W/extra-header-error-mksdk.log" 2>&1
 build_rc=$?
