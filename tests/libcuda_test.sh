@@ -225,7 +225,7 @@ for flavour in o pico po pieo; do
 	expect_rc "the $flavour flavour generated the table itself" "$rc" 0
 	MM=$W/no-edge.$flavour
 	mkdir -p "$MM"
-	cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/version_map.awk" "$MM/"
+	cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$L/Version.map" "$L/version_map.awk" "$MM/"
 	sed "s/cuda_core\.$flavour//" "$L/Makefile" >"$MM/Makefile"
 	if grep -q "cuda_core\.$flavour" "$MM/Makefile"; then
 		bad "the $flavour edge is gone from the copied Makefile"
@@ -255,7 +255,7 @@ expect_rc "the generated include holds one table entry per line" "$rc" 0
 # gone too.
 SI=$W/stale-include
 mkdir -p "$SI"
-cp "$L"/*.c "$L"/*.h "$L/Makefile" "$L/Version.map" "$L/version_map.awk" "$SI/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$L/Makefile" "$L/Version.map" "$L/version_map.awk" "$SI/"
 (cd "$SI" && MAKEOBJDIR="$SI" make "$SI/cuda_exports.inc") \
     >"$SI/first.log" 2>&1
 rc=$?
@@ -460,7 +460,7 @@ tsan_build() {	# tsan_build CC LOG ARGS...
 	return 2
 }
 tsan_build cc "$W/build-tsan.log" -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" "$L"/cuda_*.c -lthr \
+    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr \
     -o "$W/bin/api_test_tsan"
 case $? in
 0)
@@ -1045,7 +1045,7 @@ if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 	    -I"$OGKM/src/common/sdk/nvidia/inc/ctrl" \
 	    -I"$OGKM/src/nvidia/arch/nvalloc/unix/include" \
 	    -o "$W/bin/nvrm_scripted_test" "$T/nvrm_scripted_test.c" \
-	    "$SRC"/lib/libcuda/cuda_*.c "$NVRM_SRC"/*.c "$NVRM_SRC"/chips/*/*.c "$NVRM_SRC"/platform/*/*.c -lthr \
+	    "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$NVRM_SRC"/*.c "$NVRM_SRC"/chips/*/*.c "$NVRM_SRC"/platform/*/*.c -lthr \
 	    >"$W/build-scripted.log" 2>&1
 	rc=$?
 	expect_rc "the native provider test against the scripted kernel builds" \
@@ -1255,14 +1255,14 @@ expect_rc "the provider in use without an environment name is the default one" \
 mkdir -p "$W/bodies"
 MP=$W/native-limit-mutant
 mkdir -p "$MP"
-cp "$L"/*.c "$L"/*.h "$MP/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$MP/"
 cat >"$W/bodies/native-limit.body" <<'EOF'
 	if (count == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	*count = CUDA_NATIVE_MAX_PHYSICAL_DEVICES + 1;
 	return (CUDA_SUCCESS);
 EOF
-python3 -I "$T/mutants.py" function-body "$MP/cuda_nvrm.c" nvrm_provider_enumerate \
+python3 -I "$T/mutants.py" function-body "$MP/cuda_nvrm_device.c" cuda_nvrm_provider_enumerate \
     "$W/bodies/native-limit.body"
 rc=$?
 expect_rc "the native provider over the registry mutant changed the library" \
@@ -1314,11 +1314,11 @@ fi
 # of the production text.
 MU=$W/provider-in-use-mutant
 mkdir -p "$MU"
-cp "$L"/*.c "$L"/*.h "$MU/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$MU/"
 cat >"$W/bodies/provider-in-use.body" <<'EOF'
 	return (cudaNativeDefaultBackend());
 EOF
-python3 -I "$T/mutants.py" function-body "$MU/cuda_registry.c" \
+python3 -I "$T/mutants.py" function-body "$MU/cuda_registry_provider.c" \
     cudaNativeProviderInUse "$W/bodies/provider-in-use.body"
 rc=$?
 expect_rc "the provider in use mutant changed the library" "$rc" 0
@@ -1361,9 +1361,9 @@ fi
 # production text fails this case on a rename that changes nothing.
 RN=$W/renamed-registry
 mkdir -p "$RN"
-cp "$L"/*.c "$L"/*.h "$RN/"
-python3 -I "$T/mutants.py" rename-member "$RN/cuda_registry.c" registry \
-    provider selected
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$RN/"
+python3 -I "$T/mutants.py" rename-member "$RN/cuda_registry_internal.h" registry \
+    provider selected "$RN/cuda_registry_device.c"
 rc=$?
 expect_rc "the renamed registry changed the library" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -1386,7 +1386,7 @@ if [ "$rc" -eq 0 ]; then
 fi
 # The mutant is derived from the renamed source, and the case above is
 # still the one that catches it.
-python3 -I "$T/mutants.py" function-body "$RN/cuda_registry.c" \
+python3 -I "$T/mutants.py" function-body "$RN/cuda_registry_provider.c" \
     cudaNativeProviderInUse "$W/bodies/provider-in-use.body"
 rc=$?
 expect_rc "the mutant is derived from a source that was renamed" "$rc" 0
@@ -1436,8 +1436,8 @@ expect_rc "the refusal names the reason of the provider limit" "$rc" 0
 # so the test holds no copy of the production text.
 RL=$W/limit-mutant
 mkdir -p "$RL"
-cp "$L"/*.c "$L"/*.h "$RL/"
-python3 -I "$T/mutants.py" if-condition "$RL/cuda_registry.c" \
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$RL/"
+python3 -I "$T/mutants.py" if-condition "$RL/cuda_registry_device.c" \
     registry_initialize_once CUDA_NATIVE_MAX_PHYSICAL_DEVICES "0"
 rc=$?
 expect_rc "the registry without the refusal mutant changed the library" "$rc" 0
@@ -1504,9 +1504,14 @@ mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 	_profile=${MUTANT_PROFILE:-gb206,gb10}
 	_md=$W/mutant.$_name
 	mkdir -p "$_md"
-	cp "$L"/*.c "$L"/*.h "$_md"/
+	cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$_md"/
+	if [ ! -f "$_md/$_file" ]; then
+		bad "mutant $_name: $_file is not a source of the library"
+		return
+	fi
+	cp "$_md/$_file" "$_md/$_file.orig"
 	sed -i '' "$_expr" "$_md/$_file"
-	if cmp -s "$_md/$_file" "$L/$_file"; then
+	if cmp -s "$_md/$_file" "$_md/$_file.orig"; then
 		bad "mutant $_name: the source edit did not apply"
 		return
 	fi
@@ -1534,18 +1539,18 @@ mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 		bad "mutant SURVIVED or did not fail by assertion: $_name (rc=$_rc)"
 	fi
 }
-mutant fake-sm-count cuda_fake.c 's/\.multiprocessors = 36/.multiprocessors = 35/' \
+mutant fake-sm-count cuda_fake_profiles.c 's/\.multiprocessors = 36/.multiprocessors = 35/' \
     - profiles
 mutant context-set-current cuda_core.c \
     's/return (cuda_registry_current_set(ctx));/return (CUDA_ERROR_INVALID_CONTEXT);/' \
     - threads
-mutant visibility-invalid-index cuda_registry.c \
+mutant visibility-invalid-index cuda_registry_device.c \
     's/if (value < registry\.physical_count)/if (1)/; s/\*physical_index = value;/*physical_index = value >= registry.physical_count ? 1 : value;/' \
     0,999,1 order "cuda-native fake GB206"
 # The device limit is a real error: without the overflow return the 65th valid
 # visible device would be accepted, and this mutant must be killed.
 MUTANT_PROFILE="$profiles65"
-mutant visibility-overflow cuda_registry.c \
+mutant visibility-overflow cuda_registry_device.c \
     's/if (registry\.visible_count == CUDA_NATIVE_MAX_DEVICES)/if (0)/' \
     "$visibility65" bad-visibility
 # The version rule of the legacy proc-address row is checked by behaviour: a
@@ -1874,13 +1879,21 @@ sed -i '' 's/default_backend = "nvrm"/default_backend = "fake"/' \
 rc=$?
 expect_rc "the shared backend-default mutant changed the library default" "$rc" 0
 (
+    # Every source of the library but the backend file, which the mutant
+    # replaces: the list is the SRCS of the Makefile, so the test and the
+    # real build cannot name different files and a split adds no line here.
+    set --
+    for _src in $(cd "$L" && make -V SRCS); do
+        [ "$_src" = cuda_backend.c ] && continue
+        if [ -f "$L/$_src" ]; then
+            set -- "$@" "$L/$_src"
+        else
+            set -- "$@" "$L/test/fixtures/$_src"
+        fi
+    done
     cc $CFLAGS -fPIC -shared -Wl,-Bsymbolic-functions \
         -Wl,--version-script="$L/Version.map" -I"$O/lib" -I"$L" -I"$SDK" \
-        "$L/cuda_core.c" "$L/cuda_registry.c" "$L/cuda_fake.c" \
-        "$L/cuda_nvrm.c" "$L/cuda_mem.c" "$L/cuda_errors.c" \
-        "$L/cuda_ptx.c" "$L/cuda_compiler.c" "$L/cuda_module.c" \
-        "$DB/cuda_backend.c" \
-        "$L/cuda_version.c" "$L/cuda_uuid.c" -lthr -o "$DB/libcuda.so.1" &&
+        "$@" "$DB/cuda_backend.c" -lthr -o "$DB/libcuda.so.1" &&
     ln -s libcuda.so.1 "$DB/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
         "$L/cuda-native-info/cuda-native-info.c" \
@@ -1923,8 +1936,8 @@ fi
 # A provider profile added to the library must be known to an existing CLI.
 PT=$W/profile-table
 mkdir -p "$PT"
-cp "$L"/*.c "$L"/*.h "$PT"/
-python3 -I - "$PT/cuda_fake.c" <<'PY'
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$PT"/
+python3 -I - "$PT/cuda_fake_profiles.c" <<'PY'
 import sys
 path = sys.argv[1]
 text = open(path).read()
@@ -1981,7 +1994,7 @@ fi
 # its own names one that does not exist.
 SP=$W/provider-mutant
 mkdir -p "$SP"
-cp "$L"/*.c "$L"/*.h "$SP/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$SP/"
 sed -i '' 's/\.backend = "fake"/.backend = "synthetic"/' "$SP/cuda_fake.c"
 sed -i '' 's/\.backend = "nvrm"/.backend = "native"/' "$SP/cuda_nvrm.c"
 sed -i '' 's/default_backend = "nvrm"/default_backend = "native"/' \
@@ -2068,11 +2081,11 @@ expect_rc "the reported device follows the selected profile" "$rc" 0
 # failure and not a skipped check.
 PI=$W/profile-ignored-mutant
 mkdir -p "$PI"
-cp "$L"/*.c "$L"/*.h "$PI/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$PI/"
 sed -i '' 's/registry\.provider->kind == CUDA_PROVIDER_SYNTHETIC/registry.provider->kind != CUDA_PROVIDER_SYNTHETIC/' \
-    "$PI/cuda_registry.c"
+    "$PI/cuda_registry_device.c"
 grep -q 'registry.provider->kind != CUDA_PROVIDER_SYNTHETIC' \
-    "$PI/cuda_registry.c"
+    "$PI/cuda_registry_device.c"
 rc=$?
 expect_rc "the profile-ignoring mutant changed the library" "$rc" 0
 (
@@ -2525,14 +2538,14 @@ done <"$W/thread-fields"
 rc=$?
 expect_rc "every thread_case member is used${unused:+ (unused:$unused)}" "$rc" 0
 for dead in active_only REGISTRY_RUNNING REGISTRY_DONE; do
-	if grep -n "$dead" "$L/cuda_registry.c" >"$W/registry-dead.out"; then
+	if grep -n "$dead" "$L"/cuda_registry*.c >"$W/registry-dead.out"; then
 		cat "$W/registry-dead.out"
 		bad "registry omits dead state or parameter: $dead"
 	else
 		ok "registry omits dead state or parameter: $dead"
 	fi
 done
-if grep -nE '(->|\.)primary([^_[:alnum:]]|$)' "$L/cuda_registry.c" \
+if grep -nE '(->|\.)primary([^_[:alnum:]]|$)' "$L"/cuda_registry*.c \
     >"$W/registry-primary.out"; then
 	cat "$W/registry-primary.out"
 	bad "registry uses primary_state directly, without a redundant pointer"
@@ -2542,7 +2555,7 @@ fi
 # The registry state changes in cuInit only: the once body writes the data,
 # and the completed state is published after the body has written it.
 awk '/^registry_initialize_once\(void\)/{inside=1; next}
-    inside && /^}/{exit} inside { print }' "$L/cuda_registry.c" \
+    inside && /^}/{exit} inside { print }' "$L"/cuda_registry*.c \
     >"$W/registry-once.body"
 if grep -nE 'atomic_store[^;]*registry_state' "$W/registry-once.body" \
     >"$W/registry-once-store.out"; then
@@ -2555,7 +2568,7 @@ fi
 # written, and the state has an initializing phase between the two: a reader
 # that sees the completed state sees the registry data as well.
 awk '/^cuda_registry_initialize\(void\)/{inside=1; next}
-    inside && /^}/{exit} inside { print }' "$L/cuda_registry.c" \
+    inside && /^}/{exit} inside { print }' "$L"/cuda_registry*.c \
     >"$W/registry-init.body"
 grep -q 'REGISTRY_INITIALIZING' "$W/registry-init.body" &&
     grep -q 'memory_order_release' "$W/registry-init.body"
@@ -3017,7 +3030,7 @@ EOF
 # The production sources.
 AS=$W/asan-production
 mkdir -p "$AS"
-cp "$L"/*.c "$L"/*.h "$AS/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AS/"
 # The counter that has overflowed: the count of the selection saturates at
 # the limit plus one, so the registry refuses it and no profile is written
 # past the array.  The mutant is derived from the source of the fake
@@ -3025,7 +3038,7 @@ cp "$L"/*.c "$L"/*.h "$AS/"
 # holds no copy of the production text.
 AO=$W/asan-overflow
 mkdir -p "$AO"
-cp "$L"/*.c "$L"/*.h "$AO/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AO/"
 python3 -I "$T/mutants.py" initializer "$AO/cuda_fake.c" fake_select count \
     UINT_MAX
 rc=$?
@@ -3042,7 +3055,7 @@ expect_rc "the overflowing counter mutant has the limits of the counter" \
 # sanitizer.
 AB=$W/asan-unbounded
 mkdir -p "$AB"
-cp "$L"/*.c "$L"/*.h "$AB/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AB/"
 python3 -I - "$AB/cuda_fake.c" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
@@ -3179,7 +3192,7 @@ fi
 # profiles and refuses to initialize it.
 NS=$W/no-select-mutant
 mkdir -p "$NS"
-cp "$L"/*.c "$L"/*.h "$NS/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$NS/"
 sed -i '' 's/\.select = fake_select,/.select = NULL,/' "$NS/cuda_fake.c"
 grep -q '\.select = NULL' "$NS/cuda_fake.c"
 rc=$?
@@ -3262,7 +3275,7 @@ done
 # against a scripted compute interface.  The library sources are compiled
 # into the program, so the tests reach the seams that are not exported.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
-    -I"$T" "$T/launch_test.c" "$L"/cuda_*.c -lthr -o "$W/bin/launch_test" \
+    -I"$T" "$T/launch_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr -o "$W/bin/launch_test" \
     >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the library sources" "$rc" 0
@@ -3282,7 +3295,7 @@ robust_build() {	# robust_build OUT [FLAG ...]
 	_out=$1
 	shift
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-	    -I"$SDK" -I"$T" "$@" "$T/robust_test.c" "$L"/cuda_*.c -lthr \
+	    -I"$SDK" -I"$T" "$@" "$T/robust_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr \
 	    -o "$_out" >"$_out.log" 2>&1
 }
 robust_build "$W/bin/robust_test"
@@ -3332,7 +3345,7 @@ done
 # whose image ends at a guard page catches it.
 rm -rf "$W/mut-image"
 mkdir -p "$W/mut-image"
-cp "$L"/*.c "$L"/*.h "$W/mut-image/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$W/mut-image/"
 sed 's/^\tconst unsigned char \*b = image;$/&\
 \tvolatile unsigned char w = b[0] | b[1] | b[2] | b[3];\
 \t(void)w;/' "$L/cuda_module.c" >"$W/mut-image/cuda_module.c"
@@ -3359,18 +3372,20 @@ fi
 # that hang into a failure with an alarm.
 rm -rf "$W/mut-retain"
 mkdir -p "$W/mut-retain"
-cp "$L"/*.c "$L"/*.h "$W/mut-retain/"
+cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$W/mut-retain/"
 awk '/^\t\(void\)pthread_setcancelstate\(PTHREAD_CANCEL_DISABLE, &old\);$/ { \
     getline nxt; \
     if (nxt ~ /primary_retain_body\(context, device\);/) \
         print "\told = PTHREAD_CANCEL_ENABLE;"; \
     else \
         print; \
-    print nxt; next } { print }' "$L/cuda_registry.c" >"$W/mut-retain/cuda_registry.c"
-grep -q 'result = primary_retain_body(context, device);' "$W/mut-retain/cuda_registry.c"
+    print nxt; next } { print }' "$L/cuda_registry_context.c" \
+    >"$W/mut-retain/cuda_registry_context.c"
+grep -q 'result = primary_retain_body(context, device);' \
+    "$W/mut-retain/cuda_registry_context.c"
 rc=$?
 expect_rc "the retain guard mutant still calls the retain" "$rc" 0
-cmp -s "$L/cuda_registry.c" "$W/mut-retain/cuda_registry.c"
+cmp -s "$L/cuda_registry_context.c" "$W/mut-retain/cuda_registry_context.c"
 rc=$?
 [ "$rc" -ne 0 ]
 rc=$?
@@ -3449,6 +3464,51 @@ assert not bad, bad
 PY
 rc=$?
 expect_rc "every new source, script, Makefile and man page has BSD-2-Clause provenance" "$rc" 0
+
+# ---- guards of the nvrm provider (negative tests) -------------------------
+# The library sources are compiled into the program: the enumeration over the
+# limit is refused and keeps no count, and a process with another's privilege
+# (issetugid) never loads the library the environment names.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
+    -I"$T" "$T/nvrm_guard_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c \
+    -lthr -o "$W/bin/nvrm_guard_test" >"$W/build-guard.log" 2>&1
+rc=$?
+expect_rc "nvrm_guard_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-guard.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "the enumeration over the device limit is refused and keeps no count" \
+	    env CUDA_NATIVE_BACKEND=nvrm "$W/bin/nvrm_guard_test" enumerate
+	GM=$W/guard-marker
+	mkdir -p "$GM"
+	cat >"$GM/ctor.c" <<'EOF2'
+#include <stdio.h>
+#include <stdlib.h>
+__attribute__((constructor)) static void
+marked(void)
+{
+	const char *path = getenv("GUARD_MARKER");
+	FILE *f = path != NULL ? fopen(path, "w") : NULL;
+
+	if (f != NULL)
+		fclose(f);
+}
+EOF2
+	cc -shared -fPIC -o "$GM/libguard.so" "$GM/ctor.c" >"$GM/ctor.log" 2>&1
+	rc=$?
+	expect_rc "the guard test library builds" "$rc" 0
+	if [ "$rc" -eq 0 ]; then
+		env GUARD_MARKER="$GM/plain.marker" \
+		    CUDA_NATIVE_NVRM_LIBRARY="$GM/libguard.so" \
+		    "$W/bin/nvrm_guard_test" env >"$GM/plain.out" 2>&1
+		[ -f "$GM/plain.marker" ]
+		expect_rc "an ordinary process loads the library the environment names" $? 0
+		env GUARD_MARKER="$GM/priv.marker" \
+		    CUDA_NATIVE_NVRM_LIBRARY="$GM/libguard.so" \
+		    "$W/bin/nvrm_guard_test" env privileged >"$GM/priv.out" 2>&1
+		[ ! -f "$GM/priv.marker" ]
+		expect_rc "a setuid-style process does not load the library the environment names" $? 0
+	fi
+fi
 
 printf 'SUMMARY: %d checks passed, %d failed' "$PASS" "$FAIL"
 if [ "$SKIP" -gt 0 ]; then

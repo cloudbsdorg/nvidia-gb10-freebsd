@@ -188,8 +188,8 @@ run_case "the registration contract of clang's CUDA mode" \
 # executor of the fake provider, the part that plays the GPU.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
     -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" -I"$SDKINC" \
-    -I"$CN/fatbin" "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c \
-    "$L"/cudart_*.c "$CN/fatbin/cnfatbin.c" -lmd -lthr \
+    -I"$CN/fatbin" "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c \
+    "$L"/cudart_*.c "$CN"/fatbin/cnfatbin*.c -lmd -lthr \
     -o "$W/bin/launch_test" >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the sources of libcuda and libcudart" "$rc" 0
@@ -212,7 +212,7 @@ run_case "threads launch the same kernel at once on both devices" \
 # plain build counts every allocation; the address sanitizer runs the parser,
 # the fuzz loop, the handles and the threads; the thread sanitizer runs the
 # threads.
-OFFLOAD_SRCS="$T/offload_test.c $SRC/lib/libcuda/cuda_*.c $L/cudart_*.c $CN/fatbin/cnfatbin.c"
+OFFLOAD_SRCS="$T/offload_test.c $SRC/lib/libcuda/cuda_*.c $SRC/lib/libcuda/test/fixtures/cuda_*.c $L/cudart_*.c $CN/fatbin/cnfatbin*.c"
 OFFLOAD_INC="-DCUDA_NATIVE_TESTING -pthread -I$O/libcuda -I$SRC/lib/libcuda -I$SRC/lib/libnvrm/include -I$L -I$SDKINC -I$CN/fatbin"
 WRAP="-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup"
 # shellcheck disable=SC2086
@@ -274,8 +274,8 @@ PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
     -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
-    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$MO"/cudart_*.c \
-    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$MO"/cudart_*.c \
+    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
 rc=$?
 expect_rc "the runtime that skips no foreign triple builds" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -303,8 +303,8 @@ PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
     -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
-    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$MO"/cudart_*.c \
-    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$MO"/cudart_*.c \
+    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
 rc=$?
 expect_rc "the runtime that copies the PTX from the container start builds" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -538,8 +538,8 @@ open(path, "w").write(text.replace(old, new, 1))
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$_dir" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/launch_test.c" \
-	    "$SRC"/lib/libcuda/cuda_*.c "$_dir"/cudart_*.c \
-	    "$CN/fatbin/cnfatbin.c" -lmd -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
+	    "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$_dir"/cudart_*.c \
+	    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime with $6 builds" "$rc" 0
 	[ "$rc" -eq 0 ] || { sed -n '1,20p' "$_dir/build.log"; return; }

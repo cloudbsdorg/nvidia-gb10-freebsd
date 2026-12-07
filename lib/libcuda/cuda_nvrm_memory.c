@@ -1,0 +1,304 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The NVRM provider, the memory: video memory for the device, system memory
+ * for the host.  The copies are made by the CPU, through the mapping of the
+ * memory: no copy engine is used and no work is submitted to the GPU.
+ * libcuda(3) says so.
+ */
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cuda_internal.h"
+#include "cuda_nvrm.h"
+#include "cuda_nvrm_internal.h"
+
+/* The mapping descriptors one context holds: one for every allocation it
+ * maps into the CPU at the same time. */
+#define NVRM_MAP_SLOTS 64
+
+static CUresult
+nvrm_context_create(unsigned index, void **context)
+{
+	nvrm_open_opts options;
+	nvrm_context *created;
+	char error[256];
+	int rc;
+
+	if (context == NULL || index >= cuda_nvrm_state.count)
+		return (CUDA_ERROR_INVALID_VALUE);
+	created = calloc(1, sizeof(*created));
+	if (created == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	created->device = cuda_nvrm_state.device[index];
+	pthread_mutex_init(&created->queue_lock, NULL);
+	memset(&options, 0, sizeof(options));
+	/* The client needs the CPU mapping: the copies are made through
+	 * it.  One descriptor per allocation the context holds. */
+	options.flags = NVRM_OPEN_ALLOW_MAP;
+	options.map_slots = NVRM_MAP_SLOTS;
+	error[0] = '\0';
+	rc = cuda_nvrm_calls.client_open(created->device, &options,
+	    &created->client, error, sizeof(error));
+	if (rc != NVRM_OK) {
+		pthread_mutex_destroy(&created->queue_lock);
+		free(created);
+		return (cuda_nvrm_result(rc, error));
+	}
+	*context = created;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_context_destroy(void *context)
+{
+	nvrm_context *model = context;
+	CUresult result = CUDA_SUCCESS;
+
+	if (model == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	/* The queue is closed whatever the answer, and the context is gone all
+	 * the same. */
+	result = cuda_nvrm_compute_close(model);
+	cuda_nvrm_calls.client_close(model->client);
+	pthread_mutex_destroy(&model->queue_lock);
+	free(model);
+	return (result);
+}
+
+/* One allocation: the memory of the RM, the address the GPU knows it by,
+ * and the view the CPU reads and writes. */
+static CUresult
+nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
+    nvrm_object **object, void **cpu_address, uint64_t *device_ptr)
+{
+	nvrm_mem_params parameters;
+	nvrm_mem_info information;
+	nvrm_va_params reservation;
+	nvrm_gpu_map_params mapping;
+	nvrm_object *created;
+	nvrm_mem *memory = NULL;
+	uint64_t va = 0;
+	void *address = NULL;
+	int rc;
+
+	created = calloc(1, sizeof(*created));
+	if (created == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	memset(&parameters, 0, sizeof(parameters));
+	parameters.kind = kind;
+	parameters.bytes = bytes;
+	rc = cuda_nvrm_calls.mem_alloc(model->client, &parameters, &memory);
+	if (rc != NVRM_OK) {
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	memset(&information, 0, sizeof(information));
+	rc = cuda_nvrm_calls.mem_info_get(memory, &information);
+	if (rc != NVRM_OK) {
+		cuda_nvrm_calls.mem_free(memory);
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	/* The address the GPU knows the memory by: a range of the client's
+	 * address space, at the page size the object got. */
+	memset(&reservation, 0, sizeof(reservation));
+	reservation.bytes = information.bytes;
+	reservation.alignment = information.page_size;
+	rc = cuda_nvrm_calls.va_reserve(model->client, &reservation, &va);
+	if (rc != NVRM_OK) {
+		cuda_nvrm_calls.mem_free(memory);
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	memset(&mapping, 0, sizeof(mapping));
+	mapping.va = va;
+	rc = cuda_nvrm_calls.mem_map_gpu(memory, &mapping);
+	if (rc != NVRM_OK) {
+		(void)cuda_nvrm_calls.va_release(model->client, va);
+		cuda_nvrm_calls.mem_free(memory);
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	/* The view the CPU reads and writes.  The copies are made through
+	 * it, and the caller writes into it for a host allocation. */
+	rc = cuda_nvrm_calls.mem_map_cpu(memory, NVRM_CPU_READ | NVRM_CPU_WRITE,
+	    &address);
+	if (rc != NVRM_OK) {
+		(void)cuda_nvrm_calls.mem_unmap_gpu(memory, va);
+		(void)cuda_nvrm_calls.va_release(model->client, va);
+		cuda_nvrm_calls.mem_free(memory);
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	created->client = model->client;
+	created->memory = memory;
+	created->va = va;
+	created->bytes = information.bytes;
+	*object = created;
+	*cpu_address = address;
+	*device_ptr = va;
+	model->in_use += bytes;
+	return (CUDA_SUCCESS);
+}
+
+static void
+nvrm_object_release(nvrm_object *object)
+{
+	(void)cuda_nvrm_calls.mem_unmap_cpu(object->memory);
+	(void)cuda_nvrm_calls.mem_unmap_gpu(object->memory, object->va);
+	(void)cuda_nvrm_calls.va_release(object->client, object->va);
+	cuda_nvrm_calls.mem_free(object->memory);
+	free(object);
+}
+
+static CUresult
+nvrm_device_alloc(void *context, size_t bytes, void **object,
+    uint64_t *device_ptr)
+{
+	nvrm_context *model = context;
+	nvrm_object *allocation = NULL;
+	void *address = NULL;
+	CUresult result;
+
+	if (model == NULL || object == NULL || device_ptr == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (bytes == 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = nvrm_allocate(model, NVRM_MEM_VRAM, bytes, &allocation,
+	    &address, device_ptr);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	*object = allocation;
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+nvrm_device_free(void *object)
+{
+	nvrm_object *allocation = object;
+
+	if (allocation == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	nvrm_object_release(allocation);
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+nvrm_host_alloc(void *context, size_t bytes, void **object,
+    void **host_address, uint64_t *device_ptr)
+{
+	nvrm_context *model = context;
+	nvrm_mem_info information;
+	nvrm_object *allocation = NULL;
+	void *address = NULL;
+	CUresult result;
+
+	if (model == NULL || object == NULL || host_address == NULL ||
+	    device_ptr == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (bytes == 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = nvrm_allocate(model, NVRM_MEM_SYSMEM, bytes, &allocation,
+	    &address, device_ptr);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	/* The caller writes to the address with ordinary stores, so the
+	 * memory must be one the CPU may write as ordinary memory. */
+	memset(&information, 0, sizeof(information));
+	if (cuda_nvrm_calls.mem_info_get(allocation->memory, &information) !=
+	    NVRM_OK) {
+		nvrm_object_release(allocation);
+		cuda_reason_set("the resource manager did not report the "
+		    "attribute of the memory it made");
+		return (CUDA_ERROR_UNKNOWN);
+	}
+	if (information.cpu_attr == NVRM_ATTR_DEVICE) {
+		nvrm_object_release(allocation);
+		cuda_reason_set("the system memory of this device is device "
+		    "memory for the CPU: the caller cannot write it with "
+		    "ordinary stores");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	*host_address = address;
+	*object = allocation;
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+nvrm_host_free(void *object)
+{
+	return (nvrm_device_free(object));
+}
+
+static CUresult
+nvrm_read(void *object, uint64_t offset, void *buffer, size_t bytes)
+{
+	nvrm_object *allocation = object;
+
+	if (allocation == NULL || buffer == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (offset > allocation->bytes || bytes > allocation->bytes - offset)
+		return (CUDA_ERROR_INVALID_VALUE);
+	return (cuda_nvrm_result(cuda_nvrm_calls.mem_read(allocation->memory,
+	    offset, buffer, bytes),
+	    cuda_nvrm_calls.client_errmsg(allocation->client)));
+}
+
+static CUresult
+nvrm_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
+{
+	nvrm_object *allocation = object;
+
+	if (allocation == NULL || buffer == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (offset > allocation->bytes || bytes > allocation->bytes - offset)
+		return (CUDA_ERROR_INVALID_VALUE);
+	return (cuda_nvrm_result(cuda_nvrm_calls.mem_write(allocation->memory,
+	    offset, buffer, bytes),
+	    cuda_nvrm_calls.client_errmsg(allocation->client)));
+}
+
+/* The memory of the device: what the RM reports and what this library's
+ * own allocations hold of it. */
+static CUresult
+nvrm_info_bytes(void *context, size_t *free_bytes, size_t *total_bytes)
+{
+	nvrm_context *model = context;
+	const nvrm_device_info *info;
+	uint64_t total, used;
+
+	if (model == NULL || free_bytes == NULL || total_bytes == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	info = cuda_nvrm_calls.device_info_get(model->device);
+	if (info == NULL || !NVRM_HAVE(info->vram_size)) {
+		cuda_reason_set("the resource manager did not report the size "
+		    "of the video memory of this device");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	total = info->vram_size.value;
+	used = model->in_use;
+	*total_bytes = (size_t)total;
+	*free_bytes = used < total ? (size_t)(total - used) : 0;
+	return (CUDA_SUCCESS);
+}
+
+const cuda_mem_ops cuda_nvrm_mem_ops = {
+	.context_create = nvrm_context_create,
+	.context_destroy = cuda_nvrm_context_destroy,
+	.device_alloc = nvrm_device_alloc,
+	.device_free = nvrm_device_free,
+	.host_alloc = nvrm_host_alloc,
+	.host_free = nvrm_host_free,
+	.read = nvrm_read,
+	.write = nvrm_write,
+	.info = nvrm_info_bytes
+};

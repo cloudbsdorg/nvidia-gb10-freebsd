@@ -12,7 +12,8 @@ SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 SRCS=		cudart_device.c cudart_error.c cudart_launch.c \
 		cudart_memory.c cudart_register.c cudart_stream.c \
-		cnfatbin.c
+		cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
+		cnfatbin_writer.c
 # The reader of the fat binary container is the one of the SDK tools.
 CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
 .PATH:		${CNFATBIN}

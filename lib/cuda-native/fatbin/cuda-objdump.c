@@ -23,6 +23,7 @@
 
 #include "cnfatbin.h"
 #include "cntool.h"
+#include "cuda-objdump-elf.h"
 
 #define TOOL_NAME "cuda-objdump"
 #define SCHEMA_NAME "cuda-objdump/1"
@@ -32,9 +33,6 @@
 #define CUDA_NATIVE_VERSION_MAJOR @CUDA_NATIVE_VERSION_MAJOR@
 #define CUDA_NATIVE_VERSION_MINOR @CUDA_NATIVE_VERSION_MINOR@
 #define CUDA_NATIVE_VERSION_PATCH @CUDA_NATIVE_VERSION_PATCH@
-
-/* The section clang puts the container in. */
-#define FATBIN_SECTION ".nv_fatbin"
 
 static const char schema_text[] =
 #include "schema.inc"
@@ -97,85 +95,6 @@ static int
 looks_like_container(const uint8_t *data, size_t size)
 {
 	return cnfatbin_has_magic(data, size);
-}
-
-/*
- * Find the .nv_fatbin section of an ELF file and copy it out.  Returns 0
- * when the section was found, 1 when the file is not an ELF at all and 2
- * when it is an ELF without the section.
- */
-static int
-read_fatbin_section(const char *path, uint8_t **data, size_t *size)
-{
-	Elf *elf;
-	Elf_Scn *scn;
-	size_t shstrndx = 0;
-	int fd;
-	int found = 2;
-
-	/* libelf needs its version before any other call. */
-	if (elf_version(EV_CURRENT) == EV_NONE)
-		return 1;
-	fd = open(path, O_RDONLY);
-	if (fd < 0)
-		return 1;
-	elf = elf_begin(fd, ELF_C_READ, NULL);
-	if (elf == NULL) {
-		close(fd);
-		return 1;
-	}
-	if (elf_kind(elf) != ELF_K_ELF) {
-		elf_end(elf);
-		close(fd);
-		return 1;
-	}
-	if (elf_getshdrstrndx(elf, &shstrndx) != 0) {
-		elf_end(elf);
-		close(fd);
-		return 1;
-	}
-	scn = elf_nextscn(elf, NULL);
-	/* Time: O(sections in the file).  Space: O(container size). */
-	while (scn != NULL) {
-		size_t name_offset = 0;
-		const char *name;
-
-		/* The name of a section is an offset in the string table of
-		 * the section headers, not the index of the section. */
-		if (gelf_getclass(elf) == ELFCLASS64) {
-			Elf64_Shdr *shdr = elf64_getshdr(scn);
-
-			if (shdr != NULL)
-				name_offset = shdr->sh_name;
-		} else {
-			Elf32_Shdr *shdr = elf32_getshdr(scn);
-
-			if (shdr != NULL)
-				name_offset = shdr->sh_name;
-		}
-		name = elf_strptr(elf, shstrndx, name_offset);
-		if (name != NULL && strcmp(name, FATBIN_SECTION) == 0) {
-			Elf_Data *section = elf_getdata(scn, NULL);
-
-			if (section == NULL || section->d_buf == NULL ||
-			    section->d_size == 0)
-				break;
-			*data = malloc(section->d_size);
-			if (*data == NULL) {
-				elf_end(elf);
-				close(fd);
-				cntool_fail(TOOL_NAME, 1, "host memory exhausted");
-			}
-			memcpy(*data, section->d_buf, section->d_size);
-			*size = section->d_size;
-			found = 0;
-			break;
-		}
-		scn = elf_nextscn(elf, scn);
-	}
-	elf_end(elf);
-	close(fd);
-	return found;
 }
 
 /* What the command line asked for. */
@@ -322,7 +241,7 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 	size_t size = 0;
 	size_t offset = 0;
 	enum cntool_read_result reason;
-	int rc;
+	enum fatbin_section_result rc;
 
 	reason = cntool_read_file(path, owned, &size);
 	if (reason != CNTOOL_READ_OK)
@@ -337,10 +256,10 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 	free(*owned);
 	*owned = NULL;
 	rc = read_fatbin_section(path, section, &size);
-	if (rc == 2)
+	if (rc == FATBIN_SECTION_MISSING)
 		cntool_fail(TOOL_NAME, 1, "no %s section in %s", FATBIN_SECTION,
 		    path);
-	if (rc == 1) {
+	if (rc == FATBIN_SECTION_NOT_ELF) {
 		/* Not an ELF file: let the reader say what is wrong with
 		 * the bytes. */
 		return;
