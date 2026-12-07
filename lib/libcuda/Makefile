@@ -12,7 +12,8 @@ SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_nvrm_calls.c cuda_nvrm_device.c cuda_nvrm_memory.c \
 		cuda_nvrm_launch.c cuda_mem.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_compiler.c \
-		cuda_module.c
+		cuda_module.c cuda_module_image.c cuda_module_build.c \
+		cuda_module_params.c cuda_module_launch.c
 # The profiles of the fake provider are test data under test/fixtures.
 .PATH.c: ${.CURDIR}/test/fixtures
 INCSDIR=	${INCLUDEDIR}

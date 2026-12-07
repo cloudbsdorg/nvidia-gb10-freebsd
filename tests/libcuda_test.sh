@@ -3342,16 +3342,27 @@ for _mut in LEAK NOCLOSE; do
 done
 # The image bounds check can fail: a library that reads four bytes of the
 # image before it looks for the NUL reads past a one-byte image, and the test
-# whose image ends at a guard page catches it.
+# whose image ends at a guard page catches it.  The file that holds the check
+# is found by the definition of the check, and it must be exactly one file:
+# with two of them the mutation would reach neither, and with none of them
+# the check has moved and the mutation is not applied.
 rm -rf "$W/mut-image"
 mkdir -p "$W/mut-image"
 cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$W/mut-image/"
-sed 's/^\tconst unsigned char \*b = image;$/&\
+_mut_image=$(grep -l '^cuda_module_image_check(' "$L"/*.c)
+_mut_count=$(printf '%s\n' "$_mut_image" | grep -c .)
+rc=2
+if [ "$_mut_count" -eq 1 ]; then
+	sed 's/^\tconst unsigned char \*b = image;$/&\
 \tvolatile unsigned char w = b[0] | b[1] | b[2] | b[3];\
-\t(void)w;/' "$L/cuda_module.c" >"$W/mut-image/cuda_module.c"
-cmp -s "$L/cuda_module.c" "$W/mut-image/cuda_module.c"
-rc=$?
-[ "$rc" -ne 0 ]
+\t(void)w;/' "$_mut_image" >"$W/mut-image/$(basename "$_mut_image")"
+	cmp -s "$_mut_image" "$W/mut-image/$(basename "$_mut_image")"
+	rc=$?
+fi
+# Only "the two differ" proves that the mutation was applied: "the two are
+# the same" means the sed did not match and "cmp failed" means there was
+# nothing to compare.
+[ "$rc" -eq 1 ]
 rc=$?
 expect_rc "the image bounds mutant differs from the source" "$rc" 0
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-image" \
