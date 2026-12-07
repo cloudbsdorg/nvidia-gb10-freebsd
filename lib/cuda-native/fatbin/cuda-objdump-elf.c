@@ -17,8 +17,6 @@
 #include "cntool.h"
 #include "cuda-objdump-elf.h"
 
-#define TOOL_NAME "cuda-objdump"
-
 enum fatbin_section_result
 read_fatbin_section(const char *path, uint8_t **data, size_t *size)
 {

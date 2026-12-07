@@ -25,8 +25,7 @@
 #include "cntool.h"
 #include "cuda-objdump-elf.h"
 
-#define TOOL_NAME "cuda-objdump"
-#define SCHEMA_NAME "cuda-objdump/1"
+#define SCHEMA_NAME TOOL_NAME "/1"
 
 /* Filled in by mksdk.sh from CUDA_NATIVE_VERSION in cuda.h. */
 #define CUDA_NATIVE_VERSION_TEXT "@CUDA_NATIVE_VERSION@"

@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The name of the tool: the one the messages and the schema carry. */
+#define TOOL_NAME "cuda-objdump"
+
 /* The section clang puts the container in. */
 #define FATBIN_SECTION ".nv_fatbin"
 
