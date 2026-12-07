@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # memattr_policy_test.sh - userland policy test for
-# driver/platform/nvidia/gb10/memattr/gb10_memattr.h, the arm64 PCIe BAR memory-attribute
+# driver/core/memattr/nv_memattr.h, the arm64 PCIe BAR memory-attribute
 # policy header used by the patched nvidia_os.c (os_map_kernel_space) and
 # nvidia_subr.c (nvidia_mmap_dev_single).
 #
@@ -17,29 +17,29 @@
 #         DEFAULT (a BAR)  DEVICE          DEVICE
 #         WRITECOMBINED    NORMAL_NC       DEVICE
 #   (b) unknown caching values (3, 5=WRITEBACK, 7=UNCACHED_WEAK, 99) ->
-#       GB10_ATTR_INVALID, so callers error out as they do today;
-#   (c) gb10_mcfg_is_altra() for the ACPI MCFG header identifications:
+#       NV_MEMATTR_INVALID, so callers error out as they do today;
+#   (c) altra_mcfg_is_altra() for the ACPI MCFG header identifications:
 #       Ampere/"Altra   " yes, Ampere/"AltraMax" yes, "Ampere"/"AmpOne  "
 #       no, "NVIDIA"/"GB10    " no, "ARMLTD"/"ARMN1SDP" no, all-zero no;
-#   (d) the gb10_range_action() choice table, driven by the caller's
+#   (d) the nv_memattr_range_action() choice table, driven by the caller's
 #       per-page predicate (kernel side: vm_phys_paddr_to_vm_page() !=
 #       NULL): every page managed system RAM -> system-memory policy;
 #       no managed RAM page -> BAR policy; a range mixing RAM and
 #       non-RAM -> refuse the mapping (a BAR attribute on a RAM page is
 #       the Track #1908 hazard);
-#   (e) the gb10_ram_memattr() system-RAM policy: CACHED/DEFAULT ->
+#   (e) the nv_memattr_ram() system-RAM policy: CACHED/DEFAULT ->
 #       WRITE_BACK, UNCACHED/WRITECOMBINED -> NORMAL_NC (never DEVICE on
 #       RAM), anything else -> INVALID so os_map_kernel_space() keeps
 #       rejecting the modes it rejects on x86 (5=WRITEBACK,
 #       7=UNCACHED_WEAK); nvidia_subr.c's RAM path keeps using its own
 #       _convert_caching_to_attr();
-#   (f) gb10_range_class(), the pure two-count classifier the kernel-side
+#   (f) nv_memattr_range_class(), the pure two-count classifier the kernel-side
 #       walkers feed (ram_pages = pages whose vm_phys_paddr_to_vm_page()
 #       is non-NULL, pages = PAGE_SIZE steps walked): ram_pages == 0 ->
-#       GB10_RANGE_BAR, ram_pages == pages -> GB10_RANGE_RAM, anything
-#       else -> GB10_RANGE_MIXED, including an over-count (ram_pages >
+#       NV_MEMATTR_RANGE_BAR, ram_pages == pages -> NV_MEMATTR_RANGE_RAM, anything
+#       else -> NV_MEMATTR_RANGE_MIXED, including an over-count (ram_pages >
 #       pages, a caller bug) so it fails closed to the refuse action;
-#       pages == 0 (an empty range) -> GB10_RANGE_BAR, because an empty
+#       pages == 0 (an empty range) -> NV_MEMATTR_RANGE_BAR, because an empty
 #       range maps nothing as RAM and keeps the attribute such a request
 #       gets today.
 #
@@ -56,7 +56,7 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 export TMPDIR="$WORK/tmp"
-HEADER=$REPO/driver/platform/nvidia/gb10/memattr/gb10_memattr.h
+HEADER=$REPO/driver/core/memattr/nv_memattr.h
 
 # Unpredictable scratch directory under $WORK/tmp (never /tmp), removed by
 # the trap on every exit path.
@@ -97,12 +97,13 @@ fi
 # The C program asserts every table cell and returns the number of failed
 # checks as its exit status (0 = all passed).
 # Time:  O(C) for C checks, each O(1) (the policy functions are constant
-#        time; gb10_mcfg_is_altra compares at most 11 bytes).
+#        time; altra_mcfg_is_altra compares at most 11 bytes).
 # Space: O(1) beyond the fixed case table.
 cat > "$TESTROOT/policy.c" <<'EOF'
 #include <stdio.h>
 #include <string.h>
-#include "gb10_memattr.h"
+#include "nv_memattr.h"
+#include "altra_mcfg.h"
 
 static int failures;
 
@@ -124,73 +125,73 @@ main(void)
 	static const char zero_tableid[8] = { 0 };
 
 	/* (a) policy table, both altra values */
-	check("CACHED/altra=0",        gb10_bar_memattr(GB10_CACHING_CACHED, 0),
-	    GB10_ATTR_DEVICE);
-	check("CACHED/altra=1",        gb10_bar_memattr(GB10_CACHING_CACHED, 1),
-	    GB10_ATTR_DEVICE);
-	check("UNCACHED/altra=0",      gb10_bar_memattr(GB10_CACHING_UNCACHED, 0),
-	    GB10_ATTR_DEVICE);
-	check("UNCACHED/altra=1",      gb10_bar_memattr(GB10_CACHING_UNCACHED, 1),
-	    GB10_ATTR_DEVICE);
-	check("DEFAULT/altra=0",       gb10_bar_memattr(GB10_CACHING_DEFAULT, 0),
-	    GB10_ATTR_DEVICE);
-	check("DEFAULT/altra=1",       gb10_bar_memattr(GB10_CACHING_DEFAULT, 1),
-	    GB10_ATTR_DEVICE);
-	check("WRITECOMBINED/altra=0", gb10_bar_memattr(GB10_CACHING_WRITECOMBINED, 0),
-	    GB10_ATTR_NORMAL_NC);
-	check("WRITECOMBINED/altra=1", gb10_bar_memattr(GB10_CACHING_WRITECOMBINED, 1),
-	    GB10_ATTR_DEVICE);
+	check("CACHED/altra=0",        nv_memattr_bar(NV_MEMATTR_CACHING_CACHED, 0),
+	    NV_MEMATTR_DEVICE);
+	check("CACHED/altra=1",        nv_memattr_bar(NV_MEMATTR_CACHING_CACHED, 1),
+	    NV_MEMATTR_DEVICE);
+	check("UNCACHED/altra=0",      nv_memattr_bar(NV_MEMATTR_CACHING_UNCACHED, 0),
+	    NV_MEMATTR_DEVICE);
+	check("UNCACHED/altra=1",      nv_memattr_bar(NV_MEMATTR_CACHING_UNCACHED, 1),
+	    NV_MEMATTR_DEVICE);
+	check("DEFAULT/altra=0",       nv_memattr_bar(NV_MEMATTR_CACHING_DEFAULT, 0),
+	    NV_MEMATTR_DEVICE);
+	check("DEFAULT/altra=1",       nv_memattr_bar(NV_MEMATTR_CACHING_DEFAULT, 1),
+	    NV_MEMATTR_DEVICE);
+	check("WRITECOMBINED/altra=0", nv_memattr_bar(NV_MEMATTR_CACHING_WRITECOMBINED, 0),
+	    NV_MEMATTR_NORMAL_NC);
+	check("WRITECOMBINED/altra=1", nv_memattr_bar(NV_MEMATTR_CACHING_WRITECOMBINED, 1),
+	    NV_MEMATTR_DEVICE);
 
 	/* (b) unknown caching values are invalid for a BAR mapping */
-	check("caching 3/altra=0",       gb10_bar_memattr(3u, 0),  GB10_ATTR_INVALID);
-	check("WRITEBACK 5/altra=0",     gb10_bar_memattr(5u, 0),  GB10_ATTR_INVALID);
-	check("UNCACHED_WEAK 7/altra=0", gb10_bar_memattr(7u, 0),  GB10_ATTR_INVALID);
-	check("caching 99/altra=1",      gb10_bar_memattr(99u, 1), GB10_ATTR_INVALID);
+	check("caching 3/altra=0",       nv_memattr_bar(3u, 0),  NV_MEMATTR_INVALID);
+	check("WRITEBACK 5/altra=0",     nv_memattr_bar(5u, 0),  NV_MEMATTR_INVALID);
+	check("UNCACHED_WEAK 7/altra=0", nv_memattr_bar(7u, 0),  NV_MEMATTR_INVALID);
+	check("caching 99/altra=1",      nv_memattr_bar(99u, 1), NV_MEMATTR_INVALID);
 
 	/* (c) MCFG OEM ID / OEM table ID identification */
-	check("Ampere/Altra-padded", gb10_mcfg_is_altra("Ampere", "Altra   "), 1);
-	check("Ampere/AltraMax",     gb10_mcfg_is_altra("Ampere", "AltraMax"), 1);
-	check("Ampere/AmpOne",       gb10_mcfg_is_altra("Ampere", "AmpOne  "), 0);
-	check("NVIDIA/GB10",         gb10_mcfg_is_altra("NVIDIA", "GB10    "), 0);
-	check("ARMLTD/ARMN1SDP",     gb10_mcfg_is_altra("ARMLTD", "ARMN1SDP"), 0);
-	check("all-zero header",     gb10_mcfg_is_altra(zero_oemid, zero_tableid), 0);
+	check("Ampere/Altra-padded", altra_mcfg_is_altra("Ampere", "Altra   "), 1);
+	check("Ampere/AltraMax",     altra_mcfg_is_altra("Ampere", "AltraMax"), 1);
+	check("Ampere/AmpOne",       altra_mcfg_is_altra("Ampere", "AmpOne  "), 0);
+	check("NVIDIA/GB10",         altra_mcfg_is_altra("NVIDIA", "GB10    "), 0);
+	check("ARMLTD/ARMN1SDP",     altra_mcfg_is_altra("ARMLTD", "ARMN1SDP"), 0);
+	check("all-zero header",     altra_mcfg_is_altra(zero_oemid, zero_tableid), 0);
 
 	/* (d) range choice table: which policy a mapping range takes */
-	check("RAM range -> system policy", gb10_range_action(GB10_RANGE_RAM),
-	    GB10_MAP_SYSTEM_POLICY);
-	check("BAR range -> BAR policy",    gb10_range_action(GB10_RANGE_BAR),
-	    GB10_MAP_BAR_POLICY);
-	check("mixed range -> refuse",      gb10_range_action(GB10_RANGE_MIXED),
-	    GB10_MAP_REFUSE);
+	check("RAM range -> system policy", nv_memattr_range_action(NV_MEMATTR_RANGE_RAM),
+	    NV_MEMATTR_MAP_SYSTEM_POLICY);
+	check("BAR range -> BAR policy",    nv_memattr_range_action(NV_MEMATTR_RANGE_BAR),
+	    NV_MEMATTR_MAP_BAR_POLICY);
+	check("mixed range -> refuse",      nv_memattr_range_action(NV_MEMATTR_RANGE_MIXED),
+	    NV_MEMATTR_MAP_REFUSE);
 
 	/* (e) system-RAM policy: never a BAR attribute on managed RAM */
-	check("RAM CACHED",          gb10_ram_memattr(GB10_CACHING_CACHED),
-	    GB10_ATTR_WRITE_BACK);
-	check("RAM DEFAULT",         gb10_ram_memattr(GB10_CACHING_DEFAULT),
-	    GB10_ATTR_WRITE_BACK);
-	check("RAM UNCACHED",        gb10_ram_memattr(GB10_CACHING_UNCACHED),
-	    GB10_ATTR_NORMAL_NC);
-	check("RAM WRITECOMBINED",   gb10_ram_memattr(GB10_CACHING_WRITECOMBINED),
-	    GB10_ATTR_NORMAL_NC);
-	check("RAM WRITEBACK 5",     gb10_ram_memattr(5u),  GB10_ATTR_INVALID);
-	check("RAM UNCACHED_WEAK 7", gb10_ram_memattr(7u),  GB10_ATTR_INVALID);
-	check("RAM caching 99",      gb10_ram_memattr(99u), GB10_ATTR_INVALID);
+	check("RAM CACHED",          nv_memattr_ram(NV_MEMATTR_CACHING_CACHED),
+	    NV_MEMATTR_WRITE_BACK);
+	check("RAM DEFAULT",         nv_memattr_ram(NV_MEMATTR_CACHING_DEFAULT),
+	    NV_MEMATTR_WRITE_BACK);
+	check("RAM UNCACHED",        nv_memattr_ram(NV_MEMATTR_CACHING_UNCACHED),
+	    NV_MEMATTR_NORMAL_NC);
+	check("RAM WRITECOMBINED",   nv_memattr_ram(NV_MEMATTR_CACHING_WRITECOMBINED),
+	    NV_MEMATTR_NORMAL_NC);
+	check("RAM WRITEBACK 5",     nv_memattr_ram(5u),  NV_MEMATTR_INVALID);
+	check("RAM UNCACHED_WEAK 7", nv_memattr_ram(7u),  NV_MEMATTR_INVALID);
+	check("RAM caching 99",      nv_memattr_ram(99u), NV_MEMATTR_INVALID);
 
-	/* (f) gb10_range_class(): pure two-count range classification */
-	check("range ram=0 of 16 -> BAR", gb10_range_class(0, 16),
-	    GB10_RANGE_BAR);
-	check("range ram=16 of 16 -> RAM", gb10_range_class(16, 16),
-	    GB10_RANGE_RAM);
-	check("range ram=4 of 16 -> MIXED", gb10_range_class(4, 16),
-	    GB10_RANGE_MIXED);
-	check("empty range ram=0 of 0 -> BAR", gb10_range_class(0, 0),
-	    GB10_RANGE_BAR);
-	check("range ram=15 of 16 -> MIXED", gb10_range_class(15, 16),
-	    GB10_RANGE_MIXED);
-	check("range ram=1 of 1 -> RAM", gb10_range_class(1, 1),
-	    GB10_RANGE_RAM);
+	/* (f) nv_memattr_range_class(): pure two-count range classification */
+	check("range ram=0 of 16 -> BAR", nv_memattr_range_class(0, 16),
+	    NV_MEMATTR_RANGE_BAR);
+	check("range ram=16 of 16 -> RAM", nv_memattr_range_class(16, 16),
+	    NV_MEMATTR_RANGE_RAM);
+	check("range ram=4 of 16 -> MIXED", nv_memattr_range_class(4, 16),
+	    NV_MEMATTR_RANGE_MIXED);
+	check("empty range ram=0 of 0 -> BAR", nv_memattr_range_class(0, 0),
+	    NV_MEMATTR_RANGE_BAR);
+	check("range ram=15 of 16 -> MIXED", nv_memattr_range_class(15, 16),
+	    NV_MEMATTR_RANGE_MIXED);
+	check("range ram=1 of 1 -> RAM", nv_memattr_range_class(1, 1),
+	    NV_MEMATTR_RANGE_RAM);
 	check("over-count ram=20 of 16 -> MIXED (fail closed)",
-	    gb10_range_class(20, 16), GB10_RANGE_MIXED);
+	    nv_memattr_range_class(20, 16), NV_MEMATTR_RANGE_MIXED);
 
 	printf("checks failed: %d\n", failures);
 	return (failures != 0);
@@ -198,15 +199,15 @@ main(void)
 EOF
 
 crc=0
-cc -std=c99 -Wall -Wextra -I "$REPO/driver/platform/nvidia/gb10/memattr" \
+cc -std=c99 -Wall -Wextra -I "$REPO/driver/core/memattr" -I "$REPO/driver/platform/ampere/altra" \
 	-o "$TESTROOT/policy" "$TESTROOT/policy.c" >"$TESTROOT/cc.log" 2>&1 || crc=$?
 if [ "$crc" -ne 0 ]; then
-	fail "compile of gb10_memattr.h into a userland program (cc rc=$crc):"
+	fail "compile of nv_memattr.h into a userland program (cc rc=$crc):"
 	cat "$TESTROOT/cc.log"
 	echo "memattr_policy_test: FAIL (passed $PASSED, failed $FAILED)"
 	exit 1
 fi
-ok "gb10_memattr.h compiles standalone as userland C99 with -Wall -Wextra"
+ok "nv_memattr.h compiles standalone as userland C99 with -Wall -Wextra"
 
 prc=0
 "$TESTROOT/policy" >"$TESTROOT/run.log" 2>&1 || prc=$?

@@ -49,7 +49,7 @@ build_variant() {
 	if [ "$_machine" = amd64 ]; then
 		set -- "$@" -DFAKE_NO_MEMATTR_DEVICE
 	fi
-	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/driver/platform/nvidia/gb10/memattr"
+	set -- "$@" -I"$FAKE" -I"$_dir" -I"$REPO/driver/core/memattr"
 	if ! "$CC" "$@" -c "$_dir/nv_arch_floor.c" -o "$_output.src.o"; then
 		return 2
 	fi
@@ -433,7 +433,7 @@ run_mutant map-null-check-removed nv_arch_floor.c \
 run_mutant map-attribute-wrong nv_arch_floor.c \
 	's/pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE)/pmap_mapdev_attr(pa, size, VM_MEMATTR_WRITE_BACK)/'
 run_mutant ram-policy-swapped nv_arch_floor.c \
-	's/attr = gb10_ram_memattr(GB10_CACHING_UNCACHED);/attr = gb10_bar_memattr(GB10_CACHING_UNCACHED, 0);/'
+	's/attr = nv_memattr_ram(NV_MEMATTR_CACHING_UNCACHED);/attr = nv_memattr_bar(NV_MEMATTR_CACHING_UNCACHED, 0);/'
 run_mutant ram-page-predicate-wrong nv_arch_floor.c \
 	's/if (vm_phys_paddr_to_vm_page(p) != NULL)/if (0)/'
 

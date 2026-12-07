@@ -356,7 +356,7 @@ once (KAPI `cbsdSeatWatch`), which the console owner reclaims. See `nvidia(4)`, 
 `vt_share` never picks a memory attribute for a provider's framebuffer; the provider maps it.
 
 - NVIDIA on arm64: `mapMemory(KERNEL)` ends in the OS layer's kernel mapping, which applies
-  `gb10_bar_memattr()`: write-combining is Normal non-cacheable, **except on Ampere Altra and
+  `nv_memattr_bar()`: write-combining is Normal non-cacheable, **except on Ampere Altra and
   Altra Max, where it is Device-nGnRE** (`hw.nvidia.altra_device_wc`, auto-detected from the
   MCFG table; Track #1908, `docs/RENDER-UAPI.md` section 5). Device memory takes aligned,
   non-atomic stores only, which is why the blit (section 4.2) uses only aligned 32/16-bit
