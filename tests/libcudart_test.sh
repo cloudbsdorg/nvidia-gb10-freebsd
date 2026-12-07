@@ -61,6 +61,50 @@ L=$SRC/lib/libcudart
 T=$SRC/tests/libcudart
 SDKINC=$SRC/lib/cuda-native/sdk/include
 CN=$SRC/lib/cuda-native
+# The sources of the two libraries and of the container of a fat binary:
+# the lists of their Makefiles, read by the helper, so that the test and
+# the build agree on what they are made of.
+LIBCUDA_SRCS=
+_sources=`sh "$SRC/lib/cuda-native/sources.sh" libcuda "$SRC"` || {
+	echo "libcudart_test: the sources of libcuda are not in the tree" >&2
+	exit 98
+}
+for _f in $_sources; do
+	LIBCUDA_SRCS="$LIBCUDA_SRCS $SRC/$_f"
+done
+RUNTIME_SRCS=
+_sources=`sh "$SRC/lib/cuda-native/sources.sh" runtime "$SRC"` || {
+	echo "libcudart_test: the sources of runtime are not in the tree" >&2
+	exit 98
+}
+for _f in $_sources; do
+	RUNTIME_SRCS="$RUNTIME_SRCS $SRC/$_f"
+done
+CONTAINER_SRCS=
+_sources=`sh "$SRC/lib/cuda-native/sources.sh" container "$CN/fatbin"` || {
+	echo "libcudart_test: the sources of container are not in the tree" >&2
+	exit 98
+}
+for _f in $_sources; do
+	CONTAINER_SRCS="$CONTAINER_SRCS $CN/fatbin/$_f"
+done
+# The sources of the runtime, copied into a tree of a mutant: the same
+# names, flat, as the copies of the sources have always been.
+runtime_copy() {	# runtime_copy TREE
+	for _f in $RUNTIME_SRCS; do
+		cp "$_f" "$1" || {
+			echo "libcudart_test: the copy of $_f into $1 failed" >&2
+			exit 98
+		}
+	done
+}
+# The sources of the runtime in a tree of a mutant: the same names, in the
+# tree of the mutant.
+runtime_sources_in() {	# runtime_sources_in TREE
+	for _f in $RUNTIME_SRCS; do
+		printf '%s\n' "$1/`basename "$_f"`"
+	done
+}
 
 ld --version 2>&1 | grep -q LLD
 rc=$?
@@ -188,8 +232,8 @@ run_case "the registration contract of clang's CUDA mode" \
 # executor of the fake provider, the part that plays the GPU.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
     -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" -I"$SDKINC" \
-    -I"$CN/fatbin" "$T/launch_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c \
-    "$L"/cudart_*.c "$CN"/fatbin/cnfatbin*.c -lmd -lthr \
+    -I"$CN/fatbin" "$T/launch_test.c" $LIBCUDA_SRCS \
+    $RUNTIME_SRCS $CONTAINER_SRCS -lmd -lthr \
     -o "$W/bin/launch_test" >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the sources of libcuda and libcudart" "$rc" 0
@@ -212,7 +256,7 @@ run_case "threads launch the same kernel at once on both devices" \
 # plain build counts every allocation; the address sanitizer runs the parser,
 # the fuzz loop, the handles and the threads; the thread sanitizer runs the
 # threads.
-OFFLOAD_SRCS="$T/offload_test.c $SRC/lib/libcuda/cuda_*.c $SRC/lib/libcuda/test/fixtures/cuda_*.c $L/cudart_*.c $CN/fatbin/cnfatbin*.c"
+OFFLOAD_SRCS="$T/offload_test.c $LIBCUDA_SRCS $RUNTIME_SRCS $CONTAINER_SRCS"
 OFFLOAD_INC="-DCUDA_NATIVE_TESTING -pthread -I$O/libcuda -I$SRC/lib/libcuda -I$SRC/lib/libnvrm/include -I$L -I$SDKINC -I$CN/fatbin"
 WRAP="-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup"
 # shellcheck disable=SC2086
@@ -262,7 +306,7 @@ fi
 MO=$W/m-offload-triple
 rm -rf "$MO"
 mkdir -p "$MO"
-cp "$L"/*.c "$L"/*.h "$MO/"
+runtime_copy "$MO/" && cp "$L"/*.h "$MO/"
 python3 -I - "$MO" "$L" <<'PY'
 import glob, os, re, sys
 # The file that holds the scan of the container is found by the definition
@@ -282,8 +326,8 @@ PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
     -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
-    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$MO"/cudart_*.c \
-    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+    "$T/offload_test.c" $LIBCUDA_SRCS $(runtime_sources_in "$MO") \
+    $CONTAINER_SRCS -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
 rc=$?
 expect_rc "the runtime that skips no foreign triple builds" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -299,7 +343,7 @@ fi
 MO=$W/m-offload-offset
 rm -rf "$MO"
 mkdir -p "$MO"
-cp "$L"/*.c "$L"/*.h "$MO/"
+runtime_copy "$MO/" && cp "$L"/*.h "$MO/"
 python3 -I - "$MO/cudart_register.c" <<'PY'
 import sys
 path = sys.argv[1]
@@ -311,8 +355,8 @@ PY
 # shellcheck disable=SC2086
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" -I"$SRC/lib/libcuda" \
     -I"$SRC/lib/libnvrm/include" -I"$MO" -I"$SDKINC" -I"$CN/fatbin" \
-    "$T/offload_test.c" "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$MO"/cudart_*.c \
-    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
+    "$T/offload_test.c" $LIBCUDA_SRCS $(runtime_sources_in "$MO") \
+    $CONTAINER_SRCS -lmd -lthr -o "$MO/offload_test" >"$MO/build.log" 2>&1
 rc=$?
 expect_rc "the runtime that copies the PTX from the container start builds" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -420,7 +464,7 @@ expect_rc "the section of the README carries no Track number" "$rc" 0
 MM=$W/m-fake-success
 rm -rf "$MM"
 mkdir -p "$MM"
-cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/Makefile" "$MM/"
+runtime_copy "$MM/" && cp "$L"/*.h "$L/Version.map" "$L/Makefile" "$MM/"
 cp -R "$L/man" "$MM/"
 python3 -I - "$MM/cudart_memory.c" <<'PY'
 import sys
@@ -457,7 +501,7 @@ fi
 MT=$W/m-shared-error
 rm -rf "$MT"
 mkdir -p "$MT"
-cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/Makefile" "$MT/"
+runtime_copy "$MT/" && cp "$L"/*.h "$L/Version.map" "$L/Makefile" "$MT/"
 cp -R "$L/man" "$MT/"
 python3 -I - "$MT/cudart_error.c" <<'PY'
 import sys
@@ -494,7 +538,7 @@ fi
 ML=$W/m-no-lookup
 rm -rf "$ML"
 mkdir -p "$ML"
-cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/Makefile" "$ML/"
+runtime_copy "$ML/" && cp "$L"/*.h "$L/Version.map" "$L/Makefile" "$ML/"
 cp -R "$L/man" "$ML/"
 python3 -I - "$ML" "$L" <<'PY'
 import glob, os, re, sys
@@ -540,7 +584,7 @@ mutant_launch() {	# mutant_launch NAME FILE OLD NEW MODE DESCRIPTION
 	_dir=$W/m-$1
 	rm -rf "$_dir"
 	mkdir -p "$_dir"
-	cp "$L"/*.c "$L"/*.h "$_dir/"
+	runtime_copy "$_dir/" && cp "$L"/*.h "$_dir/"
 	python3 -I -c '
 import sys
 path, old, new = sys.argv[1:4]
@@ -554,8 +598,8 @@ open(path, "w").write(text.replace(old, new, 1))
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$_dir" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/launch_test.c" \
-	    "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$_dir"/cudart_*.c \
-	    "$CN"/fatbin/cnfatbin*.c -lmd -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
+	    $LIBCUDA_SRCS $(runtime_sources_in "$_dir") \
+	    $CONTAINER_SRCS -lmd -lthr -o "$_dir/launch_test" >"$_dir/build.log" 2>&1
 	rc=$?
 	expect_rc "the runtime with $6 builds" "$rc" 0
 	[ "$rc" -eq 0 ] || { sed -n '1,20p' "$_dir/build.log"; return; }
@@ -585,7 +629,7 @@ mutant_launch wrong-block cudart_launch.c \
 MK=$W/m-no-kind-check
 rm -rf "$MK"
 mkdir -p "$MK"
-cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/Makefile" "$MK/"
+runtime_copy "$MK/" && cp "$L"/*.h "$L/Version.map" "$L/Makefile" "$MK/"
 cp -R "$L/man" "$MK/"
 python3 -I -c '
 import sys

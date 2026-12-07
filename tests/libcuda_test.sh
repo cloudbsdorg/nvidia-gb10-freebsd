@@ -58,6 +58,33 @@ expect_rc "the staged copy contains the library, tests and runner" "$rc" 0
 [ "$rc" -eq 0 ] || { cat "$W/checkout.log"; exit 98; }
 L=$SRC/lib/libcuda
 T=$SRC/tests/libcuda
+# The sources of the library: the list of its Makefile, read by the helper,
+# so that the test and the build agree on what the library is made of.
+LIBCUDA_SRCS=
+_sources=`sh "$SRC/lib/cuda-native/sources.sh" libcuda "$SRC"` || {
+	echo "libcuda_test: the sources of libcuda are not in the tree" >&2
+	exit 98
+}
+for _f in $_sources; do
+	LIBCUDA_SRCS="$LIBCUDA_SRCS $SRC/$_f"
+done
+# The sources of the library, copied into a tree of a mutant: the same
+# names, flat, as the copies of the sources have always been.
+libcuda_copy() {	# libcuda_copy TREE
+	for _f in $LIBCUDA_SRCS; do
+		cp "$_f" "$1" || {
+			echo "libcuda_test: the copy of $_f into $1 failed" >&2
+			exit 98
+		}
+	done
+}
+# The sources of the library in a tree of a mutant: the same names, in the
+# tree of the mutant.
+libcuda_sources_in() {	# libcuda_sources_in TREE
+	for _f in $LIBCUDA_SRCS; do
+		printf '%s\n' "$1/`basename "$_f"`"
+	done
+}
 SDK=$SRC/lib/cuda-native/sdk/include
 SCHEMA=$L/schema/cuda-native-info-1.schema.json
 # The sources of the tool: the list the Makefile of the tool builds, one
@@ -231,7 +258,7 @@ for flavour in o pico po pieo; do
 	expect_rc "the $flavour flavour generated the table itself" "$rc" 0
 	MM=$W/no-edge.$flavour
 	mkdir -p "$MM"
-	cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$L/Version.map" "$L/version_map.awk" "$MM/"
+	libcuda_copy "$MM/" && cp "$L"/*.h "$L/Version.map" "$L/version_map.awk" "$MM/"
 	sed "s/cuda_core\.$flavour//" "$L/Makefile" >"$MM/Makefile"
 	if grep -q "cuda_core\.$flavour" "$MM/Makefile"; then
 		bad "the $flavour edge is gone from the copied Makefile"
@@ -261,7 +288,7 @@ expect_rc "the generated include holds one table entry per line" "$rc" 0
 # gone too.
 SI=$W/stale-include
 mkdir -p "$SI"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$L/Makefile" "$L/Version.map" "$L/version_map.awk" "$SI/"
+libcuda_copy "$SI/" && cp "$L"/*.h "$L/Makefile" "$L/Version.map" "$L/version_map.awk" "$SI/"
 (cd "$SI" && MAKEOBJDIR="$SI" make "$SI/cuda_exports.inc") \
     >"$SI/first.log" 2>&1
 rc=$?
@@ -466,7 +493,7 @@ tsan_build() {	# tsan_build CC LOG ARGS...
 	return 2
 }
 tsan_build cc "$W/build-tsan.log" -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr \
+    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" $LIBCUDA_SRCS -lthr \
     -o "$W/bin/api_test_tsan"
 case $? in
 0)
@@ -1051,7 +1078,7 @@ if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 	    -I"$OGKM/src/common/sdk/nvidia/inc/ctrl" \
 	    -I"$OGKM/src/nvidia/arch/nvalloc/unix/include" \
 	    -o "$W/bin/nvrm_scripted_test" "$T/nvrm_scripted_test.c" \
-	    "$SRC"/lib/libcuda/cuda_*.c "$SRC"/lib/libcuda/test/fixtures/cuda_*.c "$NVRM_SRC"/*.c "$NVRM_SRC"/chips/*/*.c "$NVRM_SRC"/platform/*/*.c -lthr \
+	    $LIBCUDA_SRCS "$NVRM_SRC"/*.c "$NVRM_SRC"/chips/*/*.c "$NVRM_SRC"/platform/*/*.c -lthr \
 	    >"$W/build-scripted.log" 2>&1
 	rc=$?
 	expect_rc "the native provider test against the scripted kernel builds" \
@@ -1261,7 +1288,7 @@ expect_rc "the provider in use without an environment name is the default one" \
 mkdir -p "$W/bodies"
 MP=$W/native-limit-mutant
 mkdir -p "$MP"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$MP/"
+libcuda_copy "$MP/" && cp "$L"/*.h "$MP/"
 cat >"$W/bodies/native-limit.body" <<'EOF'
 	if (count == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -1318,7 +1345,7 @@ fi
 # of the production text.
 MU=$W/provider-in-use-mutant
 mkdir -p "$MU"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$MU/"
+libcuda_copy "$MU/" && cp "$L"/*.h "$MU/"
 cat >"$W/bodies/provider-in-use.body" <<'EOF'
 	return (cudaNativeDefaultBackend());
 EOF
@@ -1363,7 +1390,7 @@ fi
 # production text fails this case on a rename that changes nothing.
 RN=$W/renamed-registry
 mkdir -p "$RN"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$RN/"
+libcuda_copy "$RN/" && cp "$L"/*.h "$RN/"
 python3 -I "$T/mutants.py" rename-member "$RN/cuda_registry_internal.h" registry \
     provider selected "$RN/cuda_registry_device.c"
 rc=$?
@@ -1436,7 +1463,7 @@ expect_rc "the refusal names the reason of the provider limit" "$rc" 0
 # so the test holds no copy of the production text.
 RL=$W/limit-mutant
 mkdir -p "$RL"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$RL/"
+libcuda_copy "$RL/" && cp "$L"/*.h "$RL/"
 python3 -I "$T/mutants.py" if-condition "$RL/cuda_registry_device.c" \
     registry_initialize_once CUDA_NATIVE_MAX_PHYSICAL_DEVICES "0"
 rc=$?
@@ -1504,7 +1531,7 @@ mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 	_profile=${MUTANT_PROFILE:-gb206,gb10}
 	_md=$W/mutant.$_name
 	mkdir -p "$_md"
-	cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$_md"/
+	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/
 	if [ ! -f "$_md/$_file" ]; then
 		bad "mutant $_name: $_file is not a source of the library"
 		return
@@ -1934,7 +1961,7 @@ fi
 # A provider profile added to the library must be known to an existing CLI.
 PT=$W/profile-table
 mkdir -p "$PT"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$PT"/
+libcuda_copy "$PT"/ && cp "$L"/*.h "$PT"/
 python3 -I - "$PT/cuda_fake_profiles.c" <<'PY'
 import sys
 path = sys.argv[1]
@@ -1990,7 +2017,7 @@ fi
 # its own names one that does not exist.
 SP=$W/provider-mutant
 mkdir -p "$SP"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$SP/"
+libcuda_copy "$SP/" && cp "$L"/*.h "$SP/"
 sed -i '' 's/\.backend = "fake"/.backend = "synthetic"/' "$SP/cuda_fake.c"
 sed -i '' 's/\.backend = "nvrm"/.backend = "native"/' "$SP/cuda_nvrm.c"
 sed -i '' 's/default_backend = "nvrm"/default_backend = "native"/' \
@@ -2075,7 +2102,7 @@ expect_rc "the reported device follows the selected profile" "$rc" 0
 # failure and not a skipped check.
 PI=$W/profile-ignored-mutant
 mkdir -p "$PI"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$PI/"
+libcuda_copy "$PI/" && cp "$L"/*.h "$PI/"
 sed -i '' 's/registry\.provider->kind == CUDA_PROVIDER_SYNTHETIC/registry.provider->kind != CUDA_PROVIDER_SYNTHETIC/' \
     "$PI/cuda_registry_device.c"
 grep -q 'registry.provider->kind != CUDA_PROVIDER_SYNTHETIC' \
@@ -3020,7 +3047,7 @@ EOF
 # The production sources.
 AS=$W/asan-production
 mkdir -p "$AS"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AS/"
+libcuda_copy "$AS/" && cp "$L"/*.h "$AS/"
 # The counter that has overflowed: the count of the selection saturates at
 # the limit plus one, so the registry refuses it and no profile is written
 # past the array.  The mutant is derived from the source of the fake
@@ -3028,7 +3055,7 @@ cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AS/"
 # holds no copy of the production text.
 AO=$W/asan-overflow
 mkdir -p "$AO"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AO/"
+libcuda_copy "$AO/" && cp "$L"/*.h "$AO/"
 python3 -I "$T/mutants.py" initializer "$AO/cuda_fake.c" fake_select count \
     UINT_MAX
 rc=$?
@@ -3045,7 +3072,7 @@ expect_rc "the overflowing counter mutant has the limits of the counter" \
 # sanitizer.
 AB=$W/asan-unbounded
 mkdir -p "$AB"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$AB/"
+libcuda_copy "$AB/" && cp "$L"/*.h "$AB/"
 python3 -I - "$AB/cuda_fake.c" <<'PYEOF'
 import re, sys
 path = sys.argv[1]
@@ -3062,7 +3089,7 @@ rc=$?
 expect_rc "the unbounded write mutant changed the fake provider" "$rc" 0
 asan_build() {	# asan_build NAME TREE; the address sanitizer driver of a tree
 	cc $CFLAGS -fsanitize=address -pthread -I"$W" -I"$O/lib" -I"$2" -I"$SDK" \
-	    "$W/asan-driver.c" "$2"/cuda_*.c -lthr -o "$W/bin/asan-driver-$1" \
+	    "$W/asan-driver.c" $(libcuda_sources_in "$2") -lthr -o "$W/bin/asan-driver-$1" \
 	    >"$W/build-asan-$1.log" 2>&1
 }
 asan_run() {	# asan_run NAME TREE; the driver of the tree, with a selection
@@ -3182,7 +3209,7 @@ fi
 # profiles and refuses to initialize it.
 NS=$W/no-select-mutant
 mkdir -p "$NS"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$NS/"
+libcuda_copy "$NS/" && cp "$L"/*.h "$NS/"
 sed -i '' 's/\.select = fake_select,/.select = NULL,/' "$NS/cuda_fake.c"
 grep -q '\.select = NULL' "$NS/cuda_fake.c"
 rc=$?
@@ -3265,7 +3292,7 @@ done
 # against a scripted compute interface.  The library sources are compiled
 # into the program, so the tests reach the seams that are not exported.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
-    -I"$T" "$T/launch_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr -o "$W/bin/launch_test" \
+    -I"$T" "$T/launch_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/launch_test" \
     >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the library sources" "$rc" 0
@@ -3285,7 +3312,7 @@ robust_build() {	# robust_build OUT [FLAG ...]
 	_out=$1
 	shift
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-	    -I"$SDK" -I"$T" "$@" "$T/robust_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c -lthr \
+	    -I"$SDK" -I"$T" "$@" "$T/robust_test.c" $LIBCUDA_SRCS -lthr \
 	    -o "$_out" >"$_out.log" 2>&1
 }
 robust_build "$W/bin/robust_test"
@@ -3338,8 +3365,8 @@ done
 # the check has moved and the mutation is not applied.
 rm -rf "$W/mut-image"
 mkdir -p "$W/mut-image"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$W/mut-image/"
-_mut_image=$(grep -l '^cuda_module_image_check(' "$L"/*.c)
+libcuda_copy "$W/mut-image/" && cp "$L"/*.h "$W/mut-image/"
+_mut_image=$(grep -l '^cuda_module_image_check(' $LIBCUDA_SRCS)
 _mut_count=$(printf '%s\n' "$_mut_image" | grep -c .)
 rc=2
 if [ "$_mut_count" -eq 1 ]; then
@@ -3356,7 +3383,7 @@ fi
 rc=$?
 expect_rc "the image bounds mutant differs from the source" "$rc" 0
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-image" \
-    -I"$SDK" -I"$T" "$T/robust_test.c" "$W/mut-image"/cuda_*.c -lthr \
+    -I"$SDK" -I"$T" "$T/robust_test.c" $(libcuda_sources_in "$W/mut-image") -lthr \
     -o "$W/bin/robust_test_imagemut" >"$W/build-imagemut.log" 2>&1
 rc=$?
 expect_rc "the image bounds mutant builds" "$rc" 0
@@ -3373,7 +3400,7 @@ fi
 # that hang into a failure with an alarm.
 rm -rf "$W/mut-retain"
 mkdir -p "$W/mut-retain"
-cp "$L"/*.c "$L"/*.h "$L"/test/fixtures/*.c "$W/mut-retain/"
+libcuda_copy "$W/mut-retain/" && cp "$L"/*.h "$W/mut-retain/"
 awk '/^\t\(void\)pthread_setcancelstate\(PTHREAD_CANCEL_DISABLE, &old\);$/ { \
     getline nxt; \
     if (nxt ~ /primary_retain_body\(context, device\);/) \
@@ -3392,7 +3419,7 @@ rc=$?
 rc=$?
 expect_rc "the retain guard mutant differs from the source" "$rc" 0
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-retain" \
-    -I"$SDK" -I"$T" "$T/robust_test.c" "$W/mut-retain"/cuda_*.c -lthr \
+    -I"$SDK" -I"$T" "$T/robust_test.c" $(libcuda_sources_in "$W/mut-retain") -lthr \
     -o "$W/bin/robust_test_retainmut" >"$W/build-retainmut.log" 2>&1
 rc=$?
 expect_rc "the retain guard mutant builds" "$rc" 0
@@ -3471,7 +3498,7 @@ expect_rc "every new source, script, Makefile and man page has BSD-2-Clause prov
 # limit is refused and keeps no count, and a process with another's privilege
 # (issetugid) never loads the library the environment names.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
-    -I"$T" "$T/nvrm_guard_test.c" "$L"/cuda_*.c "$L"/test/fixtures/cuda_*.c \
+    -I"$T" "$T/nvrm_guard_test.c" $LIBCUDA_SRCS \
     -lthr -o "$W/bin/nvrm_guard_test" >"$W/build-guard.log" 2>&1
 rc=$?
 expect_rc "nvrm_guard_test compiles with the library sources" "$rc" 0
