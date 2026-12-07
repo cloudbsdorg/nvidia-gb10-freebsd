@@ -54,7 +54,7 @@
 +
      /* The only supported ioctl is NVKMS_IOCTL_CMD. */
  
-@@ -1120,4 +1154,107 @@
+@@ -1120,4 +1154,128 @@
  }
  
 +/*
@@ -70,13 +70,25 @@
 + * DRM module) asks from a kernel thread now and then, and has no
 + * credential of its own; it is always allowed.
 + */
-+/* A refusal is logged at most this many times a second. */
++/* A refusal is logged at most this many times a second, for each operation. */
 +#define NV_SEAT_REFUSAL_LOGS_PER_SECOND 1
 +
-+static struct timeval nv_seat_denied_last;
-+static int nv_seat_denied_pps;
-+static struct timeval nv_seat_write_denied_last;
-+static int nv_seat_write_denied_pps;
++static struct timeval nv_seat_log_last[NV_SEAT_OP_COUNT];
++static int nv_seat_log_pps[NV_SEAT_OP_COUNT];
++
++/*
++ * What the log says an operation was: "display <word> refused for uid N".
++ * One entry per operation of enum NvKmsCbsdSeatOp, each bound to its value
++ * by a designated initializer; an operation added without a word logs "?".
++ */
++static const char *const nv_seat_op_word[NV_SEAT_OP_COUNT] = {
++    [NV_SEAT_OP_GRAB] = "grab",
++    [NV_SEAT_OP_DISPLAY_WRITE] = "write",
++    [NV_SEAT_OP_DRM_MASTER] = "grab",
++    [NV_SEAT_OP_DRM_DISPLAY_WRITE] = "write",
++    [NV_SEAT_OP_DRM_DELEGATE] = "delegation",
++    [NV_SEAT_OP_DRM_SCANOUT_READ] = "scanout read",
++};
 +
 +/*
 + * The credential to hand to the seat policy.  False when a user-space
@@ -102,9 +114,16 @@
 +    return NV_TRUE;
 +}
 +
-+/* CloudBSD (Track #2375): may this client take modeset ownership? */
-+NvBool
-+nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient)
++/*
++ * The one decision: may this caller do this operation?  The rule is the
++ * seat grant for every operation, the policy knows no other.  A refusal
++ * says why, at most once a second for each operation (a client may send
++ * display writes at every frame, and a refused grab looks like "somebody
++ * already owns the display" to the client).  The caller must pass an
++ * operation below NV_SEAT_OP_COUNT.
++ */
++static NvBool
++nv_seat_decide(enum NvKmsCbsdSeatOp op, NvBool isKernelClient)
 +{
 +    unsigned int uid, gid;
 +
@@ -116,17 +135,22 @@
 +        return NV_TRUE;
 +    }
 +
-+    /*
-+     * A refusal looks like "somebody already owns the display" to the
-+     * client, so say why, at most once a second.
-+     */
-+    if (ppsratecheck(&nv_seat_denied_last, &nv_seat_denied_pps,
++    if (ppsratecheck(&nv_seat_log_last[op], &nv_seat_log_pps[op],
 +                     NV_SEAT_REFUSAL_LOGS_PER_SECOND)) {
-+        printf("nvidia-modeset: display grab refused for uid %u: the seat "
++        printf("nvidia-modeset: display %s refused for uid %u%s: the seat "
 +               "daemon has not granted it the display "
-+               "(see hw.nvidiamodeset.seat_granted)\n", uid);
++               "(see hw.nvidiamodeset.seat_granted)\n",
++               nv_seat_op_word[op] != NULL ? nv_seat_op_word[op] : "?", uid,
++               op >= NV_SEAT_OP_FIRST_DRM ? " through DRM" : "");
 +    }
 +    return NV_FALSE;
++}
++
++/* CloudBSD (Track #2375): may this client take modeset ownership? */
++NvBool
++nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient)
++{
++    return nv_seat_decide(NV_SEAT_OP_GRAB, isKernelClient);
 +}
 +
 +/*
@@ -134,30 +158,27 @@
 + *
 + * The six commands of the core that write the display without taking
 + * ownership ask here before anything else (cursor image and position,
-+ * dpy attributes, layer position, vblank sync object, VRR semaphore).  The
-+ * rule is the seat grant, as for the grab: the policy knows no other.
++ * dpy attributes, layer position, vblank sync object, VRR semaphore).
 + */
 +NvBool
 +nvkms_cbsd_display_write_allowed(NvBool isKernelClient)
 +{
-+    unsigned int uid, gid;
++    return nv_seat_decide(NV_SEAT_OP_DISPLAY_WRITE, isKernelClient);
++}
 +
-+    if (!nv_seat_caller(isKernelClient, &uid, &gid)) {
++/*
++ * CloudBSD (Track #2375): may the user-space caller behind the native DRM
++ * module do this?  The module is a kernel client of the core, so it asks
++ * here, through the KAPI, for the caller of its ioctl: the credential is
++ * the thread's, never a kernel client's.  An unknown operation is refused.
++ */
++NvBool
++nvkms_cbsd_seat_allowed(NvU32 op)
++{
++    if (op >= NV_SEAT_OP_COUNT) {
 +        return NV_FALSE;
 +    }
-+
-+    if (nv_seat_grab_allowed(isKernelClient ? 1 : 0, uid, gid)) {
-+        return NV_TRUE;
-+    }
-+
-+    /* A client may send these at every frame: one line a second. */
-+    if (ppsratecheck(&nv_seat_write_denied_last, &nv_seat_write_denied_pps,
-+                     NV_SEAT_REFUSAL_LOGS_PER_SECOND)) {
-+        printf("nvidia-modeset: display write refused for uid %u: the seat "
-+               "daemon has not granted it the display "
-+               "(see hw.nvidiamodeset.seat_granted)\n", uid);
-+    }
-+    return NV_FALSE;
++    return nv_seat_decide((enum NvKmsCbsdSeatOp)op, NV_FALSE);
 +}
 +
  static int nvkms_open(

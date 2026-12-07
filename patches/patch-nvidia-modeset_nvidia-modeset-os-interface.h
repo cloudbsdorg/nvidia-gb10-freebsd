@@ -9,7 +9,7 @@
  
  int    nvkms_vsnprintf  (char *str,
                           size_t size,
-@@ -380,6 +380,35 @@
+@@ -380,6 +380,66 @@
                           NvU32 current_brightness);
  
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
@@ -42,6 +42,37 @@
 + * with no state changed.
 + */
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
++
++/*!
++ * CloudBSD (Track #2375): the operations the seat is asked about.
++ *
++ * The first two are asked by the core itself (the grab path and the display
++ * write commands, through the hooks above).  The others are asked by the
++ * native DRM module for its user-space callers, through the KAPI member
++ * cbsdSeatAllowed, which maps its own operations onto these.  The numbers
++ * cross the module boundary, so the order is part of the interface; the
++ * OS layer keeps one word per operation for its log.
++ */
++enum NvKmsCbsdSeatOp {
++    NV_SEAT_OP_GRAB,
++    NV_SEAT_OP_DISPLAY_WRITE,
++    NV_SEAT_OP_DRM_MASTER,
++    NV_SEAT_OP_DRM_DISPLAY_WRITE,
++    NV_SEAT_OP_DRM_DELEGATE,
++    NV_SEAT_OP_DRM_SCANOUT_READ,
++    NV_SEAT_OP_COUNT,
++    /* The first operation a DRM caller asks; the log says "through DRM". */
++    NV_SEAT_OP_FIRST_DRM = NV_SEAT_OP_DRM_MASTER
++};
++
++/*!
++ * CloudBSD (Track #2375): may the user-space caller behind the DRM module
++ * do this?  The credential judged is the one of the calling thread, never
++ * a kernel client's: the DRM module is a kernel client of the core, and
++ * the caller of its ioctl is not.  An operation at or above
++ * NV_SEAT_OP_COUNT is refused.
++ */
++NvBool nvkms_cbsd_seat_allowed(NvU32 op);
  
  #endif /* _NVIDIA_MODESET_OS_INTERFACE_H_ */
  
