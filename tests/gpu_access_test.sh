@@ -5,7 +5,7 @@
 # gpu_access_test.sh - Track #2374 and #2376: the behaviour of the REAL
 # GPU access check and of the REAL wired memory accounting.
 #
-# src/gb10-gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)
+# driver/core/gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)
 # and nvga_glue.c (the kernel glue) are compiled in userland against fakes
 # of the kernel (tests/data/nvga_fakes.h) and run: a user without access
 # cannot attach a GPU, a jail with only one GPU cannot attach another one,
@@ -31,7 +31,7 @@ trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 . "$TESTSDIR/pins_lib.sh"
 rc=0
 
-SRC=$REPO/src/gb10-gpu-access
+SRC=$REPO/driver/core/gpu-access
 HARNESS=$REPO/tests/data/gpu_access_harness.c
 SCENARIOS="access jail wired wired-jail rctl nodes kernel groups rmgate slots slots-atomic identity sysctl refusals bigbytes format adversarial policy failclosed gate fdpass jailreuse maxclients"
 

@@ -450,7 +450,7 @@ nv_arch_floor_forget(const char *location)
 
 /*
  * Map the BAR page the way the driver's own attach path maps it: through
- * the memory-attribute policy of src/gb10-memattr (gb10_memattr.h).  A
+ * the memory-attribute policy of driver/platform/nvidia/gb10/memattr (gb10_memattr.h).  A
  * range of device memory is mapped with the device attribute
  * (VM_MEMATTR_DEVICE: Device-nGnRE on arm64; amd64 has no such constant and
  * uses VM_MEMATTR_UNCACHEABLE), and a

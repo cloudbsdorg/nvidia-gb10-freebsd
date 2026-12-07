@@ -9,7 +9,7 @@
 # sees the user behind a DRM ioctl and every display-changing request was
 # applied with no seat check.  nv_drm_ioctl() now asks the seat first (the
 # KAPI member cbsdSeatAllowed) for the commands of the table in
-# src/nvidia-drm-seat/nv_drm_seat.h and returns -EPERM before drm_ioctl().
+# driver/core/seat/nv_drm_seat.h and returns -EPERM before drm_ioctl().
 #
 #   (a) the table: the real header is compiled in user space against the
 #       patched KAPI header and libdrm's drm.h; every command of the list
@@ -91,7 +91,7 @@ stage() {
 	cp "$_d/tree/common/inc/nvkms-kapi.h" "$_d/inc/nvkms-kapi.h"
 	mkdir -p "$_d/inc/drm"
 	printf '#include <drm.h>\n' > "$_d/inc/drm/drm.h"
-	cp "$REPO/src/nvidia-drm-seat/nv_drm_seat.h" "$_d/inc/nv_drm_seat.h"
+	cp "$REPO/driver/core/seat/nv_drm_seat.h" "$_d/inc/nv_drm_seat.h"
 }
 
 # probe_source <out>: the user-space probe of the table
@@ -287,8 +287,8 @@ fi
 # hmutant <name> <perl on the header>: the table check must go red
 hmutant() {
 	stage "$T/m"
-	perl -0pe "$2" "$REPO/src/nvidia-drm-seat/nv_drm_seat.h" > "$T/m/inc/nv_drm_seat.h"
-	if cmp -s "$REPO/src/nvidia-drm-seat/nv_drm_seat.h" "$T/m/inc/nv_drm_seat.h"; then
+	perl -0pe "$2" "$REPO/driver/core/seat/nv_drm_seat.h" > "$T/m/inc/nv_drm_seat.h"
+	if cmp -s "$REPO/driver/core/seat/nv_drm_seat.h" "$T/m/inc/nv_drm_seat.h"; then
 		bad "the header mutant $1 changed nothing"
 		return
 	fi

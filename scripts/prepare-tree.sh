@@ -50,27 +50,27 @@
 # below): the arm64 PCIe BAR memory-attribute policy header to
 # TREE/nvidia/gb10_memattr.h, so the patched nvidia_os.c and nvidia_subr.c
 # can #include "gb10_memattr.h" with no Makefile change; the UVM interface
-# glue (src/gb10-uvm) and the three MIT interface headers it needs from the
+# glue (driver/core/uvm-interface) and the three MIT interface headers it needs from the
 # open RM core checkout, all to TREE/nvidia/; and
-# src/gb10-pageimport/gb10_pageimport.h (the
+# driver/core/pageimport/gb10_pageimport.h (the
 # cross-GPU import core) to TREE/common/inc/gb10_pageimport.h, which
 # nvidia.ko and nvidia-drm.ko both find through -I../common/inc.
-# src/gb10-client-owner/nv_client_owner.h and nvco_glue.h (the RM client
+# driver/core/client-owner/nv_client_owner.h and nvco_glue.h (the RM client
 # ownership table and its kernel glue for nvidia-uvm.ko, Track #2373) to
-# TREE/nvidia/. The architecture floor (src/gb10-archfloor/nv_arch_floor.c and
+# TREE/nvidia/. The architecture floor (driver/core/archfloor/nv_arch_floor.c and
 # .h, Track #2457: nvidia.ko attaches to GA10x (RTX 30) and later only) goes to
 # TREE/nvidia/ as well, built through the patched nvidia/Makefile. The GPU
-# access check and the wired memory accounting (src/gb10-gpu-access: the rules,
+# access check and the wired memory accounting (driver/core/gpu-access: the rules,
 # the interface and the glue, Track #2374 and #2376) go to TREE/nvidia/ too;
 # the glue is compiled into nvidia.ko through the nvidia/Makefile patch. The
-# mode and the group of the RM nodes (src/gb10-gpu-access/nvga_nodes.h) go to
+# mode and the group of the RM nodes (driver/core/gpu-access/nvga_nodes.h) go to
 # TREE/nvidia/ and to TREE/nvidia-modeset/, because nvidia-modeset.ko makes a
 # node of its own and both modules must carry the same rule. The
 # version sysctl source/header and the shared freestanding
 # nvrm_version.h parser go to both TREE/nvidia/ and TREE/nvidia-modeset/; each
 # of those copies has its own manifest line with a third column, the
 # destination relative to TREE, so a stale copy is named by the freshness check.
-# The seat policy of the NVIDIA display (src/gb10-seat/nv_seat_policy.h and
+# The seat policy of the NVIDIA display (driver/core/seat/nv_seat_policy.h and
 # nv_seat_glue.h, Track #2375) goes to TREE/nvidia-modeset/, the module that
 # owns the display.
 # Nothing is written outside TREE and /tmp is never used.
@@ -148,8 +148,8 @@ apply_patches() {
 
 # copy_repo_src - copy the repo's own source additions into TREE and record
 # each in the manifest temp file that finalize_marker folds into .prepared.
-# The arm64 BAR memory-attribute policy header (src/gb10-memattr) and the
-# UVM interface of the OS layer (src/gb10-uvm, built into nvidia.ko through
+# The arm64 BAR memory-attribute policy header (driver/platform/nvidia/gb10/memattr) and the
+# UVM interface of the OS layer (driver/core/uvm-interface, built into nvidia.ko through
 # patches/freebsd/core/01-os-layer.diff) go to TREE/nvidia/ beside the sources that
 # include them. The UVM glue also needs three of the open RM core's own
 # MIT-licensed interface headers that NVIDIA's FreeBSD tarball does not ship
@@ -165,36 +165,36 @@ apply_patches() {
 copy_repo_src() {
 	_ogkm=$WORK/sources/open-gpu-kernel-modules-580.178.04
 	mkdir -p "$TREE/nvidia"
-	for _f in src/gb10-memattr/gb10_memattr.h \
-	    src/gb10-uvm/nv-uvm-interface.h src/gb10-uvm/nv-uvm-interface.c \
-	    src/gb10-client-owner/nv_client_owner.h src/gb10-client-owner/nvco_glue.h \
-	    src/gb10-archfloor/nv_arch_floor.h src/gb10-archfloor/nv_arch_floor.c \
-	    src/gb10-gpu-access/nvga_policy.h src/gb10-gpu-access/nvga_glue.h \
-	    src/gb10-gpu-access/nvga_glue.c src/gb10-gpu-access/nvga_nodes.h; do
+	for _f in driver/platform/nvidia/gb10/memattr/gb10_memattr.h \
+	    driver/core/uvm-interface/nv-uvm-interface.h driver/core/uvm-interface/nv-uvm-interface.c \
+	    driver/core/client-owner/nv_client_owner.h driver/core/client-owner/nvco_glue.h \
+	    driver/core/archfloor/nv_arch_floor.h driver/core/archfloor/nv_arch_floor.c \
+	    driver/core/gpu-access/nvga_policy.h driver/core/gpu-access/nvga_glue.h \
+	    driver/core/gpu-access/nvga_glue.c driver/core/gpu-access/nvga_nodes.h; do
 		cp "$REPO/$_f" "$TREE/nvidia/$(basename "$_f")"
 		printf '%s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    >> "$TREE/.prepared.patches"
 	done
 	# The mode and the group of the RM nodes
-	# (src/gb10-gpu-access/nvga_nodes.h): nvidia.ko makes /dev/nvidiactl
+	# (driver/core/gpu-access/nvga_nodes.h): nvidia.ko makes /dev/nvidiactl
 	# and /dev/nvidiaN and nvidia-modeset.ko makes /dev/nvidia-modeset,
 	# and all of them must carry the same mode and the same group.  The
 	# header is compiled into both modules, so neither needs a symbol of
 	# the other; the modeset copy carries its own manifest line with the
 	# destination, so a stale copy is named by the freshness check.
 	mkdir -p "$TREE/nvidia-modeset"
-	cp "$REPO/src/gb10-gpu-access/nvga_nodes.h" \
+	cp "$REPO/driver/core/gpu-access/nvga_nodes.h" \
 	    "$TREE/nvidia-modeset/nvga_nodes.h"
-	printf '%s  %s  %s\n' "src/gb10-gpu-access/nvga_nodes.h" \
-	    "$(sha256 -q "$REPO/src/gb10-gpu-access/nvga_nodes.h")" \
+	printf '%s  %s  %s\n' "driver/core/gpu-access/nvga_nodes.h" \
+	    "$(sha256 -q "$REPO/driver/core/gpu-access/nvga_nodes.h")" \
 	    "nvidia-modeset/nvga_nodes.h" >> "$TREE/.prepared.patches"
 	# Version and identity sysctls: our own source and the single shared
 	# nvrm_version parser are compiled into both kernel modules. Record one
 	# manifest entry per copy: source path, sha256 and the copy's destination
 	# relative to TREE (the lib/ source path for the parser).
 	mkdir -p "$TREE/nvidia-modeset"
-	for _f in src/gb10-version/nv_version_sysctl.c \
-	    src/gb10-version/nv_version_sysctl.h \
+	for _f in driver/core/version/nv_version_sysctl.c \
+	    driver/core/version/nv_version_sysctl.h \
 	    lib/libnvrm/include/nvrm/nvrm_version.h; do
 		for _module in nvidia nvidia-modeset; do
 			cp "$REPO/$_f" "$TREE/$_module/$(basename "$_f")"
@@ -205,9 +205,9 @@ copy_repo_src() {
 	# The seat policy of the NVIDIA display (Track #2375): the pure policy
 	# and the kernel glue are compiled into nvidia-modeset.ko, which is the
 	# module that owns the display.
-	for _f in src/gb10-seat/nv_seat_policy.h \
-	    src/gb10-seat/nv_seat_glue.h \
-	    src/gb10-seat/nv_seat_watch.h; do
+	for _f in driver/core/seat/nv_seat_policy.h \
+	    driver/core/seat/nv_seat_glue.h \
+	    driver/core/seat/nv_seat_watch.h; do
 		cp "$REPO/$_f" "$TREE/nvidia-modeset/$(basename "$_f")"
 		printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    "nvidia-modeset/$(basename "$_f")" >> "$TREE/.prepared.patches"
@@ -216,9 +216,9 @@ copy_repo_src() {
 	# which asks the seat before it lets a display-changing ioctl through.
 	mkdir -p "$TREE/nvidia-drm"
 	for _f in nv_drm_seat.h nv_drm_seat_scanout.h; do
-		cp "$REPO/src/nvidia-drm-seat/$_f" "$TREE/nvidia-drm/$_f"
-		printf '%s  %s  %s\n' "src/nvidia-drm-seat/$_f" \
-		    "$(sha256 -q "$REPO/src/nvidia-drm-seat/$_f")" \
+		cp "$REPO/driver/core/seat/$_f" "$TREE/nvidia-drm/$_f"
+		printf '%s  %s  %s\n' "driver/core/seat/$_f" \
+		    "$(sha256 -q "$REPO/driver/core/seat/$_f")" \
 		    "nvidia-drm/$_f" >> "$TREE/.prepared.patches"
 	done
 	for _f in src/nvidia/interface/nv_uvm_types.h \
@@ -235,17 +235,17 @@ copy_repo_src() {
 	# The cross-GPU import core (docs/PRIME-IMPORT.md): both nvidia.ko and
 	# nvidia-drm.ko include it, and both are built with -I../common/inc.
 	mkdir -p "$TREE/common/inc"
-	cp "$REPO/src/gb10-pageimport/gb10_pageimport.h" \
+	cp "$REPO/driver/core/pageimport/gb10_pageimport.h" \
 	    "$TREE/common/inc/gb10_pageimport.h"
-	printf '%s  %s\n' "src/gb10-pageimport/gb10_pageimport.h" \
-	    "$(sha256 -q "$REPO/src/gb10-pageimport/gb10_pageimport.h")" \
+	printf '%s  %s\n' "driver/core/pageimport/gb10_pageimport.h" \
+	    "$(sha256 -q "$REPO/driver/core/pageimport/gb10_pageimport.h")" \
 	    >> "$TREE/.prepared.patches"
 	# Its FreeBSD side, our own BSD-licensed file (not NVIDIA's); the
 	# nvidia/Makefile patch adds it to SRCS.
-	cp "$REPO/src/gb10-pageimport/gb10_pageimport_os.c" \
+	cp "$REPO/driver/core/pageimport/gb10_pageimport_os.c" \
 	    "$TREE/nvidia/gb10_pageimport_os.c"
-	printf '%s  %s\n' "src/gb10-pageimport/gb10_pageimport_os.c" \
-	    "$(sha256 -q "$REPO/src/gb10-pageimport/gb10_pageimport_os.c")" \
+	printf '%s  %s\n' "driver/core/pageimport/gb10_pageimport_os.c" \
+	    "$(sha256 -q "$REPO/driver/core/pageimport/gb10_pageimport_os.c")" \
 	    >> "$TREE/.prepared.patches"
 }
 
@@ -258,10 +258,10 @@ copy_repo_src() {
 # manifest once per destination. A missing file fails the run (set -e).
 # Time:  O(F) copy and sha256 runs for the F copies made.
 # Space: O(F) manifest lines.
-copy_one() {	# copy_one <path under src/gb10-linux-bridge> <path under TREE>
-	cp "$REPO/src/gb10-linux-bridge/$1" "$TREE/$2"
-	printf '%s  %s\n' "src/gb10-linux-bridge/$1" \
-	    "$(sha256 -q "$REPO/src/gb10-linux-bridge/$1")" >> "$TREE/.prepared.patches"
+copy_one() {	# copy_one <path under driver/core/linux-bridge> <path under TREE>
+	cp "$REPO/driver/core/linux-bridge/$1" "$TREE/$2"
+	printf '%s  %s\n' "driver/core/linux-bridge/$1" \
+	    "$(sha256 -q "$REPO/driver/core/linux-bridge/$1")" >> "$TREE/.prepared.patches"
 }
 copy_bridge_src() {
 	mkdir -p "$TREE/nvidia" "$TREE/nvidia-linux" "$TREE/nvidia-modeset-linux"

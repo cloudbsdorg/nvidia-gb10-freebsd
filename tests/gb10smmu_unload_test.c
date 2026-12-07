@@ -13,7 +13,7 @@
  * destroyed mutex behind that the module uses.
  *
  * The code under test is the module's own gb10smmu_stop(): the shell test
- * takes it out of src/gb10-smmu/gb10smmu.c into gb10smmu_stop_case.inc
+ * takes it out of driver/platform/nvidia/gb10/smmu/gb10smmu.c into gb10smmu_stop_case.inc
  * beside this file, so this test runs the code the module builds and not a
  * copy of it.
  */

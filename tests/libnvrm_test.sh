@@ -2179,13 +2179,13 @@ done
 
 # ---- one family table --------------------------------------------------------
 # The chip family names are published twice: by the driver (the architecture
-# table of src/gb10-archfloor/nv_arch_floor.h, whose names hw.nvidia and the
+# table of driver/core/archfloor/nv_arch_floor.h, whose names hw.nvidia and the
 # preflight JSON carry) and by the library (the rows of the chip family table,
 # whose names nvrm-info publishes).  They must be the same names: a consumer
 # that compares the family of a GPU with the driver's name compares them as
 # they are, with no table of its own.  A family the library publishes that the
 # driver does not know is a failure here.
-FLOORHDR=$SRC/src/gb10-archfloor/nv_arch_floor.h
+FLOORHDR=$SRC/driver/core/archfloor/nv_arch_floor.h
 sed -n 's/^	ROW(0x[0-9a-f]*, "\([^"]*\)".*/\1/p' "$FLOORHDR" | sort -u > "$W/families-driver.txt"
 sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' $(ls "$L"/chips/*/*.c | grep -v /chips/shared/) | sort -u > "$W/families-libnvrm.txt"
 _fam_missing=$(comm -13 "$W/families-driver.txt" "$W/families-libnvrm.txt")

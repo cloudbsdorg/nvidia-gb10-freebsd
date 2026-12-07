@@ -5,8 +5,8 @@
  * nvidia_seat_harness.c - user-space harness for the seat policy glue of
  * nvidia-modeset.ko (Track #2375).
  *
- * The real glue (src/gb10-seat/nv_seat_glue.h, which includes the pure
- * policy src/gb10-seat/nv_seat_policy.h) is compiled here against fakes of
+ * The real glue (driver/core/seat/nv_seat_glue.h, which includes the pure
+ * policy driver/core/seat/nv_seat_policy.h) is compiled here against fakes of
  * the kernel (tests/seat_policy/), and driven through the three states of a
  * seat: before a session, during one, and after it.  The fakes record every
  * sysctl leaf the glue registers with the pointer it was given, so the

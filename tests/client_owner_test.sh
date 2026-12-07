@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # client_owner_test.sh - Track #2373: the client ownership table nvidia.ko
-# keeps for nvidia-uvm.ko (src/gb10-client-owner/nv_client_owner.h and
+# keeps for nvidia-uvm.ko (driver/core/client-owner/nv_client_owner.h and
 # patches/freebsd/owner/01-client-owner.diff).  Checks:
 #   (a) the table logic (tests/client_owner_test.c): two files, allocation
 #       through NVOS21/NVOS64/NVOS05, frees, reuse, close, growth; the
@@ -29,7 +29,7 @@ OGKM=$WORK/sources/open-gpu-kernel-modules-580.178.04
 mkdir -p "${TMPDIR:-$REPO/tmp}"
 T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/client-owner-test.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
-HDR=$REPO/src/gb10-client-owner/nv_client_owner.h
+HDR=$REPO/driver/core/client-owner/nv_client_owner.h
 # One diff holds the owner patch for five files; each pin reads the part of it
 # for the file it is about, so a pin cannot be satisfied by another file.
 . "$REPO/tests/patch_lib.sh"
@@ -64,7 +64,7 @@ build_run() {	# build_run <header dir> <out>
 }
 
 # (a)
-if build_run "$REPO/src/gb10-client-owner" "$T/t"; then
+if build_run "$REPO/driver/core/client-owner" "$T/t"; then
 	if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then ok "table logic and nvos.h layouts"; else ok "table logic"; echo "skip nvos.h layout comparison: $OGKM not found (set GB10_WORK)"; fi
 else bad "table logic"; fi
 

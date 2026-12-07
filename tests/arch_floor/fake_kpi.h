@@ -1,6 +1,6 @@
 /*
  * User-space fake of the FreeBSD kernel interfaces that
- * src/gb10-archfloor/nv_arch_floor.c uses, for tests/arch_floor_test.sh.
+ * driver/core/archfloor/nv_arch_floor.c uses, for tests/arch_floor_test.sh.
  * Every fake header in this directory includes this one file.
  *
  * Each fake device carries a BAR0 page.  The fake enforces what real

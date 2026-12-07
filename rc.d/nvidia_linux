@@ -27,7 +27,7 @@
 # by default, and their mode is 0660: the group decides who may open them,
 # and the driver decides who may use a GPU, per credential and per jail.
 # This script does not touch the nodes or the rules; nvidia(4), "GPU ACCESS",
-# has them, and devd/nvidia_gb10.rules holds a devfs ruleset for a jail that
+# has them, and driver/platform/nvidia/gb10/devd/nvidia_gb10.rules holds a devfs ruleset for a jail that
 # may use one GPU.  /dev/nvidia-modeset has one more check on top of the group:
 # a user of the group may open it, but takes the display only while the seat
 # daemon has granted it (nvidia(4), "DISPLAY OWNERSHIP").
