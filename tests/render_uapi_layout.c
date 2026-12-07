@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * render_uapi_layout.c - compile-time layout probe for
- * src/nvidia-drm-render/nvidia-drm-render.h, driven by
+ * driver/core/render-uapi/nvidia-drm-render.h, driven by
  * tests/render_uapi_layout_test.sh.  Built several times: -D_KERNEL against a
  * FreeBSD source tree (compile only, _Static_assert does the checking) and
  * for user space, with and without a drm.h in play (compiled and run to print

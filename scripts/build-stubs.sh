@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-stubs.sh - compile the fail-closed RM core stubs
-# (src/gb10-stubs/nv-gb10-stubs.c) with the RM core's own compile flags
+# (driver/platform/nvidia/gb10/stubs/nv-gb10-stubs.c) with the RM core's own compile flags
 # for the running architecture, partially link them onto the core object
 # with ld.lld -r, and count what remains undefined against the prepared
 # OS layer.
@@ -17,7 +17,7 @@
 #               $GB10_WORK/build/nv-kernel-aarch64.o on aarch64 and
 #               $GB10_WORK/build/nv-kernel-amd64.o on amd64
 #   STUBS_SRC   stub source; defaults to
-#               <repo>/src/gb10-stubs/nv-gb10-stubs.c
+#               <repo>/driver/platform/nvidia/gb10/stubs/nv-gb10-stubs.c
 #   STUBS_OBJ   stub object output; defaults to
 #               $GB10_WORK/build/nv-gb10-stubs.o
 #   LINKED_OBJ  partial-link output; defaults to
@@ -97,7 +97,7 @@ LD_PROG=$(test_hook build-stubs LD ld.lld)
 OGKM=$WORK/build/ogkm
 OSOBJDIR=$WORK/build/tree/nvidia
 CORE_OBJ=${CORE_OBJ:-$CORE_DEFAULT}
-STUBS_SRC=${STUBS_SRC:-$REPO/src/gb10-stubs/nv-gb10-stubs.c}
+STUBS_SRC=${STUBS_SRC:-$REPO/driver/platform/nvidia/gb10/stubs/nv-gb10-stubs.c}
 STUBS_OBJ=${STUBS_OBJ:-$WORK/build/nv-gb10-stubs.o}
 LINKED_OBJ=${LINKED_OBJ:-$WORK/build/nv-kernel-gb10.o}
 # Unpredictable scratch directory: a PID-named path ($WORK/tmp/build-stubs.$$)

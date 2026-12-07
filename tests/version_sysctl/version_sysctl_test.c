@@ -1,4 +1,4 @@
-/* User-space behavioral test for src/gb10-version/nv_version_sysctl.c. */
+/* User-space behavioral test for driver/core/version/nv_version_sysctl.c. */
 #include <sys/types.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>

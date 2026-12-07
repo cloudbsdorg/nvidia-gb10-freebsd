@@ -452,7 +452,7 @@ grep -q 'nvidia_linux' "$REPO/README.md" && pass "(i) README names nvidia_linux"
 
 # ------------------------------------------- (j) numbers, claims, manifest
 # the modeset provider repeats two numbers of the native driver: compare them
-BRDIR=$REPO/src/gb10-linux-bridge
+BRDIR=$REPO/driver/core/linux-bridge
 MPROV=$BRDIR/nvidia-modeset-linux/nvidia_modeset_linux_mod.c
 CHARNUM=$WORK/sources/NVIDIA-FreeBSD-x86_64-$NVPIN/src/nvidia/nv-chardev-numbers.h
 MSPRISTINE=$WORK/sources/NVIDIA-FreeBSD-x86_64-$NVPIN/src/nvidia-modeset/nvidia-modeset-freebsd.c
@@ -476,7 +476,7 @@ grep -q -i -E 'uvm-bsd load and work with no' "$TMPD/claim.txt" && pass "plant (
 # the manifest: every copy_one is recorded
 PREP=$TREE/.prepared
 if [ -f "$PREP" ]; then
-	_n=$(grep -c '^src/gb10-linux-bridge/' "$PREP" || true)
+	_n=$(grep -c '^driver/core/linux-bridge/' "$PREP" || true)
 	_c=$(grep -c '^[[:space:]]*copy_one [a-z]' "$REPO/scripts/prepare-tree.sh" || true)
 	[ "$_n" = "$_c" ] && [ "$_c" -gt 0 ] && pass "(j) the manifest records every copy ($_n)" || fail "(j) the manifest has $_n bridge lines, prepare-tree.sh makes $_c copies"
 fi
@@ -623,7 +623,7 @@ xcheck() {
 	fi
 	return 0
 }
-BRDIR=$REPO/src/gb10-linux-bridge
+BRDIR=$REPO/driver/core/linux-bridge
 PROVIDERS="nvidia-linux:nvidia_linux.ko:nvidia nvidia-modeset-linux:nvidia_modeset_linux.ko:nvidia_modeset"
 if [ "${LINUX_BRIDGE_SKIP_AMD64:-0}" = 1 ]; then
 	skip "(k) amd64 cross-build (LINUX_BRIDGE_SKIP_AMD64=1)"

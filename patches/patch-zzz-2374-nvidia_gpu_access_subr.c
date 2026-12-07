@@ -107,7 +107,7 @@
 +    /*
 +     * Track #2374: the RM asks whether it may use this GPU.  The answer is
 +     * the right of the calling credential to use that GPU, decided per
-+     * credential and per jail (src/gb10-gpu-access/nvga_glue.h).  The
++     * credential and per jail (driver/core/gpu-access/nvga_glue.h).  The
 +     * control device is not a GPU: it is the only state that is allowed
 +     * without a unit.  Any other state that names no device, or a device
 +     * with no unit, is refused: the answer fails closed.

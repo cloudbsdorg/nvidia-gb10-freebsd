@@ -39,7 +39,7 @@ T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/gpu-racct.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 rc=0
 skipped=0
-SRC=$REPO/src/gb10-gpu-access
+SRC=$REPO/driver/core/gpu-access
 SYSDIR=${SYSDIR:-/usr/src/sys}
 
 ok() { echo "ok   $1"; }

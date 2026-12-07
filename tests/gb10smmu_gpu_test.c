@@ -5,7 +5,7 @@
  * gb10smmu_gpu_test - the rules the module of ours uses to recognise the
  * GPU it programs the SMMU of, run outside the kernel.
  *
- * The rules are in src/gb10-smmu/gb10smmu_gpu.h, the same header the
+ * The rules are in driver/platform/nvidia/gb10/smmu/gb10smmu_gpu.h, the same header the
  * module builds; this test builds them with the module and says what they
  * must answer.
  *

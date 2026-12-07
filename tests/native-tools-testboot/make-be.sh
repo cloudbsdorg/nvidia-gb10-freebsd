@@ -415,10 +415,10 @@ fi
   case $(printf '%s\n' "$_p" | head -1) in native) _p=$(printf 'not-available\nnative, but this kit has no PRIME row that loads it; nothing was installed (%s)\n' "$(printf '%s\n' "$_p" | sed -n 2p | cut -c1-120)") ;; esac
   printf '%s\n' "$_p" | head -1
   printf 'PRIME import needs nvidia-drm.ko and the AMD amdgpu driver (drm-kmod, LinuxKPI) on the other side. '; printf '%s\n' "$_p" | sed -n '2,$p'; } > "$SR/prime-import"
-if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT" -- src/nvidia-drm-render | grep -q '\.c$'; then
-	printf 'not-available\nthe commit has a render uAPI implementation under src/nvidia-drm-render, but this kit has no row for it yet\n' > "$SR/render-uapi"
+if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT" -- driver/core/render-uapi | grep -q '\.c$'; then
+	printf 'not-available\nthe commit has a render uAPI implementation under driver/core/render-uapi, but this kit has no row for it yet\n' > "$SR/render-uapi"
 else
-	printf 'not-available\nthe render uAPI is a header and documents only (src/nvidia-drm-render/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
+	printf 'not-available\nthe render uAPI is a header and documents only (driver/core/render-uapi/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
 fi
 # the S2 memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
 for _p in "$SR"/*; do echo "static row ${_p##*/}: $(head -1 "$_p")"; done

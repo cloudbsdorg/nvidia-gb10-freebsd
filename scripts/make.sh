@@ -557,12 +557,12 @@ nvidia_devices() {
 # says, for each NVIDIA display device, whether the driver will take it.
 # When nvidia.ko is loaded the kernel decides (what it attached, what it
 # refused: hw.nvidia.flagged); otherwise the chip name pciconf -lv gives is
-# looked up in the table of src/gb10-archfloor/nv_arch_floor.h, which this
+# looked up in the table of driver/core/archfloor/nv_arch_floor.h, which this
 # reads with awk: the values live in that one file and nowhere else.  Missing
 # the GPU is never a missing item: the build needs none.
 
 arch_floor_header() {
-	printf '%s\n' "$repo/src/gb10-archfloor/nv_arch_floor.h"
+	printf '%s\n' "$repo/driver/core/archfloor/nv_arch_floor.h"
 }
 
 # arch_floor_table CHIP MACHINE: with no chip, the architecture table of the
@@ -1645,7 +1645,7 @@ module_list() {
 }
 
 # gb10smmu.ko is ours, not NVIDIA's: it programs the SMMUv3 in front of the
-# GB10 GPU and is built from src/gb10-smmu on its own.  It is an arm64
+# GB10 GPU and is built from driver/platform/nvidia/gb10/smmu on its own.  It is an arm64
 # thing, so it is built and installed on arm64 only.
 gb10smmu_buildable() {
 	case $(uname -m) in
@@ -1658,7 +1658,7 @@ gb10smmu_buildable() {
 # of that GPU and of no other device.  The identity is in the module's own
 # header, so there is one place that says it and the probe here and the
 # module cannot disagree about which device the GPU is.
-GB10_PCI_HEADER=src/gb10-smmu/gb10smmu_gpu.h
+GB10_PCI_HEADER=driver/platform/nvidia/gb10/smmu/gb10smmu_gpu.h
 
 # gb10_pci_id NAME: the value of a #define in the module's header, as the
 # PCI tools print it (0x10de).
@@ -1975,7 +1975,7 @@ build_stamp() {
 	[ -f "$DRMKMODDIR/linuxkpi_version.mk" ] && _drm=$(sha256 -q "$DRMKMODDIR/linuxkpi_version.mk")
 	[ -d "$DRMKMODDIR/.git" ] && _drm="$_drm $(git -C "$DRMKMODDIR" rev-parse HEAD 2>/dev/null || true)"
 	printf 'drmkmoddir %s %s\n' "$DRMKMODDIR" "$_drm"
-	printf 'tree %s\n' "$(cd "$repo" && find SOURCES patches scripts src lib rc.d man devd -type f | sort | xargs sha256 -q | sha256 -q)"
+	printf 'tree %s\n' "$(cd "$repo" && find SOURCES patches scripts driver lib rc.d man -type f | sort | xargs sha256 -q | sha256 -q)"
 }
 
 # --- test -----------------------------------------------------------------
@@ -2072,7 +2072,7 @@ stage() {
 		install -m 555 -- "$WORK/build/dmabuf.ko" "$_m/dmabuf.ko"
 	fi
 	install -m 555 -- "$repo/rc.d/nvidia_linux" "$_p/etc/rc.d/nvidia_linux"
-	install -m 444 -- "$repo/devd/nvidia_gb10.conf" "$_p/etc/devd/nvidia_gb10.conf"
+	install -m 444 -- "$repo/driver/platform/nvidia/gb10/devd/nvidia_gb10.conf" "$_p/etc/devd/nvidia_gb10.conf"
 	for _man in "$repo"/man/*.4; do
 		install -m 444 -- "$_man" "$_p/share/man/man4/"
 	done

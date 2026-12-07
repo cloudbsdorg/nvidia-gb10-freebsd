@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * Host unit test of src/gb10-linux-bridge/nvidia_bridge.c (Track #2363): the
+ * Host unit test of driver/core/linux-bridge/nvidia_bridge.c (Track #2363): the
  * file is compiled into this program against stub kernel headers
  * (tests/data/nvbridge_stubs) and driven by a fake provider.
  */

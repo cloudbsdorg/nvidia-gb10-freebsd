@@ -2,7 +2,7 @@
 
 NVR is the ioctl interface that nvidia-drm offers to a user-space Vulkan driver: buffers, a
 GPU address space the caller manages, queues and job submission. This file is the full
-semantics; the layouts and numbers are in `src/nvidia-drm-render/nvidia-drm-render.h` and the
+semantics; the layouts and numbers are in `driver/core/render-uapi/nvidia-drm-render.h` and the
 manual page is `nvidia_drm_render(4)` (`man/nvidia_drm_render.4`). Where the header and this
 file disagree, the header's layout wins and this file is a defect to fix. Section 10 says
 which kernel work package implements which part and what each must test.
@@ -308,7 +308,7 @@ for the fences of an imported or exported BO (implicit sync). Unknown flags are 
 
 ## 5. The memory attribute rule for CPU mappings (Altra and arm64)
 
-This is the contract between the kernel and `src/gb10-memattr/gb10_memattr.h`. The attribute of
+This is the contract between the kernel and `driver/platform/nvidia/gb10/memattr/gb10_memattr.h`. The attribute of
 a user mapping depends only on **what the pages are**, never on what the caller would like:
 
 ### 5.1 Two kinds of pages

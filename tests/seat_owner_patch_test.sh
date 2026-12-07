@@ -216,10 +216,10 @@ checks() {	# checks <dir>
 	fi
 
 	# 6. the seat glue is in the tree
-	if ! grep -q 'src/gb10-seat/nv_seat_policy.h' "$REPO/scripts/prepare-tree.sh"; then
+	if ! grep -q 'driver/core/seat/nv_seat_policy.h' "$REPO/scripts/prepare-tree.sh"; then
 		echo "prepare-tree.sh does not copy the seat policy into the tree"
 	fi
-	if ! grep -q 'src/gb10-seat/nv_seat_glue.h' "$REPO/scripts/prepare-tree.sh"; then
+	if ! grep -q 'driver/core/seat/nv_seat_glue.h' "$REPO/scripts/prepare-tree.sh"; then
 		echo "prepare-tree.sh does not copy the seat glue into the tree"
 	fi
 }

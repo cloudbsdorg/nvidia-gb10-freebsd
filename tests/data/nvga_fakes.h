@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_fakes.h - the kernel, as far as src/gb10-gpu-access/nvga_glue.c
+ * nvga_fakes.h - the kernel, as far as driver/core/gpu-access/nvga_glue.c
  * needs it, for the userland test (tests/gpu_access_test.sh).
  *
  * The file is compiled with -DNVGA_FAKE_KERNEL, so it includes this instead

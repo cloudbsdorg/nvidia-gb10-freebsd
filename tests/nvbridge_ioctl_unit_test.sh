@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # nvbridge_ioctl_unit_test.sh - host unit test of the provider modules' shared
-# header (src/gb10-linux-bridge/nvbridge_ioctl.h, Track #2363), plus mutants of
+# header (driver/core/linux-bridge/nvbridge_ioctl.h, Track #2363), plus mutants of
 # that header the test must refuse. A mutant that does not build is a FAIL, not
 # a catch. No kernel, no root.
 set -u
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 export PATH
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SRC=$HERE/../src/gb10-linux-bridge
+SRC=$HERE/../driver/core/linux-bridge
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 mkdir -p "$WORK/tmp"
 TMPD=$(mktemp -d "$WORK/tmp/nvbridge_ioctl_unit_test.XXXXXXXX") || exit 1

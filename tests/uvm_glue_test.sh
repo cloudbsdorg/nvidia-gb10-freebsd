@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # uvm_glue_test.sh - tests for the UVM interface of the OS layer
-# (src/gb10-uvm/nv-uvm-interface.[ch], patches/patch-nvidia_nvidia_subr.c,
+# (driver/core/uvm-interface/nv-uvm-interface.[ch], patches/patch-nvidia_nvidia_subr.c,
 # patches/patch-nvidia_Makefile, patches/patch-nvidia_nvidia-sources.mk),
 # the glue that uvm-spec r1, 02-rm-interface.md section 6 asks for.
 #
@@ -49,7 +49,7 @@ SYSDIR=${SYSDIR:-/usr/src/sys}
 TOPDIR=NVIDIA-FreeBSD-x86_64-580.178.04
 TARBALL=$WORK/sources/$TOPDIR.tar.xz
 OGKM=$WORK/sources/open-gpu-kernel-modules-580.178.04
-HDR=$REPO/src/gb10-uvm/nv-uvm-interface.h
+HDR=$REPO/driver/core/uvm-interface/nv-uvm-interface.h
 KO=$TREE/nvidia/nvidia.ko
 SUBR=$TREE/nvidia/nvidia_subr.c
 export TMPDIR="$WORK/tmp"

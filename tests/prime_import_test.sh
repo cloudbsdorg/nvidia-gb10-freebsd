@@ -39,7 +39,7 @@
 #   D5  the screening and the OS layer's re-check are the same function,
 #       gb10_pi_page_claimable (one place decides what may be imported);
 #  OS layer (patches/patch-nvidia_*)
-#   O1  nv_import_pages() (in src/gb10-pageimport/gb10_pageimport_os.c, our
+#   O1  nv_import_pages() (in driver/core/pageimport/gb10_pageimport_os.c, our
 #       BSD file, not in NVIDIA's proprietary nvidia_subr.c) allocates with
 #       os_alloc_mem(), checks the count with gb10_pi_array_ok(), wires
 #       through the core, and frees the array when the wiring fails;
@@ -179,7 +179,7 @@ make_tree() {
 	for _f in $DMABUF $DMABUFH $LKPI $DRV $SUBR $OSC $MKF; do cp "$PRISTINE/$_f" "$_d/$_f" || return 1; done
 	for _f in $OSMEM $KAPIC; do cp "$OGKMSRC/$_f" "$_d/ogkm/$_f" || return 1; done
 	[ "$2" -eq 1 ] || return 0
-	cp "$repo/src/gb10-pageimport/gb10_pageimport_os.c" "$_d/nvidia/gb10_pageimport_os.c" || return 1
+	cp "$repo/driver/core/pageimport/gb10_pageimport_os.c" "$_d/nvidia/gb10_pageimport_os.c" || return 1
 	for _p in patch-nvidia-drm_nvidia-drm-gem-dma-buf.c patch-nvidia-drm_nvidia-drm-gem-dma-buf.h \
 	    patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c patch-nvidia-drm_nvidia-drm-drv.c patch-nvidia-drm_nvidia-drm-drv_prime.c \
 	    patch-nvidia_nvidia_subr.c patch-nvidia_nvidia_subr_prime.c patch-nvidia_nvidia_os.c patch-nvidia_Makefile; do
@@ -542,7 +542,7 @@ check_tree() {
 	# NVIDIA's proprietary files carry no logic of ours, only calls into our file
 	# only the lines our patch adds count: the file itself is full of NVIDIA's vm_page_ calls
 	diff "$PRISTINE/$SUBR" "$_t/$SUBR" | grep '^>' | grep -v 'gb10_pi_os_' | grep -Eq 'vm_page_|nv_pi_|gb10_pi_(import|release|register|unregister|wire|unwire)\(' && { echo "SRC: logic of ours sits in NVIDIA's proprietary nvidia_subr.c"; return; }
-	head -20 "$repo/src/gb10-pageimport/gb10_pageimport_os.c" | grep -q 'SPDX-License-Identifier: BSD-3-Clause' || { echo "SRC: the OS file lacks its BSD SPDX line"; return; }
+	head -20 "$repo/driver/core/pageimport/gb10_pageimport_os.c" | grep -q 'SPDX-License-Identifier: BSD-3-Clause' || { echo "SRC: the OS file lacks its BSD SPDX line"; return; }
 	# O3
 	body "$_t/$SUBR" nv_register_sgt "$TMPD/rs.c" || { echo "O3: no nv_register_sgt"; return; }
 	grep -q 'gb10_pi_os_register(' "$TMPD/rs.c" || { echo "O3: nv_register_sgt does not register (a stub that lies)"; return; }
@@ -670,7 +670,7 @@ $(cat "$@" | grep '^+')"
 		cat "$_g/one.c" >> "$_g/glue_funcs.h"
 		echo >> "$_g/glue_funcs.h"
 	done
-	cc -std=gnu11 -w -I"$repo/src/gb10-pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "D6: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
+	cc -std=gnu11 -w -I"$repo/driver/core/pageimport" -I"$_g" -o "$_g/harness" "$repo/tests/data/nvidia_drm_glue_harness.c" 2> "$_g/cc.err" || { echo "D6: the glue harness does not compile against these sources: $(head -2 "$_g/cc.err" | tr '\n' ' ')"; return; }
 	"$_g/harness" > "$_g/out.txt" 2>&1
 	_gf=$(grep '^FAIL' "$_g/out.txt" | head -1)
 	[ -z "$_gf" ] || { echo "D6 behaviour: ${_gf#FAIL }"; return; }
@@ -760,7 +760,7 @@ check_script() {
 # --- the patched sources must pass ---------------------------------------
 mkdir -p "$TMPD/good" "$TMPD/pristine"
 if r=$(make_tree "$TMPD/good" 1) && [ -z "$r" ]; then
-	mkdir -p "$TMPD/good/_core"; cp "$repo/src/gb10-pageimport/gb10_pageimport.h" "$TMPD/good/_core/"
+	mkdir -p "$TMPD/good/_core"; cp "$repo/driver/core/pageimport/gb10_pageimport.h" "$TMPD/good/_core/"
 	r=$(check_tree "$TMPD/good")
 	[ -z "$r" ] && ok "the patched sources pass every check" || bad "patched sources: $r"
 else

@@ -147,7 +147,7 @@ else
 fi
 
 # (b) the checkout keeps no build output.
-_left=$(find "$REPO/src/gb10-smmu" \( -name '*.o' -o -name '*.ko' -o -name '*.kld' \
+_left=$(find "$REPO/driver/platform/nvidia/gb10/smmu" \( -name '*.o' -o -name '*.ko' -o -name '*.kld' \
     -o -name obj -o -name 'opt_*.h' -o -name 'device_if.h' -o -name 'bus_if.h' \) 2>/dev/null | head -1)
 if [ -z "$_left" ]; then
 	ok "(b) the checkout keeps no build output"
@@ -367,9 +367,9 @@ if [ ! -f "$ACPIHDR" ]; then
 else
 	rc=0
 	cc -O2 -Wall -Wextra -Wno-unused-parameter -I"$SYSDIR" \
-	    -I"$REPO/src/gb10-smmu" -o "$TESTROOT/iort_test" \
+	    -I"$REPO/driver/platform/nvidia/gb10/smmu" -o "$TESTROOT/iort_test" \
 	    "$REPO/tests/gb10smmu_iort_test.c" \
-	    "$REPO/src/gb10-smmu/gb10smmu_iort.c" > "$TESTROOT/iort_build.log" 2>&1 || rc=$?
+	    "$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_iort.c" > "$TESTROOT/iort_build.log" 2>&1 || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		fail "(f) the IORT parser test does not build: $(tail -n 3 "$TESTROOT/iort_build.log" | tr '\n' ' ')"
 	else
@@ -387,7 +387,7 @@ fi
 # (i) the rules that recognise the GB10 GPU: the unit test builds the
 # same header the module builds.
 rc=0
-cc -O2 -Wall -Wextra -I"$REPO/src/gb10-smmu" -o "$TESTROOT/gpu_test" \
+cc -O2 -Wall -Wextra -I"$REPO/driver/platform/nvidia/gb10/smmu" -o "$TESTROOT/gpu_test" \
     "$REPO/tests/gb10smmu_gpu_test.c" > "$TESTROOT/gpu_build.log" 2>&1 || rc=$?
 if [ "$rc" -ne 0 ]; then
 	fail "(i) the GPU rules test does not build: $(tail -n 3 "$TESTROOT/gpu_build.log" | tr '\n' ' ')"
@@ -405,7 +405,7 @@ fi
 # (j) the module programs the SMMU of the GB10 GPU and of no other
 # device: it looks for that GPU in the device tree and refuses to attach
 # without it.
-MODULE=$REPO/src/gb10-smmu/gb10smmu.c
+MODULE=$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu.c
 if grep -q 'gb10smmu_is_gb10' "$MODULE" && \
     grep -q 'refusing to attach: this machine has no' "$MODULE"; then
 	ok "(j) the module looks for the GB10 GPU and refuses without it"
@@ -524,7 +524,7 @@ fi
 # fails, so a probe that asks for the wrong thing sees nothing.
 STUB=$TESTROOT/stub
 mkdir -p "$STUB"
-_hdr=$REPO/src/gb10-smmu/gb10smmu_gpu.h
+_hdr=$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_gpu.h
 _gb_vendor=$(sed -n 's/^#define[[:space:]]*GB10SMMU_PCI_VENDOR[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p' "$_hdr" | head -1)
 _gb_device=$(sed -n 's/^#define[[:space:]]*GB10SMMU_PCI_DEVICE[[:space:]]*0x\([0-9a-fA-F]\{1,8\}\).*/\1/p' "$_hdr" | head -1)
 cat > "$STUB/pciconf" <<EOF

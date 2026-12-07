@@ -4,8 +4,8 @@
 #
 # seat_policy_test.sh - Track #2375: the seat policy of the NVIDIA display.
 #
-# The real glue of nvidia-modeset.ko (src/gb10-seat/nv_seat_glue.h, which
-# includes the pure policy src/gb10-seat/nv_seat_policy.h) is compiled in
+# The real glue of nvidia-modeset.ko (driver/core/seat/nv_seat_glue.h, which
+# includes the pure policy driver/core/seat/nv_seat_policy.h) is compiled in
 # userland against fakes of the kernel (tests/seat_policy/) and driven
 # through the three states of a seat: before a session, during one and after
 # it.  The harness reads the sysctl leaves the glue registers, so the
@@ -32,8 +32,8 @@ trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 . "$TESTSDIR/pins_lib.sh"
 
 FAKE=$TESTSDIR/seat_policy
-GLUE=$REPO/src/gb10-seat/nv_seat_glue.h
-POLICY=$REPO/src/gb10-seat/nv_seat_policy.h
+GLUE=$REPO/driver/core/seat/nv_seat_glue.h
+POLICY=$REPO/driver/core/seat/nv_seat_policy.h
 HARNESS=$REPO/tests/data/nvidia_seat_harness.c
 rc=0
 
@@ -48,7 +48,7 @@ run_glue() {
 	cp "$2" "$T/b/nv_seat_policy.h"
 	if ! cc -std=gnu11 -Wall -Wextra -Wno-unused-function \
 	    -Wno-unused-parameter -Werror \
-	    -I "$T/b" -I "$FAKE" -I "$REPO/src/gb10-seat" \
+	    -I "$T/b" -I "$FAKE" -I "$REPO/driver/core/seat" \
 	    -o "$T/b/h" "$HARNESS" >"$3" 2>&1; then
 		return 2
 	fi

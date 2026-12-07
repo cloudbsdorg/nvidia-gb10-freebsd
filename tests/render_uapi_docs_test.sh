@@ -34,7 +34,7 @@ export PATH LC_ALL
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 TMPDIR=${TMPDIR:-$REPO/tmp}; export TMPDIR
-H_DIR=$REPO/src/nvidia-drm-render
+H_DIR=$REPO/driver/core/render-uapi
 H=$H_DIR/nvidia-drm-render.h
 MAN=$REPO/man/nvidia_drm_render.4
 DOC=$REPO/docs/RENDER-UAPI.md
@@ -47,7 +47,7 @@ FAILS=0
 fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
 pass() { echo "PASS: $*"; }
 
-cc -std=c11 -I"$REPO/src/nvidia-drm-render" "$TESTSDIR/render_uapi_layout.c" -o "$W/probe" 2>"$W/cc.err" \
+cc -std=c11 -I"$REPO/driver/core/render-uapi" "$TESTSDIR/render_uapi_layout.c" -o "$W/probe" 2>"$W/cc.err" \
     || { cat "$W/cc.err"; echo "render_uapi_docs_test: FAIL: the layout probe does not compile (the header is broken)" >&2; exit 1; }
 "$W/probe" >"$W/probe.out" || { cat "$W/probe.out"; echo "render_uapi_docs_test: FAIL: the layout probe failed" >&2; exit 1; }
 grep '^DRM_IOCTL_NVR_' "$W/probe.out" >"$W/table.txt"

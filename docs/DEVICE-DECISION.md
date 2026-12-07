@@ -50,7 +50,7 @@ What it replaces:
 
 Checked in this repository:
 
-1. `devd/nvidia_gb10.conf`: on any `vgapci` attach with vendor 0x10de, run
+1. `driver/platform/nvidia/gb10/devd/nvidia_gb10.conf`: on any `vgapci` attach with vendor 0x10de, run
    `kldload -n nvidia-drm` (when `nvidia_gb10_autoload=YES`). It looks at the vendor only.
 2. `patches/patch-zz-nvidia_fw_depend_pci.c` (Track #2417): `nvidia.ko` has
    `MODULE_DEPEND(nvidia, nvidia_gsp_ga10x_fw_fw, ...)` and, on amd64,
