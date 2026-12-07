@@ -1,20 +1,21 @@
 --- nvidia-drm/nvidia-drm-drv.c.orig
 +++ nvidia-drm/nvidia-drm-drv.c
-@@ -103,6 +103,10 @@
-                                             struct drm_file *filep,
+@@ -104,6 +104,10 @@
                                              NvU32 dpyId);
  static int nv_drm_revoke_sub_ownership(struct drm_device *dev);
-+
-+/* CloudBSD (Track #2375): the seat revoke notice and the ownership release. */
-+static void nv_drm_cbsd_seat_revoked(void *data);
-+static void nv_drm_cbsd_release_ownership(struct nv_drm_device *nv_dev);
  
++/* CloudBSD (Track #2375): the seat revoke notice and the ownership release. */
++static void nv_drm_cbsd_seat_revoked(void *data, NvU32 epoch);
++static void nv_drm_cbsd_release_ownership(struct nv_drm_device *nv_dev);
++
  static DEFINE_MUTEX(dev_list_mutex);
  static struct nv_drm_device *dev_list = NULL;
-@@ -846,6 +850,18 @@
+ 
+@@ -845,6 +849,18 @@
+     init_waitqueue_head(&nv_dev->flip_event_wq);
  
      mutex_unlock(&nv_dev->lock);
- 
++
 +    /*
 +     * CloudBSD (Track #2375): be told when the seat grant is revoked, so the
 +     * display is given up at once.  Registered for the life of the device,
@@ -26,10 +27,9 @@
 +        NV_DRM_DEV_LOG_ERR(nv_dev, "Failed to register for seat revokes");
 +        return -ENOSPC;
 +    }
-+
+ 
      return 0;
  }
- 
 @@ -870,6 +886,16 @@
      }
  #endif
@@ -47,7 +47,7 @@
      cancel_delayed_work_sync(&nv_dev->hotplug_event_work);
      mutex_lock(&nv_dev->lock);
  
-@@ -901,20 +927,151 @@
+@@ -901,20 +927,161 @@
      nvKms->freeDevice(pDevice);
  }
  
@@ -81,13 +81,13 @@
 +    return true;
 +#endif
 +}
- 
++
 +/* Give the display up: blank it, then release ownership.  Lock held. */
 +static void nv_drm_cbsd_release_locked(struct nv_drm_device *nv_dev)
 +{
 +    struct drm_device *dev = nv_dev->dev;
 +    int err;
-+
+ 
 +    if (!nv_dev->cbsdOwnsModeset) {
 +        return;
 +    }
@@ -145,6 +145,7 @@
 +    if (!nv_dev->cbsdOwnsModeset) {
 +        if (nvKms->grabOwnership(nv_dev->pDevice)) {
 +            nv_dev->cbsdOwnsModeset = NV_TRUE;
++            nv_dev->cbsdOwnEpoch = nvKms->cbsdSeatEpoch();
 +            if (!nvKms->cbsdSeatAllowed(NVKMS_KAPI_CBSD_SEAT_OP_MASTER)) {
 +                nv_drm_cbsd_release_locked(nv_dev);
 +            }
@@ -158,16 +159,25 @@
 +
 +/*
 + * The seat daemon revoked the grant (called by nvidia-modeset.ko from the
-+ * revoking thread, no lock held): give the display up at once, so the
-+ * console or the next session can take it.  DRM master is not ours to
-+ * drop; the old session's next display write is -EPERM.
++ * revoking thread): give the display up at once, so the console or the next
++ * session can take it.  DRM master is not ours to drop; the old session's
++ * next display write is -EPERM.
++ *
++ * The notice carries the epoch of its revoke.  The display was taken at the
++ * epoch recorded in cbsdOwnEpoch (read right after the grab); a notice whose
++ * epoch is not greater is about an earlier grant and the display it finds is
++ * a later session's: it is left alone.
 + */
-+static void nv_drm_cbsd_seat_revoked(void *data)
++static void nv_drm_cbsd_seat_revoked(void *data, NvU32 epoch)
 +{
 +    struct nv_drm_device *nv_dev = data;
 +
-+    nv_drm_revoke_sub_ownership(nv_dev->dev);
-+    nv_drm_cbsd_release_ownership(nv_dev);
++    mutex_lock(&nv_dev->cbsdOwnLock);
++    if (nv_dev->cbsdOwnsModeset && nv_dev->cbsdOwnEpoch < epoch) {
++        nv_drm_revoke_sub_ownership(nv_dev->dev);
++        nv_drm_cbsd_release_locked(nv_dev);
++    }
++    mutex_unlock(&nv_dev->cbsdOwnLock);
 +}
 +
 +/*
@@ -207,7 +217,7 @@
      return 0;
  }
  
-@@ -993,33 +1150,13 @@
+@@ -993,33 +1160,13 @@
      nv_drm_revoke_sub_ownership(dev);
  
      if (!nv_dev->hasFramebufferConsole) {
@@ -246,7 +256,7 @@
      } else {
          int err = nv_drm_reset_input_colorspace(dev);
          if (err != 0) {
-@@ -1716,6 +1853,9 @@
+@@ -1716,6 +1863,9 @@
          return -EPERM;
      }
  
@@ -256,7 +266,7 @@
      if (cmd == DRM_IOCTL_MODE_REVOKE_LEASE) {
          // Save the revoked objects before revoking.
          nv_drm_get_revoked_objects(dev, file_priv, cmd, arg, &objects,
-@@ -2003,6 +2143,7 @@
+@@ -2003,6 +2153,7 @@
      nv_dev->gpu_mig_device = gpu_info->migDevice;
  
      mutex_init(&nv_dev->lock);

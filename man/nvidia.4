@@ -154,8 +154,8 @@ daemon reopens
 .Pa /dev/nvidia-modeset
 afterwards.
 The revoke operation of the ioctl ends the grant;
-it does not take the display from a client of the modeset node that already owns it,
-which ends with its file.
+it does not take the display from a client of the modeset node
+that already owns it, which ends with its file.
 .Pp
 A refused grab looks like an owned display to the client.
 The module logs
@@ -258,7 +258,7 @@ revoke and re-grant of the same user costs one black frame and a mode set.
 A grant that follows the active VT keeps a returning session able to draw.
 .Pp
 The picture of a session is protected as well.
-A buffer that an atomic update has shown is marked, and stays marked: reading
+A buffer that is added as a framebuffer is marked, and stays marked: reading
 it back, that is
 .Xr mmap 2
 of it, a PRIME export,
@@ -278,7 +278,7 @@ A compositor of the granted session, a screen capture by the same user and
 the console handover of a granted compositor
 .Pq Dv DRM_IOCTL_MODE_GETFB2
 pass.
-A buffer that was only created, or only added as a framebuffer, is not marked:
+A buffer that was only created is not marked:
 the render and dumb buffers of a user without the grant stay usable, so
 Vulkan and CUDA over ssh on the render node are untouched.
 The handle check needs a DRM core with the

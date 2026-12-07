@@ -1,6 +1,6 @@
 --- src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h.orig
 +++ src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
-@@ -380,6 +380,78 @@
+@@ -380,6 +380,86 @@
                           NvU32 current_brightness);
  
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
@@ -36,7 +36,7 @@
 +
 +/*!
 + * CloudBSD (Track #2375): register, or with a NULL callback remove, a
-+ * watcher of the seat grant.  The OS layer calls revoked(data) once each
++ * watcher of the seat grant.  The OS layer calls revoked(data, epoch) once each
 + * time the seat daemon revokes the grant, from the revoking thread with the
 + * seat-watch lock held shared (the callback must not register or remove);
 + * removal returns only when no call of that entry is running.
@@ -44,8 +44,16 @@
 + * registry is full, an entry with this data exists already or nothing was
 + * registered with data.
 + */
-+NvBool nvkms_cbsd_seat_watch(void (*revoked)(void *data), void *data);
++NvBool nvkms_cbsd_seat_watch(void (*revoked)(void *data, NvU32 epoch),
++                            void *data);
  
++/*!
++ * CloudBSD (Track #2375): the epoch of the seat grant: it moves on every
++ * grant and every revoke, and the revoke notice carries the epoch of the
++ * revoke.
++ */
++NvU32 nvkms_cbsd_seat_epoch(void);
++
 +/*!
 + * CloudBSD (Track #2375): the operations the seat is asked about.
 + *

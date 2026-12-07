@@ -64,6 +64,7 @@ struct nv_drm_device {
 	struct NvKmsKapiDevice *pDevice;
 	struct mutex cbsdOwnLock;
 	NvBool cbsdOwnsModeset;
+	NvU32 cbsdOwnEpoch;
 	NvBool hasFramebufferConsole;
 };
 
@@ -112,6 +113,13 @@ static int fake_grab_result;
 static int fake_master;
 static int fake_disable_result;
 static int owned_by_nvkms;
+static NvU32 fake_epoch;	/* the epoch of the seat grant now */
+
+static NvU32
+fake_seat_epoch(void)
+{
+	return fake_epoch;
+}
 
 static NvBool
 fake_seat_allowed(enum NvKmsKapiCbsdSeatOp op)
@@ -133,6 +141,7 @@ fake_grab(struct NvKmsKapiDevice *d)
 		/* the seat daemon revokes now: the callback runs and finds nothing held yet */
 		fake_seat_answer[NVKMS_KAPI_CBSD_SEAT_OP_MASTER] = 0;
 		fake_seat_answer[NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE] = 0;
+		fake_epoch++;	/* the revoke moved the epoch */
 	}
 	return fake_grab_result;
 }
@@ -240,6 +249,8 @@ setup(int seat_allows)
 	memset(&file, 0, sizeof(file));
 	memset(fake_seat_answer, 0, sizeof(fake_seat_answer));
 	fake_table.cbsdSeatAllowed = fake_seat_allowed;
+	fake_table.cbsdSeatEpoch = fake_seat_epoch;
+	fake_epoch = 1;
 	fake_table.grabOwnership = fake_grab;
 	fake_table.releaseOwnership = fake_release;
 	fake_seat_answer[NVKMS_KAPI_CBSD_SEAT_OP_MASTER] = seat_allows;
@@ -308,6 +319,39 @@ characterize_framebuffer_console(void)
 }
 
 #ifdef NV_HARNESS_NEW
+/* The epoch of the grant: a notice of an earlier grant leaves the display alone. */
+static void
+epoch_rules(void)
+{
+	/* N3b: a notice of an earlier epoch is about an earlier grant and leaves the display alone */
+	setup(1);
+	become_master();
+	display_write(DRM_IOCTL_MODE_SETCRTC);
+	CHECK(nvdev.cbsdOwnEpoch == fake_epoch, "the display records the epoch read after the grab");
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch);
+	CHECK(owned_by_nvkms == 1 && cnt.releases == 0, "a notice of the epoch the display was taken at is stale");
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch - 1);
+	CHECK(owned_by_nvkms == 1 && cnt.releases == 0, "a notice of an earlier epoch is stale");
+	CHECK(cnt.revoke_sub_ownership == 0, "a stale notice leaves the sub-ownership alone");
+
+	/* N3c: a late notice of session A's revoke does not release session B's display */
+	setup(1);
+	become_master();
+	display_write(DRM_IOCTL_MODE_SETCRTC);
+	fake_epoch++;					/* the seat revokes A: epoch 2 */
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch);
+	CHECK(owned_by_nvkms == 0, "the revoke of A released the display");
+	fake_epoch++;					/* the seat grants B: epoch 3 */
+	display_write(DRM_IOCTL_MODE_SETCRTC);
+	CHECK(owned_by_nvkms == 1 && nvdev.cbsdOwnEpoch == fake_epoch, "B took the display at the new epoch");
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch - 1);	/* A's notice, late */
+	CHECK(owned_by_nvkms == 1 && cnt.releases == 1, "the late notice of A does not release B's display");
+	fake_epoch++;					/* the seat revokes B */
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch);
+	CHECK(owned_by_nvkms == 0, "the revoke of B releases it");
+
+}
+
 static void
 new_rules(void)
 {
@@ -331,15 +375,17 @@ new_rules(void)
 	become_master();
 	display_write(DRM_IOCTL_MODE_SETCRTC);
 	CHECK(owned_by_nvkms == 1, "the first permitted write takes the display");
-	nv_drm_cbsd_seat_revoked(&nvdev);
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch + 1);
 	CHECK(owned_by_nvkms == 0 && cnt.releases == 1 && cnt.disables == 1,
 	    "a revoke blanks the heads and releases ownership");
 	CHECK(cnt.revoke_sub_ownership == 1, "a revoke takes sub-ownership back first");
 	CHECK(nvdev.cbsdOwnsModeset == NV_FALSE, "and clears the flag");
-	nv_drm_cbsd_seat_revoked(&nvdev);
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch + 1);
 	CHECK(cnt.releases == 1 && cnt.disables == 1, "a second revoke releases nothing");
 	nv_drm_master_drop(&dev, &file);
 	CHECK(cnt.releases == 1, "the master drop after a revoke releases nothing either");
+
+	epoch_rules();
 
 	/* N4: a revoke between the seat answer and the grab: the second answer gives it back */
 	setup(1);
@@ -398,7 +444,7 @@ new_rules(void)
 	/* the ownership calls always run under the ownership lock; no lock is left behind */
 	setup(1);
 	display_write(DRM_IOCTL_MODE_ATOMIC);
-	nv_drm_cbsd_seat_revoked(&nvdev);
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch + 1);
 	display_write(DRM_IOCTL_MODE_ATOMIC);
 	nv_drm_master_drop(&dev, &file);
 	CHECK(cnt.grab_without_lock == 0 && cnt.release_without_lock == 0 && cnt.disable_without_lock == 0,
@@ -411,7 +457,7 @@ new_rules(void)
 	setup(1);
 	fake_disable_result = -EINVAL;
 	display_write(DRM_IOCTL_MODE_ATOMIC);
-	nv_drm_cbsd_seat_revoked(&nvdev);
+	nv_drm_cbsd_seat_revoked(&nvdev, fake_epoch + 1);
 	CHECK(cnt.log_errors == 1 && owned_by_nvkms == 0, "a blank that fails is logged and the display is released anyway");
 }
 #endif

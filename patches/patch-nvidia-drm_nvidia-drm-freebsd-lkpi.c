@@ -32,8 +32,8 @@
 @@ -239,3 +262,83 @@
  MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia_modeset, 1, 1, 1);
-+/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed; 5: cbsdSeatWatch */
-+MODULE_DEPEND(nvidia_drm, nvidia_modeset, 5, 5, 5);
++/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed; 5: cbsdSeatWatch; 6: cbsdSeatEpoch */
++MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6);
 +
 +/*
 + * LKPI_DRIVER_MODULE cannot refuse an unload.  An RM file descriptor that

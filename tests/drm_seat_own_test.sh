@@ -174,7 +174,7 @@ pin_problems() {
 		echo "nv_drm_dev_unload gives the display up before the watch is removed (a revoke could race it)"
 	fi
 	printf '%s\n' "$_s" | grep -q 'mutex_init(&nv_dev->cbsdOwnLock);' || echo "the ownership lock is never initialized"
-	printf '%s\n' "$_s" | grep -q '^static void nv_drm_cbsd_seat_revoked(void \*data);$' || echo "the revoke callback is not declared before its use"
+	printf '%s\n' "$_s" | grep -q '^static void nv_drm_cbsd_seat_revoked(void \*data, NvU32 epoch);$' || echo "the revoke callback is not declared before its use"
 }
 
 out=$(pin_problems "$DRV")
@@ -219,8 +219,11 @@ smutant "the first write takes nothing" 's/    nv_drm_cbsd_grab_ownership\(nv_de
 smutant "master_set grabs again" 's/(__nv_drm_master_set\(struct drm_device \*dev,\n[^\n]*\n\{\n)/$1    struct nv_drm_device *nv_dev = to_nv_device(dev);\n    if (!nv_dev->hasFramebufferConsole \&\& !nvKms->grabOwnership(nv_dev->pDevice)) { return -EINVAL; }\n/'
 smutant "the flag is never set" 's/            nv_dev->cbsdOwnsModeset = NV_TRUE;\n//'
 smutant "the flag is never cleared" 's/    nv_dev->cbsdOwnsModeset = NV_FALSE;\n//'
-smutant "the revoke callback releases nothing" 's/(    nv_drm_revoke_sub_ownership\(nv_dev->dev\);\n)    nv_drm_cbsd_release_ownership\(nv_dev\);\n/$1/'
-smutant "the revoke callback keeps the sub-ownership" 's/    nv_drm_revoke_sub_ownership\(nv_dev->dev\);\n(    nv_drm_cbsd_release_ownership\(nv_dev\);\n)/$1/'
+smutant "the revoke callback releases nothing" 's/(    if \(nv_dev->cbsdOwnsModeset && nv_dev->cbsdOwnEpoch < epoch\) \{\n        nv_drm_revoke_sub_ownership\(nv_dev->dev\);\n)        nv_drm_cbsd_release_locked\(nv_dev\);\n/$1/'
+smutant "the revoke callback keeps the sub-ownership" 's/        nv_drm_revoke_sub_ownership\(nv_dev->dev\);\n(        nv_drm_cbsd_release_locked\(nv_dev\);\n)/$1/'
+smutant "a stale notice releases the display" 's/ && nv_dev->cbsdOwnEpoch < epoch//'
+smutant "the epoch of the grab is not recorded" 's/            nv_dev->cbsdOwnEpoch = nvKms->cbsdSeatEpoch\(\);\n//'
+smutant "a notice of the same epoch releases the display" 's/cbsdOwnEpoch < epoch/cbsdOwnEpoch <= epoch/'
 smutant "a file that is not master takes the display" 's/ \|\|\n        !nv_drm_cbsd_file_is_master\(file_priv\)\)/)/'
 smutant "a console framebuffer device takes the display" 's/nv_dev->pDevice == NULL \|\| nv_dev->hasFramebufferConsole \|\|/nv_dev->pDevice == NULL ||/'
 smutant "a device without an NVKMS device takes the display" 's/nv_dev->pDevice == NULL \|\| (nv_dev->hasFramebufferConsole)/$1/; s/if \(nv_dev->pDevice == NULL \|\| /if (/'

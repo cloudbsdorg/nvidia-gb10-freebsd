@@ -26,17 +26,17 @@
 +    #include <arm64/linux/linux_proto.h>
    #endif
    #include <compat/linux/linux_ioctl.h>
-@@ -1084,4 +1095,10 @@
+@@ -1083,4 +1094,10 @@
+     nvkms_close_common(popen);
  }
- 
++
 +/*
 + * CloudBSD (Track #2375): who is told when the seat grant is revoked; the
 + * seat ioctl below tells them.
 + */
 +#include "nv_seat_watch.h"
-+
+ 
  static int nvkms_ioctl(
-     struct cdev *dev,
 @@ -1104,5 +1121,39 @@
      size = IOCPARM_LEN(cmd);
      nr = cmd & 0xFF;
@@ -70,16 +70,18 @@
 +         */
 +        if (status == 0 &&
 +            ((struct NvKmsCbsdSeatParams *)data)->op == NVKMS_CBSD_SEAT_REVOKE) {
-+            nv_seat_watch_notify_revoked();
++            nv_seat_watch_notify_revoked(nv_seat_epoch_get());
 +        }
 +        return status;
 +    }
 +
      /* The only supported ioctl is NVKMS_IOCTL_CMD. */
  
-@@ -1120,4 +1171,155 @@
- }
+@@ -1118,6 +1169,164 @@
  
+     return status;
++}
++
 +/*
 + * CloudBSD (Track #2375): the seat checks of the display.
 + *
@@ -212,7 +214,7 @@
 + * (a black frame, no lost state).
 + */
 +NvBool
-+nvkms_cbsd_seat_watch(void (*revoked)(void *data), void *data)
++nvkms_cbsd_seat_watch(void (*revoked)(void *data, NvU32 epoch), void *data)
 +{
 +    int error = nv_seat_watch_set(revoked, data);
 +
@@ -229,14 +231,20 @@
 +               "all entries are taken");
 +    }
 +    return NV_FALSE;
+ }
+ 
++/* CloudBSD (Track #2375): the epoch of the seat grant, for the DRM module. */
++NvU32
++nvkms_cbsd_seat_epoch(void)
++{
++    return (NvU32)nv_seat_epoch_get();
 +}
 +
  static int nvkms_open(
      struct cdev *dev,
-@@ -1323,4 +1525,17 @@
-         LIST_INIT(&nvkms_timers.list);
+@@ -1324,4 +1533,17 @@
          mtx_init(&nvkms_timers.lock, "nvidia-modeset timer lock", NULL, MTX_SPIN);
-+
+ 
 +        /* CloudBSD (Track #2375): the seat watch registry, before the node. */
 +        nv_seat_watch_init();
 +
@@ -249,23 +257,24 @@
 +         * The seat lock and policy exist before the node can be opened.
 +         */
 +        nv_seat_init();
- 
++
          nvkms_dev = make_dev(&nvkms_cdevsw,
-@@ -1333,4 +1548,6 @@
+                              NVKMS_CDEV_MINOR,
+@@ -1333,4 +1555,6 @@
              sx_destroy(&nvkms_module.lock);
              mtx_destroy(&nvkms_timers.lock);
 +            nv_seat_watch_exit();
 +            nv_seat_exit();
              sx_destroy(&nvkms_lock);
  
-@@ -1354,4 +1571,6 @@
+@@ -1354,4 +1578,6 @@
          nvkms_linux_compat_load();
  
 +        nv_version_sysctl_modeset_init(NV_VERSION_STRING);
 +        nv_seat_sysctl_init();
          return 0;
  
-@@ -1437,4 +1656,7 @@
+@@ -1437,4 +1663,7 @@
  
          nvkms_free_rm();
 +        nv_seat_watch_exit();
@@ -273,16 +282,16 @@
 +        nv_version_sysctl_modeset_exit();
          return 0;
  
-@@ -1457,5 +1679,7 @@
+@@ -1457,5 +1686,7 @@
                 SI_ORDER_ANY);               /* initialization order */
  
 -MODULE_VERSION(nvidia_modeset, 1);
 +/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed;
-+ * 5: cbsdSeatWatch */
-+MODULE_VERSION(nvidia_modeset, 5);
++ * 5: cbsdSeatWatch; 6: cbsdSeatEpoch */
++MODULE_VERSION(nvidia_modeset, 6);
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
-@@ -1464,8 +1688,15 @@
+@@ -1464,8 +1695,15 @@
  
  #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
 +#if defined(NVCPU_AARCH64)

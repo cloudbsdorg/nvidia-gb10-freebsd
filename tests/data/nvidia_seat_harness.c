@@ -203,9 +203,14 @@ may_grab(int is_kernel_client, unsigned int uid, unsigned int gid)
 static void
 check_malformed_grants(struct NvKmsCbsdSeatParams *p)
 {
-	p->uid = NV_SEAT_ID_MAX + 1;
-	CHECK(nv_seat_ioctl(p, 0) == EINVAL,
-	    "a user id above the largest id is granted");
+	{
+		unsigned int before = nv_seat_epoch_get();
+
+		p->uid = NV_SEAT_ID_MAX + 1;
+		CHECK(nv_seat_ioctl(p, 0) == EINVAL,
+		    "a user id above the largest id is granted");
+		CHECK(nv_seat_epoch_get() == before, "a refused grant leaves the epoch alone");
+	}
 	p->uid = 1001;
 	p->flags = NVKMS_CBSD_SEAT_HAS_GID;
 	p->gid = NV_SEAT_UID_NONE;
@@ -228,7 +233,12 @@ check_group_grant_and_revoke(struct NvKmsCbsdSeatParams *p)
 	p->uid = 1001;
 	p->gid = 2002;
 	p->flags = NVKMS_CBSD_SEAT_HAS_GID;
-	CHECK(nv_seat_ioctl(p, 0) == 0, "the seat daemon may not grant a group");
+	{
+		unsigned int before = nv_seat_epoch_get();
+
+		CHECK(nv_seat_ioctl(p, 0) == 0, "the seat daemon may not grant a group");
+		CHECK(nv_seat_epoch_get() == before + 1, "a grant moves the epoch by one");
+	}
 	CHECK(leaf_int("seat_grant_gid") == 2002,
 	    "the granted gid is not reported");
 	CHECK(may_grab(0, 1003, 2002) != 0,
@@ -241,7 +251,12 @@ check_group_grant_and_revoke(struct NvKmsCbsdSeatParams *p)
 	/* The revoke: the display belongs to the seat daemon again. */
 	memset(p, 0, sizeof(*p));
 	p->op = NVKMS_CBSD_SEAT_REVOKE;
-	CHECK(nv_seat_ioctl(p, 0) == 0, "the seat daemon may not revoke");
+	{
+		unsigned int before = nv_seat_epoch_get();
+
+		CHECK(nv_seat_ioctl(p, 0) == 0, "the seat daemon may not revoke");
+		CHECK(nv_seat_epoch_get() == before + 1, "a revoke moves the epoch by one");
+	}
 	CHECK(leaf_int("seat_granted") == 0, "the revoke is not reported");
 	CHECK(leaf_int("seat_grant_uid") == -1,
 	    "the revoked uid is still reported");

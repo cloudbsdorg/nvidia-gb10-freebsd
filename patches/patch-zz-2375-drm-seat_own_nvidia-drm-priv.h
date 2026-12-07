@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm-priv.h.orig
 +++ nvidia-drm/nvidia-drm-priv.h
-@@ -147,6 +147,16 @@
+@@ -147,6 +147,17 @@
      NvBool subOwnershipGranted;
      NvBool hasFramebufferConsole;
  
@@ -13,6 +13,7 @@
 +     */
 +    struct mutex cbsdOwnLock;
 +    NvBool cbsdOwnsModeset;
++    NvU32 cbsdOwnEpoch;  /* the seat epoch read right after the grab */
 +
      struct drm_property *nv_out_fence_property;
      struct drm_property *nv_input_colorspace_property;

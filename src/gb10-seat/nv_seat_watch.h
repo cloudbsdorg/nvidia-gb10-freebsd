@@ -32,7 +32,7 @@
 #define NV_SEAT_WATCH_MAX 8
 
 struct nv_seat_watcher {
-	void (*revoked)(void *data);
+	void (*revoked)(void *data, unsigned int epoch);
 	void *data;
 };
 
@@ -64,7 +64,7 @@ nv_seat_watch_exit(void)
  * registered with this data).
  */
 static int
-nv_seat_watch_set(void (*revoked)(void *data), void *data)
+nv_seat_watch_set(void (*revoked)(void *data, unsigned int epoch), void *data)
 {
 	unsigned int i;
 	int free_slot = -1;
@@ -96,16 +96,16 @@ nv_seat_watch_set(void (*revoked)(void *data), void *data)
 	return (error);
 }
 
-/* The seat daemon revoked the grant: tell every watcher, once. */
+/* The seat daemon revoked the grant (at this epoch): tell every watcher, once. */
 static void
-nv_seat_watch_notify_revoked(void)
+nv_seat_watch_notify_revoked(unsigned int epoch)
 {
 	unsigned int i;
 
 	sx_slock(&nv_seat_watch_lock);
 	for (i = 0; i < NV_SEAT_WATCH_MAX; i++) {
 		if (nv_seat_watchers[i].revoked != NULL)
-			nv_seat_watchers[i].revoked(nv_seat_watchers[i].data);
+			nv_seat_watchers[i].revoked(nv_seat_watchers[i].data, epoch);
 	}
 	sx_sunlock(&nv_seat_watch_lock);
 }

@@ -1,11 +1,10 @@
 --- common/inc/nvkms-kapi.h.orig
 +++ common/inc/nvkms-kapi.h
 /* CPD-OFF -- this patch and its twin edit two copies of the KAPI table header that must stay byte-identical (tests/kapi_table_test.sh); the duplication is the point */
-@@ -618,6 +618,34 @@
-     void (*suspendResume)(NvBool suspend);
+@@ -619,7 +619,36 @@
      void (*remove)(NvU32 gpuId);
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
-+};
+ };
 +
 +/*
 + * CloudBSD (Track #2228): the layout of struct NvKmsKapiFunctionsTable.
@@ -17,10 +16,11 @@
 + * Bump the number whenever a member is added or the table changes.  (The
 + * nvidia_modeset kld version and the matching MODULE_DEPEND in nvidia-drm
 + * make kldload refuse a mix before any code runs.)
-+ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.  5 adds cbsdSeatWatch.
++ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.  5 adds cbsdSeatWatch.  6 adds cbsdSeatEpoch and
++ * the epoch argument of the revoke callback.
 + */
-+#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.5"
-+
++#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.6"
+ 
 +/*
 + * CloudBSD (Track #2375): what cbsdSeatAllowed() is asked.  The native DRM
 + * module asks the seat about the user-space caller of its ioctl; each
@@ -33,13 +33,16 @@
 +    NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE,      /* hand the display to another fd */
 +    NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ,  /* read back the scanned-out buffer */
 +    NVKMS_KAPI_CBSD_SEAT_OP_COUNT
- };
- 
++};
++
  struct NvKmsKapiFunctionsTable {
-@@ -1606,6 +1634,99 @@
+ 
+     /*!
+@@ -1605,7 +1634,110 @@
+     (*framebufferConsoleDisabled)
      (
          struct NvKmsKapiDevice *device
-     );
++    );
 +
 +    /*
 +     * CloudBSD (Track #2228): import an array of wired pages as a memory
@@ -73,7 +76,7 @@
 +        NvP64 pages,
 +        NvU32 limit,
 +        NvBool *pPagesTaken
-+    );
+     );
 +
 +    /*
 +     * CloudBSD (Track #2448): make this device the console owner.  The device
@@ -131,8 +134,18 @@
 +     * \return NV_TRUE when the registry changed, NV_FALSE otherwise.
 +     */
 +    NvBool (*cbsdSeatWatch)(
-+        void (*revoked)(void *data),
++        void (*revoked)(void *data, NvU32 epoch),
 +        void *data);
++
++    /*
++     * CloudBSD (Track #2375): the epoch of the seat grant.  It moves on every
++     * grant and every revoke.  A revoke notice carries the epoch of the
++     * revoke; a module that took the display records the epoch it read right
++     * after the grab and releases only for a notice with a greater epoch, so a
++     * notice that arrives late can never release the display of a session
++     * that was granted after the revoke it announces.
++     */
++    NvU32 (*cbsdSeatEpoch)(void);
  };
  
  /** @} */

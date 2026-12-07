@@ -47,7 +47,7 @@ bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 [ -f "$PRISTINE/nvidia-drm/nvidia-drm-gem.c" ] || { echo "FAIL: missing the driver sources under $PRISTINE (set GB10_WORK)"; exit 1; }
 
 # stage: every patched file of the gates
-FILES="nvidia-drm-gem.c nvidia-drm-gem.h nvidia-drm-gem-nvkms-memory.c nvidia-drm-gem-dma-buf.c nvidia-drm-drv.c nvidia-drm-modeset.c"
+FILES="nvidia-drm-fb.c nvidia-drm-gem.c nvidia-drm-gem.h nvidia-drm-gem-nvkms-memory.c nvidia-drm-gem-dma-buf.c nvidia-drm-drv.c nvidia-drm-modeset.c"
 mkdir -p "$T/tree/nvidia-drm" "$T/tree/common/inc" "$T/inc"
 for _f in $FILES; do
 	cp "$PRISTINE/nvidia-drm/$_f" "$T/tree/nvidia-drm/$_f"
@@ -137,6 +137,9 @@ pins_problems() {
 	for _f in nvidia-drm-gem.c nvidia-drm-gem-nvkms-memory.c nvidia-drm-gem-dma-buf.c nvidia-drm-modeset.c nvidia-drm-fb.c; do
 		[ -f "$1/$_f" ] && pin_strip "$1/$_f" | grep -Eq 'cbsdScanout[[:space:]]*=[[:space:]]*(NV_FALSE|0|false)' && echo "$_f clears the scanout mark"
 	done
+	# a buffer is marked when it is added as a framebuffer
+	_b=$(fn_body "$1/nvidia-drm-fb.c" "static struct nv_drm_framebuffer *nv_drm_framebuffer_alloc(")
+	printf '%s\n' "$_b" | tr '\n' ' ' | tr -s ' ' | grep -Fq 'nv_fb->base.obj[i] = &nv_gem->base; nv_gem->cbsdScanout = NV_TRUE; }' || echo "nv_drm_framebuffer_alloc does not mark each buffer it adds as a framebuffer"
 	# mmap
 	_b=$(fn_body "$1/nvidia-drm-gem.c" "int nv_drm_mmap(")
 	_g=$(line_of "$_b" "if (nv_drm_seat_scanout_refuses(nvKms, nv_gem->cbsdScanout)) {")
@@ -235,6 +238,8 @@ mmutant "the disabled plane is dereferenced" 's/        if \(fb == NULL\) \{\n  
 pmutant "the mark is set after the swap" nvidia-drm-modeset.c 's/    \/\* CloudBSD \(Track #2375\): what is about to be shown is marked first\. \*\/\n    nv_drm_cbsd_mark_scanout\(state\);\n\n//; s/(    ret = drm_atomic_helper_swap_state\(state, false \/\* stall \*\/\);\n)/$1    nv_drm_cbsd_mark_scanout(state);\n/'
 pmutant "the mark is never set" nvidia-drm-modeset.c 's/    nv_drm_cbsd_mark_scanout\(state\);\n//'
 pmutant "the mark is cleared in the framebuffer code" nvidia-drm-gem.c 's/(    nv_gem->nv_dev = nv_dev;\n)/$1    nv_gem->cbsdScanout = NV_FALSE;\n/'
+pmutant "a buffer added as a framebuffer is not marked" nvidia-drm-fb.c 's/        \/\*\n         \* CloudBSD \(Track #2375\): a buffer added as a framebuffer.*?nv_gem->cbsdScanout = NV_TRUE;\n//s'
+
 pmutant "mmap maps before it asks" nvidia-drm-gem.c 's/(    if \(nv_drm_seat_scanout_refuses\(nvKms, nv_gem->cbsdScanout\)\) \{\n        ret = -EPERM;\n        goto done;\n    \}\n\n)(    ret = nv_gem->ops->mmap\(nv_gem, vma\);\n)/$2$1/'
 pmutant "mmap has no gate" nvidia-drm-gem.c 's/    if \(nv_drm_seat_scanout_refuses\(nvKms, nv_gem->cbsdScanout\)\) \{\n        ret = -EPERM;\n        goto done;\n    \}\n\n//'
 pmutant "mmap refuses with EACCES" nvidia-drm-gem.c 's/(nv_gem->cbsdScanout\)\) \{\n        ret = )-EPERM;/$1-EACCES;/'

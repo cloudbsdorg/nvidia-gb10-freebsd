@@ -86,7 +86,7 @@
  }
  
  static NvBool RmGc6BlockerRefCntAction(const struct NvKmsKapiDevice *device,
-@@ -4061,9 +4140,75 @@
+@@ -4061,9 +4140,82 @@
                                     &params, sizeof(params));
      if (!status) {
          nvKmsKapiLogDeviceDebug(device, "NVKMS FramebufferConsoleDisabled failed");
@@ -154,15 +154,22 @@
 + * granted session asks to be told when the grant is revoked.  The OS layer
 + * keeps the registry, because the revoke arrives there.
 + */
-+static NvBool CbsdSeatWatch(void (*revoked)(void *data), void *data)
++static NvBool CbsdSeatWatch(void (*revoked)(void *data, NvU32 epoch),
++                             void *data)
 +{
 +    return nvkms_cbsd_seat_watch(revoked, data);
++}
++
++/* CloudBSD (Track #2375): the epoch of the seat grant, from the OS layer. */
++static NvU32 CbsdSeatEpoch(void)
++{
++    return nvkms_cbsd_seat_epoch();
 +}
 +
  NvBool nvKmsKapiGetFunctionsTableInternal
  (
      struct NvKmsKapiFunctionsTable *funcsTable
-@@ -4073,8 +4218,14 @@
+@@ -4073,8 +4225,14 @@
          return NV_FALSE;
      }
  
@@ -179,7 +186,7 @@
          return NV_FALSE;
      }
  
-@@ -4111,6 +4262,8 @@
+@@ -4111,6 +4269,8 @@
      funcsTable->getSystemMemoryHandleFromSgt = GetSystemMemoryHandleFromSgt;
      funcsTable->getSystemMemoryHandleFromDmaBuf =
          GetSystemMemoryHandleFromDmaBuf;
@@ -188,13 +195,14 @@
  
      funcsTable->mapMemory   = MapMemory;
      funcsTable->unmapMemory = UnmapMemory;
-@@ -4148,6 +4301,9 @@
+@@ -4148,6 +4308,10 @@
      funcsTable->cancelDisplaySemaphore = nvKmsKapiCancelDisplaySemaphore;
      funcsTable->signalVrrSemaphore = SignalVrrSemaphore;
      funcsTable->checkLutNotifier = CheckLutNotifier;
 +    funcsTable->setConsoleOwner = SetConsoleOwner;
 +    funcsTable->cbsdSeatAllowed = CbsdSeatAllowed;
 +    funcsTable->cbsdSeatWatch = CbsdSeatWatch;
++    funcsTable->cbsdSeatEpoch = CbsdSeatEpoch;
  
      return NV_TRUE;
  }

@@ -96,15 +96,17 @@ os_problems() {
 	[ -n "$_hook" ] || { echo "the hook nvkms_cbsd_seat_watch is missing"; return; }
 	printf '%s\n' "$_hook" | tr '\n' ' ' | tr -s ' ' | grep -Eq 'int error = nv_seat_watch_set\(revoked, data\); if \(error == 0\) \{ return NV_TRUE; \} .*if \(revoked != NULL\) \{ printf\(.*\} return NV_FALSE;' ||
 	    echo "the hook does not return NV_TRUE on success, say why on a refused registration and return NV_FALSE"
+	_ep=$(printf '%s\n' "$_s" | awk '/^nvkms_cbsd_seat_epoch\(/ { on = 1 } on { print } on && /^}/ { exit }')
+	printf '%s\n' "$_ep" | grep -q 'return (NvU32)nv_seat_epoch_get();' || echo "the epoch hook does not return the epoch of the seat"
 	_ioc=$(printf '%s\n' "$_s" | awk '/^static int nvkms_ioctl\(/ { on = 1 } on { print } on && /^}/ { exit }')
 	_call=$(printf '%s\n' "$_ioc" | grep -n 'status = nv_seat_ioctl(' | head -1 | cut -d: -f1)
-	_note=$(printf '%s\n' "$_ioc" | grep -n 'nv_seat_watch_notify_revoked();' | head -1 | cut -d: -f1)
+	_note=$(printf '%s\n' "$_ioc" | grep -n 'nv_seat_watch_notify_revoked(nv_seat_epoch_get());' | head -1 | cut -d: -f1)
 	if [ -z "$_call" ] || [ -z "$_note" ]; then
 		echo "the seat ioctl does not tell the watchers after nv_seat_ioctl"
 	elif [ "$_note" -le "$_call" ]; then
 		echo "the watchers are told before the revoke happened"
 	fi
-	printf '%s\n' "$_ioc" | tr '\n' ' ' | tr -s ' ' | grep -Eq 'if \(status == 0 && \(\(struct NvKmsCbsdSeatParams \*\)data\)->op == NVKMS_CBSD_SEAT_REVOKE\) \{ nv_seat_watch_notify_revoked\(\); \}' ||
+	printf '%s\n' "$_ioc" | tr '\n' ' ' | tr -s ' ' | grep -Eq 'if \(status == 0 && \(\(struct NvKmsCbsdSeatParams \*\)data\)->op == NVKMS_CBSD_SEAT_REVOKE\) \{ nv_seat_watch_notify_revoked\(nv_seat_epoch_get\(\)\); \}' ||
 	    echo "the watchers are not told exactly on a successful revoke"
 	printf '%s\n' "$_ioc" | grep -c 'nv_seat_watch_notify_revoked' | grep -qx 1 ||
 	    echo "the watchers are told in more than one place of the ioctl"
@@ -170,7 +172,8 @@ cmutant() {
 hmutant "the notification does not hold the shared lock" 's/\tsx_slock\(&nv_seat_watch_lock\);\n//; s/\tsx_sunlock\(&nv_seat_watch_lock\);\n//'
 hmutant "the notification holds the exclusive lock" 's/sx_slock\(&nv_seat_watch_lock\)/sx_xlock(&nv_seat_watch_lock)/; s/sx_sunlock\(&nv_seat_watch_lock\)/sx_xunlock(&nv_seat_watch_lock)/'
 hmutant "the last entry is never told" 's/(nv_seat_watch_notify_revoked.*?i < NV_SEAT_WATCH_MAX)/$1 - 1/s'
-hmutant "the callback gets no data" 's/revoked\(nv_seat_watchers\[i\]\.data\)/revoked(NULL)/'
+hmutant "the callback gets no data" 's/revoked\(nv_seat_watchers\[i\]\.data, epoch\)/revoked(NULL, epoch)/'
+hmutant "the callback gets no epoch" 's/revoked\(nv_seat_watchers\[i\]\.data, epoch\)/revoked(nv_seat_watchers[i].data, 0)/'
 hmutant "a duplicate is accepted" 's/nv_seat_watchers\[i\]\.data == data\)/0)/'
 hmutant "a removal leaves the entry" 's/\t\t\t\tnv_seat_watchers\[i\]\.revoked = NULL;\n\t\t\t\tnv_seat_watchers\[i\]\.data = NULL;\n//'
 hmutant "a removal reports nothing" 's/(nv_seat_watchers\[i\]\.data = NULL;\n\t\t\t\t)error = 0;/$1error = ENOENT;/'
@@ -183,7 +186,9 @@ omutant "the hook always succeeds" 's/(all entries are taken"\);\n    \}\n    )r
 omutant "the hook says nothing on a refused registration" 's/        printf\("nvidia-modeset: seat watch registration.*?"all entries are taken"\);\n//s'
 omutant "the hook is noisy about a removal" 's/    if \(revoked != NULL\) \{\n        printf/    {\n        printf/'
 omutant "the hook returns NV_FALSE on success" 's/(error == 0\) \{\n        return )NV_TRUE;/$1NV_FALSE;/'
-omutant "the watchers are told before the revoke" 's/(        status = nv_seat_ioctl)/        nv_seat_watch_notify_revoked();\n$1/'
+omutant "the notice carries no epoch" 's/nv_seat_watch_notify_revoked\(nv_seat_epoch_get\(\)\);/nv_seat_watch_notify_revoked(0);/'
+omutant "the epoch hook is missing" 's/(nvkms_cbsd_seat_epoch\(void\)\n\{\n    return )\(NvU32\)nv_seat_epoch_get\(\);/${1}0;/'
+omutant "the watchers are told before the revoke" 's/(        status = nv_seat_ioctl)/        nv_seat_watch_notify_revoked(nv_seat_epoch_get());\n$1/'
 omutant "the watchers are told on every seat ioctl" 's/if \(status == 0 &&\n\s+\(\(struct NvKmsCbsdSeatParams \*\)data\)->op == NVKMS_CBSD_SEAT_REVOKE\) \{/if (status == 0) {/'
 omutant "the watchers are told on a failed revoke" 's/if \(status == 0 &&\n/if (1 \&\&\n/'
 omutant "the watchers are told on a grant" 's/NVKMS_CBSD_SEAT_REVOKE\) \{/NVKMS_CBSD_SEAT_GRANT) {/'

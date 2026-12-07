@@ -772,7 +772,7 @@ seatd or logind may issue it for a compositor. The first display write or delega
 seat allows to the DRM master takes the modeset ownership; the seat daemon holds none. A
 revoke blanks the heads and releases the ownership at once, so the console or the next
 session takes the display, and the old session's next write is `EPERM` (it keeps DRM
-master). A buffer that an atomic update has shown is marked for good: `mmap`, PRIME export,
+master). A buffer that is added as a framebuffer is marked for good: `mmap`, PRIME export,
 the two NVIDIA GEM export ioctls, a handle to it (`GETFB`, `GEM_OPEN`) and the CRC ioctls
 need the grant, and so does removing a framebuffer that shows one; a user's own render and
 dumb buffers are not marked. The gates sit on the DRM object and the file operations, not in
