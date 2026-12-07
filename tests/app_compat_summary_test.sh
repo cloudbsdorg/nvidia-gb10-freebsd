@@ -61,7 +61,7 @@ cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
 
 # res APP IDENTITY OUTCOME [CONSOLE] [SCHEMA]: one result line
 res() {
-	printf '{"schema":"%s","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s"}\n' \
+	printf '{"schema":"%s","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
 	    "${5:-app-compat-result/1}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
 }
 
@@ -167,6 +167,11 @@ res xorg session works | sed 's/"timeout_seconds":60/"timeout_seconds":0/' | bad
 res xorg session works | sed 's/"seconds":1,/"seconds":-5,/' | bad_input f-negative 'field seconds must be at least 0'
 res xorg session works | sed 's/"schema_version_major":1/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 1'
 res xorg session works | sed 's/"schema_version_minor":0/"schema_version_minor":"x"/' | bad_input f-minor 'schema_version_minor must be 0'
+res xorg session works | sed 's/"driver_version":"580.119.02",//' | bad_input f-nodrv 'field driver_version is missing'
+res xorg session works | sed 's/"driver_version_major":580/"driver_version_major":-1/' | bad_input f-drvneg 'field driver_version_major must be at least 0'
+res xorg session works | sed 's/"seat_policy":"absent"/"seat_policy":"maybe"/' | bad_input f-policy "unknown seat_policy .maybe"
+res xorg session works | sed 's/"driver_version_available":1/"driver_version_available":2/' | bad_input f-avail 'driver_version_available must be 0 or 1'
+res xorg session works | sed 's/"nvidia_drm_loaded":false/"nvidia_drm_loaded":"no"/' | bad_input f-drm 'field nvidia_drm_loaded is missing or not a boolean'
 python3 -I "$SUMMARY" --matrix "$FIXMATRIX" "$W/nonexistent.jsonl" > "$W/f-nores.out" 2> "$W/f-nores.err"
 expect_rc "f: a missing results file exits 2" $? 2
 python3 -I "$SUMMARY" --matrix "$W/nonexistent.tsv" "$W/good.jsonl" > "$W/f-nomat.out" 2> "$W/f-nomat.err"
@@ -233,11 +238,10 @@ printf '%s\n' "x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}frames${TAB}norm$
 # (i) the real matrix
 python3 -I "$SUMMARY" --check-matrix "$KIT/matrix.tsv" > "$W/i.out" 2>&1
 expect_rc "i: tests/app-compat/matrix.tsv passes the matrix check" $? 0
-for app in xorg-nvidia sway-wayland kmscube modetest-list modetest-modeset glxinfo glxgears vkcube vkcube-display \
-    vulkaninfo mpv-hwdec chromium-gpu firefox-gpu cuda-native grim-capture seatd-session vt-switch; do
+for app in xorg-nvidia sway-wayland vt-return; do
 	if grep -q "^$app$TAB" "$KIT/matrix.tsv"; then ok "i: the matrix has $app"; else bad "i: the matrix has no row $app"; fi
 done
-for ex in kms-modeset atomic-commit page-flip cursor gamma vulkan cuda video-decode screen-capture drm-master prime-export; do
+for ex in kms-modeset atomic-commit cursor drm-master seat-session screen-capture; do
 	if awk -F "$TAB" -v ex="$ex" '!/^#/ && NF > 3 { n = split($4, a, ","); for (i = 1; i <= n; i++) if (a[i] == ex) f = 1 } END { exit f ? 0 : 1 }' "$KIT/matrix.tsv"; then
 		ok "i: some row exercises $ex"
 	else
@@ -282,6 +286,8 @@ unexp = summ["properties"]["unexpected"]["items"]["properties"]
 assert tuple(res["outcome"]["enum"]) == m.OUTCOMES
 assert tuple(res["identity"]["enum"]) == m.IDENTITIES
 assert tuple(res["console"]["enum"]) == m.CONSOLE_STATES
+assert tuple(res["seat_policy"]["enum"]) == m.SEAT_POLICIES
+assert tuple(res["driver_version_available"]["enum"]) == m.AVAILABLE_VALUES
 assert tuple(cell["console"]["enum"]) == m.CONSOLE_STATES
 assert tuple(cell["state"]["enum"]) == m.STATES
 assert tuple(cell["expected"]["enum"]) == m.EXPECTED_WORDS

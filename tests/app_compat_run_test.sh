@@ -21,7 +21,7 @@
 #       the grant is revoked on a normal end and when the run is stopped with a signal
 #   (f) setup refusals exit 2: no user, bad timeouts, no matrix, an unsound matrix, a staged
 #       directory that is not one, a probe that is not a program, an unknown option
-#   (g) the steps: with-xorg.sh, with-sway.sh and modetest-set.sh with stub servers and tools
+#   (g) the steps: with-xorg.sh, with-sway.sh, vt-return.sh and find-drm-node.sh with stub servers and tools
 #   (h) the real matrix: the dry run on this host passes and lists every application
 # Run: sh tests/app_compat_run_test.sh   (as a normal user; scratch under TMPDIR or tmp/)
 
@@ -79,6 +79,16 @@ fake fk-frames 'echo frame; echo frame; echo frame'
 fake fk-shot-ok 'printf "P6\n2 2\n255\n" > "$APPC_OUT/s.ppm"; dd if=/dev/urandom bs=200 count=1 >> "$APPC_OUT/s.ppm" 2>/dev/null'
 fake fk-shot-black 'printf "P6\n2 2\n255\n" > "$APPC_OUT/s.ppm"; dd if=/dev/zero bs=200 count=1 >> "$APPC_OUT/s.ppm" 2>/dev/null'
 fake fk-mark 'echo ran >> "$FK_MARK"'
+# the host facts the runner reads: sysctl (the driver version and the seat policy) and kldstat (nvidia-drm)
+fake sysctl 'case $2 in
+hw.nvidia.version) [ -n "$FK_NO_VERSION" ] && exit 1; echo "NVIDIA UNIX x86_64 Kernel Module  580.119.02  Wed Oct  1 00:00:00 UTC 2026" ;;
+hw.nvidia.version_major) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 600 ;;
+hw.nvidia.version_minor) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 7 ;;
+hw.nvidia.version_patch) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 3 ;;
+hw.nvidiamodeset.seat_granted) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 0 ;;
+*) exit 1 ;;
+esac'
+fake kldstat '[ -n "$FK_DRM_LOADED" ]'
 
 # the seat probe: grant UID | revoke, logging every call and keeping the state in a file
 cat > "$W/probe" <<EOF
@@ -94,7 +104,7 @@ chmod 755 "$W/probe"
 printf '#!/bin/sh\necho "the grant ioctl failed" >&2\nexit 1\n' > "$W/probe-fail"
 chmod 755 "$W/probe-fail"
 # the fake pkg: every package is installed but fakepkg
-printf '#!/bin/sh\n[ "$1" = info ] && [ "$2" = -e ] && [ "$3" != fakepkg ]\n' > "$W/fakepkg"
+printf '#!/bin/sh\nif [ "$1" = query ]; then echo nvidia-driver-580.119.02; echo nvidia-kmod-580.119.02; exit 0; fi\n[ "$1" = info ] && [ "$2" = -e ] && [ "$3" != fakepkg ]\n' > "$W/fakepkg"
 chmod 755 "$W/fakepkg"
 
 FK_STATE=$W/probe.state
@@ -173,6 +183,24 @@ if grep -q '^PROGRAM_TIMEOUT_SECONDS=60' "$RUN"; then
 else
 	bad "a: the hard timeout is not the named constant PROGRAM_TIMEOUT_SECONDS"
 fi
+if [ "$(field_of a plain session driver_version)" = 580.119.02 ] && [ "$(field_of a plain session driver_version_major)" = 580 ] \
+    && [ "$(field_of a plain session driver_version_minor)" = 119 ] && [ "$(field_of a plain session driver_version_patch)" = 2 ] \
+    && [ "$(field_of a plain session driver_version_available)" = 1 ]; then
+	ok "a: every line records the driver version as a string and as integers"
+else
+	bad "a: the driver version is not recorded: $(field_of a plain session driver_version) $(field_of a plain session driver_version_major)"
+fi
+expect_in "a: and the driver packages" "$W/a/results.jsonl" '"driver_packages":"nvidia-driver-580.119.02 nvidia-kmod-580.119.02"'
+expect_in "a: the stock driver has no seat policy" "$W/a/results.jsonl" '"seat_policy":"absent"'
+expect_in "a: nvidia-drm is not loaded" "$W/a/results.jsonl" '"nvidia_drm_loaded":false'
+# the facts differ per host: nvidia-drm loaded, our driver (version from its sysctls, a seat policy), no readable version
+{ mrow plain - fk-ok 'fk-ok' exit - works works works; } > "$W/hostfacts.tsv"
+( export FK_DRM_LOADED=1 FK_OUR_DRIVER=1; run_it hf1 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+expect_in "a: nvidia-drm loaded is recorded" "$W/hf1/results.jsonl" '"nvidia_drm_loaded":true'
+expect_in "a: our driver's version comes from its integer sysctls" "$W/hf1/results.jsonl" '"driver_version":"600.7.3","driver_version_major":600,"driver_version_minor":7,"driver_version_patch":3'
+expect_in "a: our driver has a seat policy" "$W/hf1/results.jsonl" '"seat_policy":"present"'
+( export FK_NO_VERSION=1; run_it hf2 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+expect_in "a: an unreadable version is unavailable, with zero parts" "$W/hf2/results.jsonl" '"driver_version":"unknown","driver_version_major":0,"driver_version_minor":0,"driver_version_patch":0,"driver_version_available":0'
 if [ "$(field_of a gated session exit)" = 0 ] && [ "$(field_of a gated ungranted exit)" = 1 ]; then ok "a: the exit status is recorded"; else bad "a: the exit status is not recorded"; fi
 
 # the words of the runner are the words of summary.py
@@ -248,6 +276,10 @@ expect_in "c: it lists the first application" "$W/dry.out" '^plain '
 expect_in "c: it lists the second application" "$W/dry.out" '^gone '
 expect_in "c: it names the missing package" "$W/dry.out" '^missing packages: fakepkg$'
 expect_in "c: it names the missing program" "$W/dry.out" '^missing programs: gone/fk-absent$'
+expect_in "c: it names the driver, as a string and its parts" "$W/dry.out" '^driver: 580.119.02 \(580 119 2\)'
+expect_in "c: it names the driver packages" "$W/dry.out" '^driver packages: nvidia-driver-580.119.02 nvidia-kmod-580.119.02'
+expect_in "c: it says whether the stock driver has a seat policy" "$W/dry.out" '^seat policy: absent'
+expect_in "c: it says whether nvidia-drm is loaded" "$W/dry.out" '^nvidia-drm loaded: no'
 expect_in "c: it says what it will not do" "$W/dry.out" 'nothing is run'
 if [ ! -e "$W/mark.log" ] && [ ! -e "$W/probe.log" ] && [ ! -e "$W/console-dry.log" ] && [ ! -d "$W/dry" ]; then
 	ok "c: the dry run ran no program, called no probe, restored no console and wrote no results"
@@ -369,13 +401,28 @@ cp "$STUBS/Xorg" "$W/bin-x/Xorg"
 cp "$STUBS/Xorg-dies" "$W/bin-xd/Xorg"
 cp "$STUBS/sway" "$W/bin-s/sway"
 cp "$STUBS/sway-dies" "$W/bin-sd/sway"
-export APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g
+export APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX
 sh "$KIT/steps/with-xorg.sh" > "$W/g1.out" 2>&1
 expect_rc "g: with-xorg.sh without a command exits 2" $? 2
 PATH=$W/bin-x:$PATH sh "$KIT/steps/with-xorg.sh" sh -c 'echo "display is $DISPLAY"; exit 5' > "$W/g2.out" 2>&1
 expect_rc "g: with-xorg.sh passes the exit status of the command" $? 5
 expect_in "g: it says the server is ready" "$W/g2.out" '^xorg-ready display=:7$'
 expect_in "g: the command ran with DISPLAY set" "$W/g2.out" '^display is :7$'
+cat > "$W/bin-x/Xorg" <<'EOF2'
+#!/bin/sh
+echo "$*" > "$FK_MARK"
+echo 7 >&3
+exec sleep 30
+EOF2
+chmod 755 "$W/bin-x/Xorg"
+rm -f "$W/mark.log"
+PATH=$W/bin-x:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g2b.out" 2>&1
+CONF=$(sed -n 's/.*-config \([^ ]*\).*/\1/p' "$W/mark.log")
+if [ -n "$CONF" ] && grep -q 'Driver "nvidia"' "$CONF" && ! grep -qi 'BusID' "$CONF"; then
+	ok "g: Xorg is given a config that names the nvidia driver and no PCI address"
+else
+	bad "g: the Xorg config is wrong or missing: '$CONF'"
+fi
 PATH=$W/bin-xd:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g3.out" 2>&1
 expect_rc "g: with-xorg.sh exits 1 when the server did not start" $? 1
 expect_in "g: and prints the error of the log" "$W/g3.out" '\(EE\) no screens found'
@@ -390,47 +437,77 @@ rm -f "$W/run-g"/wayland-*
 PATH=$W/bin-sd:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g6.out" 2>&1
 expect_rc "g: with-sway.sh exits 1 when the compositor did not start" $? 1
 expect_in "g: and prints the last log line" "$W/g6.out" 'cannot open the seat'
-unset APPC_OUT XDG_RUNTIME_DIR
-mkdir -p "$W/bin-m"
-cat > "$W/bin-m/modetest" <<'EOF'
+# the compositor is told which card is the NVIDIA one: the node of -d, else the one find-drm-node.sh finds
+cat > "$W/bin-s/sway" <<'EOF2'
 #!/bin/sh
-case $* in
-*-c*)
-	[ -z "$FK_NO_CONNECTOR" ] || { echo "7 0 disconnected DP-1 0x0"; exit 0; }
-	echo "Connectors:"
-	echo "id	encoder	status		name		size (mm)	modes	encoders"
-	echo "31 30 connected HDMI-A-1 600x340 2 30"
-	echo "  modes:"
-	echo "	index name refresh (Hz) hdisp hss hse htot"
-	echo "  #0 3840x2160 60.00 3840 4016 4104 4400"
-	echo "  #1 1920x1080 60.00 1920 2008 2052 2200"
-	;;
-*-s*)
-	[ -z "$FK_REFUSE" ] || { echo "failed to set mode: Permission denied" >&2; exit 1; }
-	cat > /dev/null
-	echo "set $*" >> "$FK_MARK"
-	;;
+echo "devices=$WLR_DRM_DEVICES" > "$FK_MARK"
+python3 -I -c 'import os, socket, time
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
+time.sleep(30)'
+EOF2
+chmod 755 "$W/bin-s/sway"
+rm -f "$W/run-g"/wayland-* "$W/mark.log"
+APPC_DRM_NODE=/dev/dri/cardX PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5b.out" 2>&1
+expect_in "g: sway gets the node named by -d as WLR_DRM_DEVICES" "$W/mark.log" '^devices=/dev/dri/cardX$'
+unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
+# find-drm-node.sh: the NVIDIA card among the nodes of a directory, never a fixed one
+DRI=$W/dri
+mkdir -p "$DRI" "$W/bin-d"
+: > "$DRI/card0"
+: > "$DRI/card1"
+cat > "$W/bin-d/drm_info" <<'EOF2'
+#!/bin/sh
+case $1 in
+*card1) echo "Driver: nvidia-drm (NVIDIA DRM driver) version 0.0.0" ;;
+*) echo "Driver: i915 (Intel Graphics) version 1.6.0" ;;
 esac
-exit 0
-EOF
-chmod 755 "$W/bin-m/modetest"
+EOF2
+chmod 755 "$W/bin-d/drm_info"
+APPC_DRI_DIR=$DRI PATH=$W/bin-d:$PATH sh "$KIT/steps/find-drm-node.sh" > "$W/g13.out" 2> "$W/g13.err"
+expect_rc "g: find-drm-node.sh finds the NVIDIA card among two" $? 0
+if [ "$(cat "$W/g13.out")" = "$DRI/card1" ]; then ok "g: and prints its node (card1 here: not the first)"; else bad "g: find-drm-node.sh printed '$(cat "$W/g13.out")'"; fi
+APPC_DRI_DIR=$DRI PATH=/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/find-drm-node.sh" > "$W/g14.out" 2> "$W/g14.err"
+expect_rc "g: with two cards and no way to tell, find-drm-node.sh exits 1" $? 1
+expect_in "g: and says to pass -d" "$W/g14.err" 'pass -d'
+rm "$DRI/card1"
+APPC_DRI_DIR=$DRI PATH=/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/find-drm-node.sh" > "$W/g15.out" 2> "$W/g15.err"
+expect_rc "g: with one card it is that card" $? 0
+if [ "$(cat "$W/g15.out")" = "$DRI/card0" ]; then ok "g: and prints it"; else bad "g: printed '$(cat "$W/g15.out")'"; fi
+rm "$DRI/card0"
+APPC_DRI_DIR=$DRI sh "$KIT/steps/find-drm-node.sh" > "$W/g16.out" 2> "$W/g16.err"
+expect_rc "g: with no card find-drm-node.sh exits 1" $? 1
+expect_in "g: and says there is none" "$W/g16.err" 'no DRM node'
+# vt-return.sh: a switch to another terminal and back, then a capture that must not be black
+mkdir -p "$W/bin-v"
+cat > "$W/bin-v/vidcontrol" <<'EOF2'
+#!/bin/sh
+echo "$*" >> "$FK_MARK"
+[ -z "$FK_NO_SWITCH" ] || { echo "vidcontrol: permission denied" >&2; exit 1; }
+EOF2
+cat > "$W/bin-v/grim" <<'EOF2'
+#!/bin/sh
+if [ -n "$FK_BLACK" ]; then head -c 200 /dev/zero > "$3"; else head -c 200 /dev/urandom > "$3"; fi
+EOF2
+chmod 755 "$W/bin-v"/*
+mkdir -p "$W/out-v"
 rm -f "$W/mark.log"
-PATH=$W/bin-m:$PATH sh "$KIT/steps/modetest-set.sh" > "$W/g7.out" 2>&1 < /dev/null
-expect_rc "g: modetest-set.sh sets a mode" $? 0
-expect_in "g: it names the connector and the first mode" "$W/g7.out" '^modeset-done connector=31 mode=3840x2160$'
-expect_in "g: modetest was asked for that mode" "$W/mark.log" 'set .*-s 31:3840x2160'
-FK_NO_CONNECTOR=1 PATH=$W/bin-m:$PATH sh "$KIT/steps/modetest-set.sh" > "$W/g8.out" 2>&1 < /dev/null
-expect_rc "g: modetest-set.sh exits 2 with no connected connector" $? 2
-FK_REFUSE=1 PATH=$W/bin-m:$PATH sh "$KIT/steps/modetest-set.sh" > "$W/g9.out" 2>&1 < /dev/null
-expect_rc "g: modetest-set.sh exits 1 when the mode is refused" $? 1
-expect_in "g: and prints the refusal" "$W/g9.out" 'Permission denied'
+APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10.out" 2>&1 < /dev/null
+expect_rc "g: vt-return.sh passes when both switches work and the capture is not black" $? 0
+expect_in "g: it says so" "$W/g10.out" '^vt-return-ok$'
+if [ "$(tr '\n' ' ' < "$W/mark.log")" = "-s 2 -s 1 " ]; then ok "g: it switched to VT 2 and back to VT 1, in that order"; else bad "g: switches: $(tr '\n' ' ' < "$W/mark.log")"; fi
+FK_NO_SWITCH=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g11.out" 2>&1 < /dev/null
+expect_rc "g: vt-return.sh exits 1 when a switch is refused" $? 1
+expect_in "g: and says which" "$W/g11.out" 'the switch to VT 2 was refused'
+FK_BLACK=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g12.out" 2>&1 < /dev/null
+expect_rc "g: vt-return.sh exits 1 when the screen is black after the return" $? 1
+expect_in "g: and says so" "$W/g12.out" 'the screen is black after the return to VT 1'
 
 # ---- (h) the real matrix, dry run, on this host -----------------------------------------------------------
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$RUN" -n > "$W/h2.out" 2> "$W/h2.err"
 H_RC=$?
 expect_rc "h: the dry run of the real matrix passes on this host" "$H_RC" 0
-for app in xorg-nvidia sway-wayland kmscube modetest-list modetest-modeset glxinfo glxgears vkcube vkcube-display \
-    vulkaninfo mpv-hwdec chromium-gpu firefox-gpu cuda-native grim-capture seatd-session vt-switch; do
+for app in xorg-nvidia sway-wayland vt-return; do
 	expect_in "h: the plan lists $app" "$W/h2.out" "^$app "
 done
 expect_in "h: the plan has a line for the missing packages (empty or not)" "$W/h2.out" '^missing packages:'
