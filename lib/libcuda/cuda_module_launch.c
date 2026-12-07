@@ -239,7 +239,7 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 
 	if (result != CUDA_SUCCESS)
 		return (result);
-	context = cuda_module_context();
+	context = cuda_current_context();
 	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	if (f == NULL)

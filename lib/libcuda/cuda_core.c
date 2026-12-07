@@ -164,7 +164,7 @@ cuCtxGetCurrent(CUcontext *pctx)
 	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
 		return (result);
-	*pctx = cuda_registry_current_get();
+	*pctx = cuda_current_context();
 	return (CUDA_SUCCESS);
 }
 
@@ -191,7 +191,7 @@ cuCtxGetDevice(CUdevice *device)
 	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
 		return (result);
-	current = cuda_registry_current_get();
+	current = cuda_current_context();
 	if (current == NULL || current->device == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	physical = current->device;

@@ -298,7 +298,8 @@ CUresult cuda_registry_result(void);
 unsigned cuda_registry_count(void);
 cuda_device *cuda_registry_get(CUdevice device);
 CUdevice cuda_registry_ordinal(const cuda_device *device);
-void *cuda_registry_current_get(void);
+/* The context of the calling thread, or null when it has none. */
+struct CUctx_st *cuda_current_context(void);
 CUresult cuda_registry_current_set(void *context);
 CUresult cuda_registry_primary_retain(CUcontext *context,
     cuda_device *device);

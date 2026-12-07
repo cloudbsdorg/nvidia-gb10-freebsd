@@ -1,0 +1,62 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * What the files of the memory API share: the memory backend of the device
+ * of a context and the cancellation guard of a call that holds a
+ * reference.  The concerns are one file each: cuda_mem.c (the memory the
+ * library hands out), cuda_ctx.c (the contexts the caller creates) and
+ * cuda_mem_copy.c (the copies and the fills).
+ */
+#ifndef CUDA_NATIVE_CUDA_MEM_INTERNAL_H_
+#define CUDA_NATIVE_CUDA_MEM_INTERNAL_H_
+
+#include <pthread.h>
+
+#include "cuda_internal.h"
+
+/* The memory backend of the device of a context, or null. */
+static inline const cuda_mem_ops *
+cuda_mem_backend(const struct CUctx_st *context)
+{
+	if (context == NULL || context->device == NULL)
+		return (NULL);
+	return (context->device->provider->mem);
+}
+
+/* The reason a memory call gives when the provider of the device cannot
+ * make it. */
+#define CUDA_MEM_NO_BACKEND_REASON \
+	"the provider of this device has no memory backend"
+
+/* The failure of a memory call the provider of the device cannot make:
+ * the reason is set and the result is returned. */
+static inline CUresult
+cuda_mem_not_supported(const char *reason)
+{
+	cuda_reason_set(reason);
+	return (CUDA_ERROR_NOT_SUPPORTED);
+}
+
+/* A call that holds a reference on an allocation, or has one out of the
+ * registry, is not cancelled half way: the cancellation waits until the call
+ * is done, so a reference is never lost and an allocation never stranded.
+ * The old state of the cancellation comes back with the restore. */
+static inline int
+cuda_mem_cancel_off(void)
+{
+	int old;
+
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+	return (old);
+}
+
+static inline void
+cuda_mem_cancel_restore(int old)
+{
+	int ignored;
+
+	(void)pthread_setcancelstate(old, &ignored);
+}
+
+#endif

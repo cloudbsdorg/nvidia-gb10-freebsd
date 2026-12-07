@@ -55,8 +55,6 @@ struct CUmod_st {
 extern pthread_mutex_t cuda_module_lock;
 extern pthread_cond_t cuda_module_idle;
 
-/* The context of the calling thread, or null when it has none. */
-struct CUctx_st *cuda_module_context(void);
 /* The launch backend of the context, or null when the provider has none. */
 const cuda_launch_ops *cuda_module_launch(const struct CUctx_st *context);
 /* A failure and the reason of it. */

@@ -35,12 +35,6 @@ pthread_mutex_t cuda_module_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t cuda_module_idle = PTHREAD_COND_INITIALIZER;
 static struct CUmod_st *modules;
 
-struct CUctx_st *
-cuda_module_context(void)
-{
-	return ((struct CUctx_st *)cuda_registry_current_get());
-}
-
 CUresult
 cuda_module_refuse(CUresult result, const char *reason)
 {
@@ -185,7 +179,7 @@ module_load(CUmodule *module, const void *image, unsigned count,
 	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
 		return (result);
-	context = cuda_module_context();
+	context = cuda_current_context();
 	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	result = cuda_module_jit_options(count, options, values, &logs);
