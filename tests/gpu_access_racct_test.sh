@@ -47,7 +47,7 @@ bad() { echo "FAIL $1"; rc=1; }
 
 # ---- 1. the build without RACCT: the module says so, and the limits hold ----
 mkdir -p "$T/h"
-cp "$SRC/nvga_glue.c" "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$T/h/"
+cp "$SRC/nvga_glue.c" "$SRC"/nvga_*.inc "$SRC/nvga_policy.h" "$SRC/nvga_glue.h" "$T/h/"
 if cc -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     -Wno-unused-but-set-variable -Werror -DNVGA_FAKE_KERNEL -DNVGA_FAKE_NO_RACCT \
     -I "$T/h" -I "$SRC" -I "$REPO/tests/data" \
@@ -122,7 +122,7 @@ else
 fi
 
 # the load-time message and the docs name the remedy
-if grep -q 'rebuild with NVGA_RACCT=yes' "$SRC/nvga_glue.c" &&
+if grep -q 'rebuild with NVGA_RACCT=yes' "$SRC"/nvga_*.inc &&
     grep -q 'kern.racct.enable' "$REPO/man/nvidia.4" "$REPO/README.md"; then
 	ok "the load message and the docs say how to get kernel accounting"
 else

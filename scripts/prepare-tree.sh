@@ -184,10 +184,16 @@ copy_repo_src() {
 	mkdir -p "$TREE/nvidia"
 	for _f in driver/core/memattr/nv_memattr.h driver/platform/ampere/altra/altra_mcfg.h \
 	    driver/core/uvm-interface/nv-uvm-interface.h driver/core/uvm-interface/nv-uvm-interface.c \
+	    driver/core/uvm-interface/nvuvm_hooks.inc driver/core/uvm-interface/nvuvm_session.inc \
+	    driver/core/uvm-interface/nvuvm_memory.inc driver/core/uvm-interface/nvuvm_faults.inc \
+	    driver/core/uvm-interface/nvuvm_peers.inc \
 	    driver/core/client-owner/nv_client_owner.h driver/core/client-owner/nvco_glue.h \
 	    driver/core/archfloor/nv_arch_floor.h driver/core/archfloor/nv_arch_floor.c \
 	    driver/core/gpu-access/nvga_policy.h driver/core/gpu-access/nvga_glue.h \
-	    driver/core/gpu-access/nvga_glue.c driver/core/gpu-access/nvga_nodes.h; do
+	    driver/core/gpu-access/nvga_glue.c driver/core/gpu-access/nvga_nodes.h \
+	    driver/core/gpu-access/nvga_init.inc driver/core/gpu-access/nvga_check.inc \
+	    driver/core/gpu-access/nvga_wired.inc driver/core/gpu-access/nvga_format.inc \
+	    driver/core/gpu-access/nvga_sysctl.inc; do
 		cp "$REPO/$_f" "$TREE/nvidia/$(basename "$_f")"
 		printf '%s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    >> "$TREE/.prepared.patches"
