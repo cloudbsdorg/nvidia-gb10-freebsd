@@ -1,0 +1,44 @@
+--- nvidia-drm/conftest.sh.orig
++++ nvidia-drm/conftest.sh
+@@ -4544,6 +4544,41 @@
+             compile_check_conftest "$CODE" "NV_MPOL_PREFERRED_MANY_PRESENT" "" "types"
+         ;;
+ 
++        drm_is_current_master)
++            #
++            # CloudBSD (Track #2375): is drm_is_current_master() declared
++            # and callable with a drm_file?  The seat check of the DRM
++            # ioctl uses it to take display ownership only for the file
++            # that is DRM master.
++            #
++            CODE="
++            #include <drm/drm_auth.h>
++            #include <drm/drm_file.h>
++
++            bool conftest_drm_is_current_master(struct drm_file *file_priv) {
++                return drm_is_current_master(file_priv);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_IS_CURRENT_MASTER_PRESENT" "" "types"
++        ;;
++
++        drm_gem_object_funcs_has_open)
++            #
++            # CloudBSD (Track #2375): does struct drm_gem_object_funcs have an
++            # open member?  The seat check of a scanout buffer hooks the
++            # moment a handle is made for an object in a file.
++            #
++            CODE="
++            #include <linux/stddef.h>
++            #include <drm/drm_gem.h>
++
++            int conftest_drm_gem_object_funcs_has_open(void) {
++                return offsetof(struct drm_gem_object_funcs, open);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN" "" "types"
++        ;;
++
+         drm_connector_attach_hdr_output_metadata_property)
+             #
+             # Determine if the function

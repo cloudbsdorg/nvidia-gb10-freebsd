@@ -142,7 +142,9 @@ if [ "$rc" -eq 0 ] && [ -f "$TESTROOT/build/tree-a/nvidia/a.c" ] \
     && [ -f "$TESTROOT/build/tree-a/nvidia-modeset/nv_seat_watch.h" ] \
     && [ "$(grep -c '^src/gb10-seat/nv_seat_watch.h  [0-9a-f]*  nvidia-modeset/nv_seat_watch.h$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \
     && [ -f "$TESTROOT/build/tree-a/nvidia-drm/nv_drm_seat.h" ] \
+    && [ -f "$TESTROOT/build/tree-a/nvidia-drm/nv_drm_seat_scanout.h" ] \
     && [ "$(grep -c '^src/nvidia-drm-seat/nv_drm_seat.h  [0-9a-f]*  nvidia-drm/nv_drm_seat.h$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \
+    && [ "$(grep -c '^src/nvidia-drm-seat/nv_drm_seat_scanout.h  [0-9a-f]*  nvidia-drm/nv_drm_seat_scanout.h$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \
     && [ "$(grep -c '^src/gb10-version/nv_version_sysctl.c  [0-9a-f]*  nvidia/nv_version_sysctl.c$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \
     && [ "$(grep -c '^src/gb10-version/nv_version_sysctl.c  [0-9a-f]*  nvidia-modeset/nv_version_sysctl.c$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \
     && [ "$(grep -c '^src/gb10-version/nv_version_sysctl.h  [0-9a-f]*  nvidia/nv_version_sysctl.h$' "$TESTROOT/build/tree-a/.prepared")" -eq 1 ] \

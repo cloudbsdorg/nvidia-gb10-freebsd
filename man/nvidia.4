@@ -91,8 +91,9 @@ like the other nodes of the section
 the group decides who may open it.
 The seat check is on top of that: a user of the group who is not the seat
 owner and holds no grant may open the node and is still refused the display.
-The seat daemon opens the node, keeps the file open and stays the owner of
-the display.
+The seat daemon opens the node and keeps the file open, so that
+.Xr revoke 2
+reaches every holder; it holds no modeset ownership itself.
 It grants the display to the session user while a session runs, and revokes
 the grant when the session ends; opening the node is the group's business, taking
 the display is the grant's.
@@ -107,8 +108,7 @@ client that may not have the display cannot make the console owner give it
 up either.
 Before a session, between two sessions and after one, no user-space client
 may take the display (root, the seat daemon, always may; a caller inside a
-jail never does): it belongs to the seat daemon, or to the firmware
-console.
+jail never does): it belongs to the firmware console or is free.
 .Pp
 The credential is the one of the caller, not the one of the file.
 The seat daemon passes its open file to the session, and the session may pass
@@ -154,7 +154,7 @@ daemon reopens
 .Pa /dev/nvidia-modeset
 afterwards.
 The revoke operation of the ioctl ends the grant;
-it does not take the display from a client that already owns it,
+it does not take the display from a client of the modeset node that already owns it,
 which ends with its file.
 .Pp
 A refused grab looks like an owned display to the client.
@@ -201,9 +201,88 @@ User-space clients, whoever they are, receive zeros.
 .Pp
 The other commands of the node are gated by the modeset ownership, which
 needs the grant, or only read or touch the objects of the caller.
-This section covers the node
-.Pa /dev/nvidia-modeset
-and no other path to the display.
+.Ss "The DRM path"
+The native DRM module,
+.Nm nvidia-drm ,
+reaches the display as a kernel-space client of the modeset module, so the
+checks above cannot see the user behind a DRM request.
+The DRM module therefore asks the seat itself, about the calling thread, with
+the same rule: root, the granted user and a user of the granted group pass, a
+caller inside a jail never does (root in a jail included).
+A refusal is
+.Er EPERM
+and nothing changes; the module logs
+.Dq display write refused for uid N through DRM ,
+at most once a second for each kind of request.
+.Pp
+These requests on
+.Pa /dev/dri/card*
+change what the screen shows and need the seat:
+.Dv DRM_IOCTL_MODE_SETCRTC ,
+.Dv DRM_IOCTL_MODE_SETPLANE ,
+.Dv DRM_IOCTL_MODE_CURSOR ,
+.Dv DRM_IOCTL_MODE_CURSOR2 ,
+.Dv DRM_IOCTL_MODE_PAGE_FLIP ,
+.Dv DRM_IOCTL_MODE_ATOMIC
+(also with the test-only flag),
+.Dv DRM_IOCTL_MODE_SETPROPERTY ,
+.Dv DRM_IOCTL_MODE_OBJ_SETPROPERTY ,
+.Dv DRM_IOCTL_MODE_SETGAMMA
+and
+.Dv DRM_IOCTL_MODE_DIRTYFB ;
+so does
+.Dv DRM_IOCTL_MODE_GETCONNECTOR
+with a mode count of zero from the DRM master, which makes the driver probe the
+connector.
+Handing the display to another file is a delegation and needs the seat too:
+.Dv DRM_IOCTL_MODE_CREATE_LEASE ,
+.Dv DRM_IOCTL_NVIDIA_GRANT_PERMISSIONS
+and
+.Dv DRM_IOCTL_NVIDIA_REVOKE_PERMISSIONS .
+Becoming DRM master
+.Pq Dv DRM_IOCTL_SET_MASTER
+is not gated, and takes no display: a controller such as seatd or logind may
+issue it for a compositor.
+The first display write or delegation that the seat allows to the DRM master
+takes the modeset ownership, and the seat daemon holds none: the display is
+taken by the granted session's compositor, or by the root X server.
+Dropping master gives the display up only when the module took it.
+.Pp
+When the seat daemon revokes the grant, the module blanks the heads and
+releases the modeset ownership at once, so the firmware console or the next
+session can take the display.
+The old session keeps DRM master, and its next display write fails with
+.Er EPERM .
+The daemon revokes the old session before it grants the next, and a
+revoke and re-grant of the same user costs one black frame and a mode set.
+A grant that follows the active VT keeps a returning session able to draw.
+.Pp
+The picture of a session is protected as well.
+A buffer that an atomic update has shown is marked, and stays marked: reading
+it back, that is
+.Xr mmap 2
+of it, a PRIME export,
+.Dv DRM_IOCTL_NVIDIA_GEM_EXPORT_NVKMS_MEMORY ,
+.Dv DRM_IOCTL_NVIDIA_GEM_EXPORT_DMABUF_MEMORY ,
+and a handle to it
+.Pq Dv DRM_IOCTL_MODE_GETFB , DRM_IOCTL_GEM_OPEN
+needs the seat, and so does the CRC of a head,
+.Dv DRM_IOCTL_NVIDIA_GET_CRTC_CRC32
+and its second version, whatever buffer is held.
+Removing, with
+.Dv DRM_IOCTL_MODE_RMFB ,
+a framebuffer that shows such a buffer needs the seat too.
+A compositor of the granted session, a screen capture by the same user and
+the console handover of a granted compositor
+.Pq Dv DRM_IOCTL_MODE_GETFB2
+pass.
+A buffer that was only created, or only added as a framebuffer, is not marked:
+the render and dumb buffers of a user without the grant stay usable, so
+Vulkan and CUDA over ssh on the render node are untouched.
+The handle check needs a DRM core with the
+.Va open
+member of the GEM object functions; the build says whether it has one, and
+without it the other gates still hold.
 .Sh LINUX COMPATIBILITY
 Linux binaries (the Linux
 .Nm nvidia-smi ,
