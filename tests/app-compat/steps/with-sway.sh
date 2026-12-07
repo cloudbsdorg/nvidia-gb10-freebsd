@@ -31,6 +31,14 @@ runtime=${XDG_RUNTIME_DIR:-}
 log=$out/sway.log
 : > "$out/sway.conf" || exit "$EXIT_USAGE"
 
+# the compositor is told which card is the NVIDIA one: the node the runner was given, else the one that
+# find-drm-node.sh finds (never a fixed card0, never a PCI address)
+node=${APPC_DRM_NODE:-}
+if [ -z "$node" ]; then
+	node=$(sh "$(dirname "$0")/find-drm-node.sh") || { echo "with-sway.sh: no NVIDIA DRM node (see the message of find-drm-node.sh above)"; exit "$EXIT_NO_COMPOSITOR"; }
+fi
+WLR_DRM_DEVICES=$node
+export WLR_DRM_DEVICES
 # the proprietary driver is not on the compositor's list of supported GPUs; the flag says to go on
 sway --unsupported-gpu -c "$out/sway.conf" > "$log" 2>&1 &
 server=$!

@@ -61,7 +61,7 @@ expect_verdict() { # NAME WORD
 
 cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
 res() { # APP IDENTITY OUTCOME
-	printf '{"schema":"app-compat-result/1","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d","console":"restored","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
+	printf '{"schema":"app-compat-result/2","schema_version":"2.0","schema_version_major":2,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d","console":"restored","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
 	    "$(cellkey "$1" "$2")" "$3"
 }
 # the baseline: the current driver lets everybody do everything
@@ -153,6 +153,13 @@ res kms root missing >> "$W/d4.jsonl"
 res xorg session refused >> "$W/d4.jsonl"
 cmp_run d4 "$W/golden.jsonl" "$W/d4.jsonl"
 expect_rc "d: a regression and a missing cell together exit 1" "$(rc_of d4)" 1
+
+# a cell the baseline could not run (its program was missing) and that works now is new, not a regression
+golden | drop kms root > "$W/d5g.jsonl"
+res kms root missing >> "$W/d5g.jsonl"
+cmp_run d5 "$W/d5g.jsonl" "$W/golden.jsonl"
+expect_rc "d: a cell that was missing in the baseline and works now is new, exit 0" "$(rc_of d5)" 0
+expect_in "d: and is noted as new" "$W/d5.out" '^new: kms as root '
 
 # (e) refused input
 refuse() { # NAME PATTERN: the run file comes from stdin

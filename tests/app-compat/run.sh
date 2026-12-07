@@ -8,27 +8,33 @@
 # still work for the granted user and are refused cleanly for everyone else.
 #
 # Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
-#                                   [-t SECONDS] [-C COMMAND] [-r NAMES]
+#                                   [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE]
 #        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX]
 #   -u USER     a user of the video group that holds no seat grant (not root)
 #   -P PROBE    the program that grants and revokes the seat: PROBE grant UID, PROBE revoke (the
 #               display_write_probe of tests/seat-display-write-host); without it the session
 #               cells are errors, because nothing can grant
 #   -S STAGE    a directory of staged programs (the native CUDA files); it comes first on PATH
-#   -d NODE     the DRM node the rows use (default /dev/dri/card0; APPC_DRM_NODE in a row)
+#   -d NODE     the DRM node of the NVIDIA card, passed to the rows as APPC_DRM_NODE (default: steps/find-drm-node.sh
+#               picks it when a row needs it; no card is ever named by its PCI address)
 #   -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp)
 #   -m MATRIX   the matrix (default: matrix.tsv beside this script)
 #   -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
 #   -C COMMAND  restores the console after every program (default: vidcontrol -s 1 on the console;
 #               an empty value: do nothing, the cells say console none)
 #   -r NAMES    only these rows, comma separated (the others read not-run)
+#   -B          baseline mode, for a run on the stock driver (NVIDIA's own, loaded, no reboot): the run is
+#               recorded as DIR/baseline.jsonl and nothing is judged against the matrix (exit 0); a driver
+#               with no seat policy needs no -P, and the session cells run as the user without a grant
+#   -g BASELINE compare the run with a baseline (the baseline.jsonl of a -B run) with baseline.py: a change
+#               for the session user or root is a regression, for the ungranted user only a refusal is wanted
 #   -n          dry run: check which packages and programs are there, print the plan, run nothing;
 #               exit 0 when the matrix is sound, whatever is missing
-# Output: DIR/results.jsonl (one app-compat-result/1 line per cell, schema/app-compat-result-1.schema.json),
+# Output: DIR/results.jsonl (one app-compat-result/2 line per cell, schema/app-compat-result-2.schema.json),
 #   DIR/summary.json (summary.py --json), DIR/<row>.<identity>/ (the output of every program),
 #   and the table of summary.py on standard output.
 # Exit: the status of summary.py (0 every cell as expected, 1 an unexpected cell, 3 incomplete:
-#   something is missing), 2 on a usage or setup problem.
+#   something is missing), 2 on a usage or setup problem; with -g, 1 when baseline.py finds a regression too.
 #
 # The identities: ungranted (the user with no grant; display-changing and scanout-reading steps
 # must be refused: an error, not a crash, a hang or a black screen), session (the same user while
@@ -46,9 +52,9 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TAB=$(printf '\t')
 
 # the words of the result lines (summary.py and the schema carry the same ones)
-RESULT_SCHEMA=app-compat-result/1
-SCHEMA_VERSION=1.0
-SCHEMA_MAJOR=1
+RESULT_SCHEMA=app-compat-result/2
+SCHEMA_VERSION=2.0	# of the result lines
+SCHEMA_MAJOR=2
 SCHEMA_MINOR=0
 SCHEMA_PATCH=0
 OUTCOME_WORKS=works
@@ -80,10 +86,12 @@ SHOT_MIN_BYTES=64		# bytes that are not zero in a screenshot; fewer is a black f
 DETAIL_CHARS=200		# characters of a detail kept in a result line
 CONSOLE_VT=1			# the virtual terminal the console is restored to
 CONSOLE_TTY=/dev/console
-DEFAULT_DRM_NODE=/dev/dri/card0
 REFUSAL_WORDS='denied|not permitted|permission|refused|not allowed|forbidden|EPERM|EACCES'
 SYSCTL_GRANTED=hw.nvidiamodeset.seat_granted
 EXIT_SETUP=2
+UNKNOWN_VERSION=unknown		# the driver version when no source gives one
+SEAT_PRESENT=present		# the driver has the seat policy (hw.nvidiamodeset.seat_granted)
+SEAT_ABSENT=absent		# the stock driver: no seat policy
 
 die() { echo "run.sh: $*" >&2; exit "$EXIT_SETUP"; }
 
@@ -91,15 +99,17 @@ die() { echo "run.sh: $*" >&2; exit "$EXIT_SETUP"; }
 user=
 probe=
 stage=
-drm_node=$DEFAULT_DRM_NODE
+drm_node=
 out=
 matrix=$HERE/matrix.tsv
 timeout_s=$PROGRAM_TIMEOUT_SECONDS
 console_cmd=default
 rows_only=
 dry=0
-usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] | -n [-S STAGE] [-m MATRIX]"; }
-while getopts u:P:S:d:o:m:t:C:r:nh opt; do
+baseline_mode=0
+golden=
+usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX]"; }
+while getopts u:P:S:d:o:m:t:C:r:g:Bnh opt; do
 	case $opt in
 	u) user=$OPTARG ;;
 	P) probe=$OPTARG ;;
@@ -111,6 +121,8 @@ while getopts u:P:S:d:o:m:t:C:r:nh opt; do
 	C) console_cmd=$OPTARG ;;
 	r) rows_only=$OPTARG ;;
 	n) dry=1 ;;
+	B) baseline_mode=1 ;;
+	g) golden=$OPTARG ;;
 	h) awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0 ;;
 	*) usage ;;
 	esac
@@ -122,6 +134,8 @@ case $timeout_s in
 esac
 [ "$timeout_s" -le "$TIMEOUT_MAX_SECONDS" ] || die "-t must be at most $TIMEOUT_MAX_SECONDS seconds"
 [ -f "$matrix" ] || die "no matrix $matrix"
+[ "$baseline_mode" = 0 ] || [ -z "$golden" ] || die "-B records a baseline and -g compares with one: not both"
+[ -z "$golden" ] || [ -f "$golden" ] || die "no baseline $golden"
 [ -z "$stage" ] || [ -d "$stage" ] || die "-S $stage is not a directory"
 [ -z "$stage" ] || PATH=$stage:$PATH
 export PATH
@@ -154,6 +168,54 @@ have_program() { # NAME: found on PATH (which starts with the staged directory) 
 	[ -n "$stage" ] && [ -e "$stage/$1" ]
 }
 
+# ---- the host: which NVIDIA driver, which packages, which policy, nvidia-drm ----------------
+# The driver version is read from the integer sysctls of our driver when it has them, else from the version
+# string of the stock driver (hw.nvidia.version), else it is unknown.  Every result line records these facts.
+is_num() { # TEXT: whether TEXT is made of digits only
+	case $1 in '' | *[!0-9]*) return 1 ;; esac
+	return 0
+}
+dec() { # TEXT: the decimal value of a number without leading zeros (08 is 8, 0 is 0); expr exits 1 for a zero, so its status is not read
+	expr "$1" + 0 || :
+}
+host_facts() {
+	driver_version=$UNKNOWN_VERSION
+	driver_major=0
+	driver_minor=0
+	driver_patch=0
+	driver_available=0
+	_ma=$(sysctl -n hw.nvidia.version_major 2> /dev/null)
+	_mi=$(sysctl -n hw.nvidia.version_minor 2> /dev/null)
+	_pa=$(sysctl -n hw.nvidia.version_patch 2> /dev/null)
+	if is_num "$_ma" && is_num "$_mi" && is_num "$_pa"; then
+		driver_major=$(dec "$_ma")
+		driver_minor=$(dec "$_mi")
+		driver_patch=$(dec "$_pa")
+		driver_version=$driver_major.$driver_minor.$driver_patch
+		driver_available=1
+	else
+		_v=$(sysctl -n hw.nvidia.version 2> /dev/null | grep -o -E '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)
+		if [ -n "$_v" ]; then
+			driver_version=$_v
+			driver_major=$(dec "$(echo "$_v" | cut -d. -f1)")
+			driver_minor=$(dec "$(echo "$_v" | cut -d. -f2)")
+			_p=$(echo "$_v" | cut -d. -f3)
+			driver_patch=0
+			[ -z "$_p" ] || driver_patch=$(dec "$_p")
+			driver_available=1
+		fi
+	fi
+	driver_packages=
+	if command -v "$pkg_cmd" > /dev/null 2>&1; then
+		driver_packages=$("$pkg_cmd" query -g '%n-%v' 'nvidia*' 2> /dev/null | tr '\n' ' ' | sed 's/ *$//')
+	fi
+	seat_policy=$SEAT_ABSENT
+	sysctl -n "$SYSCTL_GRANTED" > /dev/null 2>&1 && seat_policy=$SEAT_PRESENT
+	drm_loaded=false
+	kldstat -q -m nvidia-drm > /dev/null 2>&1 && drm_loaded=true
+}
+host_facts
+
 # ---- the dry run -------------------------------------------------------------------------------
 dry_run() {
 	_missing_pkgs=
@@ -178,6 +240,10 @@ dry_run() {
 $rows
 EOF
 	echo "applications: $_count; hard timeout $timeout_s s per program (kill after $KILL_GRACE_SECONDS s more)"
+	echo "driver: $driver_version ($driver_major $driver_minor $driver_patch)"
+	echo "driver packages: ${driver_packages:-none}"
+	echo "seat policy: $seat_policy"
+	if [ "$drm_loaded" = true ]; then echo "nvidia-drm loaded: yes"; else echo "nvidia-drm loaded: no"; fi
 	echo "identities: $IDENTITY_UNGRANTED, then $IDENTITY_SESSION (the seat is granted through PROBE and revoked), then $IDENTITY_ROOT"
 	echo "missing packages:${_missing_pkgs:- none}"
 	echo "missing programs:${_missing_progs:- none}"
@@ -192,9 +258,15 @@ if [ "$hooks" = 0 ]; then
 	uid=$(id -u "$user" 2> /dev/null) || die "no user $user"
 	[ "$uid" -ne 0 ] || die "the user must not be root"
 	id -Gn "$user" | tr ' ' '\n' | grep -qx video || die "$user is not in the video group"
-	[ -c /dev/nvidia-modeset ] || die "no /dev/nvidia-modeset: the module is not loaded"
-	granted=$(sysctl -n "$SYSCTL_GRANTED" 2> /dev/null) || die "no $SYSCTL_GRANTED: the module has no seat policy"
-	[ "$granted" = 0 ] || die "a seat grant is in force: this run changes the grant, stop the seat first"
+	if [ "$baseline_mode" = 1 ]; then
+		[ -c /dev/nvidiactl ] || die "no /dev/nvidiactl: the NVIDIA driver is not loaded"
+	else
+		[ -c /dev/nvidia-modeset ] || die "no /dev/nvidia-modeset: the module is not loaded"
+		[ "$seat_policy" = "$SEAT_PRESENT" ] || die "no $SYSCTL_GRANTED: the module has no seat policy"
+	fi
+	if [ "$seat_policy" = "$SEAT_PRESENT" ]; then
+		[ "$(sysctl -n "$SYSCTL_GRANTED")" = 0 ] || die "a seat grant is in force: this run changes the grant, stop the seat first"
+	fi
 else
 	uid=$(id -u)
 fi
@@ -232,9 +304,10 @@ json_text() { # TEXT: printable, escaped, clipped to DETAIL_CHARS, for a JSON st
 }
 
 emit() { # APP IDENTITY OUTCOME STATUS SIGNAL SECONDS SIGNAL-VALUE DETAIL CONSOLE
-	printf '{"schema":"%s","schema_version":"%s","schema_version_major":%d,"schema_version_minor":%d,"schema_version_patch":%d,"app":"%s","identity":"%s","user":"%s","outcome":"%s","exit":%d,"signal":%d,"seconds":%d,"timeout_seconds":%d,"signal_value":"%s","detail":"%s","console":"%s"}\n' \
+	printf '{"schema":"%s","schema_version":"%s","schema_version_major":%d,"schema_version_minor":%d,"schema_version_patch":%d,"app":"%s","identity":"%s","user":"%s","outcome":"%s","exit":%d,"signal":%d,"seconds":%d,"timeout_seconds":%d,"signal_value":"%s","detail":"%s","console":"%s","driver_version":"%s","driver_version_major":%d,"driver_version_minor":%d,"driver_version_patch":%d,"driver_version_available":%d,"driver_packages":"%s","seat_policy":"%s","nvidia_drm_loaded":%s}\n' \
 	    "$RESULT_SCHEMA" "$SCHEMA_VERSION" "$SCHEMA_MAJOR" "$SCHEMA_MINOR" "$SCHEMA_PATCH" "$1" "$2" \
-	    "$(json_text "$cell_user")" "$3" "$4" "$5" "$6" "$timeout_s" "$(json_text "$7")" "$(json_text "$8")" "$9" >> "$results"
+	    "$(json_text "$cell_user")" "$3" "$4" "$5" "$6" "$timeout_s" "$(json_text "$7")" "$(json_text "$8")" "$9" "$(json_text "$driver_version")" "$driver_major" "$driver_minor" \
+	    "$driver_patch" "$driver_available" "$(json_text "$driver_packages")" "$seat_policy" "$drm_loaded" >> "$results"
 }
 
 # ---- the pass signal ----------------------------------------------------------------------------
@@ -368,7 +441,10 @@ EOF
 
 run_phase "$IDENTITY_UNGRANTED" "$user"
 
-if [ -z "$probe" ]; then
+if [ "$seat_policy" = "$SEAT_ABSENT" ] && [ "$baseline_mode" = 1 ]; then
+	# the stock driver has no seat policy: the session user is the user, and no grant is needed
+	run_phase "$IDENTITY_SESSION" "$user"
+elif [ -z "$probe" ]; then
 	run_phase "$IDENTITY_SESSION" "$user" "no -P PROBE: nothing can grant the seat to $user"
 else
 	# the flag comes first: a signal during the grant must still revoke it
@@ -392,9 +468,27 @@ if [ "$hooks" = 0 ] && [ -n "$probe" ]; then
 	fi
 fi
 
+cells=$(wc -l < "$results" | tr -d ' ')
+if [ "$baseline_mode" = 1 ]; then
+	cp "$results" "$out/baseline.jsonl" || die "cannot write $out/baseline.jsonl"
+	echo "baseline recorded: $out/baseline.jsonl ($cells cells)"
+	[ "$setup_rc" -eq 0 ] || exit "$setup_rc"
+	exit 0
+fi
 python3 -I "$HERE/summary.py" --matrix "$matrix" --json "$results" > "$out/summary.json"
 python3 -I "$HERE/summary.py" --matrix "$matrix" "$results"
 src=$?
+if [ -n "$golden" ]; then
+	echo "compared with the baseline $golden:"
+	python3 -I "$HERE/baseline.py" --json "$golden" "$results" > "$out/baseline-compare.json"
+	python3 -I "$HERE/baseline.py" "$golden" "$results"
+	brc=$?
+	[ "$brc" -ne 2 ] || setup_rc=$EXIT_SETUP
+	case $src:$brc in
+	1:* | *:1) src=1 ;;
+	3:* | *:3) src=3 ;;
+	esac
+fi
 echo "run: $out"
 [ "$setup_rc" -eq 0 ] || exit "$setup_rc"
 exit "$src"

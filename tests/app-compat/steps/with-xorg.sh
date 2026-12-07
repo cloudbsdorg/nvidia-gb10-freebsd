@@ -30,7 +30,25 @@ log=$out/Xorg.log
 display_file=$out/xdisplay
 : > "$display_file" || exit "$EXIT_USAGE"
 
-Xorg -displayfd 3 -noreset -ac -nolisten tcp -logfile "$log" 3> "$display_file" > "$out/xorg.out" 2>&1 &
+# the config names the nvidia driver and nothing else: Xorg takes the NVIDIA card whatever else is installed (an
+# Intel iGPU), and no PCI address is written, so the step holds on any board
+conf=$out/xorg.conf
+cat > "$conf" <<'EOC'
+Section "Device"
+	Identifier "nvidia"
+	Driver "nvidia"
+EndSection
+Section "Screen"
+	Identifier "screen"
+	Device "nvidia"
+EndSection
+Section "ServerLayout"
+	Identifier "layout"
+	Screen "screen"
+EndSection
+EOC
+
+Xorg -config "$conf" -displayfd 3 -noreset -ac -nolisten tcp -logfile "$log" 3> "$display_file" > "$out/xorg.out" 2>&1 &
 server=$!
 stop_server() {
 	kill "$server" 2> /dev/null || return 0

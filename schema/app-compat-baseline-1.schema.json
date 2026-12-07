@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:app-compat-baseline:1.0",
+  "version": "1.0",
+  "title": "A run of the application compatibility kit compared with its baseline, written by tests/app-compat/baseline.py --json",
+  "type": "object",
+  "required": ["schema", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "verdict", "counts", "changes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "app-compat-baseline/1"},
+    "schema_version": {"const": "1.0"},
+    "schema_version_major": {"const": 1},
+    "schema_version_minor": {"const": 0},
+    "schema_version_patch": {"const": 0},
+    "verdict": {"enum": ["pass", "fail", "incomplete"]},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["same", "expected-change", "regression", "new", "dropped", "missing"],
+      "properties": {
+        "same": {"type": "integer", "minimum": 0},
+        "expected-change": {"type": "integer", "minimum": 0},
+        "regression": {"type": "integer", "minimum": 0},
+        "new": {"type": "integer", "minimum": 0},
+        "dropped": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0}
+      }
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 0,
+      "items": {"$ref": "#/$defs/change"}
+    }
+  },
+  "$defs": {
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app", "identity", "baseline", "now", "state"],
+      "properties": {
+        "app": {"type": "string"},
+        "identity": {"enum": ["session", "ungranted", "root"]},
+        "baseline": {"type": "string"},
+        "now": {"type": "string"},
+        "state": {"enum": ["same", "expected-change", "regression", "new", "dropped", "missing"]}
+      }
+    }
+  }
+}

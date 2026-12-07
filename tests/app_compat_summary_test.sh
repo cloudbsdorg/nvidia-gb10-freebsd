@@ -21,7 +21,7 @@
 #   (h) the matrix check refuses: a row with the wrong number of fields, an unknown expected
 #       word, an unknown exercise, an unknown signal kind, a duplicate name, an empty field
 #   (i) the real matrix passes the check and covers the applications the work asks for
-#   (j) the result sample validates against schema/app-compat-result-1.schema.json, and both
+#   (j) the result sample validates against schema/app-compat-result-2.schema.json, and both
 #       schemas are registered in schema/samples.json with a fixture that exists
 #   (k) every file of the kit is at most 500 lines
 # Run: sh tests/app_compat_summary_test.sh   (no root; scratch under TMPDIR or tmp/)
@@ -61,8 +61,8 @@ cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
 
 # res APP IDENTITY OUTCOME [CONSOLE] [SCHEMA]: one result line
 res() {
-	printf '{"schema":"%s","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
-	    "${5:-app-compat-result/1}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
+	printf '{"schema":"%s","schema_version":"2.0","schema_version_major":2,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
+	    "${5:-app-compat-result/2}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
 }
 
 # the cells the fixture matrix expects, read from its own columns (n/a is skipped)
@@ -159,13 +159,13 @@ res xorg session melted | bad_input f-outcome 'unknown outcome .melted'
 res nosuchapp session works | bad_input f-app 'application .nosuchapp. is not in the matrix'
 res xorg wizard works | bad_input f-identity 'unknown identity .wizard'
 { res xorg session works; res xorg session works; } | bad_input f-dup 'duplicate result'
-res xorg session works restored wrong/1 | bad_input f-schema 'schema must be app-compat-result/1'
+res xorg session works restored wrong/1 | bad_input f-schema 'schema must be app-compat-result/2'
 res xorg session works | sed 's/"user":"u",//' | bad_input f-field 'field user is missing'
 res xorg session works | sed 's/"exit":0/"exit":"zero"/' | bad_input f-type 'field exit is missing or not an integer'
-res xorg session works restored | sed 's/"schema_version_major":1/"schema_version_major":2/' | bad_input f-major 'schema_version_major must be 1'
+res xorg session works restored | sed 's/"schema_version_major":2/"schema_version_major":1/' | bad_input f-major 'schema_version_major must be 2'
 res xorg session works | sed 's/"timeout_seconds":60/"timeout_seconds":0/' | bad_input f-range 'field timeout_seconds must be at least 1'
 res xorg session works | sed 's/"seconds":1,/"seconds":-5,/' | bad_input f-negative 'field seconds must be at least 0'
-res xorg session works | sed 's/"schema_version_major":1/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 1'
+res xorg session works | sed 's/"schema_version_major":2/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 2'
 res xorg session works | sed 's/"schema_version_minor":0/"schema_version_minor":"x"/' | bad_input f-minor 'schema_version_minor must be 0'
 res xorg session works | sed 's/"driver_version":"580.119.02",//' | bad_input f-nodrv 'field driver_version is missing'
 res xorg session works | sed 's/"driver_version_major":580/"driver_version_major":-1/' | bad_input f-drvneg 'field driver_version_major must be at least 0'
@@ -251,18 +251,18 @@ done
 
 # (j) schemas and samples
 good > "$W/j.jsonl"
-if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-1.schema.json" "$W/j.jsonl" > "$W/j.v" 2>&1; then
-	ok "j: result lines validate against app-compat-result-1.schema.json"
+if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-2.schema.json" "$W/j.jsonl" > "$W/j.v" 2>&1; then
+	ok "j: result lines validate against app-compat-result-2.schema.json"
 else
 	bad "j: result lines do not validate: $(head -3 "$W/j.v" | tr '\n' ' ')"
 fi
 res xorg session melted > "$W/j-bad.jsonl"
-if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-1.schema.json" "$W/j-bad.jsonl" > "$W/j-bad.v" 2>&1; then
+if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-2.schema.json" "$W/j-bad.jsonl" > "$W/j-bad.v" 2>&1; then
 	bad "j: an unknown outcome validates"
 else
 	ok "j: an unknown outcome is refused by the result schema"
 fi
-for s in app-compat-result-1 app-compat-summary-1; do
+for s in app-compat-result-2 app-compat-summary-1; do
 	if python3 -I - "$REPO" "$s" <<'PYEOF'
 import json, os, sys
 repo, name = sys.argv[1:3]
@@ -279,7 +279,7 @@ import importlib.util, json, os, sys
 spec = importlib.util.spec_from_file_location("summary", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-res = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-result-1.schema.json")))["properties"]
+res = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-result-2.schema.json")))["properties"]
 summ = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-summary-1.schema.json")))
 cell = summ["$defs"]["cell"]["properties"]
 unexp = summ["properties"]["unexpected"]["items"]["properties"]
@@ -297,9 +297,11 @@ assert tuple(unexp["identity"]["enum"]) == m.IDENTITIES
 assert tuple(summ["properties"]["counts"]["required"]) == m.STATES
 assert tuple(summ["properties"]["verdict"]["enum"]) == (m.VERDICT_PASS, m.VERDICT_FAIL, m.VERDICT_INCOMPLETE)
 assert res["schema"]["const"] == m.RESULT_SCHEMA and summ["properties"]["schema"]["const"] == m.SUMMARY_SCHEMA
-for doc in (res, summ["properties"]):
-    assert (doc["schema_version"]["const"], doc["schema_version_major"]["const"], doc["schema_version_minor"]["const"],
-            doc["schema_version_patch"]["const"]) == (m.SCHEMA_VERSION, m.SCHEMA_MAJOR, m.SCHEMA_MINOR, m.SCHEMA_PATCH)
+assert (res["schema_version"]["const"], res["schema_version_major"]["const"], res["schema_version_minor"]["const"],
+        res["schema_version_patch"]["const"]) == (m.RESULT_SCHEMA_VERSION, m.RESULT_SCHEMA_MAJOR, m.RESULT_SCHEMA_MINOR, m.SCHEMA_PATCH)
+sp = summ["properties"]
+assert (sp["schema_version"]["const"], sp["schema_version_major"]["const"], sp["schema_version_minor"]["const"],
+        sp["schema_version_patch"]["const"]) == (m.SCHEMA_VERSION, m.SCHEMA_MAJOR, m.SCHEMA_MINOR, m.SCHEMA_PATCH)
 PYEOF
 then ok "j: the enums and versions of both schemas are the vocabulary of summary.py"; else bad "j: a schema and summary.py disagree on the vocabulary"; fi
 

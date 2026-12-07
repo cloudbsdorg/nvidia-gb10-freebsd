@@ -34,7 +34,7 @@ REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 KIT=$REPO/tests/app-compat
 RUN=$KIT/run.sh
 VALIDATE=$REPO/tests/libnvrm/schema_validate.py
-RESULT_SCHEMA=$REPO/schema/app-compat-result-1.schema.json
+RESULT_SCHEMA=$REPO/schema/app-compat-result-2.schema.json
 TAB=$(printf '\t')
 SHORT_TIMEOUT=2
 
@@ -81,9 +81,9 @@ fake fk-shot-black 'printf "P6\n2 2\n255\n" > "$APPC_OUT/s.ppm"; dd if=/dev/zero
 fake fk-mark 'echo ran >> "$FK_MARK"'
 # the host facts the runner reads: sysctl (the driver version and the seat policy) and kldstat (nvidia-drm)
 fake sysctl 'case $2 in
-hw.nvidia.version) [ -n "$FK_NO_VERSION" ] && exit 1; echo "NVIDIA UNIX x86_64 Kernel Module  580.119.02  Wed Oct  1 00:00:00 UTC 2026" ;;
+hw.nvidia.version) [ -n "$FK_NO_VERSION" ] && exit 1; echo "NVIDIA UNIX x86_64 Kernel Module  ${FK_VERSION:-580.119.02}  Wed Oct  1 00:00:00 UTC 2026" ;;
 hw.nvidia.version_major) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 600 ;;
-hw.nvidia.version_minor) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 7 ;;
+hw.nvidia.version_minor) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo ${FK_OUR_MINOR:-7} ;;
 hw.nvidia.version_patch) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 3 ;;
 hw.nvidiamodeset.seat_granted) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 0 ;;
 *) exit 1 ;;
@@ -200,6 +200,13 @@ expect_in "a: nvidia-drm loaded is recorded" "$W/hf1/results.jsonl" '"nvidia_drm
 expect_in "a: our driver's version comes from its integer sysctls" "$W/hf1/results.jsonl" '"driver_version":"600.7.3","driver_version_major":600,"driver_version_minor":7,"driver_version_patch":3'
 expect_in "a: our driver has a seat policy" "$W/hf1/results.jsonl" '"seat_policy":"present"'
 ( export FK_NO_VERSION=1; run_it hf2 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+# a zero part is a number, not a missing one
+( export FK_VERSION=535.104.0; run_it hf3 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+expect_in "a: a version whose patch is 0 keeps its parts" "$W/hf3/results.jsonl" '"driver_version":"535.104.0","driver_version_major":535,"driver_version_minor":104,"driver_version_patch":0,"driver_version_available":1'
+( export FK_VERSION=570.0.3; run_it hf4 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+expect_in "a: a version whose minor is 0 keeps its parts" "$W/hf4/results.jsonl" '"driver_version":"570.0.3","driver_version_major":570,"driver_version_minor":0,"driver_version_patch":3'
+( export FK_OUR_DRIVER=1 FK_OUR_MINOR=0; run_it hf5 "$W/hostfacts.tsv" -P "$W/probe" -C '' )
+expect_in "a: our driver with a minor of 0 still reads its integer sysctls" "$W/hf5/results.jsonl" '"driver_version":"600.0.3","driver_version_major":600,"driver_version_minor":0,"driver_version_patch":3'
 expect_in "a: an unreadable version is unavailable, with zero parts" "$W/hf2/results.jsonl" '"driver_version":"unknown","driver_version_major":0,"driver_version_minor":0,"driver_version_patch":0,"driver_version_available":0'
 if [ "$(field_of a gated session exit)" = 0 ] && [ "$(field_of a gated ungranted exit)" = 1 ]; then ok "a: the exit status is recorded"; else bad "a: the exit status is not recorded"; fi
 
@@ -217,8 +224,8 @@ assert set(words("IDENTITY").values()) == set(m.IDENTITIES), words("IDENTITY")
 assert {v for k, v in words("CONSOLE").items() if k not in ("CONSOLE_VT", "CONSOLE_TTY")} == set(m.CONSOLE_STATES)
 assert words("EXPECT")["EXPECT_NA"] == m.EXPECT_NA
 one = {k: v for k, v in re.findall(r"^([A-Z_]+)=(\S+)", text, re.M)}
-assert one["RESULT_SCHEMA"] == m.RESULT_SCHEMA and one["SCHEMA_VERSION"] == m.SCHEMA_VERSION
-assert (int(one["SCHEMA_MAJOR"]), int(one["SCHEMA_MINOR"]), int(one["SCHEMA_PATCH"])) == (m.SCHEMA_MAJOR, m.SCHEMA_MINOR, m.SCHEMA_PATCH)
+assert one["RESULT_SCHEMA"] == m.RESULT_SCHEMA and one["SCHEMA_VERSION"] == m.RESULT_SCHEMA_VERSION
+assert (int(one["SCHEMA_MAJOR"]), int(one["SCHEMA_MINOR"]), int(one["SCHEMA_PATCH"])) == (m.RESULT_SCHEMA_MAJOR, m.RESULT_SCHEMA_MINOR, m.SCHEMA_PATCH)
 PYEOF
 then ok "a: the outcome, identity and console words and the schema version of run.sh are those of summary.py"; else bad "a: run.sh and summary.py disagree on the vocabulary"; fi
 

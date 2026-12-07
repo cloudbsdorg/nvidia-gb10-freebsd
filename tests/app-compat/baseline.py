@@ -1,0 +1,165 @@
+#!/usr/local/bin/python3 -I
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+"""
+baseline.py - compare a run of the application compatibility kit with a baseline.
+
+usage: baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
+       baseline.py --help
+  BASELINE.jsonl  the results.jsonl of a run on the current driver, before any display gating: what the
+                  applications do today (written by run.sh -B as baseline.jsonl)
+  RESULTS.jsonl   the results.jsonl of the run to judge
+  --json          print one app-compat-baseline/1 object (schema/app-compat-baseline-1.schema.json)
+                  instead of the table; the exit status is the same
+
+The driver must keep behaving as it does today for the session user and for root, so every change of
+the outcome of such a cell is a regression.  For the ungranted user the one change that is wanted is a
+refusal; any other change is a regression too.  A cell is:
+  same             the outcome is the baseline's
+  expected-change  an ungranted cell that now reads refused
+  regression       any other change (a crash or a hang included, and a refusal that went away)
+  new              the run has the cell and the baseline does not (or the baseline could not run it): noted, not judged
+  dropped          the baseline has the cell and the run has no line for it
+  missing          the program or package is not on the host now: nothing can be said
+Verdict: fail when any cell is a regression, incomplete when none is but some are dropped or missing,
+pass otherwise.  Exit: 0 pass, 1 fail, 3 incomplete, 2 unreadable input or usage.
+"""
+
+import importlib.util
+import json
+import os
+import sys
+
+BASELINE_SCHEMA = "app-compat-baseline/1"
+SCHEMA_VERSION = "1.0"
+SCHEMA_MAJOR, SCHEMA_MINOR, SCHEMA_PATCH = 1, 0, 0
+EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
+USAGE_LINE = "usage: baseline.py [--json] BASELINE.jsonl RESULTS.jsonl | --help"
+
+STATE_SAME, STATE_EXPECTED_CHANGE, STATE_REGRESSION = "same", "expected-change", "regression"
+STATE_NEW, STATE_DROPPED, STATE_MISSING = "new", "dropped", "missing"
+STATES = (STATE_SAME, STATE_EXPECTED_CHANGE, STATE_REGRESSION, STATE_NEW, STATE_DROPPED, STATE_MISSING)
+VERDICT_PASS, VERDICT_FAIL, VERDICT_INCOMPLETE = "pass", "fail", "incomplete"
+IDENTITY_UNGRANTED = "ungranted"
+OUTCOME_REFUSED, OUTCOME_MISSING = "refused", "missing"
+NO_OUTCOME = "-"
+NAME_WIDTH = 18
+CELL_WIDTH = 22
+
+
+def load_summary():
+    """The summary module beside this file: the one reader of result lines."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "summary.py")
+    spec = importlib.util.spec_from_file_location("summary", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def judge(identity, old, new):
+    """The state of one cell from the baseline outcome and the new one (either may be None)."""
+    if old is None or (old == OUTCOME_MISSING and new != OUTCOME_MISSING):
+        # the baseline could not run it (no program then): nothing to compare with, whatever it does now
+        return STATE_NEW
+    if new is None:
+        return STATE_DROPPED
+    if new == OUTCOME_MISSING and old != OUTCOME_MISSING:
+        return STATE_MISSING
+    if new == old:
+        return STATE_SAME
+    if identity == IDENTITY_UNGRANTED and new == OUTCOME_REFUSED:
+        return STATE_EXPECTED_CHANGE
+    return STATE_REGRESSION
+
+
+def compare(summary, golden, run):
+    """The comparison document from two {(app, identity): result} maps."""
+    apps = []
+    for app, _ in list(golden) + list(run):
+        if app not in apps:
+            apps.append(app)
+    counts = dict.fromkeys(STATES, 0)
+    changes, rows = [], []
+    for app in apps:
+        cells = {}
+        for ident in summary.IDENTITIES:
+            old = golden.get((app, ident))
+            new = run.get((app, ident))
+            if old is None and new is None:
+                continue
+            state = judge(ident, old["outcome"] if old else None, new["outcome"] if new else None)
+            counts[state] += 1
+            cell = {"baseline": old["outcome"] if old else NO_OUTCOME, "now": new["outcome"] if new else NO_OUTCOME,
+                    "state": state}
+            cells[ident] = cell
+            if state != STATE_SAME:
+                changes.append(dict(app=app, identity=ident, **cell))
+        rows.append((app, cells))
+    if counts[STATE_REGRESSION]:
+        verdict = VERDICT_FAIL
+    elif counts[STATE_DROPPED] or counts[STATE_MISSING]:
+        verdict = VERDICT_INCOMPLETE
+    else:
+        verdict = VERDICT_PASS
+    return {"schema": BASELINE_SCHEMA, "schema_version": SCHEMA_VERSION, "schema_version_major": SCHEMA_MAJOR,
+            "schema_version_minor": SCHEMA_MINOR, "schema_version_patch": SCHEMA_PATCH, "verdict": verdict,
+            "counts": counts, "changes": changes}, rows
+
+
+def cell_text(cell):
+    if cell is None:
+        return ""
+    state = cell["state"]
+    if state == STATE_SAME:
+        return cell["now"]
+    if state in (STATE_NEW, STATE_DROPPED, STATE_MISSING):
+        return "%s %s" % (state, cell["now"] if state != STATE_DROPPED else cell["baseline"])
+    mark = "~" if state == STATE_EXPECTED_CHANGE else "!!"
+    return "%s>%s %s" % (cell["baseline"], cell["now"], mark)
+
+
+def table(doc, rows):
+    """The text: a table of the cells, the changes one to a line, the counts, the verdict word."""
+    lines = ["%-*s%-*s%-*s%s" % (NAME_WIDTH, "application", CELL_WIDTH, "session", CELL_WIDTH, "ungranted", "root"),
+             "(baseline>now: ~ = a wanted refusal, !! = a regression)"]
+    for app, cells in rows:
+        texts = [cell_text(cells.get(i)) for i in ("session", "ungranted", "root")]
+        lines.append("%-*s%-*s%-*s%s" % (NAME_WIDTH, app, CELL_WIDTH, texts[0], CELL_WIDTH, texts[1], texts[2]))
+    for c in doc["changes"]:
+        if c["state"] == STATE_REGRESSION:
+            lines.append("regression: %s as %s: %s -> %s" % (c["app"], c["identity"], c["baseline"], c["now"]))
+        elif c["state"] == STATE_EXPECTED_CHANGE:
+            lines.append("changed (expected): %s as %s: %s -> %s" % (c["app"], c["identity"], c["baseline"], c["now"]))
+        else:
+            lines.append("%s: %s as %s (%s -> %s)" % (c["state"], c["app"], c["identity"], c["baseline"], c["now"]))
+    n = doc["counts"]
+    lines.append("cells: %d same, %d expected-change, %d regression, %d new, %d dropped, %d missing"
+                 % tuple(n[s] for s in STATES))
+    lines.append(doc["verdict"].upper())
+    return "\n".join(lines)
+
+
+def main(argv):
+    args = list(argv[1:])
+    if args in (["--help"], ["-h"]):
+        print(__doc__.strip("\n"))
+        return EXIT_PASS
+    as_json = "--json" in args
+    paths = [a for a in args if a != "--json"]
+    if len(paths) != 2 or any(a.startswith("-") for a in paths):
+        print(USAGE_LINE, file=sys.stderr)
+        return EXIT_USAGE
+    summary = load_summary()
+    try:
+        golden = summary.parse_results(paths[0], None)
+        run = summary.parse_results(paths[1], None)
+    except summary.InputError as e:
+        print("baseline.py: %s" % e, file=sys.stderr)
+        return EXIT_USAGE
+    doc, rows = compare(summary, golden, run)
+    print(json.dumps(doc, sort_keys=True, separators=(",", ":")) if as_json else table(doc, rows))
+    return {VERDICT_PASS: EXIT_PASS, VERDICT_FAIL: EXIT_FAIL, VERDICT_INCOMPLETE: EXIT_INCOMPLETE}[doc["verdict"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

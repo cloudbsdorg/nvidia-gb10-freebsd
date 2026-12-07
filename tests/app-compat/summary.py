@@ -8,7 +8,7 @@ every application and every identity, whether the result is the one the matrix e
 usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl
        summary.py --check-matrix FILE
        summary.py --help
-  RESULTS.jsonl  one app-compat-result/1 object per line (schema/app-compat-result-1.schema.json),
+  RESULTS.jsonl  one app-compat-result/2 object per line (schema/app-compat-result-2.schema.json),
                  written by tests/app-compat/run.sh
   --matrix FILE  the matrix (default: matrix.tsv beside this script)
   --json         print one app-compat-summary/1 object (schema/app-compat-summary-1.schema.json)
@@ -36,10 +36,14 @@ import json
 import os
 import sys
 
-RESULT_SCHEMA = "app-compat-result/1"
+RESULT_SCHEMA = "app-compat-result/2"
 SUMMARY_SCHEMA = "app-compat-summary/1"
 SCHEMA_VERSION = "1.0"
 SCHEMA_MAJOR, SCHEMA_MINOR, SCHEMA_PATCH = 1, 0, 0
+# the result lines are version 2.0: 2 added the driver, seat policy and nvidia-drm fields as required
+RESULT_SCHEMA_VERSION = "2.0"
+RESULT_SCHEMA_MAJOR = 2
+RESULT_SCHEMA_MINOR = 0
 
 EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
 USAGE_LINE = "usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl | --check-matrix FILE | --help"
@@ -74,9 +78,16 @@ NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-"
 FRAMES_ARG_PARTS = 2
 
 # the integer fields of a result line and the least each may be (the schema says the same)
-RESULT_INT_MIN = {"exit": -1, "signal": 0, "seconds": 0, "timeout_seconds": 1}
-RESULT_ZERO_PARTS = ("schema_version_minor", "schema_version_patch")
-RESULT_STRINGS = ("app", "identity", "user", "outcome", "signal_value", "detail", "console")
+RESULT_INT_MIN = {"exit": -1, "signal": 0, "seconds": 0, "timeout_seconds": 1, "driver_version_major": 0,
+                  "driver_version_minor": 0, "driver_version_patch": 0}
+RESULT_FIXED_PARTS = {"schema_version_minor": RESULT_SCHEMA_MINOR, "schema_version_patch": SCHEMA_PATCH}
+RESULT_STRINGS = ("app", "identity", "user", "outcome", "signal_value", "detail", "console", "driver_version",
+                  "driver_packages", "seat_policy")
+# whether the driver has the seat policy (our driver) or not (NVIDIA's stock driver)
+SEAT_PRESENT, SEAT_ABSENT = "present", "absent"
+SEAT_POLICIES = (SEAT_PRESENT, SEAT_ABSENT)
+# driver_version_available says whether the version could be read: 0 or 1
+AVAILABLE_VALUES = (0, 1)
 CELL_WIDTH = 17
 NAME_WIDTH = 18
 CLIP = 100
@@ -168,21 +179,27 @@ def check_result(where, rec, known):
             raise InputError("%s: field %s is missing or not an integer" % (where, key))
         if rec[key] < least:
             raise InputError("%s: field %s must be at least %d, got %d" % (where, key, least, rec[key]))
-    if type(rec.get("schema_version_major")) is not int or rec["schema_version_major"] != SCHEMA_MAJOR:
-        raise InputError("%s: schema_version_major must be %d, got %r" % (where, SCHEMA_MAJOR,
+    if type(rec.get("schema_version_major")) is not int or rec["schema_version_major"] != RESULT_SCHEMA_MAJOR:
+        raise InputError("%s: schema_version_major must be %d, got %r" % (where, RESULT_SCHEMA_MAJOR,
                                                                           rec.get("schema_version_major")))
-    for key in RESULT_ZERO_PARTS:
-        if type(rec.get(key)) is not int or rec[key] != 0:
-            raise InputError("%s: %s must be 0, got %r" % (where, key, rec.get(key)))
-    for key, words in (("outcome", OUTCOMES), ("identity", IDENTITIES), ("console", CONSOLE_STATES)):
+    for key, want in RESULT_FIXED_PARTS.items():
+        if type(rec.get(key)) is not int or rec[key] != want:
+            raise InputError("%s: %s must be %d, got %r" % (where, key, want, rec.get(key)))
+    if type(rec.get("driver_version_available")) is not int or rec["driver_version_available"] not in AVAILABLE_VALUES:
+        raise InputError("%s: driver_version_available must be 0 or 1, got %r" % (where, rec.get("driver_version_available")))
+    if type(rec.get("nvidia_drm_loaded")) is not bool:
+        raise InputError("%s: field nvidia_drm_loaded is missing or not a boolean" % where)
+    for key, words in (("outcome", OUTCOMES), ("identity", IDENTITIES), ("console", CONSOLE_STATES),
+                       ("seat_policy", SEAT_POLICIES)):
         if rec[key] not in words:
             raise InputError("%s: unknown %s '%s' (known: %s)" % (where, key, rec[key], " ".join(words)))
-    if rec["app"] not in known:
+    if known is not None and rec["app"] not in known:
         raise InputError("%s: application '%s' is not in the matrix" % (where, rec["app"]))
 
 
 def parse_results(path, known):
-    """{(app, identity): result}; InputError names the line that is wrong."""
+    """{(app, identity): result}; known is the set of application names the matrix has, or None for any.
+    InputError names the line that is wrong."""
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
