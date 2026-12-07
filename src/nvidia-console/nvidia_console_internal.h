@@ -26,6 +26,7 @@
 #include <dev/pci/pcireg.h>
 #include <dev/pci/pcivar.h>
 #include <nvkms-kapi.h>
+#include "nvidia_console_lost.h"
 #include "nvidia_console_memattr.h"
 #include "nvidia_console_policy.h"
 #include "vt_share.h"
@@ -65,8 +66,7 @@ struct nvc_gpu {
 	nv_gpu_info_t info;
 	struct NvKmsKapiDeviceResourcesInfo resources;
 	struct nvc_head heads[NVKMS_KAPI_MAX_HEADS];
-	int lost_rescan;		/* a rescan was refused, skipped or deferred */
-	int lost_reclaim;		/* a reclaim was refused or skipped */
+	struct ncp_lost lost;		/* the owed work and its flags */
 	int owns;
 	int console_owner;
 	struct mtx heads_lock;		/* guards the head slots against yield */
@@ -114,6 +114,7 @@ void nvc_event_callback(const struct NvKmsKapiEvent *event);
 void nvc_yield(void *arg);
 void nvc_reclaim(void *arg);
 extern const struct ncp_slot_ops nvc_slot_ops;
+extern const struct ncp_lost_ops nvc_lost_ops;
 void nvc_probe_task_fn(void *context, int pending);
 void nvc_rescan_task_fn(void *context, int pending);
 void nvc_reclaim_task_fn(void *context, int pending);

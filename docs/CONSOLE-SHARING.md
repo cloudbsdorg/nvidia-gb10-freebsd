@@ -316,6 +316,14 @@ free. No private call between the two modules is needed.
   `releaseOwnership` (NVKMS's own console restore then runs, so the firmware console comes
   back on that GPU when there was one), `freeDevice`. A failure at any step is logged and the
   remaining steps still run; the module unloads.
+- A refused `nvidia_console` unload (a head could not be retired or turned off) leaves the
+  module loaded: the unload gate reopens and the work that was lost is offered to the gate
+  again. The work stays owed until the gate takes it, so a later refusal offers it again. A
+  lost display event is rescanned; while a client owns NVKMS the rescan waits for the reclaim
+  that follows the client's release. A lost reclaim is run again while a client owns NVKMS (it
+  takes the display back from that client); while no client owns NVKMS it stays owed. Release
+  the client that owns NVKMS (or turn the head off) and retry the unload: the work that was
+  lost is offered to the gate again.
 - `nvidia_modeset` cannot unload under it (the `MODULE_DEPEND` reference).
 - `vt_share` unload: refused (`EBUSY`) while a provider output is registered; otherwise it
   calls `vt_deallocate()` so vt goes back to its previous backend, unmaps the firmware output

@@ -63,6 +63,21 @@ At unload, the module drains its tasks, unregisters its outputs, clears the
 console-owner callbacks, turns its heads off, destroys the surfaces, unmaps
 and frees their memory, releases NVKMS ownership, and frees the KAPI devices.
 Unload is refused during a panic or while ddb is active.
+.Pp
+When an unload is refused because a head could not be retired or turned off,
+the module stays loaded, the unload gate reopens and the work that was lost
+is offered to the gate again:
+the work stays owed until the gate takes it, so a later refusal offers it
+again.
+A lost display event is rescanned;
+while a client owns NVKMS the rescan waits for the reclaim that follows the
+client's release.
+A lost reclaim is run again while a client owns NVKMS, because it takes the
+display back from that client;
+while no client owns NVKMS it stays owed.
+Release the client that owns NVKMS (or turn the head off) and retry the
+unload:
+the work that was lost is offered to the gate again.
 .Sh LOADER TUNABLES
 These values are read when the module loads.
 .Bl -tag -width "hw.nvidia_console.enable"

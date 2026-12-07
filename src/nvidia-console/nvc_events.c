@@ -34,6 +34,76 @@ const struct vsc_gate_ops nvc_gate_ops = {
 	.enqueue = nvc_gate_enqueue
 };
 
+/* The gate takes the work: 0 when it was queued, ESHUTDOWN when it was refused. */
+static int
+nvc_gate_submit_work(void *ctx, void *work)
+{
+
+	return (vsc_gate_submit((struct vsc_gate *)ctx, work));
+}
+
+/*
+ * The work a GPU owes.  The flags are atomic: the NVKMS callback sets them
+ * without the lock the replay reads them under.
+ */
+static int
+nvc_lost_peek(void *ctx, enum ncp_lost_kind kind)
+{
+	struct ncp_lost *lost = ctx;
+
+	return (atomic_load_acq_int(&lost->flags[kind]) != 0);
+}
+
+static int
+nvc_lost_take(void *ctx, enum ncp_lost_kind kind)
+{
+	struct ncp_lost *lost = ctx;
+
+	return (atomic_cmpset_int(&lost->flags[kind], 1, 0));
+}
+
+static void
+nvc_lost_owe(void *ctx, enum ncp_lost_kind kind)
+{
+	struct ncp_lost *lost = ctx;
+
+	atomic_store_rel_int(&lost->flags[kind], 1);
+}
+
+const struct ncp_lost_ops nvc_lost_ops = {
+	.peek = nvc_lost_peek,
+	.take = nvc_lost_take,
+	.owe = nvc_lost_owe
+};
+
+/* The words for the work a GPU owes. */
+static const char *
+nvc_lost_words(enum ncp_lost_kind kind)
+{
+
+	switch (kind) {
+	case NCP_LOST_RESCAN:
+		return ("a display rescan");
+	case NCP_LOST_RECLAIM:
+		return ("a reclaim");
+	default:
+		return ("work");
+	}
+}
+
+/*
+ * The work stays owed: say so, and say what clears it.  The admin whose
+ * second monitor never came back reads this line, so it names the work and
+ * the condition, not only the fact.
+ */
+static void
+nvc_lost_report(struct nvc_gpu *gpu, enum ncp_lost_kind kind, const char *why)
+{
+
+	printf("nvidia_console: GPU %u still owes %s; %s\n",
+	    (unsigned int)gpu->info.gpu_id, nvc_lost_words(kind), why);
+}
+
 void
 nvc_enum_callback(const struct NvKmsKapiGpuInfo *info)
 {
@@ -54,7 +124,7 @@ nvc_event_callback(const struct NvKmsKapiEvent *event)
 		return;
 	gpu = event->privateData;
 	if (gpu != NULL && vsc_gate_submit(&nvc_gate, &gpu->rescan_task) != 0)
-		atomic_store_rel_int(&gpu->lost_rescan, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RESCAN);
 }
 
 void
@@ -76,7 +146,7 @@ nvc_reclaim(void *arg)
 
 	gpu = arg;
 	if (vsc_gate_submit(&nvc_gate, &gpu->reclaim_task) != 0)
-		atomic_store_rel_int(&gpu->lost_reclaim, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RECLAIM);
 }
 
 static void
@@ -169,12 +239,19 @@ nvc_rescan_task_fn(void *context, int pending)
 	gpu = context;
 	(void)pending;
 	if (vsc_gate_closed(&nvc_gate)) {
-		atomic_store_rel_int(&gpu->lost_rescan, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RESCAN);
+		nvc_lost_report(gpu, NCP_LOST_RESCAN,
+		    "the unload gate is closed, so the work stays owed and is "
+		    "offered again at the next refused unload");
 		return;
 	}
 	sx_xlock(&nvc_lock);
 	if (vsc_gate_closed(&nvc_gate)) {
-		atomic_store_rel_int(&gpu->lost_rescan, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RESCAN);
+		nvc_lost_report(gpu, NCP_LOST_RESCAN,
+		    "the unload gate closed while the rescan waited for the "
+		    "lock, so the work stays owed and is offered again at the "
+		    "next refused unload");
 	} else {
 		switch (ncp_rescan_plan(gpu->device != NULL,
 		    gpu->pci_dev != NULL, nvc_yielded(gpu))) {
@@ -189,7 +266,10 @@ nvc_rescan_task_fn(void *context, int pending)
 			break;
 		case NCP_RESCAN_DEFER:
 			/* A client owns NVKMS: the reclaim task rescans. */
-			atomic_store_rel_int(&gpu->lost_rescan, 1);
+			ncp_lost_note(&gpu->lost, NCP_LOST_RESCAN);
+			nvc_lost_report(gpu, NCP_LOST_RESCAN,
+			    "a client owns NVKMS, so the rescan waits for the "
+			    "reclaim that follows the client's release");
 			break;
 		case NCP_RESCAN_NONE:
 			break;
@@ -207,12 +287,19 @@ nvc_reclaim_task_fn(void *context, int pending)
 	gpu = context;
 	(void)pending;
 	if (vsc_gate_closed(&nvc_gate)) {
-		atomic_store_rel_int(&gpu->lost_reclaim, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RECLAIM);
+		nvc_lost_report(gpu, NCP_LOST_RECLAIM,
+		    "the unload gate is closed, so the work stays owed and is "
+		    "offered again at the next refused unload");
 		return;
 	}
 	sx_xlock(&nvc_lock);
 	if (vsc_gate_closed(&nvc_gate)) {
-		atomic_store_rel_int(&gpu->lost_reclaim, 1);
+		ncp_lost_note(&gpu->lost, NCP_LOST_RECLAIM);
+		nvc_lost_report(gpu, NCP_LOST_RECLAIM,
+		    "the unload gate closed while the reclaim waited for the "
+		    "lock, so the work stays owed and is offered again at the "
+		    "next refused unload");
 		goto out;
 	}
 	if (gpu->device == NULL)
@@ -239,9 +326,13 @@ nvc_reclaim_task_fn(void *context, int pending)
 	}
 	gpu->console_owner = 1;
 	ncp_slots_reclaim(&gpu->slots);
-	/* A display event that came while the client owned NVKMS is due now. */
-	if (atomic_cmpset_int(&gpu->lost_rescan, 1, 0))
-		(void)vsc_gate_submit(&nvc_gate, &gpu->rescan_task);
+	/* A display event that came while the client owned NVKMS is due now.
+	 * The hand-off keeps the work owed when the gate refuses it. */
+	if (ncp_lost_hand_off(&gpu->lost, NCP_LOST_RESCAN, nvc_gate_submit_work,
+	    &nvc_gate, &gpu->rescan_task) == NCP_LOST_REFUSED)
+		nvc_lost_report(gpu, NCP_LOST_RESCAN,
+		    "the unload gate refused the rescan, so the work stays owed "
+		    "and is offered again at the next refused unload");
 out:
 	sx_xunlock(&nvc_lock);
 }
@@ -249,24 +340,32 @@ out:
 /*
  * A refused unload reopens the gate; the events and reclaims it refused are
  * replayed for every GPU that is still open (a rescan decides what is due).
+ * The work that is owed is planned, not consumed: the flag is cleared only
+ * when the gate takes the work.
  */
 void
 nvc_replay_refused(void)
 {
 	struct nvc_gpu *gpu;
-	unsigned int index, plan;
+	unsigned int index, refused;
 
 	sx_xlock(&nvc_lock);
 	/* Time: O(enumerated GPU slots). Space: O(1). */
 	for (index = 0; index < NV_MAX_GPUS; index++) {
 		gpu = &nvc_gpu[index];
-		plan = ncp_replay_plan(gpu->device != NULL, nvc_yielded(gpu),
-		    atomic_cmpset_int(&gpu->lost_rescan, 1, 0),
-		    atomic_cmpset_int(&gpu->lost_reclaim, 1, 0));
-		if ((plan & NCP_REPLAY_RESCAN) != 0)
-			(void)vsc_gate_submit(&nvc_gate, &gpu->rescan_task);
-		if ((plan & NCP_REPLAY_RECLAIM) != 0)
-			(void)vsc_gate_submit(&nvc_gate, &gpu->reclaim_task);
+		refused = ncp_replay_lost(&gpu->lost, gpu->device != NULL,
+		    nvc_yielded(gpu), nvc_gate_submit_work, &nvc_gate,
+		    &gpu->rescan_task, &gpu->reclaim_task);
+		if ((refused & NCP_REPLAY_RESCAN) != 0)
+			nvc_lost_report(gpu, NCP_LOST_RESCAN,
+			    "the unload gate refused the rescan, so the work "
+			    "stays owed and is offered again at the next refused "
+			    "unload");
+		if ((refused & NCP_REPLAY_RECLAIM) != 0)
+			nvc_lost_report(gpu, NCP_LOST_RECLAIM,
+			    "the unload gate refused the reclaim, so the work "
+			    "stays owed and is offered again at the next refused "
+			    "unload");
 	}
 	sx_xunlock(&nvc_lock);
 }

@@ -7,75 +7,10 @@
 
 /*
  * The unload gate: an event that races the unload must never queue work after
- * the unload drained the queue.  The fake runs "the unload" (close, drain) at
- * the instant the event handler is about to take the lock; the control is the
- * old protocol (test a flag, then queue) and must be caught.
+ * the unload drained the queue.  The shared fake runs "the unload" (close,
+ * drain) at the instant the event handler is about to take the lock; the
+ * control is the old protocol (test a flag, then queue) and must be caught.
  */
-struct gate_fake {
-	struct vsc_gate gate;
-	int unload_at_lock;		/* run the unload before the lock */
-	int held;
-	int queued;
-	int drained;
-	int queued_after_drain;
-	int enqueued_unlocked;
-};
-
-static struct gate_fake gfake;
-
-static void
-gate_unload_now(void)
-{
-
-	vsc_gate_close(&gfake.gate);
-	gfake.drained = 1;
-}
-
-static void
-gate_lock(void *ctx)
-{
-
-	(void)ctx;
-	if (gfake.unload_at_lock) {
-		gfake.unload_at_lock = 0;
-		gate_unload_now();
-	}
-	gfake.held = 1;
-}
-
-static void
-gate_unlock(void *ctx)
-{
-
-	(void)ctx;
-	gfake.held = 0;
-}
-
-static void
-gate_enqueue(void *work)
-{
-
-	(void)work;
-	if (!gfake.held)
-		gfake.enqueued_unlocked++;
-	gfake.queued++;
-	if (gfake.drained)
-		gfake.queued_after_drain++;
-}
-
-static const struct vsc_gate_ops gate_ops = {
-	.lock = gate_lock,
-	.unlock = gate_unlock,
-	.enqueue = gate_enqueue
-};
-
-static void
-gate_reset(void)
-{
-
-	memset(&gfake, 0, sizeof(gfake));
-	vsc_gate_init(&gfake.gate, &gate_ops, NULL);
-}
 
 /* The old protocol: look at the flag, then queue, with no lock between. */
 static void
@@ -83,13 +18,14 @@ gate_old_submit(void)
 {
 	int closed;
 
-	closed = gfake.gate.closed;
-	if (gfake.unload_at_lock) {
-		gfake.unload_at_lock = 0;
-		gate_unload_now();
+	closed = nct_gate.gate.closed;
+	if (nct_gate.close_at_lock) {
+		nct_gate.close_at_lock = 0;
+		vsc_gate_close(&nct_gate.gate);
+		nct_gate.drained = 1;
 	}
 	if (!closed)
-		gate_enqueue(NULL);
+		nct_gate_queue(NULL);
 }
 
 void
@@ -98,33 +34,33 @@ test_gate(void)
 	unsigned int before;
 
 	before = failures;
-	gate_reset();
-	CHECK(vsc_gate_submit(&gfake.gate, NULL) == 0 && gfake.queued == 1,
+	nct_gate_reset();
+	CHECK(vsc_gate_submit(&nct_gate.gate, NULL) == 0 && nct_gate.queued == 1,
 	    "an open gate queues the work");
-	CHECK(gfake.enqueued_unlocked == 0 && gfake.held == 0,
+	CHECK(nct_gate.enqueued_unlocked == 0 && nct_gate.held == 0,
 	    "the work is queued under the lock and the lock is released");
 
-	gate_reset();
-	vsc_gate_close(&gfake.gate);
-	CHECK(vsc_gate_submit(&gfake.gate, NULL) != 0 && gfake.queued == 0,
+	nct_gate_reset();
+	vsc_gate_close(&nct_gate.gate);
+	CHECK(vsc_gate_submit(&nct_gate.gate, NULL) != 0 && nct_gate.queued == 0,
 	    "a closed gate queues nothing");
-	vsc_gate_open(&gfake.gate);
-	CHECK(vsc_gate_submit(&gfake.gate, NULL) == 0 && gfake.queued == 1,
+	vsc_gate_open(&nct_gate.gate);
+	CHECK(vsc_gate_submit(&nct_gate.gate, NULL) == 0 && nct_gate.queued == 1,
 	    "a reopened gate queues again (the failed unload path)");
 
 	/* The window: the unload runs just as the event takes the lock. */
-	gate_reset();
-	gfake.unload_at_lock = 1;
-	CHECK(vsc_gate_submit(&gfake.gate, NULL) != 0,
+	nct_gate_reset();
+	nct_gate.close_at_lock = 1;
+	CHECK(vsc_gate_submit(&nct_gate.gate, NULL) != 0,
 	    "an event that loses the race is refused");
-	CHECK(gfake.queued_after_drain == 0 && gfake.queued == 0,
+	CHECK(nct_gate.queued_after_drain == 0 && nct_gate.queued == 0,
 	    "nothing is queued after the unload drained");
 
 	/* Control: the old check-then-queue is caught by the same script. */
-	gate_reset();
-	gfake.unload_at_lock = 1;
+	nct_gate_reset();
+	nct_gate.close_at_lock = 1;
 	gate_old_submit();
-	CHECK(gfake.queued_after_drain == 1,
+	CHECK(nct_gate.queued_after_drain == 1,
 	    "control: check-then-queue queues after the drain (caught)");
 	group_ok(before, "unload gate closes the check-then-queue window");
 }
@@ -137,19 +73,19 @@ test_gate_refusals(void)
 	unsigned int before;
 
 	before = failures;
-	gate_reset();
-	vsc_gate_close(&gfake.gate);
-	CHECK(vsc_gate_closed(&gfake.gate) == 1, "a closed gate reports closed");
-	(void)vsc_gate_submit(&gfake.gate, NULL);
-	(void)vsc_gate_submit(&gfake.gate, NULL);
-	CHECK(vsc_gate_open(&gfake.gate) == 2 && gfake.queued == 0,
+	nct_gate_reset();
+	vsc_gate_close(&nct_gate.gate);
+	CHECK(vsc_gate_closed(&nct_gate.gate) == 1, "a closed gate reports closed");
+	(void)vsc_gate_submit(&nct_gate.gate, NULL);
+	(void)vsc_gate_submit(&nct_gate.gate, NULL);
+	CHECK(vsc_gate_open(&nct_gate.gate) == 2 && nct_gate.queued == 0,
 	    "a reopen reports the two refused submissions and queues nothing");
-	CHECK(vsc_gate_open(&gfake.gate) == 0 && !vsc_gate_closed(&gfake.gate),
+	CHECK(vsc_gate_open(&nct_gate.gate) == 0 && !vsc_gate_closed(&nct_gate.gate),
 	    "the refusals are reported once");
-	vsc_gate_close(&gfake.gate);
-	gfake.gate.refused = VSC_GATE_REFUSED_MAX;
-	(void)vsc_gate_submit(&gfake.gate, NULL);
-	CHECK(vsc_gate_open(&gfake.gate) == VSC_GATE_REFUSED_MAX,
+	vsc_gate_close(&nct_gate.gate);
+	nct_gate.gate.refused = VSC_GATE_REFUSED_MAX;
+	(void)vsc_gate_submit(&nct_gate.gate, NULL);
+	CHECK(vsc_gate_open(&nct_gate.gate) == VSC_GATE_REFUSED_MAX,
 	    "the refusal count saturates instead of wrapping to none");
 	memset(&unset, 0, sizeof(unset));
 	CHECK(vsc_gate_submit(&unset, NULL) == ESHUTDOWN &&

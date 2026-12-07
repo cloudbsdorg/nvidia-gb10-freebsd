@@ -1450,3 +1450,70 @@ claims a fake success; both were red for the reviewed reason.
 - Gate on the carried change found: (1) a refused nvc unload replayed only on a nonzero refusal count, but work queued before the close skips itself uncounted: replay unconditionally by GPU state (ncp_replay_plan, harness with a count-gated control); (2) vt_share unload discarded vt_deallocate: vsc_backend_release runs first and a failure refuses the unload before anything is freed (fake release test); (3) hw.console_share.canvas was documented but never fetched: loader tunables are now one table (name, parser, values) with the accepted words in the message, canvas included, man page and a console_knobs check that every documented tunable is fetched. Cheap interface items: every refused kern.vt.share write logs, the man pages say the modules are not installed by make install. Left Review-open: kernel-stack size of the NVKMS mode-set structs, enable accepts only off/on (0/1 refused with a message), grep tests of module wiring.
 - Lin gate round 1 fixes: the replay is per GPU from lost-work flags (a GPU that lost nothing is not restarted; a deferred rescan runs after a reclaim), an invalid enable word keeps the provider off, sysctl_ctx_free failure refuses the unload, man grammar. Review-open: make install still checks for the two .ko files, schema state no-head has no emitter, NVKMS mode-set structs on the stack, owns vs yield race in stop_gpu, shared gate glue and NCP_RADIX duplicates.
 - vs_unload is its own function (the module event was over the length limit).
+
+## 2026-12-07 nvidia-console lost work (#2448), branch agent/2448-rescan-replay
+- The defect: the reclaim cleared `lost_rescan` (atomic cmpset 1->0) and only then handed the
+  deferred rescan to the unload gate. The unload closes the gate before it drains, so the gate
+  can close in that window: the submit is refused and the flag is never restored, so the work
+  is lost for good, a later refused unload had nothing to replay, and the outputs stayed parked.
+  The same pattern was in the replay itself: the plan consumed both flags as its input (cmpset),
+  so a lost reclaim was cleared even when the plan did not replay it.
+- The fix: the owed work is its own policy (src/nvidia-console/nvidia_console_lost.{c,h},
+  compiled into the module and into the user-space test). The flag is claimed before the
+  hand-off and restored when the gate refuses the work, so the work stays owed until the gate
+  takes it; the replay plans the owed work (it reads the flags, it does not consume them) and
+  hands it to the gate. The restore happens under `nvc_lock`, the lock the replay reads the
+  flags under. The flags live in `struct ncp_lost` (one per kind), the kernel keeps them
+  atomic behind an ops struct (peek, take, owe) and the test's fake uses the same array, so
+  the kind cannot be pointed at the other's flag by a copy/paste.
+- Red first, then green (tests/nvidia_console_policy_test_lost.c, the gate harness):
+  - red 1: the hand-off without the restore -> 2 failures ("a refused submit leaves the work
+    owed", "the replay rescans and restarts the heads");
+  - red 2: the old plan that consumes the flags -> 6 failures (the reclaim stays owed, the
+    deferred rescan stays owed, the heads are never restarted);
+  - red 3: the guard against an unset work removed -> the suite dies on a segmentation fault;
+  - red 4: the over-promising wording back in man/nvidia_console.4 -> console_knobs fails
+    ("a page promises that every refusal scans the outputs again");
+  - green: every suite passes; the old order is kept as a control in the harness.
+- The test models the production policy (ncp_rescan_plan): a rescan while a client owns NVKMS
+  is deferred and stays owed, and the heads are restarted when the client releases NVKMS and
+  the reclaim hands the rescan to the gate.
+- Gate round 1 (five voices, all FINDINGS) and what it changed: the flags moved into
+  `struct ncp_lost` and the kind is the index (the mapping was in six switch arms, three of
+  them in a kernel file no test compiles); the shared entry points tolerate a work that was
+  never set up (the provider did not start), and the test proves it (red 3 above); the
+  hand-off result is used (the reclaim and the replay log a diagnostic, and the test asserts
+  NCP_LOST_REFUSED); `note` was renamed to `owe` (the op says what it does to the state, and
+  the loss is the caller's word); the fake applies the production rescan policy instead of
+  assuming that a rescan always succeeds; the docs and the man page no longer promise an
+  unconditional replay (a reclaim waits for a client that owns NVKMS), and console_knobs
+  checks the wording (red 4 above). Rejected: "the test build cannot find nvidia_console_lost.h"
+  (the script has -I src/nvidia-console and the suite builds).
+- Gate round 2 (four voices with findings, one without) and what it changed:
+  - the test drove the reclaim-to-rescan step itself, not the module's: the fake's reclaim
+    branch now calls the same `ncp_lost_hand_off` the module calls, and the fake queues the
+    work instead of running it inline (the gate's queue never runs a task from inside a task),
+    so the test drives the production order: reclaim claims the work, the unload closes the
+    gate as the submission takes the lock, the submit is refused, the unload is refused and
+    the gate reopens, the replay offers the work again. Red: without the hand-off four
+    assertions fail; with an inline fake four more fail.
+  - the state was published half way: `nvc_provider_start` set the ops before the context,
+    and the readiness test only looked at the ops, so a callback in that window would have
+    called the ops with no context. The context is published first and the readiness needs
+    both. Red: the suite dies on a segmentation fault.
+  - `NCP_LOST_KINDS` was a hand-written 2: the count is now the last member of the kind enum,
+    and the shared entry points refuse a kind that is not one of them, so the flags are never
+    addressed past the array. Red: the test sees the ops called with a kind that is not one.
+  - the console said nothing when a rescan was deferred or when the gate closed, and the
+    replay named neither the work it refused nor the remedy: every path that leaves work owed
+    now says what stays owed and what clears it, one line per refused kind.
+  - the pages named a second gate ("the event gate") and told the admin no remedy: they use
+    the unload gate, the word the console uses, and say to release the client and retry the
+    unload. The wording check now looks for the clauses (and the pages are checked against a
+    planted copy that contradicts them), not for one word.
+  - the atomicity of the kernel's flags was only claimed: console_knobs now checks that the
+    kernel's ops use the atomic accessors.
+  - Rejected: "the policy test cannot find nvidia_console_lost.h" (the script compiles with
+    `-I "$REPO/src/nvidia-console"`, which the base commit already had; the suite builds).
+- Tests green: vt_share_core, nvidia_console_policy, vt_share_lint, console_knobs,
+  make_contract, build_console (the real LLD build of both modules, never loaded).
