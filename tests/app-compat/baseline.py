@@ -14,7 +14,11 @@ usage: baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 
 The driver must keep behaving as it does today for the session user and for root, so every change of
 the outcome of such a cell is a regression.  For the ungranted user the one change that is wanted is a
-refusal; any other change is a regression too.  A cell is:
+refusal; any other change is a regression too.  A baseline is comparable only inside one driver series: the two files must be of the same driver major
+(the 600 series has a new memory management system, so 595 and 620 are different worlds) and of the same
+nvidia-drm state, and a file that mixes two of either is refused (exit 2).  A seat policy that appeared is the
+point of the comparison and is printed.
+A cell is:
   same             the outcome is the baseline's
   expected-change  an ungranted cell that now reads refused
   regression       any other change (a crash or a hang included, and a refusal that went away)
@@ -54,6 +58,35 @@ def load_summary():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def series_of(summary, cells, name):
+    """(driver major, nvidia-drm loaded, driver version, seat policy) of one file; InputError when it mixes."""
+    seen = {(r["driver_version_major"], r["nvidia_drm_loaded"]) for r in cells.values()}
+    if not seen:
+        raise summary.InputError("%s has no result line" % name)
+    majors = sorted({m for m, _ in seen})
+    states = sorted({d for _, d in seen})
+    if len(majors) > 1:
+        raise summary.InputError("%s mixes driver majors %s: a baseline is of one driver series" % (name, " and ".join(map(str, majors))))
+    if len(states) > 1:
+        raise summary.InputError("%s mixes nvidia-drm states: a baseline is of one nvidia-drm state" % name)
+    first = next(iter(cells.values()))
+    return majors[0], states[0], first["driver_version"], first["seat_policy"]
+
+
+def check_series(summary, golden, run, paths):
+    """The text lines that say which series was compared; InputError when the two are not comparable."""
+    gm, gd, gv, gs = series_of(summary, golden, paths[0])
+    rm, rd, rv, rs = series_of(summary, run, paths[1])
+    if gm != rm:
+        raise summary.InputError("driver major %d (the baseline %s) is not driver major %d (the run %s): a baseline compares only inside one driver series" % (gm, paths[0], rm, paths[1]))
+    if gd != rd:
+        raise summary.InputError("nvidia-drm loaded %s (the baseline %s) is not nvidia-drm loaded %s (the run %s): a baseline compares only with the same nvidia-drm state" % (str(gd).lower(), paths[0], str(rd).lower(), paths[1]))
+    lines = ["driver: %d (%s), nvidia-drm loaded %s" % (rm, rv, str(rd).lower())]
+    if gs != rs:
+        lines.append("seat policy: %s -> %s" % (gs, rs))
+    return lines
 
 
 def judge(identity, old, new):
@@ -118,9 +151,9 @@ def cell_text(cell):
     return "%s>%s %s" % (cell["baseline"], cell["now"], mark)
 
 
-def table(doc, rows):
-    """The text: a table of the cells, the changes one to a line, the counts, the verdict word."""
-    lines = ["%-*s%-*s%-*s%s" % (NAME_WIDTH, "application", CELL_WIDTH, "session", CELL_WIDTH, "ungranted", "root"),
+def table(doc, rows, notes):
+    """The text: the series, a table of the cells, the changes one to a line, the counts, the verdict word."""
+    lines = notes + ["%-*s%-*s%-*s%s" % (NAME_WIDTH, "application", CELL_WIDTH, "session", CELL_WIDTH, "ungranted", "root"),
              "(baseline>now: ~ = a wanted refusal, !! = a regression)"]
     for app, cells in rows:
         texts = [cell_text(cells.get(i)) for i in ("session", "ungranted", "root")]
@@ -153,11 +186,12 @@ def main(argv):
     try:
         golden = summary.parse_results(paths[0], None)
         run = summary.parse_results(paths[1], None)
+        notes = check_series(summary, golden, run, paths)
     except summary.InputError as e:
         print("baseline.py: %s" % e, file=sys.stderr)
         return EXIT_USAGE
     doc, rows = compare(summary, golden, run)
-    print(json.dumps(doc, sort_keys=True, separators=(",", ":")) if as_json else table(doc, rows))
+    print(json.dumps(doc, sort_keys=True, separators=(",", ":")) if as_json else table(doc, rows, notes))
     return {VERDICT_PASS: EXIT_PASS, VERDICT_FAIL: EXIT_FAIL, VERDICT_INCOMPLETE: EXIT_INCOMPLETE}[doc["verdict"]]
 
 

@@ -19,5 +19,5 @@
 # refused for the ungranted user; steps that touch no display work for everyone.  A cell the
 # first test boot shows to be wrong is corrected here, not worked around in the runner.
 sway-wayland	sway	sway	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-sway.sh" true	line	^sway-ready	works	refused	works	the primary scenario: a Wayland compositor on nvidia-drm, on the NVIDIA card (never a PCI address)
-vt-return	sway,grim,swaylock	sway,grim,vidcontrol	seat-session,kms-modeset,screen-capture,drm-master	sh "$APPC_DIR/steps/with-sway.sh" sh "$APPC_DIR/steps/vt-return.sh"	line	^vt-return-ok	works	refused	works	lock the session, switch to another VT and back: the granted session gets its display back, not a black screen
+vt-return	sway,grim,swaylock	sway,grim,swaylock,vidcontrol	seat-session,kms-modeset,screen-capture,drm-master	sh "$APPC_DIR/steps/with-sway.sh" sh "$APPC_DIR/steps/vt-return.sh"	line	^vt-return-ok	works	refused	works	lock the session, switch to another VT and back: the granted session gets its display back, not a black screen
 xorg-nvidia	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh "$APPC_DIR/steps/with-xorg.sh" true	line	^xorg-ready	works	refused	works	the one X11 smoke row: Xorg with the NVIDIA driver, nvidia-drm in whatever state the install leaves it

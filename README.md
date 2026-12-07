@@ -1466,8 +1466,15 @@ python3 tests/app-compat/summary.py [--json] RESULTS/results.jsonl
 python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 ```
 
+A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
+log is counted); any other failure is a harness error and turns the run red. The run has a total
+budget (`-T`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
+cleanly, results kept, when the next cell could not finish inside it.
+
 The baseline is the `results.jsonl` of a `-B` run on the stock driver, loaded as it is installed
-(it has no seat policy, so no grant is made and the session user runs as a plain user). A later
+(it has no seat policy, so no grant is made and the session user runs as a plain user). `-B -D DIR` also stores it as `DIR/<host>/<driver major>/baseline.jsonl`, and `-g DIR` finds the one
+of this host and driver major. A baseline compares only inside one driver series: a baseline of
+another driver major, or of another nvidia-drm state, is refused. A later
 run is compared with it by `baseline.py`: any change for the session user or root is a
 regression, and for the ungranted user only a refusal is a wanted change. `summary.py` marks each
 cell expected or unexpected against the matrix (a crash, a hang and an unrestored console are

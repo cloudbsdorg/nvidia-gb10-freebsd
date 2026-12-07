@@ -6,9 +6,11 @@
 # terminal and back, then capture the screen.  A step of tests/app-compat (the row vt-return names).
 #
 # Usage: vt-return.sh
-# Environment: WAYLAND_DISPLAY (with-sway.sh sets it), APPC_OUT (a writable directory).
+# Environment: WAYLAND_DISPLAY (with-sway.sh sets it), APPC_OUT (a writable directory), APPC_LOCK (no: the
+#   session is not locked; any other value or none: the lock is requested, the default), APPC_CONSOLE.
 # Output: "vt-return-ok" when both switches worked and the capture after the return is not black.
-# Exit: 0 ok; 1 a switch was refused or the screen is black after the return (the message says which).
+# Exit: 0 ok; 1 a switch was refused or the screen is black after the return (the message says which);
+#   3 the lock was requested and could not be made (swaylock missing or failing): a harness error, said as such.
 
 set -u
 LC_ALL=C
@@ -21,6 +23,7 @@ SHOT_MIN_BYTES=64	# bytes that are not zero in the capture; fewer is a black fra
 CONSOLE=${APPC_CONSOLE:-/dev/console}
 LOCK_COLOUR=333333	# a lock screen that is not black
 EXIT_FAILED=1
+EXIT_HARNESS=3
 
 switch() { # VT
 	vidcontrol -s "$1" < "$CONSOLE" || { echo "vt-return.sh: the switch to VT $1 was refused"; exit "$EXIT_FAILED"; }
@@ -28,8 +31,10 @@ switch() { # VT
 }
 # a locked session: the screen locker, when there is one, holds the compositor locked across the switches
 locker=
-if command -v swaylock > /dev/null 2>&1; then
-	swaylock -f -c "$LOCK_COLOUR" > /dev/null 2>&1 && locker=1
+if [ "${APPC_LOCK:-yes}" != no ]; then
+	command -v swaylock > /dev/null 2>&1 || { echo "harness-error: swaylock is not installed and the lock is requested (APPC_LOCK=no skips it)"; exit "$EXIT_HARNESS"; }
+	_lock=$(swaylock -f -c "$LOCK_COLOUR" 2>&1) || { echo "harness-error: swaylock failed: $_lock"; exit "$EXIT_HARNESS"; }
+	locker=1
 fi
 trap '[ -z "$locker" ] || pkill -u "$(id -u)" swaylock' EXIT
 switch "$OTHER_VT"

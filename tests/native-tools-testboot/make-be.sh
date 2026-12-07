@@ -54,10 +54,10 @@
 #   -C S          how long that stress loop may run, in seconds (default 300); the probe stops earlier when it is done
 #   -T S          how long a probe row may run, in seconds (default 120); a probe that waits for a GPU that will not
 #                 answer is killed when the time is up, and its row says "timed out"
-#   -A            run the application compatibility step after the probe rows (off by default): real programs (Xorg,
-#                 sway, kmscube, modetest, glxgears, vkcube, mpv, a browser, the native CUDA probe, a screen capture)
-#                 run as an ungranted video-group user, as the granted session user and as root, one result line each
-#                 (tests/app-compat, row app-compat).  The user is the owner of the run directory, who must be in the
+#   -A            run the application compatibility step after the probe rows (off by default): the rows of
+#                 tests/app-compat/matrix.tsv (a sway session on nvidia-drm, a VT switch away from a locked session
+#                 and back, one Xorg smoke row) run as an ungranted video-group user, as the granted session user and
+#                 as root, one result line each (row app-compat).  The step stops before the dead-man timer runs out.  The user is the owner of the run directory, who must be in the
 #                 video group of the boot environment.  The build prints the dry run of the step, which says which
 #                 packages are missing on this host.
 #   -Q PROBE      with -A: the program that grants and revokes the seat (display_write_probe of

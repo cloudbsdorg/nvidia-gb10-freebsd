@@ -52,6 +52,8 @@ expect_rc() { if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"
 # ---- (a), (b) the step function of the rc script, with a stub runner -----------------------------
 # the function is cut out of the rc script by its name, so the real text is what runs
 sed -n "/^$FUNCTION()/,/^}/p" "$RC" > "$W/step.sh"
+# the named values of the step, as the rc script defines them
+sed -n '/^APP_COMPAT_[A-Z_]*=/{s/[[:space:]]*#.*$//;p;}' "$RC" > "$W/consts.sh"
 if [ -s "$W/step.sh" ]; then ok "the rc script has the function $FUNCTION"; else bad "the rc script has no function $FUNCTION"; fi
 
 mkdir -p "$W/kit/repo/tests/app-compat" "$W/mods" "$W/out"
@@ -84,6 +86,7 @@ step() { # NAME [VARIABLE=VALUE...]: run the function in a clean shell; rows in 
 		nvidia_native_tools_testboot_app_compat_drm_node=
 		nvidia_native_tools_testboot_deadman=30
 		for _v in "$@"; do export "${_v?}"; done
+		. "$W/consts.sh"
 		. "$W/step.sh"
 		$FUNCTION
 	) > "$W/$_n.out" 2>&1
@@ -155,7 +158,9 @@ if ! grep -q 'app-compat' "$KITDIR/summarize.py"; then ok "c: the step is not a 
 
 # ---- (d) make-be.sh -------------------------------------------------------------------------------------
 sh "$MAKEBE" -h > "$W/help.out" 2>&1
-expect_in "d: the help of -A names the three rows of the matrix" "$W/help.out" 'sway.*VT switch.*Xorg|Xorg.*sway'
+for word in 'sway session' 'VT switch' 'Xorg smoke'; do
+	expect_in "d: the help of -A names the row: $word" "$W/help.out" "$word"
+done
 if grep -qiE 'kmscube|modetest|glxgears|vkcube|chromium' "$W/help.out"; then bad "d: the help of -A still names removed rows"; else ok "d: the help of -A names no removed row"; fi
 expect_in "d: make-be.sh -h documents -A" "$W/help.out" '^#?[[:space:]]*-A[[:space:]]'
 expect_in "d: make-be.sh -h documents -Q" "$W/help.out" '^#?[[:space:]]*-Q[[:space:]]'

@@ -257,7 +257,7 @@ series s-drm 's/"nvidia_drm_loaded":false/"nvidia_drm_loaded":true/'
 cmp_run s2 "$W/golden.jsonl" "$W/s-drm.jsonl"
 expect_rc "s: a run with another nvidia-drm state is refused, exit 2" "$(rc_of s2)" 2
 expect_in "s: and the message names the states" "$W/s2.err" 'nvidia-drm loaded false .* true'
-{ golden; res kms root works; } | sed '1s/"driver_version_major":580/"driver_version_major":600/' > "$W/s-mixed.jsonl"
+{ golden; res zed root works; } | sed '1s/"driver_version_major":580/"driver_version_major":600/' > "$W/s-mixed.jsonl"
 cmp_run s3 "$W/s-mixed.jsonl" "$W/golden.jsonl"
 expect_rc "s: a baseline that mixes two driver majors is refused, exit 2" "$(rc_of s3)" 2
 expect_in "s: and says it mixes" "$W/s3.err" 'mixes'
@@ -277,7 +277,7 @@ HOST=$(hostname -s)
 sh "$RUN" -u tester -S "$STAGE" -o "$W/k1" -m "$W/m.tsv" -C '' -B -D "$W/store" > "$W/g-k1.out" 2>&1 < /dev/null
 expect_rc "k: -B -D stores the baseline" $? 0
 if [ -s "$W/store/$HOST/580/baseline.jsonl" ]; then ok "k: the baseline is stored under the host and the driver major"; else bad "k: no $W/store/$HOST/580/baseline.jsonl"; fi
-sh "$RUN" -u tester -S "$STAGE" -o "$W/k2" -m "$W/m.tsv" -C '' -g "$W/store" > "$W/g-k2.out" 2>&1 < /dev/null
+sh "$RUN" -u tester -S "$STAGE" -o "$W/k2" -m "$W/m.tsv" -P "$W/probe" -C "" -g "$W/store" > "$W/g-k2.out" 2>&1 < /dev/null
 expect_rc "k: -g with the store finds the baseline of this host and driver major" $? 0
 expect_in "k: and compares with it" "$W/g-k2.out" '^cells: 6 same'
 FK_VERSION=600.2.1 sh "$RUN" -u tester -S "$STAGE" -o "$W/k3" -m "$W/m.tsv" -C '' -g "$W/store" > "$W/g-k3.out" 2>&1 < /dev/null

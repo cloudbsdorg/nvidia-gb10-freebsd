@@ -8,7 +8,8 @@
 # still work for the granted user and are refused cleanly for everyone else.
 #
 # Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
-#                                   [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE]
+#                                   [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES]
+#                                   [-B [-D DIR] | -g BASELINE]
 #        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX]
 #   -u USER     a user of the video group that holds no seat grant (not root)
 #   -P PROBE    the program that grants and revokes the seat: PROBE grant UID, PROBE revoke (the
@@ -20,14 +21,23 @@
 #   -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp)
 #   -m MATRIX   the matrix (default: matrix.tsv beside this script)
 #   -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
+#   -T SECONDS  the total budget of the run (default 1500): a cell is not started when it could not finish
+#               inside what is left of it; the cells that were not started read missing, the results so far
+#               are kept and summarized (the test-boot step passes what is left of its dead-man timer)
+#   -L COMMAND  prints how many refusal lines the NVIDIA module has logged so far (default: dmesg and grep).
+#               A cell is refused only when that number grows during the cell, so a refusal is proven by the
+#               driver and never by words in the output; any other failure is a harness error
 #   -C COMMAND  restores the console after every program (default: vidcontrol -s 1 on the console;
 #               an empty value: do nothing, the cells say console none)
 #   -r NAMES    only these rows, comma separated (the others read not-run)
 #   -B          baseline mode, for a run on the stock driver (NVIDIA's own, loaded, no reboot): the run is
 #               recorded as DIR/baseline.jsonl and nothing is judged against the matrix (exit 0); a driver
 #               with no seat policy needs no -P, and the session cells run as the user without a grant
-#   -g BASELINE compare the run with a baseline (the baseline.jsonl of a -B run) with baseline.py: a change
-#               for the session user or root is a regression, for the ungranted user only a refusal is wanted
+#   -D DIR      with -B: also store the baseline as DIR/<host>/<driver major>/baseline.jsonl
+#   -g BASELINE compare the run with a baseline (a baseline.jsonl, or a store made with -D: the baseline of
+#               this host and this driver major is found in it) with baseline.py: a change for the session user
+#               or root is a regression, for the ungranted user only a refusal is wanted.  A baseline of another
+#               driver major, or of another nvidia-drm state, is refused (exit 2) before anything is run
 #   -n          dry run: check which packages and programs are there, print the plan, run nothing;
 #               exit 0 when the matrix is sound, whatever is missing
 # Output: DIR/results.jsonl (one app-compat-result/2 line per cell, schema/app-compat-result-2.schema.json),
@@ -86,9 +96,13 @@ SHOT_MIN_BYTES=64		# bytes that are not zero in a screenshot; fewer is a black f
 DETAIL_CHARS=200		# characters of a detail kept in a result line
 CONSOLE_VT=1			# the virtual terminal the console is restored to
 CONSOLE_TTY=/dev/console
-REFUSAL_WORDS='denied|not permitted|permission|refused|not allowed|forbidden|EPERM|EACCES'
 SYSCTL_GRANTED=hw.nvidiamodeset.seat_granted
 EXIT_SETUP=2
+EXIT_INTERRUPTED=130	# 128 plus SIGINT: what a stopped run exits with
+STATUS_FALSE=1			# the status of a helper that answers no
+TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
+TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
+REFUSAL_LOG_PATTERN='refused for uid|through DRM'	# what the module logs when its seat check says no
 UNKNOWN_VERSION=unknown		# the driver version when no source gives one
 SEAT_PRESENT=present		# the driver has the seat policy (hw.nvidiamodeset.seat_granted)
 SEAT_ABSENT=absent		# the stock driver: no seat policy
@@ -103,13 +117,16 @@ drm_node=
 out=
 matrix=$HERE/matrix.tsv
 timeout_s=$PROGRAM_TIMEOUT_SECONDS
+budget_s=$TOTAL_BUDGET_SECONDS
+refusal_cmd=
+store=
 console_cmd=default
 rows_only=
 dry=0
 baseline_mode=0
 golden=
 usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX]"; }
-while getopts u:P:S:d:o:m:t:C:r:g:Bnh opt; do
+while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnh opt; do
 	case $opt in
 	u) user=$OPTARG ;;
 	P) probe=$OPTARG ;;
@@ -118,6 +135,9 @@ while getopts u:P:S:d:o:m:t:C:r:g:Bnh opt; do
 	o) out=$OPTARG ;;
 	m) matrix=$OPTARG ;;
 	t) timeout_s=$OPTARG ;;
+	T) budget_s=$OPTARG ;;
+	L) refusal_cmd=$OPTARG ;;
+	D) store=$OPTARG ;;
 	C) console_cmd=$OPTARG ;;
 	r) rows_only=$OPTARG ;;
 	n) dry=1 ;;
@@ -133,9 +153,15 @@ case $timeout_s in
 '' | *[!0-9]* | 0*) die "-t must be a decimal number of seconds without a leading zero, 1 to $TIMEOUT_MAX_SECONDS" ;;
 esac
 [ "$timeout_s" -le "$TIMEOUT_MAX_SECONDS" ] || die "-t must be at most $TIMEOUT_MAX_SECONDS seconds"
+case $budget_s in
+'' | *[!0-9]* | 0*) die "-T must be a decimal number of seconds without a leading zero, 1 to $TOTAL_BUDGET_MAX_SECONDS" ;;
+esac
+[ "$budget_s" -le "$TOTAL_BUDGET_MAX_SECONDS" ] || die "-T must be at most $TOTAL_BUDGET_MAX_SECONDS seconds"
+[ "$budget_s" -ge "$timeout_s" ] || die "-T ($budget_s) is below -t ($timeout_s): not even one program could finish"
+[ -z "$store" ] || [ "$baseline_mode" = 1 ] || die "-D stores a baseline: it needs -B"
 [ -f "$matrix" ] || die "no matrix $matrix"
 [ "$baseline_mode" = 0 ] || [ -z "$golden" ] || die "-B records a baseline and -g compares with one: not both"
-[ -z "$golden" ] || [ -f "$golden" ] || die "no baseline $golden"
+[ -z "$golden" ] || [ -f "$golden" ] || [ -d "$golden" ] || die "no baseline $golden"
 [ -z "$stage" ] || [ -d "$stage" ] || die "-S $stage is not a directory"
 [ -z "$stage" ] || PATH=$stage:$PATH
 export PATH
@@ -143,6 +169,13 @@ export PATH
 hooks=0
 [ "${APPC_TEST_HOOKS:-0}" = 1 ] && [ "$(id -u)" != 0 ] && hooks=1
 pkg_cmd=pkg
+if [ -z "$refusal_cmd" ]; then
+	if [ "$hooks" = 1 ] && [ -n "${APPC_REFUSAL_COUNT:-}" ]; then
+		refusal_cmd=$APPC_REFUSAL_COUNT
+	else
+		refusal_cmd="dmesg | grep -E -c '$REFUSAL_LOG_PATTERN' || true"
+	fi
+fi
 [ "$hooks" = 1 ] && pkg_cmd=${APPC_PKG:-pkg}
 command -v python3 > /dev/null 2>&1 || die "python3 is needed (summary.py reads the matrix and the results)"
 python3 -I "$HERE/summary.py" --check-matrix "$matrix" || die "the matrix $matrix is not sound"
@@ -154,7 +187,7 @@ rows=$(grep -v -e '^#' -e '^[[:space:]]*$' "$matrix")
 row_wanted() { # NAME: whether -r lets the row run
 	[ -n "$rows_only" ] || return 0
 	case ",$rows_only," in *",$1,"*) return 0 ;; esac
-	return 1
+	return "$STATUS_FALSE"
 }
 
 pkg_state() { # NAME: installed, MISSING or unknown (no pkg tool)
@@ -168,52 +201,7 @@ have_program() { # NAME: found on PATH (which starts with the staged directory) 
 	[ -n "$stage" ] && [ -e "$stage/$1" ]
 }
 
-# ---- the host: which NVIDIA driver, which packages, which policy, nvidia-drm ----------------
-# The driver version is read from the integer sysctls of our driver when it has them, else from the version
-# string of the stock driver (hw.nvidia.version), else it is unknown.  Every result line records these facts.
-is_num() { # TEXT: whether TEXT is made of digits only
-	case $1 in '' | *[!0-9]*) return 1 ;; esac
-	return 0
-}
-dec() { # TEXT: the decimal value of a number without leading zeros (08 is 8, 0 is 0); expr exits 1 for a zero, so its status is not read
-	expr "$1" + 0 || :
-}
-host_facts() {
-	driver_version=$UNKNOWN_VERSION
-	driver_major=0
-	driver_minor=0
-	driver_patch=0
-	driver_available=0
-	_ma=$(sysctl -n hw.nvidia.version_major 2> /dev/null)
-	_mi=$(sysctl -n hw.nvidia.version_minor 2> /dev/null)
-	_pa=$(sysctl -n hw.nvidia.version_patch 2> /dev/null)
-	if is_num "$_ma" && is_num "$_mi" && is_num "$_pa"; then
-		driver_major=$(dec "$_ma")
-		driver_minor=$(dec "$_mi")
-		driver_patch=$(dec "$_pa")
-		driver_version=$driver_major.$driver_minor.$driver_patch
-		driver_available=1
-	else
-		_v=$(sysctl -n hw.nvidia.version 2> /dev/null | grep -o -E '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1)
-		if [ -n "$_v" ]; then
-			driver_version=$_v
-			driver_major=$(dec "$(echo "$_v" | cut -d. -f1)")
-			driver_minor=$(dec "$(echo "$_v" | cut -d. -f2)")
-			_p=$(echo "$_v" | cut -d. -f3)
-			driver_patch=0
-			[ -z "$_p" ] || driver_patch=$(dec "$_p")
-			driver_available=1
-		fi
-	fi
-	driver_packages=
-	if command -v "$pkg_cmd" > /dev/null 2>&1; then
-		driver_packages=$("$pkg_cmd" query -g '%n-%v' 'nvidia*' 2> /dev/null | tr '\n' ' ' | sed 's/ *$//')
-	fi
-	seat_policy=$SEAT_ABSENT
-	sysctl -n "$SYSCTL_GRANTED" > /dev/null 2>&1 && seat_policy=$SEAT_PRESENT
-	drm_loaded=false
-	kldstat -q -m nvidia-drm > /dev/null 2>&1 && drm_loaded=true
-}
+. "$HERE/host-facts.sh"
 host_facts
 
 # ---- the dry run -------------------------------------------------------------------------------
@@ -240,6 +228,7 @@ dry_run() {
 $rows
 EOF
 	echo "applications: $_count; hard timeout $timeout_s s per program (kill after $KILL_GRACE_SECONDS s more)"
+	echo "total budget $budget_s s (a cell is not started when it could not finish inside what is left)"
 	echo "driver: $driver_version ($driver_major $driver_minor $driver_patch)"
 	echo "driver packages: ${driver_packages:-none}"
 	echo "seat policy: $seat_policy"
@@ -271,6 +260,7 @@ else
 	uid=$(id -u)
 fi
 [ -z "$probe" ] || [ -x "$probe" ] || die "-P $probe is not an executable program"
+baseline_series_check
 case $out$user in *"'"*) die "a quote in -o or -u is not allowed" ;; esac
 if [ -z "$out" ]; then
 	out=$(mktemp -d "${TMPDIR:-/var/tmp}/app-compat.XXXXXXXX") || die "no scratch directory"
@@ -288,6 +278,7 @@ results=$out/results.jsonl
 	fi
 }
 
+run_start=$(date +%s)
 granted_by_us=0
 revoke_seat() {
 	[ "$granted_by_us" = 1 ] || return 0
@@ -296,7 +287,7 @@ revoke_seat() {
 }
 finish() { revoke_seat; }
 trap finish EXIT
-trap 'exit 130' HUP INT TERM
+trap 'exit "$EXIT_INTERRUPTED"' HUP INT TERM
 
 # ---- one result line --------------------------------------------------------------------------
 json_text() { # TEXT: printable, escaped, clipped to DETAIL_CHARS, for a JSON string
@@ -310,31 +301,7 @@ emit() { # APP IDENTITY OUTCOME STATUS SIGNAL SECONDS SIGNAL-VALUE DETAIL CONSOL
 	    "$driver_patch" "$driver_available" "$(json_text "$driver_packages")" "$seat_policy" "$drm_loaded" >> "$results"
 }
 
-# ---- the pass signal ----------------------------------------------------------------------------
-signal_value=
-signal_ok() { # KIND ARG OUTPUT WORKDIR: sets signal_value; 0 when the signal is there
-	signal_value=
-	case $1 in
-	exit) return 0 ;;
-	line)
-		signal_value=$(grep -E -m 1 -e "$2" "$3" 2> /dev/null)
-		[ -n "$signal_value" ]
-		;;
-	frames)
-		_re=${2%:*}
-		_min=${2##*:}
-		signal_value=$(grep -E -c -e "$_re" "$3" 2> /dev/null)
-		[ "${signal_value:-0}" -ge "$_min" ]
-		;;
-	shot)
-		_f=$4/$2
-		[ -s "$_f" ] || return 1
-		signal_value=$(sha256 -q "$_f" 2> /dev/null)
-		[ "$(tr -d '\000' < "$_f" | wc -c)" -gt "$SHOT_MIN_BYTES" ]
-		;;
-	*) return 1 ;;
-	esac
-}
+. "$HERE/checks.sh"
 
 # ---- one cell ----------------------------------------------------------------------------------
 console_state=
@@ -356,6 +323,10 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	_cmd=$5
 	_progs=$6
 	_pkgs=$7
+	if [ $(($(date +%s) - run_start + timeout_s)) -gt "$budget_s" ]; then
+		emit "$_app" "$_ident" "$OUTCOME_MISSING" -1 0 0 "" "the total budget of $budget_s seconds is used: the cell was not started (a cell may take $timeout_s seconds)" "$CONSOLE_NONE"
+		return 0
+	fi
 	for _g in $(echo "$_progs" | tr , ' '); do
 		if ! have_program "$_g"; then
 			emit "$_app" "$_ident" "$OUTCOME_MISSING" -1 0 0 "" "program $_g is not on this host (packages: $_pkgs)" "$CONSOLE_NONE"
@@ -371,6 +342,7 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	APPC_DIR=$HERE APPC_OUT=$_dir/work APPC_STAGE=$stage APPC_DRM_NODE=$drm_node APPC_IDENTITY=$_ident \
 	    XDG_RUNTIME_DIR=$_dir/run
 	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR
+	_before=$(refusal_count) || _before=
 	_t0=$(date +%s)
 	if [ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ]; then
 		timeout -k "$KILL_GRACE_SECONDS" "$timeout_s" sh "$_dir/cmd.sh" < /dev/null > "$_dir/output.txt" 2>&1
@@ -400,16 +372,20 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 			_outcome=$OUTCOME_NOSIGNAL
 			_detail="exit 0 but the pass signal ($_kind $_arg) was not seen"
 		fi
-	elif grep -E -i -q -e "$REFUSAL_WORDS" "$_dir/output.txt" 2> /dev/null; then
-		# a clean refusal: a non-zero exit and a message that says so; any other failure is not one
-		_outcome=$OUTCOME_REFUSED
-		_detail=$(grep -E -i -m 1 -e "$REFUSAL_WORDS" "$_dir/output.txt")
-	elif [ -s "$_dir/output.txt" ]; then
-		_outcome=$OUTCOME_FAILED
-		_detail="exit $_rc, and the message does not say a refusal: $(tail -n 1 "$_dir/output.txt")"
 	else
-		_outcome=$OUTCOME_FAILED
-		_detail="exit $_rc and no message"
+		# a non-zero exit: a refusal only when the driver logged one during the cell, else a harness error
+		_after=$(refusal_count) || _after=
+		_last=$(tail -n 1 "$_dir/output.txt" 2> /dev/null)
+		if [ -z "$_before" ] || [ -z "$_after" ]; then
+			_outcome=$OUTCOME_ERROR
+			_detail="harness-error: the refusal log could not be read (-L), so exit $_rc cannot be told from a refusal: $_last"
+		elif [ "$_after" -gt "$_before" ]; then
+			_outcome=$OUTCOME_REFUSED
+			_detail="the driver refused: $((_after - _before)) refusal line(s) in its log during the cell, exit $_rc: $_last"
+		else
+			_outcome=$OUTCOME_ERROR
+			_detail="harness-error: exit $_rc and the driver logged no refusal: $_last"
+		fi
 	fi
 	restore_console
 	emit "$_app" "$_ident" "$_outcome" "$_rc" "$_sig" "$_secs" "$signal_value" "$_detail" "$console_state"
@@ -472,6 +448,10 @@ cells=$(wc -l < "$results" | tr -d ' ')
 if [ "$baseline_mode" = 1 ]; then
 	cp "$results" "$out/baseline.jsonl" || die "cannot write $out/baseline.jsonl"
 	echo "baseline recorded: $out/baseline.jsonl ($cells cells)"
+	if [ -n "$store" ]; then
+		mkdir -p "$store/$host_name/$driver_major" && cp "$results" "$store/$host_name/$driver_major/baseline.jsonl" || die "cannot store the baseline in $store"
+		echo "baseline stored: $store/$host_name/$driver_major/baseline.jsonl"
+	fi
 	[ "$setup_rc" -eq 0 ] || exit "$setup_rc"
 	exit 0
 fi
@@ -479,9 +459,9 @@ python3 -I "$HERE/summary.py" --matrix "$matrix" --json "$results" > "$out/summa
 python3 -I "$HERE/summary.py" --matrix "$matrix" "$results"
 src=$?
 if [ -n "$golden" ]; then
-	echo "compared with the baseline $golden:"
-	python3 -I "$HERE/baseline.py" --json "$golden" "$results" > "$out/baseline-compare.json"
-	python3 -I "$HERE/baseline.py" "$golden" "$results"
+	echo "compared with the baseline $baseline_file:"
+	python3 -I "$HERE/baseline.py" --json "$baseline_file" "$results" > "$out/baseline-compare.json"
+	python3 -I "$HERE/baseline.py" "$baseline_file" "$results"
 	brc=$?
 	[ "$brc" -ne 2 ] || setup_rc=$EXIT_SETUP
 	case $src:$brc in

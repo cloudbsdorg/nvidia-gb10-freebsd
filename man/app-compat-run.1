@@ -15,9 +15,11 @@
 .Op Fl o Ar dir
 .Op Fl m Ar matrix
 .Op Fl t Ar seconds
+.Op Fl T Ar seconds
+.Op Fl L Ar command
 .Op Fl C Ar command
 .Op Fl r Ar names
-.Op Fl B | Fl g Ar baseline
+.Op Fl B Op Fl D Ar dir | Fl g Ar baseline
 .Nm sh tests/app-compat/run.sh
 .Fl n
 .Op Fl S Ar stage
@@ -104,6 +106,24 @@ or
 The matrix to run.
 .It Fl t Ar seconds
 The hard timeout of every program, 1 to 3600.
+.It Fl T Ar seconds
+The total budget of the run (default 1500).
+A cell is not started when it could not finish inside what is left; the cells not started read
+.Cm missing ,
+the results so far are kept and summarized.
+The test-boot step passes what is left of its dead-man timer.
+.It Fl L Ar command
+Prints how many refusal lines the NVIDIA module has logged so far (default: the kernel log and
+.Xr grep 1 ) .
+A cell is
+.Cm refused
+only when that number grows during the cell: the driver proves a refusal, words in the output do not.
+Any other failure is a harness error.
+.It Fl D Ar dir
+With
+.Fl B :
+also store the baseline as
+.Pa dir/host/driver-major/baseline.jsonl .
 .It Fl C Ar command
 The command that restores the console after each program
 (default:
@@ -126,6 +146,13 @@ the session cells then run as the user without a grant.
 .It Fl g Ar baseline
 Compare the run with a baseline with
 .Nm baseline.py .
+The argument is a
+.Pa baseline.jsonl
+or a store made with
+.Fl D ,
+where the baseline of this host and this driver major is found.
+A baseline of another driver major or of another nvidia-drm state is refused (exit 2) before anything is run:
+a baseline compares only inside one driver series.
 Any change for the session user or root is a regression; for the ungranted user only a refusal is a wanted change.
 .It Fl n
 Dry run.
@@ -150,9 +177,9 @@ and a directory per cell with the output of the program, and prints the table of
 .It Cm works
 Exit status 0 and the pass signal of the row.
 .It Cm refused
-A non-zero exit with a message.
+A non-zero exit while the driver logged a refusal during the cell.
 .It Cm failed
-A non-zero exit with no message.
+Not written by the runner any more; a failure that is not a proven refusal is a harness error.
 .It Cm nosignal
 Exit status 0 but the pass signal was not there: a line that never came, too few frames, a black
 screenshot.
@@ -165,7 +192,10 @@ The program is not on this host; the line names the program and the package.
 .It Cm skipped
 The matrix says n/a for this identity.
 .It Cm error
-The runner could not run the cell, for example the grant failed.
+A harness error: the runner could not run the cell (the grant failed), or the cell failed without the driver logging a refusal (a compositor that did not start, a chown), or the refusal log could not be read.
+The detail starts with
+.Dq harness-error: .
+It never matches an expected cell and turns the run red.
 .El
 .Ss The baseline
 .Nm baseline.py

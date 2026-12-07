@@ -127,6 +127,7 @@ FALLBACK=$nvidia_native_tools_testboot_fallback
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$WORKROOT/$STAMP
 DM_OK=0
+DM_ARMED_AT=
 DM_WHY="the dead-man timer was never armed"
 
 row()	# row <name> <status> <detail>
@@ -276,6 +277,7 @@ deadman_arm()
 			row deadman pass "a dead-man timer is pending for $nvidia_native_tools_testboot_deadman minutes as pid $DM_CHILD"
 		fi
 		DM_OK=1
+		DM_ARMED_AT=$(date +%s)
 	fi
 	sync
 }
@@ -502,6 +504,12 @@ cuda_launch_row()
 	cuda_launch_eval "$_lrc" "$_tl" "$_ts" "$_dl" "$_ds"
 }
 
+# The time of the application compatibility step: what it keeps for the rest of the run (the summary, the
+# copy-out and the return) and the most it may take whatever the dead-man timer allows.
+APP_COMPAT_RESERVE_SECONDS=300
+APP_COMPAT_MAX_BUDGET_SECONDS=1500
+APP_COMPAT_MIN_BUDGET_SECONDS=120	# less than this and not even one program could be tried
+
 # app_compat_row: the opt-in application compatibility step (tests/app-compat/run.sh).  Off unless
 # nvidia_native_tools_testboot_app_compat is YES.  The runner runs the programs of the matrix as an ungranted
 # video-group user, as the granted session user (through the probe, which grants and revokes the seat) and as root,
@@ -521,7 +529,18 @@ app_compat_row()
 		row app-compat fail "the kit has no $_ar (the boot environment was not made with make-be.sh -A)"
 		return 1
 	fi
-	set -- -u "$nvidia_native_tools_testboot_app_compat_user" -S "$MODS" -o "$OUT/app-compat"
+	# the budget: the dead-man time that is left less the reserve, at most the cap; the runner starts no cell it could not
+	# finish inside it, so it stops cleanly, with the results so far, before the dead-man timer restarts the machine
+	_ab=$APP_COMPAT_MAX_BUDGET_SECONDS
+	if [ "${DM_OK:-0}" = 1 ] && [ -n "${DM_ARMED_AT:-}" ]; then
+		_left=$(( nvidia_native_tools_testboot_deadman * 60 - ($(date +%s) - DM_ARMED_AT) - APP_COMPAT_RESERVE_SECONDS ))
+		if [ "$_left" -lt "$_ab" ]; then _ab=$_left; fi
+		if [ "$_ab" -lt "$APP_COMPAT_MIN_BUDGET_SECONDS" ]; then
+			row app-compat not-available "no time left in the dead-man timer for the application compatibility step ($_ab seconds after the reserve of $APP_COMPAT_RESERVE_SECONDS): it did not start"
+			return 0
+		fi
+	fi
+	set -- -u "$nvidia_native_tools_testboot_app_compat_user" -S "$MODS" -o "$OUT/app-compat" -T "$_ab"
 	[ -z "$nvidia_native_tools_testboot_app_compat_probe" ] || set -- "$@" -P "$nvidia_native_tools_testboot_app_compat_probe"
 	[ -z "$nvidia_native_tools_testboot_app_compat_drm_node" ] || set -- "$@" -d "$nvidia_native_tools_testboot_app_compat_drm_node"
 	running app-compat "the application compatibility step runs real programs on the display: a panic from here leaves this row last"

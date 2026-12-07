@@ -22,6 +22,7 @@ STOP_SECONDS=5		# how long it may take to leave after the stop signal
 ERROR_LINES=3		# lines of its log shown when it did not start
 EXIT_NO_COMPOSITOR=1
 EXIT_USAGE=2
+EXIT_INTERRUPTED=130	# 128 plus SIGINT
 
 [ $# -ge 1 ] || { echo "usage: with-sway.sh COMMAND [ARG...]" >&2; exit "$EXIT_USAGE"; }
 out=${APPC_OUT:-}
@@ -54,7 +55,7 @@ stop_server() {
 	return 0
 }
 trap stop_server EXIT
-trap 'exit 130' HUP INT TERM
+trap 'exit "$EXIT_INTERRUPTED"' HUP INT TERM
 
 socket=
 waited=0

@@ -265,7 +265,7 @@ if [ "$(field_of b crashy session signal)" = 11 ]; then ok "b: the signal that e
 expect_outcome b hangy session hang
 if [ "$(field_of b hangy session seconds)" -ge "$SHORT_TIMEOUT" ]; then ok "b: the hang was stopped at the deadline, not before"; else bad "b: the hang ended early"; fi
 if [ "$(field_of b hangy session timeout_seconds)" = "$SHORT_TIMEOUT" ]; then ok "b: -t sets the recorded timeout"; else bad "b: -t is not recorded"; fi
-expect_outcome b silent session failed
+expect_outcome b silent session error
 expect_outcome b nosig session nosignal
 expect_outcome b fewframes session nosignal
 expect_outcome b black session nosignal
@@ -282,7 +282,8 @@ expect_in "b: a refusal log that cannot be read is a harness error that says so"
 { mrow gated - fk-gated 'fk-gated' exit - works refused works; } > "$W/gate0.tsv"
 run_it eperm "$W/gate0.tsv" -P "$W/probe" -C ''
 expect_outcome eperm gated ungranted refused
-expect_in "b: a refusal the driver logged during the cell is proven" "$W/eperm/results.jsonl" '"detail":"the driver refused'expect_outcome b succeeds ungranted works
+expect_in "b: a refusal the driver logged during the cell is proven" "$W/eperm/results.jsonl" '"detail":"the driver refused'
+expect_outcome b succeeds ungranted works
 expect_in "b: an unexpected success is flagged" "$W/b.out" '^unexpected: succeeds as ungranted: works, the matrix says refused \(unexpected-success\)'
 expect_in "b: the crash is flagged" "$W/b.out" '^unexpected: crashy as session: crash'
 expect_in "b: the hang is flagged" "$W/b.out" '^unexpected: hangy as session: hang'
@@ -337,7 +338,7 @@ else
 	bad "c: the dry run did something: a program, the probe, the console or a results directory"
 fi
 for t in 1 3600; do
-	sh "$RUN" -n -S "$STAGE" -m "$W/dry.tsv" -t "$t" > "$W/dry-t.out" 2> "$W/dry-t.err"
+	sh "$RUN" -n -S "$STAGE" -m "$W/dry.tsv" -t "$t" -T 3600 > "$W/dry-t.out" 2> "$W/dry-t.err"
 	expect_rc "c: -t $t is accepted (the limits of the range)" $? 0
 done
 printf 'broken\tline\n' > "$W/broken.tsv"
