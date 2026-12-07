@@ -21,10 +21,12 @@
 #   -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp)
 #   -m MATRIX   the matrix (default: matrix.tsv beside this script)
 #   -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
-#   -T SECONDS  the total budget of the run (default 1500): a cell is not started when it could not finish
+#   -T SECONDS  the total budget of the run (default 1500), counted on the wall clock from the moment run.sh starts
+#               (the host checks before the first cell are inside it): a cell is not started when it could not finish
 #               inside what is left of it; the cells that were not started read missing, the results so far
 #               are kept and summarized (the test-boot step passes what is left of its dead-man timer)
-#   -L COMMAND  prints how many refusal lines the NVIDIA module has logged so far (default: dmesg and grep).
+#   -L COMMAND  prints how many refusal lines the NVIDIA module has logged so far (default: dmesg and grep for the
+#               line it logs, from the start of the line: nvidia-modeset: display <what> refused for uid <N>[ through DRM]: ...).
 #               A cell is refused only when that number grows during the cell, so a refusal is proven by the
 #               driver and never by words in the output; any other failure is a harness error
 #   -C COMMAND  restores the console after every program (default: vidcontrol -s 1 on the console;
@@ -58,6 +60,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin:/usr/local/sbin
 LC_ALL=C
 export PATH LC_ALL
 
+run_start=$(date +%s)	# the clock of -T: wall clock from here, so the checks before the first cell count
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TAB=$(printf '\t')
 
@@ -102,8 +105,14 @@ EXIT_INTERRUPTED=130	# 128 plus SIGINT: what a stopped run exits with
 STATUS_FALSE=1			# the status of a helper that answers no
 TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
-REFUSAL_LOG_PATTERN='refused for uid|through DRM'	# what the module logs when its seat check says no
+# the line the module logs when its seat check or a node check says no, from the start of the line:
+# "nvidia-modeset: display <what> refused for uid <N>[ through DRM]: the seat ..." (<what> is lower case words, digits,
+# hyphens and underscores; dmesg may put a "[seconds] " timestamp before it); nothing broader counts
+REFUSAL_LOG_PATTERN='^(\[[0-9. ]+\] )?nvidia-modeset: display [a-z0-9 _-]+ refused for uid [0-9]+( through DRM)?: '
 UNKNOWN_VERSION=unknown		# the driver version when no source gives one
+DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+DRM_FILE=nvidia-drm		# the file name of the DRM module (kldstat -n)
+DRM_MODULE=nvidia_drm		# the name the kernel gives that module (kldstat -m): an underscore, not a hyphen
 SEAT_PRESENT=present		# the driver has the seat policy (hw.nvidiamodeset.seat_granted)
 SEAT_ABSENT=absent		# the stock driver: no seat policy
 
@@ -260,6 +269,7 @@ else
 	uid=$(id -u)
 fi
 [ -z "$probe" ] || [ -x "$probe" ] || die "-P $probe is not an executable program"
+[ "$baseline_mode" = 0 ] || [ "$driver_major" != "$DRIVER_MAJOR_UNKNOWN" ] || die "the driver version of this host is unreadable (major $DRIVER_MAJOR_UNKNOWN): a baseline recorded now could never be compared, so none is recorded"
 baseline_series_check
 case $out$user in *"'"*) die "a quote in -o or -u is not allowed" ;; esac
 if [ -z "$out" ]; then
@@ -278,7 +288,6 @@ results=$out/results.jsonl
 	fi
 }
 
-run_start=$(date +%s)
 granted_by_us=0
 revoke_seat() {
 	[ "$granted_by_us" = 1 ] || return 0

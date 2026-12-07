@@ -283,6 +283,29 @@ expect_in "b: a refusal log that cannot be read is a harness error that says so"
 run_it eperm "$W/gate0.tsv" -P "$W/probe" -C ''
 expect_outcome eperm gated ungranted refused
 expect_in "b: a refusal the driver logged during the cell is proven" "$W/eperm/results.jsonl" '"detail":"the driver refused'
+# the default refusal count matches the driver's own refusal line, anchored, and nothing broader: the module logs
+# "nvidia-modeset: display <what> refused for uid <N>[ through DRM]: the seat ..." (the seat gate and the node checks)
+fake dmesg 'cat "$FK_DMESG"'
+fake fk-ref-node 'echo "nvidia-modeset: display grab refused for uid 1001: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-drm 'echo "nvidia-modeset: display write refused for uid 1001 through DRM: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-stamp 'echo "[  12.345678] nvidia-modeset: display ioctl-v2 refused for uid 1001: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-other 'echo "sshd: login refused for uid 0 by policy" >> "$FK_DMESG"; echo "drm0: buffer shared through DRM prime" >> "$FK_DMESG"; echo "nvidia-modeset: display grab granted for uid 1001: the seat is free" >> "$FK_DMESG"; echo "  nvidia-modeset: display grab refused for uid 1001: indented, not the driver line" >> "$FK_DMESG"; echo "other: nvidia-modeset: display grab refused for uid 1001: the seat quoted" >> "$FK_DMESG"; exit 1'
+{
+	mrow node - fk-ref-node 'fk-ref-node' exit - refused refused refused
+	mrow drm - fk-ref-drm 'fk-ref-drm' exit - refused refused refused
+	mrow stamp - fk-ref-stamp 'fk-ref-stamp' exit - refused refused refused
+	mrow other - fk-ref-other 'fk-ref-other' exit - refused refused refused
+} > "$W/dmesg.tsv"
+: > "$W/dmesg.log"
+( unset APPC_REFUSAL_COUNT; FK_DMESG=$W/dmesg.log; export FK_DMESG; run_it dmesg "$W/dmesg.tsv" -P "$W/probe" -C '' )
+expect_outcome dmesg node ungranted refused
+expect_outcome dmesg drm ungranted refused
+expect_outcome dmesg stamp ungranted refused
+expect_outcome dmesg other ungranted error
+expect_in "b: a dmesg timestamp before the line and a hyphen in what the driver names are still the driver's line" "$W/dmesg/results.jsonl" '"app":"stamp","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: the node check's line counts as a refusal by default" "$W/dmesg/results.jsonl" '"app":"node","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: the DRM form counts as a refusal by default" "$W/dmesg/results.jsonl" '"app":"drm","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: lines that only share words with the refusal line do not count" "$W/dmesg/results.jsonl" '"app":"other","identity":"ungranted".*harness-error: exit 1 and the driver logged no refusal'
 expect_outcome b succeeds ungranted works
 expect_in "b: an unexpected success is flagged" "$W/b.out" '^unexpected: succeeds as ungranted: works, the matrix says refused \(unexpected-success\)'
 expect_in "b: the crash is flagged" "$W/b.out" '^unexpected: crashy as session: crash'
@@ -311,6 +334,15 @@ if [ "$(wc -l < "$W/budget/results.jsonl")" -eq 3 ] && [ -s "$W/budget/summary.j
 for t in 0 08 abc ''; do
 	refuse "budget-$t" '-T must be' -u tester -m "$W/budget.tsv" -T "$t"
 done
+# -T counts from the start of run.sh (wall clock), so the host checks before the first cell are inside it: the test-boot
+# step computes the budget from the dead-man timer before it starts the script
+printf '#!/bin/sh\nif [ "$1" = query ]; then sleep 3; echo nvidia-driver-1; exit 0; fi\n[ "$1" = info ]\n' > "$W/slowpkg"
+chmod 755 "$W/slowpkg"
+{ mrow quick - fk-ok 'fk-ok' exit - works works works; } > "$W/clock.tsv"
+( APPC_PKG=$W/slowpkg; export APPC_PKG; run_it clock "$W/clock.tsv" -P "$W/probe" -C '' -t 2 -T 4 )
+expect_rc "b: a budget already spent by the host checks leaves nothing to start, exit 3" "$(rc_of clock)" 3
+expect_outcome clock quick ungranted missing
+expect_in "b: and the cell says the budget is why" "$W/clock/results.jsonl" 'total budget of 4 seconds is used'
 if grep -q '^PROGRAM_TIMEOUT_SECONDS=' "$RUN" && grep -q '^TOTAL_BUDGET_SECONDS=' "$RUN"; then ok "b: the per-cell timeout and the total budget are named constants"; else bad "b: the timeout or the budget is not a named constant"; fi
 sh "$RUN" -n -S "$STAGE" -m "$W/budget.tsv" > "$W/dry-b.out" 2>&1
 expect_in "b: the dry run names the budget" "$W/dry-b.out" 'total budget [0-9]+ s'
@@ -337,6 +369,20 @@ if [ ! -e "$W/mark.log" ] && [ ! -e "$W/probe.log" ] && [ ! -e "$W/console-dry.l
 else
 	bad "c: the dry run did something: a program, the probe, the console or a results directory"
 fi
+# nvidia-drm is told by the file name (kldstat -n) as well as by the kernel module name, which has an underscore
+# (nvidia_drm): a kldstat that knows only one spelling of one kind must still read as loaded
+KSTAGE=$W/kstage
+mkdir -p "$KSTAGE"
+cp "$STAGE/sysctl" "$KSTAGE/sysctl"
+printf '#!/bin/sh\n# fake kldstat: answers yes only for the names in FK_KLD_KNOWS (flag:name pairs)\n[ "$1" = -q ] && shift\ncase " $FK_KLD_KNOWS " in *" $1:$2 "*) exit 0 ;; esac\nexit 1\n' > "$KSTAGE/kldstat"
+chmod 755 "$KSTAGE/kldstat"
+kld_case() { # NAME KNOWS WANT
+	FK_KLD_KNOWS=$2 sh "$RUN" -n -S "$KSTAGE" -m "$W/dry.tsv" > "$W/kld-$1.out" 2> "$W/kld-$1.err"
+	expect_in "c: nvidia-drm $1 reads as loaded: $3" "$W/kld-$1.out" "^nvidia-drm loaded: $3"
+}
+kld_case by-file '-n:nvidia-drm' yes
+kld_case by-module '-m:nvidia_drm' yes
+kld_case absent '-m:nvidia -n:nvidia' no
 for t in 1 3600; do
 	sh "$RUN" -n -S "$STAGE" -m "$W/dry.tsv" -t "$t" -T 3600 > "$W/dry-t.out" 2> "$W/dry-t.err"
 	expect_rc "c: -t $t is accepted (the limits of the range)" $? 0

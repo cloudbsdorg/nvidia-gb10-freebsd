@@ -111,10 +111,17 @@ The total budget of the run (default 1500).
 A cell is not started when it could not finish inside what is left; the cells not started read
 .Cm missing ,
 the results so far are kept and summarized.
-The test-boot step passes what is left of its dead-man timer.
+The budget is counted on the wall clock from the moment the script starts, so the checks of the host before the first cell are inside it.
+The test-boot step passes what is left of its dead-man timer, less a reserve, and the run stops cleanly before the timer fires.
 .It Fl L Ar command
 Prints how many refusal lines the NVIDIA module has logged so far (default: the kernel log and
-.Xr grep 1 ) .
+.Xr grep 1
+for the line the module writes, anchored at the start of the line:
+.Dq nvidia-modeset: display <what> refused for uid <N>[ through DRM]: ... ,
+with an optional
+.Dq [seconds]
+timestamp before it;
+other lines that only share words with it do not count) .
 A cell is
 .Cm refused
 only when that number grows during the cell: the driver proves a refusal, words in the output do not.
@@ -153,6 +160,8 @@ or a store made with
 where the baseline of this host and this driver major is found.
 A baseline of another driver major or of another nvidia-drm state is refused (exit 2) before anything is run:
 a baseline compares only inside one driver series.
+A run whose driver version could not be read (major 0) is refused the same way, whatever the baseline says: an unreadable version cannot show one series.
+A baseline made only of error cells is refused as a baseline, because it records no behavior.
 Any change for the session user or root is a regression; for the ungranted user only a refusal is a wanted change.
 .It Fl n
 Dry run.

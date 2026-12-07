@@ -51,6 +51,9 @@ expect_rc() { if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"
 expect_in() { # NAME FILE PATTERN
 	if grep -Eq -e "$3" "$2" 2> /dev/null; then ok "$1"; else bad "$1 (no line of $2 matches: $3)"; fi
 }
+expect_not_in() { # NAME FILE PATTERN
+	if grep -Eq -e "$3" "$2" 2> /dev/null; then bad "$1 (a line of $2 matches: $3)"; else ok "$1"; fi
+}
 expect_verdict() { # NAME WORD
 	if [ "$(tail -n 1 "$W/$1.out")" = "$2" ] && [ "$(grep -c -x -e PASS -e FAIL -e INCOMPLETE "$W/$1.out")" -eq 1 ]; then
 		ok "$1: the last line is $2, the only verdict"
@@ -214,6 +217,9 @@ chmod 755 "$W/pkg"
 mrow() { printf '%s\n' "$1${TAB}-${TAB}$2${TAB}vulkan${TAB}$2${TAB}line${TAB}^ready${TAB}works${TAB}$3${TAB}works${TAB}note"; }
 { mrow plain fk-ok works; mrow gated fk-gate refused; } > "$W/m.tsv"
 export APPC_TEST_HOOKS=1 APPC_PKG=$W/pkg
+# a baseline is of one driver series, so a host that cannot read its driver version is refused: the fakes give one
+fake_sysctl() { printf '#!/bin/sh\ncase $2 in hw.nvidia.version) echo "NVIDIA UNIX x86_64 Kernel Module  ${FK_VERSION:-580.119.02}" ;; *) exit 1 ;; esac\n' > "$STAGE/sysctl"; chmod 755 "$STAGE/sysctl"; printf '#!/bin/sh\n[ -n "$FK_DRM_LOADED" ]\n' > "$STAGE/kldstat"; chmod 755 "$STAGE/kldstat"; }
+fake_sysctl
 sh "$RUN" -u tester -S "$STAGE" -o "$W/b1" -m "$W/m.tsv" -P "$W/probe" -C '' -B > "$W/g-b.out" 2>&1 < /dev/null
 expect_rc "g: -B exits 0 whatever the matrix expects" $? 0
 if [ -s "$W/b1/baseline.jsonl" ] && cmp -s "$W/b1/baseline.jsonl" "$W/b1/results.jsonl"; then ok "g: -B records baseline.jsonl, the results of the run"; else bad "g: -B did not record baseline.jsonl"; fi
@@ -231,7 +237,6 @@ sh "$RUN" -u tester -S "$STAGE" -o "$W/b5" -m "$W/m.tsv" -P "$W/probe" -C '' -B 
 expect_rc "g: -B with -g is refused, exit 2" $? 2
 
 # a stock driver has no seat policy: -B needs no probe, and the session user runs without a grant
-fake_sysctl() { printf '#!/bin/sh\ncase $2 in hw.nvidia.version) echo "NVIDIA UNIX x86_64 Kernel Module  ${FK_VERSION:-580.119.02}" ;; *) exit 1 ;; esac\n' > "$STAGE/sysctl"; chmod 755 "$STAGE/sysctl"; printf '#!/bin/sh\n[ -n "$FK_DRM_LOADED" ]\n' > "$STAGE/kldstat"; chmod 755 "$STAGE/kldstat"; }
 fake_sysctl
 sh "$RUN" -u tester -S "$STAGE" -o "$W/b6" -m "$W/m.tsv" -C '' -B > "$W/g-stock.out" 2>&1 < /dev/null
 expect_rc "g: -B on a stock driver needs no probe and exits 0" $? 0
@@ -270,6 +275,45 @@ expect_rc "s: a seat policy that appeared is the point of the comparison, not a 
 expect_in "s: and is printed" "$W/s5.out" '^seat policy: absent -> present'
 cmp_run s6 "$W/golden.jsonl" "$W/golden.jsonl"
 expect_in "s: the driver series is printed" "$W/s6.out" '^driver: 580 \(580.119.02\), nvidia-drm loaded false'
+
+# two runs whose driver version could not be read (major 0) are not the same series, they are two unknowns
+series s-zero 's/"driver_version_major":580/"driver_version_major":0/'
+cmp_run s7 "$W/s-zero.jsonl" "$W/s-zero.jsonl"
+expect_rc "s: two runs with an unreadable driver version (major 0) are not compared, exit 2" "$(rc_of s7)" 2
+expect_in "s: and the message says the driver version is unreadable" "$W/s7.err" 'driver version .*unreadable'
+cmp_run s8 "$W/golden.jsonl" "$W/s-zero.jsonl"
+expect_rc "s: a run with an unreadable driver version is not compared with a readable baseline, exit 2" "$(rc_of s8)" 2
+# a baseline of nothing but error cells holds no behavior to compare with
+series s-errors 's/"outcome":"works"/"outcome":"error"/'
+cmp_run s9 "$W/s-errors.jsonl" "$W/golden.jsonl"
+expect_rc "s: a baseline made only of error cells is refused as a baseline, exit 2" "$(rc_of s9)" 2
+expect_in "s: and the message says error cells" "$W/s9.err" 'only error cells'
+cmp_run s10 "$W/golden.jsonl" "$W/s-errors.jsonl"
+expect_rc "s: a run of only error cells still compares (every cell a regression)" "$(rc_of s10)" 1
+# run.sh: a baseline recorded where the driver version could not be read is not found equal to a host that cannot read it
+printf '#!/bin/sh\nexit 1\n' > "$STAGE/sysctl"
+chmod 755 "$STAGE/sysctl"
+sh "$RUN" -u tester -S "$STAGE" -o "$W/z1" -m "$W/m.tsv" -P "$W/probe" -C '' -B > "$W/g-z1.out" 2>&1 < /dev/null
+expect_rc "z: -B refuses to record a baseline where the driver version is unreadable, exit 2" $? 2
+expect_in "z: and says the driver version of this host is unreadable" "$W/g-z1.out" 'driver version of this host is unreadable'
+if [ ! -e "$W/z1/baseline.jsonl" ]; then ok "z: no baseline.jsonl is written"; else bad "z: an unusable baseline.jsonl was written"; fi
+printf '#!/bin/sh\ntouch "%s"\nexit 0\n' "$W/z-marker" > "$W/probe-marker"
+chmod 755 "$W/probe-marker"
+sh "$RUN" -u tester -S "$STAGE" -o "$W/z2" -m "$W/m.tsv" -P "$W/probe-marker" -C '' -g "$W/s-zero.jsonl" > "$W/g-z2.out" 2>&1 < /dev/null
+expect_rc "z: -g with major 0 on both sides is refused, exit 2" $? 2
+expect_in "z: the message is the one of this host, naming the baseline" "$W/g-z2.out" 'driver version of this host is unreadable.*s-zero.jsonl'
+if [ ! -e "$W/z-marker" ]; then ok "z: it is refused before the probe or any program runs"; else bad "z: the probe ran before the refusal"; fi
+# the message names the unreadable side: a run file of major 0 against a readable baseline names the run file, not the baseline
+P_RUN='s-zero.jsonl'
+P_BLAME='golden.jsonl .*unreadable'
+expect_in "s: the comparator names the unreadable run file" "$W/s8.err" "$P_RUN"
+expect_not_in "s: and does not blame the readable baseline" "$W/s8.err" "$P_BLAME"
+# these checks can fail: a planted message that blames the baseline matches the blame pattern, one that names only the run file does not
+printf 'baseline.py: the driver version of %s is unreadable; %s\n' "$W/golden.jsonl" "$W/s-zero.jsonl" > "$W/planted-blame.err"
+printf 'baseline.py: the driver version of %s is unreadable\n' "$W/s-zero.jsonl" > "$W/planted-ok.err"
+if grep -Eq -e "$P_BLAME" "$W/planted-blame.err" && grep -Eq -e "$P_RUN" "$W/planted-blame.err"; then ok "s: both patterns match a message that blames the baseline"; else bad "s: the patterns cannot detect a message that blames the baseline"; fi
+if ! grep -Eq -e "$P_BLAME" "$W/planted-ok.err" && grep -Eq -e "$P_RUN" "$W/planted-ok.err"; then ok "s: the patterns accept a message that names only the run file"; else bad "s: the patterns reject a good message"; fi
+rm -f "$STAGE/sysctl"
 
 # baselines are stored by host and driver major, and found the same way
 fake_sysctl
