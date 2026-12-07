@@ -31,9 +31,9 @@ repository root and check its result before continuing.
   `drm.ko` and `dmabuf.ko` from the pinned drm-kmod sources unless a foreign `drm.ko` is
   already installed.
 - An Ampere Altra host needs the PCIe workarounds in
-  [`kernel-patches/README.md`](../kernel-patches/README.md). On every arm64 host, `nvidia-drm`
-  needs the LinuxKPI write-combining change from the same guide. `nvidia.ko` alone needs neither
-  change on a non-Altra host.
+  [`kernel-patches/README.md`](../kernel-patches/README.md). On a non-Altra host they change
+  nothing: LinuxKPI keeps its stock write-combining mapping on arm64, which these patches do not
+  change.
 
 ## Check out and choose the work root
 

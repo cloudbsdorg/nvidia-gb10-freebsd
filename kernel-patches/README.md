@@ -1,20 +1,30 @@
-# FreeBSD kernel patches for GPUs on arm64 and on Ampere Altra
+# FreeBSD kernel patches for platforms with PCIe quirks (Ampere Altra first)
 
-Four patches to the FreeBSD kernel source. You apply them to the source tree of the
+Three patches to the FreeBSD kernel source. You apply them to the source tree of the
 FreeBSD you run, build a kernel, and boot it next to the stock one. Nothing here replaces
 files on your system until you say so, and the stock kernel stays in `/boot/kernel`.
 
-| # | File | Who needs it | Adds |
-|---|---|---|---|
-| 1 | [`0001-linuxkpi-arm64-write-combining.diff`](0001-linuxkpi-arm64-write-combining.diff) | **every arm64 machine** that runs a drm-kmod driver (amdgpu, nvidia-drm, ...) | nothing to set |
-| 2 | [`0002-linuxkpi-altra-erratum-82288.diff`](0002-linuxkpi-altra-erratum-82288.diff) | Ampere Altra / Altra Max with a drm-kmod driver | `compat.linuxkpi.altra_82288`, `compat.linuxkpi.altra_82288_active` |
-| 3 | [`0003-arm64-kernel-alignment-fixup.diff`](0003-arm64-kernel-alignment-fixup.diff) | Ampere Altra / Altra Max with any GPU driver, nvidia.ko included | `machdep.kern_align_fixup`, `machdep.kern_align_fixup_active`, `machdep.kern_align_fixups` |
-| 4 | [`0004-pci-host-generic-altra-ecam.diff`](0004-pci-host-generic-altra-ecam.diff) | Ampere Altra (any PCIe device) | nothing to set |
+They are the platform quirk registry: a generic framework that decides, once at boot, which
+workarounds the machine needs, and the two fixes that ask it. A fix asks for a quirk by its
+bit and never for a platform, so another platform is one more directory and no change to a
+fix. The Ampere Altra is the first platform.
 
-The order is in [`series`](series). The four patches change different files, so you can
-apply any subset. Patches 2, 3 and 4 detect the Altra by themselves and do nothing on other
-machines, so applying all four on any arm64 machine is safe. On amd64 and the other
-architectures the patched code is not compiled in.
+| # | File | Adds | Switch |
+|---|---|---|---|
+| 1 | [`platform-quirks/01-registry.diff`](platform-quirks/01-registry.diff) | the framework in `sys/dev/platform_quirks`, the Ampere Altra identity, the boot line | `hw.platform.name`, `hw.platform.quirks`, `hw.platform.reason` (read-only) |
+| 2 | [`pci/01-ecam-32bit-reads.diff`](pci/01-ecam-32bit-reads.diff) | PCIe configuration reads as aligned 32-bit reads where the platform needs them | none |
+| 3 | [`memory/01-forced-device-mappings.diff`](memory/01-forced-device-mappings.diff) | Device-nGnRE kernel mappings of the PCIe windows, and the alignment fault fixup for them | `hw.platform.pcie_mappings`, `machdep.align_fixup` |
+
+The order is in [`series`](series), and it is a stack: 2 and 3 need 1, and 3 changes files
+that 2 changes, so apply them in that order (`apply.sh` does). Patches 2 and 3 do nothing
+on a machine whose platform does not ask for them, and the registry does nothing on a
+machine it does not know, so applying all three on any arm64 machine is safe. On amd64 and
+the other architectures the platform code is not compiled in.
+
+They change nothing on a machine the registry does not know. In particular they do not change
+the stock LinuxKPI write-combining mapping of arm64 (`VM_MEMATTR_WRITE_COMBINING`, cacheable
+write-through) or `memcpy_toio()` on other machines: the forced mappings and the aligned
+accessors apply only where the platform asks for them.
 
 They are BSD-2-Clause, written for this project. They are not part of FreeBSD.
 
@@ -22,13 +32,14 @@ Contents:
 
 - [How to apply](#how-to-apply), the whole walk-through, start to finish
 - [With the helper script](#with-the-helper-script) (`apply.sh`)
-- [The patches in detail](#the-patches-in-detail): what each one fixes, symptoms, who needs it,
-  tunables, how to check it is active
+- [The patches in detail](#the-patches-in-detail): what each one fixes, who needs it, the
+  words of the switches, how to check it is active
 - [Rebuild the GPU modules too](#rebuild-the-gpu-modules-against-the-patched-tree)
 - [FreeBSD updates](#freebsd-updates-freebsd-update-and-pkgbase)
 - [Tested on](#tested-on)
 - [Troubleshooting](#troubleshooting)
-- [Reference](#reference): the manual page and the test
+- [Reference](#reference): the manual page and the tests
+
 
 ## How to apply
 
@@ -53,10 +64,10 @@ git clone https://github.com/cloudbsdorg/nvidia-gb10-freebsd.git $HOME/nvidia-gb
 
 You need `git` (`doas pkg install git`) and about 4 GB of disk for the source and the build.
 
+
 ### 1. Check whether you need them
 
-You need patch 1 on any arm64 machine where you use a graphics driver from drm-kmod
-(amdgpu, nvidia-drm and the others). You need patches 2, 3 and 4 only on an Ampere Altra or
+You need them only on a platform the registry knows. Today that is the Ampere Altra and the
 Altra Max. To find out whether this machine is one, look at the ACPI MCFG table:
 
 ```sh
@@ -71,18 +82,12 @@ On an Ampere Altra this prints:
 	Creator ID=AMP., Creator Revision=0x1000013
 ```
 
-`OEMID=Ampere` and an `OEM Table ID` that starts with `Altra` mean it is an Altra: apply all
-four. Anything else (another OEMID, or no MCFG at all) means patch 1 is the one you need;
-patches 2 to 4 would stay off. On amd64 you need none of them.
-
-The patches do not all use the same test:
-
-- patches 2 and 3 switch on for `OEMID=Ampere` and any `OEM Table ID` that starts with
-  `Altra`, at any `OEM Revision`;
-- patch 4 switches on only for `OEM Table ID=Altra` exactly and `OEM Revision=0x1`, which is
-  what the Altra boards it was checked on report. With another table ID or revision, patch 4
-  stays off and step 7 shows no `32-bit config space` lines; if your PCIe devices then show
-  wrong IDs in `pciconf -lv`, [report the `acpidump` lines above](#reporting-problems).
+`OEMID=Ampere`, `OEM Table ID=Altra` and `OEM Revision=0x1` mean it is an Altra: apply all
+three. The fields are compared over their full width, so a firmware that changes any one of
+them is a near miss: it is not matched and gets no quirk until the variant has been checked
+on hardware (the kernel says so in `hw.platform.reason`). If your machine is a near miss and
+its PCIe devices show wrong IDs in `pciconf -lv`, [report the `acpidump`
+lines above](#reporting-problems). On amd64 you need none of them.
 
 Check the architecture too:
 
@@ -93,6 +98,7 @@ uname -m -p
 ```
 arm64 aarch64
 ```
+
 
 ### 2. Get the source tree that matches your running kernel
 
@@ -174,31 +180,16 @@ grep '^#define[[:space:]]*__FreeBSD_version' "$SRC/sys/sys/param.h"   # must sho
 #define __FreeBSD_version 1600031
 ```
 
+
 ### 3. Apply the patches, in series order
 
-Dry run first. `patch --dry-run` changes nothing; every patch must report each file with no
-`failed` and no `fuzz` line:
+The patches are a stack, so each one is checked against the result of the ones before it.
+`apply.sh` does that on a scratch copy and changes nothing in the tree until every patch has
+passed with no `failed` and no `fuzz` line:
 
 ```sh
-cd "$SRC"
-for p in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$KP/series"); do
-	echo "== $p"
-	patch -p1 -F 0 --dry-run -N < "$KP/$p" || echo "!! $p DOES NOT APPLY"
-done
-```
-
-You should see only `Hunk #n succeeded` lines (an `offset N lines` note is fine) and no
-`!!` line. If any patch fails, stop here and read [Troubleshooting](#troubleshooting).
-
-Then apply them for real, the same way without `--dry-run`. `-V none` keeps `patch` from
-leaving `.orig` copies:
-
-```sh
-cd "$SRC"
-for p in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$KP/series"); do
-	echo "== $p"
-	patch -p1 -F 0 -N -V none < "$KP/$p" || { echo "!! $p FAILED"; break; }
-done
+sh "$KP/apply.sh" -n "$SRC"      # dry run: changes nothing
+sh "$KP/apply.sh" "$SRC"         # apply all three, in series order
 ```
 
 Check that nothing was rejected and see what changed:
@@ -210,6 +201,9 @@ git -C "$SRC" status --short       # way A only
 
 ```
  M etc/mtree/BSD.tests.dist
+ M share/man/man4/linuxkpi.4
+ M share/man/man4/man4.aarch64/Makefile
+ M sys/arm64/arm64/nexus.c
  M sys/arm64/arm64/trap.c
  M sys/compat/linuxkpi/common/include/linux/io-mapping.h
  M sys/compat/linuxkpi/common/include/linux/io.h
@@ -220,14 +214,16 @@ git -C "$SRC" status --short       # way A only
  M sys/dev/pci/pci_host_generic.h
  M sys/dev/pci/pci_host_generic_acpi.c
  M tests/sys/Makefile
-?? sys/arm64/arm64/align_fixup.c
-?? sys/dev/pci/pci_host_generic_quirks.h
-?? tests/sys/pci/
+?? sys/arm64/ampere/
+?? sys/dev/platform_quirks/
+...
 ```
 
-To apply only some of them (for example only patch 1 on a machine that is not an Altra),
-run the `patch` line for just that file. The [helper script](#with-the-helper-script) does
-step 3 (the dry run and the apply) in one command.
+To apply only the first one or two, name them: `sh "$KP/apply.sh" "$SRC"
+platform-quirks/01-registry.diff pci/01-ecam-32bit-reads.diff`. Patch 3 needs patch 1 (and
+changes files that patch 2 changes, so apply it after 2 when you take both). The
+[helper script](#with-the-helper-script) describes what it prints.
+
 
 ### 4. Build the kernel
 
@@ -270,6 +266,7 @@ ls /boot/kernel.patched/kernel /boot/kernel.patched/linuxkpi.ko
 /boot/kernel.patched/kernel	/boot/kernel.patched/linuxkpi.ko
 ```
 
+
 ### 6. Test it once with nextboot
 
 `nextboot -k` boots `kernel.patched` for the **next boot only**. If it panics, hangs or does
@@ -283,9 +280,10 @@ doas shutdown -r now
 ```
 
 If the machine hangs without a panic, power it off and on; it then comes up on the stock
-kernel. For patch 1 to take effect, the GPU modules must also be rebuilt against the
-patched tree; see
+kernel. For patch 3 to take effect in a GPU driver, the GPU modules must also be rebuilt
+against the patched tree; see
 [Rebuild the GPU modules](#rebuild-the-gpu-modules-against-the-patched-tree).
+
 
 ### 7. Check after the boot
 
@@ -309,46 +307,49 @@ FreeBSD 16.0-CURRENT #0 main-n283001-2cc3f14701c9-dirty: Sun Nov 22 07:03:20 UTC
 
 `-dirty` means "built from a tree with local changes": your patches.
 
-On an **Ampere Altra**:
+On an **Ampere Altra** the registry named the platform, once, before any device attached:
 
 ```sh
-dmesg | grep -e 'alignment-fault fixup' -e '32-bit config space'
-sysctl machdep.kern_align_fixup machdep.kern_align_fixup_active machdep.kern_align_fixups
+dmesg | grep '^platform:'
+sysctl hw.platform
 ```
 
 ```
-arm64: kernel alignment-fault fixup enabled (Ampere Altra)
-pcib0: 32-bit config space reads only
-pcib1: 32-bit config space reads only
-...
-machdep.kern_align_fixup: -1
-machdep.kern_align_fixup_active: 1
-machdep.kern_align_fixups: 0
+platform: Ampere Altra: pcie_ecam_32bit_reads pcie_device_mappings align_fixup (Ampere Altra erratum 82288 (PCIE_65))
+hw.platform.name: Ampere Altra
+hw.platform.quirks: pcie_ecam_32bit_reads pcie_device_mappings align_fixup
+hw.platform.reason: matched
 ```
 
-There is one `32-bit config space reads only` line per PCIe host bridge.
-`machdep.kern_align_fixup` is the setting (`-1` is "automatic"); `_active` is what is in
-effect. `machdep.kern_align_fixups` counts the accesses the fixup has emulated; it grows while
-a GPU driver works.
-
-Patch 2 is in LinuxKPI. The arm64 GENERIC kernel has LinuxKPI built in (`options COMPAT_LINUXKPI`, from `std.azure`), so its line and sysctls are there from boot; with a kernel that does not, they appear when `linuxkpi.ko` loads with the first drm-kmod driver:
+The boot line comes before the first `pcib` line: the decision is made before the host
+bridges attach. Then the two fixes of patch 3:
 
 ```sh
-dmesg | grep 'erratum 82288'
-sysctl compat.linuxkpi.altra_82288 compat.linuxkpi.altra_82288_active
+sysctl hw.platform.pcie_mappings hw.platform.pcie_mappings_values hw.platform.pcie_mappings_active
+sysctl machdep.align_fixup machdep.align_fixup_values machdep.align_fixup_active machdep.align_fixup_count
 ```
 
 ```
-linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode 1)
-compat.linuxkpi.altra_82288: -1
-compat.linuxkpi.altra_82288_active: 1
+hw.platform.pcie_mappings: auto
+hw.platform.pcie_mappings_values: auto off on
+hw.platform.pcie_mappings_active: on
+machdep.align_fixup: auto
+machdep.align_fixup_values: auto off on
+machdep.align_fixup_active: on
+machdep.align_fixup_count: 0
 ```
 
-On **other arm64 machines** none of these lines appear, and both `_active` sysctls are `0`.
-Patch 1 has no switch to read; see [patch 1](#patch-1-linuxkpi-write-combining-on-arm64) for
-how to check it.
+`auto` is the default: on where the platform needs it. `_active` is what is in effect.
+`machdep.align_fixup_count` counts the kernel instructions the fixup has emulated; it grows
+while a GPU driver works. Patch 2 has no switch: with it, every device behind a PCIe switch
+shows up in `pciconf -lv` with its right IDs.
+
+On **other machines** `hw.platform.name` is empty, `hw.platform.quirks` says `none`, both
+`_active` sysctls are `off`, and the kernel prints no `platform:` line when it read the
+tables and matched nothing.
 
 Then load your GPU driver as you normally do and check that it works.
+
 
 ### 8. Make it the default, and how to go back
 
@@ -402,18 +403,21 @@ doas sysrc -f /boot/loader.conf -x kernel
 After the update, repeat steps 2 to 8 for the new version and
 [rebuild the GPU modules](#rebuild-the-gpu-modules-against-the-patched-tree).
 
+
 ## With the helper script
 
-[`apply.sh`](apply.sh) does step 3 for you. It reads [`series`](series), dry-runs every
-patch first and stops before changing anything if any patch would be rejected or would only
-fit with fuzz. It writes only inside the tree you give it, never `.orig` or `.rej` files, and
-does not need root. A patch that is already applied is reported and skipped, so running it
-twice is harmless.
+[`apply.sh`](apply.sh) does step 3 for you. It reads [`series`](series). The patches are a
+stack, so it finds the ones that are already in the tree first (they are reported and
+skipped, so running it twice is harmless), then checks each of the others against the result
+of the ones before it, on a scratch copy of the files they name. It stops before changing
+anything if a patch would be rejected, would only fit with fuzz, or would create a file that
+is already there. It writes only inside the tree you give it, never `.orig` or `.rej` files,
+and does not need root.
 
 ```sh
 sh "$KP/apply.sh" -n "$SRC"      # dry run only: changes nothing
 sh "$KP/apply.sh" "$SRC"         # apply all, in series order
-sh "$KP/apply.sh" "$SRC" 0001-linuxkpi-arm64-write-combining.diff   # only some
+sh "$KP/apply.sh" "$SRC" platform-quirks/01-registry.diff   # only some
 sh "$KP/apply.sh" -R "$SRC"      # take them out again, last one first
 ```
 
@@ -421,24 +425,27 @@ A good run:
 
 ```
 apply.sh: tree /home/you/src/freebsd (__FreeBSD_version 1600031)
-apply.sh: 0001-linuxkpi-arm64-write-combining.diff   dry run ok
-apply.sh: 0002-linuxkpi-altra-erratum-82288.diff     dry run ok
-apply.sh: 0003-arm64-kernel-alignment-fixup.diff     dry run ok
-apply.sh: 0004-pci-host-generic-altra-ecam.diff      dry run ok
-apply.sh: 0001-linuxkpi-arm64-write-combining.diff   applied
-apply.sh: 0002-linuxkpi-altra-erratum-82288.diff     applied
-apply.sh: 0003-arm64-kernel-alignment-fixup.diff     applied
-apply.sh: 0004-pci-host-generic-altra-ecam.diff      applied
+apply.sh: platform-quirks/01-registry.diff               dry run ok
+apply.sh: pci/01-ecam-32bit-reads.diff                   dry run ok
+apply.sh: memory/01-forced-device-mappings.diff          dry run ok
+apply.sh: platform-quirks/01-registry.diff               applied
+apply.sh: pci/01-ecam-32bit-reads.diff                   applied
+apply.sh: memory/01-forced-device-mappings.diff          applied
 apply.sh: done
 ```
+
+To take patches out, `-R` takes the top of the stack: with no names it takes all out, with
+names they must be the top ones (`sh "$KP/apply.sh" -R "$SRC" memory/01-forced-device-mappings.diff`
+takes out just the last). Set `TMPDIR` to a directory you can write and `-n` works on a
+tree that is read-only.
 
 A run that stops (here because the tree was already edited by hand):
 
 ```
-apply.sh: 0001-linuxkpi-arm64-write-combining.diff   DOES NOT APPLY
-    Patching file sys/compat/linuxkpi/common/include/linux/io.h using Plan A...
+apply.sh: pci/01-ecam-32bit-reads.diff                   DOES NOT APPLY
+    Patching file sys/dev/pci/pci_host_generic.c using Plan A...
     Hunk #2 failed at 452.
-    1 out of 2 hunks failed while patching sys/compat/linuxkpi/common/include/linux/io.h
+    1 out of 2 hunks failed while patching sys/dev/pci/pci_host_generic.c
 apply.sh: stopped before changing anything in /home/you/src/freebsd.
 ```
 
@@ -449,288 +456,99 @@ unusable, 2 a usage error. `sh apply.sh -h` prints the usage. Then continue with
 
 ## The patches in detail
 
-### Patch 1: LinuxKPI write-combining on arm64
+### Patch 1: the platform quirk registry
 
-File: `0001-linuxkpi-arm64-write-combining.diff`. Changes
-`sys/compat/linuxkpi/common/include/linux/io.h`, `io-mapping.h` and `page.h`.
+File: `platform-quirks/01-registry.diff`. The framework is `sys/dev/platform_quirks`: the
+quirks and their names, the matcher, the registry, the decision, the boot line and the words
+of a knob, each in a file of its own. The Ampere Altra is `sys/arm64/ampere/altra`, one file
+for its identity and one for each kind of quirk; the files register in two linker sets, so a
+platform is a directory of its own and one include line in `sys/conf/files.arm64`. What
+depends on the architecture is in `sys/arm64/arm64/platform_quirks_machdep.c`. A platform is
+recognised by the OEM fields of an ACPI table, by the SMBIOS system information or by the
+`compatible` property of the device tree.
 
-**The problem.** drm-kmod drivers are Linux drivers that run on FreeBSD's LinuxKPI. They map
-GPU memory (video memory apertures, framebuffers, ring buffers) with `ioremap_wc()`,
-`io_mapping` and `pgprot_writecombine()`, which mean "uncached, writes may be combined". On
-arm64 FreeBSD's `VM_MEMATTR_WRITE_COMBINING` is an alias of **write-through, which is a
-cacheable type**, and LinuxKPI used it for all three. So GPU memory was mapped cacheable: CPU
-reads can return stale cache lines instead of what the GPU wrote, and a cacheable access to
-PCIe memory is not something every arm64 platform's interconnect accepts.
+**The decision, once.** The quirks in effect are decided before any device below the root bus
+attaches: on an ACPI boot when the arm64 nexus reports that the ACPI tables are usable, and on
+a boot without ACPI by a system initialization that runs before the root bus is configured.
+ACPICA is never called on a boot without ACPI. A platform that cannot be told apart is not a
+platform that needs nothing: when the tables exist but cannot be read the decision fails safe,
+the safety quirks are in effect, and `hw.platform.reason` says so.
 
-Also, `memcpy_toio()`, `memcpy_fromio()` and `memset_io()` were plain `memcpy()` and
-`memset()`. The arm64 versions of those use unaligned paired loads and stores and the `DC ZVA`
-cache-zeroing instruction. On Device memory (what `ioremap()` gives) an unaligned access and
-any `DC ZVA` raise an alignment fault, and in the kernel that is a panic.
+**What you see.** `hw.platform.name`, `hw.platform.quirks` and `hw.platform.reason` (all
+read-only) show the platform, the quirks in effect and the reason. The kernel prints one line
+at boot when a platform was recognised, `platform: <the platform>: <the quirks in effect>
+(<the references>)`, and nothing on a machine that was read and matched nothing. See
+`platform_quirks(4)` in the patch and `share/doc/platform_quirks/platform_quirks.md`.
 
-**What the patch does.** On arm64 only: `ioremap_wc()`, `io_mapping` and
-`pgprot_writecombine()` use Normal non-cacheable (`VM_MEMATTR_UNCACHEABLE`, arm64's real
-write-combining type); and the three MMIO copy functions `memcpy_toio()`, `memcpy_fromio()`
-and `memset_io()` become loops that make only naturally aligned accesses (bytes up to an
-8-byte boundary, then 8-byte words, then bytes). `pgprot_noncached()` stays as upstream
-(Normal non-cacheable): Device on a RAM page would also change its direct-map alias.
+**Tests.** `tests/sys/platformquirks` (the matcher, the registration, the decision and its
+races, the boot line, the identity providers and the words of a knob, on a made-up platform)
+and `tests/sys/platformquirks/ampere/altra` (the identity of the Ampere Altra).
 
-**Symptoms without it** (arm64, a drm-kmod driver): wrong or stale pixels, garbage in parts
-of the screen or a frozen-looking console after the driver takes over; the driver failing
-its ring or firmware tests and hanging the GPU; a panic `Misaligned access from kernel
-space!` when a driver copies to or clears device memory; on some platforms a synchronous
-external abort, which is a panic in the kernel and `SIGBUS` in a program that mapped the
-memory (a Vulkan or OpenGL program).
+### Patch 2: PCIe configuration reads, 32 bits at a time
 
-**Who needs it:** every arm64 machine that uses a drm-kmod driver.
+File: `pci/01-ecam-32bit-reads.diff`. Changes `sys/dev/pci/pci_host_generic*` and adds
+`sys/dev/pci/pci_host_generic_quirks.h`.
 
-| Driver | Needs patch 1? |
-|---|---|
-| amdgpu (drm-kmod) | yes |
-| nvidia-drm (this repository) | yes: it maps video memory with `pgprot_writecombine()` and `ioremap_wc()` |
-| other drm-kmod drivers, drm.ko, ttm | yes |
-| nvidia.ko, nvidia-modeset.ko | no: they do not use LinuxKPI and choose their own memory types (see the main README, "Memory attributes on arm64") |
-| amd64 and other architectures | no: the change is only compiled on arm64 |
+**The problem.** Some platforms answer a PCIe configuration space read narrower than 32 bits
+with wrong data. A device behind a PCIe switch then reads as device 0, class 0, and is never
+attached: a GPU is missing, or it shows the wrong IDs in `pciconf -lv`.
 
-**Important:** patch 1 changes header files. A module only gets the fix when it is
-**compiled against the patched tree**. The kernel alone is not enough: rebuild drm-kmod and
-nvidia-drm as described in [Rebuild the GPU modules](#rebuild-the-gpu-modules-against-the-patched-tree).
+**The fix.** Where the quirk `pcie_ecam_32bit_reads` is in effect, the driver reads every
+configuration register as an aligned 32-bit read of the ECAM window and takes the bytes that
+are wanted out of that dword. The writes of every width work and are left alone. The driver
+asks the registry for the quirk by its bit and keeps no table of platforms of its own; the
+Ampere Altra asks for it in `sys/arm64/ampere/altra/altra_pcie_host.c`. There is no switch.
 
-**Tunables and sysctls:** none.
+**Tests.** `tests/sys/pci` (the byte lane, the table of the host bridges the driver knows and
+the read path with and without the quirk) and `tests/sys/platformquirks/ampere/altra`. See
+`share/doc/platform_quirks/pcie-ecam-32bit-reads.md`.
 
-**How to check it is active:** there is no switch at run time. Check the tree your modules
-were built from; the dry run reports the patch as already there:
+### Patch 3: forced device mappings and the alignment fault fixup
 
-```sh
-sh "$KP/apply.sh" -n "$SRC" 0001-linuxkpi-arm64-write-combining.diff
-```
+File: `memory/01-forced-device-mappings.diff`. Changes LinuxKPI (`linux/io.h`, `io-mapping.h`,
+`page.h`, `linux_page.c`, the new `linux/pcie_mappings.h`), `sys/arm64/arm64/trap.c` and adds
+the fixup (`sys/arm64/arm64/align_fixup*.{c,h}`).
 
-```
-apply.sh: 0001-linuxkpi-arm64-write-combining.diff   already applied, skipped
-```
+**The problem.** On some platforms the PCIe root complex can generate wrong addresses for CPU
+writes with a discontiguous set of byte enables, which Normal (write-combining) mappings
+produce. A write to a device window can then go to the wrong address. On the Ampere Altra
+this is erratum 82288.
 
-and that the modules were built after it (`ls -l /boot/modules/amdgpu.ko` or wherever your
-drm modules are, against the time you applied the patch).
+**The fix.** Where the quirk `pcie_device_mappings` is in effect, LinuxKPI maps the
+write-combining and uncached kernel mappings of a device window as Device-nGnRE instead of
+Normal non-cacheable. A user mapping is not converted to Device, so a program does not get a
+`SIGBUS` it would not get otherwise, and the pages of `vmap_pfn()` are not converted either.
+Device memory faults on every unaligned access, so the aligned accessors are used where the
+workaround is in effect, and the arm64 kernel emulates the alignment faults of
+general-purpose register loads and stores and `DC ZVA` so that a driver's unaligned access
+to a BAR does not panic the kernel. A fault from a vector or an atomic instruction still
+panics.
 
-### Patch 2: LinuxKPI, Ampere Altra erratum 82288
+**The words.** Both switches take a word, not a number, and each has a `_values` sysctl.
+`auto` (the default) is on where the platform needs it; `on` is on whatever the platform
+needs; `off` is refused where it is required.
 
-File: `0002-linuxkpi-altra-erratum-82288.diff`. Changes
-`sys/compat/linuxkpi/common/src/linux_page.c` (LinuxKPI: built into the arm64 GENERIC kernel, and also built as `linuxkpi.ko`).
-
-**The problem.** The Ampere Altra's PCIe root complex has an erratum (Ampere erratum 82288,
-also listed as PCIE_65): CPU writes that carry a non-contiguous set of byte enables can reach
-the device at the wrong address. Normal memory mappings (write-combining) produce such writes
-when the CPU merges stores. The safe type for PCIe memory on this chip is Device-nGnRE.
-
-**What the patch does.** In `_ioremap_attr()` (behind `ioremap_wc()` and friends) and in the
-LinuxKPI page-fault handler (behind `mmap` of GPU memory by programs), a write-combining or
-uncached request for an address in the Altra's PCIe windows becomes Device-nGnRE, as the mode
-below says; on the Altra a cacheable write-through request there becomes Normal
-non-cacheable, so a module built without patch 1 does not get a cacheable mapping there.
-
-Whether the machine is an Altra (ACPI MCFG: OEMID `Ampere`, OEM Table ID starting `Altra`) is
-decided **once, when LinuxKPI initialises** (at boot when LinuxKPI is built into the kernel, as in arm64 GENERIC; when `linuxkpi.ko` loads otherwise), and kept. The mapping
-paths only read that answer, so no table lookup ever happens inside a page fault. On a
-machine that is not an Altra the patch changes no mapping at all, whatever the setting.
-
-**Symptoms without it** (Altra, a drm-kmod driver): rare, data-dependent corruption of what is
-written to the GPU: wrong pixels, corrupted command buffers, GPU hangs or resets that come and
-go, a driver that works for a while and then hangs.
-
-**Who needs it:** Ampere Altra and Altra Max with amdgpu, nvidia-drm or another drm-kmod
-driver. nvidia.ko does not use LinuxKPI; it applies the same rule to its own mappings
-(`hw.nvidia.altra_device_wc_active`, see the main README). Not needed and inert on other
-machines.
-
-**Tunable and sysctls:**
-
-| Name | Type | Default | Values |
+| Knob | Kind | `auto` | `off` |
 |---|---|---|---|
-| `compat.linuxkpi.altra_82288` | loader tunable and read-write sysctl (int) | `-1` | the setting: `-1` automatic (mode `1` on an Altra); `0` off; `1` kernel mappings (`ioremap_wc` and friends) use Device; `2` kernel mappings and program (`mmap`) mappings use Device. Ignored on machines that are not an Altra |
-| `compat.linuxkpi.altra_82288_active` | read-only sysctl (int) | | the mode in effect: `0` (off, or not an Altra), `1` or `2` |
+| `hw.platform.pcie_mappings` | loader tunable, read-only at run time | on where the quirk is in effect | refused where the quirk is in effect, said on the console at boot |
+| `machdep.align_fixup` | loader tunable and sysctl | on where the platform needs it, or the forced mappings are in effect | `EBUSY` while required |
 
-Mode `1` is the default an Altra gets. Mode `2` is stricter (also programs' mappings of GPU
-memory) and slower for programs that write to video memory; use it only for testing. With
-mode `2`, a program that makes an unaligned access or a large memset into GPU memory it
-mapped crashes with `SIGBUS` (`BUS_ADRALN`). A `read(2)` or `write(2)` whose user buffer is
-such a mapping at an unaligned address can fail with `EFAULT`. Patch 3's fixup covers
-kernel-mode faults only, so mode `2` is not a fix for corruption. For testing, set it before
-LinuxKPI loads, in `/boot/loader.conf`:
+`hw.platform.pcie_mappings_active`, `machdep.align_fixup_active` and
+`machdep.align_fixup_count` are read-only. The state of the quirks does not change under a
+driver that has already mapped: the decision is made before any device attaches, and a
+mapping that asks before the platform is known takes the safe answer, which is remembered.
 
-```sh
-doas sysrc -f /boot/loader.conf compat.linuxkpi.altra_82288="2"
-```
+**Tests.** `tests/sys/linuxkpi` (the memory attribute policy, the windows and the decision),
+`tests/sys/alignfixup` (the instruction decoder, the emulator, the production rules and the
+fixup with the quirks), `tests/sys/platformquirks` (the knobs and their rules) and
+`tests/sys/platformquirks/ampere/altra`. See `share/doc/platform_quirks/pcie-device-mappings.md`,
+`align_fixup(4)` and `linuxkpi(4)` in the patch.
 
-Changing it with `sysctl` at run time affects only mappings made after the change; writing
-`-1` goes back to the automatic choice.
-
-**How to check it is active:** after boot (arm64 GENERIC), or once `linuxkpi.ko` has loaded,
-
-```sh
-dmesg | grep 'erratum 82288'
-sysctl compat.linuxkpi.altra_82288 compat.linuxkpi.altra_82288_active
-```
-
-```
-linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode 1)
-compat.linuxkpi.altra_82288: -1
-compat.linuxkpi.altra_82288_active: 1
-```
-
-The `dmesg` line is printed once, when LinuxKPI initialises, and shows the mode it found then
-(with `compat.linuxkpi.altra_82288=0` it says `workaround off`). `unknown oid` means
-the kernel has no LinuxKPI built in and `linuxkpi.ko` is not loaded (`kldstat | grep linuxkpi`), or the running kernel is not the
-patched one.
-
-On a kernel built without ACPI support (`DEV_ACPI`), the line is instead:
-
-```
-linuxkpi: built without DEV_ACPI: Ampere Altra erratum 82288 detection unavailable
-```
-
-This means the patch cannot detect an Altra. Build LinuxKPI with the kernel using
-`buildkernel`, so ACPI support is included.
-
-### Patch 3: kernel alignment-fault fixup on arm64
-
-File: `0003-arm64-kernel-alignment-fixup.diff`. Adds `sys/arm64/arm64/align_fixup.c`, its prototype in `sys/arm64/include/md_var.h`, a hook in
-`sys/arm64/arm64/trap.c`, and the line in `sys/conf/files.arm64` that builds it.
-
-**The problem.** On Device memory every unaligned load or store, and every `DC ZVA`, takes an
-alignment fault. In the kernel the stock handler panics. Once write-combining GPU memory is
-mapped as Device (patch 2, and nvidia.ko on the Altra), ordinary driver code that was written
-for Normal memory, such as `memcpy()`, structure copies and compiler-generated paired
-loads and stores, hits this.
-
-**What the patch does.** Before panicking, the alignment-fault handler for kernel mode decodes
-the faulting instruction. If it is a general-purpose register load or store (LDR/STR in all
-addressing forms and sizes, sign-extending loads, LDP/STP/LDNP/STNP/LDPSW, PRFM, which is
-skipped) or `DC ZVA`, it performs the access as naturally aligned pieces, so the PCIe side sees
-contiguous byte enables, writes back the registers and resumes after the instruction.
-Anything else (vector registers, atomics, exclusive loads and stores) panics as before.
-Faults in programs are not touched: a program still gets `SIGBUS` (`BUS_ADRALN`).
-
-Whether the machine is an Altra is decided once at boot, **before any driver attaches**, from
-the ACPI MCFG table, so GPU drivers preloaded by the loader (`nvidia_load="YES"`,
-`amdgpu_load="YES"` in `loader.conf`) are covered as well as ones loaded later.
-
-**Symptoms without it** (Altra, a GPU driver): a panic with
-
-```
-panic: Misaligned access from kernel space!
-```
-
-while the GPU driver loads, sets a display mode or runs the first program that uses the GPU,
-with a backtrace inside amdgpu, nvidia or drm code.
-
-**Who needs it:** Ampere Altra and Altra Max with any GPU driver: amdgpu and other drm-kmod
-drivers, nvidia-drm, and nvidia.ko (which maps write-combining memory as Device on the Altra).
-The emulator itself works on any arm64 machine, but other machines map GPU memory Normal
-non-cacheable, which allows unaligned access, so it is off there.
-
-**Tunable and sysctls:**
-
-| Name | Type | Default | Values |
-|---|---|---|---|
-| `machdep.kern_align_fixup` | loader tunable and read-write sysctl (int) | `-1` | the setting: `-1` automatic (on when the ACPI MCFG says OEMID `Ampere` and an OEM Table ID starting `Altra`, off elsewhere); `0` off (stock behaviour: panic); `1` on. Writing `-1` at run time goes back to the automatic choice |
-| `machdep.kern_align_fixup_active` | read-only sysctl (int) | | in effect: `1` on, `0` off |
-| `machdep.kern_align_fixups` | read-only sysctl (unsigned long) | `0` | number of kernel accesses emulated since boot |
-
-To force it on another machine, or off on an Altra (to debug which code makes the
-misaligned access):
-
-```sh
-doas sysrc -f /boot/loader.conf machdep.kern_align_fixup="1"    # or "0"
-```
-
-**How to check it is active:**
-
-```sh
-dmesg | grep 'alignment-fault fixup'
-sysctl machdep.kern_align_fixup machdep.kern_align_fixup_active machdep.kern_align_fixups
-```
-
-```
-arm64: kernel alignment-fault fixup enabled (Ampere Altra)
-machdep.kern_align_fixup: -1
-machdep.kern_align_fixup_active: 1
-machdep.kern_align_fixups: 4613
-```
-
-When the tunable turned it on, the line ends in `(machdep.kern_align_fixup)` instead. When
-`machdep.kern_align_fixup=0` turns it off on an Altra, boot prints:
-
-```
-arm64: kernel alignment-fault fixup off on Ampere Altra (machdep.kern_align_fixup=0)
-```
-
-A count that grows while the GPU is in use is normal on an Altra. It costs one trap per
-emulated access, so a very fast-growing count means a driver path that would be worth fixing
-to use aligned accesses.
-
-### Patch 4: Ampere Altra PCIe configuration reads (ECAM quirk)
-
-File: `0004-pci-host-generic-altra-ecam.diff`. Changes `sys/dev/pci/pci_host_generic.c`,
-`pci_host_generic.h`, `pci_host_generic_acpi.c`, adds `sys/dev/pci/pci_host_generic_quirks.h`
-and a test, `tests/sys/pci/pci_host_generic_quirks_test.c` (with its `Makefile`, an entry in
-`tests/sys/Makefile` and one in `etc/mtree/BSD.tests.dist`).
-
-**The problem.** On the Altra, 8-bit and 16-bit reads of PCI configuration space can return
-wrong data; only aligned 32-bit reads are reliable. FreeBSD reads the vendor, device, class
-and many other registers with 8- and 16-bit reads.
-
-**What the patch does.** For host bridges described by an ACPI MCFG with OEMID `Ampere`, OEM
-Table ID `Altra` and OEM revision 1, every configuration read is made as an aligned 32-bit read
-and the wanted bytes are taken out of it. Writes are not changed. The MCFG quirk table moves
-into a small header of pure functions so that a userland test can check it; the existing
-Marvell entries stay as they were.
-
-**Symptoms without it** (Altra): PCIe devices that show the wrong vendor, device or class in
-`pciconf -lv`, or do not show at all, typically the PCIe switch inside a GPU card (an AMD
-Radeon's switch read as device 0, class 0), so the GPU behind it is never found and its driver
-never attaches; drivers that fail to attach with odd errors because a capability list read
-back wrong.
-
-**Who needs it:** every Ampere Altra host with PCIe devices beyond the onboard ones, for
-any driver (nvidia.ko, amdgpu, network and storage cards alike). Not needed and inert on
-other machines.
-
-**Tunables and sysctls:** none. It is chosen by the MCFG header alone.
-
-**How to check it is active:**
-
-```sh
-dmesg | grep '32-bit config space'
-pciconf -lv | grep -B1 -A3 -i -e vga -e display
-```
-
-```
-pcib0: 32-bit config space reads only
-...
-```
-
-and your GPU shows up in `pciconf -lv` with its real vendor and device.
-
-**The test:** `tests/sys/pci/pci_host_generic_quirks_test` checks the byte extraction for
-every offset of a 4 KiB configuration space, the Altra match (including that other Ampere
-tables and other revisions do not match) and the unchanged Marvell entries. With a world
-built from the patched tree it is installed and run with the other tests (`kyua test -k
-/usr/tests/sys/pci/Kyuafile`). Without rebuilding world you can build and run it by hand:
-
-```sh
-cd "$SRC"
-cc -I sys/dev/pci -I contrib/atf -o $HOME/pci_quirks_test \
-    tests/sys/pci/pci_host_generic_quirks_test.c -lprivateatf-c
-$HOME/pci_quirks_test -l | grep ident        # lists the 9 test cases
-$HOME/pci_quirks_test quirks_ampere_altra    # passed
-```
-
-`libprivateatf-c` is part of the base system (`/usr/lib/libprivateatf-c.so`). The test
-prints two warnings about running outside `kyua`; they are expected. Each case prints
-`passed`.
 
 ## Rebuild the GPU modules against the patched tree
 
-Patch 1 is in header files that every drm-kmod module is compiled with. A module built
+Patch 3 changes LinuxKPI header files that every drm-kmod module is compiled with
+(`ioremap_wc()`, `io_mapping`, `pgprot_writecombine()`, `memcpy_toio()`). A module built
 against the stock tree keeps the stock behaviour even on the patched kernel. So after step 5,
 rebuild the GPU modules with the patched tree as their kernel source:
 
@@ -748,8 +566,9 @@ rebuild the GPU modules with the patched tree as their kernel source:
   you built `drm.ko` from (`DRMKMODDIR=`); see the main README.
 - **nvidia.ko** does not need a rebuild for these patches.
 
-Patches 2, 3 and 4 are in the kernel (and in `linuxkpi.ko`), which `installkernel` already put in
+Patches 1 and 2 are in the kernel, which `installkernel` already put in
 `/boot/kernel.patched`; they need no module rebuild.
+
 
 ## FreeBSD updates (freebsd-update and pkgbase)
 
@@ -775,21 +594,21 @@ misbehave. So after **every** update:
    `kernel.patched` again (steps 4 and 5), rebuild the GPU modules, test with nextboot (steps 6
    and 7), then make it the default again (step 8).
 
+
 ## Tested on
 
-| FreeBSD | Commit | Applies | GENERIC arm64 buildkernel |
+| FreeBSD | Commit | Applies | GENERIC buildkernel |
 |---|---|---|---|
-| 16.0-CURRENT (main), 2026-11-22 | `2cc3f14701c9` | yes, no fuzz | yes, no warnings in the patched files |
-| 15-STABLE (stable/15), 2026-11-20 | `55b89b7b529f` | yes, no fuzz | yes, no warnings in the patched files |
-| 16.0-CURRENT (main), 2026-11 | `c502df9eb193` | yes (the base they were written on) | yes; this kernel is booted on an Ampere Altra host with an AMD Radeon RX 7600 (amdgpu) and an NVIDIA RTX 5060 Ti (nvidia.ko) |
+| 16.0-CURRENT (main), 2026-11 | `47f4884c3b25` | yes, no fuzz (the base the series was written on) | arm64 and amd64, no warnings in the patched files |
 
-The ECAM quirk test (`pci_host_generic_quirks_test`) passed all 9 cases built from both the
-main and the stable/15 trees. A release branch (`releng/15.0`) was not checked separately;
-it is a branch of stable/15, and `apply.sh -n` tells you in a second whether the patches fit.
-The alignment emulator of patch 3 has no unit test yet; it is exercised on hardware, where
-`machdep.kern_align_fixups` counts the emulated accesses.
-The `series` file records the same commits. None of this is part of FreeBSD itself and none of
-it has been submitted there.
+The series was booted on an Ampere Altra host: the three patches together (37 PCI devices,
+the platform line before the first `pcib`, the forced mappings and the fixup in effect), and
+the registry alone (34 PCI devices: the ASPEED VGA and two bridges need patch 2; no quirks, no
+panic). The patches carry their own tests: 98 cases for the registry, 123 with the PCIe patch,
+185 with the memory patch, all pass. A release branch was not checked separately; `apply.sh -n`
+tells you in a second whether the patches fit. The `series` file records the same commit. None
+of this is part of FreeBSD itself and none of it has been submitted there.
+
 
 ## Troubleshooting
 
@@ -829,34 +648,30 @@ panic message. A panic in a GPU driver right after boot can also be the driver: 
 kernel, disable loading the GPU driver (`kld_list` in `/etc/rc.conf`), then test the patched
 kernel again and load the driver by hand with `doas kldload`.
 
-**`sysctl: unknown oid 'machdep.kern_align_fixup'`.** The running kernel is not the patched one
-(`sysctl -n kern.bootfile`), or patch 3 was not applied before the build.
+**`sysctl: unknown oid 'hw.platform.name'` or `'machdep.align_fixup'`.** The running kernel is
+not the patched one (`sysctl -n kern.bootfile`), or the patch that adds it (1 for
+`hw.platform.*` except `pcie_mappings`, 3 for `machdep.align_fixup*` and
+`hw.platform.pcie_mappings*`) was not applied before the build.
 
-**`sysctl: unknown oid 'compat.linuxkpi.altra_82288'`.** The running kernel is not the patched one (`sysctl -n kern.bootfile`), or it has no LinuxKPI built in and `linuxkpi.ko` is not loaded yet (it
-loads with the first drm-kmod driver), or the kernel and its modules did not come from the
-patched build (when LinuxKPI is a module, `kldstat -v | grep linuxkpi` must show `/boot/kernel.patched/linuxkpi.ko`).
+**An `_active` sysctl reads `off` on an Altra.** Read `sysctl hw.platform.reason` and the
+`platform:` line in `dmesg`. `reason` is `matched` when the platform was recognised. Anything
+else says why not: a firmware whose MCFG OEM fields differ (a near miss), tables that could
+not be read (then the safety quirks are in effect and the reason says so), or a kernel
+built without ACPI. `machdep.align_fixup=off` and `hw.platform.pcie_mappings=off` are refused
+where the platform needs them (`sysctl: machdep.align_fixup=off: Device busy`); the console
+says why and what to do.
 
-**An `_active` sysctl reads `0` on an Altra.** Check `dmesg`.
-`arm64: kernel alignment-fault fixup off on Ampere Altra (machdep.kern_align_fixup=0)` means
-patch 3 was disabled with `machdep.kern_align_fixup=0`.
-`linuxkpi: Ampere Altra erratum 82288: workaround off (compat.linuxkpi.altra_82288=0)` means
-patch 2 was disabled with `compat.linuxkpi.altra_82288=0`.
-`arm64: built without DEV_ACPI: Ampere Altra detection unavailable; set machdep.kern_align_fixup=1 to force the fixup on` and
-`linuxkpi: built without DEV_ACPI: Ampere Altra erratum 82288 detection unavailable` mean the
-kernel has no ACPI support, so patches 2 and 3 cannot detect the Altra. The kernel
-configuration needs `device acpi` (GENERIC has it). Without it, force patch 3 on with
-`machdep.kern_align_fixup=1`.
+**Still `Misaligned access from kernel space!` on an Altra.** Check `machdep.align_fixup_active`
+is `on`. The fixup handles general-purpose register loads and stores and `DC ZVA` only; a
+fault on a vector (SIMD) or atomic instruction still panics. [Report the panic message with
+its backtrace and the `far` and `esr` lines printed before it](#reporting-problems).
 
-**Still `Misaligned access from kernel space!` on an Altra.** Check `machdep.kern_align_fixup_active`
-is `1`. The fixup handles general-purpose register loads and stores only; a fault on a vector
-(SIMD) or atomic instruction still panics. [Report the panic message with its backtrace and the
-`far` and `esr` lines printed before it](#reporting-problems).
-
-**GPU still shows wrong pixels on arm64 with patch 1.** The drm-kmod modules were not rebuilt
+**GPU still shows wrong pixels on an Altra with patch 3.** The drm-kmod modules were not rebuilt
 against the patched tree; see [Rebuild the GPU modules](#rebuild-the-gpu-modules-against-the-patched-tree).
 
 **Modules fail to load after a FreeBSD update.** `kernel.patched` is older than the system; see
 [FreeBSD updates](#freebsd-updates-freebsd-update-and-pkgbase).
+
 
 ## Reporting problems
 
@@ -865,10 +680,11 @@ named in the relevant troubleshooting entry above.
 
 ## Reference
 
-- [`kernel-patches.7`](kernel-patches.7): manual page with the tunables, sysctls and
+- [`kernel-patches.7`](kernel-patches.7): manual page with the switches, sysctls and
   `apply.sh`. Read it with `man ./kernel-patches.7` from this directory.
-- [`series`](series): the patch order and the FreeBSD commits each was checked against.
+- [`series`](series): the patch order and the FreeBSD commit the series was checked against.
 - [`../tests/kernel_patches_test.sh`](../tests/kernel_patches_test.sh): checks the series, this
   README and the manual page against the patches, and tests `apply.sh` on a scratch tree; run
   by `make test`. `sh tests/kernel_patches_test.sh "$SRC"` also dry-runs the series against
   your tree.
+

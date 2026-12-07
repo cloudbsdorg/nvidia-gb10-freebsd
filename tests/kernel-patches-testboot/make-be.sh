@@ -121,9 +121,11 @@ SRC=$(cd "$SRC" && pwd)
 KBUILD=$OBJ$SRC/arm64.aarch64/sys/GENERIC
 [ -f "$KBUILD/kernel" ] || { echo "make-be.sh: no built kernel at $KBUILD/kernel" >&2; exit 1; }
 for _s in \
-    'arm64: kernel alignment-fault fixup enabled (%s)' \
-    'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode %d)' \
-    '32-bit config space reads only'; do
+    'platform: unidentified:' \
+    'pcie_ecam_32bit_reads' \
+    'pcie_device_mappings' \
+    'pcie_mappings_active' \
+    'align_fixup_active'; do
 	strings "$KBUILD/kernel" | grep -qF "$_s" || { echo "make-be.sh: $KBUILD/kernel lacks '$_s': not the fixed series" >&2; exit 1; }
 done
 bectl list -H | cut -f1 | grep -qx "$NORMAL" || { echo "make-be.sh: no boot environment $NORMAL" >&2; exit 1; }

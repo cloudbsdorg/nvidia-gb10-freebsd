@@ -255,10 +255,9 @@ while a module is loaded.
 
 Kernel changes: `make install` never patches or rebuilds your kernel. `make preflight` reports
 whether the running kernel has the changes in `kernel-patches/` (see
-`kernel-patches/README.md`): the LinuxKPI arm64 write-combining change
-(`compat.linuxkpi.altra_82288`), needed on any arm64 for drm-kmod write-combining mappings, and,
-on an Ampere Altra only (found by its ACPI MCFG table), the PCIe ECAM quirk and the alignment
-fixup (`machdep.kern_align_fixup`). They are reported as `warn`: the build and install work
+`kernel-patches/README.md`): on an Ampere Altra only (found by its ACPI MCFG table), the platform
+quirk registry (`hw.platform.quirks`) with the PCIe ECAM quirk, the forced device mappings and the
+alignment fixup (`machdep.align_fixup`). They are reported as `warn`: the build and install work
 without them.
 
 The default work root is the `work/` directory of the checkout; `WORK=` (or `GB10_WORK` for
@@ -403,12 +402,13 @@ It needs no Linux layer: `linux64.ko` and `linux_common.ko` are not dependencies
 Linux ioctl bridges are the optional modules `nvidia_linux.ko` and `nvidia_modeset_linux.ko`
 (see [Linux bridges](#linux-bridges-nvidia_linuxko) below). An **Ampere Altra** does need kernel workarounds for its PCIe
 (32-bit configuration reads, emulation of misaligned device accesses), and `nvidia-drm`, like
-every drm-kmod driver, needs LinuxKPI to map write-combining memory non-cacheable on arm64.
+every drm-kmod driver, runs on LinuxKPI, which the same patches teach to map the Altra's PCIe windows as Device memory.
 Those are FreeBSD kernel patches, kept in [`kernel-patches/`](kernel-patches/README.md) with a
 step-by-step guide (check whether you need them, fetch the matching source, apply, build,
 install as `kernel.patched`, test once with `nextboot`, make it the default, go back, redo after
-updates), a helper `kernel-patches/apply.sh` and the manual page `kernel-patches(7)`. Other
-arm64 machines need only the LinuxKPI patch, and only for `nvidia-drm`.
+updates), a helper `kernel-patches/apply.sh` and the manual page `kernel-patches(7)`. They
+change nothing on other arm64 machines. The stock LinuxKPI write-combining mapping on arm64
+(cacheable write-through, `VM_MEMATTR_WRITE_COMBINING`) is not changed by them.
 
 On the Altra the driver also maps write-combining BARs as Device memory. It decides this itself
 from the ACPI MCFG table and reports the decision in `hw.nvidia.altra_device_wc_active`; see
@@ -474,7 +474,7 @@ On the Altra, Normal memory accesses to PCIe BARs are not safe (the root complex
 some of them), so write-combining requests fall back to Device-nGnRE there as well. The
 FreeBSD kernel patches in [`kernel-patches/`](kernel-patches/README.md) apply the same rule to
 LinuxKPI's write-combining mappings, Device for the kernel and Normal non-cacheable for user
-processes (`compat.linuxkpi.altra_82288`). `nvidia.ko` applies its table to the
+processes (`hw.platform.pcie_mappings`). `nvidia.ko` applies its table to the
 mappings it makes itself, the kernel ones and the user ones alike.
 
 ## Video memory and fictitious pages (nvidia-drm)
@@ -1029,7 +1029,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `scripts/` | fetch, prepare and build steps; `lib.sh` holds the shared helpers; `pd_split.py`, the prefill/decode split client, `bench_compare.py`, the llama-bench comparison tables, and `run-nv-vulkan.sh`, the Vulkan launcher of [`docs/llm.md`](docs/llm.md) |
 | `patches/freebsd/` | the patch series on NVIDIA's FreeBSD OS layer: `series` lists `<domain>/NN-<what>.diff` in the order they apply; platform-specific diffs sit under `platform/<name>/` |
 | `patches/ogkm/` | patches to the open-gpu-kernel-modules build for FreeBSD aarch64 |
-| `kernel-patches/` | patches to the FreeBSD kernel itself (LinuxKPI write-combining on arm64; Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
+| `kernel-patches/` | patches to the FreeBSD kernel itself (the platform quirk registry and the Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
 | `src/gb10-stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
 | `src/gb10-memattr/` | the memory-type policy for kernel mappings on arm64 |
 | `src/gb10-linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |

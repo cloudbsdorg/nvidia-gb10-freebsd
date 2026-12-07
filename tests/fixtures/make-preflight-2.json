@@ -22,9 +22,9 @@
     {"index": 15, "name": "bsdsrctop", "state": "missing", "available": false, "reason": "no FreeBSD source top (include/ and sys/) at /workspace/nvidia-gb10-freebsd/work/src", "fix": "make install-prereqs, or BSDSRCTOP="},
     {"index": 16, "name": "drmkmoddir", "state": "missing", "available": false, "reason": "no drm-kmod sources at /workspace/nvidia-gb10-freebsd/work/drm-kmod", "fix": "make install-prereqs, or DRMKMODDIR= the tree of the installed drm.ko"},
     {"index": 17, "name": "drm.ko", "state": "ok", "available": true, "reason": "make install installs drm.ko and dmabuf.ko built from /workspace/nvidia-gb10-freebsd/work/drm-kmod (FreeBSD's drm-kmod packages are amd64-only)", "fix": ""},
-    {"index": 18, "name": "kernel:linuxkpi-arm64-wc", "state": "ok", "available": true, "reason": "compat.linuxkpi.altra_82288 present", "fix": ""},
-    {"index": 19, "name": "kernel:align-fixup", "state": "ok", "available": true, "reason": "machdep.kern_align_fixup present", "fix": ""},
-    {"index": 20, "name": "kernel:altra", "state": "warn", "available": false, "reason": "cannot read the ACPI MCFG table as mlapointe: an Ampere Altra needs the ECAM quirk patch", "fix": "see kernel-patches/README.md; check with: doas acpidump -t | grep -A 8 MCFG"},
+    {"index": 18, "name": "kernel:platform-quirks", "state": "ok", "available": true, "reason": "hw.platform.quirks present", "fix": ""},
+    {"index": 19, "name": "kernel:align-fixup", "state": "ok", "available": true, "reason": "machdep.align_fixup present", "fix": ""},
+    {"index": 20, "name": "kernel:altra", "state": "warn", "available": false, "reason": "cannot read the ACPI MCFG table as mlapointe, so it is not known whether this is an Ampere Altra; an Altra needs the platform quirk patches", "fix": "see kernel-patches/README.md; check with: doas acpidump -t | grep -A 8 MCFG"},
     {"index": 21, "name": "root", "state": "ok", "available": true, "reason": "sudo", "fix": ""}
   ],
   "items": [

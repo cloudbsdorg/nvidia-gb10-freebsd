@@ -929,30 +929,31 @@ mcfg_is_altra() {
 # kernel_patch_items: the kernel changes in kernel-patches/ (users apply
 # them; make install never patches or rebuilds a kernel).  They are
 # reported as warn: the build and install work without them.
-#   compat.linuxkpi.altra_82288  LinuxKPI arm64 write-combining: needed on
-#                                any arm64 for drm-kmod write-combining
-#   machdep.kern_align_fixup     the arm64 kernel alignment fixup (Altra)
+#   hw.platform.quirks           the platform quirk registry (the first patch)
+#   machdep.align_fixup          the arm64 kernel alignment fixup (Altra)
 #   the Altra PCIe ECAM quirk    Altra only
 kernel_patch_items() {
 	_kp="see kernel-patches/README.md"
 	[ "$(uname -p 2>/dev/null)" = aarch64 ] || return 0
-	if sysctl -n compat.linuxkpi.altra_82288 >/dev/null 2>&1; then
-		add_item "kernel:linuxkpi-arm64-wc" ok "compat.linuxkpi.altra_82288 present" ""
-	else
-		add_item "kernel:linuxkpi-arm64-wc" warn "the running kernel lacks the LinuxKPI arm64 write-combining change (no compat.linuxkpi.altra_82288): drm-kmod maps write-combining memory wrongly on arm64" "$_kp"
-	fi
 	_altra=$(mcfg_is_altra)
-	if sysctl -n machdep.kern_align_fixup >/dev/null 2>&1; then
-		add_item "kernel:align-fixup" ok "machdep.kern_align_fixup present" ""
+	if sysctl -n hw.platform.quirks >/dev/null 2>&1; then
+		add_item "kernel:platform-quirks" ok "hw.platform.quirks present" ""
+	elif [ "$_altra" = no ]; then
+		add_item "kernel:platform-quirks" ok "not needed: the ACPI MCFG table names no Ampere Altra" ""
+	else
+		add_item "kernel:platform-quirks" warn "no hw.platform.quirks; the platform quirk registry is needed on an Ampere Altra (MCFG says altra=$_altra)" "$_kp"
+	fi
+	if sysctl -n machdep.align_fixup >/dev/null 2>&1; then
+		add_item "kernel:align-fixup" ok "machdep.align_fixup present" ""
 	elif [ "$_altra" = no ]; then
 		add_item "kernel:align-fixup" ok "not needed: the ACPI MCFG table names no Ampere Altra" ""
 	else
-		add_item "kernel:align-fixup" warn "no machdep.kern_align_fixup; needed on an Ampere Altra (MCFG says altra=$_altra)" "$_kp"
+		add_item "kernel:align-fixup" warn "no machdep.align_fixup; needed on an Ampere Altra (MCFG says altra=$_altra)" "$_kp"
 	fi
 	case $_altra in
-	yes) add_item "kernel:altra" warn "an Ampere Altra (ACPI MCFG): it needs the PCIe ECAM quirk and the alignment fixup kernel patches" "$_kp" ;;
+	yes) add_item "kernel:altra" warn "an Ampere Altra (ACPI MCFG): it needs the platform quirk kernel patches (PCIe ECAM reads, forced device mappings, alignment fixup)" "$_kp" ;;
 	no) add_item "kernel:altra" ok "not an Ampere Altra (ACPI MCFG)" "" ;;
-	*) add_item "kernel:altra" warn "cannot read the ACPI MCFG table as $(id -un): an Ampere Altra needs the ECAM quirk patch" "$_kp; check with: doas acpidump -t | grep -A 8 MCFG" ;;
+	*) add_item "kernel:altra" warn "cannot read the ACPI MCFG table as $(id -un), so it is not known whether this is an Ampere Altra; an Altra needs the platform quirk patches" "$_kp; check with: doas acpidump -t | grep -A 8 MCFG" ;;
 	esac
 }
 

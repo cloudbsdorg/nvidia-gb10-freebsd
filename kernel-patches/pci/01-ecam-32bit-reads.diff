@@ -1,0 +1,1786 @@
+From dd31dd5901b95222b6aa6e634f9ca50ae7510e09 Mon Sep 17 00:00:00 2001
+From: Mark LaPointe <mark@cloudbsd.org>
+Date: Sun, 6 Dec 2026 07:19:35 +0000
+Subject: [PATCH] pci: 32-bit ECAM config reads for platforms that need them
+
+Some platforms answer a PCIe configuration space read narrower than 32
+bits with wrong data.  A device behind a PCIe switch then reads as
+device 0, class 0, and is never attached.  Read every configuration
+register as an aligned 32-bit read of the ECAM window and take the bytes
+that are wanted out of that dword by hand.  The writes of every width
+work and are left alone.
+
+The quirk is not the driver's to decide.  The driver asks the platform
+quirk registry for the quirk pcie_ecam_32bit_reads, by its bit, and the
+registry knows the platforms that need it, so a platform that needs the
+same quirk is one more platform directory and no change to the driver.
+The Ampere Altra asks for it in sys/arm64/ampere/altra/altra_pcie_host.c,
+and the driver keeps no table of its own for it any more.
+
+The registry decides the quirks of the platform before the root bus is
+configured, so the decision is made by the time the host bridge
+attaches.
+
+Tests: tests/sys/pci (the byte lane, the table of the host bridges the
+driver knows, and the read path with and without the quirk) and
+tests/sys/platformquirks/ampere/altra (the quirk of the Ampere Altra) -
+123 cases on this branch with the registry, all pass; GENERIC built for
+arm64 and amd64.
+
+diff --git a/etc/mtree/BSD.tests.dist b/etc/mtree/BSD.tests.dist
+index 3168702edd..483182abe4 100644
+--- a/etc/mtree/BSD.tests.dist
++++ b/etc/mtree/BSD.tests.dist
+@@ -959,6 +959,8 @@
+         ..
+         opencrypto
+         ..
++        pci
++        ..
+         pjdfstest
+             chflags
+             ..
+diff --git a/share/doc/platform_quirks/pcie-ecam-32bit-reads.md b/share/doc/platform_quirks/pcie-ecam-32bit-reads.md
+new file mode 100644
+index 0000000000..4676f0272c
+--- /dev/null
++++ b/share/doc/platform_quirks/pcie-ecam-32bit-reads.md
+@@ -0,0 +1,96 @@
++<!--
++SPDX-License-Identifier: BSD-2-Clause
++
++Copyright (c) 2026 REVYTECH, Inc.
++Copyright (c) 2026 Mark LaPointe
++-->
++
++# 32-bit PCIe configuration space reads
++
++On some platforms a PCIe configuration space read narrower than 32 bits
++returns wrong data.  A device behind a PCIe switch then reads as device
++0, class 0, and is never attached.
++
++The platform quirk registry holds the platforms the kernel knows, and
++the quirks they need; it is described in `platform_quirks.md`.
++
++## Affected systems
++
++The Ampere Altra is a platform the registry knows that needs this.  Its
++ACPI MCFG table has the OEM id `Ampere` and the OEM table id `Altra`,
++and the registry matches it over the full width of those fields.
++
++## The symptom
++
++A device behind a PCIe switch is not attached, and does not show up in
++the output of `pciconf -l`: the device behind the switch is read as
++device 0, class 0, that is, as all zeros.
++
++## How to check that the quirk is on
++
++With `bootverbose` set, the kernel prints, when the host bridge
++attaches:
++
++```
++narrow PCIe configuration reads are done as aligned 32-bit reads (platform quirk)
++```
++
++Without `bootverbose` nothing is printed: the quirk is how the platform
++works, not a fault.
++
++`sysctl hw.platform.quirks` shows the quirks of the platform that are in
++effect, and `pcie_ecam_32bit_reads` is the one this quirk is.  That
++sysctl works without a reboot.
++
++## If the line is missing
++
++The quirk is on when the registry matched the platform.  To see what the
++registry had to match, read the OEM fields of the MCFG table:
++
++```
++acpidump -t MCFG
++```
++
++The OEM id and the OEM table id it prints are the ones the registry
++compares, over their full width: `Ampere` and `Altra` for the Ampere
++Altra.  `sysctl hw.platform.name` and `sysctl hw.platform.reason` say
++whether the registry matched the platform at all, and why not when it did
++not.
++
++## What this changes
++
++`sys/dev/pci/pci_host_generic*` gains a quirk, `PCIE_ECAM_32BIT_READ_QUIRK`.
++With it set, every 8-, 16- and 32-bit configuration read is done as an
++aligned 32-bit read of the ECAM window and the byte lane is extracted.
++The writes of every width work and are left alone.
++
++The driver does not choose the quirk.  The platform quirk registry turns
++it on for the platforms that need it, and the driver asks the registry
++for the quirk `pcie_ecam_32bit_reads`, by its bit.  A platform that
++needs the same quirk is one more platform directory, and no change to
++the driver.  The Ampere Altra asks for it in
++`sys/arm64/ampere/altra/altra_pcie_host.c`.
++
++The registry decides the quirks of the platform before the root bus is
++configured, so the decision is made by the time the host bridge
++attaches.  The generic host bridge asks the registry at attach, on ACPI and
++device-tree boots alike.
++
++## Tests
++
++`tests/sys/pci/pci_host_generic_quirks_test.c` covers the byte-lane
++extraction, the table of the host bridges the driver knows, and the read
++path with and without the quirk.
++`tests/sys/platformquirks/matcher_test.c` covers the platforms the
++registry knows, the Ampere Altra among them.
++They are user-space ATF tests and need no hardware:
++
++```
++kyua test -k tests/sys/pci/Kyuafile
++kyua test -k tests/sys/platformquirks/Kyuafile
++```
++
++## See also
++
++`platform_quirks.md` and
++`share/man/man4/man4.aarch64/platform_quirks.4`.
+diff --git a/sys/arm64/ampere/altra/altra_pcie_host.c b/sys/arm64/ampere/altra/altra_pcie_host.c
+new file mode 100644
+index 0000000000..10d3a023b7
+--- /dev/null
++++ b/sys/arm64/ampere/altra/altra_pcie_host.c
+@@ -0,0 +1,25 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * The quirk of the PCIe host bridge of the Ampere Altra: the narrow reads
++ * of its PCIe configuration space return wrong data, so the space is read as
++ * aligned 32-bit reads, and the bytes that are wanted are taken out of the
++ * dword (pci_host_generic).
++ */
++
++#include <sys/param.h>
++#include <sys/platform_quirks.h>
++
++#include <arm64/ampere/altra/altra_platform.h>
++
++static const struct platform_quirk_entry altra_pcie_host = {
++	.platform = &altra_platform,
++	.flags = PQ_PCIE_ECAM_32BIT_READS,
++	.reference = ALTRA_REFERENCE,
++};
++PLATFORM_QUIRK_ENTRY(altra_pcie_host);
+diff --git a/sys/arm64/ampere/altra/files.altra b/sys/arm64/ampere/altra/files.altra
+index a6abadf52c..b1e16d0914 100644
+--- a/sys/arm64/ampere/altra/files.altra
++++ b/sys/arm64/ampere/altra/files.altra
+@@ -6,3 +6,6 @@ arm64/ampere/altra/altra_platform.c		standard
+ 
+ # The files of the domains that have a quirk for this platform follow, one
+ # section for each domain, in the order of their names.
++
++# domain: pcie_host
++arm64/ampere/altra/altra_pcie_host.c		standard
+diff --git a/sys/dev/pci/pci_host_generic.c b/sys/dev/pci/pci_host_generic.c
+index dc6139cf22..f8fcc2ab69 100644
+--- a/sys/dev/pci/pci_host_generic.c
++++ b/sys/dev/pci/pci_host_generic.c
+@@ -37,6 +37,7 @@
+ #include <sys/systm.h>
+ #include <sys/malloc.h>
+ #include <sys/kernel.h>
++#include <sys/platform_quirks.h>
+ #include <sys/rman.h>
+ #include <sys/module.h>
+ #include <sys/bus.h>
+@@ -76,6 +77,25 @@ static int generic_pcie_maxslots(device_t dev);
+ static int generic_pcie_write_ivar(device_t dev, device_t child, int index,
+     uintptr_t value);
+ 
++/*
++ * The platforms whose configuration space answers only aligned 32-bit
++ * reads: the registry knows them, by the quirk bit, and the decision about
++ * the platform precedes every attach.  Asked here so that every generic
++ * ECAM host bridge, ACPI or device tree, asks.
++ */
++static void
++pci_host_generic_platform_quirks(struct generic_pcie_core_softc *sc)
++{
++
++	if (platform_quirk_enabled(PQ_PCIE_ECAM_32BIT_READS)) {
++		sc->quirks |= PCIE_ECAM_32BIT_READ_QUIRK;
++		if (bootverbose)
++			device_printf(sc->dev, "narrow PCIe configuration "
++			    "reads are done as aligned 32-bit reads "
++			    "(platform quirk)\n");
++	}
++}
++
+ int
+ pci_host_generic_core_attach(device_t dev)
+ {
+@@ -96,6 +116,8 @@ pci_host_generic_core_attach(device_t dev)
+ 	sc = device_get_softc(dev);
+ 	sc->dev = dev;
+ 
++	pci_host_generic_platform_quirks(sc);
++
+ 	/* Create the parent DMA tag to pass down the coherent flag */
+ 	error = bus_dma_tag_create(bus_get_dma_tag(dev), /* parent */
+ 	    1, 0,				/* alignment, bounds */
+@@ -300,13 +322,32 @@ pci_host_generic_core_free(device_t dev)
+ 	return (0);
+ }
+ 
++/* Read the ECAM window at "offset", in host byte order. */
++static uint32_t
++generic_pcie_ecam_rd(void *arg, uint64_t offset, int width)
++{
++	struct resource *res = arg;
++
++	switch (width) {
++	case PCIE_ECAM_WIDTH_BYTE:
++		return (bus_read_1(res, offset));
++	case PCIE_ECAM_WIDTH_WORD:
++		return (le16toh(bus_read_2(res, offset)));
++	case PCIE_ECAM_WIDTH_DWORD:
++		/* A dword is the widest access there is. */
++		return (le32toh(bus_read_4(res, offset)));
++	default:
++		/* Not a width a configuration register is read with. */
++		return (PCIE_ECAM_READ_FAILED);
++	}
++}
++
+ static uint32_t
+ generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
+     u_int func, u_int reg, int bytes)
+ {
+ 	struct generic_pcie_core_softc *sc;
+ 	uint64_t offset;
+-	uint32_t data;
+ 
+ 	sc = device_get_softc(dev);
+ 	if ((bus < sc->bus_start) || (bus > sc->bus_end))
+@@ -319,21 +360,8 @@ generic_pcie_read_config(device_t dev, u_int bus, u_int slot,
+ 
+ 	offset = PCIE_ADDR_OFFSET(bus - sc->bus_start, slot, func, reg);
+ 
+-	switch (bytes) {
+-	case 1:
+-		data = bus_read_1(sc->res, offset);
+-		break;
+-	case 2:
+-		data = le16toh(bus_read_2(sc->res, offset));
+-		break;
+-	case 4:
+-		data = le32toh(bus_read_4(sc->res, offset));
+-		break;
+-	default:
+-		return (~0U);
+-	}
+-
+-	return (data);
++	return (pcie_ecam_read(sc->quirks, generic_pcie_ecam_rd, sc->res,
++	    offset, bytes));
+ }
+ 
+ static void
+diff --git a/sys/dev/pci/pci_host_generic.h b/sys/dev/pci/pci_host_generic.h
+index a97c1ab431..3f6341d72c 100644
+--- a/sys/dev/pci/pci_host_generic.h
++++ b/sys/dev/pci/pci_host_generic.h
+@@ -33,6 +33,7 @@
+ #define	__PCI_HOST_GENERIC_H_
+ 
+ #include "pci_if.h"
++#include <dev/pci/pci_host_generic_quirks.h>
+ 
+ /* Assembling ECAM Configuration Address */
+ #define	PCIE_BUS_SHIFT		20
+@@ -85,11 +86,6 @@ struct generic_pcie_core_softc {
+ 	uint32_t		quirks;
+ };
+ 
+-/* Quirks */
+-#define PCIE_ECAM_DESIGNWARE_QUIRK	(1 << 0)
+-/* Child will map resources to access config registers */
+-#define PCIE_CUSTOM_CONFIG_SPACE_QUIRK	(1 << 1)
+-
+ DECLARE_CLASS(generic_pcie_core_driver);
+ 
+ int pci_host_generic_core_attach(device_t);
+diff --git a/sys/dev/pci/pci_host_generic_acpi.c b/sys/dev/pci/pci_host_generic_acpi.c
+index 43ae4a3f2a..85c5684544 100644
+--- a/sys/dev/pci/pci_host_generic_acpi.c
++++ b/sys/dev/pci/pci_host_generic_acpi.c
+@@ -38,6 +38,7 @@
+ #include <sys/systm.h>
+ #include <sys/malloc.h>
+ #include <sys/kernel.h>
++#include <sys/platform_quirks.h>
+ #include <sys/rman.h>
+ #include <sys/module.h>
+ #include <sys/bus.h>
+@@ -87,19 +88,12 @@
+ #define	PROPS_CELL_SIZE		1
+ #define	PCI_ADDR_CELL_SIZE	2
+ 
+-static struct {
+-	char		oem_id[ACPI_OEM_ID_SIZE + 1];
+-	char		oem_table_id[ACPI_OEM_TABLE_ID_SIZE + 1];
+-	uint32_t	quirks;
+-} pci_acpi_quirks[] = {
+-	{ "MRVL  ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MRVL  ", "CN913X  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MVEBU ", "ARMADA7K", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MVEBU ", "ARMADA8K", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MVEBU ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MVEBU ", "CN9131  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+-	{ "MVEBU ", "CN9132  ", PCIE_ECAM_DESIGNWARE_QUIRK },
+-};
++CTASSERT(ACPI_OEM_ID_SIZE == PCI_ACPI_OEM_ID_SIZE);
++CTASSERT(ACPI_OEM_TABLE_ID_SIZE == PCI_ACPI_OEM_TABLE_ID_SIZE);
++/* The quirk of the registry is one bit, and it is one of ours. */
++CTASSERT(PQ_PCIE_ECAM_32BIT_READS != 0);
++CTASSERT((PQ_PCIE_ECAM_32BIT_READS &
++    (PQ_PCIE_ECAM_32BIT_READS - 1)) == 0);
+ 
+ /* Forward prototypes */
+ 
+@@ -202,17 +196,8 @@ static void
+ pci_host_acpi_get_oem_quirks(struct generic_pcie_acpi_softc *sc,
+     ACPI_TABLE_HEADER *hdr)
+ {
+-	size_t i;
+-
+-	for (i = 0; i < nitems(pci_acpi_quirks); i++) {
+-		if (memcmp(hdr->OemId, pci_acpi_quirks[i].oem_id,
+-		    ACPI_OEM_ID_SIZE) != 0)
+-			continue;
+-		if (memcmp(hdr->OemTableId, pci_acpi_quirks[i].oem_table_id,
+-		    ACPI_OEM_TABLE_ID_SIZE) != 0)
+-			continue;
+-		sc->base.quirks |= pci_acpi_quirks[i].quirks;
+-	}
++
++	sc->base.quirks |= pci_acpi_oem_quirks(hdr->OemId, hdr->OemTableId);
+ }
+ 
+ static int
+@@ -264,7 +249,6 @@ pci_host_acpi_get_ecam_resource(device_t dev)
+ 		else
+ 			return (ENXIO);
+ 	}
+-
+ 	/* add as MEM rid 0 */
+ 	ad = device_get_ivars(dev);
+ 	rl = &ad->ad_rl;
+diff --git a/sys/dev/pci/pci_host_generic_quirks.h b/sys/dev/pci/pci_host_generic_quirks.h
+new file mode 100644
+index 0000000000..ed56f48a58
+--- /dev/null
++++ b/sys/dev/pci/pci_host_generic_quirks.h
+@@ -0,0 +1,224 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * Quirks of the generic ECAM PCIe host driver, and the pure helpers that
++ * implement them.  Nothing here touches hardware, so the file can be
++ * included from a userland test as well as from the kernel.
++ *
++ * The quirk this file exists for: on some platforms a PCIe
++ * configuration space read narrower than 32 bits returns wrong data.  A
++ * device behind a PCIe switch then reads as device 0, class 0, and is
++ * never attached.  The way around it is to read every configuration
++ * register as an aligned 32-bit read of the ECAM window and to take the
++ * bytes that are wanted out of that dword by hand.
++ *
++ * The bit that turns this on is PCIE_ECAM_32BIT_READ_QUIRK.  It is set
++ * by the platform quirk registry, which knows the platforms that need
++ * it; the table in pci_acpi_oem_quirks() below holds the quirks of the
++ * host bridges that are told by their own table ids.  The quirk changes
++ * reads only: the writes of every width work and are left alone.
++ */
++
++#ifndef __PCI_HOST_GENERIC_QUIRKS_H_
++#define	__PCI_HOST_GENERIC_QUIRKS_H_
++
++#include <sys/types.h>
++#ifdef _KERNEL
++#include <sys/systm.h>
++#else
++#include <string.h>
++#endif
++
++/* Quirks */
++#define	PCIE_ECAM_DESIGNWARE_QUIRK	(1 << 0)
++/* Child will map resources to access config registers */
++#define	PCIE_CUSTOM_CONFIG_SPACE_QUIRK	(1 << 1)
++/*
++ * Only aligned 32-bit config space reads return correct data; 8- and
++ * 16-bit reads are done as a 32-bit read and the lane is extracted.
++ * Writes of every width work and are left alone.
++ */
++#define	PCIE_ECAM_32BIT_READ_QUIRK	(1 << 2)
++
++#define	PCI_ACPI_OEM_ID_SIZE		6
++#define	PCI_ACPI_OEM_TABLE_ID_SIZE	8
++
++/*
++ * The width of a configuration space access, in bytes.  These are the
++ * only widths a configuration register may be read with.
++ */
++enum pcie_ecam_width {
++	PCIE_ECAM_WIDTH_BYTE = 1,	/* an 8-bit access */
++	PCIE_ECAM_WIDTH_WORD = 2,	/* a 16-bit access */
++	PCIE_ECAM_WIDTH_DWORD = 4	/* a 32-bit access */
++};
++
++/*
++ * The byte lane of a configuration register inside the dword that holds
++ * it.  Lane 0 is the first byte of the dword and lane 3 the last, so a
++ * lane holds one byte, and a register wider than a byte has to fit in
++ * what is left of the dword from its lane onwards.
++ */
++enum pcie_ecam_lane {
++	PCIE_ECAM_LANE_0 = 0,	/* first byte of the dword */
++	PCIE_ECAM_LANE_1 = 1,	/* second byte of the dword */
++	PCIE_ECAM_LANE_2 = 2,	/* third byte of the dword */
++	PCIE_ECAM_LANE_3 = 3	/* last byte of the dword */
++};
++
++/*
++ * The low bits of a configuration register offset.  They name the byte
++ * lane the register starts in, and clearing them is what aligns an
++ * offset to the dword that holds the register.  They are the same two
++ * bits, so one is defined in terms of the other.
++ */
++#define	PCIE_ECAM_LANE_MASK		3
++#define	PCIE_ECAM_DWORD_ALIGN_MASK	PCIE_ECAM_LANE_MASK
++/* How far a lane is shifted up to reach its byte inside a dword. */
++#define	PCIE_ECAM_BITS_PER_BYTE		8
++/* The value of a byte wide register: the one byte of its lane. */
++#define	PCIE_ECAM_BYTE_MASK		0xff
++/* The value of a word wide register: the two bytes of its lanes. */
++#define	PCIE_ECAM_WORD_MASK		0xffff
++/*
++ * What a configuration read answers when it cannot be answered: all
++ * ones, the same as the configuration space of a device that is not
++ * there.
++ */
++#define	PCIE_ECAM_READ_FAILED		(~0U)
++
++/*
++ * The lane of the dword that the configuration register at ECAM offset
++ * "offset" starts in.  Only the low bits of the offset matter: the
++ * register is in the dword that the offset, with those bits cleared,
++ * names.  The ECAM offset is the one source of the lane, so that the lane
++ * and the dword that is read cannot disagree.
++ */
++static __inline u_int
++pcie_ecam_lane(uint64_t offset)
++{
++
++	return ((u_int)(offset & PCIE_ECAM_LANE_MASK));
++}
++
++/*
++ * The offset of the dword that holds the configuration register at
++ * offset "offset", that is the offset with its lane bits cleared.
++ */
++static __inline uint64_t
++pcie_ecam_dword_offset(uint64_t offset)
++{
++
++	return (offset & ~(uint64_t)PCIE_ECAM_DWORD_ALIGN_MASK);
++}
++
++/*
++ * The value of a "bytes"-wide config register at ECAM offset "offset",
++ * taken from the aligned dword "dword" that contains it (already in host
++ * byte order).  Only the low two bits of the offset are used: they select
++ * the byte lane.  A register that does not fit inside its dword (a word
++ * at lane 3, a dword at any lane but 0), or an unsupported width, reads
++ * as all-ones.
++ */
++static __inline uint32_t
++pcie_ecam_extract(uint32_t dword, uint64_t offset, int bytes)
++{
++	u_int shift;
++
++	shift = pcie_ecam_lane(offset) * PCIE_ECAM_BITS_PER_BYTE;
++	switch (bytes) {
++	case PCIE_ECAM_WIDTH_BYTE:
++		return ((dword >> shift) & PCIE_ECAM_BYTE_MASK);
++	case PCIE_ECAM_WIDTH_WORD:
++		/*
++		 * A word in the last lane of the dword would need a fifth
++		 * byte, and that byte is in the next dword, so the word
++		 * does not fit in the one that was read.
++		 */
++		if (pcie_ecam_lane(offset) == PCIE_ECAM_LANE_3)
++			return (PCIE_ECAM_READ_FAILED);
++		return ((dword >> shift) & PCIE_ECAM_WORD_MASK);
++	case PCIE_ECAM_WIDTH_DWORD:
++		/*
++		 * A dword is as wide as the dword that was read, so it
++		 * can only start in the first lane of it.
++		 */
++		if (pcie_ecam_lane(offset) != PCIE_ECAM_LANE_0)
++			return (PCIE_ECAM_READ_FAILED);
++		return (dword);
++	default:
++		return (PCIE_ECAM_READ_FAILED);
++	}
++}
++
++/*
++ * Read a config register of "bytes" width at ECAM "offset".  "rd" reads
++ * the window at an offset and a width and returns the value in host byte
++ * order.  With PCIE_ECAM_32BIT_READ_QUIRK every read is the aligned dword
++ * that holds the register, whatever the width asked for, and the lane is
++ * taken from the offset, which is the only source of it; without it the
++ * read is exactly as asked.
++ */
++typedef uint32_t (*pcie_ecam_rd_t)(void *arg, uint64_t offset, int width);
++
++static __inline uint32_t
++pcie_ecam_read(uint32_t quirks, pcie_ecam_rd_t rd, void *arg,
++    uint64_t offset, int bytes)
++{
++
++	if (bytes != PCIE_ECAM_WIDTH_BYTE &&
++	    bytes != PCIE_ECAM_WIDTH_WORD &&
++	    bytes != PCIE_ECAM_WIDTH_DWORD)
++		return (PCIE_ECAM_READ_FAILED);
++	if ((quirks & PCIE_ECAM_32BIT_READ_QUIRK) != 0)
++		return (pcie_ecam_extract(rd(arg,
++		    pcie_ecam_dword_offset(offset), PCIE_ECAM_WIDTH_DWORD),
++		    offset, bytes));
++	return (rd(arg, offset, bytes));
++}
++
++/*
++ * The quirks of the host bridges described by an ACPI MCFG table with the
++ * given header fields.  The ids are compared over their full fixed width,
++ * so the table spells them with their space padding.  A row matches any
++ * OEM revision of its table.
++ */
++static __inline uint32_t
++pci_acpi_oem_quirks(const char *oem_id, const char *oem_table_id)
++{
++	static const struct {
++		/* The ids are stored with their terminating NUL. */
++		char		oem_id[PCI_ACPI_OEM_ID_SIZE + 1];
++		char		oem_table_id[PCI_ACPI_OEM_TABLE_ID_SIZE + 1];
++		uint32_t	quirks;
++	} quirks[] = {
++		{ "MRVL  ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MRVL  ", "CN913X  ", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MVEBU ", "ARMADA7K", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MVEBU ", "ARMADA8K", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MVEBU ", "CN9130  ", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MVEBU ", "CN9131  ", PCIE_ECAM_DESIGNWARE_QUIRK },
++		{ "MVEBU ", "CN9132  ", PCIE_ECAM_DESIGNWARE_QUIRK },
++	};
++	uint32_t found;
++	u_int i;
++
++	found = 0;
++	for (i = 0; i < sizeof(quirks) / sizeof(quirks[0]); i++) {
++		if (memcmp(oem_id, quirks[i].oem_id,
++		    PCI_ACPI_OEM_ID_SIZE) != 0)
++			continue;
++		if (memcmp(oem_table_id, quirks[i].oem_table_id,
++		    PCI_ACPI_OEM_TABLE_ID_SIZE) != 0)
++			continue;
++		found |= quirks[i].quirks;
++	}
++	return (found);
++}
++
++#endif /* __PCI_HOST_GENERIC_QUIRKS_H_ */
+diff --git a/tests/sys/Makefile b/tests/sys/Makefile
+index c088993306..f43c3f4dbe 100644
+--- a/tests/sys/Makefile
++++ b/tests/sys/Makefile
+@@ -33,6 +33,7 @@ TESTS_SUBDIRS+=		netmap
+ TESTS_SUBDIRS+=		netpfil
+ TESTS_SUBDIRS+=		opencrypto
+ TESTS_SUBDIRS+=		${_platformquirks}
++TESTS_SUBDIRS+=		pci
+ TESTS_SUBDIRS+=		${_pmc}
+ TESTS_SUBDIRS+=		posixshm
+ TESTS_SUBDIRS+=		ses
+diff --git a/tests/sys/pci/Makefile b/tests/sys/pci/Makefile
+new file mode 100644
+index 0000000000..f33907e5a6
+--- /dev/null
++++ b/tests/sys/pci/Makefile
+@@ -0,0 +1,15 @@
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# Copyright (c) 2026 REVYTECH, Inc.
++# Copyright (c) 2026 Mark LaPointe
++
++TESTSDIR=	${TESTSBASE}/sys/pci
++
++ATF_TESTS_C=	pci_host_generic_ecam_weird_test \
++		pci_host_generic_oem_weird_test \
++		pci_host_generic_quirks_test
++
++CFLAGS+=	-I${SRCTOP}/sys/dev/pci \
++		-I${SRCTOP}/tests/sys/shim
++
++.include <bsd.test.mk>
+diff --git a/tests/sys/pci/Makefile.depend b/tests/sys/pci/Makefile.depend
+new file mode 100644
+index 0000000000..1af0c88e09
+--- /dev/null
++++ b/tests/sys/pci/Makefile.depend
+@@ -0,0 +1,17 @@
++# Autogenerated - do NOT edit!
++
++DIRDEPS = \
++	gnu/lib/csu \
++	include \
++	include/xlocale \
++	lib/${CSU_DIR} \
++	lib/atf/libatf-c \
++	lib/libc \
++	lib/libcompiler_rt \
++
++
++.include <dirdeps.mk>
++
++.if ${DEP_RELDIR} == ${_DEP_RELDIR}
++# local dependencies - needed for -jN in clean tree
++.endif
+diff --git a/tests/sys/pci/pci_host_generic_ecam_weird_test.c b/tests/sys/pci/pci_host_generic_ecam_weird_test.c
+new file mode 100644
+index 0000000000..bfcb43b47c
+--- /dev/null
++++ b/tests/sys/pci/pci_host_generic_ecam_weird_test.c
+@@ -0,0 +1,272 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * Adversarial tests for the 32-bit configuration reads of the generic PCIe
++ * host bridge: every register at every width, garbage register bits, the
++ * widths that are not supported, the quirk off and on, and the misaligned
++ * reads.  The random generator has a fixed seed; PCI_QUIRKS_TEST_SEED=<number>
++ * in the environment replays another one.
++ */
++
++#include <sys/param.h>
++#include <sys/mman.h>
++
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "pci_host_generic_quirks.h"
++
++#include <atf-c.h>
++
++#include "weird_pci_common.h"
++
++/*
++ * Every (register, width) of the 4 KiB space, for several random spaces,
++ * through the extractor, against the byte array.
++ */
++ATF_TC_WITHOUT_HEAD(weird_extract_every_register_every_width);
++ATF_TC_BODY(weird_extract_every_register_every_width, tc)
++{
++	struct window w;
++	u_int reg, s, k;
++
++	rng_seed();
++	for (s = 0; s < RANDOM_SPACES; s++) {
++		window_fill(&w);
++		for (reg = 0; reg < CONFIG_SPACE_SIZE; reg++)
++			for (k = 0; k < nitems(widths); k++)
++				ATF_CHECK_MSG(pcie_ecam_extract(
++				    dword_of(&w, reg), reg, widths[k]) ==
++				    expected_in_dword(&w, reg, widths[k]),
++				    "seed 0x%jx space %u reg 0x%x width %d",
++				    (uintmax_t)seed_used, s, reg, widths[k]);
++	}
++}
++
++/*
++ * The register offset carries more than the lane: whatever its upper
++ * bits are (a register is a u_int, the caller may pass garbage in them),
++ * only the low two bits select the lane.
++ */
++ATF_TC_WITHOUT_HEAD(weird_extract_garbage_register_bits);
++ATF_TC_BODY(weird_extract_garbage_register_bits, tc)
++{
++	uint32_t dword, reg;
++	u_int i, k;
++
++	rng_seed();
++	for (i = 0; i < RANDOM_CASES; i++) {
++		dword = rng_u32();
++		reg = rng_u32();
++		for (k = 0; k < nitems(widths); k++) {
++			ATF_CHECK_EQ(pcie_ecam_extract(dword, reg, widths[k]),
++			    pcie_ecam_extract(dword, reg % DWORD_BYTES,
++			    widths[k]));
++		}
++	}
++	/* The widest registers: the last u_int, and the last of each lane. */
++	ATF_CHECK_EQ(pcie_ecam_extract(0x04030201U, UINT32_MAX, BYTE_BYTES),
++	    0x04U);
++	ATF_CHECK_EQ(pcie_ecam_extract(0x04030201U, UINT32_MAX, WORD_BYTES),
++	    PCIE_ECAM_READ_FAILED);
++	ATF_CHECK_EQ(pcie_ecam_extract(0x04030201U, UINT32_MAX - 3,
++	    DWORD_BYTES), 0x04030201U);
++}
++
++/*
++ * The widths: only 1, 2 and 4 are widths.  Every other value, from well
++ * below zero to well above a dword, reads as all-ones, at every lane, in
++ * the extractor and in the reader; and the reader does not touch the
++ * window for it.
++ */
++ATF_TC_WITHOUT_HEAD(weird_unsupported_widths);
++ATF_TC_BODY(weird_unsupported_widths, tc)
++{
++	static const int huge[] = { INT32_MIN, INT32_MIN + 1, INT32_MAX,
++	    INT32_MAX - 1 };
++	struct window w;
++	int width;
++	u_int lane, i;
++
++	rng_seed();
++	window_fill(&w);
++	for (width = WIDTH_SWEEP_LOW; width <= WIDTH_SWEEP_HIGH; width++) {
++		if (width == BYTE_BYTES || width == WORD_BYTES ||
++		    width == DWORD_BYTES)
++			continue;
++		for (lane = 0; lane < DWORD_BYTES; lane++) {
++			ATF_CHECK_EQ(pcie_ecam_extract(0, lane, width),
++			    PCIE_ECAM_READ_FAILED);
++			w.reads = 0;
++			ATF_CHECK_EQ(pcie_ecam_read(0, window_rd, &w, lane,
++			    width), PCIE_ECAM_READ_FAILED);
++			ATF_CHECK_EQ(pcie_ecam_read(
++			    PCIE_ECAM_32BIT_READ_QUIRK, window_rd, &w, lane,
++			    width), PCIE_ECAM_READ_FAILED);
++			ATF_CHECK_EQ(w.reads, 0);
++		}
++	}
++	for (i = 0; i < nitems(huge); i++) {
++		w.reads = 0;
++		ATF_CHECK_EQ(pcie_ecam_extract(0, 0, huge[i]),
++		    PCIE_ECAM_READ_FAILED);
++		ATF_CHECK_EQ(pcie_ecam_read(PCIE_ECAM_32BIT_READ_QUIRK,
++		    window_rd, &w, 0, huge[i]), PCIE_ECAM_READ_FAILED);
++		ATF_CHECK_EQ(w.reads, 0);
++	}
++	/* Zero all-ones data does not look like a failure by accident. */
++	ATF_CHECK(pcie_ecam_extract(0, 0, BYTE_BYTES) != PCIE_ECAM_READ_FAILED);
++}
++
++/*
++ * The reader with the quirk on: every (register, width) of the space, on
++ * a window whose narrow reads are garbage, gives the bytes of the array;
++ * exactly one read is made, a dword, on a dword boundary, at the dword
++ * that holds the register; a register that does not fit its dword is
++ * all-ones.  The offset of the window is any offset: the bus, the device
++ * and the function sit in the upper bits of it, and all of 64 bits are
++ * kept.
++ */
++ATF_TC_WITHOUT_HEAD(weird_read_quirk_every_register_every_width);
++ATF_TC_BODY(weird_read_quirk_every_register_every_width, tc)
++{
++	struct window w;
++	uint64_t base;
++	u_int reg, s, k;
++	uint32_t got;
++
++	rng_seed();
++	for (s = 0; s < RANDOM_SPACES; s++) {
++		window_fill(&w);
++		w.broken = 1;
++		/* The upper bits of the offset: bus, device, function. */
++		base = ((uint64_t)(rng_u32() & ECAM_BUS_MASK) << ECAM_BUS_SHIFT) |
++		    ((uint64_t)(rng_u32() & ECAM_DEVICE_MASK) << ECAM_DEVICE_SHIFT) |
++		    ((uint64_t)(rng_u32() & ECAM_FUNCTION_MASK) << ECAM_FUNCTION_SHIFT);
++		if ((s & 1) != 0)
++			base |= ECAM_OFFSET_HIGH_BIT;
++		for (reg = 0; reg < CONFIG_SPACE_SIZE; reg++)
++			for (k = 0; k < nitems(widths); k++) {
++				w.reads = 0;
++				w.wide_misaligned = 0;
++				got = pcie_ecam_read(PCIE_ECAM_32BIT_READ_QUIRK,
++				    window_rd, &w, base + reg, widths[k]);
++				ATF_CHECK_MSG(got == expected_in_dword(&w, reg,
++				    widths[k]), "seed 0x%jx reg 0x%x width %d "
++				    "got 0x%x", (uintmax_t)seed_used, reg,
++				    widths[k], got);
++				ATF_CHECK_EQ(w.reads, 1);
++				ATF_CHECK_EQ(w.last_width, DWORD_BYTES);
++				ATF_CHECK_EQ(w.last_offset,
++				    (base + reg) & ~(uint64_t)(DWORD_BYTES - 1));
++				ATF_CHECK_EQ(w.wide_misaligned, 0);
++			}
++	}
++}
++
++/*
++ * The reader with the quirk off, on a window that is correct for every
++ * width: exactly the read that was asked for, at the offset asked for, and
++ * the value of the window, at every register and width.
++ */
++ATF_TC_WITHOUT_HEAD(weird_read_quirk_off_is_stock);
++ATF_TC_BODY(weird_read_quirk_off_is_stock, tc)
++{
++	struct window w;
++	u_int reg, k;
++	uint32_t got;
++
++	rng_seed();
++	window_fill(&w);
++	for (reg = 0; reg < CONFIG_SPACE_SIZE; reg++)
++		for (k = 0; k < nitems(widths); k++) {
++			w.reads = 0;
++			got = pcie_ecam_read(0, window_rd, &w, reg,
++			    widths[k]);
++			ATF_CHECK_EQ(got, reference_value(&w, reg, widths[k]));
++			ATF_CHECK_EQ(w.reads, 1);
++			ATF_CHECK_EQ(w.last_width, widths[k]);
++			ATF_CHECK_EQ(w.last_offset, reg);
++		}
++}
++
++/*
++ * Which quirk bits turn the dword read on: the bit of the 32-bit reads and
++ * only that bit, among every single bit and among random sets of bits.
++ */
++ATF_TC_WITHOUT_HEAD(weird_only_one_bit_turns_the_dword_read_on);
++ATF_TC_BODY(weird_only_one_bit_turns_the_dword_read_on, tc)
++{
++	struct window w;
++	uint32_t q;
++	u_int bit, i;
++
++	rng_seed();
++	window_fill(&w);
++	w.broken = 1;
++	for (bit = 0; bit < QUIRK_BITS; bit++) {
++		q = 1U << bit;
++		w.reads = 0;
++		(void)pcie_ecam_read(q, window_rd, &w, 1, BYTE_BYTES);
++		ATF_CHECK_EQ(w.last_width, q == PCIE_ECAM_32BIT_READ_QUIRK ?
++		    DWORD_BYTES : BYTE_BYTES);
++	}
++	for (i = 0; i < RANDOM_CASES; i++) {
++		q = rng_u32();
++		(void)pcie_ecam_read(q, window_rd, &w, 1, BYTE_BYTES);
++		ATF_CHECK_EQ(w.last_width,
++		    (q & PCIE_ECAM_32BIT_READ_QUIRK) != 0 ? DWORD_BYTES :
++		    BYTE_BYTES);
++	}
++	/* The quirk bits of the table are not the bit of the 32-bit reads. */
++	ATF_CHECK((PCIE_ECAM_DESIGNWARE_QUIRK &
++	    PCIE_ECAM_32BIT_READ_QUIRK) == 0);
++	ATF_CHECK((PCIE_CUSTOM_CONFIG_SPACE_QUIRK &
++	    PCIE_ECAM_32BIT_READ_QUIRK) == 0);
++}
++
++/*
++ * A dword read at a lane that is not the first is all-ones, and the window
++ * is read before it is known: the read is still made, once, aligned.
++ */
++ATF_TC_WITHOUT_HEAD(weird_misaligned_dword_with_the_quirk);
++ATF_TC_BODY(weird_misaligned_dword_with_the_quirk, tc)
++{
++	struct window w;
++	u_int lane;
++
++	rng_seed();
++	window_fill(&w);
++	w.broken = 1;
++	for (lane = 1; lane < DWORD_BYTES; lane++) {
++		w.reads = 0;
++		ATF_CHECK_EQ(pcie_ecam_read(PCIE_ECAM_32BIT_READ_QUIRK,
++		    window_rd, &w, REGISTER_SAMPLE + lane, DWORD_BYTES),
++		    PCIE_ECAM_READ_FAILED);
++		ATF_CHECK_EQ(w.wide_misaligned, 0);
++	}
++	/* The first lane is a dword. */
++	ATF_CHECK_EQ(pcie_ecam_read(PCIE_ECAM_32BIT_READ_QUIRK, window_rd, &w,
++	    REGISTER_SAMPLE, DWORD_BYTES), reference_value(&w, REGISTER_SAMPLE,
++	    DWORD_BYTES));
++}
++
++ATF_TP_ADD_TCS(tp)
++{
++
++	ATF_TP_ADD_TC(tp, weird_extract_every_register_every_width);
++	ATF_TP_ADD_TC(tp, weird_extract_garbage_register_bits);
++	ATF_TP_ADD_TC(tp, weird_unsupported_widths);
++	ATF_TP_ADD_TC(tp, weird_read_quirk_every_register_every_width);
++	ATF_TP_ADD_TC(tp, weird_read_quirk_off_is_stock);
++	ATF_TP_ADD_TC(tp, weird_only_one_bit_turns_the_dword_read_on);
++	ATF_TP_ADD_TC(tp, weird_misaligned_dword_with_the_quirk);
++	return (atf_no_error());
++}
+diff --git a/tests/sys/pci/pci_host_generic_oem_weird_test.c b/tests/sys/pci/pci_host_generic_oem_weird_test.c
+new file mode 100644
+index 0000000000..c4a8b61318
+--- /dev/null
++++ b/tests/sys/pci/pci_host_generic_oem_weird_test.c
+@@ -0,0 +1,257 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * Adversarial tests for the table of the OEM quirks of the generic PCIe host
++ * bridge: every byte of every row, the padding, the rows against each other,
++ * garbage, and the width that is read.  The random generator has a fixed seed;
++ * PCI_QUIRKS_TEST_SEED=<number> in the environment replays another one.
++ */
++
++#include <sys/param.h>
++#include <sys/mman.h>
++
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "pci_host_generic_quirks.h"
++
++#include <atf-c.h>
++
++#include "weird_pci_common.h"
++
++/* The name of a table row, for the walks below. */
++struct oem_row {
++	const char	*oem_id;
++	const char	*oem_table_id;
++};
++
++static const struct oem_row table_rows[] = {
++	{ "MRVL  ", "CN9130  " },
++	{ "MRVL  ", "CN913X  " },
++	{ "MVEBU ", "ARMADA7K" },
++	{ "MVEBU ", "ARMADA8K" },
++	{ "MVEBU ", "CN9130  " },
++	{ "MVEBU ", "CN9131  " },
++	{ "MVEBU ", "CN9132  " },
++};
++
++/* The table, as the reference: does any row equal the ids, full width? */
++static uint32_t
++reference_quirks(const char *oem_id, const char *oem_table_id)
++{
++	u_int i;
++
++	for (i = 0; i < nitems(table_rows); i++)
++		if (memcmp(oem_id, table_rows[i].oem_id,
++		    PCI_ACPI_OEM_ID_SIZE) == 0 &&
++		    memcmp(oem_table_id, table_rows[i].oem_table_id,
++		    PCI_ACPI_OEM_TABLE_ID_SIZE) == 0)
++			return (PCIE_ECAM_DESIGNWARE_QUIRK);
++	return (0);
++}
++
++/*
++ * Every byte of both OEM fields of every row, set to each of the 256
++ * values: the row matches when and only when the byte is the one of the
++ * row.  Exact-width: the byte before the first and after the last byte
++ * of a field are the neighbours, not the field.
++ */
++ATF_TC_WITHOUT_HEAD(weird_oem_every_byte_of_every_row);
++ATF_TC_BODY(weird_oem_every_byte_of_every_row, tc)
++{
++	char id[PCI_ACPI_OEM_ID_SIZE], tid[PCI_ACPI_OEM_TABLE_ID_SIZE];
++	u_int r, pos, v;
++	uint32_t got;
++
++	for (r = 0; r < nitems(table_rows); r++) {
++		memcpy(id, table_rows[r].oem_id, sizeof(id));
++		memcpy(tid, table_rows[r].oem_table_id, sizeof(tid));
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid),
++		    PCIE_ECAM_DESIGNWARE_QUIRK);
++		for (pos = 0; pos < sizeof(id); pos++) {
++			for (v = 0; v < BYTE_VALUES; v++) {
++				memcpy(id, table_rows[r].oem_id, sizeof(id));
++				id[pos] = (char)v;
++				got = pci_acpi_oem_quirks(id, tid);
++				ATF_CHECK_MSG(got == reference_quirks(id, tid),
++				    "row %u id byte %u value %u", r, pos, v);
++			}
++		}
++		memcpy(id, table_rows[r].oem_id, sizeof(id));
++		for (pos = 0; pos < sizeof(tid); pos++) {
++			for (v = 0; v < BYTE_VALUES; v++) {
++				memcpy(tid, table_rows[r].oem_table_id,
++				    sizeof(tid));
++				tid[pos] = (char)v;
++				got = pci_acpi_oem_quirks(id, tid);
++				ATF_CHECK_MSG(got == reference_quirks(id, tid),
++				    "row %u table id byte %u value %u", r, pos,
++				    v);
++			}
++		}
++	}
++}
++
++/*
++ * The padding of the fields: the table spells the ids with their space
++ * padding, so the unpadded, the NUL padded, the short-padded and the
++ * lower case spellings are not the table.  Each is built from every row.
++ */
++ATF_TC_WITHOUT_HEAD(weird_oem_padding_variants);
++ATF_TC_BODY(weird_oem_padding_variants, tc)
++{
++	char id[PCI_ACPI_OEM_ID_SIZE], tid[PCI_ACPI_OEM_TABLE_ID_SIZE];
++	size_t len, pad;
++	u_int r, c;
++
++	for (r = 0; r < nitems(table_rows); r++) {
++		/*
++		 * The table id with its trailing spaces turned into NULs,
++		 * into other characters, and shortened by one to eight.
++		 */
++		len = PCI_ACPI_OEM_TABLE_ID_SIZE;
++		while (len > 0 && table_rows[r].oem_table_id[len - 1] == ' ')
++			len--;
++		memcpy(id, table_rows[r].oem_id, sizeof(id));
++		for (pad = len; pad < sizeof(tid); pad++) {
++			memcpy(tid, table_rows[r].oem_table_id, sizeof(tid));
++			tid[pad] = '\0';
++			ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++			tid[pad] = '.';
++			ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++		}
++		/* Every prefix padded with NULs. */
++		for (pad = 0; pad < sizeof(tid); pad++) {
++			memset(tid, '\0', sizeof(tid));
++			memcpy(tid, table_rows[r].oem_table_id, pad);
++			ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++		}
++		/* Lower case and mixed case of every letter. */
++		for (c = 0; c < sizeof(tid); c++) {
++			memcpy(tid, table_rows[r].oem_table_id, sizeof(tid));
++			if (tid[c] >= 'A' && tid[c] <= 'Z') {
++				tid[c] = (char)(tid[c] + ASCII_CASE_DISTANCE);
++				ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++			}
++		}
++		memcpy(tid, table_rows[r].oem_table_id, sizeof(tid));
++		for (c = 0; c < sizeof(id); c++) {
++			memcpy(id, table_rows[r].oem_id, sizeof(id));
++			if (id[c] >= 'A' && id[c] <= 'Z') {
++				id[c] = (char)(id[c] + ASCII_CASE_DISTANCE);
++				ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++			}
++		}
++		/* Ids swapped between the two fields' roles. */
++		memcpy(id, table_rows[r].oem_id, sizeof(id));
++		memcpy(tid, table_rows[r].oem_table_id, sizeof(tid));
++		memcpy(id, tid, sizeof(id));
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++	}
++}
++
++/*
++ * Rows combine across the fields only as rows: the id of one row with the
++ * table id of another is a match only where a row has both.
++ */
++ATF_TC_WITHOUT_HEAD(weird_oem_cross_rows);
++ATF_TC_BODY(weird_oem_cross_rows, tc)
++{
++	u_int a, b;
++
++	for (a = 0; a < nitems(table_rows); a++)
++		for (b = 0; b < nitems(table_rows); b++)
++			ATF_CHECK_EQ(pci_acpi_oem_quirks(table_rows[a].oem_id,
++			    table_rows[b].oem_table_id),
++			    reference_quirks(table_rows[a].oem_id,
++			    table_rows[b].oem_table_id));
++}
++
++/* Garbage headers: random ids against the reference, never a false match. */
++ATF_TC_WITHOUT_HEAD(weird_oem_garbage);
++ATF_TC_BODY(weird_oem_garbage, tc)
++{
++	char id[PCI_ACPI_OEM_ID_SIZE], tid[PCI_ACPI_OEM_TABLE_ID_SIZE];
++	u_int i, j, matches;
++
++	rng_seed();
++	matches = 0;
++	for (i = 0; i < RANDOM_CASES; i++) {
++		for (j = 0; j < sizeof(id); j++)
++			id[j] = (char)rng_u32();
++		for (j = 0; j < sizeof(tid); j++)
++			tid[j] = (char)rng_u32();
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid),
++		    reference_quirks(id, tid));
++		/* Near misses: a real row with a few random bytes. */
++		memcpy(id, table_rows[i % nitems(table_rows)].oem_id,
++		    sizeof(id));
++		memcpy(tid, table_rows[i % nitems(table_rows)].oem_table_id,
++		    sizeof(tid));
++		if ((i & 1) != 0)
++			id[rng_u32() % sizeof(id)] ^= (char)(1 + rng_u32() % (BYTE_VALUES - 1));
++		if ((i & 2) != 0)
++			tid[rng_u32() % sizeof(tid)] ^= (char)(1 + rng_u32() % (BYTE_VALUES - 1));
++		if (pci_acpi_oem_quirks(id, tid) != 0)
++			matches++;
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid),
++		    reference_quirks(id, tid));
++	}
++	/* The walk did reach the table: a quarter of the near misses are exact. */
++	ATF_CHECK(matches > 0);
++}
++
++/*
++ * The comparison reads the fields over their width and not a byte more:
++ * the ids are put at the very end of a page that is followed by a page
++ * that cannot be read, with no terminator.  A read past the width is a
++ * fault.
++ */
++ATF_TC_WITHOUT_HEAD(weird_oem_reads_exactly_the_width);
++ATF_TC_BODY(weird_oem_reads_exactly_the_width, tc)
++{
++	long page;
++	char *map, *id, *tid;
++	u_int r;
++
++	page = sysconf(_SC_PAGESIZE);
++	ATF_REQUIRE(page > 0);
++	map = mmap(NULL, GUARDED_PAGES * page, PROT_READ | PROT_WRITE,
++	    MAP_ANON | MAP_PRIVATE, -1, 0);
++	ATF_REQUIRE(map != MAP_FAILED);
++	/* The guard page is the last one. */
++	ATF_REQUIRE_EQ(mprotect(map + GUARD_PAGE * page, page, PROT_NONE), 0);
++	/* The id ends exactly at the end of page 0 ... */
++	id = map + page - PCI_ACPI_OEM_ID_SIZE;
++	/* ... and the table id exactly at the guard page. */
++	tid = map + GUARD_PAGE * page - PCI_ACPI_OEM_TABLE_ID_SIZE;
++	for (r = 0; r < nitems(table_rows); r++) {
++		memcpy(id, table_rows[r].oem_id, PCI_ACPI_OEM_ID_SIZE);
++		memcpy(tid, table_rows[r].oem_table_id,
++		    PCI_ACPI_OEM_TABLE_ID_SIZE);
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid),
++		    PCIE_ECAM_DESIGNWARE_QUIRK);
++		/* A mismatch in the first byte stops early; in the last, late. */
++		tid[PCI_ACPI_OEM_TABLE_ID_SIZE - 1] ^= FLIP_BIT;
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(id, tid), 0);
++	}
++	ATF_REQUIRE_EQ(munmap(map, GUARDED_PAGES * page), 0);
++}
++
++ATF_TP_ADD_TCS(tp)
++{
++
++	ATF_TP_ADD_TC(tp, weird_oem_every_byte_of_every_row);
++	ATF_TP_ADD_TC(tp, weird_oem_padding_variants);
++	ATF_TP_ADD_TC(tp, weird_oem_cross_rows);
++	ATF_TP_ADD_TC(tp, weird_oem_garbage);
++	ATF_TP_ADD_TC(tp, weird_oem_reads_exactly_the_width);
++	return (atf_no_error());
++}
+diff --git a/tests/sys/pci/pci_host_generic_quirks_test.c b/tests/sys/pci/pci_host_generic_quirks_test.c
+new file mode 100644
+index 0000000000..e9b7b82570
+--- /dev/null
++++ b/tests/sys/pci/pci_host_generic_quirks_test.c
+@@ -0,0 +1,267 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * Tests for the pure helpers of the generic ECAM PCIe host driver: the
++ * ACPI MCFG OEM quirk table and the narrow-read extraction used by
++ * controllers that only answer aligned 32-bit configuration reads.
++ */
++
++#include <sys/param.h>
++
++#include "pci_host_generic_quirks.h"
++
++#include <stdint.h>
++
++#include <atf-c.h>
++
++/* Config space dword at offset 0 of an AMD 1002:1478 switch, little end. */
++#define	DW_ID		0x14781002u
++/* Dword at offset 8: class 0x060400, revision 0x12. */
++#define	DW_CLASS	0x06040012u
++
++ATF_TC_WITHOUT_HEAD(ecam_extract_dword);
++ATF_TC_BODY(ecam_extract_dword, tc)
++{
++
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x00, 4), DW_ID);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x08, 4), DW_CLASS);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0xffc, 4), DW_CLASS);
++}
++
++ATF_TC_WITHOUT_HEAD(ecam_extract_word);
++ATF_TC_BODY(ecam_extract_word, tc)
++{
++
++	/* PCIR_VENDOR (0x00) and PCIR_DEVICE (0x02). */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x00, 2), 0x1002u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x02, 2), 0x1478u);
++	/* PCIR_SUBCLASS/PCIR_CLASS as a word at 0x0a. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x0a, 2), 0x0604u);
++	/* Only the low two bits of the offset select the lane. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x102, 2), 0x1478u);
++}
++
++ATF_TC_WITHOUT_HEAD(ecam_extract_byte);
++ATF_TC_BODY(ecam_extract_byte, tc)
++{
++
++	ATF_CHECK_EQ(pcie_ecam_extract(0xddccbbaau, 0x0, 1), 0xaau);
++	ATF_CHECK_EQ(pcie_ecam_extract(0xddccbbaau, 0x1, 1), 0xbbu);
++	ATF_CHECK_EQ(pcie_ecam_extract(0xddccbbaau, 0x2, 1), 0xccu);
++	ATF_CHECK_EQ(pcie_ecam_extract(0xddccbbaau, 0x3, 1), 0xddu);
++	/* PCIR_REVID, PCIR_PROGIF, PCIR_SUBCLASS, PCIR_CLASS. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x08, 1), 0x12u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x09, 1), 0x00u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x0a, 1), 0x04u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_CLASS, 0x0b, 1), 0x06u);
++}
++
++ATF_TC_WITHOUT_HEAD(ecam_extract_every_lane);
++ATF_TC_BODY(ecam_extract_every_lane, tc)
++{
++	uint32_t dw;
++	u_int reg;
++
++	/* Every byte of every dword of a 4 KiB config space. */
++	for (reg = 0; reg <= 0xfff; reg++) {
++		dw = 0x01010101u * (reg & ~3u) ^ 0xa5c3e1f0u;
++		ATF_CHECK_EQ(pcie_ecam_extract(dw, reg, 1),
++		    (dw >> ((reg & 3) * 8)) & 0xff);
++		if ((reg & 3) != 3)
++			ATF_CHECK_EQ(pcie_ecam_extract(dw, reg, 2),
++			    (dw >> ((reg & 3) * 8)) & 0xffff);
++		if ((reg & 3) == 0)
++			ATF_CHECK_EQ(pcie_ecam_extract(dw, reg, 4), dw);
++	}
++}
++
++ATF_TC_WITHOUT_HEAD(ecam_extract_misaligned);
++ATF_TC_BODY(ecam_extract_misaligned, tc)
++{
++
++	/* A word at lane 1 is inside the dword. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x01, 2), 0x7810u);
++	/* A word or dword that would cross its dword reads as all-ones. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x03, 2), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x103, 2), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x01, 4), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x02, 4), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x03, 4), ~0u);
++	/* Unsupported widths. */
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x00, 0), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x00, 3), ~0u);
++	ATF_CHECK_EQ(pcie_ecam_extract(DW_ID, 0x00, 8), ~0u);
++}
++
++/*
++ * The table of the driver holds the host bridges that are told by their
++ * own table ids.  The platforms that need the 32-bit reads are told by
++ * the platform quirk registry, not by this table: the Ampere Altra is
++ * one of them, and the driver keeps no row for it.
++ */
++ATF_TC_WITHOUT_HEAD(quirks_ampere_is_not_in_this_table);
++ATF_TC_BODY(quirks_ampere_is_not_in_this_table, tc)
++{
++
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("Ampere", "Altra   "), 0);
++	/* Other Ampere tables (AmpereOne, eMAG) are not in it either. */
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("Ampere", "AmpereOn"), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("Ampere", "eMAG    "), 0);
++}
++
++ATF_TC_WITHOUT_HEAD(quirks_others_inert);
++ATF_TC_BODY(quirks_others_inert, tc)
++{
++
++	/* Typical MCFG OEM ids of other arm64 and amd64 machines. */
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("ALASKA", "A M I   "), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("BOCHS ", "BXPC    "), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("AMAZON", "AMZNFACP"), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("NVIDIA", "TEGRA194"), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("HISI  ", "HIP08   "), 0);
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("\0\0\0\0\0\0",
++	    "\0\0\0\0\0\0\0\0"), 0);
++}
++
++ATF_TC_WITHOUT_HEAD(quirks_marvell_unchanged);
++ATF_TC_BODY(quirks_marvell_unchanged, tc)
++{
++	static const struct {
++		const char *oem_id;
++		const char *oem_table_id;
++	} dw[] = {
++		{ "MRVL  ", "CN9130  " },
++		{ "MRVL  ", "CN913X  " },
++		{ "MVEBU ", "ARMADA7K" },
++		{ "MVEBU ", "ARMADA8K" },
++		{ "MVEBU ", "CN9130  " },
++		{ "MVEBU ", "CN9131  " },
++		{ "MVEBU ", "CN9132  " },
++	};
++	size_t i;
++
++	/* The DesignWare entries match any OEM revision, as before. */
++	for (i = 0; i < nitems(dw); i++) {
++		ATF_CHECK_EQ(pci_acpi_oem_quirks(dw[i].oem_id,
++		    dw[i].oem_table_id), PCIE_ECAM_DESIGNWARE_QUIRK);
++	}
++	ATF_CHECK_EQ(pci_acpi_oem_quirks("MVEBU ", "ARMADA9K"), 0);
++}
++
++/*
++ * A fake ECAM window: every aligned read returns the same dword, and every
++ * read is recorded, with its offset and its width.  A sub-dword read of the
++ * window returns a wrong value, as on a platform that needs the quirk.
++ */
++struct fake_ecam {
++	uint64_t	off[8];
++	int		width[8];
++	int		n;
++};
++
++static uint32_t
++fake_rd(void *arg, uint64_t offset, int width)
++{
++	struct fake_ecam *f = arg;
++	uint32_t dword = 0x44332211;	/* lanes 0x11 0x22 0x33 0x44 */
++
++	f->off[f->n] = offset;
++	f->width[f->n++] = width;
++	if (width != 4)
++		return (0xdead);	/* what a bad sub-dword read returns */
++	return (dword);
++}
++
++/* With the quirk every read is the aligned dword, whatever the width. */
++ATF_TC_WITHOUT_HEAD(ecam_read_quirk_on);
++ATF_TC_BODY(ecam_read_quirk_on, tc)
++{
++	struct fake_ecam f = { .n = 0 };
++	uint32_t q = PCIE_ECAM_32BIT_READ_QUIRK;
++
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1002, 1), 0x33);
++	ATF_CHECK_EQ(f.n, 1);
++	ATF_CHECK_EQ(f.off[0], 0x1000);
++	ATF_CHECK_EQ(f.width[0], 4);
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1002, 2), 0x4433);
++	ATF_CHECK_EQ(f.off[1], 0x1000);
++	ATF_CHECK_EQ(f.width[1], 4);
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1000, 4), 0x44332211);
++	ATF_CHECK_EQ(f.width[2], 4);
++	/*
++	 * The lane comes from the offset alone: a word at lane 3 and a
++	 * dword at lanes 1 to 3 cannot exist, read the window once, and
++	 * answer all-ones.
++	 */
++	f.n = 0;
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1003, 2), ~0U);
++	ATF_CHECK_EQ(f.n, 1);
++	ATF_CHECK_EQ(f.off[0], 0x1000);
++	ATF_CHECK_EQ(f.width[0], 4);
++	f.n = 0;
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1001, 4), ~0U);
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1002, 4), ~0U);
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1003, 4), ~0U);
++	ATF_CHECK_EQ(f.n, 3);
++	/* The offset past the lane bits: the last register of the space. */
++	f.n = 0;
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0xfff, 1), 0x44);
++	ATF_CHECK_EQ(f.off[0], 0xffc);
++	/* A lane taken from the offset, whatever its upper bits. */
++	ATF_CHECK_EQ(pcie_ecam_lane(0x123456789abcdef1ULL), 1);
++	ATF_CHECK_EQ(pcie_ecam_lane(UINT64_MAX), PCIE_ECAM_LANE_3);
++	ATF_CHECK_EQ(pcie_ecam_lane(0x1000), PCIE_ECAM_LANE_0);
++	/* An unsupported width reads all-ones without touching the window. */
++	f.n = 0;
++	ATF_CHECK_EQ(pcie_ecam_read(q, fake_rd, &f, 0x1000, 3), ~0U);
++	ATF_CHECK_EQ(f.n, 0);
++}
++
++/* Without the quirk the read is exactly as asked: stock behaviour. */
++ATF_TC_WITHOUT_HEAD(ecam_read_quirk_off);
++ATF_TC_BODY(ecam_read_quirk_off, tc)
++{
++	struct fake_ecam f = { .n = 0 };
++	int w, i = 0;
++
++	for (w = 1; w <= 4; w *= 2) {
++		pcie_ecam_read(0, fake_rd, &f, 0x1003, w);
++		ATF_CHECK_EQ(f.off[i], 0x1003);
++		ATF_CHECK_EQ(f.width[i], w);
++		i++;
++	}
++	ATF_CHECK_EQ(f.n, 3);
++	ATF_CHECK_EQ(pcie_ecam_read(0, fake_rd, &f, 0x1000, 2), 0xdead);
++	/* The other quirk bits do not turn the dword read on. */
++	f.n = 0;
++	pcie_ecam_read(PCIE_ECAM_DESIGNWARE_QUIRK |
++	    PCIE_CUSTOM_CONFIG_SPACE_QUIRK, fake_rd, &f, 0x1001, 1);
++	ATF_CHECK_EQ(f.width[0], 1);
++	ATF_CHECK_EQ(f.off[0], 0x1001);
++	/* Unsupported widths read all-ones without touching the window. */
++	f.n = 0;
++	ATF_CHECK_EQ(pcie_ecam_read(0, fake_rd, &f, 0x1000, 3), ~0U);
++	ATF_CHECK_EQ(f.n, 0);
++}
++
++ATF_TP_ADD_TCS(tp)
++{
++
++	ATF_TP_ADD_TC(tp, ecam_extract_dword);
++	ATF_TP_ADD_TC(tp, ecam_extract_word);
++	ATF_TP_ADD_TC(tp, ecam_extract_byte);
++	ATF_TP_ADD_TC(tp, ecam_extract_every_lane);
++	ATF_TP_ADD_TC(tp, ecam_extract_misaligned);
++	ATF_TP_ADD_TC(tp, quirks_ampere_is_not_in_this_table);
++	ATF_TP_ADD_TC(tp, quirks_others_inert);
++	ATF_TP_ADD_TC(tp, quirks_marvell_unchanged);
++	ATF_TP_ADD_TC(tp, ecam_read_quirk_on);
++	ATF_TP_ADD_TC(tp, ecam_read_quirk_off);
++
++	return (atf_no_error());
++}
+diff --git a/tests/sys/pci/weird_pci_common.h b/tests/sys/pci/weird_pci_common.h
+new file mode 100644
+index 0000000000..dc052e3200
+--- /dev/null
++++ b/tests/sys/pci/weird_pci_common.h
+@@ -0,0 +1,180 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * What the weird tests of the PCIe host bridge quirks share: the random
++ * generator, the constants of the configuration space, and the window that
++ * stands for the ECAM space.
++ */
++
++#ifndef	_WEIRD_PCI_COMMON_H_
++#define	_WEIRD_PCI_COMMON_H_
++
++#include <sys/mman.h>
++
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <atf-c.h>
++
++#include "pci_host_generic_quirks.h"
++
++#define	SEED_ENV		"PCI_QUIRKS_TEST_SEED"
++#define	SEED_DEFAULT		0x9e3779b97f4a7c15ULL
++#define	RNG_MULTIPLIER		0x2545f4914f6cdd1dULL
++#define	RNG_SHIFT_A		12
++#define	RNG_SHIFT_B		25
++#define	RNG_SHIFT_C		27
++#define	RNG_HIGH_SHIFT		32
++
++/* The size of the configuration space of a PCIe function, in bytes. */
++#define	CONFIG_SPACE_SIZE	4096
++/* Reads at the end of the space read past it: the array has a tail. */
++#define	CONFIG_SPACE_TAIL	8
++#define	DWORD_BYTES		4
++#define	CONFIG_SPACE_DWORDS	(CONFIG_SPACE_SIZE / DWORD_BYTES)
++#define	BITS_PER_BYTE		8
++#define	WORD_BYTES		2
++#define	BYTE_BYTES		1
++/* The number of random cases of each kind. */
++#define	RANDOM_CASES		50000
++#define	RANDOM_SPACES		8
++/* What the window returns for a narrow read where the quirk is needed. */
++#define	NARROW_GARBAGE		0xdeadbeefU
++#define	MAX_READS		4
++#define	WIDTH_SWEEP_LOW		(-8)
++#define	WIDTH_SWEEP_HIGH	16
++#define	BYTE_VALUES		256
++#define	ECAM_OFFSET_HIGH_BIT	(1ULL << 40)
++#define	ECAM_FUNCTION_SHIFT	12
++#define	ECAM_DEVICE_SHIFT	15
++#define	ECAM_BUS_SHIFT		20
++#define	ECAM_BUS_MASK		0xff
++#define	ECAM_DEVICE_MASK	0x1f
++#define	ECAM_FUNCTION_MASK	0x7
++/* A register of the space that is not at the start of it. */
++#define	REGISTER_SAMPLE		0x100
++#define	FLIP_BIT		0x01
++#define	GUARDED_PAGES		3
++#define	GUARD_PAGE		2
++#define	QUIRK_BITS		(sizeof(uint32_t) * BITS_PER_BYTE)
++#define	ASCII_CASE_DISTANCE	('a' - 'A')
++
++static uint64_t rng_state;
++static uint64_t seed_used;
++
++static __inline void
++rng_seed(void)
++{
++	const char *s;
++
++	s = getenv(SEED_ENV);
++	seed_used = (s != NULL && *s != '\0') ? strtoull(s, NULL, 0) :
++	    SEED_DEFAULT;
++	if (seed_used == 0)
++		seed_used = SEED_DEFAULT;
++	rng_state = seed_used;
++	printf("seed: 0x%jx\n", (uintmax_t)seed_used);
++}
++
++static __inline uint64_t
++rng_next(void)
++{
++
++	rng_state ^= rng_state >> RNG_SHIFT_A;
++	rng_state ^= rng_state << RNG_SHIFT_B;
++	rng_state ^= rng_state >> RNG_SHIFT_C;
++	return (rng_state * RNG_MULTIPLIER);
++}
++
++static __inline uint32_t
++rng_u32(void)
++{
++
++	return ((uint32_t)(rng_next() >> RNG_HIGH_SHIFT));
++}
++
++/*
++ * A configuration space as a byte array: the reference.  A window read of
++ * any width at any offset is the little-endian value of those bytes.  A
++ * window that is "broken" answers a read narrower than a dword with
++ * garbage, as the platform that needs the quirk does.
++ */
++struct window {
++	uint8_t		bytes[CONFIG_SPACE_SIZE + CONFIG_SPACE_TAIL];
++	int		broken;
++	int		reads;
++	uint64_t	last_offset;
++	int		last_width;
++	int		wide_misaligned;	/* a dword read not on a dword */
++};
++
++static __inline void
++window_fill(struct window *w)
++{
++	u_int i;
++
++	memset(w, 0, sizeof(*w));
++	for (i = 0; i < sizeof(w->bytes); i++)
++		w->bytes[i] = (uint8_t)rng_u32();
++}
++
++static __inline uint32_t
++reference_value(const struct window *w, u_int reg, int width)
++{
++	uint32_t v;
++	int i;
++
++	v = 0;
++	for (i = width - 1; i >= 0; i--)
++		v = (v << BITS_PER_BYTE) | w->bytes[reg + i];
++	return (v);
++}
++
++static __inline uint32_t
++window_rd(void *arg, uint64_t offset, int width)
++{
++	struct window *w = arg;
++
++	w->reads++;
++	w->last_offset = offset;
++	w->last_width = width;
++	if (width == DWORD_BYTES && (offset % DWORD_BYTES) != 0)
++		w->wide_misaligned++;
++	if (w->broken && width != DWORD_BYTES)
++		return (NARROW_GARBAGE);
++	return (reference_value(w, (u_int)(offset % CONFIG_SPACE_SIZE),
++	    width));
++}
++
++/*
++ * What a register of "width" bytes at "reg" reads as through a dword read:
++ * the bytes of the register where they are inside the dword, all-ones
++ * where the register needs a byte of the next dword.
++ */
++static __inline uint32_t
++expected_in_dword(const struct window *w, u_int reg, int width)
++{
++
++	if ((reg % DWORD_BYTES) + width > DWORD_BYTES)
++		return (PCIE_ECAM_READ_FAILED);
++	return (reference_value(w, reg, width));
++}
++
++/* A dword of the window, as the quirk reads it. */
++static __inline uint32_t
++dword_of(const struct window *w, u_int reg)
++{
++
++	return (reference_value(w, reg - (reg % DWORD_BYTES), DWORD_BYTES));
++}
++
++static const int widths[] = { BYTE_BYTES, WORD_BYTES, DWORD_BYTES };
++
++#endif	/* _WEIRD_PCI_COMMON_H_ */
+diff --git a/tests/sys/platformquirks/ampere/altra/Makefile b/tests/sys/platformquirks/ampere/altra/Makefile
+index 9d8b3b57a1..3efb07669d 100644
+--- a/tests/sys/platformquirks/ampere/altra/Makefile
++++ b/tests/sys/platformquirks/ampere/altra/Makefile
+@@ -14,11 +14,17 @@ ALTRA_FILES=	altra_platform.c
+ 
+ # The files of the domains, in the order of their names.
+ 
++# pcie_host
++ALTRA_FILES+=	altra_pcie_host.c
++
+ ATF_TESTS_C=	altra_platform_test \
+ 		altra_weird_test
+ 
+ # The tests of the domains, in the order of their names.
+ 
++# pcie_host
++ATF_TESTS_C+=	altra_pcie_host_test
++
+ .for t in ${ATF_TESTS_C}
+ SRCS.${t}=	${t}.c ${ALTRA_FILES}
+ .endfor
+diff --git a/tests/sys/platformquirks/ampere/altra/altra_pcie_host_test.c b/tests/sys/platformquirks/ampere/altra/altra_pcie_host_test.c
+new file mode 100644
+index 0000000000..1c08c24124
+--- /dev/null
++++ b/tests/sys/platformquirks/ampere/altra/altra_pcie_host_test.c
+@@ -0,0 +1,91 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * Copyright (c) 2026 REVYTECH, Inc.
++ * Copyright (c) 2026 Mark LaPointe
++ */
++
++/*
++ * Tests for the quirk of the PCIe host bridge of the Ampere Altra: the
++ * platform needs its PCIe configuration space read as aligned 32-bit reads,
++ * and the boot line says so.  The row is registered by
++ * sys/arm64/ampere/altra/altra_pcie_host.c, which this program links.
++ */
++
++#include <sys/param.h>
++
++#include <string.h>
++
++#include <sys/platform_quirks.h>
++
++#include <arm64/ampere/altra/altra_platform.h>
++
++#include <atf-c.h>
++
++/*
++ * The identity of the Altra is pinned by the tests of its identity; here
++ * it is what the platform registers.
++ */
++static void
++altra_identity(struct platform_identity *id)
++{
++
++	memset(id, 0, sizeof(*id));
++	id->match = altra_platform.match;
++}
++
++/* The platform needs its configuration space read in 32 bits. */
++ATF_TC_WITHOUT_HEAD(altra_needs_the_ecam_reads);
++ATF_TC_BODY(altra_needs_the_ecam_reads, tc)
++{
++	struct platform_quirk_result r;
++	struct platform_identity id;
++
++	altra_identity(&id);
++	platform_quirk_lookup(&id, &r);
++	ATF_CHECK_EQ(r.matched, 1);
++	ATF_CHECK((r.flags & PQ_PCIE_ECAM_32BIT_READS) != 0);
++	ATF_CHECK_STREQ(r.reference, "Ampere Altra erratum 82288 (PCIE_65)");
++}
++
++/* A near miss of the platform gets no 32-bit read. */
++ATF_TC_WITHOUT_HEAD(altra_near_miss_gets_no_ecam_reads);
++ATF_TC_BODY(altra_near_miss_gets_no_ecam_reads, tc)
++{
++	struct platform_quirk_result r;
++	struct platform_identity id;
++
++	altra_identity(&id);
++	id.match.oem_revision += 1;
++	platform_quirk_lookup(&id, &r);
++	ATF_CHECK_EQ(r.matched, 0);
++	ATF_CHECK_EQ(r.flags & PQ_PCIE_ECAM_32BIT_READS, 0);
++}
++
++/* The boot line names the quirk and the erratum. */
++ATF_TC_WITHOUT_HEAD(altra_boot_line_names_the_ecam_reads);
++ATF_TC_BODY(altra_boot_line_names_the_ecam_reads, tc)
++{
++	struct platform_quirk_result r;
++	struct platform_identity id;
++	char buf[512];
++	const char *msg;
++
++	altra_identity(&id);
++	platform_quirk_lookup(&id, &r);
++	msg = platform_quirks_boot_message(PQ_REASON_MATCHED, r.name, r.flags,
++	    r.reference, r.near_name, 0, buf, sizeof(buf));
++	ATF_REQUIRE(msg != NULL);
++	ATF_CHECK(strstr(msg, "pcie_ecam_32bit_reads") != NULL);
++	ATF_CHECK(strstr(msg, "(Ampere Altra erratum 82288 (PCIE_65))") !=
++	    NULL);
++}
++
++ATF_TP_ADD_TCS(tp)
++{
++
++	ATF_TP_ADD_TC(tp, altra_needs_the_ecam_reads);
++	ATF_TP_ADD_TC(tp, altra_near_miss_gets_no_ecam_reads);
++	ATF_TP_ADD_TC(tp, altra_boot_line_names_the_ecam_reads);
++	return (atf_no_error());
++}
