@@ -27,6 +27,7 @@
 #include <dev/pci/pcivar.h>
 #include <nvkms-kapi.h>
 #include "nvidia_console_lost.h"
+#include "nvidia_console_kapi_guard.h"
 #include "nvidia_console_memattr.h"
 #include "nvidia_console_policy.h"
 #include "vt_share.h"

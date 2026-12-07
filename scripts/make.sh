@@ -1998,6 +1998,7 @@ test_skips='abi_layout_test
 cuda_native_fatbin_test
 cuda_native_toolchain_test
 gpu_access_racct_test
+nvidia_console_stack_test
 build_console_test'
 
 # test_skip_ok NAME LOG: 0 when the test NAME may skip and its log says
