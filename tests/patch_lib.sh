@@ -76,3 +76,21 @@ preimage_from_diff() {
 	/^-/ || /^ / { print substr($0, 2) > out; n++ }
 	' "$1"
 }
+
+# apply_series_files SERIESDIR TREE PATH...
+#                     apply to TREE, in series order, the section of every
+#                     diff of SERIESDIR/series that patches each PATH (the
+#                     diffs that do not name a PATH are skipped).  TREE holds
+#                     the pristine files.  PATCH_FUZZ as for apply_sections.
+#                     Returns the first failure of patch.
+apply_series_files() {
+	_af_dir=$1
+	_af_tree=$2
+	shift 2
+	for _af_e in $(series_list "$_af_dir"); do
+		for _af_p in "$@"; do
+			grep -q "^--- $_af_p\$" "$_af_dir/$_af_e" || continue
+			apply_sections "$_af_dir/$_af_e" "$_af_tree" "$_af_p" || return 1
+		done
+	done
+}

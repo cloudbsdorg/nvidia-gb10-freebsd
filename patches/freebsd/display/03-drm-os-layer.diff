@@ -1,6 +1,25 @@
 --- nvidia-drm/nvidia-drm-drv.c
 +++ nvidia-drm/nvidia-drm-drv.c
-@@ -330,8 +330,8 @@
+@@ -96,11 +96,18 @@
+ #include <drm/drm_auth.h>
+ #include <drm/drm_atomic_helper.h>
+ 
++/* CloudBSD (Track #2375): the DRM ioctls that need the seat grant. */
++#include "nv_drm_seat.h"
++
+ static int nv_drm_revoke_modeset_permission(struct drm_device *dev,
+                                             struct drm_file *filep,
+                                             NvU32 dpyId);
+ static int nv_drm_revoke_sub_ownership(struct drm_device *dev);
+ 
++/* CloudBSD (Track #2375): the seat revoke notice and the ownership release. */
++static void nv_drm_cbsd_seat_revoked(void *data, NvU32 epoch);
++static void nv_drm_cbsd_release_ownership(struct nv_drm_device *nv_dev);
++
+ static DEFINE_MUTEX(dev_list_mutex);
+ static struct nv_drm_device *dev_list = NULL;
+ 
+@@ -330,8 +337,8 @@
  
  static int nv_drm_disp_cmp (const void *l, const void *r)
  {
@@ -11,7 +30,405 @@
  
      return strcmp(l_info->dpAddress, r_info->dpAddress);
  }
-@@ -2194,6 +2194,27 @@
+@@ -842,6 +849,18 @@
+     init_waitqueue_head(&nv_dev->flip_event_wq);
+ 
+     mutex_unlock(&nv_dev->lock);
++
++    /*
++     * CloudBSD (Track #2375): be told when the seat grant is revoked, so the
++     * display is given up at once.  Registered for the life of the device,
++     * whether or not it holds the display yet; a device that cannot be told
++     * could outlive the grant, so it does not load.
++     */
++    if (nvKms->cbsdSeatWatch == NULL ||
++        !nvKms->cbsdSeatWatch(nv_drm_cbsd_seat_revoked, nv_dev)) {
++        NV_DRM_DEV_LOG_ERR(nv_dev, "Failed to register for seat revokes");
++        return -ENOSPC;
++    }
+ 
+     return 0;
+ }
+@@ -867,6 +886,16 @@
+     }
+ #endif
+ 
++    /*
++     * CloudBSD (Track #2375): no more revoke notices (this returns only when
++     * none is running), and the display is given up if this device still
++     * holds it.
++     */
++    if (nvKms->cbsdSeatWatch != NULL) {
++        nvKms->cbsdSeatWatch(NULL, nv_dev);
++    }
++    nv_drm_cbsd_release_ownership(nv_dev);
++
+     cancel_delayed_work_sync(&nv_dev->hotplug_event_work);
+     mutex_lock(&nv_dev->lock);
+ 
+@@ -898,20 +927,161 @@
+     nvKms->freeDevice(pDevice);
+ }
+ 
+-static int __nv_drm_master_set(struct drm_device *dev,
+-                               struct drm_file *file_priv, bool from_open)
+-{
+-    struct nv_drm_device *nv_dev = to_nv_device(dev);
++/*
++ * CloudBSD (Track #2375): NVKMS modeset ownership follows the seat, not DRM
++ * master.
++ *
++ * DRM master only says which file may change the modeset state; the seat
++ * grant says whose display it is.  A master that the seat has not granted
++ * must not take the display from the console, and a controller (seatd,
++ * logind) that issues SET_MASTER for a compositor must not take it for an
++ * ungranted user.  So master_set takes nothing: the first display write
++ * (or delegation) the seat allows to a file that is DRM master takes the
++ * ownership, and a revoke of the grant gives it up at once.
++ *
++ * cbsdOwnLock guards cbsdOwnsModeset and the calls that change the
++ * ownership.  Lock order: cbsdOwnLock, then the modeset locks.  Nothing
++ * that holds a modeset lock takes cbsdOwnLock.
++ */
+ 
++/* Is this file the one that may change the modeset state? */
++static bool nv_drm_cbsd_file_is_master(struct drm_file *file_priv)
++{
++#if defined(NV_DRM_IS_CURRENT_MASTER_PRESENT)
++    return drm_is_current_master(file_priv);
++#else
++    /* No way to ask: the seat check that came first is the only gate. */
++    return true;
++#endif
++}
++
++/* Give the display up: blank it, then release ownership.  Lock held. */
++static void nv_drm_cbsd_release_locked(struct nv_drm_device *nv_dev)
++{
++    struct drm_device *dev = nv_dev->dev;
++    int err;
++
++    if (!nv_dev->cbsdOwnsModeset) {
++        return;
++    }
++
+     /*
+-     * If this device is driving a framebuffer, then nvidia-drm already has
+-     * modeset ownership. Otherwise, grab ownership now.
++     * After dropping nvkms modeset ownership, it is not guaranteed that drm
++     * and nvkms modeset state will remain in sync.  Therefore, disable all
++     * outputs and crtcs before dropping nvkms modeset ownership.
+      */
+-    if (!nv_dev->hasFramebufferConsole &&
+-        !nvKms->grabOwnership(nv_dev->pDevice)) {
+-        return -EINVAL;
++    drm_modeset_lock_all(dev);
++
++    if ((err = nv_drm_atomic_helper_disable_all(
++            dev,
++            dev->mode_config.acquire_ctx)) != 0) {
++
++        NV_DRM_DEV_LOG_ERR(
++            nv_dev,
++            "nv_drm_atomic_helper_disable_all failed with error code %d !",
++            err);
++    }
++
++    drm_modeset_unlock_all(dev);
++
++    nvKms->releaseOwnership(nv_dev->pDevice);
++    nv_dev->cbsdOwnsModeset = NV_FALSE;
++}
++
++static void nv_drm_cbsd_release_ownership(struct nv_drm_device *nv_dev)
++{
++    mutex_lock(&nv_dev->cbsdOwnLock);
++    nv_drm_cbsd_release_locked(nv_dev);
++    mutex_unlock(&nv_dev->cbsdOwnLock);
++}
++
++/*
++ * Take the display for the caller of the ioctl in progress.  The seat is
++ * asked for the master operation first (the log says "grab"), and asked
++ * again after the grab: a revoke that ran between the first answer and the
++ * grab found nothing to release, and this second answer gives it back.  A
++ * revoke after the grab finds the flag and releases it.
++ */
++static void nv_drm_cbsd_grab_ownership(struct nv_drm_device *nv_dev)
++{
++    if (!nvKms->cbsdSeatAllowed(NVKMS_KAPI_CBSD_SEAT_OP_MASTER)) {
++        return;
++    }
++
++    mutex_lock(&nv_dev->cbsdOwnLock);
++
++    if (!nv_dev->cbsdOwnsModeset) {
++        if (nvKms->grabOwnership(nv_dev->pDevice)) {
++            nv_dev->cbsdOwnsModeset = NV_TRUE;
++            nv_dev->cbsdOwnEpoch = nvKms->cbsdSeatEpoch();
++            if (!nvKms->cbsdSeatAllowed(NVKMS_KAPI_CBSD_SEAT_OP_MASTER)) {
++                nv_drm_cbsd_release_locked(nv_dev);
++            }
++        } else {
++            NV_DRM_DEV_LOG_ERR(nv_dev, "Failed to grab modeset ownership");
++        }
++    }
++
++    mutex_unlock(&nv_dev->cbsdOwnLock);
++}
++
++/*
++ * The seat daemon revoked the grant (called by nvidia-modeset.ko from the
++ * revoking thread): give the display up at once, so the console or the next
++ * session can take it.  DRM master is not ours to drop; the old session's
++ * next display write is -EPERM.
++ *
++ * The notice carries the epoch of its revoke.  The display was taken at the
++ * epoch recorded in cbsdOwnEpoch (read right after the grab); a notice whose
++ * epoch is not greater is about an earlier grant and the display it finds is
++ * a later session's: it is left alone.
++ */
++static void nv_drm_cbsd_seat_revoked(void *data, NvU32 epoch)
++{
++    struct nv_drm_device *nv_dev = data;
++
++    mutex_lock(&nv_dev->cbsdOwnLock);
++    if (nv_dev->cbsdOwnsModeset && nv_dev->cbsdOwnEpoch < epoch) {
++        nv_drm_revoke_sub_ownership(nv_dev->dev);
++        nv_drm_cbsd_release_locked(nv_dev);
++    }
++    mutex_unlock(&nv_dev->cbsdOwnLock);
++}
++
++/*
++ * The seat allowed this ioctl (nv_drm_ioctl asked first): when it is a
++ * command that changes the display, the file is DRM master and the display
++ * is not ours yet, take it.
++ */
++static void nv_drm_cbsd_take_display(struct drm_device *dev,
++                                     struct drm_file *file_priv,
++                                     unsigned int cmd)
++{
++    struct nv_drm_device *nv_dev = to_nv_device(dev);
++    enum NvKmsKapiCbsdSeatOp op;
++
++    if (!nv_drm_seat_gated(cmd, &op) || !nv_drm_seat_takes_display(op)) {
++        return;
++    }
++
++    if (nv_dev->pDevice == NULL || nv_dev->hasFramebufferConsole ||
++        !nv_drm_cbsd_file_is_master(file_priv)) {
++        return;
+     }
+ 
++    nv_drm_cbsd_grab_ownership(nv_dev);
++}
++
++static int __nv_drm_master_set(struct drm_device *dev,
++                               struct drm_file *file_priv, bool from_open)
++{
++    /*
++     * CloudBSD (Track #2375): becoming DRM master takes no modeset ownership.
++     * A controller may issue this for a compositor whose user the seat has
++     * not granted the display to; the first display write the seat allows
++     * takes it (nv_drm_cbsd_take_display).  If this device is driving a
++     * framebuffer, then nvidia-drm already has modeset ownership.
++     */
+     return 0;
+ }
+ 
+@@ -990,33 +1160,13 @@
+     nv_drm_revoke_sub_ownership(dev);
+ 
+     if (!nv_dev->hasFramebufferConsole) {
+-        int err;
+-
+         /*
+-         * After dropping nvkms modeset onwership, it is not guaranteed that drm
+-         * and nvkms modeset state will remain in sync.  Therefore, disable all
+-         * outputs and crtcs before dropping nvkms modeset ownership.
+-         *
+-         * First disable all active outputs atomically and then disable each
+-         * crtc one by one, there is not helper function available to disable
+-         * all crtcs atomically.
++         * CloudBSD (Track #2375): the display is given up only when this
++         * module took it for a granted session.  A master that never had
++         * the display, or whose grant was revoked already, has nothing to
++         * disable and nothing to release.
+          */
+-
+-        drm_modeset_lock_all(dev);
+-
+-        if ((err = nv_drm_atomic_helper_disable_all(
+-                dev,
+-                dev->mode_config.acquire_ctx)) != 0) {
+-
+-            NV_DRM_DEV_LOG_ERR(
+-                nv_dev,
+-                "nv_drm_atomic_helper_disable_all failed with error code %d !",
+-                err);
+-        }
+-
+-        drm_modeset_unlock_all(dev);
+-
+-        nvKms->releaseOwnership(nv_dev->pDevice);
++        nv_drm_cbsd_release_ownership(nv_dev);
+     } else {
+         int err = nv_drm_reset_input_colorspace(dev);
+         if (err != 0) {
+@@ -1690,6 +1840,61 @@
+ }
+ 
+ /*
++ * CloudBSD (Track #2375): two requests the seat gates by what they carry.
++ *
++ * GETCONNECTOR with count_modes zero, from the DRM master, is a forced probe
++ * of the connector: it talks to the display, and a master whose grant was
++ * revoked still gets it.  It is a display write.  (The same request from a
++ * file that is not master only counts, and an ordinary enumeration with a
++ * count is a read of the topology: neither is gated.)
++ *
++ * RMFB of a framebuffer that shows a scanned-out buffer takes the picture
++ * from the session: a caller the seat refuses may not do it.  Giving up its
++ * own framebuffer stays free.
++ */
++static bool nv_drm_cbsd_argument_refuses(struct drm_device *dev,
++                                         struct drm_file *file_priv,
++                                         unsigned int cmd,
++                                         unsigned long arg)
++{
++    if (nv_drm_seat_is_probe(cmd)) {
++        struct drm_mode_get_connector conn;
++
++        if (copy_from_user(&conn, (void __user *)arg, sizeof(conn)) != 0) {
++            return false;   /* the core fails it */
++        }
++        return nv_drm_seat_probe_refuses(nvKms, cmd, conn.count_modes,
++                                         nv_drm_cbsd_file_is_master(file_priv));
++    }
++
++    if (nv_drm_seat_is_rmfb(cmd)) {
++        struct drm_framebuffer *fb;
++        __u32 id;
++        bool refused = false;
++        int i;
++
++        if (copy_from_user(&id, (void __user *)arg, sizeof(id)) != 0) {
++            return false;
++        }
++        fb = drm_framebuffer_lookup(dev, file_priv, id);
++        if (fb == NULL) {
++            return false;
++        }
++        for (i = 0; i < fb->format->num_planes; i++) {
++            if (fb->obj[i] != NULL &&
++                nv_drm_seat_scanout_refuses(
++                    nvKms, to_nv_gem_object(fb->obj[i])->cbsdScanout)) {
++                refused = true;
++            }
++        }
++        drm_framebuffer_put(fb);
++        return refused;
++    }
++
++    return false;
++}
++
++/*
+  * Wrapper around drm_ioctl to hook in to upstream ioctl.
+  *
+  * Currently used to add additional handling to REVOKE_LEASE.
+@@ -1703,6 +1908,24 @@
+     int *objects = NULL;
+     int objects_count = 0;
+ 
++    /*
++     * CloudBSD (Track #2375): nvidia-drm.ko is a kernel client of NVKMS, so
++     * the core never sees the user behind this ioctl.  A command that
++     * changes what the screen shows asks the seat about the calling thread
++     * first, and a refusal is -EPERM before drm_ioctl() looks at it.
++     */
++    if (nv_drm_seat_refuses(nvKms, cmd)) {
++        return -EPERM;
++    }
++
++    /* Requests the seat gates by what they carry (a forced probe, RMFB). */
++    if (nv_drm_cbsd_argument_refuses(dev, file_priv, cmd, arg)) {
++        return -EPERM;
++    }
++
++    /* The seat allowed it: a master that changes the display takes it. */
++    nv_drm_cbsd_take_display(dev, file_priv, cmd);
++
+     if (cmd == DRM_IOCTL_MODE_REVOKE_LEASE) {
+         // Save the revoked objects before revoking.
+         nv_drm_get_revoked_objects(dev, file_priv, cmd, arg, &objects,
+@@ -1721,7 +1944,38 @@
+     }
+ 
+     return retcode;
++}
++
++#if defined(CONFIG_COMPAT)
++/*
++ * CloudBSD (Track #2375): the 32-bit entry.  The LinuxKPI calls compat_ioctl
++ * for a 32-bit process, and drm_compat_ioctl() goes straight to the core: it
++ * must meet the same seat gates and take the display the same way, or a
++ * caller the seat refuses would skip every gate and a granted 32-bit master
++ * would never take the display.  The command numbers match by group and
++ * number, so the gate table serves both.
++ */
++static long nv_drm_compat_ioctl(struct file *filp, unsigned int cmd,
++                                unsigned long arg)
++{
++    struct drm_file *file_priv = filp->private_data;
++    struct drm_device *dev = file_priv->minor->dev;
++
++    if (nv_drm_seat_refuses(nvKms, cmd)) {
++        return -EPERM;
++    }
++
++    /* Requests the seat gates by what they carry (a forced probe, RMFB). */
++    if (nv_drm_cbsd_argument_refuses(dev, file_priv, cmd, arg)) {
++        return -EPERM;
++    }
++
++    /* The seat allowed it: a master that changes the display takes it. */
++    nv_drm_cbsd_take_display(dev, file_priv, cmd);
++
++    return drm_compat_ioctl(filp, cmd, arg);
+ }
++#endif
+ 
+ static int nv_drm_load_noop(struct drm_device *dev, unsigned long flags)
+ {
+@@ -1735,7 +1989,7 @@
+     .release        = drm_release,
+     .unlocked_ioctl = nv_drm_ioctl,
+ #if defined(CONFIG_COMPAT)
+-    .compat_ioctl   = drm_compat_ioctl,
++    .compat_ioctl   = nv_drm_compat_ioctl,
+ #endif
+ 
+     .mmap           = nv_drm_mmap,
+@@ -1898,7 +2152,7 @@
+ #endif
+ 
+ #if defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
+-    .gem_prime_export       = drm_gem_prime_export,
++    .gem_prime_export       = nv_drm_gem_prime_export,
+     .gem_prime_get_sg_table = nv_drm_gem_prime_get_sg_table,
+     .gem_prime_vmap         = nv_drm_gem_prime_vmap,
+     .gem_prime_vunmap       = nv_drm_gem_prime_vunmap,
+@@ -1990,6 +2244,7 @@
+     nv_dev->gpu_mig_device = gpu_info->migDevice;
+ 
+     mutex_init(&nv_dev->lock);
++    mutex_init(&nv_dev->cbsdOwnLock);
+ 
+     /* Allocate DRM device */
+ 
+@@ -2194,6 +2449,27 @@
  {
      struct nv_drm_device *nv_dev;
  
@@ -41,7 +458,22 @@
          nv_drm_dev_destroy(nv_dev);
 --- nvidia-drm/nvidia-drm-fb.c
 +++ nvidia-drm/nvidia-drm-fb.c
-@@ -159,6 +159,40 @@
+@@ -120,6 +120,14 @@
+         }
+ 
+         nv_fb->base.obj[i] = &nv_gem->base;
++
++        /*
++         * CloudBSD (Track #2375): a buffer added as a framebuffer is a
++         * scanout buffer from now on, shown or not, so that a mapping made
++         * after this point needs the seat and nothing is left to protect at
++         * the first show.
++         */
++        nv_gem->cbsdScanout = NV_TRUE;
+     }
+ 
+      return nv_fb;
+@@ -159,6 +167,40 @@
          struct drm_gem_object *gem = fb->obj[i];
          if (gem != NULL) {
              nv_gem = to_nv_gem_object(gem);
@@ -123,8 +555,8 @@
  MODULE_DEPEND(nvidia_drm, dmabuf, 1, 1, 1);
  MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia_modeset, 1, 1, 1);
-+/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner */
-+MODULE_DEPEND(nvidia_drm, nvidia_modeset, 3, 3, 3);
++/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed; 5: cbsdSeatWatch; 6: cbsdSeatEpoch */
++MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6);
 +
 +/*
 + * LKPI_DRIVER_MODULE cannot refuse an unload.  An RM file descriptor that
@@ -386,10 +818,12 @@
      if (!nv_gem->base.filp->f_op->mmap)
          return -EINVAL;
  
-@@ -126,6 +284,150 @@
-     return ret;
- }
+@@ -124,6 +282,150 @@
+ #endif
  
+     return ret;
++}
++
 +/*
 + * Import the pages of a dma-buf the RM's own import refused (on FreeBSD that
 + * is every dma-buf, see nv_dma_import_dma_buf()).  The scatter list is
@@ -532,11 +966,9 @@
 +    nv_drm_free(pages);
 +    nv_drm_free(segs);
 +    return NULL;
-+}
-+
+ }
+ 
  const struct nv_drm_gem_object_funcs __nv_gem_dma_buf_ops = {
-     .free = __nv_drm_gem_dma_buf_free,
-     .create_mmap_offset = __nv_drm_gem_dma_buf_create_mmap_offset,
 @@ -144,11 +446,24 @@
  
      if ((nv_dma_buf =
@@ -601,9 +1033,19 @@
      nv_drm_gem_object_init(nv_dev, &nv_dma_buf->base,
                             &__nv_gem_dma_buf_ops, dma_buf->size, pMemory);
  
-@@ -196,17 +540,46 @@
+@@ -195,18 +539,56 @@
+         goto done;
      }
  
++    /*
++     * CloudBSD (Track #2375): exporting a scanned-out buffer hands its
++     * pixels to the caller's own NVKMS client.
++     */
++    if (nv_drm_seat_scanout_refuses(nvKms, nv_dma_buf->base.cbsdScanout)) {
++        ret = -EPERM;
++        goto done;
++    }
++
      if (drm_core_check_feature(dev, DRIVER_MODESET)) {
 -        if (!nv_dma_buf->base.pMemory) {
 +        if (!nv_dma_buf->base.pMemory || nv_dma_buf->pages != NULL) {
@@ -653,7 +1095,7 @@
          }
      }
  
-@@ -220,8 +593,8 @@
+@@ -220,8 +602,8 @@
      }
  
      if (!nvKms->exportMemory(nv_dev->pDevice,
@@ -710,14 +1152,15 @@
  static inline struct nv_drm_gem_dma_buf *to_nv_dma_buf(
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.c
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.c
-@@ -35,7 +35,139 @@
+@@ -34,6 +34,138 @@
+ #include <linux/io.h>
  #if defined(NV_BSD)
  #include <vm/vm_pageout.h>
- #endif
++#endif
 +#if !defined(NV_LINUX)
 +#include <vm/vm_phys.h>
 +#endif
- 
++
 +#if !defined(NV_LINUX)
 +/*
 + * FreeBSD: a user mapping of video memory needs vm_pages.
@@ -845,11 +1288,9 @@
 +
 +    vm_phys_fictitious_unreg_range(start, end);
 +}
-+#endif
-+
+ #endif
+ 
  static void __nv_drm_gem_nvkms_memory_free(struct nv_drm_gem_object *nv_gem)
- {
-     struct nv_drm_device *nv_dev = nv_gem->nv_dev;
 @@ -47,6 +179,10 @@
              iounmap(nv_nvkms_memory->pWriteCombinedIORemapAddress);
          }
@@ -949,13 +1390,10 @@
      if (!nvKms->isVidmem(pMemory)) {
          goto done;
      }
-@@ -170,8 +352,20 @@
-             "Failed to map NvKmsKapiMemory 0x%p",
-             pMemory);
-         ret = -ENOMEM;
-+        goto done;
-+    }
-+
+@@ -173,6 +355,18 @@
+         goto done;
+     }
+ 
 +#if !defined(NV_LINUX)
 +    ret = __nv_drm_gem_nvkms_bsd_pages_register(nv_nvkms_memory);
 +    if (ret) {
@@ -964,12 +1402,13 @@
 +                           NVKMS_KAPI_MAPPING_TYPE_USER,
 +                           nv_nvkms_memory->pPhysicalAddress);
 +        nv_nvkms_memory->pPhysicalAddress = NULL;
-         goto done;
-     }
++        goto done;
++    }
 +#endif
- 
++
      nv_nvkms_memory->pWriteCombinedIORemapAddress = ioremap_wc(
              (uintptr_t)nv_nvkms_memory->pPhysicalAddress,
+             nv_nvkms_memory->base.base.size);
 @@ -293,10 +487,25 @@
          return -EINVAL;
      }
@@ -996,6 +1435,22 @@
  
      if (!nvKms->isVidmem(pMemory) &&
          !nvKms->getMemoryPages(nv_dev->pDevice,
+@@ -475,6 +684,15 @@
+         goto done;
+     }
+ 
++    /*
++     * CloudBSD (Track #2375): exporting a scanned-out buffer hands its
++     * pixels to the caller's own NVKMS client.
++     */
++    if (nv_drm_seat_scanout_refuses(nvKms, nv_nvkms_memory->base.cbsdScanout)) {
++        ret = -EPERM;
++        goto done;
++    }
++
+     if (!nvKms->exportMemory(nv_dev->pDevice,
+                              nv_nvkms_memory->base.pMemory,
+                              p->nvkms_params_ptr,
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.h
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.h
 @@ -43,6 +43,14 @@
@@ -1071,3 +1526,257 @@
          return -EINVAL;
      }
  
+--- nvidia-drm/conftest.sh
++++ nvidia-drm/conftest.sh
+@@ -4544,6 +4544,41 @@
+             compile_check_conftest "$CODE" "NV_MPOL_PREFERRED_MANY_PRESENT" "" "types"
+         ;;
+ 
++        drm_is_current_master)
++            #
++            # CloudBSD (Track #2375): is drm_is_current_master() declared
++            # and callable with a drm_file?  The seat check of the DRM
++            # ioctl uses it to take display ownership only for the file
++            # that is DRM master.
++            #
++            CODE="
++            #include <drm/drm_auth.h>
++            #include <drm/drm_file.h>
++
++            bool conftest_drm_is_current_master(struct drm_file *file_priv) {
++                return drm_is_current_master(file_priv);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_IS_CURRENT_MASTER_PRESENT" "" "types"
++        ;;
++
++        drm_gem_object_funcs_has_open)
++            #
++            # CloudBSD (Track #2375): does struct drm_gem_object_funcs have an
++            # open member?  The seat check of a scanout buffer hooks the
++            # moment a handle is made for an object in a file.
++            #
++            CODE="
++            #include <linux/stddef.h>
++            #include <drm/drm_gem.h>
++
++            int conftest_drm_gem_object_funcs_has_open(void) {
++                return offsetof(struct drm_gem_object_funcs, open);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN" "" "types"
++        ;;
++
+         drm_connector_attach_hdr_output_metadata_property)
+             #
+             # Determine if the function
+--- nvidia-drm/nvidia-drm-sources.mk
++++ nvidia-drm/nvidia-drm-sources.mk
+@@ -58,6 +58,7 @@
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_fbdev_ttm_setup
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_client_setup
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_connector_attach_hdr_output_metadata_property
++NV_CONFTEST_TYPE_COMPILE_TESTS += drm_is_current_master
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_plane_create_color_properties
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_atomic_helper_legacy_gamma_set
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += vmf_insert_mixed
+@@ -65,6 +66,7 @@
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += vm_flags_set
+ 
+ NV_CONFTEST_TYPE_COMPILE_TESTS += drm_driver_has_legacy_dev_list
++NV_CONFTEST_TYPE_COMPILE_TESTS += drm_gem_object_funcs_has_open
+ NV_CONFTEST_TYPE_COMPILE_TESTS += vm_ops_fault_removed_vma_arg
+ NV_CONFTEST_TYPE_COMPILE_TESTS += drm_driver_prime_flag_present
+ NV_CONFTEST_TYPE_COMPILE_TESTS += vm_fault_t
+--- nvidia-drm/nvidia-drm-priv.h
++++ nvidia-drm/nvidia-drm-priv.h
+@@ -147,6 +147,17 @@
+     NvBool subOwnershipGranted;
+     NvBool hasFramebufferConsole;
+ 
++    /*
++     * CloudBSD (Track #2375): NVKMS modeset ownership follows the seat.  The
++     * first display write the seat allows to a DRM master takes it, a revoke
++     * of the grant or the drop of master gives it up; cbsdOwnLock guards the
++     * flag and the calls that change the ownership (lock order: cbsdOwnLock,
++     * then the modeset locks).
++     */
++    struct mutex cbsdOwnLock;
++    NvBool cbsdOwnsModeset;
++    NvU32 cbsdOwnEpoch;  /* the seat epoch read right after the grab */
++
+     struct drm_property *nv_out_fence_property;
+     struct drm_property *nv_input_colorspace_property;
+ 
+--- nvidia-drm/nvidia-drm-gem.c
++++ nvidia-drm/nvidia-drm-gem.c
+@@ -93,14 +93,50 @@
+ }
+ #endif
+ 
++/*
++ * CloudBSD (Track #2375): a PRIME export of a scanned-out buffer is a read
++ * of the session's screen.  It asks the seat first; every other buffer goes
++ * through the stock export.
++ */
++struct dma_buf *nv_drm_gem_prime_export(struct drm_gem_object *gem, int flags)
++{
++    if (nv_drm_seat_scanout_refuses(nvKms,
++                                    to_nv_gem_object(gem)->cbsdScanout)) {
++        return ERR_PTR(-EPERM);
++    }
++
++    return drm_gem_prime_export(gem, flags);
++}
++
++#if defined(NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN)
++/*
++ * CloudBSD (Track #2375): the core calls this whenever it makes a handle
++ * for an object in a file (GETFB, GEM_OPEN, PRIME import).  A handle to a
++ * scanned-out buffer goes only to a caller the seat allows; the egress gates
++ * (mmap, export) hold when the member is absent.
++ */
++static int nv_drm_gem_cbsd_open(struct drm_gem_object *gem,
++                                struct drm_file *file)
++{
++    if (nv_drm_seat_scanout_refuses(nvKms,
++                                    to_nv_gem_object(gem)->cbsdScanout)) {
++        return -EPERM;
++    }
++    return 0;
++}
++#endif
++
+ #if !defined(NV_DRM_DRIVER_HAS_GEM_FREE_OBJECT) || \
+     !defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
+ static struct drm_gem_object_funcs nv_drm_gem_funcs = {
+     .free = nv_drm_gem_free,
++#if defined(NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN)
++    .open = nv_drm_gem_cbsd_open,
++#endif
+     .get_sg_table = nv_drm_gem_prime_get_sg_table,
+ 
+ #if !defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
+-    .export  = drm_gem_prime_export,
++    .export  = nv_drm_gem_prime_export,
+ #if defined(NV_DRM_GEM_OBJECT_VMAP_HAS_MAP_ARG)
+     .vmap    = nv_drm_gem_vmap,
+     .vunmap  = nv_drm_gem_vunmap,
+@@ -299,6 +335,15 @@
+     }
+ #endif
+ 
++    /*
++     * CloudBSD (Track #2375): mapping a scanned-out buffer reads, and can
++     * write, the session's screen.
++     */
++    if (nv_drm_seat_scanout_refuses(nvKms, nv_gem->cbsdScanout)) {
++        ret = -EPERM;
++        goto done;
++    }
++
+     ret = nv_gem->ops->mmap(nv_gem, vma);
+ 
+ done:
+--- nvidia-drm/nvidia-drm-gem.h
++++ nvidia-drm/nvidia-drm-gem.h
+@@ -68,11 +68,24 @@
+ 
+     struct NvKmsKapiMemory *pMemory;
+ 
++    /*
++     * CloudBSD (Track #2375): this buffer is, or has been, or is about to be
++     * scanned out.  Set when it is added as a framebuffer (the atomic update
++     * that shows it sets it too) and never cleared: reading it back (mmap, PRIME export, the GEM export ioctls,
++     * a handle to it) needs the seat grant, because its pixels are the
++     * session's screen.  A buffer that was only created is not marked.  The mark lives on the DRM object, not in
++     * the memory internals, so it holds for any memory manager below it.
++     */
++    NvBool cbsdScanout;
++
+ #if !defined(NV_DRM_GEM_OBJECT_HAS_RESV)
+     nv_dma_resv_t  resv;
+ #endif
+ };
+ 
++/* CloudBSD (Track #2375): the PRIME export that asks the seat for a scanned-out buffer. */
++struct dma_buf *nv_drm_gem_prime_export(struct drm_gem_object *gem, int flags);
++
+ static inline struct nv_drm_gem_object *to_nv_gem_object(
+     struct drm_gem_object *gem)
+ {
+@@ -182,6 +195,9 @@
+ int nv_drm_gem_identify_object_ioctl(struct drm_device *dev,
+                                      void *data, struct drm_file *filep);
+ 
++/* CloudBSD (Track #2375): who may read back a scanned-out buffer. */
++#include "nv_drm_seat_scanout.h"
++
+ #endif /* NV_DRM_AVAILABLE */
+ 
+ #endif /* __NVIDIA_DRM_GEM_H__ */
+--- nvidia-drm/nvidia-drm-modeset.c
++++ nvidia-drm/nvidia-drm-modeset.c
+@@ -25,6 +25,7 @@
+ #if defined(NV_DRM_AVAILABLE)
+ 
+ #include "nvidia-drm-priv.h"
++#include "nvidia-drm-gem.h"
+ #include "nvidia-drm-modeset.h"
+ #include "nvidia-drm-crtc.h"
+ #include "nvidia-drm-os-interface.h"
+@@ -38,6 +39,7 @@
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
+ #include <drm/drm_crtc.h>
++#include <drm/drm_framebuffer.h>
+ 
+ #if defined(NV_LINUX_NVHOST_H_PRESENT) && defined(CONFIG_TEGRA_GRHOST)
+ #include <linux/nvhost.h>
+@@ -596,6 +598,36 @@
+     nv_drm_free(nv_flip);
+ }
+ 
++/*
++ * CloudBSD (Track #2375): mark every buffer of every framebuffer of every
++ * new plane state as scanned out.  The mark is sticky (see cbsdScanout in
++ * nvidia-drm-gem.h) and is set before the configuration is applied, so a
++ * buffer is protected from the moment it can be seen.  It works on the DRM
++ * objects of the framebuffer (fb->obj[i], every plane of the format), not on
++ * the memory below them.
++ */
++static void nv_drm_cbsd_mark_scanout(nv_drm_atomic_state_base_t *state)
++{
++    struct drm_plane *plane;
++    struct drm_plane_state *plane_state;
++    int i;
++
++    for_each_new_plane_in_state(state, plane, plane_state, i) {
++        struct drm_framebuffer *fb = plane_state->fb;
++        int j;
++
++        if (fb == NULL) {
++            continue;
++        }
++
++        for (j = 0; j < fb->format->num_planes; j++) {
++            if (fb->obj[j] != NULL) {
++                to_nv_gem_object(fb->obj[j])->cbsdScanout = NV_TRUE;
++            }
++        }
++    }
++}
++
+ int nv_drm_atomic_commit(struct drm_device *dev,
+                          nv_drm_atomic_state_base_t *state,
+                          bool nonblock)
+@@ -696,6 +728,9 @@
+      * expected.
+      */
+ 
++    /* CloudBSD (Track #2375): what is about to be shown is marked first. */
++    nv_drm_cbsd_mark_scanout(state);
++
+     ret = drm_atomic_helper_swap_state(state, false /* stall */);
+     if (WARN_ON(ret != 0)) {
+         return ret;

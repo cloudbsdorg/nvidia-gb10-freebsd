@@ -14,6 +14,7 @@
  * It must also answer exactly as the grab hook does for the same caller.
  */
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 #include "nv_seat_glue.h"
 
 typedef int NvBool;
+typedef unsigned int NvU32;
 #define NV_TRUE		1
 #define NV_FALSE	0
 
@@ -67,9 +69,24 @@ ppsratecheck(struct timeval *last, int *curpps, int maxpps)
 	return 0;
 }
 
-#define printf(...)	(fake_log_lines++)
+static char fake_log_text[256];
+
+static int
+fake_log(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(fake_log_text, sizeof(fake_log_text), fmt, ap);
+	va_end(ap);
+	fake_log_lines++;
+	return 0;
+}
+
+#define printf	fake_log
 
 /* the code under test */
+#include "seat_ops.inc"
 #include "modeset_hooks.inc"
 
 #undef printf
@@ -208,6 +225,89 @@ agree(NvBool is_kernel)
 	    nvkms_cbsd_modeset_grab_allowed(is_kernel);
 }
 
+/*
+ * The DRM seat hook, for every operation: no grant refused, the granted
+ * uid, the granted gid and root allowed, a jailed root refused, an unknown
+ * operation refused for everybody, a word in the log table for each.
+ */
+/* what each operation logs: its word, and whether it came through DRM */
+static const struct {
+	const char	*word;
+	int		through_drm;
+} expected[NV_SEAT_OP_COUNT] = {
+	[NV_SEAT_OP_GRAB] = { "grab", 0 },
+	[NV_SEAT_OP_DISPLAY_WRITE] = { "write", 0 },
+	[NV_SEAT_OP_DRM_MASTER] = { "grab", 1 },
+	[NV_SEAT_OP_DRM_DISPLAY_WRITE] = { "write", 1 },
+	[NV_SEAT_OP_DRM_DELEGATE] = { "delegation", 1 },
+	[NV_SEAT_OP_DRM_SCANOUT_READ] = { "scanout read", 1 },
+};
+
+static void
+drm_ops(void)
+{
+	unsigned int op;
+	static const unsigned int unknown[] = { NV_SEAT_OP_COUNT,
+	    NV_SEAT_OP_COUNT + 1, 0xffffu, 0xffffffffu };
+	unsigned int u;
+
+	seat_op(NVKMS_CBSD_SEAT_REVOKE, 0, 0, 0);
+	/* the log names each operation by its own word, a DRM one as such */
+	for (op = 0; op < NV_SEAT_OP_COUNT; op++) {
+		char want[128];
+
+		as(SESSION_UID, VIDEO_GID, 0);
+		fake_now++;
+		fake_log_text[0] = '\0';
+		(void)nvkms_cbsd_seat_allowed(op);
+		snprintf(want, sizeof(want), "nvidia-modeset: display %s refused for uid %u%s:",
+		    expected[op].word, SESSION_UID,
+		    expected[op].through_drm ? " through DRM" : "");
+		CHECK(strncmp(fake_log_text, want, strlen(want)) == 0,
+		    "the refusal line of an operation names another word or lacks the DRM suffix");
+	}
+	/* two operations refused in one second each log: one bucket each */
+	fake_now++;
+	{
+		int before = fake_log_lines;
+
+		(void)nvkms_cbsd_seat_allowed(NV_SEAT_OP_GRAB);
+		(void)nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DELEGATE);
+		CHECK(fake_log_lines == before + 2,
+		    "two operations share one log bucket");
+	}
+	for (op = 0; op < NV_SEAT_OP_COUNT; op++) {
+		CHECK(nv_seat_op_word[op] != NULL, "an operation has no word for the log");
+		as(SESSION_UID, VIDEO_GID, 0);
+		CHECK(!nvkms_cbsd_seat_allowed(op), "a user with no grant passes the DRM seat check");
+		as(0, 0, 0);
+		CHECK(nvkms_cbsd_seat_allowed(op), "root fails the DRM seat check");
+		as(0, 0, 1);
+		CHECK(!nvkms_cbsd_seat_allowed(op), "a root in a jail passes the DRM seat check");
+		CHECK(seat_op(NVKMS_CBSD_SEAT_GRANT, SESSION_UID, VIDEO_GID, NVKMS_CBSD_SEAT_HAS_GID) == 0, "the grant fails");
+		as(SESSION_UID, OTHER_GID, 0);
+		CHECK(nvkms_cbsd_seat_allowed(op), "the granted uid fails the DRM seat check");
+		as(STRANGER_UID, VIDEO_GID, 0);
+		CHECK(nvkms_cbsd_seat_allowed(op), "the granted gid fails the DRM seat check");
+		as(STRANGER_UID, OTHER_GID, 0);
+		CHECK(!nvkms_cbsd_seat_allowed(op), "a stranger passes the DRM seat check");
+		as(SESSION_UID, VIDEO_GID, 1);
+		CHECK(!nvkms_cbsd_seat_allowed(op), "the granted uid in a jail passes the DRM seat check");
+		seat_op(NVKMS_CBSD_SEAT_REVOKE, 0, 0, 0);
+		as(SESSION_UID, VIDEO_GID, 0);
+		CHECK(!nvkms_cbsd_seat_allowed(op), "the old session passes the DRM seat check after the revoke");
+	}
+	/* the hook judges the thread behind the module, never a kernel client */
+	fake_thread.td_ucred = NULL;
+	CHECK(!nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DISPLAY_WRITE), "a caller with no credential passes the DRM seat check");
+	for (u = 0; u < sizeof(unknown) / sizeof(unknown[0]); u++) {
+		as(0, 0, 0);
+		CHECK(!nvkms_cbsd_seat_allowed(unknown[u]), "root passes with an unknown operation");
+		as(SESSION_UID, VIDEO_GID, 0);
+		CHECK(!nvkms_cbsd_seat_allowed(unknown[u]), "a user passes with an unknown operation");
+	}
+}
+
 int
 main(void)
 {
@@ -299,6 +399,8 @@ main(void)
 	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
 	    "the old group still changes the display after the revoke");
 	CHECK(agree(NV_FALSE), "the hooks disagree after the revoke");
+
+	drm_ops();
 
 	if (failures != 0) {
 		fprintf(stderr, "%d of %d checks failed\n", failures, checks);

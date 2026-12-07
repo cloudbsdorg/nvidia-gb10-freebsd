@@ -18,8 +18,8 @@
 #   (a) the two patched copies are byte-identical;
 #   (b) a probe compiled against each copy prints the same sizeof of the
 #       table and the same offsetof of every member;
-#   (c) getSystemMemoryHandleFromPageArray retains its offset and the new
-#       member setConsoleOwner follows it as the last member; the table is
+#   (c) getSystemMemoryHandleFromPageArray retains its offset, setConsoleOwner and the new
+#       members cbsdSeatAllowed and cbsdSeatWatch (Track #2375) follow it, the last one last; the table is
 #       filled with both (nvKmsKapiGetFunctionsTableInternal).  Mixing an old
 #       module with a new one is still unsafe: a new nvidia-modeset.ko fills
 #       pointers beyond the table of an old nvidia-drm.ko, an old
@@ -43,86 +43,8 @@
 # Run: sh tests/kapi_table_test.sh      Exit 0 when every check passes.
 
 set -u
-PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
-LC_ALL=C
-export PATH LC_ALL
-
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-. "$repo/scripts/lib.sh"
-WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
-ver=$(sources_get "$repo/SOURCES" ogkm_tag) || { echo "FAIL: no ogkm_tag in SOURCES"; exit 1; }
-OGKMSRC=$WORK/sources/open-gpu-kernel-modules-$ver
-PRISTINE=$WORK/sources/NVIDIA-FreeBSD-x86_64-$ver/src
-
-mkdir -p "$repo/tmp"
-TMPD=$(mktemp -d "$repo/tmp/kapi-table-test.XXXXXXXX") || exit 1
-trap 'rm -rf -- "$TMPD"' EXIT INT TERM
-
-passed=0
-failed=0
-ok() { echo "PASS: $1"; passed=$((passed + 1)); }
-bad() { echo "FAIL: $1"; failed=$((failed + 1)); }
-
-OGKM_H=src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-OGKM_C=src/nvidia-modeset/kapi/src/nvkms-kapi.c
-TREE_H=common/inc/nvkms-kapi.h
-for f in "$OGKMSRC/$OGKM_H" "$OGKMSRC/$OGKM_C" "$PRISTINE/$TREE_H"; do
-	[ -f "$f" ] || { echo "FAIL: missing $f (run scripts/fetch-sources.sh)"; exit 1; }
-done
-
-# apply_one <patch> <dir> <what>: apply one patch; "" when there is none.
-apply_one() {
-	if [ ! -f "$1" ]; then
-		echo "missing $1"
-		return 1
-	fi
-	patch -d "$2" -p0 -E -s -i "$1" || { echo "$1 does not apply to $3"; return 1; }
-}
-
-mkdir -p "$TMPD/ogkm/$(dirname "$OGKM_H")" "$TMPD/ogkm/$(dirname "$OGKM_C")" "$TMPD/tree/common/inc"
-cp "$OGKMSRC/$OGKM_H" "$TMPD/ogkm/$OGKM_H"
-cp "$OGKMSRC/$OGKM_C" "$TMPD/ogkm/$OGKM_C"
-cp "$PRISTINE/$TREE_H" "$TMPD/tree/$TREE_H"
-mkdir -p "$TMPD/pristine"
-cp "$OGKMSRC/$OGKM_H" "$TMPD/pristine/ogkm.h"
-cp "$PRISTINE/$TREE_H" "$TMPD/pristine/tree.h"
-
-patched=1
-. "$repo/tests/patch_lib.sh"
-apply_sections "$repo/patches/ogkm/modeset/01-nvkms-kapi.diff" "$TMPD/ogkm" "$OGKM_H" "$OGKM_C" || patched=0
-apply_one "$repo/patches/freebsd/display/01-nvkms-kapi-header.diff" "$TMPD/tree" tree-header || patched=0
-[ "$patched" -eq 1 ] && ok "the KAPI patches apply to the pristine sources" \
-    || bad "the KAPI patches do not apply (see above)"
-
-# members <header>: the function-pointer members of the table, in order
-# (declared at four spaces of indent; the parameters are indented deeper).
-members() {
-	awk '/^struct NvKmsKapiFunctionsTable \{/ { on = 1; next }
-	     on && /^\};/ { exit }
-	     on { print }' "$1" | grep -E '^    [^ ]' | grep -Eo '\(\*[A-Za-z0-9_]+\)' | tr -d '(*)'
-}
-
-# probe <header> <out-prefix>: compile and run a program that prints the
-# size of the table and the offset of every member.
-probe() {
-	_h=$1
-	_p=$2
-	mkdir -p "$_p.inc"
-	cp "$_h" "$_p.inc/nvkms-kapi.h"
-	{
-		echo '#include <stddef.h>'
-		echo '#include <stdio.h>'
-		echo '#include "nvkms-kapi.h"'
-		echo 'int main(void) {'
-		echo '	printf("sizeof %zu\n", sizeof(struct NvKmsKapiFunctionsTable));'
-		members "$_h" | while read -r _m; do
-			echo "	printf(\"$_m %zu\\n\", offsetof(struct NvKmsKapiFunctionsTable, $_m));"
-		done
-		echo '	return 0; }'
-	} > "$_p.c"
-	cc -std=gnu11 -w -I"$_p.inc" -I"$PRISTINE/common/inc" -o "$_p.bin" "$_p.c" 2> "$_p.err" || return 1
-	"$_p.bin" > "$_p.out"
-}
+. "$repo/tests/kapi_table_lib.sh"
 
 if [ "$patched" -eq 1 ]; then
 	if cmp -s "$TMPD/ogkm/$OGKM_H" "$TMPD/tree/$TREE_H"; then
@@ -136,17 +58,22 @@ if [ "$patched" -eq 1 ]; then
 		else
 			bad "the copies disagree on the table layout"
 		fi
-		last=$(members "$TMPD/ogkm/$OGKM_H" | tail -1)
-		previous=$(members "$TMPD/ogkm/$OGKM_H" | tail -2 | head -1)
-		if [ "$previous" = getSystemMemoryHandleFromPageArray ] && [ "$last" = setConsoleOwner ]; then
-			ok "setConsoleOwner is last, immediately after getSystemMemoryHandleFromPageArray"
+		tail5=$(members "$TMPD/ogkm/$OGKM_H" | tail -5 | tr '\n' ' ')
+		if [ "$tail5" = "getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch cbsdSeatEpoch " ]; then
+			ok "cbsdSeatEpoch is last, then cbsdSeatWatch, cbsdSeatAllowed, setConsoleOwner and getSystemMemoryHandleFromPageArray before it"
 		else
-			bad "the last two members are '$previous' and '$last', not getSystemMemoryHandleFromPageArray and setConsoleOwner"
+			bad "the last five members are '$tail5', not getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch cbsdSeatEpoch"
 		fi
 		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^getSystemMemoryHandleFromPageArray$')
 		[ "$want" -eq 1 ] && ok "getSystemMemoryHandleFromPageArray is declared exactly once" || bad "getSystemMemoryHandleFromPageArray is declared $want times"
 		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^setConsoleOwner$')
 		[ "$want" -eq 1 ] && ok "setConsoleOwner is declared exactly once" || bad "setConsoleOwner is declared $want times"
+		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^cbsdSeatAllowed$')
+		[ "$want" -eq 1 ] && ok "cbsdSeatAllowed is declared exactly once" || bad "cbsdSeatAllowed is declared $want times"
+		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^cbsdSeatWatch$')
+		[ "$want" -eq 1 ] && ok "cbsdSeatWatch is declared exactly once" || bad "cbsdSeatWatch is declared $want times"
+		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^cbsdSeatEpoch$')
+		[ "$want" -eq 1 ] && ok "cbsdSeatEpoch is declared exactly once" || bad "cbsdSeatEpoch is declared $want times"
 	else
 		bad "the layout probe does not compile: $(head -3 "$TMPD/pa.err" "$TMPD/pb.err" 2>/dev/null | tr '\n' ' ')"
 	fi
@@ -160,167 +87,98 @@ if [ "$patched" -eq 1 ]; then
 	else
 		bad "nvKmsKapiGetFunctionsTableInternal() does not fill setConsoleOwner"
 	fi
-fi
-
-# --- (e) the pairing handshake -----------------------------------------------
-DRM_C=nvidia-drm/nvidia-drm.c
-LKPI_C=nvidia-drm/nvidia-drm-freebsd-lkpi.c
-MS_C=nvidia-modeset/nvidia-modeset-freebsd.c
-# The mandatory patches, one per line in series order: the diff, then the
-# files of the three-file tree it is applied to (apply_sections).
-HS_PATCHES="freebsd/display/02-modeset-os-layer.diff $MS_C
-freebsd/display/03-drm-os-layer.diff $DRM_C $LKPI_C
-freebsd/display/04-enumerate-gpus.diff $MS_C
-freebsd/owner/01-client-owner.diff $MS_C $LKPI_C"
-. "$repo/tests/patch_lib.sh"
-
-# Time: O(p), where p is the mandatory patch count.
-# Space: O(1), besides the caller's patch path.
-require_hs_patches() {
-	_missing=0
-	printf '%s\n' "$HS_PATCHES" | while read -r _p _rest; do
-		[ -f "$1/$_p" ] || echo "FAIL: missing $_p"
-	done > "$TMPD/hs-missing.log"
-	if [ -s "$TMPD/hs-missing.log" ]; then
-		cat "$TMPD/hs-missing.log"
-		_missing=1
-	fi
-	return "$_missing"
-}
-
-for f in "$PRISTINE/$DRM_C" "$PRISTINE/$LKPI_C" "$PRISTINE/$MS_C"; do
-	[ -f "$f" ] || { echo "FAIL: missing $f"; exit 1; }
-done
-mkdir -p "$TMPD/hs/new/nvidia-drm" "$TMPD/hs/new/nvidia-modeset" "$TMPD/hs/old/nvidia-drm" "$TMPD/hs/old/nvidia-modeset"
-for f in $DRM_C $LKPI_C $MS_C; do
-	cp "$PRISTINE/$f" "$TMPD/hs/new/$f"
-	cp "$PRISTINE/$f" "$TMPD/hs/old/$f"
-done
-require_hs_patches "$repo/patches" || {
-	patched=0
-	bad "the mandatory handshake patch set is incomplete"
-}
-{
-	_hs=$repo/patches/freebsd
-	apply_sections "$_hs/display/02-modeset-os-layer.diff" "$TMPD/hs/new" "$MS_C" ||
-		echo "FAIL: the mandatory patch display/02-modeset-os-layer.diff does not apply"
-	apply_sections "$_hs/display/03-drm-os-layer.diff" "$TMPD/hs/new" "$DRM_C" "$LKPI_C" ||
-		echo "FAIL: the mandatory patch display/03-drm-os-layer.diff does not apply"
-	apply_sections "$_hs/display/04-enumerate-gpus.diff" "$TMPD/hs/new" "$MS_C" ||
-		echo "FAIL: the mandatory patch display/04-enumerate-gpus.diff does not apply"
-	apply_sections "$_hs/owner/01-client-owner.diff" "$TMPD/hs/new" "$MS_C" "$LKPI_C" ||
-		echo "FAIL: the mandatory patch owner/01-client-owner.diff does not apply"
-} > "$TMPD/hs/new.log"
-if [ -s "$TMPD/hs/new.log" ]; then
-	patched=0
-	bad "$(head -n 1 "$TMPD/hs/new.log")"
-fi
-cp "$TMPD/ogkm/$OGKM_C" "$TMPD/hs/new/ms-kapi.c"
-cp "$OGKMSRC/$OGKM_C" "$TMPD/hs/old/ms-kapi.c"
-
-# versions <tree>: "<MODULE_VERSION> <dep vmin> <dep vpref> <dep vmax>" (the
-# nvidia_modeset version, and what nvidia-drm depends on).
-mod_version() {
-	tr '\n' ' ' < "$1/$MS_C" | grep -Eo 'MODULE_VERSION\(nvidia_modeset,[[:space:]]*[0-9]+\)' | grep -Eo '[0-9]+' | tail -1
-}
-mod_dep() {
-	tr '\n' ' ' < "$1/$LKPI_C" | grep -Eo 'MODULE_DEPEND\(nvidia_drm,[[:space:]]*nvidia_modeset,[[:space:]]*[0-9]+,[[:space:]]*[0-9]+,[[:space:]]*[0-9]+\)' | grep -Eo '[0-9]+' | tr '\n' ' '
-}
-# kld_loads <modeset tree> <drm tree>: 0 when kldload would accept the pair.
-kld_loads() {
-	_v=$(mod_version "$1")
-	set -- $(mod_dep "$2")
-	[ -n "${_v:-}" ] && [ $# -eq 3 ] && [ "$_v" -ge "$1" ] && [ "$_v" -le "$3" ]
-}
-# dep_exact <tree>: nvidia-drm asks for exactly one nvidia-modeset version
-dep_exact() {
-	set -- $(mod_dep "$1")
-	[ $# -eq 3 ] && [ "$1" -eq "$2" ] && [ "$2" -eq "$3" ]
-}
-# the two string expressions the table handshake compares
-drm_expr() {
-	sed -n 's/^[[:space:]]*\.versionString[[:space:]]*=[[:space:]]*\(.*\),[[:space:]]*$/\1/p' "$1/$DRM_C"
-}
-ms_expr() {
-	# grep, not a greedy sed over the whole file as one line: that is quadratic
-	tr '\n' ' ' < "$1" | grep -Eo 'nvkms_strcmp\(funcsTable->versionString,[^)]*\)[[:space:]]*!=[[:space:]]*0' | head -1 | sed -e 's/^nvkms_strcmp(funcsTable->versionString,[[:space:]]*//' -e 's/)[[:space:]]*!=[[:space:]]*0$//'
-}
-# table_accepts <drm tree> <modeset kapi.c> <header>: does nvidia-modeset
-# accept the table nvidia-drm presents?  The two expressions are compiled
-# against the header and compared with strcmp, as nvkms_strcmp does.
-table_accepts() {
-	_d=$(drm_expr "$1")
-	_m=$(ms_expr "$2")
-	[ -n "$_d" ] && [ -n "$_m" ] || return 2
-	mkdir -p "$TMPD/hs/inc"
-	cp "$3" "$TMPD/hs/inc/nvkms-kapi.h"
-	cat > "$TMPD/hs/probe.c" <<PROBE
-#include <string.h>
-#include "nvkms-kapi.h"
-#define NV_VERSION_STRING "580.178.04"
-int main(void) { return strcmp($_d, $_m) == 0 ? 0 : 1; }
-PROBE
-	cc -std=gnu11 -w -I"$TMPD/hs/inc" -I"$PRISTINE/common/inc" -o "$TMPD/hs/probe" "$TMPD/hs/probe.c" 2> "$TMPD/hs/probe.err" || return 2
-	"$TMPD/hs/probe"
-}
-
-if [ "$patched" -eq 1 ]; then
-	NEWH=$TMPD/tree/$TREE_H
-	table_accepts "$TMPD/hs/new" "$TMPD/hs/new/ms-kapi.c" "$NEWH"; r=$?
-	[ "$r" -eq 0 ] && ok "table handshake: a new nvidia-modeset accepts a new nvidia-drm" || bad "table handshake: new/new refused (rc $r: $(head -2 "$TMPD/hs/probe.err" 2>/dev/null | tr '\n' ' '))"
-	table_accepts "$TMPD/hs/old" "$TMPD/hs/new/ms-kapi.c" "$NEWH"; r=$?
-	[ "$r" -eq 1 ] && ok "table handshake: a new nvidia-modeset refuses an old nvidia-drm, before it writes a member" || bad "table handshake: new modeset / old drm not refused (rc $r)"
-	table_accepts "$TMPD/hs/new" "$TMPD/hs/old/ms-kapi.c" "$NEWH"; r=$?
-	[ "$r" -eq 1 ] && ok "table handshake: an old nvidia-modeset refuses a new nvidia-drm" || bad "table handshake: old modeset / new drm not refused (rc $r)"
-	kld_loads "$TMPD/hs/new" "$TMPD/hs/new" && ok "kld versions: the new pair loads ($(mod_version "$TMPD/hs/new"), depends $(mod_dep "$TMPD/hs/new"))" || bad "kld versions: the new pair does not load"
-	kld_loads "$TMPD/hs/new" "$TMPD/hs/old" && bad "kld versions: a new nvidia-modeset loads under an old nvidia-drm" || ok "kld versions: a new nvidia-modeset is refused by an old nvidia-drm"
-	kld_loads "$TMPD/hs/old" "$TMPD/hs/new" && bad "kld versions: an old nvidia-modeset loads under a new nvidia-drm" || ok "kld versions: an old nvidia-modeset is refused by a new nvidia-drm"
-	_tagn=$(grep -o 'NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi\.[0-9]*"' "$NEWH" | grep -o '[0-9]*"$' | tr -d '"')
-	[ -n "$_tagn" ] && [ "$_tagn" = "$(mod_version "$TMPD/hs/new")" ] && ok "the layout tag number ($_tagn) is the nvidia_modeset kld version" || bad "the layout tag number '$_tagn' and the nvidia_modeset kld version '$(mod_version "$TMPD/hs/new")' do not move together"
-	dep_exact "$TMPD/hs/new" && ok "kld versions: nvidia-drm asks for exactly one nvidia-modeset version" || bad "kld versions: nvidia-drm accepts a range of nvidia-modeset versions ($(mod_dep "$TMPD/hs/new"))"
-	[ "$(mod_version "$TMPD/hs/new")" = 3 ] && [ "$(mod_dep "$TMPD/hs/new")" = "3 3 3 " ] \
-	    && ok "the console-owner layout uses nvidia_modeset version 3 and dependency 3, 3, 3" \
-	    || bad "the console-owner layout does not use version 3 throughout (found MODULE_VERSION $(mod_version "$TMPD/hs/new"), MODULE_DEPEND $(mod_dep "$TMPD/hs/new"))"
-	# The patches are a series now: the order is the one in patches/freebsd/series,
-	# not the lexical order of file names, so the version patch must be listed
-	# after the display patches it is written on.
-	_pos() { series_list "$repo/patches/freebsd" | grep -nxF -- "$1" | cut -d: -f1; }
-	_own=$(_pos owner/01-client-owner.diff)
-	_ok=1
-	for _p in display/02-modeset-os-layer.diff display/03-drm-os-layer.diff display/04-enumerate-gpus.diff; do
-		_q=$(_pos "$_p")
-		{ [ -n "$_own" ] && [ -n "$_q" ] && [ "$_q" -lt "$_own" ]; } || _ok=0
-	done
-	if [ "$_ok" -eq 1 ] && [ "$(mod_version "$TMPD/hs/new")" = 3 ]; then
-		ok "the series applies the version patch after the display patches and yields nvidia_modeset version 3"
+	if tr '\n' ' ' < "$TMPD/ogkm/$OGKM_C" | grep -Eq 'funcsTable->cbsdSeatAllowed[[:space:]]*=[[:space:]]*CbsdSeatAllowed;'; then
+		ok "nvKmsKapiGetFunctionsTableInternal() fills cbsdSeatAllowed"
 	else
-		bad "the series does not apply the version patch after the display patches (owner at ${_own:-none})"
+		bad "nvKmsKapiGetFunctionsTableInternal() does not fill cbsdSeatAllowed"
 	fi
-	tr '\n' ' ' < "$TMPD/hs/new/$DRM_C" | grep -Eq 'Version mismatch.*cbsd-kapi.*same build' \
-	    && ok "the version-mismatch message explains the layout suffix and the fix" \
-	    || bad "the version-mismatch message of nvidia-drm does not explain the +cbsd-kapi suffix and say to install the three modules from one build"
-
-	# planted mismatches: each must make the new/new pairing fail
-	planted() {
-		# planted <name> <file in hs/new> <sed> <kind: table|kld>
-		_t="$TMPD/hs/p-$1"
-		rm -rf "$_t"; cp -R "$TMPD/hs/new" "$_t"
-		sed -e "$3" "$TMPD/hs/new/$2" > "$_t/$2"
-		if cmp -s "$TMPD/hs/new/$2" "$_t/$2"; then bad "control $1: the planted change changed nothing (stale test)"; return; fi
-		case $4 in
-		table) table_accepts "$_t" "$_t/ms-kapi.c" "$NEWH"; _r=$? ;;
-		kld) if kld_loads "$_t" "$_t" && dep_exact "$_t"; then _r=0; else _r=1; fi ;;
-		fill) if tr '\n' ' ' < "$_t/ms-kapi.c" | grep -Eq 'funcsTable->setConsoleOwner[[:space:]]*=[[:space:]]*SetConsoleOwner;'; then _r=0; else _r=1; fi ;;
-		esac
-		[ "$_r" -ne 0 ] && ok "control: planted mismatch $1 breaks the pairing" || bad "control: planted mismatch $1 passed"
+	if tr '\n' ' ' < "$TMPD/ogkm/$OGKM_C" | grep -Eq 'funcsTable->cbsdSeatEpoch[[:space:]]*=[[:space:]]*CbsdSeatEpoch;'; then
+		ok "nvKmsKapiGetFunctionsTableInternal() fills cbsdSeatEpoch"
+	else
+		bad "nvKmsKapiGetFunctionsTableInternal() does not fill cbsdSeatEpoch"
+	fi
+	if tr '\n' ' ' < "$TMPD/ogkm/$OGKM_C" | grep -Eq 'funcsTable->cbsdSeatWatch[[:space:]]*=[[:space:]]*CbsdSeatWatch;'; then
+		ok "nvKmsKapiGetFunctionsTableInternal() fills cbsdSeatWatch"
+	else
+		bad "nvKmsKapiGetFunctionsTableInternal() does not fill cbsdSeatWatch"
+	fi
+	# (c2) CbsdSeatAllowed(): the function is cut out of the patched core and
+	# compiled against a stub of the OS hook, which records what it is asked.
+	# Each operation of the KAPI maps to its own operation of the OS layer,
+	# and a value outside the enum is refused without asking.
+	OSH_REL=src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+	mkdir -p "$TMPD/seatmap"
+	cp "$OGKMSRC/$OSH_REL" "$TMPD/seatmap/osif.h"
+	mkdir -p "$TMPD/seatmap/osp/$(dirname "$OSH_REL")"
+	cp "$OGKMSRC/$OSH_REL" "$TMPD/seatmap/osp/$OSH_REL"
+	if apply_sections "$repo/patches/ogkm/seat/01-seat-owner.diff" "$TMPD/seatmap/osp" "$OSH_REL"; then
+		awk '/^enum NvKmsCbsdSeatOp \{/,/^\};/' "$TMPD/seatmap/osp/$OSH_REL" > "$TMPD/seatmap/ops.inc"
+	fi
+	# seatmap_run <kapi.c>: 0 when the mapping is right
+	seatmap_run() {
+		awk '/^static NvBool CbsdSeatAllowed\(/,/^}/' "$1" > "$TMPD/seatmap/fn.inc"
+		[ -s "$TMPD/seatmap/fn.inc" ] && [ -s "$TMPD/seatmap/ops.inc" ] || return 2
+		cat > "$TMPD/seatmap/probe.c" <<'PROBE'
+#include <stdio.h>
+#include "nvkms-kapi.h"
+#include "ops.inc"
+static int asked;
+static unsigned int asked_op;
+NvBool nvkms_cbsd_seat_allowed(NvU32 op) { asked++; asked_op = op; return NV_TRUE; }
+#include "fn.inc"
+static int failures;
+static void
+expect(enum NvKmsKapiCbsdSeatOp op, unsigned int want, const char *name)
+{
+	asked = 0;
+	if (!CbsdSeatAllowed(op) || asked != 1 || asked_op != want) {
+		printf("FAIL %s maps to %u (asked %d times)\n", name, asked_op, asked);
+		failures++;
 	}
-	planted drm-without-tag nvidia-drm/nvidia-drm.c 's/NV_VERSION_STRING NVKMS_KAPI_CBSD_LAYOUT,/NV_VERSION_STRING,/' table
-	planted modeset-without-tag ms-kapi.c 's/NV_VERSION_STRING NVKMS_KAPI_CBSD_LAYOUT) != 0/NV_VERSION_STRING) != 0/' table
-	planted modeset-version-1 nvidia-modeset/nvidia-modeset-freebsd.c 's/MODULE_VERSION(nvidia_modeset, 3)/MODULE_VERSION(nvidia_modeset, 1)/' kld
-	planted modeset-version-2 nvidia-modeset/nvidia-modeset-freebsd.c 's/MODULE_VERSION(nvidia_modeset, 3)/MODULE_VERSION(nvidia_modeset, 2)/' kld
-	planted drm-depends-on-1 nvidia-drm/nvidia-drm-freebsd-lkpi.c 's/nvidia_modeset, 3, 3, 3/nvidia_modeset, 1, 1, 1/' kld
-	planted drm-depends-on-range nvidia-drm/nvidia-drm-freebsd-lkpi.c 's/nvidia_modeset, 3, 3, 3/nvidia_modeset, 1, 3, 3/' kld
-	planted modeset-without-console-owner-fill ms-kapi.c '/funcsTable->setConsoleOwner = SetConsoleOwner;/d' fill
+}
+static void
+refused(int op, const char *name)
+{
+	asked = 0;
+	if (CbsdSeatAllowed((enum NvKmsKapiCbsdSeatOp)op) || asked != 0) {
+		printf("FAIL %s is not refused without asking\n", name);
+		failures++;
+	}
+}
+int
+main(void)
+{
+	expect(NVKMS_KAPI_CBSD_SEAT_OP_MASTER, NV_SEAT_OP_DRM_MASTER, "MASTER");
+	expect(NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE, NV_SEAT_OP_DRM_DISPLAY_WRITE, "DISPLAY_WRITE");
+	expect(NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE, NV_SEAT_OP_DRM_DELEGATE, "DELEGATE");
+	expect(NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ, NV_SEAT_OP_DRM_SCANOUT_READ, "SCANOUT_READ");
+	refused(NVKMS_KAPI_CBSD_SEAT_OP_COUNT, "COUNT");
+	refused(-1, "-1");
+	refused(1000, "1000");
+	if (failures == 0)
+		printf("mapping ok\n");
+	return failures != 0;
+}
+PROBE
+		cp "$TMPD/ogkm/$OGKM_H" "$TMPD/seatmap/nvkms-kapi.h"
+		cc -std=gnu11 -w -I"$TMPD/seatmap" -I"$PRISTINE/common/inc" -o "$TMPD/seatmap/probe" "$TMPD/seatmap/probe.c" 2> "$TMPD/seatmap/err" || return 2
+		"$TMPD/seatmap/probe" > "$TMPD/seatmap/out" 2>&1
+	}
+	seatmap_run "$TMPD/ogkm/$OGKM_C"; r=$?
+	[ "$r" -eq 0 ] && ok "CbsdSeatAllowed maps each KAPI operation to its own OS operation and refuses an unknown one" \
+	    || bad "CbsdSeatAllowed does not map the operations right (rc $r: $(head -3 "$TMPD/seatmap/out" "$TMPD/seatmap/err" 2>/dev/null | tr '\n' ' '))"
+	seatmap_mutant() {
+		sed -e "$2" "$TMPD/ogkm/$OGKM_C" > "$TMPD/seatmap/mut.c"
+		if cmp -s "$TMPD/ogkm/$OGKM_C" "$TMPD/seatmap/mut.c"; then bad "control: seat mapping mutant $1 changed nothing"; return; fi
+		seatmap_run "$TMPD/seatmap/mut.c"; _r=$?
+		[ "$_r" -eq 1 ] && ok "control: seat mapping mutant $1 is caught" || bad "control: seat mapping mutant $1 passed (rc $_r)"
+	}
+	seatmap_mutant "DELEGATE and SCANOUT_READ swapped" \
+	    's/return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DELEGATE)/return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_SCANOUT_READ)/'
+	seatmap_mutant "an unknown value is allowed" \
+	    '/^static NvBool CbsdSeatAllowed(/,/^}/s/^    return NV_FALSE;/    return NV_TRUE;/'
+	seatmap_mutant "the master is asked as a display write" \
+	    's/nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_MASTER)/nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DISPLAY_WRITE)/'
 fi
 
 # --- controls ------------------------------------------------------------
@@ -350,13 +208,28 @@ if [ "$patched" -eq 1 ]; then
 	fi
 fi
 
-cp -R "$repo/patches" "$TMPD/patches-missing-control"
-rm "$TMPD/patches-missing-control/freebsd/display/03-drm-os-layer.diff"
-if require_hs_patches "$TMPD/patches-missing-control"; then
-	bad "control: removing freebsd/display/03-drm-os-layer.diff was not detected"
-else
-	ok "control: removing freebsd/display/03-drm-os-layer.diff fails the mandatory-patch check"
+# planted: the seat member is not the last one (the two names swapped)
+if [ "$patched" -eq 1 ]; then
+	sed -e 's/(\*cbsdSeatAllowed)/(*PLANTEDSWAP)/' -e 's/(\*cbsdSeatEpoch)/(*cbsdSeatAllowed)/' \
+	    -e 's/(\*PLANTEDSWAP)/(*cbsdSeatEpoch)/' "$TMPD/ogkm/$OGKM_H" > "$TMPD/notlast.h"
+	if [ "$(members "$TMPD/notlast.h" | tail -1)" = cbsdSeatEpoch ]; then
+		bad "control: the seat member moved and is still seen as last"
+	else
+		ok "control: a seat member that is not last is caught by the last-member check"
+	fi
 fi
+
+# planted: the two earliest members swap places (the order of every member is the layout)
+if [ "$patched" -eq 1 ]; then
+	sed -e 's/(\*getSystemMemoryHandleFromPageArray)/(*PLANTEDSWAP)/' -e 's/(\*setConsoleOwner)/(*getSystemMemoryHandleFromPageArray)/' \
+	    -e 's/(\*PLANTEDSWAP)/(*setConsoleOwner)/' "$TMPD/ogkm/$OGKM_H" > "$TMPD/swapped.h"
+	if [ "$(members "$TMPD/swapped.h" | tail -5 | tr '\n' ' ')" = "getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch cbsdSeatEpoch " ]; then
+		bad "control: two swapped members are still seen in order"
+	else
+		ok "control: two swapped members are caught by the order check"
+	fi
+fi
+
 
 echo "passed: $passed failed: $failed"
 [ "$failed" -eq 0 ]

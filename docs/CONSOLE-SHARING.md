@@ -306,6 +306,12 @@ ownership (none today) is not overdrawn.
 The native DRM module (#2381) uses the same KAPI grab, so it gets `yield` and `reclaim` for
 free. No private call between the two modules is needed.
 
+The DRM module is allowed as a kernel client only for the console and for its own commits. For a
+user it asks the seat: becoming DRM master takes no ownership, the first display
+write or delegation the seat allows to the master does, so the console owner yields at that
+moment and not at `SET_MASTER`; a revoke of the grant makes the module release the display at
+once (KAPI `cbsdSeatWatch`), which the console owner reclaims. See `nvidia(4)`, "The DRM path".
+
 ## 7. The panic and ddb path
 
 - No NVKMS call in panic or ddb: no lock, no RM call. `vt_share`'s drawing callbacks are the

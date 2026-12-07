@@ -701,7 +701,7 @@ screen: before the greeter started, on every VT switch and after a compositor cr
   other RM nodes (the group policy, below): the group decides who may open it. The seat
   check is on top of that: a user of the `video` group who is not the seat owner and holds
   no grant may open the node and is still refused the display.
-- The seat daemon keeps that file open and stays the owner of the display. It grants the
+- The seat daemon keeps that file open (so that `revoke(2)` reaches every holder) and holds no modeset ownership. It grants the
   display to the session user when a session starts and revokes the grant when the
   session ends. Opening the node is the group's business; taking the
   display is the grant's: the seat daemon passes its open file to the session, and
@@ -720,7 +720,7 @@ screen: before the greeter started, on every VT switch and after a compositor cr
   allowed.
 
 Before a session, between two sessions and after one, no user-space client may take the
-display (root, the seat daemon, always may; a caller inside a jail never does): it belongs to the seat daemon or to the firmware console. Without a seat daemon
+display (root, the seat daemon, always may; a caller inside a jail never does): it belongs to the firmware console or is free. Without a seat daemon
 the display stays with the firmware console. That is the fail-closed side of the rule.
 
 **The seat daemon's side.** It changes the grant with the seat control ioctl on the node,
@@ -745,7 +745,7 @@ seat daemon revokes it when the session ends and calls `revoke(2)` on the file i
 to the session: a file that is still open keeps working for its holder. `revoke(2)`
 invalidates every open of the node, the seat daemon's own included, so the daemon reopens
 `/dev/nvidia-modeset` afterwards. The revoke operation of the ioctl ends the grant; it does
-not take the display from a client that already owns it, which ends with its file.
+not take the display from a client of the modeset node that already owns it, which ends with its file; the DRM module gives it up at once (below).
 
 **When a client is refused.** A refused grab looks like "somebody already owns the
 display" to the client. The module logs `display grab refused for uid N`, at most once a
@@ -759,6 +759,24 @@ semaphore. They ask for the same grant before anything else: a caller without it
 `EPERM` and nothing changes, and the module logs `display write refused for uid N`, at
 most once a second. `tests/seat-display-write-host/run.sh` drives all six on a host
 with the module loaded (see `nvidia(4)`, "Display write commands").
+
+**The DRM path.** `nvidia-drm.ko` is a kernel-space client of the modeset core, so it asks
+the seat itself, about the calling thread, with the same rule (root, the granted user and
+group pass; a jailed caller, root included, never does; a refusal is `EPERM`, logged as
+`display write refused for uid N through DRM`). The requests that change the screen (set
+crtc, set plane, cursor, page flip, atomic with or without test-only, set property, set
+gamma, dirty fb, and a connector get with a mode count of zero from the master, which forces
+a probe) and the delegations (create lease, the NVIDIA grant and revoke permission ioctls)
+need the grant. `SET_MASTER` is not gated and takes no display, so a controller such as
+seatd or logind may issue it for a compositor. The first display write or delegation the
+seat allows to the DRM master takes the modeset ownership; the seat daemon holds none. A
+revoke blanks the heads and releases the ownership at once, so the console or the next
+session takes the display, and the old session's next write is `EPERM` (it keeps DRM
+master). A buffer that is added as a framebuffer is marked for good: `mmap`, PRIME export,
+the two NVIDIA GEM export ioctls, a handle to it (`GETFB`, `GEM_OPEN`) and the CRC ioctls
+need the grant, and so does removing a framebuffer that shows one; a user's own render and
+dumb buffers are not marked. The gates sit on the DRM object and the file operations, not in
+the memory below them. See `nvidia(4)`, "The DRM path".
 
 **What the operator sees.** The policy in force is reported by the sysctls:
 
@@ -1042,7 +1060,8 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/vt-share/`, `src/nvidia-console/` | console sharing ([design](docs/CONSOLE-SHARING.md)): `vt_share.ko` is a vendor-neutral vt(4) backend that draws the console on every registered output ([vt_share(4)](man/vt_share.4); status JSON schema `schema/vt-share-status-1.schema.json`), `nvidia_console.ko` lights the heads of every NVIDIA GPU through the NVKMS KAPI and registers them with it ([nvidia_console(4)](man/nvidia_console.4)). `scripts/build-console.sh` builds both with the base LLD (`make build` runs it; they are built and checked, never loaded and not installed). Every knob has a `<knob>_values` entry |
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
-| `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display) and `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) |
+| `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
+| `src/nvidia-drm-seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `drm_seat_probe`) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
 | `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |

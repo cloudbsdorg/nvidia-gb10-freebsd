@@ -178,6 +178,32 @@ checks() {	# checks <dir>
 		echo "the OS layer does not define the display write hook"
 	fi
 
+	# 3c. the hook of the native DRM module and the operations it names:
+	# the same declaration and the same enum in both headers, one
+	# definition in the OS layer, the credential of the caller (never a
+	# kernel client's), an unknown operation refused
+	_sa=$(grep -h '^NvBool nvkms_cbsd_seat_allowed(' "$_hdr" | head -1)
+	_sb=$(grep -h '^NvBool nvkms_cbsd_seat_allowed(' "$_ogkmhdr" | head -1)
+	if [ -z "$_sa" ] || [ -z "$_sb" ]; then
+		echo "an OS interface header does not declare nvkms_cbsd_seat_allowed"
+	elif [ "$_sa" != "$_sb" ]; then
+		echo "the two copies of the OS interface header declare nvkms_cbsd_seat_allowed differently"
+	fi
+	_ea=$(awk '/^enum NvKmsCbsdSeatOp \{/,/^\};/' "$_hdr")
+	_eb=$(awk '/^enum NvKmsCbsdSeatOp \{/,/^\};/' "$_ogkmhdr")
+	if [ -z "$_ea" ] || [ "$_ea" != "$_eb" ]; then
+		echo "the two copies of the OS interface header do not carry the same enum NvKmsCbsdSeatOp"
+	fi
+	_sf=$(awk '/^nvkms_cbsd_seat_allowed\(NvU32 op\)/,/^}/' "$_os")
+	if [ -z "$_sf" ]; then
+		echo "the OS layer does not define nvkms_cbsd_seat_allowed"
+	else
+		printf '%s\n' "$_sf" | grep -q 'op >= NV_SEAT_OP_COUNT' ||
+		    echo "nvkms_cbsd_seat_allowed does not refuse an unknown operation"
+		printf '%s\n' "$_sf" | grep -q 'nv_seat_decide((enum NvKmsCbsdSeatOp)op, NV_FALSE)' ||
+		    echo "nvkms_cbsd_seat_allowed does not judge the caller as a user-space client"
+	fi
+
 	# 4. the seat ioctl
 	if ! grep -q 'NVKMS_IOCTL_CBSD_SEAT_CMD' "$_ioc"; then
 		echo "the seat ioctl number is not defined"
@@ -196,10 +222,10 @@ checks() {	# checks <dir>
 	fi
 
 	# 4b. a refusal says why, and at most once a second
-	if ! grep -q 'ppsratecheck(&nv_seat_denied_last' "$_os"; then
+	if ! grep -q 'ppsratecheck(&nv_seat_log_last\[op\]' "$_os"; then
 		echo "a refused grab is not logged, or the log is not rate limited"
 	fi
-	if ! grep -q 'display grab refused for uid' "$_os"; then
+	if ! grep -q 'display %s refused for uid %u' "$_os" || ! grep -qF '[NV_SEAT_OP_GRAB] = "grab",' "$_os"; then
 		echo "the log line of a refused grab does not name the uid"
 	fi
 
@@ -307,6 +333,27 @@ break_and_expect "the two copies declare the display write hook differently" \
 break_and_expect "the OS layer does not define the display write hook" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/^nvkms_cbsd_display_write_allowed(NvBool isKernelClient)/nvkms_cbsd_display_write_allowed_x(NvBool isKernelClient)/'
+break_and_expect "the driver copy loses the DRM seat hook" \
+    tarball/nvidia-modeset/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_seat_allowed/nvkms_cbsd_seat_allowed_x/'
+break_and_expect "the core copy loses the DRM seat hook" \
+    ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_seat_allowed/nvkms_cbsd_seat_allowed_x/'
+break_and_expect "the two copies declare the DRM seat hook differently" \
+    ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_seat_allowed(NvU32 op)/nvkms_cbsd_seat_allowed(int op)/'
+break_and_expect "the two copies carry different operations" \
+    ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
+    's/NV_SEAT_OP_DRM_DELEGATE,/NV_SEAT_OP_DRM_DELEGATE, NV_SEAT_OP_EXTRA,/'
+break_and_expect "the OS layer does not define the DRM seat hook" \
+    tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
+    's/^nvkms_cbsd_seat_allowed(NvU32 op)/nvkms_cbsd_seat_allowed_x(NvU32 op)/'
+break_and_expect "the DRM seat hook accepts an unknown operation" \
+    tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
+    's/op >= NV_SEAT_OP_COUNT/op > 0xffffu/'
+break_and_expect "the DRM seat hook judges a kernel client" \
+    tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
+    's/nv_seat_decide((enum NvKmsCbsdSeatOp)op, NV_FALSE)/nv_seat_decide((enum NvKmsCbsdSeatOp)op, NV_TRUE)/'
 break_and_expect "the seat ioctl is not dispatched" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/NVKMS_IOCTL_CBSD_SEAT_CMD/NVKMS_IOCTL_CBSD_SEAT_CMD_X/'
@@ -315,7 +362,7 @@ break_and_expect "the caller uid is not passed" \
     's/curthread->td_ucred->cr_uid/(uid_t)0/'
 break_and_expect "a refused grab is not logged" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
-    's/display grab refused for uid/grab refused for uid/'
+    's/display %s refused for uid/%s refused for uid/'
 break_and_expect "the refusal log is not rate limited" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/ppsratecheck(/always(/'
@@ -330,7 +377,7 @@ break_and_expect "the failed-load path keeps the seat lock" \
     'perl:s/            nv_seat_exit\(\);\n//'
 break_and_expect "the seat lock is initialized after the node" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
-    'perl:s/        nv_seat_init\(\);\n\n//; s/(        nvkms_linux_compat_load\(\);\n)/$1        nv_seat_init();\n/'
+    'perl:s/        nv_seat_init\(\);\n//; s/(        nvkms_linux_compat_load\(\);\n)/$1        nv_seat_init();\n/'
 break_and_expect "a jailed root is the seat daemon again in the ioctl" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/jailed(curthread->td_ucred) ? NV_SEAT_UID_NONE :/0 ? NV_SEAT_UID_NONE :/'
