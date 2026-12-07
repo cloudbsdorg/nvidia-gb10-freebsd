@@ -12,7 +12,8 @@
  * it takes the RM entry points from nvidia_get_rm_ops(), allocates
  * client / device / subdevice / shared data, maps the shared data into the
  * kernel and publishes the fields.  A sysctl read is a lock-free copy of one
- * field and never calls the RM.
+ * field and never calls the RM.  The one exception is the process list, which
+ * the RM keeps itself: reading dev.nvidia.N.processes asks it.
  *
  * The layout of NV00DE_SHARED_DATA belongs to one driver version.
  * nvidia_get_rm_ops() refuses a module built from another version's headers.
@@ -25,6 +26,9 @@
 #include <sys/lock.h>
 #include <sys/malloc.h>
 #include <sys/module.h>
+#include <sys/mutex.h>
+#include <sys/proc.h>
+#include <sys/sbuf.h>
 #include <sys/sx.h>
 #include <sys/sysctl.h>
 
@@ -45,6 +49,7 @@
 #include "class/cl00de.h"
 #include "ctrl/ctrl0000/ctrl0000gpu.h"
 #include "ctrl/ctrl00de.h"
+#include "ctrl/ctrl2080/ctrl2080gpu.h"
 
 #define	NVS_PREFIX	"nvidia_sensors: "
 
@@ -357,6 +362,77 @@ nvs_sysctl_poll(SYSCTL_HANDLER_ARGS)
 	return (st == NV_OK ? 0 : EIO);
 }
 
+/*
+ * dev.nvidia.N.processes: one "pid:command:bytes" word per process that
+ * holds GPU memory, the figure nvidia-smi prints (private plus shared-owned).
+ */
+static int
+nvs_sysctl_procs(SYSCTL_HANDLER_ARGS)
+{
+	struct nvs_gpu *g = arg1;
+	NV2080_CTRL_GPU_GET_PIDS_PARAMS *pids;
+	NV2080_CTRL_GPU_GET_PID_INFO_PARAMS *info;
+	NV2080_CTRL_GPU_PID_INFO *pi;
+	char comm[MAXCOMLEN + 1];
+	struct sbuf *sb;
+	struct proc *p;
+	uint64_t bytes;
+	NvU32 st, i, j, n;
+	int error;
+
+	pids = malloc(sizeof(*pids), M_NVSENSORS, M_WAITOK | M_ZERO);
+	info = malloc(sizeof(*info), M_NVSENSORS, M_WAITOK);
+	sb = sbuf_new_auto();
+	pids->idType = NV2080_CTRL_GPU_GET_PIDS_ID_TYPE_CLASS;
+	pids->id = NV20_SUBDEVICE_0;
+
+	sx_xlock(&nvs_sx);
+	st = nvs_control(NVS_H_SUBDEV(g->index), NV2080_CTRL_CMD_GPU_GET_PIDS,
+	    pids, sizeof(*pids));
+	n = st == NV_OK ? MIN(pids->pidTblCount, nitems(pids->pidTbl)) : 0;
+	for (i = 0; st == NV_OK && i < n; i += j) {
+		memset(info, 0, sizeof(*info));
+		for (j = 0; j < nitems(info->pidInfoList) && i + j < n; j++) {
+			info->pidInfoList[j].pid = pids->pidTbl[i + j];
+			info->pidInfoList[j].index =
+			    NV2080_CTRL_GPU_PID_INFO_INDEX_VIDEO_MEMORY_USAGE;
+		}
+		info->pidInfoListCount = j;
+		st = nvs_control(NVS_H_SUBDEV(g->index),
+		    NV2080_CTRL_CMD_GPU_GET_PID_INFO, info, sizeof(*info));
+		if (st != NV_OK)
+			break;
+		for (j = 0; j < info->pidInfoListCount; j++) {
+			pi = &info->pidInfoList[j];
+			bytes = pi->data.vidMemUsage.memPrivate +
+			    pi->data.vidMemUsage.memSharedOwned;
+			if (pi->result != NV_OK || bytes == 0)
+				continue;
+			strlcpy(comm, "?", sizeof(comm));
+			if ((p = pfind(pi->pid)) != NULL) {
+				strlcpy(comm, p->p_comm, sizeof(comm));
+				PROC_UNLOCK(p);
+			}
+			sbuf_printf(sb, "%s%u:%s:%ju",
+			    sbuf_len(sb) > 0 ? " " : "", pi->pid, comm,
+			    (uintmax_t)bytes);
+		}
+	}
+	sx_xunlock(&nvs_sx);
+
+	free(info, M_NVSENSORS);
+	free(pids, M_NVSENSORS);
+	if (st != NV_OK) {
+		sbuf_delete(sb);
+		return (EIO);
+	}
+	error = sbuf_finish(sb);
+	if (error == 0)
+		error = SYSCTL_OUT(req, sbuf_data(sb), sbuf_len(sb) + 1);
+	sbuf_delete(sb);
+	return (error);
+}
+
 static void
 nvs_add(struct nvs_gpu *g, int f, const char *name, const char *fmt,
     const char *descr)
@@ -455,6 +531,11 @@ nvs_sysctl_init(struct nvs_gpu *g)
 	sysctl_ctx_init(&g->ctx);
 	for (i = 0; i < nitems(tab); i++)
 		nvs_add(g, tab[i].f, tab[i].name, tab[i].fmt, tab[i].descr);
+	SYSCTL_ADD_PROC(&g->ctx,
+	    SYSCTL_CHILDREN(device_get_sysctl_tree(g->dev)), OID_AUTO,
+	    "processes", CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_MPSAFE, g, 0,
+	    nvs_sysctl_procs, "A",
+	    "Processes holding GPU memory, as pid:command:bytes");
 	SYSCTL_ADD_PROC(&g->ctx,
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(g->dev)), OID_AUTO,
 	    "sensors_poll_mask", CTLTYPE_U64 | CTLFLAG_RW | CTLFLAG_MPSAFE, g,
