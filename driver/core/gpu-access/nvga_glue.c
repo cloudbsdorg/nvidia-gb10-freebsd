@@ -194,7 +194,7 @@ nvga_init(void)
 	else
 		printf("nvidia: built without RACCT: rctl(8) memorylocked rules "
 		    "do not apply to GPU memory; hw.nvidia.gpu_wired_limit "
-		    "still does; rebuild with GB10_RACCT=yes for a kernel "
+		    "still does; rebuild with NVGA_RACCT=yes for a kernel "
 		    "with options RACCT\n");
 }
 

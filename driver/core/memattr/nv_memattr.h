@@ -14,13 +14,12 @@
  * aliases VM_MEMATTR_WRITE_THROUGH (sys/arm64/include/vm.h:46) and is
  * cacheable; VM_MEMATTR_UNCACHEABLE is Normal non-cacheable, which is the
  * arm64 write-combining attribute for a BAR but also permits speculative
- * reads and merged writes - and on a system whose
- * platform layer reports Normal accesses to PCIe BARs as unsafe (the flag
- * wc_unsafe below), which needs VM_MEMATTR_DEVICE (Device-nGnRE) even
- * for write-combining requests.  On a system that does not need that
- * fix, keeping Normal-NC for write-combining preserves the performance
- * the request asked for; nothing here changes x86, where NVIDIA's own
- * PAT_* mapping in os_map_kernel_space() stays in charge.
+ * reads and merged writes.  On a system whose platform layer sets
+ * wc_unsafe (Normal accesses to PCIe BARs are not safe there), write-
+ * combining requests must use VM_MEMATTR_DEVICE (Device-nGnRE) instead.
+ * Every other system keeps Normal-NC for write-combining, which preserves
+ * the performance the request asked for; nothing here changes x86, where
+ * NVIDIA's own PAT_* mapping in os_map_kernel_space() stays in charge.
  *
  * This header is deliberately pure - no kernel includes, no globals - so
  * tests/memattr_policy_test.sh can compile it into a userland program
@@ -131,8 +130,8 @@ nv_memattr_bar(unsigned caching_class, int wc_unsafe)
 		/*
 		 * Normal non-cacheable is arm64's write-combining attribute
 		 * (merging, no speculative access reordering guarantees that
-		 * registers need) and is what a working system should get;
-		 * when the platform says it is unsafe for BARs, so there
+		 * registers need) and is what a system without the quirk gets.  A
+		 * platform that reports it unsafe for BARs sets wc_unsafe, and
 		 * the request falls back to Device-nGnRE.
 		 */
 		return (wc_unsafe ? NV_MEMATTR_DEVICE : NV_MEMATTR_NORMAL_NC);

@@ -4,7 +4,7 @@
  *
  * nvidia_drm_glue_harness.c - tests/prime_import_test.sh compiles the REAL functions of the
  * patched nvidia-drm sources (extracted by name into glue_decls.h and glue_funcs.h) against
- * gb10_pageimport.h with the stubs below, and runs the scenarios in main().  The stubs
+ * nv_pageimport.h with the stubs below, and runs the scenarios in main().  The stubs
  * make the kernel services observable: the spin lock is a flag that the gate functions assert
  * (a gate decision made outside the lock is counted as a violation), the GEM reference, the
  * device destroy and the pdev detach are counters.  Each failed expectation prints one line
@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gb10_pageimport.h"
+#include "nv_pageimport.h"
 
 #define EBUSY		16
 #define EOPNOTSUPP	45
@@ -35,9 +35,9 @@ static void spin_unlock(spinlock_t *l) { (void)l; spin_held = 0; }
 
 /* the gate decisions must be made with the lock held */
 static void need_lock(void) { if (!spin_held) spin_violations++; }
-#define gb10_pi_gate_hold(g)	(need_lock(), (gb10_pi_gate_hold)(g))
-#define gb10_pi_gate_quiesce(g)	(need_lock(), (gb10_pi_gate_quiesce)(g))
-#define gb10_pi_gate_keep(g)	(need_lock(), (gb10_pi_gate_keep)(g))
+#define nvpi_gate_hold(g)	(need_lock(), (nvpi_gate_hold)(g))
+#define nvpi_gate_quiesce(g)	(need_lock(), (nvpi_gate_quiesce)(g))
+#define nvpi_gate_keep(g)	(need_lock(), (nvpi_gate_keep)(g))
 
 struct drm_gem_object { int refs; };
 struct nv_drm_gem_object { struct drm_gem_object base; };
@@ -101,10 +101,10 @@ static void sc_teardown_held(void)
 	EXPECT(ndevs == 2, "no device was even taken off the list");
 	EXPECT(__nv_drm_pi_gate.kept == 1 && __nv_drm_pi_gate.closing == 1, "keeping the devices marks the gate kept and closed");
 	EXPECT(__nv_drm_gem_dma_buf_pi_hold(&gem) != 0 && gem_gets == 1, "after the devices were kept, no new export is given");
-	/* the RM releases (the core does the count, as gb10_pi_release() does in nvidia.ko) */
+	/* the RM releases (the core does the count, as nvpi_release() does in nvidia.ko) */
 	__nv_drm_gem_dma_buf_pi_release(&gem);
-	gb10_pi_gate_drop(&__nv_drm_pi_gate);
-	EXPECT(gem_puts == 1 && gb10_pi_gate_live(&__nv_drm_pi_gate) == 0, "the release drops the reference and the count goes to zero");
+	nvpi_gate_drop(&__nv_drm_pi_gate);
+	EXPECT(gem_puts == 1 && nvpi_gate_live(&__nv_drm_pi_gate) == 0, "the release drops the reference and the count goes to zero");
 	/* the exports are closed and the module is unloaded again: the kept devices are still not torn down */
 	nv_bsd_drm_exit();
 	EXPECT(devs_destroyed == 0 && devs_unregistered == 0 && pdevs_detached == 0 && pdevs_freed == 0 && ndevs == 2, "a later teardown, after the exports closed, still keeps the devices and pdevs");

@@ -339,11 +339,11 @@ here; where the two disagree, this section is right.
 
 | Piece | File | Tests that go red without it |
 |---|---|---|
-| The pure core: conversion, wiring, the SGT logic | `driver/core/pageimport/gb10_pageimport.h` (installed as `common/inc/gb10_pageimport.h`) | `tests/pageimport_test.sh` (conversion cases, busy/re-check/wire, dirty rule, exporter lifetime, SGT cases, about 35 mutants, a line-coverage gate of 100 percent with llvm-cov) |
+| The pure core: conversion, wiring, the SGT logic | `driver/core/pageimport/nv_pageimport.h` (installed as `common/inc/nv_pageimport.h`) | `tests/pageimport_test.sh` (conversion cases, busy/re-check/wire, dirty rule, exporter lifetime, SGT cases, about 35 mutants, a line-coverage gate of 100 percent with llvm-cov) |
 | KAPI entry `getSystemMemoryHandleFromPageArray()`, last member of the table, in both header copies | `patches/ogkm/modeset/01-nvkms-kapi.diff` (the header and `nvkms-kapi.c` parts), `patches/freebsd/display/01-nvkms-kapi-header.diff` | `tests/kapi_table_test.sh`, `tests/prime_import_test.sh` (K1) |
 | RM core: a kernel client may create a page-array descriptor | `patches/ogkm/memory/01-os-memdesc.diff` | `tests/prime_import_test.sh` (R1) |
 | nvidia-drm: scatter list to page array, import, export from the retained pages | `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm-gem-dma-buf.c`, `.h`) | `tests/prime_import_test.sh` (D1 to D3) |
-| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/gb10_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh` (O1 to O4); `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
+| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/nv_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh` (O1 to O4); `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
 | The pairing handshake: kld version 3 of `nvidia_modeset` against `MODULE_DEPEND(nvidia_drm, nvidia_modeset, 3, 3, 3)`, and the layout tag `NVKMS_KAPI_CBSD_LAYOUT` ("+cbsd-kapi.3") in the table's version string, in both header copies (version 2 added the page-array import; version 3, Track #2448, appends `setConsoleOwner` for console sharing, see `docs/CONSOLE-SHARING.md` section 6) | `patches/freebsd/display/02-modeset-os-layer.diff` (`nvidia-modeset-freebsd.c`), `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm.c`, `nvidia-drm-freebsd-lkpi.c`), `patches/freebsd/owner/01-client-owner.diff` (the version windows), both KAPI header patches, `patches/ogkm/modeset/01-nvkms-kapi.diff` (the `nvkms-kapi.c` part) | `tests/kapi_table_test.sh` (both directions, planted mismatches) |
 
 ### 7.2 Where the sketches were wrong or incomplete
@@ -354,7 +354,7 @@ here; where the two disagree, this section is right.
    client, so section 3.1 as written would have failed in the RM. The patch adds `OS_PAGE_ARRAY`
    to that list. This is a change to the RM core (MIT), kept as a one-hunk patch in `patches/ogkm`.
 2. **A scatter-list entry can span several pages.** The sketch stored one page per entry. The
-   core expands every entry (`gb10_pi_fill()`), asking the kernel for the page `index` pages after
+   core expands every entry (`nvpi_fill()`), asking the kernel for the page `index` pages after
    the first by physical address, and refuses a page that is not managed RAM at any position.
 3. **Who owns the array.** The RM owns it from the moment the descriptor is created: it clears
    the descriptor in the parameters it was given (`os_desc_mem.c`), and its teardown unwires and
@@ -373,7 +373,7 @@ here; where the two disagree, this section is right.
    asserts that the page is all valid on an INVARIANTS kernel, and marks an invalid page dirty on
    any other. The noobj pages of a GPU driver are never valid (only a user-mmap fault validates
    them), so the stock code panicked at the first close of an imported buffer. The dirty step is
-   now `gb10_pi_os_dirty()`, see 7.6.
+   now `nvpi_os_dirty()`, see 7.6.
 5. **The export ioctl does not use the Linux `sg_table`**, and it always goes through the SGT
    path when the pages were imported, also when the page-array import made a handle: that handle
    holds no reference on the GEM object or the exporter's dma-buf, so an RM file descriptor made
@@ -381,7 +381,7 @@ here; where the two disagree, this section is right.
    functions are covered by the userland model and the source checks only. The OS layer cannot
    read an `sg_table`. The GEM
    object keeps the pages it converted (not wired: the dma-buf attachment owns them) in a
-   `struct gb10_pi_desc`, and the export passes that descriptor through the KAPI's existing SGT
+   `struct nvpi_desc`, and the export passes that descriptor through the KAPI's existing SGT
    entry in place of the `sg_table`. The OS layer's SGT functions recognise it by a magic number
    that cannot be a kernel pointer: `nv_dma_import_sgt()` takes a GEM reference (the Linux driver
    does the same), `nv_register_sgt()` wires the pages and fills the RM's physical-address array
@@ -396,9 +396,9 @@ here; where the two disagree, this section is right.
 
 7. **Pages that belong to a VM object are refused.** `vm_page_wire()` needs the object locked
    for such a page and the page can be renamed or freed under us, so one function,
-   `gb10_pi_page_claimable()` in the core, decides, and both modules call it: nvidia-drm
+   `nvpi_page_claimable()` in the core, decides, and both modules call it: nvidia-drm
    when it converts the scatter list (a first screening), nvidia.ko again with the page busied,
-   just before it wires it (`gb10_pi_wire()`: busy, check again, wire, unbusy; a page that fails
+   just before it wires it (`nvpi_wire()`: busy, check again, wire, unbusy; a page that fails
    the second check, or whose busy lock somebody else holds, refuses the whole array and the
    pages wired before it are unwired). The check made in nvidia-drm alone was a
    check-then-wire race: a first-touch mmap fault of the exporter can insert the page into an
@@ -422,7 +422,7 @@ here; where the two disagree, this section is right.
 A buffer that is not a whole number of managed RAM pages (partial page, a non-zero offset, an
 entry with no page, a page in video memory, an empty buffer, more than 4 GiB, a scatter list
 that does not add up to the size) is refused with `EINVAL`-class errors by the core and a log
-line naming the reason (`gb10_pi_str()`). The GEM object is still created, without an NVKMS
+line naming the reason (`nvpi_str()`). The GEM object is still created, without an NVKMS
 handle (the behaviour of the guard in `nv_drm_framebuffer_init()`), so `DRM_IOCTL_MODE_ADDFB2`
 answers `EINVAL`; the export ioctl answers `EINVAL` for it. Only an allocation failure is
 `ENOMEM`. Nothing in the refusal paths can panic: the page count, the sizes and the
@@ -462,8 +462,8 @@ with every missing tool recorded as a skip with its reason, never as a pass.
 ### 7.6 The release path, the exporter's lifetime and the tripwire
 
 **What keeps the exporter's buffer alive.** Every GEM object that imported pages holds a
-reference on the exporter's dma-buf from the import (`gb10_pi_life_take()`) to the very last step of
-the GEM object's free (`gb10_pi_life_drop()`), exported or not. The free order is fixed and
+reference on the exporter's dma-buf from the import (`nvpi_life_take()`) to the very last step of
+the GEM object's free (`nvpi_life_drop()`), exported or not. The free order is fixed and
 checked in the source (`tests/prime_import_test.sh`, D4): the RM handle first (the RM's teardown dirties and unwires the pages), then the
 attachment (`drm_prime_gem_destroy()`), then the retained page array, then the dma-buf reference,
 which is the only thing that lets the exporter's page pool reuse the pages. An export (the RM file
@@ -497,15 +497,15 @@ the RM has the pages, and a buffer that was never wired by us is exported under 
 (`NV_ERR_BUSY_RETRY`), at the first wiring and the second. Only the first wiring requires a page without
 an object.
 
-**The release step (`gb10_pi_os_dirty()`).** The RM's teardown calls it for every page of a
+**The release step (`nvpi_os_dirty()`).** The RM's teardown calls it for every page of a
 writable descriptor (the RM's own pinned user memory goes through it too, not only imported pages),
-then unwires the page. The core (`gb10_pi_dirty_page()`) busies the page, waiting for a pager or a
+then unwires the page. The core (`nvpi_dirty_page()`) busies the page, waiting for a pager or a
 laundry thread that holds it (about a millisecond, 100 spins of 10 microseconds, never sleeping: the
 teardown may hold locks the sleep check cannot see), and asks at the dirty
-site (`gb10_pi_dirty_action()`): no object means skip (no pager, nothing to write back); an object and
+site (`nvpi_dirty_action()`): no object means skip (no pager, nothing to write back); an object and
 all valid means `vm_page_dirty()`; **an object that is not all valid is the tripwire**. If, after the spin,
 the busy lock is still held by somebody else, the page is dirtied the way the stock code
-did, without the lock, and counted: a dirty bit is never dropped silently. The spin has one budget for the whole teardown of a descriptor (`GB10_PI_DIRTY_SPIN_BUDGET`, 100
+did, without the lock, and counted: a dirty bit is never dropped silently. The spin has one budget for the whole teardown of a descriptor (`NVPI_DIRTY_SPIN_BUDGET`, 100
 delays of 10 microseconds, about a millisecond in all, however many pages), and only a page that has an
 object is waited for: a descriptor of many busy pages costs about a millisecond, not a millisecond a
 page, under the RM API lock. Tests pin the budget and check it at the cap and one past it.
@@ -593,7 +593,7 @@ functions on the guard's real order:
   `nv_drm_remove_devices`; the KAPI `.remove` callback that calls `nv_drm_remove()` is registered only by the
   Linux build of nvidia-modeset.
 * The count is taken in the hold, under a LinuxKPI spin lock (a default mutex there; a few instructions, nothing sleeps inside) together with the closing test, and counted down by
-  the core in `nvidia.ko` after the module's own release function has returned (`gb10_pi_release()`),
+  the core in `nvidia.ko` after the module's own release function has returned (`nvpi_release()`),
   so no instruction of `nvidia-drm.ko` runs after the count reaches zero. The descriptor counts the
   holds taken on it (one object can be exported twice) and a release without a hold does nothing.
   The behaviour is modelled in `tests/pageimport_test.sh` (two holds, one release, the quiesce still

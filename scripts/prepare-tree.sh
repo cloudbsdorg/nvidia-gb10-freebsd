@@ -52,8 +52,8 @@
 # can #include "nv_memattr.h" with no Makefile change; the UVM interface
 # glue (driver/core/uvm-interface) and the three MIT interface headers it needs from the
 # open RM core checkout, all to TREE/nvidia/; and
-# driver/core/pageimport/gb10_pageimport.h (the
-# cross-GPU import core) to TREE/common/inc/gb10_pageimport.h, which
+# driver/core/pageimport/nv_pageimport.h (the
+# cross-GPU import core) to TREE/common/inc/nv_pageimport.h, which
 # nvidia.ko and nvidia-drm.ko both find through -I../common/inc.
 # driver/core/client-owner/nv_client_owner.h and nvco_glue.h (the RM client
 # ownership table and its kernel glue for nvidia-uvm.ko, Track #2373) to
@@ -157,7 +157,7 @@ apply_patches() {
 # the pinned open-gpu-kernel-modules checkout that scripts/fetch-sources.sh
 # verified, and recorded in the manifest as "ogkm:<path in that checkout>"
 # so tests/kmod_symbols_test.sh can re-hash them. The cross-GPU import core
-# header goes to TREE/common/inc/, and its FreeBSD side gb10_pageimport_os.c
+# header goes to TREE/common/inc/, and its FreeBSD side nv_pageimport_os.c
 # to TREE/nvidia/. A missing file fails the run loudly (set -e): silently
 # skipping it would only break the build later in a less obvious way.
 # Time:  O(F) copy and sha256 runs for F added files.
@@ -225,17 +225,17 @@ copy_repo_src() {
 	# The cross-GPU import core (docs/PRIME-IMPORT.md): both nvidia.ko and
 	# nvidia-drm.ko include it, and both are built with -I../common/inc.
 	mkdir -p "$TREE/common/inc"
-	cp "$REPO/driver/core/pageimport/gb10_pageimport.h" \
-	    "$TREE/common/inc/gb10_pageimport.h"
-	printf '%s  %s\n' "driver/core/pageimport/gb10_pageimport.h" \
-	    "$(sha256 -q "$REPO/driver/core/pageimport/gb10_pageimport.h")" \
+	cp "$REPO/driver/core/pageimport/nv_pageimport.h" \
+	    "$TREE/common/inc/nv_pageimport.h"
+	printf '%s  %s\n' "driver/core/pageimport/nv_pageimport.h" \
+	    "$(sha256 -q "$REPO/driver/core/pageimport/nv_pageimport.h")" \
 	    >> "$TREE/.prepared.patches"
 	# Its FreeBSD side, our own BSD-licensed file (not NVIDIA's); the
 	# nvidia/Makefile patch adds it to SRCS.
-	cp "$REPO/driver/core/pageimport/gb10_pageimport_os.c" \
-	    "$TREE/nvidia/gb10_pageimport_os.c"
-	printf '%s  %s\n' "driver/core/pageimport/gb10_pageimport_os.c" \
-	    "$(sha256 -q "$REPO/driver/core/pageimport/gb10_pageimport_os.c")" \
+	cp "$REPO/driver/core/pageimport/nv_pageimport_os.c" \
+	    "$TREE/nvidia/nv_pageimport_os.c"
+	printf '%s  %s\n' "driver/core/pageimport/nv_pageimport_os.c" \
+	    "$(sha256 -q "$REPO/driver/core/pageimport/nv_pageimport_os.c")" \
 	    >> "$TREE/.prepared.patches"
 }
 
