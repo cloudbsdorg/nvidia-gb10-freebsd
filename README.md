@@ -752,6 +752,14 @@ display" to the client. The module logs `display grab refused for uid N`, at mos
 second; check `hw.nvidiamodeset.seat_granted` and `hw.nvidiamodeset.seat_grant_uid`: the
 seat daemon has not granted the display to that user.
 
+**Display write commands.** Six commands of the modeset node change what the screen shows
+without taking ownership: set cursor image, move cursor, set display attribute (power,
+backlight, colour), set layer position, enable vblank sync object and signal VRR
+semaphore. They ask for the same grant before anything else: a caller without it gets
+`EPERM` and nothing changes, and the module logs `display write refused for uid N`, at
+most once a second. `tests/seat-display-write-host/run.sh` drives all six on a host
+with the module loaded (see `nvidia(4)`, "Display write commands").
+
 **What the operator sees.** The policy in force is reported by the sysctls:
 
 ```sh

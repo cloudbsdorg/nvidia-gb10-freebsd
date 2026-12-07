@@ -398,6 +398,63 @@ else
 	fi
 fi
 
+# ---------------------------------------------------------------------
+# (e) the kit of the real-host run
+# ---------------------------------------------------------------------
+
+HOST=$REPO/tests/seat-display-write-host
+if [ -f "$HOST/run.sh" ] && [ -f "$HOST/display_write_probe.c" ]; then
+	if sh -n "$HOST/run.sh"; then
+		ok "the real-host run script is valid sh"
+	else
+		bad "the real-host run script is not valid sh"
+	fi
+	# the probe builds against the patched headers with every warning an error
+	mkdir -p "$T/hostinc"
+	cp "$TARBALLSRC/nvkms-ioctl.h" "$T/hostinc/nvkms-ioctl.h"
+	patch -d "$T/hostinc" -s -i "$REPO/patches/patch-nvidia-modeset_nvkms-ioctl.h" ||
+	    bad "the seat ioctl header patch does not apply"
+	if cc -Wall -Wextra -Werror -I "$T/hostinc" \
+	    -I "$OGKMSRC/src/nvidia-modeset/interface" \
+	    -I "$OGKMSRC/src/common/sdk/nvidia/inc" \
+	    -I "$OGKMSRC/src/common/unix/common/inc" \
+	    -I "$OGKMSRC/src/common/inc" \
+	    -I "$OGKMSRC/src/common/unix/common/utils/interface" \
+	    -o "$T/probe" "$HOST/display_write_probe.c" >"$T/probe.out" 2>&1; then
+		ok "the probe builds against the patched headers"
+		"$T/probe" bogus >/dev/null 2>&1
+		[ $? -eq 2 ] && ok "the probe refuses an unknown command (exit 2)" ||
+		    bad "the probe does not refuse an unknown command"
+		"$T/probe" -n "$T/no-such-node" move-cursor >/dev/null 2>&1
+		[ $? -eq 3 ] && ok "the probe reports a missing node (exit 3)" ||
+		    bad "the probe does not report a missing node"
+		"$T/probe" -n /dev/null grant >/dev/null 2>&1
+		[ $? -eq 2 ] && ok "the probe refuses a grant without a user (exit 2)" ||
+		    bad "the probe does not refuse a grant without a user"
+		# the probe sends every one of the six commands, by the name
+		# of the core's own enum
+		for _c in $COMMANDS; do
+			grep -q "NVKMS_IOCTL_$_c," "$HOST/display_write_probe.c" ||
+			    bad "the probe does not send $_c"
+		done
+	else
+		head -5 "$T/probe.out"
+		bad "the probe does not build"
+	fi
+	sh "$HOST/run.sh" >/dev/null 2>&1
+	[ $? -eq 2 ] && ok "the run script refuses to run without a user (exit 2)" ||
+	    bad "the run script does not refuse to run without a user"
+	# the run script names each of the six commands and revokes on exit
+	for _c in set-cursor-image move-cursor set-dpy-attribute set-layer-position \
+	    enable-vblank-sync-object vrr-signal-semaphore; do
+		grep -q -- "$_c" "$HOST/run.sh" || bad "the run script does not drive $_c"
+	done
+	grep -q 'trap cleanup EXIT' "$HOST/run.sh" && grep -q 'probe" revoke' "$HOST/run.sh" ||
+	    bad "the run script does not revoke the grant on every way out"
+else
+	bad "the real-host kit tests/seat-display-write-host/ is missing"
+fi
+
 if [ "$failed" -ne 0 ]; then
 	echo "seat_display_write_test.sh: FAIL ($failed failures, $passed ok)"
 	exit 1
