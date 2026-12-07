@@ -60,6 +60,12 @@ L=$SRC/lib/libcuda
 T=$SRC/tests/libcuda
 SDK=$SRC/lib/cuda-native/sdk/include
 SCHEMA=$L/schema/cuda-native-info-1.schema.json
+# The sources of the tool: the list the Makefile of the tool builds, one
+# place, so that no recipe builds the tool from a list of its own.
+INFO_SRCS="$L/cuda-native-info/cuda-native-info.c \
+	$L/cuda-native-info/cuda-native-info-query.c \
+	$L/cuda-native-info/cuda-native-info-output.c \
+	$L/cuda-native-info/escape.c $L/cuda_version.c $L/cuda_uuid.c"
 # The native provider of the library talks to libnvrm, and it reads the
 # public header of it: the header is in the tree next to the library, and
 # it needs no NVIDIA header of its own.
@@ -1274,9 +1280,7 @@ if [ "$rc" -eq 0 ]; then
 		"$MP"/*.c -lthr -o "$MP/libcuda.so.1" &&
 	    ln -s libcuda.so.1 "$MP/libcuda.so" &&
 	    cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-		"$L/cuda-native-info/cuda-native-info.c" \
-		"$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-		"$L/cuda_uuid.c" -L"$MP" -lcuda -lthr -o "$MP/cuda-native-info"
+		$INFO_SRCS -L"$MP" -lcuda -lthr -o "$MP/cuda-native-info"
 	) >"$MP/build.log" 2>&1
 	rc=$?
 	expect_rc "the native provider over the registry library and tool build" \
@@ -1329,9 +1333,7 @@ if [ "$rc" -eq 0 ]; then
 		"$MU"/*.c -lthr -o "$MU/libcuda.so.1" &&
 	    ln -s libcuda.so.1 "$MU/libcuda.so" &&
 	    cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-		"$L/cuda-native-info/cuda-native-info.c" \
-		"$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-		"$L/cuda_uuid.c" -L"$MU" -lcuda -lthr -o "$MU/cuda-native-info"
+		$INFO_SRCS -L"$MU" -lcuda -lthr -o "$MU/cuda-native-info"
 	) >"$MU/build.log" 2>&1
 	rc=$?
 	expect_rc "the provider in use mutant library and tool build" "$rc" 0
@@ -1397,9 +1399,7 @@ if [ "$rc" -eq 0 ]; then
 		"$RN"/*.c -lthr -o "$RN/libcuda.so.1" &&
 	    ln -s libcuda.so.1 "$RN/libcuda.so" &&
 	    cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-		"$L/cuda-native-info/cuda-native-info.c" \
-		"$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-		"$L/cuda_uuid.c" -L"$RN" -lcuda -lthr -o "$RN/cuda-native-info"
+		$INFO_SRCS -L"$RN" -lcuda -lthr -o "$RN/cuda-native-info"
 	) >"$RN/build-mutant.log" 2>&1
 	rc=$?
 	expect_rc "the renamed registry with the mutant builds" "$rc" 0
@@ -1896,9 +1896,7 @@ expect_rc "the shared backend-default mutant changed the library default" "$rc" 
         "$@" "$DB/cuda_backend.c" -lthr -o "$DB/libcuda.so.1" &&
     ln -s libcuda.so.1 "$DB/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-        "$L/cuda-native-info/cuda-native-info.c" \
-        "$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-        "$L/cuda_uuid.c" -L"$DB" -lcuda -lthr -o "$DB/cuda-native-info"
+        $INFO_SRCS -L"$DB" -lcuda -lthr -o "$DB/cuda-native-info"
 ) >"$DB/build.log" 2>&1
 rc=$?
 expect_rc "shared backend-default mutant builds" "$rc" 0
@@ -1957,9 +1955,7 @@ PY
         -I"$O/lib" -I"$PT" -I"$SDK" "$PT"/*.c -lthr -o "$PT/libcuda.so.1" &&
     ln -s libcuda.so.1 "$PT/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-        "$L/cuda-native-info/cuda-native-info.c" \
-        "$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-        "$L/cuda_uuid.c" -L"$PT" -lcuda -lthr -o "$PT/cuda-native-info"
+        $INFO_SRCS -L"$PT" -lcuda -lthr -o "$PT/cuda-native-info"
 ) >"$PT/build.log" 2>&1
 rc=$?
 expect_rc "added-profile library and unmodified CLI build" "$rc" 0
@@ -2010,9 +2006,7 @@ expect_rc "the renamed provider mutant changed the library" "$rc" 0
         "$SP"/*.c -lthr -o "$SP/libcuda.so.1" &&
     ln -s libcuda.so.1 "$SP/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-        "$L/cuda-native-info/cuda-native-info.c" \
-        "$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-        "$L/cuda_uuid.c" -L"$SP" -lcuda -lthr -o "$SP/cuda-native-info" &&
+        $INFO_SRCS -L"$SP" -lcuda -lthr -o "$SP/cuda-native-info" &&
     cc $CFLAGS -pthread -I"$W" -I"$O/lib" -I"$SP" -I"$SDK" -I"$T" \
         "$T/api_test.c" "$SP"/*.c -lthr -o "$SP/api_test"
 ) >"$SP/build.log" 2>&1
@@ -2094,9 +2088,7 @@ expect_rc "the profile-ignoring mutant changed the library" "$rc" 0
         "$PI"/*.c -lthr -o "$PI/libcuda.so.1" &&
     ln -s libcuda.so.1 "$PI/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
-        "$L/cuda-native-info/cuda-native-info.c" \
-        "$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-        "$L/cuda_uuid.c" -L"$PI" -lcuda -lthr -o "$PI/cuda-native-info"
+        $INFO_SRCS -L"$PI" -lcuda -lthr -o "$PI/cuda-native-info"
 ) >"$PI/build.log" 2>&1
 rc=$?
 expect_rc "the profile-ignoring library and the unmodified CLI build" "$rc" 0
@@ -2870,9 +2862,7 @@ rc=$?
 expect_rc "the table without the C1 controls is written" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	cc $CFLAGS -I"$O/info" -I"$MC" -I"$L" -I"$SDK" \
-	    "$L/cuda-native-info/cuda-native-info.c" \
-	    "$L/cuda-native-info/escape.c" "$L/cuda_version.c" \
-	    "$L/cuda_uuid.c" -L"$O/lib" -lcuda -lthr \
+	    $INFO_SRCS -L"$O/lib" -lcuda -lthr \
 	    -o "$MC/cuda-native-info" >"$MC/build.log" 2>&1
 	rc=$?
 	expect_rc "the tool of the table without the C1 controls builds" "$rc" 0
