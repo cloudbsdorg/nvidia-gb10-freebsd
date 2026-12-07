@@ -23,8 +23,8 @@
 +#if defined(__aarch64__)
 +#include <machine/atomic.h>	/* dsb(sy) */
 +#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page() */
-+#include "gb10_memattr.h"	/* gb10_bar_memattr(), gb10_range_class(),
-+				 * gb10_range_action() for device mmaps */
++#include "nv_memattr.h"	/* nv_memattr_bar(), nv_memattr_range_class(),
++				 * nv_memattr_range_action() for device mmaps */
  
 +/* arm64 BAR memory-attribute policy, defined in nvidia_os.c */
 +extern int os_arm64_altra_device_wc;
@@ -253,30 +253,30 @@
 +
 +#if defined(__aarch64__)
 +/*
-+ * gb10_memarea_kind - classify the physical ranges of a device mmap for
++ * nv_memattr_memarea_kind - classify the physical ranges of a device mmap for
 + * the arm64 attribute policy of nvidia_mmap_dev_single() below: walk
 + * every PAGE_SIZE step of every range of the area, counting the steps
 + * walked and the ones whose vm_phys_paddr_to_vm_page() (sys/vm/vm_phys.h:
 + * non-NULL exactly for a page the VM system manages as system RAM, NULL
 + * for a device BAR / MMIO hole) is non-NULL - across all ranges - and
-+ * hand the two counts to gb10_range_class() (gb10_memattr.h): no managed
-+ * RAM page -> GB10_RANGE_BAR, every page managed RAM -> GB10_RANGE_RAM,
-+ * both (within one range or across ranges) -> GB10_RANGE_MIXED.  The walk
++ * hand the two counts to nv_memattr_range_class() (nv_memattr.h): no managed
++ * RAM page -> NV_MEMATTR_RANGE_BAR, every page managed RAM -> NV_MEMATTR_RANGE_RAM,
++ * both (within one range or across ranges) -> NV_MEMATTR_RANGE_MIXED.  The walk
 + * stops at the first page that makes the area MIXED - the verdict
 + * cannot change back, and one vm_phys_paddr_to_vm_page() lookup per
 + * page (a binary search over the physical-memory segments) is the cost
 + * of the walk, so a large mmap stops paying it once the answer is
 + * known.  An empty area walks no step and classifies as BAR, which
-+ * keeps the attribute such an mmap gets today.  gb10_range_action()
-+ * (gb10_memattr.h) turns the kind into the action the caller takes.
++ * keeps the attribute such an mmap gets today.  nv_memattr_range_action()
++ * (nv_memattr.h) turns the kind into the action the caller takes.
 + *
 + * Time:  O(area bytes / PAGE_SIZE) page lookups in the worst case (an
 + *        all-RAM or all-BAR area); a mixed area stops at its first
 + *        mixed page.
 + * Space: O(1).
 + */
-+static enum gb10_range
-+gb10_memarea_kind(const MemoryArea *area)
++static enum nv_memattr_range
++nv_memattr_memarea_kind(const MemoryArea *area)
 +{
 +    unsigned long ram_pages = 0;
 +    unsigned long pages = 0;
@@ -295,11 +295,11 @@
 +            /* both kinds seen: the area is mixed, and no later page
 +             * can undo that - stop here (see the cost note above) */
 +            if (ram_pages > 0 && ram_pages < pages)
-+                return (GB10_RANGE_MIXED);
++                return (NV_MEMATTR_RANGE_MIXED);
 +        }
 +    }
 +
-+    return (gb10_range_class(ram_pages, pages));
++    return (nv_memattr_range_class(ram_pages, pages));
  }
 +#endif /* __aarch64__ */
  
@@ -318,13 +318,13 @@
 +     * write-back direct map, with no cache maintenance (nothing on
 +     * this path rewrites the direct map itself) - the Track #1908
 +     * hazard.  Classify the area first with
-+     * gb10_memarea_kind() above and let gb10_range_action()
-+     * (gb10_memattr.h) pick the policy:
++     * nv_memattr_memarea_kind() above and let nv_memattr_range_action()
++     * (nv_memattr.h) pick the policy:
 +     *
 +     *   system RAM  _convert_caching_to_attr(), this file's existing
 +     *               system-memory policy (see flush_cpu_cache() above):
-+     *               never gb10_bar_memattr() on managed pages.
-+     *   BAR         gb10_bar_memattr() (see os_arm64_bar_wc_init() in
++     *               never nv_memattr_bar() on managed pages.
++     *   BAR         nv_memattr_bar() (see os_arm64_bar_wc_init() in
 +     *               nvidia_os.c): Device-nGnRE for cached, uncached
 +     *               and default (a BAR is never cacheable on arm64),
 +     *               Normal non-cacheable - arm64's write-combining
@@ -342,23 +342,23 @@
 +    {
 +        vm_memattr_t attr;
 +
-+        switch (gb10_range_action(gb10_memarea_kind(&mmap_context->memArea))) {
-+            case GB10_MAP_SYSTEM_POLICY:
++        switch (nv_memattr_range_action(nv_memattr_memarea_kind(&mmap_context->memArea))) {
++            case NV_MEMATTR_MAP_SYSTEM_POLICY:
 +                attr = _convert_caching_to_attr(mmap_context->caching);
 +                break;
-+            case GB10_MAP_BAR_POLICY:
-+                switch (gb10_bar_memattr(mmap_context->caching,
++            case NV_MEMATTR_MAP_BAR_POLICY:
++                switch (nv_memattr_bar(mmap_context->caching,
 +                                         os_arm64_altra_device_wc)) {
-+                    case GB10_ATTR_WRITE_BACK:
++                    case NV_MEMATTR_WRITE_BACK:
 +                        attr = VM_MEMATTR_WRITE_BACK;
 +                        break;
-+                    case GB10_ATTR_NORMAL_NC:
++                    case NV_MEMATTR_NORMAL_NC:
 +                        attr = VM_MEMATTR_UNCACHEABLE;
 +                        break;
-+                    case GB10_ATTR_DEVICE:
++                    case NV_MEMATTR_DEVICE:
 +                        attr = VM_MEMATTR_DEVICE;
 +                        break;
-+                    default: /* GB10_ATTR_INVALID */
++                    default: /* NV_MEMATTR_INVALID */
 +                        nv_printf(NV_DBG_ERRORS,
 +                            "NVRM: VM: unsupported caching 0x%x for a device mmap\n",
 +                            mmap_context->caching);
@@ -368,7 +368,7 @@
 +                        goto free_sglist;
 +                }
 +                break;
-+            default: /* GB10_MAP_REFUSE */
++            default: /* NV_MEMATTR_MAP_REFUSE */
 +                nv_printf(NV_DBG_ERRORS,
 +                    "NVRM: VM: mmap of %llu ranges mixes system RAM and "
 +                    "device memory; refusing to map\n",

@@ -26,7 +26,7 @@
 #include <vm/pmap.h>
 #include <vm/vm_phys.h>
 
-#include "gb10_memattr.h"
+#include "nv_memattr.h"
 #include "nv_arch_floor.h"
 
 #define NV_ARCH_FLOOR_NVIDIA_VENDOR	0x10de
@@ -450,7 +450,7 @@ nv_arch_floor_forget(const char *location)
 
 /*
  * Map the BAR page the way the driver's own attach path maps it: through
- * the memory-attribute policy of driver/platform/nvidia/gb10/memattr (gb10_memattr.h).  A
+ * the memory-attribute policy of driver/core/memattr (nv_memattr.h).  A
  * range of device memory is mapped with the device attribute
  * (VM_MEMATTR_DEVICE: Device-nGnRE on arm64; amd64 has no such constant and
  * uses VM_MEMATTR_UNCACHEABLE), and a
@@ -458,15 +458,15 @@ nv_arch_floor_forget(const char *location)
  * single attribute is right for both halves of it.
  *
  * The request is the uncached one: an uncached BAR request is Device-nGnRE
- * on every arm64 system (the Ampere Altra quirk of Track #1908 changes the
- * write-combining request only), so the policy needs no Altra flag here.
+ * on every arm64 system (a platform write-combining quirk changes the
+ * write-combining request only), so the policy needs no quirk flag here.
  *
  * Returns NULL when the range may not be mapped.
  */
 static void *
 nv_arch_floor_map(vm_paddr_t pa, vm_size_t size)
 {
-	enum gb10_memattr attr;
+	enum nv_memattr attr;
 	unsigned long pages, ram_pages;
 	vm_paddr_t p;
 
@@ -478,18 +478,18 @@ nv_arch_floor_map(vm_paddr_t pa, vm_size_t size)
 		if (vm_phys_paddr_to_vm_page(p) != NULL)
 			ram_pages++;
 	}
-	switch (gb10_range_action(gb10_range_class(ram_pages, pages))) {
-	case GB10_MAP_SYSTEM_POLICY:
-		attr = gb10_ram_memattr(GB10_CACHING_UNCACHED);
+	switch (nv_memattr_range_action(nv_memattr_range_class(ram_pages, pages))) {
+	case NV_MEMATTR_MAP_SYSTEM_POLICY:
+		attr = nv_memattr_ram(NV_MEMATTR_CACHING_UNCACHED);
 		break;
-	case GB10_MAP_BAR_POLICY:
-		attr = gb10_bar_memattr(GB10_CACHING_UNCACHED, 0);
+	case NV_MEMATTR_MAP_BAR_POLICY:
+		attr = nv_memattr_bar(NV_MEMATTR_CACHING_UNCACHED, 0);
 		break;
-	default: /* GB10_MAP_REFUSE */
+	default: /* NV_MEMATTR_MAP_REFUSE */
 		return (NULL);
 	}
 	switch (attr) {
-	case GB10_ATTR_DEVICE:
+	case NV_MEMATTR_DEVICE:
 #ifdef VM_MEMATTR_DEVICE
 		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_DEVICE));
 #else
@@ -497,9 +497,9 @@ nv_arch_floor_map(vm_paddr_t pa, vm_size_t size)
 		 * mapping. */
 		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE));
 #endif
-	case GB10_ATTR_NORMAL_NC:
+	case NV_MEMATTR_NORMAL_NC:
 		return (pmap_mapdev_attr(pa, size, VM_MEMATTR_UNCACHEABLE));
-	default: /* GB10_ATTR_INVALID */
+	default: /* NV_MEMATTR_INVALID */
 		return (NULL);
 	}
 }

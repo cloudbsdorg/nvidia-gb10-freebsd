@@ -11,7 +11,7 @@
  *
  * The name of a row is the chip family it covers, never a marketing name,
  * and it is the same name the driver publishes (the architecture table of
- * src/gb10-archfloor/nv_arch_floor.h): the preflight JSON and
+ * driver/core/archfloor/nv_arch_floor.h): the preflight JSON and
  * hw.nvidia.min_architecture_name carry the same spelling, so a consumer
  * compares the two as they are.  The family names are the ones the RM's own
  * header uses for the architectures (ctrl2080mc.h: "valid ARCHITECTURE_...
