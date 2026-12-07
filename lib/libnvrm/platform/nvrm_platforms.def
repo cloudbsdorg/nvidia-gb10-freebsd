@@ -1,0 +1,7 @@
+/*
+ * The host platforms built into libnvrm: one line per platform/<arch>/
+ * directory.  Adding a platform is its directory and one line here.  Included
+ * twice by nvrm_platform.c with NVRM_PLATFORM(dir) defined.
+ */
+NVRM_PLATFORM(arm64)
+NVRM_PLATFORM(amd64)

@@ -101,9 +101,10 @@ plant_accepted ordinary-identifier "$M"
 for _v in ga10xxx ga1 ga10-beta; do
 	M=$(copy_core "plant-value-$_v")
 	# no sed -i: its argument differs between BSD and GNU sed
-	sed "s/{ \"GB20x\", 0xCA6F/{ \"$_v\", 0xCA6F/" "$M/nvrm_table.c" > "$M/nvrm_table.c.new" &&
-	    mv "$M/nvrm_table.c.new" "$M/nvrm_table.c"
-	if cmp -s "$CORE/nvrm_table.c" "$M/nvrm_table.c"; then
+	_c=chips/gb20x/gb20x.c
+	sed "s/\\.name = \"GB20x\",/.name = \"$_v\",/" "$M/$_c" > "$M/$_c.new" &&
+	    mv "$M/$_c.new" "$M/$_c"
+	if cmp -s "$CORE/$_c" "$M/$_c"; then
 		bad "lint plant: the family value $_v was not planted"
 		continue
 	fi
@@ -122,7 +123,7 @@ plant_refused new-file "$M"
 
 # a mention of an exempt file does not exempt the line
 M=$(copy_core plant-exempt)
-printf 'int x = 0xcec0; /* see nvrm_table */\n' >> "$M/nvrm.c"
+printf 'int x = 0xcec0; /* see chips/gb20x */\n' >> "$M/nvrm.c"
 plant_refused exempt-mention "$M"
 
 # a Linux include is refused

@@ -22,7 +22,9 @@ for name in want:
         bad += 1
         continue
     lines, br = s["lines"], s["branches"]
-    ok = lines["percent"] == 100 and br["percent"] == 100
+    # a file with no branch (or no line) has nothing of that kind to cover
+    ok = (lines["count"] == 0 or lines["percent"] == 100) and \
+        (br["count"] == 0 or br["percent"] == 100)
     print("%-14s lines %d/%d  branches %d/%d  %s" % (
         name, lines["covered"], lines["count"], br["covered"], br["count"],
         "ok" if ok else "BELOW 100%"))

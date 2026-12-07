@@ -4,12 +4,13 @@
 #
 # lint_core.sh DIR - the core must not name a chip or a family, and nothing
 # may depend on Linux: refuses (rc 1) any hit in the core sources, the public
-# header and the build files.  The chip family table (nvrm_table.c), the fake
-# backend's data and channel model, the RM backend's header-derived
-# constants and the compute class table (QMD layout, launch sequence, the
-# fake's one program) are the data and are exempt from the chip check; the Linux check
-# covers every file but the man pages (which say the library needs no Linux
-# layer).
+# header and the build files.  The chip data (chips/<family>/ is the data: its
+# class ids are not refused, but its published family names are checked), the
+# fake backend's data and channel model and the RM header's constants
+# (nvrm_rm_sys.h) and the compute class table (QMD layout, launch sequence, the
+# fake's one program) are the data and are exempt from the chip check; the
+# Linux check covers every file but the man pages (which say the library needs
+# no Linux layer).
 #
 # A chip family is named by its chip prefix and a digit (GA10x, GH100, GB20x
 # and the rest), and the marketing name of a generation (Ampere, Blackwell,
@@ -23,7 +24,7 @@ bad=0
 # backend's profile data and channel model and its header (data), and the RM backend with its
 # NVIDIA header constants.  Every other source and header is core and is checked,
 # so a new file is covered by default.
-EXEMPT=" nvrm_table.c nvrm_fake.c nvrm_fake_chan.c nvrm_fake.h nvrm_rm.c nvrm_rm_sys.h nvrm_cs_tab.c nvrm_qmd.h nvrm_fake_kernel.h "
+EXEMPT=" nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fake_priv.h nvrm_fake_chan.c nvrm_fake.h nvrm_rm_sys.h nvrm_fake_kernel.h "
 B='[[:<:]]'
 E='[[:>:]]'
 # the marketing names of the generations: never a name of a chip or a family
@@ -41,12 +42,14 @@ for f in "$DIR"/*.c "$DIR"/*.h "$DIR"/include/nvrm/*.h; do
 		bad=1
 	fi
 done
-# The published values: the row names of the chip family table are chip
-# families, never a marketing name of a generation.  They are the values
-# nvrm-info publishes, so the naming rule applies to them as well.
-if [ -f "$DIR/nvrm_table.c" ]; then
-	for _n in $(sed -n 's/^[[:space:]]*{[[:space:]]*"\([^"]*\)".*/\1/p' \
-	    "$DIR/nvrm_table.c"); do
+# The published values: the row names of the chip family rows (chips/<family>/)
+# are chip families, never a marketing name of a generation.  They are the
+# values nvrm-info publishes, so the naming rule applies to them as well.
+for _f in "$DIR"/chips/*/*.c; do
+	[ -f "$_f" ] || continue
+	# chips/shared/ holds what several chips use (launch rows), not family rows
+	case "$_f" in */chips/shared/*) continue ;; esac
+	for _n in $(sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' "$_f"); do
 		# a chip family is the prefix of the chip and its digits, with
 		# the x of a family name: GA10x, GH100, GB20x.  Nothing else
 		# is a family name, not ga10xxx, not ga1 and not ga10-beta.
@@ -56,7 +59,7 @@ if [ -f "$DIR/nvrm_table.c" ]; then
 			bad=1
 		fi
 	done
-fi
+done
 # The table of the chip families is called that everywhere else in the
 # interface, and a core file that calls it the generation table names a
 # generation - the thing the naming rule does not allow.  The phrase is

@@ -996,7 +996,8 @@ OGKM=${OGKM:-$GB10/sources/open-gpu-kernel-modules-$TAG}
 NVRM_SRC=$SRC/lib/libnvrm
 if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 	mkdir -p "$W/nvrm"
-	(cd "$NVRM_SRC" && MAKEOBJDIR="$W/nvrm" OGKM="$OGKM" make) \
+	(cd "$NVRM_SRC" && MAKEOBJDIR="$W/nvrm" OGKM="$OGKM" \
+	    NVRM_FAKE_FIXTURES="$SRC/tests/libnvrm/fixtures/nvrm_fake_profiles.c" make) \
 	    >"$W/build-nvrm.log" 2>&1
 	rc=$?
 	expect_rc "libnvrm builds for the native provider" "$rc" 0
@@ -1044,7 +1045,7 @@ if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 	    -I"$OGKM/src/common/sdk/nvidia/inc/ctrl" \
 	    -I"$OGKM/src/nvidia/arch/nvalloc/unix/include" \
 	    -o "$W/bin/nvrm_scripted_test" "$T/nvrm_scripted_test.c" \
-	    "$SRC"/lib/libcuda/cuda_*.c "$NVRM_SRC"/*.c -lthr \
+	    "$SRC"/lib/libcuda/cuda_*.c "$NVRM_SRC"/*.c "$NVRM_SRC"/chips/*/*.c "$NVRM_SRC"/platform/*/*.c -lthr \
 	    >"$W/build-scripted.log" 2>&1
 	rc=$?
 	expect_rc "the native provider test against the scripted kernel builds" \

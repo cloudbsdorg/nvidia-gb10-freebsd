@@ -27,14 +27,67 @@ OGKM?=	${GB10_WORK:U${.CURDIR}/../../work}/sources/open-gpu-kernel-modules-${OGK
 LIB=		nvrm
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_compat.c nvrm_compute.c \
-		nvrm_cs_tab.c nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
-		nvrm_fake_mem.c nvrm_fake_sem.c nvrm_fields.c nvrm_json.c \
-		nvrm_mem.c nvrm_monitor.c nvrm_monitor_json.c nvrm_names.c \
-		nvrm_owner.c nvrm_procname.c nvrm_rm.c nvrm_rm_chan.c nvrm_rm_mem.c \
-		nvrm_rm_monitor.c nvrm_sem.c nvrm_table.c nvrm_va.c
+SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
+		nvrm_chan_state.c nvrm_chan_submit.c nvrm_chip.c \
+		nvrm_compat.c nvrm_compute.c nvrm_compute_check.c \
+		nvrm_compute_kernel.c nvrm_compute_launch.c nvrm_cs.c \
+		nvrm_event.c nvrm_fake.c nvrm_fake_chan.c \
+		nvrm_fake_chan_compute.c nvrm_fake_chan_methods.c \
+		nvrm_fake_chan_run.c nvrm_fake_mem_attr.c \
+		nvrm_fake_mem_client.c nvrm_fake_mem_ctl.c \
+		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
+		nvrm_fake_mem_share.c nvrm_fake_mem_va.c \
+		nvrm_fake_monitor.c nvrm_fake_profile.c nvrm_fake_sem.c \
+		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c \
+		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
+		nvrm_mem_gmap.c nvrm_mem_obj.c nvrm_mem_share.c \
+		nvrm_mem_va.c nvrm_monitor.c nvrm_monitor_json.c \
+		nvrm_monitor_schema.c nvrm_names.c nvrm_owner.c \
+		nvrm_platform.c nvrm_procname.c nvrm_query.c \
+		nvrm_registry.c nvrm_rm.c nvrm_rm_call.c nvrm_rm_chan.c \
+		nvrm_rm_chan_alloc.c nvrm_rm_chan_class.c \
+		nvrm_rm_chan_client.c nvrm_rm_gpu.c nvrm_rm_mem.c \
+		nvrm_rm_mem_client.c nvrm_rm_mem_cpu.c nvrm_rm_mem_obj.c \
+		nvrm_rm_mem_share.c nvrm_rm_mem_surface.c nvrm_rm_mem_va.c \
+		nvrm_rm_monitor.c nvrm_rm_open.c nvrm_rm_osinfo.c \
+		nvrm_rm_prop.c nvrm_sem_pool.c nvrm_sem_slot.c \
+		nvrm_sem_wait.c nvrm_va.c
+# The chip data is one directory per family, chips/<family>/, named once in
+# chips/nvrm_chips.def; the main source of each is chips/<family>/<family>.c.
+CHIP_DIRS!=	awk -F'[()]' '/^NVRM_CHIP\(/ { print $$2 }' ${.CURDIR:Q}/chips/nvrm_chips.def
+.for d in ${CHIP_DIRS}
+.PATH:		${.CURDIR}/chips/${d}
+SRCS+=		${d}.c
+.endfor
+# The fake backend's profiles are made-up test data, not part of the library:
+# a test build names the file that holds them (make NVRM_FAKE_FIXTURES=<file>,
+# tests/libnvrm/fixtures/nvrm_fake_profiles.c); the installed library links
+# the empty table of nvrm_fake_profile_none.c.
+.if defined(NVRM_FAKE_FIXTURES) && !empty(NVRM_FAKE_FIXTURES)
+.if make(install) || make(realinstall) || make(installincludes) || make(beforeinstall)
+.error libnvrm: NVRM_FAKE_FIXTURES names test data; an installed library carries no fake profile (build without it to install)
+.endif
+.PATH:		${NVRM_FAKE_FIXTURES:H}
+SRCS+=		${NVRM_FAKE_FIXTURES:T}
+.else
+SRCS+=		nvrm_fake_profile_none.c
+.endif
+# What differs by host CPU architecture is one directory per platform,
+# platform/<arch>/, named once in platform/nvrm_platforms.def; the source of
+# each is platform/<arch>/nvrm_platform_<arch>.c.
+PLATFORM_DIRS!=	awk -F'[()]' '/^NVRM_PLATFORM\(/ { print $$2 }' ${.CURDIR:Q}/platform/nvrm_platforms.def
+.for d in ${PLATFORM_DIRS}
+.PATH:		${.CURDIR}/platform/${d}
+SRCS+=		nvrm_platform_${d}.c
+.endfor
+# What several chips use (the launch row both Blackwell families name) is in
+# chips/shared/.
+.PATH:		${.CURDIR}/chips/shared
+SRCS+=		qmd5.c
 INCSDIR=	${INCLUDEDIR}/nvrm
-INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_version.h \
+INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_info.h \
+		include/nvrm/nvrm_device.h include/nvrm/nvrm_mem.h \
+		include/nvrm/nvrm_fields.h include/nvrm/nvrm_version.h \
 		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \
 		include/nvrm/nvrm_compute_abi.h include/nvrm/nvrm_event.h \
 		include/nvrm/nvrm_monitor.h include/nvrm/nvrm_sem.h

@@ -1,0 +1,81 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * nvrm_rm_chan_class.c - the classes the channel backend binds.
+ */
+
+#include <class/cl2080.h>
+#include <class/cla06c.h>
+
+#include <nvstatus.h>
+#include <nvtypes.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "nvrm_internal.h"
+#include "nvrm_rm_sys.h"
+#include "nvrm_rm_priv.h"
+
+#include "nvrm_rm_ops_priv.h"
+
+/*
+ * The class of a channel slot comes from the chips' data (chips/<family>/):
+ * the first chip's class for the slot that the device lists.  Nothing here
+ * names a chip.  The slot is one of NVRM_RM_CLS_*.
+ */
+uint32_t
+nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot)
+{
+	return (nvrm_chip_chan_class(slot, c->classes, c->nclasses));
+}
+
+/* The class of the channel group (one per channel). */
+uint32_t
+nvrm_rm_chan_group_class(void)
+{
+	return (KEPLER_CHANNEL_GROUP_A);
+}
+
+/* The class of the usermode object: the one the library allocates, and the
+ * one the channel backend names when a step of it fails (a chip's data). */
+uint32_t
+nvrm_rm_usermode_class(void)
+{
+	return (nvrm_chip_usermode_class());
+}
+
+/* The client's own objects for the channel backend: a subdevice of the
+ * device and the usermode object under it, where the doorbell is written.
+ * The class and the parameters are the RM backend's own. */
+int
+nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
+{
+	NV2080_ALLOC_PARAMETERS sp;
+	NV_HOPPER_USERMODE_A_PARAMS up;
+	NvU32 st;
+
+	memset(&sp, 0, sizeof(sp));
+	sp.subDeviceId = 0;
+	c->subdevice = nvrm_rm_new_handle(c->s);
+	st = nvrm_rm_alloc(c->s, c->device, &c->subdevice, NV20_SUBDEVICE_0,
+	    &sp,
+	    sizeof(sp));
+	if (st != NV_OK) {
+		c->subdevice = 0;
+		return (nvrm_rmm_status_fail(err, errlen,
+		    "the subdevice allocation", st));
+	}
+	memset(&up, 0, sizeof(up));
+	up.bBar1Mapping = NV_FALSE;
+	up.bPriv = NV_FALSE;
+	c->usermode = nvrm_rm_new_handle(c->s);
+	st = nvrm_rm_alloc(c->s, c->subdevice, &c->usermode,
+	    nvrm_rm_usermode_class(), &up, sizeof(up));
+	if (st != NV_OK) {
+		c->usermode = 0;
+		return (nvrm_rmm_status_fail(err, errlen,
+		    "the usermode object allocation", st));
+	}
+	return (NVRM_OK);
+}

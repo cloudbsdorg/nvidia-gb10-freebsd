@@ -166,21 +166,8 @@ int	nvrm_rmm_unmap_handle(nvrm_bclient *c, NvHandle h, NvP64 cookie,
 int	nvrm_rmm_status_fail(char *err, size_t errlen, const char *what,
 	    NvU32 st);
 
-/* The class slots the channel backend binds: the subchannels first, in the
- * order of the RM's own subchannel numbers, then the channel itself.  The
- * classes are the RM backend's own (nvrm_rm.c); the core names no chip. */
-enum {
-	NVRM_RM_CLS_3D = 0,
-	NVRM_RM_CLS_COMPUTE,
-	NVRM_RM_CLS_I2M,
-	NVRM_RM_CLS_2D,
-	NVRM_RM_CLS_COPY,
-	NVRM_RM_CLS_GPFIFO,
-	NVRM_RM_CLS__COUNT
-};
-
-/* The class of a slot: the first of its candidates the device lists, or 0
- * when the device lists none of them. */
+/* The class of a slot: the first of the chips' classes for it that the device
+ * lists, or 0 when the device lists none of them. */
 uint32_t nvrm_rm_chan_class(const nvrm_bclient *c, unsigned slot);
 
 /* The class of the channel group (one per channel). */

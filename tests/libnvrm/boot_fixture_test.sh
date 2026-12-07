@@ -73,16 +73,30 @@ if grep -q '"family":{"available":true,"value":"blackwell-b"' "$DATA/nvrm-info.a
 else
 	bad "the derived fixture no longer carries the family value of the capture"
 fi
-_mk_norm=$(python3 -I - "$DATA" "$REPO/lib/libnvrm/nvrm_table.c" "$W/normalized.json" <<'PYEOF'
-import json, re, sys
-data, table, out = sys.argv[1], sys.argv[2], sys.argv[3]
+# the classes of the rows are named by NVIDIA's class headers (the pinned open-gpu-kernel-modules
+# tree of the work directory, or NVRM_SDK_CLASSES)
+_tag=$(awk '$1 == "ogkm_tag" { print $2 }' "$REPO/SOURCES")
+SDKCLS=${NVRM_SDK_CLASSES:-${GB10_WORK:-$REPO/work}/sources/open-gpu-kernel-modules-$_tag/src/common/sdk/nvidia/inc/class}
+_mk_norm=$(python3 -I - "$DATA" "$REPO/lib/libnvrm" "$SDKCLS" "$W/normalized.json" <<'PYEOF'
+import json, os, re, sys
+data, libdir, sdk, out = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 doc = json.load(open(data + "/nvrm-info.json"))
 gpu = doc["devices"][0]["gpu"]
+classes = {}
+for h in os.listdir(sdk):
+    for line in open(os.path.join(sdk, h), errors="replace"):
+        m = re.match(r"#define\s+([A-Z0-9_]+)\s+\(?(0x[0-9A-Fa-f]+)\)?\s*$", line)
+        if m:
+            classes.setdefault(m.group(1), int(m.group(2), 16))
+# the chips as chips/nvrm_chips.def lists them, newest first, and the family rows of each
+chips = re.findall(r"^NVRM_CHIP\((\w+)\)", open(libdir + "/chips/nvrm_chips.def").read(), re.M)
 rows = []
-for line in open(table):
-    m = re.match(r'\s*\{\s*"([^"]*)",\s*(0x[0-9A-Fa-f]+),\s*(0x[0-9A-Fa-f]+),', line)
-    if m:
-        rows.append((m.group(1), int(m.group(2), 16), int(m.group(3), 16)))
+for chip in chips:
+    text = open("%s/chips/%s/%s.c" % (libdir, chip, chip)).read()
+    for name, body in re.findall(r'\{\s*\.name = "([^"]*)",(.*?)\n\t\},', text, re.S):
+        gpfifo = re.search(r"\.cls_gpfifo = (\w+)", body)
+        compute = re.search(r"\.cls_compute = (\w+)", body)
+        rows.append((name, classes[gpfifo.group(1)], classes[compute.group(1)]))
 family = None
 for name, gpfifo, compute in rows:      # newest first: the first match wins
     if gpfifo == gpu["cls_gpfifo"]["value"] and compute == gpu["cls_compute"]["value"]:

@@ -5,7 +5,7 @@
  * nvrm_cs.h - the compute classes the launch path knows: one row per
  * family of classes that share a QMD layout and a launch sequence.  The
  * core (nvrm_compute.c) names no chip: everything that depends on the class
- * is behind a row of the table in nvrm_cs_tab.c, the way the channel's
+ * is behind a row the chips name (chips/shared/qmd5.c), the way the channel's
  * classes are in the RM backend.  Not installed.
  */
 #ifndef _NVRM_CS_H_

@@ -64,6 +64,39 @@ if [ ! -f "$SYSDIR/sys/param.h" ]; then
 	exit 1
 fi
 
+# libfiles DIR: the library's files under DIR, one path per line: its C files and
+# headers, in any subdirectory (the sources sit in chips/<family>/ and platform/<arch>/),
+# but not the public headers, the tools or the nvrm-info source.  The exclusions are relative
+# to DIR, so a DIR that has a tool component in its own path is not emptied.
+# libsrc DIR: the C files.  libcopy FROM TO: the whole library directory, tree and all, for
+# the mutants (a source includes its headers by relative path).  libfind DIR FILE: the path
+# of FILE under DIR, FILE being a path under DIR (it has a /) or a basename that exactly one
+# file has; rc 1 when there is none, rc 2 when several have it.
+libfiles() {
+	(cd "$1" && find . \( -name '*.c' -o -name '*.h' \) -not -path './include/*' \
+	    -not -path './tool/*' -not -path './nvrm-info/*' -not -path './gpu-smi/*' \
+	    -not -name nvrm-info.c | sort | sed "s|^\./|$1/|")
+}
+libsrc() {
+	libfiles "$1" | grep '\.c$' | grep -v '/nvrm_fake_profile_none\.c$'
+	printf '%s\n' "$T/fixtures/nvrm_fake_profiles.c"
+}
+libcopy() {
+	cp -R "$1/." "$2/" || return 1
+}
+libfind() {
+	case "$2" in
+	*/*) [ -f "$1/$2" ] && { printf '%s\n' "$1/$2"; return 0; }; return 1 ;;
+	esac
+	_hits=$(libfiles "$1" | awk -v want="/$2" '{ n = length($0) - length(want) + 1; if (n > 0 && substr($0, n) == want) print }')
+	case "$_hits" in
+	'') return 1 ;;
+	*"
+"*) return 2 ;;
+	esac
+	printf '%s\n' "$_hits"
+}
+
 # ---- fresh copy ----------------------------------------------------------
 SRC=$W/src
 mkdir -p "$SRC"
@@ -85,7 +118,7 @@ expect_rc "base ld is LLD" $rc 0
 # ---- build ---------------------------------------------------------------
 O=$W/obj
 mkdir -p "$O/lib" "$O/info"
-(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM make >"$W/build-lib.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/lib OGKM=$OGKM NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make >"$W/build-lib.log" 2>&1)
 rc=$?
 expect_rc "libnvrm builds (WARNS=3 -Werror)" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make >"$W/build-info.log" 2>&1)
@@ -95,6 +128,52 @@ expect_rc "nvrm-info builds, schema matches the library (drift check)" $rc 0
 readelf -p .comment "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q 'Linker: LLD'
 rc=$?
 expect_rc "libnvrm.so.1 was linked by LLD" $rc 0
+# The made-up fake profiles are test data: the build above links them from
+# tests/libnvrm/fixtures/, the build the install step uses does not, and the library
+# of that build holds none of their names, devices or ids.
+mkdir -p "$O/shipped"
+(cd "$L" && MAKEOBJDIR=$O/shipped OGKM=$OGKM make >"$W/build-shipped.log" 2>&1)
+rc=$?
+expect_rc "libnvrm builds without the fake profiles (the installed library)" $rc 0
+strings -a -n 3 "$O/shipped/libnvrm.so.1" >"$W/shipped.strings"
+nm "$O/shipped/libnvrm.so.1" >"$W/shipped.nm" 2>&1
+_names=$(sed -n 's/^[[:space:]]*\.name = "\([a-z0-9]*\)",.*/\1/p' "$T/fixtures/nvrm_fake_profiles.c")
+_n=$(printf '%s\n' $_names | wc -l | tr -d ' ')
+[ "$_n" -ge 7 ]
+rc=$?
+expect_rc "the fixture names the fake profiles ($_n found)" $rc 0
+_hit=0
+# a profile name that is also an ordinary string of the library ("unknown") is not a leak
+for _w in $_names; do
+	grep -qF "\"$_w\"" "$L"/*.c && continue
+	grep -Fxq "$_w" "$W/shipped.strings" && _hit=$((_hit + 1))
+done
+expect_rc "the installed library holds no fake profile name" $_hit 0
+sed -n 's/^[[:space:]]*\.\(device_name\|uuid\|vbios\) = "\(.*\)",.*/\2/p' "$T/fixtures/nvrm_fake_profiles.c" | sort -u >"$W/fixture.values"
+_hit=0
+while read -r _v; do grep -Fq "$_v" "$W/shipped.strings" && _hit=$((_hit + 1)); done <"$W/fixture.values"
+expect_rc "the installed library holds no fake device name, uuid or vbios" $_hit 0
+grep -qE ' [a-zA-Z] (mon_|classes_|profiles$)' "$W/shipped.nm"
+rc=$?
+expect_rc "the installed library has no profile table symbol" $rc 1
+LD_LIBRARY_PATH=$O/shipped NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete "$O/info/nvrm-info" >"$W/shipped.out" 2>&1
+rc=$?
+expect_rc "the installed library refuses a fake profile name" $rc 1
+grep -q 'unknown profile "discrete"' "$W/shipped.out"
+rc=$?
+expect_rc "the refusal names the profile" $rc 0
+LD_LIBRARY_PATH=$O/shipped NVRM_BACKEND=fake "$O/info/nvrm-info" --json >"$W/shipped.json" 2>&1
+rc=$?
+expect_rc "the fake backend of the installed library lists no GPU" $rc 0
+grep -q '"devices":\[\]\|"device_count":0' "$W/shipped.json"
+rc=$?
+expect_rc "the listing of the installed library says zero devices" $rc 0
+(cd "$L" && MAKEOBJDIR=$W/mo-fixinst NVRM_FAKE_FIXTURES=$T/fixtures/nvrm_fake_profiles.c make install DESTDIR=$W/fixinst >"$W/fixinst.log" 2>&1)
+rc=$?
+expect_rc "an install with the fake profiles named is refused" $rc 1
+grep -q 'carries no fake profile' "$W/fixinst.log"
+rc=$?
+expect_rc "the refusal says why" $rc 0
 INFO=$O/info/nvrm-info
 export LD_LIBRARY_PATH=$O/lib
 SCHEMA=$L/schema/nvrm-info-2.schema.json
@@ -116,8 +195,8 @@ rc=$?
 expect_rc "drift mutant: the build fails with 'schema drift'" $rc 0
 
 # ---- unit tests with coverage ---------------------------------------------
-CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
-LIBSRC="$L/nvrm.c $L/nvrm_cap.c $L/nvrm_fake.c $L/nvrm_fields.c $L/nvrm_json.c $L/nvrm_names.c $L/nvrm_table.c $L/nvrm_rm.c $L/nvrm_va.c $L/nvrm_mem.c $L/nvrm_owner.c $L/nvrm_fake_mem.c $L/nvrm_rm_mem.c $L/nvrm_rm_chan.c $L/nvrm_chan.c $L/nvrm_fake_chan.c $L/nvrm_compute.c $L/nvrm_cs_tab.c $L/nvrm_monitor.c $L/nvrm_monitor_json.c $L/nvrm_rm_monitor.c $L/nvrm_procname.c $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c"
+CINC="-pthread -I$L -I$L/include -I$L/../cuda-native/fatbin -I$T -I$T/fixtures -std=gnu11 -Wall -Wextra -Wno-unused-parameter -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include"
+LIBSRC=$(libsrc "$L")
 mkdir -p "$W/cov"
 cc $CINC -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/core_test" "$T/core_test.c" $LIBSRC >"$W/cc1.log" 2>&1
 rc=$?
@@ -128,6 +207,9 @@ expect_rc "rm_test compiles" $rc 0
 cc $CINC -o "$W/cov/cap_test" "$T/cap_test.c" $LIBSRC >"$W/cc3.log" 2>&1
 rc=$?
 expect_rc "cap_test compiles" $rc 0
+cc $CINC -o "$W/cov/chip_test" "$T/chip_test.c" "$T/fixtures/chip_fixture.c" $LIBSRC >"$W/cc-chip.log" 2>&1
+rc=$?
+expect_rc "chip_test compiles" $rc 0
 cc $CINC -o "$W/cov/version_test" "$T/version_test.c" >"$W/cc-version.log" 2>&1
 rc=$?
 expect_rc "version_test compiles" $rc 0
@@ -141,6 +223,12 @@ expect_rc "version header compiles alone for the kernel" $rc 0
 printf '%s\n' '#include <nvrm/nvrm_version.h>' | cc -I"$L/include" -fsyntax-only -x c - >"$W/cc-version-user.log" 2>&1
 rc=$?
 expect_rc "version header compiles alone for user space" $rc 0
+# each public header compiles alone: nvrm.h is the umbrella, not the only way in
+for _h in nvrm_info nvrm_device nvrm_mem nvrm_fields; do
+	echo "#include <nvrm/$_h.h>" | cc -std=gnu11 -Wall -Wextra -Werror -I"$L/include" -fsyntax-only -x c - >"$W/hdr-$_h.log" 2>&1
+	rc=$?
+	expect_rc "public header $_h.h compiles alone" $rc 0
+done
 
 # NVRM_1.0 callers: dlvsym on the built library; the 1.0 symbols return only
 # the 1.0 rows, in 1.0 order (security: no row of a kind 1.0 does not know)
@@ -154,8 +242,8 @@ expect_rc "NVRM_1.0 field table: dlvsym returns the 1.0 rows in 1.0 order, no ve
 M=$W/mut-compat
 [ -n "$W" ] && rm -rf "$M" "$W/mo-compat"
 mkdir -p "$M" && cp -R "$SRC/lib" "$M/lib" && cp "$SRC/SOURCES" "$M/SOURCES"
-sed -i '' 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	35/' "$M/lib/libnvrm/nvrm_internal.h"
-grep -q 'NFIELDS_1_0	35' "$M/lib/libnvrm/nvrm_internal.h"
+sed -i '' 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	35/' "$M/lib/libnvrm/nvrm_support.h"
+grep -q 'NFIELDS_1_0	35' "$M/lib/libnvrm/nvrm_support.h"
 rc=$?
 expect_rc "compat mutant: the edit is in place" $rc 0
 mkdir -p "$W/mo-compat"
@@ -185,6 +273,9 @@ expect_rc "rm_test (RM backend against the scripted kernel)" $rc 0
 (cd "$W/cov" && ./cap_test)
 rc=$?
 expect_rc "cap_test (works in Capsicum capability mode, fake, rm and memory)" $rc 0
+(cd "$W/cov" && ./chip_test)
+rc=$?
+expect_rc "chip_test (the chip registry with made-up chips: order, lookups, refusals, bounds)" $rc 0
 (cd "$W/cov" && ./version_test)
 rc=$?
 expect_rc "version_test (parser, banner finder and formatter)" $rc 0
@@ -336,14 +427,13 @@ rc=$?
 expect_rc "text schema version equals versions.schema.string" $rc 0
 MD=$W/mutsrc.schema-text-source
 mkdir -p "$MD"
-cp "$L"/*.c "$L"/*.h "$MD"/
-cp -R "$L/include" "$MD/include"
+libcopy "$L" "$MD"
 cp "$L/nvrm-info/nvrm-info.c" "$MD/nvrm-info.c"
 sed -i '' 's/text_version(nvrm_schema_version());/printf("0.0");/' "$MD/nvrm-info.c"
 if cmp -s "$MD/nvrm-info.c" "$L/nvrm-info/nvrm-info.c"; then
 	bad "mutant schema-text-source: the edit did not apply"
 else
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
+	MUTSRC=$(libsrc "$MD")
 	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/tool" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT "-DNVRM_INFO_SOURCE=\"$MD/nvrm-info.c\"" -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/info_test.c" $MUTSRC "$L/tool/nvrm_tool.c" >"$MD/cc.log" 2>&1
 	rc=$?
 	if [ $rc -ne 0 ]; then
@@ -373,35 +463,35 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 # limit of a spare, the fake GPU's identity, the RM system call table), so
 # their gate counts the discovery tests and the memory tests together.
 (cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw)
-GATED="nvrm.c nvrm_cap.c nvrm_fake.c nvrm_fields.c nvrm_json.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c"
+GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c nvrm_monitor_schema.c"
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm.c nvrm_rm_monitor.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
 (cd "$W/cov" && llvm-profdata merge -o mem.profdata mem.*.profraw && llvm-profdata merge -o rmmem.profdata rmmem.*.profraw)
-(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem.c nvrm_owner.c nvrm_fake_mem.c)
+(cd "$W/cov" && llvm-cov export -object ./mem_test -instr-profile=mem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_va.c nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c nvrm_owner.c nvrm_fake_mem_ctl.c nvrm_fake_mem_dev.c nvrm_fake_mem_client.c nvrm_fake_mem_va.c nvrm_fake_mem_obj.c nvrm_fake_mem_share.c nvrm_fake_mem_attr.c nvrm_fake_mem_gpu.c)
 rc=$?
 expect_rc "memory core, VA allocator and fake memory model: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem.c nvrm_rm_chan.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_mem_test -instr-profile=rmmem.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_mem_client.c nvrm_rm_mem_va.c nvrm_rm_mem_surface.c nvrm_rm_mem_obj.c nvrm_rm_mem_cpu.c nvrm_rm_mem_share.c nvrm_rm_mem.c nvrm_rm_chan_client.c nvrm_rm_chan_alloc.c nvrm_rm_chan.c)
 rc=$?
 expect_rc "RM memory backend and RM channel backend: 100% line and branch coverage by the scripted kernel" $rc 0
-(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan.c nvrm_fake_chan.c nvrm_compute.c nvrm_cs_tab.c)
+(cd "$W/cov" && llvm-profdata merge -o chan.profdata chan.*.profraw && llvm-cov export -object ./chan_test -object ./compute_test -instr-profile=chan.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_chan_state.c nvrm_chan_create.c nvrm_chan_submit.c nvrm_chan.c nvrm_fake_chan.c nvrm_fake_chan_methods.c nvrm_fake_chan_compute.c nvrm_fake_chan_run.c nvrm_compute_check.c nvrm_compute.c nvrm_compute_launch.c nvrm_compute_kernel.c nvrm_cs.c qmd5.c)
 rc=$?
 expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute launch path: 100% line and branch coverage" $rc 0
 # the semaphore gate counts sem_test alone: the other tests must not hide a gap
-(cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem.c nvrm_event.c nvrm_fake_sem.c)
+(cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem_pool.c $L/nvrm_sem_slot.c $L/nvrm_sem_wait.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem_pool.c nvrm_sem_slot.c nvrm_sem_wait.c nvrm_event.c nvrm_fake_sem.c)
 rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
-(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem.c >"$W/mplant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/mplant.out"; then ok "coverage gate plant: skipping the release tests fails the memory gate"; else bad "coverage gate plant (memory): not the gate's verdict (rc=$rc)"; fi
 
 # gate plant: a skipped test group must drop coverage and fail the gate
-(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm.c >"$W/plant.out" 2>&1)
+(cd "$W/cov" && NVRM_TEST_SKIP=decorators LLVM_PROFILE_FILE=skip.%m.profraw ./core_test >/dev/null && llvm-profdata merge -o skip.profdata skip.*.profraw && llvm-cov export -object ./core_test -instr-profile=skip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_registry.c nvrm_query.c nvrm_family.c nvrm.c >"$W/plant.out" 2>&1)
 rc=$?
 if [ $rc -eq 1 ] && grep -q 'BELOW 100%' "$W/plant.out"; then ok "coverage gate plant: skipping the decorator tests fails the gate (BELOW 100%)"; else bad "coverage gate plant: not the gate's verdict (rc=$rc): $(cat "$W/plant.out")"; fi
 
@@ -422,235 +512,254 @@ if [ $rc -eq 0 ] && tail -2 "$W/core-skipboot.out" | head -1 | grep -Eq '^subset
 # ---- source mutants: a wrong core must make a test fail ----------------------
 mutant() {	# mutant NAME FILE SED-EXPR TEST(core_test|rm_test|version_test)
 	MD=$W/mutsrc.$1
-	rm -rf "$MD"; mkdir -p "$MD"; cp "$L"/*.c "$L"/*.h "$MD"/; cp -R "$L/include" "$MD/include"
-	sed -i '' "$3" "$MD/$2"
-	if cmp -s "$MD/$2" "$L/$2"; then bad "mutant $1: the edit did not apply"; return; fi
-	MUTSRC="$MD/nvrm.c $MD/nvrm_cap.c $MD/nvrm_fake.c $MD/nvrm_fields.c $MD/nvrm_json.c $MD/nvrm_names.c $MD/nvrm_table.c $MD/nvrm_rm.c $MD/nvrm_va.c $MD/nvrm_mem.c $MD/nvrm_owner.c $MD/nvrm_fake_mem.c $MD/nvrm_rm_mem.c $MD/nvrm_rm_chan.c $MD/nvrm_chan.c $MD/nvrm_fake_chan.c $MD/nvrm_compute.c $MD/nvrm_cs_tab.c $MD/nvrm_monitor.c $MD/nvrm_monitor_json.c $MD/nvrm_rm_monitor.c $MD/nvrm_procname.c $MD/nvrm_sem.c $MD/nvrm_event.c $MD/nvrm_fake_sem.c"
+	rm -rf "$MD"; mkdir -p "$MD"; libcopy "$L" "$MD" || { bad "mutant $1: the library copy failed"; return; }
+	# FILE: a path under the library or a unique basename; several joined by + (the edit
+	# is made in each, and has to change each)
+	for _f in $(printf '%s' "$2" | tr + ' '); do
+		_p=$(libfind "$MD" "$_f"); _rc=$?
+		case $_rc in
+		1) bad "mutant $1: no file $_f in the library"; return ;;
+		2) bad "mutant $1: several files are called $_f: name the path"; return ;;
+		esac
+		cp "$_p" "$_p.orig"
+		sed -i '' "$3" "$_p"
+		if cmp -s "$_p" "$_p.orig"; then bad "mutant $1: the edit did not apply to $_f"; return; fi
+	done
+	MUTSRC=$(libsrc "$MD")
 	if [ "$4" = version_test ]; then MUTSRC=; fi
-	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
+	if [ "$4" = chip_test ]; then MUTSRC="$MUTSRC $T/fixtures/chip_fixture.c"; fi
+	cc -pthread -I"$MD" -I"$MD/include" -I"$T" -I"$T/fixtures" -I"$L/../cuda-native/fatbin" -std=gnu11 -w -DNVRM_FAULT_INJECT -I$OGKM/src/common/sdk/nvidia/inc -I$OGKM/src/common/sdk/nvidia/inc/ctrl -I$OGKM/src/nvidia/arch/nvalloc/unix/include -o "$MD/t" "$T/$4.c" $MUTSRC >"$MD/cc.log" 2>&1 || { bad "mutant $1: does not compile"; return; }
 	# a mutant that hangs the test is killed too: the deadline ends it
 	timeout 300 "$MD/t" >/dev/null 2>&1
 	if [ $? -ne 0 ]; then ok "mutant killed: $1"; else bad "mutant SURVIVED: $1"; fi
 }
 mutant dup-appended-row nvrm_fields.c 's/F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/&	F("versions", gsp_firmware, NVRM_K_VERSION, "GSP firmware version"),/' core_test
-mutant nfields-1-0-low nvrm_internal.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
-mutant sm-shift nvrm.c 's/>>= 8;/>>= 7;/' core_test
-mutant sm-mask nvrm.c 's/&= 0xff;/\&= 0x7f;/' core_test
-mutant compute-table-minor nvrm_table.c 's/{ 0x1b0, 0x06, 12, 0 }/{ 0x1b0, 0x06, 12, 1 }/' core_test
-mutant compute-raw-fallback nvrm.c 's/unavail(&info->compute_capability_minor, reason, NVRM_S_DERIVED);/if (reason == NVRM_R_FAMILY_UNKNOWN) { avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else unavail(\&info->compute_capability_minor, reason, NVRM_S_DERIVED);/' core_test
+mutant nfields-1-0-low nvrm_support.h 's/^#define NVRM_NFIELDS_1_0.*/#define NVRM_NFIELDS_1_0	29/' core_test
+mutant sm-shift nvrm_query.c 's/>>= 8;/>>= 7;/' core_test
+mutant sm-mask nvrm_query.c 's/&= 0xff;/\&= 0x7f;/' core_test
+mutant compute-table-minor gb20x.c 's/COMPUTE(GB200, GB206, 12, 0)/COMPUTE(GB200, GB206, 12, 1)/' core_test
+mutant compute-raw-fallback nvrm_query.c 's/nvrm_core_unavail(&info->compute_capability_minor, reason,/if (reason == NVRM_R_FAMILY_UNKNOWN) { nvrm_core_avail(\&info->compute_capability_major, raw_sm.value >> 8, NVRM_S_DERIVED); nvrm_core_avail(\&info->compute_capability_minor, raw_sm.value \& 0xff, NVRM_S_DERIVED); } else nvrm_core_unavail(\&info->compute_capability_minor, reason,/' core_test
 mutant version-overflow include/nvrm/nvrm_version.h 's/value > (UINT32_MAX - (uint32_t)d) \/ base/0/' version_test
 mutant version-width include/nvrm/nvrm_version.h 's/out->width\[out->nparts\] = (uint8_t)width/out->width[out->nparts] = 1/' version_test
 mutant version-suffix include/nvrm/nvrm_version.h 's/if (\*p == .-. || \*p == .+.) {/if (0) {/' version_test
 mutant version-banner-parts include/nvrm/nvrm_version.h 's/out->nparts >= 2/out->nparts >= 1/' version_test
 mutant version-long-input include/nvrm/nvrm_version.h 's/if (s\[i\] != .\\0. || (base != 10/if (0 || (base != 10/' version_test
-mutant vbios-byte-order nvrm_rm.c 's/(revision >> 24) & 0xff/revision \& 0xff/' rm_test
-mutant vbios-base10 nvrm.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
-mutant gsp-bvalid nvrm_rm.c 's/if (!gsp.bValid)/if (0)/' rm_test
-mutant vram-scale nvrm.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
-mutant chip-id nvrm.c 's/info->architecture.value +/info->architecture.value |/' core_test
-mutant sm-count nvrm.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
-mutant tpc-popcount nvrm.c 's/tpcs += __builtin_popcountll(tpc_mask)/tpcs += 1/' core_test
-mutant family-order nvrm.c 's/if (gpfifo \&\& compute)/if (gpfifo || compute)/' core_test
-mutant page-cap nvrm.c 's/fam->page_sizes\[i\] <= info->max_page_size.value/fam->page_sizes[i] >= info->max_page_size.value/' core_test
-mutant decorator-source nvrm.c 's/d->caps\[i\].value != 0, NVRM_S_BOARD/d->caps[i].value != 0, NVRM_S_RM/' core_test
-mutant decorator-vendor nvrm.c 's/d->subsystem_vendor != info->pci_subsystem_vendor.value ||/0 ||/' core_test
-mutant unavail-value nvrm.c 's/f->value = 0;/f->value = 1;/' core_test
-mutant unavail-reason nvrm.c 's/f->reason = reason;/f->reason = 0;/' core_test
+mutant vbios-byte-order nvrm_rm_ops_priv.h 's/BIOS_REV_BYTE_BITS \* (BIOS_REV_BYTES - 1 - n)/BIOS_REV_BYTE_BITS * n/' rm_test
+mutant vbios-base10 nvrm_family.c 's/NVRM_SP_VBIOS, 16/NVRM_SP_VBIOS, 10/' core_test
+mutant gsp-bvalid nvrm_rm_prop.c 's/if (!gsp.bValid)/if (0)/' rm_test
+mutant vram-scale nvrm_family.c 's/NVRM_P_VRAM_KB, 0, 1024)/NVRM_P_VRAM_KB, 0, 1000)/' core_test
+mutant chip-id nvrm_query.c 's/info->architecture.value +/info->architecture.value |/' core_test
+mutant sm-count nvrm_query.c 's/tpcs \* per_tpc/tpcs + per_tpc/' core_test
+mutant tpc-popcount nvrm_query.c 's/tpcs += __builtin_popcountll(tpc_mask)/tpcs += 1/' core_test
+mutant family-order nvrm_family.c 's/if (gpfifo \&\& compute)/if (gpfifo || compute)/' core_test
+mutant page-cap nvrm_family.c 's/fam->page_sizes\[i\] <= info->max_page_size.value/fam->page_sizes[i] >= info->max_page_size.value/' core_test
+mutant decorator-source nvrm_family.c 's/d->caps\[i\].value != 0, NVRM_S_BOARD/d->caps[i].value != 0, NVRM_S_RM/' core_test
+mutant decorator-vendor nvrm_family.c 's/d->subsystem_vendor != info->pci_subsystem_vendor.value ||/0 ||/' core_test
+mutant unavail-value nvrm_query.c 's/f->value = 0;/f->value = 1;/' core_test
+mutant unavail-reason nvrm_query.c 's/f->reason = reason;/f->reason = 0;/' core_test
 mutant issetugid nvrm.c 's/if (!tainted)/if (1)/' core_test
 mutant json-available nvrm_json.c 's/"available\\":true,\\"value\\":%ju/"available\\":false,\\"value\\":%ju/' core_test
+mutant chip-order nvrm_chip.c 's/chips\[nchips++\] = extras\[i - 1\];/chips[nchips++] = extras[nextras - i];/' chip_test
+mutant chip-empty-group nvrm_chip.c 's/if (a->count == 0 || a->architecture != architecture)/if (a->architecture != architecture)/' chip_test
+mutant chip-rows-overflow nvrm_chip.c 's/chip->nfamilies > NVRM_CHIP_FAMILIES_MAX - nfamily_rows/nfamily_rows + chip->nfamilies > NVRM_CHIP_FAMILIES_MAX/' chip_test
+mutant chip-same-arch nvrm_chip.c 's/chips\[i\]->chipset.count != 0 \&\&/0 \&\&/' chip_test
+mutant chip-null nvrm_chip.c 's/if (chip == NULL || /if (/' chip_test
 mutant cap-rights nvrm_cap.c 's/CAP_IOCTL, CAP_EVENT/CAP_IOCTL, CAP_EVENT, CAP_MMAP_RW/' cap_test
-mutant rm-subsys nvrm_rm.c 's/b.pciSubSystemId \& 0xffff;/b.pciSubSystemId >> 16;/' rm_test
-mutant rm-bar1 nvrm_rm.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test
-mutant rm-strict nvrm_rm.c 's/NV_RM_API_VERSION_CMD_STRICT/NV_RM_API_VERSION_CMD_RELAXED/' rm_test
+mutant rm-subsys nvrm_rm_prop.c 's/pci_id_low(b.pciSubSystemId)/pci_id_high(b.pciSubSystemId)/' rm_test
+mutant rm-bar1 nvrm_rm_prop.c 's/NV2080_CTRL_FB_INFO_INDEX_BAR1_SIZE/NV2080_CTRL_FB_INFO_INDEX_RAM_SIZE/' rm_test
+mutant rm-strict nvrm_rm_open.c 's/NV_RM_API_VERSION_CMD_STRICT/NV_RM_API_VERSION_CMD_RELAXED/' rm_test
 mutant rm-order nvrm_rm_priv.h 's/NV_ESC_CHECK_VERSION_STR, \\/NV_ESC_CARD_INFO, \\/' rm_test
-mutant rm-device nvrm_rm.c 's/rm_alloc(be, g->device, \&g->subdevice/rm_alloc(be, be->client, \&g->subdevice/' rm_test
-mutant rm-reply nvrm_rm.c 's/v.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED/0/' rm_test
-mutant rm-pci-check nvrm_rm.c 's/(b.pciDeviceId \& 0xffff) != g->card.pci_info.vendor_id/0/' rm_test
+mutant rm-device nvrm_rm_gpu.c 's/rm_alloc(be, g->device, \&g->subdevice/rm_alloc(be, be->client, \&g->subdevice/' rm_test
+mutant rm-reply nvrm_rm_osinfo.c+nvrm_rm_open.c 's/v.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED/0/' rm_test
+mutant rm-pci-check nvrm_rm_prop.c 's/pci_id_low(b.pciDeviceId) != g->card.pci_info.vendor_id/0/' rm_test
 mutant rm-classes-max nvrm_rm.c 's/lim = max < /lim = 1000 < /' rm_test
 # the class list of the device: a list of 64 cut the channel's class, and
 # an RM that claims more classes than the control holds must be refused
 mutant rm-classes-cap nvrm_rm_priv.h 's/classes\[NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE\]/classes[64]/' rm_mem_test
 mutant rm-classes-over nvrm_rm.c 's/if (c.numClasses > NV0080_CTRL_GPU_CLASSLIST_MAX_SIZE)/if (0)/' rm_test
-mutant rm-classes-chan-over nvrm_rm_chan.c 's/if (p.numClasses > nitems(c->classes))/if (0)/' rm_mem_test
+mutant rm-classes-chan-over nvrm_rm_chan_client.c 's/if (p.numClasses > nitems(c->classes))/if (0)/' rm_mem_test
 mutant json-comma nvrm_json.c 's/k++ != 0 ? "," : ""/i != 0 ? "," : ""/' core_test
-mutant decorator-bound nvrm.c 's/if ((unsigned)d->caps\[i\].index >= NVRM_NCAPS)/if (0)/' core_test
+mutant decorator-bound nvrm_family.c 's/if ((unsigned)d->caps\[i\].index >= NVRM_NCAPS)/if (0)/' core_test
 mutant refresh-status nvrm.c 's/NVRM_E_IO : NVRM_OK/NVRM_OK : NVRM_OK/' core_test
 mutant rm-least-privilege nvrm_rm.c 's/if (!allow_alloc)/if (0)/' cap_test
 mutant opts-default nvrm.c 's/(opts->flags \& NVRM_ENUM_ALLOW_ALLOC) != 0);/1);/' cap_test
 mutant opts-null nvrm.c 's/rc = ops->limit(ctx->be, opts != NULL \&\&$/rc = ops->limit(ctx->be, 1 ||/' cap_test
-mutant struct-member include/nvrm/nvrm.h 's/nvrm_u64	vram_size, bar1_size/nvrm_u64	l2_size, vram_size, bar1_size/' core_test
+mutant struct-member include/nvrm/nvrm_info.h 's/nvrm_u64	vram_size, bar1_size/nvrm_u64	l2_size, vram_size, bar1_size/' core_test
 mutant fake-str-swap nvrm_fake.c '/case NVRM_SP_VBIOS:/,/break;/s/g->p->vbios/g->p->gsp_firmware/' core_test
 mutant fields-bound nvrm_fields.c 's/index < nvrm_nfields ?/1 ?/' core_test
 mutant fields-abort nvrm_fields.c 's/abort();/return (NULL);/' core_test
-mutant family-no-value nvrm.c 's/NVRM_R_FAMILY_NO_CLASS, NVRM_S_FAMILY/NVRM_R_FAMILY_UNKNOWN, NVRM_S_FAMILY/' core_test
-mutant pci-unusable nvrm_rm.c 's/return (NVRM_R_VALUE_UNUSABLE);/return (NVRM_R_RM_FAILED);/' rm_test
-mutant rm-pci-nocard nvrm_rm.c 's/if (!g->have_card)/if (0)/' rm_test
-mutant gpc-width nvrm.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
+mutant family-no-value nvrm_family.c 's/NVRM_R_FAMILY_NO_CLASS, NVRM_S_FAMILY/NVRM_R_FAMILY_UNKNOWN, NVRM_S_FAMILY/' core_test
+mutant pci-unusable nvrm_rm_osinfo.c+nvrm_rm_prop.c+nvrm_rm.c 's/return (NVRM_R_VALUE_UNUSABLE);/return (NVRM_R_RM_FAILED);/' rm_test
+mutant rm-pci-nocard nvrm_rm_prop.c 's/if (!g->have_card)/if (0)/' rm_test
+mutant gpc-width nvrm_query.c 's/(mask >> NVRM_MAX_GPCS) != 0/0/' core_test
 mutant enumerate-call-failure nvrm.c 's/if (info_has_call_failure(&ctx->dev\[i\].info))/if (0)/' core_test
-mutant rm-version-errno nvrm_rm.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
+mutant rm-version-errno nvrm_rm_open.c 's/rc != 0 \&\& errno != EINVAL/0/' rm_test
 # memory and VA: each rule has a mutant that one of the memory tests kills
-mutant owner-core nvrm_mem.c '/^nvrm_mem_alloc/,/^}/s/	rc = owner_check(cl);/	rc = NVRM_OK;/' mem_test
-mutant owner-skip-release nvrm_mem.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
-mutant owner-flag-gmap nvrm_mem.c '/^gmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
-mutant owner-flag-cpu nvrm_mem.c '/^cmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
-mutant owner-flag-va nvrm_mem.c '/^nvrm_va_release/,/^}/s/r->b, nvrm_owner_is_me(\&cl->owner)/r->b, 1/' rm_mem_test
-mutant owner-flag-close nvrm_mem.c '/^nvrm_client_close/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
-mutant rm-free-owner nvrm_rm_mem.c '/^free_object/,/^}/s/if (!owner)/if (0)/' rm_mem_test
-mutant rm-unmap-local nvrm_rm_mem.c '/^rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
+mutant owner-core nvrm_mem_obj.c '/^nvrm_mem_alloc/,/^}/s/	rc = nvrm_mem_owner_check(cl);/	rc = NVRM_OK;/' mem_test
+mutant owner-skip-release nvrm_mem_obj.c '/^nvrm_mem_free/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
+mutant owner-flag-gmap nvrm_mem_obj.c '/^nvrm_mem_gmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' mem_test
+mutant owner-flag-cpu nvrm_mem_obj.c '/^nvrm_mem_cmap_drop/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
+mutant owner-flag-va nvrm_mem_va.c '/^nvrm_va_release/,/^}/s/r->b, nvrm_owner_is_me(\&cl->owner)/r->b, 1/' rm_mem_test
+mutant owner-flag-close nvrm_mem_client.c '/^nvrm_client_close/,/^}/s/nvrm_owner_is_me(\&cl->owner)/1/' rm_mem_test
+mutant rm-free-owner nvrm_rm_mem_client.c '/^nvrm_rmm_free_object/,/^}/s/if (!owner)/if (0)/' rm_mem_test
+mutant rm-unmap-local nvrm_rm_mem_cpu.c '/^nvrm_rmm_unmap_cpu/,/^}/s/munmap(addr, m->bytes);/if (owner) munmap(addr, m->bytes);/' rm_mem_test
 mutant va-merge nvrm_va.c 's/prev->end == addr/0/' mem_test
-mutant attr-uncached nvrm_mem.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
-mutant attr-arm64 nvrm_mem.c 's/if (!host_arm64)/if (1)/' mem_test
-mutant overlap nvrm_mem.c 's/if (overlaps(cl, p->va, len))/if (0)/' mem_test
-mutant allow-map nvrm_mem.c 's/if (!cl->allow_map)/if (0)/' mem_test
-mutant busy-reserve nvrm_mem.c 's/if (r->nmaps != 0)/if (0)/' mem_test
-mutant release-retry nvrm_mem.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
-mutant release-orphan nvrm_mem.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
-mutant release-count nvrm_mem.c 's/cl->st.failed_releases++;/;/' mem_test
-mutant default-page nvrm_mem.c 's/return (65536);/return (MIN_PAGE);/' mem_test
-mutant device-width nvrm_mem.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
-mutant size-zero nvrm_mem.c 's/return (size == 0 || size == want);/return (size == want);/' mem_test
-mutant fake-sparse nvrm_fake_mem.c 's/memset(p, 0, n);/(void)0;/' mem_test
-mutant fake-exported nvrm_fake_mem.c 's/ || !o->exported//' mem_test
-mutant fake-spare-limit nvrm_fake_mem.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
-mutant fake-host-page nvrm_fake_mem.c 's/		align = host;/		;/' mem_test
-mutant fake-obj-leak nvrm_fake_mem.c '/^fk_mem_free/,/^}/s/		obj_unref(m->o);//' mem_test
-mutant rm-unmap-status nvrm_rm_mem.c 's/	return (p.status == NV_OK ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,$/	return (1 ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,/' rm_mem_test
-mutant rm-page-writeback nvrm_rm_mem.c 's/out->page_size = got;/out->page_size = a->page_size;/' rm_mem_test
-mutant wb-default nvrm_rm_mem.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_test
-mutant rm-import-page nvrm_rm_mem.c 's/ps->bytes = p.pageSize;/ps->bytes = 0;/' rm_mem_test
-mutant rm-import-no-query nvrm_rm_mem.c 's/if (st == NV_ERR_NOT_SUPPORTED)/if (0)/' rm_mem_test
-mutant rm-import-page-known nvrm_rm_mem.c 's/if (!page_size_known(ps->bytes))/if (0)/' rm_mem_test
-mutant chan-usermode-ctl nvrm_rm_chan.c 's/desc_open(c, NVRM_DESC_MAP, &c->usermode_fd/desc_open(c, NVRM_DESC_MAP_CTL, \&c->usermode_fd/' rm_mem_test
-mutant chan-no-name nvrm_rm_chan.c 's/snprintf(err, errlen, "%s: %s", what, detail);/snprintf(err, errlen, "%s", detail);/' rm_mem_test
-mutant chan-free-label nvrm_rm_chan.c 's/snprintf(what, sizeof(what), "free %s", name);/snprintf(what, sizeof(what), "unmap %s", name);/' rm_mem_test
-mutant rm-huge-import nvrm_rm_mem.c 's/		\*ps = 2097152;/		*ps = 536870912;/' rm_mem_test
-mutant rm-coherency nvrm_rm_mem.c 's/		return (NVRM_COH_WC);/		return (NVRM_COH_CACHED);/' rm_mem_test
-mutant rm-va-end nvrm_rm_mem.c 's/va->end = vp.vaSize;/va->end = vp.vaBase + vp.vaSize;/' rm_mem_test
-mutant rm-session-map nvrm_rm_mem.c 's/(allow_map ? 0 : SESSION_CPU_MAP)/0/' rm_mem_test
-mutant rm-snoop nvrm_rm_mem.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, _ENABLE) : DRF_DEF(OS46, _FLAGS, _CACHE_SNOOP, _ENABLE));/' rm_mem_test
-mutant rm-close-sweep nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
-mutant rm-alloc-unknown-page nvrm_rm_mem.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
-mutant rm-node nvrm_rm_mem.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
-mutant fake-orphan-mark nvrm_fake_mem.c 's/			m->o->orphans++;/			(void)0;/' mem_test
-mutant fake-map-user nvrm_fake_mem.c 's/	return (g->wrapper == m->serial);/	return (g->o == m->o \&\& g->user == m->user);/' mem_test
-mutant fake-leak-count nvrm_fake_mem.c 's/	leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
-mutant rm-give-back nvrm_rm_mem.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
-mutant rm-writeback-text nvrm_rm_mem.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
-mutant rm-leak nvrm_rm.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
+mutant attr-uncached nvrm_mem_attr.c 's/return (NVRM_ATTR_DEVICE);$/return (NVRM_ATTR_CACHED);/' mem_test
+mutant attr-host-platform nvrm_mem_attr.c 's/return (host->vidmem_attr(wc));/return (NVRM_ATTR_WC);/' mem_test
+mutant attr-arm64-device nvrm_platform_arm64.c 's/return (NVRM_ATTR_DEVICE);/return (NVRM_ATTR_WC);/' mem_test
+mutant attr-arm64-reported nvrm_platform_arm64.c 's/if (!NVRM_HAVE(\*device_wc) || device_wc->value != 0)/if (0)/' mem_test
+mutant attr-amd64-wc nvrm_platform_amd64.c 's/return (NVRM_ATTR_WC);/return (NVRM_ATTR_DEVICE);/' mem_test
+mutant overlap nvrm_mem_gmap.c 's/if (overlaps(cl, p->va, len))/if (0)/' mem_test
+mutant allow-map nvrm_mem_cmap.c 's/if (!cl->allow_map)/if (0)/' mem_test
+mutant busy-reserve nvrm_mem_va.c 's/if (r->nmaps != 0)/if (0)/' mem_test
+mutant release-retry nvrm_mem_obj.c 's/	if (rc != NVRM_OK \&\& keep)/	if (0)/' mem_test
+mutant release-orphan nvrm_mem_obj.c 's/		g->mem = NULL;/		g->mem = g->mem;/' mem_test
+mutant release-count nvrm_mem_client.c 's/cl->st.failed_releases++;/;/' mem_test
+mutant default-page nvrm_mem_obj.c 's/return (BIG_PAGE);/return (MIN_PAGE);/' mem_test
+mutant device-width nvrm_mem_cmap.c 's/while (w > len || ((uintptr_t)p \& (w - 1)) != 0)/while (w > len)/' mem_test
+mutant size-zero nvrm_mem_priv.h 's/return (size == 0 || size == want);/return (size == want);/' mem_test
+mutant fake-sparse nvrm_fake_mem_gpu.c 's/memset(p, 0, n);/(void)0;/' mem_test
+mutant fake-exported nvrm_fake_mem_share.c 's/ || !o->exported//' mem_test
+mutant fake-spare-limit nvrm_fake_mem_client.c 's/export_spare_limit(\*fd) :/NVRM_OK :/' mem_test
+mutant fake-host-page nvrm_fake_mem_obj.c 's/		align = host;/		;/' mem_test
+mutant fake-obj-leak nvrm_fake_mem_obj.c '/^nvrm_fake_mem_free/,/^}/s/		nvrm_fake_mem_obj_unref(m->o);//' mem_test
+mutant rm-unmap-status nvrm_rm_mem_obj.c+nvrm_rm_mem_cpu.c 's/	return (p.status == NV_OK ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,$/	return (1 ? NVRM_OK : nvrm_rmm_status_fail(err, errlen,/' rm_mem_test
+mutant rm-page-writeback nvrm_rm_mem_obj.c 's/out->page_size = got;/out->page_size = a->page_size;/' rm_mem_test
+mutant wb-default nvrm_rm_mem_obj.c 's/got = ps.bytes;/got = a->page_size;/' rm_mem_test
+mutant rm-import-page nvrm_rm_mem_surface.c 's/ps->bytes = p.pageSize;/ps->bytes = 0;/' rm_mem_test
+mutant rm-import-no-query nvrm_rm_mem_surface.c 's/if (st == NV_ERR_NOT_SUPPORTED)/if (0)/' rm_mem_test
+mutant rm-import-page-known nvrm_rm_mem_surface.c 's/if (!nvrm_rmm_page_size_known(ps->bytes))/if (0)/' rm_mem_test
+mutant chan-usermode-ctl nvrm_rm_chan_client.c 's/desc_open(c, NVRM_DESC_MAP, &c->usermode_fd/desc_open(c, NVRM_DESC_MAP_CTL, \&c->usermode_fd/' rm_mem_test
+mutant chan-no-name nvrm_rm_chan_client.c 's/snprintf(err, errlen, "%s: %s", what, detail);/snprintf(err, errlen, "%s", detail);/' rm_mem_test
+mutant chan-free-label nvrm_rm_chan_client.c 's/snprintf(what, sizeof(what), "free %s", name);/snprintf(what, sizeof(what), "unmap %s", name);/' rm_mem_test
+mutant rm-huge-import nvrm_rm_mem_surface.c 's/		\*ps = 2097152;/		*ps = 536870912;/' rm_mem_test
+mutant rm-coherency nvrm_rm_mem_surface.c 's/		return (NVRM_COH_WC);/		return (NVRM_COH_CACHED);/' rm_mem_test
+mutant rm-va-end nvrm_rm_mem_client.c 's/va->end = vp.vaSize;/va->end = vp.vaBase + vp.vaSize;/' rm_mem_test
+mutant rm-session-map nvrm_rm_mem_client.c 's/(allow_map ? 0 : SESSION_CPU_MAP)/0/' rm_mem_test
+mutant rm-snoop nvrm_rm_mem_obj.c 's/_CACHE_SNOOP, _ENABLE) : 0);/_CACHE_SNOOP, _ENABLE) : DRF_DEF(OS46, _FLAGS, _CACHE_SNOOP, _ENABLE));/' rm_mem_test
+mutant rm-close-sweep nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/	free(r);//' rm_mem_test
+mutant rm-alloc-unknown-page nvrm_rm_mem_obj.c 's/	if (ps.bytes == 0) {$/	if (0) {/' rm_mem_test
+mutant rm-node nvrm_rm_mem_client.c 's/DEVICE_PATH_FMT, c->minor);/DEVICE_PATH_FMT, 0);/' rm_mem_test
+mutant fake-orphan-mark nvrm_fake_mem_obj.c 's/			m->o->orphans++;/			(void)0;/' mem_test
+mutant fake-map-user nvrm_fake_mem_obj.c 's/	return (g->wrapper == m->serial);/	return (g->o == m->o \&\& g->user == m->user);/' mem_test
+mutant fake-leak-count nvrm_fake_mem_dev.c 's/	nvrm_fake_mem_st.leaked_objects += o->orphans < o->refs;/	(void)0;/' mem_test
+mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
+mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
+mutant rm-leak nvrm_rm_gpu.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
 # merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
-mutant ad10x-copy nvrm_table.c 's/0xC997, 0xC7B5,/0xC997, 0,/' core_test
-mutant ad10x-copy-wrong nvrm_table.c 's/0xC997, 0xC7B5,/0xC997, 0xC6B5,/' core_test
-mutant unknown-gpfifo nvrm.c 's/unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-compute nvrm.c 's/unavail(&info->cls_compute, reason, NVRM_S_FAMILY);/unavail(\&info->cls_compute, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-eng3d nvrm.c 's/unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);/unavail(\&info->cls_eng3d, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-copy nvrm.c 's/unavail(&info->cls_copy, reason, NVRM_S_FAMILY);/unavail(\&info->cls_copy, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
-mutant unknown-family-reason nvrm.c 's/reason = NVRM_R_FAMILY_UNKNOWN;/reason = NVRM_R_INPUT_MISSING;/' core_test
-mutant unknown-family-name nvrm.c 's/info->family.reason = reason;/info->family.reason = NVRM_R_INPUT_MISSING;/' core_test
+mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
+mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
+mutant unknown-gpfifo nvrm_family.c 's/nvrm_core_unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-compute nvrm_family.c 's/nvrm_core_unavail(&info->cls_compute, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_compute, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-eng3d nvrm_family.c 's/nvrm_core_unavail(&info->cls_eng3d, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_eng3d, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-copy nvrm_family.c 's/nvrm_core_unavail(&info->cls_copy, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_copy, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
+mutant unknown-family-reason nvrm_query.c+nvrm_family.c 's/reason = NVRM_R_FAMILY_UNKNOWN;/reason = NVRM_R_INPUT_MISSING;/' core_test
+mutant unknown-family-name nvrm_family.c 's/info->family.reason = reason;/info->family.reason = NVRM_R_INPUT_MISSING;/' core_test
 mutant cap-name-1 nvrm_names.c 's/^	"ats",/	"ats_x",/' core_test
 mutant cap-name-6 nvrm_names.c 's/^	"os_device_wc_active",/	"os_wc",/' core_test
 mutant cap-dup-0 nvrm_names.c 's/^	"dmabuf_export",/	"ats",/' core_test
-mutant member-after-caps include/nvrm/nvrm.h 's/^	unsigned	ndecorators;/	nvrm_u64	l2_size;\
+mutant member-after-caps include/nvrm/nvrm_info.h 's/^	unsigned	ndecorators;/	nvrm_u64	l2_size;\
 	unsigned	ndecorators;/' core_test
-mutant member-after-decorators include/nvrm/nvrm.h 's/^	const char	\*decorators\[NVRM_MAX_DECORATORS\];/&\
+mutant member-after-decorators include/nvrm/nvrm_info.h 's/^	const char	\*decorators\[NVRM_MAX_DECORATORS\];/&\
 	nvrm_u64	l2_size;/' core_test
-mutant source-rm-gpu-id nvrm.c 's/\[NVRM_P_RM_GPU_ID\] = NVRM_S_RM,/[NVRM_P_RM_GPU_ID] = NVRM_S_OS,/' core_test
-mutant source-subsystem nvrm.c 's/\[NVRM_P_PCI_SUBSYSTEM_VENDOR\] = NVRM_S_RM,/[NVRM_P_PCI_SUBSYSTEM_VENDOR] = NVRM_S_OS,/' core_test
-mutant source-cap-os nvrm.c 's/\[NVRM_P_CAP_OS_DEVICE_WC\] = NVRM_S_OS,/[NVRM_P_CAP_OS_DEVICE_WC] = NVRM_S_RM,/' core_test
-mutant source-derived nvrm.c 's/info->implementation.value, NVRM_S_DERIVED);/info->implementation.value, NVRM_S_RM);/' core_test
-mutant registry-once nvrm.c '/^nvrm_backend_select/,/^}/s/pthread_once(&builtins_once, register_builtins);/if (nregistered == 0) register_builtins();/' core_test
+mutant source-rm-gpu-id nvrm_query.c 's/\[NVRM_P_RM_GPU_ID\] = NVRM_S_RM,/[NVRM_P_RM_GPU_ID] = NVRM_S_OS,/' core_test
+mutant source-subsystem nvrm_query.c 's/\[NVRM_P_PCI_SUBSYSTEM_VENDOR\] = NVRM_S_RM,/[NVRM_P_PCI_SUBSYSTEM_VENDOR] = NVRM_S_OS,/' core_test
+mutant source-cap-os nvrm_query.c 's/\[NVRM_P_CAP_OS_DEVICE_WC\] = NVRM_S_OS,/[NVRM_P_CAP_OS_DEVICE_WC] = NVRM_S_RM,/' core_test
+mutant source-derived nvrm_query.c 's/info->implementation.value, NVRM_S_DERIVED);/info->implementation.value, NVRM_S_RM);/' core_test
+mutant registry-once nvrm_registry.c '/^nvrm_backend_select/,/^}/s/pthread_once(&builtins_once, register_builtins);/if (nregistered == 0) register_builtins();/' core_test
 mutant fork-guard nvrm_owner.c 's/return (my_pid() == o->pid \&\& fork_generation == o->generation);/return (1);/' rm_test
 mutant fork-generation nvrm_owner.c 's/fork_generation++;/;/' rm_test
 mutant fork-pid-only nvrm_owner.c 's/ \&\& fork_generation == o->generation//' rm_test
 mutant fork-generation-open nvrm_owner.c 's/o->generation = fork_generation;/o->generation = fork_generation + 1;/' rm_test
-mutant fd-leak-version nvrm_rm.c '/NVRM_RM_VERSION, NVRM_RM_VERSION);/,/NVRM_E_VERSION/s/sys->close(be->fd);//' rm_test
-mutant fork-guard-gpu nvrm_rm.c 's/	if (nvrm_rm_owner(g->be)) {/	if (1) {/' rm_test
+mutant fd-leak-version nvrm_rm_open.c '/NVRM_RM_VERSION, NVRM_RM_VERSION);/,/NVRM_E_VERSION/s/SYS->close(be->fd);//' rm_test
+mutant fork-guard-gpu nvrm_rm_gpu.c 's/	if (nvrm_rm_owner(g->be)) {/	if (1) {/' rm_test
 mutant fork-guard-pid nvrm_owner.c 's/o->pid = my_pid();/o->pid = 0;/' rm_test
 mutant nogpu-error nvrm.c 's|/\* No GPU is a result, not an error: the context holds zero devices. \*/|if (rc == NVRM_OK \&\& n == 0) rc = NVRM_E_NODEV;|' core_test
 # channels: every rule has a focused mutant
-mutant chan-capacity nvrm_chan.c 's/for (run = 0; run < ch->entries - 1; run++) {/for (run = 0; run < ch->entries; run++) {/' chan_test
-mutant chan-slot-gating nvrm_chan.c 's/if (ch->slot_point\[slot\] > ch->completed) {/if (0) {/' chan_test
-mutant chan-incomplete-split nvrm_chan.c 's/unit = unit_len(e, n, pos + len);/unit = 1;/' chan_test
-mutant chan-ticket-order nvrm_chan.c 's/if (ch->q_head != \&sc->w) {/if (0) {/' chan_test
-mutant chan-queued-deadline nvrm_chan.c '/^wait_turn/,/^}/s/if (deadline_reached(deadline))/if (0)/' chan_test
-mutant chan-turn-broadcast nvrm_chan.c 's/(void)pthread_cond_broadcast(\&ch->turn);//' chan_test
-mutant chan-flush-order nvrm_chan.c 's/nvrm_barrier_normal();/ch->cl->ops->chan->gp_put(ch->b, put);/' chan_test
+mutant chan-capacity nvrm_chan_submit.c 's/for (run = 0; run < ch->entries - 1; run++) {/for (run = 0; run < ch->entries; run++) {/' chan_test
+mutant chan-slot-gating nvrm_chan_submit.c 's/if (ch->slot_point\[slot\] > ch->completed) {/if (0) {/' chan_test
+mutant chan-incomplete-split nvrm_chan_submit.c 's/unit = unit_len(e, n, pos + len);/unit = 1;/' chan_test
+mutant chan-ticket-order nvrm_chan_submit.c 's/if (ch->q_head != \&sc->w) {/if (0) {/' chan_test
+mutant chan-queued-deadline nvrm_chan_state.c '/^nvrm_chan_wait_turn/,/^}/s/if (nvrm_chan_deadline_reached(deadline))/if (0)/' chan_test
+mutant chan-turn-broadcast nvrm_chan_state.c 's/(void)pthread_cond_broadcast(\&ch->turn);//' chan_test
+mutant chan-flush-order nvrm_chan_submit.c 's/nvrm_barrier_normal();/ch->cl->ops->chan->gp_put(ch->b, put);/' chan_test
 mutant chan-release-wfi nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_SEM_PAYLOAD_64/NVRM_SEM_RELEASE | NVRM_SEM_PAYLOAD_64/' chan_test
 mutant chan-payload-64 nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_SEM_PAYLOAD_64/NVRM_SEM_RELEASE | NVRM_SEM_WFI/' chan_test
-mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = channels; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
-mutant chan-acq-geq nvrm_fake_chan.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
-mutant chan-copy-on-graphics nvrm_chan.c 's/if (ch->runlist == NVRM_RUNLIST_GRAPHICS \&\&/if (0 \&\&/' chan_test
+mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = nvrm_fake_chan_list; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
+mutant chan-acq-geq nvrm_fake_chan_methods.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
+mutant chan-copy-on-graphics nvrm_chan_create.c 's/if (ch->runlist == NVRM_RUNLIST_GRAPHICS \&\&/if (0 \&\&/' chan_test
 # review round 1: the wire encoding, the kick before a space wait, fork children,
 # the semaphore sanity check, a refused destroy, wakeups, deadlines and grants
 mutant chan-addr-lo-encoding nvrm_methods.h 's/seg\[1\] = (uint32_t)sem_va \& 0xfffffffcU;/seg[1] = (uint32_t)((sem_va >> 2) \& 0x3fffffffU);/' chan_test
-mutant chan-no-kick-before-wait nvrm_chan.c '/^submit_step/,/^}/s/if (ch->kick_pending) {/if (0) {/' chan_test
-mutant chan-fork-refresh nvrm_chan.c '/^refresh_all/,/^}/s/if (!nvrm_owner_is_me(\&ch->cl->owner))/if (0)/' chan_test
-mutant chan-no-sem-check nvrm_chan.c '/^sem_update/,/^}/s/if (value > ch->submitted || value < ch->completed)/if (0)/' chan_test
+mutant chan-no-kick-before-wait nvrm_chan_submit.c '/^submit_step/,/^}/s/if (ch->kick_pending) {/if (0) {/' chan_test
+mutant chan-fork-refresh nvrm_chan_state.c '/^nvrm_chan_refresh_all/,/^}/s/if (!nvrm_owner_is_me(\&ch->cl->owner))/if (0)/' chan_test
+mutant chan-no-sem-check nvrm_chan_state.c '/^sem_update/,/^}/s/if (value > ch->submitted || value < ch->completed)/if (0)/' chan_test
 mutant chan-free-on-destroy-failure nvrm_chan.c '/^nvrm_chan_destroy/,/^}/s/if (!held)/if (1)/' chan_test
-mutant chan-lost-wakeup nvrm_fake_chan.c 's/if (progress_count == gen)/if (1)/' chan_test
-mutant chan-sleep-past-deadline nvrm_chan.c 's/return (left < nvrm_chan_slice_ns ? left : nvrm_chan_slice_ns);/return (nvrm_chan_slice_ns);/' chan_test
-mutant chan-set-object-any nvrm_fake_chan.c 's/if (data != 0 \&\& data != b->granted\[subch\]) {/if (0) {/' chan_test
-mutant chan-ring-writable nvrm_chan.c 's/	    .flags = NVRM_MAP_READ_ONLY };/	    .flags = 0 };/' chan_test
-mutant chan-stats-v11 nvrm_mem.c 's/if (want != sizeof(full) \&\& want != v11)/if (want != sizeof(full))/' mem_test
+mutant chan-lost-wakeup nvrm_fake_chan.c 's/if (nvrm_fake_chan_progress_count == gen)/if (1)/' chan_test
+mutant chan-sleep-past-deadline nvrm_chan_state.c 's/return (left < nvrm_chan_slice_ns ? left : nvrm_chan_slice_ns);/return (nvrm_chan_slice_ns);/' chan_test
+mutant chan-set-object-any nvrm_fake_chan_methods.c 's/if (data != 0 \&\& data != b->granted\[subch\]) {/if (0) {/' chan_test
+mutant chan-ring-writable nvrm_chan_create.c 's/	    .flags = NVRM_MAP_READ_ONLY };/	    .flags = 0 };/' chan_test
+mutant chan-stats-v11 nvrm_mem_client.c 's/if (want != sizeof(full) \&\& want != v11)/if (want != sizeof(full))/' mem_test
 # the channel mutants pin: the ring space rule, the ordered submit queue, the
 # release segment reuse, a refused destroy kept until close and forgotten at
 # close, the fork child that makes no backend call, the fake engine running
 # one process's channels only, a backend without forget refused, and the
 # client stats size rule
-mutant chan-segment-reuse nvrm_chan.c 's/if (ch->slot_point\[slot\] > ch->completed)/if (0)/' chan_test
-mutant chan-held-forget nvrm_chan.c '/^release_held_owner/,/create_unwind(ch);/s/forget_record(cl, ch);//' chan_test
-mutant chan-foreign-run nvrm_fake_chan.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
-mutant chan-forget-required nvrm_chan.c 's/^	if (!chan_ops_ready(cl->ops->chan))$/	if (0)/' chan_test
-mutant chan-stats-zero-size nvrm_mem.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
+mutant chan-segment-reuse nvrm_chan_submit.c 's/if (ch->slot_point\[slot\] > ch->completed)/if (0)/' chan_test
+mutant chan-held-forget nvrm_chan.c '/^release_held_owner/,/nvrm_chan_create_unwind(ch);/s/forget_record(cl, ch);//' chan_test
+mutant chan-foreign-run nvrm_fake_chan_run.c 's/if (!nvrm_owner_is_me(\&b->core->cl->owner))/if (0)/' chan_test
+mutant chan-forget-required nvrm_chan_create.c 's/^	if (!chan_ops_ready(cl->ops->chan))$/	if (0)/' chan_test
+mutant chan-stats-zero-size nvrm_mem_client.c 's/size_t want = st->size == 0 ? sizeof(full) : st->size;/size_t want = st->size == 0 ? v11 : st->size;/' mem_test
 mutant chan-quiesce-skip nvrm_chan.c 's/cl->ops->chan->quiesce(ch->b, cl->errmsg, sizeof(cl->errmsg));/NVRM_OK;/' chan_test
 mutant chan-quiesce-fail-free nvrm_chan.c '/^release_held_owner/,/^}/s/^	if (rc == NVRM_OK) {$/	if (1) {/' chan_test
 mutant chan-child-forget nvrm_chan.c '/^release_held_child/,/^}/s/forget_record(cl, ch);//' chan_test
 mutant chan-live-held nvrm_chan.c 's/^	if (held == 0)$/	if (1)/' chan_test
 # the semaphores and the OS event: every rule has a focused mutant
-mutant sem-compare nvrm_sem.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
-mutant sem-lost nvrm_sem.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
-mutant sem-deadline nvrm_sem.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
-mutant sem-sysmem nvrm_sem.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
-mutant sem-slot-of-pool nvrm_sem.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
-mutant sem-slot-table-end nvrm_sem.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
-mutant sem-slot-table-align nvrm_sem.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
-mutant sem-slot-given-back nvrm_sem.c 's/if (!slot->used)/if (0)/' sem_test
-mutant sem-import-mem-bound nvrm_sem.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
-mutant sem-import-cap nvrm_sem.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
+mutant sem-compare nvrm_sem_wait.c 's/return ((int64_t)(current - wanted) >= 0);/return (current >= wanted);/' sem_test
+mutant sem-lost nvrm_sem_wait.c 's/if (st.state != NVRM_CHAN_ALIVE)/if (0)/' sem_test
+mutant sem-deadline nvrm_sem_wait.c 's/if (nvrm_deadline_reached(deadline))/if (1)/' sem_test
+mutant sem-sysmem nvrm_sem_pool.c 's/\.kind = NVRM_MEM_SYSMEM, \.bytes = mapbytes/.kind = NVRM_MEM_VRAM, .bytes = mapbytes/' sem_test
+mutant sem-slot-of-pool nvrm_sem_slot.c 's/if (!slot_in_table(pool, slot))/if (slot == NULL)/' sem_test
+mutant sem-slot-table-end nvrm_sem_slot.c 's/at >= first + (uintptr_t)pool->nslots \* sizeof(\*pool->tab))/0)/' sem_test
+mutant sem-slot-table-align nvrm_sem_slot.c 's/return ((at - first) % sizeof(\*pool->tab) == 0);/return (1);/' sem_test
+mutant sem-slot-given-back nvrm_sem_slot.c 's/if (!slot->used)/if (0)/' sem_test
+mutant sem-import-mem-bound nvrm_sem_slot.c 's/if (ext->pool_bytes > held)/if (0)/' sem_test
+mutant sem-import-cap nvrm_sem_slot.c 's/if (ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX \*/if (0 \&\& ext->pool_bytes > (uint64_t)NVRM_SEM_SLOTS_MAX */' sem_test
 mutant event-open-null nvrm_event.c 's/if (evp == NULL)/if (0)/' sem_test
 mutant event-alive nvrm_event.c 's/return (ev != NULL \&\& nvrm_live_has(\&live_events, ev));/return (1);/' sem_test
 mutant event-dead-poll nvrm_event.c '/^nvrm_event_poll/,/^}/s/if (!event_alive(ev))/if (0)/' sem_test
-mutant rm-res-forget-unlist nvrm_rm_mem.c '/^rmm_res_forget/,/^}/s/res_unlink(r);//' rm_mem_test
+mutant rm-res-forget-unlist nvrm_rm_mem_va.c '/^nvrm_rmm_res_forget/,/^}/s/nvrm_rmm_res_unlink(r);//' rm_mem_test
 mutant chan-defer-mem-walk nvrm_chan.c '/^defer_release/,/^}/s/\*pp != NULL \&\& \*pp != m/*pp != m/' chan_test
 mutant chan-defer-res-walk nvrm_chan.c '/^defer_release/,/^}/s/\*rp != NULL \&\& (\*rp)->va != ch->ring_va/(*rp)->va != ch->ring_va/' chan_test
-mutant sem-slot-va nvrm_sem.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
-mutant sem-ext-magic nvrm_sem.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
-mutant sem-ext-slot nvrm_sem.c 's/if (ext->slot >= slots)/if (0)/' sem_test
-mutant sem-export-fd nvrm_sem.c 's/rc = nvrm_mem_export_fd(pool->mem, fd);/rc = NVRM_OK;/' sem_test
-mutant sem-imported-va nvrm_sem.c 's/if (pool->imported)/if (0)/' sem_test
-mutant sem-no-event nvrm_sem.c 's/if (pool->event == NULL)/if (0)/' sem_test
+mutant sem-slot-va nvrm_sem_slot.c 's/\*va = pool->va + (uint64_t)slot->index \* NVRM_SEM_SLOT_BYTES;/*va = pool->va;/' sem_test
+mutant sem-ext-magic nvrm_sem_slot.c 's/ext->magic != NVRM_SEM_EXT_MAGIC ||/0 ||/' sem_test
+mutant sem-ext-slot nvrm_sem_slot.c 's/if (ext->slot >= slots)/if (0)/' sem_test
+mutant sem-export-fd nvrm_sem_slot.c 's/rc = nvrm_mem_export_fd(pool->mem, fd);/rc = NVRM_OK;/' sem_test
+mutant sem-imported-va nvrm_sem_slot.c 's/if (pool->imported)/if (0)/' sem_test
+mutant sem-no-event nvrm_sem_slot.c+nvrm_sem_wait.c 's/if (pool->event == NULL)/if (0)/' sem_test
 mutant event-pollnval nvrm_event.c 's/errno = EBADF;/errno = 0;/' sem_test
 mutant event-poll-read nvrm_event.c 's/return ((pfd.revents \& (POLLIN | POLLHUP | POLLERR)) != 0 ? 1 : 0);/return (1);/' sem_test
 mutant event-open-noevent nvrm_event.c 's/if (ops == NULL)/if (0)/' sem_test
 # the timeout is an error, the pool gives back what it holds, the fork child
 # makes no device call, a handle that is not alive is refused, an event is
 # closed once, and the wait goes on with poll(2) when the kqueue is refused
-mutant sem-timeout-ok nvrm_sem.c 's/return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "/return (nvrm_client_fail(pool->cl, NVRM_OK, "timed out after "/' sem_test
-mutant sem-timeout-message nvrm_sem.c 's/waiting for point %ju of slot %u (the first of %u): the "/waiting for a semaphore (%ju %u %u): the "/' sem_test
-mutant sem-forget-free nvrm_sem.c 's/^		nvrm_mem_free(pool->mem);$/		;/' sem_test
-mutant sem-forget-va nvrm_sem.c 's/(void)nvrm_va_release(pool->cl, pool->va);/;/' sem_test
-mutant sem-forget-event nvrm_sem.c 's/(void)nvrm_event_close(pool->event);/;/' sem_test
-mutant sem-stale-pool nvrm_sem.c 's/if (!nvrm_live_has(&live_pools, pool))/if (0)/' sem_test
-mutant sem-stale-client nvrm_sem.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
-mutant sem-null-out nvrm_sem.c 's/if (value == NULL)/if (0)/' sem_test
+mutant sem-timeout-ok nvrm_sem_wait.c 's/return (nvrm_client_fail(pool->cl, NVRM_E_TIMEOUT, "timed out after "/return (nvrm_client_fail(pool->cl, NVRM_OK, "timed out after "/' sem_test
+mutant sem-timeout-message nvrm_sem_wait.c 's/waiting for point %ju of slot %u (the first of %u): the "/waiting for a semaphore (%ju %u %u): the "/' sem_test
+mutant sem-forget-free nvrm_sem_pool.c 's/^		nvrm_mem_free(pool->mem);$/		;/' sem_test
+mutant sem-forget-va nvrm_sem_pool.c 's/(void)nvrm_va_release(pool->cl, pool->va);/;/' sem_test
+mutant sem-forget-event nvrm_sem_pool.c 's/(void)nvrm_event_close(pool->event);/;/' sem_test
+mutant sem-stale-pool nvrm_sem_pool.c+nvrm_sem_slot.c+nvrm_sem_wait.c 's/if (!nvrm_live_has(&nvrm_sem_live_pools, pool))/if (0)/' sem_test
+mutant sem-stale-client nvrm_sem_pool.c+nvrm_sem_slot.c 's/if (!nvrm_client_is_live(cl))/if (0)/' sem_test
+mutant sem-null-out nvrm_sem_slot.c 's/if (value == NULL)/if (0)/' sem_test
 mutant sem-fork-device nvrm_chan.c '/^nvrm_chan_release_held/,/^}/s/if (nvrm_owner_is_me(&cl->owner))/if (1)/' sem_test
-mutant sem-fork-mem-owner nvrm_mem.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
+mutant sem-fork-mem-owner nvrm_mem_obj.c '/^nvrm_mem_free(/,/^}/s/nvrm_owner_is_me(&cl->owner)/1/' sem_test
 mutant event-double-close nvrm_event.c 's/if (!nvrm_live_del(&live_events, ev))/if (0)/' sem_test
 mutant event-no-demote nvrm_event.c 's/ev_demote(ev, "the kevent wait was refused", errno);/;/' sem_test
 mutant event-register-ignored nvrm_event.c 's/if (ev_kevent(ev->kq, \&kev, 1, NULL, 0, NULL) < 0)/if (0)/' sem_test
 mutant event-error-flag nvrm_event.c 's/if ((out.flags \& EV_ERROR) != 0) {/if (0) {/' sem_test
 mutant event-wait-kind nvrm_event.c 's/return (ev->kq >= 0 ? NVRM_EVENT_WAIT_KEVENT : NVRM_EVENT_WAIT_POLL);/return (NVRM_EVENT_WAIT_KEVENT);/' sem_test
-mutant lib-caps-events nvrm.c 's/ops->event != NULL,/1,/' core_test
-mutant lib-caps-semaphores nvrm.c 's/ops->chan != NULL,/1,/' core_test
+mutant lib-caps-events nvrm_family.c 's/ops->event != NULL,/1,/' core_test
+mutant lib-caps-semaphores nvrm_family.c 's/ops->chan != NULL,/1,/' core_test
 mutant fake-event-raise nvrm_fake_sem.c 's/if (b->bc != bc)/if (0)/' sem_test
 mutant fake-event-drain nvrm_fake_sem.c 's/total += (int)n;/(void)n;/' sem_test
 
@@ -794,24 +903,24 @@ $IDCHK --strict "$W/built-schema.json" "$IDS"; rc=$?
 expect_rc "identifiers: the schema the built tool prints and the frozen baseline list the same identifiers" $rc 0
 # the schema minor is one number: SCHEMA_MINOR in the library, the constant in the
 # schema file, the schema_minor of the output and the minor nvrm(7) names
-minor_ok() {	# minor_ok DIR (nvrm_json.c, schema/, man/nvrm.7): 0 when they agree
-	_m=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1/nvrm_json.c")
+minor_ok() {	# minor_ok DIR (nvrm_json_priv.h, schema/, man/nvrm.7): 0 when they agree
+	_m=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1/nvrm_json_priv.h")
 	[ -n "$_m" ] || return 1
 	_s=$(sed -n 's/.*"schema_minor": { "const": \([0-9]*\) }.*/\1/p' "$1/schema/nvrm-info-2.schema.json" | sort -u)
 	[ "$_s" = "$_m" ] && grep -q "^minor $_m;\$" "$1/man/nvrm.7"
 }
 minor_ok "$L"; rc=$?
 expect_rc "schema minor: SCHEMA_MINOR, the schema file and nvrm(7) agree" $rc 0
-MINOR=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$L/nvrm_json.c")
+MINOR=$(sed -n 's/^#define SCHEMA_MINOR[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$L/nvrm_json_priv.h")
 NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete $INFO --json | python3 -I -c "import json,sys; sys.exit(0 if json.load(sys.stdin)['schema_minor']==int(sys.argv[1]) else 1)" "$MINOR"; rc=$?
 expect_rc "the output says schema_minor $MINOR (the library's SCHEMA_MINOR)" $rc 0
 minor_plant() {	# minor_plant NAME WANT(ok|bad) [lib|schema|man]...: bump that file's minor
 	_p=$W/minorplant.$1; _w=$2; shift 2; rm -rf "$_p"; mkdir -p "$_p"
-	cp "$L/nvrm_json.c" "$_p/"; cp -R "$L/schema" "$L/man" "$_p/"
+	cp "$L/nvrm_json_priv.h" "$_p/"; cp -R "$L/schema" "$L/man" "$_p/"
 	_n=$((MINOR + 1))
 	for _f in "$@"; do
 		case $_f in
-		lib) sed -i '' "s/^#define SCHEMA_MINOR\([[:space:]]*\)$MINOR/#define SCHEMA_MINOR\1$_n/" "$_p/nvrm_json.c" ;;
+		lib) sed -i '' "s/^#define SCHEMA_MINOR\([[:space:]]*\)$MINOR/#define SCHEMA_MINOR\1$_n/" "$_p/nvrm_json_priv.h" ;;
 		schema) sed -i '' "s/\"schema_minor\": { \"const\": $MINOR }/\"schema_minor\": { \"const\": $_n }/" "$_p/schema/nvrm-info-2.schema.json" ;;
 		man) sed -i '' "s/^minor $MINOR;\$/minor $_n;/" "$_p/man/nvrm.7" ;;
 		esac
@@ -1975,7 +2084,7 @@ sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -eq 0 ]; then ok "lint plant: an ordinary identifier is not a chip"; else bad "lint plant: an ordinary identifier was refused"; fi
 # the published values: a marketing name in the family table is refused
 M=$W/mut-lint-value
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/{ "GB20x", 0xCA6F/{ "blackwell-b", 0xCA6F/' "$M/libnvrm/nvrm_table.c"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/\.name = "GB20x",/.name = "blackwell-b",/' "$M/libnvrm/chips/gb20x/gb20x.c"
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a marketing name in a published family value is caught"; else bad "lint plant: a marketing name in a published value was not caught"; fi
 M=$W/mut-newfile
@@ -1983,7 +2092,7 @@ mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0;\n' >"$M/libn
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a chip id in a NEW core file is caught"; else bad "lint plant: new file not caught"; fi
 M=$W/mut-exempt
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0; /* see nvrm_table */\n' >>"$M/libnvrm/nvrm.c"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && printf 'int x = 0xcec0; /* see chips/gb20x */\n' >>"$M/libnvrm/nvrm.c"
 sh "$T/lint_core.sh" "$M/libnvrm" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "lint plant: a mention of the table does not exempt a line"; else bad "lint plant: exemption by comment"; fi
 sh "$T/lint_core.sh" "$W/no-such-dir" >/dev/null 2>&1; rc=$?
@@ -2024,7 +2133,7 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
@@ -2078,7 +2187,7 @@ done
 # driver does not know is a failure here.
 FLOORHDR=$SRC/src/gb10-archfloor/nv_arch_floor.h
 sed -n 's/^	ROW(0x[0-9a-f]*, "\([^"]*\)".*/\1/p' "$FLOORHDR" | sort -u > "$W/families-driver.txt"
-sed -n 's/^	{ "\([^"]*\)".*/\1/p' "$L/nvrm_table.c" | sort -u > "$W/families-libnvrm.txt"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' $(ls "$L"/chips/*/*.c | grep -v /chips/shared/) | sort -u > "$W/families-libnvrm.txt"
 _fam_missing=$(comm -13 "$W/families-driver.txt" "$W/families-libnvrm.txt")
 if [ -z "$_fam_missing" ]; then
 	ok "the chip families the library publishes are the families the driver publishes"
@@ -2087,14 +2196,64 @@ else
 fi
 # the plant: a family the driver does not know is refused
 M=$W/mut-family
-mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' 's/{ "GA10x", 0xC56F, 0xC7C0/{ "GA11x", 0xC56F, 0xC7C0/' "$M/libnvrm/nvrm_table.c"
-sed -n 's/^	{ "\([^"]*\)".*/\1/p' "$M/libnvrm/nvrm_table.c" | sort -u > "$W/families-plant.txt"
+mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && sed -i '' '/^		\.name = "GA10x",$/{s/GA10x/GA11x/;}' "$M/libnvrm/chips/ga10x/ga10x.c"
+sed -n 's/^[[:space:]]*\.name[[:space:]]*=[[:space:]]*"\([^"]*\)"[[:space:]]*,[[:space:]]*$/\1/p' $(ls "$M"/libnvrm/chips/*/*.c | grep -v /chips/shared/) | sort -u > "$W/families-plant.txt"
 _fam_plant=$(comm -13 "$W/families-driver.txt" "$W/families-plant.txt")
 if [ -n "$_fam_plant" ]; then
 	ok "family plant: a family the driver does not know is refused"
 else
 	bad "family plant: a family the driver does not know was not refused"
 fi
+
+# ---- the chip and platform registries: one line per directory, no two sources of a name ----
+# Every directory under chips/ (but chips/shared/) and under platform/ is named once in its
+# registry file, every name there is such a directory, and each has its main source
+# (chips/<name>/<name>.c, platform/<name>/nvrm_platform_<name>.c): a directory the registry
+# does not name would be built or left out and never reached.  The sources of the library
+# have distinct basenames (the mutants and the build name a file by it).
+reg_dirs() {	# DIR SUBDIR: the directories of a library directory's SUBDIR, sorted (not shared)
+	(cd "$1/$2" && for d in */; do [ "${d%/}" != shared ] && printf '%s\n' "${d%/}"; done) | sort
+}
+reg_names() {	# DIR SUBDIR MACRO: the names a registry file lists, sorted
+	sed -n "s/^$3(\(.*\))\$/\1/p" "$1/$2/$4" | sort
+}
+reg_sources() {	# DIR SUBDIR: the directories that lack their main source
+	for _n in $(reg_dirs "$1" "$2"); do
+		case $2 in
+		chips) [ -f "$1/chips/$_n/$_n.c" ] || printf '%s\n' "$_n" ;;
+		platform) [ -f "$1/platform/$_n/nvrm_platform_$_n.c" ] || printf '%s\n' "$_n" ;;
+		esac
+	done
+}
+for _r in "chips NVRM_CHIP nvrm_chips.def" "platform NVRM_PLATFORM nvrm_platforms.def"; do
+	_s=$(echo $_r | cut -d" " -f1); _m=$(echo $_r | cut -d" " -f2); _f=$(echo $_r | cut -d" " -f3)
+	[ "$(reg_dirs "$L" "$_s")" = "$(reg_names "$L" "$_s" "$_m" "$_f")" ] && [ -z "$(reg_sources "$L" "$_s")" ]
+	rc=$?
+	expect_rc "every $_s directory is named once in $_f, every name is a directory, and each has its main source" $rc 0
+	# the plants: an empty directory, one with a stale source, one the registry does not name
+	for _plant in orphan-empty orphan-stale; do
+		M=$W/mut-$_s-$_plant
+		mkdir -p "$M" && cp -R "$L" "$M/libnvrm" && mkdir "$M/libnvrm/$_s/orphan"
+		[ "$_plant" = orphan-stale ] && : >"$M/libnvrm/$_s/orphan/old.c"
+		[ "$(reg_dirs "$M/libnvrm" "$_s")" != "$(reg_names "$M/libnvrm" "$_s" "$_m" "$_f")" ]
+		rc=$?
+		expect_rc "$_s registry plant ($_plant): a directory the registry does not name is refused" $rc 0
+	done
+	M=$W/mut-$_s-nosource
+	mkdir -p "$M" && cp -R "$L" "$M/libnvrm"
+	_first=$(reg_names "$L" "$_s" "$_m" "$_f" | sed -n 1p)
+	case $_s in
+	chips) rm -f "$M/libnvrm/chips/$_first/$_first.c" ;;
+	platform) rm -f "$M/libnvrm/platform/$_first/nvrm_platform_$_first.c" ;;
+	esac
+	[ -n "$(reg_sources "$M/libnvrm" "$_s")" ]
+	rc=$?
+	expect_rc "$_s registry plant (no source): a registered directory without its main source is refused" $rc 0
+done
+_dup=$(libfiles "$L" | sed 's|.*/||' | sort | uniq -d)
+[ -z "$_dup" ]
+rc=$?
+expect_rc "no two sources of the library share a name ($_dup)" $rc 0
 
 # ---- man pages ---------------------------------------------------------------
 for m in "$L/man/nvrm.3" "$L/man/nvrm_chan.3" "$L/man/nvrm_compute.3" "$L/man/nvrm_monitor.3" "$L/man/nvrm_sem.3" "$L/man/nvrm_event.3" "$L/man/nvrm.7" "$L/nvrm-info/nvrm-info.8" "$L/gpu-smi/gpu-smi.8"; do
@@ -2104,7 +2263,7 @@ done
 printf '.Dd November 21, 2026\n.Dt BAD 3\n.Os\n.Sh NAME\n.Nm bad\n.Xx nonsense\n' >"$W/bad.3"
 mandoc -T lint -W warning "$W/bad.3" >/dev/null 2>&1; rc=$?
 if [ $rc -ne 0 ]; then ok "man lint plant: a broken page fails mandoc"; else bad "man lint plant: broken page passed"; fi
-for code in $(grep -oE 'NVRM_E_[A-Z]+' "$L/include/nvrm/nvrm.h" | sort -u | grep -v -e NVRM_E__COUNT); do
+for code in $(grep -oE 'NVRM_E_[A-Z]+' "$L/include/nvrm/nvrm_info.h" | sort -u | grep -v -e NVRM_E__COUNT); do
 	grep -q "$code" "$L/man/nvrm.3" "$L/man/nvrm_chan.3"; rc=$?
 	expect_rc "nvrm(3) or nvrm_chan(3) documents $code" $rc 0
 done
@@ -2206,20 +2365,20 @@ doc_checks() {
 		_chk sh -c 'grep -q "enumeration descriptors never carry a mapping right" "$1" || { echo "docs: $1 omits that the enumeration descriptors never map"; false; }' sh "$f"
 		_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem 3" "$1" || { echo "docs: $1 does not say where mapping is (nvrm_mem(3), NVRM_OPEN_ALLOW_MAP)"; false; }' sh "$f"
 	done
-	_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem_map_cpu() is refused with NVRM_E_DENIED" "$1" || { echo "docs: nvrm.h does not state the mapping opt-in"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c 'grep -q "NVRM_OPEN_ALLOW_MAP" "$1" && grep -q "nvrm_mem_map_cpu() is refused with NVRM_E_DENIED" "$1" || { echo "docs: nvrm_mem.h does not state the mapping opt-in"; false; }' sh "$_l/include/nvrm/nvrm_mem.h"
 	_chk sh -c 'grep -q "^.Sh ERRORS" "$1" && grep -q "NVRM_E_NOSLOT" "$1" && grep -q "failed_releases" "$1" && grep -q "Device" "$1" || { echo "docs: nvrm_mem(3) lacks errors, slots, refused releases or the Device rule"; false; }' sh "$_l/man/nvrm_mem.3"
 	_chk sh -c 'grep -q "^.Ss Memory attributes" "$1" || { echo "docs: nvrm(7) lacks the memory attribute rule"; false; }' sh "$_l/man/nvrm.7"
-	_chk sh -c '! grep -q "nvrm_mem(7)" "$1" || { echo "docs: $1 names a page that does not exist"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -q "nvrm_mem(7)" "$@" || { echo "docs: $1 names a page that does not exist"; false; }' sh "$_l"/include/nvrm/nvrm.h "$_l"/include/nvrm/nvrm_info.h "$_l"/include/nvrm/nvrm_device.h "$_l"/include/nvrm/nvrm_mem.h "$_l"/include/nvrm/nvrm_fields.h
 	# the fork rule as the code has it, the arm64 rule with both constants,
 	# and the memory page in plain words
-	_chk sh -c '! grep -q "every other call is refused" "$1" && grep -q "a release (unmap, free, VA release, close) succeeds" "$1" && grep -q "INHERIT_NONE" "$1" || { echo "docs: nvrm.h states a fork rule the code does not have"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -q "every other call is refused" "$1" && grep -q "a release (unmap, free, VA release, close) succeeds" "$1" && grep -q "INHERIT_NONE" "$1" || { echo "docs: nvrm_mem.h states a fork rule the code does not have"; false; }' sh "$_l/include/nvrm/nvrm_mem.h"
 	_chk sh -c 'grep -q "Releases succeed and release only what the child holds" "$1" && grep -q "GPU mappings only" "$1" && ! grep -q "(0: " "$1" && ! grep -q "card list" "$1" || { echo "docs: nvrm_mem(3) fork rule, NOTSUP wording, (0: N) notation or card list"; false; }' sh "$_l/man/nvrm_mem.3"
 	_chk sh -c 'sed -n "/^.It video memory, arm64/,/^.El/p" "$1" | grep -q "NVRM_ATTR_WC" && sed -n "/^.It video memory, arm64/,/^.El/p" "$1" | grep -q "is 0" || { echo "docs: nvrm(7) arm64 rule lacks NVRM_ATTR_WC or the flag value"; false; }' sh "$_l/man/nvrm.7"
 	# installed docs say "this version", never a planning label
-	for f in "$_l/man/nvrm.3" "$_l/man/nvrm_mem.3" "$_l/man/nvrm.7" "$_l/include/nvrm/nvrm.h" "$_readme"; do
+	for f in "$_l/man/nvrm.3" "$_l/man/nvrm_mem.3" "$_l/man/nvrm.7" "$_l/include/nvrm/nvrm.h" "$_l/include/nvrm/nvrm_info.h" "$_l/include/nvrm/nvrm_device.h" "$_l/include/nvrm/nvrm_mem.h" "$_l/include/nvrm/nvrm_fields.h" "$_readme"; do
 		_chk sh -c '! grep -nE "\\bS[12]\\b|later step|future version provides" "$1" || { echo "docs: $1 uses a planning label (S1, S2, later step)"; false; }' sh "$f"
 	done
-	_chk sh -c '! grep -nE "Track #" "$1" || { echo "docs: the installed header names a ticket"; false; }' sh "$_l/include/nvrm/nvrm.h"
+	_chk sh -c '! grep -nE "Track #" "$@" || { echo "docs: the installed header names a ticket"; false; }' sh "$_l"/include/nvrm/nvrm.h "$_l"/include/nvrm/nvrm_info.h "$_l"/include/nvrm/nvrm_device.h "$_l"/include/nvrm/nvrm_mem.h "$_l"/include/nvrm/nvrm_fields.h
 	_chk sh -c 'grep -q "^.Xr rfork 2" "$1" && grep -q "^.Xr vfork 2" "$1" || { echo "docs: nvrm(3) does not name the calls that run no fork handler"; false; }' sh "$_l/man/nvrm.3"
 	_chk sh -c 'grep -q "NVRM_ENUM_ALLOW_ALLOC" "$1" || { echo "docs: the README does not name the flag that allows allocation"; false; }' sh "$_readme"
 	# the class list of the device is read whole: an RM that claims more
@@ -2267,10 +2426,10 @@ doc_plant() {	# doc_plant NAME FILE(relative to the lib dir) SED
 doc_plant mapping-promise man/nvrm.3 's/^A caller that will allocate RM objects after/A caller that will allocate RM objects or map memory after/'
 doc_plant mapping-flag man/nvrm.7 's/NVRM_ENUM_ALLOW_ALLOC$/NVRM_ENUM_ALLOW_ALLOC_MAP/'
 doc_plant mapping-limit-gone man/nvrm.3 's/enumeration descriptors never carry a mapping right/enumeration descriptors may map/'
-doc_plant header-mapping include/nvrm/nvrm.h 's/nvrm_mem_map_cpu() is refused with NVRM_E_DENIED/nvrm_mem_map_cpu() works/'
+doc_plant header-mapping include/nvrm/nvrm_mem.h 's/nvrm_mem_map_cpu() is refused with NVRM_E_DENIED/nvrm_mem_map_cpu() works/'
 doc_plant mapping-hedge man/nvrm.7 's/one for each CPU mapping it can make there\./CPU mapping in capability mode is not available./'
 doc_plant mem-errors man/nvrm_mem.3 's/^\.Sh ERRORS/.Sh DIAGNOSTICS/'
-doc_plant fork-claim include/nvrm/nvrm.h 's/a release (unmap, free, VA release, close) succeeds/every other call is refused/'
+doc_plant fork-claim include/nvrm/nvrm_mem.h 's/a release (unmap, free, VA release, close) succeeds/every other call is refused/'
 doc_plant notsup-backwards man/nvrm_mem.3 's/GPU mappings only/CPU mappings/'
 doc_plant class-list-cut man/nvrm_chan.3 's/The class list of the device is read whole/The class list of the device is cut/'
 doc_plant class-list-readme README.md 's/The class list of the device is read whole/The class list of the device is cut/'
@@ -2282,9 +2441,9 @@ doc_plant chan-alloc-pp man/nvrm_chan.3 '/^\.Pp$/{N;/\.Fn nvrm_chan_status_get/s
 doc_plant zero-notation man/nvrm_mem.3 's/(0 means 4) spare/(0: 4) spare/'
 doc_plant arm64-wc man/nvrm.7 's/^is 0;$/is clear;/'
 doc_plant mem-attr-rule man/nvrm.7 's/^\.Ss Memory attributes/.Ss Memory/'
-doc_plant mem-page-name include/nvrm/nvrm.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
+doc_plant mem-page-name include/nvrm/nvrm_mem.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
 doc_plant label-s2 man/nvrm_mem.3 's/^These calls allocate GPU memory/These S2 calls allocate GPU memory/'
-doc_plant label-track include/nvrm/nvrm.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
+doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
 doc_plant rfork-gone man/nvrm.3 's/^\.Xr rfork 2/.Xr setsid 2/'
 doc_plant readme-flag README.md 's/NVRM_ENUM_ALLOW_ALLOC/NVRM_ENUM_ALLOW/'
 doc_plant threads-gone man/nvrm.3 's/^\.Sh THREADS AND FORK/.Sh CAVEATS/'
@@ -2293,7 +2452,7 @@ doc_plant provisional-gone man/nvrm.3 's/This interface is provisional\./This in
 doc_plant versionmap-provisional Version.map 's/PROVISIONAL/FIXED/'
 doc_plant nodev-doc man/nvrm.3 's/is no longer returned/is returned/'
 doc_plant nogpu-doc nvrm-info/nvrm-info.8 's/^Text mode prints/Text mode shows/'
-doc_plant label-header include/nvrm/nvrm.h 's/this version of libnvrm$/S1/'
+doc_plant label-header include/nvrm/nvrm_device.h 's/this version of libnvrm$/S1/'
 doc_plant label-man3 man/nvrm.3 's/a future version may still reshape them\./a later step may still reshape them./'
 doc_plant label-readme README.md 's/^GPU memory (`nvrm_mem(3)`/S2 GPU memory (`nvrm_mem(3)`/'
 doc_plant label-future man/nvrm.3 's/a future version may still reshape them\./a future version provides them./'
@@ -2307,13 +2466,13 @@ D=$W/dest
 U=$(id -un); G=$(id -gn)
 OWN="LIBOWN=$U LIBGRP=$G SHLIBOWN=$U SHLIBGRP=$G SHAREOWN=$U SHAREGRP=$G MANOWN=$U MANGRP=$G BINOWN=$U BINGRP=$G INCOWN=$U INCGRP=$G FILESOWN=$U FILESGRP=$G DIROWN=$U DIRGRP=$G"
 mkdir -p "$D/usr/include/nvrm" "$D/usr/lib" "$D/usr/sbin" "$D/usr/share/nvrm/schema" "$D/usr/share/man/man3" "$D/usr/share/man/man7" "$D/usr/share/man/man8"
-(cd "$L" && MAKEOBJDIR=$O/lib make install DESTDIR=$D $OWN >"$W/inst1.log" 2>&1)
+(cd "$L" && MAKEOBJDIR=$O/shipped make install DESTDIR=$D $OWN >"$W/inst1.log" 2>&1)
 rc=$?
 expect_rc "libnvrm installs" $rc 0
-(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/lib make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
+(cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/shipped make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
-for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
+for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done

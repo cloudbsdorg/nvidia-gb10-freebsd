@@ -1035,10 +1035,12 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `src/gb10-pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `src/gb10-uvm/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook |
 | `src/gb10-seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display) and `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) |
+| `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
+| `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
 
 ## RM client ownership for nvidia-uvm
@@ -1173,7 +1175,7 @@ blocks of a multiprocessor, the 2D, memory-to-memory and video decode classes, t
 memory, the zcull information, the video memory in use and still free). Every value is available or carries a
 reason; the layers are abstract device, class, family (a chip family table keyed by class ids)
 and board decorators (none yet). Backends are providers: `rm` and `fake`
-(`NVRM_BACKEND=fake`, for CI without a GPU). After enumeration the process may enter Capsicum
+(`NVRM_BACKEND=fake`, for tests without a GPU; its made-up profiles are test data linked into test builds only, so the installed library's fake backend lists no GPU). After enumeration the process may enter Capsicum
 capability mode (the descriptors keep RM control and free, plus allocate with `NVRM_ENUM_ALLOW_ALLOC`; the
 enumeration descriptors never carry a mapping right). No GPU is a success with zero devices. The interface is provisional
 until the first package release. A context is not thread-safe, and a forked child must only
@@ -1181,6 +1183,26 @@ until the first package release. A context is not thread-safe, and a forked chil
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
 the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
+
+Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
+them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in
+its own directory, named once in a `.def` file. (The fake backend's made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c`, linked into test builds with `make NVRM_FAKE_FIXTURES=<file>` and into no installed library.)
+
+| Domain | Files |
+|---|---|
+| core: backends, enumeration, the device model, JSON | `nvrm.c`, `nvrm_registry.c`, `nvrm_query.c`, `nvrm_family.c`, `nvrm_fields.c`, `nvrm_json.c`, `nvrm_json_schema.c`, `nvrm_names.c`, `nvrm_cap.c`, `nvrm_owner.c`; the private contracts are `nvrm_internal.h`, an umbrella of `nvrm_backend.h`, `nvrm_mem_ops.h`, `nvrm_chan_ops.h`, `nvrm_client.h` and `nvrm_support.h` |
+| memory core (client, VA, objects, GPU and CPU mappings, sharing, the attribute rule) | `nvrm_mem_*.c`, `nvrm_va.c`; the contract is in `nvrm_mem_priv.h` |
+| RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
+| fake backend (channels, the software GPU memory model, semaphores, events, the monitor provider, the lookup of profiles) | `nvrm_fake*.c`; the made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c` |
+| channels, compute, semaphores and events, monitor | `nvrm_chan*.c`, `nvrm_compute*.c`, `nvrm_cs.c`, `nvrm_sem*.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
+| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
+| chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
+| platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
+
+To add a chip family: its directory `chips/<family>/<family>.c` with one `NVRM_CHIP_DEFINE`, and one line in
+`chips/nvrm_chips.def`, newest family first. To add a platform: `platform/<arch>/nvrm_platform_<arch>.c` and one line
+in `platform/nvrm_platforms.def`. Nothing in the framework changes. `tests/libnvrm/chip_test.c` registers a made-up chip
+(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and
@@ -1219,7 +1241,7 @@ Compute launches are `nvrm_compute_*` (`nvrm_compute(3)`), on top of the channel
 for every backend: a compute context owns a launch area of system memory, 8 slots of 4864 bytes (the QMD
 and the pushbuffer of a launch in the first 512 bytes of a slot, then its constant buffer 0), and a launch binds the channel's compute class to its subchannel, sets the compute state
 the class needs, and schedules the QMD. The QMD layout and the launch sequence of a compute class are
-one row of a table (`nvrm_cs_tab.c`); the row there serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
+one row of the launch table (`nvrm_cs.c`, the rows in `chips/`); the row in `chips/shared/` serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
 `nvrm/nvrm_compute_abi.h` (grid at 0x00, block at 0x0c, parameters at 0x20), the one the PTX compiler
 helper's kernels read. The kernel of the launch probe is PTX compiled by `nvptx-compile` for the card's
 shader model (`tests/libnvrm/kernels/regen.sh` regenerates it), and the tests compare the library's QMD with

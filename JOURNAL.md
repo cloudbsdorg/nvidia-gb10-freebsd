@@ -1450,3 +1450,46 @@ claims a fake success; both were red for the reviewed reason.
 - Gate on the carried change found: (1) a refused nvc unload replayed only on a nonzero refusal count, but work queued before the close skips itself uncounted: replay unconditionally by GPU state (ncp_replay_plan, harness with a count-gated control); (2) vt_share unload discarded vt_deallocate: vsc_backend_release runs first and a failure refuses the unload before anything is freed (fake release test); (3) hw.console_share.canvas was documented but never fetched: loader tunables are now one table (name, parser, values) with the accepted words in the message, canvas included, man page and a console_knobs check that every documented tunable is fetched. Cheap interface items: every refused kern.vt.share write logs, the man pages say the modules are not installed by make install. Left Review-open: kernel-stack size of the NVKMS mode-set structs, enable accepts only off/on (0/1 refused with a message), grep tests of module wiring.
 - Lin gate round 1 fixes: the replay is per GPU from lost-work flags (a GPU that lost nothing is not restarted; a deferred rescan runs after a reclaim), an invalid enable word keeps the provider off, sysctl_ctx_free failure refuses the unload, man grammar. Review-open: make install still checks for the two .ko files, schema state no-head has no emitter, NVKMS mode-set structs on the stack, owns vs yield race in stop_gpu, shared gate glue and NCP_RADIX duplicates.
 - vs_unload is its own function (the module event was over the length limit).
+## libnvrm domain layout (F1 of the domain-layout audit), branch agent/libnvrm-domain-layout, #2438
+Rules: domain-layout: "Three axes, in this order: framework / domain / platform. Framework: matching, decision,
+registration, words, sysctl plumbing. It holds no vendor, product, board or erratum name ... Platform data: its own
+directory ... never a row inside a generic table. One registration point per platform. Size budget: one concern per
+file ... Names say the domain, never the provenance." named-values: "Name every meaningful value: an enum for codes,
+states, modes, reasons and tri-states; a named constant for widths, masks, shifts, limits and sizes. Interfaces people
+read use words, one value per knob, with a <knob>_values entry ... No vendor erratum or ticket numbers as identifiers."
+Done, one commit each (suite per commit: mutants limited to the files of the commit, full counts in the messages):
+suite finds the library sources and four stale mutants re-aimed; nvrm_mem.c split (+ contract in the private header);
+mutant copy keeps the tree; chip registry (chips/<family>/, nvrm_chip.[ch], chips/nvrm_chips.def); nvrm_rm_mem.c,
+nvrm_fake_mem.c and nvrm_rm.c split; channel classes, usermode class and the QMD 5.0 layout in the chips
+(chips/shared/); host attribute rule in platform/<arch>/; made-up chip fixture + registry test + registry hardening;
+README layout rows and a nvrm(7) FILES section.
+Checks used: the dump of the family rows, compute capabilities and chipset names is byte-identical to main's
+(tool dump_table.c); nvrm-info for every fake profile (--json, --jsonl, text, --schema) identical; nm of
+libnvrm.so.1 global symbols identical; compute_test 1906, chan_test 201642, mem_test 1500, core_test 3150 checks as on main.
+Not done: fake profiles out of the shipped library (nvrm_fake.c, 966 lines, still carries them; gpu_smi_test.sh,
+libcuda_test.sh and most of libnvrm_test.sh use them through the shipped library, so they need a fixtures object
+linked into test builds of nvrm-info and gpu-smi); splitting the other files over the budget (nvrm_chan.c, nvrm.c,
+nvrm_compute.c, nvrm_fake_chan.c, nvrm_rm_chan.c, nvrm_json.c, nvrm_sem.c, nvrm_internal.h, include/nvrm/nvrm.h,
+nvrm_monitor_json.c) and the tests over 500 lines; the cosmetic follow-ups listed as Review-open in the split commits
+(comments the splits cut, SYS macro, per-file constants, include discipline); the full suite on the final tree.
+Resume point: run `GB10_WORK=<work> sh tests/libnvrm_test.sh` (full, ~30 min) on the branch tip and compare with the
+baseline (852 ok, 4 FAILED of main, the four fixed in the first commit); then the Review-open follow-ups, then the fake profiles.
+
+## libnvrm domain layout, pass 2 (F1 of the domain-layout audit), branch agent/libnvrm-domain-layout, #2438
+Rules quoted in the briefs: domain-layout: "Three axes, in this order: framework / domain / platform ... Size budget: one
+concern per file; a file that needs a second section comment is two files. Tests are split per domain and concern with
+shared fixtures. Names say the domain, never the provenance." named-values: "Name every meaningful value: an enum for
+codes, states, modes, reasons and tri-states; a named constant for widths, masks, shifts, limits and sizes."
+Done, one commit each: nvrm_chan.c, nvrm_fake_chan.c, nvrm.c, nvrm_compute.c, nvrm_rm_chan.c, nvrm_json.c, nvrm_sem.c,
+nvrm_monitor_json.c, nvrm_fake.c split along their section comments (every lib/libnvrm .c <= 500, .h <= 400); nvrm_internal.h is an
+umbrella of five private headers and include/nvrm/nvrm.h an umbrella of four public ones (no API change); the fake profiles are
+tests/libnvrm/fixtures/nvrm_fake_profiles.c, linked into test builds only (make NVRM_FAKE_FIXTURES=<file>), the installed library
+links an empty table and refuses every profile name; thirteen test files over the budget are cut into slices of at most 350 lines
+(the program's own file includes them in order). Checks used per commit: nm -g --defined-only of libnvrm.so.1 identical, nvrm-info
+output of every fake profile (text, --json, --jsonl, --schema) identical, the suite with the touched mutants, check counts of every
+test program identical old -> new. Lessons: nm and the dumps do not see a static table copied into a header or an undefined helper
+(sem_test caught one; the build check now links with -z defs); the suite's coverage list used a variable (GATED) that the file
+split did not update; a header split must update the doc checks that read the header text.
+Not done: the tests are included text, not separate objects (the declaration lists of the cases trip the duplicate detector); the
+include discipline of the split files (each file names what it uses) and the regrouping of declarations by header are Review-open
+in the commit messages.
