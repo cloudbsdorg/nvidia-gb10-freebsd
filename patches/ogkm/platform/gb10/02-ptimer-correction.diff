@@ -1,4 +1,4 @@
---- src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c.orig
+--- src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c
 +++ src/nvidia/src/kernel/gpu/subdevice/subdevice_ctrl_timer_kernel.c
 @@ -40,6 +40,7 @@
  #include "rmapi/client.h"
@@ -60,4 +60,3 @@
              pParams->samples[0].cpuTime = (cpuTime[closestPairBeginIndex] +
                                             cpuTime[closestPairBeginIndex + 1])/2;
              NV_PRINTF(LEVEL_INFO,
-*/

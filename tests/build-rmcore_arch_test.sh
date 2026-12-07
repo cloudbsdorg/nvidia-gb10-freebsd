@@ -67,20 +67,10 @@ cat >> "$SRC/src/nvidia/Makefile" <<'MKEOF'
 
 .PHONY: clean
 MKEOF
-for _p in "$repo"/patches/ogkm/patch-*; do
-	case $_p in */patch-src_nvidia_Makefile) continue ;; esac
-	_rel=$(sed -n '1s/^--- \([^[:space:]]*\)\.orig.*/\1/p' "$_p")
-	[ -n "$_rel" ] || continue
-	mkdir -p "$SRC/$(dirname "$_rel")"
-	awk '
-		/^@@ / {
-			split($2, a, ","); start = substr(a[1], 2) + 0
-			while (n < start - 1) { n++; printf "/* filler %d */\n", n }
-			next
-		}
-		/^--- / || /^\+\+\+ / { next }
-		/^-/ || /^ / { print substr($0, 2); n++ }
-	' "$_p" > "$SRC/$_rel"
+. "$repo/tests/patch_lib.sh"
+for _e in $(series_list "$repo/patches/ogkm"); do
+	[ "$_e" = core/01-build.diff ] && continue
+	preimage_from_diff "$repo/patches/ogkm/$_e" "$SRC" > /dev/null
 done
 git -C "$SRC" init -q
 git -C "$SRC" add -A

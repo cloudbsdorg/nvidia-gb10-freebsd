@@ -72,14 +72,14 @@ HOOK=nvkms_cbsd_display_write_allowed
 # The argument every call passes: a kernel client is always allowed.
 HOOKARGRE='pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE'
 
-DISPLAY_WRITE_PATCH=$REPO/patches/ogkm/patch-zz-2375-display-write_src_nvidia-modeset_src_nvkms.c
+DISPLAY_WRITE_PATCH=$REPO/patches/ogkm/seat/02-display-write.diff
 
 [ -f "$OGKMSRC/src/nvidia-modeset/src/nvkms.c" ] || { echo "FAIL: missing the open modeset core under $OGKMSRC (set GB10_WORK)"; exit 1; }
 [ -f "$TARBALLSRC/nvidia-modeset-freebsd.c" ] || { echo "FAIL: missing the driver sources under $TARBALLSRC (set GB10_WORK)"; exit 1; }
 
 # stage <dir>: the OS layer and the core with the patches applied.  Every
 # patch of patches/ogkm/ that changes nvkms.c is applied in the order the
-# build applies them (lexical); the display write patch must be one of them.
+# build applies them (the series); the display write patch must be one of them.
 stage() {
 	_d=$1
 	rm -rf "$_d"
@@ -93,8 +93,10 @@ stage() {
 	[ -f "$DISPLAY_WRITE_PATCH" ] ||
 	    { echo "FAIL the patch $DISPLAY_WRITE_PATCH is missing"; exit 1; }
 	cp "$OGKMSRC/src/nvidia-modeset/src/nvkms.c" "$_d/core/src/nvidia-modeset/src/nvkms.c"
-	for _p in "$REPO"/patches/ogkm/patch-*_src_nvidia-modeset_src_nvkms.c; do
-		patch -d "$_d/core" -p0 -E -s -F0 -i "$_p" ||
+	for _e in $(series_list "$REPO/patches/ogkm"); do
+		_p=$REPO/patches/ogkm/$_e
+		grep -q '^+++ src/nvidia-modeset/src/nvkms\.c' "$_p" || continue
+		PATCH_FUZZ=0 apply_sections "$_p" "$_d/core" src/nvidia-modeset/src/nvkms.c ||
 		    { echo "FAIL the patch $_p does not apply"; exit 1; }
 	done
 }

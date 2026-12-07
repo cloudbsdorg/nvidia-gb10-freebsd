@@ -1,4 +1,4 @@
---- src/nvidia/arch/nvalloc/unix/src/osmemdesc.c.orig
+--- src/nvidia/arch/nvalloc/unix/src/osmemdesc.c
 +++ src/nvidia/arch/nvalloc/unix/src/osmemdesc.c
 @@ -109,8 +109,13 @@
      // For UVM, they could have pre-allocated sysmem to register

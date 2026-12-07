@@ -10,7 +10,7 @@
 # SOURCES at a test pin file, and fakes gmake through the script's GMAKE
 # override, so no network and no real RM build are involved. The fake
 # checkout carries a src/nvidia/Makefile holding the exact pre-image of the
-# repo's real required ogkm patch (patches/ogkm/patch-src_nvidia_Makefile),
+# repo's real required ogkm patch (patches/ogkm/core/01-build.diff),
 # and OGKM_PATCHES is left unset in the success-path cases so that real
 # patch is applied to the build copy. SOURCES, GMAKE and OGKM_PATCHES are
 # test hooks, so GB10_TEST_HOOKS=1 is exported.
@@ -50,7 +50,7 @@
 #                         reaches the commit check instead of a
 #                         required-patch refusal)
 #   (k) required patch:   with the hook on, an OGKM_PATCHES dir missing
-#                         patch-src_nvidia_Makefile exits 1
+#                         core/01-build.diff exits 1
 #   (l) stray files:      a pinned checkout with an untracked file is
 #                         refused, exit 1, no build dir
 #   (q) relative GB10_WORK: refused, exit 1, 'must be an absolute path',
@@ -146,7 +146,7 @@ printf 'int dummy(void) { return 0; }\n' > "$SRC/src/nvidia-modeset/dummy.c"
 # .note.gnu.property), so it only has to exist and hold no objcopy step.
 printf '.PHONY: clean\n' > "$SRC/src/nvidia-modeset/Makefile"
 # src/nvidia/Makefile must hold the exact pre-image of the repo's real
-# required patch (patches/ogkm/patch-src_nvidia_Makefile removes the
+# required patch (patches/ogkm/core/01-build.diff removes the
 # --remove-section=.note.gnu.property line), so the success cases apply
 # that real patch, not a stub. The hunk starts at line 220, and FreeBSD
 # patch(1) IGNORES a hunk whose start lies past EOF (exit 0!), so 219
@@ -170,21 +170,10 @@ MKEOF
 # hunk that starts past the end of the file).  The success cases then apply
 # every real patch in patches/ogkm, as they always did.
 EXTRA=
-for _p in "$TESTSDIR"/../patches/ogkm/patch-*; do
-	case $_p in */patch-src_nvidia_Makefile) continue ;; esac
-	_rel=$(sed -n '1s/^--- \([^[:space:]]*\)\.orig.*/\1/p' "$_p")
-	[ -n "$_rel" ] || { echo "cannot read the target of $_p"; exit 1; }
-	mkdir -p "$SRC/$(dirname "$_rel")"
-	awk '
-		/^@@ / {
-			split($2, a, ","); start = substr(a[1], 2) + 0
-			while (n < start - 1) { n++; printf "/* filler %d */\n", n }
-			next
-		}
-		/^--- / || /^\+\+\+ / { next }
-		/^-/ || /^ / { print substr($0, 2); n++ }
-	' "$_p" > "$SRC/$_rel"
-	EXTRA="$EXTRA $_rel"
+. "$TESTSDIR/patch_lib.sh"
+for _e in $(series_list "$TESTSDIR/../patches/ogkm"); do
+	[ "$_e" = core/01-build.diff ] && continue
+	EXTRA="$EXTRA $(preimage_from_diff "$TESTSDIR/../patches/ogkm/$_e" "$SRC" | tr '\n' ' ')"
 done
 git -C "$SRC" init -q
 git -C "$SRC" add src/nvidia/dummy.c src/nvidia/Makefile \
@@ -434,7 +423,7 @@ fi
 # (j) OGKM_PATCHES is gated like SOURCES/GMAKE: with GB10_TEST_HOOKS unset
 # the override is ignored entirely. Observable: no hook announcement, and no
 # required-patch refusal either — the run got the repo's own patches/ogkm
-# (which HAS patch-src_nvidia_Makefile) and died at the commit check, which
+# (which HAS core/01-build.diff) and died at the commit check, which
 # the repo pin fails for the fake checkout.
 rc=0
 env -u GB10_TEST_HOOKS GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
@@ -452,7 +441,7 @@ else
 fi
 
 # (k) with the hook on, an OGKM_PATCHES directory missing the required
-# patch-src_nvidia_Makefile exits 1 before any build directory is touched.
+# core/01-build.diff exits 1 before any build directory is touched.
 rc=0
 GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \
 	OGKM_PATCHES="$TESTROOT/patches-empty" \
@@ -527,10 +516,11 @@ fi
 
 # (o) a required Makefile patch that leaves --remove-section in place is
 # refused before gmake runs.
-mkdir -p "$TESTROOT/patches-o"
+mkdir -p "$TESTROOT/patches-o/core"
+printf 'core/01-build.diff\n' > "$TESTROOT/patches-o/series"
 printf '%s\n' '--- src/nvidia/Makefile.orig' '+++ src/nvidia/Makefile' \
 	'@@ -1,3 +1,3 @@' '-# filler 1' '+# filler one' ' # filler 2' ' # filler 3' \
-	> "$TESTROOT/patches-o/patch-src_nvidia_Makefile"
+	> "$TESTROOT/patches-o/core/01-build.diff"
 rm -f "$TESTROOT/gmake-cwd"
 rc=0
 GB10_WORK="$TESTROOT" SOURCES="$TESTROOT/SOURCES-good" \

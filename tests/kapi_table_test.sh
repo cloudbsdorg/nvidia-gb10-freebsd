@@ -88,8 +88,8 @@ cp "$OGKMSRC/$OGKM_H" "$TMPD/pristine/ogkm.h"
 cp "$PRISTINE/$TREE_H" "$TMPD/pristine/tree.h"
 
 patched=1
-apply_one "$repo/patches/ogkm/patch-src_nvidia-modeset_kapi_interface_nvkms-kapi.h" "$TMPD/ogkm" ogkm-header || patched=0
-apply_one "$repo/patches/ogkm/patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c" "$TMPD/ogkm" ogkm-kapi || patched=0
+. "$repo/tests/patch_lib.sh"
+apply_sections "$repo/patches/ogkm/modeset/01-nvkms-kapi.diff" "$TMPD/ogkm" "$OGKM_H" "$OGKM_C" || patched=0
 apply_one "$repo/patches/freebsd/display/01-nvkms-kapi-header.diff" "$TMPD/tree" tree-header || patched=0
 [ "$patched" -eq 1 ] && ok "the KAPI patches apply to the pristine sources" \
     || bad "the KAPI patches do not apply (see above)"

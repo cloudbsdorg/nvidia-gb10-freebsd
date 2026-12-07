@@ -13,6 +13,12 @@
 #                     applied to).  A diff of the series has one section
 #                     per file.  A path that is not in DIFF is an error
 #                     (status 1, a message on stderr), never an empty output.
+# preimage_from_diff DIFF ROOT
+#                     write into ROOT, for every file section of DIFF, a file
+#                     with the lines the hunks expect, at the line each hunk
+#                     starts on (filler lines in between); print the paths
+#                     written, one per line.  A stand-in for a source tree the
+#                     test does not have.
 # apply_sections DIFF TREE PATH...
 #                     apply those sections of DIFF to TREE with patch -p0
 #                     (-E, silent); PATCH_FUZZ is the fuzz factor (patch's
@@ -47,4 +53,26 @@ apply_sections() {
 	_as_rc=$?
 	rm -f "$_as_f"
 	return "$_as_rc"
+}
+
+preimage_from_diff() {
+	awk -v root="$2" '
+	/^--- / {
+		if (out != "") close(out)
+		f = $2; sub(/\.orig$/, "", f)
+		out = root "/" f; d = out; sub(/\/[^\/]*$/, "", d)
+		system("mkdir -p \"" d "\"")
+		printf "" > out
+		n = 0
+		print f
+		next
+	}
+	/^\+\+\+ / { next }
+	/^@@ / {
+		split($2, a, ","); start = substr(a[1], 2) + 0
+		while (n < start - 1) { n++; printf "/* filler %d */\n", n > out }
+		next
+	}
+	/^-/ || /^ / { print substr($0, 2) > out; n++ }
+	' "$1"
 }

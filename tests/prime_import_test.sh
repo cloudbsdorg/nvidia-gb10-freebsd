@@ -19,7 +19,7 @@
 #       a contiguous allocation), refuses a NULL array, and reports whether
 #       the RM took the array, by looking at the descriptor the RM clears
 #       (the rule RmCreateOsDescriptor() in the RM uses);
-#  nvidia-drm (patches/patch-nvidia-drm_*)
+#  nvidia-drm (patches/freebsd/display/03-drm-os-layer.diff)
 #   D1  the import converts the scatter list (gb10_pi_fill) before it wires
 #       (nv_import_pages) and before it calls the KAPI, tries the RM's own
 #       dma-buf import first, gives the array back (nv_unimport_pages) when
@@ -38,7 +38,7 @@
 #       (the RM rounds the limit up: one page past the array);
 #   D5  the screening and the OS layer's re-check are the same function,
 #       gb10_pi_page_claimable (one place decides what may be imported);
-#  OS layer (patches/patch-nvidia_*)
+#  OS layer (patches/freebsd/core/01-os-layer.diff)
 #   O1  nv_import_pages() (in src/gb10-pageimport/gb10_pageimport_os.c, our
 #       BSD file, not in NVIDIA's proprietary nvidia_subr.c) allocates with
 #       os_alloc_mem(), checks the count with gb10_pi_array_ok(), wires
@@ -190,10 +190,11 @@ make_tree() {
 		{ echo "patches/freebsd/core/01-os-layer.diff does not apply"; return 1; }
 	apply_sections "$_fb/prime/01-page-import.diff" "$_d" $SUBR ||
 		{ echo "patches/freebsd/prime/01-page-import.diff does not apply"; return 1; }
-	for _p in patch-src_nvidia_arch_nvalloc_unix_src_osmemdesc.c patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c; do
-		[ -f "$repo/patches/ogkm/$_p" ] || { echo "missing patches/ogkm/$_p"; return 1; }
-		patch -d "$_d/ogkm" -p0 -E -s -i "$repo/patches/ogkm/$_p" || { echo "patches/ogkm/$_p does not apply"; return 1; }
-	done
+	_og=$repo/patches/ogkm
+	apply_sections "$_og/memory/01-os-memdesc.diff" "$_d/ogkm" "$OSMEM" ||
+		{ echo "patches/ogkm/memory/01-os-memdesc.diff does not apply"; return 1; }
+	apply_sections "$_og/modeset/01-nvkms-kapi.diff" "$_d/ogkm" "$KAPIC" ||
+		{ echo "patches/ogkm/modeset/01-nvkms-kapi.diff does not apply"; return 1; }
 }
 
 # check_tree <dir>: print the first defect found, nothing when there is none.
@@ -638,8 +639,9 @@ CORE_PP_END
 	for _e in $(series_list "$repo/patches/freebsd"); do set -- "$@" "$repo/patches/freebsd/$_e"; done
 	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/freebsd/series names nothing)"; return; }
 	_pl=$(cat "$@" | grep '^+')
-	set -- "$repo"/patches/ogkm/patch-*
-	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/ogkm/patch-* matched nothing)"; return; }
+	set --
+	for _e in $(series_list "$repo/patches/ogkm"); do set -- "$@" "$repo/patches/ogkm/$_e"; done
+	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/ogkm/series names nothing)"; return; }
 	_pl="$_pl
 $(cat "$@" | grep '^+')"
 	_tri=$(printf '%s\n' "$_pl" | grep -E "$TRIGRAPH_RE" | head -1)

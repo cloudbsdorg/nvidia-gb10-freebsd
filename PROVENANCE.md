@@ -222,7 +222,7 @@ Everything under `lib/libcudart/` is ours, and so are `tests/libcudart/` and the
 |---|---|---|
 | open-gpu-kernel-modules 580.178.04 (`src/nvidia-modeset/src/nvkms.c`, `src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h`, `src/nvidia-modeset/include/nvkms.h`) | MIT (the SPDX line of each file was checked before reading) | where the grab path is (`GrabModesetOwnership()`), what the modeset core may ask of the OS layer, and the console-owner hooks of Track #2448 that the grab path already used |
 | NVIDIA's FreeBSD driver 580.178.04 (`src/nvidia-modeset/nvidia-modeset-freebsd.c`, `nvidia-modeset-os-interface.h`, `nvkms-ioctl.h`) | NVIDIA's FreeBSD package (the repository already patches these files; permitted by the brief) | the device node, the ioctl entry point, and the credential of the caller |
-| this repository (`docs/CONSOLE-SHARING.md`, `patches/ogkm/patch-src_nvidia-modeset_src_nvkms.c`, the tests) | ours (BSD-3-Clause) | the console owner that yields and reclaims the display, and the shape of the patch and test harness |
+| this repository (`docs/CONSOLE-SHARING.md`, `patches/ogkm/modeset/01-nvkms-kapi.diff`, the tests) | ours (BSD-3-Clause) | the console owner that yields and reclaims the display, and the shape of the patch and test harness |
 | `~/git/skills/skills/desktop-multi-user-isolation/SKILL.md` | ours | rule 4: a device goes to the person at the seat, not to a broad group |
 | FreeBSD source, `~/rx7600/kc502/src/sys` (`sys/kern/kern_sysctl.c`, `sys/sys/ucred.h`, `sys/sys/sysctl.h`) | BSD | which sysctl context frees a node and its leaves, and where the credential of a thread is |
 

@@ -1,0 +1,17 @@
+# The patches on the open-gpu-kernel-modules checkout pinned in SOURCES (the
+# FreeBSD aarch64 build of the RM core), in the order scripts/build-rmcore.sh
+# applies them to its build copy (patch -p0 from the top of the copy).  One
+# entry per line, <domain>/NN-<what>.diff relative to this directory; "#"
+# starts a comment.  Every *.diff below this directory must be listed here.
+# core/01-build is required for the nvidia core: it keeps the BTI and PAC
+# property notes the arm64 kernel module link checks.
+#
+modeset/01-nvkms-kapi.diff
+core/01-build.diff
+memory/01-os-memdesc.diff
+seat/01-seat-owner.diff
+seat/02-display-write.diff
+boot/01-os-init.diff
+platform/gb10/01-fwsec-diag.diff
+platform/gb10/02-ptimer-correction.diff
+platform/gb10/03-sysmem-heap.diff

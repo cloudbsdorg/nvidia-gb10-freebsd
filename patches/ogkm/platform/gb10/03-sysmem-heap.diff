@@ -1,4 +1,4 @@
---- src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c.orig
+--- src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
 +++ src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
 @@ -206,10 +206,19 @@
              heapSizeMB = NV_REG_STR_GSP_SYSMEM_HEAP_SIZE_MB_DEFAULT;

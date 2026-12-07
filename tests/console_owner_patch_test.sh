@@ -57,15 +57,11 @@ apply_one() {
 	patch -d "$2" -p0 -E -s -i "$1"
 }
 
-# Every OGKM patch this test applies, in lexical order; the one list for
-# both the presence check and the apply loop.
+# Every OGKM patch this test applies, in series order; the one list for
+# both the presence check and the apply loop.  The diff holds the six files
+# this test copies.
 OGKM_PATCHES="
-patch-src_nvidia-modeset_include_nvkms-types.h
-patch-src_nvidia-modeset_interface_nvkms-api.h
-patch-src_nvidia-modeset_kapi_include_nvkms-kapi-internal.h
-patch-src_nvidia-modeset_kapi_interface_nvkms-kapi.h
-patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c
-patch-src_nvidia-modeset_src_nvkms.c
+modeset/01-nvkms-kapi.diff
 "
 for p in $OGKM_PATCHES; do
 	[ -f "$repo/patches/ogkm/$p" ] || bad "the required patch $p is missing"

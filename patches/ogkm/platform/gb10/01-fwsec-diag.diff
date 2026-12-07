@@ -1,4 +1,4 @@
---- src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c.orig
+--- src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c
 +++ src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c
 @@ -572,6 +572,51 @@
      status = gpuTimeoutCondWait(pGpu, _ksec2WaitBootCond_GB20B, NULL, &timeout);
@@ -150,10 +150,11 @@
  }
  
  /*!
-@@ -1041,6 +1161,102 @@
+@@ -1040,7 +1160,103 @@
+     NV_STATUS status = NV_OK;
  
      NV_ASSERT_OR_RETURN(pKernelSec2->pCotPayload != NULL, NV_ERR_INVALID_STATE);
- 
++
 +    {
 +        NvU32 probe = _ksec2Gb10CotProbe(pGpu);
 +
@@ -196,7 +197,7 @@
 +            const BINDATA_ARCHIVE *pProbeArchive = _ksec2GetGspUcodeArchive(pGpu, pKernelSec2);
 +            PBINDATA_STORAGE pProbeImage = (pProbeArchive == NULL) ? NULL :
 +                (PBINDATA_STORAGE)bindataArchiveGetStorage(pProbeArchive, BINDATA_LABEL_UCODE_IMAGE);
-+
+ 
 +            if (pProbeImage != NULL)
 +            {
 +                pKernelSec2->pCotPayload->frtsSysmemSize = bindataGetBufferSize(pProbeImage);
@@ -253,4 +254,3 @@
      status = ksec2SendAndReadMessage(pGpu, pKernelSec2, (NvU8 *)pKernelSec2->pCotPayload,
                                      sizeof(NVDM_PAYLOAD_COT), NVDM_TYPE_COT, NULL, 0);
      if (status != NV_OK)
-*/

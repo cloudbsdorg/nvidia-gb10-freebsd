@@ -1,4 +1,4 @@
---- src/nvidia-modeset/src/nvkms.c.orig
+--- src/nvidia-modeset/src/nvkms.c
 +++ src/nvidia-modeset/src/nvkms.c
 @@ -2311,6 +2311,17 @@
      struct NvKmsPerOpenDisp *pOpenDisp;

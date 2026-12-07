@@ -58,16 +58,11 @@ freebsd/display/02-modeset-os-layer.diff
 TARBALL_FILES="nvidia-modeset/nvidia-modeset-freebsd.c
 nvidia-modeset/nvidia-modeset-os-interface.h
 nvidia-modeset/nvkms-ioctl.h"
-# The OGKM patches this test applies, in lexical order.  They touch only the
+# The OGKM patches this test applies, in series order.  They touch only the
 # files copied below.
 OGKM_PATCHES="
-patch-src_nvidia-modeset_include_nvkms-types.h
-patch-src_nvidia-modeset_interface_nvkms-api.h
-patch-src_nvidia-modeset_kapi_include_nvkms-kapi-internal.h
-patch-src_nvidia-modeset_kapi_interface_nvkms-kapi.h
-patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c
-patch-src_nvidia-modeset_src_nvkms.c
-patch-zz-2375-seat-owner_src_nvidia-modeset_os-interface_include_nvidia-modeset-os-interface.h
+modeset/01-nvkms-kapi.diff
+seat/01-seat-owner.diff
 "
 
 for p in $TARBALL_PATCHES; do

@@ -1,4 +1,4 @@
---- src/nvidia/arch/nvalloc/unix/src/osinit.c.orig
+--- src/nvidia/arch/nvalloc/unix/src/osinit.c
 +++ src/nvidia/arch/nvalloc/unix/src/osinit.c
 @@ -2444,6 +2444,17 @@
      nv_priv_t *nvp  = NV_GET_NV_PRIV(nv);

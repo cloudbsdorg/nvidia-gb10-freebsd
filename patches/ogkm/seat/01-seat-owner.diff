@@ -1,4 +1,4 @@
---- src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h.orig
+--- src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 +++ src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 @@ -380,6 +380,35 @@
                           NvU32 current_brightness);
@@ -18,7 +18,7 @@
 + * Track #2448 and the native DRM module), which are always allowed.
 + */
 +NvBool nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient);
-+
+ 
 +/*!
 + * CloudBSD (Track #2375): may this client change what the screen shows?
 + *
@@ -33,6 +33,6 @@
 + * with no state changed.
 + */
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
- 
++
  #endif /* _NVIDIA_MODESET_OS_INTERFACE_H_ */
  
