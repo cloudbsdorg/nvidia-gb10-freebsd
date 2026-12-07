@@ -1,0 +1,68 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# with-sway.sh - run a command inside a sway session on the DRM backend, then stop the compositor.
+# A step of tests/app-compat (a row of matrix.tsv names it); not a user command.
+#
+# Usage: with-sway.sh COMMAND [ARG...]
+#   sway starts on the real display (the seat and DRM master are what it needs); when its Wayland
+#   socket appears, "sway-ready socket=NAME" is printed and the command runs with WAYLAND_DISPLAY
+#   set.
+# Environment: APPC_OUT, a writable scratch directory; XDG_RUNTIME_DIR, the directory of the socket.
+# Exit: the status of the command; 1 when the compositor did not start (its last log lines are
+#   printed); 2 on a usage or setup error.
+
+set -u
+LC_ALL=C
+export LC_ALL
+
+READY_SECONDS=15	# how long the compositor may take to open its socket
+STOP_SECONDS=5		# how long it may take to leave after the stop signal
+ERROR_LINES=3		# lines of its log shown when it did not start
+EXIT_NO_COMPOSITOR=1
+EXIT_USAGE=2
+
+[ $# -ge 1 ] || { echo "usage: with-sway.sh COMMAND [ARG...]" >&2; exit "$EXIT_USAGE"; }
+out=${APPC_OUT:-}
+[ -n "$out" ] && [ -d "$out" ] || { echo "with-sway.sh: APPC_OUT must name a directory" >&2; exit "$EXIT_USAGE"; }
+runtime=${XDG_RUNTIME_DIR:-}
+[ -n "$runtime" ] && [ -d "$runtime" ] || { echo "with-sway.sh: XDG_RUNTIME_DIR must name a directory" >&2; exit "$EXIT_USAGE"; }
+log=$out/sway.log
+: > "$out/sway.conf" || exit "$EXIT_USAGE"
+
+# the proprietary driver is not on the compositor's list of supported GPUs; the flag says to go on
+sway --unsupported-gpu -c "$out/sway.conf" > "$log" 2>&1 &
+server=$!
+stop_server() {
+	kill "$server" 2> /dev/null || return 0
+	_n=0
+	while kill -0 "$server" 2> /dev/null && [ "$_n" -lt "$STOP_SECONDS" ]; do
+		sleep 1
+		_n=$((_n + 1))
+	done
+	kill -KILL "$server" 2> /dev/null
+	wait "$server" 2> /dev/null
+	return 0
+}
+trap stop_server EXIT
+trap 'exit 130' HUP INT TERM
+
+socket=
+waited=0
+while [ -z "$socket" ]; do
+	for _s in "$runtime"/wayland-[0-9]*; do
+		case $_s in *.lock) continue ;; esac
+		[ -S "$_s" ] && socket=$(basename "$_s")
+	done
+	[ -n "$socket" ] && break
+	if ! kill -0 "$server" 2> /dev/null || [ "$waited" -ge "$READY_SECONDS" ]; then
+		echo "with-sway.sh: sway did not start (waited ${waited}s)"
+		tail -n "$ERROR_LINES" "$log" 2> /dev/null
+		exit "$EXIT_NO_COMPOSITOR"
+	fi
+	sleep 1
+	waited=$((waited + 1))
+done
+echo "sway-ready socket=$socket"
+WAYLAND_DISPLAY=$socket "$@"
