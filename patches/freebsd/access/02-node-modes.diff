@@ -8,7 +8,7 @@
  
  /*
   * This option decides if nvidia-modeset.ko will be built with support
-@@ -1540,7 +1541,7 @@
+@@ -1615,7 +1616,7 @@
  
          nvkms_dev = make_dev(&nvkms_cdevsw,
                               NVKMS_CDEV_MINOR,

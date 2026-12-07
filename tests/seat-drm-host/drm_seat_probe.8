@@ -1,0 +1,71 @@
+.Dd December 7, 2026
+.Dt DRM_SEAT_PROBE 8
+.Os
+.Sh NAME
+.Nm drm_seat_probe
+.Nd send one DRM request to the NVIDIA DRM node and print the answer
+.Sh SYNOPSIS
+.Nm
+.Op Fl h
+.Op Fl n Ar node
+.Ar command ...
+.Sh DESCRIPTION
+The
+.Nm
+tool sends one request to a DRM node and prints the answer as one JSON line.
+It is the probe of the real-host run of the seat check on the DRM path
+(see
+.Xr nvidia 4 ,
+section DISPLAY OWNERSHIP).
+Nothing visible changes whatever the answer.
+Several commands run in order on one descriptor, because DRM master belongs to
+the open file: "set-master setcrtc" sets master, then re-sets the CRTC.
+Every command is checked before the node is opened.
+The schema of the output is
+.Pa tests/seat-drm-testboot/seat-drm-probe.schema.json
+in the repository..Pp
+The options are:
+.Bl -tag -width ".Fl n Ar node"
+.It Fl h
+Print the usage and the list of commands and exit.
+.It Fl n Ar node
+The DRM node, by default
+.Pa /dev/dri/card0 .
+.El
+.Pp
+The commands are
+.Cm set-master ,
+.Cm setcrtc
+(re-sets the mode and the framebuffer the CRTC has),
+.Cm atomic-test
+(a test-only update),
+.Cm cursor
+(carries no flag),
+.Cm setgamma
+(writes back the ramp it read),
+.Cm obj-setproperty
+(writes back the first property of the CRTC),
+.Cm crc ,
+.Cm getfb ,
+.Cm mmap-fb ,
+.Cm probe
+(a connector query with a mode count of zero) and
+.Cm enumerate
+(the same with room for the modes).
+.Sh OUTPUT
+One line,
+.Qq {"command":"setcrtc","ioctl":-1,"errno":1} ,
+one line for each command, described by the schema above.
+.Sh EXIT STATUS
+.Bl -tag -width indent
+.It 0
+The request was sent, whatever it answered.
+.It 2
+Usage error.
+.It 3
+The node could not be opened.
+.It 4
+No CRTC shows a framebuffer.
+.El
+.Sh SEE ALSO
+.Xr nvidia 4

@@ -86,9 +86,10 @@ stage() {
 	mkdir -p "$_d/os/nvidia-modeset" "$_d/core/src/nvidia-modeset/src"
 	cp "$TARBALLSRC/nvidia-modeset-freebsd.c" "$_d/os/nvidia-modeset/nvidia-modeset-freebsd.c"
 	. "$REPO/tests/patch_lib.sh"
+	cp "$TARBALLSRC/nvidia-modeset-os-interface.h" "$_d/os/nvidia-modeset/nvidia-modeset-os-interface.h"
 	PATCH_FUZZ=0 apply_sections \
 	    "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" "$_d/os" \
-	    nvidia-modeset/nvidia-modeset-freebsd.c ||
+	    nvidia-modeset/nvidia-modeset-freebsd.c nvidia-modeset/nvidia-modeset-os-interface.h ||
 	    { echo "FAIL the OS layer patch does not apply"; exit 1; }
 	[ -f "$DISPLAY_WRITE_PATCH" ] ||
 	    { echo "FAIL the patch $DISPLAY_WRITE_PATCH is missing"; exit 1; }
@@ -106,7 +107,7 @@ stage() {
 # ---------------------------------------------------------------------
 
 # extract_hooks <os file> <out>: from the constant of the refusal log to the
-# end of the display write hook.  That span holds the log statics, the
+# end of the DRM seat hook (the last of the three).  That span holds the log statics, the
 # credential helper and the grab hook, which the hooks use.  The constant
 # comes first in the patch; a patch that moves it makes the hook unfindable
 # and the test says so.
@@ -114,7 +115,7 @@ extract_hooks() {
 	awk '
 	/^#define NV_SEAT_REFUSAL_LOGS_PER_SECOND/ { on = 1 }
 	on { print }
-	on && /^nvkms_cbsd_display_write_allowed\(/ { seen = 1 }
+	on && /^nvkms_cbsd_seat_allowed\(/ { seen = 1 }
 	on && seen && /^}/ { exit }
 	' "$1" > "$2"
 	grep -q "^$HOOK(" "$2"
@@ -125,18 +126,21 @@ run_predicate() {
 	rm -rf "$T/h"
 	mkdir -p "$T/h"
 	extract_hooks "$1" "$T/h/modeset_hooks.inc" || return 2
+	awk '/^enum NvKmsCbsdSeatOp \{/,/^\};/' "$OSH" > "$T/h/seat_ops.inc"
+	grep -q NV_SEAT_OP_COUNT "$T/h/seat_ops.inc" || return 2
 	cp "$GLUEDIR/nv_seat_glue.h" "$GLUEDIR/nv_seat_policy.h" "$T/h/"
 	if ! cc -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function \
 	    -Wno-unused-parameter -Werror \
 	    -I "$T/h" -I "$FAKE" -o "$T/h/h" "$HARNESS" >"$2" 2>&1; then
 		return 2
 	fi
-	"$T/h/h" >>"$2" 2>&1 || return 1
+	(ulimit -c 0; "$T/h/h") >>"$2" 2>&1 || return 1
 	return 0
 }
 
 stage "$T/stage"
 OS=$T/stage/os/nvidia-modeset/nvidia-modeset-freebsd.c
+OSH=$T/stage/os/nvidia-modeset/nvidia-modeset-os-interface.h
 CORE=$T/stage/core/src/nvidia-modeset/src/nvkms.c
 
 run_predicate "$OS" "$T/real.out" && r=0 || r=$?
@@ -161,9 +165,9 @@ omutant() {
 	esac
 }
 
-# Everything below changes the display write hook only: the match is limited
-# to the text of that function.
-HOOKBODY='(nvkms_cbsd_display_write_allowed\(NvBool isKernelClient\)\n\{(?:(?!\n\}).)*)'
+# Everything below changes the one decision (nv_seat_decide, which the grab,
+# display write and DRM hooks share): the match is limited to its text.
+HOOKBODY='(nv_seat_decide\(enum NvKmsCbsdSeatOp op, NvBool isKernelClient\)\n\{(?:(?!\n\}).)*)'
 omutant "the hook lets everybody through" \
     "s/$HOOKBODY/my \$b = \$1; \$b =~ s{return NV_FALSE;}{return NV_TRUE;}g; \$b/se"
 omutant "the hook does not ask the seat policy" \
@@ -184,6 +188,22 @@ omutant "the refusal log is not rate limited" \
     "s/$HOOKBODY/my \$b = \$1; \$b =~ s{if \\(ppsratecheck\\([^)]*\\)\\)}{if (1)}; \$b/se"
 omutant "the refusal is not logged" \
     "s/$HOOKBODY/my \$b = \$1; \$b =~ s{if \\(ppsratecheck\\(}{if (0 && ppsratecheck(}; \$b/se"
+
+# the DRM seat hook and the operation table
+omutant "the DRM hook drops the operation bound" \
+    's/if \(op >= NV_SEAT_OP_COUNT\) \{\n\s*return NV_FALSE;\n\s*\}\n//'
+omutant "the DRM hook passes isKernelClient TRUE" \
+    's/nv_seat_decide\(\(enum NvKmsCbsdSeatOp\)op, NV_FALSE\)/nv_seat_decide((enum NvKmsCbsdSeatOp)op, NV_TRUE)/'
+omutant "the word table is short by one" \
+    's/    \[NV_SEAT_OP_DRM_SCANOUT_READ\] = "scanout read",\n//'
+omutant "two words of the table are swapped" \
+    's/\[NV_SEAT_OP_DRM_DELEGATE\] = "delegation"/[NV_SEAT_OP_DRM_DELEGATE] = "grab"/'
+omutant "every DRM operation logs without the DRM suffix" \
+    's/op >= NV_SEAT_OP_FIRST_DRM \? " through DRM" : ""/""/'
+omutant "the operations share one log bucket" \
+    's/nv_seat_log_last\[op\], &nv_seat_log_pps\[op\]/nv_seat_log_last[0], \&nv_seat_log_pps[0]/'
+omutant "the DRM hook refuses nobody who has a grant" \
+    's/(nvkms_cbsd_seat_allowed\(NvU32 op\)\n\{(?:(?!\n\}).)*)return nv_seat_decide\(\(enum NvKmsCbsdSeatOp\)op, NV_FALSE\);/$1return NV_FALSE;/s'
 
 # ---------------------------------------------------------------------
 # (b) the six handlers of the core

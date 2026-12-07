@@ -1,0 +1,290 @@
+#!/bin/sh
+#
+# PROVIDE: seat_drm_testboot
+# REQUIRE: LOGIN kld
+# KEYWORD: nojail
+#
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# One-shot test-boot recorder for the seat check on the DRM path (Track #2375,
+# man nvidia(4), "The DRM path").  Installed into a test boot environment by
+# make-be.sh; it runs once, after the nvidia stack is loaded by kld_list, and
+# records everything under <logroot>/seat-drm-<UTC stamp>/:
+#
+#   results.jsonl   one object per row: {"row","result","detail"}; result is
+#                   pass, fail, info or skip (a skip names why: a missing tool
+#                   is never a pass); the schema is seat-drm-results.schema.json (the probe's own lines: seat-drm-probe.schema.json)
+#   host-run.txt    the output of tests/seat-drm-host/run.sh
+#   dmesg*.txt, kldstat.txt, ...
+#
+# A "running" row is written, and the disk synced, before the step that can
+# panic the machine (the host run), and a final "done" row ends the run.  A
+# panic therefore leaves the row it died in as the last line; summarize.sh
+# treats a missing "done" or a trailing "running" as a failure.
+#
+# Rows: stack (nvidia-drm is loaded), host-run (every check of run.sh: one row
+# per "ok" or "FAIL" line), guard (no panic, trap or lock order reversal in the
+# log), console (kern.vt.share.status after the run is what it was before).
+#
+# This script never loads or unloads a module and never changes a CRTC beyond
+# what run.sh does (nothing visible).  Its only restart is the dead-man timer
+# of deadman_arm(), armed at the start and cancelled at the done row.
+# Overrides (rc.conf): seat_drm_testboot_user (the video-group user without a
+# grant, default mlapointe), _runscript (default /usr/local/share/seat-drm/run.sh),
+# _logroot, _log, _deadman (minutes, 60, 0 disables), _lockfile, _timeout
+# (seconds for the host run, 600).
+
+. /etc/rc.subr
+
+name=seat_drm_testboot
+rcvar=seat_drm_testboot_enable
+start_cmd=seat_drm_testboot_start
+stop_cmd=:
+
+: "${seat_drm_testboot_lockfile:=/var/run/noshutdown}"
+: "${seat_drm_testboot_version:=/usr/local/etc/seat_drm_testboot.version}"
+seat_drm_testboot_real_shutdown=/sbin/shutdown
+: "${seat_drm_testboot_shutdown:=$seat_drm_testboot_real_shutdown}"
+: "${seat_drm_testboot_bectl:=bectl}"
+: "${seat_drm_testboot_marker:=/usr/local/etc/seat_drm_testboot.marker}"
+: "${seat_drm_testboot_deadman:=60}"	# minutes until the dead-man timer fires; 0 disables.
+# Longer than the bounded worst case of the run, every timeout plus its -k 5:
+
+: "${seat_drm_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
+
+: "${seat_drm_testboot_log:=/var/log/seat-drm-testboot.log}"
+LOGROOT=$seat_drm_testboot_logroot
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+OUT=$LOGROOT/seat-drm-$STAMP
+LOG=$seat_drm_testboot_log
+U="env HOME=/home/mlapointe USER=mlapointe PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin"
+
+row()	# row <name> <pass|fail|info|skip> <detail>
+{
+	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
+	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
+	echo "== row $1: $2: $3"
+}
+
+running()	# running <name> <detail>: written and synced before a step that can panic
+{
+	row "$1" running "$2"
+	sync
+}
+
+wired()
+{
+	sysctl -n vm.stats.vm.v_wire_count 2>/dev/null || echo -1
+}
+
+# The dead-man timer: a hang (not a panic) would leave the test boot environment
+# stuck.  Armed at the start, cancelled at the done row, never otherwise.
+# The pid helpers below let the cancel kill exactly the process the arm started.
+dm_child_pid()	# dm_child_pid FILE: the pid in the "[pid N]" line, digits only, or nothing
+{
+	sed -n 's/.*\[pid \([0-9][0-9]*\)\].*/\1/p' "$1" | head -1
+}
+
+dm_confirm()	# dm_confirm <pid> <uid>: 0 only for that exact shutdown process owned by <uid>
+{
+	case $1 in
+	''|*[!0-9]*) return 1 ;;
+	esac
+	_dm_ps=$(ps -o uid= -o comm= -p "$1" 2> /dev/null | tr -d ' ')
+	[ "$_dm_ps" = "$2shutdown" ]
+}
+
+# dm_decide: the pure decision for a real shutdown call.  No side effects: it
+# only prints the reason it refuses and returns 1, or returns 0.  A real boot
+# needs ALL of autoboot=yes, rc_fast=yes and rc_arg=start: /etc/rc.subr strips
+# the one/fast/force prefix, so rc_arg is "start" for onestart too and cannot
+# tell a boot from a hand run; only autoboot=yes (set by /etc/rc) and
+# rc_fast=yes (set by the faststart prefix /etc/rc uses) can.
+dm_decide()	# dm_decide UID AUTOBOOT RC_FAST RC_ARG MARKER_LINE CURRENT_BE
+{
+	if [ "$1" != 0 ]; then
+		echo "uid $1 is not 0"
+		return 1
+	fi
+	if [ "$2" != yes ]; then
+		echo "not an rc boot: autoboot is '${2:-unset}', not yes (a real boot needs autoboot=yes, rc_fast=yes and rc_arg=start)"
+		return 1
+	fi
+	if [ "$3" != yes ]; then
+		echo "not an rc boot: rc_fast is '${3:-unset}', not yes (a real boot needs autoboot=yes, rc_fast=yes and rc_arg=start)"
+		return 1
+	fi
+	if [ "$4" != start ]; then
+		echo "not an rc boot: rc_arg is '${4:-unset}', not start (a real boot needs autoboot=yes, rc_fast=yes and rc_arg=start)"
+		return 1
+	fi
+	if [ -z "$5" ]; then
+		echo "the marker file is missing or empty"
+		return 1
+	fi
+	if [ -z "$6" ]; then
+		echo "no current boot environment was found"
+		return 1
+	fi
+	if [ "$6" != "$5" ]; then
+		echo "current boot environment '$6' does not match marker '$5'"
+		return 1
+	fi
+	return 0
+}
+
+deadman_allowed()
+{
+	DM_REFUSE=
+	DM_STUB=0
+	# An override of the shutdown program is honoured only when this is NOT an rc
+	# boot start (autoboot is not yes) and it is an absolute, executable,
+	# non-setuid file: a file like that cannot reboot the machine.  At an rc boot
+	# the override is ignored and the real path is used under the real conditions.
+	# Decided: a root hand run (onestart) with such a stub override is allowed,
+	# because a stub that is not setuid cannot reboot the machine.
+	if [ "${autoboot:-}" != yes ] &&
+	    [ "$seat_drm_testboot_shutdown" != "$seat_drm_testboot_real_shutdown" ] &&
+	    [ "${seat_drm_testboot_shutdown#/}" != "$seat_drm_testboot_shutdown" ] &&
+	    [ -f "$seat_drm_testboot_shutdown" ] && [ -x "$seat_drm_testboot_shutdown" ] &&
+	    [ ! -u "$seat_drm_testboot_shutdown" ]; then
+		DM_STUB=1
+		return 0
+	fi
+	seat_drm_testboot_shutdown=$seat_drm_testboot_real_shutdown
+	_dm_marker=$(sed -n '1p' "$seat_drm_testboot_marker" 2> /dev/null)
+	_dm_be=$("$seat_drm_testboot_bectl" list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}')
+	DM_REFUSE=$(dm_decide "$(id -u)" "${autoboot:-}" "${rc_fast:-}" "${rc_arg:-}" "$_dm_marker" "$_dm_be") || return 1
+	return 0
+}
+
+deadman_arm()
+{
+	case $seat_drm_testboot_deadman in
+	''|*[!0-9]*)
+		row deadman fail "seat_drm_testboot_deadman is '$seat_drm_testboot_deadman', not a number of minutes: no dead-man timer is armed"
+		return 0 ;;
+	*[!0]*) ;;
+	*)
+		row deadman info "the dead-man timer is disabled (seat_drm_testboot_deadman=0)"
+		return 0 ;;
+	esac
+	DM_CHILD=
+	# shutdown refuses to run when the lock file exists: do not call it at all
+	# (a call made first could leave a pending reboot that nobody records)
+	if [ -e "$seat_drm_testboot_lockfile" ]; then
+		row deadman fail "the dead-man timer was requested but is not pending (the lock file $seat_drm_testboot_lockfile exists, shutdown was not called): this boot is NOT protected against a hang"
+		sync
+		return 0
+	fi
+	if ! deadman_allowed; then
+		row deadman fail "REFUSED: not calling shutdown: $DM_REFUSE: this boot is NOT protected against a hang"
+		sync
+		return 0
+	fi
+	"$seat_drm_testboot_shutdown" -r "+$seat_drm_testboot_deadman" "seat_drm_testboot dead-man: the machine restarts in $seat_drm_testboot_deadman minutes unless the test run finishes" > "$OUT/deadman.txt" 2>&1
+	_dm_status=$?
+	_dm_pid=$(dm_child_pid "$OUT/deadman.txt")
+	_dm_fail=
+	if [ "$_dm_status" -ne 0 ]; then
+		_dm_fail="shutdown exit status $_dm_status"
+	elif [ -z "$_dm_pid" ]; then
+		_dm_fail="no pid line"
+	elif ! dm_confirm "$_dm_pid" "$(id -u)"; then
+		_dm_fail="pid $_dm_pid is not a shutdown owned by uid $(id -u)"
+	fi
+	_dm_first=$(sed -n '1p' "$OUT/deadman.txt")
+	if [ -n "$_dm_fail" ]; then
+		row deadman fail "the dead-man timer was requested but is not pending ($_dm_fail): this boot is NOT protected against a hang; first line of deadman.txt: ${_dm_first:-<empty>}"
+	else
+		DM_CHILD=$_dm_pid
+		if [ "$DM_STUB" = 1 ]; then
+			row deadman info "a dead-man timer is requested for $seat_drm_testboot_deadman minutes from now unless the run finishes and is pending as pid $DM_CHILD; a stubbed shutdown is used; to cancel it by hand: kill $DM_CHILD"
+		else
+			row deadman info "a dead-man timer is requested for $seat_drm_testboot_deadman minutes from now unless the run finishes and is pending as pid $DM_CHILD; to cancel it by hand: kill $DM_CHILD"
+		fi
+	fi
+	sync
+}
+
+deadman_cancel()
+{
+	case $seat_drm_testboot_deadman in
+	''|*[!0-9]*) return 0 ;;
+	*[!0]*) ;;
+	*) return 0 ;;
+	esac
+	case $DM_CHILD in
+	''|*[!0-9]*)
+		row deadman info "the run finished: no dead-man timer was found to cancel (no exact shutdown pid was recorded; nothing was killed)"
+		return 0 ;;
+	esac
+	if ! dm_confirm "$DM_CHILD" "$(id -u)"; then
+		row deadman info "the run finished: no dead-man timer was found to cancel (pid $DM_CHILD is no longer a shutdown owned by uid $(id -u); nothing was killed)"
+		return 0
+	fi
+	if kill "$DM_CHILD" > /dev/null 2>&1; then
+		row deadman info "the run finished: the dead-man timer pid $DM_CHILD is cancelled"
+	else
+		row deadman fail "the run finished but the confirmed dead-man timer pid $DM_CHILD could not be killed: it may still restart the machine"
+	fi
+}
+
+: "${seat_drm_testboot_user:=mlapointe}"
+: "${seat_drm_testboot_runscript:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd/tests/seat-drm-host/run.sh}"
+: "${seat_drm_testboot_timeout:=600}"
+
+seat_drm_testboot_start()
+{
+	# root writes here: refuse a directory somebody else could have planted
+	mkdir -m 0755 "$OUT" || { echo "cannot create $OUT"; return 1; }
+	cd "$OUT" || return 1
+	: > "$OUT/results.jsonl"
+	(
+	deadman_arm
+	echo "== seat drm testboot $STAMP $(sysctl -n kern.bootfile) BE $(bectl list -H 2>/dev/null | awk '$2 ~ /N/ {print $1}')"
+	kldstat > "$OUT/kldstat.txt" 2>&1
+	dmesg > "$OUT/dmesg-before.txt" 2>&1
+	row kit-version info "kit commit $(cat "$seat_drm_testboot_version" 2>/dev/null || echo unknown)"
+	if kldstat | grep -q 'nvidia-drm' && kldstat | grep -q 'nvidia-modeset'; then
+		row stack pass "nvidia-drm and nvidia-modeset are loaded"
+	else
+		row stack fail "nvidia-drm or nvidia-modeset is not loaded: see kldstat.txt"
+	fi
+	status_before=$(sysctl -n kern.vt.share.status 2>/dev/null || echo none)
+
+	running host-run "the host run is about to start: a panic from here leaves this row last"
+	if [ -f "$seat_drm_testboot_runscript" ] && [ -c /dev/dri/card0 ]; then
+		timeout -k 5 "$seat_drm_testboot_timeout" sh "$seat_drm_testboot_runscript" -u "$seat_drm_testboot_user" > "$OUT/host-run.txt" 2>&1
+		rc=$?
+		sed -n 's/^ok   \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check pass "$line"; done
+		sed -n 's/^FAIL \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check fail "$line"; done
+		if [ "$rc" -eq 0 ]; then
+			row host-run pass "run.sh exited 0: $(tail -1 "$OUT/host-run.txt")"
+		elif [ "$rc" -eq 124 ]; then
+			row host-run fail "run.sh did not finish in $seat_drm_testboot_timeout seconds and was stopped"
+		else
+			row host-run fail "run.sh exited $rc: $(tail -1 "$OUT/host-run.txt")"
+		fi
+	else
+		row host-run skip "no run.sh at $seat_drm_testboot_runscript or no /dev/dri/card0"
+	fi
+	[ "$(sysctl -n kern.vt.share.status 2>/dev/null || echo none)" = "$status_before" ] \
+	    && row console pass "kern.vt.share.status is what it was before the run" \
+	    || row console fail "kern.vt.share.status changed during the run"
+	dmesg > "$OUT/dmesg-after.txt" 2>&1
+	bad=$(diff "$OUT/dmesg-before.txt" "$OUT/dmesg-after.txt" | grep -ciE 'panic|Fatal trap|Xid|lock order reversal|vm_fault failed')
+	[ "$bad" -eq 0 ] && row guard pass "no panic, trap, Xid or lock order reversal during the run" \
+	    || row guard fail "$bad suspicious kernel lines during the run: see dmesg-after.txt"
+	deadman_cancel
+	row done info "every step ran to the end; a results.jsonl without this row is a failed run"
+	sync
+	echo "== done $(date -u +%FT%TZ)"
+	) > "$LOG" 2>&1
+	cp "$LOG" "$OUT/" 2>/dev/null
+	chown -R "$seat_drm_testboot_user" "$OUT" 2>/dev/null
+}
+
+load_rc_config $name
+run_rc_command "$1"

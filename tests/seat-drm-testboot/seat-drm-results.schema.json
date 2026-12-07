@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "seat-drm-results/1",
+  "title": "seat_drm_testboot results row",
+  "description": "One row per step of results.jsonl, written by tests/seat-drm-testboot/seat_drm_testboot. Version 1; an additive change is a minor version, a breaking one a new major kept alongside. A step that can panic the machine writes running first; a run without a final done row is a failed run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["row", "result", "detail"],
+  "properties": {
+    "row": { "type": "string", "minLength": 1 },
+    "result": { "enum": ["pass", "fail", "info", "skip", "running"] },
+    "detail": { "type": "string" }
+  }
+}

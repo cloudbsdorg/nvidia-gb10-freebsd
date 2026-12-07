@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "seat-drm-probe/1",
+  "title": "drm_seat_probe result line",
+  "description": "One line per request sent by tests/seat-drm-host/drm_seat_probe.c. Version 1; an additive change is a minor version, a breaking one a new major kept alongside.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["command", "ioctl", "errno"],
+  "properties": {
+    "command": { "enum": ["set-master", "setcrtc", "atomic-test", "cursor", "setgamma", "obj-setproperty", "crc", "getfb", "mmap-fb", "probe", "enumerate"] },
+    "ioctl": { "type": ["integer", "null"], "description": "the return value of the request, 0 on success, -1 on failure, null when the request could not be built (no gamma ramp, no property)" },
+    "errno": { "type": "integer", "minimum": 0, "description": "errno of a failed request, 0 otherwise" }
+  }
+}

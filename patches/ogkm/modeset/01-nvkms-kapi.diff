@@ -82,7 +82,7 @@
   */
 --- src/nvidia-modeset/kapi/interface/nvkms-kapi.h
 +++ src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-@@ -619,6 +619,20 @@
+@@ -619,7 +619,36 @@
      void (*remove)(NvU32 gpuId);
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
  };
@@ -97,16 +97,33 @@
 + * Bump the number whenever a member is added or the table changes.  (The
 + * nvidia_modeset kld version and the matching MODULE_DEPEND in nvidia-drm
 + * make kldload refuse a mix before any code runs.)
-+ * 3 adds setConsoleOwner.
++ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.  5 adds cbsdSeatWatch.  6 adds cbsdSeatEpoch and
++ * the epoch argument of the revoke callback.
 + */
-+#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.3"
++#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.6"
  
++/*
++ * CloudBSD (Track #2375): what cbsdSeatAllowed() is asked.  The native DRM
++ * module asks the seat about the user-space caller of its ioctl; each
++ * value is one kind of request (the OS layer maps it to its own operation
++ * and logs one word for it).  The order is part of the table's layout.
++ */
++enum NvKmsKapiCbsdSeatOp {
++    NVKMS_KAPI_CBSD_SEAT_OP_MASTER,        /* take DRM master and the display */
++    NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE, /* change what the screen shows */
++    NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE,      /* hand the display to another fd */
++    NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ,  /* read back the scanned-out buffer */
++    NVKMS_KAPI_CBSD_SEAT_OP_COUNT
++};
++
  struct NvKmsKapiFunctionsTable {
  
-@@ -1606,6 +1620,59 @@
+     /*!
+@@ -1605,7 +1634,110 @@
+     (*framebufferConsoleDisabled)
      (
          struct NvKmsKapiDevice *device
-     );
++    );
 +
 +    /*
 +     * CloudBSD (Track #2228): import an array of wired pages as a memory
@@ -140,7 +157,7 @@
 +        NvP64 pages,
 +        NvU32 limit,
 +        NvBool *pPagesTaken
-+    );
+     );
 +
 +    /*
 +     * CloudBSD (Track #2448): make this device the console owner.  The device
@@ -160,15 +177,66 @@
 +                              void (*yield)(void *arg),
 +                              void (*reclaim)(void *arg),
 +                              void *arg);
++
++    /*
++     * CloudBSD (Track #2375): may the user-space caller of the current
++     * ioctl do this?  nvidia-drm.ko is a kernel client of NVKMS, so the
++     * core cannot see who is behind it; the module asks here, from the
++     * thread of the caller, before it acts for it.  The answer is the seat
++     * grant (nvidia-modeset's OS layer judges the credential of the calling
++     * thread; root and the granted session pass, a jailed caller never).
++     * An operation outside the enum is refused.
++     *
++     * \return NV_TRUE when the caller may, NV_FALSE (refused) otherwise.
++     */
++    NvBool (*cbsdSeatAllowed)(enum NvKmsKapiCbsdSeatOp op);
++
++    /*
++     * CloudBSD (Track #2375): be told when the seat grant is revoked.  The
++     * display belongs to the granted session; when the seat daemon takes
++     * the grant back, the module that holds modeset ownership for that
++     * session must give it up at once, so the console or the next session
++     * can take the display.  The OS layer calls revoked(data) from the
++     * thread that revoked, with the seat-watch lock held shared and no other
++     * lock of this module: it may sleep and may call back into this table,
++     * but it must not call cbsdSeatWatch() (it would wait for the lock it
++     * runs under).  Call cbsdSeatWatch() with no NVKMS lock held: the order
++     * is the seat-watch lock, then the NVKMS locks.  A module registers once, when
++     * its device is created, and removes the entry when the device goes: a
++     * revoke is then told whether or not the module holds the display yet.
++     * The release must not depend on the seat question: the grant is gone
++     * when the callback runs.
++     *
++     * revoked non-NULL: register the pair (revoked, data); NV_FALSE when the
++     * registry is full or an entry with this data exists.
++     * revoked NULL: remove the entry registered with data (NV_FALSE if none); once this
++     * returns no callback of that entry is running or will run.
++     *
++     * \return NV_TRUE when the registry changed, NV_FALSE otherwise.
++     */
++    NvBool (*cbsdSeatWatch)(
++        void (*revoked)(void *data, NvU32 epoch),
++        void *data);
++
++    /*
++     * CloudBSD (Track #2375): the epoch of the seat grant.  It moves on every
++     * grant and every revoke.  A revoke notice carries the epoch of the
++     * revoke; a module that took the display records the epoch it read right
++     * after the grab and releases only for a notice with a greater epoch, so a
++     * notice that arrives late can never release the display of a session
++     * that was granted after the revoke it announces.
++     */
++    NvU32 (*cbsdSeatEpoch)(void);
  };
  
  /** @} */
 --- src/nvidia-modeset/kapi/src/nvkms-kapi.c
 +++ src/nvidia-modeset/kapi/src/nvkms-kapi.c
-@@ -2010,7 +2010,86 @@
+@@ -2009,6 +2009,85 @@
+ {
      return GetSystemMemoryHandleFromDmaBufSgtHelper(
          device, NVOS32_DESCRIPTOR_TYPE_OS_DMA_BUF_PTR, dmaBuf, limit);
- }
++}
 +
 +/*
 + * CloudBSD (Track #2228): the page-array import.  The RM owns the array
@@ -201,7 +269,7 @@
 +    }
 +
 +    memory = AllocMemoryObjectAndHandle(device, &hRmHandle);
- 
++
 +    if (!memory) {
 +        return NULL;
 +    }
@@ -247,12 +315,10 @@
 +    memory->isVidmem = NV_FALSE;
 +
 +    return memory;
-+}
-+
+ }
+ 
  static NvBool RmGc6BlockerRefCntAction(const struct NvKmsKapiDevice *device,
-                                        NvU32 action)
- {
-@@ -4061,7 +4140,40 @@
+@@ -4061,9 +4140,82 @@
                                     &params, sizeof(params));
      if (!status) {
          nvKmsKapiLogDeviceDebug(device, "NVKMS FramebufferConsoleDisabled failed");
@@ -292,8 +358,50 @@
 +    return status;
  }
  
++/*
++ * CloudBSD (Track #2375): may the user-space caller of the current ioctl of
++ * the DRM module do this?  The OS layer judges the credential of the
++ * calling thread (never a kernel client's) and refuses an operation it does
++ * not know, so a value outside the enum is refused here too.
++ */
++static NvBool CbsdSeatAllowed(enum NvKmsKapiCbsdSeatOp op)
++{
++    switch (op) {
++    case NVKMS_KAPI_CBSD_SEAT_OP_MASTER:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_MASTER);
++    case NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DISPLAY_WRITE);
++    case NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DELEGATE);
++    case NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_SCANOUT_READ);
++    default:
++        break;
++    }
++    return NV_FALSE;
++}
++
++/*
++ * CloudBSD (Track #2375): the module that holds modeset ownership for the
++ * granted session asks to be told when the grant is revoked.  The OS layer
++ * keeps the registry, because the revoke arrives there.
++ */
++static NvBool CbsdSeatWatch(void (*revoked)(void *data, NvU32 epoch),
++                             void *data)
++{
++    return nvkms_cbsd_seat_watch(revoked, data);
++}
++
++/* CloudBSD (Track #2375): the epoch of the seat grant, from the OS layer. */
++static NvU32 CbsdSeatEpoch(void)
++{
++    return nvkms_cbsd_seat_epoch();
++}
++
  NvBool nvKmsKapiGetFunctionsTableInternal
-@@ -4073,8 +4185,14 @@
+ (
+     struct NvKmsKapiFunctionsTable *funcsTable
+@@ -4073,8 +4225,14 @@
          return NV_FALSE;
      }
  
@@ -310,7 +418,7 @@
          return NV_FALSE;
      }
  
-@@ -4111,6 +4229,8 @@
+@@ -4111,6 +4269,8 @@
      funcsTable->getSystemMemoryHandleFromSgt = GetSystemMemoryHandleFromSgt;
      funcsTable->getSystemMemoryHandleFromDmaBuf =
          GetSystemMemoryHandleFromDmaBuf;
@@ -319,11 +427,14 @@
  
      funcsTable->mapMemory   = MapMemory;
      funcsTable->unmapMemory = UnmapMemory;
-@@ -4148,6 +4268,7 @@
+@@ -4148,6 +4308,10 @@
      funcsTable->cancelDisplaySemaphore = nvKmsKapiCancelDisplaySemaphore;
      funcsTable->signalVrrSemaphore = SignalVrrSemaphore;
      funcsTable->checkLutNotifier = CheckLutNotifier;
 +    funcsTable->setConsoleOwner = SetConsoleOwner;
++    funcsTable->cbsdSeatAllowed = CbsdSeatAllowed;
++    funcsTable->cbsdSeatWatch = CbsdSeatWatch;
++    funcsTable->cbsdSeatEpoch = CbsdSeatEpoch;
  
      return NV_TRUE;
  }

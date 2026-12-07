@@ -39,6 +39,13 @@
 static struct mtx nv_seat_lock;
 static struct nv_seat_policy nv_seat_policy;
 
+/*
+ * The epoch of the grant: it moves on every grant and every revoke, under the
+ * lock.  A revoke notice carries the epoch of its revoke, so a module that
+ * took the display later can tell that the notice is not about its session.
+ */
+static unsigned int nv_seat_epoch;
+
 /* The values the sysctls report. */
 static int nv_seat_leaf_granted;
 static int nv_seat_leaf_grant_uid = -1;
@@ -77,6 +84,19 @@ nv_seat_grab_allowed(int is_kernel_client, unsigned int uid, unsigned int gid)
 	return allowed;
 }
 
+/* The epoch of the grant now (see nv_seat_epoch). */
+static unsigned int
+nv_seat_epoch_get(void)
+{
+	unsigned int epoch;
+
+	mtx_lock(&nv_seat_lock);
+	epoch = nv_seat_epoch;
+	mtx_unlock(&nv_seat_lock);
+
+	return epoch;
+}
+
 /*
  * The seat control ioctl.  Only the seat daemon (root) may change the
  * policy: it grants the display to the session user and revokes the grant
@@ -100,12 +120,14 @@ nv_seat_ioctl(struct NvKmsCbsdSeatParams *params, unsigned int caller_uid)
 		mtx_lock(&nv_seat_lock);
 		nv_seat_policy_grant(&nv_seat_policy, params->uid,
 		    (params->flags & NVKMS_CBSD_SEAT_HAS_GID) != 0, params->gid);
+		nv_seat_epoch++;
 		nv_seat_publish();
 		mtx_unlock(&nv_seat_lock);
 		return (0);
 	case NVKMS_CBSD_SEAT_REVOKE:
 		mtx_lock(&nv_seat_lock);
 		nv_seat_policy_revoke(&nv_seat_policy);
+		nv_seat_epoch++;
 		nv_seat_publish();
 		mtx_unlock(&nv_seat_lock);
 		return (0);

@@ -1,6 +1,6 @@
 --- src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 +++ src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
-@@ -380,6 +380,35 @@
+@@ -380,6 +380,86 @@
                           NvU32 current_brightness);
  
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
@@ -18,7 +18,7 @@
 + * Track #2448 and the native DRM module), which are always allowed.
 + */
 +NvBool nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient);
- 
++
 +/*!
 + * CloudBSD (Track #2375): may this client change what the screen shows?
 + *
@@ -33,6 +33,57 @@
 + * with no state changed.
 + */
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
++
++/*!
++ * CloudBSD (Track #2375): register, or with a NULL callback remove, a
++ * watcher of the seat grant.  The OS layer calls revoked(data, epoch) once each
++ * time the seat daemon revokes the grant, from the revoking thread with the
++ * seat-watch lock held shared (the callback must not register or remove);
++ * removal returns only when no call of that entry is running.
++ * The KAPI member cbsdSeatWatch maps onto this.  NV_FALSE when the
++ * registry is full, an entry with this data exists already or nothing was
++ * registered with data.
++ */
++NvBool nvkms_cbsd_seat_watch(void (*revoked)(void *data, NvU32 epoch),
++                            void *data);
+ 
++/*!
++ * CloudBSD (Track #2375): the epoch of the seat grant: it moves on every
++ * grant and every revoke, and the revoke notice carries the epoch of the
++ * revoke.
++ */
++NvU32 nvkms_cbsd_seat_epoch(void);
++
++/*!
++ * CloudBSD (Track #2375): the operations the seat is asked about.
++ *
++ * The first two are asked by the core itself (the grab path and the display
++ * write commands, through the hooks above).  The others are asked by the
++ * native DRM module for its user-space callers, through the KAPI member
++ * cbsdSeatAllowed, which maps its own operations onto these.  The numbers
++ * cross the module boundary, so the order is part of the interface; the
++ * OS layer keeps one word per operation for its log.
++ */
++enum NvKmsCbsdSeatOp {
++    NV_SEAT_OP_GRAB,
++    NV_SEAT_OP_DISPLAY_WRITE,
++    NV_SEAT_OP_DRM_MASTER,
++    NV_SEAT_OP_DRM_DISPLAY_WRITE,
++    NV_SEAT_OP_DRM_DELEGATE,
++    NV_SEAT_OP_DRM_SCANOUT_READ,
++    NV_SEAT_OP_COUNT,
++    /* The first operation a DRM caller asks; the log says "through DRM". */
++    NV_SEAT_OP_FIRST_DRM = NV_SEAT_OP_DRM_MASTER
++};
++
++/*!
++ * CloudBSD (Track #2375): may the user-space caller behind the DRM module
++ * do this?  The credential judged is the one of the calling thread, never
++ * a kernel client's: the DRM module is a kernel client of the core, and
++ * the caller of its ioctl is not.  An operation at or above
++ * NV_SEAT_OP_COUNT is refused.
++ */
++NvBool nvkms_cbsd_seat_allowed(NvU32 op);
 +
  #endif /* _NVIDIA_MODESET_OS_INTERFACE_H_ */
  

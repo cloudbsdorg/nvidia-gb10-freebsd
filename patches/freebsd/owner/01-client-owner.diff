@@ -6,12 +6,12 @@
  MODULE_DEPEND(nvidia_drm, dmabuf, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
 +MODULE_DEPEND(nvidia_drm, nvidia, 2, 2, 2);	/* nvidia.ko 2 (Track #2373) */
- /* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner */
- MODULE_DEPEND(nvidia_drm, nvidia_modeset, 3, 3, 3);
+ /* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed; 5: cbsdSeatWatch; 6: cbsdSeatEpoch */
+ MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6);
  
 --- nvidia-modeset/nvidia-modeset-freebsd.c
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -1672,7 +1672,7 @@
+@@ -1750,7 +1750,7 @@
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
                nvidia,                       /* prerequisite module */

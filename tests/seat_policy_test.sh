@@ -162,6 +162,9 @@ mutant leaf-gid-not-updated 's/(int)nv_seat_policy.grant_gid/(int)0/'
 mutant leaf-names-wrong 's/"seat_granted"/"seat_grant"/'
 pmutant ioctl-unknown-op-accepted 's/\tdefault:\n\t\treturn \(EINVAL\);/\tdefault:\n\t\treturn (0);/'
 pmutant policy-not-asked 's/allowed = nv_seat_policy_may_grab\([^;]*\);/allowed = 1;/'
+pmutant epoch-not-moved-by-grant 's/(nv_seat_policy_grant\(&nv_seat_policy, params->uid,\n[^\n]*\n)\t\tnv_seat_epoch\+\+;\n/$1/'
+pmutant epoch-not-moved-by-revoke 's/(nv_seat_policy_revoke\(&nv_seat_policy\);\n)\t\tnv_seat_epoch\+\+;\n/$1/'
+pmutant epoch-moved-by-a-refused-grant 's/(\tcase NVKMS_CBSD_SEAT_GRANT:\n)/$1\t\tnv_seat_epoch++;\n/'
 
 # Pins: the glue holds no disabled-code form and keeps its shape.
 glue_pins() {
@@ -178,6 +181,7 @@ glue_pins() {
 	pin_has "$_g" '"seat_grant_gid"' || echo "the glue does not report the granted gid"
 	pin_has "$_g" 'caller_uid != NV_SEAT_OWNER_UID' || \
 	    echo "the seat ioctl does not check the caller"
+	awk '/^nv_seat_epoch_get\(/,/^}/' "$T/g.stripped" | grep -q 'mtx_lock(&nv_seat_lock)' || echo "the epoch is read without the lock"
 }
 
 out=$(glue_pins "$GLUE")
@@ -188,6 +192,12 @@ else
 	echo "$out"
 	rc=1
 fi
+
+gpmutant() {	# gpmutant <name> <perl on the glue>: the pins must fail
+	perl -0pe "$2" "$GLUE" > "$T/gm.h"
+	if cmp -s "$GLUE" "$T/gm.h"; then echo "FAIL glue pin mutant $1 changed nothing"; rc=1; return; fi
+	if [ -z "$(glue_pins "$T/gm.h")" ]; then echo "FAIL glue pin mutant $1 stays green"; rc=1; else echo "ok   glue pin mutant $1 is red"; fi
+}
 
 gmutant() {	# gmutant <name> <sed on the glue>: the pins must fail
 	sed -e "$2" "$GLUE" > "$T/gm.h"
@@ -205,6 +215,7 @@ gmutant() {	# gmutant <name> <sed on the glue>: the pins must fail
 }
 
 gmutant lock-gone 's/^[[:blank:]]*mtx_lock(&nv_seat_lock);$//'
+gpmutant epoch-read-without-the-lock 's/(nv_seat_epoch_get\(void\)\n\{\n\tunsigned int epoch;\n\n)\tmtx_lock\(&nv_seat_lock\);\n/$1/'
 gmutant leaf-granted-gone 's/"seat_granted"/"seat_grant"/'
 gmutant privilege-check-gone 's/caller_uid != NV_SEAT_OWNER_UID/caller_uid != 0xffffffu/'
 
