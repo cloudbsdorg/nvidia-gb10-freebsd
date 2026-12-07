@@ -584,7 +584,7 @@ mutant refresh-status nvrm.c 's/NVRM_E_IO : NVRM_OK/NVRM_OK : NVRM_OK/' core_tes
 mutant rm-least-privilege nvrm_rm.c 's/if (!allow_alloc)/if (0)/' cap_test
 mutant opts-default nvrm.c 's/(opts->flags \& NVRM_ENUM_ALLOW_ALLOC) != 0);/1);/' cap_test
 mutant opts-null nvrm.c 's/rc = ops->limit(ctx->be, opts != NULL \&\&$/rc = ops->limit(ctx->be, 1 ||/' cap_test
-mutant struct-member include/nvrm/nvrm.h 's/nvrm_u64	vram_size, bar1_size/nvrm_u64	l2_size, vram_size, bar1_size/' core_test
+mutant struct-member include/nvrm/nvrm_info.h 's/nvrm_u64	vram_size, bar1_size/nvrm_u64	l2_size, vram_size, bar1_size/' core_test
 mutant fake-str-swap nvrm_fake.c '/case NVRM_SP_VBIOS:/,/break;/s/g->p->vbios/g->p->gsp_firmware/' core_test
 mutant fields-bound nvrm_fields.c 's/index < nvrm_nfields ?/1 ?/' core_test
 mutant fields-abort nvrm_fields.c 's/abort();/return (NULL);/' core_test
@@ -658,9 +658,9 @@ mutant unknown-family-name nvrm_family.c 's/info->family.reason = reason;/info->
 mutant cap-name-1 nvrm_names.c 's/^	"ats",/	"ats_x",/' core_test
 mutant cap-name-6 nvrm_names.c 's/^	"os_device_wc_active",/	"os_wc",/' core_test
 mutant cap-dup-0 nvrm_names.c 's/^	"dmabuf_export",/	"ats",/' core_test
-mutant member-after-caps include/nvrm/nvrm.h 's/^	unsigned	ndecorators;/	nvrm_u64	l2_size;\
+mutant member-after-caps include/nvrm/nvrm_info.h 's/^	unsigned	ndecorators;/	nvrm_u64	l2_size;\
 	unsigned	ndecorators;/' core_test
-mutant member-after-decorators include/nvrm/nvrm.h 's/^	const char	\*decorators\[NVRM_MAX_DECORATORS\];/&\
+mutant member-after-decorators include/nvrm/nvrm_info.h 's/^	const char	\*decorators\[NVRM_MAX_DECORATORS\];/&\
 	nvrm_u64	l2_size;/' core_test
 mutant source-rm-gpu-id nvrm_query.c 's/\[NVRM_P_RM_GPU_ID\] = NVRM_S_RM,/[NVRM_P_RM_GPU_ID] = NVRM_S_OS,/' core_test
 mutant source-subsystem nvrm_query.c 's/\[NVRM_P_PCI_SUBSYSTEM_VENDOR\] = NVRM_S_RM,/[NVRM_P_PCI_SUBSYSTEM_VENDOR] = NVRM_S_OS,/' core_test

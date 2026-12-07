@@ -1240,7 +1240,7 @@ Compute launches are `nvrm_compute_*` (`nvrm_compute(3)`), on top of the channel
 for every backend: a compute context owns a launch area of system memory, 8 slots of 4864 bytes (the QMD
 and the pushbuffer of a launch in the first 512 bytes of a slot, then its constant buffer 0), and a launch binds the channel's compute class to its subchannel, sets the compute state
 the class needs, and schedules the QMD. The QMD layout and the launch sequence of a compute class are
-one row of a table (`nvrm_cs_tab.c`); the row there serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
+one row of the launch table (`nvrm_cs.c`, the rows in `chips/`); the row in `chips/shared/` serves the Blackwell classes. Constant buffer 0 of every launch is the layout of
 `nvrm/nvrm_compute_abi.h` (grid at 0x00, block at 0x0c, parameters at 0x20), the one the PTX compiler
 helper's kernels read. The kernel of the launch probe is PTX compiled by `nvptx-compile` for the card's
 shader model (`tests/libnvrm/kernels/regen.sh` regenerates it), and the tests compare the library's QMD with
