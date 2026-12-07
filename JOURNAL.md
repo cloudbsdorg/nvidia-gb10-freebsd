@@ -1424,3 +1424,15 @@ claims a fake success; both were red for the reviewed reason.
   branch no test can reach and the 100% gate refuses it); defer_release has the guards (a caller can reach it).
 - Resume point: run `sh tests/libnvrm_test.sh` (OGKM set), fix what it says, the other suites by name against main,
   the commit gate (review-and-record, tag 2438-fix), commit, report. Do not push.
+
+# JOURNAL - F2 gb10 re-home (#2438, branch agent/2438-f2-gb10-rehome)
+
+Resume: read this section bottom-up; baseline suites are in baseline/suites (untracked), scratch in tmp/.
+
+- 095f63c step 1: src/gb10-* -> driver/core/<domain> and driver/platform/nvidia/gb10/{smmu,memattr,stubs,devd}; 23 suites identical by case line.
+- 6600f0a step 2: memattr policy -> driver/core/memattr/nv_memattr.h, Altra match -> driver/platform/ampere/altra/altra_mcfg.h, tests/domain_layout_test.sh.
+- 23f49c4 step 3: pageimport -> nv_pageimport / NVPI_ / nvpi_; GB10_RACCT -> NVGA_RACCT (old name refused).
+- 24a3aa7 step 4: gb10smmu.c and gb10smmu_iort.c split under 500 lines; board facts in gb10smmu_board.[ch]; nm: nothing removed, 33 functions now listed.
+- 0539af0 step 5: nvga_glue.c and nv-uvm-interface.c split into .inc parts in one translation unit; CPD markers carried over (explained in the commit).
+- step 6 (this commit): one registration point per platform: driver/platform/nvidia/gb10/platform.sh, one register_platform line in scripts/make.sh.
+- Left: libnvrm_test.sh once in the background at the end (its baseline hit the 1500 s limit in the mutant stage, rc 124); the F5 README layout table.

@@ -85,6 +85,30 @@ else
 	fail "(d) old path or name used (use driver/core, driver/platform, nv_memattr_, nvpi_): $_out"
 fi
 
+# (f) one registration point and one make.sh line per platform: make.sh
+# registers each platform once and names none of its modules, and every
+# platform.sh defines the five hooks make.sh calls.
+for _pf in "$REPO"/driver/platform/*/*/platform.sh; do
+	[ -f "$_pf" ] || continue
+	_pd=$(dirname "$_pf"); _pname=$(basename "$_pd")
+	_n=$(grep -c "^register_platform $_pname driver/platform/.*/$_pname\$" "$REPO/scripts/make.sh")
+	_miss=
+	for _h in loader modules build built stage; do
+		grep -q "^${_pname}_platform_${_h}()" "$_pf" || _miss="$_miss $_h"
+	done
+	if [ "$_n" = 1 ] && [ -z "$_miss" ]; then
+		ok "(f) platform $_pname: one register_platform line in make.sh, hooks defined"
+	else
+		fail "(f) platform $_pname: $_n register_platform lines (want 1), hooks missing:$_miss (add them to platform.sh)"
+	fi
+done
+_out=$(grep -v '^[[:space:]]*#' "$REPO/scripts/make.sh" | grep -nE 'gb10smmu_|gb10smmu\.ko|build-gb10smmu|GB10_PCI')
+if [ -z "$_out" ]; then
+	ok "(f) scripts/make.sh names no module or probe of a platform outside its register line"
+else
+	fail "(f) make.sh names a platform module (move it to the platform.sh): $_out"
+fi
+
 # (e) plants
 P=$(mktemp -d "${TMPDIR:-/var/tmp}/domain-layout.XXXXXXXX") || exit 2
 trap 'rm -rf "$P"' EXIT

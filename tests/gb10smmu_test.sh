@@ -605,8 +605,8 @@ fi
 # (n) the PCI identity of the GB10 has one home: the module's header.  The
 # probe above is asked for the identity the header says, so the two agree;
 # the scripts must not state the identity themselves.
-if grep -q '2e12' "$REPO/scripts/make.sh" || \
-    grep -qE 'GB10_PCI_(VENDOR|DEVICE)=0x' "$REPO/scripts/make.sh"; then
+if grep -q "2e12" "$REPO/scripts/make.sh" "$REPO/driver/platform/nvidia/gb10/platform.sh" || \
+    grep -qE 'GB10_PCI_(VENDOR|DEVICE)=0x' "$REPO/scripts/make.sh" "$REPO/driver/platform/nvidia/gb10/platform.sh"; then
 	fail "(n) scripts/make.sh states the PCI identity of the GB10 itself"
 else
 	ok "(n) the PCI identity of the GB10 is in the module's header only"
