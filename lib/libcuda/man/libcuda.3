@@ -202,6 +202,13 @@ when it is first used, so a program that wants only the synthetic devices
 does not need the native library.
 .Ev CUDA_NATIVE_NVRM_LIBRARY
 names the library it loads, for a site that installs it under another name.
+A process for which
+.Xr issetugid 2
+is true, a setuid or a setgid program, ignores the variable and loads the
+default library,
+.Li libnvrm.so.1 ,
+so that the library it loads is not one that the environment of the program
+chose.
 A provider of the synthetic kind that cannot apply a selection is refused, so
 the library never advertises a profile it would not apply; the reason of the
 failure is
