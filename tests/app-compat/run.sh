@@ -104,6 +104,8 @@ TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 REFUSAL_LOG_PATTERN='refused for uid|through DRM'	# what the module logs when its seat check says no
 UNKNOWN_VERSION=unknown		# the driver version when no source gives one
+DRM_FILE=nvidia-drm		# the file name of the DRM module (kldstat -n)
+DRM_MODULE=nvidia_drm		# the name the kernel gives that module (kldstat -m): an underscore, not a hyphen
 SEAT_PRESENT=present		# the driver has the seat policy (hw.nvidiamodeset.seat_granted)
 SEAT_ABSENT=absent		# the stock driver: no seat policy
 

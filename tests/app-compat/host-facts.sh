@@ -49,8 +49,11 @@ host_facts() {
 	fi
 	seat_policy=$SEAT_ABSENT
 	sysctl -n "$SYSCTL_GRANTED" > /dev/null 2>&1 && seat_policy=$SEAT_PRESENT
+	# the file is nvidia-drm.ko, the kernel's module name has an underscore (nvidia_drm): either one says loaded
 	drm_loaded=false
-	kldstat -q -m nvidia-drm > /dev/null 2>&1 && drm_loaded=true
+	if kldstat -q -n "$DRM_FILE" > /dev/null 2>&1 || kldstat -q -m "$DRM_MODULE" > /dev/null 2>&1; then
+		drm_loaded=true
+	fi
 }
 
 # baseline_series_check: sets baseline_file from -g (a file, or a store looked up by host and driver major) and refuses,

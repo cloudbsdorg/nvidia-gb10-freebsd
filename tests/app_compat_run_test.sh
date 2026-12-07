@@ -337,6 +337,20 @@ if [ ! -e "$W/mark.log" ] && [ ! -e "$W/probe.log" ] && [ ! -e "$W/console-dry.l
 else
 	bad "c: the dry run did something: a program, the probe, the console or a results directory"
 fi
+# nvidia-drm is told by the file name (kldstat -n) as well as by the kernel module name, which has an underscore
+# (nvidia_drm): a kldstat that knows only one spelling of one kind must still read as loaded
+KSTAGE=$W/kstage
+mkdir -p "$KSTAGE"
+cp "$STAGE/sysctl" "$KSTAGE/sysctl"
+printf '#!/bin/sh\n# fake kldstat: answers yes only for the names in FK_KLD_KNOWS (flag:name pairs)\n[ "$1" = -q ] && shift\ncase " $FK_KLD_KNOWS " in *" $1:$2 "*) exit 0 ;; esac\nexit 1\n' > "$KSTAGE/kldstat"
+chmod 755 "$KSTAGE/kldstat"
+kld_case() { # NAME KNOWS WANT
+	FK_KLD_KNOWS=$2 sh "$RUN" -n -S "$KSTAGE" -m "$W/dry.tsv" > "$W/kld-$1.out" 2> "$W/kld-$1.err"
+	expect_in "c: nvidia-drm $1 reads as loaded: $3" "$W/kld-$1.out" "^nvidia-drm loaded: $3"
+}
+kld_case by-file '-n:nvidia-drm' yes
+kld_case by-module '-m:nvidia_drm' yes
+kld_case absent '-m:nvidia -n:nvidia' no
 for t in 1 3600; do
 	sh "$RUN" -n -S "$STAGE" -m "$W/dry.tsv" -t "$t" -T 3600 > "$W/dry-t.out" 2> "$W/dry-t.err"
 	expect_rc "c: -t $t is accepted (the limits of the range)" $? 0
