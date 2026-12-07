@@ -42,7 +42,8 @@ TAB=$(printf '\t')
 base=${TMPDIR:-$REPO/tmp}
 mkdir -p "$base" || exit 99
 W=$(mktemp -d "$base/app-compat-summary.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT INT TERM
+trap 'rm -rf "$W"' EXIT
+trap 'exit 130' INT TERM
 
 # The tally is a file: the helpers also run on the right side of a pipe, in a subshell, where a
 # shell counter would be lost.
@@ -55,27 +56,25 @@ expect_in() { # NAME FILE PATTERN
 	if grep -Eq -e "$3" "$2"; then ok "$1"; else bad "$1 (no line matches: $3)"; fi
 }
 
+# cellkey APP IDENTITY: the text that names one cell in a result line (the one place that spells it)
+cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
+
 # res APP IDENTITY OUTCOME [CONSOLE] [SCHEMA]: one result line
 res() {
-	printf '{"schema":"%s","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,"app":"%s","identity":"%s","user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s"}\n' \
-	    "${5:-app-compat-result/1}" "$1" "$2" "$3" "$1" "$2" "${4:-restored}"
+	printf '{"schema":"%s","schema_version":"1.0","schema_version_major":1,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s"}\n' \
+	    "${5:-app-compat-result/1}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
 }
 
-# the cells that match the fixture matrix
+# the cells the fixture matrix expects, read from its own columns (n/a is skipped)
 good() {
-	res xorg session works
-	res xorg ungranted refused
-	res xorg root works
-	res vkinfo session works
-	res vkinfo ungranted works
-	res vkinfo root works
-	res shot session works
-	res shot ungranted refused
-	res shot root works
-	res seat session works
-	res seat ungranted skipped
-	res seat root works
+	awk -F "$TAB" '!/^#/ && NF >= 10 { print $1, "session", $8; print $1, "ungranted", $9; print $1, "root", $10 }' "$FIXMATRIX" |
+	    while read -r _a _i _o; do
+		[ "$_o" != "n/a" ] || _o=skipped
+		res "$_a" "$_i" "$_o"
+	    done
 }
+# drop APP IDENTITY: the lines of stdin without that cell
+drop() { grep -v -F "$(cellkey "$1" "$2")"; }
 
 run_sum() { # NAME INPUT [ARGS...]: output in $W/NAME.out, rc in $W/NAME.rc
 	_n=$1
@@ -86,11 +85,20 @@ run_sum() { # NAME INPUT [ARGS...]: output in $W/NAME.out, rc in $W/NAME.rc
 }
 rc_of() { cat "$W/$1.rc"; }
 
+# expect_verdict NAME WORD: the last line of the output is WORD, and no other verdict word is a line of it
+expect_verdict() {
+	if [ "$(tail -n 1 "$W/$1.out")" = "$2" ] && [ "$(grep -c -x -e PASS -e FAIL -e INCOMPLETE "$W/$1.out")" -eq 1 ]; then
+		ok "$1: the last line is $2, the only verdict"
+	else
+		bad "$1: the last line is not the only verdict $2: $(tail -n 1 "$W/$1.out")"
+	fi
+}
+
 # (a) all expected
 good > "$W/good.jsonl"
 run_sum a "$W/good.jsonl"
 expect_rc "a: all cells expected exits 0" "$(rc_of a)" 0
-expect_in "a: last line is PASS" "$W/a.out" '^PASS$'
+expect_verdict a PASS
 for app in xorg vkinfo shot seat; do
 	expect_in "a: row for $app" "$W/a.out" "^$app "
 done
@@ -98,11 +106,12 @@ if [ "$(wc -l < "$W/a.out")" -le 24 ]; then ok "a: the table fits one screen"; e
 
 # (b) unexpected cells
 unexpected() { # NAME APP IDENTITY OUTCOME KIND [CONSOLE]
-	good | grep -v "\"app\":\"$2\",\"identity\":\"$3\"" > "$W/$1.jsonl"
+	good | drop "$2" "$3" > "$W/$1.jsonl"
 	res "$2" "$3" "$4" "${6:-restored}" >> "$W/$1.jsonl"
 	run_sum "$1" "$W/$1.jsonl"
 	expect_rc "b: $1 exits 1" "$(rc_of "$1")" 1
-	expect_in "b: $1 ends in FAIL" "$W/$1.out" '^FAIL$'
+	expect_verdict "$1" FAIL
+	if [ "$(grep -c '^unexpected:' "$W/$1.out")" -eq 1 ]; then ok "b: $1 flags exactly one cell"; else bad "b: $1 does not flag exactly one cell"; fi
 	expect_in "b: $1 lists the cell with its kind $5" "$W/$1.out" "^unexpected: $2 as $3: .*\\($5\\)"
 }
 unexpected b-success xorg ungranted works unexpected-success
@@ -113,49 +122,63 @@ unexpected b-error vkinfo root error error
 unexpected b-silent vkinfo session failed mismatch
 unexpected b-nosignal vkinfo session nosignal mismatch
 unexpected b-console xorg ungranted refused console-not-restored failed
+unexpected b-console-works xorg session works console-not-restored failed
 
 # (c) missing packages
-good | grep -v '"app":"shot","identity":"session"' > "$W/c.jsonl"
+good | drop shot session > "$W/c.jsonl"
 res shot session missing >> "$W/c.jsonl"
 run_sum c "$W/c.jsonl"
 expect_rc "c: a missing package is incomplete, exit 3" "$(rc_of c)" 3
-expect_in "c: ends in INCOMPLETE" "$W/c.out" '^INCOMPLETE$'
-expect_in "c: the table marks the cell missing" "$W/c.out" 'missing'
-cp "$W/c.jsonl" "$W/c2.jsonl"
-res xorg ungranted works >> "$W/c2.jsonl"
-grep -v '"app":"xorg","identity":"ungranted","user":"u","outcome":"refused"' "$W/c2.jsonl" > "$W/c3.jsonl"
+expect_verdict c INCOMPLETE
+expect_in "c: the table marks the cell missing" "$W/c.out" '^shot .*missing --'
+good | drop shot session | drop xorg ungranted > "$W/c3.jsonl"
+res shot session missing >> "$W/c3.jsonl"
+res xorg ungranted works >> "$W/c3.jsonl"
 run_sum c3 "$W/c3.jsonl"
 expect_rc "c: missing and unexpected together exits 1" "$(rc_of c3)" 1
 
 # (d) a matrix application with no result
-good | grep -v '"app":"vkinfo"' > "$W/d.jsonl"
+good | grep -v -F '"app":"vkinfo"' > "$W/d.jsonl"
 run_sum d "$W/d.jsonl"
 expect_rc "d: an application with no result is incomplete, exit 3" "$(rc_of d)" 3
-expect_in "d: the table says not-run" "$W/d.out" 'not-run'
+expect_verdict d INCOMPLETE
+expect_in "d: the table says not-run" "$W/d.out" '^vkinfo .*not-run --'
 
 # (e) n/a is skipped and expected
 expect_in "e: the skipped n/a cell is expected" "$W/a.out" '^seat .*skipped'
 
 # (f) refused input
 bad_input() { # NAME PATTERN (the lines of the file come from stdin)
-	cat > "$W/$1.jsonl"
-	run_sum "$1" "$W/$1.jsonl"
+	cat > "$W/in.jsonl"
+	run_sum "$1" "$W/in.jsonl"
 	expect_rc "f: $1 exits 2" "$(rc_of "$1")" 2
-	expect_in "f: $1 says why" "$W/$1.err" "$2"
+	expect_in "f: $1 says why" "$W/$1.err" "line [0-9]+: .*$2"
 }
-printf 'not json at all\n' | bad_input f-json 'line 1'
-res xorg session melted | bad_input f-outcome 'outcome'
-res nosuchapp session works | bad_input f-app 'nosuchapp'
-res xorg wizard works | bad_input f-identity 'identity'
-{ res xorg session works; res xorg session works; } | bad_input f-dup 'duplicate'
-res xorg session works restored wrong/1 | bad_input f-schema 'schema'
-res xorg session works | sed 's/"user":"u",//' | bad_input f-field 'user'
-res xorg session works | sed 's/"exit":0/"exit":"zero"/' | bad_input f-type 'exit'
-res xorg session works restored | sed 's/"schema_version_major":1/"schema_version_major":2/' | bad_input f-major 'schema_version_major'
+printf 'not json at all\n' | bad_input f-json 'not JSON'
+res xorg session melted | bad_input f-outcome 'unknown outcome .melted'
+res nosuchapp session works | bad_input f-app 'application .nosuchapp. is not in the matrix'
+res xorg wizard works | bad_input f-identity 'unknown identity .wizard'
+{ res xorg session works; res xorg session works; } | bad_input f-dup 'duplicate result'
+res xorg session works restored wrong/1 | bad_input f-schema 'schema must be app-compat-result/1'
+res xorg session works | sed 's/"user":"u",//' | bad_input f-field 'field user is missing'
+res xorg session works | sed 's/"exit":0/"exit":"zero"/' | bad_input f-type 'field exit is missing or not an integer'
+res xorg session works restored | sed 's/"schema_version_major":1/"schema_version_major":2/' | bad_input f-major 'schema_version_major must be 1'
+res xorg session works | sed 's/"timeout_seconds":60/"timeout_seconds":0/' | bad_input f-range 'field timeout_seconds must be at least 1'
+res xorg session works | sed 's/"seconds":1,/"seconds":-5,/' | bad_input f-negative 'field seconds must be at least 0'
+res xorg session works | sed 's/"schema_version_major":1/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 1'
+res xorg session works | sed 's/"schema_version_minor":0/"schema_version_minor":"x"/' | bad_input f-minor 'schema_version_minor must be 0'
 python3 -I "$SUMMARY" --matrix "$FIXMATRIX" "$W/nonexistent.jsonl" > "$W/f-nores.out" 2> "$W/f-nores.err"
 expect_rc "f: a missing results file exits 2" $? 2
 python3 -I "$SUMMARY" --matrix "$W/nonexistent.tsv" "$W/good.jsonl" > "$W/f-nomat.out" 2> "$W/f-nomat.err"
 expect_rc "f: a missing matrix exits 2" $? 2
+
+# --help and the usage line
+python3 -I "$SUMMARY" --help > "$W/help.out" 2> "$W/help.err"
+expect_rc "f: --help exits 0" $? 0
+expect_in "f: --help prints the usage" "$W/help.out" '^usage: summary.py '
+python3 -I "$SUMMARY" > "$W/usage.out" 2> "$W/usage.err"
+expect_rc "f: no arguments exit 2" $? 2
+expect_in "f: and print the usage line" "$W/usage.err" '^usage: summary.py '
 
 # (g) --json
 run_sum g "$W/c3.jsonl" --json
@@ -165,6 +188,12 @@ if python3 -I "$VALIDATE" "$REPO/schema/app-compat-summary-1.schema.json" "$W/g.
 else
 	bad "g: --json does not validate: $(head -3 "$W/g.v" | tr '\n' ' ')"
 fi
+run_sum g2 "$W/d.jsonl" --json
+if python3 -I "$VALIDATE" "$REPO/schema/app-compat-summary-1.schema.json" "$W/g2.out" > "$W/g2.v" 2>&1; then
+	ok "g: --json with not-run cells validates against the schema"
+else
+	bad "g: --json with not-run cells does not validate: $(head -3 "$W/g2.v" | tr '\n' ' ')"
+fi
 if python3 -I - "$W/g.out" <<'PYEOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -172,7 +201,7 @@ assert d["verdict"] == "fail", d["verdict"]
 assert d["schema"] == "app-compat-summary/1"
 assert (d["schema_version_major"], d["schema_version_minor"], d["schema_version_patch"]) == (1, 0, 0)
 assert d["counts"]["unexpected"] == 1 and d["counts"]["missing"] == 1, d["counts"]
-assert d["counts"]["expected"] == 10, d["counts"]
+assert d["counts"]["expected"] == 9 and d["counts"]["skipped"] == 1, d["counts"]
 names = [r["app"] for r in d["rows"]]
 assert names == ["xorg", "vkinfo", "shot", "seat"], names
 assert len(d["unexpected"]) == 1 and d["unexpected"][0]["kind"] == "unexpected-success"
@@ -181,24 +210,25 @@ then ok "g: the JSON counts, rows and the unexpected list match the table"; else
 
 # (h) the matrix check
 check_matrix() { # NAME PATTERN (the matrix comes from stdin)
-	cat > "$W/$1.tsv"
-	python3 -I "$SUMMARY" --check-matrix "$W/$1.tsv" > "$W/$1.out" 2> "$W/$1.err"
+	cat > "$W/in.tsv"
+	python3 -I "$SUMMARY" --check-matrix "$W/in.tsv" > "$W/$1.out" 2> "$W/$1.err"
 	expect_rc "h: $1 exits 2" $? 2
-	expect_in "h: $1 says why" "$W/$1.err" "$2"
+	expect_in "h: $1 says why" "$W/$1.err" "line [0-9]+: .*$2"
 }
 ROW="x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}exit${TAB}-${TAB}works${TAB}works${TAB}works${TAB}note"
-printf '%s\n' "$ROW" > "$W/h-ok.tsv"
-python3 -I "$SUMMARY" --check-matrix "$W/h-ok.tsv" > "$W/h-ok.out" 2>&1
+printf '%s\n' "$ROW" > "$W/ok.tsv"
+python3 -I "$SUMMARY" --check-matrix "$W/ok.tsv" > "$W/h-ok.out" 2>&1
 expect_rc "h: a valid one-row matrix passes" $? 0
-printf 'x\tpkg\tprog\n' | check_matrix h-fields 'line 1.*fields'
-printf '%s\n' "$ROW" | sed 's/works\(.*\)works\(.*\)works/works\1sometimes\2works/' | check_matrix h-expected 'expected'
-printf '%s\n' "$ROW" | sed 's/vulkan/telepathy/' | check_matrix h-exercise 'exercise'
-printf '%s\n' "$ROW" | sed 's/exit/vibes/' | check_matrix h-kind 'signal'
-{ printf '%s\n' "$ROW"; printf '%s\n' "$ROW"; } | check_matrix h-dup 'duplicate'
-printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}${TAB}vulkan/" | check_matrix h-empty 'empty'
-printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}prog${TAB}vulkan${TAB}extra/" | check_matrix h-extra 'fields'
-printf '%s\n' "$ROW" | sed "s/^x${TAB}/bad name${TAB}/" | check_matrix h-name 'name'
-printf '%s\n' "x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}frames${TAB}norm${TAB}works${TAB}works${TAB}works${TAB}n" | check_matrix h-frames 'frames'
+printf 'x\tpkg\tprog\n' | check_matrix h-fields '11 tab separated fields are needed; this line has 3'
+printf '%s\n' "$ROW" | sed 's/works\(.*\)works\(.*\)works/works\1sometimes\2works/' | check_matrix h-expected 'expected word .sometimes. for ungranted'
+printf '%s\n' "$ROW" | sed 's/vulkan/telepathy/' | check_matrix h-exercise 'unknown exercise .telepathy'
+printf '%s\n' "$ROW" | sed 's/exit/vibes/' | check_matrix h-kind 'unknown signal kind .vibes'
+{ printf '%s\n' "$ROW"; printf '%s\n' "$ROW"; } | check_matrix h-dup 'duplicate name .x'
+printf '%s\n' "$ROW" | sed 's/vulkan/vulkan,vulkan/' | check_matrix h-dupex "duplicate exercise .vulkan"
+printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}${TAB}vulkan/" | check_matrix h-empty 'an empty field'
+printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}prog${TAB}vulkan${TAB}extra/" | check_matrix h-extra '11 tab separated fields are needed; this line has 12'
+printf '%s\n' "$ROW" | sed "s/^x${TAB}/bad name${TAB}/" | check_matrix h-name 'the name .bad name. must be'
+printf '%s\n' "x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}frames${TAB}norm${TAB}works${TAB}works${TAB}works${TAB}n" | check_matrix h-frames 'frames signal needs REGEX:MINIMUM'
 
 # (i) the real matrix
 python3 -I "$SUMMARY" --check-matrix "$KIT/matrix.tsv" > "$W/i.out" 2>&1
@@ -238,6 +268,34 @@ assert os.path.isfile(os.path.join(repo, rows[0]["fixture"])), rows[0]
 PYEOF
 	then ok "j: $s is registered with an existing fixture"; else bad "j: $s is not registered in schema/samples.json"; fi
 done
+
+# the vocabulary of the schemas is the vocabulary of summary.py
+if python3 -I - "$SUMMARY" "$REPO" <<'PYEOF'
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location("summary", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+res = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-result-1.schema.json")))["properties"]
+summ = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-summary-1.schema.json")))
+cell = summ["$defs"]["cell"]["properties"]
+unexp = summ["properties"]["unexpected"]["items"]["properties"]
+assert tuple(res["outcome"]["enum"]) == m.OUTCOMES
+assert tuple(res["identity"]["enum"]) == m.IDENTITIES
+assert tuple(res["console"]["enum"]) == m.CONSOLE_STATES
+assert tuple(cell["console"]["enum"]) == m.CONSOLE_STATES
+assert tuple(cell["state"]["enum"]) == m.STATES
+assert tuple(cell["expected"]["enum"]) == m.EXPECTED_WORDS
+assert tuple(unexp["expected"]["enum"]) == m.EXPECTED_WORDS
+assert tuple(unexp["kind"]["enum"]) == m.KINDS
+assert tuple(unexp["identity"]["enum"]) == m.IDENTITIES
+assert tuple(summ["properties"]["counts"]["required"]) == m.STATES
+assert tuple(summ["properties"]["verdict"]["enum"]) == (m.VERDICT_PASS, m.VERDICT_FAIL, m.VERDICT_INCOMPLETE)
+assert res["schema"]["const"] == m.RESULT_SCHEMA and summ["properties"]["schema"]["const"] == m.SUMMARY_SCHEMA
+for doc in (res, summ["properties"]):
+    assert (doc["schema_version"]["const"], doc["schema_version_major"]["const"], doc["schema_version_minor"]["const"],
+            doc["schema_version_patch"]["const"]) == (m.SCHEMA_VERSION, m.SCHEMA_MAJOR, m.SCHEMA_MINOR, m.SCHEMA_PATCH)
+PYEOF
+then ok "j: the enums and versions of both schemas are the vocabulary of summary.py"; else bad "j: a schema and summary.py disagree on the vocabulary"; fi
 
 # (k) size cap
 over=

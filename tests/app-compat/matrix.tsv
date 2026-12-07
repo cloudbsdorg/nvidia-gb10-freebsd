@@ -1,0 +1,37 @@
+# tests/app-compat/matrix.tsv - the applications of the compatibility run.
+# Data for run.sh (it runs the rows) and summary.py (it marks each cell expected or unexpected).
+# One application per line, tab separated, no empty field ("-" says none):
+#   name  package  program  exercises  command  signal-kind  signal-arg  session  ungranted  root  note
+# package   FreeBSD package name(s), comma separated; "-" for a base or staged program
+# program   program(s) the row needs, comma separated: found on PATH or in the staged directory (run.sh -S)
+# exercises what the row touches: kms-modeset atomic-commit page-flip cursor gamma vulkan opengl cuda
+#           video-decode screen-capture drm-master prime-export seat-session gpu-report
+# command   run with sh as the identity, under the hard timeout of run.sh; the environment has
+#           APPC_DIR (this directory), APPC_OUT (a scratch directory of the identity), APPC_STAGE,
+#           APPC_DRM_NODE (the DRM node, run.sh -d) and APPC_IDENTITY
+# signal    pass means exit status 0 and the signal: exit (nothing more), line (an extended regex
+#           matches an output line), frames (REGEX:MINIMUM, at least MINIMUM matching lines), shot
+#           (the named file in APPC_OUT is not empty and not all zero bytes: a black frame fails)
+# session   the granted session user; ungranted: a video-group user with no seat grant; root
+# expected  works, refused (an error, never a crash, a hang or a black screen) or n/a (not run)
+# vt-switch is refused for session and ungranted on purpose: only the console owner and root switch the terminal.
+# The expected words follow the seat policy: display-changing and scanout-reading steps are
+# refused for the ungranted user; steps that touch no display work for everyone.  A cell the
+# first test boot shows to be wrong is corrected here, not worked around in the runner.
+xorg-nvidia	xorg-server	Xorg	kms-modeset,drm-master,cursor,gamma	sh "$APPC_DIR/steps/with-xorg.sh" true	line	^xorg-ready	works	refused	works	Xorg finds the card itself: no BusID is written, so the row holds on any board
+sway-wayland	sway	sway	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-sway.sh" true	line	^sway-ready	works	refused	works	wlroots on the DRM backend; the compositor needs the seat and DRM master
+kmscube	kmscube	kmscube	kms-modeset,atomic-commit,page-flip,drm-master	kmscube -D "$APPC_DRM_NODE" -A -c 120	exit	-	works	refused	works	atomic mode set and 120 page flips on the card named by the runner (-d)
+modetest-list	libdrm	modetest	kms-modeset	modetest -D "$APPC_DRM_NODE" -c	line	[0-9]+[[:space:]]+[0-9]+[[:space:]]+connected	works	works	works	read-only topology query; the seat policy does not gate it
+modetest-modeset	libdrm	modetest	kms-modeset,atomic-commit,page-flip,cursor,gamma,drm-master	sh "$APPC_DIR/steps/modetest-set.sh"	line	^modeset-done	works	refused	works	sets the preferred mode of the first connected connector
+glxinfo	mesa-demos	glxinfo	opengl,gpu-report	sh "$APPC_DIR/steps/with-xorg.sh" glxinfo -B	line	OpenGL renderer string:.*NVIDIA	works	refused	works	GLX on the NVIDIA renderer inside Xorg
+glxgears	mesa-demos	glxgears	opengl,page-flip	sh "$APPC_DIR/steps/with-xorg.sh" sh -c 'timeout 12 glxgears; true'	frames	[0-9]+ frames in [0-9.]+ seconds:2	works	refused	works	two frame counter lines in twelve seconds
+vkcube	vulkan-tools	vkcube	vulkan,page-flip	sh "$APPC_DIR/steps/with-xorg.sh" vkcube --c 120 --wsi xcb	exit	-	works	refused	works	Vulkan swapchain on an X window
+vkcube-display	vulkan-tools	vkcube	vulkan,kms-modeset,drm-master,page-flip	vkcube --c 120 --wsi display	exit	-	works	refused	works	VK_KHR_display: Vulkan takes the display itself
+vulkaninfo	vulkan-tools	vulkaninfo	vulkan,gpu-report	vulkaninfo --summary	line	deviceType[[:space:]]*=[[:space:]]*PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU	works	works	works	a hardware Vulkan device, not llvmpipe; no display write
+mpv-hwdec	mpv,ffmpeg	mpv,ffmpeg	video-decode	ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 4 -c:v libx264 -pix_fmt yuv420p "$APPC_OUT/clip.mp4" && mpv --no-config --hwdec=auto-safe --vo=null --ao=null -v "$APPC_OUT/clip.mp4"	line	Using hardware decoding	works	works	works	no window: the decoder only; a software fallback is not a pass
+chromium-gpu	chromium	chrome	opengl,gpu-report,prime-export	chrome --headless=new --no-sandbox --use-gl=egl --dump-dom chrome://gpu	line	Graphics Feature Status	works	works	works	the GPU report page of a headless browser; no display write
+firefox-gpu	firefox	firefox	opengl,gpu-report,prime-export	firefox --headless --screenshot "$APPC_OUT/about-support.png" about:support	shot	about-support.png	works	works	works	about:support rendered to a file; no display write
+cuda-native	-	cuda_launch_probe,nvptx-compile,libcuda.so.1	cuda	env LD_LIBRARY_PATH="$APPC_STAGE" CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_PTX_COMPILER="$APPC_STAGE/nvptx-compile" cuda_launch_probe --compiler "$APPC_STAGE/nvptx-compile"	line	^PASS	works	works	works	two PTX kernels through our libcuda and compiler; the staged files come from -S
+grim-capture	sway,grim	sway,grim	screen-capture,prime-export,drm-master	sh "$APPC_DIR/steps/with-sway.sh" grim -t ppm "$APPC_OUT/shot.ppm"	shot	shot.ppm	works	refused	works	reads the scanout of the compositor; a black frame is not a pass
+seatd-session	seatd	seatd-launch	seat-session	seatd-launch -- sh -c 'echo seat-session-ok'	line	^seat-session-ok	works	works	works	a client opens a seat through the seat daemon
+vt-switch	-	vidcontrol	seat-session,kms-modeset	sh -c 'vidcontrol -s 2 < /dev/console && sleep 1 && vidcontrol -s 1 < /dev/console'	exit	-	refused	refused	works	a session switch to VT 2 and back; the console owner yields and takes the screen back

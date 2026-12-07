@@ -6,5 +6,7 @@
   {"schema": "schema/stock-install-step-1.schema.json", "fixture": "tests/fixtures/stock-install-steps.jsonl", "format": "jsonl", "command": "sh tests/install-e2e/guest.sh ... (RESULTS/steps.jsonl)"},
   {"schema": "schema/stock-install-summary-1.schema.json", "fixture": "tests/fixtures/stock-install-summary.json", "format": "json", "command": "sh tests/install-e2e/run.sh ... (RESULTS/summary.json)"},
   {"schema": "schema/gpu-smi-1.schema.json", "fixture": "tests/fixtures/gpu-smi.json", "format": "json", "command": "NVRM_BACKEND=fake gpu-smi --json"},
+  {"schema": "schema/app-compat-result-1.schema.json", "fixture": "tests/fixtures/app-compat-results.jsonl", "format": "jsonl", "command": "sh tests/app-compat/run.sh -u USER (RESULTS/results.jsonl)"},
+  {"schema": "schema/app-compat-summary-1.schema.json", "fixture": "tests/fixtures/app-compat-summary.json", "format": "json", "command": "python3 tests/app-compat/summary.py --json RESULTS/results.jsonl"},
   {"schema": "schema/vt-share-status-1.schema.json", "fixture": "tests/fixtures/vt-share-status.json", "format": "json", "command": "sysctl -n kern.vt.share.status"}
 ]}
