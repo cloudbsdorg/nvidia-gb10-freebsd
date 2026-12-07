@@ -228,6 +228,13 @@ copy_repo_src() {
 		printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    "nvidia-modeset/$(basename "$_f")" >> "$TREE/.prepared.patches"
 	done
+	# The seat gate of the DRM ioctls (Track #2375): a header of nvidia-drm.ko,
+	# which asks the seat before it lets a display-changing ioctl through.
+	mkdir -p "$TREE/nvidia-drm"
+	cp "$REPO/src/nvidia-drm-seat/nv_drm_seat.h" "$TREE/nvidia-drm/nv_drm_seat.h"
+	printf '%s  %s  %s\n' "src/nvidia-drm-seat/nv_drm_seat.h" \
+	    "$(sha256 -q "$REPO/src/nvidia-drm-seat/nv_drm_seat.h")" \
+	    "nvidia-drm/nv_drm_seat.h" >> "$TREE/.prepared.patches"
 	for _f in src/nvidia/interface/nv_uvm_types.h \
 	    src/nvidia/interface/nv_uvm_user_types.h \
 	    src/common/sdk/nvidia/inc/nvgputypes.h; do
