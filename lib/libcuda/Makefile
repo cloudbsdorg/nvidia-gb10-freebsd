@@ -5,7 +5,9 @@ LIB=		cuda
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
 VERSION_MAP_AWK=	${.CURDIR}/version_map.awk
-SRCS=		cuda_core.c cuda_registry.c cuda_fake.c cuda_nvrm.c \
+SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
+		cuda_registry_device.c cuda_registry_context.c \
+		cuda_registry_alloc.c cuda_fake.c cuda_nvrm.c \
 		cuda_nvrm_calls.c cuda_nvrm_device.c cuda_nvrm_memory.c \
 		cuda_nvrm_launch.c cuda_mem.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_compiler.c \

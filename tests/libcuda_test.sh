@@ -1318,7 +1318,7 @@ cp "$L"/*.c "$L"/*.h "$MU/"
 cat >"$W/bodies/provider-in-use.body" <<'EOF'
 	return (cudaNativeDefaultBackend());
 EOF
-python3 -I "$T/mutants.py" function-body "$MU/cuda_registry.c" \
+python3 -I "$T/mutants.py" function-body "$MU/cuda_registry_provider.c" \
     cudaNativeProviderInUse "$W/bodies/provider-in-use.body"
 rc=$?
 expect_rc "the provider in use mutant changed the library" "$rc" 0
@@ -1362,8 +1362,8 @@ fi
 RN=$W/renamed-registry
 mkdir -p "$RN"
 cp "$L"/*.c "$L"/*.h "$RN/"
-python3 -I "$T/mutants.py" rename-member "$RN/cuda_registry.c" registry \
-    provider selected
+python3 -I "$T/mutants.py" rename-member "$RN/cuda_registry_internal.h" registry \
+    provider selected "$RN/cuda_registry_device.c"
 rc=$?
 expect_rc "the renamed registry changed the library" "$rc" 0
 if [ "$rc" -eq 0 ]; then
@@ -1386,7 +1386,7 @@ if [ "$rc" -eq 0 ]; then
 fi
 # The mutant is derived from the renamed source, and the case above is
 # still the one that catches it.
-python3 -I "$T/mutants.py" function-body "$RN/cuda_registry.c" \
+python3 -I "$T/mutants.py" function-body "$RN/cuda_registry_provider.c" \
     cudaNativeProviderInUse "$W/bodies/provider-in-use.body"
 rc=$?
 expect_rc "the mutant is derived from a source that was renamed" "$rc" 0
@@ -1437,7 +1437,7 @@ expect_rc "the refusal names the reason of the provider limit" "$rc" 0
 RL=$W/limit-mutant
 mkdir -p "$RL"
 cp "$L"/*.c "$L"/*.h "$RL/"
-python3 -I "$T/mutants.py" if-condition "$RL/cuda_registry.c" \
+python3 -I "$T/mutants.py" if-condition "$RL/cuda_registry_device.c" \
     registry_initialize_once CUDA_NATIVE_MAX_PHYSICAL_DEVICES "0"
 rc=$?
 expect_rc "the registry without the refusal mutant changed the library" "$rc" 0
@@ -1539,13 +1539,13 @@ mutant fake-sm-count cuda_fake.c 's/\.multiprocessors = 36/.multiprocessors = 35
 mutant context-set-current cuda_core.c \
     's/return (cuda_registry_current_set(ctx));/return (CUDA_ERROR_INVALID_CONTEXT);/' \
     - threads
-mutant visibility-invalid-index cuda_registry.c \
+mutant visibility-invalid-index cuda_registry_device.c \
     's/if (value < registry\.physical_count)/if (1)/; s/\*physical_index = value;/*physical_index = value >= registry.physical_count ? 1 : value;/' \
     0,999,1 order "cuda-native fake GB206"
 # The device limit is a real error: without the overflow return the 65th valid
 # visible device would be accepted, and this mutant must be killed.
 MUTANT_PROFILE="$profiles65"
-mutant visibility-overflow cuda_registry.c \
+mutant visibility-overflow cuda_registry_device.c \
     's/if (registry\.visible_count == CUDA_NATIVE_MAX_DEVICES)/if (0)/' \
     "$visibility65" bad-visibility
 # The version rule of the legacy proc-address row is checked by behaviour: a
@@ -2073,9 +2073,9 @@ PI=$W/profile-ignored-mutant
 mkdir -p "$PI"
 cp "$L"/*.c "$L"/*.h "$PI/"
 sed -i '' 's/registry\.provider->kind == CUDA_PROVIDER_SYNTHETIC/registry.provider->kind != CUDA_PROVIDER_SYNTHETIC/' \
-    "$PI/cuda_registry.c"
+    "$PI/cuda_registry_device.c"
 grep -q 'registry.provider->kind != CUDA_PROVIDER_SYNTHETIC' \
-    "$PI/cuda_registry.c"
+    "$PI/cuda_registry_device.c"
 rc=$?
 expect_rc "the profile-ignoring mutant changed the library" "$rc" 0
 (
@@ -2528,14 +2528,14 @@ done <"$W/thread-fields"
 rc=$?
 expect_rc "every thread_case member is used${unused:+ (unused:$unused)}" "$rc" 0
 for dead in active_only REGISTRY_RUNNING REGISTRY_DONE; do
-	if grep -n "$dead" "$L/cuda_registry.c" >"$W/registry-dead.out"; then
+	if grep -n "$dead" "$L"/cuda_registry*.c >"$W/registry-dead.out"; then
 		cat "$W/registry-dead.out"
 		bad "registry omits dead state or parameter: $dead"
 	else
 		ok "registry omits dead state or parameter: $dead"
 	fi
 done
-if grep -nE '(->|\.)primary([^_[:alnum:]]|$)' "$L/cuda_registry.c" \
+if grep -nE '(->|\.)primary([^_[:alnum:]]|$)' "$L"/cuda_registry*.c \
     >"$W/registry-primary.out"; then
 	cat "$W/registry-primary.out"
 	bad "registry uses primary_state directly, without a redundant pointer"
@@ -2545,7 +2545,7 @@ fi
 # The registry state changes in cuInit only: the once body writes the data,
 # and the completed state is published after the body has written it.
 awk '/^registry_initialize_once\(void\)/{inside=1; next}
-    inside && /^}/{exit} inside { print }' "$L/cuda_registry.c" \
+    inside && /^}/{exit} inside { print }' "$L"/cuda_registry*.c \
     >"$W/registry-once.body"
 if grep -nE 'atomic_store[^;]*registry_state' "$W/registry-once.body" \
     >"$W/registry-once-store.out"; then
@@ -2558,7 +2558,7 @@ fi
 # written, and the state has an initializing phase between the two: a reader
 # that sees the completed state sees the registry data as well.
 awk '/^cuda_registry_initialize\(void\)/{inside=1; next}
-    inside && /^}/{exit} inside { print }' "$L/cuda_registry.c" \
+    inside && /^}/{exit} inside { print }' "$L"/cuda_registry*.c \
     >"$W/registry-init.body"
 grep -q 'REGISTRY_INITIALIZING' "$W/registry-init.body" &&
     grep -q 'memory_order_release' "$W/registry-init.body"
@@ -3369,11 +3369,13 @@ awk '/^\t\(void\)pthread_setcancelstate\(PTHREAD_CANCEL_DISABLE, &old\);$/ { \
         print "\told = PTHREAD_CANCEL_ENABLE;"; \
     else \
         print; \
-    print nxt; next } { print }' "$L/cuda_registry.c" >"$W/mut-retain/cuda_registry.c"
-grep -q 'result = primary_retain_body(context, device);' "$W/mut-retain/cuda_registry.c"
+    print nxt; next } { print }' "$L/cuda_registry_context.c" \
+    >"$W/mut-retain/cuda_registry_context.c"
+grep -q 'result = primary_retain_body(context, device);' \
+    "$W/mut-retain/cuda_registry_context.c"
 rc=$?
 expect_rc "the retain guard mutant still calls the retain" "$rc" 0
-cmp -s "$L/cuda_registry.c" "$W/mut-retain/cuda_registry.c"
+cmp -s "$L/cuda_registry_context.c" "$W/mut-retain/cuda_registry_context.c"
 rc=$?
 [ "$rc" -ne 0 ]
 rc=$?

@@ -147,9 +147,11 @@ def command_drop_check(path, function, macro, argument):
         handle.write(text[:body_start] + patched + text[body_end:])
 
 
-def command_rename_member(path, struct, member, new):
+def command_rename_member(path, struct, member, new, *users):
     """Rename a member of a named struct: the declaration and the uses of
-    it.  The change keeps the behavior of the code."""
+    it.  The struct is declared in PATH; the uses are in PATH and in every
+    file of USERS (a struct that a header declares and several sources
+    use).  The change keeps the behavior of the code."""
     with open(path) as handle:
         text = handle.read()
     declaration = re.search(
@@ -168,13 +170,21 @@ def command_rename_member(path, struct, member, new):
         raise SystemExit("the member %s is not in %s" % (member, struct))
     body = body[:found.start()] + found.group(1) + new + ";" + body[found.end():]
     text = text[:start] + body + text[end:]
-    patched, count = re.subn(
-        r"\b" + re.escape(struct) + r"\." + re.escape(member) + r"\b",
-        struct + "." + new, text)
-    if count == 0:
+    use = re.compile(r"\b" + re.escape(struct) + r"\." + re.escape(member) +
+                     r"\b")
+    total = 0
+    for target in (path,) + users:
+        if target != path:
+            with open(target) as handle:
+                source = handle.read()
+        else:
+            source = text
+        patched, count = use.subn(struct + "." + new, source)
+        total += count
+        with open(target, "w") as handle:
+            handle.write(patched)
+    if total == 0:
         raise SystemExit("the member %s of %s is not used" % (member, struct))
-    with open(path, "w") as handle:
-        handle.write(patched)
 
 
 def command_include(path, header):
