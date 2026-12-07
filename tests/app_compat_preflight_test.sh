@@ -26,7 +26,7 @@ export APPC_TEST_HOOKS=1
 base=${TMPDIR:-$REPO/tmp}
 mkdir -p "$base" || exit 99
 W=$(mktemp -d "$base/app-compat-preflight.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT
+trap 'chmod -R u+w "$W" 2> /dev/null; rm -rf "$W"' EXIT
 trap 'exit 130' INT TERM
 
 # the tally is a file: the helpers may run in a subshell
@@ -125,6 +125,11 @@ preflight_run() { # NAME [NODE]
 # everything is in place
 export APPC_XWRAPPER_CONFIG=$XWRAP
 export APPC_DRI_DIR=$DRI
+# the runner places the generated X server configuration in a kit-owned directory under the X server's
+# search directory; the preflight says whether it is there and writable
+XORG_BASE=$W/etc/x11
+mkdir -p "$XORG_BASE/app-compat"
+export APPC_XORG_CONFIG_BASE=$XORG_BASE
 FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 \
 	preflight_run a1
 expect_in "a: with everything in place the preflight says the DRM node is there" "$W/a1.out" 'drm-node: present'
@@ -147,6 +152,27 @@ expect_in "a: with no X server wrapper the preflight says so" "$W/a3.out" 'xserv
 expect_in "a: and names the file it looked for" "$W/a3.out" 'nothing.config'
 expect_in "a: and the X server row is not run" "$W/a3.out" 'xorg-row: not run: xserver-wrapper'
 expect_not_in "a: and the Wayland row is not" "$W/a3.out" 'sway-row: not run'
+# the kit-owned directory of the generated X server configuration is missing: the X server row cannot run
+XORG_NONE=$W/no-x11
+mkdir -p "$XORG_NONE"
+APPC_XORG_CONFIG_BASE=$XORG_NONE APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1= \
+	FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a16
+expect_in "a16: with no app-compat directory the preflight says so" "$W/a16.out" 'xserver-wrapper: missing'
+expect_in "a16: and names the directory on the xserver-wrapper line" "$W/a16.out" '^  xserver-wrapper: missing: .*app-compat'
+expect_in "a16: and the X server row is not run" "$W/a16.out" 'xorg-row: not run: xserver-wrapper'
+expect_not_in "a16: and the Wayland row is not" "$W/a16.out" 'sway-row: not run'
+# the directory is there but not writable: the runner could not place the configuration.  The suite
+# refuses to run as root (it exits 99 above), so a 0555 directory really is unwritable to this user:
+# root would bypass the mode bits, which is why the suite does not run as root.
+XORG_RO=$W/read-only-x11
+mkdir -p "$XORG_RO/app-compat"
+chmod 0555 "$XORG_RO/app-compat"
+APPC_XORG_CONFIG_BASE=$XORG_RO APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1= \
+	FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a17
+expect_in "a17: with an unwritable app-compat directory the preflight says so" "$W/a17.out" 'xserver-wrapper: missing'
+expect_in "a17: and says it is not writable on the xserver-wrapper line" "$W/a17.out" '^  xserver-wrapper: missing: .*is not writable'
+expect_in "a17: and the X server row is not run" "$W/a17.out" 'xorg-row: not run: xserver-wrapper'
+chmod 0755 "$XORG_RO/app-compat"
 # the DRM node is missing: no row can run
 APPC_XWRAPPER_CONFIG=$XWRAP APPC_DRI_DIR=$EMPTY FK_DRI0= FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a4
@@ -324,7 +350,7 @@ expect_in "b: and says so" "$W/b5.err" 'pick one'
 # ---- (c) the commands an operator runs ---------------------------------------------------------------
 cp "$XWRAP" "$W/Xwrapper.config.before"
 # the default paths of the host: the commands the man page carries are the ones of the default
-APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
+APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_XORG_CONFIG_BASE= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
 	sh "$KIT/run.sh" -p -u tester -S "$W/bin" > "$W/c1.out" 2>&1
 expect_rc "c: the preparation exits 0" $? 0
 expect_in "c: and prints the command for the DRM node" "$W/c1.out" 'kldload nvidia-drm'
@@ -334,12 +360,15 @@ expect_in "c: and the command for the seat" "$W/c1.out" 'sysrc seatd_enable=YES'
 expect_in "c: and the command that starts it" "$W/c1.out" 'service seatd start'
 expect_in "c: and the command for the video group" "$W/c1.out" 'pw groupmod video -m tester'
 expect_in "c: and the command for the X server wrapper" "$W/c1.out" 'allowed_users = anybody'
+expect_in "c: and the command for the X server config directory" "$W/c1.out" "mkdir -p '/usr/local/etc/X11/app-compat'"
 # the recipe of the operator does not depend on the host: a node that is not there does not change it
-APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
+APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_XORG_CONFIG_BASE= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
 	sh "$KIT/run.sh" -p -u tester -S "$W/bin" -d /dev/dri/card9 > "$W/c3.out" 2>&1
 expect_in "c: and the recipe of the DRM node is the same" "$W/c3.out" 'kldload nvidia-drm'
+expect_in "c: and the recipe uses the default app-compat directory" "$W/c3.out" "mkdir -p '/usr/local/etc/X11/app-compat'"
+expect_not_in "c: and not the test directory" "$W/c3.out" "$XORG_BASE"
 # without a user the recipe names the placeholder, and says so
-APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
+APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_XORG_CONFIG_BASE= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PATH \
 	sh "$KIT/run.sh" -p -S "$W/bin" > "$W/c2.out" 2>&1
 expect_in "c: and the recipe says what USER is" "$W/c2.out" 'replace USER with the user of the run'
 if cmp -s "$W/Xwrapper.config.before" "$XWRAP"; then ok "c: and the kit changes nothing"; else bad "c: the kit changed the wrapper file"; fi

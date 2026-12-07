@@ -37,8 +37,14 @@ VALIDATE=$REPO/tests/libnvrm/schema_validate.py
 RESULT_SCHEMA=$REPO/schema/app-compat-result-2.schema.json
 TAB=$(printf '\t')
 SHORT_TIMEOUT=2
+# the budget case: a cell that takes SLOW_SLEEP_SECONDS, a per-cell timeout of SLOW_TIMEOUT_SECONDS,
+# and one second of margin, so the first two cells start and the third cannot finish
+SLOW_SLEEP_SECONDS=3
+SLOW_TIMEOUT_SECONDS=4
+BUDGET_SECONDS=$((SLOW_SLEEP_SECONDS + SLOW_TIMEOUT_SECONDS + 1))
 
 [ "$(id -u)" -ne 0 ] || { echo "app_compat_run_test.sh: run as a normal user" >&2; exit 99; }
+command -v python3 > /dev/null 2>&1 || { echo "app_compat_run_test.sh: python3 is needed for the decoy sockets" >&2; exit 99; }
 base=${TMPDIR:-$REPO/tmp}
 mkdir -p "$base" || exit 99
 W=$(mktemp -d "$base/app-compat-run.XXXXXXXX") || exit 99
@@ -57,6 +63,30 @@ expect_in() { # NAME FILE PATTERN
 expect_not_in() { # NAME FILE PATTERN
 	if grep -Eq -e "$3" "$2"; then bad "$1 (a line of $2 matches: $3)"; else ok "$1"; fi
 }
+# every listed identity has one configuration, and the directory held nothing else when it ran
+seen_ok() { # FILE IDENTITY...
+	_file=$1
+	shift
+	awk -v want="$*" '
+	BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) allowed[w[i]] = 1 }
+	{
+		parts = split($1, a, ".")
+		id = a[parts - 1]
+		if ($2 != 1) exit 1
+		if (!(id in allowed)) exit 1
+		if (seen[id]++) exit 1
+	}
+	END { for (i = 1; i <= n; i++) if (seen[w[i]] != 1) exit 1 }
+	' "$_file"
+}
+# a decoy socket in a runtime directory: another compositor's socket, or a stale one
+make_decoy() { # DIR
+	mkdir -p "$1"
+	XDG_RUNTIME_DIR=$1 python3 -I -c 'import os, socket
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-9"))
+s.close()'
+}
 
 # ---- the fakes -----------------------------------------------------------------------------------
 STAGE=$W/stage
@@ -74,7 +104,8 @@ echo gated-ok; exit 0'
 fake fk-logonly 'echo x >> "$FK_REFUSALS"; exit 1'
 fake fk-crash 'kill -SEGV $$'
 fake fk-hang 'sleep 30'
-fake fk-slow 'sleep 3; echo slow-done'
+fake fk-slow "sleep $SLOW_SLEEP_SECONDS; echo slow-done"
+fake fk-runtime 'echo "$APPC_IDENTITY=$XDG_RUNTIME_DIR" >> "$FK_RUNTIME"'
 fake fk-silent 'exit 3'
 fake fk-nosig 'echo hello; exit 0'
 fake fk-frames 'echo frame; echo frame; echo frame'
@@ -117,7 +148,8 @@ FK_REFUSALS=$W/refusals
 APPC_REFUSAL_COUNT="wc -c < $FK_REFUSALS"
 export FK_REFUSALS APPC_REFUSAL_COUNT
 FK_MARK=$W/mark.log
-export FK_STATE FK_ORDER FK_MARK APPC_TEST_HOOKS=1 APPC_PKG=$W/fakepkg
+FK_RUNTIME=$W/runtime.log
+export FK_STATE FK_ORDER FK_MARK FK_RUNTIME APPC_TEST_HOOKS=1 APPC_PKG=$W/fakepkg
 
 mrow() { # NAME PKG PROG CMD KIND ARG SESSION UNGRANTED ROOT
 	printf '%s\n' "$1${TAB}$2${TAB}$3${TAB}vulkan${TAB}$4${TAB}$5${TAB}$6${TAB}$7${TAB}$8${TAB}$9${TAB}fake row"
@@ -324,12 +356,12 @@ expect_in "b: the table ends in INCOMPLETE" "$W/gap.out" '^INCOMPLETE$'
 
 # ---- the total budget: cells stop being started when the next one could not finish inside it
 { mrow slow - fk-slow 'fk-slow' exit - works works works; } > "$W/budget.tsv"
-run_it budget "$W/budget.tsv" -P "$W/probe" -C '' -t 4 -T 7
+run_it budget "$W/budget.tsv" -P "$W/probe" -C '' -t "$SLOW_TIMEOUT_SECONDS" -T "$BUDGET_SECONDS"
 expect_rc "b: a run that ran out of budget is incomplete, exit 3" "$(rc_of budget)" 3
 expect_outcome budget slow ungranted works
 expect_outcome budget slow session works
 expect_outcome budget slow root missing
-expect_in "b: the cell that did not start says the budget is why" "$W/budget/results.jsonl" 'total budget of 7 seconds'
+expect_in "b: the cell that did not start says the budget is why" "$W/budget/results.jsonl" "total budget of $BUDGET_SECONDS seconds"
 if [ "$(wc -l < "$W/budget/results.jsonl")" -eq 3 ] && [ -s "$W/budget/summary.json" ]; then ok "b: the results so far are kept and summarized"; else bad "b: the results of a run out of budget are not kept"; fi
 for t in 0 08 abc ''; do
 	refuse "budget-$t" '-T must be' -u tester -m "$W/budget.tsv" -T "$t"
@@ -515,6 +547,65 @@ fi
 PATH=$W/bin-xd:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g3.out" 2>&1
 expect_rc "g: with-xorg.sh exits 1 when the server did not start" $? 1
 expect_in "g: and prints the error of the log" "$W/g3.out" '\(EE\) no screens found'
+# the setuid wrapper accepts only a -config path relative to the X server's search directories:
+# the step passes the relative name the runner placed, and it reports the server's fatal message
+mkdir -p "$W/bin-xs" "$W/etc/X11/app-compat"
+printf 'Section "Device"\n' > "$W/etc/X11/app-compat/test.conf"
+cat > "$W/bin-xs/Xorg" <<'EOF3'
+#!/bin/sh
+# a stub server: it refuses an absolute -config when it is told it is setuid, and writes the
+# display number when it accepts the config
+conf=
+prev=
+for arg in "$@"; do
+	[ "$prev" = -config ] && conf=$arg
+	prev=$arg
+done
+echo "$conf" > "$FK_XORG_CONF"
+if [ -n "$FK_XORG_SETUID" ]; then
+	case $conf in
+	/*)
+		echo "(EE) a log line" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) another log line" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) a third log line" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) a fourth log line" >> "$APPC_OUT/Xorg.log"
+		echo "Fatal server error:" >> "$APPC_OUT/Xorg.log"
+		echo "Invalid argument for -config - \"$conf\"" >> "$APPC_OUT/Xorg.log"
+		echo "	With elevated privileges -config must specify a relative path" >> "$APPC_OUT/Xorg.log"
+		exit 1
+		;;
+	esac
+fi
+if [ -n "${FK_XORG_BASE:-}" ]; then
+	if [ -f "$FK_XORG_BASE/$conf" ]; then echo yes > "$FK_XORG_FILE"; else echo no > "$FK_XORG_FILE"; fi
+	# what the kit's directory holds when this cell starts: the current config and nothing else
+	if [ -n "${FK_XORG_SEEN:-}" ]; then
+		echo "$conf $(ls "$FK_XORG_BASE/app-compat" 2> /dev/null | wc -l | tr -d ' ')" >> "$FK_XORG_SEEN"
+	fi
+fi
+echo 7 >&3
+exec sleep 30
+EOF3
+chmod 755 "$W/bin-xs/Xorg"
+rm -f "$W/xorg-conf" "$W/xorg-file"
+FK_XORG_SETUID=1 FK_XORG_CONF=$W/xorg-conf FK_XORG_BASE=$W/etc/X11 FK_XORG_FILE=$W/xorg-file \
+	APPC_XORG_CONF_REL=app-compat/test.conf APPC_XORG_CONFIG_BASE=$W/etc/X11 \
+	PATH=$W/bin-xs:$PATH sh "$KIT/steps/with-xorg.sh" sh -c 'echo "display is $DISPLAY"; exit 6' > "$W/g2c.out" 2>&1
+expect_rc "g: with-xorg.sh passes the relative config and the command's status" $? 6
+expect_in "g: it says the server is ready" "$W/g2c.out" '^xorg-ready display=:7$'
+expect_in "g: the command ran with DISPLAY set" "$W/g2c.out" '^display is :7$'
+expect_in "g: Xorg was given the relative path" "$W/xorg-conf" '^app-compat/test.conf$'
+expect_in "g: the relative config file was there" "$W/xorg-file" '^yes$'
+rm -f "$W/xorg-conf"
+FK_XORG_SETUID=1 FK_XORG_CONF=$W/xorg-conf FK_XORG_BASE=$W/etc/X11 FK_XORG_FILE=$W/xorg-file \
+	PATH=$W/bin-xs:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g3b.out" 2>&1
+expect_rc "g: with-xorg.sh exits 1 when the setuid server refuses the absolute config" $? 1
+expect_in "g: the fatal message is reported, not only the (EE) lines" "$W/g3b.out" 'With elevated privileges -config must specify a relative path'
+if tail -n 1 "$W/g3b.out" | grep -q 'With elevated privileges'; then
+	ok "g: the fatal message is the last line, so it is the detail of the harness error"
+else
+	bad "g: the fatal message is not the last line: $(tail -n 1 "$W/g3b.out")"
+fi
 env -u XDG_RUNTIME_DIR sh "$KIT/steps/with-sway.sh" true > "$W/g4.out" 2>&1
 expect_rc "g: with-sway.sh without a runtime directory exits 2" $? 2
 expect_in "g: and names the variable" "$W/g4.out" 'XDG_RUNTIME_DIR must name a directory'
@@ -539,6 +630,47 @@ chmod 755 "$W/bin-s/sway"
 rm -f "$W/run-g"/wayland-* "$W/mark.log"
 APPC_DRM_NODE=/dev/dri/cardX PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5b.out" 2>&1
 expect_in "g: sway gets the node named by -d as WLR_DRM_DEVICES" "$W/mark.log" '^devices=/dev/dri/cardX$'
+# a decoy socket in the caller's runtime directory: another compositor's socket, or a stale one.
+# with-sway.sh must not pick it; it must use the socket sway created, in a fresh directory.
+rm -rf "$W/run-g"
+make_decoy "$W/run-g"
+mkdir -p "$W/bin-s2"
+cat > "$W/bin-s2/sway" <<'EOF3'
+#!/bin/sh
+python3 -I -c 'import os, socket, time
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
+s.listen(1)
+time.sleep(30)'
+EOF3
+cat > "$W/bin-s2/check-sway" <<'EOF3'
+#!/bin/sh
+echo "runtime=$XDG_RUNTIME_DIR"
+echo "display=$WAYLAND_DISPLAY"
+# the socket file exists from bind; listen follows at once, so retry the connect briefly rather
+# than fail on the window between the two
+python3 -I -c 'import os, socket, sys, time
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])
+for _ in range(100):
+	s = socket.socket(socket.AF_UNIX)
+	try:
+		s.connect(path)
+	except OSError:
+		s.close()
+		time.sleep(0.01)
+		continue
+	print("connected")
+	sys.exit(0)
+print("cannot connect")
+sys.exit(1)'
+EOF3
+chmod 755 "$W/bin-s2/sway" "$W/bin-s2/check-sway"
+APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5c.out" 2>&1
+expect_rc "g: with-sway.sh uses the socket sway created, not a decoy" $? 0
+expect_in "g: the command sees the compositor's socket" "$W/g5c.out" '^display=wayland-1$'
+expect_in "g: the command sees the compositor's runtime directory" "$W/g5c.out" "^runtime=$W/run-g/app-compat-sway$"
+expect_in "g: the command connected to the compositor" "$W/g5c.out" '^connected$'
 unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
 # the DRM node of the NVIDIA card (the step finds it with the kernel's hw.dri sysctl and with
 # drm_info(1)): its own cases are in app_compat_host_prep_test.sh
@@ -589,6 +721,71 @@ expect_in "g: and says which" "$W/g11.out" 'the switch to VT 2 was refused'
 FK_BLACK=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g12.out" 2>&1 < /dev/null
 expect_rc "g: vt-return.sh exits 1 when the screen is black after the return" $? 1
 expect_in "g: and says so" "$W/g12.out" 'the screen is black after the return to VT 1'
+# the same decoy: the locker must reach the compositor sway started, not another socket
+cat > "$W/bin-s2/swaylock" <<'EOF3'
+#!/bin/sh
+echo "swaylock display=$WAYLAND_DISPLAY runtime=$XDG_RUNTIME_DIR" >> "$FK_MARK"
+python3 -I -c 'import os, socket, sys, time
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])
+for _ in range(100):
+	s = socket.socket(socket.AF_UNIX)
+	try:
+		s.connect(path)
+	except OSError as e:
+		s.close()
+		time.sleep(0.01)
+		continue
+	print("locked")
+	sys.exit(0)
+print("Unable to connect to the compositor", file=sys.stderr)
+sys.exit(1)'
+EOF3
+chmod 755 "$W/bin-s2/swaylock"
+rm -rf "$W/run-g"
+make_decoy "$W/run-g"
+rm -f "$W/mark.log"
+APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_DRM_NODE=/dev/dri/cardX XDG_RUNTIME_DIR=$W/run-g \
+	PATH=$W/bin-s2:$W/bin-v:$PATH sh "$KIT/steps/with-sway.sh" sh "$KIT/steps/vt-return.sh" > "$W/g10e.out" 2>&1
+expect_rc "g: vt-return.sh locks and returns when the compositor is reachable" $? 0
+expect_in "g: it says so" "$W/g10e.out" '^vt-return-ok$'
+expect_in "g: swaylock saw the compositor's socket and runtime directory" "$W/mark.log" "^swaylock display=wayland-1 runtime=$W/run-g/app-compat-sway$"
+# the root case: the lock succeeds, the switch hangs. The step must end with a harness error that
+# names the step, not wait for the runner's cell timeout.
+mkdir -p "$W/bin-hang"
+cat > "$W/bin-hang/vidcontrol" <<'EOF3'
+#!/bin/sh
+echo "vidcontrol $*" >> "$FK_MARK"
+sleep 30
+EOF3
+cat > "$W/bin-hang/swaylock" <<'EOF3'
+#!/bin/sh
+echo "swaylock $*" >> "$FK_MARK"
+exit 0
+EOF3
+chmod 755 "$W/bin-hang/vidcontrol" "$W/bin-hang/swaylock"
+rm -f "$W/mark.log"
+APPC_STEP_TIMEOUT_SECONDS=2 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=yes \
+	PATH=$W/bin-hang:/sbin:/bin:/usr/sbin:/usr/bin timeout 10 sh "$KIT/steps/vt-return.sh" > "$W/g13.out" 2>&1 < /dev/null
+expect_rc "g: the root case ends with a harness error when the switch does not answer" $? 3
+expect_in "g: and names the step that did not answer" "$W/g13.out" 'harness-error: the switch to VT 2 did not answer within 2 s'
+# the limit is the knob, not a fixed two seconds: the same hang with another value says that value
+rm -f "$W/mark.log"
+APPC_STEP_TIMEOUT_SECONDS=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=yes \
+	PATH=$W/bin-hang:/sbin:/bin:/usr/sbin:/usr/bin timeout 10 sh "$KIT/steps/vt-return.sh" > "$W/g13b.out" 2>&1 < /dev/null
+expect_rc "g: another step limit still ends with a harness error" $? 3
+expect_in "g: and reports the limit it was given" "$W/g13b.out" 'harness-error: the switch to VT 2 did not answer within 1 s'
+# and the capture: the step must not wait for the runner's cell timeout there either
+mkdir -p "$W/bin-hang2"
+cat > "$W/bin-hang2/grim" <<'EOF3'
+#!/bin/sh
+sleep 30
+EOF3
+chmod 755 "$W/bin-hang2/grim"
+rm -f "$W/mark.log"
+APPC_STEP_TIMEOUT_SECONDS=2 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=no \
+	PATH=$W/bin-hang2:$W/bin-v:$PATH timeout 10 sh "$KIT/steps/vt-return.sh" > "$W/g14.out" 2>&1 < /dev/null
+expect_rc "g: the root case ends with a harness error when the capture does not answer" $? 3
+expect_in "g: and names the capture" "$W/g14.out" 'harness-error: the capture after the return did not answer within 2 s'
 
 # ---- (h) the real matrix, dry run, on this host -----------------------------------------------------------
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$RUN" -n > "$W/h2.out" 2> "$W/h2.err"
@@ -599,10 +796,27 @@ for app in xorg-nvidia sway-wayland vt-return; do
 done
 expect_in "h: the plan has a line for the missing packages (empty or not)" "$W/h2.out" '^missing packages:'
 expect_in "h: the plan names the hard timeout" "$W/h2.out" 'hard timeout 60 s'
-# no bare exit code in the runner or its steps: a status that means something has a name (the signal exits and 0 stay)
-bare=$(grep -nE '(exit|return) [1-9][0-9]*' "$RUN" "$KIT"/steps/*.sh | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -v '"[^"]*\(exit\|return\) [1-9]' || true)
-if [ -z "$bare" ]; then ok "h: no bare exit or return code in run.sh and the steps"; else bad "h: bare exit codes: $(echo "$bare" | head -3 | tr '\n' ' ')"; fi
-for f in "$RUN" "$KIT"/steps/*.sh; do
+# no bare exit code in the runner, the steps or the helpers: a status that means something has a
+# name (the signal exits and 0 stay).  Quoted words go first, so "$#" and "${#v}" keep their #, then
+# only a # that starts a word is a comment: a line that prints "exit 1" does not hide exit 2 beside it.
+lint_bare() { # FILE: the lines with an unquoted numeric exit or return
+	sed -e 's/"[^"]*"//g' -e "s/'[^']*'//g" -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$1" |
+		grep -nE '(exit|return)[[:space:]]+[1-9][0-9]*' | sed "s|^|$1:|"
+}
+mkdir -p "$W/lint"
+printf '%s\n' '[ $# -lt 1 ] && exit 2' '# exit 3' 'echo "exit 4"; exit 5' > "$W/lint/fixture.sh"
+lint_bare "$W/lint/fixture.sh" > "$W/lint/found"
+expect_in "h: the lint flags an exit after a count check" "$W/lint/found" 'exit 2'
+expect_in "h: and an exit beside a printed one" "$W/lint/found" 'exit 5'
+expect_not_in "h: the lint ignores a comment" "$W/lint/found" 'exit 3'
+expect_not_in "h: and a quoted exit" "$W/lint/found" 'exit 4'
+LINT_FILES="$RUN $KIT/steps/*.sh $KIT/preflight.sh $KIT/checks.sh $KIT/host-facts.sh $KIT/xorg-config.sh $KIT/plan.sh"
+bare=$(for f in $LINT_FILES; do
+	[ -r "$f" ] || { echo "$f: not readable"; continue; }
+	lint_bare "$f"
+done)
+if [ -z "$bare" ]; then ok "h: no bare exit or return code in run.sh, the steps and the helpers"; else bad "h: bare exit codes: $(echo "$bare" | head -3 | tr '\n' ' ')"; fi
+for f in $LINT_FILES; do
 	if sh -n "$f" 2> /dev/null; then ok "h: $(basename "$f") is valid sh"; else bad "h: $(basename "$f") is not valid sh"; fi
 done
 # the real run, with TMPDIR at a scratch directory and no -o: its output directory is made there, nothing
@@ -617,6 +831,142 @@ if [ "$(ls "$W/own-tmp" | wc -l)" -eq 1 ] && cmp -s "$W/tmp-before.txt" "$W/tmp-
 else
 	bad "h: the run did not keep to TMPDIR ($(ls "$W/own-tmp" | wc -l) entries there), or /tmp changed"
 fi
+
+# ---- (i) the Xorg configuration under the setuid wrapper ------------------------------------------------
+# The runner places the generated configuration under the X server's search directory, passes the
+# relative path, and removes the file when the cell ends, also on failure and on a signal.  Every
+# cell must find only its own file (an end-of-run cleanup would leave an earlier cell's file), and
+# the kit's directory must survive.  The root identity keeps working.  Without the placement base
+# (the runner is not root, or a test hook) the step keeps its absolute path.
+XORG_BASE=$W/etc-x11
+mkdir -p "$XORG_BASE/app-compat"
+( unset APPC_XORG_CONFIG_BASE; . "$KIT/xorg-config.sh"; printf '%s\n' "$XORG_CONFIG_BASE" ) > "$W/xorg-base"
+expect_in "i: the production X server search directory is /usr/local/etc/X11" "$W/xorg-base" '^/usr/local/etc/X11$'
+cp "$W/bin-xs/Xorg" "$STAGE/Xorg"
+{ mrow xorg-row - Xorg 'sh "$APPC_DIR/steps/with-xorg.sh" true' line '^xorg-ready' works works works; } > "$W/xorg.tsv"
+rm -f "$W/xorg-conf" "$W/xorg-file" "$W/xorg-seen"
+APPC_XORG_CONFIG_BASE=$XORG_BASE
+FK_XORG_SETUID=1
+FK_XORG_BASE=$XORG_BASE
+FK_XORG_CONF=$W/xorg-conf
+FK_XORG_FILE=$W/xorg-file
+FK_XORG_SEEN=$W/xorg-seen
+export APPC_XORG_CONFIG_BASE FK_XORG_SETUID FK_XORG_BASE FK_XORG_CONF FK_XORG_FILE FK_XORG_SEEN
+run_it i "$W/xorg.tsv" -P "$W/probe" -C ''
+expect_rc "i: a run whose Xorg row uses the placed config exits 0" "$(rc_of i)" 0
+for who in session ungranted root; do
+	expect_outcome i xorg-row "$who" works
+done
+expect_in "i: Xorg was given the exact relative name" "$W/xorg-conf" '^app-compat/[A-Za-z0-9._-]+\.xorg-row\.[a-z]+\.conf$'
+expect_in "i: the config file was there when Xorg started" "$W/xorg-file" '^yes$'
+# every cell found only its own file: a cleanup that ran only at the end of the run would leave the
+# previous cell's file, and the listing would then hold more than one
+# each of the three identities has its own file, once: a shared name or a missing identity fails
+if [ -s "$W/xorg-seen" ] && seen_ok "$W/xorg-seen" ungranted session root; then
+	ok "i: every identity found its own config, and only its own, in the kit directory"
+else
+	bad "i: a cell found another cell's config or an identity has none: $(tr '\n' ';' < "$W/xorg-seen" 2> /dev/null)"
+fi
+if find "$XORG_BASE/app-compat" -name '*.conf' | grep -q .; then
+	bad "i: the config file is still there after the cells"
+else
+	ok "i: the config file is removed after the cells"
+fi
+if [ -d "$XORG_BASE/app-compat" ]; then
+	ok "i: the kit's directory is still there after the cells"
+else
+	bad "i: the kit's directory was removed with the last config"
+fi
+_xorg_conf=$(cat "$W/xorg-conf")
+if [ ! -e "$XORG_BASE/$_xorg_conf" ]; then ok "i: the exact config file is gone after the cells"; else bad "i: the exact config file is still there: $_xorg_conf"; fi
+# a failure: the config is removed as well.  The command exits 1, so the cell is a harness error: the
+# matrix's expected words are works, refused and n/a, and an error is never expected, so the row is
+# deliberately red; this test is about the cleanup of the placed configuration.
+{ mrow xorg-fail - Xorg "sh \"\$APPC_DIR/steps/with-xorg.sh\" sh -c 'exit 1'" line '^xorg-ready' works works works; } > "$W/xorg-fail.tsv"
+rm -f "$W/xorg-conf" "$W/xorg-file" "$W/xorg-seen"
+run_it i-fail "$W/xorg-fail.tsv" -P "$W/probe" -C ''
+expect_rc "i-fail: a failing Xorg cell turns the run red" "$(rc_of i-fail)" 1
+expect_outcome i-fail xorg-fail session error
+expect_in "i-fail: the config file was there when Xorg started" "$W/xorg-file" '^yes$'
+if [ -s "$W/xorg-seen" ] && seen_ok "$W/xorg-seen" ungranted session root; then
+	ok "i: every failing identity found its own config, and only its own"
+else
+	bad "i: a failing cell found another cell's config: $(tr '\n' ';' < "$W/xorg-seen" 2> /dev/null)"
+fi
+if find "$XORG_BASE/app-compat" -name '*.conf' | grep -q .; then
+	bad "i: the config file is still there after a failure"
+else
+	ok "i: the config file is removed after a failure"
+fi
+_xorg_conf=$(cat "$W/xorg-conf")
+if [ ! -e "$XORG_BASE/$_xorg_conf" ]; then ok "i: the exact config file is gone after a failure"; else bad "i: the exact config file is still there: $_xorg_conf"; fi
+# a signal: the config is removed on the way out
+{ mrow xorg-slow - Xorg 'sh "$APPC_DIR/steps/with-xorg.sh" sleep 30' line '^xorg-ready' works works works; } > "$W/xorg-slow.tsv"
+rm -f "$W/xorg-conf" "$W/xorg-file" "$W/xorg-seen"
+APPC_XORG_CONFIG_BASE=$XORG_BASE FK_XORG_SETUID=1 FK_XORG_BASE=$XORG_BASE \
+	FK_XORG_CONF=$W/xorg-conf FK_XORG_FILE=$W/xorg-file FK_XORG_SEEN=$W/xorg-seen \
+	sh "$RUN" -u tester -S "$STAGE" -o "$W/i-slow" -m "$W/xorg-slow.tsv" -P "$W/probe" -C '' > "$W/i-slow.out" 2>&1 < /dev/null &
+runner=$!
+tries=0
+until find "$XORG_BASE/app-compat" -name '*.conf' | grep -q . || [ "$tries" -ge 100 ]; do
+	sleep 0.1
+	tries=$((tries + 1))
+done
+if [ "$tries" -lt 100 ]; then ok "i: the config file was placed before the signal"; else bad "i: no config file appeared before the signal"; fi
+# wait for the listing the stub writes after the config: both files are there before the signal
+tries=0
+until [ -s "$W/xorg-seen" ] || [ "$tries" -ge 100 ]; do
+	sleep 0.1
+	tries=$((tries + 1))
+done
+kill -TERM "$runner" 2> /dev/null
+wait "$runner"
+expect_rc "i: a run stopped with TERM exits 130" $? 130
+if find "$XORG_BASE/app-compat" -name '*.conf' | grep -q .; then
+	bad "i: the config file is still there after a signal"
+else
+	ok "i: the config file is removed after a signal"
+fi
+_xorg_conf=$(cat "$W/xorg-conf" 2> /dev/null)
+if [ -n "$_xorg_conf" ] && [ ! -e "$XORG_BASE/$_xorg_conf" ]; then ok "i: the exact config file is gone after a signal"; else bad "i: the exact config file is still there: ${_xorg_conf:-none}"; fi
+if [ -s "$W/xorg-seen" ] && seen_ok "$W/xorg-seen" ungranted; then
+	ok "i: the ungranted cell found only its own config before the signal"
+else
+	bad "i: the cell found another cell's config: $(tr '\n' ';' < "$W/xorg-seen" 2> /dev/null)"
+fi
+if [ -d "$XORG_BASE/app-compat" ]; then
+	ok "i: the kit's directory is still there after a signal"
+else
+	bad "i: the kit's directory was removed with the config"
+fi
+# without the placement base (a test hook, or a runner that is not root) the step keeps its absolute
+# path: the runner places nothing, so every identity, root included, writes its own file in its cell
+{ mrow xorg-abs - Xorg 'sh "$APPC_DIR/steps/with-xorg.sh" true' line '^xorg-ready' works works works; } > "$W/xorg-abs.tsv"
+rm -f "$W/xorg-conf" "$W/xorg-file"
+APPC_XORG_CONFIG_BASE=
+FK_XORG_SETUID=
+FK_XORG_BASE=
+FK_XORG_CONF=$W/xorg-conf
+FK_XORG_FILE=$W/xorg-file
+FK_XORG_SEEN=
+export APPC_XORG_CONFIG_BASE FK_XORG_SETUID FK_XORG_BASE FK_XORG_CONF FK_XORG_FILE FK_XORG_SEEN
+run_it i-abs "$W/xorg-abs.tsv" -P "$W/probe" -C ''
+expect_rc "i: without the placement base the step keeps its absolute config" "$(rc_of i-abs)" 0
+expect_in "i: Xorg was given an absolute path" "$W/xorg-conf" '^/'
+# the runner gives every cell the runtime directory of its own cell: the command records the value it
+# sees, so a value that never reaches the cell fails here (a source line alone would not prove it)
+{ mrow runtime - fk-runtime 'fk-runtime' exit - works works works; } > "$W/runtime.tsv"
+rm -f "$W/runtime.log"
+run_it i-rt "$W/runtime.tsv" -P "$W/probe" -C ''
+expect_rc "i: the runtime row exits 0" "$(rc_of i-rt)" 0
+for who in ungranted session root; do
+	if grep -Fxq "$who=$W/i-rt/runtime.$who/run" "$W/runtime.log" 2> /dev/null; then
+		ok "i: $who got the runtime directory of its own cell"
+	else
+		bad "i: $who did not get its own runtime directory: $(tr '\n' ';' < "$W/runtime.log" 2> /dev/null)"
+	fi
+done
+unset APPC_XORG_CONFIG_BASE FK_XORG_SETUID FK_XORG_BASE FK_XORG_CONF FK_XORG_FILE FK_XORG_SEEN
 
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")
