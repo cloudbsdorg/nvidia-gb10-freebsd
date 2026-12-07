@@ -241,7 +241,7 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 	size_t size = 0;
 	size_t offset = 0;
 	enum cntool_read_result reason;
-	int rc;
+	enum fatbin_section_result rc;
 
 	reason = cntool_read_file(path, owned, &size);
 	if (reason != CNTOOL_READ_OK)
@@ -256,10 +256,10 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 	free(*owned);
 	*owned = NULL;
 	rc = read_fatbin_section(path, section, &size);
-	if (rc == 2)
+	if (rc == FATBIN_SECTION_MISSING)
 		cntool_fail(TOOL_NAME, 1, "no %s section in %s", FATBIN_SECTION,
 		    path);
-	if (rc == 1) {
+	if (rc == FATBIN_SECTION_NOT_ELF) {
 		/* Not an ELF file: let the reader say what is wrong with
 		 * the bytes. */
 		return;

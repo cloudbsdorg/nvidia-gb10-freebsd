@@ -19,35 +19,35 @@
 
 #define TOOL_NAME "cuda-objdump"
 
-int
+enum fatbin_section_result
 read_fatbin_section(const char *path, uint8_t **data, size_t *size)
 {
 	Elf *elf;
 	Elf_Scn *scn;
 	size_t shstrndx = 0;
 	int fd;
-	int found = 2;
+	enum fatbin_section_result found = FATBIN_SECTION_MISSING;
 
 	/* libelf needs its version before any other call. */
 	if (elf_version(EV_CURRENT) == EV_NONE)
-		return 1;
+		return FATBIN_SECTION_NOT_ELF;
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
-		return 1;
+		return FATBIN_SECTION_NOT_ELF;
 	elf = elf_begin(fd, ELF_C_READ, NULL);
 	if (elf == NULL) {
 		close(fd);
-		return 1;
+		return FATBIN_SECTION_NOT_ELF;
 	}
 	if (elf_kind(elf) != ELF_K_ELF) {
 		elf_end(elf);
 		close(fd);
-		return 1;
+		return FATBIN_SECTION_NOT_ELF;
 	}
 	if (elf_getshdrstrndx(elf, &shstrndx) != 0) {
 		elf_end(elf);
 		close(fd);
-		return 1;
+		return FATBIN_SECTION_NOT_ELF;
 	}
 	scn = elf_nextscn(elf, NULL);
 	/* Time: O(sections in the file).  Space: O(container size). */
@@ -83,7 +83,7 @@ read_fatbin_section(const char *path, uint8_t **data, size_t *size)
 			}
 			memcpy(*data, section->d_buf, section->d_size);
 			*size = section->d_size;
-			found = 0;
+			found = FATBIN_SECTION_FOUND;
 			break;
 		}
 		scn = elf_nextscn(elf, scn);

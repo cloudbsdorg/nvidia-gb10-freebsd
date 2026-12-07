@@ -14,11 +14,18 @@
 /* The section clang puts the container in. */
 #define FATBIN_SECTION ".nv_fatbin"
 
+/* What the search for the fatbin section found. */
+enum fatbin_section_result {
+	FATBIN_SECTION_FOUND = 0,	/* the section was copied out */
+	FATBIN_SECTION_NOT_ELF,		/* the file is not an ELF at all */
+	FATBIN_SECTION_MISSING		/* an ELF without the section */
+};
+
 /*
  * Find the .nv_fatbin section of an ELF file and copy it out (the caller
- * frees it).  Returns 0 when the section was found, 1 when the file is not
- * an ELF at all and 2 when it is an ELF without the section.
+ * frees it).
  */
-int read_fatbin_section(const char *path, uint8_t **data, size_t *size);
+enum fatbin_section_result read_fatbin_section(const char *path,
+    uint8_t **data, size_t *size);
 
 #endif /* CUDA_OBJDUMP_ELF_H */
