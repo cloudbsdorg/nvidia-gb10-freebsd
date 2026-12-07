@@ -1506,6 +1506,35 @@ The native-tools test boot runs the step after its probe rows when asked: `make-
 build prints the dry run of the step, which lists the packages missing on the build host; the row
 is `app-compat` (pass, fail, or not-available when a program is missing).
 
+### Preparing a test host
+
+The programs of the matrix open the seat and the display, so the host has to be ready before the
+first cell runs. The runner checks that before any cell (the dry run prints the same check), and a
+row whose prerequisite is missing is not run, with the reason, instead of a harness error:
+
+- **the NVIDIA DRM node**: the card the kernel names `nvidia-drm` (the sysctl `hw.dri.N.name`), found
+  by `tests/app-compat/steps/find-drm-node.sh`; a card is never named by its PCI address;
+- **the seat**: `seatd`, enabled in `rc.conf` and running (the Wayland rows open the seat);
+- **the video group**: the user of the run is in the `video` group (every row runs as that user);
+- **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` with `allowed_users = anybody` and
+  `needs_root_rights = auto`, so that a user that is not at the console may run the X server (the
+  Xorg row).
+
+`sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host. The
+kit changes nothing: it only prints them. `USER` is the user of the run (`-u USER`), and the
+commands change the system, so they are to be run in a root shell.
+
+```sh
+kldload nvidia-drm
+pkg install -y seatd
+sysrc seatd_enable=YES
+service seatd start
+pw groupmod video -m USER
+mkdir -p '/usr/local/etc/X11' && touch '/usr/local/etc/X11/Xwrapper.config'
+sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
+printf '%s\n' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+```
+
 ## Native CUDA toolchain (cuda-native)
 
 `lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the

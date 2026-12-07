@@ -10,7 +10,8 @@
 # Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
 #                                   [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES]
 #                                   [-B [-D DIR] | -g BASELINE]
-#        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX]
+#        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX] [-u USER]
+#        sh tests/app-compat/run.sh -p [-u USER]
 #   -u USER     a user of the video group that holds no seat grant (not root)
 #   -P PROBE    the program that grants and revokes the seat: PROBE grant UID, PROBE revoke (the
 #               display_write_probe of tests/seat-display-write-host); without it the session
@@ -42,6 +43,8 @@
 #               driver major, or of another nvidia-drm state, is refused (exit 2) before anything is run
 #   -n          dry run: check which packages and programs are there, print the plan, run nothing;
 #               exit 0 when the matrix is sound, whatever is missing
+#   -p          print the commands an operator runs to prepare a test host (the preflight of the
+#               host, and the commands that fix what it is missing); the kit changes nothing
 # Output: DIR/results.jsonl (one app-compat-result/2 line per cell, schema/app-compat-result-2.schema.json),
 #   DIR/summary.json (summary.py --json), DIR/<row>.<identity>/ (the output of every program),
 #   and the table of summary.py on standard output.
@@ -134,8 +137,9 @@ rows_only=
 dry=0
 baseline_mode=0
 golden=
-usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX]"; }
-while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnh opt; do
+prep=0
+usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX] [-u USER] | -p [-u USER]"; }
+while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnph opt; do
 	case $opt in
 	u) user=$OPTARG ;;
 	P) probe=$OPTARG ;;
@@ -150,6 +154,7 @@ while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnh opt; do
 	C) console_cmd=$OPTARG ;;
 	r) rows_only=$OPTARG ;;
 	n) dry=1 ;;
+	p) prep=1 ;;
 	B) baseline_mode=1 ;;
 	g) golden=$OPTARG ;;
 	h) awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0 ;;
@@ -212,6 +217,7 @@ have_program() { # NAME: found on PATH (which starts with the staged directory) 
 
 . "$HERE/host-facts.sh"
 host_facts
+. "$HERE/preflight.sh"
 
 # ---- the dry run -------------------------------------------------------------------------------
 dry_run() {
@@ -247,7 +253,9 @@ EOF
 	echo "missing programs:${_missing_progs:- none}"
 	return 0
 }
-if [ "$dry" = 1 ]; then dry_run; exit 0; fi
+if [ "$dry" = 1 ] && [ "$prep" = 1 ]; then die "-n and -p are two different things: pick one"; fi
+if [ "$dry" = 1 ]; then dry_run; preflight_check "$user" "$drm_node" "$rows" "$rows_only"; preflight_report; exit 0; fi
+if [ "$prep" = 1 ]; then preflight_check "$user" "$drm_node" "" "$rows_only"; preflight_prepare_all; exit 0; fi
 
 # ---- the real run: checks ---------------------------------------------------------------------
 [ -n "$user" ] || usage
@@ -255,7 +263,6 @@ if [ "$hooks" = 0 ]; then
 	[ "$(id -u)" -eq 0 ] || die "run as root"
 	uid=$(id -u "$user" 2> /dev/null) || die "no user $user"
 	[ "$uid" -ne 0 ] || die "the user must not be root"
-	id -Gn "$user" | tr ' ' '\n' | grep -qx video || die "$user is not in the video group"
 	if [ "$baseline_mode" = 1 ]; then
 		[ -c /dev/nvidiactl ] || die "no /dev/nvidiactl: the NVIDIA driver is not loaded"
 	else
@@ -287,6 +294,13 @@ results=$out/results.jsonl
 		console_cmd="vidcontrol -s $CONSOLE_VT < $CONSOLE_TTY"
 	fi
 }
+
+# the host must be ready for the rows that run: a row whose prerequisite is missing is not run,
+# and the reason is printed (and kept beside the results)
+preflight_check "$user" "$drm_node" "$rows" "$rows_only"
+preflight_report | tee "$out/preflight.txt"
+# the run ends with the status of summary.py: a row that did not run makes it incomplete (exit 3)
+[ -z "$preflight_blocked_rows" ] || echo "run.sh: not run: $preflight_blocked_rows (see $out/preflight.txt)" >&2
 
 granted_by_us=0
 revoke_seat() {
@@ -407,6 +421,7 @@ run_phase() { # IDENTITY USER [ERROR-DETAIL]: every row as that identity; an err
 	_why=${3:-}
 	while IFS=$TAB read -r name pkgs progs _ex cmd kind arg es eu er _note; do
 		row_wanted "$name" || continue
+		case " $preflight_blocked_rows " in *" $name "*) continue ;; esac
 		case $_who in
 		"$IDENTITY_SESSION") _exp=$es ;;
 		"$IDENTITY_UNGRANTED") _exp=$eu ;;

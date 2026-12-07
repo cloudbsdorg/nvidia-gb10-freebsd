@@ -192,7 +192,7 @@ expect_in "f: it says nothing is run" "$W/dry.out" 'nothing is run'
 
 # ---- (g) the documents ---------------------------------------------------------------------------------
 if mandoc -T lint -W warning "$REPO/man/app-compat-run.1" > "$W/man.lint" 2>&1 && [ ! -s "$W/man.lint" ]; then ok "g: the man page app-compat-run.1 is mandoc -T lint -W warning clean"; else bad "g: app-compat-run.1 does not lint: $(head -2 "$W/man.lint" | tr '\n' ' ')"; fi
-for opt in u P S d o m t C r B g n; do
+for opt in u P S d o m t C r B g n p; do
 	expect_in "g: the man page documents the option -$opt" "$REPO/man/app-compat-run.1" "^\\.It Fl $opt( |\$)"
 done
 sh "$REPO/tests/app-compat/run.sh" -h > "$W/runhelp.out" 2>&1

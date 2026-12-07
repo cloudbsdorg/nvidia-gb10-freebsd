@@ -24,6 +24,10 @@
 .Fl n
 .Op Fl S Ar stage
 .Op Fl m Ar matrix
+.Op Fl u Ar user
+.Nm sh tests/app-compat/run.sh
+.Fl p
+.Op Fl u Ar user
 .Nm python3 tests/app-compat/summary.py
 .Op Fl -matrix Ar file
 .Op Fl -json
@@ -167,6 +171,12 @@ Any change for the session user or root is a regression; for the ungranted user 
 Dry run.
 It checks which packages and programs are installed, prints the driver version, its packages, whether it has the seat policy and whether nvidia-drm is loaded, prints the plan and runs nothing.
 It exits 0 whatever is missing, and 2 when the matrix is unsound.
+The preflight it prints is advisory: it says what the host is missing, but it cannot gate a run (a
+run with a row that did not run is incomplete, and exits 3).
+.It Fl p
+Print the commands an operator runs to prepare a test host: the recipe of every requirement of a
+run, and what this host is missing.
+The kit changes nothing: it only prints the commands.
 .El
 .Pp
 Every line records the NVIDIA driver version (a string and integer major, minor and patch), the driver packages,
@@ -235,6 +245,60 @@ prints one
 object instead of the table.
 .Fl -check-matrix
 validates a matrix and prints nothing.
+.Sh PREPARING A TEST HOST
+The programs of the matrix need a seat and a display, so the host must be ready before the first
+cell runs.
+The runner checks that before any cell, and the dry run prints the same check:
+.Bl -tag -width "xserver-wrapper"
+.It drm-node
+The DRM node of the NVIDIA card: the one the kernel names
+.Cm nvidia-drm ,
+found by
+.Pa steps/find-drm-node.sh .
+.It seatd
+The seat, for the Wayland rows:
+.Pa seatd ,
+enabled in
+.Pa rc.conf
+and running.
+.It video-group
+The user of the run is in the
+.Cm video
+group; every row runs as that user.
+.It xserver-wrapper
+The X server wrapper, for the Xorg row:
+.Pa /usr/local/etc/X11/Xwrapper.config
+with
+.Cm allowed_users = anybody
+and
+.Cm needs_root_rights = auto ,
+so that a user that is not at the console may run the server.
+.El
+.Pp
+A row whose prerequisite is missing is not run: the run records no cell for it, and the reason, with
+the fix, is printed and kept in
+.Pa preflight.txt
+beside the results.
+Such a run is incomplete: it exits 3.
+The dry run prints the same check, but it exits 0 whatever is missing: it is advisory, and a
+script that uses it as a gate has to read the rows it leaves out.
+.Pp
+A user of the run that is not in the
+.Cm video
+group is such a prerequisite: every row is left out, and the run is incomplete (exit 3), where the
+runner refused such a user outright before.
+.Pp
+.Fl p
+prints the commands an operator runs to prepare a test host (they change the system, so they are to
+be run in a root shell):
+.Dl kldload nvidia-drm
+.Dl pkg install -y seatd
+.Dl sysrc seatd_enable=YES
+.Dl service seatd start
+.Dl pw groupmod video -m USER
+.Dl mkdir -p '/usr/local/etc/X11' && touch '/usr/local/etc/X11/Xwrapper.config'
+.Dl sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
+.Dl printf '%s\en' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
 .Sh MATRIX
 The matrix is a tab separated file, one application per line:
 name, package, program, exercises, command, signal kind, signal argument, and the expected word for the
@@ -270,6 +334,13 @@ Where the default output directory is made.
 With 1, and not as root, the programs run as the current user and the checks of the host are skipped.
 It is for
 .Pa tests/app_compat_run_test.sh .
+.It Ev APPC_PREFLIGHT_CHECKS
+With 1, the preflight checks the host even when
+.Ev APPC_TEST_HOOKS
+is 1: the tests fake the host and want the check to run against the fake.
+.It Ev APPC_XWRAPPER_CONFIG
+The X server wrapper configuration the preflight reads (default:
+.Pa /usr/local/etc/X11/Xwrapper.config ).
 .El
 .Sh FILES
 .Bl -tag -width Pa
