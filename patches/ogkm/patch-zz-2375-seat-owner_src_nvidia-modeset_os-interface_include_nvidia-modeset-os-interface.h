@@ -1,6 +1,6 @@
 --- src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h.orig
 +++ src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
-@@ -380,6 +380,66 @@
+@@ -380,6 +380,78 @@
                           NvU32 current_brightness);
  
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
@@ -35,6 +35,18 @@
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
 +
 +/*!
++ * CloudBSD (Track #2375): register, or with a NULL callback remove, a
++ * watcher of the seat grant.  The OS layer calls revoked(data) once each
++ * time the seat daemon revokes the grant, from the revoking thread with the
++ * seat-watch lock held shared (the callback must not register or remove);
++ * removal returns only when no call of that entry is running.
++ * The KAPI member cbsdSeatWatch maps onto this.  NV_FALSE when the
++ * registry is full, an entry with this data exists already or nothing was
++ * registered with data.
++ */
++NvBool nvkms_cbsd_seat_watch(void (*revoked)(void *data), void *data);
+ 
++/*!
 + * CloudBSD (Track #2375): the operations the seat is asked about.
 + *
 + * The first two are asked by the core itself (the grab path and the display
@@ -64,6 +76,6 @@
 + * NV_SEAT_OP_COUNT is refused.
 + */
 +NvBool nvkms_cbsd_seat_allowed(NvU32 op);
- 
++
  #endif /* _NVIDIA_MODESET_OS_INTERFACE_H_ */
  

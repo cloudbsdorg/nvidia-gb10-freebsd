@@ -9,7 +9,7 @@
  
  int    nvkms_vsnprintf  (char *str,
                           size_t size,
-@@ -380,6 +380,66 @@
+@@ -380,6 +380,78 @@
                           NvU32 current_brightness);
  
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
@@ -64,7 +64,7 @@
 +    /* The first operation a DRM caller asks; the log says "through DRM". */
 +    NV_SEAT_OP_FIRST_DRM = NV_SEAT_OP_DRM_MASTER
 +};
-+
+ 
 +/*!
 + * CloudBSD (Track #2375): may the user-space caller behind the DRM module
 + * do this?  The credential judged is the one of the calling thread, never
@@ -73,6 +73,18 @@
 + * NV_SEAT_OP_COUNT is refused.
 + */
 +NvBool nvkms_cbsd_seat_allowed(NvU32 op);
- 
++
++/*!
++ * CloudBSD (Track #2375): register, or with a NULL callback remove, a
++ * watcher of the seat grant.  The OS layer calls revoked(data) once each
++ * time the seat daemon revokes the grant, from the revoking thread with the
++ * seat-watch lock held shared (the callback must not register or remove);
++ * removal returns only when no call of that entry is running.
++ * The KAPI member cbsdSeatWatch maps onto this.  NV_FALSE when the
++ * registry is full, an entry with this data exists already or nothing was
++ * registered with data.
++ */
++NvBool nvkms_cbsd_seat_watch(void (*revoked)(void *data), void *data);
++
  #endif /* _NVIDIA_MODESET_OS_INTERFACE_H_ */
  

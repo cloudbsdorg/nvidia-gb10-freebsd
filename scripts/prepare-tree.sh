@@ -223,7 +223,8 @@ copy_repo_src() {
 	# and the kernel glue are compiled into nvidia-modeset.ko, which is the
 	# module that owns the display.
 	for _f in src/gb10-seat/nv_seat_policy.h \
-	    src/gb10-seat/nv_seat_glue.h; do
+	    src/gb10-seat/nv_seat_glue.h \
+	    src/gb10-seat/nv_seat_watch.h; do
 		cp "$REPO/$_f" "$TREE/nvidia-modeset/$(basename "$_f")"
 		printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    "nvidia-modeset/$(basename "$_f")" >> "$TREE/.prepared.patches"

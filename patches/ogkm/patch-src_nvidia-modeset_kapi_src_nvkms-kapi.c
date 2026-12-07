@@ -1,9 +1,10 @@
 --- src/nvidia-modeset/kapi/src/nvkms-kapi.c.orig
 +++ src/nvidia-modeset/kapi/src/nvkms-kapi.c
-@@ -2010,7 +2010,86 @@
+@@ -2009,6 +2009,85 @@
+ {
      return GetSystemMemoryHandleFromDmaBufSgtHelper(
          device, NVOS32_DESCRIPTOR_TYPE_OS_DMA_BUF_PTR, dmaBuf, limit);
- }
++}
 +
 +/*
 + * CloudBSD (Track #2228): the page-array import.  The RM owns the array
@@ -36,7 +37,7 @@
 +    }
 +
 +    memory = AllocMemoryObjectAndHandle(device, &hRmHandle);
- 
++
 +    if (!memory) {
 +        return NULL;
 +    }
@@ -82,12 +83,10 @@
 +    memory->isVidmem = NV_FALSE;
 +
 +    return memory;
-+}
-+
+ }
+ 
  static NvBool RmGc6BlockerRefCntAction(const struct NvKmsKapiDevice *device,
-                                        NvU32 action)
- {
-@@ -4061,7 +4140,63 @@
+@@ -4061,9 +4140,75 @@
                                     &params, sizeof(params));
      if (!status) {
          nvKmsKapiLogDeviceDebug(device, "NVKMS FramebufferConsoleDisabled failed");
@@ -126,7 +125,7 @@
 +    }
 +    return status;
  }
-+
+ 
 +/*
 + * CloudBSD (Track #2375): may the user-space caller of the current ioctl of
 + * the DRM module do this?  The OS layer judges the credential of the
@@ -149,9 +148,21 @@
 +    }
 +    return NV_FALSE;
 +}
- 
++
++/*
++ * CloudBSD (Track #2375): the module that holds modeset ownership for the
++ * granted session asks to be told when the grant is revoked.  The OS layer
++ * keeps the registry, because the revoke arrives there.
++ */
++static NvBool CbsdSeatWatch(void (*revoked)(void *data), void *data)
++{
++    return nvkms_cbsd_seat_watch(revoked, data);
++}
++
  NvBool nvKmsKapiGetFunctionsTableInternal
-@@ -4073,8 +4185,14 @@
+ (
+     struct NvKmsKapiFunctionsTable *funcsTable
+@@ -4073,8 +4218,14 @@
          return NV_FALSE;
      }
  
@@ -168,7 +179,7 @@
          return NV_FALSE;
      }
  
-@@ -4111,6 +4229,8 @@
+@@ -4111,6 +4262,8 @@
      funcsTable->getSystemMemoryHandleFromSgt = GetSystemMemoryHandleFromSgt;
      funcsTable->getSystemMemoryHandleFromDmaBuf =
          GetSystemMemoryHandleFromDmaBuf;
@@ -177,12 +188,13 @@
  
      funcsTable->mapMemory   = MapMemory;
      funcsTable->unmapMemory = UnmapMemory;
-@@ -4148,6 +4268,8 @@
+@@ -4148,6 +4301,9 @@
      funcsTable->cancelDisplaySemaphore = nvKmsKapiCancelDisplaySemaphore;
      funcsTable->signalVrrSemaphore = SignalVrrSemaphore;
      funcsTable->checkLutNotifier = CheckLutNotifier;
 +    funcsTable->setConsoleOwner = SetConsoleOwner;
 +    funcsTable->cbsdSeatAllowed = CbsdSeatAllowed;
++    funcsTable->cbsdSeatWatch = CbsdSeatWatch;
  
      return NV_TRUE;
  }

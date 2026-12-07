@@ -379,7 +379,7 @@ break_and_expect "the failed-load path keeps the seat lock" \
     'perl:s/            nv_seat_exit\(\);\n//'
 break_and_expect "the seat lock is initialized after the node" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
-    'perl:s/        nv_seat_init\(\);\n\n//; s/(        nvkms_linux_compat_load\(\);\n)/$1        nv_seat_init();\n/'
+    'perl:s/        nv_seat_init\(\);\n//; s/(        nvkms_linux_compat_load\(\);\n)/$1        nv_seat_init();\n/'
 break_and_expect "a jailed root is the seat daemon again in the ioctl" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/jailed(curthread->td_ucred) ? NV_SEAT_UID_NONE :/0 ? NV_SEAT_UID_NONE :/'

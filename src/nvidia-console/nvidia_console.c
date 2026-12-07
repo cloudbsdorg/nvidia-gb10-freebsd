@@ -208,5 +208,5 @@ DECLARE_MODULE(nvidia_console, nvidia_console_mod, SI_SUB_DRIVERS,
     SI_ORDER_MIDDLE);
 
 MODULE_VERSION(nvidia_console, 1);
-MODULE_DEPEND(nvidia_console, nvidia_modeset, 4, 4, 4);
+MODULE_DEPEND(nvidia_console, nvidia_modeset, 5, 5, 5);
 MODULE_DEPEND(nvidia_console, vt_share, 1, 1, 1);

@@ -19,7 +19,7 @@
 #   (b) a probe compiled against each copy prints the same sizeof of the
 #       table and the same offsetof of every member;
 #   (c) getSystemMemoryHandleFromPageArray retains its offset, setConsoleOwner and the new
-#       member cbsdSeatAllowed (Track #2375) follow it, the last one last; the table is
+#       members cbsdSeatAllowed and cbsdSeatWatch (Track #2375) follow it, the last one last; the table is
 #       filled with both (nvKmsKapiGetFunctionsTableInternal).  Mixing an old
 #       module with a new one is still unsafe: a new nvidia-modeset.ko fills
 #       pointers beyond the table of an old nvidia-drm.ko, an old
@@ -136,11 +136,11 @@ if [ "$patched" -eq 1 ]; then
 		else
 			bad "the copies disagree on the table layout"
 		fi
-		tail3=$(members "$TMPD/ogkm/$OGKM_H" | tail -3 | tr '\n' ' ')
-		if [ "$tail3" = "getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed " ]; then
-			ok "cbsdSeatAllowed is last, immediately after setConsoleOwner, which follows getSystemMemoryHandleFromPageArray"
+		tail4=$(members "$TMPD/ogkm/$OGKM_H" | tail -4 | tr '\n' ' ')
+		if [ "$tail4" = "getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch " ]; then
+			ok "cbsdSeatWatch is last, then cbsdSeatAllowed, setConsoleOwner and getSystemMemoryHandleFromPageArray before it"
 		else
-			bad "the last three members are '$tail3', not getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed"
+			bad "the last four members are '$tail4', not getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch"
 		fi
 		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^getSystemMemoryHandleFromPageArray$')
 		[ "$want" -eq 1 ] && ok "getSystemMemoryHandleFromPageArray is declared exactly once" || bad "getSystemMemoryHandleFromPageArray is declared $want times"
@@ -148,6 +148,8 @@ if [ "$patched" -eq 1 ]; then
 		[ "$want" -eq 1 ] && ok "setConsoleOwner is declared exactly once" || bad "setConsoleOwner is declared $want times"
 		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^cbsdSeatAllowed$')
 		[ "$want" -eq 1 ] && ok "cbsdSeatAllowed is declared exactly once" || bad "cbsdSeatAllowed is declared $want times"
+		want=$(members "$TMPD/ogkm/$OGKM_H" | grep -c '^cbsdSeatWatch$')
+		[ "$want" -eq 1 ] && ok "cbsdSeatWatch is declared exactly once" || bad "cbsdSeatWatch is declared $want times"
 	else
 		bad "the layout probe does not compile: $(head -3 "$TMPD/pa.err" "$TMPD/pb.err" 2>/dev/null | tr '\n' ' ')"
 	fi
@@ -165,6 +167,11 @@ if [ "$patched" -eq 1 ]; then
 		ok "nvKmsKapiGetFunctionsTableInternal() fills cbsdSeatAllowed"
 	else
 		bad "nvKmsKapiGetFunctionsTableInternal() does not fill cbsdSeatAllowed"
+	fi
+	if tr '\n' ' ' < "$TMPD/ogkm/$OGKM_C" | grep -Eq 'funcsTable->cbsdSeatWatch[[:space:]]*=[[:space:]]*CbsdSeatWatch;'; then
+		ok "nvKmsKapiGetFunctionsTableInternal() fills cbsdSeatWatch"
+	else
+		bad "nvKmsKapiGetFunctionsTableInternal() does not fill cbsdSeatWatch"
 	fi
 	# (c2) CbsdSeatAllowed(): the function is cut out of the patched core and
 	# compiled against a stub of the OS hook, which records what it is asked.
@@ -396,11 +403,11 @@ if [ "$patched" -eq 1 ]; then
 	    patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c; do
 		apply_one "$repo/patches/$_p" "$TMPD/hs/reverse" "$_p (reverse)" || _reverse_ok=0
 	done
-	if [ "$_reverse_ok" -eq 1 ] && [ "$(mod_version "$TMPD/hs/reverse")" = 4 ] \
-	    && [ "$(mod_dep "$TMPD/hs/reverse")" = "4 4 4 " ]; then
-		ok "reverse lexical patch application still produces nvidia_modeset version 4"
+	if [ "$_reverse_ok" -eq 1 ] && [ "$(mod_version "$TMPD/hs/reverse")" = "$cur" ] \
+	    && [ "$(mod_dep "$TMPD/hs/reverse")" = "$cur $cur $cur " ]; then
+		ok "reverse lexical patch application still produces nvidia_modeset version $cur"
 	else
-		bad "reverse lexical patch application does not produce version 4 throughout"
+		bad "reverse lexical patch application does not produce version $cur throughout"
 	fi
 	tr '\n' ' ' < "$TMPD/hs/new/$DRM_C" | grep -Eq 'Version mismatch.*cbsd-kapi.*same build' \
 	    && ok "the version-mismatch message explains the layout suffix and the fix" \
@@ -418,6 +425,7 @@ if [ "$patched" -eq 1 ]; then
 		kld) if kld_loads "$_t" "$_t" && dep_exact "$_t"; then _r=0; else _r=1; fi ;;
 		fill) if tr '\n' ' ' < "$_t/ms-kapi.c" | grep -Eq 'funcsTable->setConsoleOwner[[:space:]]*=[[:space:]]*SetConsoleOwner;'; then _r=0; else _r=1; fi ;;
 		fillseat) if tr '\n' ' ' < "$_t/ms-kapi.c" | grep -Eq 'funcsTable->cbsdSeatAllowed[[:space:]]*=[[:space:]]*CbsdSeatAllowed;'; then _r=0; else _r=1; fi ;;
+		fillwatch) if tr '\n' ' ' < "$_t/ms-kapi.c" | grep -Eq 'funcsTable->cbsdSeatWatch[[:space:]]*=[[:space:]]*CbsdSeatWatch;'; then _r=0; else _r=1; fi ;;
 		esac
 		[ "$_r" -ne 0 ] && ok "control: planted mismatch $1 breaks the pairing" || bad "control: planted mismatch $1 passed"
 	}
@@ -430,6 +438,7 @@ if [ "$patched" -eq 1 ]; then
 	planted drm-depends-on-range nvidia-drm/nvidia-drm-freebsd-lkpi.c "s/nvidia_modeset, $cur, $cur, $cur/nvidia_modeset, 1, $cur, $cur/" kld
 	planted modeset-without-console-owner-fill ms-kapi.c '/funcsTable->setConsoleOwner = SetConsoleOwner;/d' fill
 	planted modeset-without-seat-fill ms-kapi.c '/funcsTable->cbsdSeatAllowed = CbsdSeatAllowed;/d' fillseat
+	planted modeset-without-watch-fill ms-kapi.c '/funcsTable->cbsdSeatWatch = CbsdSeatWatch;/d' fillwatch
 	planted drm-depends-on-previous nvidia-drm/nvidia-drm-freebsd-lkpi.c "s/nvidia_modeset, $cur, $cur, $cur/nvidia_modeset, $prev, $prev, $prev/" kld
 fi
 
@@ -462,14 +471,47 @@ fi
 
 # planted: the seat member is not the last one (the two names swapped)
 if [ "$patched" -eq 1 ]; then
-	sed -e 's/(\*setConsoleOwner)/(*PLANTEDSWAP)/' -e 's/(\*cbsdSeatAllowed)/(*setConsoleOwner)/' \
-	    -e 's/(\*PLANTEDSWAP)/(*cbsdSeatAllowed)/' "$TMPD/ogkm/$OGKM_H" > "$TMPD/notlast.h"
-	if [ "$(members "$TMPD/notlast.h" | tail -1)" = cbsdSeatAllowed ]; then
+	sed -e 's/(\*cbsdSeatAllowed)/(*PLANTEDSWAP)/' -e 's/(\*cbsdSeatWatch)/(*cbsdSeatAllowed)/' \
+	    -e 's/(\*PLANTEDSWAP)/(*cbsdSeatWatch)/' "$TMPD/ogkm/$OGKM_H" > "$TMPD/notlast.h"
+	if [ "$(members "$TMPD/notlast.h" | tail -1)" = cbsdSeatWatch ]; then
 		bad "control: the seat member moved and is still seen as last"
 	else
 		ok "control: a seat member that is not last is caught by the last-member check"
 	fi
 fi
+
+# planted: the two earliest members swap places (the order of every member is the layout)
+if [ "$patched" -eq 1 ]; then
+	sed -e 's/(\*getSystemMemoryHandleFromPageArray)/(*PLANTEDSWAP)/' -e 's/(\*setConsoleOwner)/(*getSystemMemoryHandleFromPageArray)/' \
+	    -e 's/(\*PLANTEDSWAP)/(*setConsoleOwner)/' "$TMPD/ogkm/$OGKM_H" > "$TMPD/swapped.h"
+	if [ "$(members "$TMPD/swapped.h" | tail -4 | tr '\n' ' ')" = "getSystemMemoryHandleFromPageArray setConsoleOwner cbsdSeatAllowed cbsdSeatWatch " ]; then
+		bad "control: two swapped members are still seen in order"
+	else
+		ok "control: two swapped members are caught by the order check"
+	fi
+fi
+
+# every duplicate-scan switch-off of a patch has its switch-on (the twin headers
+# switch the scan off around the copy that is the point); the two twins carry one
+# pair each, and a copy without its closing marker is seen.  The marker words are
+# built here so that this file carries no marker of its own.
+_cpd=CPD
+cpd_unbalanced() {
+	_off=$(grep -Fc "/* $_cpd-O""FF" "$1")
+	_on=$(grep -Fc "/* $_cpd-O""N */" "$1")
+	[ "$_off" -ne "$_on" ]
+}
+_cpd_pairs=0
+for _p in "$repo"/patches/*.h "$repo"/patches/ogkm/*.h; do
+	[ -f "$_p" ] || continue
+	if cpd_unbalanced "$_p"; then
+		bad "$(basename "$_p") has unequal numbers of scan switch-offs and switch-ons"
+	fi
+	_cpd_pairs=$((_cpd_pairs + $(grep -Fc "/* $_cpd-O""FF" "$_p")))
+done
+[ "$_cpd_pairs" -eq 2 ] && ok "the two twin header patches carry one scan switch-off and switch-on pair each" || bad "the twin header patches carry $_cpd_pairs scan switch-offs, not 2"
+sed "/$_cpd-O""N/d" "$repo/patches/patch-common_inc_nvkms-kapi.h" > "$TMPD/cpd-stripped.h"
+cpd_unbalanced "$TMPD/cpd-stripped.h" && ok "control: a patch without its switch-on is seen" || bad "control: a patch without its switch-on passes"
 
 cp -R "$repo/patches" "$TMPD/patches-missing-control"
 rm "$TMPD/patches-missing-control/patch-nvidia-drm_nvidia-drm.c"

@@ -1,10 +1,11 @@
 --- common/inc/nvkms-kapi.h.orig
 +++ common/inc/nvkms-kapi.h
 /* CPD-OFF -- this patch and its twin edit two copies of the KAPI table header that must stay byte-identical (tests/kapi_table_test.sh); the duplication is the point */
-@@ -619,6 +619,34 @@
+@@ -618,6 +618,34 @@
+     void (*suspendResume)(NvBool suspend);
      void (*remove)(NvU32 gpuId);
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
- };
++};
 +
 +/*
 + * CloudBSD (Track #2228): the layout of struct NvKmsKapiFunctionsTable.
@@ -16,9 +17,9 @@
 + * Bump the number whenever a member is added or the table changes.  (The
 + * nvidia_modeset kld version and the matching MODULE_DEPEND in nvidia-drm
 + * make kldload refuse a mix before any code runs.)
-+ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.
++ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.  5 adds cbsdSeatWatch.
 + */
-+#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.4"
++#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.5"
 +
 +/*
 + * CloudBSD (Track #2375): what cbsdSeatAllowed() is asked.  The native DRM
@@ -32,11 +33,10 @@
 +    NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE,      /* hand the display to another fd */
 +    NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ,  /* read back the scanned-out buffer */
 +    NVKMS_KAPI_CBSD_SEAT_OP_COUNT
-+};
+ };
  
  struct NvKmsKapiFunctionsTable {
- 
-@@ -1606,6 +1620,72 @@
+@@ -1606,6 +1634,99 @@
      (
          struct NvKmsKapiDevice *device
      );
@@ -106,6 +106,33 @@
 +     * \return NV_TRUE when the caller may, NV_FALSE (refused) otherwise.
 +     */
 +    NvBool (*cbsdSeatAllowed)(enum NvKmsKapiCbsdSeatOp op);
++
++    /*
++     * CloudBSD (Track #2375): be told when the seat grant is revoked.  The
++     * display belongs to the granted session; when the seat daemon takes
++     * the grant back, the module that holds modeset ownership for that
++     * session must give it up at once, so the console or the next session
++     * can take the display.  The OS layer calls revoked(data) from the
++     * thread that revoked, with the seat-watch lock held shared and no other
++     * lock of this module: it may sleep and may call back into this table,
++     * but it must not call cbsdSeatWatch() (it would wait for the lock it
++     * runs under).  Call cbsdSeatWatch() with no NVKMS lock held: the order
++     * is the seat-watch lock, then the NVKMS locks.  A module registers once, when
++     * its device is created, and removes the entry when the device goes: a
++     * revoke is then told whether or not the module holds the display yet.
++     * The release must not depend on the seat question: the grant is gone
++     * when the callback runs.
++     *
++     * revoked non-NULL: register the pair (revoked, data); NV_FALSE when the
++     * registry is full or an entry with this data exists.
++     * revoked NULL: remove the entry registered with data (NV_FALSE if none); once this
++     * returns no callback of that entry is running or will run.
++     *
++     * \return NV_TRUE when the registry changed, NV_FALSE otherwise.
++     */
++    NvBool (*cbsdSeatWatch)(
++        void (*revoked)(void *data),
++        void *data);
  };
  
  /** @} */
