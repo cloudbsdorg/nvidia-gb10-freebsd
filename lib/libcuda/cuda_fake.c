@@ -3,93 +3,29 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Deterministic devices for tests and documentation examples.  Every value
- * below is synthetic; this provider neither discovers nor accesses hardware.
+ * is synthetic; this provider neither discovers nor accesses hardware.  This
+ * file selects the profiles and answers the device calls; the profiles are
+ * the fixture test/fixtures/cuda_fake_profiles.c, the memory model is
+ * cuda_fake_memory.c and the launch recorder is cuda_fake_launch.c.
  */
 #include <stdio.h>
-#include <pthread.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "cuda_internal.h"
-
-typedef struct fake_profile {
-	const char *profile;
-	const char *name;
-	unsigned char uuid[16];
-	size_t memory;
-	int compute_major;
-	int compute_minor;
-	int multiprocessors;
-	int integrated;
-	int pci_domain;
-	int pci_bus;
-	int pci_device;
-	/* Listed profiles are the ones the library advertises; a profile
-	 * reserved for the library's own tests is accepted but not listed. */
-	unsigned listed;
-} fake_profile;
-
-/* The profile the fake provider uses when the environment names none. */
-static const char *const default_profile = "gb206";
+#include "cuda_fake_internal.h"
 
 /* The most profiles one selection may name.  The array of the selected
  * profiles below holds this many of them: the write of a selected profile
  * stops at the bound, and a selection that names more is counted, so the
  * registry refuses the count and names the reason. */
 #define FAKE_MAX_PROFILES CUDA_NATIVE_MAX_PHYSICAL_DEVICES
-
-static const fake_profile profiles[] = {
-	{
-		.profile = "gb206",
-		.name = "cuda-native fake GB206",
-		.uuid = { 0xcb, 0x14, 0xa0, 0x00, 0x00, 0x00, 0x40, 0x00,
-		    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01 },
-		.memory = (size_t)16 * 1024 * 1024 * 1024,
-		.compute_major = 12,
-		.compute_minor = 0,
-		.multiprocessors = 36,
-		.integrated = 0,
-		.pci_domain = 0,
-		.pci_bus = 1,
-		.pci_device = 0,
-		.listed = 1
-	},
-	{
-		.profile = "gb10",
-		.name = "cuda-native fake GB10",
-		.uuid = { 0xcb, 0x14, 0xa0, 0x00, 0x00, 0x00, 0x40, 0x00,
-		    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02 },
-		.memory = (size_t)128 * 1024 * 1024 * 1024,
-		.compute_major = 12,
-		.compute_minor = 1,
-		.multiprocessors = 48,
-		.integrated = 1,
-		.pci_domain = 15,
-		.pci_bus = 1,
-		.pci_device = 0,
-		.listed = 1
-	},
-#ifdef CUDA_NATIVE_TESTING
-	{
-		.profile = "utf8",
-		.name = "cuda-native fake \xE2\x84\xA2 \xC3\xA9 \xFF "
-		    "\x01\x7F",
-		.uuid = { 0xcb, 0x14, 0xa0, 0x00, 0x00, 0x00, 0x40, 0x00,
-		    0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03 },
-		.memory = (size_t)16 * 1024 * 1024 * 1024,
-		.compute_major = 12,
-		.compute_minor = 0,
-		.multiprocessors = 36,
-		.integrated = 0,
-		.pci_domain = 0,
-		.pci_bus = 1,
-		.pci_device = 0,
-		.listed = 0
-	}
-#endif
-};
+/* The attributes every profile reports alike: the limits of one block. */
+#define FAKE_MAX_THREADS_PER_BLOCK	1024
+#define FAKE_WARP_SIZE			32
+#define FAKE_SHARED_BYTES_PER_BLOCK	(48 * 1024)
+#define FAKE_SHARED_BYTES_OPTIN		(99 * 1024)
 
 static const fake_profile *selected[FAKE_MAX_PROFILES];
 static unsigned selected_count;
@@ -105,10 +41,10 @@ profile_find(const char *name, size_t length)
 	size_t i;
 
 	/* Time: O(profiles * name length); Space: O(1). */
-	for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++)
-		if (strlen(profiles[i].profile) == length &&
-		    memcmp(profiles[i].profile, name, length) == 0)
-			return (&profiles[i]);
+	for (i = 0; i < fake_profile_count; i++)
+		if (strlen(fake_profiles[i].profile) == length &&
+		    memcmp(fake_profiles[i].profile, name, length) == 0)
+			return (&fake_profiles[i]);
 	return (NULL);
 }
 
@@ -127,8 +63,8 @@ cudaNativeFakeProfileCount(void)
 	size_t i;
 
 	/* Time: O(profiles); Space: O(1). */
-	for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++)
-		if (profiles[i].listed)
+	for (i = 0; i < fake_profile_count; i++)
+		if (fake_profiles[i].listed)
 			count++;
 	return (count);
 }
@@ -140,11 +76,11 @@ cudaNativeFakeProfileName(unsigned index)
 	size_t i;
 
 	/* Time: O(profiles); Space: O(1). */
-	for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
-		if (!profiles[i].listed)
+	for (i = 0; i < fake_profile_count; i++) {
+		if (!fake_profiles[i].listed)
 			continue;
 		if (seen == index)
-			return (profiles[i].profile);
+			return (fake_profiles[i].profile);
 		seen++;
 	}
 	return (NULL);
@@ -153,7 +89,7 @@ cudaNativeFakeProfileName(unsigned index)
 const char *
 cudaNativeFakeProfileDefault(void)
 {
-	return (default_profile);
+	return (fake_default_profile);
 }
 
 /* The provider applies the profile selection the registry hands it.  The
@@ -172,7 +108,7 @@ fake_select(const char *list)
 	unsigned count = 0;
 
 	if (list == NULL)
-		list = default_profile;
+		list = fake_default_profile;
 	if (*list == '\0')
 		return (CUDA_ERROR_INVALID_VALUE);
 	selected_count = 0;
@@ -243,6 +179,12 @@ fake_valid(unsigned index)
 	return (index < selected_count);
 }
 
+const fake_profile *
+cuda_fake_selected(unsigned index)
+{
+	return (fake_valid(index) ? selected[index] : NULL);
+}
+
 static CUresult
 fake_name(unsigned index, char *name, int len)
 {
@@ -290,13 +232,13 @@ fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
 	profile = selected[index];
 	switch (attribute) {
 	case CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
-		*value = 1024;
+		*value = FAKE_MAX_THREADS_PER_BLOCK;
 		break;
 	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
-		*value = 48 * 1024;
+		*value = FAKE_SHARED_BYTES_PER_BLOCK;
 		break;
 	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
-		*value = 32;
+		*value = FAKE_WARP_SIZE;
 		break;
 	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
 		*value = profile->multiprocessors;
@@ -323,7 +265,7 @@ fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
 		*value = 0;
 		break;
 	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN:
-		*value = 99 * 1024;
+		*value = FAKE_SHARED_BYTES_OPTIN;
 		break;
 	case CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED:
 		*value = 1;
@@ -334,282 +276,6 @@ fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
 	return (CUDA_SUCCESS);
 }
 
-/* ---- the memory model ---------------------------------------------------- */
-
-/*
- * The fake memory: ordinary host memory under a synthetic device address.
- * The addresses are above the user address space, so a device pointer is
- * never mistaken for a host pointer, and they are test data, not hardware
- * measurements.
- */
-#define FAKE_DEVICE_BASE	0x8000000000000000ULL
-#define FAKE_DEVICE_STEP	0x1000ULL
-
-static uint64_t fake_next_device = FAKE_DEVICE_BASE;
-
-/* A test makes fresh memory hold garbage, like the memory of a real device. */
-static int fake_poison;
-
-void
-cuda_fake_set_poison(int on)
-{
-	fake_poison = on;
-}
-
-typedef struct fake_context {
-	unsigned index;
-	size_t in_use;
-} fake_context;
-
-static CUresult
-fake_context_create(unsigned index, void **context)
-{
-	fake_context *created;
-
-	if (context == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	created = calloc(1, sizeof(*created));
-	if (created == NULL)
-		return (CUDA_ERROR_OUT_OF_MEMORY);
-	created->index = index;
-	*context = created;
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_context_destroy(void *context)
-{
-	if (context == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	free(context);
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_device_alloc(void *context, size_t bytes, void **object,
-    uint64_t *device_ptr)
-{
-	fake_context *model = context;
-	void *memory;
-
-	if (object == NULL || device_ptr == NULL || model == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	if (bytes == 0)
-		return (CUDA_ERROR_INVALID_VALUE);
-	memory = calloc(1, bytes);
-	if (memory == NULL)
-		return (CUDA_ERROR_OUT_OF_MEMORY);
-	if (fake_poison)
-		memset(memory, 0xa5, bytes);
-	*object = memory;
-	/* Any thread allocates: the addresses are handed out atomically (two
-	 * allocations never share one) and so is the count of the context. */
-	*device_ptr = __atomic_fetch_add(&fake_next_device, FAKE_DEVICE_STEP,
-	    __ATOMIC_RELAXED);
-	__atomic_fetch_add(&model->in_use, bytes, __ATOMIC_RELAXED);
-	return (CUDA_SUCCESS);
-}
-
-#ifdef CUDA_NATIVE_TESTING
-static pthread_mutex_t fake_hook_lock = PTHREAD_MUTEX_INITIALIZER;
-static cuda_fake_hook fake_hook;
-static void *fake_hook_user;
-
-void
-cuda_fake_set_hook(cuda_fake_hook hook, void *user)
-{
-	pthread_mutex_lock(&fake_hook_lock);
-	fake_hook = hook;
-	fake_hook_user = user;
-	pthread_mutex_unlock(&fake_hook_lock);
-}
-
-/* The hook and its user pointer are read as one pair. */
-static void
-fake_hook_call(int op)
-{
-	cuda_fake_hook hook;
-	void *user;
-
-	pthread_mutex_lock(&fake_hook_lock);
-	hook = fake_hook;
-	user = fake_hook_user;
-	pthread_mutex_unlock(&fake_hook_lock);
-	if (hook != NULL)
-		hook(op, user);
-}
-#else
-#define fake_hook_call(op)	((void)0)
-#endif
-
-static CUresult
-fake_device_free(void *object)
-{
-	fake_hook_call(CUDA_FAKE_OP_FREE);
-	if (object == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	free(object);
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_host_alloc(void *context, size_t bytes, void **object,
-    void **host_address, uint64_t *device_ptr)
-{
-	uint64_t pointer = 0;
-	CUresult result;
-
-	if (host_address == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	result = fake_device_alloc(context, bytes, object, &pointer);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	/* The host memory is the memory of the allocation: the caller
-	 * writes to it with ordinary stores. */
-	*host_address = *object;
-	*device_ptr = pointer;
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_host_free(void *object)
-{
-	return (fake_device_free(object));
-}
-
-static CUresult
-fake_read(void *object, uint64_t offset, void *buffer, size_t bytes)
-{
-	fake_hook_call(CUDA_FAKE_OP_READ);
-	if (object == NULL || buffer == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	memcpy(buffer, (const unsigned char *)object + offset, bytes);
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
-{
-	fake_hook_call(CUDA_FAKE_OP_WRITE);
-	if (object == NULL || buffer == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	memcpy((unsigned char *)object + offset, buffer, bytes);
-	return (CUDA_SUCCESS);
-}
-
-/* The memory of the device: the size of the profile and what this
- * library's own allocations hold of it. */
-static CUresult
-fake_info(void *context, size_t *free_bytes, size_t *total_bytes)
-{
-	fake_context *model = context;
-	size_t total, used;
-
-	if (free_bytes == NULL || total_bytes == NULL || model == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	if (!fake_valid(model->index))
-		return (CUDA_ERROR_INVALID_VALUE);
-	total = selected[model->index]->memory;
-	used = __atomic_load_n(&model->in_use, __ATOMIC_RELAXED);
-	*total_bytes = total;
-	/* The free memory is what the allocations of this library do not
-	 * hold: nothing else holds any of it. */
-	if (used >= total)
-		*free_bytes = 0;
-	else
-		*free_bytes = total - used;
-	return (CUDA_SUCCESS);
-}
-
-static const cuda_mem_ops fake_mem_ops = {
-	.context_create = fake_context_create,
-	.context_destroy = fake_context_destroy,
-	.device_alloc = fake_device_alloc,
-	.device_free = fake_device_free,
-	.host_alloc = fake_host_alloc,
-	.host_free = fake_host_free,
-	.read = fake_read,
-	.write = fake_write,
-	.info = fake_info
-};
-
-/* ---- the launch backend --------------------------------------------------- */
-
-/*
- * The fake launch: it runs nothing.  It counts the launch and hands it to
- * the executor a test installed, which plays the part of the GPU: it reads
- * the parameter buffer the library packed and does with the device memory
- * what the kernel would.  Without an executor a launch succeeds and does
- * nothing, like a kernel that writes no memory.
- */
-static pthread_mutex_t fake_launch_lock = PTHREAD_MUTEX_INITIALIZER;
-static cuda_fake_executor fake_executor;
-static void *fake_executor_user;
-static unsigned fake_launches;
-
-void
-cuda_fake_set_executor(cuda_fake_executor executor, void *user)
-{
-	pthread_mutex_lock(&fake_launch_lock);
-	fake_executor = executor;
-	fake_executor_user = user;
-	pthread_mutex_unlock(&fake_launch_lock);
-}
-
-unsigned
-cuda_fake_launch_count(void)
-{
-	unsigned count;
-
-	pthread_mutex_lock(&fake_launch_lock);
-	count = fake_launches;
-	pthread_mutex_unlock(&fake_launch_lock);
-	return (count);
-}
-
-static CUresult
-fake_module_load(void *context, const cuda_module_image *image, void **module)
-{
-	(void)context;
-	if (image == NULL || module == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	/* Nothing to keep: the shared code holds the module. */
-	*module = NULL;
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_module_unload(void *module)
-{
-	(void)module;
-	return (CUDA_SUCCESS);
-}
-
-static CUresult
-fake_launch(void *context, void *module, const cuda_launch_request *request)
-{
-	cuda_fake_executor executor;
-	void *user;
-
-	(void)module;
-	if (context == NULL || request == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-	pthread_mutex_lock(&fake_launch_lock);
-	fake_launches++;
-	executor = fake_executor;
-	user = fake_executor_user;
-	pthread_mutex_unlock(&fake_launch_lock);
-	if (executor == NULL)
-		return (CUDA_SUCCESS);
-	return (executor(request, user));
-}
-
-static const cuda_launch_ops fake_launch_ops = {
-	.needs_code = 0,
-	.module_load = fake_module_load,
-	.module_unload = fake_module_unload,
-	.launch = fake_launch
-};
 
 /* This provider is the synthetic kind: the registry hands it the profiles
  * named by CUDA_NATIVE_FAKE_PROFILE, and it applies them.  The provider
@@ -624,6 +290,6 @@ const cuda_provider cuda_fake_provider = {
 	.uuid = fake_uuid,
 	.memory = fake_memory,
 	.attribute = fake_attribute,
-	.mem = &fake_mem_ops,
-	.launch = &fake_launch_ops
+	.mem = &cuda_fake_mem_ops,
+	.launch = &cuda_fake_launch_ops
 };

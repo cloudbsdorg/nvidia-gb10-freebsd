@@ -7,11 +7,14 @@ VERSION_MAP=	${.CURDIR}/Version.map
 VERSION_MAP_AWK=	${.CURDIR}/version_map.awk
 SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_registry_device.c cuda_registry_context.c \
-		cuda_registry_alloc.c cuda_fake.c cuda_nvrm.c \
+		cuda_registry_alloc.c cuda_fake.c cuda_fake_memory.c \
+		cuda_fake_launch.c cuda_fake_profiles.c cuda_nvrm.c \
 		cuda_nvrm_calls.c cuda_nvrm_device.c cuda_nvrm_memory.c \
 		cuda_nvrm_launch.c cuda_mem.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_compiler.c \
 		cuda_module.c
+# The profiles of the fake provider are test data under test/fixtures.
+.PATH.c: ${.CURDIR}/test/fixtures
 INCSDIR=	${INCLUDEDIR}
 INCS=		${.CURDIR}/../cuda-native/sdk/include/cuda.h
 MAN=		man/libcuda.3
