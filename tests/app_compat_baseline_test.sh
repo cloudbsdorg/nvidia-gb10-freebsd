@@ -294,15 +294,25 @@ expect_rc "s: a run of only error cells still compares (every cell a regression)
 printf '#!/bin/sh\nexit 1\n' > "$STAGE/sysctl"
 chmod 755 "$STAGE/sysctl"
 sh "$RUN" -u tester -S "$STAGE" -o "$W/z1" -m "$W/m.tsv" -P "$W/probe" -C '' -B > "$W/g-z1.out" 2>&1 < /dev/null
-expect_rc "z: -B records a baseline even where the driver version is unreadable" $? 0
+expect_rc "z: -B refuses to record a baseline where the driver version is unreadable, exit 2" $? 2
+expect_in "z: and says the driver version of this host is unreadable" "$W/g-z1.out" 'driver version of this host is unreadable'
+if [ ! -e "$W/z1/baseline.jsonl" ]; then ok "z: no baseline.jsonl is written"; else bad "z: an unusable baseline.jsonl was written"; fi
 printf '#!/bin/sh\ntouch "%s"\nexit 0\n' "$W/z-marker" > "$W/probe-marker"
 chmod 755 "$W/probe-marker"
-sh "$RUN" -u tester -S "$STAGE" -o "$W/z2" -m "$W/m.tsv" -P "$W/probe-marker" -C '' -g "$W/z1/baseline.jsonl" > "$W/g-z2.out" 2>&1 < /dev/null
+sh "$RUN" -u tester -S "$STAGE" -o "$W/z2" -m "$W/m.tsv" -P "$W/probe-marker" -C '' -g "$W/s-zero.jsonl" > "$W/g-z2.out" 2>&1 < /dev/null
 expect_rc "z: -g with major 0 on both sides is refused, exit 2" $? 2
-expect_in "z: the message is the one of this host, naming the baseline" "$W/g-z2.out" 'driver version of this host is unreadable.*z1/baseline.jsonl'
+expect_in "z: the message is the one of this host, naming the baseline" "$W/g-z2.out" 'driver version of this host is unreadable.*s-zero.jsonl'
 if [ ! -e "$W/z-marker" ]; then ok "z: it is refused before the probe or any program runs"; else bad "z: the probe ran before the refusal"; fi
-expect_not_in "z: the message does not claim two unknowns" "$W/g-z2.out" 'two unknowns'
-expect_not_in "s: nor does the comparator, with one side readable" "$W/s8.err" 'two unknowns'
+# the message names the unreadable side: a run file of major 0 against a readable baseline names the run file, not the baseline
+P_RUN='s-zero.jsonl'
+P_BLAME='golden.jsonl .*unreadable'
+expect_in "s: the comparator names the unreadable run file" "$W/s8.err" "$P_RUN"
+expect_not_in "s: and does not blame the readable baseline" "$W/s8.err" "$P_BLAME"
+# these checks can fail: a planted message that blames the baseline matches the blame pattern, one that names only the run file does not
+printf 'baseline.py: the driver version of %s is unreadable; %s\n' "$W/golden.jsonl" "$W/s-zero.jsonl" > "$W/planted-blame.err"
+printf 'baseline.py: the driver version of %s is unreadable\n' "$W/s-zero.jsonl" > "$W/planted-ok.err"
+if grep -Eq -e "$P_BLAME" "$W/planted-blame.err" && grep -Eq -e "$P_RUN" "$W/planted-blame.err"; then ok "s: both patterns match a message that blames the baseline"; else bad "s: the patterns cannot detect a message that blames the baseline"; fi
+if ! grep -Eq -e "$P_BLAME" "$W/planted-ok.err" && grep -Eq -e "$P_RUN" "$W/planted-ok.err"; then ok "s: the patterns accept a message that names only the run file"; else bad "s: the patterns reject a good message"; fi
 rm -f "$STAGE/sysctl"
 
 # baselines are stored by host and driver major, and found the same way

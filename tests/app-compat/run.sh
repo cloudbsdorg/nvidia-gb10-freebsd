@@ -269,6 +269,7 @@ else
 	uid=$(id -u)
 fi
 [ -z "$probe" ] || [ -x "$probe" ] || die "-P $probe is not an executable program"
+[ "$baseline_mode" = 0 ] || [ "$driver_major" != "$DRIVER_MAJOR_UNKNOWN" ] || die "the driver version of this host is unreadable (major $DRIVER_MAJOR_UNKNOWN): a baseline recorded now could never be compared, so none is recorded"
 baseline_series_check
 case $out$user in *"'"*) die "a quote in -o or -u is not allowed" ;; esac
 if [ -z "$out" ]; then
