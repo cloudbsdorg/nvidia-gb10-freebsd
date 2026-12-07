@@ -1262,7 +1262,7 @@ cat >"$W/bodies/native-limit.body" <<'EOF'
 	*count = CUDA_NATIVE_MAX_PHYSICAL_DEVICES + 1;
 	return (CUDA_SUCCESS);
 EOF
-python3 -I "$T/mutants.py" function-body "$MP/cuda_nvrm.c" nvrm_provider_enumerate \
+python3 -I "$T/mutants.py" function-body "$MP/cuda_nvrm_device.c" cuda_nvrm_provider_enumerate \
     "$W/bodies/native-limit.body"
 rc=$?
 expect_rc "the native provider over the registry mutant changed the library" \
@@ -1874,13 +1874,16 @@ sed -i '' 's/default_backend = "nvrm"/default_backend = "fake"/' \
 rc=$?
 expect_rc "the shared backend-default mutant changed the library default" "$rc" 0
 (
+    # Every source of the library but the backend file, which the mutant
+    # replaces: the list is the SRCS of the Makefile, so the test and the
+    # real build cannot name different files and a split adds no line here.
+    set --
+    for _src in $(cd "$L" && make -V SRCS); do
+        [ "$_src" = cuda_backend.c ] || set -- "$@" "$L/$_src"
+    done
     cc $CFLAGS -fPIC -shared -Wl,-Bsymbolic-functions \
         -Wl,--version-script="$L/Version.map" -I"$O/lib" -I"$L" -I"$SDK" \
-        "$L/cuda_core.c" "$L/cuda_registry.c" "$L/cuda_fake.c" \
-        "$L/cuda_nvrm.c" "$L/cuda_mem.c" "$L/cuda_errors.c" \
-        "$L/cuda_ptx.c" "$L/cuda_compiler.c" "$L/cuda_module.c" \
-        "$DB/cuda_backend.c" \
-        "$L/cuda_version.c" "$L/cuda_uuid.c" -lthr -o "$DB/libcuda.so.1" &&
+        "$@" "$DB/cuda_backend.c" -lthr -o "$DB/libcuda.so.1" &&
     ln -s libcuda.so.1 "$DB/libcuda.so" &&
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
         "$L/cuda-native-info/cuda-native-info.c" \

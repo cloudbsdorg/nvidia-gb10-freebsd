@@ -1,0 +1,261 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The NVRM provider, the device information: what the resource manager says
+ * about each GPU (name, UUID, memory, attributes) and the enumeration of the
+ * devices.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "cuda_internal.h"
+#include "cuda_nvrm.h"
+#include "cuda_nvrm_internal.h"
+
+/* What the provider holds after the enumeration. */
+struct cuda_nvrm_device_state cuda_nvrm_state;
+
+/* The device information of one GPU, or null. */
+const nvrm_device_info *
+cuda_nvrm_device_info(unsigned index)
+{
+	if (index >= cuda_nvrm_state.count ||
+	    cuda_nvrm_state.device[index] == NULL)
+		return (NULL);
+	return (cuda_nvrm_calls.device_info_get(cuda_nvrm_state.device[index]));
+}
+
+/* The value of one hex digit, or -1. */
+static int
+hex_value(char c)
+{
+	if (c >= '0' && c <= '9')
+		return (c - '0');
+	if (c >= 'a' && c <= 'f')
+		return (c - 'a' + 10);
+	if (c >= 'A' && c <= 'F')
+		return (c - 'A' + 10);
+	return (-1);
+}
+
+/* The RM reports the UUID as text: "GPU-" and 32 hex digits in the eight
+ * groups of the canonical form. */
+static int
+uuid_parse(const char *text, char bytes[16])
+{
+	const char *p = text;
+	unsigned i;
+
+	if (text == NULL || strncmp(text, "GPU-", 4) != 0)
+		return (-1);
+	p = text + 4;
+	for (i = 0; i < 16; i++) {
+		int high, low;
+
+		high = hex_value(p[0]);
+		low = hex_value(p[1]);
+		if (high < 0 || low < 0)
+			return (-1);
+		bytes[i] = (char)(high * 16 + low);
+		p += 2;
+		if (i != 15 && *p == '-')
+			p++;
+	}
+	return (*p == '\0' ? 0 : -1);
+}
+
+/* The index of a capability, by its stable name: the library owns the
+ * order of the table, the name is the contract. */
+static int
+nvrm_capability_index(const char *name)
+{
+	unsigned i;
+
+	for (i = 0; i < NVRM_NCAPS; i++) {
+		const char *candidate = cuda_nvrm_calls.cap_name(i);
+
+		if (candidate != NULL && strcmp(candidate, name) == 0)
+			return ((int)i);
+	}
+	return (-1);
+}
+
+CUresult
+cuda_nvrm_provider_enumerate(unsigned *count)
+{
+	char error[256];
+	unsigned i;
+	int rc;
+
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_nvrm_ready() != 0)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	if (cuda_nvrm_state.ctx == NULL) {
+		error[0] = '\0';
+		rc = cuda_nvrm_calls.enumerate(&cuda_nvrm_state.ctx, NULL,
+		    error, sizeof(error));
+		if (rc != NVRM_OK) {
+			/* The driver is not there, or the library could
+			 * not talk to it.  The provider has no device, and
+			 * it says so instead of pretending it has one. */
+			cuda_nvrm_result(rc, error);
+			return (CUDA_ERROR_NOT_SUPPORTED);
+		}
+	}
+	cuda_nvrm_state.count = cuda_nvrm_calls.device_count(
+	    cuda_nvrm_state.ctx);
+	if (cuda_nvrm_state.count > NVRM_MAX_GPUS) {
+		cuda_reason_set("the resource manager reported more devices "
+		    "than the provider can hold");
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	for (i = 0; i < cuda_nvrm_state.count; i++)
+		cuda_nvrm_state.device[i] = cuda_nvrm_calls.device_get(
+		    cuda_nvrm_state.ctx, i);
+	*count = cuda_nvrm_state.count;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_provider_name(unsigned index, char *name, int len)
+{
+	const nvrm_device_info *info;
+	char text[256];
+	unsigned i;
+	int used;
+
+	if (name == NULL || len <= 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_nvrm_ready() != 0)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	info = cuda_nvrm_device_info(index);
+	if (info == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	/* The RM does not report the board's marketing name: the name is
+	 * the generation the RM reports, followed by the board decorators
+	 * it reports. */
+	used = snprintf(text, sizeof(text), "NVIDIA %s",
+	    NVRM_HAVE(info->family) ? info->family.value : "GPU");
+	if (used < 0)
+		return (CUDA_ERROR_UNKNOWN);
+	for (i = 0; i < info->ndecorators; i++) {
+		if ((size_t)used >= sizeof(text))
+			break;
+		used += snprintf(text + used, sizeof(text) - used, " %s",
+		    info->decorators[i]);
+	}
+	if (snprintf(name, (size_t)len, "%s", text) < 0)
+		return (CUDA_ERROR_UNKNOWN);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid)
+{
+	const nvrm_device_info *info;
+
+	if (uuid == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_nvrm_ready() != 0)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	info = cuda_nvrm_device_info(index);
+	if (info == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (!NVRM_HAVE(info->uuid)) {
+		cuda_reason_set("the resource manager did not report the UUID "
+		    "of this device");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	if (uuid_parse(info->uuid.value, uuid->bytes) != 0) {
+		cuda_reason_set("the UUID the resource manager reported is not "
+		    "in the canonical form");
+		return (CUDA_ERROR_UNKNOWN);
+	}
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_provider_memory(unsigned index, size_t *bytes)
+{
+	const nvrm_device_info *info;
+
+	if (bytes == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_nvrm_ready() != 0)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	info = cuda_nvrm_device_info(index);
+	if (info == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (!NVRM_HAVE(info->vram_size)) {
+		cuda_reason_set("the resource manager did not report the size "
+		    "of the video memory of this device");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	*bytes = (size_t)info->vram_size.value;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
+    int *value)
+{
+	const nvrm_device_info *info;
+	const nvrm_u64 *source;
+	uint64_t number;
+	int soc;
+
+	if (value == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_nvrm_ready() != 0)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	info = cuda_nvrm_device_info(index);
+	if (info == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
+		source = &info->sm_count;
+		break;
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR:
+		source = &info->compute_capability_major;
+		break;
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
+		source = &info->compute_capability_minor;
+		break;
+	case CU_DEVICE_ATTRIBUTE_PCI_BUS_ID:
+		source = &info->pci_bus;
+		break;
+	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
+		source = &info->pci_device;
+		break;
+	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
+		source = &info->pci_domain;
+		break;
+	case CU_DEVICE_ATTRIBUTE_INTEGRATED:
+		/* A GPU that is part of a system on a chip. */
+		soc = nvrm_capability_index("soc");
+		if (soc < 0) {
+			cuda_reason_set("the native library does not name the "
+			    "capability of a system on a chip");
+			return (CUDA_ERROR_NOT_SUPPORTED);
+		}
+		source = &info->caps[soc];
+		break;
+	default:
+		/* The RM does not report the other attributes: they stay
+		 * unavailable rather than guessed. */
+		cuda_reason_set("the resource manager does not report this "
+		    "attribute");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	if (!NVRM_HAVE(*source)) {
+		cuda_reason_set("the resource manager did not report this "
+		    "attribute of this device");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	number = source->value;
+	*value = (int)number;
+	return (CUDA_SUCCESS);
+}

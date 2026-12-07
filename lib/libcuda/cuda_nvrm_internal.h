@@ -1,0 +1,88 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * What the files of the nvrm provider share: the table of calls of libnvrm,
+ * the state of the enumeration, the context and the allocation, and the
+ * failure translation.  The concerns are one file each: cuda_nvrm_calls.c
+ * (the library), cuda_nvrm_device.c (the devices), cuda_nvrm_memory.c (the
+ * memory), cuda_nvrm_launch.c (the kernels) and cuda_nvrm.c (the provider).
+ */
+#ifndef CUDA_NATIVE_CUDA_NVRM_INTERNAL_H_
+#define CUDA_NATIVE_CUDA_NVRM_INTERNAL_H_
+
+#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "cuda_internal.h"
+#include "cuda_nvrm.h"
+#include "cuda_nvrm_compute.h"
+
+/* The library the provider talks to. */
+#define NVRM_LIBRARY "libnvrm.so.1"
+
+/* What the provider holds after the enumeration. */
+struct cuda_nvrm_device_state {
+	nvrm_ctx *ctx;
+	nvrm_device *device[NVRM_MAX_GPUS];
+	unsigned count;
+};
+
+/* One context: the RM client and the device it belongs to. */
+typedef struct nvrm_context {
+	nvrm_device *device;
+	nvrm_client *client;
+	/* The bytes this context holds, for the free count of the device. */
+	size_t in_use;
+	/* The compute queue of the context, opened by the first module: the
+	 * modules of a context load from any thread, and the queue is opened
+	 * once (queue_lock). */
+	pthread_mutex_t queue_lock;
+	nvrm_compute *compute;
+} nvrm_context;
+
+/* One allocation: the RM's memory object and the address the GPU knows it
+ * by. */
+typedef struct nvrm_object {
+	nvrm_client *client;
+	nvrm_mem *memory;
+	uint64_t va;
+	size_t bytes;
+} nvrm_object;
+
+/* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is
+ * first used. */
+extern cuda_nvrm_api cuda_nvrm_calls;
+extern int cuda_nvrm_calls_ready;
+/* The enumeration (cuda_nvrm_device.c). */
+extern struct cuda_nvrm_device_state cuda_nvrm_state;
+
+/* The library the provider loads. */
+const char *cuda_nvrm_library_name(void);
+/* The calls are ready: either the library was loaded or the test bound
+ * them.  0 when ready. */
+int cuda_nvrm_ready(void);
+/* The result of a call of libnvrm, as a CUDA result. */
+CUresult cuda_nvrm_result(int rc, const char *message);
+/* Close the compute queue of a context, if it opened one
+ * (cuda_nvrm_launch.c). */
+CUresult cuda_nvrm_compute_close(nvrm_context *model);
+/* The device information of one GPU, or null. */
+const nvrm_device_info *cuda_nvrm_device_info(unsigned index);
+/* Destroy a context: its compute queue, then its RM client. */
+CUresult cuda_nvrm_context_destroy(void *context);
+
+/* The device calls of the provider table (cuda_nvrm_device.c). */
+CUresult cuda_nvrm_provider_enumerate(unsigned *count);
+CUresult cuda_nvrm_provider_name(unsigned index, char *name, int len);
+CUresult cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid);
+CUresult cuda_nvrm_provider_memory(unsigned index, size_t *bytes);
+CUresult cuda_nvrm_provider_attribute(unsigned index,
+    CUdevice_attribute attribute, int *value);
+
+/* The memory and launch backends of the provider table. */
+extern const cuda_mem_ops cuda_nvrm_mem_ops;
+extern const cuda_launch_ops cuda_nvrm_launch_ops;
+
+#endif
