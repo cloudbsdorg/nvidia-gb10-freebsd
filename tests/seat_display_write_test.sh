@@ -72,27 +72,31 @@ HOOK=nvkms_cbsd_display_write_allowed
 # The argument every call passes: a kernel client is always allowed.
 HOOKARGRE='pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE'
 
-DISPLAY_WRITE_PATCH=$REPO/patches/ogkm/patch-zz-2375-display-write_src_nvidia-modeset_src_nvkms.c
+DISPLAY_WRITE_PATCH=$REPO/patches/ogkm/seat/02-display-write.diff
 
 [ -f "$OGKMSRC/src/nvidia-modeset/src/nvkms.c" ] || { echo "FAIL: missing the open modeset core under $OGKMSRC (set GB10_WORK)"; exit 1; }
 [ -f "$TARBALLSRC/nvidia-modeset-freebsd.c" ] || { echo "FAIL: missing the driver sources under $TARBALLSRC (set GB10_WORK)"; exit 1; }
 
 # stage <dir>: the OS layer and the core with the patches applied.  Every
 # patch of patches/ogkm/ that changes nvkms.c is applied in the order the
-# build applies them (lexical); the display write patch must be one of them.
+# build applies them (the series); the display write patch must be one of them.
 stage() {
 	_d=$1
 	rm -rf "$_d"
 	mkdir -p "$_d/os/nvidia-modeset" "$_d/core/src/nvidia-modeset/src"
 	cp "$TARBALLSRC/nvidia-modeset-freebsd.c" "$_d/os/nvidia-modeset/nvidia-modeset-freebsd.c"
-	patch -d "$_d/os" -p0 -E -s -F0 \
-	    -i "$REPO/patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c" ||
+	. "$REPO/tests/patch_lib.sh"
+	PATCH_FUZZ=0 apply_sections \
+	    "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" "$_d/os" \
+	    nvidia-modeset/nvidia-modeset-freebsd.c ||
 	    { echo "FAIL the OS layer patch does not apply"; exit 1; }
 	[ -f "$DISPLAY_WRITE_PATCH" ] ||
 	    { echo "FAIL the patch $DISPLAY_WRITE_PATCH is missing"; exit 1; }
 	cp "$OGKMSRC/src/nvidia-modeset/src/nvkms.c" "$_d/core/src/nvidia-modeset/src/nvkms.c"
-	for _p in "$REPO"/patches/ogkm/patch-*_src_nvidia-modeset_src_nvkms.c; do
-		patch -d "$_d/core" -p0 -E -s -F0 -i "$_p" ||
+	for _e in $(series_list "$REPO/patches/ogkm"); do
+		_p=$REPO/patches/ogkm/$_e
+		grep -q '^+++ src/nvidia-modeset/src/nvkms\.c' "$_p" || continue
+		PATCH_FUZZ=0 apply_sections "$_p" "$_d/core" src/nvidia-modeset/src/nvkms.c ||
 		    { echo "FAIL the patch $_p does not apply"; exit 1; }
 	done
 }
@@ -412,7 +416,9 @@ if [ -f "$HOST/run.sh" ] && [ -f "$HOST/display_write_probe.c" ]; then
 	# the probe builds against the patched headers with every warning an error
 	mkdir -p "$T/hostinc"
 	cp "$TARBALLSRC/nvkms-ioctl.h" "$T/hostinc/nvkms-ioctl.h"
-	patch -d "$T/hostinc" -s -i "$REPO/patches/patch-nvidia-modeset_nvkms-ioctl.h" ||
+	. "$REPO/tests/patch_lib.sh"
+	patch_section "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" \
+	    nvidia-modeset/nvkms-ioctl.h | patch -d "$T/hostinc" -s ||
 	    bad "the seat ioctl header patch does not apply"
 	if cc -Wall -Wextra -Werror -I "$T/hostinc" \
 	    -I "$OGKMSRC/src/nvidia-modeset/interface" \

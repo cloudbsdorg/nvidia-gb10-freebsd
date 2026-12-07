@@ -137,8 +137,8 @@ if grep -q 'set -- "GB10_RACCT=\$GB10_RACCT" "\$@"' "$REPO/scripts/build-shim.sh
 else
 	bad "build-shim.sh does not pass the kernel's RACCT option to make"
 fi
-if grep -q 'GB10_RACCT} == "yes"' "$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile" &&
-    grep -q 'CFLAGS+=	-DRACCT' "$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile"; then
+if grep -q 'GB10_RACCT} == "yes"' "$REPO/patches/freebsd/access/01-gpu-access-check.diff" &&
+    grep -q 'CFLAGS+=	-DRACCT' "$REPO/patches/freebsd/access/01-gpu-access-check.diff"; then
 	ok "the nvidia Makefile patch compiles with -DRACCT when asked"
 else
 	bad "the nvidia Makefile patch does not add -DRACCT"

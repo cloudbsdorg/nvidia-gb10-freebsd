@@ -31,9 +31,9 @@ repository root and check its result before continuing.
   `drm.ko` and `dmabuf.ko` from the pinned drm-kmod sources unless a foreign `drm.ko` is
   already installed.
 - An Ampere Altra host needs the PCIe workarounds in
-  [`kernel-patches/README.md`](../kernel-patches/README.md). On every arm64 host, `nvidia-drm`
-  needs the LinuxKPI write-combining change from the same guide. `nvidia.ko` alone needs neither
-  change on a non-Altra host.
+  [`kernel-patches/README.md`](../kernel-patches/README.md). On a non-Altra host they change
+  nothing: LinuxKPI keeps its stock write-combining mapping on arm64, which these patches do not
+  change.
 
 ## Check out and choose the work root
 
@@ -103,7 +103,7 @@ links `nvidia.ko`. `build-stubs.sh` checks the core against the compiled OS laye
 two passes and links the fail-closed stubs onto the core.
 The modeset commands build NVIDIA's open modeset core from `src/nvidia-modeset` and link
 `nvidia-modeset.ko`. That module calls six symbols in `nvidia.ko`; a kernel module exports a
-symbol only when its Makefile names it in `EXPORT_SYMS`. `patches/patch-nvidia_Makefile` makes
+symbol only when its Makefile names it in `EXPORT_SYMS`. `patches/freebsd/core/01-os-layer.diff` makes
 those exports, and `tests/kmod_symbols_test.sh` checks them.
 
 The `nvidia-drm` command builds NVIDIA's DRM/KMS module against drm-kmod. `DRMKMODDIR` has no

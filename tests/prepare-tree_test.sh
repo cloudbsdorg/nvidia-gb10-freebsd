@@ -37,6 +37,10 @@
 #                          tree never reaches "state done" (before the fix
 #                          the literal glob skipped every patch and the
 #                          patch-less run reported success)
+#   (q) a series entry with .., absolute, with a blank, or listed twice: refused
+#   (p) a *.diff the series does not name, and a series entry whose file is
+#                          missing: refused, the tree never reaches "state done"
+#                          and keeps no scratch file of the series check
 #
 # Run: sh tests/prepare-tree_test.sh
 
@@ -153,13 +157,14 @@ else
 fi
 
 # (b) one good patch changes a.c and is recorded in .prepared.
-mkdir -p "$TESTROOT/orig-b/nvidia" "$TESTROOT/new-b/nvidia" "$TESTROOT/patches-b"
+mkdir -p "$TESTROOT/orig-b/nvidia" "$TESTROOT/new-b/nvidia" "$TESTROOT/patches-b/core"
 cp "$STAGE/$TOPDIR/src/nvidia/a.c" "$TESTROOT/orig-b/nvidia/a.c"
 printf 'int a(void) { return 1; }\n' > "$TESTROOT/new-b/nvidia/a.c"
 drc=0
 diff -u -L nvidia/a.c -L nvidia/a.c \
 	"$TESTROOT/orig-b/nvidia/a.c" "$TESTROOT/new-b/nvidia/a.c" \
-	> "$TESTROOT/patches-b/patch-nvidia-a.c" || drc=$?
+	> "$TESTROOT/patches-b/core/01-a.diff" || drc=$?
+printf '# a test series\ncore/01-a.diff\n' > "$TESTROOT/patches-b/series"
 if [ "$drc" -gt 1 ]; then
 	fail "(b) test bug: diff -u exited $drc"
 else
@@ -167,7 +172,7 @@ else
 	GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-b" \
 		sh "$SCRIPT" "$TESTROOT/build/tree-b" >"$TESTROOT/out-b" 2>&1 || rc=$?
 	if [ "$rc" -eq 0 ] && grep -q 'return 1' "$TESTROOT/build/tree-b/nvidia/a.c" \
-	    && grep -q 'patch-nvidia-a.c' "$TESTROOT/build/tree-b/.prepared" \
+	    && grep -q '^patches/freebsd/core/01-a.diff  ' "$TESTROOT/build/tree-b/.prepared" \
 	    && grep -q '^state done$' "$TESTROOT/build/tree-b/.prepared" \
 	    && grep -q "^gb10 prepare-tree.sh $(realpath "$TESTROOT/build/tree-b")\$" \
 		"$TESTROOT/build/tree-b/.prepared"; then
@@ -178,8 +183,9 @@ else
 fi
 
 # (c) a bad patch: exit 1 and stderr names it.
-mkdir -p "$TESTROOT/patches-c"
-cat > "$TESTROOT/patches-c/patch-broken.c" <<'EOF'
+mkdir -p "$TESTROOT/patches-c/core"
+printf 'core/01-broken.diff\n' > "$TESTROOT/patches-c/series"
+cat > "$TESTROOT/patches-c/core/01-broken.diff" <<'EOF'
 --- nvidia/a.c
 +++ nvidia/a.c
 @@ -1 +1 @@
@@ -189,8 +195,8 @@ EOF
 rc=0
 GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-c" \
 	sh "$SCRIPT" "$TESTROOT/build/tree-c" >"$TESTROOT/out-c" 2>"$TESTROOT/err-c" || rc=$?
-if [ "$rc" -eq 1 ] && grep -q 'patch-broken.c' "$TESTROOT/err-c"; then
-	ok "(c) bad patch: exit 1, stderr names patch-broken.c"
+if [ "$rc" -eq 1 ] && grep -q 'core/01-broken.diff' "$TESTROOT/err-c"; then
+	ok "(c) bad patch: exit 1, stderr names core/01-broken.diff"
 else
 	fail "(c) bad patch: rc=$rc err=$(cat "$TESTROOT/err-c" 2>/dev/null)"
 fi
@@ -367,9 +373,10 @@ fi
 # (n) a patch whose ---/+++ header path holds a .. component must be
 # refused BEFORE applying: the file it would reach outside TREE survives
 # unmodified.
-mkdir -p "$TESTROOT/patches-n"
+mkdir -p "$TESTROOT/patches-n/core"
+printf 'core/01-escape.diff\n' > "$TESTROOT/patches-n/series"
 printf 'orig\n' > "$TESTROOT/build/escape-me.txt"
-cat > "$TESTROOT/patches-n/patch-escape.txt" <<'EOF'
+cat > "$TESTROOT/patches-n/core/01-escape.diff" <<'EOF'
 --- ../escape-me.txt
 +++ ../escape-me.txt
 @@ -1 +1 @@
@@ -379,7 +386,7 @@ EOF
 rc=0
 GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-n" \
 	sh "$SCRIPT" "$TESTROOT/build/tree-n" >"$TESTROOT/out-n" 2>"$TESTROOT/err-n" || rc=$?
-if [ "$rc" -eq 1 ] && grep -q 'refusing patch patch-escape.txt' "$TESTROOT/err-n" \
+if [ "$rc" -eq 1 ] && grep -q 'refusing patch core/01-escape.diff' "$TESTROOT/err-n" \
     && [ "$(cat "$TESTROOT/build/escape-me.txt" 2>/dev/null)" = "orig" ]; then
 	ok "(n) patch with a ../ header path: refused, file outside TREE untouched"
 else
@@ -400,6 +407,51 @@ if [ "$rc" -eq 1 ] && grep -q 'no-such-dir' "$TESTROOT/err-o" \
 else
 	fail "(o) missing PATCHDIR: rc=$rc err=$(cat "$TESTROOT/err-o" 2>/dev/null) state=$(sed -n 2p "$TESTROOT/build/tree-o/.prepared" 2>/dev/null)"
 fi
+
+# (p) a *.diff the series does not name is refused (it would be skipped
+# without a word), and a series entry whose file is missing is refused;
+# neither tree reaches "state done".
+mkdir -p "$TESTROOT/patches-p/core"
+printf 'int a(void) { return 3; }\n' > "$TESTROOT/new-b/nvidia/a.c"
+diff -u -L nvidia/a.c -L nvidia/a.c "$TESTROOT/orig-b/nvidia/a.c" "$TESTROOT/new-b/nvidia/a.c" \
+	> "$TESTROOT/patches-p/core/01-unlisted.diff" || :
+: > "$TESTROOT/patches-p/series"
+rc=0
+GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-p" \
+	sh "$SCRIPT" "$TESTROOT/build/tree-p" >"$TESTROOT/out-p" 2>"$TESTROOT/err-p" || rc=$?
+printf 'core/02-missing.diff\n' > "$TESTROOT/patches-p/series"
+rm -f "$TESTROOT/patches-p/core/01-unlisted.diff"
+rc2=0
+GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-p" \
+	sh "$SCRIPT" "$TESTROOT/build/tree-p2" >"$TESTROOT/out-p2" 2>"$TESTROOT/err-p2" || rc2=$?
+if [ "$rc" -eq 1 ] && grep -q 'not in the series.*core/01-unlisted.diff' "$TESTROOT/err-p" \
+    && [ "$rc2" -eq 1 ] && grep -q 'core/02-missing.diff, which is missing' "$TESTROOT/err-p2" \
+    && ! grep -q '^state done$' "$TESTROOT/build/tree-p/.prepared" 2>/dev/null \
+    && ! grep -q '^state done$' "$TESTROOT/build/tree-p2/.prepared" 2>/dev/null \
+    && [ -z "$(find "$TESTROOT/build/tree-p" "$TESTROOT/build/tree-p2" -name '.series.*' 2>/dev/null)" ]; then
+	ok "(p) a diff outside the series and a series entry without a file are refused"
+else
+	fail "(p) series checks: rc=$rc/$rc2 err=$(cat "$TESTROOT/err-p" "$TESTROOT/err-p2" 2>/dev/null)"
+fi
+
+# (q) a series entry that is not a plain relative path, or is listed twice, is
+# refused and named.
+q_ok=1
+for q in '../escape.diff' '/abs.diff' 'a b.diff' 'core/01-a.diff
+core/01-a.diff'; do
+	rm -rf "$TESTROOT/patches-q"
+	mkdir -p "$TESTROOT/patches-q/core"
+	cp "$TESTROOT/patches-b/core/01-a.diff" "$TESTROOT/patches-q/core/01-a.diff"
+	printf '%s\n' "$q" > "$TESTROOT/patches-q/series"
+	rc=0
+	GB10_WORK="$TESTROOT" PATCHES="$TESTROOT/patches-q" \
+		sh "$SCRIPT" "$TESTROOT/build/tree-q" >"$TESTROOT/out-q" 2>"$TESTROOT/err-q" || rc=$?
+	if [ "$rc" -ne 1 ] || ! grep -qE 'series (entry|lists)' "$TESTROOT/err-q"; then
+		q_ok=0
+		fail "(q) series entry '$q': rc=$rc err=$(cat "$TESTROOT/err-q" 2>/dev/null)"
+	fi
+done
+[ "$q_ok" -eq 1 ] && ok "(q) a series entry outside [A-Za-z0-9._/-], with .., absolute or listed twice is refused"
 
 echo "passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -gt 0 ]; then

@@ -57,8 +57,8 @@ Ubuntu 24.04).
 
 | # | Item | Evidence |
 |---|---|---|
-| 1 | `nvidia.ko` depends on the Linuxulator | `patches/patch-nvidia_nvidia_pci.c`: `MODULE_DEPEND(nvidia, linux64elf)` (aarch64) and `linux_common`, gated by `NV_SUPPORT_LINUX_COMPAT` (always defined in `nv-freebsd.h`) |
-| 2 | `nvidia-modeset.ko` depends on the Linuxulator | `patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c`, gated by `NVKMS_SUPPORT_LINUX_COMPAT` |
+| 1 | `nvidia.ko` depends on the Linuxulator | `patches/freebsd/core/01-os-layer.diff`: `MODULE_DEPEND(nvidia, linux64elf)` (aarch64) and `linux_common`, gated by `NV_SUPPORT_LINUX_COMPAT` (always defined in `nv-freebsd.h`) |
+| 2 | `nvidia-modeset.ko` depends on the Linuxulator | `patches/freebsd/display/02-modeset-os-layer.diff`, gated by `NVKMS_SUPPORT_LINUX_COMPAT` |
 | 3 | `nvidia-uvm.ko` depends on the Linuxulator | `nvidia-uvm-freebsd/sys/uvm_main.c:450-456`; Linux bridge at 210-275 |
 | 4 | CUDA is NVIDIA's Linux `libcuda` | `run-linux-cuda.sh`, `run-cuda-llama.sh`, `linuxroot/nv` (libcuda 580.178.04), `llm/cuda/llama-b12531-cuda` (official ubuntu-cuda-13.5-arm64) |
 | 5 | `LD_PRELOAD` shim | `tests/cuda/shim.c` fakes `/proc/sys/vm/mmap_min_addr`, `/proc/self/task/*/comm`, abstract AF_UNIX |

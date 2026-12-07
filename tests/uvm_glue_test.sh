@@ -3,8 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # uvm_glue_test.sh - tests for the UVM interface of the OS layer
-# (src/gb10-uvm/nv-uvm-interface.[ch], patches/patch-nvidia_nvidia_subr.c,
-# patches/patch-nvidia_Makefile, patches/patch-nvidia_nvidia-sources.mk),
+# (src/gb10-uvm/nv-uvm-interface.[ch] and patches/freebsd/core/01-os-layer.diff),
 # the glue that uvm-spec r1, 02-rm-interface.md section 6 asks for.
 #
 # Runs against a prepared and built tree (default ${GB10_WORK}/build/tree,

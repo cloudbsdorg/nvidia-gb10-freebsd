@@ -31,10 +31,10 @@
 #             SOURCES, ogkm patches and the fixed gmake are used
 #   SOURCES   test hook: pin file with ogkm_commit; defaults to <repo>/SOURCES
 #   GMAKE     test hook: gmake to run; defaults to /usr/local/bin/gmake
-#   OGKM_PATCHES test hook: directory of ogkm patch-* files to apply to the
-#               build copy; defaults to <repo>/patches/ogkm, whose required
-#               patch-src_nvidia_Makefile must be present (a patch dir
-#               without it exits 1)
+#   OGKM_PATCHES test hook: a patch directory (a series file and the diffs
+#               it names) to apply to the build copy; defaults to
+#               <repo>/patches/ogkm, whose required core/01-build.diff must
+#               be present (a patch dir without it exits 1)
 #   GB10_TEST_ARCH
 #             test hook: architecture to build for, aarch64 or amd64;
 #             honoured only with GB10_TEST_HOOKS=1, and when it is unset
@@ -58,9 +58,9 @@
 # untouched. The marker's second line says "state building" until the
 # object is built, then is rewritten to "state done" via a temp file and
 # mv(1). Every
-# $OGKM_PATCHES/patch-* is then applied to the copy in lexical order, after
-# a header check refuses any patch whose ---/+++ paths are absolute or hold
-# a .. component (on
+# series of $OGKM_PATCHES is then applied to the copy in the order of its
+# series file, after a header check refuses any patch whose ---/+++ paths are
+# absolute or hold a .. component (on
 # failure the patch name is printed and the script exits 1, exactly like
 # prepare-tree.sh does). This run's scratch is an unpredictable mktemp(1)
 # directory under $GB10_WORK/tmp and TMPDIR points at it. Then builds
@@ -121,7 +121,7 @@ MARKER=.gb10-ogkm
 # The core to build. Both cores come from the same pinned checkout and are
 # built with the same flags; they differ in the directory built, the object
 # produced, the default OUT and the Makefile that must not strip the
-# property note. The ogkm Makefile patch (patch-src_nvidia_Makefile) is
+# property note. The ogkm Makefile patch (core/01-build.diff) is
 # required for the nvidia core only: src/nvidia/Makefile strips
 # .note.gnu.property, src/nvidia-modeset/Makefile does not.
 CORE=nvidia
@@ -179,7 +179,7 @@ nvidia)
 	COREDIR=src/nvidia
 	COREOBJ=nv-kernel.o
 	OSOBJDIR=$WORK/build/tree/nvidia
-	REQPATCH=patch-src_nvidia_Makefile
+	REQPATCH=core/01-build.diff
 	;;
 nvidia-modeset)
 	COREDIR=src/nvidia-modeset
@@ -368,27 +368,17 @@ BRES=$(realpath "$BUILDDIR") || {
 printf 'gb10 build-rmcore.sh %s\nstate building\n' "$BRES" > "$BUILDDIR/$MARKER"
 cp -R "$SRC"/. "$BUILDDIR"/
 
-# apply_patches - apply every $OGKMPATCHDIR/patch-* to the build copy in
-# lexical order (LC_ALL=C globbing), after refusing any patch whose ---/+++
-# header paths are absolute or hold a .. component (patch -p0 would follow
-# them out of the copy); on the first failure, name the patch
-# and exit 1, exactly like prepare-tree.sh does.
-# Time:  O(P) patch(1) runs for P patch files; each header scan is linear
-#        in the patch file's lines, each run linear in the
-#        size of the file it patches (patch(1) internals).
-# Space: O(1) in this shell; patch(1) buffers one file at a time.
+# apply_patches - apply the series of $OGKMPATCHDIR to the build copy
+# (apply_series in scripts/lib.sh): in the order of its series file, after
+# refusing any patch whose ---/+++ header paths are absolute or hold a ..
+# component (patch -p0 would follow them out of the copy); on the first
+# failure, name the patch and exit 1, exactly like prepare-tree.sh does.
+# Time:  O(P) patch(1) runs for P series entries; each header scan is linear
+#        in the patch file's lines, each run linear in the size of the file
+#        it patches (patch(1) internals).
+# Space: O(P) lines in two scratch files in the build copy.
 apply_patches() {
-	for p in "$OGKMPATCHDIR"/patch-*; do
-		[ -e "$p" ] || continue
-		if ! patch_headers_safe "$p"; then
-			echo "build-rmcore: refusing patch $(basename "$p"): ---/+++ path is absolute or holds a .. component" >&2
-			exit 1
-		fi
-		if ! patch -d "$BUILDDIR" -p0 -E -s -i "$p"; then
-			echo "build-rmcore: patch failed: $(basename "$p")" >&2
-			exit 1
-		fi
-	done
+	apply_series build-rmcore "$OGKMPATCHDIR" "$BUILDDIR" || exit 1
 }
 apply_patches
 # The BTI/PAC property notes are what -zbti-report=error checks, so a tree in

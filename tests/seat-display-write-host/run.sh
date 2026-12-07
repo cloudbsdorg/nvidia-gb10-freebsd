@@ -79,7 +79,10 @@ trap cleanup EXIT HUP INT QUIT TERM
 # the probe is built against the patched seat ioctl header
 mkdir -p "$tmp/inc"
 cp "$TARBALL/nvkms-ioctl.h" "$tmp/inc/nvkms-ioctl.h" || die "no nvkms-ioctl.h"
-patch -d "$tmp/inc" -s -i "$REPO/patches/patch-nvidia-modeset_nvkms-ioctl.h" ||
+# (the part of the diff that patches this one header)
+. "$REPO/tests/patch_lib.sh"
+patch_section "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" \
+    nvidia-modeset/nvkms-ioctl.h | patch -d "$tmp/inc" -s ||
     die "the seat ioctl patch does not apply"
 cc -Wall -Wextra -Werror -I "$tmp/inc" \
     -I "$OGKM/src/nvidia-modeset/interface" \

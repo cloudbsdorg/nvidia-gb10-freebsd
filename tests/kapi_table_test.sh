@@ -88,9 +88,9 @@ cp "$OGKMSRC/$OGKM_H" "$TMPD/pristine/ogkm.h"
 cp "$PRISTINE/$TREE_H" "$TMPD/pristine/tree.h"
 
 patched=1
-apply_one "$repo/patches/ogkm/patch-src_nvidia-modeset_kapi_interface_nvkms-kapi.h" "$TMPD/ogkm" ogkm-header || patched=0
-apply_one "$repo/patches/ogkm/patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c" "$TMPD/ogkm" ogkm-kapi || patched=0
-apply_one "$repo/patches/patch-common_inc_nvkms-kapi.h" "$TMPD/tree" tree-header || patched=0
+. "$repo/tests/patch_lib.sh"
+apply_sections "$repo/patches/ogkm/modeset/01-nvkms-kapi.diff" "$TMPD/ogkm" "$OGKM_H" "$OGKM_C" || patched=0
+apply_one "$repo/patches/freebsd/display/01-nvkms-kapi-header.diff" "$TMPD/tree" tree-header || patched=0
 [ "$patched" -eq 1 ] && ok "the KAPI patches apply to the pristine sources" \
     || bad "the KAPI patches do not apply (see above)"
 
@@ -166,23 +166,25 @@ fi
 DRM_C=nvidia-drm/nvidia-drm.c
 LKPI_C=nvidia-drm/nvidia-drm-freebsd-lkpi.c
 MS_C=nvidia-modeset/nvidia-modeset-freebsd.c
-HS_PATCHES='patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c
-patch-nvidia-drm_nvidia-drm.c
-patch-nvidia-modeset_nvidia-modeset-freebsd.c
-patch-zz-2448-enumerate-gpus_nvidia-modeset-freebsd.c
-patch-zz-nvidia_client_owner_version_drm.c
-patch-zz-nvidia_client_owner_version_modeset.c'
+# The mandatory patches, one per line in series order: the diff, then the
+# files of the three-file tree it is applied to (apply_sections).
+HS_PATCHES="freebsd/display/02-modeset-os-layer.diff $MS_C
+freebsd/display/03-drm-os-layer.diff $DRM_C $LKPI_C
+freebsd/display/04-enumerate-gpus.diff $MS_C
+freebsd/owner/01-client-owner.diff $MS_C $LKPI_C"
+. "$repo/tests/patch_lib.sh"
 
 # Time: O(p), where p is the mandatory patch count.
 # Space: O(1), besides the caller's patch path.
 require_hs_patches() {
 	_missing=0
-	for _p in $HS_PATCHES; do
-		if [ ! -f "$1/$_p" ]; then
-			echo "FAIL: missing $_p"
-			_missing=1
-		fi
-	done
+	printf '%s\n' "$HS_PATCHES" | while read -r _p _rest; do
+		[ -f "$1/$_p" ] || echo "FAIL: missing $_p"
+	done > "$TMPD/hs-missing.log"
+	if [ -s "$TMPD/hs-missing.log" ]; then
+		cat "$TMPD/hs-missing.log"
+		_missing=1
+	fi
 	return "$_missing"
 }
 
@@ -198,21 +200,21 @@ require_hs_patches "$repo/patches" || {
 	patched=0
 	bad "the mandatory handshake patch set is incomplete"
 }
-for _p in "$repo"/patches/patch-*; do
-	case ${_p##*/} in
-	patch-nvidia-drm_nvidia-drm.c|\
-	patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c|\
-	patch-nvidia-modeset_nvidia-modeset-freebsd.c|\
-	patch-zz-2448-enumerate-gpus_nvidia-modeset-freebsd.c|\
-	patch-zz-nvidia_client_owner_version_drm.c|\
-	patch-zz-nvidia_client_owner_version_modeset.c)
-		apply_one "$_p" "$TMPD/hs/new" "${_p##*/}" || {
-			patched=0
-			bad "the mandatory patch ${_p##*/} does not apply"
-		}
-		;;
-	esac
-done
+{
+	_hs=$repo/patches/freebsd
+	apply_sections "$_hs/display/02-modeset-os-layer.diff" "$TMPD/hs/new" "$MS_C" ||
+		echo "FAIL: the mandatory patch display/02-modeset-os-layer.diff does not apply"
+	apply_sections "$_hs/display/03-drm-os-layer.diff" "$TMPD/hs/new" "$DRM_C" "$LKPI_C" ||
+		echo "FAIL: the mandatory patch display/03-drm-os-layer.diff does not apply"
+	apply_sections "$_hs/display/04-enumerate-gpus.diff" "$TMPD/hs/new" "$MS_C" ||
+		echo "FAIL: the mandatory patch display/04-enumerate-gpus.diff does not apply"
+	apply_sections "$_hs/owner/01-client-owner.diff" "$TMPD/hs/new" "$MS_C" "$LKPI_C" ||
+		echo "FAIL: the mandatory patch owner/01-client-owner.diff does not apply"
+} > "$TMPD/hs/new.log"
+if [ -s "$TMPD/hs/new.log" ]; then
+	patched=0
+	bad "$(head -n 1 "$TMPD/hs/new.log")"
+fi
 cp "$TMPD/ogkm/$OGKM_C" "$TMPD/hs/new/ms-kapi.c"
 cp "$OGKMSRC/$OGKM_C" "$TMPD/hs/old/ms-kapi.c"
 
@@ -279,25 +281,20 @@ if [ "$patched" -eq 1 ]; then
 	[ "$(mod_version "$TMPD/hs/new")" = 3 ] && [ "$(mod_dep "$TMPD/hs/new")" = "3 3 3 " ] \
 	    && ok "the console-owner layout uses nvidia_modeset version 3 and dependency 3, 3, 3" \
 	    || bad "the console-owner layout does not use version 3 throughout (found MODULE_VERSION $(mod_version "$TMPD/hs/new"), MODULE_DEPEND $(mod_dep "$TMPD/hs/new"))"
-	mkdir -p "$TMPD/hs/reverse/nvidia-drm" "$TMPD/hs/reverse/nvidia-modeset"
-	for f in $DRM_C $LKPI_C $MS_C; do
-		cp "$PRISTINE/$f" "$TMPD/hs/reverse/$f"
+	# The patches are a series now: the order is the one in patches/freebsd/series,
+	# not the lexical order of file names, so the version patch must be listed
+	# after the display patches it is written on.
+	_pos() { series_list "$repo/patches/freebsd" | grep -nxF -- "$1" | cut -d: -f1; }
+	_own=$(_pos owner/01-client-owner.diff)
+	_ok=1
+	for _p in display/02-modeset-os-layer.diff display/03-drm-os-layer.diff display/04-enumerate-gpus.diff; do
+		_q=$(_pos "$_p")
+		{ [ -n "$_own" ] && [ -n "$_q" ] && [ "$_q" -lt "$_own" ]; } || _ok=0
 	done
-	_reverse_ok=1
-	for _p in \
-	    patch-zz-nvidia_client_owner_version_modeset.c \
-	    patch-zz-nvidia_client_owner_version_drm.c \
-	    patch-zz-2448-enumerate-gpus_nvidia-modeset-freebsd.c \
-	    patch-nvidia-modeset_nvidia-modeset-freebsd.c \
-	    patch-nvidia-drm_nvidia-drm.c \
-	    patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c; do
-		apply_one "$repo/patches/$_p" "$TMPD/hs/reverse" "$_p (reverse)" || _reverse_ok=0
-	done
-	if [ "$_reverse_ok" -eq 1 ] && [ "$(mod_version "$TMPD/hs/reverse")" = 3 ] \
-	    && [ "$(mod_dep "$TMPD/hs/reverse")" = "3 3 3 " ]; then
-		ok "reverse lexical patch application still produces nvidia_modeset version 3"
+	if [ "$_ok" -eq 1 ] && [ "$(mod_version "$TMPD/hs/new")" = 3 ]; then
+		ok "the series applies the version patch after the display patches and yields nvidia_modeset version 3"
 	else
-		bad "reverse lexical patch application does not produce version 3 throughout"
+		bad "the series does not apply the version patch after the display patches (owner at ${_own:-none})"
 	fi
 	tr '\n' ' ' < "$TMPD/hs/new/$DRM_C" | grep -Eq 'Version mismatch.*cbsd-kapi.*same build' \
 	    && ok "the version-mismatch message explains the layout suffix and the fix" \
@@ -354,11 +351,11 @@ if [ "$patched" -eq 1 ]; then
 fi
 
 cp -R "$repo/patches" "$TMPD/patches-missing-control"
-rm "$TMPD/patches-missing-control/patch-nvidia-drm_nvidia-drm.c"
+rm "$TMPD/patches-missing-control/freebsd/display/03-drm-os-layer.diff"
 if require_hs_patches "$TMPD/patches-missing-control"; then
-	bad "control: removing patch-nvidia-drm_nvidia-drm.c was not detected"
+	bad "control: removing freebsd/display/03-drm-os-layer.diff was not detected"
 else
-	ok "control: removing patch-nvidia-drm_nvidia-drm.c fails the mandatory-patch check"
+	ok "control: removing freebsd/display/03-drm-os-layer.diff fails the mandatory-patch check"
 fi
 
 echo "passed: $passed failed: $failed"

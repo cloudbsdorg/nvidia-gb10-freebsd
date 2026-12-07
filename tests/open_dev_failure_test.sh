@@ -203,14 +203,16 @@ osinit_shutdown_check() {
 	END { exit !(seen && ok) }' "$TMPD/rsa.c"
 }
 # osinit_patched <out>: the pinned pristine osinit.c with every
-# patches/ogkm patch that names it, in lexical order (as build-rmcore.sh).
+# patches/ogkm patch that names it, in series order (as build-rmcore.sh).
 osinit_patched() {
 	_o=$TMPD/osinit-tree; rm -rf "$_o"; mkdir -p "$_o/$(dirname "$OSINIT")"
 	cp "$OGKM/$OSINIT" "$_o/$OSINIT" || return 2
 	_n=0
-	for _p in "$repo"/patches/ogkm/patch-*; do
+	. "$repo/tests/patch_lib.sh"
+	for _e in $(series_list "$repo/patches/ogkm"); do
+		_p=$repo/patches/ogkm/$_e
 		grep -q '^+++ .*arch/nvalloc/unix/src/osinit\.c' "$_p" || continue
-		patch -d "$_o" -p0 -E -s -i "$_p" || return 4
+		apply_sections "$_p" "$_o" "$OSINIT" || return 4
 		_n=$((_n + 1))
 	done
 	[ "$_n" -ge 1 ] || return 3

@@ -8,7 +8,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # One-shot test-boot recorder for kernel-patches/ (Track #2442): the FreeBSD
-# kernel patches 0001-0004 on an Ampere Altra with an AMD GPU.  make-be.sh
+# kernel patches of kernel-patches/series (the platform quirk registry, the
+# PCIe configuration reads, the forced device mappings) on an Ampere Altra with
+# an AMD GPU.  make-be.sh
 # installs it into a test boot environment that boots the patched kernel as
 # /boot/kernel.kpfix and does NOT load amdgpu from kld_list; this script loads
 # it, after recording the state before.  It runs once, in the background.
@@ -28,19 +30,25 @@
 #   kernel-hash      the booted kernel file is the one make-be.sh installed
 #   kit-version      installed kit version and active boot environment (info)
 #   mcfg             the ACPI MCFG header (info)
-#   align-setting    machdep.kern_align_fixup reads -1 (automatic)
-#   align-active     machdep.kern_align_fixup_active reads 1 (Altra detected)
-#   align-dmesg      "arm64: kernel alignment-fault fixup enabled (Ampere Altra)"
-#   align-early      that line comes before the first pcib attach line: the
-#                    decision is made before configure() attaches drivers
-#   ecam-dmesg       at least one "pcibN: 32-bit config space reads only"
-#   lkpi-setting     compat.linuxkpi.altra_82288 reads -1
-#   lkpi-active      compat.linuxkpi.altra_82288_active reads 1
-#   lkpi-dmesg       "linuxkpi: Ampere Altra erratum 82288: ... (mode 1)"
-#   align-runtime    writing 0 turns the fixup off (_active 0), writing -1
-#                    turns it back on (_active 1): -1 never means off
-#   lkpi-runtime     the same for compat.linuxkpi.altra_82288 (0, then -1)
-#   fixups-before    machdep.kern_align_fixups before amdgpu (info)
+#   platform-name    hw.platform.name reads "Ampere Altra"
+#   platform-quirks  hw.platform.quirks lists pcie_ecam_32bit_reads,
+#                    pcie_device_mappings and align_fixup
+#   platform-reason  hw.platform.reason reads "matched"
+#   platform-dmesg   "platform: Ampere Altra: pcie_ecam_32bit_reads
+#                    pcie_device_mappings align_fixup (...)" in the boot log
+#   platform-early   that line comes before the first pcib attach line: the
+#                    decision is made before the host bridges attach
+#   pci-devices      the number of PCI devices pciconf lists (info): the
+#                    host bridge quirk is what shows the devices behind the
+#                    PCIe switches
+#   align-setting    machdep.align_fixup reads auto
+#   align-active     machdep.align_fixup_active reads on
+#   mappings-setting hw.platform.pcie_mappings reads auto
+#   mappings-active  hw.platform.pcie_mappings_active reads on
+#   align-runtime    writing off is refused while the platform needs the
+#                    fixup (_active stays on), writing auto and on keeps it
+#   mappings-runtime hw.platform.pcie_mappings cannot be written at run time
+#   fixups-before    machdep.align_fixup_count before amdgpu (info)
 #   amdgpu-load      kldload amdgpu succeeds and amdgpu is loaded
 #   gpu-pci          pciconf shows the AMD display device (vendor 0x1002,
 #                    class 0x03): configuration reads are right
@@ -48,7 +56,7 @@
 #   gpu-vulkan       vulkaninfo --summary names a RADV device
 #   gpu-job          a small native llama-bench Vulkan run (pp64, tg16)
 #                    finishes with rc 0 and prints its rows
-#   fixups-after     machdep.kern_align_fixups after the GPU job (info)
+#   fixups-after     machdep.align_fixup_count after the GPU job (info)
 #   panic-free       no "panic" or "Misaligned access" line in dmesg
 #   done             the run is over
 #
@@ -296,37 +304,39 @@ run_tests()
 	[ -s "$OUT/dmesg.boot" ] || cp "$OUT/dmesg-boot.txt" "$OUT/dmesg.boot"
 	acpidump -t 2>/dev/null | grep -A3 'MCFG:' > "$OUT/mcfg.txt"
 	row mcfg info "$(sed -n 's/^[[:space:]]*\(OEMID=.*\)/\1/p' "$OUT/mcfg.txt" | head -1)"
-	sysctl machdep.kern_align_fixup machdep.kern_align_fixup_active machdep.kern_align_fixups \
-	    compat.linuxkpi.altra_82288 compat.linuxkpi.altra_82288_active > "$OUT/sysctl-before.txt" 2>&1
+	sysctl hw.platform machdep.align_fixup machdep.align_fixup_values machdep.align_fixup_active \
+	    machdep.align_fixup_count hw.platform.pcie_mappings hw.platform.pcie_mappings_values \
+	    hw.platform.pcie_mappings_active > "$OUT/sysctl-before.txt" 2>&1
 
-	expect align-setting machdep.kern_align_fixup -1
-	expect align-active machdep.kern_align_fixup_active 1
-	_a=$(grep -n 'arm64: kernel alignment-fault fixup enabled (Ampere Altra)' "$OUT/dmesg.boot" | head -1 | cut -d: -f1)
+	expect platform-name hw.platform.name "Ampere Altra"
+	expect platform-quirks hw.platform.quirks "pcie_ecam_32bit_reads pcie_device_mappings align_fixup"
+	expect platform-reason hw.platform.reason matched
+	_a=$(grep -n 'platform: Ampere Altra: pcie_ecam_32bit_reads pcie_device_mappings align_fixup' "$OUT/dmesg.boot" | head -1 | cut -d: -f1)
 	_p=$(grep -n '^pcib[0-9]*: ' "$OUT/dmesg.boot" | head -1 | cut -d: -f1)
-	if [ -n "$_a" ]; then row align-dmesg pass "line $_a of dmesg.boot"; else row align-dmesg fail "no alignment-fault fixup line in dmesg.boot"; fi
+	if [ -n "$_a" ]; then row platform-dmesg pass "line $_a of dmesg.boot"; else row platform-dmesg fail "no platform line in dmesg.boot"; fi
 	if [ -n "$_a" ] && [ -n "$_p" ] && [ "$_a" -lt "$_p" ]; then
-		row align-early pass "the fixup line ($_a) comes before the first pcib line ($_p)"
+		row platform-early pass "the platform line ($_a) comes before the first pcib line ($_p)"
 	else
-		row align-early fail "fixup line ${_a:-none}, first pcib line ${_p:-none}"
+		row platform-early fail "platform line ${_a:-none}, first pcib line ${_p:-none}"
 	fi
-	_e=$(grep -c '^pcib[0-9]*: 32-bit config space reads only' "$OUT/dmesg.boot")
-	if [ "$_e" -ge 1 ]; then row ecam-dmesg pass "$_e host bridges"; else row ecam-dmesg fail "no 32-bit config space line"; fi
-	expect lkpi-setting compat.linuxkpi.altra_82288 -1
-	expect lkpi-active compat.linuxkpi.altra_82288_active 1
-	if grep -q 'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode 1)' "$OUT/dmesg.boot"; then
-		row lkpi-dmesg pass "erratum 82288 line, mode 1"
-	else
-		row lkpi-dmesg fail "no erratum 82288 (mode 1) line in dmesg.boot"
-	fi
+	row pci-devices info "$(pciconf -l 2>/dev/null | wc -l | tr -d ' ')"
+	expect align-setting machdep.align_fixup auto
+	expect align-active machdep.align_fixup_active on
+	expect mappings-setting hw.platform.pcie_mappings auto
+	expect mappings-active hw.platform.pcie_mappings_active on
 
-	# no GPU driver is loaded yet, so switching off for a moment is safe
-	sysctl machdep.kern_align_fixup=0 > /dev/null 2>&1; _off=$(sysctl -n machdep.kern_align_fixup_active)
-	sysctl machdep.kern_align_fixup=-1 > /dev/null 2>&1; _on=$(sysctl -n machdep.kern_align_fixup_active)
-	if [ "$_off" = 0 ] && [ "$_on" = 1 ]; then row align-runtime pass "0 gives _active 0, -1 gives _active 1"; else row align-runtime fail "0 gave $_off, -1 gave $_on"; fi
-	sysctl compat.linuxkpi.altra_82288=0 > /dev/null 2>&1; _off=$(sysctl -n compat.linuxkpi.altra_82288_active)
-	sysctl compat.linuxkpi.altra_82288=-1 > /dev/null 2>&1; _on=$(sysctl -n compat.linuxkpi.altra_82288_active)
-	if [ "$_off" = 0 ] && [ "$_on" = 1 ]; then row lkpi-runtime pass "0 gives _active 0, -1 gives _active 1"; else row lkpi-runtime fail "0 gave $_off, -1 gave $_on"; fi
-	_f0=$(sysctl -n machdep.kern_align_fixups)
+	# no GPU driver is loaded yet, so a refused write is safe to try: the
+	# fixup is required, so off is refused and it stays on
+	sysctl machdep.align_fixup=off > /dev/null 2>&1; _off=$(sysctl -n machdep.align_fixup_active)
+	sysctl machdep.align_fixup=auto > /dev/null 2>&1; _auto=$(sysctl -n machdep.align_fixup_active)
+	sysctl machdep.align_fixup=on > /dev/null 2>&1; _on=$(sysctl -n machdep.align_fixup_active)
+	if [ "$_off" = on ] && [ "$_auto" = on ] && [ "$_on" = on ]; then row align-runtime pass "off is refused, auto and on keep the fixup on"; else row align-runtime fail "off gave $_off, auto gave $_auto, on gave $_on"; fi
+	if sysctl hw.platform.pcie_mappings=off > /dev/null 2>&1; then
+		row mappings-runtime fail "hw.platform.pcie_mappings accepted a run-time write"
+	else
+		row mappings-runtime pass "hw.platform.pcie_mappings is a boot-time setting"
+	fi
+	_f0=$(sysctl -n machdep.align_fixup_count)
 	row fixups-before info "$_f0"
 
 	if [ "$DM_OK" != 1 ]; then
@@ -378,10 +388,11 @@ run_tests()
 	else
 		row gpu-job fail "no $kernel_patches_testboot_bench or $kernel_patches_testboot_model"
 	fi
-	_f1=$(sysctl -n machdep.kern_align_fixups)
+	_f1=$(sysctl -n machdep.align_fixup_count)
 	row fixups-after info "$_f1 ($((_f1 - _f0)) during amdgpu and the GPU job)"
-	sysctl machdep.kern_align_fixup machdep.kern_align_fixup_active machdep.kern_align_fixups \
-	    compat.linuxkpi.altra_82288 compat.linuxkpi.altra_82288_active > "$OUT/sysctl-after.txt" 2>&1
+	sysctl hw.platform machdep.align_fixup machdep.align_fixup_values machdep.align_fixup_active \
+	    machdep.align_fixup_count hw.platform.pcie_mappings hw.platform.pcie_mappings_values \
+	    hw.platform.pcie_mappings_active > "$OUT/sysctl-after.txt" 2>&1
 }
 
 kernel_patches_testboot_start()

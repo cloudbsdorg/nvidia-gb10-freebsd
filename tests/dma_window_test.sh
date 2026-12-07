@@ -22,7 +22,7 @@
 #       (1<<bits)-1 for 47 and 40 bits, 0xffffffff for 32, the whole space
 #       for 64, and keeps 0xffffffff for 0 and 16 (RED until the patch is
 #       in the tree);
-#   (d) patches/patch-nvidia_nvidia_subr.c applies to the pristine source and fixes it.
+#   (d) patches/freebsd/core/01-os-layer.diff applies to the pristine source and fixes it.
 #
 # Run: sh tests/dma_window_test.sh [TREE]
 # nvidia.ko needs a rebuild and a boot for the runtime proof (the
@@ -142,10 +142,11 @@ else
 fi
 
 # ---- (d) the patch applies ----
-P1=$REPO/patches/patch-nvidia_nvidia_subr.c
+P1=$REPO/patches/freebsd/core/01-os-layer.diff
 if [ ! -f "$P1" ]; then
 	fail "(d) missing $P1"
-elif patch -d "$T/pristine" -p0 -E -s -i "$P1" &&
+elif . "$REPO/tests/patch_lib.sh" &&
+    apply_sections "$P1" "$T/pristine" nvidia/nvidia_subr.c &&
     run_fn "$T/pristine/nvidia/nvidia_subr.c" patched &&
     grep -q '^47 0x7fffffffffff$' "$T/patched.out"; then
 	pass "(d) the subr patch applies to the pristine source and yields (1<<47)-1 for 47 bits"

@@ -1,0 +1,10 @@
+--- src/nvidia/Makefile
++++ src/nvidia/Makefile
+@@ -220,7 +220,6 @@
+ 	$(call quiet_cmd,OBJCOPY) \
+ 	  --localize-symbol=memset \
+ 	  --localize-symbol=memcpy \
+-	  --remove-section=.note.gnu.property \
+ 	  $@
+ 
+ .PHONY: clean

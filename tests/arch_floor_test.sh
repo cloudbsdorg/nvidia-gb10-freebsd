@@ -26,7 +26,7 @@ trap 'exit 143' TERM
 SRCDIR=${ARCH_FLOOR_SRC:-$REPO/src/gb10-archfloor}
 FAKE=$TESTSDIR/arch_floor
 TESTC=$FAKE/arch_floor_test.c
-FWPATCH=$REPO/patches/patch-zz-nvidia_fw_depend_pci.c
+FWPATCH=$REPO/patches/freebsd/lifecycle/01-firmware-depend.diff
 CC=${CC:-cc}
 FAILED=0
 KILLED=0

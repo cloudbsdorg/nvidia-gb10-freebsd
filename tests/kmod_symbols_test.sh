@@ -44,7 +44,7 @@
 #       Asserted: the set is EXACTLY {mem} (Track #2363: the Linux bridge is
 #       the separate nvidia_linux.ko) plus io on amd64 only (x86 port I/O;
 #       the io(4) device exists only on x86, and NVIDIA's MODULE_DEPEND on
-#       io is wrapped that way by patches/patch-nvidia_nvidia_pci.c) plus
+#       io is wrapped that way by patches/freebsd/core/01-os-layer.diff) plus
 #       the GSP firmware modules (Track #2417: nvidia_gsp_ga10x_fw_fw, and
 #       nvidia_gsp_tu10x_fw_fw on amd64). A membership
 #       check ("mem present, nvidia_gsp_ga10x_fw_fw present, linux64elf absent") would let a
@@ -88,7 +88,7 @@
 #       (f3) nvidia.ko exports (defines globally) every symbol
 #            nvidia-modeset.ko takes from it. bsd.kmod.mk (kmod.mk in
 #            FreeBSD 16) exports nothing unless EXPORT_SYMS names the
-#            symbol: without the hunk in patches/patch-nvidia_Makefile the
+#            symbol: without the hunk in patches/freebsd/core/01-os-layer.diff the
 #            six symbols the modeset module calls stay local in nvidia.ko
 #            and kldload would fail with "symbol ... undefined". The
 #            control localizes them in a copy of the real nvidia.ko -
@@ -133,7 +133,7 @@
 #            refused. The kernel build turns a symbol global only when
 #            the module's Makefile names it in EXPORT_SYMS (sys/conf/kmod.mk:
 #            kmod_syms.awk + objcopy --globalize-symbol); without the hunk
-#            in patches/patch-nvidia-modeset_Makefile the eight
+#            in patches/freebsd/display/02-modeset-os-layer.diff the eight
 #            nvKmsKapi* symbols stay local and kldload would fail with
 #            "symbol ... undefined". The control localizes them in a copy
 #            of the real module - exactly what a build without the hunk
@@ -313,8 +313,7 @@ fresh_reason() {
 	while read -r _fr_name _fr_sha _fr_dest; do
 		[ -n "$_fr_name" ] || continue
 		case $_fr_name in
-		patch-*) _fr_src=$_fr_repo/patches/$_fr_name ;;
-		src/*|lib/*) _fr_src=$_fr_repo/$_fr_name ;;
+		patches/*|src/*|lib/*) _fr_src=$_fr_repo/$_fr_name ;;
 		# an MIT interface header copied from the pinned open RM core
 		# checkout (prepare-tree.sh copy_repo_src)
 		ogkm:*) _fr_src=$WORK/sources/open-gpu-kernel-modules-580.178.04/${_fr_name#ogkm:} ;;
@@ -519,7 +518,7 @@ echo "deps: $(tr '\n' ' ' < "$TMPD/deps")"
 # back MODULE_DEPEND(nvidia, linux) - no such module on arm64) or a
 # missing one must both fail here, before kldload could.
 # The GSP firmware modules are dependencies too (Track #2417,
-# patches/patch-zz-nvidia_fw_depend_pci.c): ga10x on every architecture,
+# patches/freebsd/lifecycle/01-firmware-depend.diff): ga10x on every architecture,
 # tu10x on amd64 only. On amd64, nvidia.ko also depends on io (x86 port
 # I/O; MODULE_DEPEND in nvidia_pci.c, guarded to amd64/i386). The kernel
 # names a firmware module after its file with _fw appended, so the
@@ -678,7 +677,7 @@ echo "modeset unresolved: 0"
 # (f3) nvidia.ko must export (define globally) every symbol
 # nvidia-modeset.ko takes from it. kmod.mk exports nothing unless
 # EXPORT_SYMS names the symbol: without the hunk in
-# patches/patch-nvidia_Makefile the symbols stay local in nvidia.ko and
+# patches/freebsd/core/01-os-layer.diff the symbols stay local in nvidia.ko and
 # the kernel linker cannot resolve them.
 # export_check <modeset-ko> <nvidia-ko> <out>: write to <out> the symbols
 # the modeset module takes from the nvidia module that <nvidia-ko> does
@@ -708,7 +707,7 @@ export_check() {
 export_check "$MSKO" "$KO" "$TMPD/ms-not-exported"
 if [ -s "$TMPD/ms-not-exported" ]; then
 	sed 's/^/not exported by nvidia.ko: /' "$TMPD/ms-not-exported"
-	fail "nvidia.ko does not export the symbols nvidia-modeset.ko takes from it (add them to EXPORT_SYMS in patches/patch-nvidia_Makefile)"
+	fail "nvidia.ko does not export the symbols nvidia-modeset.ko takes from it (add them to EXPORT_SYMS in patches/freebsd/core/01-os-layer.diff)"
 fi
 echo "modeset exports: nvidia.ko exports every symbol nvidia-modeset.ko takes from it"
 
@@ -902,7 +901,7 @@ fi
 # build turns a symbol global only when the module's Makefile names it in
 # EXPORT_SYMS (sys/conf/kmod.mk: kmod_syms.awk + objcopy
 # --globalize-symbol); without the hunk in
-# patches/patch-nvidia-modeset_Makefile the eight nvKmsKapi* symbols
+# patches/freebsd/display/02-modeset-os-layer.diff the eight nvKmsKapi* symbols
 # stay local and kldload would fail with "symbol ... undefined". The
 # control localizes them in a copy of the real module - exactly what a
 # build without the hunk produces - and the check must refuse that copy.

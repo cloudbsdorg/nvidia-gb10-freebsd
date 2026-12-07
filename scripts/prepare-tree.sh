@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # prepare-tree.sh - build the port working tree: NVIDIA's pristine src/ plus
-# ports-style patches (one unified diff per changed source file).
+# the patch series in patches/freebsd (unified diffs, grouped by domain).
 #
 # Usage: scripts/prepare-tree.sh [TREE]
 #   TREE      working tree to build; defaults to
@@ -15,7 +15,8 @@
 #             set to 1 to let the two test hooks below be taken from the
 #             environment; without it they are ignored and the repo's own
 #             files are used
-#   PATCHES   test hook: directory of patch-* files; defaults to <repo>/patches
+#   PATCHES   test hook: a patch directory (a series file and the diffs it
+#             names); defaults to <repo>/patches/freebsd
 #   SOURCES   test hook: pin file with nvidia_freebsd_sha256; defaults to
 #             <repo>/SOURCES
 #
@@ -35,17 +36,17 @@
 # (never $WORK/build itself, never a symlink - safe_build_dir in
 # scripts/lib.sh checks before anything is written or deleted), an existing
 # TREE is replaced only when its .prepared marker's first line names this
-# script and that exact resolved path, and patches are applied in lexical
-# order after a header check refuses any patch whose ---/+++ paths are
-# absolute or hold a .. component. A patch directory that does not exist is
-# refused outright: the glob would stay literal, every patch would be
-# silently skipped, and a patch-less tree would be reported complete.
+# script and that exact resolved path, and patches are applied in the order
+# of the directory's series file (apply_series in scripts/lib.sh) after a
+# header check refuses any patch whose ---/+++ paths are absolute or hold a ..
+# component. A patch directory that does not exist is refused outright, and so
+# is a *.diff that the series does not name: it would be silently skipped.
 # TREE/.prepared line 1 is
 # "gb10 prepare-tree.sh <resolved path>" and line 2 "state building" while
 # the run is in flight; at the very end it is rewritten via a temp file and
 # mv(1) to "state done" followed by each
-# applied patch's name and sha256, and after the patches the repo's own
-# src/ additions are copied in and recorded the same way (copy_repo_src
+# applied patch's path (patches/freebsd/<domain>/NN-<what>.diff) and sha256,
+# and after the patches the repo's own src/ additions are copied in and recorded the same way (copy_repo_src
 # below): the arm64 PCIe BAR memory-attribute policy header to
 # TREE/nvidia/gb10_memattr.h, so the patched nvidia_os.c and nvidia_subr.c
 # can #include "gb10_memattr.h" with no Makefile change; the UVM interface
@@ -91,7 +92,7 @@ REPO=$(CDPATH= cd -- "$SCRIPTDIR/.." && pwd)
 # verified against, so they are test hooks: taken from the environment only
 # with GB10_TEST_HOOKS=1, validated and announced by test_hook. Without it
 # the repo's own files are used, whatever the environment says.
-PATCHDIR=$(test_hook prepare-tree PATCHES "$REPO/patches") || exit 1
+PATCHDIR=$(test_hook prepare-tree PATCHES "$REPO/patches/freebsd") || exit 1
 SOURCESFILE=$(test_hook prepare-tree SOURCES "$REPO/SOURCES") || exit 1
 
 if [ $# -gt 1 ]; then
@@ -128,46 +129,28 @@ if [ "$got_sha" != "$want_sha" ]; then
 	exit 1
 fi
 
-# apply_patches - for every $PATCHDIR/patch-* in lexical order (LC_ALL=C
-# globbing): refuse a patch whose ---/+++ header paths are absolute or hold
-# a .. component (patch -p0 would follow them out of TREE), apply it to
-# TREE, and record its name and sha256 in the manifest temp file that
-# finalize_marker folds into .prepared. On the first failure, name the
-# patch and exit 1. A PATCHDIR that does not exist is refused before the
-# loop: the glob would stay literal, `[ -e "$p" ]` would skip it, and the
-# run would report a patch-less tree as complete (an empty but EXISTING
-# PATCHDIR stays legal - zero patches is a valid configuration, a missing
-# directory is a mistake).
-# Time:  O(P) patch(1) + sha256(1) runs for P patch files; each header scan
+# apply_patches - apply the series of $PATCHDIR to TREE (apply_series in
+# scripts/lib.sh) and record each patch's path and sha256 in the manifest temp
+# file that finalize_marker folds into .prepared. On the first failure, name
+# the patch and exit 1. A PATCHDIR that does not exist is refused, and so is a
+# *.diff that the series does not list; an empty but EXISTING PATCHDIR stays
+# legal - zero patches is a valid configuration, a missing directory is a
+# mistake.
+# Time:  O(P) patch(1) + sha256(1) runs for P series entries; each header scan
 #        is linear in the patch file's lines, each patch run linear in the
 #        size of the file it patches (patch(1) internals).
 # Space: O(P) lines accumulated in the manifest temp file.
 apply_patches() {
-	if [ ! -d "$PATCHDIR" ]; then
-		echo "prepare-tree: PATCHDIR does not exist: $PATCHDIR" >&2
-		exit 1
-	fi
 	: > "$TREE/.prepared.patches"
-	for p in "$PATCHDIR"/patch-*; do
-		[ -e "$p" ] || continue
-		if ! patch_headers_safe "$p"; then
-			echo "prepare-tree: refusing patch $(basename "$p"): ---/+++ path is absolute or holds a .. component" >&2
-			exit 1
-		fi
-		if ! patch -d "$TREE" -p0 -E -s -i "$p"; then
-			echo "prepare-tree: patch failed: $(basename "$p")" >&2
-			exit 1
-		fi
-		printf '%s  %s\n' "$(basename "$p")" "$(sha256 -q "$p")" \
-		    >> "$TREE/.prepared.patches"
-	done
+	apply_series prepare-tree "$PATCHDIR" "$TREE" "$TREE/.prepared.patches" \
+	    patches/freebsd || exit 1
 }
 
 # copy_repo_src - copy the repo's own source additions into TREE and record
 # each in the manifest temp file that finalize_marker folds into .prepared.
 # The arm64 BAR memory-attribute policy header (src/gb10-memattr) and the
 # UVM interface of the OS layer (src/gb10-uvm, built into nvidia.ko through
-# patch-nvidia_nvidia-sources.mk) go to TREE/nvidia/ beside the sources that
+# patches/freebsd/core/01-os-layer.diff) go to TREE/nvidia/ beside the sources that
 # include them. The UVM glue also needs three of the open RM core's own
 # MIT-licensed interface headers that NVIDIA's FreeBSD tarball does not ship
 # (nv_uvm_types.h, nv_uvm_user_types.h, nvgputypes.h): they are copied from

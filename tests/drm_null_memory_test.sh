@@ -251,20 +251,18 @@ for f in "$PRISTINE/$FB" "$PRISTINE/$DMABUF" "$PRISTINE/$NVKMS"; do
 	[ -f "$f" ] || { echo "FAIL: missing $f (run scripts/fetch-sources.sh)"; exit 1; }
 done
 
-# The patches of this repository, applied to the pristine source.
-PATCHES="patch-nvidia-drm_nvidia-drm-fb.c
-patch-nvidia-drm_nvidia-drm-gem-dma-buf.c
-patch-nvidia-drm_nvidia-drm-gem-nvkms-memory.c"
+# The patch of this repository for these three files, applied to the
+# pristine source.
+. "$repo/tests/patch_lib.sh"
+DRMPATCH=$repo/patches/freebsd/display/03-drm-os-layer.diff
 
 mkdir -p "$TMPD/tree/nvidia-drm"
 cp "$PRISTINE/$FB" "$PRISTINE/$DMABUF" "$PRISTINE/$NVKMS" "$TMPD/tree/nvidia-drm/" || exit 1
-for p in $PATCHES; do
-	[ -f "$repo/patches/$p" ] || { echo "FAIL: missing patches/$p"; exit 1; }
-	if ! patch -d "$TMPD/tree" -p0 -E -s -i "$repo/patches/$p"; then
-		echo "FAIL: patches/$p does not apply to the pristine source"
-		exit 1
-	fi
-done
+[ -f "$DRMPATCH" ] || { echo "FAIL: missing $DRMPATCH"; exit 1; }
+if ! apply_sections "$DRMPATCH" "$TMPD/tree" "$FB" "$DMABUF" "$NVKMS"; then
+	echo "FAIL: $DRMPATCH does not apply to the pristine source"
+	exit 1
+fi
 
 # The pristine source, for the control.
 mkdir -p "$TMPD/pristine/nvidia-drm"

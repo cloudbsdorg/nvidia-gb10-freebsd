@@ -49,22 +49,20 @@ failed=0
 ok() { echo "ok   $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 
-# The tarball patches this test applies, in lexical order.
+# The tarball patch this test applies (the three files it holds), in the
+# order of the series.
+. "$REPO/tests/patch_lib.sh"
 TARBALL_PATCHES="
-patch-nvidia-modeset_nvkms-ioctl.h
-patch-nvidia-modeset_nvidia-modeset-freebsd.c
-patch-nvidia-modeset_nvidia-modeset-os-interface.h
+freebsd/display/02-modeset-os-layer.diff
 "
-# The OGKM patches this test applies, in lexical order.  They touch only the
+TARBALL_FILES="nvidia-modeset/nvidia-modeset-freebsd.c
+nvidia-modeset/nvidia-modeset-os-interface.h
+nvidia-modeset/nvkms-ioctl.h"
+# The OGKM patches this test applies, in series order.  They touch only the
 # files copied below.
 OGKM_PATCHES="
-patch-src_nvidia-modeset_include_nvkms-types.h
-patch-src_nvidia-modeset_interface_nvkms-api.h
-patch-src_nvidia-modeset_kapi_include_nvkms-kapi-internal.h
-patch-src_nvidia-modeset_kapi_interface_nvkms-kapi.h
-patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c
-patch-src_nvidia-modeset_src_nvkms.c
-patch-zz-2375-seat-owner_src_nvidia-modeset_os-interface_include_nvidia-modeset-os-interface.h
+modeset/01-nvkms-kapi.diff
+seat/01-seat-owner.diff
 "
 
 for p in $TARBALL_PATCHES; do
@@ -96,7 +94,7 @@ stage() {
 		cp "$OGKMSRC/$f" "$_d/ogkm/$f"
 	done
 	for p in $TARBALL_PATCHES; do
-		patch -d "$_d/tarball" -p0 -E -s -F0 -i "$REPO/patches/$p" || {
+		PATCH_FUZZ=0 apply_sections "$REPO/patches/$p" "$_d/tarball" $TARBALL_FILES || {
 			echo "FAIL the patch patches/$p does not apply"; exit 1; }
 	done
 	for p in $OGKM_PATCHES; do

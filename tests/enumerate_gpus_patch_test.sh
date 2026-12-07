@@ -28,10 +28,10 @@ failed=0
 ok() { echo "PASS: $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL: $1"; failed=$((failed + 1)); }
 
+. "$repo/tests/patch_lib.sh"
 for p in \
-    patch-nvidia-modeset_nvidia-modeset-freebsd.c \
-    patch-zz-2448-enumerate-gpus_nvidia-modeset-freebsd.c \
-    patch-zz-2448-enumerate-gpus_nvidia-modeset_Makefile; do
+    freebsd/display/02-modeset-os-layer.diff \
+    freebsd/display/04-enumerate-gpus.diff; do
 	[ -f "$repo/patches/$p" ] || bad "missing $p"
 done
 for p in \
@@ -46,11 +46,10 @@ cp "$PRISTINE/$C" "$SRC/$C"
 cp "$PRISTINE/$MAKEFILE" "$SRC/$MAKEFILE"
 patched=1
 for p in \
-    patch-nvidia-modeset_nvidia-modeset-freebsd.c \
-    patch-zz-2448-enumerate-gpus_nvidia-modeset-freebsd.c \
-    patch-zz-2448-enumerate-gpus_nvidia-modeset_Makefile; do
+    freebsd/display/02-modeset-os-layer.diff \
+    freebsd/display/04-enumerate-gpus.diff; do
 	if [ ! -f "$repo/patches/$p" ] || \
-	    ! patch -d "$SRC" -p0 -E -s -i "$repo/patches/$p"; then
+	    ! apply_sections "$repo/patches/$p" "$SRC" "$C" "$MAKEFILE"; then
 		patched=0
 	fi
 done

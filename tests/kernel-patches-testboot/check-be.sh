@@ -83,11 +83,11 @@ chk "/boot/$KNAME/kernel is the build ($_ks)" [ -n "$_ks" -a "$_ks" = "$(sha256 
 HL=$MNT/usr/local/etc/kernel_patches_testboot.sha256
 chk "the hash list in the BE names that kernel" [ "$(awk '$2 == "kernel" {print $1}' "$HL" 2> /dev/null)" = "$_ks" ]
 for _s in \
-    'arm64: kernel alignment-fault fixup enabled (%s)' \
-    'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode %d)' \
-    '32-bit config space reads only' \
-    'kern_align_fixup_active' \
-    'altra_82288_active'; do
+    'platform: unidentified:' \
+    'pcie_ecam_32bit_reads' \
+    'pcie_device_mappings' \
+    'pcie_mappings_active' \
+    'align_fixup_active'; do
 	chk "the kernel carries '$_s'" sh -c 'strings "$1" | grep -qF "$2"' sh "$K" "$_s"
 done
 for _m in amdgpu.ko drm.ko ttm.ko dmabuf.ko linker.hints; do

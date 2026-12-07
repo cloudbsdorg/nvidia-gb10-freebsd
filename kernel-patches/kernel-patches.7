@@ -1,11 +1,11 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd December 7, 2026
 .Dt KERNEL-PATCHES 7
 .Os
 .Sh NAME
 .Nm kernel-patches
-.Nd FreeBSD kernel patches for GPU drivers on arm64 and on Ampere Altra
+.Nd FreeBSD kernel patches for platforms with PCIe quirks, Ampere Altra first
 .Sh SYNOPSIS
 .Nm sh
 .Pa kernel-patches/apply.sh
@@ -19,74 +19,85 @@
 .Sh DESCRIPTION
 The
 .Pa kernel-patches
-directory of nvidia-gb10-freebsd holds four patches to the
+directory of nvidia-gb10-freebsd holds three patches to the
 .Fx
 kernel source, applied with
 .Xr patch 1
 in the order of the
 .Pa series
-file:
-.Bl -tag -width "0004"
-.It Pa 0001-linuxkpi-arm64-write-combining.diff
-On arm64, LinuxKPI maps
-.Fn ioremap_wc ,
-.Fn pgprot_writecombine
+file.
+They are a stack: the second and the third need the first, and the third
+changes files that the second changes.
+Each file of the series is
+.Pa domain/NN-what.diff .
+.Bl -tag -width "memory/01-forced-device-mappings.diff"
+.It Pa platform-quirks/01-registry.diff
+The platform quirk registry for arm64: a framework that decides, once at
+boot and before any device below the root bus attaches, which quirks the
+platform needs.
+The framework names no platform.
+A platform is a directory of its own,
+.Pa sys/arm64/<vendor>/<processor> ,
+and one include line in
+.Pa sys/conf/files.arm64 .
+The Ampere Altra is the first.
+It adds the read-only
+.Xr sysctl 8
+variables
+.Va hw.platform.name ,
+.Va hw.platform.quirks
 and
-.Vt io_mapping
-as Normal non-cacheable instead of the cacheable write-through
-.Dv VM_MEMATTR_WRITE_COMBINING ,
-and makes
-.Fn memcpy_toio ,
-.Fn memcpy_fromio
-and
-.Fn memset_io
-use only naturally aligned accesses.
-Needed on every arm64 machine with a drm-kmod driver.
-It changes headers only: the GPU modules must be rebuilt against the
-patched tree.
-.It Pa 0002-linuxkpi-altra-erratum-82288.diff
-LinuxKPI maps write-combining and uncached PCIe memory as Device-nGnRE on
-an Ampere Altra (erratum 82288).
-.It Pa 0003-arm64-kernel-alignment-fixup.diff
-Emulates kernel-mode alignment faults of general-purpose loads and stores
-and
-.Li DC ZVA
-on Device memory instead of panicking with
-.Dq Misaligned access from kernel space! .
-On by default only on an Ampere Altra.
-It handles kernel-mode faults only: a program that makes an unaligned
-access or a
-.Li DC ZVA
-on a Device mapping gets
-.Dv SIGBUS
-.Pq Dv BUS_ADRALN .
-.It Pa 0004-pci-host-generic-altra-ecam.diff
+.Va hw.platform.reason ,
+and the boot line
+.Dq platform: <platform>: <quirks> (<references>) .
+.It Pa pci/01-ecam-32bit-reads.diff
+Where the quirk
+.Li pcie_ecam_32bit_reads
+is in effect,
 .Xr pci 4
-configuration reads on Ampere Altra host bridges are made as aligned 32-bit
-reads.
-Adds the test
-.Pa tests/sys/pci/pci_host_generic_quirks_test .
+configuration reads on the host bridge are made as aligned 32-bit reads and
+the wanted bytes are taken out of the dword.
+There is no switch.
+.It Pa memory/01-forced-device-mappings.diff
+Where the quirk
+.Li pcie_device_mappings
+is in effect, LinuxKPI maps the write-combining and uncached kernel mappings
+of a PCIe device window as Device-nGnRE.
+A user mapping and the pages of
+.Fn vmap_pfn
+are not converted.
+Where the quirk
+.Li align_fixup
+or the forced mappings are in effect, the arm64 kernel emulates the alignment
+faults that Device memory takes (general-purpose register loads and stores and
+.Li DC ZVA )
+instead of panicking with
+.Dq Misaligned access from kernel space! .
+A fault from a vector or an atomic instruction still panics, and so does one
+of a program: a program gets
+.Dv SIGBUS .
 .El
 .Pp
-An Ampere Altra is recognized by its ACPI MCFG table: OEM ID
-.Dq Ampere
-and an OEM table ID starting with
+An Ampere Altra is recognised by its ACPI MCFG table: OEM ID
+.Dq Ampere ,
+OEM table ID
 .Dq Altra
-for 0002 and 0003; OEM table ID
-.Dq Altra
-with OEM revision 1 for 0004.
-On other machines 0002, 0003 and 0004 do nothing.
+and OEM revision 1, compared over their full width.
+A firmware that changes one of them is a near miss and gets no quirk.
+On other machines the patches do nothing.
 .Pp
 .Nm apply.sh
-dry-runs every selected patch against
-.Ar srcdir
-first and stops, changing nothing, if any patch would be rejected, would
-only apply with fuzz, or would create a file that is already there with
-other contents.
-A patch that is already applied is skipped.
-It writes only the files the patches name, inside
-.Ar srcdir ,
-and no backup or reject files.
+checks the selected patches in order, on a scratch copy of the files they
+name, before it changes the tree: the patches that are already in the tree
+are found first and skipped, and each of the others must apply to the result
+of the ones before it, with no fuzz and no rejected hunk.
+It stops, changing nothing, if one does not, or if a patch would create a
+file that is already there with other contents.
+It writes only inside
+.Ar srcdir :
+the files the patches name, and a scratch directory that it removes when it
+ends.
+No backup or reject files are left.
 The options are:
 .Bl -tag -width "-R"
 .It Fl n
@@ -99,84 +110,79 @@ Print the usage.
 .Pp
 With
 .Ar patch
-arguments, only those patches of the series are used, still in series
+arguments, only those entries of the series are used, still in series
 order.
 .Sh LOADER TUNABLES
-These are also read-write
+Both take a word, not a number.
+.Bl -tag -width "hw.platform.pcie_mappings"
+.It Va hw.platform.pcie_mappings
+From the memory patch.
+.Dq auto
+(default): the forced mappings are on where the platform needs them;
+.Dq on :
+on whatever the platform needs;
+.Dq off :
+refused where the platform needs them, and said on the console at boot.
+A boot-time setting: the mappings that were made keep the attribute they
+have, so it is read-only at run time.
+.It Va machdep.align_fixup
+From the memory patch, also a read-write
 .Xr sysctl 8
-variables.
-.Bl -tag -width "compat.linuxkpi.altra_82288"
-.It Va compat.linuxkpi.altra_82288
-From 0002.
-.Li -1
-(default) automatic: mode
-.Li 1
-on an Altra;
-.Li 0
-off;
-.Li 1
-kernel mappings use Device-nGnRE;
-.Li 2
-kernel and user
-.Pq Xr mmap 2
-mappings use Device-nGnRE.
-Mode
-.Li 2
-is for testing only: a program that makes an unaligned access or a large
-memset into GPU memory it mapped can get
-.Dv SIGBUS ,
-and a
-.Xr read 2
-or
-.Xr write 2
-from such a buffer at an unaligned address can fail with
-.Dv EFAULT .
-Whether the machine is an Altra is decided once, when LinuxKPI
-initialises; on other machines the setting is ignored and no mapping is
-changed.
-The variable exists from boot when LinuxKPI is built into the kernel (arm64 GENERIC), otherwise once
-.Pa linuxkpi.ko
-is loaded.
-.It Va machdep.kern_align_fixup
-From 0003.
-.Li -1
-(default) automatic: on when the ACPI MCFG names an Altra, off elsewhere;
-.Li 0
-off;
-.Li 1
-on.
-The ACPI MCFG is read once at boot, before any driver attaches.
-Writing
-.Li -1
-at run time goes back to the automatic choice.
+variable.
+.Dq auto
+(default): on where the platform needs the fixup or the forced mappings are
+in effect, off elsewhere;
+.Dq on :
+on;
+.Dq off :
+off, refused with
+.Er EBUSY
+while the fixup is required.
 .El
 .Sh SYSCTL VARIABLES
 These are read-only.
-.Bl -tag -width "compat.linuxkpi.altra_82288_active"
-.It Va compat.linuxkpi.altra_82288_active
-From 0002.
-The mode in effect:
-.Li 0
-(off, or not an Altra),
-.Li 1
-or
-.Li 2 .
-.It Va machdep.kern_align_fixup_active
-From 0003.
-.Li 1
-when the fixup is in effect,
-.Li 0
-when it is not.
-.It Va machdep.kern_align_fixups
-From 0003.
-The number of kernel accesses emulated since boot.
+.Bl -tag -width "hw.platform.pcie_mappings_values"
+.It Va hw.platform
+The node of the registry.
+.It Va hw.platform.name
+From the registry patch.
+The platform that was recognised, empty when none was.
+.It Va hw.platform.quirks
+From the registry patch.
+The quirks in effect, or
+.Dq none .
+.It Va hw.platform.reason
+From the registry patch.
+Why the quirks are what they are, for example
+.Dq matched .
+.It Va hw.platform.pcie_mappings_values
+From the memory patch.
+The accepted values of
+.Va hw.platform.pcie_mappings .
+.It Va hw.platform.pcie_mappings_active
+From the memory patch.
+.Dq on
+while the forced mappings are in effect, otherwise
+.Dq off .
+.It Va machdep.align_fixup_values
+From the memory patch.
+The accepted values of
+.Va machdep.align_fixup .
+.It Va machdep.align_fixup_active
+From the memory patch.
+.Dq on
+while the fixup is in effect, otherwise
+.Dq off .
+.It Va machdep.align_fixup_count
+From the memory patch.
+The number of kernel instructions emulated since boot.
 .El
 .Sh FILES
 .Bl -tag -width "kernel-patches/README.md" -compact
 .It Pa kernel-patches/series
 the patch order and the
 .Fx
-commits each patch was checked against
+commit the series was checked against
 .It Pa kernel-patches/README.md
 the step-by-step guide: matching source, apply, build, install as
 .Pa /boot/kernel.patched ,
@@ -206,8 +212,8 @@ env PATH=/sbin:/bin:/usr/sbin:/usr/bin MAKEOBJDIRPREFIX=~/obj \e
 .Pp
 Check the result after booting the patched kernel on an Altra:
 .Bd -literal -offset indent
-sysctl machdep.kern_align_fixup_active machdep.kern_align_fixups
-dmesg | grep -e 'alignment-fault fixup' -e '32-bit config space'
+dmesg | grep '^platform:'
+sysctl hw.platform machdep.align_fixup_active
 .Ed
 .Sh SEE ALSO
 .Xr patch 1 ,

@@ -383,9 +383,11 @@ else
 		mkdir -p "$FZ"
 		tar -xJf "$TARBALL" -C "$FZ" --strip-components 2 --exclude '*.o' "$TOP/src/"
 		_ok=1
-		for p in "$REPO"/patches/patch-*; do
+		. "$REPO/tests/patch_lib.sh"
+		for e in $(series_list "$REPO/patches/freebsd"); do
+			p=$REPO/patches/freebsd/$e
 			if ! patch -d "$FZ" -p0 -E -s -F0 -i "$p" > "$TMPD/patch.out" 2>&1; then
-				fail "(g) $(basename "$p") does not apply with fuzz 0: $(head -3 "$TMPD/patch.out" | tr '\n' ' ')"
+				fail "(g) $e does not apply with fuzz 0: $(head -3 "$TMPD/patch.out" | tr '\n' ' ')"
 				_ok=0
 				break
 			fi

@@ -9,7 +9,7 @@
 #   (c) the recorder arms the dead-man timer before it loads amdgpu, loads
 #       nothing without it, and its default is a positive number of minutes;
 #   (d) the recorder checks every sysctl the patches add: each SYSCTL_* name
-#       in kernel-patches/000*.diff appears in the recorder;
+#       in the diffs of kernel-patches/series appears in the recorder;
 #   (e) the recorder's dmesg strings are the ones the patches print (the
 #       printf format with %s / %d filled the way the recorder expects), and
 #       every strings(1) needle in make-be.sh/check-be.sh comes from them;
@@ -264,7 +264,12 @@ else
 	bad "mktemp -d failed under $_dm_test_root"
 fi
 
-names=$(sed -n 's/^+SYSCTL_[A-Z]*(_\([a-z0-9_]*\), *OID_AUTO, *\([a-z0-9_]*\),.*/\1 \2/p' "$repo"/kernel-patches/000*.diff |
+# the text of every diff of the series, in order
+series_cat() {
+	sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$repo/kernel-patches/series" |
+	    while read -r _e; do cat "$repo/kernel-patches/$_e"; done
+}
+names=$(series_cat | sed -n 's/^+SYSCTL_[A-Z0-9]*(_\([a-z0-9_]*\), *OID_AUTO, *\([a-z0-9_]*\),.*/\1 \2/p' |
     while read -r p l; do printf '%s.%s\n' "$(printf '%s' "$p" | tr _ .)" "$l"; done)
 [ -n "$names" ] || bad "no sysctls found in the patches"
 for n in $names; do
@@ -285,25 +290,16 @@ fi
 
 # the format strings in the patches, filled as the recorder greps them
 in_patch() {
-	grep -qF -- "$1" "$repo"/kernel-patches/0002-linuxkpi-altra-erratum-82288.diff \
-	    "$repo"/kernel-patches/0003-arm64-kernel-alignment-fixup.diff \
-	    "$repo"/kernel-patches/0004-pci-host-generic-altra-ecam.diff && return 0
-	# 0002 splits this one printf format into two adjacent C string literals.
-	[ "$1" = 'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode %d)' ] || return 1
-	grep -qF '"linuxkpi: Ampere Altra erratum 82288: PCIe "' "$repo"/kernel-patches/0002-linuxkpi-altra-erratum-82288.diff &&
-	    grep -qF '"write-combining mapped as Device (mode %d)\n", mode);' "$repo"/kernel-patches/0002-linuxkpi-altra-erratum-82288.diff
+	series_cat | grep -qF -- "$1"
 }
 chk_fmt() {	# chk_fmt <printf format in the patch> <filled string the recorder greps>
 	if in_patch "$1" && grep -qF -- "$2" "$rc"; then ok "dmesg: $2"
 	else bad "dmesg string: patch has '$1'? recorder has '$2'?"; fi
 }
-chk_fmt 'arm64: kernel alignment-fault fixup enabled (%s)' 'arm64: kernel alignment-fault fixup enabled (Ampere Altra)'
-chk_fmt 'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode %d)' \
-    'linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode 1)'
-chk_fmt '32-bit config space reads only' '32-bit config space reads only'
+chk_fmt 'strlcat(buf, "platform: ", buflen);' 'platform: Ampere Altra: pcie_ecam_32bit_reads pcie_device_mappings align_fixup'
 
 # Every strings(1) needle in the root-side scripts must come from the patches;
-# both scripts must check all three complete printf formats.
+# both scripts must check every needle of the series.
 chk_kernel_strings() {
 	_ks_file=$1
 	_ks_list=$(sed -n '/for _s in/,/; do$/p' "$_ks_file" | sed -n "s/^[[:space:]]*'\([^']*\)'.*/\1/p")
@@ -315,14 +311,16 @@ $_ks_list
 EOF
 	while IFS= read -r _want; do
 		if printf '%s\n' "$_ks_list" | grep -qxF -- "$_want"; then
-			ok "$(basename "$_ks_file") checks the complete patch format: $_want"
+			ok "$(basename "$_ks_file") checks the needle: $_want"
 		else
-			bad "$(basename "$_ks_file") lacks the complete patch format: $_want"
+			bad "$(basename "$_ks_file") lacks the needle: $_want"
 		fi
 	done <<'EOF'
-arm64: kernel alignment-fault fixup enabled (%s)
-linuxkpi: Ampere Altra erratum 82288: PCIe write-combining mapped as Device (mode %d)
-32-bit config space reads only
+platform: unidentified:
+pcie_ecam_32bit_reads
+pcie_device_mappings
+pcie_mappings_active
+align_fixup_active
 EOF
 }
 chk_kernel_strings "$kit/make-be.sh"

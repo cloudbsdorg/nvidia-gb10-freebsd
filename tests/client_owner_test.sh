@@ -4,7 +4,7 @@
 #
 # client_owner_test.sh - Track #2373: the client ownership table nvidia.ko
 # keeps for nvidia-uvm.ko (src/gb10-client-owner/nv_client_owner.h and
-# patches/patch-zz-nvidia_client_owner_subr.c).  Checks:
+# patches/freebsd/owner/01-client-owner.diff).  Checks:
 #   (a) the table logic (tests/client_owner_test.c): two files, allocation
 #       through NVOS21/NVOS64/NVOS05, frees, reuse, close, growth; the
 #       structure layouts equal the real nvos.h (MIT, pinned checkout);
@@ -30,8 +30,18 @@ mkdir -p "${TMPDIR:-$REPO/tmp}"
 T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/client-owner-test.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 HDR=$REPO/src/gb10-client-owner/nv_client_owner.h
-PATCH=$REPO/patches/patch-zz-nvidia_client_owner_subr.c
-MKPATCH=$REPO/patches/patch-zz-nvidia_client_owner_Makefile
+# One diff holds the owner patch for five files; each pin reads the part of it
+# for the file it is about, so a pin cannot be satisfied by another file.
+. "$REPO/tests/patch_lib.sh"
+OWNER_DIFF=$REPO/patches/freebsd/owner/01-client-owner.diff
+section() { patch_section "$OWNER_DIFF" "$2" > "$T/$1" || { echo "FAIL the owner diff has no part for $2"; exit 1; }; }
+section owner-subr.diff nvidia/nvidia_subr.c
+section owner-makefile.diff nvidia/Makefile
+section owner-pci.diff nvidia/nvidia_pci.c
+section owner-modeset.diff nvidia-modeset/nvidia-modeset-freebsd.c
+section owner-drm.diff nvidia-drm/nvidia-drm-freebsd-lkpi.c
+PATCH=$T/owner-subr.diff
+MKPATCH=$T/owner-makefile.diff
 rc=0
 strict() { [ -n "${REQUIRE_INPUTS:-}" ] || [ -n "${CI:-}" ]; }	# missing inputs fail instead of skipping
 if [ ! -d "$OGKM/src/common/sdk/nvidia/inc" ] && strict; then
@@ -150,9 +160,9 @@ need "$REPO/README.md" 'fail until' "the README says what nvidia-uvm sees while 
 need "$REPO/README.md" 'began before such a free ended' "the README says which records the free log refuses"
 
 # MODULE_VERSION 2 and every dependent's window: an old (vulnerable) nvidia-uvm.ko must refuse to load
-need "$REPO/patches/patch-zz-nvidia_client_owner_version_pci.c" '+MODULE_VERSION(nvidia, 2);' "nvidia.ko is module version 2"
-need "$REPO/patches/patch-zz-nvidia_client_owner_version_modeset.c" '2, 2, 2);' "nvidia-modeset depends on nvidia 2"
-need "$REPO/patches/patch-zz-nvidia_client_owner_version_drm.c" 'MODULE_DEPEND(nvidia_drm, nvidia, 2, 2, 2);' "nvidia-drm depends on nvidia 2"
+need "$T/owner-pci.diff" '+MODULE_VERSION(nvidia, 2);' "nvidia.ko is module version 2"
+need "$T/owner-modeset.diff" '2, 2, 2);' "nvidia-modeset depends on nvidia 2"
+need "$T/owner-drm.diff" 'MODULE_DEPEND(nvidia_drm, nvidia, 2, 2, 2);' "nvidia-drm depends on nvidia 2"
 # the glue harness (behaviour tests of the real glue) and its pins
 if sh "$REPO/tests/client_owner_glue_test.sh" > "$T/glue.out" 2>&1; then ok "glue harness: $(grep -c '^ok' "$T/glue.out") checks, mutants red"; else cat "$T/glue.out"; bad "glue harness"; fi
 
