@@ -263,9 +263,17 @@ MO=$W/m-offload-triple
 rm -rf "$MO"
 mkdir -p "$MO"
 cp "$L"/*.c "$L"/*.h "$MO/"
-python3 -I - "$MO/cudart_register.c" <<'PY'
-import sys
-path = sys.argv[1]
+python3 -I - "$MO" "$L" <<'PY'
+import glob, os, re, sys
+# The file that holds the scan of the container is found by the definition
+# of the scan, so that a move of the code does not silently stop the
+# mutation.
+mutdir, libdir = sys.argv[1], sys.argv[2]
+candidates = [p for p in sorted(glob.glob(os.path.join(libdir, "*.c")))
+              if re.search(r"(?m)^cudart_offload_scan\(", open(p).read())]
+assert len(candidates) == 1, \
+    "the scan of the container is not in one file: %s" % candidates
+path = os.path.join(mutdir, os.path.basename(candidates[0]))
 text = open(path).read()
 old = "strcmp(member->triple, CNFATBIN_TRIPLE) != 0) {"
 assert old in text, "the scan does not compare the triple"
@@ -488,9 +496,17 @@ rm -rf "$ML"
 mkdir -p "$ML"
 cp "$L"/*.c "$L"/*.h "$L/Version.map" "$L/Makefile" "$ML/"
 cp -R "$L/man" "$ML/"
-python3 -I - "$ML/cudart_register.c" <<'PY'
-import sys
-path = sys.argv[1]
+python3 -I - "$ML" "$L" <<'PY'
+import glob, os, re, sys
+# The file that holds the lookup of a kernel is found by the definition of
+# the lookup, so that a move of the code does not silently stop the
+# mutation.
+mutdir, libdir = sys.argv[1], sys.argv[2]
+candidates = [p for p in sorted(glob.glob(os.path.join(libdir, "*.c")))
+              if re.search(r"(?m)^cudart_kernel_lookup\(", open(p).read())]
+assert len(candidates) == 1, \
+    "the lookup of a kernel is not in one file: %s" % candidates
+path = os.path.join(mutdir, os.path.basename(candidates[0]))
 text = open(path).read()
 old = "		if (kernel->host_stub == host_stub) {"
 new = "		if (0) {"
