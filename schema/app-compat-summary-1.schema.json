@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:app-compat-summary:1.0",
+  "version": "1.0",
+  "title": "The reading of one application compatibility run, written by tests/app-compat/summary.py --json",
+  "type": "object",
+  "required": ["schema", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "verdict", "counts", "rows", "unexpected"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "app-compat-summary/1"},
+    "schema_version": {"const": "1.0"},
+    "schema_version_major": {"const": 1},
+    "schema_version_minor": {"const": 0},
+    "schema_version_patch": {"const": 0},
+    "verdict": {"enum": ["pass", "fail", "incomplete"]},
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "unexpected", "missing", "skipped", "not-run"],
+      "properties": {
+        "expected": {"type": "integer", "minimum": 0},
+        "unexpected": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0},
+        "skipped": {"type": "integer", "minimum": 0},
+        "not-run": {"type": "integer", "minimum": 0}
+      }
+    },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["app", "package", "exercises", "cells"],
+        "properties": {
+          "app": {"type": "string"},
+          "package": {"type": "string"},
+          "exercises": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "cells": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["session", "ungranted", "root"],
+            "properties": {
+              "session": {"$ref": "#/$defs/cell"},
+              "ungranted": {"$ref": "#/$defs/cell"},
+              "root": {"$ref": "#/$defs/cell"}
+            }
+          }
+        }
+      }
+    },
+    "unexpected": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["app", "identity", "outcome", "expected", "kind", "detail"],
+        "properties": {
+          "app": {"type": "string"},
+          "identity": {"enum": ["session", "ungranted", "root"]},
+          "outcome": {"type": "string"},
+          "expected": {"enum": ["works", "refused", "n/a"]},
+          "kind": {"enum": ["unexpected-success", "unexpected-refusal", "crash", "hang", "error", "skipped", "mismatch", "console-not-restored"]},
+          "detail": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "expected", "state", "kind", "detail", "console"],
+      "properties": {
+        "outcome": {"type": "string"},
+        "expected": {"enum": ["works", "refused", "n/a"]},
+        "state": {"enum": ["expected", "unexpected", "missing", "skipped", "not-run"]},
+        "kind": {"type": "string"},
+        "detail": {"type": "string"},
+        "console": {"enum": ["restored", "failed", "none"]}
+      }
+    }
+  }
+}

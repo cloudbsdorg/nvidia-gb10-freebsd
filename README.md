@@ -1049,6 +1049,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
+| `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
 
 ## RM client ownership for nvidia-uvm
@@ -1439,6 +1440,52 @@ still tried. `versions.driver` must equal
 (`tests/data/nvrm-info-boot-20261122T095018Z`, which must fail), on a derived fixture (which must
 pass) and on mutations of it. It makes its scratch directory (default `tmp/` of the checkout) when
 it is missing; its exit status is the number of failures, or 99 when it cannot make the directory.
+
+## Application compatibility (opt-in test-boot step)
+
+The seat policy has to keep working programs working. `tests/app-compat/` runs real programs
+against the NVIDIA modules and says whether the result is the one expected, and whether it is
+the same as what NVIDIA's own FreeBSD driver does today. The matrix
+(`tests/app-compat/matrix.tsv`) is small on purpose: a Wayland compositor on nvidia-drm (the
+primary scenario, on the NVIDIA card whatever else is installed; the card is found, never named
+by its PCI address), a switch to another VT and back for a locked session, and one Xorg smoke row
+(the NVIDIA driver of Xorg gives a picture to the granted user). More rows can be added in the
+same format. Each row runs as three identities: an ungranted video-group user (display-changing
+steps must be refused with an error, never a crash, a hang or a black screen), the same user
+while the seat is granted to it (everything works) and root. One JSON line is written for each
+run (`schema/app-compat-result-2.schema.json`); it records the NVIDIA driver version (a string
+plus integer major, minor and patch), the driver packages, whether the driver has the seat
+policy and whether nvidia-drm is loaded. The console is restored after every program and every
+program has a hard timeout.
+
+```sh
+sh tests/app-compat/run.sh -n                      # dry run first: packages, driver, plan; runs nothing
+sh tests/app-compat/run.sh -B -u USER -o DIR       # baseline on the stock driver, no reboot, no seat probe
+sh tests/app-compat/run.sh -u USER -P PROBE -g DIR/baseline.jsonl   # the seat-policy driver, compared
+python3 tests/app-compat/summary.py [--json] RESULTS/results.jsonl
+python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
+```
+
+A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
+log is counted); any other failure is a harness error and turns the run red. The run has a total
+budget (`-T`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
+cleanly, results kept, when the next cell could not finish inside it.
+
+The baseline is the `results.jsonl` of a `-B` run on the stock driver, loaded as it is installed
+(it has no seat policy, so no grant is made and the session user runs as a plain user). `-B -D DIR` also stores it as `DIR/<host>/<driver major>/baseline.jsonl`, and `-g DIR` finds the one
+of this host and driver major. A baseline compares only inside one driver series: a baseline of
+another driver major, or of another nvidia-drm state, is refused. A later
+run is compared with it by `baseline.py`: any change for the session user or root is a
+regression, and for the ungranted user only a refusal is a wanted change. `summary.py` marks each
+cell expected or unexpected against the matrix (a crash, a hang and an unrestored console are
+never expected; a missing package makes the run incomplete, not a pass). `--json` prints both
+readings under their schemas. The hosts are arguments of whoever runs the kit; nothing in it
+names one. See [app-compat-run(1)](man/app-compat-run.1).
+
+The native-tools test boot runs the step after its probe rows when asked: `make-be.sh -A`
+(optionally `-Q PROBE`, the program that grants and revokes the seat). It is off by default. The
+build prints the dry run of the step, which lists the packages missing on the build host; the row
+is `app-compat` (pass, fail, or not-available when a program is missing).
 
 ## Native CUDA toolchain (cuda-native)
 

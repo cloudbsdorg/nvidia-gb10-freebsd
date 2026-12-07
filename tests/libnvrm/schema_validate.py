@@ -14,7 +14,7 @@
 import json
 import sys
 
-KNOWN = {"$schema", "$id", "title", "description", "$ref", "$defs", "oneOf",
+KNOWN = {"$schema", "$id", "title", "description", "version", "$ref", "$defs", "oneOf",
          "type", "const", "enum", "required", "properties",
          "additionalProperties", "items", "prefixItems", "minimum", "maximum",
          "minItems", "maxItems"}

@@ -1,0 +1,23 @@
+# tests/app-compat/matrix.tsv - the applications of the compatibility run.
+# Data for run.sh (it runs the rows) and summary.py (it marks each cell expected or unexpected).
+# One application per line, tab separated, no empty field ("-" says none):
+#   name  package  program  exercises  command  signal-kind  signal-arg  session  ungranted  root  note
+# package   FreeBSD package name(s), comma separated; "-" for a base or staged program
+# program   program(s) the row needs, comma separated: found on PATH or in the staged directory (run.sh -S)
+# exercises what the row touches: kms-modeset atomic-commit page-flip cursor gamma vulkan opengl cuda
+#           video-decode screen-capture drm-master prime-export seat-session gpu-report
+# command   run with sh as the identity, under the hard timeout of run.sh; the environment has
+#           APPC_DIR (this directory), APPC_OUT (a scratch directory of the identity), APPC_STAGE,
+#           APPC_DRM_NODE (the DRM node, run.sh -d) and APPC_IDENTITY
+# signal    pass means exit status 0 and the signal: exit (nothing more), line (an extended regex
+#           matches an output line), frames (REGEX:MINIMUM, at least MINIMUM matching lines), shot
+#           (the named file in APPC_OUT is not empty and not all zero bytes: a black frame fails)
+# session   the granted session user; ungranted: a video-group user with no seat grant; root
+# expected  works, refused (an error, never a crash, a hang or a black screen) or n/a (not run)
+# More rows can be added later in the same format.
+# The expected words follow the seat policy: display-changing and scanout-reading steps are
+# refused for the ungranted user; steps that touch no display work for everyone.  A cell the
+# first test boot shows to be wrong is corrected here, not worked around in the runner.
+sway-wayland	sway	sway	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-sway.sh" true	line	^sway-ready	works	refused	works	the primary scenario: a Wayland compositor on nvidia-drm, on the NVIDIA card (never a PCI address)
+vt-return	sway,grim,swaylock	sway,grim,swaylock,vidcontrol	seat-session,kms-modeset,screen-capture,drm-master	sh "$APPC_DIR/steps/with-sway.sh" sh "$APPC_DIR/steps/vt-return.sh"	line	^vt-return-ok	works	refused	works	lock the session, switch to another VT and back: the granted session gets its display back, not a black screen
+xorg-nvidia	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh "$APPC_DIR/steps/with-xorg.sh" true	line	^xorg-ready	works	refused	works	the one X11 smoke row: Xorg with the NVIDIA driver, nvidia-drm in whatever state the install leaves it

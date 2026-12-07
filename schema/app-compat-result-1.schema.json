@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:app-compat-result:1.0",
+  "version": "1.0",
+  "title": "One run of one application as one identity, written by tests/app-compat/run.sh, one JSON object per line",
+  "type": "object",
+  "required": ["schema", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "app", "identity", "user", "outcome", "exit", "signal", "seconds", "timeout_seconds", "signal_value", "detail", "console"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "app-compat-result/1"},
+    "schema_version": {"const": "1.0"},
+    "schema_version_major": {"const": 1},
+    "schema_version_minor": {"const": 0},
+    "schema_version_patch": {"const": 0},
+    "app": {"type": "string"},
+    "identity": {"enum": ["session", "ungranted", "root"]},
+    "user": {"type": "string"},
+    "outcome": {"enum": ["works", "refused", "failed", "nosignal", "crash", "hang", "missing", "skipped", "error"]},
+    "exit": {"type": "integer", "minimum": -1},
+    "signal": {"type": "integer", "minimum": 0},
+    "seconds": {"type": "integer", "minimum": 0},
+    "timeout_seconds": {"type": "integer", "minimum": 1},
+    "signal_value": {"type": "string"},
+    "detail": {"type": "string"},
+    "console": {"enum": ["restored", "failed", "none"]}
+  }
+}
