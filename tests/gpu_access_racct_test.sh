@@ -16,9 +16,9 @@
 # (scripts/prepare-tree.sh, then the patched nvidia/Makefile, with the flags
 # scripts/build-shim.sh gives it) and reads the undefined symbols of the
 # object with nm:
-#   - GB10_RACCT=yes: racct_add_cred, racct_sub_cred and racct_get_available
+#   - NVGA_RACCT=yes: racct_add_cred, racct_sub_cred and racct_get_available
 #     are undefined (the kernel's own functions are linked);
-#   - GB10_RACCT=no: none of them is referenced (honest: not faked), and the
+#   - NVGA_RACCT=no: none of them is referenced (honest: not faked), and the
 #     userland harness proves that build reports hw.nvidia.gpu_kernel_accounting
 #     0, charges nothing to the kernel, ignores no rule it was never given and
 #     still holds the driver's own limits.
@@ -88,11 +88,11 @@ else
 	else
 		MACH=$(uname -m)
 		MARCH=$(uname -p)
-		build_obj() {	# build_obj <GB10_RACCT value>: compile nvga_glue.o, print it
+		build_obj() {	# build_obj <NVGA_RACCT value>: compile nvga_glue.o, print it
 			rm -f "$W/build/tree/nvidia/nvga_glue.o"
 			env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOBJDIR -u MAKEOBJDIRPREFIX \
 			    make -C "$W/build/tree/nvidia" MACHINE="$MACH" MACHINE_ARCH="$MARCH" \
-			    SYSDIR="$SYSDIR" LD=/usr/bin/ld GB10_RACCT="$1" nvga_glue.o \
+			    SYSDIR="$SYSDIR" LD=/usr/bin/ld NVGA_RACCT="$1" nvga_glue.o \
 			    >"$T/obj.log" 2>&1 || { tail -5 "$T/obj.log"; return 1; }
 			nm -u "$W/build/tree/nvidia/nvga_glue.o" > "$T/nm.$1"
 		}
@@ -102,27 +102,27 @@ else
 				grep -qw "$s" "$T/nm.yes" || miss="$miss $s"
 			done
 			if [ -z "$miss" ]; then
-				ok "GB10_RACCT=yes: nm -u lists racct_add_cred, racct_sub_cred and racct_get_available"
+				ok "NVGA_RACCT=yes: nm -u lists racct_add_cred, racct_sub_cred and racct_get_available"
 			else
-				bad "GB10_RACCT=yes: nm -u does not list:$miss (the racct calls are no-ops)"
+				bad "NVGA_RACCT=yes: nm -u does not list:$miss (the racct calls are no-ops)"
 			fi
 		else
-			bad "the object did not build with GB10_RACCT=yes"
+			bad "the object did not build with NVGA_RACCT=yes"
 		fi
 		if build_obj no; then
 			if grep -qi racct "$T/nm.no"; then
-				bad "GB10_RACCT=no: the object still references racct"
+				bad "NVGA_RACCT=no: the object still references racct"
 			else
-				ok "GB10_RACCT=no: the object references no racct symbol (nothing is faked)"
+				ok "NVGA_RACCT=no: the object references no racct symbol (nothing is faked)"
 			fi
 		else
-			bad "the object did not build with GB10_RACCT=no"
+			bad "the object did not build with NVGA_RACCT=no"
 		fi
 	fi
 fi
 
 # the load-time message and the docs name the remedy
-if grep -q 'rebuild with GB10_RACCT=yes' "$SRC/nvga_glue.c" &&
+if grep -q 'rebuild with NVGA_RACCT=yes' "$SRC/nvga_glue.c" &&
     grep -q 'kern.racct.enable' "$REPO/man/nvidia.4" "$REPO/README.md"; then
 	ok "the load message and the docs say how to get kernel accounting"
 else
@@ -130,19 +130,26 @@ else
 fi
 
 # ---- 3. the build script hands the decision to the Makefile ----
-if grep -q 'set -- "GB10_RACCT=\$GB10_RACCT" "\$@"' "$REPO/scripts/build-shim.sh" &&
-    grep -q '^racct \$GB10_RACCT"' "$REPO/scripts/build-shim.sh" &&
+if grep -q 'set -- "NVGA_RACCT=\$NVGA_RACCT" "\$@"' "$REPO/scripts/build-shim.sh" &&
+    grep -q '^racct \$NVGA_RACCT"' "$REPO/scripts/build-shim.sh" &&
     grep -q 'kern.racct.enable' "$REPO/scripts/build-shim.sh"; then
 	ok "build-shim.sh decides RACCT from the kernel, passes it to make and stamps it"
 else
 	bad "build-shim.sh does not pass the kernel's RACCT option to make"
 fi
-if grep -q 'GB10_RACCT} == "yes"' "$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile" &&
+if grep -q 'NVGA_RACCT} == "yes"' "$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile" &&
     grep -q 'CFLAGS+=	-DRACCT' "$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile"; then
 	ok "the nvidia Makefile patch compiles with -DRACCT when asked"
 else
 	bad "the nvidia Makefile patch does not add -DRACCT"
 fi
+
+# the old name of the knob is refused, with the new name in the message
+_old=$(env GB10_RACCT=yes sh "$REPO/scripts/build-shim.sh" 2>&1 >/dev/null) && _oldrc=0 || _oldrc=$?
+case $_old:$_oldrc in
+*"renamed NVGA_RACCT"*:1) ok "GB10_RACCT is refused and the message names NVGA_RACCT" ;;
+*) bad "GB10_RACCT was not refused with the new name: $_old ($_oldrc)" ;;
+esac
 
 if [ "$rc" -ne 0 ]; then
 	exit 1

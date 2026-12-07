@@ -9,7 +9,7 @@
 +/*
 + * The page `index` pages after `first`, or NULL when it is not a RAM page
 + * without a VM object.  That a first page is the page the entry names is
-+ * checked by gb10_pi_fill().  The answer is only a first screening: the OS
++ * checked by nvpi_fill().  The answer is only a first screening: the OS
 + * layer busies each page and asks again before it wires it.
 + */
 +static void *__nv_drm_pi_page_at(void *ctx, void *first,
@@ -24,8 +24,8 @@
 +
 +    p = vm_phys_paddr_to_vm_page(page_to_phys(m) +
 +                                 ((vm_paddr_t)index << PAGE_SHIFT));
-+    /* The one decision, shared with nvidia.ko: gb10_pi_page_claimable(). */
-+    if (!gb10_pi_page_claimable(p != NULL,
++    /* The one decision, shared with nvidia.ko: nvpi_page_claimable(). */
++    if (!nvpi_page_claimable(p != NULL,
 +                                p != NULL && (p->flags & PG_FICTITIOUS) != 0,
 +                                p != NULL && p->object != NULL)) {
 +        return NULL;
@@ -34,7 +34,7 @@
 +    return p;
 +}
 +
-+static const struct gb10_pi_ops __nv_drm_pi_ops = {
++static const struct nvpi_ops __nv_drm_pi_ops = {
 +    .page_at = __nv_drm_pi_page_at,
 +};
 +
@@ -54,7 +54,7 @@
 + * after __nv_drm_gem_dma_buf_pi_release() has returned, so no instruction
 + * of this module runs after the count reaches zero.
 + */
-+static struct gb10_pi_gate __nv_drm_pi_gate;
++static struct nvpi_gate __nv_drm_pi_gate;
 +/*
 + * A LinuxKPI spin_lock, which is a default mutex with the thread pinned: the sections are a
 + * few instructions and nothing sleeps inside.  Not mutex_lock (an sx lock that may sleep):
@@ -69,7 +69,7 @@
 + */
 +int nv_drm_pi_live_holds(void)
 +{
-+    int n = gb10_pi_gate_live(&__nv_drm_pi_gate);
++    int n = nvpi_gate_live(&__nv_drm_pi_gate);
 +
 +    if (n == 0 && __atomic_load_n(&__nv_drm_pi_gate.kept, __ATOMIC_SEQ_CST))
 +        n = 1;
@@ -82,8 +82,8 @@
 +    int rc;
 +
 +    spin_lock(&__nv_drm_pi_gate_lock);
-+    rc = gb10_pi_gate_quiesce(&__nv_drm_pi_gate);
-+    *held = gb10_pi_gate_live(&__nv_drm_pi_gate);  /* the reasons, read with the decision */
++    rc = nvpi_gate_quiesce(&__nv_drm_pi_gate);
++    *held = nvpi_gate_live(&__nv_drm_pi_gate);  /* the reasons, read with the decision */
 +    *kept = __nv_drm_pi_gate.kept;
 +    spin_unlock(&__nv_drm_pi_gate_lock);
 +
@@ -101,7 +101,7 @@
 +void nv_drm_pi_keep(void)
 +{
 +    spin_lock(&__nv_drm_pi_gate_lock);
-+    gb10_pi_gate_keep(&__nv_drm_pi_gate);
++    nvpi_gate_keep(&__nv_drm_pi_gate);
 +    spin_unlock(&__nv_drm_pi_gate_lock);
 +}
 +
@@ -111,7 +111,7 @@
 +    int rc;
 +
 +    spin_lock(&__nv_drm_pi_gate_lock);
-+    rc = gb10_pi_gate_hold(&__nv_drm_pi_gate);
++    rc = nvpi_gate_hold(&__nv_drm_pi_gate);
 +    spin_unlock(&__nv_drm_pi_gate_lock);
 +    if (rc != 0) {
 +        return rc;
@@ -157,7 +157,7 @@
 +    nv_drm_free(nv_dma_buf->pages);
 +
 +    /* Last: only now may the exporter's pool reuse the pages. */
-+    gb10_pi_life_drop(&nv_dma_buf->life);
++    nvpi_life_drop(&nv_dma_buf->life);
 +
      nv_drm_free(nv_dma_buf);
  }
@@ -204,7 +204,7 @@
 +    struct sg_table *sgt,
 +    NvU64 size)
 +{
-+    struct gb10_pi_seg *segs = NULL;
++    struct nvpi_seg *segs = NULL;
 +    struct scatterlist *sg;
 +    void **pages = NULL;
 +    void *array = NULL;
@@ -215,13 +215,13 @@
 +    int rc;
 +
 +    if (sgt == NULL || sgt->orig_nents == 0) {
-+        rc = GB10_PI_EMPTY;
++        rc = NVPI_EMPTY;
 +        goto refused;
 +    }
 +
 +    segs = nv_drm_calloc(sgt->orig_nents, sizeof(*segs));
 +    if (segs == NULL) {
-+        rc = GB10_PI_NOMEM;
++        rc = NVPI_NOMEM;
 +        goto refused;
 +    }
 +
@@ -232,20 +232,20 @@
 +        nsegs++;
 +    }
 +
-+    rc = gb10_pi_count(segs, nsegs, size, PAGE_SIZE, &npages);
-+    if (rc != GB10_PI_OK) {
++    rc = nvpi_count(segs, nsegs, size, PAGE_SIZE, &npages);
++    if (rc != NVPI_OK) {
 +        goto refused;
 +    }
 +
 +    pages = nv_drm_calloc(npages, sizeof(*pages));
 +    if (pages == NULL) {
-+        rc = GB10_PI_NOMEM;
++        rc = NVPI_NOMEM;
 +        goto refused;
 +    }
 +
-+    rc = gb10_pi_fill(segs, nsegs, size, PAGE_SIZE, &__nv_drm_pi_ops, NULL,
++    rc = nvpi_fill(segs, nsegs, size, PAGE_SIZE, &__nv_drm_pi_ops, NULL,
 +                      pages, npages, &npages);
-+    if (rc != GB10_PI_OK) {
++    if (rc != NVPI_OK) {
 +        goto refused;
 +    }
 +
@@ -255,7 +255,7 @@
 +    /* Kept for the export ioctl; the dma-buf attachment owns the pages. */
 +    nv_dma_buf->pages = pages;
 +    nv_dma_buf->page_count = npages;
-+    nv_dma_buf->pi_desc.magic = GB10_PI_DESC_MAGIC;
++    nv_dma_buf->pi_desc.magic = NVPI_DESC_MAGIC;
 +    nv_dma_buf->pi_desc.count = npages;
 +    nv_dma_buf->pi_desc.pages = pages;
 +    nv_dma_buf->pi_desc.ctx = &nv_dma_buf->base;
@@ -273,7 +273,7 @@
 +    nv_dma_buf->life.ctx = dma_buf;
 +    nv_dma_buf->life.hold = __nv_drm_gem_dma_buf_life_hold;
 +    nv_dma_buf->life.release = __nv_drm_gem_dma_buf_life_release;
-+    gb10_pi_life_take(&nv_dma_buf->life);
++    nvpi_life_take(&nv_dma_buf->life);
 +
 +    if (nvKms->getSystemMemoryHandleFromPageArray == NULL) {
 +        /* An older nvidia-modeset.ko leaves the appended member empty. */
@@ -290,11 +290,11 @@
 +            nv_dev,
 +            "Could not wire the %llu pages of the dma-buf (status 0x%x): %s",
 +            npages, (unsigned)rc,
-+            rc == GB10_PI_STATUS_RETRY ?
++            rc == NVPI_STATUS_RETRY ?
 +                "a page is held busy by the exporter's mapping right now; "
 +                "the GEM object has no NVKMS handle, close it and import the "
 +                "buffer again" :
-+            rc == GB10_PI_STATUS_REFUSED ?
++            rc == NVPI_STATUS_REFUSED ?
 +                "a page is no longer importable (the exporter's mapping gave "
 +                "it a VM object)" :
 +                "out of resources or not system memory");
@@ -323,7 +323,7 @@
 +        "The dma-buf (0x%" NvU64_fmtx " bytes) cannot be imported: %s "
 +        "(only buffers in system memory can be imported, see "
 +        "docs/PRIME-IMPORT.md)",
-+        (NvU64)size, gb10_pi_str(rc));
++        (NvU64)size, nvpi_str(rc));
 +    nv_drm_free(pages);
 +    nv_drm_free(segs);
 +    return NULL;
@@ -422,7 +422,7 @@
 +             * buffer.  This one goes through the OS layer's SGT path, which
 +             * takes a reference on this GEM object for as long as the RM
 +             * maps the pages (the RM FD releases it).  The OS layer reads
-+             * the pages from a struct gb10_pi_desc (it cannot read the
++             * the pages from a struct nvpi_desc (it cannot read the
 +             * Linux sg_table).
               */
              pTmpMemory = nvKms->getSystemMemoryHandleFromSgt(

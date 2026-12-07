@@ -107,10 +107,10 @@ New files of ours carry the repository header (`Copyright (c) 2026 REVYTECH, Inc
 ## Licence of the files
 
 The new FreeBSD-side code of the import (`nv_import_pages()` and its siblings, the busy/wire/unwire
-ops and the guarded dirty step) is BSD-3-Clause in our own file `driver/core/pageimport/gb10_pageimport_os.c`.
+ops and the guarded dirty step) is BSD-3-Clause in our own file `driver/core/pageimport/nv_pageimport_os.c`.
 NVIDIA's `nvidia_subr.c` and `nvidia_os.c` carry NVIDIA's proprietary notice, not MIT. For this feature
 the patches to them add an include and one-line calls into our file (`nvidia_os.c` also carries our earlier
-arm64 memory-attribute patches, which predate this work and use `gb10_memattr.h`). `tests/prime_import_test.sh` fails when
+arm64 memory-attribute patches, which predate this work and use nv_memattr.h under its earlier gb10 name). `tests/prime_import_test.sh` fails when
 logic of ours appears in the lines the patch adds to `nvidia_subr.c`.
 The files of the open-gpu-kernel-modules and nvidia-drm that the patches touch are MIT (SPDX or MIT text
 checked). Sources read for this round: FreeBSD's `sys/compat/linuxkpi/common/src/linux_page.c` and

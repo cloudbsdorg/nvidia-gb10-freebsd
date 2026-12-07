@@ -372,36 +372,40 @@ sysver=$(awk '$1 == "#define" && $2 == "__FreeBSD_version" { print $3; exit }' \
 # inline no-ops unless the module is compiled with RACCT, and NVIDIA's own
 # opt_global.h does not carry the kernel's option set.  So the nvidia module
 # is compiled with -DRACCT exactly when the kernel has the option (the
-# patched Makefile reads GB10_RACCT=yes), and links the kernel's real
+# patched Makefile reads NVGA_RACCT=yes), and links the kernel's real
 # functions; without it the module says "kernel accounting is unavailable"
 # (hw.nvidia.gpu_kernel_accounting 0) and only its own limits apply.
-# GB10_RACCT is yes, no or auto (the default): auto asks the running kernel,
+# NVGA_RACCT is yes, no or auto (the default): auto asks the running kernel,
 # which has the kern.racct.enable sysctl only when RACCT is compiled in.
 # Set it to yes or no to build for a kernel other than the running one.
-GB10_RACCT=${GB10_RACCT:-auto}
-GB10_RACCT_SRC=$GB10_RACCT
-case $GB10_RACCT in
+if [ -n "${GB10_RACCT:-}" ]; then
+	echo "build-shim: GB10_RACCT was renamed NVGA_RACCT; set NVGA_RACCT=yes, no or auto" >&2
+	exit 1
+fi
+NVGA_RACCT=${NVGA_RACCT:-auto}
+NVGA_RACCT_SRC=$NVGA_RACCT
+case $NVGA_RACCT in
 yes|no) ;;
 auto)
 	if /sbin/sysctl -N kern.racct.enable >/dev/null 2>&1; then
-		GB10_RACCT=yes
+		NVGA_RACCT=yes
 	else
-		GB10_RACCT=no
+		NVGA_RACCT=no
 	fi
 	;;
 *)
-	echo "build-shim: GB10_RACCT must be yes, no or auto, not '$GB10_RACCT'" >&2
+	echo "build-shim: NVGA_RACCT must be yes, no or auto, not '$NVGA_RACCT'" >&2
 	exit 1
 	;;
 esac
 if [ "$MODULE" = nvidia ]; then
-	echo "build-shim: RACCT $GB10_RACCT ($(if [ "$GB10_RACCT" = yes ]; then echo "the kernel's accounting is linked"; else echo "kernel accounting is unavailable: rctl(8) rules on memorylocked will not apply; GB10_RACCT=$GB10_RACCT came from $([ "$GB10_RACCT_SRC" = auto ] && echo "the running kernel, which has no kern.racct.enable" || echo "the environment"); set GB10_RACCT=yes to build for a kernel with options RACCT"; fi))"
+	echo "build-shim: RACCT $NVGA_RACCT ($(if [ "$NVGA_RACCT" = yes ]; then echo "the kernel's accounting is linked"; else echo "kernel accounting is unavailable: rctl(8) rules on memorylocked will not apply; NVGA_RACCT=$NVGA_RACCT came from $([ "$NVGA_RACCT_SRC" = auto ] && echo "the running kernel, which has no kern.racct.enable" || echo "the environment"); set NVGA_RACCT=yes to build for a kernel with options RACCT"; fi))"
 fi
 sysstamp="sysdir $SYSDIR
 version $sysver
 nv_core_linux_compat ${NV_CORE_LINUX_COMPAT:-}
 nvkms_core_linux_compat ${NVKMS_CORE_LINUX_COMPAT:-}
-racct $GB10_RACCT"
+racct $NVGA_RACCT"
 # The nvidia-drm module's objects are built against the drm-kmod tree's
 # headers and against the FreeBSD source tree BSDSRCTOP points at, so
 # both belong in the stamp: a changed one must clean the objects (the
@@ -457,7 +461,7 @@ if [ -n "${LD:-}" ]; then
 	set -- "LD=$LD" "$@"
 fi
 # the kernel's RACCT option for the patched nvidia Makefile (see above)
-set -- "GB10_RACCT=$GB10_RACCT" "$@"
+set -- "NVGA_RACCT=$NVGA_RACCT" "$@"
 : > "$LOG"
 if [ "$need_clean" -eq 1 ]; then
 	echo "build-shim: running make clean first: $clean_why"

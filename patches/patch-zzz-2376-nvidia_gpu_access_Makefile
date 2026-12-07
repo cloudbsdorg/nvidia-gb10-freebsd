@@ -7,10 +7,10 @@
 +# Our own BSD-licensed GPU access check and wired memory accounting
 +# (Track #2374 and #2376), copied here by scripts/prepare-tree.sh.
 +SRCS+=		nvga_glue.c
-+# The kernel's RACCT option (scripts/build-shim.sh passes GB10_RACCT=yes
++# The kernel's RACCT option (scripts/build-shim.sh passes NVGA_RACCT=yes
 +# when the kernel has it): without -DRACCT <sys/racct.h> makes the racct
 +# calls inline no-ops and rctl(8) never sees the GPU's memory.
-+.if defined(GB10_RACCT) && ${GB10_RACCT} == "yes"
++.if defined(NVGA_RACCT) && ${NVGA_RACCT} == "yes"
 +CFLAGS+=	-DRACCT
 +.endif
  SRCS+=		acpi_if.h bus_if.h device_if.h opt_acpi.h pci_if.h vnode_if.h

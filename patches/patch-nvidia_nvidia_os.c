@@ -11,7 +11,7 @@
  #include "nv.h"
  #include "nv-freebsd.h"
  #include "nv-retpoline.h"
-+#include "gb10_pageimport.h"	/* gb10_pi_os_dirty() */
++#include "nv_pageimport.h"	/* nvpi_os_dirty() */
  
  #include <sys/linker.h>
  #include <sys/timex.h>
@@ -619,7 +619,7 @@
  {
      NvBool write = FLD_TEST_DRF(_LOCK_USER_PAGES, _FLAGS, _WRITE, _YES, flags);
      vm_page_t *user_pages = page_array;
-+    int dirty_spin = GB10_PI_DIRTY_SPIN_BUDGET;
++    int dirty_spin = NVPI_DIRTY_SPIN_BUDGET;
      NvU32 i;
  
      for (i = 0; i < page_count; i++) {
@@ -642,7 +642,7 @@
 +             * whose busy lock stays held is dirtied without it, as before,
 +             * and counted.
 +             */
-+            gb10_pi_os_dirty(user_pages[i], &dirty_spin);
++            nvpi_os_dirty(user_pages[i], &dirty_spin);
          }
          /*
           * In os_lock_user_pages either vm_fault_quick_hold_pages or us

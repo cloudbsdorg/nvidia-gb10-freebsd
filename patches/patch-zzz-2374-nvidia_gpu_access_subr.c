@@ -5,7 +5,7 @@
  #include "nv-firmware.h"
  #include "nv-uvm-interface.h"	/* UVM top half, suspend/resume hooks (gb10) */
 +#include "nvga_glue.h"		/* GPU access check, wired memory accounting (gb10) */
- #include "gb10_pageimport.h"	/* cross-GPU import core, docs/PRIME-IMPORT.md */
+ #include "nv_pageimport.h"	/* cross-GPU import core, docs/PRIME-IMPORT.md */
  
  #include <sys/consio.h>
 @@ -496,6 +497,45 @@

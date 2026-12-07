@@ -2,7 +2,7 @@
 +++ nvidia/Makefile
 @@ -17,6 +17,8 @@
  # copied here by scripts/prepare-tree.sh, kept out of NVIDIA's files.
- SRCS+=		gb10_pageimport_os.c
+ SRCS+=		nv_pageimport_os.c
  SRCS+=		nv_version_sysctl.c
 +# The architecture floor (Track #2457), our own BSD-licensed file
 +SRCS+=		nv_arch_floor.c

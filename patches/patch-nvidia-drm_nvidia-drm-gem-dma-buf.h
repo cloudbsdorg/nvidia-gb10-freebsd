@@ -4,7 +4,7 @@
  #if defined(NV_DRM_AVAILABLE)
  
  #include "nvidia-drm-gem.h"
-+#include "gb10_pageimport.h"
++#include "nv_pageimport.h"
  
  struct nv_drm_gem_dma_buf {
      struct nv_drm_gem_object base;
@@ -24,14 +24,14 @@
 +     * What the OS layer receives for the export ioctl, in place of the
 +     * Linux sg_table it cannot read.
 +     */
-+    struct gb10_pi_desc pi_desc;
++    struct nvpi_desc pi_desc;
 +
 +    /*
 +     * The exporter's dma-buf, held from the import until the GEM object is
 +     * freed (after the RM handle), so that its page pool cannot reuse the
 +     * pages while the RM maps them.
 +     */
-+    struct gb10_pi_life life;
++    struct nvpi_life life;
  };
  
 +/* The RM holds on exported imported buffers; nonzero forbids unloading nvidia-drm. */
