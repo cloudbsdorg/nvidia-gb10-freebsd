@@ -15,7 +15,7 @@
  *
  * The code under test is the module's own gb10smmu_unwind(): the shell
  * test takes it, and the rungs it names, out of
- * driver/platform/nvidia/gb10/smmu/gb10smmu.c into gb10smmu_unwind_case.inc beside this
+ * driver/platform/nvidia/gb10/smmu/gb10smmu_*.c into gb10smmu_unwind_case.inc beside this
  * file, so this test runs the code the module builds and not a copy of it.
  */
 #include <stdio.h>

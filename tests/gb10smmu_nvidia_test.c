@@ -11,7 +11,7 @@
  *
  * The code under test is the module's own nvidia_attached() and
  * nvidia_dev_attached(): the shell test takes them out of
- * driver/platform/nvidia/gb10/smmu/gb10smmu.c into gb10smmu_nvidia_case.inc beside this
+ * driver/platform/nvidia/gb10/smmu/gb10smmu_*.c into gb10smmu_nvidia_case.inc beside this
  * file, so this test runs the code the module builds and not a copy of it.
  */
 #include <stdio.h>
