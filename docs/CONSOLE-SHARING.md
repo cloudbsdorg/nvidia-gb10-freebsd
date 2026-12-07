@@ -83,6 +83,20 @@ No flip queue is needed: the console draws into the scanned-out buffer directly
 (`applyModeSetConfig` with only the layer changed, `getFlipPendingStatus`) stay unused in
 phase 1.
 
+The KAPI structures are large and they grow between driver releases: one mode-set request is
+14 KiB, the dynamic display parameters are 2 KiB and the function table is 416 bytes. A copy
+of one in a kernel stack frame is an overflow waiting for the next driver bump, so
+`nvidia_console` keeps them off the stack: the mode-set request and the dynamic display
+parameters are allocated on the heap, and the function table is filled straight into the
+module global. Every KAPI structure that does stay on the stack has to fit
+`NVC_MAX_STACK_KAPI_BYTES` (256 bytes), and `src/nvidia-console/nvidia_console_kapi_guard.h`
+asserts that at compile time. The assertions cover the five structures the guard lists
+(`NvKmsKapiModeSetReplyConfig`, `NvKmsKapiDisplayMode`, `NvKmsKapiCreateSurfaceParams`,
+`NvKmsKapiAllocateMemoryParams` and `NvKmsKapiAllocateDeviceParams`); the heap and global
+structures are not size-checked at compile time. Rebuilding `nvidia_console` against a
+driver release that grows one of the listed structures fails the static assertion before an
+oversized stack copy can be used.
+
 ## 3. The mode: keep the firmware's, or pick the native one
 
 Tunable `hw.nvidia_console.mode`:
@@ -513,6 +527,13 @@ Every release ships amd64 and arm64. What differs:
 - **Build checks:** both modules built for arm64 and amd64 with base LLD (`readelf -p .comment`
   shows `Linker: LLD`), and `kldxref -d -v` plus `nm -u` show no Linuxulator or LinuxKPI
   dependency or import (the native-tools `ko-native` check).
+- **The kernel stack:** `tests/nvidia_console_stack_test.sh` reads the module's sources and
+  finds every KAPI structure it declares by value in a function body, checks each one
+  against the limit with the sizes measured from the driver's own header, checks that the
+  guard header's compile-time assertions really bite (a copy with the limit at one byte does
+  not compile), and checks that every heap allocation is freed or handed over on every way
+  out of the function that made it. Its controls are the old stack request and a dropped
+  free.
 - **One-shot test boot** (`tests/console-sharing-testboot/`, the native-tools kit pattern):
   no amdgpu, no Linuxulator; loads `nvidia`, `nvidia-modeset`, `nvidia_console`; records
   dmesg (vt taking over), `kern.vt.share.*` and `hw.nvidia_console.*`, the JSON, a write test
