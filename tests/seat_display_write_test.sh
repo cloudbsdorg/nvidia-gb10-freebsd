@@ -60,13 +60,17 @@ failed=0
 ok() { echo "ok   $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 
-# The six commands: the handler of the core, and the first calls it must not
-# reach before it has asked (the lookups and the hardware writes).
-HANDLERS="SetCursorImage MoveCursor SetDpyAttribute SetLayerPosition EnableVblankSyncObject VrrSignalSemaphore"
-COMMANDS="SET_CURSOR_IMAGE MOVE_CURSOR SET_DPY_ATTRIBUTE SET_LAYER_POSITION ENABLE_VBLANK_SYNC_OBJECT VRR_SIGNAL_SEMAPHORE"
+# The six commands, as handler:COMMAND pairs: the handler of the core that
+# runs the command, and the enum name the manual page and the probe use.
+PAIRS="SetCursorImage:SET_CURSOR_IMAGE MoveCursor:MOVE_CURSOR
+SetDpyAttribute:SET_DPY_ATTRIBUTE SetLayerPosition:SET_LAYER_POSITION
+EnableVblankSyncObject:ENABLE_VBLANK_SYNC_OBJECT
+VrrSignalSemaphore:VRR_SIGNAL_SEMAPHORE"
+HANDLERS=$(printf '%s\n' $PAIRS | sed 's/:.*//' | tr '\n' ' ')
+COMMANDS=$(printf '%s\n' $PAIRS | sed 's/.*://' | tr '\n' ' ')
 HOOK=nvkms_cbsd_display_write_allowed
 # The argument every call passes: a kernel client is always allowed.
-HOOKARG='pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE'
+HOOKARGRE='pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE'
 
 DISPLAY_WRITE_PATCH=$REPO/patches/ogkm/patch-zz-2375-display-write_src_nvidia-modeset_src_nvkms.c
 
@@ -97,14 +101,14 @@ stage() {
 # (a) the predicate
 # ---------------------------------------------------------------------
 
-# extract_hooks <os file> <out>: from the rate limit statics of the grab
-# hook to the end of the display write hook, which includes the credential
-# helper and the grab hook between them.  The statics come first in the
-# patch; a patch that moves them makes the hook unfindable and the test
-# says so.
+# extract_hooks <os file> <out>: from the constant of the refusal log to the
+# end of the display write hook.  That span holds the log statics, the
+# credential helper and the grab hook, which the hooks use.  The constant
+# comes first in the patch; a patch that moves it makes the hook unfindable
+# and the test says so.
 extract_hooks() {
 	awk '
-	/^static struct timeval nv_seat_denied_last/ { on = 1 }
+	/^#define NV_SEAT_REFUSAL_LOGS_PER_SECOND/ { on = 1 }
 	on { print }
 	on && /^nvkms_cbsd_display_write_allowed\(/ { seen = 1 }
 	on && seen && /^}/ { exit }
@@ -172,6 +176,8 @@ omutant "the gid of the caller is not read" \
     's/gid = \(unsigned int\)cred->cr_gid;/gid = 0;/'
 omutant "a caller with no credential is let through" \
     's/if \(cred == NULL\) \{\n(\s*)return NV_FALSE;/if (cred == NULL) {\n$1return NV_TRUE;/'
+omutant "the refusal log is not rate limited" \
+    "s/$HOOKBODY/my \$b = \$1; \$b =~ s{if \\(ppsratecheck\\([^)]*\\)\\)}{if (1)}; \$b/se"
 omutant "the refusal is not logged" \
     "s/$HOOKBODY/my \$b = \$1; \$b =~ s{if \\(ppsratecheck\\(}{if (0 && ppsratecheck(}; \$b/se"
 
@@ -211,8 +217,10 @@ handler_problems() {
 	if printf '%s\n' "$_before" | grep -q '('; then
 		echo "$2 calls something before it asks whether the caller may change the display"
 	fi
-	_ask=$(printf '%s\n' "$_body" | sed -n "${_at},$((_at + 3))p")
-	if ! printf '%s\n' "$_ask" | grep -qF "$HOOKARG"; then
+	# the whole statement of the check: from the call to the brace that
+	# closes the if
+	_ask=$(printf '%s\n' "$_body" | awk -v at="$_at" 'NR >= at { print } NR >= at && /^    }$/ { exit }')
+	if ! printf '%s\n' "$_ask" | tr '\n' ' ' | grep -Eq "$HOOK\( *$HOOKARGRE *\)"; then
 		echo "$2 does not tell the OS layer whether the caller is a kernel client"
 	fi
 	if ! printf '%s\n' "$_ask" | grep -q 'if (!'"$HOOK"; then
@@ -230,8 +238,13 @@ core_problems() {	# core_problems <core file> <OS layer file>
 	# the handlers that ask are exactly the six: a seventh command that
 	# needs the grant is added to HANDLERS on purpose, with its audit line
 	_asking=$(pin_strip "$1" | awk -v hook="$HOOK(" '
-	    /^static NvBool [A-Za-z0-9_]+\(/ { split($3, a, "("); fn = a[1] }
-	    index($0, hook) { print fn }' | sort | tr '\n' ' ')
+	    /^[A-Za-z_][A-Za-z0-9_ *]*[ *][A-Za-z0-9_]+\(/ {
+		split($0, a, "(")
+		n = split(a[1], w, /[ *]+/)
+		fn = w[n]
+	    }
+	    /^}/ { fn = "" }
+	    index($0, hook) { print (fn == "" ? "(outside a function)" : fn) }' | sort | tr '\n' ' ')
 	_want=$(printf '%s\n' $HANDLERS | sort | tr '\n' ' ')
 	if [ "$_asking" != "$_want" ]; then
 		echo "the handlers that ask are: $_asking, the six are: $_want"
@@ -270,6 +283,20 @@ cmutant() {
 	fi
 }
 
+# cgreen <name> <perl on the core>: a harmless rewrite; the pins must stay green
+cgreen() {
+	perl -0pe "$2" "$CORE" > "$T/core.mut"
+	if cmp -s "$CORE" "$T/core.mut"; then
+		bad "the core rewrite $1 changed nothing"
+		return
+	fi
+	if [ -z "$(core_problems "$T/core.mut" "$OS")" ]; then
+		ok "the core rewrite $1 keeps the pins green"
+	else
+		bad "the core rewrite $1 turns the pins red"
+	fi
+}
+
 perl -0pe 's/return ret \? 0 : EPERM;/return 0;/' "$OS" > "$T/os.eperm"
 if cmp -s "$OS" "$T/os.eperm"; then
 	bad "the OS mutant without EPERM changed nothing"
@@ -294,6 +321,14 @@ cmutant "the dispatcher drops the handler's answer" \
     's/ret = dispatch\[cmd\]\.proc\(pOpen, pParamsKernelPointer\);/dispatch[cmd].proc(pOpen, pParamsKernelPointer); ret = TRUE;/'
 cmutant "the dispatcher returns something else" \
     's/(^NvBool nvKmsIoctl\((?:(?!^\}\n).)*?)^    return ret;$/$1    return TRUE;/ms'
+cmutant "a handler tells the OS layer the caller is a kernel client" \
+    's/(^static NvBool SetCursorImage\((?:(?!^\}\n).)*?nvkms_cbsd_display_write_allowed\(\n\s*)pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE/$1TRUE/ms'
+cmutant "a static helper outside the six asks" \
+    's/(^static NvBool GetDpyAttribute\()/static void CbsdStray(struct NvKmsPerOpen *pOpen)\n{\n    if (!nvkms_cbsd_display_write_allowed(\n            pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE)) {\n        return;\n    }\n}\n\n$1/m'
+cmutant "the dispatcher asks" \
+    's/(^NvBool nvKmsIoctl\((?:(?!^\}\n).)*?\n\{\n)/$1    if (!nvkms_cbsd_display_write_allowed(NV_FALSE)) {\n        return FALSE;\n    }\n/ms'
+cgreen "a check is reflowed onto more lines and still asks first" \
+    's/(^static NvBool MoveCursor\((?:(?!^\}\n).)*?)    if \(!nvkms_cbsd_display_write_allowed\(\n            (pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE)\)\) \{/$1    if (!nvkms_cbsd_display_write_allowed(\n            $2\n            )) {/ms'
 cmutant "a handler asks the grab hook instead" \
     's/(^static NvBool SetLayerPosition\((?:(?!^\}\n).)*?)nvkms_cbsd_display_write_allowed\(/$1nvkms_cbsd_modeset_grab_allowed(/ms'
 cmutant "a seventh handler asks" \
@@ -352,7 +387,9 @@ for _w in 'display write' 'EPERM' 'seat grant'; do
 		ok "the man mutant without \"$_w\" is caught"
 	fi
 done
-if command -v mandoc >/dev/null 2>&1; then
+if ! command -v mandoc >/dev/null 2>&1; then
+	bad "mandoc is not installed: the manual page cannot be linted (pkg install mandoc)"
+else
 	if mandoc -T lint -W warning "$REPO/man/nvidia.4" >"$T/lint.out" 2>&1 && [ ! -s "$T/lint.out" ]; then
 		ok "man/nvidia.4 is mandoc -T lint -W warning clean"
 	else

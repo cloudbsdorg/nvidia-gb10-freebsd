@@ -50,10 +50,12 @@ static int fake_log_lines;
  * clock is ours, so the harness can let a second pass.
  */
 static long fake_now;
+static int fake_maxpps;
 
 static int
 ppsratecheck(struct timeval *last, int *curpps, int maxpps)
 {
+	fake_maxpps = maxpps;
 	if (last->tv_sec != fake_now) {
 		last->tv_sec = fake_now;
 		*curpps = 0;
@@ -153,6 +155,9 @@ fake_sysctl_ctx_free(struct sysctl_ctx_list *ctx)
 /* the scenarios							      */
 /* ------------------------------------------------------------------ */
 
+/* The manual says the refusal is logged at most once a second. */
+#define DOCUMENTED_LOGS_PER_SECOND	1
+
 #define VIDEO_GID	44u	/* the group that owns the RM nodes by default */
 #define OTHER_GID	45u
 #define SESSION_UID	1001u
@@ -206,19 +211,25 @@ agree(NvBool is_kernel)
 int
 main(void)
 {
+	int i;
+
 	nv_seat_init();
 
 	/* no grant: only root and the kernel clients may write the display */
 	as(SESSION_UID, VIDEO_GID, 0);
 	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
 	    "a video-group user with no grant may change the display");
-	CHECK(fake_log_lines == 1, "the refusal is not logged once");
-	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE) &&
-	    !nvkms_cbsd_display_write_allowed(NV_FALSE) && fake_log_lines == 1,
-	    "a second refusal in the same second is logged again");
+	CHECK(fake_log_lines == 1, "the first refusal is not logged");
+	CHECK(fake_maxpps == DOCUMENTED_LOGS_PER_SECOND,
+	    "the log limit is not the one the manual documents");
+	for (i = 0; i < fake_maxpps + 2; i++)
+		(void)nvkms_cbsd_display_write_allowed(NV_FALSE);
+	CHECK(fake_log_lines == fake_maxpps,
+	    "the refusals of one second log more lines than the limit");
 	fake_now++;
-	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE) && fake_log_lines == 2,
-	    "a refusal a second later is not logged");
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE) &&
+	    fake_log_lines == fake_maxpps + 1,
+	    "a refusal in the next second is not logged");
 	CHECK(agree(NV_FALSE), "the hooks disagree for a user with no grant");
 	as(0, 0, 0);
 	CHECK(nvkms_cbsd_display_write_allowed(NV_FALSE),
