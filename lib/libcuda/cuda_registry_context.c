@@ -41,10 +41,11 @@ context_lookup(const void *context)
 	return (NULL);
 }
 
-void *
-cuda_registry_current_get(void)
+/* The context of the calling thread, or null when it has none. */
+struct CUctx_st *
+cuda_current_context(void)
 {
-	void *context = current_context;
+	CUcontext context = current_context;
 
 	if (context != NULL) {
 		pthread_mutex_lock(&cuda_registry_lock);

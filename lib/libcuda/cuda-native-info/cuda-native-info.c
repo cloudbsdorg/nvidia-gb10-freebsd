@@ -3,23 +3,23 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * Print the small native Driver API surface.  The fake provider makes every
- * output mode testable without a GPU; the default nvrm provider is deliberately
- * unsupported in cuda-native 0.1.0.
+ * output mode testable without a GPU; the default nvrm provider is
+ * deliberately unsupported in cuda-native 0.1.0.
+ *
+ * This file holds the command line: the options, the check of the
+ * environment and the report of a failure.  The concerns of the tool live
+ * in their own files; cuda-native-info-internal.h names them.
  */
 #include <errno.h>
 #include <getopt.h>
-#include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "cuda-native-info-internal.h"
 #include "escape.h"
-
-static const char schema_text[] =
-#include "schema.inc"
-;
 
 enum output_mode {
 	MODE_TEXT,
@@ -27,52 +27,6 @@ enum output_mode {
 	MODE_JSONL,
 	MODE_SCHEMA
 };
-
-typedef struct attribute_spec {
-	CUdevice_attribute attribute;
-	const char *name;
-} attribute_spec;
-
-static const attribute_spec attribute_specs[] = {
-	{ CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK, "max_threads_per_block" },
-	{ CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK,
-	    "max_shared_memory_per_block" },
-	{ CU_DEVICE_ATTRIBUTE_WARP_SIZE, "warp_size" },
-	{ CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, "multiprocessor_count" },
-	{ CU_DEVICE_ATTRIBUTE_INTEGRATED, "integrated" },
-	{ CU_DEVICE_ATTRIBUTE_PCI_BUS_ID, "pci_bus_id" },
-	{ CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, "pci_device_id" },
-	{ CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, "pci_domain_id" },
-	{ CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,
-	    "compute_capability_major" },
-	{ CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR,
-	    "compute_capability_minor" },
-	{ CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH, "cooperative_launch" },
-	{ CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN,
-	    "max_shared_memory_per_block_optin" },
-	{ CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED,
-	    "virtual_memory_management_supported" }
-};
-
-#define NATTRIBUTES	(sizeof(attribute_specs) / sizeof(attribute_specs[0]))
-
-typedef struct device_info {
-	int ordinal;
-	char name[128];
-	char uuid[41];
-	size_t memory;
-	int attributes[NATTRIBUTES];
-	unsigned char attribute_supported[NATTRIBUTES];
-} device_info;
-
-typedef struct native_info {
-	const char *backend;
-	const char *visibility;
-	cuda_native_version cuda;
-	cuda_native_version native;
-	int count;
-	device_info devices[CUDA_NATIVE_MAX_DEVICES];
-} native_info;
 
 static void
 join_names(char *buffer, size_t size, const char *separator, unsigned count,
@@ -167,8 +121,8 @@ parse_args(int argc, char **argv, enum output_mode *mode)
 		}
 	}
 	if (modes > 1)
-		fprintf(stderr, "cuda-native-info: --json, --jsonl and --schema "
-		    "exclude each other\n");
+		fprintf(stderr, "cuda-native-info: --json, --jsonl and "
+		    "--schema exclude each other\n");
 	if (modes > 1 || optind != argc) {
 		usage(stderr);
 		return (2);
@@ -189,7 +143,8 @@ validate_environment(char *detail, size_t detail_size)
 	if (!cudaNativeProviderKnown(backend)) {
 		join_names(list, sizeof(list), ", ",
 		    cudaNativeProviderCount(), cudaNativeProviderName);
-		escaped_buffer(escaped, sizeof(escaped), backend, strlen(backend));
+		escaped_buffer(escaped, sizeof(escaped), backend,
+		    strlen(backend));
 		snprintf(detail, detail_size,
 		    "CUDA_NATIVE_BACKEND=%s is not a provider; use one of: %s",
 		    escaped, list);
@@ -206,7 +161,8 @@ validate_environment(char *detail, size_t detail_size)
 	/* Time: O(profile-list bytes); Space: O(1). */
 	for (;;) {
 		comma = strchr(start, ',');
-		length = comma != NULL ? (size_t)(comma - start) : strlen(start);
+		length = comma != NULL ? (size_t)(comma - start) :
+		    strlen(start);
 		if (!cudaNativeFakeProfileKnown(start, length)) {
 			shown = length > 80 ? 80 : (int)length;
 			escaped_buffer(escaped, sizeof(escaped), start,
@@ -231,202 +187,6 @@ validate_environment(char *detail, size_t detail_size)
 		start = comma + 1;
 	}
 	return (0);
-}
-
-static CUresult
-query(native_info *info)
-{
-	CUresult result;
-	CUdevice device;
-	CUuuid uuid;
-	unsigned a;
-	int count, driver, i;
-
-	memset(info, 0, sizeof(*info));
-	result = cuInit(0);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	result = cuDriverGetVersion(&driver);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	if (driver < 0 || cuda_version_make(&info->cuda,
-	    (uint32_t)driver / 1000, ((uint32_t)driver % 1000) / 10, 0, 2) != 0 ||
-	    cuda_version_make(&info->native, CUDA_NATIVE_VERSION / 10000,
-	    (CUDA_NATIVE_VERSION / 100) % 100, CUDA_NATIVE_VERSION % 100, 3) != 0)
-		return (CUDA_ERROR_UNKNOWN);
-	info->backend = cudaNativeGetBackendName();
-	info->visibility = getenv("CUDA_VISIBLE_DEVICES");
-	result = cuDeviceGetCount(&count);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	if (count < 0 || (unsigned)count > CUDA_NATIVE_MAX_DEVICES)
-		return (CUDA_ERROR_UNKNOWN);
-	info->count = count;
-	/* Time: O(devices * attributes); Space: O(1) besides info. */
-	for (i = 0; i < count; i++) {
-		device_info *out = &info->devices[i];
-
-		out->ordinal = i;
-		result = cuDeviceGet(&device, i);
-		if (result == CUDA_SUCCESS)
-			result = cuDeviceGetName(out->name, sizeof(out->name), device);
-		if (result == CUDA_SUCCESS)
-			result = cuDeviceGetUuid(&uuid, device);
-		if (result == CUDA_SUCCESS)
-			result = cuDeviceTotalMem(&out->memory, device);
-		if (result != CUDA_SUCCESS)
-			return (result);
-		cuda_uuid_text(&uuid, out->uuid);
-		/* Time: O(attributes); Space: O(1). */
-		for (a = 0; a < NATTRIBUTES; a++) {
-			out->attribute_supported[a] = 1;
-			result = cuDeviceGetAttribute(&out->attributes[a],
-			    attribute_specs[a].attribute, device);
-			if (result == CUDA_ERROR_NOT_SUPPORTED) {
-				out->attribute_supported[a] = 0;
-				out->attributes[a] = 0;
-			} else if (result != CUDA_SUCCESS) {
-				return (result);
-			}
-		}
-	}
-	return (CUDA_SUCCESS);
-}
-
-static void
-json_version(const cuda_native_version *version)
-{
-	char text[sizeof(version->string)];
-
-	if (cuda_version_format(version, text, sizeof(text)) != 0)
-		text[0] = '\0';
-	printf("{\"string\":");
-	escaped_string(text);
-	printf(",\"major\":%" PRIu32 ",\"minor\":%" PRIu32
-	    ",\"patch\":%" PRIu32 "}", version->major, version->minor,
-	    version->patch);
-}
-
-static void
-json_common(const native_info *info, const char *kind)
-{
-	printf("{\"schema\":\"cuda-native-info/1\",\"kind\":");
-	escaped_string(kind);
-	printf(",\"backend\":");
-	escaped_string(info->backend);
-	printf(",\"cuda_version\":");
-	json_version(&info->cuda);
-	printf(",\"cuda_native_version\":");
-	json_version(&info->native);
-	printf(",\"device_count\":%d", info->count);
-	/* The raw filter is reported so a truncated list can be explained. */
-	if (info->visibility != NULL) {
-		printf(",\"visibility_filter\":");
-		escaped_string(info->visibility);
-	}
-}
-
-static void
-json_device(const device_info *device)
-{
-	size_t a;
-
-	printf("{\"schema\":\"cuda-native-info/1\",\"kind\":\"device\","
-	    "\"ordinal\":%d,\"name\":", device->ordinal);
-	escaped_string(device->name);
-	printf(",\"uuid\":");
-	escaped_string(device->uuid);
-	printf(",\"total_memory_bytes\":%zu,\"attributes\":{", device->memory);
-	/* Time: O(attributes); Space: O(1). */
-	for (a = 0; a < NATTRIBUTES; a++) {
-		if (a != 0)
-			putchar(',');
-		escaped_string(attribute_specs[a].name);
-		if (device->attribute_supported[a])
-			printf(":%d", device->attributes[a]);
-		else
-			fputs(":null", stdout);
-	}
-	fputs("}}", stdout);
-}
-
-static void
-emit_json(const native_info *info)
-{
-	int i;
-
-	json_common(info, "document");
-	fputs(",\"devices\":[", stdout);
-	for (i = 0; i < info->count; i++) {
-		if (i != 0)
-			putchar(',');
-		json_device(&info->devices[i]);
-	}
-	fputs("]}\n", stdout);
-}
-
-static void
-emit_jsonl(const native_info *info)
-{
-	int i;
-
-	json_common(info, "header");
-	fputs("}\n", stdout);
-	for (i = 0; i < info->count; i++) {
-		json_device(&info->devices[i]);
-		putchar('\n');
-	}
-	printf("{\"schema\":\"cuda-native-info/1\",\"kind\":\"end\","
-	    "\"count\":%d}\n", info->count);
-}
-
-static void
-emit_text(const native_info *info)
-{
-	const char *visibility = info->visibility;
-	int i;
-	size_t a;
-
-	printf("backend %s\n", info->backend);
-	printf("cuda_version %s (%" PRIu32 ", %" PRIu32 ", %" PRIu32 ")\n",
-	    info->cuda.string, info->cuda.major, info->cuda.minor,
-	    info->cuda.patch);
-	printf("cuda_native_version %s (%" PRIu32 ", %" PRIu32 ", %" PRIu32
-	    ")\n", info->native.string, info->native.major, info->native.minor,
-	    info->native.patch);
-	printf("device_count %d\n", info->count);
-	/* The filter names the devices the library was asked to expose, not the
-	 * devices it exposes; it is escaped so no control byte reaches the
-	 * terminal. */
-	if (visibility != NULL) {
-		printf("visibility_filter ");
-		escaped_string(visibility);
-		printf("\n");
-	}
-	if (info->count == 0) {
-		if (visibility != NULL) {
-			printf("no CUDA devices are visible (filtered by "
-			    "CUDA_VISIBLE_DEVICES=");
-			escaped_string(visibility);
-			printf("; see libcuda(3))\n");
-		} else
-			printf("no CUDA devices are visible\n");
-	}
-	for (i = 0; i < info->count; i++) {
-		const device_info *device = &info->devices[i];
-
-		printf("GPU %d\n", device->ordinal);
-		printf("  name %s\n", device->name);
-		printf("  uuid %s\n", device->uuid);
-		printf("  total_memory_bytes %zu\n", device->memory);
-		/* Time: O(attributes); Space: O(1). */
-		for (a = 0; a < NATTRIBUTES; a++)
-			if (device->attribute_supported[a])
-				printf("  %s %d\n", attribute_specs[a].name,
-				    device->attributes[a]);
-			else
-				printf("  %s unsupported\n", attribute_specs[a].name);
-	}
 }
 
 static int
@@ -507,8 +267,9 @@ report_error(enum output_mode mode, CUresult result, const char *detail)
 		if (detail != NULL)
 			fprintf(stderr, "cuda-native-info: %s\n", message);
 		else
-			fprintf(stderr, "cuda-native-info: %s provider: %s: %s\n",
-			    backend, name, message);
+			fprintf(stderr,
+			    "cuda-native-info: %s provider: %s: %s\n", backend,
+			    name, message);
 		if (hint != NULL)
 			fprintf(stderr, "cuda-native-info: %s\n", hint);
 	} else {
@@ -550,23 +311,24 @@ main(int argc, char **argv)
 		return (parsed);
 	signal(SIGPIPE, SIG_IGN);
 	if (mode == MODE_SCHEMA) {
-		fputs(schema_text, stdout);
+		cuda_native_info_emit_schema();
 		return (output_status());
 	}
 	if (validate_environment(input_error, sizeof(input_error)) != 0)
-		return (report_error(mode, CUDA_ERROR_INVALID_VALUE, input_error));
-	result = query(&info);
+		return (report_error(mode, CUDA_ERROR_INVALID_VALUE,
+		    input_error));
+	result = cuda_native_info_query(&info);
 	if (result != CUDA_SUCCESS)
 		return (report_error(mode, result, NULL));
 	switch (mode) {
 	case MODE_TEXT:
-		emit_text(&info);
+		cuda_native_info_emit_text(&info);
 		break;
 	case MODE_JSON:
-		emit_json(&info);
+		cuda_native_info_emit_json(&info);
 		break;
 	case MODE_JSONL:
-		emit_jsonl(&info);
+		cuda_native_info_emit_jsonl(&info);
 		break;
 	case MODE_SCHEMA:
 		break;

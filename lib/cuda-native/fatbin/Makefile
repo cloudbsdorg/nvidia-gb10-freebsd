@@ -1,0 +1,18 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The container of a fat binary and the tools that read and write it.  The
+# tools are built by mksdk.sh, which copies the sources into the tree of
+# the SDK and compiles them there; this Makefile holds the list of the
+# sources, so that the runtime, the SDK tree and the tests agree on what
+# the tools are made of (lib/sources.sh reads it).
+
+# The container of a fat binary: the reader and the writer, the part the
+# runtime links with.
+CONTAINER_SRCS=	cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
+		cnfatbin_writer.c
+SRCS=	${CONTAINER_SRCS} cntool.c nvfatbin.c nvfatbin_args.c \
+		cuda-objdump.c cuda-objdump-elf.c
+
+all:
+	@echo "the sources of the fatbin tools are here; mksdk.sh builds them"

@@ -1,0 +1,252 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The copies and the fills of the memory of a device.  The copies are made
+ * by the CPU, through the mapping the provider made: there is no copy
+ * engine and no work is submitted to the GPU.  A range that runs over the
+ * end of an allocation is an invalid value and copies nothing.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "cuda_internal.h"
+#include "cuda_mem_internal.h"
+
+/* The allocation of the calling thread's context that holds a device
+ * address, in use by the call until cuda_registry_release(): a free of it
+ * waits.  The result is the reason of the failure when there is none. */
+static cuda_allocation *
+allocation_for(CUdeviceptr pointer, CUresult *result)
+{
+	struct CUctx_st *context;
+
+	context = cuda_current_context();
+	if (context == NULL) {
+		*result = CUDA_ERROR_INVALID_CONTEXT;
+		return (NULL);
+	}
+	return (cuda_registry_acquire_at(pointer, context, result));
+}
+
+/* The copy of a range of one allocation into another, or out of one, and
+ * the fill of a range of one allocation.  The range must lie inside the
+ * allocation: a copy that runs over the end of the memory is an invalid
+ * value and copies nothing. */
+static CUresult
+copy_range(cuda_allocation *allocation, uint64_t offset, void *buffer,
+    size_t bytes, int write)
+{
+	const cuda_mem_ops *ops = cuda_mem_backend(allocation->context);
+
+	if (ops == NULL)
+		return (cuda_mem_not_supported(CUDA_MEM_NO_BACKEND_REASON));
+	if (offset > allocation->bytes ||
+	    bytes > allocation->bytes - offset)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (write)
+		return (ops->write(allocation->object, offset, buffer, bytes));
+	return (ops->read(allocation->object, offset, buffer, bytes));
+}
+
+static CUresult
+cuMemcpyHtoD_body(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
+{
+	cuda_allocation *allocation, *host;
+	CUresult result;
+
+	if (srcHost == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (ByteCount == 0)
+		return (CUDA_SUCCESS);
+	/* A registered host buffer is in use as long as the copy runs: it is
+	 * taken first, so a free of it that comes later waits. */
+	host = cuda_registry_acquire_host(srcHost, ByteCount);
+	allocation = allocation_for(dstDevice, &result);
+	if (allocation == NULL) {
+		if (host != NULL)
+			cuda_registry_release(host);
+		return (result);
+	}
+	result = copy_range(allocation, (uint64_t)(dstDevice -
+	    allocation->device_ptr), (void *)(uintptr_t)srcHost, ByteCount, 1);
+	if (host != NULL)
+		cuda_registry_release(host);
+	cuda_registry_release(allocation);
+	return (result);
+}
+
+static CUresult
+cuMemcpyDtoH_body(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
+{
+	cuda_allocation *allocation, *host;
+	CUresult result;
+
+	if (dstHost == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (ByteCount == 0)
+		return (CUDA_SUCCESS);
+	host = cuda_registry_acquire_host(dstHost, ByteCount);
+	allocation = allocation_for(srcDevice, &result);
+	if (allocation == NULL) {
+		if (host != NULL)
+			cuda_registry_release(host);
+		return (result);
+	}
+	result = copy_range(allocation, (uint64_t)(srcDevice -
+	    allocation->device_ptr), dstHost, ByteCount, 0);
+	if (host != NULL)
+		cuda_registry_release(host);
+	cuda_registry_release(allocation);
+	return (result);
+}
+
+static CUresult
+cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice,
+    size_t ByteCount)
+{
+	cuda_allocation *source, *destination;
+	unsigned char *buffer;
+	CUresult result;
+
+	if (ByteCount == 0)
+		return (CUDA_SUCCESS);
+	source = allocation_for(srcDevice, &result);
+	if (source == NULL)
+		return (result);
+	destination = allocation_for(dstDevice, &result);
+	if (destination == NULL) {
+		cuda_registry_release(source);
+		return (result);
+	}
+	buffer = malloc(ByteCount);
+	if (buffer == NULL)
+		result = CUDA_ERROR_OUT_OF_MEMORY;
+	else {
+		result = copy_range(source, (uint64_t)(srcDevice -
+		    source->device_ptr), buffer, ByteCount, 0);
+		if (result == CUDA_SUCCESS)
+			result = copy_range(destination, (uint64_t)(dstDevice -
+			    destination->device_ptr), buffer, ByteCount, 1);
+		free(buffer);
+	}
+	cuda_registry_release(destination);
+	cuda_registry_release(source);
+	return (result);
+}
+
+static CUresult
+cuMemsetD8_body(CUdeviceptr dstDevice, unsigned char ui, size_t N)
+{
+	cuda_allocation *allocation;
+	unsigned char *buffer;
+	CUresult result;
+
+	if (N == 0)
+		return (CUDA_SUCCESS);
+	allocation = allocation_for(dstDevice, &result);
+	if (allocation == NULL)
+		return (result);
+	buffer = malloc(N);
+	if (buffer == NULL) {
+		cuda_registry_release(allocation);
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
+	memset(buffer, ui, N);
+	result = copy_range(allocation, (uint64_t)(dstDevice -
+	    allocation->device_ptr), buffer, N, 1);
+	cuda_registry_release(allocation);
+	free(buffer);
+	return (result);
+}
+
+static CUresult
+cuMemsetD32_body(CUdeviceptr dstDevice, unsigned int ui, size_t N)
+{
+	cuda_allocation *allocation;
+	unsigned int *buffer;
+	size_t bytes, i;
+	CUresult result;
+
+	/* The count is a count of 32-bit elements. */
+	if (N > (size_t)-1 / sizeof(unsigned int))
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (N == 0)
+		return (CUDA_SUCCESS);
+	bytes = N * sizeof(unsigned int);
+	allocation = allocation_for(dstDevice, &result);
+	if (allocation == NULL)
+		return (result);
+	buffer = malloc(bytes);
+	if (buffer == NULL) {
+		cuda_registry_release(allocation);
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
+	for (i = 0; i < N; i++)
+		buffer[i] = ui;
+	result = copy_range(allocation, (uint64_t)(dstDevice -
+	    allocation->device_ptr), (unsigned char *)buffer, bytes, 1);
+	cuda_registry_release(allocation);
+	free(buffer);
+	return (result);
+}
+
+CUresult
+cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cuda_mem_cancel_off();
+	result = cuMemcpyHtoD_body(dstDevice, srcHost, ByteCount);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cuda_mem_cancel_off();
+	result = cuMemcpyDtoH_body(dstHost, srcDevice, ByteCount);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
+{
+	CUresult result;
+	int old;
+
+	old = cuda_mem_cancel_off();
+	result = cuMemcpyDtoD_body(dstDevice, srcDevice, ByteCount);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemsetD8(CUdeviceptr dstDevice, unsigned char ui, size_t N)
+{
+	CUresult result;
+	int old;
+
+	old = cuda_mem_cancel_off();
+	result = cuMemsetD8_body(dstDevice, ui, N);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
+{
+	CUresult result;
+	int old;
+
+	old = cuda_mem_cancel_off();
+	result = cuMemsetD32_body(dstDevice, ui, N);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}

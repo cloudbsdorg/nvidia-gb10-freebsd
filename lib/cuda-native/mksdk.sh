@@ -98,14 +98,16 @@ if [ -e "$OUT" ]; then
 fi
 check_llvm || exit 2
 
+# The sources of the tools: the list the fatbin Makefile holds, read by
+# the helper, so that the tree and the tools agree on what they are made
+# of.
+FATBIN_SRCS=`sh "$HERE/sources.sh" fatbin "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
 for src in sdk/include/cuda.h libdevice/libdevice.ll tools/nvptxas.sh \
-    tools/cuda-native-tool-lib.sh fatbin/cnfatbin.h fatbin/cnfatbin.c \
-    fatbin/cnfatbin_wire.h fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c \
-    fatbin/cnfatbin_writer.c fatbin/cn_names.h fatbin/cntool.h fatbin/cntool.c fatbin/nvfatbin.c \
-    fatbin/nvfatbin_args.h fatbin/nvfatbin_args.c fatbin/cuda-objdump.c \
-    fatbin/cuda-objdump-elf.h fatbin/cuda-objdump-elf.c \
-    libcudart-stub/cudart_stub.c; do
+    tools/cuda-native-tool-lib.sh fatbin/cnfatbin.h \
+    fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
+    fatbin/nvfatbin_args.h fatbin/cuda-objdump-elf.h \
+    libcudart-stub/cudart_stub.c $FATBIN_SRCS; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
 		exit 1
@@ -172,9 +174,7 @@ cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
 # Time: O(sources + total bytes).  Space: O(total bytes).
 BUILD=$NEW/build
 mkdir -p "$BUILD" || exit 1
-for src in fatbin/cnfatbin.c fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c \
-    fatbin/cnfatbin_writer.c fatbin/cntool.c fatbin/nvfatbin.c \
-    fatbin/nvfatbin_args.c fatbin/cuda-objdump.c fatbin/cuda-objdump-elf.c; do
+for src in $FATBIN_SRCS; do
 	base=${src#fatbin/}
 	substitute "$HERE/$src" "$BUILD/$base" || exit 1
 done

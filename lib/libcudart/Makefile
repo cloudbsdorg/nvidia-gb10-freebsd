@@ -10,13 +10,21 @@
 LIB=		cudart-native
 SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		cudart_device.c cudart_error.c cudart_launch.c \
-		cudart_memory.c cudart_register.c cudart_stream.c \
-		cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
-		cnfatbin_writer.c
 # The reader of the fat binary container is the one of the SDK tools.
 CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
 .PATH:		${CNFATBIN}
+# The sources of the container: the list of the fatbin Makefile, read by
+# the helper, so that the runtime and the tools agree on what the
+# container is made of.
+CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
+.if empty(CONTAINER_SRCS)
+.error "the container of a fat binary has no sources: the helper did not answer"
+.endif
+# The sources of the runtime itself.
+RUNTIME_SRCS=	cudart_device.c cudart_error.c cudart_launch.c \
+		cudart_memory.c cudart_register.c cudart_container.c \
+		cudart_launch_config.c cudart_kernel.c cudart_stream.c
+SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS}
 INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
