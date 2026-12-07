@@ -37,7 +37,7 @@
  * Register windows handed to UVM (fault GET/PUT, interrupt registers,
  * doorbells, channel RAM, the GPU time registers) are mapped by RM through
  * os_map_kernel_space(), which on arm64 applies the port's BAR policy
- * (driver/platform/nvidia/gb10/memattr/gb10_memattr.h): Device-nGnRE, as 02 section 6 item 7
+ * (driver/core/memattr/nv_memattr.h): Device-nGnRE, as 02 section 6 item 7
  * requires.  Nothing here maps registers itself.
  */
 

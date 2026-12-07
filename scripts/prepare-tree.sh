@@ -48,8 +48,8 @@
 # applied patch's path (patches/freebsd/<domain>/NN-<what>.diff) and sha256,
 # and after the patches the repo's own src/ additions are copied in and recorded the same way (copy_repo_src
 # below): the arm64 PCIe BAR memory-attribute policy header to
-# TREE/nvidia/gb10_memattr.h, so the patched nvidia_os.c and nvidia_subr.c
-# can #include "gb10_memattr.h" with no Makefile change; the UVM interface
+# TREE/nvidia/nv_memattr.h, so the patched nvidia_os.c and nvidia_subr.c
+# can #include "nv_memattr.h" with no Makefile change; the UVM interface
 # glue (driver/core/uvm-interface) and the three MIT interface headers it needs from the
 # open RM core checkout, all to TREE/nvidia/; and
 # driver/core/pageimport/gb10_pageimport.h (the
@@ -148,7 +148,7 @@ apply_patches() {
 
 # copy_repo_src - copy the repo's own source additions into TREE and record
 # each in the manifest temp file that finalize_marker folds into .prepared.
-# The arm64 BAR memory-attribute policy header (driver/platform/nvidia/gb10/memattr) and the
+# The arm64 BAR memory-attribute policy header (driver/core/memattr) and the
 # UVM interface of the OS layer (driver/core/uvm-interface, built into nvidia.ko through
 # patches/freebsd/core/01-os-layer.diff) go to TREE/nvidia/ beside the sources that
 # include them. The UVM glue also needs three of the open RM core's own
@@ -165,7 +165,7 @@ apply_patches() {
 copy_repo_src() {
 	_ogkm=$WORK/sources/open-gpu-kernel-modules-580.178.04
 	mkdir -p "$TREE/nvidia"
-	for _f in driver/platform/nvidia/gb10/memattr/gb10_memattr.h \
+	for _f in driver/core/memattr/nv_memattr.h driver/platform/ampere/altra/altra_mcfg.h \
 	    driver/core/uvm-interface/nv-uvm-interface.h driver/core/uvm-interface/nv-uvm-interface.c \
 	    driver/core/client-owner/nv_client_owner.h driver/core/client-owner/nvco_glue.h \
 	    driver/core/archfloor/nv_arch_floor.h driver/core/archfloor/nv_arch_floor.c \

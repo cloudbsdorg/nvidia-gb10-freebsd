@@ -440,7 +440,7 @@ from the ACPI MCFG table and reports the decision in `hw.nvidia.altra_device_wc_
 On x86 NVIDIA's driver picks a PAT type for each mapping, and the BAR's MTRR keeps register
 pages uncached whatever the driver asks for. arm64 has no MTRRs: the attribute in the page
 table is the only one, so a wrong choice reaches the hardware. The policy for a physical range
-lives in [`driver/platform/nvidia/gb10/memattr/gb10_memattr.h`](driver/platform/nvidia/gb10/memattr/gb10_memattr.h). Both mapping
+lives in [`driver/core/memattr/nv_memattr.h`](driver/core/memattr/nv_memattr.h). Both mapping
 paths in `nvidia.ko` use it: kernel mappings (`os_map_kernel_space`) and the device mappings
 that user clients `mmap` (`nvidia_mmap_dev_single`).
 
@@ -1031,7 +1031,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `patches/ogkm/` | patches to the open-gpu-kernel-modules build for FreeBSD aarch64 |
 | `kernel-patches/` | patches to the FreeBSD kernel itself (the platform quirk registry and the Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
 | `driver/platform/nvidia/gb10/stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
-| `driver/platform/nvidia/gb10/memattr/` | the memory-type policy for kernel mappings on arm64 |
+| `driver/core/memattr/` | the memory-type policy for kernel mappings on arm64 |
 | `driver/core/linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
 | `driver/platform/nvidia/gb10/smmu/` | `gb10smmu.ko`, the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
 | `rc.d/nvidia_linux` | loads the providers when the Linuxulator is configured |

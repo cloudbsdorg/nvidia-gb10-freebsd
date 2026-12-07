@@ -436,7 +436,7 @@ overflow cases are checked before any allocation or wiring (`tests/pageimport_te
   which rewrites the direct-map alias with cache maintenance. This import creates no new CPU mapping, so
   there is no live aliasing today. **Any future CPU mapping of imported pages (by NVKMS or the
   RM) must take the exporter's attribute from the page (`md.pv_memattr`), not
-  `gb10_ram_memattr()`:** the policy would give a cacheable alias of a non-cacheable page, a
+  `nv_memattr_ram()`:** the policy would give a cacheable alias of a non-cacheable page, a
   mismatched-attribute alias on arm64. Do not add such a mapping without that.
 * **Mixing module generations** is refused by kldload (nvidia_modeset version, and nvidia-drm's undefined
   symbols against an older nvidia.ko without `nv_import_pages`) and by the table's layout tag (7.2, item 8).
