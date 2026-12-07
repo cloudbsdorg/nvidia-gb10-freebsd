@@ -168,6 +168,22 @@ pins_problems() {
 	printf '%s\n' "$_a" | tr '\n' ' ' | tr -s ' ' | grep -Fq 'return nv_drm_seat_probe_refuses(nvKms, cmd, conn.count_modes, nv_drm_cbsd_file_is_master(file_priv));' || echo "the probe gate does not use count_modes and the master state"
 	[ "$(printf '%s\n' "$_a" | grep -c 'refused = ')" -eq 2 ] || echo "the RMFB gate sets its verdict anywhere but in the loop"
 	printf '%s\n' "$_a" | tr '\n' ' ' | tr -s ' ' | grep -Fq 'for (i = 0; i < fb->format->num_planes; i++) { if (fb->obj[i] != NULL && nv_drm_seat_scanout_refuses( nvKms, to_nv_gem_object(fb->obj[i])->cbsdScanout)) { refused = true; } } drm_framebuffer_put(fb); return refused;' || echo "the RMFB gate does not look at every plane object and drop its reference"
+	# every ioctl entry of the file operations meets the gated preamble, 64-bit and 32-bit
+	_fops=$(pin_strip "$1/nvidia-drm-drv.c" | awk '/^static const struct file_operations nv_drm_fops = \{/ { on = 1 } on { print } on && /^\};/ { exit }' | tr '\n' ' ' | tr -s ' ')
+	case $_fops in *'.unlocked_ioctl = nv_drm_ioctl,'*) ;; *) echo "nv_drm_fops: unlocked_ioctl is not nv_drm_ioctl" ;; esac
+	case $_fops in *'#if defined(CONFIG_COMPAT) .compat_ioctl = nv_drm_compat_ioctl, #endif'*) ;; *) echo "nv_drm_fops: compat_ioctl is not nv_drm_compat_ioctl under CONFIG_COMPAT" ;; esac
+	case $_fops in *'= drm_ioctl'*|*'= drm_compat_ioctl'*) echo "nv_drm_fops: an entry reaches the DRM core without the preamble" ;; esac
+	_cw=$(fn_body "$1/nvidia-drm-drv.c" "static long nv_drm_compat_ioctl(")
+	_cp=$(line_of "$_cw" "if (nv_drm_seat_refuses(nvKms, cmd)) {")
+	_ca=$(line_of "$_cw" "if (nv_drm_cbsd_argument_refuses(dev, file_priv, cmd, arg)) {")
+	_ck=$(line_of "$_cw" "nv_drm_cbsd_take_display(dev, file_priv, cmd);")
+	_cd=$(line_of "$_cw" "return drm_compat_ioctl(filp, cmd, arg);")
+	if [ -z "$_cw" ]; then echo "there is no nv_drm_compat_ioctl"
+	elif [ -z "$_cp" ] || [ -z "$_ca" ] || [ -z "$_ck" ] || [ -z "$_cd" ]; then echo "nv_drm_compat_ioctl lacks a step of the gated preamble"
+	elif [ "$_cp" -ge "$_ca" ] || [ "$_ca" -ge "$_ck" ] || [ "$_ck" -ge "$_cd" ]; then echo "nv_drm_compat_ioctl runs the preamble out of order"
+	fi
+	printf '%s\n' "$_cw" | tr '\n' ' ' | tr -s ' ' | grep -Fq 'if (nv_drm_seat_refuses(nvKms, cmd)) { return -EPERM; }' || echo "nv_drm_compat_ioctl does not refuse a gated command with -EPERM"
+	[ "$(pin_strip "$1/nvidia-drm-drv.c" | grep -c '[^_a-z]drm_compat_ioctl(')" -eq 1 ] || echo "drm_compat_ioctl is called from more than the compat wrapper"
 	# the two export ioctls
 	_b=$(fn_body "$1/nvidia-drm-gem-nvkms-memory.c" "int nv_drm_gem_export_nvkms_memory_ioctl(")
 	_g=$(line_of "$_b" "if (nv_drm_seat_scanout_refuses(nvKms, nv_nvkms_memory->base.cbsdScanout)) {")
@@ -229,6 +245,14 @@ pmutant "the NVKMS memory export has no gate" nvidia-drm-gem-nvkms-memory.c 's/ 
 pmutant "the NVKMS memory export refuses with EINVAL" nvidia-drm-gem-nvkms-memory.c 's/(nv_nvkms_memory->base\.cbsdScanout\)\) \{\n        ret = )-EPERM;/$1-EINVAL;/'
 pmutant "the DMA-BUF memory export has no gate" nvidia-drm-gem-dma-buf.c 's/    if \(nv_drm_seat_scanout_refuses\(nvKms, nv_dma_buf->base\.cbsdScanout\)\) \{\n        ret = -EPERM;\n        goto done;\n    \}\n\n//'
 pmutant "the DMA-BUF memory export asks about nothing it looked up" nvidia-drm-gem-dma-buf.c 's/nv_dma_buf->base\.cbsdScanout/0/'
+
+pmutant "the compat entry is the stock one" nvidia-drm-drv.c 's/\.compat_ioctl   = nv_drm_compat_ioctl,/.compat_ioctl   = drm_compat_ioctl,/'
+pmutant "the compat wrapper is removed" nvidia-drm-drv.c 's/#if defined\(CONFIG_COMPAT\)\n\/\*\n \* CloudBSD \(Track #2375\): the 32-bit entry.*?\n#endif\n\n//s; s/nv_drm_compat_ioctl,/drm_compat_ioctl,/'
+pmutant "the compat wrapper does not take the display" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    nv_drm_cbsd_take_display\(dev, file_priv, cmd\);\n/$1/s'
+pmutant "the compat wrapper skips the argument gate" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    if \(nv_drm_cbsd_argument_refuses\(dev, file_priv, cmd, arg\)\) \{\n        return -EPERM;\n    \}\n/$1/s'
+pmutant "the compat wrapper skips the table gate" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?)    if \(nv_drm_seat_refuses\(nvKms, cmd\)\) \{\n        return -EPERM;\n    \}\n/$1/s'
+pmutant "the compat wrapper takes the display before the gates" nvidia-drm-drv.c 's/(static long nv_drm_compat_ioctl.*?\n)(    if \(nv_drm_seat_refuses)/$1    nv_drm_cbsd_take_display(dev, file_priv, cmd);\n$2/s'
+pmutant "the unlocked entry is the stock one" nvidia-drm-drv.c 's/\.unlocked_ioctl = nv_drm_ioctl,/.unlocked_ioctl = drm_ioctl,/'
 
 pmutant "the GEM open hook lets a marked buffer through" nvidia-drm-gem.c 's/(to_nv_gem_object\(gem\)->cbsdScanout\)\) \{\n        return )-EPERM;/${1}0;/'
 pmutant "the GEM open hook is not installed" nvidia-drm-gem.c 's/#if defined\(NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN\)\n    \.open = nv_drm_gem_cbsd_open,\n#endif\n//'

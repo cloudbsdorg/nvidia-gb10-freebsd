@@ -1,12 +1,9 @@
 --- nvidia-drm/nvidia-drm-drv.c.orig
 +++ nvidia-drm/nvidia-drm-drv.c
-@@ -1827,6 +1827,61 @@
- #else
-     mutex_unlock(&dev->mode_config.mutex);
- #endif
-+}
-+
-+/*
+@@ -1830,6 +1830,61 @@
+ }
+ 
+ /*
 + * CloudBSD (Track #2375): two requests the seat gates by what they carry.
 + *
 + * GETCONNECTOR with count_modes zero, from the DRM master, is a forced probe
@@ -59,9 +56,12 @@
 +    }
 +
 +    return false;
- }
- 
- /*
++}
++
++/*
+  * Wrapper around drm_ioctl to hook in to upstream ioctl.
+  *
+  * Currently used to add additional handling to REVOKE_LEASE.
 @@ -1853,6 +1908,11 @@
          return -EPERM;
      }
@@ -74,7 +74,54 @@
      /* The seat allowed it: a master that changes the display takes it. */
      nv_drm_cbsd_take_display(dev, file_priv, cmd);
  
-@@ -2051,7 +2111,7 @@
+@@ -1876,6 +1936,37 @@
+     return retcode;
+ }
+ 
++#if defined(CONFIG_COMPAT)
++/*
++ * CloudBSD (Track #2375): the 32-bit entry.  The LinuxKPI calls compat_ioctl
++ * for a 32-bit process, and drm_compat_ioctl() goes straight to the core: it
++ * must meet the same seat gates and take the display the same way, or a
++ * caller the seat refuses would skip every gate and a granted 32-bit master
++ * would never take the display.  The command numbers match by group and
++ * number, so the gate table serves both.
++ */
++static long nv_drm_compat_ioctl(struct file *filp, unsigned int cmd,
++                                unsigned long arg)
++{
++    struct drm_file *file_priv = filp->private_data;
++    struct drm_device *dev = file_priv->minor->dev;
++
++    if (nv_drm_seat_refuses(nvKms, cmd)) {
++        return -EPERM;
++    }
++
++    /* Requests the seat gates by what they carry (a forced probe, RMFB). */
++    if (nv_drm_cbsd_argument_refuses(dev, file_priv, cmd, arg)) {
++        return -EPERM;
++    }
++
++    /* The seat allowed it: a master that changes the display takes it. */
++    nv_drm_cbsd_take_display(dev, file_priv, cmd);
++
++    return drm_compat_ioctl(filp, cmd, arg);
++}
++#endif
++
+ static int nv_drm_load_noop(struct drm_device *dev, unsigned long flags)
+ {
+     return 0;
+@@ -1888,7 +1979,7 @@
+     .release        = drm_release,
+     .unlocked_ioctl = nv_drm_ioctl,
+ #if defined(CONFIG_COMPAT)
+-    .compat_ioctl   = drm_compat_ioctl,
++    .compat_ioctl   = nv_drm_compat_ioctl,
+ #endif
+ 
+     .mmap           = nv_drm_mmap,
+@@ -2051,7 +2142,7 @@
  #endif
  
  #if defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
