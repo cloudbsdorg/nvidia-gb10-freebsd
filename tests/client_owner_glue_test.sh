@@ -25,7 +25,11 @@ mkdir -p "${TMPDIR:-$REPO/tmp}"
 T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/client-owner-glue.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
 . "$TESTSDIR/pins_lib.sh"
-PATCH=$REPO/patches/patch-zz-nvidia_client_owner_subr.c
+. "$REPO/tests/patch_lib.sh"
+# the part of the owner diff for nvidia_subr.c: the pins are about that file
+PATCH=$T/owner-subr.diff
+patch_section "$REPO/patches/freebsd/owner/01-client-owner.diff" nvidia/nvidia_subr.c > "$PATCH" ||
+    { echo "FAIL the owner diff has no part for nvidia/nvidia_subr.c"; exit 1; }
 rc=0
 
 # the added text of the patch (leading + removed)

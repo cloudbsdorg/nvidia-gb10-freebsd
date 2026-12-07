@@ -85,8 +85,10 @@ stage() {
 	rm -rf "$_d"
 	mkdir -p "$_d/os/nvidia-modeset" "$_d/core/src/nvidia-modeset/src"
 	cp "$TARBALLSRC/nvidia-modeset-freebsd.c" "$_d/os/nvidia-modeset/nvidia-modeset-freebsd.c"
-	patch -d "$_d/os" -p0 -E -s -F0 \
-	    -i "$REPO/patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c" ||
+	. "$REPO/tests/patch_lib.sh"
+	PATCH_FUZZ=0 apply_sections \
+	    "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" "$_d/os" \
+	    nvidia-modeset/nvidia-modeset-freebsd.c ||
 	    { echo "FAIL the OS layer patch does not apply"; exit 1; }
 	[ -f "$DISPLAY_WRITE_PATCH" ] ||
 	    { echo "FAIL the patch $DISPLAY_WRITE_PATCH is missing"; exit 1; }
@@ -412,7 +414,9 @@ if [ -f "$HOST/run.sh" ] && [ -f "$HOST/display_write_probe.c" ]; then
 	# the probe builds against the patched headers with every warning an error
 	mkdir -p "$T/hostinc"
 	cp "$TARBALLSRC/nvkms-ioctl.h" "$T/hostinc/nvkms-ioctl.h"
-	patch -d "$T/hostinc" -s -i "$REPO/patches/patch-nvidia-modeset_nvkms-ioctl.h" ||
+	. "$REPO/tests/patch_lib.sh"
+	patch_section "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" \
+	    nvidia-modeset/nvkms-ioctl.h | patch -d "$T/hostinc" -s ||
 	    bad "the seat ioctl header patch does not apply"
 	if cc -Wall -Wextra -Werror -I "$T/hostinc" \
 	    -I "$OGKMSRC/src/nvidia-modeset/interface" \

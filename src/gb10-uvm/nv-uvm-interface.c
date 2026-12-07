@@ -4,7 +4,7 @@
  *
  * nv-uvm-interface.c - the UVM interface of NVIDIA's FreeBSD kernel glue
  * (uvm-spec r1, 02-rm-interface.md section 6).  nvidia.ko exports every
- * nvUvmInterface* function defined here (patches/patch-nvidia_Makefile,
+ * nvUvmInterface* function defined here (patches/freebsd/core/01-os-layer.diff,
  * EXPORT_SYMS) and nvidia-uvm.ko links against them.
  *
  * Three kinds of function live here:

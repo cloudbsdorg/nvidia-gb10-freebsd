@@ -180,12 +180,16 @@ make_tree() {
 	for _f in $OSMEM $KAPIC; do cp "$OGKMSRC/$_f" "$_d/ogkm/$_f" || return 1; done
 	[ "$2" -eq 1 ] || return 0
 	cp "$repo/src/gb10-pageimport/gb10_pageimport_os.c" "$_d/nvidia/gb10_pageimport_os.c" || return 1
-	for _p in patch-nvidia-drm_nvidia-drm-gem-dma-buf.c patch-nvidia-drm_nvidia-drm-gem-dma-buf.h \
-	    patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c patch-nvidia-drm_nvidia-drm-drv.c patch-nvidia-drm_nvidia-drm-drv_prime.c \
-	    patch-nvidia_nvidia_subr.c patch-nvidia_nvidia_subr_prime.c patch-nvidia_nvidia_os.c patch-nvidia_Makefile; do
-		[ -f "$repo/patches/$_p" ] || { echo "missing patches/$_p"; return 1; }
-		patch -d "$_d" -p0 -E -s -i "$repo/patches/$_p" || { echo "patches/$_p does not apply"; return 1; }
-	done
+	. "$repo/tests/patch_lib.sh"
+	_fb=$repo/patches/freebsd
+	# the three diffs of the series that carry these files, in series order
+	# (each applied to the files this tree holds)
+	apply_sections "$_fb/display/03-drm-os-layer.diff" "$_d" $DMABUF $DMABUFH $LKPI $DRV ||
+		{ echo "patches/freebsd/display/03-drm-os-layer.diff does not apply"; return 1; }
+	apply_sections "$_fb/core/01-os-layer.diff" "$_d" $SUBR $OSC $MKF ||
+		{ echo "patches/freebsd/core/01-os-layer.diff does not apply"; return 1; }
+	apply_sections "$_fb/prime/01-page-import.diff" "$_d" $SUBR ||
+		{ echo "patches/freebsd/prime/01-page-import.diff does not apply"; return 1; }
 	for _p in patch-src_nvidia_arch_nvalloc_unix_src_osmemdesc.c patch-src_nvidia-modeset_kapi_src_nvkms-kapi.c; do
 		[ -f "$repo/patches/ogkm/$_p" ] || { echo "missing patches/ogkm/$_p"; return 1; }
 		patch -d "$_d/ogkm" -p0 -E -s -i "$repo/patches/ogkm/$_p" || { echo "patches/ogkm/$_p does not apply"; return 1; }
@@ -629,8 +633,10 @@ CORE_PP_END
 		[ "$_rc" -eq 0 ] || { echo "D6: cannot read $_f for trigraphs (diff failed)"; return; }
 		[ -z "$_tri" ] || { echo "D6: $_f holds a trigraph ($_tri)"; return; }
 	done
-	set -- "$repo"/patches/patch-*
-	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/patch-* matched nothing)"; return; }
+	. "$repo/tests/patch_lib.sh"
+	set --
+	for _e in $(series_list "$repo/patches/freebsd"); do set -- "$@" "$repo/patches/freebsd/$_e"; done
+	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/freebsd/series names nothing)"; return; }
 	_pl=$(cat "$@" | grep '^+')
 	set -- "$repo"/patches/ogkm/patch-*
 	[ -f "$1" ] || { echo "D6: no patch files to read for trigraphs (patches/ogkm/patch-* matched nothing)"; return; }

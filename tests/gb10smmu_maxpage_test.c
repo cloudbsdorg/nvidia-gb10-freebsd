@@ -10,7 +10,7 @@
  * PAGE_SIZE to 4 MiB; the sysctl refuses anything else with EINVAL and
  * keeps the value it had.  The code under test is the patch's own check
  * and handler, taken out of
- * patches/patch-zz-zgb10-zzzzmaxpage_nvidia_os.c into
+ * patches/freebsd/memory/06-max-page-size.diff into
  * gb10smmu_maxpage_case.inc beside this file.
  */
 #include <errno.h>

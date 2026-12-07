@@ -17,7 +17,7 @@ Driver version **580.178.04**.
 NVIDIA's sources and binaries are not stored here. The scripts fetch them and check them
 against the pins in [`SOURCES`](SOURCES) (a sha256 for the FreeBSD tarball, a tag and commit
 for open-gpu-kernel-modules). This repository holds the build scripts, our patches to NVIDIA's
-code (`patches/`, unified diffs, so they carry the changed lines and their context), a few
+code (`patches/`, unified diffs in a series, grouped by domain), a few
 small source files of our own, and the tests.
 
 ## Install
@@ -512,7 +512,7 @@ Code compiled against linuxkpi (here `nvidia-drm`) gets Linux's `PAGE_MASK`: lin
 `PAGE_MASK` is `PAGE_SIZE - 1`, the offset within the page. So `addr & PAGE_MASK` is the
 opposite test in the two worlds: a FreeBSD-style alignment check in `nvidia-drm` rejects every
 video-memory window as "not page aligned", so no dumb buffer can be created. The registration
-code tests `start & (PAGE_SIZE - 1)` (`patches/patch-nvidia-drm_nvidia-drm-gem-nvkms-memory.c`),
+code tests `start & (PAGE_SIZE - 1)` (`patches/freebsd/display/03-drm-os-layer.diff`),
 and `tests/drm_fault_index_test.sh` fails if it tests `& PAGE_MASK`. In FreeBSD-only code
 that includes linuxkpi headers, test alignment with `addr & (PAGE_SIZE - 1)`. `nvidia.ko` is
 native FreeBSD code, where `PAGE_MASK` means what FreeBSD says.
@@ -522,7 +522,7 @@ native FreeBSD code, where `PAGE_MASK` means what FreeBSD says.
 A buffer another GPU rendered into (the RX 7600 on amp001, through `amdgpu`) can be imported by
 `nvidia-drm` when it is **system memory**. NVIDIA's unpatched FreeBSD OS layer answers every
 dma-buf import with "not supported" and then `nvidia-drm` hands the KAPI a NULL handle.
-[`patches/patch-nvidia-drm_nvidia-drm-fb.c`](patches/patch-nvidia-drm_nvidia-drm-fb.c) rejects
+[`patches/freebsd/display/03-drm-os-layer.diff`](patches/freebsd/display/03-drm-os-layer.diff) rejects
 that NULL handle with `EINVAL` instead of panicking. The design, the exact failure chain and
 every decision are in [`docs/PRIME-IMPORT.md`](docs/PRIME-IMPORT.md); the sources consulted are
 in [`PROVENANCE.md`](PROVENANCE.md).
@@ -902,7 +902,7 @@ interface that module needs, although the open RM core already contains the impl
 
 - the `nvUvmInterface*` entry points, each a wrapper that allocates an RM stack and calls
   the matching gpu-ops function of the core; `nvidia.ko` exports them
-  (`patches/patch-nvidia_Makefile`, `EXPORT_SYMS`) for `nvidia-uvm.ko` to link against;
+  (`patches/freebsd/core/01-os-layer.diff`, `EXPORT_SYMS`) for `nvidia-uvm.ko` to link against;
 - GPU lookup by UUID (`nvUvmInterfaceRegisterGpu`): opens each attached device so RM knows its
   UUID, keeps the open reference on the match and raises RM's external-kernel-client count;
   returns the PCI `device_t` and the DMA window the OS layer recorded;
@@ -1027,7 +1027,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 |---|---|
 | `SOURCES` | pins for NVIDIA's sources |
 | `scripts/` | fetch, prepare and build steps; `lib.sh` holds the shared helpers; `pd_split.py`, the prefill/decode split client, `bench_compare.py`, the llama-bench comparison tables, and `run-nv-vulkan.sh`, the Vulkan launcher of [`docs/llm.md`](docs/llm.md) |
-| `patches/` | one unified diff per changed file of NVIDIA's FreeBSD OS layer |
+| `patches/freebsd/` | the patch series on NVIDIA's FreeBSD OS layer: `series` lists `<domain>/NN-<what>.diff` in the order they apply; platform-specific diffs sit under `platform/<name>/` |
 | `patches/ogkm/` | patches to the open-gpu-kernel-modules build for FreeBSD aarch64 |
 | `kernel-patches/` | patches to the FreeBSD kernel itself (LinuxKPI write-combining on arm64; Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
 | `src/gb10-stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
@@ -1057,7 +1057,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 is calling, and handles are predictable (`0xC1D00000` is the first client of a boot). So
 `nvidia.ko` records which open `/dev/nvidiactl` file each client was allocated on
 (`src/gb10-client-owner/nv_client_owner.h`, hooked into `nvidia_handle_ioctl` and
-`nvidia_close_ctl` by `patches/patch-zz-nvidia_client_owner_subr.c`) and exports two
+`nvidia_close_ctl` by `patches/freebsd/owner/01-client-owner.diff`) and exports two
 functions for `nvidia-uvm.ko` (the clean-room UVM driver, uvm-bsd):
 
 - `NV_STATUS nvUvmInterfaceClientHold(struct file *fp, NvHandle hClient)`: `NV_OK` only for a
@@ -1096,7 +1096,7 @@ modules go together.
 - Symptom: `kldload` fails ("an error occurred while loading module"), and `dmesg` shows a
   version mismatch or `symbol nvUvmInterfaceClientHold undefined` (or `...ClientRelease`).
 - Cause: the modules are from different builds, or `nvidia.ko` was built without the
-  `patch-zz-nvidia_client_owner_*` patches. An older `nvidia-uvm.ko` (version 1 dependency)
+  `patches/freebsd/owner/01-client-owner.diff` patch. An older `nvidia-uvm.ko` (version 1 dependency)
   refuses the new `nvidia.ko`, and the new one refuses an old `nvidia.ko`.
 - Fix: rebuild `nvidia`, `nvidia-modeset`, `nvidia-drm` and `nvidia-uvm` from one tree made by
   `scripts/prepare-tree.sh` and reload them together.

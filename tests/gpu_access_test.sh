@@ -182,13 +182,24 @@ pmutant fmt-length-not-clamped 's/^\([[:space:]]*\)return (off + slen);$/\1retur
 
 # ---- the pins: the call sites in the patches ----
 
-PATCH_ACCESS=$REPO/patches/patch-zzz-2374-nvidia_gpu_access_subr.c
-PATCH_WIRED=$REPO/patches/patch-zzz-2376-nvidia_gpu_wired_subr.c
-PATCH_DEV=$REPO/patches/patch-zzz-2376-nvidia_gpu_modes_nvidia_dev.c
-PATCH_CTL=$REPO/patches/patch-zzz-2376-nvidia_gpu_modes_nvidia_ctl.c
-PATCH_MODESET=$REPO/patches/patch-zzz-2376-nvidia_gpu_modes_modeset.c
-PATCH_SYSCTL=$REPO/patches/patch-zzz-2376-nvidia_gpu_access_sysctl.c
-PATCH_MAKEFILE=$REPO/patches/patch-zzz-2376-nvidia_gpu_access_Makefile
+# Two diffs hold the patches for six files; each pin reads the part of its
+# diff for the file it is about (a part that is not there is a failure), so a
+# pin cannot be satisfied by another file.
+. "$REPO/tests/patch_lib.sh"
+ACCESS_DIFF=$REPO/patches/freebsd/access/01-gpu-access-check.diff
+MODES_DIFF=$REPO/patches/freebsd/access/02-node-modes.diff
+WIRED_DIFF=$REPO/patches/freebsd/memory/07-wired-accounting.diff
+section() {	# section <var> <diff> <path> <file>
+	if patch_section "$2" "$3" > "$T/$4" 2> "$T/$4.err"; then eval "$1=\$T/$4"
+	else eval "$1=\$T/missing-$4"; echo "FAIL $(cat "$T/$4.err")"; rc=1; fi
+}
+section PATCH_ACCESS "$ACCESS_DIFF" nvidia/nvidia_subr.c access-subr.diff
+section PATCH_WIRED "$WIRED_DIFF" nvidia/nvidia_subr.c wired-subr.diff
+section PATCH_DEV "$MODES_DIFF" nvidia/nvidia_dev.c modes-dev.diff
+section PATCH_CTL "$MODES_DIFF" nvidia/nvidia_ctl.c modes-ctl.diff
+section PATCH_MODESET "$MODES_DIFF" nvidia-modeset/nvidia-modeset-freebsd.c modes-modeset.diff
+section PATCH_SYSCTL "$ACCESS_DIFF" nvidia/nvidia_sysctl.c access-sysctl.diff
+section PATCH_MAKEFILE "$ACCESS_DIFF" nvidia/Makefile access-makefile.diff
 
 # the added text of a patch (the leading + removed)
 added() { awk '/^\+/ && !/^\+\+\+/ { print substr($0, 2) }' "$1"; }
@@ -299,7 +310,9 @@ if [ -n "$NVSRC" ] && [ -d "$NVSRC" ]; then
 	TT=$(mktemp -d "$T/tree.XXXXXXXX")
 	cp -R "$NVSRC" "$TT/src"
 	ok=1
-	for p in "$REPO"/patches/patch-*; do
+	. "$REPO/tests/patch_lib.sh"
+	for e in $(series_list "$REPO/patches/freebsd"); do
+		p=$REPO/patches/freebsd/$e
 		if ! patch -d "$TT/src" -p0 -E -s -i "$p"; then
 			echo "FAIL the patch does not apply: $p"
 			ok=0

@@ -52,7 +52,7 @@ Checked in this repository:
 
 1. `devd/nvidia_gb10.conf`: on any `vgapci` attach with vendor 0x10de, run
    `kldload -n nvidia-drm` (when `nvidia_gb10_autoload=YES`). It looks at the vendor only.
-2. `patches/patch-zz-nvidia_fw_depend_pci.c` (Track #2417): `nvidia.ko` has
+2. `patches/freebsd/lifecycle/01-firmware-depend.diff` (Track #2417): `nvidia.ko` has
    `MODULE_DEPEND(nvidia, nvidia_gsp_ga10x_fw_fw, ...)` and, on amd64,
    `MODULE_DEPEND(nvidia, nvidia_gsp_tu10x_fw_fw, ...)`. Both firmware modules load whenever
    `nvidia.ko` loads, for every card, including cards that need only one or none.
@@ -1117,7 +1117,7 @@ Paths:
   `kld_list="nvidia-drm"` with `nvidia` loaded and no firmware gives a plan of only the firmware
   module.
 
-Removal of the `MODULE_DEPEND` is one change in `patches/patch-zz-nvidia_fw_depend_pci.c` (the
+Removal of the `MODULE_DEPEND` is one change in `patches/freebsd/lifecycle/01-firmware-depend.diff` (the
 patch's body shrinks to the log message on missing firmware). It lands in the same change set as
 the devd, loader.conf and test changes, never alone. After `make configure` has run, only a
 manual `kldload` loads the driver without its firmware, and that state is the stay-attached,

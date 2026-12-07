@@ -1,0 +1,35 @@
+# The patches on NVIDIA's FreeBSD driver sources (the src/ of the pinned
+# tarball), in the order scripts/prepare-tree.sh applies them (patch -p0 from
+# the top of the extracted tree).  One entry per line, <domain>/NN-<what>.diff
+# relative to this directory; "#" starts a comment.  Every *.diff below this
+# directory must be listed here.  A domain is one kind of behaviour: its
+# patches sit in one directory, numbered in the order they apply; a patch
+# that is specific to one platform lives under platform/<name>/.
+#
+# The order of this file is the contract: a diff is made against the tree the
+# diffs above it leave, so reordering two entries can stop the later one from
+# applying.  The numbers only order the diffs of one domain.
+#
+display/01-nvkms-kapi-header.diff
+display/02-modeset-os-layer.diff
+display/03-drm-os-layer.diff
+display/04-enumerate-gpus.diff
+core/01-os-layer.diff
+prime/01-page-import.diff
+arch/01-arch-floor.diff
+owner/01-client-owner.diff
+lifecycle/01-firmware-depend.diff
+lifecycle/02-init-failure.diff
+bridge/01-linux-bridge.diff
+access/01-gpu-access-check.diff
+access/02-node-modes.diff
+platform/gb10/01-extended-config.diff
+platform/gb10/02-scanout-alias.diff
+platform/gb10/03-scanout-pages.diff
+memory/01-pte-array-index.diff
+memory/02-dma-window-knob.diff
+memory/03-page-size.diff
+memory/04-size-64bit.diff
+memory/05-direct-map.diff
+memory/06-max-page-size.diff
+memory/07-wired-accounting.diff

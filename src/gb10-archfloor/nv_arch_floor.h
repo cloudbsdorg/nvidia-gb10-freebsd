@@ -111,7 +111,7 @@ struct sysctl_oid;
  * whose build carries the image.  That list is the only copy of the fact:
  * the kernel and make preflight both read it from this row, and the
  * MODULE_DEPEND that makes the image's firmware module a dependency of
- * nvidia.ko carries the same condition (patches/patch-zz-nvidia_fw_depend_pci.c).
+ * nvidia.ko carries the same condition (patches/freebsd/lifecycle/01-firmware-depend.diff).
  */
 #define NV_ARCH_FLOOR_FIRMWARE(ROW) \
 	ROW(0x17, 0x0, "GA100", "gsp_tu10x", "amd64")

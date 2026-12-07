@@ -1,0 +1,132 @@
+--- nvidia-modeset/Makefile
++++ nvidia-modeset/Makefile
+@@ -47,6 +47,11 @@
+ SPECTRE_V2_RETPOLINE ?= 1
+ CFLAGS += -DNV_SPECTRE_V2=$(SPECTRE_V2_RETPOLINE)
+ 
++# Track #2363: NVKMS_CORE_LINUX_COMPAT=yes builds the old in-core Linux bridge.
++.if defined(NVKMS_CORE_LINUX_COMPAT) && ${NVKMS_CORE_LINUX_COMPAT} == "yes"
++CFLAGS += -DNVKMS_CORE_LINUX_COMPAT
++.endif
++
+ include ../common/optional-cflags.mk
+ 
+ .include <bsd.kmod.mk>
+--- nvidia-modeset/nvidia-modeset-freebsd.c
++++ nvidia-modeset/nvidia-modeset-freebsd.c
+@@ -56,7 +56,16 @@
+  * makes nvidia-modeset.ko dependent on linux.ko; if you don't need
+  * Linux compatibility, then you can safely unset this flag.
+  */
++
++/*
++ * Track #2363: no Linux code in the native module by default. The NVKMS
++ * Linux ioctl bridge is nvidia_modeset_linux.ko, owned by the Linuxulator.
++ * -DNVKMS_CORE_LINUX_COMPAT (make NVKMS_CORE_LINUX_COMPAT=yes) builds the
++ * old in-core bridge, which makes nvidia-modeset.ko depend on the Linuxulator.
++ */
++#ifdef NVKMS_CORE_LINUX_COMPAT
+ #define NVKMS_SUPPORT_LINUX_COMPAT
++#endif
+ 
+ #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
+   #if defined(NVCPU_X86)
+--- nvidia/Makefile
++++ nvidia/Makefile
+@@ -100,6 +100,19 @@
+ OBJS+=		${RMOBJ}
+ NO_OBJ=		true
+ 
++# Track #2363: the compat provider KPI (nvidia_bridge.h). nvidia_linux.ko, the
++# Linux bridge owned by the Linuxulator, takes these two symbols; arm64
++# modules export only what EXPORT_SYMS names. NV_CORE_LINUX_COMPAT=yes builds
++# the old in-core Linux bridge instead (it makes nvidia.ko depend on the
++# Linuxulator again).
++SRCS+=		nvidia_bridge.c
++.if ${MACHINE_CPUARCH} == "aarch64"
++EXPORT_SYMS+=	nvidia_bridge_register nvidia_bridge_unregister
++.endif
++.if defined(NV_CORE_LINUX_COMPAT) && ${NV_CORE_LINUX_COMPAT} == "yes"
++CFLAGS+=	-DNV_CORE_LINUX_COMPAT
++.endif
++
+ stdarg.h:
+ 	@ln -s machine/stdarg.h stdarg.h
+ 
+--- nvidia/nv-freebsd.h
++++ nvidia/nv-freebsd.h
+@@ -114,7 +114,16 @@
+  * can safely unset this flag.
+  */
+ 
++/*
++ * Track #2363: the core carries no Linux code by default. The Linux ioctl
++ * bridges live in nvidia_linux.ko (and nvidia_modeset_linux.ko), owned by the
++ * Linuxulator, and reach the core only through nvidia_bridge.h. Build with
++ * -DNV_CORE_LINUX_COMPAT (make NV_CORE_LINUX_COMPAT=yes) for the old
++ * in-core bridge, which makes nvidia.ko depend on linux64elf/linux_common.
++ */
++#ifdef NV_CORE_LINUX_COMPAT
+ #define NV_SUPPORT_LINUX_COMPAT
++#endif
+ 
+ /*
+  * Enable/Disable support for ACPI Power Management.
+--- nvidia/nvidia_ctl.c
++++ nvidia/nvidia_ctl.c
+@@ -12,6 +12,7 @@
+ #include "nv.h"
+ #include "nv-chardev-numbers.h"
+ #include "nv-freebsd.h"
++#include "nvidia_bridge.h"
+ 
+ #ifdef NV_SUPPORT_LINUX_COMPAT
+ #include <compat/linux/linux_util.h>
+@@ -199,6 +200,9 @@
+ 
+ #ifdef NV_SUPPORT_LINUX_COMPAT
+ 	linux_device_register_handler(&nvidia_ctl_linux_handler);
++#else
++	nvidia_bridge_cdev_added(nvidia_ctl_cdevsw.d_name,
++	    NV_MAJOR_DEVICE_NUMBER, CDEV_CTL_MINOR);
+ #endif
+     }
+ 
+@@ -225,6 +229,8 @@
+     if (nvidia_count == 0) {
+ #ifdef NV_SUPPORT_LINUX_COMPAT
+         linux_device_unregister_handler(&nvidia_ctl_linux_handler);
++#else
++        nvidia_bridge_cdev_removed(nvidia_ctl_cdevsw.d_name, CDEV_CTL_MINOR);
+ #endif	
+         destroy_dev(nvidia_ctl_cdev);
+     }
+--- nvidia/nvidia_dev.c
++++ nvidia/nvidia_dev.c
+@@ -12,6 +12,7 @@
+ #include "nv.h"
+ #include "nv-chardev-numbers.h"
+ #include "nv-freebsd.h"
++#include "nvidia_bridge.h"
+ 
+ static d_open_t  nvidia_dev_open;
+ static d_ioctl_t nvidia_dev_ioctl;
+@@ -199,6 +200,9 @@
+     nvidia_dev_linux_handler.bsd_device_name = sc->cdev->si_name;
+     nvidia_dev_linux_handler.linux_device_name = sc->cdev->si_name;
+     (void)linux_device_register_handler(&nvidia_dev_linux_handler);
++#else
++    nvidia_bridge_cdev_added(sc->cdev->si_name, NV_MAJOR_DEVICE_NUMBER,
++        device_get_unit(sc->dev));
+ #endif    
+ 
+     return 0;
+@@ -218,6 +222,8 @@
+     };
+ 
+     (void)linux_device_unregister_handler(&nvidia_dev_linux_handler);
++#else
++    nvidia_bridge_cdev_removed(sc->cdev->si_name, device_get_unit(sc->dev));
+ #endif
+ 
+     destroy_dev(sc->cdev);

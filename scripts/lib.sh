@@ -337,6 +337,97 @@ patch_headers_safe() {
 	return 0
 }
 
+# apply_series - apply_series <script> <patchdir> <tree> [<manifest> <prefix>]
+# (implemented by _apply_series_run below, which apply_series wraps):
+# apply the patches named by <patchdir>/series to <tree>, in the order of the
+# series file, with `patch -p0`. The series lists one entry per line,
+# <domain>/NN-<what>.diff relative to <patchdir>; "#" starts a comment and
+# blank lines are ignored. An entry must be a relative path of [A-Za-z0-9._/-]
+# with no .. component, and must be a regular file. Every *.diff below
+# <patchdir> must be in the series: a patch that is not listed would be
+# skipped without a word. A directory without a series file and without any
+# *.diff is a valid, empty series. Each patch goes through patch_headers_safe
+# first. With <manifest>, one line "<prefix>/<entry>  <sha256>" per applied
+# patch is appended to it. On the first failure the entry is named on stderr
+# as "<script>: ..." and 1 is returned; nothing is applied after it.
+# Time:  O(P) patch(1) and sha256(1) runs for P entries, plus one find and one
+#        sort over the directory; each header scan is linear in the patch.
+# Space: O(P) lines in three scratch files under <tree> (.series.list, .have
+#        and .orphans), removed on every way out.
+_apply_series_run() {
+	_as_script=$1
+	_as_dir=$2
+	_as_tree=$3
+	_as_manifest=${4:-}
+	_as_prefix=${5:-}
+	_as_list=$_as_tree/.series.list
+	_as_have=$_as_tree/.series.have
+	if [ ! -d "$_as_dir" ]; then
+		echo "$_as_script: patch directory does not exist: $_as_dir" >&2
+		return 1
+	fi
+	: > "$_as_list"
+	if [ -f "$_as_dir/series" ]; then
+		sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' \
+		    -e '/^$/d' "$_as_dir/series" > "$_as_list"
+	fi
+	# Every entry is a safe relative path to a regular file.
+	while read -r _as_e; do
+		if [ -n "$(printf '%s' "$_as_e" | LC_ALL=C tr -d 'A-Za-z0-9._/-')" ]; then
+			echo "$_as_script: series entry is not one word of [A-Za-z0-9._/-]: $_as_e" >&2
+			return 1
+		fi
+		case /$_as_e/ in
+		//*|*/../*|*/./*)
+			echo "$_as_script: series entry is not a plain relative path: $_as_e" >&2
+			return 1
+			;;
+		esac
+		if [ ! -f "$_as_dir/$_as_e" ]; then
+			echo "$_as_script: series names $_as_e, which is missing from $_as_dir" >&2
+			return 1
+		fi
+	done < "$_as_list"
+	# No entry twice: it would be applied twice.
+	_as_dup=$(LC_ALL=C sort "$_as_list" | LC_ALL=C uniq -d | head -n 1)
+	if [ -n "$_as_dup" ]; then
+		echo "$_as_script: series lists $_as_dup twice" >&2
+		return 1
+	fi
+	# Every *.diff is in the series (compared as sorted sets).
+	(cd "$_as_dir" && find . -type f -name '*.diff' | sed 's|^\./||' | LC_ALL=C sort) > "$_as_have"
+	LC_ALL=C sort "$_as_list" | LC_ALL=C comm -13 - "$_as_have" > "$_as_tree/.series.orphans"
+	if [ -s "$_as_tree/.series.orphans" ]; then
+		echo "$_as_script: not in the series of $_as_dir: $(head -n 1 "$_as_tree/.series.orphans")" >&2
+		return 1
+	fi
+	while read -r _as_e; do
+		if ! patch_headers_safe "$_as_dir/$_as_e"; then
+			echo "$_as_script: refusing patch $_as_e: ---/+++ path is absolute or holds a .. component" >&2
+			return 1
+		fi
+		if ! patch -d "$_as_tree" -p0 -E -s -i "$_as_dir/$_as_e"; then
+			echo "$_as_script: patch failed: $_as_e" >&2
+			return 1
+		fi
+		if [ -n "$_as_manifest" ]; then
+			printf '%s/%s  %s\n' "$_as_prefix" "$_as_e" \
+			    "$(sha256 -q "$_as_dir/$_as_e")" >> "$_as_manifest"
+		fi
+	done < "$_as_list"
+	return 0
+}
+
+# apply_series - the same call as above: run it, then remove the scratch files
+# from <tree> on every way out (one place, not one per failure).
+apply_series() {
+	_apply_series_run "$@"
+	_as_rc=$?
+	# one exit path for the scratch files, whatever the way out was
+	rm -f "$3/.series.list" "$3/.series.have" "$3/.series.orphans"
+	return "$_as_rc"
+}
+
 # safe_build_dir - safe_build_dir <path> <marker-name>: validate a directory
 # a gb10 build script is about to create, reuse or rm -rf and rebuild, using
 # $WORK from the calling script. All checks must pass (fail closed):

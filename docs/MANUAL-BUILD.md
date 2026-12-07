@@ -103,7 +103,7 @@ links `nvidia.ko`. `build-stubs.sh` checks the core against the compiled OS laye
 two passes and links the fail-closed stubs onto the core.
 The modeset commands build NVIDIA's open modeset core from `src/nvidia-modeset` and link
 `nvidia-modeset.ko`. That module calls six symbols in `nvidia.ko`; a kernel module exports a
-symbol only when its Makefile names it in `EXPORT_SYMS`. `patches/patch-nvidia_Makefile` makes
+symbol only when its Makefile names it in `EXPORT_SYMS`. `patches/freebsd/core/01-os-layer.diff` makes
 those exports, and `tests/kmod_symbols_test.sh` checks them.
 
 The `nvidia-drm` command builds NVIDIA's DRM/KMS module against drm-kmod. `DRMKMODDIR` has no

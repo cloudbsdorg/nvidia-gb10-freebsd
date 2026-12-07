@@ -833,7 +833,7 @@ fi
 # and the GB10 asks for it with the tunable.  The driver is installed on
 # every arm64 host, whatever card is in it, so the default must not be
 # the GB10's.
-MAXPAGE=$REPO/patches/patch-zz-zgb10-zzzzmaxpage_nvidia_os.c
+MAXPAGE=$REPO/patches/freebsd/memory/06-max-page-size.diff
 if [ ! -f "$MAXPAGE" ]; then
 	fail "(v) the driver has no patch for the largest page size"
 elif grep -q '^+.*os_max_page_size = 4UL' "$MAXPAGE"; then

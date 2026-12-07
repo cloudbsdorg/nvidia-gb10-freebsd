@@ -1,0 +1,50 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# patch_lib.sh - helpers for the tests that read the patch series.  Source
+# this file; it is not meant to be executed directly.
+#
+# series_list DIR     print the entries of DIR/series, one per line, in
+#                     order (comments and blank lines removed).
+# patch_section DIFF PATH...
+#                     print the part of DIFF that patches each PATH (the
+#                     name after "--- ", relative to the tree the diff is
+#                     applied to).  A diff of the series has one section
+#                     per file.  A path that is not in DIFF is an error
+#                     (status 1, a message on stderr), never an empty output.
+# apply_sections DIFF TREE PATH...
+#                     apply those sections of DIFF to TREE with patch -p0
+#                     (-E, silent); PATCH_FUZZ is the fuzz factor (patch's
+#                     default, 2, when unset; the series wants 0).
+#                     Returns patch's status.
+
+series_list() {
+	sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$1/series"
+}
+
+patch_section() {
+	_ps_d=$1
+	shift
+	for _ps_p in "$@"; do
+		awk -v p="$_ps_p" '/^--- /{ on = ($2 == p); if (on) found = 1 } on { print } END { exit !found }' \
+		    "$_ps_d" || { echo "patch_section: $_ps_p is not in $_ps_d" >&2; return 1; }
+	done
+}
+
+apply_sections() {
+	_as_d=$1
+	_as_t=$2
+	shift 2
+	# the sections go through a file, so that a path that is not in the diff
+	# is an error and not a silently shorter patch
+	_as_f=$(mktemp "${TMPDIR:-.}/apply_sections.XXXXXX") || return 1
+	if ! patch_section "$_as_d" "$@" > "$_as_f"; then
+		rm -f "$_as_f"
+		return 1
+	fi
+	patch -d "$_as_t" -p0 -E -s -F "${PATCH_FUZZ:-2}" -i "$_as_f"
+	_as_rc=$?
+	rm -f "$_as_f"
+	return "$_as_rc"
+}
