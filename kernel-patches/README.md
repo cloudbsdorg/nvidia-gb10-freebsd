@@ -687,4 +687,6 @@ named in the relevant troubleshooting entry above.
   README and the manual page against the patches, and tests `apply.sh` on a scratch tree; run
   by `make test`. `sh tests/kernel_patches_test.sh "$SRC"` also dry-runs the series against
   your tree.
-
+- [`../tests/kernel_patches_platform_test.sh`](../tests/kernel_patches_platform_test.sh): builds
+  and runs the registry tests of the series, on a made-up platform, in userland (it skips without
+  `cc` and the ATF C library).
