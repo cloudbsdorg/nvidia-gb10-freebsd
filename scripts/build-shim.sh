@@ -97,6 +97,12 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
+# The old name of the RACCT knob is refused before anything else is read.
+if [ -n "${GB10_RACCT:-}" ]; then
+	echo "build-shim: GB10_RACCT was renamed NVGA_RACCT; set NVGA_RACCT=yes, no or auto" >&2
+	exit 1
+fi
+
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 SYSDIR=${SYSDIR:-/usr/src/sys}
 
@@ -378,10 +384,6 @@ sysver=$(awk '$1 == "#define" && $2 == "__FreeBSD_version" { print $3; exit }' \
 # NVGA_RACCT is yes, no or auto (the default): auto asks the running kernel,
 # which has the kern.racct.enable sysctl only when RACCT is compiled in.
 # Set it to yes or no to build for a kernel other than the running one.
-if [ -n "${GB10_RACCT:-}" ]; then
-	echo "build-shim: GB10_RACCT was renamed NVGA_RACCT; set NVGA_RACCT=yes, no or auto" >&2
-	exit 1
-fi
 NVGA_RACCT=${NVGA_RACCT:-auto}
 NVGA_RACCT_SRC=$NVGA_RACCT
 case $NVGA_RACCT in

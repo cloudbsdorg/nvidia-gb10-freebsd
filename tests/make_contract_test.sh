@@ -1053,9 +1053,10 @@ fi
 # assertions, and that is a failure, not a skip.  The rule is checked on a
 # planted tree, so the real tests are not touched.
 FK=$S/fake-repo
-mkdir -p "$FK/scripts" "$FK/tests"
+mkdir -p "$FK/scripts" "$FK/tests" "$FK/driver/platform/nvidia/gb10"
 cp "$repo/scripts/make.sh" "$repo/scripts/lib.sh" "$FK/scripts/"
 cp "$repo/SOURCES" "$FK/SOURCES"
+cp "$repo/driver/platform/nvidia/gb10/platform.sh" "$FK/driver/platform/nvidia/gb10/"
 
 # a test that exits 77 and says nothing: a failure, not a skip
 printf '#!/bin/sh\nexit 77\n' > "$FK/tests/zz_quiet_test.sh"

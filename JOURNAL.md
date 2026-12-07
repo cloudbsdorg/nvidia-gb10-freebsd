@@ -1605,3 +1605,15 @@ in the commit messages.
 
 ## 2026-12-07 #2438 F3 step 4: fixture platform test
 - tests/kernel_patches_platform_test.sh: extracts the 101 files the series creates, framework names no platform, the fixture platform (Fixture Board) is its own directory and registers through the real macros, the Makefile of the series makes the three generated includes, every test of tests/sys/platformquirks builds with cc and libprivateatf-c and all 101 cases pass. Skips (77) without them; on the test_skips list.
+
+# JOURNAL - F2 gb10 re-home (#2438, branch agent/2438-f2-gb10-rehome; replayed onto f1fed31, the hashes below are the pre-replay ones)
+
+Resume: read this section bottom-up; baseline suites are in baseline/suites (untracked), scratch in tmp/.
+
+- 095f63c step 1: src/gb10-* -> driver/core/<domain> and driver/platform/nvidia/gb10/{smmu,memattr,stubs,devd}; 23 suites identical by case line.
+- 6600f0a step 2: memattr policy -> driver/core/memattr/nv_memattr.h, Altra match -> driver/platform/ampere/altra/altra_mcfg.h, tests/domain_layout_test.sh.
+- 23f49c4 step 3: pageimport -> nv_pageimport / NVPI_ / nvpi_; GB10_RACCT -> NVGA_RACCT (old name refused).
+- 24a3aa7 step 4: gb10smmu.c and gb10smmu_iort.c split under 500 lines; board facts in gb10smmu_board.[ch]; nm: nothing removed, 33 functions now listed.
+- 0539af0 step 5: nvga_glue.c and nv-uvm-interface.c split into .inc parts in one translation unit; CPD markers carried over (explained in the commit).
+- step 6 (this commit): one registration point per platform: driver/platform/nvidia/gb10/platform.sh, one register_platform line in scripts/make.sh.
+- Left: libnvrm_test.sh once in the background at the end (its baseline hit the 1500 s limit in the mutant stage, rc 124); the F5 README layout table.
