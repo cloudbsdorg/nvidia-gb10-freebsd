@@ -69,6 +69,7 @@ if [ -n "$baseline_file" ]; then
 	_first=$(head -n 1 "$baseline_file")
 	_bm=$(printf '%s' "$_first" | sed -n 's/.*"driver_version_major":\([0-9]*\).*/\1/p')
 	_bd=$(printf '%s' "$_first" | sed -n 's/.*"nvidia_drm_loaded":\([a-z]*\).*/\1/p')
+	[ "$driver_major" != "$DRIVER_MAJOR_UNKNOWN" ] || die "the driver version of this host is unreadable (major $DRIVER_MAJOR_UNKNOWN): an unreadable version cannot show that this host is of the series of the baseline $baseline_file, so nothing is compared"
 	[ "$_bm" = "$driver_major" ] || die "driver major ${_bm:-unknown} (the baseline $baseline_file) is not driver major $driver_major (this host): a baseline compares only inside one driver series"
 	[ "$_bd" = "$drm_loaded" ] || die "nvidia-drm loaded ${_bd:-unknown} (the baseline $baseline_file) is not nvidia-drm loaded $drm_loaded (this host): a baseline compares only with the same nvidia-drm state"
 fi

@@ -108,6 +108,7 @@ TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 # hyphens and underscores; dmesg may put a "[seconds] " timestamp before it); nothing broader counts
 REFUSAL_LOG_PATTERN='^(\[[0-9. ]+\] )?nvidia-modeset: display [a-z0-9 _-]+ refused for uid [0-9]+( through DRM)?: '
 UNKNOWN_VERSION=unknown		# the driver version when no source gives one
+DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
 DRM_FILE=nvidia-drm		# the file name of the DRM module (kldstat -n)
 DRM_MODULE=nvidia_drm		# the name the kernel gives that module (kldstat -m): an underscore, not a hyphen
 SEAT_PRESENT=present		# the driver has the seat policy (hw.nvidiamodeset.seat_granted)

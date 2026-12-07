@@ -16,7 +16,9 @@ The driver must keep behaving as it does today for the session user and for root
 the outcome of such a cell is a regression.  For the ungranted user the one change that is wanted is a
 refusal; any other change is a regression too.  A baseline is comparable only inside one driver series: the two files must be of the same driver major
 (the 600 series has a new memory management system, so 595 and 620 are different worlds) and of the same
-nvidia-drm state, and a file that mixes two of either is refused (exit 2).  A seat policy that appeared is the
+nvidia-drm state, and a file that mixes two of either is refused (exit 2).  A driver version that could not be read is major 0: an
+unreadable one cannot show one series and is refused, on either side, and so is a baseline made only of error cells (it records no
+behavior).  A seat policy that appeared is the
 point of the comparison and is printed.
 A cell is:
   same             the outcome is the baseline's
@@ -45,7 +47,8 @@ STATE_NEW, STATE_DROPPED, STATE_MISSING = "new", "dropped", "missing"
 STATES = (STATE_SAME, STATE_EXPECTED_CHANGE, STATE_REGRESSION, STATE_NEW, STATE_DROPPED, STATE_MISSING)
 VERDICT_PASS, VERDICT_FAIL, VERDICT_INCOMPLETE = "pass", "fail", "incomplete"
 IDENTITY_UNGRANTED = "ungranted"
-OUTCOME_REFUSED, OUTCOME_MISSING = "refused", "missing"
+OUTCOME_REFUSED, OUTCOME_MISSING, OUTCOME_ERROR = "refused", "missing", "error"
+DRIVER_MAJOR_UNKNOWN = 0  # run.sh records major 0 when no source gave the driver version
 NO_OUTCOME = "-"
 NAME_WIDTH = 18
 CELL_WIDTH = 22
@@ -71,12 +74,21 @@ def series_of(summary, cells, name):
         raise summary.InputError("%s mixes driver majors %s: a baseline is of one driver series" % (name, " and ".join(map(str, majors))))
     if len(states) > 1:
         raise summary.InputError("%s mixes nvidia-drm states: a baseline is of one nvidia-drm state" % name)
+    if majors[0] == DRIVER_MAJOR_UNKNOWN:
+        raise summary.InputError("the driver version of %s is unreadable (major %d): an unreadable version cannot show that two runs are of one series, so nothing is compared" % (name, DRIVER_MAJOR_UNKNOWN))
     first = next(iter(cells.values()))
     return majors[0], states[0], first["driver_version"], first["seat_policy"]
 
 
+def check_baseline_usable(summary, golden, name):
+    """InputError when the baseline holds no behavior: every cell an error (a run that never ran anything)."""
+    if all(r["outcome"] == OUTCOME_ERROR for r in golden.values()):
+        raise summary.InputError("%s holds only error cells: it records no behavior, so it is not a baseline" % name)
+
+
 def check_series(summary, golden, run, paths):
     """The text lines that say which series was compared; InputError when the two are not comparable."""
+    check_baseline_usable(summary, golden, paths[0])
     gm, gd, gv, gs = series_of(summary, golden, paths[0])
     rm, rd, rv, rs = series_of(summary, run, paths[1])
     if gm != rm:
