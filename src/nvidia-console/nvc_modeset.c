@@ -126,37 +126,52 @@ nvc_build_config(struct nvc_gpu *gpu,
 int
 nvc_modeset_commit(struct nvc_gpu *gpu)
 {
-	struct NvKmsKapiRequestedModeSetConfig config;
+	struct NvKmsKapiRequestedModeSetConfig *config;
 	struct NvKmsKapiModeSetReplyConfig reply;
 
 	if (nvc_configured_count(gpu) == 0)
 		return (0);
-	nvc_build_config(gpu, &config, 1);
+	/*
+	 * The mode-set request is kilobytes: it lives on the heap, not in
+	 * a stack frame.  malloc() with M_WAITOK does not fail.
+	 */
+	config = malloc(sizeof(*config), M_NVIDIA_CONSOLE, M_WAITOK | M_ZERO);
+	nvc_build_config(gpu, config, 1);
 	memset(&reply, 0, sizeof(reply));
-	if (nvc_kapi.applyModeSetConfig(gpu->device, &config, &reply,
-	    NV_TRUE) != NV_TRUE)
+	if (nvc_kapi.applyModeSetConfig(gpu->device, config, &reply,
+	    NV_TRUE) != NV_TRUE) {
+		free(config, M_NVIDIA_CONSOLE);
 		return (EINVAL);
+	}
+	free(config, M_NVIDIA_CONSOLE);
 	return (0);
 }
 
 int
 nvc_modeset_validate(struct nvc_gpu *gpu)
 {
-	struct NvKmsKapiRequestedModeSetConfig config;
+	struct NvKmsKapiRequestedModeSetConfig *config;
 	struct NvKmsKapiModeSetReplyConfig reply;
 	struct nvc_head *output;
 	unsigned int head, last;
 	int found;
 
+	if (nvc_configured_count(gpu) == 0)
+		return (ENOENT);
+	/*
+	 * The mode-set request is kilobytes: it lives on the heap, not in
+	 * a stack frame.  malloc() with M_WAITOK does not fail.
+	 */
+	config = malloc(sizeof(*config), M_NVIDIA_CONSOLE, M_WAITOK | M_ZERO);
 	/* Time: O(heads per GPU squared), bounded by four. Space: O(1). */
 	for (;;) {
-		if (nvc_configured_count(gpu) == 0)
-			return (ENOENT);
-		nvc_build_config(gpu, &config, 1);
+		nvc_build_config(gpu, config, 1);
 		memset(&reply, 0, sizeof(reply));
-		if (nvc_kapi.applyModeSetConfig(gpu->device, &config, &reply,
-		    NV_FALSE) == NV_TRUE)
+		if (nvc_kapi.applyModeSetConfig(gpu->device, config, &reply,
+		    NV_FALSE) == NV_TRUE) {
+			free(config, M_NVIDIA_CONSOLE);
 			return (0);
+		}
 		found = 0;
 		last = 0;
 		/* Time: O(heads per GPU). Space: O(1). */
@@ -169,30 +184,47 @@ nvc_modeset_validate(struct nvc_gpu *gpu)
 				found = 1;
 			}
 		}
-		if (!found)
+		if (!found) {
+			free(config, M_NVIDIA_CONSOLE);
 			return (ENOENT);
+		}
 		output = &gpu->heads[last];
 		printf("nvidia_console: dropping %s on head %u after validation failure\n",
 		    output->connector, last);
 		output->configured = 0;
 		nvc_head_release(gpu, last);
+		/*
+		 * The count check that used to open this loop sits here now:
+		 * a head was just dropped, and the loop runs again only
+		 * when a head is still configured.
+		 */
+		if (nvc_configured_count(gpu) == 0) {
+			free(config, M_NVIDIA_CONSOLE);
+			return (ENOENT);
+		}
 	}
 }
 
 int
 nvc_modeset_off(struct nvc_gpu *gpu)
 {
-	struct NvKmsKapiRequestedModeSetConfig config;
+	struct NvKmsKapiRequestedModeSetConfig *config;
 	struct NvKmsKapiModeSetReplyConfig reply;
 	unsigned int head;
 	int error;
 
 	if (nvc_configured_count(gpu) == 0)
 		return (0);
-	nvc_build_config(gpu, &config, 0);
+	/*
+	 * The mode-set request is kilobytes: it lives on the heap, not in
+	 * a stack frame.  malloc() with M_WAITOK does not fail.
+	 */
+	config = malloc(sizeof(*config), M_NVIDIA_CONSOLE, M_WAITOK | M_ZERO);
+	nvc_build_config(gpu, config, 0);
 	memset(&reply, 0, sizeof(reply));
-	error = nvc_kapi.applyModeSetConfig(gpu->device, &config, &reply,
+	error = nvc_kapi.applyModeSetConfig(gpu->device, config, &reply,
 	    NV_TRUE) == NV_TRUE ? 0 : EINVAL;
+	free(config, M_NVIDIA_CONSOLE);
 	if (error == 0) {
 		/* Time: O(heads per GPU). Space: O(1). */
 		for (head = 0; head < NVKMS_KAPI_MAX_HEADS; head++)
@@ -304,7 +336,7 @@ int
 nvc_get_displays(struct nvc_gpu *gpu, struct nvc_display **displays_out,
     unsigned int *count_out)
 {
-	struct NvKmsKapiDynamicDisplayParams dynamic;
+	struct NvKmsKapiDynamicDisplayParams *dynamic;
 	struct nvc_display *displays, *display;
 	NvKmsKapiDisplay *handles;
 	NvU32 count, returned;
@@ -328,6 +360,12 @@ nvc_get_displays(struct nvc_gpu *gpu, struct nvc_display **displays_out,
 		count = returned;
 	displays = malloc((size_t)count * sizeof(*displays), M_NVIDIA_CONSOLE,
 	    M_WAITOK | M_ZERO);
+	/*
+	 * The dynamic display parameters are kilobytes: they live on the
+	 * heap, not in a stack frame.  malloc() with M_WAITOK does not
+	 * fail.
+	 */
+	dynamic = malloc(sizeof(*dynamic), M_NVIDIA_CONSOLE, M_WAITOK | M_ZERO);
 	used = 0;
 	/* Time: O(display handles). Space: O(display handles). */
 	for (i = 0; i < count; i++) {
@@ -346,15 +384,15 @@ nvc_get_displays(struct nvc_gpu *gpu, struct nvc_display **displays_out,
 			    (unsigned int)handles[i]);
 			continue;
 		}
-		memset(&dynamic, 0, sizeof(dynamic));
-		dynamic.handle = handles[i];
-		dynamic.edid.bufferSize = sizeof(dynamic.edid.buffer);
-		if (nvc_kapi.getDynamicDisplayInfo(gpu->device, &dynamic) != NV_TRUE) {
+		memset(dynamic, 0, sizeof(*dynamic));
+		dynamic->handle = handles[i];
+		dynamic->edid.bufferSize = sizeof(dynamic->edid.buffer);
+		if (nvc_kapi.getDynamicDisplayInfo(gpu->device, dynamic) != NV_TRUE) {
 			printf("nvidia_console: display %u connection query failed\n",
 			    (unsigned int)handles[i]);
 			continue;
 		}
-		if (!dynamic.connected) {
+		if (!dynamic->connected) {
 			memset(display, 0, sizeof(*display));
 			continue;
 		}
@@ -362,6 +400,7 @@ nvc_get_displays(struct nvc_gpu *gpu, struct nvc_display **displays_out,
 		nvc_collect_modes(gpu, display);
 		used++;
 	}
+	free(dynamic, M_NVIDIA_CONSOLE);
 	free(handles, M_NVIDIA_CONSOLE);
 	*displays_out = displays;
 	*count_out = used;

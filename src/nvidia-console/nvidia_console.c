@@ -84,18 +84,23 @@ nvc_unload(void)
 static int
 nvc_provider_start(void)
 {
-	struct NvKmsKapiFunctionsTable table;
 	unsigned int index;
 
-	memset(&table, 0, sizeof(table));
-	table.versionString = NV_VERSION_STRING NVKMS_KAPI_CBSD_LAYOUT;
-	if (nvKmsKapiGetFunctionsTable(&table) != NV_TRUE) {
+	/*
+	 * The KAPI table is hundreds of bytes of function pointers: it is
+	 * filled straight into the module global instead of a stack frame,
+	 * and the global is emptied again when the fill fails, so a refused
+	 * provider never leaves a half-filled table behind.
+	 */
+	memset(&nvc_kapi, 0, sizeof(nvc_kapi));
+	nvc_kapi.versionString = NV_VERSION_STRING NVKMS_KAPI_CBSD_LAYOUT;
+	if (nvKmsKapiGetFunctionsTable(&nvc_kapi) != NV_TRUE) {
+		memset(&nvc_kapi, 0, sizeof(nvc_kapi));
 		printf("nvidia_console: NVKMS KAPI version mismatch: "
 		    "install nvidia, nvidia-modeset and nvidia_console "
 		    "from one build\n");
 		return (ENOTSUP);
 	}
-	nvc_kapi = table;
 	memset(nvc_gpu, 0, sizeof(nvc_gpu));
 	nvc_lit_gpus = 0;
 	sx_init(&nvc_lock, "nvidia_console");
