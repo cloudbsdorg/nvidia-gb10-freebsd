@@ -344,11 +344,19 @@ APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG= APPC_PREFLIGHT_CHECKS=1 PATH=$W/bin:$PAT
 expect_in "c: and the recipe says what USER is" "$W/c2.out" 'replace USER with the user of the run'
 if cmp -s "$W/Xwrapper.config.before" "$XWRAP"; then ok "c: and the kit changes nothing"; else bad "c: the kit changed the wrapper file"; fi
 # the man page and the -p output carry the same commands
-sed -n 's/^\.Dl //p' "$REPO/man/app-compat-run.1" | sed -e 's/USER/tester/' -e 's/\\e/\\/g' | sort > "$W/man.cmds"
-grep -E '^    ' "$W/c1.out" | sed -e 's/^    //' | grep -v -E '^needed on this host|^\(replace ' | sort > "$W/cmd.cmds"
+sed -n 's/^\.Dl //p' "$REPO/man/app-compat-run.1" | sed -e 's/USER/tester/' -e 's/\\e/\\/g' > "$W/man.cmds"
+grep -E '^    ' "$W/c1.out" | sed -e 's/^    //' | grep -v -E '^needed on this host|^\(replace ' > "$W/cmd.cmds"
 if command -v mandoc > /dev/null 2>&1; then
 	mandoc -T ascii "$REPO/man/app-compat-run.1" | grep -q -F "printf '%s\\n'" ||
 		bad "c: the rendered man page does not carry the printf command"
+fi
+# the README carries the same commands
+awk '/prints the commands an operator runs/{seen=1} seen && /^```sh$/{inb=1; next} inb && /^```$/{exit} inb' \
+	"$REPO/README.md" | sed -e 's/USER/tester/' > "$W/readme.cmds"
+if cmp -s "$W/readme.cmds" "$W/cmd.cmds"; then
+	ok "c: and the README carries the same commands"
+else
+	bad "c: the README and the -p output differ: $(diff "$W/readme.cmds" "$W/cmd.cmds" | tr '\n' ' ')"
 fi
 if cmp -s "$W/man.cmds" "$W/cmd.cmds"; then
 	ok "c: and the man page and the -p output carry the same commands"
