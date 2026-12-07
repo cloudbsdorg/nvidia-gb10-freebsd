@@ -193,6 +193,12 @@ at most once a second.
 To let a user run them, have the seat daemon grant the display to that user,
 as described above in this section.
 .Pp
+The reply of
+.Dv NVKMS_IOCTL_ALLOC_DEVICE
+carries the address and size of the firmware console framebuffer for the
+kernel-space clients (the native DRM module and the console owner) only.
+User-space clients, whoever they are, receive zeros.
+.Pp
 The other commands of the node are gated by the modeset ownership, which
 needs the grant, or only read or touch the objects of the caller.
 This section covers the node
