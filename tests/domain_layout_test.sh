@@ -44,21 +44,21 @@ old_paths() {
 	_r=$1
 	(cd "$_r" && find . \( -path ./.git -o -path ./work -o -path ./tmp -o -path ./mesa -o -path ./baseline \) -prune -o -type f -print |
 	    grep -v -e '^\./JOURNAL\.md$' -e '^\./tests/domain_layout_test\.sh$' -e '^\./tests/data/' |
-	    xargs grep -nE 'src/gb10-|src/nvidia-drm-render|src/nvidia-drm-seat|(^|[^a-z/_])devd/nvidia_gb10' 2>/dev/null)
+	    xargs grep -nE 'src/gb10-|src/nvidia-drm-render|src/nvidia-drm-seat|(^|[^a-z/_])devd/nvidia_gb10|gb10_memattr|gb10_(bar|ram)_memattr|GB10_(ATTR|CACHING|RANGE|MAP)_|gb10_pageimport|gb10_pi_|GB10_PI_|platform/nvidia/gb10/memattr' 2>/dev/null)
 }
 
 _out=$(core_platform_includes "$REPO")
 if [ -z "$_out" ]; then
 	ok "(a) driver/core includes nothing that exists only under driver/platform"
 else
-	fail "(a) core includes a platform header: $_out"
+	fail "(a) core includes a platform header (move the shared declaration to a core header): $_out"
 fi
 
 _out=$(find "$REPO/driver/core" -type f -print0 | xargs -0 grep -nE 'driver/platform|altra_|[Aa]mpere Altra' 2>/dev/null)
 if [ -z "$_out" ]; then
 	ok "(b) driver/core names no driver/platform path and no platform symbol"
 else
-	fail "(b) core names a platform path: $_out"
+	fail "(b) core names a platform path or symbol (pass the platform value in as a parameter): $_out"
 fi
 
 # Every test script, except the ones that build a core file together with a
@@ -83,7 +83,7 @@ _out=$(old_paths "$REPO")
 if [ -z "$_out" ]; then
 	ok "(d) no text names src/gb10-*, src/nvidia-drm-render or devd/nvidia_gb10"
 else
-	fail "(d) old path named: $_out"
+	fail "(d) old path or name used (use driver/core, driver/platform, nv_memattr_, nvpi_): $_out"
 fi
 
 # (e) plants
