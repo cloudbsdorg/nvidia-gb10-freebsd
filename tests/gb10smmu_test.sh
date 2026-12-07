@@ -369,7 +369,9 @@ else
 	cc -O2 -Wall -Wextra -Wno-unused-parameter -I"$SYSDIR" \
 	    -I"$REPO/driver/platform/nvidia/gb10/smmu" -o "$TESTROOT/iort_test" \
 	    "$REPO/tests/gb10smmu_iort_test.c" \
-	    "$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_iort.c" > "$TESTROOT/iort_build.log" 2>&1 || rc=$?
+	    "$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_iort.c" \
+	    "$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_iort_ranges.c" \
+	    "$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu_iort_nodes.c" > "$TESTROOT/iort_build.log" 2>&1 || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		fail "(f) the IORT parser test does not build: $(tail -n 3 "$TESTROOT/iort_build.log" | tr '\n' ' ')"
 	else
@@ -405,7 +407,12 @@ fi
 # (j) the module programs the SMMU of the GB10 GPU and of no other
 # device: it looks for that GPU in the device tree and refuses to attach
 # without it.
-MODULE=$REPO/driver/platform/nvidia/gb10/smmu/gb10smmu.c
+SMMUDIR=$REPO/driver/platform/nvidia/gb10/smmu
+# The module is several files; the checks below read it as one text.
+MODULE=$TESTROOT/gb10smmu_all.c
+( cd "$SMMUDIR" && cat gb10smmu_regs.h gb10smmu_priv.h gb10smmu_board.h gb10smmu_main.c \
+    gb10smmu_gpu_find.c gb10smmu_iort_read.c gb10smmu_queue.c gb10smmu_s2.c \
+    gb10smmu_init.c gb10smmu_board.c ) > "$MODULE"
 if grep -q 'gb10smmu_is_gb10' "$MODULE" && \
     grep -q 'refusing to attach: this machine has no' "$MODULE"; then
 	ok "(j) the module looks for the GB10 GPU and refuses without it"

@@ -5,10 +5,16 @@
 #	make -C driver/platform/nvidia/gb10/smmu SYSDIR=/usr/src/sys
 
 KMOD=	gb10smmu
-SRCS=	gb10smmu.c
-# The IORT parser, kept in a file of its own so that the unit test can
+# The module: attach and detach, the GPU in the device tree, what the IORT
+# says, the queues, the stage-2 tables and the steps of the attach.
+SRCS=	gb10smmu_main.c gb10smmu_gpu_find.c gb10smmu_iort_read.c
+SRCS+=	gb10smmu_queue.c gb10smmu_s2.c gb10smmu_init.c
+# The facts of the one board the first version hardcoded, and the check of
+# the IORT against them.
+SRCS+=	gb10smmu_board.c
+# The IORT parser, kept in files of their own so that the unit test can
 # build the same source the module builds.
-SRCS+=	gb10smmu_iort.c
+SRCS+=	gb10smmu_iort.c gb10smmu_iort_ranges.c gb10smmu_iort_nodes.c
 # <sys/bus.h> pulls in the two interface headers the kernel generates from
 # its own device_if.m and bus_if.m; conf/kmod.mk makes the rules for them.
 SRCS+=	device_if.h

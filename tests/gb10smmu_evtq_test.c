@@ -14,7 +14,7 @@
  * a fake whose IDR0.COHACC is clear.
  *
  * The code under test is the module's own evtq_poll() and
- * gb10smmu_check_coherent(), taken out of driver/platform/nvidia/gb10/smmu/gb10smmu.c into
+ * gb10smmu_check_coherent(), taken out of driver/platform/nvidia/gb10/smmu/gb10smmu_*.c into
  * gb10smmu_evtq_case.inc beside this file.
  */
 #include <errno.h>
