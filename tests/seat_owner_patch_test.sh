@@ -16,7 +16,8 @@
 #   * GrabModesetOwnership() asks the OS layer before it changes anything,
 #     and it asks before the console owner yields, so a stranger cannot make
 #     the console give the display up;
-#   * both copies of the OS interface header declare the same hook;
+#   * both copies of the OS interface header declare the same hooks (the
+#     grab hook and the display write hook of the six display commands);
 #   * the OS layer dispatches the seat ioctl and passes the caller's uid;
 #   * the sysctls are registered at load and removed at unload;
 #   * prepare-tree.sh puts the seat glue into the tree.
@@ -161,6 +162,24 @@ checks() {	# checks <dir>
 		echo "the two copies of the OS interface header declare the hook differently"
 	fi
 
+	# 3b. the display write hook (six commands that change what the screen
+	# shows ask it): the same declaration in both headers, and the OS layer
+	# defines it next to the grab hook
+	_wa=$(grep -h '^NvBool nvkms_cbsd_display_write_allowed(' "$_hdr" | head -1)
+	_wb=$(grep -h '^NvBool nvkms_cbsd_display_write_allowed(' "$_ogkmhdr" | head -1)
+	if [ -z "$_wa" ]; then
+		echo "the OS interface header of the driver does not declare the display write hook"
+	fi
+	if [ -z "$_wb" ]; then
+		echo "the OS interface header of the modeset core does not declare the display write hook"
+	fi
+	if [ -n "$_wa" ] && [ "$_wa" != "$_wb" ]; then
+		echo "the two copies of the OS interface header declare the display write hook differently"
+	fi
+	if ! grep -q '^nvkms_cbsd_display_write_allowed(NvBool isKernelClient)' "$_os"; then
+		echo "the OS layer does not define the display write hook"
+	fi
+
 	# 4. the seat ioctl
 	if ! grep -q 'NVKMS_IOCTL_CBSD_SEAT_CMD' "$_ioc"; then
 		echo "the seat ioctl number is not defined"
@@ -278,6 +297,18 @@ break_and_expect "the driver copy loses the hook" \
 break_and_expect "the core copy loses the hook" \
     ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
     's/nvkms_cbsd_modeset_grab_allowed/nvkms_cbsd_modeset_grab_allowed_x/'
+break_and_expect "the driver copy loses the display write hook" \
+    tarball/nvidia-modeset/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_display_write_allowed/nvkms_cbsd_display_write_allowed_x/'
+break_and_expect "the core copy loses the display write hook" \
+    ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_display_write_allowed/nvkms_cbsd_display_write_allowed_x/'
+break_and_expect "the two copies declare the display write hook differently" \
+    ogkm/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h \
+    's/nvkms_cbsd_display_write_allowed(NvBool isKernelClient)/nvkms_cbsd_display_write_allowed(int isKernelClient)/'
+break_and_expect "the OS layer does not define the display write hook" \
+    tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
+    's/^nvkms_cbsd_display_write_allowed(NvBool isKernelClient)/nvkms_cbsd_display_write_allowed_x(NvBool isKernelClient)/'
 break_and_expect "the seat ioctl is not dispatched" \
     tarball/nvidia-modeset/nvidia-modeset-freebsd.c \
     's/NVKMS_IOCTL_CBSD_SEAT_CMD/NVKMS_IOCTL_CBSD_SEAT_CMD_X/'

@@ -1,0 +1,298 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * nvidia_display_write_harness.c - user-space harness for the display write
+ * hook of nvidia-modeset.ko (Track #2375).
+ *
+ * The real seat glue (src/gb10-seat/nv_seat_glue.h) and the real OS layer
+ * code that answers nvkms_cbsd_display_write_allowed() (cut out of the
+ * patched nvidia-modeset-freebsd.c by tests/seat_display_write_test.sh into
+ * modeset_hooks.inc) are compiled here against fakes of the kernel, and
+ * the hook is asked for every kind of caller: a user with no grant, the
+ * granted uid, the granted gid, root, a kernel client and a jailed root.
+ * It must also answer exactly as the grab hook does for the same caller.
+ */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include "nv_seat_glue.h"
+
+typedef int NvBool;
+#define NV_TRUE		1
+#define NV_FALSE	0
+
+/* ------------------------------------------------------------------ */
+/* the fakes of the kernel the hooks read				      */
+/* ------------------------------------------------------------------ */
+
+struct ucred {
+	unsigned int	cr_uid;
+	unsigned int	cr_gid;
+	int		cr_jailed;
+};
+
+struct thread {
+	struct ucred	*td_ucred;
+};
+
+static struct thread fake_thread;
+#define curthread	(&fake_thread)
+#define jailed(cred)	((cred)->cr_jailed)
+
+static int fake_log_lines;
+
+/*
+ * The rate limit of the kernel: at most maxpps lines in one second.  The
+ * clock is ours, so the harness can let a second pass.
+ */
+static long fake_now;
+
+static int
+ppsratecheck(struct timeval *last, int *curpps, int maxpps)
+{
+	if (last->tv_sec != fake_now) {
+		last->tv_sec = fake_now;
+		*curpps = 0;
+	}
+	if (*curpps < maxpps) {
+		(*curpps)++;
+		return 1;
+	}
+	return 0;
+}
+
+#define printf(...)	(fake_log_lines++)
+
+/* the code under test */
+#include "modeset_hooks.inc"
+
+#undef printf
+
+/* ------------------------------------------------------------------ */
+/* the fakes the glue links against					      */
+/* ------------------------------------------------------------------ */
+
+struct sysctl_oid fake_hw = { .name = "hw" };
+
+void
+fake_mtx_init(struct mtx *m, const char *name, int flags)
+{
+	m->name = name;
+	m->flags = flags;
+	m->locked = 0;
+	m->destroyed = 0;
+}
+
+void
+fake_mtx_lock(struct mtx *m)
+{
+	m->locked = 1;
+}
+
+void
+fake_mtx_unlock(struct mtx *m)
+{
+	m->locked = 0;
+}
+
+void
+fake_mtx_destroy(struct mtx *m)
+{
+	m->destroyed = 1;
+}
+
+struct sysctl_ctx_list *
+nv_version_sysctl_modeset_ctx(void)
+{
+	return NULL;
+}
+
+struct sysctl_oid *
+nv_version_sysctl_modeset_node(void)
+{
+	return NULL;
+}
+
+struct sysctl_oid *
+fake_sysctl_add_node(struct sysctl_ctx_list *ctx, struct sysctl_oid *parent,
+    const char *name, int flags, const char *descr)
+{
+	(void)ctx; (void)parent; (void)name; (void)flags; (void)descr;
+	return NULL;
+}
+
+struct sysctl_oid *
+fake_sysctl_add_string(struct sysctl_ctx_list *ctx, struct sysctl_oid *parent,
+    const char *name, int flags, char *arg, size_t len, const char *descr)
+{
+	(void)ctx; (void)parent; (void)name; (void)flags; (void)arg;
+	(void)len; (void)descr;
+	return NULL;
+}
+
+struct sysctl_oid *
+fake_sysctl_add_int(struct sysctl_ctx_list *ctx, struct sysctl_oid *parent,
+    const char *name, int flags, int *arg, const char *descr)
+{
+	(void)ctx; (void)parent; (void)name; (void)flags; (void)arg;
+	(void)descr;
+	return NULL;
+}
+
+void
+fake_sysctl_ctx_free(struct sysctl_ctx_list *ctx)
+{
+	(void)ctx;
+}
+
+/* ------------------------------------------------------------------ */
+/* the scenarios							      */
+/* ------------------------------------------------------------------ */
+
+#define VIDEO_GID	44u	/* the group that owns the RM nodes by default */
+#define OTHER_GID	45u
+#define SESSION_UID	1001u
+#define STRANGER_UID	1002u
+
+static int failures;
+static int checks;
+
+static void
+report_failure(const char *msg, int line)
+{
+	fprintf(stderr, "FAIL line %d: %s\n", line, msg);
+}
+
+#define CHECK(cond, msg) do {						\
+	checks++;							\
+	if (!(cond)) {							\
+		report_failure(msg, __LINE__);				\
+		failures++;						\
+	}								\
+} while (0)
+
+static struct ucred cred;
+
+static void
+as(unsigned int uid, unsigned int gid, int in_jail)
+{
+	cred.cr_uid = uid;
+	cred.cr_gid = gid;
+	cred.cr_jailed = in_jail;
+	fake_thread.td_ucred = &cred;
+}
+
+static int
+seat_op(unsigned int op, unsigned int uid, unsigned int gid, unsigned int flags)
+{
+	struct NvKmsCbsdSeatParams p = { .op = op, .uid = uid, .gid = gid,
+	    .flags = flags };
+
+	return nv_seat_ioctl(&p, 0);
+}
+
+/* The display write hook and the grab hook must say the same. */
+static int
+agree(NvBool is_kernel)
+{
+	return nvkms_cbsd_display_write_allowed(is_kernel) ==
+	    nvkms_cbsd_modeset_grab_allowed(is_kernel);
+}
+
+int
+main(void)
+{
+	nv_seat_init();
+
+	/* no grant: only root and the kernel clients may write the display */
+	as(SESSION_UID, VIDEO_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a video-group user with no grant may change the display");
+	CHECK(fake_log_lines == 1, "the refusal is not logged once");
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE) &&
+	    !nvkms_cbsd_display_write_allowed(NV_FALSE) && fake_log_lines == 1,
+	    "a second refusal in the same second is logged again");
+	fake_now++;
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE) && fake_log_lines == 2,
+	    "a refusal a second later is not logged");
+	CHECK(agree(NV_FALSE), "the hooks disagree for a user with no grant");
+	as(0, 0, 0);
+	CHECK(nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "root (the seat daemon) may not change the display");
+	CHECK(agree(NV_FALSE), "the hooks disagree for root");
+	as(SESSION_UID, VIDEO_GID, 0);
+	CHECK(nvkms_cbsd_display_write_allowed(NV_TRUE),
+	    "a kernel client may not change the display");
+	fake_thread.td_ucred = NULL;
+	CHECK(nvkms_cbsd_display_write_allowed(NV_TRUE),
+	    "a kernel client with no credential may not change the display");
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a user client with no credential may change the display");
+	CHECK(agree(NV_TRUE) && agree(NV_FALSE),
+	    "the hooks disagree for a caller with no credential");
+
+	/* a grant to a uid */
+	CHECK(seat_op(NVKMS_CBSD_SEAT_GRANT, SESSION_UID, 0, 0) == 0,
+	    "the seat daemon cannot grant the display");
+	as(SESSION_UID, VIDEO_GID, 0);
+	CHECK(nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "the granted uid may not change the display");
+	CHECK(agree(NV_FALSE), "the hooks disagree for the granted uid");
+	as(STRANGER_UID, VIDEO_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a user of the same group gets the display with a uid grant");
+	as(STRANGER_UID, OTHER_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a stranger may change the display while another uid holds the grant");
+
+	/* a grant does not take root or the kernel away */
+	as(0, 0, 0);
+	CHECK(nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "root is refused while a uid grant exists");
+	CHECK(nvkms_cbsd_display_write_allowed(NV_TRUE),
+	    "a kernel client is refused while a uid grant exists");
+
+	/* a grant to a gid */
+	CHECK(seat_op(NVKMS_CBSD_SEAT_GRANT, SESSION_UID, VIDEO_GID,
+	    NVKMS_CBSD_SEAT_HAS_GID) == 0, "the seat daemon cannot grant a gid");
+	as(STRANGER_UID, VIDEO_GID, 0);
+	CHECK(nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "the granted gid may not change the display");
+	CHECK(agree(NV_FALSE), "the hooks disagree for the granted gid");
+	as(STRANGER_UID, OTHER_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a user of another group may change the display");
+
+	/* a jailed caller is a stranger, root and the granted uid included */
+	as(0, 0, 1);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "a root in a jail may change the display");
+	CHECK(agree(NV_FALSE), "the hooks disagree for a jailed root");
+	as(SESSION_UID, VIDEO_GID, 1);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "the granted uid in a jail may change the display");
+	CHECK(nvkms_cbsd_display_write_allowed(NV_TRUE),
+	    "a kernel client is refused because of a jail");
+
+	/* the grant ends */
+	CHECK(seat_op(NVKMS_CBSD_SEAT_REVOKE, 0, 0, 0) == 0,
+	    "the seat daemon cannot revoke the display");
+	as(SESSION_UID, VIDEO_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "the old session user still changes the display after the revoke");
+	as(STRANGER_UID, VIDEO_GID, 0);
+	CHECK(!nvkms_cbsd_display_write_allowed(NV_FALSE),
+	    "the old group still changes the display after the revoke");
+	CHECK(agree(NV_FALSE), "the hooks disagree after the revoke");
+
+	if (failures != 0) {
+		fprintf(stderr, "%d of %d checks failed\n", failures, checks);
+		return 1;
+	}
+	printf("%d checks passed\n", checks);
+	return 0;
+}
