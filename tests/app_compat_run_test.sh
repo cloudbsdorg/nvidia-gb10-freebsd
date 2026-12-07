@@ -21,7 +21,7 @@
 #       the grant is revoked on a normal end and when the run is stopped with a signal
 #   (f) setup refusals exit 2: no user, bad timeouts, no matrix, an unsound matrix, a staged
 #       directory that is not one, a probe that is not a program, an unknown option
-#   (g) the steps: with-xorg.sh, with-sway.sh, vt-return.sh and find-drm-node.sh with stub servers and tools
+#   (g) the steps: with-xorg.sh, with-sway.sh and vt-return.sh with stub servers and tools
 #   (h) the real matrix: the dry run on this host passes and lists every application
 # Run: sh tests/app_compat_run_test.sh   (as a normal user; scratch under TMPDIR or tmp/)
 
@@ -540,33 +540,8 @@ rm -f "$W/run-g"/wayland-* "$W/mark.log"
 APPC_DRM_NODE=/dev/dri/cardX PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5b.out" 2>&1
 expect_in "g: sway gets the node named by -d as WLR_DRM_DEVICES" "$W/mark.log" '^devices=/dev/dri/cardX$'
 unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
-# find-drm-node.sh: the NVIDIA card among the nodes of a directory, never a fixed one
-DRI=$W/dri
-mkdir -p "$DRI" "$W/bin-d"
-: > "$DRI/card0"
-: > "$DRI/card1"
-cat > "$W/bin-d/drm_info" <<'EOF2'
-#!/bin/sh
-case $1 in
-*card1) echo "Driver: nvidia-drm (NVIDIA DRM driver) version 0.0.0" ;;
-*) echo "Driver: i915 (Intel Graphics) version 1.6.0" ;;
-esac
-EOF2
-chmod 755 "$W/bin-d/drm_info"
-APPC_DRI_DIR=$DRI PATH=$W/bin-d:$PATH sh "$KIT/steps/find-drm-node.sh" > "$W/g13.out" 2> "$W/g13.err"
-expect_rc "g: find-drm-node.sh finds the NVIDIA card among two" $? 0
-if [ "$(cat "$W/g13.out")" = "$DRI/card1" ]; then ok "g: and prints its node (card1 here: not the first)"; else bad "g: find-drm-node.sh printed '$(cat "$W/g13.out")'"; fi
-APPC_DRI_DIR=$DRI PATH=/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/find-drm-node.sh" > "$W/g14.out" 2> "$W/g14.err"
-expect_rc "g: with two cards and no way to tell, find-drm-node.sh exits 1" $? 1
-expect_in "g: and says to pass -d" "$W/g14.err" 'pass -d'
-rm "$DRI/card1"
-APPC_DRI_DIR=$DRI PATH=/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/find-drm-node.sh" > "$W/g15.out" 2> "$W/g15.err"
-expect_rc "g: with one card it is that card" $? 0
-if [ "$(cat "$W/g15.out")" = "$DRI/card0" ]; then ok "g: and prints it"; else bad "g: printed '$(cat "$W/g15.out")'"; fi
-rm "$DRI/card0"
-APPC_DRI_DIR=$DRI sh "$KIT/steps/find-drm-node.sh" > "$W/g16.out" 2> "$W/g16.err"
-expect_rc "g: with no card find-drm-node.sh exits 1" $? 1
-expect_in "g: and says there is none" "$W/g16.err" 'no DRM node'
+# the DRM node of the NVIDIA card (the step finds it with the kernel's hw.dri sysctl and with
+# drm_info(1)): its own cases are in app_compat_host_prep_test.sh
 # vt-return.sh: a switch to another terminal and back, then a capture that must not be black
 mkdir -p "$W/bin-v"
 cat > "$W/bin-v/vidcontrol" <<'EOF2'
