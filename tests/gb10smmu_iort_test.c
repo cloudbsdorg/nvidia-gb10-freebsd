@@ -4,7 +4,7 @@
  *
  * gb10smmu_iort_test - the IORT parser of gb10smmu, run outside the kernel.
  *
- * The parser is the same source the module builds (src/gb10-smmu/gb10smmu_iort.c);
+ * The parser is the same source the module builds (driver/platform/nvidia/gb10/smmu/gb10smmu_iort.c);
  * this test builds hand-made IORT tables and says what the parser must do
  * with them.  Every case that guards a fix fails against the parser that
  * fix was made for.

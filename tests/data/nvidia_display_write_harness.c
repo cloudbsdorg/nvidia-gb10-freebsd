@@ -5,7 +5,7 @@
  * nvidia_display_write_harness.c - user-space harness for the display write
  * hook of nvidia-modeset.ko (Track #2375).
  *
- * The real seat glue (src/gb10-seat/nv_seat_glue.h) and the real OS layer
+ * The real seat glue (driver/core/seat/nv_seat_glue.h) and the real OS layer
  * code that answers nvkms_cbsd_display_write_allowed() (cut out of the
  * patched nvidia-modeset-freebsd.c by tests/seat_display_write_test.sh into
  * modeset_hooks.inc) are compiled here against fakes of the kernel, and

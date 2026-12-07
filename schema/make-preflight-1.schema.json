@@ -49,7 +49,7 @@
           "device": {"type": "string", "pattern": "^0x[0-9a-f]{4}$"},
           "class": {"type": "string", "pattern": "^0x[0-9a-f]{6}$"},
           "support": {
-            "description": "Will nvidia.ko take this device. source kernel: nvidia.ko is loaded and said so (attached, or refused with its message); pci_vendors: the chip name from pciconf -lv looked up in src/gb10-archfloor/nv_arch_floor.h. architecture is the name for the chip name's prefix, null when there is none.",
+            "description": "Will nvidia.ko take this device. source kernel: nvidia.ko is loaded and said so (attached, or refused with its message); pci_vendors: the chip name from pciconf -lv looked up in driver/core/archfloor/nv_arch_floor.h. architecture is the name for the chip name's prefix, null when there is none.",
             "type": "object",
             "required": ["state", "architecture", "source", "reason"],
             "additionalProperties": false,
@@ -64,7 +64,7 @@
       }
     },
     "min_architecture": {
-      "description": "The oldest GPU architecture the driver attaches to: value is the PMC_BOOT_42 architecture number, name its name. source kernel: hw.nvidia.min_architecture of the loaded nvidia.ko; header: src/gb10-archfloor/nv_arch_floor.h; unavailable: neither could be read.",
+      "description": "The oldest GPU architecture the driver attaches to: value is the PMC_BOOT_42 architecture number, name its name. source kernel: hw.nvidia.min_architecture of the loaded nvidia.ko; header: driver/core/archfloor/nv_arch_floor.h; unavailable: neither could be read.",
       "type": "object",
       "required": ["value", "name", "source"],
       "additionalProperties": false,

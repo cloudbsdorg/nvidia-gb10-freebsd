@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * gpu_access_harness.c - runs the REAL GPU access check and the REAL wired
- * memory accounting (src/gb10-gpu-access/nvga_glue.c, or a mutant of it)
+ * memory accounting (driver/core/gpu-access/nvga_glue.c, or a mutant of it)
  * in userland against fakes of the kernel (tests/data/nvga_fakes.h).
  *
  * The state is read the way a user reads it: through the sysctls the glue

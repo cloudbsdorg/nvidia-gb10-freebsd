@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# devd_rule_test.sh - the action of devd/nvidia_gb10.conf (Track #2457): it
+# devd_rule_test.sh - the action of driver/platform/nvidia/gb10/devd/nvidia_gb10.conf (Track #2457): it
 # loads nvidia-drm only when the card that raised the event got an attached
 # nvidia child.  The action is taken from the real conf, devd(8)'s variable
 # expansion is reproduced (devd.conf(5): $name becomes $'value'), the absolute
@@ -15,7 +15,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-CONF=$HERE/../devd/nvidia_gb10.conf
+CONF=$HERE/../driver/platform/nvidia/gb10/devd/nvidia_gb10.conf
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 mkdir -p "$WORK/tmp"
 TMPD=$(mktemp -d "$WORK/tmp/devd_rule_test.XXXXXXXX") || exit 1
@@ -132,7 +132,7 @@ fi
 
 # The installed conf and the schema are read by operators and by machines:
 # they carry no tracker number.
-if grep -n 'Track #' "$HERE/../devd/"*.conf "$HERE/../schema/"*.json > "$TMPD/track.txt" 2>&1; then
+if grep -n 'Track #' "$HERE/../driver/platform/nvidia/gb10/devd/"*.conf "$HERE/../schema/"*.json > "$TMPD/track.txt" 2>&1; then
 	fail "a tracker number is in the operator's text:"
 	cat "$TMPD/track.txt" >&2
 else

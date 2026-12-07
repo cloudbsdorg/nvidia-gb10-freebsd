@@ -3,14 +3,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # nvidia_bridge_unit_test.sh - host unit test of the core side of the compat
-# provider KPI (src/gb10-linux-bridge/nvidia_bridge.c, Track #2363), plus
+# provider KPI (driver/core/linux-bridge/nvidia_bridge.c, Track #2363), plus
 # mutants of that file that the test must refuse. No kernel, no root.
 set -u
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 export PATH
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$HERE/..
-SRC=$REPO/src/gb10-linux-bridge
+SRC=$REPO/driver/core/linux-bridge
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 mkdir -p "$WORK/tmp"
 TMPD=$(mktemp -d "$WORK/tmp/nvidia_bridge_unit_test.XXXXXXXX") || exit 1

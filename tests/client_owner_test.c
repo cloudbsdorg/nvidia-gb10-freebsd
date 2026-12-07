@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * client_owner_test.c - the client ownership table of
- * src/gb10-client-owner/nv_client_owner.h (Track #2373): which file a
+ * driver/core/client-owner/nv_client_owner.h (Track #2373): which file a
  * client was allocated on, through the ioctls that allocate and free one.
  * With -DWITH_NVOS the layouts of the header's structures are compared to
  * the real nvos.h (MIT).

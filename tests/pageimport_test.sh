@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # pageimport_test.sh - fake-driven userland test of
-# src/gb10-pageimport/gb10_pageimport.h, the pure core of the cross-GPU
+# driver/core/pageimport/gb10_pageimport.h, the pure core of the cross-GPU
 # buffer import (PRIME, Track #2228, docs/PRIME-IMPORT.md).
 #
 # The header turns a foreign buffer's scatter list into the array of
@@ -57,7 +57,7 @@ REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 mkdir -p "$WORK/tmp"
 export TMPDIR="$WORK/tmp"
-HEADER=$REPO/src/gb10-pageimport/gb10_pageimport.h
+HEADER=$REPO/driver/core/pageimport/gb10_pageimport.h
 
 TESTROOT=$(mktemp -d "$WORK/tmp/pageimport-test.XXXXXXXX") || exit 1
 cleanup() { rm -rf "$TESTROOT"; }

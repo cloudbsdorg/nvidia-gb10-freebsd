@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * Host unit test of src/gb10-linux-bridge/nvbridge_ioctl.h (Track #2363): the
+ * Host unit test of driver/core/linux-bridge/nvbridge_ioctl.h (Track #2363): the
  * ioctl command translation, the device-name match, the descriptor filter and
  * the module event handler, against stub kernel declarations.
  */

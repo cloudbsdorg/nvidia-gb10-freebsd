@@ -1,5 +1,5 @@
 /*
- * Behavioural test of src/gb10-archfloor/nv_arch_floor.c against the fake
+ * Behavioural test of driver/core/archfloor/nv_arch_floor.c against the fake
  * kernel interfaces of fake_kpi.h.  Built three times by
  * tests/arch_floor_test.sh: with the machine architecture of <machine/param.h>
  * (the default), with "amd64" and with "aarch64".
@@ -206,7 +206,7 @@ fake_pci_disable_io(device_t dev, int space)
 
 /*
  * The mapping the driver asks for: it names the memory attribute it wants
- * (the policy of src/gb10-memattr decides which one), and it can fail the
+ * (the policy of driver/platform/nvidia/gb10/memattr decides which one), and it can fail the
  * way a hole in the address space fails.
  */
 void *
@@ -1218,7 +1218,7 @@ test_map_fails(void)
 
 /*
  * The BAR page is mapped with the attribute the memory-attribute policy of
- * src/gb10-memattr asks for: a BAR is device memory (Device-nGnRE on
+ * driver/platform/nvidia/gb10/memattr asks for: a BAR is device memory (Device-nGnRE on
  * arm64), and a Normal non-cacheable mapping of a PCIe BAR is what this
  * project calls the wrong attribute on arm64.  A BAR that is really managed
  * RAM gets the system policy instead.

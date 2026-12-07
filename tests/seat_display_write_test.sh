@@ -49,7 +49,7 @@ OGKMSRC=$WORK/sources/open-gpu-kernel-modules-$ver
 TARBALLSRC=$WORK/sources/NVIDIA-FreeBSD-x86_64-580.178.04/src/nvidia-modeset
 FAKE=$TESTSDIR/seat_policy
 HARNESS=$TESTSDIR/data/nvidia_display_write_harness.c
-GLUEDIR=$REPO/src/gb10-seat
+GLUEDIR=$REPO/driver/core/seat
 
 mkdir -p "${TMPDIR:-$REPO/tmp}"
 T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/seat-display-write.XXXXXXXX") || exit 1

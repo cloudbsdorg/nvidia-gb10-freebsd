@@ -553,17 +553,17 @@ fi
 # A floor with three hexadecimal digits is malformed: every verdict is
 # unknown, and the floor itself is unavailable.
 MAL=$T/malformed
-mkdir -p "$MAL/scripts" "$MAL/src/gb10-archfloor"
+mkdir -p "$MAL/scripts" "$MAL/driver/core/archfloor"
 for _e in "$REPO"/*; do
 	case $_e in
-	"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+	"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
 	*) ln -s "$_e" "$MAL/$(basename "$_e")" ;;
 	esac
 done
 cp "$REPO"/scripts/* "$MAL/scripts/" 2>/dev/null
 sed -e 's/^\(#define NV_ARCH_FLOOR_MIN_ARCHITECTURE[ \t]*\)0x17/\10x017/' \
-    "$REPO/src/gb10-archfloor/nv_arch_floor.h" > "$MAL/src/gb10-archfloor/nv_arch_floor.h"
-if ! cmp -s "$REPO/src/gb10-archfloor/nv_arch_floor.h" "$MAL/src/gb10-archfloor/nv_arch_floor.h"; then
+    "$REPO/driver/core/archfloor/nv_arch_floor.h" > "$MAL/driver/core/archfloor/nv_arch_floor.h"
+if ! cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" "$MAL/driver/core/archfloor/nv_arch_floor.h"; then
 	reset
 	add_dev vgapci1@pci0:13:0:0 0x10de 0x1e84 'TU104 [GeForce RTX 2070 SUPER]'
 	add_dev vgapci2@pci0:5:0:0 0x10de 0x2204 'GA102 [GeForce RTX 3090]'
@@ -586,21 +586,21 @@ PYEOF
 fi
 
 # --- plants: mutated copies of make.sh and the header ---
-# plant NAME FILE SED: FILE is scripts/make.sh or src/gb10-archfloor/nv_arch_floor.h
+# plant NAME FILE SED: FILE is scripts/make.sh or driver/core/archfloor/nv_arch_floor.h
 plant() {
 	_name=$1
 	_file=$2
 	_expr=$3
 	_pd=$T/plant-$_name
-	mkdir -p "$_pd/scripts" "$_pd/src/gb10-archfloor"
+	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
 	for _e in "$REPO"/*; do
 		case $_e in
-		"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
 		*) ln -s "$_e" "$_pd/$(basename "$_e")" ;;
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
-	cp "$REPO/src/gb10-archfloor/nv_arch_floor.h" "$_pd/src/gb10-archfloor/"
+	cp "$REPO/driver/core/archfloor/nv_arch_floor.h" "$_pd/driver/core/archfloor/"
 	sed -e "$_expr" "$REPO/$_file" > "$_pd/$_file"
 	if cmp -s "$REPO/$_file" "$_pd/$_file"; then
 		fail "plant $_name: substitution did not change $_file"
@@ -615,17 +615,17 @@ plant() {
 	fi
 }
 
-plant floor-0x16 src/gb10-archfloor/nv_arch_floor.h \
+plant floor-0x16 driver/core/archfloor/nv_arch_floor.h \
 	's/^\(#define NV_ARCH_FLOOR_MIN_ARCHITECTURE[ 	]*\)0x17/\10x16/'
-plant floor-0x1a src/gb10-archfloor/nv_arch_floor.h \
+plant floor-0x1a driver/core/archfloor/nv_arch_floor.h \
 	's/^\(#define NV_ARCH_FLOOR_MIN_ARCHITECTURE[ 	]*\)0x17/\10x1a/'
 # a floor with three hexadecimal digits is malformed: every verdict is unknown
-plant floor-0x017 src/gb10-archfloor/nv_arch_floor.h \
+plant floor-0x017 driver/core/archfloor/nv_arch_floor.h \
 	's/^\(#define NV_ARCH_FLOOR_MIN_ARCHITECTURE[ 	]*\)0x17/\10x017/'
 # both GB rows share the prefix GB: dropping one leaves the verdict as it was
-plant row-gb-dropped src/gb10-archfloor/nv_arch_floor.h '/^	ROW(0x1[ab], /d'
-plant row-ad10x-dropped src/gb10-archfloor/nv_arch_floor.h '/^	ROW(0x19, /d'
-plant firmware-row-dropped src/gb10-archfloor/nv_arch_floor.h '/^	ROW(0x17, 0x0, "GA100"/d'
+plant row-gb-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x1[ab], /d'
+plant row-ad10x-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x19, /d'
+plant firmware-row-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x17, 0x0, "GA100"/d'
 plant floor-exclusive scripts/make.sh 's/if (best < floor) {/if (best <= floor) {/'
 plant firmware-machine-inverted scripts/make.sh \
 	's/&& !machine_in(fwmach\[j\], machine)/\&\& machine_in(fwmach[j], machine)/'
@@ -652,18 +652,18 @@ plant_malformed() {
 	_name=$1
 	_expr=$2
 	_pd=$T/malformed-$_name
-	mkdir -p "$_pd/scripts" "$_pd/src/gb10-archfloor"
+	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
 	for _e in "$REPO"/*; do
 		case $_e in
-		"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
 		*) ln -s "$_e" "$_pd/$(basename "$_e")" ;;
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
-	sed -e "$_expr" "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
-	    > "$_pd/src/gb10-archfloor/nv_arch_floor.h"
-	if cmp -s "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
-	    "$_pd/src/gb10-archfloor/nv_arch_floor.h"; then
+	sed -e "$_expr" "$REPO/driver/core/archfloor/nv_arch_floor.h" \
+	    > "$_pd/driver/core/archfloor/nv_arch_floor.h"
+	if cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" \
+	    "$_pd/driver/core/archfloor/nv_arch_floor.h"; then
 		fail "plant $_name: substitution did not change the header"
 		return
 	fi
@@ -689,18 +689,18 @@ plant_harmless() {
 	_name=$1
 	_expr=$2
 	_pd=$T/harmless-$_name
-	mkdir -p "$_pd/scripts" "$_pd/src/gb10-archfloor"
+	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
 	for _e in "$REPO"/*; do
 		case $_e in
-		"$REPO/scripts"|"$REPO/src"|"$REPO/work"|"$REPO/tmp") ;;
+		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
 		*) ln -s "$_e" "$_pd/$(basename "$_e")" ;;
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
-	sed -e "$_expr" "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
-	    > "$_pd/src/gb10-archfloor/nv_arch_floor.h"
-	if cmp -s "$REPO/src/gb10-archfloor/nv_arch_floor.h" \
-	    "$_pd/src/gb10-archfloor/nv_arch_floor.h"; then
+	sed -e "$_expr" "$REPO/driver/core/archfloor/nv_arch_floor.h" \
+	    > "$_pd/driver/core/archfloor/nv_arch_floor.h"
+	if cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" \
+	    "$_pd/driver/core/archfloor/nv_arch_floor.h"; then
 		fail "harmless $_name: substitution did not change the header"
 		return
 	fi

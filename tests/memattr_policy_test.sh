@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # memattr_policy_test.sh - userland policy test for
-# src/gb10-memattr/gb10_memattr.h, the arm64 PCIe BAR memory-attribute
+# driver/platform/nvidia/gb10/memattr/gb10_memattr.h, the arm64 PCIe BAR memory-attribute
 # policy header used by the patched nvidia_os.c (os_map_kernel_space) and
 # nvidia_subr.c (nvidia_mmap_dev_single).
 #
@@ -56,7 +56,7 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 export TMPDIR="$WORK/tmp"
-HEADER=$REPO/src/gb10-memattr/gb10_memattr.h
+HEADER=$REPO/driver/platform/nvidia/gb10/memattr/gb10_memattr.h
 
 # Unpredictable scratch directory under $WORK/tmp (never /tmp), removed by
 # the trap on every exit path.
@@ -198,7 +198,7 @@ main(void)
 EOF
 
 crc=0
-cc -std=c99 -Wall -Wextra -I "$REPO/src/gb10-memattr" \
+cc -std=c99 -Wall -Wextra -I "$REPO/driver/platform/nvidia/gb10/memattr" \
 	-o "$TESTROOT/policy" "$TESTROOT/policy.c" >"$TESTROOT/cc.log" 2>&1 || crc=$?
 if [ "$crc" -ne 0 ]; then
 	fail "compile of gb10_memattr.h into a userland program (cc rc=$crc):"

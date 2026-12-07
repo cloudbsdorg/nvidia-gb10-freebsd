@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # stubs_test.sh - tests for the fail-closed RM core stubs
-# (src/gb10-stubs/nv-gb10-stubs.c) and scripts/build-stubs.sh.
+# (driver/platform/nvidia/gb10/stubs/nv-gb10-stubs.c) and scripts/build-stubs.sh.
 #
 # Runs against the real prepared trees under ${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 # (the ogkm build copy, the RM core object - nv-kernel-aarch64.o on aarch64
@@ -72,7 +72,7 @@ WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 export TMPDIR="$WORK/tmp"
 SYMS=$REPO/tests/data/rmcore-missing-symbols.txt
 BUILD=$REPO/scripts/build-stubs.sh
-STUBS_SRC=$REPO/src/gb10-stubs/nv-gb10-stubs.c
+STUBS_SRC=$REPO/driver/platform/nvidia/gb10/stubs/nv-gb10-stubs.c
 STUBS_OBJ=$WORK/build/nv-gb10-stubs.o
 # Unpredictable scratch directory ($WORK/tmp is <repo>/work/tmp unless
 # GB10_WORK says otherwise), removed by the trap on every exit path.

@@ -14,7 +14,7 @@
 #   GB10_WORK work root holding the default build directory and logs/
 #   SYSDIR    kernel source sys/ directory; defaults to /usr/src/sys
 #
-# The module is ours, not NVIDIA's: it lives in src/gb10-smmu and is built
+# The module is ours, not NVIDIA's: it lives in driver/platform/nvidia/gb10/smmu and is built
 # on its own with bsd.kmod.mk.  It programs an arm64 SMMU, so it is built
 # on arm64 only; on another architecture this script says so and exits 1
 # without building anything.
@@ -76,8 +76,8 @@ arm64|aarch64) ;;
 	;;
 esac
 
-if [ ! -d "$REPO/src/gb10-smmu" ]; then
-	echo "build-gb10smmu: no $REPO/src/gb10-smmu" >&2
+if [ ! -d "$REPO/driver/platform/nvidia/gb10/smmu" ]; then
+	echo "build-gb10smmu: no $REPO/driver/platform/nvidia/gb10/smmu" >&2
 	exit 1
 fi
 
@@ -123,7 +123,7 @@ trap 'rm -rf -- "$SCRATCH"' EXIT INT TERM
 SRC=$WORK/build/gb10-smmu
 rm -rf -- "$SRC"
 mkdir -p -- "$WORK/build"
-cp -R -- "$REPO/src/gb10-smmu" "$SRC"
+cp -R -- "$REPO/driver/platform/nvidia/gb10/smmu" "$SRC"
 
 # The log is written to a name of our own in the directory of the log and
 # renamed into place, so that a symbolic link put there in the meantime is
