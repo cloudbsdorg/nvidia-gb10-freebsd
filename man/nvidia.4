@@ -168,6 +168,36 @@ say whether, and to whom, the seat daemon has granted the display.
 .Pp
 The policy in force is reported by the variables of the section
 .Sx SYSCTL VARIABLES .
+.Ss "Display write commands"
+Six commands of the modeset node change what the screen shows without taking
+modeset ownership:
+.Dv NVKMS_IOCTL_SET_CURSOR_IMAGE ,
+.Dv NVKMS_IOCTL_MOVE_CURSOR ,
+.Dv NVKMS_IOCTL_SET_DPY_ATTRIBUTE
+(power, backlight and colour of a display),
+.Dv NVKMS_IOCTL_SET_LAYER_POSITION ,
+.Dv NVKMS_IOCTL_ENABLE_VBLANK_SYNC_OBJECT
+and
+.Dv NVKMS_IOCTL_VRR_SIGNAL_SEMAPHORE .
+Each is a display write: it asks for the same seat grant as taking the
+display, before it looks anything up or touches the hardware.
+A caller the seat daemon has not granted the display to
+(root, the granted user, a user of the granted group and kernel-space
+clients always are; a caller inside a jail never is)
+fails with
+.Er EPERM
+and nothing changes.
+The module logs
+.Dq display write refused for uid N ,
+at most once a second.
+To let a user run them, have the seat daemon grant the display to that user,
+as described above in this section.
+.Pp
+The other commands of the node are gated by the modeset ownership, which
+needs the grant, or only read or touch the objects of the caller.
+This section covers the node
+.Pa /dev/nvidia-modeset
+and no other path to the display.
 .Sh LINUX COMPATIBILITY
 Linux binaries (the Linux
 .Nm nvidia-smi ,
