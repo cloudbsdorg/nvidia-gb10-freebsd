@@ -7,7 +7,7 @@
 #
 # Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
-#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [--dry-run] [--activate]      (run as root)
+#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE]] [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
@@ -54,6 +54,14 @@
 #   -C S          how long that stress loop may run, in seconds (default 300); the probe stops earlier when it is done
 #   -T S          how long a probe row may run, in seconds (default 120); a probe that waits for a GPU that will not
 #                 answer is killed when the time is up, and its row says "timed out"
+#   -A            run the application compatibility step after the probe rows (off by default): real programs (Xorg,
+#                 sway, kmscube, modetest, glxgears, vkcube, mpv, a browser, the native CUDA probe, a screen capture)
+#                 run as an ungranted video-group user, as the granted session user and as root, one result line each
+#                 (tests/app-compat, row app-compat).  The user is the owner of the run directory, who must be in the
+#                 video group of the boot environment.  The build prints the dry run of the step, which says which
+#                 packages are missing on this host.
+#   -Q PROBE      with -A: the program that grants and revokes the seat (display_write_probe of
+#                 tests/seat-display-write-host); it is installed in the kit.  Without it the session cells are errors
 #   --dry-run     build and check the boot environment, never arm it (the default)
 #   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
 #
@@ -129,6 +137,8 @@ PROBE_TIMEOUT=120
 UVMKO=
 UVMTESTS=
 UVMSTAGE=0
+APP=0
+APPPROBE=
 DRMKO=
 ACTIVATE=0
 NVKDIR=
@@ -167,6 +177,8 @@ while [ $# -gt 0 ]; do
 	-c) need "$1" "$#"; CHAN_STRESS=$2; shift 2 ;;
 	-C) need "$1" "$#"; CHAN_STRESS_SECONDS=$2; shift 2 ;;
 	-T) need "$1" "$#"; PROBE_TIMEOUT=$2; shift 2 ;;
+	-A) APP=1; shift ;;
+	-Q) need "$1" "$#"; [ -f "$2" ] && [ -x "$2" ] || usage "-Q $2 is not an executable program"; APPPROBE=$2; shift 2 ;;
 	--dry-run) ACTIVATE=0; shift ;;
 	--activate) ACTIVATE=1; shift ;;
 	-h | --help) help ;;
@@ -174,6 +186,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
+[ -z "$APPPROBE" ] || [ "$APP" = 1 ] || usage "-Q needs -A: the probe belongs to the application compatibility step"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -273,7 +286,7 @@ trap early_cleanup EXIT
 # 1. the kit: committed; installed from git archive of the commit
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
 git_() { git -c safe.directory="$REPO" --no-optional-locks -C "$REPO" "$@"; }
-PATHS="tests/native-tools-testboot tests/libnvrm lib/libnvrm lib/cuda-native/fatbin/cn_names.h SOURCES"
+PATHS="tests/native-tools-testboot tests/app-compat tests/libnvrm lib/libnvrm lib/cuda-native/fatbin/cn_names.h SOURCES"
 if [ "$HOOKS" = 1 ] && [ -n "${NVNT_NO_GIT_CHECK:-}" ]; then
 	COMMIT=unchecked-test-hook
 	( cd "$REPO" && tar -cf "$SCRATCH/kit.tar" $PATHS )
@@ -291,6 +304,9 @@ tar -xf "$SCRATCH/kit.tar" -C "$SCRATCH/kit" || { echo "make-be.sh: the archive 
 A=$SCRATCH/kit/tests/native-tools-testboot
 for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
+done
+[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv; do
+	[ -f "$SCRATCH/kit/tests/app-compat/$_f" ] || { echo "make-be.sh: -A: commit $COMMIT has no tests/app-compat/$_f" >&2; exit 1; }
 done
 [ -f "$SCRATCH/kit/tests/libnvrm/boot_nvrm_info.sh" ] && [ -f "$SCRATCH/kit/tests/libnvrm/boot_compare.py" ] && [ -f "$SCRATCH/kit/tests/libnvrm/schema_validate.py" ] || { echo "make-be.sh: commit $COMMIT lacks tests/libnvrm/boot_nvrm_info.sh, boot_compare.py or schema_validate.py" >&2; exit 1; }
 pin() { awk -v f="$1" '$1 == "file" && $3 == f { on = 1; next } $1 == "file" { on = 0 } on && $1 == "sha256" { print $3; exit }' "$A/VENDOR"; }
@@ -490,6 +506,14 @@ if [ "$_owu" = 0 ]; then
 	echo "make-be.sh: the owner of the run directory ($_OWNER) is root in this boot environment: the results would be root-owned and unreadable by the person who has to read them; name another user (DOAS_USER or SUDO_USER)" >&2
 	exit 1
 fi
+# the application compatibility step runs its programs as the owner: that user must be in the video group of the clone
+if [ "$APP" = 1 ]; then
+	_vg=$(awk -F: '$1 == "video" { print $4 }' "$MNT/etc/group" 2> /dev/null)
+	case ",$_vg," in
+	*",$_OWNER,"*) ;;
+	*) echo "make-be.sh: -A: the owner of the run directory ($_OWNER) is not in the video group of this boot environment: the compatibility step runs its programs as that user; add the user to the video group of the base boot environment"; exit 1 ;;
+	esac
+fi
 _kl=$(sysrc -f "$RCC" -n kld_list 2> /dev/null || :)
 _keep=
 for _k in $_kl; do
@@ -646,6 +670,17 @@ printf '%s\n' "$BE" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 chmod 0444 "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_normal_be="%s"\nnvidia_native_tools_testboot_copyout="%s"\nnvidia_native_tools_testboot_owner="%s"\nnvidia_native_tools_testboot_vram="%s"\nnvidia_native_tools_testboot_vram_reserve="%s"\nnvidia_native_tools_testboot_sm="%s"\nnvidia_native_tools_testboot_chan_stress="%s"\nnvidia_native_tools_testboot_chan_stress_seconds="%s"\nnvidia_native_tools_testboot_probe_timeout="%s"\n' \
     "$NORMAL" "$COPYOUT" "$_OWNER" "$VRAM" "$RESERVE" "$SM" "$CHAN_STRESS" "$CHAN_STRESS_SECONDS" "$PROBE_TIMEOUT" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+
+# the opt-in application compatibility step: its switch, its user and its probe, and the dry run of it on this host
+if [ "$APP" = 1 ]; then
+	printf 'nvidia_native_tools_testboot_app_compat="YES"\nnvidia_native_tools_testboot_app_compat_user="%s"\n' "$_OWNER" >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+	if [ -n "$APPPROBE" ]; then
+		run install $ROOTOWN -m 0555 "$APPPROBE" "$KROOT/display_write_probe"
+		printf 'nvidia_native_tools_testboot_app_compat_probe="/usr/local/share/nvidia-native-tools-test/display_write_probe"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+	fi
+	echo "make-be.sh: the application compatibility step is on; its plan on this host (dry run, nothing is run):"
+	sh "$SCRATCH/kit/tests/app-compat/run.sh" -n -S "$STAGE" || { echo "make-be.sh: -A: the dry run of the application compatibility step failed" >&2; exit 1; }
+fi
 
 # 7. done
 run $BECTL umount "$BE"

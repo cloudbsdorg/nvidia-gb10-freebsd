@@ -1,0 +1,258 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-3-Clause
+.Dd December 7, 2026
+.Dt APP-COMPAT-RUN 1
+.Os
+.Sh NAME
+.Nm app-compat-run
+.Nd run real display and GPU programs against the seat policy of the NVIDIA modules
+.Sh SYNOPSIS
+.Nm sh tests/app-compat/run.sh
+.Fl u Ar user
+.Op Fl P Ar probe
+.Op Fl S Ar stage
+.Op Fl d Ar node
+.Op Fl o Ar dir
+.Op Fl m Ar matrix
+.Op Fl t Ar seconds
+.Op Fl C Ar command
+.Op Fl r Ar names
+.Op Fl B | Fl g Ar baseline
+.Nm sh tests/app-compat/run.sh
+.Fl n
+.Op Fl S Ar stage
+.Op Fl m Ar matrix
+.Nm python3 tests/app-compat/summary.py
+.Op Fl -matrix Ar file
+.Op Fl -json
+.Ar results.jsonl
+.Nm python3 tests/app-compat/summary.py
+.Fl -check-matrix Ar file
+.Nm python3 tests/app-compat/baseline.py
+.Op Fl -json
+.Ar baseline.jsonl results.jsonl
+.Sh DESCRIPTION
+The unit tests of the seat policy prove that each check exists.
+This kit proves that programs people use still work for the user who holds the seat, and are refused
+cleanly for everyone else.
+It runs each application of the matrix
+.Pq Pa tests/app-compat/matrix.tsv
+as three identities and records one line of JSON for each run.
+.Pp
+The identities are:
+.Bl -tag -width Ds
+.It Cm ungranted
+.Ar user ,
+a member of the video group that holds no seat grant.
+Steps that change the display or read the scanout must be refused: an error message and a non-zero exit,
+never a crash, a hang or a black screen left behind.
+Steps that touch no display work.
+.It Cm session
+The same user while
+.Ar probe
+holds the seat grant for it.
+Everything must work.
+.It Cm root
+Root, which always may.
+.El
+.Pp
+The identities run in this order: ungranted, session, root.
+The grant is revoked on every way out, a signal included.
+Each program runs under a hard timeout, the constant
+.Dv PROGRAM_TIMEOUT_SECONDS
+(60 seconds), then is killed after a short grace.
+After each program the console is restored.
+.Pp
+The runner loads and unloads no module and never reboots.
+It runs as root, with the NVIDIA modules loaded and no seat grant in force.
+The test-boot kit calls it as an opt-in step: see
+.Sx FILES .
+.Pp
+The options of
+.Nm run.sh
+are:
+.Bl -tag -width "-C command"
+.It Fl u Ar user
+The user of the ungranted and session identities.
+It must be in the video group and must not be root.
+.It Fl P Ar probe
+The program that grants and revokes the seat:
+.Ar probe Cm grant Ar uid
+and
+.Ar probe Cm revoke
+(the
+.Nm display_write_probe
+of
+.Pa tests/seat-display-write-host ) .
+Without it every session cell is an error, because nothing can grant.
+.It Fl S Ar stage
+A directory of staged programs, such as the native CUDA files; it comes first on
+.Ev PATH .
+.It Fl d Ar node
+The DRM node of the NVIDIA card, passed to the rows as
+.Ev APPC_DRM_NODE .
+Without it the step
+.Pa steps/find-drm-node.sh
+picks the node that is driven by nvidia-drm; a card is never named by its PCI address.
+.It Fl o Ar dir
+Where the run is written.
+The default is a new directory under
+.Ev TMPDIR
+or
+.Pa /var/tmp .
+.It Fl m Ar matrix
+The matrix to run.
+.It Fl t Ar seconds
+The hard timeout of every program, 1 to 3600.
+.It Fl C Ar command
+The command that restores the console after each program
+(default:
+.Ic vidcontrol -s 1
+on
+.Pa /dev/console ) .
+An empty value does nothing, and the cells record the console as
+.Cm none .
+.It Fl r Ar names
+Only these rows, separated by commas; the others read
+.Cm not-run .
+.It Fl B
+Baseline mode, for a run on the stock driver of NVIDIA, loaded as installed (no reboot).
+The run is recorded as
+.Pa baseline.jsonl
+and nothing is judged against the matrix.
+A driver with no seat policy needs no
+.Fl P ;
+the session cells then run as the user without a grant.
+.It Fl g Ar baseline
+Compare the run with a baseline with
+.Nm baseline.py .
+Any change for the session user or root is a regression; for the ungranted user only a refusal is a wanted change.
+.It Fl n
+Dry run.
+It checks which packages and programs are installed, prints the driver version, its packages, whether it has the seat policy and whether nvidia-drm is loaded, prints the plan and runs nothing.
+It exits 0 whatever is missing, and 2 when the matrix is unsound.
+.El
+.Pp
+Every line records the NVIDIA driver version (a string and integer major, minor and patch), the driver packages,
+whether the driver has the seat policy and whether nvidia-drm is loaded.
+.Pp
+The runner writes
+.Pa results.jsonl
+(one
+.Li app-compat-result/2
+object per cell, described by
+.Pa schema/app-compat-result-2.schema.json ) ,
+.Pa summary.json
+and a directory per cell with the output of the program, and prints the table of
+.Nm summary.py .
+.Ss The outcome of a run
+.Bl -tag -width nosignal
+.It Cm works
+Exit status 0 and the pass signal of the row.
+.It Cm refused
+A non-zero exit with a message.
+.It Cm failed
+A non-zero exit with no message.
+.It Cm nosignal
+Exit status 0 but the pass signal was not there: a line that never came, too few frames, a black
+screenshot.
+.It Cm crash
+The program was ended by a signal; the signal is recorded.
+.It Cm hang
+The program did not finish within the timeout.
+.It Cm missing
+The program is not on this host; the line names the program and the package.
+.It Cm skipped
+The matrix says n/a for this identity.
+.It Cm error
+The runner could not run the cell, for example the grant failed.
+.El
+.Ss The baseline
+.Nm baseline.py
+compares two result files and marks each cell
+.Cm same ,
+.Cm expected-change ,
+.Cm regression ,
+.Cm new ,
+.Cm dropped
+or
+.Cm missing .
+It exits 0 with no regression, 1 with one, 3 when cells are dropped or missing.
+.Ss The summary
+.Nm summary.py
+reads the matrix and the results and marks each cell
+.Cm expected
+or
+.Cm unexpected ,
+or
+.Cm missing ,
+.Cm skipped
+or
+.Cm not-run .
+A crash or a hang is never expected, and neither is a console that could not be restored.
+.Fl -json
+prints one
+.Li app-compat-summary/1
+object instead of the table.
+.Fl -check-matrix
+validates a matrix and prints nothing.
+.Sh MATRIX
+The matrix is a tab separated file, one application per line:
+name, package, program, exercises, command, signal kind, signal argument, and the expected word for the
+session, ungranted and root identities.
+The signal kinds are
+.Cm exit ,
+.Cm line
+(an extended regular expression that must match an output line),
+.Cm frames
+(a regular expression and a minimum, written REGEX:MINIMUM) and
+.Cm shot
+(a file that is not empty and not all zero bytes).
+The expected words are
+.Cm works ,
+.Cm refused
+and
+.Cm n/a .
+The command runs with
+.Xr sh 1
+and finds
+.Ev APPC_DIR ,
+.Ev APPC_OUT ,
+.Ev APPC_STAGE ,
+.Ev APPC_DRM_NODE
+and
+.Ev APPC_IDENTITY
+in its environment.
+.Sh ENVIRONMENT
+.Bl -tag -width APPC_TEST_HOOKS
+.It Ev TMPDIR
+Where the default output directory is made.
+.It Ev APPC_TEST_HOOKS
+With 1, and not as root, the programs run as the current user and the checks of the host are skipped.
+It is for
+.Pa tests/app_compat_run_test.sh .
+.El
+.Sh FILES
+.Bl -tag -width Pa
+.It Pa tests/app-compat/matrix.tsv
+The applications and what is expected of each.
+.It Pa tests/app-compat/steps/
+Helper steps a row names: an Xorg session, a sway session, a mode set with
+.Xr modetest 1 .
+.It Pa schema/app-compat-result-2.schema.json , Pa schema/app-compat-summary-1.schema.json
+The result line and the summary.
+.It Pa tests/native-tools-testboot/make-be.sh
+Builds the test boot environment; with
+.Fl A
+the kit runs this step after its probe rows (off by default).
+.El
+.Sh EXIT STATUS
+.Nm run.sh
+and
+.Nm summary.py
+exit 0 when every cell is as expected, 1 when a cell is unexpected, 3 when none is unexpected but a program
+or a result is missing, and 2 on a usage or setup problem.
+.Sh SEE ALSO
+.Xr timeout 1 ,
+.Xr vidcontrol 1 ,
+.Xr nvidia 4

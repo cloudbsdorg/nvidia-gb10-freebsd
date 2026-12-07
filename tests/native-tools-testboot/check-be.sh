@@ -438,6 +438,31 @@ case $_co in
 	fi ;;
 *) bad "copy-out '$_co' is not an absolute path" ;;
 esac
+# the opt-in application compatibility step: when it is on, its files are the commit's, its user is in the video group
+# of the clone and its probe is installed; when it is off nothing of it is required
+if grep -q '^nvidia_native_tools_testboot_app_compat="YES"$' "$_rcd" 2> /dev/null; then
+	for _n in run.sh summary.py baseline.py matrix.tsv steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh; do
+		_dst=$KROOT/repo/tests/app-compat/$_n
+		[ -f "$_dst" ] || { bad "app-compat: tests/app-compat/$_n is not installed ($_dst)"; continue; }
+		git_ show "$COMMIT:tests/app-compat/$_n" 2> /dev/null | cmp -s - "$_dst" && ok "app-compat: $_n is the one of commit $COMMIT" || bad "app-compat: $_n differs from the one of commit $COMMIT"
+	done
+	_au=$(sed -n 's/^nvidia_native_tools_testboot_app_compat_user="\(.*\)"$/\1/p' "$_rcd" 2> /dev/null)
+	_vg=$(awk -F: '$1 == "video" { print $4 }' "$MNT/etc/group" 2> /dev/null)
+	case ",$_vg," in
+	*",$_au,"*) [ -n "$_au" ] && ok "app-compat: $_au is in the video group of the clone" || bad "app-compat: no user is recorded" ;;
+	*) bad "app-compat: the user '$_au' is not in the video group of the clone: the programs run as that user" ;;
+	esac
+	_ap=$(sed -n 's/^nvidia_native_tools_testboot_app_compat_probe="\(.*\)"$/\1/p' "$_rcd" 2> /dev/null)
+	if [ -z "$_ap" ]; then
+		ok "app-compat: no seat probe is recorded: the session cells will be errors (make-be.sh -Q)"
+	elif [ -f "$MNT$_ap" ] && [ -x "$MNT$_ap" ]; then
+		ok "app-compat: the seat probe is installed ($_ap)"
+	else
+		bad "app-compat: the seat probe $_ap is not an installed program"
+	fi
+else
+	ok "app-compat: the step is off (the default): nothing of it is required"
+fi
 [ -x "$MNT/usr/local/bin/python3" ] && ok "python3 is in the clone (summarize.py needs it)" || bad "no /usr/local/bin/python3 in the clone: summary.json would not be written"
 grep -Eq '^nvidia_native_tools_testboot_vram="[0-9]+"$' "$_rcd" 2> /dev/null && grep -Eq '^nvidia_native_tools_testboot_vram_reserve="[0-9]+"$' "$_rcd" 2> /dev/null && grep -Eq '^nvidia_native_tools_testboot_sm="[0-9]+\.[0-9]+"$' "$_rcd" 2> /dev/null && ok "the board's nominal VRAM, the largest VRAM reserve and the compute capability are set: $(grep -E '_(vram|vram_reserve|sm)=' "$_rcd" | tr '\n' ' ')" || bad "the board's nominal VRAM, VRAM reserve (make-be.sh -R) or compute capability is not set in $_rcd"
 

@@ -106,6 +106,12 @@ PT=; PT_OK=; PT_WHY=
 : "${nvidia_native_tools_testboot_vram_reserve:=}"
 : "${nvidia_native_tools_testboot_lkpi:=}"
 : "${nvidia_native_tools_testboot_sm:=}"
+# The opt-in application compatibility step (tests/app-compat, make-be.sh -A): off unless the boot environment says YES.
+# It runs real programs as an ungranted video-group user, as the granted session user and as root, after the probe rows.
+: "${nvidia_native_tools_testboot_app_compat:=NO}"
+: "${nvidia_native_tools_testboot_app_compat_user:=}"
+: "${nvidia_native_tools_testboot_app_compat_probe:=}"
+: "${nvidia_native_tools_testboot_app_compat_drm_node:=}"
 : "${nvidia_native_tools_testboot_lockfile:=/var/run/noshutdown}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
 nvidia_native_tools_testboot_real_shutdown=/sbin/shutdown
@@ -496,6 +502,40 @@ cuda_launch_row()
 	cuda_launch_eval "$_lrc" "$_tl" "$_ts" "$_dl" "$_ds"
 }
 
+# app_compat_row: the opt-in application compatibility step (tests/app-compat/run.sh).  Off unless
+# nvidia_native_tools_testboot_app_compat is YES.  The runner runs the programs of the matrix as an ungranted
+# video-group user, as the granted session user (through the probe, which grants and revokes the seat) and as root,
+# one result line each under $OUT/app-compat, and exits 0 (every cell as expected), 1 (a cell is not), 3 (a program is
+# missing) or 2 (a setup problem).  The row is pass for 0, not-available for 3 (an incomplete run says so, it does not
+# pass) and fail for any other status; the table of the runner goes to the log of the run.  The step is not a planned row
+# of summarize.py, so a run without it reads as before.
+app_compat_row()
+{
+	[ "$nvidia_native_tools_testboot_app_compat" = YES ] || return 0
+	_ar=$KIT/repo/tests/app-compat/run.sh
+	if [ -z "$nvidia_native_tools_testboot_app_compat_user" ]; then
+		row app-compat fail "nvidia_native_tools_testboot_app_compat_user is not set: the step needs the video-group user to run the programs as (make-be.sh -A records the owner)"
+		return 1
+	fi
+	if [ ! -f "$_ar" ]; then
+		row app-compat fail "the kit has no $_ar (the boot environment was not made with make-be.sh -A)"
+		return 1
+	fi
+	set -- -u "$nvidia_native_tools_testboot_app_compat_user" -S "$MODS" -o "$OUT/app-compat"
+	[ -z "$nvidia_native_tools_testboot_app_compat_probe" ] || set -- "$@" -P "$nvidia_native_tools_testboot_app_compat_probe"
+	[ -z "$nvidia_native_tools_testboot_app_compat_drm_node" ] || set -- "$@" -d "$nvidia_native_tools_testboot_app_compat_drm_node"
+	running app-compat "the application compatibility step runs real programs on the display: a panic from here leaves this row last"
+	( cd "$OUT" && /bin/sh "$_ar" "$@" ) > "$OUT/app-compat.out" 2>&1
+	_arc=$?
+	cat "$OUT/app-compat.out"
+	case $_arc in
+	0) row app-compat pass "every cell is as the matrix expects (app-compat/summary.json, app-compat.out)" ;;
+	3) row app-compat not-available "run.sh exit 3: a program or package is missing on this boot environment, so the run is incomplete (app-compat.out)" ;;
+	*) row app-compat fail "run.sh exit $_arc: $(grep -h '^unexpected:' "$OUT/app-compat.out" 2> /dev/null | head -3 | tr '\n' ';')" ;;
+	esac
+	return 0
+}
+
 # s4_launch_row: the S4 launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # launch_probe.txt.  The row is pass when the probe passed every launch step on every GPU; the detail is the
@@ -743,6 +783,7 @@ run_body()
 		for _r in uvm-ioctl-suite uvm-owner-probe uvm-owner-race; do static_row "$_r"; done
 	fi
 	for _r in prime-import render-uapi; do static_row "$_r"; done
+	app_compat_row || :
 
 	if [ -f "$OUT/env-loaded.kldstat" ]; then
 		env_snapshot env-after nvidia.ko || :
