@@ -225,8 +225,8 @@
                 SI_ORDER_ANY);               /* initialization order */
  
 -MODULE_VERSION(nvidia_modeset, 1);
-+/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner */
-+MODULE_VERSION(nvidia_modeset, 3);
++/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed */
++MODULE_VERSION(nvidia_modeset, 4);
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
 @@ -1464,8 +1617,15 @@

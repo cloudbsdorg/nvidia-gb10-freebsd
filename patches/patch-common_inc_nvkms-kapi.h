@@ -1,7 +1,7 @@
 --- common/inc/nvkms-kapi.h.orig
 +++ common/inc/nvkms-kapi.h
 /* CPD-OFF -- this patch and its twin edit two copies of the KAPI table header that must stay byte-identical (tests/kapi_table_test.sh); the duplication is the point */
-@@ -619,6 +619,20 @@
+@@ -619,6 +619,34 @@
      void (*remove)(NvU32 gpuId);
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
  };
@@ -16,13 +16,27 @@
 + * Bump the number whenever a member is added or the table changes.  (The
 + * nvidia_modeset kld version and the matching MODULE_DEPEND in nvidia-drm
 + * make kldload refuse a mix before any code runs.)
-+ * 3 adds setConsoleOwner.
++ * 3 adds setConsoleOwner.  4 adds cbsdSeatAllowed.
 + */
-+#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.3"
++#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.4"
++
++/*
++ * CloudBSD (Track #2375): what cbsdSeatAllowed() is asked.  The native DRM
++ * module asks the seat about the user-space caller of its ioctl; each
++ * value is one kind of request (the OS layer maps it to its own operation
++ * and logs one word for it).  The order is part of the table's layout.
++ */
++enum NvKmsKapiCbsdSeatOp {
++    NVKMS_KAPI_CBSD_SEAT_OP_MASTER,        /* take DRM master and the display */
++    NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE, /* change what the screen shows */
++    NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE,      /* hand the display to another fd */
++    NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ,  /* read back the scanned-out buffer */
++    NVKMS_KAPI_CBSD_SEAT_OP_COUNT
++};
  
  struct NvKmsKapiFunctionsTable {
  
-@@ -1606,6 +1620,59 @@
+@@ -1606,6 +1620,72 @@
      (
          struct NvKmsKapiDevice *device
      );
@@ -79,6 +93,19 @@
 +                              void (*yield)(void *arg),
 +                              void (*reclaim)(void *arg),
 +                              void *arg);
++
++    /*
++     * CloudBSD (Track #2375): may the user-space caller of the current
++     * ioctl do this?  nvidia-drm.ko is a kernel client of NVKMS, so the
++     * core cannot see who is behind it; the module asks here, from the
++     * thread of the caller, before it acts for it.  The answer is the seat
++     * grant (nvidia-modeset's OS layer judges the credential of the calling
++     * thread; root and the granted session pass, a jailed caller never).
++     * An operation outside the enum is refused.
++     *
++     * \return NV_TRUE when the caller may, NV_FALSE (refused) otherwise.
++     */
++    NvBool (*cbsdSeatAllowed)(enum NvKmsKapiCbsdSeatOp op);
  };
  
  /** @} */

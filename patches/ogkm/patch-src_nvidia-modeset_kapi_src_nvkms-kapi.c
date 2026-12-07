@@ -87,7 +87,7 @@
  static NvBool RmGc6BlockerRefCntAction(const struct NvKmsKapiDevice *device,
                                         NvU32 action)
  {
-@@ -4061,7 +4140,40 @@
+@@ -4061,7 +4140,63 @@
                                     &params, sizeof(params));
      if (!status) {
          nvKmsKapiLogDeviceDebug(device, "NVKMS FramebufferConsoleDisabled failed");
@@ -126,6 +126,29 @@
 +    }
 +    return status;
  }
++
++/*
++ * CloudBSD (Track #2375): may the user-space caller of the current ioctl of
++ * the DRM module do this?  The OS layer judges the credential of the
++ * calling thread (never a kernel client's) and refuses an operation it does
++ * not know, so a value outside the enum is refused here too.
++ */
++static NvBool CbsdSeatAllowed(enum NvKmsKapiCbsdSeatOp op)
++{
++    switch (op) {
++    case NVKMS_KAPI_CBSD_SEAT_OP_MASTER:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_MASTER);
++    case NVKMS_KAPI_CBSD_SEAT_OP_DISPLAY_WRITE:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DISPLAY_WRITE);
++    case NVKMS_KAPI_CBSD_SEAT_OP_DELEGATE:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_DELEGATE);
++    case NVKMS_KAPI_CBSD_SEAT_OP_SCANOUT_READ:
++        return nvkms_cbsd_seat_allowed(NV_SEAT_OP_DRM_SCANOUT_READ);
++    default:
++        break;
++    }
++    return NV_FALSE;
++}
  
  NvBool nvKmsKapiGetFunctionsTableInternal
 @@ -4073,8 +4185,14 @@
@@ -154,11 +177,12 @@
  
      funcsTable->mapMemory   = MapMemory;
      funcsTable->unmapMemory = UnmapMemory;
-@@ -4148,6 +4268,7 @@
+@@ -4148,6 +4268,8 @@
      funcsTable->cancelDisplaySemaphore = nvKmsKapiCancelDisplaySemaphore;
      funcsTable->signalVrrSemaphore = SignalVrrSemaphore;
      funcsTable->checkLutNotifier = CheckLutNotifier;
 +    funcsTable->setConsoleOwner = SetConsoleOwner;
++    funcsTable->cbsdSeatAllowed = CbsdSeatAllowed;
  
      return NV_TRUE;
  }
