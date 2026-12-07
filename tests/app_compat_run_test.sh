@@ -283,6 +283,29 @@ expect_in "b: a refusal log that cannot be read is a harness error that says so"
 run_it eperm "$W/gate0.tsv" -P "$W/probe" -C ''
 expect_outcome eperm gated ungranted refused
 expect_in "b: a refusal the driver logged during the cell is proven" "$W/eperm/results.jsonl" '"detail":"the driver refused'
+# the default refusal count matches the driver's own refusal line, anchored, and nothing broader: the module logs
+# "nvidia-modeset: display <what> refused for uid <N>[ through DRM]: the seat ..." (the seat gate and the node checks)
+fake dmesg 'cat "$FK_DMESG"'
+fake fk-ref-node 'echo "nvidia-modeset: display grab refused for uid 1001: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-drm 'echo "nvidia-modeset: display write refused for uid 1001 through DRM: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-stamp 'echo "[  12.345678] nvidia-modeset: display ioctl-v2 refused for uid 1001: the seat is held" >> "$FK_DMESG"; exit 1'
+fake fk-ref-other 'echo "sshd: login refused for uid 0 by policy" >> "$FK_DMESG"; echo "drm0: buffer shared through DRM prime" >> "$FK_DMESG"; echo "nvidia-modeset: display grab granted for uid 1001: the seat is free" >> "$FK_DMESG"; echo "  nvidia-modeset: display grab refused for uid 1001: indented, not the driver line" >> "$FK_DMESG"; echo "other: nvidia-modeset: display grab refused for uid 1001: the seat quoted" >> "$FK_DMESG"; exit 1'
+{
+	mrow node - fk-ref-node 'fk-ref-node' exit - refused refused refused
+	mrow drm - fk-ref-drm 'fk-ref-drm' exit - refused refused refused
+	mrow stamp - fk-ref-stamp 'fk-ref-stamp' exit - refused refused refused
+	mrow other - fk-ref-other 'fk-ref-other' exit - refused refused refused
+} > "$W/dmesg.tsv"
+: > "$W/dmesg.log"
+( unset APPC_REFUSAL_COUNT; FK_DMESG=$W/dmesg.log; export FK_DMESG; run_it dmesg "$W/dmesg.tsv" -P "$W/probe" -C '' )
+expect_outcome dmesg node ungranted refused
+expect_outcome dmesg drm ungranted refused
+expect_outcome dmesg stamp ungranted refused
+expect_outcome dmesg other ungranted error
+expect_in "b: a dmesg timestamp before the line and a hyphen in what the driver names are still the driver's line" "$W/dmesg/results.jsonl" '"app":"stamp","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: the node check's line counts as a refusal by default" "$W/dmesg/results.jsonl" '"app":"node","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: the DRM form counts as a refusal by default" "$W/dmesg/results.jsonl" '"app":"drm","identity":"ungranted".*"detail":"the driver refused: 1 refusal'
+expect_in "b: lines that only share words with the refusal line do not count" "$W/dmesg/results.jsonl" '"app":"other","identity":"ungranted".*harness-error: exit 1 and the driver logged no refusal'
 expect_outcome b succeeds ungranted works
 expect_in "b: an unexpected success is flagged" "$W/b.out" '^unexpected: succeeds as ungranted: works, the matrix says refused \(unexpected-success\)'
 expect_in "b: the crash is flagged" "$W/b.out" '^unexpected: crashy as session: crash'

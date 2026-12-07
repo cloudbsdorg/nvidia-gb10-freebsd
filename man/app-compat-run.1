@@ -114,7 +114,13 @@ the results so far are kept and summarized.
 The test-boot step passes what is left of its dead-man timer.
 .It Fl L Ar command
 Prints how many refusal lines the NVIDIA module has logged so far (default: the kernel log and
-.Xr grep 1 ) .
+.Xr grep 1
+for the line the module writes, anchored at the start of the line:
+.Dq nvidia-modeset: display <what> refused for uid <N>[ through DRM]: ... ,
+with an optional
+.Dq [seconds]
+timestamp before it;
+other lines that only share words with it do not count) .
 A cell is
 .Cm refused
 only when that number grows during the cell: the driver proves a refusal, words in the output do not.
