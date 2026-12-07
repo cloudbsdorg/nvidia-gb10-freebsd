@@ -554,6 +554,8 @@ fi
 # unknown, and the floor itself is unavailable.
 MAL=$T/malformed
 mkdir -p "$MAL/scripts" "$MAL/driver/core/archfloor"
+mkdir -p "$MAL/driver/platform/nvidia/gb10"
+cp "$REPO/driver/platform/nvidia/gb10/platform.sh" "$MAL/driver/platform/nvidia/gb10/"
 for _e in "$REPO"/*; do
 	case $_e in
 	"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
@@ -593,6 +595,8 @@ plant() {
 	_expr=$3
 	_pd=$T/plant-$_name
 	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
+	mkdir -p "$_pd/driver/platform/nvidia/gb10"
+	cp "$REPO/driver/platform/nvidia/gb10/platform.sh" "$_pd/driver/platform/nvidia/gb10/"
 	for _e in "$REPO"/*; do
 		case $_e in
 		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
@@ -653,6 +657,8 @@ plant_malformed() {
 	_expr=$2
 	_pd=$T/malformed-$_name
 	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
+	mkdir -p "$_pd/driver/platform/nvidia/gb10"
+	cp "$REPO/driver/platform/nvidia/gb10/platform.sh" "$_pd/driver/platform/nvidia/gb10/"
 	for _e in "$REPO"/*; do
 		case $_e in
 		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;
@@ -690,6 +696,8 @@ plant_harmless() {
 	_expr=$2
 	_pd=$T/harmless-$_name
 	mkdir -p "$_pd/scripts" "$_pd/driver/core/archfloor"
+	mkdir -p "$_pd/driver/platform/nvidia/gb10"
+	cp "$REPO/driver/platform/nvidia/gb10/platform.sh" "$_pd/driver/platform/nvidia/gb10/"
 	for _e in "$REPO"/*; do
 		case $_e in
 		"$REPO/scripts"|"$REPO/driver"|"$REPO/work"|"$REPO/tmp") ;;

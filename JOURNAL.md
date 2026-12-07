@@ -1622,3 +1622,15 @@ in the commit messages.
 - main moved to patches/freebsd and patches/ogkm grouped by domain with series files. The seat work (e303b93 on a8eddde) is carried as one commit: the repository's own files by a three-way apply of the net diff, the patch changes regenerated into the series. The new sections: nvidia-drm.c family in display/03-drm-os-layer.diff (the DRM seat gates, ownership, scanout mark, compat entry, conftests, six files new to the series), the KAPI header in display/01, the OS layer and its interface header in display/02, the version windows in owner/01 (context only), the core in ogkm modeset/01 and the interface header in ogkm seat/01.
 - Proof: prepare-tree.sh on the new series and on e303b93 give the same tree (diff -r without .prepared and the patch backups differs only in two comment lines that name an old patch, as main's own move did); the three open-core files are identical; nvidia-modeset.ko, nvidia-drm.ko (arm64) and nvidia-drm.ko (amd64, cross-built) have the sha256 of the e303b93 builds, and the core was rebuilt with build-rmcore.sh so the new KAPI members are compiled in.
 - tests/patch_lib.sh gains apply_series_files (the sections of every series diff for the given paths, in order); the seat suites use it instead of globbing flat patch files. The scan-marker pair check of kapi_table_test is gone: the series diffs carry no markers.
+
+# JOURNAL - F2 gb10 re-home (#2438, branch agent/2438-f2-gb10-rehome; replayed onto f19950a, the hashes below are the pre-replay ones)
+
+Resume: read this section bottom-up; baseline suites are in baseline/suites (untracked), scratch in tmp/.
+
+- 095f63c step 1: src/gb10-* -> driver/core/<domain> and driver/platform/nvidia/gb10/{smmu,memattr,stubs,devd}; 23 suites identical by case line.
+- 6600f0a step 2: memattr policy -> driver/core/memattr/nv_memattr.h, Altra match -> driver/platform/ampere/altra/altra_mcfg.h, tests/domain_layout_test.sh.
+- 23f49c4 step 3: pageimport -> nv_pageimport / NVPI_ / nvpi_; GB10_RACCT -> NVGA_RACCT (old name refused).
+- 24a3aa7 step 4: gb10smmu.c and gb10smmu_iort.c split under 500 lines; board facts in gb10smmu_board.[ch]; nm: nothing removed, 33 functions now listed.
+- 0539af0 step 5: nvga_glue.c and nv-uvm-interface.c split into .inc parts in one translation unit; CPD markers carried over (explained in the commit).
+- step 6 (this commit): one registration point per platform: driver/platform/nvidia/gb10/platform.sh, one register_platform line in scripts/make.sh.
+- Left: libnvrm_test.sh once in the background at the end (its baseline hit the 1500 s limit in the mutant stage, rc 124); the F5 README layout table.
