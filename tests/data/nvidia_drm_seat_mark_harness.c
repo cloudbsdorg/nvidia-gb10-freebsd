@@ -17,6 +17,8 @@ typedef unsigned char NvBool;
 
 #define MAX_FB_PLANES 4
 #define MAX_STATE_PLANES 4
+#define HARNESS_OBJECTS 8	/* the buffers the scenarios hand out */
+#define PLANES_IN_UPDATE 3	/* a one-plane, a three-plane and a two-plane framebuffer */
 
 struct drm_gem_object { int unused; };
 struct nv_drm_gem_object {
@@ -48,7 +50,7 @@ typedef struct {
 static int failures, checks;
 #define CHECK(c, m) do { checks++; if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, m); failures++; } } while (0)
 
-static struct nv_drm_gem_object obj[8];
+static struct nv_drm_gem_object obj[HARNESS_OBJECTS];
 static const struct drm_format_info one = { 1 }, two = { 2 }, three = { 3 };
 
 int
@@ -67,7 +69,7 @@ main(void)
 	/* an update with no plane marks nothing */
 	st.count = 0;
 	nv_drm_cbsd_mark_scanout(&st);
-	for (i = 0; i < 8; i++)
+	for (i = 0; i < HARNESS_OBJECTS; i++)
 		CHECK(!obj[i].cbsdScanout, "an update without planes marks nothing");
 
 	/* a plane with no framebuffer (a disabled plane) marks nothing and is skipped */
@@ -77,7 +79,7 @@ main(void)
 	CHECK(!obj[0].cbsdScanout, "a disabled plane marks nothing");
 
 	/* every object of every plane of every framebuffer is marked */
-	st.count = 3;
+	st.count = PLANES_IN_UPDATE;
 	st.states[0].fb = &fb1;
 	st.states[1].fb = &fb2;
 	st.states[2].fb = &fb3;

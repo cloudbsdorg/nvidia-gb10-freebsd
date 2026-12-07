@@ -83,6 +83,9 @@ static void mutex_unlock(struct mutex *m)
 	m->locked = 0;
 }
 
+/* The seat is asked once before the grab and once after it. */
+#define SEAT_ASKS_AROUND_GRAB 2
+
 /* What the harness counts. */
 static struct {
 	int grabs;
@@ -346,7 +349,7 @@ new_rules(void)
 	CHECK(cnt.grabs == 1, "the grab ran (the first answer was yes)");
 	CHECK(owned_by_nvkms == 0 && cnt.releases == 1, "the second answer gives the display back");
 	CHECK(nvdev.cbsdOwnsModeset == NV_FALSE, "and the flag is clear");
-	CHECK(cnt.seat_asked[NVKMS_KAPI_CBSD_SEAT_OP_MASTER] == 2, "the seat was asked before and after the grab");
+	CHECK(cnt.seat_asked[NVKMS_KAPI_CBSD_SEAT_OP_MASTER] == SEAT_ASKS_AROUND_GRAB, "the seat was asked before and after the grab");
 
 	/* N5: a grab the core refuses is logged and leaves no flag */
 	setup(1);

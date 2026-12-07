@@ -56,6 +56,8 @@ if [ -x "$T/probe" ]; then
 	done
 	"$T/probe" -n "$T/no-such-node" setcrtc > /dev/null 2>&1; rc=$?
 	[ "$rc" -eq 3 ] && ok "a missing node exits 3" || bad "a missing node exited $rc, not 3"
+	"$T/probe" -n "$T/no-such-node" set-master nonsense > /dev/null 2>&1; rc=$?
+	[ "$rc" -eq 2 ] && ok "an unknown command exits 2 before the node is opened" || bad "an unknown command exited $rc, not 2"
 	"$T/probe" > /dev/null 2>&1; rc=$?
 	[ "$rc" -eq 2 ] && ok "no command exits 2" || bad "no command exited $rc, not 2"
 fi
@@ -67,6 +69,12 @@ for c in set-master setcrtc atomic-test cursor setgamma obj-setproperty crc getf
 	case $_schema in *"\"$c\""*) ;; *) bad "the schema does not list $c" ;; esac
 done
 
+_results=$(tr -d '\n ' < "$KIT/seat-drm-results.schema.json")
+for w in '"row"' '"result"' '"detail"' '"running"'; do
+	case $_results in *"$w"*) ;; *) bad "the results schema lacks $w" ;; esac
+done
+case $(tr -d '\n ' < "$KIT/seat_drm_testboot") in *seat-drm-results.schema.json*) ok "the recorder names the results schema" ;; *) bad "the recorder does not name the results schema" ;; esac
+
 # the summary
 good=$T/good.jsonl
 printf '%s\n' '{"row":"stack","result":"pass","detail":"x"}' '{"row":"host-run","result":"running","detail":"x"}' '{"row":"host-run","result":"pass","detail":"x"}' '{"row":"done","result":"info","detail":"x"}' > "$good"
@@ -76,7 +84,10 @@ sh "$KIT/summarize.sh" "$T/died.jsonl" > /dev/null; [ $? -eq 1 ] && ok "a run th
 printf '%s\n' '{"row":"host-run","result":"fail","detail":"x"}' '{"row":"done","result":"info","detail":"x"}' > "$T/fail.jsonl"
 sh "$KIT/summarize.sh" "$T/fail.jsonl" > /dev/null; [ $? -eq 1 ] && ok "a failed host run is a FAIL" || bad "a failed host run is not a FAIL"
 printf '%s\n' '{"row":"host-run","result":"skip","detail":"x"}' '{"row":"done","result":"info","detail":"x"}' > "$T/skip.jsonl"
-sh "$KIT/summarize.sh" "$T/skip.jsonl" > /dev/null; [ $? -eq 3 ] && ok "a skipped host run is INCOMPLETE" || bad "a skipped host run is not INCOMPLETE"
+printf '%s\n' '{"row":"host-run","result":"skip","detail":"no run.sh at X"}' '{"row":"done","result":"info","detail":"x"}' > "$T/skip.jsonl"
+_o=$(sh "$KIT/summarize.sh" "$T/skip.jsonl"); _rc=$?
+[ "$_rc" -eq 3 ] && ok "a skipped host run is INCOMPLETE" || bad "a skipped host run is not INCOMPLETE"
+case $_o in *"no run.sh at X"*"run the test boot again"*) ok "the summary names the cause and the next step" ;; *) bad "the summary does not name the cause and the next step: $_o" ;; esac
 : > "$T/empty.jsonl"
 sh "$KIT/summarize.sh" "$T/empty.jsonl" > /dev/null; [ $? -eq 1 ] && ok "no rows is a FAIL" || bad "no rows is not a FAIL"
 

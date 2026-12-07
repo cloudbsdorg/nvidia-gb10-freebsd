@@ -28,7 +28,7 @@ function field(line, name,    re, s) {
 	if (match(line, re)) { s = substr(line, RSTART, RLENGTH); sub("^\"" name "\":\"", "", s); sub("\"$", "", s); return s }
 	return ""
 }
-{ n++; r = field($0, "row"); res = field($0, "result"); seen[r] = 1; last[r] = res; if (res == "fail") anyfail[r] = 1; order[n] = r }
+{ n++; r = field($0, "row"); res = field($0, "result"); detail[r] = field($0, "detail"); seen[r] = 1; last[r] = res; if (res == "fail") anyfail[r] = 1; order[n] = r }
 END {
 	if (n == 0) { print "FAIL: no rows"; exit 1 }
 	bad = 0
@@ -38,7 +38,7 @@ END {
 	}
 	if (!("done" in seen) || last["done"] != "info") { print "FAIL: no final \"done\" row: the run did not finish"; bad++ }
 	if (bad) { printf "summary: FAIL (%d)\n", bad; exit 1 }
-	if (last["host-run"] != "pass") { print "summary: INCOMPLETE: the host-run row is \"" (("host-run" in seen) ? last["host-run"] : "missing") "\", not pass: nothing was tested"; exit 3 }
+	if (last["host-run"] != "pass") { print "summary: INCOMPLETE: the host-run row is \"" (("host-run" in seen) ? last["host-run"] : "missing") "\", not pass: nothing was tested (" detail["host-run"] "); install the host run script, make sure nvidia-drm exposes /dev/dri/card0, and run the test boot again"; exit 3 }
 	print "summary: PASS"
 	exit 0
 }' "$1"

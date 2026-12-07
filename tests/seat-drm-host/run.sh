@@ -115,18 +115,19 @@ bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 refusals() { dmesg | grep -c 'refused for uid [0-9]* through DRM'; }
 vt_status() { sysctl -n "$SYSCTL_VT_STATUS" 2>/dev/null || echo none; }
 
-# send <who> <command>: print the errno the probe reports, and set
+# send <who> <command...>: the commands run in order on one descriptor;
+# the errno printed is the last one's; print the errno the probe reports, and set
 # $new_refusals to the number of "through DRM" lines the module logged
 send() {
 	_before=$(refusals)
 	if [ "$1" = root ]; then
-		_line=$("$tmp/probe" -n "$node" "$2")
+		_line=$("$tmp/probe" -n "$node" $2)
 	else
 		_line=$(su "$1" -c "$tmp/probe -n $node $2")
 	fi
 	sleep "$LOG_PERIOD"
 	new_refusals=$(($(refusals) - _before))
-	printf '%s\n' "$_line" | sed -n 's/.*"errno":\([0-9]*\).*/\1/p'
+	printf '%s\n' "$_line" | sed -n 's/.*"errno":\([0-9]*\).*/\1/p' | tail -1
 }
 
 status_before=$(vt_status)
@@ -157,7 +158,7 @@ dmesg | grep -qi 'console.*yield' && bad "dmesg shows a console yield" || ok "dm
 
 # 2. granted
 "$tmp/seat" grant "$uid" >/dev/null 2>&1 || die "the seat grant ioctl failed"
-for c in set-master setcrtc crc getfb mmap-fb; do
+for c in set-master "set-master setcrtc" "set-master crc" "set-master getfb" "set-master mmap-fb"; do
 	e=$(send "$user" "$c")
 	if [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
 		ok "$c: allowed for the granted $user"
@@ -168,11 +169,11 @@ done
 "$tmp/seat" revoke >/dev/null 2>&1
 
 # 3. revoked
-e=$(send "$user" setcrtc)
+e=$(send "$user" "set-master setcrtc")
 [ "$e" = "$EPERM_NUMBER" ] && [ "$new_refusals" -ge 1 ] && ok "setcrtc: refused again for $user after the revoke" || bad "setcrtc: $user after the revoke got errno '$e' and $new_refusals refusal lines"
 
 # 4. root
-for c in setcrtc atomic-test crc getfb; do
+for c in "set-master setcrtc" "set-master atomic-test" "set-master crc" "set-master getfb"; do
 	e=$(send root "$c")
 	if [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
 		ok "$c: not refused for root"

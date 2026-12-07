@@ -14,7 +14,7 @@
 #
 #   results.jsonl   one object per row: {"row","result","detail"}; result is
 #                   pass, fail, info or skip (a skip names why: a missing tool
-#                   is never a pass); the schema is seat-drm-probe.schema.json
+#                   is never a pass); the schema is seat-drm-results.schema.json (the probe's own lines: seat-drm-probe.schema.json)
 #   host-run.txt    the output of tests/seat-drm-host/run.sh
 #   dmesg*.txt, kldstat.txt, ...
 #

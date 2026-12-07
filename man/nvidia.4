@@ -268,7 +268,9 @@ and a handle to it
 .Pq Dv DRM_IOCTL_MODE_GETFB , DRM_IOCTL_GEM_OPEN
 needs the seat, and so does the CRC of a head,
 .Dv DRM_IOCTL_NVIDIA_GET_CRTC_CRC32
-and its second version, whatever buffer is held.
+and
+.Dv DRM_IOCTL_NVIDIA_GET_CRTC_CRC32_V2 ,
+whatever buffer is held.
 Removing, with
 .Dv DRM_IOCTL_MODE_RMFB ,
 a framebuffer that shows such a buffer needs the seat too.

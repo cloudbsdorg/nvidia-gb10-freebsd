@@ -8,7 +8,7 @@
 .Nm
 .Op Fl h
 .Op Fl n Ar node
-.Ar command
+.Ar command ...
 .Sh DESCRIPTION
 The
 .Nm
@@ -18,7 +18,12 @@ It is the probe of the real-host run of the seat check on the DRM path
 .Xr nvidia 4 ,
 section DISPLAY OWNERSHIP).
 Nothing visible changes whatever the answer.
-.Pp
+Several commands run in order on one descriptor, because DRM master belongs to
+the open file: "set-master setcrtc" sets master, then re-sets the CRTC.
+Every command is checked before the node is opened.
+The schema of the output is
+.Pa tests/seat-drm-testboot/seat-drm-probe.schema.json
+in the repository..Pp
 The options are:
 .Bl -tag -width ".Fl n Ar node"
 .It Fl h
@@ -50,8 +55,7 @@ The commands are
 .Sh OUTPUT
 One line,
 .Qq {"command":"setcrtc","ioctl":-1,"errno":1} ,
-described by
-.Pa seat-drm-probe.schema.json .
+one line for each command, described by the schema above.
 .Sh EXIT STATUS
 .Bl -tag -width indent
 .It 0

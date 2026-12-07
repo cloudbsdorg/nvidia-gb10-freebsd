@@ -5,10 +5,12 @@
  * drm_seat_probe.c - send one DRM request to /dev/dri/card0 (Track #2375)
  * and print the answer as one JSON line.
  *
- *   drm_seat_probe [-h] [-n NODE] COMMAND
+ *   drm_seat_probe [-h] [-n NODE] COMMAND...
  *
  * COMMAND is one of set-master, setcrtc, atomic-test, cursor, setgamma,
- * obj-setproperty, crc, getfb, mmap-fb, probe, enumerate.  Nothing visible
+ * obj-setproperty, crc, getfb, mmap-fb, probe, enumerate.  Several commands run
+ * in order on one descriptor (set-master setcrtc), because DRM master belongs
+ * to the open file.  Nothing visible
  * changes whatever the answer: SETCRTC re-sets the mode and the framebuffer
  * the CRTC has now, ATOMIC is a test-only update with no object, CURSOR
  * carries no flag (it sets nothing), SETGAMMA writes back the ramp it just
@@ -47,7 +49,7 @@
 #define EXIT_NO_NODE	3
 #define EXIT_NO_CRTC	4
 
-#define USAGE	"usage: drm_seat_probe [-h] [-n NODE] COMMAND\n" \
+#define USAGE	"usage: drm_seat_probe [-h] [-n NODE] COMMAND...\n" \
 	"commands: set-master setcrtc atomic-test cursor setgamma obj-setproperty\n" \
 	"          crc getfb mmap-fb probe enumerate\n"
 
@@ -120,9 +122,17 @@ find_output(struct probe_ctx *p)
 		c.modes_ptr = (uintptr_t)p->modes;
 		c.count_modes = MAX_MODES;
 		if (drm_call(p->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) == 0 &&
-		    c.connection == CONNECTOR_CONNECTED) {
-			p->connector_id = p->connectors[i];
-			break;
+		    c.connection == CONNECTOR_CONNECTED && c.encoder_id != 0) {
+			struct drm_mode_get_encoder e;
+
+			/* the connector this CRTC drives now, never another one */
+			memset(&e, 0, sizeof(e));
+			e.encoder_id = c.encoder_id;
+			if (drm_call(p->fd, DRM_IOCTL_MODE_GETENCODER, &e) == 0 &&
+			    e.crtc_id == p->crtc_id) {
+				p->connector_id = p->connectors[i];
+				break;
+			}
 		}
 	}
 	return p->connector_id != 0 ? 0 : -1;
@@ -270,13 +280,56 @@ cmd_connector(struct probe_ctx *p, int with_room)
 	return drm_call(p->fd, DRM_IOCTL_MODE_GETCONNECTOR, &c);
 }
 
+struct probe_command {
+	const char	*name;
+	int		needs_output;	/* needs a CRTC and a connector */
+	int		(*run)(struct probe_ctx *);
+};
+
+static int run_set_master(struct probe_ctx *p) { return drm_call(p->fd, DRM_IOCTL_SET_MASTER, NULL); }
+static int run_setcrtc(struct probe_ctx *p) { return cmd_setcrtc(p); }
+static int run_atomic_test(struct probe_ctx *p) { return cmd_atomic_test(p); }
+static int run_cursor(struct probe_ctx *p) { return cmd_cursor(p); }
+static int run_setgamma(struct probe_ctx *p) { return cmd_setgamma(p); }
+static int run_obj_setproperty(struct probe_ctx *p) { return cmd_obj_setproperty(p); }
+static int run_crc(struct probe_ctx *p) { return cmd_crc(p); }
+static int run_getfb(struct probe_ctx *p) { return cmd_getfb(p, NULL); }
+static int run_mmap_fb(struct probe_ctx *p) { return cmd_mmap_fb(p); }
+static int run_probe(struct probe_ctx *p) { return cmd_connector(p, 0); }
+static int run_enumerate(struct probe_ctx *p) { return cmd_connector(p, 1); }
+
+static const struct probe_command commands[] = {
+	{ "set-master", 0, run_set_master },
+	{ "setcrtc", 1, run_setcrtc },
+	{ "atomic-test", 1, run_atomic_test },
+	{ "cursor", 1, run_cursor },
+	{ "setgamma", 1, run_setgamma },
+	{ "obj-setproperty", 1, run_obj_setproperty },
+	{ "crc", 1, run_crc },
+	{ "getfb", 1, run_getfb },
+	{ "mmap-fb", 1, run_mmap_fb },
+	{ "probe", 1, run_probe },
+	{ "enumerate", 1, run_enumerate },
+};
+#define NCOMMANDS (sizeof(commands) / sizeof(commands[0]))
+
+static const struct probe_command *
+find_command(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < NCOMMANDS; i++)
+		if (strcmp(commands[i].name, name) == 0)
+			return &commands[i];
+	return NULL;
+}
+
 int
 main(int argc, char **argv)
 {
 	struct probe_ctx *p;
 	const char *node = DEFAULT_NODE;
-	const char *command;
-	int ch, rc, err;
+	int ch, i, rc, err, found_output = 0;
 
 	while ((ch = getopt(argc, argv, "hn:")) != -1) {
 		if (ch == 'h') {
@@ -289,11 +342,18 @@ main(int argc, char **argv)
 		}
 		node = optarg;
 	}
-	if (optind + 1 != argc) {
+	if (optind >= argc) {
 		fputs(USAGE, stderr);
 		return EXIT_USAGE;
 	}
-	command = argv[optind];
+	/* every command is checked before the node is opened */
+	for (i = optind; i < argc; i++) {
+		if (find_command(argv[i]) == NULL) {
+			fprintf(stderr, "drm_seat_probe: unknown command %s\n", argv[i]);
+			fputs(USAGE, stderr);
+			return EXIT_USAGE;
+		}
+	}
 
 	p = calloc(1, sizeof(*p));
 	if (p == NULL)
@@ -304,44 +364,25 @@ main(int argc, char **argv)
 		return EXIT_NO_NODE;
 	}
 
-	if (strcmp(command, "set-master") == 0) {
-		rc = drm_call(p->fd, DRM_IOCTL_SET_MASTER, NULL);
-	} else {
-		if (find_output(p) != 0) {
-			fprintf(stderr, "drm_seat_probe: no CRTC with a mode\n");
-			return EXIT_NO_CRTC;
+	/* the commands run in order on one descriptor, so set-master can precede setcrtc */
+	for (i = optind; i < argc; i++) {
+		const struct probe_command *c = find_command(argv[i]);
+
+		if (c->needs_output && !found_output) {
+			if (find_output(p) != 0) {
+				fprintf(stderr, "drm_seat_probe: no CRTC that shows a framebuffer on a connected connector\n");
+				return EXIT_NO_CRTC;
+			}
+			found_output = 1;
 		}
-		if (strcmp(command, "setcrtc") == 0)
-			rc = cmd_setcrtc(p);
-		else if (strcmp(command, "atomic-test") == 0)
-			rc = cmd_atomic_test(p);
-		else if (strcmp(command, "cursor") == 0)
-			rc = cmd_cursor(p);
-		else if (strcmp(command, "setgamma") == 0)
-			rc = cmd_setgamma(p);
-		else if (strcmp(command, "obj-setproperty") == 0)
-			rc = cmd_obj_setproperty(p);
-		else if (strcmp(command, "crc") == 0)
-			rc = cmd_crc(p);
-		else if (strcmp(command, "getfb") == 0)
-			rc = cmd_getfb(p, NULL);
-		else if (strcmp(command, "mmap-fb") == 0)
-			rc = cmd_mmap_fb(p);
-		else if (strcmp(command, "probe") == 0)
-			rc = cmd_connector(p, 0);
-		else if (strcmp(command, "enumerate") == 0)
-			rc = cmd_connector(p, 1);
-		else {
-			fprintf(stderr, "drm_seat_probe: unknown command %s\n", command);
-			return EXIT_USAGE;
-		}
+		errno = 0;
+		rc = c->run(p);
+		err = errno;
+		if (rc == NO_RESULT)
+			printf("{\"command\":\"%s\",\"ioctl\":null,\"errno\":0}\n", c->name);
+		else
+			report(c->name, rc, err);
 	}
-	err = errno;
-	if (rc == NO_RESULT) {
-		printf("{\"command\":\"%s\",\"ioctl\":null,\"errno\":0}\n", command);
-		return EXIT_SENT;
-	}
-	report(command, rc, err);
 	close(p->fd);
 	free(p);
 	return EXIT_SENT;

@@ -106,6 +106,8 @@ probe_source() {
 #include "nvkms-kapi.h"
 #include "nvidia-drm-ioctl.h"
 #include "nv_drm_seat.h"
+#define NV_DRM_SEAT_IOCTL_NUMBER_MASK 0xffu
+#define GETCONNECTOR_NUMBER 0xa7u	/* the DRM uAPI number of GETCONNECTOR */
 
 static int asked;
 static enum NvKmsKapiCbsdSeatOp asked_op;
@@ -195,7 +197,7 @@ EOF
 		CHECK(nv_drm_seat_probe_refuses(&kms, c, 0, 1), "a table without the member refuses the probe");
 		CHECK(nv_drm_seat_is_rmfb(DRM_IOCTL_MODE_RMFB), "RMFB is the removal command");
 		CHECK(!nv_drm_seat_is_rmfb(DRM_IOCTL_MODE_ADDFB), "ADDFB is not");
-		CHECK((c & 0xff) == 0xa7, "GETCONNECTOR is number 0xA7");
+		CHECK((c & NV_DRM_SEAT_IOCTL_NUMBER_MASK) == GETCONNECTOR_NUMBER, "GETCONNECTOR is the number the design names");
 	}
 EOF2
 		# the table holds exactly the commands listed here
