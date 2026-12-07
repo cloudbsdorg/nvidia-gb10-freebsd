@@ -701,6 +701,8 @@ done
 for file in fatbin/cnfatbin.h fatbin/cnfatbin.c fatbin/cnfatbin_wire.h \
     fatbin/cnfatbin_bound.c fatbin/cnfatbin_reader.c fatbin/cnfatbin_writer.c fatbin/cn_names.h \
     fatbin/cntool.h fatbin/cntool.c fatbin/nvfatbin.c fatbin/cuda-objdump.c \
+    fatbin/nvfatbin_args.h fatbin/nvfatbin_args.c fatbin/cuda-objdump-elf.h \
+    fatbin/cuda-objdump-elf.c \
     man/nvfatbin.1 man/nvfatbin.5 man/cuda-objdump.1; do
 	grep -q 'SPDX-License-Identifier: BSD-2-Clause' "$CN/$file" &&
 	    grep -q 'Copyright (c) 2026 REVYTECH, Inc\.' "$CN/$file"
