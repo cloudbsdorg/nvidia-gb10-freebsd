@@ -21,7 +21,6 @@ REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 . "$REPO/scripts/lib.sh"
 WORK=${GB10_WORK:-$REPO/work}
 ver=$(sources_get "$REPO/SOURCES" ogkm_tag) || { echo "FAIL: no ogkm_tag in SOURCES"; exit 1; }
-PRISTINE=$WORK/sources/NVIDIA-FreeBSD-x86_64-$ver/src
 LIBDRM=/usr/local/include/libdrm
 HOST=$TESTSDIR/seat-drm-host
 KIT=$TESTSDIR/seat-drm-testboot
@@ -35,14 +34,16 @@ failed=0
 ok() { echo "ok   $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL $1"; failed=$((failed + 1)); }
 
-for f in "$HOST/run.sh" "$KIT/seat_drm_testboot" "$KIT/make-be.sh" "$KIT/summarize.sh" "$KIT/bare-shutdown-check.sh"; do
+for f in "$HOST/run.sh" "$HOST/checks.sh" "$HOST/sources.sh" "$KIT/seat_drm_testboot" "$KIT/make-be.sh" "$KIT/summarize.sh" "$KIT/bare-shutdown-check.sh"; do
 	if sh -n "$f" 2>/dev/null; then ok "$(basename "$f") parses"; else bad "$(basename "$f") does not parse"; fi
 done
 
 # the probe, with the strict flags the run script uses
 mkdir -p "$T/inc/drm"
 printf '#include <drm.h>\n' > "$T/inc/drm/drm.h"
-if cc -Wall -Wextra -Werror -I "$T/inc" -I "$LIBDRM" -I "$PRISTINE/nvidia-drm" -o "$T/probe" "$HOST/drm_seat_probe.c" 2> "$T/cc.err"; then
+. "$HOST/sources.sh"
+seat_sources "$REPO" "$WORK" "$ver" "$T/inc" 2> "$T/src.err" || bad "the sources of the probe are not found: $(cat "$T/src.err")"
+if cc -Wall -Wextra -Werror -I "$T/inc" -I "$LIBDRM" -I "$SEAT_DRM_INC" -o "$T/probe" "$HOST/drm_seat_probe.c" 2> "$T/cc.err"; then
 	ok "drm_seat_probe builds with -Wall -Wextra -Werror"
 else
 	bad "drm_seat_probe does not build: $(head -2 "$T/cc.err" | tr '\n' ' ')"
@@ -102,6 +103,126 @@ for c in set-master setcrtc atomic-test cursor setgamma obj-setproperty crc getf
 	grep -q "$c" "$HOST/run.sh" || bad "run.sh does not send $c"
 done
 grep -q 'through DRM' "$HOST/run.sh" && ok "run.sh reads the 'through DRM' refusal line" || bad "run.sh does not read the refusal line"
+
+# run.sh finds the sources where make.sh puts them (WORK/build/tree), and takes the seat ioctl
+# definitions from the current patch series when only the extracted tarball is there
+. "$REPO/tests/patch_lib.sh"
+SD=$T/sources
+TARSRC=$SD/tar/sources/NVIDIA-FreeBSD-x86_64-$ver/src
+mkdir -p "$SD/built/build/tree/nvidia-modeset" "$SD/built/build/tree/nvidia-drm" "$TARSRC/nvidia-drm" "$SD/empty" "$SD/dest1" "$SD/dest2" "$SD/dest3"
+preimage_from_diff "$REPO/patches/freebsd/display/02-modeset-os-layer.diff" "$TARSRC" > /dev/null
+: > "$TARSRC/nvidia-drm/nvidia-drm-ioctl.h"
+printf '#define NVKMS_IOCTL_CBSD_SEAT 1 /* built */\n' > "$SD/built/build/tree/nvidia-modeset/nvkms-ioctl.h"
+: > "$SD/built/build/tree/nvidia-drm/nvidia-drm-ioctl.h"
+if ( seat_sources "$REPO" "$SD/built" "$ver" "$SD/dest1" ) 2> "$SD/e1" && grep -q built "$SD/dest1/nvkms-ioctl.h"; then
+	ok "run.sh takes the already patched header from the built tree (work/build/tree)"
+else
+	bad "run.sh does not use the built tree: $(cat "$SD/e1")"
+fi
+if ( seat_sources "$REPO" "$SD/tar" "$ver" "$SD/dest2" ) 2> "$SD/e2" && grep -q NVKMS_IOCTL_CBSD_SEAT "$SD/dest2/nvkms-ioctl.h"; then
+	ok "run.sh patches the extracted tarball's header with the seat section of the current patch series"
+else
+	bad "run.sh cannot take the seat ioctl from the patch series: $(cat "$SD/e2")"
+fi
+if grep -q 'patch-nvidia-modeset_nvkms-ioctl.h' "$HOST/run.sh" "$HOST/sources.sh"; then
+	bad "run.sh still names the patch file that is gone since the patch series"
+else
+	ok "run.sh names no patch file of the old layout"
+fi
+if ( seat_sources "$REPO" "$SD/empty" "$ver" "$SD/dest3" ) 2> "$SD/e3"; then
+	bad "run.sh found sources in an empty work tree"
+else
+	grep -q 'make build' "$SD/e3" && ok "run.sh says where it looked when there are no sources" || bad "run.sh refused without saying where it looked: $(cat "$SD/e3")"
+fi
+
+# run.sh's checks: send() gives its answers without a subshell side effect (set -u must not abort the run),
+# and a probe that finds no display makes the check not-run, never a FAIL
+mkdir -p "$SD/fakeprobe"
+cat > "$SD/fakeprobe/probe" <<'FAKEPROBE'
+#!/bin/sh
+case $* in
+*setcrtc*) [ -f "$FAKE_DISPLAY" ] || { echo "drm_seat_probe: no CRTC that shows a framebuffer on a connected connector" >&2; exit 4; } ;;
+esac
+echo '{"command":"set-master","ioctl":-1,"errno":1}'
+exit 0
+FAKEPROBE
+chmod 755 "$SD/fakeprobe/probe"
+cat > "$SD/checks-run.sh" <<'FAKERUN'
+set -u
+LOG_PERIOD=0
+. "$1/checks.sh"
+tmp=$2
+node=/dev/null
+refusals() { echo 5; }
+sendv root set-master
+echo "set-master: errno=$e refusals=$new_refusals rc=$probe_rc"
+sendv root "set-master setcrtc"
+if notrun_check; then notrun "setcrtc"; else ok "setcrtc"; fi
+report_summary
+echo "summary status $?"
+FAKERUN
+SEND_OUT=$(FAKE_DISPLAY=$SD/none sh "$SD/checks-run.sh" "$HOST" "$SD/fakeprobe" 2>&1)
+case $SEND_OUT in
+*"set-master: errno=1 refusals=0 rc=0"*) ok "send() hands errno, refusal count and exit status to the caller under set -u" ;;
+*) bad "send() did not return its values: $SEND_OUT" ;;
+esac
+case $SEND_OUT in
+*"not-run setcrtc: no CRTC that shows a framebuffer on a connected connector (connect and wake a display"*"0 failed, 1 not run"*"summary status 3"*) ok "with no display the check is not-run, with the reason, counted as not run and never as a FAIL (exit 3)" ;;
+*) bad "no display did not report not-run: $SEND_OUT" ;;
+esac
+case $SEND_OUT in *FAIL*) bad "a run with no display printed a FAIL: $SEND_OUT" ;; *) ok "a run with no display prints no FAIL" ;; esac
+: > "$SD/display"
+SEND_OUT=$(FAKE_DISPLAY=$SD/display sh "$SD/checks-run.sh" "$HOST" "$SD/fakeprobe" 2>&1)
+case $SEND_OUT in *"1 ok, 0 failed, 0 not run"*"summary status 0"*) ok "with a display the check runs (exit 0)" ;; *) bad "with a display the check did not run: $SEND_OUT" ;; esac
+grep -q "sed -n 's/^not-run" "$KIT/seat_drm_testboot" && grep -q 'row check skip' "$KIT/seat_drm_testboot" && grep -q 'row host-run skip "run.sh could not run every check' "$KIT/seat_drm_testboot" \
+    && ok "the test-boot recorder turns a not-run line into a skip row and a status 3 into a skipped host run" || bad "the test-boot recorder does not record not-run lines"
+_ex_run=$(sed -n 's/^RUN_EXIT_INCOMPLETE=//p' "$HOST/checks.sh")
+_ex_kit=$(sed -n 's/^: "${seat_drm_testboot_incomplete:=\([0-9]*\)}".*/\1/p' "$KIT/seat_drm_testboot")
+[ -n "$_ex_run" ] && [ "$_ex_run" = "$_ex_kit" ] && ok "run.sh and the recorder agree on the exit status of a run with checks not run ($_ex_run)" || bad "run.sh says $_ex_run and the recorder $_ex_kit for the exit status of a run with checks not run"
+mkdir -p "$SD/unpatched/build/tree/nvidia-modeset"
+printf '/* no seat ioctl */\n' > "$SD/unpatched/build/tree/nvidia-modeset/nvkms-ioctl.h"
+if ( seat_sources "$REPO" "$SD/unpatched" "$ver" "$SD/dest3" ) 2> "$SD/e4"; then
+	bad "run.sh accepted a built header without the seat ioctl"
+else
+	grep -q 'has no seat ioctl' "$SD/e4" && ok "run.sh says when the built header lacks the seat ioctl" || bad "run.sh refused an unpatched built header with the wrong reason: $(cat "$SD/e4")"
+fi
+
+# make-be.sh puts the stack where rc's kld script reads it: a fake clone, a fake bectl, the module
+# staging directory with the three modules, run with the test hooks.
+mkbe() {	# mkbe <root> <rc.conf text>: a clone with the given rc.conf and a fake bectl
+	rm -rf "$1"; mkdir -p "$1/clone/etc/rc.conf.d" "$1/mods/nvidia" "$1/mods/nvidia-modeset" "$1/mods/nvidia-drm" "$1/work/tmp" "$1/bin"
+	printf '%s\n' "$2" > "$1/clone/etc/rc.conf"
+	for _m in nvidia nvidia-modeset nvidia-drm; do printf 'ko %s\n' "$_m" > "$1/mods/$_m/$_m.ko"; done
+	printf '#!/bin/sh\necho "$*" >> "%s/bectl.log"\nexit 0\n' "$1" > "$1/bin/bectl"; chmod 755 "$1/bin/bectl"
+}
+runbe() {	# runbe <root>: run make-be.sh on the fake clone
+	GB10_TEST_HOOKS=1 SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$1/work" BECTL="$1/bin/bectl" SEATDRM_MNT="$1/clone" \
+	    sh "$KIT/make-be.sh" -b base -D 20990101 -m "$1/mods" > "$1/out" 2>&1
+}
+mkbe "$T/be1" 'hostname="t"
+kld_list="filemon /boot/kernel/linux64.ko"
+[ -f /nonexistent-seat-drm-test ] && other=1'
+printf 'kld_other="kept"\n' > "$T/be1/clone/etc/rc.conf.d/kld"
+if runbe "$T/be1"; then
+	_kl=$(sh -c '. "$1/etc/rc.conf"; [ ! -f "$1/etc/rc.conf.d/kld" ] || . "$1/etc/rc.conf.d/kld"; printf "%s\n" "$kld_list"' sh "$T/be1/clone")
+	[ "$_kl" = "filemon /boot/kernel/linux64.ko /boot/modules.nvtest/nvidia.ko /boot/modules.nvtest/nvidia-modeset.ko /boot/modules.nvtest/nvidia-drm.ko" ] \
+	    && ok "make-be.sh writes the stack into kld_list where the kld rc script reads it, keeping the base's modules" \
+	    || bad "make-be.sh left kld_list as [$_kl]: $(cat "$T/be1/out")"
+	[ "$(sh -c '. "$1/etc/rc.conf.d/kld"; printf %s "$kld_other"' sh "$T/be1/clone")" = kept ] && ok "make-be.sh keeps what else rc.conf.d/kld sets, and a rc.conf whose last test is false is read" || bad "make-be.sh lost kld_other"
+	[ ! -e "$T/be1/clone/etc/rc.conf.d/nvtest_stack" ] && ok "make-be.sh writes no file the kld script never reads" || bad "make-be.sh wrote rc.conf.d/nvtest_stack"
+else
+	bad "make-be.sh failed on a fake clone: $(cat "$T/be1/out")"
+fi
+# a later file of the read order that sets kld_list again hides the stack: refused, not booted
+mkbe "$T/be2" 'hostname="t"'
+mkdir -p "$T/be2/clone/usr/local/etc/rc.conf.d"
+printf 'kld_list="filemon"\n' > "$T/be2/clone/usr/local/etc/rc.conf.d/kld"
+if runbe "$T/be2"; then
+	bad "make-be.sh accepted a clone whose kld_list the stack is not in"
+else
+	grep -q 'does not load' "$T/be2/out" && ok "make-be.sh refuses a clone whose effective kld_list lacks the stack, and says why" || bad "make-be.sh refused without saying why: $(cat "$T/be2/out")"
+	grep -q '^destroy ' "$T/be2/bectl.log" && ok "the refused clone is removed" || bad "the refused clone was left in place"
+fi
 
 if [ "$failed" -ne 0 ]; then
 	echo "seat_drm_host_test.sh: FAIL ($failed failures, $passed ok)"

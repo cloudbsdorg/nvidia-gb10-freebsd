@@ -1737,29 +1737,43 @@ lld_record() {
 	printf '%s %s\n' "$_lr_h" "$_lr_l" >> "$lld_provenance"
 }
 
-# lld_check FILE: fail the build unless FILE is a module LLD linked.  The
-# evidence is the build's own record of what linked it: FILE must be a
-# readable ELF relocatable, its .comment must not name another linker, and
-# the build's record must cover this exact file (its sha256) and name a
-# linker that is still there and still reports LLD.
+# lld_elf_kind ARCH: the readelf -h kind of a module built for ARCH.  The
+# ELF type of a kernel module differs by architecture: amd64 modules are
+# relocatable objects (ET_REL), arm64 modules are shared objects (ET_DYN; the
+# stock /boot/kernel/zfs.ko on arm64 is one).  Any other architecture keeps
+# the relocatable kind, as before.
+lld_elf_kind() {
+	_lek_rel='Relocatable file'
+	_lek_dyn='Shared object file'
+	case $1 in
+	amd64 | x86_64) printf '%s' "$_lek_rel" ;;
+	aarch64 | arm64) printf '%s' "$_lek_dyn" ;;
+	*) printf '%s' "$_lek_rel" ;;
+	esac
+}
+
+# lld_check FILE [ARCH]: fail the build unless FILE is a module LLD linked.
+# FILE must be a readable ELF module of the kind ARCH uses (default: the
+# build's architecture, lld_elf_kind) and its .comment must not name another
+# linker.  The proof that LLD linked it is either the linker's own
+# "Linker: LLD" line in the .comment, or the build's record: a record that
+# covers this exact file (its sha256) and names a linker that is still there
+# and still reports LLD.
 #
-# The .comment of the file is never the evidence that it was linked by
-# LLD: it is a part of the file that is judged, and a part of a file can be
-# edited.  A file whose .comment says "Linker: LLD" and that the build
-# recorded nothing about is refused, like every other file the build did
-# not link.
-#
-# A file that cannot be read, or that is not an ELF relocatable, is refused
-# as well: an unreadable or truncated file is not a module.  Every refusal
-# names the fix (lld_fix) and, when the comment names another linker, names
-# that linker too: the message the user reads is an action, not a dead end.
+# A file that cannot be read, or that is not an ELF module of the kind the
+# architecture uses, is refused: an unreadable or truncated file is not a
+# module.  Every refusal names the fix (lld_fix) and, when the comment names
+# another linker, names that linker too: the message the user reads is an
+# action, not a dead end.
 lld_check() {
 	_lck_f=$1
+	_lck_a=${2:-$(hookarch)}
 	if [ ! -f "$_lck_f" ] || [ ! -r "$_lck_f" ]; then
 		die "$_lck_f cannot be read: a module that cannot be read is not a module. $(lld_fix)"
 	fi
-	if ! readelf -h "$_lck_f" 2>/dev/null | grep -q 'Relocatable file'; then
-		die "$_lck_f is not an ELF module: readelf does not read it as a relocatable file. $(lld_fix)"
+	_lck_k=$(lld_elf_kind "$_lck_a")
+	if ! readelf -h "$_lck_f" 2>/dev/null | grep -q "$_lck_k"; then
+		die "$_lck_f is not an ELF module: readelf does not read it as a $_lck_k, which is what a $_lck_a module is. $(lld_fix)"
 	fi
 	_lck_c=$(readelf -p .comment "$_lck_f" 2>/dev/null || true)
 	# The comment names the linker that did it when it names one at all:
@@ -1767,6 +1781,14 @@ lld_check() {
 	_lck_other=$(printf '%s\n' "$_lck_c" | grep -i -m1 'GNU ld\|GNU gold\|gold\|mold\|ld\.bfd\|BFD' 2>/dev/null | sed 's/^[[:space:]]*//' || true)
 	if [ -n "$_lck_other" ]; then
 		die "$_lck_f was not linked by LLD: its comment names another linker ($_lck_other). $(lld_fix)"
+	fi
+	# LLD writes "Linker: LLD <version>" into the .comment of what it links
+	# (Mark's call, #2375: the stock arm64 modules and gb10smmu.ko carry no
+	# build record).  The check guards against an accidental GNU ld link,
+	# not against a forged file: a comment that names another linker is
+	# refused above.
+	if printf '%s\n' "$_lck_c" | grep -q 'Linker: LLD'; then
+		return 0
 	fi
 	# The comment does not name the linker, so the build's record is the
 	# evidence, and it is tied to this exact file.

@@ -845,8 +845,8 @@ fn_extract() {
 # reads the artifact and the build's own record of what linked it: the
 # host's linker is not evidence about one file, so a module with no
 # linker identity of its own has to be one the build recorded.
-fn_extract "$repo/scripts/make.sh" die lld_fix lld_linker lld_record lld_check > "$S/lld-fns.sh"
-for _fn in die lld_fix lld_linker lld_record lld_check; do
+fn_extract "$repo/scripts/make.sh" die lld_fix lld_linker lld_record lld_elf_kind lld_check > "$S/lld-fns.sh"
+for _fn in die lld_fix lld_linker lld_record lld_elf_kind lld_check; do
 	( . "$S/lld-fns.sh"; command -v "$_fn" > /dev/null ) \
 	    || bad "the function $_fn is missing from make.sh"
 done
@@ -856,7 +856,7 @@ done
 # the planted one.
 LLD_PROV=$S/lld-provenance
 lld_refuses() {
-	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" ) >/dev/null 2>&1
+	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" "${2:-amd64}" ) >/dev/null 2>&1
 	[ $? -ne 0 ]
 }
 
@@ -864,7 +864,7 @@ lld_refuses() {
 # message is what the person who runs the build reads, so it has to name
 # the fix and not only the verdict.
 lld_refuse_msg() {
-	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" ) 2>&1 >/dev/null
+	( . "$S/lld-fns.sh"; lld_provenance=$LLD_PROV; lld_check "$1" "${2:-amd64}" ) 2>&1 >/dev/null
 }
 
 LLD=$S/lld
@@ -900,10 +900,41 @@ else
 	else
 		bad "lld_check accepted a module linked by another linker"
 	fi
-	if [ -f "$LLD/lld.o" ] && lld_refuses "$LLD/lld.o"; then
-		ok "lld_check refuses a module whose comment says LLD linked it and the build recorded nothing"
+	if [ -f "$LLD/lld.o" ] && ! lld_refuses "$LLD/lld.o"; then
+		ok "lld_check accepts a module whose comment says Linker: LLD with no build record"
 	else
-		bad "lld_check accepted a module a forgeable comment claims LLD linked"
+		bad "lld_check refused a module whose comment says Linker: LLD"
+	fi
+	# arm64 modules are ET_DYN, amd64 modules ET_REL: the kind a module has
+	# has to be the kind its architecture uses.
+	if cc -shared -nostdlib -fuse-ld=lld -o "$LLD/dyn.so" "$LLD/probe.o" >> "$LLD/cc.log" 2>&1; then
+		if ! lld_refuses "$LLD/dyn.so" aarch64; then
+			ok "lld_check accepts an ET_DYN module LLD linked for aarch64"
+		else
+			bad "lld_check refused an ET_DYN module for aarch64: $(lld_refuse_msg "$LLD/dyn.so" aarch64)"
+		fi
+		if lld_refuses "$LLD/dyn.so" amd64; then
+			ok "lld_check refuses an ET_DYN module for amd64"
+		else
+			bad "lld_check accepted an ET_DYN module for amd64"
+		fi
+		if ! lld_refuses "$LLD/lld.o" riscv64; then
+			ok "lld_check keeps the relocatable kind for an architecture it has no other rule for"
+		else
+			bad "lld_check refused an ET_REL module for riscv64"
+		fi
+		if ( . "$S/lld-fns.sh"; hookarch() { echo amd64; }; lld_provenance=$LLD_PROV; lld_check "$LLD/lld.o" ) >/dev/null 2>&1; then
+			ok "lld_check with no architecture asks hookarch"
+		else
+			bad "lld_check with no architecture did not use hookarch"
+		fi
+		if lld_refuses "$LLD/lld.o" aarch64; then
+			ok "lld_check refuses an ET_REL module for aarch64"
+		else
+			bad "lld_check accepted an ET_REL module for aarch64"
+		fi
+	else
+		bad "the ET_DYN fixture did not link: $(tail -n 2 "$LLD/cc.log" | tr '\n' ' ')"
 	fi
 	# The record ties a linker to one exact file: the same bytes under
 	# another name are not covered by it.
