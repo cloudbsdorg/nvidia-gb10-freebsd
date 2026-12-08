@@ -83,6 +83,7 @@ step() { # NAME [VARIABLE=VALUE...]: run the function in a clean shell; rows in 
 		nvidia_native_tools_testboot_app_compat=NO
 		nvidia_native_tools_testboot_app_compat_user=
 		nvidia_native_tools_testboot_app_compat_probe=
+		nvidia_native_tools_testboot_app_compat_credentials=
 		nvidia_native_tools_testboot_app_compat_drm_node=
 		nvidia_native_tools_testboot_deadman=30
 		for _v in "$@"; do export "${_v?}"; done
@@ -115,6 +116,8 @@ step odd $ON STUB_RC=9
 expect_in "b: any other exit is a fail row" "$OUT/rows.txt" '^app-compat fail .*exit 9'
 step probe $ON nvidia_native_tools_testboot_app_compat_probe=/probe/path STUB_RC=0
 expect_in "b: the probe is passed with -P" "$STUB_ARGS" '-P /probe/path( |$)'
+step creds $ON nvidia_native_tools_testboot_app_compat_credentials=/cred/path STUB_RC=0
+expect_in "b: the credentials are passed with -k" "$STUB_ARGS" '-k /cred/path( |$)'
 step node $ON nvidia_native_tools_testboot_app_compat_drm_node=/dev/dri/card1 STUB_RC=0
 expect_in "b: the DRM node is passed with -d" "$STUB_ARGS" '-d /dev/dri/card1( |$)'
 step nouser nvidia_native_tools_testboot_app_compat=YES STUB_RC=0
@@ -172,6 +175,15 @@ expect_in "d: and says -Q needs -A" "$W/q1.out" '-Q needs -A'
 GB10_TEST_HOOKS=1 sh "$MAKEBE" -A -Q "$W/nonexistent-probe" > "$W/q2.out" 2>&1
 expect_rc "d: a -Q that is not a program exits 2" $? 2
 expect_in "d: and names it" "$W/q2.out" '-Q .*nonexistent-probe.* is not an executable program'
+expect_in "d: make-be.sh -h documents -W" "$W/help.out" '^#?[[:space:]]*-W[[:space:]]'
+GB10_TEST_HOOKS=1 sh "$MAKEBE" -W "$W/probe-stub" > "$W/q3.out" 2>&1
+expect_rc "d: -W without -A exits 2" $? 2
+expect_in "d: and says -W needs -A" "$W/q3.out" '-W needs -A'
+GB10_TEST_HOOKS=1 sh "$MAKEBE" -A -W "$W/nonexistent-cred" > "$W/q4.out" 2>&1
+expect_rc "d: a -W that is not a file exits 2" $? 2
+expect_in "d: and names it" "$W/q4.out" '-W .*nonexistent-cred.* is not a readable file'
+expect_in "d: make-be.sh installs wtype and the credentials, root only" "$MAKEBE" 'install -y wtype'
+expect_in "d: and the credentials with mode 0600" "$MAKEBE" 'install .*-m 0600 "\$APPCRED"'
 expect_in "d: tests/app-compat is part of the installed kit" "$MAKEBE" '^PATHS=.*tests/app-compat'
 # the exact set of names, order-free: a stale list, a missing helper or an extra one fails, and a
 # mention in a comment is not the loop that installs them
@@ -228,6 +240,8 @@ expect_list "e: check-be.sh compares the exact set of kit files with the commit"
 	'run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
 expect_in "e: against the file of the commit" "$CHECKBE" 'git_ show "\$COMMIT:tests/app-compat/\$_n"'
 expect_in "e: check-be.sh checks the video group of the clone" "$CHECKBE" 'video'
+expect_in "e: check-be.sh checks wtype and the credentials of the clone" "$CHECKBE" 'wtype is in the clone'
+expect_in "e: and that the credentials are root only, mode 600" "$CHECKBE" 'credentials are installed, root only, mode 600'
 
 # ---- (f) the dry run on this host -----------------------------------------------------------------------
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$REPO/tests/app-compat/run.sh" -n > "$W/dry.out" 2> "$W/dry.err"

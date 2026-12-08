@@ -489,7 +489,11 @@ The result line and the summary.
 .It Pa tests/native-tools-testboot/make-be.sh
 Builds the test boot environment; with
 .Fl A
-the kit runs this step after its probe rows (off by default).
+the kit runs this step after its probe rows (off by default); with
+.Fl Q
+the seat probe and with
+.Fl W
+the credentials of the lock row (root only, mode 600) are installed, and wtype is installed into the boot environment.
 .El
 .Sh EXIT STATUS
 .Nm run.sh

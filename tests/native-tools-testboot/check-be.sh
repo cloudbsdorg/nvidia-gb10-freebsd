@@ -460,6 +460,15 @@ if grep -q '^nvidia_native_tools_testboot_app_compat="YES"$' "$_rcd" 2> /dev/nul
 	else
 		bad "app-compat: the seat probe $_ap is not an installed program"
 	fi
+	_ac=$(sed -n 's/^nvidia_native_tools_testboot_app_compat_credentials="\(.*\)"$/\1/p' "$_rcd" 2> /dev/null)
+	if [ -z "$_ac" ]; then
+		ok "app-compat: no credentials are recorded: the lock row cells will be missing (make-be.sh -W)"
+	elif [ -f "$MNT$_ac" ] && [ "$(stat -f '%Lp %u' "$MNT$_ac" 2> /dev/null)" = "600 0" ]; then
+		ok "app-compat: the credentials are installed, root only, mode 600 ($_ac)"
+	else
+		bad "app-compat: the credentials $_ac are not an installed file owned by root with mode 600"
+	fi
+	[ -x "$MNT/usr/local/bin/wtype" ] && ok "app-compat: wtype is in the clone (the lock row types the password with it)" || bad "app-compat: no /usr/local/bin/wtype in the clone: the lock row cannot type the password"
 else
 	ok "app-compat: the step is off (the default): nothing of it is required"
 fi

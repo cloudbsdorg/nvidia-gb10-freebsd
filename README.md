@@ -1517,7 +1517,7 @@ readings under their schemas. The hosts are arguments of whoever runs the kit; n
 names one. See [app-compat-run(1)](man/app-compat-run.1).
 
 The native-tools test boot runs the step after its probe rows when asked: `make-be.sh -A`
-(optionally `-Q PROBE`, the program that grants and revokes the seat). It is off by default. The
+(optionally `-Q PROBE`, the program that grants and revokes the seat, and `-W FILE`, the credentials of the lock row, installed root only with mode 600; `wtype` is installed into the boot environment). It is off by default. The
 build prints the dry run of the step, which lists the packages missing on the build host; the row
 is `app-compat` (pass, fail, or not-available when a program is missing).
 
