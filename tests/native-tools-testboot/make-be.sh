@@ -312,7 +312,7 @@ A=$SCRATCH/kit/tests/native-tools-testboot
 for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
-[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
+[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
 	[ -f "$SCRATCH/kit/tests/app-compat/$_f" ] || { echo "make-be.sh: -A: commit $COMMIT has no tests/app-compat/$_f" >&2; exit 1; }
 done
 [ -f "$SCRATCH/kit/tests/libnvrm/boot_nvrm_info.sh" ] && [ -f "$SCRATCH/kit/tests/libnvrm/boot_compare.py" ] && [ -f "$SCRATCH/kit/tests/libnvrm/schema_validate.py" ] || { echo "make-be.sh: commit $COMMIT lacks tests/libnvrm/boot_nvrm_info.sh, boot_compare.py or schema_validate.py" >&2; exit 1; }
