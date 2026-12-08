@@ -2,8 +2,8 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# with-xorg.sh - run a command inside an Xorg server that uses the NVIDIA driver, then stop the
-# server.  A step of tests/app-compat (a row of matrix.tsv names it); not a user command.
+# with-xorg.sh - run a command inside an Xorg server that uses the driver under test, then stop
+# the server.  A step of tests/app-compat (a row of matrix.tsv names it); not a user command.
 #
 # Usage: with-xorg.sh COMMAND [ARG...]
 #   Xorg starts on a free display (-displayfd) and finds the card itself: no BusID is written, so
@@ -27,8 +27,8 @@ EXIT_NO_SERVER=1
 EXIT_USAGE=2
 EXIT_INTERRUPTED=130	# 128 plus SIGINT
 
-kit_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-. "$kit_dir/xorg-config.sh"
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$HERE/lib/xorg-config.sh"
 
 [ $# -ge 1 ] || { echo "usage: with-xorg.sh COMMAND [ARG...]" >&2; exit "$EXIT_USAGE"; }
 out=${APPC_OUT:-}
@@ -37,8 +37,8 @@ log=$out/Xorg.log
 display_file=$out/xdisplay
 : > "$display_file" || exit "$EXIT_USAGE"
 
-# the config names the nvidia driver and nothing else: Xorg takes the NVIDIA card whatever else is installed (an
-# Intel iGPU), and no PCI address is written, so the step holds on any board.  When the runner placed the file
+# the config names the driver under test and nothing else: Xorg takes that card whatever else is installed (another
+# card), and no PCI address is written, so the step holds on any board.  When the runner placed the file
 # under the X server's search directory, the setuid wrapper accepts its relative name; otherwise the step writes
 # its own file in the scratch directory and passes the absolute path (the runner is not root and no placement
 # base was given).

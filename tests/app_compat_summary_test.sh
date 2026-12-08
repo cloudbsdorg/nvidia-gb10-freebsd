@@ -307,7 +307,7 @@ then ok "j: the enums and versions of both schemas are the vocabulary of summary
 
 # (k) size cap
 over=
-for f in "$KIT"/* "$KIT"/steps/*; do
+for f in "$KIT"/* "$KIT"/steps/* "$KIT"/lib/* "$KIT"/drivers/* "$REPO"/tests/app_compat_*_test.sh "$REPO"/tests/lib/app_compat_*.sh; do
 	[ -f "$f" ] || continue
 	n=$(wc -l < "$f")
 	[ "$n" -le "$LINE_CAP" ] || over="$over $f($n)"

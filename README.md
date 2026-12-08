@@ -1506,6 +1506,38 @@ The native-tools test boot runs the step after its probe rows when asked: `make-
 build prints the dry run of the step, which lists the packages missing on the build host; the row
 is `app-compat` (pass, fail, or not-available when a program is missing).
 
+### The files of the kit
+
+The runner is `tests/app-compat/run.sh`; everything else is what it reads or runs. A row is one
+application of the matrix; a cell is one row run as one identity. A second GPU driver adds one
+file under `drivers/` with the same names; the key of the DRM state in a result line is fixed by
+the result schema, and the default is changed in `drivers/DEFAULT`.
+
+| File | What it is |
+|---|---|
+| `tests/app-compat/run.sh` | the options, the phases and the cell loop |
+| `tests/app-compat/matrix.tsv` | the applications and what is expected of each, as data |
+| `tests/app-compat/summary.py` | the reading of a run against the matrix (`--json`, `--check-matrix`) |
+| `tests/app-compat/baseline.py` | the comparison of a run with a baseline |
+| `tests/app-compat/lib/words.sh` | the named values shared by the runner, the steps and the tests |
+| `tests/app-compat/lib/driver.sh` | loads the words of the GPU driver under test |
+| `tests/app-compat/lib/result.sh` | one result line and its escape |
+| `tests/app-compat/lib/cell.sh` | one cell: one row as one identity |
+| `tests/app-compat/lib/judge.sh` | the proof of a refusal and the pass signal of a row |
+| `tests/app-compat/lib/plan.sh` | the dry run |
+| `tests/app-compat/lib/host-facts.sh` | the driver version, its packages, the seat policy, the baseline series |
+| `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
+| `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
+| `tests/app-compat/lib/xwrapper.sh` | the X server wrapper requirement |
+| `tests/app-compat/lib/xorg-config.sh` | the generated X server configuration and its placement |
+| `tests/app-compat/lib/usage.txt` | the text of `run.sh -h` |
+| `tests/app-compat/drivers/nvidia.sh` | the words of the NVIDIA driver: sysctls, nodes, the refusal log line, the X driver name |
+| `tests/app-compat/drivers/DEFAULT` | the name of the driver file used when `APPC_DRIVER` is not set |
+| `tests/app-compat/steps/find-drm-node.sh` | prints the DRM node of the card under test |
+| `tests/app-compat/steps/with-sway.sh` | runs a command inside a sway session |
+| `tests/app-compat/steps/with-xorg.sh` | runs a command inside an X server |
+| `tests/app-compat/steps/vt-return.sh` | the VT switch away and back |
+
 ### Preparing a test host
 
 The programs of the matrix open the seat and the display, so the host has to be ready before the

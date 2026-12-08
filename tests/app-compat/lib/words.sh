@@ -1,0 +1,53 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# words.sh - the named values of tests/app-compat/run.sh and its libraries: the words of the result lines, the
+# limits and statuses, and (through lib/driver.sh) the driver's own words.  Sourced by run.sh (which defines HERE); not a command.
+
+# the words of the result lines (summary.py and the schema carry the same ones)
+RESULT_SCHEMA=app-compat-result/2
+SCHEMA_VERSION=2.0	# of the result lines
+SCHEMA_MAJOR=2
+SCHEMA_MINOR=0
+SCHEMA_PATCH=0
+OUTCOME_WORKS=works
+OUTCOME_REFUSED=refused
+OUTCOME_FAILED=failed
+OUTCOME_NOSIGNAL=nosignal
+OUTCOME_CRASH=crash
+OUTCOME_HANG=hang
+OUTCOME_MISSING=missing
+OUTCOME_SKIPPED=skipped
+OUTCOME_ERROR=error
+IDENTITY_SESSION=session
+IDENTITY_UNGRANTED=ungranted
+IDENTITY_ROOT=root
+CONSOLE_RESTORED=restored
+CONSOLE_FAILED=failed
+CONSOLE_NONE=none
+EXPECT_NA=n/a
+
+# limits and statuses
+PROGRAM_TIMEOUT_SECONDS=60	# the hard timeout of every program
+TIMEOUT_MAX_SECONDS=3600	# the largest value of -t
+KILL_GRACE_SECONDS=5		# how long a program may take to leave after the stop signal
+STATUS_TIMED_OUT=124		# timeout(1): the program was stopped at the deadline
+STATUS_KILLED=137		# timeout(1): the program had to be killed after the stop signal
+STATUS_NOT_FOUND=127		# the shell found no such command
+STATUS_SIGNAL_BASE=128		# a status above this is 128 plus the signal that ended the program
+SHOT_MIN_BYTES=64		# bytes that are not zero in a screenshot; fewer is a black frame
+DETAIL_CHARS=200		# characters of a detail kept in a result line
+CONSOLE_VT=1			# the virtual terminal the console is restored to
+CONSOLE_TTY=/dev/console
+EXIT_SETUP=2
+EXIT_INTERRUPTED=130	# 128 plus SIGINT: what a stopped run exits with
+STATUS_FALSE=1			# the status of a helper that answers no
+TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
+TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
+DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+SEAT_PRESENT=present		# the driver has the seat policy (its sysctl SYSCTL_GRANTED)
+SEAT_ABSENT=absent		# the stock driver: no seat policy
+UNKNOWN_VERSION=unknown		# the driver version when no source gives one
+
+. "$HERE/lib/driver.sh"

@@ -33,7 +33,7 @@ EOF
 	echo "driver: $driver_version ($driver_major $driver_minor $driver_patch)"
 	echo "driver packages: ${driver_packages:-none}"
 	echo "seat policy: $seat_policy"
-	if [ "$drm_loaded" = true ]; then echo "nvidia-drm loaded: yes"; else echo "nvidia-drm loaded: no"; fi
+	if [ "$drm_loaded" = true ]; then echo "$DRM_FILE loaded: yes"; else echo "$DRM_FILE loaded: no"; fi
 	echo "identities: $IDENTITY_UNGRANTED, then $IDENTITY_SESSION (the seat is granted through PROBE and revoked), then $IDENTITY_ROOT"
 	echo "missing packages:${_missing_pkgs:- none}"
 	echo "missing programs:${_missing_progs:- none}"

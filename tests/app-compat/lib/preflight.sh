@@ -9,7 +9,7 @@
 # turn that row into a harness error: the row is not run, and the reason (with the fix) is printed.
 # The requirements of a run are:
 #
-#   drm-node        the NVIDIA DRM node: the card the kernel names nvidia-drm (steps/find-drm-node.sh)
+#   drm-node        the DRM node of the card under test: the card the kernel names $DRM_FILE (steps/find-drm-node.sh)
 #   seatd           the seat: seatd, enabled and running (a Wayland compositor opens the seat)
 #   video-group     the user of the run is in the video group (every row runs as that user)
 #   xserver-wrapper the X server wrapper lets a user that is not at the console run the server
@@ -25,9 +25,9 @@ set -u
 LC_ALL=C
 export LC_ALL
 
-HERE=${HERE:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+HERE=${HERE:?the caller sets HERE, the kit directory}
 TAB=${TAB:-$(printf '\t')}
-. "$HERE/xorg-config.sh"
+. "$HERE/lib/xorg-config.sh"
 
 # ---- the named values ----------------------------------------------------------------------------
 # the state of a requirement
@@ -70,27 +70,8 @@ step_in_command() { # COMMAND STEP
 	return "$PREFLIGHT_FAILED"
 }
 
-# shell_quote TEXT: the text as one single-quoted word, so a path from the environment cannot end
-# the quotes of the printed recipe and add a command
-shell_quote() {
-	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-}
-
-# the commands an operator runs: they do not depend on what the host has
-drm_node_fix="kldload nvidia-drm"
-seatd_fix="pkg install -y seatd
-sysrc $SEATD_ENABLE_VAR=YES
-service $SEATD_SERVICE start"
-video_group_fix="pw groupmod $VIDEO_GROUP -m USER"
-_xorg_dir=$(xorg_config_dir)
-# install -d makes the directory when it is missing, chown and chmod fix one that is there with the
-# wrong owner or mode; "$(id -un)" is expanded when the operator pastes the line into a root shell
-xserver_wrapper_fix="install -d -m 0755 $(shell_quote "$_xorg_dir")
-chown \"\$(id -un)\" $(shell_quote "$_xorg_dir")
-chmod 0755 $(shell_quote "$_xorg_dir")
-touch $(shell_quote "$XWRAPPER_CONFIG")
-sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' $(shell_quote "$XWRAPPER_CONFIG")
-printf '%s\n' 'allowed_users = $XWRAPPER_ALLOWED_USERS' 'needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS' >> $(shell_quote "$XWRAPPER_CONFIG")"
+. "$HERE/lib/prepare.sh"
+. "$HERE/lib/xwrapper.sh"
 
 # ---- one requirement -----------------------------------------------------------------------------
 # Every requirement has a state, a detail (what the host has), a reason (why it is missing) and a
@@ -163,7 +144,7 @@ preflight_set() { # NAME STATE DETAIL REASON FIX
 }
 
 # ---- the checks ----------------------------------------------------------------------------------
-# The DRM node: the card the kernel names nvidia-drm.  The node the run was given is used as it is;
+# The DRM node: the card the kernel names after the DRM module (DRM_FILE).  The node the run was given is used as it is;
 # without one the step finds the card.  The node is kept for the rows (APPC_DRM_NODE).
 preflight_check_drm_node() { # NODE
 	_node=$1
@@ -228,120 +209,6 @@ preflight_check_video_group() { # USER
 	    "the user of the run ($_user) is not in the $VIDEO_GROUP group" \
 	    "$video_group_fix"
 	return "$PREFLIGHT_FAILED"
-}
-
-# The X server wrapper: it must let a user that is not at the console run the server.  The file is
-# read the way the wrapper reads it: a line of "key = value", the last line of a key wins, and the
-# value has no quotes.
-xwrapper_value() { # FILE KEY
-	[ -r "$1" ] || return 0
-	awk -v key="$2" '
-		{ line = $0
-		  sub(/^[ \t]+/, "", line)
-		  sub(/[ \t\r]+$/, "", line) }
-		line == "" || line ~ /^#/ { next }
-		{
-			i = index(line, "=")
-			if (i == 0) next
-			k = substr(line, 1, i - 1)
-			v = substr(line, i + 1)
-			sub(/[ \t]+$/, "", k)
-			sub(/^[ \t]+/, "", v)
-			sub(/[ \t\r]+$/, "", v)
-			if (k == key) { last = v; seen = 1 }
-		}
-		END { if (seen) print last }
-	' "$1"
-}
-
-# xorg_dir_problem DIR: empty when the runner can safely place the generated configuration there,
-# else why not.  The directory must be owned by the runner (root for a run) and must not be writable
-# by group or others: another user who can write it could replace the file between the placement and
-# the server start, and the setuid wrapper would load a configuration that user chose.
-xorg_dir_problem() { # DIR
-	_dir=$1
-	xorg_config_base_ok || { echo "is not one of the X server's search directories (/usr/local/etc/X11, /etc/X11), and this is not a test run"; return 0; }
-	[ -d "$_dir" ] || { echo "is not there"; return 0; }
-	_owner=$(stat -f '%Su' "$_dir" 2> /dev/null)
-	_me=$(id -un 2> /dev/null)
-	if [ "$_owner" != "$_me" ]; then
-		echo "is owned by ${_owner:-another user}, not $_me"
-		return 0
-	fi
-	# the base and its ancestors must be trusted too: another user who can write one of them can
-	# rename the kit's directory after this check and replace it
-	_p=$XORG_CONFIG_BASE
-	case $_p in
-	/*) ;;
-	*) echo "the base $_p is not an absolute path"; return 0 ;;
-	esac
-	while :; do
-		_powner=$(stat -f '%Su' "$_p" 2> /dev/null)
-		if [ "$_powner" != "$_me" ] && [ "$_powner" != root ]; then
-			echo "$_p is owned by ${_powner:-another user}, not $_me"
-			return 0
-		fi
-		if [ -n "$(find "$_p" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
-			echo "$_p is writable by group or others"
-			return 0
-		fi
-		[ "$_p" = / ] && break
-		_p=$(dirname "$_p")
-	done
-	if [ -n "$(find "$_dir" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
-		echo "is writable by group or others, so another user could replace the generated configuration"
-		return 0
-	fi
-	if [ ! -w "$_dir" ] || [ ! -x "$_dir" ]; then
-		echo "is not writable and searchable by $_me"
-		return 0
-	fi
-	return 0
-}
-
-preflight_check_xserver_wrapper() {
-	if [ ! -r "$XWRAPPER_CONFIG" ]; then
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG is not there" "$xserver_wrapper_fix"
-		return "$PREFLIGHT_FAILED"
-	fi
-	_allowed=$(xwrapper_value "$XWRAPPER_CONFIG" allowed_users)
-	_rights=$(xwrapper_value "$XWRAPPER_CONFIG" needs_root_rights)
-	if [ "$_allowed" != "$XWRAPPER_ALLOWED_USERS" ]; then
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG does not set allowed_users = $XWRAPPER_ALLOWED_USERS (it says ${_allowed:-nothing})" \
-		    "$xserver_wrapper_fix"
-		return "$PREFLIGHT_FAILED"
-	fi
-	if [ "$_rights" != "$XWRAPPER_NEEDS_ROOT_RIGHTS" ]; then
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG does not set needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS (it says ${_rights:-nothing})" \
-		    "$xserver_wrapper_fix"
-		return "$PREFLIGHT_FAILED"
-	fi
-	# the runner places the generated configuration in this directory when it places at all: it must
-	# be there, owned by the runner, and not writable by group or others, because the setuid wrapper
-	# accepts only a path relative to the X server's search directory
-	if xorg_config_placeable; then
-		_problem=$(xorg_dir_problem "$_xorg_dir")
-		if [ -n "$_problem" ]; then
-			preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-			    "$_xorg_dir $_problem (the generated X server configuration is placed there)" \
-			    "$xserver_wrapper_fix"
-			return "$PREFLIGHT_FAILED"
-		fi
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; $_xorg_dir is there and safe" "" "$xserver_wrapper_fix"
-	elif [ "${hooks:-0}" = 1 ]; then
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; the configuration stays in the run directory (test hooks)" "" "$xserver_wrapper_fix"
-	else
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "the X server runs with elevated privileges and accepts only a configuration under $XORG_CONFIG_BASE, which only root can write: run the kit as root" \
-		    "$xserver_wrapper_fix"
-		return "$PREFLIGHT_FAILED"
-	fi
-	return 0
 }
 
 # ---- the run ------------------------------------------------------------------------------------
@@ -424,74 +291,3 @@ EOF
 	return 0
 }
 
-# preflight_report: what the host has, what it does not have, and what that means for the rows.
-preflight_report() {
-	echo "app-compat preflight:"
-	for _req in $PREFLIGHT_REQUIREMENTS; do
-		_state=$(preflight_state "$_req")
-		case $_state in
-		"$PREFLIGHT_PRESENT")
-			echo "  $_req: present: $(preflight_detail "$_req")"
-			;;
-		"$PREFLIGHT_MISSING")
-			echo "  $_req: missing: $(preflight_reason "$_req")"
-			echo "    fix (in order; skip what is done):"
-			printf '%s\n' "$(preflight_fix "$_req")" | while IFS= read -r _line; do
-				[ -n "$_line" ] || continue
-				printf '      %s\n' "$_line"
-			done
-			;;
-		*)
-			_reason=$(preflight_reason "$_req")
-			echo "  $_req: not checked${_reason:+: $_reason}"
-			;;
-		esac
-	done
-	if [ -n "$preflight_blocked_rows" ]; then
-		echo "rows not run:"
-		printf '%s\n' "$preflight_blocked_reasons" | while IFS= read -r _line; do
-			[ -n "$_line" ] || continue
-			printf '  %s\n' "$_line"
-		done
-	fi
-	return 0
-}
-
-# preflight_prepare NAME: the commands an operator runs for one requirement.
-preflight_prepare() { # NAME
-	case $1 in
-	"$REQ_DRM_NODE") echo "  the NVIDIA DRM node the rows run on" ;;
-	"$REQ_SEATD") echo "  the seat: seatd, enabled and running" ;;
-	"$REQ_VIDEO_GROUP") echo "  the user of the run in the $VIDEO_GROUP group" ;;
-	"$REQ_XSERVER_WRAPPER") echo "  the X server wrapper: a user that is not at the console may run the server" ;;
-	esac
-	case $(preflight_state "$1") in
-	"$PREFLIGHT_MISSING") echo "    needed on this host: yes" ;;
-	"$PREFLIGHT_PRESENT") echo "    needed on this host: no" ;;
-	*) echo "    needed on this host: unknown" ;;
-	esac
-	printf '%s\n' "$(preflight_fix "$1")" | while IFS= read -r _line; do
-		[ -n "$_line" ] || continue
-		printf '    %s\n' "$_line"
-	done
-	case "$(preflight_fix "$1")" in
-	*USER*) echo "    (replace USER with the user of the run: -u USER)" ;;
-	esac
-	return 0
-}
-
-# preflight_prepare_all: the commands an operator runs to prepare a test host.  The kit changes
-# nothing: it only prints them.
-preflight_prepare_all() {
-	echo "app-compat: preparing a test host (the kit changes nothing; these are the commands)"
-	echo "run them in a root shell: they change the system"
-	echo
-	preflight_prepare "$REQ_DRM_NODE"
-	echo
-	preflight_prepare "$REQ_SEATD"
-	echo
-	preflight_prepare "$REQ_VIDEO_GROUP"
-	echo
-	preflight_prepare "$REQ_XSERVER_WRAPPER"
-	return 0
-}

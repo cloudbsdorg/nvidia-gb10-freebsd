@@ -25,7 +25,6 @@ REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 KIT=$REPO/tests/app-compat
 
 [ "$(id -u)" -ne 0 ] || { echo "app_compat_preflight_test.sh: run as a normal user" >&2; exit 99; }
-export APPC_TEST_HOOKS=1
 base=${TMPDIR:-$REPO/tmp}
 mkdir -p "$base" || exit 99
 W=$(mktemp -d "$base/app-compat-preflight.XXXXXXXX") || exit 99
@@ -123,7 +122,7 @@ preflight_run() { # NAME [NODE]
 		PATH=$W/bin:$PATH
 		export PATH
 		export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-		. "$KIT/preflight.sh"
+		. "$KIT/lib/preflight.sh"
 		preflight_check tester "$_node" "$PREFLIGHT_ROWS"
 		preflight_report
 	) > "$W/$_name.out" 2>&1
@@ -215,7 +214,7 @@ mkdir -p "$W/relbase/app-compat"
 	FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 PREFLIGHT_ROWS
   timeout 20 sh -c '
 	HERE=$1; W=$2; hooks=1; PATH=$2/bin:$PATH
-	. "$HERE/preflight.sh"
+	. "$HERE/lib/preflight.sh"
 	preflight_check tester "" "$PREFLIGHT_ROWS"
 	preflight_report' sh "$KIT" "$W" > "$W/a20.out" 2>&1; echo "rc=$?" >> "$W/a20.out" )
 expect_in "a20: a relative placement base does not hang the preflight" "$W/a20.out" '^rc=[01]$'
@@ -229,7 +228,7 @@ cat > "$W/bin-stat/stat" <<EOF
 exec /usr/bin/stat "\$@"
 EOF
 chmod 755 "$W/bin-stat/stat"
-( HERE=$KIT; APPC_XORG_CONFIG_BASE=$W/root-owned; PATH=$W/bin-stat:$W/bin:$PATH; . "$KIT/xorg-config.sh"; . "$KIT/preflight.sh"
+( HERE=$KIT; APPC_XORG_CONFIG_BASE=$W/root-owned; PATH=$W/bin-stat:$W/bin:$PATH; . "$KIT/lib/xorg-config.sh"; . "$KIT/lib/preflight.sh"
   xorg_dir_problem "$W/root-owned/app-compat" ) > "$W/a20.out" 2>&1
 expect_in "a20: a root-owned directory is not writable by a non-root runner" "$W/a20.out" "is owned by root, not $REAL_USER"
 # a directory without search permission cannot be written into (mktemp needs write and search)
@@ -261,7 +260,7 @@ BAD_ROWS=$(printf '%s\n' \
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" "$BAD_ROWS"
 	preflight_report
 ) > "$W/a23.out" 2>&1
@@ -279,7 +278,6 @@ APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1=
 expect_in "a: with the user out of the video group the preflight says so" "$W/a5.out" 'video-group: missing'
 expect_in "a: and names the fix" "$W/a5.out" 'pw groupmod video -m tester'
 expect_in "a: and the Wayland row is not run" "$W/a5.out" 'sway-row: not run: video-group'
-
 # the X server wrapper of the fixture with a value the preflight refuses
 XWRAP2=$W/Xwrapper2.config
 cat > "$XWRAP2" <<'EOF'
@@ -337,7 +335,7 @@ expect_in "a: and says how to have the node" "$W/a10.out" 'omit -d'
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check "" "" ""
 	preflight_report
 ) > "$W/a11.out" 2>&1
@@ -349,7 +347,7 @@ expect_in "a: with no user the preflight says the video group is not checked" "$
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_GROUPS
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check_video_group tester
 	preflight_state video-group
 ) > "$W/a15.out" 2>&1
@@ -361,7 +359,7 @@ expect_in "a: a check can be called on its own" "$W/a15.out" 'present'
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" ""
 	for _r in $PREFLIGHT_REQUIREMENTS; do
 		printf '%s %s\n' "$_r" "$(preflight_state "$_r")"
@@ -374,7 +372,7 @@ if grep -q ' unknown$' "$W/a12.out"; then bad "a: every requirement is checked";
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" ""
 	for _r in $PREFLIGHT_REQUIREMENTS; do
 		printf '%s %s\n' "$_r" "$(preflight_fix "$_r")"

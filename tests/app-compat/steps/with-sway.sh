@@ -48,11 +48,11 @@ runtime=$sway_runtime
 log=$out/sway.log
 : > "$out/sway.conf" || exit "$EXIT_USAGE"
 
-# the compositor is told which card is the NVIDIA one: the node the runner was given, else the one that
+# the compositor is told which card is the one under test: the node the runner was given, else the one that
 # find-drm-node.sh finds (never a fixed card0, never a PCI address)
 node=${APPC_DRM_NODE:-}
 if [ -z "$node" ]; then
-	node=$(sh "$(dirname "$0")/find-drm-node.sh") || { echo "with-sway.sh: no NVIDIA DRM node (see the message of find-drm-node.sh above)"; exit "$EXIT_NO_COMPOSITOR"; }
+	node=$(sh "$(dirname "$0")/find-drm-node.sh") || { echo "with-sway.sh: no DRM node for the card under test (see the message of find-drm-node.sh above; run.sh -p prints the preparation, -d NODE names the node)"; exit "$EXIT_NO_COMPOSITOR"; }
 fi
 WLR_DRM_DEVICES=$node
 export WLR_DRM_DEVICES

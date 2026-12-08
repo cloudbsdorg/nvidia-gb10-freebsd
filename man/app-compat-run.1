@@ -356,6 +356,11 @@ Where the default output directory is made.
 With 1, and not as root, the programs run as the current user and the checks of the host are skipped.
 It is for
 .Pa tests/app_compat_run_test.sh .
+.It Ev APPC_DRIVER
+The GPU driver file under
+.Pa drivers/
+(default: the word in
+.Pa drivers/DEFAULT ) .
 .It Ev APPC_PREFLIGHT_CHECKS
 With 1, the preflight checks the host even when
 .Ev APPC_TEST_HOOKS
@@ -368,9 +373,24 @@ The X server wrapper configuration the preflight reads (default:
 .Bl -tag -width Pa
 .It Pa tests/app-compat/matrix.tsv
 The applications and what is expected of each.
-.It Pa tests/app-compat/steps/
-Helper steps a row names: an Xorg session, a sway session, a mode set with
-.Xr modetest 1 .
+.It Pa tests/app-compat/run.sh , Pa tests/app-compat/summary.py , Pa tests/app-compat/baseline.py
+The runner, the reading of a run and the comparison with a baseline.
+.It Pa tests/app-compat/lib/words.sh , Pa tests/app-compat/lib/driver.sh , Pa tests/app-compat/lib/result.sh
+The named values, the loader of the driver words and the result line.
+.It Pa tests/app-compat/lib/cell.sh , Pa tests/app-compat/lib/judge.sh , Pa tests/app-compat/lib/plan.sh
+One cell, how it is judged and the dry run.
+.It Pa tests/app-compat/lib/host-facts.sh , Pa tests/app-compat/lib/preflight.sh , Pa tests/app-compat/lib/prepare.sh
+The host facts, what a run needs of the host and the recipe of
+.Fl p .
+.It Pa tests/app-compat/lib/xwrapper.sh , Pa tests/app-compat/lib/xorg-config.sh , Pa tests/app-compat/lib/usage.txt
+The X server wrapper requirement, the generated X server configuration and the text of
+.Fl h .
+.It Pa tests/app-compat/drivers/nvidia.sh , Pa tests/app-compat/drivers/DEFAULT
+The words of the GPU driver under test and the name of the default.
+.It Pa tests/app-compat/steps/find-drm-node.sh , Pa tests/app-compat/steps/with-sway.sh
+The step that finds the DRM node and the sway session step.
+.It Pa tests/app-compat/steps/with-xorg.sh , Pa tests/app-compat/steps/vt-return.sh
+The Xorg session step and the VT switch step.
 .It Pa schema/app-compat-result-2.schema.json , Pa schema/app-compat-summary-1.schema.json
 The result line and the summary.
 .It Pa tests/native-tools-testboot/make-be.sh
