@@ -247,6 +247,15 @@ expect_in "g: the README names the step and its flag" "$REPO/README.md" 'make-be
 expect_in "g: the README says it is off by default" "$REPO/README.md" 'off by default'
 expect_in "g: ROWS.md names the app-compat row" "$KITDIR/ROWS.md" '`app-compat`'
 
+# ---- (h) named values: no bare mode, descriptor or option number in the kit -----------------------------------------
+# a mode is a named value (MODE_*, *_MODE), a descriptor is a named value (*_FD); the numbers of the standard streams
+# (0, 1, 2) stay; a line carrying 'literal: why' is skipped.  The scan reads every shell file of the kit and prints file:line of a hit.
+_bare=$(for _f in "$REPO"/tests/app-compat/run.sh "$REPO"/tests/app-compat/lib/*.sh "$REPO"/tests/app-compat/steps/*.sh; do
+	grep -n -E -e '-perm -?[0-9]{3,4}' -e 'chmod [0-7]{3,4}' -e 'install -d -m [0-7]{3,4}' -e '[^0-9<>&"$[:alnum:]][3-9]>' -e '(-R|-displayfd) [0-9]' "$_f" |
+		grep -v -F 'literal:' | sed "s|^|${_f#$REPO/}:|"
+done)
+if [ -z "$_bare" ]; then ok "h: the kit has no bare mode, descriptor or option number"; else bad "h: bare numbers: $(printf '%s' "$_bare" | head -3 | tr '\n' ' ')"; fi
+
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")
 printf 'app-compat kit: %d ok, %d failed\n' "$PASSED" "$FAILED"

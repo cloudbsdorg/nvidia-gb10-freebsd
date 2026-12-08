@@ -6,6 +6,9 @@
 # directory where the runner places the generated configuration is safe.  Sourced by lib/preflight.sh after lib/prepare.sh, whose fix text and directory it reads (preflight.sh defines
 # the requirements and the named values); not a command.
 
+# a mode that is not defined would make find fail and the check pass: refuse to go on without them
+: "${MODE_GROUP_WRITE:?lib/words.sh was not sourced}" "${MODE_OTHER_WRITE:?lib/words.sh was not sourced}"
+
 # The X server wrapper: it must let a user that is not at the console run the server.  The file is
 # read the way the wrapper reads it: a line of "key = value", the last line of a key wins, and the
 # value has no quotes.
@@ -57,14 +60,14 @@ xorg_dir_problem() { # DIR
 			echo "$_p is owned by ${_powner:-another user}, not $_me"
 			return 0
 		fi
-		if [ -n "$(find "$_p" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
+		if [ -n "$(find "$_p" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) 2> /dev/null)" ]; then
 			echo "$_p is writable by group or others"
 			return 0
 		fi
 		[ "$_p" = / ] && break
 		_p=$(dirname "$_p")
 	done
-	if [ -n "$(find "$_dir" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
+	if [ -n "$(find "$_dir" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) 2> /dev/null)" ]; then
 		echo "is writable by group or others, so another user could replace the generated configuration"
 		return 0
 	fi

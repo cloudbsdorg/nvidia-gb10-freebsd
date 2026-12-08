@@ -152,7 +152,7 @@ else
 	mkdir -p "$out" || die "cannot create $out"
 fi
 out=$(CDPATH= cd -- "$out" && pwd -P) || die "cannot enter $out"
-chmod 0755 "$out"
+chmod "$RUN_DIR_MODE" "$out"
 # the run id and the run token of the generated X server configuration: the output directory's name
 # (made safe) and this process, so two concurrent runs with the same basename do not collide
 xorg_run_id=$(printf '%s' "$(basename "$out")" | cut -c "1-$XORG_CONFIG_RUN_ID_MAX" | tr -c 'A-Za-z0-9._-' '_')

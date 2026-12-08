@@ -46,6 +46,15 @@ STATUS_FALSE=1			# the status of a helper that answers no
 TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+# file modes (chmod and find -perm take them as octal text)
+MODE_GROUP_WRITE=0020		# the group write bit
+MODE_OTHER_WRITE=0002		# the write bit of everyone else
+MODE_STICKY=1000		# the sticky bit
+RUN_DIR_MODE=0755		# the run directory and the directory of each cell: the identities must reach their work directory
+CELL_PRIVATE_MODE=0700		# the runtime directory of a cell: its identity only
+CONF_MODE=0644			# the generated X server configuration
+XORG_DIR_MODE=0755		# the kit's directory under the X server's search directory
+
 SEAT_PRESENT=present		# the driver has the seat policy (its sysctl SYSCTL_GRANTED)
 SEAT_ABSENT=absent		# the stock driver: no seat policy
 UNKNOWN_VERSION=unknown		# the driver version when no source gives one

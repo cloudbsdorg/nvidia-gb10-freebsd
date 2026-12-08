@@ -12,7 +12,7 @@
 set -u
 [ -z "${XORG_CONFIG_SH_SOURCED:-}" ] || return 0
 XORG_CONFIG_SH_SOURCED=1
-. "$HERE/lib/driver.sh"
+. "$HERE/lib/words.sh"
 
 # the X server's search directory on FreeBSD, and the kit's own directory under it
 XORG_CONFIG_BASE=${APPC_XORG_CONFIG_BASE:-/usr/local/etc/X11}
@@ -98,7 +98,7 @@ xorg_config_prepare() { # APP IDENTITY
 		xorg_config_error="cannot write $_xconf_dest"
 		return "$XORG_CONFIG_FAILED"
 	fi
-	if ! chmod 0644 "$_xconf_tmp"; then
+	if ! chmod "$CONF_MODE" "$_xconf_tmp"; then
 		rm -f "$_xconf_tmp"
 		xorg_config_error="cannot set the mode of $_xconf_dest"
 		return "$XORG_CONFIG_FAILED"

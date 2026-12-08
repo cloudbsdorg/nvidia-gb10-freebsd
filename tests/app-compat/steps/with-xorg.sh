@@ -23,6 +23,7 @@ export LC_ALL
 READY_SECONDS=15	# how long the server may take to answer
 STOP_SECONDS=5		# how long it may take to leave after the stop signal
 ERROR_LINES=3		# lines of the server log shown when it did not start
+DISPLAY_FD=3		# the descriptor the X server writes its display number to
 EXIT_NO_SERVER=1
 EXIT_USAGE=2
 EXIT_INTERRUPTED=130	# 128 plus SIGINT
@@ -64,7 +65,8 @@ fatal_message() { # FILE...: the server's own message, the lines after "Fatal se
 	return 0
 }
 
-Xorg -config "$conf" -displayfd 3 -noreset -ac -nolisten tcp -logfile "$log" 3> "$display_file" > "$out/xorg.out" 2>&1 &
+# the descriptor number is part of the redirection syntax, so the line goes through eval
+eval "Xorg -config \"\$conf\" -displayfd $DISPLAY_FD -noreset -ac -nolisten tcp -logfile \"\$log\" $DISPLAY_FD> \"\$display_file\" > \"\$out/xorg.out\" 2>&1 &"
 server=$!
 stop_server() {
 	kill "$server" 2> /dev/null || return 0

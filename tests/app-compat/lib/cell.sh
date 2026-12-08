@@ -39,8 +39,8 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	done
 	_dir=$out/$_app.$_ident
 	mkdir -p "$_dir/work" "$_dir/run" || { emit "$_app" "$_ident" "$OUTCOME_ERROR" -1 0 0 "" "cannot make $_dir" "$CONSOLE_NONE"; return 0; }
-	chmod 0755 "$_dir"
-	chmod 0700 "$_dir/run"
+	chmod "$RUN_DIR_MODE" "$_dir"
+	chmod "$CELL_PRIVATE_MODE" "$_dir/run"
 	printf '%s\n' "$_cmd" > "$_dir/cmd.sh"
 	[ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ] || chown -R "$user" "$_dir/work" "$_dir/run"
 	# the setuid wrapper accepts only a relative -config; the helper places the file for this cell.

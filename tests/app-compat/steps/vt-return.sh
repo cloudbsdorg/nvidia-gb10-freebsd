@@ -32,6 +32,10 @@ STATUS_KILLED=137	# timeout(1): the command had to be killed after the stop sign
 EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_HARNESS=3
+MODE_GROUP_WRITE=0020	# the group write bit
+MODE_OTHER_WRITE=0002	# the write bit of everyone else
+MODE_STICKY=1000	# the sticky bit
+READY_FD=3		# the descriptor swaylock writes its readiness newline to
 READY_BYTES=1		# the newline swaylock writes when the session is locked
 
 # the step limit is a knob: a value that is not a positive integer would make timeout(1) fail, and
@@ -54,7 +58,7 @@ out=${APPC_OUT:-}
 _owner=$(stat -f '%Su' "$out" 2> /dev/null)
 _me=$(id -un 2> /dev/null)
 [ "$_owner" = "$_me" ] || { echo "harness-error: APPC_OUT is owned by ${_owner:-another user}, not $_me: point APPC_OUT at a directory $_me owns" >&2; exit "$EXIT_HARNESS"; }
-if [ -n "$(find "$out" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
+if [ -n "$(find "$out" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) 2> /dev/null)" ]; then
 	echo "harness-error: APPC_OUT is writable by group or others: remove the group and other write permission (chmod go-w \"\$APPC_OUT\")" >&2
 	exit "$EXIT_HARNESS"
 fi
@@ -71,7 +75,7 @@ while [ "$_walk" != / ]; do
 		echo "harness-error: $_walk is owned by ${_wowner:-another user}, not $_me or root" >&2
 		exit "$EXIT_HARNESS"
 	fi
-	if [ -n "$(find "$_walk" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) ! -perm -1000 2> /dev/null)" ]; then
+	if [ -n "$(find "$_walk" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) ! -perm -$MODE_STICKY 2> /dev/null)" ]; then
 		echo "harness-error: $_walk is writable by group or others" >&2
 		exit "$EXIT_HARNESS"
 	fi
@@ -147,7 +151,8 @@ if [ "${APPC_LOCK:-yes}" != no ]; then
 	ready_pipe=$out/swaylock.$$.ready
 	rm -f "$ready_pipe"
 	mkfifo "$ready_pipe" || { echo "harness-error: cannot make $ready_pipe"; exit "$EXIT_HARNESS"; }
-	swaylock -R 3 -c "$LOCK_COLOUR" 3> "$ready_pipe" > "$_lock_log" 2>&1 &
+	# the descriptor number is part of the redirection syntax, so the line goes through eval
+	eval "swaylock -R $READY_FD -c \"\$LOCK_COLOUR\" $READY_FD> \"\$ready_pipe\" > \"\$_lock_log\" 2>&1 &"
 	locker=$!
 	# read one byte and count it: a command substitution would strip the newline and report nothing
 	_ready_bytes=$(timeout -k "$KILL_GRACE_SECONDS" "$STEP_TIMEOUT_SECONDS" sh -c 'dd bs=1 count=1 2> /dev/null | wc -c' < "$ready_pipe")

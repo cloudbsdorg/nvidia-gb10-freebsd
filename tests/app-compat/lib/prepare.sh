@@ -22,9 +22,9 @@ video_group_fix="pw groupmod $VIDEO_GROUP -m USER"
 _xorg_dir=$(xorg_config_dir)
 # install -d makes the directory when it is missing, chown and chmod fix one that is there with the
 # wrong owner or mode; "$(id -un)" is expanded when the operator pastes the line into a root shell
-xserver_wrapper_fix="install -d -m 0755 $(shell_quote "$_xorg_dir")
+xserver_wrapper_fix="install -d -m $XORG_DIR_MODE $(shell_quote "$_xorg_dir")
 chown \"\$(id -un)\" $(shell_quote "$_xorg_dir")
-chmod 0755 $(shell_quote "$_xorg_dir")
+chmod $XORG_DIR_MODE $(shell_quote "$_xorg_dir")
 touch $(shell_quote "$XWRAPPER_CONFIG")
 sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' $(shell_quote "$XWRAPPER_CONFIG")
 printf '%s\n' 'allowed_users = $XWRAPPER_ALLOWED_USERS' 'needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS' >> $(shell_quote "$XWRAPPER_CONFIG")"
