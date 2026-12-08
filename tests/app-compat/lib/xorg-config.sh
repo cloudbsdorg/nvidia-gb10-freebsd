@@ -6,12 +6,13 @@
 # runner puts it when the X server is started through the setuid wrapper.  The wrapper accepts only a
 # -config path relative to the X server's search directories (/usr/local/etc/X11 and /etc/X11 on
 # FreeBSD), so a root runner writes the file in a kit-owned directory under the first one and the
-# step passes the relative name.  Sourced by run.sh, preflight.sh and steps/with-xorg.sh; not a
-# command.
+# step passes the relative name.  Sourced by run.sh, lib/preflight.sh and steps/with-xorg.sh (which set HERE, the
+# kit directory); not a command.
 
 set -u
 [ -z "${XORG_CONFIG_SH_SOURCED:-}" ] || return 0
 XORG_CONFIG_SH_SOURCED=1
+. "$HERE/lib/words.sh"
 
 # the X server's search directory on FreeBSD, and the kit's own directory under it
 XORG_CONFIG_BASE=${APPC_XORG_CONFIG_BASE:-/usr/local/etc/X11}
@@ -45,14 +46,14 @@ xorg_config_dir() {
 }
 
 xorg_config_text() {
-	cat <<'EOC'
+	cat <<EOC
 Section "Device"
-	Identifier "nvidia"
-	Driver "nvidia"
+	Identifier "$XORG_DRIVER"
+	Driver "$XORG_DRIVER"
 EndSection
 Section "Screen"
 	Identifier "screen"
-	Device "nvidia"
+	Device "$XORG_DRIVER"
 EndSection
 Section "ServerLayout"
 	Identifier "layout"
@@ -97,7 +98,7 @@ xorg_config_prepare() { # APP IDENTITY
 		xorg_config_error="cannot write $_xconf_dest"
 		return "$XORG_CONFIG_FAILED"
 	fi
-	if ! chmod 0644 "$_xconf_tmp"; then
+	if ! chmod "$CONF_MODE" "$_xconf_tmp"; then
 		rm -f "$_xconf_tmp"
 		xorg_config_error="cannot set the mode of $_xconf_dest"
 		return "$XORG_CONFIG_FAILED"

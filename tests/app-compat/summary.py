@@ -8,7 +8,7 @@ every application and every identity, whether the result is the one the matrix e
 usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl
        summary.py --check-matrix FILE
        summary.py --help
-  RESULTS.jsonl  one app-compat-result/2 object per line (schema/app-compat-result-2.schema.json),
+  RESULTS.jsonl  one app-compat-result/3 object per line (schema/app-compat-result-3.schema.json),
                  written by tests/app-compat/run.sh
   --matrix FILE  the matrix (default: matrix.tsv beside this script)
   --json         print one app-compat-summary/1 object (schema/app-compat-summary-1.schema.json)
@@ -16,7 +16,7 @@ usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl
   --check-matrix FILE  validate the matrix and print nothing; exit 0 or 2
 
 The matrix is a tab separated file, one application per line, '#' lines and blank lines ignored:
-  name package program exercises command signal-kind signal-arg session ungranted root note
+  name package program exercises command signal-kind signal-arg session ungranted root refusal note
 No field is empty ("-" says none).  The result vocabulary below is the one place that names the
 outcomes, identities, exercises and signal kinds; run.sh writes the same words.
 
@@ -34,16 +34,18 @@ not-run, pass otherwise.  Exit: 0 pass, 1 fail, 3 incomplete, 2 unreadable input
 
 import json
 import os
+import re
 import sys
 
-RESULT_SCHEMA = "app-compat-result/2"
+RESULT_SCHEMA = "app-compat-result/3"
 SUMMARY_SCHEMA = "app-compat-summary/1"
 SCHEMA_VERSION = "1.0"
 SCHEMA_MAJOR, SCHEMA_MINOR, SCHEMA_PATCH = 1, 0, 0
-# the result lines are version 2.0: 2 added the driver, seat policy and nvidia-drm fields as required
-RESULT_SCHEMA_VERSION = "2.0"
-RESULT_SCHEMA_MAJOR = 2
+# the result lines are version 3.0: 2 added the driver, seat policy and nvidia-drm fields, 3 added refused_by as required
+RESULT_SCHEMA_VERSION = "3.0"
+RESULT_SCHEMA_MAJOR = 3
 RESULT_SCHEMA_MINOR = 0
+RESULT_MINORS_READ = (0,)
 
 EXIT_PASS, EXIT_FAIL, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
 USAGE_LINE = "usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl | --check-matrix FILE | --help"
@@ -71,16 +73,20 @@ KIND_MISMATCH, KIND_CONSOLE = "mismatch", "console-not-restored"
 KINDS = (KIND_SUCCESS, KIND_REFUSAL, "crash", "hang", "error", "skipped", KIND_MISMATCH, KIND_CONSOLE)
 VERDICT_PASS, VERDICT_FAIL, VERDICT_INCOMPLETE = "pass", "fail", "incomplete"
 
-MATRIX_FIELDS = 11
+MATRIX_FIELDS = 12
 FIELD_NAME, FIELD_PACKAGE, FIELD_PROGRAM, FIELD_EXERCISES, FIELD_COMMAND, FIELD_KIND, FIELD_ARG = range(7)
-FIELD_SESSION, FIELD_UNGRANTED, FIELD_ROOT, FIELD_NOTE = range(7, 11)
+FIELD_SESSION, FIELD_UNGRANTED, FIELD_ROOT, FIELD_REFUSAL, FIELD_NOTE = range(7, 12)
+# how a refusal is proven: the driver logs it, or the host rule of the row (an anchored regex) matches the output
+REFUSAL_DRIVER, REFUSAL_HOST_PREFIX = "driver", "host:"
+REFUSED_BY_DRIVER, REFUSED_BY_HOST, REFUSED_BY_NONE = "driver", "host", "none"
+REFUSED_BY_WORDS = (REFUSED_BY_DRIVER, REFUSED_BY_HOST, REFUSED_BY_NONE)
 NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-"
 FRAMES_ARG_PARTS = 2
 
 # the integer fields of a result line and the least each may be (the schema says the same)
 RESULT_INT_MIN = {"exit": -1, "signal": 0, "seconds": 0, "timeout_seconds": 1, "driver_version_major": 0,
                   "driver_version_minor": 0, "driver_version_patch": 0}
-RESULT_FIXED_PARTS = {"schema_version_minor": RESULT_SCHEMA_MINOR, "schema_version_patch": SCHEMA_PATCH}
+RESULT_FIXED_PARTS = {"schema_version_patch": SCHEMA_PATCH}
 RESULT_STRINGS = ("app", "identity", "user", "outcome", "signal_value", "detail", "console", "driver_version",
                   "driver_packages", "seat_policy")
 # whether the driver has the seat policy (our driver) or not (NVIDIA's stock driver)
@@ -110,6 +116,21 @@ def check_signal(where, kind, arg):
         raise InputError("%s: the %s signal needs an argument" % (where, kind))
 
 
+def check_refusal(where, value):
+    """The refusal column: the word driver, or host: and one anchored regular expression."""
+    if value == REFUSAL_DRIVER:
+        return
+    if not value.startswith(REFUSAL_HOST_PREFIX):
+        raise InputError("%s: the refusal must be '%s' or '%sREGEX', got '%s'" % (where, REFUSAL_DRIVER, REFUSAL_HOST_PREFIX, value))
+    regex = value[len(REFUSAL_HOST_PREFIX):]
+    if not regex.startswith("^") or len(regex) < 2:
+        raise InputError("%s: the host rule must be an anchored regular expression (it starts with ^), got '%s'" % (where, regex))
+    try:
+        re.compile(regex)
+    except re.error as e:
+        raise InputError("%s: the host rule is not a regular expression: %s" % (where, e))
+
+
 def check_expected(where, fields):
     """{identity: word}: the three expected words are words the matrix knows."""
     expected = {}
@@ -124,8 +145,9 @@ def check_expected(where, fields):
 def parse_row(where, fields, seen):
     """One matrix row as a dict, or InputError naming what is wrong with the line."""
     if len(fields) != MATRIX_FIELDS:
-        raise InputError("%s: %d tab separated fields are needed; this line has %d"
-                         % (where, MATRIX_FIELDS, len(fields)))
+        hint = " (the refusal column is before the note: write driver there)" if len(fields) == MATRIX_FIELDS - 1 else ""
+        raise InputError("%s: %d tab separated fields are needed; this line has %d%s"
+                         % (where, MATRIX_FIELDS, len(fields), hint))
     if any(not x.strip() for x in fields):
         raise InputError("%s: an empty field (write - for none)" % where)
     name = fields[FIELD_NAME]
@@ -141,8 +163,9 @@ def parse_row(where, fields, seen):
             raise InputError("%s: duplicate exercise '%s'" % (where, ex))
         seen_ex.add(ex)
     check_signal(where, fields[FIELD_KIND], fields[FIELD_ARG])
+    check_refusal(where, fields[FIELD_REFUSAL])
     return {"name": name, "package": fields[FIELD_PACKAGE], "program": fields[FIELD_PROGRAM],
-            "exercises": fields[FIELD_EXERCISES].split(","), "expected": check_expected(where, fields),
+            "exercises": fields[FIELD_EXERCISES].split(","), "expected": check_expected(where, fields), "refusal": fields[FIELD_REFUSAL],
             "note": fields[FIELD_NOTE]}
 
 
@@ -165,6 +188,17 @@ def parse_matrix(path):
     return rows
 
 
+def check_versions(where, rec):
+    """The patch part, the minor part (this version or the one before) and refused_by of a result line."""
+    for key, want in RESULT_FIXED_PARTS.items():
+        if type(rec.get(key)) is not int or rec[key] != want:
+            raise InputError("%s: %s must be %d, got %r" % (where, key, want, rec.get(key)))
+    if type(rec.get("schema_version_minor")) is not int or rec["schema_version_minor"] not in RESULT_MINORS_READ:
+        raise InputError("%s: schema_version_minor must be one of %s, got %r" % (where, RESULT_MINORS_READ, rec.get("schema_version_minor")))
+    if rec.get("refused_by") not in REFUSED_BY_WORDS:
+        raise InputError("%s: refused_by must be one of %s, got %r" % (where, " ".join(REFUSED_BY_WORDS), rec.get("refused_by")))
+
+
 def check_result(where, rec, known):
     """The result line is an app-compat-result/1 object the matrix knows, or InputError says why not."""
     if not isinstance(rec, dict):
@@ -182,9 +216,7 @@ def check_result(where, rec, known):
     if type(rec.get("schema_version_major")) is not int or rec["schema_version_major"] != RESULT_SCHEMA_MAJOR:
         raise InputError("%s: schema_version_major must be %d, got %r" % (where, RESULT_SCHEMA_MAJOR,
                                                                           rec.get("schema_version_major")))
-    for key, want in RESULT_FIXED_PARTS.items():
-        if type(rec.get(key)) is not int or rec[key] != want:
-            raise InputError("%s: %s must be %d, got %r" % (where, key, want, rec.get(key)))
+    check_versions(where, rec)
     if type(rec.get("driver_version_available")) is not int or rec["driver_version_available"] not in AVAILABLE_VALUES:
         raise InputError("%s: driver_version_available must be 0 or 1, got %r" % (where, rec.get("driver_version_available")))
     if type(rec.get("nvidia_drm_loaded")) is not bool:

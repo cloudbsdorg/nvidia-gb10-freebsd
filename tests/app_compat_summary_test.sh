@@ -21,7 +21,7 @@
 #   (h) the matrix check refuses: a row with the wrong number of fields, an unknown expected
 #       word, an unknown exercise, an unknown signal kind, a duplicate name, an empty field
 #   (i) the real matrix passes the check and covers the applications the work asks for
-#   (j) the result sample validates against schema/app-compat-result-2.schema.json, and both
+#   (j) the result sample validates against schema/app-compat-result-3.schema.json, and both
 #       schemas are registered in schema/samples.json with a fixture that exists
 #   (k) every file of the kit is at most 500 lines
 # Run: sh tests/app_compat_summary_test.sh   (no root; scratch under TMPDIR or tmp/)
@@ -61,8 +61,8 @@ cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
 
 # res APP IDENTITY OUTCOME [CONSOLE] [SCHEMA]: one result line
 res() {
-	printf '{"schema":"%s","schema_version":"2.0","schema_version_major":2,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
-	    "${5:-app-compat-result/2}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
+	printf '{"schema":"%s","schema_version":"3.0","schema_version_major":3,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d-%s-%s","console":"%s","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","refused_by":"none","nvidia_drm_loaded":false}\n' \
+	    "${5:-app-compat-result/3}" "$(cellkey "$1" "$2")" "$3" "$1" "$2" "${4:-restored}"
 }
 
 # the cells the fixture matrix expects, read from its own columns (n/a is skipped)
@@ -159,15 +159,16 @@ res xorg session melted | bad_input f-outcome 'unknown outcome .melted'
 res nosuchapp session works | bad_input f-app 'application .nosuchapp. is not in the matrix'
 res xorg wizard works | bad_input f-identity 'unknown identity .wizard'
 { res xorg session works; res xorg session works; } | bad_input f-dup 'duplicate result'
-res xorg session works restored wrong/1 | bad_input f-schema 'schema must be app-compat-result/2'
+res xorg session works restored wrong/1 | bad_input f-schema 'schema must be app-compat-result/3'
 res xorg session works | sed 's/"user":"u",//' | bad_input f-field 'field user is missing'
 res xorg session works | sed 's/"exit":0/"exit":"zero"/' | bad_input f-type 'field exit is missing or not an integer'
-res xorg session works restored | sed 's/"schema_version_major":2/"schema_version_major":1/' | bad_input f-major 'schema_version_major must be 2'
+res xorg session works restored | sed 's/"schema_version_major":3/"schema_version_major":1/' | bad_input f-major 'schema_version_major must be 3'
 res xorg session works | sed 's/"timeout_seconds":60/"timeout_seconds":0/' | bad_input f-range 'field timeout_seconds must be at least 1'
 res xorg session works | sed 's/"seconds":1,/"seconds":-5,/' | bad_input f-negative 'field seconds must be at least 0'
-res xorg session works | sed 's/"schema_version_major":2/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 2'
-res xorg session works | sed 's/"schema_version_minor":0/"schema_version_minor":"x"/' | bad_input f-minor 'schema_version_minor must be 0'
-res xorg session works | sed 's/"driver_version":"580.119.02",//' | bad_input f-nodrv 'field driver_version is missing'
+res xorg session works | sed 's/"schema_version_major":3/"schema_version_major":true/' | bad_input f-bool 'schema_version_major must be 3'
+res xorg session works | sed 's/"schema_version_minor":0/"schema_version_minor":"x"/' | bad_input f-minor 'schema_version_minor must be one of'
+res xorg session works | sed 's/"refused_by":"none",//' | bad_input f-refby 'refused_by must be one of'
+res xorg session works | res xorg session works | sed 's/"driver_version":"580.119.02",//' | bad_input f-nodrv 'field driver_version is missing'
 res xorg session works | sed 's/"driver_version_major":580/"driver_version_major":-1/' | bad_input f-drvneg 'field driver_version_major must be at least 0'
 res xorg session works | sed 's/"seat_policy":"absent"/"seat_policy":"maybe"/' | bad_input f-policy "unknown seat_policy .maybe"
 res xorg session works | sed 's/"driver_version_available":1/"driver_version_available":2/' | bad_input f-avail 'driver_version_available must be 0 or 1'
@@ -220,20 +221,26 @@ check_matrix() { # NAME PATTERN (the matrix comes from stdin)
 	expect_rc "h: $1 exits 2" $? 2
 	expect_in "h: $1 says why" "$W/$1.err" "line [0-9]+: .*$2"
 }
-ROW="x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}exit${TAB}-${TAB}works${TAB}works${TAB}works${TAB}note"
+ROW="x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}exit${TAB}-${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}note"
 printf '%s\n' "$ROW" > "$W/ok.tsv"
 python3 -I "$SUMMARY" --check-matrix "$W/ok.tsv" > "$W/h-ok.out" 2>&1
 expect_rc "h: a valid one-row matrix passes" $? 0
-printf 'x\tpkg\tprog\n' | check_matrix h-fields '11 tab separated fields are needed; this line has 3'
+printf 'x\tpkg\tprog\n' | check_matrix h-fields '12 tab separated fields are needed; this line has 3'
 printf '%s\n' "$ROW" | sed 's/works\(.*\)works\(.*\)works/works\1sometimes\2works/' | check_matrix h-expected 'expected word .sometimes. for ungranted'
 printf '%s\n' "$ROW" | sed 's/vulkan/telepathy/' | check_matrix h-exercise 'unknown exercise .telepathy'
 printf '%s\n' "$ROW" | sed 's/exit/vibes/' | check_matrix h-kind 'unknown signal kind .vibes'
 { printf '%s\n' "$ROW"; printf '%s\n' "$ROW"; } | check_matrix h-dup 'duplicate name .x'
 printf '%s\n' "$ROW" | sed 's/vulkan/vulkan,vulkan/' | check_matrix h-dupex "duplicate exercise .vulkan"
 printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}${TAB}vulkan/" | check_matrix h-empty 'an empty field'
-printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}prog${TAB}vulkan${TAB}extra/" | check_matrix h-extra '11 tab separated fields are needed; this line has 12'
+printf '%s\n' "$ROW" | sed "s/pkg${TAB}prog${TAB}vulkan/pkg${TAB}prog${TAB}vulkan${TAB}extra/" | check_matrix h-extra '12 tab separated fields are needed; this line has 13'
 printf '%s\n' "$ROW" | sed "s/^x${TAB}/bad name${TAB}/" | check_matrix h-name 'the name .bad name. must be'
-printf '%s\n' "x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}frames${TAB}norm${TAB}works${TAB}works${TAB}works${TAB}n" | check_matrix h-frames 'frames signal needs REGEX:MINIMUM'
+printf '%s\n' "$ROW" | sed "s/${TAB}driver${TAB}note/${TAB}maybe${TAB}note/" | check_matrix h-refusal "the refusal must be 'driver' or 'host:REGEX'"
+printf '%s\n' "$ROW" | sed "s/${TAB}driver${TAB}note/${TAB}host:Only console users${TAB}note/" | check_matrix h-unanchored 'anchored regular expression'
+printf '%s\n' "$ROW" | sed "s/${TAB}driver${TAB}note/${TAB}host:^(unclosed${TAB}note/" | check_matrix h-badre 'not a regular expression'
+printf '%s\n' "$ROW" | sed "s/${TAB}driver${TAB}note/${TAB}host:^Only console users${TAB}note/" > "$W/okhost.tsv"
+python3 -I "$SUMMARY" --check-matrix "$W/okhost.tsv" > "$W/h-okhost.out" 2>&1
+expect_rc "h: a row with an anchored host rule is sound" $? 0
+printf '%s\n' "x${TAB}pkg${TAB}prog${TAB}vulkan${TAB}prog${TAB}frames${TAB}norm${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}n" | check_matrix h-frames 'frames signal needs REGEX:MINIMUM'
 
 # (i) the real matrix
 python3 -I "$SUMMARY" --check-matrix "$KIT/matrix.tsv" > "$W/i.out" 2>&1
@@ -251,18 +258,18 @@ done
 
 # (j) schemas and samples
 good > "$W/j.jsonl"
-if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-2.schema.json" "$W/j.jsonl" > "$W/j.v" 2>&1; then
-	ok "j: result lines validate against app-compat-result-2.schema.json"
+if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-3.schema.json" "$W/j.jsonl" > "$W/j.v" 2>&1; then
+	ok "j: result lines validate against app-compat-result-3.schema.json"
 else
 	bad "j: result lines do not validate: $(head -3 "$W/j.v" | tr '\n' ' ')"
 fi
 res xorg session melted > "$W/j-bad.jsonl"
-if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-2.schema.json" "$W/j-bad.jsonl" > "$W/j-bad.v" 2>&1; then
+if python3 -I "$VALIDATE" "$REPO/schema/app-compat-result-3.schema.json" "$W/j-bad.jsonl" > "$W/j-bad.v" 2>&1; then
 	bad "j: an unknown outcome validates"
 else
 	ok "j: an unknown outcome is refused by the result schema"
 fi
-for s in app-compat-result-2 app-compat-summary-1; do
+for s in app-compat-result-3 app-compat-summary-1; do
 	if python3 -I - "$REPO" "$s" <<'PYEOF'
 import json, os, sys
 repo, name = sys.argv[1:3]
@@ -279,7 +286,7 @@ import importlib.util, json, os, sys
 spec = importlib.util.spec_from_file_location("summary", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-res = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-result-2.schema.json")))["properties"]
+res = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-result-3.schema.json")))["properties"]
 summ = json.load(open(os.path.join(sys.argv[2], "schema/app-compat-summary-1.schema.json")))
 cell = summ["$defs"]["cell"]["properties"]
 unexp = summ["properties"]["unexpected"]["items"]["properties"]
@@ -307,7 +314,7 @@ then ok "j: the enums and versions of both schemas are the vocabulary of summary
 
 # (k) size cap
 over=
-for f in "$KIT"/* "$KIT"/steps/*; do
+for f in "$KIT"/* "$KIT"/steps/* "$KIT"/lib/* "$KIT"/drivers/* "$REPO"/tests/app_compat_*_test.sh "$REPO"/tests/lib/app_compat_*.sh; do
 	[ -f "$f" ] || continue
 	n=$(wc -l < "$f")
 	[ "$n" -le "$LINE_CAP" ] || over="$over $f($n)"

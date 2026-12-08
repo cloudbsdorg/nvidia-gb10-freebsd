@@ -1472,7 +1472,7 @@ by its PCI address), a switch to another VT and back for a locked session, and o
 same format. Each row runs as three identities: an ungranted video-group user (display-changing
 steps must be refused with an error, never a crash, a hang or a black screen), the same user
 while the seat is granted to it (everything works) and root. One JSON line is written for each
-run (`schema/app-compat-result-2.schema.json`); it records the NVIDIA driver version (a string
+run (`schema/app-compat-result-3.schema.json`); it records the NVIDIA driver version (a string
 plus integer major, minor and patch), the driver packages, whether the driver has the seat
 policy and whether nvidia-drm is loaded. The console is restored after every program and every
 program has a hard timeout.
@@ -1485,8 +1485,23 @@ python3 tests/app-compat/summary.py [--json] RESULTS/results.jsonl
 python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 ```
 
+The sway step is ready only when `swaymsg` reports an output that is active and has a mode; it stops the
+compositor with `swaymsg exit` and reads its exit status, so a compositor that died by a signal fails the cell
+whatever the program did.
+
+The lock row (`vt-return`) is a genuine lock: swaylock locks the session, the console goes to the host's VT and back with the
+lock still held (the frame is unchanged), and the user's own password, typed into the lock screen with `wtype`, unlocks it through
+PAM; the passwords come from a root-only file (`-k`), one line per test user, throwaway passwords of the test hosts.
+
+Every cell keeps the lines the host logged while it ran as `host.log`; a cell that looked fine is a harness error when they
+hold a seat daemon error, a DRM error, a PAM failure or a kernel `exited on signal` of a program of the row (`-M` names
+another log source).
+
 A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
-log is counted); any other failure is a harness error and turns the run red. The run has a total
+log is counted), or when the row declares a host rule in its `refusal` column (`host:` and an anchored regular
+expression, for example the X server wrapper's "Only console users are allowed to run the X server") and the output
+matches it while the driver logged nothing; the result line says which (`refused_by`, schema 3.0), and the ungranted
+cell of such a row runs as a user who is not at the console. Any other failure is a harness error and turns the run red. The run has a total
 budget (`-T`, on the wall clock from the start of `run.sh`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
 cleanly, results kept, when the next cell could not finish inside it.
 
@@ -1502,9 +1517,46 @@ readings under their schemas. The hosts are arguments of whoever runs the kit; n
 names one. See [app-compat-run(1)](man/app-compat-run.1).
 
 The native-tools test boot runs the step after its probe rows when asked: `make-be.sh -A`
-(optionally `-Q PROBE`, the program that grants and revokes the seat). It is off by default. The
+(optionally `-Q PROBE`, the program that grants and revokes the seat, and `-W FILE`, the credentials of the lock row, installed root only with mode 600; `wtype` is installed into the boot environment). It is off by default. The
 build prints the dry run of the step, which lists the packages missing on the build host; the row
 is `app-compat` (pass, fail, or not-available when a program is missing).
+
+### The files of the kit
+
+The runner is `tests/app-compat/run.sh`; everything else is what it reads or runs. A row is one
+application of the matrix; a cell is one row run as one identity. A second GPU driver adds one
+file under `drivers/` with the same names; the key of the DRM state in a result line is fixed by
+the result schema, and the default is changed in `drivers/DEFAULT`.
+
+| File | What it is |
+|---|---|
+| `tests/app-compat/run.sh` | the options, the phases and the cell loop |
+| `tests/app-compat/matrix.tsv` | the applications and what is expected of each, as data |
+| `tests/app-compat/summary.py` | the reading of a run against the matrix (`--json`, `--check-matrix`) |
+| `tests/app-compat/baseline.py` | the comparison of a run with a baseline |
+| `tests/app-compat/lib/words.sh` | the named values shared by the runner, the steps and the tests |
+| `tests/app-compat/lib/driver.sh` | loads the words of the GPU driver under test |
+| `tests/app-compat/lib/result.sh` | one result line and its escape |
+| `tests/app-compat/lib/cell.sh` | one cell: one row as one identity |
+| `tests/app-compat/lib/judge.sh` | the proof of a refusal and the pass signal of a row |
+| `tests/app-compat/lib/plan.sh` | the dry run |
+| `tests/app-compat/lib/host-facts.sh` | the driver version, its packages, the seat policy, the baseline series |
+| `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
+| `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
+| `tests/app-compat/lib/credentials.sh` | the passwords of the lock row: read from a root-only file, handed to one cell |
+| `tests/app-compat/lib/path-trust.sh` | the one check that a directory the run writes into (and its ancestors) can be trusted |
+| `tests/app-compat/lib/hostlog.sh` | the host log window of a cell and what makes it a harness error |
+| `tests/app-compat/lib/vt.sh` | the active VT, a free one, the switch that is waited for |
+| `tests/app-compat/tools/vtsession.c` | runs a command as a console session on a VT (a new session, the VT as controlling terminal) |
+| `tests/app-compat/lib/xwrapper.sh` | the X server wrapper requirement |
+| `tests/app-compat/lib/xorg-config.sh` | the generated X server configuration and its placement |
+| `tests/app-compat/lib/usage.txt` | the text of `run.sh -h` |
+| `tests/app-compat/drivers/nvidia.sh` | the words of the NVIDIA driver: sysctls, nodes, the refusal log line, the X driver name |
+| `tests/app-compat/drivers/DEFAULT` | the name of the driver file used when `APPC_DRIVER` is not set |
+| `tests/app-compat/steps/find-drm-node.sh` | prints the DRM node of the card under test |
+| `tests/app-compat/steps/with-sway.sh` | runs a command inside a sway session |
+| `tests/app-compat/steps/with-xorg.sh` | runs a command inside an X server |
+| `tests/app-compat/steps/vt-return.sh` | the VT switch away and back |
 
 ### Preparing a test host
 
@@ -1516,9 +1568,13 @@ row whose prerequisite is missing is not run, with the reason, instead of a harn
   by `tests/app-compat/steps/find-drm-node.sh`; a card is never named by its PCI address;
 - **the seat**: `seatd`, enabled in `rc.conf` and running (the Wayland rows open the seat);
 - **the video group**: the user of the run is in the `video` group (every row runs as that user);
-- **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` with `allowed_users = anybody` and
-  `needs_root_rights = auto`, so that a user that is not at the console may run the X server (the
-  Xorg row), and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
+- **a free VT**: a terminal above `ttyv0` that is not the active one and that no process has open; the Wayland
+  and X server cells run on it as a console session (`-V ttyvN` names it), and the console is switched to it and back;
+- **the lock row**: `wtype` installed, and the credentials file (`-k`) with a line for the user of the run and one for
+  root; the throwaway password of the test user is set with `pw usermod`;
+- **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` at its default (no `allowed_users` and no
+  `needs_root_rights` line), as on a stock system: a user at a physical console may run the X server and
+  nobody else (Xwrapper.config(5)); and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
   configuration.
 
 The X server row starts the server through the setuid wrapper `/usr/local/libexec/Xorg.wrap`. With
@@ -1532,7 +1588,9 @@ when the cell ends, also on a failure and on a signal. A runner that is not root
 base cannot give the setuid wrapper a relative path: the X server rows are then not run and the
 report says why (only the test hooks keep the absolute path in the run directory).
 
-`sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host. The
+`sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host, and first names an X server
+that a display manager started although its service is off in `rc.conf` (it holds a VT and the display), with the
+command that stops the service. The
 kit changes nothing: it only prints them. `USER` is the user of the run (`-u USER`), and the
 commands change the system, so they are to be run in a root shell.
 
@@ -1545,9 +1603,16 @@ pw groupmod video -m USER
 install -d -m 0755 '/usr/local/etc/X11/app-compat'
 chown "$(id -un)" '/usr/local/etc/X11/app-compat'
 chmod 0755 '/usr/local/etc/X11/app-compat'
-touch '/usr/local/etc/X11/Xwrapper.config'
-sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
-printf '%s\n' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+[ ! -e '/usr/local/etc/X11/Xwrapper.config' ] || sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
+# what holds the terminals: fuser /dev/ttyv*
+# a display manager X server that runs although its service is off holds one: service sddm onestop
+# or give the run a terminal nobody has open: -V ttyvN
+pkg install -y wtype
+echo 'PASSWORD' | pw usermod USER -h 0
+install -d -m 0755 '/usr/local/etc/app-compat'
+( umask 077; printf '%s\n' 'USER:PASSWORD' 'root:ROOTPASSWORD' > '/usr/local/etc/app-compat/credentials' )
+chown root:wheel '/usr/local/etc/app-compat/credentials'
+chmod 600 '/usr/local/etc/app-compat/credentials'
 ```
 
 ## Native CUDA toolchain (cuda-native)

@@ -25,7 +25,6 @@ REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 KIT=$REPO/tests/app-compat
 
 [ "$(id -u)" -ne 0 ] || { echo "app_compat_preflight_test.sh: run as a normal user" >&2; exit 99; }
-export APPC_TEST_HOOKS=1
 base=${TMPDIR:-$REPO/tmp}
 mkdir -p "$base" || exit 99
 W=$(mktemp -d "$base/app-compat-preflight.XXXXXXXX") || exit 99
@@ -47,7 +46,6 @@ expect_not_in() { # NAME FILE PATTERN
 
 # ---- the fakes of the host --------------------------------------------------------------------------
 mkdir -p "$W/bin"
-# the fake kernel: it names the DRM devices of the fixture and nothing else
 cat > "$W/bin/sysctl" <<'EOF'
 #!/bin/sh
 # the fake sysctl: it knows the DRM devices of the fixture (hw.dri.N.name) and nothing else
@@ -57,7 +55,6 @@ hw.dri.1.name) [ -n "$FK_DRI1" ] || exit 1; echo "$FK_DRI1" ;;
 *) exit 1 ;;
 esac
 EOF
-# the fake seatd: sysrc says whether it is enabled, service whether it runs
 cat > "$W/bin/sysrc" <<'EOF'
 #!/bin/sh
 # the fake sysrc: it answers the one name the preflight asks for
@@ -88,6 +85,8 @@ esac
 exit 0
 EOF
 chmod 755 "$W/bin/sysctl" "$W/bin/sysrc" "$W/bin/service" "$W/bin/id"
+. "$HERE/lib/app_compat_console.sh"; make_fake_console "$W/bin" "$W/dev-vt"
+FK_VT_STATE=$W/vt-state; echo 1 > "$FK_VT_STATE"; export FK_VT_STATE APPC_CONSOLE=/dev/null APPC_VT_DEV_DIR=$W/dev-vt
 
 # the DRM node of the fixture: a card node is a device node, so it is a symlink to one
 DRI=$W/dri
@@ -100,7 +99,7 @@ mkdir -p "$EMPTY"
 XWRAP=$W/Xwrapper.config
 cat > "$XWRAP" <<'EOF'
 # the X server wrapper of the fixture
-allowed_users = anybody
+allowed_users = console
 needs_root_rights = auto
 EOF
 
@@ -108,10 +107,10 @@ EOF
 # wrapper)
 TAB=$(printf '\t')
 PREFLIGHT_ROWS=$(printf '%s\n' \
-	"sway-row${TAB}sway${TAB}sway${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-sway.sh\" true${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}a wayland row" \
-	"xorg-row${TAB}xorg-server${TAB}Xorg${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-xorg.sh\" true${TAB}line${TAB}^xorg-ready${TAB}works${TAB}works${TAB}works${TAB}an x server row" \
-	"xorg-mention${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh -c \"echo with-xorg.sh\"${TAB}line${TAB}^ok${TAB}works${TAB}works${TAB}works${TAB}a row that only mentions the step name" \
-	"sway-direct${TAB}sway${TAB}sway${TAB}kms-modeset${TAB}sh -c \"sway\"${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}a wayland row that names no step")
+	"sway-row${TAB}sway${TAB}sway${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-sway.sh\" true${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}a wayland row" \
+	"xorg-row${TAB}xorg-server${TAB}Xorg${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-xorg.sh\" true${TAB}line${TAB}^xorg-ready${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}an x server row" \
+	"xorg-mention${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh -c \"echo with-xorg.sh\"${TAB}line${TAB}^ok${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}a row that only mentions the step name" \
+	"sway-direct${TAB}sway${TAB}sway${TAB}kms-modeset${TAB}sh -c \"sway\"${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}a wayland row that names no step")
 
 # preflight_run NAME [NODE]: the report of the preflight on the fake host
 preflight_run() { # NAME [NODE]
@@ -123,7 +122,7 @@ preflight_run() { # NAME [NODE]
 		PATH=$W/bin:$PATH
 		export PATH
 		export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-		. "$KIT/preflight.sh"
+		. "$KIT/lib/preflight.sh"
 		preflight_check tester "$_node" "$PREFLIGHT_ROWS"
 		preflight_report
 	) > "$W/$_name.out" 2>&1
@@ -156,9 +155,9 @@ expect_not_in "a: and the X server row is not" "$W/a2.out" 'xorg-row: not run'
 # the X server wrapper is missing: the X server row cannot run
 APPC_XWRAPPER_CONFIG=$W/nothing.config FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a3
-expect_in "a: with no X server wrapper the preflight says so" "$W/a3.out" 'xserver-wrapper: missing'
-expect_in "a: and names the file it looked for" "$W/a3.out" 'nothing.config'
-expect_in "a: and the X server row is not run" "$W/a3.out" 'xorg-row: not run: xserver-wrapper'
+expect_in "a: with no X server wrapper file the default rule holds and the preflight says so" "$W/a3.out" 'xserver-wrapper: present: .*keeps the default rule'
+expect_in "a: and names the file it looked for" "$W/a3.out" 'nothing.config keeps the default rule'
+expect_not_in "a: and the X server row is run" "$W/a3.out" 'xorg-row: not run'
 expect_not_in "a: and a row that only mentions the step name is not blocked" "$W/a3.out" 'xorg-mention: not run'
 expect_not_in "a: and the Wayland row is not" "$W/a3.out" 'sway-row: not run'
 # the kit-owned directory of the generated X server configuration is missing: the X server row cannot run
@@ -215,7 +214,7 @@ mkdir -p "$W/relbase/app-compat"
 	FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 PREFLIGHT_ROWS
   timeout 20 sh -c '
 	HERE=$1; W=$2; hooks=1; PATH=$2/bin:$PATH
-	. "$HERE/preflight.sh"
+	. "$HERE/lib/preflight.sh"
 	preflight_check tester "" "$PREFLIGHT_ROWS"
 	preflight_report' sh "$KIT" "$W" > "$W/a20.out" 2>&1; echo "rc=$?" >> "$W/a20.out" )
 expect_in "a20: a relative placement base does not hang the preflight" "$W/a20.out" '^rc=[01]$'
@@ -229,7 +228,7 @@ cat > "$W/bin-stat/stat" <<EOF
 exec /usr/bin/stat "\$@"
 EOF
 chmod 755 "$W/bin-stat/stat"
-( HERE=$KIT; APPC_XORG_CONFIG_BASE=$W/root-owned; PATH=$W/bin-stat:$W/bin:$PATH; . "$KIT/xorg-config.sh"; . "$KIT/preflight.sh"
+( HERE=$KIT; APPC_XORG_CONFIG_BASE=$W/root-owned; PATH=$W/bin-stat:$W/bin:$PATH; . "$KIT/lib/xorg-config.sh"; . "$KIT/lib/preflight.sh"
   xorg_dir_problem "$W/root-owned/app-compat" ) > "$W/a20.out" 2>&1
 expect_in "a20: a root-owned directory is not writable by a non-root runner" "$W/a20.out" "is owned by root, not $REAL_USER"
 # a directory without search permission cannot be written into (mktemp needs write and search)
@@ -253,15 +252,15 @@ expect_in "a22: and names the base that is writable by group or others" "$W/a22.
 chmod 0755 "$XORG_WBASE"
 # a row that runs a step but does not declare the program it needs is malformed, and is refused
 BAD_ROWS=$(printf '%s\n' \
-	"xorg-undeclared${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-xorg.sh\" true${TAB}line${TAB}^xorg-ready${TAB}works${TAB}works${TAB}works${TAB}a row that runs the X step and declares no Xorg" \
-	"sway-undeclared${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-sway.sh\" true${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}a row that runs the sway step and declares no sway")
+	"xorg-undeclared${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-xorg.sh\" true${TAB}line${TAB}^xorg-ready${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}a row that runs the X step and declares no Xorg" \
+	"sway-undeclared${TAB}-${TAB}sh${TAB}kms-modeset${TAB}sh \"\$APPC_DIR/steps/with-sway.sh\" true${TAB}line${TAB}^sway-ready${TAB}works${TAB}works${TAB}works${TAB}driver${TAB}a row that runs the sway step and declares no sway")
 (
 	HERE=$KIT
 	hooks=0
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" "$BAD_ROWS"
 	preflight_report
 ) > "$W/a23.out" 2>&1
@@ -279,47 +278,46 @@ APPC_DRI_DIR=$DRI APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1=
 expect_in "a: with the user out of the video group the preflight says so" "$W/a5.out" 'video-group: missing'
 expect_in "a: and names the fix" "$W/a5.out" 'pw groupmod video -m tester'
 expect_in "a: and the Wayland row is not run" "$W/a5.out" 'sway-row: not run: video-group'
-
 # the X server wrapper of the fixture with a value the preflight refuses
 XWRAP2=$W/Xwrapper2.config
 cat > "$XWRAP2" <<'EOF'
 # a comment, and a blank line
 
-allowed_users = console
+allowed_users = anybody
 needs_root_rights = auto
 EOF
 APPC_XWRAPPER_CONFIG=$XWRAP2 FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a6
-expect_in "a: with the wrapper naming another user the preflight says so" "$W/a6.out" 'does not set allowed_users = anybody'
+expect_in "a: with the wrapper naming another user the preflight says so" "$W/a6.out" 'says allowed_users = anybody'
 # the X server wrapper of the fixture with the last line of a key wrong
 XWRAP3=$W/Xwrapper3.config
 cat > "$XWRAP3" <<'EOF'
-allowed_users = anybody
 allowed_users = console
+allowed_users = anybody
 needs_root_rights = auto
 EOF
 APPC_XWRAPPER_CONFIG=$XWRAP3 FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a7
-expect_in "a: with the last line of a key wrong the preflight says so" "$W/a7.out" 'does not set allowed_users = anybody'
-# the X server wrapper of the fixture with the last line of a key empty
+expect_in "a: with the last line of a key wrong the preflight says so" "$W/a7.out" 'says allowed_users = anybody'
+# the X server wrapper of the fixture with the last line of a key rootonly
 XWRAP5=$W/Xwrapper5.config
 cat > "$XWRAP5" <<'EOF'
-allowed_users = anybody
-allowed_users =
+allowed_users = console
+allowed_users = rootonly
 needs_root_rights = auto
 EOF
 APPC_XWRAPPER_CONFIG=$XWRAP5 FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a14
-expect_in "a: with the last line of a key empty the preflight says so" "$W/a14.out" 'does not set allowed_users = anybody'
+expect_in "a: with the last line of a key rootonly the preflight says so" "$W/a14.out" 'says allowed_users = rootonly'
 # the X server wrapper of the fixture with the root rights refused
 XWRAP4=$W/Xwrapper4.config
 cat > "$XWRAP4" <<'EOF'
-allowed_users = anybody
+allowed_users = console
 needs_root_rights = yes
 EOF
 APPC_XWRAPPER_CONFIG=$XWRAP4 FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a8
-expect_in "a: with the wrapper refusing the root rights the preflight says so" "$W/a8.out" 'does not set needs_root_rights = auto'
+expect_in "a: with the wrapper refusing the root rights the preflight says so" "$W/a8.out" 'says needs_root_rights = yes'
 # seatd is enabled but not running
 APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING= preflight_run a9
@@ -337,7 +335,7 @@ expect_in "a: and says how to have the node" "$W/a10.out" 'omit -d'
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check "" "" ""
 	preflight_report
 ) > "$W/a11.out" 2>&1
@@ -349,7 +347,7 @@ expect_in "a: with no user the preflight says the video group is not checked" "$
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_GROUPS
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check_video_group tester
 	preflight_state video-group
 ) > "$W/a15.out" 2>&1
@@ -361,7 +359,7 @@ expect_in "a: a check can be called on its own" "$W/a15.out" 'present'
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" ""
 	for _r in $PREFLIGHT_REQUIREMENTS; do
 		printf '%s %s\n' "$_r" "$(preflight_state "$_r")"
@@ -374,7 +372,7 @@ if grep -q ' unknown$' "$W/a12.out"; then bad "a: every requirement is checked";
 	PATH=$W/bin:$PATH
 	export PATH
 	export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
-	. "$KIT/preflight.sh"
+	. "$KIT/lib/preflight.sh"
 	preflight_check tester "" ""
 	for _r in $PREFLIGHT_REQUIREMENTS; do
 		printf '%s %s\n' "$_r" "$(preflight_fix "$_r")"
@@ -386,8 +384,8 @@ if grep -q ' $' "$W/a13.out"; then bad "a: every requirement has a fix"; else ok
 # the matrix of the runner: a row that needs the seat (and cannot run) and a plain row
 RUN_MATRIX=$W/matrix.tsv
 {
-	printf 'sway-row\tsway\tsway\tkms-modeset\tsh "$APPC_DIR/steps/with-sway.sh" true\tline\t^sway-ready\tworks\tworks\tworks\ta wayland row\n'
-	printf 'plain-row\t-\tsh\tkms-modeset\tsh -c "echo ready"\tline\t^ready\tworks\tworks\tworks\ta plain row\n'
+	printf 'sway-row\tsway\tsway\tkms-modeset\tsh "$APPC_DIR/steps/with-sway.sh" true\tline\t^sway-ready\tworks\tworks\tworks\tdriver\ta wayland row\n'
+	printf 'plain-row\t-\tsh\tkms-modeset\tsh -c "echo ready"\tline\t^ready\tworks\tworks\tworks\tdriver\ta plain row\n'
 } > "$RUN_MATRIX"
 # the seat probe: it grants and revokes the seat, and keeps the state in a file
 cat > "$W/probe" <<'EOF'
@@ -453,7 +451,7 @@ expect_in "c: and the man page says the same" "$REPO/man/app-compat-run.1" 'root
 expect_in "c: and the command for the seat" "$W/c1.out" 'sysrc seatd_enable=YES'
 expect_in "c: and the command that starts it" "$W/c1.out" 'service seatd start'
 expect_in "c: and the command for the video group" "$W/c1.out" 'pw groupmod video -m tester'
-expect_in "c: and the command for the X server wrapper" "$W/c1.out" 'allowed_users = anybody'
+expect_in "c: and the command for the X server wrapper" "$W/c1.out" 'allowed_users'
 expect_in "c: and the command for the X server config directory" "$W/c1.out" "install -d -m 0755 '/usr/local/etc/X11/app-compat'"
 expect_in "c: and the command that fixes its owner" "$W/c1.out" "chown .*'/usr/local/etc/X11/app-compat'"
 expect_in "c: and the command that fixes its mode" "$W/c1.out" "chmod 0755 '/usr/local/etc/X11/app-compat'"
@@ -472,8 +470,8 @@ if cmp -s "$W/Xwrapper.config.before" "$XWRAP"; then ok "c: and the kit changes 
 sed -n 's/^\.Dl //p' "$REPO/man/app-compat-run.1" | sed -e 's/USER/tester/' -e 's/\\e/\\/g' > "$W/man.cmds"
 grep -E '^    ' "$W/c1.out" | sed -e 's/^    //' | grep -v -E '^needed on this host|^\(replace ' > "$W/cmd.cmds"
 if command -v mandoc > /dev/null 2>&1; then
-	mandoc -T ascii "$REPO/man/app-compat-run.1" | grep -q -F "printf '%s\\n'" ||
-		bad "c: the rendered man page does not carry the printf command"
+	mandoc -T ascii "$REPO/man/app-compat-run.1" | grep -q -F "sed -i ''" ||
+		bad "c: the rendered man page does not carry the sed command"
 fi
 # the README carries the same commands
 awk '/prints the commands an operator runs/{seen=1} seen && /^```sh$/{inb=1; next} inb && /^```$/{exit} inb' \

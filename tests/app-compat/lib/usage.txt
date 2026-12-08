@@ -1,0 +1,72 @@
+run.sh - the application compatibility run (Track #2375): real programs that use the display
+and the GPU, run as three identities against the seat policy of the %VENDOR% modules, one result
+line each.  Unit tests prove each seat check exists; this proves that programs people use
+still work for the granted user and are refused cleanly for everyone else.
+
+Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
+                                  [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES] [-V TTYVN] [-M COMMAND] [-k FILE]
+                                  [-B [-D DIR] | -g BASELINE]
+       sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX] [-u USER]
+       sh tests/app-compat/run.sh -p [-u USER]
+  -u USER     a user of the video group that holds no seat grant (not root)
+  -P PROBE    the program that grants and revokes the seat: PROBE grant UID, PROBE revoke (the
+              display_write_probe of tests/seat-display-write-host); without it the session
+              cells are errors, because nothing can grant
+  -S STAGE    a directory of staged programs (the native CUDA files); it comes first on PATH
+  -d NODE     the DRM node of the %VENDOR% card, passed to the rows as APPC_DRM_NODE (default: steps/find-drm-node.sh
+              picks it when a row needs it; no card is ever named by its PCI address)
+  -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp).  It and every ancestor must belong to
+              root, the runner or the user who ran doas or sudo, and not be writable by group or others (sticky excepted);
+              otherwise the run ends at the start, exit 2, naming the directory
+  -m MATRIX   the matrix (default: matrix.tsv beside this script)
+  -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
+  -T SECONDS  the total budget of the run (default 1500), counted on the wall clock from the moment run.sh starts
+              (the host checks before the first cell are inside it): a cell is not started when it could not finish
+              inside what is left of it; the cells that were not started read missing, the results so far
+              are kept and summarized (the test-boot step passes what is left of its dead-man timer)
+  -L COMMAND  prints how many refusal lines the %VENDOR% module has logged so far (default: dmesg and grep for the
+              line it logs, from the start of the line: %MODESET_LOG%: display <what> refused for uid <N>[ through DRM]: ...).
+              A cell is refused only when that number grows during the cell, so a refusal is proven by the
+              driver and never by words in the output; any other failure is a harness error
+  -C COMMAND  restores the console after every program (default: switch back to the VT of the cells, see -V;
+              an empty value: do nothing, the cells say console none)
+  -V TTYVN    the virtual terminal the cells run on (default: the first ttyvN above ttyv0 that is not the active one
+              and that no process has open).  Every Wayland or X server cell runs as a console session on it (a new
+              session whose controlling terminal and standard input is that VT, tools/vtsession.c, built into the
+              output directory); the console is switched to it before the first cell, back to it after every cell and
+              back to where it was at the end, also when the run is stopped.  A host with no such VT does not run those
+              rows: the preflight requirement free-vt says what holds them
+  -M COMMAND  prints the host log so far (default: /var/log/messages and the kernel message buffer; a -M command replaces both).  The lines a
+              cell adds are kept as host.log beside it; a cell that looked fine is a harness error when they hold a seat
+              daemon error, a DRM error, a PAM failure or the kernel saying a program of the row ended by a signal
+  -k FILE     the credentials of the lock row (default: /usr/local/etc/app-compat/credentials): USER:PASSWORD lines, root only,
+              mode 600, throwaway passwords of the test hosts (a root: line for the root cell).  Each cell gets only its own
+              line, as a file in its run directory that the step reads once and removes; the password is typed into the lock
+              screen with wtype, never put on a command line.  A cell with no line is missing, with the way to make one
+  -r NAMES    only these rows, comma separated (the others read not-run)
+  -B          baseline mode, for a run on the stock driver (%VENDOR%'s own, loaded, no reboot): the run is
+              recorded as DIR/baseline.jsonl and nothing is judged against the matrix (exit 0); a driver
+              with no seat policy needs no -P, and the session cells run as the user without a grant
+  -D DIR      with -B: also store the baseline as DIR/<host>/<driver major>/baseline.jsonl
+  -g BASELINE compare the run with a baseline (a baseline.jsonl, or a store made with -D: the baseline of
+              this host and this driver major is found in it) with baseline.py: a change for the session user
+              or root is a regression, for the ungranted user only a refusal is wanted.  A baseline of another
+              driver major, or of another %DRM_FILE% state, is refused (exit 2) before anything is run
+  -n          dry run: check which packages and programs are there, print the plan, run nothing;
+              exit 0 when the matrix is sound, whatever is missing
+  -p          print the commands an operator runs to prepare a test host (the preflight of the
+              host, and the commands that fix what it is missing, after naming an X server that a display manager started
+              although its service is off); the kit changes nothing
+Output: DIR/results.jsonl (one app-compat-result/3 line per cell, schema/app-compat-result-3.schema.json),
+  DIR/summary.json (summary.py --json), DIR/<row>.<identity>/ (the output of every program),
+  and the table of summary.py on standard output.
+Exit: the status of summary.py (0 every cell as expected, 1 an unexpected cell, 3 incomplete:
+  something is missing), 2 on a usage or setup problem; with -g, 1 when baseline.py finds a regression too.
+
+The identities: ungranted (the user with no grant; display-changing and scanout-reading steps
+must be refused: an error, not a crash, a hang or a black screen), session (the same user while
+PROBE has granted the seat to it), root.  The grant is revoked on every way out.  This script
+loads and unloads no module and never reboots.
+Environment: with APPC_TEST_HOOKS=1 and not root, programs run as the current user and the
+checks of the real host are skipped (tests/app_compat_run_test.sh); APPC_PKG names the pkg tool.
+APPC_DRIVER names the GPU driver file under drivers/ (default: the word in drivers/DEFAULT).

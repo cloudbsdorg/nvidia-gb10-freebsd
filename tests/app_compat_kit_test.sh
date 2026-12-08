@@ -83,6 +83,7 @@ step() { # NAME [VARIABLE=VALUE...]: run the function in a clean shell; rows in 
 		nvidia_native_tools_testboot_app_compat=NO
 		nvidia_native_tools_testboot_app_compat_user=
 		nvidia_native_tools_testboot_app_compat_probe=
+		nvidia_native_tools_testboot_app_compat_credentials=
 		nvidia_native_tools_testboot_app_compat_drm_node=
 		nvidia_native_tools_testboot_deadman=30
 		for _v in "$@"; do export "${_v?}"; done
@@ -115,6 +116,8 @@ step odd $ON STUB_RC=9
 expect_in "b: any other exit is a fail row" "$OUT/rows.txt" '^app-compat fail .*exit 9'
 step probe $ON nvidia_native_tools_testboot_app_compat_probe=/probe/path STUB_RC=0
 expect_in "b: the probe is passed with -P" "$STUB_ARGS" '-P /probe/path( |$)'
+step creds $ON nvidia_native_tools_testboot_app_compat_credentials=/cred/path STUB_RC=0
+expect_in "b: the credentials are passed with -k" "$STUB_ARGS" '-k /cred/path( |$)'
 step node $ON nvidia_native_tools_testboot_app_compat_drm_node=/dev/dri/card1 STUB_RC=0
 expect_in "b: the DRM node is passed with -d" "$STUB_ARGS" '-d /dev/dri/card1( |$)'
 step nouser nvidia_native_tools_testboot_app_compat=YES STUB_RC=0
@@ -172,6 +175,15 @@ expect_in "d: and says -Q needs -A" "$W/q1.out" '-Q needs -A'
 GB10_TEST_HOOKS=1 sh "$MAKEBE" -A -Q "$W/nonexistent-probe" > "$W/q2.out" 2>&1
 expect_rc "d: a -Q that is not a program exits 2" $? 2
 expect_in "d: and names it" "$W/q2.out" '-Q .*nonexistent-probe.* is not an executable program'
+expect_in "d: make-be.sh -h documents -W" "$W/help.out" '^#?[[:space:]]*-W[[:space:]]'
+GB10_TEST_HOOKS=1 sh "$MAKEBE" -W "$W/probe-stub" > "$W/q3.out" 2>&1
+expect_rc "d: -W without -A exits 2" $? 2
+expect_in "d: and says -W needs -A" "$W/q3.out" '-W needs -A'
+GB10_TEST_HOOKS=1 sh "$MAKEBE" -A -W "$W/nonexistent-cred" > "$W/q4.out" 2>&1
+expect_rc "d: a -W that is not a file exits 2" $? 2
+expect_in "d: and names it" "$W/q4.out" '-W .*nonexistent-cred.* is not a readable file'
+expect_in "d: make-be.sh installs wtype and the credentials, root only" "$MAKEBE" 'install -y wtype'
+expect_in "d: and the credentials with mode 0600" "$MAKEBE" 'install .*-m 0600 "\$APPCRED"'
 expect_in "d: tests/app-compat is part of the installed kit" "$MAKEBE" '^PATHS=.*tests/app-compat'
 # the exact set of names, order-free: a stale list, a missing helper or an extra one fails, and a
 # mention in a comment is not the loop that installs them
@@ -188,10 +200,10 @@ expect_list() { # NAME FILE LINE-PATTERN PREFIX WANTED
 		bad "$1 (list is '$_got', want '$5')"
 	fi
 }
-KIT_CHECKED='run.sh summary.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh'
+KIT_CHECKED='run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT'
 expect_list "d: make-be.sh installs the exact set of helpers" "$MAKEBE" \
 	'^\[ "\$APP" = 0 \] \|\| for _f in .*; do$' 'for _f in ' "$KIT_CHECKED"
-for _f in checks.sh host-facts.sh xorg-config.sh plan.sh; do
+for _f in lib/judge.sh lib/host-facts.sh lib/xorg-config.sh lib/plan.sh; do
 	if [ -f "$REPO/tests/app-compat/$_f" ]; then ok "d: the helper tests/app-compat/$_f is there for the kit"; else bad "d: the helper tests/app-compat/$_f is missing"; fi
 done
 # every file any kit script sources is in the checked set: a sourced helper that is not listed
@@ -204,8 +216,8 @@ done
 for _f in "$REPO"/tests/app-compat/steps/*.sh; do
 	[ -f "$_f" ] && _scan="$_scan $_f"
 done
-_sourced=$(grep -hoE '^[[:space:]]*\.[[:space:]]+"\$HERE/[A-Za-z0-9._-]+"' $_scan 2> /dev/null |
-	sed 's|.*/||; s|"||' | sort -u)
+_sourced=$(grep -hoE '^[[:space:]]*\.[[:space:]]+"\$HERE/[A-Za-z0-9._/-]+"' $_scan 2> /dev/null |
+	sed 's|^[^/]*/||; s|"||' | sort -u)
 if [ -z "$_sourced" ]; then
 	bad "d: the sourced-file scan found nothing (the pattern or the file list is broken)"
 else
@@ -225,9 +237,11 @@ expect_in "e: check-be.sh reads the step's switch" "$CHECKBE" 'nvidia_native_too
 # the loop is anchored at the start of a line (a commented-out loop does not match)
 expect_list "e: check-be.sh compares the exact set of kit files with the commit" "$CHECKBE" \
 	'^[[:space:]]*for _n in .*; do$' 'for _n in ' \
-	'run.sh summary.py baseline.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
+	'run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
 expect_in "e: against the file of the commit" "$CHECKBE" 'git_ show "\$COMMIT:tests/app-compat/\$_n"'
 expect_in "e: check-be.sh checks the video group of the clone" "$CHECKBE" 'video'
+expect_in "e: check-be.sh checks wtype and the credentials of the clone" "$CHECKBE" 'wtype is in the clone'
+expect_in "e: and that the credentials are root only, mode 600" "$CHECKBE" 'credentials are installed, root only, mode 600'
 
 # ---- (f) the dry run on this host -----------------------------------------------------------------------
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$REPO/tests/app-compat/run.sh" -n > "$W/dry.out" 2> "$W/dry.err"
@@ -238,7 +252,7 @@ expect_in "f: it says nothing is run" "$W/dry.out" 'nothing is run'
 
 # ---- (g) the documents ---------------------------------------------------------------------------------
 if mandoc -T lint -W warning "$REPO/man/app-compat-run.1" > "$W/man.lint" 2>&1 && [ ! -s "$W/man.lint" ]; then ok "g: the man page app-compat-run.1 is mandoc -T lint -W warning clean"; else bad "g: app-compat-run.1 does not lint: $(head -2 "$W/man.lint" | tr '\n' ' ')"; fi
-for opt in u P S d o m t C r B g n p; do
+for opt in u P S d o m t C r V M k B g n p; do
 	expect_in "g: the man page documents the option -$opt" "$REPO/man/app-compat-run.1" "^\\.It Fl $opt( |\$)"
 done
 sh "$REPO/tests/app-compat/run.sh" -h > "$W/runhelp.out" 2>&1
@@ -246,6 +260,15 @@ expect_in "g: run.sh -h prints the usage" "$W/runhelp.out" 'Usage: sh tests/app-
 expect_in "g: the README names the step and its flag" "$REPO/README.md" 'make-be\.sh -A'
 expect_in "g: the README says it is off by default" "$REPO/README.md" 'off by default'
 expect_in "g: ROWS.md names the app-compat row" "$KITDIR/ROWS.md" '`app-compat`'
+
+# ---- (h) named values: no bare mode, descriptor or option number in the kit -----------------------------------------
+# a mode is a named value (MODE_*, *_MODE), a descriptor is a named value (*_FD); the numbers of the standard streams
+# (0, 1, 2) stay; a line carrying 'literal: why' is skipped.  The scan reads every shell file of the kit and prints file:line of a hit.
+_bare=$(for _f in "$REPO"/tests/app-compat/run.sh "$REPO"/tests/app-compat/lib/*.sh "$REPO"/tests/app-compat/steps/*.sh; do
+	grep -n -E -e '-perm -?[0-9]{3,4}' -e 'chmod [0-7]{3,4}' -e 'install -d -m [0-7]{3,4}' -e '[^0-9<>&"$[:alnum:]][3-9]>' -e '(-R|-displayfd) [0-9]' "$_f" |
+		grep -v -F 'literal:' | sed "s|^|${_f#$REPO/}:|"
+done)
+if [ -z "$_bare" ]; then ok "h: the kit has no bare mode, descriptor or option number"; else bad "h: bare numbers: $(printf '%s' "$_bare" | head -3 | tr '\n' ' ')"; fi
 
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")

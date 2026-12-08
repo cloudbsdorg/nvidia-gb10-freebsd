@@ -7,7 +7,7 @@
 #
 # Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
-#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE]] [--dry-run] [--activate]      (run as root)
+#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
@@ -62,6 +62,9 @@
 #                 packages are missing on this host.
 #   -Q PROBE      with -A: the program that grants and revokes the seat (display_write_probe of
 #                 tests/seat-display-write-host); it is installed in the kit.  Without it the session cells are errors
+#   -W FILE       with -A: the credentials of the lock row (USER:PASSWORD lines, throwaway passwords of the test hosts, a
+#                 root: line); installed in the kit, root only, mode 600, and handed to the runner (-k).  wtype, which types the
+#                 password into the lock screen, is installed into the boot environment when -A is on
 #   --dry-run     build and check the boot environment, never arm it (the default)
 #   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
 #
@@ -112,9 +115,10 @@ REPO=$(CDPATH= cd -- "$KITDIR/../.." && pwd)
 . "$KITDIR/guard.sh"
 WORK=${GB10_WORK:-$HOME/work/gb10}
 BECTL=bectl
+PKG=pkg
 HOOKS=0
 if [ "${GB10_TEST_HOOKS:-0}" = 1 ] && [ "$(id -u)" != 0 ]; then
-	HOOKS=1; BECTL=${NVNT_BECTL:-bectl}
+	HOOKS=1; BECTL=${NVNT_BECTL:-bectl}; PKG=${NVNT_PKG:-pkg}
 	[ -z "${NVNT_TEST_PATH:-}" ] || { PATH=$NVNT_TEST_PATH:$PATH; export PATH; }
 fi
 NORMAL=cloudbsd-current
@@ -139,6 +143,7 @@ UVMTESTS=
 UVMSTAGE=0
 APP=0
 APPPROBE=
+APPCRED=
 DRMKO=
 ACTIVATE=0
 NVKDIR=
@@ -179,6 +184,7 @@ while [ $# -gt 0 ]; do
 	-T) need "$1" "$#"; PROBE_TIMEOUT=$2; shift 2 ;;
 	-A) APP=1; shift ;;
 	-Q) need "$1" "$#"; [ -f "$2" ] && [ -x "$2" ] || usage "-Q $2 is not an executable program"; APPPROBE=$2; shift 2 ;;
+	-W) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "-W $2 is not a readable file"; APPCRED=$2; shift 2 ;;
 	--dry-run) ACTIVATE=0; shift ;;
 	--activate) ACTIVATE=1; shift ;;
 	-h | --help) help ;;
@@ -187,6 +193,7 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 [ -z "$APPPROBE" ] || [ "$APP" = 1 ] || usage "-Q needs -A: the probe belongs to the application compatibility step"
+[ -z "$APPCRED" ] || [ "$APP" = 1 ] || usage "-W needs -A: the credentials belong to the application compatibility step"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -305,7 +312,7 @@ A=$SCRATCH/kit/tests/native-tools-testboot
 for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
-[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh; do
+[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
 	[ -f "$SCRATCH/kit/tests/app-compat/$_f" ] || { echo "make-be.sh: -A: commit $COMMIT has no tests/app-compat/$_f" >&2; exit 1; }
 done
 [ -f "$SCRATCH/kit/tests/libnvrm/boot_nvrm_info.sh" ] && [ -f "$SCRATCH/kit/tests/libnvrm/boot_compare.py" ] && [ -f "$SCRATCH/kit/tests/libnvrm/schema_validate.py" ] || { echo "make-be.sh: commit $COMMIT lacks tests/libnvrm/boot_nvrm_info.sh, boot_compare.py or schema_validate.py" >&2; exit 1; }
@@ -678,6 +685,12 @@ if [ "$APP" = 1 ]; then
 		run install $ROOTOWN -m 0555 "$APPPROBE" "$KROOT/display_write_probe"
 		printf 'nvidia_native_tools_testboot_app_compat_probe="/usr/local/share/nvidia-native-tools-test/display_write_probe"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 	fi
+	if [ -n "$APPCRED" ]; then
+		run install $ROOTOWN -m 0600 "$APPCRED" "$KROOT/credentials"
+		printf 'nvidia_native_tools_testboot_app_compat_credentials="/usr/local/share/nvidia-native-tools-test/credentials"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+	fi
+	# the lock row types the password with wtype: it has to be in the boot environment
+	$PKG -r "$MNT" info -e wtype > /dev/null 2>&1 || run $PKG -r "$MNT" install -y wtype || { echo "make-be.sh: -A: wtype could not be installed into the boot environment" >&2; exit 1; }
 	echo "make-be.sh: the application compatibility step is on; its plan on this host (dry run, nothing is run):"
 	sh "$SCRATCH/kit/tests/app-compat/run.sh" -n -S "$STAGE" || { echo "make-be.sh: -A: the dry run of the application compatibility step failed" >&2; exit 1; }
 fi

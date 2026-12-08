@@ -111,6 +111,7 @@ PT=; PT_OK=; PT_WHY=
 : "${nvidia_native_tools_testboot_app_compat:=NO}"
 : "${nvidia_native_tools_testboot_app_compat_user:=}"
 : "${nvidia_native_tools_testboot_app_compat_probe:=}"
+: "${nvidia_native_tools_testboot_app_compat_credentials:=}"
 : "${nvidia_native_tools_testboot_app_compat_drm_node:=}"
 : "${nvidia_native_tools_testboot_lockfile:=/var/run/noshutdown}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
@@ -542,6 +543,7 @@ app_compat_row()
 	fi
 	set -- -u "$nvidia_native_tools_testboot_app_compat_user" -S "$MODS" -o "$OUT/app-compat" -T "$_ab"
 	[ -z "$nvidia_native_tools_testboot_app_compat_probe" ] || set -- "$@" -P "$nvidia_native_tools_testboot_app_compat_probe"
+	[ -z "$nvidia_native_tools_testboot_app_compat_credentials" ] || set -- "$@" -k "$nvidia_native_tools_testboot_app_compat_credentials"
 	[ -z "$nvidia_native_tools_testboot_app_compat_drm_node" ] || set -- "$@" -d "$nvidia_native_tools_testboot_app_compat_drm_node"
 	running app-compat "the application compatibility step runs real programs on the display: a panic from here leaves this row last"
 	( cd "$OUT" && /bin/sh "$_ar" "$@" ) > "$OUT/app-compat.out" 2>&1

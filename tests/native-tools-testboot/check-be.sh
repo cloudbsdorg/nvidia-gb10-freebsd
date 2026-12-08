@@ -441,7 +441,7 @@ esac
 # the opt-in application compatibility step: when it is on, its files are the commit's, its user is in the video group
 # of the clone and its probe is installed; when it is off nothing of it is required
 if grep -q '^nvidia_native_tools_testboot_app_compat="YES"$' "$_rcd" 2> /dev/null; then
-	for _n in run.sh summary.py baseline.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh; do
+	for _n in run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh; do
 		_dst=$KROOT/repo/tests/app-compat/$_n
 		[ -f "$_dst" ] || { bad "app-compat: tests/app-compat/$_n is not installed ($_dst)"; continue; }
 		git_ show "$COMMIT:tests/app-compat/$_n" 2> /dev/null | cmp -s - "$_dst" && ok "app-compat: $_n is the one of commit $COMMIT" || bad "app-compat: $_n differs from the one of commit $COMMIT"
@@ -460,6 +460,15 @@ if grep -q '^nvidia_native_tools_testboot_app_compat="YES"$' "$_rcd" 2> /dev/nul
 	else
 		bad "app-compat: the seat probe $_ap is not an installed program"
 	fi
+	_ac=$(sed -n 's/^nvidia_native_tools_testboot_app_compat_credentials="\(.*\)"$/\1/p' "$_rcd" 2> /dev/null)
+	if [ -z "$_ac" ]; then
+		ok "app-compat: no credentials are recorded: the lock row cells will be missing (make-be.sh -W)"
+	elif [ -f "$MNT$_ac" ] && [ "$(stat -f '%Lp %u' "$MNT$_ac" 2> /dev/null)" = "600 0" ]; then
+		ok "app-compat: the credentials are installed, root only, mode 600 ($_ac)"
+	else
+		bad "app-compat: the credentials $_ac are not an installed file owned by root with mode 600"
+	fi
+	[ -x "$MNT/usr/local/bin/wtype" ] && ok "app-compat: wtype is in the clone (the lock row types the password with it)" || bad "app-compat: no /usr/local/bin/wtype in the clone: the lock row cannot type the password"
 else
 	ok "app-compat: the step is off (the default): nothing of it is required"
 fi
