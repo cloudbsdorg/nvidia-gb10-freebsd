@@ -103,6 +103,43 @@ for c in set-master setcrtc atomic-test cursor setgamma obj-setproperty crc getf
 done
 grep -q 'through DRM' "$HOST/run.sh" && ok "run.sh reads the 'through DRM' refusal line" || bad "run.sh does not read the refusal line"
 
+# make-be.sh puts the stack where rc's kld script reads it: a fake clone, a fake bectl, the module
+# staging directory with the three modules, run with the test hooks.
+mkbe() {	# mkbe <root> <rc.conf text>: a clone with the given rc.conf and a fake bectl
+	rm -rf "$1"; mkdir -p "$1/clone/etc/rc.conf.d" "$1/mods/nvidia" "$1/mods/nvidia-modeset" "$1/mods/nvidia-drm" "$1/work/tmp" "$1/bin"
+	printf '%s\n' "$2" > "$1/clone/etc/rc.conf"
+	for _m in nvidia nvidia-modeset nvidia-drm; do printf 'ko %s\n' "$_m" > "$1/mods/$_m/$_m.ko"; done
+	printf '#!/bin/sh\necho "$*" >> "%s/bectl.log"\nexit 0\n' "$1" > "$1/bin/bectl"; chmod 755 "$1/bin/bectl"
+}
+runbe() {	# runbe <root>: run make-be.sh on the fake clone
+	GB10_TEST_HOOKS=1 SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$1/work" BECTL="$1/bin/bectl" SEATDRM_MNT="$1/clone" \
+	    sh "$KIT/make-be.sh" -b base -D 20990101 -m "$1/mods" > "$1/out" 2>&1
+}
+mkbe "$T/be1" 'hostname="t"
+kld_list="filemon /boot/kernel/linux64.ko"
+[ -f /nonexistent-seat-drm-test ] && other=1'
+printf 'kld_other="kept"\n' > "$T/be1/clone/etc/rc.conf.d/kld"
+if runbe "$T/be1"; then
+	_kl=$(sh -c '. "$1/etc/rc.conf"; [ ! -f "$1/etc/rc.conf.d/kld" ] || . "$1/etc/rc.conf.d/kld"; printf "%s\n" "$kld_list"' sh "$T/be1/clone")
+	[ "$_kl" = "filemon /boot/kernel/linux64.ko /boot/modules.nvtest/nvidia.ko /boot/modules.nvtest/nvidia-modeset.ko /boot/modules.nvtest/nvidia-drm.ko" ] \
+	    && ok "make-be.sh writes the stack into kld_list where the kld rc script reads it, keeping the base's modules" \
+	    || bad "make-be.sh left kld_list as [$_kl]: $(cat "$T/be1/out")"
+	[ "$(sh -c '. "$1/etc/rc.conf.d/kld"; printf %s "$kld_other"' sh "$T/be1/clone")" = kept ] && ok "make-be.sh keeps what else rc.conf.d/kld sets, and a rc.conf whose last test is false is read" || bad "make-be.sh lost kld_other"
+	[ ! -e "$T/be1/clone/etc/rc.conf.d/nvtest_stack" ] && ok "make-be.sh writes no file the kld script never reads" || bad "make-be.sh wrote rc.conf.d/nvtest_stack"
+else
+	bad "make-be.sh failed on a fake clone: $(cat "$T/be1/out")"
+fi
+# a later file of the read order that sets kld_list again hides the stack: refused, not booted
+mkbe "$T/be2" 'hostname="t"'
+mkdir -p "$T/be2/clone/usr/local/etc/rc.conf.d"
+printf 'kld_list="filemon"\n' > "$T/be2/clone/usr/local/etc/rc.conf.d/kld"
+if runbe "$T/be2"; then
+	bad "make-be.sh accepted a clone whose kld_list the stack is not in"
+else
+	grep -q 'does not load' "$T/be2/out" && ok "make-be.sh refuses a clone whose effective kld_list lacks the stack, and says why" || bad "make-be.sh refused without saying why: $(cat "$T/be2/out")"
+	grep -q '^destroy ' "$T/be2/bectl.log" && ok "the refused clone is removed" || bad "the refused clone was left in place"
+fi
+
 if [ "$failed" -ne 0 ]; then
 	echo "seat_drm_host_test.sh: FAIL ($failed failures, $passed ok)"
 	exit 1

@@ -7,9 +7,10 @@
 #
 # Usage: make-be.sh -b BASE_BE [-D YYYYMMDD] [-n SEQ] [-m MODDIR] [-u UVM_KO]
 #                   [-V COMMIT] [--dry-run] [--activate]
-#   -b BASE_BE  the boot environment to clone (required; it must already load
-#               amdgpu and the nvidia stack from /boot/modules.nvtest through
-#               kld_list, as the earlier test BEs do)
+#   -b BASE_BE  the boot environment to clone (required).  The clone's kld_list
+#               (what rc's kld script loads) gets the three modules of the
+#               stack appended, by their path under /boot/modules.nvtest;
+#               whatever the base loads stays.
 #   -D DATE     UTC date for the name (default: today)
 #   -n SEQ      sequence number for the name (default 1)
 #   -m MODDIR   directory holding the built nvidia.ko, nvidia-modeset.ko and
@@ -288,6 +289,59 @@ for m in $modules; do
 done
 if [ -n "$UVMKO" ]; then
 	run cp "$UVMKO" "$MNT/boot/modules.nvtest/nvidia-uvm.ko"
+fi
+
+# The stack loads through kld_list, and the one place rc's kld script reads it is rc.conf and
+# rc.conf.d/kld (rc.subr load_rc_config: /etc/rc.conf, /etc/rc.conf.local, then
+# /etc/rc.conf.d/kld, then /usr/local/etc/rc.conf.d/kld).  A file of another name in rc.conf.d is
+# never read by it.  The list the clone ends up with is read back the way the script reads it, and a
+# clone whose list does not name the three modules is refused (and removed).
+KLD_DIR=/boot/modules.nvtest
+KLD_FILE=etc/rc.conf.d/kld
+KLD_READ_ORDER="etc/rc.conf etc/rc.conf.local etc/rc.conf.d/kld usr/local/etc/rc.conf.d/kld"
+
+# effective_kld_list ROOT: the kld_list the rc kld script sees in the tree ROOT.  The files are shell
+# and are sourced by a host shell, as rc does in the clone: the base BE is trusted.
+effective_kld_list() {
+	_ek_cmd=
+	for _ek_f in $KLD_READ_ORDER; do
+		# the status of a sourced file is not looked at: rc.subr does not look at it either
+		_ek_cmd="$_ek_cmd if [ -f \"$1/$_ek_f\" ]; then . \"$1/$_ek_f\"; fi;"
+	done
+	sh -c "$_ek_cmd"' printf "%s\n" "${kld_list-}"'
+}
+
+# the entries of a list, one per line, without the ones that name one of the stack's modules
+kld_keep() {
+	for _kk_e in $1; do
+		case $(basename -- "$_kk_e" .ko) in
+		nvidia | nvidia-modeset | nvidia-drm) ;;
+		*) printf '%s\n' "$_kk_e" ;;
+		esac
+	done
+}
+
+if [ "$DRY" -eq 1 ]; then
+	echo "+ write $MNT/$KLD_FILE: kld_list = the clone's own list, then $KLD_DIR/nvidia.ko, nvidia-modeset.ko, nvidia-drm.ko"
+else
+	_kl=$(effective_kld_list "$MNT") || { echo "make-be.sh: cannot read kld_list from the clone's rc.conf files" >&2; exit 1; }
+	_nkl=$(kld_keep "$_kl" | tr '\n' ' ')
+	for m in $modules; do
+		_nkl="$_nkl$KLD_DIR/$(basename "$m") "
+	done
+	_nkl=${_nkl% }
+	mkdir -p "$MNT/etc/rc.conf.d"
+	# appended: whatever else the file sets stays, and the last assignment is the one that counts
+	printf 'kld_list="%s"\n' "$_nkl" >> "$MNT/$KLD_FILE"
+	echo "kld_list of the clone: [$_kl] -> [$_nkl]"
+	_got=$(effective_kld_list "$MNT") || { echo "make-be.sh: cannot read kld_list back from the clone" >&2; exit 1; }
+	for m in $modules; do
+		case " $_got " in
+		*" $KLD_DIR/$(basename "$m") "*) ;;
+		*) echo "make-be.sh: the clone's kld_list [$_got] does not load $KLD_DIR/$(basename "$m"): another rc.conf file sets it after $KLD_FILE" >&2; exit 1 ;;
+		esac
+	done
+	echo "the stack loads at boot: $_got"
 fi
 
 run install -d "$MNT/usr/local/etc/rc.d"
