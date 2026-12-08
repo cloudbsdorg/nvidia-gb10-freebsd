@@ -13,6 +13,8 @@
 . "$(dirname -- "$0")/lib/app_compat_fakes.sh"
 
 STEP=$KIT/steps/with-wayfire.sh
+OVERLAP_SECONDS=1	# how long each of two concurrent steps keeps its compositor, so the two overlap
+DIE_SECONDS=4	# longer than the fake compositor's 2 s before it dies by a signal
 make_wayfire_fakes "$W/bin-w"
 mkdir -p "$W/run-w" "$W/out-w"
 BASE=$(mktemp -d /var/tmp/appc-wayfire.XXXXXX) || exit 99
@@ -57,9 +59,9 @@ expect_rc "a: a decoy socket in the caller's directory does not disturb the step
 expect_in "a: the command sees the compositor's socket, not the decoy" "$W/a4.out" '^display=wayland-1$'
 # two concurrent steps get distinct runtime directories
 : > "$W/dirs.log"
-runstep a5 FK_MARK=$W/dirs.log -- sh -c 'echo "$XDG_RUNTIME_DIR" >> "$FK_MARK"; sleep 1' &
+runstep a5 FK_MARK=$W/dirs.log -- sh -c "echo \"\$XDG_RUNTIME_DIR\" >> \"\$FK_MARK\"; sleep $OVERLAP_SECONDS" &
 _p1=$!
-runstep a6 FK_MARK=$W/dirs.log -- sh -c 'echo "$XDG_RUNTIME_DIR" >> "$FK_MARK"; sleep 1' &
+runstep a6 FK_MARK=$W/dirs.log -- sh -c "echo \"\$XDG_RUNTIME_DIR\" >> \"\$FK_MARK\"; sleep $OVERLAP_SECONDS" &
 _p2=$!
 wait "$_p1"; _r1=$?
 wait "$_p2"; _r2=$?
@@ -82,13 +84,15 @@ expect_in "b: and says the directory must exist and be writable" "$W/b3.out" 'ca
 # the boundary is the whole socket path (base, private directory wayfire.XXXXXX, longest socket name), limit and name from lib/words.sh: a base of
 # (limit - 16 - length of the name) characters makes exactly the limit; one more is past it
 SOCKET_LIMIT=$(HERE=$KIT; . "$KIT/lib/words.sh"; echo "$SUN_PATH_CHARS_MAX")
+PREFIX=wayfire.
+SUFFIX_LENGTH=$(HERE=$KIT; . "$KIT/lib/words.sh"; echo "$RUNTIME_SUFFIX_LENGTH")
 LONGEST_NAME=$(HERE=$KIT; . "$KIT/lib/words.sh"; echo "$WAYFIRE_SOCKET_NAME_LONGEST")
 _pad() { # LENGTH: a directory under BASE whose whole path is LENGTH characters
 	_n=$(($1 - ${#BASE} - 1))
 	_d=$BASE/$(printf 'p%.0s' $(seq 1 "$_n"))
 	mkdir -p "$_d" && printf '%s\n' "$_d"
 }
-_max=$((SOCKET_LIMIT - 1 - 8 - 6 - 1 - ${#LONGEST_NAME}))
+_max=$((SOCKET_LIMIT - 1 - ${#PREFIX} - SUFFIX_LENGTH - 1 - ${#LONGEST_NAME}))
 runstep b4 APPC_WAYFIRE_RUNTIME_BASE=$(_pad "$_max") -- true
 expect_rc "b: a base of $_max characters (a socket path of exactly $SOCKET_LIMIT) starts" $? 0
 runstep b5 APPC_WAYFIRE_RUNTIME_BASE=$(_pad "$((_max + 1))") -- true
@@ -117,7 +121,7 @@ for _bad in abc 0 -2; do
 done
 
 # ---- the compositor's end is read --------------------------------------------------------------------------------------
-runstep d1 FK_WAYFIRE_MODE=die-signal -- sh -c 'sleep 4; exit 0'
+runstep d1 FK_WAYFIRE_MODE=die-signal -- sh -c "sleep $DIE_SECONDS; exit 0"
 expect_rc "d: a compositor that died by a signal fails the step although the command exited 0" $? 4
 expect_in "d: and the step names the signal" "$W/d1.out" 'died during the command: it ended by signal 11'
 runstep d2 FK_WAYFIRE_EXIT=3 -- true
@@ -167,6 +171,10 @@ sed -i '' 's/^COMP_RUNTIME_BASE_VAR=.*/COMP_RUNTIME_BASE_VAR=BAD-NAME/' "$W/step
 sh "$W/step-nohook.sh" true > "$W/f2.out" 2>&1
 expect_rc "f: a runtime base variable that is not a variable name exits 2" $? 2
 expect_in "f: and the message names the variable" "$W/f2.out" 'COMP_RUNTIME_BASE_VAR .* is not a variable name'
+sed -i '' 's/^COMP_RUNTIME_BASE_VAR=.*/COMP_RUNTIME_BASE_VAR=9BASE/' "$W/step-nohook.sh"
+sh "$W/step-nohook.sh" true > "$W/f2b.out" 2>&1
+expect_rc "f: a runtime base variable that starts with a digit exits 2" $? 2
+expect_in "f: and the message says it is not a variable name" "$W/f2b.out" 'COMP_RUNTIME_BASE_VAR .* is not a variable name'
 sed -i '' 's/^COMP_PROGRAM=.*/COMP_PROGRAM=/' "$W/step-nohook.sh"
 sh "$W/step-nohook.sh" true > "$W/f3.out" 2>&1
 expect_rc "f: an empty COMP_PROGRAM exits 2" $? 2

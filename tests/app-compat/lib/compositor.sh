@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # compositor.sh - the session of a Wayland compositor on the DRM backend, shared by the steps that run one
-# (steps/with-sway.sh).  Sourced by such a step, which defines the compositor's words and hooks first and then
+# (steps/with-sway.sh and steps/with-wayfire.sh).  Sourced by such a step, which defines the compositor's words and hooks first and then
 # sources this file, which runs the whole step; not a command.
 #
 # The step sets before sourcing it (and has sourced lib/words.sh, which has OUTPUTS_MIN, STATUS_FALSE, STATUS_SIGNAL_BASE
@@ -37,7 +37,6 @@ EXIT_USAGE=2
 EXIT_HARNESS=3
 EXIT_COMPOSITOR_DIED=4	# the compositor died, or did not leave cleanly
 EXIT_INTERRUPTED=130	# 128 plus SIGINT
-RUNTIME_SUFFIX_LENGTH=6	# the characters mktemp adds to the prefix
 
 # the step's contract is checked before anything is made or started: a missing hook would otherwise fail late, after the
 # compositor is running, and the step would blame the compositor
@@ -46,7 +45,7 @@ for _v in COMP_STEP COMP_PROGRAM COMP_RUNTIME_PREFIX COMP_RUNTIME_BASE_VAR COMP_
 	[ -n "$_val" ] || { echo "${COMP_STEP:-compositor.sh}: $_v must be set by the step" >&2; exit "$EXIT_USAGE"; }
 done
 case $COMP_RUNTIME_BASE_VAR in
-*[!A-Za-z0-9_]*) echo "$COMP_STEP: COMP_RUNTIME_BASE_VAR '$COMP_RUNTIME_BASE_VAR' is not a variable name" >&2; exit "$EXIT_USAGE" ;;
+[0-9]* | *[!A-Za-z0-9_]*) echo "$COMP_STEP: COMP_RUNTIME_BASE_VAR '$COMP_RUNTIME_BASE_VAR' is not a variable name" >&2; exit "$EXIT_USAGE" ;;
 esac
 for _h in comp_write_config comp_launch comp_find_sockets comp_outputs comp_request_exit comp_run; do
 	command -v "$_h" > /dev/null 2>&1 || { echo "$COMP_STEP: hook $_h is not defined" >&2; exit "$EXIT_USAGE"; }
