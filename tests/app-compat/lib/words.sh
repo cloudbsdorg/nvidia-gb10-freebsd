@@ -82,7 +82,11 @@ FRAME_COLOUR=1e5e8a		# the solid background of the generated configuration: a kn
 
 # socket paths
 SUN_PATH_CHARS_MAX=103		# FreeBSD sys/un.h: sun_path holds 104 bytes, one is the terminating NUL
+RUNTIME_SUFFIX_LENGTH=6		# the characters mktemp adds to the prefix of a compositor's private runtime directory
 SWAY_SOCKET_NAME_LONGEST=sway-ipc.4294967295.4294967295.sock	# the longest socket sway makes in its runtime directory: sway-ipc.UID.PID.sock (wayland-N is shorter)
+
+WAYFIRE_SOCKET_NAME_LONGEST=wayland-32	# the longest socket wayfire makes in its runtime directory: the first free of wayland-0 to wayland-32 (wl_display_add_socket_auto)
+WAYFIRE_ALPHA_OPAQUE=ff		# the alpha of the background colour in the generated configuration (#RRGGBBAA)
 
 # file modes (chmod and find -perm take them as octal text)
 MODE_GROUP_WRITE=0020		# the group write bit

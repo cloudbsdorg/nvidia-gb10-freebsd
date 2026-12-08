@@ -55,9 +55,9 @@
 #   -T S          how long a probe row may run, in seconds (default 120); a probe that waits for a GPU that will not
 #                 answer is killed when the time is up, and its row says "timed out"
 #   -A            run the application compatibility step after the probe rows (off by default): the rows of
-#                 tests/app-compat/matrix.tsv (a sway session on nvidia-drm, a VT switch away from a locked session
+#                 tests/app-compat/matrix.tsv (a sway session and a wayfire session on nvidia-drm, a VT switch away from a locked session
 #                 and back, one Xorg smoke row) run as an ungranted video-group user, as the granted session user and
-#                 as root, one result line each (row app-compat).  The step stops before the dead-man timer runs out.  The user is the owner of the run directory, who must be in the
+#                 as root (an identity whose matrix cell says n/a is skipped), one result line each (row app-compat).  The step stops before the dead-man timer runs out.  The user is the owner of the run directory, who must be in the
 #                 video group of the boot environment.  The build prints the dry run of the step, which says which
 #                 packages are missing on this host.
 #   -Q PROBE      with -A: the program that grants and revokes the seat (display_write_probe of
@@ -312,7 +312,7 @@ A=$SCRATCH/kit/tests/native-tools-testboot
 for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
-[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
+[ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
 	[ -f "$SCRATCH/kit/tests/app-compat/$_f" ] || { echo "make-be.sh: -A: commit $COMMIT has no tests/app-compat/$_f" >&2; exit 1; }
 done
 [ -f "$SCRATCH/kit/tests/libnvrm/boot_nvrm_info.sh" ] && [ -f "$SCRATCH/kit/tests/libnvrm/boot_compare.py" ] && [ -f "$SCRATCH/kit/tests/libnvrm/schema_validate.py" ] || { echo "make-be.sh: commit $COMMIT lacks tests/libnvrm/boot_nvrm_info.sh, boot_compare.py or schema_validate.py" >&2; exit 1; }

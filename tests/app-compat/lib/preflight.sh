@@ -14,7 +14,7 @@
 #   video-group     the user of the run is in the video group (every row runs as that user)
 #   xserver-wrapper the X server wrapper lets a user that is not at the console run the server
 #
-# Every row needs the DRM node and the video group; a row that names a Wayland compositor (sway) in
+# Every row needs the DRM node and the video group; a row that names a Wayland compositor (sway, wayfire) in
 # its program column needs the seat; a row that names an X server (Xorg) needs the wrapper.  The rows
 # that cannot run are named, and the reason says what to do about it.
 #
@@ -52,8 +52,8 @@ SEATD_ENABLE_VAR=seatd_enable
 SEATD_SERVICE=seatd
 VIDEO_GROUP=video
 # the programs that bring a requirement: a row declares them in its program column
-WAYLAND_PROGRAM=sway
-WAYLAND_STEP=with-sway.sh
+# the Wayland compositors a row may run, each as PROGRAM:STEP (the step that runs it)
+WAYLAND_COMPOSITORS="sway:with-sway.sh wayfire:with-wayfire.sh"
 XSERVER_PROGRAM=$XORG_CONFIG_PROGRAM
 
 # step_in_command COMMAND STEP: whether the command runs the step as a path ending in /steps/STEP.
@@ -68,6 +68,14 @@ step_in_command() { # COMMAND STEP
 		_w=${_w#\'}
 		_w=${_w%\'}
 		case $_w in */steps/"$_step") return 0 ;; esac
+	done
+	return "$PREFLIGHT_FAILED"
+}
+
+# names_compositor PROGRAMS: whether the comma separated program column names a Wayland compositor
+names_compositor() { # PROGRAMS
+	for _c in $WAYLAND_COMPOSITORS; do
+		case ",$1," in *",${_c%%:*},"*) return 0 ;; esac
 	done
 	return "$PREFLIGHT_FAILED"
 }
@@ -333,22 +341,24 @@ preflight_rows_blocked() { # ROWS WANTED
 			*) _reason="the row runs $XORG_CONFIG_STEP but does not declare $XSERVER_PROGRAM in its program column" ;;
 			esac
 		fi
-		if step_in_command "$_cmd" "$WAYLAND_STEP"; then
-			case ",$_progs," in
-			*",$WAYLAND_PROGRAM,"*) ;;
-			*) _reason="${_reason:+$_reason; }the row runs $WAYLAND_STEP but does not declare $WAYLAND_PROGRAM in its program column" ;;
-			esac
-		fi
+		for _c in $WAYLAND_COMPOSITORS; do
+			if step_in_command "$_cmd" "${_c#*:}"; then
+				case ",$_progs," in
+				*",${_c%%:*},"*) ;;
+				*) _reason="${_reason:+$_reason; }the row runs ${_c#*:} but does not declare ${_c%%:*} in its program column" ;;
+				esac
+			fi
+		done
 		for _req in $PREFLIGHT_REQUIREMENTS; do
 			case $_req in
 			"$REQ_SEATD")
-				case ",$_progs," in *",$WAYLAND_PROGRAM,"*) ;; *) continue ;; esac
+				names_compositor "$_progs" || continue
 				;;
 			"$REQ_XSERVER_WRAPPER")
 				case ",$_progs," in *",$XSERVER_PROGRAM,"*) ;; *) continue ;; esac
 				;;
 			"$REQ_FREE_VT")
-				case ",$_progs," in *",$WAYLAND_PROGRAM,"* | *",$XSERVER_PROGRAM,"*) ;; *) continue ;; esac
+				names_compositor "$_progs" || case ",$_progs," in *",$XSERVER_PROGRAM,"*) ;; *) continue ;; esac
 				;;
 			"$REQ_LOCK_CREDENTIAL")
 				case ",$_progs," in *",$CREDENTIAL_PROGRAM,"*) ;; *) continue ;; esac

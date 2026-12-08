@@ -1467,9 +1467,9 @@ against the NVIDIA modules and says whether the result is the one expected, and 
 the same as what NVIDIA's own FreeBSD driver does today. The matrix
 (`tests/app-compat/matrix.tsv`) is small on purpose: a Wayland compositor on nvidia-drm (the
 primary scenario, on the NVIDIA card whatever else is installed; the card is found, never named
-by its PCI address), a switch to another VT and back for a locked session, and one Xorg smoke row
+by its PCI address; a second row runs our Wayfire fork the same way), a switch to another VT and back for a locked session, and one Xorg smoke row
 (the NVIDIA driver of Xorg gives a picture to the granted user). More rows can be added in the
-same format. Each row runs as three identities: an ungranted video-group user (display-changing
+same format. Each row runs as three identities (unless its matrix cell says n/a): an ungranted video-group user (display-changing
 steps must be refused with an error, never a crash, a hang or a black screen), the same user
 while the seat is granted to it (everything works) and root. One JSON line is written for each
 run (`schema/app-compat-result-3.schema.json`); it records the NVIDIA driver version (a string
@@ -1488,6 +1488,10 @@ python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 The sway step is ready only when `swaymsg` reports an output that is active and has a mode; it stops the
 compositor with `swaymsg exit` and reads its exit status, so a compositor that died by a signal fails the cell
 whatever the program did.
+
+The wayfire step is the same session with Wayfire: its generated configuration paints the frame colour (`background_color`) and loads
+no plugin, it is ready only when `wlr-randr --json` reports an output that is enabled and has a current mode (it then prints `wayfire-ready outputs=N socket=NAME`), and it stops the
+compositor with SIGTERM and reads its exit status. The wayfire row is not run as root: wayfire gives up root for the user nobody, which cannot reach the private runtime directory, so the compositor aborts. Both steps share `tests/app-compat/lib/compositor.sh`.
 
 The lock row (`vt-return`) is a genuine lock: swaylock locks the session, the console goes to the host's VT and back with the
 lock still held (the frame is unchanged), and the user's own password, typed into the lock screen with `wtype`, unlocks it through
@@ -1555,6 +1559,8 @@ the result schema, and the default is changed in `drivers/DEFAULT`.
 | `tests/app-compat/drivers/DEFAULT` | the name of the driver file used when `APPC_DRIVER` is not set |
 | `tests/app-compat/steps/find-drm-node.sh` | prints the DRM node of the card under test |
 | `tests/app-compat/steps/with-sway.sh` | runs a command inside a sway session |
+| `tests/app-compat/steps/with-wayfire.sh` | runs a command inside a wayfire session |
+| `tests/app-compat/lib/compositor.sh` | the session the two compositor steps share |
 | `tests/app-compat/steps/with-xorg.sh` | runs a command inside an X server |
 | `tests/app-compat/steps/vt-return.sh` | the VT switch away and back |
 

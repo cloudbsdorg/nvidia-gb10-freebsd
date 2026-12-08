@@ -390,6 +390,19 @@ swaylock still running is
 .Dq unlock refused ,
 one ended by a signal is a crash); the desktop is the first frame again.
 No signal is ever sent to swaylock, except to clean up after a stage that has already failed.
+.Sh THE WAYFIRE ROW
+The row wayfire-wayland runs our Wayfire fork the way sway-wayland runs sway: a console session on a free VT, a compositor on the DRM node of the card under test, and the ungranted and the granted
+identities (not root, see below).
+The generated configuration paints the frame colour with the core option background_color and loads no plugin, so there is no panel and no
+wallpaper program.
+The compositor is ready only when wlr-randr, asked through the compositor's own Wayland socket, reports an output that is enabled and has a
+current mode; then the step prints
+.Li wayfire-ready outputs=N socket=NAME
+and runs the command.
+The compositor is stopped with SIGTERM and its exit status is read: one that died by a signal, or does not leave cleanly, fails the cell
+whatever the command did.
+The row needs the packages wayfire and wlr-randr.
+It is not run as root (the matrix says n/a): wayfire gives up root for the user nobody once it has the display, and nobody cannot reach the private runtime directory of the root cell, so the compositor aborts.
 .Sh MATRIX
 The matrix is a tab separated file, one application per line:
 name, package, program, exercises, command, signal kind, signal argument, the expected word for the
@@ -438,10 +451,16 @@ directory (default:
 .Pa /var/tmp ) .
 A Wayland socket path must fit the 103 characters of a socket address; a base that makes
 it longer is a harness error that names the limit.
+.It Ev APPC_WAYFIRE_RUNTIME_BASE
+The same for the wayfire step (default:
+.Pa /var/tmp ) ;
+its socket path is at most 103 characters as well.
 .It Ev APPC_READY_SECONDS
-How long the sway step waits for an output that is active and has a mode (default 15).
-The step prints
-.Li sway-ready outputs=N socket=NAME
+How long the sway and wayfire steps wait for an output that is active and has a mode (default 15).
+The sway step prints
+.Li sway-ready outputs=N socket=NAME ,
+the wayfire step
+.Li wayfire-ready outputs=N socket=NAME ,
 only then; a compositor that died, or shows no active output in that time, fails the step.
 .It Ev APPC_DRIVER
 The GPU driver file under
@@ -480,8 +499,10 @@ The X server wrapper requirement, the generated X server configuration and the t
 .Fl h .
 .It Pa tests/app-compat/drivers/nvidia.sh , Pa tests/app-compat/drivers/DEFAULT
 The words of the GPU driver under test and the name of the default.
-.It Pa tests/app-compat/steps/find-drm-node.sh , Pa tests/app-compat/steps/with-sway.sh
-The step that finds the DRM node and the sway session step.
+.It Pa tests/app-compat/steps/find-drm-node.sh , Pa tests/app-compat/steps/with-sway.sh , Pa tests/app-compat/steps/with-wayfire.sh
+The step that finds the DRM node and the sway and wayfire session steps.
+.It Pa tests/app-compat/lib/compositor.sh
+The session shared by the two compositor steps: the private runtime directory, readiness from the compositor's own output list, the stop request and the exit status.
 .It Pa tests/app-compat/steps/with-xorg.sh , Pa tests/app-compat/steps/vt-return.sh
 The Xorg session step and the VT switch step.
 .It Pa schema/app-compat-result-3.schema.json , Pa schema/app-compat-summary-1.schema.json
