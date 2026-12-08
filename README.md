@@ -1528,9 +1528,9 @@ elevated privileges the server accepts only a `-config` path relative to its sea
 name. The run token distinguishes concurrent runs with the same output basename, and the row and the
 identity are made safe for a file name. The directory must be there, owned and writable by the user
 that runs the kit (root for a run), and not writable by group or others; the runner removes the file
-when the cell ends, also on a failure and on a signal. When the runner does not place the
-configuration (it is not root and no placement base is given, as the test hooks do), the step keeps
-its absolute path in the run directory.
+when the cell ends, also on a failure and on a signal. A runner that is not root and has no placement
+base cannot give the setuid wrapper a relative path: the X server rows are then not run and the
+report says why (only the test hooks keep the absolute path in the run directory).
 
 `sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host. The
 kit changes nothing: it only prints them. `USER` is the user of the run (`-u USER`), and the

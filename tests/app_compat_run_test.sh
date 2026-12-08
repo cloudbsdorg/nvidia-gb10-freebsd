@@ -975,6 +975,14 @@ if ( unset APPC_XORG_CONFIG_BASE; . "$KIT/xorg-config.sh"; xorg_config_placeable
 else
 	ok "i: a normal user with no placement base does not place"
 fi
+# a runner that is not root and has no placement base cannot give the setuid wrapper a relative
+# -config: the Xorg cell is refused with the reason, never started with an absolute path (the failure
+# on the real hosts); only the test hooks keep the absolute path
+( unset APPC_XORG_CONFIG_BASE; hooks=0; . "$KIT/xorg-config.sh"; xorg_config_for_cell app session 1 root > /dev/null 2>&1; _rc=$?; printf '%s %s\n' "$_rc" "$xorg_config_error" ) > "$W/xorg-noplace"
+expect_in "i: a non-root runner with no placement base refuses the Xorg cell" "$W/xorg-noplace" "^2 "
+expect_in "i: and says why, naming the elevated privileges and run.sh -p" "$W/xorg-noplace" 'elevated privileges.*run.sh -p'
+( unset APPC_XORG_CONFIG_BASE; hooks=1; . "$KIT/xorg-config.sh"; xorg_config_for_cell app session 1 root > /dev/null 2>&1; echo "$?" ) > "$W/xorg-noplace-h"
+expect_in "i: the test hooks keep the absolute path (placed, nothing to place)" "$W/xorg-noplace-h" '^0$'
 if ( APPC_XORG_CONFIG_BASE=$XORG_BASE; . "$KIT/xorg-config.sh"; xorg_config_placeable ); then
 	ok "i: a runner that names a placement base places"
 else

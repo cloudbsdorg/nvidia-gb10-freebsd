@@ -119,7 +119,7 @@ preflight_run() { # NAME [NODE]
 	_node=${2:-}
 	(
 		HERE=$KIT
-		hooks=0
+		hooks=${PF_HOOKS:-0}
 		PATH=$W/bin:$PATH
 		export PATH
 		export FK_DRI0 FK_DRI1 FK_GROUPS FK_SEATD_ENABLED FK_SEATD_RUNNING
@@ -194,15 +194,20 @@ expect_in "a18: a directory writable by others is refused" "$W/a18.out" 'xserver
 expect_in "a18: and says another user could replace the configuration" "$W/a18.out" 'writable by group or others'
 expect_in "a18: and the X server row is not run" "$W/a18.out" 'xorg-row: not run: xserver-wrapper'
 chmod 0755 "$XORG_WW/app-compat"
-# the runner does not place the configuration (not root, no placement base): the directory is not
-# required, and the wrapper is present without it
+# the runner does not place the configuration (not root, no placement base): the setuid wrapper would
+# refuse the absolute path, so the X server row is blocked and the report says why; the test hooks
+# keep the absolute path and block nothing
 ( unset APPC_XORG_CONFIG_BASE
   APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a19 )
-expect_in "a19: without placement the wrapper is present without the directory" "$W/a19.out" 'xserver-wrapper: present'
-expect_not_in "a19: and the X server row is not blocked" "$W/a19.out" 'xorg-row: not run'
-expect_not_in "a19: and the report does not claim the directory is there" "$W/a19.out" 'is there'
-expect_in "a19: and says the configuration stays in the run directory" "$W/a19.out" 'the configuration stays in the run directory'
+expect_in "a19: without placement the wrapper requirement is missing" "$W/a19.out" 'xserver-wrapper: missing'
+expect_in "a19: and the X server row is not run" "$W/a19.out" 'xorg-row: not run: xserver-wrapper'
+expect_in "a19: and the reason names the elevated privileges" "$W/a19.out" 'elevated privileges'
+( unset APPC_XORG_CONFIG_BASE
+  PF_HOOKS=1 APPC_PREFLIGHT_CHECKS=1 APPC_XWRAPPER_CONFIG=$XWRAP FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" \
+	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a19h )
+expect_in "a19: with the test hooks the wrapper is present" "$W/a19h.out" 'xserver-wrapper: present'
+expect_not_in "a19: and the X server row is not blocked" "$W/a19h.out" 'xorg-row: not run'
 # a root-owned directory is not writable by a non-root runner: the ownership check must not accept
 # root on the runner's behalf (the fake stat reports the owner, the fake id the runner)
 mkdir -p "$W/bin-stat" "$W/root-owned/app-compat"

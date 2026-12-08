@@ -147,7 +147,13 @@ xorg_config_for_cell() { # APP IDENTITY NEEDS ROOT-IDENTITY
 	xorg_config_rel=
 	xorg_config_error=
 	[ "$3" = 1 ] || return "$XORG_CONFIG_PLACED"
-	xorg_config_placeable || return "$XORG_CONFIG_PLACED"
+	if ! xorg_config_placeable; then
+		# the setuid wrapper accepts only a relative -config, and only root can publish one; only the
+		# test hooks (a fake server, no wrapper) keep the step's absolute path
+		[ "${hooks:-0}" = 1 ] && return "$XORG_CONFIG_PLACED"
+		xorg_config_error="the X server runs with elevated privileges and accepts only a configuration under $XORG_CONFIG_BASE; run the kit as root (run.sh -p prints the preparation)"
+		return "$XORG_CONFIG_REFUSED"
+	fi
 	if xorg_config_prepare "$1" "$2"; then
 		return "$XORG_CONFIG_PLACED"
 	fi

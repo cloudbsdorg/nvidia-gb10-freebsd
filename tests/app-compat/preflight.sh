@@ -328,9 +328,14 @@ preflight_check_xserver_wrapper() {
 		fi
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
 		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; $_xorg_dir is there and safe" "" "$xserver_wrapper_fix"
-	else
+	elif [ "${hooks:-0}" = 1 ]; then
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; the configuration stays in the run directory (no placement)" "" "$xserver_wrapper_fix"
+		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; the configuration stays in the run directory (test hooks)" "" "$xserver_wrapper_fix"
+	else
+		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
+		    "the X server runs with elevated privileges and accepts only a configuration under $XORG_CONFIG_BASE, which only root can write: run the kit as root" \
+		    "$xserver_wrapper_fix"
+		return "$PREFLIGHT_FAILED"
 	fi
 	return 0
 }
