@@ -227,6 +227,23 @@ for who in ungranted session root; do
 done
 unset APPC_XORG_CONFIG_BASE FK_XORG_SETUID FK_XORG_BASE FK_XORG_CONF FK_XORG_FILE FK_XORG_SEEN
 
+# ---- the server log is found by display number, never passed with -logfile -----------------------------------------------
+# a server with elevated rights refuses -logfile (the fake does as Xorg.wrap(1) says), and writes Xorg.N.log itself
+make_wrapper_xorg
+mkdir -p "$W/out-l"
+printf 'Section "Device"\n' > "$XORG_BASE/app-compat/log.conf"
+rm -f "$W/xorg-conf" "$W/xlog"/* "$W/xulog"/*
+APPC_OUT=$W/out-l FK_XORG_SETUID=1 FK_XORG_CONF=$W/xorg-conf APPC_XORG_CONF_REL=app-compat/log.conf APPC_XORG_CONFIG_BASE=$XORG_BASE \
+	PATH=$W/bin-xs:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/l1.out" 2>&1
+expect_rc "i: a server with elevated rights starts: the step passes no -logfile" $? 0
+expect_in "i: and says it is ready" "$W/l1.out" '^xorg-ready display=:7$'
+expect_in "i: the log of that display is kept beside the cell" "$W/out-l/Xorg.log" 'the server started'
+rm -f "$W/xlog"/* "$W/xulog"/*
+APPC_OUT=$W/out-l FK_XORG_DIE_USERLOG=1 FK_XORG_CONF=$W/xorg-conf APPC_XORG_CONF_REL=app-compat/log.conf APPC_XORG_CONFIG_BASE=$XORG_BASE \
+	PATH=$W/bin-xs:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/l2.out" 2>&1
+expect_rc "i: a server that dies before it gave a display exits 1" $? 1
+expect_in "i: and the fatal message comes from the log the server wrote in the user's directory" "$W/l2.out" 'no screens found in the user log'
+
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")
 printf 'app-compat xorg: %d ok, %d failed\n' "$PASSED" "$FAILED"

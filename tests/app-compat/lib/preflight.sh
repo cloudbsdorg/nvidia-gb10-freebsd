@@ -45,8 +45,8 @@ REQ_FREE_VT=free-vt
 PREFLIGHT_REQUIREMENTS="$REQ_DRM_NODE $REQ_SEATD $REQ_VIDEO_GROUP $REQ_XSERVER_WRAPPER $REQ_FREE_VT"
 # the host facts the checks read
 XWRAPPER_CONFIG=${APPC_XWRAPPER_CONFIG:-/usr/local/etc/X11/Xwrapper.config}
-XWRAPPER_ALLOWED_USERS=anybody
-XWRAPPER_NEEDS_ROOT_RIGHTS=auto
+XWRAPPER_ALLOWED_DEFAULT=console	# allowed_users: the default of Xwrapper.config(5), users at a physical console
+XWRAPPER_RIGHTS_DEFAULT=auto	# needs_root_rights: the default
 SEATD_ENABLE_VAR=seatd_enable
 SEATD_SERVICE=seatd
 VIDEO_GROUP=video
@@ -301,7 +301,7 @@ preflight_rows_blocked() { # ROWS WANTED
 	_rows=$1
 	_wanted=$2
 	[ -n "$_rows" ] || return 0
-	while IFS=$TAB read -r _name _pkgs _progs _ex _cmd _kind _arg _es _eu _er _note; do
+	while IFS=$TAB read -r _name _pkgs _progs _ex _cmd _kind _arg _es _eu _er _refusal _note; do
 		[ -n "$_name" ] || continue
 		if [ -n "$_wanted" ]; then
 			case ",$_wanted," in

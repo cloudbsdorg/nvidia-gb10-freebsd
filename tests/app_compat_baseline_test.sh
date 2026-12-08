@@ -64,7 +64,7 @@ expect_verdict() { # NAME WORD
 
 cellkey() { printf '"app":"%s","identity":"%s"' "$1" "$2"; }
 res() { # APP IDENTITY OUTCOME
-	printf '{"schema":"app-compat-result/2","schema_version":"2.0","schema_version_major":2,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d","console":"restored","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","nvidia_drm_loaded":false}\n' \
+	printf '{"schema":"app-compat-result/3","schema_version":"3.0","schema_version_major":3,"schema_version_minor":0,"schema_version_patch":0,%s,"user":"u","outcome":"%s","exit":0,"signal":0,"seconds":1,"timeout_seconds":60,"signal_value":"","detail":"d","console":"restored","driver_version":"580.119.02","driver_version_major":580,"driver_version_minor":119,"driver_version_patch":2,"driver_version_available":1,"driver_packages":"nvidia-driver-580.119.02","seat_policy":"absent","refused_by":"none","nvidia_drm_loaded":false}\n' \
 	    "$(cellkey "$1" "$2")" "$3"
 }
 # the baseline: the current driver lets everybody do everything
@@ -214,7 +214,7 @@ printf '#!/bin/sh\nexit 0\n' > "$W/probe"
 chmod 755 "$W/probe"
 printf '#!/bin/sh\n[ "$1" = info ]\n' > "$W/pkg"
 chmod 755 "$W/pkg"
-mrow() { printf '%s\n' "$1${TAB}-${TAB}$2${TAB}vulkan${TAB}$2${TAB}line${TAB}^ready${TAB}works${TAB}$3${TAB}works${TAB}note"; }
+mrow() { printf '%s\n' "$1${TAB}-${TAB}$2${TAB}vulkan${TAB}$2${TAB}line${TAB}^ready${TAB}works${TAB}$3${TAB}works${TAB}driver${TAB}note"; }
 { mrow plain fk-ok works; mrow gated fk-gate refused; } > "$W/m.tsv"
 export APPC_TEST_HOOKS=1 APPC_PKG=$W/pkg
 # a baseline is of one driver series, so a host that cannot read its driver version is refused: the fakes give one

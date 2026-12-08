@@ -28,9 +28,7 @@ _xorg_dir=$(xorg_config_dir)
 xserver_wrapper_fix="install -d -m $XORG_DIR_MODE $(shell_quote "$_xorg_dir")
 chown \"\$(id -un)\" $(shell_quote "$_xorg_dir")
 chmod $XORG_DIR_MODE $(shell_quote "$_xorg_dir")
-touch $(shell_quote "$XWRAPPER_CONFIG")
-sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' $(shell_quote "$XWRAPPER_CONFIG")
-printf '%s\n' 'allowed_users = $XWRAPPER_ALLOWED_USERS' 'needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS' >> $(shell_quote "$XWRAPPER_CONFIG")"
+[ ! -e $(shell_quote "$XWRAPPER_CONFIG") ] || sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' $(shell_quote "$XWRAPPER_CONFIG")"
 
 # preflight_report: what the host has, what it does not have, and what that means for the rows.
 preflight_report() {
@@ -71,7 +69,7 @@ preflight_prepare() { # NAME
 	"$REQ_DRM_NODE") echo "  the $GPU_VENDOR DRM node the rows run on" ;;
 	"$REQ_SEATD") echo "  the seat: seatd, enabled and running" ;;
 	"$REQ_VIDEO_GROUP") echo "  the user of the run in the $VIDEO_GROUP group" ;;
-	"$REQ_XSERVER_WRAPPER") echo "  the X server wrapper: a user that is not at the console may run the server" ;;
+	"$REQ_XSERVER_WRAPPER") echo "  the X server wrapper: the default rule (a user at a physical console may run the server, nobody else)" ;;
 	"$REQ_FREE_VT") echo "  a virtual terminal of its own for the cells: not ttyv0, not the active one, no process has it open" ;;
 	esac
 	case $(preflight_state "$1") in

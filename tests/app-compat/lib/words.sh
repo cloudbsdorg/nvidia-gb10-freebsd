@@ -6,9 +6,9 @@
 # limits and statuses, and (through lib/driver.sh) the driver's own words.  Sourced by run.sh (which defines HERE); not a command.
 
 # the words of the result lines (summary.py and the schema carry the same ones)
-RESULT_SCHEMA=app-compat-result/2
-SCHEMA_VERSION=2.0	# of the result lines
-SCHEMA_MAJOR=2
+RESULT_SCHEMA=app-compat-result/3
+SCHEMA_VERSION=3.0	# of the result lines
+SCHEMA_MAJOR=3
 SCHEMA_MINOR=0
 SCHEMA_PATCH=0
 OUTCOME_WORKS=works
@@ -27,6 +27,11 @@ CONSOLE_RESTORED=restored
 CONSOLE_FAILED=failed
 CONSOLE_NONE=none
 EXPECT_NA=n/a
+REFUSED_BY_DRIVER=driver	# the driver logged the refusal
+REFUSED_BY_HOST=host		# the row's declared host rule matched the output
+REFUSED_BY_NONE=none		# the cell was not refused
+REFUSAL_DRIVER=driver		# the matrix word: the refusal is proven by the driver
+REFUSAL_HOST_PREFIX=host:	# the matrix prefix: the rest is the anchored regular expression of the host rule
 
 # limits and statuses
 PROGRAM_TIMEOUT_SECONDS=60	# the hard timeout of every program

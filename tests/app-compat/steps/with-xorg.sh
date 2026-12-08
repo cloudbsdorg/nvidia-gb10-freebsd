@@ -9,7 +9,10 @@
 #   Xorg starts on a free display (-displayfd) and finds the card itself: no BusID is written, so
 #   the step holds on any board.  When the server answers, "xorg-ready display=:N" is printed and
 #   the command runs with DISPLAY set.
-# Environment: APPC_OUT, a writable scratch directory (the server log and display number go there).
+# Environment: APPC_OUT, a writable scratch directory (the display number and the server output go there).
+#   The step never passes -logfile (a server with elevated rights refuses it, Xorg.wrap(1)): the server writes
+#   Xorg.N.log where it chooses, /var/log with root rights or the user's share directory without, and the step finds the
+#   one that is newer than the start (APPC_XORG_LOG_DIR and APPC_XORG_USER_LOG_DIR name other directories).
 #   APPC_XORG_CONF_REL: the relative name of the configuration the runner placed under the X server's
 #   search directory; without it (the runner is not root and no placement base is given) the step
 #   writes its own configuration in APPC_OUT and passes the absolute path.
@@ -24,6 +27,9 @@ READY_SECONDS=15	# how long the server may take to answer
 STOP_SECONDS=5		# how long it may take to leave after the stop signal
 ERROR_LINES=3		# lines of the server log shown when it did not start
 DISPLAY_FD=3		# the descriptor the X server writes its display number to
+XORG_LOG_DIR=${APPC_XORG_LOG_DIR:-/var/log}	# where the server writes Xorg.N.log when the wrapper kept root rights
+XORG_USER_LOG_DIR=${APPC_XORG_USER_LOG_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/xorg}	# and when it dropped them
+XORG_STARTED=xorg.started	# a file made before the server starts: a log newer than it is this server's
 EXIT_NO_SERVER=1
 EXIT_USAGE=2
 EXIT_INTERRUPTED=130	# 128 plus SIGINT
@@ -34,7 +40,6 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 [ $# -ge 1 ] || { echo "usage: with-xorg.sh COMMAND [ARG...]" >&2; exit "$EXIT_USAGE"; }
 out=${APPC_OUT:-}
 [ -n "$out" ] && [ -d "$out" ] || { echo "with-xorg.sh: APPC_OUT must name a directory" >&2; exit "$EXIT_USAGE"; }
-log=$out/Xorg.log
 display_file=$out/xdisplay
 : > "$display_file" || exit "$EXIT_USAGE"
 
@@ -65,11 +70,24 @@ fatal_message() { # FILE...: the server's own message, the lines after "Fatal se
 	return 0
 }
 
+server_log() { # the log of this server: Xorg.N.log, N the display it gave when it did, in either directory; newer than the start
+	_d=$(tr -d '[:space:]' < "$display_file" 2> /dev/null)
+	for _dir in "$XORG_LOG_DIR" "$XORG_USER_LOG_DIR"; do
+		[ -z "$_d" ] || [ ! -r "$_dir/Xorg.$_d.log" ] || [ ! "$_dir/Xorg.$_d.log" -nt "$out/$XORG_STARTED" ] || { printf '%s\n' "$_dir/Xorg.$_d.log"; return 0; }
+	done
+	find "$XORG_LOG_DIR" "$XORG_USER_LOG_DIR" -maxdepth 1 -name 'Xorg.*.log' -newer "$out/$XORG_STARTED" 2> /dev/null | head -n 1
+}
+
+: > "$out/$XORG_STARTED"
 # the descriptor number is part of the redirection syntax, so the line goes through eval
-eval "Xorg -config \"\$conf\" -displayfd $DISPLAY_FD -noreset -ac -nolisten tcp -logfile \"\$log\" $DISPLAY_FD> \"\$display_file\" > \"\$out/xorg.out\" 2>&1 &"
+eval "Xorg -config \"\$conf\" -displayfd $DISPLAY_FD -noreset -ac -nolisten tcp $DISPLAY_FD> \"\$display_file\" > \"\$out/xorg.out\" 2>&1 &"
 server=$!
+keep_log() { # a copy of the server's log beside the cell, whether the server is still there or already gone
+	_l=$(server_log)
+	[ -z "$_l" ] || cp "$_l" "$out/Xorg.log" 2> /dev/null
+}
 stop_server() {
-	kill "$server" 2> /dev/null || return 0
+	kill "$server" 2> /dev/null || { keep_log; return 0; }
 	_n=0
 	while kill -0 "$server" 2> /dev/null && [ "$_n" -lt "$STOP_SECONDS" ]; do
 		sleep 1
@@ -77,6 +95,7 @@ stop_server() {
 	done
 	kill -KILL "$server" 2> /dev/null
 	wait "$server" 2> /dev/null
+	keep_log
 	return 0
 }
 trap stop_server EXIT
@@ -88,11 +107,12 @@ while [ ! -s "$display_file" ]; do
 		echo "with-xorg.sh: Xorg did not start (waited ${waited}s)"
 		# the server's own fatal message when it wrote one, else the (EE) lines: the same line is not
 		# printed twice when the message is itself an (EE) line
+		log=$(server_log)
 		_fatal=$(fatal_message "$log" "$out/xorg.out")
 		if [ -n "$_fatal" ]; then
 			printf '%s\n' "$_fatal"
 		else
-			{ grep -h '(EE)' "$log" 2> /dev/null; tail -n "$ERROR_LINES" "$out/xorg.out" 2> /dev/null; } | tail -n "$ERROR_LINES"
+			{ [ -z "$log" ] || grep -h '(EE)' "$log" 2> /dev/null; tail -n "$ERROR_LINES" "$out/xorg.out" 2> /dev/null; } | tail -n "$ERROR_LINES"
 		fi
 		exit "$EXIT_NO_SERVER"
 	fi

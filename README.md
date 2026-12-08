@@ -1472,7 +1472,7 @@ by its PCI address), a switch to another VT and back for a locked session, and o
 same format. Each row runs as three identities: an ungranted video-group user (display-changing
 steps must be refused with an error, never a crash, a hang or a black screen), the same user
 while the seat is granted to it (everything works) and root. One JSON line is written for each
-run (`schema/app-compat-result-2.schema.json`); it records the NVIDIA driver version (a string
+run (`schema/app-compat-result-3.schema.json`); it records the NVIDIA driver version (a string
 plus integer major, minor and patch), the driver packages, whether the driver has the seat
 policy and whether nvidia-drm is loaded. The console is restored after every program and every
 program has a hard timeout.
@@ -1494,7 +1494,10 @@ hold a seat daemon error, a DRM error, a PAM failure or a kernel `exited on sign
 another log source).
 
 A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
-log is counted); any other failure is a harness error and turns the run red. The run has a total
+log is counted), or when the row declares a host rule in its `refusal` column (`host:` and an anchored regular
+expression, for example the X server wrapper's "Only console users are allowed to run the X server") and the output
+matches it while the driver logged nothing; the result line says which (`refused_by`, schema 3.0), and the ungranted
+cell of such a row runs as a user who is not at the console. Any other failure is a harness error and turns the run red. The run has a total
 budget (`-T`, on the wall clock from the start of `run.sh`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
 cleanly, results kept, when the next cell could not finish inside it.
 
@@ -1561,9 +1564,9 @@ row whose prerequisite is missing is not run, with the reason, instead of a harn
 - **the video group**: the user of the run is in the `video` group (every row runs as that user);
 - **a free VT**: a terminal above `ttyv0` that is not the active one and that no process has open; the Wayland
   and X server cells run on it as a console session (`-V ttyvN` names it), and the console is switched to it and back;
-- **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` with `allowed_users = anybody` and
-  `needs_root_rights = auto`, so that a user that is not at the console may run the X server (the
-  Xorg row), and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
+- **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` at its default (no `allowed_users` and no
+  `needs_root_rights` line), as on a stock system: a user at a physical console may run the X server and
+  nobody else (Xwrapper.config(5)); and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
   configuration.
 
 The X server row starts the server through the setuid wrapper `/usr/local/libexec/Xorg.wrap`. With
@@ -1590,9 +1593,7 @@ pw groupmod video -m USER
 install -d -m 0755 '/usr/local/etc/X11/app-compat'
 chown "$(id -un)" '/usr/local/etc/X11/app-compat'
 chmod 0755 '/usr/local/etc/X11/app-compat'
-touch '/usr/local/etc/X11/Xwrapper.config'
-sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
-printf '%s\n' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+[ ! -e '/usr/local/etc/X11/Xwrapper.config' ] || sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
 # what holds the terminals: fuser /dev/ttyv*
 # a display manager X server that runs although its service is off holds one: service sddm onestop
 # or give the run a terminal nobody has open: -V ttyvN

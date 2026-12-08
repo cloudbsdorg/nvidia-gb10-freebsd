@@ -1,5 +1,5 @@
 # fixture matrix for tests/app_compat_summary_test.sh
-xorg	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh steps/x.sh	line	^xorg-ready	works	refused	works	fake X server
-vkinfo	vulkan-tools	vulkaninfo	vulkan	vulkaninfo --summary	line	deviceName	works	works	works	no display write
-shot	grim	grim	screen-capture,prime-export	grim out.ppm	shot	out.ppm	works	refused	works	scanout read
-seat	-	seatd	seat-session	seatd-launch -- true	exit	-	works	n/a	works	no ungranted run
+xorg	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh steps/x.sh	line	^xorg-ready	works	refused	works	driver	fake X server
+vkinfo	vulkan-tools	vulkaninfo	vulkan	vulkaninfo --summary	line	deviceName	works	works	works	driver	no display write
+shot	grim	grim	screen-capture,prime-export	grim out.ppm	shot	out.ppm	works	refused	works	driver	scanout read
+seat	-	seatd	seat-session	seatd-launch -- true	exit	-	works	n/a	works	driver	no ungranted run

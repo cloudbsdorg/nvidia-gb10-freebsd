@@ -140,6 +140,11 @@ APPC_VT_CHECKS=1 APPC_VTSESSION=$W/fake-vtsession APPC_CONSOLE=/dev/null APPC_VT
 	sh "$RUN" -u tester -S "$STAGE" -o "$W/c7" -m "$W/vt-plain.tsv" -P "$W/probe" > "$W/c7.out" 2>&1 < /dev/null
 expect_rc "c: a run of rows that need no VT passes" $? 0
 [ ! -s "$W/vt.log" ] && ok "c: and none of its cells ran as a console session" || bad "c: a session was used for a row that needs no VT"
+# a row with a host refusal rule runs its ungranted cell as a user who is not at the console: no session, no VT
+printf 'vthost\t-\tsway\tvulkan\tfk-ok\tline\t^ready$\tworks\tworks\tworks\thost:^x\tfake row\n' > "$W/vt.tsv"
+vt_run c8
+expect_rc "c: a run with a host rule row passes" "$(rc_of c8)" 0
+[ "$(grep -c '^session ' "$W/vt.log")" -eq 2 ] && ok "c: and the ungranted cell of that row had no console session" || bad "c: $(grep -c '^session ' "$W/vt.log") sessions for a row whose ungranted cell has no console"
 # the console goes back when the run is stopped
 fake sway 'exit 0'
 { mrow vtslow - sway 'sleep 20' exit - works works works; } > "$W/vt-slow.tsv"

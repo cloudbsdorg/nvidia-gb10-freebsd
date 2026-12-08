@@ -16,7 +16,7 @@ REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 KIT=$REPO/tests/app-compat
 RUN=$KIT/run.sh
 VALIDATE=$REPO/tests/libnvrm/schema_validate.py
-RESULT_SCHEMA=$REPO/schema/app-compat-result-2.schema.json
+RESULT_SCHEMA=$REPO/schema/app-compat-result-3.schema.json
 TAB=$(printf '\t')
 SHORT_TIMEOUT=2
 # the budget case: a cell that takes SLOW_SLEEP_SECONDS, a per-cell timeout of SLOW_TIMEOUT_SECONDS,
@@ -122,6 +122,10 @@ chmod 755 "$W/probe-fail"
 printf '#!/bin/sh\nif [ "$1" = query ]; then echo nvidia-driver-580.119.02; echo nvidia-kmod-580.119.02; exit 0; fi\n[ "$1" = info ] && [ "$2" = -e ] && [ "$3" != fakepkg ]\n' > "$W/fakepkg"
 chmod 755 "$W/fakepkg"
 
+mkdir -p "$W/xlog" "$W/xulog"
+APPC_XORG_LOG_DIR=$W/xlog
+APPC_XORG_USER_LOG_DIR=$W/xulog
+export APPC_XORG_LOG_DIR APPC_XORG_USER_LOG_DIR
 FK_STATE=$W/probe.state
 FK_ORDER=$W/order.log
 # the refusals of the driver, as the runner counts them: one byte for each log line the fakes write
@@ -134,7 +138,7 @@ FK_RUNTIME=$W/runtime.log
 export FK_STATE FK_ORDER FK_MARK FK_RUNTIME APPC_TEST_HOOKS=1 APPC_PKG=$W/fakepkg
 
 mrow() { # NAME PKG PROG CMD KIND ARG SESSION UNGRANTED ROOT
-	printf '%s\n' "$1${TAB}$2${TAB}$3${TAB}vulkan${TAB}$4${TAB}$5${TAB}$6${TAB}$7${TAB}$8${TAB}$9${TAB}fake row"
+	printf '%s\n' "$1${TAB}$2${TAB}$3${TAB}vulkan${TAB}$4${TAB}$5${TAB}$6${TAB}$7${TAB}$8${TAB}$9${TAB}driver${TAB}fake row"
 }
 
 # run_it NAME MATRIX [ARGS...]: results in $W/NAME/, output in $W/NAME.out, status in $W/NAME.rc
@@ -257,16 +261,28 @@ for arg in "$@"; do
 	prev=$arg
 done
 echo "$conf" > "$FK_XORG_CONF"
+if [ -n "${FK_XORG_DIE_USERLOG:-}" ]; then
+	echo "(EE) Fatal server error:" >> "$APPC_XORG_USER_LOG_DIR/Xorg.3.log"
+	echo "(EE) no screens found in the user log" >> "$APPC_XORG_USER_LOG_DIR/Xorg.3.log"
+	exit 1
+fi
 if [ -n "$FK_XORG_SETUID" ]; then
+	for arg in "$@"; do
+		if [ "$arg" = -logfile ]; then
+			echo "(EE) Fatal server error:" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+			echo "(EE) Invalid argument for -logfile: with elevated privileges it must be a path under the log directory" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+			exit 1
+		fi
+	done
 	case $conf in
 	/*)
-		echo "(EE) a log line" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) another log line" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) a third log line" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) a fourth log line" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) Fatal server error:" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) Invalid argument for -config - \"$conf\"" >> "$APPC_OUT/Xorg.log"
-		echo "(EE) 	With elevated privileges -config must specify a relative path" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) a log line" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) another log line" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) a third log line" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) a fourth log line" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) Fatal server error:" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) Invalid argument for -config - \"$conf\"" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
+		echo "(EE) 	With elevated privileges -config must specify a relative path" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
 		exit 1
 		;;
 	esac
@@ -278,6 +294,7 @@ if [ -n "${FK_XORG_BASE:-}" ]; then
 		echo "$conf $(ls "$FK_XORG_BASE/app-compat" 2> /dev/null | wc -l | tr -d ' ')" >> "$FK_XORG_SEEN"
 	fi
 fi
+echo "(II) the server started" >> "$APPC_XORG_LOG_DIR/Xorg.7.log"
 echo 7 >&3
 exec sleep 30
 EOF3

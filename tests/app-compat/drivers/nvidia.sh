@@ -20,7 +20,7 @@ DRIVER_MODESET_NODE=/dev/nvidia-modeset	# present when the modeset module is loa
 DRM_FILE=nvidia-drm			# the file name of the DRM module (kldstat -n)
 DRM_MODULE=nvidia_drm			# the name the kernel gives that module (kldstat -m): an underscore, not a hyphen
 MODESET_LOG=nvidia-modeset		# the prefix of the lines the modeset module logs
-RESULT_DRM_KEY=nvidia_drm_loaded	# the key of the DRM state in a result line (schema app-compat-result/2)
+RESULT_DRM_KEY=nvidia_drm_loaded	# the key of the DRM state in a result line (schema app-compat-result/3)
 XORG_DRIVER=nvidia			# the name of the X server's driver module and of the generated device
 # the line the module logs when its seat check or a node check says no, from the start of the line:
 # "nvidia-modeset: display <what> refused for uid <N>[ through DRM]: the seat ..." (<what> is lower case words, digits,

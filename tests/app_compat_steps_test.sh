@@ -20,7 +20,7 @@ exec sleep 30
 EOF
 cat > "$STUBS/Xorg-dies" <<'EOF'
 #!/bin/sh
-echo "(EE) no screens found" >> "$APPC_OUT/Xorg.log"
+echo "(EE) no screens found" >> "$APPC_XORG_LOG_DIR/Xorg.0.log"
 exit 1
 EOF
 chmod 755 "$STUBS"/*

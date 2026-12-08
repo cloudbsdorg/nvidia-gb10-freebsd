@@ -23,7 +23,7 @@ restore_console() {
 
 cell_user=
 
-run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
+run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES REFUSAL
 	_app=$1
 	_ident=$2
 	_kind=$3
@@ -31,6 +31,7 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	_cmd=$5
 	_progs=$6
 	_pkgs=$7
+	_refusal=${8:-$REFUSAL_DRIVER}
 	if [ $(($(date +%s) - run_start + timeout_s)) -gt "$budget_s" ]; then
 		emit "$_app" "$_ident" "$OUTCOME_MISSING" -1 0 0 "" "the total budget of $budget_s seconds is used: the cell was not started (a cell may take $timeout_s seconds)" "$CONSOLE_NONE"
 		return 0
@@ -65,7 +66,10 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	    XDG_RUNTIME_DIR=$_dir/run
 	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL
 	# a console session on the kit VT when there is one: a new session whose controlling terminal and standard input is that VT
-	if [ "$vt_in_use" = 1 ]; then set -- "$vt_session_bin" "$VT_DEV_DIR/$(vt_name "$kit_vt_window")"; else set --; fi
+	# a row whose refusal is a host rule runs its ungranted cell as a user who is not at the console: no session, no VT
+	_no_console=0
+	case $_refusal:$_ident in "$REFUSAL_HOST_PREFIX"*:"$IDENTITY_UNGRANTED") _no_console=1 ;; esac
+	if [ "$vt_in_use" = 1 ] && [ "$_no_console" = 0 ]; then set -- "$vt_session_bin" "$VT_DEV_DIR/$(vt_name "$kit_vt_window")"; else set --; fi
 	host_log_mark
 	_before=$(refusal_count) || _before=
 	_t0=$(date +%s)
@@ -89,6 +93,7 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	_sig=0
 	_detail=
 	signal_value=
+	_refused_by=$REFUSED_BY_NONE
 	if [ "$_rc" -eq "$STATUS_TIMED_OUT" ] || { [ "$_rc" -eq "$STATUS_KILLED" ] && [ "$_secs" -ge "$timeout_s" ]; }; then
 		_outcome=$OUTCOME_HANG
 		_detail="no answer within $timeout_s s: stopped"
@@ -116,7 +121,12 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 			_detail="harness-error: the refusal log could not be read (-L), so exit $_rc cannot be told from a refusal: $_last"
 		elif [ "$_after" -gt "$_before" ]; then
 			_outcome=$OUTCOME_REFUSED
+			_refused_by=$REFUSED_BY_DRIVER
 			_detail="the driver refused: $((_after - _before)) refusal line(s) in its log during the cell, exit $_rc: $_last"
+		elif case $_refusal:$_ident in "$REFUSAL_HOST_PREFIX"*:"$IDENTITY_UNGRANTED") grep -E -q -e "${_refusal#"$REFUSAL_HOST_PREFIX"}" "$_dir/output.txt" ;; *) false ;; esac; then
+			_outcome=$OUTCOME_REFUSED
+			_refused_by=$REFUSED_BY_HOST
+			_detail="the host refused by the rule of the row (the driver logged nothing), exit $_rc: $_last"
 		else
 			_outcome=$OUTCOME_ERROR
 			_detail="harness-error: exit $_rc and the driver logged no refusal: $_last"
@@ -134,5 +144,5 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 		fi
 	fi
 	restore_console
-	emit "$_app" "$_ident" "$_outcome" "$_rc" "$_sig" "$_secs" "$signal_value" "$_detail" "$console_state"
+	emit "$_app" "$_ident" "$_outcome" "$_rc" "$_sig" "$_secs" "$signal_value" "$_detail" "$console_state" "$_refused_by"
 }

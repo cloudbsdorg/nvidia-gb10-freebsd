@@ -79,25 +79,28 @@ xorg_dir_problem() { # DIR
 }
 
 preflight_check_xserver_wrapper() {
-	if [ ! -r "$XWRAPPER_CONFIG" ]; then
-		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG is not there" "$xserver_wrapper_fix"
-		return "$PREFLIGHT_FAILED"
-	fi
+	# the kit replicates the stock behaviour: the default rule of the wrapper (no line, or the default word), so a
+	# server started by a user at a physical console works and one started by anybody else is refused
 	_allowed=$(xwrapper_value "$XWRAPPER_CONFIG" allowed_users)
 	_rights=$(xwrapper_value "$XWRAPPER_CONFIG" needs_root_rights)
-	if [ "$_allowed" != "$XWRAPPER_ALLOWED_USERS" ]; then
+	case $_allowed in
+	'' | "$XWRAPPER_ALLOWED_DEFAULT") ;;
+	*)
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG does not set allowed_users = $XWRAPPER_ALLOWED_USERS (it says ${_allowed:-nothing})" \
+		    "$XWRAPPER_CONFIG says allowed_users = $_allowed: the kit replicates the default rule (users at a physical console), so the line has to go" \
 		    "$xserver_wrapper_fix"
 		return "$PREFLIGHT_FAILED"
-	fi
-	if [ "$_rights" != "$XWRAPPER_NEEDS_ROOT_RIGHTS" ]; then
+		;;
+	esac
+	case $_rights in
+	'' | "$XWRAPPER_RIGHTS_DEFAULT") ;;
+	*)
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
-		    "$XWRAPPER_CONFIG does not set needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS (it says ${_rights:-nothing})" \
+		    "$XWRAPPER_CONFIG says needs_root_rights = $_rights: the kit replicates the default (auto), so the line has to go" \
 		    "$xserver_wrapper_fix"
 		return "$PREFLIGHT_FAILED"
-	fi
+		;;
+	esac
 	# the runner places the generated configuration in this directory when it places at all: it must
 	# be there, owned by the runner, and not writable by group or others, because the setuid wrapper
 	# accepts only a path relative to the X server's search directory
@@ -110,10 +113,10 @@ preflight_check_xserver_wrapper() {
 			return "$PREFLIGHT_FAILED"
 		fi
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; $_xorg_dir is there and safe" "" "$xserver_wrapper_fix"
+		    "$XWRAPPER_CONFIG keeps the default rule; $_xorg_dir is there and safe" "" "$xserver_wrapper_fix"
 	elif [ "${hooks:-0}" = 1 ]; then
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; the configuration stays in the run directory (test hooks)" "" "$xserver_wrapper_fix"
+		    "$XWRAPPER_CONFIG keeps the default rule; the configuration stays in the run directory (test hooks)" "" "$xserver_wrapper_fix"
 	else
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
 		    "the X server runs with elevated privileges and accepts only a configuration under $XORG_CONFIG_BASE, which only root can write: run the kit as root" \

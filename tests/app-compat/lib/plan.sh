@@ -12,7 +12,7 @@ dry_run() {
 	_count=0
 	echo "app-compat plan (dry run, nothing is run): $matrix"
 	printf '%-18s %-26s %-30s %s\n' application packages programs "session/ungranted/root"
-	while IFS=$TAB read -r name pkgs progs _ex _cmd _kind _arg es eu er _note; do
+	while IFS=$TAB read -r name pkgs progs _ex _cmd _kind _arg es eu er _refusal _note; do
 		_count=$((_count + 1))
 		_ps=
 		for _p in $(echo "$pkgs" | tr , ' '); do

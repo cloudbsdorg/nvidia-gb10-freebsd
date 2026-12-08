@@ -208,9 +208,11 @@ whether the driver has the seat policy and whether nvidia-drm is loaded.
 The runner writes
 .Pa results.jsonl
 (one
-.Li app-compat-result/2
+.Li app-compat-result/3
+(with
+.Li refused_by )
 object per cell, described by
-.Pa schema/app-compat-result-2.schema.json ) ,
+.Pa schema/app-compat-result-3.schema.json ) ,
 .Pa summary.json
 and a directory per cell with the output of the program, and prints the table of
 .Nm summary.py .
@@ -219,7 +221,11 @@ and a directory per cell with the output of the program, and prints the table of
 .It Cm works
 Exit status 0 and the pass signal of the row.
 .It Cm refused
-A non-zero exit while the driver logged a refusal during the cell.
+A non-zero exit while the driver logged a refusal during the cell
+.Pq Li refused_by driver ,
+or, for a row that declares a host rule in its refusal column, a non-zero exit whose output matches the rule while the
+driver logged nothing
+.Pq Li refused_by host .
 .It Cm failed
 Not written by the runner any more; a failure that is not a proven refusal is a harness error.
 .It Cm nosignal
@@ -291,11 +297,12 @@ group; every row runs as that user.
 .It xserver-wrapper
 The X server wrapper, for the Xorg row:
 .Pa /usr/local/etc/X11/Xwrapper.config
-with
-.Cm allowed_users = anybody
-and
-.Cm needs_root_rights = auto ,
-so that a user that is not at the console may run the server.
+at its default, as on a stock system: no
+.Cm allowed_users
+and no
+.Cm needs_root_rights
+line.
+A user at a physical console may run the server (with elevated rights on FreeBSD) and nobody else.
 .El
 .Pp
 A row whose prerequisite is missing is not run: the run records no cell for it, and the reason, with
@@ -341,16 +348,21 @@ be run in a root shell):
 .Dl install -d -m 0755 '/usr/local/etc/X11/app-compat'
 .Dl chown "$(id -un)" '/usr/local/etc/X11/app-compat'
 .Dl chmod 0755 '/usr/local/etc/X11/app-compat'
-.Dl touch '/usr/local/etc/X11/Xwrapper.config'
-.Dl sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
-.Dl printf '%s\en' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+.Dl [ ! -e '/usr/local/etc/X11/Xwrapper.config' ] || sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
 .Dl # what holds the terminals: fuser /dev/ttyv*
 .Dl # a display manager X server that runs although its service is off holds one: service sddm onestop
 .Dl # or give the run a terminal nobody has open: -V ttyvN
 .Sh MATRIX
 The matrix is a tab separated file, one application per line:
-name, package, program, exercises, command, signal kind, signal argument, and the expected word for the
-session, ungranted and root identities.
+name, package, program, exercises, command, signal kind, signal argument, the expected word for the
+session, ungranted and root identities, the refusal and a note.
+The refusal is
+.Cm driver
+(the driver's log proves it) or
+.Cm host:
+and one anchored extended regular expression, the row's declared host rule, for example the wrapper's
+.Dq Only console users are allowed to run the X server .
+The ungranted cell of a row with a host rule runs as a user who is not at the console: no console session, no VT.
 The signal kinds are
 .Cm exit ,
 .Cm line
@@ -432,7 +444,7 @@ The words of the GPU driver under test and the name of the default.
 The step that finds the DRM node and the sway session step.
 .It Pa tests/app-compat/steps/with-xorg.sh , Pa tests/app-compat/steps/vt-return.sh
 The Xorg session step and the VT switch step.
-.It Pa schema/app-compat-result-2.schema.json , Pa schema/app-compat-summary-1.schema.json
+.It Pa schema/app-compat-result-3.schema.json , Pa schema/app-compat-summary-1.schema.json
 The result line and the summary.
 .It Pa tests/native-tools-testboot/make-be.sh
 Builds the test boot environment; with

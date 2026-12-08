@@ -234,7 +234,7 @@ run_phase() { # IDENTITY USER [ERROR-DETAIL]: every row as that identity; an err
 	_who=$1
 	cell_user=$2
 	_why=${3:-}
-	while IFS=$TAB read -r name pkgs progs _ex cmd kind arg es eu er _note; do
+	while IFS=$TAB read -r name pkgs progs _ex cmd kind arg es eu er refusal _note; do
 		row_wanted "$name" || continue
 		case " $preflight_blocked_rows " in *" $name "*) continue ;; esac
 		case $_who in
@@ -247,7 +247,7 @@ run_phase() { # IDENTITY USER [ERROR-DETAIL]: every row as that identity; an err
 		elif [ -n "$_why" ]; then
 			emit "$name" "$_who" "$OUTCOME_ERROR" -1 0 0 "" "$_why" "$CONSOLE_NONE"
 		else
-			run_cell "$name" "$_who" "$kind" "$arg" "$cmd" "$progs" "$pkgs"
+			run_cell "$name" "$_who" "$kind" "$arg" "$cmd" "$progs" "$pkgs" "$refusal"
 		fi
 	done << EOF
 $rows
