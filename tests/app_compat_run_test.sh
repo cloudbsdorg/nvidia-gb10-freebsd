@@ -569,9 +569,9 @@ if [ -n "$FK_XORG_SETUID" ]; then
 		echo "(EE) another log line" >> "$APPC_OUT/Xorg.log"
 		echo "(EE) a third log line" >> "$APPC_OUT/Xorg.log"
 		echo "(EE) a fourth log line" >> "$APPC_OUT/Xorg.log"
-		echo "Fatal server error:" >> "$APPC_OUT/Xorg.log"
-		echo "Invalid argument for -config - \"$conf\"" >> "$APPC_OUT/Xorg.log"
-		echo "	With elevated privileges -config must specify a relative path" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) Fatal server error:" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) Invalid argument for -config - \"$conf\"" >> "$APPC_OUT/Xorg.log"
+		echo "(EE) 	With elevated privileges -config must specify a relative path" >> "$APPC_OUT/Xorg.log"
 		exit 1
 		;;
 	esac
@@ -605,6 +605,11 @@ if tail -n 1 "$W/g3b.out" | grep -q 'With elevated privileges'; then
 	ok "g: the fatal message is the last line, so it is the detail of the harness error"
 else
 	bad "g: the fatal message is not the last line: $(tail -n 1 "$W/g3b.out")"
+fi
+if [ "$(grep -c 'With elevated privileges' "$W/g3b.out")" -eq 1 ] && ! grep -q '(EE)' "$W/g3b.out"; then
+	ok "g: the fatal message is printed once, and the (EE) lines are not repeated"
+else
+	bad "g: the fatal message is repeated or an (EE) line is printed beside it"
 fi
 env -u XDG_RUNTIME_DIR sh "$KIT/steps/with-sway.sh" true > "$W/g4.out" 2>&1
 expect_rc "g: with-sway.sh without a runtime directory exits 2" $? 2
@@ -669,8 +674,30 @@ APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX \
 	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5c.out" 2>&1
 expect_rc "g: with-sway.sh uses the socket sway created, not a decoy" $? 0
 expect_in "g: the command sees the compositor's socket" "$W/g5c.out" '^display=wayland-1$'
-expect_in "g: the command sees the compositor's runtime directory" "$W/g5c.out" "^runtime=$W/run-g/app-compat-sway$"
+expect_in "g: the command sees the compositor's runtime directory" "$W/g5c.out" "^runtime=$W/run-g/sway\.[A-Za-z0-9]+$"
 expect_in "g: the command connected to the compositor" "$W/g5c.out" '^connected$'
+# two concurrent steps sharing the parent runtime directory get distinct private directories
+mkdir -p "$W/run-g2" "$W/out-g1" "$W/out-g2"
+rm -f "$W/mark-concurrent.log"
+APPC_OUT=$W/out-g1 XDG_RUNTIME_DIR=$W/run-g2 APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark-concurrent.log \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" sh -c 'echo "$XDG_RUNTIME_DIR" >> "$FK_MARK"' > "$W/g5d1.out" 2>&1 &
+_p1=$!
+APPC_OUT=$W/out-g2 XDG_RUNTIME_DIR=$W/run-g2 APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark-concurrent.log \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" sh -c 'echo "$XDG_RUNTIME_DIR" >> "$FK_MARK"' > "$W/g5d2.out" 2>&1 &
+_p2=$!
+wait "$_p1"; _r1=$?
+wait "$_p2"; _r2=$?
+expect_rc "g: two concurrent steps both finish" "$((_r1 + _r2))" 0
+if [ "$(sort -u "$W/mark-concurrent.log" 2> /dev/null | wc -l | tr -d ' ')" -eq 2 ]; then
+	ok "g: two concurrent steps get distinct runtime directories"
+else
+	bad "g: the concurrent steps shared a runtime directory: $(sort -u "$W/mark-concurrent.log" 2> /dev/null | tr '\n' ';')"
+fi
+if ls "$W/run-g2"/sway.* > /dev/null 2>&1; then
+	bad "g: a concurrent step left its runtime directory behind"
+else
+	ok "g: both runtime directories are removed"
+fi
 unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
 # the DRM node of the NVIDIA card (the step finds it with the kernel's hw.dri sysctl and with
 # drm_info(1)): its own cases are in app_compat_host_prep_test.sh
@@ -689,6 +716,11 @@ cat > "$W/bin-v/swaylock" <<'EOF2'
 #!/bin/sh
 echo "swaylock $*" >> "$FK_MARK"
 [ -z "$FK_LOCK_FAIL" ] || { echo "swaylock: cannot lock" >&2; exit 1; }
+printf '\n' >&3
+trap 'echo "swaylock stopped" >> "$FK_MARK"; exit 0' TERM
+trap 'echo "swaylock unlocked" >> "$FK_MARK"; exit 0' USR1
+[ -z "$FK_PAM_FAIL" ] || echo "in _pam_exec(): pam_sm_setcred: pam_get_authtok(): authentication token not available" >&2
+while :; do sleep 1; done
 EOF2
 cat > "$W/bin-v/pkill" <<'EOF2'
 #!/bin/sh
@@ -701,8 +733,25 @@ APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-r
 expect_rc "g: vt-return.sh passes when both switches work and the capture is not black" $? 0
 expect_in "g: it says so" "$W/g10.out" '^vt-return-ok$'
 if [ "$(grep -c '^-s' "$W/mark.log")" -eq 2 ] && [ "$(grep '^-s' "$W/mark.log" | tr '\n' ' ')" = "-s 2 -s 1 " ]; then ok "g: it switched to VT 2 and back to VT 1, in that order"; else bad "g: switches: $(tr '\n' ' ' < "$W/mark.log")"; fi
-expect_in "g: it locked the session before the first switch, and took the lock off at the end" "$W/mark.log" '^swaylock '
-expect_in "g: the lock is taken off" "$W/mark.log" '^pkill '
+expect_in "g: it locked the session before the first switch" "$W/mark.log" '^swaylock '
+expect_in "g: the lock is taken off after the capture, by the unlock signal" "$W/mark.log" '^swaylock unlocked'
+if grep -q '^swaylock stopped' "$W/mark.log"; then bad "g: the locker was stopped, not unlocked"; else ok "g: the locker was not just stopped"; fi
+# a PAM stack that fails at setcred (no password in a non-interactive run) does not stop the step:
+# the lock is released by signal, PAM is never asked
+rm -f "$W/mark.log"
+FK_PAM_FAIL=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10pam.out" 2>&1 < /dev/null
+expect_rc "g: a PAM failure of the locker does not stop the step" $? 0
+expect_in "g: and the lock is released by signal" "$W/mark.log" '^swaylock unlocked'
+# seatd cannot set the VT mode for an ssh session: vidcontrol answers with that message on stderr, the switch itself works
+mkdir -p "$W/bin-seatd"
+cat > "$W/bin-seatd/vidcontrol" <<'EOF2'
+#!/bin/sh
+echo "$*" >> "$FK_MARK"
+echo "seatd: Could not set VT mode to enable/disable process switching: Operation not permitted" >&2
+EOF2
+chmod 755 "$W/bin-seatd/vidcontrol"
+APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-seatd:$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10seat.out" 2>&1 < /dev/null
+expect_rc "g: the seatd VT-mode refusal on stderr does not stop the step" $? 0
 rm -f "$W/mark.log"
 mv "$W/bin-v/swaylock" "$W/bin-v/swaylock.away"
 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10b.out" 2>&1 < /dev/null
@@ -712,9 +761,82 @@ if ! grep -q '^-s' "$W/mark.log" 2> /dev/null; then ok "g: no switch was made wi
 APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10c.out" 2>&1 < /dev/null
 expect_rc "g: with the lock not requested (APPC_LOCK=no) the step goes on without swaylock" $? 0
 mv "$W/bin-v/swaylock.away" "$W/bin-v/swaylock"
-FK_LOCK_FAIL=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10d.out" 2>&1 < /dev/null
+# a step limit that is not a positive integer is a harness error that names the variable, not a
+# refused switch or a missing capture
+for _bad in abc 0 -1; do
+	APPC_LOCK=no APPC_STEP_TIMEOUT_SECONDS=$_bad APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v \
+		PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10t.out" 2>&1 < /dev/null
+	expect_rc "g: a step limit of $_bad is a harness error" $? 3
+	expect_in "g: and names the variable" "$W/g10t.out" 'APPC_STEP_TIMEOUT_SECONDS must be a positive integer'
+	expect_not_in "g: and does not blame the switch" "$W/g10t.out" 'was refused'
+	expect_not_in "g: and does not blame the capture" "$W/g10t.out" 'no capture'
+done
+FK_LOCK_FAIL=1 APPC_STEP_TIMEOUT_SECONDS=2 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10d.out" 2>&1 < /dev/null
 expect_rc "g: vt-return.sh exits 3 when swaylock fails" $? 3
 expect_in "g: and says swaylock failed, as a harness error" "$W/g10d.out" '^harness-error: swaylock failed'
+# a locker that never signals readiness: no switch is made, and the step names the lock
+mkdir -p "$W/bin-noready"
+cat > "$W/bin-noready/swaylock" <<'EOF3'
+#!/bin/sh
+sleep 2
+exit 1
+EOF3
+chmod 755 "$W/bin-noready/swaylock"
+rm -f "$W/mark.log"
+APPC_STEP_TIMEOUT_SECONDS=3 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=yes \
+	PATH=$W/bin-noready:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10f.out" 2>&1 < /dev/null
+expect_rc "g: a locker that never signals readiness is a harness error" $? 3
+expect_in "g: and names the lock" "$W/g10f.out" '^harness-error: swaylock'
+expect_not_in "g: and does not report success" "$W/g10f.out" 'vt-return-ok'
+if ! grep -q '^-s' "$W/mark.log" 2> /dev/null; then ok "g: no switch was made without a lock"; else bad "g: a switch was made without a lock"; fi
+# a locker that signals readiness and then exits: the step must not report success
+mkdir -p "$W/bin-exitlock"
+cat > "$W/bin-exitlock/swaylock" <<'EOF3'
+#!/bin/sh
+printf '\n' >&3
+sleep 1
+exit 1
+EOF3
+chmod 755 "$W/bin-exitlock/swaylock"
+APPC_STEP_TIMEOUT_SECONDS=5 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=yes \
+	PATH=$W/bin-exitlock:$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10g.out" 2>&1 < /dev/null
+expect_rc "g: a locker that exits after readiness is a harness error" $? 3
+expect_in "g: and says the locker exited" "$W/g10g.out" '^harness-error: swaylock exited before the step finished'
+expect_not_in "g: and does not report success" "$W/g10g.out" 'vt-return-ok'
+# a leading zero is a valid positive number, not a rejected value
+for _ok in 01 0001; do
+	APPC_LOCK=no APPC_STEP_TIMEOUT_SECONDS=$_ok APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v \
+		PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10h.out" 2>&1 < /dev/null
+	expect_rc "g: a step limit of $_ok is accepted" $? 0
+	expect_in "g: and the step passes" "$W/g10h.out" '^vt-return-ok$'
+done
+# the output directory must belong to the runner, and must not be writable by group or others: a
+# privileged run must not write into a directory another user could have planted a symlink in
+mkdir -p "$W/bin-owner"
+cat > "$W/bin-owner/stat" <<'EOF3'
+#!/bin/sh
+[ "$1" = -f ] && [ "$2" = '%Su' ] && { echo other; exit 0; }
+exec /usr/bin/stat "$@"
+EOF3
+chmod 755 "$W/bin-owner/stat"
+APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v \
+	PATH=$W/bin-owner:$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10i.out" 2>&1 < /dev/null
+expect_rc "g: an output directory owned by another user is refused" $? 3
+expect_in "g: and names the owner" "$W/g10i.out" 'APPC_OUT is owned by other'
+mkdir -p "$W/out-ww"
+chmod 0777 "$W/out-ww"
+APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-ww \
+	PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10j.out" 2>&1 < /dev/null
+expect_rc "g: a world-writable output directory is refused" $? 3
+expect_in "g: and says it is writable by group or others" "$W/g10j.out" 'APPC_OUT is writable by group or others'
+chmod 0755 "$W/out-ww"
+# a pre-existing swaylock.log symlink is not followed: the log is a fresh mktemp file
+printf 'sentinel\n' > "$W/lock-sentinel"
+ln -sf "$W/lock-sentinel" "$W/out-v/swaylock.log"
+APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10k.out" 2>&1 < /dev/null
+expect_rc "g: a pre-existing log symlink does not stop the step" $? 0
+if [ "$(cat "$W/lock-sentinel")" = sentinel ]; then ok "g: the log symlink's target is unchanged"; else bad "g: the log symlink's target was written"; fi
+rm -f "$W/out-v/swaylock.log"
 FK_NO_SWITCH=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g11.out" 2>&1 < /dev/null
 expect_rc "g: vt-return.sh exits 1 when a switch is refused" $? 1
 expect_in "g: and says which" "$W/g11.out" 'the switch to VT 2 was refused'
@@ -736,6 +858,8 @@ for _ in range(100):
 		time.sleep(0.01)
 		continue
 	print("locked")
+	os.write(3, b"\n")
+	time.sleep(30)
 	sys.exit(0)
 print("Unable to connect to the compositor", file=sys.stderr)
 sys.exit(1)'
@@ -748,7 +872,7 @@ APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_DRM_NODE=/dev/dri/cardX XDG_RUNTIM
 	PATH=$W/bin-s2:$W/bin-v:$PATH sh "$KIT/steps/with-sway.sh" sh "$KIT/steps/vt-return.sh" > "$W/g10e.out" 2>&1
 expect_rc "g: vt-return.sh locks and returns when the compositor is reachable" $? 0
 expect_in "g: it says so" "$W/g10e.out" '^vt-return-ok$'
-expect_in "g: swaylock saw the compositor's socket and runtime directory" "$W/mark.log" "^swaylock display=wayland-1 runtime=$W/run-g/app-compat-sway$"
+expect_in "g: swaylock saw the compositor's socket and runtime directory" "$W/mark.log" "^swaylock display=wayland-1 runtime=$W/run-g/sway\.[A-Za-z0-9]+$"
 # the root case: the lock succeeds, the switch hangs. The step must end with a harness error that
 # names the step, not wait for the runner's cell timeout.
 mkdir -p "$W/bin-hang"
@@ -760,7 +884,9 @@ EOF3
 cat > "$W/bin-hang/swaylock" <<'EOF3'
 #!/bin/sh
 echo "swaylock $*" >> "$FK_MARK"
-exit 0
+printf '\n' >&3
+trap 'exit 0' TERM
+while :; do sleep 1; done
 EOF3
 chmod 755 "$W/bin-hang/vidcontrol" "$W/bin-hang/swaylock"
 rm -f "$W/mark.log"
@@ -842,6 +968,79 @@ XORG_BASE=$W/etc-x11
 mkdir -p "$XORG_BASE/app-compat"
 ( unset APPC_XORG_CONFIG_BASE; . "$KIT/xorg-config.sh"; printf '%s\n' "$XORG_CONFIG_BASE" ) > "$W/xorg-base"
 expect_in "i: the production X server search directory is /usr/local/etc/X11" "$W/xorg-base" '^/usr/local/etc/X11$'
+# the placement rule: a root runner places, a runner that names a placement base places, and a
+# runner that is neither keeps the step's absolute path (this suite runs as a normal user)
+if ( unset APPC_XORG_CONFIG_BASE; . "$KIT/xorg-config.sh"; xorg_config_placeable ); then
+	bad "i: a normal user with no placement base must not place"
+else
+	ok "i: a normal user with no placement base does not place"
+fi
+if ( APPC_XORG_CONFIG_BASE=$XORG_BASE; . "$KIT/xorg-config.sh"; xorg_config_placeable ); then
+	ok "i: a runner that names a placement base places"
+else
+	bad "i: a runner that names a placement base does not place"
+fi
+mkdir -p "$W/bin-id"
+printf '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n' > "$W/bin-id/id"
+chmod 755 "$W/bin-id/id"
+if ( APPC_XORG_CONFIG_BASE= PATH=$W/bin-id:$PATH; . "$KIT/xorg-config.sh"; xorg_config_placeable ); then
+	ok "i: a root runner places without a placement base"
+else
+	bad "i: a root runner does not place"
+fi
+# the file name is one path component: a row or an identity with a slash or a space cannot make a
+# directory or a second argument for the server
+( . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_config_relative 'a/b' 'x y' ) > "$W/xorg-rel"
+expect_in "i: the file name is one component, made safe" "$W/xorg-rel" '^app-compat/run1\.[A-Za-z0-9._-]+\.a_b\.x_y\.conf$'
+# two runs get different names: the run token is process-unique, so concurrent runs with the same
+# output basename do not overwrite or remove each other's file
+( . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token=one; xorg_config_relative app ident ) > "$W/rel-a"
+( . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token=two; xorg_config_relative app ident ) > "$W/rel-b"
+if cmp -s "$W/rel-a" "$W/rel-b"; then
+	bad "i: two runs with the same basename get the same file name"
+else
+	ok "i: two runs with the same basename get different file names"
+fi
+# the run token is sanitized too: a slash in an inherited value cannot add a path component
+( . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token='../../escape'; xorg_config_relative app ident ) > "$W/rel-esc"
+expect_in "i: the run token cannot add a path component" "$W/rel-esc" '^app-compat/run1\.[A-Za-z0-9._-]+\.app\.ident\.conf$'
+expect_not_in "i: and the name has no second slash" "$W/rel-esc" '^app-compat/[^/]*/'
+# a placement that fails says why, in the caller's shell (the reason is what the runner reports)
+XORG_MISSING=$W/missing-x11
+mkdir -p "$XORG_MISSING"
+( APPC_XORG_CONFIG_BASE=$XORG_MISSING; . "$KIT/xorg-config.sh"; xorg_config_prepare app ident; printf '%s\n' "$xorg_config_error" ) > "$W/xorg-prep-fail"
+expect_in "i: a missing kit directory names the directory it could not place into" "$W/xorg-prep-fail" "^the directory $XORG_MISSING/app-compat is not there$"
+# a predictable destination planted as a symlink is replaced, never followed: the sentinel is unchanged
+XORG_SENT=$W/xorg-sentinel
+printf 'sentinel\n' > "$XORG_SENT"
+( . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token=tok; xorg_config_relative app ident ) > "$W/xorg-rel2"
+_rel2=$(cat "$W/xorg-rel2")
+ln -sf "$XORG_SENT" "$XORG_BASE/$_rel2"
+( APPC_XORG_CONFIG_BASE=$XORG_BASE; . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token=tok; xorg_config_prepare app ident ) > "$W/xorg-prep-sym" 2>&1
+expect_rc "i: placement over a planted symlink succeeds" $? 0
+if [ "$(cat "$XORG_SENT")" = sentinel ]; then
+	ok "i: the sentinel the symlink pointed at is unchanged"
+else
+	bad "i: the sentinel the symlink pointed at was changed"
+fi
+if [ -f "$XORG_BASE/$_rel2" ] && [ ! -L "$XORG_BASE/$_rel2" ]; then
+	ok "i: the published file is a regular file, not the symlink"
+else
+	bad "i: the published file is not a regular file"
+fi
+rm -f "$XORG_BASE/$_rel2"
+# a failed chmod fails the placement and leaves neither the destination nor a temporary file
+mkdir -p "$W/bin-chmod"
+printf '#!/bin/sh\nexit 1\n' > "$W/bin-chmod/chmod"
+chmod 755 "$W/bin-chmod/chmod"
+( APPC_XORG_CONFIG_BASE=$XORG_BASE; PATH=$W/bin-chmod:$PATH; . "$KIT/xorg-config.sh"; xorg_run_id=run1; xorg_run_token=tok2; xorg_config_prepare app ident; _rc=$?; printf '%s\n' "$xorg_config_error"; exit "$_rc" ) > "$W/xorg-prep-chmod" 2>&1
+expect_rc "i: a failed chmod fails the placement" $? 1
+expect_in "i: and says the mode could not be set" "$W/xorg-prep-chmod" 'cannot set the mode'
+if ls "$XORG_BASE/app-compat"/.xorg-config.* > /dev/null 2>&1; then
+	bad "i: a failed placement left a temporary file"
+else
+	ok "i: a failed placement leaves no file"
+fi
 cp "$W/bin-xs/Xorg" "$STAGE/Xorg"
 { mrow xorg-row - Xorg 'sh "$APPC_DIR/steps/with-xorg.sh" true' line '^xorg-ready' works works works; } > "$W/xorg.tsv"
 rm -f "$W/xorg-conf" "$W/xorg-file" "$W/xorg-seen"
@@ -857,7 +1056,7 @@ expect_rc "i: a run whose Xorg row uses the placed config exits 0" "$(rc_of i)" 
 for who in session ungranted root; do
 	expect_outcome i xorg-row "$who" works
 done
-expect_in "i: Xorg was given the exact relative name" "$W/xorg-conf" '^app-compat/[A-Za-z0-9._-]+\.xorg-row\.[a-z]+\.conf$'
+expect_in "i: Xorg was given the exact relative name" "$W/xorg-conf" '^app-compat/[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\.xorg-row\.[a-z]+\.conf$'
 expect_in "i: the config file was there when Xorg started" "$W/xorg-file" '^yes$'
 # every cell found only its own file: a cleanup that ran only at the end of the run would leave the
 # previous cell's file, and the listing would then hold more than one
@@ -939,7 +1138,7 @@ if [ -d "$XORG_BASE/app-compat" ]; then
 else
 	bad "i: the kit's directory was removed with the config"
 fi
-# without the placement base (a test hook, or a runner that is not root) the step keeps its absolute
+# without a placement base a runner that is not root does not place, so the step keeps its absolute
 # path: the runner places nothing, so every identity, root included, writes its own file in its cell
 { mrow xorg-abs - Xorg 'sh "$APPC_DIR/steps/with-xorg.sh" true' line '^xorg-ready' works works works; } > "$W/xorg-abs.tsv"
 rm -f "$W/xorg-conf" "$W/xorg-file"

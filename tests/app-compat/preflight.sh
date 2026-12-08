@@ -14,10 +14,9 @@
 #   video-group     the user of the run is in the video group (every row runs as that user)
 #   xserver-wrapper the X server wrapper lets a user that is not at the console run the server
 #
-# Every row needs the DRM node and the video group; a row that starts a Wayland compositor
-# (steps/with-sway.sh, or a program named sway) needs the seat; a row that starts an X server
-# (steps/with-xorg.sh, or a program named Xorg) needs the wrapper.  The rows that cannot run are
-# named, and the reason says what to do about it.
+# Every row needs the DRM node and the video group; a row that names a Wayland compositor (sway) in
+# its program column needs the seat; a row that names an X server (Xorg) needs the wrapper.  The rows
+# that cannot run are named, and the reason says what to do about it.
 #
 # HERE is the kit directory; the caller sets it (run.sh does, and so does a test that sources this
 # file).
@@ -28,12 +27,15 @@ export LC_ALL
 
 HERE=${HERE:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
 TAB=${TAB:-$(printf '\t')}
+. "$HERE/xorg-config.sh"
 
 # ---- the named values ----------------------------------------------------------------------------
 # the state of a requirement
 PREFLIGHT_PRESENT=present
 PREFLIGHT_MISSING=missing
 PREFLIGHT_UNKNOWN=unknown
+# the status of a check that is not satisfied (the checks answer a status, not a state)
+PREFLIGHT_FAILED=1
 # the requirements of a run
 REQ_DRM_NODE=drm-node
 REQ_SEATD=seatd
@@ -47,9 +49,32 @@ XWRAPPER_NEEDS_ROOT_RIGHTS=auto
 SEATD_ENABLE_VAR=seatd_enable
 SEATD_SERVICE=seatd
 VIDEO_GROUP=video
-# the steps of the kit, and the requirement each one brings
-STEP_WAYLAND=with-sway.sh
-STEP_XSERVER=with-xorg.sh
+# the programs that bring a requirement: a row declares them in its program column
+WAYLAND_PROGRAM=sway
+WAYLAND_STEP=with-sway.sh
+XSERVER_PROGRAM=$XORG_CONFIG_PROGRAM
+
+# step_in_command COMMAND STEP: whether the command runs the step as a path ending in /steps/STEP.
+# A mention of the name in an argument (echo with-xorg.sh) is not the step.
+step_in_command() { # COMMAND STEP
+	_cmd=$1
+	_step=$2
+	set -- $_cmd
+	for _w in "$@"; do
+		_w=${_w#\"}
+		_w=${_w%\"}
+		_w=${_w#\'}
+		_w=${_w%\'}
+		case $_w in */steps/"$_step") return 0 ;; esac
+	done
+	return "$PREFLIGHT_FAILED"
+}
+
+# shell_quote TEXT: the text as one single-quoted word, so a path from the environment cannot end
+# the quotes of the printed recipe and add a command
+shell_quote() {
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
 
 # the commands an operator runs: they do not depend on what the host has
 drm_node_fix="kldload nvidia-drm"
@@ -57,10 +82,15 @@ seatd_fix="pkg install -y seatd
 sysrc $SEATD_ENABLE_VAR=YES
 service $SEATD_SERVICE start"
 video_group_fix="pw groupmod $VIDEO_GROUP -m USER"
-_wrapper_dir=$(dirname "$XWRAPPER_CONFIG")
-xserver_wrapper_fix="mkdir -p '$_wrapper_dir' && touch '$XWRAPPER_CONFIG'
-sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '$XWRAPPER_CONFIG'
-printf '%s\n' 'allowed_users = $XWRAPPER_ALLOWED_USERS' 'needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS' >> '$XWRAPPER_CONFIG'"
+_xorg_dir=$(xorg_config_dir)
+# install -d makes the directory when it is missing, chown and chmod fix one that is there with the
+# wrong owner or mode; "$(id -un)" is expanded when the operator pastes the line into a root shell
+xserver_wrapper_fix="install -d -m 0755 $(shell_quote "$_xorg_dir")
+chown \"\$(id -un)\" $(shell_quote "$_xorg_dir")
+chmod 0755 $(shell_quote "$_xorg_dir")
+touch $(shell_quote "$XWRAPPER_CONFIG")
+sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' $(shell_quote "$XWRAPPER_CONFIG")
+printf '%s\n' 'allowed_users = $XWRAPPER_ALLOWED_USERS' 'needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS' >> $(shell_quote "$XWRAPPER_CONFIG")"
 
 # ---- one requirement -----------------------------------------------------------------------------
 # Every requirement has a state, a detail (what the host has), a reason (why it is missing) and a
@@ -146,7 +176,7 @@ preflight_check_drm_node() { # NODE
 		preflight_set "$REQ_DRM_NODE" "$PREFLIGHT_MISSING" "" \
 		    "the DRM node $_node that the run was given is not on this host: omit -d to let the step find the node, or give the run the node it prints" \
 		    "$drm_node_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
 	if _found=$(sh "$HERE/steps/find-drm-node.sh" 2>&1); then
 		drm_node=$_found
@@ -154,7 +184,7 @@ preflight_check_drm_node() { # NODE
 		return 0
 	fi
 	preflight_set "$REQ_DRM_NODE" "$PREFLIGHT_MISSING" "" "$_found" "$drm_node_fix"
-	return 1
+	return "$PREFLIGHT_FAILED"
 }
 
 # The seat: seatd, enabled and running.  A Wayland compositor opens the seat through it.
@@ -165,7 +195,7 @@ preflight_check_seatd() {
 	*)
 		preflight_set "$REQ_SEATD" "$PREFLIGHT_MISSING" "" \
 		    "seatd is not enabled ($SEATD_ENABLE_VAR is ${_enabled:-not set})" "$seatd_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 		;;
 	esac
 	if service "$SEATD_SERVICE" status > /dev/null 2>&1; then
@@ -173,7 +203,7 @@ preflight_check_seatd() {
 		return 0
 	fi
 	preflight_set "$REQ_SEATD" "$PREFLIGHT_MISSING" "" "seatd is enabled but is not running" "$seatd_fix"
-	return 1
+	return "$PREFLIGHT_FAILED"
 }
 
 # The video group: the user of the run must be in it; every row runs as that user.
@@ -182,12 +212,12 @@ preflight_check_video_group() { # USER
 	if [ -z "$_user" ]; then
 		preflight_set "$REQ_VIDEO_GROUP" "$PREFLIGHT_UNKNOWN" "" \
 		    "the run has no user (-u), so the $VIDEO_GROUP group cannot be checked" "$video_group_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
 	if ! _groups=$(id -Gn "$_user" 2> /dev/null); then
 		preflight_set "$REQ_VIDEO_GROUP" "$PREFLIGHT_MISSING" "" \
 		    "the user $_user is not on this host" "$video_group_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
 	if printf '%s\n' "$_groups" | tr ' ' '\n' | grep -qx "$VIDEO_GROUP"; then
 		preflight_set "$REQ_VIDEO_GROUP" "$PREFLIGHT_PRESENT" \
@@ -197,7 +227,7 @@ preflight_check_video_group() { # USER
 	preflight_set "$REQ_VIDEO_GROUP" "$PREFLIGHT_MISSING" "" \
 	    "the user of the run ($_user) is not in the $VIDEO_GROUP group" \
 	    "$video_group_fix"
-	return 1
+	return "$PREFLIGHT_FAILED"
 }
 
 # The X server wrapper: it must let a user that is not at the console run the server.  The file is
@@ -224,11 +254,52 @@ xwrapper_value() { # FILE KEY
 	' "$1"
 }
 
+# xorg_dir_problem DIR: empty when the runner can safely place the generated configuration there,
+# else why not.  The directory must be owned by the runner (root for a run) and must not be writable
+# by group or others: another user who can write it could replace the file between the placement and
+# the server start, and the setuid wrapper would load a configuration that user chose.
+xorg_dir_problem() { # DIR
+	_dir=$1
+	xorg_config_base_ok || { echo "is not one of the X server's search directories (/usr/local/etc/X11, /etc/X11), and this is not a test run"; return 0; }
+	[ -d "$_dir" ] || { echo "is not there"; return 0; }
+	_owner=$(stat -f '%Su' "$_dir" 2> /dev/null)
+	_me=$(id -un 2> /dev/null)
+	if [ "$_owner" != "$_me" ]; then
+		echo "is owned by ${_owner:-another user}, not $_me"
+		return 0
+	fi
+	# the base and its ancestors must be trusted too: another user who can write one of them can
+	# rename the kit's directory after this check and replace it
+	_p=$XORG_CONFIG_BASE
+	while :; do
+		_powner=$(stat -f '%Su' "$_p" 2> /dev/null)
+		if [ "$_powner" != "$_me" ] && [ "$_powner" != root ]; then
+			echo "$_p is owned by ${_powner:-another user}, not $_me"
+			return 0
+		fi
+		if [ -n "$(find "$_p" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
+			echo "$_p is writable by group or others"
+			return 0
+		fi
+		[ "$_p" = / ] && break
+		_p=$(dirname "$_p")
+	done
+	if [ -n "$(find "$_dir" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null)" ]; then
+		echo "is writable by group or others, so another user could replace the generated configuration"
+		return 0
+	fi
+	if [ ! -w "$_dir" ] || [ ! -x "$_dir" ]; then
+		echo "is not writable and searchable by $_me"
+		return 0
+	fi
+	return 0
+}
+
 preflight_check_xserver_wrapper() {
 	if [ ! -r "$XWRAPPER_CONFIG" ]; then
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
 		    "$XWRAPPER_CONFIG is not there" "$xserver_wrapper_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
 	_allowed=$(xwrapper_value "$XWRAPPER_CONFIG" allowed_users)
 	_rights=$(xwrapper_value "$XWRAPPER_CONFIG" needs_root_rights)
@@ -236,16 +307,31 @@ preflight_check_xserver_wrapper() {
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
 		    "$XWRAPPER_CONFIG does not set allowed_users = $XWRAPPER_ALLOWED_USERS (it says ${_allowed:-nothing})" \
 		    "$xserver_wrapper_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
 	if [ "$_rights" != "$XWRAPPER_NEEDS_ROOT_RIGHTS" ]; then
 		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
 		    "$XWRAPPER_CONFIG does not set needs_root_rights = $XWRAPPER_NEEDS_ROOT_RIGHTS (it says ${_rights:-nothing})" \
 		    "$xserver_wrapper_fix"
-		return 1
+		return "$PREFLIGHT_FAILED"
 	fi
-	preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
-	    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS" "" "$xserver_wrapper_fix"
+	# the runner places the generated configuration in this directory when it places at all: it must
+	# be there, owned by the runner, and not writable by group or others, because the setuid wrapper
+	# accepts only a path relative to the X server's search directory
+	if xorg_config_placeable; then
+		_problem=$(xorg_dir_problem "$_xorg_dir")
+		if [ -n "$_problem" ]; then
+			preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_MISSING" "" \
+			    "$_xorg_dir $_problem (the generated X server configuration is placed there)" \
+			    "$xserver_wrapper_fix"
+			return "$PREFLIGHT_FAILED"
+		fi
+		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
+		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; $_xorg_dir is there and safe" "" "$xserver_wrapper_fix"
+	else
+		preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_PRESENT" \
+		    "$XWRAPPER_CONFIG allows $XWRAPPER_ALLOWED_USERS; the configuration stays in the run directory (no placement)" "" "$xserver_wrapper_fix"
+	fi
 	return 0
 }
 
@@ -291,19 +377,27 @@ preflight_rows_blocked() { # ROWS WANTED
 			esac
 		fi
 		_reason=
+		# a row that runs the step must declare the program the step needs, or its requirement is
+		# never checked (the program column is the declaration; a mention is not an invocation)
+		if step_in_command "$_cmd" "$XORG_CONFIG_STEP"; then
+			case ",$_progs," in
+			*",$XSERVER_PROGRAM,"*) ;;
+			*) _reason="the row runs $XORG_CONFIG_STEP but does not declare $XSERVER_PROGRAM in its program column" ;;
+			esac
+		fi
+		if step_in_command "$_cmd" "$WAYLAND_STEP"; then
+			case ",$_progs," in
+			*",$WAYLAND_PROGRAM,"*) ;;
+			*) _reason="${_reason:+$_reason; }the row runs $WAYLAND_STEP but does not declare $WAYLAND_PROGRAM in its program column" ;;
+			esac
+		fi
 		for _req in $PREFLIGHT_REQUIREMENTS; do
 			case $_req in
 			"$REQ_SEATD")
-				case "$_cmd" in
-				*"$STEP_WAYLAND"*) ;;
-				*) case ",$_progs," in *",sway,"*) ;; *) continue ;; esac ;;
-				esac
+				case ",$_progs," in *",$WAYLAND_PROGRAM,"*) ;; *) continue ;; esac
 				;;
 			"$REQ_XSERVER_WRAPPER")
-				case "$_cmd" in
-				*"$STEP_XSERVER"*) ;;
-				*) case ",$_progs," in *",Xorg,"*) ;; *) continue ;; esac ;;
-				esac
+				case ",$_progs," in *",$XSERVER_PROGRAM,"*) ;; *) continue ;; esac
 				;;
 			esac
 			[ "$(preflight_state "$_req")" = "$PREFLIGHT_MISSING" ] || continue
