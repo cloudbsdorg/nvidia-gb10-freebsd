@@ -652,7 +652,7 @@ else bad "pipe path (rc $rc/$rcj): $(tail -n 3 "$S/pipe.out" | tr '\n' ' ')"; fi
 # Exercise the real transaction functions with command stubs for failures which
 # cannot be induced portably as a normal user.  No installer or reboot runs here.
 awk '/^txn_backup\(\) \{/{copy=1} /^install_stage\(\) \{/{copy=0} copy' \
-    "$repo/scripts/make.sh" > "$S/txn-functions.sh"
+    "$repo/scripts/make/transaction.sh" > "$S/txn-functions.sh"
 cat > "$S/txn-test-lib.sh" <<'XEOF'
 . "$S/txn-functions.sh"
 note() { printf 'make.sh: %s\n' "$*"; }
@@ -1184,11 +1184,14 @@ fn_extract() {
 	done
 }
 fn_extract "$repo/scripts/lib.sh" test_hook > "$S/hook-fns.sh"
-fn_extract "$repo/scripts/make.sh" mk_hook esc_bytes json_str blk_esc blk_unesc \
-    tool_table pkgs_needed pkgs_needed_list sh_quote >> "$S/hook-fns.sh"
+fn_extract "$repo/scripts/make/common.sh" mk_hook tool_table pkgs_needed \
+    pkgs_needed_list >> "$S/hook-fns.sh"
+fn_extract "$repo/scripts/make/preflight.sh" esc_bytes json_str >> "$S/hook-fns.sh"
+fn_extract "$repo/scripts/make/stage.sh" blk_esc blk_unesc >> "$S/hook-fns.sh"
+fn_extract "$repo/scripts/make/transaction.sh" sh_quote >> "$S/hook-fns.sh"
 for _fn in test_hook mk_hook esc_bytes json_str blk_esc blk_unesc tool_table pkgs_needed pkgs_needed_list sh_quote; do
 	( . "$S/hook-fns.sh"; command -v "$_fn" > /dev/null ) \
-	    || bad "the function $_fn is missing from make.sh or lib.sh"
+	    || bad "the function $_fn is missing from the make steps or lib.sh"
 done
 
 # A test hook never takes effect for root, nor while installing without a
@@ -1223,7 +1226,7 @@ else
 	bad "test hook gate: root=[$_h1] nodest=[$_h2] user=[$_h3] nohooks=[$_h4] notinstalling=[$_h5]"
 fi
 sed -n '/^# Test hooks\./,/^# Exit status/p' "$repo/scripts/make.sh" > "$S/hook-doc.txt"
-_undoc=$(for _hk in $(grep -o 'GB10_TEST_[A-Z_]*' "$repo/scripts/make.sh" | sort -u); do
+_undoc=$(for _hk in $(cat "$repo/scripts/make.sh" "$repo"/scripts/make/*.sh | grep -o 'GB10_TEST_[A-Z_]*' | sort -u); do
 	grep -q "$_hk" "$S/hook-doc.txt" || printf '%s ' "$_hk"
 done)
 if [ -z "$_undoc" ] && [ -s "$S/hook-doc.txt" ]; then
@@ -1409,8 +1412,8 @@ else
 fi
 
 # The transaction trap is set before its private directory exists.
-_trap=$(grep -n 'trap txn_exit' "$repo/scripts/make.sh" | head -n 1 | cut -d: -f1)
-_mk=$(grep -n 'mktemp -d "\$_d\$STATEDIR' "$repo/scripts/make.sh" | head -n 1 | cut -d: -f1)
+_trap=$(grep -n 'trap txn_exit' "$repo/scripts/make/transaction.sh" | head -n 1 | cut -d: -f1)
+_mk=$(grep -n 'mktemp -d "\$_d\$STATEDIR' "$repo/scripts/make/transaction.sh" | head -n 1 | cut -d: -f1)
 if [ -n "$_trap" ] && [ -n "$_mk" ] && [ "$_trap" -lt "$_mk" ]; then
 	ok "the rollback trap is set before the private directory is made"
 else
@@ -1490,7 +1493,7 @@ assert len(row) == 1, row
 prow = [s for s in samples if s.get("fixture") == "tests/fixtures/make-install-progress.jsonl"]
 assert len(prow) == 1 and prow[0]["schema"] == "schema/make-install-2.schema.json", prow
 # The driver emits the version of the schema: one constant, one contract.
-_mk = open(os.path.join(repo, "scripts/make.sh")).read()
+_mk = open(os.path.join(repo, "scripts/make/install.sh")).read()
 _mv = re.search(r"^install_schema_version=(\S+)$", _mk, re.M)
 assert _mv, "make.sh has no install_schema_version"
 assert _mv.group(1) == schema["version"], (_mv.group(1), schema["version"])
@@ -1640,17 +1643,17 @@ fi
 # architecture table's own parser (arch_floor_table) reads the hexadecimal
 # constants of the header, and that is a different program with a different
 # job.  The rule that program has is checked below.
-_dec=$(sed -n '/^esc_bytes() {/,/^}/p' "$repo/scripts/make.sh")
-if [ "$(grep -c 'od -An -v -tx1' "$repo/scripts/make.sh")" = 1 ] \
-    && [ "$(grep -c '^esc_bytes() {' "$repo/scripts/make.sh")" = 1 ] \
+_dec=$(sed -n '/^esc_bytes() {/,/^}/p' "$repo/scripts/make/preflight.sh")
+if [ "$(grep -c 'od -An -v -tx1' "$repo/scripts/make/preflight.sh")" = 1 ] \
+    && [ "$(grep -c '^esc_bytes() {' "$repo/scripts/make/preflight.sh")" = 1 ] \
     && [ "$(printf '%s\n' "$_dec" | grep -c 'index("0123456789abcdef"')" = 1 ] \
     && [ "$(printf '%s\n' "$_dec" | grep -c 'function hv')" = 1 ] \
-    && [ "$(grep -c '^blk_esc() {' "$repo/scripts/make.sh")" = 1 ] \
-    && [ "$(grep -c '^blk_unesc() {' "$repo/scripts/make.sh")" = 1 ] \
-    && [ "$(grep -c '^json_str() {' "$repo/scripts/make.sh")" = 1 ] \
-    && sed -n '/^blk_esc() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes blk' \
-    && sed -n '/^blk_unesc() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes unblk' \
-    && sed -n '/^json_str() {/,/^}/p' "$repo/scripts/make.sh" | grep -q 'esc_bytes json'; then
+    && [ "$(grep -c '^blk_esc() {' "$repo/scripts/make/stage.sh")" = 1 ] \
+    && [ "$(grep -c '^blk_unesc() {' "$repo/scripts/make/stage.sh")" = 1 ] \
+    && [ "$(grep -c '^json_str() {' "$repo/scripts/make/preflight.sh")" = 1 ] \
+    && sed -n '/^blk_esc() {/,/^}/p' "$repo/scripts/make/stage.sh" | grep -q 'esc_bytes blk' \
+    && sed -n '/^blk_unesc() {/,/^}/p' "$repo/scripts/make/stage.sh" | grep -q 'esc_bytes unblk' \
+    && sed -n '/^json_str() {/,/^}/p' "$repo/scripts/make/preflight.sh" | grep -q 'esc_bytes json'; then
 	ok "the byte decoder and the escape table are written once"
 else
 	bad "make.sh has more than one byte decoder"
@@ -1661,7 +1664,7 @@ fi
 # is 0x1a (26); a parser that reads every digit from b to f as ten reads the
 # GB20x row as 0x1a, the value of the GB10x row, and the two chip families
 # stop telling themselves apart.
-fn_extract "$repo/scripts/make.sh" arch_floor_header arch_floor_table > "$S/arch-fns.sh"
+fn_extract "$repo/scripts/make/archfloor.sh" arch_floor_header arch_floor_table > "$S/arch-fns.sh"
 _at=$(. "$S/arch-fns.sh"; repo="$repo"; arch_floor_table 2>/dev/null)
 _gb10=$(printf '%s\n' "$_at" | awk '$1 == "arch" && $3 == "GB10x" { print $2; exit }')
 _gb20=$(printf '%s\n' "$_at" | awk '$1 == "arch" && $3 == "GB20x" { print $2; exit }')
@@ -1734,7 +1737,7 @@ fi
 # The summary is called here with a stubbed root method, so the live system is
 # never touched: a live install would load a module.  The functions come from
 # make.sh by name; a missing one fails loudly below.
-fn_extract "$repo/scripts/make.sh" install_summary install_next_list install_next_steps \
+fn_extract "$repo/scripts/make/install.sh" install_summary install_next_list install_next_steps \
     install_next_note install_next_root_note install_next_staged_note install_next_notes \
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
     install_next_add install_next_render install_next_parse install_resume_command \
@@ -1744,7 +1747,7 @@ for _fn in install_summary install_next_list install_next_steps install_next_not
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
     install_next_add install_next_render install_next_parse install_resume_command; do
 	( . "$S/hook-fns.sh"; command -v "$_fn" > /dev/null ) \
-	    || bad "the function $_fn is missing from make.sh"
+	    || bad "the function $_fn is missing from the make steps"
 done
 # summary ROOT-METHOD JSON [DESTDIR] [PREFIX]: the summary of an installed
 # live install, with ROOT-METHOD as the way this user becomes root.
@@ -1756,7 +1759,7 @@ summary() {
 		DESTDIR=${3:-}
 		PREFIX=${4:-/usr/local}
 		# the version the driver emits, read from the driver itself
-		install_schema_version=$(sed -n 's/^install_schema_version=//p' "$repo/scripts/make.sh")
+		install_schema_version=$(sed -n 's/^install_schema_version=//p' "$repo/scripts/make/install.sh")
 		install_records='/boot/modules/nvidia.ko|555
 '
 		install_blockers=
@@ -1884,8 +1887,8 @@ else
 fi
 # The note and the steps come from one list: the note names the steps it
 # replaces instead of counting them.
-if grep -q 'install_next_load=' "$repo/scripts/make.sh" \
-    && ! grep -q 'the first two next steps' "$repo/scripts/make.sh"; then
+if grep -q 'install_next_load=' "$repo/scripts/make/install.sh" \
+    && ! grep -q 'the first two next steps' "$repo/scripts/make/install.sh"; then
 	ok "the boot-load note names the steps it replaces, it does not count them"
 else
 	bad "the boot-load note still counts the steps"
@@ -2036,7 +2039,7 @@ else
 fi
 # The indexes come from the records the commands come from: a copy of the
 # generator with one step before the privileged ones moves them.
-cp "$repo/scripts/make.sh" "$S/make-extra-step.sh"
+cp "$repo/scripts/make/install.sh" "$S/make-extra-step.sh"
 sed "s|^\tinstall_next_add 'the firmware setting'|\tinstall_next_add 'a first check' 'true' '' ''\n&|" \
     "$S/make-extra-step.sh" > "$S/make-extra-step.patched.sh"
 fn_extract "$S/make-extra-step.patched.sh" install_next_list install_next_add install_next_render install_next_parse \
@@ -2119,7 +2122,7 @@ else bad "the blocked summary: $(head -c 200 "$S/blocked-live.json")"; fi
 # next steps of an install that did.
 # The functions come from make.sh by name, into a file of their own: the
 # summary is what the driver emits, not what a patched copy of it emits.
-fn_extract "$repo/scripts/make.sh" install_summary install_next_list install_next_steps \
+fn_extract "$repo/scripts/make/install.sh" install_summary install_next_list install_next_steps \
     install_next_note install_next_root_note install_next_staged_note install_next_notes \
     install_root_method install_nvrm_command install_schema_fields root_cmd su_quote \
     install_next_add install_next_render install_next_parse install_resume_command \
@@ -2134,7 +2137,7 @@ summary_outcome() {
 		DESTDIR=${4:-}
 		PREFIX=${5:-/usr/local}
 		# the version the driver emits, read from the driver itself
-		install_schema_version=$(sed -n 's/^install_schema_version=//p' "$repo/scripts/make.sh")
+		install_schema_version=$(sed -n 's/^install_schema_version=//p' "$repo/scripts/make/install.sh")
 		install_records='/boot/modules/nvidia.ko|555
 '
 		install_blockers='licence|the NVIDIA driver licence is not accepted|make install ACCEPT_NVIDIA_LICENSE=1

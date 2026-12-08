@@ -550,7 +550,7 @@ readme_install_ok "$TMPD/readme_nosysrc.md" || _rc=$?
 [ "$_rc" = 2 ] && [ "$README_MISSING" = 'sysrc linux_enable=YES' ] && pass "plant (j): a README without the linux_enable command is refused and names it" || fail "plant (j): linux_enable command removed: rc $_rc missing [$README_MISSING]"
 # make install installs the providers and the rc script: the install-e2e manifest lists them and scripts/make.sh
 # builds and installs them (module_table, the install loop, the rc.d install line)
-install_covers() {	# install_covers <manifest> <make.sh>: 0 ok, 1 names what is missing
+install_covers() {	# install_covers <manifest> <make text>: 0 ok, 1 names what is missing
 	for _p in /boot/modules/nvidia_linux.ko /boot/modules/nvidia_modeset_linux.ko /usr/local/etc/rc.d/nvidia_linux; do
 		grep -q -e "^$_p " "$1" || { INSTALL_MISSING="manifest $_p"; return 1; }
 	done
@@ -559,11 +559,14 @@ install_covers() {	# install_covers <manifest> <make.sh>: 0 ok, 1 names what is 
 	done
 	return 0
 }
-if install_covers "$REPO/tests/install-e2e/expected.manifest" "$REPO/scripts/make.sh"; then pass "(j) make install installs nvidia_linux.ko, nvidia_modeset_linux.ko and rc.d/nvidia_linux"; else fail "(j) make install does not cover the providers: $INSTALL_MISSING"; fi
+# The modules are named by build.sh and the rc script by stage.sh: one text of
+# the steps that install them, so a plant can take one name away.
+cat "$REPO/scripts/make/build.sh" "$REPO/scripts/make/stage.sh" > "$TMPD/make_text"
+if install_covers "$REPO/tests/install-e2e/expected.manifest" "$TMPD/make_text"; then pass "(j) make install installs nvidia_linux.ko, nvidia_modeset_linux.ko and rc.d/nvidia_linux"; else fail "(j) make install does not cover the providers: $INSTALL_MISSING"; fi
 grep -v 'rc.d/nvidia_linux ' "$REPO/tests/install-e2e/expected.manifest" > "$TMPD/manifest_norc"
-install_covers "$TMPD/manifest_norc" "$REPO/scripts/make.sh" && fail "plant (j): a manifest without the rc script was accepted" || pass "plant (j): a manifest without the rc script is refused"
-grep -v 'nvidia_modeset_linux' "$REPO/scripts/make.sh" > "$TMPD/make_nomodeset"
-install_covers "$REPO/tests/install-e2e/expected.manifest" "$TMPD/make_nomodeset" && fail "plant (j): a make.sh without the modeset provider was accepted" || pass "plant (j): a make.sh without the modeset provider is refused"
+install_covers "$TMPD/manifest_norc" "$TMPD/make_text" && fail "plant (j): a manifest without the rc script was accepted" || pass "plant (j): a manifest without the rc script is refused"
+grep -v 'nvidia_modeset_linux' "$TMPD/make_text" > "$TMPD/make_nomodeset"
+install_covers "$REPO/tests/install-e2e/expected.manifest" "$TMPD/make_nomodeset" && fail "plant (j): a make text without the modeset provider was accepted" || pass "plant (j): a make text without the modeset provider is refused"
 # one plant per accepted kldload form (and per refused one), in an otherwise complete Installation section
 frag() {	# frag <kldload line for nvidia_linux> > file
 	printf '## Install\n```sh\n# as root:\n%s\nkldload nvidia_modeset_linux\nsysrc linux_enable=YES\nsysrc nvidia_linux_mode=AUTO\n```\n## Next\n' "$1"

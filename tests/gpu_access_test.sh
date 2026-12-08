@@ -453,7 +453,7 @@ skips_of() {	# skips_of <make.sh>: the names on test_skips, one a line
 skip_listed() {	# skip_listed <list file> <test name>
 	grep -qx "$2" "$1"
 }
-skips_of "$REPO/scripts/make.sh" > "$T/skips"
+skips_of "$REPO/scripts/make/test.sh" > "$T/skips"
 for _t in gpu_access_test gpu_access_racct_test; do
 	if grep -Eq '^[[:space:]]*exit 77' "$TESTSDIR/$_t.sh"; then
 		if skip_listed "$T/skips" "$_t"; then

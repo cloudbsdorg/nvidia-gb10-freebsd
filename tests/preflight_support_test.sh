@@ -563,6 +563,7 @@ for _e in "$REPO"/*; do
 	esac
 done
 cp "$REPO"/scripts/* "$MAL/scripts/" 2>/dev/null
+cp -R "$REPO/scripts/make" "$MAL/scripts/make"
 sed -e 's/^\(#define NV_ARCH_FLOOR_MIN_ARCHITECTURE[ \t]*\)0x17/\10x017/' \
     "$REPO/driver/core/archfloor/nv_arch_floor.h" > "$MAL/driver/core/archfloor/nv_arch_floor.h"
 if ! cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" "$MAL/driver/core/archfloor/nv_arch_floor.h"; then
@@ -588,7 +589,7 @@ PYEOF
 fi
 
 # --- plants: mutated copies of make.sh and the header ---
-# plant NAME FILE SED: FILE is scripts/make.sh or driver/core/archfloor/nv_arch_floor.h
+# plant NAME FILE SED: FILE is scripts/make/archfloor.sh or driver/core/archfloor/nv_arch_floor.h
 plant() {
 	_name=$1
 	_file=$2
@@ -604,6 +605,7 @@ plant() {
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
+	cp -R "$REPO/scripts/make" "$_pd/scripts/make"
 	cp "$REPO/driver/core/archfloor/nv_arch_floor.h" "$_pd/driver/core/archfloor/"
 	sed -e "$_expr" "$REPO/$_file" > "$_pd/$_file"
 	if cmp -s "$REPO/$_file" "$_pd/$_file"; then
@@ -630,20 +632,20 @@ plant floor-0x017 driver/core/archfloor/nv_arch_floor.h \
 plant row-gb-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x1[ab], /d'
 plant row-ad10x-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x19, /d'
 plant firmware-row-dropped driver/core/archfloor/nv_arch_floor.h '/^	ROW(0x17, 0x0, "GA100"/d'
-plant floor-exclusive scripts/make.sh 's/if (best < floor) {/if (best <= floor) {/'
-plant firmware-machine-inverted scripts/make.sh \
+plant floor-exclusive scripts/make/archfloor.sh 's/if (best < floor) {/if (best <= floor) {/'
+plant firmware-machine-inverted scripts/make/archfloor.sh \
 	's/&& !machine_in(fwmach\[j\], machine)/\&\& machine_in(fwmach[j], machine)/'
-plant firmware-chip-exact scripts/make.sh \
+plant firmware-chip-exact scripts/make/archfloor.sh \
 	's/if (substr(c, 1, length(row)) != row) return 0/if (c != row) return 0/'
-plant prefix-two-letters scripts/make.sh 's/p = substr(chip, 1, 4)/p = substr(chip, 1, 2)/'
-plant kernel-ignored scripts/make.sh 's/\*) _k_on=1 ;;/*) _k_on=0 ;;/'
-plant attached-prefix-match scripts/make.sh 's/\$2 == v { print "yes"; exit }/index($2, v) == 1 { print "yes"; exit }/'
-plant location-not-after-at scripts/make.sh 's#@/, "", s#X/, "", s#'
-plant refused-ignored scripts/make.sh 's/\$1 == loc \&\& NF >= 5 {/$1 == loc \&\& NF >= 99 {/'
-plant kernel-state-unvalidated scripts/make.sh \
+plant prefix-two-letters scripts/make/archfloor.sh 's/p = substr(chip, 1, 4)/p = substr(chip, 1, 2)/'
+plant kernel-ignored scripts/make/archfloor.sh 's/\*) _k_on=1 ;;/*) _k_on=0 ;;/'
+plant attached-prefix-match scripts/make/archfloor.sh 's/\$2 == v { print "yes"; exit }/index($2, v) == 1 { print "yes"; exit }/'
+plant location-not-after-at scripts/make/archfloor.sh 's#@/, "", s#X/, "", s#'
+plant refused-ignored scripts/make/archfloor.sh 's/\$1 == loc \&\& NF >= 5 {/$1 == loc \&\& NF >= 99 {/'
+plant kernel-state-unvalidated scripts/make/archfloor.sh \
 	's/below-floor|no-firmware|unknown|not-responding|unreadable)/below-floor|no-firmware|unknown|not-responding|unreadable|bogus)/'
-plant chip-first-device scripts/make.sh 's/inblk = (\$1 == sel); next/inblk = 1; next/'
-plant arch-name-dropped scripts/make.sh 's/_parch=\${_parch%%|\*}/_parch=/'
+plant chip-first-device scripts/make/archfloor.sh 's/inblk = (\$1 == sel); next/inblk = 1; next/'
+plant arch-name-dropped scripts/make/archfloor.sh 's/_parch=\${_parch%%|\*}/_parch=/'
 
 # --- a table the reader did not understand fails the read ---
 # A row that is not indented, a row with a space after the macro name and a
@@ -666,6 +668,7 @@ plant_malformed() {
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
+	cp -R "$REPO/scripts/make" "$_pd/scripts/make"
 	sed -e "$_expr" "$REPO/driver/core/archfloor/nv_arch_floor.h" \
 	    > "$_pd/driver/core/archfloor/nv_arch_floor.h"
 	if cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" \
@@ -705,6 +708,7 @@ plant_harmless() {
 		esac
 	done
 	cp "$REPO"/scripts/* "$_pd/scripts/" 2>/dev/null
+	cp -R "$REPO/scripts/make" "$_pd/scripts/make"
 	sed -e "$_expr" "$REPO/driver/core/archfloor/nv_arch_floor.h" \
 	    > "$_pd/driver/core/archfloor/nv_arch_floor.h"
 	if cmp -s "$REPO/driver/core/archfloor/nv_arch_floor.h" \

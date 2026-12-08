@@ -204,7 +204,7 @@ for _v in YES ASSUME_YES ACCEPT_NVIDIA_LICENSE ACCEPT_ALL_LICENSES; do
 done
 
 # (x) local work is tested by default; E2E_REF overrides the checkout HEAD
-_e2e=$(sed -n '/^do_test_install() {/,/^}/p' "$repo/scripts/make.sh")
+_e2e=$(sed -n '/^do_test_install() {/,/^}/p' "$repo/scripts/make/test-install.sh")
 if printf '%s\n' "$_e2e" | grep -qF '_ref=${MK_E2E_REF:-}' \
     && printf '%s\n' "$_e2e" | grep -qF '[ -n "$_ref" ] || _ref=$(git -C "$repo" rev-parse HEAD)' \
     && printf '%s\n' "$_e2e" | grep -qF 'set -- "$@" --ref "$_ref"' \
@@ -845,7 +845,8 @@ fn_extract() {
 # reads the artifact and the build's own record of what linked it: the
 # host's linker is not evidence about one file, so a module with no
 # linker identity of its own has to be one the build recorded.
-fn_extract "$repo/scripts/make.sh" die lld_fix lld_linker lld_record lld_check > "$S/lld-fns.sh"
+fn_extract "$repo/scripts/make/common.sh" die > "$S/lld-fns.sh"
+fn_extract "$repo/scripts/make/build.sh" lld_fix lld_linker lld_record lld_check >> "$S/lld-fns.sh"
 for _fn in die lld_fix lld_linker lld_record lld_check; do
 	( . "$S/lld-fns.sh"; command -v "$_fn" > /dev/null ) \
 	    || bad "the function $_fn is missing from make.sh"
@@ -972,8 +973,8 @@ else
 	# drm-kmod make runs of make.sh, build-shim.sh and build-firmware.sh pass
 	# LD= as a command-line variable, which a Makefile default cannot
 	# replace (build-shim_test.sh drives that one).
-	_mk_drm=$(grep -c 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh")
-	_ld_drm=$(grep -A1 'make -C "\$DRMKMODDIR"' "$repo/scripts/make.sh" |
+	_mk_drm=$(grep -c 'make -C "\$DRMKMODDIR"' "$repo/scripts/make/build.sh")
+	_ld_drm=$(grep -A1 'make -C "\$DRMKMODDIR"' "$repo/scripts/make/build.sh" |
 	    grep -c 'LD="\$lld_linker_path"')
 	if [ "$_mk_drm" -ge 1 ] && [ "$_ld_drm" -eq "$_mk_drm" ]; then
 		ok "every drm-kmod make run of make.sh passes the pinned linker explicitly ($_mk_drm)"
@@ -982,7 +983,8 @@ else
 	fi
 	# with no pinned linker build_drm stops before it runs make, and with one
 	# it passes it
-	fn_extract "$repo/scripts/make.sh" die build_drm > "$S/drm-fns.sh"
+	fn_extract "$repo/scripts/make/common.sh" die > "$S/drm-fns.sh"
+	fn_extract "$repo/scripts/make/build.sh" build_drm >> "$S/drm-fns.sh"
 	_bd=$( . "$S/drm-fns.sh"; drm_wanted() { return 0; }
 	    drm_buildable() { return 0; }
 	    note() { :; }
@@ -1055,6 +1057,7 @@ fi
 FK=$S/fake-repo
 mkdir -p "$FK/scripts" "$FK/tests" "$FK/driver/platform/nvidia/gb10"
 cp "$repo/scripts/make.sh" "$repo/scripts/lib.sh" "$FK/scripts/"
+cp -R "$repo/scripts/make" "$FK/scripts/make"
 cp "$repo/SOURCES" "$FK/SOURCES"
 cp "$repo/driver/platform/nvidia/gb10/platform.sh" "$FK/driver/platform/nvidia/gb10/"
 
@@ -1106,7 +1109,7 @@ fi
 # The manual build names the file the build's record is kept in: it is the
 # one fact of the LLD gate a reader needs to find, and the script writes it
 # (the wording around it is the writer's, not pinned here).
-if grep -q 'lld-provenance' "$repo/scripts/make.sh" &&
+if cat "$repo/scripts/make.sh" "$repo"/scripts/make/*.sh | grep -q 'lld-provenance' &&
     grep -q 'lld-provenance' "$repo/docs/MANUAL-BUILD.md"; then
 	ok "the manual build names the file of the build's record, the one make.sh writes"
 else

@@ -54,7 +54,7 @@ printf 'ok   scanner output on a single file keeps file:line prefixes\n'
 
 # Real tree: README, docs/*.md, man/*, scripts/*.
 set --
-for f in "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/man/* "$ROOT"/scripts/*; do
+for f in "$ROOT"/README.md "$ROOT"/docs/*.md "$ROOT"/man/* "$ROOT"/scripts/* "$ROOT"/scripts/make/*.sh; do
 	[ -f "$f" ] && set -- "$@" "$f"
 done
 if [ "$#" = 0 ]; then

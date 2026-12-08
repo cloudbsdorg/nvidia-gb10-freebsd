@@ -237,7 +237,7 @@ cset = set(re.findall(r"#define\s+NV_ARCH_FLOOR_KW_\w+\s+\"([^\"]+)\"", c))
 assert cset, "the C source names no keyword"
 assert "accept" in cset, cset
 cset.discard("accept")
-mk = open(os.path.join(repo, "scripts/make.sh")).read()
+mk = open(os.path.join(repo, "scripts/make/archfloor.sh")).read()
 sets = []
 for m in re.finditer(r"^[ \t]*([a-z-]+(?:\|[a-z-]+)+)\)[ \t]*$", mk, re.M):
     s = set(m.group(1).split("|"))

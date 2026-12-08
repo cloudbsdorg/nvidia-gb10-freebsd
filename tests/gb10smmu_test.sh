@@ -966,9 +966,11 @@ printf '#!/bin/sh\necho "LLD 21.1.8 (compatible with GNU linkers)"\n' > "$LLD/bi
 chmod 755 "$LLD/bin/ld.lld"
 printf 'module bytes\n' > "$LLD/mod.ko"
 : > "$LLD/funcs.sh"
-for _fn in die lld_fix lld_check; do
+awk -v f="die" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
+    "$REPO/scripts/make/common.sh" >> "$LLD/funcs.sh"
+for _fn in lld_fix lld_check; do
 	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
-	    "$REPO/scripts/make.sh" >> "$LLD/funcs.sh"
+	    "$REPO/scripts/make/build.sh" >> "$LLD/funcs.sh"
 done
 _lld_run() {	# _lld_run <comment text> <record file or empty>
 	( PATH="$LLD/bin:$PATH" FAKE_COMMENT="$1" lld_provenance="$2" sh -c \
@@ -1008,7 +1010,7 @@ mkdir -p "$PD"
 : > "$PD/funcs.sh"
 for _fn in die has_newline prefix destdir; do
 	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
-	    "$REPO/scripts/make.sh" >> "$PD/funcs.sh"
+	    "$REPO/scripts/make/common.sh" >> "$PD/funcs.sh"
 done
 _pd_run() {	# _pd_run <function> <variable> <value>
 	( env "$2=$3" sh -c '. "$1"; "$2"' sh "$PD/funcs.sh" "$1" ) > "$PD/out" 2>&1
@@ -1054,7 +1056,7 @@ fi
 # architecture only (drm_buildable); the destination decides at install
 # time (drm_wanted).  A destination with another drm.ko must not make the
 # build skip modules an install into another destination needs.
-_bd=$(awk 'index($0, "build_drm() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' "$REPO/scripts/make.sh")
+_bd=$(awk 'index($0, "build_drm() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' "$REPO/scripts/make/build.sh")
 if printf '%s\n' "$_bd" | grep -q 'drm_wanted'; then
 	fail "(A) build_drm decides with the destination (drm_wanted): build and install can disagree"
 elif printf '%s\n' "$_bd" | grep -q 'drm_buildable'; then
