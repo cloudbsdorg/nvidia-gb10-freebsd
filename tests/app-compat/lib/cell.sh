@@ -48,6 +48,21 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES REFUSAL
 	chmod "$CELL_PRIVATE_MODE" "$_dir/run"
 	printf '%s\n' "$_cmd" > "$_dir/cmd.sh"
 	[ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ] || chown -R "$user" "$_dir/work" "$_dir/run"
+	# the lock row types a password: the identity gets its own line of the credentials file as a file in its run directory
+	APPC_CREDENTIAL_FILE=
+	case ",$_progs," in *",$CREDENTIAL_PROGRAM,"*)
+		[ -n "${credentials_bad+x}" ] || credentials_bad=$(credentials_problem "$credentials_file")
+		_cu=$user
+		[ "$_ident" != "$IDENTITY_ROOT" ] || _cu=root
+		_cl=
+		[ -n "$credentials_bad" ] || _cl=$(credential_for "$_cu" "$credentials_file")
+		if [ -z "$_cl" ] || ! credential_place "$_dir/run" "$_cl" "$_cu"; then
+			emit "$_app" "$_ident" "$OUTCOME_MISSING" -1 0 0 "" "no credential for $_cu: ${credentials_bad:-no line $_cu:PASSWORD in $credentials_file} (the kit types the password of the test user into the lock screen; run.sh -p prints how to make the file, run.sh -k names it)" "$CONSOLE_NONE"
+			return 0
+		fi
+		APPC_CREDENTIAL_FILE=$_dir/run/$CREDENTIAL_NAME
+		;;
+	esac
 	# the setuid wrapper accepts only a relative -config; the helper places the file for this cell.
 	# The matrix declares the need in the row's program column, so a step name in an argument or a
 	# comment does not make a row an X server row.
@@ -64,7 +79,8 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES REFUSAL
 	APPC_XORG_CONF_REL=$_xorg_rel
 	APPC_DIR=$HERE APPC_OUT=$_dir/work APPC_STAGE=$stage APPC_DRM_NODE=$drm_node APPC_IDENTITY=$_ident \
 	    XDG_RUNTIME_DIR=$_dir/run
-	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL
+	APPC_HOME_VT=$home_vt_window APPC_KIT_VT=$kit_vt_window
+	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL APPC_CREDENTIAL_FILE APPC_HOME_VT APPC_KIT_VT
 	# a console session on the kit VT when there is one: a new session whose controlling terminal and standard input is that VT
 	# a row whose refusal is a host rule runs its ungranted cell as a user who is not at the console: no session, no VT
 	_no_console=0
@@ -89,6 +105,7 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES REFUSAL
 		fi
 	fi
 	unset APPC_XORG_CONF_REL 2> /dev/null || :
+	rm -f "$_dir/run/$CREDENTIAL_NAME"
 	_secs=$(($(date +%s) - _t0))
 	_sig=0
 	_detail=

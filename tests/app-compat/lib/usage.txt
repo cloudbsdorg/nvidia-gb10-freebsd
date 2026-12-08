@@ -4,7 +4,7 @@ line each.  Unit tests prove each seat check exists; this proves that programs p
 still work for the granted user and are refused cleanly for everyone else.
 
 Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
-                                  [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES] [-V TTYVN] [-M COMMAND]
+                                  [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES] [-V TTYVN] [-M COMMAND] [-k FILE]
                                   [-B [-D DIR] | -g BASELINE]
        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX] [-u USER]
        sh tests/app-compat/run.sh -p [-u USER]
@@ -37,6 +37,10 @@ Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DI
   -M COMMAND  prints the host log so far (default: /var/log/messages and the kernel message buffer; a -M command replaces both).  The lines a
               cell adds are kept as host.log beside it; a cell that looked fine is a harness error when they hold a seat
               daemon error, a DRM error, a PAM failure or the kernel saying a program of the row ended by a signal
+  -k FILE     the credentials of the lock row (default: /usr/local/etc/app-compat/credentials): USER:PASSWORD lines, root only,
+              mode 600, throwaway passwords of the test hosts (a root: line for the root cell).  Each cell gets only its own
+              line, as a file in its run directory that the step reads once and removes; the password is typed into the lock
+              screen with wtype, never put on a command line.  A cell with no line is missing, with the way to make one
   -r NAMES    only these rows, comma separated (the others read not-run)
   -B          baseline mode, for a run on the stock driver (%VENDOR%'s own, loaded, no reboot): the run is
               recorded as DIR/baseline.jsonl and nothing is judged against the matrix (exit 0); a driver

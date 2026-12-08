@@ -68,6 +68,13 @@ VT_SWITCH_SECONDS=5		# how long a switch may take to become the active terminal
 VT_SESSION_SOURCE=tools/vtsession.c	# the console session helper, built into the run directory
 VT_SESSION_NAME=vtsession	# its program name there
 
+# credentials of the lock row: a file of USER:PASSWORD lines, root only, on a test host
+CREDENTIALS_FILE=/usr/local/etc/app-compat/credentials	# the default file (run.sh -k names another)
+CREDENTIALS_MODE=600		# its mode: the owner reads and writes, nobody else
+CREDENTIAL_PROGRAM=swaylock	# a row that names this program in its program column needs the credential of its identity
+CREDENTIAL_FILE_MODE=0600	# the mode of the copy a cell gets
+CREDENTIAL_NAME=credential	# the file a cell's identity finds in its run directory: its own line, mode 0600, removed after the step
+
 # the compositor
 OUTPUTS_MIN=1			# outputs that must be active, with a mode, before a Wayland step counts as ready
 FRAME_COLOUR=1e5e8a		# the solid background of the generated configuration: a known frame, not black

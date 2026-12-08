@@ -1489,6 +1489,10 @@ The sway step is ready only when `swaymsg` reports an output that is active and 
 compositor with `swaymsg exit` and reads its exit status, so a compositor that died by a signal fails the cell
 whatever the program did.
 
+The lock row (`vt-return`) is a genuine lock: swaylock locks the session, the console goes to the host's VT and back with the
+lock still held (the frame is unchanged), and the user's own password, typed into the lock screen with `wtype`, unlocks it through
+PAM; the passwords come from a root-only file (`-k`), one line per test user, throwaway passwords of the test hosts.
+
 Every cell keeps the lines the host logged while it ran as `host.log`; a cell that looked fine is a harness error when they
 hold a seat daemon error, a DRM error, a PAM failure or a kernel `exited on signal` of a program of the row (`-M` names
 another log source).
@@ -1539,6 +1543,7 @@ the result schema, and the default is changed in `drivers/DEFAULT`.
 | `tests/app-compat/lib/host-facts.sh` | the driver version, its packages, the seat policy, the baseline series |
 | `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
 | `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
+| `tests/app-compat/lib/credentials.sh` | the passwords of the lock row: read from a root-only file, handed to one cell |
 | `tests/app-compat/lib/hostlog.sh` | the host log window of a cell and what makes it a harness error |
 | `tests/app-compat/lib/vt.sh` | the active VT, a free one, the switch that is waited for |
 | `tests/app-compat/tools/vtsession.c` | runs a command as a console session on a VT (a new session, the VT as controlling terminal) |

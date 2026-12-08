@@ -20,6 +20,7 @@ if [ "$1 $2" = "-i active" ]; then cat "$FK_VT_STATE"; exit 0; fi
 [ -z "$FK_VT_REFUSE" ] || exit 1
 # a window exists only while its terminal is open: the run keeps it open on descriptor 9
 if [ -n "$FK_VT_NEEDS_OPEN" ] && [ "$2" -gt 1 ] && ! { true <&9; } 2> /dev/null; then echo "vidcontrol: switching vty: Invalid argument" >&2; exit 1; fi
+[ -z "$FK_LOCK_DIR" ] || : > "$FK_LOCK_DIR/switched"
 [ -n "$FK_VT_STUCK" ] || echo "$2" > "$FK_VT_STATE"
 EOF2
 cat > "$1/fuser" <<'EOF2'

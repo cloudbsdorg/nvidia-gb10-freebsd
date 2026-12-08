@@ -166,6 +166,18 @@ The lines a cell adds are kept as
 beside it.
 A cell that looked fine is a harness error when they hold a seat daemon error, a DRM error, a PAM failure
 or the kernel saying that a program of the row ended by a signal; the detail names the line.
+.It Fl k Ar file
+The credentials of the lock row (default:
+.Pa /usr/local/etc/app-compat/credentials ) :
+.Ar USER:PASSWORD
+lines, mode 600, owned by root, the throwaway passwords of the test hosts, with a
+.Li root:
+line for the root cell.
+Each cell is given only its own line, as a file in its run directory that the step reads once and removes.
+The password is typed into the lock screen with
+.Xr wtype 1
+and is never put on a command line; the kit never stores, prints or generates one.
+A cell with no line is missing, and the detail says how to make the file.
 .It Fl r Ar names
 Only these rows, separated by commas; the others read
 .Cm not-run .
@@ -352,6 +364,15 @@ be run in a root shell):
 .Dl # what holds the terminals: fuser /dev/ttyv*
 .Dl # a display manager X server that runs although its service is off holds one: service sddm onestop
 .Dl # or give the run a terminal nobody has open: -V ttyvN
+.Sh THE LOCK ROW
+The row vt-return runs inside a sway session on the VT of the cells, in five stages, each proven by a frame and by process state:
+the desktop is the solid frame colour; swaylock locks the session and the frame changes; the console is switched to the host's
+own VT and back and the locked frame is unchanged and swaylock is still running; the password of the user is typed into the
+lock screen with wtype and Return is pressed, and swaylock must exit 0 within a bound, authenticating through PAM (a
+swaylock still running is
+.Dq unlock refused ,
+one ended by a signal is a crash); the desktop is the first frame again.
+No signal is ever sent to swaylock, except to clean up after a stage that has already failed.
 .Sh MATRIX
 The matrix is a tab separated file, one application per line:
 name, package, program, exercises, command, signal kind, signal argument, the expected word for the
@@ -433,6 +454,8 @@ The host facts, what a run needs of the host and the recipe of
 .Fl p .
 .It Pa tests/app-compat/lib/hostlog.sh
 The host log window of a cell.
+.It Pa tests/app-compat/lib/credentials.sh
+The credentials of the lock row.
 .It Pa tests/app-compat/lib/vt.sh , Pa tests/app-compat/tools/vtsession.c
 The virtual terminals and the console session helper.
 .It Pa tests/app-compat/lib/xwrapper.sh , Pa tests/app-compat/lib/xorg-config.sh , Pa tests/app-compat/lib/usage.txt
