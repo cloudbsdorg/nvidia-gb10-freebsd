@@ -1044,32 +1044,44 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | Path | What |
 |---|---|
 | `SOURCES` | pins for NVIDIA's sources |
-| `scripts/` | fetch, prepare and build steps; `lib.sh` holds the shared helpers; `pd_split.py`, the prefill/decode split client, `bench_compare.py`, the llama-bench comparison tables, and `run-nv-vulkan.sh`, the Vulkan launcher of [`docs/llm.md`](docs/llm.md) |
+| `Makefile` | the root contract: `help`, `preflight`, `install-prereqs`, `configure`, `build`, `test`, `install`, `deinstall`, `test-install` and `clean` |
+| `scripts/` | fetch, prepare, build and test steps; `lib.sh` holds the shared helpers; `make.sh` is the logic behind the root Makefile and its steps are `make/<step>.sh`, one concern each; `run-suites.sh` runs the suites; `pd_split.py`, `bench_compare.py` and the LLM and Vulkan launchers are here too |
 | `patches/freebsd/` | the patch series on NVIDIA's FreeBSD OS layer: `series` lists `<domain>/NN-<what>.diff` in the order they apply; platform-specific diffs sit under `platform/<name>/` |
 | `patches/ogkm/` | patches to the open-gpu-kernel-modules build for FreeBSD aarch64 |
 | `kernel-patches/` | patches to the FreeBSD kernel itself (the platform quirk registry and the Ampere Altra PCIe workarounds), `apply.sh`, `kernel-patches(7)` and a [step-by-step README](kernel-patches/README.md) |
-| `driver/platform/nvidia/gb10/stubs/` | fail-closed stubs for RM core functions the arm64 build lacks |
-| `driver/core/memattr/` | the memory-type policy for kernel mappings on arm64 |
-| `driver/core/linux-bridge/` | the compat provider interface of `nvidia.ko` (`nvidia_bridge.h`, `nvidia_bridge.c`) and the two Linux provider modules, `nvidia_linux.ko` and `nvidia_modeset_linux.ko` |
-| `driver/platform/nvidia/gb10/smmu/` | `gb10smmu.ko` (gb10smmu_main.c and its concern files), the module that programs the SMMU in front of the GB10 GPU; it finds the GPU in the device tree of the running machine and reads the SMMU base address, the stream IDs and the RMR regions from the ACPI IORT: see [gb10smmu(4)](man/gb10smmu.4). The IORT parser is `gb10smmu_iort.c`: it bounds every read against the table and against the node it belongs to, and the unit test builds the same source outside the kernel; the rules that recognise the GPU are in `gb10smmu_gpu.h`, and their unit test builds that header outside the kernel too |
-| `rc.d/nvidia_linux` | loads the providers when the Linuxulator is configured |
-| `driver/core/render-uapi/` | `nvidia-drm-render.h`, the render uAPI of nvidia-drm: layouts and ioctl numbers for the kernel work packages and the Mesa `nvdrm` backend; MIT |
-| `man/` | `nvidia_drm_render(4)`, the manual page of that interface; `nvidia(4)` and `nvidia_linux(4)`, the native driver and its Linux providers |
-| `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`RENDER-UAPI.md`](docs/RENDER-UAPI.md), the full semantics of the render uAPI |
-| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents (`render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` to accept a skipped check; both read `GB10_WORK` and `TMPDIR`); run each with `sh`. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip |
-| `src/vt-share/`, `src/nvidia-console/` | console sharing ([design](docs/CONSOLE-SHARING.md)): `vt_share.ko` is a vendor-neutral vt(4) backend that draws the console on every registered output ([vt_share(4)](man/vt_share.4); status JSON schema `schema/vt-share-status-1.schema.json`), `nvidia_console.ko` lights the heads of every NVIDIA GPU through the NVKMS KAPI and registers them with it ([nvidia_console(4)](man/nvidia_console.4)). `scripts/build-console.sh` builds both with the base LLD (`make build` runs it; they are built and checked, never loaded and not installed). Every knob has a `<knob>_values` entry |
-| `driver/core/pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
-| `driver/core/seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
-| `driver/core/seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `drm_seat_probe`) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
-| `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
-| `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
-| `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
-| `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
-| `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
-| `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
-| `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
-| `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
-| `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
+| `driver/core/` | the NVIDIA-wide driver code, one domain per directory: see [Domains](#domains) |
+| `driver/platform/nvidia/gb10/` | the GB10 platform: its quirks, `gb10smmu.ko`, the devd rule and the fail-closed stubs for RM core functions the arm64 build lacks |
+| `lib/` | the user-space libraries and their tools: see [Domains](#domains) |
+| `man/` | the manual pages |
+| `docs/` | the how-tos: [`llm.md`](docs/llm.md), [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), [`RENDER-UAPI.md`](docs/RENDER-UAPI.md), [`CONSOLE-SHARING.md`](docs/CONSOLE-SHARING.md), [`DEVICE-DECISION.md`](docs/DEVICE-DECISION.md) |
+| `schema/` | the JSON schemas and the fixtures registered in `schema/samples.json` |
+| `rc.d/` | the rc scripts: `nvidia_linux` loads the Linux providers when the Linuxulator is configured |
+| `src/` | the console sources: `vt_share.ko` (a vendor-neutral vt(4) backend) and `nvidia_console.ko` (the NVIDIA heads through the NVKMS KAPI). `scripts/build-console.sh` builds both with the base LLD (`make build` runs it; they are built and checked, never loaded and not installed). Every knob has a `<knob>_values` entry; the status JSON schema is `schema/vt-share-status-1.schema.json` |
+| `tests/` | the tests: one `*_test.sh` per suite, a directory per suite for its parts and fixtures, and the test-boot kits: see [Domains](#domains) |
+| `mesa/` | the Mesa fork the native CUDA compiler and the Vulkan ICD come from |
+
+### Domains
+
+`driver/core/`: `archfloor` (the architecture floor: the oldest GPU generation the driver attaches to, and the verdict it gives each card), `client-owner` (which NVIDIA Resource Manager (RM) client owns each handle), `gpu-access` (who may use the GPU and what it is charged), `linux-bridge` (the interface of the Linux providers), `memattr` (the memory-type policy of kernel mappings), `pageimport` (the cross-GPU buffer import), `render-uapi` (the render uAPI of nvidia-drm), `seat` (display ownership), `uvm-interface` (the UVM interface of the OS layer), `version` (the version sysctls).
+
+`driver/platform/nvidia/gb10/`: `devd` (the hotplug rule), `smmu` (`gb10smmu.ko`, its IORT parser and the rules that find the GPU), `stubs` (the fail-closed RM core stubs).
+
+`lib/`: `cuda-native` (the native CUDA SDK tree for clang), `libcuda` (the native CUDA driver API), `libcudart` (the native CUDA runtime), `libgpudecide` (the vendor-free device decision core), `libnvrm` (the RM library and its tools, by chip family and host architecture).
+
+`tests/`, the suites: `libcuda` and `libcudart` (the driver API and the runtime programs), `libnvrm` (the RM library, one `*_test.c` per domain), `arch_floor`, `gb10smmu`, `gpu_decide`, `pageimport`, `prime_import`, `prime_import_kit`, `seat_policy`, `version_sysctl`, `cuda_native_toolchain`, `linux_bridge_kit`, `native_tools_kit`, `make_contract` and `make_install_flow`. Each is run by `tests/<name>_test.sh`, and its directory holds the parts and the fixtures of that suite.
+
+`tests/`, the support and the kits: `data` (the fakes the kernel tests run against), `fixtures` (the fixtures the schemas and the suites share), `lib` (the helpers the suites share), `llm`, `cuda` (the Linux aarch64 CUDA programs and the LD_PRELOAD shim), `cuda-native` (the SDK and the fatbin tools), `app-compat` (the application compatibility kit), `install-e2e` (the stock-install end-to-end run), and the test-boot and host kits `kernel-patches-testboot`, `linux-bridge-testboot`, `native-tools-testboot`, `nvidia-fw-depend-testboot`, `prime-import-testboot`, `seat-display-write-host`, `seat-drm-host` and `seat-drm-testboot`.
+
+### Running the tests and skips
+
+Run a suite with `sh tests/<name>_test.sh`; `scripts/run-suites.sh` runs `libnvrm`, `libcuda`, `libcudart` and `native_tools_kit` by default. A test that skips prints a `skip` line of its own (the reason after it) and exits 77, and its name has to be on the `test_skips` list of `scripts/make/test.sh`: a test that exits 77 without saying so, or a test that is not on that list, fails the run, so a check that never ran can never look like an approved skip. `render_uapi_layout_test.sh` and `render_uapi_docs_test.sh` check the render uAPI header and its documents; `render_uapi_layout_test.sh` reads `SYSDIR`, a FreeBSD `src/sys` checkout for the kernel compile, and `RENDER_UAPI_ALLOW_SKIP=1` accepts a skipped check.
+
+The suites read `GB10_WORK`, the work root: the downloads, the build and the scratch directory, `$HOME/gb10` in the examples of this README. They also read `TMPDIR`, the scratch directory, and refuse to run without it. For example:
+
+```sh
+mkdir -p $HOME/gb10/tmp
+GB10_WORK=$HOME/gb10 TMPDIR=$HOME/gb10/tmp sh tests/libcuda_test.sh
+```
 
 ## RM client ownership for nvidia-uvm
 
@@ -1285,12 +1297,12 @@ use one client at the same time; the calls of a context do not.
 
 ## gpu-decide (in progress)
 
-`lib/libgpudecide/` is the vendor-free device decision core of Track #2455. It reads the
+`lib/libgpudecide/` is the vendor-free device decision core. It reads the
 device list of `pciconf(8)`, asks every provider which one claims each device, and decides
 what to do with each one: `supported`, `refused`, `no_provider` or `provider_error`. The
 core names no chip, no vendor and no family: every number it compares comes from the
 record of a provider, and a provider registers itself in a linker set, so the core never
-names one. The decisions of the design (Track #2455, `docs/DEVICE-DECISION.md`) are in
+names one. The decisions of the design (`docs/DEVICE-DECISION.md`) are in
 order: the policy floor first, then the architectures the backends and the firmware are
 built for, then the binding of one backend per card.
 

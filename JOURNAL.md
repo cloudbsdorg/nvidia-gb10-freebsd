@@ -962,8 +962,7 @@ Next: the gate round 1 review is answered in full (ROUND-REPORT-3C.md carries th
   gpudecide_util.c,man/gpudecide.3,schema/gpu-decision-1.schema.json,gpu-decide/{Makefile,gpu_decide.c,
   gpu-decide.8}}; tests/gpu_decide_test.sh; tests/gpu_decide/{core_test.c,lint_core.sh,schema_validate.py,
   compare_english.py,fixtures/*.txt}; README.md (the "gpu-decide (in progress)" section).
-- The design is at /home/mlapointe/work/gb10/nvidia-gb10-freebsd/docs/DEVICE-DECISION.md (NOT in this branch, on
-  purpose). Sections 4, 6, 12 and 14 were read in full before the code.
+- The design is at docs/DEVICE-DECISION.md. Sections 4, 6, 12 and 14 were read in full before the code.
 - DECISIONS a later slice must not undo without reading this entry:
   1. The installed library and the installed tool carry NO provider. The fake provider (vendor 0xfa4e) is built into
      the test program only, so the installed gpu-decide reports every device as unclaimed and exits 3. The brief says
