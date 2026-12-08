@@ -9,8 +9,17 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The counters of the checks.  A program that is built from more than one
+ * translation unit includes t_shared.h, which asks for the shared form and
+ * links t_counters.c: every unit then counts into the same total.  A
+ * program of one file keeps its own counters. */
+#ifdef T_SHARED_COUNTERS
+extern int t_checks;
+extern int t_fails;
+#else
 static int t_checks;
 static int t_fails;
+#endif
 
 #define CHECK(cond) do {                                                   \
 	t_checks++;                                                        \

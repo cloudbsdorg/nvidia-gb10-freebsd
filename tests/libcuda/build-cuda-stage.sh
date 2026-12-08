@@ -55,7 +55,7 @@ MAKEOBJDIR=$OBJ make -C "$REPO/lib/libcuda" > "$OBJ/build-libcuda.log" 2>&1 || {
 
 # the probes: the compile line of tests/libcuda_test.sh
 for _p in cuda_mem_probe cuda_launch_probe; do
-	cc -std=gnu11 -Wall -Wextra -Werror -pthread -I"$SDK" -o "$OBJ/$_p" "$REPO/tests/libcuda/$_p.c" \
+	cc -std=gnu11 -Wall -Wextra -Werror -pthread -I"$SDK" -o "$OBJ/$_p" "$REPO/tests/libcuda/$_p"*.c \
 	    "$OBJ/libcuda.so.1" -lthr -lm > "$OBJ/build-$_p.log" 2>&1 || {
 		echo "build-cuda-stage.sh: the probe $_p does not compile (see $OBJ/build-$_p.log)" >&2
 		exit 1

@@ -437,7 +437,7 @@ awk '/NEEDED/ { print $NF }' "$W/info-dynamic.out" 2>/dev/null |
 
 # ---- C, C++ and version oracles ------------------------------------------
 CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$NVRM_INC"
-cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$T/api_test.c" -L"$O/lib" -lcuda -lthr \
+cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$T"/api_test*.c "$T/t_counters.c" -L"$O/lib" -lcuda -lthr \
     -o "$W/bin/api_test" >"$W/build-api.log" 2>&1
 rc=$?
 expect_rc "api_test compiles against the shared library" "$rc" 0
@@ -493,7 +493,7 @@ tsan_build() {	# tsan_build CC LOG ARGS...
 	return 2
 }
 tsan_build cc "$W/build-tsan.log" -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" $LIBCUDA_SRCS -lthr \
+    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T"/api_test*.c "$T/t_counters.c" $LIBCUDA_SRCS -lthr \
     -o "$W/bin/api_test_tsan"
 case $? in
 0)
@@ -558,7 +558,7 @@ exec cc "$@"
 EOF
 chmod +x "$W/tsan-broken-cc"
 tsan_build "$W/tsan-broken-cc" "$W/build-tsan-broken.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_broken"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_broken"
 rc=$?
 [ "$rc" -eq 2 ]
 rc=$?
@@ -581,7 +581,7 @@ exec cc "$@"
 EOF
 chmod +x "$W/tsan-no-flag-cc"
 tsan_build "$W/tsan-no-flag-cc" "$W/build-tsan-noflag.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_noflag"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_noflag"
 rc=$?
 [ "$rc" -eq 1 ]
 rc=$?
@@ -614,7 +614,7 @@ exit 1
 EOF
 chmod +x "$W/tsan-no-link-cc"
 tsan_build "$W/tsan-no-link-cc" "$W/build-tsan-nolink.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_nolink"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_nolink"
 rc=$?
 [ "$rc" -eq 3 ]
 rc=$?
@@ -640,7 +640,7 @@ EOF
 chmod +x "$W/compile-only/cc"
 PATH="$W/compile-only:$PATH" tsan_build "$W/tsan-no-link-cc" \
     "$W/build-tsan-nolink-compile.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_nolink"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_nolink"
 rc=$?
 [ "$rc" -eq 3 ]
 rc=$?
@@ -664,7 +664,7 @@ exec cc "$@"
 EOF
 chmod +x "$W/tsan-unknown-flag-cc"
 tsan_build "$W/tsan-unknown-flag-cc" "$W/build-tsan-unknown.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_unknown"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_unknown"
 rc=$?
 [ "$rc" -eq 1 ]
 rc=$?
@@ -678,7 +678,7 @@ exit 1
 EOF
 chmod +x "$W/tsan-dead-cc"
 tsan_build "$W/tsan-dead-cc" "$W/build-tsan-dead.log" \
-    -pthread -I"$W" "$T/api_test.c" -o "$W/bin/api_test_dead"
+    -pthread -I"$W" "$T"/api_test*.c "$T/t_counters.c" -o "$W/bin/api_test_dead"
 rc=$?
 [ "$rc" -eq 4 ]
 rc=$?
@@ -785,7 +785,7 @@ fi
 # wrote nothing can never pass.  The probe is built here, and the suite does not claim more than that.
 LP=$T/cuda_launch_probe
 cc $CFLAGS -pthread -I"$SDK" -o "$W/bin/cuda_launch_probe" \
-    "$LP.c" -L"$O/lib" -lcuda -lthr -lm \
+    "$T"/cuda_launch_probe*.c -L"$O/lib" -lcuda -lthr -lm \
     >"$W/build-launch-probe.log" 2>&1
 rc=$?
 expect_rc "the launch probe of the test boot builds" "$rc" 0
@@ -1397,7 +1397,7 @@ rc=$?
 expect_rc "the renamed registry changed the library" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	cc $CFLAGS -pthread -I"$W" -I"$O/lib" -I"$RN" -I"$SDK" -I"$T" \
-	    "$T/api_test.c" "$RN"/*.c -lthr -o "$RN/api_test" \
+	    "$T"/api_test*.c "$T/t_counters.c" "$RN"/*.c -lthr -o "$RN/api_test" \
 	    >"$RN/build.log" 2>&1
 	rc=$?
 	expect_rc "the renamed registry builds" "$rc" 0
@@ -1470,7 +1470,7 @@ rc=$?
 expect_rc "the registry without the refusal mutant changed the library" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	cc $CFLAGS -pthread -I"$W" -I"$O/lib" -I"$RL" -I"$SDK" -I"$T" \
-	    "$T/api_test.c" "$RL"/*.c -lthr -o "$RL/api_test" \
+	    "$T"/api_test*.c "$T/t_counters.c" "$RL"/*.c -lthr -o "$RL/api_test" \
 	    >"$RL/build.log" 2>&1
 	rc=$?
 	expect_rc "the library without the refusal builds" "$rc" 0
@@ -1544,7 +1544,7 @@ mutant() {	# mutant NAME FILE SED-EXPR VISIBILITY(- for unset) MODE [ARGS ...]
 	fi
 	cc -std=gnu11 -w -pthread -I"$W" -I"$O/lib" -I"$_md" -I"$SDK" -I"$T" \
 	    -I"$NVRM_INC" \
-	    "$T/api_test.c" \
+	    "$T"/api_test*.c "$T/t_counters.c" \
 	    "$_md"/*.c -o "$_md/api_test" >"$_md/build.log" 2>&1
 	if [ "$?" -ne 0 ]; then
 		bad "mutant $_name: does not compile (not an assertion oracle)"
@@ -2035,7 +2035,7 @@ expect_rc "the renamed provider mutant changed the library" "$rc" 0
     cc $CFLAGS -I"$O/info" -I"$L" -I"$SDK" \
         $INFO_SRCS -L"$SP" -lcuda -lthr -o "$SP/cuda-native-info" &&
     cc $CFLAGS -pthread -I"$W" -I"$O/lib" -I"$SP" -I"$SDK" -I"$T" \
-        "$T/api_test.c" "$SP"/*.c -lthr -o "$SP/api_test"
+        "$T"/api_test*.c "$T/t_counters.c" "$SP"/*.c -lthr -o "$SP/api_test"
 ) >"$SP/build.log" 2>&1
 rc=$?
 expect_rc "the renamed provider library and the unmodified CLI build" "$rc" 0
@@ -2543,13 +2543,13 @@ awk '
 		gsub(/^[ \t]+|[ \t]+$/, "")
 		print $NF
 	}
-' "$T/api_test.c" >"$W/thread-fields"
+' "$T/api_test_threads.c" >"$W/thread-fields"
 [ -s "$W/thread-fields" ]
 rc=$?
 expect_rc "thread_case fields were extracted for the unused-member check" "$rc" 0
 unused=
 while IFS= read -r member; do
-	if ! grep -Eq "(tc->|[ab]\\.)${member}([^[:alnum:]_]|$)" "$T/api_test.c"; then
+	if ! grep -Eq "(tc->|[ab]\\.)${member}([^[:alnum:]_]|$)" "$T/api_test_threads.c"; then
 		unused="$unused $member"
 	fi
 done <"$W/thread-fields"
@@ -3177,14 +3177,14 @@ fi
 # check of the result, so the test holds no copy of the source text.
 SM=$W/stress-mutant
 mkdir -p "$SM"
-cp "$T/api_test.c" "$SM/"
-python3 -I "$T/mutants.py" drop-check "$SM/api_test.c" init_stress_test \
+cp "$T"/api_test*.c "$T/t_counters.c" "$SM/"
+python3 -I "$T/mutants.py" drop-check "$SM/api_test_init_stress.c" init_stress_test \
     CHECK_EQ rc
 rc=$?
 expect_rc "the child that drops the result of the round mutant changed the test" \
     "$rc" 0
 if [ "$rc" -eq 0 ]; then
-	cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$SM/api_test.c" \
+	cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$SM"/api_test*.c "$SM/t_counters.c" \
 	    -L"$O/lib" -lcuda -lthr -o "$SM/api_test" >"$SM/build.log" 2>&1
 	rc=$?
 	expect_rc "the child that drops the result of the round mutant builds" "$rc" 0
@@ -3219,7 +3219,7 @@ expect_rc "the provider without a selection callback mutant changed the library"
 # warning about that is not what this case is about.
 (
     cc $CFLAGS -Wno-unused-function -pthread -I"$W" -I"$O/lib" -I"$NS" \
-        -I"$SDK" -I"$T" "$T/api_test.c" "$NS"/*.c -lthr -o "$NS/api_test"
+        -I"$SDK" -I"$T" "$T"/api_test*.c "$T/t_counters.c" "$NS"/*.c -lthr -o "$NS/api_test"
 ) >"$NS/build.log" 2>&1
 rc=$?
 expect_rc "the provider without a selection callback library builds" "$rc" 0
@@ -3292,7 +3292,7 @@ done
 # against a scripted compute interface.  The library sources are compiled
 # into the program, so the tests reach the seams that are not exported.
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
-    -I"$T" "$T/launch_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/launch_test" \
+    -I"$T" "$T"/launch_test*.c "$T/t_counters.c" $LIBCUDA_SRCS -lthr -o "$W/bin/launch_test" \
     >"$W/build-launch.log" 2>&1
 rc=$?
 expect_rc "launch_test compiles with the library sources" "$rc" 0
@@ -3312,7 +3312,7 @@ robust_build() {	# robust_build OUT [FLAG ...]
 	_out=$1
 	shift
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-	    -I"$SDK" -I"$T" "$@" "$T/robust_test.c" $LIBCUDA_SRCS -lthr \
+	    -I"$SDK" -I"$T" "$@" "$T"/robust_test*.c "$T/t_counters.c" $LIBCUDA_SRCS -lthr \
 	    -o "$_out" >"$_out.log" 2>&1
 }
 robust_build "$W/bin/robust_test"
@@ -3383,7 +3383,7 @@ fi
 rc=$?
 expect_rc "the image bounds mutant differs from the source" "$rc" 0
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-image" \
-    -I"$SDK" -I"$T" "$T/robust_test.c" $(libcuda_sources_in "$W/mut-image") -lthr \
+    -I"$SDK" -I"$T" "$T"/robust_test*.c "$T/t_counters.c" $(libcuda_sources_in "$W/mut-image") -lthr \
     -o "$W/bin/robust_test_imagemut" >"$W/build-imagemut.log" 2>&1
 rc=$?
 expect_rc "the image bounds mutant builds" "$rc" 0
@@ -3419,7 +3419,7 @@ rc=$?
 rc=$?
 expect_rc "the retain guard mutant differs from the source" "$rc" 0
 cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$W/mut-retain" \
-    -I"$SDK" -I"$T" "$T/robust_test.c" $(libcuda_sources_in "$W/mut-retain") -lthr \
+    -I"$SDK" -I"$T" "$T"/robust_test*.c "$T/t_counters.c" $(libcuda_sources_in "$W/mut-retain") -lthr \
     -o "$W/bin/robust_test_retainmut" >"$W/build-retainmut.log" 2>&1
 rc=$?
 expect_rc "the retain guard mutant builds" "$rc" 0

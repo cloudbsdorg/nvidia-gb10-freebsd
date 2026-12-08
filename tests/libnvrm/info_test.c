@@ -40,7 +40,7 @@
 #include "nvrm_internal.h"
 #include "nvrm_rm_sys.h"
 #include "fault_calloc.h"
-#include "scripted_rm.h"
+#include "fixtures/scripted_rm.h"
 
 int
 main(int argc, char **argv)

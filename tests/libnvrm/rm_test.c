@@ -51,7 +51,7 @@
 
 #include "fault_calloc.h"
 
-#include "scripted_rm.h"
+#include "fixtures/scripted_rm.h"
 
 #include "rm_test/rm_test_pci_cases.h"
 

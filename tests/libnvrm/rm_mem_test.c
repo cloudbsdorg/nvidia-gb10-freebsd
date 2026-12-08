@@ -71,8 +71,8 @@
 
 #include "fault_calloc.h"
 
-#include "scripted_rm.h"
-#include "scripted_mem.h"
+#include "fixtures/scripted_rm.h"
+#include "fixtures/scripted_mem.h"
 
 #include "rm_mem_test/rm_mem_test_open_cases.h"
 

@@ -299,7 +299,7 @@ expect_rc "a key we do not know with a long value is ignored" $check 0
 # test drives the tools over the files it writes.
 craft=$(printf '%s%s' find _record)
 ! grep -rq "$craft" "$SRC/tests" &&
-    grep -q 'craft_file_name' "$K/fatbin_reader_test.c"
+    grep -q 'craft_file_name' "$K"/fatbin_reader_test*.c
 expect_rc "only the C reader test crafts a broken container" $? 0
 
 # ---- one table of errors -------------------------------------------------

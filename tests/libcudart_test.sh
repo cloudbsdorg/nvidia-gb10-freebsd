@@ -184,7 +184,7 @@ expect_rc "every entry point the header declares is exported${missing:+ (missing
 
 # Every entry point the library exports is called by the API test: an
 # entry point nobody calls is an entry point nobody proved.
-grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$T/api_test.c" |
+grep -ho '[A-Za-z_][A-Za-z0-9_]*(' "$T"/api_test*.c |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
 while read -r _name; do

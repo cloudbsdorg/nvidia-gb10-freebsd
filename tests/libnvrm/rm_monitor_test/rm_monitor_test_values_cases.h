@@ -13,7 +13,7 @@ fail_calloc_at(int n)
 	calloc_fail_at = n;
 }
 
-#include "scripted_rm.h"
+#include "fixtures/scripted_rm.h"
 
 static nvrm_ctx *
 enum_rm(int *rc, char *err, size_t errlen)

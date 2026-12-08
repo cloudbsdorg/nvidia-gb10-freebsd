@@ -61,7 +61,7 @@
 
 #include "fault_calloc.h"
 
-#include "scripted_rm.h"
+#include "fixtures/scripted_rm.h"
 
 static void
 fake_case(void)

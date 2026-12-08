@@ -4,9 +4,9 @@
  *
  * nvrm_scripted_test.c - the native provider of libcuda against the
  * scripted kernel of libnvrm.  No driver, no hardware: the scripted kernel
- * (tests/libnvrm/scripted_rm.h and scripted_mem.h) answers the escapes of
- * the resource manager, and the provider of libcuda talks to libnvrm the
- * way it talks to the driver.
+ * (tests/libnvrm/fixtures/scripted_rm.h and scripted_mem.h) answers the
+ * escapes of the resource manager, and the provider of libcuda talks to
+ * libnvrm the way it talks to the driver.
  *
  * The provider is bound to the copy of libnvrm that is compiled into this
  * program, so the scripted kernel is the one the provider reaches.
@@ -68,8 +68,8 @@
 #include "cuda_nvrm.h"		/* the calls the provider makes */
 #include "t.h"
 
-#include "scripted_rm.h"
-#include "scripted_mem.h"
+#include "fixtures/scripted_rm.h"
+#include "fixtures/scripted_mem.h"
 
 /* The calls of the copy of libnvrm that is compiled into this program. */
 static const cuda_nvrm_api api = {
