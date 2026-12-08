@@ -252,7 +252,8 @@ EOF2
 # die-early (writes a line and exits 1 before any socket), die-signal (a segmentation fault 2 s after the socket),
 # ignore-term (keeps running when asked to leave).  FK_WAYFIRE_LOG names a file that receives WLR_DRM_DEVICES and the
 # arguments.  The fake wlr-randr answers --json by FK_OUTPUTS: ok (one enabled output with a current mode), none,
-# disabled, nomode, and fails when the Wayland socket of WAYLAND_DISPLAY is missing.
+# disabled, nomode, and fails when the Wayland socket of WAYLAND_DISPLAY is missing; FK_PROBE_LOG names a file that
+# receives the second of every call, so a test can read when the step probed.
 make_wayfire_fakes() {
 	mkdir -p "$1"
 	cat > "$1/wayfire" <<'EOF2'
@@ -280,6 +281,7 @@ EOF2
 	cat > "$1/wlr-randr" <<'EOF2'
 #!/bin/sh
 # wlr-randr --json
+[ -z "${FK_PROBE_LOG:-}" ] || date +%s >> "$FK_PROBE_LOG"
 [ "$1" = --json ] || exit 1
 [ -S "$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-none}" ] || { echo "failed to connect to display" >&2; exit 1; }
 [ -z "${FK_RANDR_HANG:-}" ] || sleep 30

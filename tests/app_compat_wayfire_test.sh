@@ -14,12 +14,13 @@
 
 STEP=$KIT/steps/with-wayfire.sh
 OVERLAP_SECONDS=1	# how long each of two concurrent steps keeps its compositor, so the two overlap
+READY_SECONDS=3	# the budget the suite gives the step to show an active output (APPC_READY_SECONDS)
 DIE_SECONDS=4	# longer than the fake compositor's 2 s before it dies by a signal
 make_wayfire_fakes "$W/bin-w"
 mkdir -p "$W/run-w" "$W/out-w"
 BASE=$(mktemp -d /var/tmp/appc-wayfire.XXXXXX) || exit 99
 trap 'rm -rf "$W" "$BASE"' EXIT
-export APPC_OUT=$W/out-w XDG_RUNTIME_DIR=$W/run-w APPC_DRM_NODE=/dev/dri/cardX APPC_WAYFIRE_RUNTIME_BASE=$BASE APPC_READY_SECONDS=3
+export APPC_OUT=$W/out-w XDG_RUNTIME_DIR=$W/run-w APPC_DRM_NODE=/dev/dri/cardX APPC_WAYFIRE_RUNTIME_BASE=$BASE APPC_READY_SECONDS=$READY_SECONDS
 runstep() { # NAME [VAR=VALUE...] -- COMMAND...: the step with the fakes first on the PATH; output in $W/NAME.out
 	_n=$1
 	shift
@@ -107,9 +108,25 @@ for _mode in none disabled nomode; do
 	expect_in "c: and the step says no output became active ($_mode)" "$W/c1-$_mode.out" 'no output became active'
 	expect_not_in "c: and the command did not run ($_mode)" "$W/mark.log" '^ran$'
 done
-runstep c2 FK_RANDR_HANG=1 -- true
-expect_rc "c: a wlr-randr that never answers ends the step with exit 1" $? 1
+# the budget is elapsed time: a probe that hangs for its whole PROBE_SECONDS must not stretch the wait.  The fake
+# wlr-randr appends the second of every call to FK_PROBE_LOG, so the probes themselves are measured (the step's own
+# start and finish are not part of the wait): no probe may be started once the budget has run out, and only the one
+# that was running then may finish after it -- the wait is at most the budget plus one probe.
+: > "$W/probe.log"
+runstep c2 FK_RANDR_HANG=1 FK_PROBE_LOG=$W/probe.log -- true
+_rc=$?
+expect_rc "c: a wlr-randr that never answers ends the step with exit 1" "$_rc" 1
 expect_in "c: and the step names the log" "$W/c2.out" '^full log: '
+_first=$(head -n 1 "$W/probe.log" 2> /dev/null)
+_last=$(tail -n 1 "$W/probe.log" 2> /dev/null)
+_span=$((${_last:-0} - ${_first:-0}))
+if [ -z "$_first" ]; then
+	bad "c: no probe was recorded in $W/probe.log: the fake wlr-randr must append the second of each call"
+elif [ "$_span" -le "$READY_SECONDS" ]; then
+	ok "c: no probe was started after the budget ran out (the probes span $_span s of $READY_SECONDS)"
+else
+	bad "c: the probes of $W/probe.log span $_span s, more than the budget $READY_SECONDS: a probe was started after it ran out"
+fi
 runstep c3 FK_WAYFIRE_MODE=die-early -- true
 expect_rc "c: a compositor that ends before it is ready exits 1" $? 1
 expect_in "c: and its status and last log line are reported" "$W/c3.out" 'it exited with status 1'

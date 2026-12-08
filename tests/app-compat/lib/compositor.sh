@@ -137,15 +137,19 @@ finish() {
 trap finish EXIT
 trap 'exit "$EXIT_INTERRUPTED"' HUP INT TERM
 
-# ready is not "a socket appeared": the compositor has to report an active output with a mode.
+# ready is not "a socket appeared": the compositor has to report an active output with a mode.  The budget is elapsed
+# time on the clock, not a count of the sleeps between the probes: a probe that takes its whole PROBE_SECONDS would
+# otherwise stretch the wait to several times READY_SECONDS.  The wait is at most READY_SECONDS plus the probe that
+# was running when the budget ran out.
 socket=
 outputs=0
-waited=0
+started=$(date +%s)
 while :; do
 	if comp_find_sockets; then
 		outputs=$(comp_outputs)
 		[ "${outputs:-0}" -ge "$OUTPUTS_MIN" ] && break
 	fi
+	waited=$(($(date +%s) - started))
 	if ! alive; then
 		reap
 		echo "$COMP_STEP: $COMP_PROGRAM did not start: it $(describe_status "$server_status") after ${waited}s"
@@ -158,7 +162,6 @@ while :; do
 		exit "$EXIT_NO_COMPOSITOR"
 	fi
 	sleep 1
-	waited=$((waited + 1))
 done
 echo "$COMP_PROGRAM-ready outputs=$outputs socket=$socket"
 comp_run "$@"
