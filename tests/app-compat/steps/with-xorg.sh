@@ -27,6 +27,7 @@ READY_SECONDS=15	# how long the server may take to answer
 STOP_SECONDS=5		# how long it may take to leave after the stop signal
 ERROR_LINES=3		# lines of the server log shown when it did not start
 DISPLAY_FD=3		# the descriptor the X server writes its display number to
+STDIN_COPY_FD=8		# a copy of the step's standard input, which the server gets as its own
 XORG_LOG_DIR=${APPC_XORG_LOG_DIR:-/var/log}	# where the server writes Xorg.N.log when the wrapper kept root rights
 XORG_USER_LOG_DIR=${APPC_XORG_USER_LOG_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/xorg}	# and when it dropped them
 XORG_STARTED=xorg.started	# a file made before the server starts: a log newer than it is this server's
@@ -79,8 +80,11 @@ server_log() { # the log of this server: Xorg.N.log, N the display it gave when 
 }
 
 : > "$out/$XORG_STARTED"
-# the descriptor number is part of the redirection syntax, so the line goes through eval
-eval "Xorg -config \"\$conf\" -displayfd $DISPLAY_FD -noreset -ac -nolisten tcp $DISPLAY_FD> \"\$display_file\" > \"\$out/xorg.out\" 2>&1 &"
+# a background command of a shell without job control gets /dev/null for standard input, and the X server wrapper reads
+# the console off its standard input: the terminal of the step is kept on a descriptor of its own and given to the server.
+# The descriptor numbers are part of the redirection syntax, so the lines go through eval.
+eval "exec $STDIN_COPY_FD<&0"
+eval "Xorg -config \"\$conf\" -displayfd $DISPLAY_FD -noreset -ac -nolisten tcp $DISPLAY_FD> \"\$display_file\" > \"\$out/xorg.out\" 2>&1 <&$STDIN_COPY_FD $STDIN_COPY_FD<&- &"
 server=$!
 keep_log() { # a copy of the server's log beside the cell, whether the server is still there or already gone
 	_l=$(server_log)

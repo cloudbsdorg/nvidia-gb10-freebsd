@@ -243,6 +243,20 @@ APPC_OUT=$W/out-l FK_XORG_DIE_USERLOG=1 FK_XORG_CONF=$W/xorg-conf APPC_XORG_CONF
 	PATH=$W/bin-xs:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/l2.out" 2>&1
 expect_rc "i: a server that dies before it gave a display exits 1" $? 1
 expect_in "i: and the fatal message comes from the log the server wrote in the user's directory" "$W/l2.out" 'no screens found in the user log'
+# the wrapper reads the console off the standard input of the server: a step run on a terminal hands it on (a background
+# command of a shell without job control would get /dev/null), and a step with no terminal is refused as it is on a host
+printf 'Section "Device"\n' > "$XORG_BASE/app-compat/tty.conf"
+mkdir -p "$W/out-t"
+for _how in tty none; do
+	rm -f "$W/xorg-conf"
+	_cmd="APPC_OUT=$W/out-t FK_XORG_NEEDS_TTY=1 FK_XORG_CONF=$W/xorg-conf APPC_XORG_CONF_REL=app-compat/tty.conf APPC_XORG_CONFIG_BASE=$XORG_BASE PATH=$W/bin-xs:$PATH sh $KIT/steps/with-xorg.sh true"
+	if [ "$_how" = tty ]; then python3 -I -c 'import os, subprocess, sys
+master, slave = os.openpty()
+sys.exit(subprocess.run(sys.argv[1:], stdin=slave).returncode)' sh -c "$_cmd" > "$W/t-$_how.out" 2>&1; else sh -c "$_cmd" > "$W/t-$_how.out" 2>&1 < /dev/null; fi
+	_rc=$?
+	if [ "$_how" = tty ]; then expect_rc "i: a step on a terminal gives the server its terminal as standard input" "$_rc" 0; else expect_rc "i: a step with no terminal is refused by the wrapper rule (exit 1)" "$_rc" 1; fi
+done
+expect_in "i: and the refusal is the wrapper's own line" "$W/t-none.out" 'Only console users are allowed to run the X server'
 
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")

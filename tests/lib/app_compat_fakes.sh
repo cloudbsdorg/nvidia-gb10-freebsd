@@ -261,6 +261,8 @@ for arg in "$@"; do
 	prev=$arg
 done
 echo "$conf" > "$FK_XORG_CONF"
+# the wrapper's console rule: standard input must be a terminal
+if [ -n "${FK_XORG_NEEDS_TTY:-}" ] && [ ! -t 0 ]; then echo "Only console users are allowed to run the X server" >&2; exit 1; fi
 if [ -n "${FK_XORG_DIE_USERLOG:-}" ]; then
 	echo "(EE) Fatal server error:" >> "$APPC_XORG_USER_LOG_DIR/Xorg.3.log"
 	echo "(EE) no screens found in the user log" >> "$APPC_XORG_USER_LOG_DIR/Xorg.3.log"
