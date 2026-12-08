@@ -191,7 +191,8 @@ vt_needed() { # whether a selected row runs a compositor or an X server: only th
 	while IFS=$TAB read -r _n _p _g _rest; do
 		[ -n "$_n" ] || continue
 		row_wanted "$_n" || continue
-		case ",$_g," in *",$WAYLAND_PROGRAM,"* | *",$XSERVER_PROGRAM,"*) return 0 ;; esac
+		names_compositor "$_g" && return 0
+		case ",$_g," in *",$XSERVER_PROGRAM,"*) return 0 ;; esac
 	done << VTEOF
 $rows
 VTEOF

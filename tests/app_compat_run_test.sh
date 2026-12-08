@@ -340,9 +340,10 @@ expect_in "f: with the words run as root" "$W/f-root.err" 'run as root'
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$RUN" -n > "$W/h2.out" 2> "$W/h2.err"
 H_RC=$?
 expect_rc "h: the dry run of the real matrix passes on this host" "$H_RC" 0
-for app in xorg-nvidia sway-wayland vt-return; do
+for app in xorg-nvidia sway-wayland wayfire-wayland vt-return; do
 	expect_in "h: the plan lists $app" "$W/h2.out" "^$app "
 done
+expect_in "h: the wayfire row is planned for the ungranted and the session identity and not run as root (n/a)" "$W/h2.out" "^wayfire-wayland .*works/refused/n/a"
 expect_in "h: the plan has a line for the missing packages (empty or not)" "$W/h2.out" '^missing packages:'
 expect_in "h: the plan names the hard timeout" "$W/h2.out" 'hard timeout 60 s'
 # no bare exit code in the runner, the steps or the helpers: a status that means something has a

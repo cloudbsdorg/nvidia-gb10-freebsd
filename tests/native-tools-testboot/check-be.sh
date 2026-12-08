@@ -441,7 +441,7 @@ esac
 # the opt-in application compatibility step: when it is on, its files are the commit's, its user is in the video group
 # of the clone and its probe is installed; when it is off nothing of it is required
 if grep -q '^nvidia_native_tools_testboot_app_compat="YES"$' "$_rcd" 2> /dev/null; then
-	for _n in run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh; do
+	for _n in run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/with-wayfire.sh steps/vt-return.sh steps/find-drm-node.sh; do
 		_dst=$KROOT/repo/tests/app-compat/$_n
 		[ -f "$_dst" ] || { bad "app-compat: tests/app-compat/$_n is not installed ($_dst)"; continue; }
 		git_ show "$COMMIT:tests/app-compat/$_n" 2> /dev/null | cmp -s - "$_dst" && ok "app-compat: $_n is the one of commit $COMMIT" || bad "app-compat: $_n differs from the one of commit $COMMIT"

@@ -171,10 +171,11 @@ expect_outcome() { # RUN APP IDENTITY WANT
 
 # the private runtime directory a step printed is directly under BASE: a literal comparison, with the six characters
 # mktemp adds checked one by one (a slash is not one of them)
-runtime_under() { # NAME FILE BASE
+runtime_under() { # NAME FILE BASE [PREFIX]: PREFIX is the compositor's (default sway.)
 	_rt=$(sed -n 's/^runtime=//p' "$2" | head -n 1)
+	_prefix=${4:-sway.}
 	case $_rt in
-	"$3"/sway.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ok "$1" ;;
+	"$3"/"$_prefix"[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ok "$1" ;;
 	*) bad "$1 (runtime=$_rt, want a directory directly under $3)" ;;
 	esac
 }
@@ -244,6 +245,52 @@ nomode) echo '[{"name":"DP-1","active":true}]' ;;
 esac
 EOF2
 	chmod 755 "$1/sway" "$1/swaymsg"
+}
+
+# make_wayfire_fakes DIR: a fake wayfire and a fake wlr-randr in DIR.  The fake compositor binds wayland-1 in
+# XDG_RUNTIME_DIR and runs until it is sent SIGTERM, then exits with FK_WAYFIRE_EXIT (default 0).  FK_WAYFIRE_MODE: ok,
+# die-early (writes a line and exits 1 before any socket), die-signal (a segmentation fault 2 s after the socket),
+# ignore-term (keeps running when asked to leave).  FK_WAYFIRE_LOG names a file that receives WLR_DRM_DEVICES and the
+# arguments.  The fake wlr-randr answers --json by FK_OUTPUTS: ok (one enabled output with a current mode), none,
+# disabled, nomode, and fails when the Wayland socket of WAYLAND_DISPLAY is missing.
+make_wayfire_fakes() {
+	mkdir -p "$1"
+	cat > "$1/wayfire" <<'EOF2'
+#!/bin/sh
+[ -z "${FK_WAYFIRE_LOG:-}" ] || { echo "devices=$WLR_DRM_DEVICES"; echo "args=$*"; echo "data=$XDG_DATA_HOME"; echo "runtime=$XDG_RUNTIME_DIR"; } > "$FK_WAYFIRE_LOG"
+[ "${FK_WAYFIRE_MODE:-ok}" != die-early ] || { echo "cannot open the seat" >&2; exit 1; }
+exec python3 -I -c 'import os, signal, socket, sys, time
+rt = os.environ["XDG_RUNTIME_DIR"]
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(rt, "wayland-1"))
+s.listen(1)
+mode = os.environ.get("FK_WAYFIRE_MODE", "ok")
+if mode != "ignore-term":
+	signal.signal(signal.SIGTERM, lambda *_: sys.exit(int(os.environ.get("FK_WAYFIRE_EXIT", "0"))))
+else:
+	signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode == "die-signal":
+	time.sleep(2)
+	os.kill(os.getpid(), signal.SIGSEGV)
+	time.sleep(5)
+for _ in range(600):
+	time.sleep(0.05)
+sys.exit(3)'
+EOF2
+	cat > "$1/wlr-randr" <<'EOF2'
+#!/bin/sh
+# wlr-randr --json
+[ "$1" = --json ] || exit 1
+[ -S "$XDG_RUNTIME_DIR/${WAYLAND_DISPLAY:-none}" ] || { echo "failed to connect to display" >&2; exit 1; }
+[ -z "${FK_RANDR_HANG:-}" ] || sleep 30
+case ${FK_OUTPUTS:-ok} in
+ok) echo '[{"name":"DP-1","enabled":true,"modes":[{"width":1920,"height":1080,"refresh":60.0,"preferred":true,"current":true}]}]' ;;
+none) echo '[]' ;;
+disabled) echo '[{"name":"DP-1","enabled":false,"modes":[{"width":1920,"height":1080,"refresh":60.0,"preferred":true,"current":true}]}]' ;;
+nomode) echo '[{"name":"DP-1","enabled":true,"modes":[{"width":1920,"height":1080,"refresh":60.0,"preferred":true,"current":false}]}]' ;;
+esac
+EOF2
+	chmod 755 "$1/wayfire" "$1/wlr-randr"
 }
 
 # make_wrapper_xorg: $W/bin-xs/Xorg, a stand-in for the X server behind the setuid wrapper (FK_XORG_SETUID=1 makes it
