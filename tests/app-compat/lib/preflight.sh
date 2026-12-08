@@ -42,7 +42,8 @@ REQ_SEATD=seatd
 REQ_VIDEO_GROUP=video-group
 REQ_XSERVER_WRAPPER=xserver-wrapper
 REQ_FREE_VT=free-vt
-PREFLIGHT_REQUIREMENTS="$REQ_DRM_NODE $REQ_SEATD $REQ_VIDEO_GROUP $REQ_XSERVER_WRAPPER $REQ_FREE_VT"
+REQ_LOCK_CREDENTIAL=lock-credential
+PREFLIGHT_REQUIREMENTS="$REQ_DRM_NODE $REQ_SEATD $REQ_VIDEO_GROUP $REQ_XSERVER_WRAPPER $REQ_FREE_VT $REQ_LOCK_CREDENTIAL"
 # the host facts the checks read
 XWRAPPER_CONFIG=${APPC_XWRAPPER_CONFIG:-/usr/local/etc/X11/Xwrapper.config}
 XWRAPPER_ALLOWED_DEFAULT=console	# allowed_users: the default of Xwrapper.config(5), users at a physical console
@@ -73,6 +74,7 @@ step_in_command() { # COMMAND STEP
 
 . "$HERE/lib/path-trust.sh"
 . "$HERE/lib/vt.sh"
+. "$HERE/lib/credentials.sh"
 . "$HERE/lib/prepare.sh"
 . "$HERE/lib/xwrapper.sh"
 
@@ -87,6 +89,7 @@ preflight_state() { # NAME
 	"$REQ_VIDEO_GROUP") echo "$video_group_state" ;;
 	"$REQ_XSERVER_WRAPPER") echo "$xserver_wrapper_state" ;;
 	"$REQ_FREE_VT") echo "$free_vt_state" ;;
+	"$REQ_LOCK_CREDENTIAL") echo "$lock_credential_state" ;;
 	*) echo "$PREFLIGHT_UNKNOWN" ;;
 	esac
 }
@@ -98,6 +101,7 @@ preflight_detail() { # NAME
 	"$REQ_VIDEO_GROUP") echo "$video_group_detail" ;;
 	"$REQ_XSERVER_WRAPPER") echo "$xserver_wrapper_detail" ;;
 	"$REQ_FREE_VT") echo "$free_vt_detail" ;;
+	"$REQ_LOCK_CREDENTIAL") echo "$lock_credential_detail" ;;
 	esac
 }
 
@@ -108,6 +112,7 @@ preflight_reason() { # NAME
 	"$REQ_VIDEO_GROUP") echo "$video_group_reason" ;;
 	"$REQ_XSERVER_WRAPPER") echo "$xserver_wrapper_reason" ;;
 	"$REQ_FREE_VT") echo "$free_vt_reason" ;;
+	"$REQ_LOCK_CREDENTIAL") echo "$lock_credential_reason" ;;
 	esac
 }
 
@@ -118,6 +123,7 @@ preflight_fix() { # NAME
 	"$REQ_VIDEO_GROUP") echo "$video_group_fix" ;;
 	"$REQ_XSERVER_WRAPPER") echo "$xserver_wrapper_fix" ;;
 	"$REQ_FREE_VT") echo "$free_vt_fix" ;;
+	"$REQ_LOCK_CREDENTIAL") echo "$lock_credential_fix" ;;
 	esac
 }
 
@@ -152,6 +158,12 @@ preflight_set() { # NAME STATE DETAIL REASON FIX
 		free_vt_detail=$3
 		free_vt_reason=$4
 		free_vt_fix=$5
+		;;
+	"$REQ_LOCK_CREDENTIAL")
+		lock_credential_state=$2
+		lock_credential_detail=$3
+		lock_credential_reason=$4
+		lock_credential_fix=$5
 		;;
 	esac
 }
@@ -275,6 +287,7 @@ preflight_check() { # USER NODE ROWS [WANTED]
 	preflight_set "$REQ_VIDEO_GROUP" "$PREFLIGHT_UNKNOWN" "" "" "$video_group_fix"
 	preflight_set "$REQ_XSERVER_WRAPPER" "$PREFLIGHT_UNKNOWN" "" "" "$xserver_wrapper_fix"
 	preflight_set "$REQ_FREE_VT" "$PREFLIGHT_UNKNOWN" "" "" "$free_vt_fix"
+	preflight_set "$REQ_LOCK_CREDENTIAL" "$PREFLIGHT_UNKNOWN" "" "" "$lock_credential_fix"
 	preflight_blocked_rows=
 	preflight_blocked_reasons=
 	# the video group fix names the user of the run
@@ -292,6 +305,7 @@ preflight_check() { # USER NODE ROWS [WANTED]
 	preflight_check_video_group "$_user"
 	preflight_check_xserver_wrapper
 	preflight_check_free_vt "$vt_wanted"
+	preflight_check_lock_credential "$_user"
 	preflight_rows_blocked "$_rows" "$_wanted"
 	return 0
 }
@@ -335,6 +349,9 @@ preflight_rows_blocked() { # ROWS WANTED
 				;;
 			"$REQ_FREE_VT")
 				case ",$_progs," in *",$WAYLAND_PROGRAM,"* | *",$XSERVER_PROGRAM,"*) ;; *) continue ;; esac
+				;;
+			"$REQ_LOCK_CREDENTIAL")
+				case ",$_progs," in *",$CREDENTIAL_PROGRAM,"*) ;; *) continue ;; esac
 				;;
 			esac
 			[ "$(preflight_state "$_req")" = "$PREFLIGHT_MISSING" ] || continue

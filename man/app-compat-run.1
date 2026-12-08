@@ -318,6 +318,14 @@ and no
 .Cm needs_root_rights
 line.
 A user at a physical console may run the server (with elevated rights on FreeBSD) and nobody else.
+.It free-vt
+A virtual terminal above ttyv0 that is not the active one and that no process has open, for the cells of the
+Wayland and X server rows
+.Pq Fl V .
+.It lock-credential
+For the lock row: wtype is installed and the credentials file
+.Pq Fl k
+has a line for the user of the run and one for root.
 .El
 .Pp
 A row whose prerequisite is missing is not run: the run records no cell for it, and the reason, with
@@ -367,6 +375,12 @@ be run in a root shell):
 .Dl # what holds the terminals: fuser /dev/ttyv*
 .Dl # a display manager X server that runs although its service is off holds one: service sddm onestop
 .Dl # or give the run a terminal nobody has open: -V ttyvN
+.Dl pkg install -y wtype
+.Dl echo 'PASSWORD' | pw usermod USER -h 0
+.Dl install -d -m 0755 '/usr/local/etc/app-compat'
+.Dl ( umask 077; printf '%s\en' 'USER:PASSWORD' 'root:ROOTPASSWORD' > '/usr/local/etc/app-compat/credentials' )
+.Dl chown root:wheel '/usr/local/etc/app-compat/credentials'
+.Dl chmod 600 '/usr/local/etc/app-compat/credentials'
 .Sh THE LOCK ROW
 The row vt-return runs inside a sway session on the VT of the cells, in five stages, each proven by a frame and by process state:
 the desktop is the solid frame colour; swaylock locks the session and the frame changes; the console is switched to the host's

@@ -1570,6 +1570,8 @@ row whose prerequisite is missing is not run, with the reason, instead of a harn
 - **the video group**: the user of the run is in the `video` group (every row runs as that user);
 - **a free VT**: a terminal above `ttyv0` that is not the active one and that no process has open; the Wayland
   and X server cells run on it as a console session (`-V ttyvN` names it), and the console is switched to it and back;
+- **the lock row**: `wtype` installed, and the credentials file (`-k`) with a line for the user of the run and one for
+  root; the throwaway password of the test user is set with `pw usermod`;
 - **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` at its default (no `allowed_users` and no
   `needs_root_rights` line), as on a stock system: a user at a physical console may run the X server and
   nobody else (Xwrapper.config(5)); and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
@@ -1586,7 +1588,9 @@ when the cell ends, also on a failure and on a signal. A runner that is not root
 base cannot give the setuid wrapper a relative path: the X server rows are then not run and the
 report says why (only the test hooks keep the absolute path in the run directory).
 
-`sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host. The
+`sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host, and first names an X server
+that a display manager started although its service is off in `rc.conf` (it holds a VT and the display), with the
+command that stops the service. The
 kit changes nothing: it only prints them. `USER` is the user of the run (`-u USER`), and the
 commands change the system, so they are to be run in a root shell.
 
@@ -1603,6 +1607,12 @@ chmod 0755 '/usr/local/etc/X11/app-compat'
 # what holds the terminals: fuser /dev/ttyv*
 # a display manager X server that runs although its service is off holds one: service sddm onestop
 # or give the run a terminal nobody has open: -V ttyvN
+pkg install -y wtype
+echo 'PASSWORD' | pw usermod USER -h 0
+install -d -m 0755 '/usr/local/etc/app-compat'
+( umask 077; printf '%s\n' 'USER:PASSWORD' 'root:ROOTPASSWORD' > '/usr/local/etc/app-compat/credentials' )
+chown root:wheel '/usr/local/etc/app-compat/credentials'
+chmod 600 '/usr/local/etc/app-compat/credentials'
 ```
 
 ## Native CUDA toolchain (cuda-native)

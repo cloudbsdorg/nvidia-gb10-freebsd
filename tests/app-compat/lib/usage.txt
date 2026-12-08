@@ -55,7 +55,8 @@ Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DI
   -n          dry run: check which packages and programs are there, print the plan, run nothing;
               exit 0 when the matrix is sound, whatever is missing
   -p          print the commands an operator runs to prepare a test host (the preflight of the
-              host, and the commands that fix what it is missing); the kit changes nothing
+              host, and the commands that fix what it is missing, after naming an X server that a display manager started
+              although its service is off); the kit changes nothing
 Output: DIR/results.jsonl (one app-compat-result/3 line per cell, schema/app-compat-result-3.schema.json),
   DIR/summary.json (summary.py --json), DIR/<row>.<identity>/ (the output of every program),
   and the table of summary.py on standard output.

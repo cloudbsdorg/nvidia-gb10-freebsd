@@ -70,6 +70,7 @@ VT_SESSION_NAME=vtsession	# its program name there
 
 # credentials of the lock row: a file of USER:PASSWORD lines, root only, on a test host
 CREDENTIALS_FILE=/usr/local/etc/app-compat/credentials	# the default file (run.sh -k names another)
+CREDENTIALS_DIR_MODE=0755	# the mode of the directory that holds it
 CREDENTIALS_MODE=600		# its mode: the owner reads and writes, nobody else
 CREDENTIAL_PROGRAM=swaylock	# a row that names this program in its program column needs the credential of its identity
 CREDENTIAL_FILE_MODE=0600	# the mode of the copy a cell gets
