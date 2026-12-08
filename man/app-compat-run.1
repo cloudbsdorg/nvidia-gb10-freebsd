@@ -288,6 +288,25 @@ A user of the run that is not in the
 group is such a prerequisite: every row is left out, and the run is incomplete (exit 3), where the
 runner refused such a user outright before.
 .Pp
+The X server row runs as a user that is not at the console, so it starts the server through the setuid
+wrapper
+.Pa /usr/local/libexec/Xorg.wrap .
+With elevated privileges the server accepts only a
+.Fl config
+path relative to its search directories
+.Pq Pa /usr/local/etc/X11 No and Pa /etc/X11 :
+the runner writes the generated configuration as
+.Pa /usr/local/etc/X11/app-compat/<run id>.<run token>.<row>.<identity>.conf
+and passes that relative name.
+The run token distinguishes concurrent runs with the same output basename, and the row and the
+identity are made safe for a file name.
+The directory must be there, owned and writable by the user that runs the kit (root for a run), and
+not writable by group or others.
+The runner removes the file when the cell ends, also on a failure and on a signal.
+A runner that is not root and has no placement base cannot give the setuid wrapper a relative path:
+the X server rows are then not run and the report says why (only the test hooks keep the absolute
+path in the run directory).
+.Pp
 .Fl p
 prints the commands an operator runs to prepare a test host (they change the system, so they are to
 be run in a root shell):
@@ -296,7 +315,10 @@ be run in a root shell):
 .Dl sysrc seatd_enable=YES
 .Dl service seatd start
 .Dl pw groupmod video -m USER
-.Dl mkdir -p '/usr/local/etc/X11' && touch '/usr/local/etc/X11/Xwrapper.config'
+.Dl install -d -m 0755 '/usr/local/etc/X11/app-compat'
+.Dl chown "$(id -un)" '/usr/local/etc/X11/app-compat'
+.Dl chmod 0755 '/usr/local/etc/X11/app-compat'
+.Dl touch '/usr/local/etc/X11/Xwrapper.config'
 .Dl sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
 .Dl printf '%s\en' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
 .Sh MATRIX

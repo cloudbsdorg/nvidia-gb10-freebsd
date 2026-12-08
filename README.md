@@ -1518,7 +1518,19 @@ row whose prerequisite is missing is not run, with the reason, instead of a harn
 - **the video group**: the user of the run is in the `video` group (every row runs as that user);
 - **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` with `allowed_users = anybody` and
   `needs_root_rights = auto`, so that a user that is not at the console may run the X server (the
-  Xorg row).
+  Xorg row), and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
+  configuration.
+
+The X server row starts the server through the setuid wrapper `/usr/local/libexec/Xorg.wrap`. With
+elevated privileges the server accepts only a `-config` path relative to its search directories
+(`/usr/local/etc/X11` and `/etc/X11`), so the runner writes the generated configuration as
+`/usr/local/etc/X11/app-compat/<run id>.<run token>.<row>.<identity>.conf` and passes that relative
+name. The run token distinguishes concurrent runs with the same output basename, and the row and the
+identity are made safe for a file name. The directory must be there, owned and writable by the user
+that runs the kit (root for a run), and not writable by group or others; the runner removes the file
+when the cell ends, also on a failure and on a signal. A runner that is not root and has no placement
+base cannot give the setuid wrapper a relative path: the X server rows are then not run and the
+report says why (only the test hooks keep the absolute path in the run directory).
 
 `sh tests/app-compat/run.sh -p` prints the commands an operator runs to prepare a test host. The
 kit changes nothing: it only prints them. `USER` is the user of the run (`-u USER`), and the
@@ -1530,7 +1542,10 @@ pkg install -y seatd
 sysrc seatd_enable=YES
 service seatd start
 pw groupmod video -m USER
-mkdir -p '/usr/local/etc/X11' && touch '/usr/local/etc/X11/Xwrapper.config'
+install -d -m 0755 '/usr/local/etc/X11/app-compat'
+chown "$(id -un)" '/usr/local/etc/X11/app-compat'
+chmod 0755 '/usr/local/etc/X11/app-compat'
+touch '/usr/local/etc/X11/Xwrapper.config'
 sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
 printf '%s\n' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
 ```

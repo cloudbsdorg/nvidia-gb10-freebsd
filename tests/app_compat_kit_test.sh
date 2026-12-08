@@ -173,13 +173,59 @@ GB10_TEST_HOOKS=1 sh "$MAKEBE" -A -Q "$W/nonexistent-probe" > "$W/q2.out" 2>&1
 expect_rc "d: a -Q that is not a program exits 2" $? 2
 expect_in "d: and names it" "$W/q2.out" '-Q .*nonexistent-probe.* is not an executable program'
 expect_in "d: tests/app-compat is part of the installed kit" "$MAKEBE" '^PATHS=.*tests/app-compat'
+# the exact set of names, order-free: a stale list, a missing helper or an extra one fails, and a
+# mention in a comment is not the loop that installs them
+expect_list() { # NAME FILE LINE-PATTERN PREFIX WANTED
+	_lines=$(grep -E "$3" "$2" 2> /dev/null)
+	if [ -n "$_lines" ] && [ "$(printf '%s\n' "$_lines" | wc -l | tr -d ' ')" -eq 1 ]; then
+		_got=$(printf '%s\n' "$_lines" | sed "s/^.*$4//; s/; do$//")
+	else
+		_got=
+	fi
+	if [ -n "$_got" ] && [ "$(printf '%s\n' $_got | sort)" = "$(printf '%s\n' $5 | sort)" ]; then
+		ok "$1"
+	else
+		bad "$1 (list is '$_got', want '$5')"
+	fi
+}
+KIT_CHECKED='run.sh summary.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh'
+expect_list "d: make-be.sh installs the exact set of helpers" "$MAKEBE" \
+	'^\[ "\$APP" = 0 \] \|\| for _f in .*; do$' 'for _f in ' "$KIT_CHECKED"
+for _f in checks.sh host-facts.sh xorg-config.sh plan.sh; do
+	if [ -f "$REPO/tests/app-compat/$_f" ]; then ok "d: the helper tests/app-compat/$_f is there for the kit"; else bad "d: the helper tests/app-compat/$_f is missing"; fi
+done
+# every file any kit script sources is in the checked set: a sourced helper that is not listed
+# would be missing from a build environment without anyone noticing.  The scan reads every kit
+# script (the checked files and the steps), allows leading whitespace, and must find something.
+_scan=
+for _f in $KIT_CHECKED; do
+	[ -f "$REPO/tests/app-compat/$_f" ] && _scan="$_scan $REPO/tests/app-compat/$_f"
+done
+for _f in "$REPO"/tests/app-compat/steps/*.sh; do
+	[ -f "$_f" ] && _scan="$_scan $_f"
+done
+_sourced=$(grep -hoE '^[[:space:]]*\.[[:space:]]+"\$HERE/[A-Za-z0-9._-]+"' $_scan 2> /dev/null |
+	sed 's|.*/||; s|"||' | sort -u)
+if [ -z "$_sourced" ]; then
+	bad "d: the sourced-file scan found nothing (the pattern or the file list is broken)"
+else
+	for _f in $_sourced; do
+		case " $KIT_CHECKED " in
+		*" $_f "*) ok "d: the kit sources $_f and make-be.sh checks it" ;;
+		*) bad "d: the kit sources $_f but make-be.sh does not check it" ;;
+		esac
+	done
+fi
 expect_in "d: the step's rc.conf.d lines are written under -A only" "$MAKEBE" 'nvidia_native_tools_testboot_app_compat="YES"'
 expect_in "d: the build prints the plan of the dry run" "$MAKEBE" 'app-compat/run.sh.* -n'
 
 # ---- (e) check-be.sh --------------------------------------------------------------------------------------
 expect_in "e: check-be.sh reads the step's switch" "$CHECKBE" 'nvidia_native_tools_testboot_app_compat'
-expect_in "e: check-be.sh compares the runner, the summarizer and the matrix with the commit" "$CHECKBE" 'for _n in run.sh summary.py baseline.py matrix.tsv .*; do'
-expect_in "e: and the three steps" "$CHECKBE" 'steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
+# the exact set: the helpers and the steps are compared with the commit, not merely mentioned, and
+# the loop is anchored at the start of a line (a commented-out loop does not match)
+expect_list "e: check-be.sh compares the exact set of kit files with the commit" "$CHECKBE" \
+	'^[[:space:]]*for _n in .*; do$' 'for _n in ' \
+	'run.sh summary.py baseline.py matrix.tsv preflight.sh checks.sh host-facts.sh xorg-config.sh plan.sh steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
 expect_in "e: against the file of the commit" "$CHECKBE" 'git_ show "\$COMMIT:tests/app-compat/\$_n"'
 expect_in "e: check-be.sh checks the video group of the clone" "$CHECKBE" 'video'
 

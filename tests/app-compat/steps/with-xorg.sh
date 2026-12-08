@@ -10,8 +10,11 @@
 #   the step holds on any board.  When the server answers, "xorg-ready display=:N" is printed and
 #   the command runs with DISPLAY set.
 # Environment: APPC_OUT, a writable scratch directory (the server log and display number go there).
-# Exit: the status of the command; 1 when the server did not start (the message gives the last
-#   error lines of its log); 2 on a usage or setup error.
+#   APPC_XORG_CONF_REL: the relative name of the configuration the runner placed under the X server's
+#   search directory; without it (the runner is not root and no placement base is given) the step
+#   writes its own configuration in APPC_OUT and passes the absolute path.
+# Exit: the status of the command; 1 when the server did not start (the message gives the server's
+#   fatal message and the last error lines of its log); 2 on a usage or setup error.
 
 set -u
 LC_ALL=C
@@ -24,6 +27,9 @@ EXIT_NO_SERVER=1
 EXIT_USAGE=2
 EXIT_INTERRUPTED=130	# 128 plus SIGINT
 
+kit_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$kit_dir/xorg-config.sh"
+
 [ $# -ge 1 ] || { echo "usage: with-xorg.sh COMMAND [ARG...]" >&2; exit "$EXIT_USAGE"; }
 out=${APPC_OUT:-}
 [ -n "$out" ] && [ -d "$out" ] || { echo "with-xorg.sh: APPC_OUT must name a directory" >&2; exit "$EXIT_USAGE"; }
@@ -32,22 +38,31 @@ display_file=$out/xdisplay
 : > "$display_file" || exit "$EXIT_USAGE"
 
 # the config names the nvidia driver and nothing else: Xorg takes the NVIDIA card whatever else is installed (an
-# Intel iGPU), and no PCI address is written, so the step holds on any board
-conf=$out/xorg.conf
-cat > "$conf" <<'EOC'
-Section "Device"
-	Identifier "nvidia"
-	Driver "nvidia"
-EndSection
-Section "Screen"
-	Identifier "screen"
-	Device "nvidia"
-EndSection
-Section "ServerLayout"
-	Identifier "layout"
-	Screen "screen"
-EndSection
-EOC
+# Intel iGPU), and no PCI address is written, so the step holds on any board.  When the runner placed the file
+# under the X server's search directory, the setuid wrapper accepts its relative name; otherwise the step writes
+# its own file in the scratch directory and passes the absolute path (the runner is not root and no placement
+# base was given).
+conf=
+if [ -n "${APPC_XORG_CONF_REL:-}" ]; then
+	conf=$APPC_XORG_CONF_REL
+	[ -f "$(xorg_config_path "$conf")" ] || { echo "with-xorg.sh: the X server configuration $(xorg_config_path "$conf") is not there" >&2; exit "$EXIT_USAGE"; }
+else
+	conf=$out/xorg.conf
+	xorg_config_text > "$conf" || exit "$EXIT_USAGE"
+fi
+
+fatal_message() { # FILE...: the server's own message, the lines after "Fatal server error:"
+	for _f in "$@"; do
+		[ -r "$_f" ] || continue
+		_m=$(awk -v n="$ERROR_LINES" '
+			/Fatal server error:/ { seen = 1; next }
+			seen && NF { print; c++; if (c >= n) exit }
+			seen && !NF { exit }
+		' "$_f" | sed -e 's/^(EE) //')
+		[ -n "$_m" ] && { printf '%s\n' "$_m"; return 0; }
+	done
+	return 0
+}
 
 Xorg -config "$conf" -displayfd 3 -noreset -ac -nolisten tcp -logfile "$log" 3> "$display_file" > "$out/xorg.out" 2>&1 &
 server=$!
@@ -69,7 +84,14 @@ waited=0
 while [ ! -s "$display_file" ]; do
 	if ! kill -0 "$server" 2> /dev/null || [ "$waited" -ge "$READY_SECONDS" ]; then
 		echo "with-xorg.sh: Xorg did not start (waited ${waited}s)"
-		{ grep -h '(EE)' "$log" 2> /dev/null; tail -n "$ERROR_LINES" "$out/xorg.out" 2> /dev/null; } | tail -n "$ERROR_LINES"
+		# the server's own fatal message when it wrote one, else the (EE) lines: the same line is not
+		# printed twice when the message is itself an (EE) line
+		_fatal=$(fatal_message "$log" "$out/xorg.out")
+		if [ -n "$_fatal" ]; then
+			printf '%s\n' "$_fatal"
+		else
+			{ grep -h '(EE)' "$log" 2> /dev/null; tail -n "$ERROR_LINES" "$out/xorg.out" 2> /dev/null; } | tail -n "$ERROR_LINES"
+		fi
 		exit "$EXIT_NO_SERVER"
 	fi
 	sleep 1

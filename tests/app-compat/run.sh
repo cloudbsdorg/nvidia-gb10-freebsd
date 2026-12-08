@@ -217,42 +217,10 @@ have_program() { # NAME: found on PATH (which starts with the staged directory) 
 
 . "$HERE/host-facts.sh"
 host_facts
+. "$HERE/xorg-config.sh"
 . "$HERE/preflight.sh"
+. "$HERE/plan.sh"
 
-# ---- the dry run -------------------------------------------------------------------------------
-dry_run() {
-	_missing_pkgs=
-	_missing_progs=
-	_count=0
-	echo "app-compat plan (dry run, nothing is run): $matrix"
-	printf '%-18s %-26s %-30s %s\n' application packages programs "session/ungranted/root"
-	while IFS=$TAB read -r name pkgs progs _ex _cmd _kind _arg es eu er _note; do
-		_count=$((_count + 1))
-		_ps=
-		for _p in $(echo "$pkgs" | tr , ' '); do
-			_s=$(pkg_state "$_p")
-			_ps="$_ps$_p:$_s "
-			[ "$_s" != MISSING ] || case " $_missing_pkgs " in *" $_p "*) ;; *) _missing_pkgs="$_missing_pkgs $_p" ;; esac
-		done
-		_gs=
-		for _g in $(echo "$progs" | tr , ' '); do
-			if have_program "$_g"; then _gs="$_g:found "; else _gs="$_g:MISSING "; _missing_progs="$_missing_progs $name/$_g"; fi
-		done
-		printf '%-18s %-26s %-30s %s/%s/%s\n' "$name" "${_ps% }" "${_gs% }" "$es" "$eu" "$er"
-	done << EOF
-$rows
-EOF
-	echo "applications: $_count; hard timeout $timeout_s s per program (kill after $KILL_GRACE_SECONDS s more)"
-	echo "total budget $budget_s s (a cell is not started when it could not finish inside what is left)"
-	echo "driver: $driver_version ($driver_major $driver_minor $driver_patch)"
-	echo "driver packages: ${driver_packages:-none}"
-	echo "seat policy: $seat_policy"
-	if [ "$drm_loaded" = true ]; then echo "nvidia-drm loaded: yes"; else echo "nvidia-drm loaded: no"; fi
-	echo "identities: $IDENTITY_UNGRANTED, then $IDENTITY_SESSION (the seat is granted through PROBE and revoked), then $IDENTITY_ROOT"
-	echo "missing packages:${_missing_pkgs:- none}"
-	echo "missing programs:${_missing_progs:- none}"
-	return 0
-}
 if [ "$dry" = 1 ] && [ "$prep" = 1 ]; then die "-n and -p are two different things: pick one"; fi
 if [ "$dry" = 1 ]; then dry_run; preflight_check "$user" "$drm_node" "$rows" "$rows_only"; preflight_report; exit 0; fi
 if [ "$prep" = 1 ]; then preflight_check "$user" "$drm_node" "" "$rows_only"; preflight_prepare_all; exit 0; fi
@@ -286,6 +254,11 @@ else
 fi
 out=$(CDPATH= cd -- "$out" && pwd -P) || die "cannot enter $out"
 chmod 0755 "$out"
+# the run id and the run token of the generated X server configuration: the output directory's name
+# (made safe) and this process, so two concurrent runs with the same basename do not collide
+xorg_run_id=$(printf '%s' "$(basename "$out")" | cut -c "1-$XORG_CONFIG_RUN_ID_MAX" | tr -c 'A-Za-z0-9._-' '_')
+[ -n "$xorg_run_id" ] || xorg_run_id=$$
+xorg_run_token=$$
 results=$out/results.jsonl
 : > "$results" || die "cannot write $results"
 [ "$console_cmd" != default ] || {
@@ -308,7 +281,11 @@ revoke_seat() {
 	granted_by_us=0
 	"$probe" revoke > /dev/null 2>&1 || echo "run.sh: the seat revoke failed: revoke the grant by hand" >&2
 }
-finish() { revoke_seat; }
+xorg_config_pending=
+finish() {
+	revoke_seat
+	xorg_config_cleanup
+}
 trap finish EXIT
 trap 'exit "$EXIT_INTERRUPTED"' HUP INT TERM
 
@@ -338,6 +315,7 @@ restore_console() {
 }
 
 cell_user=
+
 run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	_app=$1
 	_ident=$2
@@ -362,17 +340,41 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	chmod 0700 "$_dir/run"
 	printf '%s\n' "$_cmd" > "$_dir/cmd.sh"
 	[ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ] || chown -R "$user" "$_dir/work" "$_dir/run"
+	# the setuid wrapper accepts only a relative -config; the helper places the file for this cell.
+	# The matrix declares the need in the row's program column, so a step name in an argument or a
+	# comment does not make a row an X server row.
+	_xorg_rel=
+	_needs_xorg=0
+	case ",$_progs," in *",$XORG_CONFIG_PROGRAM,"*) _needs_xorg=1 ;; esac
+	xorg_config_for_cell "$_app" "$_ident" "$_needs_xorg" "$IDENTITY_ROOT"
+	case $? in
+	"$XORG_CONFIG_PLACED") _xorg_rel=$xorg_config_rel; [ -z "$_xorg_rel" ] || xorg_config_pending="$xorg_config_pending$_xorg_rel
+" ;;
+	"$XORG_CONFIG_FALLBACK") echo "run.sh: the Xorg configuration was not placed for $_ident: $xorg_config_error (the step uses its absolute path)" >&2 ;;
+	*) emit "$_app" "$_ident" "$OUTCOME_ERROR" -1 0 0 "" "harness-error: the Xorg configuration could not be placed: $xorg_config_error; run sh tests/app-compat/run.sh -p for the recipe" "$CONSOLE_NONE"; return 0 ;;
+	esac
+	APPC_XORG_CONF_REL=$_xorg_rel
 	APPC_DIR=$HERE APPC_OUT=$_dir/work APPC_STAGE=$stage APPC_DRM_NODE=$drm_node APPC_IDENTITY=$_ident \
 	    XDG_RUNTIME_DIR=$_dir/run
-	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR
+	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL
 	_before=$(refusal_count) || _before=
 	_t0=$(date +%s)
 	if [ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ]; then
 		timeout -k "$KILL_GRACE_SECONDS" "$timeout_s" sh "$_dir/cmd.sh" < /dev/null > "$_dir/output.txt" 2>&1
 	else
+		# su(1) leaves the environment unmodified (it sets only USER, HOME and SHELL), so the
+		# exported APPC_* values and XDG_RUNTIME_DIR reach the step without an env prefix
 		su "$user" -c "exec timeout -k $KILL_GRACE_SECONDS $timeout_s sh '$_dir/cmd.sh'" < /dev/null > "$_dir/output.txt" 2>&1
 	fi
 	_rc=$?
+	if [ -n "$_xorg_rel" ]; then
+		if xorg_config_remove "$_xorg_rel"; then
+			xorg_config_pending=$(printf '%s\n' "$xorg_config_pending" | grep -v -F -x "$_xorg_rel")
+		else
+			echo "run.sh: the Xorg configuration $_xorg_rel could not be removed; the exit cleanup will try again" >&2
+		fi
+	fi
+	unset APPC_XORG_CONF_REL 2> /dev/null || :
 	_secs=$(($(date +%s) - _t0))
 	_sig=0
 	_detail=
