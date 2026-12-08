@@ -830,6 +830,28 @@ APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-ww \
 expect_rc "g: a world-writable output directory is refused" $? 3
 expect_in "g: and says it is writable by group or others" "$W/g10j.out" 'APPC_OUT is writable by group or others'
 chmod 0755 "$W/out-ww"
+# an ancestor of the output directory that another user can write (and that is not sticky) lets that
+# user rename the directory after the check and put their own in its place: refused before the lock
+mkdir -p "$W/anc-ww/out"
+chmod 0777 "$W/anc-ww"
+APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/anc-ww/out \
+	PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10l.out" 2>&1 < /dev/null
+expect_rc "g: an output directory under a directory others can write is refused" $? 3
+expect_in "g: and names the ancestor" "$W/g10l.out" "harness-error: $W/anc-ww is writable by group or others"
+chmod 0755 "$W/anc-ww"
+# a sticky directory is exempt (only an entry's owner can rename it), and a symlink in APPC_OUT is
+# resolved: the step writes under the path that was checked
+mkdir -p "$W/anc-st/out" "$W/anc-ok/out"
+chmod 1777 "$W/anc-st"
+APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/anc-st/out \
+	PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10m.out" 2>&1 < /dev/null
+expect_rc "g: an output directory under a sticky world-writable directory is accepted" $? 0
+chmod 0755 "$W/anc-st"
+ln -s "$W/anc-ok" "$W/anc-lnk"
+rm -f "$W/mark.log"
+APPC_CONSOLE=/dev/null APPC_OUT=$W/anc-lnk/out PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10n.out" 2>&1 < /dev/null
+expect_rc "g: an output directory reached through a symlink works" $? 0
+if ls "$W/anc-ok/out" | grep -q '^after-return\.'; then ok "g: the capture is written under the resolved directory"; else bad "g: no capture under the resolved directory"; fi
 # a pre-existing swaylock.log symlink is not followed: the log is a fresh mktemp file
 printf 'sentinel\n' > "$W/lock-sentinel"
 ln -sf "$W/lock-sentinel" "$W/out-v/swaylock.log"

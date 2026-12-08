@@ -59,6 +59,24 @@ if [ -n "$(find "$out" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) 2> /dev/null
 	exit "$EXIT_HARNESS"
 fi
 
+# every ancestor of the output directory must belong to the runner or root and not be writable by group
+# or others (a sticky directory excepted): another user who can write one could rename the directory
+# after the check above and put their own, with a symlink to a file the runner may write, in its place
+_walk=$(cd "$out" && pwd -P) || { echo "harness-error: cannot resolve APPC_OUT" >&2; exit "$EXIT_HARNESS"; }
+out=$_walk	# from here on the step uses the path that was checked, not a symlink that could be re-pointed
+while [ "$_walk" != / ]; do
+	_walk=$(dirname "$_walk")
+	_wowner=$(stat -f '%Su' "$_walk" 2> /dev/null)
+	if [ "$_wowner" != "$_me" ] && [ "$_wowner" != root ]; then
+		echo "harness-error: $_walk is owned by ${_wowner:-another user}, not $_me or root" >&2
+		exit "$EXIT_HARNESS"
+	fi
+	if [ -n "$(find "$_walk" -maxdepth 0 \( -perm -0020 -o -perm -0002 \) ! -perm -1000 2> /dev/null)" ]; then
+		echo "harness-error: $_walk is writable by group or others" >&2
+		exit "$EXIT_HARNESS"
+	fi
+done
+
 bounded() { # NAME COMMAND [ARG...]: run the command under the step limit; a timeout is a harness error naming it
 	_name=$1
 	shift

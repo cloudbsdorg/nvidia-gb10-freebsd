@@ -271,6 +271,10 @@ xorg_dir_problem() { # DIR
 	# the base and its ancestors must be trusted too: another user who can write one of them can
 	# rename the kit's directory after this check and replace it
 	_p=$XORG_CONFIG_BASE
+	case $_p in
+	/*) ;;
+	*) echo "the base $_p is not an absolute path"; return 0 ;;
+	esac
 	while :; do
 		_powner=$(stat -f '%Su' "$_p" 2> /dev/null)
 		if [ "$_powner" != "$_me" ] && [ "$_powner" != root ]; then

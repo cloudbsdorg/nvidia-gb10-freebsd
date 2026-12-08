@@ -208,6 +208,18 @@ expect_in "a19: and the reason names the elevated privileges" "$W/a19.out" 'elev
 	FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 preflight_run a19h )
 expect_in "a19: with the test hooks the wrapper is present" "$W/a19h.out" 'xserver-wrapper: present'
 expect_not_in "a19: and the X server row is not blocked" "$W/a19h.out" 'xorg-row: not run'
+# a placement base that is not an absolute path is refused at once (the ancestor walk used to stay on
+# "." for ever)
+mkdir -p "$W/relbase/app-compat"
+( cd "$W/relbase" && export APPC_TEST_HOOKS=1 PF_HOOKS=1 APPC_PREFLIGHT_CHECKS=1 APPC_XORG_CONFIG_BASE=. APPC_XWRAPPER_CONFIG=$XWRAP \
+	FK_DRI0="nvidia-drm 0xa8" FK_DRI1= FK_GROUPS="wheel video" FK_SEATD_ENABLED=YES FK_SEATD_RUNNING=1 PREFLIGHT_ROWS
+  timeout 20 sh -c '
+	HERE=$1; W=$2; hooks=1; PATH=$2/bin:$PATH
+	. "$HERE/preflight.sh"
+	preflight_check tester "" "$PREFLIGHT_ROWS"
+	preflight_report' sh "$KIT" "$W" > "$W/a20.out" 2>&1; echo "rc=$?" >> "$W/a20.out" )
+expect_in "a20: a relative placement base does not hang the preflight" "$W/a20.out" '^rc=[01]$'
+expect_in "a20: and is reported as not an absolute path" "$W/a20.out" 'not an absolute path'
 # a root-owned directory is not writable by a non-root runner: the ownership check must not accept
 # root on the runner's behalf (the fake stat reports the owner, the fake id the runner)
 mkdir -p "$W/bin-stat" "$W/root-owned/app-compat"
