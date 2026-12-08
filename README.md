@@ -1532,6 +1532,8 @@ the result schema, and the default is changed in `drivers/DEFAULT`.
 | `tests/app-compat/lib/host-facts.sh` | the driver version, its packages, the seat policy, the baseline series |
 | `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
 | `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
+| `tests/app-compat/lib/vt.sh` | the active VT, a free one, the switch that is waited for |
+| `tests/app-compat/tools/vtsession.c` | runs a command as a console session on a VT (a new session, the VT as controlling terminal) |
 | `tests/app-compat/lib/xwrapper.sh` | the X server wrapper requirement |
 | `tests/app-compat/lib/xorg-config.sh` | the generated X server configuration and its placement |
 | `tests/app-compat/lib/usage.txt` | the text of `run.sh -h` |
@@ -1552,6 +1554,8 @@ row whose prerequisite is missing is not run, with the reason, instead of a harn
   by `tests/app-compat/steps/find-drm-node.sh`; a card is never named by its PCI address;
 - **the seat**: `seatd`, enabled in `rc.conf` and running (the Wayland rows open the seat);
 - **the video group**: the user of the run is in the `video` group (every row runs as that user);
+- **a free VT**: a terminal above `ttyv0` that is not the active one and that no process has open; the Wayland
+  and X server cells run on it as a console session (`-V ttyvN` names it), and the console is switched to it and back;
 - **the X server wrapper**: `/usr/local/etc/X11/Xwrapper.config` with `allowed_users = anybody` and
   `needs_root_rights = auto`, so that a user that is not at the console may run the X server (the
   Xorg row), and the kit-owned directory `/usr/local/etc/X11/app-compat` for the generated
@@ -1584,6 +1588,9 @@ chmod 0755 '/usr/local/etc/X11/app-compat'
 touch '/usr/local/etc/X11/Xwrapper.config'
 sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
 printf '%s\n' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+# what holds the terminals: fuser /dev/ttyv*
+# a display manager X server that runs although its service is off holds one: service sddm onestop
+# or give the run a terminal nobody has open: -V ttyvN
 ```
 
 ## Native CUDA toolchain (cuda-native)

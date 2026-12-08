@@ -38,14 +38,22 @@ STATUS_NOT_FOUND=127		# the shell found no such command
 STATUS_SIGNAL_BASE=128		# a status above this is 128 plus the signal that ended the program
 SHOT_MIN_BYTES=64		# bytes that are not zero in a screenshot; fewer is a black frame
 DETAIL_CHARS=200		# characters of a detail kept in a result line
-CONSOLE_VT=1			# the virtual terminal the console is restored to
-CONSOLE_TTY=/dev/console
+CONSOLE_TTY=${APPC_CONSOLE:-/dev/console}	# the console, where vidcontrol is pointed (the tests name another file)
 EXIT_SETUP=2
 EXIT_INTERRUPTED=130	# 128 plus SIGINT: what a stopped run exits with
 STATUS_FALSE=1			# the status of a helper that answers no
 TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+# virtual terminals
+VT_TTY_PREFIX=ttyv		# the device name before the hexadecimal digit of the terminal (ttyv0 is window 1)
+VT_DEV_DIR=${APPC_VT_DEV_DIR:-/dev}	# where the terminals are (the tests name another directory)
+VT_RESERVED_WINDOW=1		# window 1 (ttyv0) is never taken: the host's own console stays there
+VT_HOLD_FD=9			# the descriptor on which the run keeps the VT of its cells open: a window exists only while its terminal is open
+VT_SWITCH_SECONDS=5		# how long a switch may take to become the active terminal
+VT_SESSION_SOURCE=tools/vtsession.c	# the console session helper, built into the run directory
+VT_SESSION_NAME=vtsession	# its program name there
+
 # the compositor
 OUTPUTS_MIN=1			# outputs that must be active, with a mode, before a Wayland step counts as ready
 FRAME_COLOUR=1e5e8a		# the solid background of the generated configuration: a known frame, not black

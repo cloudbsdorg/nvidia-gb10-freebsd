@@ -32,13 +32,15 @@ budget_s=$TOTAL_BUDGET_SECONDS
 refusal_cmd=
 store=
 console_cmd=default
+console_explicit=0
 rows_only=
 dry=0
 baseline_mode=0
 golden=
 prep=0
-usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX] [-u USER] | -p [-u USER]"; }
-while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnph opt; do
+vt_option=
+usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-V TTYVN] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX] [-u USER] | -p [-u USER]"; }
+while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:V:Bnph opt; do
 	case $opt in
 	u) user=$OPTARG ;;
 	P) probe=$OPTARG ;;
@@ -50,12 +52,13 @@ while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:Bnph opt; do
 	T) budget_s=$OPTARG ;;
 	L) refusal_cmd=$OPTARG ;;
 	D) store=$OPTARG ;;
-	C) console_cmd=$OPTARG ;;
+	C) console_cmd=$OPTARG; console_explicit=1 ;;
 	r) rows_only=$OPTARG ;;
 	n) dry=1 ;;
 	p) prep=1 ;;
 	B) baseline_mode=1 ;;
 	g) golden=$OPTARG ;;
+	V) vt_option=$OPTARG ;;
 	h) sed -e "s/%VENDOR%/$GPU_VENDOR/g" -e "s/%MODESET_LOG%/$MODESET_LOG/g" -e "s/%DRM_FILE%/$DRM_FILE/g" "$HERE/lib/usage.txt"; exit 0 ;;
 	*) usage ;;
 	esac
@@ -160,12 +163,7 @@ xorg_run_id=$(printf '%s' "$(basename "$out")" | cut -c "1-$XORG_CONFIG_RUN_ID_M
 xorg_run_token=$$
 results=$out/results.jsonl
 : > "$results" || die "cannot write $results"
-[ "$console_cmd" != default ] || {
-	console_cmd=
-	if [ "$hooks" = 0 ] && command -v vidcontrol > /dev/null 2>&1; then
-		console_cmd="vidcontrol -s $CONSOLE_VT < $CONSOLE_TTY"
-	fi
-}
+[ "$console_cmd" != default ] || console_cmd=	# the default is the kit VT of lib/vt.sh (lib/cell.sh), not a command
 
 # the host must be ready for the rows that run: a row whose prerequisite is missing is not run,
 # and the reason is printed (and kept beside the results)
@@ -173,6 +171,39 @@ preflight_check "$user" "$drm_node" "$rows" "$rows_only"
 preflight_report | tee "$out/preflight.txt"
 # the run ends with the status of summary.py: a row that did not run makes it incomplete (exit 3)
 [ -z "$preflight_blocked_rows" ] || echo "run.sh: not run: $preflight_blocked_rows (see $out/preflight.txt)" >&2
+
+# the cells run on a VT of their own: the console is switched to it before the first cell and given back at the end
+home_vt_window=
+vt_in_use=0
+vt_give_back() {
+	[ "$vt_in_use" = 1 ] || return 0
+	vt_in_use=0
+	_gb=$(vt_switch_wait "$home_vt_window") || echo "run.sh: the console could not be switched back to $(vt_name "$home_vt_window"): $_gb (run vidcontrol -s $home_vt_window on the console)" >&2
+	vt_close
+}
+vt_needed() { # whether a selected row runs a compositor or an X server: only then the console is taken
+	while IFS=$TAB read -r _n _p _g _rest; do
+		[ -n "$_n" ] || continue
+		row_wanted "$_n" || continue
+		case ",$_g," in *",$WAYLAND_PROGRAM,"* | *",$XSERVER_PROGRAM,"*) return 0 ;; esac
+	done << VTEOF
+$rows
+VTEOF
+	return "$STATUS_FALSE"
+}
+vt_take() {
+	[ -n "$kit_vt_window" ] || return 0
+	vt_needed || return 0
+	if [ -n "${APPC_VTSESSION:-}" ] && [ "$hooks" = 1 ]; then
+		vt_session_bin=$APPC_VTSESSION
+	else
+		vt_build_session "$out" || die "$vt_session_error"
+	fi
+	home_vt_window=$(vt_active) || die "the active VT cannot be read"
+	vt_in_use=1
+	vt_open "$kit_vt_window" || { vt_in_use=0; die "cannot open $VT_DEV_DIR/$(vt_name "$kit_vt_window")"; }
+	vt_switch_wait "$kit_vt_window" > "$out/vt.log" || { _vt_why=$(cat "$out/vt.log"); vt_give_back; die "$_vt_why"; }
+}
 
 granted_by_us=0
 revoke_seat() {
@@ -183,10 +214,12 @@ revoke_seat() {
 xorg_config_pending=
 finish() {
 	revoke_seat
+	vt_give_back
 	xorg_config_cleanup
 }
 trap finish EXIT
 trap 'exit "$EXIT_INTERRUPTED"' HUP INT TERM
+vt_take
 
 . "$HERE/lib/result.sh"
 . "$HERE/lib/judge.sh"

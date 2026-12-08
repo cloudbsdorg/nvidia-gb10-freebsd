@@ -19,6 +19,9 @@ seatd_fix="pkg install -y seatd
 sysrc $SEATD_ENABLE_VAR=YES
 service $SEATD_SERVICE start"
 video_group_fix="pw groupmod $VIDEO_GROUP -m USER"
+free_vt_fix="# what holds the terminals: fuser /dev/ttyv*
+# a display manager X server that runs although its service is off holds one: service sddm onestop
+# or give the run a terminal nobody has open: -V ttyvN"
 _xorg_dir=$(xorg_config_dir)
 # install -d makes the directory when it is missing, chown and chmod fix one that is there with the
 # wrong owner or mode; "$(id -un)" is expanded when the operator pastes the line into a root shell
@@ -69,6 +72,7 @@ preflight_prepare() { # NAME
 	"$REQ_SEATD") echo "  the seat: seatd, enabled and running" ;;
 	"$REQ_VIDEO_GROUP") echo "  the user of the run in the $VIDEO_GROUP group" ;;
 	"$REQ_XSERVER_WRAPPER") echo "  the X server wrapper: a user that is not at the console may run the server" ;;
+	"$REQ_FREE_VT") echo "  a virtual terminal of its own for the cells: not ttyv0, not the active one, no process has it open" ;;
 	esac
 	case $(preflight_state "$1") in
 	"$PREFLIGHT_MISSING") echo "    needed on this host: yes" ;;
@@ -98,5 +102,7 @@ preflight_prepare_all() {
 	preflight_prepare "$REQ_VIDEO_GROUP"
 	echo
 	preflight_prepare "$REQ_XSERVER_WRAPPER"
+	echo
+	preflight_prepare "$REQ_FREE_VT"
 	return 0
 }

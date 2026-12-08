@@ -4,7 +4,7 @@ line each.  Unit tests prove each seat check exists; this proves that programs p
 still work for the granted user and are refused cleanly for everyone else.
 
 Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX]
-                                  [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES]
+                                  [-t SECONDS] [-T SECONDS] [-L COMMAND] [-C COMMAND] [-r NAMES] [-V TTYVN]
                                   [-B [-D DIR] | -g BASELINE]
        sh tests/app-compat/run.sh -n [-S STAGE] [-m MATRIX] [-u USER]
        sh tests/app-compat/run.sh -p [-u USER]
@@ -26,8 +26,14 @@ Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DI
               line it logs, from the start of the line: %MODESET_LOG%: display <what> refused for uid <N>[ through DRM]: ...).
               A cell is refused only when that number grows during the cell, so a refusal is proven by the
               driver and never by words in the output; any other failure is a harness error
-  -C COMMAND  restores the console after every program (default: vidcontrol -s 1 on the console;
+  -C COMMAND  restores the console after every program (default: switch back to the VT of the cells, see -V;
               an empty value: do nothing, the cells say console none)
+  -V TTYVN    the virtual terminal the cells run on (default: the first ttyvN above ttyv0 that is not the active one
+              and that no process has open).  Every Wayland or X server cell runs as a console session on it (a new
+              session whose controlling terminal and standard input is that VT, tools/vtsession.c, built into the
+              output directory); the console is switched to it before the first cell, back to it after every cell and
+              back to where it was at the end, also when the run is stopped.  A host with no such VT does not run those
+              rows: the preflight requirement free-vt says what holds them
   -r NAMES    only these rows, comma separated (the others read not-run)
   -B          baseline mode, for a run on the stock driver (%VENDOR%'s own, loaded, no reboot): the run is
               recorded as DIR/baseline.jsonl and nothing is judged against the matrix (exit 0); a driver

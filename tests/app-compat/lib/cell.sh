@@ -9,11 +9,15 @@
 # ---- one cell ----------------------------------------------------------------------------------
 console_state=
 restore_console() {
-	if [ -z "$console_cmd" ]; then console_state=$CONSOLE_NONE; return 0; fi
-	if sh -c "$console_cmd" < /dev/null >> "$out/console.log" 2>&1; then
-		console_state=$CONSOLE_RESTORED
+	if [ "$console_explicit" = 1 ]; then
+		# -C: the operator's command (an empty one does nothing)
+		if [ -z "$console_cmd" ]; then console_state=$CONSOLE_NONE
+		elif sh -c "$console_cmd" < /dev/null >> "$out/console.log" 2>&1; then console_state=$CONSOLE_RESTORED
+		else console_state=$CONSOLE_FAILED; fi
+	elif [ "$vt_in_use" = 1 ]; then
+		if vt_switch_wait "$kit_vt_window" >> "$out/console.log" 2>&1; then console_state=$CONSOLE_RESTORED; else console_state=$CONSOLE_FAILED; fi
 	else
-		console_state=$CONSOLE_FAILED
+		console_state=$CONSOLE_NONE
 	fi
 }
 
@@ -60,14 +64,16 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	APPC_DIR=$HERE APPC_OUT=$_dir/work APPC_STAGE=$stage APPC_DRM_NODE=$drm_node APPC_IDENTITY=$_ident \
 	    XDG_RUNTIME_DIR=$_dir/run
 	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL
+	# a console session on the kit VT when there is one: a new session whose controlling terminal and standard input is that VT
+	if [ "$vt_in_use" = 1 ]; then set -- "$vt_session_bin" "$VT_DEV_DIR/$(vt_name "$kit_vt_window")"; else set --; fi
 	_before=$(refusal_count) || _before=
 	_t0=$(date +%s)
 	if [ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ]; then
-		timeout -k "$KILL_GRACE_SECONDS" "$timeout_s" sh "$_dir/cmd.sh" < /dev/null > "$_dir/output.txt" 2>&1
+		"$@" timeout -k "$KILL_GRACE_SECONDS" "$timeout_s" sh "$_dir/cmd.sh" < /dev/null > "$_dir/output.txt" 2>&1
 	else
 		# su(1) leaves the environment unmodified (it sets only USER, HOME and SHELL), so the
 		# exported APPC_* values and XDG_RUNTIME_DIR reach the step without an env prefix
-		su "$user" -c "exec timeout -k $KILL_GRACE_SECONDS $timeout_s sh '$_dir/cmd.sh'" < /dev/null > "$_dir/output.txt" 2>&1
+		"$@" su "$user" -c "exec timeout -k $KILL_GRACE_SECONDS $timeout_s sh '$_dir/cmd.sh'" < /dev/null > "$_dir/output.txt" 2>&1
 	fi
 	_rc=$?
 	if [ -n "$_xorg_rel" ]; then

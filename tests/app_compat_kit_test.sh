@@ -188,7 +188,7 @@ expect_list() { # NAME FILE LINE-PATTERN PREFIX WANTED
 		bad "$1 (list is '$_got', want '$5')"
 	fi
 }
-KIT_CHECKED='run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/usage.txt drivers/nvidia.sh drivers/DEFAULT'
+KIT_CHECKED='run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT'
 expect_list "d: make-be.sh installs the exact set of helpers" "$MAKEBE" \
 	'^\[ "\$APP" = 0 \] \|\| for _f in .*; do$' 'for _f in ' "$KIT_CHECKED"
 for _f in lib/judge.sh lib/host-facts.sh lib/xorg-config.sh lib/plan.sh; do
@@ -225,7 +225,7 @@ expect_in "e: check-be.sh reads the step's switch" "$CHECKBE" 'nvidia_native_too
 # the loop is anchored at the start of a line (a commented-out loop does not match)
 expect_list "e: check-be.sh compares the exact set of kit files with the commit" "$CHECKBE" \
 	'^[[:space:]]*for _n in .*; do$' 'for _n in ' \
-	'run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/usage.txt drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
+	'run.sh summary.py baseline.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT steps/with-xorg.sh steps/with-sway.sh steps/vt-return.sh steps/find-drm-node.sh'
 expect_in "e: against the file of the commit" "$CHECKBE" 'git_ show "\$COMMIT:tests/app-compat/\$_n"'
 expect_in "e: check-be.sh checks the video group of the clone" "$CHECKBE" 'video'
 
@@ -238,7 +238,7 @@ expect_in "f: it says nothing is run" "$W/dry.out" 'nothing is run'
 
 # ---- (g) the documents ---------------------------------------------------------------------------------
 if mandoc -T lint -W warning "$REPO/man/app-compat-run.1" > "$W/man.lint" 2>&1 && [ ! -s "$W/man.lint" ]; then ok "g: the man page app-compat-run.1 is mandoc -T lint -W warning clean"; else bad "g: app-compat-run.1 does not lint: $(head -2 "$W/man.lint" | tr '\n' ' ')"; fi
-for opt in u P S d o m t C r B g n p; do
+for opt in u P S d o m t C r V B g n p; do
 	expect_in "g: the man page documents the option -$opt" "$REPO/man/app-compat-run.1" "^\\.It Fl $opt( |\$)"
 done
 sh "$REPO/tests/app-compat/run.sh" -h > "$W/runhelp.out" 2>&1

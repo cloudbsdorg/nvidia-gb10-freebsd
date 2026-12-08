@@ -46,7 +46,6 @@ expect_not_in() { # NAME FILE PATTERN
 
 # ---- the fakes of the host --------------------------------------------------------------------------
 mkdir -p "$W/bin"
-# the fake kernel: it names the DRM devices of the fixture and nothing else
 cat > "$W/bin/sysctl" <<'EOF'
 #!/bin/sh
 # the fake sysctl: it knows the DRM devices of the fixture (hw.dri.N.name) and nothing else
@@ -56,7 +55,6 @@ hw.dri.1.name) [ -n "$FK_DRI1" ] || exit 1; echo "$FK_DRI1" ;;
 *) exit 1 ;;
 esac
 EOF
-# the fake seatd: sysrc says whether it is enabled, service whether it runs
 cat > "$W/bin/sysrc" <<'EOF'
 #!/bin/sh
 # the fake sysrc: it answers the one name the preflight asks for
@@ -87,6 +85,8 @@ esac
 exit 0
 EOF
 chmod 755 "$W/bin/sysctl" "$W/bin/sysrc" "$W/bin/service" "$W/bin/id"
+. "$HERE/lib/app_compat_console.sh"; make_fake_console "$W/bin" "$W/dev-vt"
+FK_VT_STATE=$W/vt-state; echo 1 > "$FK_VT_STATE"; export FK_VT_STATE APPC_CONSOLE=/dev/null APPC_VT_DEV_DIR=$W/dev-vt
 
 # the DRM node of the fixture: a card node is a device node, so it is a symlink to one
 DRI=$W/dri
