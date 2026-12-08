@@ -1,0 +1,34 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "two-nvidia",
+  "source": "synthetic",
+  "collected": "2026-12-08",
+  "note": "A display fixture for the NVIDIA plus NVIDIA pairing (the plan: freedev005's two Tesla P4s are a compute pairing, below the interim floor, so the display pairing is a fixture).  Synthetic topology: a monitor is attached to the first card (its DisplayPort connector is connected), nothing to the second.  The pairing shows the decision layer's import rule: the scanout device is driven by the stock nvidia-drm driver, whose provider record says an import into it is not safe, so the pair has no path.  The PCI facts, versions and caps are unknown and recorded as such.",
+  "console": null,
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": "/dev/dri/renderD128",
+      "driver": "nvidia-drm",
+      "version": null,
+      "caps": null,
+      "busid": null,
+      "pci": null,
+      "crtcs": null,
+      "connectors": [
+        {"id": 61, "type": "displayport", "status": "connected"}
+      ]
+    },
+    {
+      "node": "/dev/dri/card1",
+      "render_node": "/dev/dri/renderD129",
+      "driver": "nvidia-drm",
+      "version": null,
+      "caps": null,
+      "busid": null,
+      "pci": null,
+      "crtcs": null,
+      "connectors": []
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "freedev010",
+  "source": "plan-inventory",
+  "collected": "2026-12-08",
+  "note": "One AMD Cezanne APU, desktop.  The GPU and its PCI facts are the network inventory's read-only pciconf collect of 2026-12-03; the inventory notes no graphics driver is bound on this host, so no DRM device exists yet: the node name is the planned one, and versions, caps, connector states and the console are unknown and recorded as such.  Phase 2 pins the APU's scanout capability on this host with a probe.",
+  "console": null,
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": null,
+      "driver": "amdgpu",
+      "version": null,
+      "caps": null,
+      "busid": "pci:0000:30:00.0",
+      "pci": {"vendor": "0x1002", "device": "0x1638", "class": "0x030000"},
+      "crtcs": null,
+      "connectors": []
+    }
+  ]
+}

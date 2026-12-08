@@ -1,0 +1,43 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "freedev004",
+  "source": "host-read",
+  "collected": "2026-12-08",
+  "note": "Read read-only as a normal user on 2026-12-08: the /dev/dri nodes, DRM_IOCTL_VERSION, DRM_IOCTL_GET_CAP, DRM_IOCTL_GETRESOURCES and a non-probing DRM_IOCTL_GETCONNECTOR on every node, the hw.dri.N.name and hw.dri.N.busid sysctls, and pciconf -lv.  The console device is from the consultant's read of 2026-12-07 (the vt console is on the iGPU: its CRTC 0 is enabled and its vblank count runs); no sysctl on this host maps the console to a DRM device.",
+  "console": "/dev/dri/card0",
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": "/dev/dri/renderD128",
+      "driver": "i915",
+      "version": {"string": "1.6.0", "major": 1, "minor": 6, "patch": 0},
+      "caps": {"dumb_buffer": 1, "prime": 3, "addfb2_modifiers": 1, "syncobj": 1, "syncobj_timeline": 1},
+      "busid": "pci:0000:00:02.0",
+      "pci": {"vendor": "0x8086", "device": "0x9a60", "class": "0x030000"},
+      "crtcs": 4,
+      "connectors": [
+        {"id": 313, "type": "edp", "status": "connected"},
+        {"id": 322, "type": "displayport", "status": "disconnected"},
+        {"id": 334, "type": "displayport", "status": "disconnected"},
+        {"id": 343, "type": "displayport", "status": "disconnected"},
+        {"id": 352, "type": "displayport", "status": "disconnected"}
+      ]
+    },
+    {
+      "node": "/dev/dri/card1",
+      "render_node": "/dev/dri/renderD129",
+      "driver": "nvidia-drm",
+      "version": {"string": "0.0.0", "major": 0, "minor": 0, "patch": 0},
+      "caps": {"dumb_buffer": 1, "prime": 3, "addfb2_modifiers": 1, "syncobj": 1, "syncobj_timeline": 1},
+      "busid": "pci:0000:01:00.0",
+      "pci": {"vendor": "0x10de", "device": "0x2520", "class": "0x030000"},
+      "crtcs": 4,
+      "connectors": [
+        {"id": 138, "type": "displayport", "status": "disconnected"},
+        {"id": 142, "type": "displayport", "status": "disconnected"},
+        {"id": 146, "type": "displayport", "status": "disconnected"},
+        {"id": 150, "type": "displayport", "status": "disconnected"}
+      ]
+    }
+  ]
+}

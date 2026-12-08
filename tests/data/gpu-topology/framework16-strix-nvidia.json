@@ -1,0 +1,32 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "framework16-strix-nvidia",
+  "source": "synthetic",
+  "collected": "2026-12-08",
+  "note": "No such machine in the fleet: Mark's Framework 16 (Strix APU plus RTX 5070, Track #1523), a fixture for the AMD APU plus NVIDIA discrete pairing.  The facts are the plan's and #1523's, not a read: on a hybrid the integrated engine is wired to the panel, so the console device is recorded as the APU's card per the #1523 rule (the desktop and the greeter scan out on the device wired to the screens); the connector states are unknown and recorded as such.  The PCI facts are unknown (no pciconf read exists) and recorded as such.",
+  "console": "/dev/dri/card0",
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": "/dev/dri/renderD128",
+      "driver": "amdgpu",
+      "version": null,
+      "caps": null,
+      "busid": null,
+      "pci": null,
+      "crtcs": null,
+      "connectors": []
+    },
+    {
+      "node": "/dev/dri/card1",
+      "render_node": "/dev/dri/renderD129",
+      "driver": "nvidia-drm",
+      "version": null,
+      "caps": null,
+      "busid": null,
+      "pci": null,
+      "crtcs": null,
+      "connectors": []
+    }
+  ]
+}

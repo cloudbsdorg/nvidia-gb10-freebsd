@@ -1,0 +1,32 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "amp001",
+  "source": "plan-inventory",
+  "collected": "2026-12-08",
+  "note": "arm64 host (Ampere Altra).  The GPUs and their PCI facts were read read-only with pciconf on 2026-12-08 (the pciconf form is domain:bus:device:function, all base 10; the busids below are that address in the pci:domain:bus.device.function form).  No DRM stack is loaded (no /dev/dri, no hw.dri sysctls, no drm or nvidia or amdgpu module), so the drivers' versions, caps, connector states and the console are unknown and recorded as such; the node names are the planned ones (the kernel numbers the cards in load order).  The host console is an ASPEED BMC graphics device (0x1a03:0x2000 at pci:0004:02:00.0): it has no DRM device and no provider record, so it is not a device of this fixture.  This is the arm64 pairing: amdgpu (RX 7600) plus nvidia-drm (RTX 5060 Ti).",
+  "console": null,
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": null,
+      "driver": "amdgpu",
+      "version": null,
+      "caps": null,
+      "busid": "pci:000c:03:00.0",
+      "pci": {"vendor": "0x1002", "device": "0x7480", "class": "0x030000"},
+      "crtcs": null,
+      "connectors": []
+    },
+    {
+      "node": "/dev/dri/card1",
+      "render_node": null,
+      "driver": "nvidia-drm",
+      "version": null,
+      "caps": null,
+      "busid": "pci:000d:01:00.0",
+      "pci": {"vendor": "0x10de", "device": "0x2d04", "class": "0x030000"},
+      "crtcs": null,
+      "connectors": []
+    }
+  ]
+}

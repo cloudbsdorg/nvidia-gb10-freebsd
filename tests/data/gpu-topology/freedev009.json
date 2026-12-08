@@ -1,0 +1,32 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "freedev009",
+  "source": "plan-inventory",
+  "collected": "2026-12-08",
+  "note": "Kaby Lake-G laptop (Dell 1028:080d).  The GPUs and their PCI facts are the network inventory's read-only pciconf collect of 2026-12-03; this host was not read for the fixture (the phase 0 host reads are freedev004, freedev001 and amp001).  The connector states and the panel wiring are unverified (the plan says so), so no connector facts are recorded: the decision layer reports no scanout device from these facts and both devices as render.  Phase 2 reads the host before any row runs there.",
+  "console": null,
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": null,
+      "driver": "i915",
+      "version": null,
+      "caps": null,
+      "busid": "pci:0000:00:02.0",
+      "pci": {"vendor": "0x8086", "device": "0x591b", "class": "0x030000"},
+      "crtcs": null,
+      "connectors": []
+    },
+    {
+      "node": "/dev/dri/card1",
+      "render_node": null,
+      "driver": "amdgpu",
+      "version": null,
+      "caps": null,
+      "busid": "pci:0000:01:00.0",
+      "pci": {"vendor": "0x1002", "device": "0x694e", "class": "0x038000"},
+      "crtcs": null,
+      "connectors": []
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "gpu-topology-fixture/1",
+  "host": "freedev001",
+  "source": "host-read",
+  "collected": "2026-12-08",
+  "note": "Read read-only as a normal user on 2026-12-08: the /dev/dri nodes, DRM_IOCTL_VERSION, DRM_IOCTL_GET_CAP, DRM_IOCTL_GETRESOURCES and a non-probing DRM_IOCTL_GETCONNECTOR on every node, the hw.dri.N.name and hw.dri.N.busid sysctls, and pciconf -lv.  One DRM device; the panel (eDP) is wired to it, so it is the scanout device.  No sysctl on this host maps the console to a DRM device.",
+  "console": null,
+  "devices": [
+    {
+      "node": "/dev/dri/card0",
+      "render_node": "/dev/dri/renderD128",
+      "driver": "nvidia-drm",
+      "version": {"string": "0.0.0", "major": 0, "minor": 0, "patch": 0},
+      "caps": {"dumb_buffer": 1, "prime": 3, "addfb2_modifiers": 1, "syncobj": 1, "syncobj_timeline": 1},
+      "busid": "pci:0000:01:00.0",
+      "pci": {"vendor": "0x10de", "device": "0x24b7", "class": "0x030000"},
+      "crtcs": 4,
+      "connectors": [
+        {"id": 127, "type": "displayport", "status": "disconnected"},
+        {"id": 131, "type": "displayport", "status": "disconnected"},
+        {"id": 135, "type": "hdmia", "status": "disconnected"},
+        {"id": 138, "type": "edp", "status": "connected"},
+        {"id": 141, "type": "displayport", "status": "disconnected"}
+      ]
+    }
+  ]
+}
