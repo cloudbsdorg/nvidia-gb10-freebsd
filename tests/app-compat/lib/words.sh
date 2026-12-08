@@ -46,6 +46,10 @@ STATUS_FALSE=1			# the status of a helper that answers no
 TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+# the compositor
+OUTPUTS_MIN=1			# outputs that must be active, with a mode, before a Wayland step counts as ready
+FRAME_COLOUR=1e5e8a		# the solid background of the generated configuration: a known frame, not black
+
 # socket paths
 SUN_PATH_CHARS_MAX=103		# FreeBSD sys/un.h: sun_path holds 104 bytes, one is the terminating NUL
 SWAY_SOCKET_NAME_LONGEST=sway-ipc.4294967295.4294967295.sock	# the longest socket sway makes in its runtime directory: sway-ipc.UID.PID.sock (wayland-N is shorter)

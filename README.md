@@ -1485,6 +1485,10 @@ python3 tests/app-compat/summary.py [--json] RESULTS/results.jsonl
 python3 tests/app-compat/baseline.py [--json] BASELINE.jsonl RESULTS.jsonl
 ```
 
+The sway step is ready only when `swaymsg` reports an output that is active and has a mode; it stops the
+compositor with `swaymsg exit` and reads its exit status, so a compositor that died by a signal fails the cell
+whatever the program did.
+
 A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
 log is counted); any other failure is a harness error and turns the run red. The run has a total
 budget (`-T`, on the wall clock from the start of `run.sh`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops

@@ -175,6 +175,73 @@ runtime_under() { # NAME FILE BASE
 	esac
 }
 
+# make_sway_fakes DIR: a fake sway and a fake swaymsg in DIR.  The fake compositor binds the Wayland socket and
+# sway-ipc.UID.PID.sock in XDG_RUNTIME_DIR and runs until swaymsg exit is asked of it, then exits with FK_SWAY_EXIT
+# (default 0).  FK_SWAY_MODE: ok, die-early (writes a line and exits 1 before any socket), die-signal (a segmentation
+# fault 2 s after the sockets).  FK_SWAY_DEVICES names a file that receives WLR_DRM_DEVICES.  The fake swaymsg answers
+# get_outputs by FK_OUTPUTS: ok (one active output with a mode), none, inactive, nomode.
+make_sway_fakes() {
+	mkdir -p "$1"
+	cat > "$1/sway" <<'EOF2'
+#!/bin/sh
+[ -z "${FK_SWAY_DEVICES:-}" ] || echo "devices=$WLR_DRM_DEVICES" > "$FK_SWAY_DEVICES"
+[ "${FK_SWAY_MODE:-ok}" != die-early ] || { echo "cannot open the seat" >&2; exit 1; }
+# a configuration with a colour that is not #RRGGBB is an error, as in sway: it runs on with no output
+conf=
+[ "$1 $2" != "--unsupported-gpu -c" ] || conf=$3
+if [ -n "$conf" ] && grep -E -q '^output .* bg ([^#]|#[^ ]{0,5} |[^ ]{8,} )' "$conf"; then
+	echo "[ERROR] [sway/config.c:815] Error on line 1: Colors should be of the form #RRGGBB" >&2
+	export FK_OUTPUTS=none
+	: > "$XDG_RUNTIME_DIR/config-bad"
+fi
+exec python3 -I -c 'import os, signal, socket, sys, time
+rt = os.environ["XDG_RUNTIME_DIR"]
+keep = []
+for name in ("wayland-1", "sway-ipc.%d.%d.sock" % (os.getuid(), os.getpid())):
+	s = socket.socket(socket.AF_UNIX)
+	s.bind(os.path.join(rt, name))
+	s.listen(1)
+	keep.append(s)
+if os.environ.get("FK_SWAY_MODE") == "die-signal":
+	time.sleep(2)
+	os.kill(os.getpid(), signal.SIGSEGV)
+	time.sleep(5)
+for _ in range(600):
+	if os.path.exists(os.path.join(rt, "exit-requested")):
+		sys.exit(int(os.environ.get("FK_SWAY_EXIT", "0")))
+	time.sleep(0.05)
+sys.exit(3)'
+EOF2
+	cat > "$1/swaymsg" <<'EOF2'
+#!/bin/sh
+# swaymsg [-r] -s SOCKET -t get_outputs | swaymsg [-r] -s SOCKET exit
+sock=
+type=
+cmd=
+while [ $# -gt 0 ]; do
+	case $1 in
+	-s) sock=$2; shift ;;
+	-t) type=$2; shift ;;
+	-r) ;;
+	*) cmd=$1 ;;
+	esac
+	shift
+done
+[ -S "$sock" ] || { echo "swaymsg: cannot connect to $sock" >&2; exit 1; }
+if [ "$cmd" = exit ]; then : > "$(dirname "$sock")/exit-requested"; exit 0; fi
+[ "$type" = get_outputs ] || exit 1
+[ -z "${FK_SWAYMSG_HANG:-}" ] || sleep 30
+[ ! -e "$(dirname "$sock")/config-bad" ] || FK_OUTPUTS=none
+case ${FK_OUTPUTS:-ok} in
+ok) echo '[{"name":"DP-1","active":true,"current_mode":{"width":1920,"height":1080,"refresh":60000}}]' ;;
+none) echo '[]' ;;
+inactive) echo '[{"name":"DP-1","active":false,"current_mode":{"width":1920,"height":1080,"refresh":60000}}]' ;;
+nomode) echo '[{"name":"DP-1","active":true}]' ;;
+esac
+EOF2
+	chmod 755 "$1/sway" "$1/swaymsg"
+}
+
 # make_wrapper_xorg: $W/bin-xs/Xorg, a stand-in for the X server behind the setuid wrapper (FK_XORG_SETUID=1 makes it
 # refuse an absolute -config), used by the steps suite and the placement suite
 make_wrapper_xorg() {

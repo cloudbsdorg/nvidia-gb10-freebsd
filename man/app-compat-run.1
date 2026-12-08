@@ -362,6 +362,11 @@ directory (default:
 .Pa /var/tmp ) .
 A Wayland socket path must fit the 103 characters of a socket address; a base that makes
 it longer is a harness error that names the limit.
+.It Ev APPC_READY_SECONDS
+How long the sway step waits for an output that is active and has a mode (default 15).
+The step prints
+.Li sway-ready outputs=N socket=NAME
+only then; a compositor that died, or shows no active output in that time, fails the step.
 .It Ev APPC_DRIVER
 The GPU driver file under
 .Pa drivers/
