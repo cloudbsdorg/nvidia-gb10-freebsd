@@ -159,6 +159,8 @@ else
 	mkdir -p "$out" || die "cannot create $out"
 fi
 out=$(CDPATH= cd -- "$out" && pwd -P) || die "cannot enter $out"
+_trust=$(path_trust_problem "$out")
+[ -z "$_trust" ] || die "the output directory cannot be trusted: $_trust (give -o a directory under a tree only you, root or the user who ran doas can write)"
 chmod "$RUN_DIR_MODE" "$out"
 # the run id and the run token of the generated X server configuration: the output directory's name
 # (made safe) and this process, so two concurrent runs with the same basename do not collide

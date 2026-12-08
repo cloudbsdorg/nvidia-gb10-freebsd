@@ -16,7 +16,8 @@ credentials_problem() {
 	_co=$(stat -f '%u' "$1" 2> /dev/null)
 	_want=0
 	[ "$hooks" = 0 ] || _want=$(id -u)
-	[ "$_co" = "$_want" ] || echo "$1 is owned by uid ${_co:-unknown}, not $_want"
+	[ "$_co" = "$_want" ] || { echo "$1 is owned by uid ${_co:-unknown}, not $_want"; return 0; }
+	path_trust_problem "$(dirname "$1")"
 }
 
 # credential_for USER FILE: the line USER:PASSWORD of the file, nothing when there is none

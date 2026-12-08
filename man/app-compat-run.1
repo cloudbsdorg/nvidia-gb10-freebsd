@@ -106,6 +106,9 @@ The default is a new directory under
 .Ev TMPDIR
 or
 .Pa /var/tmp .
+The directory and every ancestor must belong to root, to the user running the kit or to the user who asked it to become root
+.Pq Ev DOAS_USER , Ev SUDO_USER
+and must not be writable by group or others (a sticky directory excepted); otherwise the run ends at the start with exit 2 naming the directory.
 .It Fl m Ar matrix
 The matrix to run.
 .It Fl t Ar seconds
@@ -454,8 +457,8 @@ The host facts, what a run needs of the host and the recipe of
 .Fl p .
 .It Pa tests/app-compat/lib/hostlog.sh
 The host log window of a cell.
-.It Pa tests/app-compat/lib/credentials.sh
-The credentials of the lock row.
+.It Pa tests/app-compat/lib/credentials.sh , Pa tests/app-compat/lib/path-trust.sh
+The credentials of the lock row, and the one check that a directory the run writes into can be trusted.
 .It Pa tests/app-compat/lib/vt.sh , Pa tests/app-compat/tools/vtsession.c
 The virtual terminals and the console session helper.
 .It Pa tests/app-compat/lib/xwrapper.sh , Pa tests/app-compat/lib/xorg-config.sh , Pa tests/app-compat/lib/usage.txt

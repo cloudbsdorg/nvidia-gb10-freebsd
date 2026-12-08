@@ -49,24 +49,8 @@ xorg_dir_problem() { # DIR
 	fi
 	# the base and its ancestors must be trusted too: another user who can write one of them can
 	# rename the kit's directory after this check and replace it
-	_p=$XORG_CONFIG_BASE
-	case $_p in
-	/*) ;;
-	*) echo "the base $_p is not an absolute path"; return 0 ;;
-	esac
-	while :; do
-		_powner=$(stat -f '%Su' "$_p" 2> /dev/null)
-		if [ "$_powner" != "$_me" ] && [ "$_powner" != root ]; then
-			echo "$_p is owned by ${_powner:-another user}, not $_me"
-			return 0
-		fi
-		if [ -n "$(find "$_p" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) 2> /dev/null)" ]; then
-			echo "$_p is writable by group or others"
-			return 0
-		fi
-		[ "$_p" = / ] && break
-		_p=$(dirname "$_p")
-	done
+	_trust=$(path_trust_problem "$XORG_CONFIG_BASE")
+	[ -z "$_trust" ] || { echo "$_trust"; return 0; }
 	if [ -n "$(find "$_dir" -maxdepth 0 \( -perm -$MODE_GROUP_WRITE -o -perm -$MODE_OTHER_WRITE \) 2> /dev/null)" ]; then
 		echo "is writable by group or others, so another user could replace the generated configuration"
 		return 0

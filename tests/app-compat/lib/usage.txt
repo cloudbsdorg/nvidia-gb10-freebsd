@@ -15,7 +15,9 @@ Usage: sh tests/app-compat/run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DI
   -S STAGE    a directory of staged programs (the native CUDA files); it comes first on PATH
   -d NODE     the DRM node of the %VENDOR% card, passed to the rows as APPC_DRM_NODE (default: steps/find-drm-node.sh
               picks it when a row needs it; no card is ever named by its PCI address)
-  -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp)
+  -o DIR      where the run is written (default: a new directory under TMPDIR or /var/tmp).  It and every ancestor must belong to
+              root, the runner or the user who ran doas or sudo, and not be writable by group or others (sticky excepted);
+              otherwise the run ends at the start, exit 2, naming the directory
   -m MATRIX   the matrix (default: matrix.tsv beside this script)
   -t SECONDS  the hard timeout of every program, 1 to 3600 (default 60)
   -T SECONDS  the total budget of the run (default 1500), counted on the wall clock from the moment run.sh starts

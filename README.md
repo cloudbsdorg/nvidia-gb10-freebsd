@@ -1544,6 +1544,7 @@ the result schema, and the default is changed in `drivers/DEFAULT`.
 | `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
 | `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
 | `tests/app-compat/lib/credentials.sh` | the passwords of the lock row: read from a root-only file, handed to one cell |
+| `tests/app-compat/lib/path-trust.sh` | the one check that a directory the run writes into (and its ancestors) can be trusted |
 | `tests/app-compat/lib/hostlog.sh` | the host log window of a cell and what makes it a harness error |
 | `tests/app-compat/lib/vt.sh` | the active VT, a free one, the switch that is waited for |
 | `tests/app-compat/tools/vtsession.c` | runs a command as a console session on a VT (a new session, the VT as controlling terminal) |

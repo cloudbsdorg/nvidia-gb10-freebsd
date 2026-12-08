@@ -71,6 +71,7 @@ step_in_command() { # COMMAND STEP
 	return "$PREFLIGHT_FAILED"
 }
 
+. "$HERE/lib/path-trust.sh"
 . "$HERE/lib/vt.sh"
 . "$HERE/lib/prepare.sh"
 . "$HERE/lib/xwrapper.sh"
