@@ -39,8 +39,9 @@ baseline_mode=0
 golden=
 prep=0
 vt_option=
-usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-V TTYVN] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX] [-u USER] | -p [-u USER]"; }
-while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:V:Bnph opt; do
+host_log_cmd=
+usage() { die "usage: run.sh -u USER [-P PROBE] [-S STAGE] [-d NODE] [-o DIR] [-m MATRIX] [-t SECONDS] [-C COMMAND] [-r NAMES] [-V TTYVN] [-M COMMAND] [-B | -g BASELINE] | -n [-S STAGE] [-m MATRIX] [-u USER] | -p [-u USER]"; }
+while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:V:M:Bnph opt; do
 	case $opt in
 	u) user=$OPTARG ;;
 	P) probe=$OPTARG ;;
@@ -59,6 +60,7 @@ while getopts u:P:S:d:o:m:t:T:L:D:C:r:g:V:Bnph opt; do
 	B) baseline_mode=1 ;;
 	g) golden=$OPTARG ;;
 	V) vt_option=$OPTARG ;;
+	M) host_log_cmd=$OPTARG ;;
 	h) sed -e "s/%VENDOR%/$GPU_VENDOR/g" -e "s/%MODESET_LOG%/$MODESET_LOG/g" -e "s/%DRM_FILE%/$DRM_FILE/g" "$HERE/lib/usage.txt"; exit 0 ;;
 	*) usage ;;
 	esac
@@ -224,6 +226,7 @@ vt_take
 . "$HERE/lib/result.sh"
 . "$HERE/lib/judge.sh"
 
+. "$HERE/lib/hostlog.sh"
 . "$HERE/lib/cell.sh"
 
 # ---- one identity: every row ---------------------------------------------------------------------

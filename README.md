@@ -1489,6 +1489,10 @@ The sway step is ready only when `swaymsg` reports an output that is active and 
 compositor with `swaymsg exit` and reads its exit status, so a compositor that died by a signal fails the cell
 whatever the program did.
 
+Every cell keeps the lines the host logged while it ran as `host.log`; a cell that looked fine is a harness error when they
+hold a seat daemon error, a DRM error, a PAM failure or a kernel `exited on signal` of a program of the row (`-M` names
+another log source).
+
 A cell reads `refused` only when the NVIDIA module logged a refusal during the cell (`-L` says how the
 log is counted); any other failure is a harness error and turns the run red. The run has a total
 budget (`-T`, on the wall clock from the start of `run.sh`; the test-boot step passes what is left of its dead-man timer less a reserve) and stops
@@ -1532,6 +1536,7 @@ the result schema, and the default is changed in `drivers/DEFAULT`.
 | `tests/app-compat/lib/host-facts.sh` | the driver version, its packages, the seat policy, the baseline series |
 | `tests/app-compat/lib/preflight.sh` | what a run needs of the host, and which rows that blocks |
 | `tests/app-compat/lib/prepare.sh` | the recipe of `run.sh -p` and the preflight report |
+| `tests/app-compat/lib/hostlog.sh` | the host log window of a cell and what makes it a harness error |
 | `tests/app-compat/lib/vt.sh` | the active VT, a free one, the switch that is waited for |
 | `tests/app-compat/tools/vtsession.c` | runs a command as a console session on a VT (a new session, the VT as controlling terminal) |
 | `tests/app-compat/lib/xwrapper.sh` | the X server wrapper requirement |

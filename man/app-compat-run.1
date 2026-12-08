@@ -157,6 +157,15 @@ also when the run is stopped.
 The requirement
 .Cm free-vt
 says what holds the terminals when none is free, and the rows are not run.
+.It Fl M Ar command
+Prints the host log so far (default:
+.Pa /var/log/messages ;
+the kernel message buffer is read too).
+The lines a cell adds are kept as
+.Pa host.log
+beside it.
+A cell that looked fine is a harness error when they hold a seat daemon error, a DRM error, a PAM failure
+or the kernel saying that a program of the row ended by a signal; the detail names the line.
 .It Fl r Ar names
 Only these rows, separated by commas; the others read
 .Cm not-run .
@@ -410,6 +419,8 @@ One cell, how it is judged and the dry run.
 .It Pa tests/app-compat/lib/host-facts.sh , Pa tests/app-compat/lib/preflight.sh , Pa tests/app-compat/lib/prepare.sh
 The host facts, what a run needs of the host and the recipe of
 .Fl p .
+.It Pa tests/app-compat/lib/hostlog.sh
+The host log window of a cell.
 .It Pa tests/app-compat/lib/vt.sh , Pa tests/app-compat/tools/vtsession.c
 The virtual terminals and the console session helper.
 .It Pa tests/app-compat/lib/xwrapper.sh , Pa tests/app-compat/lib/xorg-config.sh , Pa tests/app-compat/lib/usage.txt

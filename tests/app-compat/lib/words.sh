@@ -45,6 +45,15 @@ STATUS_FALSE=1			# the status of a helper that answers no
 TOTAL_BUDGET_SECONDS=1500	# the total budget of a run
 TOTAL_BUDGET_MAX_SECONDS=86400	# the largest value of -T
 DRIVER_MAJOR_UNKNOWN=0		# the driver major when no source gave the version
+# the host log window of a cell (lib/hostlog.sh): what the host logged while it ran
+HOST_LOG_FILE=${APPC_HOST_LOG:-/var/log/messages}	# the system log (the tests name another file)
+HOST_LOG_SEATD_ERROR='seatd\[[0-9]+\]: .*\[ERROR\]'	# the seat daemon says it could not do something
+HOST_LOG_DRM_ERROR='\[drm ERROR'	# the kernel's DRM layer says a request failed
+HOST_LOG_PAM_FAILURE='_pam_[a-z_]+\(\):.*(not available|fail|error)'	# a PAM module reports a failure
+HOST_LOG_SIGNAL_PREFIX='kernel: pid [0-9]+ \('	# the kernel says a process ended by a signal: PREFIX name ): exited on signal
+COMM_CHARS_MAX=19		# the kernel keeps this many characters of a program name (MAXCOMLEN)
+HOST_LOG_SIGNAL_SUFFIX='\)[^:]*: exited on signal'
+
 # virtual terminals
 VT_TTY_PREFIX=ttyv		# the device name before the hexadecimal digit of the terminal (ttyv0 is window 1)
 VT_DEV_DIR=${APPC_VT_DEV_DIR:-/dev}	# where the terminals are (the tests name another directory)

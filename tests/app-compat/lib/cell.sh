@@ -66,6 +66,7 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 	export APPC_DIR APPC_OUT APPC_STAGE APPC_DRM_NODE APPC_IDENTITY XDG_RUNTIME_DIR APPC_XORG_CONF_REL
 	# a console session on the kit VT when there is one: a new session whose controlling terminal and standard input is that VT
 	if [ "$vt_in_use" = 1 ]; then set -- "$vt_session_bin" "$VT_DEV_DIR/$(vt_name "$kit_vt_window")"; else set --; fi
+	host_log_mark
 	_before=$(refusal_count) || _before=
 	_t0=$(date +%s)
 	if [ "$_ident" = "$IDENTITY_ROOT" ] || [ "$hooks" = 1 ]; then
@@ -119,6 +120,17 @@ run_cell() { # APP IDENTITY KIND ARG COMMAND PROGRAMS PACKAGES
 		else
 			_outcome=$OUTCOME_ERROR
 			_detail="harness-error: exit $_rc and the driver logged no refusal: $_last"
+		fi
+	fi
+	host_log_window "$_dir/host.log"
+	if [ "$_outcome" = "$OUTCOME_WORKS" ] && host_log_enabled; then
+		_hl_line=$(host_log_problem "$_dir/host.log" "$_progs")
+		if [ -n "$host_log_blind" ]; then
+			_outcome=$OUTCOME_ERROR
+			_detail="harness-error: the host log was not read, so a cell that looked fine cannot be trusted: $host_log_blind"
+		elif [ -n "$_hl_line" ]; then
+			_outcome=$OUTCOME_ERROR
+			_detail="harness-error: the cell looked fine but the host logged (see $_app.$_ident/host.log): $_hl_line"
 		fi
 	fi
 	restore_console
