@@ -42,6 +42,11 @@ cp "$STUBS/Xorg-dies" "$W/bin-xd/Xorg"
 cp "$STUBS/sway" "$W/bin-s/sway"
 cp "$STUBS/sway-dies" "$W/bin-sd/sway"
 export APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX
+# the compositor's private directory is made under a short base, whatever the cell's runtime directory
+# (a Wayland socket path must fit sun_path, so the base is short and made outside TMPDIR)
+SWAY_BASE=$(mktemp -d /var/tmp/appc-sway.XXXXXX) || exit 99
+trap 'rm -rf "$W" "$SWAY_BASE"' EXIT
+export APPC_SWAY_RUNTIME_BASE=$SWAY_BASE
 sh "$KIT/steps/with-xorg.sh" > "$W/g1.out" 2>&1
 expect_rc "g: with-xorg.sh without a command exits 2" $? 2
 PATH=$W/bin-x:$PATH sh "$KIT/steps/with-xorg.sh" sh -c 'echo "display is $DISPLAY"; exit 5' > "$W/g2.out" 2>&1
@@ -158,7 +163,7 @@ APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX \
 	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5c.out" 2>&1
 expect_rc "g: with-sway.sh uses the socket sway created, not a decoy" $? 0
 expect_in "g: the command sees the compositor's socket" "$W/g5c.out" '^display=wayland-1$'
-expect_in "g: the command sees the compositor's runtime directory" "$W/g5c.out" "^runtime=$W/run-g/sway\.[A-Za-z0-9]+$"
+runtime_under "g: the command sees the compositor's runtime directory, under the base" "$W/g5c.out" "$SWAY_BASE"
 expect_in "g: the command connected to the compositor" "$W/g5c.out" '^connected$'
 # two concurrent steps sharing the parent runtime directory get distinct private directories
 mkdir -p "$W/run-g2" "$W/out-g1" "$W/out-g2"
@@ -177,12 +182,83 @@ if [ "$(sort -u "$W/mark-concurrent.log" 2> /dev/null | wc -l | tr -d ' ')" -eq 
 else
 	bad "g: the concurrent steps shared a runtime directory: $(sort -u "$W/mark-concurrent.log" 2> /dev/null | tr '\n' ';')"
 fi
-if ls "$W/run-g2"/sway.* > /dev/null 2>&1; then
-	bad "g: a concurrent step left its runtime directory behind"
-else
+_left=0
+for _d in $(sort -u "$W/mark-concurrent.log" 2> /dev/null); do
+	[ ! -e "$_d" ] || _left=$((_left + 1))
+done
+if [ "$_left" -eq 0 ] && [ -z "$(find "$SWAY_BASE" "$W/run-g2" -mindepth 1 -maxdepth 1 -name 'sway.*' 2> /dev/null)" ]; then
 	ok "g: both runtime directories are removed"
+else
+	bad "g: a concurrent step left its runtime directory behind ($_left of the printed ones, or another sway.* under the bases)"
 fi
 unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
+# the cell's runtime directory is long (a run directory under a long home): the socket of the compositor
+# is still made, because its private directory is under the short base, not under the cell's directory
+LONG_RUN=$W/run-long/$(printf 'd%.0s' $(seq 1 60))/$(printf 'e%.0s' $(seq 1 60))
+mkdir -p "$LONG_RUN"
+[ "${#LONG_RUN}" -gt 103 ] || exit 99
+APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$LONG_RUN APPC_DRM_NODE=/dev/dri/cardX \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5e.out" 2>&1
+expect_rc "g: with-sway.sh starts when the cell's runtime directory is past the socket path limit" $? 0
+expect_in "g: the command connected to the compositor with the long runtime directory" "$W/g5e.out" '^connected$'
+runtime_under "g: the long runtime directory case uses the configured base" "$W/g5e.out" "$SWAY_BASE"
+# the default base with a long runtime directory: the step starts, and its directory is removed after it
+APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$LONG_RUN APPC_DRM_NODE=/dev/dri/cardX env -u APPC_SWAY_RUNTIME_BASE \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5i.out" 2>&1
+expect_rc "g: with the default base and a long runtime directory the step starts" $? 0
+expect_in "g: and the command connected" "$W/g5i.out" '^connected$'
+runtime_under "g: and the directory is under the default base" "$W/g5i.out" /var/tmp
+_dflt=$(sed -n 's/^runtime=//p' "$W/g5i.out" | head -n 1)
+if [ -n "$_dflt" ] && [ ! -e "$_dflt" ]; then ok "g: the directory of the default base is removed"; else bad "g: the directory of the default base was left behind: $_dflt"; fi
+# control: the same stub with a short base starts sway, so the check below that sway was not started can fail
+rm -f "$W/mark.log"
+APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark.log \
+	PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5g.out" 2>&1
+expect_in "g: control: with a short base the stub sway is started" "$W/mark.log" 'devices='
+# the default base is a short directory too
+APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX env -u APPC_SWAY_RUNTIME_BASE \
+	PATH=$W/bin-s2:$PATH sh "$KIT/steps/with-sway.sh" "$W/bin-s2/check-sway" > "$W/g5h.out" 2>&1
+runtime_under "g: the default base is /var/tmp" "$W/g5h.out" /var/tmp
+# a base so long that the socket path cannot fit: a harness error that names the limit, and sway is not started
+LONG_BASE=$W/base-long/$(printf 'b%.0s' $(seq 1 110))
+mkdir -p "$LONG_BASE"
+[ "${#LONG_BASE}" -gt 103 ] || exit 99
+: > "$W/mark.log"
+APPC_SWAY_RUNTIME_BASE=$LONG_BASE APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark.log \
+	PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5f.out" 2>&1
+expect_rc "g: with-sway.sh exits 3 when the socket path cannot fit" $? 3
+expect_in "g: it says harness-error and names the limit" "$W/g5f.out" 'harness-error: .*socket path.*limit'
+expect_not_in "g: sway was not started" "$W/mark.log" 'devices='
+if ls "$LONG_BASE"/sway.* > /dev/null 2>&1; then bad "g: the refused step left a directory behind"; else ok "g: the refused step left no directory behind"; fi
+# a relative base is refused: it would make XDG_RUNTIME_DIR relative
+: > "$W/mark.log"
+(cd "$W" && APPC_SWAY_RUNTIME_BASE=run-g APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark.log \
+	PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5l.out" 2>&1)
+expect_rc "g: a relative base is refused" $? 2
+expect_in "g: and the message says the base must be absolute" "$W/g5l.out" 'APPC_SWAY_RUNTIME_BASE must be an absolute path'
+expect_not_in "g: and sway was not started" "$W/mark.log" 'devices='
+# the boundary is the whole socket path (base, private directory, socket name), not the base alone:
+# a base of 56 characters makes 104 (with the longest socket name, sway's IPC socket), one past the limit, and one of 55 makes exactly the limit
+[ "${#SWAY_BASE}" -lt 54 ] || { echo "app_compat_steps_test.sh: the base $SWAY_BASE leaves no room for the boundary cases" >&2; exit 99; }
+_pad() { # LENGTH: a directory under SWAY_BASE whose whole path is LENGTH characters
+	_n=$(($1 - ${#SWAY_BASE} - 1))
+	_d=$SWAY_BASE/$(printf 'p%.0s' $(seq 1 "$_n"))
+	mkdir -p "$_d" && printf '%s\n' "$_d"
+}
+_edge=$(_pad 56)
+: > "$W/mark.log"
+APPC_SWAY_RUNTIME_BASE=$_edge APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark.log \
+	PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5j.out" 2>&1
+expect_rc "g: a base of 56 characters (a socket path of 104) is refused" $? 3
+expect_in "g: and names the limit" "$W/g5j.out" 'harness-error: .*socket path.*limit.*at most 55 characters'
+expect_not_in "g: and sway was not started" "$W/mark.log" 'devices='
+_edge=$(_pad 55)
+rm -f "$W/mark.log"
+APPC_SWAY_RUNTIME_BASE=$_edge APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX FK_MARK=$W/mark.log \
+	PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5k.out" 2>&1
+expect_rc "g: a base of 55 characters (a socket path of exactly 103) starts" $? 0
+expect_in "g: and sway was started" "$W/mark.log" 'devices='
+unset APPC_SWAY_RUNTIME_BASE
 # the DRM node of the NVIDIA card (the step finds it with the kernel's hw.dri sysctl and with
 # drm_info(1)): its own cases are in app_compat_host_prep_test.sh
 # vt-return.sh: a switch to another terminal and back, then a capture that must not be black
@@ -378,7 +454,7 @@ APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_DRM_NODE=/dev/dri/cardX XDG_RUNTIM
 	PATH=$W/bin-s2:$W/bin-v:$PATH sh "$KIT/steps/with-sway.sh" sh "$KIT/steps/vt-return.sh" > "$W/g10e.out" 2>&1
 expect_rc "g: vt-return.sh locks and returns when the compositor is reachable" $? 0
 expect_in "g: it says so" "$W/g10e.out" '^vt-return-ok$'
-expect_in "g: swaylock saw the compositor's socket and runtime directory" "$W/mark.log" "^swaylock display=wayland-1 runtime=$W/run-g/sway\.[A-Za-z0-9]+$"
+expect_in "g: swaylock saw the compositor's socket and runtime directory" "$W/mark.log" "^swaylock display=wayland-1 runtime=/var/tmp/sway\.[A-Za-z0-9]+$"
 # the root case: the lock succeeds, the switch hangs. The step must end with a harness error that
 # names the step, not wait for the runner's cell timeout.
 mkdir -p "$W/bin-hang"
@@ -418,7 +494,6 @@ APPC_STEP_TIMEOUT_SECONDS=2 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v APPC_LOCK=n
 	PATH=$W/bin-hang2:$W/bin-v:$PATH timeout 10 sh "$KIT/steps/vt-return.sh" > "$W/g14.out" 2>&1 < /dev/null
 expect_rc "g: the root case ends with a harness error when the capture does not answer" $? 3
 expect_in "g: and names the capture" "$W/g14.out" 'harness-error: the capture after the return did not answer within 2 s'
-
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")
 printf 'app-compat steps: %d ok, %d failed\n' "$PASSED" "$FAILED"

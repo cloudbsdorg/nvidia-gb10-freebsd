@@ -165,6 +165,16 @@ expect_outcome() { # RUN APP IDENTITY WANT
 	if [ "$_got" = "$4" ]; then ok "$1: $2 as $3 is $4"; else bad "$1: $2 as $3 is '$_got', want $4"; fi
 }
 
+# the private runtime directory a step printed is directly under BASE: a literal comparison, with the six characters
+# mktemp adds checked one by one (a slash is not one of them)
+runtime_under() { # NAME FILE BASE
+	_rt=$(sed -n 's/^runtime=//p' "$2" | head -n 1)
+	case $_rt in
+	"$3"/sway.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]) ok "$1" ;;
+	*) bad "$1 (runtime=$_rt, want a directory directly under $3)" ;;
+	esac
+}
+
 # make_wrapper_xorg: $W/bin-xs/Xorg, a stand-in for the X server behind the setuid wrapper (FK_XORG_SETUID=1 makes it
 # refuse an absolute -config), used by the steps suite and the placement suite
 make_wrapper_xorg() {

@@ -356,6 +356,12 @@ Where the default output directory is made.
 With 1, and not as root, the programs run as the current user and the checks of the host are skipped.
 It is for
 .Pa tests/app_compat_run_test.sh .
+.It Ev APPC_SWAY_RUNTIME_BASE
+The short absolute directory under which the sway step makes its private runtime
+directory (default:
+.Pa /var/tmp ) .
+A Wayland socket path must fit the 103 characters of a socket address; a base that makes
+it longer is a harness error that names the limit.
 .It Ev APPC_DRIVER
 The GPU driver file under
 .Pa drivers/
