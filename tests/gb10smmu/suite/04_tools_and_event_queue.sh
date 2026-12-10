@@ -70,13 +70,13 @@ printf 'module bytes\n' > "$LLD/mod.ko"
 : > "$LLD/funcs.sh"
 awk -v f="die" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
     "$REPO/scripts/make/common.sh" >> "$LLD/funcs.sh"
-for _fn in lld_fix lld_check; do
+for _fn in lld_fix lld_elf_kind lld_check; do
 	awk -v f="$_fn" 'index($0, f "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' \
 	    "$REPO/scripts/make/build.sh" >> "$LLD/funcs.sh"
 done
 _lld_run() {	# _lld_run <comment text> <record file or empty>
 	( PATH="$LLD/bin:$PATH" FAKE_COMMENT="$1" lld_provenance="$2" sh -c \
-	    '. "$1"; lld_check "$2"' sh "$LLD/funcs.sh" "$LLD/mod.ko" ) \
+	    '. "$1"; lld_check "$2" amd64' sh "$LLD/funcs.sh" "$LLD/mod.ko" ) \
 	    > "$LLD/out" 2>&1
 }
 if ! grep -q '^lld_check()' "$LLD/funcs.sh" || ! grep -q '^die()' "$LLD/funcs.sh"; then
@@ -97,9 +97,14 @@ else
 	fi
 	: > "$LLD/empty"
 	if _lld_run 'Linker: LLD 21.1.8' "$LLD/empty"; then
-		fail "(y) a module with no record passes on the strength of its own .comment"
+		ok "(y) a module whose .comment says Linker: LLD passes with no record"
+	else
+		fail "(y) a module whose .comment says Linker: LLD is refused: $(cat "$LLD/out")"
+	fi
+	if _lld_run 'FreeBSD clang version 21.1.8' "$LLD/empty"; then
+		fail "(y) a module with no record and no linker line in its .comment passes"
 	elif grep -q 'base toolchain' "$LLD/out"; then
-		ok "(y) a module with no record is refused, with the next step"
+		ok "(y) a module with no record and no linker line is refused, with the next step"
 	else
 		fail "(y) the refusal of a module with no record says no next step: $(cat "$LLD/out")"
 	fi

@@ -83,7 +83,7 @@ planned row with its status. It carries two verdicts:
 | prime-import | `make-be.sh -d` classifies the supplied `nvidia-drm.ko`; a drm-kmod module is needs-linuxkpi. With no module the row is not-available |
 | render-uapi | not-available: main has the header and documents only |
 | env-after, env-after-delta | the guard a last time, and no module new since env-loaded |
-| `app-compat` | opt-in (`make-be.sh -A`, off by default; not a planned row, so a run without it reads as before): the application compatibility kit (`tests/app-compat`) runs real display and GPU programs as an ungranted video-group user, as the granted session user (the probe of `-Q` grants and revokes the seat) and as root, after the probe rows. pass when every cell is as the matrix expects; not-available when a program or package is missing (the run is incomplete); fail otherwise, the detail naming the unexpected cells. The results are `app-compat/results.jsonl` and `app-compat/summary.json`, the table is `app-compat.out` |
+| `app-compat` | opt-in (`make-be.sh -A` with optionally `-Q` and `-W`, off by default; not a planned row, so a run without it reads as before): the application compatibility kit (`tests/app-compat`) runs real display and GPU programs as an ungranted video-group user, as the granted session user (the probe of `-Q` grants and revokes the seat) and as root, after the probe rows. pass when every cell is as the matrix expects; not-available when a program or package is missing (the run is incomplete); fail otherwise, the detail naming the unexpected cells. The results are `app-compat/results.jsonl` and `app-compat/summary.json`, the table is `app-compat.out` |
 | done | the run finished |
 
 ## Files of a run

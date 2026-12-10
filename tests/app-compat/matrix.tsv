@@ -1,7 +1,7 @@
 # tests/app-compat/matrix.tsv - the applications of the compatibility run.
 # Data for run.sh (it runs the rows) and summary.py (it marks each cell expected or unexpected).
 # One application per line, tab separated, no empty field ("-" says none):
-#   name  package  program  exercises  command  signal-kind  signal-arg  session  ungranted  root  note
+#   name  package  program  exercises  command  signal-kind  signal-arg  session  ungranted  root  refusal  note
 # package   FreeBSD package name(s), comma separated; "-" for a base or staged program
 # program   program(s) the row needs, comma separated: found on PATH or in the staged directory (run.sh -S)
 # exercises what the row touches: kms-modeset atomic-commit page-flip cursor gamma vulkan opengl cuda
@@ -14,10 +14,15 @@
 #           (the named file in APPC_OUT is not empty and not all zero bytes: a black frame fails)
 # session   the granted session user; ungranted: a video-group user with no seat grant; root
 # expected  works, refused (an error, never a crash, a hang or a black screen) or n/a (not run)
+# refusal   how a refused cell is proven: "driver" (the driver's module logged a refusal during the cell) or
+#           "host:REGEX" (the row's declared host rule: an anchored extended regex that the output of the cell matches,
+#           accepted only when the driver logged nothing; the ungranted cell of such a row runs with no console, as a
+#           user who is not at the console); a row that refuses for no one writes "driver"
 # More rows can be added later in the same format.
 # The expected words follow the seat policy: display-changing and scanout-reading steps are
 # refused for the ungranted user; steps that touch no display work for everyone.  A cell the
 # first test boot shows to be wrong is corrected here, not worked around in the runner.
-sway-wayland	sway	sway	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-sway.sh" true	line	^sway-ready	works	refused	works	the primary scenario: a Wayland compositor on nvidia-drm, on the NVIDIA card (never a PCI address)
-vt-return	sway,grim,swaylock	sway,grim,swaylock,vidcontrol	seat-session,kms-modeset,screen-capture,drm-master	sh "$APPC_DIR/steps/with-sway.sh" sh "$APPC_DIR/steps/vt-return.sh"	line	^vt-return-ok	works	refused	works	lock the session, switch to another VT and back: the granted session gets its display back, not a black screen
-xorg-nvidia	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh "$APPC_DIR/steps/with-xorg.sh" true	line	^xorg-ready	works	refused	works	the one X11 smoke row: Xorg with the NVIDIA driver, nvidia-drm in whatever state the install leaves it
+sway-wayland	sway	sway	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-sway.sh" true	line	^sway-ready	works	refused	works	driver	the primary scenario: a Wayland compositor on nvidia-drm, on the NVIDIA card (never a PCI address)
+wayfire-wayland	wayfire,wlr-randr	wayfire,wlr-randr	kms-modeset,atomic-commit,page-flip,cursor,drm-master,seat-session	sh "$APPC_DIR/steps/with-wayfire.sh" true	line	^wayfire-ready	works	refused	n/a	driver	our Wayfire fork compositor on nvidia-drm, on the NVIDIA card (never a PCI address): the checks of the sway row, ready by the output list of wlr-randr; not run as root, because wayfire gives up root for the user nobody, which cannot reach the private runtime directory
+vt-return	sway,grim,swaylock,wtype	sway,grim,swaylock,wtype,vidcontrol	seat-session,kms-modeset,screen-capture,drm-master	sh "$APPC_DIR/steps/with-sway.sh" sh "$APPC_DIR/steps/vt-return.sh"	line	^vt-return-ok	works	refused	works	driver	lock the session, switch to the host console and back, check the lock held, then unlock through PAM with the user's own password typed into the lock screen (wtype): the granted session gets its display back, never a black screen
+xorg-nvidia	xorg-server	Xorg	kms-modeset,drm-master,cursor	sh "$APPC_DIR/steps/with-xorg.sh" true	line	^xorg-ready	works	refused	works	host:^/usr/local/libexec/Xorg\.wrap: Only console users are allowed to run the X server	the one X11 smoke row: Xorg with the NVIDIA driver, nvidia-drm in whatever state the install leaves it

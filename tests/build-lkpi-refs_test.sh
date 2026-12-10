@@ -134,7 +134,7 @@ expect_rc "BLR_MAKE is ignored without GB10_TEST_HOOKS=1" $? 1
 ! has "$W/err.nohook" "test hook" && ok "no hook announcement without the switch" || bad "hook honoured without the switch"
 
 # 6. The kit test builds the references only when the host has none.
-K=$repo/tests/native_tools_kit_test.sh
+K=$repo/tests/native_tools_kit/suite/05_make_be_clone.sh
 has "$K" 'scripts/build-lkpi-refs.sh' && ok "the kit test uses build-lkpi-refs.sh" || bad "the kit test does not use it"
 J=$repo/Jenkinsfile
 has "$J" "sh 'sh tests/build-lkpi-refs_test.sh'" && ok "Jenkinsfile: this test runs" || bad "Jenkinsfile does not run this test"

@@ -21,135 +21,13 @@
 #       the grant is revoked on a normal end and when the run is stopped with a signal
 #   (f) setup refusals exit 2: no user, bad timeouts, no matrix, an unsound matrix, a staged
 #       directory that is not one, a probe that is not a program, an unknown option
-#   (g) the steps: with-xorg.sh, with-sway.sh and vt-return.sh with stub servers and tools
+#   (g) the steps, with stub servers and tools: tests/app_compat_steps_test.sh
 #   (h) the real matrix: the dry run on this host passes and lists every application
+#   (i) the Xorg configuration under the setuid wrapper: tests/app_compat_xorg_test.sh
+# Shared fixtures: tests/lib/app_compat_fakes.sh.
 # Run: sh tests/app_compat_run_test.sh   (as a normal user; scratch under TMPDIR or tmp/)
 
-set -u
-PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
-LC_ALL=C
-export PATH LC_ALL
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
-KIT=$REPO/tests/app-compat
-RUN=$KIT/run.sh
-VALIDATE=$REPO/tests/libnvrm/schema_validate.py
-RESULT_SCHEMA=$REPO/schema/app-compat-result-2.schema.json
-TAB=$(printf '\t')
-SHORT_TIMEOUT=2
-
-[ "$(id -u)" -ne 0 ] || { echo "app_compat_run_test.sh: run as a normal user" >&2; exit 99; }
-base=${TMPDIR:-$REPO/tmp}
-mkdir -p "$base" || exit 99
-W=$(mktemp -d "$base/app-compat-run.XXXXXXXX") || exit 99
-trap 'rm -rf "$W"' EXIT
-trap 'exit 130' INT TERM
-
-# the tally is a file: helpers may run in a subshell
-TALLY=$W/tally
-: > "$TALLY"
-ok() { echo ok >> "$TALLY"; printf 'ok   %s\n' "$1"; }
-bad() { echo bad >> "$TALLY"; printf 'FAIL %s\n' "$1"; }
-expect_rc() { if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi; }
-expect_in() { # NAME FILE PATTERN
-	if grep -Eq -e "$3" "$2"; then ok "$1"; else bad "$1 (no line of $2 matches: $3)"; fi
-}
-expect_not_in() { # NAME FILE PATTERN
-	if grep -Eq -e "$3" "$2"; then bad "$1 (a line of $2 matches: $3)"; else ok "$1"; fi
-}
-
-# ---- the fakes -----------------------------------------------------------------------------------
-STAGE=$W/stage
-mkdir -p "$STAGE"
-fake() { # NAME BODY
-	printf '#!/bin/sh\n%s\n' "$2" > "$STAGE/$1"
-	chmod 755 "$STAGE/$1"
-}
-fake fk-ok 'echo "frame 1"; echo "frame 2"; echo ready; exit 0'
-fake fk-deny 'echo "open: permission denied" >&2; exit 1'
-fake fk-gated 'echo "$APPC_IDENTITY $(cat "$FK_STATE" 2>/dev/null || echo none)" >> "$FK_ORDER"
-if [ "$APPC_IDENTITY" = ungranted ]; then echo x >> "$FK_REFUSALS"; echo "set mode: operation not permitted" >&2; exit 1; fi
-echo gated-ok; exit 0'
-# the driver's refusal is the log line the module writes: this fake fails the way a refused ioctl does, with no words
-fake fk-logonly 'echo x >> "$FK_REFUSALS"; exit 1'
-fake fk-crash 'kill -SEGV $$'
-fake fk-hang 'sleep 30'
-fake fk-slow 'sleep 3; echo slow-done'
-fake fk-silent 'exit 3'
-fake fk-nosig 'echo hello; exit 0'
-fake fk-frames 'echo frame; echo frame; echo frame'
-fake fk-shot-ok 'printf "P6\n2 2\n255\n" > "$APPC_OUT/s.ppm"; dd if=/dev/urandom bs=200 count=1 >> "$APPC_OUT/s.ppm" 2>/dev/null'
-fake fk-shot-black 'printf "P6\n2 2\n255\n" > "$APPC_OUT/s.ppm"; dd if=/dev/zero bs=200 count=1 >> "$APPC_OUT/s.ppm" 2>/dev/null'
-fake fk-mark 'echo ran >> "$FK_MARK"'
-# the host facts the runner reads: sysctl (the driver version and the seat policy) and kldstat (nvidia-drm)
-fake sysctl 'case $2 in
-hw.nvidia.version) [ -n "$FK_NO_VERSION" ] && exit 1; echo "NVIDIA UNIX x86_64 Kernel Module  ${FK_VERSION:-580.119.02}  Wed Oct  1 00:00:00 UTC 2026" ;;
-hw.nvidia.version_major) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 600 ;;
-hw.nvidia.version_minor) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo ${FK_OUR_MINOR:-7} ;;
-hw.nvidia.version_patch) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 3 ;;
-hw.nvidiamodeset.seat_granted) [ -n "$FK_OUR_DRIVER" ] || exit 1; echo 0 ;;
-*) exit 1 ;;
-esac'
-fake kldstat '[ -n "$FK_DRM_LOADED" ]'
-
-# the seat probe: grant UID | revoke, logging every call and keeping the state in a file
-cat > "$W/probe" <<EOF
-#!/bin/sh
-echo "\$*" >> "$W/probe.log"
-case \$1 in
-grant) echo granted > "$W/probe.state" ;;
-revoke) rm -f "$W/probe.state" ;;
-esac
-exit 0
-EOF
-chmod 755 "$W/probe"
-printf '#!/bin/sh\necho "the grant ioctl failed" >&2\nexit 1\n' > "$W/probe-fail"
-chmod 755 "$W/probe-fail"
-# the fake pkg: every package is installed but fakepkg
-printf '#!/bin/sh\nif [ "$1" = query ]; then echo nvidia-driver-580.119.02; echo nvidia-kmod-580.119.02; exit 0; fi\n[ "$1" = info ] && [ "$2" = -e ] && [ "$3" != fakepkg ]\n' > "$W/fakepkg"
-chmod 755 "$W/fakepkg"
-
-FK_STATE=$W/probe.state
-FK_ORDER=$W/order.log
-# the refusals of the driver, as the runner counts them: one byte for each log line the fakes write
-FK_REFUSALS=$W/refusals
-: > "$FK_REFUSALS"
-APPC_REFUSAL_COUNT="wc -c < $FK_REFUSALS"
-export FK_REFUSALS APPC_REFUSAL_COUNT
-FK_MARK=$W/mark.log
-export FK_STATE FK_ORDER FK_MARK APPC_TEST_HOOKS=1 APPC_PKG=$W/fakepkg
-
-mrow() { # NAME PKG PROG CMD KIND ARG SESSION UNGRANTED ROOT
-	printf '%s\n' "$1${TAB}$2${TAB}$3${TAB}vulkan${TAB}$4${TAB}$5${TAB}$6${TAB}$7${TAB}$8${TAB}$9${TAB}fake row"
-}
-
-# run_it NAME MATRIX [ARGS...]: results in $W/NAME/, output in $W/NAME.out, status in $W/NAME.rc
-run_it() {
-	_n=$1
-	_m=$2
-	shift 2
-	sh "$RUN" -u tester -S "$STAGE" -o "$W/$_n" -m "$_m" "$@" > "$W/$_n.out" 2> "$W/$_n.err" < /dev/null
-	echo $? > "$W/$_n.rc"
-}
-rc_of() { cat "$W/$1.rc"; }
-refuse() { # NAME PATTERN ARGS...: exit 2 and a message
-	_n=$1
-	_p=$2
-	shift 2
-	sh "$RUN" "$@" > "$W/f-$_n.out" 2> "$W/f-$_n.err" < /dev/null
-	expect_rc "f: $_n exits 2" $? 2
-	expect_in "f: $_n says why" "$W/f-$_n.err" "$_p"
-}
-outcome_of() { # RUN APP IDENTITY
-	grep -F "\"app\":\"$2\",\"identity\":\"$3\"" "$W/$1/results.jsonl" | sed -n 's/.*"outcome":"\([a-z]*\)".*/\1/p'
-}
-field_of() { # RUN APP IDENTITY FIELD: a text or number field of the result line
-	grep -F "\"app\":\"$2\",\"identity\":\"$3\"" "$W/$1/results.jsonl" | sed -n "s/.*\"$4\":\"\\{0,1\\}\\([^\",}]*\\).*/\\1/p"
-}
-expect_outcome() { # RUN APP IDENTITY WANT
-	_got=$(outcome_of "$1" "$2" "$3")
-	if [ "$_got" = "$4" ]; then ok "$1: $2 as $3 is $4"; else bad "$1: $2 as $3 is '$_got', want $4"; fi
-}
+. "$(dirname -- "$0")/lib/app_compat_fakes.sh"
 
 # ---- (a) a clean run -----------------------------------------------------------------------------
 # shot and frames have no gate in their fake programs, so every identity gets works from them
@@ -193,7 +71,7 @@ fi
 if [ "$(cat "$W/probe.log")" = "grant $(id -u)
 revoke" ]; then ok "a: the probe was asked to grant this uid, then to revoke"; else bad "a: probe log: $(tr '\n' ';' < "$W/probe.log")"; fi
 if [ "$(field_of a plain session timeout_seconds)" = 60 ]; then ok "a: the default hard timeout is 60 seconds"; else bad "a: the default timeout is not 60"; fi
-if grep -q '^PROGRAM_TIMEOUT_SECONDS=60' "$RUN"; then
+if grep -q '^PROGRAM_TIMEOUT_SECONDS=60' "$KIT/lib/words.sh"; then
 	ok "a: the hard timeout is the named constant PROGRAM_TIMEOUT_SECONDS"
 else
 	bad "a: the hard timeout is not the named constant PROGRAM_TIMEOUT_SECONDS"
@@ -226,7 +104,7 @@ expect_in "a: an unreadable version is unavailable, with zero parts" "$W/hf2/res
 if [ "$(field_of a gated session exit)" = 0 ] && [ "$(field_of a gated ungranted exit)" = 1 ]; then ok "a: the exit status is recorded"; else bad "a: the exit status is not recorded"; fi
 
 # the words of the runner are the words of summary.py
-if python3 -I - "$KIT/summary.py" "$RUN" <<'PYEOF'
+if python3 -I - "$KIT/summary.py" "$KIT/lib/words.sh" <<'PYEOF'
 import importlib.util, re, sys
 spec = importlib.util.spec_from_file_location("summary", sys.argv[1])
 m = importlib.util.module_from_spec(spec)
@@ -324,12 +202,12 @@ expect_in "b: the table ends in INCOMPLETE" "$W/gap.out" '^INCOMPLETE$'
 
 # ---- the total budget: cells stop being started when the next one could not finish inside it
 { mrow slow - fk-slow 'fk-slow' exit - works works works; } > "$W/budget.tsv"
-run_it budget "$W/budget.tsv" -P "$W/probe" -C '' -t 4 -T 7
+run_it budget "$W/budget.tsv" -P "$W/probe" -C '' -t "$SLOW_TIMEOUT_SECONDS" -T "$BUDGET_SECONDS"
 expect_rc "b: a run that ran out of budget is incomplete, exit 3" "$(rc_of budget)" 3
 expect_outcome budget slow ungranted works
 expect_outcome budget slow session works
 expect_outcome budget slow root missing
-expect_in "b: the cell that did not start says the budget is why" "$W/budget/results.jsonl" 'total budget of 7 seconds'
+expect_in "b: the cell that did not start says the budget is why" "$W/budget/results.jsonl" "total budget of $BUDGET_SECONDS seconds"
 if [ "$(wc -l < "$W/budget/results.jsonl")" -eq 3 ] && [ -s "$W/budget/summary.json" ]; then ok "b: the results so far are kept and summarized"; else bad "b: the results of a run out of budget are not kept"; fi
 for t in 0 08 abc ''; do
 	refuse "budget-$t" '-T must be' -u tester -m "$W/budget.tsv" -T "$t"
@@ -343,7 +221,7 @@ chmod 755 "$W/slowpkg"
 expect_rc "b: a budget already spent by the host checks leaves nothing to start, exit 3" "$(rc_of clock)" 3
 expect_outcome clock quick ungranted missing
 expect_in "b: and the cell says the budget is why" "$W/clock/results.jsonl" 'total budget of 4 seconds is used'
-if grep -q '^PROGRAM_TIMEOUT_SECONDS=' "$RUN" && grep -q '^TOTAL_BUDGET_SECONDS=' "$RUN"; then ok "b: the per-cell timeout and the total budget are named constants"; else bad "b: the timeout or the budget is not a named constant"; fi
+if grep -q '^PROGRAM_TIMEOUT_SECONDS=' "$KIT/lib/words.sh" && grep -q '^TOTAL_BUDGET_SECONDS=' "$KIT/lib/words.sh"; then ok "b: the per-cell timeout and the total budget are named constants"; else bad "b: the timeout or the budget is not a named constant"; fi
 sh "$RUN" -n -S "$STAGE" -m "$W/budget.tsv" > "$W/dry-b.out" 2>&1
 expect_in "b: the dry run names the budget" "$W/dry-b.out" 'total budget [0-9]+ s'
 
@@ -458,151 +336,37 @@ APPC_TEST_HOOKS=0 sh "$RUN" -u tester -m "$W/one.tsv" > "$W/f-root.out" 2> "$W/f
 expect_rc "f: without the hooks a normal user is refused" $? 2
 expect_in "f: with the words run as root" "$W/f-root.err" 'run as root'
 
-# ---- (g) the steps -----------------------------------------------------------------------------------------
-STUBS=$W/stubs
-mkdir -p "$STUBS" "$W/out-g"
-cat > "$STUBS/Xorg" <<'EOF'
-#!/bin/sh
-# a stub server: writes the display number to the descriptor it was given, then waits
-echo 7 >&3
-exec sleep 30
-EOF
-cat > "$STUBS/Xorg-dies" <<'EOF'
-#!/bin/sh
-echo "(EE) no screens found" >> "$APPC_OUT/Xorg.log"
-exit 1
-EOF
-cat > "$STUBS/sway" <<'EOF'
-#!/bin/sh
-python3 -I -c 'import os, socket, sys, time
-s = socket.socket(socket.AF_UNIX)
-s.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
-time.sleep(30)'
-EOF
-cat > "$STUBS/sway-dies" <<'EOF'
-#!/bin/sh
-echo "cannot open the seat" >&2
-exit 1
-EOF
-chmod 755 "$STUBS"/*
-mkdir -p "$W/bin-x" "$W/bin-xd" "$W/bin-s" "$W/bin-sd" "$W/run-g"
-cp "$STUBS/Xorg" "$W/bin-x/Xorg"
-cp "$STUBS/Xorg-dies" "$W/bin-xd/Xorg"
-cp "$STUBS/sway" "$W/bin-s/sway"
-cp "$STUBS/sway-dies" "$W/bin-sd/sway"
-export APPC_OUT=$W/out-g XDG_RUNTIME_DIR=$W/run-g APPC_DRM_NODE=/dev/dri/cardX
-sh "$KIT/steps/with-xorg.sh" > "$W/g1.out" 2>&1
-expect_rc "g: with-xorg.sh without a command exits 2" $? 2
-PATH=$W/bin-x:$PATH sh "$KIT/steps/with-xorg.sh" sh -c 'echo "display is $DISPLAY"; exit 5' > "$W/g2.out" 2>&1
-expect_rc "g: with-xorg.sh passes the exit status of the command" $? 5
-expect_in "g: it says the server is ready" "$W/g2.out" '^xorg-ready display=:7$'
-expect_in "g: the command ran with DISPLAY set" "$W/g2.out" '^display is :7$'
-cat > "$W/bin-x/Xorg" <<'EOF2'
-#!/bin/sh
-echo "$*" > "$FK_MARK"
-echo 7 >&3
-exec sleep 30
-EOF2
-chmod 755 "$W/bin-x/Xorg"
-rm -f "$W/mark.log"
-PATH=$W/bin-x:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g2b.out" 2>&1
-CONF=$(sed -n 's/.*-config \([^ ]*\).*/\1/p' "$W/mark.log")
-if [ -n "$CONF" ] && grep -q 'Driver "nvidia"' "$CONF" && ! grep -qi 'BusID' "$CONF"; then
-	ok "g: Xorg is given a config that names the nvidia driver and no PCI address"
-else
-	bad "g: the Xorg config is wrong or missing: '$CONF'"
-fi
-PATH=$W/bin-xd:$PATH sh "$KIT/steps/with-xorg.sh" true > "$W/g3.out" 2>&1
-expect_rc "g: with-xorg.sh exits 1 when the server did not start" $? 1
-expect_in "g: and prints the error of the log" "$W/g3.out" '\(EE\) no screens found'
-env -u XDG_RUNTIME_DIR sh "$KIT/steps/with-sway.sh" true > "$W/g4.out" 2>&1
-expect_rc "g: with-sway.sh without a runtime directory exits 2" $? 2
-expect_in "g: and names the variable" "$W/g4.out" 'XDG_RUNTIME_DIR must name a directory'
-PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" sh -c 'echo "socket is $WAYLAND_DISPLAY"; exit 4' > "$W/g5.out" 2>&1
-expect_rc "g: with-sway.sh passes the exit status of the command" $? 4
-expect_in "g: it says the compositor is ready" "$W/g5.out" '^sway-ready socket=wayland-1$'
-expect_in "g: the command ran with WAYLAND_DISPLAY set" "$W/g5.out" '^socket is wayland-1$'
-rm -f "$W/run-g"/wayland-*
-PATH=$W/bin-sd:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g6.out" 2>&1
-expect_rc "g: with-sway.sh exits 1 when the compositor did not start" $? 1
-expect_in "g: and prints the last log line" "$W/g6.out" 'cannot open the seat'
-# the compositor is told which card is the NVIDIA one: the node of -d, else the one find-drm-node.sh finds
-cat > "$W/bin-s/sway" <<'EOF2'
-#!/bin/sh
-echo "devices=$WLR_DRM_DEVICES" > "$FK_MARK"
-python3 -I -c 'import os, socket, time
-s = socket.socket(socket.AF_UNIX)
-s.bind(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
-time.sleep(30)'
-EOF2
-chmod 755 "$W/bin-s/sway"
-rm -f "$W/run-g"/wayland-* "$W/mark.log"
-APPC_DRM_NODE=/dev/dri/cardX PATH=$W/bin-s:$PATH sh "$KIT/steps/with-sway.sh" true > "$W/g5b.out" 2>&1
-expect_in "g: sway gets the node named by -d as WLR_DRM_DEVICES" "$W/mark.log" '^devices=/dev/dri/cardX$'
-unset APPC_OUT XDG_RUNTIME_DIR APPC_DRM_NODE
-# the DRM node of the NVIDIA card (the step finds it with the kernel's hw.dri sysctl and with
-# drm_info(1)): its own cases are in app_compat_host_prep_test.sh
-# vt-return.sh: a switch to another terminal and back, then a capture that must not be black
-mkdir -p "$W/bin-v"
-cat > "$W/bin-v/vidcontrol" <<'EOF2'
-#!/bin/sh
-echo "$*" >> "$FK_MARK"
-[ -z "$FK_NO_SWITCH" ] || { echo "vidcontrol: permission denied" >&2; exit 1; }
-EOF2
-cat > "$W/bin-v/grim" <<'EOF2'
-#!/bin/sh
-if [ -n "$FK_BLACK" ]; then head -c 200 /dev/zero > "$3"; else head -c 200 /dev/urandom > "$3"; fi
-EOF2
-cat > "$W/bin-v/swaylock" <<'EOF2'
-#!/bin/sh
-echo "swaylock $*" >> "$FK_MARK"
-[ -z "$FK_LOCK_FAIL" ] || { echo "swaylock: cannot lock" >&2; exit 1; }
-EOF2
-cat > "$W/bin-v/pkill" <<'EOF2'
-#!/bin/sh
-echo "pkill $*" >> "$FK_MARK"
-EOF2
-chmod 755 "$W/bin-v"/*
-mkdir -p "$W/out-v"
-rm -f "$W/mark.log"
-APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10.out" 2>&1 < /dev/null
-expect_rc "g: vt-return.sh passes when both switches work and the capture is not black" $? 0
-expect_in "g: it says so" "$W/g10.out" '^vt-return-ok$'
-if [ "$(grep -c '^-s' "$W/mark.log")" -eq 2 ] && [ "$(grep '^-s' "$W/mark.log" | tr '\n' ' ')" = "-s 2 -s 1 " ]; then ok "g: it switched to VT 2 and back to VT 1, in that order"; else bad "g: switches: $(tr '\n' ' ' < "$W/mark.log")"; fi
-expect_in "g: it locked the session before the first switch, and took the lock off at the end" "$W/mark.log" '^swaylock '
-expect_in "g: the lock is taken off" "$W/mark.log" '^pkill '
-rm -f "$W/mark.log"
-mv "$W/bin-v/swaylock" "$W/bin-v/swaylock.away"
-APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10b.out" 2>&1 < /dev/null
-expect_rc "g: vt-return.sh exits 3 when the lock is requested and there is no swaylock" $? 3
-expect_in "g: and calls it a harness error" "$W/g10b.out" '^harness-error: swaylock'
-if ! grep -q '^-s' "$W/mark.log" 2> /dev/null; then ok "g: no switch was made without the lock"; else bad "g: a switch was made without the lock"; fi
-APPC_LOCK=no APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:/sbin:/bin:/usr/sbin:/usr/bin sh "$KIT/steps/vt-return.sh" > "$W/g10c.out" 2>&1 < /dev/null
-expect_rc "g: with the lock not requested (APPC_LOCK=no) the step goes on without swaylock" $? 0
-mv "$W/bin-v/swaylock.away" "$W/bin-v/swaylock"
-FK_LOCK_FAIL=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g10d.out" 2>&1 < /dev/null
-expect_rc "g: vt-return.sh exits 3 when swaylock fails" $? 3
-expect_in "g: and says swaylock failed, as a harness error" "$W/g10d.out" '^harness-error: swaylock failed'
-FK_NO_SWITCH=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g11.out" 2>&1 < /dev/null
-expect_rc "g: vt-return.sh exits 1 when a switch is refused" $? 1
-expect_in "g: and says which" "$W/g11.out" 'the switch to VT 2 was refused'
-FK_BLACK=1 APPC_CONSOLE=/dev/null APPC_OUT=$W/out-v PATH=$W/bin-v:$PATH sh "$KIT/steps/vt-return.sh" > "$W/g12.out" 2>&1 < /dev/null
-expect_rc "g: vt-return.sh exits 1 when the screen is black after the return" $? 1
-expect_in "g: and says so" "$W/g12.out" 'the screen is black after the return to VT 1'
-
 # ---- (h) the real matrix, dry run, on this host -----------------------------------------------------------
 env -u APPC_TEST_HOOKS -u APPC_PKG sh "$RUN" -n > "$W/h2.out" 2> "$W/h2.err"
 H_RC=$?
 expect_rc "h: the dry run of the real matrix passes on this host" "$H_RC" 0
-for app in xorg-nvidia sway-wayland vt-return; do
+for app in xorg-nvidia sway-wayland wayfire-wayland vt-return; do
 	expect_in "h: the plan lists $app" "$W/h2.out" "^$app "
 done
+expect_in "h: the wayfire row is planned for the ungranted and the session identity and not run as root (n/a)" "$W/h2.out" "^wayfire-wayland .*works/refused/n/a"
 expect_in "h: the plan has a line for the missing packages (empty or not)" "$W/h2.out" '^missing packages:'
 expect_in "h: the plan names the hard timeout" "$W/h2.out" 'hard timeout 60 s'
-# no bare exit code in the runner or its steps: a status that means something has a name (the signal exits and 0 stay)
-bare=$(grep -nE '(exit|return) [1-9][0-9]*' "$RUN" "$KIT"/steps/*.sh | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -v '"[^"]*\(exit\|return\) [1-9]' || true)
-if [ -z "$bare" ]; then ok "h: no bare exit or return code in run.sh and the steps"; else bad "h: bare exit codes: $(echo "$bare" | head -3 | tr '\n' ' ')"; fi
-for f in "$RUN" "$KIT"/steps/*.sh; do
+# no bare exit code in the runner, the steps or the helpers: a status that means something has a
+# name (the signal exits and 0 stay).  Quoted words go first, so "$#" and "${#v}" keep their #, then
+# only a # that starts a word is a comment: a line that prints "exit 1" does not hide exit 2 beside it.
+lint_bare() { # FILE: the lines with an unquoted numeric exit or return
+	sed -e 's/"[^"]*"//g' -e "s/'[^']*'//g" -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$1" |
+		grep -nE '(exit|return)[[:space:]]+[1-9][0-9]*' | sed "s|^|$1:|"
+}
+mkdir -p "$W/lint"
+printf '%s\n' '[ $# -lt 1 ] && exit 2' '# exit 3' 'echo "exit 4"; exit 5' > "$W/lint/fixture.sh"
+lint_bare "$W/lint/fixture.sh" > "$W/lint/found"
+expect_in "h: the lint flags an exit after a count check" "$W/lint/found" 'exit 2'
+expect_in "h: and an exit beside a printed one" "$W/lint/found" 'exit 5'
+expect_not_in "h: the lint ignores a comment" "$W/lint/found" 'exit 3'
+expect_not_in "h: and a quoted exit" "$W/lint/found" 'exit 4'
+LINT_FILES="$RUN $KIT/steps/*.sh $KIT/lib/*.sh $KIT/drivers/nvidia.sh"
+bare=$(for f in $LINT_FILES; do
+	[ -r "$f" ] || { echo "$f: not readable"; continue; }
+	lint_bare "$f"
+done)
+if [ -z "$bare" ]; then ok "h: no bare exit or return code in run.sh, the steps and the helpers"; else bad "h: bare exit codes: $(echo "$bare" | head -3 | tr '\n' ' ')"; fi
+for f in $LINT_FILES; do
 	if sh -n "$f" 2> /dev/null; then ok "h: $(basename "$f") is valid sh"; else bad "h: $(basename "$f") is not valid sh"; fi
 done
 # the real run, with TMPDIR at a scratch directory and no -o: its output directory is made there, nothing
@@ -617,6 +381,22 @@ if [ "$(ls "$W/own-tmp" | wc -l)" -eq 1 ] && cmp -s "$W/tmp-before.txt" "$W/tmp-
 else
 	bad "h: the run did not keep to TMPDIR ($(ls "$W/own-tmp" | wc -l) entries there), or /tmp changed"
 fi
+
+# ---- (j) the driver files: the loader names its source, a second driver is read, -h has no placeholder ------------
+APPC_DRIVER='a/b' sh "$RUN" -n > "$W/j1.out" 2>&1
+expect_rc "j: a driver name with a slash exits 2" $? 2
+expect_in "j: and names the variable" "$W/j1.out" "'a/b' \\(from APPC_DRIVER\\)"
+APPC_DRIVER=nvdia sh "$RUN" -n > "$W/j2.out" 2>&1
+expect_rc "j: a driver with no file exits 2" $? 2
+expect_in "j: and lists the files there are" "$W/j2.out" 'the files are: .*nvidia\.sh'
+sh "$RUN" -h > "$W/j3.out" 2>&1
+expect_not_in "j: -h has no placeholder left" "$W/j3.out" '%[A-Z_]+%'
+expect_in "j: and names APPC_DRIVER" "$W/j3.out" 'APPC_DRIVER'
+mkdir -p "$W/kit2"
+cp -R "$KIT/lib" "$KIT/drivers" "$KIT/steps" "$KIT/run.sh" "$KIT/summary.py" "$KIT/matrix.tsv" "$W/kit2/"
+sed -e 's/^GPU_VENDOR=.*/GPU_VENDOR=Acme/' "$KIT/drivers/nvidia.sh" > "$W/kit2/drivers/acme.sh"
+APPC_DRIVER=acme sh "$W/kit2/run.sh" -h > "$W/j4.out" 2>&1
+expect_in "j: a second driver file is read through APPC_DRIVER" "$W/j4.out" 'seat policy of the Acme modules'
 
 PASSED=$(grep -c '^ok$' "$TALLY")
 FAILED=$(grep -c '^bad$' "$TALLY")

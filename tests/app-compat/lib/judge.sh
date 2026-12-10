@@ -6,7 +6,7 @@
 # the pass signal of a row.  Sourced by run.sh (which defines the named values, is_num and refusal_cmd); not a command.
 
 # ---- the proof of a refusal -------------------------------------------------------------------
-# A cell is refused when the driver says so: the NVIDIA module logs a line each time its seat check refuses, and
+# A cell is refused when the driver says so: the driver's module logs a line each time its seat check refuses, and
 # the count of those lines grows during the cell.  Words in the output prove nothing: a harness failure (a
 # chown, a compositor that did not start) can say "permission denied" as well.
 refusal_count() { # prints the count of refusal lines logged so far; fails when the log cannot be read

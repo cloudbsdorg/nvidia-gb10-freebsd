@@ -53,6 +53,7 @@ seat_drm_testboot_real_shutdown=/sbin/shutdown
 
 : "${seat_drm_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
 
+: "${seat_drm_testboot_incomplete:=3}"	# run.sh's exit status: none failed, some did not run
 : "${seat_drm_testboot_log:=/var/log/seat-drm-testboot.log}"
 LOGROOT=$seat_drm_testboot_logroot
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -260,8 +261,11 @@ seat_drm_testboot_start()
 		rc=$?
 		sed -n 's/^ok   \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check pass "$line"; done
 		sed -n 's/^FAIL \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check fail "$line"; done
+		sed -n 's/^not-run \(.*\)$/\1/p' "$OUT/host-run.txt" | while IFS= read -r line; do row check skip "$line"; done
 		if [ "$rc" -eq 0 ]; then
 			row host-run pass "run.sh exited 0: $(tail -1 "$OUT/host-run.txt")"
+		elif [ "$rc" -eq "$seat_drm_testboot_incomplete" ]; then
+			row host-run skip "run.sh could not run every check and failed none: $(tail -1 "$OUT/host-run.txt")"
 		elif [ "$rc" -eq 124 ]; then
 			row host-run fail "run.sh did not finish in $seat_drm_testboot_timeout seconds and was stopped"
 		else

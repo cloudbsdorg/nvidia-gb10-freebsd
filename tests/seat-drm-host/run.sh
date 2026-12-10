@@ -31,8 +31,13 @@
 #   -u USER  a user of the video group that holds no grant (not root)
 #   -w DIR   the GB10_WORK tree with sources/ (default: the repo's work/)
 #   -n NODE  the DRM node (default /dev/dri/card0)
-# Output: one "ok" or "FAIL" line per check, then a summary; exit 0 when
-# every check holds, 1 when one failed, 2 on usage or a setup problem.
+# Output: one "ok", "FAIL" or "not-run" line per check, then a summary; exit 0
+# when every check holds, 1 when one failed, 2 on usage or a setup problem, 3
+# when none failed but some could not run.  A check that needs a CRTC showing
+# a framebuffer on a connected connector is "not-run", with the reason, when
+# no display is connected to the NVIDIA card: that is not a failure.
+# The sources are looked for in WORK/build/tree (where make.sh puts them), then
+# in the extracted NVIDIA tarball (tests/seat-drm-host/sources.sh).
 #
 # The test-boot kit (tests/seat-drm-testboot) calls this after the modules load.
 
@@ -44,9 +49,9 @@ export PATH LC_ALL
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
 . "$REPO/scripts/lib.sh"
+. "$HERE/checks.sh"
+. "$HERE/sources.sh"
 
-# The module logs one refusal line a second at most for each request kind.
-LOG_PERIOD=2
 EPERM_NUMBER=1
 SYSCTL_GRANTED=hw.nvidiamodeset.seat_granted
 SYSCTL_VT_STATUS=kern.vt.share.status
@@ -79,7 +84,6 @@ granted=$(sysctl -n "$SYSCTL_GRANTED" 2>/dev/null) || die "no $SYSCTL_GRANTED: t
 
 ver=$(sources_get "$REPO/SOURCES" ogkm_tag) || die "no ogkm_tag in SOURCES"
 OGKM=$work/sources/open-gpu-kernel-modules-$ver
-TARBALL=$work/sources/NVIDIA-FreeBSD-x86_64-$ver/src
 [ -d "$OGKM/src/nvidia-modeset/interface" ] || die "no modeset sources under $work"
 tmp=$(mktemp -d "${TMPDIR:-/var/tmp}/seat-drm-host.XXXXXXXX") || exit 2
 
@@ -92,9 +96,7 @@ trap cleanup EXIT HUP INT QUIT TERM
 # the seat tool is the display write probe (grant and revoke), built against
 # the patched seat ioctl header
 mkdir -p "$tmp/inc/drm"
-cp "$TARBALL/nvidia-modeset/nvkms-ioctl.h" "$tmp/inc/nvkms-ioctl.h" || die "no nvkms-ioctl.h"
-patch -d "$tmp/inc" -s -i "$REPO/patches/patch-nvidia-modeset_nvkms-ioctl.h" ||
-    die "the seat ioctl patch does not apply"
+seat_sources "$REPO" "$work" "$ver" "$tmp/inc" || die "the seat ioctl header is not available"
 cc -Wall -Wextra -Werror -I "$tmp/inc" \
     -I "$OGKM/src/nvidia-modeset/interface" \
     -I "$OGKM/src/common/sdk/nvidia/inc" \
@@ -103,39 +105,20 @@ cc -Wall -Wextra -Werror -I "$tmp/inc" \
     -o "$tmp/seat" "$REPO/tests/seat-display-write-host/display_write_probe.c" || die "the seat tool does not build"
 # the DRM probe
 printf '#include <drm.h>\n' > "$tmp/inc/drm/drm.h"
-cc -Wall -Wextra -Werror -I "$tmp/inc" -I "$LIBDRM" -I "$TARBALL/nvidia-drm" \
+cc -Wall -Wextra -Werror -I "$tmp/inc" -I "$LIBDRM" -I "$SEAT_DRM_INC" \
     -o "$tmp/probe" "$HERE/drm_seat_probe.c" || die "the DRM probe does not build"
 chmod 755 "$tmp" "$tmp/probe" "$tmp/seat"
 
-passed=0
-failed=0
-ok() { echo "ok   $1"; passed=$((passed + 1)); }
-bad() { echo "FAIL $1"; failed=$((failed + 1)); }
-
-refusals() { dmesg | grep -c 'refused for uid [0-9]* through DRM'; }
 vt_status() { sysctl -n "$SYSCTL_VT_STATUS" 2>/dev/null || echo none; }
-
-# send <who> <command...>: the commands run in order on one descriptor;
-# the errno printed is the last one's; print the errno the probe reports, and set
-# $new_refusals to the number of "through DRM" lines the module logged
-send() {
-	_before=$(refusals)
-	if [ "$1" = root ]; then
-		_line=$("$tmp/probe" -n "$node" $2)
-	else
-		_line=$(su "$1" -c "$tmp/probe -n $node $2")
-	fi
-	sleep "$LOG_PERIOD"
-	new_refusals=$(($(refusals) - _before))
-	printf '%s\n' "$_line" | sed -n 's/.*"errno":\([0-9]*\).*/\1/p' | tail -1
-}
 
 status_before=$(vt_status)
 
 # 1. no grant
 for c in $REFUSED_COMMANDS; do
-	e=$(send "$user" "$c")
-	if [ "$c" = set-master ]; then
+	sendv "$user" "$c"
+	if notrun_check; then
+		notrun "$c: refused for $user without a grant"
+	elif [ "$c" = set-master ]; then
 		if [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
 			ok "set-master: not gated, answers 0 for $user without a grant, no refusal line"
 		else
@@ -147,7 +130,7 @@ for c in $REFUSED_COMMANDS; do
 		bad "$c: $user without a grant got errno '$e' and $new_refusals refusal lines"
 	fi
 done
-e=$(send "$user" enumerate)
+sendv "$user" enumerate
 [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ] && ok "enumerate: a read of the topology still works for $user" || bad "enumerate: $user got errno '$e' and $new_refusals refusal lines"
 if [ "$(vt_status)" = "$status_before" ]; then
 	ok "the console kept the display ($SYSCTL_VT_STATUS unchanged by the refused user)"
@@ -159,8 +142,10 @@ dmesg | grep -qi 'console.*yield' && bad "dmesg shows a console yield" || ok "dm
 # 2. granted
 "$tmp/seat" grant "$uid" >/dev/null 2>&1 || die "the seat grant ioctl failed"
 for c in set-master "set-master setcrtc" "set-master crc" "set-master getfb" "set-master mmap-fb"; do
-	e=$(send "$user" "$c")
-	if [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
+	sendv "$user" "$c"
+	if notrun_check; then
+		notrun "$c: allowed for the granted $user"
+	elif [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
 		ok "$c: allowed for the granted $user"
 	else
 		bad "$c: the granted $user got errno '$e' and $new_refusals refusal lines"
@@ -169,18 +154,25 @@ done
 "$tmp/seat" revoke >/dev/null 2>&1
 
 # 3. revoked
-e=$(send "$user" "set-master setcrtc")
-[ "$e" = "$EPERM_NUMBER" ] && [ "$new_refusals" -ge 1 ] && ok "setcrtc: refused again for $user after the revoke" || bad "setcrtc: $user after the revoke got errno '$e' and $new_refusals refusal lines"
+sendv "$user" "set-master setcrtc"
+if notrun_check; then
+	notrun "setcrtc: refused again for $user after the revoke"
+elif [ "$e" = "$EPERM_NUMBER" ] && [ "$new_refusals" -ge 1 ]; then
+	ok "setcrtc: refused again for $user after the revoke"
+else
+	bad "setcrtc: $user after the revoke got errno '$e' and $new_refusals refusal lines"
+fi
 
 # 4. root
 for c in "set-master setcrtc" "set-master atomic-test" "set-master crc" "set-master getfb"; do
-	e=$(send root "$c")
-	if [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
+	sendv root "$c"
+	if notrun_check; then
+		notrun "$c: not refused for root"
+	elif [ "$e" = 0 ] && [ "$new_refusals" -eq 0 ]; then
 		ok "$c: not refused for root"
 	else
 		bad "$c: root got errno '$e' and $new_refusals refusal lines"
 	fi
 done
 
-echo "DRM seat host run: $passed ok, $failed failed"
-[ "$failed" -eq 0 ]
+report_summary

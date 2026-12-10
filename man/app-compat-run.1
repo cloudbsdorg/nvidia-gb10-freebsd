@@ -106,6 +106,9 @@ The default is a new directory under
 .Ev TMPDIR
 or
 .Pa /var/tmp .
+The directory and every ancestor must belong to root, to the user running the kit or to the user who asked it to become root
+.Pq Ev DOAS_USER , Ev SUDO_USER
+and must not be writable by group or others (a sticky directory excepted); otherwise the run ends at the start with exit 2 naming the directory.
 .It Fl m Ar matrix
 The matrix to run.
 .It Fl t Ar seconds
@@ -138,11 +141,46 @@ also store the baseline as
 .It Fl C Ar command
 The command that restores the console after each program
 (default:
-.Ic vidcontrol -s 1
-on
-.Pa /dev/console ) .
+the switch back to the VT of the cells, see
+.Fl V ) .
 An empty value does nothing, and the cells record the console as
 .Cm none .
+.It Fl V Ar ttyvN
+The virtual terminal the cells run on (default: the first
+.Pa ttyvN
+above
+.Pa ttyv0
+that is not the active one and that no process has open).
+A seat daemon puts the VT that is active when a compositor connects into process mode, and the X server wrapper reads the
+console off its standard input, so every Wayland or X server cell runs as a console session on that VT: a new session
+whose controlling terminal and standard input is the VT
+.Pq Pa tests/app-compat/tools/vtsession.c , built into the output directory .
+The console is switched to the VT before the first cell, back to it after every cell and to where it was at the end,
+also when the run is stopped.
+The requirement
+.Cm free-vt
+says what holds the terminals when none is free, and the rows are not run.
+.It Fl M Ar command
+Prints the host log so far (default:
+.Pa /var/log/messages ;
+the kernel message buffer is read too).
+The lines a cell adds are kept as
+.Pa host.log
+beside it.
+A cell that looked fine is a harness error when they hold a seat daemon error, a DRM error, a PAM failure
+or the kernel saying that a program of the row ended by a signal; the detail names the line.
+.It Fl k Ar file
+The credentials of the lock row (default:
+.Pa /usr/local/etc/app-compat/credentials ) :
+.Ar USER:PASSWORD
+lines, mode 600, owned by root, the throwaway passwords of the test hosts, with a
+.Li root:
+line for the root cell.
+Each cell is given only its own line, as a file in its run directory that the step reads once and removes.
+The password is typed into the lock screen with
+.Xr wtype 1
+and is never put on a command line; the kit never stores, prints or generates one.
+A cell with no line is missing, and the detail says how to make the file.
 .It Fl r Ar names
 Only these rows, separated by commas; the others read
 .Cm not-run .
@@ -185,9 +223,11 @@ whether the driver has the seat policy and whether nvidia-drm is loaded.
 The runner writes
 .Pa results.jsonl
 (one
-.Li app-compat-result/2
+.Li app-compat-result/3
+(with
+.Li refused_by )
 object per cell, described by
-.Pa schema/app-compat-result-2.schema.json ) ,
+.Pa schema/app-compat-result-3.schema.json ) ,
 .Pa summary.json
 and a directory per cell with the output of the program, and prints the table of
 .Nm summary.py .
@@ -196,7 +236,11 @@ and a directory per cell with the output of the program, and prints the table of
 .It Cm works
 Exit status 0 and the pass signal of the row.
 .It Cm refused
-A non-zero exit while the driver logged a refusal during the cell.
+A non-zero exit while the driver logged a refusal during the cell
+.Pq Li refused_by driver ,
+or, for a row that declares a host rule in its refusal column, a non-zero exit whose output matches the rule while the
+driver logged nothing
+.Pq Li refused_by host .
 .It Cm failed
 Not written by the runner any more; a failure that is not a proven refusal is a harness error.
 .It Cm nosignal
@@ -268,11 +312,20 @@ group; every row runs as that user.
 .It xserver-wrapper
 The X server wrapper, for the Xorg row:
 .Pa /usr/local/etc/X11/Xwrapper.config
-with
-.Cm allowed_users = anybody
-and
-.Cm needs_root_rights = auto ,
-so that a user that is not at the console may run the server.
+at its default, as on a stock system: no
+.Cm allowed_users
+and no
+.Cm needs_root_rights
+line.
+A user at a physical console may run the server (with elevated rights on FreeBSD) and nobody else.
+.It free-vt
+A virtual terminal above ttyv0 that is not the active one and that no process has open, for the cells of the
+Wayland and X server rows
+.Pq Fl V .
+.It lock-credential
+For the lock row: wtype is installed and the credentials file
+.Pq Fl k
+has a line for the user of the run and one for root.
 .El
 .Pp
 A row whose prerequisite is missing is not run: the run records no cell for it, and the reason, with
@@ -288,6 +341,25 @@ A user of the run that is not in the
 group is such a prerequisite: every row is left out, and the run is incomplete (exit 3), where the
 runner refused such a user outright before.
 .Pp
+The X server row runs as a user that is not at the console, so it starts the server through the setuid
+wrapper
+.Pa /usr/local/libexec/Xorg.wrap .
+With elevated privileges the server accepts only a
+.Fl config
+path relative to its search directories
+.Pq Pa /usr/local/etc/X11 No and Pa /etc/X11 :
+the runner writes the generated configuration as
+.Pa /usr/local/etc/X11/app-compat/<run id>.<run token>.<row>.<identity>.conf
+and passes that relative name.
+The run token distinguishes concurrent runs with the same output basename, and the row and the
+identity are made safe for a file name.
+The directory must be there, owned and writable by the user that runs the kit (root for a run), and
+not writable by group or others.
+The runner removes the file when the cell ends, also on a failure and on a signal.
+A runner that is not root and has no placement base cannot give the setuid wrapper a relative path:
+the X server rows are then not run and the report says why (only the test hooks keep the absolute
+path in the run directory).
+.Pp
 .Fl p
 prints the commands an operator runs to prepare a test host (they change the system, so they are to
 be run in a root shell):
@@ -296,13 +368,52 @@ be run in a root shell):
 .Dl sysrc seatd_enable=YES
 .Dl service seatd start
 .Dl pw groupmod video -m USER
-.Dl mkdir -p '/usr/local/etc/X11' && touch '/usr/local/etc/X11/Xwrapper.config'
-.Dl sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
-.Dl printf '%s\en' 'allowed_users = anybody' 'needs_root_rights = auto' >> '/usr/local/etc/X11/Xwrapper.config'
+.Dl install -d -m 0755 '/usr/local/etc/X11/app-compat'
+.Dl chown "$(id -un)" '/usr/local/etc/X11/app-compat'
+.Dl chmod 0755 '/usr/local/etc/X11/app-compat'
+.Dl [ ! -e '/usr/local/etc/X11/Xwrapper.config' ] || sed -i '' -e '/^[[:space:]]*allowed_users[[:space:]]*=/d' -e '/^[[:space:]]*needs_root_rights[[:space:]]*=/d' '/usr/local/etc/X11/Xwrapper.config'
+.Dl # what holds the terminals: fuser /dev/ttyv*
+.Dl # a display manager X server that runs although its service is off holds one: service sddm onestop
+.Dl # or give the run a terminal nobody has open: -V ttyvN
+.Dl pkg install -y wtype
+.Dl echo 'PASSWORD' | pw usermod USER -h 0
+.Dl install -d -m 0755 '/usr/local/etc/app-compat'
+.Dl ( umask 077; printf '%s\en' 'USER:PASSWORD' 'root:ROOTPASSWORD' > '/usr/local/etc/app-compat/credentials' )
+.Dl chown root:wheel '/usr/local/etc/app-compat/credentials'
+.Dl chmod 600 '/usr/local/etc/app-compat/credentials'
+.Sh THE LOCK ROW
+The row vt-return runs inside a sway session on the VT of the cells, in five stages, each proven by a frame and by process state:
+the desktop is the solid frame colour; swaylock locks the session and the frame changes; the console is switched to the host's
+own VT and back and the locked frame is unchanged and swaylock is still running; the password of the user is typed into the
+lock screen with wtype and Return is pressed, and swaylock must exit 0 within a bound, authenticating through PAM (a
+swaylock still running is
+.Dq unlock refused ,
+one ended by a signal is a crash); the desktop is the first frame again.
+No signal is ever sent to swaylock, except to clean up after a stage that has already failed.
+.Sh THE WAYFIRE ROW
+The row wayfire-wayland runs our Wayfire fork the way sway-wayland runs sway: a console session on a free VT, a compositor on the DRM node of the card under test, and the ungranted and the granted
+identities (not root, see below).
+The generated configuration paints the frame colour with the core option background_color and loads no plugin, so there is no panel and no
+wallpaper program.
+The compositor is ready only when wlr-randr, asked through the compositor's own Wayland socket, reports an output that is enabled and has a
+current mode; then the step prints
+.Li wayfire-ready outputs=N socket=NAME
+and runs the command.
+The compositor is stopped with SIGTERM and its exit status is read: one that died by a signal, or does not leave cleanly, fails the cell
+whatever the command did.
+The row needs the packages wayfire and wlr-randr.
+It is not run as root (the matrix says n/a): wayfire gives up root for the user nobody once it has the display, and nobody cannot reach the private runtime directory of the root cell, so the compositor aborts.
 .Sh MATRIX
 The matrix is a tab separated file, one application per line:
-name, package, program, exercises, command, signal kind, signal argument, and the expected word for the
-session, ungranted and root identities.
+name, package, program, exercises, command, signal kind, signal argument, the expected word for the
+session, ungranted and root identities, the refusal and a note.
+The refusal is
+.Cm driver
+(the driver's log proves it) or
+.Cm host:
+and one anchored extended regular expression, the row's declared host rule, for example the wrapper's
+.Dq Only console users are allowed to run the X server .
+The ungranted cell of a row with a host rule runs as a user who is not at the console: no console session, no VT.
 The signal kinds are
 .Cm exit ,
 .Cm line
@@ -334,6 +445,28 @@ Where the default output directory is made.
 With 1, and not as root, the programs run as the current user and the checks of the host are skipped.
 It is for
 .Pa tests/app_compat_run_test.sh .
+.It Ev APPC_SWAY_RUNTIME_BASE
+The short absolute directory under which the sway step makes its private runtime
+directory (default:
+.Pa /var/tmp ) .
+A Wayland socket path must fit the 103 characters of a socket address; a base that makes
+it longer is a harness error that names the limit.
+.It Ev APPC_WAYFIRE_RUNTIME_BASE
+The same for the wayfire step (default:
+.Pa /var/tmp ) ;
+its socket path is at most 103 characters as well.
+.It Ev APPC_READY_SECONDS
+How long the sway and wayfire steps wait for an output that is active and has a mode (default 15).
+The sway step prints
+.Li sway-ready outputs=N socket=NAME ,
+the wayfire step
+.Li wayfire-ready outputs=N socket=NAME ,
+only then; a compositor that died, or shows no active output in that time, fails the step.
+.It Ev APPC_DRIVER
+The GPU driver file under
+.Pa drivers/
+(default: the word in
+.Pa drivers/DEFAULT ) .
 .It Ev APPC_PREFLIGHT_CHECKS
 With 1, the preflight checks the host even when
 .Ev APPC_TEST_HOOKS
@@ -346,15 +479,42 @@ The X server wrapper configuration the preflight reads (default:
 .Bl -tag -width Pa
 .It Pa tests/app-compat/matrix.tsv
 The applications and what is expected of each.
-.It Pa tests/app-compat/steps/
-Helper steps a row names: an Xorg session, a sway session, a mode set with
-.Xr modetest 1 .
-.It Pa schema/app-compat-result-2.schema.json , Pa schema/app-compat-summary-1.schema.json
+.It Pa tests/app-compat/run.sh , Pa tests/app-compat/summary.py , Pa tests/app-compat/baseline.py
+The runner, the reading of a run and the comparison with a baseline.
+.It Pa tests/app-compat/lib/words.sh , Pa tests/app-compat/lib/driver.sh , Pa tests/app-compat/lib/result.sh
+The named values, the loader of the driver words and the result line.
+.It Pa tests/app-compat/lib/cell.sh , Pa tests/app-compat/lib/judge.sh , Pa tests/app-compat/lib/plan.sh
+One cell, how it is judged and the dry run.
+.It Pa tests/app-compat/lib/host-facts.sh , Pa tests/app-compat/lib/preflight.sh , Pa tests/app-compat/lib/prepare.sh
+The host facts, what a run needs of the host and the recipe of
+.Fl p .
+.It Pa tests/app-compat/lib/hostlog.sh
+The host log window of a cell.
+.It Pa tests/app-compat/lib/credentials.sh , Pa tests/app-compat/lib/path-trust.sh
+The credentials of the lock row, and the one check that a directory the run writes into can be trusted.
+.It Pa tests/app-compat/lib/vt.sh , Pa tests/app-compat/tools/vtsession.c
+The virtual terminals and the console session helper.
+.It Pa tests/app-compat/lib/xwrapper.sh , Pa tests/app-compat/lib/xorg-config.sh , Pa tests/app-compat/lib/usage.txt
+The X server wrapper requirement, the generated X server configuration and the text of
+.Fl h .
+.It Pa tests/app-compat/drivers/nvidia.sh , Pa tests/app-compat/drivers/DEFAULT
+The words of the GPU driver under test and the name of the default.
+.It Pa tests/app-compat/steps/find-drm-node.sh , Pa tests/app-compat/steps/with-sway.sh , Pa tests/app-compat/steps/with-wayfire.sh
+The step that finds the DRM node and the sway and wayfire session steps.
+.It Pa tests/app-compat/lib/compositor.sh
+The session shared by the two compositor steps: the private runtime directory, readiness from the compositor's own output list, the stop request and the exit status.
+.It Pa tests/app-compat/steps/with-xorg.sh , Pa tests/app-compat/steps/vt-return.sh
+The Xorg session step and the VT switch step.
+.It Pa schema/app-compat-result-3.schema.json , Pa schema/app-compat-summary-1.schema.json
 The result line and the summary.
 .It Pa tests/native-tools-testboot/make-be.sh
 Builds the test boot environment; with
 .Fl A
-the kit runs this step after its probe rows (off by default).
+the kit runs this step after its probe rows (off by default); with
+.Fl Q
+the seat probe and with
+.Fl W
+the credentials of the lock row (root only, mode 600) are installed, and wtype is installed into the boot environment.
 .El
 .Sh EXIT STATUS
 .Nm run.sh
