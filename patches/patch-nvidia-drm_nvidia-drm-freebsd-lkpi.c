@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm-freebsd-lkpi.c.orig
 +++ nvidia-drm/nvidia-drm-freebsd-lkpi.c
-@@ -215,2 +215,7 @@
+@@ -221,2 +221,7 @@
  
 +/* the gate of the exports of imported buffers, in nvidia-drm-gem-dma-buf.c */
 +extern int nv_drm_pi_live_holds(void);
@@ -8,8 +8,9 @@
 +extern void nv_drm_pi_keep(void);
 +
  static void nv_bsd_drm_exit(void)
-@@ -219,2 +224,20 @@
- 
+@@ -224,2 +229,20 @@
+     nv_drm_exit();
++
 +    if (nv_drm_pi_live_holds() > 0) {
 +        /*
 +         * Not reached in the unload order the guard module relies on (the
@@ -27,9 +28,8 @@
 +        nv_drm_pi_keep();
 +        return;
 +    }
-+
-     // After doing the common DRM teardown, free any linuxkpi devices we
-@@ -239,3 +262,83 @@
+ 
+@@ -245,3 +268,83 @@
  MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia_modeset, 1, 1, 1);
 +/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner */

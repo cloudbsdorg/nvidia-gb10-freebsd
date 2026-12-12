@@ -1,11 +1,9 @@
 --- src/nvidia-modeset/kapi/interface/nvkms-kapi.h.orig
 +++ src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-/* CPD-OFF -- this patch and its twin edit two copies of the KAPI table header that must stay byte-identical (tests/kapi_table_test.sh); the duplication is the point */
-@@ -619,6 +619,20 @@
-     void (*remove)(NvU32 gpuId);
+@@ -620,6 +620,20 @@ struct NvKmsKapiCallbacks {
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
  };
-+
+ 
 +/*
 + * CloudBSD (Track #2228): the layout of struct NvKmsKapiFunctionsTable.
 + * nvidia-drm.ko and nvidia-modeset.ko keep a copy of the table; the driver's
@@ -19,10 +17,11 @@
 + * 3 adds setConsoleOwner.
 + */
 +#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.3"
- 
++
  struct NvKmsKapiFunctionsTable {
  
-@@ -1606,6 +1620,59 @@
+     /*!
+@@ -1614,6 +1628,59 @@ struct NvKmsKapiFunctionsTable {
      (
          struct NvKmsKapiDevice *device
      );
@@ -82,4 +81,3 @@
  };
  
  /** @} */
-/* CPD-ON */

@@ -11,12 +11,12 @@
 # build-stubs.sh does it. Prerequisite: scripts/prepare-tree.sh and
 # scripts/build-rmcore.sh have run. Three cases:
 #   (a) symbol set: every name in the missing-symbols list committed at
-#       tests/data/rmcore-missing-symbols.txt (the 67 names
+#       tests/data/rmcore-missing-symbols.txt (the 68 names
 #       count_missing reported for nv-kernel-aarch64.o against the
 #       prepared OS layer on 2026-11-17, when the stubs were written;
 #       tracked in the repo so the test does not depend on a dated,
 #       untracked diagnostic log in $WORK/logs) is defined (T) in
-#       nv-gb10-stubs.o and nothing else is defined there - exactly 67
+#       nv-gb10-stubs.o and nothing else is defined there - exactly 68
 #       global T symbols, compared with comm(1)
 #   (b) prototype fidelity: compiling with -Werror against the real
 #       headers is the check; falsified by compiling a scratch copy whose
@@ -100,7 +100,7 @@ else
 	fail '(c) "still undefined vs OS layer: 0" not printed'
 fi
 
-# (a) The stubs object defines exactly the 67 listed symbols, nothing
+# (a) The stubs object defines exactly the 68 listed symbols, nothing
 # missing and nothing extra.
 # Time:  O(S log S) to sort the S defined symbols, then O(S) for the two
 #        comm scans; one nm(1) run.
@@ -112,10 +112,10 @@ else
 		sort > "$TESTROOT/found"
 	sort "$SYMS" > "$TESTROOT/want"
 	n=$(wc -l < "$TESTROOT/found" | tr -d '[:space:]')
-	if [ "$n" -eq 67 ]; then
-		ok "(a) exactly 67 global T symbols in nv-gb10-stubs.o"
+	if [ "$n" -eq 68 ]; then
+		ok "(a) exactly 68 global T symbols in nv-gb10-stubs.o"
 	else
-		fail "(a) $n global T symbols in nv-gb10-stubs.o, expected 67"
+		fail "(a) $n global T symbols in nv-gb10-stubs.o, expected 68"
 	fi
 	comm -23 "$TESTROOT/want" "$TESTROOT/found" > "$TESTROOT/not-defined"
 	comm -13 "$TESTROOT/want" "$TESTROOT/found" > "$TESTROOT/unexpected"

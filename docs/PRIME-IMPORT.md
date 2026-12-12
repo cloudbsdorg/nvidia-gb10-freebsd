@@ -4,8 +4,8 @@ Design note for Track #2228, 2026-11-20. It was written together with the NULL-h
 (`patches/patch-nvidia-drm_nvidia-drm-fb.c`, commit 18fa11d) and is kept current as the work
 items below land.
 
-In this document `ogkm/` means NVIDIA's open-gpu-kernel-modules 580.178.04 (MIT), checked out
-at `<repo>/work/sources/open-gpu-kernel-modules-580.178.04`. Line numbers refer to the pristine
+In this document `ogkm/` means NVIDIA's open-gpu-kernel-modules 595.112.13 (MIT), checked out
+at `<repo>/work/sources/open-gpu-kernel-modules-595.112.13`. Line numbers refer to the pristine
 files; the functions named next to them are the stable anchors.
 
 ## 0. The short version

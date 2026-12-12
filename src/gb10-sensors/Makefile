@@ -11,7 +11,7 @@ KMOD=	nvidia_sensors
 SRCS=	nvidia_sensors.c
 SRCS+=	bus_if.h device_if.h pci_if.h
 
-OGKM_VERSION?=	580.178.04
+OGKM_VERSION?=	595.112.13
 OGKM?=		${.CURDIR}/../../work/sources/open-gpu-kernel-modules-${OGKM_VERSION}
 
 CFLAGS+=	-I${OGKM}/src/common/sdk/nvidia/inc

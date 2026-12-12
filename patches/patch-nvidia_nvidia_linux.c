@@ -1,5 +1,5 @@
---- nvidia/nvidia_linux.c.orig	2026-11-17 11:25:31.856029000 +0000
-+++ nvidia/nvidia_linux.c	2026-11-17 11:25:44.911280000 +0000
+--- nvidia/nvidia_linux.c.orig
++++ nvidia/nvidia_linux.c
 @@ -20,6 +20,13 @@
  #if defined(NVCPU_X86_64)
  #include "machine/../linux32/linux.h"

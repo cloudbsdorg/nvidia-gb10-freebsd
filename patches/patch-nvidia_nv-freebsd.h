@@ -1,5 +1,5 @@
---- nvidia/nv-freebsd.h.orig	2026-11-17 10:20:36.400428000 +0000
-+++ nvidia/nv-freebsd.h	2026-11-17 10:21:10.178137000 +0000
+--- nvidia/nv-freebsd.h.orig
++++ nvidia/nv-freebsd.h
 @@ -13,9 +13,7 @@
  
  #include <sys/param.h>

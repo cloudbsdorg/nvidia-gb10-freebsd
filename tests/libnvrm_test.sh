@@ -882,13 +882,13 @@ expect_rc "text mode rc" $rc 0
 grep -q 'sm_count  *36' "$W/text.out" && grep -q 'family  *blackwell-b' "$W/text.out"
 rc=$?
 expect_rc "text mode shows the values" $rc 0
-grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
+grep -q 'built for RM 595.112.13, running RM 595.112.13' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 1.2.0' 'library symbol version NVRM_1.2' 'schema version 1.2'; do
+for v in 'RM API version 595.112.13' 'library version 1.2.0' 'library symbol version NVRM_1.2' 'schema version 1.2'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
-grep -q 'vbios  *96\.06\.1e\.00\.4a (rm)' "$W/text.out" && grep -q 'gsp_firmware  *580\.178\.04 (rm)' "$W/text.out"; rc=$?
+grep -q 'vbios  *96\.06\.1e\.00\.4a (rm)' "$W/text.out" && grep -q 'gsp_firmware  *595\.112\.13 (rm)' "$W/text.out"; rc=$?
 expect_rc "text mode shows the VBIOS and GSP firmware version strings" $rc 0
 $INFO --help >"$W/help.out"
 grep -Fq '  --json      one JSON document (schema nvrm-info/1); versions are' "$W/help.out" && grep -Fqx '              strings plus integer parts' "$W/help.out" && grep -Fq '  --jsonl     JSON Lines: header, one record per GPU, end record;' "$W/help.out" && grep -Fqx '              versions are strings plus integer parts' "$W/help.out"

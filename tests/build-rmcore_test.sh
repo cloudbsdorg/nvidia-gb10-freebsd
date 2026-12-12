@@ -89,7 +89,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
-OGKMDIR=open-gpu-kernel-modules-580.178.04
+OGKMDIR=open-gpu-kernel-modules-595.112.13
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCRIPT="$TESTSDIR/../scripts/build-rmcore.sh"
 TESTROOT=$(mktemp -d "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work/tmp/rmcore-test.XXXXXXXX") || exit 1

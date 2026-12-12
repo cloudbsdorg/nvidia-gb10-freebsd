@@ -60,12 +60,12 @@ Ubuntu 24.04).
 | 1 | `nvidia.ko` depends on the Linuxulator | `patches/patch-nvidia_nvidia_pci.c`: `MODULE_DEPEND(nvidia, linux64elf)` (aarch64) and `linux_common`, gated by `NV_SUPPORT_LINUX_COMPAT` (always defined in `nv-freebsd.h`) |
 | 2 | `nvidia-modeset.ko` depends on the Linuxulator | `patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c`, gated by `NVKMS_SUPPORT_LINUX_COMPAT` |
 | 3 | `nvidia-uvm.ko` depends on the Linuxulator | `nvidia-uvm-freebsd/sys/uvm_main.c:450-456`; Linux bridge at 210-275 |
-| 4 | CUDA is NVIDIA's Linux `libcuda` | `run-linux-cuda.sh`, `run-cuda-llama.sh`, `linuxroot/nv` (libcuda 580.178.04), `llm/cuda/llama-b12531-cuda` (official ubuntu-cuda-13.5-arm64) |
+| 4 | CUDA is NVIDIA's Linux `libcuda` | `run-linux-cuda.sh`, `run-cuda-llama.sh`, `linuxroot/nv` (libcuda 595.112.13), `llm/cuda/llama-b12531-cuda` (official ubuntu-cuda-13.5-arm64) |
 | 5 | `LD_PRELOAD` shim | `tests/cuda/shim.c` fakes `/proc/sys/vm/mmap_min_addr`, `/proc/self/task/*/comm`, abstract AF_UNIX |
 | 6 | Abstract-socket kernel work | cloudbsd-src `agent/2101-linux-abstract-native` |
 | 7 | NVIDIA Vulkan is the Linux ICD | `run-nv-vulkan.sh`: `VK_DRIVER_FILES=linuxroot/nv/nvidia_icd.json`, glvnd `10_nvidia.json`, Ubuntu noble glibc 2.39 for `llama-b12531` ubuntu-vulkan-arm64 |
 | 8 | NVIDIA benchmarks use the official Ubuntu builds | `llm/llama-vulkan-arm64/llama-b12531`, `llm/cuda/llama-b12531-cuda` |
-| 9 | `nvidia-smi` is the Linux build | `scripts/fetch-nvidia-smi.sh` unpacks `NVIDIA-Linux-aarch64-580.178.04.run`; a native build exists only in the FreeBSD x86_64 tarball |
+| 9 | `nvidia-smi` is the Linux build | `scripts/fetch-nvidia-smi.sh` unpacks `NVIDIA-Linux-aarch64-595.112.13.run`; a native build exists only in the FreeBSD x86_64 tarball |
 | 10 | Acceptance harness | `testboot-multigpu/multigpu-accept:175-208`: NVIDIA providers are the Linux launchers |
 | 11 | Test-boot workloads | `testboot-{cememset,dma,memset-pitch,prime-numa,ptphys,xid71}`, `testboot-uvm-*`, `testboot-linux-abstract` run Linux libcuda through `ld-linux-aarch64.so.1` |
 | 12 | `x11/linux-nvidia-libs` | overlay port, `USES=linux`; pulled by `cloudbsd-gpu-pkgset` on amd64 only |

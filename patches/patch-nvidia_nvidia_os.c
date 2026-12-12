@@ -1,6 +1,6 @@
 --- nvidia/nvidia_os.c.orig
 +++ nvidia/nvidia_os.c
-@@ -12,15 +12,163 @@
+@@ -12,17 +12,165 @@
  #include "nv.h"
  #include "nv-freebsd.h"
  #include "nv-retpoline.h"
@@ -9,6 +9,8 @@
  #include <sys/linker.h>
  #include <sys/timex.h>
  #include <sys/stack.h>
+ #include <dev/vt/vt.h>
+ #include <sys/fbio.h>
 +#if defined(__aarch64__)
 +#include <machine/armreg.h>	/* READ_SPECIALREG(cntfrq_el0) */
 +#include <machine/atomic.h>	/* dsb(st) */
@@ -164,7 +166,7 @@
  NvU64 os_page_size     = PAGE_SIZE;
  NvU64 os_max_page_size = PAGE_SIZE;
  NvU64 os_page_mask     = ~PAGE_MASK;
-@@ -119,7 +267,21 @@
+@@ -121,7 +269,21 @@ NV_STATUS NV_API_CALL os_delay_us(NvU32 MicroSeconds)
  NvU64 NV_API_CALL os_get_cpu_frequency(void)
  {
      /* round up by 4999 before division by 1000000 in osGetCpuFrequency() */
@@ -186,7 +188,7 @@
  }
  
  NvU32 NV_API_CALL os_get_current_process(void)
-@@ -205,8 +367,16 @@
+@@ -207,8 +369,16 @@ NvU8 NV_API_CALL os_io_read_byte(
      NvU32 address
  )
  {
@@ -203,7 +205,7 @@
  }
  
  void NV_API_CALL os_io_write_byte(
-@@ -214,16 +384,31 @@
+@@ -216,16 +386,31 @@ void NV_API_CALL os_io_write_byte(
      NvU8  value
  )
  {
@@ -235,7 +237,7 @@
  }
  
  void NV_API_CALL os_io_write_word(
-@@ -231,16 +416,31 @@
+@@ -233,16 +418,31 @@ void NV_API_CALL os_io_write_word(
      NvU16 value
  )
  {
@@ -267,7 +269,7 @@
  }
  
  void NV_API_CALL os_io_write_dword(
-@@ -248,8 +448,15 @@
+@@ -250,8 +450,15 @@ void NV_API_CALL os_io_write_dword(
      NvU32 value
  )
  {
@@ -283,7 +285,7 @@
  }
  
  void* NV_API_CALL os_map_kernel_space(
-@@ -260,6 +467,7 @@
+@@ -262,6 +469,7 @@ void* NV_API_CALL os_map_kernel_space(
  {
      int map_mode;
  
@@ -291,7 +293,7 @@
      switch (mode) {
          case NV_MEMORY_CACHED:
              map_mode = PAT_WRITE_BACK;
-@@ -276,6 +484,72 @@
+@@ -278,6 +486,72 @@ void* NV_API_CALL os_map_kernel_space(
                        "NVRM: unknown mode in os_map_kernel_space()\n");
              return NULL;
      }
@@ -364,7 +366,7 @@
  
      return pmap_mapdev_attr(start, size, map_mode);
  }
-@@ -584,7 +858,20 @@
+@@ -586,7 +860,20 @@ NV_STATUS NV_API_CALL os_flush_cpu_cache_all(void)
  
  static void sfence_action_func(void *arg)
  {
@@ -385,30 +387,10 @@
  }
  
  void NV_API_CALL os_flush_cpu_write_combine_buffer(void)
-@@ -732,23 +1019,59 @@
--void* NV_API_CALL os_alloc_rwlock(void)
--{
--    struct sx *sx = NULL;
--
--    NV_STATUS rmStatus = os_alloc_mem((void *)&sx, sizeof(struct sx));
--    if (rmStatus != NV_OK)
--    {
--        nv_printf(NV_DBG_ERRORS, "NVRM: failed to allocate rwlock!\n");
--        return NULL;
--    }
--
--    sx_init(sx, "os.rwlock_sx");
--    return sx;
--}
--
--void NV_API_CALL os_free_rwlock(void *pRwLock)
--{
--    struct sx *sx = (struct sx *)pRwLock;
--    if (sx != NULL) {
--        sx_destroy(sx);
--        os_free_mem(sx);
--    }
--}
+@@ -731,28 +1018,64 @@ NV_STATUS NV_API_CALL os_release_semaphore(void *semaphore)
+     return NV_OK;
+ }
+ 
 +/*
 + * WITNESS keys locks by *name*, not address.  Every rwlock the RM allocates
 + * was named "os.rwlock_sx", so the second sx_xlock() taken while the first is
@@ -425,18 +407,22 @@
 +
 +static NvU32 nv_rwlock_next_id = 0;
 +
-+void* NV_API_CALL os_alloc_rwlock(void)
-+{
+ void* NV_API_CALL os_alloc_rwlock(void)
+ {
+-    struct sx *sx = NULL;
 +    struct os_rwlock *rwl = NULL;
 +    NvU32 id;
-+
+ 
+-    NV_STATUS rmStatus = os_alloc_mem((void *)&sx, sizeof(struct sx));
 +    NV_STATUS rmStatus = os_alloc_mem((void *)&rwl, sizeof(struct os_rwlock));
-+    if (rmStatus != NV_OK)
-+    {
-+        nv_printf(NV_DBG_ERRORS, "NVRM: failed to allocate rwlock!\n");
-+        return NULL;
-+    }
-+
+     if (rmStatus != NV_OK)
+     {
+         nv_printf(NV_DBG_ERRORS, "NVRM: failed to allocate rwlock!\n");
+         return NULL;
+     }
+ 
+-    sx_init(sx, "os.rwlock_sx");
+-    return sx;
 +    id = atomic_fetchadd_32(&nv_rwlock_next_id, 1);
 +    snprintf(rwl->name, sizeof(rwl->name), "os.rwlock_sx.%u", id);
 +    /*
@@ -451,10 +437,15 @@
 +    sx_init_flags(&rwl->sx, rwl->name, SX_RECURSE);
 +
 +    return &rwl->sx;
-+}
-+
-+void NV_API_CALL os_free_rwlock(void *pRwLock)
-+{
+ }
+ 
+ void NV_API_CALL os_free_rwlock(void *pRwLock)
+ {
+-    struct sx *sx = (struct sx *)pRwLock;
+-    if (sx != NULL) {
+-        sx_destroy(sx);
+-        os_free_mem(sx);
+-    }
 +    struct os_rwlock *rwl;
 +
 +    if (pRwLock == NULL)
@@ -467,10 +458,11 @@
 +    rwl = (struct os_rwlock *)pRwLock;
 +    sx_destroy(&rwl->sx);
 +    os_free_mem(rwl);
-+}
-@@ -842,30 +1165,48 @@
- void NV_API_CALL os_enable_console_access(void)
- {
+ }
+ 
+ NV_STATUS NV_API_CALL os_acquire_rwlock_read(void *pRwLock)
+@@ -879,18 +1202,36 @@ void NV_API_CALL os_enable_console_access(void)
+     nv_vt_unfreeze_main_vd();
  }
  
 +/*
@@ -510,11 +502,7 @@
  
      return NV_OK;
  }
- 
- void NV_API_CALL os_free_spinlock(void *lock)
- {
-     struct mtx *mtx = lock;
- 
+@@ -902,7 +1243,7 @@ void NV_API_CALL os_free_spinlock(void *lock)
      if (mtx != NULL) {
          mtx_assert(mtx, MA_OWNED);
          mtx_destroy(mtx);
@@ -522,7 +510,8 @@
 +        os_free_mem((struct os_spinlock *)mtx);
      }
  }
-@@ -1003,6 +1317,7 @@
+ 
+@@ -1044,6 +1385,7 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
  {
      NvBool write = FLD_TEST_DRF(_LOCK_USER_PAGES, _FLAGS, _WRITE, _YES, flags);
      vm_page_t *user_pages = page_array;
@@ -530,7 +519,7 @@
      NvU32 i;
  
      for (i = 0; i < page_count; i++) {
-@@ -1016,12 +1331,20 @@
+@@ -1057,7 +1399,15 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
  #endif
  
          if (write) {
@@ -547,7 +536,3 @@
          }
          /*
           * In os_lock_user_pages either vm_fault_quick_hold_pages or us
-          * on older FreeBSD versions will have wired the page. So here
-          * we can unconditionally unwire the page since either way it is
-          * wired.
-          */

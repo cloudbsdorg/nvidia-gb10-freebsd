@@ -8,7 +8,7 @@
  * OS layer calls (interrupt top half, suspend/resume, P2P drain).
  *
  * The entry points wrap the RM "gpu-ops" functions that the open RM core
- * (open-gpu-kernel-modules 580.178.04, src/nvidia, MIT; built by
+ * (open-gpu-kernel-modules 595.112.13, src/nvidia, MIT; built by
  * scripts/build-rmcore.sh into nv-kernel.o) already contains: each one
  * allocates an RM stack, calls the gpu-ops function of the same name
  * pattern, frees the stack and returns its status.  The structures that

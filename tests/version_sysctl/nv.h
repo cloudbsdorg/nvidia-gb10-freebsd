@@ -26,8 +26,14 @@ struct nvidia_softc {
 	struct sysctl_ctx_list sysctl_ctx;
 };
 
+typedef struct {
+	char vbios_version[15];
+	char firmware_version[64];
+} nv_cached_gpu_info_t;
+
 typedef struct nv_state_t {
 	nv_pci_info_t pci_info;
+	nv_cached_gpu_info_t cached_gpu_info;
 	struct nvidia_softc *os_state;
 } nv_state_t;
 
@@ -41,8 +47,6 @@ void fake_stack_free(nvidia_stack_t *);
 #define NV_UMA_ZONE_FREE_STACK(sp)	fake_stack_free(sp)
 
 char *rm_get_gpu_uuid(nvidia_stack_t *, nv_state_t *);
-void rm_get_vbios_version(nvidia_stack_t *, nv_state_t *, char *);
-void rm_get_firmware_version(nvidia_stack_t *, nv_state_t *, char *, size_t);
 void os_free_mem(void *);
 
 struct sysctl_oid *device_get_sysctl_tree(device_t);

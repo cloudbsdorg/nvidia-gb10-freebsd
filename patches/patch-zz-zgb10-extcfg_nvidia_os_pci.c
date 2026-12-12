@@ -1,6 +1,6 @@
 --- nvidia/nvidia_os_pci.c.orig
 +++ nvidia/nvidia_os_pci.c
-@@ -41,13 +41,28 @@
+@@ -41,13 +41,28 @@ void* NV_API_CALL os_pci_init_handle(
      return (void *) dev;
  }
  
@@ -30,7 +30,7 @@
          *value = 0xff;
          return NV_ERR_NOT_SUPPORTED;
      }
-@@ -61,7 +76,7 @@
+@@ -61,7 +76,7 @@ NV_STATUS NV_API_CALL os_pci_read_word(
      NvU16 *value
  )
  {
@@ -39,7 +39,7 @@
          *value = 0xffff;
          return NV_ERR_NOT_SUPPORTED;
      }
-@@ -75,7 +90,7 @@
+@@ -75,7 +90,7 @@ NV_STATUS NV_API_CALL os_pci_read_dword(
      NvU32 *value
  )
  {
@@ -48,7 +48,7 @@
          *value = 0xffffffff;
          return NV_ERR_NOT_SUPPORTED;
      }
-@@ -89,7 +104,7 @@
+@@ -89,7 +104,7 @@ NV_STATUS NV_API_CALL os_pci_write_byte(
      NvU8  value
  )
  {
@@ -57,7 +57,7 @@
          return NV_ERR_NOT_SUPPORTED;
  
      pci_write_config((device_t) handle, offset, value, 1);
-@@ -102,7 +117,7 @@
+@@ -102,7 +117,7 @@ NV_STATUS NV_API_CALL os_pci_write_word(
      NvU16 value
  )
  {
@@ -66,7 +66,7 @@
          return NV_ERR_NOT_SUPPORTED;
  
      pci_write_config((device_t) handle, offset, value, 2);
-@@ -115,7 +130,7 @@
+@@ -115,7 +130,7 @@ NV_STATUS NV_API_CALL os_pci_write_dword(
      NvU32 value
  )
  {

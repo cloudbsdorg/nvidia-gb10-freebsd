@@ -19,8 +19,6 @@
 /* Parts exposed as int leaves: major, minor, patch. */
 #define NV_VERSION_SYSCTL_STATE_PARTS	3
 
-/* Bytes RM writes for a VBIOS version string: "xx.xx.xx.xx.xx" and NUL. */
-#define NV_VBIOS_VERSION_LEN		15
 
 /*
  * Longest PCI bus ID: an 8 hex digit domain, ':', bus, ':', slot, '.',

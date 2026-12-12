@@ -8,7 +8,7 @@
  
  #ifdef NV_SUPPORT_LINUX_COMPAT
  #include <compat/linux/linux_util.h>
-@@ -199,6 +200,9 @@
+@@ -199,6 +200,9 @@ int nvidia_ctl_attach(void)
  
  #ifdef NV_SUPPORT_LINUX_COMPAT
  	linux_device_register_handler(&nvidia_ctl_linux_handler);
@@ -18,7 +18,7 @@
  #endif
      }
  
-@@ -225,6 +229,8 @@
+@@ -225,6 +229,8 @@ int nvidia_ctl_detach(void)
      if (nvidia_count == 0) {
  #ifdef NV_SUPPORT_LINUX_COMPAT
          linux_device_unregister_handler(&nvidia_ctl_linux_handler);

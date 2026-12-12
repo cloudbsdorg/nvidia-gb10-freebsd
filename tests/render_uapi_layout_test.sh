@@ -25,7 +25,7 @@
 #      (so a pointer or a long cannot slip in where LP64 hides the size);
 #   6. the nvidia-drm ioctl numbers in every NVIDIA header found (when a source tree is
 #      present) are all within 0x00-0x3f, below the NVR range, and none equals an
-#      NVR number (NVIDIA may add 0x19 and up: that must not fail);
+#      NVR number (NVIDIA may add 0x1d and up: that must not fail);
 #   7. the test can fail: planted changes to the header (a widened field, a
 #      removed pad member, a reordered pair, a duplicate ioctl number, numbers
 #      in the nvidia-drm and nouveau ranges, a changed ioctl direction, an
@@ -52,7 +52,7 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 # No $HOME defaults: inputs come from the environment or the repository.
 #   SYSDIR     a FreeBSD src/sys checkout (kernel compile)
-#   GB10_WORK  work root whose sources/ holds open-gpu-kernel-modules-580.178.04
+#   GB10_WORK  work root whose sources/ holds open-gpu-kernel-modules-595.112.13
 #   CI=1 or REQUIRE_INPUTS=yes make a missing input a FAIL (exit 1)
 WORK=${GB10_WORK:-}
 TMPDIR=${TMPDIR:-$REPO/tmp}
@@ -170,7 +170,7 @@ fi
 # ---- 6. NVIDIA's own table --------------------------------------------------
 SKIPS=0
 # pinned to the driver version this contract was written against
-NVH_PIN=${NVIDIA_IOCTL_H:-${WORK:+$WORK/sources/open-gpu-kernel-modules-580.178.04/kernel-open/nvidia-drm/nvidia-drm-ioctl.h}}
+NVH_PIN=${NVIDIA_IOCTL_H:-${WORK:+$WORK/sources/open-gpu-kernel-modules-595.112.13/kernel-open/nvidia-drm/nv_drm_common_ioctl.h}}
 NVHS=
 [ -n "$NVH_PIN" ] && [ -f "$NVH_PIN" ] && NVHS=$NVH_PIN
 if [ -n "$NVHS" ]; then
@@ -192,7 +192,7 @@ if [ -n "$NVHS" ]; then
 	done
 else
 	SKIPS=$((SKIPS + 1))
-	echo "SKIPPED: check 6: no NVIDIA nvidia-drm-ioctl.h under $WORK/sources (run scripts/fetch-sources.sh); the probe still asserts the NVR numbers are above 0x3f"
+	echo "SKIPPED: check 6: no NVIDIA nv_drm_common_ioctl.h under $WORK/sources (run scripts/fetch-sources.sh); the probe still asserts the NVR numbers are above 0x3f"
 fi
 [ "$HAVE_SYS" -eq 0 ] && SKIPS=$((SKIPS + 1))
 if [ "$HAVE_CXX" -eq 0 ]; then
@@ -221,7 +221,7 @@ m_widen()    { sed 's|uint32_t sig_count;	/\* in \*/|uint64_t sig_count;	/* in *
 m_droppad()  { awk '/^struct drm_nvr_gem_info \{/ {s=1} s && /uint32_t pad;/ {s=0; next} {print}'; }
 m_reorder()  { awk '/uint64_t wait_ptr;.*drm_nvr_sync\[wait_count\] \*\/$/ && !d && ++n==2 {hold=$0; next} hold && /uint64_t sig_ptr;/ {print; print hold; hold=""; d=1; next} {print}'; }
 m_dupnr()    { sed 's|^\(#define[[:space:]]*DRM_NVR_EXEC[[:space:]]*\)0x4f|\10x4e|'; }
-m_collide()  { sed 's|^\(#define[[:space:]]*DRM_NVR_GETPARAM[[:space:]]*\)0x45|\10x18|'; }
+m_collide()  { sed 's|^\(#define[[:space:]]*DRM_NVR_GETPARAM[[:space:]]*\)0x45|\10x1c|'; }
 m_nouveau()  { sed 's|^\(#define[[:space:]]*DRM_NVR_GETPARAM[[:space:]]*\)0x45|\10x44|'; }
 m_growth()   { sed 's|^\(#define[[:space:]]*DRM_NVR_GETPARAM[[:space:]]*\)0x45|\10x20|'; }
 m_dir()      { sed 's|NVR_IOW(DRM_NVR_CHANNEL_FREE|NVR_IOWR(DRM_NVR_CHANNEL_FREE|'; }

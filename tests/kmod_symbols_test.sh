@@ -230,7 +230,7 @@ fresh_reason() {
 		src/*|lib/*) _fr_src=$_fr_repo/$_fr_name ;;
 		# an MIT interface header copied from the pinned open RM core
 		# checkout (prepare-tree.sh copy_repo_src)
-		ogkm:*) _fr_src=$WORK/sources/open-gpu-kernel-modules-580.178.04/${_fr_name#ogkm:} ;;
+		ogkm:*) _fr_src=$WORK/sources/open-gpu-kernel-modules-595.112.13/${_fr_name#ogkm:} ;;
 		*)
 			echo "unknown manifest entry: $_fr_name"
 			return 1

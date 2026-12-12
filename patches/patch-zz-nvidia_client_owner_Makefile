@@ -1,8 +1,6 @@
 --- nvidia/Makefile.orig
 +++ nvidia/Makefile
-@@ -73,10 +73,16 @@
- 		nvUvmInterfaceInitAccessCntrInfo nvUvmInterfaceDestroyAccessCntrInfo \
- 		nvUvmInterfaceEnableAccessCntr nvUvmInterfaceDisableAccessCntr \
+@@ -90,6 +90,12 @@ EXPORT_SYMS+=	nvUvmInterfaceSessionCreate nvUvmInterfaceSessionDestroy \
  		nvUvmInterfaceReportFatalError
  .endif
  
@@ -15,5 +13,3 @@
  include ../common/optional-cflags.mk
  
  OBJS+=		${RMOBJ}
- NO_OBJ=		true
- 

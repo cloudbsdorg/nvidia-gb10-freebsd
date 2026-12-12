@@ -7,7 +7,7 @@
 
 #define MAX_OIDS	256
 #define REAL_BANNER \
-	"NVIDIA UNIX Open Kernel Module for aarch64  580.178.04  Release Build  " \
+	"NVIDIA UNIX Open Kernel Module for aarch64  595.112.13  Release Build  " \
 	"(cloudbsd@build)  Sun Nov 22 06:36:44 UTC 2026"
 
 #ifndef NV_VERSION_SYSCTL_MODESET
@@ -27,11 +27,7 @@ static int null_parent_use;
 static nvidia_stack_t stack;
 static int stack_outstanding;
 static char fake_uuid[80];
-static char fake_vbios[NV_VBIOS_VERSION_LEN];
-static int vbios_fetches, firmware_fetches;
-static int vbios_nowrite;
 static int uuid_null;
-static char fake_firmware[64];
 static int uuid_frees;
 #endif
 
@@ -300,26 +296,6 @@ rm_get_gpu_uuid(nvidia_stack_t *sp, nv_state_t *nv)
 }
 
 void
-rm_get_vbios_version(nvidia_stack_t *sp, nv_state_t *nv, char *out)
-{
-	(void)sp;
-	(void)nv;
-	vbios_fetches++;
-	if (!vbios_nowrite)
-		strlcpy(out, fake_vbios, NV_VBIOS_VERSION_LEN);
-}
-
-void
-rm_get_firmware_version(nvidia_stack_t *sp, nv_state_t *nv, char *out,
-    size_t len)
-{
-	(void)sp;
-	(void)nv;
-	firmware_fetches++;
-	strlcpy(out, fake_firmware, len);
-}
-
-void
 os_free_mem(void *ptr)
 {
 	check_true(ptr == fake_uuid, "UUID buffer freed");
@@ -345,10 +321,10 @@ test_driver_versions(void)
 
 	root1 = fake_sysctl_add_node(&ctx1, &fake_hw, "nvidia", 0, "test");
 	nv_version_sysctl_init(&ctx1, root1, REAL_BANNER, &st1);
-	expect_static_string(root1, "version_string", "580.178.04");
-	expect_static_int(root1, "version_major", 580);
-	expect_static_int(root1, "version_minor", 178);
-	expect_static_int(root1, "version_patch", 4);
+	expect_static_string(root1, "version_string", "595.112.13");
+	expect_static_int(root1, "version_major", 595);
+	expect_static_int(root1, "version_minor", 112);
+	expect_static_int(root1, "version_patch", 13);
 	expect_static_int(root1, "version_available", 1);
 	expect_static_string(root1, "version_suffix", "");
 
@@ -371,10 +347,10 @@ test_driver_versions(void)
 	expect_static_string(root3, "version_suffix", "-rc1");
 
 	/* The first caller's leaves still read its own banner. */
-	expect_static_string(root1, "version_string", "580.178.04");
-	expect_static_int(root1, "version_major", 580);
-	expect_static_int(root1, "version_minor", 178);
-	expect_static_int(root1, "version_patch", 4);
+	expect_static_string(root1, "version_string", "595.112.13");
+	expect_static_int(root1, "version_major", 595);
+	expect_static_int(root1, "version_minor", 112);
+	expect_static_int(root1, "version_patch", 13);
 	expect_static_int(root1, "version_available", 1);
 	expect_static_string(root1, "version_suffix", "");
 	expect_static_int(root2, "version_available", 0);
@@ -434,17 +410,6 @@ call_handler(struct sysctl_oid *oid, nv_state_t *nv, int arg2)
 	return (oid->handler(oid, nv, arg2, &req));
 }
 
-/* Fill the stack below the caller with a string pattern RM did not write. */
-static void __attribute__((noinline))
-poison_stack(void)
-{
-	volatile char junk[4096];
-	size_t i;
-
-	for (i = 0; i < sizeof(junk); i++)
-		junk[i] = (i % 16 == 15) ? '\0' : '7';
-}
-
 static int
 read_int(struct sysctl_oid *gpu, const char *name, nv_state_t *nv)
 {
@@ -470,16 +435,14 @@ read_int(struct sysctl_oid *gpu, const char *name, nv_state_t *nv)
 static void
 test_fetch_per_read(struct sysctl_oid *gpu, nv_state_t *nv)
 {
-	int fetches, major, available;
+	int major, available;
 
-	strlcpy(fake_vbios, "??.??.??.??.??", sizeof(fake_vbios));
-	fetches = vbios_fetches;
+	strlcpy(nv->cached_gpu_info.vbios_version, "??.??.??.??.??",
+	    sizeof(nv->cached_gpu_info.vbios_version));
 	major = read_int(gpu, "vbios_major", nv);
-	check_int_value("one fetch per part read", vbios_fetches - fetches, 1);
-	strlcpy(fake_vbios, "96.06.1e.00.4a", sizeof(fake_vbios));
+	strlcpy(nv->cached_gpu_info.vbios_version, "96.06.1e.00.4a",
+	    sizeof(nv->cached_gpu_info.vbios_version));
 	available = read_int(gpu, "vbios_available", nv);
-	check_int_value("one fetch per available read",
-	    vbios_fetches - fetches, 2);
 	check_int_value("part read before the GPU was ready", major, 0);
 	check_int_value("available read after the GPU became ready",
 	    available, 1);
@@ -488,13 +451,17 @@ test_fetch_per_read(struct sysctl_oid *gpu, nv_state_t *nv)
 	available = read_int(gpu, "vbios_available", nv);
 	check_int_value("retried part", major, 150);
 	check_int_value("retried available", available, 1);
+}
 
-	fetches = firmware_fetches;
-	strlcpy(fake_firmware, "580.178.04", sizeof(fake_firmware));
-	(void)read_int(gpu, "firmware_minor", nv);
-	(void)read_int(gpu, "firmware_available", nv);
-	check_int_value("firmware fetches per read",
-	    firmware_fetches - fetches, 2);
+/* Fill the stack below the caller with digits the handler did not write. */
+static void __attribute__((noinline))
+poison_stack(void)
+{
+	volatile char junk[4096];
+	size_t i;
+
+	for (i = 0; i < sizeof(junk); i++)
+		junk[i] = (i % 16 == 15) ? '\0' : '7';
 }
 
 static void
@@ -521,30 +488,47 @@ test_gpu_versions_and_identity(void)
 	gpu = fake_sysctl_add_node(&ctx, NULL, "gpus.1", 0, "test");
 	nv_version_sysctl_gpu_init(&nv, gpu);
 
-	strlcpy(fake_vbios, "96.06.1e.00.4a", sizeof(fake_vbios));
+	strlcpy(nv.cached_gpu_info.vbios_version, "96.06.1e.00.4a",
+	    sizeof(nv.cached_gpu_info.vbios_version));
 	expect_vbios(gpu, &nv, &(struct vbios_want){ 150, 6, 30, 0, 74, 1, "" });
 	expect_description(gpu, "vbios_major", "hex");
 	expect_description(gpu, "vbios_revision", "hex");
 	expect_description(gpu, "firmware_major", "decimal");
 
-	strlcpy(fake_vbios, "96.06.1e-b1", sizeof(fake_vbios));
+	strlcpy(nv.cached_gpu_info.vbios_version, "96.06.1e-b1",
+	    sizeof(nv.cached_gpu_info.vbios_version));
 	expect_vbios(gpu, &nv, &(struct vbios_want){ 150, 6, 30, 0, 0, 1, "-b1" });
 
-	strlcpy(fake_vbios, "??.??.??.??.??", sizeof(fake_vbios));
+	strlcpy(nv.cached_gpu_info.vbios_version, "??.??.??.??.??",
+	    sizeof(nv.cached_gpu_info.vbios_version));
 	expect_vbios(gpu, &nv, &(struct vbios_want){ 0, 0, 0, 0, 0, 0, "" });
 
-	strlcpy(fake_firmware, "580.178.04", sizeof(fake_firmware));
-	expect_firmware(gpu, &nv, 580, 178, 4, 1, "");
+	strlcpy(nv.cached_gpu_info.firmware_version, "595.112.13",
+	    sizeof(nv.cached_gpu_info.firmware_version));
+	expect_firmware(gpu, &nv, 595, 112, 13, 1, "");
 
-	strlcpy(fake_firmware, "580.178.04-beta", sizeof(fake_firmware));
-	expect_firmware(gpu, &nv, 580, 178, 4, 1, "-beta");
+	strlcpy(nv.cached_gpu_info.firmware_version, "595.112.13-beta",
+	    sizeof(nv.cached_gpu_info.firmware_version));
+	expect_firmware(gpu, &nv, 595, 112, 13, 1, "-beta");
 
-	strlcpy(fake_firmware, "N/A", sizeof(fake_firmware));
+	strlcpy(nv.cached_gpu_info.firmware_version, "N/A",
+	    sizeof(nv.cached_gpu_info.firmware_version));
 	expect_firmware(gpu, &nv, 0, 0, 0, 0, "");
 
-	/* RM writes nothing: no stale stack bytes may be read as a version. */
-	vbios_nowrite = 1;
-	oid = need_oid(gpu, "vbios_major");
+	/* RM cached nothing: an empty cache reads as version 0. */
+	memset(&nv.cached_gpu_info, 0, sizeof(nv.cached_gpu_info));
+	check_int_value("vbios_major with an empty cache",
+	    read_int(gpu, "vbios_major", &nv), 0);
+	check_int_value("vbios_available with an empty cache",
+	    read_int(gpu, "vbios_available", &nv), 0);
+
+	/*
+	 * A cache filled to its last byte has no NUL: the handler must end
+	 * the string itself and not read stale stack bytes as more digits.
+	 */
+	memcpy(nv.cached_gpu_info.vbios_version, "96.06.1e.00.4a4",
+	    sizeof(nv.cached_gpu_info.vbios_version));
+	oid = need_oid(gpu, "vbios_revision");
 	if (oid != NULL) {
 		int value = -1;
 
@@ -552,16 +536,17 @@ test_gpu_versions_and_identity(void)
 		req.oldptr = &value;
 		req.oldlen = sizeof(value);
 		poison_stack();
-		check_int_value("vbios_major without RM output",
+		check_int_value("vbios_revision from a full cache",
 		    oid->handler(oid, &nv, oid->arg2, &req), 0);
-		check_int_value("vbios_major without RM output value", value, 0);
+		check_int_value("vbios_revision from a full cache value",
+		    value, 0x4a4);
 	}
-	vbios_nowrite = 0;
 
 	/* arg2 outside the selectors is refused. */
 	oid = need_oid(gpu, "vbios_major");
 	if (oid != NULL) {
-		strlcpy(fake_vbios, "96.06.1e.00.4a", sizeof(fake_vbios));
+		strlcpy(nv.cached_gpu_info.vbios_version, "96.06.1e.00.4a",
+	    sizeof(nv.cached_gpu_info.vbios_version));
 		check_int_value("arg2 -1", call_handler(oid, &nv, -1), EINVAL);
 		check_int_value("arg2 past the selectors",
 		    call_handler(oid, &nv, 99), EINVAL);
@@ -612,15 +597,15 @@ test_modeset_version(void)
 	struct sysctl_oid *root;
 	unsigned before;
 
-	nv_version_sysctl_modeset_init("580.178.04");
+	nv_version_sysctl_modeset_init("595.112.13");
 	root = find_oid(&fake_hw, "nvidiamodeset");
 	check_true(root != NULL, "hw.nvidiamodeset node");
 	if (root != NULL) {
-		expect_static_string(root, "version", "580.178.04");
-		expect_static_string(root, "version_string", "580.178.04");
-		expect_static_int(root, "version_major", 580);
-		expect_static_int(root, "version_minor", 178);
-		expect_static_int(root, "version_patch", 4);
+		expect_static_string(root, "version", "595.112.13");
+		expect_static_string(root, "version_string", "595.112.13");
+		expect_static_int(root, "version_major", 595);
+		expect_static_int(root, "version_minor", 112);
+		expect_static_int(root, "version_patch", 13);
 		expect_static_int(root, "version_available", 1);
 		expect_static_string(root, "version_suffix", "");
 	}
@@ -629,7 +614,7 @@ test_modeset_version(void)
 	/* A parent node that cannot be created registers nothing under NULL. */
 	fail_node = "nvidiamodeset";
 	before = noids;
-	nv_version_sysctl_modeset_init("580.178.04");
+	nv_version_sysctl_modeset_init("595.112.13");
 	fail_node = NULL;
 	check_int_value("no sysctl added without the parent node",
 	    (int)(noids - before), 0);

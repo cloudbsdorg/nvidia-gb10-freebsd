@@ -1,6 +1,6 @@
 --- src/nvidia/arch/nvalloc/unix/src/osmemdesc.c.orig
 +++ src/nvidia/arch/nvalloc/unix/src/osmemdesc.c
-@@ -109,8 +109,13 @@
+@@ -109,8 +109,13 @@ osCreateMemFromOsDescriptor
      // For UVM, they could have pre-allocated sysmem to register
      // with RM so we put in an exception for that case.
      //

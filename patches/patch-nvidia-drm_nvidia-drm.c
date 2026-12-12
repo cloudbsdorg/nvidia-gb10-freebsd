@@ -9,7 +9,7 @@
  };
  
  const struct NvKmsKapiFunctionsTable* const nvKms = &nvKmsFuncsTable;
-@@ -46,8 +46,12 @@
+@@ -46,8 +46,12 @@ int nv_drm_init(void)
  #if defined(NV_DRM_AVAILABLE)
      if (!nvKmsKapiGetFunctionsTable(&nvKmsFuncsTable)) {
          NV_DRM_LOG_ERR(

@@ -1,11 +1,9 @@
 --- src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c.orig
 +++ src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c
-@@ -572,6 +572,51 @@
-     status = gpuTimeoutCondWait(pGpu, _ksec2WaitBootCond_GB20B, NULL, &timeout);
- 
+@@ -579,6 +579,51 @@ ksec2WaitForSecureBoot_GB20B
      return status;
-+}
-+
+ }
+ 
 +/*
 + * FreeBSD GB10 bring-up diagnostic and probe.  Reports which GSP-FMC archive
 + * (debug- or prod-signed) is selected and the fuse value behind the choice.
@@ -49,10 +47,12 @@
 +                  bDebug ? "debug" : "prod");
 +    }
 +    return bDebug;
- }
- 
++}
++
  static const BINDATA_ARCHIVE *
-@@ -589,7 +634,7 @@
+ _ksec2GetGspUcodeArchive
+ (
+@@ -594,7 +639,7 @@ _ksec2GetGspUcodeArchive
      {
          NV_PRINTF(LEVEL_NOTICE, "Loading GSP-RM image using SEC2.\n");
  
@@ -61,12 +61,10 @@
          {
              if (pCC != NULL && pCC->getProperty(pCC, PDB_PROP_CONFCOMPUTE_CC_FEATURE_ENABLED))
              {
-@@ -835,6 +880,80 @@
- {
-     // On GSP-RM, the kgsp code path will check for GSP boot status
+@@ -842,6 +887,80 @@ _ksec2CheckGspBootStatus
      return NV_OK;
-+}
-+
+ }
+ 
 +/*
 + * FreeBSD GB10 bring-up diagnostic.  Print the boot-status scratch registers
 + * that later driver releases (595.x) print when the chain-of-trust command
@@ -87,7 +85,7 @@
 +    NvU32 head, tail;
 +
 +    NV_PRINTF(LEVEL_ERROR, "GB10 diag (%s): FWSEC completion (PMC 0x5e0) = 0x%x\n",
-+              pWhen, GPU_REG_RD32(pGpu, NV_PMC_SCRATCH_RESET_PLUS_2));
++              pWhen, GPU_REG_RD32(pGpu, NV_PMC0_PRI_BASE + NV_PMC_ZB_SCRATCH_RESET_PLUS_2));
 +    NV_PRINTF(LEVEL_ERROR, "GB10 diag (%s): FWSEC error code = 0x%x, offending PC = 0x%x\n",
 +              pWhen,
 +              GPU_REG_RD32(pGpu, GB10_DIAG_PSEC_COMMON_SCRATCH_GROUP_2(0)),
@@ -139,18 +137,20 @@
 +              pWhen, GPU_REG_RD32(pGpu, 0x008400f4), GPU_REG_RD32(pGpu, 0x00840100),
 +              GPU_REG_RD32(pGpu, 0x00841388), GPU_REG_RD32(pGpu, 0x00840040),
 +              GPU_REG_RD32(pGpu, 0x00840044));
- }
- 
++}
++
  /*!
-@@ -856,6 +975,7 @@
-     NV_PRINTF(LEVEL_ERROR, "GPU %04x:%02x:%02x\n",
-               gpuGetDomain(pGpu), gpuGetBus(pGpu), gpuGetDevice(pGpu));
+  * @brief Dump debug registers for SEC2
+  *
+@@ -910,6 +1029,7 @@ ksec2DumpDebugState_GB20B
+     scratchReg = GPU_REG_RD32(pGpu, pEntry->devicePriBase + NV_PBUS_ZB_SW_SCRATCH(28));
+     NV_PRINTF(LEVEL_ERROR, "PRI error code = 0x%x\n", scratchReg);
  
 +    _ksec2Gb10DumpBootScratch(pGpu, "after failed COT");
  }
  
  /*!
-@@ -1041,6 +1161,102 @@
+@@ -1095,6 +1215,102 @@ ksec2SendBootCommands_GB20B
  
      NV_ASSERT_OR_RETURN(pKernelSec2->pCotPayload != NULL, NV_ERR_INVALID_STATE);
  

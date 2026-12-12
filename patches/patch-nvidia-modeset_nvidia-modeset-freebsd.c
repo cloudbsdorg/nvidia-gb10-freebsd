@@ -1,13 +1,11 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -36,6 +36,7 @@
- #include "nvkms.h"
+@@ -37,4 +37,5 @@
  #include "nv-modeset-interface.h"
  #include "nv-kthread-q.h"
 +#include "nv_version_sysctl.h"
  
  #include "nv-retpoline.h"
- 
 @@ -55,4 +56,11 @@
      #include "machine/../linux32/linux.h"
      #include "machine/../linux32/linux32_proto.h"
@@ -20,25 +18,19 @@
 +    #include <arm64/linux/linux_proto.h>
    #endif
    #include <compat/linux/linux_ioctl.h>
-@@ -1353,7 +1361,8 @@
- 
+@@ -1349,4 +1357,5 @@
          nvkms_linux_compat_load();
  
--        return 0;
 +        nv_version_sysctl_modeset_init(NV_VERSION_STRING);
-+        return 0;
+         return 0;
  
-     case MOD_QUIESCE:
-         if (!nvkms_module_loaded) {
-@@ -1436,6 +1445,7 @@
-         sx_destroy(&nvkms_lock);
+@@ -1432,4 +1441,5 @@
  
          nvkms_free_rm();
 +        nv_version_sysctl_modeset_exit();
          return 0;
  
-     default:
-@@ -1457,5 +1467,6 @@
+@@ -1452,5 +1462,6 @@
                 SI_ORDER_ANY);               /* initialization order */
  
 -MODULE_VERSION(nvidia_modeset, 1);
@@ -46,7 +38,7 @@
 +MODULE_VERSION(nvidia_modeset, 3);
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
-@@ -1464,8 +1475,15 @@
+@@ -1459,8 +1470,15 @@
  
  #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
 +#if defined(NVCPU_AARCH64)

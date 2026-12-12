@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm-drv.c.orig
 +++ nvidia-drm/nvidia-drm-drv.c
-@@ -2194,6 +2194,27 @@
+@@ -2202,6 +2202,27 @@ void nv_drm_remove_devices(void)
  {
      struct nv_drm_device *nv_dev;
  

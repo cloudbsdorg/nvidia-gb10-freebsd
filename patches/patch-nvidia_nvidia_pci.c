@@ -1,6 +1,6 @@
---- nvidia/nvidia_pci.c.orig	2026-11-17 19:37:40.086213000 +0000
-+++ nvidia/nvidia_pci.c	2026-11-17 19:39:02.498659000 +0000
-@@ -346,10 +346,19 @@
+--- nvidia/nvidia_pci.c.orig
++++ nvidia/nvidia_pci.c
+@@ -368,11 +368,20 @@ DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidia_devclass, nvidia_modeven
  MODULE_VERSION(nvidia, 1);
  
  MODULE_DEPEND(nvidia, mem, 1, 1, 1);
@@ -14,10 +14,11 @@
 +MODULE_DEPEND(nvidia, linux64elf, 1, 1, 1);	/* arm64's 64-bit Linuxulator */
 +#else
  MODULE_DEPEND(nvidia, linux, 1, 1, 1);
-+#endif
 -#if defined(NVCPU_X86_64)
++#endif
 +/* nvidia.ko calls linux_common's symbols directly: the kernel linker
 + * only resolves from a module's own dependencies, not theirs. */
 +#if defined(NVCPU_X86_64) || defined(__aarch64__)
  MODULE_DEPEND(nvidia, linux_common, 1, 1, 1);
+ #endif
  #endif

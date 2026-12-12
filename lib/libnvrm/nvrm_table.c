@@ -4,7 +4,7 @@
  *
  * nvrm_table.c - the generation table.  This is data: every row is keyed by
  * the pair (cls_gpfifo, cls_compute) and every class number is taken from the
- * class headers of open-gpu-kernel-modules 580.178.04 (src/common/sdk/nvidia/
+ * class headers of open-gpu-kernel-modules 595.112.13 (src/common/sdk/nvidia/
  * inc/class/).  Rows are ordered newest first; the first row whose two key
  * classes the GPU lists wins.  A GPU that matches no row is still reported,
  * with the family-supplied values unavailable.

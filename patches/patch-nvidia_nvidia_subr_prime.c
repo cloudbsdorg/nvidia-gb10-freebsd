@@ -1,7 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -17,7 +17,8 @@
- #include "nv-freebsd.h"
+@@ -18,6 +18,7 @@
  #include "nv-caps.h"
  #include "nv-firmware.h"
  #include "nv-uvm-interface.h"	/* UVM top half, suspend/resume hooks (gb10) */
@@ -9,7 +8,7 @@
  
  #include <sys/consio.h>
  #include <sys/fbio.h>
-@@ -2117,6 +2118,19 @@
+@@ -2266,6 +2267,19 @@ void NV_API_CALL nv_unregister_peer_io_mem(
  {
  }
  
@@ -29,7 +28,7 @@
  NV_STATUS NV_API_CALL nv_register_sgt(
      nv_state_t *nv,
      NvU64      *phys_addr,
-@@ -2128,7 +2142,8 @@
+@@ -2277,7 +2291,8 @@ NV_STATUS NV_API_CALL nv_register_sgt(
      NvBool      is_peer_mmio
  )
  {
@@ -39,7 +38,7 @@
  }
  
  void NV_API_CALL nv_unregister_sgt(
-@@ -2138,6 +2153,7 @@
+@@ -2287,6 +2302,7 @@ void NV_API_CALL nv_unregister_sgt(
      void  *priv_data
  )
  {
@@ -47,7 +46,7 @@
  }
  
  
-@@ -2325,7 +2341,8 @@
+@@ -2510,7 +2526,8 @@ NV_STATUS NV_API_CALL nv_dma_import_sgt
      struct drm_gem_object *gem
  )
  {
@@ -57,7 +56,7 @@
  }
  
  NV_STATUS NV_API_CALL nv_dma_import_dma_buf
-@@ -2360,6 +2377,7 @@
+@@ -2545,6 +2562,7 @@ void NV_API_CALL nv_dma_release_sgt
      struct drm_gem_object *gem
  )
  {

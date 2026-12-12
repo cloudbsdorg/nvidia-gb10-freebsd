@@ -151,8 +151,8 @@ lineno() {
 isvidmem_checks() {
 	_dir=$1
 	_n=$(cat "$_dir"/nvidia-drm/*.c | grep -c 'nvKms->isVidmem(')
-	if [ "$_n" -ne 3 ]; then
-		echo "the tree has $_n nvKms->isVidmem() calls, not the 3 this test knows about"
+	if [ "$_n" -ne 6 ]; then
+		echo "the tree has $_n nvKms->isVidmem() calls, not the 6 this test knows about"
 		return
 	fi
 	# site 1: the framebuffer plane (the panic site)
@@ -195,6 +195,27 @@ isvidmem_checks() {
 	[ -n "$_g" ] || { echo "__nv_drm_nvkms_gem_obj_init: no NULL check on the memory handle"; return; }
 	[ -n "$_v" ] && [ "$_g" -lt "$_v" ] || {
 		echo "__nv_drm_nvkms_gem_obj_init: the NULL check comes after isVidmem()"; return; }
+	# sites 4 and 5 (driver 595, the GC6 blocker): mmap and prime vmap ask
+	# only after __nv_drm_gem_nvkms_map() succeeded, and that refuses a
+	# NULL handle (site 2).
+	for _fn in __nv_drm_gem_nvkms_mmap __nv_drm_gem_nvkms_prime_vmap; do
+		body "$_dir/nvidia-drm/nvidia-drm-gem-nvkms-memory.c" "$_fn" "$TMPD/gc6.c" || {
+			echo "cannot extract $_fn"; return; }
+		_g=$(lineno "$TMPD/gc6.c" 'ret = __nv_drm_gem_nvkms_map(nv_nvkms_memory);')
+		_r=$(lineno "$TMPD/gc6.c" 'if (ret) {')
+		_v=$(lineno "$TMPD/gc6.c" 'nvKms->isVidmem(')
+		[ -n "$_g" ] && [ -n "$_r" ] || { echo "$_fn: no checked __nv_drm_gem_nvkms_map() call"; return; }
+		[ -n "$_v" ] && [ "$_g" -lt "$_v" ] && [ "$_r" -lt "$_v" ] || {
+			echo "$_fn: isVidmem() is not after the checked map call"; return; }
+	done
+	# site 6 (driver 595): prime vunmap asks only for a physically mapped
+	# object, and only the map with a handle sets that.
+	body "$_dir/nvidia-drm/nvidia-drm-gem-nvkms-memory.c" __nv_drm_gem_nvkms_prime_vunmap "$TMPD/gc6.c" || {
+		echo "cannot extract __nv_drm_gem_nvkms_prime_vunmap"; return; }
+	_v=$(lineno "$TMPD/gc6.c" 'nvKms->isVidmem(')
+	[ -n "$_v" ] || { echo "__nv_drm_gem_nvkms_prime_vunmap: no isVidmem() call (extractor?)"; return; }
+	sed -n "$((_v - 1))p" "$TMPD/gc6.c" | grep -Fq 'if (nv_nvkms_memory->physically_mapped &&' || {
+		echo "__nv_drm_gem_nvkms_prime_vunmap: isVidmem() is not behind physically_mapped"; return; }
 }
 
 # dmabuf_checks <dir>: the dma-buf import, mmap and export paths.

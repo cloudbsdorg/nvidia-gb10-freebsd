@@ -6,7 +6,7 @@
  KMOD = nvidia-modeset
  
  KMODDIR ?= /boot/modules
-@@ -30,6 +31,7 @@
+@@ -32,6 +33,7 @@ beforeinstall:  ${KMOD}.ko
  CFLAGS += -Imachine
  
  # So that the build can include sys/stddef.h

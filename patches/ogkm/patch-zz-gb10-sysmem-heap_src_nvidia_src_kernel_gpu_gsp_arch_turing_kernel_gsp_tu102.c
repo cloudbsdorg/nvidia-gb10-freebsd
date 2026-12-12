@@ -1,6 +1,6 @@
 --- src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c.orig
 +++ src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_tu102.c
-@@ -206,10 +206,19 @@
+@@ -207,10 +207,19 @@ kgspAllocBootArgs_TU102
              heapSizeMB = NV_REG_STR_GSP_SYSMEM_HEAP_SIZE_MB_DEFAULT;
          }
  
@@ -21,7 +21,7 @@
                                              flags),
                               _kgspAllocBootArgs_exit_cleanup);
  
-@@ -218,8 +227,19 @@
+@@ -219,8 +228,19 @@ kgspAllocBootArgs_TU102
          NV_ASSERT_OK_OR_GOTO(nvStatus, nvStatus,
                              _kgspAllocBootArgs_exit_cleanup);
  

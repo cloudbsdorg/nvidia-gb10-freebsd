@@ -3,7 +3,7 @@
 NVIDIA ships a FreeBSD driver only for x86-64. This repository builds it for **arm64
 (aarch64)**: NVIDIA's FreeBSD OS layer, patched for arm64, linked to NVIDIA's open GPU kernel
 module core (open-gpu-kernel-modules, MIT) compiled for aarch64 instead of NVIDIA's prebuilt
-x86-64 object. Driver version **580.178.04**.
+x86-64 object. Driver version **595.112.13**.
 
 NVIDIA's sources and binaries are not stored here. The scripts fetch them and check them
 against the pins in [`SOURCES`](SOURCES) (a sha256 for the FreeBSD tarball, a tag and commit
@@ -136,7 +136,7 @@ The prerequisite phase does all of this without separate manual steps:
   where pkg is not set up yet it bootstraps pkg first). The compiler and linker are the base
   system's `cc` and `ld.lld`; `/usr/bin` comes first on `PATH`, so a GNU `ld` from ports is never
   used, and the build refuses a module that LLD did not link.
-- fetches NVIDIA's FreeBSD driver tarball and `open-gpu-kernel-modules` 580.178.04, checked
+- fetches NVIDIA's FreeBSD driver tarball and `open-gpu-kernel-modules` 595.112.13, checked
   against the pins in `SOURCES`. The GSP firmware comes from that tarball; it is not shipped
   in this repository (its licence limits it to NVIDIA hardware), it is fetched on your machine.
 - fetches the FreeBSD source of the kernel you are running into `./work/src` (16.0-CURRENT
@@ -295,7 +295,7 @@ The arm64 BAR mapping and the `SIGBUS` on the first Vulkan register read are des
 Example, on that machine:
 
 ```
-NVIDIA-SMI 580.178.04             Driver Version: 580.178.04     CUDA Version: N/A
+NVIDIA-SMI 595.112.13             Driver Version: 595.112.13     CUDA Version: N/A
   0  NVIDIA GeForce RTX 5060 Ti     Off |   0000000C:01:00.0 Off |                  N/A
  47%   30C    P0             13W /  180W |       0MiB /  16311MiB |      3%      Default
 ```
@@ -561,7 +561,7 @@ private Linux root, a directory of its own (`$GB10_WORK/linuxroot`), so nothing 
 
 | Directory | Contents |
 |---|---|
-| `nv/` | NVIDIA's 580.178.04 user-space libraries from the same Linux arm64 installer (`libGLX_nvidia`, `libEGL_nvidia`, `libnvidia-*`), with `nvidia_icd.json` and `10_nvidia.json` |
+| `nv/` | NVIDIA's 595.112.13 user-space libraries from the same Linux arm64 installer (`libGLX_nvidia`, `libEGL_nvidia`, `libnvidia-*`), with `nvidia_icd.json` and `10_nvidia.json` |
 | `rl9/` | Rocky Linux 9 packages: the Vulkan loader, `vulkaninfo`, `libglvnd`, the X11, xcb and Wayland client libraries and `libffi` |
 | `noble/` | Ubuntu 24.04 packages for programs built for a newer glibc (llama.cpp's `ubuntu-vulkan-arm64` build needs `GLIBC_2.38`): glibc 2.39, `libstdc++`, `libgomp`, the Vulkan loader, the X11 and glvnd libraries |
 
@@ -704,7 +704,7 @@ no RM lock held, never from an RM callback; the same goes for `nvUvmInterfaceCli
 
 **Tests.** `tests/client_owner_glue_test.sh` compiles the real glue (`src/gb10-client-owner/nvco_glue.h`)
 against fakes of the kernel and runs it, with mutants that must fail. `tests/client_owner_test.sh` reads `GB10_WORK` (a directory with `sources/` holding the
-pinned open-gpu-kernel-modules 580.178.04 checkout and the NVIDIA FreeBSD tarball) and `TMPDIR`;
+pinned open-gpu-kernel-modules 595.112.13 checkout and the NVIDIA FreeBSD tarball) and `TMPDIR`;
 without them the layout and prepare-tree checks are skipped (a failure under `CI` or
 `REQUIRE_INPUTS`). It runs the table logic (layouts compared with the real `nvos.h`), checks the
 patch hooks, and runs deliberately broken copies of the header and the patch that it must reject.
@@ -753,7 +753,7 @@ NVIDIA's MIT nvidia-drm sources and by Mesa. Provenance: [`PROVENANCE.md`](PROVE
 
 `lib/libnvrm/` is the shared user-space layer for native NVIDIA access: C, BSD-2-Clause, no
 LinuxKPI and no Linux layer. `nvrm_enumerate()` opens `/dev/nvidiactl`, checks that the kernel
-module is the RM version the library was built for (580.178.04), lists and attaches the probed
+module is the RM version the library was built for (595.112.13), lists and attaches the probed
 GPUs and describes each one (PCI identity, UUID, architecture, SM version, GPC/TPC/SM counts,
 class list, VRAM, BAR1, page sizes, capability flags). Every value is available or carries a
 reason; the layers are abstract device, class, family (a generation table keyed by class ids)

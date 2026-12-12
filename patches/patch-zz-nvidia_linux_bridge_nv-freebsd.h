@@ -1,10 +1,6 @@
 --- nvidia/nv-freebsd.h.orig
 +++ nvidia/nv-freebsd.h
-@@ -110,15 +110,24 @@
- /*
-  * This option decides if the driver will be built with support for Linux
-  * or Linux 32-bit (FreeBSD/amd64) compatibility. This makes nvidia.ko
-  * dependent on linux.ko; if you don't need Linux compatibility, then you
+@@ -114,7 +114,16 @@ MALLOC_DECLARE(M_NVIDIA);
   * can safely unset this flag.
   */
  
@@ -21,7 +17,3 @@
  
  /*
   * Enable/Disable support for ACPI Power Management.
-  */
- 
- #define NV_SUPPORT_ACPI_PM
- 

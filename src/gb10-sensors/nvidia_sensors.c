@@ -592,7 +592,7 @@ nvs_gpu_detach(struct nvs_gpu *g)
 		g->has_objs = false;
 	}
 	if (g->opened && nvs_rm.alloc_stack(&sp) == 0) {
-		nvs_rm.close_gpu(g->gpu_id, sp);
+		nvs_rm.close_gpu(g->gpu_id, sp, NV_FALSE);
 		nvs_rm.free_stack(sp);
 	}
 	free(g, M_NVSENSORS);
@@ -636,7 +636,7 @@ nvs_gpu_attach(NvU32 gpu_id, int index)
 	/* Like an open of /dev/nvidiaN: keeps the GPU initialised. */
 	if (nvs_rm.alloc_stack(&stack) != 0)
 		goto fail;
-	i = nvs_rm.open_gpu(gpu_id, stack);
+	i = nvs_rm.open_gpu(gpu_id, stack, NV_FALSE);
 	nvs_rm.free_stack(stack);
 	if (i != 0) {
 		device_printf(g->dev, NVS_PREFIX "cannot open the GPU (%d)\n", i);

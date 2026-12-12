@@ -1,6 +1,6 @@
 --- nvidia/nv-freebsd.h.orig
 +++ nvidia/nv-freebsd.h
-@@ -156,6 +156,7 @@
+@@ -156,6 +156,7 @@ struct nvidia_alloc {
      vm_object_t object;
      struct {
          NvBool user     : 1;

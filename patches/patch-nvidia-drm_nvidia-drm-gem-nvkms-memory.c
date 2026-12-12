@@ -1,13 +1,13 @@
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.c.orig
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.c
-@@ -35,7 +35,139 @@
+@@ -35,6 +35,138 @@
  #if defined(NV_BSD)
  #include <vm/vm_pageout.h>
  #endif
 +#if !defined(NV_LINUX)
 +#include <vm/vm_phys.h>
 +#endif
- 
++
 +#if !defined(NV_LINUX)
 +/*
 + * FreeBSD: a user mapping of video memory needs vm_pages.
@@ -136,11 +136,10 @@
 +    vm_phys_fictitious_unreg_range(start, end);
 +}
 +#endif
-+
+ 
  static void __nv_drm_gem_nvkms_memory_free(struct nv_drm_gem_object *nv_gem)
  {
-     struct nv_drm_device *nv_dev = nv_gem->nv_dev;
-@@ -47,6 +179,10 @@
+@@ -47,6 +179,10 @@ static void __nv_drm_gem_nvkms_memory_free(struct nv_drm_gem_object *nv_gem)
              iounmap(nv_nvkms_memory->pWriteCombinedIORemapAddress);
          }
  
@@ -151,8 +150,8 @@
          nvKms->unmapMemory(nv_dev->pDevice,
                             nv_nvkms_memory->base.pMemory,
                             NVKMS_KAPI_MAPPING_TYPE_USER,
-@@ -78,8 +214,23 @@
-        return ret;
+@@ -100,8 +236,23 @@ static int __nv_drm_gem_nvkms_mmap(struct nv_drm_gem_object *nv_gem,
+         mutex_unlock(&nv_nvkms_memory->map_lock);
      }
  
 -    return drm_gem_mmap_obj(&nv_gem->base,
@@ -176,7 +175,7 @@
  }
  
  static vm_fault_t __nv_drm_gem_nvkms_handle_vma_fault(
-@@ -94,11 +245,27 @@
+@@ -116,11 +267,27 @@ static vm_fault_t __nv_drm_gem_nvkms_handle_vma_fault(
      unsigned long page_offset, pfn;
      vm_fault_t ret;
  
@@ -204,7 +203,7 @@
  #if defined(NV_LINUX)
          /*
           * FreeBSD doesn't set pgoff. We instead have pfn be the base physical
-@@ -108,10 +275,12 @@
+@@ -130,10 +297,12 @@ static vm_fault_t __nv_drm_gem_nvkms_handle_vma_fault(
           * vmf->virtual_address. Then we turn the virtual address
           * into a physical page number.
           */
@@ -219,7 +218,7 @@
          pfn = page_to_pfn(nv_nvkms_memory->pages[page_offset]);
      }
  
-@@ -157,6 +326,19 @@
+@@ -179,6 +348,19 @@ static int __nv_drm_gem_nvkms_map(
          goto done;
      }
  
@@ -239,13 +238,10 @@
      if (!nvKms->isVidmem(pMemory)) {
          goto done;
      }
-@@ -170,8 +352,20 @@
-             "Failed to map NvKmsKapiMemory 0x%p",
-             pMemory);
-         ret = -ENOMEM;
-+        goto done;
-+    }
-+
+@@ -210,6 +392,18 @@ static int __nv_drm_gem_nvkms_map(
+         goto done;
+     }
+ 
 +#if !defined(NV_LINUX)
 +    ret = __nv_drm_gem_nvkms_bsd_pages_register(nv_nvkms_memory);
 +    if (ret) {
@@ -254,13 +250,14 @@
 +                           NVKMS_KAPI_MAPPING_TYPE_USER,
 +                           nv_nvkms_memory->pPhysicalAddress);
 +        nv_nvkms_memory->pPhysicalAddress = NULL;
-         goto done;
-     }
++        goto done;
++    }
 +#endif
- 
++
      nv_nvkms_memory->pWriteCombinedIORemapAddress = ioremap_wc(
              (uintptr_t)nv_nvkms_memory->pPhysicalAddress,
-@@ -293,10 +487,25 @@
+             nv_nvkms_memory->base.base.size);
+@@ -347,11 +541,26 @@ static int __nv_drm_nvkms_gem_obj_init(
          return -EINVAL;
      }
  
@@ -280,6 +277,7 @@
      nv_nvkms_memory->pPhysicalAddress = NULL;
      nv_nvkms_memory->pWriteCombinedIORemapAddress = NULL;
      nv_nvkms_memory->physically_mapped = false;
+     nv_nvkms_memory->was_mmapped = false;
 +#if !defined(NV_LINUX)
 +    nv_nvkms_memory->bsd_pages_registered = false;
 +#endif

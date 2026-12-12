@@ -46,7 +46,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
-TOPDIR=NVIDIA-FreeBSD-x86_64-580.178.04
+TOPDIR=NVIDIA-FreeBSD-x86_64-595.112.13
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SCRIPT="$TESTSDIR/../scripts/prepare-tree.sh"
 # The scratch root honours GB10_WORK like the scripts do and is created if
@@ -106,7 +106,7 @@ tar -cJf "$TESTROOT/sources/$TOPDIR.tar.xz" -C "$STAGE" "$TOPDIR"
 # the pinned open RM core checkout under $WORK/sources: give the fake work
 # root stub copies at the same paths (their content is irrelevant here; the
 # step only copies and hashes them).
-OGKMSTUB="$TESTROOT/sources/open-gpu-kernel-modules-580.178.04"
+OGKMSTUB="$TESTROOT/sources/open-gpu-kernel-modules-595.112.13"
 mkdir -p "$OGKMSTUB/src/nvidia/interface" "$OGKMSTUB/src/common/sdk/nvidia/inc"
 for f in src/nvidia/interface/nv_uvm_types.h src/nvidia/interface/nv_uvm_user_types.h \
     src/common/sdk/nvidia/inc/nvgputypes.h; do

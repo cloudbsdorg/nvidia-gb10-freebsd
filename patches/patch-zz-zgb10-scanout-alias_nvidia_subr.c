@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1575,6 +1575,24 @@
+@@ -1637,6 +1637,24 @@ static NvS32 nv_free_system_pages(
      return 0;
  }
  
@@ -25,7 +25,7 @@
  NV_STATUS NV_API_CALL nv_alias_pages(
      nv_state_t *nv,
      NvU32       count,
-@@ -1587,7 +1605,98 @@
+@@ -1649,7 +1667,98 @@ NV_STATUS NV_API_CALL nv_alias_pages(
      void      **priv_data
  )
  {
@@ -125,7 +125,7 @@
  }
  
  NV_STATUS NV_API_CALL nv_alloc_pages(
-@@ -1647,6 +1756,13 @@
+@@ -1709,6 +1818,13 @@ NV_STATUS NV_API_CALL nv_free_pages(
  {
      NV_STATUS status = NV_OK;
  

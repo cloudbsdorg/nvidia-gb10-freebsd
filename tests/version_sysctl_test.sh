@@ -167,7 +167,7 @@ run_mutant pci-domain-width \
 run_mutant pci-buffer-small \
 	's/char pci_bus_id\[NV_PCI_BUS_ID_LEN\]/char pci_bus_id[16]/'
 run_mutant vbios-uninitialized \
-	's/char vbios_version\[NV_VBIOS_VERSION_LEN + 1\] = { };/char vbios_version[NV_VBIOS_VERSION_LEN + 1];/'
+	's/char vbios_version\[sizeof(nv->cached_gpu_info.vbios_version) + 1\] = { };/char vbios_version[sizeof(nv->cached_gpu_info.vbios_version) + 1];/'
 run_mutant suffix-registered-as-int \
 	's/CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_DYN, nv,$/CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_DYN, nv,/'
 run_mutant string-format-wrong \

@@ -1,6 +1,6 @@
 --- nvidia/nvidia_pci.c.orig
 +++ nvidia/nvidia_pci.c
-@@ -363,3 +363,24 @@
+@@ -386,3 +386,24 @@ MODULE_DEPEND(nvidia, linux, 1, 1, 1);
  MODULE_DEPEND(nvidia, linux_common, 1, 1, 1);
  #endif
  #endif

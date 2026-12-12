@@ -8,7 +8,7 @@
  
  static d_open_t  nvidia_dev_open;
  static d_ioctl_t nvidia_dev_ioctl;
-@@ -199,6 +200,9 @@
+@@ -199,6 +200,9 @@ int nvidia_dev_attach(struct nvidia_softc *sc)
      nvidia_dev_linux_handler.bsd_device_name = sc->cdev->si_name;
      nvidia_dev_linux_handler.linux_device_name = sc->cdev->si_name;
      (void)linux_device_register_handler(&nvidia_dev_linux_handler);
@@ -18,7 +18,7 @@
  #endif    
  
      return 0;
-@@ -218,6 +222,8 @@
+@@ -218,6 +222,8 @@ int nvidia_dev_detach(struct nvidia_softc *sc)
      };
  
      (void)linux_device_unregister_handler(&nvidia_dev_linux_handler);

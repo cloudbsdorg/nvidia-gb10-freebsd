@@ -1,6 +1,6 @@
---- nvidia/nvidia_subr.c.orig	2026-11-26 14:13:48.682658000 +0000
-+++ nvidia/nvidia_subr.c	2026-11-26 14:14:02.842934000 +0000
-@@ -1398,8 +1398,28 @@
+--- nvidia/nvidia_subr.c.orig
++++ nvidia/nvidia_subr.c
+@@ -1460,7 +1460,27 @@ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dmap_units, CTLFLAG_RWTUN,
      "GB10: units above 4 KiB come from the direct map "
      "(0 = off, 1 = write-back only, 2 = all memory attributes)");
  
@@ -17,7 +17,7 @@
 +SYSCTL_ULONG(_hw, OID_AUTO, nvidia_gb10_reclaim_run, CTLFLAG_RWTUN,
 +    &nv_gb10_reclaim_run, 0,
 +    "GB10: bytes reclaimed (and alignment) per direct-map unit miss");
- 
++
 +static vm_size_t nv_gb10_reclaim_size(vm_size_t unit)
 +{
 +    u_long run = nv_gb10_reclaim_run;
@@ -26,11 +26,10 @@
 +        run = 2UL << 20;
 +    return MAX(unit, (vm_size_t)run);
 +}
-+
+ 
  static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
      vm_memattr_t attr, NvBool zero, NvBool *may_reclaim)
- {
-@@ -1407,6 +1427,7 @@
+@@ -1469,6 +1489,7 @@ static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
      vm_paddr_t pa;
      int req = VM_ALLOC_WIRED | VM_ALLOC_NOWAIT | VM_ALLOC_NORECLAIM |
          (zero ? VM_ALLOC_ZERO : 0);
@@ -38,7 +37,7 @@
      int tries;
  
      for (tries = 0; tries < 2; tries++) {
-@@ -1416,9 +1437,9 @@
+@@ -1478,9 +1499,9 @@ static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
              break;
          if (tries > 0 || !*may_reclaim)
              return 0;

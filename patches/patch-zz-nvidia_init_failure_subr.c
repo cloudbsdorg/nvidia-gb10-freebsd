@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -634,7 +634,26 @@
+@@ -752,7 +752,26 @@ int nvidia_open_dev(
      return 0;
  
  failed:
@@ -18,8 +18,8 @@
 +     * and RmDisableAdapter dereferences it (GPU_GET_INTR(pGpu)): a data
 +     * abort at NULL+0x19f8, a host panic.  RmShutdownAdapter tests pGpu
 +     * before it uses it, so the one call that stays is safe.  The open RM
-+     * source carries the same guard in RmDisableAdapter (patches/ogkm,
-+     * zz-2417); the prebuilt RM core of an amd64 build does not, so this
++     * source has the same guard in RmDisableAdapter from 595 on; an RM
++     * core older than that (a prebuilt amd64 one) does not, so this
 +     * skip is what protects every build.  When the stack allocation itself
 +     * failed, sp is NULL and neither RM function can be called.
 +     */

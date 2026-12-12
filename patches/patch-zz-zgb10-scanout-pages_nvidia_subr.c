@@ -1,11 +1,9 @@
---- nvidia/nvidia_subr.c.orig	2026-11-24 03:21:15.411317000 +0000
-+++ nvidia/nvidia_subr.c	2026-11-24 03:21:15.453463000 +0000
-@@ -1680,6 +1680,93 @@
-     free(at, M_NVIDIA);
- 
+--- nvidia/nvidia_subr.c.orig
++++ nvidia/nvidia_subr.c
+@@ -1744,12 +1744,101 @@ failed:
      return NV_ERR_NO_MEMORY;
-+}
-+
+ }
+ 
 +/*
 + * vm_pages for an aliased carveout range.
 + *
@@ -91,10 +89,11 @@
 +    }
 +
 +    vm_phys_fictitious_unreg_range(start, end);
- }
- 
++}
++
  static NvS32 nv_free_aliased_pages(
-@@ -1688,6 +1775,8 @@
+     void *private
+ )
  {
      struct nvidia_alloc *at = private;
  
@@ -103,7 +102,7 @@
      NV_VM_OBJECT_DEALLOCATE(at->object);
      NV_SGLIST_FREE(at->sg_list);
  
-@@ -2469,6 +2558,7 @@
+@@ -2532,6 +2621,7 @@ NV_STATUS NV_API_CALL nv_get_phys_pages(
  {
      nvidia_alloc_t *at = pAllocPrivate;
      vm_page_t *pages = (vm_page_t *)pPages;
@@ -111,7 +110,7 @@
      NvU32 page_count;
      int i;
  
-@@ -2476,10 +2566,28 @@
+@@ -2539,10 +2629,28 @@ NV_STATUS NV_API_CALL nv_get_phys_pages(
          return NV_ERR_INVALID_ARGUMENT;
      }
  

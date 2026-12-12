@@ -380,7 +380,7 @@ test_device_versions(void)
 {
 	static const uint32_t vbios[] = { 0x96, 0x06, 0x1e, 0x00, 0x4a };
 	static const uint32_t vbios_unified[] = { 0x97, 0x06, 0x1e, 0x00, 0x4a };
-	static const uint32_t gsp[] = { 580, 178, 4 };
+	static const uint32_t gsp[] = { 595, 112, 13 };
 	nvrm_ctx *ctx;
 	const nvrm_device_info *info;
 	char *buf = NULL;
@@ -391,7 +391,7 @@ test_device_versions(void)
 	ctx = must_enum("discrete");
 	info = info_of(ctx, 0);
 	t_check_version_field(info, "vbios", "96.06.1e.00.4a", vbios, 5);
-	t_check_version_field(info, "gsp_firmware", "580.178.04", gsp, 3);
+	t_check_version_field(info, "gsp_firmware", "595.112.13", gsp, 3);
 	fp = open_memstream(&buf, &len);
 	CHECK_EQ(nvrm_json_device(nvrm_device_get(ctx, 0), fp), 0);
 	fflush(fp);
@@ -399,8 +399,8 @@ test_device_versions(void)
 	    "\"string\":\"96.06.1e.00.4a\",\"major\":150,\"minor\":6,"
 	    "\"patch\":30,\"parts\":[150,6,30,0,74],\"source\":\"rm\"},"
 	    "\"gsp_firmware\":{\"available\":true,"
-	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
-	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"rm\"}}") != NULL);
+	    "\"string\":\"595.112.13\",\"major\":595,\"minor\":112,"
+	    "\"patch\":13,\"parts\":[595,112,13],\"source\":\"rm\"}}") != NULL);
 	fclose(fp);
 	free(buf);
 	nvrm_close(ctx);
@@ -408,7 +408,7 @@ test_device_versions(void)
 	ctx = must_enum("unified");
 	t_check_version_field(info_of(ctx, 0), "vbios", "97.06.1e.00.4a",
 	    vbios_unified, 5);
-	t_check_version_field(info_of(ctx, 0), "gsp_firmware", "580.178.04",
+	t_check_version_field(info_of(ctx, 0), "gsp_firmware", "595.112.13",
 	    gsp, 3);
 	nvrm_close(ctx);
 
@@ -1423,7 +1423,7 @@ test_fake_direct(void)
 static void
 test_public_versions(void)
 {
-	static const uint32_t built_for[] = { 580, 178, 4 };
+	static const uint32_t built_for[] = { 595, 112, 13 };
 	static const uint32_t library[] = { 1, 2, 0 };
 	static const uint32_t symbols[] = { 1, 2 };
 	static const uint32_t schema[] = { 1, 2 };
@@ -1479,16 +1479,16 @@ test_json(void)
 	    strstr(buf, ",}") == NULL && strstr(buf, "}\"") == NULL);
 	CHECK(strstr(buf, "\"kind\":\"document\"") != NULL);
 	CHECK(strstr(buf, "\"schema_minor\":2") != NULL);
-	CHECK(strstr(buf, "\"built_for_rm_version\":\"580.178.04\"") != NULL);
+	CHECK(strstr(buf, "\"built_for_rm_version\":\"595.112.13\"") != NULL);
 	CHECK(strstr(buf, "\"running_rm_version\":{\"available\":true,"
-	    "\"value\":\"580.178.04\",\"source\":\"os\"}") != NULL);
+	    "\"value\":\"595.112.13\",\"source\":\"os\"}") != NULL);
 	CHECK(strstr(buf, "\"versions\":{\"driver\":{\"available\":true,"
-	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
-	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"os\"},"
+	    "\"string\":\"595.112.13\",\"major\":595,\"minor\":112,"
+	    "\"patch\":13,\"parts\":[595,112,13],\"source\":\"os\"},"
 	    "\"rm_api\":") != NULL);
 	CHECK(strstr(buf, "\"built_for\":{\"available\":true,"
-	    "\"string\":\"580.178.04\",\"major\":580,\"minor\":178,"
-	    "\"patch\":4,\"parts\":[580,178,4],\"source\":\"derived\"}") != NULL);
+	    "\"string\":\"595.112.13\",\"major\":595,\"minor\":112,"
+	    "\"patch\":13,\"parts\":[595,112,13],\"source\":\"derived\"}") != NULL);
 	CHECK(strstr(buf, "\"library\":{\"available\":true,"
 	    "\"string\":\"1.2.0\",\"major\":1,\"minor\":2,\"patch\":0,"
 	    "\"parts\":[1,2,0],\"source\":\"derived\"}") != NULL);
@@ -1539,15 +1539,15 @@ test_json_versions_and_errors(nvrm_ctx *ctx)
 
 	/* A suffix is optional, and an unavailable version keeps its raw string
 	 * and reason while omitting every numeric part. */
-	CHECK_EQ(nvrm_version_parse("580.178.04-rc1", 10, &ctx->rm_api), 0);
+	CHECK_EQ(nvrm_version_parse("595.112.13-rc1", 10, &ctx->rm_api), 0);
 	buf = NULL;
 	len = 0;
 	fp = open_memstream(&buf, &len);
 	CHECK_EQ(nvrm_json_header(ctx, fp), 0);
 	fflush(fp);
 	CHECK(strstr(buf, "\"rm_api\":{\"available\":true,"
-	    "\"string\":\"580.178.04-rc1\",\"major\":580,\"minor\":178,"
-	    "\"patch\":4,\"parts\":[580,178,4],\"suffix\":\"-rc1\","
+	    "\"string\":\"595.112.13-rc1\",\"major\":595,\"minor\":112,"
+	    "\"patch\":13,\"parts\":[595,112,13],\"suffix\":\"-rc1\","
 	    "\"source\":\"rm\"}") != NULL);
 	fclose(fp);
 	free(buf);

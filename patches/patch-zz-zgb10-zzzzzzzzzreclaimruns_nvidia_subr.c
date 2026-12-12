@@ -1,11 +1,9 @@
---- nvidia/nvidia_subr.c.orig	2026-11-26 18:58:13.494206000 +0000
-+++ nvidia/nvidia_subr.c	2026-11-26 18:58:13.502967000 +0000
-@@ -1418,6 +1418,39 @@
-     if (run == 0 || !powerof2(run) || run > (1UL << 30))
-         run = 2UL << 20;
+--- nvidia/nvidia_subr.c.orig
++++ nvidia/nvidia_subr.c
+@@ -1482,6 +1482,39 @@ static vm_size_t nv_gb10_reclaim_size(vm_size_t unit)
      return MAX(unit, (vm_size_t)run);
-+}
-+
+ }
+ 
 +/*
 + * hw.nvidia_gb10_reclaim_runs: runs of nv_gb10_reclaim_run bytes one
 + * reclaim may free.  vm_page_reclaim_contig_domain_ext() scans all of RAM
@@ -37,10 +35,12 @@
 +            return 0;
 +    }
 +    return ENOMEM;
- }
- 
++}
++
  static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
-@@ -1438,8 +1471,7 @@
+     vm_memattr_t attr, NvBool zero, NvBool *may_reclaim)
+ {
+@@ -1500,8 +1533,7 @@ static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
          if (tries > 0 || !*may_reclaim)
              return 0;
          run = nv_gb10_reclaim_size(unit);

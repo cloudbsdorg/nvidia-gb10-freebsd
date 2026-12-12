@@ -1,6 +1,7 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -46,5 +46,14 @@
+@@ -53,7 +53,16 @@
+  * makes nvidia-modeset.ko dependent on linux.ko; if you don't need
   * Linux compatibility, then you can safely unset this flag.
   */
 +
@@ -15,3 +16,4 @@
 +#endif
  
  #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
+   #if defined(NVCPU_X86)

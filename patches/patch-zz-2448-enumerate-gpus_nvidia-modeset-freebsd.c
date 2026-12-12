@@ -1,23 +1,30 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -11,4 +11,5 @@
+@@ -10,6 +10,7 @@
+ 
  #include <sys/types.h>
  #include <sys/param.h>
 +#include <sys/bus.h>
  #include <sys/module.h>
  #include <sys/errno.h>
-@@ -39,4 +40,10 @@
+ #include <sys/kernel.h>
+@@ -38,6 +39,14 @@
+ #include "nv-kthread-q.h"
  #include "nv_version_sysctl.h"
  
 +#include "nvmisc.h"
++#define NV_KERNEL_INTERFACE_LAYER
 +#define NVRM
 +#include "nv.h"
 +#include "nv-freebsd.h"
 +#undef NVRM
++#undef NV_KERNEL_INTERFACE_LAYER
 +
  #include "nv-retpoline.h"
  
-@@ -813,7 +820,59 @@
+ /*
+@@ -807,9 +816,61 @@ void nvkms_close_gpu(NvU32 gpuId, NvBool reset_aware)
+     __rm_ops.free_stack(stack);
  }
  
 -NvU32 nvkms_enumerate_gpus(nv_gpu_info_t *gpu_info)
@@ -79,3 +86,4 @@
 +    return count;
  }
  
+ NvBool nvkms_allow_write_combining(void)

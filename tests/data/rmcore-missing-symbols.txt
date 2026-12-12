@@ -12,6 +12,7 @@ libspdm_ec_free
 libspdm_ec_generate_key
 libspdm_ec_get_public_key_from_x509
 libspdm_ec_new_by_nid
+libspdm_ecdsa_sign
 libspdm_ecdsa_verify
 libspdm_encode_base64
 libspdm_hkdf_sha256_expand

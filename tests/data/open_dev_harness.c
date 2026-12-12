@@ -22,7 +22,7 @@
  *                        api lock released, refcnt unchanged, not open
  *   2 stack alloc fails (sp NULL) -> ENOMEM, no RM call of either kind,
  *                        lock released
- *   3 init succeeds   -> 0, refcnt 1, NV_FLAG_OPEN, no RM teardown
+ *   3 init succeeds   -> 0, refcnt 1, NV_FLAG_INITIALIZED, no RM teardown
  *   4 last close      -> disable then shutdown, once each, pGpu live for
  *                        the disable, stacks freed
  *   5 a failed open and then a good one on the SAME softc and state (no
@@ -42,13 +42,27 @@
 #define EIO 5
 typedef int NvBool;
 typedef unsigned int NvU32;
-#define NV_FLAG_OPEN 0x1
+#define NV_FLAG_INITIALIZED 0x1
 #define NV_DEV_STACK_API 0
 #define NV_DEV_STACK_COUNT 1
 
 typedef struct nvidia_stack { int tag; } nvidia_stack_t;
 typedef struct nv_state { void *pGpu; unsigned flags; void *os_state; } nv_state_t;
-typedef struct nv_freebsd_file_private { nvidia_stack_t *fops_sp; int nvfp; } nv_freebsd_file_private_t;
+/* driver 595: the per-file mapping list and its lock */
+struct sx { int inited; };
+typedef struct nv_alloc_mapping_list_node {
+	struct nv_alloc_mapping_list_node *pNext;
+	struct { int valid; struct { void *pRanges; } memArea; } context;
+} nv_alloc_mapping_list_node_t;
+typedef struct nv_freebsd_file_private {
+	nvidia_stack_t *fops_sp;
+	int nvfp;
+	struct sx fileVaLock;
+	nv_alloc_mapping_list_node_t *file_mapping_list;
+} nv_freebsd_file_private_t;
+static void sx_init(struct sx *sx, const char *name) { (void)name; sx->inited = 1; }
+static void sx_destroy(struct sx *sx) { sx->inited = 0; }
+static void os_free_mem(void *p) { free(p); }
 struct nvidia_softc {
 	int refcnt;
 	void *dev;
@@ -160,7 +174,7 @@ static void case1_init_fails(void)
 	check("1 init fails: no stack left behind", n_live == 0 && sc.sp[NV_DEV_STACK_API] == NULL);
 	check("1 init fails: stacks freed, lock released, not open",
 	    n_free == 1 && n_lock == 1 && n_unlock == 1 &&
-	    sc.refcnt == 0 && (nv.flags & NV_FLAG_OPEN) == 0);
+	    sc.refcnt == 0 && (nv.flags & NV_FLAG_INITIALIZED) == 0);
 }
 
 static void case2_alloc_fails(void)
@@ -184,7 +198,7 @@ static void case3_and_4_open_close(void)
 	reset(&sc, &nv, 0);
 	st = nvidia_open_dev(&nv, NULL);
 	check("3 init succeeds: 0, refcnt 1, open",
-	    st == 0 && sc.refcnt == 1 && (nv.flags & NV_FLAG_OPEN) != 0);
+	    st == 0 && sc.refcnt == 1 && (nv.flags & NV_FLAG_INITIALIZED) != 0);
 	check("3 init succeeds: no teardown", n_disable == 0 && n_shutdown == 0 && n_free == 0);
 
 	/* last close: the stack the open took is still there */
@@ -196,7 +210,7 @@ static void case3_and_4_open_close(void)
 	    n_disable == 1 && n_shutdown == 1 && n_disable_nullgpu == 0 &&
 	    n_shutdown_before_disable_order == 0);
 	check("4 last close: stacks freed, not open",
-	    n_free == 1 && sc.refcnt == 0 && (nv.flags & NV_FLAG_OPEN) == 0);
+	    n_free == 1 && sc.refcnt == 0 && (nv.flags & NV_FLAG_INITIALIZED) == 0);
 }
 
 /* 5: a failed open, then a good one, on the same state */
@@ -211,7 +225,7 @@ static void case5_retry(void)
 	g_init_fail = 0;
 	st = nvidia_open_dev(&nv, NULL);
 	check("5 retry: the second open succeeds, refcnt 1, open",
-	    st == 0 && sc.refcnt == 1 && (nv.flags & NV_FLAG_OPEN) != 0);
+	    st == 0 && sc.refcnt == 1 && (nv.flags & NV_FLAG_INITIALIZED) != 0);
 	check("5 retry: one stack set live, shutdown once in all, disable never, lock balanced",
 	    n_live == 1 && n_shutdown == 1 && n_disable == 0 &&
 	    n_lock == 2 && n_unlock == 2 && n_rm_with_null_sp == 0);

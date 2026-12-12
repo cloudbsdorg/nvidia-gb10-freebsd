@@ -2,10 +2,10 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nv-gb10-stubs.c - fail-closed stubs for the 67 symbols that NVIDIA's
- * open RM core (open-gpu-kernel-modules 580.178.04, src/nvidia, MIT;
+ * nv-gb10-stubs.c - fail-closed stubs for the 68 symbols that NVIDIA's
+ * open RM core (open-gpu-kernel-modules 595.112.13, src/nvidia, MIT;
  * built by scripts/build-rmcore.sh) needs but the FreeBSD OS layer does
- * not provide: the 63 libspdm_* crypto hooks listed in the symbols
+ * not provide: the 64 libspdm_* crypto hooks listed in the symbols
  * nv-kernel.o leaves undefined (scripts/build-stubs.sh prints the
  * count), declared in the core's own libspdm 3.5.0 cryptlib headers
  * and in NVIDIA's
@@ -206,6 +206,13 @@ bool libspdm_ec_generate_key(void *ec_context, uint8_t *public_key, size_t *publ
 bool libspdm_ec_compute_key(void *ec_context, const uint8_t *peer_public,
                             size_t peer_public_size, uint8_t *key,
                             size_t *key_size)
+{
+	return false;
+}
+
+bool libspdm_ecdsa_sign(void *ec_context, size_t hash_nid,
+                        const uint8_t *message_hash, size_t hash_size,
+                        uint8_t *signature, size_t *sig_size)
 {
 	return false;
 }

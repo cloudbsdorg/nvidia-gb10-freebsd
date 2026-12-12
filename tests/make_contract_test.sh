@@ -507,7 +507,7 @@ rc=$?
 # setting to add; no setting and no terminal stops too; either setting
 # accepts and records it; a changed licence asks again; preflight says so
 WL=$S/wl
-top=NVIDIA-FreeBSD-x86_64-580.178.04
+top=NVIDIA-FreeBSD-x86_64-595.112.13
 mkdir -p "$S/lt/$top/doc" "$WL/sources"
 printf 'NVIDIA Driver License Agreement (test copy)\n' > "$S/lt/$top/doc/license.txt"
 tar -cJf "$WL/sources/$top.tar.xz" -C "$S/lt" "$top"

@@ -95,21 +95,20 @@ nv_version_sysctl_gpu_out(SYSCTL_HANDLER_ARGS, const char *raw, unsigned base)
 	return (SYSCTL_OUT(req, &value, sizeof(value)));
 }
 
+/*
+ * RM caches both strings in nv->cached_gpu_info when the GPU is
+ * initialised (driver 595 and later; the rm_get_*_version calls are
+ * gone).  Copy them out so a string that is not terminated in the cache
+ * still ends inside our buffer.
+ */
 int
 nv_version_sysctl_gpu_vbios(SYSCTL_HANDLER_ARGS)
 {
 	nv_state_t *nv = arg1;
-	nvidia_stack_t *sp;
-	/* One byte beyond what RM writes, so the string is always terminated. */
-	char vbios_version[NV_VBIOS_VERSION_LEN + 1] = { };
+	char vbios_version[sizeof(nv->cached_gpu_info.vbios_version) + 1] = { };
 
-	NV_UMA_ZONE_ALLOC_STACK(sp);
-	if (sp == NULL)
-		return (ENOMEM);
-
-	rm_get_vbios_version(sp, nv, vbios_version);
-
-	NV_UMA_ZONE_FREE_STACK(sp);
+	memcpy(vbios_version, nv->cached_gpu_info.vbios_version,
+	    sizeof(nv->cached_gpu_info.vbios_version));
 
 	return (nv_version_sysctl_gpu_out(oidp, arg1, arg2, req,
 	    vbios_version, 16));
@@ -119,16 +118,10 @@ int
 nv_version_sysctl_gpu_firmware(SYSCTL_HANDLER_ARGS)
 {
 	nv_state_t *nv = arg1;
-	nvidia_stack_t *sp;
-	char firmware_version[64] = { };
+	char firmware_version[sizeof(nv->cached_gpu_info.firmware_version) + 1] = { };
 
-	NV_UMA_ZONE_ALLOC_STACK(sp);
-	if (sp == NULL)
-		return (ENOMEM);
-
-	rm_get_firmware_version(sp, nv, firmware_version, sizeof(firmware_version));
-
-	NV_UMA_ZONE_FREE_STACK(sp);
+	memcpy(firmware_version, nv->cached_gpu_info.firmware_version,
+	    sizeof(nv->cached_gpu_info.firmware_version));
 
 	return (nv_version_sysctl_gpu_out(oidp, arg1, arg2, req,
 	    firmware_version, 10));

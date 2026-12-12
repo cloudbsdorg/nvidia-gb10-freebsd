@@ -1,9 +1,9 @@
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.h.orig
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.h
-@@ -43,6 +43,14 @@
-     bool physically_mapped;
+@@ -44,6 +44,14 @@ struct nv_drm_gem_nvkms_memory {
      void *pPhysicalAddress;
      void *pWriteCombinedIORemapAddress;
+     bool was_mmapped;
 +#if !defined(NV_LINUX)
 +    /*
 +     * FreeBSD: this object registered the fictitious vm_pages for its

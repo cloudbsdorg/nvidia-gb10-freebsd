@@ -1,14 +1,14 @@
 --- src/nvidia-modeset/interface/nvkms-api.h.orig
 +++ src/nvidia-modeset/interface/nvkms-api.h
-@@ -274,6 +274,7 @@
+@@ -272,6 +272,7 @@ enum NvKmsIoctlCommand {
+     NVKMS_IOCTL_DISABLE_VBLANK_SEM_CONTROL,
      NVKMS_IOCTL_ACCEL_VBLANK_SEM_CONTROLS,
-     NVKMS_IOCTL_VRR_SIGNAL_SEMAPHORE,
      NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED,
 +    NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER,
  };
  
  
-@@ -4448,4 +4449,38 @@
+@@ -4331,4 +4332,38 @@ struct NvKmsFramebufferConsoleDisabledParams {
      struct NvKmsFramebufferConsoleDisabledReply reply;
  };
  

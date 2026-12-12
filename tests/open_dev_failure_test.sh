@@ -213,7 +213,6 @@ osinit_patched() {
 		patch -d "$_o" -p0 -E -s -i "$_p" || return 4
 		_n=$((_n + 1))
 	done
-	[ "$_n" -ge 1 ] || return 3
 	cp "$_o/$OSINIT" "$1"
 }
 # plant <in> <out> <awk program over the lines of one function>: every plant
@@ -227,7 +226,7 @@ plant() {
 	! cmp -s "$1" "$2"
 }
 osinit_check "$OGKM/$OSINIT"
-[ $? -eq 1 ] && ok "pristine RmDisableAdapter has no pGpu guard (goes red)" || bad "pristine RmDisableAdapter passed the guard check"
+[ $? -eq 0 ] && ok "pristine RmDisableAdapter returns before any other use of pGpu (upstream since 595)" || bad "pristine RmDisableAdapter has no pGpu guard: the ogkm patch dropped for 595 is needed again"
 osinit_shutdown_check "$OGKM/$OSINIT" && ok "pristine RmShutdownAdapter tests pGpu before its first use (the failed path may call it)" || bad "RmShutdownAdapter uses pGpu before testing it"
 if osinit_patched "$TMPD/osinit.patched.c"; then
 	osinit_check "$TMPD/osinit.patched.c" && ok "patched RmDisableAdapter returns before any other use of pGpu" || bad "patched RmDisableAdapter lacks the early NULL guard"
@@ -259,12 +258,12 @@ fi
 echo "== no jump to failed: after the init succeeded (the label means init never completed)"
 post_init_jump() {
 	# post_init_jump <subr.c>: exit 0 when a "goto failed" follows the line
-	# that marks the init as done (NV_FLAG_OPEN).
+	# that marks the init as done (NV_FLAG_INITIALIZED).
 	extract_fn "$1" '^int nvidia_open_dev[(]' "$TMPD/od.c" || return 2
-	awk '/nv->flags \|= NV_FLAG_OPEN;/ { done = 1 } done && /goto failed;/ { bad = 1 } END { exit !bad }' "$TMPD/od.c"
+	awk '/nv->flags \|= NV_FLAG_INITIALIZED;/ { done = 1 } done && /goto failed;/ { bad = 1 } END { exit !bad }' "$TMPD/od.c"
 }
 post_init_jump "$SUBR"; [ $? -eq 1 ] && ok "no goto failed: after the init succeeded" || bad "a goto failed: follows the successful init"
-awk '/^int nvidia_open_dev[(]/ { inf = 1 } { print } inf && /nv->flags \|= NV_FLAG_OPEN;/ { print "        goto failed;"; inf = 0 }' "$SUBR" > "$TMPD/subr.plant.c"
+awk '/^int nvidia_open_dev[(]/ { inf = 1 } { print } inf && /nv->flags \|= NV_FLAG_INITIALIZED;/ { print "        goto failed;"; inf = 0 }' "$SUBR" > "$TMPD/subr.plant.c"
 if cmp -s "$SUBR" "$TMPD/subr.plant.c"; then bad "plant: post-init jump changed nothing"
 else post_init_jump "$TMPD/subr.plant.c"; [ $? -eq 0 ] && ok "plant: a goto failed: after the init succeeded goes red" || bad "plant: post-init jump not seen"; fi
 

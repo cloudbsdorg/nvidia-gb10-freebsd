@@ -1,6 +1,6 @@
 --- nvidia/nvidia_sysctl.c.orig
 +++ nvidia/nvidia_sysctl.c
-@@ -12,6 +12,8 @@
+@@ -12,8 +12,10 @@
  #include "nv.h"
  #include "nv-freebsd.h"
  #include "nv-reg.h"
@@ -9,7 +9,9 @@
  struct sysctl_ctx_list sysctl_ctx;
 +static struct nv_version_sysctl_state nv_version_sysctl_state;
  
-@@ -44,6 +46,9 @@
+ struct sysctl_oid *oid_nvidia;
+ struct sysctl_oid *oid_registry;
+@@ -44,6 +46,9 @@ void nvidia_sysctl_init(void)
              0,
              "NVIDIA Resource Manager (NVRM) Version");
  
@@ -19,7 +21,7 @@
      oid_registry = SYSCTL_ADD_NODE(&sysctl_ctx,
              SYSCTL_CHILDREN(oid_nvidia),
              OID_AUTO,
-@@ -352,6 +357,8 @@
+@@ -330,6 +335,8 @@ void nv_sysctl_init(nv_state_t *nv)
              nvidia_sysctl_bus_type,
              "A",
              "NVIDIA GPU Bus Type");

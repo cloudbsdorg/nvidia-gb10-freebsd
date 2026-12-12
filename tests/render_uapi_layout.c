@@ -19,8 +19,8 @@
  *   - the structure size is a multiple of 8.
  * For every ioctl: group 'd', nr = DRM_COMMAND_BASE + command, direction, and
  * the encoded size equals sizeof the structure.  Command numbers are inside
- * DRM_NVR_FIRST..LAST, above every nvidia-drm ioctl (0x00-0x18, plus the
- * 0x19-0x3f growth gap) and above nouveau's (0x00-0x13, 0x40-0x44), and
+ * DRM_NVR_FIRST..LAST, above every nvidia-drm ioctl (0x00-0x1c, plus the
+ * 0x1d-0x3f growth gap) and above nouveau's (0x00-0x13, 0x40-0x44), and
  * pairwise different.
  *
  * Adding a structure or an ioctl to the header without a row here fails the
@@ -133,8 +133,8 @@ CHK(vm_bind, 40)
 CHK(exec_push, 16)
 CHK(exec, 40)
 
-/* The existing nvidia-drm ioctl numbers, driver 580.178.04 (0x07 is unused). */
-#define	NV_MAX_EXISTING		0x18
+/* The existing nvidia-drm ioctl numbers, driver 595.112.13 (0x07 is unused). */
+#define	NV_MAX_EXISTING		0x1c
 #define	NV_GROWTH_END		0x3f
 /* nouveau's own driver ioctls end at 0x44 (GEM_INFO); NVR stays clear of them. */
 #define	NOUVEAU_LAST		0x44

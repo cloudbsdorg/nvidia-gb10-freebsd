@@ -1,6 +1,6 @@
---- nvidia/nv-freebsd.h.orig	2026-11-25 00:16:20.307382000 +0000
-+++ nvidia/nv-freebsd.h	2026-11-25 00:16:20.406697000 +0000
-@@ -149,7 +149,7 @@
+--- nvidia/nv-freebsd.h.orig
++++ nvidia/nv-freebsd.h
+@@ -149,7 +149,7 @@ typedef
  struct nvidia_alloc {
      vm_memattr_t attr;
      uint32_t num_pages;

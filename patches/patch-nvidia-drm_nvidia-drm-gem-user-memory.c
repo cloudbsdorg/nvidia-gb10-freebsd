@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm-gem-user-memory.c.orig
 +++ nvidia-drm/nvidia-drm-gem-user-memory.c
-@@ -140,12 +140,28 @@
+@@ -142,12 +142,28 @@ static vm_fault_t __nv_drm_gem_user_memory_handle_vma_fault(
  {
      struct nv_drm_gem_user_memory *nv_user_memory = to_nv_user_memory(nv_gem);
      unsigned long address = vmf->address;
