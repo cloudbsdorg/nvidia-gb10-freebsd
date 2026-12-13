@@ -311,7 +311,7 @@ built tree carries none, because JSON has no comments.
 # Provenance: nvcc, the compiler driver of the SDK (Track #2433, S2)
 
 Applies to `lib/cuda-native/nvcc/` (the C sources and the Makefile), `lib/cuda-native/man/nvcc.1`,
-`lib/cuda-native/schema/nvcc-version-1.schema.json`, `lib/cuda-native/sdk/include/cuda_native/runtime/templates.h`
+`lib/cuda-native/schema/nvcc-version-2.schema.json`, `lib/cuda-native/sdk/include/cuda_native/runtime/templates.h`
 and the include of it in `cuda_runtime.h`, the nvcc steps of `lib/cuda-native/mksdk.sh`, `tests/cuda_native_nvcc_test.sh`,
 `tests/cuda-native/cmake-project/` and `tests/cuda-native/probe_runtime_templates.cu`.
 

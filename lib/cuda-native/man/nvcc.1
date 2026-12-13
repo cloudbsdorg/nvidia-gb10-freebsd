@@ -5,7 +5,7 @@
 .Os
 .Sh NAME
 .Nm nvcc
-.Nd the compiler driver of the cuda-native SDK
+.Nd the BSD Native CUDA compiler driver of the cuda-native SDK
 .Sh SYNOPSIS
 .Nm
 .Op Ar option ...
@@ -188,7 +188,7 @@ See THE VERBOSE RECORD.
 Print the version text and exit.
 With --json print the version as one JSON object.
 .It Fl -json
-With --version: print JSON that has the schema nvcc-version-1.
+With --version: print JSON that has the schema nvcc-version-2.
 Alone it is refused.
 .It Fl h , Fl -help
 Print the usage and every option by kind, and exit.
@@ -367,16 +367,18 @@ libraries and directories from exactly these lines.
 .Sh VERSION
 .Nm
 .Fl -version
-prints three lines.
-The second is the one every build system parses:
+prints four lines.
+The third is the one every build system parses:
 .Bd -literal -offset indent
-nvcc: cuda-native CUDA compiler driver 0.1.0 (compatible with nvcc: NVIDIA (R) Cuda compiler driver)
+BSD Native CUDA compiler 0.1.0
+Compatible with: nvcc: NVIDIA (R) Cuda compiler driver
 Cuda compilation tools, release 13.0, V13.0.0
 Build cuda-native_0.1.0
 .Ed
 .Pp
-The phrase in parentheses is the one CMake looks for to take the program for
-a CUDA compiler driver; the first words name this tool.
+The phrase on the second line is the one CMake looks for, anywhere in the
+text, to take the program for a CUDA compiler driver; the first line names
+this tool, which is BSD.
 PyTorch reads
 .Li release 13.0 ,
 CMake reads
@@ -384,8 +386,12 @@ CMake reads
 With
 .Fl -json
 the same is one object that has the schema
-.Pa share/cuda-native/schema/nvcc-version-1.schema.json :
+.Pa share/cuda-native/schema/nvcc-version-2.schema.json :
 .Li tool ,
+.Li system
+(the string BSD),
+.Li product
+(the string BSD Native CUDA compiler),
 .Li version
 and the integers
 .Li version_major ,

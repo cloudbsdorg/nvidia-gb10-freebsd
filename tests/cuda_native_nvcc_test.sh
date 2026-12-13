@@ -18,7 +18,7 @@
 #   from the path of nvcc, clang's own status and message on a failed compile;
 # - -v parses with the four patterns of CMake's CMakeNVCCParseImplicitInfo,
 #   --version matches PyTorch's and CMake's regexes, --version --json
-#   validates against nvcc-version-1;
+#   validates against nvcc-version-2;
 # - the cuda_runtime.h templates compile with the real clang;
 # - the CMake ladder on tests/cuda-native/cmake-project: nvcc as
 #   CMAKE_CUDA_COMPILER identifies as NVIDIA 13.0, configures, builds with
@@ -66,7 +66,7 @@ CN=$SRC/lib/cuda-native
 NV=$CN/nvcc
 K=$SRC/tests/cuda-native
 [ -d "$NV" ] && [ -f "$NV/nvcc_main.c" ] && [ -f "$CN/man/nvcc.1" ] &&
-    [ -f "$CN/schema/nvcc-version-1.schema.json" ] &&
+    [ -f "$CN/schema/nvcc-version-2.schema.json" ] &&
     [ -f "$K/cmake-project/CMakeLists.txt" ]
 rc=$?
 expect_rc "the fresh copy holds nvcc's sources, man page, schema and the CMake project" $rc 0
@@ -91,8 +91,8 @@ rc=$?
 expect_rc "nvcc.1 is mandoc -T lint -W warning clean" $? 0
 [ -s "$W/mandoc.out" ] && sed -n 1,10p "$W/mandoc.out"
 python3 -I -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' \
-    "$CN/schema/nvcc-version-1.schema.json" >/dev/null 2>&1
-expect_rc "nvcc-version-1.schema.json is valid JSON" $? 0
+    "$CN/schema/nvcc-version-2.schema.json" >/dev/null 2>&1
+expect_rc "nvcc-version-2.schema.json is valid JSON" $? 0
 grep -Eq '^#+ nvcc' "$SRC/README.md" && grep -q 'nvcc(1)' "$SRC/README.md"
 expect_rc "README.md has an nvcc section that names nvcc(1)" $? 0
 grep -q 'lib/cuda-native/nvcc' "$SRC/PROVENANCE.md"
@@ -128,7 +128,7 @@ expect_rc "the SDK tree has bin/nvcc" $? 0
 [ -L "$SDK/lib64/stubs/libcuda.so" ] &&
     [ "$(readlink "$SDK/lib64/stubs/libcuda.so")" = "../libcuda.so.1" ]
 expect_rc "lib64/stubs/libcuda.so is a link to ../libcuda.so.1" $? 0
-[ -f "$SDK/share/cuda-native/schema/nvcc-version-1.schema.json" ]
+[ -f "$SDK/share/cuda-native/schema/nvcc-version-2.schema.json" ]
 expect_rc "the schema is installed beside the tools" $? 0
 
 # ---- the fixture: a fake SDK, a recording clang++ and a recording fatbinary
@@ -544,11 +544,11 @@ expect_rc "-v prints its record before it looks at the inputs (CMake's toolkit p
 # ---- --version ---------------------------------------------------------------
 nvc --version
 vt=$(cat "$W/out")
-[ $RC -eq 0 ] && [ "$(wc -l <"$W/out" | tr -d ' ')" -eq 3 ]
-expect_rc "--version prints three lines" $? 0
-sed -n 1p "$W/out" | grep -q '^nvcc: cuda-native CUDA compiler driver '
-expect_rc "--version line 1 names cuda-native" $? 0
-grep -q 'nvcc: NVIDIA (R) Cuda compiler driver' "$W/out"
+[ $RC -eq 0 ] && [ "$(wc -l <"$W/out" | tr -d ' ')" -eq 4 ]
+expect_rc "--version prints four lines" $? 0
+sed -n 1p "$W/out" | grep -q '^BSD Native CUDA compiler [0-9][0-9.]*$'
+expect_rc "--version line 1 names BSD Native CUDA compiler" $? 0
+sed -n 2p "$W/out" | grep -qx 'Compatible with: nvcc: NVIDIA (R) Cuda compiler driver'
 expect_rc "--version holds the phrase CMake finds the CUDA vendor by" $? 0
 python3 -I -c '
 import re, sys
@@ -559,17 +559,21 @@ m = re.search(r"V([0-9]+\.[0-9]+\.[0-9]+)", t)
 assert m and m.group(1).startswith("13.0."), t
 ' <"$W/out"
 expect_rc "--version matches PyTorch's release regex and CMake's V regex" $? 0
-sed -n 3p "$W/out" | grep -q '^Build cuda-native_'
-expect_rc "--version line 3 is the build" $? 0
+sed -n 4p "$W/out" | grep -q '^Build cuda-native_'
+expect_rc "--version line 4 is the build" $? 0
+nvc --help
+grep -q "BSD Native CUDA compiler" "$W/out"
+expect_rc "--help names the BSD Native CUDA compiler" $? 0
 nvc --version --json
 cp "$W/out" "$W/version.json"
 python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
-    "$CN/schema/nvcc-version-1.schema.json" "$W/version.json" >"$W/schema.out" 2>&1
-expect_rc "--version --json validates against nvcc-version-1" $? 0
+    "$CN/schema/nvcc-version-2.schema.json" "$W/version.json" >"$W/schema.out" 2>&1
+expect_rc "--version --json validates against nvcc-version-2" $? 0
 python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["tool"] == "nvcc" and d["cuda_major"] == 13 and d["cuda_minor"] == 0
+assert d["system"] == "BSD" and d["product"] == "BSD Native CUDA compiler", d
 assert d["cuda_version"].startswith("13.0.") and isinstance(d["version_major"], int)
 ' "$W/version.json"
 expect_rc "--version --json carries the CUDA release and our version as numbers" $? 0

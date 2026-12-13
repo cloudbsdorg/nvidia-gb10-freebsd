@@ -178,7 +178,7 @@ nvcc_print_help(FILE *out)
 	    "usage: nvcc [options] file...\n"
 	    "       nvcc --version [--json]\n"
 	    "       nvcc -h | --help\n"
-	    "nvcc turns an nvcc command line into clang command lines; see nvcc(1).\n"
+	    "nvcc, the BSD Native CUDA compiler driver, turns an nvcc command line into clang command lines; see nvcc(1).\n"
 	    "Every option is in one of these kinds; an option not listed is refused.\n"
 	    "A pass row is given to clang as written, a map row is rewritten into the\n"
 	    "clang text shown, an accept row has no effect, a refuse row exits 2.\n"

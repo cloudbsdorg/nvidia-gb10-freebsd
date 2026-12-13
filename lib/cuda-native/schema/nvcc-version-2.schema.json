@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:nvcc-version/2",
+  "title": "nvcc --version --json, schema 2",
+  "description": "The single object nvcc prints (schema 2 adds the fields system, BSD, and product, BSD Native CUDA compiler) with --version --json: our release and the CUDA release the SDK answers to, each with its parts as integers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "system", "product", "version", "version_major", "version_minor", "version_patch", "cuda_version", "cuda_major", "cuda_minor", "cuda_patch"],
+  "properties": {
+    "tool": { "const": "nvcc" },
+    "system": { "const": "BSD" },
+    "product": { "const": "BSD Native CUDA compiler" },
+    "version": { "type": "string" },
+    "version_major": { "type": "integer", "minimum": 0 },
+    "version_minor": { "type": "integer", "minimum": 0 },
+    "version_patch": { "type": "integer", "minimum": 0 },
+    "cuda_version": { "type": "string" },
+    "cuda_major": { "type": "integer", "minimum": 0 },
+    "cuda_minor": { "type": "integer", "minimum": 0 },
+    "cuda_patch": { "type": "integer", "minimum": 0 }
+  }
+}
