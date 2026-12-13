@@ -84,14 +84,16 @@ SUBR=$TREE/nvidia/nvidia_subr.c
 STUB=$SYSDIR/tools/fw_stub.awk
 
 # ---- the sets built per arch
-# subdirs_of <arch macro>: the firmware/gsp_* directories built for the arch.
+# subdirs_of <arch macro>: the firmware/* directories built for the arch (from
+# driver 620 two per chip family: gsp_* and ucodes_*). arm64: the firmware rows
+# of make.sh's module_table, which the build loop, install list and checks share.
 subdirs_of() {
 	case "$1" in
 	__amd64__)
 		make -C "$TREE/firmware" -V SUBDIR 2> "$TMPD/make.err" | tr ' ' '\n' | sed '/^$/d' | sort
 		;;
 	__aarch64__)
-		grep -o 'firmware/gsp_[a-z0-9]*' "$repo/scripts/build-firmware.sh" | sed 's|firmware/||' | sort -u
+		grep -oE '"firmware[a-z-]*\|firmware/[a-z0-9_]+/' "${MAKESH:-$repo/scripts/make.sh}" | sed 's|.*\|firmware/||; s|/$||' | sort -u
 		;;
 	esac
 }
@@ -179,10 +181,11 @@ else
 		plant_region "the ga10x name without its _fw suffix (the file name, not the module name)" 's/nvidia_gsp_ga10x_fw_fw/nvidia_gsp_ga10x_fw/'
 		plant_region "tu10x on every arch (arm64 does not build it)" '/^#if defined(__amd64__)$/d;/^#endif$/d'
 		plant_region "the amd64 tu10x dependency dropped" '/MODULE_DEPEND(nvidia, nvidia_gsp_tu10x_fw_fw/d'
-		# the build side of the arm64 set: a build-firmware.sh that builds tu10x too
-		sed 's|firmware/gsp_ga10x|firmware/gsp_ga10x firmware/gsp_tu10x|' "$repo/scripts/build-firmware.sh" > "$TMPD/build-firmware.plant"
-		_n=$(grep -o 'firmware/gsp_[a-z0-9]*' "$TMPD/build-firmware.plant" | sed 's|firmware/||' | sort -u | tr '\n' ' ')
-		[ "$_n" = "gsp_ga10x gsp_tu10x " ] && ok "plant: a build-firmware.sh that builds tu10x changes the derived arm64 set (the dependency set would then differ)" || bad "plant: the derived arm64 set did not change ($_n)"
+		plant_region "the ga10x ucodes dependency dropped (620 needs both images)" '/MODULE_DEPEND(nvidia, nvidia_ucodes_ga10x_fw_fw/d'
+		# the build side of the arm64 set: a module table that builds tu10x too
+		sed 's#"firmware|firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko"#"firmware|firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko" "firmware-tu|firmware/gsp_tu10x/nvidia_gsp_tu10x_fw.ko"#' "$repo/scripts/make.sh" > "$TMPD/make.plant"
+		_n=$(MAKESH=$TMPD/make.plant subdirs_of __aarch64__ | tr '\n' ' ')
+		[ "$_n" = "gsp_ga10x gsp_tu10x ucodes_ga10x " ] && ok "plant: a module table that builds tu10x changes the derived arm64 set (the dependency set would then differ)" || bad "plant: the derived arm64 set did not change ($_n)"
 	fi
 	# a tooling failure must not read as a pass: fw_stub.awk replaced by one that fails
 	printf 'BEGIN { exit 1 }\n' > "$TMPD/stub.fail.awk"
@@ -207,8 +210,8 @@ elif [ ! -s "$TMPD/imgs.__amd64__" ] || [ ! -s "$TMPD/imgs.__aarch64__" ]; then
 	need_source "(b) the registered image sets are unavailable (see (a))"
 else
 	"$TMPD/fw_names" | sort -u > "$TMPD/requested"
-	EXCL_ARM64=nvidia_gsp_tu10x_fw	# TU10X, TU11X and GA100 families: no module is built for them on arm64
-	grep -vx "$EXCL_ARM64" "$TMPD/requested" > "$TMPD/requested.arm64"
+	EXCL_ARM64='nvidia_gsp_tu10x_fw|nvidia_ucodes_tu10x_fw'	# TU10X, TU11X and GA100 families: no module is built for them on arm64
+	grep -vxE "$EXCL_ARM64" "$TMPD/requested" > "$TMPD/requested.arm64"
 	if [ -s "$TMPD/requested" ] && cmp -s "$TMPD/requested" "$TMPD/imgs.__amd64__"; then
 		ok "amd64: the driver requests exactly the registered images: $(tr '\n' ' ' < "$TMPD/requested")"
 	else

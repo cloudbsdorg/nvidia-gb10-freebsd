@@ -38,9 +38,9 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 TREE=${1:-$WORK/build/tree}
-TOPDIR=NVIDIA-FreeBSD-x86_64-595.112.13
+TOPDIR=NVIDIA-FreeBSD-x86_64-620.85.02
 TARBALL=$WORK/sources/$TOPDIR.tar.xz
-OGKM=$WORK/sources/open-gpu-kernel-modules-595.112.13
+OGKM=$WORK/sources/open-gpu-kernel-modules-620.85.02
 export TMPDIR=${TEST_TMPDIR:-$WORK/tmp}
 mkdir -p "$TMPDIR"
 T=$(mktemp -d "$TMPDIR/dma-window-test.XXXXXXXX") || exit 1

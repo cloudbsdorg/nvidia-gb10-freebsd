@@ -51,18 +51,21 @@
  * NV_MEMORY_* constants from the driver tarball's
  * common/inc/os/nv_memory_type.h (MIT), repeated here so the header stays
  * standalone (and testable in userland) instead of including driver or
- * kernel headers.
+ * kernel headers.  Driver 620 defines only the first three; DEFAULT (6 up
+ * to 595) is kept so an older caller's value still maps, and 620 never
+ * passes it.
  */
 #define	GB10_CACHING_CACHED		0u	/* NV_MEMORY_CACHED */
 #define	GB10_CACHING_UNCACHED		1u	/* NV_MEMORY_UNCACHED */
 #define	GB10_CACHING_WRITECOMBINED	2u	/* NV_MEMORY_WRITECOMBINED */
-#define	GB10_CACHING_DEFAULT		6u	/* NV_MEMORY_DEFAULT */
+#define	GB10_CACHING_DEFAULT		6u	/* NV_MEMORY_DEFAULT, up to 595 */
 
 /*
  * The attribute classes an arm64 mapping may get.  INVALID is returned for
  * any caching class a policy does not know (including NV_MEMORY_WRITEBACK 5
- * and NV_MEMORY_UNCACHED_WEAK 7, which os_map_kernel_space() rejects today
- * and which are system-RAM concepts); the caller must then fail the mapping
+ * and NV_MEMORY_UNCACHED_WEAK 7 of drivers up to 595, which
+ * os_map_kernel_space() rejected and which are system-RAM concepts; 620
+ * no longer defines them); the caller must then fail the mapping
  * instead of guessing an attribute.
  */
 enum gb10_memattr {
@@ -152,8 +155,8 @@ gb10_bar_memattr(unsigned caching_class, int altra)
  * to match and pv_memattr outlives the mapping, so Device-nGnRE (or a
  * mismatched Normal alias) on RAM makes every later unaligned kernel access
  * to that page fault - the Track #1908 hazard.  Any class
- * os_map_kernel_space() rejects on x86 (NV_MEMORY_WRITEBACK 5,
- * NV_MEMORY_UNCACHED_WEAK 7, ...) is INVALID so the caller fails the
+ * os_map_kernel_space() rejects on x86 (up to 595 NV_MEMORY_WRITEBACK 5,
+ * NV_MEMORY_UNCACHED_WEAK 7, ...; 620 defines only 0-2) is INVALID so the caller fails the
  * mapping as it does today.
  *
  *   request         attribute

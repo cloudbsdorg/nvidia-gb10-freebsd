@@ -10,6 +10,7 @@
 /boot/modules/nvidia_gsp_ga10x_fw.ko 555 root:wheel
 /boot/modules/nvidia_linux.ko 555 root:wheel
 /boot/modules/nvidia_modeset_linux.ko 555 root:wheel
+/boot/modules/nvidia_ucodes_ga10x_fw.ko 555 root:wheel
 /usr/local/etc/devd/nvidia_gb10.conf 444 root:wheel
 /usr/local/etc/rc.d/nvidia_linux 555 root:wheel
 /usr/local/include/nvrm/nvrm.h 444 root:wheel

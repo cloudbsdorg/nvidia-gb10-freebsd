@@ -14,7 +14,7 @@
 #include "t.h"
 
 static const char banner[] =
-    "NVIDIA UNIX Open Kernel Module for aarch64  595.112.13  Release Build  "
+    "NVIDIA UNIX Open Kernel Module for aarch64  620.85.02  Release Build  "
     "(cloudbsd@build)  Sun Nov 22 06:36:44 UTC 2026";
 
 static void
@@ -69,21 +69,21 @@ test_decimal_and_round_trips(void)
 	nvrm_version v, built, parsed;
 	char buf[NVRM_VERSION_STRING_MAX + 1];
 
-	check_round_trip("595.112.13", 10);
-	CHECK_EQ(nvrm_version_parse("595.112.13", 10, &v), 0);
+	check_round_trip("620.85.02", 10);
+	CHECK_EQ(nvrm_version_parse("620.85.02", 10, &v), 0);
 	CHECK(v.available);
 	CHECK(v.reason == NULL);
 	CHECK_EQ(v.nparts, 3);
-	CHECK_EQ(v.parts[0], 595);
-	CHECK_EQ(v.parts[1], 112);
-	CHECK_EQ(v.parts[2], 13);
+	CHECK_EQ(v.parts[0], 620);
+	CHECK_EQ(v.parts[1], 85);
+	CHECK_EQ(v.parts[2], 2);
 	CHECK_EQ(v.width[0], 3);
-	CHECK_EQ(v.width[1], 3);
+	CHECK_EQ(v.width[1], 2);
 	CHECK_EQ(v.width[2], 2);
 	CHECK_STR(v.suffix, "");
 
-	check_round_trip("595.112", 10);
-	CHECK_EQ(nvrm_version_parse("595.112", 10, &v), 0);
+	check_round_trip("620.85", 10);
+	CHECK_EQ(nvrm_version_parse("620.85", 10, &v), 0);
 	CHECK_EQ(v.nparts, 2);
 	CHECK_EQ(v.parts[2], 0);	/* the fixed patch slot for a missing part */
 	CHECK_EQ(v.width[2], 0);
@@ -105,15 +105,15 @@ test_decimal_and_round_trips(void)
 	memset(&built, 0, sizeof(built));
 	built.available = 1;
 	built.nparts = 3;
-	built.parts[0] = 595;
-	built.parts[1] = 112;
-	built.parts[2] = 13;
+	built.parts[0] = 620;
+	built.parts[1] = 85;
+	built.parts[2] = 2;
 	built.width[0] = 3;
-	built.width[1] = 3;
+	built.width[1] = 2;
 	built.width[2] = 2;
 	memcpy(built.suffix, "-rc1", sizeof("-rc1"));
 	CHECK_EQ(nvrm_version_format(&built, buf, sizeof(buf)), 0);
-	CHECK_STR(buf, "595.112.13-rc1");
+	CHECK_STR(buf, "620.85.02-rc1");
 	CHECK_EQ(nvrm_version_parse(buf, 10, &parsed), 0);
 	CHECK_EQ(parsed.nparts, built.nparts);
 	CHECK_EQ(parsed.parts[0], built.parts[0]);
@@ -210,11 +210,11 @@ test_banner_find(void)
 
 	CHECK_EQ(nvrm_version_find(banner, &v), 0);
 	CHECK(v.available);
-	CHECK_STR(v.string, "595.112.13");
+	CHECK_STR(v.string, "620.85.02");
 	CHECK_EQ(v.nparts, 3);
-	CHECK_EQ(v.parts[0], 595);
-	CHECK_EQ(v.parts[1], 112);
-	CHECK_EQ(v.parts[2], 13);
+	CHECK_EQ(v.parts[0], 620);
+	CHECK_EQ(v.parts[1], 85);
+	CHECK_EQ(v.parts[2], 2);
 
 	CHECK_EQ(nvrm_version_find("NVIDIA UNIX Open Kernel Module for aarch64 "
 	    "Release Build", &v), -1);
@@ -223,8 +223,8 @@ test_banner_find(void)
 	CHECK_STR(v.reason, "version_unparsed");
 	CHECK_EQ(nvrm_version_find("module 580 release 1.2.3+build5", &v), 0);
 	CHECK_STR(v.string, "1.2.3+build5");
-	CHECK_EQ(nvrm_version_find("module aarch64 595.112", &v), 0);
-	CHECK_STR(v.string, "595.112");
+	CHECK_EQ(nvrm_version_find("module aarch64 620.85", &v), 0);
+	CHECK_STR(v.string, "620.85");
 	CHECK_EQ(v.nparts, 2);
 	CHECK_EQ(nvrm_version_find(NULL, &v), -1);
 	CHECK_EQ(nvrm_version_find("1.2", NULL), -1);
@@ -233,9 +233,9 @@ test_banner_find(void)
 	memset(long_token, '1', sizeof(long_token));
 	memcpy(long_token, "module ", 7);
 	long_token[7 + 256] = ' ';
-	memcpy(long_token + 7 + 256 + 1, "595.112.13", sizeof("595.112.13"));
+	memcpy(long_token + 7 + 256 + 1, "620.85.02", sizeof("620.85.02"));
 	CHECK_EQ(nvrm_version_find(long_token, &v), 0);
-	CHECK_STR(v.string, "595.112.13");
+	CHECK_STR(v.string, "620.85.02");
 
 	strcpy(no_version, "NVIDIA ?? .?? 7 2026");
 	CHECK_EQ(nvrm_version_find(no_version, &v), -1);

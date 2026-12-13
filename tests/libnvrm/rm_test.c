@@ -160,7 +160,7 @@ static void
 test_device_versions(void)
 {
 	static const uint32_t vbios[] = { 0x96, 0x06, 0x1e, 0x00, 0x4a };
-	static const uint32_t gsp[] = { 595, 112, 13 };
+	static const uint32_t gsp[] = { 620, 85, 2 };
 	nvrm_ctx *ctx;
 	char err[300];
 	int rc;
@@ -169,7 +169,7 @@ test_device_versions(void)
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
 	t_check_version_field(info0(ctx), "vbios", "96.06.1e.00.4a", vbios, 5);
-	t_check_version_field(info0(ctx), "gsp_firmware", "595.112.13", gsp, 3);
+	t_check_version_field(info0(ctx), "gsp_firmware", "620.85.02", gsp, 3);
 	CHECK_EQ(K.saw_vbios_revision, 1);
 	CHECK_EQ(K.saw_vbios_oem_revision, 1);
 	CHECK_EQ(K.saw_gsp, 1);
@@ -183,7 +183,7 @@ test_device_versions(void)
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
 	t_check_unavailable_version_field(info0(ctx), "vbios", "", "rm_control_failed");
-	t_check_version_field(info0(ctx), "gsp_firmware", "595.112.13", gsp, 3);
+	t_check_version_field(info0(ctx), "gsp_firmware", "620.85.02", gsp, 3);
 	nvrm_close(ctx);
 
 	/* The second BIOS request can fail after the revision succeeded. */
@@ -192,7 +192,7 @@ test_device_versions(void)
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
 	t_check_unavailable_version_field(info0(ctx), "vbios", "", "rm_control_failed");
-	t_check_version_field(info0(ctx), "gsp_firmware", "595.112.13", gsp, 3);
+	t_check_version_field(info0(ctx), "gsp_firmware", "620.85.02", gsp, 3);
 	CHECK_EQ(K.saw_vbios_revision, 1);
 	CHECK_EQ(K.saw_vbios_oem_revision, 1);
 	nvrm_close(ctx);
@@ -278,47 +278,47 @@ test_versions(void)
 	CHECK_EQ(K.saw_version_query, 1);
 	CHECK_EQ(K.saw_version_probe, 1);
 	CHECK_EQ(K.banner_reads, 1);
-	CHECK_STR(nvrm_rm_running_version(ctx)->value, "595.112.13");
+	CHECK_STR(nvrm_rm_running_version(ctx)->value, "620.85.02");
 	CHECK(strstr(nvrm_rm_running_version(ctx)->value, "NVIDIA") == NULL);
-	t_check_version3(nvrm_driver_version(ctx), "595.112.13", 595, 112, 13, "");
-	t_check_version3(nvrm_rm_api_version(ctx), "595.112.13", 595, 112, 13, "");
+	t_check_version3(nvrm_driver_version(ctx), "620.85.02", 620, 85, 2, "");
+	t_check_version3(nvrm_rm_api_version(ctx), "620.85.02", 620, 85, 2, "");
 	CHECK_EQ(K.bad, 0);
 	nvrm_close(ctx);
 
 	/* Matching integer sysctls corroborate the parsed source string. */
 	reset_kernel();
 	K.version_parts = 1;
-	K.version_string = "595.112.13-rc1";
+	K.version_string = "620.85.02-rc1";
 	K.version_suffix = "-rc1";
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
-	t_check_version3(nvrm_driver_version(ctx), "595.112.13-rc1", 595, 112, 13,
+	t_check_version3(nvrm_driver_version(ctx), "620.85.02-rc1", 620, 85, 2,
 	    "-rc1");
-	CHECK_STR(nvrm_rm_running_version(ctx)->value, "595.112.13-rc1");
+	CHECK_STR(nvrm_rm_running_version(ctx)->value, "620.85.02-rc1");
 	CHECK_EQ(K.bad, 0);
 	nvrm_close(ctx);
 
 	/* An absent numeric part reads 0; the original two-part string remains. */
 	reset_kernel();
 	K.version_parts = 1;
-	K.version_string = "595.112";
+	K.version_string = "620.85";
 	K.version_patch = 0;
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
 	{
-		const uint32_t parts[] = { 595, 112 };
+		const uint32_t parts[] = { 620, 85 };
 
-		t_check_version(nvrm_driver_version(ctx), "595.112", parts, 2, "");
+		t_check_version(nvrm_driver_version(ctx), "620.85", parts, 2, "");
 	}
-	CHECK_STR(nvrm_rm_running_version(ctx)->value, "595.112");
+	CHECK_STR(nvrm_rm_running_version(ctx)->value, "620.85");
 	CHECK_EQ(K.bad, 0);
 	nvrm_close(ctx);
 
 	/* Integer or suffix disagreement has its own consistency reason. */
-	check_sysctl_mismatch("595.112.13", 594, 112, 13, "");
-	check_sysctl_mismatch("595.112.13", 595, 111, 13, "");
-	check_sysctl_mismatch("595.112.13", 595, 112, 12, "");
-	check_sysctl_mismatch("595.112.13-rc1", 595, 112, 13, "-other");
+	check_sysctl_mismatch("620.85.02", 619, 85, 2, "");
+	check_sysctl_mismatch("620.85.02", 620, 84, 2, "");
+	check_sysctl_mismatch("620.85.02", 620, 85, 1, "");
+	check_sysctl_mismatch("620.85.02-rc1", 620, 85, 2, "-other");
 
 	reset_kernel();
 	K.version_parts = 1;
@@ -378,11 +378,11 @@ test_banner_lengths(void)
 	memset(banner, 'x', sizeof(banner) - 1);
 	banner[sizeof(banner) - 1] = '\0';
 	memcpy(banner, "NVIDIA ", sizeof("NVIDIA ") - 1);
-	memcpy(banner + 580, " 595.112.13 ", sizeof(" 595.112.13 ") - 1);
+	memcpy(banner + 580, " 620.85.02 ", sizeof(" 620.85.02 ") - 1);
 	K.banner = banner;
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
-	t_check_version3(nvrm_driver_version(ctx), "595.112.13", 595, 112, 13,
+	t_check_version3(nvrm_driver_version(ctx), "620.85.02", 620, 85, 2,
 	    "");
 	CHECK_EQ(K.saw_version_probe, 1);
 	CHECK_EQ(K.banner_reads, 1);
@@ -433,11 +433,11 @@ test_rm_api_versions(void)
 	int rc;
 
 	reset_kernel();
-	K.rm_api_version = "595.112.13+rm-query";
+	K.rm_api_version = "620.85.02+rm-query";
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
-	t_check_version3(nvrm_rm_api_version(ctx), "595.112.13+rm-query", 595, 112,
-	    13, "+rm-query");
+	t_check_version3(nvrm_rm_api_version(ctx), "620.85.02+rm-query", 620, 85,
+	    2, "+rm-query");
 	nvrm_close(ctx);
 
 	reset_kernel();

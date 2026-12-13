@@ -1,17 +1,18 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -10,6 +10,7 @@
- 
+@@ -11,6 +11,7 @@
  #include <sys/types.h>
  #include <sys/param.h>
+ #include <sys/systm.h>
 +#include <sys/bus.h>
  #include <sys/module.h>
  #include <sys/errno.h>
  #include <sys/kernel.h>
-@@ -38,6 +39,14 @@
- #include "nv-kthread-q.h"
- #include "nv_version_sysctl.h"
+@@ -42,6 +43,14 @@
  
+ #include "nv-retpoline.h"
+ #include "nv-rethunk.h"
++
 +#include "nvmisc.h"
 +#define NV_KERNEL_INTERFACE_LAYER
 +#define NVRM
@@ -19,11 +20,10 @@
 +#include "nv-freebsd.h"
 +#undef NVRM
 +#undef NV_KERNEL_INTERFACE_LAYER
-+
- #include "nv-retpoline.h"
  
  /*
-@@ -807,9 +816,61 @@ void nvkms_close_gpu(NvU32 gpuId, NvBool reset_aware)
+  * This option decides if nvidia-modeset.ko will be built with support
+@@ -831,9 +840,61 @@ void nvkms_close_gpu(NvU32 gpuId, NvBool reset_aware)
      __rm_ops.free_stack(stack);
  }
  

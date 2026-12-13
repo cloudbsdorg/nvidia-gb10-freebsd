@@ -1,9 +1,10 @@
 --- nvidia-drm/nvidia-drm-fb.c.orig
 +++ nvidia-drm/nvidia-drm-fb.c
-@@ -160,6 +160,40 @@ static int nv_drm_framebuffer_init(struct drm_device *dev,
+@@ -159,6 +159,40 @@ static int nv_drm_framebuffer_init(struct drm_device *
+         struct drm_gem_object *gem = fb->obj[i];
          if (gem != NULL) {
              nv_gem = to_nv_gem_object(gem);
- 
++
 +            /*
 +             * A plane without an NVKMS memory handle cannot be described
 +             * to NVKMS and cannot be scanned out.  The KAPI's isVidmem()
@@ -37,7 +38,6 @@
 +                    i);
 +                goto fail;
 +            }
-+
+ 
              params.planes[i].memory = nv_gem->pMemory;
              params.planes[i].offset = fb->offsets[i];
-             params.planes[i].pitch = fb->pitches[i];

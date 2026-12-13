@@ -105,7 +105,7 @@ need the same decision (section 9).
 | Mesa | **26.3.1** (2026-11-18), the newest release on archive.mesa3d.org when checked live on 2026-11-22 | SHA256 `4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961`, the same as in the release notes |
 | libnvrm S1 | origin/main `7e28d7b` | `lib/libnvrm/include/nvrm/nvrm.h` |
 | libnvrm S2 | merged to main: PR #11, merge commit `4a745c7` (#2419) | `lib/libnvrm/include/nvrm/nvrm.h` at `4a745c7` has SHA256 `85cb8807ecda8a815fd3593f324baa05646f6e1cf264fefe815eeaa6c0a1152f`. The S2 rows of section 3 were checked against it: the client calls are `nvrm_client_open` and `nvrm_client_close` (named `nvrm_device_open` and `nvrm_device_close` in the earlier working tree); every other call the op map names is unchanged, and the gaps for #2439 (PTE kind, fixed or second CPU mapping, `nvrm_mem_info.handle`, unmap by VA range) are still gaps |
-| RM headers | open-gpu-kernel-modules `595.112.13` (MIT) | the `ogkm_tag` line of the repository root `SOURCES` |
+| RM headers | open-gpu-kernel-modules `620.85.02` (MIT) | the `ogkm_tag` line of the repository root `SOURCES` |
 | Class and method headers for push buffers | Mesa `src/nouveau/headers/nvidia/classes/` (MIT, from open-gpu-doc) | see section 5 for the trimmed `clc96f.h` |
 
 Sources read: Mesa `src/nouveau/vulkan/nvkmd/nvkmd.{h,c}`, the NVK callers

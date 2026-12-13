@@ -1,6 +1,6 @@
 --- nvidia/Makefile.orig
 +++ nvidia/Makefile
-@@ -90,6 +90,12 @@ EXPORT_SYMS+=	nvUvmInterfaceSessionCreate nvUvmInterfaceSessionDestroy \
+@@ -90,6 +90,12 @@ EXPORT_SYMS+=	nvUvmInterfaceSessionCreate nvUvmInterfa
  		nvUvmInterfaceReportFatalError
  .endif
  

@@ -1,9 +1,10 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1399,6 +1399,58 @@ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dma_bits, CTLFLAG_RWTUN,
+@@ -1320,6 +1320,58 @@ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dma_bits, CTLFLA
+ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dma_bits, CTLFLAG_RWTUN,
      &nv_gb10_dma_bits, 0,
      "GB10 diagnostic: cap RM system memory below 2^bits (0 = off)");
- 
++
 +/*
 + * GB10: without video memory every CUDA buffer is system memory, asked for
 + * as single 4 KiB pages: 16 million of them for a 60 GiB model.  Giving
@@ -55,11 +56,10 @@
 +    NV_KMEM_FREE(address, unit);
 +    malloc_type_freed(M_NVIDIA, unit);
 +}
-+
+ 
  /*
   * GB10: the RM passes the page size it will map an allocation with on the
-  * GPU (memdescGetAdjustedPageSize(), e.g. 64 KiB for the Vulkan driver's
-@@ -1565,8 +1617,15 @@ static NvS32 nv_alloc_system_pages(
+@@ -1487,8 +1539,15 @@ static NvS32 nv_alloc_system_pages(
      vm_size_t unit = nv_alloc_unit(page_size);
      uint32_t ppu = unit / PAGE_SIZE;    /* pages per unit */
      uint32_t j;
@@ -75,7 +75,7 @@
  
      at = malloc(sizeof(nvidia_alloc_t), M_NVIDIA, (M_WAITOK | M_ZERO));
      if (!at)
-@@ -1591,8 +1650,22 @@ static NvS32 nv_alloc_system_pages(
+@@ -1513,8 +1572,22 @@ static NvS32 nv_alloc_system_pages(
       * described.  The first page of each unit owns the unit.
       */
      for (i = 0; i < count; i += ppu) {
@@ -100,7 +100,7 @@
          if (!address) {
              status = ENOMEM;
              goto failed;
-@@ -1647,8 +1720,7 @@ failed:
+@@ -1569,8 +1642,7 @@ failed:
      for (i = 0; i < count; i += ppu) {
          if (at->pte_array[i].virtual_address == 0)
              break;
@@ -110,7 +110,7 @@
      }
  
      free(at->pte_array, M_NVIDIA);
-@@ -1673,10 +1745,8 @@ static NvS32 nv_free_system_pages(
+@@ -1595,10 +1667,8 @@ static NvS32 nv_free_system_pages(
      if (at->attr != VM_MEMATTR_WRITE_BACK)
          flush_cpu_cache();
  

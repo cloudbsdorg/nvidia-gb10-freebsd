@@ -1,6 +1,6 @@
 --- nvidia/Makefile.orig
 +++ nvidia/Makefile
-@@ -101,6 +101,19 @@ include ../common/optional-cflags.mk
+@@ -101,6 +101,19 @@ NO_OBJ=		true
  OBJS+=		${RMOBJ}
  NO_OBJ=		true
  

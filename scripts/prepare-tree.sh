@@ -23,7 +23,7 @@
 # stderr as "prepare-tree: test hook <NAME> in use".
 #
 # The source tarball is
-# ${GB10_WORK}/sources/NVIDIA-FreeBSD-x86_64-595.112.13.tar.xz (fetched and
+# ${GB10_WORK}/sources/NVIDIA-FreeBSD-x86_64-620.85.02.tar.xz (fetched and
 # checksum-verified by scripts/fetch-sources.sh); this script re-verifies its
 # sha256 against SOURCES before extracting, and exits 1 on a mismatch without
 # touching TREE. Only <topdir>/src/ and <topdir>/firmware/ are extracted:
@@ -68,7 +68,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
-TOPDIR=NVIDIA-FreeBSD-x86_64-595.112.13
+TOPDIR=NVIDIA-FreeBSD-x86_64-620.85.02
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 TARBALL=$WORK/sources/$TOPDIR.tar.xz
 
@@ -168,7 +168,7 @@ apply_patches() {
 # Time:  O(F) copy and sha256 runs for F added files.
 # Space: O(F) manifest lines.
 copy_repo_src() {
-	_ogkm=$WORK/sources/open-gpu-kernel-modules-595.112.13
+	_ogkm=$WORK/sources/open-gpu-kernel-modules-620.85.02
 	mkdir -p "$TREE/nvidia"
 	for _f in src/gb10-memattr/gb10_memattr.h \
 	    src/gb10-uvm/nv-uvm-interface.h src/gb10-uvm/nv-uvm-interface.c \

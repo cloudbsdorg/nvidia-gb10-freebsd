@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm.c.orig
 +++ nvidia-drm/nvidia-drm.c
-@@ -28,7 +28,7 @@
+@@ -28,7 +28,7 @@ static struct NvKmsKapiFunctionsTable nvKmsFuncsTable 
  #include "nvidia-drm-drv.h"
  
  static struct NvKmsKapiFunctionsTable nvKmsFuncsTable = {

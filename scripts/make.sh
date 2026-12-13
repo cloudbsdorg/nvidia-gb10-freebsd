@@ -1012,6 +1012,7 @@ step() {
 # list and the checks all read this one table.
 module_table() {
 	printf '%s\n' "firmware|firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko" \
+	    "firmware-ucodes|firmware/ucodes_ga10x/nvidia_ucodes_ga10x_fw.ko" \
 	    "nvidia|nvidia/nvidia.ko" "nvidia-modeset|nvidia-modeset/nvidia-modeset.ko" \
 	    "nvidia-drm|nvidia-drm/nvidia-drm.ko" "nvidia-linux|nvidia-linux/nvidia_linux.ko" \
 	    "nvidia-modeset-linux|nvidia-modeset-linux/nvidia_modeset_linux.ko"
@@ -1049,6 +1050,9 @@ do_build() {
 		case $_label in
 		firmware)
 			step firmware sh "$repo/scripts/build-firmware.sh"
+			;;
+		firmware-ucodes)
+			step firmware-ucodes env FW=ucodes_ga10x sh "$repo/scripts/build-firmware.sh"
 			;;
 		nvidia)
 			step rmcore sh "$repo/scripts/build-rmcore.sh"

@@ -13,7 +13,7 @@
 #
 # Environment:
 #   GB10_WORK  work root (default <repo>/work). It holds:
-#                linuxroot/nv/     NVIDIA user libraries (595.112.13), the
+#                linuxroot/nv/     NVIDIA user libraries (620.85.02), the
 #                                  Vulkan ICD file nvidia_icd.json and the
 #                                  EGL vendor file 10_nvidia.json
 #                linuxroot/rl9/   Rocky 9: Vulkan loader 1.4, vulkaninfo,

@@ -1,9 +1,10 @@
 --- src/nvidia-modeset/kapi/src/nvkms-kapi.c.orig
 +++ src/nvidia-modeset/kapi/src/nvkms-kapi.c
-@@ -2026,6 +2026,85 @@ GetSystemMemoryHandleFromDmaBuf(struct NvKmsKapiDevice *device,
+@@ -2037,7 +2037,86 @@ GetSystemMemoryHandleFromDmaBuf(struct NvKmsKapiDevice
+     return GetSystemMemoryHandleFromDmaBufSgtHelper(
          device, NVOS32_DESCRIPTOR_TYPE_OS_DMA_BUF_PTR, dmaBuf, limit);
  }
- 
++
 +/*
 + * CloudBSD (Track #2228): the page-array import.  The RM owns the array
 + * from the moment osCreateMemFromOsDescriptor() succeeded: it clears the
@@ -35,7 +36,7 @@
 +    }
 +
 +    memory = AllocMemoryObjectAndHandle(device, &hRmHandle);
-+
+ 
 +    if (!memory) {
 +        return NULL;
 +    }
@@ -86,10 +87,12 @@
  static NvBool RmGc6BlockerRefCntAction(const struct NvKmsKapiDevice *device,
                                         NvU32 action)
  {
-@@ -3995,6 +4074,39 @@ static void FramebufferConsoleDisabled
-     }
+@@ -4173,8 +4252,41 @@ done:
+ done:
+     nvKmsKapiFree(pCallback);
  }
- 
++
++
 +static NvBool SetConsoleOwner(
 +    struct NvKmsKapiDevice *device,
 +    void (*yield)(void *arg),
@@ -105,12 +108,12 @@
 +                           "NVKMS device handle");
 +        return NV_FALSE;
 +    }
-+
+ 
 +    params.request.deviceHandle = device->hKmsDevice;
 +    params.request.yield = yield;
 +    params.request.reclaim = reclaim;
 +    params.request.arg = arg;
-+
+ 
 +    status = nvkms_ioctl_from_kapi(device->pKmsOpen,
 +                                   NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER,
 +                                   &params, sizeof(params));
@@ -126,7 +129,7 @@
  NvBool nvKmsKapiGetFunctionsTableInternal
  (
      struct NvKmsKapiFunctionsTable *funcsTable
-@@ -4004,8 +4116,14 @@ NvBool nvKmsKapiGetFunctionsTableInternal
+@@ -4184,8 +4296,14 @@ NvBool nvKmsKapiGetFunctionsTableInternal
          return NV_FALSE;
      }
  
@@ -143,7 +146,7 @@
          return NV_FALSE;
      }
  
-@@ -4042,6 +4160,8 @@ NvBool nvKmsKapiGetFunctionsTableInternal
+@@ -4222,6 +4340,8 @@ NvBool nvKmsKapiGetFunctionsTableInternal
      funcsTable->getSystemMemoryHandleFromSgt = GetSystemMemoryHandleFromSgt;
      funcsTable->getSystemMemoryHandleFromDmaBuf =
          GetSystemMemoryHandleFromDmaBuf;
@@ -152,10 +155,10 @@
  
      funcsTable->mapMemory   = MapMemory;
      funcsTable->unmapMemory = UnmapMemory;
-@@ -4080,6 +4200,7 @@ NvBool nvKmsKapiGetFunctionsTableInternal
-     funcsTable->signalDisplaySemaphore = nvKmsKapiSignalDisplaySemaphore;
-     funcsTable->cancelDisplaySemaphore = nvKmsKapiCancelDisplaySemaphore;
-     funcsTable->checkLutNotifier = CheckLutNotifier;
+@@ -4263,6 +4383,7 @@ NvBool nvKmsKapiGetFunctionsTableInternal
+ 
+     funcsTable->registerVblankIntrCallback = RegisterVblankIntrCallback;
+     funcsTable->unregisterVblankIntrCallback = UnregisterVblankIntrCallback;
 +    funcsTable->setConsoleOwner = SetConsoleOwner;
  
      return NV_TRUE;

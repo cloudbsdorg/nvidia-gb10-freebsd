@@ -1,6 +1,6 @@
 --- nvidia-modeset/Makefile.orig
 +++ nvidia-modeset/Makefile
-@@ -42,6 +42,11 @@ CFLAGS += -DNV_VERSION_STRING=\"595.112.13\"
+@@ -42,6 +42,11 @@ CFLAGS += -DNV_SPECTRE_V2=$(SPECTRE_V2_RETPOLINE)
  SPECTRE_V2_RETPOLINE ?= 1
  CFLAGS += -DNV_SPECTRE_V2=$(SPECTRE_V2_RETPOLINE)
  

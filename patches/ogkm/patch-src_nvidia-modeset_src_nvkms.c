@@ -1,9 +1,11 @@
 --- src/nvidia-modeset/src/nvkms.c.orig
 +++ src/nvidia-modeset/src/nvkms.c
-@@ -920,6 +920,26 @@ static void AssignFullNvKmsModesetPermissions(
+@@ -785,6 +785,26 @@ static void AssignFullNvKmsModesetPermissions(
+     for (apiHead = 0; apiHead < pDevEvo->numApiHeads; apiHead++) {
+         pPermissions->head[apiHead].dpyIdList = nvAllDpyIdList();
      }
- }
- 
++}
++
 +static void RevokePermissionsInternal(
 +    const NvU32 typeBitmask,
 +    NVDevEvoRec *pDevEvo,
@@ -22,12 +24,10 @@
 +                              NVBIT(NV_KMS_PERMISSIONS_TYPE_MODESET) |
 +                              NVBIT(NV_KMS_PERMISSIONS_TYPE_SUB_OWNER),
 +                              pDevEvo, pOpenDevExclude);
-+}
-+
+ }
+ 
  static void AssignFullNvKmsPermissions(
-     struct NvKmsPerOpenDev *pOpenDev
- )
-@@ -945,7 +965,13 @@ static NvBool GrabModesetOwnership(struct NvKmsPerOpenDev *pOpenDev)
+@@ -812,7 +832,13 @@ static NvBool GrabModesetOwnership(struct NvKmsPerOpen
      }
  
      if (pDevEvo->modesetOwner != NULL) {
@@ -42,10 +42,13 @@
      }
  
      /*
-@@ -1080,6 +1106,24 @@ static void RevokePermissionsInternal(
-     }
- }
- 
+@@ -944,6 +970,24 @@ static void RevokePermissionsInternal(
+                              sizeof(pOpenDev->modesetPermissions));
+             }
+         }
++    }
++}
++
 +static void RestoreConsole(NVDevEvoPtr pDevEvo);
 +
 +static void
@@ -61,23 +64,20 @@
 +        RestoreConsole(pDevEvo);
 +    } else {
 +        pDevEvo->handleConsoleHotplugs = FALSE;
-+    }
-+}
-+
- static void RestoreConsole(NVDevEvoPtr pDevEvo)
- {
-     // Try to issue a modeset and flip to the framebuffer console surface.
-@@ -1122,17 +1166,16 @@ static NvBool ReleaseModesetOwnership(struct NvKmsPerOpenDev *pOpenDev)
+     }
+ }
+ 
+@@ -989,17 +1033,16 @@ static NvBool ReleaseModesetOwnership(struct NvKmsPerO
          return FALSE;
      }
  
 -    FreeSwapGroups(pOpenDev);
-+    CbsdDropModesetOwner(pOpenDev, NULL /* pOpenDevExclude */);
- 
+-
 -    pDevEvo->modesetOwner = NULL;
 -    pDevEvo->modesetOwnerOrSubOwnerChanged = TRUE;
 -    pDevEvo->handleConsoleHotplugs = TRUE;
--
++    CbsdDropModesetOwner(pOpenDev, NULL /* pOpenDevExclude */);
+ 
 -    RestoreConsole(pDevEvo);
 -    RevokePermissionsInternal(NVBIT(NV_KMS_PERMISSIONS_TYPE_FLIPPING) |
 -                              NVBIT(NV_KMS_PERMISSIONS_TYPE_MODESET) |
@@ -94,7 +94,7 @@
      return TRUE;
  }
  
-@@ -1588,6 +1631,10 @@ static void DisableRemainingVblankSemControls(
+@@ -1555,6 +1598,10 @@ static void FreeDeviceReference(struct NvKmsPerOpen *p
  static void FreeDeviceReference(struct NvKmsPerOpen *pOpen,
                                  struct NvKmsPerOpenDev *pOpenDev)
  {
@@ -105,10 +105,11 @@
      /* Disable all client-owned vblank sync objects that still exist. */
      DisableRemainingVblankSyncObjects(pOpen, pOpenDev);
  
-@@ -4906,6 +4953,51 @@ static NvBool AccelVblankSemControls(
+@@ -4757,7 +4804,52 @@ static NvBool AccelVblankSemControls(
+ 
      return TRUE;
  }
- 
++
 +static NvBool CbsdSetConsoleOwner(
 +    struct NvKmsPerOpen *pOpen,
 +    void *pParamsVoid)
@@ -125,7 +126,7 @@
 +    if (pOpen->clientType != NVKMS_CLIENT_KERNEL_SPACE) {
 +        return FALSE;
 +    }
-+
+ 
 +    if ((pParams->request.yield == NULL) !=
 +        (pParams->request.reclaim == NULL)) {
 +        return FALSE;
@@ -157,15 +158,15 @@
  static NvBool FramebufferConsoleDisabled(
      struct NvKmsPerOpen *pOpen,
      void *pParamsVoid)
-@@ -5056,6 +5148,7 @@ NvBool nvKmsIoctl(
-         ENTRY(NVKMS_IOCTL_DISABLE_VBLANK_SEM_CONTROL, DisableVblankSemControl),
-         ENTRY(NVKMS_IOCTL_ACCEL_VBLANK_SEM_CONTROLS, AccelVblankSemControls),
+@@ -4994,6 +5086,7 @@ NvBool nvKmsIoctl(
          ENTRY(NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED, FramebufferConsoleDisabled),
+         ENTRY(NVKMS_IOCTL_REGISTER_VBLANK_INTR_CALLBACK, RegisterVblankIntrCallback),
+         ENTRY(NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK, UnregisterVblankIntrCallback),
 +        ENTRY(NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER, CbsdSetConsoleOwner),
      };
  
      struct NvKmsPerOpen *pOpen = pOpenVoid;
-@@ -6336,9 +6429,14 @@ static void ConsoleRestoreTimerFired(void *dataPtr, NvU32 dataU32)
+@@ -6336,9 +6429,14 @@ static void ConsoleRestoreTimerFired(void *dataPtr, Nv
  {
      NVDevEvoPtr pDevEvo = dataPtr;
  
@@ -182,7 +183,7 @@
      }
  }
  
-@@ -6821,7 +6919,11 @@ void nvKmsResume(NvU32 gpuId)
+@@ -6871,7 +6969,11 @@ void nvKmsResume(NvU32 gpuId)
                      // Hardware state was lost, so we need to force a console
                      // restore.
                      pDevEvo->skipConsoleRestore = FALSE;

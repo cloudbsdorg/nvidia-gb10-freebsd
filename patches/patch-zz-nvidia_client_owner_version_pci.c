@@ -1,6 +1,6 @@
 --- nvidia/nvidia_pci.c.orig
 +++ nvidia/nvidia_pci.c
-@@ -365,7 +365,8 @@ DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidia_modevent, 0);
+@@ -371,7 +371,8 @@ DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidi
  #else
  DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidia_devclass, nvidia_modevent, 0);
  #endif

@@ -42,9 +42,9 @@ REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 TREE=${1:-$WORK/build/tree}
 SYSDIR=${SYSDIR:-/usr/src/sys}
-TOPDIR=NVIDIA-FreeBSD-x86_64-595.112.13
+TOPDIR=NVIDIA-FreeBSD-x86_64-620.85.02
 TARBALL=$WORK/sources/$TOPDIR.tar.xz
-OGKM=$WORK/sources/open-gpu-kernel-modules-595.112.13
+OGKM=$WORK/sources/open-gpu-kernel-modules-620.85.02
 HDR=$REPO/src/gb10-uvm/nv-uvm-interface.h
 KO=$TREE/nvidia/nvidia.ko
 SUBR=$TREE/nvidia/nvidia_subr.c
@@ -114,23 +114,24 @@ cat > "$T/layout.c" <<'EOF'
 #include "nv-uvm-interface.h"
 #define SZ(t, n) _Static_assert(sizeof(t) == (n), #t)
 #define OF(t, f, n) _Static_assert(__builtin_offsetof(t, f) == (n), #t "." #f)
-SZ(UvmGpuInfo, 240); OF(UvmGpuInfo, gpuArch, 80); OF(UvmGpuInfo, hostClass, 88);
+SZ(UvmGpuInfo, 288); OF(UvmGpuInfo, gpuArch, 80); OF(UvmGpuInfo, hostClass, 88);
 OF(UvmGpuInfo, ceClass, 92); OF(UvmGpuInfo, accessCntrBufferCount, 132);
 OF(UvmGpuInfo, sysmemLink, 156); OF(UvmGpuInfo, nvlDirectConnectMemoryWindowStart, 232);
+OF(UvmGpuInfo, gpuArchIsZeroFb, 240);
 SZ(UvmGpuCaps, 8); SZ(UvmGpuAddressSpaceInfo, 48); SZ(UvmGpuAllocInfo, 40);
 SZ(UvmGpuFbInfo, 64); SZ(UvmGpuEccInfo, 32); SZ(UvmGpuNvlinkInfo, 32);
 SZ(UvmGpuCopyEngineCaps, 8); SZ(UvmGpuCopyEnginesCaps, 512); SZ(UvmGpuChannelInfo, 120);
 OF(UvmGpuChannelInfo, workSubmissionOffset, 64); OF(UvmGpuChannelInfo, workSubmissionToken, 72);
 SZ(UvmGpuTsgAllocParams, 8); SZ(UvmGpuChannelAllocParams, 12); SZ(UvmGpuMemoryInfo, 56);
-SZ(UvmGpuChannelResourceInfo, 80); SZ(UvmGpuChannelInstanceInfo, 1128);
-OF(UvmGpuChannelInstanceInfo, resourceCount, 1080);
-OF(UvmGpuChannelInstanceInfo, pChramChannelRegister, 1096);
-OF(UvmGpuChannelInstanceInfo, workSubmissionOffset, 1104); OF(UvmGpuChannelInstanceInfo, smcEngineId, 1116);
+SZ(UvmGpuChannelResourceInfo, 80); SZ(UvmGpuChannelInstanceInfo, 1216);
+OF(UvmGpuChannelInstanceInfo, resourceCount, 1160);
+OF(UvmGpuChannelInstanceInfo, pChramChannelRegister, 1176);
+OF(UvmGpuChannelInstanceInfo, workSubmissionOffset, 1184); OF(UvmGpuChannelInstanceInfo, smcEngineId, 1208);
 SZ(UvmGpuChannelResourceBindParams, 16); SZ(UvmGpuExternalMappingInfo, 72);
 SZ(UvmGpuFaultInfo, 184); OF(UvmGpuFaultInfo, nonReplayable, 104);
 OF(UvmGpuFaultInfo, nonReplayable.isr_sp, 128); OF(UvmGpuFaultInfo, nonReplayable.isr_bh_sp, 136);
 OF(UvmGpuFaultInfo, faultBufferHandle, 168);
-SZ(UvmPmaAllocationOptions, 56); SZ(UvmPmaStatistics, 96); SZ(UvmPlatformInfo, 2);
+SZ(UvmPmaAllocationOptions, 56); SZ(UvmPmaStatistics, 96); SZ(UvmPlatformInfo, 5);
 SZ(UvmGpuP2PCapsParams, 72); SZ(UvmGpuAccessCntrInfo, 72); SZ(UvmGpuAccessCntrConfig, 8);
 SZ(nv_uvm_events_t, 56); OF(nv_uvm_events_t, isrTopHalf, 32); OF(nv_uvm_events_t, resumeP2P, 48);
 SZ(nv_uvm_gpu_platform_info_t, 24); OF(nv_uvm_gpu_platform_info_t, dma_addressable_limit, 16);

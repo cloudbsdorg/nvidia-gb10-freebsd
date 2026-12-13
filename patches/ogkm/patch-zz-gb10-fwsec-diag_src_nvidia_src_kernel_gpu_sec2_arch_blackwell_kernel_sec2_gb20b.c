@@ -1,9 +1,11 @@
 --- src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c.orig
 +++ src/nvidia/src/kernel/gpu/sec2/arch/blackwell/kernel_sec2_gb20b.c
-@@ -579,6 +579,51 @@ ksec2WaitForSecureBoot_GB20B
-     return status;
- }
+@@ -550,6 +550,51 @@ ksec2WaitForSecureBoot_GB20B
+     status = gpuTimeoutCondWait(pGpu, _ksec2WaitBootCond_GB20B, NULL, &timeout);
  
+     return status;
++}
++
 +/*
 + * FreeBSD GB10 bring-up diagnostic and probe.  Reports which GSP-FMC archive
 + * (debug- or prod-signed) is selected and the fuse value behind the choice.
@@ -47,12 +49,10 @@
 +                  bDebug ? "debug" : "prod");
 +    }
 +    return bDebug;
-+}
-+
+ }
+ 
  static const BINDATA_ARCHIVE *
- _ksec2GetGspUcodeArchive
- (
-@@ -594,7 +639,7 @@ _ksec2GetGspUcodeArchive
+@@ -567,7 +612,7 @@ _ksec2GetGspUcodeArchive
      {
          NV_PRINTF(LEVEL_NOTICE, "Loading GSP-RM image using SEC2.\n");
  
@@ -61,10 +61,12 @@
          {
              if (pCC != NULL && pCC->getProperty(pCC, PDB_PROP_CONFCOMPUTE_CC_FEATURE_ENABLED))
              {
-@@ -842,6 +887,80 @@ _ksec2CheckGspBootStatus
+@@ -816,6 +861,80 @@ _ksec2CheckGspBootStatus
+ {
+     // On GSP-RM, the kgsp code path will check for GSP boot status
      return NV_OK;
- }
- 
++}
++
 +/*
 + * FreeBSD GB10 bring-up diagnostic.  Print the boot-status scratch registers
 + * that later driver releases (595.x) print when the chain-of-trust command
@@ -137,12 +139,10 @@
 +              pWhen, GPU_REG_RD32(pGpu, 0x008400f4), GPU_REG_RD32(pGpu, 0x00840100),
 +              GPU_REG_RD32(pGpu, 0x00841388), GPU_REG_RD32(pGpu, 0x00840040),
 +              GPU_REG_RD32(pGpu, 0x00840044));
-+}
-+
+ }
+ 
  /*!
-  * @brief Dump debug registers for SEC2
-  *
-@@ -910,6 +1029,7 @@ ksec2DumpDebugState_GB20B
+@@ -886,6 +1005,7 @@ ksec2DumpDebugState_GB20B
      scratchReg = GPU_REG_RD32(pGpu, pEntry->devicePriBase + NV_PBUS_ZB_SW_SCRATCH(28));
      NV_PRINTF(LEVEL_ERROR, "PRI error code = 0x%x\n", scratchReg);
  
@@ -150,10 +150,11 @@
  }
  
  /*!
-@@ -1095,6 +1215,102 @@ ksec2SendBootCommands_GB20B
+@@ -1074,7 +1194,103 @@ ksec2SendBootCommands_GB20B
+     NV_STATUS status = NV_OK;
  
      NV_ASSERT_OR_RETURN(pKernelSec2->pCotPayload != NULL, NV_ERR_INVALID_STATE);
- 
++
 +    {
 +        NvU32 probe = _ksec2Gb10CotProbe(pGpu);
 +
@@ -196,7 +197,7 @@
 +            const BINDATA_ARCHIVE *pProbeArchive = _ksec2GetGspUcodeArchive(pGpu, pKernelSec2);
 +            PBINDATA_STORAGE pProbeImage = (pProbeArchive == NULL) ? NULL :
 +                (PBINDATA_STORAGE)bindataArchiveGetStorage(pProbeArchive, BINDATA_LABEL_UCODE_IMAGE);
-+
+ 
 +            if (pProbeImage != NULL)
 +            {
 +                pKernelSec2->pCotPayload->frtsSysmemSize = bindataGetBufferSize(pProbeImage);

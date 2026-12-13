@@ -292,7 +292,7 @@ The default work root is the `work/` directory of the checkout; `GB10_WORK` over
 
 | Directory | Contents |
 |---|---|
-| `linuxroot/nv/` | NVIDIA's 595.112.13 user libraries, `nvidia_icd.json` (the Vulkan ICD) and `10_nvidia.json` (the EGL vendor file) |
+| `linuxroot/nv/` | NVIDIA's 620.85.02 user libraries, `nvidia_icd.json` (the Vulkan ICD) and `10_nvidia.json` (the EGL vendor file) |
 | `linuxroot/rl9/` | Rocky 9: Vulkan loader, `vulkaninfo`, libglvnd, the X11, xcb and Wayland client libraries, libffi |
 | `linuxroot/noble/` | Ubuntu 24.04: glibc 2.39, libstdc++, libgomp, Vulkan loader 1.3, `vulkaninfo`, X11/glvnd libraries: what the official llama.cpp `ubuntu-vulkan-arm64` build needs (GLIBC_2.38) |
 | `llm/llama-vulkan-arm64/llama-b12531/` | the llama.cpp build |
@@ -366,7 +366,7 @@ scripts/native-llm-bench --gpu nvidia
 
 ## CUDA (Linux libcuda through the Linuxulator; Linux-only, last resort)
 
-NVIDIA's Linux `libcuda.so.1` (595.112.13) runs under the Linuxulator against `nvidia.ko`
+NVIDIA's Linux `libcuda.so.1` (620.85.02) runs under the Linuxulator against `nvidia.ko`
 and the clean-room `nvidia-uvm.ko` (uvm-bsd).
 
 What works today, checked on the RTX 5060 Ti:

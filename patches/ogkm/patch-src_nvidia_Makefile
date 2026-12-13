@@ -1,6 +1,6 @@
 --- src/nvidia/Makefile.orig
 +++ src/nvidia/Makefile
-@@ -219,7 +219,6 @@ $(NV_KERNEL_O): $(OBJS) $(EXPORTS_LINK_COMMAND) $(LINKER_SCRIPT)
+@@ -240,7 +240,6 @@ $(NV_KERNEL_O): $(OBJS) $(EXPORTS_LINK_COMMAND) $(LINK
  	$(call quiet_cmd,OBJCOPY) \
  	  --localize-symbol=memset \
  	  --localize-symbol=memcpy \

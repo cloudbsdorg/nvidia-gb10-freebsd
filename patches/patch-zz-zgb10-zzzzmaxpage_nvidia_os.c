@@ -1,6 +1,6 @@
 --- nvidia/nvidia_os.c.orig
 +++ nvidia/nvidia_os.c
-@@ -172,7 +172,24 @@ static void os_io_write_unsupported(void)
+@@ -173,7 +173,24 @@ NvU64 os_page_size     = PAGE_SIZE;
  #endif /* __aarch64__ */
  
  NvU64 os_page_size     = PAGE_SIZE;

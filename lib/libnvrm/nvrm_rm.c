@@ -7,7 +7,7 @@
  * foreign-OS compatibility layer anywhere in this path.
  *
  * Every structure and constant comes from NVIDIA's open-gpu-kernel-modules
- * 595.112.13 (MIT): nvos.h, the class and control headers of
+ * 620.85.02 (MIT): nvos.h, the class and control headers of
  * src/common/sdk/nvidia/inc and the OS-layer ioctl headers of
  * src/nvidia/arch/nvalloc/unix/include.
  *

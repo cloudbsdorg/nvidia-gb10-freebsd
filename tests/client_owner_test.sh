@@ -25,7 +25,7 @@ export PATH LC_ALL
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-/nonexistent-set-GB10_WORK}	# inputs only: scratch never goes there
-OGKM=$WORK/sources/open-gpu-kernel-modules-595.112.13
+OGKM=$WORK/sources/open-gpu-kernel-modules-620.85.02
 mkdir -p "${TMPDIR:-$REPO/tmp}"
 T=$(mktemp -d "${TMPDIR:-$REPO/tmp}/client-owner-test.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT QUIT TERM
@@ -35,7 +35,7 @@ MKPATCH=$REPO/patches/patch-zz-nvidia_client_owner_Makefile
 rc=0
 strict() { [ -n "${REQUIRE_INPUTS:-}" ] || [ -n "${CI:-}" ]; }	# missing inputs fail instead of skipping
 if [ ! -d "$OGKM/src/common/sdk/nvidia/inc" ] && strict; then
-	echo "FAIL missing input: $OGKM (unpack the pinned open-gpu-kernel-modules 595.112.13 checkout there, or set GB10_WORK); nothing was run"
+	echo "FAIL missing input: $OGKM (unpack the pinned open-gpu-kernel-modules 620.85.02 checkout there, or set GB10_WORK); nothing was run"
 	exit 1
 fi
 ok() { echo "ok   $*"; }
@@ -167,7 +167,7 @@ fi
 if grep -q 'holds a mutex' "$HDR"; then bad "header says a mutex holds the table"; else ok "header names the right lock"; fi
 
 # (b2) the patches apply to the pinned sources and leave the hooks in the prepared tree
-if [ -f "$WORK/sources/NVIDIA-FreeBSD-x86_64-595.112.13.tar.xz" ]; then
+if [ -f "$WORK/sources/NVIDIA-FreeBSD-x86_64-620.85.02.tar.xz" ]; then
 	PW=$T/w
 	mkdir -p "$PW/build"
 	ln -s "$WORK/sources" "$PW/sources"
@@ -200,9 +200,9 @@ if [ -f "$WORK/sources/NVIDIA-FreeBSD-x86_64-595.112.13.tar.xz" ]; then
 		cat "$T/prep.out"; bad "prepare-tree failed"
 	fi
 elif strict; then
-	bad "missing $WORK/sources/NVIDIA-FreeBSD-x86_64-595.112.13.tar.xz (set GB10_WORK or place the tarball there)"
+	bad "missing $WORK/sources/NVIDIA-FreeBSD-x86_64-620.85.02.tar.xz (set GB10_WORK or place the tarball there)"
 else
-	echo "skip prepare-tree check: $WORK/sources/NVIDIA-FreeBSD-x86_64-595.112.13.tar.xz not found (set GB10_WORK or place the tarball there)"
+	echo "skip prepare-tree check: $WORK/sources/NVIDIA-FreeBSD-x86_64-620.85.02.tar.xz not found (set GB10_WORK or place the tarball there)"
 fi
 if [ "$rc" = 0 ]; then echo "client_owner_test.sh: all checks passed"; else echo "client_owner_test.sh: FAILED"; fi
 exit $rc

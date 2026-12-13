@@ -1,6 +1,6 @@
 --- nvidia/nvidia_pci.c.orig
 +++ nvidia/nvidia_pci.c
-@@ -368,11 +368,20 @@ DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidia_devclass, nvidia_modeven
+@@ -374,11 +374,20 @@ MODULE_DEPEND(nvidia, mem, 1, 1, 1);
  MODULE_VERSION(nvidia, 1);
  
  MODULE_DEPEND(nvidia, mem, 1, 1, 1);

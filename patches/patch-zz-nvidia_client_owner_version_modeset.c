@@ -1,6 +1,6 @@
 --- nvidia-modeset/nvidia-modeset-freebsd.c.orig
 +++ nvidia-modeset/nvidia-modeset-freebsd.c
-@@ -1525,7 +1525,7 @@ MODULE_VERSION(nvidia_modeset, 3);
+@@ -1561,7 +1561,7 @@ MODULE_DEPEND(nvidia_modeset,               /* module 
  
  MODULE_DEPEND(nvidia_modeset,               /* module name */
                nvidia,                       /* prerequisite module */

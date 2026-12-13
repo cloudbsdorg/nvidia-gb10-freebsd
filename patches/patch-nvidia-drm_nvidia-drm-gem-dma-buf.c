@@ -149,7 +149,7 @@
  static inline
  void __nv_drm_gem_dma_buf_free(struct nv_drm_gem_object *nv_gem)
  {
-@@ -50,6 +192,12 @@ void __nv_drm_gem_dma_buf_free(struct nv_drm_gem_object *nv_gem)
+@@ -50,6 +192,12 @@ void __nv_drm_gem_dma_buf_free(struct nv_drm_gem_objec
  
      drm_prime_gem_destroy(&nv_gem->base, nv_dma_buf->sgt);
  
@@ -162,7 +162,7 @@
      nv_drm_free(nv_dma_buf);
  }
  
-@@ -80,6 +228,16 @@ static int __nv_drm_gem_dma_buf_mmap(struct nv_drm_gem_object *nv_gem,
+@@ -80,6 +228,16 @@ static int __nv_drm_gem_dma_buf_mmap(struct nv_drm_gem
       * through the same linuxkpi bits it seems (probably so it can be used
       * elsewhere), so dma_buf->file really is a native FreeBSD struct file...
       */
@@ -179,7 +179,7 @@
      if (!nv_gem->base.filp->f_op->mmap)
          return -EINVAL;
  
-@@ -126,6 +284,150 @@ static int __nv_drm_gem_dma_buf_mmap(struct nv_drm_gem_object *nv_gem,
+@@ -126,6 +284,150 @@ static int __nv_drm_gem_dma_buf_mmap(struct nv_drm_gem
      return ret;
  }
  
@@ -330,7 +330,7 @@
  const struct nv_drm_gem_object_funcs __nv_gem_dma_buf_ops = {
      .free = __nv_drm_gem_dma_buf_free,
      .create_mmap_offset = __nv_drm_gem_dma_buf_create_mmap_offset,
-@@ -144,11 +446,24 @@ nv_drm_gem_prime_import_sg_table(struct drm_device *dev,
+@@ -144,11 +446,24 @@ nv_drm_gem_prime_import_sg_table(struct drm_device *de
  
      if ((nv_dma_buf =
              nv_drm_calloc(1, sizeof(*nv_dma_buf))) == NULL) {
@@ -358,7 +358,7 @@
  
      pMemory = NULL;
      if (drm_core_check_feature(dev, DRIVER_MODESET)) {
-@@ -157,6 +472,35 @@ nv_drm_gem_prime_import_sg_table(struct drm_device *dev,
+@@ -157,6 +472,35 @@ nv_drm_gem_prime_import_sg_table(struct drm_device *de
                                                    dma_buf->size - 1);
      }
  
@@ -394,7 +394,7 @@
      nv_drm_gem_object_init(nv_dev, &nv_dma_buf->base,
                             &__nv_gem_dma_buf_ops, dma_buf->size, pMemory);
  
-@@ -196,17 +540,46 @@ int nv_drm_gem_export_dmabuf_memory_ioctl(struct drm_device *dev,
+@@ -196,17 +540,46 @@ int nv_drm_gem_export_dmabuf_memory_ioctl(struct drm_d
      }
  
      if (drm_core_check_feature(dev, DRIVER_MODESET)) {
@@ -446,7 +446,7 @@
          }
      }
  
-@@ -220,8 +593,8 @@ int nv_drm_gem_export_dmabuf_memory_ioctl(struct drm_device *dev,
+@@ -220,8 +593,8 @@ int nv_drm_gem_export_dmabuf_memory_ioctl(struct drm_d
      }
  
      if (!nvKms->exportMemory(nv_dev->pDevice,

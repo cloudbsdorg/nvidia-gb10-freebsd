@@ -52,7 +52,7 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 # No $HOME defaults: inputs come from the environment or the repository.
 #   SYSDIR     a FreeBSD src/sys checkout (kernel compile)
-#   GB10_WORK  work root whose sources/ holds open-gpu-kernel-modules-595.112.13
+#   GB10_WORK  work root whose sources/ holds open-gpu-kernel-modules-620.85.02
 #   CI=1 or REQUIRE_INPUTS=yes make a missing input a FAIL (exit 1)
 WORK=${GB10_WORK:-}
 TMPDIR=${TMPDIR:-$REPO/tmp}
@@ -170,7 +170,7 @@ fi
 # ---- 6. NVIDIA's own table --------------------------------------------------
 SKIPS=0
 # pinned to the driver version this contract was written against
-NVH_PIN=${NVIDIA_IOCTL_H:-${WORK:+$WORK/sources/open-gpu-kernel-modules-595.112.13/kernel-open/nvidia-drm/nv_drm_common_ioctl.h}}
+NVH_PIN=${NVIDIA_IOCTL_H:-${WORK:+$WORK/sources/open-gpu-kernel-modules-620.85.02/kernel-open/nvidia-drm/nv_drm_common_ioctl.h}}
 NVHS=
 [ -n "$NVH_PIN" ] && [ -f "$NVH_PIN" ] && NVHS=$NVH_PIN
 if [ -n "$NVHS" ]; then

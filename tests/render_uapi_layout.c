@@ -133,7 +133,7 @@ CHK(vm_bind, 40)
 CHK(exec_push, 16)
 CHK(exec, 40)
 
-/* The existing nvidia-drm ioctl numbers, driver 595.112.13 (0x07 is unused). */
+/* The existing nvidia-drm ioctl numbers, driver 620.85.02 (0x07 is unused). */
 #define	NV_MAX_EXISTING		0x1c
 #define	NV_GROWTH_END		0x3f
 /* nouveau's own driver ioctls end at 0x44 (GEM_INFO); NVR stays clear of them. */

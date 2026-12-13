@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1432,17 +1432,75 @@ static vm_offset_t nv_alloc_dmap_page(vm_paddr_t high_addr, NvBool zero)
+@@ -1354,17 +1354,75 @@ static vm_offset_t nv_alloc_dmap_page(vm_paddr_t high_
      }
      return (vm_offset_t)PHYS_TO_DMAP(VM_PAGE_TO_PHYS(m));
  }
@@ -80,7 +80,7 @@
          malloc_type_freed(M_NVIDIA, unit);
          return;
      }
-@@ -1618,13 +1676,14 @@ static NvS32 nv_alloc_system_pages(
+@@ -1540,13 +1598,14 @@ static NvS32 nv_alloc_system_pages(
      uint32_t ppu = unit / PAGE_SIZE;    /* pages per unit */
      uint32_t j;
  #if defined(__aarch64__)
@@ -98,7 +98,7 @@
  #endif
  
      at = malloc(sizeof(nvidia_alloc_t), M_NVIDIA, (M_WAITOK | M_ZERO));
-@@ -1657,10 +1716,14 @@ static NvS32 nv_alloc_system_pages(
+@@ -1579,10 +1638,14 @@ static NvS32 nv_alloc_system_pages(
           * below reclaims and honours the limit; stop trying the short cut
           * for the rest of this allocation.
           */

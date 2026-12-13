@@ -101,6 +101,7 @@ The modules land in:
 - `work/build/tree/nvidia-modeset/nvidia-modeset.ko`
 - `work/build/tree/nvidia-drm/nvidia-drm.ko`
 - `work/build/tree/firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko`
+- `work/build/tree/firmware/ucodes_ga10x/nvidia_ucodes_ga10x_fw.ko`
 
 `build-shim.sh` records `SYSDIR` and its `__FreeBSD_version` in
 `TREE/<module>/.gb10-sysdir`. If either changes, it runs `make clean` before rebuilding. The
@@ -149,13 +150,14 @@ line it prints before going on:
 T=${GB10_WORK:-$(pwd)/work}; echo "T=$T"
 kenv hw.nvidia.registry.EnableGpuFirmware=1
 kldload "$T/build/tree/firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko"
+kldload "$T/build/tree/firmware/ucodes_ga10x/nvidia_ucodes_ga10x_fw.ko"
 kldload "$T/build/tree/nvidia/nvidia.ko"
 kldload "$T/build/tree/nvidia-modeset/nvidia-modeset.ko"
 kldload "$T/build/tree/nvidia-drm/nvidia-drm.ko"
 ```
 
-`nvidia.ko` depends on the architecture's GSP firmware module. Keep the firmware `kldload`
-first when loading by path. Once the modules are installed together and `kldxref` has indexed
+`nvidia.ko` depends on the architecture's GSP and ucodes firmware modules. Keep the firmware
+`kldload`s first when loading by path. Once the modules are installed together and `kldxref` has indexed
 them, loading `nvidia` loads the firmware dependency automatically. The kernel displays the
 firmware module as `nvidia_gsp_ga10x_fw_fw` in `kldstat -v`; it cannot be unloaded while
 `nvidia` is loaded. If `kldload` reports that this dependency is unavailable, install the
@@ -221,11 +223,12 @@ bectl create pre-nvidia
 T=${GB10_WORK:-$(pwd)/work}; echo "T=$T"
 install -o root -g wheel -m 555 \
     "$T/build/tree/firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko" \
+    "$T/build/tree/firmware/ucodes_ga10x/nvidia_ucodes_ga10x_fw.ko" \
     "$T/build/tree/nvidia/nvidia.ko" \
     "$T/build/tree/nvidia-modeset/nvidia-modeset.ko" \
     "$T/build/tree/nvidia-drm/nvidia-drm.ko" /boot/modules/
 kldxref /boot/modules
-sysrc kld_list+="nvidia_gsp_ga10x_fw nvidia nvidia-modeset nvidia-drm"
+sysrc kld_list+="nvidia_gsp_ga10x_fw nvidia_ucodes_ga10x_fw nvidia nvidia-modeset nvidia-drm"
 grep -q '^hw.nvidia.registry.EnableGpuFirmware=' /boot/loader.conf || {
     [ -z "$(tail -c 1 /boot/loader.conf 2>/dev/null)" ] || echo >> /boot/loader.conf
     echo 'hw.nvidia.registry.EnableGpuFirmware="1"' >> /boot/loader.conf

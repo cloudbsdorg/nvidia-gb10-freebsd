@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-rmcore.sh - build NVIDIA's open RM core (src/nvidia of
-# open-gpu-kernel-modules 595.112.13, MIT) as an aarch64 FreeBSD object, to
+# open-gpu-kernel-modules 620.85.02, MIT) as an aarch64 FreeBSD object, to
 # replace the prebuilt amd64 nv-kernel.o in the OS-layer tree. The same
 # script builds the open modeset core (src/nvidia-modeset), which
 # replaces NVIDIA's prebuilt amd64 nv-modeset-kernel.o.
@@ -38,7 +38,7 @@
 # stderr as "build-rmcore: test hook <NAME> in use".
 #
 # Copies the pinned source checkout
-# $GB10_WORK/sources/open-gpu-kernel-modules-595.112.13 to
+# $GB10_WORK/sources/open-gpu-kernel-modules-620.85.02 to
 # $GB10_WORK/build/ogkm, first checking with git that the checkout is at
 # SOURCES' ogkm_commit, that its tracked tree is clean at that commit, and
 # that it holds no untracked or ignored file that would ride along in the
@@ -84,7 +84,7 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
 
-OGKMDIR=open-gpu-kernel-modules-595.112.13
+OGKMDIR=open-gpu-kernel-modules-620.85.02
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 # GB10_WORK must be an ABSOLUTE path: the build below cd's into the copied
 # tree and writes $BUILDDIR/$MARKER.new and $OUT relative to the new

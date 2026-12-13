@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1103,7 +1103,7 @@ void NV_API_CALL nv_free_kernel_mapping(
+@@ -1110,7 +1110,7 @@ void NV_API_CALL nv_free_kernel_mapping(
  )
  {
      vm_offset_t virtual_address;
@@ -9,7 +9,7 @@
  
      if (pPrivate != NULL) {
          virtual_address = (vm_offset_t)address & ~PAGE_MASK;
-@@ -1433,7 +1433,7 @@ static NvS32 nv_alloc_contig_pages(
+@@ -1355,7 +1355,7 @@ static NvS32 nv_alloc_contig_pages(
      struct nvidia_alloc *at;
      vm_memattr_t attr;
      vm_offset_t address;
@@ -18,7 +18,7 @@
      int flags = (zero ? M_ZERO : 0);
      int status;
      vm_size_t align = nv_alloc_unit(page_size);
-@@ -1558,7 +1558,8 @@ static NvS32 nv_alloc_system_pages(
+@@ -1480,7 +1480,8 @@ static NvS32 nv_alloc_system_pages(
      vm_offset_t address;
      uint32_t i;
      vm_memattr_t attr;
@@ -28,7 +28,7 @@
      int flags = (zero ? M_ZERO : 0);
      int status;
      vm_size_t unit = nv_alloc_unit(page_size);
-@@ -1664,7 +1665,7 @@ static NvS32 nv_free_system_pages(
+@@ -1586,7 +1587,7 @@ static NvS32 nv_free_system_pages(
      uint32_t i, count;
      uint32_t ppu = (at->unit_pages != 0) ? at->unit_pages : 1;
  
@@ -37,7 +37,7 @@
  
      NV_VM_OBJECT_DEALLOCATE(at->object);
      NV_SGLIST_FREE(at->sg_list);
-@@ -1743,7 +1744,7 @@ NV_STATUS NV_API_CALL nv_alias_pages(
+@@ -1665,7 +1666,7 @@ NV_STATUS NV_API_CALL nv_alias_pages(
              (M_WAITOK | M_ZERO));
  
      at->num_pages = count;

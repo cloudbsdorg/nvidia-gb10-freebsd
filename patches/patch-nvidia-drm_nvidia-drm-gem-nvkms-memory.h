@@ -1,8 +1,8 @@
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.h.orig
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.h
-@@ -44,6 +44,14 @@ struct nv_drm_gem_nvkms_memory {
-     void *pPhysicalAddress;
-     void *pWriteCombinedIORemapAddress;
+@@ -47,6 +47,14 @@ struct nv_drm_gem_nvkms_memory {
+     void *pNumaVMapAddress;
+ #endif
      bool was_mmapped;
 +#if !defined(NV_LINUX)
 +    /*

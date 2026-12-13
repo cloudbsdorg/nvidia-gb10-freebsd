@@ -1,16 +1,16 @@
 --- src/nvidia-modeset/interface/nvkms-api.h.orig
 +++ src/nvidia-modeset/interface/nvkms-api.h
-@@ -272,6 +272,7 @@ enum NvKmsIoctlCommand {
-     NVKMS_IOCTL_DISABLE_VBLANK_SEM_CONTROL,
-     NVKMS_IOCTL_ACCEL_VBLANK_SEM_CONTROLS,
+@@ -270,6 +270,7 @@ enum NvKmsIoctlCommand {
      NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED,
+     NVKMS_IOCTL_REGISTER_VBLANK_INTR_CALLBACK,
+     NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK,
 +    NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER,
  };
  
  
-@@ -4331,4 +4332,38 @@ struct NvKmsFramebufferConsoleDisabledParams {
-     struct NvKmsFramebufferConsoleDisabledReply reply;
+@@ -4526,4 +4527,38 @@ struct NvKmsUnregisterVblankIntrCallbackParams {
  };
+ 
  
 +/*
 + * NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER

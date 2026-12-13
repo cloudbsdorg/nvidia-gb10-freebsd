@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1399,8 +1399,30 @@ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dma_bits, CTLFLAG_RWTUN,
+@@ -1321,8 +1321,30 @@ SYSCTL_INT(_hw, OID_AUTO, nvidia_gb10_dma_bits, CTLFLA
      &nv_gb10_dma_bits, 0,
      "GB10 diagnostic: cap RM system memory below 2^bits (0 = off)");
  
@@ -31,19 +31,20 @@
      NvU32       cache_type,
      vm_paddr_t  high_addr,
      NvBool      zero,
-@@ -1414,6 +1436,11 @@ static NvS32 nv_alloc_contig_pages(
+@@ -1336,7 +1358,12 @@ static NvS32 nv_alloc_contig_pages(
      NvU32 size = (count * PAGE_SIZE);
      int flags = (zero ? M_ZERO : 0);
      int status;
 +    vm_size_t align = nv_alloc_unit(page_size);
-+
+ 
 +    /* Like a Linux high-order allocation: never stricter than the size. */
 +    while (align > PAGE_SIZE && align > size)
 +        align >>= 1;
- 
++
      attr = _convert_caching_to_attr(cache_type);
  
-@@ -1434,7 +1461,12 @@ static NvS32 nv_alloc_contig_pages(
+     at = malloc(sizeof(nvidia_alloc_t), M_NVIDIA, (M_WAITOK | M_ZERO));
+@@ -1356,7 +1383,12 @@ static NvS32 nv_alloc_contig_pages(
      }
  
      address = NV_KMEM_ALLOC_CONTIG(size, flags, 0,
@@ -57,7 +58,7 @@
      if (!address) {
          status = ENOMEM;
          goto failed;
-@@ -1514,6 +1546,7 @@ static NvS32 nv_free_contig_pages(
+@@ -1436,6 +1468,7 @@ static NvS32 nv_alloc_system_pages(
  
  static NvS32 nv_alloc_system_pages(
      NvU32        count,
@@ -65,7 +66,7 @@
      NvU32        cache_type,
      vm_paddr_t   high_addr,
      NvBool       zero,
-@@ -1528,6 +1561,9 @@ static NvS32 nv_alloc_system_pages(
+@@ -1450,6 +1483,9 @@ static NvS32 nv_alloc_system_pages(
      uint32_t size = (count * PAGE_SIZE);
      int flags = (zero ? M_ZERO : 0);
      int status;
@@ -75,7 +76,7 @@
  
      attr = _convert_caching_to_attr(cache_type);
  
-@@ -1537,6 +1573,7 @@ static NvS32 nv_alloc_system_pages(
+@@ -1459,6 +1495,7 @@ static NvS32 nv_alloc_system_pages(
  
      at->num_pages = count;
      at->size = size;
@@ -83,7 +84,7 @@
      at->alloc_type_contiguous = 0;
      at->attr = attr;
  
-@@ -1547,17 +1584,25 @@ static NvS32 nv_alloc_system_pages(
+@@ -1469,17 +1506,25 @@ static NvS32 nv_alloc_system_pages(
          return ENOMEM;
      }
  
@@ -115,7 +116,7 @@
      }
  
      if (attr != VM_MEMATTR_WRITE_BACK)
-@@ -1598,11 +1643,11 @@ failed:
+@@ -1520,11 +1565,11 @@ failed:
      if (attr != VM_MEMATTR_WRITE_BACK)
          flush_cpu_cache();
  
@@ -130,7 +131,7 @@
      }
  
      free(at->pte_array, M_NVIDIA);
-@@ -1617,6 +1662,7 @@ static NvS32 nv_free_system_pages(
+@@ -1539,6 +1584,7 @@ static NvS32 nv_free_system_pages(
  {
      struct nvidia_alloc *at = private;
      uint32_t i, count;
@@ -138,7 +139,7 @@
  
      count = at->size / PAGE_SIZE;
  
-@@ -1626,9 +1672,9 @@ static NvS32 nv_free_system_pages(
+@@ -1548,9 +1594,9 @@ static NvS32 nv_free_system_pages(
      if (at->attr != VM_MEMATTR_WRITE_BACK)
          flush_cpu_cache();
  
@@ -151,7 +152,7 @@
      }
  
      free(at->pte_array, M_NVIDIA);
-@@ -1883,12 +1929,12 @@ NV_STATUS NV_API_CALL nv_alloc_pages(
+@@ -1805,12 +1851,12 @@ NV_STATUS NV_API_CALL nv_alloc_pages(
          high_addr = ((vm_paddr_t)1 << nv_gb10_dma_bits) - 1;
  
      if (!alloc_type_contiguous) {

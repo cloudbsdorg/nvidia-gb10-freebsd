@@ -37,7 +37,7 @@
 #include <nvrm/nvrm_version.h>
 
 /* The RM version this library is built against (open-gpu-kernel-modules). */
-#define NVRM_RM_VERSION		"595.112.13"
+#define NVRM_RM_VERSION		"620.85.02"
 /* Library API version (shared object nvrm.so.1; symbol versions NVRM_1.0 for
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers).
  * PROVISIONAL: the interface and the structures below are frozen at the first

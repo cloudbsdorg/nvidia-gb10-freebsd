@@ -56,6 +56,10 @@ bad() { echo "FAIL: $1"; failed=$((failed + 1)); }
 # ending in ";" before any "{") is skipped, so the definition is extracted
 # even when a prototype precedes it (__nv_drm_gem_nvkms_map has one).
 body() {
+	# unifdef -o leaves an existing output file alone when it changes
+	# nothing (620's nvidia-drm-gem-nvkms-memory.c has no NV_LINUX block),
+	# so a stale copy from the previous call would be read: remove it first.
+	rm -f "$TMPD/unifdef.c"
 	unifdef -UNV_LINUX -o "$TMPD/unifdef.c" "$1"
 	# unifdef exits 1 when it changed something, 0 when not, 2 on error.
 	[ $? -le 1 ] || return 1

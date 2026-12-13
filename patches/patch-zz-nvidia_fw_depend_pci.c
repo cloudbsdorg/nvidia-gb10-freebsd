@@ -1,6 +1,6 @@
 --- nvidia/nvidia_pci.c.orig
 +++ nvidia/nvidia_pci.c
-@@ -386,3 +386,24 @@ MODULE_DEPEND(nvidia, linux, 1, 1, 1);
+@@ -392,3 +392,27 @@ MODULE_DEPEND(nvidia, linux_common, 1, 1, 1);
  MODULE_DEPEND(nvidia, linux_common, 1, 1, 1);
  #endif
  #endif
@@ -21,7 +21,10 @@
 + * indexed the directory the modules are installed in.
 + */
 +MODULE_DEPEND(nvidia, nvidia_gsp_ga10x_fw_fw, 1, 1, 1);
++/* From 620 the RM also needs the ucodes image next to the GSP image. */
++MODULE_DEPEND(nvidia, nvidia_ucodes_ga10x_fw_fw, 1, 1, 1);
 +#if defined(__amd64__)
 +/* Turing and GA100 run gsp_tu10x; arm64 builds do not carry it yet */
 +MODULE_DEPEND(nvidia, nvidia_gsp_tu10x_fw_fw, 1, 1, 1);
++MODULE_DEPEND(nvidia, nvidia_ucodes_tu10x_fw_fw, 1, 1, 1);
 +#endif

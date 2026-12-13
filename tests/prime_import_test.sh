@@ -789,6 +789,13 @@ mutant() {
 
 # ast_mutant <name> <file under the tree> <sed script> <message>: the AST check alone (the text checks are not
 # run), on one mutated source; it must refuse with a message that contains <message>
+# line_of <file under good/> <regex>: the line of the first match; a mutant
+# inserted before that line is reported at it (the number moves with each
+# driver release, so it is not written into the expectations).
+line_of() {
+	grep -n -m 1 -e "$2" "$TMPD/good/$1" | cut -d : -f 1
+}
+
 ast_mutant() {
 	_m="$TMPD/a-$1"
 	rm -rf "$_m"
@@ -913,7 +920,7 @@ static gate_rc_t nv_drm_pi_quiesce(int *h, int *k) { *h = 0; *k = 0; return 0; }
 	ast_mutant comment-split $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/.*/static int \/* x *\/ nv_drm_pi_quiesce(int *h, int *k) { *h = 0; *k = 0; return 0; }\
 &/' 'is static, not an external declaration'
 	ast_mutant pasted-name $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/.*/static int __CONCAT(nv_drm_pi_, quiesce)(int *h, int *k) { *h = 0; *k = 0; return 0; }\
-&/' 'nvidia-drm-freebsd-lkpi.c:223 FunctionDecl nv_drm_pi_quiesce: is static'
+&/' "nvidia-drm-freebsd-lkpi.c:$(line_of $LKPI '^extern int nv_drm_pi_live_holds(void);') FunctionDecl nv_drm_pi_quiesce: is static"
 	ast_mutant fnptr-alias $LKPI '/^extern int nv_drm_pi_quiesce(int \*held, int \*kept);/s/.*/static int gate_s(int *h, int *k) { *h = 0; *k = 0; return 0; }\
 static int (*const nv_drm_pi_quiesce)(int *, int *) = gate_s;/' 'is not a function declaration'
 	ast_mutant parameter $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/.*/static int gate_p(int nv_drm_pi_quiesce) { return nv_drm_pi_quiesce; }\
@@ -921,7 +928,7 @@ static int (*const nv_drm_pi_quiesce)(int *, int *) = gate_s;/' 'is not a functi
 	ast_mutant pasted-parameter $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/.*/static int gate_p(int __CONCAT(nv_drm_pi_, quiesce)) { return 0; }\
 &/' 'ParmVarDecl nv_drm_pi_quiesce: is not a function declaration'
 	ast_mutant parameter-drv $DRV '/^void nv_drm_remove_devices/s/.*/static int gate_dp(int nv_drm_pi_keep) { return nv_drm_pi_keep; }\
-&/' 'nvidia-drm-drv.c:2201 ParmVarDecl nv_drm_pi_keep'
+&/' "nvidia-drm-drv.c:$(line_of $DRV '^void nv_drm_remove_devices') ParmVarDecl nv_drm_pi_keep"
 	ast_mutant wrong-type $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/int/long/' "has type 'long (void)', expected 'int (void)'"
 	ast_mutant attributed-extern $LKPI '/^extern int nv_drm_pi_live_holds(void);/s/(void);/(void) __attribute__((__weak__));/' 'has a body or an attribute'
 	ast_mutant extern-with-body $LKPI '/^extern void nv_drm_pi_keep(void);/s/.*/extern void nv_drm_pi_keep(void) { }/' 'has a body or an attribute'
@@ -1018,7 +1025,7 @@ r=$(PRIME_BUILD_TREE=/nonexistent gate_ast "$TMPD/good" nvidia-drm-drv.c)
 case $r in *"no prepared nvidia-drm build tree"*) ok "the AST check fails when there is no prepared build tree (it does not skip)" ;; *) bad "no build tree: $r" ;; esac
 r=$(PRIME_BUILD_TREE= WORK= gate_ast "$TMPD/good" nvidia-drm-drv.c)
 case $r in AST-OK) bad "an empty build tree path passed the AST check" ;; *"D6:"*) ok "the AST check fails when the build tree path is empty" ;; *) bad "empty build tree: $r" ;; esac
-_gl='cc  -O2 -DNV_VERSION_STRING=\"595.112.13\" -DKBUILD_MODNAME='"'"'"nvidia-drm"'"'"' -Imachine -I../common/inc -std=gnu17 -c nvidia-drm-drv.c -o nvidia-drm-drv.o'
+_gl='cc  -O2 -DNV_VERSION_STRING=\"620.85.02\" -DKBUILD_MODNAME='"'"'"nvidia-drm"'"'"' -Imachine -I../common/inc -std=gnu17 -c nvidia-drm-drv.c -o nvidia-drm-drv.o'
 _gok=1
 gate_line_safe "$_gl" || _gok=0
 for _gbad in "$_gl; rm -rf x" "$_gl | tee y" "$_gl > z" "$_gl \`id\`" "$_gl \$(id)" "$_gl & id" "ld -o x" "$_gl

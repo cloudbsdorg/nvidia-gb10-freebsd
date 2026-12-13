@@ -50,7 +50,7 @@ LC_ALL=C
 export PATH LC_ALL
 
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
-NVPIN=595.112.13	# the pinned NVIDIA release every source path below names
+NVPIN=620.85.02	# the pinned NVIDIA release every source path below names
 TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 TREE=${1:-$WORK/build/tree-2363}

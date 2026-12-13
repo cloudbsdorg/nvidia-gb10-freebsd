@@ -32,7 +32,7 @@ a bad pointer is `EFAULT`, never a panic.
 
 Command numbers are relative to `DRM_COMMAND_BASE` (0x40). Three sets are kept apart:
 
-- nvidia-drm's own `DRM_NVIDIA_*` use 0x00-0x1c in driver 595.112.13 (0x07 unused) and NVIDIA
+- nvidia-drm's own `DRM_NVIDIA_*` use 0x00-0x1c in driver 620.85.02 (0x07 unused) and NVIDIA
   adds new ones one at a time, so **0x1d-0x3f** stay free for it;
 - nouveau's driver ioctls are 0x00-0x13 and 0x40-0x44. NVR never uses 0x40-0x44, so a stale
   nouveau request code with a number in 0x40-0x44 reaches no NVR handler (a nouveau code in

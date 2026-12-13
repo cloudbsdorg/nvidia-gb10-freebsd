@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nv-gb10-stubs.c - fail-closed stubs for the 68 symbols that NVIDIA's
- * open RM core (open-gpu-kernel-modules 595.112.13, src/nvidia, MIT;
+ * open RM core (open-gpu-kernel-modules 620.85.02, src/nvidia, MIT;
  * built by scripts/build-rmcore.sh) needs but the FreeBSD OS layer does
  * not provide: the 64 libspdm_* crypto hooks listed in the symbols
  * nv-kernel.o leaves undefined (scripts/build-stubs.sh prints the

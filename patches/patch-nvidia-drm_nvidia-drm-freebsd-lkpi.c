@@ -1,6 +1,6 @@
 --- nvidia-drm/nvidia-drm-freebsd-lkpi.c.orig
 +++ nvidia-drm/nvidia-drm-freebsd-lkpi.c
-@@ -221,2 +221,7 @@
+@@ -229,2 +229,7 @@
  
 +/* the gate of the exports of imported buffers, in nvidia-drm-gem-dma-buf.c */
 +extern int nv_drm_pi_live_holds(void);
@@ -8,7 +8,7 @@
 +extern void nv_drm_pi_keep(void);
 +
  static void nv_bsd_drm_exit(void)
-@@ -224,2 +229,20 @@
+@@ -232,2 +237,20 @@
      nv_drm_exit();
 +
 +    if (nv_drm_pi_live_holds() > 0) {
@@ -29,7 +29,7 @@
 +        return;
 +    }
  
-@@ -245,3 +268,83 @@
+@@ -253,3 +276,83 @@
  MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia_modeset, 1, 1, 1);
 +/* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner */

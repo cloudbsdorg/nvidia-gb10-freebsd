@@ -8,10 +8,12 @@
  
  //
  // subdeviceCtrlCmdTimerCancel
-@@ -287,6 +288,33 @@ subdeviceCtrlCmdTimerGetRegisterOffset_IMPL
-     return gpuGetRegBaseOffset_HAL(pGpu, NV_REG_BASE_TIMER, &pTimerRegOffsetParams->tmr_offset);
- }
+@@ -285,6 +286,33 @@ subdeviceCtrlCmdTimerGetRegisterOffset_IMPL
+     NV_ASSERT_OR_RETURN(rmapiLockIsOwner(), NV_ERR_INVALID_LOCK_STATE);
  
+     return gpuGetRegBaseOffset_HAL(pGpu, NV_REG_BASE_TIMER, &pTimerRegOffsetParams->tmr_offset);
++}
++
 +//
 +// FreeBSD GB10 port: GB10B keeps the wall-clock offset of PTIMER in software
 +// only (tmrSetCurrentTime_GB10B computes sysTimerOffsetNs; nothing programs
@@ -37,11 +39,9 @@
 +        return tmrGetPtimerOffsetNs_HAL(pGpu, pTmr);
 +    }
 +    return 0;
-+}
-+
+ }
+ 
  /*!
-  * @brief Provides correlation information between GPU time and CPU time.
-  *
 @@ -366,7 +394,7 @@ subdeviceCtrlCmdTimerGetGpuCpuTimeCorrelationInfo_IMPL
                                status);
                      break;

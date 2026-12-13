@@ -1,6 +1,6 @@
 --- nvidia/nv-freebsd.h.orig
 +++ nvidia/nv-freebsd.h
-@@ -157,6 +157,7 @@ struct nvidia_alloc {
+@@ -147,6 +147,7 @@ struct nvidia_alloc {
      struct {
          NvBool user     : 1;
          NvBool aliased  : 1;    /* nv_alias_pages(): pmap_mapdev'ed carveout */

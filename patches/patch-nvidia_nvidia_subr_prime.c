@@ -8,7 +8,7 @@
  
  #include <sys/consio.h>
  #include <sys/fbio.h>
-@@ -2266,6 +2267,19 @@ void NV_API_CALL nv_unregister_peer_io_mem(
+@@ -2202,6 +2203,19 @@ void NV_API_CALL nv_unregister_peer_io_mem(
  {
  }
  
@@ -28,7 +28,7 @@
  NV_STATUS NV_API_CALL nv_register_sgt(
      nv_state_t *nv,
      NvU64      *phys_addr,
-@@ -2277,7 +2291,8 @@ NV_STATUS NV_API_CALL nv_register_sgt(
+@@ -2213,7 +2227,8 @@ NV_STATUS NV_API_CALL nv_register_sgt(
      NvBool      is_peer_mmio
  )
  {
@@ -38,7 +38,7 @@
  }
  
  void NV_API_CALL nv_unregister_sgt(
-@@ -2287,6 +2302,7 @@ void NV_API_CALL nv_unregister_sgt(
+@@ -2223,6 +2238,7 @@ void NV_API_CALL nv_unregister_sgt(
      void  *priv_data
  )
  {
@@ -46,7 +46,7 @@
  }
  
  
-@@ -2510,7 +2526,8 @@ NV_STATUS NV_API_CALL nv_dma_import_sgt
+@@ -2446,7 +2462,8 @@ NV_STATUS NV_API_CALL nv_dma_import_sgt
      struct drm_gem_object *gem
  )
  {
@@ -56,7 +56,7 @@
  }
  
  NV_STATUS NV_API_CALL nv_dma_import_dma_buf
-@@ -2545,6 +2562,7 @@ void NV_API_CALL nv_dma_release_sgt
+@@ -2481,6 +2498,7 @@ void NV_API_CALL nv_dma_release_sgt
      struct drm_gem_object *gem
  )
  {

@@ -1,9 +1,10 @@
 --- common/inc/nvkms-kapi.h.orig
 +++ common/inc/nvkms-kapi.h
-@@ -620,6 +620,20 @@ struct NvKmsKapiCallbacks {
+@@ -669,6 +669,20 @@ struct NvKmsKapiCallbacks {
+     void (*remove)(NvU32 gpuId);
      void (*probe)(const struct NvKmsKapiGpuInfo *gpu_info);
  };
- 
++
 +/*
 + * CloudBSD (Track #2228): the layout of struct NvKmsKapiFunctionsTable.
 + * nvidia-drm.ko and nvidia-modeset.ko keep a copy of the table; the driver's
@@ -17,14 +18,13 @@
 + * 3 adds setConsoleOwner.
 + */
 +#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.3"
-+
+ 
  struct NvKmsKapiFunctionsTable {
  
-     /*!
-@@ -1614,6 +1628,59 @@ struct NvKmsKapiFunctionsTable {
-     (
-         struct NvKmsKapiDevice *device
-     );
+@@ -1697,6 +1711,59 @@ struct NvKmsKapiFunctionsTable {
+         struct NvKmsKapiDevice *device,
+         const NvU32 head,
+         struct NvKmsKapiVblankIntrCallback *pCallback);
 +
 +    /*
 +     * CloudBSD (Track #2228): import an array of wired pages as a memory

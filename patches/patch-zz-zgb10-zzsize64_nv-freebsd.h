@@ -1,6 +1,6 @@
 --- nvidia/nv-freebsd.h.orig
 +++ nvidia/nv-freebsd.h
-@@ -149,7 +149,7 @@ typedef
+@@ -139,7 +139,7 @@ struct nvidia_alloc {
  struct nvidia_alloc {
      vm_memattr_t attr;
      uint32_t num_pages;

@@ -1,6 +1,6 @@
 --- nvidia/nvidia_os.c.orig
 +++ nvidia/nvidia_os.c
-@@ -12,17 +12,165 @@
+@@ -12,6 +12,7 @@
  #include "nv.h"
  #include "nv-freebsd.h"
  #include "nv-retpoline.h"
@@ -8,7 +8,8 @@
  
  #include <sys/linker.h>
  #include <sys/timex.h>
- #include <sys/stack.h>
+@@ -19,11 +20,158 @@
+ #include <sys/syslog.h>
  #include <dev/vt/vt.h>
  #include <sys/fbio.h>
 +#if defined(__aarch64__)
@@ -166,7 +167,7 @@
  NvU64 os_page_size     = PAGE_SIZE;
  NvU64 os_max_page_size = PAGE_SIZE;
  NvU64 os_page_mask     = ~PAGE_MASK;
-@@ -121,7 +269,21 @@ NV_STATUS NV_API_CALL os_delay_us(NvU32 MicroSeconds)
+@@ -133,7 +281,21 @@ NvU64 NV_API_CALL os_get_cpu_frequency(void)
  NvU64 NV_API_CALL os_get_cpu_frequency(void)
  {
      /* round up by 4999 before division by 1000000 in osGetCpuFrequency() */
@@ -188,7 +189,7 @@
  }
  
  NvU32 NV_API_CALL os_get_current_process(void)
-@@ -207,8 +369,16 @@ NvU8 NV_API_CALL os_io_read_byte(
+@@ -219,8 +381,16 @@ NvU8 NV_API_CALL os_io_read_byte(
      NvU32 address
  )
  {
@@ -205,7 +206,7 @@
  }
  
  void NV_API_CALL os_io_write_byte(
-@@ -216,16 +386,31 @@ void NV_API_CALL os_io_write_byte(
+@@ -228,16 +398,31 @@ void NV_API_CALL os_io_write_byte(
      NvU8  value
  )
  {
@@ -237,7 +238,7 @@
  }
  
  void NV_API_CALL os_io_write_word(
-@@ -233,16 +418,31 @@ void NV_API_CALL os_io_write_word(
+@@ -245,16 +430,31 @@ void NV_API_CALL os_io_write_word(
      NvU16 value
  )
  {
@@ -269,7 +270,7 @@
  }
  
  void NV_API_CALL os_io_write_dword(
-@@ -250,8 +450,15 @@ void NV_API_CALL os_io_write_dword(
+@@ -262,8 +462,15 @@ void NV_API_CALL os_io_write_dword(
      NvU32 value
  )
  {
@@ -285,7 +286,7 @@
  }
  
  void* NV_API_CALL os_map_kernel_space(
-@@ -262,6 +469,7 @@ void* NV_API_CALL os_map_kernel_space(
+@@ -274,6 +481,7 @@ void* NV_API_CALL os_map_kernel_space(
  {
      int map_mode;
  
@@ -293,10 +294,11 @@
      switch (mode) {
          case NV_MEMORY_CACHED:
              map_mode = PAT_WRITE_BACK;
-@@ -278,6 +486,72 @@ void* NV_API_CALL os_map_kernel_space(
+@@ -288,7 +496,73 @@ void* NV_API_CALL os_map_kernel_space(
+             nv_printf(NV_DBG_ERRORS,
                        "NVRM: unknown mode in os_map_kernel_space()\n");
              return NULL;
-     }
++    }
 +#elif defined(__aarch64__)
 +    /*
 +     * The range is usually a PCIe BAR, but the closed core can also hand
@@ -359,14 +361,14 @@
 +                          "NVRM: unknown mode in os_map_kernel_space()\n");
 +                return NULL;
 +        }
-+    }
+     }
 +#else
 +#error "nvidia_os.c: unsupported architecture"
 +#endif
  
      return pmap_mapdev_attr(start, size, map_mode);
  }
-@@ -586,7 +860,20 @@ NV_STATUS NV_API_CALL os_flush_cpu_cache_all(void)
+@@ -671,7 +945,20 @@ static void sfence_action_func(void *arg)
  
  static void sfence_action_func(void *arg)
  {
@@ -387,7 +389,7 @@
  }
  
  void NV_API_CALL os_flush_cpu_write_combine_buffer(void)
-@@ -731,28 +1018,64 @@ NV_STATUS NV_API_CALL os_release_semaphore(void *semaphore)
+@@ -816,28 +1103,64 @@ NV_STATUS NV_API_CALL os_release_semaphore(void *semap
      return NV_OK;
  }
  
@@ -461,7 +463,7 @@
  }
  
  NV_STATUS NV_API_CALL os_acquire_rwlock_read(void *pRwLock)
-@@ -879,18 +1202,36 @@ void NV_API_CALL os_enable_console_access(void)
+@@ -959,18 +1282,36 @@ void NV_API_CALL os_enable_console_access(void)
      nv_vt_unfreeze_main_vd();
  }
  
@@ -502,7 +504,7 @@
  
      return NV_OK;
  }
-@@ -902,7 +1243,7 @@ void NV_API_CALL os_free_spinlock(void *lock)
+@@ -982,7 +1323,7 @@ void NV_API_CALL os_free_spinlock(void *lock)
      if (mtx != NULL) {
          mtx_assert(mtx, MA_OWNED);
          mtx_destroy(mtx);
@@ -511,7 +513,7 @@
      }
  }
  
-@@ -1044,6 +1385,7 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
+@@ -1124,6 +1465,7 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
  {
      NvBool write = FLD_TEST_DRF(_LOCK_USER_PAGES, _FLAGS, _WRITE, _YES, flags);
      vm_page_t *user_pages = page_array;
@@ -519,7 +521,7 @@
      NvU32 i;
  
      for (i = 0; i < page_count; i++) {
-@@ -1057,7 +1399,15 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
+@@ -1137,7 +1479,15 @@ NV_STATUS NV_API_CALL os_unlock_user_pages(
  #endif
  
          if (write) {

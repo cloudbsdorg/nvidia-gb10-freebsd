@@ -7,7 +7,7 @@
 
 #define MAX_OIDS	256
 #define REAL_BANNER \
-	"NVIDIA UNIX Open Kernel Module for aarch64  595.112.13  Release Build  " \
+	"NVIDIA UNIX Open Kernel Module for aarch64  620.85.02  Release Build  " \
 	"(cloudbsd@build)  Sun Nov 22 06:36:44 UTC 2026"
 
 #ifndef NV_VERSION_SYSCTL_MODESET
@@ -321,10 +321,10 @@ test_driver_versions(void)
 
 	root1 = fake_sysctl_add_node(&ctx1, &fake_hw, "nvidia", 0, "test");
 	nv_version_sysctl_init(&ctx1, root1, REAL_BANNER, &st1);
-	expect_static_string(root1, "version_string", "595.112.13");
-	expect_static_int(root1, "version_major", 595);
-	expect_static_int(root1, "version_minor", 112);
-	expect_static_int(root1, "version_patch", 13);
+	expect_static_string(root1, "version_string", "620.85.02");
+	expect_static_int(root1, "version_major", 620);
+	expect_static_int(root1, "version_minor", 85);
+	expect_static_int(root1, "version_patch", 2);
 	expect_static_int(root1, "version_available", 1);
 	expect_static_string(root1, "version_suffix", "");
 
@@ -347,10 +347,10 @@ test_driver_versions(void)
 	expect_static_string(root3, "version_suffix", "-rc1");
 
 	/* The first caller's leaves still read its own banner. */
-	expect_static_string(root1, "version_string", "595.112.13");
-	expect_static_int(root1, "version_major", 595);
-	expect_static_int(root1, "version_minor", 112);
-	expect_static_int(root1, "version_patch", 13);
+	expect_static_string(root1, "version_string", "620.85.02");
+	expect_static_int(root1, "version_major", 620);
+	expect_static_int(root1, "version_minor", 85);
+	expect_static_int(root1, "version_patch", 2);
 	expect_static_int(root1, "version_available", 1);
 	expect_static_string(root1, "version_suffix", "");
 	expect_static_int(root2, "version_available", 0);
@@ -503,13 +503,13 @@ test_gpu_versions_and_identity(void)
 	    sizeof(nv.cached_gpu_info.vbios_version));
 	expect_vbios(gpu, &nv, &(struct vbios_want){ 0, 0, 0, 0, 0, 0, "" });
 
-	strlcpy(nv.cached_gpu_info.firmware_version, "595.112.13",
+	strlcpy(nv.cached_gpu_info.firmware_version, "620.85.02",
 	    sizeof(nv.cached_gpu_info.firmware_version));
-	expect_firmware(gpu, &nv, 595, 112, 13, 1, "");
+	expect_firmware(gpu, &nv, 620, 85, 2, 1, "");
 
-	strlcpy(nv.cached_gpu_info.firmware_version, "595.112.13-beta",
+	strlcpy(nv.cached_gpu_info.firmware_version, "620.85.02-beta",
 	    sizeof(nv.cached_gpu_info.firmware_version));
-	expect_firmware(gpu, &nv, 595, 112, 13, 1, "-beta");
+	expect_firmware(gpu, &nv, 620, 85, 2, 1, "-beta");
 
 	strlcpy(nv.cached_gpu_info.firmware_version, "N/A",
 	    sizeof(nv.cached_gpu_info.firmware_version));
@@ -597,15 +597,15 @@ test_modeset_version(void)
 	struct sysctl_oid *root;
 	unsigned before;
 
-	nv_version_sysctl_modeset_init("595.112.13");
+	nv_version_sysctl_modeset_init("620.85.02");
 	root = find_oid(&fake_hw, "nvidiamodeset");
 	check_true(root != NULL, "hw.nvidiamodeset node");
 	if (root != NULL) {
-		expect_static_string(root, "version", "595.112.13");
-		expect_static_string(root, "version_string", "595.112.13");
-		expect_static_int(root, "version_major", 595);
-		expect_static_int(root, "version_minor", 112);
-		expect_static_int(root, "version_patch", 13);
+		expect_static_string(root, "version", "620.85.02");
+		expect_static_string(root, "version_string", "620.85.02");
+		expect_static_int(root, "version_major", 620);
+		expect_static_int(root, "version_minor", 85);
+		expect_static_int(root, "version_patch", 2);
 		expect_static_int(root, "version_available", 1);
 		expect_static_string(root, "version_suffix", "");
 	}
@@ -614,7 +614,7 @@ test_modeset_version(void)
 	/* A parent node that cannot be created registers nothing under NULL. */
 	fail_node = "nvidiamodeset";
 	before = noids;
-	nv_version_sysctl_modeset_init("595.112.13");
+	nv_version_sysctl_modeset_init("620.85.02");
 	fail_node = NULL;
 	check_int_value("no sysctl added without the parent node",
 	    (int)(noids - before), 0);

@@ -4,7 +4,7 @@
  *
  * nvrm_rm_mem.c - the RM backend's memory and VA calls (Track #2419).  Like nvrm_rm.c it speaks only the RM escape ioctls of the
  * NVIDIA kernel module, with structures and constants from NVIDIA's
- * open-gpu-kernel-modules 595.112.13 (MIT).  No foreign-OS layer is involved.
+ * open-gpu-kernel-modules 620.85.02 (MIT).  No foreign-OS layer is involved.
  *
  * One nvrm_client is one RM session of its own (a new /dev/nvidiactl
  * descriptor and RM client, opened the same way enumeration does it), with

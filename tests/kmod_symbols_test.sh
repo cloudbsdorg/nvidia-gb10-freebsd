@@ -35,7 +35,9 @@
 #       "nm nvidia.ko | grep _depend_on_" yields the dependency list.
 #       Asserted: the set is EXACTLY {mem} (Track #2363: the Linux bridge is
 #       the separate nvidia_linux.ko) plus the GSP firmware modules (Track
-#       #2417: nvidia_gsp_ga10x_fw_fw, and nvidia_gsp_tu10x_fw_fw on amd64)
+#       #2417: nvidia_gsp_ga10x_fw_fw, and nvidia_gsp_tu10x_fw_fw on amd64;
+#       from driver 620 also the ucodes modules, nvidia_ucodes_ga10x_fw_fw and
+#       nvidia_ucodes_tu10x_fw_fw on amd64)
 #       - a membership
 #       check ("mem present, nvidia_gsp_ga10x_fw_fw present, linux64elf absent") would let a
 #       regression like MODULE_DEPEND(nvidia, linux) through, and no such
@@ -230,7 +232,7 @@ fresh_reason() {
 		src/*|lib/*) _fr_src=$_fr_repo/$_fr_name ;;
 		# an MIT interface header copied from the pinned open RM core
 		# checkout (prepare-tree.sh copy_repo_src)
-		ogkm:*) _fr_src=$WORK/sources/open-gpu-kernel-modules-595.112.13/${_fr_name#ogkm:} ;;
+		ogkm:*) _fr_src=$WORK/sources/open-gpu-kernel-modules-620.85.02/${_fr_name#ogkm:} ;;
 		*)
 			echo "unknown manifest entry: $_fr_name"
 			return 1
@@ -408,13 +410,15 @@ echo "deps: $(tr '\n' ' ' < "$TMPD/deps")"
 # missing one must both fail here, before kldload could.
 # The GSP firmware modules are dependencies too (Track #2417,
 # patches/patch-zz-nvidia_fw_depend_pci.c): ga10x on every architecture,
-# tu10x on amd64 only. The kernel names a firmware module after its file
+# tu10x on amd64 only, each as a GSP image and (from driver 620) a ucodes
+# image. The kernel names a firmware module after its file
 # with _fw appended, so the module nvidia_gsp_ga10x_fw.ko registers is
 # nvidia_gsp_ga10x_fw_fw.
 {
 	printf 'mem\n'
 	printf 'nvidia_gsp_ga10x_fw_fw\n'
-	[ "$(uname -p)" = amd64 ] && printf 'nvidia_gsp_tu10x_fw_fw\n'
+	printf 'nvidia_ucodes_ga10x_fw_fw\n'
+	[ "$(uname -p)" = amd64 ] && printf 'nvidia_gsp_tu10x_fw_fw\nnvidia_ucodes_tu10x_fw_fw\n'
 } | sort > "$TMPD/deps-want"
 if cmp -s "$TMPD/deps" "$TMPD/deps-want"; then
 	echo "deps ok: exactly {$(paste -s -d ' ' "$TMPD/deps-want")}"
@@ -438,7 +442,7 @@ while IFS= read -r dep; do
 	esac
 	case $dep in
 	# a firmware(9) image module exports no symbols nvidia.ko could use
-	nvidia_gsp_*_fw_fw) continue ;;
+	nvidia_gsp_*_fw_fw|nvidia_ucodes_*_fw_fw) continue ;;
 	esac
 	if [ -f "$KDIR/$f.ko" ]; then
 		append_defined_syms "$KDIR/$f.ko" "$TMPD/defined"

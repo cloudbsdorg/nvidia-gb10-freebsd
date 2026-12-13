@@ -94,6 +94,10 @@ architecture.
 .Nm nvidia_gsp_tu10x_fw
 serves Turing and GA100 GPUs and exists on amd64 only; the arm64 build does not
 support those GPUs.
+Each GSP image has a companion ucodes image that the driver loads with it:
+.Nm nvidia_ucodes_ga10x_fw
+and, on amd64,
+.Nm nvidia_ucodes_tu10x_fw .
 .Pp
 .Nm
 depends on the modules built for its architecture, so
@@ -187,14 +191,14 @@ The following variables are derived from it:
 .Bl -tag -width indent
 .It Va hw.nvidia.version_string
 The version token selected from the banner, for example
-.Qq 595.112.13 ,
+.Qq 620.85.02 ,
 or an empty string when no version can be parsed.
 .It Va hw.nvidia.version_major
 .It Va hw.nvidia.version_minor
 .It Va hw.nvidia.version_patch
 The corresponding integer version parts.
 A part that the version does not have reads 0:
-.Qq 595.112
+.Qq 620.85
 gives
 .Va hw.nvidia.version_patch
 0.
@@ -320,6 +324,9 @@ of the driver.
 .It Pa /boot/modules/nvidia_gsp_ga10x_fw.ko
 .It Pa /boot/modules/nvidia_gsp_tu10x_fw.ko
 (amd64 only)
+.It Pa /boot/modules/nvidia_ucodes_ga10x_fw.ko
+.It Pa /boot/modules/nvidia_ucodes_tu10x_fw.ko
+(amd64 only)
 .It Pa /usr/local/etc/devd/nvidia_gb10.conf
 the
 .Xr devd 8
@@ -340,7 +347,10 @@ The name is the module name: install the file
 (or
 .Pa nvidia_gsp_tu10x_fw.ko ,
 for the module named
-.Dq nvidia_gsp_tu10x_fw_fw )
+.Dq nvidia_gsp_tu10x_fw_fw ;
+the
+.Pa nvidia_ucodes_*_fw.ko
+files likewise)
 in the module directory, run
 .Xr kldxref 8
 on it, and load the driver again.
@@ -365,7 +375,9 @@ loaded: the driver was built without the module for that GPU, or it was not
 installed with the driver.
 Load
 .Pa nvidia_gsp_ga10x_fw.ko
-(Turing and GA100: nvidia_gsp_tu10x_fw.ko) with
+and
+.Pa nvidia_ucodes_ga10x_fw.ko
+(Turing and GA100: the tu10x pair) with
 .Xr kldload 8
 as root before the first open.
 .El

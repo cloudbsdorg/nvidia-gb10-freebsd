@@ -1,6 +1,6 @@
 --- nvidia/nv-freebsd.h.orig
 +++ nvidia/nv-freebsd.h
-@@ -114,7 +114,16 @@ MALLOC_DECLARE(M_NVIDIA);
+@@ -104,7 +104,16 @@ MALLOC_DECLARE(M_NVIDIA);
   * can safely unset this flag.
   */
  

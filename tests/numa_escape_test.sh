@@ -6,7 +6,7 @@
 # libcuda asks the driver for under the Linuxulator and the only ioctl the
 # FreeBSD driver answers with EINVAL.
 #
-# Linux's libcuda (595.112.13) opens /dev/nvidia1 and asks the driver for
+# Linux's libcuda (620.85.02) opens /dev/nvidia1 and asks the driver for
 # the GPU's NUMA node with the Linux ioctl
 #     _IOWR('F', NV_ESC_NUMA_INFO, nv_ioctl_numa_info_t) == 0xc23046d7
 # (trace: .round/cuinit7-around-d7.txt, line 40).  NV_ESC_NUMA_INFO is
@@ -52,9 +52,9 @@ TESTSDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$TESTSDIR/.." && pwd)
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
 TREE=${1:-$WORK/build/tree}
-TOPDIR=NVIDIA-FreeBSD-x86_64-595.112.13
+TOPDIR=NVIDIA-FreeBSD-x86_64-620.85.02
 TARBALL=$WORK/sources/$TOPDIR.tar.xz
-OGKM=$WORK/sources/open-gpu-kernel-modules-595.112.13
+OGKM=$WORK/sources/open-gpu-kernel-modules-620.85.02
 # TEST_TMPDIR overrides where the scratch goes; it defaults to the work
 # root's tmp, like the other tests in this directory.
 export TMPDIR=${TEST_TMPDIR:-$WORK/tmp}

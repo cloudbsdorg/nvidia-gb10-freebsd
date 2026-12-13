@@ -1,12 +1,12 @@
 --- nvidia-modeset/Makefile.orig
 +++ nvidia-modeset/Makefile
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,5 @@ SRCS = nvidia-modeset-freebsd.c
  SRCS = nvidia-modeset-freebsd.c
 +SRCS += device_if.h bus_if.h pci_if.h vnode_if.h
  KMOD = nvidia-modeset
  
  KMODDIR ?= /boot/modules
-@@ -32,6 +33,7 @@ beforeinstall:  ${KMOD}.ko
+@@ -32,6 +33,7 @@ CFLAGS += -Imachine
  CFLAGS += -Imachine
  
  # So that the build can include sys/stddef.h

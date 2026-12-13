@@ -255,7 +255,7 @@ table_accepts() {
 	cat > "$TMPD/hs/probe.c" <<PROBE
 #include <string.h>
 #include "nvkms-kapi.h"
-#define NV_VERSION_STRING "595.112.13"
+#define NV_VERSION_STRING "620.85.02"
 int main(void) { return strcmp($_d, $_m) == 0 ? 0 : 1; }
 PROBE
 	cc -std=gnu11 -w -I"$TMPD/hs/inc" -I"$PRISTINE/common/inc" -o "$TMPD/hs/probe" "$TMPD/hs/probe.c" 2> "$TMPD/hs/probe.err" || return 2

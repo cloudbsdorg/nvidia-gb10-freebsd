@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -17,13 +17,32 @@
+@@ -17,14 +17,33 @@
  #include "nv-freebsd.h"
  #include "nv-caps.h"
  #include "nv-firmware.h"
@@ -25,15 +25,16 @@
 +#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page() */
 +#include "gb10_memattr.h"	/* gb10_bar_memattr(), gb10_range_class(),
 +				 * gb10_range_action() for device mmaps */
-+
+ 
 +/* arm64 BAR memory-attribute policy, defined in nvidia_os.c */
 +extern int os_arm64_altra_device_wc;
 +extern void os_arm64_bar_wc_init(void);
 +#endif
- 
++
  uma_zone_t nvidia_stack_t_zone;
  static nvidia_stack_t *__nvidia_init_sp = NULL;
-@@ -138,6 +157,18 @@ int nvidia_suspend(device_t dev)
+ 
+@@ -145,6 +164,18 @@ int nvidia_suspend(device_t dev)
  
      nvidia_modeset_suspend(nv->gpu_id);
  
@@ -52,7 +53,7 @@
      status = rm_power_management(sp, nv, NV_PM_ACTION_STANDBY);
  
      nvidia_pci_save_config_space(sp, dev);
-@@ -169,6 +200,8 @@ int nvidia_resume(device_t dev)
+@@ -176,6 +207,8 @@ int nvidia_resume(device_t dev)
  
      if (status == NV_OK)
      {
@@ -61,10 +62,11 @@
          nvidia_modeset_resume(nv->gpu_id);
      }
  
-@@ -269,16 +302,30 @@ void nvidia_intr(void *xsc)
+@@ -275,17 +308,31 @@ void nvidia_intr(void *xsc)
+ 
      if (sp == NULL)
          return;
- 
++
 +    /*
 +     * UVM's top half runs BEFORE RM's interrupt service (uvm-spec 02
 +     * section 6 item 4): with a UVM callback table installed and this GPU
@@ -75,7 +77,7 @@
 +     * work still pending raises the interrupt again.
 +     */
 +    (void)nv_uvm_isr_top_half(nv);
-+
+ 
      rm_isr(sp, nv, &run_bottom_half);
  
      if (run_bottom_half) {
@@ -97,10 +99,15 @@
  
          /* We're not executing in an HW ISR context */
          rm_isr_bh(sp, nv);
-@@ -464,6 +511,50 @@ int nvidia_handle_ioctl(
-             break;
-         }
- 
+@@ -466,8 +513,52 @@ int nvidia_handle_ioctl(
+                     status = EINVAL;
+                     break;
+                 }
++            }
++
++            break;
++        }
++
 +        case NV_ESC_NUMA_INFO:
 +        {
 +            /*
@@ -134,21 +141,18 @@
 +            if (size != sizeof(nv_ioctl_numa_info_t)) {
 +                status = EINVAL;
 +                break;
-+            }
-+
+             }
+ 
 +            memset(api, 0, size);
 +            api->nid = -1;    /* NV0000_CTRL_NO_NUMA_NODE */
 +            api->status = NV_IOCTL_NUMA_STATUS_DISABLED;
 +            api->use_auto_online = 0;
 +            api->offline_addresses.numEntries = 0;
 +            status = 0;
-+            break;
-+        }
-+
-         default:
-             status = ((rm_ioctl(sp, nv, &nvffp->nvfp, nr,
-                             args, size) == NV_OK) ? 0 : EINVAL);
-@@ -777,6 +868,15 @@ int nvidia_modevent(
+             break;
+         }
+ 
+@@ -784,6 +875,15 @@ int nvidia_modevent(
              sc->nv_state = (void *)&nvidia_ctl_state;
  
              nvidia_sysctl_init();
@@ -164,7 +168,7 @@
              nvidia_linux_init();
  
              mtx_init(&snapshot_timer_mutex, "nvidia_profiler", NULL, MTX_DEF);
-@@ -815,6 +915,7 @@ int nvidia_modevent(
+@@ -822,6 +922,7 @@ int nvidia_modevent(
  
              nvidia_sysctl_exit();
              nvidia_linux_exit();
@@ -172,7 +176,7 @@
  
              uma_zdestroy(nvidia_stack_t_zone);
  
-@@ -1167,6 +1268,31 @@ static void flush_cpu_cache(void)
+@@ -1092,6 +1193,31 @@ static void flush_cpu_cache(void)
      smp_rendezvous(NULL, wbinvd_action_func, NULL, NULL);
      wbinvd_action_func(NULL);
  }
@@ -204,7 +208,7 @@
  #else
  static void flush_cpu_cache(void)
  {
-@@ -1180,6 +1306,7 @@ _convert_caching_to_attr
+@@ -1105,6 +1231,7 @@ _convert_caching_to_attr
      NvU32 caching
  )
  {
@@ -212,7 +216,7 @@
      switch (caching) {
          case NV_MEMORY_UNCACHED:
              return VM_MEMATTR_UNCACHEABLE;
-@@ -1191,6 +1318,28 @@ _convert_caching_to_attr
+@@ -1113,6 +1240,26 @@ _convert_caching_to_attr
          case NV_MEMORY_WRITECOMBINED:
              return VM_MEMATTR_WRITE_COMBINING;
      }
@@ -230,10 +234,8 @@
 +     */
 +    switch (caching) {
 +        case NV_MEMORY_UNCACHED:
-+        case NV_MEMORY_UNCACHED_WEAK:
 +        case NV_MEMORY_WRITECOMBINED:
 +            return VM_MEMATTR_UNCACHEABLE;
-+        case NV_MEMORY_DEFAULT:
 +        case NV_MEMORY_CACHED:
 +            return VM_MEMATTR_WRITE_BACK;
 +    }
@@ -241,10 +243,12 @@
  
      return VM_MEMATTR_UNCACHEABLE;
  }
-@@ -1597,6 +1746,58 @@ done:
+@@ -1517,7 +1664,59 @@ done:
+     sx_xunlock(&nvffp->fops_sx);
+     nv_release_file_va(&nvffp->nvfp, NV_FALSE);
      return status;
- }
- 
++}
++
 +#if defined(__aarch64__)
 +/*
 + * gb10_memarea_kind - classify the physical ranges of a device mmap for
@@ -294,13 +298,12 @@
 +    }
 +
 +    return (gb10_range_class(ram_pages, pages));
-+}
+ }
 +#endif /* __aarch64__ */
-+
+ 
  int nvidia_mmap_dev_single(
      nv_freebsd_file_private_t *nvffp,
-     vm_ooffset_t *offset,
-@@ -1654,9 +1855,85 @@ int nvidia_mmap_dev_single(
+@@ -1576,9 +1775,85 @@ int nvidia_mmap_dev_single(
          goto free_sglist;
      }
  
@@ -386,7 +389,7 @@
  
      status = NV_OK;
  
-@@ -1718,11 +1995,22 @@ void NV_API_CALL nv_set_dma_address_size(
+@@ -1640,11 +1915,22 @@ void NV_API_CALL nv_set_dma_address_size(
  )
  {
      struct nvidia_softc *sc = nv->os_state;
@@ -414,7 +417,7 @@
  }
  
  nv_state_t* NV_API_CALL nv_get_adapter_state(
-@@ -2314,21 +2602,12 @@ void NV_API_CALL nv_flush_snapshot_timer(void)
+@@ -2250,21 +2536,12 @@ void NV_API_CALL nv_flush_snapshot_timer(void)
      mtx_unlock(&snapshot_timer_mutex);
  }
  
@@ -442,7 +445,7 @@
  
  NvBool NV_API_CALL nv_is_rm_firmware_active(
      nv_state_t *nv
-@@ -2513,6 +2792,12 @@ void NV_API_CALL nv_get_screen_info(
+@@ -2464,6 +2741,12 @@ void NV_API_CALL nv_get_screen_info(
              return;
          }
      }
@@ -455,7 +458,7 @@
      {
          const sc_softc_t *sc = sc_get_softc(0, SC_KERNEL_CONSOLE);
  
-@@ -2539,6 +2824,7 @@ void NV_API_CALL nv_get_screen_info(
+@@ -2490,6 +2773,7 @@ void NV_API_CALL nv_get_screen_info(
              }
          }
      }

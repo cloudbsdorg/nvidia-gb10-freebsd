@@ -84,7 +84,7 @@ reset_kernel(void)
 	memset(&K, 0, sizeof(K));
 	K.version = NVRM_RM_VERSION;
 	K.banner = "NVIDIA UNIX Open Kernel Module for aarch64  "
-	    "595.112.13  Release Build  (cloudbsd@build)  "
+	    "620.85.02  Release Build  (cloudbsd@build)  "
 	    "Sun Nov 22 06:36:44 UTC 2026";
 	K.version_string = NVRM_RM_VERSION;
 	K.version_suffix = "";
@@ -93,9 +93,9 @@ reset_kernel(void)
 	K.vbios_revision = 0x96061e00;
 	K.vbios_oem_revision = 0x4a;
 	K.gsp_valid = 1;
-	K.version_major = 595;
-	K.version_minor = 112;
-	K.version_patch = 13;
+	K.version_major = 620;
+	K.version_minor = 85;
+	K.version_patch = 2;
 	K.version_available = 1;
 	K.ngpus = 1;
 	K.gpu_id[0] = 0x0d00;

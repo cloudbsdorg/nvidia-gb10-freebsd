@@ -70,7 +70,7 @@ extern "C" {
 /*
  * Command numbers are relative to DRM_COMMAND_BASE (NVR_COMMAND_BASE, 0x40).  Three sets are
  * kept apart:
- *   0x00-0x1c  NVIDIA's own DRM_NVIDIA_* (driver 595.112.13), which grows
+ *   0x00-0x1c  NVIDIA's own DRM_NVIDIA_* (driver 620.85.02), which grows
  *              upward one number at a time, so 0x1d-0x3f stay free for it;
  *   0x40-0x44  nouveau's GEM ioctls: NVR never uses them, so a stale nouveau
  *              request code on this driver reaches no NVR handler;

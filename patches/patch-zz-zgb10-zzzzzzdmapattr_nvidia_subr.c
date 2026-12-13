@@ -1,9 +1,11 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -1442,18 +1442,28 @@ static vm_offset_t nv_alloc_dmap_page(vm_paddr_t high_addr, NvBool zero)
+@@ -1364,18 +1364,28 @@ static vm_offset_t nv_alloc_dmap_page(vm_paddr_t high_
   * all of RAM (a vLLM start spent 47 minutes in it).  Here a miss reclaims
   * one aligned 2 MiB run instead, which the next 32 units are carved from,
   * and only when that fails does the caller fall back to the kmem path.
+- * Loader/kenv tunable and run-time sysctl hw.nvidia_gb10_dmap_units
+- * (0 = old behaviour, for comparison).
 + *
 + * Units with another memory attribute (CPU-uncached or write-combined,
 + * most vLLM buffers) take the same path: vm_page_alloc_noobj_contig()
@@ -13,8 +15,7 @@
 + * path changes the direct map in the same way, it only adds a second
 + * mapping.  Left on the kmem path, these units ran a contig reclaim per
 + * unit on fragmented memory (98 % of a 38-minute vLLM post-load phase).
-  * Loader/kenv tunable and run-time sysctl hw.nvidia_gb10_dmap_units
-- * (0 = old behaviour, for comparison).
++ * Loader/kenv tunable and run-time sysctl hw.nvidia_gb10_dmap_units
 + * (0 = old behaviour, 1 = write-back units only, 2 = all units).
   */
 -static int nv_gb10_dmap_units = 1;
@@ -33,7 +34,7 @@
  {
      vm_page_t m;
      vm_paddr_t pa;
-@@ -1463,7 +1473,7 @@ static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, vm_paddr_t high_addr,
+@@ -1385,7 +1395,7 @@ static vm_offset_t nv_alloc_dmap_unit(vm_size_t unit, 
  
      for (tries = 0; tries < 2; tries++) {
          m = vm_page_alloc_noobj_contig(req, atop(unit), 0, high_addr,
@@ -42,7 +43,7 @@
          if (m != NULL)
              break;
          if (tries > 0 || !*may_reclaim)
-@@ -1681,8 +1691,11 @@ static NvS32 nv_alloc_system_pages(
+@@ -1603,8 +1613,11 @@ static NvS32 nv_alloc_system_pages(
  
      attr = _convert_caching_to_attr(cache_type);
  #if defined(__aarch64__)
@@ -56,7 +57,7 @@
      may_reclaim = NV_TRUE;
  #endif
  
-@@ -1722,7 +1735,7 @@ static NvS32 nv_alloc_system_pages(
+@@ -1644,7 +1657,7 @@ static NvS32 nv_alloc_system_pages(
                  dmap = NV_FALSE;
          } else if (dmap) {
              /* a miss costs little; keep trying for the next unit */

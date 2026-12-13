@@ -1,6 +1,6 @@
 --- nvidia/nvidia_subr.c.orig
 +++ nvidia/nvidia_subr.c
-@@ -752,7 +752,26 @@ int nvidia_open_dev(
+@@ -759,7 +759,26 @@ failed:
      return 0;
  
  failed:

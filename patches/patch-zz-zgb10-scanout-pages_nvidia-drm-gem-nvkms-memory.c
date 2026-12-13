@@ -1,9 +1,11 @@
 --- nvidia-drm/nvidia-drm-gem-nvkms-memory.c.orig
 +++ nvidia-drm/nvidia-drm-gem-nvkms-memory.c
-@@ -251,6 +251,18 @@ static int __nv_drm_gem_nvkms_mmap(struct nv_drm_gem_object *nv_gem,
+@@ -249,6 +249,18 @@ static int __nv_drm_gem_nvkms_mmap(struct nv_drm_gem_o
+      * VM_MEMATTR_WRITE_BACK).  System-memory objects keep their attribute.
+      */
      if (ret == 0 && nv_nvkms_memory->pages_count == 0) {
-         vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
-     }
++        vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
++    }
 +    /*
 +     * GB10: "system memory" for display is the firmware scanout carveout,
 +     * which the OS layer maps non-cacheable in the kernel and describes
@@ -14,12 +16,10 @@
 +    if (ret == 0 && nv_nvkms_memory->pages_count != 0 &&
 +        nv_nvkms_memory->pages[0] != NULL &&
 +        (nv_nvkms_memory->pages[0]->flags & PG_FICTITIOUS) != 0) {
-+        vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
-+    }
+         vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+     }
  #endif
-     return ret;
- }
-@@ -303,6 +315,10 @@ static vm_fault_t __nv_drm_gem_nvkms_handle_vma_fault(
+@@ -295,6 +307,10 @@ static vm_fault_t __nv_drm_gem_nvkms_handle_vma_fault(
          if (page_offset >= nv_nvkms_memory->pages_count) {
              return VM_FAULT_SIGBUS;
          }

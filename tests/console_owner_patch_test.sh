@@ -128,10 +128,10 @@ check_kernel_only() {
 	function_text "$1/$CORE" CbsdSetConsoleOwner |
 	    grep -Eq 'pOpen->clientType[[:space:]]*!=[[:space:]]*NVKMS_CLIENT_KERNEL_SPACE' || return 1
 	tr '\n' ' ' < "$1/$API" |
-	    grep -Eq 'NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED,[[:space:]]*NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER,' || return 1
+	    grep -Eq 'NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK,[[:space:]]*NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER,[[:space:]]*\};' || return 1	# 620: after upstream's last request
 	grep -q 'struct NvKmsCbsdSetConsoleOwnerRequest' "$1/$API" || return 1
 	function_text "$1/$CORE" nvKmsIoctl |
-	    grep -Eq 'ENTRY\(NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED, FramebufferConsoleDisabled\),[[:space:]]*ENTRY\(NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER, CbsdSetConsoleOwner\),' || return 1
+	    grep -Eq 'ENTRY\(NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK, UnregisterVblankIntrCallback\),[[:space:]]*ENTRY\(NVKMS_IOCTL_CBSD_SET_CONSOLE_OWNER, CbsdSetConsoleOwner\),' || return 1
 }
 
 check_drop_owner_helper() {

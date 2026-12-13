@@ -1,6 +1,6 @@
 --- nvidia/Makefile.orig
 +++ nvidia/Makefile
-@@ -13,6 +13,10 @@ SPECTRE_V2_RETPOLINE?=	1
+@@ -13,6 +13,10 @@ SRCS=		${NVIDIA_SOURCES}
  include nvidia-sources.mk
  
  SRCS=		${NVIDIA_SOURCES}
@@ -11,10 +11,10 @@
  SRCS+=		acpi_if.h \
  			bus_if.h \
  			device_if.h \
-@@ -23,10 +27,69 @@ SRCS+=		acpi_if.h \
+@@ -23,10 +27,69 @@ CFLAGS+=	-I. -I../common/inc -DNV_VERSION_STRING=\"620
  			opt_splash.h \
  			opt_syscons.h
- CFLAGS+=	-I. -I../common/inc -DNV_VERSION_STRING=\"595.112.13\"
+ CFLAGS+=	-I. -I../common/inc -DNV_VERSION_STRING=\"620.85.02\"
 -CFLAGS+=	-D__KERNEL__ -DNVRM -DFSP_DETACH_STRING_H  -Wno-unused-function -Wuninitialized -O2 -fno-strict-aliasing    -ffreestanding -mno-red-zone -mcmodel=kernel       -UDEBUG -U_DEBUG -DNDEBUG
 +CFLAGS+=	-D__KERNEL__ -DNVRM -DFSP_DETACH_STRING_H  -Wno-unused-function -Wuninitialized -O2 -fno-strict-aliasing    -ffreestanding       -UDEBUG -U_DEBUG -DNDEBUG
 +.if ${MACHINE_CPUARCH} != "aarch64"
