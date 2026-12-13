@@ -240,3 +240,34 @@ repository header (`Copyright (c) 2026 REVYTECH, Inc.`, `SPDX-License-Identifier
 BSD-2-Clause`). The patches to NVIDIA's files keep NVIDIA's notices: a patch is a diff, and the
 file it patches keeps its header. `tests/data/nvidia_seat_harness.c` and the fakes under
 `tests/seat_policy/` are ours.
+
+# Provenance: the SDK built by and for clang 21 (Track #2433, S1)
+
+Applies to `lib/cuda-native/tools/cuda-native-clang.sh`, `lib/cuda-native/fatbin/cn_clang.[ch]`,
+`lib/cuda-native/fatbin/cuda-native-clang.c`, `lib/cuda-native/libdevice/libdevice.cu`, the
+changes to `lib/cuda-native/mksdk.sh` and `tools/nvptxas.sh`, the headers `cuda_runtime.h`,
+`cuda_runtime_api.h`, `texture_fetch_functions.h` and `texture_indirect_functions.h`, the schemas
+`cuda-native-version-2` and `cuda-native-clang-1`, and `tests/cuda-native/probe_*.cu`.
+
+## Consulted (read)
+
+- The public CUDA Programming Guide, "Texture Object API": the names and signatures of
+  `tex1Dfetch`, `tex1D`, `tex2D` and `tex3D` on a `cudaTextureObject_t`.
+- The public CUDA Runtime API reference: `CUDART_VERSION`, and what `cuda_runtime.h` makes
+  available to device code (the standard limits).
+- The clang and LLVM resource headers of the installed compilers (Apache-2.0 with the LLVM
+  exception): `__clang_cuda_runtime_wrapper.h` and `__clang_cuda_texture_intrinsics.h`, for which
+  headers the wrapper includes by name and for the contract of `__nv_tex_surf_handler` (the
+  operation names `__tex1Dfetch_v2`, `__tex1D_v2`, `__tex2D_v2`, `__tex3D_v2`). The earlier
+  scratch of Track #2433 (`tmp/clang21-probe`) shows the two errors of clang 21 without our fixes.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.1 and 2.2 (ours).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `libdevice`, no cubin or fatbin format), no
+NVIDIA proprietary library, no `nvdriver` repository. No Linux, GPL or other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file. `version.json` of a
+built tree carries none, because JSON has no comments.

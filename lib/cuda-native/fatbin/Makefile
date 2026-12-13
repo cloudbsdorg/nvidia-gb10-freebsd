@@ -14,5 +14,9 @@ CONTAINER_SRCS=	cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
 SRCS=	${CONTAINER_SRCS} cntool.c nvfatbin.c nvfatbin_args.c \
 		cuda-objdump.c cuda-objdump-elf.c
 
+# The search for the clang the SDK is built by and for, and the tool that
+# prints it.
+CLANG_SRCS=	cn_clang.c cuda-native-clang.c cntool.c
+
 all:
 	@echo "the sources of the fatbin tools are here; mksdk.sh builds them"

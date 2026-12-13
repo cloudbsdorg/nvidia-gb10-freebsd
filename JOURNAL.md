@@ -1642,3 +1642,13 @@ Resume: read this section bottom-up; baseline suites are in baseline/suites (unt
 - The comparison tool of the round (tmp/libcuda-split2/funcmp.py) compares the functions of the original file with the functions of the split, token by token: it caught a reflowed help text and a pointer used as a struct in the ptx split before the suites did.
 - The suites run the test script from the working tree but the sources from the index: editing tests/*.sh while a suite runs changes the run. The helper has to live inside lib/cuda-native, because the toolchain suite copies that directory and runs mksdk.sh from the copy.
 - The gate found the seams that were not clean (the answer of the PTX compiler was read in the file that starts the helper; the fill of a range was a copy of a range) and the names that were too general (ptx_fail in a shared library); they were fixed in the commit they belong to. The commit messages carry the findings that stood as Review-open lines.
+
+# JOURNAL - #2433 S1, the SDK built by and for clang 21 (agent/2433-sdk-clang21, base 98720fb)
+
+Resume: read bottom-up; baselines are in tmp/base (toolchain 251 ok / 1 FAIL, fatbin 121 ok), scratch in tmp/.
+
+- Baseline at 98720fb: cuda_native_toolchain_test 251 ok, 1 FAIL (the README native CUDA status text, pre-existing); cuda_native_fatbin_test 121 ok.
+- Red: the probes against the base tree with llvm23 and the unpatched clang 21 resource dir (/usr/lib/clang/21): `use of undeclared identifier 'INT_MAX'` and `'INT_MIN'` from `__clang_cuda_math.h`; with the INT_MAX fix only, `tex1Dfetch` is undeclared because texture_indirect_functions.h was empty, so it now declares the texture-object API over clang's `__nv_tex_surf_handler`.
+- Added: tools/cuda-native-clang.sh (cuda_native_clang, cn_clang_check_layout), fatbin/cn_clang.[ch] with the tool cuda-native-clang (so the C search has a user), mksdk.sh --check-clang, CUDA_NATIVE_CLANG, libdevice.cu, version.json compiler record, schemas, man pages, README, pkg-message, Makefile preflight note.
+- Not done on purpose: `cuda-native-info` is in lib/libcuda, which the brief forbids touching, so it does not print the compiler archs yet (QUESTIONS.md).
+- The base clang has no NVPTX until #2798: every run here uses /usr/local/llvm23 (found by the search), which proves the SDK side only.

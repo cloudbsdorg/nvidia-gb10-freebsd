@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:cuda-native-clang/1",
+  "title": "cuda-native-clang --json, schema 1",
+  "description": "The single object cuda-native-clang prints with --json: the clang++ the SDK found.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "path", "version", "major", "minor", "patch", "min_major"],
+  "properties": {
+    "tool": { "const": "cuda-native-clang" },
+    "path": { "type": "string" },
+    "version": { "type": "string" },
+    "major": { "type": "integer", "minimum": 21 },
+    "minor": { "type": "integer", "minimum": 0 },
+    "patch": { "type": "integer", "minimum": 0 },
+    "min_major": { "const": 21 }
+  }
+}

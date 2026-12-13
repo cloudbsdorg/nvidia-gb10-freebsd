@@ -19,6 +19,12 @@
 #include "driver_types.h"
 #include "vector_types.h"
 
+/*
+ * The Runtime API level these headers implement: CUDA 13.0, the same level
+ * as CUDA_VERSION in cuda.h.  Consumers guard modern paths on it.
+ */
+#define CUDART_VERSION 13000
+
 #if defined(__cplusplus)
 extern "C" {
 #endif

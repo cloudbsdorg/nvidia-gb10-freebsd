@@ -1626,9 +1626,10 @@ chmod 600 '/usr/local/etc/app-compat/credentials'
 `lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
 SDK tree that clang takes as `--cuda-path`. Its headers are written from the public CUDA
 references and from what clang's CUDA runtime wrapper includes by name; no file of NVIDIA's CUDA
-toolkit is used. The compiler is clang from the ports `llvm23` package (`pkg install llvm23`).
+toolkit is used. The compiler is clang 21 with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install `devel/llvm21` (`pkg install llvm21`); the SDK finds it at `/usr/local/llvm21`.
+The SDK looks for its clang in this order: `CUDA_NATIVE_CLANG` (a `clang++`), `/usr/bin/clang++` when it lists the `nvptx64` target, then the clang of the ports `llvm21`, `llvm22` and `llvm23`; `sh lib/cuda-native/mksdk.sh --check-clang` and `cuda-native-clang [--json]` say which one it is, and a refusal prints the remedy. The headers work with an unpatched clang 21 CUDA wrapper (`cuda_runtime.h` includes `limits.h` first, the tree carries `texture_fetch_functions.h`), and `version.json` of a tree records the clang that built it (path, version, nvptx64 data layout, the architectures it accepted, the PTX version); `ptxas` refuses a clang with another data layout.
 `sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree. Then
-`/usr/local/llvm23/bin/clang++ -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
+`$(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
 emits PTX for the GB10, and `sm_120` emits it for the RTX 50 series (`sm_120a` and `sm_121a` work too).
 The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, and a launch goes through `libcuda` (the fake provider runs no device code; a GPU run goes through the compute interface of `libnvrm`); the libdevice math library and the real device toolchain are not there yet.
 `fatbinary` is now a C program that collects the device images into one container of our own: LLVM's OffloadBinary layout, version 2, documented in `nvfatbin(5)`.
@@ -1636,8 +1637,8 @@ It bundles only our own cubins, so the device image of a `-emit-llvm` compile (a
 Each member records its triple, its architecture, its format and the SHA-256 of its image, and a reader refuses any container that fails one of the checks `nvfatbin(5)` lists.
 `cuda-objdump` lists the members as text or as JSON, takes one member out with `--extract`, and reads the container clang puts in an object file.
 NVIDIA's fatbin and cubin formats are never read, parsed or imitated.
-Man page: `cuda-native-toolchain(7)`. Tests: `sh tests/cuda_native_toolchain_test.sh` and
-`sh tests/cuda_native_fatbin_test.sh` (skip without LLVM 23).
+Man pages: `cuda-native-toolchain(7)`, `cuda-native-clang(1)`. Tests: `sh tests/cuda_native_toolchain_test.sh` and
+`sh tests/cuda_native_fatbin_test.sh` (skip, with the remedy, without a clang 21 with NVPTX).
 
 ## libcuda (native CUDA Driver API)
 

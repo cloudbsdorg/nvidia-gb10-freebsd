@@ -5,13 +5,17 @@
 # cuda_native_toolchain_test.sh - the cuda-native SDK tree (Track #2380,
 # stage C1.1 #2425), on a FRESH COPY of the STAGED content (checkout-index;
 # after a commit that is the commit).  Stage new files before running it.
-# No GPU and no driver are needed: it checks that clang 23 (ports llvm23)
-# accepts our --cuda-path tree and emits PTX for sm_120 and sm_121.
+# No GPU and no driver are needed: it checks that a clang 21 or later with the
+# NVPTX target (the CloudBSD base clang, else the llvm21 port) accepts our
+# --cuda-path tree and emits PTX for sm_120 and sm_121.
 #
 # Steps:
-# - provenance of every file and the man page lint; these need no LLVM;
+# - provenance of every file and the man page lint; these need no clang;
 # - mksdk.sh builds the tree, keeps a failed run from leaving anything, and
-#   refuses bad output directories and an LLVM older than 23;
+#   refuses bad output directories and a clang that is too old or has no
+#   NVPTX; version.json records the clang (fixture clangs);
+# - the SDK headers compile INT_MAX and texture-object probes against an
+#   unpatched clang 21 resource directory, and mutants of the tree fail them;
 # - clang finds the installation and includes every header of the tree;
 # - device PTX for sm_120, sm_121, sm_120a, sm_121a from two kernels, checked
 #   for target, version, entry and instructions;
@@ -21,11 +25,15 @@
 #
 # Every check prints "ok", "FAIL" or "skip".  The summary counts all three.
 # Exit status: the number of failures
-# (at most 76, so it never reads as 77), 77 when LLVM 23 is missing and
-# every check that ran passed (the checks that need LLVM were skipped), 99
-# when the setup failed (no fresh copy).
+# (at most 76, so it never reads as 77), 77 when no clang 21 with NVPTX is
+# found and every check that ran passed (the checks that need it were
+# skipped, with the remedy), 99 when the setup failed (no fresh copy).
 # Run: sh tests/cuda_native_toolchain_test.sh
-# Env: LLVM (default /usr/local/llvm23), TMPDIR (scratch, default /tmp).
+# Env: CUDA_NATIVE_CLANG (a clang++; default: the SDK's own search, see
+# lib/cuda-native/tools/cuda-native-clang.sh), TMPDIR (scratch, default /tmp).
+# CUDA_NATIVE_TEST_CLANG21_RD names the unpatched clang 21 resource directory
+# for the header probes (default: the chosen clang's own when it is 21, else
+# /usr/lib/clang/21).
 # CUDA_NATIVE_TEST_CHILD=1 marks a child run, which never starts another.
 # CUDA_NATIVE_TEST_REPO overrides REPO for a child run from the staged copy.
 
@@ -35,10 +43,6 @@ export PATH LC_ALL
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=${CUDA_NATIVE_TEST_REPO:-$(CDPATH= cd -- "$HERE/.." && pwd)}
-LLVM=${LLVM:-/usr/local/llvm23}
-export LLVM
-CXX=$LLVM/bin/clang++
-
 W=$(mktemp -d "${TMPDIR:-/tmp}/cuda-native-test.XXXXXXXX") || exit 99
 trap 'rm -rf "$W"' EXIT
 trap 'exit 130' INT
@@ -221,77 +225,86 @@ expect_rc "nvfatbin(1) marks -64 as an optional compatibility flag" $? 0
 ! grep -q 'schema-checked' "$MAN" && grep -q 'events that conform to' "$MAN"
 expect_rc "the runtime manual says trace events conform to, not are checked by, a schema" $? 0
 
-# ---- the rest needs LLVM 23 ------------------------------------------------
-# The minimum version is the one mksdk.sh enforces.
-llvm_min=$(sed -n 's/^LLVM_MIN=\([0-9][0-9]*\)$/\1/p' "$CN/mksdk.sh")
-if [ -z "$llvm_min" ]; then
-	bad "mksdk.sh states LLVM_MIN"
+# ---- the rest needs a clang 21 with NVPTX -----------------------------------
+# The minimum version is the one the shell helper enforces; the C helper and
+# the manual state the same number.
+clang_min=$(sed -n 's/^CN_CLANG_MIN=\([0-9][0-9]*\)$/\1/p' "$CN/tools/cuda-native-clang.sh")
+if [ -z "$clang_min" ]; then
+	bad "cuda-native-clang.sh states CN_CLANG_MIN"
 	finish
 fi
-man_llvm_min=$(sed -n 's/^The compiler is clang from LLVM \([0-9][0-9]*\)$/\1/p' "$MAN")
-[ -n "$man_llvm_min" ] && [ "$man_llvm_min" = "$llvm_min" ]
-expect_rc "the man page LLVM minimum equals mksdk.sh LLVM_MIN ($llvm_min)" $? 0
+c_clang_min=$(sed -n 's/^#define CN_CLANG_MIN_MAJOR \([0-9][0-9]*\)$/\1/p' "$CN/fatbin/cn_clang.h")
+[ -n "$c_clang_min" ] && [ "$c_clang_min" = "$clang_min" ]
+expect_rc "the C helper cn_clang.h and the shell helper state the same clang minimum ($clang_min)" $? 0
+man_clang_min=$(sed -n 's/^The compiler is clang \([0-9][0-9]*\) or later with the NVPTX target\.$/\1/p' "$MAN")
+[ -n "$man_clang_min" ] && [ "$man_clang_min" = "$clang_min" ]
+expect_rc "the man page clang minimum equals CN_CLANG_MIN ($clang_min)" $? 0
 man_status=$(mandoc -T ascii "$MAN" | col -b | sed -n '/^EXIT STATUS$/,/^EXAMPLES$/p' | tr '\n' ' ' | sed 's/  */ /g')
 printf '%s\n' "$man_status" |
-    grep -Fq 'With --check-llvm, mksdk.sh exits 0 when the LLVM install is usable and 2 otherwise, including a usage error.' &&
+    grep -Fq 'With --check-clang, mksdk.sh exits 0 when a usable clang is found and 2 otherwise, including a usage error.' &&
     ! printf '%s\n' "$man_status" | grep -Fq 'Both outcomes print'
-expect_rc "the man page documents the --check-llvm outcome once" $? 0
+expect_rc "the man page documents the --check-clang outcome once" $? 0
+mandoc -T ascii "$MAN" | col -b | tr '\n' ' ' | sed 's/  */ /g' | grep -Fq 'pkg install llvm21' &&
+    grep -Fq 'pkg install llvm21' "$CN/tools/cuda-native-clang.sh" &&
+    grep -Fq 'pkg install llvm21' "$CN/fatbin/cn_clang.c" &&
+    grep -Fq 'pkg install llvm21' "$SRC/README.md" &&
+    grep -Fq 'pkg install llvm21' "$SRC/Makefile" &&
+    grep -Fq 'pkg install llvm21' "$CN/pkg-message"
+expect_rc "the stock-FreeBSD remedy (pkg install llvm21) is in the manual, both helpers, the README, the Makefile and pkg-message" $? 0
 
-# llvm_decision MKSDK OUTFILE: classify the --check-llvm answer as run, skip
-# or broken; stdout goes to OUTFILE and stderr to OUTFILE.err.
-# Time: O(check-llvm output).  Space: O(1) beyond its output files.
-llvm_decision() {
-	_llvm_mksdk=$1
-	_llvm_out=$2
-	sh "$_llvm_mksdk" --check-llvm >"$_llvm_out" 2>"$_llvm_out.err"
-	_llvm_rc=$?
-	_llvm_lines=$(wc -l <"$_llvm_out" 2>/dev/null)
-	_llvm_shape=0
-	[ "$_llvm_lines" -eq 1 ] &&
-	    grep -Eq '^llvm: .* clang ([0-9]+|unknown)$' "$_llvm_out" && _llvm_shape=1
-	if [ "$_llvm_rc" -eq 0 ] && [ "$_llvm_shape" -eq 1 ]; then
+# clang_decision MKSDK OUTFILE: classify the --check-clang answer as run, skip
+# or broken; stdout goes to OUTFILE and stderr to OUTFILE.err.  A skip is
+# exit 2, nothing on stdout, and a diagnostic that starts with "mksdk: ".
+# Time: O(check-clang output).  Space: O(1) beyond its output files.
+clang_decision() {
+	_cd_mksdk=$1
+	_cd_out=$2
+	sh "$_cd_mksdk" --check-clang >"$_cd_out" 2>"$_cd_out.err"
+	_cd_rc=$?
+	if [ "$_cd_rc" -eq 0 ] && [ "$(wc -l <"$_cd_out")" -eq 1 ] &&
+	    grep -Eq '^clang: .* [0-9]+\.[0-9]+\.[0-9]+$' "$_cd_out"; then
 		printf 'run\n'
-	elif [ "$_llvm_rc" -eq 2 ] && [ "$_llvm_shape" -eq 1 ] &&
-	    grep -q '^mksdk: ' "$_llvm_out.err"; then
+	elif [ "$_cd_rc" -eq 2 ] && [ ! -s "$_cd_out" ] &&
+	    grep -q '^mksdk: ' "$_cd_out.err"; then
 		printf 'skip\n'
 	else
 		printf 'broken\n'
 	fi
 }
 
-# A syntax error also exits 2; it must never turn into a no-LLVM skip.
+# A syntax error also exits 2; it must never turn into a no-clang skip.  The
+# helper is sourced at the top of mksdk.sh, so a broken helper stops it.
 cp -R "$CN" "$W/cn-broken"
-fi_line=$(grep -n -m 1 '^[[:space:]]*fi[[:space:]]*$' "$W/cn-broken/mksdk.sh")
+fi_line=$(grep -n -m 1 '^[[:space:]]*fi[[:space:]]*$' "$W/cn-broken/tools/cuda-native-clang.sh")
 fi_line=${fi_line%%:*}
-[ -n "$fi_line" ] && sed -i '' "${fi_line}d" "$W/cn-broken/mksdk.sh"
-sh -n "$W/cn-broken/mksdk.sh" >"$W/broken-syntax.out" 2>&1
+[ -n "$fi_line" ] && sed -i '' "${fi_line}d" "$W/cn-broken/tools/cuda-native-clang.sh"
+sh -n "$W/cn-broken/tools/cuda-native-clang.sh" >"$W/broken-syntax.out" 2>&1
 broken_syntax_rc=$?
-broken_decision=$(llvm_decision "$W/cn-broken/mksdk.sh" "$W/broken-llvm.out")
+broken_decision=$(clang_decision "$W/cn-broken/mksdk.sh" "$W/broken-clang.out")
 [ -n "$fi_line" ] && [ "$broken_syntax_rc" -ne 0 ] && [ "$broken_decision" = broken ]
-expect_rc "a syntactically broken mksdk.sh --check-llvm is a failure, not a skip" $? 0
+expect_rc "a syntactically broken clang helper makes --check-clang a failure, not a skip" $? 0
 
-decision=$(llvm_decision "$CN/mksdk.sh" "$W/llvm-check.out")
-found_major=$(sed -n 's/^llvm: .* clang \([0-9][0-9]*\)$/\1/p' "$W/llvm-check.out")
+decision=$(clang_decision "$CN/mksdk.sh" "$W/clang-check.out")
 case $decision in
 skip)
-	echo "skip: no clang $llvm_min or later at $CXX (found ${found_major:-unknown}; pkg install llvm$llvm_min, or set LLVM); the checks below did not run"
+	echo "skip: no clang $clang_min with the NVPTX target: $(sed 's/^mksdk: //' "$W/clang-check.out.err"); the checks below did not run"
 	printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 	[ "$FAIL" -eq 0 ] && exit 77
 	finish
 	;;
 broken)
-	bad "mksdk.sh --check-llvm gives a usable answer"
+	bad "mksdk.sh --check-clang gives a usable answer"
 	finish
 	;;
 run)
 	;;
 esac
-if [ ! -x "$CXX" ]; then
-	echo "skip: no executable clang++ at $CXX; the checks below did not run"
-	printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
-	[ "$FAIL" -eq 0 ] && exit 77
-	finish
-fi
+CXX=$(sed -n 's/^clang: \(.*\) [0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$/\1/p' "$W/clang-check.out")
+# The LLVM tools (llvm-nm, llvm-readelf, ...) sit beside the clang.
+LLVM=${CXX%/bin/clang++}
+[ "$LLVM" != "$CXX" ] && [ -x "$LLVM/bin/clang" ]
+expect_rc "the chosen clang++ ($CXX) has its clang beside it" $? 0
+export LLVM
 
 # ---- mksdk.sh ------------------------------------------------------------
 SDK=$W/sdk
@@ -305,9 +318,40 @@ fi
 [ -d "$SDK/include" ] && [ -f "$SDK/include/cuda.h" ] && [ -d "$SDK/bin" ] &&
     [ -s "$SDK/nvvm/libdevice/libdevice.10.bc" ]
 expect_rc "the tree has include/, bin/ and libdevice.10.bc" $? 0
-grep -qx '{"cuda":{"name":"cuda-native","version":"13.0.0"},"cuda_native":{"version":"0.1.0","track":"2380"}}' \
-    "$SDK/version.json"
-expect_rc "version.json is generated from cuda.h (13.0.0, cuda-native 0.1.0)" $? 0
+python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
+    "$CN/schema/cuda-native-version-2.schema.json" "$SDK/version.json" >"$W/version.schema" 2>&1
+expect_rc "version.json validates against cuda-native-version-2" $? 0
+# The record of the compiler is what the clang says, probed independently.
+check_version=$("$CXX" --version | sed -n 's/.*clang version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p)
+: >"$W/empty.cu"
+"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-device-only -nocudalib \
+    -Wno-unknown-cuda-version -S -o "$W/empty.ptx" "$W/empty.cu" >/dev/null 2>&1
+expect_rc "an empty CUDA file compiles to PTX with the chosen clang" $? 0
+want_archs=
+# Time: O(architectures x clang run).  Space: O(1).
+for _a in sm_120 sm_120a sm_121 sm_121a; do
+	"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=$_a --cuda-device-only -nocudalib \
+	    -Wno-unknown-cuda-version -fsyntax-only "$W/empty.cu" >/dev/null 2>&1 &&
+	    want_archs="$want_archs${want_archs:+,}$_a"
+done
+want_ptx=$(sed -n 's/^\.version \([0-9]*\.[0-9]*\)$/\1/p' "$W/empty.ptx" | sed -n 1p)
+want_layout=$("$CXX" --target=nvptx64-nvidia-cuda -S -emit-llvm -x c /dev/null -o - |
+    sed -n 's/^target datalayout = "\(.*\)"$/\1/p')
+python3 -I - "$SDK/version.json" "$CXX" "$check_version" "$want_layout" "$want_ptx" "$want_archs" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    doc = json.load(f)
+path, version, layout, ptx, archs = sys.argv[2:7]
+major, minor, patch = (int(p) for p in version.split("."))
+pmajor, pminor = (int(p) for p in ptx.split("."))
+comp = doc["compiler"]
+assert comp["path"] == path, comp["path"]
+assert (comp["version"], comp["major"], comp["minor"], comp["patch"]) == (version, major, minor, patch), comp
+assert comp["nvptx_datalayout"] == layout, comp["nvptx_datalayout"]
+assert comp["ptx_version"] == {"string": ptx, "major": pmajor, "minor": pminor}, comp["ptx_version"]
+assert comp["archs"] == archs.split(","), comp["archs"]
+PY
+expect_rc "version.json records the clang: path, version as numbers, nvptx64 data layout, architectures, PTX version" $? 0
 [ -z "$(find "$(dirname "$SDK")" -maxdepth 1 -name '.mksdk.*')" ]
 expect_rc "mksdk.sh leaves no build directory behind" $? 0
 
@@ -333,124 +377,178 @@ sh "$CN/mksdk.sh" "$W/sdk-link2/" >/dev/null 2>&1
 rc=$?
 [ $rc -eq 2 ] && [ -z "$(ls -A "$W/elsewhere2")" ] && [ -L "$W/sdk-link2" ]
 expect_rc "mksdk.sh refuses a symbolic link given with a trailing slash" $? 0
-LLVM=$W/nollvm sh "$CN/mksdk.sh" "$W/sdk-nollvm" >/dev/null 2>&1
-expect_rc "mksdk.sh refuses when the LLVM tools are missing" $? 2
 mkdir "$W/sdk-empty"
 sh "$CN/mksdk.sh" "$W/sdk-empty" >/dev/null 2>&1
 rc=$?
 [ $rc -eq 0 ] && [ -f "$W/sdk-empty/include/cuda.h" ]
 expect_rc "mksdk.sh fills an existing empty directory" $? 0
 
-# Fake LLVM installs: an old clang; a clang 23 without the NVPTX target; a
-# real clang with an llvm-as that fails, so the run fails after the build
-# directory exists and its cleanup is what the check sees.
-mkdir -p "$W/llvm19/bin" "$W/llvmbad/bin" "$W/llvmas/bin"
-printf '#!/bin/sh\necho "clang version 19.1.7"\n' >"$W/llvm19/bin/clang"
-printf '#!/bin/sh\ncase "$1" in --version) echo "clang version 23.1.5"; exit 0;; esac\necho "unknown target triple nvptx64-nvidia-cuda" >&2\nexit 1\n' \
-    >"$W/llvmbad/bin/clang"
-printf '#!/bin/sh\necho "llvm-as: planted failure" >&2\nexit 1\n' >"$W/llvmas/bin/llvm-as"
-ln -s "$LLVM/bin/llvm-as" "$W/llvm19/bin/llvm-as"
-ln -s "$LLVM/bin/llvm-as" "$W/llvmbad/bin/llvm-as"
-ln -s "$LLVM/bin/clang" "$W/llvmas/bin/clang"
-chmod +x "$W/llvm19/bin/clang" "$W/llvmbad/bin/clang" "$W/llvmas/bin/llvm-as"
-LLVM=$W/llvm19 sh "$CN/mksdk.sh" "$W/sdk-old" >/dev/null 2>"$W/old.err"
+# Fixture clangs, each one a script that stands in for clang++:
+#   old19     a clang 19 that lists nvptx64 (too old);
+#   nonvptx   a clang 21 whose target list has no nvptx64 (the base clang of
+#             a CloudBSD without #2798, and the stock one);
+#   nover     lists nvptx64 and prints no version;
+#   nolayout  lists nvptx64 and fails every compile for it;
+#   noarch121 the real clang, except that it rejects sm_121 and sm_121a;
+#   noarch    the real clang, except that it rejects every architecture;
+#   noptx     the real clang, except that it writes no PTX .version;
+#   badlayout the real clang, except that it prints another nvptx64 layout.
+mkdir -p "$W/fx"
+# fake_clang NAME VERSION NVPTX BODY: a script that answers --print-targets and
+# --version, and runs BODY for anything else.
+fake_clang() {
+	{
+		printf '#!/bin/sh\ncase "$1" in\n'
+		printf -- '--print-targets) printf "  Registered Targets:\\n    x86-64 - 64-bit X86\\n'
+		[ "$3" = yes ] && printf '    nvptx64 - NVIDIA PTX 64-bit\\n'
+		printf '"; exit 0;;\n'
+		printf -- '--version) [ -n "%s" ] && echo "clang version %s"; exit 0;;\nesac\n%s\n' "$2" "$2" "$4"
+	} >"$W/fx/$1"
+	chmod +x "$W/fx/$1"
+}
+fake_clang old19 19.1.7 yes 'exit 1'
+fake_clang nonvptx 21.1.8 no 'exit 1'
+fake_clang nover "" yes 'exit 1'
+fake_clang short21 21.1 yes 'exit 1'
+fake_clang nolayout 21.1.8 yes 'echo "error: unknown target triple nvptx64-nvidia-cuda" >&2; exit 1'
+# real_clang NAME CASEBODY: the real clang unless a case of CASEBODY matches
+# the command line.
+real_clang() {
+	printf '#!/bin/sh\ncase " $* " in\n%s\n*) ;;\nesac\nexec "%s" "$@"\n' "$2" "$CXX" >"$W/fx/$1"
+	chmod +x "$W/fx/$1"
+}
+real_clang noarch121 '*sm_121*) echo "error: unsupported CUDA gpu architecture: sm_121" >&2; exit 1;;'
+real_clang noarch '*--cuda-gpu-arch=sm_1*) echo "error: unsupported CUDA gpu architecture" >&2; exit 1;;'
+real_clang noptx '*" -S "*empty.cu*) echo "// no version"; exit 0;;'
+real_clang badlayout '*--target=nvptx64*-emit-llvm*) echo "target datalayout = \"e-i64:64-v16:16-v32:32-n16:32:64\""; exit 0;;'
+# hook_clang NAME ACTION: the real clang; after it has compiled libdevice.cu
+# ACTION runs (it plants something where the tree is to go, or fails).
+hook_clang() {
+	printf '#!/bin/sh\ncase "$*" in\n*libdevice.cu*) "%s" "$@" || exit 1\n%s\n;;\n*) exec "%s" "$@" ;;\nesac\n' \
+	    "$CXX" "$2" "$CXX" >"$W/fx/$1"
+	chmod +x "$W/fx/$1"
+}
+
+CUDA_NATIVE_CLANG=$W/fx/old19 sh "$CN/mksdk.sh" "$W/sdk-old" >/dev/null 2>"$W/old.err"
 rc=$?
-[ $rc -eq 2 ] && [ ! -e "$W/sdk-old" ] && grep -q 'set LLVM' "$W/old.err" &&
-    grep -q 'now LLVM=' "$W/old.err" &&
-    grep -Fq "install LLVM $llvm_min or later (pkg install llvm$llvm_min), or set LLVM to the prefix of another LLVM $llvm_min-or-later install (now LLVM=$W/llvm19)" "$W/old.err"
-expect_rc "mksdk.sh refuses a clang older than 23 and names the prefix in its remedy" $? 0
+[ $rc -eq 2 ] && [ ! -e "$W/sdk-old" ] && grep -q 'old19 is version 19' "$W/old.err" &&
+    grep -Fq "no clang $clang_min or later with the NVPTX target" "$W/old.err" &&
+    grep -Fq "on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$clang_min (pkg install llvm$clang_min), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target" "$W/old.err"
+expect_rc "mksdk.sh refuses a clang older than $clang_min and names the remedy" $? 0
+CUDA_NATIVE_CLANG=$W/fx/nonvptx sh "$CN/mksdk.sh" "$W/sdk-nonvptx" >/dev/null 2>"$W/nonvptx.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -e "$W/sdk-nonvptx" ] &&
+    grep -Fq "no clang $clang_min with the NVPTX target (looked at: $W/fx/nonvptx)" "$W/nonvptx.err" &&
+    grep -Fq "pkg install llvm$clang_min" "$W/nonvptx.err"
+expect_rc "mksdk.sh refuses a clang without the NVPTX target (rc 2, one remedy)" $? 0
+CUDA_NATIVE_CLANG=$W/fx/nover sh "$CN/mksdk.sh" "$W/sdk-nover" >/dev/null 2>"$W/nover.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -e "$W/sdk-nover" ] && grep -q 'is version unknown' "$W/nover.err"
+expect_rc "mksdk.sh refuses a clang whose version it cannot read" $? 0
+CUDA_NATIVE_CLANG=$W/fx/missing sh "$CN/mksdk.sh" "$W/sdk-missing" >/dev/null 2>"$W/missing.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -e "$W/sdk-missing" ] && grep -Fq "looked at: $W/fx/missing" "$W/missing.err"
+expect_rc "mksdk.sh refuses a CUDA_NATIVE_CLANG that does not exist and tries no other clang" $? 0
 
 # The test and other callers can ask mksdk.sh for the toolchain decision
 # without parsing clang --version or creating an SDK tree.
-mkdir "$W/checkllvm"
-(cd "$W/checkllvm" && sh "$CN/mksdk.sh" --check-llvm) >"$W/checkllvm.out" 2>"$W/checkllvm.err"
+mkdir "$W/checkclang"
+(cd "$W/checkclang" && sh "$CN/mksdk.sh" --check-clang) >"$W/checkclang.out" 2>"$W/checkclang.err"
 rc=$?
-check_major=$(sed -n 's/^llvm: .* clang \([0-9][0-9]*\)$/\1/p' "$W/checkllvm.out")
-[ $rc -eq 0 ] && [ -n "$check_major" ] && [ "$check_major" -ge "$llvm_min" ] &&
-    [ "$(wc -l <"$W/checkllvm.out")" -eq 1 ] &&
-    grep -q "^llvm: $LLVM clang $check_major\$" "$W/checkllvm.out" &&
-    [ -z "$(ls -A "$W/checkllvm")" ]
-expect_rc "--check-llvm reports the real LLVM, succeeds and creates nothing" $? 0
-mkdir "$W/checkllvm-old"
-(cd "$W/checkllvm-old" && LLVM=$W/llvm19 sh "$CN/mksdk.sh" --check-llvm) \
-    >"$W/checkllvm-old.out" 2>"$W/checkllvm-old.err"
+check_version=$("$CXX" --version | sed -n 's/.*clang version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p)
+[ $rc -eq 0 ] && [ "$(wc -l <"$W/checkclang.out")" -eq 1 ] &&
+    grep -qx "clang: $CXX $check_version" "$W/checkclang.out" &&
+    [ -z "$(ls -A "$W/checkclang")" ]
+expect_rc "--check-clang reports the real clang and its version, succeeds and creates nothing" $? 0
+mkdir "$W/checkclang-old"
+(cd "$W/checkclang-old" && CUDA_NATIVE_CLANG=$W/fx/old19 sh "$CN/mksdk.sh" --check-clang) \
+    >"$W/checkclang-old.out" 2>"$W/checkclang-old.err"
 rc=$?
-[ $rc -eq 2 ] && grep -qx "llvm: $W/llvm19 clang 19" "$W/checkllvm-old.out" &&
-    grep -q 'clang is version 19;' "$W/checkllvm-old.err" &&
-    [ -z "$(ls -A "$W/checkllvm-old")" ]
-expect_rc "--check-llvm refuses LLVM 19 with the build diagnostic and creates nothing" $? 0
+[ $rc -eq 2 ] && [ ! -s "$W/checkclang-old.out" ] &&
+    grep -q 'old19 is version 19' "$W/checkclang-old.err" &&
+    [ -z "$(ls -A "$W/checkclang-old")" ]
+expect_rc "--check-clang refuses clang 19 with the remedy and creates nothing" $? 0
+CUDA_NATIVE_CLANG=$W/fx/nonvptx sh "$CN/mksdk.sh" --check-clang >"$W/checkclang-nv.out" 2>"$W/checkclang-nv.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -s "$W/checkclang-nv.out" ] &&
+    grep -Fq "no clang $clang_min with the NVPTX target" "$W/checkclang-nv.err" &&
+    grep -Fq "pkg install llvm$clang_min" "$W/checkclang-nv.err"
+expect_rc "--check-clang with a clang that has no nvptx64 exits 2 with the remedy" $? 0
+sh "$CN/mksdk.sh" --check-llvm >"$W/checkllvm.out" 2>"$W/checkllvm.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -s "$W/checkllvm.out" ] && grep -Fq -- '--check-llvm is now --check-clang' "$W/checkllvm.err"
+expect_rc "the old --check-llvm spelling is refused and names --check-clang" $? 0
+sh "$CN/mksdk.sh" --check-clang extra >/dev/null 2>&1
+expect_rc "--check-clang refuses an extra argument" $? 2
 
-# Run this test as a child with an old clang to pin the skip contract.  The
-# child uses the same staged sources and returns 77 after its no-LLVM checks.
-# A child never starts another child, including when --check-llvm regresses.
+# Run this test as a child with a clang that has no NVPTX to pin the skip
+# contract.  The child uses the same staged sources and returns 77 after its
+# no-clang checks.  A child never starts another child.
 if [ "${CUDA_NATIVE_TEST_CHILD:-0}" = 1 ]; then
 	ok "skip-contract children (child run: not repeated)"
 else
-	ln -s clang "$W/llvm19/bin/clang++"
-	CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="$REPO" LLVM="$W/llvm19" sh "$SRC/tests/cuda_native_toolchain_test.sh" >"$W/skip.out" 2>&1
+	CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="$REPO" CUDA_NATIVE_CLANG="$W/fx/nonvptx" sh "$SRC/tests/cuda_native_toolchain_test.sh" >"$W/skip.out" 2>&1
 	rc=$?
 	[ $rc -eq 77 ] &&
-	    grep -q "^skip: no clang $llvm_min or later at $W/llvm19/bin/clang++ (found 19;" "$W/skip.out"
-	expect_rc "the no-LLVM skip names the required and found versions" $? 0
-	grep -Eq '^[[:space:]]*CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="\$REPO" LLVM="\$W/llvm19" sh "\$SRC/tests/cuda_native_toolchain_test\.sh"' \
-	    "$SRC/tests/cuda_native_toolchain_test.sh"
-	expect_rc "the old-LLVM child is explicitly marked as a child" $? 0
-	grep -Eq '^[[:space:]]*CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="\$REPO" LLVM="\$W/llvm19" sh "\$SRC/tests/cuda_native_toolchain_test\.sh"' \
+	    grep -q "^skip: no clang $clang_min with the NVPTX target" "$W/skip.out" &&
+	    grep -Fq "pkg install llvm$clang_min" "$W/skip.out"
+	expect_rc "the no-clang skip names the required version and the remedy" $? 0
+	grep -Eq '^[[:space:]]*CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="\$REPO" CUDA_NATIVE_CLANG="\$W/fx/nonvptx" sh "\$SRC/tests/cuda_native_toolchain_test\.sh"' \
 	    "$SRC/tests/cuda_native_toolchain_test.sh" &&
 	    grep -Eq '^REPO=\$\{CUDA_NATIVE_TEST_REPO:-' "$SRC/tests/cuda_native_toolchain_test.sh"
-	expect_rc "the child runs the staged test and receives its source repository" $? 0
+	expect_rc "the no-NVPTX child is explicitly marked as a child and receives its source repository" $? 0
 
-	# A usable clang without its companion clang++ is also a named skip.
-	mkdir -p "$W/llvm-nocxx/bin"
-	ln -s "$LLVM/bin/clang" "$W/llvm-nocxx/bin/clang"
-	ln -s "$LLVM/bin/llvm-as" "$W/llvm-nocxx/bin/llvm-as"
-	CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="$REPO" LLVM="$W/llvm-nocxx" sh "$SRC/tests/cuda_native_toolchain_test.sh" >"$W/skip-cxx.out" 2>&1
+	# A CUDA_NATIVE_CLANG that does not exist is also a named skip.
+	CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="$REPO" CUDA_NATIVE_CLANG="$W/fx/missing" sh "$SRC/tests/cuda_native_toolchain_test.sh" >"$W/skip-missing.out" 2>&1
 	rc=$?
 	[ $rc -eq 77 ] &&
-	    grep -Fq "skip: no executable clang++ at $W/llvm-nocxx/bin/clang++" "$W/skip-cxx.out"
-	expect_rc "a missing clang++ is a child skip, not a compile failure" $? 0
+	    grep -Fq "looked at: $W/fx/missing" "$W/skip-missing.out"
+	expect_rc "a missing CUDA_NATIVE_CLANG is a child skip, not a compile failure" $? 0
 fi
 
 mkdir -p "$W/fail1/sdk"
-LLVM=$W/llvmbad sh "$CN/mksdk.sh" "$W/fail1/sdk" >/dev/null 2>"$W/bad.err"
+CUDA_NATIVE_CLANG=$W/fx/nolayout sh "$CN/mksdk.sh" "$W/fail1/sdk" >/dev/null 2>"$W/bad.err"
 rc=$?
 [ $rc -eq 1 ] && [ "$(ls -A "$W/fail1")" = sdk ] && [ -z "$(ls -A "$W/fail1/sdk")" ] &&
-    grep -q 'unknown target triple' "$W/bad.err" && grep -q 'set LLVM' "$W/bad.err"
-expect_rc "a clang without NVPTX: rc 1, the cause and the remedy shown, nothing left" $? 0
-LLVM=$W/llvmbad sh "$CN/mksdk.sh" "$W/fail3/a/sdk" >/dev/null 2>&1
+    grep -q 'unknown target triple' "$W/bad.err" && grep -q 'set CUDA_NATIVE_CLANG' "$W/bad.err"
+expect_rc "a clang that cannot compile for nvptx64: rc 1, the cause and the remedy shown, nothing left" $? 0
+CUDA_NATIVE_CLANG=$W/fx/nolayout sh "$CN/mksdk.sh" "$W/fail3/a/sdk" >/dev/null 2>&1
 rc=$?
 [ $rc -eq 1 ] && [ ! -e "$W/fail3" ]
 expect_rc "a refused clang creates no parent directories" $? 0
 mkdir "$W/fail2"
-LLVM=$W/llvmas sh "$CN/mksdk.sh" "$W/fail2/sdk" >/dev/null 2>&1
+hook_clang clfail 'echo "libdevice: planted failure" >&2; exit 1'
+CUDA_NATIVE_CLANG=$W/fx/clfail sh "$CN/mksdk.sh" "$W/fail2/sdk" >/dev/null 2>&1
 rc=$?
 [ $rc -eq 1 ] && [ ! -e "$W/fail2/sdk" ] && [ -z "$(ls -A "$W/fail2")" ]
 expect_rc "a run that fails after the build directory exists leaves nothing behind" $? 0
+mkdir "$W/fail4"
+CUDA_NATIVE_CLANG=$W/fx/noarch sh "$CN/mksdk.sh" "$W/fail4/sdk" >/dev/null 2>"$W/noarch.err"
+rc=$?
+[ $rc -eq 1 ] && [ -z "$(ls -A "$W/fail4")" ] && grep -q 'accepts none of the architectures' "$W/noarch.err"
+expect_rc "a clang that accepts no architecture of the tree is refused (rc 1, nothing left)" $? 0
+mkdir "$W/fail5"
+CUDA_NATIVE_CLANG=$W/fx/noptx sh "$CN/mksdk.sh" "$W/fail5/sdk" >/dev/null 2>"$W/noptx.err"
+rc=$?
+[ $rc -eq 1 ] && [ -z "$(ls -A "$W/fail5")" ] && grep -q 'writes no PTX .version' "$W/noptx.err"
+expect_rc "a clang that writes no PTX .version is refused (rc 1, nothing left)" $? 0
 sh "$CN/mksdk.sh" "$W/fail1/sdk" >/dev/null 2>&1
 expect_rc "the same directory builds on the next run" $? 0
 
-# OUT changes while the tree is built: an llvm-as that runs the real one and
-# then plants a directory, or a symbolic link, where the tree is to go.
+# OUT changes while the tree is built: a clang that compiles libdevice with the
+# real one and then plants a directory, or a symbolic link, where the tree is
+# to go.
 # Time: O(1) per case.  Space: O(tree).
-mkdir -p "$W/llvmrace/bin" "$W/llvmlink/bin" "$W/llvmfile/bin"
-ln -s "$LLVM/bin/clang" "$W/llvmrace/bin/clang"
-ln -s "$LLVM/bin/clang" "$W/llvmlink/bin/clang"
-ln -s "$LLVM/bin/clang" "$W/llvmfile/bin/clang"
-printf '#!/bin/sh\n"%s/bin/llvm-as" "$@" || exit 1\n: >"%s/file/sdk"\n' \
-    "$LLVM" "$W" >"$W/llvmfile/bin/llvm-as"
-chmod +x "$W/llvmfile/bin/llvm-as"
-printf '#!/bin/sh\n"%s/bin/llvm-as" "$@" || exit 1\nmkdir -p "%s/race/sdk/held"\n' \
-    "$LLVM" "$W" >"$W/llvmrace/bin/llvm-as"
-printf '#!/bin/sh\n"%s/bin/llvm-as" "$@" || exit 1\nmkdir -p "%s/linked"\nln -s "%s/linked" "%s/link/sdk"\n' \
-    "$LLVM" "$W" "$W" "$W" >"$W/llvmlink/bin/llvm-as"
-chmod +x "$W/llvmrace/bin/llvm-as" "$W/llvmlink/bin/llvm-as"
+hook_clang cfile ": >\"$W/file/sdk\""
+hook_clang crace "mkdir -p \"$W/race/sdk/held\""
+hook_clang clink "mkdir -p \"$W/linked\"; ln -s \"$W/linked\" \"$W/link/sdk\""
 mkdir "$W/race" "$W/link"
-LLVM=$W/llvmrace sh "$CN/mksdk.sh" "$W/race/sdk" >/dev/null 2>"$W/race.err"
+CUDA_NATIVE_CLANG=$W/fx/crace sh "$CN/mksdk.sh" "$W/race/sdk" >/dev/null 2>"$W/race.err"
 rc=$?
 [ $rc -eq 1 ] && [ "$(ls -A "$W/race/sdk")" = held ] &&
     [ -z "$(find "$W/race" -name '.mksdk.*')" ] && grep -q 'no longer empty' "$W/race.err"
 expect_rc "a directory filled during the build: rc 1, the tree is not put into it" $? 0
-LLVM=$W/llvmlink sh "$CN/mksdk.sh" "$W/link/sdk" >/dev/null 2>"$W/link.err"
+CUDA_NATIVE_CLANG=$W/fx/clink sh "$CN/mksdk.sh" "$W/link/sdk" >/dev/null 2>"$W/link.err"
 rc=$?
 [ $rc -eq 1 ] && [ -z "$(ls -A "$W/linked")" ] &&
     [ -z "$(find "$W/link" -name '.mksdk.*')" ] && grep -q 'symbolic link' "$W/link.err"
@@ -458,7 +556,7 @@ expect_rc "a symbolic link planted during the build: rc 1, nothing written throu
 # A file planted at OUT makes the rename fail: the failure is reported with
 # the remedy, and the build directory is removed.
 mkdir "$W/file"
-LLVM=$W/llvmfile sh "$CN/mksdk.sh" "$W/file/sdk" >/dev/null 2>"$W/file.err"
+CUDA_NATIVE_CLANG=$W/fx/cfile sh "$CN/mksdk.sh" "$W/file/sdk" >/dev/null 2>"$W/file.err"
 rc=$?
 [ $rc -eq 1 ] && [ -f "$W/file/sdk" ] && [ ! -s "$W/file/sdk" ] &&
     [ -z "$(find "$W/file" -name '.mksdk.*')" ] &&
@@ -494,11 +592,7 @@ victim_name=$(ls -A "$W/victim" 2>/dev/null)
 expect_rc "post-mv cleanup never removes a tree through a symbolic link" $? 0
 
 # An unreadable OUT makes ls fail; that is not proof that OUT is empty.
-mkdir -p "$W/llvmperm/bin"
-ln -s "$LLVM/bin/clang" "$W/llvmperm/bin/clang"
-printf '#!/bin/sh\n"%s/bin/llvm-as" "$@" || exit 1\nmkdir -p "%s/perm/sdk/x"\nchmod 000 "%s/perm/sdk"\n' \
-    "$LLVM" "$W" "$W" >"$W/llvmperm/bin/llvm-as"
-chmod +x "$W/llvmperm/bin/llvm-as"
+hook_clang cperm "mkdir -p \"$W/perm/sdk/x\"; chmod 000 \"$W/perm/sdk\""
 # A skip is not a pass: the helper counts it without changing PASS.
 skip_pass=$PASS
 skip_total=$SKIP
@@ -513,7 +607,7 @@ expect_rc "skip_check counts a skip, not a pass, and handles the root case" $ski
 if [ "$(id -u)" -eq 0 ]; then
 	skip_check "an unreadable output directory is not called empty (root)"
 else
-	LLVM=$W/llvmperm sh "$CN/mksdk.sh" "$W/perm/sdk" >/dev/null 2>"$W/perm.err"
+	CUDA_NATIVE_CLANG=$W/fx/cperm sh "$CN/mksdk.sh" "$W/perm/sdk" >/dev/null 2>"$W/perm.err"
 	rc=$?
 	chmod 755 "$W/perm/sdk"
 	[ $rc -eq 1 ] && grep -q 'cannot read' "$W/perm.err" &&
@@ -549,6 +643,11 @@ includes_exactly() {
 	    -M "$K/builtins.cu" >"$W/dep-host-$2.txt" 2>&1 || return 2
 	cat "$W/dep-dev-$2.txt" "$W/dep-host-$2.txt" | tr ' \\' '\n\n' |
 	    sed -n "s#^$1/include/##p" | sort -u >"$W/used-$2.txt"
+	# clang 21 includes texture_fetch_functions.h unconditionally; clang 23
+	# does not at CUDA 13.  The SDK carries it for clang 21, and the probe
+	# checks below prove that clang 21's wrapper includes it.
+	echo texture_fetch_functions.h >>"$W/used-$2.txt"
+	sort -u "$W/used-$2.txt" -o "$W/used-$2.txt"
 	[ -s "$W/used-$2.txt" ] || return 2
 	cmp -s "$W/have-$2.txt" "$W/used-$2.txt"
 }
@@ -637,14 +736,14 @@ rc=$?
 [ $rc -eq 0 ] && ! grep -q '\.entry _Z10entry_onlyPi' "$W/m-noglobal.ptx"
 expect_rc "mutant: an empty __global__ compiles but loses the kernel entry" $? 0
 
-# A source tree without libdevice.ll must not build.
+# A source tree without libdevice.cu must not build.
 cp -R "$CN" "$W/cn-nolibdevice"
-rm -f "$W/cn-nolibdevice/libdevice/libdevice.ll"
+rm -f "$W/cn-nolibdevice/libdevice/libdevice.cu"
 sh "$W/cn-nolibdevice/mksdk.sh" "$W/sdk-nolibdevice" >/dev/null 2>"$W/nolibdevice.err"
 rc=$?
 [ $rc -eq 1 ] && [ ! -e "$W/sdk-nolibdevice" ] &&
-    grep -q 'libdevice.ll is missing; the source tree is incomplete' "$W/nolibdevice.err"
-expect_rc "mutant: mksdk.sh refuses a source tree without libdevice.ll" $? 0
+    grep -q 'libdevice.cu is missing; the source tree is incomplete' "$W/nolibdevice.err"
+expect_rc "mutant: mksdk.sh refuses a source tree without libdevice.cu" $? 0
 cp -R "$CN" "$W/cn-nocudah"
 rm -f "$W/cn-nocudah/sdk/include/cuda.h"
 sh "$W/cn-nocudah/mksdk.sh" "$W/sdk-nocudah" >/dev/null 2>"$W/nocudah.err"
@@ -686,6 +785,186 @@ M=$(mutant deadstub) || finish
 cp "$M/include/host_config.h" "$M/include/never_included.h"
 includes_exactly "$M" deadstub
 expect_rc "mutant: an extra header that clang never includes is noticed" $? 1
+
+# ---- the SDK and clang 21 (Track #2433) -------------------------------------
+# The two gaps of clang 21's CUDA wrapper are absorbed by the SDK: INT_MAX
+# needs <limits.h>, and the wrapper includes texture_fetch_functions.h
+# unconditionally.  The probes compile against a resource directory whose
+# wrapper is the unpatched one of clang 21, and mutants of the tree must
+# fail them, so the probes can fail.
+RD21=${CUDA_NATIVE_TEST_CLANG21_RD:-}
+if [ -z "$RD21" ]; then
+	if [ "$("$CXX" --version | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)" = 21 ]; then
+		RD21=$("$CXX" -print-resource-dir)
+	else
+		RD21=/usr/lib/clang/21
+	fi
+fi
+RDWRAP=$RD21/include/__clang_cuda_runtime_wrapper.h
+if [ -f "$RDWRAP" ]; then
+	# probe TREE FILE OUT: one device-only compile with the unpatched wrapper.
+	# Time: O(compile).  Space: O(PTX).
+	probe() {
+		"$CXX" -resource-dir="$RD21" -x cuda --cuda-path="$1" --cuda-gpu-arch=sm_120 \
+		    --cuda-device-only -S -o "$3" "$K/$2" >"$3.log" 2>&1
+	}
+	probe "$SDK" probe_limits.cu "$W/probe_limits.ptx"
+	rc=$?
+	expect_rc "probe_limits.cu (INT_MAX and INT_MIN in device code) compiles with the unpatched clang 21 wrapper" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,8p "$W/probe_limits.ptx.log"
+	probe "$SDK" probe_texture.cu "$W/probe_texture.ptx"
+	rc=$?
+	expect_rc "probe_texture.cu (tex1Dfetch on a texture object) compiles with the unpatched clang 21 wrapper" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,8p "$W/probe_texture.ptx.log"
+	grep -q 'tex\.1d\.v4\.f32\.s32' "$W/probe_texture.ptx"
+	expect_rc "the texture fetch becomes a tex.1d instruction" $? 0
+	if grep -q '#include <climits>' "$RDWRAP"; then
+		skip_check "mutant: the tree without <limits.h> (this clang's wrapper includes <climits>)"
+	else
+		M=$(mutant nolimits) || finish
+		sed -i '' '/^#include <limits.h>$/d' "$M/include/cuda_runtime.h"
+		probe "$M" probe_limits.cu "$W/m-nolimits.ptx"
+		rc=$?
+		[ $rc -ne 0 ] && grep -q "undeclared identifier 'INT_MAX'" "$W/m-nolimits.ptx.log"
+		expect_rc "mutant: cuda_runtime.h without <limits.h> fails the INT_MAX probe (the red)" $? 0
+	fi
+	if grep -q '^#include "texture_fetch_functions.h"$' "$RDWRAP"; then
+		M=$(mutant notexfetch) || finish
+		rm -f "$M/include/texture_fetch_functions.h"
+		probe "$M" probe_texture.cu "$W/m-notexfetch.ptx"
+		rc=$?
+		[ $rc -ne 0 ] && grep -q "'texture_fetch_functions.h' file not found" "$W/m-notexfetch.ptx.log"
+		expect_rc "mutant: a tree without texture_fetch_functions.h stops the wrapper (the red)" $? 0
+	else
+		skip_check "mutant: the tree without texture_fetch_functions.h (this wrapper does not include it)"
+	fi
+else
+	skip_check "the clang 21 header probes: no unpatched clang 21 resource directory at $RD21 (set CUDA_NATIVE_TEST_CLANG21_RD)"
+fi
+grep -qx '#define CUDART_VERSION 13000' "$CN/sdk/include/cuda_runtime_api.h" &&
+    grep -qx '#define CUDA_VERSION 13000' "$CN/sdk/include/cuda.h"
+expect_rc "CUDART_VERSION is 13000, the same API level as CUDA_VERSION" $? 0
+# The legacy texture-reference API is gone in CUDA 13: asking for it is an
+# error that says so, not a silent miss.
+printf '#include <cuda_runtime.h>\n#define __CUDA_LEGACY_TEXTURE__ 1\n#include <texture_fetch_functions.h>\n' >"$W/legacy_tex.cu"
+"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-device-only -S \
+    -o "$W/legacy_tex.ptx" "$W/legacy_tex.cu" >"$W/legacy_tex.log" 2>&1
+rc=$?
+[ $rc -ne 0 ] && grep -q 'legacy texture-reference API was removed in CUDA 13' "$W/legacy_tex.log"
+expect_rc "the legacy texture-reference API is refused with the CUDA 13 sentence" $? 0
+if [ -f "$RDWRAP" ] && grep -q '^#include "texture_fetch_functions.h"$' "$RDWRAP"; then
+	"$CXX" -resource-dir="$RD21" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
+	    --cuda-device-only -M "$K/probe_texture.cu" >"$W/dep-rd21.txt" 2>&1
+	grep -q "$SDK/include/texture_fetch_functions.h" "$W/dep-rd21.txt"
+	expect_rc "the unpatched clang 21 wrapper includes the SDK's texture_fetch_functions.h" $? 0
+else
+	skip_check "the unpatched clang 21 wrapper includes texture_fetch_functions.h (no such wrapper)"
+fi
+grep -qx '#define CUDA_NATIVE_LEGACY_TEXTURE_REFERENCES 0' "$CN/sdk/include/texture_fetch_functions.h"
+expect_rc "texture_fetch_functions.h states that texture references do not exist" $? 0
+
+# A clang that rejects sm_121 (the base clang before the cherry-pick of
+# Track #2798) lists sm_120 and sm_120a only; nothing is silently renamed.
+CUDA_NATIVE_CLANG=$W/fx/noarch121 sh "$CN/mksdk.sh" "$W/sdk-noarch121b" >"$W/noarch121.log" 2>&1
+rc=$?
+expect_rc "mksdk.sh builds with a clang that rejects sm_121" $rc 0
+python3 -I - "$W/sdk-noarch121b/version.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    doc = json.load(f)
+assert doc["compiler"]["archs"] == ["sm_120", "sm_120a"], doc["compiler"]["archs"]
+PY
+expect_rc "version.json lists sm_120 and sm_120a only when the clang rejects sm_121" $? 0
+python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
+    "$CN/schema/cuda-native-version-2.schema.json" "$W/sdk-noarch121b/version.json" >"$W/noarch121.schema" 2>&1
+expect_rc "that version.json validates against cuda-native-version-2" $? 0
+
+# The tools refuse a clang whose nvptx64 data layout is not the one that built
+# the tree.  ptxas needs a PTX file for the arguments; the unmutated run is the
+# green.
+CUDA_NATIVE_CLANG=$CXX "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-ok.cubin" "$W/v.ptx" >"$W/layout-ok.out" 2>&1
+expect_rc "ptxas runs with the clang that built the tree" $? 0
+[ ! -s "$W/layout-ok.out" ]
+expect_rc "ptxas writes no diagnostic on a valid run (no sed -- error)" $? 0
+CUDA_NATIVE_CLANG=$W/fx/badlayout "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-bad.cubin" "$W/v.ptx" >"$W/layout-bad.out" 2>&1
+rc=$?
+[ $rc -eq 2 ] && [ ! -e "$W/layout-bad.cubin" ] &&
+    grep -q 'different nvptx64 data layout' "$W/layout-bad.out" &&
+    grep -q 'rebuild the SDK with this clang' "$W/layout-bad.out"
+expect_rc "ptxas refuses a clang with another nvptx64 data layout and names the rebuild" $? 0
+# An explicit CUDA_NATIVE_CLANG that is unusable is refused by ptxas as it is
+# by mksdk.sh, before the input is read and without output.
+# Time: O(fixtures).  Space: O(1).
+for fx in missing nonvptx old19 short21; do
+	CUDA_NATIVE_CLANG=$W/fx/$fx "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/ov-$fx.cubin" "$W/v.ptx" >"$W/ov-$fx.out" 2>&1
+	rc=$?
+	[ $rc -eq 2 ] && [ ! -e "$W/ov-$fx.cubin" ] && grep -Fq "pkg install llvm$clang_min" "$W/ov-$fx.out"
+	expect_rc "ptxas refuses the unusable CUDA_NATIVE_CLANG fixture $fx with the remedy and no output" $? 0
+done
+cp -R "$SDK" "$W/sdk-nolayout"
+sed -i '' 's/"nvptx_datalayout":"[^"]*",//' "$W/sdk-nolayout/version.json"
+CUDA_NATIVE_CLANG=$CXX "$W/sdk-nolayout/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-none.cubin" "$W/v.ptx" >"$W/layout-none.out" 2>&1
+rc=$?
+[ $rc -eq 2 ] && grep -q 'records no nvptx64 data layout' "$W/layout-none.out"
+expect_rc "ptxas refuses a version.json that records no data layout" $? 0
+
+# cuda-native-clang: the C helper agrees with the shell helper.
+CNC=$SDK/bin/cuda-native-clang
+"$CNC" -h >"$W/cnc-help.out" 2>"$W/cnc-help.err"
+rc=$?
+[ $rc -eq 0 ] && grep -q '^usage: cuda-native-clang ' "$W/cnc-help.out" && [ ! -s "$W/cnc-help.err" ]
+expect_rc "cuda-native-clang -h prints usage on stdout" $? 0
+"$CNC" --bogus >"$W/cnc-bogus.out" 2>"$W/cnc-bogus.err"
+rc=$?
+[ $rc -eq 2 ] && [ ! -s "$W/cnc-bogus.out" ] && grep -q '^usage: ' "$W/cnc-bogus.err"
+expect_rc "cuda-native-clang refuses an unknown option with usage on stderr" $? 0
+"$CNC" >"$W/cnc.out" 2>"$W/cnc.err"
+rc=$?
+sh_choice=$(sh -c '. "$1"; cuda_native_clang && printf "%s" "$CN_CLANG"' sh "$CN/tools/cuda-native-clang.sh")
+[ $rc -eq 0 ] && [ "$(cat "$W/cnc.out")" = "$sh_choice" ] && [ -n "$sh_choice" ]
+expect_rc "the C helper and the shell helper choose the same clang by default ($sh_choice)" $? 0
+CUDA_NATIVE_CLANG=$CXX "$CNC" --json >"$W/cnc.json" 2>"$W/cnc-json.err"
+rc=$?
+[ $rc -eq 0 ] && [ ! -s "$W/cnc-json.err" ]
+expect_rc "cuda-native-clang --json exits 0 without diagnostics" $? 0
+python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
+    "$SDK/share/cuda-native/schema/cuda-native-clang-1.schema.json" "$W/cnc.json" >"$W/cnc-json.schema" 2>&1
+expect_rc "cuda-native-clang --json validates against cuda-native-clang-1" $? 0
+python3 -I - "$W/cnc.json" "$CXX" "$check_version" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    doc = json.load(f)
+major, minor, patch = (int(p) for p in sys.argv[3].split("."))
+assert doc["path"] == sys.argv[2] and doc["version"] == sys.argv[3]
+assert (doc["major"], doc["minor"], doc["patch"]) == (major, minor, patch)
+PY
+expect_rc "cuda-native-clang --json names the path and the version as numbers" $? 0
+# Time: O(fixtures).  Space: O(1).
+for fx in old19 nonvptx nover missing short21; do
+	CUDA_NATIVE_CLANG=$W/fx/$fx "$CNC" >"$W/cnc-$fx.out" 2>"$W/cnc-$fx.err"
+	rc_c=$?
+	CUDA_NATIVE_CLANG=$W/fx/$fx sh -c '. "$1"; cuda_native_clang' sh "$CN/tools/cuda-native-clang.sh" >/dev/null 2>"$W/sh-$fx.err"
+	rc_sh=$?
+	[ $rc_c -eq 2 ] && [ $rc_sh -eq 2 ] && [ ! -s "$W/cnc-$fx.out" ] &&
+	    grep -Fq "pkg install llvm$clang_min" "$W/cnc-$fx.err" &&
+	    grep -Fq "pkg install llvm$clang_min" "$W/sh-$fx.err" &&
+	    grep -Fq 'set CUDA_NATIVE_CLANG' "$W/cnc-$fx.err"
+	expect_rc "the C helper and the shell helper both refuse the fixture $fx with the remedy" $? 0
+done
+CUDA_NATIVE_CLANG=$W/fx/noarch121 "$CNC" >"$W/cnc-fx.out" 2>&1
+rc=$?
+[ $rc -eq 0 ] && [ "$(cat "$W/cnc-fx.out")" = "$W/fx/noarch121" ]
+expect_rc "CUDA_NATIVE_CLANG wins over the search in the C helper" $? 0
+for fx in old19 nonvptx; do
+	CUDA_NATIVE_CLANG=$W/fx/$fx "$CNC" --json >"$W/cnc-$fx.json" 2>"$W/cnc-$fx.jerr"
+	rc=$?
+	[ $rc -eq 2 ] && [ ! -s "$W/cnc-$fx.json" ]
+	expect_rc "cuda-native-clang --json writes no JSON when it refuses ($fx)" $? 0
+done
+mandoc -T lint -W warning "$CN/man/cuda-native-clang.1" >"$W/mandoc-cnc.out" 2>&1
+rc=$?
+[ $rc -eq 0 ] && [ ! -s "$W/mandoc-cnc.out" ]
+expect_rc "cuda-native-clang.1 is mandoc -T lint -W warning clean" $? 0
 
 # ---- C1.1 round B: full compile, link and launch stubs ---------------------
 SCHEMAS=$SDK/share/cuda-native/schema
@@ -875,7 +1154,8 @@ expect_rc "one mksdk substitution serves every source file with placeholders" $?
     grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/tools/cuda-native-tool-lib.sh" &&
     grep -Fq '@CUDA_NATIVE_VERSION_MAJOR@' "$CN/tools/cuda-native-tool-lib.sh" &&
     ! grep -Fq '@CUDA_NATIVE_VERSION' "$TOOL_LIB" &&
-    grep -Fq '../share/cuda-native/cuda-native-tool-lib.sh' "$CN/tools/nvptxas.sh"
+    grep -Fq '$sdk_root/share/cuda-native/cuda-native-tool-lib.sh' "$CN/tools/nvptxas.sh" &&
+    grep -Fq 'sdk_root=$(dirname -- "$tool_path")/..' "$CN/tools/nvptxas.sh"
 expect_rc "the shell tool sources the installed shared library relative to bin" $? 0
 grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/fatbin/nvfatbin.c" &&
     grep -Fq '@CUDA_NATIVE_VERSION_MAJOR@' "$CN/fatbin/nvfatbin.c" &&
@@ -972,8 +1252,11 @@ api = macro("CUDA_VERSION")
 rel = macro("CUDA_NATIVE_VERSION")
 api_version = "%d.%d.%d" % (api // 1000, api % 1000 // 10, 0)
 rel_version = "%d.%d.%d" % (rel // 10000, rel % 10000 // 100, rel % 100)
-assert doc == {"cuda": {"name": "cuda-native", "version": api_version},
-               "cuda_native": {"version": rel_version, "track": "2380"}}
+assert doc["cuda"] == {"name": "cuda-native", "version": api_version,
+                       "major": api // 1000, "minor": api % 1000 // 10, "patch": 0}
+assert doc["cuda_native"] == {"version": rel_version, "major": rel // 10000,
+                              "minor": rel % 10000 // 100, "patch": rel % 100,
+                              "track": "2380"}
 PY
 expect_rc "version.json agrees with CUDA_VERSION and CUDA_NATIVE_VERSION" $? 0
 
