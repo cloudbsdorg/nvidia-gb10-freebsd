@@ -52,7 +52,7 @@ parse_version(const char *value, const char *end, struct ptxas_input *input)
 	unsigned long major = 0, minor = 0;
 	size_t digits = 0;
 
-	while (value < end && *value >= '0' && *value <= '9' && digits < 5) {
+	while (value < end && *value >= '0' && *value <= '9' && digits < CNCUBIN_VERSION_DIGITS_MAX) {
 		major = major * 10 + (unsigned long)(*value++ - '0');
 		digits++;
 	}
@@ -60,13 +60,14 @@ parse_version(const char *value, const char *end, struct ptxas_input *input)
 		return -1;
 	value++;
 	digits = 0;
-	while (value < end && *value >= '0' && *value <= '9' && digits < 5) {
+	while (value < end && *value >= '0' && *value <= '9' && digits < CNCUBIN_VERSION_DIGITS_MAX) {
 		minor = minor * 10 + (unsigned long)(*value++ - '0');
 		digits++;
 	}
 	if (digits == 0)
 		return -1;
-	if (major > 0xffff || minor > 0xffff)
+	if (major > CNCUBIN_PTX_VERSION_PART_MAX ||
+	    minor > CNCUBIN_PTX_VERSION_PART_MAX)
 		return -1;
 	input->ptx_major = (unsigned)major;
 	input->ptx_minor = (unsigned)minor;
@@ -83,8 +84,7 @@ struct ptx_facts {
 
 /* Time: O(bytes).  Space: O(1). */
 static void
-scan_lines(const struct ptxas_options *options, struct ptxas_input *input,
-    struct ptx_facts *facts)
+scan_lines(struct ptxas_input *input, struct ptx_facts *facts)
 {
 	const char *p = input->text, *end = input->text + input->size;
 
@@ -118,7 +118,6 @@ scan_lines(const struct ptxas_options *options, struct ptxas_input *input,
 		}
 		p = nl != NULL ? nl + 1 : end;
 	}
-	(void)options;
 }
 
 /* Time: O(file bytes).  Space: O(file bytes). */
@@ -152,7 +151,7 @@ ptxas_read_input(const struct ptxas_options *options,
 		    "in it: %s", options->input);
 	}
 	input->text = (char *)bytes;
-	scan_lines(options, input, &facts);
+	scan_lines(input, &facts);
 	if (facts.targets == 0)
 		ptxas_fail(PTXAS_EXIT_FAILED, "input has no .target line: %s",
 		    options->input);

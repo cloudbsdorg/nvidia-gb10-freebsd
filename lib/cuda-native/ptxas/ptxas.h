@@ -50,7 +50,9 @@
 /* The file written when -o is not given. */
 #define PTXAS_DEFAULT_OUTPUT "elf.o"
 /* The highest value -maxrregcount takes: a thread has 255 registers. */
-#define PTXAS_MAXREG_MAX 255UL
+#define PTXAS_MAXREG_MAX ((unsigned long)CNCUBIN_GPRS_MAX)
+/* The optimisation level when no -O option is given. */
+#define PTXAS_OPT_LEVEL_DEFAULT 3u
 /* The name of the helper recorded in the header of a cubin. */
 #define PTXAS_COMPILER_NAME "nvptx-compile"
 

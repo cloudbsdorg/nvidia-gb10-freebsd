@@ -103,14 +103,14 @@ CC=${CC:-cc}
 CFLAGS="-std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I$B"
 PTXAS_FILES=$(for f in $PTXAS_SRCS; do printf '%s ' "$B/$(basename "$f")"; done)
 $CC $CFLAGS -o "$BIN/ptxas" $PTXAS_FILES "$B/nvfatbin_args.c" "$B/cntool.c" \
-    "$B/cncubin.c" "$B/cnfatbin_sha256.c" >"$W/build-ptxas.log" 2>&1
+    "$B/cncubin.c" "$B/cncubin_write.c" "$B/cnfatbin_sha256.c" >"$W/build-ptxas.log" 2>&1
 expect_rc "ptxas builds with -Werror" $? 0
 [ -x "$BIN/ptxas" ] || { sed -n 1,20p "$W/build-ptxas.log"; finish; }
 $CC $CFLAGS -o "$BIN/cuda-objdump" "$B/cuda-objdump.c" "$B/cuda-objdump-elf.c" \
     "$B/cuda-objdump-cubin.c" "$B/cncubin.c" "$B"/cnfatbin*.c "$B/cntool.c" \
     -lelf >"$W/build-objdump.log" 2>&1
 expect_rc "cuda-objdump builds with -Werror" $? 0
-$CC $CFLAGS -o "$BIN/nvfatbin" "$B/nvfatbin.c" "$B/nvfatbin_args.c" "$B/cncubin.c" \
+$CC $CFLAGS -o "$BIN/nvfatbin" "$B/nvfatbin.c" "$B/nvfatbin_args.c" "$B/cncubin.c" "$B/cncubin_write.c" \
     "$B"/cnfatbin*.c "$B/cntool.c" >"$W/build-nvfatbin.log" 2>&1
 expect_rc "nvfatbin builds with -Werror" $? 0
 [ -x "$BIN/cuda-objdump" ] && [ -x "$BIN/nvfatbin" ] || {
@@ -679,7 +679,7 @@ expect_rc "nvfatbin still takes the placeholder cubin of version 1 (existing fat
 
 # ---- the C unit test of the cubin reader ---------------------------------------
 $CC -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$B" -I"$SRC/tests/cuda-native" -o "$BIN/cncubin_test" \
-    "$SRC/tests/cuda-native/cncubin_test.c" "$B/cncubin.c" "$B/cnfatbin_sha256.c" \
+    "$SRC/tests/cuda-native/cncubin_test.c" "$B/cncubin.c" "$B/cncubin_write.c" "$B/cnfatbin_sha256.c" \
     >"$W/build-unit.log" 2>&1
 rc=$?
 expect_rc "the unit test of the cubin reader builds with -Werror" $rc 0

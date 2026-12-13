@@ -1834,7 +1834,7 @@ for _f in $(sh "$CN/sources.sh" runtime "$SRC"); do
 done
 "$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$SRC/lib/libcudart" \
     -I"$CN/sdk/include" -I"$CN/fatbin" "$W/register_oom.c" \
-    $OOM_SRCS "$CN"/fatbin/cnfatbin*.c "$CN"/fatbin/cncubin.c -lthr \
+    $OOM_SRCS "$CN"/fatbin/cnfatbin*.c "$CN"/fatbin/cncubin.c "$CN"/fatbin/cncubin_write.c -lthr \
     -o "$W/register_oom" >"$W/register-oom-build.log" 2>&1 &&
     "$W/register_oom" >"$W/register-oom.out" 2>"$W/register-oom.err"
 rc=$?
@@ -1934,7 +1934,7 @@ bad_fatbin_build() {
 	done
 	"$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$1/cuda-native/fatbin" \
 	    -I"$1/libcudart" -I"$1/cuda-native/sdk/include" "$W/bad_fatbin.c" \
-	    $_bf_srcs "$1"/cuda-native/fatbin/cnfatbin*.c "$1"/cuda-native/fatbin/cncubin.c \
+	    $_bf_srcs "$1"/cuda-native/fatbin/cnfatbin*.c "$1"/cuda-native/fatbin/cncubin.c "$1"/cuda-native/fatbin/cncubin_write.c \
 	    -lthr -o "$2"
 }
 cat >"$W/bad_fatbin.c" <<'EOF'

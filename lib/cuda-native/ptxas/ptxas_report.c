@@ -16,7 +16,7 @@
 #define TRACE_ENV "CUDA_NATIVE_TRACE"
 /* The version of the record of the trace (nvptxas-trace-2). */
 #define TRACE_SCHEMA 2
-/* The product name, as nvcc says it. */
+/* The product name of ptxas, which has its own: nvcc names itself otherwise. */
 #define PRODUCT "BSD Native CUDA PTX assembler"
 
 /* Time: O(1).  Space: O(1). */

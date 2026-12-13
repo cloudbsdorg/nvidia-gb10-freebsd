@@ -123,7 +123,8 @@ spawn_helper(struct run *r, const char *path, char *const argv[])
 	posix_spawn_file_actions_adddup2(&actions, to_child[0], 0);
 	posix_spawn_file_actions_adddup2(&actions, from_child[1], 1);
 	posix_spawn_file_actions_adddup2(&actions, err_child[1], 2);
-	posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+	posix_spawn_file_actions_addclosefrom_np(&actions,
+	    STDERR_FILENO + 1);
 	rc = posix_spawn(&r->pid, path, &actions, NULL, argv, environ);
 	posix_spawn_file_actions_destroy(&actions);
 	close(to_child[0]);

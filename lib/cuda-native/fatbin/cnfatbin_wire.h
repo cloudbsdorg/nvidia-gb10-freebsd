@@ -64,6 +64,29 @@
 /* The largest answer and the largest PTX one cubin holds. */
 #define CNCUBIN_CODE_MAX		(64u * 1024u * 1024u)
 #define CNCUBIN_PTX_MAX			(256u * 1024u * 1024u)
+/* A thread has at most this many registers; an entry of the answer says more. */
+#define CNCUBIN_GPRS_MAX		255u
+/* Each part of the PTX version "major.minor" fits in 16 bits. */
+#define CNCUBIN_PTX_VERSION_PART_MAX	0xffffu
+/* The most digits of a decimal number of the header, and of one part of the
+ * PTX version (65535 has five) and of the number of an architecture. */
+#define CNCUBIN_NUMBER_DIGITS_MAX	10u
+#define CNCUBIN_VERSION_DIGITS_MAX	5u
+#define CNCUBIN_SM_DIGITS_MAX		4u
+/* The words a line of the cubin starts with. */
+#define CNCUBIN_ARCH_PREFIX		"sm_"
+#define CNCUBIN_ENTRY_PREFIX		"entry "
+/* The printable bytes of a header line run from a blank to a tilde; a control
+ * byte (below the blank, or the delete byte) ends a line early. */
+#define CNCUBIN_PRINTABLE_FIRST		0x20u
+#define CNCUBIN_DELETE_BYTE		0x7fu
+
+/* Is the byte a control byte, which a header line may not hold? */
+static inline int
+cncubin_is_control(unsigned char c)
+{
+	return c < CNCUBIN_PRINTABLE_FIRST || c == CNCUBIN_DELETE_BYTE;
+}
 
 static inline uint16_t
 read_le16(const uint8_t *p)

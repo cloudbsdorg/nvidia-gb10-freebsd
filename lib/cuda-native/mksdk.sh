@@ -226,7 +226,7 @@ command -v "$CC" >/dev/null 2>&1 || {
 }
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/nvfatbin" "$BUILD/nvfatbin.c" "$BUILD/nvfatbin_args.c" "$BUILD"/cnfatbin*.c \
-    "$BUILD/cncubin.c" "$BUILD/cntool.c" -lmd || exit 1
+    "$BUILD/cncubin.c" "$BUILD/cncubin_write.c" "$BUILD/cntool.c" -lmd || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD/cuda-objdump-elf.c" \
     "$BUILD/cuda-objdump-cubin.c" "$BUILD/cncubin.c" "$BUILD"/cnfatbin*.c \
@@ -249,7 +249,7 @@ done
 cp "$HERE/ptxas/ptxas_options.def" "$BUILD/ptxas_options.def" || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/nvptxas" $(for src in $PTXAS_SRCS; do printf '%s ' "$BUILD/${src#ptxas/}"; done) \
-    "$BUILD/nvfatbin_args.c" "$BUILD/cntool.c" "$BUILD/cncubin.c" \
+    "$BUILD/nvfatbin_args.c" "$BUILD/cntool.c" "$BUILD/cncubin.c" "$BUILD/cncubin_write.c" \
     "$BUILD/cnfatbin_sha256.c" || exit 1
 cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
 chmod 755 "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1

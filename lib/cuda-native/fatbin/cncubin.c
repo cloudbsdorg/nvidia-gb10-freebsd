@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * cncubin.c - the reader and the writer of the cuda-native cubin, version 2.
- * The header is text, so the reader parses a fixed table of keys in order
+ * cncubin.c - the reader of the cuda-native cubin, version 2 (the writer is
+ * cncubin_write.c) and the framing of the answer inside it.  The header is text, so the reader parses a fixed table of keys in order
  * and nothing else; the parts are found by the sizes the header gives.
  */
 #include <stdio.h>
@@ -60,12 +60,12 @@ cncubin_parse_arch(const char *arch, unsigned *sm, char *suffix)
 	unsigned long value = 0;
 	size_t i, digits = 0;
 
-	if (strncmp(arch, "sm_", 3) != 0)
+	if (strncmp(arch, CNCUBIN_ARCH_PREFIX, sizeof(CNCUBIN_ARCH_PREFIX) - 1) != 0)
 		return -1;
-	for (i = 3; arch[i] >= '0' && arch[i] <= '9'; i++) {
+	for (i = sizeof(CNCUBIN_ARCH_PREFIX) - 1; arch[i] >= '0' && arch[i] <= '9'; i++) {
 		value = value * 10 + (unsigned long)(arch[i] - '0');
 		digits++;
-		if (digits > 4)
+		if (digits > CNCUBIN_SM_DIGITS_MAX)
 			return -1;
 	}
 	if (digits == 0)
@@ -92,13 +92,13 @@ hex64(const char *text)
 	return text[i] == '\0';
 }
 
-/* The text of an unsigned number of at most 10 digits. */
+/* The text of an unsigned number of at most CNCUBIN_NUMBER_DIGITS_MAX digits. */
 static int
 parse_u32(const char *text, unsigned long *value)
 {
 	size_t i;
 
-	if (text[0] == '\0' || strlen(text) > 10)
+	if (text[0] == '\0' || strlen(text) > CNCUBIN_NUMBER_DIGITS_MAX)
 		return -1;
 	*value = 0;
 	for (i = 0; text[i] != '\0'; i++) {
@@ -123,7 +123,7 @@ header_line(const uint8_t *data, size_t size, size_t *pos, const char *key,
 	/* The header is printable text: a NUL or any other control byte ends
 	 * the search, so a short image is never read past its end. */
 	for (end = start; end < size && end - start < CNCUBIN_LINE_MAX; end++)
-		if (data[end] == '\n' || data[end] < 0x20 || data[end] == 0x7f)
+		if (data[end] == '\n' || cncubin_is_control(data[end]))
 			break;
 	if (end >= size || data[end] != '\n')
 		return -1;
@@ -152,7 +152,8 @@ parse_ptx_version(const char *text, struct cncubin_info *info)
 	memcpy(major, text, (size_t)(dot - text));
 	major[dot - text] = '\0';
 	if (parse_u32(major, &a) != 0 || parse_u32(dot + 1, &b) != 0 ||
-	    a > 0xffff || b > 0xffff)
+	    a > CNCUBIN_PTX_VERSION_PART_MAX ||
+	    b > CNCUBIN_PTX_VERSION_PART_MAX)
 		return -1;
 	info->ptx_major = (unsigned)a;
 	info->ptx_minor = (unsigned)b;
@@ -293,83 +294,6 @@ cncubin_open(const uint8_t *data, size_t size, struct cncubin_info *info)
 	return CNCUBIN_OK;
 }
 
-/* What the reader would refuse is not written: every value that goes into
- * the header is checked here, the answer by its framing. */
-static enum cncubin_error
-write_check(struct cncubin_info *info, const uint8_t *code, size_t code_bytes,
-    size_t ptx_bytes)
-{
-	size_t i;
-
-	if (cncubin_parse_arch(info->arch, &info->sm, &info->suffix) != 0)
-		return CNCUBIN_E_ARCH;
-	if (code_bytes > CNCUBIN_CODE_MAX || ptx_bytes > CNCUBIN_PTX_MAX ||
-	    ptx_bytes == 0 || info->opt_level > CNCUBIN_OPT_LEVEL_MAX ||
-	    info->compiler[0] == '\0')
-		return CNCUBIN_E_LIMIT;
-	if (info->ptx_major > 0xffff || info->ptx_minor > 0xffff)
-		return CNCUBIN_E_PTX_VERSION;
-	for (i = 0; info->compiler[i] != '\0'; i++)
-		if ((unsigned char)info->compiler[i] < 0x20 ||
-		    (unsigned char)info->compiler[i] == 0x7f)
-			return CNCUBIN_E_HEADER;
-	if (code_bytes > 0 && cncubin_answer_entries(code, code_bytes, NULL,
-	    NULL) != CNCUBIN_OK)
-		return CNCUBIN_E_ANSWER;
-	return CNCUBIN_OK;
-}
-
-/* Time: O(bytes).  Space: O(bytes of the output). */
-enum cncubin_error
-cncubin_write(struct cncubin_info *info, const uint8_t *code,
-    size_t code_bytes, const uint8_t *ptx, size_t ptx_bytes, uint8_t **out,
-    size_t *out_size)
-{
-	char head[CNCUBIN_HEADER_MAX];
-	int n;
-	uint8_t *buffer;
-	enum cncubin_error err;
-
-	err = write_check(info, code, code_bytes, ptx_bytes);
-	if (err != CNCUBIN_OK)
-		return err;
-	if (cnfatbin_sha256_hex(ptx, ptx_bytes, info->ptx_sha256) != 0 ||
-	    cnfatbin_sha256_hex(code, code_bytes, info->code_sha256) != 0)
-		return CNCUBIN_E_NOMEM;
-	n = snprintf(head, sizeof(head),
-	    CNCUBIN_MAGIC_LINE
-	    CNCUBIN_KEY_ARCH "=%s\n"
-	    CNCUBIN_KEY_PTX_VERSION "=%u.%u\n"
-	    CNCUBIN_KEY_PTX_SHA256 "=%s\n"
-	    CNCUBIN_KEY_CODE_SHA256 "=%s\n"
-	    CNCUBIN_KEY_COMPILER "=%s\n"
-	    CNCUBIN_KEY_OPT_LEVEL "=%u\n"
-	    CNCUBIN_KEY_DEBUG "=%d\n"
-	    CNCUBIN_KEY_LINEINFO "=%d\n"
-	    CNCUBIN_KEY_PTX_BYTES "=%zu\n"
-	    CNCUBIN_KEY_CODE_BYTES "=%zu\n"
-	    CNCUBIN_SEPARATOR_LINE,
-	    info->arch, info->ptx_major, info->ptx_minor, info->ptx_sha256,
-	    info->code_sha256, info->compiler, info->opt_level,
-	    info->debug ? 1 : 0, info->lineinfo ? 1 : 0, ptx_bytes, code_bytes);
-	if (n < 0 || (size_t)n >= sizeof(head))
-		return CNCUBIN_E_LIMIT;
-	buffer = malloc((size_t)n + code_bytes + ptx_bytes);
-	if (buffer == NULL)
-		return CNCUBIN_E_NOMEM;
-	memcpy(buffer, head, (size_t)n);
-	if (code_bytes > 0)
-		memcpy(buffer + n, code, code_bytes);
-	memcpy(buffer + n + code_bytes, ptx, ptx_bytes);
-	info->code_offset = (size_t)n;
-	info->code_bytes = code_bytes;
-	info->ptx_offset = (size_t)n + code_bytes;
-	info->ptx_bytes = ptx_bytes;
-	*out = buffer;
-	*out_size = (size_t)n + code_bytes + ptx_bytes;
-	return CNCUBIN_OK;
-}
-
 /* One line of the answer at pos, without its newline, or -1. */
 static long
 answer_line(const uint8_t *a, size_t size, size_t pos, char *out,
@@ -397,7 +321,7 @@ entry_number(const char **at, unsigned long *value)
 	size_t digits = 0;
 
 	*value = 0;
-	while (*p >= '0' && *p <= '9' && digits < 10) {
+	while (*p >= '0' && *p <= '9' && digits < CNCUBIN_NUMBER_DIGITS_MAX) {
 		*value = *value * 10 + (unsigned long)(*p++ - '0');
 		digits++;
 	}
@@ -411,10 +335,11 @@ entry_number(const char **at, unsigned long *value)
 static int
 entry_parse(const char *line, struct cncubin_entry *e)
 {
-	const char *p = line + 6, *blank;
+	const char *p = line + sizeof(CNCUBIN_ENTRY_PREFIX) - 1, *blank;
 	size_t n;
 
-	if (strncmp(line, "entry ", 6) != 0)
+	if (strncmp(line, CNCUBIN_ENTRY_PREFIX,
+	    sizeof(CNCUBIN_ENTRY_PREFIX) - 1) != 0)
 		return -1;
 	blank = strchr(p, ' ');
 	if (blank == NULL || blank == p)
@@ -431,7 +356,7 @@ entry_parse(const char *line, struct cncubin_entry *e)
 	    entry_number(&p, &e->local_bytes) != 0 || *p != '\0')
 		return -1;
 	return e->code_bytes == 0 || e->code_bytes > CNCUBIN_CODE_MAX ||
-	    e->gprs > 255 ? -1 : 0;
+	    e->gprs > CNCUBIN_GPRS_MAX ? -1 : 0;
 }
 
 /* Keep one entry in the list the caller asked for. */

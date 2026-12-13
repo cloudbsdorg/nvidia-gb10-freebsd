@@ -213,7 +213,7 @@ ptxas_parse(int argc, char **argv, struct ptxas_options *o)
 	int i, after_delimiter = 0;
 
 	memset(o, 0, sizeof(*o));
-	o->opt_level = 3;
+	o->opt_level = PTXAS_OPT_LEVEL_DEFAULT;
 	for (i = 1; i < argc && !o->help; i++) {
 		const char *arg = argv[i];
 
