@@ -519,7 +519,7 @@ nvs_sysctl_init(struct nvs_gpu *g)
 	    "Clock throttle reasons: 1 idle, 2 application clocks, "
 	    "4 software power cap, 8 hardware slowdown, 16 sync boost, "
 	    "32 software thermal, 64 hardware thermal, 128 power brake, "
-	    "256 display clock" },
+	    "256 display clock, 512 board limit, 1024 reliability" },
 	{ NVS_FAN_FIRST, "fan_rpm", "IU", "Fan 0 speed (RPM)" },
 	{ NVS_PMA_TOTAL, "memory_total", "QU",
 	    "GPU memory managed by the RM (bytes)" },
