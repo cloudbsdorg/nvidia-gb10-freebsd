@@ -11,8 +11,12 @@
 # runtime links with.
 CONTAINER_SRCS=	cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
 		cnfatbin_writer.c cnfatbin_sha256.c
-SRCS=	${CONTAINER_SRCS} cntool.c nvfatbin.c nvfatbin_args.c \
-		cuda-objdump.c cuda-objdump-elf.c
+# The cuda-native cubin, version 2: its reader and writer.  ptxas writes it,
+# cuda-objdump lists it, nvfatbin checks it and libcuda loads it (with the
+# digest of the container reader).
+CUBIN_SRCS=	cncubin.c
+SRCS=	${CONTAINER_SRCS} ${CUBIN_SRCS} cntool.c nvfatbin.c nvfatbin_args.c \
+		cuda-objdump.c cuda-objdump-elf.c cuda-objdump-cubin.c
 
 # The search for the clang the SDK is built by and for, and the tool that
 # prints it.

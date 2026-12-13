@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * ptxas_options.def - the options of ptxas, one row each: the name without
+ * its dashes, what it does, how it takes a value and the spellings it has.
+ * ptxas_options.c includes it; mksdk.sh copies it beside the sources.
+ * -O0 to -O3 are not rows: the level is the digit.
+ */
+PTXAS_ROW("h", OPT_HELP, ARITY_NONE, FORM_SHORT)
+PTXAS_ROW("help", OPT_HELP, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("version", OPT_VERSION, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("json", OPT_JSON, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("m64", OPT_IGNORED, ARITY_NONE, FORM_SHORT)
+PTXAS_ROW("g", OPT_DEBUG, ARITY_NONE, FORM_SHORT)
+PTXAS_ROW("device-debug", OPT_DEBUG, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("lineinfo", OPT_LINEINFO, ARITY_NONE, FORM_SHORT)
+PTXAS_ROW("generate-line-info", OPT_LINEINFO, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("dont-merge-basicblocks", OPT_IGNORED, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("return-at-end", OPT_IGNORED, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("v", OPT_VERBOSE, ARITY_NONE, FORM_SHORT)
+PTXAS_ROW("verbose", OPT_VERBOSE, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("warn-on-spills", OPT_IGNORED, ARITY_NONE, FORM_BOTH)
+PTXAS_ROW("allow-expensive-optimizations", OPT_IGNORED, ARITY_OPT_BOOL, FORM_BOTH)
+PTXAS_ROW("ptx-only-on-refusal", OPT_PTX_ONLY, ARITY_NONE, FORM_LONG)
+PTXAS_ROW("gpu-name", OPT_GPU_NAME, ARITY_VALUE, FORM_LONG)
+PTXAS_ROW("arch", OPT_GPU_NAME, ARITY_VALUE, FORM_SHORT)
+PTXAS_ROW("output-file", OPT_OUTPUT, ARITY_VALUE, FORM_LONG)
+PTXAS_ROW("o", OPT_OUTPUT, ARITY_VALUE, FORM_SHORT)
+PTXAS_ROW("maxrregcount", OPT_MAXREG, ARITY_VALUE, FORM_BOTH)

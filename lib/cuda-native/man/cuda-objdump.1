@@ -5,11 +5,15 @@
 .Os
 .Sh NAME
 .Nm cuda-objdump
-.Nd list the members of a cuda-native fatbin container
+.Nd list the members of a cuda-native fatbin container, or a cuda-native cubin
 .Sh SYNOPSIS
 .Nm
 .Op Fl -json | Fl -jsonl
 .Ar file
+.Nm
+.Fl -extract-ptx | Fl -extract-code
+.Ar output
+.Ar cubin
 .Nm
 .Fl -extract
 .Ar index output
@@ -33,6 +37,40 @@ one in its
 .Pa .nv_fatbin
 section, which is where clang puts it.
 When the file is an ELF object, the container is read from that section.
+.Pp
+When
+.Ar file
+is a cuda-native cubin
+.Pq see Xr nvptxas 5 ,
+which is what
+.Xr nvptxas 1
+writes and what
+.Fl -extract
+takes out of a container,
+.Nm
+lists its header, the digests of its two parts and one line per kernel of
+its code:
+.Bd -literal -offset indent
+k.cubin: cubin, format 2, arch sm_120, PTX 8.7, compiler nvptx-compile, opt-level 3, debug 0, lineinfo 0
+ptx size=312 sha256=HASH
+code size=466 sha256=HASH kernels=1
+[0] entry NAME code=416 registers=24 smem=0 lmem=0
+.Ed
+.Pp
+.Fl -json
+and
+.Fl -jsonl
+list a cubin the same way, with the integers of the header and of each kernel.
+.Fl -extract-ptx
+writes the PTX of the cubin to
+.Ar output ,
+and
+.Fl -extract-code
+writes the code part, the answer of the PTX compiler; a cubin that holds the
+PTX alone has no code and is refused.
+A cubin is checked as it is read: a header line out of order, a size that does
+not match the bytes, or a digest that does not match its part is refused with
+the reason, exit status 1, and nothing is written.
 .Pp
 Without an output option
 .Nm
@@ -114,6 +152,12 @@ to
 is a non-negative decimal number, and anything else is a usage problem.
 For a number that names no member the diagnostic says which indexes the
 container has.
+.It Fl -extract-ptx Ar output
+.It Fl -extract-code Ar output
+For a cubin, write its PTX or its code to
+.Ar output .
+They cannot be combined with another output option, and a file that is not a
+cubin is refused.
 .It Fl -schema
 Print the JSON schema of this tool's output.
 .It Fl -version

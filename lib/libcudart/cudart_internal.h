@@ -85,10 +85,27 @@ cudaError_t cudart_device_count(int *count);
  * another triple, or that is not PTX, is skipped; the reason kept is the
  * first of the strongest kind (not being PTX is the weakest).  A member of an offload kind other than CUDA is refused by the reader.
  */
+/* One compiled member the runtime can load: a cuda-native cubin for the
+ * architecture sm (the number of sm_120 or sm_120a), and where its bytes
+ * are in the container. */
+#define CUDART_MAX_CUBINS 16
+#define CUDART_MEMBER_SUMMARY_MAX 192
+struct cudart_cubin_ref {
+	unsigned sm;
+	size_t offset;
+	size_t length;
+};
+
 struct cudart_container_info {
 	unsigned members;
 	size_t ptx_offset;
 	size_t ptx_length;
+	/* The compiled members that are cuda-native cubins, in the order of
+	 * the container, and a line that names every member, for the
+	 * refusal that lists them. */
+	unsigned cubin_count;
+	struct cudart_cubin_ref cubins[CUDART_MAX_CUBINS];
+	char summary[CUDART_MEMBER_SUMMARY_MAX];
 	unsigned skipped;
 	int skip_weak;
 	char skip_reason[128];

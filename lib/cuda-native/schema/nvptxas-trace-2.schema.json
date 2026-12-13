@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:nvptxas-trace/2",
+  "title": "cuda-native nvptxas trace, schema 2",
+  "description": "One JSON object per successful ptxas invocation, including invocation through the ptxas alias, appended to the file CUDA_NATIVE_TRACE names. Paths are the arguments clang supplied. kernels and kernel_code_bytes count the kernels the PTX compiler answered and the bytes of their code, without the framing of the answer (the header of the cubin names the size of the whole answer); ptx_only is true when the PTX compiler refused the PTX and --ptx-only-on-refusal made a cubin that holds the PTX alone. The schema field is the record format; the release version is reported separately by --version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "schema", "arch", "input", "output", "kernels", "kernel_code_bytes", "ptx_only"],
+  "properties": {
+    "tool": { "const": "nvptxas" },
+    "schema": { "const": 2 },
+    "arch": { "type": "string" },
+    "input": { "type": "string" },
+    "output": { "type": "string" },
+    "kernels": { "type": "integer", "minimum": 0 },
+    "kernel_code_bytes": { "type": "integer", "minimum": 0 },
+    "ptx_only": { "type": "boolean" }
+  }
+}

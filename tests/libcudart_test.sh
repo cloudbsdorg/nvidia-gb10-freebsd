@@ -86,6 +86,11 @@ _sources=`sh "$SRC/lib/cuda-native/sources.sh" container "$CN/fatbin"` || {
 	exit 98
 }
 for _f in $_sources; do
+	# libcuda carries the SHA-256 of the container for its cubin reader: a
+	# program that holds both libraries holds it once.
+	case " $LIBCUDA_SRCS " in
+	*"/$_f "*) continue ;;
+	esac
 	CONTAINER_SRCS="$CONTAINER_SRCS $CN/fatbin/$_f"
 done
 # The sources of the runtime, copied into a tree of a mutant: the same
@@ -267,7 +272,7 @@ rc=$?
 expect_rc "offload_test compiles with the sources of both libraries" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-offload.log"
 if [ "$rc" -eq 0 ]; then
-	for _m in parse fuzz handles threads growth; do
+	for _m in parse compiled fuzz handles threads growth; do
 		run_case "the OffloadBinary registration: $_m" \
 		    env CUDA_NATIVE_BACKEND=fake "$W/bin/offload_plain" "$_m"
 	done
@@ -287,7 +292,7 @@ rc=$?
 expect_rc "offload_test compiles under AddressSanitizer and UBSan" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-offload-asan.log"
 if [ "$rc" -eq 0 ]; then
-	for _m in parse fuzz handles threads; do
+	for _m in parse compiled fuzz handles threads; do
 		run_case "the OffloadBinary registration under ASan: $_m" \
 		    env CUDA_NATIVE_BACKEND=fake ASAN_OPTIONS=detect_leaks=0 \
 		    "$W/bin/offload_asan" "$_m"
@@ -349,7 +354,7 @@ python3 -I - "$MO/cudart_register.c" <<'PY'
 import sys
 path = sys.argv[1]
 text = open(path).read()
-old = "(const char *)wrapper->data + ptx_offset,"
+old = "(const char *)wrapper->data + info.ptx_offset,"
 assert old in text, "the registration does not copy from the PTX offset"
 open(path, "w").write(text.replace(old, "(const char *)wrapper->data,", 1))
 PY
@@ -599,6 +604,21 @@ grep -q 'lacks cuInit' "$W/static-foreign.out" && grep -q 'loader path' "$W/stat
 expect_rc "the advice for a foreign libcuda.so.1 found by name does not tell the user to unset a variable they never set" "$?" 0
 
 # ---- the clang registration contract, end to end --------------------------
+# The PTX compiler helper that ptxas runs for every device compile answers
+# with the golden answer of the compiler of our Mesa fork.
+mkdir -p "$W/fxptx"
+cat >"$W/fxptx/nvptx-compile" <<'FXEOF'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+FXEOF
+chmod 755 "$W/fxptx/nvptx-compile"
+GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
+CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
+export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 LLVM=${LLVM:-/usr/local/llvm23}
 if [ -x "$LLVM/bin/clang" ]; then
 	SDK=$W/sdk

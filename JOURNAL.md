@@ -1679,3 +1679,16 @@ Resume: read bottom-up; baselines are in tmp/base (libcudart 89 ok, toolchain 29
 - libcudadevrt lists three entries (grid sync, two griddepcontrol wrappers) with `provided` = 0: libdevice.10.bc does not define them yet, and the archive says so instead of claiming them.
 - The launch trace (CUDA_NATIVE_STUB_TRACE, schema cuda-native-stub-trace-1) moved into the runtime (cudart_trace.c); the launch status is any integer now.
 - CMake ladder: the static link passes and runs on the fake provider; the mixed C++ and CUDA link with CMAKE_CUDA_RUNTIME_LIBRARY=Shared gets `-L<sdk>/lib64 -lcudadevrt -lcudart` (the -L is there) and needs LD_LIBRARY_PATH at run time, as a toolkit's lib64 does.
+
+# JOURNAL - #2433 S4a, ptxas, cuda-native cubin 2, the loader (agent/2433-sdk-ptxas, base ef02502 on the S3 tip)
+
+Resume: read bottom-up; baselines are in tmp/base (libcudart 131 ok, toolchain 304 ok, nvcc 372 ok, fatbin 121 ok, libcuda 844 checks), scratch in tmp/w, a dev build of the C tools in tmp/dev (tmp/dev-build.sh).
+
+- Baseline at ef02502, CUDA_NATIVE_CLANG=/usr/local/llvm23/bin/clang++ (the base clang is not installed here): libcudart_test 131 passed; cuda_native_toolchain_test 304 ok; cuda_native_nvcc_test 372 ok; cuda_native_fatbin_test 121 ok; libcuda_test 844 checks passed, 4 skipped.
+- Red: tests/cuda_native_ptxas_test.sh staged alone stops at "the fresh copy holds the sources of ptxas, the cubin reader, the golden answer and the manual" (tmp/red-ptxas.log). Green after the sources: 174 passed.
+- ptxas is eight C files in lib/cuda-native/ptxas (main, options table, input, helper, run, report); mksdk.sh compiles them with cncubin.c, nvfatbin_args.c (the shared argument checks), cntool.c and the SHA-256 of the container. nvptxas.sh and cuda-native-tool-lib.sh are removed with their `sed --` defect and the clang layout check (ptxas needs no clang).
+- The cubin 2 is a text header (fixed keys, fixed order), the NVPTXIMG answer verbatim and the PTX; cncubin.c reads and writes it. libcuda, libcudart (magic and architecture only), nvfatbin, cuda-objdump and ptxas share it.
+- The helper's options are found by `nvptx-compile --help` (the text on its standard output): `--opt` and `--maxrregcount` are passed only when named; `-maxrregcount` is refused with the reason (exit 2) when the helper has no such option, `-O` is accepted and not passed.
+- The loader: the runtime copies every cubin member of the device-loadable kind (up to 16), picks the one whose architecture number is the device's compute capability, else the PTX member, else refuses with the members listed; the driver reads a cubin image (header, sizes, digests), takes the code when the provider runs code and the chip matches, else compiles the PTX; the fake provider (needs_code 0) loads the PTX of the cubin.
+- Test hook cuda_module_test_ops lets a test give the modules a launch backend of its own (needs_code 1) so the choice between the code of the cubin and the compile of the PTX is observable without a GPU.
+- Stray outputs of the nvcc suite (a.out, k.cubin, out.o, prog, t.cubin, t.ptx) land in the worktree root when the suites run from there: removed before every git add; never git add -A blindly (git add of lib, tests, README.md, PROVENANCE.md, JOURNAL.md only).

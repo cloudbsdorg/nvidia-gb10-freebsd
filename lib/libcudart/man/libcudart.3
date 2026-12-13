@@ -382,9 +382,12 @@ of this SDK is LLVM's OffloadBinary container, version 2
 .Pq magic bytes 0x10 0xff 0x10 0xad ,
 the layout of
 .Xr nvfatbin 5 .
-The runtime reads it with the reader of the SDK and takes the first PTX
+The runtime reads it with the reader of the SDK and takes two kinds of
 member whose triple is
-.Li nvptx64-nvidia-cuda .
+.Li nvptx64-nvidia-cuda :
+the cuda-native cubins
+.Pq see Xr nvptxas 5 ,
+which are compiled code with the PTX of it, and the first PTX member.
 Every offset and size in the container is checked against the bytes the
 object that holds it allows, and nothing is read past them.
 A member of another triple (an empty triple is another triple), a member that
@@ -421,8 +424,21 @@ and calls it.
 A pop with no configuration pushed is
 .Dv cudaErrorInvalidConfiguration .
 The launch looks the kernel up by its host stub.
-On the first launch on a device, the runtime loads the PTX image of the
-fat binary as a module with
+On the first launch on a device, the runtime chooses the image to load: the
+cubin member whose architecture is the compute capability of the device
+.Pq Li sm_120 No and Li sm_120a No are 12.0 ,
+else the PTX member, else it refuses with
+.Dv cudaErrorNoKernelImageForDevice
+and a reason that names the architecture of the device and lists the members of
+the fat binary.
+A cubin of another chip is passed by.
+A cubin member is loadable when the cubin checks out whole (header, sizes and
+digests) and the architecture of its header is the one the member names;
+otherwise it is only listed.
+A fat binary with more than 16 loadable cubins is refused at the registration.
+The members in the refusal are listed up to the room the runtime keeps for the
+text, and a cut list ends with a mark.
+The image is loaded as a module with
 .Fn cuModuleLoadData
 and resolves the function of the kernel with
 .Fn cuModuleGetFunction ,
@@ -445,7 +461,7 @@ device holds
 .Pq Dv cudaErrorInvalidConfiguration .
 A host stub that names no registered kernel is
 .Dv cudaErrorInvalidDeviceFunction ,
-a fat binary with no PTX image is
+a fat binary with no cubin for the device and no PTX image is
 .Dv cudaErrorNoKernelImageForDevice ,
 and the other refusals are the driver's, mapped as described above.
 .Ss The cuda-native extensions

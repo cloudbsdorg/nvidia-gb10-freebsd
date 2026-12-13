@@ -8,6 +8,9 @@
  * the registration of a fat binary are called directly.
  *
  * Usage: offload_test MODE
+ *   compiled  the cubin of the device is loaded in preference to the PTX, a
+ *             cubin of another chip is passed by, and no image is refused
+ *             with the members listed
  *   parse     the parser: a valid image, several entries, every truncation,
  *             every field that overflows, the wrong magic and version, no
  *             entries, a member for another triple
@@ -31,8 +34,10 @@
 #include <unistd.h>
 
 #include <cuda_runtime_api.h>
+#include "cncubin.h"
 #include "cnfatbin.h"
 #include "cudart_internal.h"
+#include "cudart_register_internal.h"
 #include "../libcuda/t.h"
 
 #define FATBIN_WRAPPER_MAGIC 0x466243b1
@@ -123,7 +128,7 @@ static const char older_ptx[] =
 
 /* The container sits in the data of the program, inside a loaded object:
  * that is where the runtime allows a registration to read. */
-#define IMAGE_MAX 4096
+#define IMAGE_MAX 32768
 static uint8_t image[IMAGE_MAX] __attribute__((aligned(8)));
 
 static uint64_t
@@ -1062,10 +1067,371 @@ growth_mode(void)
 }
 #endif
 
+
+/* ---- compiled members: the cubin of the device is preferred ---------------
+ * The cubin and the PTX member name different kernels, so the kernel that
+ * launches says which image the driver loaded.  The fake device is the RTX 50
+ * series, compute capability 12.0. */
+static const char cubin_kernel_ptx[] =
+    ".version 8.7\n.target sm_120\n.address_size 64\n"
+    ".visible .entry from_cubin(.param .u64 p)\n{\n\tret;\n}\n";
+static const char ptx_kernel_ptx[] =
+    ".version 8.7\n.target sm_120\n.address_size 64\n"
+    ".visible .entry from_ptx(.param .u64 p)\n{\n\tret;\n}\n";
+static const char cubin_answer[] =
+    "NVPTXIMG 1\nentry from_cubin 4 8 0 0\nCODE\nend\n";
+
+/* One member of a container under test. */
+struct member {
+	int kind;		/* CNFATBIN_KIND_PTX or _CUBIN */
+	unsigned sm;
+	char suffix;
+	const uint8_t *data;
+	size_t size;
+};
+
+/* A cuda-native cubin of an architecture, holding the kernel from_cubin.
+ * The caller frees it. */
+static uint8_t *
+cubin_for(const char *arch, size_t *size)
+{
+	struct cncubin_info info;
+	uint8_t *out = NULL;
+
+	memset(&info, 0, sizeof(info));
+	snprintf(info.arch, sizeof(info.arch), "%s", arch);
+	snprintf(info.compiler, sizeof(info.compiler), "nvptx-compile");
+	info.ptx_major = 8;
+	info.ptx_minor = 7;
+	info.opt_level = 3;
+	if (cncubin_write(&info, (const uint8_t *)cubin_answer,
+	    sizeof(cubin_answer) - 1, (const uint8_t *)cubin_kernel_ptx,
+	    sizeof(cubin_kernel_ptx) - 1, &out, size) != CNCUBIN_OK)
+		return (NULL);
+	return (out);
+}
+
+/* The container of the members, into the image. */
+static size_t
+container_of(const struct member *members, size_t count)
+{
+	struct cnfatbin_input in[CUDART_MAX_CUBINS + 8];
+	uint8_t *buffer = NULL;
+	size_t size = 0, i;
+
+	memset(in, 0, sizeof(in));
+	if (count > sizeof(in) / sizeof(in[0]))
+		return (0);
+	for (i = 0; i < count; i++) {
+		in[i].kind = members[i].kind;
+		in[i].sm = members[i].sm;
+		in[i].suffix = members[i].suffix;
+		in[i].data = members[i].data;
+		in[i].size = members[i].size;
+	}
+	if (cnfatbin_write(in, count, &buffer, &size) != CNFATBIN_OK)
+		return (0);
+	if (size > sizeof(image)) {
+		cnfatbin_buffer_free(buffer, size);
+		return (0);
+	}
+	memcpy(image, buffer, size);
+	cnfatbin_buffer_free(buffer, size);
+	return (size);
+}
+
+/* Register the image, launch the kernel of this name, unregister.  The
+ * result is the status of the launch, or -1 when the registration fails. */
+static int
+launch_named(const char *kernel)
+{
+	struct fatbin_wrapper w;
+	void **handle;
+	void *argument = NULL;
+	void *args[1];
+	int status;
+
+	w.magic = FATBIN_WRAPPER_MAGIC;
+	w.version = 1;
+	w.data = image;
+	w.unused = NULL;
+	handle = __cudaRegisterFatBinary(&w);
+	if (handle == NULL)
+		return (-1);
+	if (__cudaRegisterFunction(handle, (void *)(uintptr_t)0x5200, kernel,
+	    kernel, 1, NULL, NULL, NULL, NULL, NULL) != 0) {
+		__cudaUnregisterFatBinary(handle);
+		return (-2);
+	}
+	if (cudaMalloc(&argument, 64) != cudaSuccess) {
+		__cudaUnregisterFatBinary(handle);
+		return (-3);
+	}
+	args[0] = &argument;
+	status = (int)cudaLaunchKernel((void *)(uintptr_t)0x5200,
+	    dim3_of(1, 1, 1), dim3_of(1, 1, 1), args, 0, 0);
+	cudaFree(argument);
+	__cudaUnregisterFatBinary(handle);
+	return (status);
+}
+
+static int
+reason_has(const char *text)
+{
+	const char *reason = cudaNativeLastFailureReason();
+
+	return (reason != NULL && strstr(reason, text) != NULL);
+}
+
+/* The compiled member is the one loaded when it is for the device. */
+static void
+compiled_preferred(void)
+{
+	size_t n, cn;
+	uint8_t *c120 = cubin_for("sm_120", &cn);
+	struct member cubin_first[2], ptx_first[2];
+
+	CHECK(c120 != NULL);
+	if (c120 == NULL)
+		return;
+	cubin_first[0] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0, c120, cn };
+	cubin_first[1] = (struct member){ CNFATBIN_KIND_PTX, 120, 0,
+	    (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	ptx_first[0] = cubin_first[1];
+	ptx_first[1] = cubin_first[0];
+
+	/* compiled member preferred, whichever comes first */
+	n = container_of(cubin_first, 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaSuccess);
+	CHECK(launch_named("from_ptx") != cudaSuccess);
+	CHECK(reason_has("no function"));
+	n = container_of(ptx_first, 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaSuccess);
+	CHECK(launch_named("from_ptx") != cudaSuccess);
+	/* the other kernels of the registration are unharmed */
+	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+	CHECK_EQ(cudart_kernel_count(), 0);
+	free(c120);
+}
+
+/* A cubin for the device, with the arch-specific suffix, is the device's. */
+static void
+compiled_suffix(void)
+{
+	size_t n, cn;
+	uint8_t *c = cubin_for("sm_120a", &cn);
+	struct member m[2];
+
+	CHECK(c != NULL);
+	if (c == NULL)
+		return;
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 'a', c, cn };
+	m[1] = (struct member){ CNFATBIN_KIND_PTX, 120, 0,
+	    (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaSuccess);
+	free(c);
+}
+
+/* A cubin for another chip is passed by: the PTX member is loaded. */
+static void
+compiled_other_chip(void)
+{
+	size_t n, cn;
+	uint8_t *c = cubin_for("sm_90", &cn);
+	struct member m[2];
+
+	CHECK(c != NULL);
+	if (c == NULL)
+		return;
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 90, 0, c, cn };
+	m[1] = (struct member){ CNFATBIN_KIND_PTX, 120, 0,
+	    (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	CHECK(launch_named("from_cubin") != cudaSuccess);
+	free(c);
+}
+
+/* No image for the device: the refusal says which chip and lists the
+ * members. */
+static void
+compiled_no_image(void)
+{
+	size_t n, cn;
+	uint8_t *c = cubin_for("sm_90", &cn);
+	struct member m[1];
+
+	CHECK(c != NULL);
+	if (c == NULL)
+		return;
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 90, 0, c, cn };
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("no image for the device (sm_120)"));
+	CHECK(reason_has("[cubin sm_90]"));
+	CHECK(reason_has("--cuda-gpu-arch=sm_120"));
+	CHECK(reason_has("--cuda-include-ptx=sm_120"));
+	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+	CHECK_EQ(cudart_kernel_count(), 0);
+	/* a placeholder cubin of version 1 is no image for any device */
+	{
+		static const uint8_t stub[] = CNFATBIN_CUBIN_MAGIC "x";
+
+		m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0, stub,
+		    sizeof(stub) - 1 };
+		n = container_of(m, 1);
+		CHECK(n > 0);
+		CHECK_EQ(launch_named("from_cubin"),
+		    cudaErrorNoKernelImageForDevice);
+		CHECK(reason_has("[cubin sm_120]"));
+	}
+	free(c);
+}
+
+/* A cubin of the device that is damaged (its digest fails) is checked at the
+ * registration and is not a loadable member: the PTX member serves, and a fat
+ * binary with nothing else says so and lists the member. */
+static void
+compiled_damaged(void)
+{
+	size_t n, cn;
+	uint8_t *c = cubin_for("sm_120", &cn);
+	struct member m[2];
+
+	CHECK(c != NULL);
+	if (c == NULL)
+		return;
+	c[cn - 3] ^= 0x01;	/* a byte of the PTX: its digest fails */
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0, c, cn };
+	m[1] = (struct member){ CNFATBIN_KIND_PTX, 120, 0,
+	    (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_ptx"), cudaSuccess);
+	CHECK(launch_named("from_cubin") != cudaSuccess);
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("[cubin sm_120]"));
+	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+	free(c);
+}
+
+/* What the scan says: the cubins it can load and a line naming every member. */
+static void
+compiled_scan(void)
+{
+	static const uint8_t stub[] = CNFATBIN_CUBIN_MAGIC "x";
+	size_t n, cn;
+	uint8_t *c = cubin_for("sm_120", &cn);
+	struct member m[3];
+	struct cudart_container_info info;
+	char reason[128];
+
+	CHECK(c != NULL);
+	if (c == NULL)
+		return;
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 90, 0, stub,
+	    sizeof(stub) - 1 };
+	m[1] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0, c, cn };
+	m[2] = (struct member){ CNFATBIN_KIND_PTX, 120, 0,
+	    (const uint8_t *)ptx_kernel_ptx, sizeof(ptx_kernel_ptx) - 1 };
+	n = container_of(m, 3);
+	CHECK(n > 0);
+	CHECK_EQ(cudart_container_read(image, &info, reason, sizeof(reason)), 0);
+	CHECK_EQ(info.members, 3);
+	CHECK_EQ(info.cubin_count, 1);
+	CHECK_EQ(info.cubins[0].sm, 120);
+	CHECK_EQ(info.cubins[0].length, cn);
+	CHECK(memcmp(image + info.cubins[0].offset, c, cn) == 0);
+	CHECK(info.ptx_length == sizeof(ptx_kernel_ptx) - 1);
+	CHECK_STR(info.summary, "cubin sm_90, cubin sm_120, ptx sm_120");
+	free(c);
+}
+
+/* The runtime keeps CUDART_MAX_CUBINS cubins: one more is refused at the
+ * registration with the limit named; exactly that many work, the device's
+ * last; a member and a header that disagree on the architecture are not
+ * loaded; and the list of members in a refusal says when it was cut. */
+static void
+compiled_many(void)
+{
+	static const uint8_t stub[] = CNFATBIN_CUBIN_MAGIC "x";
+	size_t n, cn90, cn120, i;
+	uint8_t *c90 = cubin_for("sm_90", &cn90);
+	uint8_t *c120 = cubin_for("sm_120", &cn120);
+	struct member m[CUDART_MAX_CUBINS + 2];
+	struct cudart_container_info info;
+	char reason[128];
+
+	CHECK(c90 != NULL && c120 != NULL);
+	if (c90 == NULL || c120 == NULL)
+		return;
+	for (i = 0; i < CUDART_MAX_CUBINS + 1; i++)
+		m[i] = (struct member){ CNFATBIN_KIND_CUBIN, 90, 0, c90, cn90 };
+	n = container_of(m, CUDART_MAX_CUBINS + 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), -1);
+	CHECK_EQ(cudart_container_read(image, &info, reason, sizeof(reason)), -1);
+	CHECK(strstr(reason, "more than 16 cuda-native cubins") != NULL);
+	CHECK_EQ(cudaNativeFatBinaryCount(), 0);
+	/* exactly the limit, the device's cubin the last one */
+	m[CUDART_MAX_CUBINS - 1] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0,
+	    c120, cn120 };
+	n = container_of(m, CUDART_MAX_CUBINS);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaSuccess);
+	/* a cubin of sm_120 under a member that says sm_90 is not loaded */
+	m[CUDART_MAX_CUBINS - 1] = (struct member){ CNFATBIN_KIND_CUBIN, 90, 0,
+	    c120, cn120 };
+	n = container_of(m, CUDART_MAX_CUBINS);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaErrorNoKernelImageForDevice);
+	/* a cubin of sm_90 under a member that says sm_120 is not loaded
+	 * either: the header and the member must agree */
+	m[0] = (struct member){ CNFATBIN_KIND_CUBIN, 120, 0, c90, cn90 };
+	n = container_of(m, 1);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("[cubin sm_120]"));
+	/* a long list of members is cut with a mark, not as if it were whole */
+	for (i = 0; i < CUDART_MAX_CUBINS + 4; i++)
+		m[i % (CUDART_MAX_CUBINS + 2)] = (struct member){
+		    CNFATBIN_KIND_CUBIN, 90, 0, stub, sizeof(stub) - 1 };
+	n = container_of(m, CUDART_MAX_CUBINS + 2);
+	CHECK(n > 0);
+	CHECK_EQ(launch_named("from_cubin"), cudaErrorNoKernelImageForDevice);
+	CHECK(reason_has("[cubin sm_90, cubin sm_90"));
+	CHECK(reason_has(", ...]"));
+	free(c90);
+	free(c120);
+}
+
+static int
+compiled_mode(void)
+{
+	compiled_scan();
+	compiled_preferred();
+	compiled_suffix();
+	compiled_other_chip();
+	compiled_no_image();
+	compiled_damaged();
+	compiled_many();
+	return (t_done("compiled"));
+}
+
 int
 main(int argc, char **argv)
 {
 	if (argc >= 2) {
+		if (strcmp(argv[1], "compiled") == 0)
+			return (compiled_mode());
 		if (strcmp(argv[1], "parse") == 0)
 			return (parse_mode());
 		if (strcmp(argv[1], "fuzz") == 0)
@@ -1085,6 +1451,6 @@ main(int argc, char **argv)
 #endif
 		}
 	}
-	fprintf(stderr, "usage: offload_test parse|fuzz|handles|threads|growth\n");
+	fprintf(stderr, "usage: offload_test parse|compiled|fuzz|handles|threads|growth\n");
 	return (2);
 }

@@ -42,6 +42,16 @@ struct cudart_fatbin *cudart_fatbins[CUDART_MAX_FATBINS];
 size_t cudart_fatbin_count;
 pthread_mutex_t cudart_registry_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static void
+cubins_free(struct cudart_fatbin *record)
+{
+	unsigned i;
+
+	for (i = 0; i < record->cubin_count; i++)
+		free(record->cubins[i].data);
+	record->cubin_count = 0;
+}
+
 /* The record of a fat binary, from the handle it was given. */
 static struct cudart_fatbin *
 fatbin_from_handle(void **handle)
@@ -49,13 +59,40 @@ fatbin_from_handle(void **handle)
 	return ((struct cudart_fatbin *)handle);
 }
 
+/* Copy the cubin members of a container into the record, so that they
+ * outlive the memory the wrapper points at.  0, or -1 when memory is out;
+ * then nothing is left allocated. */
+static int
+cubins_copy(struct cudart_fatbin *record, const void *data,
+    const struct cudart_container_info *info)
+{
+	unsigned i;
+
+	for (i = 0; i < info->cubin_count; i++) {
+		struct cudart_cubin *c = &record->cubins[i];
+
+		c->data = malloc(info->cubins[i].length);
+		if (c->data == NULL) {
+			cubins_free(record);
+			return (-1);
+		}
+		memcpy(c->data, (const char *)data + info->cubins[i].offset,
+		    info->cubins[i].length);
+		c->length = info->cubins[i].length;
+		c->sm = info->cubins[i].sm;
+		record->cubin_count = i + 1;
+	}
+	return (0);
+}
+
 void **
 __cudaRegisterFatBinary(void *wrapper_pointer)
 {
 	struct cudart_fatbin_wrapper *wrapper = wrapper_pointer;
 	struct cudart_fatbin *record;
-	unsigned members = 0;
-	size_t ptx_offset = 0, ptx_length = 0;
+	struct cudart_container_info info;
+	size_t ptx_length;
+	unsigned members;
 	char reason[128];
 
 	if (wrapper == NULL || wrapper->magic != CUDART_FATBIN_WRAPPER_MAGIC)
@@ -63,9 +100,11 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 		    "the fat binary wrapper is not one of ours"));
 	if (wrapper->data == NULL)
 		return (cudart_fatbin_refused("the fat binary carries no data"));
-	if (cudart_container_read(wrapper->data, &members, &ptx_offset,
-	    &ptx_length, reason, sizeof(reason)) != 0)
+	if (cudart_container_read(wrapper->data, &info, reason,
+	    sizeof(reason)) != 0)
 		return (cudart_fatbin_refused(reason));
+	members = info.members;
+	ptx_length = info.ptx_length;
 
 	pthread_mutex_lock(&cudart_registry_lock);
 	if (cudart_fatbin_count >= CUDART_MAX_FATBINS) {
@@ -79,15 +118,22 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 		return (cudart_fatbin_refused("host memory is exhausted"));
 	}
 	record->members = members;
+	memcpy(record->summary, info.summary, sizeof(record->summary));
+	if (cubins_copy(record, wrapper->data, &info) != 0) {
+		free(record);
+		pthread_mutex_unlock(&cudart_registry_lock);
+		return (cudart_fatbin_refused("host memory is exhausted"));
+	}
 	if (ptx_length > 0) {
 		record->ptx = malloc(ptx_length + 1);
 		if (record->ptx == NULL) {
+			cubins_free(record);
 			free(record);
 			pthread_mutex_unlock(&cudart_registry_lock);
 			return (cudart_fatbin_refused("host memory is "
 			    "exhausted"));
 		}
-		memcpy(record->ptx, (const char *)wrapper->data + ptx_offset,
+		memcpy(record->ptx, (const char *)wrapper->data + info.ptx_offset,
 		    ptx_length);
 		record->ptx[ptx_length] = '\0';
 		record->ptx_length = ptx_length;
@@ -154,6 +200,7 @@ __cudaUnregisterFatBinary(void **handle)
 			(void)cuModuleUnload(record->modules[i]);
 	free(record->kernels);
 	free(record->ptx);
+	cubins_free(record);
 	free(record);
 	pthread_mutex_unlock(&cudart_registry_lock);
 }

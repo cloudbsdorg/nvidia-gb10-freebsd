@@ -7,7 +7,7 @@
 #   sh lib/cuda-native/sources.sh WHAT [BASE]
 #
 # WHAT names the list: libcuda, libcudart, runtime, cuda-native-info,
-# fatbin, clang, nvcc or container.  The list comes from the build system of the
+# fatbin, clang, nvcc, ptxas, cubin or container.  The list comes from the build system of the
 # library (make -V SRCS, make -V RUNTIME_SRCS, make -V CONTAINER_SRCS), so
 # the build and every caller that needs the sources always agree on what
 # the library is made of.  The runtime is the sources of the runtime
@@ -72,6 +72,14 @@ clang)
 nvcc)
 	dir=$HERE/nvcc
 	var=SRCS
+	;;
+ptxas)
+	dir=$HERE/ptxas
+	var=SRCS
+	;;
+cubin)
+	dir=$HERE/fatbin
+	var=CUBIN_SRCS
 	;;
 *)
 	echo "sources.sh: $WHAT is not a library of this tree" >&2

@@ -21,8 +21,10 @@
 #include <libelf.h>
 #include <gelf.h>
 
+#include "cncubin.h"
 #include "cnfatbin.h"
 #include "cntool.h"
+#include "cuda-objdump-cubin.h"
 #include "cuda-objdump-elf.h"
 
 #define SCHEMA_NAME TOOL_NAME "/1"
@@ -48,6 +50,9 @@ usage(void)
 {
 	printf("usage: %s [--json|--jsonl] FILE\n", TOOL_NAME);
 	printf("       %s --extract INDEX OUTPUT FILE\n", TOOL_NAME);
+	printf("       %s [--json|--jsonl] CUBIN\n", TOOL_NAME);
+	printf("       %s --extract-ptx|--extract-code OUTPUT CUBIN\n",
+	    TOOL_NAME);
 	printf("       %s --schema\n", TOOL_NAME);
 	printf("       %s --version [--json]\n", TOOL_NAME);
 	printf("       %s -h|--help\n", TOOL_NAME);
@@ -102,6 +107,8 @@ struct options {
 	const char *path;
 	const char *extract_path;
 	unsigned long extract_index;
+	enum cubin_part part;
+	const char *part_path;
 	int have_extract;
 	int have_json;
 	int have_jsonl;
@@ -161,6 +168,42 @@ print_version(int argc, char **argv)
 		    CUDA_NATIVE_VERSION_TEXT);
 }
 
+/* --extract-ptx or --extract-code, with its output file. */
+static int
+parse_part(struct options *options, int argc, char **argv, int argi)
+{
+	const char *arg = argv[argi];
+
+	if (argi + 1 >= argc || options->part != CUBIN_PART_NONE)
+		cntool_fail(TOOL_NAME, 2, "option requires one argument, "
+		    "once: %s", arg);
+	options->part = arg[10] == 'p' ? CUBIN_PART_PTX : CUBIN_PART_CODE;
+	options->part_path = argv[argi + 1];
+	return argi + 1;
+}
+
+/* The output options that cannot stand together are refused. */
+static void
+check_combinations(const struct options *options)
+{
+	/* The output modes cannot be combined: the last one would otherwise
+	 * win, and a script that asked for JSON would get nothing. */
+	if (options->have_json && options->have_jsonl)
+		cntool_fail(TOOL_NAME, 2,
+		    "choose only one output mode: --json and --jsonl cannot be "
+		    "combined");
+	if (options->part != CUBIN_PART_NONE && (options->have_json ||
+	    options->have_jsonl || options->have_extract))
+		cntool_fail(TOOL_NAME, 2, "--extract-ptx and --extract-code "
+		    "cannot be combined with another output option");
+	if (options->have_extract && (options->have_json ||
+	    options->have_jsonl))
+		cntool_fail(TOOL_NAME, 2, "--extract cannot be combined with %s",
+		    options->have_json ? "--json" : "--jsonl");
+	if (options->path == NULL)
+		cntool_fail(TOOL_NAME, 2, "a file is required; use -h for usage");
+}
+
 /*
  * Read the command line.  Returns 0 when there is work to do and 1 when
  * the tool has already answered everything, as it does for --help.
@@ -205,6 +248,11 @@ parse_arguments(int argc, char **argv, struct options *options)
 			argi += 2;
 			continue;
 		}
+		if (strcmp(arg, "--extract-ptx") == 0 ||
+		    strcmp(arg, "--extract-code") == 0) {
+			argi = parse_part(options, argc, argv, argi);
+			continue;
+		}
 		if (arg[0] == '-' && arg[1] != '\0')
 			cntool_fail(TOOL_NAME, 2,
 			    "unsupported option %s; see %s(1)", arg, TOOL_NAME);
@@ -213,18 +261,7 @@ parse_arguments(int argc, char **argv, struct options *options)
 			    "unexpected argument %s; only one file is read", arg);
 		options->path = arg;
 	}
-	/* The output modes cannot be combined: the last one would otherwise
-	 * win, and a script that asked for JSON would get nothing. */
-	if (options->have_json && options->have_jsonl)
-		cntool_fail(TOOL_NAME, 2,
-		    "choose only one output mode: --json and --jsonl cannot be "
-		    "combined");
-	if (options->have_extract && (options->have_json ||
-	    options->have_jsonl))
-		cntool_fail(TOOL_NAME, 2, "--extract cannot be combined with %s",
-		    options->have_json ? "--json" : "--jsonl");
-	if (options->path == NULL)
-		cntool_fail(TOOL_NAME, 2, "a file is required; use -h for usage");
+	check_combinations(options);
 	return 0;
 }
 
@@ -248,7 +285,8 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 		    cntool_read_reason(reason));
 	*bytes = *owned;
 	*container_size = size;
-	if (looks_like_container(*owned, size))
+	if (looks_like_container(*owned, size) ||
+	    cncubin_has_magic(*owned, size))
 		return;
 	/* The file is not a container: the bytes we read are of no use to
 	 * us, and the section is read again. */
@@ -411,6 +449,21 @@ main(int argc, char **argv)
 
 	load_container(options.path, &owned, &section, &container_bytes,
 	    &container_size, &source);
+	if (cncubin_has_magic(container_bytes, container_size)) {
+		if (options.have_extract)
+			cntool_fail(TOOL_NAME, 2, "--extract takes a "
+			    "container; a cubin has --extract-ptx and "
+			    "--extract-code");
+		cubin_dump(options.path, container_bytes, container_size,
+		    options.mode == MODE_JSON ? CUBIN_OUTPUT_JSON :
+		    options.mode == MODE_JSONL ? CUBIN_OUTPUT_JSONL :
+		    CUBIN_OUTPUT_TEXT, options.part, options.part_path);
+		free(owned);
+		return 0;
+	}
+	if (options.part != CUBIN_PART_NONE)
+		cntool_fail(TOOL_NAME, 2, "--extract-ptx and --extract-code "
+		    "take a cuda-native cubin; %s is not one", options.path);
 
 	err = cnfatbin_open(container_bytes, container_size, &container);
 	if (err != CNFATBIN_OK)

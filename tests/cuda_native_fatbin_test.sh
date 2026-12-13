@@ -104,6 +104,21 @@ if ! sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1; then
 fi
 CUDA_NATIVE_LIBDIR=$W/libs
 export CUDA_NATIVE_LIBDIR
+# The PTX compiler helper that ptxas runs for every device compile answers
+# with the golden answer of the compiler of our Mesa fork.
+mkdir -p "$W/fxptx"
+cat >"$W/fxptx/nvptx-compile" <<'FXEOF'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+FXEOF
+chmod 755 "$W/fxptx/nvptx-compile"
+GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
+CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
+export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 if ! sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1; then
 	echo "mksdk.sh failed:" >&2
 	sed -n 1,20p "$W/mksdk.log" >&2

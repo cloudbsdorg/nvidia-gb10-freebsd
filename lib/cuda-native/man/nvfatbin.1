@@ -68,9 +68,15 @@ or
 .Cm 121a .
 An
 .Cm elf
-image is a cubin: it must start with the cuda-native cubin magic
-.Li CUDA-NATIVE-STUB-CUBIN 1 ,
-and any other input is refused, so no foreign binary is ever bundled.
+image is a cubin: it must be a cuda-native cubin of version 2, which
+.Xr nvptxas 1
+writes and
+.Xr nvptxas 5
+describes, and it is checked as it is read (its header, its sizes and both
+digests), or the placeholder
+.Li CUDA-NATIVE-STUB-CUBIN 1
+that earlier releases of ptxas wrote.
+Any other input is refused, so no foreign binary is ever bundled.
 A
 .Cm ptx
 image is kept byte for byte.

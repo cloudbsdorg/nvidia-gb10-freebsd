@@ -43,13 +43,21 @@ cuda_module_refuse(CUresult result, const char *reason)
 }
 
 #ifdef CUDA_NATIVE_TESTING
-/* A test makes the provider look as if it had no launch backend. */
+/* A test makes the provider look as if it had no launch backend, or gives it
+ * one of its own. */
 static int test_no_launch;
+static const cuda_launch_ops *test_ops;
 
 void
 cuda_module_test_no_launch(int on)
 {
 	test_no_launch = on;
+}
+
+void
+cuda_module_test_ops(const cuda_launch_ops *ops)
+{
+	test_ops = ops;
 }
 #endif
 
@@ -59,6 +67,8 @@ cuda_module_launch(const struct CUctx_st *context)
 #ifdef CUDA_NATIVE_TESTING
 	if (test_no_launch)
 		return (NULL);
+	if (test_ops != NULL)
+		return (test_ops);
 #endif
 	if (context == NULL || context->device == NULL)
 		return (NULL);
@@ -172,7 +182,7 @@ module_load(CUmodule *module, const void *image, unsigned count,
 	struct CUmod_st *m;
 	cuda_jit_logs logs;
 	CUresult result;
-	size_t len;
+	cuda_module_source source;
 
 	if (module == NULL || image == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -191,14 +201,17 @@ module_load(CUmodule *module, const void *image, unsigned count,
 		cuda_reason_set("this provider cannot run kernels");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
-	result = cuda_module_image_check(image, &len);
+	result = cuda_module_source_read(image, &source);
 	if (result != CUDA_SUCCESS)
 		return (result);
 	m = calloc(1, sizeof(*m));
-	if (m == NULL)
+	if (m == NULL) {
+		cuda_module_source_free(&source);
 		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
 	m->context = context;
-	result = cuda_module_build(m, ops, image, len, &logs);
+	result = cuda_module_build(m, ops, &source, &logs);
+	cuda_module_source_free(&source);
 	if (result != CUDA_SUCCESS) {
 		/* The provider keeps nothing of a module that failed to
 		 * load: its handle is still null here. */

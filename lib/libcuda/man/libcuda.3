@@ -544,12 +544,25 @@ and
 .Fn cuDevicePrimaryCtxRetain
 gives a valid one again.
 .Ss Modules and kernel launches
-A module is PTX text.
+A module is PTX text or a cuda-native cubin
+.Pq see Xr nvptxas 5 .
 .Fn cuModuleLoadData
 and
 .Fn cuModuleLoadDataEx
-take a NUL-terminated PTX module and need a current context.
-A cubin or a fat binary is refused with
+take a NUL-terminated PTX module, or a cubin, and need a current context.
+A cubin carries the PTX and the code the PTX compiler made of it for one
+architecture.
+When the provider runs compiled code and the architecture of the cubin is the
+compute capability of the device
+.Pq Li sm_120 No and Li sm_120a No are 12.0 ,
+the code of the cubin is loaded and the PTX compiler is not run; for a cubin
+of another architecture, or one that holds the PTX alone, the PTX is compiled
+as for PTX text; a provider that runs no code is given the PTX.
+A cubin whose header, sizes or digests do not match its bytes is refused with
+.Dv CUDA_ERROR_INVALID_IMAGE
+and the reason in
+.Fn cudaNativeFailureReason .
+A cubin of any other format (an ELF file) or a fat binary is refused with
 .Dv CUDA_ERROR_NOT_SUPPORTED ;
 PTX that does not scan is refused with
 .Dv CUDA_ERROR_INVALID_PTX

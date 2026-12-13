@@ -1,0 +1,106 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 13, 2026
+.Dt NVPTXAS 5
+.Os
+.Sh NAME
+.Nm nvptxas
+.Nd the cuda-native cubin, version 2
+.Sh DESCRIPTION
+A cuda-native cubin is the compiled image of one architecture.
+.Xr nvptxas 1
+writes it,
+.Xr cuda-objdump 1
+lists it,
+.Xr nvfatbin 1
+carries it as a member of a fat binary, and the driver library
+.Xr libcuda 3
+loads it.
+It is our own format: it has nothing in common with the cubin of any other
+toolkit.
+.Pp
+A cubin is a text header, the answer of the PTX compiler, and the PTX:
+.Bd -literal -offset indent
+CUDA-NATIVE-CUBIN 2
+arch=sm_120
+ptx-version=8.7
+ptx-sha256=HEX
+code-sha256=HEX
+compiler=nvptx-compile
+opt-level=3
+debug=0
+lineinfo=0
+ptx-bytes=N
+code-bytes=M
+---
+M bytes of code, then N bytes of PTX
+.Ed
+.Pp
+The header is printable text: a control byte in it is refused.
+The header lines are
+.Dq key=value
+and come in exactly this order, each ended by a newline; the header is at most
+1024 bytes and a line at most 160.
+The separator line
+.Ql ---
+ends it.
+.Bl -tag -width "code-sha256"
+.It Dv arch
+.Li sm_<N>
+with an optional
+.Li a
+or
+.Li f ;
+the chip the code is for.
+.It Dv ptx-version
+the number of the
+.Li .version
+line of the PTX,
+.Dq major.minor .
+.It Dv ptx-sha256
+the SHA-256 of the PTX, as 64 lower-case hexadecimal digits.
+.It Dv code-sha256
+the same of the code part, which is the SHA-256 of nothing when there is none.
+.It Dv compiler
+the name of the PTX compiler helper that made the code.
+.It Dv opt-level
+0 to 3, the level ptxas was given.
+.It Dv debug , Dv lineinfo
+1 when ptxas was given
+.Fl g
+or
+.Fl lineinfo ,
+else 0.
+.It Dv ptx-bytes , Dv code-bytes
+the length of the two parts that follow the separator; the PTX is at least one
+byte and at most 256 MiB, the code at most 64 MiB.
+.El
+.Pp
+The code part is the answer of the helper, byte for byte: a line
+.Ql NVPTXIMG 1 ,
+then for each kernel a line
+.Dq entry NAME CODE_BYTES REGISTERS SHARED_BYTES LOCAL_BYTES
+followed by that many bytes of code and a newline, and a line
+.Ql end .
+A cubin with no code part
+.Pq Dv code-bytes No = 0
+holds the PTX alone: ptxas writes one for
+.Fl -ptx-only-on-refusal ,
+and the loader compiles its PTX.
+.Pp
+A reader checks the magic line, every header line, the architecture, the
+version, the sizes against the bytes it was given, the two digests and the
+framing of the answer, and refuses the cubin with a reason when any of them is
+wrong; nothing is read past the sizes.
+.Pp
+The loader takes the code when the architecture of the cubin is the one of the
+device and the provider runs compiled code, and compiles the PTX otherwise.
+A fat binary written by clang holds the cubin of each architecture next to its
+PTX; the runtime loads the cubin whose architecture is the device's, else the
+PTX, else refuses with the members it found
+.Pq Dv cudaErrorNoKernelImageForDevice .
+.Sh SEE ALSO
+.Xr cuda-objdump 1 ,
+.Xr nvptxas 1 ,
+.Xr libcudart 3 ,
+.Xr nvfatbin 5

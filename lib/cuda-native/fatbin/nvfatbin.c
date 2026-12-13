@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "cncubin.h"
 #include "cnfatbin.h"
 #include "cntool.h"
 #include "nvfatbin_args.h"
@@ -268,13 +269,34 @@ load_images(struct image_spec *images, size_t count, uint8_t **payloads,
 		if (images[i].kind == CNFATBIN_KIND_CUBIN) {
 			static const char magic[] = CNFATBIN_CUBIN_MAGIC;
 			size_t magic_len = sizeof(magic) - 1;
+			struct cncubin_info cubin_info;
+			int legacy = size >= magic_len &&
+			    memcmp(data, magic, magic_len) == 0;
 
-			if (size < magic_len ||
-			    memcmp(data, magic, magic_len) != 0) {
+			/* A cubin of version 2 is checked whole; the
+			 * placeholder of version 1 only by its magic. */
+			enum cncubin_error cubin_err = CNCUBIN_E_MAGIC;
+			char sfx[2] = { images[i].suffix, 0 };
+
+			if (!legacy)
+				cubin_err = cncubin_open(data, size,
+				    &cubin_info);
+			if (!legacy && cubin_err != CNCUBIN_OK) {
 				free(data);
 				cntool_fail(program_name, 1,
-				    "not a cuda-native cubin: %s",
-				    images[i].file);
+				    "not a cuda-native cubin: %s: %s; build it "
+				    "again with ptxas", images[i].file,
+				    cncubin_strerror(cubin_err));
+			}
+			if (!legacy && (cubin_info.sm != images[i].sm ||
+			    cubin_info.suffix != images[i].suffix)) {
+				free(data);
+				cntool_fail(program_name, 1, "the cubin %s is "
+				    "for %s but its image says sm=%u%s: the "
+				    "image and the cubin must name the same "
+				    "architecture", images[i].file,
+				    cubin_info.arch, images[i].sm,
+				    sfx);
 			}
 		}
 		payloads[i] = data;
