@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <vector_functions.h> - cuda-native SDK (Track #2380).  The make_<type>
+ * <vector_functions.h> - cuda-native SDK.  The make_<type>
  * constructors for every vector type in <vector_types.h>.
  */
 #ifndef CUDA_NATIVE_VECTOR_FUNCTIONS_H_

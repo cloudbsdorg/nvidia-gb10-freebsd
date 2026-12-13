@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <texture_indirect_functions.h> - cuda-native SDK (Track #2380, #2433).
+ * <texture_indirect_functions.h> - cuda-native SDK.
  * The CUDA runtime wrapper of clang includes this header by name.
  *
  * The texture-object API of the CUDA Programming Guide, "Texture Object

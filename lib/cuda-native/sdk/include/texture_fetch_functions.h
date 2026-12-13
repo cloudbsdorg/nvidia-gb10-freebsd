@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <texture_fetch_functions.h> - cuda-native SDK (Track #2433).  clang's CUDA
+ * <texture_fetch_functions.h> - cuda-native SDK.  clang's CUDA
  * runtime wrapper includes this header by name.
  *
  * This header is the answer to "where did the legacy texture API go".  The

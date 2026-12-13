@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <driver_types.h> - cuda-native SDK (Track #2380).  Runtime API types:
+ * <driver_types.h> - cuda-native SDK.  Runtime API types:
  * the error codes and the opaque stream and event handles.  Error values
  * are the numbers the public CUDA Runtime API reference documents.  The
  * list is the set of codes the native runtime knows: it names every one

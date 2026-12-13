@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <sm_20_intrinsics.hpp> - cuda-native SDK (Track #2380).  Included by name
+ * <sm_20_intrinsics.hpp> - cuda-native SDK.  Included by name
  * by clang's CUDA runtime wrapper.  It holds the documented address space
  * conversions from a generic pointer to a state-space address
  * (__cvta_generic_to_global, _shared, _constant, _local), written as the

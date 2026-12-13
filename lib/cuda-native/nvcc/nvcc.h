@@ -21,6 +21,9 @@
 /* The name of the tool, in every diagnostic. */
 #define NVCC_TOOL "nvcc"
 
+/* The product name, in --version, its JSON and --help. */
+#define NVCC_PRODUCT "BSD Native CUDA compiler"
+
 /* Exit statuses: a refusal is 2, a failed step is 1; a clang's own status
  * is passed on unchanged. */
 #define NVCC_EXIT_REFUSED 2

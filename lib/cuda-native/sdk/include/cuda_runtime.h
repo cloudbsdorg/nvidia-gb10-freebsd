@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_runtime.h> - cuda-native SDK (Track #2380).  The Runtime API
+ * <cuda_runtime.h> - cuda-native SDK.  The Runtime API
  * umbrella header.  clang's CUDA runtime wrapper includes it by name.
  */
 #ifndef CUDA_NATIVE_CUDA_RUNTIME_H_

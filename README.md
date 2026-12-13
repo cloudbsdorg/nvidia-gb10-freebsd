@@ -1285,12 +1285,12 @@ use one client at the same time; the calls of a context do not.
 
 ## gpu-decide (in progress)
 
-`lib/libgpudecide/` is the vendor-free device decision core of Track #2455. It reads the
+`lib/libgpudecide/` is the vendor-free device decision core of the device decision work. It reads the
 device list of `pciconf(8)`, asks every provider which one claims each device, and decides
 what to do with each one: `supported`, `refused`, `no_provider` or `provider_error`. The
 core names no chip, no vendor and no family: every number it compares comes from the
 record of a provider, and a provider registers itself in a linker set, so the core never
-names one. The decisions of the design (Track #2455, `docs/DEVICE-DECISION.md`) are in
+names one. The decisions of the design (`docs/DEVICE-DECISION.md`) are in
 order: the policy floor first, then the architectures the backends and the firmware are
 built for, then the binding of one backend per card.
 

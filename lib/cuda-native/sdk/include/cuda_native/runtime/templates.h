@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/runtime/templates.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/runtime/templates.h> - cuda-native SDK.  The C++
  * forms of the Runtime API that <cuda_runtime.h> adds over the C entry points
  * of <cuda_runtime_api.h>: the typed memory calls, the kernel calls that take
  * the kernel itself, and the symbol calls.  They are written from the public
@@ -10,8 +10,8 @@
  * typed argument and calls the C entry point of the same name.
  *
  * The symbol calls and cudaLaunchCooperativeKernel have C entry points that
- * this header declares and the runtime does not define yet (Track #2433,
- * groups B to D of the runtime).  A program that calls one does not link; it
+ * this header declares and the runtime does not define yet
+ * (groups B to D of the runtime).  A program that calls one does not link; it
  * never gets a success the runtime did not achieve.
  */
 #ifndef CUDA_NATIVE_RUNTIME_TEMPLATES_H_

@@ -20,7 +20,7 @@ void
 nvcc_print_version(int json)
 {
 	if (json) {
-		printf("{\"tool\":\"" NVCC_TOOL "\",\"system\":\"BSD\",\"product\":\"BSD Native CUDA compiler\",\"version\":\"%s\","
+		printf("{\"tool\":\"" NVCC_TOOL "\",\"system\":\"BSD\",\"product\":\"" NVCC_PRODUCT "\",\"version\":\"%s\","
 		    "\"version_major\":%d,\"version_minor\":%d,\"version_patch\":%d,"
 		    "\"cuda_version\":\"%d.%d.%d\",\"cuda_major\":%d,"
 		    "\"cuda_minor\":%d,\"cuda_patch\":%d}\n",
@@ -29,7 +29,7 @@ nvcc_print_version(int json)
 		    NVCC_CUDA_BUILD, NVCC_CUDA_MAJOR, NVCC_CUDA_MINOR, NVCC_CUDA_BUILD);
 		return;
 	}
-	printf("BSD Native CUDA compiler %s\n", NVCC_VERSION_TEXT);
+	printf(NVCC_PRODUCT " %s\n", NVCC_VERSION_TEXT);
 	puts("Compatible with: " COMPATIBLE_WITH);
 	printf("Cuda compilation tools, release %d.%d, V%d.%d.%d\n", NVCC_CUDA_MAJOR,
 	    NVCC_CUDA_MINOR, NVCC_CUDA_MAJOR, NVCC_CUDA_MINOR, NVCC_CUDA_BUILD);
