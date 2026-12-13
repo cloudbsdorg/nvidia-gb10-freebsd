@@ -1652,3 +1652,16 @@ Resume: read bottom-up; baselines are in tmp/base (toolchain 251 ok / 1 FAIL, fa
 - Added: tools/cuda-native-clang.sh (cuda_native_clang, cn_clang_check_layout), fatbin/cn_clang.[ch] with the tool cuda-native-clang (so the C search has a user), mksdk.sh --check-clang, CUDA_NATIVE_CLANG, libdevice.cu, version.json compiler record, schemas, man pages, README, pkg-message, Makefile preflight note.
 - Not done on purpose: `cuda-native-info` is in lib/libcuda, which the brief forbids touching, so it does not print the compiler archs yet (QUESTIONS.md).
 - The base clang has no NVPTX until #2798: every run here uses /usr/local/llvm23 (found by the search), which proves the SDK side only.
+
+# JOURNAL - #2433 S2, nvcc (agent/2433-sdk-nvcc, base 98720fb on the S1 tip 75ec964)
+
+Resume: read bottom-up; baselines are in tmp/base (toolchain 297 ok / 1 FAIL, fatbin 121 ok), scratch in tmp/.
+
+- Baseline at 75ec964: cuda_native_toolchain_test 297 ok, 1 FAIL (README native CUDA status text, pre-existing); cuda_native_fatbin_test 121 ok.
+- Red: tests/cuda_native_nvcc_test.sh against the S1 tree stops at "the fresh copy holds nvcc's sources, man page, schema and the CMake project" (tmp/red.log).
+- nvcc is nine C files in lib/cuda-native/nvcc (table, parse, arch, clang, phases, verbose, version, util, main); mksdk.sh compiles them with fatbin/cn_clang.c and installs bin/nvcc; sources.sh knows `nvcc`.
+- Found by running CMake (not in the consult): CMake takes nvcc for a CUDA compiler driver only when the text of `nvcc --version` holds "nvcc: NVIDIA (R) Cuda compiler driver" (CMAKE_CUDA_COMPILER_ID_VENDOR_REGEX_NVIDIA); without it `CMakeCUDAFindToolkit` fails with "Failed to find nvcc". Line 1 of --version is now "nvcc: cuda-native CUDA compiler driver X (compatible with nvcc: NVIDIA (R) Cuda compiler driver)".
+- Found by running CMake: the identification of the compiler links an executable (-lcudadevrt -lcudart_static), so until S3 the ladder stops there; the test asserts exactly the two ld.lld errors, then identifies with placeholder archives in a copy of the SDK ("The CUDA compiler identification is NVIDIA 13.0.0").
+- CMake with vendor Clang compiles its probe for sm_75 and sm_52, which our ptxas stub refuses (S4, not this brief), so the identification stays unknown there; the toolkit find (nvcc -v __cmake_determine_cuda, nvcc --version V13.0.0) passes.
+- Clang 23 deduces `T *func` for a kernel but not `const T *func`: the launch templates take `T *`.
+- The link is two steps (a clang -c per source into a scratch dir, then one clang link) so that the host link line is a real command of its own, as CMake reads it.

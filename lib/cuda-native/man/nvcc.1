@@ -1,0 +1,483 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 13, 2026
+.Dt NVCC 1
+.Os
+.Sh NAME
+.Nm nvcc
+.Nd the compiler driver of the cuda-native SDK
+.Sh SYNOPSIS
+.Nm
+.Op Ar option ...
+.Ar file ...
+.Nm
+.Fl -version
+.Op Fl -json
+.Nm
+.Fl h | Fl -help
+.Sh DESCRIPTION
+.Nm
+turns a CUDA compiler driver command line into clang command lines
+and runs them.
+It is written in C and installed in the
+.Pa bin/
+directory of the cuda-native SDK tree
+.Pq see Xr cuda-native-toolchain 7 .
+It does the work that the build systems of CUDA programs expect from a
+CUDA compiler driver: it chooses the phase, maps the architecture options,
+adds the SDK to clang, names the CUDA runtime at the link, and answers the
+questions CMake and PyTorch ask.
+.Pp
+The compiler is the clang of the SDK, found as
+.Xr cuda-native-clang 1
+finds it: the program named by
+.Ev CUDA_NATIVE_CLANG ,
+then
+.Pa /usr/bin/clang++ ,
+then the clang of the ports packages llvm21, llvm22 and llvm23.
+clang runs the
+.Xr ptxas 1
+and
+.Xr fatbinary 1
+of the SDK itself.
+The SDK is found from the real path of
+.Nm :
+its root is two levels above the program, so an SDK can be moved, and
+.Nm
+can be reached through a symbolic link or from
+.Ev PATH .
+clang gets
+.Fl -cuda-path Ns = Ns Ar sdk
+and
+.Fl Wno-unknown-cuda-version ,
+and a source with the suffix
+.Pa .cu
+(or given with
+.Fl x Cm cu )
+also gets
+.Fl D Ns Cm __NVCC__
+and
+.Fl D Ns Cm __CUDACC_VER_MAJOR__ ,
+.Cm __CUDACC_VER_MINOR__
+and
+.Cm __CUDACC_VER_BUILD__ ,
+the three parts of the CUDA release the SDK answers to.
+A plain C or C++ source gets none of them.
+.Pp
+An option that is not in the table below is refused with status 2.
+It is never guessed and never passed on, unless
+.Fl forward-unknown-to-host-compiler
+is given.
+.Pp
+Every option is one row of a table in the source, with a kind that says how
+it is handled.
+The kinds are phase, pass, map, host, ptxas, fatbin, accept and refuse; they
+head the sections of the next part.
+.Nm
+.Fl -help
+prints the same table.
+.Sh OPTIONS
+Short options take their value as the next argument, after an equals sign,
+or, for a one letter option such as
+.Fl D ,
+.Fl I ,
+.Fl L ,
+.Fl l
+and
+.Fl o ,
+written together.
+Long options take it as the next argument or after an equals sign.
+.Ss phase options
+These choose what nvcc builds.
+At most one of them may be given.
+.Bl -tag -width indent
+.It Fl E , Fl -preprocess
+Preprocess each source and write the result to standard output, or to the file of -o. clang gets -E.
+.It Fl M , Fl -generate-dependencies
+Write the make rule of each source with every header it includes, system headers too. clang gets -M.
+.It Fl MM , Fl -generate-nonsystem-dependencies
+As -M without the system headers. clang gets -MM.
+.It Fl c , Fl -compile
+Compile each source to an object file, <base>.o or the file of -o, and do not link.
+One clang runs per source.
+.It Fl ptx , Fl -ptx
+Write the PTX of one source for one architecture to <base>.ptx or the file of -o. clang gets --cuda-device-only -S.
+Two architectures are refused.
+.It Fl cubin , Fl -cubin
+Write the device code of one source for one architecture to <base>.cubin or the file of -o. clang gets --cuda-device-only -c.
+Two architectures are refused.
+.It Fl fatbin , Fl -fatbin
+Write a fat binary of one source to <base>.fatbin or the file of -o: a cubin for each architecture, the PTX of each compute_ code, bundled by fatbinary(1) of the SDK.
+.It Fl link , Fl -link
+Compile and link, the default: each source is compiled to an object in a scratch directory and one clang links the objects with the CUDA runtime.
+.El
+.Ss pass options
+These are given to clang as written.
+.Bl -tag -width indent
+.It Fl D Ar name[=value] , Fl -define-macro Ar name[=value]
+Define a macro; clang gets -D<name>.
+.It Fl U Ar name , Fl -undefine-macro Ar name
+Undefine a macro; clang gets -U<name>.
+.It Fl I Ar dir , Fl -include-path Ar dir
+Add an include directory; clang gets -I<dir>.
+.It Fl isystem Ar dir
+Add a system include directory; clang gets -isystem <dir>.
+.It Fl include Ar file , Fl -pre-include Ar file
+Include a file first; clang gets -include <file>.
+.It Fl O Ns Ar level
+Set the optimisation level, written together as in -O3; clang gets it unchanged.
+.It Fl g , Fl -debug
+Produce debug information; clang gets -g.
+.It Fl o Ar file , Fl -output-file Ar file
+Name the output: the object, PTX, cubin, fat binary or program.
+Several sources with a phase that writes one file each are refused.
+.It Fl std Ar dialect , Fl -std Ar dialect
+Set the language dialect, as -std=c++17; clang gets -std=<dialect>.
+.It Fl l Ar name , Fl -library Ar name
+Link a library, after the objects; clang gets -l<name>.
+.It Fl L Ar dir , Fl -library-path Ar dir
+Add a library directory; clang gets -L<dir> at the link.
+.It Fl shared , Fl -shared
+Link a shared library; clang gets -shared at the link.
+.It Fl m64 , Fl -m64
+Build for 64 bits; clang gets -m64.
+.It Fl w , Fl -disable-warnings
+Turn warnings off; clang gets -w.
+.It Fl MD , Fl -generate-dependencies-with-compile
+Write the dependencies while compiling; clang gets -MD.
+.It Fl MMD , Fl -generate-nonsystem-dependencies-with-compile
+As -MD without the system headers; clang gets -MMD.
+.It Fl MT Ar target
+Name the target of the dependency rule; clang gets -MT <target>.
+.It Fl MF Ar file
+Name the dependency file; clang gets -MF <file>.
+.It Fl W Ns Ar warning
+Any warning option, written together as in -Wall or -Wno-unused; clang gets it unchanged.
+.It Fl f Ns Ar option
+Any code generation option, written together as in -fPIC; clang gets it unchanged.
+.El
+.Ss map options
+These are rewritten into clang's own options, or ask nvcc itself for something.
+.Bl -tag -width indent
+.It Fl arch Ar arch , Fl -gpu-architecture Ar arch
+The architecture to build for: sm_NN builds the cubin for it (clang gets --cuda-gpu-arch=sm_NN), compute_NN builds the cubin and embeds the PTX (also --cuda-include-ptx=sm_NN), native asks cuda-native-info for the devices of this host and builds for each. all and all-major are refused: they name another toolkit's architectures.
+.It Fl gencode Ar arch=compute_NN,code=list , Fl -generate-code Ar arch=compute_NN,code=list
+One virtual and real architecture pair; it may be given more than once.
+Each sm_NN of the code list gives clang --cuda-gpu-arch=sm_NN, each compute_NN also --cuda-include-ptx=sm_NN.
+The list may be bracketed: code=[sm_120,compute_120].
+The arch= half names the PTX version nvcc would compile for; clang compiles the source for each real architecture itself, so it is checked and not passed.
+.It Fl code Ar list , Fl -gpu-code Ar list
+The real architectures and PTX to embed, with -arch naming the virtual one; same list as in -gencode.
+.It Fl x Ar type , Fl -x Ar type
+The language of the input files that follow: cu (clang gets -x cuda), c++, c, or none to go by suffix.
+Another type is refused.
+.It Fl lineinfo , Fl -generate-line-info
+Line tables for profilers; clang gets -gline-tables-only.
+.It Fl G , Fl -device-debug
+Debug the device code; clang gets -g -O0.
+.It Fl -use_fast_math , Fl use_fast_math
+Fast, less exact maths; clang gets -ffast-math -fcuda-flush-denormals-to-zero.
+.It Fl maxrregcount Ar n , Fl -maxrregcount Ar n
+Limit the registers of a kernel; clang gets -Xcuda-ptxas -maxrregcount=<n>.
+.It Fl -cudart Ar static|shared|none , Fl cudart Ar static|shared|none
+Which CUDA runtime the link uses: static (the default) adds -lcudadevrt -lcudart_static -lrt -lpthread -ldl, shared adds -lcudart with an rpath to the SDK, none adds nothing.
+.It Fl v , Fl -verbose
+Print the record the build systems read, then each command before it runs.
+See THE VERBOSE RECORD.
+.It Fl -version , Fl V
+Print the version text and exit.
+With --json print the version as one JSON object.
+.It Fl -json
+With --version: print JSON that has the schema nvcc-version-1.
+Alone it is refused.
+.It Fl h , Fl -help
+Print the usage and every option by kind, and exit.
+.El
+.Ss host options
+These wrap options for the host compile and the linker.
+.Bl -tag -width indent
+.It Fl Xcompiler Ar list , Fl -compiler-options Ar list
+Options for the host compile, comma separated; each becomes -Xarch_host <item>. They are also given to the link.
+.It Fl Xlinker Ar list , Fl -linker-options Ar list
+Options for the linker, comma separated; clang gets them as one -Wl,<list>.
+.El
+.Ss ptxas options
+These are forwarded to ptxas through clang.
+.Bl -tag -width indent
+.It Fl Xptxas Ar list , Fl -ptxas-options Ar list
+Options for ptxas, comma separated; each becomes -Xcuda-ptxas <item>.
+.El
+.Ss fatbin options
+These are forwarded to fatbinary through clang.
+.Bl -tag -width indent
+.It Fl Xfatbin Ar list
+Options for fatbinary, comma separated; each becomes -Xcuda-fatbinary <item>.
+.El
+.Ss accept options
+These are accepted.
+Where it says so they have no effect, because clang's CUDA mode already behaves so or the option steers NVIDIA's front end.
+.Bl -tag -width indent
+.It Fl -expt-relaxed-constexpr , Fl expt-relaxed-constexpr
+Accepted. clang already lets device code call constexpr host functions.
+.It Fl -expt-extended-lambda , Fl expt-extended-lambda
+Accepted. clang already takes host device lambdas.
+.It Fl -extended-lambda , Fl extended-lambda
+Accepted, as --expt-extended-lambda.
+.It Fl Xcudafe Ar option , Fl -Xcudafe Ar option
+Accepted and dropped: it is an option of NVIDIA's front end.
+.It Fl -diag-suppress Ar numbers , Fl diag-suppress Ar numbers
+Accepted and dropped: the numbers are those of NVIDIA's front end.
+.It Fl -diag-warn Ar numbers , Fl diag-warn Ar numbers
+Accepted and dropped, as --diag-suppress.
+.It Fl -diag-error Ar numbers , Fl diag-error Ar numbers
+Accepted and dropped, as --diag-suppress.
+.It Fl -threads Ar n , Fl t Ar n
+Accepted and dropped: nvcc compiles one architecture set per clang.
+.It Fl Wno-deprecated-gpu-targets
+Accepted and dropped: this nvcc does not warn about old architectures.
+.It Fl -compress-all , Fl compress-all
+Accepted and dropped: the members of our fat binaries are not compressed.
+.It Fl ccbin Ar program , Fl -compiler-bindir Ar program
+Accepted when program is a clang (its --version says clang version) and then has no effect, because nvcc builds with the clang of the SDK.
+A program that is not a clang is refused.
+.It Fl forward-unknown-to-host-compiler , Fl -forward-unknown-to-host-compiler
+Options nvcc does not know are given to the host compile as -Xarch_host <option> instead of being refused.
+.It Fl rdc=false , Fl -relocatable-device-code=false
+Accepted: it is the only mode there is.
+.It Fl -keep , Fl keep
+Accepted and dropped: nvcc keeps no intermediate files.
+.It Fl -keep-dir Ar dir , Fl keep-dir Ar dir
+Accepted and dropped, as --keep.
+.El
+.Ss refuse options
+These exit with status 2 and say why and what to do instead.
+.Bl -tag -width indent
+.It Fl dc , Fl -device-c
+Refused with exit 2: separate device compilation needs a device linker that clang's CUDA mode does not have yet.
+Build with -rdc=false.
+.It Fl dlink , Fl -device-link
+Refused with exit 2, as -dc.
+.It Fl dw , Fl -device-w
+Refused with exit 2, as -dc.
+.It Fl dlto , Fl -dlink-time-opt
+Refused with exit 2, as -dc.
+.It Fl rdc=true , Fl -relocatable-device-code=true
+Refused with exit 2, as -dc.
+Leave it out, or give -rdc=false.
+.It Fl lib , Fl -lib
+Refused with exit 2: nvcc does not write static libraries here.
+Compile with -c and run ar(1).
+.It Fl -run , Fl run
+Refused with exit 2: nvcc does not run the program.
+Run it yourself.
+.El
+.Sh PHASES
+Without a phase option the build is the whole one.
+Each source is compiled by one clang to an object in a scratch directory
+.Pq Ev TMPDIR ,
+and a last clang links the objects and the other inputs (objects, archives,
+libraries) into the program
+.Pa a.out
+or the file of
+.Fl o .
+The link adds
+.Fl L Ns Ar sdk Ns Pa /lib64/stubs
+and
+.Fl L Ns Ar sdk Ns Pa /lib64
+and, with the static runtime that is the default, the libraries
+.Fl l Ns Cm cudadevrt
+.Fl l Ns Cm cudart_static
+.Fl l Ns Cm rt
+.Fl l Ns Cm pthread
+.Fl l Ns Cm dl ,
+which is what the CMake modules assume.
+.Pp
+Each command prints its own diagnostics and its own exit status is the exit
+status of
+.Nm :
+a source with a syntax error fails with the status and the message of clang,
+with nothing added.
+.Sh ARCHITECTURES
+clang builds one cubin for each
+.Fl -cuda-gpu-arch
+and embeds PTX for each
+.Fl -cuda-include-ptx ,
+so
+.Nm
+reduces the architecture options to two sets of numbers.
+.Fl gencode
+wins over
+.Fl code ,
+which wins over
+.Fl arch ;
+with none of them the SDK's lowest architecture, sm_120, is built.
+.Pp
+.Fl arch Ns = Ns Cm native
+runs
+.Xr cuda-native-info 1
+with
+.Fl -json
+and builds for the compute capability of each device it lists.
+With no device, or without the program, the build is refused with the reason
+and the way out, which is to name the architecture.
+.Sh THE VERBOSE RECORD
+.Fl v
+prints, before it runs anything, the lines the build systems read; each starts
+with the two characters
+.Li #$
+and a blank:
+.Bl -tag -width "NVVMIR_LIBRARY_DIR="
+.It Li TOP=
+the SDK root
+.It Li NVVMIR_LIBRARY_DIR=
+the directory of libdevice, which ends in
+.Pa nvvm/libdevice ;
+CMake finds the toolkit root with it
+.It Li PATH=
+the SDK's
+.Pa bin/
+in front of the caller's
+.Ev PATH
+.It Li LIBRARIES=
+the
+.Fl L
+options the link uses
+.It Li INCLUDES=
+the
+.Fl I
+options every compile uses
+.It Li SYSTEM_INCLUDES=
+the
+.Fl isystem
+options every compile uses, empty when the SDK has none
+.It Li cuda-native device -arch compute_NN -code sm_NN
+one line for each architecture that is built
+.El
+.Pp
+The commands follow, each after
+.Li #$ ,
+as they run: the compile of each source and then the host link line, which holds
+the value of
+.Li LIBRARIES=
+and the CUDA runtime libraries.
+CMake's
+.Pa CMakeNVCCParseImplicitInfo.cmake
+takes the default architectures, the include directories, and the host link
+libraries and directories from exactly these lines.
+.Sh VERSION
+.Nm
+.Fl -version
+prints three lines.
+The second is the one every build system parses:
+.Bd -literal -offset indent
+nvcc: cuda-native CUDA compiler driver 0.1.0 (compatible with nvcc: NVIDIA (R) Cuda compiler driver)
+Cuda compilation tools, release 13.0, V13.0.0
+Build cuda-native_0.1.0
+.Ed
+.Pp
+The phrase in parentheses is the one CMake looks for to take the program for
+a CUDA compiler driver; the first words name this tool.
+PyTorch reads
+.Li release 13.0 ,
+CMake reads
+.Li V13.0.0 .
+With
+.Fl -json
+the same is one object that has the schema
+.Pa share/cuda-native/schema/nvcc-version-1.schema.json :
+.Li tool ,
+.Li version
+and the integers
+.Li version_major ,
+.Li version_minor ,
+.Li version_patch ,
+and
+.Li cuda_version
+and
+.Li cuda_major ,
+.Li cuda_minor ,
+.Li cuda_patch .
+.Sh ENVIRONMENT
+.Bl -tag -width CUDA_NATIVE_CLANG
+.It Ev CUDA_NATIVE_CLANG
+The clang++ to use, as for
+.Xr cuda-native-clang 1 .
+It is ignored when the process is setuid or setgid.
+.It Ev CUDA_NATIVE_INFO
+The program that
+.Fl arch Ns = Ns Cm native
+runs instead of
+.Xr cuda-native-info 1 ;
+ignored when the process is setuid or setgid.
+.It Ev TMPDIR
+The directory of the scratch directory of a link or a
+.Fl fatbin ,
+.Pa /tmp
+when unset.
+The scratch directory and its files are removed when the run ends.
+.El
+.Sh FILES
+.Bl -tag -width "lib64/stubs/libcuda.so"
+.It Pa bin/nvcc
+this program
+.It Pa include/
+the SDK headers; the C++ forms of the Runtime API are in
+.Pa include/cuda_native/runtime/templates.h ,
+which
+.Pa cuda_runtime.h
+includes
+.It Pa lib64/
+.Pa libcudart.so ,
+and the archives
+.Pa libcudadevrt.a
+and
+.Pa libcudart_static.a
+that the static link needs
+.It Pa lib64/stubs/libcuda.so
+a link to
+.Pa ../libcuda.so.1 ,
+which the package of the driver library installs
+.El
+.Sh EXIT STATUS
+.Bl -tag -width indent -compact
+.It 0
+done
+.It 2
+the command line is refused: an unknown option, a missing value, a refuse
+row, an architecture that cannot be built, no clang
+.It other
+the status of the clang or fatbinary that failed
+.El
+.Sh EXAMPLES
+Compile a source for sm_120:
+.Bd -literal -offset indent
+$ nvcc -c -arch=sm_120 -O2 -o kernel.o kernel.cu
+.Ed
+.Pp
+Build and link a program:
+.Bd -literal -offset indent
+$ nvcc -arch=sm_120 -o prog main.cpp kernel.cu
+.Ed
+.Pp
+See what CMake sees:
+.Bd -literal -offset indent
+$ nvcc -v -c kernel.cu
+.Ed
+.Sh DIAGNOSTICS
+Every refusal starts with
+.Qq nvcc:
+and says what is wrong and what to do.
+For example,
+.Fl dc
+prints that separate device compilation is not supported yet and asks for
+.Fl rdc Ns = Ns Cm false .
+.Sh SEE ALSO
+.Xr cuda-native-clang 1 ,
+.Xr cuda-native-info 1 ,
+.Xr nvfatbin 1 ,
+.Xr nvptxas 1 ,
+.Xr cuda-native-toolchain 7
+.Sh HISTORY
+.Nm
+appeared with Track #2433, so that CMake, PyTorch and llama.cpp can build
+CUDA programs on the cuda-native SDK.

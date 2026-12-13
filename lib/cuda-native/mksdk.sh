@@ -4,7 +4,8 @@
 #
 # mksdk.sh - assemble the cuda-native SDK tree (Track #2380), the directory
 # clang takes as --cuda-path: include/, bin/ptxas and fatbinary, lib64's stub
-# libcudart, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and version.json
+# libcudart, bin/nvcc, lib64/stubs, tool/runtime schemas,
+# nvvm/libdevice/libdevice.10.bc, and version.json
 # (our identity, generated from include/cuda.h; clang ignores it).
 # See cuda-native-toolchain(7).
 #
@@ -101,13 +102,14 @@ esac
 # of.
 FATBIN_SRCS=`sh "$HERE/sources.sh" fatbin "$HERE"` || exit 1
 CLANG_SRCS=`sh "$HERE/sources.sh" clang "$HERE"` || exit 1
+NVCC_SRCS=`sh "$HERE/sources.sh" nvcc "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
 for src in sdk/include/cuda.h libdevice/libdevice.cu tools/nvptxas.sh \
     tools/cuda-native-tool-lib.sh tools/cuda-native-clang.sh \
     fatbin/cn_clang.h fatbin/cnfatbin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
     fatbin/nvfatbin_args.h fatbin/cuda-objdump-elf.h \
-    libcudart-stub/cudart_stub.c $FATBIN_SRCS $CLANG_SRCS; do
+    nvcc/nvcc.h nvcc/nvcc_options.def libcudart-stub/cudart_stub.c $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
 		exit 1
@@ -166,6 +168,8 @@ substitute() {
 	    -e "s/@CUDA_NATIVE_VERSION_MAJOR@/$rel_major/g" \
 	    -e "s/@CUDA_NATIVE_VERSION_MINOR@/$rel_minor/g" \
 	    -e "s/@CUDA_NATIVE_VERSION_PATCH@/$rel_patch/g" \
+	    -e "s/@CUDA_API_MAJOR@/$((api / 1000))/g" \
+	    -e "s/@CUDA_API_MINOR@/$((api % 1000 / 10))/g" \
 	    "$1" >"$2"
 }
 substitute "$HERE/tools/cuda-native-tool-lib.sh" \
@@ -210,7 +214,15 @@ command -v "$CC" >/dev/null 2>&1 || {
     "$BUILD/cntool.c" -lelf -lmd || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/cuda-native-clang" $(for src in $CLANG_SRCS; do printf '%s ' "$BUILD/${src#fatbin/}"; done) || exit 1
-chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" "$NEW/bin/cuda-native-clang" || exit 1
+# nvcc, the compiler driver: the sources of nvcc/ and the clang search.
+for src in nvcc/nvcc.h $NVCC_SRCS; do
+	substitute "$HERE/$src" "$BUILD/${src#nvcc/}" || exit 1
+done
+cp "$HERE/nvcc/nvcc_options.def" "$BUILD/nvcc_options.def" || exit 1
+"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
+    -o "$NEW/bin/nvcc" $(for src in $NVCC_SRCS; do printf '%s ' "$BUILD/${src#nvcc/}"; done) \
+    "$BUILD/cn_clang.c" || exit 1
+chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" "$NEW/bin/cuda-native-clang" "$NEW/bin/nvcc" || exit 1
 cp "$NEW/bin/nvfatbin" "$NEW/bin/fatbinary" || exit 1
 chmod 755 "$NEW/bin/fatbinary" || exit 1
 rm -rf -- "$BUILD"
@@ -284,6 +296,11 @@ printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major
     -fuse-ld=lld -Wl,-soname,libcudart.so.13 -o "$NEW/lib64/libcudart.so.13" \
     "$HERE/libcudart-stub/cudart_stub.c" "$HERE"/fatbin/cnfatbin*.c -lmd || exit 1
 ln -s libcudart.so.13 "$NEW/lib64/libcudart.so" || exit 1
+# nvcc's link line names lib64/stubs, so that -lcuda links without a driver
+# on the build host; the package installs lib64/libcuda.so.1 beside it (the
+# link dangles until then, which is what a stub directory means).
+mkdir "$NEW/lib64/stubs" || exit 1
+ln -s ../libcuda.so.1 "$NEW/lib64/stubs/libcuda.so" || exit 1
 
 # mktemp made NEW mode 0700; give the tree the usual directory mode.
 chmod 755 "$NEW" || exit 1

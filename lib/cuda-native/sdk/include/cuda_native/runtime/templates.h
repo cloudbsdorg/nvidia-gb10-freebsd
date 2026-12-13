@@ -1,0 +1,145 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * <cuda_native/runtime/templates.h> - cuda-native SDK (Track #2433).  The C++
+ * forms of the Runtime API that <cuda_runtime.h> adds over the C entry points
+ * of <cuda_runtime_api.h>: the typed memory calls, the kernel calls that take
+ * the kernel itself, and the symbol calls.  They are written from the public
+ * CUDA Runtime API reference ("C++ API Routines"); each one converts its
+ * typed argument and calls the C entry point of the same name.
+ *
+ * The symbol calls and cudaLaunchCooperativeKernel have C entry points that
+ * this header declares and the runtime does not define yet (Track #2433,
+ * groups B to D of the runtime).  A program that calls one does not link; it
+ * never gets a success the runtime did not achieve.
+ */
+#ifndef CUDA_NATIVE_RUNTIME_TEMPLATES_H_
+#define CUDA_NATIVE_RUNTIME_TEMPLATES_H_
+
+#if defined(__cplusplus)
+
+#include "cuda_runtime_api.h"
+
+extern "C" {
+/* Copy to and from a __device__ or __constant__ variable by its host shadow. */
+extern cudaError_t cudaMemcpyToSymbol(const void *symbol, const void *src,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+extern cudaError_t cudaMemcpyFromSymbol(void *dst, const void *symbol,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+/* The device address of such a variable. */
+extern cudaError_t cudaGetSymbolAddress(void **devPtr, const void *symbol);
+/* A launch whose blocks may synchronize across the grid. */
+extern cudaError_t cudaLaunchCooperativeKernel(const void *func, dim3 gridDim,
+    dim3 blockDim, void **args, size_t sharedMem, cudaStream_t stream);
+}
+
+/* ---- memory ---- */
+
+template <class T>
+static __inline__ cudaError_t
+cudaMalloc(T **devPtr, size_t size)
+{
+	return (::cudaMalloc(reinterpret_cast<void **>(devPtr), size));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaMallocHost(T **ptr, size_t size)
+{
+	return (::cudaMallocHost(reinterpret_cast<void **>(ptr), size));
+}
+
+/* ---- kernels: the kernel itself is the argument ---- */
+
+template <class T>
+static __inline__ cudaError_t
+cudaFuncGetAttributes(struct cudaFuncAttributes *attr, T *entry)
+{
+	return (::cudaFuncGetAttributes(attr, reinterpret_cast<const void *>(entry)));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaFuncSetAttribute(T *entry, enum cudaFuncAttribute attr, int value)
+{
+	return (::cudaFuncSetAttribute(reinterpret_cast<const void *>(entry), attr, value));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaLaunchKernel(T *func, dim3 gridDim, dim3 blockDim, void **args,
+    size_t sharedMem = 0, cudaStream_t stream = 0)
+{
+	return (::cudaLaunchKernel(reinterpret_cast<const void *>(func), gridDim,
+	    blockDim, args, sharedMem, stream));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaLaunchCooperativeKernel(T *func, dim3 gridDim, dim3 blockDim,
+    void **args, size_t sharedMem = 0, cudaStream_t stream = 0)
+{
+	return (::cudaLaunchCooperativeKernel(reinterpret_cast<const void *>(func),
+	    gridDim, blockDim, args, sharedMem, stream));
+}
+
+/*
+ * The block size with the best occupancy.  blockSizeLimit, when above zero,
+ * caps the answer; the C entry point has no such parameter, and a capped
+ * answer would leave minGridSize wrong, so a cap that bites is refused with
+ * cudaErrorNotSupported.
+ */
+template <class T>
+static __inline__ cudaError_t
+cudaOccupancyMaxPotentialBlockSize(int *minGridSize, int *blockSize, T func,
+    size_t dynamicSMemSize = 0, int blockSizeLimit = 0)
+{
+	cudaError_t e = ::cudaOccupancyMaxPotentialBlockSize(minGridSize,
+	    blockSize, reinterpret_cast<const void *>(func), dynamicSMemSize);
+
+	/* A cap that bites would leave *minGridSize wrong: say so, do not guess. */
+	if (e == cudaSuccess && blockSizeLimit > 0 && *blockSize > blockSizeLimit)
+		return (cudaErrorNotSupported);
+	return (e);
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaOccupancyMaxActiveBlocksPerMultiprocessor(int *numBlocks, T func,
+    int blockSize, size_t dynamicSMemSize)
+{
+	return (::cudaOccupancyMaxActiveBlocksPerMultiprocessor(numBlocks,
+	    reinterpret_cast<const void *>(func), blockSize, dynamicSMemSize));
+}
+
+/* ---- symbols: a __device__ or __constant__ variable is the argument ---- */
+
+template <class T>
+static __inline__ cudaError_t
+cudaMemcpyToSymbol(const T &symbol, const void *src, size_t count,
+    size_t offset = 0, cudaMemcpyKind kind = cudaMemcpyHostToDevice)
+{
+	return (::cudaMemcpyToSymbol(static_cast<const void *>(&symbol), src,
+	    count, offset, kind));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaMemcpyFromSymbol(void *dst, const T &symbol, size_t count,
+    size_t offset = 0, cudaMemcpyKind kind = cudaMemcpyDeviceToHost)
+{
+	return (::cudaMemcpyFromSymbol(dst, static_cast<const void *>(&symbol),
+	    count, offset, kind));
+}
+
+template <class T>
+static __inline__ cudaError_t
+cudaGetSymbolAddress(void **devPtr, const T &symbol)
+{
+	return (::cudaGetSymbolAddress(devPtr, static_cast<const void *>(&symbol)));
+}
+
+#endif /* __cplusplus */
+
+#endif /* CUDA_NATIVE_RUNTIME_TEMPLATES_H_ */

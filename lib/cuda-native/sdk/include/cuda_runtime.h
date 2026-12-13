@@ -22,5 +22,7 @@
 #include "vector_functions.h"
 #include "cuda_runtime_api.h"
 #include "cuda_native_host_math.h"
+/* The C++ forms of the Runtime API: typed memory, kernels, symbols. */
+#include "cuda_native/runtime/templates.h"
 
 #endif /* CUDA_NATIVE_CUDA_RUNTIME_H_ */

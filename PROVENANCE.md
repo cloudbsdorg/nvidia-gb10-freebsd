@@ -271,3 +271,36 @@ NVIDIA proprietary library, no `nvdriver` repository. No Linux, GPL or other cop
 
 All of it is ours and BSD-2-Clause, with the repository header on every file. `version.json` of a
 built tree carries none, because JSON has no comments.
+
+# Provenance: nvcc, the compiler driver of the SDK (Track #2433, S2)
+
+Applies to `lib/cuda-native/nvcc/` (the C sources and the Makefile), `lib/cuda-native/man/nvcc.1`,
+`lib/cuda-native/schema/nvcc-version-1.schema.json`, `lib/cuda-native/sdk/include/cuda_native/runtime/templates.h`
+and the include of it in `cuda_runtime.h`, the nvcc steps of `lib/cuda-native/mksdk.sh`, `tests/cuda_native_nvcc_test.sh`,
+`tests/cuda-native/cmake-project/` and `tests/cuda-native/probe_runtime_templates.cu`.
+
+## Consulted (read)
+
+- The public NVCC manual (the command line reference): the names, the arity and the meaning of
+  the options, the phases, and the form of `--version`.
+- The public CUDA Runtime API reference ("C++ API Routines"): the names and the argument lists of
+  the typed forms (`cudaMalloc<T>`, `cudaLaunchKernel<T>`, `cudaOccupancyMaxPotentialBlockSize<T>`,
+  the symbol calls). The bodies are ours: each converts its argument and calls the C entry point.
+- The CMake modules of the installed CMake (BSD-3-Clause): `CMakeDetermineCUDACompiler.cmake`,
+  `Internal/CMakeNVCCParseImplicitInfo.cmake`, `Internal/CMakeCUDAFindToolkit.cmake`,
+  `Compiler/NVIDIA-DetermineCompiler.cmake`. They say which lines of `nvcc -v` and `nvcc --version`
+  are read and by which patterns; the test re-implements the patterns.
+- clang's own `--help` and driver documentation (Apache-2.0 with the LLVM exception) for the CUDA options
+  `--cuda-path`, `--cuda-gpu-arch`, `--cuda-include-ptx`, `--cuda-device-only`, `-Xarch_host`, `-Xcuda-ptxas`,
+  `-Xcuda-fatbinary`.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.2 and 2.3 (ours).
+- Our own `cn_clang.c` and `cuda-native-clang`, linked into nvcc.
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `nvcc`, no libdevice, no cubin or fatbin format), no NVIDIA
+proprietary library, no `nvdriver` repository. No Linux, GPL or other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file. The JSON schema carries none, because JSON has no comments.

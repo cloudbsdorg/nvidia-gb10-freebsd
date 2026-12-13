@@ -63,13 +63,20 @@ and
 .Nm fatbinary
 for clang, and
 .Nm cuda-objdump ,
-which lists the members of a fatbin container.
+which lists the members of a fatbin container, and
+.Nm nvcc ,
+the compiler driver that CMake, PyTorch and llama.cpp run
+.Pq see Xr nvcc 1 .
 .It Pa lib64/
 the non-executing
 .Pa libcudart.so.13
 and its relative
 .Pa libcudart.so
-linker symlink.
+linker symlink, and
+.Pa stubs/libcuda.so ,
+a link to
+.Pa ../libcuda.so.1
+that the package of the driver library installs.
 .It Pa share/cuda-native/schema/
 the JSON schemas for tool versions, optional tool traces and runtime events.
 .It Pa nvvm/libdevice/libdevice.10.bc
@@ -247,6 +254,7 @@ $(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native \e
 .Xr clang 1 ,
 .Xr cuda-native-clang 1 ,
 .Xr cuda-objdump 1 ,
+.Xr nvcc 1 ,
 .Xr nvfatbin 1 ,
 .Xr nvptxas 1 ,
 .Xr libcudart-stub 3 ,
