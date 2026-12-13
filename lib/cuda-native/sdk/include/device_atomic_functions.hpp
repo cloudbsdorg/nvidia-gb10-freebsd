@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <device_atomic_functions.hpp> - cuda-native SDK (Track #2380).  The
+ * <device_atomic_functions.hpp> - cuda-native SDK.  The
  * user-facing atomicAdd overloads, on top of the __iAtomicAdd,
  * __uAtomicAdd and __fAtomicAdd helpers in clang's
  * __clang_cuda_device_functions.h.  The other atomics arrive in a

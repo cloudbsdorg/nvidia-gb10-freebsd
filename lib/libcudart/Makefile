@@ -1,13 +1,14 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# The native CUDA runtime: the Runtime API on our own libcuda.  The
-# library is libcudart-native.so.13; the soname is libcudart-native.so.13
-# and not libcudart.so.13, because the SDK tree ships a link-only stub
-# under that name and a program must never load one library when it asked
-# for the other.
+# The native CUDA runtime: the Runtime API on our own libcuda.  The shared
+# library is libcudart.so.13, the name the Runtime API documents, and the
+# static archive is libcudart_static.a, the name CMake links.  Both are the
+# same objects (the archive is the position independent one), and both
+# reach the driver through the seam of cudart_driver_seam.c: dlopen of
+# libcuda.so.1 on first use, so neither names libcuda in a link line.
 
-LIB=		cudart-native
+LIB=		cudart
 SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 # The reader of the fat binary container is the one of the SDK tools.
@@ -22,6 +23,7 @@ CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
 .endif
 # The sources of the runtime itself.
 RUNTIME_SRCS=	cudart_device.c cudart_error.c cudart_launch.c \
+		cudart_driver_seam.c cudart_trace.c \
 		cudart_memory.c cudart_register.c cudart_container.c \
 		cudart_launch_config.c cudart_kernel.c cudart_stream.c
 SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS}
@@ -30,24 +32,34 @@ INCSDIR=	${INCLUDEDIR}
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDKINC}/cuda.h ${SDKINC}/cuda_runtime_api.h
 MAN=		man/libcudart.3
-# The directory that holds libcuda.so.  The runtime links against it.
-LIBCUDA_OBJ?=	${.OBJDIR}/../libcuda
 CFLAGS+=	-I${.CURDIR} -I${SDKINC} -I${CNFATBIN} \
 		-std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
-LDFLAGS+=	-L${LIBCUDA_OBJ}
-# libmd gives the container reader its SHA-256; the static archive is not
-# position independent, so the runtime needs the base library.
-LDADD=		-lcuda -lthr -lmd
-DPADD=		${LIBCUDA_OBJ}/libcuda.so
+# The archive is linked by the program that uses it, possibly without the
+# compiler runtime: no atomic of ours may call a helper of it.
+.if ${MACHINE_CPUARCH} == "aarch64"
+CFLAGS+=	-mno-outline-atomics
+.endif
+# The runtime needs libthr for its locks; the digest of the container is
+# the one of the container reader, so no other library is named.
+LDADD=		-lthr
+# The driver library is looked for beside the runtime first: the SDK tree
+# keeps libcuda.so.1 and libcudart.so.13 in lib64.
+LDFLAGS+=	-Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
+# The position independent archive: the objects of the shared library.
+INSTALL_PIC_ARCHIVE=	yes
 
 .include <bsd.lib.mk>
 
-# The linker name of the runtime is libcudart.so, so that -lcudart finds
-# it in the directory that holds it.  The soname stays
-# libcudart-native.so.13, so the loader never takes the SDK stub for the
-# runtime.
-${.OBJDIR}/libcudart.so: ${.OBJDIR}/libcudart-native.so
-	ln -sf libcudart-native.so ${.TARGET}
+# The archive CMake links is the position independent one, under the name
+# CMake asks for.
+libcudart_static.a: libcudart_pic.a
+	cp -f ${.ALLSRC} ${.TARGET}
 
-all: ${.OBJDIR}/libcudart.so
+all: libcudart_static.a
+CLEANFILES+=	libcudart_static.a
+
+install: installstatic
+installstatic:
+	${INSTALL} ${TAG_ARGS} -o ${LIBOWN} -g ${LIBGRP} -m ${LIBMODE} \
+	    ${.OBJDIR}/libcudart_static.a ${DESTDIR}${LIBDIR}/

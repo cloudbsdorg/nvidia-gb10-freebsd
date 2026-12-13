@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <host_config.h> - cuda-native SDK (Track #2380).
+ * <host_config.h> - cuda-native SDK.
  * The CUDA runtime wrapper of clang includes this header by name.
  * cuda-native has nothing to put in it yet, so it is empty.  The test checks
  * that clang still includes every header of this tree.

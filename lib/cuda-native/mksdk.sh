@@ -3,18 +3,27 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # mksdk.sh - assemble the cuda-native SDK tree (Track #2380), the directory
-# clang takes as --cuda-path: include/, bin/ptxas and fatbinary, lib64's stub
-# libcudart, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and version.json
-# (our identity, generated from include/cuda.h; clang ignores it).
-# See cuda-native-toolchain(7).
+# clang takes as --cuda-path: include/, bin/ptxas and fatbinary, bin/nvcc,
+# lib64 with the runtime (libcudart.so.13 and libcudart_static.a), the
+# device runtime archive libcudadevrt.a and the driver library libcuda.so.1,
+# lib64/stubs, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and
+# version.json (our identity, generated from include/cuda.h; clang ignores
+# it).  See cuda-native-toolchain(7).
 #
-#   sh lib/cuda-native/mksdk.sh OUTDIR
+#   CUDA_NATIVE_LIBDIR=LIBDIR sh lib/cuda-native/mksdk.sh OUTDIR
+#
+# LIBDIR is the directory mklibs.sh built: libcuda, libcudart and
+# libcudadevrt are built before the tree, and the tree copies them.
 #
 # OUTDIR must not exist, or be an empty directory, and must not be a
-# symbolic link.  LLVM names the LLVM install (default /usr/local/llvm23, the
-# ports llvm23 package); its clang must be version 23 or later.  libdevice
-# gets the NVPTX data layout of that clang, so the bitcode links into every
-# device compile without a layout mismatch.
+# symbolic link.  The compiler is the clang the SDK finds (tools/
+# cuda-native-clang.sh): CUDA_NATIVE_CLANG, the base /usr/bin/clang++ when it
+# has the NVPTX target, else the clang++ of the ports llvm21, llvm22 or
+# llvm23 packages; it must be clang 21 or later.  libdevice is compiled by
+# that clang and version.json records it (path, version, nvptx64 data
+# layout, accepted architectures, PTX version), so the bitcode links into
+# every device compile without a layout mismatch and the tools can tell when
+# another clang is used.
 #
 # The tree is built in a new directory next to OUTDIR and renamed into place
 # only when every step worked: a failed run leaves OUTDIR as it was.
@@ -23,48 +32,38 @@
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
-LLVM=${LLVM:-/usr/local/llvm23}
-LLVM_MIN=23
-# The one remedy every LLVM refusal names.
-LLVM_FIX="install LLVM $LLVM_MIN or later (pkg install llvm$LLVM_MIN), or set LLVM to the prefix of another LLVM $LLVM_MIN-or-later install (now LLVM=$LLVM)"
+CUDA_NATIVE_TOOL=mksdk
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+. "$HERE/tools/cuda-native-clang.sh" || exit 1
+# The architectures the tree supports, lowest first; version.json lists the
+# ones the chosen clang accepts.
+SDK_ARCHS="sm_120 sm_120a sm_121 sm_121a"
+# The architecture the PTX version is read for, and the one libdevice is
+# built for (the lowest clang accepts, so the bitcode is target-neutral).
+PTX_PROBE_ARCH=sm_120
+LIBDEVICE_ARCH=sm_50
 
 # Time: O(1).  Space: O(1).
 usage() {
-	echo "usage: sh $0 OUTDIR    (env LLVM, default /usr/local/llvm23)"
-	echo "       sh $0 --check-llvm"
+	echo "usage: CUDA_NATIVE_LIBDIR=LIBDIR sh $0 OUTDIR"
+	echo "       (LIBDIR is what mklibs.sh built; env CUDA_NATIVE_CLANG names a clang++ with the NVPTX target)"
+	echo "       sh $0 --check-clang"
 }
 die2() {
 	echo "mksdk: $*" >&2
 	exit 2
 }
 
-# Set major to the clang major version.  On refusal, print the build's
-# diagnostic and return 2; the caller decides whether to print the result.
-# Time: O(clang version output).  Space: O(1).
-check_llvm() {
-	major=
-	# Time: O(1) (two tool lookups).  Space: O(1).
-	for tool in llvm-as clang; do
-		if [ ! -x "$LLVM/bin/$tool" ]; then
-			echo "mksdk: $LLVM/bin/$tool not found; $LLVM_FIX" >&2
-			return 2
-		fi
-	done
-	major=$("$LLVM/bin/clang" --version 2>/dev/null |
-	    sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
-	if [ -z "$major" ] || [ "$major" -lt "$LLVM_MIN" ]; then
-		echo "mksdk: $LLVM/bin/clang is version ${major:-unknown}; LLVM $LLVM_MIN or later is needed; $LLVM_FIX" >&2
-		return 2
-	fi
-}
-
 case ${1:-} in
---check-llvm)
+--check-clang)
 	[ $# -eq 1 ] || { usage >&2; exit 2; }
-	check_llvm
-	rc=$?
-	printf 'llvm: %s clang %s\n' "$LLVM" "${major:-unknown}"
-	exit "$rc"
+	cuda_native_clang || exit 2
+	printf 'clang: %s %s\n' "$CN_CLANG" "$(printf '%s' "$CN_CLANG_VERSION" | tr ' ' '.')"
+	exit 0
+	;;
+--check-llvm)
+	echo "mksdk: --check-llvm is now --check-clang (the SDK is built by clang $CN_CLANG_MIN, found by CUDA_NATIVE_CLANG or the base compiler)" >&2
+	exit 2
 	;;
 -h | --help)
 	usage
@@ -86,7 +85,6 @@ while :; do
 	*) break ;;
 	esac
 done
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 
 [ -L "$OUT" ] && die2 "$OUT is a symbolic link; give a real directory"
 if [ -e "$OUT" ]; then
@@ -96,18 +94,39 @@ if [ -e "$OUT" ]; then
 	[ -z "$(ls -A -- "$OUT")" ] ||
 	    die2 "$OUT is not empty; give a new or empty directory"
 fi
-check_llvm || exit 2
+cuda_native_clang || exit 2
+CLANG=$CN_CLANG
+case $CLANG in
+*[[:cntrl:]]*) die2 "the path of the clang has a control character in it; give a plain path in CUDA_NATIVE_CLANG" ;;
+esac
+[ "$CN_CLANG_MAJOR" -eq "$CN_CLANG_MIN" ] ||
+    echo "mksdk: notice: $CLANG is clang $CN_CLANG_MAJOR; the SDK is written for clang $CN_CLANG_MIN and accepts a later major" >&2
+
+# The libraries the tree carries are built before it: libcuda, libcudart and
+# libcudadevrt.  A missing one is refused before anything is created.
+LIBDIR=${CUDA_NATIVE_LIBDIR:-}
+[ -n "$LIBDIR" ] ||
+    die2 "CUDA_NATIVE_LIBDIR is not set; build the libraries with sh $HERE/mklibs.sh LIBDIR and set it to LIBDIR"
+# Time: O(number of libraries).  Space: O(1).
+for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a \
+    cuda_native_devrt.h; do
+	[ -f "$LIBDIR/$lib" ] ||
+	    die2 "$LIBDIR/$lib is missing; build the libraries with sh $HERE/mklibs.sh LIBDIR"
+done
 
 # The sources of the tools: the list the fatbin Makefile holds, read by
 # the helper, so that the tree and the tools agree on what they are made
 # of.
 FATBIN_SRCS=`sh "$HERE/sources.sh" fatbin "$HERE"` || exit 1
+CLANG_SRCS=`sh "$HERE/sources.sh" clang "$HERE"` || exit 1
+NVCC_SRCS=`sh "$HERE/sources.sh" nvcc "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
-for src in sdk/include/cuda.h libdevice/libdevice.ll tools/nvptxas.sh \
-    tools/cuda-native-tool-lib.sh fatbin/cnfatbin.h \
+for src in sdk/include/cuda.h libdevice/libdevice.cu tools/nvptxas.sh \
+    tools/cuda-native-tool-lib.sh tools/cuda-native-clang.sh \
+    fatbin/cn_clang.h fatbin/cnfatbin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
     fatbin/nvfatbin_args.h fatbin/cuda-objdump-elf.h \
-    libcudart-stub/cudart_stub.c $FATBIN_SRCS; do
+    nvcc/nvcc.h nvcc/nvcc_options.def libcudadevrt/cuda_native_devrt.h $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
 		exit 1
@@ -131,14 +150,18 @@ rel_version=$rel_major.$rel_minor.$rel_patch
 
 # The data layout clang uses for nvptx64; empty output means clang failed.
 # This runs before anything is created, so a refused clang leaves nothing.
-probe=$("$LLVM/bin/clang" --target=nvptx64-nvidia-cuda -S -emit-llvm \
+probe=$("$CLANG" --target=$CN_CLANG_TARGET -S -emit-llvm \
     -x c /dev/null -o - 2>&1)
-layout=$(printf '%s\n' "$probe" | grep '^target datalayout') || layout=
+layout=$(cn_clang_layout "$CLANG")
 [ -n "$layout" ] || {
-	echo "mksdk: $LLVM/bin/clang cannot compile for nvptx64 (built without the NVPTX target?); $LLVM_FIX" >&2
+	echo "mksdk: $CLANG cannot compile for $CN_CLANG_TARGET (built without the NVPTX target?); $CN_CLANG_FIX" >&2
 	printf '%s\n' "$probe" | sed -n 1,5p >&2
 	exit 1
 }
+set -- $CN_CLANG_VERSION
+cl_major=$1
+cl_minor=$2
+cl_patch=$3
 
 parent=$(dirname -- "$OUT")
 [ -d "$parent" ] || mkdir -p -- "$parent" || exit 1
@@ -149,6 +172,10 @@ trap 'exit 143' TERM
 
 mkdir "$NEW/bin" "$NEW/lib64" "$NEW/nvvm" "$NEW/nvvm/libdevice" || exit 1
 mkdir -p "$NEW/share/cuda-native/schema" || exit 1
+# The questions libcudadevrt.a answers: a header of the device runtime, not of
+# the SDK clang includes, so it sits beside the schemas.
+mkdir "$NEW/share/cuda-native/include" || exit 1
+cp "$LIBDIR/cuda_native_devrt.h" "$NEW/share/cuda-native/include/cuda_native_devrt.h" || exit 1
 cp -R "$HERE/sdk/include" "$NEW/include" || exit 1
 # Time: O(number of tools).  Space: O(1).
 for tool in nvptxas; do
@@ -162,11 +189,14 @@ substitute() {
 	    -e "s/@CUDA_NATIVE_VERSION_MAJOR@/$rel_major/g" \
 	    -e "s/@CUDA_NATIVE_VERSION_MINOR@/$rel_minor/g" \
 	    -e "s/@CUDA_NATIVE_VERSION_PATCH@/$rel_patch/g" \
+	    -e "s/@CUDA_API_MAJOR@/$((api / 1000))/g" \
+	    -e "s/@CUDA_API_MINOR@/$((api % 1000 / 10))/g" \
 	    "$1" >"$2"
 }
 substitute "$HERE/tools/cuda-native-tool-lib.sh" \
     "$NEW/share/cuda-native/cuda-native-tool-lib.sh" || exit 1
 cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
+cp "$HERE/tools/cuda-native-clang.sh" "$NEW/share/cuda-native/cuda-native-clang.sh" || exit 1
 
 # The C tools: our fatbin container writer (nvfatbin, also installed as
 # fatbinary) and its reader (cuda-objdump).  They are built with the base
@@ -184,6 +214,10 @@ cp "$HERE/fatbin/cn_names.h" "$BUILD/cn_names.h" || exit 1
 cp "$HERE/fatbin/cntool.h" "$BUILD/cntool.h" || exit 1
 cp "$HERE/fatbin/nvfatbin_args.h" "$BUILD/nvfatbin_args.h" || exit 1
 cp "$HERE/fatbin/cuda-objdump-elf.h" "$BUILD/cuda-objdump-elf.h" || exit 1
+cp "$HERE/fatbin/cn_clang.h" "$BUILD/cn_clang.h" || exit 1
+for src in $CLANG_SRCS; do
+	[ -e "$BUILD/${src#fatbin/}" ] || cp "$HERE/$src" "$BUILD/${src#fatbin/}" || exit 1
+done
 # The schema cuda-objdump prints with --schema, as a C string.
 awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); \
     printf "\t\"%s\\n\"\n", $0 }' \
@@ -199,7 +233,17 @@ command -v "$CC" >/dev/null 2>&1 || {
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD/cuda-objdump-elf.c" "$BUILD"/cnfatbin*.c \
     "$BUILD/cntool.c" -lelf -lmd || exit 1
-chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" || exit 1
+"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
+    -o "$NEW/bin/cuda-native-clang" $(for src in $CLANG_SRCS; do printf '%s ' "$BUILD/${src#fatbin/}"; done) || exit 1
+# nvcc, the compiler driver: the sources of nvcc/ and the clang search.
+for src in nvcc/nvcc.h $NVCC_SRCS; do
+	substitute "$HERE/$src" "$BUILD/${src#nvcc/}" || exit 1
+done
+cp "$HERE/nvcc/nvcc_options.def" "$BUILD/nvcc_options.def" || exit 1
+"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
+    -o "$NEW/bin/nvcc" $(for src in $NVCC_SRCS; do printf '%s ' "$BUILD/${src#nvcc/}"; done) \
+    "$BUILD/cn_clang.c" || exit 1
+chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" "$NEW/bin/cuda-native-clang" "$NEW/bin/nvcc" || exit 1
 cp "$NEW/bin/nvfatbin" "$NEW/bin/fatbinary" || exit 1
 chmod 755 "$NEW/bin/fatbinary" || exit 1
 rm -rf -- "$BUILD"
@@ -211,15 +255,77 @@ for schema in "$HERE"/schema/*; do
 	}
 	cp "$schema" "$NEW/share/cuda-native/schema/" || exit 1
 done
-printf '{"cuda":{"name":"cuda-native","version":"%d.%d.%d"},"cuda_native":{"version":"%s","track":"2380"}}\n' \
-    $((api / 1000)) $((api % 1000 / 10)) 0 "$rel_version" \
+# The compiler record of version.json.  An empty CUDA file is compiled for
+# each architecture of the tree: the ones the clang accepts are listed, and
+# the PTX .version it writes for the probe architecture is recorded.  A clang
+# that does not know sm_121 lists sm_120 only; a clang that accepts none is
+# refused.
+PROBE=$NEW/probe
+mkdir "$PROBE" || exit 1
+: >"$PROBE/empty.cu"
+# clang_cuda ARCH ARGS...: one device-only compile of the empty file.
+# Time: O(clang run).  Space: O(1).
+clang_cuda() {
+	cc_arch=$1
+	shift
+	"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch="$cc_arch" \
+	    --cuda-device-only -nocudalib -Wno-unknown-cuda-version "$@" \
+	    "$PROBE/empty.cu"
+}
+archs=
+arch_json=
+# Time: O(architectures x clang run).  Space: O(1).
+for a in $SDK_ARCHS; do
+	clang_cuda "$a" -fsyntax-only >"$PROBE/$a.log" 2>&1 || continue
+	archs="$archs $a"
+	arch_json="$arch_json${arch_json:+,}\"$a\""
+done
+[ -n "$archs" ] || {
+	echo "mksdk: $CLANG accepts none of the architectures $SDK_ARCHS; $CN_CLANG_FIX" >&2
+	exit 1
+}
+ptx_text=$(clang_cuda "$PTX_PROBE_ARCH" -S -o - 2>"$PROBE/ptx.log" |
+    sed -n 's/^\.version \([0-9][0-9]*\)\.\([0-9][0-9]*\)$/\1.\2/p' | sed -n 1p)
+[ -n "$ptx_text" ] || {
+	echo "mksdk: $CLANG writes no PTX .version for $PTX_PROBE_ARCH; $CN_CLANG_FIX" >&2
+	sed -n 1,5p "$PROBE/ptx.log" >&2
+	exit 1
+}
+ptx_major=${ptx_text%.*}
+ptx_minor=${ptx_text#*.}
+rm -rf -- "$PROBE"
+# json_str TEXT: TEXT as the inside of a JSON string.
+json_str() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+printf '{"cuda":{"name":"cuda-native","version":"%d.%d.%d","major":%d,"minor":%d,"patch":%d},' \
+    $((api / 1000)) $((api % 1000 / 10)) 0 $((api / 1000)) $((api % 1000 / 10)) 0 \
     >"$NEW/version.json" || exit 1
-{ printf '%s\n' "$layout"; cat "$HERE/libdevice/libdevice.ll"; } |
-    "$LLVM/bin/llvm-as" -o "$NEW/nvvm/libdevice/libdevice.10.bc" || exit 1
-"$LLVM/bin/clang" -std=c11 -O2 -fPIC -Wall -Wextra -Werror -shared \
-    -fuse-ld=lld -Wl,-soname,libcudart.so.13 -o "$NEW/lib64/libcudart.so.13" \
-    "$HERE/libcudart-stub/cudart_stub.c" "$HERE"/fatbin/cnfatbin*.c -lmd || exit 1
+printf '"cuda_native":{"version":"%s","major":%d,"minor":%d,"patch":%d,"track":"2380"},' \
+    "$rel_version" "$rel_major" "$rel_minor" "$rel_patch" >>"$NEW/version.json" || exit 1
+printf '"compiler":{"path":"%s","version":"%s.%s.%s","major":%d,"minor":%d,"patch":%d,' \
+    "$(json_str "$CLANG")" "$cl_major" "$cl_minor" "$cl_patch" \
+    "$cl_major" "$cl_minor" "$cl_patch" >>"$NEW/version.json" || exit 1
+printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major":%d,"minor":%d}}}\n' \
+    "$(json_str "$layout")" "$arch_json" "$ptx_text" "$ptx_major" "$ptx_minor" \
+    >>"$NEW/version.json" || exit 1
+# libdevice is compiled by the clang that links it.
+"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
+    --cuda-device-only -emit-llvm -c -O3 -nocudalib -Wno-unknown-cuda-version \
+    -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$HERE/libdevice/libdevice.cu" || exit 1
+# The libraries: the runtime (shared and static), the device runtime
+# archive and the driver the runtime opens.  nvcc's link line names
+# lib64/stubs, so that -lcuda links without a driver on the build host; the
+# link resolves to the driver library installed beside it.
+# Time: O(bytes of the libraries).  Space: O(1).
+for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a; do
+	cp "$LIBDIR/$lib" "$NEW/lib64/$lib" || exit 1
+done
+chmod 755 "$NEW/lib64/libcuda.so.1" "$NEW/lib64/libcudart.so.13" || exit 1
 ln -s libcudart.so.13 "$NEW/lib64/libcudart.so" || exit 1
+ln -s libcuda.so.1 "$NEW/lib64/libcuda.so" || exit 1
+mkdir "$NEW/lib64/stubs" || exit 1
+ln -s ../libcuda.so.1 "$NEW/lib64/stubs/libcuda.so" || exit 1
 
 # mktemp made NEW mode 0700; give the tree the usual directory mode.
 chmod 755 "$NEW" || exit 1

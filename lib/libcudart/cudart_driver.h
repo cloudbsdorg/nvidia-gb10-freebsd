@@ -1,0 +1,99 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The driver seam of the native CUDA runtime.  The runtime reaches the
+ * driver through one table, cudart_driver_api, that cudart_driver_seam.c
+ * fills with dlopen and dlsym on first use.  Every driver call of the
+ * runtime is written as the driver function it is (cuMemAlloc, ...); the
+ * macros below turn the call into one through the table, so no object of
+ * the runtime imports a driver symbol and the static archive needs no
+ * -lcuda on the link line of its user.
+ */
+#ifndef CUDART_DRIVER_H_
+#define CUDART_DRIVER_H_
+
+#include <stddef.h>
+
+#include <cuda.h>
+
+/* The driver functions the runtime calls, once each. */
+#define CUDART_DRIVER_FUNCTIONS(X)	\
+	X(cuInit)			\
+	X(cuDriverGetVersion)		\
+	X(cuDeviceGetCount)		\
+	X(cuDeviceGetName)		\
+	X(cuDeviceTotalMem)		\
+	X(cuDeviceGetAttribute)		\
+	X(cuDevicePrimaryCtxRetain)	\
+	X(cuDevicePrimaryCtxRelease)	\
+	X(cuCtxSetCurrent)		\
+	X(cuMemAlloc)			\
+	X(cuMemFree)			\
+	X(cuMemHostAlloc)		\
+	X(cuMemFreeHost)		\
+	X(cuMemcpyHtoD)			\
+	X(cuMemcpyDtoH)			\
+	X(cuMemcpyDtoD)			\
+	X(cuMemsetD8)			\
+	X(cuModuleLoadData)		\
+	X(cuModuleGetFunction)		\
+	X(cuModuleUnload)		\
+	X(cuLaunchKernel)
+
+/* The three questions the runtime asks the library that holds the
+ * providers; a driver that does not answer them leaves the slot empty. */
+#define CUDART_DRIVER_QUERIES(X)	\
+	X(cudaNativeFailureReason)	\
+	X(cudaNativeProviderInUse)	\
+	X(cudaNativeProviderHint)
+
+struct cudart_driver_table {
+#define CUDART_DRIVER_SLOT(name) __typeof__(name) *name;
+	CUDART_DRIVER_FUNCTIONS(CUDART_DRIVER_SLOT)
+	CUDART_DRIVER_QUERIES(CUDART_DRIVER_SLOT)
+#undef CUDART_DRIVER_SLOT
+};
+
+/* The table.  A slot is empty until cudart_driver_load succeeds. */
+extern struct cudart_driver_table cudart_driver_api;
+
+/* Load the driver library and fill the table.  Returns 0, or -1 with the
+ * reason in reason (the name of the library, why it is missing, what to
+ * do). */
+int cudart_driver_load(char *reason, size_t size);
+
+/* A call through the table.  An empty slot (the driver was never loaded)
+ * answers CUDA_ERROR_NOT_INITIALIZED. */
+#define CUDART_DRIVER_CALL(name, ...)					\
+	(cudart_driver_api.name != NULL ?				\
+	    cudart_driver_api.name(__VA_ARGS__) : CUDA_ERROR_NOT_INITIALIZED)
+
+#define cuInit(...)			CUDART_DRIVER_CALL(cuInit, __VA_ARGS__)
+#define cuDriverGetVersion(...)		CUDART_DRIVER_CALL(cuDriverGetVersion, __VA_ARGS__)
+#define cuDeviceGetCount(...)		CUDART_DRIVER_CALL(cuDeviceGetCount, __VA_ARGS__)
+#define cuDeviceGetName(...)		CUDART_DRIVER_CALL(cuDeviceGetName, __VA_ARGS__)
+#define cuDeviceTotalMem(...)		CUDART_DRIVER_CALL(cuDeviceTotalMem, __VA_ARGS__)
+#define cuDeviceGetAttribute(...)	CUDART_DRIVER_CALL(cuDeviceGetAttribute, __VA_ARGS__)
+#define cuDevicePrimaryCtxRetain(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRetain, __VA_ARGS__)
+#define cuDevicePrimaryCtxRelease(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRelease, __VA_ARGS__)
+#define cuCtxSetCurrent(...)		CUDART_DRIVER_CALL(cuCtxSetCurrent, __VA_ARGS__)
+#define cuMemAlloc(...)			CUDART_DRIVER_CALL(cuMemAlloc, __VA_ARGS__)
+#define cuMemFree(...)			CUDART_DRIVER_CALL(cuMemFree, __VA_ARGS__)
+#define cuMemHostAlloc(...)		CUDART_DRIVER_CALL(cuMemHostAlloc, __VA_ARGS__)
+#define cuMemFreeHost(...)		CUDART_DRIVER_CALL(cuMemFreeHost, __VA_ARGS__)
+#define cuMemcpyHtoD(...)		CUDART_DRIVER_CALL(cuMemcpyHtoD, __VA_ARGS__)
+#define cuMemcpyDtoH(...)		CUDART_DRIVER_CALL(cuMemcpyDtoH, __VA_ARGS__)
+#define cuMemcpyDtoD(...)		CUDART_DRIVER_CALL(cuMemcpyDtoD, __VA_ARGS__)
+#define cuMemsetD8(...)			CUDART_DRIVER_CALL(cuMemsetD8, __VA_ARGS__)
+#define cuModuleLoadData(...)		CUDART_DRIVER_CALL(cuModuleLoadData, __VA_ARGS__)
+#define cuModuleGetFunction(...)	CUDART_DRIVER_CALL(cuModuleGetFunction, __VA_ARGS__)
+#define cuModuleUnload(...)		CUDART_DRIVER_CALL(cuModuleUnload, __VA_ARGS__)
+#define cuLaunchKernel(...)		CUDART_DRIVER_CALL(cuLaunchKernel, __VA_ARGS__)
+
+/* The queries, with the answer of a driver that has none. */
+const char *cudart_driver_failure_reason(void);
+const char *cudart_driver_provider_in_use(void);
+int cudart_driver_provider_hint(const char *name, char *buffer, size_t size);
+
+#endif

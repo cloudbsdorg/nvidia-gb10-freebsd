@@ -7,7 +7,7 @@
 .Nm libcudart
 .Nd native CUDA runtime, the Runtime API on our own libcuda
 .Sh LIBRARY
-libcudart-native
+CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Sh SYNOPSIS
 .In cuda_runtime_api.h
 .Ft cudaError_t
@@ -127,19 +127,43 @@ All exported functions have the provisional symbol version
 .Dv CUDART_1.0 .
 .Pp
 The library is installed as
-.Dv libcudart-native.so.13
-with that soname.
-The soname is not
 .Dv libcudart.so.13 ,
-because the SDK tree ships a link-only stub under that name for the
-toolchain: a program that links against one of the two must never load the
-other.
-The directory that holds the runtime also holds a
+with that soname and a
 .Dv libcudart.so
-link, so that
-.Fl lcudart
-finds the runtime there; the soname of the library stays
-.Dv libcudart-native.so.13 .
+link for
+.Fl lcudart ,
+and as the archive
+.Pa libcudart_static.a
+for
+.Fl lcudart_static .
+The two are the same objects.
+Neither names
+.Xr libcuda 3
+in its link line: the runtime reaches the driver through one table of
+function pointers that is filled by
+.Xr dlopen 3
+of
+.Dv libcuda.so.1
+the first time a call needs the driver.
+A program that links the archive needs
+.Fl lrt
+.Fl lpthread
+.Fl ldl
+and nothing else, and no object of the runtime imports a
+.Dv cu*
+symbol.
+.Pp
+The driver library is
+.Dv libcuda.so.1 .
+.Ev CUDA_NATIVE_DRIVER_LIBRARY
+names another one, a path or a name the loader resolves; a set-id program
+never reads it.
+When the library cannot be opened, or lacks a function the runtime calls,
+every call that needs the driver fails with
+.Dv cudaErrorInitializationError
+and the reason, which starts with
+.Dq libcuda.so.1 not found
+or names the missing function, and says what to do.
 .Ss The driver underneath
 The runtime initializes the driver once per process, the first time a call
 needs it.
@@ -343,6 +367,15 @@ and popped with
 it is per thread, so two threads that launch at the same time have their
 own configuration.
 .Pp
+For a kernel launch written with the triple-angle-bracket syntax, clang first
+calls
+.Fn __cudaPushCallConfiguration ,
+then the generated device stub.
+The device stub calls
+.Fn __cudaPopCallConfiguration ,
+then
+.Fn cudaLaunchKernel .
+.Pp
 The container clang's CUDA driver builds with the
 .Xr fatbinary 1
 of this SDK is LLVM's OffloadBinary container, version 2
@@ -449,7 +482,27 @@ error value.
 Unless documented otherwise, output pointers must not be null and are not
 changed on failure.
 .Sh ENVIRONMENT
-The runtime reads no environment variable of its own.
+.Bl -tag -width "CUDA_NATIVE_DRIVER_LIBRARY"
+.It Ev CUDA_NATIVE_DRIVER_LIBRARY
+The driver library to open instead of
+.Dv libcuda.so.1 :
+a path, or a name the loader resolves.
+A set-id program never reads it.
+.It Ev CUDA_NATIVE_STUB_TRACE
+When it is
+.Dv 1 ,
+the runtime writes one JSON object per registration or launch call to
+standard error; any other value is the path of a file the lines are
+appended to.
+The lines have the shape of the schema
+.Pa cuda-native-stub-trace-1.schema.json
+of the SDK.
+The name is kept from the first release of the trace.
+A file that cannot be opened is said once, with the consequence and the
+remedy, and the trace is off.
+A set-id program never reads it.
+.El
+.Pp
 The provider, the profiles and the visibility filter are the driver's, and
 they are described in
 .Xr libcuda 3 .
@@ -457,6 +510,7 @@ they are described in
 .In cuda.h ,
 .In cuda_runtime_api.h ,
 .Xr libcuda 3 ,
+.Xr libcudadevrt 3 ,
 .Xr cuda-native-info 1
 .Sh HISTORY
 This clean-room runtime first appeared in cuda-native 0.1.0.

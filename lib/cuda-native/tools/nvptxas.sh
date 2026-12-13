@@ -14,7 +14,9 @@ umask 022
 
 CUDA_NATIVE_TOOL=nvptxas
 tool_path=$(realpath "$0") || exit 1
-. "$(dirname -- "$tool_path")/../share/cuda-native/cuda-native-tool-lib.sh" || exit 1
+sdk_root=$(dirname -- "$tool_path")/..
+. "$sdk_root/share/cuda-native/cuda-native-tool-lib.sh" || exit 1
+. "$sdk_root/share/cuda-native/cuda-native-clang.sh" || exit 1
 
 usage()
 {
@@ -98,6 +100,8 @@ esac
 case $arch_digits in
 '' | *[!0-9]*) die2 "--gpu-name must be sm_<N> with an optional a or f suffix: $arch" ;;
 esac
+# The compiler that runs this tool must be the one that built the tree.
+cn_clang_check_layout "$sdk_root" || exit 2
 [ -f "$input" ] && [ -r "$input" ] && [ -s "$input" ] ||
     fail "cannot read a nonempty PTX input: $input"
 target_count=$(grep -c '^[[:space:]]*\.target[[:space:]]' -- "$input")
@@ -106,7 +110,7 @@ case $target_count in
 1) ;;
 *) fail "input has multiple .target lines: $input" ;;
 esac
-target=$(sed -n 's/^[[:space:]]*\.target[[:space:]]*\([^[:space:],]*\).*$/\1/p' -- "$input")
+target=$(sed -n 's/^[[:space:]]*\.target[[:space:]]*\([^[:space:],]*\).*$/\1/p' "$input")
 [ -n "$target" ] || fail "input has an empty .target architecture: $input"
 [ "$target" = "$arch" ] ||
     fail ".target $target does not match --gpu-name $arch"

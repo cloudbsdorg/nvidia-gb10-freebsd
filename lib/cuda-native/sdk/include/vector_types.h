@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <vector_types.h> - cuda-native SDK (Track #2380).  The launch geometry
+ * <vector_types.h> - cuda-native SDK.  The launch geometry
  * types uint3 and dim3 (each unspecified dimension of a dim3 is 1) and the
  * vector types char1 to double4.
  */

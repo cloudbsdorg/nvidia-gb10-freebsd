@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <host_defines.h> - cuda-native SDK (Track #2380).  The CUDA C++ execution
+ * <host_defines.h> - cuda-native SDK.  The CUDA C++ execution
  * space and memory space keywords, spelled as the clang attributes that
  * implement them.  clang's CUDA runtime wrapper includes this file by name.
  */

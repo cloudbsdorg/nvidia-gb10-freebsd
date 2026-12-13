@@ -327,7 +327,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
-| CUDA, native | in progress: full compile and link work with stubs; every launch through the link-only stub returns `cudaErrorNotSupported` (801), while the native `libcudart` launches through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider |
+| CUDA, native | in progress: the SDK tree carries the real runtime (`libcudart.so.13`, `libcudart_static.a`), `libcudadevrt.a` and `libcuda.so.1`, so compile, link and launch work; a launch goes through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider, which runs no device code |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
 | Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
@@ -1064,7 +1064,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
-| `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart-native.so.13`; see [libcudart](#libcudart-native-cuda-runtime-api) |
+| `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart.so.13` and `libcudart_static.a`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
@@ -1285,12 +1285,12 @@ use one client at the same time; the calls of a context do not.
 
 ## gpu-decide (in progress)
 
-`lib/libgpudecide/` is the vendor-free device decision core of Track #2455. It reads the
+`lib/libgpudecide/` is the vendor-free device decision core of the device decision work. It reads the
 device list of `pciconf(8)`, asks every provider which one claims each device, and decides
 what to do with each one: `supported`, `refused`, `no_provider` or `provider_error`. The
 core names no chip, no vendor and no family: every number it compares comes from the
 record of a provider, and a provider registers itself in a linker set, so the core never
-names one. The decisions of the design (Track #2455, `docs/DEVICE-DECISION.md`) are in
+names one. The decisions of the design (`docs/DEVICE-DECISION.md`) are in
 order: the policy floor first, then the architectures the backends and the firmware are
 built for, then the binding of one backend per card.
 
@@ -1626,18 +1626,26 @@ chmod 600 '/usr/local/etc/app-compat/credentials'
 `lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
 SDK tree that clang takes as `--cuda-path`. Its headers are written from the public CUDA
 references and from what clang's CUDA runtime wrapper includes by name; no file of NVIDIA's CUDA
-toolkit is used. The compiler is clang from the ports `llvm23` package (`pkg install llvm23`).
-`sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree. Then
-`/usr/local/llvm23/bin/clang++ -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
+toolkit is used. The compiler is clang 21 with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install `devel/llvm21` (`pkg install llvm21`); the SDK finds it at `/usr/local/llvm21`.
+The SDK looks for its clang in this order: `CUDA_NATIVE_CLANG` (a `clang++`), `/usr/bin/clang++` when it lists the `nvptx64` target, then the clang of the ports `llvm21`, `llvm22` and `llvm23`; `sh lib/cuda-native/mksdk.sh --check-clang` and `cuda-native-clang [--json]` say which one it is, and a refusal prints the remedy. The headers work with an unpatched clang 21 CUDA wrapper (`cuda_runtime.h` includes `limits.h` first, the tree carries `texture_fetch_functions.h`), and `version.json` of a tree records the clang that built it (path, version, nvptx64 data layout, the architectures it accepted, the PTX version); `ptxas` refuses a clang with another data layout.
+`sh lib/cuda-native/mklibs.sh obj/libs` builds the libraries the tree carries, in the order they depend on each other (libcuda, libcudart as a shared library and as `libcudart_static.a`, libcudadevrt), and `CUDA_NATIVE_LIBDIR=obj/libs sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree and copies them into `lib64`; `mksdk.sh` refuses, with the command to run, when a library is missing. Then
+`$(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
 emits PTX for the GB10, and `sm_120` emits it for the RTX 50 series (`sm_120a` and `sm_121a` work too).
-The stub `ptxas`/`fatbinary` tools and `libcudart` let clang fully compile and link, and a launch goes through `libcuda` (the fake provider runs no device code; a GPU run goes through the compute interface of `libnvrm`); the libdevice math library and the real device toolchain are not there yet.
+The stub `ptxas` tool and the `fatbinary` writer let clang fully compile and link against the real `libcudart`, and a launch goes through `libcuda` (the fake provider runs no device code; a GPU run goes through the compute interface of `libnvrm`); the libdevice math library and the real device toolchain are not there yet.
 `fatbinary` is now a C program that collects the device images into one container of our own: LLVM's OffloadBinary layout, version 2, documented in `nvfatbin(5)`.
 It bundles only our own cubins, so the device image of a `-emit-llvm` compile (an LLVM IR file) is refused with `not a cuda-native cubin`; use `-c` or `-o` to build an object or an executable.
 Each member records its triple, its architecture, its format and the SHA-256 of its image, and a reader refuses any container that fails one of the checks `nvfatbin(5)` lists.
 `cuda-objdump` lists the members as text or as JSON, takes one member out with `--extract`, and reads the container clang puts in an object file.
 NVIDIA's fatbin and cubin formats are never read, parsed or imitated.
-Man page: `cuda-native-toolchain(7)`. Tests: `sh tests/cuda_native_toolchain_test.sh` and
-`sh tests/cuda_native_fatbin_test.sh` (skip without LLVM 23).
+Man pages: `cuda-native-toolchain(7)`, `cuda-native-clang(1)`. Tests: `sh tests/cuda_native_toolchain_test.sh` and
+`sh tests/cuda_native_fatbin_test.sh` (skip, with the remedy, without a clang 21 with NVPTX).
+
+### nvcc, the compiler driver
+
+`bin/nvcc` of the SDK tree is a compiler driver written in C (`lib/cuda-native/nvcc/`). It turns an nvcc command line into clang command lines, so CMake (`CMAKE_CUDA_COMPILER=<sdk>/bin/nvcc`), PyTorch and llama.cpp can build CUDA programs on the SDK. Every option is one row of a table with a kind (phase, pass, map, host, ptxas, fatbin, accept, refuse); `nvcc --help` prints the table, and `nvcc(1)` documents each row under its kind. An option that is not in the table is refused, never guessed.
+It runs the phases `-E`, `-M`, `-MM`, `-MD`, `-c`, `-ptx`, `-cubin`, `-fatbin` and the default link (static runtime: `-lcudadevrt -lcudart_static -lrt -lpthread -ldl`; `--cudart=shared|none` change it). `-arch`, `-gencode` (repeatable) and `-code` become `--cuda-gpu-arch` and `--cuda-include-ptx`; `-arch=native` asks `cuda-native-info --json` and refuses, with the reason, when there is no device. `-dc`, `-dlink` and `-rdc=true` are refused with the way out (`-rdc=false`). The SDK is found from the real path of `nvcc`, and the compiler is the clang of `cuda-native-clang`.
+`nvcc -v` prints the record CMake parses (`#$ INCLUDES=`, `#$ SYSTEM_INCLUDES=`, `#$ LIBRARIES=`, `-arch compute_NN`, the host link line); `nvcc --version` prints the `release 13.0, V13.0.N` line PyTorch and CMake read, and `nvcc --version --json` prints the same as numbers (schema `nvcc-version-2`, with `"system":"BSD"` and `"product":"BSD Native CUDA compiler"`; line 1 reads `BSD Native CUDA compiler X` and line 2 `Compatible with: nvcc: NVIDIA (R) Cuda compiler driver`, the phrase CMake finds the vendor by). `cuda_runtime.h` gains the C++ forms of the Runtime API (`cudaMalloc<T>`, `cudaLaunchKernel<T>`, the symbol calls) from `include/cuda_native/runtime/templates.h`, and the tree gains `lib64/stubs/libcuda.so`. The tree carries the static archives `libcudadevrt.a` and `libcudart_static.a`, so a CMake project links with `-lcudadevrt -lcudart_static -lrt -lpthread -ldl` and nothing else (see [libcudart](#libcudart-native-cuda-runtime-api)); a mixed C++ and CUDA link takes `-lcudadevrt -lcudart` from the same `lib64`.
+Man page: `nvcc(1)`. Test: `sh tests/cuda_native_nvcc_test.sh` (a recording fixture clang for every option row, then the real clang and the CMake project in `tests/cuda-native/cmake-project/`).
 
 ## libcuda (native CUDA Driver API)
 
@@ -1663,8 +1671,8 @@ The suite runs the memory API against both providers, and the native provider ag
 
 ## libcudart (native CUDA Runtime API)
 
-`lib/libcudart/` builds `libcudart-native.so.13`: the CUDA Runtime API surface a CUDA program
-calls, answered from `libcuda.so.1`. The header is
+`lib/libcudart/` builds `libcudart.so.13` and `libcudart_static.a` (the same objects): the CUDA Runtime API
+surface a CUDA program calls, answered from `libcuda.so.1`. The header is
 `lib/cuda-native/sdk/include/cuda_runtime_api.h`; the manual is `libcudart(3)`.
 
 What the driver can do, the runtime does: the device count, the device of the thread, the primary
@@ -1679,10 +1687,22 @@ and occupancy) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailu
 The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
 runtime's own work.
 
-The soname of the runtime is `libcudart-native.so.13`, not `libcudart.so.13`: the SDK tree ships a
-link-only stub under that name for the toolchain, and a program that links against one of the two
-must never load the other. The directory that holds the runtime also holds a `libcudart.so` link,
-so `-lcudart` finds the runtime there.
+The soname of the runtime is `libcudart.so.13`, the name the Runtime API documents; the directory that
+holds it also holds a `libcudart.so` link, so `-lcudart` finds the runtime there. The runtime reaches
+the driver through one table of function pointers that `dlopen("libcuda.so.1")` fills the first time a
+call needs the driver, so neither the library nor the archive names libcuda in a link line: a program
+that links `libcudart_static.a` needs `-lrt -lpthread -ldl` and nothing else, and no object of the
+runtime imports a `cu*` symbol. `CUDA_NATIVE_DRIVER_LIBRARY` names another driver library (a set-id
+program never reads it); a driver that cannot be opened fails every call with the reason
+`libcuda.so.1 not found` and what to do. The runtime looks beside itself first (`$ORIGIN`), so the
+SDK tree's `lib64` finds its `libcuda.so.1` with no `LD_LIBRARY_PATH`.
+`CUDA_NATIVE_STUB_TRACE` (`1` for standard error, or a file path) writes one JSON line per
+registration and launch call, in the shape of `cuda-native-stub-trace-1.schema.json`.
+
+`libcudadevrt.a` (`lib/cuda-native/libcudadevrt/`, `libcudadevrt(3)`) is the archive of the device
+runtime that CMake's link line names: its version (text and numbers), the list of the device entry
+points with the architecture each needs, and `cudaNativeDevrtBarrierBytes()`, the barrier word of a
+cooperative launch. Device-side dynamic parallelism is not in it.
 
 The registration contract of clang's CUDA mode is implemented: the fat binary, its kernels and the
 host stub a launch names are kept, and `cudaNativeKernelHostStub()` looks a kernel up by its host
@@ -1695,7 +1715,7 @@ container, version 2 (`nvfatbin(5)`). The runtime reads it with the reader of th
 and size against the object that holds it, refuses a truncated, garbage, wrong-version or empty container
 with a reason on stderr, skips a member of a triple other than `nvptx64-nvidia-cuda` (and says so when no PTX
 is left), and loads the first PTX member. The older text container is still read. The runtime needs
-`libmd` (the digest of the members) besides libc, libcuda and libthr.
+only libc and libthr: the digest of the members is its own SHA-256, and the driver is found by `dlopen`.
 `tests/libcudart/offload_test.c` holds the parser cases, a fuzz loop (ASan and UBSan), four threads at
 once (ASan and TSan) and the N versus 10N allocation check.
 

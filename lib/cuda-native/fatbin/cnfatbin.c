@@ -10,8 +10,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <sha256.h>
-
 #include "cnfatbin.h"
 #include "cn_names.h"
 
@@ -119,25 +117,4 @@ cnfatbin_has_magic(const uint8_t *data, size_t size)
 		return 0;
 	return data[0] == CNFATBIN_MAGIC_0 && data[1] == CNFATBIN_MAGIC_1 &&
 	    data[2] == CNFATBIN_MAGIC_2 && data[3] == CNFATBIN_MAGIC_3;
-}
-
-int
-cnfatbin_sha256_hex(const uint8_t *data, size_t size, char *out)
-{
-	static const char digits[] = "0123456789abcdef";
-	unsigned char digest[SHA256_DIGEST_LENGTH];
-	SHA256_CTX ctx;
-	size_t i;
-
-	SHA256_Init(&ctx);
-	if (size > 0)
-		SHA256_Update(&ctx, data, size);
-	SHA256_Final(digest, &ctx);
-	/* Time: O(digest length).  Space: O(1). */
-	for (i = 0; i < SHA256_DIGEST_LENGTH; i++) {
-		out[i * 2] = digits[(digest[i] >> 4) & 0x0f];
-		out[i * 2 + 1] = digits[digest[i] & 0x0f];
-	}
-	out[SHA256_DIGEST_LENGTH * 2] = '\0';
-	return 0;
 }

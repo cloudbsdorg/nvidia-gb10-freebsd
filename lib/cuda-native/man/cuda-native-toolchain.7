@@ -1,19 +1,25 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd December 13, 2026
 .Dt CUDA-NATIVE-TOOLCHAIN 7
 .Os
 .Sh NAME
 .Nm cuda-native-toolchain
-.Nd compile and link CUDA source with the non-executing cuda-native SDK
+.Nd compile, link and run CUDA source with the cuda-native SDK
 .Sh SYNOPSIS
+.Nm sh
+.Pa lib/cuda-native/mklibs.sh
+.Ar libdir
+.Pp
+.Nm env
+.Ev CUDA_NATIVE_LIBDIR Ns = Ns Ar libdir
 .Nm sh
 .Pa lib/cuda-native/mksdk.sh
 .Ar outdir
 .Pp
 .Nm sh
 .Pa lib/cuda-native/mksdk.sh
-.Fl -check-llvm
+.Fl -check-clang
 .Pp
 .Nm clang++
 .Fl x Cm cuda
@@ -41,10 +47,25 @@ The tree holds headers written from the public CUDA API references and from
 what clang's own CUDA runtime wrapper includes by name.
 It does not hold a single file of NVIDIA's CUDA toolkit.
 .Pp
+.Pa mklibs.sh
+builds the libraries the tree carries, in the order they depend on each other:
+.Pa libcuda.so.1 ,
+the runtime as
+.Pa libcudart.so.13
+and
+.Pa libcudart_static.a ,
+and
+.Pa libcudadevrt.a
+.Pq see Xr libcudart 3 , Xr libcudadevrt 3 .
+.Ar libdir
+must be new or empty.
+.Pp
 .Pa mksdk.sh
 assembles the tree in
 .Ar outdir ,
-which must be new or empty:
+which must be new or empty, and copies the libraries from the directory
+.Ev CUDA_NATIVE_LIBDIR
+names; without them it exits 2 and says which one to build:
 .Bl -tag -width "nvvm/libdevice/libdevice.10.bc"
 .It Pa include/
 the SDK headers;
@@ -63,39 +84,97 @@ and
 .Nm fatbinary
 for clang, and
 .Nm cuda-objdump ,
-which lists the members of a fatbin container.
+which lists the members of a fatbin container, and
+.Nm nvcc ,
+the compiler driver that CMake, PyTorch and llama.cpp run
+.Pq see Xr nvcc 1 .
 .It Pa lib64/
-the non-executing
+the runtime
 .Pa libcudart.so.13
-and its relative
+with its relative
 .Pa libcudart.so
-linker symlink.
+linker symlink, the static runtime
+.Pa libcudart_static.a ,
+the device runtime archive
+.Pa libcudadevrt.a ,
+the driver library
+.Pa libcuda.so.1
+with its
+.Pa libcuda.so
+link, and
+.Pa stubs/libcuda.so ,
+a link to
+.Pa ../libcuda.so.1
+where CMake looks for the driver library.
 .It Pa share/cuda-native/schema/
 the JSON schemas for tool versions, optional tool traces and runtime events.
+.It Pa share/cuda-native/include/
+the header of the device runtime archive,
+.Pa cuda_native_devrt.h
+.Pq see Xr libcudadevrt 3 .
 .It Pa nvvm/libdevice/libdevice.10.bc
 the device library that clang links into every device compile.
+It is compiled from
+.Pa libdevice.cu
+by the clang that built the tree.
 .It Pa version.json
 cuda-native's own name and version, generated from the
 .Dv CUDA_VERSION
 and
 .Dv CUDA_NATIVE_VERSION
 macros of
-.Pa cuda.h .
-clang does not read it.
+.Pa cuda.h ,
+each as a string and as integers, and the record of the clang that built the
+tree: its path, version, nvptx64 data layout, the architectures it accepted
+and the PTX version it writes.
+Its schema is
+.Pa share/cuda-native/schema/cuda-native-version-2.schema.json .
+clang does not read it; the tools compare the data layout.
 .El
 .Pp
 With
-.Fl -check-llvm ,
+.Fl -check-clang ,
 .Pa mksdk.sh
-runs the same LLVM tool and clang version checks as a build, prints
-.Ql llvm: <prefix> clang <major> ,
+runs the same search as a build, prints
+.Ql clang: <path> <version> ,
 and creates nothing.
-It exits 0 when the LLVM install is usable and 2 otherwise, with the same
+It exits 0 when a usable clang is found and 2 otherwise, with the same
 refusal diagnostic as a build.
 .Pp
-The compiler is clang from LLVM 23
-.Pq the ports Pa llvm23 No package .
-The base system clang is not used.
+The compiler is clang 21 or later with the NVPTX target.
+CloudBSD's base clang has it.
+On stock
+.Fx
+install
+.Pa devel/llvm21
+.Pq Li pkg install llvm21 ;
+the SDK finds it at
+.Pa /usr/local/llvm21 .
+The search is
+.Xr cuda-native-clang 1 :
+.Ev CUDA_NATIVE_CLANG ,
+then
+.Pa /usr/bin/clang++ ,
+then the
+.Pa llvm21 ,
+.Pa llvm22
+and
+.Pa llvm23
+ports.
+The SDK header files work with a clang 21 whose CUDA wrapper is unpatched:
+.Pa cuda_runtime.h
+includes
+.Pa limits.h
+first, and the tree carries
+.Pa texture_fetch_functions.h .
+clang warns that CUDA 13.0 is newer than the version it knows; pass
+.Fl Wno-unknown-cuda-version
+to a direct clang.
+A clang that rejects an architecture
+.Pq for example Cm sm_121 No on clang 21.1
+is not used for it: the list in
+.Pa version.json
+shows the architectures the clang accepted.
 The tested
 .Ar arch
 values are
@@ -121,21 +200,26 @@ It leaves the launch calls
 .Pq Fn cudaLaunchKernel , Fn __cudaPushCallConfiguration , Fn __cudaPopCallConfiguration
 for the runtime library to provide.
 Without a host-only or device-only option, clang runs both tool stubs and can
-link the host program against the stub runtime.
+link the host program against the runtime in
+.Pa lib64 ,
+and a launch goes through
+.Xr libcuda 3 .
 The cubin-placeholder header preserves PTX after its separator, and the
 diagnostic fatbin container records member sizes and hashes; neither contains
-executable GPU machine code.
-Every launch returns
-.Dv cudaErrorNotSupported
-.Pq 801 .
+executable GPU machine code, so the fat binary carries PTX
+.Pq Fl -cuda-include-ptx
+and the driver compiles it.
+On the fake provider
+.Pq Ev CUDA_NATIVE_BACKEND Ns = Ns Cm fake
+a launch succeeds and runs no device code.
 .Sh ENVIRONMENT
-.Bl -tag -width LLVM
-.It Ev LLVM
-The LLVM install that
-.Pa mksdk.sh
-and the test use; its clang must be version 23 or later.
-The default is
-.Pa /usr/local/llvm23 .
+.Bl -tag -width CUDA_NATIVE_CLANG
+.It Ev CUDA_NATIVE_CLANG
+The clang++ that
+.Pa mksdk.sh ,
+.Nm nvptxas
+and the test use; it must list the nvptx64 target and be version 21 or later.
+The default is the search described above.
 .It Ev TMPDIR
 Where the test makes its scratch directory; the default is
 .Pa /tmp .
@@ -146,7 +230,7 @@ The records can be validated with the schemas installed under
 .It Ev CUDA_NATIVE_STUB_TRACE
 When set exactly to
 .Ql 1 ,
-the runtime stub writes JSON registration and launch events that conform to
+the runtime writes JSON registration and launch events that conform to
 .Pa share/cuda-native/schema/cuda-native-stub-trace-1.schema.json
 to standard error.
 Any other nonempty value names a file to which the JSON lines are appended.
@@ -156,12 +240,16 @@ An unset or empty value disables that trace.
 .Bl -tag -width "tests/cuda_native_toolchain_test.sh" -compact
 .It Pa lib/cuda-native/sdk/
 the sources of the tree
-.It Pa lib/cuda-native/libdevice/libdevice.ll
+.It Pa lib/cuda-native/libdevice/libdevice.cu
 the device library source
 .It Pa lib/cuda-native/tools/
-the POSIX shell sources of both device-tool stubs
-.It Pa lib/cuda-native/libcudart-stub/cudart_stub.c
-the launch and registration runtime source
+the POSIX shell sources of the ptxas stand-in and the clang search
+.It Pa lib/libcudart/
+the runtime source
+.It Pa lib/cuda-native/libcudadevrt/
+the device runtime archive source
+.It Pa lib/cuda-native/mklibs.sh
+the builder of the libraries the tree carries
 .It Pa lib/cuda-native/schema/
 the versioned tool-version, tool-trace and runtime-trace JSON schemas
 .It Pa lib/cuda-native/mksdk.sh
@@ -174,7 +262,7 @@ registration IR, provenance and mutants
 .Pa mksdk.sh
 exits 0 when the tree is built, 2 when the arguments or
 .Ar outdir
-are refused, the LLVM tools are missing or older than 23, and 1 when a step fails.
+are refused, no clang 21 with the NVPTX target is found, and 1 when a step fails.
 A failed run leaves no partial tree:
 .Ar outdir
 stays absent or empty, because the tree is built next to it and renamed
@@ -184,29 +272,36 @@ If
 changes while the tree is built, the run fails and says so.
 .Pp
 With
-.Fl -check-llvm ,
+.Fl -check-clang ,
 .Pa mksdk.sh
-exits 0 when the LLVM install is usable and 2 otherwise, including a usage error.
+exits 0 when a usable clang is found and 2 otherwise, including a usage error.
+The old spelling
+.Fl -check-llvm
+exits 2 and names the new one.
 .Pp
 The test exits with the number of failed checks, capped at 76 so that it is
 never confused with 77.
-It exits 77 when no clang 23 or later is found in
-.Pa $LLVM/bin
-and every check that ran passed (the checks that need LLVM are skipped),
+It exits 77 when no clang 21 with the NVPTX target is found
+and every check that ran passed (the checks that need it are skipped, and the
+skip names the remedy),
 and 99 when it cannot set up.
 .Sh EXAMPLES
 Build the tree and emit PTX for the GB10:
 .Bd -literal -offset indent
-sh lib/cuda-native/mksdk.sh obj/cuda-native
-/usr/local/llvm23/bin/clang++ -x cuda --cuda-path=obj/cuda-native \e
+sh lib/cuda-native/mklibs.sh obj/libs
+CUDA_NATIVE_LIBDIR=obj/libs sh lib/cuda-native/mksdk.sh obj/cuda-native
+$(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native \e
     --cuda-gpu-arch=sm_121 --cuda-device-only -S -o vadd.ptx vadd.cu
 .Ed
 .Sh SEE ALSO
 .Xr clang 1 ,
+.Xr cuda-native-clang 1 ,
 .Xr cuda-objdump 1 ,
+.Xr nvcc 1 ,
 .Xr nvfatbin 1 ,
 .Xr nvptxas 1 ,
-.Xr libcudart-stub 3 ,
+.Xr libcudadevrt 3 ,
+.Xr libcudart 3 ,
 .Xr nvfatbin 5
 .Sh HISTORY
 The SDK tree is the first piece of native CUDA on
@@ -221,7 +316,8 @@ A kernel that calls a math function such as
 leaves an unresolved
 .Li __nv_*
 symbol in its PTX.
-A later release adds a device library built from libclc.
+A later release adds the math functions to
+.Pa libdevice.cu .
 .It
 The
 .Nm ptxas
@@ -236,13 +332,10 @@ supplied payloads in the
 diagnostic container.
 Neither produces executable GPU machine code.
 .It
-The stub
-.Nm libcudart
-implements only clang's launch bookkeeping and validated host-side registration.
-Every launch returns 801 and no device code runs.
-There is no general CUDA runtime implementation and no
-.Nm libcuda
-yet.
+The runtime answers the calls the driver can make; what the driver cannot do
+yet (streams, events, kernel attributes and occupancy) is refused with
+.Dv cudaErrorNotSupported
+and a reason.
 .El
 .Pp
 The headers declare only what clang's wrapper and the test kernels need.

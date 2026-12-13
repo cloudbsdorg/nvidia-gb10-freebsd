@@ -1961,6 +1961,7 @@ build_stamp() {
 # start hiding a failure behind a skip.
 test_skips='abi_layout_test
 cuda_native_fatbin_test
+cuda_native_nvcc_test
 cuda_native_toolchain_test
 gpu_access_racct_test
 nvidia_console_stack_test

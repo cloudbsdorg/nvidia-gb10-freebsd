@@ -2,12 +2,12 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native_host_math.h> - cuda-native SDK (Track #2380).  Host-side
+ * <cuda_native_host_math.h> - cuda-native SDK.  Host-side
  * declarations of the CUDA Math API functions that the C library lacks.
  * clang's CUDA runtime wrapper defines host overloads (rsqrt, rcbrt, sinpi,
  * cospi, sincospi, erfcinv, normcdfinv, normcdf, erfcx) that call them; the
  * device versions come from clang's __clang_cuda_math.h.  The host
- * definitions arrive with libcudart (Track #2430).
+ * definitions arrive with libcudart.
  */
 #ifndef CUDA_NATIVE_HOST_MATH_H_
 #define CUDA_NATIVE_HOST_MATH_H_

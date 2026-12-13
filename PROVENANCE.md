@@ -151,6 +151,42 @@ The test checks this. It fails if any file under `lib/cuda-native` or `tests/cud
 the header, names NVIDIA Corporation, or carries another copyright line in any spelling. Two
 planted mutants prove that the check works.
 
+# Provenance: the static runtime, the driver seam and libcudadevrt (Track #2433, S3)
+
+Applies to `lib/libcudart/cudart_driver.h`, `cudart_driver_seam.c`, `cudart_trace.c` and the
+Makefile of `lib/libcudart/`, `lib/cuda-native/fatbin/cnfatbin_sha256.c`, `lib/cuda-native/libcudadevrt/`,
+`lib/cuda-native/mklibs.sh`, `lib/cuda-native/man/libcudadevrt.3`, the library steps of
+`lib/cuda-native/mksdk.sh`, `tests/libcudart/static_main.c`, `tests/libcudart/devrt_test.c` and the
+tests that changed with them. The link-only runtime stub (`lib/cuda-native/libcudart-stub/`,
+`libcudart-stub(3)`) is removed.
+
+## Consulted (read)
+
+- `man dlopen`, `dlsym`, `dlerror` and `issetugid` of the base system (BSD): the loader calls of the
+  seam and the set-id rule.
+- FIPS 180-4 (Secure Hash Standard), the SHA-256 section: the message schedule, the round function,
+  the initial hash values, the round constants and the padding of `cnfatbin_sha256.c`. The test
+  compares the digest with the base `sha256(1)` for lengths around the block and padding boundaries.
+- The public CUDA Runtime API reference and the CUDA C++ Programming Guide, for the names the link line
+  of a CUDA program carries (`-lcudart_static`, `-lcudadevrt`, `-lcudart`, `-lrt`, `-lpthread`,
+  `-ldl`) and for what the device runtime is for (cooperative launch and its grid barrier,
+  programmatic dependent launch). No function body of any runtime was read.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.4 and 2.5 (ours).
+- The CMake modules of the installed CMake (BSD-3-Clause), through the behaviour of the ladder test
+  (`tests/cuda_native_nvcc_test.sh`): which libraries the identification link and a mixed C++ and CUDA
+  link name.
+- This repository's `lib/libcuda`, `lib/libcudart` and `lib/cuda-native` (BSD-2-Clause).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `libcudart`, no `libcudadevrt.a`, no libdevice, no
+cubin or fatbin format), no NVIDIA proprietary library, no `nvdriver` repository. No Linux, GPL or
+other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file.
+
 # Provenance: nvidia.ko architecture floor (Track #2457)
 
 Applies to `driver/core/archfloor/`, `patches/patch-zz-2457-arch-floor_*`, the preflight support
@@ -240,3 +276,67 @@ repository header (`Copyright (c) 2026 REVYTECH, Inc.`, `SPDX-License-Identifier
 BSD-2-Clause`). The patches to NVIDIA's files keep NVIDIA's notices: a patch is a diff, and the
 file it patches keeps its header. `tests/data/nvidia_seat_harness.c` and the fakes under
 `tests/seat_policy/` are ours.
+
+# Provenance: the SDK built by and for clang 21 (Track #2433, S1)
+
+Applies to `lib/cuda-native/tools/cuda-native-clang.sh`, `lib/cuda-native/fatbin/cn_clang.[ch]`,
+`lib/cuda-native/fatbin/cuda-native-clang.c`, `lib/cuda-native/libdevice/libdevice.cu`, the
+changes to `lib/cuda-native/mksdk.sh` and `tools/nvptxas.sh`, the headers `cuda_runtime.h`,
+`cuda_runtime_api.h`, `texture_fetch_functions.h` and `texture_indirect_functions.h`, the schemas
+`cuda-native-version-2` and `cuda-native-clang-1`, and `tests/cuda-native/probe_*.cu`.
+
+## Consulted (read)
+
+- The public CUDA Programming Guide, "Texture Object API": the names and signatures of
+  `tex1Dfetch`, `tex1D`, `tex2D` and `tex3D` on a `cudaTextureObject_t`.
+- The public CUDA Runtime API reference: `CUDART_VERSION`, and what `cuda_runtime.h` makes
+  available to device code (the standard limits).
+- The clang and LLVM resource headers of the installed compilers (Apache-2.0 with the LLVM
+  exception): `__clang_cuda_runtime_wrapper.h` and `__clang_cuda_texture_intrinsics.h`, for which
+  headers the wrapper includes by name and for the contract of `__nv_tex_surf_handler` (the
+  operation names `__tex1Dfetch_v2`, `__tex1D_v2`, `__tex2D_v2`, `__tex3D_v2`). The earlier
+  scratch of Track #2433 (`tmp/clang21-probe`) shows the two errors of clang 21 without our fixes.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.1 and 2.2 (ours).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `libdevice`, no cubin or fatbin format), no
+NVIDIA proprietary library, no `nvdriver` repository. No Linux, GPL or other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file. `version.json` of a
+built tree carries none, because JSON has no comments.
+
+# Provenance: nvcc, the compiler driver of the SDK (Track #2433, S2)
+
+Applies to `lib/cuda-native/nvcc/` (the C sources and the Makefile), `lib/cuda-native/man/nvcc.1`,
+`lib/cuda-native/schema/nvcc-version-2.schema.json`, `lib/cuda-native/sdk/include/cuda_native/runtime/templates.h`
+and the include of it in `cuda_runtime.h`, the nvcc steps of `lib/cuda-native/mksdk.sh`, `tests/cuda_native_nvcc_test.sh`,
+`tests/cuda-native/cmake-project/` and `tests/cuda-native/probe_runtime_templates.cu`.
+
+## Consulted (read)
+
+- The public NVCC manual (the command line reference): the names, the arity and the meaning of
+  the options, the phases, and the form of `--version`.
+- The public CUDA Runtime API reference ("C++ API Routines"): the names and the argument lists of
+  the typed forms (`cudaMalloc<T>`, `cudaLaunchKernel<T>`, `cudaOccupancyMaxPotentialBlockSize<T>`,
+  the symbol calls). The bodies are ours: each converts its argument and calls the C entry point.
+- The CMake modules of the installed CMake (BSD-3-Clause): `CMakeDetermineCUDACompiler.cmake`,
+  `Internal/CMakeNVCCParseImplicitInfo.cmake`, `Internal/CMakeCUDAFindToolkit.cmake`,
+  `Compiler/NVIDIA-DetermineCompiler.cmake`. They say which lines of `nvcc -v` and `nvcc --version`
+  are read and by which patterns; the test re-implements the patterns.
+- clang's own `--help` and driver documentation (Apache-2.0 with the LLVM exception) for the CUDA options
+  `--cuda-path`, `--cuda-gpu-arch`, `--cuda-include-ptx`, `--cuda-device-only`, `-Xarch_host`, `-Xcuda-ptxas`,
+  `-Xcuda-fatbinary`.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.2 and 2.3 (ours).
+- Our own `cn_clang.c` and `cuda-native-clang`, linked into nvcc.
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `nvcc`, no libdevice, no cubin or fatbin format), no NVIDIA
+proprietary library, no `nvdriver` repository. No Linux, GPL or other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file. The JSON schema carries none, because JSON has no comments.

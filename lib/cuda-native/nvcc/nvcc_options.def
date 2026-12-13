@@ -1,0 +1,95 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * nvcc_options.def - the option table of nvcc, one NVCC_ROW per option:
+ *
+ *	NVCC_ROW(name, alias, kind, arity, action, phase, text)
+ *
+ * nvcc_options.c defines NVCC_ROW and includes this file.  The table is data,
+ * so it is kept apart from the code that reads it.  The kinds, arities,
+ * actions and phases are the enumerators of nvcc.h without their prefix;
+ * text is the clang text of the row, or the reason and the way out of a
+ * refuse row.  nvcc(1) documents every row under its kind.
+ */
+
+/* ---- phase: what to build ---- */
+NVCC_ROW("-E", "--preprocess", PHASE, FLAG, PHASE, PREPROCESS, "-E")
+NVCC_ROW("-M", "--generate-dependencies", PHASE, FLAG, PHASE, DEPS, "-M")
+NVCC_ROW("-MM", "--generate-nonsystem-dependencies", PHASE, FLAG, PHASE, DEPS, "-MM")
+NVCC_ROW("-c", "--compile", PHASE, FLAG, PHASE, COMPILE, "-c")
+NVCC_ROW("-ptx", "--ptx", PHASE, FLAG, PHASE, PTX, "--cuda-device-only -S")
+NVCC_ROW("-cubin", "--cubin", PHASE, FLAG, PHASE, CUBIN, "--cuda-device-only -c")
+NVCC_ROW("-fatbin", "--fatbin", PHASE, FLAG, PHASE, FATBIN, "--cuda-device-only -c")
+NVCC_ROW("-link", "--link", PHASE, FLAG, PHASE, LINK, "")
+
+/* ---- pass: to clang unchanged ---- */
+NVCC_ROW("-D", "--define-macro", PASS, VALUE, CLANG, NONE, "-D%s")
+NVCC_ROW("-U", "--undefine-macro", PASS, VALUE, CLANG, NONE, "-U%s")
+NVCC_ROW("-I", "--include-path", PASS, VALUE, CLANG, NONE, "-I%s")
+NVCC_ROW("-isystem", NO_ALIAS, PASS, VALUE, CLANG, NONE, "-isystem %s")
+NVCC_ROW("-include", "--pre-include", PASS, VALUE, CLANG, NONE, "-include %s")
+NVCC_ROW("-O", NO_ALIAS, PASS, PREFIX, CLANG, NONE, NULL)
+NVCC_ROW("-g", "--debug", PASS, FLAG, CLANG, NONE, "-g")
+NVCC_ROW("-o", "--output-file", PASS, VALUE, OUTPUT, NONE, "-o %s")
+NVCC_ROW("-std", "--std", PASS, VALUE, CLANG, NONE, "-std=%s")
+NVCC_ROW("-l", "--library", PASS, VALUE, LINK, NONE, "-l%s")
+NVCC_ROW("-L", "--library-path", PASS, VALUE, LINK, NONE, "-L%s")
+NVCC_ROW("-shared", "--shared", PASS, FLAG, LINK, NONE, "-shared")
+NVCC_ROW("-m64", "--m64", PASS, FLAG, CLANG, NONE, "-m64")
+NVCC_ROW("-w", "--disable-warnings", PASS, FLAG, CLANG, NONE, "-w")
+NVCC_ROW("-MD", "--generate-dependencies-with-compile", PASS, FLAG, CLANG, NONE, "-MD")
+NVCC_ROW("-MMD", "--generate-nonsystem-dependencies-with-compile", PASS, FLAG, CLANG, NONE, "-MMD")
+NVCC_ROW("-MT", NO_ALIAS, PASS, VALUE, CLANG, NONE, "-MT %s")
+NVCC_ROW("-MF", NO_ALIAS, PASS, VALUE, CLANG, NONE, "-MF %s")
+NVCC_ROW("-W", NO_ALIAS, PASS, PREFIX, CLANG, NONE, NULL)
+NVCC_ROW("-f", NO_ALIAS, PASS, PREFIX, CLANG, NONE, NULL)
+
+/* ---- map: rewritten into clang's own options ---- */
+NVCC_ROW("-arch", "--gpu-architecture", MAP, VALUE, ARCH, NONE, "--cuda-gpu-arch=sm_NN")
+NVCC_ROW("-gencode", "--generate-code", MAP, VALUE, GENCODE, NONE, "--cuda-gpu-arch=sm_NN --cuda-include-ptx=sm_NN")
+NVCC_ROW("-code", "--gpu-code", MAP, VALUE, CODE, NONE, "--cuda-gpu-arch=sm_NN")
+NVCC_ROW("-x", "--x", MAP, VALUE, LANG, NONE, "-x cuda")
+NVCC_ROW("-lineinfo", "--generate-line-info", MAP, FLAG, CLANG, NONE, "-gline-tables-only")
+NVCC_ROW("-G", "--device-debug", MAP, FLAG, CLANG, NONE, "-g -O0")
+NVCC_ROW("--use_fast_math", "-use_fast_math", MAP, FLAG, CLANG, NONE, "-ffast-math -fcuda-flush-denormals-to-zero")
+NVCC_ROW("-maxrregcount", "--maxrregcount", MAP, VALUE, CLANG, NONE, "-Xcuda-ptxas -maxrregcount=%s")
+NVCC_ROW("--cudart", "-cudart", MAP, VALUE, CUDART, NONE, "-lcudart_static | -lcudart | none")
+NVCC_ROW("-v", "--verbose", MAP, FLAG, VERBOSE, NONE, "the verbose record, then each command")
+NVCC_ROW("--version", "-V", MAP, FLAG, VERSION, NONE, "the version text")
+NVCC_ROW("--json", NO_ALIAS, MAP, FLAG, JSON, NONE, "the version as JSON")
+NVCC_ROW("-h", "--help", MAP, FLAG, HELP, NONE, "this table")
+
+/* ---- host: wrapped for the host compile or the link ---- */
+NVCC_ROW("-Xcompiler", "--compiler-options", HOST, VALUE, HOST_LIST, NONE, "-Xarch_host")
+NVCC_ROW("-Xlinker", "--linker-options", HOST, VALUE, LINKER_LIST, NONE, "-Wl,")
+
+/* ---- ptxas and fatbin: forwarded to those tools ---- */
+NVCC_ROW("-Xptxas", "--ptxas-options", PTXAS, VALUE, PTXAS_LIST, NONE, "-Xcuda-ptxas")
+NVCC_ROW("-Xfatbin", NO_ALIAS, FATBIN, VALUE, FATBIN_LIST, NONE, "-Xcuda-fatbinary")
+
+/* ---- accept: no effect, clang's CUDA mode already does it ---- */
+NVCC_ROW("--expt-relaxed-constexpr", "-expt-relaxed-constexpr", ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("--expt-extended-lambda", "-expt-extended-lambda", ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("--extended-lambda", "-extended-lambda", ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("-Xcudafe", "--Xcudafe", ACCEPT, VALUE, NONE, NONE, NULL)
+NVCC_ROW("--diag-suppress", "-diag-suppress", ACCEPT, VALUE, NONE, NONE, NULL)
+NVCC_ROW("--diag-warn", "-diag-warn", ACCEPT, VALUE, NONE, NONE, NULL)
+NVCC_ROW("--diag-error", "-diag-error", ACCEPT, VALUE, NONE, NONE, NULL)
+NVCC_ROW("--threads", "-t", ACCEPT, VALUE, NONE, NONE, NULL)
+NVCC_ROW("-Wno-deprecated-gpu-targets", NO_ALIAS, ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("--compress-all", "-compress-all", ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("-ccbin", "--compiler-bindir", ACCEPT, VALUE, CCBIN, NONE, NULL)
+NVCC_ROW("-forward-unknown-to-host-compiler", "--forward-unknown-to-host-compiler", ACCEPT, FLAG, FORWARD, NONE, NULL)
+NVCC_ROW("-rdc=false", "--relocatable-device-code=false", ACCEPT, FLAG, RDC_FALSE, NONE, NULL)
+NVCC_ROW("--keep", "-keep", ACCEPT, FLAG, NONE, NONE, NULL)
+NVCC_ROW("--keep-dir", "-keep-dir", ACCEPT, VALUE, NONE, NONE, NULL)
+
+/* ---- refuse: exit 2 with the reason and the way out ---- */
+NVCC_ROW("-dc", "--device-c", REFUSE, FLAG, REFUSE, NONE, RDC_REFUSED)
+NVCC_ROW("-dlink", "--device-link", REFUSE, FLAG, REFUSE, NONE, RDC_REFUSED)
+NVCC_ROW("-dw", "--device-w", REFUSE, FLAG, REFUSE, NONE, RDC_REFUSED)
+NVCC_ROW("-dlto", "--dlink-time-opt", REFUSE, FLAG, REFUSE, NONE, RDC_REFUSED)
+NVCC_ROW("-rdc=true", "--relocatable-device-code=true", REFUSE, FLAG, REFUSE, NONE, RDC_REFUSED)
+NVCC_ROW("-lib", "--lib", REFUSE, FLAG, REFUSE, NONE, "a static library is not built by nvcc here; compile with -c and run ar(1)")
+NVCC_ROW("--run", "-run", REFUSE, FLAG, REFUSE, NONE, "running the program after the build is not supported; run the program yourself")

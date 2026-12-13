@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_runtime_api.h> - cuda-native SDK (Track #2380).  Runtime API
+ * <cuda_runtime_api.h> - cuda-native SDK.  Runtime API
  * declarations for the native runtime in lib/libcudart.
  * These are the entry points a CUDA program calls; the runtime answers
  * each one from the Driver API of libcuda.  A call the driver cannot
@@ -18,6 +18,12 @@
 #include "host_defines.h"
 #include "driver_types.h"
 #include "vector_types.h"
+
+/*
+ * The Runtime API level these headers implement: CUDA 13.0, the same level
+ * as CUDA_VERSION in cuda.h.  Consumers guard modern paths on it.
+ */
+#define CUDART_VERSION 13000
 
 #if defined(__cplusplus)
 extern "C" {

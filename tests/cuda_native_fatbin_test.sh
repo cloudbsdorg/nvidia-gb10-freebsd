@@ -95,6 +95,15 @@ fi
 
 # ---- the SDK -------------------------------------------------------------
 SDK=$W/sdk
+# The tree carries the libraries mklibs.sh builds, and mksdk.sh copies them.
+if ! sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1; then
+	echo "mklibs.sh failed:" >&2
+	sed -n 1,20p "$W/mklibs.log" >&2
+	printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
+	exit 99
+fi
+CUDA_NATIVE_LIBDIR=$W/libs
+export CUDA_NATIVE_LIBDIR
 if ! sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1; then
 	echo "mksdk.sh failed:" >&2
 	sed -n 1,20p "$W/mksdk.log" >&2

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:cuda-native-version/2",
+  "title": "cuda-native SDK version.json, schema 2",
+  "description": "The identity file of an SDK tree: the CUDA API level it implements, its own release, and the clang that built it. Every version is a string and its integer parts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cuda", "cuda_native", "compiler"],
+  "properties": {
+    "cuda": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "major", "minor", "patch"],
+      "properties": {
+        "name": { "const": "cuda-native" },
+        "version": { "type": "string" },
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "patch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cuda_native": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "major", "minor", "patch", "track"],
+      "properties": {
+        "version": { "type": "string" },
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "patch": { "type": "integer", "minimum": 0 },
+        "track": { "type": "string" }
+      }
+    },
+    "compiler": {
+      "type": "object",
+      "description": "The clang that built the tree: its nvptx64 data layout and the architectures it accepted are what the tools compare a later clang with.",
+      "additionalProperties": false,
+      "required": ["path", "version", "major", "minor", "patch", "nvptx_datalayout", "archs", "ptx_version"],
+      "properties": {
+        "path": { "type": "string" },
+        "version": { "type": "string" },
+        "major": { "type": "integer", "minimum": 21 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "patch": { "type": "integer", "minimum": 0 },
+        "nvptx_datalayout": { "type": "string" },
+        "archs": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["sm_120", "sm_120a", "sm_121", "sm_121a"] }
+        },
+        "ptx_version": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["string", "major", "minor"],
+          "properties": {
+            "string": { "type": "string" },
+            "major": { "type": "integer", "minimum": 0 },
+            "minor": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -14,6 +14,8 @@
 #include <cuda.h>
 #include <cuda_runtime_api.h>
 
+#include "cudart_driver.h"
+
 /* The number of devices the runtime keeps state for.  It is the limit the
  * driver registry holds, so the runtime never has more devices than the
  * driver exposes. */
@@ -108,6 +110,15 @@ int cudart_offload_scan(const void *data, size_t size,
 void cudart_test_set_ptx_limit(unsigned long limit);
 void cudart_test_reset_ptx_limit(void);
 #endif
+
+/* The trace of the registration and launch calls (cudart_trace.c); the
+ * variable that turns it on is documented in libcudart(3). */
+void cudart_trace_fatbin(unsigned members);
+void cudart_trace_refused(const char *reason);
+void cudart_trace_function(const char *event, const char *name,
+    int with_handle);
+void cudart_trace_handle(const char *event, const void *handle);
+void cudart_trace_launch(int status);
 
 /* The registration table of the clang registration contract. */
 const char *cudart_kernel_lookup(const void *host_stub);
