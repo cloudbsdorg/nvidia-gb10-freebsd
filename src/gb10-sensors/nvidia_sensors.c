@@ -176,6 +176,45 @@ nvs_read(const void *field, void *dst, size_t len)
 
 #define	NVS_READ(g, f, dst)	nvs_read(&(g)->sd->f, (dst), sizeof(*(dst)))
 
+/* NvTemp is signed 24.8 fixed-point Celsius; sysctl wants dK. */
+#define	NVS_DK(t)	((uint64_t)(((int64_t)(t) * 10) / 256 + 2732))
+
+/*
+ * T.Limit, as nvidia-smi -q -d TEMPERATURE shows it: how far the sensor that
+ * limits the GPU is below its slowdown point.  The control is in the thermal
+ * interface but not in the open SDK; the RM hands it to the GSP.  Layout
+ * traced from nvidia-smi on driver 620.85.02: the input is zero except word 2,
+ * which is 1; the output holds NvTemp values.  The RM checks the size, so a
+ * driver with a different layout fails the call and the sysctls go away.
+ */
+#define	NVS_CTRL_TLIMIT		0x2080852bU
+#define	NVS_TLIMIT_SIZE		3324
+#define	NVS_TLIMIT_MARGIN	0x10	/* degrees below the limit */
+#define	NVS_TLIMIT_SENSOR	0x300	/* the sensor it is measured on */
+
+static bool
+nvs_tlimit(struct nvs_gpu *g, u_int off, int32_t *t)
+{
+	uint32_t *p;
+	bool locked;
+	NvU32 st;
+
+	p = malloc(NVS_TLIMIT_SIZE, M_NVSENSORS, M_WAITOK | M_ZERO);
+	p[2] = 1;
+	/* Attach already holds the lock when it publishes the sysctls. */
+	locked = sx_xlocked(&nvs_sx);
+	if (!locked)
+		sx_xlock(&nvs_sx);
+	st = nvs_control(NVS_H_SUBDEV(g->index), NVS_CTRL_TLIMIT, p,
+	    NVS_TLIMIT_SIZE);
+	if (!locked)
+		sx_xunlock(&nvs_sx);
+	if (st == NV_OK)
+		memcpy(t, (uint8_t *)p + off, sizeof(*t));
+	free(p, M_NVSENSORS);
+	return (st == NV_OK);
+}
+
 enum nvs_field {
 	NVS_TEMP_FIRST,		/* + RUSD_TEMPERATURE_TYPE_* */
 	NVS_TEMP_LAST = NVS_TEMP_FIRST + RUSD_TEMPERATURE_TYPE_MAX - 1,
@@ -191,6 +230,7 @@ enum nvs_field {
 	NVS_FAN_FIRST,
 	NVS_FAN_LAST = NVS_FAN_FIRST + RUSD_FAN_COOLER_MAX_COOLERS - 1,
 	NVS_PMA_TOTAL, NVS_PMA_FREE,
+	NVS_TLIMIT, NVS_TLIMIT_TEMP,
 };
 
 /* The value of one field; false when the RM does not provide it. */
@@ -202,8 +242,7 @@ nvs_value(struct nvs_gpu *g, int f, uint64_t *v)
 
 		if (!NVS_READ(g, temperatures[f - NVS_TEMP_FIRST], &t))
 			return (false);
-		/* NvTemp is signed 24.8 fixed-point Celsius; sysctl wants dK. */
-		*v = (uint64_t)(((int64_t)t.temperature * 10) / 256 + 2732);
+		*v = NVS_DK(t.temperature);
 		return (true);
 	}
 	if (f >= NVS_PWR_INST_GPU && f <= NVS_PWR_INST_CPU) {
@@ -298,6 +337,15 @@ nvs_value(struct nvs_gpu *g, int f, uint64_t *v)
 		if (!NVS_READ(g, pmaMemoryInfo, &m))
 			return (false);
 		*v = f == NVS_PMA_TOTAL ? m.totalPmaMemory : m.freePmaMemory;
+		return (true);
+	}
+	if (f == NVS_TLIMIT || f == NVS_TLIMIT_TEMP) {
+		int32_t t;
+
+		if (!nvs_tlimit(g, f == NVS_TLIMIT ? NVS_TLIMIT_MARGIN :
+		    NVS_TLIMIT_SENSOR, &t))
+			return (false);
+		*v = NVS_DK(t);
 		return (true);
 	}
 	return (false);
@@ -520,6 +568,10 @@ nvs_sysctl_init(struct nvs_gpu *g)
 	    "4 software power cap, 8 hardware slowdown, 16 sync boost, "
 	    "32 software thermal, 64 hardware thermal, 128 power brake, "
 	    "256 display clock, 512 board limit, 1024 reliability" },
+	{ NVS_TLIMIT, "tlimit", "IK",
+	    "T.Limit: degrees below the slowdown point, negative when over" },
+	{ NVS_TLIMIT_TEMP, "temperature_tlimit", "IK",
+	    "Temperature of the sensor T.Limit is measured on" },
 	{ NVS_FAN_FIRST, "fan_rpm", "IU", "Fan 0 speed (RPM)" },
 	{ NVS_PMA_TOTAL, "memory_total", "QU",
 	    "GPU memory managed by the RM (bytes)" },
