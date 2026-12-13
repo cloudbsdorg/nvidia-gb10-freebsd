@@ -151,6 +151,42 @@ The test checks this. It fails if any file under `lib/cuda-native` or `tests/cud
 the header, names NVIDIA Corporation, or carries another copyright line in any spelling. Two
 planted mutants prove that the check works.
 
+# Provenance: the static runtime, the driver seam and libcudadevrt (Track #2433, S3)
+
+Applies to `lib/libcudart/cudart_driver.h`, `cudart_driver_seam.c`, `cudart_trace.c` and the
+Makefile of `lib/libcudart/`, `lib/cuda-native/fatbin/cnfatbin_sha256.c`, `lib/cuda-native/libcudadevrt/`,
+`lib/cuda-native/mklibs.sh`, `lib/cuda-native/man/libcudadevrt.3`, the library steps of
+`lib/cuda-native/mksdk.sh`, `tests/libcudart/static_main.c`, `tests/libcudart/devrt_test.c` and the
+tests that changed with them. The link-only runtime stub (`lib/cuda-native/libcudart-stub/`,
+`libcudart-stub(3)`) is removed.
+
+## Consulted (read)
+
+- `man dlopen`, `dlsym`, `dlerror` and `issetugid` of the base system (BSD): the loader calls of the
+  seam and the set-id rule.
+- FIPS 180-4 (Secure Hash Standard), the SHA-256 section: the message schedule, the round function,
+  the initial hash values, the round constants and the padding of `cnfatbin_sha256.c`. The test
+  compares the digest with the base `sha256(1)` for lengths around the block and padding boundaries.
+- The public CUDA Runtime API reference and the CUDA C++ Programming Guide, for the names the link line
+  of a CUDA program carries (`-lcudart_static`, `-lcudadevrt`, `-lcudart`, `-lrt`, `-lpthread`,
+  `-ldl`) and for what the device runtime is for (cooperative launch and its grid barrier,
+  programmatic dependent launch). No function body of any runtime was read.
+- The consultant report `tmp/2433-llama/CONSULT-SDK.md`, sections 2.4 and 2.5 (ours).
+- The CMake modules of the installed CMake (BSD-3-Clause), through the behaviour of the ladder test
+  (`tests/cuda_native_nvcc_test.sh`): which libraries the identification link and a mixed C++ and CUDA
+  link name.
+- This repository's `lib/libcuda`, `lib/libcudart` and `lib/cuda-native` (BSD-2-Clause).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `libcudart`, no `libcudadevrt.a`, no libdevice, no
+cubin or fatbin format), no NVIDIA proprietary library, no `nvdriver` repository. No Linux, GPL or
+other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file.
+
 # Provenance: nvidia.ko architecture floor (Track #2457)
 
 Applies to `driver/core/archfloor/`, `patches/patch-zz-2457-arch-floor_*`, the preflight support

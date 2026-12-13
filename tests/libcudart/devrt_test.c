@@ -51,8 +51,12 @@ main(void)
 	(void)snprintf(text, sizeof(text), "%d.%d.%d", major, minor, patch);
 	check(strcmp(cudaNativeDevrtVersionString(), text) == 0,
 	    "the version text is made of the three");
-	cudaNativeDevrtVersionParts(NULL, NULL, NULL);
-	check(1, "the version parts take no output at all");
+	/* An output that is NULL is skipped; the others are still filled. */
+	major = -1;
+	cudaNativeDevrtVersionParts(NULL, NULL, &major);
+	check(major == CUDA_NATIVE_DEVRT_VERSION_PATCH,
+	    "the version parts skip an output that is NULL and fill the rest");
+	cudaNativeDevrtVersionParts(&major, &minor, &patch);
 	check(cudaNativeDevrtBarrierBytes() == EXPECT_BARRIER_BYTES &&
 	    cudaNativeDevrtBarrierBytes() == CUDA_NATIVE_DEVRT_BARRIER_BYTES,
 	    "the barrier word is one 64-bit word");

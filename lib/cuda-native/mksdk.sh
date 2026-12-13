@@ -3,13 +3,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # mksdk.sh - assemble the cuda-native SDK tree (Track #2380), the directory
-# clang takes as --cuda-path: include/, bin/ptxas and fatbinary, lib64's stub
-# libcudart, bin/nvcc, lib64/stubs, tool/runtime schemas,
-# nvvm/libdevice/libdevice.10.bc, and version.json
-# (our identity, generated from include/cuda.h; clang ignores it).
-# See cuda-native-toolchain(7).
+# clang takes as --cuda-path: include/, bin/ptxas and fatbinary, bin/nvcc,
+# lib64 with the runtime (libcudart.so.13 and libcudart_static.a), the
+# device runtime archive libcudadevrt.a and the driver library libcuda.so.1,
+# lib64/stubs, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and
+# version.json (our identity, generated from include/cuda.h; clang ignores
+# it).  See cuda-native-toolchain(7).
 #
-#   sh lib/cuda-native/mksdk.sh OUTDIR
+#   CUDA_NATIVE_LIBDIR=LIBDIR sh lib/cuda-native/mksdk.sh OUTDIR
+#
+# LIBDIR is the directory mklibs.sh built: libcuda, libcudart and
+# libcudadevrt are built before the tree, and the tree copies them.
 #
 # OUTDIR must not exist, or be an empty directory, and must not be a
 # symbolic link.  The compiler is the clang the SDK finds (tools/
@@ -41,7 +45,8 @@ LIBDEVICE_ARCH=sm_50
 
 # Time: O(1).  Space: O(1).
 usage() {
-	echo "usage: sh $0 OUTDIR    (env CUDA_NATIVE_CLANG names a clang++ with the NVPTX target)"
+	echo "usage: CUDA_NATIVE_LIBDIR=LIBDIR sh $0 OUTDIR"
+	echo "       (LIBDIR is what mklibs.sh built; env CUDA_NATIVE_CLANG names a clang++ with the NVPTX target)"
 	echo "       sh $0 --check-clang"
 }
 die2() {
@@ -97,6 +102,18 @@ esac
 [ "$CN_CLANG_MAJOR" -eq "$CN_CLANG_MIN" ] ||
     echo "mksdk: notice: $CLANG is clang $CN_CLANG_MAJOR; the SDK is written for clang $CN_CLANG_MIN and accepts a later major" >&2
 
+# The libraries the tree carries are built before it: libcuda, libcudart and
+# libcudadevrt.  A missing one is refused before anything is created.
+LIBDIR=${CUDA_NATIVE_LIBDIR:-}
+[ -n "$LIBDIR" ] ||
+    die2 "CUDA_NATIVE_LIBDIR is not set; build the libraries with sh $HERE/mklibs.sh LIBDIR and set it to LIBDIR"
+# Time: O(number of libraries).  Space: O(1).
+for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a \
+    cuda_native_devrt.h; do
+	[ -f "$LIBDIR/$lib" ] ||
+	    die2 "$LIBDIR/$lib is missing; build the libraries with sh $HERE/mklibs.sh LIBDIR"
+done
+
 # The sources of the tools: the list the fatbin Makefile holds, read by
 # the helper, so that the tree and the tools agree on what they are made
 # of.
@@ -109,7 +126,7 @@ for src in sdk/include/cuda.h libdevice/libdevice.cu tools/nvptxas.sh \
     fatbin/cn_clang.h fatbin/cnfatbin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
     fatbin/nvfatbin_args.h fatbin/cuda-objdump-elf.h \
-    nvcc/nvcc.h nvcc/nvcc_options.def libcudart-stub/cudart_stub.c $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS; do
+    nvcc/nvcc.h nvcc/nvcc_options.def libcudadevrt/cuda_native_devrt.h $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
 		exit 1
@@ -155,6 +172,10 @@ trap 'exit 143' TERM
 
 mkdir "$NEW/bin" "$NEW/lib64" "$NEW/nvvm" "$NEW/nvvm/libdevice" || exit 1
 mkdir -p "$NEW/share/cuda-native/schema" || exit 1
+# The questions libcudadevrt.a answers: a header of the device runtime, not of
+# the SDK clang includes, so it sits beside the schemas.
+mkdir "$NEW/share/cuda-native/include" || exit 1
+cp "$LIBDIR/cuda_native_devrt.h" "$NEW/share/cuda-native/include/cuda_native_devrt.h" || exit 1
 cp -R "$HERE/sdk/include" "$NEW/include" || exit 1
 # Time: O(number of tools).  Space: O(1).
 for tool in nvptxas; do
@@ -292,13 +313,17 @@ printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major
 "$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
     --cuda-device-only -emit-llvm -c -O3 -nocudalib -Wno-unknown-cuda-version \
     -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$HERE/libdevice/libdevice.cu" || exit 1
-"$CLANG" -x c -std=c11 -O2 -fPIC -Wall -Wextra -Werror -shared \
-    -fuse-ld=lld -Wl,-soname,libcudart.so.13 -o "$NEW/lib64/libcudart.so.13" \
-    "$HERE/libcudart-stub/cudart_stub.c" "$HERE"/fatbin/cnfatbin*.c -lmd || exit 1
+# The libraries: the runtime (shared and static), the device runtime
+# archive and the driver the runtime opens.  nvcc's link line names
+# lib64/stubs, so that -lcuda links without a driver on the build host; the
+# link resolves to the driver library installed beside it.
+# Time: O(bytes of the libraries).  Space: O(1).
+for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a; do
+	cp "$LIBDIR/$lib" "$NEW/lib64/$lib" || exit 1
+done
+chmod 755 "$NEW/lib64/libcuda.so.1" "$NEW/lib64/libcudart.so.13" || exit 1
 ln -s libcudart.so.13 "$NEW/lib64/libcudart.so" || exit 1
-# nvcc's link line names lib64/stubs, so that -lcuda links without a driver
-# on the build host; the package installs lib64/libcuda.so.1 beside it (the
-# link dangles until then, which is what a stub directory means).
+ln -s libcuda.so.1 "$NEW/lib64/libcuda.so" || exit 1
 mkdir "$NEW/lib64/stubs" || exit 1
 ln -s ../libcuda.so.1 "$NEW/lib64/stubs/libcuda.so" || exit 1
 

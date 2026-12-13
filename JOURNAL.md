@@ -1665,3 +1665,17 @@ Resume: read bottom-up; baselines are in tmp/base (toolchain 297 ok / 1 FAIL, fa
 - CMake with vendor Clang compiles its probe for sm_75 and sm_52, which our ptxas stub refuses (S4, not this brief), so the identification stays unknown there; the toolkit find (nvcc -v __cmake_determine_cuda, nvcc --version V13.0.0) passes.
 - Clang 23 deduces `T *func` for a kernel but not `const T *func`: the launch templates take `T *`.
 - The link is two steps (a clang -c per source into a scratch dir, then one clang link) so that the host link line is a real command of its own, as CMake reads it.
+
+# JOURNAL - #2433 S3, the static runtime, the driver seam, libcudadevrt (agent/2433-sdk-cudart, base 98720fb on the S2 tip 7ca00fe)
+
+Resume: read bottom-up; baselines are in tmp/base (libcudart 89 ok, toolchain 297 ok / 1 FAIL, nvcc 362 ok, fatbin 121 ok), scratch in tmp/w.
+
+- Baseline at 7ca00fe: libcudart_test 89 ok; cuda_native_toolchain_test 297 ok, 1 FAIL (README native CUDA status text, pre-existing); cuda_native_nvcc_test 362 ok; cuda_native_fatbin_test 121 ok. All with CUDA_NATIVE_CLANG=/usr/local/llvm23/bin/clang++ (the base clang has no NVPTX until #2798).
+- The seam: cudart_driver.h holds one X-macro list of the 21 driver functions the runtime calls; the struct, the macros that route every `cu*` call through the table and the dlsym fill all come from it. The three `cudaNative*` questions (failure reason, provider in use, provider hint) are optional slots. A build with CUDART_DRIVER_DIRECT fills the table from the functions the program links itself: the tests that put libcuda and the runtime sources in one program use it, the library never does.
+- The name is libcudart.so.13 (default of the brief; Q3 recommendation (a)). bsd.lib.mk builds libcudart_pic.a for INSTALL_PIC_ARCHIVE; the Makefile copies it to libcudart_static.a, so the archive and the shared library are the same objects.
+- The archive may not need -lmd: the container's SHA-256 is now cnfatbin_sha256.c (FIPS 180-4), checked against sha256(1) for lengths around the padding boundary. The runtime needs libc and libthr only. -mno-outline-atomics on aarch64 so no helper of the compiler runtime is needed on a link line without one.
+- The runtime has `$ORIGIN` as RUNPATH, so lib64 of the SDK finds its libcuda.so.1; a program linked with the static archive uses the loader's path or CUDA_NATIVE_DRIVER_LIBRARY.
+- mklibs.sh (new) builds libcuda, libcudart, libcudadevrt into one directory; mksdk.sh takes CUDA_NATIVE_LIBDIR and copies them. mksdk.sh refuses before creating anything when the variable or a library is missing.
+- libcudadevrt lists three entries (grid sync, two griddepcontrol wrappers) with `provided` = 0: libdevice.10.bc does not define them yet, and the archive says so instead of claiming them.
+- The launch trace (CUDA_NATIVE_STUB_TRACE, schema cuda-native-stub-trace-1) moved into the runtime (cudart_trace.c); the launch status is any integer now.
+- CMake ladder: the static link passes and runs on the fake provider; the mixed C++ and CUDA link with CMAKE_CUDA_RUNTIME_LIBRARY=Shared gets `-L<sdk>/lib64 -lcudadevrt -lcudart` (the -L is there) and needs LD_LIBRARY_PATH at run time, as a toolkit's lib64 does.

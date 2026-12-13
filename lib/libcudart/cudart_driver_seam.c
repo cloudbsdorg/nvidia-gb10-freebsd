@@ -121,8 +121,12 @@ cudart_driver_load(char *reason, size_t size)
 	if (missing != NULL) {
 		(void)snprintf(reason, size,
 		    "%s lacks %s; it is not a CUDA driver library of this SDK; "
-		    "name a %s in %s or unset it", name, missing,
-		    CUDART_DRIVER_LIBRARY_DEFAULT, CUDART_DRIVER_LIBRARY_VARIABLE);
+		    "%s", name, missing, from_variable ?
+		    "point " CUDART_DRIVER_LIBRARY_VARIABLE " at the SDK's "
+		    CUDART_DRIVER_LIBRARY_DEFAULT " or unset it" :
+		    "put the SDK's " CUDART_DRIVER_LIBRARY_DEFAULT " first in "
+		    "the loader path or set " CUDART_DRIVER_LIBRARY_VARIABLE
+		    " to its path");
 		(void)dlclose(handle);
 		return (-1);
 	}

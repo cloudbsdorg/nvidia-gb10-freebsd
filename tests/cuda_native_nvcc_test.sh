@@ -21,9 +21,9 @@
 #   validates against nvcc-version-1;
 # - the cuda_runtime.h templates compile with the real clang;
 # - the CMake ladder on tests/cuda-native/cmake-project: nvcc as
-#   CMAKE_CUDA_COMPILER identifies as NVIDIA 13.0 and then meets the next
-#   wall (the two archives of S3), and clang++ with CUDAToolkit_ROOT finds
-#   the toolkit.
+#   CMAKE_CUDA_COMPILER identifies as NVIDIA 13.0, configures, builds with
+#   the static and with the shared runtime and runs on the fake provider,
+#   and clang++ with CUDAToolkit_ROOT finds the toolkit.
 #
 # Every check prints "ok", "FAIL" or "skip".  Exit status: the number of
 # failures (at most 76), 77 when no clang 21 with NVPTX is found and every
@@ -100,6 +100,14 @@ expect_rc "PROVENANCE.md has an entry for lib/cuda-native/nvcc" $? 0
 
 # ---- the SDK tree ----------------------------------------------------------
 SDK=$W/sdk
+# The libraries the tree carries are built first (mklibs.sh) and copied by
+# mksdk.sh: the runtime, its static archive and the device runtime archive.
+sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1
+rc=$?
+expect_rc "mklibs.sh builds libcuda, libcudart, libcudart_static.a and libcudadevrt.a" $rc 0
+[ $rc -eq 0 ] || { sed -n 1,10p "$W/mklibs.log"; finish; }
+CUDA_NATIVE_LIBDIR=$W/libs
+export CUDA_NATIVE_LIBDIR
 sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
 rc=$?
 if [ $rc -ne 0 ]; then
@@ -690,33 +698,41 @@ PROJ=$K/cmake-project
 cmake -S "$PROJ" -B "$W/cmake-nvcc" -DCMAKE_CUDA_COMPILER="$SDK/bin/nvcc" \
     -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-nvcc.log" 2>&1
 crc=$?
-if [ -f "$SDK/lib64/libcudadevrt.a" ] && [ -f "$SDK/lib64/libcudart_static.a" ]; then
-	# S3 installed the archives: the whole ladder must pass.
-	grep -q 'The CUDA compiler identification is NVIDIA 13\.0\.' "$W/cmake-nvcc.log"
-	expect_rc "CMake with CMAKE_CUDA_COMPILER=<sdk>/bin/nvcc: The CUDA compiler identification is NVIDIA 13.0.x" $? 0
-	expect_rc "CMake with nvcc: configuring passes, the ABI link included" $crc 0
-else
-	# Until S3 installs libcudadevrt.a and libcudart_static.a the link of the
-	# identification program is the wall, and it names exactly those two.
-	[ $crc -ne 0 ] && [ "$(grep -c 'ld.lld: error' "$W/cmake-nvcc.log")" -eq 2 ] &&
-	    grep -q 'ld.lld: error: unable to find library -lcudadevrt' "$W/cmake-nvcc.log" &&
-	    grep -q 'ld.lld: error: unable to find library -lcudart_static' "$W/cmake-nvcc.log"
-	expect_rc "CMake with nvcc: the next wall is exactly the two missing archives (S3)" $? 0
-	# With two placeholder archives the same project is identified: this is
-	# the part of the ladder nvcc owns.
-	cp -R "$SDK" "$W/sdk-ar"
-	printf 'int cn_placeholder_archive_member;\n' >"$W/ar.c"
-	cc -c "$W/ar.c" -o "$W/ar.o" &&
-	    ar rc "$W/sdk-ar/lib64/libcudadevrt.a" "$W/ar.o" &&
-	    ar rc "$W/sdk-ar/lib64/libcudart_static.a" "$W/ar.o"
-	expect_rc "placeholder archives for the identification step" $? 0
-	cmake -S "$PROJ" -B "$W/cmake-ar" -DCMAKE_CUDA_COMPILER="$W/sdk-ar/bin/nvcc" \
-	    -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-ar.log" 2>&1
-	grep -q 'The CUDA compiler identification is NVIDIA 13\.0\.' "$W/cmake-ar.log"
-	expect_rc "CMake with nvcc and the archives present: The CUDA compiler identification is NVIDIA 13.0.x" $? 0
-	grep -q 'Configuring done' "$W/cmake-ar.log"
-	expect_rc "CMake with nvcc and the archives present: configuring is done" $? 0
-fi
+# The archives are in the tree, so the whole ladder passes: identification,
+# the ABI link, configuring, building and running the project on the fake
+# provider.
+[ -f "$SDK/lib64/libcudadevrt.a" ] && [ -f "$SDK/lib64/libcudart_static.a" ]
+expect_rc "the SDK tree carries libcudadevrt.a and libcudart_static.a" $? 0
+grep -q 'The CUDA compiler identification is NVIDIA 13\.0\.' "$W/cmake-nvcc.log"
+expect_rc "CMake with CMAKE_CUDA_COMPILER=<sdk>/bin/nvcc: The CUDA compiler identification is NVIDIA 13.0.x" $? 0
+expect_rc "CMake with nvcc: configuring passes, the ABI link included" $crc 0
+! grep -q 'ld.lld: error\|unable to find library' "$W/cmake-nvcc.log"
+expect_rc "CMake with nvcc: the ABI link names no missing library" $? 0
+cmake --build "$W/cmake-nvcc" >"$W/cmake-nvcc-build.log" 2>&1
+expect_rc "CMake with nvcc: the project builds with -lcudadevrt -lcudart_static -lrt -lpthread -ldl" $? 0
+[ -x "$W/cmake-nvcc/cn_cmake_project" ] &&
+    CUDA_NATIVE_BACKEND=fake "$W/cmake-nvcc/cn_cmake_project" >"$W/cmake-nvcc-run.out" 2>&1
+expect_rc "CMake with nvcc: the project runs the runtime on the fake provider" $? 0
+readelf -d "$W/cmake-nvcc/cn_cmake_project" 2>/dev/null | grep NEEDED | grep -qE 'libcuda|libcudart'
+expect_rc "CMake with nvcc: the static project needs neither libcuda nor libcudart" $? 1
+# A mixed C++ and CUDA link with the shared runtime gets -lcudadevrt -lcudart
+# and finds the SDK libraries without a path of its own on the link line.
+cmake -S "$PROJ" -B "$W/cmake-shared" -DCMAKE_CUDA_COMPILER="$SDK/bin/nvcc" \
+    -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_RUNTIME_LIBRARY=Shared \
+    >"$W/cmake-shared.log" 2>&1
+expect_rc "CMake with nvcc and the shared runtime: configuring passes" $? 0
+cmake --build "$W/cmake-shared" >"$W/cmake-shared-build.log" 2>&1
+expect_rc "CMake with nvcc and the shared runtime: the mixed C++ and CUDA project builds" $? 0
+grep -q -- "-L$SDK/lib64 " "$W/cmake-shared/CMakeFiles/cn_cmake_project.dir/link.txt" &&
+    grep -q -- '-lcudadevrt -lcudart$' "$W/cmake-shared/CMakeFiles/cn_cmake_project.dir/link.txt"
+expect_rc "CMake with nvcc and the shared runtime: the mixed link line is -L<sdk>/lib64 -lcudadevrt -lcudart" $? 0
+# The runtime is found through the loader's path, as a toolkit's lib64 is;
+# libcuda.so.1 is found beside the runtime ($ORIGIN) with no path of its own.
+[ -x "$W/cmake-shared/cn_cmake_project" ] &&
+    LD_LIBRARY_PATH="$SDK/lib64" CUDA_NATIVE_BACKEND=fake "$W/cmake-shared/cn_cmake_project" >"$W/cmake-shared-run.out" 2>&1
+expect_rc "CMake with nvcc and the shared runtime: the project runs on the fake provider" $? 0
+readelf -d "$W/cmake-shared/cn_cmake_project" 2>/dev/null | grep NEEDED | grep -q 'libcudart.so.13'
+expect_rc "CMake with nvcc and the shared runtime: the program needs libcudart.so.13" $? 0
 # Vendor Clang: CMake finds nvcc through CUDAToolkit_ROOT and reads the SDK
 # from "nvcc -v __cmake_determine_cuda".  The identification of the compiler
 # itself then compiles for sm_75 and sm_52, which the SDK's ptxas does not

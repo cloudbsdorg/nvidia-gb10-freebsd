@@ -196,7 +196,7 @@ rc=$?
 [ $rc -eq 0 ] && [ ! -s "$W/mandoc.out" ]
 expect_rc "cuda-native-toolchain.7 is mandoc -T lint -W warning clean" $? 0
 [ -s "$W/mandoc.out" ] && sed -n 1,10p "$W/mandoc.out"
-python3 -I - "$CN/man/libcudart-stub.3" <<'PY'
+python3 -I - "$SRC/lib/libcudart/man/libcudart.3" <<'PY'
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
     text = f.read()
@@ -207,7 +207,7 @@ positions = [paragraph.find(word) for word in words]
 assert all(pos >= 0 for pos in positions)
 assert positions == sorted(positions) and len(set(positions)) == len(positions)
 PY
-expect_rc "libcudart-stub.3 documents push, device stub, pop, then launch" $? 0
+expect_rc "libcudart.3 documents push, device stub, pop, then launch" $? 0
 python3 -I - "$MAN" <<'PY'
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -306,7 +306,36 @@ LLVM=${CXX%/bin/clang++}
 expect_rc "the chosen clang++ ($CXX) has its clang beside it" $? 0
 export LLVM
 
-# ---- mksdk.sh ------------------------------------------------------------
+# ---- mklibs.sh and mksdk.sh ------------------------------------------------
+# The libraries the tree carries are built first; mksdk.sh copies them.
+sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1
+rc=$?
+expect_rc "mklibs.sh builds libcuda, libcudart, libcudart_static.a and libcudadevrt.a" $rc 0
+if [ $rc -ne 0 ]; then
+	sed -n 1,20p "$W/mklibs.log"
+	finish
+fi
+sh "$CN/mklibs.sh" "$W/libs" >/dev/null 2>&1
+expect_rc "mklibs.sh refuses a non-empty output directory" $? 2
+sh "$CN/mklibs.sh" >/dev/null 2>&1
+expect_rc "mklibs.sh refuses a missing argument" $? 2
+mkdir "$W/libs-nolink-target" && ln -s libs-nolink-target "$W/libs-link"
+sh "$CN/mklibs.sh" "$W/libs-link" >/dev/null 2>&1
+expect_rc "mklibs.sh refuses a symbolic link" $? 2
+# Negative: the tree is not built without the libraries it carries.
+env -u CUDA_NATIVE_LIBDIR sh "$CN/mksdk.sh" "$W/sdk-nolibs" >/dev/null 2>"$W/nolibs.err"
+rc=$?
+[ $rc -eq 2 ] && grep -q 'CUDA_NATIVE_LIBDIR is not set' "$W/nolibs.err" &&
+    grep -q 'mklibs.sh' "$W/nolibs.err" && [ ! -e "$W/sdk-nolibs" ]
+expect_rc "mksdk.sh without CUDA_NATIVE_LIBDIR refuses, names mklibs.sh and builds nothing" $? 0
+mkdir "$W/libs-partial"
+cp "$W/libs/libcuda.so.1" "$W/libs/libcudart.so.13" "$W/libs-partial/"
+CUDA_NATIVE_LIBDIR=$W/libs-partial sh "$CN/mksdk.sh" "$W/sdk-partial" >/dev/null 2>"$W/partial.err"
+rc=$?
+[ $rc -eq 2 ] && grep -q 'libcudart_static.a is missing' "$W/partial.err" && [ ! -e "$W/sdk-partial" ]
+expect_rc "mksdk.sh with an incomplete library directory names the missing library and builds nothing" $? 0
+CUDA_NATIVE_LIBDIR=$W/libs
+export CUDA_NATIVE_LIBDIR
 SDK=$W/sdk
 sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
 rc=$?
@@ -1661,37 +1690,37 @@ rc=$?
 expect_rc "fatbinary fails a missing image read without leaving output" $? 0
 
 # Link through the unversioned symlink, run the host program, and inspect the
-# runtime's exports.  The program itself fails if a launch ever claims success.
+# runtime's exports.  The program runs the vector add through the real
+# runtime on the fake provider and fails unless both launches succeed.
 : >"$W/link.trace"
 PATH="$SDK/bin:$PATH" CUDA_NATIVE_TRACE="$W/link.trace" \
     "$CXX" -O2 -Werror -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
+    --cuda-include-ptx=sm_120 \
     "$K/launch_main.cu" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
     -fuse-ld=lld -o "$W/launch_main" >"$W/link.log" 2>&1
 expect_rc "launch_main: full CUDA compile and link against libcudart" $? 0
-"$W/launch_main" >"$W/launch.out" 2>"$W/launch.err"
+CUDA_NATIVE_BACKEND=fake "$W/launch_main" >"$W/launch.out" 2>"$W/launch.err"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/launch.out" && [ ! -s "$W/launch.err" ]
-expect_rc "the linked program runs and every launch reports cudaErrorNotSupported (801)" $? 0
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/launch.out" && grep -qx 'chevron=0' "$W/launch.out" &&
+    grep -qx 'roundtrip=1' "$W/launch.out" && [ ! -s "$W/launch.err" ]
+expect_rc "the linked program runs the vector add through the real runtime and every launch reports success (0)" $? 0
 # The same options as the manual's full-link SYNOPSIS, with its placeholders
 # replaced by this test's SDK, source and output.
 "$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
+    --cuda-include-ptx=sm_120 \
     "$K/launch_main.cu" -L"$SDK/lib64" -lcudart -Wl,-rpath,"$SDK/lib64" \
     -o "$W/synopsis-main" >"$W/synopsis-link.log" 2>&1 &&
-    "$W/synopsis-main" >"$W/synopsis-run.out" 2>"$W/synopsis-run.err"
+    CUDA_NATIVE_BACKEND=fake "$W/synopsis-main" >"$W/synopsis-run.out" 2>"$W/synopsis-run.err"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/synopsis-run.out" && [ ! -s "$W/synopsis-run.err" ]
-expect_rc "a binary linked with the SYNOPSIS options starts and returns launch=801" $? 0
-python3 -I - "$CN/man/libcudart-stub.3" "$CN/man/cuda-native-toolchain.7" "$SRC/README.md" <<'PY'
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/synopsis-run.out" && [ ! -s "$W/synopsis-run.err" ]
+expect_rc "a binary linked with the SYNOPSIS options starts and returns launch=0" $? 0
+python3 -I - "$CN/man/cuda-native-toolchain.7" "$SRC/README.md" <<'PY'
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
-    runtime = f.read()
-with open(sys.argv[2], encoding="utf-8") as f:
     toolchain = f.read()
-with open(sys.argv[3], encoding="utf-8") as f:
+with open(sys.argv[2], encoding="utf-8") as f:
     readme = f.read()
-assert '-Wl,-rpath,"$PWD/obj/cuda-native/lib64"' in runtime
 assert '.Fl Wl,-rpath, Ns Qq $PWD/ Ns Ar outdir/lib64' in toolchain
-assert '-Wl,-rpath,obj/' not in runtime
 assert '.Fl Wl,-rpath, Ns Ar outdir/lib64' not in toolchain
 assert '-Wl,-rpath,obj/' not in readme
 PY
@@ -1704,9 +1733,11 @@ rows = [line for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitline
 assert len(rows) == 1, rows
 row = rows[0]
 assert "not started" not in row, row
-for text in ("in progress", "full compile and link work with stubs",
-             "`cudaErrorNotSupported` (801)", "no GPU execution yet"):
+for text in ("in progress", "libcudart_static.a", "libcudadevrt.a",
+             "runs no device code"):
     assert text in row, (text, row)
+for text in ("stub", "801", "link-only"):
+    assert text not in row, (text, row)
 assert "in progress (" not in row, row
 assert "Track" not in row, row
 PY
@@ -1716,9 +1747,10 @@ cp -R "$SDK" "$W/manual-example/obj/cuda-native"
 (
     cd "$W/manual-example" && "$CXX" -x cuda --cuda-path=obj/cuda-native \
         --cuda-gpu-arch=sm_120 "$K/launch_main.cu" -Lobj/cuda-native/lib64 \
-        -Wl,-rpath,"$PWD/obj/cuda-native/lib64" -lcudart -o manual-main
+        -Wl,-rpath,"$PWD/obj/cuda-native/lib64" -lcudart --cuda-include-ptx=sm_120 \
+        -o manual-main
 ) >"$W/manual-example-link.log" 2>&1 &&
-    (cd "$W/manual-example/elsewhere" && "$W/manual-example/manual-main") \
+    (cd "$W/manual-example/elsewhere" && CUDA_NATIVE_BACKEND=fake "$W/manual-example/manual-main") \
     >"$W/manual-example-run.out" 2>"$W/manual-example-run.err"
 rc=$?
 "$LLVM/bin/llvm-readelf" -d "$W/manual-example/manual-main" >"$W/manual-example.dynamic" 2>&1
@@ -1732,33 +1764,33 @@ for line in lines:
     assert path.startswith("/") or path.startswith("$ORIGIN"), path
 PY
 check_rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/manual-example-run.out" &&
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/manual-example-run.out" &&
     [ ! -s "$W/manual-example-run.err" ] && [ $check_rc -eq 0 ]
 expect_rc "the absolute-RUNPATH example links and runs from another directory" $? 0
-CUDA_NATIVE_STUB_TRACE=1 "$W/launch_main" >"$W/launch-trace.out" 2>"$W/launch-trace.jsonl"
+CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_STUB_TRACE=1 "$W/launch_main" >"$W/launch-trace.out" 2>"$W/launch-trace.jsonl"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/launch-trace.out" && [ -s "$W/launch-trace.jsonl" ]
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/launch-trace.out" && [ -s "$W/launch-trace.jsonl" ]
 expect_rc "CUDA_NATIVE_STUB_TRACE=1 keeps the launch result and writes runtime JSONL" $? 0
 python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
     "$SCHEMAS/cuda-native-stub-trace-1.schema.json" "$W/launch-trace.jsonl" \
     >"$W/launch-trace.schema" 2>&1
 expect_rc "every runtime trace line validates against cuda-native-stub-trace-1" $? 0
-CUDA_NATIVE_STUB_TRACE="$W/runtime-path.jsonl" "$W/launch_main" \
+CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_STUB_TRACE="$W/runtime-path.jsonl" "$W/launch_main" \
     >"$W/runtime-path.out" 2>"$W/runtime-path.err"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/runtime-path.out" &&
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/runtime-path.out" &&
     [ ! -s "$W/runtime-path.err" ] && [ -s "$W/runtime-path.jsonl" ]
 expect_rc "CUDA_NATIVE_STUB_TRACE accepts a path and leaves stderr clean" $? 0
 python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
     "$SCHEMAS/cuda-native-stub-trace-1.schema.json" "$W/runtime-path.jsonl" \
     >"$W/runtime-path.schema" 2>&1
 expect_rc "runtime JSONL written to a path validates against the trace schema" $? 0
-CUDA_NATIVE_STUB_TRACE="$W/no-such-trace-dir/trace.jsonl" "$W/launch_main" \
+CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_STUB_TRACE="$W/no-such-trace-dir/trace.jsonl" "$W/launch_main" \
     >"$W/unwritable-trace.out" 2>"$W/unwritable-trace.err"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'launch=801' "$W/unwritable-trace.out" &&
+[ $rc -eq 0 ] && grep -qx 'launch=0' "$W/unwritable-trace.out" &&
     [ "$(wc -l <"$W/unwritable-trace.err")" -eq 1 ] &&
-    grep -Fq 'libcudart-stub: cannot open trace file ' "$W/unwritable-trace.err" &&
+    grep -Fq 'libcudart: cannot open trace file ' "$W/unwritable-trace.err" &&
     grep -Fq 'tracing is disabled' "$W/unwritable-trace.err" &&
     grep -Fq 'CUDA_NATIVE_STUB_TRACE' "$W/unwritable-trace.err" &&
     grep -Fq 'writable path or unset it' "$W/unwritable-trace.err" &&
@@ -1776,7 +1808,7 @@ fake_issetugid(void)
 	return 1;
 }
 #define issetugid fake_issetugid
-#include "cudart_stub.c"
+#include "cudart_trace.c"
 int
 main(int argc, char **argv)
 {
@@ -1795,8 +1827,8 @@ main(int argc, char **argv)
 	return access(argv[1], F_OK) == -1 ? 0 : 1;
 }
 EOF
-"$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/libcudart-stub" \
-    "$W/trace_setid.c" "$CN"/fatbin/cnfatbin*.c -lmd \
+"$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$SRC/lib/libcudart" \
+    -I"$CN/sdk/include" "$W/trace_setid.c" \
     -o "$W/trace_setid" >"$W/trace-setid-build.log" 2>&1 &&
     "$W/trace_setid" "$W/setid-must-not-exist.jsonl" \
     >"$W/trace-setid.out" 2>"$W/trace-setid.err"
@@ -1806,6 +1838,8 @@ rc=$?
 expect_rc "an issetugid test hook suppresses CUDA_NATIVE_STUB_TRACE and creates no file" $? 0
 
 # Force only the registration calloc to fail; no resource exhaustion is needed.
+# The registration of the runtime is compiled into the program with its own
+# calloc; every other object of the runtime is the real one.
 cat >"$W/register_oom.c" <<'EOF'
 /* Copyright (c) 2026 REVYTECH, Inc. */
 /* SPDX-License-Identifier: BSD-2-Clause */
@@ -1819,14 +1853,14 @@ fake_calloc(size_t count, size_t size)
 	return NULL;
 }
 #define calloc fake_calloc
-#include "cudart_stub.c"
+#include "cudart_register.c"
 int
 main(void)
 {
 	static const char ptx[] = ".target sm_120\n";
 	struct cnfatbin_input input;
-	struct cuda_native_fatbin_wrapper wrapper = {
-		CUDA_NATIVE_FATBIN_WRAPPER_MAGIC, 1, NULL, NULL
+	struct cudart_fatbin_wrapper wrapper = {
+		CUDART_FATBIN_WRAPPER_MAGIC, 1, NULL, NULL
 	};
 	uint8_t *buffer = NULL;
 	size_t size = 0;
@@ -1839,20 +1873,26 @@ main(void)
 	if (cnfatbin_write(&input, 1, &buffer, &size) != CNFATBIN_OK)
 		return 1;
 	wrapper.data = buffer;
-#if defined(CNFATBIN_HAVE_MAPPING_HOOK)
 	if (cnfatbin_register_mapping(buffer, size) != 0)
 		return 1;
-#endif
 	return __cudaRegisterFatBinary(&wrapper) == NULL ? 0 : 1;
 }
 EOF
-"$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/libcudart-stub" \
-    "$W/register_oom.c" "$CN"/fatbin/cnfatbin*.c -lmd \
+OOM_SRCS=
+for _f in $(sh "$CN/sources.sh" runtime "$SRC"); do
+	case $_f in
+	*/cudart_register.c) ;;
+	*) OOM_SRCS="$OOM_SRCS $SRC/$_f" ;;
+	esac
+done
+"$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$SRC/lib/libcudart" \
+    -I"$CN/sdk/include" -I"$CN/fatbin" "$W/register_oom.c" \
+    $OOM_SRCS "$CN"/fatbin/cnfatbin*.c -lthr \
     -o "$W/register_oom" >"$W/register-oom-build.log" 2>&1 &&
     "$W/register_oom" >"$W/register-oom.out" 2>"$W/register-oom.err"
 rc=$?
 [ $rc -eq 0 ] && [ ! -s "$W/register-oom.out" ] &&
-    grep -Fqx 'libcudart-stub: cannot allocate a fatbin registration: host memory exhausted' \
+    grep -Fqx 'libcudart: host memory is exhausted; the fat binary was not registered' \
     "$W/register-oom.err" &&
     ! grep -Eq 'freeing|raising|rerunning|rebuild|--cuda-path' "$W/register-oom.err"
 expect_rc "a registration allocation failure states only host-memory exhaustion" $? 0
@@ -1865,16 +1905,18 @@ def events(name):
 registered = events("register_fatbin")
 functions = events("register_function")
 launches = events("launch")
-assert len(registered) == 1 and registered[0]["members"] == 1
+# launch_main is built with --cuda-include-ptx: the fat binary holds the
+# image of the architecture and its PTX.
+assert len(registered) == 1 and registered[0]["members"] == 2
 assert len(functions) == 1 and "vadd" in functions[0]["name"]
-assert len(launches) == 2 and all(r["status"] == 801 for r in launches)
+assert len(launches) == 2 and all(r["status"] == 0 for r in launches)
 assert len(events("register_fatbin_end")) == 1
 unregistered = events("unregister_function")
 assert len(unregistered) == 1 and "vadd" in unregistered[0]["name"]
 assert len(events("unregister_fatbin")) == 1
 assert len(records) == 7
 PY
-expect_rc "runtime trace records one one-member fatbin, vadd, end/unregister and two 801 launches" $? 0
+expect_rc "runtime trace records one two-member fatbin, vadd, end/unregister and two successful launches" $? 0
 "$LLVM/bin/llvm-readelf" -d "$W/launch_main" >"$W/launch.dynamic" 2>&1
 grep -q 'NEEDED.*libcudart.so.13' "$W/launch.dynamic"
 expect_rc "the executable needs libcudart.so.13" $? 0
@@ -1885,7 +1927,7 @@ for sym in cudaLaunchKernel __cudaPushCallConfiguration __cudaPopCallConfigurati
     __cudaRegisterFatBinary __cudaRegisterFatBinaryEnd __cudaUnregisterFatBinary \
     __cudaRegisterFunction __cudaRegisterVar __cudaRegisterManagedVar \
     __cudaRegisterSurface __cudaRegisterTexture; do
-	grep -Eq "[[:space:]]$sym$" "$W/cudart.nm" || rc=1
+	grep -Eq "[[:space:]]$sym(@@.*)?$" "$W/cudart.nm" || rc=1
 done
 expect_rc "libcudart exports every launch and registration symbol clang emits" $rc 0
 
@@ -1933,6 +1975,20 @@ expect_rc "IR pins push, generated device stub, pop, then cudaLaunchKernel" $? 0
 
 # A tiny host C program drives both rejected wrapper cases independently, so
 # each run must produce exactly one diagnostic and a NULL registration handle.
+# bad_fatbin_build LIBDIR OUT: the fixture, built with the sources of the
+# runtime and of the container of the tree LIBDIR (the lib/ of a checkout or a
+# mutant).  The program holds the runtime itself: the registration of a
+# mapping must reach the copy of the container reader the runtime uses.
+# Time: O(compile).  Space: O(1).
+bad_fatbin_build() {
+	_bf_srcs=
+	for _f in $(sh "$CN/sources.sh" runtime "$SRC"); do
+		_bf_srcs="$_bf_srcs $1/libcudart/${_f##*/}"
+	done
+	"$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$1/cuda-native/fatbin" \
+	    -I"$1/libcudart" -I"$1/cuda-native/sdk/include" "$W/bad_fatbin.c" \
+	    $_bf_srcs "$1"/cuda-native/fatbin/cnfatbin*.c -lthr -o "$2"
+}
 cat >"$W/bad_fatbin.c" <<'EOF'
 /* Copyright (c) 2026 REVYTECH, Inc. */
 /* SPDX-License-Identifier: BSD-2-Clause */
@@ -2250,33 +2306,32 @@ main(int argc, char **argv)
 	return handle == NULL ? 0 : 1;
 }
 EOF
-"$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/fatbin" \
-    "$W/bad_fatbin.c" \
-    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart -o "$W/bad_fatbin" \
-    >"$W/bad-fatbin-build.out" 2>&1
-expect_rc "the bad-fatbin refusal fixture links against libcudart-stub" $? 0
+bad_fatbin_build "$SRC/lib" "$W/bad_fatbin" >"$W/bad-fatbin-build.out" 2>&1
+expect_rc "the bad-fatbin refusal fixture builds with the sources of the runtime" $? 0
+[ $? -eq 0 ] || sed -n 1,10p "$W/bad-fatbin-build.out"
 # Time: O(number of bad wrapper cases).  Space: O(one diagnostic).
 for case_name in bad-magic bad-data bad-header bad-member null-data too-many-members oversized-header short-size lying-header page-header short-mapping unregistered; do
 	expected_reason=
 	case $case_name in
-	bad-data) expected_reason='invalid cuda-native fatbin data magic' ;;
+	bad-magic) expected_reason='the fat binary wrapper is not one of ours' ;;
+	null-data) expected_reason='the fat binary carries no data' ;;
+	bad-data) expected_reason='the fat binary data is not a container of this SDK' ;;
 	bad-header) expected_reason='unknown container version' ;;
 	bad-member) expected_reason='a member has an image kind other than PTX, cubin or none' ;;
 	too-many-members) expected_reason='too many entries in the container' ;;
-	oversized-header) expected_reason='cuda-native fatbin is larger than the limit' ;;
-	short-size) expected_reason='cuda-native fatbin is shorter than its header' ;;
-	lying-header) expected_reason='container size is larger than the input' ;;
-	page-header) expected_reason='container size is larger than the input' ;;
-	short-mapping) expected_reason='cuda-native fatbin is shorter than its header' ;;
-	unregistered) expected_reason='cuda-native fatbin data is not inside a loaded object' ;;
+	oversized-header) expected_reason='claims more bytes than its object holds' ;;
+	short-size) expected_reason='input is shorter than the container header' ;;
+	lying-header) expected_reason='claims more bytes than its object holds' ;;
+	page-header) expected_reason='claims more bytes than its object holds' ;;
+	short-mapping) expected_reason='the fat binary data is not a container of this SDK' ;;
+	unregistered) expected_reason='not in a loaded object' ;;
 	esac
 	(ulimit -c 0; "$W/bad_fatbin" "$case_name") >"$W/$case_name.out" 2>"$W/$case_name.err"
 	rc=$?
 	[ $rc -eq 0 ] && [ ! -s "$W/$case_name.out" ] &&
 	    [ "$(wc -l <"$W/$case_name.err")" -eq 1 ] &&
-	    grep -q '^libcudart-stub: ' "$W/$case_name.err" &&
-	    grep -q 'rebuild' "$W/$case_name.err" &&
-	    grep -Fq -- '--cuda-path=' "$W/$case_name.err"
+	    grep -q '^libcudart: ' "$W/$case_name.err" &&
+	    grep -q '; the fat binary was not registered$' "$W/$case_name.err"
 	check_rc=$?
 	if [ -n "$expected_reason" ] && ! grep -Fq "$expected_reason" "$W/$case_name.err"; then
 		check_rc=1
@@ -2292,19 +2347,15 @@ rc=$?
 [ $rc -eq 0 ] && [ ! -s "$W/guard-page.out" ] && [ ! -s "$W/guard-page.err" ]
 expect_rc "a valid fatbin ending at a guard page registers without an overread" $? 0
 
-# The bound is what keeps the stub from reading past the bytes the pointer
-# names.  A stub that takes the length in the header for a bound reads the
+# The bound is what keeps the runtime from reading past the bytes the pointer
+# names.  A runtime that takes the length in the header for a bound reads the
 # string table of the lying header out of the protected page and dies on the
-# signal; the stub with the bound refuses it and lives.  Without this the
-# guard-page case above would pass on a stub that reads out of bounds.
-cp -R "$CN" "$W/cn-unbounded"
+# signal; the runtime with the bound refuses it and lives.  Without this the
+# guard-page case above would pass on a runtime that reads out of bounds.
+cp -R "$SRC/lib" "$W/lib-unbounded"
 sed -i '' 's/bound = cnfatbin_bound(data);/bound = CNFATBIN_MAX_SIZE;/' \
-    "$W/cn-unbounded/libcudart-stub/cudart_stub.c"
-"$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$W/cn-unbounded/fatbin" \
-    -I"$W/cn-unbounded/libcudart-stub" "$W/bad_fatbin.c" \
-    "$W/cn-unbounded/libcudart-stub/cudart_stub.c" \
-    "$W/cn-unbounded"/fatbin/cnfatbin*.c -lmd \
-    -o "$W/bad_fatbin-unbounded" >"$W/unbounded-build.log" 2>&1
+    "$W/lib-unbounded/libcudart/cudart_container.c"
+bad_fatbin_build "$W/lib-unbounded" "$W/bad_fatbin-unbounded" >"$W/unbounded-build.log" 2>&1
 unbounded_build=$?
 unbounded_rc=99
 if [ $unbounded_build -eq 0 ]; then
@@ -2312,23 +2363,23 @@ if [ $unbounded_build -eq 0 ]; then
 	    >"$W/unbounded.out" 2>"$W/unbounded.err"
 	unbounded_rc=$?
 fi
-# The unbounded stub reads past the mapping and dies on the signal; it never
-# reaches the refusal.  A bound that is only advisory is not a bound.
+# The unbounded runtime reads past the mapping and dies on the signal; it
+# never reaches the refusal.  A bound that is only advisory is not a bound.
 [ $unbounded_build -eq 0 ] && [ $unbounded_rc -ge 128 ]
-expect_rc "mutant: a stub that trusts the header length reads out of bounds and dies" $? 0
+expect_rc "mutant: a runtime that trusts the header length reads out of bounds and dies" $? 0
 
-# The stub must find the bound in the loaded object that holds the pointer,
-# not in the container's own header.  A stub that reads the bound out of the
-# header accepts the lying header; the real one refuses it.
-grep -q 'bound = cnfatbin_bound(data);' "$CN/libcudart-stub/cudart_stub.c" &&
+# The runtime must find the bound in the loaded object that holds the
+# pointer, not in the container's own header.  A runtime that reads the bound
+# out of the header accepts the lying header; the real one refuses it.
+grep -q 'bound = cnfatbin_bound(data);' "$SRC/lib/libcudart/cudart_container.c" &&
     ! grep -q 'bound = cnfatbin_bound(data);' \
-        "$W/cn-unbounded/libcudart-stub/cudart_stub.c"
-expect_rc "the stub takes its bound from the object, not from the header" $? 0
+        "$W/lib-unbounded/libcudart/cudart_container.c"
+expect_rc "the runtime takes its bound from the object, not from the header" $? 0
 
 # A reader that accepts a container it must refuse must be caught.  Change the
 # reader's own limit check without changing its call site: the old default
 # branch accepts it, while the reader refuses it.
-cp -R "$CN" "$W/cn-extra-header-error"
+cp -R "$SRC/lib" "$W/lib-extra-header-error"
 awk '
 /if \(entries_count > CNFATBIN_MAX_ENTRIES\)/ {
 	print
@@ -2338,21 +2389,13 @@ awk '
 	next
 }
 { print }
-' "$W/cn-extra-header-error/fatbin/cnfatbin_reader.c" \
-    >"$W/cn-extra-header-error/cnfatbin_reader.c.new" &&
-    mv "$W/cn-extra-header-error/cnfatbin_reader.c.new" \
-    "$W/cn-extra-header-error/fatbin/cnfatbin_reader.c"
-sh "$W/cn-extra-header-error/mksdk.sh" "$W/sdk-extra-header-error" \
-    >"$W/extra-header-error-mksdk.log" 2>&1
+' "$W/lib-extra-header-error/cuda-native/fatbin/cnfatbin_reader.c" \
+    >"$W/lib-extra-header-error/cnfatbin_reader.c.new" &&
+    mv "$W/lib-extra-header-error/cnfatbin_reader.c.new" \
+    "$W/lib-extra-header-error/cuda-native/fatbin/cnfatbin_reader.c"
+bad_fatbin_build "$W/lib-extra-header-error" "$W/bad_fatbin-extra-error" \
+    >"$W/extra-header-error-build.log" 2>&1
 build_rc=$?
-if [ $build_rc -eq 0 ]; then
-	"$LLVM/bin/clang" -std=c11 -Wall -Wextra -Werror -I"$CN/fatbin" \
-	    "$W/bad_fatbin.c" \
-	    -L"$W/sdk-extra-header-error/lib64" \
-	    -Wl,-rpath,"$W/sdk-extra-header-error/lib64" -lcudart \
-	    -o "$W/bad_fatbin-extra-error" >"$W/extra-header-error-build.log" 2>&1
-	build_rc=$?
-fi
 if [ $build_rc -eq 0 ]; then
 	"$W/bad_fatbin-extra-error" too-many-members \
 	    >"$W/extra-header-error.out" 2>"$W/extra-header-error.err"
@@ -2360,26 +2403,29 @@ if [ $build_rc -eq 0 ]; then
 else
 	rc=99
 fi
-# The mutant accepts the container, so the case no longer refuses it.
-[ $build_rc -eq 0 ] && [ $rc -ne 0 ] && [ ! -s "$W/extra-header-error.err" ]
+# The mutant has no limit on the entries: the runtime still refuses the
+# container (its later checks stand), but no longer for the limit, which the
+# reason of the unmutated runtime names.
+[ $build_rc -eq 0 ] && grep -q '^libcudart: ' "$W/extra-header-error.err" &&
+    ! grep -Fq 'too many entries in the container' "$W/extra-header-error.err"
 expect_rc "mutant: a reader that accepts too many entries is caught" $? 0
 # The two limits have distinct reasons in the machine-readable refusal too.
 # Time: O(two traces).  Space: O(one trace).
 for case_name in too-many-members oversized-header; do
 	case $case_name in
 	too-many-members) expected_reason='too many entries in the container' ;;
-	oversized-header) expected_reason='cuda-native fatbin is larger than the limit' ;;
+	oversized-header) expected_reason='claims more bytes than its object holds' ;;
 	esac
 	CUDA_NATIVE_STUB_TRACE=1 "$W/bad_fatbin" "$case_name" \
 	    >"$W/$case_name-trace.out" 2>"$W/$case_name-trace.err"
 	rc=$?
-	[ $rc -eq 0 ] && grep -Fq "\"reason\":\"$expected_reason\"" "$W/$case_name-trace.err"
+	[ $rc -eq 0 ] && grep '^{' "$W/$case_name-trace.err" | grep -F '"reason":' | grep -Fq "$expected_reason"
 	expect_rc "$case_name refusal trace names its specific limit" $? 0
 done
 CUDA_NATIVE_STUB_TRACE=1 "$W/bad_fatbin" bad-data >"$W/refused-trace.out" 2>"$W/refused-trace.err"
 rc=$?
 grep '^{' "$W/refused-trace.err" >"$W/refused-trace.jsonl"
-[ $rc -eq 0 ] && grep -q '^libcudart-stub: ' "$W/refused-trace.err" &&
+[ $rc -eq 0 ] && grep -q '^libcudart: ' "$W/refused-trace.err" &&
     python3 -I - "$W/refused-trace.jsonl" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -2399,32 +2445,36 @@ python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
     >"$W/refused-trace.schema" 2>&1
 expect_rc "refused and NULL-handle runtime records validate against the trace schema" $? 0
 
-# Reordering the handle away from offset zero must break the stub build.
-cp -R "$CN" "$W/cn-handle-order"
-sed -i '' '/^[[:space:]]*void \*handle;$/d' "$W/cn-handle-order/libcudart-stub/cudart_stub.c"
-sed -i '' '/^[[:space:]]*char \*\*kernel_names;$/i\
+# Reordering the handle away from offset zero must break the build of the
+# runtime.
+cp -R "$SRC/lib" "$W/lib-handle-order"
+sed -i '' '/^[[:space:]]*void \*handle;$/d' "$W/lib-handle-order/libcudart/cudart_register_internal.h"
+sed -i '' '/^[[:space:]]*unsigned members;$/a\
 	void *handle;
-' "$W/cn-handle-order/libcudart-stub/cudart_stub.c"
-sh "$W/cn-handle-order/mksdk.sh" "$W/sdk-handle-order" >"$W/handle-order.log" 2>&1
+' "$W/lib-handle-order/libcudart/cudart_register_internal.h"
+sh "$W/lib-handle-order/cuda-native/mklibs.sh" "$W/libs-handle-order" >"$W/handle-order.log" 2>&1
 rc=$?
 [ $rc -ne 0 ] && grep -q 'handle must be first' "$W/handle-order.log"
 expect_rc "mutant: moving the fatbin handle away from offset zero fails the build" $? 0
 
 # Registration storage must be observable or needed to release other storage;
 # fields that are only assigned give callers and tests a false impression.
-python3 -I - "$CN/libcudart-stub/cudart_stub.c" <<'PY'
+python3 -I - "$SRC/lib/libcudart/cudart_register_internal.h" "$SRC/lib/libcudart/cudart_register.c" <<'PY'
 import sys
 with open(sys.argv[1], encoding="utf-8") as f:
+    header = f.read()
+with open(sys.argv[2], encoding="utf-8") as f:
     source = f.read()
-record = source.split("struct cuda_native_fatbin_record {", 1)[1].split("};", 1)[0]
-assert "size_t members;" not in record
+record = header.split("struct cudart_fatbin {", 1)[1].split("};", 1)[0]
+import re
 for dead in ("wrapper_version", "variables", "managed_variables", "surfaces",
              "textures", "ended", "last_error"):
-    assert dead not in source, dead
+    assert not re.search(r"\b" + dead + r"\s*(\[|;)", record), dead
+    assert "->" + dead not in source, dead
 PY
 expect_rc "the runtime retains no write-only registration or last-error state" $? 0
 ! grep -Eq 'retained as the last error|per-fatbin counts|wrapper version|marks the record complete' \
-    "$CN/man/libcudart-stub.3"
+    "$SRC/lib/libcudart/man/libcudart.3"
 expect_rc "the runtime manual does not promise write-only state" $? 0
 
 # Required mutants: a tool that silently produces no output must stop clang;
@@ -2438,31 +2488,44 @@ rc=$?
 [ $rc -ne 0 ] && [ ! -e "$W/m-nooutput.o" ]
 expect_rc "mutant: ptxas exiting 0 without output cannot produce a host object" $? 0
 
-cp -R "$CN" "$W/cn-launch0"
-sed -i '' 's/return CUDA_NATIVE_ERROR_NOT_SUPPORTED;/return 0;/' "$W/cn-launch0/libcudart-stub/cudart_stub.c"
+# A runtime whose launch reports a failure it did not have must make
+# launch_main fail: the mutant answers every launch with a launch failure.
+cp -R "$SRC/lib" "$W/lib-launch0"
+python3 -I - "$W/lib-launch0/libcudart/cudart_launch.c" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old = "\tcudart_trace_launch((int)status);\n\treturn (status);"
+assert old in text
+open(path, "w", encoding="utf-8").write(
+    text.replace(old, "\tcudart_trace_launch((int)status);\n\treturn (cudaErrorLaunchFailure);", 1))
+PY
 launch0_run=99
-if sh "$W/cn-launch0/mksdk.sh" "$W/sdk-launch0" >"$W/launch0-mksdk.log" 2>&1; then
-	if PATH="$W/sdk-launch0/bin:$PATH" "$CXX" -x cuda --cuda-path="$W/sdk-launch0" \
-	    --cuda-gpu-arch=sm_120 "$K/launch_main.cu" -L"$W/sdk-launch0/lib64" \
-	    -Wl,-rpath,"$W/sdk-launch0/lib64" -lcudart -fuse-ld=lld \
+if sh "$W/lib-launch0/cuda-native/mklibs.sh" "$W/libs-launch0" >"$W/launch0-mklibs.log" 2>&1; then
+	if PATH="$SDK/bin:$PATH" "$CXX" -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch=sm_120 --cuda-include-ptx=sm_120 "$K/launch_main.cu" \
+	    -L"$W/libs-launch0" -Wl,-rpath,"$W/libs-launch0" -lcudart -fuse-ld=lld \
 	    -o "$W/launch0" >"$W/launch0.log" 2>&1; then
-		"$W/launch0" >"$W/launch0.out" 2>&1
+		CUDA_NATIVE_BACKEND=fake "$W/launch0" >"$W/launch0.out" 2>&1
 		launch0_run=$?
 	fi
 fi
-[ $launch0_run -eq 1 ] && grep -qx 'launch=0' "$W/launch0.out"
-expect_rc "mutant: changing the launch result to success is caught by the run test" $? 0
+[ $launch0_run -eq 1 ] && grep -qx 'launch=719' "$W/launch0.out"
+expect_rc "mutant: a launch that reports failure is caught by the run test" $? 0
 
 # All three new manual pages, including the runtime ABI caveats, stay clean.
 # Time: O(number of new man pages).  Space: O(lint output).
-for man in nvptxas.1 nvfatbin.1 nvfatbin.5 cuda-objdump.1 libcudart-stub.3; do
+for man in nvptxas.1 nvfatbin.1 nvfatbin.5 cuda-objdump.1; do
 	mandoc -T lint -W warning "$CN/man/$man" >"$W/$man.mandoc" 2>&1
 	rc=$?
 	[ $rc -eq 0 ] && [ ! -s "$W/$man.mandoc" ]
 	expect_rc "$man is mandoc -T lint -W warning clean" $? 0
 done
-! grep -Eq '^\.(Dt CUDART-STUB|Nm cudart-stub|Xr cudart-stub)' "$CN"/man/*.1 \
-    "$CN"/man/*.3 "$CN"/man/cuda-native-toolchain.7
-expect_rc "manual names and SEE ALSO references use libcudart-stub, never cudart-stub" $? 0
+! grep -Eqi 'cudart-stub|cudart_stub|link-only|non-executing' "$CN"/man/* \
+    "$SRC/lib/libcudart/man/libcudart.3" "$SRC/README.md"
+expect_rc "no manual or README names the retired libcudart-stub, a link-only runtime or a non-executing SDK" $? 0
+[ ! -e "$CN/libcudart-stub" ] && [ ! -e "$CN/man/libcudart-stub.3" ] &&
+    ! grep -q 'libcudart-stub' "$CN/mksdk.sh"
+expect_rc "the libcudart-stub sources and manual are gone and mksdk.sh builds none" $? 0
 
 finish

@@ -404,21 +404,24 @@ nm -u --format=just-symbols "$W/static-all.o" 2>/dev/null | sort -u >"$W/static-
 rc=$?
 expect_rc "the objects of libcudart_static.a import no cu* symbol" "$rc" 0
 grep -q '^cu' "$W/static-undefined" && sed -n '1,10p' "$W/static-undefined"
-nm -D -u --format=just-symbols "$LIBS/libcudart.so.13" 2>/dev/null | grep -q '^cu'
+nm -D -u --format=just-symbols "$LIBS/libcudart.so.13" >"$W/shared-undefined" 2>/dev/null
+[ -s "$W/shared-undefined" ] && grep -q '^dlopen' "$W/shared-undefined" && ! grep -q '^cu' "$W/shared-undefined"
 rc=$?
-expect_rc "libcudart.so.13 imports no cu* symbol" "$rc" 1
-readelf -d "$LIBS/libcudart.so.13" 2>/dev/null | grep -q 'NEEDED.*libcuda'
+expect_rc "libcudart.so.13 imports no cu* symbol" "$rc" 0
+readelf -d "$LIBS/libcudart.so.13" >"$W/shared-dynamic" 2>/dev/null
+grep -q 'NEEDED.*libc.so' "$W/shared-dynamic" && ! grep -q 'NEEDED.*libcuda' "$W/shared-dynamic"
 rc=$?
-expect_rc "libcudart.so.13 does not need libcuda" "$rc" 1
+expect_rc "libcudart.so.13 does not need libcuda" "$rc" 0
 # A program with the link line CMake gives, and nothing else.
 cc $CFLAGS -I"$SDKINC" "$T/static_main.c" -L"$LIBS" -lcudart_static -lrt -lpthread -ldl \
     -o "$W/bin/static_main" >"$W/static-link.log" 2>&1
 rc=$?
 expect_rc "a program links libcudart_static.a with -lrt -lpthread -ldl and nothing else" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,20p' "$W/static-link.log"
-readelf -d "$W/bin/static_main" 2>/dev/null | grep 'NEEDED' | grep -qE 'libcuda|libcudart|libmd'
+readelf -d "$W/bin/static_main" >"$W/static-dynamic" 2>/dev/null
+grep -q 'NEEDED.*libc.so' "$W/static-dynamic" && ! grep -qE 'NEEDED.*(libcuda|libcudart|libmd)' "$W/static-dynamic"
 rc=$?
-expect_rc "the static program needs neither libcuda, libcudart nor libmd" "$rc" 1
+expect_rc "the static program needs neither libcuda, libcudart nor libmd" "$rc" 0
 env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY="$LIBS/libcuda.so.1" \
     "$W/bin/static_main" >"$W/static.out" 2>&1
 rc=$?
@@ -522,6 +525,78 @@ done
 [ -z "$missing" ]
 rc=$?
 expect_rc "libcudadevrt.3 names every function, every entry and the dynamic parallelism it leaves out${missing:+ (missing:$missing)}" "$rc" 0
+
+# The digest of the container is our own SHA-256: the FIPS 180-4 examples and
+# every length around the padding boundaries against sha256(1).
+cc $CFLAGS -I"$CN/fatbin" "$T/sha256_test.c" "$CN/fatbin/cnfatbin_sha256.c" \
+    -o "$W/bin/sha256_test" >"$W/sha256-build.log" 2>&1
+rc=$?
+expect_rc "sha256_test builds with the digest of the container" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,20p' "$W/sha256-build.log"
+[ "$("$W/bin/sha256_test" abc)" = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ]
+rc=$?
+expect_rc "the digest of \"abc\" is the one of FIPS 180-4" "$rc" 0
+[ "$("$W/bin/sha256_test" million)" = cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0 ]
+rc=$?
+expect_rc "the digest of a million letters a is the one of FIPS 180-4" "$rc" 0
+sha_bad=
+for _n in 0 1 55 56 57 63 64 65 119 120 121 127 128 129 1000 65536; do
+	_got=$("$W/bin/sha256_test" "$_n" "$W/sha-in")
+	_want=$(sha256 -q "$W/sha-in")
+	[ -n "$_got" ] && [ "$_got" = "$_want" ] || sha_bad="$sha_bad $_n"
+done
+[ -z "$sha_bad" ]
+rc=$?
+expect_rc "the digest agrees with sha256(1) at every length around the padding boundary${sha_bad:+ (differs at:$sha_bad)}" "$rc" 0
+# The trace: lines of several threads stay whole lines, and a file that
+# could not be opened turns the trace off for good.
+cc $CFLAGS -DCUDART_DRIVER_DIRECT -I"$L" -I"$SDKINC" "$T/trace_test.c" "$L/cudart_trace.c" \
+    -lthr -o "$W/bin/trace_test" >"$W/trace-build.log" 2>&1
+rc=$?
+expect_rc "trace_test builds with the trace of the runtime" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,20p' "$W/trace-build.log"
+CUDA_NATIVE_STUB_TRACE="$W/trace-threads.jsonl" "$W/bin/trace_test" threads
+rc=$?
+expect_rc "four threads write their trace events to a file" "$rc" 0
+python3 -I - "$W/trace-threads.jsonl" <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+assert lines.pop() == ""
+assert len(lines) == 4 * 2000 * 2, len(lines)
+for line in lines:
+    record = json.loads(line)
+    assert record["event"] in ("register_function", "launch"), record
+PY
+expect_rc "every line of the file trace of four threads is one whole JSON object" "$?" 0
+CUDA_NATIVE_STUB_TRACE=1 "$W/bin/trace_test" threads 2>"$W/trace-threads-stderr.jsonl"
+rc=$?
+expect_rc "four threads write their trace events to standard error" "$rc" 0
+python3 -I - "$W/trace-threads-stderr.jsonl" <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+assert lines.pop() == ""
+assert len(lines) == 4 * 2000 * 2, len(lines)
+for line in lines:
+    json.loads(line)
+PY
+expect_rc "every line of the standard error trace of four threads is one whole JSON object" "$?" 0
+mkdir -p "$W/trace-sticky"
+CUDA_NATIVE_STUB_TRACE="$W/trace-sticky/later/trace.jsonl" "$W/bin/trace_test" sticky \
+    "$W/trace-sticky/later" "$W/trace-sticky/later/trace.jsonl" 2>"$W/trace-sticky.err"
+rc=$?
+expect_rc "a trace file that could not be opened stays off when its directory appears" "$rc" 0
+[ "$(wc -l <"$W/trace-sticky.err")" -eq 1 ] && grep -q 'tracing is disabled' "$W/trace-sticky.err"
+expect_rc "the unwritable trace file is said once" "$?" 0
+# An unusable driver that the loader finds by name, with the variable unset.
+mkdir -p "$W/foreign"
+cp "$W/notdriver.so" "$W/foreign/libcuda.so.1"
+env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/foreign" "$W/bin/static_main" \
+    >"$W/static-foreign.out" 2>&1
+rc=$?
+expect_rc "the static program fails when the loader finds a libcuda.so.1 that is no driver" "$rc" 3
+grep -q 'lacks cuInit' "$W/static-foreign.out" && grep -q 'loader path' "$W/static-foreign.out" &&
+    ! grep -q 'or unset it' "$W/static-foreign.out"
+expect_rc "the advice for a foreign libcuda.so.1 found by name does not tell the user to unset a variable they never set" "$?" 0
 
 # ---- the clang registration contract, end to end --------------------------
 LLVM=${LLVM:-/usr/local/llvm23}

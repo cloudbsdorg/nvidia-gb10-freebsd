@@ -5,8 +5,14 @@
 .Os
 .Sh NAME
 .Nm cuda-native-toolchain
-.Nd compile and link CUDA source with the non-executing cuda-native SDK
+.Nd compile, link and run CUDA source with the cuda-native SDK
 .Sh SYNOPSIS
+.Nm sh
+.Pa lib/cuda-native/mklibs.sh
+.Ar libdir
+.Pp
+.Nm env
+.Ev CUDA_NATIVE_LIBDIR Ns = Ns Ar libdir
 .Nm sh
 .Pa lib/cuda-native/mksdk.sh
 .Ar outdir
@@ -41,10 +47,25 @@ The tree holds headers written from the public CUDA API references and from
 what clang's own CUDA runtime wrapper includes by name.
 It does not hold a single file of NVIDIA's CUDA toolkit.
 .Pp
+.Pa mklibs.sh
+builds the libraries the tree carries, in the order they depend on each other:
+.Pa libcuda.so.1 ,
+the runtime as
+.Pa libcudart.so.13
+and
+.Pa libcudart_static.a ,
+and
+.Pa libcudadevrt.a
+.Pq see Xr libcudart 3 , Xr libcudadevrt 3 .
+.Ar libdir
+must be new or empty.
+.Pp
 .Pa mksdk.sh
 assembles the tree in
 .Ar outdir ,
-which must be new or empty:
+which must be new or empty, and copies the libraries from the directory
+.Ev CUDA_NATIVE_LIBDIR
+names; without them it exits 2 and says which one to build:
 .Bl -tag -width "nvvm/libdevice/libdevice.10.bc"
 .It Pa include/
 the SDK headers;
@@ -68,17 +89,29 @@ which lists the members of a fatbin container, and
 the compiler driver that CMake, PyTorch and llama.cpp run
 .Pq see Xr nvcc 1 .
 .It Pa lib64/
-the non-executing
+the runtime
 .Pa libcudart.so.13
-and its relative
+with its relative
 .Pa libcudart.so
-linker symlink, and
+linker symlink, the static runtime
+.Pa libcudart_static.a ,
+the device runtime archive
+.Pa libcudadevrt.a ,
+the driver library
+.Pa libcuda.so.1
+with its
+.Pa libcuda.so
+link, and
 .Pa stubs/libcuda.so ,
 a link to
 .Pa ../libcuda.so.1
-that the package of the driver library installs.
+where CMake looks for the driver library.
 .It Pa share/cuda-native/schema/
 the JSON schemas for tool versions, optional tool traces and runtime events.
+.It Pa share/cuda-native/include/
+the header of the device runtime archive,
+.Pa cuda_native_devrt.h
+.Pq see Xr libcudadevrt 3 .
 .It Pa nvvm/libdevice/libdevice.10.bc
 the device library that clang links into every device compile.
 It is compiled from
@@ -167,13 +200,18 @@ It leaves the launch calls
 .Pq Fn cudaLaunchKernel , Fn __cudaPushCallConfiguration , Fn __cudaPopCallConfiguration
 for the runtime library to provide.
 Without a host-only or device-only option, clang runs both tool stubs and can
-link the host program against the stub runtime.
+link the host program against the runtime in
+.Pa lib64 ,
+and a launch goes through
+.Xr libcuda 3 .
 The cubin-placeholder header preserves PTX after its separator, and the
 diagnostic fatbin container records member sizes and hashes; neither contains
-executable GPU machine code.
-Every launch returns
-.Dv cudaErrorNotSupported
-.Pq 801 .
+executable GPU machine code, so the fat binary carries PTX
+.Pq Fl -cuda-include-ptx
+and the driver compiles it.
+On the fake provider
+.Pq Ev CUDA_NATIVE_BACKEND Ns = Ns Cm fake
+a launch succeeds and runs no device code.
 .Sh ENVIRONMENT
 .Bl -tag -width CUDA_NATIVE_CLANG
 .It Ev CUDA_NATIVE_CLANG
@@ -192,7 +230,7 @@ The records can be validated with the schemas installed under
 .It Ev CUDA_NATIVE_STUB_TRACE
 When set exactly to
 .Ql 1 ,
-the runtime stub writes JSON registration and launch events that conform to
+the runtime writes JSON registration and launch events that conform to
 .Pa share/cuda-native/schema/cuda-native-stub-trace-1.schema.json
 to standard error.
 Any other nonempty value names a file to which the JSON lines are appended.
@@ -206,8 +244,12 @@ the sources of the tree
 the device library source
 .It Pa lib/cuda-native/tools/
 the POSIX shell sources of the ptxas stand-in and the clang search
-.It Pa lib/cuda-native/libcudart-stub/cudart_stub.c
-the launch and registration runtime source
+.It Pa lib/libcudart/
+the runtime source
+.It Pa lib/cuda-native/libcudadevrt/
+the device runtime archive source
+.It Pa lib/cuda-native/mklibs.sh
+the builder of the libraries the tree carries
 .It Pa lib/cuda-native/schema/
 the versioned tool-version, tool-trace and runtime-trace JSON schemas
 .It Pa lib/cuda-native/mksdk.sh
@@ -246,7 +288,8 @@ and 99 when it cannot set up.
 .Sh EXAMPLES
 Build the tree and emit PTX for the GB10:
 .Bd -literal -offset indent
-sh lib/cuda-native/mksdk.sh obj/cuda-native
+sh lib/cuda-native/mklibs.sh obj/libs
+CUDA_NATIVE_LIBDIR=obj/libs sh lib/cuda-native/mksdk.sh obj/cuda-native
 $(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native \e
     --cuda-gpu-arch=sm_121 --cuda-device-only -S -o vadd.ptx vadd.cu
 .Ed
@@ -257,7 +300,8 @@ $(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native \e
 .Xr nvcc 1 ,
 .Xr nvfatbin 1 ,
 .Xr nvptxas 1 ,
-.Xr libcudart-stub 3 ,
+.Xr libcudadevrt 3 ,
+.Xr libcudart 3 ,
 .Xr nvfatbin 5
 .Sh HISTORY
 The SDK tree is the first piece of native CUDA on
@@ -288,13 +332,10 @@ supplied payloads in the
 diagnostic container.
 Neither produces executable GPU machine code.
 .It
-The stub
-.Nm libcudart
-implements only clang's launch bookkeeping and validated host-side registration.
-Every launch returns 801 and no device code runs.
-There is no general CUDA runtime implementation and no
-.Nm libcuda
-yet.
+The runtime answers the calls the driver can make; what the driver cannot do
+yet (streams, events, kernel attributes and occupancy) is refused with
+.Dv cudaErrorNotSupported
+and a reason.
 .El
 .Pp
 The headers declare only what clang's wrapper and the test kernels need.

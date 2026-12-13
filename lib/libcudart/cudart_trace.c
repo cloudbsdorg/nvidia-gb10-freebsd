@@ -31,13 +31,18 @@ trace_open(void)
 	const char *value;
 	FILE *stream;
 
+	/* A path that could not be opened turned the trace off for good. */
+	if (atomic_load_explicit(&open_failed, memory_order_relaxed) != 0)
+		return (NULL);
 	if (issetugid())
 		return (NULL);
 	value = getenv(CUDART_TRACE_VARIABLE);
 	if (value == NULL || *value == '\0')
 		return (NULL);
-	if (strcmp(value, CUDART_TRACE_STDERR) == 0)
+	if (strcmp(value, CUDART_TRACE_STDERR) == 0) {
+		flockfile(stderr);
 		return (stderr);
+	}
 	stream = fopen(value, "a");
 	if (stream == NULL) {
 		int error = errno;
@@ -48,14 +53,21 @@ trace_open(void)
 			    "%s: %s; tracing is disabled; set "
 			    CUDART_TRACE_VARIABLE " to a writable path or "
 			    "unset it\n", value, strerror(error));
+		return (NULL);
 	}
+	flockfile(stream);
 	return (stream);
 }
 
+/* The stream is locked from the first piece of a line to its end, so two
+ * threads never interleave their lines. */
 static void
 trace_close(FILE *stream)
 {
-	if (stream != NULL && stream != stderr)
+	if (stream == NULL)
+		return;
+	funlockfile(stream);
+	if (stream != stderr)
 		fclose(stream);
 }
 
