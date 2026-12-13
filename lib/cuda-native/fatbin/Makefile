@@ -10,7 +10,7 @@
 # The container of a fat binary: the reader and the writer, the part the
 # runtime links with.
 CONTAINER_SRCS=	cnfatbin.c cnfatbin_bound.c cnfatbin_reader.c \
-		cnfatbin_writer.c
+		cnfatbin_writer.c cnfatbin_sha256.c
 SRCS=	${CONTAINER_SRCS} cntool.c nvfatbin.c nvfatbin_args.c \
 		cuda-objdump.c cuda-objdump-elf.c
 

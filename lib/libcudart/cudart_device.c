@@ -80,7 +80,7 @@ cudaError_t
 cudart_driver_fail(CUresult result, const char *what)
 {
 	char reason[512];
-	const char *driver = cudaNativeFailureReason();
+	const char *driver = cudart_driver_failure_reason();
 
 	if (driver != NULL && driver[0] != '\0')
 		(void)snprintf(reason, sizeof(reason), "%s: %s", what, driver);
@@ -93,6 +93,13 @@ cudart_driver_fail(CUresult result, const char *what)
 static void
 driver_initialize_once(void)
 {
+	static char load_reason[512];
+
+	if (cudart_driver_load(load_reason, sizeof(load_reason)) != 0) {
+		driver_result = CUDA_ERROR_NOT_INITIALIZED;
+		driver_reason = load_reason;
+		return;
+	}
 	driver_result = cuInit(0);
 	switch (driver_result) {
 	case CUDA_SUCCESS:
@@ -142,9 +149,9 @@ cudart_driver_ready(void)
 	/* The advice of the driver names the provider that is in use and
 	 * the one to use instead; it is the advice of the library that
 	 * holds the providers, so the runtime does not name them itself. */
-	provider = cudaNativeProviderInUse();
+	provider = cudart_driver_provider_in_use();
 	if (provider != NULL &&
-	    cudaNativeProviderHint(provider, advice, sizeof(advice)) != 0)
+	    cudart_driver_provider_hint(provider, advice, sizeof(advice)) != 0)
 		return (cudart_fail(cudart_driver_error(result), advice));
 	return (cudart_fail(cudart_driver_error(result),
 	    driver_reason != NULL ? driver_reason :

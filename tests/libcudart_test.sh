@@ -123,7 +123,7 @@ expect_rc "libcuda builds with BSD make and -Werror" "$rc" 0
 rc=$?
 expect_rc "libcudart builds with BSD make and -Werror" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,60p' "$W/build-libcudart.log"
-LIB=$O/libcudart/libcudart-native.so.13
+LIB=$O/libcudart/libcudart.so.13
 export LD_LIBRARY_PATH=$O/libcudart:$O/libcuda
 
 if [ -f "$LIB" ]; then
@@ -132,26 +132,25 @@ if [ -f "$LIB" ]; then
 else
 	rc=1
 fi
-expect_rc "readelf can inspect libcudart-native.so.13" "$rc" 0
+expect_rc "readelf can inspect libcudart.so.13" "$rc" 0
 grep -q 'Linker: LLD' "$W/cudart-comment.out" 2>/dev/null
 rc=$?
-expect_rc "libcudart-native.so.13 was linked by LLD" "$rc" 0
+expect_rc "libcudart.so.13 was linked by LLD" "$rc" 0
 readelf -d "$LIB" >"$W/cudart-dynamic.out" 2>&1
 awk '/NEEDED/ { gsub(/[][]/, "", $NF); print $NF }' "$W/cudart-dynamic.out" |
     sort >"$W/needed.actual"
-printf '%s\n' libc.so.7 libcuda.so.1 libmd.so.7 libthr.so.3 | sort >"$W/needed.expected"
+printf '%s\n' libc.so.7 libthr.so.3 | sort >"$W/needed.expected"
 cmp -s "$W/needed.actual" "$W/needed.expected"
 rc=$?
-expect_rc "the runtime needs only libc, libcuda, libmd (the digest of the container) and libthr" "$rc" 0
+expect_rc "the runtime needs only libc and libthr: the driver is reached by dlopen, the digest is its own" "$rc" 0
 readelf -d "$LIB" 2>/dev/null | grep -Eqi 'linux|nvidia' &&
     bad "the runtime has no Linux or NVIDIA binary dependency" ||
     ok "the runtime has no Linux or NVIDIA binary dependency"
 
-# The soname of the runtime is not the soname of the SDK stub: a program
-# that links against one must never load the other.
-readelf -d "$LIB" 2>/dev/null | grep -q 'SONAME.*libcudart-native.so.13'
+# The soname of the runtime is the name the Runtime API documents.
+readelf -d "$LIB" 2>/dev/null | grep -q 'SONAME.*libcudart.so.13'
 rc=$?
-expect_rc "the runtime has the soname libcudart-native.so.13" "$rc" 0
+expect_rc "the runtime has the soname libcudart.so.13" "$rc" 0
 [ -L "$O/libcudart/libcudart.so" ]
 rc=$?
 expect_rc "the runtime directory holds the libcudart.so link" "$rc" 0
@@ -196,7 +195,9 @@ rc=$?
 expect_rc "every entry point the library exports is called by the API test${untested:+ (not called:$untested)}" "$rc" 0
 
 # ---- the API test ---------------------------------------------------------
-CFLAGS="-std=gnu11 -Wall -Wextra -Werror"
+# The sources of the runtime compiled into a test take the driver functions
+# from the sources of libcuda in the same program, not from dlopen.
+CFLAGS="-std=gnu11 -Wall -Wextra -Werror -DCUDART_DRIVER_DIRECT"
 cc $CFLAGS -pthread -I"$SDKINC" -I"$T" "$T/api_test.c" -L"$O/libcudart" \
     -L"$O/libcuda" -lcudart -lcuda -lthr -o "$W/bin/api_test" \
     >"$W/build-api.log" 2>&1
@@ -377,6 +378,151 @@ grep -q 'native library' "$W/nvrm.out"
 rc=$?
 expect_rc "the reason of a provider without its native library names the library" "$rc" 0
 
+# ---- the static archive, the driver seam and the device runtime ----------
+# The libraries the SDK carries, built the way mksdk.sh takes them: libcuda,
+# the runtime as a shared library and as the archive CMake links, and the
+# archive of the device runtime.
+sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1
+rc=$?
+expect_rc "mklibs.sh builds libcuda, libcudart, libcudart_static.a and libcudadevrt.a" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,30p' "$W/mklibs.log"
+CUDA_NATIVE_LIBDIR=$W/libs
+export CUDA_NATIVE_LIBDIR
+LIBS=$W/libs
+[ -f "$LIBS/libcudart_static.a" ] && [ -f "$LIBS/libcudadevrt.a" ] &&
+    [ -f "$LIBS/libcudart.so.13" ] && [ -f "$LIBS/libcuda.so.1" ]
+rc=$?
+expect_rc "the libraries directory holds the runtime, the archive, the device runtime and the driver" "$rc" 0
+# The runtime imports no driver symbol: every object of the archive,
+# joined into one, leaves no cu* or cudaNative* name undefined.  The driver
+# is reached through the table only.
+ld.lld -r --whole-archive "$LIBS/libcudart_static.a" -o "$W/static-all.o" 2>"$W/static-join.err"
+rc=$?
+expect_rc "the objects of libcudart_static.a join into one" "$rc" 0
+nm -u --format=just-symbols "$W/static-all.o" 2>/dev/null | sort -u >"$W/static-undefined"
+[ -s "$W/static-undefined" ] && ! grep -q '^cu' "$W/static-undefined"
+rc=$?
+expect_rc "the objects of libcudart_static.a import no cu* symbol" "$rc" 0
+grep -q '^cu' "$W/static-undefined" && sed -n '1,10p' "$W/static-undefined"
+nm -D -u --format=just-symbols "$LIBS/libcudart.so.13" 2>/dev/null | grep -q '^cu'
+rc=$?
+expect_rc "libcudart.so.13 imports no cu* symbol" "$rc" 1
+readelf -d "$LIBS/libcudart.so.13" 2>/dev/null | grep -q 'NEEDED.*libcuda'
+rc=$?
+expect_rc "libcudart.so.13 does not need libcuda" "$rc" 1
+# A program with the link line CMake gives, and nothing else.
+cc $CFLAGS -I"$SDKINC" "$T/static_main.c" -L"$LIBS" -lcudart_static -lrt -lpthread -ldl \
+    -o "$W/bin/static_main" >"$W/static-link.log" 2>&1
+rc=$?
+expect_rc "a program links libcudart_static.a with -lrt -lpthread -ldl and nothing else" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,20p' "$W/static-link.log"
+readelf -d "$W/bin/static_main" 2>/dev/null | grep 'NEEDED' | grep -qE 'libcuda|libcudart|libmd'
+rc=$?
+expect_rc "the static program needs neither libcuda, libcudart nor libmd" "$rc" 1
+env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY="$LIBS/libcuda.so.1" \
+    "$W/bin/static_main" >"$W/static.out" 2>&1
+rc=$?
+cat "$W/static.out"
+expect_rc "the static program runs on the fake provider" "$rc" 0
+grep -qx 'count=[1-9][0-9]* roundtrip=1' "$W/static.out"
+rc=$?
+expect_rc "the static program counts a device and moves memory through it" "$rc" 0
+# The same program finds the driver by its name when the loader can.
+env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$LIBS" "$W/bin/static_main" \
+    >"$W/static-name.out" 2>&1
+rc=$?
+expect_rc "the static program finds libcuda.so.1 by its name" "$rc" 0
+# Negative: a driver library that is not there.
+env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY="$W/no-such-driver.so" \
+    "$W/bin/static_main" >"$W/static-missing.out" 2>&1
+rc=$?
+expect_rc "the static program fails when the named driver library is missing" "$rc" 3
+grep -q 'reason=libcuda.so.1 not found' "$W/static-missing.out"
+rc=$?
+expect_rc "the reason names libcuda.so.1 as not found" "$rc" 0
+grep -q 'cannot open .*no-such-driver.so, named by CUDA_NATIVE_DRIVER_LIBRARY' "$W/static-missing.out"
+rc=$?
+expect_rc "the reason names the variable and the path it was given" "$rc" 0
+env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/empty-dir" "$W/bin/static_main" \
+    >"$W/static-absent.out" 2>&1
+rc=$?
+expect_rc "the static program fails when no libcuda.so.1 can be found" "$rc" 3
+grep -q 'reason=libcuda.so.1 not found' "$W/static-absent.out"
+rc=$?
+expect_rc "the reason of an absent driver names libcuda.so.1 as not found" "$rc" 0
+# Negative: a library that is not a driver.
+printf 'int cn_not_a_driver;\n' >"$W/notdriver.c"
+cc -shared -fPIC -fuse-ld=lld -o "$W/notdriver.so" "$W/notdriver.c" >"$W/notdriver.log" 2>&1
+rc=$?
+expect_rc "a library that is no driver was built" "$rc" 0
+env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY="$W/notdriver.so" \
+    "$W/bin/static_main" >"$W/static-notdriver.out" 2>&1
+rc=$?
+expect_rc "the static program fails when the library lacks the driver functions" "$rc" 3
+grep -q 'lacks cuInit' "$W/static-notdriver.out" && grep -q 'CUDA_NATIVE_DRIVER_LIBRARY' "$W/static-notdriver.out"
+rc=$?
+expect_rc "the reason names the first driver function the library lacks and the variable to change" "$rc" 0
+# An empty variable is no variable.
+env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY= LD_LIBRARY_PATH="$LIBS" \
+    "$W/bin/static_main" >"$W/static-empty.out" 2>&1
+rc=$?
+expect_rc "an empty CUDA_NATIVE_DRIVER_LIBRARY is the default library" "$rc" 0
+# A set-id program never reads the variable: the seam compiled with
+# issetugid forced to 1 loads the default name even when the variable names
+# a driver that works.
+mkdir -p "$W/setid"
+printf 'int cn_fake_issetugid(void) { return 1; }\n' >"$W/setid/hook.c"
+cc $CFLAGS -U CUDART_DRIVER_DIRECT -Dissetugid=cn_fake_issetugid -I"$L" -I"$SDKINC" \
+    -c "$L/cudart_driver_seam.c" -o "$W/setid/seam.o" >"$W/setid/seam.log" 2>&1 &&
+    cc -c "$W/setid/hook.c" -o "$W/setid/hook.o" >>"$W/setid/seam.log" 2>&1
+rc=$?
+expect_rc "the seam compiled as a set-id program builds" "$rc" 0
+cc $CFLAGS -I"$SDKINC" "$T/static_main.c" "$W/setid/seam.o" "$W/setid/hook.o" -L"$LIBS" -lcudart_static \
+    -lrt -lpthread -ldl -o "$W/bin/static_setid" >"$W/setid/link.log" 2>&1
+rc=$?
+expect_rc "the static program with the set-id seam links" "$rc" 0
+env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_DRIVER_LIBRARY="$LIBS/libcuda.so.1" \
+    LD_LIBRARY_PATH="$W/empty-dir" "$W/bin/static_setid" >"$W/static-setid.out" 2>&1
+rc=$?
+expect_rc "a set-id program does not read CUDA_NATIVE_DRIVER_LIBRARY" "$rc" 3
+grep -q 'reason=libcuda.so.1 not found' "$W/static-setid.out"
+rc=$?
+expect_rc "the set-id program says libcuda.so.1 was not found" "$rc" 0
+# The check can fail: a runtime object that calls a driver function by name
+# is caught by the same import check.
+printf 'int cuInit(unsigned);\nint cn_direct(void) { return cuInit(0); }\n' >"$W/direct.c"
+cc -c -o "$W/direct.o" "$W/direct.c" && ld.lld -r -o "$W/direct-all.o" "$W/direct.o" &&
+    nm -u --format=just-symbols "$W/direct-all.o" | grep -q '^cu'
+rc=$?
+expect_rc "the import check sees a call that names a driver function" "$rc" 0
+# The device runtime.
+cc $CFLAGS -I"$LIBS" "$T/devrt_test.c" -L"$LIBS" -lcudadevrt -o "$W/bin/devrt_test" \
+    >"$W/devrt-build.log" 2>&1
+rc=$?
+expect_rc "devrt_test links libcudadevrt.a" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,20p' "$W/devrt-build.log"
+"$W/bin/devrt_test" >"$W/devrt.out" 2>&1
+rc=$?
+cat "$W/devrt.out"
+expect_rc "the version, the barrier and the entries of the device runtime answer as documented" "$rc" 0
+mandoc -T lint -W warning "$CN/man/libcudadevrt.3" >"$W/mandoc-devrt.out" 2>&1
+rc=$?
+[ "$rc" -eq 0 ] && [ ! -s "$W/mandoc-devrt.out" ]
+rc=$?
+expect_rc "libcudadevrt.3 is mandoc -T lint -W warning clean" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,20p' "$W/mandoc-devrt.out"
+missing=
+for _n in cudaNativeDevrtVersion cudaNativeDevrtVersionString cudaNativeDevrtVersionParts \
+    cudaNativeDevrtBarrierBytes cudaNativeDevrtEntryCount cudaNativeDevrtEntryName \
+    cudaNativeDevrtEntryMinSm cudaNativeDevrtEntryProvided __cuda_native_grid_sync \
+    __cuda_native_griddepcontrol_wait __cuda_native_griddepcontrol_launch_dependents \
+    cudaLaunchDevice 'none of the three entries is provided'; do
+	grep -q "$_n" "$CN/man/libcudadevrt.3" || missing="$missing $_n"
+done
+[ -z "$missing" ]
+rc=$?
+expect_rc "libcudadevrt.3 names every function, every entry and the dynamic parallelism it leaves out${missing:+ (missing:$missing)}" "$rc" 0
+
 # ---- the clang registration contract, end to end --------------------------
 LLVM=${LLVM:-/usr/local/llvm23}
 if [ -x "$LLVM/bin/clang" ]; then
@@ -439,7 +585,7 @@ rc=$?
 rc=$?
 expect_rc "libcudart.3 is mandoc -T lint -W warning clean" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,20p' "$W/mandoc.out"
-grep -q 'libcudart-native.so.13' "$L/man/libcudart.3"
+grep -q 'libcudart.so.13' "$L/man/libcudart.3"
 rc=$?
 expect_rc "the manual names the library it documents" "$rc" 0
 grep -q 'cudaErrorNotSupported' "$L/man/libcudart.3" &&

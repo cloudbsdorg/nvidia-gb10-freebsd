@@ -94,6 +94,7 @@ __cudaRegisterFatBinary(void *wrapper_pointer)
 	}
 	cudart_fatbins[cudart_fatbin_count++] = record;
 	pthread_mutex_unlock(&cudart_registry_lock);
+	cudart_trace_fatbin(members);
 	return (&record->handle);
 }
 
@@ -102,7 +103,7 @@ __cudaRegisterFatBinaryEnd(void **handle)
 {
 	/* Every kernel of the fat binary is registered by the time the
 	 * registration ends; the runtime keeps the registration as it is. */
-	(void)handle;
+	cudart_trace_handle("register_fatbin_end", handle);
 }
 
 void
@@ -111,6 +112,7 @@ __cudaUnregisterFatBinary(void **handle)
 	struct cudart_fatbin *record;
 	size_t index, i;
 
+	cudart_trace_handle("unregister_fatbin", handle);
 	if (handle == NULL)
 		return;
 	pthread_mutex_lock(&cudart_registry_lock);
@@ -129,6 +131,8 @@ __cudaUnregisterFatBinary(void **handle)
 		struct cudart_kernel *previous = NULL;
 		struct cudart_kernel *current = cudart_kernel_list;
 
+		cudart_trace_function("unregister_function",
+		    record->kernels[i]->name, 1);
 		while (current != NULL) {
 			if (current == record->kernels[i]) {
 				if (previous == NULL)
@@ -171,8 +175,11 @@ __cudaRegisterFunction(void **handle, const void *host_func,
 	(void)block_dim;
 	(void)grid_dim;
 	(void)word_size;
-	if (handle == NULL)
+	if (handle == NULL) {
+		cudart_trace_function("register_function",
+		    device_name != NULL ? device_name : device_func, 0);
 		return (1);
+	}
 
 	pthread_mutex_lock(&cudart_registry_lock);
 	for (i = 0; i < cudart_fatbin_count; i++)
@@ -238,6 +245,7 @@ __cudaRegisterFunction(void **handle, const void *host_func,
 	cudart_kernel_total++;
 	record->kernels[record->kernel_count++] = kernel;
 	pthread_mutex_unlock(&cudart_registry_lock);
+	cudart_trace_function("register_function", kernel->name, 1);
 	return (0);
 }
 

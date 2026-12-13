@@ -69,8 +69,8 @@ config_check(dim3 grid, dim3 block, size_t shared_mem, int device)
 	return (cudaSuccess);
 }
 
-cudaError_t
-cudaLaunchKernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
+static cudaError_t
+launch_kernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
     size_t sharedMem, cudaStream_t stream)
 {
 	CUfunction function = NULL;
@@ -106,6 +106,18 @@ cudaLaunchKernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
 		return (cudart_driver_fail(result,
 		    "the driver refused or failed the launch"));
 	return (cudaSuccess);
+}
+
+cudaError_t
+cudaLaunchKernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
+    size_t sharedMem, cudaStream_t stream)
+{
+	cudaError_t status;
+
+	status = launch_kernel(func, gridDim, blockDim, args, sharedMem,
+	    stream);
+	cudart_trace_launch((int)status);
+	return (status);
 }
 
 cudaError_t

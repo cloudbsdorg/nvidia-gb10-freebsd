@@ -1,0 +1,107 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 13, 2026
+.Dt LIBCUDADEVRT 3
+.Os
+.Sh NAME
+.Nm libcudadevrt
+.Nd the device runtime archive of the cuda-native SDK
+.Sh LIBRARY
+CUDA Device Runtime (libcudadevrt.a, -lcudadevrt)
+.Sh SYNOPSIS
+.In cuda_native_devrt.h
+.Ft int
+.Fn cudaNativeDevrtVersion void
+.Ft const char *
+.Fn cudaNativeDevrtVersionString void
+.Ft void
+.Fn cudaNativeDevrtVersionParts "int *major" "int *minor" "int *patch"
+.Ft size_t
+.Fn cudaNativeDevrtBarrierBytes void
+.Ft unsigned
+.Fn cudaNativeDevrtEntryCount void
+.Ft const char *
+.Fn cudaNativeDevrtEntryName "unsigned index"
+.Ft int
+.Fn cudaNativeDevrtEntryMinSm "unsigned index"
+.Ft int
+.Fn cudaNativeDevrtEntryProvided "unsigned index"
+.Sh DESCRIPTION
+.Pa libcudadevrt.a
+is the archive the link line of a CUDA program names with
+.Fl lcudadevrt ;
+CMake and
+.Xr nvcc 1
+put it there.
+It is installed in
+.Pa lib64
+of the SDK tree and is an archive only.
+.Pp
+The device half of the device runtime lives in
+.Pa nvvm/libdevice/libdevice.10.bc ,
+which every kernel links, so a kernel needs nothing from the archive at run
+time.
+The archive holds what the host side needs to know about it:
+.Bl -tag -width "cudaNativeDevrtBarrierBytes"
+.It Fn cudaNativeDevrtVersion
+the release of the device runtime as
+.Dv major * 10000 + minor * 100 + patch ,
+.Fn cudaNativeDevrtVersionString
+the same release as text, and
+.Fn cudaNativeDevrtVersionParts
+its three numbers.
+The text and the numbers are made from the same three macros of the header,
+so they cannot disagree.
+.It Fn cudaNativeDevrtBarrierBytes
+the bytes the runtime reserves for the barrier word of one cooperative
+launch, which is the macro
+.Dv CUDA_NATIVE_DEVRT_BARRIER_BYTES :
+one 64-bit word.
+.It Fn cudaNativeDevrtEntryCount
+the number of device entry points the device runtime covers, and for each
+entry from 0 up to that number:
+.Fn cudaNativeDevrtEntryName
+its name,
+.Fn cudaNativeDevrtEntryMinSm
+the lowest architecture it needs as the number of the
+.Dv sm_NN
+name (70 for
+.Dv sm_70 ) ,
+and
+.Fn cudaNativeDevrtEntryProvided
+whether
+.Pa libdevice.10.bc
+defines it yet.
+In this release none of the three entries is provided: an entry that is listed
+and not provided is the plan of the device runtime, not a promise, and a
+kernel that calls it does not link.
+.El
+.Pp
+The entries are
+.Dv __cuda_native_grid_sync ,
+the grid barrier behind
+.Dv grid_group::sync() ,
+and the two wrappers of programmatic dependent launch,
+.Dv __cuda_native_griddepcontrol_wait
+and
+.Dv __cuda_native_griddepcontrol_launch_dependents .
+An index past the last entry gets a
+.Dv NULL
+name, an architecture of 0 and a provided flag of 0.
+.Pp
+Device-side dynamic parallelism, a kernel that launches a kernel
+.Pq Fn cudaLaunchDevice ,
+is not in the archive and is not provided by this SDK.
+.Sh FILES
+.Bl -tag -width "share/cuda-native/include/cuda_native_devrt.h"
+.It Pa lib64/libcudadevrt.a
+the archive.
+.It Pa share/cuda-native/include/cuda_native_devrt.h
+the declarations above.
+.El
+.Sh SEE ALSO
+.Xr nvcc 1 ,
+.Xr libcudart 3 ,
+.Xr cuda-native-toolchain 7
+.Sh HISTORY
+The archive first appeared in cuda-native 0.1.0.

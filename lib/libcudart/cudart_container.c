@@ -238,6 +238,7 @@ cudart_fatbin_refused(const char *reason)
 {
 	fprintf(stderr, "libcudart: %s; the fat binary was not registered\n",
 	    reason);
+	cudart_trace_refused(reason);
 	return (NULL);
 }
 
