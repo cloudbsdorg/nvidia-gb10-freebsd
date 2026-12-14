@@ -131,7 +131,13 @@ checked). Sources read for this round: FreeBSD's `sys/compat/linuxkpi/common/src
   - the Runtime API reference: the `cudaError_t` values, `cudaLaunchKernel`, the texture read modes
     and the surface boundary modes;
   - the Driver API reference: `cuuint32_t` and `cuuint64_t`;
-  - the Math API reference: the host math functions;
+  - the Math API reference: the host math functions, and the half and bfloat16 intrinsic names,
+    signatures, rounding, saturation and NaN behaviour;
+  - the PTX ISA: the half and bfloat16 arithmetic, comparison, conversion and min/max instructions
+    and their target-architecture requirements: `add`/`sub`/`mul`/`fma` for half from sm_53,
+    `fma` for bfloat16 from sm_80, `add`/`sub`/`mul` and `set` for bfloat16 from sm_90,
+    `min`/`max` for both formats from sm_80, `cvt.bf16.{s64,u64,f64}` from sm_90; also the
+    absence of a half division instruction and of `.sat` forms for bfloat16;
   - the CUDA C++ Programming Guide: the execution and memory space keywords, the vector types and
     their alignment, the `make_<type>` constructors, and the `__cvta_generic_to_*` conversions.
 

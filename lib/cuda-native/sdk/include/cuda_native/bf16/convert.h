@@ -29,14 +29,16 @@ namespace cuda_native {
 namespace bf16 {
 
 /* bfloat16_of_float: the host path of one float to one bfloat16. */
-inline __nv_bfloat16 bfloat16_of_float(float a, enum fp16::round_mode mode)
+__host__ __device__ __forceinline__ __nv_bfloat16 bfloat16_of_float(float a,
+    enum fp16::round_mode mode)
 {
 	return __nv_bfloat16(__nv_bfloat16_raw{
 		f32_bits_to_bf16(fp16::bits_of_float(a), mode) });
 }
 
 /* float_of_bfloat16: the host path of one bfloat16 to one float. */
-inline float float_of_bfloat16(__nv_bfloat16 a)
+__host__ __device__ __forceinline__ float float_of_bfloat16(
+    __nv_bfloat16 a)
 {
 	return fp16::float_of_bits(bf16_bits_to_f32(a.__x));
 }
@@ -44,7 +46,7 @@ inline float float_of_bfloat16(__nv_bfloat16 a)
 /* cvt_rn_f32_bf16: one float to one bfloat16, round to nearest even. */
 __host__ __device__ __forceinline__ __nv_bfloat16 cvt_rn_f32_bf16(float a)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
 	__nv_bfloat16_raw r;
 
 	asm("cvt.rn.bf16.f32 %0, %1;" : "=h"(r.x) : "f"(a));
@@ -57,7 +59,7 @@ __host__ __device__ __forceinline__ __nv_bfloat16 cvt_rn_f32_bf16(float a)
 /* cvt_bf16_f32: one bfloat16 to one float, which is exact. */
 __host__ __device__ __forceinline__ float cvt_bf16_f32(__nv_bfloat16 a)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
 	float r;
 
 	asm("cvt.f32.bf16 %0, %1;" : "=f"(r) : "h"(a.__x));
@@ -70,7 +72,7 @@ __host__ __device__ __forceinline__ float cvt_bf16_f32(__nv_bfloat16 a)
 /* cvt_rz_f32_bf16: one float to one bfloat16, toward zero. */
 __host__ __device__ __forceinline__ __nv_bfloat16 cvt_rz_f32_bf16(float a)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
 	__nv_bfloat16_raw r;
 
 	asm("cvt.rz.bf16.f32 %0, %1;" : "=h"(r.x) : "f"(a));
@@ -118,7 +120,7 @@ __host__ __device__ __forceinline__ __nv_bfloat16 cvt_ru_f32_bf16(float a)
 __host__ __device__ __forceinline__ unsigned int cvt_rn_f32x2_bf16x2(
     float lo, float hi)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
 	unsigned int r;
 
 	asm("cvt.rn.bf16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo));
@@ -134,7 +136,7 @@ __host__ __device__ __forceinline__ unsigned int cvt_rn_f32x2_bf16x2(
 /* cvt_f64_bf16: one double to one bfloat16, in one rounding step. */
 __host__ __device__ __forceinline__ __nv_bfloat16 cvt_f64_bf16(double d)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
 	__nv_bfloat16_raw r;
 
 	asm("cvt.rn.bf16.f64 %0, %1;" : "=h"(r.x) : "d"(d));
@@ -149,7 +151,7 @@ __host__ __device__ __forceinline__ __nv_bfloat16 cvt_f64_bf16(double d)
 /* cvt_s64_bf16 / cvt_u64_bf16: one integer to one bfloat16, one rounding. */
 __host__ __device__ __forceinline__ __nv_bfloat16 cvt_s64_bf16(long long v)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
 	__nv_bfloat16_raw r;
 
 	asm("cvt.rn.bf16.s64 %0, %1;" : "=h"(r.x) : "l"(v));
@@ -163,7 +165,7 @@ __host__ __device__ __forceinline__ __nv_bfloat16 cvt_s64_bf16(long long v)
 __host__ __device__ __forceinline__ __nv_bfloat16 cvt_u64_bf16(
     unsigned long long v)
 {
-#if defined(__CUDA_ARCH__)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
 	__nv_bfloat16_raw r;
 
 	asm("cvt.rn.bf16.u64 %0, %1;" : "=h"(r.x) : "l"(v));

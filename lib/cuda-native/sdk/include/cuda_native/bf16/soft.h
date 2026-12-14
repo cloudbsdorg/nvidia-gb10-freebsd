@@ -90,7 +90,8 @@ const int BF16_HALF_MIN_EXP = -7;
  * integer up to 256 is exact; above it the rounding keeps the 8 significand
  * bits.
  */
-inline unsigned short u64_to_bf16(unsigned long long mag, unsigned int sign,
+__host__ __device__ __forceinline__ unsigned short u64_to_bf16(
+    unsigned long long mag, unsigned int sign,
     enum fp16::round_mode mode)
 {
 	int b;
@@ -123,7 +124,8 @@ inline unsigned short u64_to_bf16(unsigned long long mag, unsigned int sign,
 
 /* s64_to_bf16: the same for a signed integer, without negating the most
  * negative value. */
-inline unsigned short s64_to_bf16(long long v, enum fp16::round_mode mode)
+__host__ __device__ __forceinline__ unsigned short s64_to_bf16(long long v,
+    enum fp16::round_mode mode)
 {
 	const unsigned int sign = v < 0 ? 0x8000u : 0u;
 	const unsigned long long mag = v < 0 ?
@@ -137,8 +139,8 @@ inline unsigned short s64_to_bf16(long long v, enum fp16::round_mode mode)
  * mode in one step.  A NaN keeps the sign and the top seven bits of its
  * payload, quieted.
  */
-inline unsigned short f64_bits_to_bf16(unsigned long long bits,
-    enum fp16::round_mode mode)
+__host__ __device__ __forceinline__ unsigned short f64_bits_to_bf16(
+    unsigned long long bits, enum fp16::round_mode mode)
 {
 	const unsigned int sign = (unsigned int)((bits >> 48) & 0x8000u);
 	const unsigned int exp = (unsigned int)((bits >> 52) & 0x7FFu);

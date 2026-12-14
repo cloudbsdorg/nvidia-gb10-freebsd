@@ -149,10 +149,305 @@ extern "C" __global__ void k_highs2bfloat162(const __nv_bfloat162 *in,
 	out[0] = __highs2bfloat162(in[0], in[1]);
 }
 
+/* ---- arithmetic: one kernel per intrinsic ------------------------------- */
+// isa: k_hadd|add\.rn\.bf16
+extern "C" __global__ void k_hadd(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hadd(in[0], in[1]);
+}
+
+// isa: k_hadd2|add\.rn\.bf16x2
+extern "C" __global__ void k_hadd2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hadd2(in[0], in[1]);
+}
+
+// PTX has no .sat for bfloat16: the saturating form is binary32 and clamps.
+// isa: k_hadd_sat|add\.f32
+// isa: k_hadd_sat|cvt\.rn\.bf16\.f32
+extern "C" __global__ void k_hadd_sat(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hadd_sat(in[0], in[1]);
+}
+
+// isa: k_hadd2_sat|add\.f32
+// isa: k_hadd2_sat|cvt\.rn\.bf16\.f32
+extern "C" __global__ void k_hadd2_sat(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hadd2_sat(in[0], in[1]);
+}
+
+// isa: k_hsub|sub\.rn\.bf16
+extern "C" __global__ void k_hsub(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hsub(in[0], in[1]);
+}
+
+// isa: k_hsub2|sub\.rn\.bf16x2
+extern "C" __global__ void k_hsub2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hsub2(in[0], in[1]);
+}
+
+// isa: k_hmul|mul\.rn\.bf16
+extern "C" __global__ void k_hmul(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hmul(in[0], in[1]);
+}
+
+// isa: k_hmul2|mul\.rn\.bf16x2
+extern "C" __global__ void k_hmul2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hmul2(in[0], in[1]);
+}
+
+// isa: k_hfma|fma\.rn\.bf16
+extern "C" __global__ void k_hfma(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hfma(in[0], in[1], in[2]);
+}
+
+// isa: k_hfma2|fma\.rn\.bf16x2
+extern "C" __global__ void k_hfma2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hfma2(in[0], in[1], in[2]);
+}
+
+/* PTX has no bfloat16 division: the device path divides in binary32 and
+ * narrows. */
+// isa: k_hdiv|div\.rn\.f32
+// isa: k_hdiv|cvt\.rn\.bf16\.f32
+// isa-no: k_hdiv|div\.rn\.bf16
+extern "C" __global__ void k_hdiv(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hdiv(in[0], in[1]);
+}
+
+// isa: k_h2div|div\.rn\.f32
+// isa: k_h2div|cvt\.rn\.bf16x2\.f32
+extern "C" __global__ void k_h2div(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __h2div(in[0], in[1]);
+}
+
+// isa: k_hneg|xor\.b
+extern "C" __global__ void k_hneg(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hneg(in[0]);
+}
+
+// isa: k_hneg2|xor\.b
+extern "C" __global__ void k_hneg2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hneg2(in[0]);
+}
+
+// isa: k_habs|and\.b
+extern "C" __global__ void k_habs(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __habs(in[0]);
+}
+
+// isa: k_habs2|and\.b
+extern "C" __global__ void k_habs2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __habs2(in[0]);
+}
+
+/* ---- comparisons and max/min -------------------------------------------- */
+// isa: k_heq|set\.eq\.bf16\.bf16
+extern "C" __global__ void k_heq(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __heq(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hequ|set\.equ\.bf16\.bf16
+extern "C" __global__ void k_hequ(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hequ(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hne|set\.ne\.bf16\.bf16
+extern "C" __global__ void k_hne(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hne(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hneu|set\.neu\.bf16\.bf16
+extern "C" __global__ void k_hneu(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hneu(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hlt|set\.lt\.bf16\.bf16
+extern "C" __global__ void k_hlt(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hlt(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hltu|set\.ltu\.bf16\.bf16
+extern "C" __global__ void k_hltu(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hltu(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hgt|set\.gt\.bf16\.bf16
+extern "C" __global__ void k_hgt(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hgt(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hgtu|set\.gtu\.bf16\.bf16
+extern "C" __global__ void k_hgtu(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hgtu(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hle|set\.le\.bf16\.bf16
+extern "C" __global__ void k_hle(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hle(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hleu|set\.leu\.bf16\.bf16
+extern "C" __global__ void k_hleu(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hleu(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hge|set\.ge\.bf16\.bf16
+extern "C" __global__ void k_hge(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hge(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hgeu|set\.geu\.bf16\.bf16
+extern "C" __global__ void k_hgeu(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hgeu(in[0], in[1]) ? in[0] : in[1];
+}
+
+// isa: k_hisnan|set\.nan\.bf16\.bf16
+extern "C" __global__ void k_hisnan(const __nv_bfloat16 *in, int *out)
+{
+	out[0] = __hisnan(in[0]);
+}
+
+// isa: k_hisinf|setp\.eq\.b16
+extern "C" __global__ void k_hisinf(const __nv_bfloat16 *in, int *out)
+{
+	out[0] = __hisinf(in[0]);
+}
+
+// isa: k_heq2|set\.eq\.u32\.bf16x2
+extern "C" __global__ void k_heq2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __heq2(in[0], in[1]);
+}
+
+// isa: k_hgt2_mask|set\.gt\.u32\.bf16x2
+extern "C" __global__ void k_hgt2_mask(const __nv_bfloat162 *in,
+    unsigned int *out)
+{
+	out[0] = __hgt2_mask(in[0], in[1]);
+}
+
+// isa: k_hbeq2|set\.eq\.u32\.bf16x2
+extern "C" __global__ void k_hbeq2(const __nv_bfloat162 *in, int *out)
+{
+	out[0] = __hbeq2(in[0], in[1]);
+}
+
+// isa: k_hisnan2|set\.nan\.bf16\.bf16
+extern "C" __global__ void k_hisnan2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hisnan2(in[0]);
+}
+
+// isa: k_hmax|max\.bf16
+extern "C" __global__ void k_hmax(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hmax(in[0], in[1]);
+}
+
+// isa: k_hmax2|max\.bf16x2
+extern "C" __global__ void k_hmax2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hmax2(in[0], in[1]);
+}
+
+// isa: k_hmax_nan|max\.bf16
+extern "C" __global__ void k_hmax_nan(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hmax_nan(in[0], in[1]);
+}
+
+// isa: k_hmin|min\.bf16
+extern "C" __global__ void k_hmin(const __nv_bfloat16 *in,
+    __nv_bfloat16 *out)
+{
+	out[0] = __hmin(in[0], in[1]);
+}
+
+// isa: k_hmin2|min\.bf16x2
+extern "C" __global__ void k_hmin2(const __nv_bfloat162 *in,
+    __nv_bfloat162 *out)
+{
+	out[0] = __hmin2(in[0], in[1]);
+}
+
 #else /* host */
 
 /* ---- host side: bit-exact expectations ---------------------------------- */
 #include "check.h"
+
+/* b16: the bfloat16 whose encoding is b. */
+static __nv_bfloat16 b16(unsigned int b)
+{
+	return __nv_bfloat16(__nv_bfloat16_raw{ (unsigned short)b });
+}
+
+/* b2x: the pair whose low half is lo and whose high half is hi. */
+static __nv_bfloat162 b2x(unsigned int lo, unsigned int hi)
+{
+	__nv_bfloat162_raw r;
+
+	r.x = lo | (hi << 16);
+	return __nv_bfloat162(r);
+}
 
 /*
  * bf16_case: one binary32 value in all four modes.  wrn/wrz/wrd/wru are the
@@ -430,6 +725,208 @@ int main(void)
 			bits("__highs2bfloat162 takes the high halves",
 			    c.x.__x | (c.y.__x << 16), 0x40804000u);
 		}
+	}
+
+	/* ---- arithmetic ----------------------------------------------------- */
+	{
+		__nv_bfloat16 a = b16(0x3F80u);	/* 1.0 */
+		__nv_bfloat16 b = b16(0x4000u);	/* 2.0 */
+		__nv_bfloat16 c = b16(0x4040u);	/* 3.0 */
+		__nv_bfloat16 zero = b16(0x0000u);
+		__nv_bfloat16 big = b16(0x7F7Fu);
+		__nv_bfloat16 sub = b16(0x0001u);	/* 2^-133 */
+		__nv_bfloat16 nan = b16(0x7FC0u);
+		__nv_bfloat16 r;
+
+		bits("__hadd 1+2", __hadd(a, b).__x, 0x4040u);
+		bits("__hadd 1+1", __hadd(a, a).__x, 0x4000u);
+		bits("__hadd overflow", __hadd(big, big).__x, 0x7F80u);
+		bits("__hadd tie to even (1+2^-8)",
+		    __hadd(a, b16(0x3B80u)).__x, 0x3F80u);
+		bits("__hadd tie to even (1+3*2^-8)",
+		    __hadd(a, b16(0x3C40u)).__x, 0x3F82u);
+		bits("__hsub 1-2", __hsub(a, b).__x, 0xBF80u);
+		bits("__hsub 1-1 is +0.0", __hsub(a, a).__x, 0x0000u);
+		bits("__hmul 1*2", __hmul(a, b).__x, 0x4000u);
+		bits("__hmul overflow", __hmul(big, b).__x, 0x7F80u);
+		bits("__hmul subnormal tie to even", __hmul(sub,
+		    b16(0x3F00u)).__x, 0x0000u);
+		bits("__hmul subnormal rounds up", __hmul(sub,
+		    b16(0x3FC0u)).__x, 0x0002u);
+		bits("__hfma 2*3+1", __hfma(b, c, a).__x, 0x40E0u);
+		bits("__hfma_rn 2*3+1", __hfma_rn(b, c, a).__x, 0x40E0u);
+		bits("__hfma tie to even (1*1+2^-8)",
+		    __hfma(a, a, b16(0x3B80u)).__x, 0x3F80u);
+		r = __hfma(zero, b16(0x7F80u), a);
+		truth("__hfma 0*inf+1 is NaN", __hisnan(r));
+		bits("__hdiv 1/2", __hdiv(a, b).__x, 0x3F00u);
+		bits("__hdiv 1/3", __hdiv(a, c).__x, 0x3EABu);
+		bits("__hdiv 1/0", __hdiv(a, zero).__x, 0x7F80u);
+		bits("__hdiv -1/0", __hdiv(b16(0xBF80u), zero).__x, 0xFF80u);
+		r = __hdiv(zero, zero);
+		truth("__hdiv 0/0 is NaN", __hisnan(r));
+		bits("__hdiv subnormal / 2", __hdiv(sub, b).__x, 0x0000u);
+		bits("__hdiv 1 / subnormal overflows", __hdiv(a, sub).__x,
+		    0x7F80u);
+		bits("__hneg 1", __hneg(a).__x, 0xBF80u);
+		bits("__hneg +0.0", __hneg(zero).__x, 0x8000u);
+		bits("__hneg -0.0", __hneg(b16(0x8000u)).__x, 0x0000u);
+		bits("__hneg NaN keeps the payload", __hneg(nan).__x, 0xFFC0u);
+		bits("__habs -1", __habs(b16(0xBF80u)).__x, 0x3F80u);
+		bits("__habs -0.0", __habs(b16(0x8000u)).__x, 0x0000u);
+		bits("__habs -NaN", __habs(b16(0xFFC0u)).__x, 0x7FC0u);
+		bits("__hadd_sat 2-1", __hadd_sat(b,
+		    b16(0xBF80u)).__x, 0x3F80u);
+		bits("__hadd_sat -1-1 flushes to +0.0",
+		    __hadd_sat(b16(0xBF80u), b16(0xBF80u)).__x, 0x0000u);
+		bits("__hadd_sat NaN flushes to +0.0",
+		    __hadd_sat(nan, a).__x, 0x0000u);
+		bits("__hsub_sat 0.5-1 flushes to +0.0",
+		    __hsub_sat(b16(0x3F00u), a).__x, 0x0000u);
+		bits("__hmul_sat 2*2", __hmul_sat(b, b).__x, 0x3F80u);
+		bits("__hfma_sat 2*2-3", __hfma_sat(b, b,
+		    b16(0x4040u)).__x, 0x3F80u);
+		bits("__hfma_sat 2*2-5 flushes to +0.0",
+		    __hfma_sat(b, b, b16(0xC0A0u)).__x, 0x0000u);
+	}
+
+	/* ---- the pairs ------------------------------------------------------ */
+	{
+		__nv_bfloat162 p = b2x(0x3F80u, 0x4000u);	/* (1, 2) */
+		__nv_bfloat162 q = b2x(0x4040u, 0x4080u);	/* (3, 4) */
+
+		bits("__hadd2 (1,2)+(3,4)",
+		    __hadd2(p, q).x.__x | (__hadd2(p, q).y.__x << 16),
+		    0x40C04080u);
+		bits("__hmul2 (1,2)*(3,4)",
+		    __hmul2(p, q).x.__x | (__hmul2(p, q).y.__x << 16),
+		    0x41004040u);
+		bits("__h2div (1,2)/(3,4)",
+		    __h2div(p, q).x.__x | (__h2div(p, q).y.__x << 16),
+		    0x3F003EABu);
+		bits("__hneg2 (1,2)",
+		    __hneg2(p).x.__x | (__hneg2(p).y.__x << 16),
+		    0xC000BF80u);
+		bits("__habs2 of the negative",
+		    __habs2(__hneg2(p)).x.__x |
+		    (__habs2(__hneg2(p)).y.__x << 16), 0x40003F80u);
+		bits("__hfma2_rn (1,2)*(3,4)+(3,4)",
+		    __hfma2_rn(p, q, q).x.__x |
+		    (__hfma2_rn(p, q, q).y.__x << 16), 0x414040C0u);
+		bits("__hmax2", __hmax2(p, q).x.__x |
+		    (__hmax2(p, q).y.__x << 16), 0x40804040u);
+		bits("__hmin2", __hmin2(p, q).x.__x |
+		    (__hmin2(p, q).y.__x << 16), 0x40003F80u);
+		bits("__hadd2_sat clamps to [0,1]",
+		    __hadd2_sat(p, q).x.__x |
+		    (__hadd2_sat(p, q).y.__x << 16), 0x3F803F80u);
+
+		/* The signed-zero rule of max/min, both operand orders. */
+		__nv_bfloat162 zz = b2x(0x0000u, 0x8000u);	/* (+0, -0) */
+		__nv_bfloat162 zr = b2x(0x8000u, 0x0000u);	/* (-0, +0) */
+
+		bits("__hmax2 (+0,-0) is (+0,+0)",
+		    __hmax2(zz, zr).x.__x |
+		    (__hmax2(zz, zr).y.__x << 16), 0x00000000u);
+		bits("__hmax2_nan (+0,-0) is (+0,+0)",
+		    __hmax2_nan(zz, zr).x.__x |
+		    (__hmax2_nan(zz, zr).y.__x << 16), 0x00000000u);
+		bits("__hmin2 (+0,-0) is (-0,-0)",
+		    __hmin2(zz, zr).x.__x |
+		    (__hmin2(zz, zr).y.__x << 16), 0x80008000u);
+		bits("__hmin2_nan (+0,-0) is (-0,-0)",
+		    __hmin2_nan(zz, zr).x.__x |
+		    (__hmin2_nan(zz, zr).y.__x << 16), 0x80008000u);
+	}
+
+	/* ---- comparisons ---------------------------------------------------- */
+	{
+		__nv_bfloat16 one = b16(0x3F80u), two = b16(0x4000u);
+		__nv_bfloat16 nan = b16(0x7FC0u);
+
+		truth("__heq 1,1", __heq(one, one));
+		truth("__heq NaN,1 is false", !__heq(nan, one));
+		truth("__hne 1,2", __hne(one, two));
+		truth("__hne NaN,1 is false", !__hne(nan, one));
+		truth("__hequ NaN,1 is true", __hequ(nan, one));
+		truth("__hneu NaN,1 is true", __hneu(nan, one));
+		truth("__hlt 1,2", __hlt(one, two));
+		truth("__hltu NaN,2 is true", __hltu(nan, two));
+		truth("__hgt 2,1", __hgt(two, one));
+		truth("__hgtu NaN,1 is true", __hgtu(nan, one));
+		truth("__hle 1,1", __hle(one, one));
+		truth("__hleu NaN,1 is true", __hleu(nan, one));
+		truth("__hge 1,1", __hge(one, one));
+		truth("__hgeu NaN,1 is true", __hgeu(nan, one));
+		truth("__hisnan of a NaN", __hisnan(nan));
+		truth("__hisnan of 1 is false", !__hisnan(one));
+		bits("__hisinf +inf", (unsigned int)__hisinf(b16(0x7F80u)), 1u);
+		bits("__hisinf -inf", (unsigned int)(-__hisinf(b16(0xFF80u))),
+		    1u);
+		bits("__hisinf 1", (unsigned int)__hisinf(one), 0u);
+	}
+
+	/* ---- the pair comparisons ------------------------------------------- */
+	{
+		__nv_bfloat162 p = b2x(0x3F80u, 0x4000u);	/* (1, 2) */
+		__nv_bfloat162 q = b2x(0x4040u, 0x4080u);	/* (3, 4) */
+		__nv_bfloat162 n = b2x(0x7FC0u, 0x3F80u);	/* (NaN, 1) */
+		__nv_bfloat162 m = b2x(0x4000u, 0x4000u);	/* (2, 2) */
+
+		bits("__heq2 p,p", __heq2(p, p).x.__x |
+		    (__heq2(p, p).y.__x << 16), 0x3F803F80u);
+		bits("__hgt2_mask q>p", __hgt2_mask(q, p), 0xFFFFFFFFu);
+		bits("__hgt2_mask p>q", __hgt2_mask(p, q), 0x00000000u);
+		truth("__hbeq2 p,p", __hbeq2(p, p));
+		truth("__hbeq2 p,q is false", !__hbeq2(p, q));
+		bits("__hisnan2 (NaN,1)", __hisnan2(n).x.__x |
+		    (__hisnan2(n).y.__x << 16), 0x00003F80u);
+		bits("__hmax2 with a NaN lane", __hmax2(n, m).x.__x |
+		    (__hmax2(n, m).y.__x << 16), 0x40004000u);
+		bits("__hmax2_nan with a NaN lane", __hmax2_nan(n, m).x.__x |
+		    (__hmax2_nan(n, m).y.__x << 16), 0x40007FC0u);
+		bits("__hmin2 with a NaN lane", __hmin2(n, m).x.__x |
+		    (__hmin2(n, m).y.__x << 16), 0x3F804000u);
+	}
+
+	/* ---- max and min ---------------------------------------------------- */
+	{
+		__nv_bfloat16 one = b16(0x3F80u), two = b16(0x4000u);
+		__nv_bfloat16 nan = b16(0x7FC0u);
+
+		bits("__hmax 1,2", __hmax(one, two).__x, 0x4000u);
+		bits("__hmax NaN,1 returns the number",
+		    __hmax(nan, one).__x, 0x3F80u);
+		bits("__hmax 1,NaN returns the number",
+		    __hmax(one, nan).__x, 0x3F80u);
+		bits("__hmax NaN,NaN is the canonical NaN",
+		    __hmax(nan, nan).__x, 0x7FC0u);
+		bits("__hmax_nan NaN,1 is the canonical NaN",
+		    __hmax_nan(nan, one).__x, 0x7FC0u);
+		bits("__hmin 1,2", __hmin(one, two).__x, 0x3F80u);
+		bits("__hmin NaN,2 returns the number",
+		    __hmin(nan, two).__x, 0x4000u);
+		bits("__hmin_nan NaN,2 is the canonical NaN",
+		    __hmin_nan(nan, two).__x, 0x7FC0u);
+
+		/* max selects +0 and min selects -0 when the two are equal
+		 * zeros, in either operand order, and the _nan forms too. */
+		__nv_bfloat16 pz = b16(0x0000u), nz = b16(0x8000u);
+
+		bits("__hmax +0,-0 is +0", __hmax(pz, nz).__x, 0x0000u);
+		bits("__hmax -0,+0 is +0", __hmax(nz, pz).__x, 0x0000u);
+		bits("__hmax -0,-0 is -0", __hmax(nz, nz).__x, 0x8000u);
+		bits("__hmax_nan +0,-0 is +0", __hmax_nan(pz, nz).__x,
+		    0x0000u);
+		bits("__hmax_nan -0,+0 is +0", __hmax_nan(nz, pz).__x,
+		    0x0000u);
+		bits("__hmin +0,-0 is -0", __hmin(pz, nz).__x, 0x8000u);
+		bits("__hmin -0,+0 is -0", __hmin(nz, pz).__x, 0x8000u);
+		bits("__hmin +0,+0 is +0", __hmin(pz, pz).__x, 0x0000u);
+		bits("__hmin_nan +0,-0 is -0", __hmin_nan(pz, nz).__x,
+		    0x8000u);
+		bits("__hmin_nan -0,+0 is -0", __hmin_nan(nz, pz).__x,
+		    0x8000u);
 	}
 
 	printf("bf16 host: %d passed, %d failed\n", cn_pass, cn_fail);

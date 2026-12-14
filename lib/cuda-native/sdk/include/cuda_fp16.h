@@ -6,14 +6,17 @@
  * and intrinsics of the CUDA Math API.  The content lives in the parts
  * under cuda_native/fp16/, so that this header and every part stay small:
  *
- *   types.h    __half, __half2, __half_raw, __half2_raw and their layout
- *   soft.h     the software conversions of the host path
- *   convert.h  float to half and back, and the halves of a pair
+ *   types.h     __half, __half2, __half_raw, __half2_raw and their layout
+ *   soft.h      the software conversions of the host path
+ *   convert.h   float to half and back, and the halves of a pair
+ *   arith.h     add, sub, mul, fma, div, neg, abs and the saturating forms
+ *   compare.h   the comparisons, the NaN and infinity tests, max and min
  *
  * The storage and the pair bit moves are the shared ones of
- * cuda_native/base16.h.
+ * cuda_native/base16.h; the API bodies are the shared ones of
+ * cuda_native/arith16.h and compare16.h.
  *
- * The opt-out macros of the Math API are honoured: __CUDA_NO_HALF_CONVERSIONS__
+ * The opt-out macro of the Math API is honoured: __CUDA_NO_HALF_CONVERSIONS__
  * takes the float constructor and the float conversion away from __half.
  */
 #ifndef __CUDA_FP16_H__
@@ -25,6 +28,8 @@
 
 #include "cuda_native/fp16/types.h"
 #include "cuda_native/fp16/convert.h"
+#include "cuda_native/fp16/arith.h"
+#include "cuda_native/fp16/compare.h"
 
 #endif /* __cplusplus */
 

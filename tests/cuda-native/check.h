@@ -50,6 +50,20 @@ static void bits(const char *name, unsigned int got, unsigned int want)
 	}
 }
 
+/* truth: one boolean expectation, named.  The label states the claim; a
+ * failure says that the asserted condition is false, never that a value is
+ * "false" beside a label that also says so. */
+static void truth(const char *name, int got)
+{
+	if (got) {
+		cn_pass++;
+		printf("ok   %s\n", name);
+	} else {
+		cn_fail++;
+		printf("FAIL %s: the asserted condition is false\n", name);
+	}
+}
+
 /* pow2_bits: the binary32 encoding of 2^k, k from -149 to 127. */
 static unsigned int pow2_bits(int k)
 {

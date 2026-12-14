@@ -100,6 +100,9 @@ fi
 
 # ---- the size budget: a header is at most 400 lines ------------------------
 for h in "$INC"/cuda_fp16.h "$INC"/cuda_bf16.h "$INC"/cuda_native/base16.h \
+    "$INC"/cuda_native/arith16.h "$INC"/cuda_native/arith_helpers16.h \
+    "$INC"/cuda_native/compare16.h "$INC"/cuda_native/compare_helpers16.h "$INC"/cuda_native/sat16.h \
+    "$INC"/cuda_native/operators16.h \
     "$INC"/cuda_native/fp16/*.h "$INC"/cuda_native/bf16/*.h "$K"/check.h; do
 	[ -f "$h" ] || continue
 	n=$(wc -l <"$h")
@@ -112,6 +115,9 @@ done
 
 # ---- the provenance: every file of this part carries the repository header --
 for f in "$INC"/cuda_fp16.h "$INC"/cuda_bf16.h "$INC"/cuda_native/base16.h \
+    "$INC"/cuda_native/arith16.h "$INC"/cuda_native/arith_helpers16.h \
+    "$INC"/cuda_native/compare16.h "$INC"/cuda_native/compare_helpers16.h "$INC"/cuda_native/sat16.h \
+    "$INC"/cuda_native/operators16.h \
     "$INC"/cuda_native/fp16/*.h "$INC"/cuda_native/bf16/*.h \
     "$K"/check.h "$K"/fp16_test.cu "$K"/bf16_test.cu "$K"/both_test.cu \
     "$K"/both_test_negative.cu "$K"/optout_negative.cu "$K"/optout_positive.cu \
@@ -230,6 +236,109 @@ for t in fp16_test bf16_test; do
 		ok "every one of the $no_count forbidden instructions stays out"
 	fi
 done
+
+# ---- the bfloat16 sm_70 fallback: no bf16 instruction below sm_80 --------
+"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch=sm_70 --cuda-device-only -S -o "$W/bf16.sm70.ptx" \
+    "$K/bf16_test.cu" >"$W/bf16.sm70.log" 2>&1
+rc=$?
+expect_rc "bf16_test.cu compiles to PTX for sm_70" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/bf16.sm70.log"
+if [ $rc -eq 0 ]; then
+	if grep -qE '\.bf16' "$W/bf16.sm70.ptx"; then
+		bad "the sm_70 PTX of bf16_test.cu carries a bfloat16 instruction"
+		grep -nE '\.bf16' "$W/bf16.sm70.ptx" | sed -n 1,5p
+	else
+		ok "the sm_70 PTX of bf16_test.cu carries no bfloat16 instruction"
+	fi
+	if grep -qE 'add\.f32' "$W/bf16.sm70.ptx" &&
+	    grep -qE 'mul\.f32' "$W/bf16.sm70.ptx"; then
+		ok "the sm_70 fallback of bf16_test.cu is the binary32 one"
+	else
+		bad "the sm_70 fallback of bf16_test.cu does not use add.f32/mul.f32"
+	fi
+fi
+
+# ---- no half division in the headers: PTX has none ------------------------
+if grep -rnE 'div\.rn\.f16' "$INC" >"$W/div.log" 2>&1; then
+	bad "a header carries div.rn.f16, which PTX does not have"
+	sed -n 1,5p "$W/div.log"
+else
+	ok "no header carries div.rn.f16 (PTX has no half division)"
+fi
+
+# ---- the fp16 max/min sm_80 fallback: no max/min.f16 below sm_80 ----------
+"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch=sm_70 --cuda-device-only -S -o "$W/fp16.sm70.ptx" \
+    "$K/fp16_test.cu" >"$W/fp16.sm70.log" 2>&1
+rc=$?
+expect_rc "fp16_test.cu compiles to PTX for sm_70" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/fp16.sm70.log"
+if [ $rc -eq 0 ]; then
+	if grep -qE '(max|min)\.f16' "$W/fp16.sm70.ptx"; then
+		bad "the sm_70 PTX of fp16_test.cu carries max.f16 or min.f16"
+		grep -nE '(max|min)\.f16' "$W/fp16.sm70.ptx" | sed -n 1,5p
+	else
+		ok "the sm_70 PTX of fp16_test.cu carries no max/min.f16"
+	fi
+fi
+
+# ---- the bf16 sm_80 boundary: fma and cvt from sm_80, no add/sub/mul ------
+"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch=sm_80 --cuda-device-only -S -o "$W/bf16.sm80.ptx" \
+    "$K/bf16_test.cu" >"$W/bf16.sm80.log" 2>&1
+rc=$?
+expect_rc "bf16_test.cu compiles to PTX for sm_80" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/bf16.sm80.log"
+if [ $rc -eq 0 ]; then
+	for instr in 'fma\.rn\.bf16' 'cvt\.rn\.bf16\.f32'; do
+		if grep -qE -- "$instr" "$W/bf16.sm80.ptx"; then
+			ok "the sm_80 PTX keeps /$instr/"
+		else
+			bad "the sm_80 PTX lost /$instr/"
+		fi
+	done
+	for instr in 'add\.rn\.bf16' 'sub\.rn\.bf16' 'mul\.rn\.bf16' \
+	    'set\..*\.bf16' 'fma\.rn\.sat\.bf16' \
+	    'cvt\.rn\.bf16\.(s64|u64|f64)'; do
+		if grep -qE -- "$instr" "$W/bf16.sm80.ptx"; then
+			bad "the sm_80 PTX carries /$instr/, which needs sm_90"
+			grep -nE -- "$instr" "$W/bf16.sm80.ptx" | sed -n 1,5p
+		else
+			ok "the sm_80 PTX keeps out /$instr/"
+		fi
+	done
+fi
+
+# ---- the check harness reports a failure unambiguously --------------------
+cat >"$W/check_probe.cpp" <<'EOF'
+#include "check.h"
+int main(void)
+{
+	truth("probe", 0);
+	bits("bits", 1u, 2u);
+	return cn_fail;
+}
+EOF
+"$CXX" -O2 -std=c++17 -I"$K" -o "$W/check_probe" "$W/check_probe.cpp" \
+    >"$W/check_probe.log" 2>&1
+rc=$?
+expect_rc "the check harness compiles on its own" $rc 0
+if [ $rc -eq 0 ]; then
+	"$W/check_probe" >"$W/check_probe.out" 2>&1
+	rc=$?
+	expect_rc "the check harness exits with its failure count" $rc 2
+	if grep -q 'FAIL probe: the asserted condition is false' \
+	    "$W/check_probe.out" &&
+	    grep -q 'FAIL bits: got 0x1, want 0x2' "$W/check_probe.out"; then
+		ok "the check harness names what failed and what was wanted"
+	else
+		bad "the check harness diagnostic does not say what failed"
+		sed -n 1,10p "$W/check_probe.out"
+	fi
+else
+	sed -n 1,10p "$W/check_probe.log"
+fi
 
 # ---- both headers in one translation unit ---------------------------------
 if [ "$HAVE_LLD" -eq 1 ]; then

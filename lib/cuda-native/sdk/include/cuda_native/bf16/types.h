@@ -24,32 +24,22 @@
 #include "../../host_defines.h"
 #include "../base16.h"
 
-/*
- * __nv_bfloat16: 2 bytes, aligned to 2.  The default constructor is trivial,
- * so an array of __nv_bfloat16 in __shared__ memory needs no initialisation
- * and a __nv_bfloat16 may be a kernel parameter.  The framework's tag is the
- * type itself, so __nv_bfloat16_raw is a distinct type from __half_raw.  The
- * conversions are declared under __CUDA_NO_BFLOAT16_CONVERSIONS__, and
- * defined in convert.h.
- */
-struct __nv_bfloat16;
-typedef cuda_native::raw16<__nv_bfloat16> __nv_bfloat16_raw;
-typedef cuda_native::raw16x2<__nv_bfloat16> __nv_bfloat162_raw;
-
-struct __align__(2) __nv_bfloat16 : cuda_native::scalar16<__nv_bfloat16> {
-	using cuda_native::scalar16<__nv_bfloat16>::scalar16;
-	__host__ __device__ __nv_bfloat16() = default;
+/* The numeric conversions are declared unless the opt-out macro is set. */
 #if !defined(__CUDA_NO_BFLOAT16_CONVERSIONS__)
-	CUDA_NATIVE_DECLARE_CONVERSIONS(__nv_bfloat16)
+#define CUDA_NATIVE_BF16_CONVERSIONS \
+    CUDA_NATIVE_DECLARE_CONVERSIONS(__nv_bfloat16)
+#else
+#define CUDA_NATIVE_BF16_CONVERSIONS
 #endif
-};
 
-/* __nv_bfloat162: 4 bytes, aligned to 4; x is the low half, y the high. */
-typedef cuda_native::pair16<__nv_bfloat16> __nv_bfloat162;
+/* __nv_bfloat16, its raw views, __nv_bfloat162 and the pair helpers, once. */
+CUDA_NATIVE_FAMILY_TYPES(__nv_bfloat16, __nv_bfloat16_raw, __nv_bfloat162_raw,
+    __nv_bfloat162, bf16, CUDA_NATIVE_BF16_CONVERSIONS)
 
-/* The layout the CUDA Math API promises: 2/2 and 4/4. */
-static_assert(sizeof(cuda_native::layout16<__nv_bfloat16, __nv_bfloat162>) == 1,
-    "the layout of __nv_bfloat16 and __nv_bfloat162 is checked");
+/* The encodings this family's parts share, named once. */
+CUDA_NATIVE_ENCODINGS(bf16, BF16, 0x7F80u, 0x7FC0u, 0x3F80u, 0x3F803F80u)
+
+#undef CUDA_NATIVE_BF16_CONVERSIONS
 
 #endif /* __cplusplus */
 

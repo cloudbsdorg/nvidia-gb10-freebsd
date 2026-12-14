@@ -24,31 +24,21 @@
 #include "../../host_defines.h"
 #include "../base16.h"
 
-/*
- * __half: 2 bytes, aligned to 2.  The default constructor is trivial, so an
- * array of __half in __shared__ memory needs no initialisation and a __half
- * may be a kernel parameter.  The framework's tag is the type itself, so
- * __half_raw is a distinct type from __nv_bfloat16_raw.  The conversions are
- * declared under __CUDA_NO_HALF_CONVERSIONS__, and defined in convert.h.
- */
-struct __half;
-typedef cuda_native::raw16<__half> __half_raw;
-typedef cuda_native::raw16x2<__half> __half2_raw;
-
-struct __align__(2) __half : cuda_native::scalar16<__half> {
-	using cuda_native::scalar16<__half>::scalar16;
-	__host__ __device__ __half() = default;
+/* The numeric conversions are declared unless the opt-out macro is set. */
 #if !defined(__CUDA_NO_HALF_CONVERSIONS__)
-	CUDA_NATIVE_DECLARE_CONVERSIONS(__half)
+#define CUDA_NATIVE_FP16_CONVERSIONS CUDA_NATIVE_DECLARE_CONVERSIONS(__half)
+#else
+#define CUDA_NATIVE_FP16_CONVERSIONS
 #endif
-};
 
-/* __half2: 4 bytes, aligned to 4; x is the low half, y the high half. */
-typedef cuda_native::pair16<__half> __half2;
+/* __half, its raw views, __half2 and the pair helpers, once. */
+CUDA_NATIVE_FAMILY_TYPES(__half, __half_raw, __half2_raw, __half2, fp16,
+    CUDA_NATIVE_FP16_CONVERSIONS)
 
-/* The layout the CUDA Math API promises: 2/2 and 4/4. */
-static_assert(sizeof(cuda_native::layout16<__half, __half2>) == 1,
-    "the layout of __half and __half2 is checked");
+/* The encodings this family's parts share, named once. */
+CUDA_NATIVE_ENCODINGS(fp16, F16, 0x7C00u, 0x7E00u, 0x3C00u, 0x3C003C00u)
+
+#undef CUDA_NATIVE_FP16_CONVERSIONS
 
 #endif /* __cplusplus */
 

@@ -167,6 +167,35 @@ template <class T, class P> struct pair_ops {
 } /* namespace cuda_native */
 
 /*
+ * CUDA_NATIVE_PAIR_HELPERS(NS, SCALAR, PAIR): the pair helpers of one
+ * family, defined once so that the two families cannot drift apart.  NS is
+ * the family namespace, SCALAR its scalar type and PAIR its pair type.
+ * packed is the pair's 32 bits, low and high its halves, and make a pair
+ * from two scalars.
+ */
+#define CUDA_NATIVE_PAIR_HELPERS(NS, SCALAR, PAIR) \
+	namespace cuda_native { \
+	namespace NS { \
+	__host__ __device__ __forceinline__ unsigned int packed(PAIR a) \
+	{ \
+		return pair_ops<SCALAR, PAIR>::packed(a); \
+	} \
+	__host__ __device__ __forceinline__ SCALAR low(PAIR a) \
+	{ \
+		return pair_ops<SCALAR, PAIR>::low(a); \
+	} \
+	__host__ __device__ __forceinline__ SCALAR high(PAIR a) \
+	{ \
+		return pair_ops<SCALAR, PAIR>::high(a); \
+	} \
+	__host__ __device__ __forceinline__ PAIR make(SCALAR a, SCALAR b) \
+	{ \
+		return pair_ops<SCALAR, PAIR>::make(a, b); \
+	} \
+	} \
+	}
+
+/*
  * CUDA_NATIVE_DECLARE_CONVERSIONS(NAME): the conversions a family's scalar
  * type offers, declared once so that the two families cannot drift apart.
  */
@@ -306,6 +335,49 @@ template <class T, class P> struct pair_ops {
 	__host__ __device__ __forceinline__ PAIR HIGHS2(PAIR a, PAIR b) \
 	{ \
 		return cuda_native::pair_ops<SCALAR, PAIR>::highs(a, b); \
+	}
+
+/*
+ * CUDA_NATIVE_FAMILY_TYPES(SCALAR, RAW, PRAW, PAIR, NS, CONVERSIONS): the
+ * type block of one family, written once so that the two families cannot
+ * drift apart.  SCALAR is the scalar type, RAW and PRAW its raw views, PAIR
+ * its pair type, NS the family namespace, and CONVERSIONS the declaration
+ * macro to expand inside the scalar (empty when the opt-out macro is set).
+ * The scalar is 2 bytes and aligned to 2, the pair 4 bytes and aligned to 4;
+ * the layout the CUDA Math API promises (2/2 and 4/4) is asserted here.
+ */
+#define CUDA_NATIVE_FAMILY_TYPES(SCALAR, RAW, PRAW, PAIR, NS, CONVERSIONS) \
+	struct SCALAR; \
+	typedef cuda_native::raw16<SCALAR> RAW; \
+	typedef cuda_native::raw16x2<SCALAR> PRAW; \
+	struct __align__(2) SCALAR : cuda_native::scalar16<SCALAR> { \
+		using cuda_native::scalar16<SCALAR>::scalar16; \
+		__host__ __device__ SCALAR() = default; \
+		CONVERSIONS \
+	}; \
+	typedef cuda_native::pair16<SCALAR> PAIR; \
+	CUDA_NATIVE_PAIR_HELPERS(NS, SCALAR, PAIR) \
+	static_assert(sizeof(cuda_native::layout16<SCALAR, PAIR>) == 1, \
+	    "the layout of the family's scalar and pair is checked");
+
+/*
+ * CUDA_NATIVE_ENCODINGS(NS, PREFIX, INF_BITS, CANONICAL_NAN, ONE, PAIR_ONE):
+ * the encodings one family's parts share, named once in the family
+ * namespace.  PREFIX is the family's constant prefix (F16, BF16); PAIR_ONE is
+ * the 32-bit word whose two halves are ONE, and that identity is asserted.
+ */
+#define CUDA_NATIVE_ENCODINGS(NS, PREFIX, INF_BITS, CANONICAL_NAN, ONE, \
+    PAIR_ONE) \
+	namespace cuda_native { \
+	namespace NS { \
+	const unsigned short PREFIX##_INF_BITS = INF_BITS; \
+	const unsigned short PREFIX##_CANONICAL_NAN = CANONICAL_NAN; \
+	const unsigned short PREFIX##_ONE = ONE; \
+	const unsigned int PREFIX##_PAIR_ONE = PAIR_ONE; \
+	static_assert(PREFIX##_PAIR_ONE == \
+	    ((unsigned int)PREFIX##_ONE | ((unsigned int)PREFIX##_ONE << 16)), \
+	    "the pair 1.0 is two 1.0 scalars"); \
+	} \
 	}
 
 #endif /* CUDA_NATIVE_BASE16_H_ */
