@@ -42,8 +42,18 @@ CN_FIX_MACRO_LIMITS=CUDA_NATIVE_FIX_LIMITS_HEADER
 CN_FIX_LIMITS_ERROR="'(INT_MAX|INT_MIN)'"
 CN_FIX_TEXTURE_ERROR="'texture_fetch_functions.h' file not found"
 CN_FIX_WARNING=unknown-cuda-version
-# What a refused probe tells the user to do next.
-CN_FIX_NEXT="read the diagnostic below, repair that problem or set CUDA_NATIVE_CLANG to another clang++, then run again"
+# cn_fix_next: what a refused probe tells the user to do next; SDK_ARCHS is
+# the list of architectures of the tree (set by mksdk.sh).
+# Time: O(1).  Space: O(1).
+cn_fix_next() {
+	printf '%s' "read the diagnostic below, repair that problem or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target that accepts one of ${SDK_ARCHS:-the architectures of the tree}, then run the same command again"
+}
+# cn_fix_workspace_fail WHAT: a setup step of a probe failed; say what and what to do.
+# Time: O(1).  Space: O(1).
+cn_fix_workspace_fail() {
+	echo "mksdk: cannot $1; check the permissions and the free space of the directory it works in (TMPDIR, ${TMPDIR:-/tmp}, for --check-fixes; the directory of the output tree for a build), set TMPDIR to a writable directory if that is the one, and run the same command again" >&2
+	return 1
+}
 
 # cn_fix_compile CLANG TREE ARCH SRC LOG [FLAGS...]: one device-only compile
 # of SRC against TREE; the diagnostics go to LOG.
@@ -109,9 +119,9 @@ cn_fix_probe_source() {
 	cn_fp_log=$cn_fp_work/$cn_fp_name
 	cn_fix_compile "$cn_fp_clang" "$cn_fp_tree" "$cn_fp_arch" "$cn_fp_src" "$cn_fp_log.with" \
 	    -Wno-unknown-cuda-version ||
-	    { cn_fix_fail "$cn_fp_clang" "cannot compile the probe for $cn_fp_name ($cn_fp_src) against the SDK tree with the fix in place, so this clang cannot build the SDK: $CN_FIX_NEXT" "$cn_fp_log.with"; return 1; }
+	    { cn_fix_fail "$cn_fp_clang" "cannot compile the probe for $cn_fp_name ($cn_fp_src) against the SDK tree with the fix in place, so this clang cannot build the SDK: $(cn_fix_next)" "$cn_fp_log.with"; return 1; }
 	cn_fix_bare "$cn_fp_tree" "$cn_fp_name" "$cn_fp_work/bare-$cn_fp_name" ||
-	    { echo "mksdk: cannot make the tree without $cn_fp_name for its probe" >&2; return 1; }
+	    { cn_fix_workspace_fail "make the tree without $cn_fp_name for its probe"; return 1; }
 	if cn_fix_compile "$cn_fp_clang" "$cn_fp_work/bare-$cn_fp_name" "$cn_fp_arch" "$cn_fp_src" \
 	    "$cn_fp_log.without" -Wno-unknown-cuda-version; then
 		eval "CN_FIX_${cn_fp_name}_NEEDED=no"
@@ -119,7 +129,7 @@ cn_fix_probe_source() {
 		return 0
 	fi
 	grep -Eq -- "$cn_fp_err" "$cn_fp_log.without" ||
-	    { cn_fix_fail "$cn_fp_clang" "fails the probe for $cn_fp_name without the fix, with an error the fix does not answer, so the probe cannot decide whether the fix is needed: $CN_FIX_NEXT" "$cn_fp_log.without"; return 1; }
+	    { cn_fix_fail "$cn_fp_clang" "fails the probe for $cn_fp_name without the fix, with an error the fix does not answer, so the probe cannot decide whether the fix is needed: $(cn_fix_next)" "$cn_fp_log.without"; return 1; }
 	cn_fp_line=$(sed -n 's/^.*error: //p' "$cn_fp_log.without" | sed -n 1p)
 	eval "CN_FIX_${cn_fp_name}_NEEDED=yes"
 	eval "CN_FIX_${cn_fp_name}_EVIDENCE='the probe fails without the fix: $(printf '%s' "$cn_fp_line" | tr -d "'")'"
@@ -133,7 +143,7 @@ cn_fix_probe_source() {
 cn_fix_probe_warning() {
 	cn_fw_log=$5/unknown_cuda_version
 	cn_fix_compile "$1" "$2" "$3" "$4" "$cn_fw_log" ||
-	    { cn_fix_fail "$1" "cannot compile the probe for unknown_cuda_version ($4) against the SDK tree, so this clang cannot build the SDK: $CN_FIX_NEXT" "$cn_fw_log"; return 1; }
+	    { cn_fix_fail "$1" "cannot compile the probe for unknown_cuda_version ($4) against the SDK tree, so this clang cannot build the SDK: $(cn_fix_next)" "$cn_fw_log"; return 1; }
 	if grep -q -- "-W$CN_FIX_WARNING" "$cn_fw_log"; then
 		cn_fw_line=$(sed -n "s/^.*warning: \\(.*\\) \\[-W$CN_FIX_WARNING\\].*\$/\\1/p" "$cn_fw_log" | sed -n 1p)
 		CN_FIX_unknown_cuda_version_NEEDED=yes
@@ -191,16 +201,24 @@ cn_fixes_json() {
 # was probed.  Returns 0 when every fix was decided, 1 when a probe
 # could not decide or the clang accepts no architecture.
 # Time: O(7 clang runs).  Space: O(size of include/).
-cn_fixes_check() {
-	cn_fk_tmp=$(mktemp -d "${TMPDIR:-/tmp}/cuda-native-fixes.XXXXXXXX") || return 1
+cn_fixes_check_run() {
+	# The scratch tree goes with the run, however it ends; the traps are the
+	# subshell's own (cn_fixes_check).
+	cn_fk_tmp=
+	trap '[ -z "$cn_fk_tmp" ] || rm -rf -- "$cn_fk_tmp"; exit 129' HUP
+	trap '[ -z "$cn_fk_tmp" ] || rm -rf -- "$cn_fk_tmp"; exit 130' INT
+	trap '[ -z "$cn_fk_tmp" ] || rm -rf -- "$cn_fk_tmp"; exit 143' TERM
+	cn_fk_tmp=$(mktemp -d "${TMPDIR:-/tmp}/cuda-native-fixes.XXXXXXXX") ||
+	    { cn_fix_workspace_fail "create the probe workspace"; return 1; }
 	cn_fk_rc=1
-	mkdir "$cn_fk_tmp/tree" "$cn_fk_tmp/tree/bin" "$cn_fk_tmp/work" &&
-	    cp -R "$2/sdk/include" "$cn_fk_tmp/tree/include" &&
-	    printf '#!/bin/sh\nexit 0\n' >"$cn_fk_tmp/tree/bin/ptxas" &&
-	    chmod 755 "$cn_fk_tmp/tree/bin/ptxas" || {
+	if ! mkdir "$cn_fk_tmp/tree" "$cn_fk_tmp/tree/bin" "$cn_fk_tmp/work" ||
+	    ! cp -R "$2/sdk/include" "$cn_fk_tmp/tree/include" ||
+	    ! printf '#!/bin/sh\nexit 0\n' >"$cn_fk_tmp/tree/bin/ptxas" ||
+	    ! chmod 755 "$cn_fk_tmp/tree/bin/ptxas"; then
+		cn_fix_workspace_fail "make the probe tree in $cn_fk_tmp"
 		rm -rf -- "$cn_fk_tmp"
 		return 1
-	}
+	fi
 	cn_fk_arch=
 	for cn_fk_a in $3; do
 		if cn_fix_compile "$1" "$cn_fk_tmp/tree" "$cn_fk_a" "$2/probe/empty.cu" \
@@ -210,7 +228,7 @@ cn_fixes_check() {
 		fi
 	done
 	if [ -z "$cn_fk_arch" ]; then
-		cn_fix_fail "$1" "accepts none of the architectures $3, so the fixes cannot be probed: set CUDA_NATIVE_CLANG to a clang++ that accepts one of them" "$cn_fk_tmp/arch.log"
+		cn_fix_fail "$1" "accepts none of the architectures $3, so the fixes cannot be probed: $(cn_fix_next)" "$cn_fk_tmp/arch.log"
 	elif cn_fixes_probe "$1" "$cn_fk_tmp/tree" "$cn_fk_arch" "$cn_fk_tmp/work" "$2/probe"; then
 		for cn_fk_name in $CN_FIX_NAMES; do
 			eval "cn_fk_needed=\$CN_FIX_${cn_fk_name}_NEEDED"
@@ -221,4 +239,11 @@ cn_fixes_check() {
 	fi
 	rm -rf -- "$cn_fk_tmp"
 	return $cn_fk_rc
+}
+
+# cn_fixes_check CLANG ROOT ARCHS: the run in a subshell, so its traps and
+# variables never touch the shell that sources this file.
+# Time: O(7 clang runs).  Space: O(size of include/).
+cn_fixes_check() {
+	( cn_fixes_check_run "$@" )
 }

@@ -207,24 +207,53 @@ expect_rc "--check-fixes leaves no file behind" $? 0
 sh "$CN/mksdk.sh" --check-fixes extra >/dev/null 2>&1
 expect_rc "--check-fixes refuses an extra argument" $? 2
 
+mandoc -T ascii "$CN/man/cuda-native-toolchain.7" | col -b | tr '\n' ' ' | sed 's/  */ /g' >"$W/man.txt"
+grep -Fq 'when every probe decided, one line per fix' "$W/man.txt" &&
+    grep -Fq 'The warning fix is needed when the clang warns, although the file compiles.' "$W/man.txt" &&
+    grep -Fq 'the tree belongs to the clang that built it' "$W/man.txt"
+expect_rc "the man page says when --check-fixes prints fix lines, how the warning fix is decided and that a tree belongs to its clang" $? 0
+# ---- the scratch tree: setup failures and signals ---------------------------
+: >"$W/tmpfile"
+TMPDIR=$W/tmpfile CUDA_NATIVE_CLANG=$FX/real sh "$CN/mksdk.sh" --check-fixes >"$W/tmpfile.out" 2>"$W/tmpfile.err"
+rc=$?
+[ $rc -eq 1 ] && ! grep -q '^fix ' "$W/tmpfile.out" &&
+    grep -q 'cannot create the probe workspace' "$W/tmpfile.err" &&
+    grep -q 'set TMPDIR to a writable directory' "$W/tmpfile.err" &&
+    grep -q 'run the same command again' "$W/tmpfile.err"
+expect_rc "--check-fixes with a TMPDIR it cannot use exits 1 and names the remedy" $? 0
+# A clang that signals the shell that runs the probes (as an interrupt would):
+# the scratch tree must go.
+mkdir "$W/sigtmp"
+wrap killer "" '*limits.cu*) kill -TERM $PPID; exit 1 ;;'
+TMPDIR=$W/sigtmp CUDA_NATIVE_CLANG=$FX/killer sh "$CN/mksdk.sh" --check-fixes >"$W/killer.out" 2>"$W/killer.err"
+rc=$?
+[ $rc -eq 143 ] && [ -z "$(ls -A "$W/sigtmp")" ]
+expect_rc "--check-fixes ends with status 143 on SIGTERM and leaves no scratch tree" $? 0
+
+# The probes leave the traps of the shell that calls them alone.
+sh -c '. "$1/tools/cuda-native-clang.sh"; . "$1/tools/cuda-native-fixes.sh"; trap "echo kept" INT
+    cn_fixes_check "$2" "$1" "sm_120" >/dev/null 2>&1; trap' sh "$CN" "$FX/real" >"$W/caller-trap.out" 2>&1
+grep -q "echo kept" "$W/caller-trap.out"
+expect_rc "cn_fixes_check leaves the INT trap of its caller in place" $? 0
+
 # ---- the error paths: a probe that cannot decide is refused -----------------
 check_fixes "$FX/nocompile" nocompile
 rc=$?
 [ $rc -eq 1 ] && ! grep -q '^fix ' "$W/nocompile.out" &&
     grep -q 'cannot compile the probe for limits_header' "$W/nocompile.err" &&
     grep -q 'internal compiler error' "$W/nocompile.err" &&
-    grep -q 'repair that problem or set CUDA_NATIVE_CLANG to another clang++, then run again' "$W/nocompile.err"
+    grep -Fq 'repair that problem or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target that accepts one of sm_120 sm_120a sm_121 sm_121a, then run the same command again' "$W/nocompile.err"
 expect_rc "a clang that cannot compile the probe is refused with a message, not taken as 'not needed'" $? 0
 check_fixes "$FX/unexplained" unexplained
 rc=$?
 [ $rc -eq 1 ] && ! grep -q '^fix ' "$W/unexplained.out" &&
     grep -q 'fails the probe for limits_header without the fix, with an error the fix does not answer' "$W/unexplained.err" &&
-    grep -q 'repair that problem or set CUDA_NATIVE_CLANG to another clang++, then run again' "$W/unexplained.err"
+    grep -Fq 'repair that problem or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target that accepts one of sm_120 sm_120a sm_121 sm_121a, then run the same command again' "$W/unexplained.err"
 expect_rc "a failure the fix does not explain is refused, not taken as 'needed'" $? 0
 check_fixes "$FX/noarch" noarch
 rc=$?
 [ $rc -eq 1 ] && ! grep -q '^fix ' "$W/noarch.out" && grep -q 'accepts none of the architectures' "$W/noarch.err" &&
-    grep -q 'set CUDA_NATIVE_CLANG to a clang++ that accepts one of them' "$W/noarch.err"
+    grep -Fq 'repair that problem or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target that accepts one of sm_120 sm_120a sm_121 sm_121a, then run the same command again' "$W/noarch.err"
 expect_rc "a clang that accepts no architecture cannot be probed and is refused" $? 0
 # ---- the trees ---------------------------------------------------------------
 sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.log" 2>&1
@@ -334,6 +363,13 @@ else
 	[ $rc -eq 0 ] && ! grep -q -- '-Wno-unknown-cuda-version' "$W/tree-own.nvcc"
 fi
 expect_rc "nvcc passes the warning flag exactly when the real clang warns ($WANT_WARN)" $? 0
+# The record is the answer a compile of the finished tree gives too (the probe
+# ran before version.json was written).
+"$FX/real" -x cuda --cuda-path="$W/tree-own" --cuda-gpu-arch=sm_120 --cuda-device-only -nocudalib \
+    -fsyntax-only "$W/empty.cu" >"$W/tree-own.warn" 2>&1
+if grep -q -- '-Wunknown-cuda-version' "$W/tree-own.warn"; then DONE_WARN=yes; else DONE_WARN=no; fi
+[ "$DONE_WARN" = "$WANT_WARN" ]
+expect_rc "the finished tree warns about the CUDA version exactly as the probe recorded ($WANT_WARN)" $? 0
 python3 -I - "$W/tree-own/version.json" "$WANT_WARN" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -390,6 +426,52 @@ json_variant json-big 'fixes[0]["evidence"] = "x" * 70000
 text = json.dumps(doc, separators=(",", ":"))'
 flag_in json-big
 expect_rc "nvcc: a version.json larger than it reads keeps the flag" $? 0
+json_variant json-noevidence 'del fixes[2]["evidence"]
+fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":"))'
+flag_in json-noevidence
+expect_rc "nvcc: a fix object without evidence keeps the flag" $? 0
+json_variant json-dup 'fixes.append(dict(fixes[2]))
+fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":"))'
+flag_in json-dup
+expect_rc "nvcc: a fix named twice keeps the flag" $? 0
+json_variant json-truncated 'fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":"))
+text = text[:text.rindex("]")]'
+flag_in json-truncated
+expect_rc "nvcc: a list cut before its closing bracket keeps the flag" $? 0
+json_variant json-nocomma 'fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":")).replace("},{", "}{")'
+flag_in json-nocomma
+expect_rc "nvcc: objects with no comma between them keep the flag" $? 0
+json_variant json-escape 'text = json.dumps(doc, separators=(",", ":")).replace("unknown_cuda_version", "unknown_cuda_\\u0076ersion")'
+flag_in json-escape
+[ $? -eq 1 ]
+expect_rc "nvcc: a name written with a JSON escape is the same name" $? 0
+json_variant json-trailing 'text = json.dumps(doc, separators=(",", ":")) + " " * 70000'
+flag_in json-trailing
+expect_rc "nvcc: a version.json larger than it reads keeps the flag wherever the list is" $? 0
+json_variant json-badescape 'fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":")).replace(fixes[2]["evidence"], "x\\q")'
+flag_in json-badescape
+expect_rc "nvcc: an escape JSON does not define (\q) keeps the flag" $? 0
+json_variant json-badhex 'fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":")).replace(fixes[2]["evidence"], "\\uZZZZ")'
+flag_in json-badhex
+expect_rc "nvcc: a \u escape without four hex digits keeps the flag" $? 0
+json_variant json-signhex 'text = json.dumps(doc, separators=(",", ":")).replace("unknown_cuda_version", "unknown_cuda_\\u+076ersion")'
+flag_in json-signhex
+expect_rc "nvcc: a \u escape with a sign instead of hex digits is not the name it spells" $? 0
+json_variant json-manyescapes 'fixes[0]["evidence"] = "\\u0041" * 8000
+text = json.dumps(doc, separators=(",", ":")).replace("\\\\u0041", "\\u0041")'
+flag_in json-manyescapes
+[ $? -eq 1 ]
+expect_rc "nvcc: thousands of valid escapes are read and the record still says the flag is not needed" $? 0
+json_variant json-control 'fixes[2]["needed"] = False
+text = json.dumps(doc, separators=(",", ":")).replace(fixes[2]["evidence"], "x" + chr(1) + "y")'
+flag_in json-control
+expect_rc "nvcc: a raw control character in a string keeps the flag" $? 0
 json_variant json-broken 'text = "{\"compiler\":{\"fixes\":[{\"name\":\"unknown_cuda_version\",\"needed\":false,}"'
 flag_in json-broken
 expect_rc "nvcc: a malformed fixes list keeps the flag" $? 0

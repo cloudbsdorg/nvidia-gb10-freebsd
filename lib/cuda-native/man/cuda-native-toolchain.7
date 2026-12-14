@@ -244,11 +244,14 @@ With
 .Pa mksdk.sh
 runs the probes on a throwaway tree, prints the line
 .Ql clang: <path> <version>
-and then one line per fix
-.Pq Ql fix NAME needed=yes|no: EVIDENCE ,
-and creates nothing.
-It exits 0 when every fix was decided, 1 when a probe could not decide, and 2
-when no usable clang is found or the usage is wrong.
+and then, when every probe decided, one line per fix
+.Pq Ql fix NAME needed=yes|no: EVIDENCE ;
+when one cannot decide, no fix line is printed.
+It creates nothing: the throwaway tree goes with the run, also when it is
+interrupted.
+It exits 0 when every fix was decided, 1 when a probe could not decide or the
+throwaway tree could not be made (the message names the next step), and 2 when
+no usable clang is found or the usage is wrong.
 .Pp
 A clang that rejects an architecture
 .Pq for example Cm sm_121 No on clang 21.1
