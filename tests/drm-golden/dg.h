@@ -22,22 +22,17 @@
 #include "dg_json.h"
 #include "dg_drm.h"
 
-#define DG_SCHEMA		"drm-golden-1"
+#define DG_SCHEMA		"drm-golden-2"
 #define DG_VERSION_STRING	"1.0.0"
 #define DG_VERSION_MAJOR	1
 #define DG_VERSION_MINOR	0
 #define DG_VERSION_PATCH	0
 
+#define DG_COUNT_LIMIT		65536u	/* the most entries one list may name */
+#define DG_BLOB_LIMIT		(1u << 20)	/* the longest blob read */
 #define DG_MAX_NODES		16
 #define DG_MAX_NAME		32
 #define DG_MAX_PATH		128
-#define DG_MAX_OBJECTS		64
-#define DG_MAX_MODES		32
-#define DG_MAX_PROPS		64
-#define DG_MAX_FORMATS		64
-#define DG_MAX_BLOBS		16
-#define DG_BLOB_MAX		4096
-#define DG_EDID_MAX		512
 #define DG_READBACK_BYTES	16
 #define DG_DUMB_SIZES		4
 #define DG_MAX_EVENTS		4
@@ -89,10 +84,35 @@ struct dg_ctx {
 /* The blobs one recording reads; each is fetched once and shared. */
 struct dg_blobset {
 	int		n;
-	uint32_t	id[DG_MAX_BLOBS];
-	uint32_t	len[DG_MAX_BLOBS];
-	unsigned char	data[DG_MAX_BLOBS][DG_BLOB_MAX];
+	int		cap;
+	uint32_t	*id;
+	uint32_t	*len;
+	unsigned char	**data;
 };
+
+/*
+ * Counted lists.  A DRM list ioctl is asked twice: the first pass learns the
+ * counts, the second fills arrays sized from them.  dg_counted() allocates
+ * such an array, or refuses (NULL, dg_refused set, a message on stderr) when
+ * the driver names an absurd count, so a recording never truncates silently
+ * and never allocates without bound.
+ */
+extern int dg_refused;
+void *dg_counted(uint32_t count, size_t elem, const char *what);
+void dg_refuse(const char *what, uint32_t count, uint32_t limit);
+void dg_changed(const char *what, uint32_t first, uint32_t second);
+void dg_out_of_memory(const char *what);
+
+/* A growing set of ids, for the properties a recording must describe. */
+struct dg_idset {
+	uint32_t	*v;
+	uint32_t	n;
+	uint32_t	cap;
+};
+
+int dg_idset_add(struct dg_idset *set, uint32_t id);
+void dg_idset_free(struct dg_idset *set);
+void dg_blobset_free(struct dg_blobset *bs);
 
 int dg_blob_fetch(struct dg_blobset *bs, int fd, uint32_t blob_id);
 struct djv *dg_entry_props(const struct djv *entry);
@@ -180,7 +200,7 @@ struct djv *dg_record_caps(int fd);
 struct djv *dg_record_client_caps(int fd);
 struct djv *dg_record_graph(int fd, struct dg_graph_ids *ids);
 struct djv *dg_record_properties(int fd, struct dg_blobset *bs,
-    const uint32_t *ids, int n);
+    const struct dg_idset *ids);
 void dg_record_in_formats(int fd, struct dg_blobset *bs, struct djv *planes);
 struct djv *dg_record_dumb(int fd);
 struct djv *dg_record_nvidia(int fd, const struct dg_graph_ids *ids, int modeset);

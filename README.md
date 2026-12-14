@@ -1200,7 +1200,7 @@ stream of one page flip. The three identities (ungranted video user, granted,
 root) reuse the seat harness of `tests/seat-drm-host`: the tool re-executes
 itself through `su(1)` and grants and revokes through the seat tool.
 
-The output follows `schema/drm-golden-1.schema.json`; versions are numbers.
+The output follows `schema/drm-golden-2.schema.json`; versions are numbers.
 `drm-golden compare A B` exits 1 on any difference and prints the JSON path of
 each.
 
@@ -1217,7 +1217,8 @@ Build and run (base cc, no package headers):
 ```sh
 cd tests/drm-golden
 cc -std=c99 -Wall -Wextra -Werror -I include -I . -o drm-golden \
-   dg_main.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_syscalls.c \
+   dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c \
+   dg_syscalls.c \
    dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c \
    dg_event.c dg_node.c dg_identity.c
 ./drm-golden record --jsonl --pci-busid 0000:01:00.0 > golden.jsonl

@@ -35,7 +35,7 @@ build() {
 	shift
 	( cd "$DG" && cc -std=c99 -Wall -Wextra -Werror -I "$DG/include" -I "$DG" -o "$_out" "$@" )
 }
-set -- dg_main.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c dg_identity.c
+set -- dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c dg_identity.c
 
 # (a) both binaries build from the base cc with warnings as errors.
 build "$W/drm-golden" "$@" dg_syscalls.c 2> "$W/cc1.log" \
@@ -142,25 +142,25 @@ for line in open(sys.argv[2]):
         sys.exit(1)
 print("%d lines" % n)
 PY
-SCHEMA=$REPO/schema/drm-golden-1.schema.json
+SCHEMA=$REPO/schema/drm-golden-2.schema.json
 
 # (c) a fresh recording validates against the schema.
 record_one "$W/fresh.jsonl"
 python3 -I "$W/validate.py" "$SCHEMA" "$W/fresh.jsonl" > "$W/val.log" 2>&1 \
-	&& ok "a fresh recording validates against drm-golden-1" \
-	|| { bad "a fresh recording validates against drm-golden-1"; cat "$W/val.log"; }
+	&& ok "a fresh recording validates against drm-golden-2" \
+	|| { bad "a fresh recording validates against drm-golden-2"; cat "$W/val.log"; }
 
 # (d) the recorded fake fixture in the tree validates too.
 python3 -I "$W/validate.py" "$SCHEMA" "$REPO/tests/fixtures/drm-golden.jsonl" > "$W/val2.log" 2>&1 \
-	&& ok "the recorded fixture validates against drm-golden-1" \
-	|| { bad "the recorded fixture validates against drm-golden-1"; cat "$W/val2.log"; }
+	&& ok "the recorded fixture validates against drm-golden-2" \
+	|| { bad "the recorded fixture validates against drm-golden-2"; cat "$W/val2.log"; }
 
 # (e) the schema is registered in schema/samples.json with its fixture.
 python3 -I - "$REPO" <<'PY' && ok "the sample is registered in schema/samples.json" || bad "the sample is not registered"
 import json, os, sys
 repo = sys.argv[1]
 rows = [r for r in json.load(open(os.path.join(repo, "schema/samples.json")))["samples"]
-        if r["schema"] == "schema/drm-golden-1.schema.json"]
+        if r["schema"] == "schema/drm-golden-2.schema.json"]
 assert rows, "no row"
 assert os.path.isfile(os.path.join(repo, rows[0]["fixture"])), "fixture missing"
 PY
@@ -458,6 +458,140 @@ rc=0
 { [ "$rc" -eq 2 ] && grep -q 'too many --node' "$W/many.err"; } \
 	&& ok "more --node options than a recording holds is a usage error" \
 	|| bad "more --node options than a recording holds is a usage error"
+
+# (aa) --modeset changes the calls, not only the recorded number: with the knob
+# off every modeset-dependent NVIDIA ioctl is probed once, as a "modeset"
+# probe that answers EOPNOTSUPP, and its pad and handle probes are not made;
+# with it on the same rows keep their good, pad and handle probes.
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
+	--pci-busid 0000:01:00.0 --modeset 0 --user "$(id -un)" \
+	--seat-tool "$W/seat-tool.sh" --jsonl > "$W/nomodeset.jsonl" 2> /dev/null
+python3 -I - "$W/nomodeset.jsonl" "$W/fresh.jsonl" <<'PY' && ok "--modeset 0 changes the NVIDIA calls to one modeset probe each" || bad "--modeset changes the calls"
+import json, sys
+def rows(path):
+    for l in open(path):
+        d = json.loads(l)
+        if d.get("kind") == "record" and d["node"]["name"] == "card1" \
+                and d["identity"]["name"] == "root":
+            return {r["name"]: r for r in d["identity"]["nvidia"]}
+off, on = rows(sys.argv[1]), rows(sys.argv[2])
+for name, row in off.items():
+    if name in ("grant_permissions", "revoke_permissions"):
+        assert [p["probe"] for p in row["probes"]] == ["skipped"], (name, row["probes"])
+    elif row["needs_modeset"]:
+        kinds = [p["probe"] for p in row["probes"]]
+        assert kinds == ["modeset"], (name, kinds)
+        assert row["probes"][0]["errno_name"] == "EOPNOTSUPP", row["probes"]
+    elif not row["needs_modeset"]:
+        assert row["probes"] == on[name]["probes"], name
+assert len(on["gem_map_offset"]["probes"]) == 3 and len(off["gem_map_offset"]["probes"]) == 1
+PY
+
+# (bb) the permission probes use the real display id; a call that must not
+# run on a live seat, or that has no argument to give, is recorded as skipped
+# with its reason and not as a fabricated answer.
+python3 -I - "$W/fresh.jsonl" <<'PY' && ok "the display id is real and skipped probes say why" || bad "dpy id and skipped probes"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1" \
+            and d["identity"]["name"] == "root":
+        rows = {r["name"]: r for r in d["identity"]["nvidia"]}
+        c = rows["get_connector_id_for_dpy_id"]["probes"][0]
+        assert c["rc"] == 0 and c["connector_id"] == 1, c
+        for name, why in (("grant_permissions", "never made: it would change the modeset permission of a real client"),
+                ("revoke_permissions", "never made: it would change the modeset permission of a real client"),
+                ("gem_prime_fence_attach", "needs a GEM handle or fence context that only NVIDIA userspace can create")):
+            p = rows[name]["probes"][0]
+            assert p["probe"] == "skipped" and p["rc"] == -2 and p["reason"] == why, (name, p)
+        g = rows["grant_permissions"]["probes"][1]
+        assert g["probe"] == "bad_handle" and g["rc"] == -1, g
+PY
+
+# (cc) a list is never cut to a fixed size: a connector with 100 more
+# properties than the first 64 is recorded whole.
+printf 'extra-props 100\n' > "$W/script.extra"
+record_one "$W/extra.jsonl" "$W/script.extra"
+python3 -I - "$W/extra.jsonl" <<'PY' && ok "a connector with 103 properties is recorded whole" || bad "counts sized from the first pass"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1" \
+            and d["identity"]["name"] == "root":
+        r = d["identity"]["resources"]
+        assert len(r["connectors"][0]["props"]) == 103, len(r["connectors"][0]["props"])
+        assert len(r["properties"]) == 105, len(r["properties"])
+PY
+
+# (dd) a count no real device has, and a list that grows between the two
+# passes, are refused clearly: no fixture, a message naming the cause, status
+# 2.  Both run under the address sanitizer when there is one, so an index past
+# an array that was never had is caught as well as the status.
+FAKE=$W/drm-golden-fake
+if ( cd "$DG" && cc -std=c99 -Wall -Wextra -Werror -fsanitize=address -I "$DG/include" -I "$DG" \
+    -o "$W/drm-golden-fake-asan" dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c \
+    dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c \
+    dg_node.c dg_identity.c dg_fake.c dg_fake_display.c dg_fake_nv.c ) > /dev/null 2>&1; then
+	FAKE=$W/drm-golden-fake-asan
+fi
+for case in "absurd-counts:refusing CRTCs" "grow-counts:changed while it was read"; do
+	printf '%s\n' "${case%%:*}" > "$W/script.refuse"
+	rc=0
+	env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.refuse" \
+		"$FAKE" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+		--user "$(id -un)" --seat-tool "$W/seat-tool.sh" --jsonl > "$W/refuse.out" 2> "$W/refuse.err" || rc=$?
+	if [ "$rc" -eq 2 ] && [ ! -s "$W/refuse.out" ] && grep -q "${case#*:}" "$W/refuse.err" \
+	    && ! grep -q 'AddressSanitizer' "$W/refuse.err"; then
+		ok "a recording that meets ${case%%:*} fails cleanly"
+	else
+		bad "a recording that meets ${case%%:*} fails cleanly (rc=$rc)"
+		head -5 "$W/refuse.err"
+	fi
+done
+
+# (ee) enum entries are decoded by the property's type: DPMS names its four
+# values, a legacy blob property lists blob ids (and the blob is recorded).
+python3 -I - "$W/fresh.jsonl" <<'PY' && ok "enum and blob properties are decoded by their type" || bad "property type decoding"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1" \
+            and d["identity"]["name"] == "root":
+        r = d["identity"]["resources"]
+        props = {p["name"]: p for p in r["properties"] if "name" in p}
+        dpms = props["DPMS"]
+        assert [e["name"] for e in dpms["enum_blobs"]] == ["On", "Standby", "Suspend", "Off"], dpms
+        assert dpms["blob_ids"] == []
+        legacy = props["legacy_blob"]
+        assert legacy["enum_blobs"] == [] and legacy["blob_ids"] == [100], legacy
+        assert 100 in [b["id"] for b in r["blobs"]]
+PY
+
+# (ff) fixture input is bounded: a file over the limit is a usage error.
+head -c 70000000 /dev/zero | tr '\0' ' ' > "$W/huge.jsonl"
+rc=0
+"$W/drm-golden" compare "$W/huge.jsonl" "$W/fresh.jsonl" > /dev/null 2> "$W/huge.err" || rc=$?
+{ [ "$rc" -eq 2 ] && grep -q 'too large' "$W/huge.err"; } \
+	&& ok "a fixture over the input limit is refused" \
+	|| bad "a fixture over the input limit is refused (rc=$rc)"
+rm -f "$W/huge.jsonl"
+
+# (gg) the program path may be longer than any fixed buffer: the tool built
+# with the address sanitizer runs from a path of over 300 bytes.
+if ( cd "$DG" && cc -std=c99 -Wall -Wextra -Werror -fsanitize=address -I "$DG/include" -I "$DG" \
+    -o "$W/drm-golden-asan" dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c \
+    dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c \
+    dg_identity.c dg_syscalls.c ) > /dev/null 2>&1; then
+	deep=$W
+	while [ "${#deep}" -lt 300 ]; do deep=$deep/long-directory-component-for-the-path; done
+	mkdir -p "$deep" && cp "$W/drm-golden-asan" "$deep/drm-golden"
+	rc=0
+	"$deep/drm-golden" compare "$W/fresh.jsonl" "$W/fresh.jsonl" > /dev/null 2> "$W/asan.err" || rc=$?
+	[ "$rc" -eq 0 ] && ok "a program path over 300 bytes runs clean under the address sanitizer" \
+		|| { bad "a program path over 300 bytes runs under the address sanitizer (rc=$rc)"; head -5 "$W/asan.err"; }
+else
+	ok "a program path over 300 bytes (the address sanitizer is not available, skipped)"
+fi
 
 # (o) the man page lints clean.
 if command -v mandoc > /dev/null 2>&1; then

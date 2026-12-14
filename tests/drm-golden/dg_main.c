@@ -8,6 +8,7 @@
 #include "dg.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +52,7 @@ static const char usage_text[] =
     "Exit: 0 done, 1 compare found a difference, 2 usage, a setup problem, a\n"
     "      failed identity run or a failed seat revoke (no fixture is written).\n"
     "\n"
-    "The schema is drm-golden-1 (schema/drm-golden-1.schema.json).\n";
+    "The schema is drm-golden-2 (schema/drm-golden-2.schema.json).\n";
 
 static int
 parse_identity(const char *name, enum dg_identity *out)
@@ -258,6 +259,10 @@ run_identity(struct dg_ctx *ctx, const struct record_opts *o)
 	    o->uid >= 0 ? (unsigned)o->uid : (unsigned)getuid());
 	doc = dg_record_child(ctx, uid, ctx->identity != DG_ID_UNGRANTED,
 	    o->jsonl);
+	if (dg_refused) {
+		djv_free(doc);
+		return (EXIT_USAGE);
+	}
 	djv_write(doc, stdout, 0);
 	fputc('\n', stdout);
 	djv_free(doc);
@@ -328,7 +333,7 @@ cmd_record(int argc, char **argv)
 int
 main(int argc, char **argv)
 {
-	char self[DG_MAX_PATH];
+	char self[PATH_MAX];
 
 	if (argc < 2 || strcmp(argv[1], "--help") == 0 ||
 	    strcmp(argv[1], "-h") == 0) {

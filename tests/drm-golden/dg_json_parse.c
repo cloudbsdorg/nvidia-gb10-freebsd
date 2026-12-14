@@ -452,6 +452,13 @@ djv_parse_file(FILE *in, struct djv ***values, char *err, size_t errlen)
 		}
 		got = fread(buf + len, 1, bcap - len, in);
 		len += got;
+		if (len > DJV_INPUT_LIMIT) {
+			if (err != NULL)
+				snprintf(err, errlen, "too large (over %u MiB): is it a "
+				    "recording?", (unsigned)(DJV_INPUT_LIMIT >> 20));
+			free(buf);
+			return (-1);
+		}
 		if (got == 0)
 			break;
 	}

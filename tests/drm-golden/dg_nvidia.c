@@ -20,6 +20,9 @@
 #define BAD_PAD16	0xbeefu
 #define NO_FD		0xffffffffu	/* an int fd of -1 */
 #define ARGS_MAX	256
+#define NOT_MADE	(-2)	/* the rc of a probe that was not made */
+#define NV_NR_GRANT	0x12
+#define NV_NR_REVOKE	0x13
 
 #define PARAMS(type)	struct drm_nvidia_ ## type ## _params
 
@@ -95,13 +98,6 @@ static const struct nv_field fields[] = {
 	FIELD(MODE_GOOD, 0x10, get_dpy_id_for_connector_id, connectorId,
 	    SRC_CONNECTOR_ID, 0),
 	FIELD(MODE_GOOD, 0x11, get_connector_id_for_dpy_id, dpyId, SRC_DPY_ID, 0),
-	FIELD(MODE_GOOD, 0x12, grant_permissions, fd, SRC_CONST, NO_FD),
-	FIELD(MODE_GOOD, 0x12, grant_permissions, dpyId, SRC_DPY_ID, 0),
-	FIELD(MODE_GOOD, 0x12, grant_permissions, type, SRC_CONST,
-	    NV_DRM_PERMISSIONS_TYPE_MODESET),
-	FIELD(MODE_GOOD, 0x13, revoke_permissions, dpyId, SRC_DPY_ID, 0),
-	FIELD(MODE_GOOD, 0x13, revoke_permissions, type, SRC_CONST,
-	    NV_DRM_PERMISSIONS_TYPE_MODESET),
 	BAD_PAD_FIELD(0x06, gem_prime_fence_attach, __pad),
 	BAD_PAD_FIELD(0x09, gem_export_nvkms_memory, __pad),
 	BAD_PAD_FIELD(0x0a, gem_map_offset, __pad),
@@ -118,6 +114,13 @@ static const struct nv_field fields[] = {
 	BAD_HANDLE_FIELD(0x0e, gem_identify_object, handle),
 	BAD_HANDLE_FIELD(0x16, semsurf_fence_wait, fence_context_handle),
 	NO_FD_FIELD(0x16, semsurf_fence_wait, fd),
+	NO_FD_FIELD(0x12, grant_permissions, fd),
+	FIELD(MODE_HANDLE, 0x12, grant_permissions, dpyId, SRC_DPY_ID, 0),
+	FIELD(MODE_HANDLE, 0x12, grant_permissions, type, SRC_CONST,
+	    NV_DRM_PERMISSIONS_TYPE_MODESET),
+	BAD_HANDLE_FIELD(0x13, revoke_permissions, dpyId),
+	FIELD(MODE_HANDLE, 0x13, revoke_permissions, type, SRC_CONST,
+	    NV_DRM_PERMISSIONS_TYPE_MODESET),
 	BAD_HANDLE_FIELD(0x17, semsurf_fence_attach, handle),
 	BAD_HANDLE_FIELD(0x17, semsurf_fence_attach, fence_context_handle),
 };
@@ -338,6 +341,40 @@ call_probe(int fd, const struct nv_row *row, union nv_args *args,
 	return (probe(kind, rc, rc < 0 ? errno : 0));
 }
 
+/* A probe that was not made, and why: rc -2, as the dumb entries say it. */
+static struct djv *
+skipped(const char *reason)
+{
+	struct djv *obj = probe("skipped", NOT_MADE, 0);
+
+	djv_put_str(obj, "reason", reason);
+	return (obj);
+}
+
+/*
+ * Why a row's call is never made.  A call that changes the modeset permission
+ * of a real client must not be made on a host that is in use; the other rows
+ * of the table are safe to make whatever the knob says.
+ */
+static const char *
+unsafe_reason(const struct nv_row *row)
+{
+	if (row->nr == NV_NR_GRANT || row->nr == NV_NR_REVOKE)
+		return ("never made: it would change the modeset permission "
+		    "of a real client");
+	return (NULL);
+}
+
+/* Why a row has no good call: it needs an object NVIDIA userspace makes. */
+static const char *
+no_argument_reason(const struct nv_row *row)
+{
+	if (!row->has_good_call)
+		return ("needs a GEM handle or fence context that only NVIDIA "
+		    "userspace can create");
+	return (NULL);
+}
+
 static void
 probe_good(int fd, const struct nv_row *row, struct djv *probes,
     const struct dg_graph_ids *ids)
@@ -345,10 +382,6 @@ probe_good(int fd, const struct nv_row *row, struct djv *probes,
 	union nv_args args;
 	struct djv *p;
 
-	if (!row->has_good_call) {
-		djv_push(probes, probe("good", -1, EINVAL));
-		return;
-	}
 	fill_args(&args, row->nr, MODE_GOOD, ids);
 	p = call_probe(fd, row, &args, "good");
 	if (row->report != NULL)
@@ -359,21 +392,74 @@ probe_good(int fd, const struct nv_row *row, struct djv *probes,
 /* A call with the bad fields of MODE set; none for ROW, no probe. */
 static void
 probe_bad(int fd, const struct nv_row *row, struct djv *probes,
-    const char *kind, enum nv_mode mode)
+    const char *kind, enum nv_mode mode, const struct dg_graph_ids *ids)
 {
-	static const struct dg_graph_ids no_ids;
 	union nv_args args;
 
-	if (!fill_args(&args, row->nr, mode, &no_ids))
+	if (!fill_args(&args, row->nr, mode, ids))
 		return;
 	djv_push(probes, call_probe(fd, row, &args, kind));
 }
 
-struct djv *
-dg_record_nvidia(int fd, const struct dg_graph_ids *ids, int modeset)
+/*
+ * With the modeset knob off a modeset call is refused before its arguments are
+ * read, so one call with the good arguments records that answer and the pad
+ * and handle probes, which the refusal would hide, are not made.
+ */
+static void
+probe_no_modeset(int fd, const struct nv_row *row, struct djv *probes,
+    const struct dg_graph_ids *ids)
 {
+	union nv_args args;
+
+	fill_args(&args, row->nr, MODE_GOOD, ids);
+	djv_push(probes, call_probe(fd, row, &args, "modeset"));
+}
+
+/* The display id of the first connector, learned once for every probe. */
+static void
+resolve_dpy_id(int fd, struct dg_graph_ids *ids)
+{
+	struct drm_nvidia_get_dpy_id_for_connector_id_params p;
+
+	if (!ids->have_connector)
+		return;
+	memset(&p, 0, sizeof(p));
+	p.connectorId = ids->connector_id;
+	if (dg_ops_call(fd, DRM_IOCTL_NVIDIA_GET_DPY_ID_FOR_CONNECTOR_ID, &p) == 0)
+		ids->dpy_id = p.dpyId;
+}
+
+static void
+probe_row(int fd, const struct nv_row *row, struct djv *probes,
+    const struct dg_graph_ids *ids, int modeset)
+{
+	int no_modeset = modeset != 1 && row->needs_modeset;
+	const char *why = unsafe_reason(row);
+
+	if (why == NULL && !no_modeset)
+		why = no_argument_reason(row);
+	if (why != NULL)
+		djv_push(probes, skipped(why));
+	else if (no_modeset)
+		probe_no_modeset(fd, row, probes, ids);
+	else
+		probe_good(fd, row, probes, ids);
+	if (no_modeset)
+		return;
+	probe_bad(fd, row, probes, "bad_pad", MODE_PAD, ids);
+	probe_bad(fd, row, probes, "bad_handle", MODE_HANDLE, ids);
+}
+
+struct djv *
+dg_record_nvidia(int fd, const struct dg_graph_ids *found, int modeset)
+{
+	struct dg_graph_ids ids = *found;
 	struct djv *array = djv_arr();
 	size_t i;
+
+	if (modeset == 1)
+		resolve_dpy_id(fd, &ids);
 
 	for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		struct djv *entry = djv_obj();
@@ -384,9 +470,7 @@ dg_record_nvidia(int fd, const struct dg_graph_ids *ids, int modeset)
 		djv_put_str(entry, "flags", rows[i].flags);
 		djv_put_bool(entry, "needs_modeset", rows[i].needs_modeset);
 		djv_put_int(entry, "modeset", modeset);
-		probe_good(fd, &rows[i], probes, ids);
-		probe_bad(fd, &rows[i], probes, "bad_pad", MODE_PAD);
-		probe_bad(fd, &rows[i], probes, "bad_handle", MODE_HANDLE);
+		probe_row(fd, &rows[i], probes, &ids, modeset);
 		djv_push(array, entry);
 	}
 	return (array);

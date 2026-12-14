@@ -83,6 +83,9 @@ uint64_t djv_get_uint(const struct djv *object, const char *key);
 /* Serialise: pretty (indent 2) for --json, one compact line for --jsonl. */
 void djv_write(const struct djv *value, FILE *out, int pretty);
 
+/* The most bytes a fixture may have: a bound on what a parse allocates. */
+#define DJV_INPUT_LIMIT		(64u << 20)
+
 /* Parse a sequence of JSON values from a file.  Returns the number of values
  * parsed (0 with *err set when the file holds none, -1 on a syntax error) and
  * stores them in *values (malloc'd, caller frees with djv_free_list()). */

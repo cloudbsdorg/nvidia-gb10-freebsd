@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "drm-golden-1.schema.json",
-  "title": "drm-golden fixture, schema 1",
+  "$id": "drm-golden-2.schema.json",
+  "title": "drm-golden fixture, schema 2",
   "description": "One value per line for --jsonl (a header then one record per node and identity), or a single document for --json. Versions are numbers: a version string always carries its major, minor and patch as integers.",
   "oneOf": [
     {"$ref": "#/$defs/header"},
@@ -136,10 +136,11 @@
       "type": "object",
       "required": ["probe", "rc", "errno", "errno_name"],
       "properties": {
-        "probe": {"enum": ["good", "bad_pad", "bad_handle", "modeset"]},
+        "probe": {"enum": ["good", "bad_pad", "bad_handle", "modeset", "skipped"]},
         "rc": {"type": "integer"},
         "errno": {"type": "integer"},
-        "errno_name": {"type": "string"}
+        "errno_name": {"type": "string"},
+        "reason": {"type": "string"}
       }
     },
     "nvidia_entry": {
@@ -265,7 +266,7 @@
       "additionalProperties": false,
       "required": ["schema", "kind", "tool", "busid", "modeset", "identities"],
       "properties": {
-        "schema": {"const": "drm-golden-1"},
+        "schema": {"const": "drm-golden-2"},
         "kind": {"const": "header"},
         "tool": {"$ref": "#/$defs/tool_version"},
         "busid": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9]$"},
@@ -278,7 +279,7 @@
       "additionalProperties": false,
       "required": ["schema", "kind", "node", "identity"],
       "properties": {
-        "schema": {"const": "drm-golden-1"},
+        "schema": {"const": "drm-golden-2"},
         "kind": {"const": "record"},
         "node": {"$ref": "#/$defs/node_meta"},
         "identity": {"$ref": "#/$defs/identity"}
@@ -289,7 +290,7 @@
       "additionalProperties": false,
       "required": ["schema", "kind", "tool", "busid", "modeset", "nodes"],
       "properties": {
-        "schema": {"const": "drm-golden-1"},
+        "schema": {"const": "drm-golden-2"},
         "kind": {"const": "document"},
         "tool": {"$ref": "#/$defs/tool_version"},
         "busid": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9]$"},

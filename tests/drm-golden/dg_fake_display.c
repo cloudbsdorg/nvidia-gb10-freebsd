@@ -115,6 +115,9 @@ static const struct fake_prop_def prop_defs[] = {
 	    { FAKE_BPC_VALUE, FAKE_BPC_MAX } },
 	{ FAKE_PROP_IN_FORMATS, "IN_FORMATS", DRM_MODE_PROP_BLOB, 1, 0,
 	    { FAKE_BLOB_IN_FORMATS, 0 } },
+	/* A legacy blob property: its enum area holds blob ids, not enums. */
+	{ FAKE_PROP_LEGACY_BLOB, "legacy_blob", DRM_MODE_PROP_BLOB, 1, 1,
+	    { FAKE_BLOB_EDID, 0 } },
 };
 
 static const char *const dpms_names[] = { "On", "Standby", "Suspend", "Off" };
@@ -154,7 +157,9 @@ fake_resources(struct drm_mode_card_res *r)
 	fake_copy_out(r->encoder_id_ptr, r->count_encoders, &enc, 1,
 	    sizeof(enc));
 	r->count_fbs = 0;
-	r->count_crtcs = 1;
+	r->count_crtcs = fake.absurd_counts ? FAKE_ABSURD_COUNT : 1;
+	if (fake.grow_counts && r->crtc_id_ptr != 0)
+		r->count_crtcs++;
 	r->count_connectors = 1;
 	r->count_encoders = 1;
 	r->min_width = 1;
@@ -195,6 +200,13 @@ fake_encoder(struct drm_mode_get_encoder *e)
 	return (0);
 }
 
+/* The properties of the connector: the fixed ones and the scripted extras. */
+static uint32_t
+fake_connector_prop_count(void)
+{
+	return ((uint32_t)FAKE_N_CONNECTOR_PROPS + (uint32_t)fake.extra_props);
+}
+
 /* The connector's property list as two arrays: ids (u32), values (u64). */
 static void
 fake_prop_arrays(uint32_t *pids, uint64_t *pvals)
@@ -205,19 +217,23 @@ fake_prop_arrays(uint32_t *pids, uint64_t *pvals)
 		pids[i] = connector_props[i].id;
 		pvals[i] = connector_props[i].value;
 	}
+	for (i = 0; i < (size_t)fake.extra_props; i++) {
+		pids[FAKE_N_CONNECTOR_PROPS + i] = FAKE_PROP_EXTRA_BASE + (uint32_t)i;
+		pvals[FAKE_N_CONNECTOR_PROPS + i] = i;
+	}
 }
 
 /* Copy the connector property list out under the caller's room. */
 static void
 fake_copy_props(uint64_t ids_ptr, uint64_t values_ptr, uint32_t room)
 {
-	uint32_t pids[FAKE_N_CONNECTOR_PROPS];
-	uint64_t pvals[FAKE_N_CONNECTOR_PROPS];
+	uint32_t pids[FAKE_N_CONNECTOR_PROPS + FAKE_EXTRA_MAX];
+	uint64_t pvals[FAKE_N_CONNECTOR_PROPS + FAKE_EXTRA_MAX];
 
 	fake_prop_arrays(pids, pvals);
-	fake_copy_out(ids_ptr, room, pids, FAKE_N_CONNECTOR_PROPS,
+	fake_copy_out(ids_ptr, room, pids, fake_connector_prop_count(),
 	    sizeof(pids[0]));
-	fake_copy_out(values_ptr, room, pvals, FAKE_N_CONNECTOR_PROPS,
+	fake_copy_out(values_ptr, room, pvals, fake_connector_prop_count(),
 	    sizeof(pvals[0]));
 }
 
@@ -242,7 +258,9 @@ fake_connector(struct drm_mode_get_connector *c)
 	c->subpixel = 0;
 	c->count_modes = 1;
 	c->count_encoders = 1;
-	c->count_props = FAKE_N_CONNECTOR_PROPS;
+	c->count_props = fake_connector_prop_count();
+	if (fake.grow_counts && c->props_ptr != 0)
+		c->count_props++;
 	return (0);
 }
 
@@ -258,24 +276,63 @@ fill_enums(struct drm_mode_property_enum *e)
 	}
 }
 
+/* The definition of a scripted extra property, which is a plain range. */
 static int
-fake_property(struct drm_mode_get_property *p)
+fake_extra_def(uint32_t id, struct fake_prop_def *def)
 {
-	const struct fake_prop_def *def = NULL;
-	struct drm_mode_property_enum enums[FAKE_N_DPMS];
+	if (id < FAKE_PROP_EXTRA_BASE ||
+	    id >= FAKE_PROP_EXTRA_BASE + (uint32_t)fake.extra_props)
+		return (0);
+	memset(def, 0, sizeof(*def));
+	def->id = id;
+	def->name = "extra";
+	def->flags = DRM_MODE_PROP_RANGE;
+	def->count_values = 1;
+	def->values[0] = id - FAKE_PROP_EXTRA_BASE;
+	return (1);
+}
+
+static const struct fake_prop_def *
+fake_find_def(uint32_t id, struct fake_prop_def *extra)
+{
 	size_t i;
 
 	for (i = 0; i < sizeof(prop_defs) / sizeof(prop_defs[0]); i++)
-		if (prop_defs[i].id == p->prop_id)
-			def = &prop_defs[i];
-	if (def == NULL)
-		return (fake_invalid());
-	fill_enums(enums);
-	fake_copy_out(p->values_ptr, p->count_values, def->values,
-	    def->count_values, sizeof(def->values[0]));
-	if (def->count_enum_blobs > 0)
+		if (prop_defs[i].id == id)
+			return (&prop_defs[i]);
+	return (fake_extra_def(id, extra) ? extra : NULL);
+}
+
+/* Copy the enum area of a property out: enum entries, or legacy blob ids. */
+static void
+fake_copy_enum_area(struct drm_mode_get_property *p,
+    const struct fake_prop_def *def)
+{
+	struct drm_mode_property_enum enums[FAKE_N_DPMS];
+	const uint32_t blob_ids[] = { FAKE_BLOB_EDID };
+
+	if (def->count_enum_blobs == 0)
+		return;
+	if ((def->flags & DRM_MODE_PROP_ENUM) != 0) {
+		fill_enums(enums);
 		fake_copy_out(p->enum_blob_ptr, p->count_enum_blobs, enums,
 		    def->count_enum_blobs, sizeof(enums[0]));
+	} else
+		fake_copy_out(p->enum_blob_ptr, p->count_enum_blobs, blob_ids,
+		    def->count_enum_blobs, sizeof(blob_ids[0]));
+}
+
+static int
+fake_property(struct drm_mode_get_property *p)
+{
+	struct fake_prop_def extra;
+	const struct fake_prop_def *def = fake_find_def(p->prop_id, &extra);
+
+	if (def == NULL)
+		return (fake_invalid());
+	fake_copy_out(p->values_ptr, p->count_values, def->values,
+	    def->count_values, sizeof(def->values[0]));
+	fake_copy_enum_area(p, def);
 	memset(p->name, 0, sizeof(p->name));
 	strncpy(p->name, def->name, sizeof(p->name) - 1);
 	p->flags = def->flags;
@@ -339,12 +396,14 @@ fake_object_properties(struct drm_mode_obj_get_properties *p)
 {
 	const uint32_t plane_id = FAKE_PROP_IN_FORMATS;
 	const uint64_t plane_value = FAKE_BLOB_IN_FORMATS;
+	const uint32_t legacy_id = FAKE_PROP_LEGACY_BLOB;
+	const uint64_t legacy_value = FAKE_BLOB_EDID;
 
 	if (p->obj_type == DRM_MODE_OBJECT_CONNECTOR &&
 	    p->obj_id == FAKE_CONNECTOR_ID) {
 		fake_copy_props(p->props_ptr, p->prop_values_ptr,
 		    p->count_props);
-		p->count_props = FAKE_N_CONNECTOR_PROPS;
+		p->count_props = fake_connector_prop_count();
 		return (0);
 	}
 	if (p->obj_type == DRM_MODE_OBJECT_PLANE &&
@@ -356,10 +415,17 @@ fake_object_properties(struct drm_mode_obj_get_properties *p)
 		p->count_props = 1;
 		return (0);
 	}
+	if (p->obj_type == DRM_MODE_OBJECT_PLANE &&
+	    p->obj_id == FAKE_PLANE_CURSOR) {
+		fake_copy_out(p->props_ptr, p->count_props, &legacy_id, 1,
+		    sizeof(legacy_id));
+		fake_copy_out(p->prop_values_ptr, p->count_props, &legacy_value,
+		    1, sizeof(legacy_value));
+		p->count_props = 1;
+		return (0);
+	}
 	if (p->obj_type == DRM_MODE_OBJECT_CRTC ||
-	    p->obj_type == DRM_MODE_OBJECT_ENCODER ||
-	    (p->obj_type == DRM_MODE_OBJECT_PLANE &&
-	     p->obj_id == FAKE_PLANE_CURSOR)) {
+	    p->obj_type == DRM_MODE_OBJECT_ENCODER) {
 		p->count_props = 0;
 		return (0);
 	}

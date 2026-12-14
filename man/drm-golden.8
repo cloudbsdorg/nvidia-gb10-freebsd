@@ -49,7 +49,9 @@ ioctls probed (the good call where it needs no NVIDIA userspace, and the
 .Dv EINVAL
 and
 .Dv EOPNOTSUPP
-answers to a bad pad, a bad handle and a module whose modeset knob is off),
+answers to a bad pad, a bad handle and a module whose modeset knob is off;
+a call that changes the modeset permission of a client, or needs an object only
+NVIDIA userspace can create, is recorded as skipped with its reason),
 the errnos of the legacy pre-KMS set, and the event stream of one page flip.
 .Pp
 The identity runs (an ungranted video user, the granted user, and root) reuse
@@ -100,16 +102,22 @@ Record as if
 .Va hw.nvidiadrm.modeset
 were
 .Ar n
-(for a no-modeset golden).
+(for a no-modeset golden): each modeset-dependent NVIDIA ioctl is then
+probed once, as a
+.Dq modeset
+probe, and its pad and handle probes are not made.
 Without it the knob is read.
 .It Fl -help
 Print the usage and exit.
 .El
 .Sh OUTPUT
 The schema is
-.Pa schema/drm-golden-1.schema.json .
+.Pa schema/drm-golden-2.schema.json .
 Versions are numbers: a version string always carries its major, minor and
 patch as integers.
+Lists are sized from the counts the driver reports and never cut to a fixed
+size; a count no real device has is refused with a message and no fixture is
+written.
 .Sh EXIT STATUS
 .Bl -tag -width indent
 .It 0
@@ -120,8 +128,9 @@ found at least one difference.
 .It 2
 Usage error, no
 .Pa /dev/dri
-node answers the bus id, an identity run failed, or the seat revoke after the
-granted run failed.
+node answers the bus id, an identity run failed, the seat revoke after the
+granted run failed, the driver names more entries in a list than a recording
+takes (65536), a list changes while it is read, or a fixture is over 64 MiB.
 No fixture is written then, and the message names the cause.
 .El
 .Sh EXAMPLES

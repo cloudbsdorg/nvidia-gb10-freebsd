@@ -15,6 +15,10 @@
  *                                 fails EACCES (a node it may not open)
  *       exit-child IDENTITY       the child run of that identity exits 3 at
  *                                 its first open (a failed identity run)
+ *       extra-props N             the connector has N more properties
+ *       absurd-counts             GETRESOURCES names an absurd CRTC count
+ *       grow-counts               a list names one more entry on its fetch
+ *                                 pass than on its query pass
  *       ioctl-fail HEX            that request code fails EIO
  *       short-read                an event read returns fewer bytes
  *   DRM_GOLDEN_FAKE_SEAT    a file whose contents are "granted" or "revoked"
@@ -50,6 +54,10 @@
 #define FAKE_PROP_IN_FORMATS    13
 #define FAKE_BLOB_EDID          100
 #define FAKE_BLOB_IN_FORMATS    101
+#define FAKE_PROP_LEGACY_BLOB   14
+#define FAKE_PROP_EXTRA_BASE    1000
+#define FAKE_EXTRA_MAX          256
+#define FAKE_ABSURD_COUNT       0x7fffffffu
 #define FAKE_MAP_BASE           0x100000u
 #define FAKE_MAP_STEP           0x1000u
 
@@ -83,6 +91,9 @@ struct fake_state {
 	int		open_fail_ungranted[FAKE_NODES];
 	int		exit_identity;	/* -1, or the identity that exits */
 	int		short_read;
+	int		extra_props;
+	int		absurd_counts;
+	int		grow_counts;
 	int		have_ioctl_fail;
 	unsigned long	ioctl_fail;
 	int		seat_granted;

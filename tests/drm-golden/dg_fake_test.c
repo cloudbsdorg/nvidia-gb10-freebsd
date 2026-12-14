@@ -24,6 +24,7 @@ int dg_modeset_override = -1;
 
 #define CANARY		0xa5
 #define GUARD		16
+#define FAKE_BLOB_ROOM	4096
 #define NVIDIA_NODE	"/dev/dri/card1"
 #define OTHER_NODE	"/dev/dri/card0"
 
@@ -140,7 +141,7 @@ test_in_formats_layout(int fd)
 {
 	struct drm_mode_get_blob b;
 	struct drm_format_modifier_blob head;
-	unsigned char data[DG_BLOB_MAX];
+	unsigned char data[FAKE_BLOB_ROOM];
 
 	memset(&b, 0, sizeof(b));
 	b.blob_id = FAKE_BLOB_IN_FORMATS;

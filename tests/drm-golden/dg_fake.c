@@ -98,6 +98,16 @@ read_script(const char *path)
 		} else if (strncmp(line, "ioctl-fail ", 11) == 0) {
 			fake.ioctl_fail = strtoul(line + 11, NULL, 0);
 			fake.have_ioctl_fail = 1;
+		} else if (strncmp(line, "extra-props ", 12) == 0) {
+			fake.extra_props = atoi(line + 12);
+			if (fake.extra_props < 0)
+				fake.extra_props = 0;
+			if (fake.extra_props > FAKE_EXTRA_MAX)
+				fake.extra_props = FAKE_EXTRA_MAX;
+		} else if (strncmp(line, "grow-counts", 11) == 0) {
+			fake.grow_counts = 1;
+		} else if (strncmp(line, "absurd-counts", 13) == 0) {
+			fake.absurd_counts = 1;
 		} else if (strncmp(line, "short-read", 10) == 0) {
 			fake.short_read = 1;
 		}
