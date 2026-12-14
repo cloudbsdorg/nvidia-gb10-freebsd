@@ -1,0 +1,318 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# cuda_native_fp16_test.sh - cuda_fp16.h and cuda_bf16.h (Track #2433).
+#
+# Steps:
+# - mksdk.sh builds the SDK tree from lib/cuda-native;
+# - for each test input (tests/cuda-native/fp16_test.cu and bf16_test.cu):
+#   - the host path: the input is compiled for the host, linked against the
+#     stub libcudart and run; every check of main() prints "ok" or "FAIL" and
+#     the run's exit status is the number of failures;
+#   - the device path: the input is compiled to PTX for one architecture and
+#     every kernel is grepped for the instruction its "// isa:" line names,
+#     and for the absence of what its "// isa-no:" line names;
+# - both headers in one translation unit: both_test.cu compiles and runs, and
+#   both_test_negative.cu is a compile that must fail;
+# - a C compile of each public header: exactly one error, the guard;
+# - the size budget of the headers (at most 400 lines each);
+# - the provenance: the repository header on every file of this part.
+#
+# Every check prints "ok", "FAIL" or "skip".  The summary counts all three.
+# Exit status: the number of failures (at most 76, so it never reads as 77),
+# 77 when LLVM 23 is missing and every check that ran passed, 99 when the
+# setup failed.
+# Run: sh tests/cuda_native_fp16_test.sh
+# Env: LLVM (default /usr/local/llvm23), CUDA_NATIVE_CLANG (the compiler,
+# default $LLVM/bin/clang++), TMPDIR (scratch, default <repo>/tmp),
+# CUDA_NATIVE_FP16_ARCH (default sm_120).
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
+LC_ALL=C
+export PATH LC_ALL
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
+LLVM=${LLVM:-/usr/local/llvm23}
+CXX=${CUDA_NATIVE_CLANG:-$LLVM/bin/clang++}
+CC=${CUDA_NATIVE_CC:-$(dirname -- "$CXX")/clang}
+ARCH=${CUDA_NATIVE_FP16_ARCH:-sm_120}
+export LLVM
+
+if [ ! -x "$CXX" ]; then
+	echo "skip $CXX is missing; the fp16 checks need clang 23 or later"
+	echo "     with the NVPTX target; set CUDA_NATIVE_CLANG=/path/to/clang++"
+	echo "     (or LLVM to its prefix)"
+	echo "0 passed, 0 failed, 1 skipped"
+	exit 77
+fi
+
+SCRATCH=${TMPDIR:-$REPO/tmp}
+mkdir -p "$SCRATCH" || {
+	echo "setup: cannot create the scratch directory $SCRATCH;" >&2
+	echo "setup: set TMPDIR to a writable path" >&2
+	exit 99
+}
+W=$(mktemp -d "$SCRATCH/cuda-native-fp16.XXXXXXXX") || {
+	echo "setup: cannot make a scratch directory under $SCRATCH;" >&2
+	echo "setup: set TMPDIR to a writable path" >&2
+	exit 99
+}
+trap 'rm -rf "$W"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+PASS=0
+FAIL=0
+SKIP=0
+ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+skip_check() { SKIP=$((SKIP + 1)); printf 'skip %s\n' "$1"; }
+# expect_rc NAME RC WANT: rc captured by the caller on its own line before.
+expect_rc() {
+	if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi
+}
+finish() {
+	printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
+	[ "$FAIL" -le 76 ] || FAIL=76
+	exit "$FAIL"
+}
+
+CN=$REPO/lib/cuda-native
+K=$REPO/tests/cuda-native
+INC=$CN/sdk/include
+
+# ---- the SDK tree ---------------------------------------------------------
+sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
+rc=$?
+expect_rc "mksdk.sh builds the SDK tree" $rc 0
+[ $rc -eq 0 ] || { sed -n 1,10p "$W/mksdk.err"; finish; }
+SDK=$W/sdk
+
+# ---- the linker: the host link uses -fuse-ld=lld --------------------------
+HAVE_LLD=0
+if command -v ld.lld >/dev/null 2>&1 || [ -x "$LLVM/bin/ld.lld" ]; then
+	HAVE_LLD=1
+else
+	skip_check "ld.lld is missing; install lld (pkg install lld) or put it on PATH; the host link uses -fuse-ld=lld"
+fi
+
+# ---- the size budget: a header is at most 400 lines ------------------------
+for h in "$INC"/cuda_fp16.h "$INC"/cuda_bf16.h "$INC"/cuda_native/base16.h \
+    "$INC"/cuda_native/fp16/*.h "$INC"/cuda_native/bf16/*.h "$K"/check.h; do
+	[ -f "$h" ] || continue
+	n=$(wc -l <"$h")
+	if [ "$n" -le 400 ]; then
+		ok "$(basename "$h") has $n lines (at most 400)"
+	else
+		bad "$(basename "$h") has $n lines (at most 400)"
+	fi
+done
+
+# ---- the provenance: every file of this part carries the repository header --
+for f in "$INC"/cuda_fp16.h "$INC"/cuda_bf16.h "$INC"/cuda_native/base16.h \
+    "$INC"/cuda_native/fp16/*.h "$INC"/cuda_native/bf16/*.h \
+    "$K"/check.h "$K"/fp16_test.cu "$K"/bf16_test.cu "$K"/both_test.cu \
+    "$K"/both_test_negative.cu "$K"/optout_negative.cu "$K"/optout_positive.cu \
+    "$HERE"/cuda_native_fp16_test.sh
+do
+	[ -f "$f" ] || continue
+	if grep -q 'Copyright (c) 2026 REVYTECH, Inc\.' "$f" &&
+	    grep -q 'SPDX-License-Identifier: BSD-2-Clause' "$f" &&
+	    ! grep -Eiq 'nvidia[[:space:]]+corp' "$f"; then
+		ok "$(basename "$f") carries the REVYTECH header"
+	else
+		bad "$(basename "$f") lacks the REVYTECH header, or names an NVIDIA copyright"
+	fi
+done
+
+# ---- a C compile of each public header: exactly one error, the guard -------
+for h in cuda_fp16 cuda_bf16; do
+	if [ ! -x "$CC" ]; then
+		skip_check "the C compile of $h.h ($CC is missing)"
+		continue
+	fi
+	printf '#include <%s.h>\n' "$h" >"$W/c_$h.c"
+	"$CC" -x c -fsyntax-only -I"$INC" "$W/c_$h.c" >"$W/c_$h.log" 2>&1
+	rc=$?
+	nerr=$(grep -c 'error:' "$W/c_$h.log")
+	if [ $rc -ne 0 ] && [ "$nerr" -eq 1 ]; then
+		ok "$h.h in a C file gives exactly one error (the guard)"
+	else
+		bad "$h.h in a C file: rc=$rc, $nerr errors (want 1)"
+		sed -n 1,10p "$W/c_$h.log"
+	fi
+done
+
+# ---- the host path and the device path, of every test input ----------------
+for t in fp16_test bf16_test; do
+	if [ "$HAVE_LLD" -eq 1 ]; then
+		"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+		    --cuda-gpu-arch="$ARCH" --cuda-host-only "$K/$t.cu" \
+		    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
+		    -fuse-ld=lld -o "$W/$t.host" >"$W/$t.host.log" 2>&1
+		rc=$?
+		expect_rc "$t.cu compiles for the host" $rc 0
+		[ $rc -eq 0 ] || sed -n 1,20p "$W/$t.host.log"
+		if [ $rc -eq 0 ]; then
+			"$W/$t.host" >"$W/$t.host.out" 2>&1
+			rc=$?
+			hpass=$(grep -c '^ok ' "$W/$t.host.out")
+			hfail=$(grep -c '^FAIL ' "$W/$t.host.out")
+			if [ $rc -eq 0 ] && [ "$hfail" -eq 0 ] &&
+			    [ "$hpass" -gt 0 ]; then
+				ok "the $t host run passes every check ($hpass checks)"
+			else
+				bad "the $t host run: $hpass passed, $hfail failed (exit $rc)"
+				grep '^FAIL ' "$W/$t.host.out" | sed -n 1,20p
+			fi
+		fi
+	else
+		skip_check "the $t host compile and run (no lld)"
+	fi
+
+	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch="$ARCH" --cuda-device-only -S \
+	    -o "$W/$t.ptx" "$K/$t.cu" >"$W/$t.dev.log" 2>&1
+	rc=$?
+	expect_rc "$t.cu compiles to PTX for $ARCH" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,20p "$W/$t.dev.log"
+	[ $rc -eq 0 ] || continue
+
+	# kernel_ptx NAME: the PTX of one kernel, from its .entry to the next.
+	kernel_ptx() {
+		awk -v name="$1" '
+		    /^\.visible \.entry / { in_k = (index($0, ".entry " name "(") > 0) }
+		    in_k { print }
+		' "$W/$t.ptx"
+	}
+	isa_count=0
+	isa_bad=0
+	grep '^// isa: ' "$K/$t.cu" | sed 's|^// isa: ||' >"$W/$t.isa"
+	while IFS='|' read -r kname instr; do
+		[ -n "$kname" ] || continue
+		isa_count=$((isa_count + 1))
+		kernel_ptx "$kname" >"$W/k.ptx"
+		if [ ! -s "$W/k.ptx" ]; then
+			bad "$kname: no .entry in the PTX"
+			isa_bad=$((isa_bad + 1))
+		elif grep -qE -- "$instr" "$W/k.ptx"; then
+			:
+		else
+			bad "$kname: expected an instruction matching /$instr/ (the // isa: line in $t.cu)"
+			sed -n 1,12p "$W/k.ptx"
+			isa_bad=$((isa_bad + 1))
+		fi
+	done <"$W/$t.isa"
+	if [ "$isa_count" -eq 0 ]; then
+		bad "no '// isa:' lines in $t.cu, so no kernel was checked"
+	elif [ "$isa_bad" -eq 0 ]; then
+		ok "every one of the $isa_count kernels of $t lowers to its instruction"
+	fi
+
+	no_count=0
+	no_bad=0
+	grep '^// isa-no: ' "$K/$t.cu" | sed 's|^// isa-no: ||' >"$W/$t.isano"
+	while IFS='|' read -r kname instr; do
+		[ -n "$kname" ] || continue
+		no_count=$((no_count + 1))
+		kernel_ptx "$kname" >"$W/k.ptx"
+		if [ ! -s "$W/k.ptx" ]; then
+			bad "$kname: no .entry in the PTX"
+			no_bad=$((no_bad + 1))
+		elif grep -qE -- "$instr" "$W/k.ptx"; then
+			bad "$kname: contains /$instr/, which the // isa-no: line in $t.cu forbids"
+			no_bad=$((no_bad + 1))
+		fi
+	done <"$W/$t.isano"
+	if [ "$no_count" -gt 0 ] && [ "$no_bad" -eq 0 ]; then
+		ok "every one of the $no_count forbidden instructions stays out"
+	fi
+done
+
+# ---- both headers in one translation unit ---------------------------------
+if [ "$HAVE_LLD" -eq 1 ]; then
+	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch="$ARCH" --cuda-host-only "$K/both_test.cu" \
+	    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart -fuse-ld=lld \
+	    -o "$W/both.host" >"$W/both.host.log" 2>&1
+	rc=$?
+	expect_rc "both_test.cu compiles for the host" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,20p "$W/both.host.log"
+	if [ $rc -eq 0 ]; then
+		"$W/both.host" >"$W/both.host.out" 2>&1
+		rc=$?
+		hpass=$(grep -c '^ok ' "$W/both.host.out")
+		hfail=$(grep -c '^FAIL ' "$W/both.host.out")
+		if [ $rc -eq 0 ] && [ "$hfail" -eq 0 ] && [ "$hpass" -gt 0 ]; then
+			ok "the both-header run passes every check ($hpass checks)"
+		else
+			bad "the both-header run: $hpass passed, $hfail failed (exit $rc)"
+			grep '^FAIL ' "$W/both.host.out" | sed -n 1,20p
+		fi
+	fi
+else
+	skip_check "the both-header host compile and run (no lld)"
+fi
+
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only -fsyntax-only \
+    "$K/both_test_negative.cu" >"$W/neg.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q 'no matching constructor' "$W/neg.log" &&
+    grep -q '__nv_bfloat16_raw' "$W/neg.log"; then
+	ok "both_test_negative.cu is refused (a bfloat16 raw view is not a half raw view)"
+else
+	bad "both_test_negative.cu: rc=$rc; want a refusal naming __nv_bfloat16_raw"
+	sed -n 1,10p "$W/neg.log"
+fi
+
+# The positive twin of that compile: the same construction from the family's
+# own raw view must be accepted, so the refusal above is the type and not a
+# broken header.
+sed 's/__nv_bfloat16_raw/__half_raw/' "$K/both_test_negative.cu" \
+    >"$W/neg_ok.cu"
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only -fsyntax-only "$W/neg_ok.cu" \
+    >"$W/neg_ok.log" 2>&1
+rc=$?
+expect_rc "the same construction from __half_raw compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,10p "$W/neg_ok.log"
+
+# ---- the conversion opt-out macros ----------------------------------------
+OPTOUT="-D__CUDA_NO_HALF_CONVERSIONS__ -D__CUDA_NO_BFLOAT16_CONVERSIONS__"
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
+    "$K/optout_negative.cu" >"$W/optout.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q 'no matching constructor' "$W/optout.log"; then
+	ok "optout_negative.cu is refused (the float constructors are gone)"
+else
+	bad "optout_negative.cu: rc=$rc; want a refusal of __half(1.0f)"
+	sed -n 1,10p "$W/optout.log"
+fi
+
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
+    "$K/optout_positive.cu" >"$W/optout_ok.log" 2>&1
+rc=$?
+expect_rc "optout_positive.cu still builds a value from its raw view" $rc 0
+[ $rc -eq 0 ] || sed -n 1,10p "$W/optout_ok.log"
+
+# ---- cuda_bf16.h alone: no declaration is left without its definition -----
+printf '#include <cuda_bf16.h>\nint main(void) { __half h(1.0f); return (int)h.__x; }\n' \
+    >"$W/bf16_only.cu"
+if [ "$HAVE_LLD" -eq 1 ]; then
+	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch="$ARCH" --cuda-host-only "$W/bf16_only.cu" \
+	    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart -fuse-ld=lld \
+	    -o "$W/bf16_only" >"$W/bf16_only.log" 2>&1
+	rc=$?
+	expect_rc "cuda_bf16.h alone defines what it declares" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,10p "$W/bf16_only.log"
+else
+	skip_check "cuda_bf16.h alone (no lld)"
+fi
+
+finish
