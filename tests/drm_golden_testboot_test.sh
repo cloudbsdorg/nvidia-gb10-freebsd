@@ -44,7 +44,7 @@ done
 mkharness() {
 	_d=$1
 	shift
-	mkdir -p "$_d/h/sysctl" "$_d/h/sysctl-tree" "$_d/mods" "$_d/logs" "$_d/fix"
+	mkdir -p "$_d/h/sysctl" "$_d/h/sysctl-tree" "$_d/mods" "$_d/logs"
 	printf '%s\n' "$@" > "$_d/h/pciconf.txt"
 	printf '%s\n' "$DRIVER_MAJOR" > "$_d/h/sysctl/hw.nvidia.version_major"
 	printf 'hw.nvidiadrm.modeset: 1\n' > "$_d/h/sysctl-tree/hw.nvidiadrm"
@@ -75,8 +75,8 @@ runkit() {
 	shift
 	env drm_golden_testboot_harness="$_d/h" drm_golden_testboot_user="$(id -un)" \
 	    drm_golden_testboot_repo="$REPO" drm_golden_testboot_moddir="$_d/mods" \
-	    drm_golden_testboot_logroot="$_d/logs" drm_golden_testboot_fixroot="$_d/fix" \
-	    drm_golden_testboot_return="$_d/return.sh" drm_golden_testboot_log="$_d/kit.log" \
+	    drm_golden_testboot_logroot="$_d/logs" \
+	    drm_golden_testboot_return="$_d/return.sh" \
 	    drm_golden_testboot_version="$_d/none" "$@" sh "$KIT/drm_golden_testboot" onestart > "$_d/kit.out" 2>&1
 }
 
@@ -88,7 +88,7 @@ G=$W/good
 mkharness "$G" "$NVIDIA_LINE" "$OTHER_LINE"
 runkit "$G"; rc=$?
 R=$(rundir "$G")
-[ "$rc" -eq 0 ] && [ -n "$R" ] && ok "the dry run exits 0" || { bad "the dry run exits 0 (rc=$rc)"; cat "$G/kit.out" "$G/kit.log" 2> /dev/null | head -20; }
+[ "$rc" -eq 0 ] && [ -n "$R" ] && ok "the dry run exits 0" || { bad "the dry run exits 0 (rc=$rc)"; cat "$G/kit.out" "$(rundir "$G")/kit.log" 2> /dev/null | head -20; }
 [ "$(result_of "$R" card)" = pass ] && grep -q '"detail":"1 NVIDIA display device(s): 0000:01:00.0' "$R/results.jsonl" \
 	&& ok "the card is found by its PCI bus id, and the other vendor's card is left out" || bad "the card row"
 [ "$(result_of "$R" driver-major)" = pass ] && grep -q "driver major $DRIVER_MAJOR" "$R/results.jsonl" \
@@ -97,9 +97,9 @@ R=$(rundir "$G")
 	&& ok "the dry run loads no module" || bad "the dry run loaded a module or wrote no load row"
 [ "$(result_of "$R" "record-0000-01-00-0")" = pass ] && ok "the recording row passes" || bad "the recording row: $(grep record- "$R/results.jsonl" | tail -2)"
 HOST=$(hostname -s)
-FIX=$G/fix/$HOST/$DRIVER_MAJOR/golden.jsonl
+FIX=$R/fixture/$HOST/$DRIVER_MAJOR/golden.jsonl
 [ -s "$FIX" ] && cmp -s "$FIX" "$R/golden-0000-01-00-0.jsonl" \
-	&& ok "the fixture is written to <fixroot>/<host>/<driver major>/golden.jsonl" || bad "no fixture at $FIX"
+	&& ok "the fixture is written to <run directory>/fixture/<host>/<driver major>/golden.jsonl" || bad "no fixture at $FIX"
 python3 -I "$KIT/validate.py" "$REPO/schema/drm-golden-2.schema.json" "$FIX" > /dev/null 2>&1 \
 	&& ok "the written fixture validates against drm-golden-2" || bad "the written fixture does not validate"
 for f in kldstat-v.txt nodes.txt sysctls.txt; do
@@ -141,7 +141,7 @@ mkharness "$N2" "$NVIDIA_LINE"
 rm "$N2/h/sysctl/hw.nvidia.version_major"
 runkit "$N2"
 R=$(rundir "$N2")
-[ "$(result_of "$R" driver-major)" = fail ] && [ ! -d "$N2/fix/$HOST" ] \
+[ "$(result_of "$R" driver-major)" = fail ] && [ ! -d "$R/fixture/$HOST" ] \
 	&& ok "no driver major: the row fails and no fixture is written" || bad "no-major run"
 
 # (f) negative: a module missing from the staging directory.
@@ -174,7 +174,7 @@ mkharness "$N6" "$NVIDIA_LINE"
 printf '%s\n' "vgapci0@pci0:9:0:0:	class=0x030000 vendor=0x10de device=0x2d04" > "$N6/h/pciconf.txt"
 runkit "$N6"
 R=$(rundir "$N6")
-[ "$(result_of "$R" "record-0000-09-00-0")" = fail ] && [ ! -d "$N6/fix/$HOST" ] \
+[ "$(result_of "$R" "record-0000-09-00-0")" = fail ] && [ ! -d "$R/fixture/$HOST" ] \
 	&& ok "a bus id no node answers: the recording row fails and no fixture is written" || bad "bad-bus-id run: $(grep record- "$R/results.jsonl")"
 
 # (j) summarize: a run that died, an empty run, an invalid row, a corrupt golden.
@@ -191,7 +191,7 @@ sh "$KIT/summarize.sh" "$D" > "$D/out" 2>&1; rc=$?
 printf '%s\n' '{"row":"stack","result":"pass","detail":"x"}' '{"row":"done","result":"info","detail":"x"}' > "$D/results.jsonl"
 sh "$KIT/summarize.sh" "$D" > "$D/out" 2>&1; rc=$?
 [ "$rc" -eq 3 ] && grep -q 'INCOMPLETE' "$D/out" && ok "summarize.sh: a finished run with no golden is INCOMPLETE (exit 3)" || bad "no golden exited $rc"
-sed 's/"schema":"drm-golden-2"/"schema":"drm-golden-9"/' "$G/fix/$HOST/$DRIVER_MAJOR/golden.jsonl" > "$D/golden-corrupt.jsonl"
+sed 's/"schema":"drm-golden-2"/"schema":"drm-golden-9"/' "$(rundir "$G")/fixture/$HOST/$DRIVER_MAJOR/golden.jsonl" > "$D/golden-corrupt.jsonl"
 sh "$KIT/summarize.sh" "$D" > "$D/out" 2>&1; rc=$?
 [ "$rc" -eq 1 ] && grep -q 'corrupt does not validate against drm-golden-2' "$D/out" && ok "summarize.sh: a golden outside the schema is a FAIL" || bad "a corrupt golden exited $rc: $(cat "$D/out")"
 sh "$KIT/summarize.sh" > /dev/null 2>&1; [ $? -eq 2 ] && ok "summarize.sh: no argument is a usage error (exit 2)" || bad "no argument did not exit 2"
@@ -204,6 +204,185 @@ printf '%s\n' '{"row":"return","result":"running","detail":"x"}' > "$W/rebooted/
 grep -v '"row":"return"' "$R/results.jsonl" > "$W/rebooted/results.jsonl"
 cat "$W/rebooted/results.jsonl.tail" >> "$W/rebooted/results.jsonl"
 sh "$KIT/summarize.sh" "$W/rebooted" > /dev/null 2>&1; [ $? -eq 0 ] && ok "summarize.sh: a return row that is still running after done is a PASS" || bad "the reboot's own return row failed the run"
+
+# (l) the boot-environment guard fails closed: no BE name, an unset normal BE name, or the normal BE
+# refuses before any module is staged; a test BE passes.
+for variant in empty none-normal; do
+	E=$W/be-$variant
+	mkharness "$E" "$NVIDIA_LINE"
+	case $variant in
+	empty) : > "$E/h/be-now"; runkit "$E" ;;
+	none-normal) printf 'test-be\n' > "$E/h/be-now"; runkit "$E" drm_golden_testboot_normal_be= ;;
+	esac
+	R=$(rundir "$E")
+	[ "$(result_of "$R" boot-env)" = fail ] && [ -z "$(result_of "$R" load-nvidia)" ] && [ -z "$(result_of "$R" stack)" ] \
+		&& [ -f "$E/return.args" ] \
+		&& ok "boot-env guard ($variant): refused before any load, the return still runs" || bad "boot-env guard ($variant): $(cat "$R/results.jsonl")"
+done
+E=$W/be-test
+mkharness "$E" "$NVIDIA_LINE"
+printf 'golden-test-be\n' > "$E/h/be-now"
+runkit "$E"
+R=$(rundir "$E")
+[ "$(result_of "$R" boot-env)" = pass ] && grep -q 'test boot environment golden-test-be' "$R/results.jsonl" \
+	&& ok "boot-env guard: a named test BE passes" || bad "boot-env guard: a named test BE did not pass: $(cat "$R/results.jsonl")"
+
+# (m) rc.conf values reach the script: the rc.conf.d file overrides what the environment holds
+# (a --sysrc style value; the environment here names paths that do not exist).
+M=$W/rcconf
+mkharness "$M" "$NVIDIA_LINE"
+mkdir -p "$M/lsd/rc.conf.d" "$M/rclogs"
+cat > "$M/lsd/rc.conf.d/drm_golden_testboot" <<RCCONF
+drm_golden_testboot_logroot="$M/rclogs"
+drm_golden_testboot_repo="$REPO"
+drm_golden_testboot_return="$M/return.sh"
+RCCONF
+runkit "$M" _rc_conf_loaded=true local_startup="$M/lsd" drm_golden_testboot_logroot="$M/nologs" \
+    drm_golden_testboot_repo="$M/norepo" drm_golden_testboot_return="$M/noreturn"
+R=$(ls -d "$M"/rclogs/drm-golden-* 2> /dev/null | head -1)
+[ -n "$R" ] && [ "$(result_of "$R" "record-0000-01-00-0")" = pass ] && [ ! -d "$M/nologs" ] \
+	&& ok "rc.conf: _logroot and _repo reach the run" || bad "rc.conf _logroot/_repo did not reach the run: $(cat "$M/kit.out")"
+[ "$(cat "$M/return.args" 2> /dev/null)" = cloudbsd-base ] \
+	&& ok "rc.conf: _return reaches the run" || bad "rc.conf _return did not reach the run"
+
+# (n) root writes only into the run directory: the recorded fixtures are staged there, the checkout is
+# untouched and a planted symlink is never written through; then the code run is the recorded commit.
+git clone -q --shared "$REPO" "$W/checkout" > /dev/null 2>&1
+P=$W/plant
+mkharness "$P" "$NVIDIA_LINE"
+mkdir -p "$P/victim" "$W/checkout/tests/fixtures"
+ln -s "$P/victim" "$W/checkout/tests/fixtures/$HOST"
+: > "$W/stamp-before-plant"
+runkit "$P" drm_golden_testboot_repo="$W/checkout" drm_golden_testboot_fixroot="$W/checkout/tests/fixtures"
+R=$(rundir "$P")
+[ -z "$(ls -A "$P/victim")" ] \
+	&& ok "a planted symlink in the checkout is never written through" || bad "root wrote through the planted symlink: $(ls -R "$P/victim")"
+[ -z "$(find "$W/checkout" -newer "$W/stamp-before-plant" ! -path '*/.git/*' 2> /dev/null | head -1)" ] \
+	&& ok "nothing is written into the checkout" || bad "the checkout was written: $(find "$W/checkout" -newer "$W/stamp-before-plant" ! -path '*/.git/*' | head -3)"
+[ -s "$R/fixture/$HOST/$DRIVER_MAJOR/golden.jsonl" ] && cmp -s "$R/fixture/$HOST/$DRIVER_MAJOR/golden.jsonl" "$R/golden-0000-01-00-0.jsonl" \
+	&& ok "the fixture is staged under the run directory" || bad "no staged fixture in $R/fixture"
+grep -q "\"detail\":\"commit $(git -C "$W/checkout" rev-parse HEAD) " "$R/results.jsonl" \
+	&& ok "the commit that was built is recorded in results.jsonl" || bad "no commit row: $(grep '"source"' "$R/results.jsonl")"
+printf '#error planted after the recorded commit\n' >> "$W/checkout/tests/drm-golden/dg_main.c"
+printf 'planted\n' > "$W/checkout/tests/drm-golden/planted-new-file.c"
+P2=$W/plant2
+mkharness "$P2" "$NVIDIA_LINE"
+runkit "$P2" drm_golden_testboot_repo="$W/checkout"
+R=$(rundir "$P2")
+[ "$(result_of "$R" source)" = pass ] && [ "$(result_of "$R" build)" = pass ] && [ "$(result_of "$R" "record-0000-01-00-0")" = pass ] \
+	&& ok "the code is built from the recorded commit, not run from the changed checkout" || bad "the recorded-commit build: $(cat "$R/results.jsonl")"
+
+# (o) a commit the checkout does not hold, and a logroot that is a symlink, refuse and write nothing.
+X=$W/nocommit
+mkharness "$X" "$NVIDIA_LINE"
+runkit "$X" drm_golden_testboot_commit=0123456789abcdef0123456789abcdef01234567
+R=$(rundir "$X")
+[ "$(result_of "$R" source)" = fail ] && [ -z "$(result_of "$R" build)" ] && [ -z "$(result_of "$R" load-nvidia)" ] \
+	&& ok "a commit the repository does not hold: the source row fails, nothing loads or builds" || bad "unknown-commit run: $(cat "$R/results.jsonl")"
+S=$W/symlog
+mkharness "$S" "$NVIDIA_LINE"
+mkdir "$S/victim"
+rm -r "$S/logs"
+ln -s "$S/victim" "$S/logs"
+runkit "$S"; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$(ls -A "$S/victim")" ] && [ ! -f "$S/return.args" ] \
+	&& ok "a symlinked logroot is refused and nothing is written through it" || bad "symlinked logroot: rc=$rc $(ls -R "$S/victim")"
+
+# (p) summarize.sh installs the staged fixture into the checkout, as the user, after a passing run only.
+Z=$W/install
+R=$(rundir "$G")
+mkdir -p "$Z/fix"
+sh "$KIT/summarize.sh" "$R" "$Z/fix" > "$Z/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && cmp -s "$Z/fix/$HOST/$DRIVER_MAJOR/golden.jsonl" "$R/golden-0000-01-00-0.jsonl" \
+	&& ok "summarize.sh <run> <fixtures>: a passing run installs the fixture" || bad "install: rc=$rc $(cat "$Z/out")"
+R=$(rundir "$N3")
+mkdir -p "$Z/fix2"
+sh "$KIT/summarize.sh" "$R" "$Z/fix2" > /dev/null 2>&1
+[ -z "$(ls -A "$Z/fix2")" ] && ok "summarize.sh: a failing run installs nothing" || bad "a failing run installed a fixture"
+R=$(rundir "$G")
+mkdir -p "$Z/fix3" "$Z/victim"
+ln -s "$Z/victim" "$Z/fix3/$HOST"
+sh "$KIT/summarize.sh" "$R" "$Z/fix3" > "$Z/out3" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$(ls -A "$Z/victim")" ] \
+	&& ok "summarize.sh: a symlink in the fixtures directory is refused, not written through" || bad "install wrote through a symlink: rc=$rc"
+
+# (q) more than one active BE, the log inside the run directory, a symlinked ancestor of the logroot.
+E=$W/be-two
+mkharness "$E" "$NVIDIA_LINE"
+printf 'golden-test-be\ncloudbsd-base\n' > "$E/h/be-now"
+runkit "$E"
+R=$(rundir "$E")
+[ "$(result_of "$R" boot-env)" = fail ] && [ -z "$(result_of "$R" load-nvidia)" ] && [ -z "$(result_of "$R" source)" ] \
+	&& ok "two active BEs (one of them the normal one): refused before any source export or load" || bad "two-BE run: $(cat "$R/results.jsonl")"
+L=$W/logdest
+mkharness "$L" "$NVIDIA_LINE"
+printf 'sentinel\n' > "$L/sentinel"
+runkit "$L" drm_golden_testboot_log="$L/sentinel"
+R=$(rundir "$L")
+[ "$(cat "$L/sentinel")" = sentinel ] && [ -s "$R/kit.log" ] \
+	&& ok "the log is <run directory>/kit.log: a _log override names no file root writes" || bad "the log: sentinel '$(cat "$L/sentinel")'"
+A=$W/ancestor
+mkharness "$A" "$NVIDIA_LINE"
+mkdir "$A/victim"
+ln -s "$A/victim" "$A/alias"
+runkit "$A" drm_golden_testboot_logroot="$A/alias/logs"; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$(ls -A "$A/victim")" ] \
+	&& ok "a symlinked ancestor of the logroot is refused before anything is created through it" || bad "ancestor symlink: rc=$rc $(ls -R "$A/victim")"
+
+# (r) the commit is exported from a sanitized repository: a replace ref, an archive command in the checkout's
+# configuration and a symlink in the commit change nothing that runs.
+git clone -q --shared "$REPO" "$W/hostile" > /dev/null 2>&1
+HEADSHA=$(git -C "$W/hostile" rev-parse HEAD)
+TREE=$(git -C "$W/hostile" rev-parse 'HEAD^{tree}')
+GITID="GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t"
+BAD=$(env $GITID git -C "$W/hostile" commit-tree "$TREE" -p "$HEADSHA" -m replaced)
+git -C "$W/hostile" replace "$HEADSHA" "$BAD" > /dev/null 2>&1
+printf '#!/bin/sh\ntouch "%s/archive-command-ran"\ncat\n' "$W" > "$W/archive-command"
+chmod 755 "$W/archive-command"
+git -C "$W/hostile" config tar.tar.command "$W/archive-command"
+X=$W/hostile-run
+mkharness "$X" "$NVIDIA_LINE"
+runkit "$X" drm_golden_testboot_repo="$W/hostile" drm_golden_testboot_commit="$HEADSHA"
+R=$(rundir "$X")
+[ "$(result_of "$R" source)" = pass ] && [ ! -e "$W/archive-command-ran" ] \
+	&& ok "an archive command in the checkout's configuration is never run" || bad "hostile config: $(grep '"source"' "$R/results.jsonl") marker $(ls "$W/archive-command-ran" 2> /dev/null)"
+cmp -s "$R/src/tests/drm-golden/dg_main.c" "$REPO/tests/drm-golden/dg_main.c" \
+	&& ok "a replace ref in the checkout does not change the exported tree" || bad "the replace ref changed the export"
+SYMBLOB=$(printf '%s' "$W/payload" | git -C "$W/hostile" hash-object -w --stdin)
+IDX=$W/index
+GIT_INDEX_FILE=$IDX git -C "$W/hostile" read-tree "$TREE"
+GIT_INDEX_FILE=$IDX git -C "$W/hostile" update-index --add --cacheinfo "120000,$SYMBLOB,tests/seat-drm-host/evil-link"
+SYMTREE=$(GIT_INDEX_FILE=$IDX git -C "$W/hostile" write-tree)
+SYMCOMMIT=$(env $GITID git -C "$W/hostile" commit-tree "$SYMTREE" -p "$HEADSHA" -m symlink)
+Y=$W/symlink-run
+mkharness "$Y" "$NVIDIA_LINE"
+runkit "$Y" drm_golden_testboot_repo="$W/hostile" drm_golden_testboot_commit="$SYMCOMMIT"
+R=$(rundir "$Y")
+[ "$(result_of "$R" source)" = fail ] && [ ! -e "$R/src" ] && [ -z "$(result_of "$R" load-nvidia)" ] \
+	&& ok "a symlink in the recorded commit is refused before anything is extracted" || bad "symlink commit: $(cat "$R/results.jsonl")"
+Y2=$W/short-run
+mkharness "$Y2" "$NVIDIA_LINE"
+runkit "$Y2" drm_golden_testboot_repo="$W/hostile" drm_golden_testboot_commit="$(printf '%s' "$HEADSHA" | cut -c1-12)"
+R=$(rundir "$Y2")
+[ "$(result_of "$R" source)" = fail ] && ok "an abbreviated commit is refused: only a full hash names the recorded commit" || bad "abbreviated commit accepted"
+
+# (s) summarize.sh installs nothing through a symlinked ancestor or over a directory, and names its scratch directory.
+R=$(rundir "$G")
+mkdir -p "$Z/victim2"
+ln -s "$Z/victim2" "$Z/alias2"
+sh "$KIT/summarize.sh" "$R" "$Z/alias2/fix" > "$Z/out4" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$(ls -A "$Z/victim2")" ] \
+	&& ok "summarize.sh: a symlinked ancestor of the fixtures directory is refused" || bad "install through an ancestor symlink: rc=$rc"
+mkdir -p "$Z/fix5/$HOST/$DRIVER_MAJOR/golden.jsonl"
+sh "$KIT/summarize.sh" "$R" "$Z/fix5" > "$Z/out5" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && [ -z "$(ls -A "$Z/fix5/$HOST/$DRIVER_MAJOR/golden.jsonl")" ] \
+	&& ok "summarize.sh: a directory in the target's place is refused, nothing is nested in it" || bad "install over a directory: rc=$rc"
+cp -R "$R" "$Z/rorun" && chmod -R a-w "$Z/rorun"
+sh "$KIT/summarize.sh" "$Z/rorun" > "$Z/out6" 2>&1; rc=$?
+chmod -R u+w "$Z/rorun"
+SCR=$(sed -n 's/^summary files: //p' "$Z/out6")
+[ "$rc" -eq 0 ] && [ -f "$SCR/rows-summary.txt" ] \
+	&& ok "summarize.sh on a read-only run directory names its scratch directory, which holds the summary" || bad "read-only run: rc=$rc scratch '$SCR'"
 
 if [ "$FAILS" -ne 0 ]; then
 	echo "drm_golden_testboot_test.sh: FAIL ($FAILS)"

@@ -1229,16 +1229,34 @@ The hardware run is a one-shot test boot, `tests/drm-golden-testboot`:
 `drm_golden_testboot` (an rc script that `testbootctl arm --rc-script`
 installs) loads `nvidia`, `nvidia-modeset` and `nvidia-drm` from a staging
 directory, finds each NVIDIA display card by PCI bus id, records the three
-identities with `drm-golden record --jsonl`, writes
-`tests/fixtures/<host>/<driver major>/golden.jsonl` (`golden-<bus id>.jsonl`
-when there are several cards) and a schema-checked `results.jsonl`
+identities with `drm-golden record --jsonl`, stages
+`fixture/<host>/<driver major>/golden.jsonl` (`golden-<bus id>.jsonl` when there
+are several cards) and a schema-checked `results.jsonl`
 (`drm-golden-results-1.schema.json`) with `kldstat -v`, the `hw.nvidiadrm` and
 `hw.nvidiamodeset` sysctls and the node permissions beside it, then returns to
 the normal boot environment with `testboot-return`. Every step writes a
-`running` row first, so a panic or a hang leaves the step it died in. After the
-reboot, `sh tests/drm-golden-testboot/summarize.sh <run directory>` validates
-the fixture against `schema/drm-golden-2.schema.json`, compares it with itself
-(exit 0) and with the fake fixture, and says PASS, FAIL or INCOMPLETE.
+`running` row first, so a panic or a hang leaves the step it died in. The kit
+refuses to load anything unless `bectl` names exactly one active boot
+environment and it is not the normal one. Its settings come from rc.conf
+(`drm_golden_testboot_user`, `_repo`, `_commit` (a full commit hash), `_work`,
+`_moddir`, `_logroot`, `_normal_be`, `_timeout`; the staging directory holds
+`nvidia/nvidia.ko`, `nvidia-modeset/nvidia-modeset.ko` and
+`nvidia-drm/nvidia-drm.ko`). Root writes only into the run directory it creates
+in `_logroot` (default `/var/log/drm-golden-testboot`: an absolute path without
+a symlink, a directory only root can write to), the log is `kit.log` in that
+run directory, and it builds `drm-golden` and the seat tool there from the
+commit the kit records (`_commit`, else the first word of
+`/usr/local/etc/drm_golden_testboot.version`), exported through a sanitized
+repository that reads only the object store of `_repo`: nothing is written
+into your checkout and no code runs from it. The return program is
+`/usr/local/sbin/testboot-return`. After the reboot,
+`sh tests/drm-golden-testboot/summarize.sh <run directory> [<tests/fixtures>]`
+validates the fixture against `schema/drm-golden-2.schema.json`, compares it with
+itself (exit 0) and with the fake fixture, and says PASS, FAIL or INCOMPLETE.
+When you give the fixtures directory and the run is a PASS, it also copies the
+staged fixture(s) into that directory as the invoking user; a symlink in the
+destination path, or a directory where a fixture file belongs, is refused and
+nothing is installed.
 `tests/drm_golden_testboot_test.sh` is the dry run: the same rc script with
 canned host answers and the scripted ioctl layer, no module and no reboot.
 

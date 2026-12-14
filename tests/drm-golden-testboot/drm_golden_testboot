@@ -20,10 +20,10 @@
 #      revoke, as tests/seat-drm-host/run.sh builds it) with the base cc;
 #   4. runs `drm-golden record --jsonl` for the three identities (ungranted
 #      video user, granted, root) on each card;
-#   5. writes <fixroot>/<host>/<driver major>/golden.jsonl (one card) or
-#      golden-<bus id>.jsonl (several cards) into the repository, and keeps
-#      kldstat -v, the sysctls under hw.nvidiadrm and hw.nvidiamodeset, the node
-#      permissions and dmesg beside results.jsonl under <logroot>/drm-golden-<UTC stamp>/;
+#   5. stages <run directory>/fixture/<host>/<driver major>/golden.jsonl (one
+#      card) or golden-<bus id>.jsonl (several cards), and keeps kldstat -v, the
+#      sysctls under hw.nvidiadrm and hw.nvidiamodeset, the node permissions and
+#      dmesg beside results.jsonl, all in <logroot>/drm-golden-<UTC stamp>/;
 #   6. returns to the normal boot environment with testboot-return.
 #
 # results.jsonl has one object per row, {"row","result","detail"}: pass, fail,
@@ -38,14 +38,34 @@
 # and it refuses to leave the host on a test boot environment (Track #2398).
 # The dead-man revert of the test boot is the one testbootctl arm checks for.
 #
-# Overrides (rc.conf, or the environment for a dry run): drm_golden_testboot_user
-# (the video-group user without a grant, default mlapointe), _moddir (the staging
-# directory, nvidia/nvidia.ko, nvidia-modeset/nvidia-modeset.ko and
-# nvidia-drm/nvidia-drm.ko under it), _repo (the checkout with tests/drm-golden
-# and tests/fixtures), _work (the GB10_WORK tree run.sh reads the NVIDIA sources
-# from), _logroot, _fixroot, _normal_be, _timeout (seconds for one card's
-# recording), _harness (a dry run: see tests/drm_golden_testboot_test.sh; refused
-# at a real boot).
+# Overrides (rc.conf, read by load_rc_config before any of them is used, or the
+# environment for a dry run): drm_golden_testboot_user (the video-group user
+# without a grant, default mlapointe), _moddir (the staging directory,
+# nvidia/nvidia.ko, nvidia-modeset/nvidia-modeset.ko and nvidia-drm/nvidia-drm.ko
+# under it), _repo (the checkout the kit's sources are exported from), _commit
+# (the full hash of the commit of _repo that is built and run; without it, the
+# first word of _version, which testbootctl arm records; a real boot with
+# neither refuses to run), _work (the GB10_WORK tree the seat tool build reads
+# NVIDIA's headers from: build/tree or the extracted NVIDIA tarball under
+# sources/), _logroot (an absolute path without a symlink, a directory owned by
+# the user the script runs as, root at a boot, and writable by nobody else: the
+# run directory is created in it), _normal_be, _timeout (seconds for one card's
+# recording) and _harness (a dry run: see tests/drm_golden_testboot_test.sh;
+# refused at a real boot).  The log is <run directory>/kit.log, and the return
+# program is /usr/local/sbin/testboot-return (a stub only in the dry run).
+#
+# Root writes only into the run directory <logroot>/drm-golden-<UTC stamp>, which
+# it creates itself.  It never writes into the user's checkout and never runs
+# code from it in place: drm-golden and the seat tool are built in the run
+# directory from the recorded commit, exported through a sanitized repository
+# that borrows only the object store of _repo (no configuration, replace ref or
+# archive command of the checkout is read).  The fixtures are staged
+# under <run directory>/fixture/<host>/<driver major>/ (golden.jsonl, or
+# golden-<bus id>.jsonl for several cards); after the reboot the user installs
+# them into the checkout with `summarize.sh <run directory> <fixtures directory>`.
+# What is still read from user-owned places: the git object store of _repo (the
+# commit is named by its hash) and NVIDIA's headers under _work, which the seat
+# tool is compiled against.
 
 . /etc/rc.subr
 
@@ -54,13 +74,16 @@ rcvar=drm_golden_testboot_enable
 start_cmd=drm_golden_testboot_start
 stop_cmd=:
 
+# rc.conf first: every default and every value computed from one comes after it
+load_rc_config $name
+
 : "${drm_golden_testboot_user:=mlapointe}"
 : "${drm_golden_testboot_repo:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd}"
-: "${drm_golden_testboot_work:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd/work}"
+: "${drm_golden_testboot_commit:=}"
+: "${drm_golden_testboot_work:=/home/mlapointe/work/gb10}"
 : "${drm_golden_testboot_moddir:=/home/mlapointe/work/gb10/testboot-drm-golden/mods}"
-: "${drm_golden_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
-: "${drm_golden_testboot_fixroot:=$drm_golden_testboot_repo/tests/fixtures}"
-: "${drm_golden_testboot_normal_be:=cloudbsd-base}"
+: "${drm_golden_testboot_logroot:=/var/log/drm-golden-testboot}"
+: "${drm_golden_testboot_normal_be=cloudbsd-base}"	# an empty value is kept: the guard then refuses
 : "${drm_golden_testboot_timeout:=600}"	# seconds for one card's recording, then -k grace
 : "${drm_golden_testboot_harness:=}"	# a directory: the dry run, no module, no device, no reboot
 : "${drm_golden_testboot_version:=/usr/local/etc/drm_golden_testboot.version}"
@@ -75,10 +98,19 @@ SYSCTL_MAJOR=hw.nvidia.version_major
 H=$drm_golden_testboot_harness
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$drm_golden_testboot_logroot/drm-golden-$STAMP
-LOG=${drm_golden_testboot_log:-/var/log/drm-golden-testboot.log}
+LOG=$OUT/kit.log
 REPO=$drm_golden_testboot_repo
-DGSRC=$REPO/tests/drm-golden
-RETURN=${drm_golden_testboot_return:-$REPO/tests/native-tools-testboot/testboot-return}
+SRC=$OUT/src	# the recorded commit, exported into the run directory: the only source root runs from
+DGSRC=$SRC/tests/drm-golden
+SRC_PATHS="tests/drm-golden tests/seat-drm-host tests/seat-display-write-host tests/patch_lib.sh scripts/lib.sh SOURCES patches/freebsd/display/02-modeset-os-layer.diff"
+MODE_UNSAFE=022	# group or other write bit
+SHA1_DIGITS=40
+SHA256_DIGITS=64
+MODE_FILE=100644
+MODE_EXEC=100755
+TRUSTED_RETURN=/usr/local/sbin/testboot-return	# installed on the host, never taken from the checkout
+RETURN=$TRUSTED_RETURN
+[ -z "$H" ] || RETURN=${drm_golden_testboot_return:-$TRUSTED_RETURN}	# a stub only in the dry run: a boot never runs another program
 
 row()	# row <name> <pass|fail|info|skip|running> <detail>
 {
@@ -106,7 +138,73 @@ sysctl_get()
 
 be_now()
 {
-	if [ -n "$H" ]; then echo harness-be; else bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'; fi
+	if [ -z "$H" ]; then
+		bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'
+	elif [ -f "$H/be-now" ]; then
+		cat "$H/be-now"
+	else
+		echo harness-be
+	fi
+}
+
+# has_symlink PATH: some component of the absolute PATH that exists is a symlink.
+has_symlink()
+{
+	_hs=$1
+	while [ "$_hs" != / ] && [ "$_hs" != . ] && [ -n "$_hs" ]; do
+		[ -L "$_hs" ] && return 0
+		_hs=$(dirname "$_hs")
+	done
+	return 1
+}
+
+# safe_dir DIR: an absolute path with no symlink in it, a directory owned by the
+# user running this script and writable by nobody else.
+safe_dir()
+{
+	case $1 in /*) ;; *) return 1 ;; esac
+	has_symlink "$1" && return 1
+	[ -d "$1" ] || return 1
+	set -- "$1" $(stat -f '%u %Lp' "$1")
+	[ "$2" = "$(id -u)" ] && [ $(( 0$3 & MODE_UNSAFE )) -eq 0 ]
+}
+
+# export_sources: the recorded commit into $SRC.  The commit is the one the kit
+# was armed with (_commit, else the first word of _version) as a full hash; only
+# a dry run may fall back to the checkout's HEAD.  Git runs on a sanitized
+# repository in the run directory that borrows only the object store of _repo
+# (alternates), so no configuration, replace ref or archive command of the
+# user's checkout is read; the commit's tree must hold regular files only.
+export_sources()
+{
+	commit=$drm_golden_testboot_commit
+	[ -n "$commit" ] || commit=$(sed -n '1s/[[:space:]].*//p' "$drm_golden_testboot_version" 2> /dev/null)
+	[ -n "$commit" ] || [ -z "$H" ] || commit=$(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c safe.directory="$REPO" -C "$REPO" rev-parse --verify 'HEAD^{commit}' 2> /dev/null)
+	if [ -z "$commit" ]; then
+		row source fail "no commit recorded: set drm_golden_testboot_commit or arm the kit with $drm_golden_testboot_version; nothing is built from the checkout"
+		return 1
+	fi
+	case $commit in
+	*[!0-9a-f]*) commit_ok=no ;;
+	*) if [ ${#commit} -eq "$SHA1_DIGITS" ] || [ ${#commit} -eq "$SHA256_DIGITS" ]; then commit_ok=yes; else commit_ok=no; fi ;;
+	esac
+	[ "$commit_ok" = yes ] || { row source fail "'$commit' is not a full commit hash ($SHA1_DIGITS or $SHA256_DIGITS lowercase hex digits)"; return 1; }
+	objects=$(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c safe.directory="$REPO" -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2> "$OUT/source.err") \
+	    || { row source fail "$REPO is not a git checkout: $(head -1 "$OUT/source.err")"; return 1; }
+	GITBOX=$OUT/gitbox
+	git init -q --bare "$GITBOX" > "$OUT/source.err" 2>&1 \
+	    && printf '%s/objects\n' "$objects" > "$GITBOX/objects/info/alternates" \
+	    || { row source fail "cannot make the sanitized repository in $GITBOX"; return 1; }
+	sgit() { env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_DIR="$GITBOX" git "$@"; }
+	[ "$(sgit rev-parse --verify "$commit^{commit}" 2> "$OUT/source.err")" = "$commit" ] \
+	    || { row source fail "$REPO holds no commit '$commit': $(head -1 "$OUT/source.err")"; return 1; }
+	odd=$(sgit ls-tree -r "$commit" -- $SRC_PATHS 2> "$OUT/source.err" | awk -v a="$MODE_FILE" -v b="$MODE_EXEC" '$1 != a && $1 != b { n++ } END { print n + 0 }')
+	[ "$odd" -eq 0 ] || { row source fail "commit $commit holds $odd symlink or submodule entries under the kit's source paths: refused"; return 1; }
+	mkdir -m 0755 "$SRC" \
+	    && sgit archive --format=tar "$commit" $SRC_PATHS > "$OUT/source.tar" 2> "$OUT/source.err" \
+	    && tar -xof "$OUT/source.tar" -C "$SRC" \
+	    || { row source fail "cannot export commit $commit of $REPO into $SRC: $(head -1 "$OUT/source.err")"; return 1; }
+	row source pass "commit $commit of $REPO exported into $SRC; nothing runs from the checkout"
 }
 
 # busids: every NVIDIA display device as dddd:bb:ss.f, one per line.
@@ -183,19 +281,19 @@ build_tools()
 # build_seat_tool: the display-write probe, the way tests/seat-drm-host/run.sh builds it.
 build_seat_tool()
 {
-	host=$REPO/tests/seat-drm-host
-	. "$REPO/scripts/lib.sh"
+	host=$SRC/tests/seat-drm-host
+	. "$SRC/scripts/lib.sh"
 	. "$host/sources.sh"
-	ver=$(sources_get "$REPO/SOURCES" ogkm_tag) || { row build fail "no ogkm_tag in $REPO/SOURCES"; return 1; }
+	ver=$(sources_get "$SRC/SOURCES" ogkm_tag) || { row build fail "no ogkm_tag in $SRC/SOURCES"; return 1; }
 	ogkm=$drm_golden_testboot_work/sources/open-gpu-kernel-modules-$ver
 	mkdir -p "$OUT/inc/drm"
-	seat_sources "$REPO" "$drm_golden_testboot_work" "$ver" "$OUT/inc" 2> "$OUT/build-seat.txt" \
+	seat_sources "$SRC" "$drm_golden_testboot_work" "$ver" "$OUT/inc" 2> "$OUT/build-seat.txt" \
 	    || { row build fail "the seat ioctl header is not available: $(head -1 "$OUT/build-seat.txt")"; return 1; }
 	cc -Wall -Wextra -Werror -I "$OUT/inc" \
 	    -I "$ogkm/src/nvidia-modeset/interface" -I "$ogkm/src/common/sdk/nvidia/inc" \
 	    -I "$ogkm/src/common/unix/common/inc" -I "$ogkm/src/common/inc" \
 	    -I "$ogkm/src/common/unix/common/utils/interface" \
-	    -o "$OUT/bin/seat" "$REPO/tests/seat-display-write-host/display_write_probe.c" >> "$OUT/build-seat.txt" 2>&1 \
+	    -o "$OUT/bin/seat" "$SRC/tests/seat-display-write-host/display_write_probe.c" >> "$OUT/build-seat.txt" 2>&1 \
 	    || { row build fail "the seat tool does not build: $(tail -2 "$OUT/build-seat.txt" | tr '\n' ' ')"; return 1; }
 }
 
@@ -243,14 +341,13 @@ record_cards()
 			status=1
 			continue
 		fi
-		dest=$drm_golden_testboot_fixroot/$host/$major
+		dest=$OUT/fixture/$host/$major
 		if [ "$n" -eq 1 ]; then file=golden.jsonl; else file=golden-$tag.jsonl; fi
-		mkdir -p "$dest" && cp "$OUT/golden-$tag.jsonl" "$dest/$file" \
-		    && chown -R "$drm_golden_testboot_user" "$drm_golden_testboot_fixroot/$host" 2> /dev/null
+		mkdir -p "$dest" && cp "$OUT/golden-$tag.jsonl" "$dest/$file"
 		if [ -s "$dest/$file" ]; then
-			row "record-$tag" pass "recorded $(wc -l < "$OUT/golden-$tag.jsonl" | tr -d ' ') lines to $dest/$file"
+			row "record-$tag" pass "recorded $(wc -l < "$OUT/golden-$tag.jsonl" | tr -d ' ') lines, staged as $dest/$file; after the run passes, summarize.sh RUNDIR FIXTURES installs it into FIXTURES"
 		else
-			row "record-$tag" fail "the fixture was not written to $dest/$file"
+			row "record-$tag" fail "the fixture was not staged at $dest/$file"
 			status=1
 		fi
 	done
@@ -263,19 +360,32 @@ drm_golden_testboot_start()
 		echo "drm_golden_testboot: the dry run (_harness) is refused at a boot" >&2
 		return 1
 	fi
-	# root writes here: refuse a directory somebody else could have planted
-	mkdir -m 0755 -p "$drm_golden_testboot_logroot" && mkdir -m 0755 "$OUT" || { echo "cannot create $OUT"; return 1; }
+	# root writes only below logroot, which must be a real directory nobody else owns or can write to,
+	# and the run directory is created fresh by this script
+	umask 022
+	! has_symlink "$drm_golden_testboot_logroot" && mkdir -p "$drm_golden_testboot_logroot" && safe_dir "$drm_golden_testboot_logroot" \
+	    || { echo "drm_golden_testboot: $drm_golden_testboot_logroot is not an absolute path without symlinks to a directory owned by $(id -un) that only it can write to" >&2; return 1; }
+	mkdir -m 0755 "$OUT" || { echo "cannot create $OUT" >&2; return 1; }
 	cd "$OUT" || return 1
 	: > "$OUT/results.jsonl"
 	(
-	row start info "drm golden testboot $STAMP BE $(be_now) kernel $(sysctl -n kern.bootfile 2> /dev/null || echo unknown)"
+	be=$(be_now)
+	row start info "drm golden testboot $STAMP BE ${be:-none} kernel $(sysctl -n kern.bootfile 2> /dev/null || echo unknown)"
 	row kit-version info "kit commit $(cat "$drm_golden_testboot_version" 2> /dev/null || echo unknown)"
 	[ -n "$H" ] || { kldstat > "$OUT/kldstat-before.txt" 2>&1; dmesg > "$OUT/dmesg-before.txt" 2>&1; }
-	if [ "$(be_now)" = "$drm_golden_testboot_normal_be" ]; then
-		row boot-env fail "running on the normal boot environment $drm_golden_testboot_normal_be: this kit only runs in a test boot environment, nothing was loaded"
+	if [ -z "$be" ]; then
+		row boot-env fail "no boot environment name (bectl failed or lists no active one): make bectl list -H show exactly one active test boot environment; nothing was loaded"
+	elif [ "$(printf '%s\n' "$be" | wc -l | tr -d ' ')" -ne 1 ]; then
+		row boot-env fail "bectl lists more than one active boot environment: the kit cannot tell which one runs; nothing was loaded"
+	elif [ -z "$drm_golden_testboot_normal_be" ]; then
+		row boot-env fail "drm_golden_testboot_normal_be is empty: set it to the normal boot environment so the guard can tell it from a test one; nothing was loaded"
+	elif [ "$be" = "$drm_golden_testboot_normal_be" ]; then
+		row boot-env fail "running on the normal boot environment $be: this kit only runs in a test boot environment, nothing was loaded"
 	else
-		row boot-env pass "running on test boot environment $(be_now)"
-		if load_modules; then
+		row boot-env pass "running on test boot environment $be"
+		if ! export_sources; then
+			row stack fail "the stack is not loaded: the source row failed, nothing was loaded"
+		elif load_modules; then
 			row stack pass "$KMODS are loaded"
 			record_system
 			record_cards
@@ -294,8 +404,6 @@ drm_golden_testboot_start()
 	sync
 	echo "== done $(date -u +%FT%TZ)"
 	) > "$LOG" 2>&1
-	cp "$LOG" "$OUT/" 2> /dev/null
-	chown -R "$drm_golden_testboot_user" "$OUT" 2> /dev/null
 	return_to_normal
 }
 
@@ -319,5 +427,4 @@ return_to_normal()
 	return $rc
 }
 
-load_rc_config $name
 run_rc_command "$1"

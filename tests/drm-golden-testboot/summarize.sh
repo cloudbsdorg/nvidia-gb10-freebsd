@@ -5,7 +5,15 @@
 # summarize.sh - after the reboot back: read one drm_golden_testboot run and say
 # whether it recorded a golden.
 #
-# Usage: summarize.sh RUNDIR      (RUNDIR is <logroot>/drm-golden-<UTC stamp>)
+# Usage: summarize.sh RUNDIR [FIXTURES]
+#   RUNDIR    <logroot>/drm-golden-<UTC stamp>, written by root and read here as
+#             the user; what this script writes (the row summary and the compare
+#             outputs) goes into RUNDIR when that is writable, otherwise into a
+#             new directory under $TMPDIR (its path is printed at the start).
+#   FIXTURES  the checkout's tests/fixtures: when the run is a PASS, the staged
+#             fixture <RUNDIR>/fixture/<host>/<driver major>/golden*.jsonl is copied
+#             to FIXTURES/<host>/<driver major>/ here, by the user.  A symlink
+#             anywhere on that path is refused, never written through.
 #
 # It checks, in this order:
 #   1. every row of results.jsonl against drm-golden-results-1.schema.json;
@@ -35,9 +43,30 @@ GOLDEN_SCHEMA=$REPO/schema/drm-golden-2.schema.json
 FAKE_FIXTURE=$REPO/tests/fixtures/drm-golden.jsonl
 CMP_SHOW=5	# differences to print per golden; the rest are in the file
 
-[ $# -eq 1 ] || { echo "usage: summarize.sh RUNDIR" >&2; exit 2; }
+[ $# -eq 1 ] || [ $# -eq 2 ] || { echo "usage: summarize.sh RUNDIR [FIXTURES]" >&2; exit 2; }
 RUN=$1
+FIXROOT=${2:-}
+# has_symlink PATH: some component of PATH that exists is a symlink.
+has_symlink()
+{
+	_hs=$1
+	while [ "$_hs" != / ] && [ "$_hs" != . ] && [ -n "$_hs" ]; do
+		[ -L "$_hs" ] && return 0
+		_hs=$(dirname "$_hs")
+	done
+	return 1
+}
+case $FIXROOT in
+'' | /*) ;;
+*) FIXROOT=$(pwd)/$FIXROOT ;;
+esac
 [ -r "$RUN/results.jsonl" ] || { echo "summarize.sh: cannot read $RUN/results.jsonl" >&2; exit 2; }
+if [ -w "$RUN" ]; then
+	OUTD=$RUN
+else
+	OUTD=$(mktemp -d "${TMPDIR:-.}/drm-golden-summary.XXXXXXXX") || { echo "summarize.sh: $RUN is not writable and no scratch directory can be made (set TMPDIR)" >&2; exit 2; }
+	echo "summary files: $OUTD"
+fi
 
 fails=0
 fail() { echo "FAIL: $1"; fails=$((fails + 1)); }
@@ -65,9 +94,9 @@ END {
 	if (!("done" in seen) || last["done"] != "info") { print "FAIL: no final \"done\" row: the run did not finish"; bad++ }
 	if (last["return"] == "running") print "note: the return row is still running: the reboot ended the process, as it should"
 	exit (bad ? 1 : 0)
-}' "$RUN/results.jsonl" > "$RUN/rows-summary.txt"
+}' "$RUN/results.jsonl" > "$OUTD/rows-summary.txt"
 rows_rc=$?
-cat "$RUN/rows-summary.txt"
+cat "$OUTD/rows-summary.txt"
 [ "$rows_rc" -eq 0 ] || fails=$((fails + 1))
 
 DG=$RUN/bin/drm-golden
@@ -87,20 +116,20 @@ for g in "$RUN"/golden-*.jsonl; do
 		fail "no $DG: the compare steps cannot run"
 		continue
 	fi
-	"$DG" compare "$g" "$g" > "$RUN/compare-self-$id.txt" 2>&1
+	"$DG" compare "$g" "$g" > "$OUTD/compare-self-$id.txt" 2>&1
 	rc=$?
 	if [ "$rc" -eq 0 ]; then
 		echo "ok   $id compared with itself: exit 0"
 	else
 		fail "$id compared with itself exited $rc, not 0 (see compare-self-$id.txt)"
 	fi
-	"$DG" compare "$g" "$FAKE_FIXTURE" > "$RUN/compare-fake-$id.txt" 2>&1
+	"$DG" compare "$g" "$FAKE_FIXTURE" > "$OUTD/compare-fake-$id.txt" 2>&1
 	rc=$?
 	case $rc in
 	0) echo "note $id is identical to the fake fixture: a real card is not expected to match a scripted one" ;;
 	1)
-		echo "ok   $id differs from the fake fixture in $(wc -l < "$RUN/compare-fake-$id.txt" | tr -d ' ') lines (expected; all in compare-fake-$id.txt), first $CMP_SHOW:"
-		head -n "$CMP_SHOW" "$RUN/compare-fake-$id.txt" | sed 's/^/       /' ;;
+		echo "ok   $id differs from the fake fixture in $(wc -l < "$OUTD/compare-fake-$id.txt" | tr -d ' ') lines (expected; all in compare-fake-$id.txt), first $CMP_SHOW:"
+		head -n "$CMP_SHOW" "$OUTD/compare-fake-$id.txt" | sed 's/^/       /' ;;
 	*) fail "$id compared with the fake fixture exited $rc (see compare-fake-$id.txt)" ;;
 	esac
 done
@@ -112,6 +141,40 @@ fi
 if [ "$goldens" -eq 0 ]; then
 	echo "summary: INCOMPLETE: the run finished but recorded no golden: nothing was tested; see results.jsonl"
 	exit 3
+fi
+if [ -n "$FIXROOT" ]; then
+	# the user installs what root staged.  First every target is checked (no symlink in the path, no
+	# non-file in the way), then everything is copied: a refusal installs nothing.
+	staged=0
+	for g in "$RUN"/fixture/*/*/golden*.jsonl; do
+		[ -f "$g" ] || continue
+		staged=$((staged + 1))
+		major_dir=$(dirname "$g")
+		dest=$FIXROOT/$(basename "$(dirname "$major_dir")")/$(basename "$major_dir")
+		target=$dest/$(basename "$g")
+		if has_symlink "$target"; then
+			echo "FAIL: $target has a symlink in its path: nothing was installed"
+			echo "summary: FAIL (the fixture was not installed)"
+			exit 1
+		fi
+		if [ -e "$target" ] && [ ! -f "$target" ]; then
+			echo "FAIL: $target exists and is not a regular file: nothing was installed"
+			echo "summary: FAIL (the fixture was not installed)"
+			exit 1
+		fi
+	done
+	if [ "$staged" -eq 0 ]; then
+		echo "FAIL: no staged fixture under $RUN/fixture"
+		echo "summary: FAIL (nothing to install)"
+		exit 1
+	fi
+	for g in "$RUN"/fixture/*/*/golden*.jsonl; do
+		[ -f "$g" ] || continue
+		major_dir=$(dirname "$g")
+		dest=$FIXROOT/$(basename "$(dirname "$major_dir")")/$(basename "$major_dir")
+		mkdir -p "$dest" && cp "$g" "$dest/$(basename "$g")" || { echo "FAIL: cannot install $g into $dest"; echo "summary: FAIL (the fixture set may be partly installed)"; exit 1; }
+		echo "ok   installed $dest/$(basename "$g")"
+	done
 fi
 echo "summary: PASS ($goldens golden(s))"
 exit 0
