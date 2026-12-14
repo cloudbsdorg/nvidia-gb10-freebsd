@@ -17,6 +17,17 @@ enum { CN_EXP_TERMS = 24, CN_LOG_TERMS = 24, CN_EXPM1_SMALL_TERMS = 24 };
 /* exp overflows above, and rounds to zero below, these arguments. */
 static const double CN_EXP_OVERFLOW = 709.782712893384;
 static const double CN_EXP_UNDERFLOW = -745.1332191019412;
+/* The same bounds for 2^a (from a = 1024 it overflows; below -1075 it rounds
+ * to zero) and for 10^a. */
+static const double CN_EXP2_OVERFLOW = 1024.0;
+static const double CN_EXP2_UNDERFLOW = -1075.0;
+static const double CN_EXP10_OVERFLOW = 308.26;
+static const double CN_EXP10_UNDERFLOW = -323.7;
+/* Below this argument exp(a) < 2^-54: expm1(a) rounds to -1. */
+static const double CN_EXPM1_MINUS_ONE = -38.0;
+/* Below this magnitude expm1(a) and log1p(a) round to a. */
+static const double CN_EXPM1_LINEAR = 0x1p-54;
+static const double CN_LOG1P_LINEAR = 0x1p-54;
 
 /* exp(x) as m 2^k with m a double-double in [0.7, 1.42]; x a double-double
  * with |x.hi| < 746. */
@@ -56,9 +67,9 @@ CN_FN double __nv_exp2(double a)
 {
 	if (cn_isnan(a))
 		return a;
-	if (a >= 1024.0)
+	if (a >= CN_EXP2_OVERFLOW)
 		return __builtin_inf();
-	if (a < -1075.0)
+	if (a < CN_EXP2_UNDERFLOW)
 		return 0.0;
 	double k = __builtin_rint(a);
 	cn_dd r = cn_dd_mul_d(CN_DD_LN2, a - k);		/* a - k is exact */
@@ -70,9 +81,9 @@ CN_FN double __nv_exp10(double a)
 {
 	if (cn_isnan(a))
 		return a;
-	if (a > 308.26)
+	if (a > CN_EXP10_OVERFLOW)
 		return __builtin_inf();
-	if (a < -323.7)
+	if (a < CN_EXP10_UNDERFLOW)
 		return 0.0;
 	return cn_exp_dd_value(cn_dd_mul_d(CN_DD_LN10, a));
 }
@@ -83,9 +94,9 @@ CN_FN double __nv_expm1(double a)
 		return a;
 	if (a > CN_EXP_OVERFLOW)
 		return __builtin_inf();
-	if (a < -38.0)			/* exp(a) < 2^-54: the result rounds to -1 */
+	if (a < CN_EXPM1_MINUS_ONE)
 		return -1.0;
-	if (__builtin_fabs(a) < 0x1p-54)
+	if (__builtin_fabs(a) < CN_EXPM1_LINEAR)
 		return a;
 	if (__builtin_fabs(a) < 0.35) {		/* series without the leading one */
 		cn_dd q = cn_dd_horner(CN_DD_INV_FACT + 1, CN_EXPM1_SMALL_TERMS, cn_dd_of(a));
@@ -217,7 +228,7 @@ CN_FN double __nv_log1p(double a)
 		return __builtin_nan("");
 	if (a == -1.0)
 		return -__builtin_inf();
-	if (cn_isinf(a) || __builtin_fabs(a) < 0x1p-54)
+	if (cn_isinf(a) || __builtin_fabs(a) < CN_LOG1P_LINEAR)
 		return a;
 	return cn_dd_value(cn_log1p_dd(cn_dd_of(a)));
 }

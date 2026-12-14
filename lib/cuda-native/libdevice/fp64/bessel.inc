@@ -21,10 +21,21 @@
  */
 
 enum { CN_BESSEL_MAX_TERMS = 220, CN_HANKEL_MAX_TERMS = 60, CN_MILLER_PAD = 40, CN_I_ASYMPTOTIC_TERMS = 80 };
+/* The terms of the Hankel series cycle with k mod 4: which of the sums P and
+ * Q a term joins, and with which sign. */
+enum {
+	CN_HANKEL_PHASE_P_ADD,		/* k = 0 mod 4: P += t */
+	CN_HANKEL_PHASE_Q_ADD,		/* k = 1 mod 4: Q += t */
+	CN_HANKEL_PHASE_P_SUB,		/* k = 2 mod 4: P -= t */
+	CN_HANKEL_PHASE_Q_SUB,		/* k = 3 mod 4: Q -= t */
+	CN_HANKEL_PHASE_COUNT
+};
 static const double CN_BESSEL_SERIES_LIMIT = 25.0;
 static const double CN_BESSEL_I_SERIES_LIMIT = 40.0;
 static const double CN_BESSEL_I_OVERFLOW = 713.99;
 static const double CN_BESSEL_EPS = 0x1p-112;
+/* The asymptotic series of I0 and I1 stops when a term is below this. */
+static const double CN_I_ASYMPTOTIC_EPS = 0x1p-110;
 /* jn(n, x) is zero in double when n * log2(x) is below minus this. */
 static const double CN_JN_UNDERFLOW_BITS = 1080.0;
 static const double CN_INV_E = 0.36787944117144233;
@@ -91,12 +102,12 @@ CN_INL void cn_hankel_pq(double mu, double x, double *p, double *q)
 		if (__builtin_fabs(t) > last)	/* the asymptotic series has started to diverge */
 			break;
 		last = __builtin_fabs(t);
-		int phase = k & 3;
-		if (phase == 1)
+		int phase = k % CN_HANKEL_PHASE_COUNT;
+		if (phase == CN_HANKEL_PHASE_Q_ADD)
 			sq += t;
-		else if (phase == 2)
+		else if (phase == CN_HANKEL_PHASE_P_SUB)
 			sp -= t;
-		else if (phase == 3)
+		else if (phase == CN_HANKEL_PHASE_Q_SUB)
 			sq -= t;
 		else
 			sp += t;
@@ -342,7 +353,7 @@ CN_INL double cn_i_asymptotic(int order, double x)
 			break;
 		last = __builtin_fabs(t.hi);
 		sum = cn_dd_add(sum, t);
-		if (last < 0x1p-110)
+		if (last < CN_I_ASYMPTOTIC_EPS)
 			break;
 	}
 	cn_dd arg = cn_dd_sub(cn_dd_sub(cn_dd_of(x), CN_DD_HALF_LN_2PI), cn_dd_scale(cn_log_dd(cn_dd_of(x)), -1));

@@ -27,6 +27,10 @@ static const double CN_ERF_SERIES_LIMIT = 4.0;
 static const double CN_ERFCX_ASYMPTOTIC = 0x1p28;
 /* erfcx(-x) overflows below this. */
 static const double CN_ERFCX_OVERFLOW = -26.7;
+/* For erfcx(-x) = 2 exp(x^2) - erfcx(x): above this x^2 the subtracted term
+ * (below 1 / (x sqrt(pi))) is far under one ulp of 2 exp(x^2), so the result
+ * is exp(x^2 + ln 2) alone, and the overflow rules of exp apply to it. */
+static const double CN_ERFCX_SQUARE_DIRECT = 709.0;
 static const double CN_ERF_EPS = 0x1p-112;
 /* Winitzki's constant for the start of the inverse. */
 static const double CN_WINITZKI_A = 0.147;
@@ -143,7 +147,7 @@ CN_FN double __nv_erfcx(double a)
 	int k;
 	cn_dd m = cn_exp_reduced(x2, &k);
 	cn_dd twice = cn_dd_scale(cn_dd_scale(m, k), 1);
-	if (x2.hi > 709.0)
+	if (x2.hi > CN_ERFCX_SQUARE_DIRECT)
 		return cn_exp_dd_value(cn_dd_add(x2, CN_DD_LN2));
 	return cn_dd_value(cn_dd_sub(twice, cn_erfcx_pos(cn_dd_neg(ex))));
 }

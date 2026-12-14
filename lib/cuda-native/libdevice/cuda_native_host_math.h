@@ -138,6 +138,9 @@ CN_HOST_FOUR0(CN_HOST_I2F_ALL)
  */
 namespace cn_host {
 
+/* What the model of an approximate instruction returns for an argument. */
+enum { CN_JITTER_DOWN, CN_JITTER_EXACT, CN_JITTER_UP, CN_JITTER_CHOICES };
+
 inline unsigned jitter(float x)
 {
 	unsigned b;
@@ -145,7 +148,7 @@ inline unsigned jitter(float x)
 	b ^= b >> 15;
 	b *= 0x2c1b3c6dU;
 	b ^= b >> 12;
-	return b % 3;	/* 0: down, 1: exact, 2: up */
+	return b % CN_JITTER_CHOICES;
 }
 
 /* A faithful rounding of the exact value e: the float below, the nearest, or
@@ -159,7 +162,7 @@ inline float perturb(double e, float x)
 	float down = (double)nearest > e ? std::nextafter(nearest, -INFINITY) : nearest;
 	float up = (double)down < e ? std::nextafter(down, INFINITY) : down;
 	unsigned j = jitter(x);
-	return j == 0 ? down : j == 2 ? up : nearest;
+	return j == CN_JITTER_DOWN ? down : j == CN_JITTER_UP ? up : nearest;
 }
 
 }	/* namespace cn_host */

@@ -9,8 +9,9 @@
 //
 // One translation unit of parts, one directory per domain (design: the
 // cuda-native SDK consult, section 2.4).  Every __nv_* function clang 21's
-// __clang_cuda_libdevice_declares.h declares is defined by one of them (tests/data/libdevice/pending.names lists
-// what is still to come); the
+// __clang_cuda_libdevice_declares.h declares is defined by one of them
+// (tests/data/libdevice/pending.names, which the suite compares with the names
+// still undefined, is empty); the
 // same parts are built as host C++ by the ULP suite (tests/libdevice_test.sh).
 // Contraction is off: the double-double code depends on every a*b+c being the
 // rounding the source says.
