@@ -19,7 +19,7 @@
 #ifndef CUDA_NATIVE_BF16_SOFT_H_
 #define CUDA_NATIVE_BF16_SOFT_H_
 
-#include "../fp16/convert.h"
+#include "cuda_native/fp16/convert.h"
 
 namespace cuda_native {
 namespace bf16 {

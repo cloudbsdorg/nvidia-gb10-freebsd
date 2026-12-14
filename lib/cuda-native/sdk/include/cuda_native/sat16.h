@@ -81,17 +81,18 @@
  * binary32.
  */
 #define CUDA_NATIVE_ARITH_SAT_FMA_FLOAT(SCALAR, PAIR, TOFLOAT) \
-	__device__ __forceinline__ SCALAR fma_sat(SCALAR a, SCALAR b, SCALAR c) \
+	__device__ __forceinline__ SCALAR fma_sat(SCALAR a, SCALAR b, \
+	    SCALAR addend) \
 	{ \
 		return sat_host(__builtin_fmaf(TOFLOAT(a), TOFLOAT(b), \
-		    TOFLOAT(c))); \
+		    TOFLOAT(addend))); \
 	} \
-	__device__ __forceinline__ PAIR fma_sat(PAIR a, PAIR b, PAIR c) \
+	__device__ __forceinline__ PAIR fma_sat(PAIR a, PAIR b, PAIR addend) \
 	{ \
 		return sat_pair_host(__builtin_fmaf(TOFLOAT(low(a)), \
-		    TOFLOAT(low(b)), TOFLOAT(low(c))), \
+		    TOFLOAT(low(b)), TOFLOAT(low(addend))), \
 		    __builtin_fmaf(TOFLOAT(high(a)), TOFLOAT(high(b)), \
-		    TOFLOAT(high(c)))); \
+		    TOFLOAT(high(addend)))); \
 	}
 
 #endif /* CUDA_NATIVE_SAT16_H_ */

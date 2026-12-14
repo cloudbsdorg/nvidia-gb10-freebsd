@@ -23,7 +23,7 @@
 
 #include "soft.h"
 #include "types.h"
-#include "../../vector_types.h"
+#include "vector_types.h"
 
 namespace cuda_native {
 namespace bf16 {

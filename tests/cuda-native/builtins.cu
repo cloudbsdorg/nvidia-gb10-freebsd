@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // builtins.cu - cuda-native toolchain test input (Track #2380): the builtin
-// variables, shared memory, a barrier, atomics and a warp shuffle.
+// variables, shared memory, a barrier, atomics and a warp shuffle.  It also
+// includes the two half-precision headers (Track #2433), so the toolchain
+// suite compiles every header of the SDK tree and the "clang includes exactly
+// the headers of the tree" check holds.
+
+#include <cuda_bf16.h>
+#include <cuda_fp16.h>
 
 // Both spellings of noinline: the CUDA keyword and the GNU attribute that
 // system headers use.  The test keeps a __noinline__ macro from breaking

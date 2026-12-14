@@ -1805,3 +1805,8 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Fixed: the opt-out guidance in `cuda_fp16.h`/`cuda_bf16.h` now lists the scalar intrinsics and the pair ones (`__hbeq2`/`__hbneu2` for ==/!=, `__hblt2`/`__hble2`/`__hbgt2`/`__hbge2` for the ordered comparisons, each returning the both-lanes boolean); the new NaN-lane failure labels spell out both operands (`(NaN,NaN),(1,2)`) instead of `NaN,p`.
 - Suite 100/100: 239 fp16 host checks, 257 bf16 host checks.
 - Next: gate round 2, commit, push.
+
+## 2026-12-14 #2433 the carry onto f6cb4bf and its four toolchain fixes (agent/2433-sdk-fp16-flat2)
+- The four fp16/bf16 commits were carried onto main f6cb4bf (#2804) one at a time; the only conflict was JOURNAL.md, resolved by keeping main's entries and then the fp16 entries.
+- Toolchain suite on the carried tip: 304 passed, 4 failed (base 308/0). Fixed at the cause: the FMA macro operand `c` became `addend` (the provenance grep for `(c)` matched `packed(c)`, `TOFLOAT(c)`); the two child-skip cases failed only because of that; builtins.cu includes cuda_fp16.h and cuda_bf16.h so the toolchain suite compiles every header of the tree (the "exactly the headers" check is unchanged); cuda_native_fp16_test.sh builds its libraries with mklibs.sh and sets CUDA_NATIVE_LIBDIR itself.
+- Lesson: cuda_native_toolchain_test.sh runs on `git checkout-index` of the STAGED tree, so a fix is invisible to it until it is staged.

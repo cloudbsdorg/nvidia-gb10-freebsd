@@ -20,8 +20,8 @@
 #define CUDA_NATIVE_BF16_COMPARE_H_
 
 #include "convert.h"
-#include "../compare_helpers16.h"
-#include "../compare16.h"
+#include "cuda_native/compare_helpers16.h"
+#include "cuda_native/compare16.h"
 
 namespace cuda_native {
 namespace bf16 {

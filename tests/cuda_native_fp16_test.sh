@@ -5,7 +5,8 @@
 # cuda_native_fp16_test.sh - cuda_fp16.h and cuda_bf16.h (Track #2433).
 #
 # Steps:
-# - mksdk.sh builds the SDK tree from lib/cuda-native;
+# - mklibs.sh builds the libraries, then mksdk.sh builds the SDK tree from
+#   lib/cuda-native;
 # - for each test input (tests/cuda-native/fp16_test.cu and bf16_test.cu):
 #   - the host path: the input is compiled for the host, linked against the
 #     stub libcudart and run; every check of main() prints "ok" or "FAIL" and
@@ -84,6 +85,14 @@ K=$REPO/tests/cuda-native
 INC=$CN/sdk/include
 
 # ---- the SDK tree ---------------------------------------------------------
+# The libraries the tree carries are built first (mklibs.sh), as in
+# cuda_native_nvcc_test.sh; mksdk.sh copies them from CUDA_NATIVE_LIBDIR, which
+# is always the directory built here, never one inherited from the caller.
+sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.out" 2>"$W/mklibs.err"
+rc=$?
+[ $rc -eq 0 ] || { bad "mklibs.sh builds the libraries the SDK tree carries (rc=$rc)"; sed -n 1,10p "$W/mklibs.err"; finish; }
+CUDA_NATIVE_LIBDIR=$W/libs
+export CUDA_NATIVE_LIBDIR
 sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
 rc=$?
 expect_rc "mksdk.sh builds the SDK tree" $rc 0
@@ -155,7 +164,7 @@ done
 # ---- the host path and the device path, of every test input ----------------
 for t in fp16_test bf16_test; do
 	if [ "$HAVE_LLD" -eq 1 ]; then
-		"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+		"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
 		    --cuda-gpu-arch="$ARCH" --cuda-host-only "$K/$t.cu" \
 		    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
 		    -fuse-ld=lld -o "$W/$t.host" >"$W/$t.host.log" 2>&1
@@ -343,7 +352,7 @@ fi
 
 # ---- both headers in one translation unit ---------------------------------
 if [ "$HAVE_LLD" -eq 1 ]; then
-	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
 	    --cuda-gpu-arch="$ARCH" --cuda-host-only "$K/both_test.cu" \
 	    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart -fuse-ld=lld \
 	    -o "$W/both.host" >"$W/both.host.log" 2>&1
@@ -366,7 +375,7 @@ else
 	skip_check "the both-header host compile and run (no lld)"
 fi
 
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only -fsyntax-only \
     "$K/both_test_negative.cu" >"$W/neg.log" 2>&1
 rc=$?
@@ -383,7 +392,7 @@ fi
 # broken header.
 sed 's/__nv_bfloat16_raw/__half_raw/' "$K/both_test_negative.cu" \
     >"$W/neg_ok.cu"
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only -fsyntax-only "$W/neg_ok.cu" \
     >"$W/neg_ok.log" 2>&1
 rc=$?
@@ -392,7 +401,7 @@ expect_rc "the same construction from __half_raw compiles" $rc 0
 
 # ---- the conversion opt-out macros ----------------------------------------
 OPTOUT="-D__CUDA_NO_HALF_CONVERSIONS__ -D__CUDA_NO_BFLOAT16_CONVERSIONS__"
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
     "$K/optout_negative.cu" >"$W/optout.log" 2>&1
 rc=$?
@@ -403,7 +412,7 @@ else
 	sed -n 1,10p "$W/optout.log"
 fi
 
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
     "$K/optout_positive.cu" >"$W/optout_ok.log" 2>&1
 rc=$?
@@ -421,7 +430,7 @@ ALL="HALF:__CUDA_NO_HALF_OPERATORS__ HALF2:__CUDA_NO_HALF2_OPERATORS__ \
 for pair in $ALL; do
 	sel=${pair%%:*}
 	macro=${pair#*:}
-	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
 	    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT \
 	    -D"OPS_$sel" -D"$macro" -fsyntax-only \
 	    "$K/operators_optout.cu" >"$W/ops_neg_$sel.log" 2>&1
@@ -446,7 +455,7 @@ for pair in $ALL; do
 		[ "$osel" = "$sel" ] && continue
 		OTHERS="$OTHERS -D$omacro"
 	done
-	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
 	    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT $OTHERS \
 	    -D"OPS_$sel" -fsyntax-only "$K/operators_optout.cu" \
 	    >"$W/ops_ok_$sel.log" 2>&1
@@ -457,7 +466,7 @@ done
 
 # A bare compile stops with the selector guard; a selected compile without
 # the conversion opt-outs stops with the conversion guard.
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
     "$K/operators_optout.cu" >"$W/ops_bare_sel.log" 2>&1
 rc=$?
@@ -468,7 +477,7 @@ else
 	sed -n 1,10p "$W/ops_bare_sel.log"
 fi
 
-"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
     --cuda-gpu-arch="$ARCH" --cuda-host-only -DOPS_HALF -fsyntax-only \
     "$K/operators_optout.cu" >"$W/ops_bare_conv.log" 2>&1
 rc=$?
@@ -484,7 +493,7 @@ fi
 printf '#include <cuda_bf16.h>\nint main(void) { __half h(1.0f); return (int)h.__x; }\n' \
     >"$W/bf16_only.cu"
 if [ "$HAVE_LLD" -eq 1 ]; then
-	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda --cuda-path="$SDK" \
 	    --cuda-gpu-arch="$ARCH" --cuda-host-only "$W/bf16_only.cu" \
 	    -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart -fuse-ld=lld \
 	    -o "$W/bf16_only" >"$W/bf16_only.log" 2>&1

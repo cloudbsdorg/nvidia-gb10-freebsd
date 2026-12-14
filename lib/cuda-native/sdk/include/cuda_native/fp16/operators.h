@@ -13,7 +13,7 @@
 
 #include "arith.h"
 #include "compare.h"
-#include "../operators16.h"
+#include "cuda_native/operators16.h"
 
 #if !defined(__CUDA_NO_HALF_OPERATORS__)
 CUDA_NATIVE_SCALAR_OPERATORS(__half, cuda_native::fp16::F16_ONE)

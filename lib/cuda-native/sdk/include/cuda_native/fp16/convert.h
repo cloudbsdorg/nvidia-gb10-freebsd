@@ -28,7 +28,7 @@
 #define CUDA_NATIVE_FP16_CONVERT_H_
 
 #include "soft.h"
-#include "../../vector_types.h"
+#include "vector_types.h"
 
 namespace cuda_native {
 namespace fp16 {

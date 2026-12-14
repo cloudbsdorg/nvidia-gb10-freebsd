@@ -23,8 +23,8 @@
 #define CUDA_NATIVE_BF16_ARITH_H_
 
 #include "convert.h"
-#include "../arith16.h"
-#include "../arith_helpers16.h"
+#include "cuda_native/arith16.h"
+#include "cuda_native/arith_helpers16.h"
 
 namespace cuda_native {
 namespace bf16 {

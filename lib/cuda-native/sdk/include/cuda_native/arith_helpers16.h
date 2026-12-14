@@ -127,18 +127,19 @@
  * fused multiply-add without its saturating form.
  */
 #define CUDA_NATIVE_ARITH_FMA_PTX(SCALAR, RAW, PAIR, PRAW, SUFFIX) \
-	__device__ __forceinline__ SCALAR fma(SCALAR a, SCALAR b, SCALAR c) \
+	__device__ __forceinline__ SCALAR fma(SCALAR a, SCALAR b, \
+	    SCALAR addend) \
 	{ \
 		RAW r; \
 		asm("fma.rn." SUFFIX " %0, %1, %2, %3;" : "=h"(r.x) \
-		    : "h"(a.__x), "h"(b.__x), "h"(c.__x)); \
+		    : "h"(a.__x), "h"(b.__x), "h"(addend.__x)); \
 		return SCALAR(r); \
 	} \
-	__device__ __forceinline__ PAIR fma(PAIR a, PAIR b, PAIR c) \
+	__device__ __forceinline__ PAIR fma(PAIR a, PAIR b, PAIR addend) \
 	{ \
 		PRAW r; \
 		asm("fma.rn." SUFFIX "x2" " %0, %1, %2, %3;" : "=r"(r.x) \
-		    : "r"(packed(a)), "r"(packed(b)), "r"(packed(c))); \
+		    : "r"(packed(a)), "r"(packed(b)), "r"(packed(addend))); \
 		return PAIR(r); \
 	}
 
@@ -148,18 +149,19 @@
  * (half, from sm_53).
  */
 #define CUDA_NATIVE_ARITH_FMA_SAT_PTX(SCALAR, RAW, PAIR, PRAW, SUFFIX) \
-	__device__ __forceinline__ SCALAR fma_sat(SCALAR a, SCALAR b, SCALAR c) \
+	__device__ __forceinline__ SCALAR fma_sat(SCALAR a, SCALAR b, \
+	    SCALAR addend) \
 	{ \
 		RAW r; \
 		asm("fma.rn.sat." SUFFIX " %0, %1, %2, %3;" : "=h"(r.x) \
-		    : "h"(a.__x), "h"(b.__x), "h"(c.__x)); \
+		    : "h"(a.__x), "h"(b.__x), "h"(addend.__x)); \
 		return SCALAR(r); \
 	} \
-	__device__ __forceinline__ PAIR fma_sat(PAIR a, PAIR b, PAIR c) \
+	__device__ __forceinline__ PAIR fma_sat(PAIR a, PAIR b, PAIR addend) \
 	{ \
 		PRAW r; \
 		asm("fma.rn.sat." SUFFIX "x2" " %0, %1, %2, %3;" : "=r"(r.x) \
-		    : "r"(packed(a)), "r"(packed(b)), "r"(packed(c))); \
+		    : "r"(packed(a)), "r"(packed(b)), "r"(packed(addend))); \
 		return PAIR(r); \
 	}
 
@@ -279,39 +281,41 @@
  */
 #define CUDA_NATIVE_ARITH_HOST_FMA(SCALAR, PAIR, TOFLOAT, F2S, F2PAIR) \
 	__host__ __device__ __forceinline__ SCALAR fma_host(SCALAR a, SCALAR b, \
-	    SCALAR c) \
+	    SCALAR addend) \
 	{ \
-		return F2S(__builtin_fmaf(TOFLOAT(a), TOFLOAT(b), TOFLOAT(c))); \
+		return F2S(__builtin_fmaf(TOFLOAT(a), \
+		    TOFLOAT(b), TOFLOAT(addend))); \
 	} \
 	__host__ __device__ __forceinline__ PAIR fma_host(PAIR a, PAIR b, \
-	    PAIR c) \
+	    PAIR addend) \
 	{ \
 		return F2PAIR(__builtin_fmaf(TOFLOAT(low(a)), TOFLOAT(low(b)), \
-		    TOFLOAT(low(c))), __builtin_fmaf(TOFLOAT(high(a)), \
-		    TOFLOAT(high(b)), TOFLOAT(high(c)))); \
+		    TOFLOAT(low(addend))), __builtin_fmaf(TOFLOAT(high(a)), \
+		    TOFLOAT(high(b)), TOFLOAT(high(addend)))); \
 	} \
 	__host__ __device__ __forceinline__ SCALAR fma(SCALAR a, SCALAR b, \
-	    SCALAR c) \
+	    SCALAR addend) \
 	{ \
-		return fma_host(a, b, c); \
+		return fma_host(a, b, addend); \
 	} \
 	__host__ __device__ __forceinline__ SCALAR fma_sat(SCALAR a, SCALAR b, \
-	    SCALAR c) \
+	    SCALAR addend) \
 	{ \
 		return sat_host(__builtin_fmaf(TOFLOAT(a), TOFLOAT(b), \
-		    TOFLOAT(c))); \
+		    TOFLOAT(addend))); \
 	} \
-	__host__ __device__ __forceinline__ PAIR fma(PAIR a, PAIR b, PAIR c) \
+	__host__ __device__ __forceinline__ PAIR fma(PAIR a, PAIR b, \
+	    PAIR addend) \
 	{ \
-		return fma_host(a, b, c); \
+		return fma_host(a, b, addend); \
 	} \
 	__host__ __device__ __forceinline__ PAIR fma_sat(PAIR a, PAIR b, \
-	    PAIR c) \
+	    PAIR addend) \
 	{ \
 		return sat_pair_host(__builtin_fmaf(TOFLOAT(low(a)), \
-		    TOFLOAT(low(b)), TOFLOAT(low(c))), \
+		    TOFLOAT(low(b)), TOFLOAT(low(addend))), \
 		    __builtin_fmaf(TOFLOAT(high(a)), TOFLOAT(high(b)), \
-		    TOFLOAT(high(c)))); \
+		    TOFLOAT(high(addend)))); \
 	}
 
 /*

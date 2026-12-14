@@ -21,8 +21,8 @@
 #error "cuda_fp16.h is C++: compile it as C++ (the types are classes), or keep these types out of C code"
 #else
 
-#include "../../host_defines.h"
-#include "../base16.h"
+#include "host_defines.h"
+#include "cuda_native/base16.h"
 
 /* The numeric conversions are declared unless the opt-out macro is set. */
 #if !defined(__CUDA_NO_HALF_CONVERSIONS__)

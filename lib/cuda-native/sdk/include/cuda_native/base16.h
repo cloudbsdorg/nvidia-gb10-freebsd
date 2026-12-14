@@ -20,7 +20,7 @@
 #ifndef CUDA_NATIVE_BASE16_H_
 #define CUDA_NATIVE_BASE16_H_
 
-#include "../host_defines.h"
+#include "host_defines.h"
 
 namespace cuda_native {
 

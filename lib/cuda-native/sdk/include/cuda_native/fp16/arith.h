@@ -25,8 +25,8 @@
 #define CUDA_NATIVE_FP16_ARITH_H_
 
 #include "convert.h"
-#include "../arith16.h"
-#include "../arith_helpers16.h"
+#include "cuda_native/arith16.h"
+#include "cuda_native/arith_helpers16.h"
 
 namespace cuda_native {
 namespace fp16 {
