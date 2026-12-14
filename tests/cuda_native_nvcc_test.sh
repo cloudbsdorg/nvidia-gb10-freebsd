@@ -114,7 +114,7 @@ if [ $rc -ne 0 ]; then
 	bad "mksdk.sh builds the SDK with bin/nvcc (rc=$rc)"
 	sed -n 1,10p "$W/mksdk.log"
 	grep -q 'no clang' "$W/mksdk.log" && {
-		skip_check "no clang 21 with the NVPTX target (pkg install llvm21, or set CUDA_NATIVE_CLANG): nothing else can run"
+		skip_check "no supported clang (21 or later) with the NVPTX target (pkg install llvm22, or set CUDA_NATIVE_CLANG): nothing else can run"
 		printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 		[ "$FAIL" -eq 0 ] && exit 77
 		[ "$FAIL" -le 76 ] || FAIL=76
@@ -375,7 +375,7 @@ nvc -x ptx -c t.cu
 expect_rc "-x with a type clang cannot take exits 2" $? 0
 CUDA_NATIVE_CLANG=/nonexistent/clang++ "$FAKE/bin/nvcc" -c t.cu >"$W/out" 2>"$W/err"
 rc=$?
-[ $rc -eq 2 ] && grep -q 'no clang 21' "$W/err" && grep -q 'pkg install llvm21' "$W/err"
+[ $rc -eq 2 ] && grep -q 'no clang 21' "$W/err" && grep -q 'pkg install llvm22' "$W/err"
 expect_rc "no clang: exit 2 with the remedy" $? 0
 nvc -c a.cu b.cu
 [ "$(grep -c '^clang++ ' "$FIXLOG")" -eq 2 ]

@@ -8,7 +8,7 @@
 # tests agree on what nvcc is made of (lib/cuda-native/sources.sh reads it).
 
 SRCS=	nvcc_main.c nvcc_options.c nvcc_parse.c nvcc_arch.c nvcc_clang.c \
-	nvcc_phases.c nvcc_verbose.c nvcc_version.c nvcc_util.c
+	nvcc_phases.c nvcc_verbose.c nvcc_version.c nvcc_util.c nvcc_fixes.c
 
 # nvcc_options.def, the option table, is a data file that nvcc_options.c
 # includes; mksdk.sh copies it beside the sources.

@@ -21,6 +21,10 @@
 .Pa lib/cuda-native/mksdk.sh
 .Fl -check-clang
 .Pp
+.Nm sh
+.Pa lib/cuda-native/mksdk.sh
+.Fl -check-fixes
+.Pp
 .Nm clang++
 .Fl x Cm cuda
 .Fl -cuda-path Ns = Ns Ar outdir
@@ -125,11 +129,15 @@ and
 macros of
 .Pa cuda.h ,
 each as a string and as integers, and the record of the clang that built the
-tree: its path, version, nvptx64 data layout, the architectures it accepted
-and the PTX version it writes.
+tree: its path, version, nvptx64 data layout, the architectures it accepted,
+the PTX version it writes and the fixes it needs, each with the evidence of its
+probe (see below).
 Its schema is
-.Pa share/cuda-native/schema/cuda-native-version-2.schema.json .
-clang does not read it; the tools compare the data layout.
+.Pa share/cuda-native/schema/cuda-native-version-3.schema.json ;
+the file of schema 2 stays beside it.
+clang does not read it; the tools compare the data layout, and
+.Xr nvcc 1
+reads the record of the fixes.
 .El
 .Pp
 With
@@ -146,10 +154,11 @@ CloudBSD's base clang has it.
 On stock
 .Fx
 install
-.Pa devel/llvm21
-.Pq Li pkg install llvm21 ;
+.Pa devel/llvm22
+.Pq Li pkg install llvm22 ;
 the SDK finds it at
-.Pa /usr/local/llvm21 .
+.Pa /usr/local/llvm22 .
+A clang 21 works too.
 The search is
 .Xr cuda-native-clang 1 :
 .Ev CUDA_NATIVE_CLANG ,
@@ -161,15 +170,89 @@ then the
 and
 .Pa llvm23
 ports.
-The SDK header files work with a clang 21 whose CUDA wrapper is unpatched:
+.Pp
+Some clang versions need help that others do not.
+Each help is a fix, and
+.Pa mksdk.sh
+decides it by asking the clang that builds the tree, never from a table of
+versions: it compiles a minimal CUDA file against the tree being built, once
+with the fix in place and once with it left out.
+A header fix
+.Pq Cm limits_header No and Cm texture_fetch_header
+is needed when the clang compiles the file with the fix and fails without it,
+with the error the fix answers; it is not needed when the file compiles
+without it.
+The warning fix is needed when the clang warns, although the file compiles.
+A clang that cannot compile the file even with the fix, or that fails without
+it in a way the fix does not explain, is refused with a message, the first
+lines of its output and the next step; it is never taken as not needing the
+fix.
+Because a header fix that is not needed is left out of the tree, the tree
+belongs to the clang that built it: build it again with
+.Pa mksdk.sh
+when the clang, or its CUDA wrapper, changes.
+.Pp
+The fixes are:
+.Bl -tag -width Ds
+.It Cm limits_header
 .Pa cuda_runtime.h
 includes
 .Pa limits.h
-first, and the tree carries
-.Pa texture_fetch_functions.h .
-clang warns that CUDA 13.0 is newer than the version it knows; pass
+first, for a clang whose CUDA wrapper math header uses
+.Dv INT_MAX
+without including
+.Pa climits .
+The probe calls
+.Fn scalbln
+in device code.
+The include is compiled out by the generated
+.Pa include/cuda_native_config.h
+when the clang does not need it.
+.It Cm texture_fetch_header
+the tree's own
+.Pa texture_fetch_functions.h ,
+for a clang whose wrapper includes that file unconditionally.
+The probe fetches from a texture object with the file absent.
+A clang that does not include it gets a tree without it.
+.It Cm unknown_cuda_version
 .Fl Wno-unknown-cuda-version
-to a direct clang.
+on every compile, for a clang that warns that the CUDA version of the tree is
+newer than the one it knows.
+The probe compiles an empty file with no warning flag.
+.Xr nvcc 1
+passes the flag only when
+.Pa version.json
+says the clang warns; pass it to a direct clang that warns.
+.El
+.Pp
+The
+.Cm fixes
+list of the
+.Cm compiler
+record of
+.Pa version.json
+has one object per fix with its
+.Cm name ,
+whether it is
+.Cm needed
+and the one-line
+.Cm evidence
+of the probe, so it shows which fixes the tree applies.
+.Pp
+With
+.Fl -check-fixes ,
+.Pa mksdk.sh
+runs the probes on a throwaway tree, prints the line
+.Ql clang: <path> <version>
+and then, when every probe decided, one line per fix
+.Pq Ql fix NAME needed=yes|no: EVIDENCE ;
+when one cannot decide, no fix line is printed.
+It creates nothing: the throwaway tree goes with the run, also when it is
+interrupted.
+It exits 0 when every fix was decided, 1 when a probe could not decide or the
+throwaway tree could not be made (the message names the next step), and 2 when
+no usable clang is found or the usage is wrong.
+.Pp
 A clang that rejects an architecture
 .Pq for example Cm sm_121 No on clang 21.1
 is not used for it: the list in

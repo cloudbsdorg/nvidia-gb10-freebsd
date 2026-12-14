@@ -34,7 +34,7 @@ static const char *const ports_candidates[] = {
 
 static const char fix_text[] =
     "on CloudBSD the base compiler has it; on FreeBSD install "
-    "devel/llvm21 (pkg install llvm21), or set CUDA_NATIVE_CLANG to a "
+    "devel/llvm22 (pkg install llvm22), or set CUDA_NATIVE_CLANG to a "
     "clang++ with the NVPTX target";
 
 const char *

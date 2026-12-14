@@ -6,10 +6,12 @@
 cuda-native: the SDK tree, its tools and libraries are installed under
 /usr/local/cuda-native (set CUDAToolkit_ROOT to it).
 
-The compiler is clang 21 with the NVPTX target. CloudBSD's base clang has it.
-On stock FreeBSD install devel/llvm21 (pkg install llvm21); the SDK finds it
-at /usr/local/llvm21. Run "cuda-native-clang" to see which clang the SDK uses,
-or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target.
+The compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang
+has it. On stock FreeBSD install devel/llvm22 (pkg install llvm22); the SDK
+finds it at /usr/local/llvm22. A clang 21 works too: the SDK probes the clang
+for each fix it needs, and version.json shows which ones the tree applies.
+Run "cuda-native-clang" to see which clang the SDK uses, or set
+CUDA_NATIVE_CLANG to a clang++ with the NVPTX target.
 EOD
   }
 ]

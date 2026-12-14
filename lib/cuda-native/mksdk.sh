@@ -24,7 +24,11 @@
 # that clang and version.json records it (path, version, nvptx64 data
 # layout, accepted architectures, PTX version), so the bitcode links into
 # every device compile without a layout mismatch and the tools can tell when
-# another clang is used.
+# another clang is used.  The fixes the SDK applies for a particular clang
+# are probed against the tree being built (tools/cuda-native-fixes.sh), each
+# is applied only when the clang needs it, and version.json records every
+# answer with its evidence.  sh mksdk.sh --check-fixes prints the answers and
+# builds nothing.
 #
 # The tree is built in a new directory next to OUTDIR and renamed into place
 # only when every step worked: a failed run leaves OUTDIR as it was.
@@ -36,6 +40,7 @@ export PATH
 CUDA_NATIVE_TOOL=mksdk
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 . "$HERE/tools/cuda-native-clang.sh" || exit 1
+. "$HERE/tools/cuda-native-fixes.sh" || exit 1
 # The architectures the tree supports, lowest first; version.json lists the
 # ones the chosen clang accepts.
 SDK_ARCHS="sm_120 sm_120a sm_121 sm_121a"
@@ -49,6 +54,7 @@ usage() {
 	echo "usage: CUDA_NATIVE_LIBDIR=LIBDIR sh $0 OUTDIR"
 	echo "       (LIBDIR is what mklibs.sh built; env CUDA_NATIVE_CLANG names a clang++ with the NVPTX target)"
 	echo "       sh $0 --check-clang"
+	echo "       sh $0 --check-fixes"
 }
 die2() {
 	echo "mksdk: $*" >&2
@@ -61,6 +67,13 @@ case ${1:-} in
 	cuda_native_clang || exit 2
 	printf 'clang: %s %s\n' "$CN_CLANG" "$(printf '%s' "$CN_CLANG_VERSION" | tr ' ' '.')"
 	exit 0
+	;;
+--check-fixes)
+	[ $# -eq 1 ] || { usage >&2; exit 2; }
+	cuda_native_clang || exit 2
+	printf 'clang: %s %s\n' "$CN_CLANG" "$(printf '%s' "$CN_CLANG_VERSION" | tr ' ' '.')"
+	cn_fixes_check "$CN_CLANG" "$HERE" "$SDK_ARCHS"
+	exit $?
 	;;
 --check-llvm)
 	echo "mksdk: --check-llvm is now --check-clang (the SDK is built by clang $CN_CLANG_MIN, found by CUDA_NATIVE_CLANG or the base compiler)" >&2
@@ -124,7 +137,8 @@ NVCC_SRCS=`sh "$HERE/sources.sh" nvcc "$HERE"` || exit 1
 PTXAS_SRCS=`sh "$HERE/sources.sh" ptxas "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
 for src in sdk/include/cuda.h libdevice/libdevice.cu \
-    tools/cuda-native-clang.sh ptxas/ptxas.h ptxas/ptxas_options.def \
+    tools/cuda-native-clang.sh tools/cuda-native-fixes.sh \
+    probe/empty.cu probe/limits.cu probe/texture.cu ptxas/ptxas.h ptxas/ptxas_options.def \
     fatbin/cn_clang.h fatbin/cnfatbin.h fatbin/cncubin.h \
     fatbin/cuda-objdump-cubin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
@@ -269,7 +283,8 @@ done
 # each architecture of the tree: the ones the clang accepts are listed, and
 # the PTX .version it writes for the probe architecture is recorded.  A clang
 # that does not know sm_121 lists sm_120 only; a clang that accepts none is
-# refused.
+# refused.  Then each fix the SDK applies for a particular clang is probed
+# (tools/cuda-native-fixes.sh), and only the ones the clang needs are applied.
 PROBE=$NEW/probe
 mkdir "$PROBE" || exit 1
 : >"$PROBE/empty.cu"
@@ -279,14 +294,13 @@ clang_cuda() {
 	cc_arch=$1
 	shift
 	"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch="$cc_arch" \
-	    --cuda-device-only -nocudalib -Wno-unknown-cuda-version "$@" \
-	    "$PROBE/empty.cu"
+	    --cuda-device-only -nocudalib "$@" "$PROBE/empty.cu"
 }
 archs=
 arch_json=
 # Time: O(architectures x clang run).  Space: O(1).
 for a in $SDK_ARCHS; do
-	clang_cuda "$a" -fsyntax-only >"$PROBE/$a.log" 2>&1 || continue
+	clang_cuda "$a" -Wno-unknown-cuda-version -fsyntax-only >"$PROBE/$a.log" 2>&1 || continue
 	archs="$archs $a"
 	arch_json="$arch_json${arch_json:+,}\"$a\""
 done
@@ -294,7 +308,23 @@ done
 	echo "mksdk: $CLANG accepts none of the architectures $SDK_ARCHS; $CN_CLANG_FIX" >&2
 	exit 1
 }
-ptx_text=$(clang_cuda "$PTX_PROBE_ARCH" -S -o - 2>"$PROBE/ptx.log" |
+# Each fix is probed with the first architecture the clang accepts, against the
+# tree as built so far (every fix in place); the probe leaves it out in a copy.
+set -- $archs
+cn_fixes_probe "$CLANG" "$NEW" "$1" "$PROBE" "$HERE/probe" || exit 1
+# Apply what the probes say: the config header carries the answer for the
+# headers, a header the clang does not include is not installed, and the
+# warning flag is passed only to a clang that warns.
+if [ "$CN_FIX_limits_header_NEEDED" = yes ]; then
+	cn_fix_config "$NEW/include/$CN_FIX_CONFIG_HEADER" 1 || exit 1
+else
+	cn_fix_config "$NEW/include/$CN_FIX_CONFIG_HEADER" 0 || exit 1
+fi
+[ "$CN_FIX_texture_fetch_header_NEEDED" = yes ] ||
+    rm -f -- "$NEW/include/texture_fetch_functions.h" || exit 1
+WNO_VERSION=
+[ "$CN_FIX_unknown_cuda_version_NEEDED" = yes ] && WNO_VERSION=-Wno-unknown-cuda-version
+ptx_text=$(clang_cuda "$PTX_PROBE_ARCH" $WNO_VERSION -S -o - 2>"$PROBE/ptx.log" |
     sed -n 's/^\.version \([0-9][0-9]*\)\.\([0-9][0-9]*\)$/\1.\2/p' | sed -n 1p)
 [ -n "$ptx_text" ] || {
 	echo "mksdk: $CLANG writes no PTX .version for $PTX_PROBE_ARCH; $CN_CLANG_FIX" >&2
@@ -306,7 +336,7 @@ ptx_minor=${ptx_text#*.}
 rm -rf -- "$PROBE"
 # json_str TEXT: TEXT as the inside of a JSON string.
 json_str() {
-	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+	cn_fix_json_str "$1"
 }
 printf '{"cuda":{"name":"cuda-native","version":"%d.%d.%d","major":%d,"minor":%d,"patch":%d},' \
     $((api / 1000)) $((api % 1000 / 10)) 0 $((api / 1000)) $((api % 1000 / 10)) 0 \
@@ -316,12 +346,12 @@ printf '"cuda_native":{"version":"%s","major":%d,"minor":%d,"patch":%d,"track":"
 printf '"compiler":{"path":"%s","version":"%s.%s.%s","major":%d,"minor":%d,"patch":%d,' \
     "$(json_str "$CLANG")" "$cl_major" "$cl_minor" "$cl_patch" \
     "$cl_major" "$cl_minor" "$cl_patch" >>"$NEW/version.json" || exit 1
-printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major":%d,"minor":%d}}}\n' \
-    "$(json_str "$layout")" "$arch_json" "$ptx_text" "$ptx_major" "$ptx_minor" \
+printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major":%d,"minor":%d},"fixes":%s}}\n' \
+    "$(json_str "$layout")" "$arch_json" "$ptx_text" "$ptx_major" "$ptx_minor" "$(cn_fixes_json)" \
     >>"$NEW/version.json" || exit 1
 # libdevice is compiled by the clang that links it.
 "$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
-    --cuda-device-only -emit-llvm -c -O3 -nocudalib -Wno-unknown-cuda-version \
+    --cuda-device-only -emit-llvm -c -O3 -nocudalib $WNO_VERSION \
     -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$HERE/libdevice/libdevice.cu" || exit 1
 # The libraries: the runtime (shared and static), the device runtime
 # archive and the driver the runtime opens.  nvcc's link line names

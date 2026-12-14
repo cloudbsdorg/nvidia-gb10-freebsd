@@ -1708,3 +1708,11 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Gate lessons: a receipt's diff sha256 is `git diff --cached --full-index | sha256`; the voices read the staged diff only (an unstaged fix is not reviewed); review-and-record runs for 10-20 minutes, run it in the background and do not touch the index meanwhile; commit-guard refuses a python/heredoc command that mentions git, so keep receipts parsing in a script file (tmp/w/receipt.py).
 - Edge sweeps pay: a 40-argument grid against the C library found NaN where a result was finite (Bessel of 1e308, y1 of 5e-324, jn/yn of tiny arguments) after the ULP rows were all green.
 - Open risks for the first GPU run: libdevice.10.bc carries module-level .const tables (a few KB of double-double constants) and non-inlined .func helpers; if the PTX front end of the Mesa fork does not take them the device row fails with that reason.
+
+# JOURNAL - #2804 clang fixes probed (agent/2804-clang-probe, base 9d6a041)
+
+- Design: tools/cuda-native-fixes.sh holds the probes; mksdk.sh sources it, probes against the tree being built (every fix in place = control, one copy with the fix left out = bare), and applies only the needed fixes: config header cuda_native_config.h (limits), texture_fetch_functions.h removed when not needed, -Wno-unknown-cuda-version only when clang warns (nvcc reads version.json fixes).
+- "Needed" needs both: the control compile works and the bare compile fails with the error the fix answers; anything else is refused (never read as "not needed").
+- Real answers on the build host (probed 2026-12-13): llvm22 and llvm23: limits and texture not needed; unknown_cuda_version needed on llvm22 (it warns, latest partially supported 12.9), not on llvm23.
+- Fixtures: copies of a resource dir include/ with one header edited, run through a wrapper script with -resource-dir.
+- Baseline toolchain suite at 9d6a041 with llvm23: 308 passed, 0 failed.
