@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * <cuda_fp16.h> - cuda-native SDK (Track #2433).  The half precision types
+ * and intrinsics of the CUDA Math API.  The content lives in the parts
+ * under cuda_native/fp16/, so that this header and every part stay small:
+ *
+ *   types.h     __half, __half2, __half_raw, __half2_raw and their layout
+ *   soft.h      the software conversions of the host path
+ *   convert.h   float to half and back, and the halves of a pair
+ *   arith.h     add, sub, mul, fma, div, neg, abs and the saturating forms
+ *   compare.h   the comparisons, the NaN and infinity tests, max and min
+ *   operators.h the C++ operators, and their opt-out macros
+ *
+ * The storage and the pair bit moves are the shared ones of
+ * cuda_native/base16.h; the API bodies are the shared ones of
+ * cuda_native/arith16.h, compare16.h and operators16.h.
+ *
+ * The opt-out macros of the Math API are honoured: __CUDA_NO_HALF_CONVERSIONS__
+ * takes the float constructor and the float conversion away from __half,
+ * __CUDA_NO_HALF_OPERATORS__ takes the scalar operators away and
+ * __CUDA_NO_HALF2_OPERATORS__ the pair ones.  With a scalar macro defined,
+ * call __hadd, __hsub, __hmul, __hdiv, __hneg, __heq, __hne, __hlt, __hle,
+ * __hgt and __hge.  With a pair macro defined, call __hadd2, __hsub2,
+ * __hmul2, __h2div, __hneg2, __hbeq2 and __hbneu2 for == and !=, and
+ * __hblt2, __hble2, __hbgt2 and __hbge2 for the ordered comparisons (each
+ * returns the both-lanes boolean).
+ */
+#ifndef __CUDA_FP16_H__
+#define __CUDA_FP16_H__
+
+#if !defined(__cplusplus)
+#error "cuda_fp16.h is C++: compile it as C++ (the types are classes), or keep these types out of C code"
+#else
+
+#include "cuda_native/fp16/types.h"
+#include "cuda_native/fp16/convert.h"
+#include "cuda_native/fp16/arith.h"
+#include "cuda_native/fp16/compare.h"
+#include "cuda_native/fp16/operators.h"
+
+#endif /* __cplusplus */
+
+#endif /* __CUDA_FP16_H__ */
