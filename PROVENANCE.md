@@ -340,3 +340,39 @@ proprietary library, no `nvdriver` repository. No Linux, GPL or other copyleft s
 ## Licence of the result
 
 All of it is ours and BSD-2-Clause, with the repository header on every file. The JSON schema carries none, because JSON has no comments.
+
+# Provenance: ptxas, the cuda-native cubin and the loader that prefers compiled code (Track #2433, S4a)
+
+Applies to `lib/cuda-native/ptxas/` (the C sources and the Makefile), `lib/cuda-native/fatbin/cncubin.[ch]`,
+`lib/cuda-native/fatbin/cuda-objdump-cubin.[ch]`, the cubin 2 constants in `lib/cuda-native/fatbin/cnfatbin_wire.h`,
+the changes to `nvfatbin.c`, `cuda-objdump.c`, `mksdk.sh` and `sources.sh`, `lib/cuda-native/man/nvptxas.1`,
+`lib/cuda-native/man/nvptxas.5`, the schemas `nvptxas-version-1`, `nvptxas-trace-2`, `cuda-objdump-1`,
+`cuda-native-tool-1`, `lib/libcuda/cuda_module_cubin.c` and the changes to `lib/libcuda/cuda_module*.c`,
+`lib/libcudart/cudart_container.c`, `cudart_kernel.c`, `cudart_register.c`, `tests/cuda_native_ptxas_test.sh`,
+`tests/cuda-native/cncubin_test.c`, `tests/libcuda/cubin_test.c`, the new cases of `tests/libcudart/offload_test.c`
+and `tests/data/ptxas/vector_add.sm120.nvptximg`. This replaces the shell stand-in `tools/nvptxas.sh` and its
+tool library, which are removed.
+
+## Consulted (read)
+
+- The public NVCC manual ("Options for Steering GPU Code Generation", "Options for Passing Specific Phase
+  Options") and the public description of the ptxas command line (the names and the arity of
+  `--gpu-name`, `--output-file`, `-maxrregcount`, `-v`, `--warn-on-spills`, `--allow-expensive-optimizations`,
+  `-O`, `-g`, `-lineinfo`, `--version`): the options ptxas accepts.
+- The public PTX ISA reference: the `.version` and `.target` directives.
+- The helper contract of `lib/libcuda/cuda_compiler.c` (ours): the `--sm` argument, the `NVPTXIMG 1` answer.
+- The golden answer `vector_add.sm120.nvptximg` of the compiler of our Mesa fork (ours), kept under
+  `tests/data/ptxas/` as the answer of the fixture helper.
+- `tmp/2433-llama/CONSULT-SDK.md`, sections 2.3 and 2.4 (ours).
+- Our own `cnfatbin_*`, `cntool.c` and `nvfatbin_args.c`, linked into ptxas.
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no `ptxas`, no libdevice, no cubin or fatbin format; the cubin
+of this SDK is our own text-header layout, written in `nvptxas(5)`), no NVIDIA proprietary library, no
+`nvdriver` repository. No Linux, GPL or other copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file. The JSON schemas carry none,
+because JSON has no comments, and the golden answer is the output of our own compiler.

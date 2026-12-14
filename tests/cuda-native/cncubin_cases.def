@@ -1,0 +1,33 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * cncubin_cases.def - each replacement of a good cubin that cncubin_test.c
+ * makes, and the error the reader must name for it.
+ */
+CASE("arch=sm_120\n", "arch=sm_12x\n", CNCUBIN_E_ARCH)
+CASE("arch=sm_120\n", "arch=sm_\n", CNCUBIN_E_ARCH)
+CASE("arch=sm_120\n", "arch=sm_120af\n", CNCUBIN_E_ARCH)
+CASE("arch=sm_120\n", "arch=sm_12345\n", CNCUBIN_E_ARCH)
+CASE("arch=", "arc=", CNCUBIN_E_HEADER)
+CASE("ptx-version=8.7", "ptx-version=87", CNCUBIN_E_PTX_VERSION)
+CASE("ptx-version=8.7", "ptx-version=8.", CNCUBIN_E_PTX_VERSION)
+CASE("ptx-version=8.7", "ptx-version=.7", CNCUBIN_E_PTX_VERSION)
+CASE("compiler=helper", "compiler=", CNCUBIN_E_HEADER)
+CASE("opt-level=2", "opt-level=4", CNCUBIN_E_HEADER)
+CASE("opt-level=2", "opt-level=x", CNCUBIN_E_HEADER)
+CASE("debug=1", "debug=2", CNCUBIN_E_HEADER)
+CASE("lineinfo=0", "lineinfo=-1", CNCUBIN_E_HEADER)
+CASE("lineinfo=0\nptx-bytes", "ptx-bytes", CNCUBIN_E_HEADER)
+CASE("---\n", "--\n", CNCUBIN_E_HEADER)
+CASE("code-bytes=", "code-byte=", CNCUBIN_E_HEADER)
+CASE("ptx-bytes=28", "ptx-bytes=29", CNCUBIN_E_SIZES)
+CASE("ptx-bytes=28", "ptx-bytes=0", CNCUBIN_E_SIZES)
+CASE("ptx-bytes=28", "ptx-bytes=999999999", CNCUBIN_E_LIMIT)
+CASE("code-bytes=61", "code-bytes=99999999999", CNCUBIN_E_HEADER)
+CASE("code-bytes=61", "code-bytes=268435456", CNCUBIN_E_LIMIT)
+CASE("code-bytes=61", "code-bytes=60", CNCUBIN_E_SIZES)
+CASE(".target sm_120", ".target sm_121", CNCUBIN_E_PTX_SHA)
+CASE("abcd", "abce", CNCUBIN_E_CODE_SHA)
+CASE("compiler=helper", "compiler=he\033lper", CNCUBIN_E_HEADER)
+CASE("compiler=helper", "compiler=he\001lper", CNCUBIN_E_HEADER)

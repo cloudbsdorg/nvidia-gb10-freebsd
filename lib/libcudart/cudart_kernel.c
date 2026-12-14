@@ -8,6 +8,7 @@
  */
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,6 +41,51 @@ cudart_kernel_lookup(const void *host_stub)
 	return (found ? buffer : NULL);
 }
 
+/*
+ * The image of a fat binary the driver loads on a device: the cuda-native
+ * cubin compiled for the architecture of the device, else the PTX member,
+ * else nothing.  A refusal names the architecture and the members the fat
+ * binary holds.  Time: O(cubins).  Space: O(1).
+ */
+static cudaError_t
+image_for_device(const struct cudart_fatbin *fatbin, int device,
+    const void **image)
+{
+	int major = 0, minor = 0;
+	unsigned sm, i;
+	char text[CUDART_MEMBER_SUMMARY_MAX + 256];
+	int known = cuDeviceGetAttribute(&major,
+	    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device) ==
+	    CUDA_SUCCESS && cuDeviceGetAttribute(&minor,
+	    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device) ==
+	    CUDA_SUCCESS;
+
+	sm = known ? (unsigned)(major * 10 + minor) : 0;
+	for (i = 0; i < fatbin->cubin_count; i++)
+		if (fatbin->cubins[i].sm == sm && sm != 0) {
+			*image = fatbin->cubins[i].data;
+			return (cudaSuccess);
+		}
+	if (fatbin->ptx != NULL) {
+		*image = fatbin->ptx;
+		return (cudaSuccess);
+	}
+	if (!known) {
+		snprintf(text, sizeof(text), "the compute capability of the "
+		    "device could not be read, so no cubin of the fat binary "
+		    "can be chosen, and it holds no PTX [%s]",
+		    fatbin->summary[0] != '\0' ? fatbin->summary : "no members");
+		return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
+	}
+	snprintf(text, sizeof(text), "the fat binary of the kernel has no "
+	    "image for the device (sm_%u): it holds [%s], and the driver loads "
+	    "the cubin compiled for the device or PTX; compile with "
+	    "--cuda-gpu-arch=sm_%u or --cuda-include-ptx=sm_%u (or your arch)",
+	    sm, fatbin->summary[0] != '\0' ? fatbin->summary : "no members",
+	    sm, sm);
+	return (cudart_fail(cudaErrorNoKernelImageForDevice, text));
+}
+
 cudaError_t
 cudart_kernel_function(const void *host_stub, int device, CUfunction *function)
 {
@@ -66,17 +112,16 @@ cudart_kernel_function(const void *host_stub, int device, CUfunction *function)
 		pthread_mutex_unlock(&cudart_registry_lock);
 		return (cudaSuccess);
 	}
-	if (kernel->fatbin->ptx == NULL) {
-		pthread_mutex_unlock(&cudart_registry_lock);
-		return (cudart_fail(cudaErrorNoKernelImageForDevice,
-		    "the fat binary of the kernel holds no PTX image and the "
-		    "driver loads PTX only; compile with "
-		    "--cuda-include-ptx=sm_120 (or your arch)"));
-	}
 	if (kernel->fatbin->modules[device] == NULL) {
 		CUmodule module = NULL;
+		const void *image = NULL;
 
-		result = cuModuleLoadData(&module, kernel->fatbin->ptx);
+		status = image_for_device(kernel->fatbin, device, &image);
+		if (status != cudaSuccess) {
+			pthread_mutex_unlock(&cudart_registry_lock);
+			return (status);
+		}
+		result = cuModuleLoadData(&module, image);
 		if (result != CUDA_SUCCESS) {
 			pthread_mutex_unlock(&cudart_registry_lock);
 			return (cudart_driver_fail(result,

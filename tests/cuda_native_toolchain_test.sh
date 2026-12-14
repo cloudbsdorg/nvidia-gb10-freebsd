@@ -908,34 +908,37 @@ python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
     "$CN/schema/cuda-native-version-2.schema.json" "$W/sdk-noarch121b/version.json" >"$W/noarch121.schema" 2>&1
 expect_rc "that version.json validates against cuda-native-version-2" $? 0
 
-# The tools refuse a clang whose nvptx64 data layout is not the one that built
-# the tree.  ptxas needs a PTX file for the arguments; the unmutated run is the
-# green.
+# The PTX compiler helper: ptxas runs it for every device compile of this suite.
+# This fixture answers with the golden answer of the compiler of our Mesa fork
+# (the fake provider runs no code, and a full build with the real helper is the
+# business of the test boot); the helper is what libcuda and ptxas share.
+mkdir -p "$W/fxptx"
+cat >"$W/fxptx/nvptx-compile" <<'FXEOF'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+FXEOF
+chmod 755 "$W/fxptx/nvptx-compile"
+GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
+CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
+export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
+
+# ptxas is a C program over the PTX compiler helper: it needs no clang, so a
+# missing, old or foreign CUDA_NATIVE_CLANG does not touch it.
 CUDA_NATIVE_CLANG=$CXX "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-ok.cubin" "$W/v.ptx" >"$W/layout-ok.out" 2>&1
 expect_rc "ptxas runs with the clang that built the tree" $? 0
 [ ! -s "$W/layout-ok.out" ]
-expect_rc "ptxas writes no diagnostic on a valid run (no sed -- error)" $? 0
-CUDA_NATIVE_CLANG=$W/fx/badlayout "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-bad.cubin" "$W/v.ptx" >"$W/layout-bad.out" 2>&1
-rc=$?
-[ $rc -eq 2 ] && [ ! -e "$W/layout-bad.cubin" ] &&
-    grep -q 'different nvptx64 data layout' "$W/layout-bad.out" &&
-    grep -q 'rebuild the SDK with this clang' "$W/layout-bad.out"
-expect_rc "ptxas refuses a clang with another nvptx64 data layout and names the rebuild" $? 0
-# An explicit CUDA_NATIVE_CLANG that is unusable is refused by ptxas as it is
-# by mksdk.sh, before the input is read and without output.
+expect_rc "ptxas writes no diagnostic on a valid run" $? 0
 # Time: O(fixtures).  Space: O(1).
-for fx in missing nonvptx old19 short21; do
+for fx in missing nonvptx old19 short21 badlayout; do
 	CUDA_NATIVE_CLANG=$W/fx/$fx "$SDK/bin/ptxas" --gpu-name sm_120 --output-file "$W/ov-$fx.cubin" "$W/v.ptx" >"$W/ov-$fx.out" 2>&1
 	rc=$?
-	[ $rc -eq 2 ] && [ ! -e "$W/ov-$fx.cubin" ] && grep -Fq "pkg install llvm$clang_min" "$W/ov-$fx.out"
-	expect_rc "ptxas refuses the unusable CUDA_NATIVE_CLANG fixture $fx with the remedy and no output" $? 0
+	[ $rc -eq 0 ] && [ -s "$W/ov-$fx.cubin" ] && [ ! -s "$W/ov-$fx.out" ]
+	expect_rc "ptxas does not depend on CUDA_NATIVE_CLANG: the fixture $fx changes nothing" $? 0
 done
-cp -R "$SDK" "$W/sdk-nolayout"
-sed -i '' 's/"nvptx_datalayout":"[^"]*",//' "$W/sdk-nolayout/version.json"
-CUDA_NATIVE_CLANG=$CXX "$W/sdk-nolayout/bin/ptxas" --gpu-name sm_120 --output-file "$W/layout-none.cubin" "$W/v.ptx" >"$W/layout-none.out" 2>&1
-rc=$?
-[ $rc -eq 2 ] && grep -q 'records no nvptx64 data layout' "$W/layout-none.out"
-expect_rc "ptxas refuses a version.json that records no data layout" $? 0
 
 # cuda-native-clang: the C helper agrees with the shell helper.
 CNC=$SDK/bin/cuda-native-clang
@@ -1003,10 +1006,8 @@ native_version=$(printf '%d.%d.%d' \
 # The sources are POSIX sh even though the installed names have no suffix.
 # Only the shared library has version placeholders; the tools are copied as-is.
 # Time: O(number of tools).  Space: O(1).
-# nvptxas is the shell tool; nvfatbin and cuda-objdump are C programs.
+# nvptxas, nvfatbin and cuda-objdump are C programs.
 # Time: O(number of tools).  Space: O(1).
-sh -n "$CN/tools/nvptxas.sh" >"$W/nvptxas-syntax.out" 2>&1
-expect_rc "nvptxas.sh: POSIX shell syntax" $? 0
 [ -x "$SDK/bin/nvptxas" ] && [ -x "$SDK/bin/ptxas" ]
 expect_rc "mksdk.sh installs executable nvptxas and ptxas" $? 0
 cmp -s "$SDK/bin/nvptxas" "$SDK/bin/ptxas"
@@ -1028,33 +1029,26 @@ for tool in nvptxas ptxas nvfatbin fatbinary; do
 	[ $rc -eq 0 ] && grep -q '^usage: ' "$W/$tool-help.out" && [ ! -s "$W/$tool-help.err" ]
 	expect_rc "$tool -h prints usage on stdout" $? 0
 done
-python3 -I - "$CN/man" "$W/nvptxas-help.out" "$W/nvfatbin-help.out" \
-    "$SDK" "$W" <<'PY'
+python3 -I - "$CN/man" "$W/nvfatbin-help.out" "$SDK" "$W" <<'PY'
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+# nvfatbin; ptxas has its own suite (cuda_native_ptxas_test.sh), which checks
+# its manual, its usage and every option it accepts.
 accepted = {
-    "nvptxas": ["-h", "--help", "-m64", "-O0", "-O1", "-O2", "-O3",
-                "-g", "-lineinfo", "--dont-merge-basicblocks", "--return-at-end",
-                "--gpu-name", "--output-file", "--version", "--json"],
     "nvfatbin": ["-h", "--help", "-64", "-g", "--create", "--image3",
                  "--version", "--json"],
 }
 usage_forms = {
-    "nvptxas": ["[-m64]", "[-O0|-O1|-O2|-O3]", "[-g]", "[-lineinfo]",
-                "[--dont-merge-basicblocks]", "[--return-at-end]",
-                "--gpu-name ARCH", "--output-file FILE", "[--] INPUT.ptx",
-                "--version [--json]", "-h|--help"],
     "nvfatbin": ["[-64]", "[-g]", "--create FILE",
                  "--image3=kind=elf|ptx,sm=NNN,file=INPUT",
                  "--version [--json]", "-h|--help"],
 }
 for tool, options in accepted.items():
     text = (Path(sys.argv[1]) / (tool + ".1")).read_text(encoding="utf-8")
-    usage_path = Path(sys.argv[2 if tool == "nvptxas" else 3])
-    usage = usage_path.read_text(encoding="utf-8")
+    usage = Path(sys.argv[2]).read_text(encoding="utf-8")
     lines = usage.splitlines()
     assert lines and all(len(line) <= 80 for line in lines), (tool, "width", lines)
     joined = " ".join(line.strip() for line in lines)
@@ -1064,48 +1058,37 @@ for tool, options in accepted.items():
     for form in usage_forms[tool]:
         assert form in joined, (tool, form, "usage")
 
-# Drive real compiles from the same accepted-option table.  Help and version
+# Drive real runs from the same accepted-option table.  Help and version
 # forms have their own checks; --json is valid only after --version.
-work = Path(sys.argv[5]) / "accepted-options"
+work = Path(sys.argv[4]) / "accepted-options"
 work.mkdir()
 ptx = work / "input.ptx"
+ptx.write_text(".version 8.7\n.target sm_120\n.visible .entry accepted() { ret; }\n", encoding="ascii")
 elf = work / "input.o"
-ptx.write_text(".target sm_120\n.visible .entry accepted() { ret; }\n", encoding="ascii")
 elf.write_bytes(b"CUDA-NATIVE-STUB-CUBIN 1\narch=sm_120\n---\n")
 for tool, options in accepted.items():
     for index, option in enumerate(options):
         if option in ("-h", "--help", "--version", "--json"):
             continue
         output = work / ("%s-%d.out" % (tool, index))
-        if tool == "nvptxas":
-            extra = {
-                "--gpu-name": ["--gpu-name", "sm_120"],
-                "--output-file": ["--output-file", str(output)],
-            }.get(option, [option])
-            command = [str(Path(sys.argv[4]) / "bin" / tool)] + extra + [
-                "--gpu-name", "sm_120", "--output-file", str(output), str(ptx)]
-            magic = b"CUDA-NATIVE-STUB-CUBIN 1\n"
-        else:
-            image = "--image3=kind=elf,sm=120,file=" + str(elf)
-            extra = {
-                "--create": ["--create", str(output)],
-                "--image3": ["--image3=kind=ptx,sm=120,file=" + str(ptx)],
-            }.get(option, [option])
-            command = [str(Path(sys.argv[4]) / "bin" / tool)] + extra + [
-                "--create", str(output), image]
-            magic = b"\x10\xff\x10\xad"
+        image = "--image3=kind=elf,sm=120,file=" + str(elf)
+        extra = {
+            "--create": ["--create", str(output)],
+            "--image3": ["--image3=kind=ptx,sm=120,file=" + str(ptx)],
+        }.get(option, [option])
+        command = [str(Path(sys.argv[3]) / "bin" / tool)] + extra + [
+            "--create", str(output), image]
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert result.returncode == 0, (tool, option, result.stderr.decode("utf-8", "replace"))
-        assert output.read_bytes().startswith(magic), (tool, option, "output")
+        assert output.read_bytes().startswith(b"\x10\xff\x10\xad"), (tool, option, "output")
 PY
-expect_rc "manuals, exact usage grammar, width and real accepted-option compiles agree" $? 0
+expect_rc "the nvfatbin manual, exact usage grammar, width and real accepted-option runs agree" $? 0
 python3 -I - "$W/nvptxas-help.out" "$W/ptxas-help.out" \
     "$W/nvfatbin-help.out" "$W/fatbinary-help.out" <<'PY'
 import sys
 from pathlib import Path
-# The C tools name themselves the way they were invoked; the shell tool
-# keeps its canonical name.
-names = {"nvptxas-help.out": "nvptxas", "ptxas-help.out": "nvptxas",
+# The C tools name themselves the way they were invoked.
+names = {"nvptxas-help.out": "nvptxas", "ptxas-help.out": "ptxas",
          "nvfatbin-help.out": "nvfatbin", "fatbinary-help.out": "fatbinary"}
 for path in sys.argv[1:]:
     first = Path(path).read_text(encoding="utf-8").splitlines()[0]
@@ -1120,111 +1103,81 @@ rc=$?
 [ $rc -eq 2 ] && grep -q '^fatbinary: ' "$W/alias-name.err"
 expect_rc "the fatbinary alias names itself in its diagnostics" $? 0
 
-# Prove that the exact usage assertion is not satisfied by the -g substring in
-# --gpu-name.  The old substring check accepts this mutant; the grammar check
-# must reject it.  A removed parser case must also fail a real invocation.
-cp -R "$SDK" "$W/sdk-usage-mutant"
-sed -i '' 's/ \[-g\]//' "$W/sdk-usage-mutant/bin/nvptxas"
-"$W/sdk-usage-mutant/bin/nvptxas" -h >"$W/usage-mutant.out" 2>"$W/usage-mutant.err"
-rc=$?
-[ $rc -eq 0 ] && grep -q -- '-g' "$W/usage-mutant.out"
-expect_rc "usage mutation fixture retains the old misleading -g substring" $? 0
-python3 -I - "$W/usage-mutant.out" <<'PY'
-import sys
-with open(sys.argv[1], encoding="utf-8") as f:
-    joined = " ".join(line.strip() for line in f)
-assert "[-g]" in joined, joined
-PY
-expect_rc "mutant: removing only [-g] from nvptxas usage is detected" $? 1
-cp -R "$SDK" "$W/sdk-no-lineinfo"
-sed -i '' 's/ | -lineinfo//' "$W/sdk-no-lineinfo/bin/nvptxas"
-"$W/sdk-no-lineinfo/bin/nvptxas" -lineinfo --gpu-name sm_120 \
-    --output-file "$W/no-lineinfo.o" "$W/accepted-options/input.ptx" \
-    >"$W/no-lineinfo.out" 2>"$W/no-lineinfo.err"
-rc=$?
-[ $rc -eq 2 ] && grep -Fq 'unsupported option -lineinfo' "$W/no-lineinfo.err"
-expect_rc "mutant: deleting the -lineinfo parser case breaks its real compile" $? 0
 # Text and JSON versions have one source and one strict schema.
 # Time: O(number of canonical tools).  Space: O(version JSON).
 for tool in nvptxas nvfatbin; do
 	"$SDK/bin/$tool" --version >"$W/$tool-version.out" 2>"$W/$tool-version.err"
 	rc=$?
-	[ $rc -eq 0 ] && grep -Fqx "$tool (cuda-native) $native_version stub" "$W/$tool-version.out" &&
-	    [ ! -s "$W/$tool-version.err" ]
+	if [ "$tool" = nvptxas ]; then
+		[ $rc -eq 0 ] && grep -Fqx "BSD Native CUDA PTX assembler $native_version" "$W/$tool-version.out" &&
+		    grep -Fqx "Build cuda-native_$native_version" "$W/$tool-version.out" &&
+		    [ ! -s "$W/$tool-version.err" ]
+	else
+		[ $rc -eq 0 ] && grep -Fqx "$tool (cuda-native) $native_version stub" "$W/$tool-version.out" &&
+		    [ ! -s "$W/$tool-version.err" ]
+	fi
 	expect_rc "$tool --version prints the cuda.h version" $? 0
 	"$SDK/bin/$tool" --version --json >"$W/$tool-version.json" 2>"$W/$tool-version-json.err"
 	rc=$?
 	[ $rc -eq 0 ] && [ ! -s "$W/$tool-version-json.err" ]
 	expect_rc "$tool --version --json exits 0 without diagnostics" $? 0
+	if [ "$tool" = nvptxas ]; then
+		_schema=nvptxas-version-1
+	else
+		_schema=cuda-native-tool-1
+	fi
 	python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
-	    "$SCHEMAS/cuda-native-tool-1.schema.json" "$W/$tool-version.json" \
+	    "$SCHEMAS/$_schema.schema.json" "$W/$tool-version.json" \
 	    >"$W/$tool-version.schema" 2>&1
-	expect_rc "$tool --version --json validates against cuda-native-tool-1" $? 0
+	expect_rc "$tool --version --json validates against $_schema" $? 0
 	python3 -I - "$W/$tool-version.json" "$tool" "$native_version" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     doc = json.load(f)
 major, minor, patch = (int(part) for part in sys.argv[3].split("."))
-assert doc == {"tool": sys.argv[2], "version": sys.argv[3],
-               "version_major": major, "version_minor": minor,
-               "version_patch": patch, "stub": True, "track": "2427"}
+assert doc["tool"] == sys.argv[2] and doc["version"] == sys.argv[3]
+assert [doc["version_major"], doc["version_minor"], doc["version_patch"]] == [major, minor, patch]
+if sys.argv[2] == "nvfatbin":
+    assert doc["stub"] is True and doc["track"] == "2427"
+else:
+    assert "stub" not in doc and "track" not in doc
 PY
-	expect_rc "$tool JSON names its tool, four version fields, stub and track" $? 0
+	expect_rc "$tool JSON names its tool and its version parts" $? 0
 done
 
-# The shell tool and the C tools carry their version data in their own
-# sources; the installed copies hold no placeholder.
-TOOL_LIB=$SDK/share/cuda-native/cuda-native-tool-lib.sh
-! grep -Fq '@CUDA_NATIVE_' "$CN/tools/nvptxas.sh" &&
-    ! grep -Fq '@CUDA_NATIVE_' "$TOOL_LIB" &&
-    [ "$(grep -c 's/@CUDA_NATIVE_VERSION@/$rel_version/g' "$CN/mksdk.sh")" -eq 1 ]
+# The C tools carry their version data in their own sources; the installed
+# copies hold no placeholder.
+[ "$(grep -c 's/@CUDA_NATIVE_VERSION@/$rel_version/g' "$CN/mksdk.sh")" -eq 1 ] &&
+    ! grep -Fq '@CUDA_NATIVE_VERSION' "$SDK/bin/nvptxas" &&
+    grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/ptxas/ptxas.h"
 expect_rc "one mksdk substitution serves every source file with placeholders" $? 0
-[ -f "$TOOL_LIB" ] && sh -n "$TOOL_LIB" >"$W/tool-lib-syntax.out" 2>&1 &&
-    grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/tools/cuda-native-tool-lib.sh" &&
-    grep -Fq '@CUDA_NATIVE_VERSION_MAJOR@' "$CN/tools/cuda-native-tool-lib.sh" &&
-    ! grep -Fq '@CUDA_NATIVE_VERSION' "$TOOL_LIB" &&
-    grep -Fq '$sdk_root/share/cuda-native/cuda-native-tool-lib.sh' "$CN/tools/nvptxas.sh" &&
-    grep -Fq 'sdk_root=$(dirname -- "$tool_path")/..' "$CN/tools/nvptxas.sh"
-expect_rc "the shell tool sources the installed shared library relative to bin" $? 0
 grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/fatbin/nvfatbin.c" &&
     grep -Fq '@CUDA_NATIVE_VERSION_MAJOR@' "$CN/fatbin/nvfatbin.c" &&
     grep -Fq '@CUDA_NATIVE_VERSION@' "$CN/fatbin/cuda-objdump.c" &&
     ! grep -Fq '@CUDA_NATIVE_VERSION' "$SDK/bin/nvfatbin" &&
     ! grep -Fq '@CUDA_NATIVE_VERSION' "$SDK/bin/cuda-objdump"
 expect_rc "the C tools carry the substituted version data" $? 0
-grep -Fq '2427' "$CN/tools/cuda-native-tool-lib.sh" 2>/dev/null &&
-    ! grep -Fq '2427' "$CN/tools/nvptxas.sh" &&
-    grep -Fq '2427' "$CN/fatbin/nvfatbin.c" &&
-    ! grep -Fq '2427' "$CN/fatbin/cuda-objdump.c"
-expect_rc "the 2427 literal lives in the version data, not in an option message" $? 0
-python3 -I - "$CN/tools/nvptxas.sh" <<'PY'
-import sys
-for path in sys.argv[1:]:
-    with open(path, encoding="utf-8") as f:
-        lines = [line.strip() for line in f if "--version" in line and not line.lstrip().startswith("echo ")]
-    assert lines == ['[ "${1:-}" = --version ] && handle_version "$@"'], (path, lines)
-PY
-expect_rc "the shell tool delegates every --version path to the shared helper" $? 0
+grep -Fq '2427' "$CN/fatbin/nvfatbin.c" &&
+    ! grep -Fq '2427' "$CN/fatbin/cuda-objdump.c" &&
+    ! grep -Fq '2427' "$CN/ptxas/ptxas.h"
+expect_rc "the 2427 literal lives in the version data of nvfatbin, not in an option message" $? 0
 grep -Fq 'CUDA_NATIVE_VERSION_TEXT' "$CN/fatbin/nvfatbin.c" &&
-    grep -Fq 'show_version' "$CN/fatbin/nvfatbin.c" &&
-    ! grep -Fq 'cuda-native-tool-lib.sh' "$CN/fatbin/nvfatbin.c"
-expect_rc "the C tool carries its own version data and no shell helper" $? 0
-cp -R "$SDK" "$W/sdk-tool-lib-relocated"
-"$W/sdk-tool-lib-relocated/bin/ptxas" --version >"$W/relocated-ptxas.out" 2>"$W/relocated-ptxas.err"
+    grep -Fq 'show_version' "$CN/fatbin/nvfatbin.c"
+expect_rc "the C tool carries its own version data" $? 0
+cp -R "$SDK" "$W/sdk-relocated"
+"$W/sdk-relocated/bin/ptxas" --version >"$W/relocated-ptxas.out" 2>"$W/relocated-ptxas.err"
 rc=$?
-[ $rc -eq 0 ] && grep -Fqx "nvptxas (cuda-native) $native_version stub" "$W/relocated-ptxas.out" &&
+[ $rc -eq 0 ] && grep -Fqx "BSD Native CUDA PTX assembler $native_version" "$W/relocated-ptxas.out" &&
     [ ! -s "$W/relocated-ptxas.err" ]
-expect_rc "a relocated ptxas still loads its shared tool library" $? 0
-mkdir -p "$W/symlink-bin" "$W/share/cuda-native"
-printf 'echo DECOY >&2\nexit 1\n' >"$W/share/cuda-native/cuda-native-tool-lib.sh"
+expect_rc "a relocated ptxas needs nothing beside it" $? 0
+mkdir -p "$W/symlink-bin"
 # Time: O(number of canonical tools).  Space: O(one version line).
 for tool in nvptxas nvfatbin; do
 	ln -s "$SDK/bin/$tool" "$W/symlink-bin/$tool"
 	"$W/symlink-bin/$tool" --version >"$W/symlink-$tool.out" 2>"$W/symlink-$tool.err"
 	rc=$?
-	[ $rc -eq 0 ] && grep -Fqx "$tool (cuda-native) $native_version stub" \
-	    "$W/symlink-$tool.out" && [ ! -s "$W/symlink-$tool.err" ]
-	expect_rc "$tool resolves its real installation when invoked through a symlink" $? 0
+	[ $rc -eq 0 ] && [ -s "$W/symlink-$tool.out" ] && [ ! -s "$W/symlink-$tool.err" ]
+	expect_rc "$tool answers when invoked through a symlink" $? 0
 done
 
 # Dropping the first major-version sed expression used to affect only the
@@ -1290,7 +1243,7 @@ PY
 expect_rc "version.json agrees with CUDA_VERSION and CUDA_NATIVE_VERSION" $? 0
 
 # full_obj TAG [clang CUDA options...]: compile launch_main.cu completely and
-# capture both tool stubs' JSONL records in TAG.trace.
+# capture both tools' JSONL records in TAG.trace.
 full_obj()
 {
 	_full_tag=$1
@@ -1336,7 +1289,7 @@ with open(trace, encoding="utf-8") as f:
 pt = [r for r in records if r.get("tool") == "nvptxas"]
 fb = [r for r in records if r.get("tool") == "nvfatbin"]
 assert len(records) == len(pt) + len(fb)
-assert all(r.get("schema") == 1 and "version" not in r for r in records)
+assert all(r.get("schema") == (2 if r["tool"] == "nvptxas" else 1) and "version" not in r for r in records)
 assert len(pt) == pt_count and len(fb) == 1
 assert [r["arch"] for r in pt] == arches
 assert len(fb[0]["images"]) == members
@@ -1353,7 +1306,7 @@ PY
 	expect_rc "$_ct_tag trace has the expected tools, architectures and image members" $rc 0
 	if [ $rc -eq 0 ]; then
 		python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
-		    "$SCHEMAS/nvptxas-trace-1.schema.json" "$W/$_ct_tag.ptxas" >"$W/$_ct_tag.ptxas.schema" 2>&1
+		    "$SCHEMAS/nvptxas-trace-2.schema.json" "$W/$_ct_tag.ptxas" >"$W/$_ct_tag.ptxas.schema" 2>&1
 		expect_rc "$_ct_tag ptxas records validate against their schema" $? 0
 		python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
 		    "$SCHEMAS/nvfatbin-trace-1.schema.json" "$W/$_ct_tag.fatbin" >"$W/$_ct_tag.fatbin.schema" 2>&1
@@ -1370,23 +1323,27 @@ check_trace fulllegacy 1 sm_120 2 elf,ptx
 
 # Direct tool checks pin the placeholder headers, unchanged payload after the
 # separator, both image payloads, exact member metadata and diagnostics.
-printf '.target sm_120\n// PTX payload\n.visible .entry ptx_marker() { ret; }\n' >"$W/direct.ptx"
+printf '.version 8.7\n.target sm_120\n// PTX payload\n.visible .entry ptx_marker() { ret; }\n' >"$W/direct.ptx"
 CUDA_NATIVE_TRACE="$W/direct-ptxas.trace" "$SDK/bin/ptxas" -m64 -O3 \
     --gpu-name sm_120 --output-file "$W/direct.o" "$W/direct.ptx" >"$W/direct-ptxas.out" 2>&1
 rc=$?
 direct_sha=$(/sbin/sha256 -q "$W/direct.ptx")
-sed -n '1,4p' "$W/direct.o" >"$W/direct.header" 2>/dev/null
-sed '1,4d' "$W/direct.o" >"$W/direct.payload" 2>/dev/null
-printf 'CUDA-NATIVE-STUB-CUBIN 1\narch=sm_120\nptx-sha256=%s\n---\n' "$direct_sha" >"$W/direct.expected-header"
-[ $rc -eq 0 ] && cmp -s "$W/direct.expected-header" "$W/direct.header" &&
-    cmp -s "$W/direct.ptx" "$W/direct.payload" && ! cmp -s "$W/direct.ptx" "$W/direct.o"
-expect_rc "ptxas writes its cubin placeholder and preserves the PTX after ---" $? 0
+golden_sha=$(/sbin/sha256 -q "$GOLDEN_IMG")
+"$SDK/bin/cuda-objdump" --extract-ptx "$W/direct.payload" "$W/direct.o" >/dev/null 2>&1
+"$SDK/bin/cuda-objdump" --extract-code "$W/direct.code" "$W/direct.o" >/dev/null 2>&1
+head -c 20 "$W/direct.o" >"$W/direct.magic"
+printf 'CUDA-NATIVE-CUBIN 2\n' >"$W/direct.expected-magic"
+[ $rc -eq 0 ] && cmp -s "$W/direct.expected-magic" "$W/direct.magic" &&
+    cmp -s "$W/direct.ptx" "$W/direct.payload" && cmp -s "$GOLDEN_IMG" "$W/direct.code" &&
+    grep -aqx "ptx-sha256=$direct_sha" "$W/direct.o" &&
+    grep -aqx "code-sha256=$golden_sha" "$W/direct.o" && ! cmp -s "$W/direct.ptx" "$W/direct.o"
+expect_rc "ptxas writes a cubin of version 2 with the code of the helper and the PTX unchanged" $? 0
 sed 's/^\.target sm_120$/.target sm_120, debug/' "$W/direct.ptx" >"$W/debug-target.ptx"
 "$SDK/bin/ptxas" -m64 -g --dont-merge-basicblocks --return-at-end \
     --gpu-name sm_120 --output-file "$W/debug-target.o" "$W/debug-target.ptx" \
     >"$W/debug-target.out" 2>"$W/debug-target.err"
 rc=$?
-[ $rc -eq 0 ] && grep -qx 'arch=sm_120' "$W/debug-target.o"
+[ $rc -eq 0 ] && grep -aqx 'arch=sm_120' "$W/debug-target.o" && grep -aqx 'debug=1' "$W/debug-target.o"
 expect_rc "ptxas accepts clang's debug options and a .target debug suffix" $? 0
 {
 	printf '.target sm_120, debug\n'
@@ -1481,7 +1438,7 @@ with open(sys.argv[4], encoding="utf-8") as f:
 assert len(pt) == 1 and len(fb) == 1
 assert pt[0]["tool"] == pt_version["tool"] == "nvptxas"
 assert fb[0]["tool"] == fb_version["tool"] == "nvfatbin"
-assert pt[0]["schema"] == fb[0]["schema"] == 1
+assert pt[0]["schema"] == 2 and fb[0]["schema"] == 1
 assert "version" not in pt[0] and "version" not in fb[0]
 PY
 expect_rc "each alias's trace tool matches its version JSON and uses schema 1" $? 0
@@ -1599,11 +1556,11 @@ for dash_input in -sabc -g -O9; do
 	    >"$W/dash-ptxas-$dash_index.out" 2>"$W/dash-ptxas-$dash_index.err"
 	rc=$?
 	dash_ptx_sha=$(/sbin/sha256 -q -- "$W/dash-ptx/$dash_input")
-	dash_ptx_recorded=$(sed -n '3s/^ptx-sha256=//p' \
+	dash_ptx_recorded=$(sed -n 's/^ptx-sha256=//p' \
 	    "$W/dash-ptx/dash-$dash_index.o" 2>/dev/null)
 	# Compare bytes too, so an option-looking input cannot pass by name alone.
-	sed '1,4d' "$W/dash-ptx/dash-$dash_index.o" \
-	    >"$W/dash-ptx/dash-$dash_index.payload" 2>/dev/null
+	"$SDK/bin/cuda-objdump" --extract-ptx "$W/dash-ptx/dash-$dash_index.payload" \
+	    "$W/dash-ptx/dash-$dash_index.o" >/dev/null 2>&1
 	[ $rc -eq 0 ] && [ "$dash_ptx_recorded" = "$dash_ptx_sha" ] &&
 	    cmp -s "$W/direct.ptx" "$W/dash-ptx/dash-$dash_index.payload"
 	expect_rc "ptxas -- $dash_input hashes and preserves the intended PTX" $? 0
@@ -1643,7 +1600,7 @@ expect_rc "fatbinary parses an accepted option once (mutant guarded by timeout 5
 
 "$SDK/bin/ptxas" --unsupported >"$W/ptxas-refuse.out" 2>"$W/ptxas-refuse.err"
 rc=$?
-[ $rc -eq 2 ] && grep -Fqx 'nvptxas: unsupported option --unsupported; not supported by the cuda-native stub; see nvptxas(1); use -h for usage' "$W/ptxas-refuse.err"
+[ $rc -eq 2 ] && grep -Fqx 'ptxas: unsupported option --unsupported; not supported by ptxas; see nvptxas(1); use -h for usage' "$W/ptxas-refuse.err"
 expect_rc "ptxas rejects an unsupported option with rc 2 and its diagnostic" $? 0
 "$SDK/bin/fatbinary" --unsupported >"$W/fatbin-refuse.out" 2>"$W/fatbin-refuse.err"
 rc=$?
@@ -1653,20 +1610,10 @@ expect_rc "fatbinary rejects an unsupported option with rc 2 and its diagnostic"
 rc=$?
 [ $rc -eq 2 ] && grep -Fqx 'nvfatbin: unsupported option --unsupported; not supported by the cuda-native stub; see nvfatbin(1); use -h for usage' "$W/nvfatbin-refuse.err"
 expect_rc "nvfatbin names itself in its diagnostics" $? 0
-(
-	CUDA_NATIVE_TOOL=x
-	. "$CN/tools/cuda-native-tool-lib.sh"
-	unsupported_option -q
-) >"$W/third-tool.out" 2>"$W/third-tool.err"
-rc=$?
-[ $rc -eq 2 ] && [ ! -s "$W/third-tool.out" ] &&
-    grep -Fqx 'x: unsupported option -q; not supported by the cuda-native stub; see x(1); use -h for usage' \
-    "$W/third-tool.err"
-expect_rc "the shared unsupported-option helper names any calling tool" $? 0
 "$SDK/bin/ptxas" -m64 --gpu-name sm_120 --output-file "$W/two-inputs.o" \
     "$W/direct.ptx" "$W/direct.ptx" >"$W/two-inputs.out" 2>"$W/two-inputs.err"
 rc=$?
-[ $rc -eq 2 ] && grep -Fqx "nvptxas: unexpected argument $W/direct.ptx; only one PTX input is accepted" \
+[ $rc -eq 2 ] && grep -Fqx "ptxas: unexpected argument $W/direct.ptx; only one PTX input is accepted" \
     "$W/two-inputs.err" && [ ! -e "$W/two-inputs.o" ]
 expect_rc "ptxas reports a second input as an unexpected argument" $? 0
 "$SDK/bin/fatbinary" -64 --create "$W/stray.fatbin" stray.o \
@@ -1675,10 +1622,10 @@ rc=$?
 [ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3=' \
     "$W/stray.err" && [ ! -e "$W/stray.fatbin" ]
 expect_rc "fatbinary reports a stray operand as an unexpected argument" $? 0
-grep -Fq 'A real assembler is not provided yet' "$CN/man/nvptxas.1"
-expect_rc "nvptxas(1), not an error diagnostic, says the real assembler is not provided yet" $? 0
-"$SDK/bin/ptxas" -m64 --gpu-name sm_120 "$W/direct.ptx" >/dev/null 2>&1
-expect_rc "ptxas requires --output-file" $? 2
+! grep -Eqi 'real assembler is not provided|not an assembler|placeholder' "$CN/man/nvptxas.1"
+expect_rc "nvptxas(1) does not call the tool a placeholder writer any more" $? 0
+"$SDK/bin/ptxas" -m64 "$W/direct.ptx" >/dev/null 2>&1
+expect_rc "ptxas requires --gpu-name" $? 2
 "$SDK/bin/fatbinary" -64 --create "$W/refused.fatbin" >/dev/null 2>&1
 rc=$?
 [ $rc -eq 2 ] && [ ! -e "$W/refused.fatbin" ]
@@ -1887,7 +1834,7 @@ for _f in $(sh "$CN/sources.sh" runtime "$SRC"); do
 done
 "$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$SRC/lib/libcudart" \
     -I"$CN/sdk/include" -I"$CN/fatbin" "$W/register_oom.c" \
-    $OOM_SRCS "$CN"/fatbin/cnfatbin*.c -lthr \
+    $OOM_SRCS "$CN"/fatbin/cnfatbin*.c "$CN"/fatbin/cncubin.c "$CN"/fatbin/cncubin_write.c -lthr \
     -o "$W/register_oom" >"$W/register-oom-build.log" 2>&1 &&
     "$W/register_oom" >"$W/register-oom.out" 2>"$W/register-oom.err"
 rc=$?
@@ -1987,7 +1934,8 @@ bad_fatbin_build() {
 	done
 	"$LLVM/bin/clang" -std=gnu11 -Wall -Wextra -Werror -I"$1/cuda-native/fatbin" \
 	    -I"$1/libcudart" -I"$1/cuda-native/sdk/include" "$W/bad_fatbin.c" \
-	    $_bf_srcs "$1"/cuda-native/fatbin/cnfatbin*.c -lthr -o "$2"
+	    $_bf_srcs "$1"/cuda-native/fatbin/cnfatbin*.c "$1"/cuda-native/fatbin/cncubin.c "$1"/cuda-native/fatbin/cncubin_write.c \
+	    -lthr -o "$2"
 }
 cat >"$W/bad_fatbin.c" <<'EOF'
 /* Copyright (c) 2026 REVYTECH, Inc. */

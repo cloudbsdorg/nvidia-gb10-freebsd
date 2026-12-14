@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # mksdk.sh - assemble the cuda-native SDK tree (Track #2380), the directory
-# clang takes as --cuda-path: include/, bin/ptxas and fatbinary, bin/nvcc,
+# clang takes as --cuda-path: include/, bin/ptxas (a C program over the PTX
+# compiler helper) and fatbinary, bin/nvcc,
 # lib64 with the runtime (libcudart.so.13 and libcudart_static.a), the
 # device runtime archive libcudadevrt.a and the driver library libcuda.so.1,
 # lib64/stubs, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and
@@ -120,13 +121,15 @@ done
 FATBIN_SRCS=`sh "$HERE/sources.sh" fatbin "$HERE"` || exit 1
 CLANG_SRCS=`sh "$HERE/sources.sh" clang "$HERE"` || exit 1
 NVCC_SRCS=`sh "$HERE/sources.sh" nvcc "$HERE"` || exit 1
+PTXAS_SRCS=`sh "$HERE/sources.sh" ptxas "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
-for src in sdk/include/cuda.h libdevice/libdevice.cu tools/nvptxas.sh \
-    tools/cuda-native-tool-lib.sh tools/cuda-native-clang.sh \
-    fatbin/cn_clang.h fatbin/cnfatbin.h \
+for src in sdk/include/cuda.h libdevice/libdevice.cu \
+    tools/cuda-native-clang.sh ptxas/ptxas.h ptxas/ptxas_options.def \
+    fatbin/cn_clang.h fatbin/cnfatbin.h fatbin/cncubin.h \
+    fatbin/cuda-objdump-cubin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
     fatbin/nvfatbin_args.h fatbin/cuda-objdump-elf.h \
-    nvcc/nvcc.h nvcc/nvcc_options.def libcudadevrt/cuda_native_devrt.h $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS; do
+    nvcc/nvcc.h nvcc/nvcc_options.def libcudadevrt/cuda_native_devrt.h $FATBIN_SRCS $CLANG_SRCS $NVCC_SRCS $PTXAS_SRCS; do
 	[ -f "$HERE/$src" ] || {
 		echo "mksdk: $HERE/$src is missing; the source tree is incomplete (check out lib/cuda-native again)" >&2
 		exit 1
@@ -177,11 +180,6 @@ mkdir -p "$NEW/share/cuda-native/schema" || exit 1
 mkdir "$NEW/share/cuda-native/include" || exit 1
 cp "$LIBDIR/cuda_native_devrt.h" "$NEW/share/cuda-native/include/cuda_native_devrt.h" || exit 1
 cp -R "$HERE/sdk/include" "$NEW/include" || exit 1
-# Time: O(number of tools).  Space: O(1).
-for tool in nvptxas; do
-	cp "$HERE/tools/$tool.sh" "$NEW/bin/$tool" || exit 1
-	chmod 755 "$NEW/bin/$tool" || exit 1
-done
 # substitute SRC DST: fill the version placeholders carried by one source.
 # Time: O(source size).  Space: O(source size) in sed's output stream.
 substitute() {
@@ -193,9 +191,6 @@ substitute() {
 	    -e "s/@CUDA_API_MINOR@/$((api % 1000 / 10))/g" \
 	    "$1" >"$2"
 }
-substitute "$HERE/tools/cuda-native-tool-lib.sh" \
-    "$NEW/share/cuda-native/cuda-native-tool-lib.sh" || exit 1
-cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
 cp "$HERE/tools/cuda-native-clang.sh" "$NEW/share/cuda-native/cuda-native-clang.sh" || exit 1
 
 # The C tools: our fatbin container writer (nvfatbin, also installed as
@@ -210,6 +205,8 @@ for src in $FATBIN_SRCS; do
 done
 cp "$HERE/fatbin/cnfatbin.h" "$BUILD/cnfatbin.h" || exit 1
 cp "$HERE/fatbin/cnfatbin_wire.h" "$BUILD/cnfatbin_wire.h" || exit 1
+cp "$HERE/fatbin/cncubin.h" "$BUILD/cncubin.h" || exit 1
+cp "$HERE/fatbin/cuda-objdump-cubin.h" "$BUILD/cuda-objdump-cubin.h" || exit 1
 cp "$HERE/fatbin/cn_names.h" "$BUILD/cn_names.h" || exit 1
 cp "$HERE/fatbin/cntool.h" "$BUILD/cntool.h" || exit 1
 cp "$HERE/fatbin/nvfatbin_args.h" "$BUILD/nvfatbin_args.h" || exit 1
@@ -229,9 +226,10 @@ command -v "$CC" >/dev/null 2>&1 || {
 }
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/nvfatbin" "$BUILD/nvfatbin.c" "$BUILD/nvfatbin_args.c" "$BUILD"/cnfatbin*.c \
-    "$BUILD/cntool.c" -lmd || exit 1
+    "$BUILD/cncubin.c" "$BUILD/cncubin_write.c" "$BUILD/cntool.c" -lmd || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
-    -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD/cuda-objdump-elf.c" "$BUILD"/cnfatbin*.c \
+    -o "$NEW/bin/cuda-objdump" "$BUILD/cuda-objdump.c" "$BUILD/cuda-objdump-elf.c" \
+    "$BUILD/cuda-objdump-cubin.c" "$BUILD/cncubin.c" "$BUILD"/cnfatbin*.c \
     "$BUILD/cntool.c" -lelf -lmd || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/cuda-native-clang" $(for src in $CLANG_SRCS; do printf '%s ' "$BUILD/${src#fatbin/}"; done) || exit 1
@@ -243,6 +241,18 @@ cp "$HERE/nvcc/nvcc_options.def" "$BUILD/nvcc_options.def" || exit 1
 "$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
     -o "$NEW/bin/nvcc" $(for src in $NVCC_SRCS; do printf '%s ' "$BUILD/${src#nvcc/}"; done) \
     "$BUILD/cn_clang.c" || exit 1
+# ptxas: the sources of ptxas/, the cubin writer and the argument checks the
+# fatbin tools share.  bin/ptxas is the same program as bin/nvptxas.
+for src in ptxas/ptxas.h $PTXAS_SRCS; do
+	substitute "$HERE/$src" "$BUILD/${src#ptxas/}" || exit 1
+done
+cp "$HERE/ptxas/ptxas_options.def" "$BUILD/ptxas_options.def" || exit 1
+"$CC" -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld -I"$BUILD" \
+    -o "$NEW/bin/nvptxas" $(for src in $PTXAS_SRCS; do printf '%s ' "$BUILD/${src#ptxas/}"; done) \
+    "$BUILD/nvfatbin_args.c" "$BUILD/cntool.c" "$BUILD/cncubin.c" "$BUILD/cncubin_write.c" \
+    "$BUILD/cnfatbin_sha256.c" || exit 1
+cp "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
+chmod 755 "$NEW/bin/nvptxas" "$NEW/bin/ptxas" || exit 1
 chmod 755 "$NEW/bin/nvfatbin" "$NEW/bin/cuda-objdump" "$NEW/bin/cuda-native-clang" "$NEW/bin/nvcc" || exit 1
 cp "$NEW/bin/nvfatbin" "$NEW/bin/fatbinary" || exit 1
 chmod 755 "$NEW/bin/fatbinary" || exit 1

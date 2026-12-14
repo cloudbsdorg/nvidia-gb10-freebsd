@@ -15,10 +15,15 @@ SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_ptx_lex.c \
 		cuda_ptx_decl.c cuda_ptx_entry.c cuda_ptx_module.c \
 		cuda_compiler.c cuda_compiler_process.c \
-		cuda_module.c cuda_module_image.c cuda_module_build.c \
-		cuda_module_params.c cuda_module_launch.c
+		cuda_module.c cuda_module_image.c cuda_module_cubin.c \
+		cuda_module_build.c cuda_module_params.c cuda_module_launch.c \
+		${CUBIN_SRCS} cnfatbin_sha256.c
 # The profiles of the fake provider are test data under test/fixtures.
+# The reader of the cuda-native cubin is the one of the SDK tools.
+CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
 .PATH.c: ${.CURDIR}/test/fixtures
+.PATH:		${CNFATBIN}
+CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 INCSDIR=	${INCLUDEDIR}
 INCS=		${.CURDIR}/../cuda-native/sdk/include/cuda.h
 MAN=		man/libcuda.3
@@ -31,6 +36,7 @@ CUDA_FUNCS!=	awk -f "${VERSION_MAP_AWK}" -v mode=names "${VERSION_MAP}"
 MLINKS+=	libcuda.3 ${f}.3
 .endfor
 CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${.CURDIR}/../cuda-native/sdk/include \
+		-I${CNFATBIN} \
 		-I${.CURDIR}/../libnvrm/include \
 		-std=gnu11 -Wall -Wextra -Werror
 .if ${CUDA_NATIVE_TESTING:Uno} == "yes"

@@ -21,12 +21,15 @@ CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
 .if empty(CONTAINER_SRCS)
 .error "the container of a fat binary has no sources: the helper did not answer"
 .endif
+# The reader of the cuda-native cubin: the runtime reads the magic and the
+# architecture of a compiled member to choose the one of the device.
+CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 # The sources of the runtime itself.
 RUNTIME_SRCS=	cudart_device.c cudart_error.c cudart_launch.c \
 		cudart_driver_seam.c cudart_trace.c \
 		cudart_memory.c cudart_register.c cudart_container.c \
 		cudart_launch_config.c cudart_kernel.c cudart_stream.c
-SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS}
+SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS} ${CUBIN_SRCS}
 INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include

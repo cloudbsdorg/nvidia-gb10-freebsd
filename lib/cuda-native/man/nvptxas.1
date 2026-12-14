@@ -1,147 +1,214 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd December 13, 2026
 .Dt NVPTXAS 1
 .Os
 .Sh NAME
 .Nm nvptxas ,
 .Nm ptxas
-.Nd preserve PTX in the cuda-native assembler stub
+.Nd assemble PTX into a cuda-native cubin
 .Sh SYNOPSIS
 .Nm
 .Op Fl m64
 .Op Fl O Ns Ar level
+.Op Fl g
+.Op Fl lineinfo
+.Op Fl v
+.Op Fl maxrregcount Ar N
+.Op Fl -ptx-only-on-refusal
 .Fl -gpu-name
 .Ar arch
-.Fl -output-file
-.Ar file
+.Op Fl -output-file Ar file
 .Op Fl -
 .Ar input.ptx
 .Pp
 .Nm
 .Fl -version
 .Op Fl -json
+.Pp
+.Nm
+.Fl h | Fl -help
 .Sh DESCRIPTION
 .Nm
 and its installed alias
 .Nm ptxas
-are the same POSIX shell program.
-They accept the option subset that clang 23 emits for a CUDA device compile.
+are the same program.
+It reads one PTX file, runs the PTX compiler helper
+.Xr nvptx-compile 1
+on it for the architecture named by
+.Fl -gpu-name ,
+and writes a cuda-native cubin: a header, the answer of the helper (the
+machine code of every kernel, with the registers and the memory each uses),
+and the PTX text itself; see
+.Xr nvptxas 5 .
+The device code is therefore compiled when the program is built, and the PTX
+stays in the cubin so that the loader can compile it again for another chip
+or for a newer compiler.
+A PTX that the helper cannot lower fails the build, with the kernel and the
+instruction the helper names.
+.Pp
 The input must contain exactly one
 .Li .target
 line, and its architecture must equal
 .Fl -gpu-name ;
 a mismatch is refused with a diagnostic naming both.
+It must also contain a
+.Li .version
+line, whose number goes into the header of the cubin.
 .Pp
-The output is a placeholder container whose first four lines are
-.Bd -literal -offset indent
-CUDA-NATIVE-STUB-CUBIN 1
-arch=ARCH
-ptx-sha256=HEX
----
-.Ed
-The complete PTX input follows the separator byte for byte.
-The SHA-256 is taken over that unchanged PTX.
-The container is written through a temporary file in the output directory and
-renamed into place.
+.Nm
+finds the helper the way
+.Xr libcuda 3
+does: in
+.Ev CUDA_NATIVE_PTX_COMPILER
+or in
+.Pa /usr/local/libexec/cuda-native/nvptx-compile ;
+a set-user-ID process uses the installed one only.
+The helper is run as
+.Dq nvptx-compile --sm N ,
+with the PTX on its standard input; it answers on its standard output and
+complains on its standard error, and a status other than 0 is a refusal.
 .Pp
-The accepted compile options are
-.Fl m64 ,
-.Fl O0 ,
-.Fl O1 ,
-.Fl O2 ,
-.Fl O3 ,
-.Fl g ,
-.Fl lineinfo ,
-.Fl -dont-merge-basicblocks ,
-.Fl -return-at-end ,
-.Fl -gpu-name
-and
-.Fl -output-file .
-The last two options also accept an equals sign between the option and its
-value.
-The architecture, output and one input are required.
-The optional
-.Fl -
-argument ends option processing; every later argument is positional, and the
-single input may therefore have a dash-prefixed name such as
-.Pa -g .
-A path such as
-.Pa ./-g
-also avoids option parsing without the delimiter.
-.Fl h
-and
+The options are
+.Bl -tag -width "--ptx-only-on-refusal"
+.It Fl -gpu-name Ar arch , Fl arch Ar arch
+The architecture,
+.Li sm_<N>
+with an optional
+.Li a
+or
+.Li f
+suffix.
+It is required.
+.It Fl -output-file Ar file , Fl o Ar file
+The cubin to write; the default is
+.Pa elf.o
+in the current directory.
+The file is made in a temporary file in the directory of the output and
+renamed into place, so a failed run leaves an existing output as it was.
+.It Fl m64
+Accepted; the device is always 64 bit.
+.It Fl O0 , Fl O1 , Fl O2 , Fl O3
+The optimisation level, recorded in the header.
+It is passed to the helper as
+.Dq --opt N
+when the helper names that option in its
 .Fl -help
-print usage.
-Every argument that starts with a dash before
-.Fl -
-is parsed as an option, regardless of whether a same-named file exists.
-Every unsupported option is refused instead of being ignored.
-.Pp
-.Fl -version
-prints
-.Ql nvptxas (cuda-native) VERSION stub .
+text; otherwise it is accepted and the helper's default is used.
+.It Fl g , Fl -device-debug
+Recorded in the header as debug.
+.It Fl lineinfo , Fl -generate-line-info
+Recorded in the header as lineinfo.
+.It Fl v , Fl -verbose
+Print, on the standard error, the resources of every kernel the helper
+reported:
+.Bd -literal -offset indent
+ptxas info    : Compiling entry function 'NAME' for 'sm_120'
+ptxas info    : Function properties for NAME
+ptxas info    : Used 24 registers, 0 bytes smem, 0 bytes lmem
+.Ed
+.It Fl maxrregcount Ar N , Fl -maxrregcount Ar N
+Limit the registers of a thread to
+.Ar N ,
+1 to 255.
+It is passed to the helper as
+.Dq --maxrregcount N
+when the helper names that option in its
+.Fl -help
+text.
+When it does not, the option is refused with that reason and status 2, because
+a limit that is silently ignored is worse than none.
+.It Fl -ptx-only-on-refusal
+When the helper refuses the PTX, print its words as a warning and write a
+cubin that holds the PTX alone, so that a program with one kernel the helper
+cannot yet lower still links.
+The runtime then compiles the PTX at load and reports the kernel there.
+The option is off by default.
+A helper that is missing, that does not finish or that answers badly is
+still an error.
+.It Fl -warn-on-spills , Fl -allow-expensive-optimizations Ns Op = Ns Ar bool , Fl -dont-merge-basicblocks , Fl -return-at-end
+Accepted; they change nothing.
+The first two also take the single-dash spelling.
+.It Fl -
+Ends option processing; the next word is the input, even when it begins with
+a dash.
+.It Fl -version
+Print the version, on three lines:
+.Bd -literal -offset indent
+BSD Native CUDA PTX assembler 0.1.0
+Cuda compilation tools, release 13.0, V13.0.0
+Build cuda-native_0.1.0
+.Ed
+The second line is the one build systems and Triton parse.
 With
 .Fl -json
-it prints one JSON object containing
-.Dv tool ,
-.Dv version ,
-.Dv version_major ,
-.Dv version_minor ,
-.Dv version_patch ,
-.Dv stub
-and
-.Dv track .
-The version string and its three integer parts come from
-.Dv CUDA_NATIVE_VERSION
-in
-.Pa sdk/include/cuda.h
-when
-.Pa mksdk.sh
-installs the tool.
-The object validates against
-.Pa share/cuda-native/schema/cuda-native-tool-1.schema.json .
+one JSON object holds the same, each version also as its three integers, and
+the version of the cubin format the tool writes; it validates against
+.Pa share/cuda-native/schema/nvptxas-version-1.schema.json .
+.It Fl h , Fl -help
+Print the usage.
+.El
+.Pp
+An option that is not listed is refused, never guessed.
+An argument with a control character or that is not UTF-8 is refused.
 .Sh ENVIRONMENT
-.Bl -tag -width CUDA_NATIVE_TRACE
+.Bl -tag -width CUDA_NATIVE_PTX_COMPILER
+.It Ev CUDA_NATIVE_PTX_COMPILER
+The helper to run; the default is
+.Pa /usr/local/libexec/cuda-native/nvptx-compile .
+.It Ev CUDA_NATIVE_PTX_TIMEOUT_MS
+The time the helper gets, in milliseconds, 1 to 3600000; the default is
+120000.
 .It Ev CUDA_NATIVE_TRACE
-When nonempty, append one JSON record after a successful placeholder write.
+When nonempty, append one JSON record to this file after a cubin was written.
 The record has
 .Dv tool ,
 .Dv schema ,
 .Dv arch ,
 .Dv input ,
-.Dv output
+.Dv output ,
+.Dv kernels ,
+.Dv kernel_code_bytes
 and
-.Dv stub
-fields, and is validated by
-.Pa share/cuda-native/schema/nvptxas-trace-1.schema.json
-in the SDK tree.
-Arguments containing control bytes or malformed UTF-8 are refused before
-writing output or a trace.
-Valid UTF-8 paths are accepted, and JSON metacharacters are escaped, keeping
-every emitted string parseable as UTF-8 JSON.
+.Dv ptx_only ,
+and validates against
+.Pa share/cuda-native/schema/nvptxas-trace-2.schema.json .
 .El
 .Sh EXIT STATUS
 .Ex -std
-In detail, exit status 0 means that the placeholder was written, 2 reports
-usage or an unsupported option, and 1 reports an input, architecture mismatch,
-output or trace error.
+In detail, 0 means the cubin was written, 2 reports a refused command line
+(an unknown option, a missing or bad value, a
+.Fl maxrregcount
+the helper does not have), and 1 reports an input that cannot be read or
+does not match
+.Fl -gpu-name ,
+a helper that refuses the PTX, is missing, is too slow or answers badly, or
+an output that cannot be written.
 .Sh EXAMPLES
-Preserve a PTX file under the name clang would use for an object:
+Assemble the PTX clang wrote, as clang does for a device compile:
 .Bd -literal -offset indent
-ptxas -m64 -O0 --gpu-name sm_121 --output-file kernel.o kernel.ptx
+ptxas -m64 -O3 --gpu-name sm_120 --output-file kernel.cubin kernel.ptx
+.Ed
+.Pp
+See the registers and the shared memory of every kernel, the way Triton does:
+.Bd -literal -offset indent
+ptxas -v --gpu-name sm_120 -o kernel.cubin kernel.ptx
+.Ed
+.Pp
+List what the cubin holds:
+.Bd -literal -offset indent
+cuda-objdump kernel.cubin
 .Ed
 .Sh SEE ALSO
+.Xr cuda-objdump 1 ,
 .Xr nvfatbin 1 ,
-.Xr libcudart 3 ,
+.Xr libcuda 3 ,
+.Xr nvptxas 5 ,
 .Xr cuda-native-toolchain 7
 .Sh CAVEATS
-This is not an assembler.
-A real assembler is not provided yet.
-Its output is a cuda-native placeholder containing PTX text, not a real cubin
-or other GPU machine code.
-The explicit header prevents the payload from being mistaken for a bare PTX
-file or an assembled cubin.
-It permits clang's compile pipeline to finish without claiming that device code
-can execute.
-No NVIDIA CUDA toolkit file is used.
+The code is only as complete as the helper is: an instruction the helper has
+not lowered yet is refused, and the build fails unless
+.Fl -ptx-only-on-refusal
+is given.
+This is not NVIDIA's assembler, and the cubin is not NVIDIA's cubin; no NVIDIA
+toolkit file is read or needed.

@@ -31,6 +31,21 @@
  * variables of the PTX included; <local_bytes> the local memory of one
  * thread.
  *
+ * The helper is also run by ptxas (lib/cuda-native/ptxas), which finds it the
+ * same way.  ptxas asks it what it can do with
+ *
+ *	nvptx-compile --help
+ *
+ * and looks for the names of the options below in the text the helper writes
+ * on its standard output; an option the helper does not name is not passed
+ * to it:
+ *
+ *	--opt <0..3>		the optimisation level
+ *	--maxrregcount <N>	the most registers a thread may use (1 to 255)
+ *
+ * The answer of a helper that ptxas ran is kept in the cubin it writes
+ * (nvptxas(5)), and the loader reads it from there with the parser below.
+ *
  * This file reads that answer: the format of the helper, the code of every
  * kernel and the refusal of an answer that does not fit the format.  The
  * helper itself is started and spoken to in cuda_compiler_process.c, which

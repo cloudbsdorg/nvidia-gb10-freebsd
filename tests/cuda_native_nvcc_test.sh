@@ -131,6 +131,22 @@ expect_rc "lib64/stubs/libcuda.so is a link to ../libcuda.so.1" $? 0
 [ -f "$SDK/share/cuda-native/schema/nvcc-version-2.schema.json" ]
 expect_rc "the schema is installed beside the tools" $? 0
 
+# The PTX compiler helper that ptxas runs for every device compile of this
+# suite answers with the golden answer of the compiler of our Mesa fork.
+mkdir -p "$W/fxptx"
+cat >"$W/fxptx/nvptx-compile" <<'FXEOF'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+FXEOF
+chmod 755 "$W/fxptx/nvptx-compile"
+GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
+CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
+export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
+
 # ---- the fixture: a fake SDK, a recording clang++ and a recording fatbinary
 FIX=$W/fix
 FAKE=$W/fake
@@ -739,9 +755,9 @@ readelf -d "$W/cmake-shared/cn_cmake_project" 2>/dev/null | grep NEEDED | grep -
 expect_rc "CMake with nvcc and the shared runtime: the program needs libcudart.so.13" $? 0
 # Vendor Clang: CMake finds nvcc through CUDAToolkit_ROOT and reads the SDK
 # from "nvcc -v __cmake_determine_cuda".  The identification of the compiler
-# itself then compiles for sm_75 and sm_52, which the SDK's ptxas does not
-# take (S4), so the identification stays unknown; the toolkit find is what
-# this row checks.
+# itself then compiles for sm_75 and sm_52, which the PTX compiler does not
+# take for real, so the identification may stay unknown; the toolkit find is
+# what this row checks.
 cmake -S "$PROJ" -B "$W/cmake-clang" -DCMAKE_CUDA_COMPILER="$RC_CLANG" \
     -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-clang.log" 2>&1
 grep -q 'The CUDA compiler identification is' "$W/cmake-clang.log" &&

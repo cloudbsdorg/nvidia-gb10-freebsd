@@ -77,6 +77,13 @@ libcuda_copy() {	# libcuda_copy TREE
 			exit 98
 		}
 	done
+	# The headers of the cubin reader the sources include.
+	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h; do
+		cp "$SRC/lib/cuda-native/fatbin/$_f" "$1" || {
+			echo "libcuda_test: the copy of $_f into $1 failed" >&2
+			exit 98
+		}
+	done
 }
 # The sources of the library in a tree of a mutant: the same names, in the
 # tree of the mutant.
@@ -436,7 +443,7 @@ awk '/NEEDED/ { print $NF }' "$W/info-dynamic.out" 2>/dev/null |
     bad "cuda-native-info has an unexpected dependency" || ok "cuda-native-info has no Linux or NVIDIA binary dependency"
 
 # ---- C, C++ and version oracles ------------------------------------------
-CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$NVRM_INC"
+CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$NVRM_INC -I$SRC/lib/cuda-native/fatbin"
 cc $CFLAGS -pthread -I"$W" -I"$SDK" -I"$T" "$T/api_test.c" -L"$O/lib" -lcuda -lthr \
     -o "$W/bin/api_test" >"$W/build-api.log" 2>&1
 rc=$?
@@ -493,8 +500,8 @@ tsan_build() {	# tsan_build CC LOG ARGS...
 	return 2
 }
 tsan_build cc "$W/build-tsan.log" -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/api_test.c" $LIBCUDA_SRCS -lthr \
-    -o "$W/bin/api_test_tsan"
+    -I"$SDK" -I"$T" -I"$NVRM_INC" -I"$SRC/lib/cuda-native/fatbin" \
+    "$T/api_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/api_test_tsan"
 case $? in
 0)
 	env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
@@ -1914,6 +1921,8 @@ expect_rc "the shared backend-default mutant changed the library default" "$rc" 
         [ "$_src" = cuda_backend.c ] && continue
         if [ -f "$L/$_src" ]; then
             set -- "$@" "$L/$_src"
+        elif [ -f "$SRC/lib/cuda-native/fatbin/$_src" ]; then
+            set -- "$@" "$SRC/lib/cuda-native/fatbin/$_src"
         else
             set -- "$@" "$L/test/fixtures/$_src"
         fi
@@ -3302,6 +3311,18 @@ if [ "$rc" -eq 0 ]; then
 	    CUDA_NATIVE_BACKEND=fake "$W/bin/launch_test" preinit
 	run_case "modules, launches, scan, compiler seam and nvrm launch (positive and negative)" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/launch_test" main
+fi
+# The image of a module when it is a cuda-native cubin: read, checked, and
+# its code taken or its PTX compiled (libcuda's cuda_module_cubin.c).
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
+    -I"$T" "$T/cubin_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/cubin_test" \
+    >"$W/build-cubin.log" 2>&1
+rc=$?
+expect_rc "cubin_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-cubin.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "a cuda-native cubin as a module image: refusals, the code of the cubin, the compile of its PTX" \
+	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/cubin_test"
 fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches

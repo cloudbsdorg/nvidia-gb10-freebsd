@@ -30,6 +30,14 @@ struct cudart_kernel {
 	CUfunction functions[CUDART_MAX_DEVICES];
 };
 
+/* A compiled member of a fat binary, copied at the registration: the
+ * cuda-native cubin for one architecture. */
+struct cudart_cubin {
+	unsigned sm;
+	char *data;
+	size_t length;
+};
+
 /* One registered fat binary.  The handle is the first member, so the
  * handle the registration hands out is the address of the record and the
  * registration takes it back. */
@@ -40,6 +48,10 @@ struct cudart_fatbin {
 	 * ended with a NUL: it is the module image the driver loads. */
 	char *ptx;
 	size_t ptx_length;
+	/* The cubin members, and the line that names every member. */
+	struct cudart_cubin cubins[CUDART_MAX_CUBINS];
+	unsigned cubin_count;
+	char summary[CUDART_MEMBER_SUMMARY_MAX];
 	/* The module of the fat binary on each device, loaded on the first
 	 * launch there. */
 	CUmodule modules[CUDART_MAX_DEVICES];
@@ -58,11 +70,11 @@ extern struct cudart_fatbin *cudart_fatbins[CUDART_MAX_FATBINS];
 extern size_t cudart_fatbin_count;
 extern pthread_mutex_t cudart_registry_lock;
 
-/* The container of a fat binary (cudart_container.c): the members of it and
- * where its PTX image is.  The reason of a refusal is written to reason. */
-int cudart_container_read(const void *data, unsigned *members_out,
-    size_t *ptx_offset_out, size_t *ptx_length_out, char *reason,
-    size_t reason_size);
+/* The container of a fat binary (cudart_container.c): the members of it,
+ * where its PTX image is and which cubins it holds.  The reason of a refusal
+ * is written to reason. */
+int cudart_container_read(const void *data, struct cudart_container_info *info,
+    char *reason, size_t reason_size);
 /* The refusal of a fat binary, told to the user (cudart_container.c). */
 void **cudart_fatbin_refused(const char *reason);
 

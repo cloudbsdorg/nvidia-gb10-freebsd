@@ -291,6 +291,9 @@ CUresult cuda_nvrm_test_context(void **context);
 CUresult cuda_nvrm_test_destroy(void *context);
 const cuda_launch_ops *cuda_nvrm_test_launch_ops(void);
 void cuda_module_test_no_launch(int on);
+/* A test gives the modules of every context these launch ops, in place of
+ * the ones of the provider; a null pointer takes them away. */
+void cuda_module_test_ops(const cuda_launch_ops *ops);
 #endif
 
 CUresult cuda_registry_initialize(void);

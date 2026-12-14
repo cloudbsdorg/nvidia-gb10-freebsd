@@ -199,16 +199,19 @@ clang builds the host object.
 It leaves the launch calls
 .Pq Fn cudaLaunchKernel , Fn __cudaPushCallConfiguration , Fn __cudaPopCallConfiguration
 for the runtime library to provide.
-Without a host-only or device-only option, clang runs both tool stubs and can
+Without a host-only or device-only option, clang runs ptxas and fatbinary and can
 link the host program against the runtime in
 .Pa lib64 ,
 and a launch goes through
 .Xr libcuda 3 .
-The cubin-placeholder header preserves PTX after its separator, and the
-diagnostic fatbin container records member sizes and hashes; neither contains
-executable GPU machine code, so the fat binary carries PTX
-.Pq Fl -cuda-include-ptx
-and the driver compiles it.
+.Xr nvptxas 1
+runs the PTX compiler helper on the PTX of a kernel and writes a cuda-native
+cubin that holds the code and the PTX
+.Pq see Xr nvptxas 5 ,
+and the fat binary carries that cubin for each architecture and, with
+.Fl -cuda-include-ptx ,
+the PTX as well; the runtime loads the cubin of the device, else the PTX,
+which the driver compiles.
 On the fake provider
 .Pq Ev CUDA_NATIVE_BACKEND Ns = Ns Cm fake
 a launch succeeds and runs no device code.
@@ -224,7 +227,7 @@ The default is the search described above.
 Where the test makes its scratch directory; the default is
 .Pa /tmp .
 .It Ev CUDA_NATIVE_TRACE
-When nonempty, the installed tool stubs append JSONL call records to this file.
+When nonempty, the installed tools append JSONL call records to this file.
 The records can be validated with the schemas installed under
 .Pa share/cuda-native/schema/ .
 .It Ev CUDA_NATIVE_STUB_TRACE
@@ -243,7 +246,7 @@ the sources of the tree
 .It Pa lib/cuda-native/libdevice/libdevice.cu
 the device library source
 .It Pa lib/cuda-native/tools/
-the POSIX shell sources of the ptxas stand-in and the clang search
+the POSIX shell source of the clang search
 .It Pa lib/libcudart/
 the runtime source
 .It Pa lib/cuda-native/libcudadevrt/
@@ -321,16 +324,14 @@ A later release adds the math functions to
 .It
 The
 .Nm ptxas
-and
+program is only as complete as the PTX compiler helper behind it: an
+instruction the helper has not lowered fails the build, unless
+.Fl -ptx-only-on-refusal
+asks for a cubin that holds the PTX alone.
+The
 .Nm fatbinary
-programs are deliberately non-assembling stubs.
-The former writes a
-.Li CUDA-NATIVE-STUB-CUBIN 1
-placeholder with unchanged PTX after its header; the latter records all
-supplied payloads in the
-.Li CUDA-NATIVE-STUB-FATBIN 1
-diagnostic container.
-Neither produces executable GPU machine code.
+program writes the container of the images clang gives it and does not
+compress them.
 .It
 The runtime answers the calls the driver can make; what the driver cannot do
 yet (streams, events, kernel attributes and occupancy) is refused with

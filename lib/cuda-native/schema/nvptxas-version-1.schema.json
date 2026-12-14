@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:nvptxas-version/1",
+  "title": "ptxas --version --json, schema 1",
+  "description": "The single object ptxas prints with --version --json: our release and the CUDA release the SDK answers to, each with its parts as integers, and the version of the cubin format it writes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "system", "product", "version", "version_major", "version_minor", "version_patch", "cuda_version", "cuda_major", "cuda_minor", "cuda_patch", "cubin_format"],
+  "properties": {
+    "tool": { "const": "nvptxas" },
+    "system": { "const": "BSD" },
+    "product": { "const": "BSD Native CUDA PTX assembler" },
+    "version": { "type": "string" },
+    "version_major": { "type": "integer", "minimum": 0 },
+    "version_minor": { "type": "integer", "minimum": 0 },
+    "version_patch": { "type": "integer", "minimum": 0 },
+    "cuda_version": { "type": "string" },
+    "cuda_major": { "type": "integer", "minimum": 0 },
+    "cuda_minor": { "type": "integer", "minimum": 0 },
+    "cuda_patch": { "type": "integer", "minimum": 0 },
+    "cubin_format": { "type": "integer", "minimum": 1 }
+  }
+}

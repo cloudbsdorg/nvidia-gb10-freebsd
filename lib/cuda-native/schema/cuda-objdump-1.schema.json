@@ -2,12 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:cloudbsd:cuda-native:schema:cuda-objdump/1",
   "title": "cuda-objdump JSON output, version 1",
-  "description": "The JSON that cuda-objdump writes: one document for --json, a header line and one line per member for --jsonl, and the version object for --version --json. Every object names its schema. The member fields format and sha256 are absent when the container carries no cloudbsd.format or cloudbsd.sha256 key for that member, which is the case for a container written by LLVM's own clang-offload-packager.",
+  "description": "The JSON that cuda-objdump writes: one document for --json, a header line and one line per member for --jsonl, and the version object for --version --json. A cuda-native cubin (what ptxas writes) is listed as one document with its header fields and its kernels (--json), or as a header line and a line per kernel (--jsonl). Every object names its schema. The member fields format and sha256 are absent when the container carries no cloudbsd.format or cloudbsd.sha256 key for that member, which is the case for a container written by LLVM's own clang-offload-packager.",
   "oneOf": [
     { "$ref": "#/$defs/document" },
     { "$ref": "#/$defs/header" },
     { "$ref": "#/$defs/member" },
-    { "$ref": "#/$defs/version" }
+    { "$ref": "#/$defs/version" },
+    { "$ref": "#/$defs/cubin" },
+    { "$ref": "#/$defs/cubin_header" },
+    { "$ref": "#/$defs/kernel" }
   ],
   "$defs": {
     "document": {
@@ -66,6 +69,272 @@
         "version_major": { "type": "integer", "minimum": 0 },
         "version_minor": { "type": "integer", "minimum": 0 },
         "version_patch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cubin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "tool",
+        "file",
+        "source",
+        "cubin_format",
+        "arch",
+        "sm",
+        "ptx_version",
+        "ptx_major",
+        "ptx_minor",
+        "compiler",
+        "opt_level",
+        "debug",
+        "lineinfo",
+        "ptx_size",
+        "ptx_sha256",
+        "code_size",
+        "code_sha256",
+        "kernels"
+      ],
+      "properties": {
+        "schema": {
+          "const": "cuda-objdump/1"
+        },
+        "tool": {
+          "const": "cuda-objdump"
+        },
+        "file": {
+          "type": "string"
+        },
+        "source": {
+          "const": "cubin"
+        },
+        "cubin_format": {
+          "const": 2
+        },
+        "arch": {
+          "type": "string"
+        },
+        "sm": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ptx_version": {
+          "type": "string"
+        },
+        "ptx_major": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ptx_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "compiler": {
+          "type": "string"
+        },
+        "opt_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "debug": {
+          "type": "boolean"
+        },
+        "lineinfo": {
+          "type": "boolean"
+        },
+        "ptx_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ptx_sha256": {
+          "type": "string"
+        },
+        "code_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_sha256": {
+          "type": "string"
+        },
+        "kernels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/kernel_item"
+          }
+        }
+      }
+    },
+    "cubin_header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "tool",
+        "file",
+        "source",
+        "cubin_format",
+        "arch",
+        "sm",
+        "ptx_version",
+        "ptx_major",
+        "ptx_minor",
+        "compiler",
+        "opt_level",
+        "debug",
+        "lineinfo",
+        "ptx_size",
+        "ptx_sha256",
+        "code_size",
+        "code_sha256",
+        "kernels"
+      ],
+      "properties": {
+        "schema": {
+          "const": "cuda-objdump/1"
+        },
+        "tool": {
+          "const": "cuda-objdump"
+        },
+        "file": {
+          "type": "string"
+        },
+        "source": {
+          "const": "cubin"
+        },
+        "cubin_format": {
+          "const": 2
+        },
+        "arch": {
+          "type": "string"
+        },
+        "sm": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ptx_version": {
+          "type": "string"
+        },
+        "ptx_major": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ptx_minor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "compiler": {
+          "type": "string"
+        },
+        "opt_level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "debug": {
+          "type": "boolean"
+        },
+        "lineinfo": {
+          "type": "boolean"
+        },
+        "ptx_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ptx_sha256": {
+          "type": "string"
+        },
+        "code_size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_sha256": {
+          "type": "string"
+        },
+        "kernels": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "kernel_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "name",
+        "code_bytes",
+        "registers",
+        "shared_bytes",
+        "local_bytes"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "code_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "registers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "shared_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "local_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "kernel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "name",
+        "code_bytes",
+        "registers",
+        "shared_bytes",
+        "local_bytes",
+        "schema"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "code_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "registers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "shared_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "local_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "schema": {
+          "const": "cuda-objdump/1"
+        }
       }
     }
   }

@@ -14,11 +14,31 @@
 #include "cuda_internal.h"
 #include "cuda_module_internal.h"
 
-/* The PTX compiler's answer for a module, when the provider runs code. */
+/* The code the cubin of the image carries, when it is for this chip. */
+static int
+module_precompiled(struct CUmod_st *m, const cuda_module_source *source,
+    unsigned sm)
+{
+	char diag[128];
+
+	if (source->code_len == 0 || source->code_sm != sm)
+		return (0);
+	if (cuda_code_parse(source->code, source->code_len, &m->code, diag,
+	    sizeof(diag)) != 0)
+		return (0);
+	m->have_code = 1;
+	return (1);
+}
+
+/* The PTX compiler's answer for a module, when the provider runs code: the
+ * code the cubin of the image carries when it is for this chip, else the
+ * helper compiles the PTX. */
 static CUresult
-module_compile(struct CUmod_st *m, const char *ptx, size_t len,
+module_compile(struct CUmod_st *m, const cuda_module_source *source,
     cuda_jit_logs *logs)
 {
+	const char *ptx = source->ptx;
+	size_t len = source->ptx_len;
 	const cuda_device *device = m->context->device;
 	char diag[512];
 	int major = 0, minor = 0;
@@ -35,14 +55,18 @@ module_compile(struct CUmod_st *m, const char *ptx, size_t len,
 		    "capability of the device cannot be read: the PTX "
 		    "compiler needs it"));
 	diag[0] = '\0';
-	result = cuda_compiler_compile(ptx, len, (unsigned)(major * 10 + minor),
-	    &m->code, diag, sizeof(diag));
-	if (result != CUDA_SUCCESS) {
-		cuda_reason_set(diag);
-		cuda_module_log_write(logs->error, logs->error_size, diag);
-		return (result);
+	if (!module_precompiled(m, source, (unsigned)(major * 10 + minor))) {
+		result = cuda_compiler_compile(ptx, len,
+		    (unsigned)(major * 10 + minor), &m->code, diag,
+		    sizeof(diag));
+		if (result != CUDA_SUCCESS) {
+			cuda_reason_set(diag);
+			cuda_module_log_write(logs->error, logs->error_size,
+			    diag);
+			return (result);
+		}
+		m->have_code = 1;
 	}
-	m->have_code = 1;
 	for (i = 0; i < m->info.nentries; i++)
 		if (cuda_code_find(&m->code, m->info.entries[i].name) == NULL) {
 			cuda_reason_set("the compiler made no code for a "
@@ -112,9 +136,11 @@ module_tables(struct CUmod_st *m)
 
 /* Scan, compile, build the tables and hand the module to the provider. */
 CUresult
-cuda_module_build(struct CUmod_st *m, const cuda_launch_ops *ops, const char *ptx,
-    size_t len, cuda_jit_logs *logs)
+cuda_module_build(struct CUmod_st *m, const cuda_launch_ops *ops,
+    const cuda_module_source *source, cuda_jit_logs *logs)
 {
+	const char *ptx = source->ptx;
+	size_t len = source->ptx_len;
 	cuda_module_image desc;
 	char diag[512];
 	CUresult result;
@@ -132,7 +158,7 @@ cuda_module_build(struct CUmod_st *m, const cuda_launch_ops *ops, const char *pt
 			return (result);
 	}
 	if (ops->needs_code) {
-		result = module_compile(m, ptx, len, logs);
+		result = module_compile(m, source, logs);
 		if (result != CUDA_SUCCESS)
 			return (result);
 	}

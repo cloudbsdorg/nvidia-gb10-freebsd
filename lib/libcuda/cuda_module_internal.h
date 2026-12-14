@@ -79,10 +79,28 @@ void cuda_module_log_write(char *buffer, size_t size, const char *text);
  * is not PTX text (cuda_module_image.c). */
 CUresult cuda_module_image_check(const void *image, size_t *len);
 
+/* What a module image holds, read: the PTX text, and the code the compiler
+ * made of it when the image is a cuda-native cubin (cuda_module_cubin.c).
+ * code_len is 0 for PTX text and for a cubin that holds the PTX alone. */
+typedef struct cuda_module_source {
+	const char *ptx;		/* NUL-terminated, ptx_len bytes */
+	size_t ptx_len;
+	const unsigned char *code;	/* the answer of the compiler, or null */
+	size_t code_len;
+	unsigned code_sm;		/* the architecture of the code */
+	char *owned;			/* the copy of the PTX of a cubin */
+} cuda_module_source;
+
+/* Read the image of a module, PTX text or cuda-native cubin, and refuse
+ * what is neither with the reason set.  The source is released with
+ * cuda_module_source_free (cuda_module_cubin.c). */
+CUresult cuda_module_source_read(const void *image, cuda_module_source *source);
+void cuda_module_source_free(cuda_module_source *source);
+
 /* Build a module: the code of the kernels, the device memory of the globals
  * and the handles of the functions (cuda_module_build.c). */
 CUresult cuda_module_build(struct CUmod_st *module, const cuda_launch_ops *ops,
-    const char *ptx, size_t len, cuda_jit_logs *logs);
+    const cuda_module_source *source, cuda_jit_logs *logs);
 
 /* The parameters of a launch, packed (cuda_module_params.c). */
 CUresult cuda_module_pack_params(const cuda_ptx_entry *entry,
