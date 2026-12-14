@@ -7,6 +7,32 @@
 // so the bitcode and the user's code agree on the data layout by
 // construction; no llvm-as is needed.
 //
-// There is no math in it yet: the __nv_* functions come from the device
-// math library (Track #2433, S4).  Until then a kernel that calls a math
-// function leaves an unresolved __nv_* symbol in its PTX.
+// One translation unit of parts, one directory per domain (design: the
+// cuda-native SDK consult, section 2.4).  Every __nv_* function clang 21's
+// __clang_cuda_libdevice_declares.h declares is defined by one of them (tests/data/libdevice/pending.names lists
+// what is still to come); the
+// same parts are built as host C++ by the ULP suite (tests/libdevice_test.sh).
+// Contraction is off: the double-double code depends on every a*b+c being the
+// rounding the source says.
+#pragma clang fp contract(off)
+#include "prim.h"
+
+#include "int/bits.inc"
+#include "int/simd.inc"
+#include "convert/arith.inc"
+#include "convert/cvt.inc"
+#include "convert/bitcast.inc"
+#include "fp64/dd.inc"
+#include "fp64/tables.inc"
+#include "fp64/exp_log.inc"
+#include "fp64/trig_reduce.inc"
+#include "fp64/trig.inc"
+#include "fp64/hyper.inc"
+#include "fp64/roots.inc"
+#include "fp64/erf.inc"
+#include "fp64/gamma.inc"
+#include "fp64/bessel.inc"
+#include "fp64/basic.inc"
+#include "fp32/basic.inc"
+#include "fp32/float.inc"
+#include "fp32/fast.inc"

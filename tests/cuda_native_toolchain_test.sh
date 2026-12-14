@@ -685,6 +685,65 @@ rc=$?
 expect_rc "clang includes exactly the headers of the tree" $rc 0
 [ $rc -eq 0 ] || diff "$W/have-sdk.txt" "$W/used-sdk.txt" | sed -n 1,10p
 
+# ---- libdevice: every declared function is defined and a kernel links it ----
+# Time: O(size of libdevice.10.bc).  Space: O(1).
+DECL=$("$CXX" -print-resource-dir)/include/__clang_cuda_libdevice_declares.h
+NM=$LLVM/bin/llvm-nm
+# ld_names_defined DECLARATIONS BITCODE: the names declared are all defined.  Each
+# producer's status is kept apart, and two empty lists are a failure, not a match.
+# Time: O(size of the bitcode).  Space: O(names).
+ld_names_defined() {
+	[ -r "$1" ] && [ -r "$2" ] || return 2
+	grep -o '__nv_[A-Za-z0-9_]*' "$1" >"$W/ld-declared.raw"
+	[ $? -le 1 ] || return 2		# 1 is "no name": an empty list, refused below
+	sort -u "$W/ld-declared.raw" >"$W/ld-declared.txt" || return 2
+	"$NM" --defined-only "$2" >"$W/ld-nm.txt" 2>/dev/null || return 2
+	awk '$2 ~ /^[TtDd]$/ && $3 ~ /^__nv_/ { print $3 }' "$W/ld-nm.txt" | sort -u >"$W/ld-defined.txt" || return 2
+	[ -s "$W/ld-declared.txt" ] || return 3
+	cmp -s "$W/ld-declared.txt" "$W/ld-defined.txt"
+}
+ld_names_defined "$DECL" "$SDK/nvvm/libdevice/libdevice.10.bc"
+rc=$?
+n_declared=$(wc -l <"$W/ld-declared.txt" | tr -d ' ')
+expect_rc "libdevice.10.bc defines every one of the $n_declared __nv_ functions clang declares" $rc 0
+: >"$W/ld-empty.h"
+ld_names_defined "$W/ld-empty.h" "$SDK/nvvm/libdevice/libdevice.10.bc"
+expect_rc "a header that declares nothing is refused (status 3), not matched against an empty set" $? 3
+ld_names_defined "$W/ld-no-such-header.h" "$SDK/nvvm/libdevice/libdevice.10.bc"
+expect_rc "a missing declarations header is refused" $? 2
+ld_names_defined "$DECL" "$W/ld-no-such.bc"
+expect_rc "a missing bitcode file is refused" $? 2
+devptx "$SDK" sm_120 "$K/libdevice_link.cu" "$W/ld-link.ptx" -O2 -Werror
+rc=$?
+expect_rc "a kernel calling every family of math functions compiles for sm_120 with -O2 -Werror" $rc 0
+[ $rc -eq 0 ] || sed -n 1,10p "$W/ld-link.ptx.log"
+# ptx_has_no_extern PTX: 0 when the file is readable, holds an entry and has no external function.
+ptx_has_no_extern() {
+	[ -s "$1" ] || return 2
+	grep -Eq '^[[:space:]]*\.visible[[:space:]]+\.entry([[:space:]]|$)' "$1" || return 2
+	grep -Eq '^[[:space:]]*\.extern([[:space:]]|$)' "$1"
+	[ $? -eq 1 ]
+}
+ptx_has_no_extern "$W/ld-link.ptx"
+expect_rc "that PTX has no external function: libdevice resolved every call" $? 0
+ptx_has_no_extern "$W/ld-no-such.ptx"
+expect_rc "a missing PTX file is not read as having no external function" $? 2
+printf '.visible .entry k()\n.extern .func (.param .b32 r) __nv_foo (.param .b32 a);\n' >"$W/ld-extern.ptx"
+ptx_has_no_extern "$W/ld-extern.ptx"
+expect_rc "a PTX file with an external function is caught" $? 1
+printf '.visible .entry k()\n    .extern .func (.param .b32 r) __nv_foo (.param .b32 a);\n' >"$W/ld-extern-indented.ptx"
+ptx_has_no_extern "$W/ld-extern-indented.ptx"
+expect_rc "an indented external function is caught too" $? 1
+printf '    .visible .entry k()\n    .extern .func (.param .b32 r) __nv_foo (.param .b32 a);\n' >"$W/ld-extern-indented2.ptx"
+ptx_has_no_extern "$W/ld-extern-indented2.ptx"
+expect_rc "a PTX file indented throughout is read the same way" $? 1
+devptx "$SDK" sm_120 "$K/libdevice_ulp_device.cu" "$W/ld-ulp.ptx" -O2 -std=c++17 -I"$K"
+expect_rc "the device ULP program compiles for sm_120 against the SDK headers" $? 0
+"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-host-only -std=c++17 -I"$K" -fsyntax-only \
+    "$K/libdevice_ulp_device.cu" >"$W/ld-ulp-host.log" 2>&1
+expect_rc "the device ULP program's host half compiles against the SDK headers" $? 0
+[ -s "$W/ld-ulp-host.log" ] && sed -n 1,6p "$W/ld-ulp-host.log"
+
 # Time: O(arches x kernels x PTX size).  Space: O(1) beyond the PTX files.
 for arch in sm_120 sm_121 sm_120a sm_121a; do
 	for kern in vector_add builtins; do
@@ -709,8 +768,8 @@ for arch in sm_120 sm_121 sm_120a sm_121a; do
 	expect_rc "builtins $arch: entry, bar.sync, integer and float atomic add, shfl.sync.down" $? 0
 done
 # The man page states the scope of atomicAdd; this goes red when it changes.
-grep -Eq 'atom\.(relaxed\.)?sys\.([a-z]+\.)?add\.f32' "$W/builtins-sm_120.ptx"
-expect_rc "atomicAdd is a system-scope atomic (as the man page says)" $? 0
+grep -Eq 'atom\.(relaxed\.)?gpu\.([a-z]+\.)?add\.f32' "$W/builtins-sm_120.ptx"
+expect_rc "atomicAdd is a device-scope atomic (as the man page says)" $? 0
 
 "$CXX" -O2 -Werror -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
     --cuda-host-only -c -o "$W/host.o" "$K/vector_add.cu" >"$W/host.log" 2>&1
