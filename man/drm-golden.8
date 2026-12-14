@@ -118,9 +118,11 @@ The run finished.
 .Cm compare
 found at least one difference.
 .It 2
-Usage error, or no
+Usage error, no
 .Pa /dev/dri
-node answers the bus id.
+node answers the bus id, an identity run failed, or the seat revoke after the
+granted run failed.
+No fixture is written then, and the message names the cause.
 .El
 .Sh EXAMPLES
 Record the NVIDIA card as three identities and keep the fixture:

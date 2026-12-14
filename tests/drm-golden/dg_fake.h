@@ -11,8 +11,10 @@
  *
  *   DRM_GOLDEN_FAKE_SCRIPT  a file of directives, one per line:
  *       open-fail PATH            every open of PATH fails EACCES
- *       open-fail-after N PATH    the open after N good ones fails EACCES
- *                                 (the recording open, after discovery's)
+ *       open-fail-ungranted PATH  an open of PATH by the ungranted identity
+ *                                 fails EACCES (a node it may not open)
+ *       exit-child IDENTITY       the child run of that identity exits 3 at
+ *                                 its first open (a failed identity run)
  *       ioctl-fail HEX            that request code fails EIO
  *       short-read                an event read returns fewer bytes
  *   DRM_GOLDEN_FAKE_SEAT    a file whose contents are "granted" or "revoked"
@@ -33,6 +35,7 @@
 #define FAKE_NODES		4
 #define FAKE_CAPS		8
 #define FAKE_FD_BASE		100
+#define FAKE_EXIT_STATUS	3	/* the status of an exit-child run */
 #define FAKE_SHORT_READ		4	/* bytes a short read returns */
 
 /* The ids of the scripted object graph. */
@@ -76,9 +79,9 @@ struct fake_fd {
 struct fake_state {
 	int		ready;
 	struct fake_fd	fd[FAKE_MAX_FDS];
-	int		open_count[FAKE_NODES];
 	int		open_fail[FAKE_NODES];
-	int		open_fail_after[FAKE_NODES];
+	int		open_fail_ungranted[FAKE_NODES];
+	int		exit_identity;	/* -1, or the identity that exits */
 	int		short_read;
 	int		have_ioctl_fail;
 	unsigned long	ioctl_fail;

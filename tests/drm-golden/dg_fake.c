@@ -86,13 +86,15 @@ read_script(const char *path)
 			i = node_index(line + 10);
 			if (i >= 0)
 				fake.open_fail[i] = 1;
-		} else if (strncmp(line, "open-fail-after ", 16) == 0) {
-			char *end;
-			int n = (int)strtol(line + 16, &end, 10);
-
-			i = node_index(end + 1);
+		} else if (strncmp(line, "open-fail-ungranted ", 20) == 0) {
+			i = node_index(line + 20);
 			if (i >= 0)
-				fake.open_fail_after[i] = n;
+				fake.open_fail_ungranted[i] = 1;
+		} else if (strncmp(line, "exit-child ", 11) == 0) {
+			for (i = 0; i < DG_ID_COUNT; i++)
+				if (strcmp(line + 11,
+				    dg_identity_name((enum dg_identity)i)) == 0)
+					fake.exit_identity = i;
 		} else if (strncmp(line, "ioctl-fail ", 11) == 0) {
 			fake.ioctl_fail = strtoul(line + 11, NULL, 0);
 			fake.have_ioctl_fail = 1;
@@ -126,8 +128,7 @@ fake_init(void)
 		return;
 	memset(&fake, 0, sizeof(fake));
 	fake.ready = 1;
-	for (size_t i = 0; i < FAKE_NODES; i++)
-		fake.open_fail_after[i] = -1;
+	fake.exit_identity = -1;
 	script = getenv("DRM_GOLDEN_FAKE_SCRIPT");
 	if (script != NULL)
 		read_script(script);
@@ -176,16 +177,13 @@ fake_open(const char *path)
 		return (-1);
 	}
 	i = node_index(path);
-	if (fake.open_fail[i]) {
+	if (fake.exit_identity >= 0 && (int)dg_identity_now == fake.exit_identity)
+		exit(FAKE_EXIT_STATUS);
+	if (fake.open_fail[i] ||
+	    (fake.open_fail_ungranted[i] && dg_identity_now == DG_ID_UNGRANTED)) {
 		errno = EACCES;
 		return (-1);
 	}
-	if (fake.open_fail_after[i] >= 0 &&
-	    fake.open_count[i] >= fake.open_fail_after[i]) {
-		errno = EACCES;
-		return (-1);
-	}
-	fake.open_count[i]++;
 	for (slot = 0; slot < FAKE_MAX_FDS; slot++)
 		if (!fake.fd[slot].used)
 			break;

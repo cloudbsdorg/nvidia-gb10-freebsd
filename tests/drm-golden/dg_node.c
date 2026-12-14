@@ -65,3 +65,37 @@ dg_find_nodes(struct dg_ctx *ctx, struct dg_node_ref *out, int max)
 	}
 	return (found);
 }
+
+/* Whether PATH is /dev/dri/cardN or /dev/dri/renderDN, and nothing else. */
+static int
+is_dri_node_path(const char *path)
+{
+	static const char dir[] = "/dev/dri/";
+	const char *base, *digits;
+
+	if (strncmp(path, dir, sizeof(dir) - 1) != 0)
+		return (0);
+	base = path + sizeof(dir) - 1;
+	if (strncmp(base, "card", 4) == 0)
+		digits = base + 4;
+	else if (strncmp(base, "renderD", 7) == 0)
+		digits = base + 7;
+	else
+		return (0);
+	return (*digits != '\0' && strspn(digits, "0123456789") == strlen(digits));
+}
+
+int
+dg_node_from_path(const struct dg_ctx *ctx, const char *path,
+    struct dg_node_ref *out)
+{
+	const char *base = strrchr(path, '/');
+
+	memset(out, 0, sizeof(*out));
+	if (!is_dri_node_path(path) || strlen(path) >= sizeof(out->path))
+		return (-1);
+	snprintf(out->path, sizeof(out->path), "%s", path);
+	snprintf(out->name, sizeof(out->name), "%s",
+	    base != NULL ? base + 1 : path);
+	return (ctx->ops->stat_node(path, out));
+}

@@ -199,7 +199,7 @@ assert seen["root"] == (True, 0, 0), seen
 PY
 
 # (h) a node that cannot be opened is recorded, not fatal.
-printf 'open-fail-after 1 /dev/dri/card1\n' > "$W/script.open"
+printf 'open-fail-ungranted /dev/dri/card1\n' > "$W/script.open"
 record_one "$W/openfail.jsonl" "$W/script.open"
 python3 -I - "$W/openfail.jsonl" <<'PY' && ok "a node that cannot be opened is recorded as unavailable" || bad "open failure"
 import json, sys
@@ -286,7 +286,7 @@ fi
 # writes past the caller's room, strides and the IN_FORMATS layout are exact,
 # the fd table is validated and reset on close, a short read reports only what
 # it wrote.  dg_fake_test.c drives it directly.
-build "$W/fake-unit" dg_fake_test.c dg_fake.c dg_fake_display.c dg_fake_nv.c 2> "$W/cc3.log" \
+build "$W/fake-unit" dg_fake_test.c dg_fake.c dg_fake_display.c dg_fake_nv.c dg_util.c 2> "$W/cc3.log" \
 	&& "$W/fake-unit" > "$W/fake-unit.out" 2>&1 \
 	&& ok "the scripted layer answers as the DRM uAPI defines" \
 	|| { bad "the scripted layer answers as the DRM uAPI defines"; cat "$W/cc3.log" "$W/fake-unit.out" 2> /dev/null | grep -v '^ok'; }
@@ -308,6 +308,156 @@ for l in open(sys.argv[2]):
                 for p in row["probes"]:
                     assert p["rc"] == -1 and p["errno_name"] == "ENOTTY", (row["name"], p)
 PY
+
+# (s) the root child runs as root: with a non-root --user the recorded uids
+# are the user's for the ungranted and granted identities and 0 for root.
+if [ "$(id -u)" -ne 0 ]; then
+	python3 -I - "$W/fresh.jsonl" "$(id -u)" <<'PY' && ok "the root identity is uid 0, the others the user's" || bad "identity uids"
+import json, sys
+want = {"ungranted": int(sys.argv[2]), "granted": int(sys.argv[2]), "root": 0}
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record":
+        i = d["identity"]
+        assert i["uid"] == want[i["name"]], (d["node"]["name"], i["name"], i["uid"])
+PY
+fi
+
+# (t) nodes are found once by the recording process: a node the ungranted
+# identity cannot open is still recorded, with its errno, and the other
+# identities record it normally.
+printf 'open-fail-ungranted /dev/dri/card1\n' > "$W/script.noopen"
+record_one "$W/noopen.jsonl" "$W/script.noopen"
+python3 -I - "$W/noopen.jsonl" <<'PY' && ok "a node an identity cannot open is recorded as open-failed" || bad "node discovered once"
+import json, sys
+seen = {}
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1":
+        seen[d["identity"]["name"]] = d["identity"]
+assert sorted(seen) == ["granted", "root", "ungranted"], sorted(seen)
+u = seen["ungranted"]
+assert u["unavailable"]["reason"] == "open-failed" and u["open"]["errno"] == 13, u["unavailable"]
+assert seen["root"]["unavailable"] is None and seen["granted"]["unavailable"] is None
+PY
+
+# (u) a failed identity run fails the recording: no fixture, a message, status 2.
+printf 'exit-child granted\n' > "$W/script.dies"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.dies" \
+	"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+	--user "$(id -un)" --seat-tool "$W/seat-tool.sh" --jsonl > "$W/dies.out" 2> "$W/dies.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/dies.out" ] && grep -q 'identity run failed: granted' "$W/dies.err"; then
+	ok "a failed identity run fails the recording"
+else
+	bad "a failed identity run fails the recording (rc=$rc)"
+fi
+
+# (v) a failed revoke fails the recording.
+cat > "$W/seat-tool-norevoke.sh" <<'SEAT'
+#!/bin/sh
+if [ "$1" = grant ]; then printf granted > "$DRM_GOLDEN_FAKE_SEAT"; exit 0; fi
+exit 1
+SEAT
+chmod +x "$W/seat-tool-norevoke.sh"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
+	--pci-busid 0000:01:00.0 --modeset 1 --user "$(id -un)" \
+	--seat-tool "$W/seat-tool-norevoke.sh" --jsonl > "$W/norevoke.out" 2> "$W/norevoke.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/norevoke.out" ] && grep -q 'seat revoke failed' "$W/norevoke.err"; then
+	ok "a failed seat revoke fails the recording"
+else
+	bad "a failed seat revoke fails the recording (rc=$rc)"
+fi
+
+# (w) the hidden --identity and --uid are refused when the caller is not the
+# identity they name: a non-root user cannot forge a root or other-uid run.
+if [ "$(id -u)" -ne 0 ]; then
+	rc=0
+	"$W/drm-golden" record --pci-busid 0000:01:00.0 --identity root --uid 0 > "$W/forge1.out" 2> "$W/forge1.err" || rc=$?
+	rc2=0
+	"$W/drm-golden" record --pci-busid 0000:01:00.0 --identity ungranted --uid 0 > "$W/forge2.out" 2> "$W/forge2.err" || rc2=$?
+	if [ "$rc" -eq 2 ] && [ "$rc2" -eq 2 ] && [ ! -s "$W/forge1.out" ] \
+	    && [ ! -s "$W/forge2.out" ] && grep -q 'refused' "$W/forge1.err"; then
+		ok "a forged --identity run is refused"
+	else
+		bad "a forged --identity run is refused (rc=$rc/$rc2)"
+	fi
+fi
+
+# (x) a failed identity run of any identity fails the recording and still
+# revokes the grant: only the identity named is dead, never the recorder.
+for dead in ungranted root granted; do
+	printf 'exit-child %s\n' "$dead" > "$W/script.dead"
+	printf granted > "$W/seat.state"
+	rc=0
+	env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.dead" \
+		"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+		--user "$(id -un)" --seat-tool "$W/seat-tool.sh" --jsonl > "$W/dead.out" 2> "$W/dead.err" || rc=$?
+	if [ "$rc" -eq 2 ] && [ ! -s "$W/dead.out" ] \
+	    && grep -q "identity run failed: $dead" "$W/dead.err"; then
+		ok "a failed $dead run fails the recording"
+	else
+		bad "a failed $dead run fails the recording (rc=$rc)"
+	fi
+done
+[ "$(cat "$W/seat.state")" = revoked ] \
+	&& ok "the grant is revoked after a failed granted run" \
+	|| bad "the grant is revoked after a failed granted run"
+
+# (y) a seat tool that half applies a grant and fails is revoked, and the
+# granted identity is honestly unavailable.
+cat > "$W/seat-tool-halfgrant.sh" <<'SEAT'
+#!/bin/sh
+if [ "$1" = grant ]; then printf granted > "$DRM_GOLDEN_FAKE_SEAT"; exit 1; fi
+printf revoked > "$DRM_GOLDEN_FAKE_SEAT"
+SEAT
+chmod +x "$W/seat-tool-halfgrant.sh"
+printf revoked > "$W/seat.state"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
+	--pci-busid 0000:01:00.0 --modeset 1 --user "$(id -un)" \
+	--seat-tool "$W/seat-tool-halfgrant.sh" --jsonl > "$W/half.out" 2> "$W/half.err" || rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cat "$W/seat.state")" = revoked ] \
+    && grep -q '"reason":"seat-grant-failed"' "$W/half.out"; then
+	ok "a failed seat grant is revoked and recorded as unavailable"
+else
+	bad "a failed seat grant is revoked and recorded as unavailable (rc=$rc)"
+fi
+
+# (z) the hidden child options: the permission check lets the user's own
+# identity through to the node check, which refuses a path that is not a
+# /dev/dri card or render node; too many nodes and a missing --node are usage
+# errors.
+if [ "$(id -u)" -ne 0 ]; then
+	ok_all=1
+	for node in /etc/passwd /dev/dri/../null /dev/dri/card1/x; do
+		rc=0
+		"$W/drm-golden" record --pci-busid 0000:01:00.0 --identity ungranted \
+			--uid "$(id -u)" --node "$node" > "$W/node.out" 2> "$W/node.err" || rc=$?
+		{ [ "$rc" -eq 2 ] && [ ! -s "$W/node.out" ] \
+		    && grep -q 'is not a DRM node' "$W/node.err" \
+		    && ! grep -q 'refused' "$W/node.err"; } || ok_all=0
+	done
+	[ "$ok_all" -eq 1 ] && ok "a --node that is not a DRM node is refused after the permission check" \
+		|| bad "a --node that is not a DRM node is refused"
+	rc=0
+	"$W/drm-golden" record --pci-busid 0000:01:00.0 --identity ungranted \
+		--uid "$(id -u)" > /dev/null 2> "$W/nonode.err" || rc=$?
+	{ [ "$rc" -eq 2 ] && grep -q -- '--identity needs --node' "$W/nonode.err"; } \
+		&& ok "an --identity run without --node is a usage error" \
+		|| bad "an --identity run without --node is a usage error"
+fi
+set -- --node /dev/dri/card0 --node /dev/dri/card1 --node /dev/dri/card2 --node /dev/dri/card3 \
+	--node /dev/dri/card4 --node /dev/dri/card5 --node /dev/dri/card6 --node /dev/dri/card7 \
+	--node /dev/dri/card8 --node /dev/dri/card9 --node /dev/dri/card10 --node /dev/dri/card11 \
+	--node /dev/dri/card12 --node /dev/dri/card13 --node /dev/dri/card14 --node /dev/dri/card15 \
+	--node /dev/dri/card16
+rc=0
+"$W/drm-golden" record --pci-busid 0000:01:00.0 "$@" > /dev/null 2> "$W/many.err" || rc=$?
+{ [ "$rc" -eq 2 ] && grep -q 'too many --node' "$W/many.err"; } \
+	&& ok "more --node options than a recording holds is a usage error" \
+	|| bad "more --node options than a recording holds is a usage error"
 
 # (o) the man page lints clean.
 if command -v mandoc > /dev/null 2>&1; then

@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 const struct dg_ops *dg_ops_now;
-enum dg_identity dg_identity_now;
+enum dg_identity dg_identity_now = DG_ID_COUNT;	/* none: not a child run */
 int dg_modeset_override = -1;
 
 #define EXIT_OK		0
@@ -48,8 +48,8 @@ static const char usage_text[] =
     "compare  compare two fixtures.  Exit 0 when they are equal, 1 when any\n"
     "         value differs; each difference prints its JSON path.\n"
     "\n"
-    "Exit: 0 done, 1 compare found a difference, 2 usage or a setup problem,\n"
-    "      3 a child run found no node for the bus id.\n"
+    "Exit: 0 done, 1 compare found a difference, 2 usage, a setup problem, a\n"
+    "      failed identity run or a failed seat revoke (no fixture is written).\n"
     "\n"
     "The schema is drm-golden-1 (schema/drm-golden-1.schema.json).\n";
 
@@ -140,6 +140,8 @@ struct record_opts {
 	int		fake;
 	int		modeset;
 	int		uid;
+	const char	*nodes[DG_MAX_NODES];
+	int		nnodes;
 };
 
 /* An option that takes a value: its value, or NULL when ARGV[*I] is not it. */
@@ -149,6 +151,16 @@ option_value(int argc, char **argv, int *i, const char *name)
 	if (strcmp(argv[*i], name) != 0 || *i + 1 >= argc)
 		return (NULL);
 	return (argv[++*i]);
+}
+
+/* One --node PATH; -2 when there are more than a recording can hold. */
+static int
+add_node_option(struct record_opts *o, const char *path)
+{
+	if (o->nnodes >= DG_MAX_NODES)
+		return (-2);
+	o->nodes[o->nnodes++] = path;
+	return (0);
 }
 
 /* Parse one option at ARGV[*I]; 0, or -1 when it is not an option. */
@@ -175,8 +187,45 @@ parse_record_option(int argc, char **argv, int *i, struct record_opts *o)
 		o->identity = v;
 	else if ((v = option_value(argc, argv, i, "--uid")) != NULL)
 		o->uid = atoi(v);
+	else if ((v = option_value(argc, argv, i, "--node")) != NULL)
+		return (add_node_option(o, v));
 	else
 		return (-1);
+	return (0);
+}
+
+/*
+ * The hidden --identity run is the recorder's own child.  A caller must not be
+ * able to label a recording with a user it is not, so the real tool accepts the
+ * identity only when the effective user is the one the label names: root for
+ * "root", the given uid for the others.  Whether "granted" has a seat grant is
+ * not known here; the recorder that assembles a fixture is the only trusted
+ * source of that label.
+ */
+static int
+identity_permitted(const struct record_opts *o, enum dg_identity id)
+{
+	if (dg_ops_now->fake)
+		return (1);
+	if (id == DG_ID_ROOT)
+		return (geteuid() == 0 && (o->uid < 0 || o->uid == 0));
+	return (o->uid >= 0 && geteuid() == (uid_t)o->uid);
+}
+
+/* Hand the nodes the parent found to the child's context; 0, or -1. */
+static int
+load_nodes(struct dg_ctx *ctx, const struct record_opts *o)
+{
+	int i;
+
+	for (i = 0; i < o->nnodes; i++) {
+		if (dg_node_from_path(ctx, o->nodes[i], &ctx->nodes[i]) != 0) {
+			fprintf(stderr, "drm-golden: %s is not a DRM node\n",
+			    o->nodes[i]);
+			return (-1);
+		}
+	}
+	ctx->nnodes = o->nnodes;
 	return (0);
 }
 
@@ -192,11 +241,21 @@ run_identity(struct dg_ctx *ctx, const struct record_opts *o)
 		    o->identity);
 		return (EXIT_USAGE);
 	}
+	if (!identity_permitted(o, ctx->identity)) {
+		fprintf(stderr, "drm-golden: --identity %s is refused: it is "
+		    "the recorder's own child run and effective uid %u does "
+		    "not match\n", o->identity, (unsigned)geteuid());
+		return (EXIT_USAGE);
+	}
+	if (o->nnodes == 0) {
+		fprintf(stderr, "drm-golden: --identity needs --node\n");
+		return (EXIT_USAGE);
+	}
+	if (load_nodes(ctx, o) != 0)
+		return (EXIT_USAGE);
 	dg_identity_now = ctx->identity;
-	if (o->uid >= 0)
-		uid = (unsigned)o->uid;
-	else
-		uid = ctx->identity == DG_ID_ROOT ? 0u : (unsigned)getuid();
+	uid = dg_identity_uid(ctx->identity,
+	    o->uid >= 0 ? (unsigned)o->uid : (unsigned)getuid());
 	doc = dg_record_child(ctx, uid, ctx->identity != DG_ID_UNGRANTED,
 	    o->jsonl);
 	djv_write(doc, stdout, 0);
@@ -208,16 +267,21 @@ run_identity(struct dg_ctx *ctx, const struct record_opts *o)
 static int
 cmd_record(int argc, char **argv)
 {
-	struct record_opts o = { NULL, NULL, NULL, NULL, 0, 0, -1, -1 };
+	struct record_opts o;
 	char busid[DG_MAX_NAME];
-	int i, status;
+	int i, rc, status;
 	struct dg_ctx ctx;
 	struct djv *doc;
 
+	memset(&o, 0, sizeof(o));
+	o.modeset = -1;
+	o.uid = -1;
 	for (i = 2; i < argc; i++) {
-		if (parse_record_option(argc, argv, &i, &o) != 0) {
-			fprintf(stderr, "drm-golden: unknown option %s\n",
-			    argv[i]);
+		rc = parse_record_option(argc, argv, &i, &o);
+		if (rc != 0) {
+			fprintf(stderr, rc == -2 ?
+			    "drm-golden: too many --node options\n" :
+			    "drm-golden: unknown option %s\n", argv[i]);
 			return (EXIT_USAGE);
 		}
 	}
@@ -248,8 +312,7 @@ cmd_record(int argc, char **argv)
 
 	doc = dg_record_document(&ctx, o.user, o.seat_tool, o.jsonl, &status);
 	if (doc == NULL || status != 0) {
-		fprintf(stderr, "drm-golden: no /dev/dri node answers bus id "
-		    "%s\n", busid);
+		fprintf(stderr, "drm-golden: %s\n", ctx.failure);
 		if (doc != NULL)
 			djv_free(doc);
 		return (EXIT_USAGE);

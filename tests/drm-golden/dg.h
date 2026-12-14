@@ -42,6 +42,7 @@
 #define DG_DUMB_SIZES		4
 #define DG_MAX_EVENTS		4
 #define DG_MAX_CHILDREN		3
+#define DG_MAX_MESSAGE		160
 
 /* The three identities of a phase-0 run. */
 enum dg_identity {
@@ -76,6 +77,13 @@ struct dg_ctx {
 	const char		*busid;		/* normalised dddd:bb:ss.f */
 	enum dg_identity	identity;
 	int			modeset;	/* hw.nvidiadrm.modeset, or --modeset */
+	/* The nodes of the bus id, found once by the recording process and
+	 * handed to every identity run, so a node an identity cannot open is
+	 * recorded as open-failed and not lost. */
+	struct dg_node_ref	nodes[DG_MAX_NODES];
+	int			nnodes;
+	/* Why a recording failed, for the message; empty when it did not. */
+	char			failure[DG_MAX_MESSAGE];
 };
 
 /* The blobs one recording reads; each is fetched once and shared. */
@@ -157,6 +165,11 @@ extern const char *dg_prog;
  * -1 when /dev/dri cannot be read. */
 int dg_find_nodes(struct dg_ctx *ctx, struct dg_node_ref *out, int max);
 
+/* The node ref of one known path (name from the path, owner/group/mode from
+ * the host); 0, or -1 when the path is not a /dev/dri node. */
+int dg_node_from_path(const struct dg_ctx *ctx, const char *path,
+    struct dg_node_ref *out);
+
 /* ---- recording (dg_record.c and its concern files) -------------------- */
 
 struct djv *dg_record_identity(struct dg_ctx *ctx,
@@ -178,6 +191,7 @@ struct djv *dg_record_flip(int fd, struct dg_graph_ids *ids);
 
 struct djv *dg_record_child(struct dg_ctx *ctx, unsigned uid, int granted,
     int jsonl);
+unsigned dg_identity_uid(enum dg_identity id, unsigned user_uid);
 struct djv *dg_record_document(struct dg_ctx *ctx, const char *user,
     const char *seat_tool, int jsonl, int *status);
 void dg_document_to_jsonl(const struct djv *document, FILE *out);

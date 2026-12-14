@@ -24,6 +24,9 @@
 
 const char *dg_prog;
 
+#define DG_NUM_BUF	16
+#define DG_ARGV_MAX	(12 + 2 * DG_MAX_NODES)
+
 static struct djv *
 tool_version(void)
 {
@@ -50,128 +53,171 @@ document_new(struct dg_ctx *ctx)
 	return (doc);
 }
 
+/* A node entry of the document: its host facts and an empty identity list. */
+static struct djv *
+node_json(const struct dg_node_ref *ref)
+{
+	struct djv *node = djv_obj();
+
+	djv_put_str(node, "name", ref->name);
+	djv_put_str(node, "path", ref->path);
+	djv_put_uint(node, "owner", ref->uid);
+	djv_put_uint(node, "group", ref->gid);
+	djv_put_uint(node, "mode", ref->mode);
+	djv_put_arr(node, "identities");
+	return (node);
+}
+
 struct djv *
 dg_record_child(struct dg_ctx *ctx, unsigned uid, int granted, int jsonl)
 {
-	struct dg_node_ref nodes[DG_MAX_NODES];
 	struct djv *doc = document_new(ctx);
 	struct djv *node_array = djv_get(doc, "nodes");
-	int n, i;
+	int i;
 
 	(void)jsonl;	/* the child always prints one document */
-	n = dg_find_nodes(ctx, nodes, DG_MAX_NODES);
-	if (n < 0)
-		n = 0;
-	for (i = 0; i < n; i++) {
-		struct djv *node = djv_obj();
-		struct djv *ids = djv_put_arr(node, "identities");
+	for (i = 0; i < ctx->nnodes; i++) {
+		struct djv *node = node_json(&ctx->nodes[i]);
 
-		djv_put_str(node, "name", nodes[i].name);
-		djv_put_str(node, "path", nodes[i].path);
-		djv_put_uint(node, "owner", nodes[i].uid);
-		djv_put_uint(node, "group", nodes[i].gid);
-		djv_put_uint(node, "mode", nodes[i].mode);
-		djv_push(ids, dg_record_identity(ctx, &nodes[i], uid, granted));
+		djv_push(djv_get(node, "identities"),
+		    dg_record_identity(ctx, &ctx->nodes[i], uid, granted));
 		djv_push(node_array, node);
 	}
 	return (doc);
 }
 
-/* Run one identity as a child and parse the document it prints. */
-static struct djv *
-run_child(struct dg_ctx *ctx, enum dg_identity id, unsigned uid,
-    const char *user, int fake, int *status)
+/* The uid an identity runs as: root is root, the others are the user. */
+unsigned
+dg_identity_uid(enum dg_identity id, unsigned user_uid)
 {
-	const char *argv[14];
-	char *cmd = NULL;
-	char numbuf[16], uidbuf[16];
+	return (id == DG_ID_ROOT ? 0 : user_uid);
+}
+
+/* The command line of one identity run; returns the argument count. */
+static int
+child_argv(const struct dg_ctx *ctx, enum dg_identity id, unsigned uid,
+    int fake, const char **argv, char *numbuf, char *uidbuf)
+{
+	int n = 0, i;
+
+	snprintf(numbuf, DG_NUM_BUF, "%d", ctx->modeset);
+	snprintf(uidbuf, DG_NUM_BUF, "%u", uid);
+	argv[n++] = dg_prog;
+	argv[n++] = "record";
+	argv[n++] = "--pci-busid";
+	argv[n++] = ctx->busid;
+	argv[n++] = "--identity";
+	argv[n++] = dg_identity_name(id);
+	argv[n++] = "--modeset";
+	argv[n++] = numbuf;
+	argv[n++] = "--uid";
+	argv[n++] = uidbuf;
+	for (i = 0; i < ctx->nnodes; i++) {
+		argv[n++] = "--node";
+		argv[n++] = ctx->nodes[i].path;
+	}
+	if (fake)
+		argv[n++] = "--fake";
+	argv[n] = NULL;
+	return (n);
+}
+
+/* The su(1) command line that runs ARGV as another user, as the seat harness
+ * does; NULL when out of memory. */
+static char *
+su_command(const char **argv, int nargs)
+{
+	size_t len = 2;
+	char *cmd;
+	int k;
+
+	for (k = 0; k < nargs; k++)
+		len += strlen(argv[k]) + 4;
+	cmd = malloc(len);
+	if (cmd == NULL)
+		return (NULL);
+	cmd[0] = '\0';
+	for (k = 0; k < nargs; k++) {
+		strcat(cmd, "'");
+		strcat(cmd, argv[k]);
+		strcat(cmd, "' ");
+	}
+	return (cmd);
+}
+
+/* In the forked child: become the identity's process, never returns. */
+static void
+exec_child(const char **argv, int nargs, int use_su, const char *user)
+{
+	char *cmd;
+
+	if (use_su) {
+		cmd = su_command(argv, nargs);
+		if (cmd == NULL)
+			_exit(2);
+		execlp("su", "su", user, "-c", cmd, (char *)NULL);
+		_exit(2);
+	}
+	execv(dg_prog, (char *const *)argv);
+	_exit(2);
+}
+
+/* Read the one document the child printed and wait for it; NULL on failure. */
+static struct djv *
+read_child(int fd, pid_t pid)
+{
 	struct djv **values = NULL;
 	struct djv *doc = NULL;
 	char err[128];
-	int pipefd[2], child_status, nargs = 0;
-	long parsed;
+	int child_status;
+	long parsed = -1;
+	FILE *in = fdopen(fd, "r");
+
+	if (in != NULL) {
+		parsed = djv_parse_file(in, &values, err, sizeof(err));
+		fclose(in);
+	} else
+		close(fd);
+	waitpid(pid, &child_status, 0);
+	if (in != NULL && WIFEXITED(child_status) &&
+	    WEXITSTATUS(child_status) == 0 && parsed == 1) {
+		doc = values[0];
+		free(values);
+		return (doc);
+	}
+	if (parsed > 0)
+		djv_free_list(values, (size_t)parsed);
+	return (NULL);
+}
+
+/* Run one identity as a child and parse the document it prints. */
+static struct djv *
+run_child(const struct dg_ctx *ctx, enum dg_identity id, unsigned uid,
+    const char *user, int fake)
+{
+	const char *argv[DG_ARGV_MAX];
+	char numbuf[DG_NUM_BUF], uidbuf[DG_NUM_BUF];
+	int pipefd[2], nargs;
 	pid_t pid;
 
-	snprintf(numbuf, sizeof(numbuf), "%d", ctx->modeset);
-	snprintf(uidbuf, sizeof(uidbuf), "%u", uid);
-	argv[nargs++] = dg_prog;
-	argv[nargs++] = "record";
-	argv[nargs++] = "--pci-busid";
-	argv[nargs++] = ctx->busid;
-	argv[nargs++] = "--identity";
-	argv[nargs++] = dg_identity_name(id);
-	argv[nargs++] = "--modeset";
-	argv[nargs++] = numbuf;
-	argv[nargs++] = "--uid";
-	argv[nargs++] = uidbuf;
-	if (fake)
-		argv[nargs++] = "--fake";
-	argv[nargs] = NULL;
-
-	if (pipe(pipefd) != 0) {
-		*status = 2;
+	nargs = child_argv(ctx, id, uid, fake, argv, numbuf, uidbuf);
+	if (pipe(pipefd) != 0)
 		return (NULL);
-	}
 	pid = fork();
 	if (pid < 0) {
 		close(pipefd[0]);
 		close(pipefd[1]);
-		*status = 2;
 		return (NULL);
 	}
 	if (pid == 0) {
 		dup2(pipefd[1], STDOUT_FILENO);
 		close(pipefd[0]);
 		close(pipefd[1]);
-		if (!fake && id != DG_ID_ROOT && user != NULL) {
-			/* su(1) switches identity, as the seat harness does. */
-			size_t len = 2;
-			int k;
-
-			for (k = 0; k < nargs; k++)
-				len += strlen(argv[k]) + 4;
-			cmd = malloc(len);
-			if (cmd == NULL)
-				_exit(2);
-			cmd[0] = '\0';
-			for (k = 0; k < nargs; k++) {
-				strcat(cmd, "'");
-				strcat(cmd, argv[k]);
-				strcat(cmd, "' ");
-			}
-			execlp("su", "su", user, "-c", cmd, (char *)NULL);
-			_exit(2);
-		}
-		execv(dg_prog, (char *const *)argv);
-		_exit(2);
+		exec_child(argv, nargs, !fake && id != DG_ID_ROOT &&
+		    user != NULL, user);
 	}
 	close(pipefd[1]);
-	{
-		FILE *in = fdopen(pipefd[0], "r");
-
-		if (in == NULL) {
-			close(pipefd[0]);
-			waitpid(pid, &child_status, 0);
-			*status = 2;
-			return (NULL);
-		}
-		parsed = djv_parse_file(in, &values, err, sizeof(err));
-		fclose(in);
-	}
-	waitpid(pid, &child_status, 0);
-	if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0 ||
-	    parsed != 1) {
-		*status = 2;
-		free(cmd);
-		if (parsed > 0)
-			djv_free_list(values, (size_t)parsed);
-		return (NULL);
-	}
-	doc = values[0];
-	free(values);
-	free(cmd);
-	*status = 0;
-	return (doc);
+	return (read_child(pipefd[0], pid));
 }
 
 static int
@@ -288,71 +334,126 @@ add_unavailable_to_nodes(struct djv *dst, enum dg_identity id, unsigned uid,
 	}
 }
 
+static void
+fail(struct dg_ctx *ctx, const char *what, const char *arg)
+{
+	snprintf(ctx->failure, sizeof(ctx->failure), "%s%s%s", what,
+	    arg != NULL ? " " : "", arg != NULL ? arg : "");
+}
+
+/* The identities this run records: the three with --user, else the caller's. */
+static int
+plan_identities(int with_user, enum dg_identity *plan)
+{
+	if (with_user) {
+		plan[0] = DG_ID_UNGRANTED;
+		plan[1] = DG_ID_GRANTED;
+		plan[2] = DG_ID_ROOT;
+		return (3);
+	}
+	plan[0] = getuid() == 0 ? DG_ID_ROOT : DG_ID_UNGRANTED;
+	return (1);
+}
+
+/* The uid of USER, which only root can switch to; -1 when it cannot be. */
+static int
+resolve_user(const struct dg_ctx *ctx, const char *user, unsigned *uid)
+{
+	struct passwd *pw;
+
+	if (!ctx->ops->fake && getuid() != 0)
+		return (-1);
+	pw = getpwnam(user);
+	if (pw == NULL)
+		return (-1);
+	*uid = (unsigned)pw->pw_uid;
+	return (0);
+}
+
+/* The document's node entries, from the nodes found once. */
+static void
+add_nodes(struct djv *dst, const struct dg_ctx *ctx)
+{
+	struct djv *nodes = djv_get(dst, "nodes");
+	int i;
+
+	for (i = 0; i < ctx->nnodes; i++)
+		djv_push(nodes, node_json(&ctx->nodes[i]));
+}
+
+/*
+ * One identity: its seat grant, its run, its merge and its revoke.  0 when it
+ * was recorded (or honestly unavailable: no seat tool), -1 with the failure
+ * set when the run or the revoke failed.
+ */
+static int
+record_identity_run(struct dg_ctx *ctx, struct djv *dst, enum dg_identity id,
+    unsigned user_uid, const char *user, const char *seat_tool)
+{
+	unsigned run_uid = dg_identity_uid(id, user_uid);
+	struct djv *child;
+	int rc = 0;
+
+	ctx->identity = id;
+	if (id == DG_ID_GRANTED && run_seat(seat_tool, "grant", user_uid) != 0) {
+		add_unavailable_to_nodes(dst, id, run_uid, seat_tool == NULL ?
+		    "no-seat-tool" : "seat-grant-failed");
+		/* A tool that half applied the grant must not leave it. */
+		if (seat_tool != NULL &&
+		    run_seat(seat_tool, "revoke", user_uid) != 0) {
+			fail(ctx, "the seat revoke failed after a failed grant",
+			    NULL);
+			return (-1);
+		}
+		return (0);
+	}
+	child = run_child(ctx, id, run_uid, user, ctx->ops->fake);
+	if (child == NULL) {
+		fail(ctx, "the identity run failed:", dg_identity_name(id));
+		rc = -1;
+	} else {
+		merge_child(dst, child);
+		djv_free(child);
+	}
+	if (id == DG_ID_GRANTED &&
+	    run_seat(seat_tool, "revoke", user_uid) != 0) {
+		if (rc == 0)
+			fail(ctx, "the seat revoke failed after the granted run",
+			    NULL);
+		rc = -1;
+	}
+	return (rc);
+}
+
 struct djv *
 dg_record_document(struct dg_ctx *ctx, const char *user, const char *seat_tool,
     int jsonl, int *status)
 {
 	struct djv *dst = document_new(ctx);
-	struct djv *child;
 	enum dg_identity plan[DG_MAX_CHILDREN];
-	unsigned uid;
-	int nplan = 0, i;
-	struct passwd *pw = NULL;
+	unsigned uid = (unsigned)getuid();
+	int nplan, i;
 
-	*status = 0;
-	uid = (unsigned)getuid();
-	if (user != NULL) {
-		if (!ctx->ops->fake && getuid() != 0) {
-			*status = 2;
-			return (NULL);
-		}
-		pw = getpwnam(user);
-		if (pw == NULL) {
-			*status = 2;
-			return (NULL);
-		}
-		uid = (unsigned)pw->pw_uid;
-		plan[nplan++] = DG_ID_UNGRANTED;
-		plan[nplan++] = DG_ID_GRANTED;
-		plan[nplan++] = DG_ID_ROOT;
-	} else {
-		plan[nplan++] = getuid() == 0 ? DG_ID_ROOT : DG_ID_UNGRANTED;
-	}
-
-	for (i = 0; i < nplan; i++) {
-		enum dg_identity id = plan[i];
-		int child_status = 0;
-
-		ctx->identity = id;
-		if (id == DG_ID_GRANTED) {
-			if (run_seat(seat_tool, "grant", uid) != 0) {
-				add_unavailable_to_nodes(dst, id, uid,
-				    seat_tool == NULL ? "no-seat-tool" :
-				    "seat-grant-failed");
-				continue;
-			}
-		}
-		child = run_child(ctx, id, uid, user, ctx->ops->fake,
-		    &child_status);
-		if (child == NULL) {
-			add_unavailable_to_nodes(dst, id, uid,
-			    "child-failed");
-			if (id == DG_ID_GRANTED)
-				(void)run_seat(seat_tool, "revoke", uid);
-			continue;
-		}
-		merge_child(dst, child);
-		djv_free(child);
-		if (id == DG_ID_GRANTED)
-			(void)run_seat(seat_tool, "revoke", uid);
-	}
-	{
-		struct djv *nodes = djv_get(dst, "nodes");
-
-		if (nodes == NULL || nodes->u.arr.n == 0)
-			*status = 2;
-	}
 	(void)jsonl;
+	*status = 2;
+	if (user != NULL && resolve_user(ctx, user, &uid) != 0) {
+		fail(ctx, "cannot switch to user", user);
+		djv_free(dst);
+		return (NULL);
+	}
+	ctx->nnodes = dg_find_nodes(ctx, ctx->nodes, DG_MAX_NODES);
+	if (ctx->nnodes <= 0) {
+		ctx->nnodes = 0;
+		fail(ctx, "no /dev/dri node answers bus id", ctx->busid);
+		return (dst);
+	}
+	add_nodes(dst, ctx);
+	nplan = plan_identities(user != NULL, plan);
+	for (i = 0; i < nplan; i++)
+		if (record_identity_run(ctx, dst, plan[i], uid, user,
+		    seat_tool) != 0)
+			return (dst);
+	*status = 0;
 	return (dst);
 }
 
