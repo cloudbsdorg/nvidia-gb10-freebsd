@@ -1,0 +1,323 @@
+#!/bin/sh
+#
+# PROVIDE: drm_golden_testboot
+# REQUIRE: LOGIN kld
+# KEYWORD: nojail
+#
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# One-shot test-boot recorder for the arm64 golden of today's nvidia-drm
+# (Track #2381, phase 0; man drm-golden(8)).  `testbootctl arm --rc-script`
+# installs it into a test boot environment; it runs once, after LOGIN, and
+#
+#   1. loads nvidia, nvidia-modeset and nvidia-drm (today's LinuxKPI build, the
+#      one the native module must replace) from the staging directory, one
+#      module at a time, each behind a "running" row;
+#   2. finds every NVIDIA display card by its PCI bus id (pciconf, vendor 10de,
+#      class 03: never by node number) and the driver major (hw.nvidia.version_major);
+#   3. builds drm-golden and the seat tool (the display-write probe: grant and
+#      revoke, as tests/seat-drm-host/run.sh builds it) with the base cc;
+#   4. runs `drm-golden record --jsonl` for the three identities (ungranted
+#      video user, granted, root) on each card;
+#   5. writes <fixroot>/<host>/<driver major>/golden.jsonl (one card) or
+#      golden-<bus id>.jsonl (several cards) into the repository, and keeps
+#      kldstat -v, the sysctls under hw.nvidiadrm and hw.nvidiamodeset, the node
+#      permissions and dmesg beside results.jsonl under <logroot>/drm-golden-<UTC stamp>/;
+#   6. returns to the normal boot environment with testboot-return.
+#
+# results.jsonl has one object per row, {"row","result","detail"}: pass, fail,
+# info, skip or running (drm-golden-results-1.schema.json).  A "running" row is
+# written, and the disk synced, before each step that can panic or hang the
+# machine, so the last row of a run that died names the step.  A final "done"
+# row ends the run; summarize.sh treats a missing "done" or a trailing "running"
+# as a failure.  The return to the normal boot environment is the last step and
+# never waits for a person (a held return is reported, never overruled).
+#
+# The kit never reboots by itself and never calls shutdown: testboot-return does,
+# and it refuses to leave the host on a test boot environment (Track #2398).
+# The dead-man revert of the test boot is the one testbootctl arm checks for.
+#
+# Overrides (rc.conf, or the environment for a dry run): drm_golden_testboot_user
+# (the video-group user without a grant, default mlapointe), _moddir (the staging
+# directory, nvidia/nvidia.ko, nvidia-modeset/nvidia-modeset.ko and
+# nvidia-drm/nvidia-drm.ko under it), _repo (the checkout with tests/drm-golden
+# and tests/fixtures), _work (the GB10_WORK tree run.sh reads the NVIDIA sources
+# from), _logroot, _fixroot, _normal_be, _timeout (seconds for one card's
+# recording), _harness (a dry run: see tests/drm_golden_testboot_test.sh; refused
+# at a real boot).
+
+. /etc/rc.subr
+
+name=drm_golden_testboot
+rcvar=drm_golden_testboot_enable
+start_cmd=drm_golden_testboot_start
+stop_cmd=:
+
+: "${drm_golden_testboot_user:=mlapointe}"
+: "${drm_golden_testboot_repo:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd}"
+: "${drm_golden_testboot_work:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd/work}"
+: "${drm_golden_testboot_moddir:=/home/mlapointe/work/gb10/testboot-drm-golden/mods}"
+: "${drm_golden_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
+: "${drm_golden_testboot_fixroot:=$drm_golden_testboot_repo/tests/fixtures}"
+: "${drm_golden_testboot_normal_be:=cloudbsd-base}"
+: "${drm_golden_testboot_timeout:=600}"	# seconds for one card's recording, then -k grace
+: "${drm_golden_testboot_harness:=}"	# a directory: the dry run, no module, no device, no reboot
+: "${drm_golden_testboot_version:=/usr/local/etc/drm_golden_testboot.version}"
+
+NVIDIA_VENDOR=0x10de
+PCI_CLASS_DISPLAY=0x03
+KILL_GRACE=5
+KMODS="nvidia nvidia-modeset nvidia-drm"
+SYSCTL_TREES="hw.nvidiadrm hw.nvidiamodeset"
+SYSCTL_MAJOR=hw.nvidia.version_major
+
+H=$drm_golden_testboot_harness
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+OUT=$drm_golden_testboot_logroot/drm-golden-$STAMP
+LOG=${drm_golden_testboot_log:-/var/log/drm-golden-testboot.log}
+REPO=$drm_golden_testboot_repo
+DGSRC=$REPO/tests/drm-golden
+RETURN=${drm_golden_testboot_return:-$REPO/tests/native-tools-testboot/testboot-return}
+
+row()	# row <name> <pass|fail|info|skip|running> <detail>
+{
+	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
+	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
+	echo "== row $1: $2: $3"
+}
+
+running()	# running <name> <detail>: written and synced before a step that can panic or hang
+{
+	row "$1" running "$2"
+	sync
+}
+
+# The real host or the dry run's canned answers.
+pci_list()
+{
+	if [ -n "$H" ]; then cat "$H/pciconf.txt"; else pciconf -l; fi
+}
+
+sysctl_get()
+{
+	if [ -n "$H" ]; then cat "$H/sysctl/$1" 2> /dev/null; else sysctl -n "$1" 2> /dev/null; fi
+}
+
+be_now()
+{
+	if [ -n "$H" ]; then echo harness-be; else bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'; fi
+}
+
+# busids: every NVIDIA display device as dddd:bb:ss.f, one per line.
+busids()
+{
+	pci_list | awk -v v="vendor=$NVIDIA_VENDOR" -v c="class=$PCI_CLASS_DISPLAY" '
+	    index($0, v) && index($0, c) {
+		s = $1; sub(/^[^@]*@pci/, "", s); sub(/:$/, "", s)
+		split(s, a, ":")
+		printf "%04x:%02x:%02x.%x\n", a[1], a[2], a[3], a[4]
+	}'
+}
+
+load_modules()
+{
+	for m in $KMODS; do
+		ko=$drm_golden_testboot_moddir/$m/$m.ko
+		if [ ! -f "$ko" ]; then
+			row "load-$m" fail "no $ko: stage the three modules under the staging directory as <module>/<module>.ko"
+			return 1
+		fi
+		running "load-$m" "about to kldload $ko (sha256 $(sha256 -q "$ko")): a panic from here leaves this row last"
+		if [ -n "$H" ]; then
+			row "load-$m" info "dry run: $ko is not loaded"
+			continue
+		fi
+		if kldload "$ko" > "$OUT/kldload-$m.txt" 2>&1; then
+			row "load-$m" pass "kldload $ko exited 0"
+		else
+			row "load-$m" fail "kldload $ko failed: $(tail -1 "$OUT/kldload-$m.txt")"
+			return 1
+		fi
+	done
+	return 0
+}
+
+record_system()
+{
+	if [ -z "$H" ]; then
+		kldstat -v > "$OUT/kldstat-v.txt" 2>&1
+		ls -ln /dev/dri /dev/nvidia* > "$OUT/nodes.txt" 2>&1
+	else
+		cp "$H/kldstat-v.txt" "$OUT/kldstat-v.txt"
+		cp "$H/nodes.txt" "$OUT/nodes.txt"
+	fi
+	for t in $SYSCTL_TREES; do
+		if [ -n "$H" ]; then cat "$H/sysctl-tree/$t" 2> /dev/null; else sysctl "$t" 2>&1; fi
+	done > "$OUT/sysctls.txt"
+	row system info "kldstat-v.txt, nodes.txt and sysctls.txt recorded ($(wc -l < "$OUT/sysctls.txt" | tr -d ' ') sysctl lines)"
+}
+
+# build_tools: drm-golden and the seat tool into $OUT/bin.
+build_tools()
+{
+	mkdir -p "$OUT/bin"
+	sources="dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c dg_identity.c"
+	if [ -n "$H" ]; then
+		sources="$sources dg_fake.c dg_fake_display.c dg_fake_nv.c"
+	else
+		sources="$sources dg_syscalls.c"
+	fi
+	( cd "$DGSRC" && cc -std=c99 -Wall -Wextra -Werror -I "$DGSRC/include" -I "$DGSRC" -o "$OUT/bin/drm-golden" $sources ) > "$OUT/build-drm-golden.txt" 2>&1 \
+	    || { row build fail "drm-golden does not build: $(head -2 "$OUT/build-drm-golden.txt" | tr '\n' ' ')"; return 1; }
+	if [ -n "$H" ]; then
+		cp "$H/seat-tool" "$OUT/bin/seat"
+		chmod 755 "$OUT/bin/seat"
+	else
+		build_seat_tool || return 1
+	fi
+	chmod 755 "$OUT" "$OUT/bin" "$OUT/bin/drm-golden" "$OUT/bin/seat"
+	row build pass "drm-golden and the seat tool are built"
+}
+
+# build_seat_tool: the display-write probe, the way tests/seat-drm-host/run.sh builds it.
+build_seat_tool()
+{
+	host=$REPO/tests/seat-drm-host
+	. "$REPO/scripts/lib.sh"
+	. "$host/sources.sh"
+	ver=$(sources_get "$REPO/SOURCES" ogkm_tag) || { row build fail "no ogkm_tag in $REPO/SOURCES"; return 1; }
+	ogkm=$drm_golden_testboot_work/sources/open-gpu-kernel-modules-$ver
+	mkdir -p "$OUT/inc/drm"
+	seat_sources "$REPO" "$drm_golden_testboot_work" "$ver" "$OUT/inc" 2> "$OUT/build-seat.txt" \
+	    || { row build fail "the seat ioctl header is not available: $(head -1 "$OUT/build-seat.txt")"; return 1; }
+	cc -Wall -Wextra -Werror -I "$OUT/inc" \
+	    -I "$ogkm/src/nvidia-modeset/interface" -I "$ogkm/src/common/sdk/nvidia/inc" \
+	    -I "$ogkm/src/common/unix/common/inc" -I "$ogkm/src/common/inc" \
+	    -I "$ogkm/src/common/unix/common/utils/interface" \
+	    -o "$OUT/bin/seat" "$REPO/tests/seat-display-write-host/display_write_probe.c" >> "$OUT/build-seat.txt" 2>&1 \
+	    || { row build fail "the seat tool does not build: $(tail -2 "$OUT/build-seat.txt" | tr '\n' ' ')"; return 1; }
+}
+
+# record_card BUSID NAME: one recording; the exit status is the recorder's.
+record_card()
+{
+	if [ -n "$H" ]; then
+		env DRM_GOLDEN_FAKE_SEAT="$H/seat.state" "$OUT/bin/drm-golden" record --fake \
+		    --pci-busid "$1" --modeset 1 --user "$drm_golden_testboot_user" --seat-tool "$OUT/bin/seat" \
+		    --jsonl > "$OUT/golden-$2.jsonl" 2> "$OUT/golden-$2.err"
+	else
+		timeout -k "$KILL_GRACE" "$drm_golden_testboot_timeout" "$OUT/bin/drm-golden" record \
+		    --pci-busid "$1" --user "$drm_golden_testboot_user" --seat-tool "$OUT/bin/seat" \
+		    --jsonl > "$OUT/golden-$2.jsonl" 2> "$OUT/golden-$2.err"
+	fi
+}
+
+record_cards()
+{
+	ids=$(busids)
+	if [ -z "$ids" ]; then
+		row card fail "no NVIDIA display device (vendor $NVIDIA_VENDOR, class $PCI_CLASS_DISPLAY) in pciconf -l"
+		return 1
+	fi
+	n=$(printf '%s\n' "$ids" | wc -l | tr -d ' ')
+	row card pass "$n NVIDIA display device(s): $(printf '%s' "$ids" | tr '\n' ' ')"
+	major=$(sysctl_get "$SYSCTL_MAJOR")
+	case $major in
+	'' | *[!0-9]*)
+		row driver-major fail "$SYSCTL_MAJOR is '$major', not a number: the fixture has no driver major to live under"
+		return 1 ;;
+	esac
+	row driver-major pass "driver major $major"
+	build_tools || return 1
+	host=$(hostname -s)
+	status=0
+	for id in $ids; do
+		tag=$(printf '%s' "$id" | tr ':.' '--')
+		running "record-$tag" "drm-golden record --pci-busid $id for the three identities: a hang or panic from here leaves this row last"
+		rc=0
+		record_card "$id" "$tag" || rc=$?
+		sync
+		if [ "$rc" -ne 0 ] || [ ! -s "$OUT/golden-$tag.jsonl" ]; then
+			row "record-$tag" fail "drm-golden exited $rc: $(tail -1 "$OUT/golden-$tag.err")"
+			status=1
+			continue
+		fi
+		dest=$drm_golden_testboot_fixroot/$host/$major
+		if [ "$n" -eq 1 ]; then file=golden.jsonl; else file=golden-$tag.jsonl; fi
+		mkdir -p "$dest" && cp "$OUT/golden-$tag.jsonl" "$dest/$file" \
+		    && chown -R "$drm_golden_testboot_user" "$drm_golden_testboot_fixroot/$host" 2> /dev/null
+		if [ -s "$dest/$file" ]; then
+			row "record-$tag" pass "recorded $(wc -l < "$OUT/golden-$tag.jsonl" | tr -d ' ') lines to $dest/$file"
+		else
+			row "record-$tag" fail "the fixture was not written to $dest/$file"
+			status=1
+		fi
+	done
+	return $status
+}
+
+drm_golden_testboot_start()
+{
+	if [ -n "$H" ] && [ "${autoboot:-}" = yes ]; then
+		echo "drm_golden_testboot: the dry run (_harness) is refused at a boot" >&2
+		return 1
+	fi
+	# root writes here: refuse a directory somebody else could have planted
+	mkdir -m 0755 -p "$drm_golden_testboot_logroot" && mkdir -m 0755 "$OUT" || { echo "cannot create $OUT"; return 1; }
+	cd "$OUT" || return 1
+	: > "$OUT/results.jsonl"
+	(
+	row start info "drm golden testboot $STAMP BE $(be_now) kernel $(sysctl -n kern.bootfile 2> /dev/null || echo unknown)"
+	row kit-version info "kit commit $(cat "$drm_golden_testboot_version" 2> /dev/null || echo unknown)"
+	[ -n "$H" ] || { kldstat > "$OUT/kldstat-before.txt" 2>&1; dmesg > "$OUT/dmesg-before.txt" 2>&1; }
+	if [ "$(be_now)" = "$drm_golden_testboot_normal_be" ]; then
+		row boot-env fail "running on the normal boot environment $drm_golden_testboot_normal_be: this kit only runs in a test boot environment, nothing was loaded"
+	else
+		row boot-env pass "running on test boot environment $(be_now)"
+		if load_modules; then
+			row stack pass "$KMODS are loaded"
+			record_system
+			record_cards
+		else
+			row stack fail "the stack is not loaded: see results.jsonl and kldload-*.txt"
+			[ -n "$H" ] || kldstat -v > "$OUT/kldstat-v.txt" 2>&1
+		fi
+	fi
+	if [ -z "$H" ]; then
+		dmesg > "$OUT/dmesg-after.txt" 2>&1
+		bad=$(diff "$OUT/dmesg-before.txt" "$OUT/dmesg-after.txt" | grep -ciE 'panic|Fatal trap|Xid|lock order reversal|vm_fault failed')
+		[ "$bad" -eq 0 ] && row guard pass "no panic, trap, Xid or lock order reversal during the run" \
+		    || row guard fail "$bad suspicious kernel lines during the run: see dmesg-after.txt"
+	fi
+	row done info "every step ran to the end; a results.jsonl without this row is a failed run"
+	sync
+	echo "== done $(date -u +%FT%TZ)"
+	) > "$LOG" 2>&1
+	cp "$LOG" "$OUT/" 2> /dev/null
+	chown -R "$drm_golden_testboot_user" "$OUT" 2> /dev/null
+	return_to_normal
+}
+
+# return_to_normal: the last step.  The results are written and copied out
+# first; testboot-return refuses to leave the host on a test boot environment.
+return_to_normal()
+{
+	if [ ! -x "$RETURN" ]; then
+		row return fail "no $RETURN: the host stays on this test boot environment; run testboot-return $drm_golden_testboot_normal_be"
+		return 1
+	fi
+	running return "testboot-return $drm_golden_testboot_normal_be: the host reboots into it from here"
+	rc=0
+	"$RETURN" "$drm_golden_testboot_normal_be" > "$OUT/return.txt" 2>&1 || rc=$?
+	case $rc in
+	0) row return pass "testboot-return exited 0: $(tail -1 "$OUT/return.txt")" ;;
+	3) row return info "the reboot is held (testboot-return exited 3): $(tail -1 "$OUT/return.txt")" ;;
+	*) row return fail "testboot-return exited $rc: $(tail -1 "$OUT/return.txt")" ;;
+	esac
+	sync
+	return $rc
+}
+
+load_rc_config $name
+run_rc_command "$1"

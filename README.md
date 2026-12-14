@@ -1225,6 +1225,23 @@ cc -std=c99 -Wall -Wextra -Werror -I include -I . -o drm-golden \
 ./drm-golden compare golden.jsonl golden.jsonl   # exit 0
 ```
 
+The hardware run is a one-shot test boot, `tests/drm-golden-testboot`:
+`drm_golden_testboot` (an rc script that `testbootctl arm --rc-script`
+installs) loads `nvidia`, `nvidia-modeset` and `nvidia-drm` from a staging
+directory, finds each NVIDIA display card by PCI bus id, records the three
+identities with `drm-golden record --jsonl`, writes
+`tests/fixtures/<host>/<driver major>/golden.jsonl` (`golden-<bus id>.jsonl`
+when there are several cards) and a schema-checked `results.jsonl`
+(`drm-golden-results-1.schema.json`) with `kldstat -v`, the `hw.nvidiadrm` and
+`hw.nvidiamodeset` sysctls and the node permissions beside it, then returns to
+the normal boot environment with `testboot-return`. Every step writes a
+`running` row first, so a panic or a hang leaves the step it died in. After the
+reboot, `sh tests/drm-golden-testboot/summarize.sh <run directory>` validates
+the fixture against `schema/drm-golden-2.schema.json`, compares it with itself
+(exit 0) and with the fake fixture, and says PASS, FAIL or INCOMPLETE.
+`tests/drm_golden_testboot_test.sh` is the dry run: the same rc script with
+canned host answers and the scripted ioctl layer, no module and no reboot.
+
 ## Licence
 
 Our scripts, patches and sources are BSD-3-Clause (see [`LICENSE`](LICENSE)). NVIDIA's code,

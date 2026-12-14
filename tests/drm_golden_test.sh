@@ -73,75 +73,9 @@ record_one() {
 printf '#include <stdio.h>\n#include "dg_drm.h"\nint main(void){printf("%%lu\\n",(unsigned long)DRM_IOCTL_VERSION);return 0;}\n' > "$W/req.c"
 build "$W/req" "$W/req.c" 2> /dev/null && VER=$("$W/req") || VER=0
 
-# The schema validator: jsonschema when present, otherwise a structural check of
-# the required keys, enums and types (the repo has no jsonschema package).
-cat > "$W/validate.py" <<'PY'
-import json, re, sys
-schema = json.load(open(sys.argv[1]))
-root = schema
-def resolve(ref):
-    node = root
-    for part in ref[2:].split("/"):
-        node = node[part]
-    return node
-def check(inst, sch, path):
-    errs = []
-    if "$ref" in sch:
-        return check(inst, resolve(sch["$ref"]), path)
-    t = sch.get("type")
-    if t is not None:
-        ok = False
-        for ty in (t if isinstance(t, list) else [t]):
-            if ty == "object" and isinstance(inst, dict): ok = True
-            elif ty == "array" and isinstance(inst, list): ok = True
-            elif ty == "string" and isinstance(inst, str): ok = True
-            elif ty == "integer" and isinstance(inst, int) and not isinstance(inst, bool): ok = True
-            elif ty == "boolean" and isinstance(inst, bool): ok = True
-            elif ty == "null" and inst is None: ok = True
-            if ok: break
-        if not ok:
-            return ["%s: type %s, got %s" % (path, t, type(inst).__name__)]
-    if "const" in sch and inst != sch["const"]:
-        errs.append("%s: const" % path)
-    if "enum" in sch and inst not in sch["enum"]:
-        errs.append("%s: enum %s" % (path, sch["enum"]))
-    if "pattern" in sch and isinstance(inst, str) and not re.search(sch["pattern"], inst):
-        errs.append("%s: pattern" % path)
-    if "minimum" in sch and isinstance(inst, (int, float)) and inst < sch["minimum"]:
-        errs.append("%s: minimum" % path)
-    if "maximum" in sch and isinstance(inst, (int, float)) and inst > sch["maximum"]:
-        errs.append("%s: maximum" % path)
-    if isinstance(inst, dict):
-        for req in sch.get("required", []):
-            if req not in inst:
-                errs.append("%s: missing %s" % (path, req))
-        props = sch.get("properties", {})
-        ap = sch.get("additionalProperties", True)
-        for k, v in inst.items():
-            if k in props:
-                errs += check(v, props[k], "%s.%s" % (path, k))
-            elif ap is False:
-                errs.append("%s: extra %s" % (path, k))
-    if isinstance(inst, list) and "items" in sch:
-        for i, v in enumerate(inst):
-            errs += check(v, sch["items"], "%s[%d]" % (path, i))
-    if "oneOf" in sch:
-        n = sum(1 for sub in sch["oneOf"] if not check(inst, sub, path))
-        if n != 1:
-            errs.append("%s: oneOf matched %d" % (path, n))
-    return errs
-n = 0
-for line in open(sys.argv[2]):
-    line = line.strip()
-    if not line:
-        continue
-    n += 1
-    errs = check(json.loads(line), schema, "$")
-    if errs:
-        print("\n".join(errs[:8]))
-        sys.exit(1)
-print("%d lines" % n)
-PY
+# The schema validator: the repository has no jsonschema package, so the kit
+# of the test boot (tests/drm-golden-testboot) carries the structural check.
+cp "$REPO/tests/drm-golden-testboot/validate.py" "$W/validate.py"
 SCHEMA=$REPO/schema/drm-golden-2.schema.json
 
 # (c) a fresh recording validates against the schema.
