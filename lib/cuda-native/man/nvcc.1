@@ -48,9 +48,16 @@ can be reached through a symbolic link or from
 .Ev PATH .
 clang gets
 .Fl -cuda-path Ns = Ns Ar sdk
-and
-.Fl Wno-unknown-cuda-version ,
-and a source with the suffix
+and, for a source in CUDA,
+.Fl Wno-unknown-cuda-version
+unless
+.Pa version.json
+of the SDK records that the clang does not warn about the CUDA version (the
+fix
+.Cm unknown_cuda_version
+of
+.Xr cuda-native-toolchain 7 ) ;
+a source with the suffix
 .Pa .cu
 (or given with
 .Fl x Cm cu )

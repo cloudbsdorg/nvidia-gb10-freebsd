@@ -416,3 +416,23 @@ musl nor any GPL or other copyleft source). The constants of `fp64/tables.inc` a
 ## Licence of the result
 
 All of it is ours and BSD-2-Clause, with the repository header on every file.
+
+# Provenance: the probes of the clang fixes (Track #2804)
+
+Applies to `lib/cuda-native/tools/cuda-native-fixes.sh`, `lib/cuda-native/probe/*.cu`,
+`lib/cuda-native/sdk/include/cuda_native_config.h`, the changes to `cuda_runtime.h`, `mksdk.sh` and
+`nvcc/nvcc_clang.c`, the schema `cuda-native-version-3` and `tests/cuda_native_fixes_test.sh`.
+
+## Consulted (read)
+
+- LLVM's own CUDA wrapper headers (`__clang_cuda_runtime_wrapper.h`, `__clang_cuda_math.h`; Apache-2.0
+  with LLVM exceptions) of the clangs installed on the build host, to learn what each includes and which
+  identifier it uses, and clang's own diagnostics (`-Wunknown-cuda-version`).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit, no NVIDIA proprietary header, no Linux or other GPL or copyleft source.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file.

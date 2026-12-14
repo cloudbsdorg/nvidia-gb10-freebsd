@@ -126,7 +126,7 @@ preflight:
 		$(DRIVER_ENV) $(DRIVER) preflight --purpose "$(REPO_PURPOSE)"; \
 	fi; rc=$$?; \
 	if [ "$(JSON)" != 1 ]; then \
-		printf '%s\n' "cuda-native: the compiler is clang 21 with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install devel/llvm21 (pkg install llvm21); the SDK finds it at /usr/local/llvm21."; \
+		printf '%s\n' "cuda-native: the compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install devel/llvm22 (pkg install llvm22); the SDK finds it at /usr/local/llvm22. A clang 21 works too: the SDK probes the clang for each fix it needs."; \
 	fi; \
 	exit $$rc
 

@@ -21,11 +21,14 @@
 # accepted.
 
 CN_CLANG_MIN=21
+# The port named in the remedy: a stock FreeBSD installs this one; a clang 21
+# works as well, because the SDK probes the clang for each fix it needs (Track #2804).
+CN_CLANG_PKG=22
 CN_CLANG_BASE=/usr/bin/clang++
 CN_CLANG_PORTS="/usr/local/llvm21/bin/clang++ /usr/local/llvm22/bin/clang++ /usr/local/llvm23/bin/clang++"
 CN_CLANG_TARGET=nvptx64-nvidia-cuda
 # The one remedy every refusal names.
-CN_CLANG_FIX="on CloudBSD the base compiler has it; on FreeBSD install devel/llvm21 (pkg install llvm21), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target"
+CN_CLANG_FIX="on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$CN_CLANG_PKG (pkg install llvm$CN_CLANG_PKG), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target"
 
 # cn_clang_privileged: true when the process is setuid or setgid.
 # Time: O(1).  Space: O(1).

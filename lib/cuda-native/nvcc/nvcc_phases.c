@@ -122,7 +122,8 @@ compile_cmd(const struct nvcc_job *job, const struct nvcc_env *env,
 	if (in->lang == NVCC_LANG_CUDA) {
 		snprintf(text, sizeof(text), "--cuda-path=%s", env->sdk);
 		nvcc_strv_add(cmd, text);
-		nvcc_strv_add(cmd, "-Wno-unknown-cuda-version");
+		if (nvcc_sdk_fix_needed(env, NVCC_FIX_UNKNOWN_VERSION))
+			nvcc_strv_add(cmd, "-Wno-unknown-cuda-version");
 		cuda_defines(cmd);
 		if (archs != NULL)
 			arch_args(archs, cmd);

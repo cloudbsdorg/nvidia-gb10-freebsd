@@ -233,6 +233,10 @@ if [ -z "$clang_min" ]; then
 	bad "cuda-native-clang.sh states CN_CLANG_MIN"
 	finish
 fi
+# The port the remedy names: a clang 21 works, a stock FreeBSD installs this one.
+clang_pkg=$(sed -n 's/^CN_CLANG_PKG=\([0-9][0-9]*\)$/\1/p' "$CN/tools/cuda-native-clang.sh")
+[ -n "$clang_pkg" ] && [ "$clang_pkg" -ge "$clang_min" ]
+expect_rc "cuda-native-clang.sh names the port of the remedy ($clang_pkg), not older than the minimum" $? 0
 c_clang_min=$(sed -n 's/^#define CN_CLANG_MIN_MAJOR \([0-9][0-9]*\)$/\1/p' "$CN/fatbin/cn_clang.h")
 [ -n "$c_clang_min" ] && [ "$c_clang_min" = "$clang_min" ]
 expect_rc "the C helper cn_clang.h and the shell helper state the same clang minimum ($clang_min)" $? 0
@@ -244,13 +248,13 @@ printf '%s\n' "$man_status" |
     grep -Fq 'With --check-clang, mksdk.sh exits 0 when a usable clang is found and 2 otherwise, including a usage error.' &&
     ! printf '%s\n' "$man_status" | grep -Fq 'Both outcomes print'
 expect_rc "the man page documents the --check-clang outcome once" $? 0
-mandoc -T ascii "$MAN" | col -b | tr '\n' ' ' | sed 's/  */ /g' | grep -Fq 'pkg install llvm21' &&
-    grep -Fq 'pkg install llvm21' "$CN/tools/cuda-native-clang.sh" &&
-    grep -Fq 'pkg install llvm21' "$CN/fatbin/cn_clang.c" &&
-    grep -Fq 'pkg install llvm21' "$SRC/README.md" &&
-    grep -Fq 'pkg install llvm21' "$SRC/Makefile" &&
-    grep -Fq 'pkg install llvm21' "$CN/pkg-message"
-expect_rc "the stock-FreeBSD remedy (pkg install llvm21) is in the manual, both helpers, the README, the Makefile and pkg-message" $? 0
+mandoc -T ascii "$MAN" | col -b | tr '\n' ' ' | sed 's/  */ /g' | grep -Fq "pkg install llvm$clang_pkg" &&
+    grep -Fq 'pkg install llvm$CN_CLANG_PKG' "$CN/tools/cuda-native-clang.sh" &&
+    grep -Fq "pkg install llvm$clang_pkg" "$CN/fatbin/cn_clang.c" &&
+    grep -Fq "pkg install llvm$clang_pkg" "$SRC/README.md" &&
+    grep -Fq "pkg install llvm$clang_pkg" "$SRC/Makefile" &&
+    grep -Fq "pkg install llvm$clang_pkg" "$CN/pkg-message"
+expect_rc "the stock-FreeBSD remedy (pkg install llvm$clang_pkg) is in the manual, both helpers, the README, the Makefile and pkg-message" $? 0
 
 # clang_decision MKSDK OUTFILE: classify the --check-clang answer as run, skip
 # or broken; stdout goes to OUTFILE and stderr to OUTFILE.err.  A skip is
@@ -348,8 +352,8 @@ fi
     [ -s "$SDK/nvvm/libdevice/libdevice.10.bc" ]
 expect_rc "the tree has include/, bin/ and libdevice.10.bc" $? 0
 python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
-    "$CN/schema/cuda-native-version-2.schema.json" "$SDK/version.json" >"$W/version.schema" 2>&1
-expect_rc "version.json validates against cuda-native-version-2" $? 0
+    "$CN/schema/cuda-native-version-3.schema.json" "$SDK/version.json" >"$W/version.schema" 2>&1
+expect_rc "version.json validates against cuda-native-version-3" $? 0
 # The record of the compiler is what the clang says, probed independently.
 check_version=$("$CXX" --version | sed -n 's/.*clang version \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sed -n 1p)
 : >"$W/empty.cu"
@@ -462,13 +466,13 @@ CUDA_NATIVE_CLANG=$W/fx/old19 sh "$CN/mksdk.sh" "$W/sdk-old" >/dev/null 2>"$W/ol
 rc=$?
 [ $rc -eq 2 ] && [ ! -e "$W/sdk-old" ] && grep -q 'old19 is version 19' "$W/old.err" &&
     grep -Fq "no clang $clang_min or later with the NVPTX target" "$W/old.err" &&
-    grep -Fq "on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$clang_min (pkg install llvm$clang_min), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target" "$W/old.err"
+    grep -Fq "on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$clang_pkg (pkg install llvm$clang_pkg), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target" "$W/old.err"
 expect_rc "mksdk.sh refuses a clang older than $clang_min and names the remedy" $? 0
 CUDA_NATIVE_CLANG=$W/fx/nonvptx sh "$CN/mksdk.sh" "$W/sdk-nonvptx" >/dev/null 2>"$W/nonvptx.err"
 rc=$?
 [ $rc -eq 2 ] && [ ! -e "$W/sdk-nonvptx" ] &&
     grep -Fq "no clang $clang_min with the NVPTX target (looked at: $W/fx/nonvptx)" "$W/nonvptx.err" &&
-    grep -Fq "pkg install llvm$clang_min" "$W/nonvptx.err"
+    grep -Fq "pkg install llvm$clang_pkg" "$W/nonvptx.err"
 expect_rc "mksdk.sh refuses a clang without the NVPTX target (rc 2, one remedy)" $? 0
 CUDA_NATIVE_CLANG=$W/fx/nover sh "$CN/mksdk.sh" "$W/sdk-nover" >/dev/null 2>"$W/nover.err"
 rc=$?
@@ -501,7 +505,7 @@ CUDA_NATIVE_CLANG=$W/fx/nonvptx sh "$CN/mksdk.sh" --check-clang >"$W/checkclang-
 rc=$?
 [ $rc -eq 2 ] && [ ! -s "$W/checkclang-nv.out" ] &&
     grep -Fq "no clang $clang_min with the NVPTX target" "$W/checkclang-nv.err" &&
-    grep -Fq "pkg install llvm$clang_min" "$W/checkclang-nv.err"
+    grep -Fq "pkg install llvm$clang_pkg" "$W/checkclang-nv.err"
 expect_rc "--check-clang with a clang that has no nvptx64 exits 2 with the remedy" $? 0
 sh "$CN/mksdk.sh" --check-llvm >"$W/checkllvm.out" 2>"$W/checkllvm.err"
 rc=$?
@@ -520,7 +524,7 @@ else
 	rc=$?
 	[ $rc -eq 77 ] &&
 	    grep -q "^skip: no clang $clang_min with the NVPTX target" "$W/skip.out" &&
-	    grep -Fq "pkg install llvm$clang_min" "$W/skip.out"
+	    grep -Fq "pkg install llvm$clang_pkg" "$W/skip.out"
 	expect_rc "the no-clang skip names the required version and the remedy" $? 0
 	grep -Eq '^[[:space:]]*CUDA_NATIVE_TEST_CHILD=1 CUDA_NATIVE_TEST_REPO="\$REPO" CUDA_NATIVE_CLANG="\$W/fx/nonvptx" sh "\$SRC/tests/cuda_native_toolchain_test\.sh"' \
 	    "$SRC/tests/cuda_native_toolchain_test.sh" &&
@@ -672,10 +676,6 @@ includes_exactly() {
 	    -M "$K/builtins.cu" >"$W/dep-host-$2.txt" 2>&1 || return 2
 	cat "$W/dep-dev-$2.txt" "$W/dep-host-$2.txt" | tr ' \\' '\n\n' |
 	    sed -n "s#^$1/include/##p" | sort -u >"$W/used-$2.txt"
-	# clang 21 includes texture_fetch_functions.h unconditionally; clang 23
-	# does not at CUDA 13.  The SDK carries it for clang 21, and the probe
-	# checks below prove that clang 21's wrapper includes it.
-	echo texture_fetch_functions.h >>"$W/used-$2.txt"
 	sort -u "$W/used-$2.txt" -o "$W/used-$2.txt"
 	[ -s "$W/used-$2.txt" ] || return 2
 	cmp -s "$W/have-$2.txt" "$W/used-$2.txt"
@@ -874,12 +874,16 @@ cp "$M/include/host_config.h" "$M/include/never_included.h"
 includes_exactly "$M" deadstub
 expect_rc "mutant: an extra header that clang never includes is noticed" $? 1
 
-# ---- the SDK and clang 21 (Track #2433) -------------------------------------
+# ---- the SDK and clang 21 (Tracks #2433 and #2804) ----------------------------
 # The two gaps of clang 21's CUDA wrapper are absorbed by the SDK: INT_MAX
 # needs <limits.h>, and the wrapper includes texture_fetch_functions.h
-# unconditionally.  The probes compile against a resource directory whose
-# wrapper is the unpatched one of clang 21, and mutants of the tree must
-# fail them, so the probes can fail.
+# unconditionally.  mksdk.sh probes the clang that builds the tree and applies
+# only the fixes it needs.  A clang whose resource directory holds the
+# unpatched clang 21 wrapper stands in for clang 21: the tree built with it
+# carries both fixes, the probes compile against it, and mutants of the tree
+# must fail them, so the probes can fail.  The tree of the real clang is
+# checked for the opposite by tests/cuda_native_fixes_test.sh: a clang that
+# needs nothing gets nothing.
 RD21=${CUDA_NATIVE_TEST_CLANG21_RD:-}
 if [ -z "$RD21" ]; then
 	if [ "$("$CXX" --version | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)" = 21 ]; then
@@ -889,65 +893,79 @@ if [ -z "$RD21" ]; then
 	fi
 fi
 RDWRAP=$RD21/include/__clang_cuda_runtime_wrapper.h
-if [ -f "$RDWRAP" ]; then
+SDK21=$W/sdk21
+if [ -f "$RDWRAP" ] && ! grep -q '#include <climits>' "$RDWRAP" &&
+    grep -q '^#include "texture_fetch_functions.h"$' "$RDWRAP"; then
+	mkdir -p "$W/fx"
+	printf '#!/bin/sh\nexec "%s" -resource-dir="%s" "$@"\n' "$CXX" "$RD21" >"$W/fx/clang21"
+	chmod +x "$W/fx/clang21"
+	CUDA_NATIVE_CLANG=$W/fx/clang21 sh "$CN/mksdk.sh" "$SDK21" >"$W/sdk21.log" 2>&1
+	rc=$?
+	expect_rc "mksdk.sh builds a tree with the unpatched clang 21 wrapper" $rc 0
+	[ $rc -eq 0 ] || { sed -n 1,10p "$W/sdk21.log"; finish; }
+	python3 -I - "$SDK21/version.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    fixes = {x["name"]: x["needed"] for x in json.load(f)["compiler"]["fixes"]}
+assert fixes["limits_header"] and fixes["texture_fetch_header"], fixes
+PY
+	expect_rc "the unpatched clang 21 wrapper is probed as needing both header fixes" $? 0
 	# probe TREE FILE OUT: one device-only compile with the unpatched wrapper.
 	# Time: O(compile).  Space: O(PTX).
 	probe() {
 		"$CXX" -resource-dir="$RD21" -x cuda --cuda-path="$1" --cuda-gpu-arch=sm_120 \
 		    --cuda-device-only -S -o "$3" "$K/$2" >"$3.log" 2>&1
 	}
-	probe "$SDK" probe_limits.cu "$W/probe_limits.ptx"
+	probe "$SDK21" probe_limits.cu "$W/probe_limits.ptx"
 	rc=$?
 	expect_rc "probe_limits.cu (INT_MAX and INT_MIN in device code) compiles with the unpatched clang 21 wrapper" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,8p "$W/probe_limits.ptx.log"
-	probe "$SDK" probe_texture.cu "$W/probe_texture.ptx"
+	probe "$SDK21" probe_texture.cu "$W/probe_texture.ptx"
 	rc=$?
 	expect_rc "probe_texture.cu (tex1Dfetch on a texture object) compiles with the unpatched clang 21 wrapper" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,8p "$W/probe_texture.ptx.log"
 	grep -q 'tex\.1d\.v4\.f32\.s32' "$W/probe_texture.ptx"
 	expect_rc "the texture fetch becomes a tex.1d instruction" $? 0
-	if grep -q '#include <climits>' "$RDWRAP"; then
-		skip_check "mutant: the tree without <limits.h> (this clang's wrapper includes <climits>)"
-	else
-		M=$(mutant nolimits) || finish
-		sed -i '' '/^#include <limits.h>$/d' "$M/include/cuda_runtime.h"
-		probe "$M" probe_limits.cu "$W/m-nolimits.ptx"
-		rc=$?
-		[ $rc -ne 0 ] && grep -q "undeclared identifier 'INT_MAX'" "$W/m-nolimits.ptx.log"
-		expect_rc "mutant: cuda_runtime.h without <limits.h> fails the INT_MAX probe (the red)" $? 0
-	fi
-	if grep -q '^#include "texture_fetch_functions.h"$' "$RDWRAP"; then
-		M=$(mutant notexfetch) || finish
-		rm -f "$M/include/texture_fetch_functions.h"
-		probe "$M" probe_texture.cu "$W/m-notexfetch.ptx"
-		rc=$?
-		[ $rc -ne 0 ] && grep -q "'texture_fetch_functions.h' file not found" "$W/m-notexfetch.ptx.log"
-		expect_rc "mutant: a tree without texture_fetch_functions.h stops the wrapper (the red)" $? 0
-	else
-		skip_check "mutant: the tree without texture_fetch_functions.h (this wrapper does not include it)"
-	fi
+	rm -rf "$W/m-nolimits"
+	cp -R "$SDK21" "$W/m-nolimits"
+	sed -i '' 's/^#define CUDA_NATIVE_FIX_LIMITS_HEADER 1$/#define CUDA_NATIVE_FIX_LIMITS_HEADER 0/' "$W/m-nolimits/include/cuda_native_config.h"
+	probe "$W/m-nolimits" probe_limits.cu "$W/m-nolimits.ptx"
+	rc=$?
+	[ $rc -ne 0 ] && grep -q "undeclared identifier 'INT_MAX'" "$W/m-nolimits.ptx.log"
+	expect_rc "mutant: a config header without the <limits.h> fix fails the INT_MAX probe (the red)" $? 0
+	rm -rf "$W/m-notexfetch"
+	cp -R "$SDK21" "$W/m-notexfetch"
+	rm -f "$W/m-notexfetch/include/texture_fetch_functions.h"
+	probe "$W/m-notexfetch" probe_texture.cu "$W/m-notexfetch.ptx"
+	rc=$?
+	[ $rc -ne 0 ] && grep -q "'texture_fetch_functions.h' file not found" "$W/m-notexfetch.ptx.log"
+	expect_rc "mutant: a tree without texture_fetch_functions.h stops the wrapper (the red)" $? 0
+	"$CXX" -resource-dir="$RD21" -x cuda --cuda-path="$SDK21" --cuda-gpu-arch=sm_120 \
+	    --cuda-device-only -M "$K/probe_texture.cu" >"$W/dep-rd21.txt" 2>&1
+	grep -q "$SDK21/include/texture_fetch_functions.h" "$W/dep-rd21.txt"
+	expect_rc "the unpatched clang 21 wrapper includes the SDK's texture_fetch_functions.h" $? 0
 else
 	skip_check "the clang 21 header probes: no unpatched clang 21 resource directory at $RD21 (set CUDA_NATIVE_TEST_CLANG21_RD)"
 fi
-grep -qx '#define CUDART_VERSION 13000' "$CN/sdk/include/cuda_runtime_api.h" &&
-    grep -qx '#define CUDA_VERSION 13000' "$CN/sdk/include/cuda.h"
-expect_rc "CUDART_VERSION is 13000, the same API level as CUDA_VERSION" $? 0
 # The legacy texture-reference API is gone in CUDA 13: asking for it is an
-# error that says so, not a silent miss.
+# error that says so, not a silent miss.  This runs on every clang: a tree
+# that does not need the header does not install it, so the check puts our
+# header into a copy of the tree.
 printf '#include <cuda_runtime.h>\n#define __CUDA_LEGACY_TEXTURE__ 1\n#include <texture_fetch_functions.h>\n' >"$W/legacy_tex.cu"
-"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-device-only -S \
+rm -rf "$W/m-legacy"
+cp -R "$SDK" "$W/m-legacy" && cp "$CN/sdk/include/texture_fetch_functions.h" "$W/m-legacy/include/"
+"$CXX" -x cuda --cuda-path="$W/m-legacy" --cuda-gpu-arch=sm_120 --cuda-device-only -S \
     -o "$W/legacy_tex.ptx" "$W/legacy_tex.cu" >"$W/legacy_tex.log" 2>&1
 rc=$?
 [ $rc -ne 0 ] && grep -q 'legacy texture-reference API was removed in CUDA 13' "$W/legacy_tex.log"
 expect_rc "the legacy texture-reference API is refused with the CUDA 13 sentence" $? 0
-if [ -f "$RDWRAP" ] && grep -q '^#include "texture_fetch_functions.h"$' "$RDWRAP"; then
-	"$CXX" -resource-dir="$RD21" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
-	    --cuda-device-only -M "$K/probe_texture.cu" >"$W/dep-rd21.txt" 2>&1
-	grep -q "$SDK/include/texture_fetch_functions.h" "$W/dep-rd21.txt"
-	expect_rc "the unpatched clang 21 wrapper includes the SDK's texture_fetch_functions.h" $? 0
-else
-	skip_check "the unpatched clang 21 wrapper includes texture_fetch_functions.h (no such wrapper)"
-fi
+sed -i '' 's/^#if defined(__CUDA_LEGACY_TEXTURE__)$/#if 0/' "$W/m-legacy/include/texture_fetch_functions.h"
+"$CXX" -x cuda --cuda-path="$W/m-legacy" --cuda-gpu-arch=sm_120 --cuda-device-only -S \
+    -o "$W/legacy_tex2.ptx" "$W/legacy_tex.cu" >"$W/legacy_tex2.log" 2>&1
+expect_rc "mutant: a texture_fetch_functions.h that does not check the legacy macro accepts the legacy API (the red)" $? 0
+grep -qx '#define CUDART_VERSION 13000' "$CN/sdk/include/cuda_runtime_api.h" &&
+    grep -qx '#define CUDA_VERSION 13000' "$CN/sdk/include/cuda.h"
+expect_rc "CUDART_VERSION is 13000, the same API level as CUDA_VERSION" $? 0
 grep -qx '#define CUDA_NATIVE_LEGACY_TEXTURE_REFERENCES 0' "$CN/sdk/include/texture_fetch_functions.h"
 expect_rc "texture_fetch_functions.h states that texture references do not exist" $? 0
 
@@ -964,8 +982,8 @@ assert doc["compiler"]["archs"] == ["sm_120", "sm_120a"], doc["compiler"]["archs
 PY
 expect_rc "version.json lists sm_120 and sm_120a only when the clang rejects sm_121" $? 0
 python3 -I "$SRC/tests/libnvrm/schema_validate.py" \
-    "$CN/schema/cuda-native-version-2.schema.json" "$W/sdk-noarch121b/version.json" >"$W/noarch121.schema" 2>&1
-expect_rc "that version.json validates against cuda-native-version-2" $? 0
+    "$CN/schema/cuda-native-version-3.schema.json" "$W/sdk-noarch121b/version.json" >"$W/noarch121.schema" 2>&1
+expect_rc "that version.json validates against cuda-native-version-3" $? 0
 
 # The PTX compiler helper: ptxas runs it for every device compile of this suite.
 # This fixture answers with the golden answer of the compiler of our Mesa fork
@@ -1037,8 +1055,8 @@ for fx in old19 nonvptx nover missing short21; do
 	CUDA_NATIVE_CLANG=$W/fx/$fx sh -c '. "$1"; cuda_native_clang' sh "$CN/tools/cuda-native-clang.sh" >/dev/null 2>"$W/sh-$fx.err"
 	rc_sh=$?
 	[ $rc_c -eq 2 ] && [ $rc_sh -eq 2 ] && [ ! -s "$W/cnc-$fx.out" ] &&
-	    grep -Fq "pkg install llvm$clang_min" "$W/cnc-$fx.err" &&
-	    grep -Fq "pkg install llvm$clang_min" "$W/sh-$fx.err" &&
+	    grep -Fq "pkg install llvm$clang_pkg" "$W/cnc-$fx.err" &&
+	    grep -Fq "pkg install llvm$clang_pkg" "$W/sh-$fx.err" &&
 	    grep -Fq 'set CUDA_NATIVE_CLANG' "$W/cnc-$fx.err"
 	expect_rc "the C helper and the shell helper both refuse the fixture $fx with the remedy" $? 0
 done

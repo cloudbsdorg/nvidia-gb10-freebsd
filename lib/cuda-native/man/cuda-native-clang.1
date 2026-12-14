@@ -64,7 +64,7 @@ The shell tools of the SDK use the same search, in the same order
 .Bl -tag -width CUDA_NATIVE_CLANG
 .It Ev CUDA_NATIVE_CLANG
 The clang++ to use, for example
-.Pa /usr/local/llvm21/bin/clang++ .
+.Pa /usr/local/llvm22/bin/clang++ .
 .El
 .Sh EXIT STATUS
 .Ex -std
@@ -72,16 +72,16 @@ Exit status 2 means that no usable clang was found or that the usage was wrong;
 the diagnostic names the remedy: on stock
 .Fx
 install the
-.Pa devel/llvm21
+.Pa devel/llvm22
 port
-.Pq Li pkg install llvm21 ,
+.Pq Li pkg install llvm22 ,
 or set
 .Ev CUDA_NATIVE_CLANG .
 .Sh EXAMPLES
 Print the compiler of the SDK:
 .Bd -literal -offset indent
 $ cuda-native-clang
-/usr/local/llvm21/bin/clang++
+/usr/local/llvm22/bin/clang++
 .Ed
 .Sh SEE ALSO
 .Xr clang 1 ,

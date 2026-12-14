@@ -39,6 +39,8 @@
 #define NVCC_VERSION_MINOR @CUDA_NATIVE_VERSION_MINOR@
 #define NVCC_VERSION_PATCH @CUDA_NATIVE_VERSION_PATCH@
 #define NVCC_CUDA_BUILD NVCC_VERSION_PATCH
+/* The fix of version.json "fixes" that makes nvcc pass -Wno-unknown-cuda-version. */
+#define NVCC_FIX_UNKNOWN_VERSION "unknown_cuda_version"
 
 /* The architecture compiled for when none is given: the lowest the SDK builds
  * (SDK_ARCHS of mksdk.sh). */
@@ -217,6 +219,8 @@ struct nvcc_env {
 void nvcc_env_init(struct nvcc_env *env, const char *argv0);
 void nvcc_clang_find(struct nvcc_env *env);
 void nvcc_check_ccbin(const char *program);
+/* 1 unless version.json of the SDK records that the fix NAME is not needed. */
+int nvcc_sdk_fix_needed(const struct nvcc_env *env, const char *name);
 /* Run a program with its output captured; 0 when it ran and exited 0. */
 int nvcc_capture(const char *const *argv, char *buf, size_t size);
 /* Run one command, echoing it when -v; the status is the program's own. */
