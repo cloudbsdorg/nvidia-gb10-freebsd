@@ -95,7 +95,12 @@ produces.
 .It Pa lib/cuda-native/libdevice/
 the sources
 .It Pa tests/libdevice_test.sh
-the suite
+the suite; its host steps need a host C++ compiler with a 113-bit
+.Vt long double
+(IEEE quad, as on arm64; amd64 has the narrower x87 type) and are skipped with
+a printed reason where the host has no such compiler
+.It Pa tests/libdevice_host_probe.sh
+the probe that decides it
 .It Pa tests/data/libdevice/mkconsts.py
 generates the constant tables of
 .Pa fp64/tables.inc

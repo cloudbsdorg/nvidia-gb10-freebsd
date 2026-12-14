@@ -14,11 +14,16 @@
 # sources build as host C++ with cuda_native_host_math.h and the ULP suite
 # runs per domain, each row at or under its documented bound; the checker
 # itself is proven to fail a function above its bound; the refusals of the
-# suite's command line; atomicAdd lowers to device scope (atom.gpu).
+# suite's command line; atomicAdd lowers to device scope (atom.gpu).  The host
+# steps need a 113-bit long double (IEEE quad): tests/libdevice_host_probe.sh
+# says whether the host has one, and where it has not they are skipped.
 #
 # Exit status: the number of failures (at most 120), 99 when the setup failed.
 # Env: TMPDIR (scratch; default /tmp), CUDA_NATIVE_CLANG (a clang++ with the
 # NVPTX target; default the SDK order of tools/cuda-native-clang.sh).
+# LIBDEVICE_NESTED and LIBDEVICE_PROBE_CXX are the suite's own test hook (the
+# not-quad run it makes of itself); a normal run always probes the compiler it
+# builds with.
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
@@ -33,13 +38,18 @@ trap 'exit 143' TERM
 
 PASS=0
 FAIL=0
+SKIP=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 expect_rc() {
 	if [ "$2" -eq "$3" ]; then ok "$1"; else bad "$1 (rc=$2, want $3)"; fi
 }
+skip_n() {
+	SKIP=$((SKIP + $1))
+	printf 'skip %s (%d steps)\n' "$2" "$1"
+}
 finish() {
-	printf '%d passed, %d failed, 0 skipped\n' "$PASS" "$FAIL"
+	printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 	[ "$FAIL" -le 120 ] || FAIL=120
 	exit "$FAIL"
 }
@@ -139,19 +149,59 @@ cmp -s "$W/tables.generated" "$W/tables.drift"
 expect_rc "a table that drifts from the generator is detected" $? 1
 
 # ---- the host suite --------------------------------------------------------
-HFLAGS="-x c++ -std=c++17 -O2 -ffp-contract=off -frounding-math -fno-math-errno -DCN_LIBDEVICE_HOST -I$LD -I$T -Wall -Werror"
-"$CXX" $HFLAGS -o "$W/ldt" "$T/libdevice_ulp_test.cu" >"$W/host.log" 2>&1
-expect_rc "the libdevice parts and the ULP suite build as host C++ with -Wall -Werror" $? 0
-[ -x "$W/ldt" ] || { sed -n 1,30p "$W/host.log"; finish; }
-"$W/ldt" --list >"$W/domains.txt"
-expect_rc "--list prints the domains" $? 0
-for d in $(cat "$W/domains.txt"); do
-	"$W/ldt" --domain "$d" >"$W/dom-$d.log" 2>&1
-	rc=$?
-	n_ok=$(grep -c '^ok' "$W/dom-$d.log")
-	expect_rc "domain $d: every row at or under its bound ($n_ok rows)" $rc 0
-	grep '^FAIL' "$W/dom-$d.log" | sed -n 1,8p
-done
+# The ULP reference products are exact only with a 113-bit long double (IEEE
+# quad), and harness_round.h refuses to build without one.  A host whose long
+# double is not quad (amd64: the 64-bit mantissa of the x87 type) skips every
+# host-suite step with one printed reason and counts them as skipped; the
+# device-side steps still run.  A probe that cannot compile is an error, not a
+# skip.  The probe asks the compiler the host suite is built with; only the
+# nested run below (LIBDEVICE_NESTED) may point it elsewhere, to drive the
+# not-quad branch on a quad host.
+PROBE=$SRC/tests/libdevice_host_probe.sh
+PROBE_OK=0
+PROBE_NOT_QUAD=10
+PROBE_CXX=$CXX
+[ -z "${LIBDEVICE_NESTED:-}" ] || PROBE_CXX=${LIBDEVICE_PROBE_CXX:-$CXX}
+mkdir "$W/probe"
+sh "$PROBE" "$PROBE_CXX" "$W/probe" >"$W/probe.log" 2>&1
+probe_rc=$?
+case $probe_rc in
+$PROBE_OK) HOST_QUAD=yes ;;
+$PROBE_NOT_QUAD) HOST_QUAD=no ;;
+*) HOST_QUAD=error ;;
+esac
+[ "$HOST_QUAD" != error ]
+expect_rc "the host long-double probe compiles and answers (status $probe_rc)" $? 0
+[ "$HOST_QUAD" != error ] || sed -n 1,10p "$W/probe.log"
+# The host steps: the build and --list, one step per domain of the program
+# (counted from its table), and the fixed steps of the checker's own tests.
+# Every one goes through host_expect, and a quad host proves the count.
+HOST_FIXED_STEPS=19
+HOST_DOMAINS=$(grep '^	{"[a-z0-9-]*", run_' "$T/libdevice_ulp_test.cu" | grep -vc '"selftest"')
+HOST_STEPS=$((HOST_FIXED_STEPS + HOST_DOMAINS))
+HOST_RAN=0
+host_expect() {
+	HOST_RAN=$((HOST_RAN + 1))
+	expect_rc "$@"
+}
+if [ "$HOST_QUAD" = no ]; then
+	skip_n $HOST_STEPS "$(sed -n 1p "$W/probe.log")"
+fi
+if [ "$HOST_QUAD" = yes ]; then
+	HFLAGS="-x c++ -std=c++17 -O2 -ffp-contract=off -frounding-math -fno-math-errno -DCN_LIBDEVICE_HOST -I$LD -I$T -Wall -Werror"
+	"$CXX" $HFLAGS -o "$W/ldt" "$T/libdevice_ulp_test.cu" >"$W/host.log" 2>&1
+	host_expect "the libdevice parts and the ULP suite build as host C++ with -Wall -Werror" $? 0
+	[ -x "$W/ldt" ] || { sed -n 1,30p "$W/host.log"; finish; }
+	"$W/ldt" --list >"$W/domains.txt"
+	host_expect "--list prints the domains" $? 0
+	for d in $(cat "$W/domains.txt"); do
+		"$W/ldt" --domain "$d" >"$W/dom-$d.log" 2>&1
+		rc=$?
+		n_ok=$(grep -c '^ok' "$W/dom-$d.log")
+		host_expect "domain $d: every row at or under its bound ($n_ok rows)" $rc 0
+		grep '^FAIL' "$W/dom-$d.log" | sed -n 1,8p
+	done
+fi
 
 # The completeness check is falsifiable too: a pending list that is wrong
 # must fail the comparison it feeds.
@@ -160,32 +210,34 @@ cmp -s "$W/missing.txt" "$W/pending-wrong.txt"
 expect_rc "a pending list that differs from the undefined names fails the comparison" $? 1
 
 # ---- the checker is falsifiable ---------------------------------------------
-"$CXX" $HFLAGS -DLIBDEVICE_SELFTEST_BROKEN -o "$W/ldt-broken" "$T/libdevice_ulp_test.cu" >"$W/broken.log" 2>&1
-expect_rc "the broken-function variant builds" $? 0
-"$W/ldt-broken" --domain selftest >"$W/broken-run.log" 2>&1
-expect_rc "a function above its bound is a failed row (exit 1)" $? 1
-for row in __selftest_one_ulp_over __selftest_run2_asym __selftest_round_wrong __selftest_d2f_wrong __selftest_run3_wrong; do
-	grep -q "^FAIL $row" "$W/broken-run.log"
-	expect_rc "the failed row $row names the function" $? 0
-done
-grep -q 'worst at x=.* y=.* z=' "$W/broken-run.log"
-expect_rc "a failed row prints the arguments of its worst error (three arguments)" $? 0
-for row in __selftest_run2_ok __selftest_round_ok __selftest_seeds_differ; do
-	grep -q "^ok   $row" "$W/broken-run.log"
-	expect_rc "the row $row of a correct function is ok" $? 0
-done
-grep -q '^ok   __selftest_exact' "$W/broken-run.log"
-expect_rc "a function inside its bound in the same run is an ok row" $? 0
-"$W/ldt" --domain nonesuch >"$W/neg1.log" 2>&1
-expect_rc "an unknown domain is a usage error (exit 2)" $? 2
-"$W/ldt" --bogus >"$W/neg2.log" 2>&1
-expect_rc "an unknown argument is a usage error (exit 2)" $? 2
-"$W/ldt" --domain >"$W/neg3.log" 2>&1
-expect_rc "--domain without a name is a usage error (exit 2)" $? 2
-"$W/ldt" --help >"$W/help.log" 2>&1
-expect_rc "--help exits 0" $? 0
-grep -q -- '--domain' "$W/help.log"
-expect_rc "--help names --domain" $? 0
+if [ "$HOST_QUAD" = yes ]; then
+	"$CXX" $HFLAGS -DLIBDEVICE_SELFTEST_BROKEN -o "$W/ldt-broken" "$T/libdevice_ulp_test.cu" >"$W/broken.log" 2>&1
+	host_expect "the broken-function variant builds" $? 0
+	"$W/ldt-broken" --domain selftest >"$W/broken-run.log" 2>&1
+	host_expect "a function above its bound is a failed row (exit 1)" $? 1
+	for row in __selftest_one_ulp_over __selftest_run2_asym __selftest_round_wrong __selftest_d2f_wrong __selftest_run3_wrong; do
+		grep -q "^FAIL $row" "$W/broken-run.log"
+		host_expect "the failed row $row names the function" $? 0
+	done
+	grep -q 'worst at x=.* y=.* z=' "$W/broken-run.log"
+	host_expect "a failed row prints the arguments of its worst error (three arguments)" $? 0
+	for row in __selftest_run2_ok __selftest_round_ok __selftest_seeds_differ; do
+		grep -q "^ok   $row" "$W/broken-run.log"
+		host_expect "the row $row of a correct function is ok" $? 0
+	done
+	grep -q '^ok   __selftest_exact' "$W/broken-run.log"
+	host_expect "a function inside its bound in the same run is an ok row" $? 0
+	"$W/ldt" --domain nonesuch >"$W/neg1.log" 2>&1
+	host_expect "an unknown domain is a usage error (exit 2)" $? 2
+	"$W/ldt" --bogus >"$W/neg2.log" 2>&1
+	host_expect "an unknown argument is a usage error (exit 2)" $? 2
+	"$W/ldt" --domain >"$W/neg3.log" 2>&1
+	host_expect "--domain without a name is a usage error (exit 2)" $? 2
+	"$W/ldt" --help >"$W/help.log" 2>&1
+	host_expect "--help exits 0" $? 0
+	grep -q -- '--domain' "$W/help.log"
+	host_expect "--help names --domain" $? 0
+fi
 
 # ---- the libdevice-ulp row of the test boot ---------------------------------
 sh "$SRC/tests/libdevice_ulp_row.sh" --sdk "$W/no-such-sdk" >"$W/row-nosdk.log" 2>&1
@@ -279,5 +331,95 @@ sh "$SRC/tests/libdevice_ulp_row.sh" --sdk "$W/fake-sdk" --work "$W/no-such-work
 expect_rc "a work directory that does not exist is refused (exit 2)" $? 2
 grep -q 'work directory does not exist' "$W/row-work.log"
 expect_rc "the refusal names the missing work directory" $? 0
+
+# ---- the host long-double probe ---------------------------------------------
+# A quad host proves the skip count: the steps it ran are the steps a not-quad
+# host skips.
+if [ "$HOST_QUAD" = yes ]; then
+	[ "$HOST_RAN" -eq "$HOST_STEPS" ]
+	expect_rc "the host steps run ($HOST_RAN) are the steps a not-quad host skips ($HOST_STEPS)" $? 0
+fi
+# Driven with fake compilers (a fake "compiles" by installing a program that
+# prints the five traits of its long double, then exits FAKE_STATUS), so the
+# not-quad branch runs on this quad host.
+mkdir "$W/pq"
+cat >"$W/fake-cxx" <<'FAKE'
+#!/bin/sh
+out=
+while [ $# -gt 0 ]; do
+	[ "$1" = -o ] && out=$2
+	shift
+done
+[ -z "${FAKE_CXX_FAIL:-}" ] || { echo "fake-cxx: error: cannot compile the probe"; exit 1; }
+cat >"$out" <<'PROG'
+#!/bin/sh
+printf '%s %s %s %s %s\n' "${FAKE_RADIX:-2}" "$FAKE_DIGITS" "${FAKE_MIN_EXP:--16381}" "${FAKE_MAX_EXP:-16384}" "${FAKE_IEC:-1}"
+exit ${FAKE_STATUS:-0}
+PROG
+chmod 755 "$out"
+FAKE
+chmod 755 "$W/fake-cxx"
+probe_fake() {
+	env "$@" sh "$PROBE" "$W/fake-cxx" "$W/pq" >"$W/pq.log" 2>&1
+}
+not_ok_not_skip() {
+	[ "$1" -ne $PROBE_OK ] && [ "$1" -ne $PROBE_NOT_QUAD ]
+}
+probe_fake FAKE_DIGITS=64
+expect_rc "a 64-bit mantissa is the not-quad answer (status $PROBE_NOT_QUAD)" $? $PROBE_NOT_QUAD
+grep -qx 'libdevice host suite skipped: long double has a 64-bit mantissa and is not IEEE quad .*; run the suite on a host whose long double is quad' "$W/pq.log"
+expect_rc "the not-quad answer is one reason line with the mantissa bits and the way out" $? 0
+[ "$(wc -l <"$W/pq.log" | tr -d ' ')" -eq 1 ]
+expect_rc "the not-quad answer prints nothing else" $? 0
+probe_fake FAKE_DIGITS=112
+expect_rc "a 112-bit mantissa is still not quad (the bound is 113)" $? $PROBE_NOT_QUAD
+probe_fake FAKE_DIGITS=113 FAKE_RADIX=10
+expect_rc "a 113-digit decimal long double is not quad" $? $PROBE_NOT_QUAD
+probe_fake FAKE_DIGITS=113 FAKE_MAX_EXP=1024
+expect_rc "a 113-bit mantissa with the exponent range of a double is not quad" $? $PROBE_NOT_QUAD
+probe_fake FAKE_DIGITS=113 FAKE_IEC=0
+expect_rc "a 113-bit mantissa that is not IEC 559 is not quad" $? $PROBE_NOT_QUAD
+probe_fake FAKE_DIGITS=113
+expect_rc "binary128 runs the host suite (status $PROBE_OK)" $? $PROBE_OK
+probe_fake FAKE_CXX_FAIL=1 FAKE_DIGITS=64
+pq_rc=$?
+not_ok_not_skip $pq_rc
+expect_rc "a probe that cannot compile is neither a pass nor a skip (status $pq_rc)" $? 0
+grep -q 'libdevice host probe failed' "$W/pq.log"
+expect_rc "a probe that cannot compile is reported as an error with its reason" $? 0
+grep -q 'cannot compile the probe' "$W/pq.log"
+expect_rc "the compiler's own message follows the error line" $? 0
+probe_fake FAKE_DIGITS=banana
+pq_rc=$?
+not_ok_not_skip $pq_rc
+expect_rc "a probe that prints no number is an error, not a skip (status $pq_rc)" $? 0
+probe_fake FAKE_DIGITS=113 FAKE_STATUS=1
+expect_rc "a probe that prints binary128 and exits 1 is an error, not a pass" $? 1
+probe_fake FAKE_DIGITS=64 FAKE_STATUS=1
+expect_rc "a probe that prints a narrow type and exits 1 is an error, not a skip" $? 1
+mkdir "$W/pq-shared"
+printf '#error planted\n' >"$W/pq-shared/ldprobe.cc"
+chmod 444 "$W/pq-shared/ldprobe.cc"
+FAKE_DIGITS=113 sh "$PROBE" "$W/fake-cxx" "$W/pq-shared" >"$W/pq.log" 2>&1
+expect_rc "a planted read-only file of the probe's old fixed name does not matter" $? $PROBE_OK
+[ "$(ls "$W/pq-shared" | wc -l | tr -d ' ')" -eq 1 ]
+expect_rc "the probe leaves nothing behind in the work directory" $? 0
+sh "$PROBE" >"$W/pq-usage.log" 2>&1
+expect_rc "the probe without arguments is a usage error (exit 2)" $? 2
+# The whole script on a host the probe takes for narrow: one reason line, every
+# host-suite step skipped (counted, not passed, not failed), the device-side
+# steps still run.  The nested run does not nest again.
+if [ -z "${LIBDEVICE_NESTED:-}" ]; then
+	CUDA_NATIVE_TEST_REPO=$REPO LIBDEVICE_NESTED=1 FAKE_DIGITS=64 LIBDEVICE_PROBE_CXX=$W/fake-cxx sh "$SRC/tests/libdevice_test.sh" >"$W/nested.log" 2>&1
+	expect_rc "the suite on a not-quad host exits 0" $? 0
+	grep -c '^skip libdevice host suite skipped: long double has a 64-bit mantissa' "$W/nested.log" | grep -qx 1
+	expect_rc "the suite on a not-quad host prints one skip reason line" $? 0
+	tail -n 1 "$W/nested.log" | grep -q " 0 failed, $HOST_STEPS skipped\$"
+	expect_rc "the suite on a not-quad host counts $HOST_STEPS steps skipped and none failed" $? 0
+	grep -q '^ok   a missing SDK is a failed row' "$W/nested.log"
+	expect_rc "the device-side steps still ran on a not-quad host" $? 0
+	! grep -q 'build as host C++' "$W/nested.log"
+	expect_rc "no host-suite step ran or failed on a not-quad host" $? 0
+fi
 
 finish

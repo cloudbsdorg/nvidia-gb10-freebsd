@@ -112,3 +112,22 @@ error (no device, no memory, a faulting kernel).
 .Sh SEE ALSO
 .Xr nvcc 1 ,
 .Xr cuda-native-libdevice 7
+.Sh CAVEATS
+.Nm libdevice_ulp_test
+needs a host C++ compiler whose
+.Vt long double
+has the 113-bit mantissa of IEEE quad (arm64 has one, amd64 has the narrower x87 type),
+because its reference products are exact only in that type, and it refuses to
+build without one.
+.Pa tests/libdevice_test.sh
+asks
+.Pa tests/libdevice_host_probe.sh
+first: on a host without a quad
+.Vt long double
+it prints one reason line, counts every host step as skipped (neither passed
+nor failed), and still runs the steps that do not need the host program.
+A probe that cannot compile is an error, not a skip.
+.Nm libdevice_ulp_device
+and
+.Nm libdevice_ulp_row.sh
+run on the GPU and do not need it.
