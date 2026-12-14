@@ -20,7 +20,12 @@
  * The opt-out macros of the Math API are honoured: __CUDA_NO_HALF_CONVERSIONS__
  * takes the float constructor and the float conversion away from __half,
  * __CUDA_NO_HALF_OPERATORS__ takes the scalar operators away and
- * __CUDA_NO_HALF2_OPERATORS__ the pair ones.
+ * __CUDA_NO_HALF2_OPERATORS__ the pair ones.  With a scalar macro defined,
+ * call __hadd, __hsub, __hmul, __hdiv, __hneg, __heq, __hne, __hlt, __hle,
+ * __hgt and __hge.  With a pair macro defined, call __hadd2, __hsub2,
+ * __hmul2, __h2div, __hneg2, __hbeq2 and __hbneu2 for == and !=, and
+ * __hblt2, __hble2, __hbgt2 and __hbge2 for the ordered comparisons (each
+ * returns the both-lanes boolean).
  */
 #ifndef __CUDA_FP16_H__
 #define __CUDA_FP16_H__

@@ -13,7 +13,7 @@
  * + - * /, their compound assignments, prefix and postfix ++ and --, the
  * ordered comparisons < <= > >= (true only when both lanes compare true), and
  * == and != over both lanes: == is true only when both lanes are equal, and
- * != is true only when both lanes differ or are unordered, so both can be
+ * != is true only when each lane is unequal or unordered, so both can be
  * false for one pair.
  *
  * A family invokes the scalar macro with its type and the encoding of 1.0,

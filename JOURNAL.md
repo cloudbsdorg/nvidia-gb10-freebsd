@@ -1792,5 +1792,16 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Round 2 found the pair operator set incomplete against the Math API: `__half2`/`__nv_bfloat162` also have prefix/postfix `++`/`--` and the ordered `< <= > >=` (`__hblt2` and friends), and pair `==`/`!=` need their both-lanes semantics stated in the header. Added them (the pair macro takes `PAIR_ONE` for `++`/`--`), with host checks (pair `++`/`--`, ordered pair comparisons, mixed lanes where `<` and `<=` are false, and `==`/`!=` both false) and six device kernels per family (`k_op_lt`, `k_op_ne`, `k_op_eq2`, `k_op_lt2`, `k_op_inc`, `k_op_addeq`) so the device path of more than four operators is compiled; red first (7 FAIL, `tmp/red-pair-ops.log`).
 - Also fixed: the pair `==`/`!=` semantics are stated in the header (== true only when both lanes equal; != true only when both lanes differ or are unordered; both can be false); the opt-out test is one file (`operators_optout.cu`) used by both the negative and positive matrix, with the selector and conversion `#error` guards; the selector list and the other-three flags are derived once (no hand-written OTHERS strings, no `case` variable); the negative failure message says what rc=0 and a reworded diagnostic mean.
 - The matrix remains falsifiable: removing the bf16 pair guard makes the BF162 negative fail with the new message (`tmp/red-guard2.log`).
-- Suite 100/100: 234 fp16 host checks, 252 bf16 host checks, 66/69 isa rows.
+- Suite 100/100: 234 fp16 host checks, 252 bf16 host checks, 66/69 isa rows.  The total goes from 101 to 100 because `operators_negative.cu` and `operators_positive.cu` became the single `operators_optout.cu`, so the provenance loop checks one file instead of two; the matrix checks themselves stay ten (four negatives, four positives, two bare compiles).
 - Next: gate round 3, commit, push; then the ggml union survey check.
+
+## 2026-12-13T23:20Z #2433 group 3: the ggml union translation unit
+- Ran `scripts/llama-native-survey.sh` (from the llama-native worktree) against a synthetic ggml-cuda tree whose `vendors/cuda.h` includes `<cuda_fp16.h>` and `<cuda_bf16.h>` (the shape of the real file), with the SDK built by `mksdk.sh` and clang 23, and absolute paths. Green: 0 missing headers, 0 absent names, host and device passes rc=0, the survey converged in 4 rounds (`tmp/survey-work/survey.md`).
+- Red: the same run against a copy of the SDK with those two headers removed reports exactly `cuda_bf16.h` and `cuda_fp16.h` as missing (2 headers, stubbed, `tmp/survey-work-old2/survey.md`), so the check is falsifiable.
+- No repository change for this group: the survey script belongs to the llama-native worktree; the SDK headers are what it reads.
+- Next: a cleanup commit for the round-3 Review-open items (pair NaN-lane checks, header guidance, pair != wording), gated and pushed.
+
+## 2026-12-13T23:15Z #2433 cleanup commit, review round 1 fixes
+- Fixed: the opt-out guidance in `cuda_fp16.h`/`cuda_bf16.h` now lists the scalar intrinsics and the pair ones (`__hbeq2`/`__hbneu2` for ==/!=, `__hblt2`/`__hble2`/`__hbgt2`/`__hbge2` for the ordered comparisons, each returning the both-lanes boolean); the new NaN-lane failure labels spell out both operands (`(NaN,NaN),(1,2)`) instead of `NaN,p`.
+- Suite 100/100: 239 fp16 host checks, 257 bf16 host checks.
+- Next: gate round 2, commit, push.

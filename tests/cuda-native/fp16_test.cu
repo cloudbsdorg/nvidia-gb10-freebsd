@@ -1096,6 +1096,16 @@ int main(void)
 		/* One lane equal: == is false and != is false too. */
 		truth("operator== pair mixed is false", !(p == m));
 		truth("operator!= pair mixed is false", !(p != m));
+
+		/* The unordered half of the pair semantics. */
+		__half2 nn = h2x(0x7E00u, 0x7E00u);	/* (NaN, NaN) */
+		__half2 nm = h2x(0x7E00u, 0x3C00u);	/* (NaN, 1) */
+
+		truth("pair != NaN,NaN is true", nn != nn);
+		truth("pair == NaN,NaN is false", !(nn == nn));
+		truth("pair < (NaN,NaN),(1,2) is false", !(nn < p));
+		truth("pair >= (NaN,NaN),(1,2) is false", !(nn >= p));
+		truth("pair != (NaN,1),(NaN,1) is false", !(nm != nm));
 	}
 
 	printf("fp16 host: %d passed, %d failed\n", cn_pass, cn_fail);
