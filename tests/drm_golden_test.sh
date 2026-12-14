@@ -1,0 +1,295 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# drm_golden_test.sh - the drm-golden(8) recorder and compare, driven against a
+# scripted ioctl layer (Track #2381).
+#
+# The fake ioctl layer is a compile-time seam, not LD_PRELOAD: the test links
+# dg_fake.c into a second binary from the same sources, so the real recorder,
+# the real document builder and the real compare all run unchanged and only the
+# device answers are scripted.  LD_PRELOAD would have to interpose open, ioctl,
+# read, mmap and fstat across libc and would not see the bus-id lookup; the
+# seam keeps the whole tool under test and needs no GPU.
+#
+# Run: sh tests/drm_golden_test.sh   (TMPDIR must name a scratch directory)
+set -eu
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
+LC_ALL=C
+export PATH LC_ALL
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
+DG=$REPO/tests/drm-golden
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
+W=$(mktemp -d "$TMPDIR/drm-golden-test.XXXXXXXX") || exit 99
+trap 'rm -rf "$W"' EXIT HUP INT QUIT TERM
+
+FAILS=0
+ok() { printf 'ok   %s\n' "$1"; }
+bad() { FAILS=$((FAILS + 1)); printf 'FAIL %s\n' "$1"; }
+
+# build OUT SOURCE...: compile the sources of tests/drm-golden with the base cc.
+build() {
+	_out=$1
+	shift
+	( cd "$DG" && cc -std=c99 -Wall -Wextra -Werror -I "$DG/include" -I "$DG" -o "$_out" "$@" )
+}
+set -- dg_main.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c dg_identity.c
+
+# (a) both binaries build from the base cc with warnings as errors.
+build "$W/drm-golden" "$@" dg_syscalls.c 2> "$W/cc1.log" \
+	&& ok "the shipped tool builds" || { bad "the shipped tool builds"; cat "$W/cc1.log"; }
+build "$W/drm-golden-fake" "$@" dg_fake.c dg_fake_display.c dg_fake_nv.c \
+	2> "$W/cc2.log" \
+	&& ok "the fake-layer tool builds" || { bad "the fake-layer tool builds"; cat "$W/cc2.log"; }
+
+# (b) --help prints the usage and exits 0.
+"$W/drm-golden" --help > "$W/help.out" 2>&1 && \
+	grep -q "usage: drm-golden record" "$W/help.out" \
+	&& ok "--help prints the usage" || bad "--help prints the usage"
+
+# The seat tool and state the fake reads (grant and revoke, as the seat daemon).
+printf revoked > "$W/seat.state"
+cat > "$W/seat-tool.sh" <<'SEAT'
+#!/bin/sh
+verb=$1
+if [ "$verb" = grant ]; then printf granted > "$DRM_GOLDEN_FAKE_SEAT"; else printf revoked > "$DRM_GOLDEN_FAKE_SEAT"; fi
+SEAT
+chmod +x "$W/seat-tool.sh"
+
+# record_one OUT [SCRIPT]: run the fake recorder for the three identities.
+record_one() {
+	_out=$1
+	_script=${2:-}
+	env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$_script" \
+		"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 \
+		--modeset 1 --user "$(id -un)" --seat-tool "$W/seat-tool.sh" \
+		--jsonl > "$_out" 2> "$_out.err"
+}
+
+# A tiny helper that prints a DRM request code from the real header, so the
+# ioctl-fail case fails a request the recorder really issues.
+printf '#include <stdio.h>\n#include "dg_drm.h"\nint main(void){printf("%%lu\\n",(unsigned long)DRM_IOCTL_VERSION);return 0;}\n' > "$W/req.c"
+build "$W/req" "$W/req.c" 2> /dev/null && VER=$("$W/req") || VER=0
+
+# The schema validator: jsonschema when present, otherwise a structural check of
+# the required keys, enums and types (the repo has no jsonschema package).
+cat > "$W/validate.py" <<'PY'
+import json, re, sys
+schema = json.load(open(sys.argv[1]))
+root = schema
+def resolve(ref):
+    node = root
+    for part in ref[2:].split("/"):
+        node = node[part]
+    return node
+def check(inst, sch, path):
+    errs = []
+    if "$ref" in sch:
+        return check(inst, resolve(sch["$ref"]), path)
+    t = sch.get("type")
+    if t is not None:
+        ok = False
+        for ty in (t if isinstance(t, list) else [t]):
+            if ty == "object" and isinstance(inst, dict): ok = True
+            elif ty == "array" and isinstance(inst, list): ok = True
+            elif ty == "string" and isinstance(inst, str): ok = True
+            elif ty == "integer" and isinstance(inst, int) and not isinstance(inst, bool): ok = True
+            elif ty == "boolean" and isinstance(inst, bool): ok = True
+            elif ty == "null" and inst is None: ok = True
+            if ok: break
+        if not ok:
+            return ["%s: type %s, got %s" % (path, t, type(inst).__name__)]
+    if "const" in sch and inst != sch["const"]:
+        errs.append("%s: const" % path)
+    if "enum" in sch and inst not in sch["enum"]:
+        errs.append("%s: enum %s" % (path, sch["enum"]))
+    if "pattern" in sch and isinstance(inst, str) and not re.search(sch["pattern"], inst):
+        errs.append("%s: pattern" % path)
+    if "minimum" in sch and isinstance(inst, (int, float)) and inst < sch["minimum"]:
+        errs.append("%s: minimum" % path)
+    if "maximum" in sch and isinstance(inst, (int, float)) and inst > sch["maximum"]:
+        errs.append("%s: maximum" % path)
+    if isinstance(inst, dict):
+        for req in sch.get("required", []):
+            if req not in inst:
+                errs.append("%s: missing %s" % (path, req))
+        props = sch.get("properties", {})
+        ap = sch.get("additionalProperties", True)
+        for k, v in inst.items():
+            if k in props:
+                errs += check(v, props[k], "%s.%s" % (path, k))
+            elif ap is False:
+                errs.append("%s: extra %s" % (path, k))
+    if isinstance(inst, list) and "items" in sch:
+        for i, v in enumerate(inst):
+            errs += check(v, sch["items"], "%s[%d]" % (path, i))
+    if "oneOf" in sch:
+        n = sum(1 for sub in sch["oneOf"] if not check(inst, sub, path))
+        if n != 1:
+            errs.append("%s: oneOf matched %d" % (path, n))
+    return errs
+n = 0
+for line in open(sys.argv[2]):
+    line = line.strip()
+    if not line:
+        continue
+    n += 1
+    errs = check(json.loads(line), schema, "$")
+    if errs:
+        print("\n".join(errs[:8]))
+        sys.exit(1)
+print("%d lines" % n)
+PY
+SCHEMA=$REPO/schema/drm-golden-1.schema.json
+
+# (c) a fresh recording validates against the schema.
+record_one "$W/fresh.jsonl"
+python3 -I "$W/validate.py" "$SCHEMA" "$W/fresh.jsonl" > "$W/val.log" 2>&1 \
+	&& ok "a fresh recording validates against drm-golden-1" \
+	|| { bad "a fresh recording validates against drm-golden-1"; cat "$W/val.log"; }
+
+# (d) the recorded fake fixture in the tree validates too.
+python3 -I "$W/validate.py" "$SCHEMA" "$REPO/tests/fixtures/drm-golden.jsonl" > "$W/val2.log" 2>&1 \
+	&& ok "the recorded fixture validates against drm-golden-1" \
+	|| { bad "the recorded fixture validates against drm-golden-1"; cat "$W/val2.log"; }
+
+# (e) the schema is registered in schema/samples.json with its fixture.
+python3 -I - "$REPO" <<'PY' && ok "the sample is registered in schema/samples.json" || bad "the sample is not registered"
+import json, os, sys
+repo = sys.argv[1]
+rows = [r for r in json.load(open(os.path.join(repo, "schema/samples.json")))["samples"]
+        if r["schema"] == "schema/drm-golden-1.schema.json"]
+assert rows, "no row"
+assert os.path.isfile(os.path.join(repo, rows[0]["fixture"])), "fixture missing"
+PY
+
+# (f) the bus-id lookup finds the card by id, never by number: two cards whose
+# numbers are swapped against the bus order.
+python3 -I - "$W/fresh.jsonl" <<'PY' && ok "bus-id lookup picks card1 and renderD128, not card0" || bad "bus-id lookup"
+import json, sys
+names = [json.loads(l)["node"]["name"] for l in open(sys.argv[1])
+         if json.loads(l).get("kind") == "record"]
+assert sorted(set(names)) == ["card1", "renderD128"], names
+PY
+printf 'other\n' > /dev/null
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
+	--pci-busid 0000:02:00.0 --modeset 1 --jsonl > "$W/other.jsonl" 2> /dev/null
+python3 -I - "$W/other.jsonl" <<'PY' && ok "the other bus id picks card0 and renderD129" || bad "the other bus id"
+import json, sys
+names = [json.loads(l)["node"]["name"] for l in open(sys.argv[1])
+         if json.loads(l).get("kind") == "record"]
+assert sorted(set(names)) == ["card0", "renderD129"], names
+PY
+
+# (g) identity handling: ungranted refused, granted and root allowed.
+python3 -I - "$W/fresh.jsonl" <<'PY' && ok "identity handling: ungranted EPERM, granted and root allowed" || bad "identity handling"
+import json, sys
+seen = {}
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") != "record" or d["node"]["name"] != "card1":
+        continue
+    i = d["identity"]
+    seen[i["name"]] = (i["granted"], i["flip"]["flip_rc"], i["flip"]["flip_errno"])
+assert seen["ungranted"] == (False, -1, 1), seen
+assert seen["granted"] == (True, 0, 0), seen
+assert seen["root"] == (True, 0, 0), seen
+PY
+
+# (h) a node that cannot be opened is recorded, not fatal.
+printf 'open-fail-after 1 /dev/dri/card1\n' > "$W/script.open"
+record_one "$W/openfail.jsonl" "$W/script.open"
+python3 -I - "$W/openfail.jsonl" <<'PY' && ok "a node that cannot be opened is recorded as unavailable" || bad "open failure"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1":
+        i = d["identity"]
+        assert i["unavailable"]["reason"] == "open-failed", i["unavailable"]
+        assert i["open"]["errno"] == 13, i["open"]
+        break
+else:
+    raise SystemExit("no card1 record")
+PY
+
+# (i) an ioctl that fails is recorded with its errno.
+printf 'ioctl-fail %s\n' "$VER" > "$W/script.ioctl"
+record_one "$W/ioctlfail.jsonl" "$W/script.ioctl"
+python3 -I - "$W/ioctlfail.jsonl" <<'PY' && ok "an ioctl that fails is recorded with its errno" || bad "ioctl failure"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1":
+        v = d["identity"]["version"]
+        assert v["rc"] == -1 and v["errno"] == 5, v
+        break
+else:
+    raise SystemExit("no card1 record")
+PY
+
+# (j) a short read is recorded, not a crash.
+printf 'short-read\n' > "$W/script.short"
+record_one "$W/short.jsonl" "$W/script.short"
+python3 -I - "$W/short.jsonl" <<'PY' && ok "a short read is recorded" || bad "short read"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1" \
+            and d["identity"]["name"] == "root":
+        assert d["identity"]["flip"]["short_read"] is True, d["identity"]["flip"]
+        break
+else:
+    raise SystemExit("no card1 root record")
+PY
+
+# (k) compare: a fixture compared with itself exits 0.
+"$W/drm-golden" compare "$W/fresh.jsonl" "$W/fresh.jsonl" > /dev/null 2>&1 \
+	&& ok "compare of a fixture with itself exits 0" || bad "compare self"
+
+# (l) compare: a changed answer exits 1 and prints the JSON path.
+sed 's/"flip_rc":0/"flip_rc":7/' "$W/fresh.jsonl" > "$W/changed.jsonl"
+rc=0
+"$W/drm-golden" compare "$W/fresh.jsonl" "$W/changed.jsonl" > "$W/cmp.out" 2>&1 || rc=$?
+if [ "$rc" -eq 1 ] && grep -q '\.identity\.flip\.flip_rc' "$W/cmp.out"; then
+	ok "compare exits 1 with the JSON path of the change"
+else
+	bad "compare exits 1 with the JSON path of the change (rc=$rc)"
+fi
+
+# (m) compare: a missing file is a usage error.
+rc=0
+"$W/drm-golden" compare "$W/nope.jsonl" "$W/fresh.jsonl" > /dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] && ok "compare of a missing file is a usage error" || bad "compare missing file"
+
+# (n) a bus id no node answers is refused.
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
+	--pci-busid 9999:99:99.9 --modeset 1 --jsonl > /dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] && ok "a bus id no node answers is refused" || bad "unknown bus id"
+
+# (p) a fresh fake recording is the committed fixture: only the recording
+# user's uid differs, so a refactor of the recorder cannot change an answer
+# unseen.
+rc=0
+"$W/drm-golden" compare "$W/fresh.jsonl" "$REPO/tests/fixtures/drm-golden.jsonl" > "$W/fixcmp.out" 2>&1 || rc=$?
+if [ "$rc" -le 1 ] && ! grep -v '\.identity\.uid:' "$W/fixcmp.out" | grep -q .; then
+	ok "a fresh recording matches the committed fixture"
+else
+	bad "a fresh recording matches the committed fixture"
+	grep -v '\.identity\.uid:' "$W/fixcmp.out" | head
+fi
+
+# (o) the man page lints clean.
+if command -v mandoc > /dev/null 2>&1; then
+	mandoc -T lint -W warning "$REPO/man/drm-golden.8" > "$W/lint.out" 2>&1 \
+		&& [ ! -s "$W/lint.out" ] \
+		&& ok "drm-golden(8) lints clean" || { bad "drm-golden(8) lints clean"; cat "$W/lint.out"; }
+else
+	ok "drm-golden(8) lints clean (mandoc absent, skipped)"
+fi
+
+echo "drm_golden_test.sh: $FAILS failure(s)"
+[ "$FAILS" -eq 0 ] || exit 1
+exit 0

@@ -1,0 +1,86 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * dg_fake.h - the scripted ioctl layer drm-golden(8) is tested against
+ * (Track #2381).  It is a compile-time seam, not LD_PRELOAD: the tests link
+ * dg_fake.c into a second binary from the same sources, so the real recorder,
+ * the real document builder and the real compare all run unchanged and only
+ * the device answers are scripted.  The script and the seat state come from
+ * the environment:
+ *
+ *   DRM_GOLDEN_FAKE_SCRIPT  a file of directives, one per line:
+ *       open-fail PATH            every open of PATH fails EACCES
+ *       open-fail-after N PATH    the open after N good ones fails EACCES
+ *                                 (the recording open, after discovery's)
+ *       ioctl-fail HEX            that request code fails EIO
+ *       short-read                an event read returns fewer bytes
+ *   DRM_GOLDEN_FAKE_SEAT    a file whose contents are "granted" or "revoked"
+ *
+ * The fake answers a small, fixed object graph: one crtc, one connector
+ * (HDMI-A, connected, one mode, an EDID blob), one encoder, two planes (a
+ * primary with an IN_FORMATS blob and a cursor), the properties those name,
+ * dumb buffers with a 64-byte pitch alignment, and the 24 DRM_NVIDIA_* probes
+ * the recorder issues.
+ */
+
+#ifndef DG_FAKE_H
+#define DG_FAKE_H
+
+#include <stdint.h>
+
+#define FAKE_MAX_FDS		16
+#define FAKE_NODES		4
+#define FAKE_CAPS		8
+#define FAKE_FD_BASE		100
+
+struct fake_node {
+	const char	*name;
+	const char	*path;
+	const char	*unique;
+	const char	*driver;
+	unsigned	uid;
+	unsigned	gid;
+	unsigned	mode;
+	int		nvidia;		/* the card the bus id names */
+	int		render;		/* a render node: no display */
+};
+
+struct fake_fd {
+	int		used;
+	int		node;
+	int		pending_event;
+	uint32_t	caps[FAKE_CAPS];
+	uint32_t	dumb_handle;
+	uint32_t	dumb_pitch;
+	uint64_t	dumb_size;
+	uint32_t	fb_id;
+};
+
+struct fake_state {
+	int		ready;
+	struct fake_fd	fd[FAKE_MAX_FDS];
+	int		open_count[FAKE_NODES];
+	int		open_fail[FAKE_NODES];
+	int		open_fail_after[FAKE_NODES];
+	int		short_read;
+	int		have_ioctl_fail;
+	unsigned long	ioctl_fail;
+	int		seat_granted;
+	uint32_t	next_handle;
+	uint32_t	next_fb;
+};
+
+extern struct fake_state fake;
+
+void fake_init(void);
+int fake_dispatch(int fd, unsigned long req, void *arg);
+/* Each returns 0 when it answered, -1 when it did not handle the request. */
+int fake_core(int fd, unsigned long req, void *arg);
+int fake_display(int fd, unsigned long req, void *arg);
+int fake_nvidia(int fd, unsigned long req, void *arg);
+int fake_legacy(unsigned long req, void *arg);
+/* 1 when the seat gate refuses this command for an ungranted file. */
+int fake_gated(unsigned long req);
+
+#endif /* DG_FAKE_H */
