@@ -219,6 +219,72 @@ extern "C" __global__ void k_h2div(const __half2 *in, __half2 *out)
 	out[0] = __h2div(in[0], in[1]);
 }
 
+// The C++ operators of the Math API, through the same instructions.
+// isa: k_op_add|add\.rn\.f16
+extern "C" __global__ void k_op_add(const __half *in, __half *out)
+{
+	out[0] = in[0] + in[1];
+}
+
+// isa: k_op_mul2|mul\.rn\.f16x2
+extern "C" __global__ void k_op_mul2(const __half2 *in, __half2 *out)
+{
+	out[0] = in[0] * in[1];
+}
+
+// isa: k_op_div|div\.rn\.f32
+extern "C" __global__ void k_op_div(const __half *in, __half *out)
+{
+	out[0] = in[0] / in[1];
+}
+
+// isa: k_op_neg2|xor\.b
+extern "C" __global__ void k_op_neg2(const __half2 *in, __half2 *out)
+{
+	out[0] = -in[0];
+}
+
+// isa: k_op_lt|set\.lt\.f16
+extern "C" __global__ void k_op_lt(const __half *in, int *out)
+{
+	out[0] = in[0] < in[1];
+}
+
+// isa: k_op_ne|set\.neu\.f16
+extern "C" __global__ void k_op_ne(const __half *in, int *out)
+{
+	out[0] = in[0] != in[1];
+}
+
+// isa: k_op_eq2|set\.eq\.u32\.f16x2
+extern "C" __global__ void k_op_eq2(const __half2 *in, int *out)
+{
+	out[0] = in[0] == in[1];
+}
+
+// isa: k_op_lt2|set\.lt\.u32\.f16x2
+extern "C" __global__ void k_op_lt2(const __half2 *in, int *out)
+{
+	out[0] = in[0] < in[1];
+}
+
+// isa: k_op_inc|add\.rn\.f16
+extern "C" __global__ void k_op_inc(const __half *in, __half *out)
+{
+	__half h = in[0];
+
+	out[0] = ++h;
+}
+
+// isa: k_op_addeq|add\.rn\.f16
+extern "C" __global__ void k_op_addeq(const __half *in, __half *out)
+{
+	__half h = in[0];
+
+	h += in[1];
+	out[0] = h;
+}
+
 // isa: k_hneg|xor\.b
 extern "C" __global__ void k_hneg(const __half *in, __half *out)
 {
@@ -915,6 +981,121 @@ int main(void)
 		    0x8000u);
 		bits("__hmin_nan -0,+0 is -0", __hmin_nan(nz, pz).__x,
 		    0x8000u);
+	}
+
+	/* ---- the C++ operators ---------------------------------------------- */
+	{
+		__half one = h16(0x3C00u), two = h16(0x4000u);
+		__half x, y;
+
+		bits("operator+ 1+2", (one + two).__x, 0x4200u);
+		bits("operator- 2-1", (two - one).__x, 0x3C00u);
+		bits("operator* 1*2", (one * two).__x, 0x4000u);
+		bits("operator/ 1/2", (one / two).__x, 0x3800u);
+		bits("unary + returns the value", (+one).__x, 0x3C00u);
+		bits("unary - negates", (-one).__x, 0xBC00u);
+		x = one;
+		x += two;
+		bits("operator+= 1+2", x.__x, 0x4200u);
+		x -= two;
+		bits("operator-= 3-2", x.__x, 0x3C00u);
+		x *= two;
+		bits("operator*= 1*2", x.__x, 0x4000u);
+		x /= two;
+		bits("operator/= 2/2", x.__x, 0x3C00u);
+		x = one;
+		y = x++;
+		bits("postfix ++ returns the old value", y.__x, 0x3C00u);
+		bits("postfix ++ leaves 2", x.__x, 0x4000u);
+		y = ++x;
+		bits("prefix ++ returns 3", y.__x, 0x4200u);
+		bits("prefix ++ leaves 3", x.__x, 0x4200u);
+		y = x--;
+		bits("postfix -- returns the old value", y.__x, 0x4200u);
+		bits("postfix -- leaves 2", x.__x, 0x4000u);
+		y = --x;
+		bits("prefix -- returns 1", y.__x, 0x3C00u);
+		truth("operator== 1,1", one == one);
+		truth("operator== 1,2 is false", !(one == two));
+		truth("operator!= 1,2", one != two);
+		truth("operator< 1,2", one < two);
+		truth("operator<= 1,1", one <= one);
+		truth("operator> 2,1", two > one);
+		truth("operator>= 1,1", one >= one);
+
+		/* == is ordered (false for a NaN), != is unordered (true). */
+		__half nan = h16(0x7E00u);
+
+		truth("operator== NaN,NaN is false", !(nan == nan));
+		truth("operator!= NaN,NaN is true", nan != nan);
+		truth("operator< NaN,1 is false", !(nan < one));
+		truth("operator>= NaN,1 is false", !(nan >= one));
+	}
+
+	/* ---- the C++ operators of a pair ------------------------------------ */
+	{
+		__half2 p = h2x(0x3C00u, 0x4000u);	/* (1, 2) */
+		__half2 q = h2x(0x4200u, 0x4400u);	/* (3, 4) */
+		__half2 m = h2x(0x3C00u, 0x4400u);	/* (1, 4) */
+		__half2 x;
+
+		bits("operator+ pair", pair_bits((p + q).x.__x,
+		    (p + q).y.__x), 0x46004400u);
+		bits("operator- pair", pair_bits((q - p).x.__x,
+		    (q - p).y.__x), 0x40004000u);
+		bits("operator* pair", pair_bits((p * q).x.__x,
+		    (p * q).y.__x), 0x48004200u);
+		bits("operator/ pair", pair_bits((p / q).x.__x,
+		    (p / q).y.__x), 0x38003555u);
+		bits("unary + pair", pair_bits((+p).x.__x, (+p).y.__x),
+		    0x40003C00u);
+		bits("unary - pair", pair_bits((-p).x.__x, (-p).y.__x),
+		    0xC000BC00u);
+		x = p;
+		x += q;
+		bits("operator+= pair", pair_bits(x.x.__x, x.y.__x),
+		    0x46004400u);
+		x = q;
+		x -= p;
+		bits("operator-= pair", pair_bits(x.x.__x, x.y.__x),
+		    0x40004000u);
+		x = p;
+		x *= q;
+		bits("operator*= pair", pair_bits(x.x.__x, x.y.__x),
+		    0x48004200u);
+		x = p;
+		x /= q;
+		bits("operator/= pair", pair_bits(x.x.__x, x.y.__x),
+		    0x38003555u);
+		x = p;
+		__half2 old = x++;
+		bits("pair postfix ++ returns (1,2)", pair_bits(old.x.__x,
+		    old.y.__x), 0x40003C00u);
+		bits("pair postfix ++ leaves (2,3)", pair_bits(x.x.__x,
+		    x.y.__x), 0x42004000u);
+		old = ++x;
+		bits("pair prefix ++ returns (3,4)", pair_bits(old.x.__x,
+		    old.y.__x), 0x44004200u);
+		old = x--;
+		bits("pair postfix -- returns (3,4)", pair_bits(old.x.__x,
+		    old.y.__x), 0x44004200u);
+		bits("pair postfix -- leaves (2,3)", pair_bits(x.x.__x,
+		    x.y.__x), 0x42004000u);
+		old = --x;
+		bits("pair prefix -- returns (1,2)", pair_bits(old.x.__x,
+		    old.y.__x), 0x40003C00u);
+		truth("operator< pair p,q", p < q);
+		truth("operator<= pair p,p", p <= p);
+		truth("operator> pair q,p", q > p);
+		truth("operator>= pair p,p", p >= p);
+		truth("operator< pair mixed is false", !(p < m));
+		truth("operator<= pair mixed is false", !(q <= m));
+		truth("operator== pair p,p", p == p);
+		truth("operator== pair p,q is false", !(p == q));
+		truth("operator!= pair p,q", p != q);
+		/* One lane equal: == is false and != is false too. */
+		truth("operator== pair mixed is false", !(p == m));
+		truth("operator!= pair mixed is false", !(p != m));
 	}
 
 	printf("fp16 host: %d passed, %d failed\n", cn_pass, cn_fail);

@@ -1767,3 +1767,30 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - The earlier device-path line above is corrected: fp16 `max/min.f16[x2]` and `.NaN` forms are from sm_80, not sm_53; the half comparisons stay at sm_53.
 - Suite 83/83: 179 fp16 host checks, 197 bf16 host checks, 56/58 isa rows, the sm_70/sm_80 boundaries, the header policy and the harness probe.
 - Next: the gate receipt for this diff, commit, push, Track comment; then the C++ operators and the `__CUDA_NO_*_OPERATORS__` negative compiles, then the ggml union survey check.
+
+## 2026-12-13T22:10Z #2433 group 1 committed and pushed (0197d41)
+- Committed and pushed agent/2433-sdk-fp16 (0197d41); Track comment 20806 on #2433 before the push.
+- Review round 2 leftovers are in the commit's Review-open lines: the device paths are PTX-checked only (a GB10 seat run is the follow-up); the host __hfma double-rounds versus the fused result (0x3B00*0x3C94+0x8001 gives 0x3C02, fused 0x3C01); the pair expectations shift an unsigned short without a cast (UB); COMPARE_DEVICE/HOST carry unused parameters; the *_HOST helper names describe a device fallback too; compare16.h names isnan/isinf while the code calls is_nan/is_inf; fp16/arith.h's division paragraph still says "the exact one"; not every public spelling has a test yet.
+- Two round-2 findings rejected with the documentation: fma.rn.sat.f16 is valid (PTX ISA 9.7.4.4), and all saturating forms clamp to [0,1] (CUDA Math API).
+- Next: group 2, the C++ operators and the __CUDA_NO_*_OPERATORS__ negative compiles, red first.
+
+## 2026-12-13T22:30Z #2433 group 2: the C++ operators and their opt-out macros
+- Red first: the host tests gained 33 operator checks per family and four device kernels each; the fp16 isa rows go from 56 to 60 (the four `k_op_*` kernels) and the bf16 rows from 58 to 63 (the same four kernels plus the second isa line of `k_op_div`), and every new row lowers. The suite gained `operators_negative.cu` (one selector per opt-out macro, a compile that must fail) and `operators_positive.cu` (the complement of each, which must compile). Before any operator existed the suite had 8 FAIL (the host and PTX compiles of both inputs and the positive twin), `tmp/red-operators.log`.
+- New: `cuda_native/operators16.h` writes the scalar and pair operators once (unary +/-, binary + - * /, the compound assignments, prefix/postfix ++/--, the ordered == < <= > >= and the unordered !=; pair ==/!= over both lanes through `__hbeq2`/`__hbneu2`); `fp16/operators.h` and `bf16/operators.h` invoke them under `__CUDA_NO_HALF_OPERATORS__`/`__CUDA_NO_HALF2_OPERATORS__` and `__CUDA_NO_BFLOAT16_OPERATORS__`/`__CUDA_NO_BFLOAT162_OPERATORS__`. `cuda_fp16.h` and `cuda_bf16.h` include them.
+- Each negative compile defines one operator macro plus the two conversion opt-outs, because with conversions on `a + b` would fall back to float; each positive twin defines the other three operator macros and the same conversion opt-outs, so the refusal is that one macro and not a broken header. A bare compile of either file stops with its own #error.
+- Between red and green one test expectation was corrected: `q - p` for the fp16 pair (1,2) and (3,4) is (2,2), 0x40004000, not 0x42004000.
+- Suite 101/101: 222 fp16 host checks, 240 bf16 host checks, 60/63 isa rows, the per-macro operator matrix and its bare-compile guards.
+- Next: the ggml union survey check.
+
+## 2026-12-13T22:45Z #2433 group 2, review round 1 fixes
+- Fixed: the pair operator macro takes only the pair type (both families name their pair functions the same way, so the five parameters carried no information); the operator tests now cover `NaN ==`/`NaN !=`, `NaN <`, the pair mixed-lane case where `==` and `!=` are both false, pair `-=`/`*=`/`/=` and unary `+`; the pair checks pack through `check.h`'s `pair_bits` (no signed shift); the operator opt-out is proved by a per-macro matrix (each macro alone must refuse its own expression exactly once, the other three must let it compile), and either file stops with its own `#error` when compiled bare; the journal's isa-row accounting now says fp16 56 to 60 and bf16 58 to 63.
+- The matrix is falsifiable: removing the bf16 pair guard makes the BF162 negative fail (rc=0, 0 refusals), `tmp/red-guard.log`.
+- Suite 101/101: 222 fp16 host checks, 240 bf16 host checks, 60/63 isa rows.
+- Next: gate round 2, commit, push; then the ggml union survey check.
+
+## 2026-12-13T23:05Z #2433 group 2, review round 2 fixes
+- Round 2 found the pair operator set incomplete against the Math API: `__half2`/`__nv_bfloat162` also have prefix/postfix `++`/`--` and the ordered `< <= > >=` (`__hblt2` and friends), and pair `==`/`!=` need their both-lanes semantics stated in the header. Added them (the pair macro takes `PAIR_ONE` for `++`/`--`), with host checks (pair `++`/`--`, ordered pair comparisons, mixed lanes where `<` and `<=` are false, and `==`/`!=` both false) and six device kernels per family (`k_op_lt`, `k_op_ne`, `k_op_eq2`, `k_op_lt2`, `k_op_inc`, `k_op_addeq`) so the device path of more than four operators is compiled; red first (7 FAIL, `tmp/red-pair-ops.log`).
+- Also fixed: the pair `==`/`!=` semantics are stated in the header (== true only when both lanes equal; != true only when both lanes differ or are unordered; both can be false); the opt-out test is one file (`operators_optout.cu`) used by both the negative and positive matrix, with the selector and conversion `#error` guards; the selector list and the other-three flags are derived once (no hand-written OTHERS strings, no `case` variable); the negative failure message says what rc=0 and a reworded diagnostic mean.
+- The matrix remains falsifiable: removing the bf16 pair guard makes the BF162 negative fail with the new message (`tmp/red-guard2.log`).
+- Suite 100/100: 234 fp16 host checks, 252 bf16 host checks, 66/69 isa rows.
+- Next: gate round 3, commit, push; then the ggml union survey check.

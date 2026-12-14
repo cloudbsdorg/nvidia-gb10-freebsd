@@ -121,6 +121,7 @@ for f in "$INC"/cuda_fp16.h "$INC"/cuda_bf16.h "$INC"/cuda_native/base16.h \
     "$INC"/cuda_native/fp16/*.h "$INC"/cuda_native/bf16/*.h \
     "$K"/check.h "$K"/fp16_test.cu "$K"/bf16_test.cu "$K"/both_test.cu \
     "$K"/both_test_negative.cu "$K"/optout_negative.cu "$K"/optout_positive.cu \
+    "$K"/operators_optout.cu \
     "$HERE"/cuda_native_fp16_test.sh
 do
 	[ -f "$f" ] || continue
@@ -408,6 +409,76 @@ fi
 rc=$?
 expect_rc "optout_positive.cu still builds a value from its raw view" $rc 0
 [ $rc -eq 0 ] || sed -n 1,10p "$W/optout_ok.log"
+
+# ---- the C++ operators and their opt-out macros ---------------------------
+# The selector list is written once; each case's macro and the other three
+# are derived from it.
+ALL="HALF:__CUDA_NO_HALF_OPERATORS__ HALF2:__CUDA_NO_HALF2_OPERATORS__ \
+    BF16:__CUDA_NO_BFLOAT16_OPERATORS__ BF162:__CUDA_NO_BFLOAT162_OPERATORS__"
+
+# One negative per operator macro: the matching selector and macro, the two
+# conversion opt-outs (so no float fallback remains), exactly one refusal.
+for pair in $ALL; do
+	sel=${pair%%:*}
+	macro=${pair#*:}
+	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT \
+	    -D"OPS_$sel" -D"$macro" -fsyntax-only \
+	    "$K/operators_optout.cu" >"$W/ops_neg_$sel.log" 2>&1
+	rc=$?
+	nerr=$(grep -c 'invalid operands' "$W/ops_neg_$sel.log")
+	if [ $rc -ne 0 ] && [ "$nerr" -eq 1 ]; then
+		ok "$macro takes its operators away ($sel refused once)"
+	else
+		bad "$macro: rc=$rc, $nerr 'invalid operands' (want 1; rc=0 means the macro did not remove its operators, and a reworded compiler diagnostic means the grep pattern here needs updating)"
+		sed -n 1,10p "$W/ops_neg_$sel.log"
+	fi
+done
+
+# The complement of each negative: the other three macros defined, the case's
+# operators present, so the same expression must compile.
+for pair in $ALL; do
+	sel=${pair%%:*}
+	OTHERS=""
+	for other in $ALL; do
+		osel=${other%%:*}
+		omacro=${other#*:}
+		[ "$osel" = "$sel" ] && continue
+		OTHERS="$OTHERS -D$omacro"
+	done
+	"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+	    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT $OTHERS \
+	    -D"OPS_$sel" -fsyntax-only "$K/operators_optout.cu" \
+	    >"$W/ops_ok_$sel.log" 2>&1
+	rc=$?
+	expect_rc "the operators of $sel survive the other three macros" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,10p "$W/ops_ok_$sel.log"
+done
+
+# A bare compile stops with the selector guard; a selected compile without
+# the conversion opt-outs stops with the conversion guard.
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only $OPTOUT -fsyntax-only \
+    "$K/operators_optout.cu" >"$W/ops_bare_sel.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q 'define one of OPS_' "$W/ops_bare_sel.log"; then
+	ok "operators_optout.cu without a selector says which to define"
+else
+	bad "operators_optout.cu without a selector: rc=$rc, want the #error"
+	sed -n 1,10p "$W/ops_bare_sel.log"
+fi
+
+"$CXX" -O2 -Werror -std=c++17 -x cuda --cuda-path="$SDK" \
+    --cuda-gpu-arch="$ARCH" --cuda-host-only -DOPS_HALF -fsyntax-only \
+    "$K/operators_optout.cu" >"$W/ops_bare_conv.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q '__CUDA_NO_HALF_CONVERSIONS__' \
+    "$W/ops_bare_conv.log"; then
+	ok "operators_optout.cu without the conversion opt-outs says so"
+else
+	bad "operators_optout.cu without the conversion opt-outs: rc=$rc, want the #error"
+	sed -n 1,10p "$W/ops_bare_conv.log"
+fi
 
 # ---- cuda_bf16.h alone: no declaration is left without its definition -----
 printf '#include <cuda_bf16.h>\nint main(void) { __half h(1.0f); return (int)h.__x; }\n' \

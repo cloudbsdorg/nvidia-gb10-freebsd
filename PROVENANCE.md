@@ -131,8 +131,9 @@ checked). Sources read for this round: FreeBSD's `sys/compat/linuxkpi/common/src
   - the Runtime API reference: the `cudaError_t` values, `cudaLaunchKernel`, the texture read modes
     and the surface boundary modes;
   - the Driver API reference: `cuuint32_t` and `cuuint64_t`;
-  - the Math API reference: the host math functions, and the half and bfloat16 intrinsic names,
-    signatures, rounding, saturation and NaN behaviour;
+  - the Math API reference: the host math functions, the half and bfloat16 intrinsic names,
+    signatures, rounding, saturation and NaN behaviour, the C++ operators and the
+    `__CUDA_NO_*_OPERATORS__` opt-out macros;
   - the PTX ISA: the half and bfloat16 arithmetic, comparison, conversion and min/max instructions
     and their target-architecture requirements: `add`/`sub`/`mul`/`fma` for half from sm_53,
     `fma` for bfloat16 from sm_80, `add`/`sub`/`mul` and `set` for bfloat16 from sm_90,

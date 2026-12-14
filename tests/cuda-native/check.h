@@ -50,6 +50,13 @@ static void bits(const char *name, unsigned int got, unsigned int want)
 	}
 }
 
+/* pair_bits: the 32 bits of a pair, the low lane first, without a signed
+ * shift (0xBC00 << 16 overflows int and is undefined). */
+static unsigned int pair_bits(unsigned short lo, unsigned short hi)
+{
+	return (unsigned int)lo | ((unsigned int)hi << 16);
+}
+
 /* truth: one boolean expectation, named.  The label states the claim; a
  * failure says that the asserted condition is false, never that a value is
  * "false" beside a label that also says so. */

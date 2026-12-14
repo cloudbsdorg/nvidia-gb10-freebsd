@@ -11,14 +11,17 @@
  *   convert.h   float to bfloat16 and back, and the halves of a pair
  *   arith.h     add, sub, mul, fma, div, neg, abs and the saturating forms
  *   compare.h   the comparisons, the NaN and infinity tests, max and min
+ *   operators.h the C++ operators, and their opt-out macros
  *
  * The storage and the pair bit moves are the shared ones of
  * cuda_native/base16.h; the API bodies are the shared ones of
- * cuda_native/arith16.h and compare16.h.
+ * cuda_native/arith16.h, compare16.h and operators16.h.
  *
- * The opt-out macro of the Math API is honoured:
+ * The opt-out macros of the Math API are honoured:
  * __CUDA_NO_BFLOAT16_CONVERSIONS__ takes the float constructor and the float
- * conversion away from __nv_bfloat16.
+ * conversion away from __nv_bfloat16, __CUDA_NO_BFLOAT16_OPERATORS__ takes
+ * the scalar operators away and __CUDA_NO_BFLOAT162_OPERATORS__ the pair
+ * ones.
  */
 #ifndef __CUDA_BF16_H__
 #define __CUDA_BF16_H__
@@ -31,6 +34,7 @@
 #include "cuda_native/bf16/convert.h"
 #include "cuda_native/bf16/arith.h"
 #include "cuda_native/bf16/compare.h"
+#include "cuda_native/bf16/operators.h"
 
 #endif /* __cplusplus */
 
