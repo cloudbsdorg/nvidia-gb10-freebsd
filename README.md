@@ -1070,6 +1070,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
+| `tests/drm-golden/` | `drm-golden(8)`, the characterization tool of the native DRM module (Track #2381): it records today's nvidia-drm answers as golden fixtures and compares two fixtures; the fake ioctl layer the tests drive lives beside it; see [drm-golden](#drm-golden-native-drm-characterization) |
 
 ## RM client ownership for nvidia-uvm
 
@@ -1182,6 +1183,46 @@ Linuxulator, set `NV_CORE_LINUX_COMPAT=yes` in the environment of `scripts/build
 `NV_CORE_LINUX_COMPAT=yes sh scripts/build-shim.sh --module=nvidia`; the switches are in the
 build stamp, so changing one cleans the objects first). `tests/linux_bridge_test.sh` checks the
 module metadata, the imports and the fuzz 0 patch apply; see `nvidia_linux(4)` and `nvidia(4)`.
+
+## drm-golden (native DRM characterization)
+
+`drm-golden(8)` records what today's nvidia-drm answers, as golden fixtures
+that every later phase of the native DRM module (Track #2381) must match, and
+compares two fixtures. It finds the NVIDIA card's `/dev/dri` nodes by PCI bus
+id, never by number, and records the node owner/group/mode, VERSION,
+GET_UNIQUE, every `DRM_CAP_*`, each `DRM_CLIENT_CAP_*` set and read back, the
+whole object graph (resources, CRTCs, encoders, connectors with EDID, planes
+with formats and modifiers, every property and blob), a table of dumb buffer
+sizes with pitch/size/map offset/mmap read-back, each of the 24
+`DRM_NVIDIA_*` ioctls probed (good call, and the EINVAL/EOPNOTSUPP answers to
+bad pads, bad handles and no modeset), the legacy set's errnos, and the event
+stream of one page flip. The three identities (ungranted video user, granted,
+root) reuse the seat harness of `tests/seat-drm-host`: the tool re-executes
+itself through `su(1)` and grants and revokes through the seat tool.
+
+The output follows `schema/drm-golden-1.schema.json`; versions are numbers.
+`drm-golden compare A B` exits 1 on any difference and prints the JSON path of
+each.
+
+The tests (`tests/drm_golden_test.sh`) drive the recorder against a scripted
+ioctl layer. That layer is a compile-time seam, not LD_PRELOAD: the test links
+`dg_fake.c` into a second binary from the same sources, so the real recorder,
+the real document builder and the real compare all run unchanged and only the
+device answers are scripted. LD_PRELOAD would have to interpose `open`,
+`ioctl`, `read`, `mmap` and `fstat` across libc and would not see the bus-id
+lookup; the seam keeps the whole tool under test and needs no GPU.
+
+Build and run (base cc, no package headers):
+
+```sh
+cd tests/drm-golden
+cc -std=c99 -Wall -Wextra -Werror -I include -I . -o drm-golden \
+   dg_main.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_syscalls.c \
+   dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c \
+   dg_event.c dg_node.c dg_identity.c
+./drm-golden record --jsonl --pci-busid 0000:01:00.0 > golden.jsonl
+./drm-golden compare golden.jsonl golden.jsonl   # exit 0
+```
 
 ## Licence
 

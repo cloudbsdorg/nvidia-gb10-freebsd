@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "drm-golden-1.schema.json",
+  "title": "drm-golden fixture, schema 1",
+  "description": "One value per line for --jsonl (a header then one record per node and identity), or a single document for --json. Versions are numbers: a version string always carries its major, minor and patch as integers.",
+  "oneOf": [
+    {"$ref": "#/$defs/header"},
+    {"$ref": "#/$defs/record"},
+    {"$ref": "#/$defs/document"}
+  ],
+  "$defs": {
+    "tool_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["string", "major", "minor", "patch"],
+      "properties": {
+        "string": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "major": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "minor": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "patch": {"type": "integer", "minimum": 0, "maximum": 65535}
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rc", "errno", "errno_name"],
+      "properties": {
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"}
+      }
+    },
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rc", "errno", "errno_name", "major", "minor", "patch",
+                   "name", "date", "desc"],
+      "properties": {
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"},
+        "major": {"type": "integer"},
+        "minor": {"type": "integer"},
+        "patch": {"type": "integer"},
+        "name": {"type": "string"},
+        "date": {"type": "string"},
+        "desc": {"type": "string"}
+      }
+    },
+    "unique": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rc", "errno", "errno_name", "length", "unique"],
+      "properties": {
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"},
+        "length": {"type": "integer"},
+        "unique": {"type": "string"}
+      }
+    },
+    "cap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "rc", "errno", "errno_name", "value", "supported"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "name": {"type": "string"},
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"},
+        "value": {"type": "integer"},
+        "supported": {"type": "boolean"}
+      }
+    },
+    "client_cap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "set_rc", "set_errno", "set_errno_name",
+                   "get_rc", "get_errno", "get_errno_name", "get_value"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "name": {"type": "string"},
+        "set_rc": {"type": "integer"},
+        "set_errno": {"type": "integer"},
+        "set_errno_name": {"type": "string"},
+        "get_rc": {"type": "integer"},
+        "get_errno": {"type": "integer"},
+        "get_errno_name": {"type": "string"},
+        "get_value": {"type": "integer"}
+      }
+    },
+    "dumb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "bpp", "create_rc", "create_errno",
+                   "create_errno_name", "handle", "pitch", "size", "readback",
+                   "map_rc", "map_errno", "map_errno_name", "offset",
+                   "mmap_rc", "mmap_errno", "destroy_rc", "destroy_errno"],
+      "properties": {
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "bpp": {"type": "integer", "minimum": 1},
+        "create_rc": {"type": "integer"},
+        "create_errno": {"type": "integer"},
+        "create_errno_name": {"type": "string"},
+        "handle": {"type": "integer"},
+        "pitch": {"type": "integer"},
+        "size": {"type": "integer"},
+        "readback": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bytes", "fnv1a32", "zero"],
+              "properties": {
+                "bytes": {"type": "integer"},
+                "fnv1a32": {"type": "integer"},
+                "zero": {"type": "boolean"}
+              }
+            }
+          ]
+        },
+        "map_rc": {"type": "integer"},
+        "map_errno": {"type": "integer"},
+        "map_errno_name": {"type": "string"},
+        "offset": {"type": "integer"},
+        "mmap_rc": {"type": "integer"},
+        "mmap_errno": {"type": "integer"},
+        "destroy_rc": {"type": "integer"},
+        "destroy_errno": {"type": "integer"}
+      }
+    },
+    "probe": {
+      "type": "object",
+      "required": ["probe", "rc", "errno", "errno_name"],
+      "properties": {
+        "probe": {"enum": ["good", "bad_pad", "bad_handle", "modeset"]},
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"}
+      }
+    },
+    "nvidia_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nr", "name", "flags", "needs_modeset", "modeset", "probes"],
+      "properties": {
+        "nr": {"type": "integer", "minimum": 0, "maximum": 24},
+        "name": {"type": "string"},
+        "flags": {"enum": ["render_allow", "none", "master"]},
+        "needs_modeset": {"type": "boolean"},
+        "modeset": {"type": "integer"},
+        "probes": {"type": "array", "items": {"$ref": "#/$defs/probe"}}
+      }
+    },
+    "legacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "request", "rc", "errno", "errno_name"],
+      "properties": {
+        "name": {"type": "string"},
+        "request": {"type": "integer"},
+        "rc": {"type": "integer"},
+        "errno": {"type": "integer"},
+        "errno_name": {"type": "string"}
+      }
+    },
+    "flip": {
+      "type": "object",
+      "required": ["attempted"],
+      "properties": {
+        "attempted": {"type": "boolean"},
+        "reason": {"type": ["string", "null"]},
+        "fb_id": {"type": "integer"},
+        "flip_rc": {"type": "integer"},
+        "flip_errno": {"type": "integer"},
+        "flip_errno_name": {"type": "string"},
+        "short_read": {"type": "boolean"},
+        "create_errno": {"type": "integer"},
+        "addfb2_errno": {"type": "integer"},
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "type_name", "length"],
+            "properties": {
+              "type": {"type": "integer"},
+              "type_name": {"type": "string"},
+              "length": {"type": "integer"},
+              "user_data": {"type": "integer"},
+              "sequence": {"type": "integer"},
+              "tv_sec": {"type": "integer"},
+              "tv_usec": {"type": "integer"}
+            }
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["set_master", "get_magic", "auth_magic", "drop_master"],
+      "properties": {
+        "set_master": {"$ref": "#/$defs/result"},
+        "get_magic": {"$ref": "#/$defs/result"},
+        "auth_magic": {"$ref": "#/$defs/result"},
+        "drop_master": {"$ref": "#/$defs/result"}
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "uid", "granted", "open", "unavailable", "version",
+                   "unique", "caps", "client_caps", "resources", "dumb",
+                   "nvidia", "legacy", "flip", "session"],
+      "properties": {
+        "name": {"enum": ["ungranted", "granted", "root"]},
+        "uid": {"type": "integer", "minimum": 0},
+        "granted": {"type": "boolean"},
+        "open": {"$ref": "#/$defs/result"},
+        "unavailable": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason"],
+              "properties": {
+                "reason": {"enum": ["open-failed", "no-seat-tool",
+                                    "seat-grant-failed", "child-failed"]},
+                "errno": {"type": "integer"},
+                "errno_name": {"type": "string"}
+              }
+            }
+          ]
+        },
+        "version": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/version"}]},
+        "unique": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/unique"}]},
+        "caps": {"type": "array", "items": {"$ref": "#/$defs/cap"}},
+        "client_caps": {"type": "array", "items": {"$ref": "#/$defs/client_cap"}},
+        "resources": {"type": ["object", "null"]},
+        "dumb": {"type": "array", "items": {"$ref": "#/$defs/dumb"}},
+        "nvidia": {"type": "array", "items": {"$ref": "#/$defs/nvidia_entry"}},
+        "legacy": {"type": "array", "items": {"$ref": "#/$defs/legacy"}},
+        "flip": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/flip"}]},
+        "session": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/session"}]}
+      }
+    },
+    "node_meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "owner", "group", "mode"],
+      "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string"},
+        "owner": {"type": "integer"},
+        "group": {"type": "integer"},
+        "mode": {"type": "integer"}
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "tool", "busid", "modeset", "identities"],
+      "properties": {
+        "schema": {"const": "drm-golden-1"},
+        "kind": {"const": "header"},
+        "tool": {"$ref": "#/$defs/tool_version"},
+        "busid": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9]$"},
+        "modeset": {"type": "integer"},
+        "identities": {"type": "array", "items": {"enum": ["ungranted", "granted", "root"]}}
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "node", "identity"],
+      "properties": {
+        "schema": {"const": "drm-golden-1"},
+        "kind": {"const": "record"},
+        "node": {"$ref": "#/$defs/node_meta"},
+        "identity": {"$ref": "#/$defs/identity"}
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "tool", "busid", "modeset", "nodes"],
+      "properties": {
+        "schema": {"const": "drm-golden-1"},
+        "kind": {"const": "document"},
+        "tool": {"$ref": "#/$defs/tool_version"},
+        "busid": {"type": "string", "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9]$"},
+        "modeset": {"type": "integer"},
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "path", "owner", "group", "mode",
+                         "identities"],
+            "properties": {
+              "name": {"type": "string"},
+              "path": {"type": "string"},
+              "owner": {"type": "integer"},
+              "group": {"type": "integer"},
+              "mode": {"type": "integer"},
+              "identities": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/identity"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

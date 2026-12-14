@@ -1,0 +1,136 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 14, 2026
+.Dt DRM-GOLDEN 8
+.Os
+.Sh NAME
+.Nm drm-golden
+.Nd record and compare the golden fixtures of today's nvidia-drm
+.Sh SYNOPSIS
+.Nm
+.Cm record
+.Op Fl -json | Fl -jsonl
+.Fl -pci-busid Ar id
+.Op Fl -user Ar user
+.Op Fl -seat-tool Ar path
+.Op Fl -modeset Ar n
+.Pp
+.Nm
+.Cm compare Ar a Ar b
+.Pp
+.Nm
+.Fl -help
+.Sh DESCRIPTION
+.Nm
+records what today's nvidia-drm answers, as golden fixtures that every later
+phase of the native DRM module must match, and compares two fixtures.
+It is the characterization tool of Track #2381.
+.Pp
+The
+.Cm record
+mode finds the NVIDIA card's
+.Pa /dev/dri
+nodes by PCI bus id, never by number: every node is opened and asked
+.Dv DRM_IOCTL_GET_UNIQUE ,
+and only the nodes whose unique is the requested bus id are recorded.
+For each node it records the node owner, group and mode, the driver
+.Dv DRM_IOCTL_VERSION ,
+the unique id, every
+.Dv DRM_CAP_* ,
+each
+.Dv DRM_CLIENT_CAP_*
+set and read back, the whole object graph (resources, CRTCs, encoders,
+connectors with their EDID blobs, planes with their formats and modifiers,
+every property with its type, flags and values, and the blobs), a table of
+dumb buffer sizes with the pitch, size, map offset and mmap read-back, each of
+the 24
+.Dv DRM_NVIDIA_*
+ioctls probed (the good call where it needs no NVIDIA userspace, and the
+.Dv EINVAL
+and
+.Dv EOPNOTSUPP
+answers to a bad pad, a bad handle and a module whose modeset knob is off),
+the errnos of the legacy pre-KMS set, and the event stream of one page flip.
+.Pp
+The identity runs (an ungranted video user, the granted user, and root) reuse
+the seat harness of
+.Pa tests/seat-drm-host :
+with
+.Fl -user ,
+the tool re-executes itself as the user through
+.Xr su 1
+for the ungranted run, grants and revokes through
+.Fl -seat-tool
+(the display-write probe's grant and revoke, as the seat daemon does) for the
+granted run, and records root directly.
+Without
+.Fl -user
+only the calling identity is recorded.
+.Pp
+The
+.Cm compare
+mode parses two fixtures and prints one line per difference, each with its
+JSON path, so a later phase can name the one answer that moved.
+.Pp
+The options are:
+.Bl -tag -width ".Fl -pci-busid Ar id"
+.It Fl -json
+Print one JSON document (the default).
+.It Fl -jsonl
+Print one JSON object per line: a header, then one record per node and
+identity.
+.It Fl -pci-busid Ar id
+The NVIDIA card as
+.Ar dddd:bb:ss.f
+(a
+.Qq pci:
+prefix is accepted).
+The nodes are found by this id, never by number.
+.It Fl -user Ar user
+Record the three identities for
+.Ar user
+(see above).
+Run as root; the identity is switched through
+.Xr su 1 .
+.It Fl -seat-tool Ar path
+The display-write probe's grant and revoke.
+Without it the granted identity is recorded as unavailable.
+.It Fl -modeset Ar n
+Record as if
+.Va hw.nvidiadrm.modeset
+were
+.Ar n
+(for a no-modeset golden).
+Without it the knob is read.
+.It Fl -help
+Print the usage and exit.
+.El
+.Sh OUTPUT
+The schema is
+.Pa schema/drm-golden-1.schema.json .
+Versions are numbers: a version string always carries its major, minor and
+patch as integers.
+.Sh EXIT STATUS
+.Bl -tag -width indent
+.It 0
+The run finished.
+.It 1
+.Cm compare
+found at least one difference.
+.It 2
+Usage error, or no
+.Pa /dev/dri
+node answers the bus id.
+.El
+.Sh EXAMPLES
+Record the NVIDIA card as three identities and keep the fixture:
+.Bd -literal
+# drm-golden record --jsonl --pci-busid 0000:01:00.0 \e
+    --user video --seat-tool /path/to/display_write_probe > golden.jsonl
+Compare a new run against the golden:
+.Pp
+# drm-golden compare golden.jsonl new.jsonl
+.Ed
+.Sh SEE ALSO
+.Xr su 1 ,
+.Xr nvidia 4
