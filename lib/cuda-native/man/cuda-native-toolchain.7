@@ -341,6 +341,4 @@ and a reason.
 .Pp
 The headers declare only what clang's wrapper and the test kernels need.
 .Fn atomicAdd
-lowers to a system-scope atomic.
-That is stronger than the device scope CUDA defines, so the results are
-correct but it may be slower; a later release changes it.
+lowers to a device-scope atomic (atom.gpu.add), the scope CUDA defines.

@@ -1,0 +1,133 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 13, 2026
+.Dt LIBDEVICE-ULP 1
+.Os
+.Sh NAME
+.Nm libdevice_ulp_test ,
+.Nm libdevice_ulp_device ,
+.Nm libdevice_ulp_row.sh
+.Nd measure the error of the cuda-native device math library
+.Sh SYNOPSIS
+.Nm libdevice_ulp_test
+.Op Fl -domain Ar name
+.Op Fl -list
+.Op Fl -help
+.Pp
+.Nm libdevice_ulp_device
+.Op Fl -list
+.Op Fl -help
+.Pp
+.Nm sh Pa tests/libdevice_ulp_row.sh
+.Op Fl -sdk Ar dir
+.Op Fl -work Ar dir
+.Op Fl -arch Ar smNN
+.Op Fl -help
+.Sh DESCRIPTION
+.Nm libdevice_ulp_test
+is a host program built from
+.Pa tests/cuda-native/libdevice_ulp_test.cu
+and the very sources of
+.Xr cuda-native-libdevice 7
+(compiled as C++ with
+.Pa cuda_native_host_math.h
+modelling the PTX instructions).
+For every function it prints one row, over the argument classes normal,
+zero, subnormal, infinity, NaN and large, compared with a reference computed
+in quad precision (or by the independent series and recurrences of the test):
+.Bd -literal -offset indent
+ok   __nv_expf            max_ulp=0.5100    bound=2
+FAIL __nv_foo             max_ulp=3.2000    bound=2
+     worst at x=1.5 y=0 z=0
+.Ed
+.Pp
+The bound is the maximum error the CUDA Math API documents; an operation that
+must be exact prints
+.Dq wrong=N
+instead, and a function whose bound depends on the argument prints
+.Dq max_ratio=R
+(the largest error divided by its bound, at most 1 to pass).
+.Fl -domain
+runs one domain (see
+.Fl -list ) .
+.Nm libdevice_ulp_device
+(with
+.Fl -list
+it prints the names of its rows and runs nothing) is the same program for the GPU, built with the SDK's
+.Xr nvcc 1 :
+its kernels call the CUDA names, so it measures the compile through the SDK
+headers and
+.Pa libdevice.10.bc
+as a user's code gets it.
+.Nm libdevice_ulp_row.sh
+builds and runs it and prints the
+.Sy libdevice-ulp
+row of the test boot: a line
+.Dq libdevice-ulp ok Ar N No rows, max Ar X No ulp
+or
+.Dq libdevice-ulp failed Ar reason ,
+then the rows (for a failed build, the tail of the build log).
+A failed run says whether function rows are above their bound or the CUDA
+runtime failed.
+It exits 0 in every case of a run, so one failed row cannot stop the other
+rows.
+.Fl -work
+names a directory that must exist, where the build and its logs stay.
+.Fl -arch
+is the GPU architecture the program is built for (default
+.Li sm_120 ,
+or
+.Ev CUDA_NATIVE_ARCH ) ;
+a GPU of another architecture fails with CUDA error 209, and the row says to
+pass
+.Fl -arch .
+A run is
+.Dq ok
+only when the program exits 0, prints at least one row, no row is
+.Dq FAIL
+and the program's own
+.Dq N rows, M failed
+line agrees with the rows counted.
+.Sh ENVIRONMENT
+.Bl -tag -width CUDA_NATIVE_SDK
+.It Ev CUDA_NATIVE_SDK
+the SDK tree for
+.Nm libdevice_ulp_row.sh ,
+default
+.Pa /usr/local/cuda-native .
+.It Ev CUDA_NATIVE_ARCH
+the architecture for
+.Nm libdevice_ulp_row.sh ,
+default
+.Li sm_120 .
+.El
+.Sh EXIT STATUS
+.Nm libdevice_ulp_test :
+0 every row is ok, 1 a row failed, 2 a usage error.
+.Nm libdevice_ulp_device :
+the number of failed rows (at most 100), 2 a usage error, 101 a CUDA runtime
+error (no device, no memory, a faulting kernel).
+.Nm libdevice_ulp_row.sh :
+0 after a run, 2 a usage error.
+.Sh SEE ALSO
+.Xr nvcc 1 ,
+.Xr cuda-native-libdevice 7
+.Sh CAVEATS
+.Nm libdevice_ulp_test
+needs a host C++ compiler whose
+.Vt long double
+has the 113-bit mantissa of IEEE quad (arm64 has one, amd64 has the narrower x87 type),
+because its reference products are exact only in that type, and it refuses to
+build without one.
+.Pa tests/libdevice_test.sh
+asks
+.Pa tests/libdevice_host_probe.sh
+first: on a host without a quad
+.Vt long double
+it prints one reason line, counts every host step as skipped (neither passed
+nor failed), and still runs the steps that do not need the host program.
+A probe that cannot compile is an error, not a skip.
+.Nm libdevice_ulp_device
+and
+.Nm libdevice_ulp_row.sh
+run on the GPU and do not need it.

@@ -1,0 +1,120 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 13, 2026
+.Dt CUDA-NATIVE-LIBDEVICE 7
+.Os
+.Sh NAME
+.Nm cuda-native-libdevice
+.Nd the device math library of the cuda-native SDK
+.Sh DESCRIPTION
+.Pa nvvm/libdevice/libdevice.10.bc
+of the SDK tree is LLVM bitcode that clang links into every device compile
+(clang's
+.Fl mlink-builtin-bitcode ) .
+It defines every
+.Fn __nv_*
+function that clang's
+.Pa __clang_cuda_libdevice_declares.h
+declares, 430 of them, and so every math, integer and conversion function a
+kernel calls through the CUDA names
+.Pq Fn expf , Fn erfcinvf , Fn __popc , Fn __double2ll_rz , ...
+resolves, with no external symbol left in the PTX.
+The library is built by
+.Xr cuda-native-toolchain 7
+from
+.Pa lib/cuda-native/libdevice/libdevice.cu ,
+one translation unit of parts, one directory per domain, with the clang that
+will link it, so the bitcode and the user's code agree on the data layout.
+The sources are our own, written from the CUDA Math API reference (the
+function list, the rounding of each, the documented maximum error), the PTX
+ISA (the instruction each rounded or approximate form is), and public
+mathematics; see
+.Pa PROVENANCE.md .
+.Pp
+The parts are plain C++ over the compiler builtins of the PTX instructions
+and
+.Pa prim.h .
+The same sources are built as host code by the ULP suite
+.Pq Xr libdevice-ulp 1 ,
+with
+.Pa cuda_native_host_math.h
+standing in for the instructions.
+.Ss Domains
+.Bl -tag -width "convert" -compact
+.It int
+.Pq Pa int/bits.inc , Pa int/simd.inc ,
+113 functions: abs, min, max, popc, clz, ffs, brev, byte_perm, mulhi, mul24,
+the 64-bit high products, the averages, sad, and the 2 x 16 and 4 x 8 SIMD
+operations of the Math API, bit for bit.
+.It convert
+.Pq Pa convert/arith.inc , Pa convert/cvt.inc , Pa convert/bitcast.inc ,
+134: add, sub, mul, div, reciprocal, square root and fma with a rounding mode
+in float and double, 1/sqrt rounded to nearest, the conversions between the
+floating point and integer types with a rounding mode, binary16, and the bit
+reinterpretations.
+.It fp64
+.Pq Pa fp64/*.inc ,
+double: exp and log families, pow, the trigonometric and inverse functions with
+Payne-Hanek reduction, the hyperbolic functions, the roots and norms, the
+error function family and its inverses, gamma, the Bessel functions, and the
+exact functions (rounding to integers, fmod, remainder, scaling, nextafter).
+.It fp32
+.Pq Pa fp32/*.inc ,
+float: each float function is the double function of
+.Pa fp64
+evaluated on the widened argument and rounded once; the approximate forms
+.Pq Fn __expf , Fn __logf , Fn __sinf , Fn __powf , ...
+are short compositions of the PTX approximate instructions.
+.El
+.Ss Accuracy
+Every function meets the maximum error the CUDA Math API documents for it
+(CUDA C++ Programming Guide, Mathematical Functions appendix); the host suite
+measures well under one ulp for the exponential, logarithmic, trigonometric,
+hyperbolic and special functions, the rounded operations are correctly rounded
+in their direction, and the integer functions are exact.
+The double precision functions are evaluated in double-double arithmetic, about
+104 bits, and rounded once, so they cost a multiple of a plain implementation;
+the single precision functions inherit that cost (and its accuracy), and a
+program that wants speed over accuracy calls the approximate forms
+.Pq Fn __expf No and its kin .
+.Pp
+The suite measures the host build.
+The device row of the test boot,
+.Sy libdevice-ulp ,
+runs the kernels on the GPU and records the maximum error of each function
+there; a function above its bound is a failed row.
+.Ss atomicAdd
+.Fn atomicAdd
+in the SDK headers is a device-scope atomic
+.Pq Li atom.gpu.add ,
+as CUDA defines it, not the system-scope atomic clang's
+.Fn __iAtomicAdd
+produces.
+.Sh FILES
+.Bl -tag -width "tests/libdevice_test.sh" -compact
+.It Pa lib/cuda-native/libdevice/
+the sources
+.It Pa tests/libdevice_test.sh
+the suite; its host steps need a host C++ compiler with a 113-bit
+.Vt long double
+(IEEE quad, as on arm64; amd64 has the narrower x87 type) and are skipped with
+a printed reason where the host has no such compiler
+.It Pa tests/libdevice_host_probe.sh
+the probe that decides it
+.It Pa tests/data/libdevice/mkconsts.py
+generates the constant tables of
+.Pa fp64/tables.inc
+from their definitions
+.El
+.Sh SEE ALSO
+.Xr libdevice-ulp 1 ,
+.Xr cuda-native-toolchain 7
+.Sh CAVEATS
+Subnormal arguments and results are handled as numbers, not flushed to zero;
+the approximate forms follow the PTX approximate instructions.
+.Fn norm
+and
+.Fn rnorm
+of a dimension below 1 return 0 and +infinity: the Math API leaves it open.
+.Fn nan
+ignores its tag.

@@ -376,3 +376,43 @@ of this SDK is our own text-header layout, written in `nvptxas(5)`), no NVIDIA p
 
 All of it is ours and BSD-2-Clause, with the repository header on every file. The JSON schemas carry none,
 because JSON has no comments, and the golden answer is the output of our own compiler.
+
+# libdevice, the device math library of the cuda-native SDK (Track #2433, S4b)
+
+## What it is
+
+`lib/cuda-native/libdevice/` (`prim.h`, `cuda_native_host_math.h`, the parts `int/`, `convert/`, `fp64/`,
+`fp32/`), the host ULP suite `tests/cuda-native/libdevice_ulp_test.cu` with `libdevice/` (harness, rows and
+cases), the device program `tests/cuda-native/libdevice_ulp_device.cu`, `tests/libdevice_test.sh`,
+`tests/libdevice_ulp_row.sh`, `tests/data/libdevice/mkconsts.py`, the man pages `cuda-native-libdevice(7)` and
+`libdevice-ulp(1)`, and the device-scope `atomicAdd` of `lib/cuda-native/sdk/include/device_atomic_functions.hpp`.
+
+## Consulted (read)
+
+- The public CUDA Math API reference and the CUDA C++ Programming Guide (Mathematical Functions appendix): the
+  function list, the rounding of each function, the special values, and the documented maximum errors (the
+  bounds of the tests).
+- The public PTX ISA reference: the floating point instructions (add, mul, div, rcp, sqrt, fma with their
+  rounding modifiers; cvt; ex2.approx, lg2.approx, sin.approx, cos.approx, rcp.approx, div.approx) and their stated
+  errors; the integer instructions (mul.hi, mul24, popc, clz, brev, prmt, sad).
+- clang's own `__clang_cuda_libdevice_declares.h` (Apache-2.0 with LLVM exception): the names and types.
+- Public mathematics, written out from the definitions: double-double arithmetic (Dekker, Knuth, Joldes-Muller-
+  Popescu), Cody-Waite style and Payne-Hanek argument reduction, the Taylor and atanh series, Stirling's series,
+  the Euler-Maclaurin sum for zeta, Kummer's form of the error function series and the Laplace continued
+  fraction for erfc, Winitzki's start for the inverse error function, Newton's method, the power series and
+  Hankel's asymptotic expansion of the Bessel functions, Miller's backward recurrence (Abramowitz and Stegun).
+- Euler's constant to 50 digits (public), typed in `mkconsts.py`.
+- The C library of the build host (`long double` functions) as the quad precision reference of the tests, and
+  our own series and recurrences in quad precision for the Bessel references.
+- `tmp/2433-llama/CONSULT-SDK.md`, section 2.4 (ours).
+
+## Not consulted
+
+No file of NVIDIA's CUDA toolkit (no header, no libdevice, no cubin or fatbin format, no library), no
+NVIDIA proprietary header, no `nvdriver` repository, no other math library's source (neither Linux, GNU,
+musl nor any GPL or other copyleft source). The constants of `fp64/tables.inc` are computed by
+`tests/data/libdevice/mkconsts.py` from their definitions with exact integer and rational arithmetic.
+
+## Licence of the result
+
+All of it is ours and BSD-2-Clause, with the repository header on every file.
