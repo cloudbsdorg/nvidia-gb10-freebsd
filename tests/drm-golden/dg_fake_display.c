@@ -11,20 +11,10 @@
 #include "dg_fake.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 #define FAKE_PITCH_ALIGN	64
-#define FAKE_CRTC_ID		1
-#define FAKE_CONNECTOR_ID	1
-#define FAKE_ENCODER_ID		1
-#define FAKE_PLANE_PRIMARY	2
-#define FAKE_PLANE_CURSOR	3
-#define FAKE_PROP_EDID		10
-#define FAKE_PROP_DPMS		11
-#define FAKE_PROP_MAX_BPC	12
-#define FAKE_PROP_IN_FORMATS	13
-#define FAKE_BLOB_EDID		100
-#define FAKE_BLOB_IN_FORMATS	101
 #define FAKE_EDID_LEN		128
 #define FAKE_MODE_WIDTH		1920
 #define FAKE_MODE_HEIGHT	1080
@@ -36,8 +26,6 @@
 #define FAKE_DPMS_OFF		3
 #define FAKE_BPC_VALUE		8
 #define FAKE_BPC_MAX		12
-#define FAKE_MAP_BASE		0x100000u
-#define FAKE_MAP_STEP		0x1000u
 #define FAKE_FB_BASE		1000u
 
 static const unsigned char in_formats[] = {
@@ -51,13 +39,13 @@ static const unsigned char in_formats[] = {
 	/* formats at 24: XRGB8888, ARGB8888 */
 	0x58, 0x52, 0x32, 0x34,
 	0x41, 0x52, 0x32, 0x34,
-	/* modifier 0: LINEAR */
+	/* modifier 0: LINEAR; each is the formats mask, offset, pad, modifier */
 	0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	/* modifier 1: one non-linear */
 	0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	0x01, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
 };
 
@@ -131,6 +119,8 @@ static const struct fake_prop_def prop_defs[] = {
 
 static const char *const dpms_names[] = { "On", "Standby", "Suspend", "Off" };
 
+#define FAKE_N_DPMS	4
+
 static int
 fake_invalid(void)
 {
@@ -138,9 +128,31 @@ fake_invalid(void)
 	return (-1);
 }
 
+/*
+ * The count-as-capacity protocol of the DRM list ioctls: the caller's count
+ * is the room it offers, at most that many of the N entries of SRC are
+ * copied to the user pointer PTR (when it is not 0), and the count the
+ * caller reads back is always the real N.
+ */
+static void
+fake_copy_out(uint64_t ptr, uint32_t room, const void *src, uint32_t n,
+    size_t elem)
+{
+	if (ptr != 0)
+		memcpy((void *)(uintptr_t)ptr, src, (room < n ? room : n) * elem);
+}
+
 static int
 fake_resources(struct drm_mode_card_res *r)
 {
+	const uint32_t crtc = FAKE_CRTC_ID, conn = FAKE_CONNECTOR_ID;
+	const uint32_t enc = FAKE_ENCODER_ID;
+
+	fake_copy_out(r->crtc_id_ptr, r->count_crtcs, &crtc, 1, sizeof(crtc));
+	fake_copy_out(r->connector_id_ptr, r->count_connectors, &conn, 1,
+	    sizeof(conn));
+	fake_copy_out(r->encoder_id_ptr, r->count_encoders, &enc, 1,
+	    sizeof(enc));
 	r->count_fbs = 0;
 	r->count_crtcs = 1;
 	r->count_connectors = 1;
@@ -149,20 +161,18 @@ fake_resources(struct drm_mode_card_res *r)
 	r->max_width = FAKE_MAX_WIDTH;
 	r->min_height = 1;
 	r->max_height = FAKE_MAX_HEIGHT;
-	if (r->crtc_id_ptr != 0)
-		*(uint32_t *)r->crtc_id_ptr = FAKE_CRTC_ID;
-	if (r->connector_id_ptr != 0)
-		*(uint32_t *)r->connector_id_ptr = FAKE_CONNECTOR_ID;
-	if (r->encoder_id_ptr != 0)
-		*(uint32_t *)r->encoder_id_ptr = FAKE_ENCODER_ID;
 	return (0);
 }
 
 static int
 fake_crtc(struct drm_mode_crtc *c)
 {
+	const uint32_t conn = FAKE_CONNECTOR_ID;
+
 	if (c->crtc_id != FAKE_CRTC_ID)
 		return (fake_invalid());
+	fake_copy_out(c->set_connectors_ptr, c->count_connectors, &conn, 1,
+	    sizeof(conn));
 	c->fb_id = 0;
 	c->x = 0;
 	c->y = 0;
@@ -170,8 +180,6 @@ fake_crtc(struct drm_mode_crtc *c)
 	c->mode_valid = 1;
 	fill_mode(&c->mode);
 	c->count_connectors = 1;
-	if (c->set_connectors_ptr != 0)
-		*(uint32_t *)c->set_connectors_ptr = FAKE_CONNECTOR_ID;
 	return (0);
 }
 
@@ -187,9 +195,9 @@ fake_encoder(struct drm_mode_get_encoder *e)
 	return (0);
 }
 
-/* Write the connector's property list at PIDS and PVALS. */
+/* The connector's property list as two arrays: ids (u32), values (u64). */
 static void
-fill_prop_values(uint32_t *pids, uint64_t *pvals)
+fake_prop_arrays(uint32_t *pids, uint64_t *pvals)
 {
 	size_t i;
 
@@ -199,11 +207,32 @@ fill_prop_values(uint32_t *pids, uint64_t *pvals)
 	}
 }
 
+/* Copy the connector property list out under the caller's room. */
+static void
+fake_copy_props(uint64_t ids_ptr, uint64_t values_ptr, uint32_t room)
+{
+	uint32_t pids[FAKE_N_CONNECTOR_PROPS];
+	uint64_t pvals[FAKE_N_CONNECTOR_PROPS];
+
+	fake_prop_arrays(pids, pvals);
+	fake_copy_out(ids_ptr, room, pids, FAKE_N_CONNECTOR_PROPS,
+	    sizeof(pids[0]));
+	fake_copy_out(values_ptr, room, pvals, FAKE_N_CONNECTOR_PROPS,
+	    sizeof(pvals[0]));
+}
+
 static int
 fake_connector(struct drm_mode_get_connector *c)
 {
+	struct drm_mode_modeinfo mode;
+	const uint32_t enc = FAKE_ENCODER_ID;
+
 	if (c->connector_id != FAKE_CONNECTOR_ID)
 		return (fake_invalid());
+	fill_mode(&mode);
+	fake_copy_out(c->modes_ptr, c->count_modes, &mode, 1, sizeof(mode));
+	fake_copy_out(c->encoders_ptr, c->count_encoders, &enc, 1, sizeof(enc));
+	fake_copy_props(c->props_ptr, c->prop_values_ptr, c->count_props);
 	c->connector_type = DRM_MODE_CONNECTOR_HDMIA;
 	c->connector_type_id = 1;
 	c->encoder_id = FAKE_ENCODER_ID;
@@ -211,19 +240,9 @@ fake_connector(struct drm_mode_get_connector *c)
 	c->mm_width = FAKE_MM_WIDTH;
 	c->mm_height = FAKE_MM_HEIGHT;
 	c->subpixel = 0;
-	if (c->modes_ptr != 0 && c->count_modes > 0) {
-		fill_mode((struct drm_mode_modeinfo *)c->modes_ptr);
-		c->count_modes = 1;
-	}
-	c->count_props = 0;
-	c->count_encoders = 0;
-	if (c->props_ptr == 0)
-		return (0);
-	fill_prop_values((uint32_t *)c->props_ptr,
-	    (uint64_t *)c->prop_values_ptr);
-	*(uint32_t *)c->encoders_ptr = FAKE_ENCODER_ID;
-	c->count_props = FAKE_N_CONNECTOR_PROPS;
+	c->count_modes = 1;
 	c->count_encoders = 1;
+	c->count_props = FAKE_N_CONNECTOR_PROPS;
 	return (0);
 }
 
@@ -232,7 +251,8 @@ fill_enums(struct drm_mode_property_enum *e)
 {
 	size_t i;
 
-	for (i = 0; i < sizeof(dpms_names) / sizeof(dpms_names[0]); i++) {
+	memset(e, 0, sizeof(*e) * FAKE_N_DPMS);
+	for (i = 0; i < FAKE_N_DPMS; i++) {
 		e[i].value = i;
 		strncpy(e[i].name, dpms_names[i], sizeof(e[i].name) - 1);
 	}
@@ -242,6 +262,7 @@ static int
 fake_property(struct drm_mode_get_property *p)
 {
 	const struct fake_prop_def *def = NULL;
+	struct drm_mode_property_enum enums[FAKE_N_DPMS];
 	size_t i;
 
 	for (i = 0; i < sizeof(prop_defs) / sizeof(prop_defs[0]); i++)
@@ -249,15 +270,17 @@ fake_property(struct drm_mode_get_property *p)
 			def = &prop_defs[i];
 	if (def == NULL)
 		return (fake_invalid());
+	fill_enums(enums);
+	fake_copy_out(p->values_ptr, p->count_values, def->values,
+	    def->count_values, sizeof(def->values[0]));
+	if (def->count_enum_blobs > 0)
+		fake_copy_out(p->enum_blob_ptr, p->count_enum_blobs, enums,
+		    def->count_enum_blobs, sizeof(enums[0]));
+	memset(p->name, 0, sizeof(p->name));
 	strncpy(p->name, def->name, sizeof(p->name) - 1);
 	p->flags = def->flags;
 	p->count_values = def->count_values;
 	p->count_enum_blobs = def->count_enum_blobs;
-	if (p->values_ptr != 0)
-		memcpy((void *)p->values_ptr, def->values,
-		    sizeof(def->values));
-	if (p->enum_blob_ptr != 0 && p->prop_id == FAKE_PROP_DPMS)
-		fill_enums((struct drm_mode_property_enum *)p->enum_blob_ptr);
 	return (0);
 }
 
@@ -277,65 +300,60 @@ fake_blob(struct drm_mode_get_blob *b)
 		len = sizeof(in_formats);
 	} else
 		return (fake_invalid());
-	if (b->data != 0)
-		memcpy((void *)b->data, data, len);
-	b->length = len;
+	fake_copy_out(b->data, b->length, data, (uint32_t)len, 1);
+	b->length = (uint32_t)len;
 	return (0);
 }
 
 static int
 fake_plane_resources(struct drm_mode_get_plane_res *p)
 {
-	uint32_t *ids;
+	const uint32_t ids[] = { FAKE_PLANE_PRIMARY, FAKE_PLANE_CURSOR };
 
+	fake_copy_out(p->plane_id_ptr, p->count_planes, ids, 2, sizeof(ids[0]));
 	p->count_planes = 2;
-	if (p->plane_id_ptr != 0) {
-		ids = (uint32_t *)p->plane_id_ptr;
-		ids[0] = FAKE_PLANE_PRIMARY;
-		ids[1] = FAKE_PLANE_CURSOR;
-	}
 	return (0);
 }
 
 static int
 fake_plane(struct drm_mode_get_plane *p)
 {
-	uint32_t *formats = (uint32_t *)p->format_type_ptr;
+	const uint32_t both[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
 	int primary = p->plane_id == FAKE_PLANE_PRIMARY;
+	uint32_t n = primary ? 2 : 1;
 
 	if (!primary && p->plane_id != FAKE_PLANE_CURSOR)
 		return (fake_invalid());
+	fake_copy_out(p->format_type_ptr, p->count_format_types,
+	    both + (primary ? 0 : 1), n, sizeof(both[0]));
 	p->crtc_id = primary ? FAKE_CRTC_ID : 0;
 	p->fb_id = 0;
 	p->possible_crtcs = primary ? 1 : 0;
 	p->gamma_size = 0;
-	p->count_format_types = primary ? 2 : 1;
-	if (formats == NULL)
-		return (0);
-	if (primary)
-		*formats++ = DRM_FORMAT_XRGB8888;
-	*formats = DRM_FORMAT_ARGB8888;
+	p->count_format_types = n;
 	return (0);
 }
 
 static int
 fake_object_properties(struct drm_mode_obj_get_properties *p)
 {
+	const uint32_t plane_id = FAKE_PROP_IN_FORMATS;
+	const uint64_t plane_value = FAKE_BLOB_IN_FORMATS;
+
 	if (p->obj_type == DRM_MODE_OBJECT_CONNECTOR &&
 	    p->obj_id == FAKE_CONNECTOR_ID) {
+		fake_copy_props(p->props_ptr, p->prop_values_ptr,
+		    p->count_props);
 		p->count_props = FAKE_N_CONNECTOR_PROPS;
-		if (p->props_ptr != 0)
-			fill_prop_values((uint32_t *)p->props_ptr,
-			    (uint64_t *)p->prop_values_ptr);
 		return (0);
 	}
 	if (p->obj_type == DRM_MODE_OBJECT_PLANE &&
 	    p->obj_id == FAKE_PLANE_PRIMARY) {
+		fake_copy_out(p->props_ptr, p->count_props, &plane_id, 1,
+		    sizeof(plane_id));
+		fake_copy_out(p->prop_values_ptr, p->count_props, &plane_value,
+		    1, sizeof(plane_value));
 		p->count_props = 1;
-		if (p->props_ptr != 0) {
-			*(uint32_t *)p->props_ptr = FAKE_PROP_IN_FORMATS;
-			*(uint64_t *)p->prop_values_ptr = FAKE_BLOB_IN_FORMATS;
-		}
 		return (0);
 	}
 	if (p->obj_type == DRM_MODE_OBJECT_CRTC ||
@@ -416,6 +434,6 @@ fake_display(int fd, unsigned long req, void *arg)
 	case DRM_IOCTL_MODE_RMFB:
 		return (0);
 	default:
-		return (-1);
+		return (FAKE_NOT_MINE);
 	}
 }

@@ -193,6 +193,7 @@ fake_open(const char *path)
 		errno = EMFILE;
 		return (-1);
 	}
+	memset(&fake.fd[slot], 0, sizeof(fake.fd[slot]));
 	fake.fd[slot].used = 1;
 	fake.fd[slot].node = i;
 	return (FAKE_FD_BASE + slot);
@@ -205,7 +206,7 @@ fake_close(int fd)
 
 	if (slot < 0 || slot >= FAKE_MAX_FDS || !fake.fd[slot].used)
 		return (-1);
-	fake.fd[slot].used = 0;
+	memset(&fake.fd[slot], 0, sizeof(fake.fd[slot]));
 	return (0);
 }
 
@@ -219,8 +220,13 @@ fake_read(int fd, void *buf, size_t len)
 	if (slot < 0 || slot >= FAKE_MAX_FDS || !fake.fd[slot].used)
 		return (-1);
 	f = &fake.fd[slot];
-	if (fake.short_read)
-		return (4);
+	if (fake.short_read) {
+		/* A short read hands back only the bytes it wrote. */
+		size_t n = len < FAKE_SHORT_READ ? len : FAKE_SHORT_READ;
+
+		memset(buf, 0, n);
+		return ((long)n);
+	}
 	if (!f->pending_event)
 		return (0);
 	memset(&event, 0, sizeof(event));
@@ -385,50 +391,74 @@ fake_core(int fd, unsigned long req, void *arg)
 	case DRM_IOCTL_DROP_MASTER:
 		return (0);
 	default:
-		return (-1);
+		return (FAKE_NOT_MINE);
 	}
+}
+
+static int
+fake_fd_valid(int fd)
+{
+	int slot = fd - FAKE_FD_BASE;
+
+	return (slot >= 0 && slot < FAKE_MAX_FDS && fake.fd[slot].used);
+}
+
+/* A render node answers the identity and device ioctls only. */
+static int
+fake_render(int fd, const struct fake_node *node, unsigned long req, void *arg)
+{
+	if (node->nvidia && (req == DRM_IOCTL_NVIDIA_GET_DEV_INFO ||
+	    req == DRM_IOCTL_NVIDIA_GET_CLIENT_CAPABILITY ||
+	    req == DRM_IOCTL_NVIDIA_GET_DRM_FILE_UNIQUE_ID))
+		return (fake_nvidia(fd, req, arg));
+	errno = EOPNOTSUPP;
+	return (-1);
+}
+
+/* The seat gate: an ungranted identity, or a granted one without the seat. */
+static int
+fake_refused(unsigned long req)
+{
+	if (!fake_gated(req))
+		return (0);
+	return (dg_identity_now == DG_ID_UNGRANTED ||
+	    (dg_identity_now == DG_ID_GRANTED && !fake.seat_granted));
 }
 
 int
 fake_dispatch(int fd, unsigned long req, void *arg)
 {
-	struct fake_fd *f = &fake.fd[fd - FAKE_FD_BASE];
-	const struct fake_node *node = &nodes[f->node];
+	const struct fake_node *node;
 	int rc;
 
 	fake_init();
+	if (!fake_fd_valid(fd)) {
+		errno = EBADF;
+		return (-1);
+	}
+	node = &nodes[fake.fd[fd - FAKE_FD_BASE].node];
 	if (fake.have_ioctl_fail && req == fake.ioctl_fail) {
 		errno = EIO;
 		return (-1);
 	}
-	if (fake_gated(req)) {
-		if (dg_identity_now == DG_ID_UNGRANTED ||
-		    (dg_identity_now == DG_ID_GRANTED && !fake.seat_granted)) {
-			errno = EPERM;
-			return (-1);
-		}
-	}
-	rc = fake_core(fd, req, arg);
-	if (rc == 0)
-		return (0);
-	if (node->render) {
-		/* A render node answers the identity and device ioctls only. */
-		if (req == DRM_IOCTL_NVIDIA_GET_DEV_INFO ||
-		    req == DRM_IOCTL_NVIDIA_GET_CLIENT_CAPABILITY ||
-		    req == DRM_IOCTL_NVIDIA_GET_DRM_FILE_UNIQUE_ID)
-			return (fake_nvidia(fd, req, arg));
-		errno = EOPNOTSUPP;
+	if (fake_refused(req)) {
+		errno = EPERM;
 		return (-1);
 	}
+	rc = fake_core(fd, req, arg);
+	if (rc != FAKE_NOT_MINE)
+		return (rc);
+	if (node->render)
+		return (fake_render(fd, node, req, arg));
 	rc = fake_display(fd, req, arg);
-	if (rc == 0)
-		return (0);
-	rc = fake_nvidia(fd, req, arg);
-	if (rc == 0)
-		return (0);
+	if (rc != FAKE_NOT_MINE)
+		return (rc);
+	rc = node->nvidia ? fake_nvidia(fd, req, arg) : FAKE_NOT_MINE;
+	if (rc != FAKE_NOT_MINE)
+		return (rc);
 	rc = fake_legacy(req, arg);
-	if (rc == 0)
-		return (0);
+	if (rc != FAKE_NOT_MINE)
+		return (rc);
 	errno = ENOTTY;
 	return (-1);
 }

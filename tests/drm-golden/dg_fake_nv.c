@@ -22,13 +22,9 @@ modeset(void)
 	return (dg_modeset_override >= 0 ? dg_modeset_override : 1);
 }
 
-#define FAKE_CRTC_ID		1
-#define FAKE_CONNECTOR_ID	1
 #define FAKE_DPY_ID		1
 #define FAKE_BAD_HANDLE		0xffffffffu
 #define FAKE_UNIQUE_BASE	0x1000u
-#define FAKE_MAP_BASE		0x100000u
-#define FAKE_MAP_STEP		0x1000u
 
 /* The answer every refused call gives. */
 static int
@@ -53,6 +49,37 @@ static const unsigned long always_invalid[] = {
 	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_WAIT,
 	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_ATTACH,
 };
+
+/* The calls that need the modeset knob on: EOPNOTSUPP when it is off. */
+static const unsigned long needs_modeset[] = {
+	DRM_IOCTL_NVIDIA_GET_CRTC_CRC32,
+	DRM_IOCTL_NVIDIA_GET_CRTC_CRC32_V2,
+	DRM_IOCTL_NVIDIA_GEM_IMPORT_NVKMS_MEMORY,
+	DRM_IOCTL_NVIDIA_GEM_EXPORT_NVKMS_MEMORY,
+	DRM_IOCTL_NVIDIA_GEM_MAP_OFFSET,
+	DRM_IOCTL_NVIDIA_GEM_ALLOC_NVKMS_MEMORY,
+	DRM_IOCTL_NVIDIA_GEM_EXPORT_DMABUF_MEMORY,
+	DRM_IOCTL_NVIDIA_DMABUF_SUPPORTED,
+	DRM_IOCTL_NVIDIA_GET_DPY_ID_FOR_CONNECTOR_ID,
+	DRM_IOCTL_NVIDIA_GET_CONNECTOR_ID_FOR_DPY_ID,
+	DRM_IOCTL_NVIDIA_GRANT_PERMISSIONS,
+	DRM_IOCTL_NVIDIA_REVOKE_PERMISSIONS,
+	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_CTX_CREATE,
+	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_CREATE,
+	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_WAIT,
+	DRM_IOCTL_NVIDIA_SEMSURF_FENCE_ATTACH,
+};
+
+static int
+nv_needs_modeset(unsigned long req)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(needs_modeset) / sizeof(needs_modeset[0]); i++)
+		if (req == needs_modeset[i])
+			return (1);
+	return (0);
+}
 
 static int
 nv_crc32(struct drm_nvidia_get_crtc_crc32_params *p)
@@ -159,6 +186,10 @@ fake_nvidia(int fd, unsigned long req, void *arg)
 	struct fake_fd *f = &fake.fd[fd - FAKE_FD_BASE];
 	size_t i;
 
+	if (modeset() != 1 && nv_needs_modeset(req)) {
+		errno = EOPNOTSUPP;
+		return (-1);
+	}
 	for (i = 0; i < sizeof(always_invalid) / sizeof(always_invalid[0]); i++)
 		if (req == always_invalid[i])
 			return (nv_invalid());
@@ -178,7 +209,7 @@ fake_nvidia(int fd, unsigned long req, void *arg)
 	case DRM_IOCTL_NVIDIA_GEM_IDENTIFY_OBJECT:
 		return (nv_identify(arg));
 	case DRM_IOCTL_NVIDIA_DMABUF_SUPPORTED:
-		return (modeset() != 1 ? nv_invalid() : 0);
+		return (0);
 	case DRM_IOCTL_NVIDIA_GET_DPY_ID_FOR_CONNECTOR_ID:
 		return (nv_dpy_for_connector(arg));
 	case DRM_IOCTL_NVIDIA_GET_CONNECTOR_ID_FOR_DPY_ID:
@@ -190,7 +221,7 @@ fake_nvidia(int fd, unsigned long req, void *arg)
 		    FAKE_UNIQUE_BASE + (uint64_t)(fd - FAKE_FD_BASE);
 		return (0);
 	default:
-		return (-1);
+		return (FAKE_NOT_MINE);
 	}
 }
 
@@ -218,7 +249,7 @@ fake_legacy(unsigned long req, void *arg)
 	    i++)
 		if (req == legacy_requests[i]) {
 			errno = EOPNOTSUPP;
-			return (0);
+			return (-1);
 		}
-	return (-1);
+	return (FAKE_NOT_MINE);
 }

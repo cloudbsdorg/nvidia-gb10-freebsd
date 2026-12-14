@@ -281,6 +281,34 @@ else
 	grep -v '\.identity\.uid:' "$W/fixcmp.out" | head
 fi
 
+# (q) the scripted layer answers as the DRM uAPI defines: legacy ioctls fail
+# with EOPNOTSUPP, NVIDIA ioctls only on the NVIDIA node, a list ioctl never
+# writes past the caller's room, strides and the IN_FORMATS layout are exact,
+# the fd table is validated and reset on close, a short read reports only what
+# it wrote.  dg_fake_test.c drives it directly.
+build "$W/fake-unit" dg_fake_test.c dg_fake.c dg_fake_display.c dg_fake_nv.c 2> "$W/cc3.log" \
+	&& "$W/fake-unit" > "$W/fake-unit.out" 2>&1 \
+	&& ok "the scripted layer answers as the DRM uAPI defines" \
+	|| { bad "the scripted layer answers as the DRM uAPI defines"; cat "$W/cc3.log" "$W/fake-unit.out" 2> /dev/null | grep -v '^ok'; }
+
+# (r) the recorded legacy set is -1 with the kernel's errno, and the other
+# card, which is not NVIDIA, answers every NVIDIA probe ENOTTY.
+python3 -I - "$W/fresh.jsonl" "$W/other.jsonl" <<'PY' && ok "legacy errnos are recorded as EOPNOTSUPP and NVIDIA probes only answer on the NVIDIA node" || bad "legacy errnos or the NVIDIA node scope"
+import json, sys
+for l in open(sys.argv[1]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card1":
+        for e in d["identity"]["legacy"]:
+            assert e["rc"] == -1 and e["errno_name"] == "EOPNOTSUPP", e
+for l in open(sys.argv[2]):
+    d = json.loads(l)
+    if d.get("kind") == "record" and d["node"]["name"] == "card0":
+        for row in d["identity"]["nvidia"]:
+            if row["name"] in ("get_dev_info", "fence_supported"):
+                for p in row["probes"]:
+                    assert p["rc"] == -1 and p["errno_name"] == "ENOTTY", (row["name"], p)
+PY
+
 # (o) the man page lints clean.
 if command -v mandoc > /dev/null 2>&1; then
 	mandoc -T lint -W warning "$REPO/man/drm-golden.8" > "$W/lint.out" 2>&1 \

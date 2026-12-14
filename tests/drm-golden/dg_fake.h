@@ -33,6 +33,22 @@
 #define FAKE_NODES		4
 #define FAKE_CAPS		8
 #define FAKE_FD_BASE		100
+#define FAKE_SHORT_READ		4	/* bytes a short read returns */
+
+/* The ids of the scripted object graph. */
+#define FAKE_CRTC_ID            1
+#define FAKE_CONNECTOR_ID       1
+#define FAKE_ENCODER_ID         1
+#define FAKE_PLANE_PRIMARY      2
+#define FAKE_PLANE_CURSOR       3
+#define FAKE_PROP_EDID          10
+#define FAKE_PROP_DPMS          11
+#define FAKE_PROP_MAX_BPC       12
+#define FAKE_PROP_IN_FORMATS    13
+#define FAKE_BLOB_EDID          100
+#define FAKE_BLOB_IN_FORMATS    101
+#define FAKE_MAP_BASE           0x100000u
+#define FAKE_MAP_STEP           0x1000u
 
 struct fake_node {
 	const char	*name;
@@ -75,7 +91,10 @@ extern struct fake_state fake;
 
 void fake_init(void);
 int fake_dispatch(int fd, unsigned long req, void *arg);
-/* Each returns 0 when it answered, -1 when it did not handle the request. */
+/* A layer that does not own a request returns FAKE_NOT_MINE; 0 and -1 (with
+ * errno) are answers, so a refusal is never mistaken for "not handled". */
+#define FAKE_NOT_MINE		(-2)
+
 int fake_core(int fd, unsigned long req, void *arg);
 int fake_display(int fd, unsigned long req, void *arg);
 int fake_nvidia(int fd, unsigned long req, void *arg);
