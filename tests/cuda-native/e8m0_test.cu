@@ -56,13 +56,13 @@ static void every_code(void)
 	unsigned int wrong = 0;
 	unsigned int first = 0;
 
-	for (unsigned int c = 0; c < codes; c++) {
+	for (unsigned int code = 0; code < codes; code++) {
 		__nv_bfloat16_raw r = __nv_cvt_e8m0_to_bf16raw(
-		    (__nv_fp8_storage_t)c);
+		    (__nv_fp8_storage_t)code);
 
-		if (r.x != reference_bits(c)) {
+		if (r.x != reference_bits(code)) {
 			if (wrong == 0)
-				first = c;
+				first = code;
 			wrong++;
 		}
 	}
