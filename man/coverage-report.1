@@ -1,0 +1,146 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-3-Clause
+.\"
+.Dd December 15, 2026
+.Dt COVERAGE-REPORT 1
+.Os
+.Sh NAME
+.Nm coverage-report
+.Nd report and check the native CUDA coverage inventory
+.Sh SYNOPSIS
+.Nm
+.Op Fl -file Ar file
+.Op Fl -schema Ar file
+.Op Fl -root Ar dir
+.Op Fl -json | Fl -jsonl
+.Op Fl -check
+.Op Fl -consumer Ar name
+.Op Fl -status Ar name
+.Op Fl -area Ar name
+.Sh DESCRIPTION
+The
+.Nm
+utility reads the native CUDA coverage inventory,
+.Pa docs/coverage/native-cuda.jsonl ,
+and prints how many rows each area has in each status.
+Every row of the inventory is one item of the public CUDA surface that
+native CUDA on
+.Fx
+has to cover: a PTX instruction, a driver or runtime call, a cuBLAS entry
+point, a cross-cutting feature, or a feature on one GPU architecture.
+.Pp
+The statuses are
+.Dq covered-tested ,
+.Dq implemented-untested
+and
+.Dq missing .
+A call that is exported but refuses its work counts as
+.Dq missing .
+The values are read from the schema, not from the tool.
+.Pp
+With none of the options below the output is the table of counts.
+.Bl -tag -width "Fl -consumer Ar name"
+.It Fl -file Ar file
+The inventory to read.
+The default is
+.Pa docs/coverage/native-cuda.jsonl
+under the root.
+.It Fl -schema Ar file
+The JSON Schema of the inventory.
+The default is
+.Pa schema/native-cuda-coverage-1.schema.json
+under the root.
+.It Fl -root Ar dir
+The repository root: the default for the two files above, and the place
+where the paths of the tests are looked up.
+The default is the directory above the one the tool is in.
+.It Fl -json
+Print one JSON document.
+Its format is
+.Pa schema/coverage-report-1.schema.json .
+.It Fl -jsonl
+Print one JSON object per line: a header, one record per area, a total,
+one record per selected row, one per violation, and an end record.
+.It Fl -check
+Check the rules below and print the violations.
+.It Fl -consumer Ar name
+Select the rows a consumer needs:
+.Dq llama.cpp ,
+.Dq vllm-pytorch
+or
+.Dq general .
+The selected rows are printed after the counts.
+.It Fl -status Ar name
+Select the rows in one status:
+.Dq covered-tested ,
+.Dq implemented-untested
+or
+.Dq missing .
+.It Fl -area Ar name
+Select the rows of one area: ptx, driver_api, runtime_api, cublas,
+cublas_types, cublas_lt, features or arch_matrix.
+.El
+.Pp
+The selections combine: every one given has to match.
+.Sh CHECKS
+.Fl -check
+reports one violation per rule broken per row, with the row's identifier and
+its line:
+.Bl -tag -width "test-branch-missing"
+.It Li line-not-json
+A line is not a JSON object.
+.It Li header-count
+The file does not hold exactly one header record.
+.It Li schema-invalid
+A record does not match the schema.
+.It Li status-missing
+A row has no status.
+.It Li status-unknown
+A row has a status that is not in the schema.
+.It Li test-missing
+A covered-tested row names no test.
+.It Li test-not-found
+A test of scope
+.Dq repo
+names a path that does not exist under the root.
+.It Li test-branch-missing
+A test outside this tree (scope
+.Dq openmesa
+or
+.Dq unmerged-branch )
+names no branch.
+.It Li duplicate-row
+Two rows have the same area, section and item.
+.It Li duplicate-id
+Two rows have the same identifier.
+.It Li section-missing
+A row names an area that has no section record.
+.El
+.Sh FILES
+.Bl -tag -width "schema/native-cuda-coverage-1.schema.json" -compact
+.It Pa docs/coverage/native-cuda.jsonl
+the inventory
+.It Pa schema/native-cuda-coverage-1.schema.json
+its schema
+.It Pa schema/coverage-report-1.schema.json
+the schema of the output
+.El
+.Sh EXIT STATUS
+.Ex -std
+Exit status 1 means
+.Fl -check
+found violations.
+Exit status 2 means a usage error or an input that cannot be read.
+.Sh EXAMPLES
+Counts per area and status:
+.Pp
+.Dl coverage-report
+.Pp
+The rows llama.cpp needs that are still missing, as JSON:
+.Pp
+.Dl coverage-report --json --consumer llama.cpp --status missing
+.Pp
+Check the inventory before a commit:
+.Dl coverage-report --check
+.Sh SEE ALSO
+.Xr native-path-check 1
