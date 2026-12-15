@@ -1,0 +1,117 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt LIBNVIDIA-ML 3
+.Os
+.Sh NAME
+.Nm libnvidia-ml
+.Nd native NVML subset over libnvrm
+.Sh LIBRARY
+libnvidia-ml
+.Sh SYNOPSIS
+.In nvml.h
+.Ft nvmlReturn_t
+.Fn nvmlInit_v2 void
+.Ft nvmlReturn_t
+.Fn nvmlInitWithFlags "unsigned int flags"
+.Ft nvmlReturn_t
+.Fn nvmlShutdown void
+.Ft "const char *"
+.Fn nvmlErrorString "nvmlReturn_t result"
+.Ft nvmlReturn_t
+.Fn nvmlSystemGetDriverVersion "char *version" "unsigned int length"
+.Ft nvmlReturn_t
+.Fn nvmlSystemGetNVMLVersion "char *version" "unsigned int length"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetCount_v2 "unsigned int *deviceCount"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetHandleByIndex_v2 "unsigned int index" "nvmlDevice_t *device"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetHandleByPciBusId_v2 "const char *pciBusId" "nvmlDevice_t *device"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetName "nvmlDevice_t device" "char *name" "unsigned int length"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetBrand "nvmlDevice_t device" "nvmlBrandType_t *type"
+.Sh DESCRIPTION
+.Nm
+is the part of the NVIDIA Management Library API that
+.In nvml.h
+declares, answered from
+.Xr nvrm 3 ,
+the library of the native driver.
+Programs that look it up at run time, as ggml-cuda does with
+.Pa libnvidia-ml.so.1 ,
+find the calls above and no others; a name that is not listed is not exported,
+so
+.Xr dlsym 3
+returns a null pointer for it, as it does on a driver that predates the call.
+.Pp
+The library opens
+.Pa libnvrm.so.1
+at the first
+.Fn nvmlInit_v2
+and enumerates the devices once.
+.Fn nvmlInit_v2
+and
+.Fn nvmlShutdown
+count: the devices are released by the shutdown that matches the first start.
+No GPU is not a failure: the library starts and the count is 0.
+.Fn nvmlInitWithFlags
+takes
+.Dv NVML_INIT_FLAG_NO_GPUS ,
+which starts the library with no device and without opening
+.Pa libnvrm.so.1 ,
+and
+.Dv NVML_INIT_FLAG_NO_ATTACH ,
+which is accepted and changes nothing, as the library attaches to no device;
+another flag is
+.Dv NVML_ERROR_INVALID_ARGUMENT .
+.Pp
+.Fn nvmlDeviceGetHandleByPciBusId_v2
+takes
+.Dq domain:bus:device.function ,
+each part one to eight hexadecimal digits, as ggml-cuda writes it
+.Pq Dq 0000:01:00.0 .
+.Fn nvmlDeviceGetBrand
+gives the brand of the marketing name the driver reports for the device
+.Pq GeForce, Quadro RTX, NVIDIA RTX and the others in the table of the source ,
+and
+.Dv NVML_BRAND_UNKNOWN
+for a name the table does not know.
+.Sh RETURN VALUES
+.Dv NVML_SUCCESS
+on success.
+.Dv NVML_ERROR_DRIVER_NOT_LOADED
+when
+.Pa libnvrm.so.1
+is not installed or the native driver is not loaded.
+.Dv NVML_ERROR_LIB_RM_VERSION_MISMATCH
+when
+.Pa libnvrm.so.1
+lacks a call the library needs.
+.Dv NVML_ERROR_UNINITIALIZED
+when a call comes before
+.Fn nvmlInit_v2
+or after the last
+.Fn nvmlShutdown .
+.Dv NVML_ERROR_INVALID_ARGUMENT
+for a null pointer, an index past the count or a bus id that is not one.
+.Dv NVML_ERROR_NOT_FOUND
+for a bus id no device has.
+.Dv NVML_ERROR_INSUFFICIENT_SIZE
+when a buffer is too small for the string.
+.Dv NVML_ERROR_NOT_SUPPORTED
+when the driver does not report the value.
+.Sh ENVIRONMENT
+.Bl -tag -width "CUDA_NATIVE_NVRM_LIBRARY"
+.It Ev CUDA_NATIVE_NVRM_LIBRARY
+The library to open instead of
+.Pa libnvrm.so.1 .
+It is ignored by a program that runs with another's privilege.
+.El
+.Sh SEE ALSO
+.Xr libcuda 3 ,
+.Xr nvrm 3
+.Sh STANDARDS
+The calls follow the public NVML API reference; the library is our own code and
+shares nothing with NVIDIA's.

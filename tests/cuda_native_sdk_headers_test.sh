@@ -77,7 +77,7 @@ K=$REPO/tests/cuda-native
 INC=$CN/sdk/include
 # The headers of this part, relative to the include directory.
 HEADERS="cooperative_groups.h cooperative_groups/reduce.h cuda_native/cg/base.h cuda_native/cg/tile.h
-    cuda_pipeline.h cuda_pipeline_primitives.h"
+    cuda_pipeline.h cuda_pipeline_primitives.h nvml.h"
 TESTS="cg_test pipeline_test"
 # The architecture below sm_80, for the inputs that name what it must not have.
 OLD_ARCH=sm_75
@@ -113,6 +113,19 @@ for h in $HEADERS; do
 	[ -f "$SDK/include/$h" ]
 	expect_rc "the SDK tree installs $h" $? 0
 done
+
+# ---- libnvidia-ml is in the tree, next to the runtime ----------------------
+[ -f "$SDK/lib64/libnvidia-ml.so.1" ] && [ -L "$SDK/lib64/libnvidia-ml.so" ] &&
+    [ -L "$SDK/lib64/stubs/libnvidia-ml.so" ]
+expect_rc "the SDK tree carries libnvidia-ml.so.1 with its links in lib64 and lib64/stubs" $? 0
+nm -D --defined-only "$SDK/lib64/libnvidia-ml.so.1" 2>/dev/null | grep -q ' T nvmlInit_v2@@NVML_1.0$'
+expect_rc "the libnvidia-ml of the tree exports nvmlInit_v2" $? 0
+mkdir "$W/libs-nonvml" &&
+    (cd "$W/libs" && cp libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a \
+    cuda_native_devrt.h "$W/libs-nonvml/")
+CUDA_NATIVE_LIBDIR=$W/libs-nonvml sh "$CN/mksdk.sh" "$W/sdk-nonvml" >/dev/null 2>"$W/nonvml.err"
+[ $? -eq 2 ] && [ ! -e "$W/sdk-nonvml" ] && grep -q 'libnvidia-ml.so.1 is missing' "$W/nonvml.err"
+expect_rc "mksdk.sh refuses a library directory with no libnvidia-ml.so.1 and builds nothing" $? 0
 
 # ---- a C compile of each C++ header: exactly one error, the guard ----------
 for h in cooperative_groups.h cooperative_groups/reduce.h cuda_pipeline.h; do
