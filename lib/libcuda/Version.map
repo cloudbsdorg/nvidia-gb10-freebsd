@@ -60,6 +60,16 @@ CUDA_1.0 {
 		cuMemMap;
 		cuMemUnmap;
 		cuMemSetAccess;
+		cuPointerGetAttribute;
+		cuPointerGetAttributes;
+		cuMemHostRegister;
+		cuMemHostUnregister;
+		cuMemcpyHtoDAsync;
+		cuMemcpyDtoHAsync;
+		cuMemcpyDtoDAsync;
+		cuMemcpyAsync;
+		cuMemsetD8Async;
+		cuMemsetD32Async;
 		cuGetErrorName;
 		cuGetErrorString;
 		cuGetProcAddress;

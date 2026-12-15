@@ -119,6 +119,26 @@ libcuda
 .Ft CUresult
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
+.Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
+.Ft CUresult
+.Fn cuPointerGetAttributes "unsigned int numAttributes" "CUpointer_attribute *attributes" "void **data" "CUdeviceptr ptr"
+.Ft CUresult
+.Fn cuMemHostRegister "void *p" "size_t bytesize" "unsigned int Flags"
+.Ft CUresult
+.Fn cuMemHostUnregister "void *p"
+.Ft CUresult
+.Fn cuMemcpyHtoDAsync "CUdeviceptr dstDevice" "const void *srcHost" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyDtoHAsync "void *dstHost" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
+.Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
 .Fn cuGetErrorString "CUresult error" "const char **pStr"
@@ -229,7 +249,19 @@ and the virtual memory calls
 .Fn cuMemMap ,
 .Fn cuMemUnmap
 and
-.Fn cuMemSetAccess .
+.Fn cuMemSetAccess ;
+and the pointer, registered memory and stream copy calls
+.Fn cuPointerGetAttribute ,
+.Fn cuPointerGetAttributes ,
+.Fn cuMemHostRegister ,
+.Fn cuMemHostUnregister ,
+.Fn cuMemcpyHtoDAsync ,
+.Fn cuMemcpyDtoHAsync ,
+.Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyAsync ,
+.Fn cuMemsetD8Async
+and
+.Fn cuMemsetD32Async .
 Every other call of the Driver API is outside this subset: a name that this
 library does not export is not found by
 .Fn cuGetProcAddress .
@@ -881,6 +913,66 @@ makes video memory with a page size of two mebibytes, and fills the page
 tables of the GPU when the access is set: read only for a read access and
 whole for a read and write access.
 The fake provider keeps ranges of synthetic addresses of its own.
+.Ss Pointers, registered memory and calls on a stream
+.Fn cuPointerGetAttribute
+and
+.Fn cuPointerGetAttributes
+tell what the library knows of an address: the context that owns the
+memory, whether it is device or host memory, the two addresses of host
+memory, the device, the range and the mapping it belongs to and the access
+of a mapping.
+They need no current context.
+An address that no allocation of the library holds returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+The attributes that have nothing behind them here (the peer-to-peer tokens,
+the memory pool, the sharing of a handle and the memory block) return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the reason, and a number that is no attribute returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuPointerGetAttributes
+answers every attribute it can and returns the first failure.
+.Pp
+.Fn cuMemHostRegister
+makes memory the program holds known to the library as host memory, and
+.Fn cuMemHostUnregister
+ends it with the address of the registration.
+The copies of this library are made by the CPU, so nothing is page-locked
+or mapped for the device: a registered range has no device address, the
+flags
+.Dv CU_MEMHOSTREGISTER_PORTABLE
+and
+.Dv CU_MEMHOSTREGISTER_READ_ONLY
+are taken, and
+.Dv CU_MEMHOSTREGISTER_DEVICEMAP
+and
+.Dv CU_MEMHOSTREGISTER_IOMEMORY
+return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+A range that meets one already registered or made by
+.Fn cuMemHostAlloc
+is
+.Dv CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED ;
+an address that is not the one of a registration is
+.Dv CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED .
+.Fn cuMemFreeHost
+refuses registered memory.
+.Pp
+.Fn cuMemcpyHtoDAsync ,
+.Fn cuMemcpyDtoHAsync ,
+.Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyAsync ,
+.Fn cuMemsetD8Async
+and
+.Fn cuMemsetD32Async
+wait for the work queued on the stream, as a launch does, and then make the
+copy or the fill of the call without a stream: nothing is pending when they
+return.
+A stream that was destroyed is
+.Dv CUDA_ERROR_INVALID_HANDLE
+and one of another context is
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemcpyAsync
+takes the direction from the addresses.
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and

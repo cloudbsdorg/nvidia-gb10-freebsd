@@ -45,6 +45,8 @@ typedef enum CUresult_enum {
 	CUDA_ERROR_NOT_READY = 600,
 	CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES = 701,
 	CUDA_ERROR_LAUNCH_TIMEOUT = 702,
+	CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED = 712,
+	CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED = 713,
 	CUDA_ERROR_LAUNCH_FAILED = 719,
 	CUDA_ERROR_NOT_SUPPORTED = 801,
 	CUDA_ERROR_UNKNOWN = 999
@@ -239,6 +241,7 @@ CUresult cuGetProcAddress_v2(const char *symbol, void **pfn, int cudaVersion,
 
 /* The calls that need the types above. */
 #include "cuda_native/cuda_vmm.h"
+#include "cuda_native/cuda_ptr.h"
 
 /* Why the first initialization attempt of the process failed.  The reason is
  * one of the cuda-native extensions: it tells a caller what the library could

@@ -13,6 +13,8 @@
  * the memory API live in their own files; cuda_mem_internal.h names them.
  */
 #include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 #include "cuda_internal.h"
 #include "cuda_mem_internal.h"
@@ -111,6 +113,76 @@ cuMemFreeHost_body(void *p)
 		return (result);
 	cuda_registry_free_allocation(allocation);
 	return (CUDA_SUCCESS);
+}
+
+/* The flags of cuMemHostRegister this library takes: the copies of this
+ * library are made by the CPU, so memory that every context may use
+ * (portable) and memory the device only reads (read only) are what any
+ * registered memory already is. */
+#define HOST_REGISTER_FLAGS_SUPPORTED ((unsigned)(CU_MEMHOSTREGISTER_PORTABLE | \
+    CU_MEMHOSTREGISTER_READ_ONLY))
+#define HOST_REGISTER_FLAGS_KNOWN ((unsigned)(HOST_REGISTER_FLAGS_SUPPORTED | \
+    CU_MEMHOSTREGISTER_DEVICEMAP | CU_MEMHOSTREGISTER_IOMEMORY))
+
+CUresult
+cuMemHostRegister(void *p, size_t bytesize, unsigned int Flags)
+{
+	struct CUctx_st *context;
+	cuda_allocation *entry;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if (p == NULL || bytesize == 0 || (uintptr_t)p + bytesize < (uintptr_t)p)
+		return (cuda_mem_refuse(CUDA_ERROR_INVALID_VALUE, "the memory "
+		    "to register is null, empty or runs past the address space"));
+	if ((Flags & ~HOST_REGISTER_FLAGS_KNOWN) != 0)
+		return (cuda_mem_refuse(CUDA_ERROR_INVALID_VALUE, "the "
+		    "registration flags are not ones the Driver API knows"));
+	if ((Flags & ~HOST_REGISTER_FLAGS_SUPPORTED) != 0)
+		return (cuda_mem_not_supported("the registered memory is "
+		    "reached by the CPU and is not mapped for the device: "
+		    "CU_MEMHOSTREGISTER_DEVICEMAP and "
+		    "CU_MEMHOSTREGISTER_IOMEMORY are not implemented"));
+	entry = calloc(1, sizeof(*entry));
+	if (entry == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	entry->host = 1;
+	entry->registered = 1;
+	entry->host_address = p;
+	entry->bytes = bytesize;
+	entry->context = context;
+	result = cuda_registry_insert_registered(entry);
+	if (result != CUDA_SUCCESS) {
+		free(entry);
+		return (cuda_mem_refuse(result, "part of the memory is "
+		    "registered or made by cuMemHostAlloc already"));
+	}
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuMemHostUnregister(void *p)
+{
+	struct CUctx_st *context;
+	cuda_allocation *entry;
+	CUresult result = cuda_registry_result();
+	int old;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	old = cuda_mem_cancel_off();
+	entry = cuda_registry_take_registered(p, context, &result);
+	if (entry != NULL)
+		cuda_registry_free_allocation(entry);
+	cuda_mem_cancel_restore(old);
+	return (result);
 }
 
 CUresult

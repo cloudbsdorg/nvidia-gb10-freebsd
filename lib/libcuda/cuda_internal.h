@@ -129,6 +129,10 @@ typedef struct cuda_allocation {
 	 * of the object start object_offset bytes into it (cuda_vmm_internal.h). */
 	struct cuda_vmm_mapping *vmm;
 	uint64_t object_offset;
+	/* Host memory of the caller that cuMemHostRegister made known: it has
+	 * no provider object and no device address, and cuMemHostUnregister
+	 * ends it. */
+	int registered;
 	/* Calls using the allocation now (a copy, a fill): the free waits for
 	 * them, so the memory a call reads is never freed under it. */
 	unsigned busy;
@@ -351,6 +355,9 @@ void cuda_registry_release(cuda_allocation *entry);
  * without a reference.  A host buffer used after its free is the caller's use
  * after free, as with free(3). */
 cuda_allocation *cuda_registry_acquire_host(const void *address, size_t bytes);
+/* Put registered host memory in the registry unless it overlaps host memory
+ * it holds: CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED, then. */
+CUresult cuda_registry_insert_registered(cuda_allocation *entry);
 /* Take an allocation out of the registry, after the checks of a free (it is
  * not a module global, it belongs to the context) made under the same lock
  * as the removal, so a second free gets a clean refusal.  It waits for the
@@ -364,6 +371,10 @@ cuda_allocation *cuda_registry_take_host_for(void *address,
 /* The same for a mapping of the virtual memory calls, found by the address
  * it starts at (cuda_vmm_internal.h). */
 cuda_allocation *cuda_registry_take_mapping(CUdeviceptr device_ptr,
+    struct CUctx_st *context, CUresult *result);
+/* The same for registered host memory, found by the address it was
+ * registered at (cuMemHostUnregister). */
+cuda_allocation *cuda_registry_take_registered(void *address,
     struct CUctx_st *context, CUresult *result);
 /* Put an allocation the caller made in the registry, and be done with a
  * taken allocation whose memory the caller has dealt with. */

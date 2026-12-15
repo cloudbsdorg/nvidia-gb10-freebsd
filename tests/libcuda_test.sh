@@ -3407,6 +3407,22 @@ vmm_mutant offset-ignored cuda_mem_copy.c \
     's/offset += allocation->object_offset;//'
 vmm_mutant unmap-keeps-memory cuda_vmm.c \
     's/cuda_vmm_physical_unref(mapping->physical);//'
+# Pointers, registered host memory and the copies and fills on a stream: the
+# contract of each call and every error path of it on the fake backend.  The
+# library sources are compiled into the program, so it holds and releases the
+# timeline of the fake backend to show that a copy waits for its stream.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/ptr_test.c" $LIBCUDA_SRCS -lthr \
+    -o "$W/bin/ptr_test" >"$W/build-ptr_test.log" 2>&1
+rc=$?
+expect_rc "ptr_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-ptr_test.log"
+if [ -x "$W/bin/ptr_test" ]; then
+	run_case "pointer attributes, registered memory and async copies before cuInit" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/ptr_test" preinit
+	run_case "pointer attributes, registered memory and async copies: every call and every error path" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/ptr_test" main
+fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.

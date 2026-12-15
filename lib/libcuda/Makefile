@@ -19,7 +19,7 @@ SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_module_build.c cuda_module_params.c cuda_module_launch.c \
 		cuda_sync.c cuda_stream.c cuda_event.c cuda_fake_sync.c \
 		cuda_nvrm_sync.c cuda_vmm.c cuda_vmm_map.c cuda_fake_vmm.c \
-		cuda_nvrm_vmm.c \
+		cuda_nvrm_vmm.c cuda_pointer.c cuda_mem_async.c \
 		${CUBIN_SRCS} cnfatbin_sha256.c
 # The profiles of the fake provider are test data under test/fixtures.
 # The reader of the cuda-native cubin is the one of the SDK tools.
@@ -33,7 +33,8 @@ INCS=		${.CURDIR}/../cuda-native/sdk/include/cuda.h
 # which cuda.h includes by this path.
 INCSGROUPS=	INCS NATIVEINCS
 NATIVEINCSDIR=	${INCLUDEDIR}/cuda_native
-NATIVEINCS=	${.CURDIR}/../cuda-native/sdk/include/cuda_native/cuda_vmm.h
+NATIVEINCS=	${.CURDIR}/../cuda-native/sdk/include/cuda_native/cuda_vmm.h \
+		${.CURDIR}/../cuda-native/sdk/include/cuda_native/cuda_ptr.h
 MAN=		man/libcuda.3
 DPSRCS=		${.OBJDIR}/cuda_exports.inc
 CLEANFILES=	cuda_exports.inc
