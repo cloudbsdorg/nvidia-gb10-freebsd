@@ -700,7 +700,8 @@ import json, sys
 n = 0
 for line in open(sys.argv[1]):
     o = json.loads(line)
-    assert set(o) == {"row", "result", "detail"}
+    assert set(o) == {"row", "result", "detail", "layer", "schema_version"}
+    assert o["layer"] == "linux" and o["schema_version"] == 1
     n += 1
 sys.exit(0 if n == 3 else 1)' "$OUT/results.jsonl" 2> "$TMPD/row.err"; then
 	ok "(f) row() writes valid JSON lines, quotes, backslashes and newlines included"

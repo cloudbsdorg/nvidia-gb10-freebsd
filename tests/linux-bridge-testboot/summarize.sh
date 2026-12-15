@@ -61,7 +61,7 @@ done
 last=$(tail -n 1 "$f")
 fails=$(grep -c '"result":"fail"' "$f")
 passes=$(grep -c '"result":"pass"' "$f")
-sed -n 's/^{"row":"\([^"]*\)","result":"\([^"]*\)","detail":"\(.*\)"}$/\2 \1 \3/p' "$f" | grep -v '^info '
+sed -n 's/^{"row":"\([^"]*\)","result":"\([^"]*\)","detail":"\(.*\)"\(,"layer":"[a-z]*","schema_version":[0-9]*\)\{0,1\}}$/\2 \1 \3/p' "$f" | grep -v '^info '
 case $last in
 '{"row":"done"'*) ;;
 *) echo "FAIL: the run did not end with a done row: last row is $last"; exit 1 ;;
@@ -87,8 +87,10 @@ fi
 [ "$passes" -gt 0 ] || { echo "FAIL: no pass row"; exit 1; }
 
 # row_detail <row> [result]: the detail of the LAST row with that name (and result)
+# The end of a row: the optional label the recorder adds after the detail (layer, schema_version), then the brace.
+row_end='\(,\"layer\":\"[a-z]*\",\"schema_version\":[0-9]*\)\{0,1\}}$'
 row_detail() {
-	sed -n "s/^{\"row\":\"$1\",\"result\":\"${2:-[a-z]*}\",\"detail\":\"\\(.*\\)\"}\$/\\1/p" "$f" | tail -n 1
+	sed -n "s/^{\"row\":\"$1\",\"result\":\"${2:-[a-z]*}\",\"detail\":\"\\(.*\\)\"$row_end/\\1/p" "$f" | tail -n 1
 }
 
 # provenance
@@ -107,8 +109,8 @@ if [ -n "$KIT" ] && [ "$kit" != "$KIT" ]; then
 	exit 1
 fi
 for m in $PROV_MODULES; do
-	staged=$(sed -n "s/^{\"row\":\"HASH-staged\",\"result\":\"info\",\"detail\":\"$m \\([0-9a-f]\\{64\\}\\)\"}\$/\\1/p" "$f" | tail -n 1)
-	loaded=$(sed -n "s/^{\"row\":\"HASH-loaded\",\"result\":\"info\",\"detail\":\"$m \\([0-9a-f]\\{64\\}\\)\"}\$/\\1/p" "$f" | tail -n 1)
+	staged=$(sed -n "s/^{\"row\":\"HASH-staged\",\"result\":\"info\",\"detail\":\"$m \\([0-9a-f]\\{64\\}\\)\"$row_end/\\1/p" "$f" | tail -n 1)
+	loaded=$(sed -n "s/^{\"row\":\"HASH-loaded\",\"result\":\"info\",\"detail\":\"$m \\([0-9a-f]\\{64\\}\\)\"$row_end/\\1/p" "$f" | tail -n 1)
 	if [ -z "$staged" ] || [ -z "$loaded" ]; then
 		echo "FAIL: no staged and loaded sha256 for $m in the results (HASH-staged: '${staged:-missing}', HASH-loaded: '${loaded:-missing}')"
 		exit 1

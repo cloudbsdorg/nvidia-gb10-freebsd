@@ -86,8 +86,11 @@ DM_CHILD=
 
 row()	# row <name> <pass|fail|info|skip|running|done> <detail>
 {
-	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
-	    "$(printf '%s' "$3" | tr -d '"\\' | tr '\n' ' ')" >> "$OUT/results.jsonl"
+	# Phase A (rows A1..., no Linux layer) is native; every other row (the Linux layer on top, the unload order, the
+	# kit's own start, deadman and return) is linux, that is not native.  Every row carries the number of its schema.
+	case $1 in A[0-9]*) _row_layer=native ;; *) _row_layer=linux ;; esac
+	printf '{"row":"%s","result":"%s","detail":"%s","layer":"%s","schema_version":1}\n' "$1" "$2" \
+	    "$(printf '%s' "$3" | tr -d '"\\' | tr '\n' ' ')" "$_row_layer" >> "$OUT/results.jsonl"
 	sync
 }
 running() { row "$1" running "$2"; }

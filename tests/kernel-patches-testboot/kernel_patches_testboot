@@ -101,7 +101,9 @@ STOP_TESTS=0
 
 row()	# row <name> <pass|fail|info|skip|running> <detail>
 {
-	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
+	# This kit runs on the Linux layer (LinuxKPI, drm-kmod): every row is labelled linux, that is not native, and
+	# carries the number of its schema (native-tools-row/1 has the same two fields).
+	printf '{"row":"%s","result":"%s","detail":"%s","layer":"linux","schema_version":1}\n' "$1" "$2" \
 	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
 	echo "== row $1: $2: $3"
 }
