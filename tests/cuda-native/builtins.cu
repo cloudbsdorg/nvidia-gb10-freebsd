@@ -11,11 +11,14 @@
 #include <cooperative_groups.h>
 #include <cooperative_groups/reduce.h>
 #include <cub/cub.cuh>
+#include <cublasLt.h>
+#include <cublas_v2.h>
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_fp4.h>
 #include <cuda_fp8.h>
 #include <cuda_pipeline.h>
+#include <library_types.h>
 #include <nvml.h>
 
 // Both spellings of noinline: the CUDA keyword and the GNU attribute that
