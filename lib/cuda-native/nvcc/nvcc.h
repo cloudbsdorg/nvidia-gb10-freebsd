@@ -157,6 +157,7 @@ struct nvcc_job {
 	int phase_set;
 	struct nvcc_strv common;	/* clang options for every compile */
 	struct nvcc_strv host;		/* -Xcompiler items, -Xarch_host each */
+	struct nvcc_strv asks;		/* -Xcompiler questions (--version), as they are */
 	struct nvcc_strv linker;	/* -Xlinker lists, as -Wl, options */
 	struct nvcc_strv link;		/* -l, -L and -shared, for the link step */
 	struct nvcc_strv fatbin;	/* -Xfatbin items, for fatbinary itself */
@@ -185,6 +186,7 @@ void nvcc_strv_add(struct nvcc_strv *sv, const char *s);
 void nvcc_strv_add_all(struct nvcc_strv *to, const struct nvcc_strv *from);
 void nvcc_strv_add_template(struct nvcc_strv *sv, const char *tmpl, const char *value);
 void nvcc_strv_add_pairs(struct nvcc_strv *sv, const char *prefix, const char *list);
+void nvcc_strv_add_host(struct nvcc_strv *host, struct nvcc_strv *asks, const char *list);
 void nvcc_strv_free(struct nvcc_strv *sv);
 /* The words of a command as one line, quoted for a shell. */
 void nvcc_words_print(FILE *out, const struct nvcc_strv *argv);

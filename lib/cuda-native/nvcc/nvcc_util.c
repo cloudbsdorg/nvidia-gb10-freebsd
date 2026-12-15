@@ -131,6 +131,50 @@ nvcc_strv_add_pairs(struct nvcc_strv *sv, const char *prefix, const char *list)
 	free(copy);
 }
 
+/* The options with which the host compiler answers a question and stops: its
+ * version.  They reach clang as they are, since behind -Xarch_host clang
+ * would take them for a flag of the compile and go on to read the inputs. */
+static const char *const host_queries[] = {
+	"--version", "-dumpversion", "-dumpfullversion", "-dumpmachine",
+};
+
+static int
+is_host_query(const char *word)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(host_queries) / sizeof(host_queries[0]); i++)
+		if (strcmp(word, host_queries[i]) == 0)
+			return (1);
+	return (0);
+}
+
+/*
+ * The words of -Xcompiler: a comma separated list whose items may hold blanks
+ * (CMake projects pass their flags as one blank separated string).  A word
+ * that asks the host compiler a question (is_host_query) is added to ASKS,
+ * every other word to HOST as -Xarch_host word.
+ * Time: O(list).  Space: O(list).
+ */
+void
+nvcc_strv_add_host(struct nvcc_strv *host, struct nvcc_strv *asks,
+    const char *list)
+{
+	char *copy = nvcc_strdup(list);
+	char *save = NULL, *word;
+
+	for (word = strtok_r(copy, ", \t", &save); word != NULL;
+	    word = strtok_r(NULL, ", \t", &save)) {
+		if (is_host_query(word)) {
+			nvcc_strv_add(asks, word);
+		} else {
+			nvcc_strv_add(host, "-Xarch_host");
+			nvcc_strv_add(host, word);
+		}
+	}
+	free(copy);
+}
+
 /* Time: O(words).  Space: O(1). */
 void
 nvcc_strv_free(struct nvcc_strv *sv)

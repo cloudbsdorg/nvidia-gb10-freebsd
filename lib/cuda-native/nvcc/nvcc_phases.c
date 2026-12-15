@@ -136,6 +136,7 @@ compile_cmd(const struct nvcc_job *job, const struct nvcc_env *env,
 	}
 	nvcc_strv_add_all(cmd, &job->common);
 	nvcc_strv_add_all(cmd, &job->host);
+	nvcc_strv_add_all(cmd, &job->asks);
 }
 
 /* Add the phase flags, an output and the input. */
@@ -412,6 +413,7 @@ run_link(const struct nvcc_job *job, const struct nvcc_env *env)
 	if (rc == 0) {
 		nvcc_strv_add_codegen(&link, &job->common);
 		nvcc_strv_add_all(&link, &job->host);
+		nvcc_strv_add_all(&link, &job->asks);
 		nvcc_strv_add_all(&link, &job->linker);
 		nvcc_strv_add_all(&link, &job->link);
 		runtime_libs(job, env, &link);

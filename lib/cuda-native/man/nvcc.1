@@ -204,7 +204,14 @@ Print the usage and every option by kind, and exit.
 These wrap options for the host compile and the linker.
 .Bl -tag -width indent
 .It Fl Xcompiler Ar list , Fl -compiler-options Ar list
-Options for the host compile, comma separated; each becomes -Xarch_host <item>. They are also given to the link.
+Options for the host compile, comma separated.
+An item is cut at blanks too, so a CMake project may pass its flags as one
+string, and each word becomes -Xarch_host <word>.
+They are also given to the link.
+A word that asks the host compiler a question, --version, -dumpversion,
+-dumpfullversion or -dumpmachine, goes to clang as it is, so that clang
+answers it: llama.cpp's ggml-cuda runs nvcc .c -Xcompiler --version to learn
+its host compiler.
 .It Fl Xlinker Ar list , Fl -linker-options Ar list
 Options for the linker, comma separated; clang gets them as one -Wl,<list>.
 .El
