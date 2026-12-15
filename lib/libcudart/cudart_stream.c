@@ -2,217 +2,274 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * The streams and the events of the runtime.  The driver holds no stream
- * and no event yet: the default stream is the only one a caller may name,
- * and every operation on it says that the driver cannot do it.  The one
- * wait of the device, cudaDeviceSynchronize, is answered here too.
+ * The streams and the events of the runtime.  A stream and an event of the
+ * runtime are the stream and the event of the driver: the handle the driver
+ * makes is the handle the program holds, so the driver's own checks (a
+ * destroyed handle, a handle of another context, a time between events that
+ * are not recorded) are the checks of the runtime, and the runtime only
+ * names them in its own codes.  The one wait of the device,
+ * cudaDeviceSynchronize, is answered here too.
+ *
+ * A call that asks whether work is done (cudaStreamQuery, cudaEventQuery,
+ * and the time of events not reached) answers cudaErrorNotReady without
+ * recording it as the error of the thread: not being ready is an answer,
+ * not a failure.
  */
 #include <stddef.h>
-#include <stdio.h>
 
 #include "cudart_internal.h"
 
-/* The default stream is the stream of handle zero.  The runtime holds no
- * other stream, so a handle that is not the default one names nothing the
- * runtime knows. */
+/* The flags the runtime knows.  The driver checks the same sets; the
+ * runtime checks first so that a flag it does not know is refused before
+ * the driver is asked to start. */
+#define STREAM_FLAGS_KNOWN ((unsigned int)cudaStreamNonBlocking)
+#define EVENT_FLAGS_KNOWN						\
+	((unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming))
+
+/* The priority of a stream made without one: the least priority. */
+#define STREAM_PRIORITY_DEFAULT 0
+
+/* The result of a call of the driver that waits or asks: success, not
+ * ready (an answer), or a failure with its reason. */
 static cudaError_t
-stream_check(cudaStream_t stream)
+poll_result(CUresult result, const char *what)
 {
-	if (stream != NULL)
-		return (cudart_fail(cudaErrorInvalidResourceHandle,
-		    "the runtime holds no stream of its own; only the default "
-		    "stream exists"));
-	return (cudaSuccess);
+	if (result == CUDA_SUCCESS)
+		return (cudaSuccess);
+	if (result == CUDA_ERROR_NOT_READY)
+		return (cudaErrorNotReady);
+	return (cudart_driver_fail(result, what));
 }
 
-/* The runtime holds no event at all: every event handle names nothing it
- * knows. */
+/* The driver ready and the context of the thread's device current. */
 static cudaError_t
-event_check(cudaEvent_t event)
+stream_ready(void)
 {
-	(void)event;
-	return (cudart_fail(cudaErrorInvalidResourceHandle,
-	    "the runtime holds no event of its own"));
-}
+	cudaError_t status;
 
-/* The runtime holds no stream and no event of its own, so a call that would
- * create one is refused the same way: the output pointer is checked, the
- * flags are checked, the driver is asked whether it is ready, and the reason
- * names the driver call that is missing.  The four calls differ only in the
- * name of the thing, the flags they know and the driver call they need, so
- * the shape of the refusal is written once and the table holds the rest. */
-typedef struct create_kind {
-	const char *what;		/* what the runtime calls the thing */
-	const char *driver_call;	/* the driver call that is missing */
-	unsigned int known_flags;	/* the flags the runtime knows */
-} create_kind;
-
-static const create_kind stream_kind = {
-	"stream",
-	"cuStreamCreate",
-	(unsigned int)cudaStreamNonBlocking
-};
-
-static const create_kind event_kind = {
-	"event",
-	"cuEventCreate",
-	(unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming)
-};
-
-/* A call that would create a stream or an event.  The reason is built in a
- * buffer of this call's own and the failure copies it, so the name of the
- * thing and the name of the driver call come from the one table and cannot
- * disagree with it. */
-static cudaError_t
-create_refused(void *out, unsigned int flags, const create_kind *kind)
-{
-	char reason[256];
-	cudaError_t ready;
-
-	if (out == NULL) {
-		(void)snprintf(reason, sizeof(reason),
-		    "the %s output pointer is null", kind->what);
-		return (cudart_fail(cudaErrorInvalidValue, reason));
-	}
-	if ((flags & ~kind->known_flags) != 0) {
-		(void)snprintf(reason, sizeof(reason),
-		    "the %s flags are not ones the runtime knows", kind->what);
-		return (cudart_fail(cudaErrorInvalidValue, reason));
-	}
-	ready = cudart_driver_ready();
-	if (ready != cudaSuccess)
-		return (ready);
-	(void)snprintf(reason, sizeof(reason),
-	    "libcuda has no %s yet; the runtime cannot create a %s",
-	    kind->driver_call, kind->what);
-	return (cudart_fail(cudaErrorNotSupported, reason));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (cudart_context_ensure(NULL));
 }
 
 cudaError_t
-cudaStreamCreate(cudaStream_t *stream)
+cudaStreamCreateWithPriority(cudaStream_t *stream, unsigned int flags,
+    int priority)
 {
-	return (create_refused(stream, 0, &stream_kind));
+	cudaError_t status;
+	int least = 0, greatest = 0;
+
+	if (stream == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the stream output pointer is null"));
+	if ((flags & ~STREAM_FLAGS_KNOWN) != 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the stream flags are not ones the runtime knows"));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	/* The driver takes a priority outside its range into the range; the
+	 * reference refuses it, and so does the runtime. */
+	status = poll_result(cuCtxGetStreamPriorityRange(&least, &greatest),
+	    "the driver did not report the range of the stream priorities");
+	if (status != cudaSuccess)
+		return (status);
+	if (priority > least || priority < greatest)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the priority is outside the range of "
+		    "cudaDeviceGetStreamPriorityRange"));
+	return (poll_result(cuStreamCreateWithPriority(stream, flags,
+	    priority), "the driver could not create the stream"));
 }
 
 cudaError_t
 cudaStreamCreateWithFlags(cudaStream_t *stream, unsigned int flags)
 {
-	return (create_refused(stream, flags, &stream_kind));
+	return (cudaStreamCreateWithPriority(stream, flags,
+	    STREAM_PRIORITY_DEFAULT));
+}
+
+cudaError_t
+cudaStreamCreate(cudaStream_t *stream)
+{
+	return (cudaStreamCreateWithPriority(stream, cudaStreamDefault,
+	    STREAM_PRIORITY_DEFAULT));
+}
+
+cudaError_t
+cudaDeviceGetStreamPriorityRange(int *leastPriority, int *greatestPriority)
+{
+	cudaError_t status;
+	int least = 0, greatest = 0;
+
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	status = poll_result(cuCtxGetStreamPriorityRange(&least, &greatest),
+	    "the driver did not report the range of the stream priorities");
+	if (status != cudaSuccess)
+		return (status);
+	if (leastPriority != NULL)
+		*leastPriority = least;
+	if (greatestPriority != NULL)
+		*greatestPriority = greatest;
+	return (cudaSuccess);
 }
 
 cudaError_t
 cudaStreamDestroy(cudaStream_t stream)
 {
-	if (stream == NULL)
-		return (cudart_fail(cudaErrorInvalidResourceHandle,
-		    "the default stream cannot be destroyed; it belongs to the "
-		    "driver"));
-	return (cudart_fail(cudaErrorInvalidResourceHandle,
-	    "the runtime holds no stream of its own; only the default stream "
-	    "exists"));
+	cudaError_t status;
+
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuStreamDestroy(stream),
+	    "the driver refused to destroy the stream"));
 }
 
 cudaError_t
 cudaStreamSynchronize(cudaStream_t stream)
 {
-	cudaError_t result;
-	cudaError_t ready;
+	cudaError_t status;
 
-	result = stream_check(stream);
-	if (result != cudaSuccess)
-		return (result);
-	ready = cudart_driver_ready();
-	if (ready != cudaSuccess)
-		return (ready);
-	return (cudart_fail(cudaErrorNotSupported,
-	    "libcuda has no cuStreamSynchronize yet; the runtime cannot wait "
-	    "for a stream"));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuStreamSynchronize(stream),
+	    "the driver could not wait for the stream"));
 }
 
 cudaError_t
 cudaStreamQuery(cudaStream_t stream)
 {
-	cudaError_t result;
-	cudaError_t ready;
+	cudaError_t status;
 
-	result = stream_check(stream);
-	if (result != cudaSuccess)
-		return (result);
-	ready = cudart_driver_ready();
-	if (ready != cudaSuccess)
-		return (ready);
-	return (cudart_fail(cudaErrorNotSupported,
-	    "libcuda has no cuStreamQuery yet; the runtime cannot ask a "
-	    "stream for its state"));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuStreamQuery(stream),
+	    "the driver could not ask the stream for its state"));
 }
 
 cudaError_t
-cudaEventCreate(cudaEvent_t *event)
+cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
+    unsigned int flags)
 {
-	return (create_refused(event, 0, &event_kind));
+	cudaError_t status;
+
+	if (flags != cudaEventWaitDefault)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the wait flags are not ones the runtime knows: pass "
+		    "cudaEventWaitDefault"));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuStreamWaitEvent(stream, event, flags),
+	    "the driver refused to make the stream wait for the event"));
 }
 
 cudaError_t
 cudaEventCreateWithFlags(cudaEvent_t *event, unsigned int flags)
 {
-	return (create_refused(event, flags, &event_kind));
+	cudaError_t status;
+
+	if (event == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the event output pointer is null"));
+	if ((flags & ~EVENT_FLAGS_KNOWN) != 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the event flags are not ones the runtime knows"));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventCreate(event, flags),
+	    "the driver could not create the event"));
+}
+
+cudaError_t
+cudaEventCreate(cudaEvent_t *event)
+{
+	return (cudaEventCreateWithFlags(event, cudaEventDefault));
 }
 
 cudaError_t
 cudaEventDestroy(cudaEvent_t event)
 {
-	return (event_check(event));
+	cudaError_t status;
+
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventDestroy(event),
+	    "the driver refused to destroy the event"));
 }
 
 cudaError_t
 cudaEventRecord(cudaEvent_t event, cudaStream_t stream)
 {
-	cudaError_t result;
+	cudaError_t status;
 
-	result = event_check(event);
-	if (result != cudaSuccess)
-		return (result);
-	return (stream_check(stream));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventRecord(event, stream),
+	    "the driver refused to record the event"));
 }
 
 cudaError_t
 cudaEventSynchronize(cudaEvent_t event)
 {
-	return (event_check(event));
+	cudaError_t status;
+
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventSynchronize(event),
+	    "the driver could not wait for the event"));
 }
 
 cudaError_t
 cudaEventQuery(cudaEvent_t event)
 {
-	return (event_check(event));
+	cudaError_t status;
+
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventQuery(event),
+	    "the driver could not ask the event for its state"));
 }
 
 cudaError_t
 cudaEventElapsedTime(float *ms, cudaEvent_t start, cudaEvent_t end)
 {
-	cudaError_t result;
+	cudaError_t status;
 
 	if (ms == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the time output pointer is null"));
-	result = event_check(start);
-	if (result != cudaSuccess)
-		return (result);
-	return (event_check(end));
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuEventElapsedTime(ms, start, end),
+	    "the driver could not give the time between the events"));
 }
 
 cudaError_t
 cudaDeviceSynchronize(void)
 {
-	cudaError_t ready;
+	cudaError_t status;
 
 	/* The driver runs a launch and a copy to its end before the call
-	 * returns, so no work of the device is outstanding when this call
-	 * is made.  The call still has the duty of the reference: it makes
-	 * the context of the device current, and it reports the error of an
-	 * earlier launch that failed. */
-	ready = cudart_driver_ready();
-	if (ready != cudaSuccess)
-		return (ready);
-	return (cudart_context_ensure(NULL));
+	 * returns, so the work of the device that can be outstanding is what
+	 * its streams hold: an event not reached, a wait for one.  The call
+	 * waits for it, makes the context of the device current, and reports
+	 * the error of an earlier launch that failed. */
+	status = stream_ready();
+	if (status != cudaSuccess)
+		return (status);
+	return (poll_result(cuCtxSynchronize(),
+	    "the driver could not wait for the work of the device"));
 }

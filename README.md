@@ -1691,11 +1691,14 @@ surface a CUDA program calls, answered from `libcuda.so.1`. The header is
 What the driver can do, the runtime does: the device count, the device of the thread, the primary
 context of a device, the properties of a device, the versions, device memory (`cudaMalloc`, `cudaFree`,
 `cudaMemcpy` host to device, device to host and device to device, `cudaMemset`, pinned host memory),
-kernel launches, `cudaDeviceSynchronize`, and the error state of the thread. A launch loads the cubin of the
+kernel launches, streams and events (`cudaStream*`, `cudaEvent*`: the handle of the driver is the handle of the
+program, and a stream that waits for an event holds the launches, the copies and the fills queued behind it),
+`cudaDeviceSynchronize`, `cudaDeviceGetAttribute`, `cudaSetDeviceFlags`, `cudaMemGetInfo`, `cudaMemcpy2D` and
+its async form, the copy between devices through the host (`cudaMemcpyPeer`), and the error state of the thread. A launch loads the cubin of the
 fat binary for the device, else its PTX, as a `libcuda` module on first use and runs `cuLaunchKernel`; `cudaLaunchKernel` and the
 `<<<>>>` form of clang's CUDA mode take the same path. A launch failure, a timeout and an illegal address
-are sticky until `cudaDeviceReset`. What the driver cannot do yet (streams, events, kernel attributes
-and occupancy) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
+are sticky until `cudaDeviceReset`. What the driver cannot do yet (kernel attributes, occupancy and
+`cudaHostRegister`) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
 `const char *`, valid until the next failing call of the thread) names the call that is not wired.
 The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
 runtime's own work.

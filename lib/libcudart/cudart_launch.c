@@ -81,10 +81,6 @@ launch_kernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
 	if (func == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the kernel pointer is null"));
-	if (stream != NULL)
-		return (cudart_fail(cudaErrorInvalidResourceHandle,
-		    "the runtime holds no stream of its own; only the default "
-		    "stream exists"));
 	status = cudart_driver_ready();
 	if (status != cudaSuccess)
 		return (status);
@@ -100,7 +96,7 @@ launch_kernel(const void *func, dim3 gridDim, dim3 blockDim, void **args,
 	/* The array of the arguments may be null for a kernel that takes
 	 * none; the driver checks it against the parameters of the kernel. */
 	result = cuLaunchKernel(function, gridDim.x, gridDim.y, gridDim.z,
-	    blockDim.x, blockDim.y, blockDim.z, (unsigned int)sharedMem, NULL,
+	    blockDim.x, blockDim.y, blockDim.z, (unsigned int)sharedMem, stream,
 	    args, NULL);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,

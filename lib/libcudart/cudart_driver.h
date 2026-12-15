@@ -39,7 +39,21 @@
 	X(cuModuleLoadData)		\
 	X(cuModuleGetFunction)		\
 	X(cuModuleUnload)		\
-	X(cuLaunchKernel)
+	X(cuLaunchKernel)		\
+	X(cuCtxSynchronize)		\
+	X(cuMemGetInfo)			\
+	X(cuStreamCreateWithPriority)	\
+	X(cuStreamDestroy)		\
+	X(cuStreamSynchronize)		\
+	X(cuStreamQuery)		\
+	X(cuStreamWaitEvent)		\
+	X(cuCtxGetStreamPriorityRange)	\
+	X(cuEventCreate)		\
+	X(cuEventDestroy)		\
+	X(cuEventRecord)		\
+	X(cuEventSynchronize)		\
+	X(cuEventQuery)			\
+	X(cuEventElapsedTime)
 
 /* The three questions the runtime asks the library that holds the
  * providers; a driver that does not answer them leaves the slot empty. */
@@ -90,6 +104,20 @@ int cudart_driver_load(char *reason, size_t size);
 #define cuModuleGetFunction(...)	CUDART_DRIVER_CALL(cuModuleGetFunction, __VA_ARGS__)
 #define cuModuleUnload(...)		CUDART_DRIVER_CALL(cuModuleUnload, __VA_ARGS__)
 #define cuLaunchKernel(...)		CUDART_DRIVER_CALL(cuLaunchKernel, __VA_ARGS__)
+#define cuCtxSynchronize(...)		CUDART_DRIVER_CALL(cuCtxSynchronize, __VA_ARGS__)
+#define cuMemGetInfo(...)		CUDART_DRIVER_CALL(cuMemGetInfo, __VA_ARGS__)
+#define cuStreamCreateWithPriority(...)	CUDART_DRIVER_CALL(cuStreamCreateWithPriority, __VA_ARGS__)
+#define cuStreamDestroy(...)		CUDART_DRIVER_CALL(cuStreamDestroy, __VA_ARGS__)
+#define cuStreamSynchronize(...)	CUDART_DRIVER_CALL(cuStreamSynchronize, __VA_ARGS__)
+#define cuStreamQuery(...)		CUDART_DRIVER_CALL(cuStreamQuery, __VA_ARGS__)
+#define cuStreamWaitEvent(...)		CUDART_DRIVER_CALL(cuStreamWaitEvent, __VA_ARGS__)
+#define cuCtxGetStreamPriorityRange(...)	CUDART_DRIVER_CALL(cuCtxGetStreamPriorityRange, __VA_ARGS__)
+#define cuEventCreate(...)		CUDART_DRIVER_CALL(cuEventCreate, __VA_ARGS__)
+#define cuEventDestroy(...)		CUDART_DRIVER_CALL(cuEventDestroy, __VA_ARGS__)
+#define cuEventRecord(...)		CUDART_DRIVER_CALL(cuEventRecord, __VA_ARGS__)
+#define cuEventSynchronize(...)		CUDART_DRIVER_CALL(cuEventSynchronize, __VA_ARGS__)
+#define cuEventQuery(...)		CUDART_DRIVER_CALL(cuEventQuery, __VA_ARGS__)
+#define cuEventElapsedTime(...)		CUDART_DRIVER_CALL(cuEventElapsedTime, __VA_ARGS__)
 
 /* The queries, with the answer of a driver that has none. */
 const char *cudart_driver_failure_reason(void);

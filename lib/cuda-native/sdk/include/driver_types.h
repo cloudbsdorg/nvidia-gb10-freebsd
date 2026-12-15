@@ -29,6 +29,7 @@ enum cudaError {
 	cudaErrorInvalidDevice = 101,
 	cudaErrorInvalidKernelImage = 200,
 	cudaErrorNoKernelImageForDevice = 209,
+	cudaErrorPeerAccessUnsupported = 217,
 	cudaErrorInvalidPtx = 218,
 	cudaErrorJitCompilerNotFound = 221,
 	cudaErrorSymbolNotFound = 500,
@@ -37,6 +38,9 @@ enum cudaError {
 	cudaErrorIllegalAddress = 700,
 	cudaErrorLaunchOutOfResources = 701,
 	cudaErrorLaunchTimeout = 702,
+	cudaErrorPeerAccessAlreadyEnabled = 704,
+	cudaErrorPeerAccessNotEnabled = 705,
+	cudaErrorHostMemoryNotRegistered = 713,
 	cudaErrorLaunchFailure = 719,
 	cudaErrorNotSupported = 801,
 	cudaErrorUnknown = 999
@@ -67,6 +71,60 @@ enum cudaEventFlags {
 	cudaEventDisableTiming = 2
 };
 typedef enum cudaEventFlags cudaEventFlags;
+
+/* The wait flags of cudaStreamWaitEvent. */
+enum cudaEventWaitFlags {
+	cudaEventWaitDefault = 0
+};
+typedef enum cudaEventWaitFlags cudaEventWaitFlags;
+
+/* The flags of cudaSetDeviceFlags: how a thread waits for the device. */
+enum cudaDeviceFlags {
+	cudaDeviceScheduleAuto = 0x00,
+	cudaDeviceScheduleSpin = 0x01,
+	cudaDeviceScheduleYield = 0x02,
+	cudaDeviceScheduleBlockingSync = 0x04,
+	cudaDeviceMapHost = 0x08,
+	cudaDeviceLmemResizeToMax = 0x10
+};
+typedef enum cudaDeviceFlags cudaDeviceFlags;
+
+/* The flags of cudaHostRegister. */
+enum cudaHostRegisterFlags {
+	cudaHostRegisterDefault = 0x00,
+	cudaHostRegisterPortable = 0x01,
+	cudaHostRegisterMapped = 0x02,
+	cudaHostRegisterIoMemory = 0x04,
+	cudaHostRegisterReadOnly = 0x08
+};
+typedef enum cudaHostRegisterFlags cudaHostRegisterFlags;
+
+/* The attributes of a device cudaDeviceGetAttribute answers.  The values
+ * are the ones the public CUDA Runtime API reference documents; an attribute
+ * of the reference that is not listed here is asked of the runtime as its
+ * number, and the runtime says that it does not report it. */
+enum cudaDeviceAttr {
+	cudaDevAttrMaxThreadsPerBlock = 1,
+	cudaDevAttrMaxBlockDimX = 2,
+	cudaDevAttrMaxBlockDimY = 3,
+	cudaDevAttrMaxBlockDimZ = 4,
+	cudaDevAttrMaxGridDimX = 5,
+	cudaDevAttrMaxGridDimY = 6,
+	cudaDevAttrMaxGridDimZ = 7,
+	cudaDevAttrMaxSharedMemoryPerBlock = 8,
+	cudaDevAttrWarpSize = 10,
+	cudaDevAttrMultiProcessorCount = 16,
+	cudaDevAttrIntegrated = 18,
+	cudaDevAttrPciBusId = 33,
+	cudaDevAttrPciDeviceId = 34,
+	cudaDevAttrPciDomainId = 50,
+	cudaDevAttrComputeCapabilityMajor = 75,
+	cudaDevAttrComputeCapabilityMinor = 76,
+	cudaDevAttrCooperativeLaunch = 95,
+	cudaDevAttrMaxSharedMemoryPerBlockOptin = 97,
+	cudaDevAttrVirtualMemoryManagementSupported = 102
+};
+typedef enum cudaDeviceAttr cudaDeviceAttr;
 
 /* The attributes of a kernel the runtime reports. */
 enum cudaFuncAttribute {

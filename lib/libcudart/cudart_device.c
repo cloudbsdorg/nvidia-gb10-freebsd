@@ -69,6 +69,8 @@ cudart_driver_error(CUresult result)
 		return (cudaErrorLaunchFailure);
 	case CUDA_ERROR_NOT_SUPPORTED:
 		return (cudaErrorNotSupported);
+	case CUDA_ERROR_NOT_READY:
+		return (cudaErrorNotReady);
 	default:
 		return (cudaErrorUnknown);
 	}
@@ -356,6 +358,7 @@ cudaDeviceReset(void)
 		return (cudaSuccess);
 	cudart_modules_drop_device(device);
 	cudart_memory_drop_device(device);
+	cudart_device_flags_reset(device);
 	pthread_mutex_lock(&devices_lock);
 	if (devices[device].retained) {
 		context = devices[device].context;

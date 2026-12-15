@@ -21,6 +21,8 @@
  */
 #define FAKE_DEVICE_BASE	0x8000000000000000ULL
 #define FAKE_DEVICE_STEP	0x1000ULL
+_Static_assert((FAKE_DEVICE_STEP & (FAKE_DEVICE_STEP - 1)) == 0,
+    "the step of the device addresses is a power of two: the rounding masks");
 
 static uint64_t fake_next_device = FAKE_DEVICE_BASE;
 
@@ -73,6 +75,10 @@ fake_device_alloc(void *context, size_t bytes, void **object,
 		return (CUDA_ERROR_INVALID_VALUE);
 	if (bytes == 0)
 		return (CUDA_ERROR_INVALID_VALUE);
+	/* The address range of an allocation is its size to the page: a size
+	 * that does not round up is more than the address space holds. */
+	if (bytes > SIZE_MAX - (FAKE_DEVICE_STEP - 1))
+		return (CUDA_ERROR_OUT_OF_MEMORY);
 	memory = calloc(1, bytes);
 	if (memory == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
@@ -81,7 +87,8 @@ fake_device_alloc(void *context, size_t bytes, void **object,
 	*object = memory;
 	/* Any thread allocates: the addresses are handed out atomically (two
 	 * allocations never share one) and so is the count of the context. */
-	*device_ptr = __atomic_fetch_add(&fake_next_device, FAKE_DEVICE_STEP,
+	*device_ptr = __atomic_fetch_add(&fake_next_device,
+	    (bytes + FAKE_DEVICE_STEP - 1) & ~(FAKE_DEVICE_STEP - 1),
 	    __ATOMIC_RELAXED);
 	__atomic_fetch_add(&model->in_use, bytes, __ATOMIC_RELAXED);
 	return (CUDA_SUCCESS);

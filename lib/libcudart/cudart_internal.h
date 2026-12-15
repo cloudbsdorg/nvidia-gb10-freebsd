@@ -65,8 +65,16 @@ cudaError_t cudart_context_ensure(int *device);
 /* Unload the modules the runtime loaded on a device, and forget the kernels
  * it resolved there; the primary context of the device is about to go. */
 void cudart_modules_drop_device(int device);
+/* The bytes from an address to the end of the device allocation that holds
+ * it, or 0 (cudart_memory.c). */
+size_t cudart_allocation_span(const void *pointer);
+/* The flags of a device go back to their default (cudart_attribute.c). */
+void cudart_device_flags_reset(int device);
 /* Forget the device allocations of a device. */
 void cudart_memory_drop_device(int device);
+
+/* The work queued before a call on its stream is done (cudart_memory.c). */
+cudaError_t cudart_stream_order(cudaStream_t stream);
 
 /* The driver: initialized once per process. */
 CUresult cudart_driver_init(void);

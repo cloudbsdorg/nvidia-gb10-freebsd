@@ -306,37 +306,70 @@ not_supported_mode(int argc, char **argv)
 	(void)argc;
 	(void)argv;
 
-	/* Memory is wired to the driver: see the memory modes.  The
-	 * asynchronous calls refuse every stream but the default one. */
+	/* Memory is wired to the driver: see the memory modes.  A stream the
+	 * runtime never made is refused by the driver. */
 	CHECK_EQ(cudaMemcpyAsync((void *)(uintptr_t)0x1000,
-	    (void *)(uintptr_t)0x2000, 16, cudaMemcpyHostToDevice,
+	    (void *)(uintptr_t)0x2000, 16, cudaMemcpyHostToHost,
 	    (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaMemsetAsync((void *)(uintptr_t)0x1000, 0, 16,
 	    (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
 
-	/* The streams and the events. */
+	/* The streams and the events are the driver's: the stream and the
+	 * event of the runtime are the handles it makes. */
 	CHECK_EQ(cudaStreamCreate(NULL), cudaErrorInvalidValue);
-	CHECK_EQ(cudaStreamCreate(&stream), cudaErrorNotSupported);
-	REASON_NAMES("cuStreamCreate");
+	CHECK_EQ(cudaStreamCreateWithFlags(NULL, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaStreamCreateWithPriority(NULL, 0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaStreamCreateWithFlags(&stream, 0x80), cudaErrorInvalidValue);
+	CHECK_EQ(cudaStreamCreate(&stream), cudaSuccess);
+	CHECK(stream != NULL);
+	CHECK_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+	CHECK_EQ(cudaStreamQuery(stream), cudaSuccess);
+	CHECK_EQ(cudaStreamSynchronize(0), cudaSuccess);
+	CHECK_EQ(cudaStreamQuery(0), cudaSuccess);
+	CHECK_EQ(cudaStreamDestroy(stream), cudaSuccess);
+	CHECK_EQ(cudaStreamSynchronize(stream), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cudaStreamDestroy(stream), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking),
-	    cudaErrorNotSupported);
-	CHECK_EQ(cudaStreamSynchronize(0), cudaErrorNotSupported);
-	REASON_NAMES("cuStreamSynchronize");
-	CHECK_EQ(cudaStreamQuery(0), cudaErrorNotSupported);
+	    cudaSuccess);
+	CHECK_EQ(cudaStreamDestroy(stream), cudaSuccess);
+	CHECK_EQ(cudaStreamCreateWithPriority(&stream, 0, -1), cudaSuccess);
+	CHECK_EQ(cudaStreamDestroy(stream), cudaSuccess);
 	CHECK_EQ(cudaStreamDestroy(0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaStreamDestroy((void *)(uintptr_t)0x1000),
 	    cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventCreate(NULL), cudaErrorInvalidValue);
-	CHECK_EQ(cudaEventCreate(&event), cudaErrorNotSupported);
-	REASON_NAMES("cuEventCreate");
+	CHECK_EQ(cudaEventCreateWithFlags(NULL, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaEventCreateWithFlags(&event, 0x80), cudaErrorInvalidValue);
+	CHECK_EQ(cudaEventCreate(&event), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(event), cudaSuccess);	/* never recorded */
+	CHECK_EQ(cudaEventRecord(event, 0), cudaSuccess);
+	CHECK_EQ(cudaEventSynchronize(event), cudaSuccess);
+	CHECK_EQ(cudaEventDestroy(event), cudaSuccess);
+	CHECK_EQ(cudaEventRecord(event, 0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventCreateWithFlags(&event, cudaEventDisableTiming),
-	    cudaErrorNotSupported);
+	    cudaSuccess);
+	CHECK_EQ(cudaEventDestroy(event), cudaSuccess);
 	CHECK_EQ(cudaEventRecord(0, 0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventSynchronize(0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventQuery(0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventDestroy(0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaEventElapsedTime(&elapsed, 0, 0), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cudaEventElapsedTime(NULL, 0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaStreamWaitEvent(0, 0, 0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaDeviceSynchronize(), cudaSuccess);
+
+	/* The registration of host memory is a call the driver cannot make:
+	 * the runtime says so, and nothing is ever registered. */
+	CHECK_EQ(cudaHostRegister(NULL, 8, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(&elapsed, 0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(&elapsed, sizeof(elapsed), 0x80),
+	    cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(&elapsed, sizeof(elapsed),
+	    cudaHostRegisterDefault), cudaErrorNotSupported);
+	REASON_NAMES("cuMemHostRegister");
+	REASON_NAMES("cudaMallocHost");
+	CHECK_EQ(cudaHostUnregister(NULL), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostUnregister(&elapsed), cudaErrorHostMemoryNotRegistered);
 
 	/* The kernels. */
 	CHECK_EQ(cudaFuncGetAttributes(&attributes, NULL), cudaErrorInvalidValue);
@@ -357,7 +390,7 @@ not_supported_mode(int argc, char **argv)
 	    NULL, 0, 0), cudaErrorInvalidDeviceFunction);
 	REASON_NAMES("registered");
 	CHECK_EQ(cudaLaunchKernel((void *)(uintptr_t)0x1000, dim3_of(1, 1, 1), dim3_of(1, 1, 1),
-	    NULL, 0, (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
+	    NULL, 0, (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidDeviceFunction);
 
 	return (t_done("not-supported"));
 }
@@ -807,7 +840,7 @@ memory_errors_mode(int argc, char **argv)
 	FAILS(cudaFreeHost(a), cudaErrorInvalidValue);
 	FAILS(cudaFreeHost(host), cudaErrorInvalidValue);
 
-	/* Only the default stream exists. */
+	/* A stream the runtime never made is refused by the driver. */
 	FAILS(cudaMemcpyAsync(a, host, 8, cudaMemcpyHostToDevice,
 	    (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
 	FAILS(cudaMemsetAsync(a, 0, 8, (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
@@ -910,7 +943,7 @@ launch_errors_mode(int argc, char **argv)
 	FAILS(LAUNCH(0x1000, one, dim3_of(512, 1, 1), 0, 0), cudaErrorInvalidValue);
 	/* A launch with the arguments missing: the kernel takes four. */
 	FAILS(cudaLaunchKernel((void *)(uintptr_t)0x1000, one, four, NULL, 0, 0), cudaErrorInvalidValue);
-	/* Only the default stream exists. */
+	/* A stream the runtime never made is refused by the driver. */
 	FAILS(LAUNCH(0x1000, one, four, 0, (cudaStream_t)(uintptr_t)0x10), cudaErrorInvalidResourceHandle);
 
 	/* None of these is sticky: the next launch is good. */

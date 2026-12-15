@@ -186,9 +186,9 @@ done <"$W/header-all"
 rc=$?
 expect_rc "every entry point the header declares is exported${missing:+ (missing:$missing)}" "$rc" 0
 
-# Every entry point the library exports is called by the API test: an
-# entry point nobody calls is an entry point nobody proved.
-grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$T/api_test.c" |
+# Every entry point the library exports is called by the API test or by the
+# stream tests: an entry point nobody calls is an entry point nobody proved.
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" | grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
 while read -r _name; do
@@ -197,7 +197,7 @@ while read -r _name; do
 done <"$W/exports.expected"
 [ -z "$untested" ]
 rc=$?
-expect_rc "every entry point the library exports is called by the API test${untested:+ (not called:$untested)}" "$rc" 0
+expect_rc "every entry point the library exports is called by the API test or a stream test${untested:+ (not called:$untested)}" "$rc" 0
 
 # ---- the API test ---------------------------------------------------------
 # The sources of the runtime compiled into a test take the driver functions
@@ -255,6 +255,35 @@ run_case "a launch that failed on the device is a sticky error until the reset" 
 run_case "threads launch the same kernel at once on both devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$LAUNCH" threads
+
+# ---- streams, events and the calls beside them ----------------------------
+# The sources of both libraries are compiled into the test, so it holds and
+# releases the timeline of the fake backend and sets its clock.
+for _st in stream_test extras_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
+	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
+	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
+	    $RUNTIME_SRCS $CONTAINER_SRCS -lmd -lthr \
+	    -o "$W/bin/$_st" >"$W/build-$_st.log" 2>&1
+	rc=$?
+	expect_rc "$_st compiles with the sources of libcuda and libcudart" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,60p' "$W/build-$_st.log"
+done
+STREAM=$W/bin/stream_test
+EXTRAS=$W/bin/extras_test
+run_case "streams and events: creation, wrong handles, flags and the time between events" \
+    env CUDA_NATIVE_BACKEND=fake "$STREAM" streams
+run_case "streams and events: not ready is an answer, waits block, order across streams, another device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$STREAM" ordering
+run_case "device attributes, device flags and the memory of the device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$EXTRAS" device
+run_case "the copy of a two-dimensional region, with its pitches and its stream" \
+    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" copy2d
+run_case "peer access and the copy between two devices" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$EXTRAS" peer
 
 # ---- the OffloadBinary container of clang's CUDA driver -------------------
 # The parser, the fuzz loop, the handles, four threads and the growth of the
@@ -864,8 +893,8 @@ mutant_launch ignored-launch cudart_launch.c \
 		    \"the driver refused or failed the launch\"));" \
     "	(void)result;" nonsticky "a launch that ignores the answer of the driver"
 mutant_launch wrong-block cudart_launch.c \
-    "    blockDim.x, blockDim.y, blockDim.z, (unsigned int)sharedMem, NULL," \
-    "    1, blockDim.y, blockDim.z, (unsigned int)sharedMem, NULL," vecadd "a launch that drops the block shape"
+    "    blockDim.x, blockDim.y, blockDim.z, (unsigned int)sharedMem, stream," \
+    "    1, blockDim.y, blockDim.z, (unsigned int)sharedMem, stream," vecadd "a launch that drops the block shape"
 # A runtime that does not check a copy kind is caught by the API test.
 MK=$W/m-no-kind-check
 rm -rf "$MK"
