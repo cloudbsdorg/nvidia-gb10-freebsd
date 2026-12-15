@@ -12,6 +12,9 @@
 #   hdr_host NAME SRC [FLAGS]    compile SRC for the host, link, run it
 #   hdr_refused NAME SRC PATTERN [FLAGS]   a host compile of SRC must fail
 #                       with a diagnostic matching PATTERN
+#   hdr_unresolved NAME SRC SYMBOL   a host link of SRC must fail with an
+#                       undefined symbol SYMBOL (a declared entry point the
+#                       runtime does not define yet)
 #   hdr_isa NAME SRC ARCH        compile SRC to PTX for ARCH; check its lines
 #   hdr_ptx NAME SRC ARCH OUT [FLAGS]   compile SRC to PTX for ARCH into OUT
 #   hdr_finish          the summary line and the exit status
@@ -202,6 +205,29 @@ hdr_refused() {
 	else
 		bad "$_rn failed for another reason (rc=$rc); wanted /$_rp/; the first lines of its log follow"
 		sed -n 1,10p "$W/$_rn.log"
+	fi
+}
+
+# hdr_unresolved NAME SRC SYMBOL: compile and link SRC against libcudart; the
+# link must fail and the diagnostic must name SYMBOL as undefined.  A link
+# that succeeds means the runtime now defines SYMBOL: the check is then
+# obsolete, and the failure says so.
+hdr_unresolved() {
+	_un=$1 _us=$2 _uy=$3
+	if [ "$HAVE_LLD" -ne 1 ]; then
+		skip_check "the $_un link check (no lld)"
+		return
+	fi
+	hdr_cxx_host -O2 "$_us" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
+	    -fuse-ld=lld -o "$W/$_un.host" >"$W/$_un.log" 2>&1
+	rc=$?
+	if [ $rc -eq 0 ]; then
+		bad "$_un linked: libcudart defines $_uy now; replace this check with a test of its behaviour"
+	elif grep -q "undefined symbol: $_uy" "$W/$_un.log"; then
+		ok "$_un fails to link with an undefined symbol $_uy"
+	else
+		bad "$_un failed to link for another reason (rc=$rc); wanted an undefined symbol $_uy; the first lines of its log follow"
+		sed -n 1,10p "$W/$_un.log"
 	fi
 }
 

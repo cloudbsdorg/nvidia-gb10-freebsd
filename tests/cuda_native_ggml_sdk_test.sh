@@ -20,7 +20,8 @@ hdr_setup ggml_sdk
 hdr_provenance "$HERE/cuda_native_ggml_sdk_test.sh" "$K/half_alias_test.cu" \
     "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h" \
     "$K/launch_cfg_test.cu" "$K/launch_cfg_negative.cu" \
-    "$K/error_string_test.cu" \
+    "$K/error_string_test.cu" "$K/stream_graph_decl_test.cu" \
+    "$K/graph_unimplemented_negative.cu" \
     "$K/pdl_test.cu" "$K/pdl_host_negative.cu" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 hdr_budget "$INC/cuda_native/dp4a.h" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 
@@ -101,6 +102,13 @@ hdr_refused launch_cfg_negative "$K/launch_cfg_negative.cu" \
 
 # The error queries, in the documented form (a string is the answer).
 hdr_host error_string_test "$K/error_string_test.cu" -I"$K"
+
+# The default-stream handles, stream capture, the graph types and the calls
+# ggml-cuda makes with them: declarations, checked against the reference.
+hdr_host stream_graph_decl_test "$K/stream_graph_decl_test.cu" -I"$K"
+# A graph call libcudart does not define yet is a link error that names it.
+hdr_unresolved graph_unimplemented_negative \
+    "$K/graph_unimplemented_negative.cu" cudaGraphLaunch
 
 # With the conversions opted out, make_half2 of floats is refused.
 hdr_refused half_alias_negative "$K/half_alias_negative.cu" \
