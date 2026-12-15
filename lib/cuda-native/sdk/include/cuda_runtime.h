@@ -29,5 +29,8 @@
 #include "cuda_native_host_math.h"
 /* The C++ forms of the Runtime API: typed memory, kernels, symbols. */
 #include "cuda_native/runtime/templates.h"
+/* The integer dot products (sm_61 intrinsics; clang includes
+ * sm_61_intrinsics.hpp where __host__ is not available). */
+#include "cuda_native/dp4a.h"
 
 #endif /* CUDA_NATIVE_CUDA_RUNTIME_H_ */

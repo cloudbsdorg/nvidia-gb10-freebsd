@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # cuda_native_ggml_sdk_test.sh - the SDK names ggml-cuda needs beyond the
-# first rounds (Track #2433): half, half2, nv_bfloat16 and make_half2.
+# first rounds (Track #2433): half, half2, nv_bfloat16 and make_half2, and
+# __dp4a, __dp2a_lo and __dp2a_hi.
 # The shared steps are in cuda_native_hdr_lib.sh.
 #
 # Run: sh tests/cuda_native_ggml_sdk_test.sh
@@ -15,33 +16,52 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 hdr_setup ggml_sdk
 
 hdr_provenance "$HERE/cuda_native_ggml_sdk_test.sh" "$K/half_alias_test.cu" \
-    "$K/half_alias_negative.cu"
+    "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h"
+hdr_budget "$INC/cuda_native/dp4a.h"
 
 hdr_host half_alias_test "$K/half_alias_test.cu" -I"$K"
 hdr_isa half_alias_test "$K/half_alias_test.cu" "$ARCH"
 
-# refused NAME SRC PATTERN FLAGS...: a host compile of SRC must fail with a
-# diagnostic matching PATTERN.  "It compiled" and "it failed for another
-# reason" are told apart, and the second names the log.
-refused() {
-	_n=$1 _s=$2 _p=$3
-	shift 3
-	"$CXX" -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$ARCH" \
-	    --cuda-host-only -Wno-unknown-cuda-version "$@" -fsyntax-only "$_s" \
-	    >"$W/$_n.log" 2>&1
-	rc=$?
-	if [ $rc -eq 0 ]; then
-		bad "$_n compiled; it must be refused with /$_p/"
-	elif grep -q "$_p" "$W/$_n.log"; then
-		ok "$_n is refused with /$_p/"
+# __dp4a and __dp2a: the host run is the software path; the device lowers to
+# the instructions from sm_61 and to none below.
+hdr_host dp4a_test "$K/dp4a_test.cu" -I"$K"
+hdr_isa dp4a_test "$K/dp4a_test.cu" "$ARCH"
+if hdr_ptx dp4a_floor "$K/dp4a_test.cu" sm_60 "$W/dp4a.sm60.ptx"; then
+	if grep -qE 'dp[24]a\.' "$W/dp4a.sm60.ptx"; then
+		bad "the sm_60 PTX of dp4a_test.cu carries a dp4a or dp2a instruction"
+		grep -nE 'dp[24]a\.' "$W/dp4a.sm60.ptx" | sed -n 1,5p
 	else
-		bad "$_n failed for another reason (rc=$rc); wanted /$_p/; the first lines of its log follow"
-		sed -n 1,10p "$W/$_n.log"
+		ok "the sm_60 PTX of dp4a_test.cu carries no dp4a or dp2a instruction (the software path)"
 	fi
-}
+fi
+# From sm_61 every one of the six forms is its instruction.
+if hdr_ptx dp4a_floor61 "$K/dp4a_test.cu" sm_61 "$W/dp4a.sm61.ptx"; then
+	for form in 'dp4a\.s32\.s32' 'dp4a\.u32\.u32' 'dp2a\.lo\.s32\.s32' \
+	    'dp2a\.hi\.s32\.s32' 'dp2a\.lo\.u32\.u32' 'dp2a\.hi\.u32\.u32'; do
+		if grep -qE "$form" "$W/dp4a.sm61.ptx"; then
+			ok "the sm_61 PTX of dp4a_test.cu carries /$form/"
+		else
+			bad "the sm_61 PTX of dp4a_test.cu lost /$form/"
+		fi
+	done
+fi
+# CUDA_NATIVE_DP4A_SOFTWARE makes the device take the software sum, so the
+# architecture that has the instructions then has none, and the six kernels
+# are still there.
+if hdr_ptx dp4a_soft "$K/dp4a_test.cu" "$ARCH" "$W/dp4a.soft.ptx" \
+    -DCUDA_NATIVE_DP4A_SOFTWARE; then
+	nentry=$(grep -c '^\.visible \.entry k_dp' "$W/dp4a.soft.ptx")
+	if grep -qE 'dp[24]a\.' "$W/dp4a.soft.ptx"; then
+		bad "the $ARCH PTX of dp4a_test.cu with CUDA_NATIVE_DP4A_SOFTWARE still has a dp4a or dp2a instruction"
+	elif [ "$nentry" -ne 6 ]; then
+		bad "the $ARCH PTX of dp4a_test.cu with CUDA_NATIVE_DP4A_SOFTWARE has $nentry kernels, want 6"
+	else
+		ok "CUDA_NATIVE_DP4A_SOFTWARE takes the device to the software sum (six kernels, no dp4a or dp2a)"
+	fi
+fi
 
 # With the conversions opted out, make_half2 of floats is refused.
-refused half_alias_negative "$K/half_alias_negative.cu" \
+hdr_refused half_alias_negative "$K/half_alias_negative.cu" \
     'no matching function for call to .make_half2' -D__CUDA_NO_HALF_CONVERSIONS__
 
 hdr_finish

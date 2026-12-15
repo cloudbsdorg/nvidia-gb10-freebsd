@@ -10,8 +10,10 @@
 #   hdr_provenance FILE...   the repository header on each file
 #   hdr_c_guard HEADER  a C compile of <HEADER> gives exactly one error
 #   hdr_host NAME SRC [FLAGS]    compile SRC for the host, link, run it
+#   hdr_refused NAME SRC PATTERN [FLAGS]   a host compile of SRC must fail
+#                       with a diagnostic matching PATTERN
 #   hdr_isa NAME SRC ARCH        compile SRC to PTX for ARCH; check its lines
-#   hdr_ptx NAME SRC ARCH OUT    compile SRC to PTX for ARCH into OUT
+#   hdr_ptx NAME SRC ARCH OUT [FLAGS]   compile SRC to PTX for ARCH into OUT
 #   hdr_finish          the summary line and the exit status
 #
 # The device checks read two kinds of line in SRC:
@@ -151,6 +153,13 @@ hdr_c_guard() {
 	fi
 }
 
+# hdr_cxx_host ARGS...: the host compile every host step shares (hdr_host and
+# hdr_refused); the SDK path is quoted, so a scratch path may have a blank.
+hdr_cxx_host() {
+	"$CXX" -Wno-unknown-cuda-version -std=c++17 -x cuda \
+	    --cuda-path="$SDK" --cuda-gpu-arch="$ARCH" --cuda-host-only "$@"
+}
+
 # hdr_host NAME SRC [FLAGS]: compile for the host, link, run; every "ok" or
 # "FAIL" line of the run counts.
 hdr_host() {
@@ -160,8 +169,7 @@ hdr_host() {
 		skip_check "the $_n host compile and run (no lld)"
 		return
 	fi
-	"$CXX" -O2 -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda \
-	    --cuda-path="$SDK" --cuda-gpu-arch="$ARCH" --cuda-host-only "$@" \
+	hdr_cxx_host -O2 -Werror "$@" \
 	    "$_s" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
 	    -fuse-ld=lld -o "$W/$_n.host" >"$W/$_n.host.log" 2>&1
 	rc=$?
@@ -179,13 +187,33 @@ hdr_host() {
 	fi
 }
 
-# hdr_ptx NAME SRC ARCH OUT: the device compile to PTX.
-hdr_ptx() {
-	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$3" \
-	    --cuda-device-only -S -o "$4" "$2" >"$4.log" 2>&1
+# hdr_refused NAME SRC PATTERN [FLAGS]: a host compile of SRC must fail with a
+# diagnostic matching PATTERN.  "It compiled" and "it failed for another
+# reason" are told apart, and the second prints the first lines of the log.
+hdr_refused() {
+	_rn=$1 _rs=$2 _rp=$3
+	shift 3
+	hdr_cxx_host "$@" -fsyntax-only "$_rs" >"$W/$_rn.log" 2>&1
 	rc=$?
-	expect_rc "$1 compiles to PTX for $3" $rc 0
-	[ $rc -eq 0 ] || sed -n 1,20p "$4.log"
+	if [ $rc -eq 0 ]; then
+		bad "$_rn compiled; it must be refused with /$_rp/"
+	elif grep -q "$_rp" "$W/$_rn.log"; then
+		ok "$_rn is refused with /$_rp/"
+	else
+		bad "$_rn failed for another reason (rc=$rc); wanted /$_rp/; the first lines of its log follow"
+		sed -n 1,10p "$W/$_rn.log"
+	fi
+}
+
+# hdr_ptx NAME SRC ARCH OUT [FLAGS]: the device compile to PTX.
+hdr_ptx() {
+	_pn=$1 _ps=$2 _pa=$3 _po=$4
+	shift 4
+	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_pa" \
+	    --cuda-device-only -S "$@" -o "$_po" "$_ps" >"$_po.log" 2>&1
+	rc=$?
+	expect_rc "$_pn compiles to PTX for $_pa" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,20p "$_po.log"
 	return $rc
 }
 
