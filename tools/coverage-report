@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# coverage-report - counts, rows and checks of the native CUDA coverage
+# inventory (docs/coverage/native-cuda.jsonl). Standard library only.
+"""Read the coverage inventory and print the number of rows per area and
+status, the rows a consumer needs, or the violations of its rules.
+
+Usage: coverage-report [--file FILE] [--schema FILE] [--root DIR]
+                       [--json | --jsonl] [--check]
+                       [--consumer NAME] [--status NAME] [--area NAME]
+
+Exit status: 0 ok, 1 --check found violations, 2 usage or unreadable input.
+"""
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_ROOT = os.path.normpath(os.path.join(HERE, ".."))
+DEFAULT_FILE = os.path.join("docs", "coverage", "native-cuda.jsonl")
+DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-1.schema.json")
+
+REPORT_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
+USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "
+         "[--json | --jsonl] [--check] [--consumer NAME] [--status NAME] "
+         "[--area NAME]")
+
+EXIT_OK = 0
+EXIT_VIOLATIONS = 1
+EXIT_USAGE = 2
+
+STATUS_COVERED = "covered-tested"
+SCOPE_REPO = "repo"
+
+RULE_JSON = "line-not-json"
+RULE_HEADER = "header-count"
+RULE_SCHEMA = "schema-invalid"
+RULE_STATUS_MISSING = "status-missing"
+RULE_STATUS_UNKNOWN = "status-unknown"
+RULE_TEST_MISSING = "test-missing"
+RULE_TEST_NOT_FOUND = "test-not-found"
+RULE_TEST_BRANCH = "test-branch-missing"
+RULE_DUPLICATE_ROW = "duplicate-row"
+RULE_DUPLICATE_ID = "duplicate-id"
+RULE_SECTION = "section-missing"
+STATUS_RULES = (RULE_STATUS_MISSING, RULE_STATUS_UNKNOWN)
+
+TYPE_NAMES = {
+    "object": dict, "array": list, "string": str, "boolean": bool,
+    "null": type(None),
+}
+
+
+class Fail(Exception):
+    """An input the tool cannot use: reported with exit status 2."""
+
+
+def type_ok(value, name):
+    """True when value has the JSON type name.
+    Time:  O(1).
+    Space: O(1).
+    """
+    if name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, TYPE_NAMES[name])
+
+
+def resolve(schema, root):
+    """Follow a "$ref" of the form #/$defs/NAME.
+    Time:  O(depth of the reference chain).
+    Space: O(1).
+    """
+    while "$ref" in schema:
+        node = root
+        for part in schema["$ref"].lstrip("#/").split("/"):
+            node = node[part]
+        schema = node
+    return schema
+
+
+def validate(value, schema, root, path="$"):
+    """Return a list of "path: message" strings; the subset of JSON Schema
+    this schema uses: type, enum, const, required, properties,
+    additionalProperties false, items, minItems, minimum, maximum, minLength,
+    pattern, $ref.
+    Time:  O(size of value).
+    Space: O(depth of value + errors).
+    """
+    schema = resolve(schema, root)
+    errs = []
+    want = schema.get("type")
+    if want is not None:
+        names = want if isinstance(want, list) else [want]
+        if not any(type_ok(value, n) for n in names):
+            return ["%s: not of type %s" % (path, "/".join(names))]
+    if "const" in schema and value != schema["const"]:
+        errs.append("%s: not %r" % (path, schema["const"]))
+    if "enum" in schema and value not in schema["enum"]:
+        errs.append("%s: %r is not one of %s" % (path, value, schema["enum"]))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            errs.append("%s: below %s" % (path, schema["minimum"]))
+        if "maximum" in schema and value > schema["maximum"]:
+            errs.append("%s: above %s" % (path, schema["maximum"]))
+    if isinstance(value, str):
+        if len(value) < schema.get("minLength", 0):
+            errs.append("%s: shorter than %d" % (path, schema["minLength"]))
+        if "pattern" in schema and not re.search(schema["pattern"], value):
+            errs.append("%s: does not match %s" % (path, schema["pattern"]))
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            errs.append("%s: fewer than %d items" % (path, schema["minItems"]))
+        if "items" in schema:
+            for i, v in enumerate(value):
+                errs += validate(v, schema["items"], root, "%s[%d]" % (path, i))
+    if isinstance(value, dict):
+        props = schema.get("properties", {})
+        for name in schema.get("required", []):
+            if name not in value:
+                errs.append("%s: missing %s" % (path, name))
+        for name, v in value.items():
+            if name in props:
+                errs += validate(v, props[name], root, "%s.%s" % (path, name))
+            elif schema.get("additionalProperties") is False:
+                errs.append("%s: unknown field %s" % (path, name))
+            elif isinstance(schema.get("additionalProperties"), dict):
+                errs += validate(v, schema["additionalProperties"], root,
+                                 "%s.%s" % (path, name))
+    return errs
+
+
+def load_schema(path):
+    """Return the schema document.
+    Time:  O(file).
+    Space: O(file).
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Fail("cannot read the schema %s: %s" % (path, e))
+    if not isinstance(doc, dict) or "$defs" not in doc:
+        raise Fail("the schema %s has no $defs" % path)
+    return doc
+
+
+def load_records(path):
+    """Return ([(line, record)], [violation]) for the JSONL file; a line that
+    is not a JSON object is a violation, not a failure.
+    Time:  O(file).
+    Space: O(file).
+    """
+    records, bad = [], []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for n, text in enumerate(f, 1):
+                if not text.strip():
+                    continue
+                try:
+                    rec = json.loads(text)
+                except ValueError as e:
+                    bad.append(violation(RULE_JSON, None, n, str(e)))
+                    continue
+                if not isinstance(rec, dict):
+                    bad.append(violation(RULE_JSON, None, n, "not an object"))
+                    continue
+                records.append((n, rec))
+    except OSError as e:
+        raise Fail("cannot read %s: %s" % (path, e))
+    return records, bad
+
+
+def violation(rule, row_id, line, message):
+    """One violation record.
+    Time:  O(1).
+    Space: O(1).
+    """
+    return {"rule": rule, "id": row_id, "line": line, "message": message}
+
+
+def test_exists(root, ref):
+    """True when a repo-scope test path names something under root; an
+    absolute path or one that climbs out of root names nothing.
+    Time:  O(matches of the glob).
+    Space: O(matches of the glob).
+    """
+    path = ref.get("path")
+    if not isinstance(path, str) or not path or os.path.isabs(path) \
+            or ".." in path.split("/"):
+        return False
+    return os.path.exists(os.path.join(root, path))
+
+
+def check_item(n, rec, statuses, root):
+    """Violations of one item record.
+    Time:  O(tests of the row).
+    Space: O(violations).
+    """
+    out = []
+    rid = rec.get("id")
+    if "status" not in rec:
+        return [violation(RULE_STATUS_MISSING, rid, n, "the row has no status")]
+    if rec["status"] not in statuses:
+        return [violation(RULE_STATUS_UNKNOWN, rid, n,
+                          "status %r is not one of %s" % (rec["status"], statuses))]
+    tests = rec.get("tests")
+    if not isinstance(tests, list):
+        return out
+    if rec["status"] == STATUS_COVERED and not tests:
+        out.append(violation(RULE_TEST_MISSING, rid, n,
+                             "a covered-tested row names no test"))
+    for ref in tests:
+        if not isinstance(ref, dict):
+            continue
+        if ref.get("scope") == SCOPE_REPO:
+            if not test_exists(root, ref):
+                out.append(violation(RULE_TEST_NOT_FOUND, rid, n,
+                                     "no such test: %s" % ref.get("path")))
+        elif not ref.get("branch"):
+            out.append(violation(RULE_TEST_BRANCH, rid, n,
+                                 "a test outside this tree names no branch: %s"
+                                 % ref.get("path")))
+    return out
+
+
+def check(records, schema, root):
+    """All violations of the records, in file order.
+    Time:  O(rows * tests).
+    Space: O(rows).
+    """
+    defs = schema["$defs"]
+    statuses = defs["status"]["enum"]
+    out = []
+    heads = [r for r in records if r[1].get("record") == "header"]
+    if len(heads) != 1:
+        out.append(violation(RULE_HEADER, None, None,
+                             "want one header record, found %d" % len(heads)))
+    sections = {r.get("area") for _, r in records
+                if r.get("record") == "section" and isinstance(r.get("area"), str)}
+    seen_rows, seen_ids = {}, {}
+    for n, rec in records:
+        kind = rec.get("record")
+        if kind not in ("header", "section", "item"):
+            out.append(violation(RULE_SCHEMA, rec.get("id"), n,
+                                 "record is not header, section or item"))
+            continue
+        if kind == "item":
+            specific = check_item(n, rec, statuses, root)
+            out += specific
+            # A missing or unknown status is reported by its own rule above;
+            # the schema pass sees the row with a valid one so it adds no twin.
+            probe = dict(rec)
+            if any(v["rule"] in STATUS_RULES for v in specific):
+                probe["status"] = statuses[0]
+            for m in validate(probe, defs[kind], schema, "$"):
+                out.append(violation(RULE_SCHEMA, rec.get("id"), n, m))
+            if not isinstance(rec.get("area"), str) or rec["area"] not in sections:
+                out.append(violation(RULE_SECTION, rec.get("id"), n,
+                                     "area %r has no section record" % rec.get("area")))
+            key = json.dumps([rec.get("area"), rec.get("section"), rec.get("item")],
+                             sort_keys=True)
+            if key in seen_rows:
+                out.append(violation(RULE_DUPLICATE_ROW, rec.get("id"), n,
+                                     "same area, section and item as line %d" % seen_rows[key]))
+            else:
+                seen_rows[key] = n
+            rid = rec.get("id")
+            if not isinstance(rid, str):
+                pass
+            elif rid in seen_ids:
+                out.append(violation(RULE_DUPLICATE_ID, rid, n,
+                                     "same id as line %d" % seen_ids[rid]))
+            else:
+                seen_ids[rid] = n
+        else:
+            for m in validate(rec, defs[kind], schema, "$"):
+                out.append(violation(RULE_SCHEMA, None, n, m))
+    return out
+
+
+def count(rows, statuses):
+    """Return ({area: {status: n, "rows": n}}, {status: n, "rows": n}).
+    Time:  O(rows).
+    Space: O(areas * statuses).
+    """
+    by_area, total = {}, {s: 0 for s in statuses}
+    total["rows"] = 0
+    for r in rows:
+        a = by_area.setdefault(r["area"], dict({s: 0 for s in statuses}, rows=0))
+        a[r["status"]] += 1
+        a["rows"] += 1
+        total[r["status"]] += 1
+        total["rows"] += 1
+    return by_area, total
+
+
+def select(items, opts):
+    """The rows that match every filter given.
+    Time:  O(rows).
+    Space: O(selected rows).
+    """
+    out = []
+    for r in items:
+        if opts["consumer"] and opts["consumer"] not in r["consumers"]:
+            continue
+        if opts["status"] and r["status"] != opts["status"]:
+            continue
+        if opts["area"] and r["area"] != opts["area"]:
+            continue
+        out.append(r)
+    return out
+
+
+def text_report(by_area, total, statuses, rows, viols):
+    """The human form.
+    Time:  O(areas + rows + violations).
+    Space: O(output).
+    """
+    lines = []
+    head = ["area"] + statuses + ["rows"]
+    table = [[a] + [str(c[s]) for s in statuses] + [str(c["rows"])]
+             for a, c in sorted(by_area.items())]
+    table.append(["total"] + [str(total[s]) for s in statuses] + [str(total["rows"])])
+    widths = [max(len(x[i]) for x in [head] + table) for i in range(len(head))]
+    for line in [head] + table:
+        lines.append("  ".join(c.rjust(w) if i else c.ljust(w)
+                               for i, (c, w) in enumerate(zip(line, widths))).rstrip())
+    if rows is not None:
+        lines.append("")
+        for r in rows:
+            lines.append("%s\t%s\t%s\t%s" % (r["id"], r["status"], r["section"], r["item"]))
+    if viols is not None:
+        lines.append("")
+        lines += ["%s\t%s\tline %s\t%s" % (v["rule"], v["id"] or "-",
+                                           v["line"] or "-", v["message"])
+                  for v in viols] or ["check: ok"]
+    return "\n".join(lines)
+
+
+def parse_args(argv):
+    """Return the options dict; raise Fail on a usage error.
+    Time:  O(len(argv)).
+    Space: O(len(argv)).
+    """
+    opts = {"file": None, "schema": None, "root": DEFAULT_ROOT, "mode": "text",
+            "check": False, "consumer": None, "status": None, "area": None}
+    valued = {"--file": "file", "--schema": "schema", "--root": "root",
+              "--consumer": "consumer", "--status": "status", "--area": "area"}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in valued:
+            if i + 1 >= len(argv):
+                raise Fail("%s needs a value" % a)
+            opts[valued[a]] = argv[i + 1]
+            i += 2
+        elif a in ("--json", "--jsonl"):
+            opts["mode"] = a[2:]
+            i += 1
+        elif a == "--check":
+            opts["check"] = True
+            i += 1
+        elif a in ("-h", "--help"):
+            print(USAGE)
+            sys.exit(EXIT_OK)
+        else:
+            raise Fail("unknown argument %s" % a)
+    opts["file"] = opts["file"] or os.path.join(opts["root"], DEFAULT_FILE)
+    opts["schema"] = opts["schema"] or os.path.join(opts["root"], DEFAULT_SCHEMA)
+    return opts
+
+
+def main(argv):
+    """Entry point; return the exit status.
+    Time:  O(file).
+    Space: O(file).
+    """
+    try:
+        opts = parse_args(argv)
+        schema = load_schema(opts["schema"])
+        statuses = list(schema["$defs"]["status"]["enum"])
+        consumers = schema["$defs"]["consumer"]["enum"]
+        areas = schema["$defs"]["area"]["enum"]
+        for key, allowed in (("consumer", consumers), ("status", statuses), ("area", areas)):
+            if opts[key] is not None and opts[key] not in allowed:
+                raise Fail("--%s must be one of %s" % (key, ", ".join(allowed)))
+        records, bad = load_records(opts["file"])
+    except Fail as e:
+        print("coverage-report: %s" % e, file=sys.stderr)
+        return EXIT_USAGE
+    items = [r for _, r in records if r.get("record") == "item"
+             and r.get("status") in statuses and isinstance(r.get("consumers"), list)
+             and isinstance(r.get("area"), str)]
+    head = next((r for _, r in records if r.get("record") == "header"), {})
+    viols = None
+    if opts["check"]:
+        viols = bad + check(records, schema, opts["root"])
+    by_area, total = count(items, statuses)
+    filtered = any(opts[k] for k in ("consumer", "status", "area"))
+    rows = select(items, opts) if filtered else None
+    source = {"file": os.path.relpath(opts["file"], opts["root"]),
+              "schema_version": {k: head.get("schema_version" + s) for k, s in
+                                 (("string", ""), ("major", "_major"),
+                                  ("minor", "_minor"), ("patch", "_patch"))},
+              "audit_date": head.get("audit_date"),
+              "repository_base": head.get("repository_base")}
+    if opts["mode"] == "json":
+        doc = {"report_version": REPORT_VERSION, "source": source,
+               "counts": {"areas": by_area, "total": total}}
+        if rows is not None:
+            doc["rows"] = rows
+        if viols is not None:
+            doc["check"] = {"status": "violations" if viols else "ok", "violations": viols}
+        print(json.dumps(doc, indent=1))
+    elif opts["mode"] == "jsonl":
+        print(json.dumps({"record": "header", "report_version": REPORT_VERSION,
+                          "source": source}))
+        for a, c in sorted(by_area.items()):
+            print(json.dumps({"record": "area", "area": a, "counts": c}))
+        print(json.dumps({"record": "total", "counts": total}))
+        for r in rows or []:
+            print(json.dumps(dict(r, record="row")))
+        for v in viols or []:
+            print(json.dumps(dict(v, record="violation")))
+        print(json.dumps({"record": "end", "rows": len(rows or []),
+                          "violations": len(viols or [])}))
+    else:
+        print(text_report(by_area, total, statuses, rows, viols))
+    return EXIT_VIOLATIONS if viols else EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

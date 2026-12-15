@@ -1,0 +1,289 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# native_cuda_coverage_test.sh - tests for the native CUDA coverage inventory
+# (docs/coverage/native-cuda.jsonl, schema/native-cuda-coverage-1.schema.json)
+# and its tool tools/coverage-report.
+#
+# Cases:
+#   (a) the real file passes --check: every row has a known status, every
+#       covered-tested row names tests, every repo test exists, no row twice
+#   (b) the counts of the tool equal the rows of the file, per status
+#   (c) each planted bad row is refused with exactly its one rule:
+#       status removed, unknown status, covered row without a test, covered
+#       row naming a test that does not exist, duplicated row, duplicated id,
+#       area without a section record, line that is not JSON, field of the
+#       wrong type, second header, test outside the tree without a branch
+#   (d) --json, --jsonl and --consumer give parseable, filtered output that
+#       validates against schema/coverage-report-1.schema.json
+#   (e) usage errors exit 2, the man page lints, --help names every option
+#
+# TMPDIR must name an existing scratch directory; never the system /tmp.
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
+LC_ALL=C
+export PATH LC_ALL
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
+TOOL=$REPO/tools/coverage-report
+DATA=$REPO/docs/coverage/native-cuda.jsonl
+SCHEMA=$REPO/schema/native-cuda-coverage-1.schema.json
+OUT_SCHEMA=$REPO/schema/coverage-report-1.schema.json
+MAN=$REPO/man/coverage-report.1
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
+W=$(mktemp -d "$TMPDIR/native-cuda-coverage-test.XXXXXXXX") || exit 1
+
+PASSED=0
+FAILED=0
+
+# cleanup - remove exactly this run's scratch directory.
+# Time:  O(files created by this test).
+# Space: O(1).
+cleanup() {
+	rm -rf "$W"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+ok() {
+	PASSED=$((PASSED + 1))
+	printf 'ok   %s\n' "$1"
+}
+
+fail() {
+	FAILED=$((FAILED + 1))
+	printf 'FAIL %s\n' "$1"
+}
+
+# The planting program: PLANT MODE IN OUT writes a copy of the file with one
+# defect.  Rows are chosen by property, never by line number.
+cat > "$W/plant.py" <<'EOF'
+import json, sys
+
+mode, src, dst = sys.argv[1:4]
+recs = [json.loads(l) for l in open(src)]
+
+
+def first(pred):
+    return next(r for r in recs if r.get("record") == "item" and pred(r))
+
+
+def repo_covered(r):
+    return r["status"] == "covered-tested" and any(t["scope"] == "repo" for t in r["tests"])
+
+
+raw = None
+if mode == "no-status":
+    del first(lambda r: True)["status"]
+elif mode == "unknown-status":
+    first(lambda r: True)["status"] = "mostly-done"
+elif mode == "covered-no-test":
+    first(repo_covered)["tests"] = []
+elif mode == "test-not-found":
+    first(repo_covered)["tests"][0]["path"] = "tests/no_such_test_anywhere.sh"
+elif mode == "duplicate-row":
+    row = dict(first(lambda r: True))
+    row["id"] = "ptx-9999"
+    recs.append(row)
+elif mode == "duplicate-id":
+    row = dict(first(lambda r: True))
+    row["item"] = "a different item"
+    recs.append(row)
+elif mode == "no-section":
+    row = dict(first(lambda r: True))
+    row["id"] = "ptx-9999"
+    row["item"] = "a different item"
+    row["area"] = "ptx"
+    recs[:] = [r for r in recs if not (r.get("record") == "section" and r["area"] == "ptx")]
+    recs.append(row)
+elif mode == "not-json":
+    raw = "{this is not json\n"
+elif mode == "wrong-type":
+    first(lambda r: True)["consumers"] = "llama.cpp"
+elif mode == "unhashable":
+    r = first(lambda r: True)
+    r["id"], r["area"], r["item"] = ["x"], {"y": 1}, ["z"]
+elif mode == "second-header":
+    recs.append(dict(recs[0]))
+elif mode == "branch-missing":
+    r = first(lambda r: r["status"] == "covered-tested" and any(
+        t["scope"] != "repo" for t in r["tests"]))
+    for t in r["tests"]:
+        t.pop("branch", None)
+else:
+    sys.exit("unknown mode " + mode)
+with open(dst, "w") as f:
+    for r in recs:
+        f.write(json.dumps(r) + "\n")
+    if raw:
+        f.write(raw)
+EOF
+
+# rules_are WANT FILE - run --check --json and succeed when the rules
+# reported are exactly [WANT] and the exit status is 1.
+# Time:  O(rows).
+# Space: O(rows).
+rules_are() {
+	python3 -I "$TOOL" --check --json --file "$2" > "$W/out.json" 2> "$W/err"
+	_rc=$?
+	[ "$_rc" -eq 1 ] || return 1
+	python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+got = sorted({v["rule"] for v in d["check"]["violations"]})
+assert got == [sys.argv[2]], got
+assert d["check"]["status"] == "violations"
+' "$W/out.json" "$1"
+}
+
+# (a) the real file passes.
+python3 -I "$TOOL" --check > "$W/real.out" 2>&1
+RC=$?
+if [ "$RC" -eq 0 ] && grep -q '^check: ok$' "$W/real.out"; then
+	ok "(a) the real inventory passes --check"
+else
+	fail "(a) the real inventory fails --check (rc=$RC)"
+	sed -n 1,20p "$W/real.out"
+fi
+
+# (b) counts equal the rows, per status.
+python3 -I "$TOOL" --json > "$W/counts.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+rows = [json.loads(l) for l in open(sys.argv[2])]
+items = [r for r in rows if r["record"] == "item"]
+t = d["counts"]["total"]
+assert t["rows"] == len(items) > 0, (t, len(items))
+for s in ("covered-tested", "implemented-untested", "missing"):
+    assert t[s] == sum(1 for r in items if r["status"] == s), s
+assert sum(a["rows"] for a in d["counts"]["areas"].values()) == len(items)
+' "$W/counts.json" "$DATA"; then
+	ok "(b) the counts equal the rows of the file, per status"
+else
+	fail "(b) the counts differ from the rows of the file"
+fi
+
+# (c) each planted defect is refused with exactly its rule.
+for CASE in "no-status status-missing" "unknown-status status-unknown" \
+    "covered-no-test test-missing" "test-not-found test-not-found" \
+    "duplicate-row duplicate-row" "duplicate-id duplicate-id" \
+    "no-section section-missing" "not-json line-not-json" \
+    "wrong-type schema-invalid" "second-header header-count" \
+    "branch-missing test-branch-missing"; do
+	set -- $CASE
+	if ! python3 -I "$W/plant.py" "$1" "$DATA" "$W/bad-$1.jsonl" 2> "$W/err"; then
+		fail "(c) $1: could not plant the defect"
+		continue
+	fi
+	if rules_are "$2" "$W/bad-$1.jsonl"; then
+		ok "(c) $1 is refused with exactly $2"
+	else
+		fail "(c) $1 is not refused with exactly $2"
+		python3 -I "$TOOL" --check --file "$W/bad-$1.jsonl" | tail -3
+	fi
+done
+
+# A row whose key fields are lists or objects is a violation, never a crash:
+# the tool exits 1 with a parseable document, not 1 with a traceback.
+python3 -I "$W/plant.py" unhashable "$DATA" "$W/bad-unhashable.jsonl"
+python3 -I "$TOOL" --check --json --file "$W/bad-unhashable.jsonl" > "$W/u.json" 2> "$W/u.err"
+RC=$?
+if [ "$RC" -eq 1 ] && [ ! -s "$W/u.err" ] && python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["check"]["status"] == "violations"
+' "$W/u.json"; then
+	ok "(c) a row with list or object key fields is refused without a crash"
+else
+	fail "(c) a row with list or object key fields crashes the tool (rc=$RC)"
+fi
+
+# (d) output forms.
+python3 -I "$TOOL" --json --consumer llama.cpp --status missing > "$W/c.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys, importlib.machinery, importlib.util
+tool, outschema, path = sys.argv[1:4]
+loader = importlib.machinery.SourceFileLoader("coverage_report", tool)
+spec = importlib.util.spec_from_loader("coverage_report", loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+schema = json.load(open(outschema))
+doc = json.load(open(path))
+assert m.validate(doc, schema, schema) == [], m.validate(doc, schema, schema)
+assert doc["rows"] and all("llama.cpp" in r["consumers"] and r["status"] == "missing" for r in doc["rows"])
+rv = doc["report_version"]
+assert [rv["major"], rv["minor"], rv["patch"]] == [int(x) for x in rv["string"].split(".")]
+' "$TOOL" "$OUT_SCHEMA" "$W/c.json"; then
+	ok "(d) --json --consumer is filtered and validates against the output schema"
+else
+	fail "(d) --json --consumer output is wrong"
+fi
+python3 -I "$TOOL" --jsonl --consumer vllm-pytorch --area runtime_api --check > "$W/c.jsonl" 2> "$W/err"
+if python3 -I -c '
+import json, sys
+lines = [json.loads(l) for l in open(sys.argv[1])]
+kinds = [r["record"] for r in lines]
+assert kinds[0] == "header" and kinds[-1] == "end", kinds[:2]
+rows = [r for r in lines if r["record"] == "row"]
+assert rows and all(r["area"] == "runtime_api" and "vllm-pytorch" in r["consumers"] for r in rows)
+assert lines[-1]["rows"] == len(rows) and lines[-1]["violations"] == 0
+' "$W/c.jsonl"; then
+	ok "(d) --jsonl lists header, area records, rows and an end record"
+else
+	fail "(d) --jsonl output is wrong"
+fi
+python3 -I "$TOOL" --consumer general --area ptx > "$W/c.txt" 2> "$W/err"
+if [ $? -eq 0 ] && grep -q '^ptx-[0-9][0-9][0-9][0-9]	' "$W/c.txt"; then
+	ok "(d) the text form lists the rows of a consumer"
+else
+	fail "(d) the text form does not list the rows"
+fi
+
+# (e) usage errors, help and the man page.
+python3 -I "$TOOL" --consumer nobody > /dev/null 2> "$W/err"
+RC1=$?
+python3 -I "$TOOL" --no-such-option > /dev/null 2> "$W/err"
+RC2=$?
+python3 -I "$TOOL" --file "$W/does-not-exist.jsonl" > /dev/null 2> "$W/err"
+RC3=$?
+if [ "$RC1" -eq 2 ] && [ "$RC2" -eq 2 ] && [ "$RC3" -eq 2 ]; then
+	ok "(e) a wrong consumer, a wrong option and a missing file exit 2"
+else
+	fail "(e) usage errors exit $RC1 $RC2 $RC3, want 2 2 2"
+fi
+HELP=$(python3 -I "$TOOL" --help)
+MISSING=
+for OPT in --file --schema --root --json --jsonl --check --consumer --status --area; do
+	case $HELP in *"$OPT"*) ;; *) MISSING="$MISSING $OPT" ;; esac
+	grep -q -e "^\.\(It\|Op\) Fl ${OPT#-}\( \|\$\)" "$MAN" || MISSING="$MISSING man:$OPT"
+done
+if [ -z "$MISSING" ]; then
+	ok "(e) --help and the man page name every option"
+else
+	fail "(e) not named:$MISSING"
+fi
+if command -v mandoc > /dev/null 2>&1 && [ -z "$(mandoc -T lint -W warning "$MAN" 2>&1)" ]; then
+	ok "(e) the man page lints clean"
+else
+	fail "(e) the man page does not lint clean (or mandoc is missing)"
+fi
+
+# The schema file itself is JSON and its status values are the header's.
+if python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+h = json.loads(open(sys.argv[2]).readline())
+assert s["$defs"]["status"]["enum"] == h["status_values"]
+assert [h["schema_version_major"], h["schema_version_minor"], h["schema_version_patch"]] == [int(x) for x in h["schema_version"].split(".")]
+' "$SCHEMA" "$DATA"; then
+	ok "the header's status values are the schema's and its version parts are numbers"
+else
+	fail "the header and the schema disagree"
+fi
+
+printf 'passed: %s failed: %s\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

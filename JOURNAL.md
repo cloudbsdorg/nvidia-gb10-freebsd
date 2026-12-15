@@ -1810,3 +1810,9 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - The four fp16/bf16 commits were carried onto main f6cb4bf (#2804) one at a time; the only conflict was JOURNAL.md, resolved by keeping main's entries and then the fp16 entries.
 - Toolchain suite on the carried tip: 304 passed, 4 failed (base 308/0). Fixed at the cause: the FMA macro operand `c` became `addend` (the provenance grep for `(c)` matched `packed(c)`, `TOFLOAT(c)`); the two child-skip cases failed only because of that; builtins.cu includes cuda_fp16.h and cuda_bf16.h so the toolchain suite compiles every header of the tree (the "exactly the headers" check is unchanged); cuda_native_fp16_test.sh builds its libraries with mklibs.sh and sets CUDA_NATIVE_LIBDIR itself.
 - Lesson: cuda_native_toolchain_test.sh runs on `git checkout-index` of the STAGED tree, so a fix is invisible to it until it is staged.
+
+## 2026-12-15 #2433 the coverage inventory in the repository (agent/2433-coverage-matrix)
+- The 1492-row audit is docs/coverage/native-cuda.jsonl (schema/native-cuda-coverage-1.schema.json); corrections against 2f65ba2 are listed in its header: the export state of libcuda and libcudart read from the two Version.map files, the SDK header row split in 11, the pinned allocation row split in two, a cublas_lt section. 1503 rows: 158 covered-tested, 150 implemented-untested, 1195 missing.
+- min_sm and the vLLM tags stay as the audit had them and are marked unverified on every row.
+- tools/coverage-report (counts, --consumer, --json/--jsonl, --check) and tests/native_cuda_coverage_test.sh (green on the real file, red with exactly one rule on twelve planted rows).
+- Lesson: a check tool must turn a malformed row into a violation, never a traceback with exit 1 (exit 1 means violations); the planted list-valued key row found that.

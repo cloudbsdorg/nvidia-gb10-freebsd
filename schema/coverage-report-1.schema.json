@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:nvidia-gb10:schema:coverage-report.v1",
+  "title": "coverage-report --json output, major version 1, minor 0",
+  "description": "One document: the version of this format, where the data came from, the counts per area and status, the selected rows (only when --consumer, --status or --area is given) and the check result (only with --check). The --jsonl form carries the same facts as header, area, total, row, violation and end records.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_version", "source", "counts"],
+  "properties": {
+    "report_version": { "$ref": "#/$defs/version" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "schema_version", "audit_date", "repository_base"],
+      "properties": {
+        "file": { "type": "string" },
+        "schema_version": { "$ref": "#/$defs/version" },
+        "audit_date": { "type": ["string", "null"] },
+        "repository_base": { "type": ["string", "null"] }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["areas", "total"],
+      "properties": {
+        "areas": { "type": "object", "additionalProperties": { "$ref": "#/$defs/counts" } },
+        "total": { "$ref": "#/$defs/counts" }
+      }
+    },
+    "rows": { "type": "array", "items": { "type": "object" } },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "violations"],
+      "properties": {
+        "status": { "enum": ["ok", "violations"] },
+        "violations": { "type": "array", "items": { "$ref": "#/$defs/violation" } }
+      }
+    }
+  },
+  "$defs": {
+    "version_part": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295 },
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["string", "major", "minor", "patch"],
+      "properties": {
+        "string": { "type": ["string", "null"] },
+        "major": { "$ref": "#/$defs/version_part" },
+        "minor": { "$ref": "#/$defs/version_part" },
+        "patch": { "$ref": "#/$defs/version_part" }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["rows"],
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "violation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "id", "line", "message"],
+      "properties": {
+        "rule": { "type": "string" },
+        "id": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}
