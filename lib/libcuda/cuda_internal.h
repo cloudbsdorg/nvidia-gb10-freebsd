@@ -39,6 +39,9 @@ typedef cuda_device_ops cuda_provider;
 typedef struct cuda_device cuda_device;
 typedef struct cuda_context cuda_context;
 typedef struct cuda_mem_ops cuda_mem_ops;
+typedef struct cuda_sync_ops cuda_sync_ops;
+typedef struct cuda_vmm_ops cuda_vmm_ops;
+struct cuda_vmm_mapping;
 
 /* The kind of a provider.  The kind is the one fact about a provider: it
  * decides whether the provider takes the fake profiles named by
@@ -121,6 +124,15 @@ typedef struct cuda_allocation {
 	int host;
 	/* A module global: the module owns it, the caller cannot free it. */
 	int module_owned;
+	/* A range of an address reservation that holds physical memory
+	 * (cuMemMap): the mapping owns it, cuMemUnmap ends it, and the bytes
+	 * of the object start object_offset bytes into it (cuda_vmm_internal.h). */
+	struct cuda_vmm_mapping *vmm;
+	uint64_t object_offset;
+	/* Host memory of the caller that cuMemHostRegister made known: it has
+	 * no provider object and no device address, and cuMemHostUnregister
+	 * ends it. */
+	int registered;
 	/* Calls using the allocation now (a copy, a fill): the free waits for
 	 * them, so the memory a call reads is never freed under it. */
 	unsigned busy;
@@ -164,6 +176,7 @@ typedef struct cuda_ptx_info {
 	unsigned nentries;
 	cuda_ptx_global *globals;
 	unsigned nglobals;
+	unsigned ptx_version;	/* of the .version, major * 10 + minor */
 	unsigned line;		/* of the first error */
 	char error[160];
 } cuda_ptx_info;
@@ -243,6 +256,8 @@ typedef struct cuda_launch_ops {
 
 /* The module registry: modules go with their context. */
 void cuda_module_drop_context(struct CUctx_st *context);
+/* The stream and event registry: they go with their context too. */
+void cuda_sync_drop_context(struct CUctx_st *context);
 
 /* The fake launch backend: tests install an executor that plays the part
  * of the GPU and reads the launch it gets. */
@@ -282,6 +297,12 @@ struct cuda_device_ops {
 	const cuda_mem_ops *mem;
 	/* The launch backend of the provider, or null when it has none. */
 	const cuda_launch_ops *launch;
+	/* The stream and event backend of the provider, or null when it has
+	 * none (cuda_sync_internal.h). */
+	const cuda_sync_ops *sync;
+	/* The virtual memory backend of the provider, or null when it has
+	 * none (cuda_vmm_internal.h). */
+	const cuda_vmm_ops *vmm;
 };
 
 extern const cuda_provider cuda_fake_provider;
@@ -290,6 +311,8 @@ extern const cuda_provider cuda_nvrm_provider;
 CUresult cuda_nvrm_test_context(void **context);
 CUresult cuda_nvrm_test_destroy(void *context);
 const cuda_launch_ops *cuda_nvrm_test_launch_ops(void);
+const cuda_sync_ops *cuda_nvrm_test_sync_ops(void);
+const cuda_vmm_ops *cuda_nvrm_test_vmm_ops(void);
 void cuda_module_test_no_launch(int on);
 /* A test gives the modules of every context these launch ops, in place of
  * the ones of the provider; a null pointer takes them away. */
@@ -333,6 +356,9 @@ void cuda_registry_release(cuda_allocation *entry);
  * without a reference.  A host buffer used after its free is the caller's use
  * after free, as with free(3). */
 cuda_allocation *cuda_registry_acquire_host(const void *address, size_t bytes);
+/* Put registered host memory in the registry unless it overlaps host memory
+ * it holds: CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED, then. */
+CUresult cuda_registry_insert_registered(cuda_allocation *entry);
 /* Take an allocation out of the registry, after the checks of a free (it is
  * not a module global, it belongs to the context) made under the same lock
  * as the removal, so a second free gets a clean refusal.  It waits for the
@@ -343,6 +369,18 @@ cuda_allocation *cuda_registry_take_for(CUdeviceptr device_ptr,
 /* The same for a host allocation, found by its host address. */
 cuda_allocation *cuda_registry_take_host_for(void *address,
     struct CUctx_st *context, CUresult *result);
+/* The same for a mapping of the virtual memory calls, found by the address
+ * it starts at (cuda_vmm_internal.h). */
+cuda_allocation *cuda_registry_take_mapping(CUdeviceptr device_ptr,
+    struct CUctx_st *context, CUresult *result);
+/* The same for registered host memory, found by the address it was
+ * registered at (cuMemHostUnregister). */
+cuda_allocation *cuda_registry_take_registered(void *address,
+    struct CUctx_st *context, CUresult *result);
+/* Put an allocation the caller made in the registry, and be done with a
+ * taken allocation whose memory the caller has dealt with. */
+void cuda_registry_insert(cuda_allocation *entry);
+void cuda_registry_finish(cuda_allocation *entry);
 /* Take an allocation out of the registry whatever it is (the globals of a
  * module).  The caller owns it afterwards and frees it with the provider. */
 cuda_allocation *cuda_registry_take(CUdeviceptr device_ptr);

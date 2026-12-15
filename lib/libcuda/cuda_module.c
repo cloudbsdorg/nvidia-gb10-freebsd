@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "cuda_kernel_internal.h"
 #include "cuda_module_internal.h"
 
 pthread_mutex_t cuda_module_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -324,4 +325,99 @@ cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
 	if (result != CUDA_SUCCESS)
 		cuda_reason_set("the module has no global of this name");
 	return (result);
+}
+
+/* ---- what a kernel says about itself ---------------------------------------- */
+
+/* The product of the three numbers of a block shape. */
+static unsigned
+shape_threads(const unsigned shape[3])
+{
+	return (shape[0] * shape[1] * shape[2]);
+}
+
+CUresult
+cuda_function_info_get(CUfunction function, cuda_function_info *info)
+{
+	const struct CUfunc_st *func;
+	struct CUctx_st *context;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if (function == NULL)
+		return (CUDA_ERROR_INVALID_HANDLE);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(function);
+	if (func == NULL)
+		result = cuda_module_refuse(CUDA_ERROR_INVALID_HANDLE, "the "
+		    "function belongs to no loaded module");
+	else if (func->module->context != context)
+		result = cuda_module_refuse(CUDA_ERROR_INVALID_CONTEXT, "the "
+		    "function belongs to another context");
+	else {
+		memset(info, 0, sizeof(*info));
+		info->context = context;
+		info->static_shared = func->entry->static_shared;
+		info->max_threads = func->entry->max_threads;
+		info->req_threads = func->entry->have_req ?
+		    shape_threads(func->entry->req_block) : 0;
+		info->ptx_version = func->module->info.ptx_version;
+		info->max_dynamic_shared = func->max_dynamic_shared;
+		info->carveout = func->carveout;
+		if (func->code != NULL) {
+			info->have_code = 1;
+			info->gprs = func->code->gprs;
+			info->local_bytes = func->code->local_bytes;
+			if (func->code->shared_bytes > info->static_shared)
+				info->static_shared = func->code->shared_bytes;
+		}
+	}
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+/* Set one field of a kernel under the module lock. */
+static CUresult
+function_set(CUfunction function, int *(*field)(struct CUfunc_st *), int value)
+{
+	struct CUfunc_st *func;
+	CUresult result = CUDA_SUCCESS;
+
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(function);
+	if (func == NULL)
+		result = cuda_module_refuse(CUDA_ERROR_INVALID_HANDLE, "the "
+		    "function belongs to no loaded module");
+	else
+		*field(func) = value;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+static int *
+dynamic_field(struct CUfunc_st *func)
+{
+	return (&func->max_dynamic_shared);
+}
+
+static int *
+carveout_field(struct CUfunc_st *func)
+{
+	return (&func->carveout);
+}
+
+CUresult
+cuda_function_set_dynamic_shared(CUfunction function, int value)
+{
+	return (function_set(function, dynamic_field, value));
+}
+
+CUresult
+cuda_function_set_carveout(CUfunction function, int value)
+{
+	return (function_set(function, carveout_field, value));
 }

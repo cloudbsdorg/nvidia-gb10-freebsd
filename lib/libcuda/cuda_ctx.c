@@ -8,6 +8,7 @@
  * fake one.
  */
 #include "cuda_internal.h"
+#include "cuda_sync_internal.h"
 
 CUresult
 cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev)
@@ -65,20 +66,27 @@ cuCtxDestroy(CUcontext ctx)
 
 /*
  * A launch of this library is synchronous (the provider returns when the
- * kernel has completed), so there is never queued work to wait for: the
- * call checks that the calling thread has a context and returns.  It is
- * still the call a program makes, and the one a later asynchronous
- * provider will make wait.
+ * kernel has completed), so the work that can be outstanding is what the
+ * streams hold: an event that is not reached, a wait of a stream for one.
+ * The call waits for it, through the provider, on the default stream of the
+ * context (which orders after every stream of it).  A provider with no
+ * stream backend holds nothing, and the call only checks that the calling
+ * thread has a context.
  */
 CUresult
 cuCtxSynchronize(void)
 {
+	struct CUctx_st *context;
 	CUresult result;
 
 	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
 		return (result);
-	if (cuda_current_context() == NULL)
+	context = cuda_current_context();
+	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
-	return (CUDA_SUCCESS);
+	if (context->device->provider->sync == NULL)
+		return (CUDA_SUCCESS);
+	return (context->device->provider->sync->stream_synchronize(
+	    context->provider_context, NULL));
 }

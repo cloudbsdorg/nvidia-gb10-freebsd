@@ -1,0 +1,182 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The streams of the driver API.  A stream is a queue of work of one
+ * context that runs in the order it was queued; the work of two streams has
+ * no order unless an event ties them (cuStreamWaitEvent).  The handles and
+ * their checks are here; what it takes for the work of a stream to be done
+ * is the provider's (cuda_sync_internal.h).
+ */
+#include <stdlib.h>
+
+#include "cuda_internal.h"
+#include "cuda_sync_internal.h"
+
+static int
+priority_clamp(int priority)
+{
+	if (priority > CU_STREAM_PRIORITY_LEAST)
+		return (CU_STREAM_PRIORITY_LEAST);
+	if (priority < CU_STREAM_PRIORITY_GREATEST)
+		return (CU_STREAM_PRIORITY_GREATEST);
+	return (priority);
+}
+
+CUresult
+cuStreamCreateWithPriority(CUstream *phStream, unsigned int flags,
+    int priority)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	struct CUstream_st *entry;
+	CUresult result;
+
+	if (phStream == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if ((flags & ~CUDA_STREAM_FLAGS_KNOWN) != 0) {
+		cuda_reason_set("the stream flags are not ones this library "
+		    "knows: pass CU_STREAM_DEFAULT or CU_STREAM_NON_BLOCKING");
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	entry = calloc(1, sizeof(*entry));
+	if (entry == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	entry->base.context = context;
+	entry->base.flags = flags;
+	entry->priority = priority_clamp(priority);
+	result = ops->stream_create(context->provider_context, entry->priority,
+	    &entry->base.provider);
+	if (result != CUDA_SUCCESS) {
+		free(entry);
+		return (result);
+	}
+	cuda_stream_add(entry);
+	*phStream = entry;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuStreamCreate(CUstream *phStream, unsigned int flags)
+{
+	return (cuStreamCreateWithPriority(phStream, flags,
+	    CU_STREAM_PRIORITY_LEAST));
+}
+
+CUresult
+cuCtxGetStreamPriorityRange(int *leastPriority, int *greatestPriority)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	CUresult result;
+
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (leastPriority != NULL)
+		*leastPriority = CU_STREAM_PRIORITY_LEAST;
+	if (greatestPriority != NULL)
+		*greatestPriority = CU_STREAM_PRIORITY_GREATEST;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuStreamDestroy(CUstream hStream)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	struct CUstream_st *entry;
+	CUresult result;
+
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (hStream == NULL) {
+		cuda_reason_set("the default stream cannot be destroyed");
+		return (CUDA_ERROR_INVALID_HANDLE);
+	}
+	result = cuda_stream_take(hStream, context, &entry);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = ops->stream_destroy(entry->base.provider);
+	free(entry);
+	return (result);
+}
+
+CUresult
+cuStreamSynchronize(CUstream hStream)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	struct CUstream_st *entry;
+	CUresult result;
+
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = cuda_stream_acquire(hStream, context, &entry);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = ops->stream_synchronize(context->provider_context,
+	    entry != NULL ? entry->base.provider : NULL);
+	cuda_stream_release(entry);
+	return (result);
+}
+
+CUresult
+cuStreamQuery(CUstream hStream)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	struct CUstream_st *entry;
+	CUresult result;
+
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = cuda_stream_acquire(hStream, context, &entry);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = ops->stream_query(context->provider_context,
+	    entry != NULL ? entry->base.provider : NULL);
+	cuda_stream_release(entry);
+	return (result);
+}
+
+CUresult
+cuStreamWaitEvent(CUstream hStream, CUevent hEvent, unsigned int flags)
+{
+	struct CUctx_st *context;
+	const cuda_sync_ops *ops;
+	struct CUstream_st *stream;
+	struct CUevent_st *event;
+	CUresult result;
+
+	result = cuda_sync_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (flags != CU_EVENT_WAIT_DEFAULT) {
+		cuda_reason_set("the wait flags are not ones this library "
+		    "knows: pass 0");
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	result = cuda_stream_acquire(hStream, context, &stream);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = cuda_event_acquire(hEvent, context, &event);
+	if (result != CUDA_SUCCESS) {
+		cuda_stream_release(stream);
+		return (result);
+	}
+	/* An event that was never recorded is reached at once, as in the
+	 * reference: the wait is a no-op. */
+	if (__atomic_load_n(&event->recorded, __ATOMIC_ACQUIRE))
+		result = ops->stream_wait_event(context->provider_context,
+		    stream != NULL ? stream->base.provider : NULL, event->base.provider);
+	cuda_event_release(event);
+	cuda_stream_release(stream);
+	return (result);
+}

@@ -36,12 +36,17 @@ typedef enum CUresult_enum {
 	CUDA_ERROR_INVALID_DEVICE = 101,
 	CUDA_ERROR_INVALID_IMAGE = 200,
 	CUDA_ERROR_INVALID_CONTEXT = 201,
+	CUDA_ERROR_ALREADY_MAPPED = 208,
+	CUDA_ERROR_NOT_MAPPED = 211,
 	CUDA_ERROR_INVALID_PTX = 218,
 	CUDA_ERROR_JIT_COMPILER_NOT_FOUND = 221,
 	CUDA_ERROR_INVALID_HANDLE = 400,
 	CUDA_ERROR_NOT_FOUND = 500,
+	CUDA_ERROR_NOT_READY = 600,
 	CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES = 701,
 	CUDA_ERROR_LAUNCH_TIMEOUT = 702,
+	CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED = 712,
+	CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED = 713,
 	CUDA_ERROR_LAUNCH_FAILED = 719,
 	CUDA_ERROR_NOT_SUPPORTED = 801,
 	CUDA_ERROR_UNKNOWN = 999
@@ -146,6 +151,52 @@ CUresult cuMemGetInfo(size_t *free, size_t *total);
 typedef struct CUmod_st *CUmodule;
 typedef struct CUfunc_st *CUfunction;
 typedef struct CUstream_st *CUstream;
+typedef struct CUevent_st *CUevent;
+
+/* Flags of cuStreamCreate: a non-blocking stream does not synchronize with
+ * the default stream. */
+typedef enum CUstream_flags_enum {
+	CU_STREAM_DEFAULT = 0x0,
+	CU_STREAM_NON_BLOCKING = 0x1
+} CUstream_flags;
+
+/* Flags of cuEventCreate.  The interprocess flag is not implemented. */
+typedef enum CUevent_flags_enum {
+	CU_EVENT_DEFAULT = 0x0,
+	CU_EVENT_BLOCKING_SYNC = 0x1,
+	CU_EVENT_DISABLE_TIMING = 0x2,
+	CU_EVENT_INTERPROCESS = 0x4
+} CUevent_flags;
+
+/* Flags of cuStreamWaitEvent. */
+typedef enum CUevent_wait_flags_enum {
+	CU_EVENT_WAIT_DEFAULT = 0x0
+} CUevent_wait_flags;
+
+/* The priorities of a stream: a lower number is a higher priority, and the
+ * range is the one cuCtxGetStreamPriorityRange reports. */
+#define CU_STREAM_PRIORITY_LEAST 0
+#define CU_STREAM_PRIORITY_GREATEST (-1)
+
+/* Streams and events.  A stream runs the work queued on it in order; the
+ * work of two streams is ordered only by an event (cuStreamWaitEvent). */
+CUresult cuStreamCreate(CUstream *phStream, unsigned int flags);
+CUresult cuStreamCreateWithPriority(CUstream *phStream, unsigned int flags,
+    int priority);
+CUresult cuStreamDestroy(CUstream hStream);
+CUresult cuStreamSynchronize(CUstream hStream);
+CUresult cuStreamQuery(CUstream hStream);
+CUresult cuStreamWaitEvent(CUstream hStream, CUevent hEvent,
+    unsigned int flags);
+CUresult cuCtxGetStreamPriorityRange(int *leastPriority,
+    int *greatestPriority);
+CUresult cuEventCreate(CUevent *phEvent, unsigned int flags);
+CUresult cuEventDestroy(CUevent hEvent);
+CUresult cuEventRecord(CUevent hEvent, CUstream hStream);
+CUresult cuEventSynchronize(CUevent hEvent);
+CUresult cuEventQuery(CUevent hEvent);
+CUresult cuEventElapsedTime(float *pMilliseconds, CUevent hStart,
+    CUevent hEnd);
 
 typedef enum CUjit_option_enum {
 	CU_JIT_MAX_REGISTERS = 0,
@@ -187,6 +238,11 @@ CUresult cuGetProcAddress(const char *symbol, void **pfn, int cudaVersion,
 CUresult cuGetProcAddress_v2(const char *symbol, void **pfn, int cudaVersion,
     cuuint64_t flags, CUdriverProcAddressQueryResult *symbolStatus);
 #define cuGetProcAddress cuGetProcAddress_v2
+
+/* The calls that need the types above. */
+#include "cuda_native/cuda_vmm.h"
+#include "cuda_native/cuda_ptr.h"
+#include "cuda_native/cuda_kernel.h"
 
 /* Why the first initialization attempt of the process failed.  The reason is
  * one of the cuda-native extensions: it tells a caller what the library could

@@ -63,6 +63,7 @@ cuda_nvrm_context_destroy(void *context)
 	/* The queue is closed whatever the answer, and the context is gone all
 	 * the same. */
 	result = cuda_nvrm_compute_close(model);
+	cuda_nvrm_sync_context_close(model);
 	cuda_nvrm_calls.client_close(model->client);
 	pthread_mutex_destroy(&model->queue_lock);
 	free(model);

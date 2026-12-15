@@ -67,29 +67,7 @@
 #define TIMEOUT_MAX_MS		3600000
 #define DEFAULT_CUDART	"libcudart-native.so.13"
 
-static const char saxpy_ptx[] =
-    ".version 8.0\n.target sm_120\n.address_size 64\n\n"
-    ".visible .entry saxpy(\n"
-    "\t.param .u64 saxpy_param_0,\n\t.param .u64 saxpy_param_1,\n"
-    "\t.param .f32 saxpy_param_2,\n\t.param .f32 saxpy_param_3,\n"
-    "\t.param .u32 saxpy_param_4\n)\n{\n"
-    "\t.reg .pred %p<2>;\n\t.reg .b32 %r<6>;\n\t.reg .f32 %f<5>;\n"
-    "\t.reg .b64 %rd<8>;\n\n"
-    "\tld.param.u64 %rd1, [saxpy_param_0];\n"
-    "\tld.param.u64 %rd2, [saxpy_param_1];\n"
-    "\tld.param.f32 %f1, [saxpy_param_2];\n"
-    "\tld.param.f32 %f2, [saxpy_param_3];\n"
-    "\tld.param.u32 %r1, [saxpy_param_4];\n"
-    "\tmov.u32 %r2, %ctaid.x;\n\tmov.u32 %r3, %ntid.x;\n"
-    "\tmov.u32 %r4, %tid.x;\n\tmad.lo.s32 %r5, %r2, %r3, %r4;\n"
-    "\tsetp.ge.u32 %p1, %r5, %r1;\n\t@%p1 bra DONE;\n"
-    "\tcvta.to.global.u64 %rd3, %rd2;\n\tcvta.to.global.u64 %rd4, %rd1;\n"
-    "\tmul.wide.u32 %rd5, %r5, 4;\n"
-    "\tadd.s64 %rd6, %rd3, %rd5;\n\tadd.s64 %rd7, %rd4, %rd5;\n"
-    "\tld.global.f32 %f3, [%rd6];\n"
-    "\tmad.rn.f32 %f4, %f1, %f3, %f2;\n"
-    "\tst.global.f32 [%rd7], %f4;\n"
-    "DONE:\n\tret;\n}\n";
+#include "cuda_saxpy_ptx.h"
 
 static const char revblock_ptx[] =
     ".version 8.0\n.target sm_120\n.address_size 64\n\n"
@@ -938,21 +916,7 @@ usage(FILE *f)
 	    "2 a wrong command line.  See cuda_launch_probe(1).\n", f);
 }
 
-static int
-parse_uint(const char *s, unsigned lo, unsigned hi, unsigned *out)
-{
-	char *end;
-	unsigned long v;
-
-	if (*s == '\0')
-		return (-1);
-	errno = 0;
-	v = strtoul(s, &end, 10);
-	if (errno != 0 || *end != '\0' || v < lo || v > hi)
-		return (-1);
-	*out = (unsigned)v;
-	return (0);
-}
+#include "cuda_probe_args.h"
 
 /* The options that take no value. */
 static int

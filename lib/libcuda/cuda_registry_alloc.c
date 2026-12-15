@@ -10,33 +10,51 @@
 #include <stdlib.h>
 
 #include "cuda_internal.h"
+#include "cuda_pointer_internal.h"
 #include "cuda_registry_internal.h"
+#include "cuda_vmm_internal.h"
+
+/* A taken allocation is done with: the entry goes, and the teardown of its
+ * context may go on.  Nothing of the context is touched after the lock is
+ * let go. */
+void
+cuda_registry_finish(cuda_allocation *entry)
+{
+	struct CUctx_st *context = entry->context;
+
+	free(entry);
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (--context->pending == 0)
+		pthread_cond_broadcast(&cuda_registry_idle);
+	pthread_mutex_unlock(&cuda_registry_lock);
+}
 
 /* Free one allocation with the provider it came from.  The provider's
- * context is still alive when this runs. */
+ * context is still alive when this runs.  A mapping of the virtual memory
+ * calls is unmapped, not freed: the memory is the memory of its handle. */
 void
 cuda_registry_free_allocation(cuda_allocation *entry)
 {
-	cuda_device *device;
 	const cuda_mem_ops *ops;
 
-	struct CUctx_st *context = entry->context;
-
-	device = context->device;
-	ops = device->provider->mem;
+	if (entry->vmm != NULL) {
+		cuda_vmm_discard(entry);
+		cuda_registry_finish(entry);
+		return;
+	}
+	/* Registered memory is the caller's own: nothing of it is freed. */
+	if (entry->registered) {
+		cuda_registry_finish(entry);
+		return;
+	}
+	ops = entry->context->device->provider->mem;
 	if (ops != NULL) {
 		if (entry->host)
 			(void)ops->host_free(entry->object);
 		else
 			(void)ops->device_free(entry->object);
 	}
-	free(entry);
-	/* The free is done: the context may go.  Nothing of it is touched
-	 * after the lock is let go. */
-	pthread_mutex_lock(&cuda_registry_lock);
-	if (--context->pending == 0)
-		pthread_cond_broadcast(&cuda_registry_idle);
-	pthread_mutex_unlock(&cuda_registry_lock);
+	cuda_registry_finish(entry);
 }
 
 static void allocation_wait_idle(cuda_allocation *entry);
@@ -73,7 +91,10 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 {
 	cuda_allocation *entry, *next;
 
-	/* The modules go first: they hold the globals' allocations. */
+	/* The streams and events go first: nothing queued on them may
+	 * outlive the context.  The modules go next: they hold the globals'
+	 * allocations. */
+	cuda_sync_drop_context(context);
 	cuda_module_drop_context(context);
 	entry = take_allocations(context);
 	while (entry != NULL) {
@@ -87,6 +108,9 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 	while (context->pending != 0)
 		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
 	pthread_mutex_unlock(&cuda_registry_lock);
+	/* What the virtual memory calls left: memory nobody released and
+	 * ranges nobody freed. */
+	cuda_vmm_drop_context(context);
 }
 /* ---- the allocations -------------------------------------------------------- */
 
@@ -135,6 +159,16 @@ cuda_registry_allocate(struct CUctx_st *context, int host, size_t bytes,
 	return (CUDA_SUCCESS);
 }
 
+/* Put an allocation the caller made (a mapping) in the registry. */
+void
+cuda_registry_insert(cuda_allocation *entry)
+{
+	pthread_mutex_lock(&cuda_registry_lock);
+	entry->next = registry.allocations;
+	registry.allocations = entry;
+	pthread_mutex_unlock(&cuda_registry_lock);
+}
+
 /* Wait, under cuda_registry_lock, until no call uses an allocation that is out of
  * the list: nobody can start a call on it any more. */
 static void
@@ -155,7 +189,7 @@ cuda_registry_acquire_at(CUdeviceptr pointer, struct CUctx_st *context,
 
 	pthread_mutex_lock(&cuda_registry_lock);
 	for (entry = registry.allocations; entry != NULL; entry = entry->next)
-		if (pointer >= entry->device_ptr &&
+		if (!entry->registered && pointer >= entry->device_ptr &&
 		    (uint64_t)(pointer - entry->device_ptr) < entry->bytes)
 			break;
 	if (entry == NULL) {
@@ -195,6 +229,33 @@ cuda_registry_acquire_host(const void *address, size_t bytes)
 	return (entry);
 }
 
+/* Put registered host memory in the registry, unless it overlaps host
+ * memory the registry holds (registered or made by cuMemHostAlloc): the
+ * check and the insert are one step, so two threads that register one range
+ * get one success.  Time: O(allocations). */
+CUresult
+cuda_registry_insert_registered(cuda_allocation *entry)
+{
+	const cuda_allocation *other;
+	uintptr_t at = (uintptr_t)entry->host_address, base;
+	int overlap = 0;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	for (other = registry.allocations; other != NULL && !overlap;
+	    other = other->next) {
+		base = (uintptr_t)other->host_address;
+		overlap = other->host && at < base + other->bytes &&
+		    base < at + entry->bytes;
+	}
+	if (!overlap) {
+		entry->next = registry.allocations;
+		registry.allocations = entry;
+	}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (overlap ? CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED :
+	    CUDA_SUCCESS);
+}
+
 void
 cuda_registry_release(cuda_allocation *entry)
 {
@@ -206,17 +267,47 @@ cuda_registry_release(cuda_allocation *entry)
 
 /* The free of an allocation: the lookup, the checks and the removal are one
  * step under the lock.  A second free of the same pointer finds nothing. */
+enum take_kind { TAKE_DEVICE, TAKE_HOST, TAKE_MAPPING, TAKE_REGISTERED };
+
+/* Why an allocation that was found is not the kind the caller means, or
+ * null when it is: the reason is set and the result is the one to return. */
+static const char *
+take_mismatch(const cuda_allocation *entry, enum take_kind kind,
+    CUresult *result)
+{
+	*result = CUDA_ERROR_INVALID_VALUE;
+	if (kind == TAKE_HOST && entry->registered)
+		return ("the memory is registered host memory, not memory of "
+		    "cuMemHostAlloc: cuMemHostUnregister ends it");
+	if (kind == TAKE_REGISTERED && !entry->registered) {
+		*result = CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED;
+		return ("the host memory was made by cuMemHostAlloc, not "
+		    "registered: cuMemFreeHost frees it");
+	}
+	if (kind == TAKE_DEVICE && entry->module_owned)
+		return ("the memory is a global of a module: the module "
+		    "frees it");
+	if (kind == TAKE_DEVICE && entry->vmm != NULL)
+		return ("the memory is a mapping of cuMemMap: cuMemUnmap ends "
+		    "it");
+	if (kind == TAKE_MAPPING && entry->vmm == NULL)
+		return ("the memory is not a mapping of cuMemMap");
+	return (NULL);
+}
+
 static cuda_allocation *
-take_checked(CUdeviceptr device_ptr, void *host_address, int by_host,
+take_checked(CUdeviceptr device_ptr, void *host_address, enum take_kind kind,
     struct CUctx_st *context, CUresult *result)
 {
 	cuda_allocation **link, *entry = NULL;
+	const char *mismatch = NULL;
+	int by_host = kind == TAKE_HOST || kind == TAKE_REGISTERED;
 
 	pthread_mutex_lock(&cuda_registry_lock);
 	for (link = &registry.allocations; *link != NULL; link = &(*link)->next)
 		if (by_host ? ((*link)->host &&
 		    (*link)->host_address == host_address) :
-		    (*link)->device_ptr == device_ptr) {
+		    (!(*link)->registered && (*link)->device_ptr == device_ptr)) {
 			entry = *link;
 			break;
 		}
@@ -224,15 +315,19 @@ take_checked(CUdeviceptr device_ptr, void *host_address, int by_host,
 		cuda_reason_set(by_host ? "no host allocation of this "
 		    "context has this address" : "no allocation of this "
 		    "context has this address");
-		*result = CUDA_ERROR_INVALID_VALUE;
-	} else if (!by_host && entry->module_owned) {
-		cuda_reason_set("the memory is a global of a module: the "
-		    "module frees it");
-		*result = CUDA_ERROR_INVALID_VALUE;
-		entry = NULL;
-	} else if (entry->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
+		*result = kind == TAKE_REGISTERED ?
+		    CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED :
+		    CUDA_ERROR_INVALID_VALUE;
+		pthread_mutex_unlock(&cuda_registry_lock);
+		return (NULL);
+	}
+	mismatch = take_mismatch(entry, kind, result);
+	if (mismatch == NULL && entry->context != context) {
+		mismatch = "the allocation belongs to another context";
 		*result = CUDA_ERROR_INVALID_CONTEXT;
+	}
+	if (mismatch != NULL) {
+		cuda_reason_set(mismatch);
 		entry = NULL;
 	} else {
 		*link = entry->next;
@@ -249,14 +344,28 @@ cuda_allocation *
 cuda_registry_take_for(CUdeviceptr device_ptr, struct CUctx_st *context,
     CUresult *result)
 {
-	return (take_checked(device_ptr, NULL, 0, context, result));
+	return (take_checked(device_ptr, NULL, TAKE_DEVICE, context, result));
+}
+
+cuda_allocation *
+cuda_registry_take_mapping(CUdeviceptr device_ptr, struct CUctx_st *context,
+    CUresult *result)
+{
+	return (take_checked(device_ptr, NULL, TAKE_MAPPING, context, result));
+}
+
+cuda_allocation *
+cuda_registry_take_registered(void *address, struct CUctx_st *context,
+    CUresult *result)
+{
+	return (take_checked(0, address, TAKE_REGISTERED, context, result));
 }
 
 cuda_allocation *
 cuda_registry_take_host_for(void *address, struct CUctx_st *context,
     CUresult *result)
 {
-	return (take_checked(0, address, 1, context, result));
+	return (take_checked(0, address, TAKE_HOST, context, result));
 }
 
 cuda_allocation *
@@ -266,7 +375,7 @@ cuda_registry_take(CUdeviceptr device_ptr)
 
 	pthread_mutex_lock(&cuda_registry_lock);
 	for (link = &registry.allocations; *link != NULL; link = &(*link)->next)
-		if ((*link)->device_ptr == device_ptr) {
+		if (!(*link)->registered && (*link)->device_ptr == device_ptr) {
 			entry = *link;
 			*link = entry->next;
 			entry->next = NULL;
@@ -276,4 +385,49 @@ cuda_registry_take(CUdeviceptr device_ptr)
 		}
 	pthread_mutex_unlock(&cuda_registry_lock);
 	return (entry);
+}
+
+/* ---- what the registry tells about a pointer ------------------------------ */
+
+static void
+describe_fill(const cuda_allocation *entry, int by_host_address,
+    cuda_pointer_info *info)
+{
+	info->context = entry->context;
+	info->ordinal = cuda_registry_ordinal(entry->context->device);
+	info->host = entry->host;
+	info->by_host_address = by_host_address;
+	info->bytes = entry->bytes;
+	info->device_base = entry->registered ? 0 : entry->device_ptr;
+	info->host_base = (uint64_t)(uintptr_t)entry->host_address;
+	info->base = by_host_address ? info->host_base : entry->device_ptr;
+	/* Registered memory is not mapped for the device: it has no access. */
+	info->device_mapped = !entry->registered;
+	info->access = entry->registered ? CU_MEM_ACCESS_FLAGS_PROT_NONE :
+	    cuda_vmm_access_get(entry);
+}
+
+int
+cuda_registry_describe(uint64_t address, cuda_pointer_info *info)
+{
+	const cuda_allocation *entry;
+	int found = 0;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	for (entry = registry.allocations; entry != NULL && !found;
+	    entry = entry->next)
+		if (!entry->registered && address >= entry->device_ptr &&
+		    address - entry->device_ptr < entry->bytes) {
+			describe_fill(entry, 0, info);
+			found = 1;
+		}
+	for (entry = registry.allocations; entry != NULL && !found;
+	    entry = entry->next)
+		if (entry->host && address >= (uintptr_t)entry->host_address &&
+		    address - (uintptr_t)entry->host_address < entry->bytes) {
+			describe_fill(entry, 1, info);
+			found = 1;
+		}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (found);
 }

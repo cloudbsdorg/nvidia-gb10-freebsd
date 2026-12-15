@@ -1663,7 +1663,7 @@ Man page: `nvcc(1)`. Test: `sh tests/cuda_native_nvcc_test.sh` (a recording fixt
 
 ## libcuda (native CUDA Driver API)
 
-`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 51 device, context, memory, module, launch, error, entry-point and native-query calls.
+`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 89 device, context, stream, event, memory, virtual memory, pointer, module, kernel attribute, launch, error, entry-point and native-query calls.
 The default `nvrm` provider is the real GPU: it loads `libnvrm.so.1` when it is first used, discovers the devices through the resource manager and answers the device queries, the contexts, the allocations, the copies and the fills with what the resource manager says.
 The copies are made by the CPU, through the mapping of the memory: there is no copy engine and no work is submitted to the GPU.
 `CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
@@ -1674,6 +1674,7 @@ The C/C++ header is `lib/cuda-native/sdk/include/cuda.h`; manuals are `libcuda(3
 Status: kernels run on the real GPU through the compute interface of libnvrm (`nvrm_compute_*`, the resource manager's channel and the QMD); a libnvrm without that interface makes a launch answer `CUDA_ERROR_NOT_SUPPORTED` with the reason, and the fake provider runs nothing.
 `cuCtxSynchronize` returns when the thread has a context: a launch of this library is synchronous, so there is nothing queued to wait for.
 `tests/libcuda/cuda_launch_probe.c` (`cuda_launch_probe(1)`, `--json`, `--jsonl`, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-native-launch`: it compiles a saxpy kernel (1M floats) and a shared-memory kernel with `bar.sync` using the staged `nvptx-compile`, loads and launches them through `libcuda.so.1` and checks every element; `tests/libcuda/build-cuda-stage.sh STAGEDIR COMPILER` builds libcuda and the probes and adds them and the compiler to a stage with their hashes.
+`tests/libcuda/cuda_stream_vmm_probe.c` (`cuda_stream_vmm_probe(1)`, one JSON line per step, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-stream-event-vmm`: it runs the same saxpy kernel on two streams ordered by an event (a dependent launch reads the output of the first stream, `cuEventElapsedTime` must be above zero), then through a mapped virtual memory range (`cuMemAddressReserve`, `cuMemCreate`, `cuMemMap`, `cuMemSetAccess`), checks every element, and unmaps, releases and frees; `build-cuda-stage.sh` stages it with the other files.
 Modules are PTX text or a cuda-native cubin (`nvptxas(5)`; a cubin for the chip brings the code the PTX compiler made at build time, so the helper is not asked at load): `cuModuleLoadData`, `cuModuleGetFunction`, `cuModuleGetGlobal` and `cuLaunchKernel` scan the PTX for the kernels, the layout of their `.param` lists and the module globals.
 The code of the GPU comes from a helper program, the PTX compiler of our Mesa fork (PTX to NIR to NAK): `CUDA_NATIVE_PTX_COMPILER` names it, by default `/usr/local/libexec/cuda-native/nvptx-compile`; its contract is the header comment of `lib/libcuda/cuda_compiler.c`.
 The fake provider runs no code: a launch is counted and handed to a test executor.
@@ -1692,12 +1693,18 @@ surface a CUDA program calls, answered from `libcuda.so.1`. The header is
 What the driver can do, the runtime does: the device count, the device of the thread, the primary
 context of a device, the properties of a device, the versions, device memory (`cudaMalloc`, `cudaFree`,
 `cudaMemcpy` host to device, device to host and device to device, `cudaMemset`, pinned host memory),
-kernel launches, `cudaDeviceSynchronize`, and the error state of the thread. A launch loads the cubin of the
+kernel launches, streams and events (`cudaStream*`, `cudaEvent*`: the handle of the driver is the handle of the
+program, and a stream that waits for an event holds the launches, the copies and the fills queued behind it),
+`cudaDeviceSynchronize`, `cudaDeviceGetAttribute`, `cudaSetDeviceFlags`, `cudaMemGetInfo`, `cudaMemcpy2D` and
+its async form, the copy between devices through the host (`cudaMemcpyPeer`), and the error state of the thread. A launch loads the cubin of the
 fat binary for the device, else its PTX, as a `libcuda` module on first use and runs `cuLaunchKernel`; `cudaLaunchKernel` and the
 `<<<>>>` form of clang's CUDA mode take the same path. A launch failure, a timeout and an illegal address
-are sticky until `cudaDeviceReset`. What the driver cannot do yet (streams, events, kernel attributes
-and occupancy) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
-`const char *`, valid until the next failing call of the thread) names the call that is not wired.
+are sticky until `cudaDeviceReset`. The attributes of a kernel (`cudaFuncGetAttributes`,
+`cudaFuncSetAttribute`), its occupancy, the launch with attributes (`cudaLaunchKernelExC`), the
+questions about a pointer (`cudaPointerGetAttributes`) and the registration of host memory
+(`cudaHostRegister`, no page is locked) are the driver's. What the driver refuses is refused with its code
+(`cudaErrorNotSupported` for what it does not implement), and `cudaNativeLastFailureReason()` (a
+`const char *`, valid until the next failing call of the thread) names the call and the reason.
 The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
 runtime's own work.
 

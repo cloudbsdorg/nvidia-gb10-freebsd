@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd December 15, 2026
 .Dt LIBCUDA 3
 .Os
 .Sh NAME
@@ -76,6 +76,82 @@ libcuda
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
 .Ft CUresult
 .Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
+.Ft CUresult
+.Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
+.Ft CUresult
+.Fn cuStreamCreateWithPriority "CUstream *phStream" "unsigned int flags" "int priority"
+.Ft CUresult
+.Fn cuStreamDestroy "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamSynchronize "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamQuery "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamWaitEvent "CUstream hStream" "CUevent hEvent" "unsigned int flags"
+.Ft CUresult
+.Fn cuCtxGetStreamPriorityRange "int *leastPriority" "int *greatestPriority"
+.Ft CUresult
+.Fn cuEventCreate "CUevent *phEvent" "unsigned int flags"
+.Ft CUresult
+.Fn cuEventDestroy "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventRecord "CUevent hEvent" "CUstream hStream"
+.Ft CUresult
+.Fn cuEventSynchronize "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventQuery "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventElapsedTime "float *pMilliseconds" "CUevent hStart" "CUevent hEnd"
+.Ft CUresult
+.Fn cuMemGetAllocationGranularity "size_t *granularity" "const CUmemAllocationProp *prop" "CUmemAllocationGranularity_flags option"
+.Ft CUresult
+.Fn cuMemAddressReserve "CUdeviceptr *ptr" "size_t size" "size_t alignment" "CUdeviceptr addr" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemAddressFree "CUdeviceptr ptr" "size_t size"
+.Ft CUresult
+.Fn cuMemCreate "CUmemGenericAllocationHandle *handle" "size_t size" "const CUmemAllocationProp *prop" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemRelease "CUmemGenericAllocationHandle handle"
+.Ft CUresult
+.Fn cuMemMap "CUdeviceptr ptr" "size_t size" "size_t offset" "CUmemGenericAllocationHandle handle" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
+.Ft CUresult
+.Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
+.Ft CUresult
+.Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
+.Ft CUresult
+.Fn cuPointerGetAttributes "unsigned int numAttributes" "CUpointer_attribute *attributes" "void **data" "CUdeviceptr ptr"
+.Ft CUresult
+.Fn cuMemHostRegister "void *p" "size_t bytesize" "unsigned int Flags"
+.Ft CUresult
+.Fn cuMemHostUnregister "void *p"
+.Ft CUresult
+.Fn cuMemcpyHtoDAsync "CUdeviceptr dstDevice" "const void *srcHost" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyDtoHAsync "void *dstHost" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuFuncGetAttribute "int *pi" "CUfunction_attribute attrib" "CUfunction hfunc"
+.Ft CUresult
+.Fn cuFuncSetAttribute "CUfunction hfunc" "CUfunction_attribute attrib" "int value"
+.Ft CUresult
+.Fn cuLaunchKernelEx "const CUlaunchConfig *config" "CUfunction f" "void **kernelParams" "void **extra"
+.Ft CUresult
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize"
+.Ft CUresult
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
+.Ft CUresult
+.Fn cuOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "CUfunction func" "CUoccupancyB2DSize blockSizeToDynamicSMemSize" "size_t dynamicSMemSize" "int blockSizeLimit"
+.Ft CUresult
+.Fn cuOccupancyMaxPotentialBlockSizeWithFlags "int *minGridSize" "int *blockSize" "CUfunction func" "CUoccupancyB2DSize blockSizeToDynamicSMemSize" "size_t dynamicSMemSize" "int blockSizeLimit" "unsigned int flags"
 .Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
@@ -162,9 +238,53 @@ and the modules and kernel launches
 .Fn cuModuleLoadDataEx ,
 .Fn cuModuleUnload ,
 .Fn cuModuleGetFunction ,
-.Fn cuModuleGetGlobal
+.Fn cuModuleGetGlobal ,
+.Fn cuLaunchKernel ;
+the streams and events
+.Fn cuStreamCreate ,
+.Fn cuStreamCreateWithPriority ,
+.Fn cuStreamDestroy ,
+.Fn cuStreamSynchronize ,
+.Fn cuStreamQuery ,
+.Fn cuStreamWaitEvent ,
+.Fn cuCtxGetStreamPriorityRange ,
+.Fn cuEventCreate ,
+.Fn cuEventDestroy ,
+.Fn cuEventRecord ,
+.Fn cuEventSynchronize ,
+.Fn cuEventQuery ,
+.Fn cuEventElapsedTime ;
+and the virtual memory calls
+.Fn cuMemGetAllocationGranularity ,
+.Fn cuMemAddressReserve ,
+.Fn cuMemAddressFree ,
+.Fn cuMemCreate ,
+.Fn cuMemRelease ,
+.Fn cuMemMap ,
+.Fn cuMemUnmap
 and
-.Fn cuLaunchKernel .
+.Fn cuMemSetAccess ;
+and the pointer, registered memory and stream copy calls
+.Fn cuPointerGetAttribute ,
+.Fn cuPointerGetAttributes ,
+.Fn cuMemHostRegister ,
+.Fn cuMemHostUnregister ,
+.Fn cuMemcpyHtoDAsync ,
+.Fn cuMemcpyDtoHAsync ,
+.Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyAsync ,
+.Fn cuMemsetD8Async
+and
+.Fn cuMemsetD32Async ;
+and the kernel calls
+.Fn cuFuncGetAttribute ,
+.Fn cuFuncSetAttribute ,
+.Fn cuLaunchKernelEx ,
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor ,
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags ,
+.Fn cuOccupancyMaxPotentialBlockSize
+and
+.Fn cuOccupancyMaxPotentialBlockSizeWithFlags .
 Every other call of the Driver API is outside this subset: a name that this
 library does not export is not found by
 .Fn cuGetProcAddress .
@@ -463,11 +583,12 @@ the first time and closes it when it is released for the last time.
 .Pp
 .Fn cuCtxSynchronize
 waits for the work of the calling thread's context.
-A launch of this library is synchronous, so the work is complete when
-.Fn cuLaunchKernel
-returns and there is nothing to wait for; the call returns
+A launch of this library is synchronous, so the work that can be outstanding
+is what the streams hold (see
+.Sx Streams and events ) :
+the call waits for every event that is recorded and not reached, and returns
 .Dv CUDA_SUCCESS
-when the thread has a context, and
+when the thread has a context and nothing is outstanding, and
 .Dv CUDA_ERROR_INVALID_CONTEXT
 when it has none.
 .Pp
@@ -609,7 +730,16 @@ packs the parameters of
 (the buffer pointer, the buffer size and the end marker; the size may be
 larger than the parameters, as for a padded struct) into the layout of
 the kernel and runs the launch synchronously.
-The null stream is the only stream.
+The launch runs on
+.Fa hStream :
+it first waits for what is queued on that stream before it (a wait for an
+event, a record), so a stream that waits for an event that is not reached
+holds the launch until it is.
+A stream that was destroyed or never made returns
+.Dv CUDA_ERROR_INVALID_HANDLE
+and one of another context
+.Dv CUDA_ERROR_INVALID_CONTEXT ;
+the null stream is the default stream of the context.
 A zero dimension, a grid or block dimension over its limit, a block of more
 than 1024 threads, more threads than the
 .Li .maxntid
@@ -630,6 +760,296 @@ The nvrm provider hands the launch to the compute interface of libnvrm; where
 libnvrm has none, a module load returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 with that reason.
+.Ss Streams and events
+A stream is a queue of work of one context that runs in the order it was
+queued.
+The work of two streams has no order unless an event ties them: an event
+recorded on one stream with
+.Fn cuEventRecord
+and waited for by another with
+.Fn cuStreamWaitEvent .
+The null stream is the default stream of the context; it is after every
+stream of the context, and
+.Fn cuStreamDestroy
+refuses it with
+.Dv CUDA_ERROR_INVALID_HANDLE .
+.Pp
+The work of this library runs when it is submitted: a launch returns when the
+kernel is done.
+An event is therefore reached when the work queued before it on its stream is
+done and every event its stream waits for is reached; an event of a stream
+that waits for nothing is reached when it is recorded.
+.Fn cuStreamSynchronize
+and
+.Fn cuEventSynchronize
+return when the stream or the event is reached;
+.Fn cuStreamQuery
+and
+.Fn cuEventQuery
+return
+.Dv CUDA_SUCCESS
+when it is and
+.Dv CUDA_ERROR_NOT_READY
+when it is not.
+An event that was never recorded is reached at once, and a wait for it is a
+no-op.
+.Fn cuEventElapsedTime
+stores the time in milliseconds between the points two events were reached;
+it returns
+.Dv CUDA_ERROR_INVALID_HANDLE
+for an event that was never recorded or was made with
+.Dv CU_EVENT_DISABLE_TIMING ,
+and
+.Dv CUDA_ERROR_NOT_READY
+for one that is not reached.
+The nvrm provider records an event by waiting for its compute queue and then
+releasing a slot of a semaphore pool of the context through libnvrm, and the
+time is the monotonic clock at the release.
+The resource manager backend of libnvrm cannot wake a thread that waits, so
+the library reads the slot instead: when the slot holds the value of the
+record, the event is reached.
+A slot that does not hold it returns
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with a reason that says to record the event before waiting for it.
+The fake provider keeps a
+timeline of its own that a test holds and releases.
+.Pp
+The flags are
+.Dv CU_STREAM_NON_BLOCKING
+for a stream, and
+.Dv CU_EVENT_BLOCKING_SYNC
+and
+.Dv CU_EVENT_DISABLE_TIMING
+for an event; the flags of
+.Fn cuStreamWaitEvent
+must be zero.
+Another flag returns
+.Dv CUDA_ERROR_INVALID_VALUE ,
+and
+.Dv CU_EVENT_INTERPROCESS
+returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuCtxGetStreamPriorityRange
+reports the least priority 0 and the greatest priority -1; a priority outside
+the range given to
+.Fn cuStreamCreateWithPriority
+is taken into it.
+.Pp
+A handle names a stream or an event only while it lives: a destroyed handle,
+a handle that was never made and a second destroy return
+.Dv CUDA_ERROR_INVALID_HANDLE ,
+and a handle of another context returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+The streams and the events of a context are destroyed with it.
+A destroy waits for the calls that use the handle.
+.Ss Virtual memory
+The virtual memory calls separate the address of memory from the memory:
+.Fn cuMemAddressReserve
+reserves a range of addresses and
+.Fn cuMemCreate
+makes memory with no address, a physical allocation that a handle names;
+.Fn cuMemMap
+shows a part of the memory at a part of the range, and
+.Fn cuMemSetAccess
+says what the device may do there.
+A program grows a pool by mapping more memory after the end of the range it
+already uses, with no copy and with the addresses it handed out unchanged.
+The calls need a current context, as the other memory calls do, and
+.Fn cuMemRelease
+needs none: a handle belongs to the process, and a thread of any context may
+release it.
+Every size, address and offset is a whole number of the granularity that
+.Fn cuMemGetAllocationGranularity
+reports (two mebibytes, for both options, on the fake provider and on the
+nvrm provider).
+The properties of an allocation are the ones the calls accept: the type
+.Dv CU_MEM_ALLOCATION_TYPE_PINNED ,
+the location
+.Dv CU_MEM_LOCATION_TYPE_DEVICE
+of the device of the current context (another device is
+.Dv CUDA_ERROR_NOT_SUPPORTED
+and a device that does not exist is
+.Dv CUDA_ERROR_INVALID_DEVICE ) ,
+the handle type
+.Dv CU_MEM_HANDLE_TYPE_NONE
+and no compression, remote direct memory access or usage flag.
+Memory is not shared with another process: any other handle type, a location
+of the host and the flags above return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the reason.
+Every flags argument of the calls must be zero.
+.Pp
+.Fn cuMemAddressReserve
+takes the address that the provider chooses: the address asked for is a hint
+and is not followed.
+The alignment is zero or a power of two, and the range is aligned to the
+granularity at least.
+.Fn cuMemAddressFree
+needs the address and the size of the reservation as they were made, and no
+memory mapped in the range.
+.Fn cuMemMap
+refuses a range that is not inside one reservation of the current context
+and a range that holds part of a mapping
+.Pq Dv CUDA_ERROR_ALREADY_MAPPED ,
+and an offset and size that run past the end of the memory.
+The same memory may be mapped in more than one range.
+.Fn cuMemUnmap
+and
+.Fn cuMemSetAccess
+take the mappings whole: the range is one mapping or several that follow each
+other, as
+.Fn cuMemMap
+made them.
+A range with no mapping is
+.Dv CUDA_ERROR_NOT_MAPPED ;
+a range that starts or ends inside a mapping, or has a hole, is
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Pp
+A mapping is memory of the context like any other, with its own address:
+.Fn cuMemcpyHtoD ,
+.Fn cuMemcpyDtoH ,
+.Fn cuMemcpyDtoD ,
+.Fn cuMemsetD8
+and
+.Fn cuMemsetD32
+reach it by that address.
+A new mapping gives the device no access: a call that reads it needs the
+access
+.Dv CU_MEM_ACCESS_FLAGS_PROT_READ
+and a call that writes it needs
+.Dv CU_MEM_ACCESS_FLAGS_PROT_READWRITE ,
+or the call returns
+.Dv CUDA_ERROR_INVALID_VALUE
+and the reason names
+.Fn cuMemSetAccess .
+The access of a descriptor list is the one of its last descriptor, for the
+device of the current context; another device is
+.Dv CUDA_ERROR_NOT_SUPPORTED
+(there is no peer access).
+.Fn cuMemFree
+refuses the address of a mapping: only
+.Fn cuMemUnmap
+ends it.
+.Pp
+A physical allocation is freed when its handle is released and its last
+mapping is gone, so
+.Fn cuMemRelease
+leaves the mappings of the memory as they are, and the handle cannot be
+named again.
+The ranges and the memory of a context that are left when it is destroyed go
+with it.
+The nvrm provider reserves the range in the address space of its client,
+makes video memory with a page size of two mebibytes, and fills the page
+tables of the GPU when the access is set: read only for a read access and
+whole for a read and write access.
+The fake provider keeps ranges of synthetic addresses of its own.
+.Ss Pointers, registered memory and calls on a stream
+.Fn cuPointerGetAttribute
+and
+.Fn cuPointerGetAttributes
+tell what the library knows of an address: the context that owns the
+memory, whether it is device or host memory, the two addresses of host
+memory, the device, the range and the mapping it belongs to and the access
+of a mapping.
+They need no current context.
+An address that no allocation of the library holds returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+The attributes that have nothing behind them here (the peer-to-peer tokens,
+the memory pool, the sharing of a handle and the memory block) return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the reason, and a number that is no attribute returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuPointerGetAttributes
+answers every attribute it can and returns the first failure.
+.Pp
+.Fn cuMemHostRegister
+makes memory the program holds known to the library as host memory, and
+.Fn cuMemHostUnregister
+ends it with the address of the registration.
+The copies of this library are made by the CPU, so nothing is page-locked
+or mapped for the device: a registered range has no device address, the
+flags
+.Dv CU_MEMHOSTREGISTER_PORTABLE
+and
+.Dv CU_MEMHOSTREGISTER_READ_ONLY
+are taken, and
+.Dv CU_MEMHOSTREGISTER_DEVICEMAP
+and
+.Dv CU_MEMHOSTREGISTER_IOMEMORY
+return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+A range that meets one already registered or made by
+.Fn cuMemHostAlloc
+is
+.Dv CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED ;
+an address that is not the one of a registration is
+.Dv CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED .
+.Fn cuMemFreeHost
+refuses registered memory.
+.Pp
+.Fn cuMemcpyHtoDAsync ,
+.Fn cuMemcpyDtoHAsync ,
+.Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyAsync ,
+.Fn cuMemsetD8Async
+and
+.Fn cuMemsetD32Async
+wait for the work queued on the stream, as a launch does, and then make the
+copy or the fill of the call without a stream: nothing is pending when they
+return.
+A stream that was destroyed is
+.Dv CUDA_ERROR_INVALID_HANDLE
+and one of another context is
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemcpyAsync
+takes the direction from the addresses.
+.Ss Kernel attributes, occupancy and the launch with attributes
+.Fn cuFuncGetAttribute
+reports the maximum threads of a block (the device, the
+.Li .maxntid
+and
+.Li .reqntid
+of the kernel and its registers), the static shared memory, the local memory
+and the registers of the compiled code (zero with no code, as on the fake
+provider), the PTX version of the module, the architecture of the device as
+major * 10 + minor, the dynamic shared memory and the carveout set by
+.Fn cuFuncSetAttribute .
+The constant memory is not reported and is zero.
+The cluster attributes return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuFuncSetAttribute
+sets the dynamic shared memory (within the opt-in limit of the device, less
+the static shared memory) and the carveout (-1 or 0 to 100); the launch
+checks the opt-in limit of the device as before.
+.Pp
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor
+and its
+.Dq WithFlags
+form count the blocks one multiprocessor holds: the least of what its
+threads, blocks, registers and shared memory allow, from a table by compute
+capability (7.5, 8.0, 8.6, 8.7, 8.9, 9.0, 10.0, 12.0 and 12.1; another is
+.Dv CUDA_ERROR_NOT_SUPPORTED ) .
+A block the kernel does not allow holds no block.
+.Fn cuOccupancyMaxPotentialBlockSize
+and its
+.Dq WithFlags
+form find the block size with the most resident threads, a warp at a time
+from the largest the kernel and the limit allow, and the grid that fills the
+device.
+.Pp
+.Fn cuLaunchKernelEx
+launches like
+.Fn cuLaunchKernel
+after it checks the attributes.
+Advice that changes nothing a program sees is taken and ignored (priority,
+access policy window, synchronization policy, memory synchronization domain,
+cluster scheduling, programmatic stream serialization, shared memory
+carveout, and a cooperative or cluster attribute that asks for nothing);
+a cooperative launch, a cluster other than 1, 1, 1, an event the launch
+signals and a kernel node return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the name, and a number that is no attribute returns
+.Dv CUDA_ERROR_INVALID_VALUE .
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and

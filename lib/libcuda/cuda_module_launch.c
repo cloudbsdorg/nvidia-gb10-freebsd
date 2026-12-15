@@ -15,11 +15,9 @@
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "cuda_kernel_internal.h"
 #include "cuda_module_internal.h"
-
-/* What the device attributes fall back to when the provider names none. */
-#define DEFAULT_MAX_THREADS 1024
-#define DEFAULT_MAX_SHARED (48 * 1024)
+#include "cuda_sync_internal.h"
 
 /* The configuration of a launch: the grid, the block and the dynamic
  * shared memory. */
@@ -39,8 +37,8 @@ typedef struct cuda_launch_config {
 #define GRID_AXES 3
 #define LAUNCH_AXES (GRID_AXES + 3)
 
-static int
-device_limit(const struct CUctx_st *context, CUdevice_attribute attribute,
+int
+cuda_device_limit(const struct CUctx_st *context, CUdevice_attribute attribute,
     int fallback)
 {
 	int value = 0;
@@ -119,8 +117,8 @@ config_dimensions(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 			return (result);
 	}
 	threads = (uint64_t)c->block[0] * c->block[1] * c->block[2];
-	device = (uint64_t)device_limit(context,
-	    CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK, DEFAULT_MAX_THREADS);
+	device = (uint64_t)cuda_device_limit(context,
+	    CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK, CUDA_DEFAULT_MAX_THREADS);
 	if (threads > device)
 		return (cuda_module_refuse(CUDA_ERROR_INVALID_VALUE,
 		    "the block has more threads than the device allows a "
@@ -140,9 +138,9 @@ config_check(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 	if (result != CUDA_SUCCESS)
 		return (result);
 	shared = (uint64_t)entry->static_shared + c->shared;
-	limit = device_limit(context,
+	limit = cuda_device_limit(context,
 	    CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN,
-	    DEFAULT_MAX_SHARED);
+	    CUDA_DEFAULT_MAX_SHARED);
 	if (shared > (uint64_t)limit) {
 		snprintf(text, sizeof(text), "the block needs %llu bytes of "
 		    "shared memory (static %u, dynamic %u); the device allows "
@@ -234,6 +232,7 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 	};
 	struct CUctx_st *context;
 	struct CUfunc_st *func;
+	struct CUstream_st *held = NULL;
 	launch_job job;
 	CUresult result = cuda_registry_result();
 
@@ -244,10 +243,12 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	if (f == NULL)
 		return (CUDA_ERROR_INVALID_HANDLE);
-	if (hStream != NULL)
-		return (cuda_module_refuse(CUDA_ERROR_NOT_SUPPORTED, "streams are "
-		    "not implemented: a launch is synchronous, pass the null "
-		    "stream"));
+	/* A launch runs when it is submitted, so the work queued on its
+	 * stream before it (a wait for an event, a record) is reached first;
+	 * the null stream is the default stream. */
+	result = cuda_stream_run_begin(hStream, context, &held);
+	if (result != CUDA_SUCCESS)
+		return (result);
 	memset(&job, 0, sizeof(job));
 	pthread_mutex_lock(&cuda_module_lock);
 	func = cuda_module_function_find_locked(f);
@@ -258,7 +259,8 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 		result = launch_prepare(context, func, &cfg, kernelParams,
 		    extra, &job);
 	pthread_mutex_unlock(&cuda_module_lock);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	return (launch_run(&job));
+	if (result == CUDA_SUCCESS)
+		result = launch_run(&job);
+	cuda_stream_release(held);
+	return (result);
 }

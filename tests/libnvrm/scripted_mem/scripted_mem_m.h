@@ -69,9 +69,12 @@ va_usable_hi(void)
 /* The address the RM places a VA at: the first free address of the range,
  * aligned as the RM aligns a VA (the big page). */
 static int
-va_place(int fd, uint64_t bytes, uint64_t lo, uint64_t hi, uint64_t *out)
+va_place(int fd, uint64_t bytes, uint64_t lo, uint64_t hi, uint64_t hint,
+    uint64_t *out)
 {
-	const uint64_t align = 65536;	/* the big page */
+	/* The big page, or the alignment the caller hinted when it is larger:
+	 * the RM raises a hint to its own policy and never lowers it. */
+	const uint64_t align = hint > 65536 ? hint : 65536;
 	uint64_t a;
 	int i;
 
@@ -127,7 +130,9 @@ place_va(int fd, NV_MEMORY_ALLOCATION_PARAMS *a)
 		if (a->rangeHi < hi)
 			hi = a->rangeHi;
 	}
-	if (!va_place(fd, a->size, lo, hi, &at))
+	if (!va_place(fd, a->size, lo, hi,
+	    (a->flags & NVOS32_ALLOC_FLAGS_ALIGNMENT_HINT) != 0 ?
+	    a->alignment : 0, &at))
 		return (NV_ERR_INSUFFICIENT_RESOURCES);
 	a->offset = at;
 	return (NV_OK);

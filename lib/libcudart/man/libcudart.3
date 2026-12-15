@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 27, 2026
+.Dd December 15, 2026
 .Dt LIBCUDART 3
 .Os
 .Sh NAME
@@ -63,13 +63,51 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaEventElapsedTime "float *ms" "cudaEvent_t start" "cudaEvent_t end"
 .Ft cudaError_t
+.Fn cudaDeviceGetAttribute "int *value" "enum cudaDeviceAttr attr" "int device"
+.Ft cudaError_t
+.Fn cudaSetDeviceFlags "unsigned int flags"
+.Ft cudaError_t
+.Fn cudaGetDeviceFlags "unsigned int *flags"
+.Ft cudaError_t
+.Fn cudaDeviceGetStreamPriorityRange "int *leastPriority" "int *greatestPriority"
+.Ft cudaError_t
+.Fn cudaDeviceCanAccessPeer "int *canAccessPeer" "int device" "int peerDevice"
+.Ft cudaError_t
+.Fn cudaDeviceEnablePeerAccess "int peerDevice" "unsigned int flags"
+.Ft cudaError_t
+.Fn cudaDeviceDisablePeerAccess "int peerDevice"
+.Ft cudaError_t
+.Fn cudaMemGetInfo "size_t *free" "size_t *total"
+.Ft cudaError_t
+.Fn cudaMemcpy2D "void *dst" "size_t dpitch" "const void *src" "size_t spitch" "size_t width" "size_t height" "cudaMemcpyKind kind"
+.Ft cudaError_t
+.Fn cudaMemcpy2DAsync "void *dst" "size_t dpitch" "const void *src" "size_t spitch" "size_t width" "size_t height" "cudaMemcpyKind kind" "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaMemcpyPeer "void *dst" "int dstDevice" "const void *src" "int srcDevice" "size_t count"
+.Ft cudaError_t
+.Fn cudaMemcpyPeerAsync "void *dst" "int dstDevice" "const void *src" "int srcDevice" "size_t count" "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaHostRegister "void *ptr" "size_t size" "unsigned int flags"
+.Ft cudaError_t
+.Fn cudaHostUnregister "void *ptr"
+.Ft cudaError_t
+.Fn cudaStreamCreateWithPriority "cudaStream_t *stream" "unsigned int flags" "int priority"
+.Ft cudaError_t
+.Fn cudaStreamWaitEvent "cudaStream_t stream" "cudaEvent_t event" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaLaunchKernel "const void *func" "dim3 gridDim" "dim3 blockDim" "void **args" "size_t sharedMem" "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaPointerGetAttributes "struct cudaPointerAttributes *attributes" "const void *ptr"
+.Ft cudaError_t
+.Fn cudaLaunchKernelExC "const cudaLaunchConfig_t *config" "const void *func" "void **args"
 .Ft cudaError_t
 .Fn cudaFuncGetAttributes "struct cudaFuncAttributes *attr" "const void *func"
 .Ft cudaError_t
 .Fn cudaFuncSetAttribute "const void *func" "enum cudaFuncAttribute attr" "int value"
 .Ft cudaError_t
 .Fn cudaOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "const void *func" "int blockSize" "size_t dynamicSMemSize"
+.Ft cudaError_t
+.Fn cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "const void *func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize"
 .Ft cudaError_t
@@ -202,15 +240,171 @@ A property the driver does not report stays at zero.
 The structure is this SDK's: a program built against another SDK must not
 exchange one with a program built against this one.
 .Ss Streams and events
-The default stream is the stream of handle zero, and it is the only stream
-a caller may name: the runtime holds no stream of its own, so any other
-handle is
-.Dv cudaErrorInvalidResourceHandle .
-The runtime holds no event at all, so every event handle is
-.Dv cudaErrorInvalidResourceHandle .
-Creating a stream or an event is refused with
-.Dv cudaErrorNotSupported ,
-because the driver cannot create one yet.
+A stream and an event of the runtime are the stream and the event of the
+driver: the handle the driver makes is the handle the program holds, so the
+checks of the driver are the checks of the runtime.
+.Fn cudaStreamCreate ,
+.Fn cudaStreamCreateWithFlags
+and
+.Fn cudaStreamCreateWithPriority
+call
+.Fn cuStreamCreateWithPriority ;
+.Fn cudaStreamDestroy ,
+.Fn cudaStreamSynchronize ,
+.Fn cudaStreamQuery
+and
+.Fn cudaStreamWaitEvent
+call the driver call of the same meaning;
+.Fn cudaEventCreate ,
+.Fn cudaEventCreateWithFlags ,
+.Fn cudaEventDestroy ,
+.Fn cudaEventRecord ,
+.Fn cudaEventSynchronize ,
+.Fn cudaEventQuery
+and
+.Fn cudaEventElapsedTime
+call the event calls of the driver.
+The default stream is the stream of handle zero.
+.Pp
+A stream that was destroyed, a handle that was never made, a handle of the
+default stream given to
+.Fn cudaStreamDestroy ,
+and a handle of another device's context are
+.Dv cudaErrorInvalidResourceHandle ;
+the reason says which.
+A flag the runtime does not know, or a null output pointer (but for the priority range), is
+.Dv cudaErrorInvalidValue
+and is refused before the driver is asked.
+.Fn cudaStreamQuery ,
+.Fn cudaEventQuery
+and
+.Fn cudaEventElapsedTime
+return
+.Dv cudaErrorNotReady
+for work that is not done: that is an answer, and it is not the error of the
+thread, so
+.Fn cudaGetLastError
+does not report it.
+An event that was never recorded is reached at once; the time between events
+needs both recorded and made with timing.
+.Fn cudaDeviceSynchronize
+calls
+.Fn cuCtxSynchronize :
+it waits for every stream of the device.
+.Fn cudaDeviceGetStreamPriorityRange
+reports the range of the driver: the least priority is 0 and the greatest is
+-1, because a lower number is a higher priority; either output pointer may be
+null.
+.Fn cudaStreamCreateWithPriority
+refuses a priority outside the range with
+.Dv cudaErrorInvalidValue ;
+a wait flag other than
+.Dv cudaEventWaitDefault
+is refused the same way.
+.Ss Beside the streams
+.Fn cudaDeviceGetAttribute
+answers the attributes of the reference that the driver answers (the thread
+limits, the shared memory of a block and its opt-in size, the warp size, the
+multiprocessor count, the compute capability, the PCI identity, the
+cooperative launch and the virtual memory management support) and the limits
+of the axes of a block and of a grid.
+An attribute that is no number of the reference is
+.Dv cudaErrorInvalidValue ;
+a number the runtime does not report is
+.Dv cudaErrorNotSupported
+and the reason names it.
+.Fn cudaSetDeviceFlags
+records the flags of the thread's device and
+.Fn cudaGetDeviceFlags
+reads them back; the schedule is the library's own, so the flags change
+nothing else.
+More than one schedule is
+.Dv cudaErrorInvalidValue .
+.Fn cudaMemGetInfo
+calls
+.Fn cuMemGetInfo .
+.Pp
+.Fn cudaMemcpy2D
+and
+.Fn cudaMemcpy2DAsync
+copy
+.Fa height
+rows of
+.Fa width
+bytes a pitch apart: rows that follow each other are one copy, any other
+region is one copy of the one-dimensional kind per row.
+A width over a pitch is
+.Dv cudaErrorInvalidPitchValue ,
+and a region that does not fit an address space is
+.Dv cudaErrorInvalidValue .
+.Pp
+The memory of a device is addressed by the contexts of that device only.
+.Fn cudaMemcpyPeer
+and
+.Fn cudaMemcpyPeerAsync
+therefore copy through the host, a chunk at a time, with the context of the
+source and then the context of the destination current; the thread's device
+is the one it was.
+No device addresses the memory of another:
+.Fn cudaDeviceCanAccessPeer
+answers 0,
+.Fn cudaDeviceEnablePeerAccess
+is
+.Dv cudaErrorPeerAccessUnsupported
+and
+.Fn cudaDeviceDisablePeerAccess
+is
+.Dv cudaErrorPeerAccessNotEnabled ,
+the reasons naming
+.Fn cudaMemcpyPeer
+as the way to move memory;
+a device is not its own peer
+.Pq Dv cudaErrorInvalidDevice .
+.Pp
+.Fn cudaHostRegister
+and
+.Fn cudaHostUnregister
+call
+.Fn cuMemHostRegister
+and
+.Fn cuMemHostUnregister :
+the driver keeps the list of the ranges, and nothing is page-locked or
+mapped, because the copies of the library are made by the CPU.
+.Dv cudaHostRegisterMapped
+and
+.Dv cudaHostRegisterIoMemory
+are
+.Dv cudaErrorNotSupported ;
+a range that meets a registered one is
+.Dv cudaErrorHostMemoryAlreadyRegistered
+and an address that is not a registration is
+.Dv cudaErrorHostMemoryNotRegistered .
+.Pp
+.Fn cudaPointerGetAttributes
+asks the driver what the pointer is: device or host memory of the library,
+the device, and the two addresses (a device address has no host address, and
+registered memory has no device address).
+A pointer the driver does not know is
+.Dv cudaMemoryTypeUnregistered
+with the device
+.Dv cudaInvalidDeviceId
+and no addresses, and a success.
+.Pp
+.Fn cudaFuncGetAttributes
+and
+.Fn cudaFuncSetAttribute
+call
+.Fn cuFuncGetAttribute
+and
+.Fn cuFuncSetAttribute ,
+and the occupancy calls call the occupancy calls of the driver (the
+maximum potential block size has no limit and no function of the block size
+in the C entry point).
+.Fn cudaLaunchKernelExC
+passes its configuration and its attributes, which have the layout of the
+driver's, to
+.Fn cuLaunchKernelEx ;
+the driver says which attributes it takes and which it refuses.
 .Ss Memory
 The runtime forwards each memory call to the driver call of the same
 meaning.
@@ -256,7 +450,11 @@ the runtime, is
 A kind that names the host, for an address inside device memory, is
 .Dv cudaErrorInvalidMemcpyDirection .
 A kind that is not a kind is
-.Dv cudaErrorInvalidValue .
+.Dv cudaErrorInvalidValue ,
+for the two-dimensional copies too, whatever the size of the region.
+A copy between devices is refused with
+.Dv cudaErrorInvalidValue
+when its range leaves the allocation that holds its start.
 The driver checks every address and every range itself: a range that leaves
 its allocation, or a free of an address that is not an allocation, is
 .Dv cudaErrorInvalidValue ,
@@ -265,30 +463,35 @@ and an allocation the device cannot hold is
 A copy between two host addresses, by kind or by default, is the runtime's
 own work and needs no driver.
 .Pp
-The driver runs a copy to its end before it returns, and the runtime holds
-no stream but the default one.
+The driver runs a copy to its end before it returns.
 .Fn cudaMemcpyAsync
 and
 .Fn cudaMemsetAsync
-therefore refuse every stream but the default with
+therefore wait for the work queued before them on their stream
+.Pq Fn cuStreamSynchronize ,
+which refuses a stream that is none with
 .Dv cudaErrorInvalidResourceHandle ,
-and on the default stream they are their synchronous twins.
+and then make their synchronous twin.
+A copy between two host addresses on the default stream needs no driver.
+.Fn cudaMemcpy2DAsync
+and
+.Fn cudaMemcpyPeerAsync
+do the same: they return when the copy is made, after the wait.
+The driver has no queued copy, so no copy is ever pending on a stream.
 .Fn cudaDeviceSynchronize
-has no work to wait for; it makes the device current and reports a sticky
+waits for the streams of the device, makes it current and reports a sticky
 error, if there is one.
 .Ss What the driver cannot do yet
 A call that needs a driver entry point the driver does not have reports
 .Dv cudaErrorNotSupported
 and names the driver call that is missing.
-Streams, events, the attributes of a kernel and occupancy are in that
-state.
+A driver that lacks one of the calls above refuses the library.
 It never reports a success it did not achieve.
 The reason is readable with
 .Fn cudaNativeLastFailureReason ,
 and it names the driver call, for example
-.Dq cuStreamCreate
-for
-.Fn cudaStreamCreate .
+.Dq cuMemHostRegister
+for a driver that has none.
 When the driver is the one that refuses, the reason carries the driver's
 own reason after the runtime's.
 An argument the runtime can reject on its own is rejected before the
@@ -453,8 +656,6 @@ The driver runs the launch to its end before it returns.
 The launch refuses, before it asks the driver:
 a null kernel pointer
 .Pq Dv cudaErrorInvalidValue ,
-a stream that is not the default
-.Pq Dv cudaErrorInvalidResourceHandle ,
 a grid or block axis that is zero or over its limit, a block with more
 threads than the device allows, and dynamic shared memory larger than any
 device holds

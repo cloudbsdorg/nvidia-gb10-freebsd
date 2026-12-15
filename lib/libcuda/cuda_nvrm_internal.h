@@ -18,6 +18,7 @@
 #include "cuda_internal.h"
 #include "cuda_nvrm.h"
 #include "cuda_nvrm_compute.h"
+#include "cuda_nvrm_sem.h"
 
 /* The library the provider talks to. */
 #define NVRM_LIBRARY "libnvrm.so.1"
@@ -40,6 +41,9 @@ typedef struct nvrm_context {
 	 * once (queue_lock). */
 	pthread_mutex_t queue_lock;
 	nvrm_compute *compute;
+	/* The semaphore pool of the context, made by the first event: one
+	 * slot for each event (queue_lock). */
+	nvrm_sem_pool *sem_pool;
 } nvrm_context;
 
 /* One allocation: the RM's memory object and the address the GPU knows it
@@ -49,6 +53,9 @@ typedef struct nvrm_object {
 	nvrm_mem *memory;
 	uint64_t va;
 	size_t bytes;
+	/* The count of the context that holds the bytes (the virtual memory
+	 * calls give it back), or null. */
+	size_t *in_use;
 } nvrm_object;
 
 /* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is
@@ -60,6 +67,9 @@ extern struct cuda_nvrm_device_state cuda_nvrm_state;
 
 /* The library the provider loads. */
 const char *cuda_nvrm_library_name(void);
+/* Load libnvrm for one interface and bind its calls (cuda_nvrm_calls.c). */
+int cuda_nvrm_load_interface(int *ready, int (*bind)(void *handle),
+    void (*clear)(void), const char *missing);
 /* The calls are ready: either the library was loaded or the test bound
  * them.  0 when ready. */
 int cuda_nvrm_ready(void);
@@ -68,6 +78,12 @@ CUresult cuda_nvrm_result(int rc, const char *message);
 /* Close the compute queue of a context, if it opened one
  * (cuda_nvrm_launch.c). */
 CUresult cuda_nvrm_compute_close(nvrm_context *model);
+/* Wait for the compute queue of a context to be idle; a context with no
+ * queue has nothing to wait for (cuda_nvrm_launch.c). */
+CUresult cuda_nvrm_compute_wait_idle(nvrm_context *model);
+/* Destroy the semaphore pool of a context, if it made one
+ * (cuda_nvrm_sync.c). */
+void cuda_nvrm_sync_context_close(nvrm_context *model);
 /* The device information of one GPU, or null. */
 const nvrm_device_info *cuda_nvrm_device_info(unsigned index);
 /* Destroy a context: its compute queue, then its RM client. */

@@ -924,7 +924,137 @@ sys.exit(0 if ok else 1)' "$W/lp-json.out" "$W/lp-jsonl.out"
 		skip "launch probe with the real nvptx-compile: LIBCUDA_TEST_PTX_COMPILER is not set to an executable; the probe's compile step is proved with stand-in compilers only"
 	fi
 fi
-# build-cuda-stage.sh: the four native CUDA files of a test-boot stage and their hashes
+# The stream and virtual memory probe of the next test boot (row cuda-stream-event-vmm): saxpy on two streams ordered by
+# an event, then through a mapped virtual memory range.  The fake backend runs no kernel, so here the probe runs with
+# --launch-only: every call is proved, the check of the data is not run and says so (not-run), and the run with the check
+# on is proved to FAIL on the fake backend, so a launch that wrote nothing can never pass.
+SVP=$T/cuda_stream_vmm_probe
+cc $CFLAGS -pthread -I"$SDK" -I"$T" -o "$W/bin/cuda_stream_vmm_probe" \
+    "$SVP.c" "$T/cuda_stream_vmm_report.c" "$T/cuda_stream_vmm_steps.c" -L"$O/lib" -lcuda -lthr -lm \
+    >"$W/build-svp.log" 2>&1
+rc=$?
+expect_rc "the stream and virtual memory probe of the test boot builds" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-svp.log"
+if [ "$rc" -eq 0 ]; then
+	# a stand-in compiler: it keeps the PTX it is given (the file SVP_PTX_OUT names) and answers NVPTXIMG 1
+	cat >"$W/svp-compiler.sh" <<'EOF'
+#!/bin/sh
+cat > "${SVP_PTX_OUT:-/dev/null}"
+printf 'NVPTXIMG 1\nentry stub 0 0 0 0\n'
+EOF
+	chmod 755 "$W/svp-compiler.sh"
+	svp_run() {	# svp_run NAME WANT_RC ARGS...: run the probe, keep its output in $W/svp-NAME.out
+		_svp_name=$1; _svp_want=$2; shift 2
+		env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$O/lib" SVP_PTX_OUT="$W/svp-$_svp_name.ptx" "$W/bin/cuda_stream_vmm_probe" "$@" >"$W/svp-$_svp_name.out" 2>&1
+		_svp_rc=$?
+		expect_rc "stream and vmm probe: $_svp_name exits $_svp_want" "$_svp_rc" "$_svp_want"
+	}
+	svp_has() {	# svp_has NAME KERNEL STEP STATUS: the record is there
+		if grep -q "\"kernel\":\"$2\",\"step\":\"$3\",\"status\":\"$4\"" "$W/svp-$1.out"; then
+			ok "stream and vmm probe: $2 $3 is $4"
+		else
+			bad "stream and vmm probe: $2 $3 is not $4"; sed -n '1,12p' "$W/svp-$1.out"
+		fi
+	}
+	svp_run fake 0 --compiler "$W/svp-compiler.sh" --launch-only
+	for _svp_s in streams:cuStreamCreate_a streams:cuStreamCreate_b streams:cuEventCreate_start streams:cuEventCreate_done streams:cuEventCreate_end streams:launch_a streams:launch_b streams:record_done \
+	    streams:wait streams:launch_dependent streams:cuEventSynchronize streams:elapsed streams:cuStreamSynchronize_a streams:cuStreamSynchronize_b \
+	    vmm:reserve vmm:create vmm:map vmm:access vmm:launch vmm:synchronize vmm:unmap vmm:release vmm:free; do
+		svp_has fake "${_svp_s%%:*}" "${_svp_s#*:}" pass
+	done
+	for _svp_s in streams:verify_a streams:verify_b streams:verify_dependent vmm:verify; do
+		svp_has fake "${_svp_s%%:*}" "${_svp_s#*:}" not-run
+	done
+	if grep -q '"step":"verify[a-z_]*","status":"pass"' "$W/svp-fake.out"; then
+		bad "stream and vmm probe: a backend that runs no kernel never passes the check of the data"
+	else
+		ok "stream and vmm probe: a backend that runs no kernel never passes the check of the data"
+	fi
+	python3 -I "$SRC/tests/libnvrm/schema_validate.py" "$T/schema/cuda-stream-vmm-probe-1.schema.json" "$W/svp-fake.out" >"$W/svp-fake.val" 2>&1
+	expect_rc "stream and vmm probe: every line follows the schema" "$?" 0
+	# the summary says what the records say: no failed step, exactly the four checks of the data not run, every
+	# other step passed, the count of each status equals the records of that status; the version is a string and three integers
+	python3 -I -c 'import json,sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+steps, last = rows[:-1], rows[-1]
+v = last["version"]
+got = {s: sum(1 for r in steps if r["status"] == s) for s in ("pass", "fail", "not-run")}
+notrun = sorted((r["kernel"], r["step"]) for r in steps if r["status"] == "not-run")
+want_notrun = [("streams", "verify_a"), ("streams", "verify_b"), ("streams", "verify_dependent"), ("vmm", "verify")]
+ok = (last.get("summary") is True and last["tool"] == "cuda-stream-vmm-probe" and got["fail"] == 0 and notrun == want_notrun
+      and (last["passed"], last["failed"], last["not_run"]) == (got["pass"], got["fail"], got["not-run"])
+      and got["pass"] > 0 and v["string"] == "%d.%d.%d" % (v["major"], v["minor"], v["patch"]))
+sys.exit(0 if ok else 1)' "$W/svp-fake.out"
+	expect_rc "stream and vmm probe: no step failed, exactly the four checks of the data were not run, the summary counts what the records say, and the version is a string and three integers" "$?" 0
+	svp_has fake cleanup release pass
+	printf '{"schema_version":1,"kernel":"k","step":"s","status":"maybe","detail":"d"}\n' >"$W/svp-badrecord.json"
+	python3 -I "$SRC/tests/libnvrm/schema_validate.py" "$T/schema/cuda-stream-vmm-probe-1.schema.json" "$W/svp-badrecord.json" >"$W/svp-badrecord.val" 2>&1
+	rc=$?
+	if [ "$rc" -ne 0 ] && grep -q 'maybe' "$W/svp-badrecord.val"; then ok "stream and vmm probe: the schema refuses a status it does not define, and the refusal names it"; else bad "stream and vmm probe: the schema refuses a status it does not define"; cat "$W/svp-badrecord.val"; fi
+	# the check of the data is real: without --launch-only the fake backend (it writes nothing) FAILs every output
+	svp_n=4096	# the number of elements of the runs that check the data (a multiple of 256, small: they run on the host)
+	svp_run nocheck 1 --compiler "$W/svp-compiler.sh" --count "$svp_n"
+	svp_has nocheck streams verify_a fail
+	svp_has nocheck streams verify_b fail
+	svp_has nocheck streams verify_dependent fail
+	svp_has nocheck vmm verify fail
+	[ "$(grep -c "\"detail\":\"$svp_n of $svp_n elements wrong" "$W/svp-nocheck.out")" = 4 ] && ok "stream and vmm probe: a launch that wrote nothing is $svp_n of $svp_n elements wrong in all four outputs" || bad "stream and vmm probe: the failed checks do not all count the elements"
+	svp_has nocheck cleanup release pass
+	grep -q '"kernel":"cleanup","step":"[^"]*","status":"fail"' "$W/svp-nocheck.out" && bad "stream and vmm probe: the cleanup after a failed check releases everything" || ok "stream and vmm probe: the cleanup after a failed check releases everything"
+	# every error path: a wrong command line is 2, a device that is not there and a compiler that is not there are 1
+	svp_run help 0 --help
+	svp_run badarg 2 --no-such-option
+	svp_run badcount 2 --count 100
+	grep -q "bad argument '--count' with the value '100'" "$W/svp-badcount.out" && ok "stream and vmm probe: a rejected value is reported under the name of its option, with the value" || bad "stream and vmm probe: the rejected count is not named: $(head -1 "$W/svp-badcount.out")"
+	svp_run novalue 2 --sm
+	grep -q "bad argument '--sm' without a value" "$W/svp-novalue.out" && ok "stream and vmm probe: an option without its value says so" || bad "stream and vmm probe: the missing value is not named: $(head -1 "$W/svp-novalue.out")"
+	svp_run lowsm 2 --sm 5
+	svp_run device 1 --compiler "$W/svp-compiler.sh" --launch-only --device 63	# the highest ordinal the probe takes: the fake has no such device
+	svp_has device driver cuDeviceGet fail
+	# with a fake GPU that runs saxpy (the library sources and the probe in one program) the checks of the data are
+	# reached in both directions: right data passes every check, one wrong element fails every check and is counted
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" -I"$NVRM_INC" -I"$T" \
+	    "$T/cuda_stream_vmm_executor_test.c" "$T/cuda_stream_vmm_report.c" "$T/cuda_stream_vmm_steps.c" \
+	    $LIBCUDA_SRCS -lthr -lm -o "$W/bin/svp_executor_test" >"$W/build-svp-exec.log" 2>&1
+	rc=$?
+	expect_rc "stream and vmm probe: the probe with a fake GPU that runs saxpy builds" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-svp-exec.log"
+	if [ "$rc" -eq 0 ]; then
+		svpx_run() {	# svpx_run NAME MODE WANT_RC ARGS...
+			_svpx_name=$1; _svpx_mode=$2; _svpx_want=$3; shift 3
+			env CUDA_NATIVE_BACKEND=fake SVP_EXECUTOR_MODE="$_svpx_mode" "$W/bin/svp_executor_test" "$@" >"$W/svp-$_svpx_name.out" 2>&1
+			expect_rc "stream and vmm probe: $_svpx_name (executor mode $_svpx_mode) exits $_svpx_want" "$?" "$_svpx_want"
+		}
+		svpx_run exec saxpy 0 --compiler "$W/svp-compiler.sh" --count "$svp_n"
+		for _svp_s in streams:verify_a streams:verify_b streams:verify_dependent vmm:verify; do
+			svp_has exec "${_svp_s%%:*}" "${_svp_s#*:}" pass
+		done
+		grep -q '"summary":true.*"failed":0,"not_run":0}' "$W/svp-exec.out" && ok "stream and vmm probe: with right data nothing failed and nothing was not run" || bad "stream and vmm probe: the summary of the run with right data: $(tail -1 "$W/svp-exec.out")"
+		# the target line of the PTX follows --sm (the default and 80), and a module that is not PTX is a failed load
+		svpx_run target target 0
+		svpx_run badptx badptx 1 --count "$svp_n"
+		svp_has badptx module cuModuleLoadData fail
+		svp_has badptx cleanup release pass
+		grep -q '"kernel":"streams"\|"kernel":"vmm"' "$W/svp-badptx.out" && bad "stream and vmm probe: after a failed load no part runs" || ok "stream and vmm probe: after a failed load no part runs"
+		svpx_run corrupt corrupt 1 --compiler "$W/svp-compiler.sh" --count "$svp_n"
+		for _svp_s in streams:verify_a streams:verify_b streams:verify_dependent vmm:verify; do
+			svp_has corrupt "${_svp_s%%:*}" "${_svp_s#*:}" fail
+		done
+		[ "$(grep -c "\"detail\":\"1 of $svp_n elements wrong, the first at 7: got -12345, want" "$W/svp-corrupt.out")" = 4 ] && ok "stream and vmm probe: one wrong element is found, counted and named in all four outputs" || bad "stream and vmm probe: the wrong element is not reported in all four outputs"
+	fi
+	# the fake provider never starts the compiler, so a compiler that is not there is a failed step only on the real
+	# provider; here the same run passes, which is proved so that the claim is not made twice
+	svp_run nocompiler 0 --compiler "$W/no-such-compiler" --launch-only
+	svp_has nocompiler module cuModuleLoadData pass
+	svp_run sm80 0 --compiler "$W/svp-compiler.sh" --sm 80 --launch-only
+	if [ -n "${LIBCUDA_TEST_PTX_COMPILER:-}" ] && [ -x "$LIBCUDA_TEST_PTX_COMPILER" ]; then
+		svp_run real 0 --compiler "$LIBCUDA_TEST_PTX_COMPILER" --launch-only
+		svp_has real module cuModuleLoadData pass
+	else
+		skip "stream and vmm probe with the real nvptx-compile: LIBCUDA_TEST_PTX_COMPILER is not set to an executable; the probe is proved with a stand-in compiler only"
+	fi
+fi
+# build-cuda-stage.sh: the five native CUDA files of a test-boot stage and their hashes
 BCS="$T/build-cuda-stage.sh"
 mkdir -p "$W/bcs/stage"
 printf 'SHA256 (nvrm-info) = 0000000000000000000000000000000000000000000000000000000000000000\n' >"$W/bcs/stage/SHA256.txt"
@@ -955,31 +1085,34 @@ else
 	bad "build-cuda-stage.sh: a failed run changed the stage"
 fi
 $BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/ok.out" 2>&1
-expect_rc "build-cuda-stage.sh builds libcuda and the probes and stages the four files" "$?" 0
-for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile; do
+expect_rc "build-cuda-stage.sh builds libcuda and the probes and stages the five files" "$?" 0
+for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
 	if [ -f "$W/bcs/stage/$_f" ] && grep -q "^SHA256 ($_f) = $(sha256 -q "$W/bcs/stage/$_f")\$" "$W/bcs/stage/SHA256.txt"; then
 		ok "build-cuda-stage.sh: $_f is staged and its hash is in the list"
 	else
 		bad "build-cuda-stage.sh: $_f is not staged with its hash"; cat "$W/bcs/ok.out"
 	fi
 done
-[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 5 ] && ok "build-cuda-stage.sh: the list holds the line it had and one line per CUDA file" || bad "build-cuda-stage.sh: the list holds $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines, not 5"
-[ "$(stat -f %Lp "$W/bcs/stage/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/libcuda.so.1")" = 444 ] && ok "build-cuda-stage.sh: the modes are 0555, 0555 and 0444" || bad "build-cuda-stage.sh: the modes of the staged files are wrong"
+[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: the list holds the line it had and one line per CUDA file" || bad "build-cuda-stage.sh: the list holds $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines, not 6"
+[ "$(stat -f %Lp "$W/bcs/stage/nvptx-compile")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_launch_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/cuda_stream_vmm_probe")" = 555 ] && [ "$(stat -f %Lp "$W/bcs/stage/libcuda.so.1")" = 444 ] && ok "build-cuda-stage.sh: the modes are 0555, 0555, 0555 and 0444" || bad "build-cuda-stage.sh: the modes of the staged files are wrong"
 $BCS "$W/bcs/stage" "$W/bcs/compiler" "$W/bcs/obj" >"$W/bcs/again.out" 2>&1
 expect_rc "build-cuda-stage.sh run again succeeds" "$?" 0
-[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 5 ] && ok "build-cuda-stage.sh: a second run leaves one line per file, not two" || bad "build-cuda-stage.sh: the second run left $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines"
+[ "$(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt")" = 6 ] && ok "build-cuda-stage.sh: a second run leaves one line per file, not two" || bad "build-cuda-stage.sh: the second run left $(grep -c '^SHA256 (' "$W/bcs/stage/SHA256.txt") lines"
 # the staged probe is the probe of the suite: it runs from the stage on the fake devices, with the staged library
 (cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_launch_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run.out" 2>&1
 grep -q '^FAIL saxpy compile: ' "$W/bcs/run.out" && ok "build-cuda-stage.sh: the staged probe runs from the stage and reports a compiler that is not there" || bad "build-cuda-stage.sh: the staged probe run: $(head -3 "$W/bcs/run.out")"
-man=$T/cuda_launch_probe.1
-mandoc -T lint -W warning "$man" >"$W/mandoc.log" 2>&1
-rc=$?
-if [ "$rc" -eq 0 ] && [ ! -s "$W/mandoc.log" ]; then
-	ok "mandoc -T lint -W warning is silent: $(basename "$man")"
-else
-	bad "mandoc is not silent: $(basename "$man")"
-	cat "$W/mandoc.log"
-fi
+(cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_stream_vmm_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run-svp.out" 2>&1
+grep -q '"summary":true.*"failed":0' "$W/bcs/run-svp.out" && ok "build-cuda-stage.sh: the staged stream and vmm probe runs from the stage with the staged library and fails no step" || bad "build-cuda-stage.sh: the staged stream and vmm probe run: $(head -3 "$W/bcs/run-svp.out")"
+for man in "$T/cuda_launch_probe.1" "$T/cuda_stream_vmm_probe.1"; do
+	mandoc -T lint -W warning "$man" >"$W/mandoc.log" 2>&1
+	rc=$?
+	if [ "$rc" -eq 0 ] && [ ! -s "$W/mandoc.log" ]; then
+		ok "mandoc -T lint -W warning is silent: $(basename "$man")"
+	else
+		bad "mandoc is not silent: $(basename "$man")"
+		cat "$W/mandoc.log"
+	fi
+done
 run_case "API core, errors and every proc export" env CUDA_NATIVE_BACKEND=fake "$API" core
 run_case "the native queries do not initialize the provider" env \
     CUDA_NATIVE_BACKEND=fake "$API" native-queries
@@ -3323,6 +3456,120 @@ expect_rc "cubin_test compiles with the library sources" "$rc" 0
 if [ "$rc" -eq 0 ]; then
 	run_case "a cuda-native cubin as a module image: refusals, the code of the cubin, the compile of its PTX" \
 	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/cubin_test"
+fi
+# Streams and events: the contract and every error path of each call on the
+# fake backend, the order and the time of the work on its timeline, and the
+# nvrm backend against a scripted semaphore and compute interface.  The
+# library sources are compiled into each program, so the tests reach the
+# timeline of the fake backend and the sync ops of the nvrm provider.
+for _st in stream_test stream_order_test stream_nvrm_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_st.c" $LIBCUDA_SRCS -lthr \
+	    -o "$W/bin/$_st" >"$W/build-$_st.log" 2>&1
+	rc=$?
+	expect_rc "$_st compiles with the library sources" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_st.log"
+done
+if [ -x "$W/bin/stream_test" ]; then
+	run_case "streams and events before cuInit" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/stream_test" preinit
+	run_case "streams and events: every call and every error path" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/stream_test" main
+fi
+if [ -x "$W/bin/stream_order_test" ]; then
+	run_case "streams and events: order, time, launch, contexts, teardown, threads" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_order_test"
+fi
+if [ -x "$W/bin/stream_nvrm_test" ]; then
+	run_case "streams and events on the nvrm backend against scripted semaphores" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
+fi
+# Virtual memory management: the contract of each call and every error path
+# of it on the fake backend, and the backend of the nvrm provider against a
+# scripted libnvrm.  The library sources are compiled into each program, so
+# the tests reach the counts of the calls and the backend of the provider.
+for _vt in vmm_test vmm_nvrm_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
+	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
+	rc=$?
+	expect_rc "$_vt compiles with the library sources" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_vt.log"
+done
+if [ -x "$W/bin/vmm_test" ]; then
+	run_case "virtual memory calls before cuInit" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/vmm_test" preinit
+	run_case "virtual memory calls: every call and every error path" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/vmm_test" main
+fi
+if [ -x "$W/bin/vmm_nvrm_test" ]; then
+	run_case "virtual memory backend of the nvrm provider against a scripted libnvrm" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/vmm_nvrm_test"
+fi
+# The tests can fail: a library that gives a mapping access nobody set, and
+# one that ignores the offset of a mapping, are both caught.
+vmm_mutant() {	# vmm_mutant NAME FILE SED-EXPR
+	_md=$W/vmm-mutant.$1
+	mkdir -p "$_md"
+	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/ || return
+	cp "$_md/$2" "$_md/$2.orig"
+	sed -i '' "$3" "$_md/$2"
+	if cmp -s "$_md/$2" "$_md/$2.orig"; then
+		bad "vmm mutant $1: the source edit did not apply"
+		return
+	fi
+	cc -std=gnu11 -w -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" \
+	    -I"$_md" -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/vmm_test.c" \
+	    "$_md"/*.c -lthr -o "$_md/vmm_test" >"$_md/build.log" 2>&1
+	if [ "$?" -ne 0 ]; then
+		bad "vmm mutant $1: does not compile (not an assertion oracle)"
+		return
+	fi
+	env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$_md/vmm_test" main >"$_md/run.log" 2>&1
+	if [ "$?" -ne 0 ] && grep -q '^FAIL ' "$_md/run.log"; then
+		ok "vmm mutant killed by assertions: $1"
+	else
+		bad "vmm mutant SURVIVED or did not fail by assertion: $1"
+	fi
+}
+vmm_mutant access-unchecked cuda_vmm.c \
+    's/return ((access \& CUDA_VMM_ACCESS_WRITE) != 0);/return (1);/'
+vmm_mutant offset-ignored cuda_mem_copy.c \
+    's/offset += allocation->object_offset;//'
+vmm_mutant unmap-keeps-memory cuda_vmm.c \
+    's/cuda_vmm_physical_unref(mapping->physical);//'
+# Pointers, registered host memory and the copies and fills on a stream: the
+# contract of each call and every error path of it on the fake backend.  The
+# library sources are compiled into the program, so it holds and releases the
+# timeline of the fake backend to show that a copy waits for its stream.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/ptr_test.c" $LIBCUDA_SRCS -lthr \
+    -o "$W/bin/ptr_test" >"$W/build-ptr_test.log" 2>&1
+rc=$?
+expect_rc "ptr_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-ptr_test.log"
+if [ -x "$W/bin/ptr_test" ]; then
+	run_case "pointer attributes, registered memory and async copies before cuInit" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/ptr_test" preinit
+	run_case "pointer attributes, registered memory and async copies: every call and every error path" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/ptr_test" main
+fi
+# The attributes of a kernel, its occupancy and the launch with attributes:
+# the contract of each call and every error path of it on the fake backend
+# (a GB206 of compute capability 12.0).
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/kernel_test.c" $LIBCUDA_SRCS -lthr \
+    -o "$W/bin/kernel_test" >"$W/build-kernel_test.log" 2>&1
+rc=$?
+expect_rc "kernel_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-kernel_test.log"
+if [ -x "$W/bin/kernel_test" ]; then
+	run_case "kernel attributes, occupancy and the launch with attributes before cuInit" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" preinit
+	run_case "kernel attributes, occupancy and the launch with attributes: every call and every error path" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" main
 fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches

@@ -29,6 +29,7 @@ enum cudaError {
 	cudaErrorInvalidDevice = 101,
 	cudaErrorInvalidKernelImage = 200,
 	cudaErrorNoKernelImageForDevice = 209,
+	cudaErrorPeerAccessUnsupported = 217,
 	cudaErrorInvalidPtx = 218,
 	cudaErrorJitCompilerNotFound = 221,
 	cudaErrorSymbolNotFound = 500,
@@ -37,6 +38,10 @@ enum cudaError {
 	cudaErrorIllegalAddress = 700,
 	cudaErrorLaunchOutOfResources = 701,
 	cudaErrorLaunchTimeout = 702,
+	cudaErrorPeerAccessAlreadyEnabled = 704,
+	cudaErrorPeerAccessNotEnabled = 705,
+	cudaErrorHostMemoryAlreadyRegistered = 712,
+	cudaErrorHostMemoryNotRegistered = 713,
 	cudaErrorLaunchFailure = 719,
 	cudaErrorNotSupported = 801,
 	cudaErrorUnknown = 999
@@ -67,6 +72,60 @@ enum cudaEventFlags {
 	cudaEventDisableTiming = 2
 };
 typedef enum cudaEventFlags cudaEventFlags;
+
+/* The wait flags of cudaStreamWaitEvent. */
+enum cudaEventWaitFlags {
+	cudaEventWaitDefault = 0
+};
+typedef enum cudaEventWaitFlags cudaEventWaitFlags;
+
+/* The flags of cudaSetDeviceFlags: how a thread waits for the device. */
+enum cudaDeviceFlags {
+	cudaDeviceScheduleAuto = 0x00,
+	cudaDeviceScheduleSpin = 0x01,
+	cudaDeviceScheduleYield = 0x02,
+	cudaDeviceScheduleBlockingSync = 0x04,
+	cudaDeviceMapHost = 0x08,
+	cudaDeviceLmemResizeToMax = 0x10
+};
+typedef enum cudaDeviceFlags cudaDeviceFlags;
+
+/* The flags of cudaHostRegister. */
+enum cudaHostRegisterFlags {
+	cudaHostRegisterDefault = 0x00,
+	cudaHostRegisterPortable = 0x01,
+	cudaHostRegisterMapped = 0x02,
+	cudaHostRegisterIoMemory = 0x04,
+	cudaHostRegisterReadOnly = 0x08
+};
+typedef enum cudaHostRegisterFlags cudaHostRegisterFlags;
+
+/* The attributes of a device cudaDeviceGetAttribute answers.  The values
+ * are the ones the public CUDA Runtime API reference documents; an attribute
+ * of the reference that is not listed here is asked of the runtime as its
+ * number, and the runtime says that it does not report it. */
+enum cudaDeviceAttr {
+	cudaDevAttrMaxThreadsPerBlock = 1,
+	cudaDevAttrMaxBlockDimX = 2,
+	cudaDevAttrMaxBlockDimY = 3,
+	cudaDevAttrMaxBlockDimZ = 4,
+	cudaDevAttrMaxGridDimX = 5,
+	cudaDevAttrMaxGridDimY = 6,
+	cudaDevAttrMaxGridDimZ = 7,
+	cudaDevAttrMaxSharedMemoryPerBlock = 8,
+	cudaDevAttrWarpSize = 10,
+	cudaDevAttrMultiProcessorCount = 16,
+	cudaDevAttrIntegrated = 18,
+	cudaDevAttrPciBusId = 33,
+	cudaDevAttrPciDeviceId = 34,
+	cudaDevAttrPciDomainId = 50,
+	cudaDevAttrComputeCapabilityMajor = 75,
+	cudaDevAttrComputeCapabilityMinor = 76,
+	cudaDevAttrCooperativeLaunch = 95,
+	cudaDevAttrMaxSharedMemoryPerBlockOptin = 97,
+	cudaDevAttrVirtualMemoryManagementSupported = 102
+};
+typedef enum cudaDeviceAttr cudaDeviceAttr;
 
 /* The attributes of a kernel the runtime reports. */
 enum cudaFuncAttribute {
@@ -127,6 +186,78 @@ struct cudaFuncAttributes {
 	int maxDynamicSharedSizeBytes;
 	int preferredSharedMemoryCarveout;
 };
+
+/* What a pointer is: memory the library made on the device or on the host
+ * (cudaMemoryTypeHost), memory it does not know, and managed memory (which
+ * this runtime does not make). */
+enum cudaMemoryType {
+	cudaMemoryTypeUnregistered = 0,
+	cudaMemoryTypeHost = 1,
+	cudaMemoryTypeDevice = 2,
+	cudaMemoryTypeManaged = 3
+};
+typedef enum cudaMemoryType cudaMemoryType;
+
+/* The device ordinal of memory that belongs to no device. */
+#define cudaInvalidDeviceId (-2)
+
+/* What cudaPointerGetAttributes tells of a pointer. */
+struct cudaPointerAttributes {
+	enum cudaMemoryType type;
+	int device;
+	void *devicePointer;
+	void *hostPointer;
+};
+
+/* The attributes of a launch (cudaLaunchKernelExC): the numbers of the
+ * ones of the Driver API, which the runtime passes on. */
+enum cudaLaunchAttributeID {
+	cudaLaunchAttributeIgnore = 0,
+	cudaLaunchAttributeAccessPolicyWindow = 1,
+	cudaLaunchAttributeCooperative = 2,
+	cudaLaunchAttributeSynchronizationPolicy = 3,
+	cudaLaunchAttributeClusterDimension = 4,
+	cudaLaunchAttributeClusterSchedulingPolicyPreference = 5,
+	cudaLaunchAttributeProgrammaticStreamSerialization = 6,
+	cudaLaunchAttributeProgrammaticEvent = 7,
+	cudaLaunchAttributePriority = 8,
+	cudaLaunchAttributeMemSyncDomainMap = 9,
+	cudaLaunchAttributeMemSyncDomain = 10,
+	cudaLaunchAttributePreferredClusterDimension = 11,
+	cudaLaunchAttributeLaunchCompletionEvent = 12,
+	cudaLaunchAttributeDeviceUpdatableKernelNode = 13,
+	cudaLaunchAttributePreferredSharedMemoryCarveout = 14
+};
+typedef enum cudaLaunchAttributeID cudaLaunchAttributeID;
+
+/* The value of an attribute: the members this SDK names, in the 64 bytes
+ * the reference gives the union. */
+union cudaLaunchAttributeValue {
+	char pad[64];
+	struct {
+		void *base_ptr;
+		size_t num_bytes;
+		float hitRatio;
+		int hitProp;
+		int missProp;
+	} accessPolicyWindow;
+	int cooperative;
+	int priority;
+	struct {
+		unsigned int x;
+		unsigned int y;
+		unsigned int z;
+	} clusterDim;
+	int programmaticStreamSerializationAllowed;
+};
+typedef union cudaLaunchAttributeValue cudaLaunchAttributeValue;
+
+struct cudaLaunchAttribute {
+	cudaLaunchAttributeID id;
+	char pad[8 - sizeof(cudaLaunchAttributeID)];
+	cudaLaunchAttributeValue val;
+};
+typedef struct cudaLaunchAttribute cudaLaunchAttribute;
 
 /* Opaque handles. */
 typedef struct CUstream_st *cudaStream_t;

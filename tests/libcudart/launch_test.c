@@ -492,10 +492,151 @@ threads_mode(int argc, char **argv)
 	return (t_done("threads"));
 }
 
+/* The attributes of a kernel, its occupancy and the launch with attributes,
+ * through the registration the compiler's code makes.  The fake device is a
+ * GB206: compute capability 12.0, 36 multiprocessors, 1536 resident threads
+ * and 24 resident blocks of each. */
+#define SM_THREADS	1536
+#define SM_COUNT	36
+#define SHARED_OPTIN	(99 * 1024)
+#define PTX_VERSION_TEST	80
+#define BINARY_VERSION_GB206	120
+/* The kernel without arguments, by its host stub. */
+#define NOARGS_STUB ((void *)(uintptr_t)0x2000)
+
+static void
+kernel_attributes(void)
+{
+	struct cudaFuncAttributes attributes;
+	void *noargs = NOARGS_STUB;
+
+	/* What the kernel says about itself. */
+	CHECK_EQ(cudaFuncGetAttributes(&attributes, noargs), cudaSuccess);
+	CHECK_EQ(attributes.maxThreadsPerBlock, 1024);
+	CHECK_EQ(attributes.sharedSizeBytes, 0);
+	CHECK_EQ(attributes.numRegs, 0);
+	CHECK_EQ(attributes.ptxVersion, PTX_VERSION_TEST);
+	CHECK_EQ(attributes.binaryVersion, BINARY_VERSION_GB206);
+	CHECK_EQ(attributes.maxDynamicSharedSizeBytes, 0);
+	CHECK_EQ(attributes.preferredSharedMemoryCarveout, -1);
+	CHECK_STR(attributes.name, "noargs");
+	CHECK_EQ(cudaFuncGetAttributes(&attributes, (void *)(uintptr_t)0x1000),
+	    cudaSuccess);
+	CHECK_STR(attributes.name, "vadd");
+	/* What the caller sets. */
+	CHECK_EQ(cudaFuncSetAttribute(noargs,
+	    cudaFuncAttributeMaxDynamicSharedMemorySize, 4096), cudaSuccess);
+	CHECK_EQ(cudaFuncSetAttribute(noargs,
+	    cudaFuncAttributePreferredSharedMemoryCarveout, 50), cudaSuccess);
+	CHECK_EQ(cudaFuncGetAttributes(&attributes, noargs), cudaSuccess);
+	CHECK_EQ(attributes.maxDynamicSharedSizeBytes, 4096);
+	CHECK_EQ(attributes.preferredSharedMemoryCarveout, 50);
+	CHECK_EQ(cudaFuncSetAttribute(noargs,
+	    cudaFuncAttributeMaxDynamicSharedMemorySize, SHARED_OPTIN + 1),
+	    cudaErrorInvalidValue);
+	REASON_HAS("shared memory");
+	CHECK_EQ(cudaFuncSetAttribute(noargs,
+	    cudaFuncAttributePreferredSharedMemoryCarveout, 101),
+	    cudaErrorInvalidValue);
+	CHECK_EQ(cudaFuncSetAttribute(noargs, (enum cudaFuncAttribute)77, 1),
+	    cudaErrorInvalidValue);
+}
+
+static void
+kernel_occupancy(void)
+{
+	void *noargs = NOARGS_STUB;
+	int blocks = -1, grid = -1, block = -1;
+
+	/* The occupancy: the threads of the multiprocessor decide. */
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, noargs,
+	    128, 0), cudaSuccess);
+	CHECK_EQ(blocks, SM_THREADS / 128);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(&blocks,
+	    noargs, 128, 0, 1), cudaSuccess);
+	CHECK_EQ(blocks, SM_THREADS / 128);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(&blocks,
+	    noargs, 128, 0, 2), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, noargs,
+	    0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, noargs,
+	    128, SHARED_OPTIN + 1), cudaSuccess);
+	CHECK_EQ(blocks, 0);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSize(&grid, &block, noargs, 0),
+	    cudaSuccess);
+	CHECK_EQ(block, 768);
+	CHECK_EQ(grid, 2 * SM_COUNT);
+}
+
+static void
+kernel_launch_ex(void)
+{
+	cudaLaunchAttribute list[2];
+	cudaLaunchConfig_t config;
+	void *noargs = NOARGS_STUB;
+	unsigned before;
+
+	/* The launch with attributes. */
+	memset(&config, 0, sizeof(config));
+	config.gridDim = dim3_of(3, 2, 1);
+	config.blockDim = dim3_of(8, 4, 2);
+	config.dynamicSmemBytes = 128;
+	config.attrs = list;
+	config.numAttrs = 2;
+	memset(list, 0, sizeof(list));
+	list[0].id = cudaLaunchAttributePriority;
+	list[0].val.priority = -1;
+	list[1].id = cudaLaunchAttributeClusterDimension;
+	list[1].val.clusterDim.x = 1;
+	list[1].val.clusterDim.y = 1;
+	list[1].val.clusterDim.z = 1;
+	before = atomic_load(&seen.calls);
+	CHECK_EQ(cudaLaunchKernelExC(&config, noargs, NULL), cudaSuccess);
+	CHECK_EQ(atomic_load(&seen.calls), before + 1);
+	CHECK_EQ(seen.grid[0], 3);
+	CHECK_EQ(seen.block[2], 2);
+	CHECK_EQ(seen.shared, 128);
+	CHECK_STR(seen.entry, "noargs");
+	list[1].val.clusterDim.x = 2;
+	CHECK_EQ(cudaLaunchKernelExC(&config, noargs, NULL), cudaErrorNotSupported);
+	REASON_HAS("cluster");
+	CHECK_EQ(atomic_load(&seen.calls), before + 1);
+	config.numAttrs = 3;
+	config.attrs = NULL;
+	CHECK_EQ(cudaLaunchKernelExC(&config, noargs, NULL), cudaErrorInvalidValue);
+	config.attrs = list;
+	config.numAttrs = 0;
+	config.gridDim = dim3_of(0, 1, 1);
+	CHECK_EQ(cudaLaunchKernelExC(&config, noargs, NULL),
+	    cudaErrorInvalidConfiguration);
+	config.gridDim = dim3_of(1, 1, 1);
+	config.stream = (cudaStream_t)(uintptr_t)0x10;
+	CHECK_EQ(cudaLaunchKernelExC(&config, noargs, NULL),
+	    cudaErrorInvalidResourceHandle);
+}
+
+static int
+kernel_mode(int argc, char **argv)
+{
+	void **handle;
+
+	(void)argc;
+	(void)argv;
+	cuda_fake_set_executor(executor, NULL);
+	handle = register_vadd("_Z4vaddPKfS0_Pfi", "vadd");
+	CHECK(handle != NULL);
+	kernel_attributes();
+	kernel_occupancy();
+	kernel_launch_ex();
+	__cudaUnregisterFatBinary(handle);
+	cuda_fake_set_executor(NULL, NULL);
+	return (t_done("kernel"));
+}
+
 static int
 usage(void)
 {
-	fprintf(stderr, "usage: launch_test vecadd|nonsticky|sticky|threads\n");
+	fprintf(stderr, "usage: launch_test vecadd|nonsticky|sticky|threads|kernel\n");
 	return (2);
 }
 
@@ -512,5 +653,7 @@ main(int argc, char **argv)
 		return (sticky_mode(argc, argv));
 	if (strcmp(argv[1], "threads") == 0)
 		return (threads_mode(argc, argv));
+	if (strcmp(argv[1], "kernel") == 0)
+		return (kernel_mode(argc, argv));
 	return (usage());
 }

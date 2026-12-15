@@ -10,10 +10,11 @@
  * a copy kind agrees with the pointers it was given.  The driver still checks
  * every address and every range itself.
  *
- * A copy between two host addresses is made by the runtime itself.  Streams
- * are not implemented: the driver runs a launch and a copy to its end before
- * it returns, so the asynchronous calls refuse every stream but the default
- * one and then behave as their synchronous twins.
+ * A copy between two host addresses is made by the runtime itself.  The
+ * driver runs a launch and a copy to its end before it returns, so an
+ * asynchronous call is its synchronous twin once the work queued before it on
+ * its stream is done: the call waits for the stream (cuStreamSynchronize),
+ * which also refuses a stream that was destroyed or never made, and then makes the copy.
  */
 #include <pthread.h>
 #include <stddef.h>
@@ -94,6 +95,27 @@ allocation_holds(const void *pointer)
 		}
 	pthread_mutex_unlock(&allocation_lock);
 	return (found);
+}
+
+/* The bytes from an address to the end of the device allocation of the
+ * runtime that holds it; 0 when no allocation holds it.  Time:
+ * O(allocations); Space: O(1). */
+size_t
+cudart_allocation_span(const void *pointer)
+{
+	uintptr_t address = (uintptr_t)pointer;
+	size_t i, span = 0;
+
+	pthread_mutex_lock(&allocation_lock);
+	for (i = 0; i < allocation_count; i++)
+		if (address >= allocations[i].base &&
+		    address - allocations[i].base < allocations[i].size) {
+			span = allocations[i].size -
+			    (size_t)(address - allocations[i].base);
+			break;
+		}
+	pthread_mutex_unlock(&allocation_lock);
+	return (span);
 }
 
 void
@@ -335,23 +357,51 @@ cudaMemcpy(void *dst, const void *src, size_t count, cudaMemcpyKind kind)
 	return (copy_run(dst, src, count, kind));
 }
 
+/* The work queued before a call on its stream is done: a stream that was
+ * destroyed or never made is refused, the null stream is the default stream,
+ * and a stream that waits for an event waits for it. */
+cudaError_t
+cudart_stream_order(cudaStream_t stream)
+{
+	cudaError_t status;
+	CUresult result;
+
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	status = cudart_context_ensure(NULL);
+	if (status != cudaSuccess)
+		return (status);
+	result = cuStreamSynchronize(stream);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not order the call after its stream"));
+	return (cudaSuccess);
+}
+
 cudaError_t
 cudaMemcpyAsync(void *dst, const void *src, size_t count, cudaMemcpyKind kind,
     cudaStream_t stream)
 {
+	cudaError_t status;
+
 	if (dst == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the destination pointer is null"));
 	if (src == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the source pointer is null"));
-	if (stream != NULL)
-		return (cudart_fail(cudaErrorInvalidResourceHandle,
-		    "the runtime holds no stream of its own; only the default "
-		    "stream exists"));
-	/* The driver completes a copy before it returns, so the copy on the
-	 * default stream is the synchronous copy. */
-	return (cudaMemcpy(dst, src, count, kind));
+	status = copy_kind(dst, src, &kind);
+	if (status != cudaSuccess)
+		return (status);
+	/* A copy between two host addresses on the default stream is the
+	 * runtime's own and needs no device. */
+	if (kind != cudaMemcpyHostToHost || stream != NULL) {
+		status = cudart_stream_order(stream);
+		if (status != cudaSuccess)
+			return (status);
+	}
+	return (copy_run(dst, src, count, kind));
 }
 
 cudaError_t
@@ -384,12 +434,13 @@ cudaMemset(void *dst, int value, size_t count)
 cudaError_t
 cudaMemsetAsync(void *dst, int value, size_t count, cudaStream_t stream)
 {
+	cudaError_t status;
+
 	if (dst == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the destination pointer is null"));
-	if (stream != NULL)
-		return (cudart_fail(cudaErrorInvalidResourceHandle,
-		    "the runtime holds no stream of its own; only the default "
-		    "stream exists"));
+	status = cudart_stream_order(stream);
+	if (status != cudaSuccess)
+		return (status);
 	return (cudaMemset(dst, value, count));
 }

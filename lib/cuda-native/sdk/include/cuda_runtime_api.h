@@ -45,6 +45,22 @@ extern "C" {
 extern cudaError_t cudaLaunchKernel(const void *func, dim3 gridDim,
     dim3 blockDim, void **args, size_t sharedMem, cudaStream_t stream);
 
+/*
+ * The shape and the attributes of a launch (cudaLaunchKernelExC).  The
+ * attributes are the ones of cuLaunchKernelEx, and libcudart(3) says which
+ * are taken and which are refused.
+ */
+typedef struct cudaLaunchConfig_st {
+	dim3 gridDim;
+	dim3 blockDim;
+	size_t dynamicSmemBytes;
+	cudaStream_t stream;
+	cudaLaunchAttribute *attrs;
+	unsigned int numAttrs;
+} cudaLaunchConfig_t;
+extern cudaError_t cudaLaunchKernelExC(const cudaLaunchConfig_t *config,
+    const void *func, void **args);
+
 /* ---- devices ---- */
 
 /* The number of devices the driver exposes to this process. */
@@ -62,6 +78,24 @@ extern cudaError_t cudaGetDeviceProperties(struct cudaDeviceProp *prop,
 extern cudaError_t cudaDeviceReset(void);
 /* Wait for every work of the calling thread's device. */
 extern cudaError_t cudaDeviceSynchronize(void);
+/* One attribute of a device; the attribute is a cudaDeviceAttr. */
+extern cudaError_t cudaDeviceGetAttribute(int *value,
+    enum cudaDeviceAttr attr, int device);
+/* How the calling thread's device is waited for; the flags are
+ * cudaDeviceFlags, and the schedule is the library's own, so the call
+ * records the flags and changes nothing else. */
+extern cudaError_t cudaSetDeviceFlags(unsigned int flags);
+extern cudaError_t cudaGetDeviceFlags(unsigned int *flags);
+/* The least and the greatest priority of a stream. */
+extern cudaError_t cudaDeviceGetStreamPriorityRange(int *leastPriority,
+    int *greatestPriority);
+/* Whether device can address the memory of peer, and the access of the two
+ * to each other's memory. */
+extern cudaError_t cudaDeviceCanAccessPeer(int *canAccessPeer, int device,
+    int peerDevice);
+extern cudaError_t cudaDeviceEnablePeerAccess(int peerDevice,
+    unsigned int flags);
+extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 
 /* ---- memory ---- */
 
@@ -73,6 +107,24 @@ extern cudaError_t cudaMemcpy(void *dst, const void *src,
     size_t count, cudaMemcpyKind kind);
 extern cudaError_t cudaMemcpyAsync(void *dst, const void *src,
     size_t count, cudaMemcpyKind kind, cudaStream_t stream);
+extern cudaError_t cudaMemGetInfo(size_t *free, size_t *total);
+extern cudaError_t cudaMemcpy2D(void *dst, size_t dpitch, const void *src,
+    size_t spitch, size_t width, size_t height, cudaMemcpyKind kind);
+extern cudaError_t cudaMemcpy2DAsync(void *dst, size_t dpitch,
+    const void *src, size_t spitch, size_t width, size_t height,
+    cudaMemcpyKind kind, cudaStream_t stream);
+extern cudaError_t cudaMemcpyPeer(void *dst, int dstDevice, const void *src,
+    int srcDevice, size_t count);
+extern cudaError_t cudaMemcpyPeerAsync(void *dst, int dstDevice,
+    const void *src, int srcDevice, size_t count, cudaStream_t stream);
+/* What the library knows of a pointer: the kind of memory, the device it
+ * belongs to and the two addresses it has.  A pointer that is not the
+ * library's is cudaMemoryTypeUnregistered, with no device. */
+extern cudaError_t cudaPointerGetAttributes(
+    struct cudaPointerAttributes *attributes, const void *ptr);
+extern cudaError_t cudaHostRegister(void *ptr, size_t size,
+    unsigned int flags);
+extern cudaError_t cudaHostUnregister(void *ptr);
 extern cudaError_t cudaMemset(void *dst, int value, size_t count);
 extern cudaError_t cudaMemsetAsync(void *dst, int value,
     size_t count, cudaStream_t stream);
@@ -82,6 +134,10 @@ extern cudaError_t cudaMemsetAsync(void *dst, int value,
 extern cudaError_t cudaStreamCreate(cudaStream_t *stream);
 extern cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
     unsigned int flags);
+extern cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
+    unsigned int flags, int priority);
+extern cudaError_t cudaStreamWaitEvent(cudaStream_t stream,
+    cudaEvent_t event, unsigned int flags);
 extern cudaError_t cudaStreamDestroy(cudaStream_t stream);
 extern cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 extern cudaError_t cudaStreamQuery(cudaStream_t stream);
@@ -104,6 +160,9 @@ extern cudaError_t cudaFuncSetAttribute(const void *func,
     enum cudaFuncAttribute attr, int value);
 extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(
     int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize);
+extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
+    int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize,
+    unsigned int flags);
 extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
     int *blockSize, const void *func, size_t dynamicSMemSize);
 

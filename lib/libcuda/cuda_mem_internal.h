@@ -38,6 +38,15 @@ cuda_mem_not_supported(const char *reason)
 	return (CUDA_ERROR_NOT_SUPPORTED);
 }
 
+/* The failure of a memory call whose argument does not hold: the reason is
+ * set and the result is returned. */
+static inline CUresult
+cuda_mem_refuse(CUresult result, const char *reason)
+{
+	cuda_reason_set(reason);
+	return (result);
+}
+
 /* A call that holds a reference on an allocation, or has one out of the
  * registry, is not cancelled half way: the cancellation waits until the call
  * is done, so a reference is never lost and an allocation never stranded.

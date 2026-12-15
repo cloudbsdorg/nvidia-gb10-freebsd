@@ -66,35 +66,22 @@ compute_bind_symbols(void *handle)
 	return (failed);
 }
 
+static void
+compute_clear(void)
+{
+	memset(&compute_api, 0, sizeof(compute_api));
+}
+
 /* Load the compute calls of libnvrm once; 0 when they are bound. */
 static int
 compute_load(void)
 {
-	char text[256];
-	void *handle;
-	int rc = 0;
+	int rc;
 
 	pthread_mutex_lock(&compute_lock);
-	if (compute_api_ready)
-		goto out;
-	handle = dlopen(cuda_nvrm_library_name(), RTLD_LAZY | RTLD_LOCAL);
-	if (handle == NULL) {
-		snprintf(text, sizeof(text), "could not load %s: %s",
-		    cuda_nvrm_library_name(), dlerror());
-		cuda_reason_set(text);
-		rc = -1;
-		goto out;
-	}
-	if (compute_bind_symbols(handle) != 0) {
-		memset(&compute_api, 0, sizeof(compute_api));
-		dlclose(handle);
-		cuda_reason_set("libnvrm has no compute launch interface yet "
-		    "(nvrm_compute_*): kernels cannot run on this system");
-		rc = -1;
-		goto out;
-	}
-	compute_api_ready = 1;
-out:
+	rc = cuda_nvrm_load_interface(&compute_api_ready, compute_bind_symbols,
+	    compute_clear, "libnvrm has no compute launch interface yet "
+	    "(nvrm_compute_*): kernels cannot run on this system");
 	pthread_mutex_unlock(&compute_lock);
 	return (rc);
 }
@@ -145,6 +132,21 @@ cuda_nvrm_compute_close(nvrm_context *model)
 	if (model->compute == NULL || !compute_api_ready)
 		return (CUDA_SUCCESS);
 	return (compute_result(compute_api.close(model->compute), NULL));
+}
+
+/* Wait for the compute queue of a context: until every launch queued on it
+ * is done.  A context that never opened a queue has nothing queued. */
+CUresult
+cuda_nvrm_compute_wait_idle(nvrm_context *model)
+{
+	nvrm_compute *queue;
+
+	pthread_mutex_lock(&model->queue_lock);
+	queue = model->compute;
+	pthread_mutex_unlock(&model->queue_lock);
+	if (queue == NULL || !compute_api_ready)
+		return (CUDA_SUCCESS);
+	return (compute_result(compute_api.wait(queue, UINT64_MAX), queue));
 }
 
 /* The kernels of one loaded module: one libnvrm kernel per entry of the

@@ -9,14 +9,14 @@
 #   COMPILER  the nvptx-compile program built from the Mesa fork (agent/2426-nvptx-compile or later)
 #   OBJDIR    where libcuda is built (default: a new directory under TMPDIR)
 #
-# It builds libcuda.so.1 from this checkout, builds cuda_mem_probe and cuda_launch_probe against it, copies the
-# compiler (stripped, so the staged file is small and the hash is of what runs) and adds one
-# "SHA256 (name) = <64 hex>" line for each of the four files to STAGEDIR/SHA256.txt, replacing the line of the same
-# name when it is there, so a second run leaves the list with one line per file.  make-be.sh stages the four files
+# It builds libcuda.so.1 from this checkout, builds cuda_mem_probe, cuda_launch_probe and cuda_stream_vmm_probe against it,
+# copies the compiler (stripped, so the staged file is small and the hash is of what runs) and adds one
+# "SHA256 (name) = <64 hex>" line for each of the five files to STAGEDIR/SHA256.txt, replacing the line of the same
+# name when it is there, so a second run leaves the list with one line per file.  make-be.sh stages the five files
 # (row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile; row cuda-mem needs
-# cuda_mem_probe).
+# cuda_mem_probe; row cuda-stream-event-vmm needs libcuda.so.1, cuda_stream_vmm_probe and nvptx-compile).
 #
-# Exit: 0 when the four files are staged, 2 on a usage error, 1 when something does not build or the compiler is not
+# Exit: 0 when the five files are staged, 2 on a usage error, 1 when something does not build or the compiler is not
 # a FreeBSD ELF program (the message names it).
 
 set -eu
@@ -54,6 +54,12 @@ MAKEOBJDIR=$OBJ make -C "$REPO/lib/libcuda" > "$OBJ/build-libcuda.log" 2>&1 || {
 [ -f "$OBJ/libcuda.so.1" ] || { echo "build-cuda-stage.sh: the build made no libcuda.so.1 in $OBJ" >&2; exit 1; }
 
 # the probes: the compile line of tests/libcuda_test.sh
+cc -std=gnu11 -Wall -Wextra -Werror -pthread -I"$SDK" -I"$REPO/tests/libcuda" -o "$OBJ/cuda_stream_vmm_probe" \
+    "$REPO/tests/libcuda/cuda_stream_vmm_probe.c" "$REPO/tests/libcuda/cuda_stream_vmm_report.c" \
+    "$REPO/tests/libcuda/cuda_stream_vmm_steps.c" "$OBJ/libcuda.so.1" -lthr -lm > "$OBJ/build-cuda_stream_vmm_probe.log" 2>&1 || {
+	echo "build-cuda-stage.sh: the probe cuda_stream_vmm_probe does not compile (see $OBJ/build-cuda_stream_vmm_probe.log)" >&2
+	exit 1
+}
 for _p in cuda_mem_probe cuda_launch_probe; do
 	cc -std=gnu11 -Wall -Wextra -Werror -pthread -I"$SDK" -o "$OBJ/$_p" "$REPO/tests/libcuda/$_p.c" \
 	    "$OBJ/libcuda.so.1" -lthr -lm > "$OBJ/build-$_p.log" 2>&1 || {
@@ -62,21 +68,21 @@ for _p in cuda_mem_probe cuda_launch_probe; do
 	}
 done
 
-# every file is made and checked in the object directory first: the stage is touched only when all four are ready,
+# every file is made and checked in the object directory first: the stage is touched only when all five are ready,
 # so a build, compile or strip failure leaves the stage and its list as they were.  The publication itself is one
 # atomic rename per file and the list last; a run killed in the middle of it leaves files that do not match the list,
 # which make-be.sh refuses (it checks every hash).
 strip -o "$OBJ/nvptx-compile" "$COMPILER" || { echo "build-cuda-stage.sh: strip of $COMPILER failed: the stage is unchanged" >&2; exit 1; }
-for _f in cuda_mem_probe cuda_launch_probe nvptx-compile; do chmod 0555 "$OBJ/$_f"; done
+for _f in cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do chmod 0555 "$OBJ/$_f"; done
 chmod 0444 "$OBJ/libcuda.so.1"
 _new=$(mktemp "$STAGE/SHA256.txt.XXXXXX")
 trap 'rm -f "$_new"' EXIT
-grep -v -E '^SHA256 \((libcuda\.so\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile)\) = ' "$STAGE/SHA256.txt" > "$_new" || :
-for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile; do
+grep -v -E '^SHA256 \((libcuda\.so\.1|cuda_mem_probe|cuda_launch_probe|cuda_stream_vmm_probe|nvptx-compile)\) = ' "$STAGE/SHA256.txt" > "$_new" || :
+for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
 	printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$OBJ/$_f")" >> "$_new"
 done
 # publish: each file by an atomic rename from a private temporary name in the stage, then the list
-for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile; do
+for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
 	_tmp=$(mktemp "$STAGE/.$_f.XXXXXX")
 	cp "$OBJ/$_f" "$_tmp"
 	chmod "$(stat -f %Lp "$OBJ/$_f")" "$_tmp"
@@ -85,6 +91,6 @@ done
 chmod 0644 "$_new"
 mv -f "$_new" "$STAGE/SHA256.txt"
 trap - EXIT
-for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile; do
+for _f in libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile; do
 	grep "^SHA256 ($_f) = " "$STAGE/SHA256.txt"
 done
