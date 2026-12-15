@@ -97,11 +97,17 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaLaunchKernel "const void *func" "dim3 gridDim" "dim3 blockDim" "void **args" "size_t sharedMem" "cudaStream_t stream"
 .Ft cudaError_t
+.Fn cudaPointerGetAttributes "struct cudaPointerAttributes *attributes" "const void *ptr"
+.Ft cudaError_t
+.Fn cudaLaunchKernelExC "const cudaLaunchConfig_t *config" "const void *func" "void **args"
+.Ft cudaError_t
 .Fn cudaFuncGetAttributes "struct cudaFuncAttributes *attr" "const void *func"
 .Ft cudaError_t
 .Fn cudaFuncSetAttribute "const void *func" "enum cudaFuncAttribute attr" "int value"
 .Ft cudaError_t
 .Fn cudaOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "const void *func" "int blockSize" "size_t dynamicSMemSize"
+.Ft cudaError_t
+.Fn cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "const void *func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize"
 .Ft cudaError_t
@@ -355,18 +361,50 @@ as the way to move memory;
 a device is not its own peer
 .Pq Dv cudaErrorInvalidDevice .
 .Pp
-The driver has no call that page-locks or maps memory it did not allocate:
 .Fn cudaHostRegister
-is
-.Dv cudaErrorNotSupported
-and its reason says to allocate with
-.Fn cudaMallocHost ,
 and
 .Fn cudaHostUnregister
-is
-.Dv cudaErrorHostMemoryNotRegistered ,
-because nothing is registered.
-A copy from memory that was never registered works all the same.
+call
+.Fn cuMemHostRegister
+and
+.Fn cuMemHostUnregister :
+the driver keeps the list of the ranges, and nothing is page-locked or
+mapped, because the copies of the library are made by the CPU.
+.Dv cudaHostRegisterMapped
+and
+.Dv cudaHostRegisterIoMemory
+are
+.Dv cudaErrorNotSupported ;
+a range that meets a registered one is
+.Dv cudaErrorHostMemoryAlreadyRegistered
+and an address that is not a registration is
+.Dv cudaErrorHostMemoryNotRegistered .
+.Pp
+.Fn cudaPointerGetAttributes
+asks the driver what the pointer is: device or host memory of the library,
+the device, and the two addresses (a device address has no host address, and
+registered memory has no device address).
+A pointer the driver does not know is
+.Dv cudaMemoryTypeUnregistered
+with the device
+.Dv cudaInvalidDeviceId
+and no addresses, and a success.
+.Pp
+.Fn cudaFuncGetAttributes
+and
+.Fn cudaFuncSetAttribute
+call
+.Fn cuFuncGetAttribute
+and
+.Fn cuFuncSetAttribute ,
+and the occupancy calls call the occupancy calls of the driver (the
+maximum potential block size has no limit and no function of the block size
+in the C entry point).
+.Fn cudaLaunchKernelExC
+passes its configuration and its attributes, which have the layout of the
+driver's, to
+.Fn cuLaunchKernelEx ;
+the driver says which attributes it takes and which it refuses.
 .Ss Memory
 The runtime forwards each memory call to the driver call of the same
 meaning.
@@ -447,15 +485,13 @@ error, if there is one.
 A call that needs a driver entry point the driver does not have reports
 .Dv cudaErrorNotSupported
 and names the driver call that is missing.
-The attributes of a kernel and occupancy are in that state, and so is the
-registration of host memory.
+A driver that lacks one of the calls above refuses the library.
 It never reports a success it did not achieve.
 The reason is readable with
 .Fn cudaNativeLastFailureReason ,
 and it names the driver call, for example
 .Dq cuMemHostRegister
-for
-.Fn cudaHostRegister .
+for a driver that has none.
 When the driver is the one that refuses, the reason carries the driver's
 own reason after the runtime's.
 An argument the runtime can reject on its own is rejected before the

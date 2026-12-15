@@ -255,6 +255,9 @@ run_case "a launch that failed on the device is a sticky error until the reset" 
 run_case "threads launch the same kernel at once on both devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$LAUNCH" threads
+run_case "the attributes of a kernel, its occupancy and the launch with attributes" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$LAUNCH" kernel
 
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
@@ -284,6 +287,8 @@ run_case "the copy of a two-dimensional region, with its pitches and its stream"
 run_case "peer access and the copy between two devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" peer
+run_case "what the runtime tells of a pointer and the registration of host memory" \
+    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
 
 # ---- the OffloadBinary container of clang's CUDA driver -------------------
 # The parser, the fuzz loop, the handles, four threads and the growth of the

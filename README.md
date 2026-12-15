@@ -1697,9 +1697,12 @@ program, and a stream that waits for an event holds the launches, the copies and
 its async form, the copy between devices through the host (`cudaMemcpyPeer`), and the error state of the thread. A launch loads the cubin of the
 fat binary for the device, else its PTX, as a `libcuda` module on first use and runs `cuLaunchKernel`; `cudaLaunchKernel` and the
 `<<<>>>` form of clang's CUDA mode take the same path. A launch failure, a timeout and an illegal address
-are sticky until `cudaDeviceReset`. What the driver cannot do yet (kernel attributes, occupancy and
-`cudaHostRegister`) is refused with `cudaErrorNotSupported`, and `cudaNativeLastFailureReason()` (a
-`const char *`, valid until the next failing call of the thread) names the call that is not wired.
+are sticky until `cudaDeviceReset`. The attributes of a kernel (`cudaFuncGetAttributes`,
+`cudaFuncSetAttribute`), its occupancy, the launch with attributes (`cudaLaunchKernelExC`), the
+questions about a pointer (`cudaPointerGetAttributes`) and the registration of host memory
+(`cudaHostRegister`, no page is locked) are the driver's. What the driver refuses is refused with its code
+(`cudaErrorNotSupported` for what it does not implement), and `cudaNativeLastFailureReason()` (a
+`const char *`, valid until the next failing call of the thread) names the call and the reason.
 The runtime never reports a success it did not achieve, except that on the fake provider a launch succeeds without running device code. A copy between two host addresses is the
 runtime's own work.
 

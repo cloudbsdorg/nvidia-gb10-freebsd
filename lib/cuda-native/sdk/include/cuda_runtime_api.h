@@ -45,6 +45,22 @@ extern "C" {
 extern cudaError_t cudaLaunchKernel(const void *func, dim3 gridDim,
     dim3 blockDim, void **args, size_t sharedMem, cudaStream_t stream);
 
+/*
+ * The shape and the attributes of a launch (cudaLaunchKernelExC).  The
+ * attributes are the ones of cuLaunchKernelEx, and libcudart(3) says which
+ * are taken and which are refused.
+ */
+typedef struct cudaLaunchConfig_st {
+	dim3 gridDim;
+	dim3 blockDim;
+	size_t dynamicSmemBytes;
+	cudaStream_t stream;
+	cudaLaunchAttribute *attrs;
+	unsigned int numAttrs;
+} cudaLaunchConfig_t;
+extern cudaError_t cudaLaunchKernelExC(const cudaLaunchConfig_t *config,
+    const void *func, void **args);
+
 /* ---- devices ---- */
 
 /* The number of devices the driver exposes to this process. */
@@ -101,6 +117,11 @@ extern cudaError_t cudaMemcpyPeer(void *dst, int dstDevice, const void *src,
     int srcDevice, size_t count);
 extern cudaError_t cudaMemcpyPeerAsync(void *dst, int dstDevice,
     const void *src, int srcDevice, size_t count, cudaStream_t stream);
+/* What the library knows of a pointer: the kind of memory, the device it
+ * belongs to and the two addresses it has.  A pointer that is not the
+ * library's is cudaMemoryTypeUnregistered, with no device. */
+extern cudaError_t cudaPointerGetAttributes(
+    struct cudaPointerAttributes *attributes, const void *ptr);
 extern cudaError_t cudaHostRegister(void *ptr, size_t size,
     unsigned int flags);
 extern cudaError_t cudaHostUnregister(void *ptr);
@@ -139,6 +160,9 @@ extern cudaError_t cudaFuncSetAttribute(const void *func,
     enum cudaFuncAttribute attr, int value);
 extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(
     int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize);
+extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
+    int *numBlocks, const void *func, int blockSize, size_t dynamicSMemSize,
+    unsigned int flags);
 extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
     int *blockSize, const void *func, size_t dynamicSMemSize);
 

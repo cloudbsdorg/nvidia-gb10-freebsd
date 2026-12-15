@@ -293,15 +293,65 @@ devices_mode(int argc, char **argv)
 	return (t_done("devices"));
 }
 
+/* The registration of host memory is the driver's: the list of the ranges
+ * is kept there, and nothing is page-locked. */
+static void
+host_register_checks(float *region)
+{
+	CHECK_EQ(cudaHostRegister(NULL, 8, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(region, 0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(region, sizeof(*region), 0x80),
+	    cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostRegister(region, sizeof(*region),
+	    cudaHostRegisterMapped), cudaErrorNotSupported);
+	REASON_NAMES("DEVICEMAP");
+	CHECK_EQ(cudaHostRegister(region, sizeof(*region),
+	    cudaHostRegisterDefault), cudaSuccess);
+	CHECK_EQ(cudaHostRegister(region, sizeof(*region),
+	    cudaHostRegisterDefault), cudaErrorHostMemoryAlreadyRegistered);
+	CHECK_EQ(cudaHostUnregister(NULL), cudaErrorInvalidValue);
+	CHECK_EQ(cudaHostUnregister(region), cudaSuccess);
+	CHECK_EQ(cudaHostUnregister(region), cudaErrorHostMemoryNotRegistered);
+}
+
+/* The kernels: a pointer no registration names is no kernel. */
+static void
+kernel_query_checks(void)
+{
+	struct cudaFuncAttributes attributes;
+	void *stub = (void *)(uintptr_t)0x1000;
+	cudaLaunchConfig_t config;
+	int blocks = 0, grid = 0;
+
+	CHECK_EQ(cudaFuncGetAttributes(&attributes, NULL), cudaErrorInvalidValue);
+	CHECK_EQ(cudaFuncGetAttributes(&attributes, stub),
+	    cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaFuncSetAttribute(stub,
+	    cudaFuncAttributeMaxDynamicSharedMemorySize, 4096),
+	    cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, stub, 32,
+	    0), cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(&blocks,
+	    stub, 32, 0, 0), cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(NULL,
+	    stub, 32, 0, 0), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSize(&grid, &blocks, stub, 0),
+	    cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaLaunchKernelExC(NULL, stub, NULL), cudaErrorInvalidValue);
+	memset(&config, 0, sizeof(config));
+	config.gridDim = dim3_of(1, 1, 1);
+	config.blockDim = dim3_of(1, 1, 1);
+	CHECK_EQ(cudaLaunchKernelExC(&config, NULL, NULL), cudaErrorInvalidValue);
+	CHECK_EQ(cudaLaunchKernelExC(&config, stub, NULL),
+	    cudaErrorInvalidDeviceFunction);
+}
+
 static int
 not_supported_mode(int argc, char **argv)
 {
 	cudaStream_t stream = NULL;
 	cudaEvent_t event = NULL;
 	float elapsed = 0.0f;
-	int blocks = 0;
-	int grid = 0;
-	struct cudaFuncAttributes attributes;
 
 	(void)argc;
 	(void)argv;
@@ -358,30 +408,9 @@ not_supported_mode(int argc, char **argv)
 	CHECK_EQ(cudaStreamWaitEvent(0, 0, 0), cudaErrorInvalidResourceHandle);
 	CHECK_EQ(cudaDeviceSynchronize(), cudaSuccess);
 
-	/* The registration of host memory is a call the driver cannot make:
-	 * the runtime says so, and nothing is ever registered. */
-	CHECK_EQ(cudaHostRegister(NULL, 8, 0), cudaErrorInvalidValue);
-	CHECK_EQ(cudaHostRegister(&elapsed, 0, 0), cudaErrorInvalidValue);
-	CHECK_EQ(cudaHostRegister(&elapsed, sizeof(elapsed), 0x80),
-	    cudaErrorInvalidValue);
-	CHECK_EQ(cudaHostRegister(&elapsed, sizeof(elapsed),
-	    cudaHostRegisterDefault), cudaErrorNotSupported);
-	REASON_NAMES("cuMemHostRegister");
-	REASON_NAMES("cudaMallocHost");
-	CHECK_EQ(cudaHostUnregister(NULL), cudaErrorInvalidValue);
-	CHECK_EQ(cudaHostUnregister(&elapsed), cudaErrorHostMemoryNotRegistered);
+	host_register_checks(&elapsed);
 
-	/* The kernels. */
-	CHECK_EQ(cudaFuncGetAttributes(&attributes, NULL), cudaErrorInvalidValue);
-	CHECK_EQ(cudaFuncGetAttributes(&attributes, (void *)(uintptr_t)0x1000),
-	    cudaErrorInvalidDeviceFunction);
-	CHECK_EQ(cudaFuncSetAttribute((void *)(uintptr_t)0x1000,
-	    cudaFuncAttributeMaxDynamicSharedMemorySize, 4096),
-	    cudaErrorInvalidDeviceFunction);
-	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks,
-	    (void *)(uintptr_t)0x1000, 32, 0), cudaErrorInvalidDeviceFunction);
-	CHECK_EQ(cudaOccupancyMaxPotentialBlockSize(&grid, &blocks,
-	    (void *)(uintptr_t)0x1000, 0), cudaErrorInvalidDeviceFunction);
+	kernel_query_checks();
 
 	/* A launch of a kernel the runtime never registered. */
 	CHECK_EQ(cudaLaunchKernel(NULL, dim3_of(1, 1, 1), dim3_of(1, 1, 1), NULL, 0, 0),

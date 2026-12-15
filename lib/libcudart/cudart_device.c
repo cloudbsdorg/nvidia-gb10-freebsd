@@ -31,49 +31,46 @@ static _Thread_local int thread_device = -1;
 static const char *driver_reason;
 static CUresult driver_result;
 
-/* The runtime's code for a driver code. */
+/* The runtime's code for a driver code: a table, so a code that is added is
+ * a row. */
+static const struct {
+	CUresult driver;
+	cudaError_t runtime;
+} error_rows[] = {
+	{ CUDA_SUCCESS, cudaSuccess },
+	{ CUDA_ERROR_INVALID_VALUE, cudaErrorInvalidValue },
+	{ CUDA_ERROR_OUT_OF_MEMORY, cudaErrorMemoryAllocation },
+	{ CUDA_ERROR_NOT_INITIALIZED, cudaErrorInitializationError },
+	{ CUDA_ERROR_NO_DEVICE, cudaErrorNoDevice },
+	{ CUDA_ERROR_INVALID_DEVICE, cudaErrorInvalidDevice },
+	{ CUDA_ERROR_DEINITIALIZED, cudaErrorInitializationError },
+	{ CUDA_ERROR_INVALID_CONTEXT, cudaErrorInvalidResourceHandle },
+	{ CUDA_ERROR_INVALID_HANDLE, cudaErrorInvalidResourceHandle },
+	{ CUDA_ERROR_INVALID_IMAGE, cudaErrorInvalidKernelImage },
+	{ CUDA_ERROR_INVALID_PTX, cudaErrorInvalidPtx },
+	{ CUDA_ERROR_JIT_COMPILER_NOT_FOUND, cudaErrorJitCompilerNotFound },
+	{ CUDA_ERROR_NOT_FOUND, cudaErrorSymbolNotFound },
+	{ CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES, cudaErrorLaunchOutOfResources },
+	{ CUDA_ERROR_LAUNCH_TIMEOUT, cudaErrorLaunchTimeout },
+	{ CUDA_ERROR_LAUNCH_FAILED, cudaErrorLaunchFailure },
+	{ CUDA_ERROR_NOT_SUPPORTED, cudaErrorNotSupported },
+	{ CUDA_ERROR_NOT_READY, cudaErrorNotReady },
+	{ CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED,
+	    cudaErrorHostMemoryAlreadyRegistered },
+	{ CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED,
+	    cudaErrorHostMemoryNotRegistered }
+};
+
 cudaError_t
 cudart_driver_error(CUresult result)
 {
-	switch (result) {
-	case CUDA_SUCCESS:
-		return (cudaSuccess);
-	case CUDA_ERROR_INVALID_VALUE:
-		return (cudaErrorInvalidValue);
-	case CUDA_ERROR_OUT_OF_MEMORY:
-		return (cudaErrorMemoryAllocation);
-	case CUDA_ERROR_NOT_INITIALIZED:
-		return (cudaErrorInitializationError);
-	case CUDA_ERROR_NO_DEVICE:
-		return (cudaErrorNoDevice);
-	case CUDA_ERROR_INVALID_DEVICE:
-		return (cudaErrorInvalidDevice);
-	case CUDA_ERROR_DEINITIALIZED:
-		return (cudaErrorInitializationError);
-	case CUDA_ERROR_INVALID_CONTEXT:
-	case CUDA_ERROR_INVALID_HANDLE:
-		return (cudaErrorInvalidResourceHandle);
-	case CUDA_ERROR_INVALID_IMAGE:
-		return (cudaErrorInvalidKernelImage);
-	case CUDA_ERROR_INVALID_PTX:
-		return (cudaErrorInvalidPtx);
-	case CUDA_ERROR_JIT_COMPILER_NOT_FOUND:
-		return (cudaErrorJitCompilerNotFound);
-	case CUDA_ERROR_NOT_FOUND:
-		return (cudaErrorSymbolNotFound);
-	case CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES:
-		return (cudaErrorLaunchOutOfResources);
-	case CUDA_ERROR_LAUNCH_TIMEOUT:
-		return (cudaErrorLaunchTimeout);
-	case CUDA_ERROR_LAUNCH_FAILED:
-		return (cudaErrorLaunchFailure);
-	case CUDA_ERROR_NOT_SUPPORTED:
-		return (cudaErrorNotSupported);
-	case CUDA_ERROR_NOT_READY:
-		return (cudaErrorNotReady);
-	default:
-		return (cudaErrorUnknown);
-	}
+	size_t i;
+
+	/* Time: O(rows); Space: O(1). */
+	for (i = 0; i < sizeof(error_rows) / sizeof(error_rows[0]); i++)
+		if (error_rows[i].driver == result)
+			return (error_rows[i].runtime);
+	return (cudaErrorUnknown);
 }
 
 /* A failure built from a driver call: the reason is what the runtime tried

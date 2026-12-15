@@ -52,7 +52,10 @@ CUDART_1.0 {
 		cudaLaunchKernel;
 		cudaFuncGetAttributes;
 		cudaFuncSetAttribute;
+		cudaPointerGetAttributes;
+		cudaLaunchKernelExC;
 		cudaOccupancyMaxActiveBlocksPerMultiprocessor;
+		cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
 		cudaOccupancyMaxPotentialBlockSize;
 		cudaGetLastError;
 		cudaPeekAtLastError;

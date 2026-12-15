@@ -53,7 +53,15 @@
 	X(cuEventRecord)		\
 	X(cuEventSynchronize)		\
 	X(cuEventQuery)			\
-	X(cuEventElapsedTime)
+	X(cuEventElapsedTime)		\
+	X(cuFuncGetAttribute)		\
+	X(cuFuncSetAttribute)		\
+	X(cuLaunchKernelEx)		\
+	X(cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags)	\
+	X(cuOccupancyMaxPotentialBlockSize)	\
+	X(cuPointerGetAttributes)	\
+	X(cuMemHostRegister)		\
+	X(cuMemHostUnregister)
 
 /* The three questions the runtime asks the library that holds the
  * providers; a driver that does not answer them leaves the slot empty. */
@@ -118,6 +126,14 @@ int cudart_driver_load(char *reason, size_t size);
 #define cuEventSynchronize(...)		CUDART_DRIVER_CALL(cuEventSynchronize, __VA_ARGS__)
 #define cuEventQuery(...)		CUDART_DRIVER_CALL(cuEventQuery, __VA_ARGS__)
 #define cuEventElapsedTime(...)		CUDART_DRIVER_CALL(cuEventElapsedTime, __VA_ARGS__)
+#define cuFuncGetAttribute(...)		CUDART_DRIVER_CALL(cuFuncGetAttribute, __VA_ARGS__)
+#define cuFuncSetAttribute(...)		CUDART_DRIVER_CALL(cuFuncSetAttribute, __VA_ARGS__)
+#define cuLaunchKernelEx(...)		CUDART_DRIVER_CALL(cuLaunchKernelEx, __VA_ARGS__)
+#define cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(...)	CUDART_DRIVER_CALL(cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags, __VA_ARGS__)
+#define cuOccupancyMaxPotentialBlockSize(...)	CUDART_DRIVER_CALL(cuOccupancyMaxPotentialBlockSize, __VA_ARGS__)
+#define cuPointerGetAttributes(...)	CUDART_DRIVER_CALL(cuPointerGetAttributes, __VA_ARGS__)
+#define cuMemHostRegister(...)		CUDART_DRIVER_CALL(cuMemHostRegister, __VA_ARGS__)
+#define cuMemHostUnregister(...)	CUDART_DRIVER_CALL(cuMemHostUnregister, __VA_ARGS__)
 
 /* The queries, with the answer of a driver that has none. */
 const char *cudart_driver_failure_reason(void);

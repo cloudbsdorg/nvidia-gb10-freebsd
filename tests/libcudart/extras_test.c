@@ -340,14 +340,68 @@ peer_mode(int argc, char **argv)
 	return (t_done("peer"));
 }
 
+/* What the runtime tells of a pointer, and the registration of host memory
+ * a program already holds. */
+static int
+pointer_mode(int argc, char **argv)
+{
+	struct cudaPointerAttributes a;
+	static char own[4096];
+	void *device = NULL, *pinned = NULL;
+
+	(void)argc;
+	(void)argv;
+	CHECK_EQ(cudaPointerGetAttributes(NULL, own), cudaErrorInvalidValue);
+	/* Memory the library does not know is the program's own. */
+	CHECK_EQ(cudaPointerGetAttributes(&a, own), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
+	CHECK_EQ(a.device, cudaInvalidDeviceId);
+	CHECK(a.devicePointer == NULL && a.hostPointer == NULL);
+	CHECK_EQ(cudaPointerGetAttributes(&a, NULL), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
+	CHECK_EQ(cudaMalloc(&device, sizeof(own)), cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&a, (char *)device + 8), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeDevice);
+	CHECK_EQ(a.device, 0);
+	CHECK(a.devicePointer == (char *)device + 8);
+	CHECK(a.hostPointer == NULL);
+	CHECK_EQ(cudaMallocHost(&pinned, sizeof(own)), cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&a, (char *)pinned + 8), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeHost);
+	CHECK(a.hostPointer == (char *)pinned + 8);
+	CHECK(a.devicePointer != NULL);
+	CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	CHECK_EQ(cudaFree(device), cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&a, (char *)device + 8), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
+	/* Registered memory is host memory with no device address, and it is
+	 * copied from like any other. */
+	CHECK_EQ(cudaHostRegister(own, sizeof(own), cudaHostRegisterPortable),
+	    cudaSuccess);
+	CHECK_EQ(cudaPointerGetAttributes(&a, own + 16), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeHost);
+	CHECK(a.hostPointer == own + 16);
+	CHECK(a.devicePointer == NULL);
+	CHECK_EQ(cudaHostRegister(own + 8, 8, 0),
+	    cudaErrorHostMemoryAlreadyRegistered);
+	CHECK_EQ(cudaHostRegister(own, sizeof(own), cudaHostRegisterMapped),
+	    cudaErrorNotSupported);
+	CHECK_EQ(cudaHostUnregister(own + 8), cudaErrorHostMemoryNotRegistered);
+	CHECK_EQ(cudaHostUnregister(own), cudaSuccess);
+	CHECK_EQ(cudaHostUnregister(own), cudaErrorHostMemoryNotRegistered);
+	CHECK_EQ(cudaPointerGetAttributes(&a, own), cudaSuccess);
+	CHECK_EQ(a.type, cudaMemoryTypeUnregistered);
+	return (t_done("pointer"));
+}
+
 int
 main(int argc, char **argv)
 {
 	static const struct test_mode modes[] = {
 		{ "device", device_mode }, { "copy2d", copy2d_mode },
-		{ "peer", peer_mode }
+		{ "peer", peer_mode }, { "pointer", pointer_mode }
 	};
 
 	return (modes_main(argc, argv, modes, sizeof(modes) / sizeof(modes[0]),
-	    "extras_test device|copy2d|peer"));
+	    "extras_test device|copy2d|peer|pointer"));
 }
