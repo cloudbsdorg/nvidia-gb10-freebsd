@@ -38,7 +38,8 @@ INCS=		${SDKINC}/cuda.h ${SDKINC}/cuda_runtime_api.h
 # The headers cuda.h includes by their path.
 INCSGROUPS=	INCS NATIVEINCS
 NATIVEINCSDIR=	${INCLUDEDIR}/cuda_native
-NATIVEINCS=	${SDKINC}/cuda_native/cuda_vmm.h ${SDKINC}/cuda_native/cuda_ptr.h
+NATIVEINCS=	${SDKINC}/cuda_native/cuda_vmm.h ${SDKINC}/cuda_native/cuda_ptr.h \
+		${SDKINC}/cuda_native/cuda_kernel.h
 MAN=		man/libcudart.3
 CFLAGS+=	-I${.CURDIR} -I${SDKINC} -I${CNFATBIN} \
 		-std=gnu11 -Wall -Wextra -Werror

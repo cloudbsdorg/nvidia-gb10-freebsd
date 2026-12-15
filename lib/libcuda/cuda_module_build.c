@@ -115,6 +115,7 @@ module_tables(struct CUmod_st *m)
 		m->functions[i].magic = CUDA_FUNCTION_MAGIC;
 		m->functions[i].module = m;
 		m->functions[i].entry = &m->info.entries[i];
+		m->functions[i].carveout = CU_SHAREDMEM_CARVEOUT_DEFAULT;
 		if (m->have_code)
 			m->functions[i].code = cuda_code_find(&m->code,
 			    m->info.entries[i].name);

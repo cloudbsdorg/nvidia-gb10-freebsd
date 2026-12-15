@@ -3423,6 +3423,21 @@ if [ -x "$W/bin/ptr_test" ]; then
 	run_case "pointer attributes, registered memory and async copies: every call and every error path" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/ptr_test" main
 fi
+# The attributes of a kernel, its occupancy and the launch with attributes:
+# the contract of each call and every error path of it on the fake backend
+# (a GB206 of compute capability 12.0).
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/kernel_test.c" $LIBCUDA_SRCS -lthr \
+    -o "$W/bin/kernel_test" >"$W/build-kernel_test.log" 2>&1
+rc=$?
+expect_rc "kernel_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-kernel_test.log"
+if [ -x "$W/bin/kernel_test" ]; then
+	run_case "kernel attributes, occupancy and the launch with attributes before cuInit" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" preinit
+	run_case "kernel attributes, occupancy and the launch with attributes: every call and every error path" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" main
+fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.

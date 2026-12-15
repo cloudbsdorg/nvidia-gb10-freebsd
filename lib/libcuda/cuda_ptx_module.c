@@ -9,6 +9,7 @@
  */
 #include <ctype.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cuda_internal.h"
@@ -103,6 +104,18 @@ skip_statement(cuda_ptx_scan_state *sc)
 
 /* ---- the directives of the module scope ---------------------------------- */
 
+/* The version of the PTX text, "major.minor", as major * 10 + minor. */
+static unsigned
+ptx_version_of(const char *text)
+{
+	char *end = NULL;
+	unsigned long major = strtoul(text, &end, 10), minor = 0;
+
+	if (end != NULL && *end == '.')
+		minor = strtoul(end + 1, NULL, 10);
+	return ((unsigned)(major * 10 + minor));
+}
+
 static int
 dir_version(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 {
@@ -113,6 +126,7 @@ dir_version(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 	if (t.punct != 0 || !isdigit((unsigned char)t.s[0]))
 		return (cuda_ptx_fail(sc, t.line, "the .version has no value"));
 	st->have_version = 1;
+	sc->info->ptx_version = ptx_version_of(t.s);
 	return (0);
 }
 

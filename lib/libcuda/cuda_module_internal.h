@@ -32,6 +32,10 @@ struct CUfunc_st {
 	struct CUmod_st *module;
 	const cuda_ptx_entry *entry;
 	const cuda_code_entry *code;
+	/* What cuFuncSetAttribute set: the dynamic shared memory the kernel
+	 * may ask for (0 when unset) and the carveout it prefers. */
+	int max_dynamic_shared;
+	int carveout;
 };
 
 /* One loaded module: the PTX that was scanned, the code the compiler made

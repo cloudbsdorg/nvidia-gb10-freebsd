@@ -70,6 +70,13 @@ CUDA_1.0 {
 		cuMemcpyAsync;
 		cuMemsetD8Async;
 		cuMemsetD32Async;
+		cuFuncGetAttribute;
+		cuFuncSetAttribute;
+		cuLaunchKernelEx;
+		cuOccupancyMaxActiveBlocksPerMultiprocessor;
+		cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
+		cuOccupancyMaxPotentialBlockSize;
+		cuOccupancyMaxPotentialBlockSizeWithFlags;
 		cuGetErrorName;
 		cuGetErrorString;
 		cuGetProcAddress;

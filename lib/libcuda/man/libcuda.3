@@ -139,6 +139,20 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
 .Ft CUresult
+.Fn cuFuncGetAttribute "int *pi" "CUfunction_attribute attrib" "CUfunction hfunc"
+.Ft CUresult
+.Fn cuFuncSetAttribute "CUfunction hfunc" "CUfunction_attribute attrib" "int value"
+.Ft CUresult
+.Fn cuLaunchKernelEx "const CUlaunchConfig *config" "CUfunction f" "void **kernelParams" "void **extra"
+.Ft CUresult
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize"
+.Ft CUresult
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
+.Ft CUresult
+.Fn cuOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "CUfunction func" "CUoccupancyB2DSize blockSizeToDynamicSMemSize" "size_t dynamicSMemSize" "int blockSizeLimit"
+.Ft CUresult
+.Fn cuOccupancyMaxPotentialBlockSizeWithFlags "int *minGridSize" "int *blockSize" "CUfunction func" "CUoccupancyB2DSize blockSizeToDynamicSMemSize" "size_t dynamicSMemSize" "int blockSizeLimit" "unsigned int flags"
+.Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
 .Fn cuGetErrorString "CUresult error" "const char **pStr"
@@ -261,7 +275,16 @@ and the pointer, registered memory and stream copy calls
 .Fn cuMemcpyAsync ,
 .Fn cuMemsetD8Async
 and
-.Fn cuMemsetD32Async .
+.Fn cuMemsetD32Async ;
+and the kernel calls
+.Fn cuFuncGetAttribute ,
+.Fn cuFuncSetAttribute ,
+.Fn cuLaunchKernelEx ,
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor ,
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags ,
+.Fn cuOccupancyMaxPotentialBlockSize
+and
+.Fn cuOccupancyMaxPotentialBlockSizeWithFlags .
 Every other call of the Driver API is outside this subset: a name that this
 library does not export is not found by
 .Fn cuGetProcAddress .
@@ -973,6 +996,53 @@ and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuMemcpyAsync
 takes the direction from the addresses.
+.Ss Kernel attributes, occupancy and the launch with attributes
+.Fn cuFuncGetAttribute
+reports the maximum threads of a block (the device, the
+.Li .maxntid
+and
+.Li .reqntid
+of the kernel and its registers), the static shared memory, the local memory
+and the registers of the compiled code (zero with no code, as on the fake
+provider), the PTX version of the module, the architecture of the device as
+major * 10 + minor, the dynamic shared memory and the carveout set by
+.Fn cuFuncSetAttribute .
+The constant memory is not reported and is zero.
+The cluster attributes return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuFuncSetAttribute
+sets the dynamic shared memory (within the opt-in limit of the device, less
+the static shared memory) and the carveout (-1 or 0 to 100); the launch
+checks the opt-in limit of the device as before.
+.Pp
+.Fn cuOccupancyMaxActiveBlocksPerMultiprocessor
+and its
+.Dq WithFlags
+form count the blocks one multiprocessor holds: the least of what its
+threads, blocks, registers and shared memory allow, from a table by compute
+capability (7.5, 8.0, 8.6, 8.7, 8.9, 9.0, 10.0, 12.0 and 12.1; another is
+.Dv CUDA_ERROR_NOT_SUPPORTED ) .
+A block the kernel does not allow holds no block.
+.Fn cuOccupancyMaxPotentialBlockSize
+and its
+.Dq WithFlags
+form find the block size with the most resident threads, a warp at a time
+from the largest the kernel and the limit allow, and the grid that fills the
+device.
+.Pp
+.Fn cuLaunchKernelEx
+launches like
+.Fn cuLaunchKernel
+after it checks the attributes.
+Advice that changes nothing a program sees is taken and ignored (priority,
+access policy window, synchronization policy, memory synchronization domain,
+cluster scheduling, programmatic stream serialization, shared memory
+carveout, and a cooperative or cluster attribute that asks for nothing);
+a cooperative launch, a cluster other than 1, 1, 1, an event the launch
+signals and a kernel node return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the name, and a number that is no attribute returns
+.Dv CUDA_ERROR_INVALID_VALUE .
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and

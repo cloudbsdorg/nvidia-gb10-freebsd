@@ -176,6 +176,7 @@ typedef struct cuda_ptx_info {
 	unsigned nentries;
 	cuda_ptx_global *globals;
 	unsigned nglobals;
+	unsigned ptx_version;	/* of the .version, major * 10 + minor */
 	unsigned line;		/* of the first error */
 	char error[160];
 } cuda_ptx_info;
