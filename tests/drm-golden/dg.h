@@ -37,7 +37,7 @@
 #define DG_DUMB_SIZES		4
 #define DG_MAX_EVENTS		4
 #define DG_MAX_CHILDREN		3
-#define DG_MAX_MESSAGE		160
+#define DG_MAX_MESSAGE		512
 
 /* The three identities of a phase-0 run. */
 enum dg_identity {
@@ -136,6 +136,13 @@ struct dg_ops {
 	void		*(*mmap)(void *addr, size_t len, int prot, int flags,
 			    int fd, uint64_t off);
 	int		(*munmap)(void *addr, size_t len);
+	/* The PCI id ("vendor:device", hex) the host says the node PATH is, for a
+	 * driver whose GET_UNIQUE answers nothing; 0, or -1 when it is not known. */
+	int		(*node_pci_id)(const char *path, char *out, size_t outlen);
+	/* The PCI id of the display device at BUSID (dddd:bb:ss.f) and in *SAME how
+	 * many display devices have that id; 0, or -1 when none is at BUSID. */
+	int		(*bus_pci_id)(const char *busid, char *out, size_t outlen,
+			    int *same);
 };
 
 extern const struct dg_ops dg_syscalls_ops;
@@ -175,6 +182,9 @@ const char *dg_connection_name(uint32_t connection);
 const char *dg_event_type_name(uint32_t type);
 const char *dg_format_name(uint32_t fourcc);
 int dg_busid_normalise(const char *in, char *out, size_t outlen);
+int dg_pci_location_parse(const char *location, unsigned *domain,
+    unsigned *bus, unsigned *slot, unsigned *func);
+int dg_pnp_field(const char *pnp, const char *name, unsigned *value);
 uint32_t dg_fnv1a32(const unsigned char *data, size_t len);
 void dg_hex(const unsigned char *data, size_t len, char *out, size_t outlen);
 

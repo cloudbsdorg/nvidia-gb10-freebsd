@@ -40,7 +40,7 @@ set -- dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c d
 # (a) both binaries build from the base cc with warnings as errors.
 build "$W/drm-golden" "$@" dg_syscalls.c 2> "$W/cc1.log" \
 	&& ok "the shipped tool builds" || { bad "the shipped tool builds"; cat "$W/cc1.log"; }
-build "$W/drm-golden-fake" "$@" dg_fake.c dg_fake_display.c dg_fake_nv.c \
+build "$W/drm-golden-fake" "$@" dg_fake.c dg_fake_display.c dg_fake_nv.c dg_fake_pci.c \
 	2> "$W/cc2.log" \
 	&& ok "the fake-layer tool builds" || { bad "the fake-layer tool builds"; cat "$W/cc2.log"; }
 
@@ -203,6 +203,61 @@ env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" "$W/drm-golden-fake" record --fake \
 	--pci-busid 9999:99:99.9 --modeset 1 --jsonl > /dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ] && ok "a bus id no node answers is refused" || bad "unknown bus id"
 
+# (n2) the real nvidia-drm answers GET_UNIQUE with an empty string: the node is
+# then tied to its card by the PCI id the host exposes, still by bus id.
+printf 'empty-unique\n' > "$W/script.empty"
+record_one "$W/empty.jsonl" "$W/script.empty" || :
+python3 -I - "$W/empty.jsonl" <<'PY' && ok "an empty GET_UNIQUE with one card of the id matches its nodes" || bad "empty unique, one card"
+import json, sys
+names = [json.loads(l)["node"]["name"] for l in open(sys.argv[1])
+         if json.loads(l).get("kind") == "record"]
+assert sorted(set(names)) == ["card1", "renderD128"], names
+PY
+
+# (n3) two cards with the same PCI id and an empty GET_UNIQUE cannot be told
+# apart: refused, exit 2, nothing recorded, the message names what was read.
+printf 'empty-unique\ntwin-cards\n' > "$W/script.twin"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.twin" \
+	"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+	--jsonl > "$W/twin.out" 2> "$W/twin.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/twin.out" ] && grep -q "2 cards share PCI id 10de:24b7" "$W/twin.err" \
+    && grep -q "card0 unique='' pci=10de:24b7" "$W/twin.err" \
+    && grep -q "Run with only one of these cards present" "$W/twin.err"; then
+	ok "two identical cards with an empty GET_UNIQUE are refused, not guessed"
+else
+	bad "two identical cards with an empty GET_UNIQUE are refused (rc=$rc)"
+	head -3 "$W/twin.err"
+fi
+
+# (n4) with an empty GET_UNIQUE a bus id no card has is refused, naming what
+# each node answered.
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.empty" \
+	"$W/drm-golden-fake" record --fake --pci-busid 9999:99:99.9 --modeset 1 \
+	--jsonl > "$W/nomatch.out" 2> "$W/nomatch.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/nomatch.out" ] \
+    && grep -q "no /dev/dri node answers bus id 9999:99:99.9" "$W/nomatch.err" \
+    && grep -q "card1 unique='' pci=10de:24b7" "$W/nomatch.err" \
+    && grep -q "no display device at that bus id" "$W/nomatch.err" \
+    && grep -q "pciconf -lv" "$W/nomatch.err"; then
+	ok "an empty GET_UNIQUE and no card at the bus id is refused, naming what was read"
+else
+	bad "an empty GET_UNIQUE and no card at the bus id is refused (rc=$rc)"
+	head -3 "$W/nomatch.err"
+fi
+
+# (n5) the other card, of a different id, is picked by its PCI id alone.
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.empty" \
+	"$W/drm-golden-fake" record --fake --pci-busid 0000:02:00.0 --modeset 1 \
+	--jsonl > "$W/empty2.jsonl" 2> /dev/null || :
+python3 -I - "$W/empty2.jsonl" <<'PY' && ok "with an empty GET_UNIQUE the other bus id picks the other card" || bad "empty unique, other card"
+import json, sys
+names = [json.loads(l)["node"]["name"] for l in open(sys.argv[1])
+         if json.loads(l).get("kind") == "record"]
+assert sorted(set(names)) == ["card0", "renderD129"], names
+PY
+
 # (p) a fresh fake recording is the committed fixture: only the recording
 # user's uid differs, so a refactor of the recorder cannot change an answer
 # unseen.
@@ -220,7 +275,7 @@ fi
 # writes past the caller's room, strides and the IN_FORMATS layout are exact,
 # the fd table is validated and reset on close, a short read reports only what
 # it wrote.  dg_fake_test.c drives it directly.
-build "$W/fake-unit" dg_fake_test.c dg_fake.c dg_fake_display.c dg_fake_nv.c dg_util.c 2> "$W/cc3.log" \
+build "$W/fake-unit" dg_fake_test.c dg_fake.c dg_fake_display.c dg_fake_nv.c dg_fake_pci.c dg_util.c 2> "$W/cc3.log" \
 	&& "$W/fake-unit" > "$W/fake-unit.out" 2>&1 \
 	&& ok "the scripted layer answers as the DRM uAPI defines" \
 	|| { bad "the scripted layer answers as the DRM uAPI defines"; cat "$W/cc3.log" "$W/fake-unit.out" 2> /dev/null | grep -v '^ok'; }
@@ -465,7 +520,7 @@ FAKE=$W/drm-golden-fake
 if ( cd "$DG" && cc -std=c99 -Wall -Wextra -Werror -fsanitize=address -I "$DG/include" -I "$DG" \
     -o "$W/drm-golden-fake-asan" dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c \
     dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c \
-    dg_node.c dg_identity.c dg_fake.c dg_fake_display.c dg_fake_nv.c ) > /dev/null 2>&1; then
+    dg_node.c dg_identity.c dg_fake.c dg_fake_display.c dg_fake_nv.c dg_fake_pci.c ) > /dev/null 2>&1; then
 	FAKE=$W/drm-golden-fake-asan
 fi
 for case in "absurd-counts:refusing CRTCs" "grow-counts:changed while it was read"; do

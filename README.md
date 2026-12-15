@@ -1225,6 +1225,11 @@ cc -std=c99 -Wall -Wextra -Werror -I include -I . -o drm-golden \
 ./drm-golden compare golden.jsonl golden.jsonl   # exit 0
 ```
 
+The real nvidia-drm answers `GET_UNIQUE` with an empty string. A node that does
+is tied to its card by the PCI id the host exposes (`dev.drm.N.PCI_ID` against
+the `dev.vgapci.U` device at the bus id); cards that share that id cannot be
+told apart, so the lookup refuses and names what each node answered.
+
 The hardware run is a one-shot test boot, `tests/drm-golden-testboot`:
 `drm_golden_testboot` (an rc script that `testbootctl arm --rc-script`
 installs) loads `nvidia`, `nvidia-modeset` and `nvidia-drm` from a staging

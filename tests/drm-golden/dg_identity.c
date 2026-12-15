@@ -444,7 +444,6 @@ dg_record_document(struct dg_ctx *ctx, const char *user, const char *seat_tool,
 	ctx->nnodes = dg_find_nodes(ctx, ctx->nodes, DG_MAX_NODES);
 	if (ctx->nnodes <= 0) {
 		ctx->nnodes = 0;
-		fail(ctx, "no /dev/dri node answers bus id", ctx->busid);
 		return (dst);
 	}
 	add_nodes(dst, ctx);

@@ -1816,3 +1816,7 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Return: drm_golden_testboot_start is the only exit; it confirms the test BE, calls run_kit (which may refuse and return early anywhere), and then calls return_to_normal once. An unconfirmed BE loads and returns nothing.
 - Staging: stage_root.sh (one root command) copies the modules to /var/db/drm-golden-testboot/mods and writes digests (SHA256 per module, COMMIT); the kit refuses before any kldload unless everything is owned by root, not group/other writable, symlink-free, and matches the list and the commit.
 - The staging copy of the fixture is cmp-checked; summarize.sh validates, compares and installs the same staged files; has_symlink strips trailing slashes first (kit, summarize.sh, stage_root.sh).
+
+## 2026-12-15 #2381 p0 drm-golden finds nodes on the real nvidia-drm (agent/2381-p0-drm-golden)
+- First hardware run (freedev001, nvidia-drm 595): GET_UNIQUE answers length 0, node_unique rejected it, so no node matched. Fixed red first: the fake answers an empty unique (script `empty-unique`, `twin-cards`), 4 new cases failed, now pass.
+- An empty unique is tied to its card by dev.drm.N.PCI_ID (N read from what /dev/dri/cardN links to) against the vgapci device at the bus id (%location dbsf, %pnpinfo vendor/device). Cards sharing that id are refused, naming what each node answered; nothing is guessed.

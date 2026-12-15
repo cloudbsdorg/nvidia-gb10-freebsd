@@ -19,7 +19,7 @@ struct fake_state fake;
 
 /* The four nodes: two cards whose numbers are swapped against the bus order,
  * and the render node of each.  The NVIDIA card is card1 / renderD128. */
-static const struct fake_node nodes[FAKE_NODES] = {
+const struct fake_node fake_nodes[FAKE_NODES] = {
 	{ "card0", "/dev/dri/card0", "pci:0000:02:00.0", "other-drm",
 	  0, 5, 0660, 0, 0 },
 	{ "card1", "/dev/dri/card1", "pci:0000:01:00.0", "nvidia-drm",
@@ -48,14 +48,14 @@ static const uint64_t nvidia_caps[][2] = {
 	{ DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP, 1 },
 };
 
-static const struct fake_node *
-node_by_path(const char *path)
+const struct fake_node *
+fake_node_by_path(const char *path)
 {
 	size_t i;
 
 	for (i = 0; i < FAKE_NODES; i++)
-		if (strcmp(nodes[i].path, path) == 0)
-			return (&nodes[i]);
+		if (strcmp(fake_nodes[i].path, path) == 0)
+			return (&fake_nodes[i]);
 	return (NULL);
 }
 
@@ -65,7 +65,7 @@ node_index(const char *path)
 	size_t i;
 
 	for (i = 0; i < FAKE_NODES; i++)
-		if (strcmp(nodes[i].path, path) == 0)
+		if (strcmp(fake_nodes[i].path, path) == 0)
 			return ((int)i);
 	return (-1);
 }
@@ -110,6 +110,10 @@ read_script(const char *path)
 			fake.absurd_counts = 1;
 		} else if (strncmp(line, "short-read", 10) == 0) {
 			fake.short_read = 1;
+		} else if (strncmp(line, "empty-unique", 12) == 0) {
+			fake.empty_unique = 1;
+		} else if (strncmp(line, "twin-cards", 10) == 0) {
+			fake.twin_cards = 1;
 		}
 	}
 	fclose(in);
@@ -153,11 +157,11 @@ fake_scan(struct dg_node_ref *out, int max)
 	int n = 0, i;
 
 	for (i = 0; i < FAKE_NODES && n < max; i++) {
-		snprintf(out[n].name, sizeof(out[n].name), "%s", nodes[i].name);
-		snprintf(out[n].path, sizeof(out[n].path), "%s", nodes[i].path);
-		out[n].uid = nodes[i].uid;
-		out[n].gid = nodes[i].gid;
-		out[n].mode = nodes[i].mode;
+		snprintf(out[n].name, sizeof(out[n].name), "%s", fake_nodes[i].name);
+		snprintf(out[n].path, sizeof(out[n].path), "%s", fake_nodes[i].path);
+		out[n].uid = fake_nodes[i].uid;
+		out[n].gid = fake_nodes[i].gid;
+		out[n].mode = fake_nodes[i].mode;
 		n++;
 	}
 	return (n);
@@ -166,7 +170,7 @@ fake_scan(struct dg_node_ref *out, int max)
 static int
 fake_stat(const char *path, struct dg_node_ref *out)
 {
-	const struct fake_node *node = node_by_path(path);
+	const struct fake_node *node = fake_node_by_path(path);
 
 	if (node == NULL)
 		return (-1);
@@ -179,7 +183,7 @@ fake_stat(const char *path, struct dg_node_ref *out)
 static int
 fake_open(const char *path)
 {
-	const struct fake_node *node = node_by_path(path);
+	const struct fake_node *node = fake_node_by_path(path);
 	int i, slot;
 
 	if (node == NULL) {
@@ -324,19 +328,6 @@ fake_version(struct drm_version *v, const struct fake_node *node)
 }
 
 static int
-fake_get_unique(struct drm_unique *u, const struct fake_node *node)
-{
-	if (u->unique == NULL || u->unique_len == 0) {
-		u->unique_len = strlen(node->unique) + 1;
-		return (0);
-	}
-	strncpy(u->unique, node->unique, u->unique_len - 1);
-	u->unique[u->unique_len - 1] = '\0';
-	u->unique_len = strlen(node->unique);
-	return (0);
-}
-
-static int
 fake_get_cap(struct drm_get_cap *c, const struct fake_node *node)
 {
 	uint64_t value = 0;
@@ -381,7 +372,7 @@ int
 fake_core(int fd, unsigned long req, void *arg)
 {
 	struct fake_fd *f = &fake.fd[fd - FAKE_FD_BASE];
-	const struct fake_node *node = &nodes[f->node];
+	const struct fake_node *node = &fake_nodes[f->node];
 
 	switch (req) {
 	case DRM_IOCTL_VERSION:
@@ -444,7 +435,7 @@ fake_dispatch(int fd, unsigned long req, void *arg)
 		errno = EBADF;
 		return (-1);
 	}
-	node = &nodes[fake.fd[fd - FAKE_FD_BASE].node];
+	node = &fake_nodes[fake.fd[fd - FAKE_FD_BASE].node];
 	if (fake.have_ioctl_fail && req == fake.ioctl_fail) {
 		errno = EIO;
 		return (-1);
@@ -483,6 +474,8 @@ const struct dg_ops dg_fake_ops = {
 	.poll = fake_poll,
 	.mmap = fake_mmap,
 	.munmap = fake_munmap,
+	.node_pci_id = fake_node_pci_id,
+	.bus_pci_id = fake_bus_pci_id,
 };
 
 void

@@ -21,6 +21,11 @@
  *                                 pass than on its query pass
  *       ioctl-fail HEX            that request code fails EIO
  *       short-read                an event read returns fewer bytes
+ *       empty-unique              GET_UNIQUE answers length 0, as the real
+ *                                 nvidia-drm does; a node is then tied to its
+ *                                 card by its PCI id
+ *       twin-cards                both cards have the same PCI id, so the id
+ *                                 alone cannot tell them apart
  *   DRM_GOLDEN_FAKE_SEAT    a file whose contents are "granted" or "revoked"
  *
  * The fake answers a small, fixed object graph: one crtc, one connector
@@ -33,7 +38,10 @@
 #ifndef DG_FAKE_H
 #define DG_FAKE_H
 
+#include <stddef.h>
 #include <stdint.h>
+
+#include "dg.h"
 
 #define FAKE_MAX_FDS		16
 #define FAKE_NODES		4
@@ -91,6 +99,8 @@ struct fake_state {
 	int		open_fail_ungranted[FAKE_NODES];
 	int		exit_identity;	/* -1, or the identity that exits */
 	int		short_read;
+	int		empty_unique;	/* GET_UNIQUE answers an empty string */
+	int		twin_cards;	/* both cards are the same vendor:device */
 	int		extra_props;
 	int		absurd_counts;
 	int		grow_counts;
@@ -102,6 +112,13 @@ struct fake_state {
 };
 
 extern struct fake_state fake;
+extern const struct fake_node fake_nodes[FAKE_NODES];
+const struct fake_node *fake_node_by_path(const char *path);
+
+/* dg_fake_pci.c: GET_UNIQUE and the PCI facts the host exposes about a node. */
+int fake_get_unique(struct drm_unique *u, const struct fake_node *node);
+int fake_node_pci_id(const char *path, char *out, size_t outlen);
+int fake_bus_pci_id(const char *busid, char *out, size_t outlen, int *same);
 
 void fake_init(void);
 int fake_dispatch(int fd, unsigned long req, void *arg);

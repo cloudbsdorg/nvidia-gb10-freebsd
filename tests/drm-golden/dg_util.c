@@ -267,3 +267,41 @@ dg_modeset_knob(void)
 		return (-1);
 	return (value);
 }
+
+/* The location string of a PCI device ("slot=0 function=0 dbsf=pci0:1:0:0
+ * handle=...") as its domain, bus, slot and function; 0, or -1. */
+int
+dg_pci_location_parse(const char *location, unsigned *domain, unsigned *bus,
+    unsigned *slot, unsigned *func)
+{
+	static const char key[] = "dbsf=pci";
+	const char *p = strstr(location, key);
+
+	if (p == NULL)
+		return (-1);
+	return (sscanf(p + sizeof(key) - 1, "%u:%u:%u:%u", domain, bus, slot,
+	    func) == 4 ? 0 : -1);
+}
+
+/* One numeric field of a pnpinfo string ("vendor=0x10de device=0x24b7 ...").
+ * The name is a whole word, so "vendor" never reads "subvendor". */
+int
+dg_pnp_field(const char *pnp, const char *name, unsigned *value)
+{
+	size_t len = strlen(name);
+	const char *p = pnp;
+	char *end;
+
+	while ((p = strstr(p, name)) != NULL) {
+		if ((p == pnp || p[-1] == ' ') && p[len] == '=') {
+			unsigned long v = strtoul(p + len + 1, &end, 0);
+
+			if (end == p + len + 1)
+				return (-1);
+			*value = (unsigned)v;
+			return (0);
+		}
+		p += len;
+	}
+	return (-1);
+}

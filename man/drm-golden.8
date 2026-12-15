@@ -33,6 +33,16 @@ mode finds the NVIDIA card's
 nodes by PCI bus id, never by number: every node is opened and asked
 .Dv DRM_IOCTL_GET_UNIQUE ,
 and only the nodes whose unique is the requested bus id are recorded.
+A driver may answer an empty unique, as the NVIDIA DRM driver does.
+The node is then tied to its card by the PCI id (vendor:device) the host
+exposes for it,
+.Va dev.drm.N.PCI_ID ,
+compared with the PCI id of the display device at the bus id, read from
+.Va dev.vgapci.U.%location
+and
+.Va dev.vgapci.U.%pnpinfo .
+When several cards share that PCI id the nodes cannot be told apart, and the
+recording is refused with a message naming what each node answered.
 For each node it records the node owner, group and mode, the driver
 .Dv DRM_IOCTL_VERSION ,
 the unique id, every
@@ -128,7 +138,7 @@ found at least one difference.
 .It 2
 Usage error, no
 .Pa /dev/dri
-node answers the bus id, an identity run failed, the seat revoke after the
+node answers the bus id (or the nodes of several cards cannot be told apart), an identity run failed, the seat revoke after the
 granted run failed, the driver names more entries in a list than a recording
 takes (65536), a list changes while it is read, or a fixture is over 64 MiB.
 No fixture is written then, and the message names the cause.

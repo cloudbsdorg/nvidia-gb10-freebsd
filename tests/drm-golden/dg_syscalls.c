@@ -10,13 +10,16 @@
 
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 static int
 is_drm_node(const char *name)
@@ -136,6 +139,115 @@ node_munmap(void *addr, size_t len)
 	return (munmap(addr, len));
 }
 
+/*
+ * The PCI facts the host exposes when GET_UNIQUE answers nothing.  A DRM node
+ * N has sysctl dev.drm.N.PCI_ID ("vendor:device"); a display device has
+ * dev.vgapci.U.%location (dbsf=pciD:B:S:F) and .%pnpinfo (vendor= device=).
+ * Nothing is fixed here: the unit of a node comes from what /dev/dri links to,
+ * and the devices are read as the host has them.
+ */
+#define PCI_UNITS_MAX		64	/* the vgapci units looked at */
+#define PCI_TEXT		256
+#define PCI_ID_FORMAT		"%04x:%04x"
+
+/* The unit number a node is known by: the last component of what the node
+ * links to (card0 -> ../drm/0), else the digits of its own name. */
+static int
+node_unit(const char *path, char *unit, size_t len)
+{
+	char target[DG_MAX_PATH];
+	const char *base;
+	ssize_t n = readlink(path, target, sizeof(target) - 1);
+
+	if (n > 0) {
+		target[n] = '\0';
+		base = strrchr(target, '/');
+		base = base != NULL ? base + 1 : target;
+	} else {
+		base = strrchr(path, '/');
+		base = base != NULL ? base + 1 : path;
+		base += strcspn(base, "0123456789");
+	}
+	if (*base == '\0' || strspn(base, "0123456789") != strlen(base) ||
+	    strlen(base) >= len)
+		return (-1);
+	snprintf(unit, len, "%s", base);
+	return (0);
+}
+
+static int
+node_pci_id(const char *path, char *out, size_t outlen)
+{
+	char unit[DG_MAX_NAME], name[DG_MAX_PATH], text[DG_MAX_NAME];
+	size_t len = sizeof(text) - 1;
+
+	if (node_unit(path, unit, sizeof(unit)) != 0)
+		return (-1);
+	snprintf(name, sizeof(name), "dev.drm.%s.PCI_ID", unit);
+	memset(text, 0, sizeof(text));
+	if (sysctlbyname(name, text, &len, NULL, 0) != 0 || text[0] == '\0')
+		return (-1);
+	snprintf(out, outlen, "%s", text);
+	return (0);
+}
+
+/* One vgapci unit's location and ids; -1 when the unit is not there. */
+static int
+vga_unit(unsigned unit, unsigned loc[4], unsigned *vendor, unsigned *device)
+{
+	char name[DG_MAX_PATH], location[PCI_TEXT], pnp[PCI_TEXT];
+	size_t len = sizeof(location) - 1;
+
+	memset(location, 0, sizeof(location));
+	memset(pnp, 0, sizeof(pnp));
+	snprintf(name, sizeof(name), "dev.vgapci.%u.%%location", unit);
+	if (sysctlbyname(name, location, &len, NULL, 0) != 0)
+		return (-1);
+	len = sizeof(pnp) - 1;
+	snprintf(name, sizeof(name), "dev.vgapci.%u.%%pnpinfo", unit);
+	if (sysctlbyname(name, pnp, &len, NULL, 0) != 0)
+		return (-1);
+	if (dg_pci_location_parse(location, &loc[0], &loc[1], &loc[2],
+	    &loc[3]) != 0 || dg_pnp_field(pnp, "vendor", vendor) != 0 ||
+	    dg_pnp_field(pnp, "device", device) != 0)
+		return (-1);
+	return (0);
+}
+
+static int
+bus_pci_id(const char *busid, char *out, size_t outlen, int *same)
+{
+	unsigned want[4], loc[4], vendor, device;
+	unsigned found_vendor = 0, found_device = 0;
+	unsigned units[PCI_UNITS_MAX][2];
+	int nunits = 0, found = 0, i;
+	unsigned u;
+
+	if (sscanf(busid, "%x:%x:%x.%x", &want[0], &want[1], &want[2],
+	    &want[3]) != 4)
+		return (-1);
+	for (u = 0; u < PCI_UNITS_MAX; u++) {
+		if (vga_unit(u, loc, &vendor, &device) != 0)
+			continue;
+		units[nunits][0] = vendor;
+		units[nunits][1] = device;
+		nunits++;
+		if (memcmp(loc, want, sizeof(want)) == 0) {
+			found = 1;
+			found_vendor = vendor;
+			found_device = device;
+		}
+	}
+	if (!found)
+		return (-1);
+	snprintf(out, outlen, PCI_ID_FORMAT, found_vendor, found_device);
+	*same = 0;
+	for (i = 0; i < nunits; i++)
+		if (units[i][0] == found_vendor && units[i][1] == found_device)
+			(*same)++;
+	return (0);
+}
+
 const struct dg_ops dg_syscalls_ops = {
 	.name = "syscalls",
 	.fake = 0,
@@ -148,6 +260,8 @@ const struct dg_ops dg_syscalls_ops = {
 	.poll = node_poll,
 	.mmap = node_mmap,
 	.munmap = node_munmap,
+	.node_pci_id = node_pci_id,
+	.bus_pci_id = bus_pci_id,
 };
 
 void

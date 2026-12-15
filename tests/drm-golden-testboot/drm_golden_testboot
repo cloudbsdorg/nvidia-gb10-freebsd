@@ -345,7 +345,7 @@ build_tools()
 	mkdir -p "$OUT/bin"
 	sources="dg_main.c dg_count.c dg_json.c dg_json_parse.c dg_json_diff.c dg_util.c dg_record.c dg_props.c dg_graph.c dg_dumb.c dg_nvidia.c dg_legacy.c dg_event.c dg_node.c dg_identity.c"
 	if [ -n "$H" ]; then
-		sources="$sources dg_fake.c dg_fake_display.c dg_fake_nv.c"
+		sources="$sources dg_fake.c dg_fake_display.c dg_fake_nv.c dg_fake_pci.c"
 	else
 		sources="$sources dg_syscalls.c"
 	fi

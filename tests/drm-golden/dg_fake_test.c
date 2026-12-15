@@ -210,6 +210,28 @@ test_no_modeset(int fd)
 	dg_modeset_override = -1;
 }
 
+/* The host strings the real node lookup reads, as vgapci prints them. */
+static void
+test_pci_strings(void)
+{
+	unsigned d = 9, b = 9, s = 9, f = 9, v = 0;
+	const char loc[] = "slot=0 function=0 dbsf=pci0:1:0:0 handle=\\_SB_.PC00";
+	const char pnp[] = "vendor=0x10de device=0x24b7 subvendor=0x1028 class=0x030000";
+	const char only_sub[] = "subvendor=0x1028 device=0x24b7";
+
+	check(dg_pci_location_parse(loc, &d, &b, &s, &f) == 0 &&
+	    d == 0 && b == 1 && s == 0 && f == 0,
+	    "a vgapci location is read as domain, bus, slot and function");
+	check(dg_pci_location_parse("slot=0 function=0", &d, &b, &s, &f) == -1,
+	    "a location without a dbsf is refused");
+	check(dg_pnp_field(pnp, "vendor", &v) == 0 && v == 0x10de,
+	    "the vendor of a pnpinfo is read, not the subvendor");
+	check(dg_pnp_field(pnp, "device", &v) == 0 && v == 0x24b7,
+	    "the device of a pnpinfo is read");
+	check(dg_pnp_field(only_sub, "vendor", &v) == -1,
+	    "a pnpinfo with only a subvendor has no vendor");
+}
+
 int
 main(void)
 {
@@ -229,6 +251,7 @@ main(void)
 	dg_fake_ops.close(nv);
 	test_fd_table();
 	test_short_read();
+	test_pci_strings();
 	printf("dg_fake_test: %d failure(s)\n", failures);
 	return (failures);
 }
