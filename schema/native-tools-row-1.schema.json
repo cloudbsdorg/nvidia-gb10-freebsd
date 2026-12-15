@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cloudbsd.org/schema/native-tools-row-1.schema.json",
+  "title": "native-tools-row/1",
+  "description": "one line of results.jsonl of a native-tools test-boot run (tests/native-tools-testboot): the row, its status and the layer it ran on. A row of the native layer ran FreeBSD code with no Linux layer under it; a row of the linux layer is a comparison, shown as not native, and never meets a native requirement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["row", "status", "detail", "layer", "schema_version"],
+  "properties": {
+    "row": {"type": "string"},
+    "status": {"enum": ["pass", "fail", "error", "info", "running", "needs-linux", "needs-linuxkpi", "not-available", "not-run"]},
+    "detail": {"type": "string"},
+    "layer": {"enum": ["native", "linux"]},
+    "schema_version": {"const": 1}
+  }
+}

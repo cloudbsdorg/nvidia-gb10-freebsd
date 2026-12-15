@@ -1,0 +1,3 @@
+{"row":"deadman","status":"pass","detail":"shutdown -r +30 is pending","layer":"native","schema_version":1}
+{"row":"env-before","status":"pass","detail":"no Linux-layer file is loaded and compat.linux is an unknown oid","layer":"native","schema_version":1}
+{"row":"load-nvidia","status":"fail","detail":"kldload nvidia.ko exited 1","layer":"native","schema_version":1}

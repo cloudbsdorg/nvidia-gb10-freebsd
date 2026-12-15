@@ -5,7 +5,8 @@
 # native_rows_char_test.sh - characterization of the rows the native-tools test-boot kit writes and reads today
 # (Track #2371): what summarize.py makes of a results.jsonl.  It pins what must not change when the rows get a
 # native or linux label: the planned rows, the verdict rules and the exit codes.  It also pins the gap the label
-# closes (a row of the linux layer on a planned row is read as a native pass); the label commit turns that line.
+# closed: a row of the linux layer on a planned row was read as a native pass (exit 0, 41 native rows); the label
+# commit turned those lines (exit 1, 40 native rows, the linux row listed as a linux row).
 #
 # Run: TMPDIR=<scratch dir> sh tests/native_rows_char_test.sh
 # TMPDIR must name an existing scratch directory; the system /tmp is never used.
@@ -53,7 +54,7 @@ mkrun() {
 			_v=${_o#*=}; _s=${_v%%:*}
 			case $_v in *:*) _l=${_v#*:} ;; esac
 		done
-		printf '{"row":"%s","status":"%s","detail":"d","layer":"%s"}\n' "$_r" "$_s" "$_l" >> "$_dir/results.jsonl"
+		printf '{"row":"%s","status":"%s","detail":"d","layer":"%s","schema_version":1}\n' "$_r" "$_s" "$_l" >> "$_dir/results.jsonl"
 	done
 }
 field() {	# field <summary.json> <python expression over d>
@@ -93,10 +94,11 @@ expect error "$(field "$T/gone/summary.json" "[r['status'] for r in d['rows'] if
 
 mkrun "$T/lin" pass nvrm-info=pass:linux
 $SUMM "$T/lin" > "$T/lin.out"; _rc=$?
-# today's gap: the layer is not read, so a linux row on a planned row counts as a native pass
-expect 0 "$_rc" "today a linux row on a planned row still gives exit 0 (the gap the label closes)"
-expect pass "$(field "$T/lin/summary.json" "d['native_verdict']")" "today its native_verdict is pass"
-expect 41 "$(field "$T/lin/summary.json" "len(d['native_rows'])")" "today it counts 41 native rows, the linux row among them"
+# the gap is closed (Track #2371): the layer is read, so a linux row on a planned row is a fail, not a native pass
+expect 1 "$_rc" "a linux row on a planned row gives exit 1 (it was exit 0 before the label)"
+expect fail "$(field "$T/lin/summary.json" "d['native_verdict']")" "its native_verdict is fail (it was pass)"
+expect 40 "$(field "$T/lin/summary.json" "len(d['native_rows'])")" "it counts 40 native rows, the linux row left out (it was 41)"
+expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['linux_rows'])")" "the linux row is kept, listed as a linux row"
 
 mkdir -p "$T/nodir"
 $SUMM "$T/nodir/none" > /dev/null 2> "$T/nodir.err"; expect 2 $? "a missing run directory exits 2"

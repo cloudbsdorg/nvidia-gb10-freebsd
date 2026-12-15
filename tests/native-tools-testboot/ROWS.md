@@ -45,10 +45,19 @@ It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux bina
 A static row's evidence file may only say needs-linux, needs-linuxkpi or not-available: any other
 status there is recorded as an error.
 
-`summary.json` (schema `native-tools-summary/1`, `native-tools-summary.schema.json`) lists every
-planned row with its status. It carries two verdicts:
+Every row of `results.jsonl` carries `"layer"` and `"schema_version":1` (schema `native-tools-row/1`,
+`schema/native-tools-row-1.schema.json`). The layer is `native` (FreeBSD code, no Linux layer under it) or
+`linux` (a comparison, shown as "not native"). A planned row is a native requirement: a row of the
+linux layer written for one is a fail whatever it said, a row of the linux layer that is not planned
+is listed in `linux_rows` and never counted, and a row with no layer, a layer that is neither, or a
+`schema_version` other than the integer 1 is an error: the summary shows its layer as `unlabelled` and
+lists it in `unlabelled_rows`. This kit writes native rows only.
 
-- `native_verdict` covers the rows that ran. It is fail when any of them failed or hit an error.
+`summary.json` (schema `native-tools-summary/2`, `native-tools-summary.schema.json`) lists every
+planned row with its status and layer. It carries two verdicts:
+
+- `native_verdict` covers the rows of the native layer that ran. It is fail when any of them failed
+  or hit an error, or a planned row is a linux row.
 - `verdict` covers the whole plan: fail when `native_verdict` is fail or the run did not finish,
   incomplete when any planned row is skipped, and pass only when every planned row passed.
 

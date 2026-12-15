@@ -133,8 +133,13 @@ DM_WHY="the dead-man timer was never armed"
 
 row()	# row <name> <status> <detail>
 {
-	printf '{"row":"%s","status":"%s","detail":"%s"}\n' "$1" "$2" \
-	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
+	# Every row of this kit runs on FreeBSD code with no Linux layer: it carries the label native and the number of
+	# the row schema (schema/native-tools-row-1.schema.json: native-tools-row/1).  A row of the linux layer is a
+	# comparison and is written by no step of this kit.
+	_row_layer=native
+	_row_schema_version=1
+	printf '{"row":"%s","status":"%s","detail":"%s","layer":"%s","schema_version":%s}\n' "$1" "$2" \
+	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" "$_row_layer" "$_row_schema_version" >> "$OUT/results.jsonl"
 	echo "== row $1: $2: $3"
 }
 

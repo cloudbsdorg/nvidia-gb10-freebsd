@@ -1390,8 +1390,10 @@ executes a non-FreeBSD binary, calls `fexecve`, or calls `execve` with no path. 
 current main ends with the verdict `incomplete`: some rows are `not-available`, `needs-linux` or
 `needs-linuxkpi`. Without the optional
 UVM and DRM control modules their rows are `not-available`; the known Linux-dependent controls make
-the uvm rows `needs-linux` and PRIME `needs-linuxkpi`. Results are `summary.json` (schema
-`native-tools-summary/1`) plus per-tool JSON. The copy-out of a run belongs to the person who ran
+the uvm rows `needs-linux` and PRIME `needs-linuxkpi`. Every row carries a `layer`, `native` or
+`linux`, and `"schema_version":1`; a row of the linux layer is a comparison labelled not native and
+never meets a native requirement (the summary lists such rows in `linux_rows`). Results are `summary.json` (schema
+`native-tools-summary/2`) plus per-tool JSON. The copy-out of a run belongs to the person who ran
 `make-be.sh`: the user is recorded (`DOAS_USER`, else `SUDO_USER`, else the owner of the copy-out
 parent directory), it must be a user of the boot environment, and the one-shot gives the copy to
 them, the directory 0700 and the files 0600.
