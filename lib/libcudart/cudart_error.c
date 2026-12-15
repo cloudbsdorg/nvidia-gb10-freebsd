@@ -194,36 +194,23 @@ cudaPeekAtLastError(void)
  * the name of a code it does not know still has the error it had.
  */
 /* CPD-OFF -- the lookup and the two getters of a table of codes, once for the driver API and once for the runtime API: the types and the success values differ, and a shared version would be a macro that hides the code */
-cudaError_t
-cudaGetErrorName(cudaError_t error, const char **name)
-{
-	const error_text *entry;
+/* The answer for a code the table does not hold, as the reference says. */
+static const char unrecognized_text[] = "unrecognized error code";
 
-	if (name == NULL)
-		return (cudaErrorInvalidValue);
-	entry = error_find(error);
-	if (entry == NULL) {
-		*name = NULL;
-		return (cudaErrorInvalidValue);
-	}
-	*name = entry->name;
-	return (cudaSuccess);
+const char *
+cudaGetErrorName(cudaError_t error)
+{
+	const error_text *entry = error_find(error);
+
+	return (entry != NULL ? entry->name : unrecognized_text);
 }
 
-cudaError_t
-cudaGetErrorString(cudaError_t error, const char **string)
+const char *
+cudaGetErrorString(cudaError_t error)
 {
-	const error_text *entry;
+	const error_text *entry = error_find(error);
 
-	if (string == NULL)
-		return (cudaErrorInvalidValue);
-	entry = error_find(error);
-	if (entry == NULL) {
-		*string = NULL;
-		return (cudaErrorInvalidValue);
-	}
-	*string = entry->text;
-	return (cudaSuccess);
+	return (entry != NULL ? entry->text : unrecognized_text);
 }
 /* CPD-ON */
 

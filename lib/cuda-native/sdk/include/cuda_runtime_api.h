@@ -127,10 +127,13 @@ extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
 
 extern cudaError_t cudaGetLastError(void);
 extern cudaError_t cudaPeekAtLastError(void);
-extern cudaError_t cudaGetErrorName(cudaError_t error,
-    const char **name);
-extern cudaError_t cudaGetErrorString(cudaError_t error,
-    const char **string);
+/*
+ * The name and the text of an error code, as the Runtime API reference
+ * documents them: the string is the answer.  A code the runtime does not
+ * know is answered with "unrecognized error code", never a null pointer.
+ */
+extern const char *cudaGetErrorName(cudaError_t error);
+extern const char *cudaGetErrorString(cudaError_t error);
 extern cudaError_t cudaRuntimeGetVersion(int *version);
 extern cudaError_t cudaDriverGetVersion(int *version);
 
