@@ -24,6 +24,8 @@
  *       empty-unique              GET_UNIQUE answers length 0, as the real
  *                                 nvidia-drm does; a node is then tied to its
  *                                 card by its PCI id
+ *       hide-twin                 with twin-cards, the host reports only one
+ *                                 device of the id, so only the nodes show it
  *       twin-cards                both cards have the same PCI id, so the id
  *                                 alone cannot tell them apart
  *   DRM_GOLDEN_FAKE_SEAT    a file whose contents are "granted" or "revoked"
@@ -100,6 +102,7 @@ struct fake_state {
 	int		exit_identity;	/* -1, or the identity that exits */
 	int		short_read;
 	int		empty_unique;	/* GET_UNIQUE answers an empty string */
+	int		hide_twin;	/* the host count misses the twin */
 	int		twin_cards;	/* both cards are the same vendor:device */
 	int		extra_props;
 	int		absurd_counts;

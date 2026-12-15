@@ -10,6 +10,7 @@
 #include "dg.h"
 #include "dg_fake.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -17,12 +18,17 @@
 #define FAKE_PCI_OTHER		"1002:73ff"
 #define FAKE_UNIQUE_PREFIX	"pci:"
 
-/* The real nvidia-drm answers length 0 on both passes. */
+/* The real nvidia-drm answers length 0 on both passes on a card node, and a
+ * render node does not answer GET_UNIQUE at all (ENOTTY). */
 int
 fake_get_unique(struct drm_unique *u, const struct fake_node *node)
 {
 	const char *text = fake.empty_unique ? "" : node->unique;
 
+	if (fake.empty_unique && node->render) {
+		errno = ENOTTY;
+		return (-1);
+	}
 	if (u->unique == NULL || u->unique_len == 0) {
 		u->unique_len = fake.empty_unique ? 0 : strlen(text) + 1;
 		return (0);
@@ -71,5 +77,7 @@ fake_bus_pci_id(const char *busid, char *out, size_t outlen, int *same)
 		if (!fake_nodes[i].render &&
 		    strcmp(card_pci_id(&fake_nodes[i]), out) == 0)
 			(*same)++;
+	if (fake.hide_twin)
+		*same = 1;
 	return (0);
 }

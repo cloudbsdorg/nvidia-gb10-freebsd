@@ -25,7 +25,8 @@
 enum unique_answer {
 	UNIQUE_FAILED = -1,
 	UNIQUE_TEXT = 0,
-	UNIQUE_EMPTY = 1
+	UNIQUE_EMPTY = 1,
+	UNIQUE_UNSUPPORTED = 2	/* ENOTTY: a render node has no GET_UNIQUE */
 };
 
 static enum unique_answer
@@ -38,7 +39,7 @@ node_unique(int fd, char *out, size_t outlen)
 	memset(&unique, 0, sizeof(unique));
 	rc = dg_ops_call(fd, DRM_IOCTL_GET_UNIQUE, &unique);
 	if (rc < 0)
-		return (UNIQUE_FAILED);
+		return (errno == ENOTTY ? UNIQUE_UNSUPPORTED : UNIQUE_FAILED);
 	if (unique.unique_len == 0) {
 		out[0] = '\0';
 		return (UNIQUE_EMPTY);
@@ -102,68 +103,96 @@ node_pci(const struct dg_ctx *ctx, const char *path, char *buf, size_t len)
 	return (buf);
 }
 
+/* What one lookup learns as it reads the nodes. */
+struct lookup {
+	struct pci_want	want;
+	int		cards;		/* card nodes matched by PCI id */
+	int		ambiguous;
+	char		seen[DG_MAX_MESSAGE];
+};
+
+/* Whether the opened node REF is the card of the bus id; records what it read. */
+static int
+node_matches(const struct dg_ctx *ctx, const struct dg_node_ref *ref, int fd,
+    struct lookup *lk)
+{
+	char unique[DG_MAX_NAME], pci[DG_MAX_NAME];
+	enum unique_answer answer;
+	int match = 0;
+
+	answer = node_unique(fd, unique, sizeof(unique));
+	pci[0] = '\0';
+	if (answer == UNIQUE_TEXT) {
+		match = strcmp(unique, ctx->busid) == 0;
+	} else if (answer != UNIQUE_FAILED) {
+		/* Empty, or no such ioctl (a render node): the PCI id. */
+		node_pci(ctx, ref->path, pci, sizeof(pci));
+		match = lk->want.known && strcasecmp(pci, lk->want.id) == 0;
+		/* The host count may miss a twin: two card nodes that match by
+		 * id are ambiguous whatever it says. */
+		if (match && strncmp(ref->name, "card", 4) == 0 &&
+		    ++lk->cards > lk->want.same)
+			lk->want.same = lk->cards;
+		if (match && lk->want.same > 1)
+			lk->ambiguous = 1;
+	}
+	if (answer == UNIQUE_FAILED || answer == UNIQUE_UNSUPPORTED) {
+		char status[DG_MAX_NAME * 2];
+
+		snprintf(status, sizeof(status), "GET_UNIQUE failed pci=%s", pci);
+		seen_add(lk->seen, sizeof(lk->seen), ref->name, NULL, status);
+	} else {
+		seen_add(lk->seen, sizeof(lk->seen), ref->name, unique,
+		    pci[0] != '\0' ? pci : "-");
+	}
+	return (match);
+}
+
 int
 dg_find_nodes(struct dg_ctx *ctx, struct dg_node_ref *out, int max)
 {
 	struct dg_node_ref refs[DG_MAX_NODES];
-	char unique[DG_MAX_NAME], pci[DG_MAX_NAME], seen[DG_MAX_MESSAGE];
-	struct pci_want want;
-	int n, found = 0, ambiguous = 0, i;
+	struct lookup lk;
+	int n, found = 0, i;
 
 	ctx->failure[0] = '\0';
-	seen[0] = '\0';
+	memset(&lk, 0, sizeof(lk));
 	n = ctx->ops->scan(refs, DG_MAX_NODES);
 	if (n < 0) {
 		snprintf(ctx->failure, sizeof(ctx->failure),
 		    "cannot read /dev/dri for bus id %s", ctx->busid);
 		return (-1);
 	}
-	pci_want_read(ctx, &want);
+	pci_want_read(ctx, &lk.want);
 	for (i = 0; i < n && found < max; i++) {
-		enum unique_answer answer;
-		int fd, match = 0;
+		int fd = ctx->ops->open(refs[i].path);
 
-		fd = ctx->ops->open(refs[i].path);
 		if (fd < 0) {
-			seen_add(seen, sizeof(seen), refs[i].name, NULL, "open failed");
+			seen_add(lk.seen, sizeof(lk.seen), refs[i].name, NULL,
+			    "open failed");
 			continue;
 		}
-		answer = node_unique(fd, unique, sizeof(unique));
-		pci[0] = '\0';
-		if (answer == UNIQUE_TEXT) {
-			match = strcmp(unique, ctx->busid) == 0;
-		} else if (answer == UNIQUE_EMPTY) {
-			node_pci(ctx, refs[i].path, pci, sizeof(pci));
-			match = want.known && strcasecmp(pci, want.id) == 0;
-			if (match && want.same > 1)
-				ambiguous = 1;
-		}
-		if (answer == UNIQUE_FAILED)
-			seen_add(seen, sizeof(seen), refs[i].name, NULL,
-			    "GET_UNIQUE failed");
-		else
-			seen_add(seen, sizeof(seen), refs[i].name, unique,
-			    pci[0] != '\0' ? pci : "-");
-		if (match && !ambiguous) {
+		if (node_matches(ctx, &refs[i], fd, &lk) && !lk.ambiguous) {
 			ctx->ops->stat_node(refs[i].path, &refs[i]);
 			out[found++] = refs[i];
 		}
 		ctx->ops->close(fd);
 	}
-	if (ambiguous) {
+	if (lk.ambiguous) {
+		found = 0;
 		snprintf(ctx->failure, sizeof(ctx->failure),
-		    "bus id %s: GET_UNIQUE answers empty and %d cards share PCI "
+		    "bus id %s: GET_UNIQUE gives no bus id and %d cards share PCI "
 		    "id %s, so the nodes cannot be told apart (read: %s). Run with only one of "
 		    "these cards present.",
-		    ctx->busid, want.same, want.id, seen);
+		    ctx->busid, lk.want.same, lk.want.id, lk.seen);
 		return (-1);
 	}
 	if (found == 0)
 		snprintf(ctx->failure, sizeof(ctx->failure),
 		    "no /dev/dri node answers bus id %s (%s; read: %s). Check the bus id "
 		    "against pciconf -lv (dddd:bb:ss.f).",
-		    ctx->busid, want.known ? want.id : "no display device at "
-		    "that bus id", seen);
+		    ctx->busid, lk.want.known ? lk.want.id : "no display "
+		    "device at that bus id", lk.seen);
 	return (found);
 }
 

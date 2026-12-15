@@ -114,6 +114,8 @@ read_script(const char *path)
 			fake.empty_unique = 1;
 		} else if (strncmp(line, "twin-cards", 10) == 0) {
 			fake.twin_cards = 1;
+		} else if (strncmp(line, "hide-twin", 9) == 0) {
+			fake.hide_twin = 1;
 		}
 	}
 	fclose(in);

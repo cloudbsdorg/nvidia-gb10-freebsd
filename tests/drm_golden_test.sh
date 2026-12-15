@@ -230,6 +230,36 @@ else
 	head -3 "$W/twin.err"
 fi
 
+# (n3b) the host count of devices may miss a twin: two card nodes that match by
+# PCI id are refused all the same.
+printf 'empty-unique\ntwin-cards\nhide-twin\n' > "$W/script.hidden"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.hidden" \
+	"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+	--jsonl > "$W/hidden.out" 2> "$W/hidden.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/hidden.out" ] && grep -q "2 cards share PCI id 10de:24b7" "$W/hidden.err"; then
+	ok "two card nodes of one PCI id are refused even when the host count misses the twin"
+else
+	bad "two card nodes of one PCI id are refused when the host count misses the twin (rc=$rc)"
+	head -3 "$W/hidden.err"
+fi
+
+# (n3c) a card node whose GET_UNIQUE fails for a real reason (EIO) is not
+# matched by PCI id: only a missing ioctl (a render node) falls back to it.
+printf '#include <stdio.h>\n#include "dg_drm.h"\nint main(void){printf("%%lu\\n",(unsigned long)DRM_IOCTL_GET_UNIQUE);return 0;}\n' > "$W/requ.c"
+build "$W/requ" "$W/requ.c" 2> /dev/null && UNIQ=$("$W/requ") || UNIQ=0
+printf 'ioctl-fail %s\n' "$UNIQ" > "$W/script.eio"
+rc=0
+env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.eio" \
+	"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
+	--jsonl > "$W/eio.out" 2> "$W/eio.err" || rc=$?
+if [ "$rc" -eq 2 ] && [ ! -s "$W/eio.out" ] && grep -q "card1 GET_UNIQUE failed" "$W/eio.err"; then
+	ok "a card node whose GET_UNIQUE fails with EIO is not matched by PCI id"
+else
+	bad "a card node whose GET_UNIQUE fails with EIO is not matched (rc=$rc)"
+	head -3 "$W/eio.err"
+fi
+
 # (n4) with an empty GET_UNIQUE a bus id no card has is refused, naming what
 # each node answered.
 rc=0
