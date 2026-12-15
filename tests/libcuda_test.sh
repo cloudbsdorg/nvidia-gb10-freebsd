@@ -3324,6 +3324,33 @@ if [ "$rc" -eq 0 ]; then
 	run_case "a cuda-native cubin as a module image: refusals, the code of the cubin, the compile of its PTX" \
 	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/cubin_test"
 fi
+# Streams and events: the contract and every error path of each call on the
+# fake backend, the order and the time of the work on its timeline, and the
+# nvrm backend against a scripted semaphore and compute interface.  The
+# library sources are compiled into each program, so the tests reach the
+# timeline of the fake backend and the sync ops of the nvrm provider.
+for _st in stream_test stream_order_test stream_nvrm_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_st.c" $LIBCUDA_SRCS -lthr \
+	    -o "$W/bin/$_st" >"$W/build-$_st.log" 2>&1
+	rc=$?
+	expect_rc "$_st compiles with the library sources" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_st.log"
+done
+if [ -x "$W/bin/stream_test" ]; then
+	run_case "streams and events before cuInit" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/stream_test" preinit
+	run_case "streams and events: every call and every error path" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/stream_test" main
+fi
+if [ -x "$W/bin/stream_order_test" ]; then
+	run_case "streams and events: order, time, launch, contexts, teardown, threads" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_order_test"
+fi
+if [ -x "$W/bin/stream_nvrm_test" ]; then
+	run_case "streams and events on the nvrm backend against scripted semaphores" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
+fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.

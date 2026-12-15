@@ -16,6 +16,7 @@
 #include "cuda_internal.h"
 #include "cuda_nvrm.h"
 #include "cuda_nvrm_internal.h"
+#include "cuda_sync_internal.h"
 
 #ifdef CUDA_NATIVE_TESTING
 static void
@@ -55,6 +56,12 @@ cuda_nvrm_test_launch_ops(void)
 {
 	return (&cuda_nvrm_launch_ops);
 }
+
+const cuda_sync_ops *
+cuda_nvrm_test_sync_ops(void)
+{
+	return (&cuda_nvrm_sync_ops);
+}
 #endif
 
 /* This provider is the native kind: it takes no fake profile, and it
@@ -65,6 +72,9 @@ const cuda_provider cuda_nvrm_provider = {
 	/* The memory backend of the provider: the RM's own memory. */
 	.mem = &cuda_nvrm_mem_ops,
 	.launch = &cuda_nvrm_launch_ops,
+	/* The stream and event backend: the compute queue and the
+	 * semaphores of libnvrm. */
+	.sync = &cuda_nvrm_sync_ops,
 	.enumerate = cuda_nvrm_provider_enumerate,
 	.name = cuda_nvrm_provider_name,
 	.uuid = cuda_nvrm_provider_uuid,

@@ -39,6 +39,7 @@ typedef cuda_device_ops cuda_provider;
 typedef struct cuda_device cuda_device;
 typedef struct cuda_context cuda_context;
 typedef struct cuda_mem_ops cuda_mem_ops;
+typedef struct cuda_sync_ops cuda_sync_ops;
 
 /* The kind of a provider.  The kind is the one fact about a provider: it
  * decides whether the provider takes the fake profiles named by
@@ -243,6 +244,8 @@ typedef struct cuda_launch_ops {
 
 /* The module registry: modules go with their context. */
 void cuda_module_drop_context(struct CUctx_st *context);
+/* The stream and event registry: they go with their context too. */
+void cuda_sync_drop_context(struct CUctx_st *context);
 
 /* The fake launch backend: tests install an executor that plays the part
  * of the GPU and reads the launch it gets. */
@@ -282,6 +285,9 @@ struct cuda_device_ops {
 	const cuda_mem_ops *mem;
 	/* The launch backend of the provider, or null when it has none. */
 	const cuda_launch_ops *launch;
+	/* The stream and event backend of the provider, or null when it has
+	 * none (cuda_sync_internal.h). */
+	const cuda_sync_ops *sync;
 };
 
 extern const cuda_provider cuda_fake_provider;
@@ -290,6 +296,7 @@ extern const cuda_provider cuda_nvrm_provider;
 CUresult cuda_nvrm_test_context(void **context);
 CUresult cuda_nvrm_test_destroy(void *context);
 const cuda_launch_ops *cuda_nvrm_test_launch_ops(void);
+const cuda_sync_ops *cuda_nvrm_test_sync_ops(void);
 void cuda_module_test_no_launch(int on);
 /* A test gives the modules of every context these launch ops, in place of
  * the ones of the provider; a null pointer takes them away. */

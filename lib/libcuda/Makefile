@@ -17,6 +17,8 @@ SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_compiler.c cuda_compiler_process.c \
 		cuda_module.c cuda_module_image.c cuda_module_cubin.c \
 		cuda_module_build.c cuda_module_params.c cuda_module_launch.c \
+		cuda_sync.c cuda_stream.c cuda_event.c cuda_fake_sync.c \
+		cuda_nvrm_sync.c \
 		${CUBIN_SRCS} cnfatbin_sha256.c
 # The profiles of the fake provider are test data under test/fixtures.
 # The reader of the cuda-native cubin is the one of the SDK tools.

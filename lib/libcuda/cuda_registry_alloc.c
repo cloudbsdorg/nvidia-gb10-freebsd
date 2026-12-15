@@ -73,7 +73,10 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 {
 	cuda_allocation *entry, *next;
 
-	/* The modules go first: they hold the globals' allocations. */
+	/* The streams and events go first: nothing queued on them may
+	 * outlive the context.  The modules go next: they hold the globals'
+	 * allocations. */
+	cuda_sync_drop_context(context);
 	cuda_module_drop_context(context);
 	entry = take_allocations(context);
 	while (entry != NULL) {

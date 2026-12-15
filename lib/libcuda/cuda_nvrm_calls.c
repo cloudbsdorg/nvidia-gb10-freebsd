@@ -107,6 +107,37 @@ nvrm_load(void)
 	return (0);
 }
 
+/* Load libnvrm for one of its interfaces (the compute calls, the semaphore
+ * calls) and bind the calls of it with bind().  A library that cannot be
+ * loaded, or that lacks a call, leaves the interface unbound and says why;
+ * clear() puts the interface back as it was.  The caller holds the lock of
+ * the interface.  0 when it is bound. */
+int
+cuda_nvrm_load_interface(int *ready, int (*bind)(void *handle),
+    void (*clear)(void), const char *missing)
+{
+	char text[256];
+	void *handle;
+
+	if (*ready)
+		return (0);
+	handle = dlopen(cuda_nvrm_library_name(), RTLD_LAZY | RTLD_LOCAL);
+	if (handle == NULL) {
+		snprintf(text, sizeof(text), "could not load %s: %s",
+		    cuda_nvrm_library_name(), dlerror());
+		cuda_reason_set(text);
+		return (-1);
+	}
+	if (bind(handle) != 0) {
+		clear();
+		dlclose(handle);
+		cuda_reason_set(missing);
+		return (-1);
+	}
+	*ready = 1;
+	return (0);
+}
+
 void
 cudaNvrmBindApi(const cuda_nvrm_api *api)
 {

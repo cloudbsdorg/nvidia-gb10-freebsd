@@ -42,6 +42,8 @@ static const error_text errors[] = {
 	    "The PTX compiler is not installed: install it or set CUDA_NATIVE_PTX_COMPILER." },
 	{ CUDA_ERROR_INVALID_HANDLE, "CUDA_ERROR_INVALID_HANDLE",
 	    "The handle is not valid." },
+	{ CUDA_ERROR_NOT_READY, "CUDA_ERROR_NOT_READY",
+	    "The asynchronous work is not complete yet." },
 	{ CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES, "CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES",
 	    "The launch asks for more resources than the device has." },
 	{ CUDA_ERROR_LAUNCH_TIMEOUT, "CUDA_ERROR_LAUNCH_TIMEOUT",

@@ -16,6 +16,7 @@
 
 #include "cuda_internal.h"
 #include "cuda_module_internal.h"
+#include "cuda_sync_internal.h"
 
 /* What the device attributes fall back to when the provider names none. */
 #define DEFAULT_MAX_THREADS 1024
@@ -234,6 +235,7 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 	};
 	struct CUctx_st *context;
 	struct CUfunc_st *func;
+	struct CUstream_st *held = NULL;
 	launch_job job;
 	CUresult result = cuda_registry_result();
 
@@ -244,10 +246,12 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	if (f == NULL)
 		return (CUDA_ERROR_INVALID_HANDLE);
-	if (hStream != NULL)
-		return (cuda_module_refuse(CUDA_ERROR_NOT_SUPPORTED, "streams are "
-		    "not implemented: a launch is synchronous, pass the null "
-		    "stream"));
+	/* A launch runs when it is submitted, so the work queued on its
+	 * stream before it (a wait for an event, a record) is reached first;
+	 * the null stream is the default stream. */
+	result = cuda_stream_run_begin(hStream, context, &held);
+	if (result != CUDA_SUCCESS)
+		return (result);
 	memset(&job, 0, sizeof(job));
 	pthread_mutex_lock(&cuda_module_lock);
 	func = cuda_module_function_find_locked(f);
@@ -258,7 +262,8 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 		result = launch_prepare(context, func, &cfg, kernelParams,
 		    extra, &job);
 	pthread_mutex_unlock(&cuda_module_lock);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	return (launch_run(&job));
+	if (result == CUDA_SUCCESS)
+		result = launch_run(&job);
+	cuda_stream_release(held);
+	return (result);
 }

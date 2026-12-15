@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 22, 2026
+.Dd December 15, 2026
 .Dt LIBCUDA 3
 .Os
 .Sh NAME
@@ -76,6 +76,32 @@ libcuda
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
 .Ft CUresult
 .Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
+.Ft CUresult
+.Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
+.Ft CUresult
+.Fn cuStreamCreateWithPriority "CUstream *phStream" "unsigned int flags" "int priority"
+.Ft CUresult
+.Fn cuStreamDestroy "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamSynchronize "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamQuery "CUstream hStream"
+.Ft CUresult
+.Fn cuStreamWaitEvent "CUstream hStream" "CUevent hEvent" "unsigned int flags"
+.Ft CUresult
+.Fn cuCtxGetStreamPriorityRange "int *leastPriority" "int *greatestPriority"
+.Ft CUresult
+.Fn cuEventCreate "CUevent *phEvent" "unsigned int flags"
+.Ft CUresult
+.Fn cuEventDestroy "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventRecord "CUevent hEvent" "CUstream hStream"
+.Ft CUresult
+.Fn cuEventSynchronize "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventQuery "CUevent hEvent"
+.Ft CUresult
+.Fn cuEventElapsedTime "float *pMilliseconds" "CUevent hStart" "CUevent hEnd"
 .Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
@@ -162,9 +188,23 @@ and the modules and kernel launches
 .Fn cuModuleLoadDataEx ,
 .Fn cuModuleUnload ,
 .Fn cuModuleGetFunction ,
-.Fn cuModuleGetGlobal
+.Fn cuModuleGetGlobal ,
+.Fn cuLaunchKernel ;
+the streams and events
+.Fn cuStreamCreate ,
+.Fn cuStreamCreateWithPriority ,
+.Fn cuStreamDestroy ,
+.Fn cuStreamSynchronize ,
+.Fn cuStreamQuery ,
+.Fn cuStreamWaitEvent ,
+.Fn cuCtxGetStreamPriorityRange ,
+.Fn cuEventCreate ,
+.Fn cuEventDestroy ,
+.Fn cuEventRecord ,
+.Fn cuEventSynchronize ,
+.Fn cuEventQuery
 and
-.Fn cuLaunchKernel .
+.Fn cuEventElapsedTime .
 Every other call of the Driver API is outside this subset: a name that this
 library does not export is not found by
 .Fn cuGetProcAddress .
@@ -463,11 +503,12 @@ the first time and closes it when it is released for the last time.
 .Pp
 .Fn cuCtxSynchronize
 waits for the work of the calling thread's context.
-A launch of this library is synchronous, so the work is complete when
-.Fn cuLaunchKernel
-returns and there is nothing to wait for; the call returns
+A launch of this library is synchronous, so the work that can be outstanding
+is what the streams hold (see
+.Sx Streams and events ) :
+the call waits for every event that is recorded and not reached, and returns
 .Dv CUDA_SUCCESS
-when the thread has a context, and
+when the thread has a context and nothing is outstanding, and
 .Dv CUDA_ERROR_INVALID_CONTEXT
 when it has none.
 .Pp
@@ -609,7 +650,16 @@ packs the parameters of
 (the buffer pointer, the buffer size and the end marker; the size may be
 larger than the parameters, as for a padded struct) into the layout of
 the kernel and runs the launch synchronously.
-The null stream is the only stream.
+The launch runs on
+.Fa hStream :
+it first waits for what is queued on that stream before it (a wait for an
+event, a record), so a stream that waits for an event that is not reached
+holds the launch until it is.
+A stream that was destroyed or never made returns
+.Dv CUDA_ERROR_INVALID_HANDLE
+and one of another context
+.Dv CUDA_ERROR_INVALID_CONTEXT ;
+the null stream is the default stream of the context.
 A zero dimension, a grid or block dimension over its limit, a block of more
 than 1024 threads, more threads than the
 .Li .maxntid
@@ -630,6 +680,81 @@ The nvrm provider hands the launch to the compute interface of libnvrm; where
 libnvrm has none, a module load returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 with that reason.
+.Ss Streams and events
+A stream is a queue of work of one context that runs in the order it was
+queued.
+The work of two streams has no order unless an event ties them: an event
+recorded on one stream with
+.Fn cuEventRecord
+and waited for by another with
+.Fn cuStreamWaitEvent .
+The null stream is the default stream of the context; it is after every
+stream of the context, and
+.Fn cuStreamDestroy
+refuses it with
+.Dv CUDA_ERROR_INVALID_HANDLE .
+.Pp
+The work of this library runs when it is submitted: a launch returns when the
+kernel is done.
+An event is therefore reached when the work queued before it on its stream is
+done and every event its stream waits for is reached; an event of a stream
+that waits for nothing is reached when it is recorded.
+.Fn cuStreamSynchronize
+and
+.Fn cuEventSynchronize
+return when the stream or the event is reached;
+.Fn cuStreamQuery
+and
+.Fn cuEventQuery
+return
+.Dv CUDA_SUCCESS
+when it is and
+.Dv CUDA_ERROR_NOT_READY
+when it is not.
+An event that was never recorded is reached at once, and a wait for it is a
+no-op.
+.Fn cuEventElapsedTime
+stores the time in milliseconds between the points two events were reached;
+it returns
+.Dv CUDA_ERROR_INVALID_HANDLE
+for an event that was never recorded or was made with
+.Dv CU_EVENT_DISABLE_TIMING ,
+and
+.Dv CUDA_ERROR_NOT_READY
+for one that is not reached.
+The nvrm provider records an event by waiting for its compute queue and then
+releasing a slot of a semaphore pool of the context through libnvrm, and the
+time is the monotonic clock at the release; the fake provider keeps a
+timeline of its own that a test holds and releases.
+.Pp
+The flags are
+.Dv CU_STREAM_NON_BLOCKING
+for a stream, and
+.Dv CU_EVENT_BLOCKING_SYNC
+and
+.Dv CU_EVENT_DISABLE_TIMING
+for an event; the flags of
+.Fn cuStreamWaitEvent
+must be zero.
+Another flag returns
+.Dv CUDA_ERROR_INVALID_VALUE ,
+and
+.Dv CU_EVENT_INTERPROCESS
+returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuCtxGetStreamPriorityRange
+reports the least priority 0 and the greatest priority -1; a priority outside
+the range given to
+.Fn cuStreamCreateWithPriority
+is taken into it.
+.Pp
+A handle names a stream or an event only while it lives: a destroyed handle,
+a handle that was never made and a second destroy return
+.Dv CUDA_ERROR_INVALID_HANDLE ,
+and a handle of another context returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+The streams and the events of a context are destroyed with it.
+A destroy waits for the calls that use the handle.
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and

@@ -1321,7 +1321,7 @@ check_config_refusals(void)
 	CHECK(strstr(cudaNativeFailureReason(), "more threads than the "
 	    "device") != NULL);
 	CHECK_EQ(LAUNCH(fx.fnoargs, 1, 1, 1, 1, 1, 1, 0,
-	    (CUstream)(void *)&sz, NULL, NULL), CUDA_ERROR_NOT_SUPPORTED);
+	    (CUstream)(void *)&sz, NULL, NULL), CUDA_ERROR_INVALID_HANDLE);
 	/* a refused launch reaches no executor */
 	before = cuda_fake_launch_count();
 	CHECK_EQ(LAUNCH(fx.f, 0, 1, 1, 1, 1, 1, 0, NULL, fx.kp, NULL),
