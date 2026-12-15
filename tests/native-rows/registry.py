@@ -69,7 +69,11 @@ def register(provider):
 def discover(directory):
     """Import every provider file of a directory, in name order.  A file that cannot be imported is an error that
     names the file: a provider that silently did not register would read as a requirement nobody tests."""
-    for fname in sorted(os.listdir(directory)):
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError as exc:
+        raise RegistryError("cannot read the provider directory %s: %s" % (directory, exc))
+    for fname in names:
         if not fname.endswith(".py") or fname.startswith("_"):
             continue
         path = os.path.join(directory, fname)
@@ -143,7 +147,7 @@ def read_kld(env):
     """(modules, error): the Linux-layer modules loaded now, or why the listing could not be read."""
     argv = env.get(KLDSTAT_COMMAND_VAR, "kldstat -v").split()
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=KLDSTAT_TIMEOUT_SECONDS)
+        done = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=KLDSTAT_TIMEOUT_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [], "%s: %s" % (argv[0], exc)
     if done.returncode != 0 or not done.stdout.strip():
@@ -171,8 +175,8 @@ def run_command(spec, env):
     full = dict(env)
     full.update(spec.env)
     try:
-        proc = subprocess.Popen(spec.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=full,
-                                start_new_session=True)
+        proc = subprocess.Popen(spec.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                env=full, start_new_session=True)
     except OSError as exc:
         return START_FAILED_RC, "cannot start %s: %s" % (spec.argv[0], exc)
     try:
@@ -238,11 +242,11 @@ def failed_lines(out):
 
 
 def suite_check(rc, out):
-    """The suite rule of scripts/run-suites.sh: exit 0, no line that is or starts with FAIL, and at least one ok
-    line."""
+    """The suite rule of scripts/run-suites.sh, without its tab clause: exit 0, no line that is or starts with FAIL, and at
+    least one line that is ok or starts with "ok "."""
     lines = out.splitlines()
     failed = failed_lines(out)
-    passed = [ln for ln in lines if ln.strip() == "ok" or ln.startswith("ok ") or ln.startswith("\t")]
+    passed = [ln for ln in lines if ln.strip() == "ok" or ln.startswith("ok ")]
     if rc != 0 or failed:
         return rows.RESULT_FAIL, "exit %d, %d failed line(s)%s" % (rc, len(failed), (": " + failed[0]) if failed else "")
     if not passed:

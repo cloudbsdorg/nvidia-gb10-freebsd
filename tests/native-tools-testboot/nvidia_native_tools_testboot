@@ -137,6 +137,8 @@ native_row_linux_loaded()
 {
 	kldstat -v > "$OUT/row-guard.kldstat" 2>&1 || return 2
 	[ -s "$OUT/row-guard.kldstat" ] || return 2
+	# a listing without its kernel line is not a kldstat -v listing: a layout this parser does not know is an error
+	awk '$5 == "kernel" { f = 1 } END { exit f ? 0 : 1 }' "$OUT/row-guard.kldstat" || return 2
 	guard_linux_loaded "$OUT/row-guard.kldstat"
 }
 
@@ -154,14 +156,15 @@ row()	# row <name> <status> <detail>
 	_row_status=$2
 	_row_detail=$3
 	if [ "$2" = pass ] && [ -n "${ROW_GUARD_READ:-}" ]; then
-		if type guard_linux_loaded > /dev/null 2>&1 && type native_row_linux_loaded > /dev/null 2>&1; then
+		if type guard_linux_loaded > /dev/null 2>&1; then
 			_row_linux=$(native_row_linux_loaded); _row_rc=$?
 		else
 			_row_linux=; _row_rc=127
 		fi
 		if [ "$_row_rc" != 0 ]; then
 			_row_status=error
-			_row_detail="a native pass could not be checked for a Linux layer (kldstat -v unreadable, or the guard library lacks guard_linux_loaded); the step said pass: $3"
+			_row_detail="a native pass could not be checked for a Linux layer (kldstat -v unreadable or of an unknown layout, or the guard library lacks guard_linux_loaded); the step said pass: $3"
+			cp "$OUT/row-guard.kldstat" "$OUT/row-guard-$1.kldstat" 2> /dev/null
 		elif [ -n "$_row_linux" ]; then
 			_row_status=fail
 			_row_names=$(printf '%s' "$_row_linux" | tr '\n' ' ')

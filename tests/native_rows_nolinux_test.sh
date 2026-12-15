@@ -137,6 +137,21 @@ expect error "$(field "$_l" status)" "a guard that was read and lacks guard_linu
 ( PATH="$T/linux-bin:$PATH"; . "$T/row.sh"; . "$KIT/guard.sh"; ROW_GUARD_READ=1; row probe-x pass "it worked" > /dev/null )
 [ -s "$OUT/row-guard-probe-x.kldstat" ] && grep -q linuxkpi "$OUT/row-guard-probe-x.kldstat" && ok "a failed row keeps its listing as row-guard-<row>.kldstat" || no "no listing was kept for the failed row"
 
+# the real captures of the repository: the stock listing names nothing, the 2026-11-23 listing names the drm-kmod stack
+expect "" "$(guard_linux_loaded "$repo/tests/data/native-tools-env-before-20261122T072752Z.kldstat")" "guard_linux_loaded: the real stock listing of 2026-11-22 names nothing"
+_real=$(guard_linux_loaded "$repo/tests/data/native-tools-boot-20261123T013024Z/env-before.kldstat" | tr '\n' ' ')
+for _n in amdgpu.ko drm.ko linuxkpi_video.ko dmabuf.ko lindebugfs.ko ttm.ko; do
+	case " $_real" in *" $_n "*) ok "guard_linux_loaded: the real listing of 2026-11-23 names $_n" ;; *) no "guard_linux_loaded: the real listing of 2026-11-23 lacks $_n" ;; esac
+done
+# a listing with no kernel line is of a layout the parser does not know: an error
+mkdir -p "$T/nokernel-bin"
+printf '#!/bin/sh\necho "a b c d e"\n' > "$T/nokernel-bin/kldstat"
+chmod 755 "$T/nokernel-bin/kldstat"
+_l=$(rowline "$T/nokernel-bin" pass "it worked")
+expect error "$(field "$_l" status)" "a listing with no kernel line makes a pass row an error"
+# the wiring: the one-shot sets ROW_GUARD_READ right after it reads guard.sh
+grep -q '\. "\$KIT/guard.sh"; ROW_GUARD_READ=1' "$RC" && ok "run_body sets ROW_GUARD_READ on the line that reads guard.sh" || no "run_body does not set ROW_GUARD_READ after reading guard.sh"
+
 # (c) before guard.sh is read there is no guard: the row is written as it is
 _l=$(rowline "$T/linux-bin" pass "it worked" nolib)
 expect pass "$(field "$_l" status)" "a row written before guard.sh is read is written as it is"

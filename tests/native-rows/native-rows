@@ -68,7 +68,7 @@ def split_flags(command, args):
             if arg not in COMMAND_OPTIONS[command]:
                 return None, None, "%s does not take %s" % (command, arg)
             if arg in VALUED:
-                if i + 1 >= len(args):
+                if i + 1 >= len(args) or args[i + 1].startswith("--"):
                     return None, None, "%s needs a value" % arg
                 flags[arg], i = args[i + 1], i + 1
             else:
@@ -125,8 +125,12 @@ def cmd_run(env, out, wanted, mode):
         return rows.EXIT_USAGE
     log = None
     if out:
-        os.makedirs(out, exist_ok=True)
-        log = open(os.path.join(out, RESULTS_FILE), "w", encoding="utf-8")
+        try:
+            os.makedirs(out, exist_ok=True)
+            log = open(os.path.join(out, RESULTS_FILE), "w", encoding="utf-8")
+        except OSError as exc:
+            print("native-rows: cannot write the results to %s: %s" % (out, exc), file=sys.stderr)
+            return rows.EXIT_USAGE
     done = []
     try:
         for prov, spec in pairs:

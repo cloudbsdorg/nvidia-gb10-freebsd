@@ -249,6 +249,29 @@ cp "$T/bin4-probe" "$T/bin4/cuda_launch_probe"
 env NATIVE_ROWS_BIN=$T/bin4 NATIVE_ROWS_REPO=$T/repo3 NATIVE_ROWS_KLDSTAT=$T/bin4/kldstat-clean PATH=/bin:/usr/bin LD_LIBRARY_PATH=/opt/own LDOUT=$T/ld.out TMPDIR=$T $NR run --out "$T/run14" --rows cuda.launch-probe > /dev/null 2>&1
 expect "$T/bin4:/opt/own" "$(cat "$T/ld.out" 2> /dev/null)" "the probe gets NATIVE_ROWS_BIN and the caller's own LD_LIBRARY_PATH"
 
+# output that is not UTF-8 is a row, not a crash; a suite that printed only indented lines checked nothing
+mkdir -p "$T/bin5"
+cp "$BIN/kldstat-clean" "$BIN/nvptx-compile" "$T/bin5/"
+mkexe "$T/bin5/cuda_launch_probe" 'printf "\377\n"; echo "PASS saxpy"; echo "PASS revblock"'
+env NATIVE_ROWS_BIN=$T/bin5 NATIVE_ROWS_REPO=$T/repo3 NATIVE_ROWS_KLDSTAT=$T/bin5/kldstat-clean PATH=/bin:/usr/bin TMPDIR=$T $NR run --out "$T/run15" --rows cuda.launch-probe > /dev/null 2>&1
+expect pass "$(first_result "$T/run15/results.jsonl")" "a program that prints a byte that is not UTF-8 still gives its row"
+mkdir -p "$T/repo5/tests"
+printf '#!/bin/sh\nprintf "\\tonly an indented line\\n"\n' > "$T/repo5/tests/libcuda_test.sh"
+cp "$T/repo5/tests/libcuda_test.sh" "$T/repo5/tests/libcudart_test.sh"
+env NATIVE_ROWS_BIN=$T/bin5 NATIVE_ROWS_REPO=$T/repo5 NATIVE_ROWS_KLDSTAT=$T/bin5/kldstat-clean PATH=/bin:/usr/bin TMPDIR=$T $NR run --out "$T/run16" --rows cuda.libcuda-suite > /dev/null 2>&1
+expect fail "$(first_result "$T/run16/results.jsonl")" "a suite that printed only an indented line is a fail"
+
+# a path that cannot be made, a provider directory that is not there, an option that swallows the next one: exit 2, no traceback
+env_clean $NR run --out /dev/null/x > "$T/e1.out" 2>&1
+expect 2 $? "run --out under a file exits 2"
+grep -q 'cannot write the results' "$T/e1.out" && ok "and says what it could not write" || no "it does not say: $(head -2 "$T/e1.out")"
+env_clean NATIVE_ROWS_PROVIDERS=$T/no-such-dir $NR list > "$T/e2.out" 2>&1
+expect 2 $? "a provider directory that is not there exits 2"
+grep -q 'cannot read the provider directory' "$T/e2.out" && ok "and names it" || no "it does not name it: $(head -2 "$T/e2.out")"
+( cd "$T" && env_clean $NR run --out --json > "$T/e3.out" 2>&1 )
+expect 2 $? "run --out --json exits 2 (the value of --out is missing)"
+[ -d "$T/--json" ] && no "a directory named --json was made" || ok "and no directory named --json is made"
+
 # the text says what each state means and what was written
 grep -q 'requirement cuda-launch  *linux-only  *only a linux row passed it' "$T/run2.out" && ok "a state is followed by what it means" || no "no hint after the state: $(grep requirement "$T/run2.out")"
 grep -q 'wrote .*results.jsonl' "$T/run1.out" && ok "the text says where the files are" || no "the text does not say where the files are"
