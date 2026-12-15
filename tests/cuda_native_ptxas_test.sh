@@ -691,6 +691,56 @@ if [ $rc -eq 0 ]; then
 	expect_rc "the unit test of the cubin reader passes" $rc 0
 fi
 
+# ---- a module with no kernel (CMake's compiler identification) -------------
+# CMake identifies a CUDA compiler by compiling a source with no kernel in it
+# for each architecture; the PTX holds no .entry.  ptxas writes a cubin for
+# it without asking the helper, which refuses a module with no kernel; a
+# kernel named only in a comment does not count.
+cat >"$W/nokernel.ptx" <<'EOF2'
+// a .entry in a comment is not a kernel
+.version 8.7
+.target sm_120
+.address_size 64
+
+/*
+.entry old_kernel()
+*/
+.func helper()
+{
+	ret;	// .entry again
+}
+/* .visible .entry at_the_end_of_a_comment */
+EOF2
+rm -f "$W/nokernel.log" "$W/nokernel.cubin"
+FX_REFUSE="nvptx-compile: the module has no kernel" FX_LOG="$W/nokernel.log" \
+    "$PT" -m64 -O0 -v --gpu-name sm_120 --output-file "$W/nokernel.cubin" "$W/nokernel.ptx" >"$W/nk.out" 2>"$W/nk.err"
+rc=$?
+[ $rc -eq 0 ] && [ -s "$W/nokernel.cubin" ]
+expect_rc "ptxas assembles a module with no kernel without the helper" $? 0
+[ ! -e "$W/nokernel.log" ]
+expect_rc "the helper was not run for the module with no kernel" $? 0
+"$OD" "$W/nokernel.cubin" >"$W/nk-od.out" 2>"$W/nk-od.err"
+expect_rc "cuda-objdump reads the cubin of a module with no kernel" $? 0
+grep -Fq "ptxas info    : no .entry in $W/nokernel.ptx" "$W/nk.err"
+expect_rc "-v says on the standard error that the module has no kernel" $? 0
+FX_REFUSE="nvptx-compile: the module has no kernel" "$PT" -m64 --gpu-name sm_120 --output-file "$W/nokernel-q.cubin" "$W/nokernel.ptx" >"$W/nkq.out" 2>"$W/nkq.err"
+rc=$?
+[ $rc -eq 0 ] && [ ! -s "$W/nkq.err" ]
+expect_rc "without -v the module with no kernel is assembled in silence" $? 0
+# A kernel the scan can see goes to the helper however the directive is
+# spelled, so a refusal there is the helper's.
+for form in '.visible .entry k()' '.visible.entry k()' '.entry k()' '.weak .entry k()'; do
+	printf '.version 8.7\n.target sm_120\n.address_size 64\n/* a comment */\n%s\n{\n\tret;\n}\n' "$form" >"$W/kform.ptx"
+	FX_REFUSE="nvptx-compile: asked on purpose" "$PT" --gpu-name sm_120 --output-file "$W/kform.cubin" "$W/kform.ptx" >"$W/kf.out" 2>"$W/kf.err"
+	rc=$?
+	[ $rc -eq 1 ] && grep -Fq 'asked on purpose' "$W/kf.err"
+	expect_rc "the helper is asked about a module that spells its kernel: $form" $? 0
+done
+FX_REFUSE="nvptx-compile: refused on purpose" "$PT" --gpu-name sm_120 --output-file "$W/withk.cubin" "$W/vadd.ptx" >"$W/wk.out" 2>"$W/wk.err"
+rc=$?
+[ $rc -eq 1 ] && grep -Fq 'refused on purpose' "$W/wk.err"
+expect_rc "a module with a kernel still goes to the helper and its refusal fails the build" $? 0
+
 # ---- the manuals -----------------------------------------------------------------
 for man in nvptxas.1 cuda-objdump.1 nvptxas.5; do
 	[ -f "$CN/man/$man" ] || { bad "the manual $man exists"; continue; }

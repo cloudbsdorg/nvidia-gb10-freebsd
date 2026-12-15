@@ -46,6 +46,19 @@ stays in the cubin so that the loader can compile it again for another chip
 or for a newer compiler.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
+A PTX with no
+.Li .entry
+directive outside its comments (a line comment, or a block comment) holds no
+kernel: the PTX compiler helper is not run, and the cubin holds the PTX and
+no code.
+CMake compiles a source with no kernel to identify the compiler, so
+.Nm
+accepts it and succeeds; with
+.Fl v
+it says so on the standard error.
+If your PTX should have a kernel, check that its
+.Li .entry
+is not inside a comment.
 .Pp
 The input must contain exactly one
 .Li .target
