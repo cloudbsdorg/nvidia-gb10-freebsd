@@ -11,6 +11,7 @@
  *   soft.h      the exact software conversions (the host path)
  *   convert.h   the __nv_cvt_* functions, with the PTX forms from sm_89
  *   classes.h   __nv_fp8_e4m3, __nv_fp8_e5m2 and their x2 and x4 types
+ *   e8m0.h      __nv_cvt_e8m0_to_bf16raw, the E8M0 block scale
  *
  * Subset: the types, the constructors and the __nv_cvt_* functions above.
  * The arithmetic and comparison operators the real header does not have
@@ -27,6 +28,7 @@
 #include "cuda_native/fp8/soft.h"
 #include "cuda_native/fp8/convert.h"
 #include "cuda_native/fp8/classes.h"
+#include "cuda_native/fp8/e8m0.h"
 
 #endif /* __cplusplus */
 

@@ -28,11 +28,11 @@
 /* The type the function returns and the one it takes, as the reference has them. */
 static_assert(sizeof(__nv_bfloat16_raw) == 2, "a raw bfloat16 is two bytes");
 
-__global__ void k_e8m0(const unsigned char *in, unsigned short *out)
+// isa: k_e8m0|st\.global\.
+extern "C" __global__ void k_e8m0(const unsigned char *in, unsigned short *out)
 {
 	out[threadIdx.x] = __nv_cvt_e8m0_to_bf16raw(in[threadIdx.x]).x;
 }
-// isa: k_e8m0|st\.global
 
 #if !defined(__CUDA_ARCH__)
 
