@@ -27,7 +27,7 @@
 #ifndef CUB_NATIVE_DEVICE_DEVICE_SEGMENTED_RADIX_SORT_CUH_
 #define CUB_NATIVE_DEVICE_DEVICE_SEGMENTED_RADIX_SORT_CUH_
 
-#include "../detail/radix_sort.cuh"
+#include "cub/detail/radix_sort.cuh"
 
 namespace cub {
 

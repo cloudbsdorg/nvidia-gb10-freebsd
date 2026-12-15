@@ -26,7 +26,7 @@
 #define CUDA_NATIVE_FP8_CLASSES_H_
 
 #include "convert.h"
-#include "../int_ctors.h"
+#include "cuda_native/int_ctors.h"
 
 namespace cuda_native {
 namespace fp8 {

@@ -20,7 +20,7 @@
 #ifndef CUB_NATIVE_DEVICE_DEVICE_SCAN_CUH_
 #define CUB_NATIVE_DEVICE_DEVICE_SCAN_CUH_
 
-#include "../detail/scan.cuh"
+#include "cub/detail/scan.cuh"
 
 namespace cub {
 

@@ -69,9 +69,9 @@ __host__ __device__ __forceinline__ unsigned int encode_double(double v,
 	if (a2 >= (double)half_units(MAX_CODE))
 		return sign | MAX_CODE;
 	/* The largest code at or below the magnitude: a scan of the eight codes. */
-	for (unsigned int c = 1u; c <= MAX_CODE; c++)
-		if ((double)half_units(c) <= a2)
-			lo = c;
+	for (unsigned int code = 1u; code <= MAX_CODE; code++)
+		if ((double)half_units(code) <= a2)
+			lo = code;
 	exact = (double)half_units(lo) == a2;
 	switch (mode) {
 	case cudaRoundZero:

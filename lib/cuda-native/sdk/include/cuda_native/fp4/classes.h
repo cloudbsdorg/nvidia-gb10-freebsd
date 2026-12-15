@@ -22,7 +22,7 @@
 #define CUDA_NATIVE_FP4_CLASSES_H_
 
 #include "convert.h"
-#include "../int_ctors.h"
+#include "cuda_native/int_ctors.h"
 
 /* __nv_fp4_e2m1: one code. */
 struct __nv_fp4_e2m1 {

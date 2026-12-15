@@ -21,7 +21,7 @@
 #ifndef CUB_NATIVE_DEVICE_DEVICE_REDUCE_CUH_
 #define CUB_NATIVE_DEVICE_DEVICE_REDUCE_CUH_
 
-#include "../detail/reduce.cuh"
+#include "cub/detail/reduce.cuh"
 
 namespace cub {
 

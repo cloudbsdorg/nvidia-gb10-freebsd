@@ -23,7 +23,7 @@
 #ifndef CUB_NATIVE_BLOCK_BLOCK_SCAN_CUH_
 #define CUB_NATIVE_BLOCK_BLOCK_SCAN_CUH_
 
-#include "../detail/scan_core.cuh"
+#include "cub/detail/scan_core.cuh"
 
 namespace cub {
 

@@ -26,7 +26,7 @@
 #ifndef CUB_NATIVE_BLOCK_BLOCK_LOAD_CUH_
 #define CUB_NATIVE_BLOCK_BLOCK_LOAD_CUH_
 
-#include "../detail/runtime.cuh"
+#include "cub/detail/runtime.cuh"
 
 namespace cub {
 
