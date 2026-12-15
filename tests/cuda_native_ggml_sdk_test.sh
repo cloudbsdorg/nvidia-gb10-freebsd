@@ -45,19 +45,29 @@ if hdr_ptx dp4a_floor61 "$K/dp4a_test.cu" sm_61 "$W/dp4a.sm61.ptx"; then
 		fi
 	done
 fi
-# CUDA_NATIVE_DP4A_SOFTWARE makes the device take the software sum, so the
-# architecture that has the instructions then has none, and the six kernels
-# are still there.
+# CUDA_NATIVE_DP4A_SOFTWARE makes the device take the software sum: the
+# architecture that has the instructions then has none, the six kernels are
+# still there, and each kernel multiplies its lanes (four products for a dp4a,
+# two for a dp2a; the kernels take no thread index, so no other multiply is in
+# them).  The PTX is checked here, not run.
 if hdr_ptx dp4a_soft "$K/dp4a_test.cu" "$ARCH" "$W/dp4a.soft.ptx" \
     -DCUDA_NATIVE_DP4A_SOFTWARE; then
-	nentry=$(grep -c '^\.visible \.entry k_dp' "$W/dp4a.soft.ptx")
 	if grep -qE 'dp[24]a\.' "$W/dp4a.soft.ptx"; then
 		bad "the $ARCH PTX of dp4a_test.cu with CUDA_NATIVE_DP4A_SOFTWARE still has a dp4a or dp2a instruction"
-	elif [ "$nentry" -ne 6 ]; then
-		bad "the $ARCH PTX of dp4a_test.cu with CUDA_NATIVE_DP4A_SOFTWARE has $nentry kernels, want 6"
 	else
-		ok "CUDA_NATIVE_DP4A_SOFTWARE takes the device to the software sum (six kernels, no dp4a or dp2a)"
+		ok "the $ARCH PTX of dp4a_test.cu with CUDA_NATIVE_DP4A_SOFTWARE has no dp4a or dp2a instruction"
 	fi
+	for spec in k_dp4a_s:4 k_dp4a_u:4 k_dp2a_lo_s:2 k_dp2a_hi_s:2 \
+	    k_dp2a_lo_u:2 k_dp2a_hi_u:2; do
+		kname=${spec%:*}
+		want=${spec#*:}
+		got=$(hdr_kernel_ptx "$W/dp4a.soft.ptx" "$kname" | grep -cE '(mad|mul)\.lo\.')
+		if [ "$got" -ge "$want" ]; then
+			ok "$kname with CUDA_NATIVE_DP4A_SOFTWARE multiplies its lanes ($got multiplies, want at least $want)"
+		else
+			bad "$kname with CUDA_NATIVE_DP4A_SOFTWARE has $got multiplies, want at least $want; if the software sum now compiles without mul.lo or mad.lo, change this pattern"
+		fi
+	done
 fi
 
 # With the conversions opted out, make_half2 of floats is refused.

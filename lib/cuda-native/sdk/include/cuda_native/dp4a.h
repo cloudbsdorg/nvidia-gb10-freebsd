@@ -47,8 +47,10 @@ namespace dp {
 enum {
 	BYTE_BITS = 8,
 	BYTE_MASK = 0xFF,
+	BYTE_SIGN = 1 << (BYTE_BITS - 1),	/* the sign bit of a byte lane */
 	HALF_BITS = 16,
 	HALF_MASK = 0xFFFF,
+	HALF_SIGN = 1 << (HALF_BITS - 1),	/* the sign bit of a 16-bit lane */
 	DP4A_LANES = 4,
 	DP2A_LANES = 2,
 	HI_BYTE_FIRST = 2	/* the first byte of b that __dp2a_hi reads */
@@ -64,13 +66,13 @@ template <> struct lane<int> {
 	{
 		unsigned int v = (w >> (BYTE_BITS * i)) & BYTE_MASK;
 
-		return (v ^ 0x80u) - 0x80u;
+		return (v ^ BYTE_SIGN) - BYTE_SIGN;
 	}
 	__host__ __device__ static unsigned int half(unsigned int w, int i)
 	{
 		unsigned int v = (w >> (HALF_BITS * i)) & HALF_MASK;
 
-		return (v ^ 0x8000u) - 0x8000u;
+		return (v ^ HALF_SIGN) - HALF_SIGN;
 	}
 };
 
@@ -192,6 +194,11 @@ __host__ __device__ __forceinline__ unsigned int __dp2a_hi(unsigned int a,
 	    cuda_native::dp::HI_BYTE_FIRST);
 #endif
 }
+
+/* The working macros stay inside this header. */
+#undef CUDA_NATIVE_HAS_DP4A
+#undef CUDA_NATIVE_DP4A_FIRST_ARCH
+#undef CUDA_NATIVE_WRAPPER_HOST_ARCH
 
 #endif /* __cplusplus */
 

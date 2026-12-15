@@ -20,6 +20,21 @@
 
 #include "check.h"
 
+/* The header was read, and its working macros do not leak into the includer
+ * (each is undefined at the end of cuda_native/dp4a.h). */
+#ifndef CUDA_NATIVE_DP4A_H_
+#error "cuda_native/dp4a.h was not included by <cuda_runtime.h>"
+#endif
+#ifdef CUDA_NATIVE_HAS_DP4A
+#error "CUDA_NATIVE_HAS_DP4A leaks from cuda_native/dp4a.h: add #undef at its end"
+#endif
+#ifdef CUDA_NATIVE_DP4A_FIRST_ARCH
+#error "CUDA_NATIVE_DP4A_FIRST_ARCH leaks from cuda_native/dp4a.h: add #undef at its end"
+#endif
+#ifdef CUDA_NATIVE_WRAPPER_HOST_ARCH
+#error "CUDA_NATIVE_WRAPPER_HOST_ARCH leaks from cuda_native/dp4a.h: add #undef at its end"
+#endif
+
 #if defined(__CUDA_ARCH__)
 
 // isa: k_dp4a_s|dp4a\.s32\.s32
