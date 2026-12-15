@@ -177,14 +177,29 @@ fi
 # declaration without an export is a link error in a program that uses it.
 grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$SDKINC/cuda_runtime_api.h" |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/header-all"
+# The entry points the header declares and the library does not define on
+# purpose (tests/cuda_native_ggml_sdk_test.sh requires a link error that names
+# them): stream capture, graphs and cudaHostGetDevicePointer.  Defining one
+# means removing it from this list.
+DECLARED_ONLY="cudaGraphDestroy cudaGraphExecDestroy cudaGraphInstantiate
+cudaGraphLaunch cudaHostGetDevicePointer cudaStreamBeginCapture
+cudaStreamEndCapture cudaStreamIsCapturing"
 missing=
+stale=
 while read -r _name; do
 	[ -n "$_name" ] || continue
+	if printf '%s\n' $DECLARED_ONLY | grep -qx "$_name"; then
+		grep -qx "$_name" "$W/exports.expected" && stale="$stale $_name"
+		continue
+	fi
 	grep -qx "$_name" "$W/exports.expected" || missing="$missing $_name"
 done <"$W/header-all"
 [ -z "$missing" ]
 rc=$?
 expect_rc "every entry point the header declares is exported${missing:+ (missing:$missing)}" "$rc" 0
+[ -z "$stale" ]
+rc=$?
+expect_rc "an entry point listed as declared only is not exported${stale:+ (exported:$stale)}" "$rc" 0
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.

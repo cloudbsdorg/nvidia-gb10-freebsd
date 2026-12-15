@@ -84,6 +84,7 @@ struct ptxas_input {
 	size_t size;
 	unsigned ptx_major;
 	unsigned ptx_minor;
+	int has_entry;		/* a .entry directive outside the comments */
 };
 
 /* Say what went wrong and stop with the status given. */

@@ -35,6 +35,10 @@
 CUDA_NATIVE_FAMILY_TYPES(__half, __half_raw, __half2_raw, __half2, fp16,
     CUDA_NATIVE_FP16_CONVERSIONS)
 
+/* The short names the CUDA Math API gives the two types: half and half2. */
+typedef __half half;
+typedef __half2 half2;
+
 /* The encodings this family's parts share, named once. */
 CUDA_NATIVE_ENCODINGS(fp16, F16, 0x7C00u, 0x7E00u, 0x3C00u, 0x3C003C00u)
 

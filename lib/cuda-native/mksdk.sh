@@ -6,8 +6,8 @@
 # clang takes as --cuda-path: include/, bin/ptxas (a C program over the PTX
 # compiler helper) and fatbinary, bin/nvcc,
 # lib64 with the runtime (libcudart.so.13 and libcudart_static.a), the
-# device runtime archive libcudadevrt.a and the driver library libcuda.so.1,
-# lib64/stubs, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and
+# device runtime archive libcudadevrt.a, the driver library libcuda.so.1 and
+# the NVML subset libnvidia-ml.so.1, lib64/stubs, tool/runtime schemas, nvvm/libdevice/libdevice.10.bc, and
 # version.json (our identity, generated from include/cuda.h; clang ignores
 # it).  See cuda-native-toolchain(7).
 #
@@ -123,7 +123,7 @@ LIBDIR=${CUDA_NATIVE_LIBDIR:-}
     die2 "CUDA_NATIVE_LIBDIR is not set; build the libraries with sh $HERE/mklibs.sh LIBDIR and set it to LIBDIR"
 # Time: O(number of libraries).  Space: O(1).
 for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a \
-    cuda_native_devrt.h; do
+    libnvidia-ml.so.1 cuda_native_devrt.h; do
 	[ -f "$LIBDIR/$lib" ] ||
 	    die2 "$LIBDIR/$lib is missing; build the libraries with sh $HERE/mklibs.sh LIBDIR"
 done
@@ -358,14 +358,18 @@ printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major
 # lib64/stubs, so that -lcuda links without a driver on the build host; the
 # link resolves to the driver library installed beside it.
 # Time: O(bytes of the libraries).  Space: O(1).
-for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a; do
+for lib in libcuda.so.1 libcudart.so.13 libcudart_static.a libcudadevrt.a \
+    libnvidia-ml.so.1; do
 	cp "$LIBDIR/$lib" "$NEW/lib64/$lib" || exit 1
 done
-chmod 755 "$NEW/lib64/libcuda.so.1" "$NEW/lib64/libcudart.so.13" || exit 1
+chmod 755 "$NEW/lib64/libcuda.so.1" "$NEW/lib64/libcudart.so.13" \
+    "$NEW/lib64/libnvidia-ml.so.1" || exit 1
 ln -s libcudart.so.13 "$NEW/lib64/libcudart.so" || exit 1
 ln -s libcuda.so.1 "$NEW/lib64/libcuda.so" || exit 1
+ln -s libnvidia-ml.so.1 "$NEW/lib64/libnvidia-ml.so" || exit 1
 mkdir "$NEW/lib64/stubs" || exit 1
 ln -s ../libcuda.so.1 "$NEW/lib64/stubs/libcuda.so" || exit 1
+ln -s ../libnvidia-ml.so.1 "$NEW/lib64/stubs/libnvidia-ml.so" || exit 1
 
 # mktemp made NEW mode 0700; give the tree the usual directory mode.
 chmod 755 "$NEW" || exit 1

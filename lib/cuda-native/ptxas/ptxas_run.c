@@ -178,6 +178,20 @@ ptxas_assemble(const struct ptxas_options *options)
 	int pass_opt, pass_maxreg;
 
 	ptxas_read_input(options, &input);
+	if (!input.has_entry) {
+		/* The helper refuses a module with no kernel, and a build
+		 * system identifies the compiler with such a module.  The
+		 * cubin holds the PTX alone and no code. */
+		emit_cubin(options, &input, NULL, 0);
+		if (options->verbose)
+			fprintf(stderr, "ptxas info    : no .entry in %s: the "
+			    "cubin holds the PTX and no code; if the PTX should "
+			    "have a kernel, check that its .entry is not in a "
+			    "comment or a string\n", options->input);
+		ptxas_trace(options, 0, 0, 1);
+		free(input.text);
+		return;
+	}
 	(void)cncubin_parse_arch(options->gpu_name, &sm, &suffix);
 	helper_features(options, &pass_opt, &pass_maxreg);
 	ptxas_helper_run(&input, sm, options, pass_opt, pass_maxreg, &result);

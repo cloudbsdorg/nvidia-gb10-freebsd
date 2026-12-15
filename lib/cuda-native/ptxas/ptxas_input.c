@@ -5,7 +5,9 @@
  * ptxas_input.c - read the PTX and check what ptxas needs of it before the
  * helper runs: one .target that equals --gpu-name, and a .version line.
  * The helper does the rest of the checking; these two facts also go into
- * the header of the cubin.
+ * the header of the cubin.  It also notes whether the module has a kernel
+ * (a .entry outside a comment): ptxas_run.c does not ask the helper about a
+ * module with none.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 
 #define DIRECTIVE_TARGET ".target"
 #define DIRECTIVE_VERSION ".version"
+#define DIRECTIVE_ENTRY ".entry"
 
 /* Is the line (not ended by a newline) the directive, after blanks? */
 static const char *
@@ -71,6 +74,91 @@ parse_version(const char *value, const char *end, struct ptxas_input *input)
 		return -1;
 	input->ptx_major = (unsigned)major;
 	input->ptx_minor = (unsigned)minor;
+	return 0;
+}
+
+/* Can the character continue a PTX identifier? */
+static int
+identifier_char(char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+	    (c >= '0' && c <= '9') || c == '_' || c == '$';
+}
+
+/* The index after the string that starts at TEXT[I] (a quote): "..." with
+ * backslash escapes, to the closing quote or the end of the line.
+ * Time: O(string).  Space: O(1). */
+static size_t
+skip_string(const char *text, size_t size, size_t i)
+{
+	i++;
+	while (i < size && text[i] != '"' && text[i] != '\n')
+		i += text[i] == '\\' && i + 1 < size && text[i + 1] != '\n' ? 2 : 1;
+	return i + 1;
+}
+
+/* The index of the end of the line comment that starts at TEXT[I].
+ * Time: O(comment).  Space: O(1). */
+static size_t
+skip_line_comment(const char *text, size_t size, size_t i)
+{
+	while (i < size && text[i] != '\n')
+		i++;
+	return i;
+}
+
+/* The index after the block comment that starts at TEXT[I]; the end of the
+ * text for one that is not closed.  Time: O(comment).  Space: O(1). */
+static size_t
+skip_block_comment(const char *text, size_t size, size_t i)
+{
+	i += 2;
+	while (i < size && !(text[i] == '*' && i + 1 < size &&
+	    text[i + 1] == '/'))
+		i++;
+	return i + 2;
+}
+
+/* Is TEXT[I] the start of the two-character mark MARK? */
+static int
+mark_at(const char *text, size_t size, size_t i, const char *mark)
+{
+	return i + 1 < size && text[i] == mark[0] && text[i + 1] == mark[1];
+}
+
+/* Is the directive at TEXT[I], with a word boundary after it? */
+static int
+entry_at(const char *text, size_t size, size_t i)
+{
+	static const char entry[] = DIRECTIVE_ENTRY;
+	size_t elen = sizeof(entry) - 1;
+
+	return size - i >= elen && memcmp(text + i, entry, elen) == 0 &&
+	    (size - i == elen || !identifier_char(text[i + elen]));
+}
+
+/* Does the PTX hold a .entry directive outside its comments (// to the end
+ * of the line, and from the opening to the closing mark of a block comment)
+ * and outside its strings?  A comment mark inside a string (a .file path) is
+ * no comment.  A .entry that follows another directive without a blank
+ * counts, and so does one that ends a file.  Time: O(bytes).  Space: O(1). */
+static int
+text_has_entry(const char *text, size_t size)
+{
+	size_t i = 0;
+
+	while (i < size) {
+		if (text[i] == '"')
+			i = skip_string(text, size, i);
+		else if (mark_at(text, size, i, "//"))
+			i = skip_line_comment(text, size, i);
+		else if (mark_at(text, size, i, "/*"))
+			i = skip_block_comment(text, size, i);
+		else if (entry_at(text, size, i))
+			return 1;
+		else
+			i++;
+	}
 	return 0;
 }
 
@@ -152,6 +240,7 @@ ptxas_read_input(const struct ptxas_options *options,
 	}
 	input->text = (char *)bytes;
 	scan_lines(input, &facts);
+	input->has_entry = text_has_entry(input->text, input->size);
 	if (facts.targets == 0)
 		ptxas_fail(PTXAS_EXIT_FAILED, "input has no .target line: %s",
 		    options->input);

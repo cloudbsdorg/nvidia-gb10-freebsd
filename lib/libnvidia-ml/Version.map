@@ -1,0 +1,23 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * PROVISIONAL: NVML_1.0 is frozen at the first package release, not before.
+ * The names are the calls of nvml.h; the library exports nothing else.
+ */
+NVML_1.0 {
+	global:
+		nvmlInit_v2;
+		nvmlInitWithFlags;
+		nvmlShutdown;
+		nvmlErrorString;
+		nvmlSystemGetDriverVersion;
+		nvmlSystemGetNVMLVersion;
+		nvmlDeviceGetCount_v2;
+		nvmlDeviceGetHandleByIndex_v2;
+		nvmlDeviceGetHandleByPciBusId_v2;
+		nvmlDeviceGetName;
+		nvmlDeviceGetBrand;
+	local:
+		*;
+};

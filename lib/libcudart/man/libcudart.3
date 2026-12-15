@@ -114,10 +114,10 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaGetLastError void
 .Ft cudaError_t
 .Fn cudaPeekAtLastError void
-.Ft cudaError_t
-.Fn cudaGetErrorName "cudaError_t error" "const char **name"
-.Ft cudaError_t
-.Fn cudaGetErrorString "cudaError_t error" "const char **string"
+.Ft const char *
+.Fn cudaGetErrorName "cudaError_t error"
+.Ft const char *
+.Fn cudaGetErrorString "cudaError_t error"
 .Ft cudaError_t
 .Fn cudaRuntimeGetVersion "int *version"
 .Ft cudaError_t
@@ -549,9 +549,10 @@ The two error queries,
 and
 .Fn cudaGetErrorString ,
 answer about a code and leave the error state of the thread alone.
-An unknown code is
-.Dv cudaErrorInvalidValue
-and the output is set to null.
+Both return the string, as the Runtime API reference documents them.
+An unknown code is answered with the text
+.Qq unrecognized error code ,
+never a null pointer.
 .Ss The registration contract of clang's CUDA mode
 The generated code of a CUDA module registers its fat binary with
 .Fn __cudaRegisterFatBinary ,

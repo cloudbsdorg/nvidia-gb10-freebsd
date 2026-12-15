@@ -157,6 +157,7 @@ struct nvcc_job {
 	int phase_set;
 	struct nvcc_strv common;	/* clang options for every compile */
 	struct nvcc_strv host;		/* -Xcompiler items, -Xarch_host each */
+	struct nvcc_strv asks;		/* -Xcompiler questions (--version), as they are */
 	struct nvcc_strv linker;	/* -Xlinker lists, as -Wl, options */
 	struct nvcc_strv link;		/* -l, -L and -shared, for the link step */
 	struct nvcc_strv fatbin;	/* -Xfatbin items, for fatbinary itself */
@@ -185,6 +186,7 @@ void nvcc_strv_add(struct nvcc_strv *sv, const char *s);
 void nvcc_strv_add_all(struct nvcc_strv *to, const struct nvcc_strv *from);
 void nvcc_strv_add_template(struct nvcc_strv *sv, const char *tmpl, const char *value);
 void nvcc_strv_add_pairs(struct nvcc_strv *sv, const char *prefix, const char *list);
+void nvcc_strv_add_host(struct nvcc_strv *host, struct nvcc_strv *asks, const char *list);
 void nvcc_strv_free(struct nvcc_strv *sv);
 /* The words of a command as one line, quoted for a shell. */
 void nvcc_words_print(FILE *out, const struct nvcc_strv *argv);
@@ -210,6 +212,8 @@ void nvcc_parse(int argc, char **argv, struct nvcc_job *job);
 enum nvcc_lang nvcc_lang_from_path(const char *path);
 void nvcc_arch_option(struct nvcc_job *job, enum nvcc_action action, const char *value);
 void nvcc_arch_finish(struct nvcc_job *job, const char *sdk);
+/* The text of an architecture number from the tables above: 120 or 120a. */
+void nvcc_arch_text(unsigned id, char *out, size_t size);
 
 /* ---- the SDK, clang and processes (nvcc_clang.c) ---- */
 struct nvcc_env {

@@ -4,15 +4,16 @@
 #
 # mklibs.sh - build the libraries the SDK tree carries, in the order they
 # depend on each other: libcuda (the driver library), libcudart (the
-# runtime, shared and static) and libcudadevrt (the device runtime
-# archive).  mksdk.sh copies them into lib64.
+# runtime, shared and static), libcudadevrt (the device runtime archive) and
+# libnvidia-ml (the NVML subset, over libnvrm).  mksdk.sh copies them into
+# lib64.
 #
 #   sh lib/cuda-native/mklibs.sh LIBDIR
 #
 # LIBDIR must not exist, or be an empty directory, and must not be a
 # symbolic link.  It receives libcuda.so.1 and libcuda.so, libcudart.so.13
-# and libcudart.so, libcudart_static.a, libcudadevrt.a and the header of the
-# device runtime.  The object files are built in a directory beside LIBDIR
+# and libcudart.so, libcudart_static.a, libcudadevrt.a, libnvidia-ml.so.1 and
+# libnvidia-ml.so and the header of the device runtime.  The object files are built in a directory beside LIBDIR
 # that the script removes when it is done.  The compiler is the base
 # compiler and the linker is LLD.
 #
@@ -65,7 +66,7 @@ WORK=$(mktemp -d "$parent/.mklibs.XXXXXXXX") || exit 1
 trap 'rm -rf -- "$WORK"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir "$WORK/libcuda" "$WORK/libcudart" "$WORK/libcudadevrt" || exit 1
+mkdir "$WORK/libcuda" "$WORK/libcudart" "$WORK/libcudadevrt" "$WORK/libnvidia-ml" || exit 1
 jobs=$(( $(sysctl -n hw.ncpu 2>/dev/null || echo 2) / 2 ))
 [ "$jobs" -ge 1 ] || jobs=1
 
@@ -82,6 +83,7 @@ build() {
 build libcuda "$HERE/../libcuda"
 build libcudart "$HERE/../libcudart"
 build libcudadevrt "$HERE/libcudadevrt"
+build libnvidia-ml "$HERE/../libnvidia-ml"
 
 NEW=$WORK/out
 mkdir "$NEW" || exit 1
@@ -91,6 +93,8 @@ cp "$WORK/libcudart/libcudart.so.13" "$NEW/libcudart.so.13" || exit 1
 ln -s libcudart.so.13 "$NEW/libcudart.so" || exit 1
 cp "$WORK/libcudart/libcudart_static.a" "$NEW/libcudart_static.a" || exit 1
 cp "$WORK/libcudadevrt/libcudadevrt.a" "$NEW/libcudadevrt.a" || exit 1
+cp "$WORK/libnvidia-ml/libnvidia-ml.so.1" "$NEW/libnvidia-ml.so.1" || exit 1
+ln -s libnvidia-ml.so.1 "$NEW/libnvidia-ml.so" || exit 1
 cp "$HERE/libcudadevrt/cuda_native_devrt.h" "$NEW/cuda_native_devrt.h" || exit 1
 chmod 755 "$NEW" || exit 1
 if [ -d "$OUT" ]; then

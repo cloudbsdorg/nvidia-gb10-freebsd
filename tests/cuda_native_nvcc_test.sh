@@ -391,6 +391,21 @@ expect_rc "-arch=sm_121 replaces the default" $? 0
 nvc -c -gencode arch=compute_120,code=sm_120 -gencode arch=compute_121,code=sm_121 t.cu
 has_line "--cuda-gpu-arch=sm_120" && has_line "--cuda-gpu-arch=sm_121"
 expect_rc "-gencode is repeatable" $? 0
+nvc -c -gencode arch=compute_120a,code=sm_120a t.cu
+has_line "--cuda-gpu-arch=sm_120a" && ! has_line "--cuda-gpu-arch=sm_120"
+expect_rc "-gencode takes the architecture-specific compute_120a and sm_120a (ggml-cuda and CMake pass them)" $? 0
+nvc -c -arch=sm_121a t.cu
+has_line "--cuda-gpu-arch=sm_121a"
+expect_rc "-arch=sm_121a is the architecture-specific cubin" $? 0
+nvc -c -gencode=arch=compute_120a,code=[sm_120a,compute_120a] t.cu
+has_line "--cuda-gpu-arch=sm_120a" && has_line "--cuda-include-ptx=sm_120a"
+expect_rc "-gencode code=[sm_120a,compute_120a] gives the cubin and the PTX of the specific architecture" $? 0
+nvc -c -arch=sm_120b t.cu
+[ $RC -eq 2 ] && grep -q "unknown architecture 'sm_120b'" "$W/err"
+expect_rc "an architecture suffix other than a and f is refused with the name" $? 0
+nvc -v -c -gencode arch=compute_120a,code=sm_120a t.cu
+grep -q 'cuda-native device -arch compute_120a -code sm_120a' "$W/out" "$W/err"
+expect_rc "-v records the specific architecture the way CMake reads it" $? 0
 nvc -c -gencode arch=compute_120,code=compute_120 t.cu
 has_line "--cuda-include-ptx=sm_120" && has_line "--cuda-gpu-arch=sm_120"
 expect_rc "code=compute_ adds PTX (and the matching code clang needs)" $? 0
@@ -494,6 +509,16 @@ expect_rc "the SDK is found when nvcc is run by name from PATH" $? 0
 nvc -c -Xcompiler -fPIC -Xcompiler=-Wall t.cu
 has_line "-Xarch_host -fPIC" && has_line "-Xarch_host -Wall"
 expect_rc "-Xcompiler wraps each item with -Xarch_host, in both spellings" $? 0
+nvc -c -Xcompiler "-Wall -Wextra,-fPIC" t.cu
+has_line "-Xarch_host -Wall" && has_line "-Xarch_host -Wextra" && has_line "-Xarch_host -fPIC" &&
+    ! grep -qF -- '-Xarch_host -Wall -Wextra' "$FIXLOG"
+expect_rc "-Xcompiler cuts an item at blanks too: CMake projects pass their host flags as one string" $? 0
+nvc .c -Xcompiler --version
+has_line "--version" && ! has_line "-Xarch_host --version"
+expect_rc "-Xcompiler --version reaches clang as the question, not behind -Xarch_host (ggml-cuda asks the host compiler's version)" $? 0
+nvc .c -Xcompiler "-dumpfullversion -dumpversion"
+has_line "-dumpfullversion" && has_line "-dumpversion" && ! grep -qF -- '-Xarch_host -dump' "$FIXLOG"
+expect_rc "-Xcompiler -dumpfullversion -dumpversion reach clang as questions" $? 0
 nvc -c t.cu -MD -MF t.d -MT t.o
 has_line "-MD" && has_line "-MF t.d" && has_line "-MT t.o"
 expect_rc "-MD -MF -MT reach clang with the compile" $? 0
@@ -696,6 +721,14 @@ crc=$?
 [ $nrc -eq $crc ] && [ $nrc -ne 0 ] && cmp -s "$W/n.err" "$W/c.err"
 expect_rc "a .cu with a syntax error: clang's status and message, unchanged" $? 0
 
+# The probe ggml-cuda runs to learn its host compiler: nvcc .c -Xcompiler --version.
+"$SDK/bin/nvcc" .c -Xcompiler --version >"$W/hv.out" 2>"$W/hv.err"
+[ $? -eq 0 ] && grep -q 'clang version' "$W/hv.out"
+expect_rc "nvcc .c -Xcompiler --version prints the host compiler's version (the ggml-cuda probe, real clang)" $? 0
+"$SDK/bin/nvcc" .c -Xcompiler "-dumpfullversion -dumpversion" >"$W/hd.out" 2>"$W/hd.err"
+[ $? -eq 0 ] && grep -Eq '^[0-9]+\.[0-9]+' "$W/hd.out"
+expect_rc "nvcc .c -Xcompiler -dumpfullversion -dumpversion prints the host compiler's version numbers (real clang)" $? 0
+
 printf 'int main(void) { return 0; }\n' >"$W/ok.cpp"
 "$SDK/bin/nvcc" -E "$W/ok.cpp" >"$W/pp.out" 2>"$W/pp.err"
 [ $? -eq 0 ] && grep -q 'int main' "$W/pp.out"
@@ -756,11 +789,11 @@ expect_rc "CMake with nvcc and the shared runtime: the program needs libcudart.s
 # Vendor Clang: CMake finds nvcc through CUDAToolkit_ROOT and reads the SDK
 # from "nvcc -v __cmake_determine_cuda".  The identification of the compiler
 # itself then compiles for sm_75 and sm_52, which the PTX compiler does not
-# take for real, so the identification may stay unknown; the toolkit find is
-# what this row checks.
+# take for real; ptxas assembles the module with no kernel that CMake compiles
+# without the compiler, so the compiler is identified as Clang.
 cmake -S "$PROJ" -B "$W/cmake-clang" -DCMAKE_CUDA_COMPILER="$RC_CLANG" \
     -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-clang.log" 2>&1
-grep -q 'The CUDA compiler identification is' "$W/cmake-clang.log" &&
+grep -q 'The CUDA compiler identification is Clang' "$W/cmake-clang.log" &&
     ! grep -q 'Failed to find nvcc\|Could not find nvcc\|Couldn.t find CUDA library root' "$W/cmake-clang.log" &&
     grep -q 'Detecting CUDA compiler ABI info' "$W/cmake-clang.log"
 expect_rc "CMake with CMAKE_CUDA_COMPILER=clang++ CUDAToolkit_ROOT=<sdk>: the toolkit is found" $? 0

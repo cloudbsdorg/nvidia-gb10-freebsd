@@ -198,6 +198,14 @@ CUDA_NATIVE_PAIR_API(__half, __half2,
     __low2half, __high2half, __half22float2, __lows2half2, __highs2half2,
     cuda_native::fp16::cvt_rn_f32x2_f16x2, __half2float)
 
+/* make_half2: the pair of x (low lane) and y (high lane), the same as
+ * __halves2half2.  A float or an int argument converts by the half
+ * constructors, so the call takes what a __half takes. */
+__host__ __device__ __forceinline__ __half2 make_half2(__half x, __half y)
+{
+	return __halves2half2(x, y);
+}
+
 /* ---- the conversions the type itself offers ------------------------------ */
 #if !defined(__CUDA_NO_HALF_CONVERSIONS__)
 CUDA_NATIVE_CONVERSION_CTORS(__half, __float2half,

@@ -125,6 +125,11 @@ extern cudaError_t cudaPointerGetAttributes(
 extern cudaError_t cudaHostRegister(void *ptr, size_t size,
     unsigned int flags);
 extern cudaError_t cudaHostUnregister(void *ptr);
+/* The device pointer of host memory that was mapped into the device.
+ * Declared only: libcudart defines none of it, so a call is a link error that
+ * names the function. */
+extern cudaError_t cudaHostGetDevicePointer(void **pDevice, void *pHost,
+    unsigned int flags);
 extern cudaError_t cudaMemset(void *dst, int value, size_t count);
 extern cudaError_t cudaMemsetAsync(void *dst, int value,
     size_t count, cudaStream_t stream);
@@ -152,6 +157,25 @@ extern cudaError_t cudaEventQuery(cudaEvent_t event);
 extern cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
     cudaEvent_t end);
 
+/*
+ * ---- stream capture and graphs ----
+ * Declared so that programs compile; libcudart defines none of them yet, so
+ * a call is a link error that names the function.
+ */
+
+extern cudaError_t cudaStreamIsCapturing(cudaStream_t stream,
+    enum cudaStreamCaptureStatus *pCaptureStatus);
+extern cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
+    enum cudaStreamCaptureMode mode);
+extern cudaError_t cudaStreamEndCapture(cudaStream_t stream,
+    cudaGraph_t *pGraph);
+extern cudaError_t cudaGraphInstantiate(cudaGraphExec_t *pGraphExec,
+    cudaGraph_t graph, unsigned long long flags);
+extern cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec,
+    cudaStream_t stream);
+extern cudaError_t cudaGraphDestroy(cudaGraph_t graph);
+extern cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec);
+
 /* ---- kernels ---- */
 
 extern cudaError_t cudaFuncGetAttributes(
@@ -170,10 +194,13 @@ extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
 
 extern cudaError_t cudaGetLastError(void);
 extern cudaError_t cudaPeekAtLastError(void);
-extern cudaError_t cudaGetErrorName(cudaError_t error,
-    const char **name);
-extern cudaError_t cudaGetErrorString(cudaError_t error,
-    const char **string);
+/*
+ * The name and the text of an error code, as the Runtime API reference
+ * documents them: the string is the answer.  A code the runtime does not
+ * know is answered with "unrecognized error code", never a null pointer.
+ */
+extern const char *cudaGetErrorName(cudaError_t error);
+extern const char *cudaGetErrorString(cudaError_t error);
 extern cudaError_t cudaRuntimeGetVersion(int *version);
 extern cudaError_t cudaDriverGetVersion(int *version);
 

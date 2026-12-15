@@ -117,7 +117,7 @@ apply_list(struct nvcc_job *job, const struct nvcc_match *m, const char *arg)
 		nvcc_strv_add_template(&job->link, o->text, m->value);
 		return (1);
 	case NVCC_ACT_HOST_LIST:
-		nvcc_strv_add_pairs(&job->host, o->text, m->value);
+		nvcc_strv_add_host(&job->host, &job->asks, m->value);
 		return (1);
 	case NVCC_ACT_FATBIN_LIST:
 		nvcc_strv_add_pairs(&job->fatbin, "", m->value);

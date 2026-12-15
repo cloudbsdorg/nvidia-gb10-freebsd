@@ -34,13 +34,36 @@
 
 enum arch_name { ARCH_BAD, ARCH_SM, ARCH_COMPUTE };
 
+/* An architecture is one number: the digits in the low half, and the letter
+ * of an architecture-specific or family-specific target (sm_120a, sm_120f) in
+ * the high half. */
+#define ARCH_SUFFIX_SHIFT 16
+#define ARCH_NUMBER_MASK 0xffffu
+#define ARCH_SUFFIXES "af"
+
+/* The text of an architecture number: 120, or 120a. */
+void
+nvcc_arch_text(unsigned id, char *out, size_t size)
+{
+	unsigned suffix = id >> ARCH_SUFFIX_SHIFT;
+
+	if (suffix == 0)
+		snprintf(out, size, "%u", id & ARCH_NUMBER_MASK);
+	else
+		snprintf(out, size, "%u%c", id & ARCH_NUMBER_MASK, (int)suffix);
+}
+
 /* Time: O(digits).  Space: O(1). */
 static int
 parse_number(const char *s, unsigned *number)
 {
 	size_t len = strlen(s), i;
-	unsigned v = 0;
+	unsigned v = 0, suffix = 0;
 
+	if (len > 1 && strchr(ARCH_SUFFIXES, s[len - 1]) != NULL) {
+		suffix = (unsigned char)s[len - 1];
+		len--;
+	}
 	if (len == 0 || len > ARCH_DIGITS_MAX)
 		return (0);
 	for (i = 0; i < len; i++) {
@@ -48,7 +71,7 @@ parse_number(const char *s, unsigned *number)
 			return (0);
 		v = v * 10 + (unsigned)(s[i] - '0');
 	}
-	*number = v;
+	*number = v | (suffix << ARCH_SUFFIX_SHIFT);
 	return (1);
 }
 
