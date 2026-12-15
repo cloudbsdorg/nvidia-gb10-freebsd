@@ -1580,6 +1580,19 @@ wrong) echo '{"schema":"nvk-nvrm-compute/1","step":"verify","result":"VK_ERROR_U
 *) echo '{"schema":"nvk-nvrm-compute/1","step":"vkQueueSubmit","result":"VK_ERROR_DEVICE_LOST","code":-4,"reason":"the submit failed (GPFIFO ring, channel or sync)"}'; echo 'MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost)' >&2; exit 1 ;;
 esac
 STUB
+cat >"$W/nvkstub/bin/nvk-nvrm-draw" <<'STUB'
+#!/bin/sh
+[ "$NVKSTUB_DR" = empty ] && exit 0
+echo '{"schema":"nvk-nvrm-draw/1","run":"","step":"vkCreateDevice","result":"VK_SUCCESS","code":0,"reason":""}'
+case "$NVKSTUB_DR" in
+ok) for _r in 1 2 3 4 5 6; do echo '{"schema":"nvk-nvrm-draw/1","run":"renderpass/triangle","step":"verify","result":"VK_SUCCESS","code":0,"reason":""}'; done; echo '{"schema":"nvk-nvrm-draw/1","verdict":"every draw made the image it should","ok":true}'; exit 0 ;;
+mismatch) echo '{"schema":"nvk-nvrm-draw/1","run":"renderpass/triangle","mismatch":0,"x":24,"y":24,"got":"000000ff","want":"ff0000ff","alt":"ff0000ff"}'; echo '{"schema":"nvk-nvrm-draw/1","verdict":"every draw made the image it should","ok":true}'; exit 0 ;;
+notok) echo '{"schema":"nvk-nvrm-draw/1","verdict":"draws completed","ok":false}'; exit 0 ;;
+partial) echo '{"schema":"nvk-nvrm-draw/1","run":"renderpass/triangle","step":"verify","result":"VK_SUCCESS","code":0,"reason":""}'; echo '{"schema":"nvk-nvrm-draw/1","verdict":"every draw made the image it should","ok":true}'; exit 0 ;;
+wrong) echo '{"schema":"nvk-nvrm-draw/1","run":"dynamic/depth","step":"verify","result":"VK_ERROR_UNKNOWN","code":-13,"reason":"the image is not what the draw should have made"}'; echo '{"schema":"nvk-nvrm-draw/1","run":"dynamic/depth","mismatch":0,"x":24,"y":24,"got":"ff0000ff","want":"0000ffff","alt":"0000ffff"}'; exit 3 ;;
+*) echo '{"schema":"nvk-nvrm-draw/1","run":"renderpass/triangle","step":"vkQueueSubmit","result":"VK_ERROR_DEVICE_LOST","code":-4,"reason":"the submit failed (GPFIFO ring, channel or sync)"}'; echo 'MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost)' >&2; exit 1 ;;
+esac
+STUB
 cat >"$W/nvkstub/bin/nvk-nvrm-probe" <<'STUB'
 #!/bin/sh
 case "$NVKSTUB_PR" in
@@ -1588,10 +1601,10 @@ fail) echo '{"schema":"nvk-nvrm-probe/1","createDevice":"VK_ERROR_FEATURE_NOT_PR
 *) echo '{"schema":"nvk-nvrm-probe/1","driverID":"VK_DRIVER_ID_MESA_NVK","createDevice":"VK_SUCCESS"}'; exit 0 ;;
 esac
 STUB
-chmod 0755 "$W/nvkstub/vulkaninfo" "$W/nvkstub/bin/nvk-nvrm-compute" "$W/nvkstub/bin/nvk-nvrm-probe"
-nvkboot() {	# nvkboot DIR VI CP: the boot script with the stand-ins, rows in DIR/results.txt (NVKSTUB_PR: the device probe's mode)
+chmod 0755 "$W/nvkstub/vulkaninfo" "$W/nvkstub/bin/nvk-nvrm-compute" "$W/nvkstub/bin/nvk-nvrm-probe" "$W/nvkstub/bin/nvk-nvrm-draw"
+nvkboot() {	# nvkboot DIR VI CP: the boot script with the stand-ins, rows in DIR/results.txt (NVKSTUB_PR: the device probe's mode, NVKSTUB_DR: the draw test's)
 	mkdir -p "$1"
-	NVKSTUB_PR=${NVKSTUB_PR:-ok} NVKSTUB_VI=$2 NVKSTUB_CP=$3 BOOT_NVK_DIR="$W/nvkstub" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
+	NVKSTUB_PR=${NVKSTUB_PR:-ok} NVKSTUB_DR=${NVKSTUB_DR:-ok} NVKSTUB_VI=$2 NVKSTUB_CP=$3 BOOT_NVK_DIR="$W/nvkstub" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
 	    BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 \
 	    NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$1" "$INFO" "$SCHEMA" >/dev/null 2>&1
 }
@@ -1612,6 +1625,26 @@ expect_rc "boot script NVK step: a device probe that reports no device is a FAIL
 NVKSTUB_PR=fail nvkboot "$W/nvk-probefail" ok ok
 grep -q '^FAIL nvk: the device probe exited 1: "createDevice":"VK_ERROR_FEATURE_NOT_PRESENT"' "$W/nvk-probefail/results.txt"; rc=$?
 expect_rc "boot script NVK step: a failing device probe names its VkResult" $rc 0
+grep -q '^PASS nvk: the draw test drew every case into the right pixels' "$W/nvk-ok/results.txt"; rc=$?
+expect_rc "boot script NVK step: the draw test is run and its right images are a PASS row" $rc 0
+NVKSTUB_DR=empty nvkboot "$W/nvk-draw-empty" ok ok
+grep -q '^FAIL nvk: the draw test exited 0 but its output does not show the images right (0 steps passed' "$W/nvk-draw-empty/results.txt" && ! grep -q '^PASS nvk: the draw test' "$W/nvk-draw-empty/results.txt"; rc=$?
+expect_rc "boot script NVK step: a draw test that exits 0 and prints nothing is not a pass" $rc 0
+NVKSTUB_DR=mismatch nvkboot "$W/nvk-draw-mismatch" ok ok
+grep -q '^FAIL nvk: the draw test exited 0 but its output does not show the images right (1 steps passed, 0 failed, 1 mismatches, 1 ok verdicts, 0 of 6 runs verified, 0 false verdicts)' "$W/nvk-draw-mismatch/results.txt" && ! grep -q '^PASS nvk: the draw test' "$W/nvk-draw-mismatch/results.txt"; rc=$?
+expect_rc "boot script NVK step: a draw test that exits 0 with a mismatch is not a pass" $rc 0
+NVKSTUB_DR=notok nvkboot "$W/nvk-draw-notok" ok ok
+grep -q '^FAIL nvk: the draw test exited 0 but its output does not show the images right (1 steps passed, 0 failed, 0 mismatches, 0 ok verdicts, 0 of 6 runs verified, 1 false verdicts)' "$W/nvk-draw-notok/results.txt" && ! grep -q '^PASS nvk: the draw test' "$W/nvk-draw-notok/results.txt"; rc=$?
+expect_rc "boot script NVK step: a draw test whose verdict is not ok is not a pass" $rc 0
+NVKSTUB_DR=partial nvkboot "$W/nvk-draw-partial" ok ok
+grep -q '^FAIL nvk: the draw test exited 0 but its output does not show the images right (2 steps passed, 0 failed, 0 mismatches, 1 ok verdicts, 1 of 6 runs verified, 0 false verdicts)' "$W/nvk-draw-partial/results.txt" && ! grep -q '^PASS nvk: the draw test' "$W/nvk-draw-partial/results.txt"; rc=$?
+expect_rc "boot script NVK step: a draw test that verified only one of the six runs is not a pass" $rc 0
+NVKSTUB_DR=wrong nvkboot "$W/nvk-draw-wrong" ok ok
+grep -q '^FAIL nvk: the draw test exited 3: step verify returned VK_ERROR_UNKNOWN (-13): the image is not what the draw should have made {"schema":"nvk-nvrm-draw/1","run":"dynamic/depth","mismatch":0' "$W/nvk-draw-wrong/results.txt"; rc=$?
+expect_rc "boot script NVK step: a wrong image is a fail with the first mismatches" $rc 0
+NVKSTUB_DR=lost nvkboot "$W/nvk-draw-lost" ok ok
+grep -q '^FAIL nvk: the draw test exited 1: step vkQueueSubmit returned VK_ERROR_DEVICE_LOST (-4): the submit failed (GPFIFO ring, channel or sync) driver log: MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead' "$W/nvk-draw-lost/results.txt"; rc=$?
+expect_rc "boot script NVK step: a failed draw names the step, the VkResult, the reason and the driver log" $rc 0
 mv "$W/nvkstub/bin/nvk-nvrm-probe" "$W/nvkstub/bin/nvk-nvrm-probe.away"
 nvkboot "$W/nvk-noprobe" ok ok
 mv "$W/nvkstub/bin/nvk-nvrm-probe.away" "$W/nvkstub/bin/nvk-nvrm-probe"
@@ -1621,7 +1654,7 @@ expect_rc "boot script NVK step: a staged build without the device probe fails a
 mkdir -p "$W/nvk sp LD_PRELOAD=/nonexistent/evil.so"
 cp -R "$W/nvkstub/." "$W/nvk sp LD_PRELOAD=/nonexistent/evil.so/"
 mkdir -p "$W/nvk-sp"
-NVKSTUB_VI=ok NVKSTUB_CP=ok BOOT_NVK_DIR="$W/nvk sp LD_PRELOAD=/nonexistent/evil.so" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
+NVKSTUB_DR=ok NVKSTUB_VI=ok NVKSTUB_CP=ok BOOT_NVK_DIR="$W/nvk sp LD_PRELOAD=/nonexistent/evil.so" BOOT_NVK_VULKANINFO="$W/nvkstub/vulkaninfo" \
     BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 \
     NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/nvk-sp" "$INFO" "$SCHEMA" >/dev/null 2>&1
 grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$W/nvk-sp/results.txt" && ! grep -q 'LD_PRELOAD' "$W/nvk-sp/nvk_compute.err" 2>/dev/null; rc=$?
@@ -1651,7 +1684,7 @@ grep -q '^FAIL nvk: the compute dispatch exited 3: step verify returned VK_ERROR
 expect_rc "boot script NVK step: a wrong buffer is a fail with the first mismatches" $rc 0
 mkdir -p "$W/nvk-miss"
 BOOT_NVK_DIR="$W/nvk-empty-dir" BOOT_MEM_PROBE="$W/mem_probe" BOOT_CHAN_PROBE="$W/chan_probe" NVRM_FAKE_PROFILE=discrete BOOT_ALLOW_FAKE=1 NVRM_BACKEND=fake sh "$T/boot_nvrm_info.sh" "$W/nvk-miss" "$INFO" "$SCHEMA" >/dev/null 2>&1
-grep -q '^FAIL nvk: the staged build .* lacks: lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe (restage it' "$W/nvk-miss/results.txt"; rc=$?
+grep -q '^FAIL nvk: the staged build .* lacks: lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe bin/nvk-nvrm-draw (restage it' "$W/nvk-miss/results.txt"; rc=$?
 expect_rc "boot script NVK step: a staged build with missing files is a fail naming them" $rc 0
 grep -q '^INFO nvk not run: BOOT_NVK_DIR is not set' "$W/bootm/results.txt" && ! grep -q '^FAIL nvk' "$W/bootm/results.txt"; rc=$?
 expect_rc "boot script NVK step: without a staged build the run says so and does not fail" $rc 0

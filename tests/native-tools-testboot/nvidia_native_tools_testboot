@@ -369,9 +369,9 @@ s2_memory_row()
 }
 
 # nvk_vulkan_row: the NVK row of the kit (Track #2379).  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
-# dispatch (nvk-nvrm-compute) through the staged NVK build (make-be.sh -K) and writes their PASS and FAIL lines, with
-# the full reason of a failure (the step, the VkResult, the reason, the driver's log lines), into results.txt.  The
-# row is pass when both passed, fail with those lines as the detail, and not-available when no build was staged.
+# dispatch (nvk-nvrm-compute) and the draw test (nvk-nvrm-draw) through the staged NVK build (make-be.sh -K) and writes
+# their PASS and FAIL lines, with the full reason of a failure (the step, the VkResult, the reason, the driver's log
+# lines), into results.txt.  The row is pass when all passed, fail with those lines as the detail, and not-available when no build was staged.
 nvk_vulkan_row()
 {
 	_mr=$OUT/nvrm-info/results.txt
@@ -384,12 +384,18 @@ nvk_vulkan_row()
 		return 0
 	fi
 	if grep -q '^PASS nvk: vulkaninfo --summary lists' "$_mr" && grep -q '^PASS nvk: the device probe made a device' "$_mr" \
-	    && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$_mr" && ! grep -q '^FAIL nvk' "$_mr"; then
-		row nvk-nvrm-vulkan pass "$(grep '^PASS nvk:' "$_mr" | head -3 | tr '\n' ';')"
+	    && grep -q '^PASS nvk: the compute dispatch wrote the buffer' "$_mr" \
+	    && grep -q '^PASS nvk: the draw test drew every case' "$_mr" && ! grep -q '^FAIL nvk' "$_mr"; then
+		row nvk-nvrm-vulkan pass "$(grep '^PASS nvk:' "$_mr" | head -4 | tr '\n' ';')"
 		return 0
 	fi
 	_mf=$(grep '^FAIL nvk' "$_mr" 2> /dev/null | head -4 | tr '\n' ';')
-	[ -n "$_mf" ] || _mf="the NVK steps did not report: no PASS and no FAIL line of nvk in results.txt"
+	if [ -z "$_mf" ]; then
+		_mf="the NVK steps did not report: no PASS and no FAIL line of nvk in results.txt"
+		for _mp in "vulkaninfo --summary lists" "the device probe made a device" "the compute dispatch wrote the buffer" "the draw test drew every case"; do
+			grep -q "^PASS nvk: $_mp" "$_mr" || _mf="$_mf; missing PASS nvk: $_mp"
+		done
+	fi
 	row nvk-nvrm-vulkan fail "$_mf"
 	return 1
 }

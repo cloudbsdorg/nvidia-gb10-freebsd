@@ -24,11 +24,12 @@
 #   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
 #                 for every optional file the stage carries
 #   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
-#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
+#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute, bin/nvk-nvrm-probe and
+#                 bin/nvk-nvrm-draw, with
 #                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
 #                 hash and is a FreeBSD-branded ELF; they are installed into the new directory
-#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary and the compute
-#                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
+#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary, the compute
+#                 dispatch and the draw test with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
 #   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in

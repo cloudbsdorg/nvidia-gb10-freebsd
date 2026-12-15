@@ -106,12 +106,15 @@
 #
 # NVK (Track #2379): BOOT_NVK_DIR names a staged NVK build (Mesa NVK on libnvrm,
 # the fork's cloudbsd/make.sh build): lib/libvulkan_nvk_nvrm.so with its libnvrm,
-# bin/nvk-nvrm-compute and bin/nvk-nvrm-probe.  It runs after the channel probe,
+# bin/nvk-nvrm-compute, bin/nvk-nvrm-probe and bin/nvk-nvrm-draw.  It runs after the channel probe,
 # against the driver: "vulkaninfo --summary" through that ICD (the loader and
 # vulkaninfo are the system's), then the compute dispatch: a Vulkan compute
-# shader writes a buffer, the fence completes and the buffer is read back.
+# shader writes a buffer, the fence completes and the buffer is read back, and
+# the draw test: a triangle, a full-screen quad and a depth test, each through a
+# render pass and through dynamic rendering, into an offscreen image whose
+# pixels are checked exactly (inside, outside, either side of an edge).
 # Their PASS and FAIL lines join results.txt; the whole outputs are
-# OUTDIR/nvk_vulkaninfo.txt, OUTDIR/nvk_compute.jsonl and OUTDIR/nvk_probe.jsonl.
+# OUTDIR/nvk_vulkaninfo.txt, OUTDIR/nvk_compute.jsonl, OUTDIR/nvk_probe.jsonl and OUTDIR/nvk_draw.jsonl.
 # A FAIL line holds the full reason: the step that failed, its VkResult and
 # the reason the probe gave, then the driver's own log lines (MESA: ...), which
 # name the libnvrm call and the RM status.  Without BOOT_NVK_DIR the run says
@@ -382,7 +385,7 @@ else
 fi
 
 # NVK on libnvrm against the real driver (Track #2379).  nvk_reason prints the
-# failure of a JSON Lines run of nvk-nvrm-compute in one line: the first step
+# failure of a JSON Lines run of nvk-nvrm-compute or nvk-nvrm-draw in one line: the first step
 # that did not return VK_SUCCESS, with its result and reason, then up to three
 # of the driver's own log lines.
 nvk_reason()
@@ -399,7 +402,7 @@ nvk_run()
 {
 	_nd=$BOOT_NVK_DIR
 	_miss=
-	for _f in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+	for _f in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe bin/nvk-nvrm-draw; do
 		[ -f "$_nd/$_f" ] || _miss="$_miss $_f"
 	done
 	if [ -n "$_miss" ]; then
@@ -466,6 +469,34 @@ nvk_run()
 		fi
 	else
 		fail "nvk: the compute dispatch exited $rc: $(nvk_reason "$OUT/nvk_compute.jsonl" "$OUT/nvk_compute.err")"
+	fi
+	nvk_draw
+}
+
+# the draw test (nvk-nvrm-draw): its exit status is 0 only when every draw
+# completed and every image is right, and its output must show it: steps that
+# said VK_SUCCESS, no failed step, no mismatch line, and a verdict that is ok
+nvk_draw()
+{
+	nvk_env timeout -k 5 "$_probe_deadline" "$_nd/bin/nvk-nvrm-draw" >"$OUT/nvk_draw.jsonl" 2>"$OUT/nvk_draw.err"
+	rc=$?
+	if [ $rc -eq 124 ] || [ $rc -eq 137 ]; then
+		fail "nvk: the draw test timed out after $_probe_deadline s: $(tail -1 "$OUT/nvk_draw.jsonl" | cut -c1-200)"
+	elif [ $rc -eq 0 ]; then
+		_nok=$(grep -c '"result":"VK_SUCCESS"' "$OUT/nvk_draw.jsonl" 2>/dev/null)
+		_nbad=$(grep '"step"' "$OUT/nvk_draw.jsonl" 2>/dev/null | grep -vc '"result":"VK_SUCCESS"')
+		_nmm=$(grep -c '"mismatch"' "$OUT/nvk_draw.jsonl" 2>/dev/null)
+		_nvd=$(grep -c '"verdict":.*"ok":true' "$OUT/nvk_draw.jsonl" 2>/dev/null)
+		# every one of the runs (3 cases x 2 paths) must have verified its image, and no verdict may be false
+		_nvr=$(grep -c '"step":"verify","result":"VK_SUCCESS"' "$OUT/nvk_draw.jsonl" 2>/dev/null)
+		_nfv=$(grep -c '"verdict":.*"ok":false' "$OUT/nvk_draw.jsonl" 2>/dev/null)
+		if [ "${_nvr:-0}" -eq 6 ] && [ "${_nfv:-0}" -eq 0 ] && [ "${_nok:-0}" -gt 0 ] && [ "${_nbad:-0}" -eq 0 ] && [ "${_nmm:-0}" -eq 0 ] && [ "${_nvd:-0}" -eq 1 ]; then
+			pass "nvk: the draw test drew every case into the right pixels ($_nok steps)"
+		else
+			fail "nvk: the draw test exited 0 but its output does not show the images right ($_nok steps passed, ${_nbad:-0} failed, ${_nmm:-0} mismatches, ${_nvd:-0} ok verdicts, ${_nvr:-0} of 6 runs verified, ${_nfv:-0} false verdicts): $(nvk_reason "$OUT/nvk_draw.jsonl" "$OUT/nvk_draw.err")"
+		fi
+	else
+		fail "nvk: the draw test exited $rc: $(nvk_reason "$OUT/nvk_draw.jsonl" "$OUT/nvk_draw.err")"
 	fi
 }
 

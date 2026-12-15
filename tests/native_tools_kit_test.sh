@@ -882,16 +882,16 @@ fi
 nvkdir=$T/nvkstage
 mknvk() {	# mknvk <dir>: a build of FreeBSD ELF stand-ins and its hash list
 	rm -rf "$1"; mkdir -p "$1/lib" "$1/bin"
-	cp /bin/sh "$1/lib/libvulkan_nvk_nvrm.so"; cp /bin/sh "$1/lib/libnvrm.so.1"; cp /bin/sh "$1/bin/nvk-nvrm-compute"; cp /bin/sh "$1/bin/nvk-nvrm-probe"
+	cp /bin/sh "$1/lib/libvulkan_nvk_nvrm.so"; cp /bin/sh "$1/lib/libnvrm.so.1"; cp /bin/sh "$1/bin/nvk-nvrm-compute"; cp /bin/sh "$1/bin/nvk-nvrm-probe"; cp /bin/sh "$1/bin/nvk-nvrm-draw"
 	chmod u+w "$1"/lib/* "$1"/bin/*
 	: > "$1/SHA256.txt"
-	for _nf in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe; do
+	for _nf in lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe bin/nvk-nvrm-draw; do
 		printf 'SHA256 (%s) = %s\n' "$_nf" "$(sha256 -q "$1/$_nf")" >> "$1/SHA256.txt"
 	done
 }
 mknvk "$nvkdir"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
-[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = 4 ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
+[ "$_ns" = 0 ] && [ "$(printf '%s\n' "$_nl" | grep -c .)" = 5 ] && ok "guard_nvk_stage: a build whose files equal their hashes passes and lists its files" || no "guard_nvk_stage: the good build gave $_ns: $_nl"
 mknvk "$nvkdir"; printf 'x' >> "$nvkdir/bin/nvk-nvrm-compute"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'bin/nvk-nvrm-compute differs from the list' && ok "guard_nvk_stage: a file that differs from its hash fails and is named" || no "guard_nvk_stage: the changed file gave $_ns: $_nl"
@@ -904,6 +904,12 @@ _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 mknvk "$nvkdir"; grep -v 'nvk-nvrm-probe' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-probe' && ok "guard_nvk_stage: a list without the device probe fails" || no "guard_nvk_stage: the list without the probe gave $_ns: $_nl"
+mknvk "$nvkdir"; grep -v 'nvk-nvrm-draw' "$nvkdir/SHA256.txt" > "$nvkdir/x"; mv "$nvkdir/x" "$nvkdir/SHA256.txt"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'does not list bin/nvk-nvrm-draw' && ok "guard_nvk_stage: a list without the draw test fails" || no "guard_nvk_stage: the list without the draw test gave $_ns: $_nl"
+mknvk "$nvkdir"; rm "$nvkdir/bin/nvk-nvrm-draw"
+_nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
+[ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'missing .*nvk-nvrm-draw' && ok "guard_nvk_stage: a draw test that is missing fails" || no "guard_nvk_stage: the missing draw test gave $_ns: $_nl"
 mknvk "$nvkdir"; printf 'SHA256 (../escape) = %s\n' "$(sha256 -q /bin/sh)" >> "$nvkdir/SHA256.txt"
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q 'must be relative and stay inside' && ok "guard_nvk_stage: a path that leaves the build is refused" || no "guard_nvk_stage: the escaping path gave $_ns: $_nl"
@@ -959,10 +965,11 @@ if [ -s "$T/nvk.sh" ]; then
 	}
 	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
 PASS nvk: the device probe made a device
-PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+PASS nvk: the compute dispatch wrote the buffer (23 steps)
+PASS nvk: the draw test drew every case into the right pixels (150 steps)'
 	nvksummary
 	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
-	if [ "$_ns" = pass ] && printf '%s' "$_nd" | grep -q 'compute dispatch wrote the buffer'; then ok "the NVK row: vulkaninfo and the dispatch passed is a pass and the detail holds both"
+	if [ "$_ns" = pass ] && printf '%s' "$_nd" | grep -q 'compute dispatch wrote the buffer' && printf '%s' "$_nd" | grep -q 'the draw test drew every case'; then ok "the NVK row: vulkaninfo, the dispatch and the draw test passed is a pass and the detail holds them"
 	else no "the NVK row: the pass fixture gave $_ns: $_nd"; fi
 	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
 FAIL nvk: the compute dispatch exited 1: step vkQueueSubmit returned VK_ERROR_DEVICE_LOST (-4): the submit failed (GPFIFO ring, channel or sync) driver log: MESA: error: nvk-nvrm: GPFIFO submit: the channel is dead (channel_lost);'
@@ -981,6 +988,23 @@ PASS nvk: the compute dispatch wrote the buffer (23 steps)'
 	nvksummary
 	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
 	[ "$_ns" = fail ] && ok "the NVK row: without the device probe's PASS line the row is a fail" || no "the NVK row: no device probe line gave $_ns"
+	# everything passed but the draw test did not report: not a pass
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the device probe made a device
+PASS nvk: the compute dispatch wrote the buffer (23 steps)'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status)
+	_nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	[ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'missing PASS nvk: the draw test drew every case' && ok "the NVK row: without the draw test's PASS line the row is a fail that names it" || no "the NVK row: no draw test line gave $_ns: $_nd"
+	# the draw test failed: a fail whose detail holds its reason
+	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)
+PASS nvk: the device probe made a device
+PASS nvk: the compute dispatch wrote the buffer (23 steps)
+FAIL nvk: the draw test exited 3: step verify returned VK_ERROR_UNKNOWN (-13): the image is not what the draw should have made;'
+	nvksummary
+	_ns=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan status); _nd=$(rowf "$T/nvkrun/summary.json" nvk-nvrm-vulkan detail)
+	if [ "$_ns" = fail ] && printf '%s' "$_nd" | grep -q 'the draw test exited 3'; then ok "the NVK row: a failed draw test is a fail and the detail holds its reason"
+	else no "the NVK row: the draw test fail fixture gave $_ns: $_nd"; fi
 	# a PASS of one step and nothing for the other: not a pass
 	nvkcase 'PASS nvk: vulkaninfo --summary lists NVIDIA GeForce RTX 5060 Ti (NVK GB206)'
 	nvksummary

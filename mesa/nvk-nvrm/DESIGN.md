@@ -835,5 +835,5 @@ The backend is `src/nouveau/vulkan/nvkmd/nvrm/` of the Mesa fork (branch
   compute 0xcec0), because NVK binds the classes the device reports.
 - **Test boot:** `make-be.sh -K` stages a build of the fork; the row
   `nvk-nvrm-vulkan` runs `vulkaninfo --summary`, the device probe and the
-  compute dispatch (`nvk-nvrm-compute`), and a failure carries its full
+  compute dispatch (`nvk-nvrm-compute`) and the draw test (`nvk-nvrm-draw`), and a failure carries its full
   reason.
