@@ -36,6 +36,10 @@
 CUDA_NATIVE_FAMILY_TYPES(__nv_bfloat16, __nv_bfloat16_raw, __nv_bfloat162_raw,
     __nv_bfloat162, bf16, CUDA_NATIVE_BF16_CONVERSIONS)
 
+/* The short names the CUDA Math API gives the two types. */
+typedef __nv_bfloat16 nv_bfloat16;
+typedef __nv_bfloat162 nv_bfloat162;
+
 /* The encodings this family's parts share, named once. */
 CUDA_NATIVE_ENCODINGS(bf16, BF16, 0x7F80u, 0x7FC0u, 0x3F80u, 0x3F803F80u)
 
