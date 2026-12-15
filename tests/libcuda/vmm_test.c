@@ -458,6 +458,36 @@ check_data(void)
 	CHECK_EQ(cuMemAddressFree(r, 5 * gran), CUDA_SUCCESS);
 }
 
+/* A set-access that fails and cannot put the old access back leaves the
+ * device without access, and the mapping says so. */
+static void
+check_protect_failure(void)
+{
+	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+	CUmemAccessDesc ro = access_make(CU_MEM_ACCESS_FLAGS_PROT_READ);
+	CUmemGenericAllocationHandle h = memory_make(gran);
+	CUdeviceptr r = 0;
+	unsigned char byte = 0;
+
+	CHECK_EQ(cuMemAddressReserve(&r, gran, 0, 0, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
+	/* The new tables are refused and the old ones come back. */
+	cuda_fake_vmm_fail_protect(1);
+	CHECK_EQ(cuMemSetAccess(r, gran, &ro, 1), CUDA_ERROR_UNKNOWN);
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_SUCCESS);
+	/* Both are refused: no access is the truth. */
+	cuda_fake_vmm_fail_protect(2);
+	CHECK_EQ(cuMemSetAccess(r, gran, &ro, 1), CUDA_ERROR_UNKNOWN);
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemUnmap(r, gran), CUDA_SUCCESS);
+	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAddressFree(r, gran), CUDA_SUCCESS);
+}
+
 static void
 check_teardown(void)
 {
@@ -590,6 +620,7 @@ main(int argc, char **argv)
 	check_access_arguments();
 	check_unmap_arguments();
 	check_data();
+	check_protect_failure();
 	check_teardown();
 	check_threads();
 	check_names();

@@ -203,11 +203,11 @@ CUresult
 cuMemUnmap(CUdeviceptr ptr, size_t size)
 {
 	struct cuda_vmm_reservation *reservation;
-	struct cuda_vmm_mapping *first, *mapping;
+	struct cuda_vmm_mapping *first = NULL, *mapping;
 	cuda_allocation *taken = NULL, *entry;
 	struct CUctx_st *context;
 	const cuda_vmm_ops *ops;
-	unsigned count, i;
+	unsigned count = 0, i;
 	CUresult result;
 
 	result = cuda_vmm_enter(&context, &ops);
@@ -281,12 +281,23 @@ access_apply(const cuda_vmm_ops *ops, struct cuda_vmm_mapping *first,
 
 	for (i = 0; i < count && result == CUDA_SUCCESS; i++) {
 		result = ops->protect(mapping->provider, access);
-		if (result != CUDA_SUCCESS)
-			for (undo = first; undo != mapping->next;
-			    undo = undo->next)
-				(void)ops->protect(undo->provider, undo->access);
-		else
+		if (result == CUDA_SUCCESS) {
 			mapping = mapping->next;
+			continue;
+		}
+		for (undo = first; undo != mapping->next; undo = undo->next)
+			if (ops->protect(undo->provider, undo->access) !=
+			    CUDA_SUCCESS) {
+				/* The tables could not be put back: the
+				 * provider is asked to give the device no
+				 * access, and the mapping says so, whatever
+				 * the provider answers. */
+				(void)ops->protect(undo->provider,
+				    CU_MEM_ACCESS_FLAGS_PROT_NONE);
+				__atomic_store_n(&undo->access,
+				    CU_MEM_ACCESS_FLAGS_PROT_NONE,
+				    __ATOMIC_RELEASE);
+			}
 	}
 	if (result != CUDA_SUCCESS)
 		return (result);
@@ -300,10 +311,10 @@ cuMemSetAccess(CUdeviceptr ptr, size_t size, const CUmemAccessDesc *desc,
     size_t count)
 {
 	struct cuda_vmm_reservation *reservation;
-	struct cuda_vmm_mapping *first;
+	struct cuda_vmm_mapping *first = NULL;
 	struct CUctx_st *context;
 	const cuda_vmm_ops *ops;
-	unsigned mappings, access = 0;
+	unsigned mappings = 0, access = 0;
 	CUresult result;
 
 	result = cuda_vmm_enter(&context, &ops);

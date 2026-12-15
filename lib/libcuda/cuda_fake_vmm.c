@@ -101,11 +101,28 @@ fake_unmap(void *mapping)
 	return (CUDA_SUCCESS);
 }
 
+#ifdef CUDA_NATIVE_TESTING
+/* The protect calls a test makes fail. */
+static unsigned protect_failures;
+
+void
+cuda_fake_vmm_fail_protect(unsigned count)
+{
+	protect_failures = count;
+}
+#endif
+
 static CUresult
 fake_protect(void *mapping, unsigned access)
 {
 	(void)mapping;
 	(void)access;
+#ifdef CUDA_NATIVE_TESTING
+	if (protect_failures != 0) {
+		protect_failures--;
+		return (CUDA_ERROR_UNKNOWN);
+	}
+#endif
 	return (CUDA_SUCCESS);
 }
 

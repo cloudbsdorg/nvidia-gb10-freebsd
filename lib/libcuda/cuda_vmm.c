@@ -411,6 +411,14 @@ cuda_vmm_discard(cuda_allocation *entry)
 	pthread_mutex_unlock(&cuda_vmm_lock);
 }
 
+unsigned
+cuda_vmm_access_get(const cuda_allocation *entry)
+{
+	if (entry->vmm == NULL)
+		return (CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+	return (__atomic_load_n(&entry->vmm->access, __ATOMIC_ACQUIRE));
+}
+
 int
 cuda_vmm_access_ok(const cuda_allocation *entry, int write)
 {
@@ -418,7 +426,7 @@ cuda_vmm_access_ok(const cuda_allocation *entry, int write)
 
 	if (entry->vmm == NULL)
 		return (1);
-	access = __atomic_load_n(&entry->vmm->access, __ATOMIC_ACQUIRE);
+	access = cuda_vmm_access_get(entry);
 	if (write)
 		return ((access & CUDA_VMM_ACCESS_WRITE) != 0);
 	return (access != CU_MEM_ACCESS_FLAGS_PROT_NONE);

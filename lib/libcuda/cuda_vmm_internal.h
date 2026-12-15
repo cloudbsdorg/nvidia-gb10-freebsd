@@ -135,6 +135,8 @@ void cuda_vmm_discard_locked(cuda_allocation *entry);
 /* Whether the mapping of an allocation lets a call read it, or write it.
  * An allocation that is not a mapping always does. */
 int cuda_vmm_access_ok(const cuda_allocation *entry, int write);
+/* The access of the mapping of an allocation, a CUmemAccess_flags. */
+unsigned cuda_vmm_access_get(const cuda_allocation *entry);
 /* The reservations and the physical memory of a context that are left when
  * it goes. */
 void cuda_vmm_drop_context(struct CUctx_st *context);
@@ -142,6 +144,8 @@ void cuda_vmm_drop_context(struct CUctx_st *context);
 #ifdef CUDA_NATIVE_TESTING
 /* A test makes the provider look as if it had no virtual memory backend. */
 void cuda_vmm_test_no_backend(int on);
+/* The fake backend fails its next count protect calls. */
+void cuda_fake_vmm_fail_protect(unsigned count);
 /* What the calls hold now, for the leak checks: the ranges, the physical
  * memory and the mappings of every context. */
 void cuda_vmm_test_counts(unsigned *reservations, unsigned *physical,
