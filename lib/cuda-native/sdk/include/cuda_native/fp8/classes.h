@@ -26,6 +26,7 @@
 #define CUDA_NATIVE_FP8_CLASSES_H_
 
 #include "convert.h"
+#include "../int_ctors.h"
 
 namespace cuda_native {
 namespace fp8 {
@@ -51,15 +52,7 @@ template <class Tag> struct scalar {
 	    : __x(__nv_cvt_float_to_fp8(f, __NV_SATFINITE, Tag::interp)) {}
 	__host__ __device__ scalar(const double f)
 	    : __x(__nv_cvt_double_to_fp8(f, __NV_SATFINITE, Tag::interp)) {}
-	__host__ __device__ scalar(const short v) : scalar((double)v) {}
-	__host__ __device__ scalar(const unsigned short v) : scalar((double)v) {}
-	__host__ __device__ scalar(const int v) : scalar((double)v) {}
-	__host__ __device__ scalar(const unsigned int v) : scalar((double)v) {}
-	__host__ __device__ scalar(const long v) : scalar((double)v) {}
-	__host__ __device__ scalar(const unsigned long v) : scalar((double)v) {}
-	__host__ __device__ scalar(const long long v) : scalar((double)v) {}
-	__host__ __device__ scalar(const unsigned long long v)
-	    : scalar((double)v) {}
+	CUDA_NATIVE_INTEGER_CTORS(scalar)
 
 	__host__ __device__ operator __half_raw() const
 	{

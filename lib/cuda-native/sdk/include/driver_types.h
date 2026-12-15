@@ -54,6 +54,15 @@ enum cudaMemcpyKind {
 };
 typedef enum cudaMemcpyKind cudaMemcpyKind;
 
+/* The rounding of a conversion, as the 4-bit and 8-bit conversion functions of
+ * the CUDA Math API take it. */
+enum cudaRoundMode {
+	cudaRoundNearest = 0,
+	cudaRoundZero = 1,
+	cudaRoundPosInf = 2,
+	cudaRoundMinInf = 3
+};
+
 /* The flags a stream or an event is created with. */
 enum cudaStreamFlags {
 	cudaStreamDefault = 0,

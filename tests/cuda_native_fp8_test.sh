@@ -27,8 +27,9 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/cuda_native_hdr_lib.sh"
 hdr_setup fp8
 
-hdr_budget "$INC/cuda_fp8.h" "$INC"/cuda_native/fp8/*.h
+hdr_budget "$INC/cuda_fp8.h" "$INC"/cuda_native/fp8/*.h "$INC/cuda_native/int_ctors.h"
 hdr_provenance "$INC/cuda_fp8.h" "$INC"/cuda_native/fp8/*.h \
+    "$INC/cuda_native/int_ctors.h" "$HERE/cuda_native_hdr_lib.sh" \
     "$K/fp8_test.cu" "$HERE/cuda_native_fp8_test.sh"
 hdr_c_guard cuda_fp8.h
 hdr_host fp8_test "$K/fp8_test.cu" -I"$K"
