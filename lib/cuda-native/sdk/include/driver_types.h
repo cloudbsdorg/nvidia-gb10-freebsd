@@ -137,6 +137,56 @@ struct cudaFuncAttributes {
 	int preferredSharedMemoryCarveout;
 };
 
+/* The attributes of a launch (cudaLaunchKernelExC): the numbers of the
+ * ones of the Driver API, which the runtime passes on. */
+enum cudaLaunchAttributeID {
+	cudaLaunchAttributeIgnore = 0,
+	cudaLaunchAttributeAccessPolicyWindow = 1,
+	cudaLaunchAttributeCooperative = 2,
+	cudaLaunchAttributeSynchronizationPolicy = 3,
+	cudaLaunchAttributeClusterDimension = 4,
+	cudaLaunchAttributeClusterSchedulingPolicyPreference = 5,
+	cudaLaunchAttributeProgrammaticStreamSerialization = 6,
+	cudaLaunchAttributeProgrammaticEvent = 7,
+	cudaLaunchAttributePriority = 8,
+	cudaLaunchAttributeMemSyncDomainMap = 9,
+	cudaLaunchAttributeMemSyncDomain = 10,
+	cudaLaunchAttributePreferredClusterDimension = 11,
+	cudaLaunchAttributeLaunchCompletionEvent = 12,
+	cudaLaunchAttributeDeviceUpdatableKernelNode = 13,
+	cudaLaunchAttributePreferredSharedMemoryCarveout = 14
+};
+typedef enum cudaLaunchAttributeID cudaLaunchAttributeID;
+
+/* The value of an attribute: the members this SDK names, in the 64 bytes
+ * the reference gives the union. */
+union cudaLaunchAttributeValue {
+	char pad[64];
+	struct {
+		void *base_ptr;
+		size_t num_bytes;
+		float hitRatio;
+		int hitProp;
+		int missProp;
+	} accessPolicyWindow;
+	int cooperative;
+	int priority;
+	struct {
+		unsigned int x;
+		unsigned int y;
+		unsigned int z;
+	} clusterDim;
+	int programmaticStreamSerializationAllowed;
+};
+typedef union cudaLaunchAttributeValue cudaLaunchAttributeValue;
+
+struct cudaLaunchAttribute {
+	cudaLaunchAttributeID id;
+	char pad[8 - sizeof(cudaLaunchAttributeID)];
+	cudaLaunchAttributeValue val;
+};
+typedef struct cudaLaunchAttribute cudaLaunchAttribute;
+
 /* Opaque handles. */
 typedef struct CUstream_st *cudaStream_t;
 typedef struct CUevent_st *cudaEvent_t;

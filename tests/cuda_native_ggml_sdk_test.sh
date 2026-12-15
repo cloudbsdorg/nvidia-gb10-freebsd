@@ -4,7 +4,9 @@
 #
 # cuda_native_ggml_sdk_test.sh - the SDK names ggml-cuda needs beyond the
 # first rounds (Track #2433): half, half2, nv_bfloat16 and make_half2, and
-# __dp4a, __dp2a_lo and __dp2a_hi, and the programmatic dependent launch calls.
+# __dp4a, __dp2a_lo and __dp2a_hi, the programmatic dependent launch calls,
+# and the launch configuration (cudaLaunchConfig_t, cudaLaunchAttribute,
+# cudaLaunchKernelEx).
 # The shared steps are in cuda_native_hdr_lib.sh.
 #
 # Run: sh tests/cuda_native_ggml_sdk_test.sh
@@ -17,6 +19,7 @@ hdr_setup ggml_sdk
 
 hdr_provenance "$HERE/cuda_native_ggml_sdk_test.sh" "$K/half_alias_test.cu" \
     "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h" \
+    "$K/launch_cfg_test.cu" "$K/launch_cfg_negative.cu" \
     "$K/pdl_test.cu" "$K/pdl_host_negative.cu" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 hdr_budget "$INC/cuda_native/dp4a.h" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 
@@ -88,6 +91,12 @@ fi
 hdr_isa pdl_sm90 "$K/pdl_test.cu" sm_90
 hdr_refused pdl_host_negative "$K/pdl_host_negative.cu" \
     'call to __device__ function from __host__ function'
+
+# The launch configuration: the layout of the structures, and the template
+# that hands the kernel's own parameters to the entry point.
+hdr_host launch_cfg_test "$K/launch_cfg_test.cu" -I"$K"
+hdr_refused launch_cfg_negative "$K/launch_cfg_negative.cu" \
+    'cudaLaunchKernelEx: the number of arguments is not the number of parameters'
 
 # With the conversions opted out, make_half2 of floats is refused.
 hdr_refused half_alias_negative "$K/half_alias_negative.cu" \

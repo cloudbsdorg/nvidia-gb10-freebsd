@@ -45,6 +45,22 @@ extern "C" {
 extern cudaError_t cudaLaunchKernel(const void *func, dim3 gridDim,
     dim3 blockDim, void **args, size_t sharedMem, cudaStream_t stream);
 
+/*
+ * The shape and the attributes of a launch (cudaLaunchKernelExC).  The
+ * attributes are the ones of cuLaunchKernelEx, and libcudart(3) says which
+ * are taken and which are refused.
+ */
+typedef struct cudaLaunchConfig_st {
+	dim3 gridDim;
+	dim3 blockDim;
+	size_t dynamicSmemBytes;
+	cudaStream_t stream;
+	cudaLaunchAttribute *attrs;
+	unsigned int numAttrs;
+} cudaLaunchConfig_t;
+extern cudaError_t cudaLaunchKernelExC(const cudaLaunchConfig_t *config,
+    const void *func, void **args);
+
 /* ---- devices ---- */
 
 /* The number of devices the driver exposes to this process. */

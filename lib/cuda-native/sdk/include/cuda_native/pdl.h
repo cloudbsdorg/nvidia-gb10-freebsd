@@ -13,9 +13,10 @@
  *       tell the grids that depend on this one that they may start, once
  *       every block has called it or exited (griddepcontrol.launch_dependents)
  *
- * The instructions exist from sm_90 (PTX ISA 7.8).  Below that, and on a
- * device that is launched without the programmatic serialization attribute,
- * the calls do nothing: a dependent grid then starts after the primary one
+ * The instructions exist from sm_90 (PTX ISA 7.8).  Below that the calls do
+ * nothing, and in a grid that was launched without the programmatic
+ * serialization attribute (cudaLaunchAttributeProgrammaticStreamSerialization)
+ * they return at once: a dependent grid then starts after the primary one
  * has completed, which is correct, only not overlapped.  They are device
  * functions: a host function that calls one does not compile.
  */

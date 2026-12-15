@@ -85,6 +85,31 @@ cudaLaunchCooperativeKernel(T *func, dim3 gridDim, dim3 blockDim,
 }
 
 /*
+ * A launch with attributes.  Each argument is converted to the parameter type
+ * of the kernel (an int for a float parameter becomes the float) and the
+ * entry point gets an array of pointers to the converted values, as it does
+ * for cudaLaunchKernel.  The number of arguments must be the kernel's.
+ */
+template <typename... ExpTypes, typename... ActTypes>
+static __inline__ cudaError_t
+cudaLaunchKernelEx(const cudaLaunchConfig_t *config,
+    void (*kernel)(ExpTypes...), ActTypes &&... args)
+{
+	static_assert(sizeof...(ExpTypes) == sizeof...(ActTypes),
+	    "cudaLaunchKernelEx: the number of arguments is not the number of "
+	    "parameters of the kernel");
+	return ([&](ExpTypes... coerced) {
+		/* The trailing null keeps the array non-empty for a kernel with
+		 * no parameters; __builtin_addressof is the address of the value
+		 * even for a parameter type that overloads unary &. */
+		void *pointers[] = { static_cast<void *>(__builtin_addressof(coerced))..., nullptr };
+
+		return ::cudaLaunchKernelExC(config,
+		    reinterpret_cast<const void *>(kernel), pointers);
+	})(static_cast<ActTypes &&>(args)...);
+}
+
+/*
  * The block size with the best occupancy.  blockSizeLimit, when above zero,
  * caps the answer; the C entry point has no such parameter, and a capped
  * answer would leave minGridSize wrong, so a cap that bites is refused with
