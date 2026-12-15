@@ -748,6 +748,7 @@ expect_rc "a module with a kernel still goes to the helper and its refusal fails
 for case in 'file-star:.file 1 "/src/*.cu"\n.visible .entry k()' \
     'file-slashes:.file 1 "http://x/a.cu"\n.entry k()' \
     'escaped-quote:.file 1 "a\\"/*b"\n.entry k()' \
+    'escaped-newline:.file 1 "a\\\n.entry k()' \
     'last-bytes:.entry'; do
 	name=${case%%:*}
 	printf '.version 8.7\n.target sm_120\n.address_size 64\n' >"$W/c-$name.ptx"

@@ -93,7 +93,7 @@ skip_string(const char *text, size_t size, size_t i)
 {
 	i++;
 	while (i < size && text[i] != '"' && text[i] != '\n')
-		i += text[i] == '\\' ? 2 : 1;
+		i += text[i] == '\\' && i + 1 < size && text[i + 1] != '\n' ? 2 : 1;
 	return i + 1;
 }
 
