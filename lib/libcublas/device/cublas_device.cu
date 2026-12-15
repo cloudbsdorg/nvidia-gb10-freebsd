@@ -9,6 +9,8 @@
 // tile of C; the third grid dimension is the batch.  The kernels are
 // compiled by the native toolchain (clang -x cuda with the cuda-native SDK).
 
+#include <stdio.h>
+
 #include <cuda_runtime.h>
 
 #include "cublas_backend.h"
@@ -16,10 +18,10 @@
 
 // The edge of the square tile of C one block covers.
 #define CB_TILE 16
-// The largest value of the y grid dimension: 16 bits.  The x dimension is
-// limited to 31, the batch (z) is split by cb_run_count.
+// The largest value of the y grid dimension: 65535 blocks, so one launch
+// covers 65535 * CB_TILE columns.  The x dimension (2^31 - 1 blocks) holds
+// every int row count, and the batch (z, 65535) is split by cb_run_count.
 #define CB_GRID_Y_MAX 65535
-#define CB_GRID_X_MAX 2147483647LL
 
 // A matrix of the batch is the stride away from the first (the strides sa,
 // sb and sc are in bytes: the launch has multiplied them by the size of the
@@ -91,11 +93,14 @@ cb_device_gemm(const struct cb_job *job)
 {
 	const struct cb_gemm *g = job->g;
 	struct cb_dims d = cb_job_dims(job);
-	int first;
+	long long first;
 
-	if (tiles(d.m) > CB_GRID_X_MAX || tiles(d.n) > CB_GRID_Y_MAX)
+	if (tiles(d.n) > CB_GRID_Y_MAX) {
+		fprintf(stderr, "libcublas: n=%d is more than the %lld columns "
+		    "one launch covers\n", d.n, (long long)CB_GRID_Y_MAX * CB_TILE);
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	}
 	for (first = 0; first < g->batch; first += CB_RUN_MAX)
-		launch_run(job, &d, first, cb_run_count(g->batch, first));
+		launch_run(job, &d, (int)first, cb_run_count(g->batch, (int)first));
 	return (launch_status(cudaGetLastError()));
 }

@@ -19,6 +19,7 @@
 #define FLOAT_STRIDE 4099u
 #define PATTERNS 65536u
 /* The largest finite pattern of each type: the next one is infinity. */
+#define SIGN_BIT 0x8000u
 #define HALF_LAST_FINITE 0x7bffu
 #define BF16_LAST_FINITE 0x7f7fu
 
@@ -122,11 +123,12 @@ check_ties_of(float (*decode)(uint16_t), uint16_t last_finite)
 
 	for (p = 0; p < PATTERNS - 1; p++) {
 		float a = decode((uint16_t)p), b = decode((uint16_t)(p + 1));
+		int overflow = (p == last_finite || p == (last_finite | SIGN_BIT));
 		float mid;
 
-		if (a != a || b != b || (isinf(a) && p != last_finite))
+		if (a != a || b != b || (isinf(a) && !overflow))
 			continue;
-		if (isinf(b) && p != last_finite)
+		if (isinf(b) && !overflow)
 			continue;
 		mid = isinf(b) ? (float)((double)a + ((double)a -
 		    (double)decode((uint16_t)(p - 1))) / 2.0) :
