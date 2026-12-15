@@ -1065,6 +1065,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart.so.13` and `libcudart_static.a`; see [libcudart](#libcudart-native-cuda-runtime-api) |
+| `lib/libcublas/` | the cuBLAS subset that ggml calls, `libcublas.so.13` and `libcublasLt.so.13`, and `cublas-conf`, its conformance checker; see [libcublas](#libcublas-native-cublas-subset) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
@@ -1733,3 +1734,31 @@ once (ASan and TSan) and the N versus 10N allocation check.
 
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.
+
+## libcublas (native cuBLAS subset)
+
+`lib/libcublas/` builds `libcublas.so.13` and `libcublasLt.so.13`: the part of cuBLAS that ggml's CUDA backend
+calls, as our own library (`libcublas(3)`). The headers (`cublas_v2.h`, `cublasLt.h`, `library_types.h`) are in
+`lib/libcublas/include/`, written from the public reference; they are not part of the SDK tree. The entry
+points are the handle and stream calls (`cublasCreate`, `cublasDestroy`, `cublasSetStream`,
+`cublasSetMathMode`, `cublasSetWorkspace`, `cublasGetVersion`, `cublasGetStatusString`), the GEMM forms
+(`cublasSgemm`, `cublasSgemmBatched`, `cublasSgemmStridedBatched`, `cublasGemmEx`, `cublasGemmBatchedEx`,
+`cublasGemmStridedBatchedEx`) and the cuBLASLt handle, descriptors, layouts and preference. The GEMM forms
+are exported and answer `CUBLAS_STATUS_NOT_SUPPORTED` until their backend lands.
+`cublasStrsmBatched`, the cuBLASLt heuristic search and `cublasLtMatmul` are declared and refused: they answer
+`CUBLAS_STATUS_NOT_SUPPORTED` and write nothing, and the search returns no algorithm, so ggml falls back to
+its plain GEMM. An entry point that cannot run never answers success with a wrong result. The reference
+signatures of the GEMM forms have up to 23 parameters, so `lib/libcublas/api/cublas_api.def` lists them once
+and `genapi.awk` writes the exported wrappers at build time.
+
+`cublas-conf` (`lib/libcublas/conf/`, `cublas-conf(1)`) loads a cuBLAS library by name and runs every entry
+point against fixed vectors and a CPU reference: sizes from 1 to 1024, the four operation pairs, the type
+combinations ggml uses (F32, F16, BF16, F16 with F32 accumulate), padding rows and strided gaps checked
+untouched, an output with `beta` zero never read, and a negative case per error path. `--json` and `--jsonl`
+follow `schema/cublas-conf-1.schema.json`; every version is a string and three integers. It exits 1 when a
+case fails, an entry point is missing or nothing ran.
+
+Tests run against the staged tree, not the working tree: stage every change first. Run
+`TMPDIR=/path/to/existing/scratch sh tests/libcublas_test.sh`; the directory must already exist. The suite
+checks the checker against a correct fake library and planted faults, builds both libraries with BSD make
+and `-Werror`, and runs the checker on them.

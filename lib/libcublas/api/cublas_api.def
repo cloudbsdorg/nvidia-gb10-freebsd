@@ -1,0 +1,21 @@
+# cublas_api.def - the entry points whose signature has more than eight
+# parameters, as the public reference declares them.  One line each:
+#
+#   name | return type | parameters, separated by semicolons | flags
+#
+# The flag g makes genapi.awk write the exported wrapper of a GEMM form: it
+# fills a struct cb_gemm, the parameters by name and the defaults of the
+# fifth column for what the form does not name, and calls cb_gemm_run.  The
+# flag w writes a wrapper that packs the arguments into struct
+# cb_args_<name> and calls cb_impl_<name>.  The flag c writes the call of the
+# entry point by cublas-conf.  The parameter names are the ones of the
+# reference: genapi.awk maps them to the fields by name.
+cublasSgemm_v2|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const float *alpha; const float *A; int lda; const float *B; int ldb; const float *beta; float *C; int ldc|gc|form=CB_FORM_SINGLE,batch=1,at=CUDA_R_32F,bt=CUDA_R_32F,ct=CUDA_R_32F,compute=CUBLAS_COMPUTE_32F,algo=CUBLAS_GEMM_DEFAULT,ex=0
+cublasSgemmBatched|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const float *alpha; const float *const *Aarray; int lda; const float *const *Barray; int ldb; const float *beta; float *const *Carray; int ldc; int batchCount|gc|form=CB_FORM_POINTERS,at=CUDA_R_32F,bt=CUDA_R_32F,ct=CUDA_R_32F,compute=CUBLAS_COMPUTE_32F,algo=CUBLAS_GEMM_DEFAULT,ex=0
+cublasSgemmStridedBatched|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const float *alpha; const float *A; int lda; long long strideA; const float *B; int ldb; long long strideB; const float *beta; float *C; int ldc; long long strideC; int batchCount|gc|form=CB_FORM_STRIDED,at=CUDA_R_32F,bt=CUDA_R_32F,ct=CUDA_R_32F,compute=CUBLAS_COMPUTE_32F,algo=CUBLAS_GEMM_DEFAULT,ex=0
+cublasGemmEx|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const void *alpha; const void *A; cudaDataType Atype; int lda; const void *B; cudaDataType Btype; int ldb; const void *beta; void *C; cudaDataType Ctype; int ldc; cublasComputeType_t computeType; cublasGemmAlgo_t algo|gc|form=CB_FORM_SINGLE,batch=1,ex=1
+cublasGemmBatchedEx|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const void *alpha; const void *const *Aarray; cudaDataType Atype; int lda; const void *const *Barray; cudaDataType Btype; int ldb; const void *beta; void *const *Carray; cudaDataType Ctype; int ldc; int batchCount; cublasComputeType_t computeType; cublasGemmAlgo_t algo|gc|form=CB_FORM_POINTERS,ex=1
+cublasGemmStridedBatchedEx|cublasStatus_t|cublasHandle_t handle; cublasOperation_t transa; cublasOperation_t transb; int m; int n; int k; const void *alpha; const void *A; cudaDataType Atype; int lda; long long strideA; const void *B; cudaDataType Btype; int ldb; long long strideB; const void *beta; void *C; cudaDataType Ctype; int ldc; long long strideC; int batchCount; cublasComputeType_t computeType; cublasGemmAlgo_t algo|gc|form=CB_FORM_STRIDED,ex=1
+cublasStrsmBatched|cublasStatus_t|cublasHandle_t handle; cublasSideMode_t side; cublasFillMode_t uplo; cublasOperation_t trans; cublasDiagType_t diag; int m; int n; const float *alpha; const float *const *A; int lda; float *const *B; int ldb; int batchCount|w
+cublasLtMatmulAlgoGetHeuristic|cublasStatus_t|cublasLtHandle_t lightHandle; cublasLtMatmulDesc_t operationDesc; cublasLtMatrixLayout_t Adesc; cublasLtMatrixLayout_t Bdesc; cublasLtMatrixLayout_t Cdesc; cublasLtMatrixLayout_t Ddesc; cublasLtMatmulPreference_t preference; int requestedAlgoCount; cublasLtMatmulHeuristicResult_t *heuristicResultsArray; int *returnAlgoCount|w
+cublasLtMatmul|cublasStatus_t|cublasLtHandle_t lightHandle; cublasLtMatmulDesc_t computeDesc; const void *alpha; const void *A; cublasLtMatrixLayout_t Adesc; const void *B; cublasLtMatrixLayout_t Bdesc; const void *beta; const void *C; cublasLtMatrixLayout_t Cdesc; void *D; cublasLtMatrixLayout_t Ddesc; const cublasLtMatmulAlgo_t *algo; void *workspace; size_t workspaceSizeInBytes; cudaStream_t stream|w

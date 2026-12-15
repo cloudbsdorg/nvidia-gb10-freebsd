@@ -1,0 +1,27 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * PROVISIONAL: libcublas.so.13 is frozen at the first package release, not
+ * before.
+ */
+libcublas.so.13 {
+	global:
+		cublasCreate_v2;
+		cublasDestroy_v2;
+		cublasGetVersion_v2;
+		cublasSetStream_v2;
+		cublasSetMathMode;
+		cublasSetWorkspace_v2;
+		cublasGetStatusString;
+		cublasNativeGetVersion;
+		cublasSgemm_v2;
+		cublasSgemmBatched;
+		cublasSgemmStridedBatched;
+		cublasGemmEx;
+		cublasGemmBatchedEx;
+		cublasGemmStridedBatchedEx;
+		cublasStrsmBatched;
+	local:
+		*;
+};

@@ -1,0 +1,40 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# libcublas.so.13: the cuBLAS subset that ggml's CUDA backend calls, on our
+# own kernels.  It links libcublasLt (lt/), so a program that links either
+# finds every name.
+
+LIB=		cublas
+SHLIB_MAJOR=	13
+VERSION_MAP=	${.CURDIR}/Version.map
+API=		${.CURDIR}/api
+SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
+		cublas_backend.c cublas_refuse.c cublas_api_gen.c
+INCSDIR=	${INCLUDEDIR}
+INCS=		${.CURDIR}/include/cublas_v2.h ${.CURDIR}/include/cublasLt.h \
+		${.CURDIR}/include/library_types.h
+MAN=		man/libcublas.3
+SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
+LT_OBJ?=	${.OBJDIR}/../lt
+CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} -I${.CURDIR}/include \
+		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
+WARNS?=		3
+CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
+LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
+LDADD=		-lcublasLt
+
+# The wrappers of the wide entry points and their argument structs are
+# written from the signatures of the reference (api/cublas_api.def).
+cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
+	awk -v mode=header -v select=blas -f ${API}/genapi.awk \
+	    ${API}/cublas_api.def > ${.TARGET}
+
+cublas_api_gen.c: ${API}/cublas_api.def ${API}/genapi.awk cublas_api_args.h
+	awk -v mode=wrapper -v select=blas -f ${API}/genapi.awk \
+	    ${API}/cublas_api.def > ${.TARGET}
+
+cublas_refuse.o cublas_refuse.pico cublas_api_gen.o cublas_api_gen.pico: \
+    cublas_api_args.h
+
+.include <bsd.lib.mk>

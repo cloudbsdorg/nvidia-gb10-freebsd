@@ -1,0 +1,97 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt LIBCUBLAS 3
+.Os
+.Sh NAME
+.Nm libcublas
+.Nd native cuBLAS subset for ggml, on our own kernels
+.Sh LIBRARY
+cuBLAS Library (libcublas, -lcublas; libcublasLt, -lcublasLt)
+.Sh SYNOPSIS
+.In cublas_v2.h
+.Ft cublasStatus_t
+.Fn cublasCreate "cublasHandle_t *handle"
+.Ft cublasStatus_t
+.Fn cublasDestroy "cublasHandle_t handle"
+.Ft cublasStatus_t
+.Fn cublasSetStream "cublasHandle_t handle" "cudaStream_t stream"
+.Ft cublasStatus_t
+.Fn cublasSetMathMode "cublasHandle_t handle" "cublasMath_t mode"
+.Ft cublasStatus_t
+.Fn cublasSetWorkspace "cublasHandle_t handle" "void *workspace" "size_t size"
+.Ft cublasStatus_t
+.Fn cublasGetVersion "cublasHandle_t handle" "int *version"
+.Ft const char *
+.Fn cublasGetStatusString "cublasStatus_t status"
+.Ft void
+.Fn cublasNativeGetVersion "int *major" "int *minor" "int *patch"
+.In cublasLt.h
+.Ft cublasStatus_t
+.Fn cublasLtCreate "cublasLtHandle_t *lightHandle"
+.Ft cublasStatus_t
+.Fn cublasLtDestroy "cublasLtHandle_t lightHandle"
+.Sh DESCRIPTION
+.Nm
+is the part of the cuBLAS API that ggml's CUDA backend calls, written for
+CloudBSD's native CUDA stack.
+It is a library of our own, not NVIDIA's: its GEMM kernels are CUDA C++
+built by the native toolchain, and it needs no Linux library.
+The soname is
+.Pa libcublas.so.13 ,
+the name the CUDA 13 headers document;
+.Pa libcublasLt.so.13
+holds the cuBLASLt calls and
+.Nm
+links it, so a program that links either finds every name.
+The headers are
+.Pa cublas_v2.h ,
+.Pa cublasLt.h
+and
+.Pa library_types.h ;
+the values in them are the ones the public reference lists.
+.Pp
+A handle is used by one thread at a time.
+.Fn cublasDestroy
+of a handle that is not live answers
+.Dv CUBLAS_STATUS_NOT_INITIALIZED ;
+a handle that has been destroyed is recognised only while its memory has
+not been reused.
+.Fn cublasSetMathMode
+takes the four modes of the reference (and the reduced-precision-reduction
+flag on top); anything else is
+.Dv CUBLAS_STATUS_INVALID_VALUE .
+.Fn cublasSetWorkspace
+keeps the pointer and size; a null pointer with a size is
+.Dv CUBLAS_STATUS_INVALID_VALUE .
+.Pp
+The release is
+.Dv CUBLAS_VER_MAJOR ,
+.Dv CUBLAS_VER_MINOR
+and
+.Dv CUBLAS_VER_PATCH ;
+.Fn cublasNativeGetVersion
+returns the same three numbers of the library and
+.Dv CUBLAS_NATIVE_VERSION_STRING
+is their text.
+.Sh RETURN VALUES
+Every entry point returns a
+.Vt cublasStatus_t .
+An entry point that is declared and not implemented answers
+.Dv CUBLAS_STATUS_NOT_SUPPORTED
+and writes nothing.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev CUBLAS_NATIVE_BACKEND
+The backend a GEMM runs on:
+.Cm device
+(the default) runs the kernels on the GPU through the runtime.
+Any other value makes
+.Fn cublasCreate
+answer
+.Dv CUBLAS_STATUS_NOT_INITIALIZED .
+.El
+.Sh SEE ALSO
+.Xr cublas-conf 1
+.Sh AUTHORS
+.An REVYTECH, Inc.
