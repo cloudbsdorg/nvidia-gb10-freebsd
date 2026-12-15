@@ -40,7 +40,7 @@ void
 nvcc_verbose_record(const struct nvcc_job *job, const struct nvcc_env *env)
 {
 	struct nvcc_strv libs = { 0 }, inc = { 0 }, sys = { 0 };
-	char text[4300], cccl[4200];
+	char text[4300], cccl[4200], arch[16];
 	const char *path = getenv("PATH");
 	size_t i;
 
@@ -61,12 +61,16 @@ nvcc_verbose_record(const struct nvcc_job *job, const struct nvcc_env *env)
 		nvcc_strv_add(&sys, cccl);
 	}
 	record_words("SYSTEM_INCLUDES", &sys);
-	for (i = 0; i < job->archs.ncubin; i++)
-		printf(RECORD_PREFIX "cuda-native device -arch compute_%u -code sm_%u\n",
-		    job->archs.cubin[i], job->archs.cubin[i]);
-	for (i = 0; i < job->archs.nptx; i++)
-		printf(RECORD_PREFIX "cuda-native device -arch compute_%u -code compute_%u\n",
-		    job->archs.ptx[i], job->archs.ptx[i]);
+	for (i = 0; i < job->archs.ncubin; i++) {
+		nvcc_arch_text(job->archs.cubin[i], arch, sizeof(arch));
+		printf(RECORD_PREFIX "cuda-native device -arch compute_%s -code sm_%s\n",
+		    arch, arch);
+	}
+	for (i = 0; i < job->archs.nptx; i++) {
+		nvcc_arch_text(job->archs.ptx[i], arch, sizeof(arch));
+		printf(RECORD_PREFIX "cuda-native device -arch compute_%s -code compute_%s\n",
+		    arch, arch);
+	}
 	fflush(stdout);
 	nvcc_strv_free(&libs);
 	nvcc_strv_free(&inc);

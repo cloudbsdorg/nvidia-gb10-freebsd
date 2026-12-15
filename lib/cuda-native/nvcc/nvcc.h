@@ -212,6 +212,8 @@ void nvcc_parse(int argc, char **argv, struct nvcc_job *job);
 enum nvcc_lang nvcc_lang_from_path(const char *path);
 void nvcc_arch_option(struct nvcc_job *job, enum nvcc_action action, const char *value);
 void nvcc_arch_finish(struct nvcc_job *job, const char *sdk);
+/* The text of an architecture number from the tables above: 120 or 120a. */
+void nvcc_arch_text(unsigned id, char *out, size_t size);
 
 /* ---- the SDK, clang and processes (nvcc_clang.c) ---- */
 struct nvcc_env {

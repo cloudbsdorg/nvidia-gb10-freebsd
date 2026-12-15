@@ -75,15 +75,17 @@ cuda_defines(struct nvcc_strv *cmd)
 static void
 arch_args(const struct nvcc_archs *a, struct nvcc_strv *cmd)
 {
-	char text[64];
+	char text[64], arch[16];
 	size_t i;
 
 	for (i = 0; i < a->ncubin; i++) {
-		snprintf(text, sizeof(text), "--cuda-gpu-arch=sm_%u", a->cubin[i]);
+		nvcc_arch_text(a->cubin[i], arch, sizeof(arch));
+		snprintf(text, sizeof(text), "--cuda-gpu-arch=sm_%s", arch);
 		nvcc_strv_add(cmd, text);
 	}
 	for (i = 0; i < a->nptx; i++) {
-		snprintf(text, sizeof(text), "--cuda-include-ptx=sm_%u", a->ptx[i]);
+		nvcc_arch_text(a->ptx[i], arch, sizeof(arch));
+		snprintf(text, sizeof(text), "--cuda-include-ptx=sm_%s", arch);
 		nvcc_strv_add(cmd, text);
 	}
 }
@@ -288,10 +290,11 @@ make_member(const struct nvcc_job *job, const struct nvcc_env *env,
     struct scratch *sc, unsigned arch, int ptx, const char **path)
 {
 	struct nvcc_strv cmd = { 0 };
-	char name[64], gpu[64];
+	char name[64], gpu[64], text[16];
 
-	snprintf(name, sizeof(name), ptx ? "compute_%u.ptx" : "sm_%u.cubin", arch);
-	snprintf(gpu, sizeof(gpu), "--cuda-gpu-arch=sm_%u", arch);
+	nvcc_arch_text(arch, text, sizeof(text));
+	snprintf(name, sizeof(name), ptx ? "compute_%s.ptx" : "sm_%s.cubin", text);
+	snprintf(gpu, sizeof(gpu), "--cuda-gpu-arch=sm_%s", text);
 	*path = scratch_file(sc, name);
 	compile_cmd(job, env, &job->inputs[0], NULL, &cmd);
 	nvcc_strv_add(&cmd, gpu);
@@ -306,7 +309,7 @@ run_fatbin(const struct nvcc_job *job, const struct nvcc_env *env)
 {
 	struct scratch sc;
 	struct nvcc_strv fb = { 0 };
-	char base[512], name[600], tool[4200], image[4800];
+	char base[512], name[600], tool[4200], image[4800], text[16];
 	const char *path, *out = job->output;
 	size_t i;
 	int rc = 0;
@@ -327,14 +330,16 @@ run_fatbin(const struct nvcc_job *job, const struct nvcc_env *env)
 	nvcc_strv_add(&fb, out);
 	for (i = 0; i < job->archs.ncubin && rc == 0; i++) {
 		rc = make_member(job, env, &sc, job->archs.cubin[i], 0, &path);
-		snprintf(image, sizeof(image), "--image3=kind=elf,sm=%u,file=%s",
-		    job->archs.cubin[i], path);
+		nvcc_arch_text(job->archs.cubin[i], text, sizeof(text));
+		snprintf(image, sizeof(image), "--image3=kind=elf,sm=%s,file=%s",
+		    text, path);
 		nvcc_strv_add(&fb, image);
 	}
 	for (i = 0; i < job->archs.nptx && rc == 0; i++) {
 		rc = make_member(job, env, &sc, job->archs.ptx[i], 1, &path);
-		snprintf(image, sizeof(image), "--image3=kind=ptx,sm=%u,file=%s",
-		    job->archs.ptx[i], path);
+		nvcc_arch_text(job->archs.ptx[i], text, sizeof(text));
+		snprintf(image, sizeof(image), "--image3=kind=ptx,sm=%s,file=%s",
+		    text, path);
 		nvcc_strv_add(&fb, image);
 	}
 	if (rc == 0)

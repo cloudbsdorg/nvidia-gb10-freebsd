@@ -391,6 +391,21 @@ expect_rc "-arch=sm_121 replaces the default" $? 0
 nvc -c -gencode arch=compute_120,code=sm_120 -gencode arch=compute_121,code=sm_121 t.cu
 has_line "--cuda-gpu-arch=sm_120" && has_line "--cuda-gpu-arch=sm_121"
 expect_rc "-gencode is repeatable" $? 0
+nvc -c -gencode arch=compute_120a,code=sm_120a t.cu
+has_line "--cuda-gpu-arch=sm_120a" && ! has_line "--cuda-gpu-arch=sm_120"
+expect_rc "-gencode takes the architecture-specific compute_120a and sm_120a (ggml-cuda and CMake pass them)" $? 0
+nvc -c -arch=sm_121a t.cu
+has_line "--cuda-gpu-arch=sm_121a"
+expect_rc "-arch=sm_121a is the architecture-specific cubin" $? 0
+nvc -c -gencode=arch=compute_120a,code=[sm_120a,compute_120a] t.cu
+has_line "--cuda-gpu-arch=sm_120a" && has_line "--cuda-include-ptx=sm_120a"
+expect_rc "-gencode code=[sm_120a,compute_120a] gives the cubin and the PTX of the specific architecture" $? 0
+nvc -c -arch=sm_120b t.cu
+[ $RC -eq 2 ] && grep -q "unknown architecture 'sm_120b'" "$W/err"
+expect_rc "an architecture suffix other than a and f is refused with the name" $? 0
+nvc -v -c -gencode arch=compute_120a,code=sm_120a t.cu
+grep -q 'cuda-native device -arch compute_120a -code sm_120a' "$W/out" "$W/err"
+expect_rc "-v records the specific architecture the way CMake reads it" $? 0
 nvc -c -gencode arch=compute_120,code=compute_120 t.cu
 has_line "--cuda-include-ptx=sm_120" && has_line "--cuda-gpu-arch=sm_120"
 expect_rc "code=compute_ adds PTX (and the matching code clang needs)" $? 0
