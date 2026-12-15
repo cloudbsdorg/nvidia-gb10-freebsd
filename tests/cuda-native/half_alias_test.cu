@@ -93,13 +93,13 @@ static void names_are_usable(void)
 {
 	half2 a = make_half2(1.0f, 2.0f);
 	nv_bfloat16 b = __float2bfloat16(1.0f);
-	nv_bfloat162 c = __floats2bfloat162_rn(1.0f, 2.0f);
+	nv_bfloat162 pair = __floats2bfloat162_rn(1.0f, 2.0f);
 	__nv_bfloat16_raw braw = b;
 
 	bits("half2 holds the pair make_half2 made", word(a),
 	    pair_bits(0x3C00u, 0x4000u));
 	bits("nv_bfloat16 holds 1.0", braw.x, 0x3F80u);
-	bits("nv_bfloat162 holds 1.0 low and 2.0 high", word(c),
+	bits("nv_bfloat162 holds 1.0 low and 2.0 high", word(pair),
 	    pair_bits(0x3F80u, 0x4000u));
 }
 

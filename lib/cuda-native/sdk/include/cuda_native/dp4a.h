@@ -113,82 +113,82 @@ __host__ __device__ __forceinline__ unsigned int soft2(unsigned int a,
 } /* namespace cuda_native */
 
 /* ---- __dp4a --------------------------------------------------------------- */
-__host__ __device__ __forceinline__ int __dp4a(int a, int b, int c)
+__host__ __device__ __forceinline__ int __dp4a(int a, int b, int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	int d;
 
-	asm("dp4a.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp4a.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
 	return (int)cuda_native::dp::soft4<int>((unsigned int)a, (unsigned int)b,
-	    (unsigned int)c);
+	    (unsigned int)addend);
 #endif
 }
 
 __host__ __device__ __forceinline__ unsigned int __dp4a(unsigned int a,
-    unsigned int b, unsigned int c)
+    unsigned int b, unsigned int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	unsigned int d;
 
-	asm("dp4a.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp4a.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
-	return cuda_native::dp::soft4<unsigned int>(a, b, c);
+	return cuda_native::dp::soft4<unsigned int>(a, b, addend);
 #endif
 }
 
 /* ---- __dp2a_lo and __dp2a_hi ---------------------------------------------- */
-__host__ __device__ __forceinline__ int __dp2a_lo(int a, int b, int c)
+__host__ __device__ __forceinline__ int __dp2a_lo(int a, int b, int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	int d;
 
-	asm("dp2a.lo.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp2a.lo.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
 	return (int)cuda_native::dp::soft2<int>((unsigned int)a, (unsigned int)b,
-	    (unsigned int)c, 0);
+	    (unsigned int)addend, 0);
 #endif
 }
 
 __host__ __device__ __forceinline__ unsigned int __dp2a_lo(unsigned int a,
-    unsigned int b, unsigned int c)
+    unsigned int b, unsigned int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	unsigned int d;
 
-	asm("dp2a.lo.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp2a.lo.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
-	return cuda_native::dp::soft2<unsigned int>(a, b, c, 0);
+	return cuda_native::dp::soft2<unsigned int>(a, b, addend, 0);
 #endif
 }
 
-__host__ __device__ __forceinline__ int __dp2a_hi(int a, int b, int c)
+__host__ __device__ __forceinline__ int __dp2a_hi(int a, int b, int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	int d;
 
-	asm("dp2a.hi.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp2a.hi.s32.s32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
 	return (int)cuda_native::dp::soft2<int>((unsigned int)a, (unsigned int)b,
-	    (unsigned int)c, cuda_native::dp::HI_BYTE_FIRST);
+	    (unsigned int)addend, cuda_native::dp::HI_BYTE_FIRST);
 #endif
 }
 
 __host__ __device__ __forceinline__ unsigned int __dp2a_hi(unsigned int a,
-    unsigned int b, unsigned int c)
+    unsigned int b, unsigned int addend)
 {
 #if CUDA_NATIVE_HAS_DP4A
 	unsigned int d;
 
-	asm("dp2a.hi.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(c));
+	asm("dp2a.hi.u32.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(b), "r"(addend));
 	return d;
 #else
-	return cuda_native::dp::soft2<unsigned int>(a, b, c,
+	return cuda_native::dp::soft2<unsigned int>(a, b, addend,
 	    cuda_native::dp::HI_BYTE_FIRST);
 #endif
 }
