@@ -58,10 +58,10 @@ typedef struct cuda_sm_limits {
  * (cuda_module.c). */
 CUresult cuda_function_info_get(CUfunction function,
     cuda_function_info *info);
-/* Keep what cuFuncSetAttribute sets; the kernel is still there or not
- * (cuda_module.c). */
-CUresult cuda_function_info_set(CUfunction function, int max_dynamic_shared,
-    int carveout);
+/* Keep one attribute cuFuncSetAttribute sets, and leave the other as it is;
+ * the kernel is still there or not (cuda_module.c). */
+CUresult cuda_function_set_dynamic_shared(CUfunction function, int value);
+CUresult cuda_function_set_carveout(CUfunction function, int value);
 /* The limits of a multiprocessor of the device of a context, or why they
  * are not known (cuda_occupancy.c). */
 CUresult cuda_sm_limits_get(const struct CUctx_st *context,
@@ -70,6 +70,9 @@ CUresult cuda_sm_limits_get(const struct CUctx_st *context,
  * and the registers it needs (cuda_func_attr.c). */
 unsigned cuda_function_max_threads(const struct CUctx_st *context,
     const cuda_function_info *info, const cuda_sm_limits *limits);
+/* The registers a warp of threads that use gprs registers takes: the one
+ * rule of the maximum threads of a block and of the occupancy. */
+unsigned cuda_register_warp(unsigned gprs);
 /* The active blocks of one multiprocessor (cuda_occupancy.c). */
 unsigned cuda_occupancy_blocks(const cuda_sm_limits *limits,
     const cuda_function_info *info, unsigned block_size, size_t dynamic);

@@ -80,26 +80,37 @@ round_up(unsigned value, unsigned unit)
 }
 
 unsigned
+cuda_register_warp(unsigned gprs)
+{
+	return (round_up(gprs * CUDA_WARP_SIZE, REGISTER_UNIT));
+}
+
+unsigned
 cuda_occupancy_blocks(const cuda_sm_limits *limits,
     const cuda_function_info *info, unsigned block_size, size_t dynamic)
 {
 	unsigned warps = round_up(block_size, CUDA_WARP_SIZE) / CUDA_WARP_SIZE;
 	unsigned blocks = limits->blocks, by, shared, registers;
-	size_t request = (size_t)info->static_shared + dynamic;
+	unsigned request;
 
-	if (block_size == 0 || request > limits->block_shared)
+	/* The request is compared before it is added: a size that is huge
+	 * does not wrap into one that fits. */
+	if (block_size == 0 || info->static_shared > limits->block_shared ||
+	    dynamic > limits->block_shared - info->static_shared)
 		return (0);
+	request = info->static_shared + (unsigned)dynamic;
 	by = limits->threads / CUDA_WARP_SIZE / warps;
 	if (by < blocks)
 		blocks = by;
-	shared = round_up((unsigned)request, limits->shared_unit) +
+	shared = round_up(request, limits->shared_unit) +
 	    limits->shared_reserved;
-	by = limits->shared / shared;
-	if (by < blocks)
-		blocks = by;
+	if (shared != 0) {
+		by = limits->shared / shared;
+		if (by < blocks)
+			blocks = by;
+	}
 	if (info->have_code && info->gprs != 0) {
-		registers = round_up(info->gprs * CUDA_WARP_SIZE,
-		    REGISTER_UNIT) * warps;
+		registers = cuda_register_warp(info->gprs) * warps;
 		if (registers > limits->block_registers)
 			return (0);
 		by = limits->registers / registers;

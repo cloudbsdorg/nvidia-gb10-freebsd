@@ -212,6 +212,16 @@ check_attributes_list(void)
 	CHECK_EQ(type, CU_MEMORYTYPE_DEVICE);
 	CHECK_EQ(second, BYTES);
 	ordinal = -1;
+	{
+		CUpointer_attribute two[2] = { (CUpointer_attribute)0,
+		    CU_POINTER_ATTRIBUTE_P2P_TOKENS };
+		void *two_out[2] = { &type, &type };
+
+		CHECK_EQ(cuPointerGetAttributes(2, two, two_out, d),
+		    CUDA_ERROR_INVALID_VALUE);
+		CHECK(strstr(cudaNativeFailureReason(),
+		    "CUpointer_attribute values") != NULL);
+	}
 	CHECK_EQ(cuPointerGetAttributes(3, list, with_null, d),
 	    CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(type, CU_MEMORYTYPE_DEVICE);
@@ -245,6 +255,15 @@ check_host_pointer(void)
 	CHECK_EQ(one(CU_POINTER_ATTRIBUTE_RANGE_START_ADDR,
 	    (CUdeviceptr)(uintptr_t)p + INSIDE, &back), CUDA_SUCCESS);
 	CHECK_EQ(back, (CUdeviceptr)(uintptr_t)p);
+	{
+		unsigned long long by_host = 1, by_device = 2;
+
+		CHECK_EQ(one(CU_POINTER_ATTRIBUTE_BUFFER_ID,
+		    (CUdeviceptr)(uintptr_t)p + INSIDE, &by_host), CUDA_SUCCESS);
+		CHECK_EQ(one(CU_POINTER_ATTRIBUTE_BUFFER_ID, dev, &by_device),
+		    CUDA_SUCCESS);
+		CHECK_EQ(by_host, by_device);
+	}
 	CHECK_EQ(cuMemFreeHost(p), CUDA_SUCCESS);
 	CHECK_EQ(one(CU_POINTER_ATTRIBUTE_MEMORY_TYPE, (CUdeviceptr)(uintptr_t)p,
 	    &type), CUDA_ERROR_INVALID_VALUE);
@@ -389,7 +408,21 @@ check_register_use(void)
 	/* Registered memory holds no device address: the address 0 and the
 	 * small addresses are still nothing. */
 	CHECK_EQ(cuMemFree(0), CUDA_ERROR_INVALID_VALUE);
+	CHECK(cuda_registry_take(0) == NULL);
 	CHECK_EQ(cuMemcpyDtoH(back, 0, 1), CUDA_ERROR_INVALID_VALUE);
+	/* A copy from the registered range holds it, and may not run past it. */
+	CHECK_EQ(cuMemcpyAsync((CUdeviceptr)(uintptr_t)back,
+	    (CUdeviceptr)(uintptr_t)heap, BYTES, NULL), CUDA_SUCCESS);
+	CHECK_EQ(memcmp(heap, back, BYTES), 0);
+	CHECK_EQ(cuMemcpyAsync((CUdeviceptr)(uintptr_t)back,
+	    (CUdeviceptr)(uintptr_t)heap, BYTES + 1, NULL),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK(strstr(cudaNativeFailureReason(), "past the end") != NULL);
+	CHECK_EQ(cuMemcpyAsync((CUdeviceptr)(uintptr_t)heap + 8,
+	    (CUdeviceptr)(uintptr_t)back, BYTES, NULL), CUDA_ERROR_INVALID_VALUE);
+	/* A count of nothing is nothing, whatever the addresses. */
+	CHECK_EQ(cuMemcpyAsync(BOGUS_ADDRESS, BOGUS_ADDRESS + 8, 0, NULL),
+	    CUDA_SUCCESS);
 	CHECK_EQ(cuMemcpyDtoH(back, INSIDE, 1), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemHostUnregister(heap), CUDA_SUCCESS);
 	CHECK_EQ(one(CU_POINTER_ATTRIBUTE_MEMORY_TYPE,

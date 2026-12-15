@@ -18,6 +18,7 @@
 
 #include <cuda.h>
 #include "cuda_internal.h"
+#include "cuda_kernel_internal.h"
 #include "t.h"
 
 /* The limits of a multiprocessor of compute capability 12.0 and of the
@@ -363,6 +364,40 @@ attribute_make(CUlaunchAttributeID id)
 	return (attribute);
 }
 
+/* A huge dynamic size does not wrap into one that fits, and a kernel with 65
+ * registers a thread holds 896 threads of a block, not 992, whichever of the
+ * two rules is asked. */
+static void
+check_limits(void)
+{
+	cuda_function_info info;
+	cuda_sm_limits limits;
+	CUcontext current = NULL;
+	int blocks = -1;
+
+	CHECK_EQ(blocks_of(shared_k, 32, SIZE_MAX), 0);
+	CHECK_EQ(blocks_of(plain, 32, SIZE_MAX), 0);
+	CHECK_EQ(cuOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, shared_k,
+	    32, SIZE_MAX - SHARED_STATIC + 1), CUDA_SUCCESS);
+	CHECK_EQ(blocks, 0);
+	CHECK_EQ(cuCtxGetCurrent(&current), CUDA_SUCCESS);
+	memset(&info, 0, sizeof(info));
+	info.context = current;
+	info.have_code = 1;
+	info.gprs = 65;
+	CHECK_EQ(cuda_sm_limits_get(current, &limits), CUDA_SUCCESS);
+	CHECK_EQ(cuda_function_max_threads(current, &info, &limits), 896);
+	CHECK_EQ(cuda_occupancy_blocks(&limits, &info, 896, 0), 1);
+	CHECK_EQ(cuda_occupancy_blocks(&limits, &info, 928, 0), 0);
+	/* No shared memory on a multiprocessor that gives none away: no
+	 * division by nothing. */
+	limits.shared_unit = 256;
+	limits.shared_reserved = 0;
+	info.gprs = 0;
+	CHECK_EQ(cuda_occupancy_blocks(&limits, &info, 128, 0),
+	    limits.threads / 128);
+}
+
 static void
 check_launch_ex(void)
 {
@@ -503,6 +538,7 @@ mode_main(void)
 	check_set();
 	check_occupancy();
 	check_potential();
+	check_limits();
 	check_launch_ex();
 	CHECK_EQ(cuModuleUnload(module), CUDA_SUCCESS);
 	CHECK_EQ(cuFuncGetAttribute(&value, CU_FUNC_ATTRIBUTE_NUM_REGS, plain),

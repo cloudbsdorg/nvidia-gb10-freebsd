@@ -91,6 +91,36 @@ side_of(uint64_t address)
 	return (info.by_host_address ? SIDE_HOST : SIDE_DEVICE);
 }
 
+/* A copy between two host addresses, at least one of them memory the library
+ * knows: the known side is held for the copy, so a free or an unregister
+ * waits for it, and the range must lie inside it. */
+static CUresult
+host_copy(CUdeviceptr dst, CUdeviceptr src, size_t bytes, enum side to,
+    enum side from)
+{
+	cuda_allocation *held_to = NULL, *held_from = NULL;
+	CUresult result = CUDA_SUCCESS;
+
+	if (to == SIDE_HOST)
+		held_to = cuda_registry_acquire_host(
+		    (const void *)(uintptr_t)dst, bytes);
+	if (from == SIDE_HOST)
+		held_from = cuda_registry_acquire_host(
+		    (const void *)(uintptr_t)src, bytes);
+	if ((to == SIDE_HOST && held_to == NULL) ||
+	    (from == SIDE_HOST && held_from == NULL))
+		result = cuda_mem_refuse(CUDA_ERROR_INVALID_VALUE, "the copy "
+		    "runs past the end of the host memory the library holds");
+	else
+		memmove((void *)(uintptr_t)dst, (const void *)(uintptr_t)src,
+		    bytes);
+	if (held_to != NULL)
+		cuda_registry_release(held_to);
+	if (held_from != NULL)
+		cuda_registry_release(held_from);
+	return (result);
+}
+
 CUresult
 cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
     CUstream hStream)
@@ -105,6 +135,10 @@ cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
 	 * Driver API takes unified addresses and finds it out.  The other side
 	 * of a copy with a device is the program's own memory; a copy of which
 	 * neither side is known is a copy of nothing the library can check. */
+	if (ByteCount == 0) {
+		cuda_stream_release(held);
+		return (CUDA_SUCCESS);
+	}
 	to = side_of(dst);
 	from = side_of(src);
 	if (to == SIDE_DEVICE && from == SIDE_DEVICE)
@@ -119,11 +153,8 @@ cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
 		    "address of the copy is memory of the library: register "
 		    "the host memory with cuMemHostRegister, or name device "
 		    "memory");
-	else {
-		memmove((void *)(uintptr_t)dst, (const void *)(uintptr_t)src,
-		    ByteCount);
-		result = CUDA_SUCCESS;
-	}
+	else
+		result = host_copy(dst, src, ByteCount, to, from);
 	cuda_stream_release(held);
 	return (result);
 }

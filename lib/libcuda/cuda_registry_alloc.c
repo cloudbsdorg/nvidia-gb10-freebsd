@@ -375,7 +375,7 @@ cuda_registry_take(CUdeviceptr device_ptr)
 
 	pthread_mutex_lock(&cuda_registry_lock);
 	for (link = &registry.allocations; *link != NULL; link = &(*link)->next)
-		if ((*link)->device_ptr == device_ptr) {
+		if (!(*link)->registered && (*link)->device_ptr == device_ptr) {
 			entry = *link;
 			*link = entry->next;
 			entry->next = NULL;

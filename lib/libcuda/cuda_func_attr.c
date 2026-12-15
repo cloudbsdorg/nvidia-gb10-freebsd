@@ -53,7 +53,7 @@ cuda_function_max_threads(const struct CUctx_st *context,
 	/* The registers of a block are what a warp takes times its warps. */
 	if (limits != NULL && info->have_code && info->gprs != 0) {
 		by_registers = limits->block_registers /
-		    (info->gprs * CUDA_WARP_SIZE) * CUDA_WARP_SIZE;
+		    cuda_register_warp(info->gprs) * CUDA_WARP_SIZE;
 		if (by_registers < most)
 			most = by_registers;
 	}
@@ -184,7 +184,7 @@ cuFuncSetAttribute(CUfunction hfunc, CUfunction_attribute attrib, int value)
 		result = dynamic_shared_check(&info, value);
 		if (result != CUDA_SUCCESS)
 			return (result);
-		return (cuda_function_info_set(hfunc, value, info.carveout));
+		return (cuda_function_set_dynamic_shared(hfunc, value));
 	}
 	if (value < CU_SHAREDMEM_CARVEOUT_DEFAULT ||
 	    value > CARVEOUT_PERCENT_MAX) {
@@ -192,5 +192,5 @@ cuFuncSetAttribute(CUfunction hfunc, CUfunction_attribute attrib, int value)
 		    "(-1) or a percentage from 0 to 100");
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
-	return (cuda_function_info_set(hfunc, info.max_dynamic_shared, value));
+	return (cuda_function_set_carveout(hfunc, value));
 }

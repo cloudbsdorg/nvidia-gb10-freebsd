@@ -380,9 +380,9 @@ cuda_function_info_get(CUfunction function, cuda_function_info *info)
 	return (result);
 }
 
-CUresult
-cuda_function_info_set(CUfunction function, int max_dynamic_shared,
-    int carveout)
+/* Set one field of a kernel under the module lock. */
+static CUresult
+function_set(CUfunction function, int *(*field)(struct CUfunc_st *), int value)
 {
 	struct CUfunc_st *func;
 	CUresult result = CUDA_SUCCESS;
@@ -392,10 +392,32 @@ cuda_function_info_set(CUfunction function, int max_dynamic_shared,
 	if (func == NULL)
 		result = cuda_module_refuse(CUDA_ERROR_INVALID_HANDLE, "the "
 		    "function belongs to no loaded module");
-	else {
-		func->max_dynamic_shared = max_dynamic_shared;
-		func->carveout = carveout;
-	}
+	else
+		*field(func) = value;
 	pthread_mutex_unlock(&cuda_module_lock);
 	return (result);
+}
+
+static int *
+dynamic_field(struct CUfunc_st *func)
+{
+	return (&func->max_dynamic_shared);
+}
+
+static int *
+carveout_field(struct CUfunc_st *func)
+{
+	return (&func->carveout);
+}
+
+CUresult
+cuda_function_set_dynamic_shared(CUfunction function, int value)
+{
+	return (function_set(function, dynamic_field, value));
+}
+
+CUresult
+cuda_function_set_carveout(CUfunction function, int value)
+{
+	return (function_set(function, carveout_field, value));
 }
