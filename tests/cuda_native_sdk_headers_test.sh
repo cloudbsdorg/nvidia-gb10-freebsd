@@ -4,15 +4,16 @@
 #
 # cuda_native_sdk_headers_test.sh - the SDK headers ggml-cuda needs besides
 # the half types (Track #2433): <cooperative_groups.h> and
-# <cooperative_groups/reduce.h>, <cuda_pipeline.h>, and <nvml.h> with the
-# libnvidia-ml shim.
+# <cooperative_groups/reduce.h> and <cuda_pipeline.h> (<nvml.h> and the
+# libnvidia-ml shim have their own suite, tests/libnvidia_ml_test.sh).
 #
 # Steps: mklibs.sh and mksdk.sh build the tree; the size budget and the
 # provenance of every header of this part; for each test input
 # (tests/cuda-native/cg_test.cu and pipeline_test.cu) a device compile to PTX
 # with -Wall -Werror in C++14 and C++17, a host compile, and a grep of each
 # kernel for the instruction its "// isa:" line names and against the one its
-# "// isa-no:" line forbids; the negative inputs fail to compile with the
+# "// isa-no:" line forbids, and, for a target below sm_80, against the one its
+# "// old-isa-no:" line forbids; the negative inputs fail to compile with the
 # message they name ("// expect-error:"); a C compile of each C++ header gives
 # the guard error.
 #
@@ -75,8 +76,11 @@ CN=$REPO/lib/cuda-native
 K=$REPO/tests/cuda-native
 INC=$CN/sdk/include
 # The headers of this part, relative to the include directory.
-HEADERS="cooperative_groups.h cooperative_groups/reduce.h cuda_native/cg/base.h cuda_native/cg/tile.h"
-TESTS="cg_test"
+HEADERS="cooperative_groups.h cooperative_groups/reduce.h cuda_native/cg/base.h cuda_native/cg/tile.h
+    cuda_pipeline.h cuda_pipeline_primitives.h"
+TESTS="cg_test pipeline_test"
+# The architecture below sm_80, for the inputs that name what it must not have.
+OLD_ARCH=sm_75
 
 # ---- the SDK tree ---------------------------------------------------------
 sh "$CN/mklibs.sh" "$W/libs" >"$W/mklibs.out" 2>"$W/mklibs.err"
@@ -111,7 +115,7 @@ for h in $HEADERS; do
 done
 
 # ---- a C compile of each C++ header: exactly one error, the guard ----------
-for h in cooperative_groups.h cooperative_groups/reduce.h; do
+for h in cooperative_groups.h cooperative_groups/reduce.h cuda_pipeline.h; do
 	if [ ! -x "$CC" ]; then
 		skip_check "the C compile of $h ($CC is missing)"
 		continue
@@ -152,13 +156,13 @@ check_lines() {
 		elif [ "$_kind" = isa ] && ! grep -qE -- "$instr" "$W/k.ptx"; then
 			bad "$_t $kname: expected an instruction matching /$instr/"
 			_badn=$((_badn + 1))
-		elif [ "$_kind" = isa-no ] && grep -qE -- "$instr" "$W/k.ptx"; then
+		elif [ "$_kind" != isa ] && grep -qE -- "$instr" "$W/k.ptx"; then
 			bad "$_t $kname: contains /$instr/, which the input forbids"
 			_badn=$((_badn + 1))
 		fi
 	done <"$W/$_t.$_kind"
 	if [ "$_n" -eq 0 ]; then
-		[ "$_kind" = isa-no ] || bad "no '// isa:' lines in $_t.cu, so no kernel was checked"
+		[ "$_kind" != isa ] || bad "no '// isa:' lines in $_t.cu, so no kernel was checked"
 	elif [ "$_badn" -eq 0 ]; then
 		ok "$_t: every one of the $_n $_kind lines holds"
 	fi
@@ -190,7 +194,38 @@ for t in $TESTS; do
 		check_lines isa "$t" "$W/$t.c++17.ptx"
 		check_lines isa-no "$t" "$W/$t.c++17.ptx"
 	fi
+	# What a target below sm_80 must not have: "// old-isa-no:" lines.
+	if grep -q '^// old-isa-no: ' "$K/$t.cu"; then
+		"$CXX" -O2 -Wall -Werror -Wno-unknown-cuda-version -std=c++17 -x cuda \
+		    --cuda-path="$SDK" --cuda-gpu-arch="$OLD_ARCH" --cuda-device-only -S \
+		    -o "$W/$t.old.ptx" "$K/$t.cu" >"$W/$t.old.log" 2>&1
+		rc=$?
+		expect_rc "$t.cu compiles to PTX for $OLD_ARCH (no asynchronous copy)" $rc 0
+		[ $rc -eq 0 ] || sed -n 1,20p "$W/$t.old.log"
+		[ $rc -ne 0 ] || check_lines old-isa-no "$t" "$W/$t.old.ptx"
+	fi
 done
+
+# ---- the copy below sm_80 is plain C++: run it on the host ------------------
+# The device keywords are defined away, so the header takes its path for a
+# target without an asynchronous copy, and every byte of every copy is checked.
+"$CXX" -x c++ -std=c++17 -Wall -Wextra -Werror -D__device__= -D__forceinline__=inline \
+    -I"$SDK/include" -o "$W/pipeline_host" "$K/pipeline_host_test.cpp" >"$W/pipeline_host.log" 2>&1
+rc=$?
+expect_rc "pipeline_host_test.cpp compiles as plain C++ with -Wall -Wextra -Werror" $rc 0
+if [ $rc -eq 0 ]; then
+	"$W/pipeline_host" >"$W/pipeline_host.out" 2>&1
+	rc=$?
+	hok=$(grep -c '^ok ' "$W/pipeline_host.out")
+	if [ $rc -eq 0 ] && [ "$hok" -gt 0 ] && ! grep -q '^FAIL ' "$W/pipeline_host.out"; then
+		ok "every byte of every copy of the fallback is right ($hok checks)"
+	else
+		bad "the fallback copy: $hok ok, exit $rc"
+		grep '^FAIL ' "$W/pipeline_host.out" | sed -n 1,10p
+	fi
+else
+	sed -n 1,20p "$W/pipeline_host.log"
+fi
 
 # ---- the negative inputs: each must fail with the message it names ---------
 for n in "$K"/*_negative.cu; do
