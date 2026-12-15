@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:nvidia-gb10:schema:native-cuda-coverage.v1",
+  "title": "Native CUDA coverage inventory (docs/coverage/native-cuda.jsonl), major version 1, minor 0",
+  "description": "One JSON object per line: one header, one section per area, one item per row. Every item has a status; tools/coverage-report --check enforces the rules the schema cannot (a covered row names a test that exists, no row twice, every area has a section).",
+  "oneOf": [
+    { "$ref": "#/$defs/header" },
+    { "$ref": "#/$defs/section" },
+    { "$ref": "#/$defs/item" }
+  ],
+  "$defs": {
+    "area": { "enum": ["ptx", "driver_api", "runtime_api", "cublas", "cublas_types", "cublas_lt", "features", "arch_matrix"] },
+    "status": { "enum": ["covered-tested", "implemented-untested", "missing"] },
+    "consumer": { "enum": ["llama.cpp", "vllm-pytorch", "general"] },
+    "test_scope": { "enum": ["repo", "openmesa", "unmerged-branch"] },
+    "version_part": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "version_part_or_null": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295 },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "audit_date", "repository_base", "revisions", "status_values", "caveat", "corrections"],
+      "properties": {
+        "record": { "const": "header" },
+        "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "schema_version_major": { "$ref": "#/$defs/version_part" },
+        "schema_version_minor": { "$ref": "#/$defs/version_part" },
+        "schema_version_patch": { "$ref": "#/$defs/version_part" },
+        "audit_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "repository_base": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "revisions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "status_values": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/status" } },
+        "caveat": { "type": "string" },
+        "corrections": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record", "area", "title", "source_document", "source_version", "source_version_major", "source_version_minor", "note"],
+      "properties": {
+        "record": { "const": "section" },
+        "area": { "$ref": "#/$defs/area" },
+        "title": { "type": "string", "minLength": 1 },
+        "source_document": { "type": "string", "minLength": 1 },
+        "source_version": { "type": "string" },
+        "source_version_major": { "$ref": "#/$defs/version_part_or_null" },
+        "source_version_minor": { "$ref": "#/$defs/version_part_or_null" },
+        "note": { "type": "string" }
+      }
+    },
+    "test_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "path", "checked"],
+      "properties": {
+        "scope": { "$ref": "#/$defs/test_scope" },
+        "path": { "type": "string", "minLength": 1 },
+        "branch": { "type": "string", "minLength": 1 },
+        "checked": { "type": "boolean" }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record", "id", "area", "section", "item", "status", "consumers", "needed_by", "vllm_tag_verified", "min_sm", "min_sm_verified", "exported", "tests", "evidence", "arch_limits", "implementation", "notes", "checked_revision"],
+      "properties": {
+        "record": { "const": "item" },
+        "id": { "type": "string", "pattern": "^[a-z_]+-[0-9]{4}$" },
+        "area": { "$ref": "#/$defs/area" },
+        "section": { "type": "string", "minLength": 1 },
+        "item": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/status" },
+        "consumers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/consumer" } },
+        "needed_by": { "type": "string" },
+        "vllm_tag_verified": { "type": "boolean" },
+        "min_sm": { "type": ["integer", "null"], "minimum": 0, "maximum": 999 },
+        "min_sm_verified": { "type": "boolean" },
+        "exported": { "type": ["boolean", "null"] },
+        "tests": { "type": "array", "items": { "$ref": "#/$defs/test_ref" } },
+        "evidence": { "type": ["string", "null"] },
+        "arch_limits": { "type": "string" },
+        "implementation": { "type": "string" },
+        "notes": { "type": "string" },
+        "checked_revision": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
