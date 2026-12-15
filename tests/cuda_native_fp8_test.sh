@@ -30,10 +30,13 @@ hdr_setup fp8
 hdr_budget "$INC/cuda_fp8.h" "$INC"/cuda_native/fp8/*.h "$INC/cuda_native/int_ctors.h"
 hdr_provenance "$INC/cuda_fp8.h" "$INC"/cuda_native/fp8/*.h \
     "$INC/cuda_native/int_ctors.h" "$HERE/cuda_native_hdr_lib.sh" \
-    "$K/fp8_test.cu" "$HERE/cuda_native_fp8_test.sh"
+    "$K/fp8_test.cu" "$K/e8m0_test.cu" "$HERE/cuda_native_fp8_test.sh"
 hdr_c_guard cuda_fp8.h
 hdr_host fp8_test "$K/fp8_test.cu" -I"$K"
 hdr_isa fp8_test "$K/fp8_test.cu" "$ARCH"
+# The E8M0 scale to bfloat16 conversion: all 256 codes against a reference.
+hdr_host e8m0_test "$K/e8m0_test.cu" -I"$K"
+hdr_isa e8m0_test "$K/e8m0_test.cu" "$ARCH"
 
 # The floor: sm_80 has no fp8 conversion instruction; sm_89 has.
 if hdr_ptx fp8_floor "$K/fp8_test.cu" sm_80 "$W/fp8.sm80.ptx"; then
