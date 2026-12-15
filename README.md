@@ -1069,6 +1069,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
+| `docs/coverage/`, `tools/` | the native CUDA coverage inventory (`native-cuda.jsonl`) and `tools/coverage-report`, its counts and check; see [Native CUDA coverage](#native-cuda-coverage) |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
 
 ## RM client ownership for nvidia-uvm
@@ -1733,3 +1734,32 @@ once (ASan and TSan) and the N versus 10N allocation check.
 
 Tests run against the git index, not the working tree: run `git add` first.
 Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory must already exist.
+
+## Native CUDA coverage
+
+`docs/coverage/native-cuda.jsonl` is the inventory of what native CUDA has to cover: every PTX
+instruction family, Driver and Runtime API call, cuBLAS and cuBLASLt entry point, cross-cutting feature
+and feature-per-architecture cell, with a status each. It is one JSON object per line: a header, one
+`section` per area (the public document and its version, as numbers), and one `item` per row. The
+format is `schema/native-cuda-coverage-1.schema.json`.
+
+The statuses are `covered-tested` (a test of ours drives it), `implemented-untested` and `missing`; an
+entry point that is exported but refuses its work is `missing`. `covered-tested` for PTX means the
+CPU evaluator of the compiler suites, never a device: no kernel from our compiler has run on a GPU yet.
+Every row names its tests as paths with a scope (this tree, the openmesa suites, an unmerged branch).
+The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public references and
+not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.
+
+```sh
+tools/coverage-report                                   # rows per area and status
+tools/coverage-report --consumer llama.cpp --status missing   # what llama.cpp still needs
+tools/coverage-report --json --area runtime_api         # for scripts (schema/coverage-report-1.schema.json)
+tools/coverage-report --check                           # the rules below; exit 1 on a violation
+```
+
+`--check` fails when a row has no status or an unknown one, when a `covered-tested` row names no test or
+a test of this tree that does not exist, when a test outside the tree names no branch, when a row or an
+id appears twice, or when an area has no section. Run it with
+`TMPDIR=/path/to/existing/scratch sh tests/native_cuda_coverage_test.sh`, which also plants each bad row
+and checks that exactly its rule fires. See `coverage-report(1)`. When work closes a row, change its
+status and tests in the same commit; ids are never reused.
