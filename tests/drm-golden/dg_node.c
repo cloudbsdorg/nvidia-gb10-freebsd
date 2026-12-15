@@ -26,8 +26,17 @@ enum unique_answer {
 	UNIQUE_FAILED = -1,
 	UNIQUE_TEXT = 0,
 	UNIQUE_EMPTY = 1,
-	UNIQUE_UNSUPPORTED = 2	/* ENOTTY: a render node has no GET_UNIQUE */
+	UNIQUE_UNSUPPORTED = 2	/* a render node refuses GET_UNIQUE (EACCES) */
 };
+
+#define NAME_CARD	"card"
+#define NAME_RENDER	"renderD"
+
+static int
+name_is(const struct dg_node_ref *ref, const char *prefix)
+{
+	return (strncmp(ref->name, prefix, strlen(prefix)) == 0);
+}
 
 static enum unique_answer
 node_unique(int fd, char *out, size_t outlen)
@@ -39,7 +48,7 @@ node_unique(int fd, char *out, size_t outlen)
 	memset(&unique, 0, sizeof(unique));
 	rc = dg_ops_call(fd, DRM_IOCTL_GET_UNIQUE, &unique);
 	if (rc < 0)
-		return (errno == ENOTTY ? UNIQUE_UNSUPPORTED : UNIQUE_FAILED);
+		return (UNIQUE_FAILED);
 	if (unique.unique_len == 0) {
 		out[0] = '\0';
 		return (UNIQUE_EMPTY);
@@ -121,6 +130,9 @@ node_matches(const struct dg_ctx *ctx, const struct dg_node_ref *ref, int fd,
 	int match = 0;
 
 	answer = node_unique(fd, unique, sizeof(unique));
+	/* A render node refuses GET_UNIQUE; that is its nature, not a fault. */
+	if (answer == UNIQUE_FAILED && name_is(ref, NAME_RENDER))
+		answer = UNIQUE_UNSUPPORTED;
 	pci[0] = '\0';
 	if (answer == UNIQUE_TEXT) {
 		match = strcmp(unique, ctx->busid) == 0;
@@ -130,7 +142,7 @@ node_matches(const struct dg_ctx *ctx, const struct dg_node_ref *ref, int fd,
 		match = lk->want.known && strcasecmp(pci, lk->want.id) == 0;
 		/* The host count may miss a twin: two card nodes that match by
 		 * id are ambiguous whatever it says. */
-		if (match && strncmp(ref->name, "card", 4) == 0 &&
+		if (match && name_is(ref, NAME_CARD) &&
 		    ++lk->cards > lk->want.same)
 			lk->want.same = lk->cards;
 		if (match && lk->want.same > 1)

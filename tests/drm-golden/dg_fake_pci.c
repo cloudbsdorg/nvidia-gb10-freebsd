@@ -19,14 +19,15 @@
 #define FAKE_UNIQUE_PREFIX	"pci:"
 
 /* The real nvidia-drm answers length 0 on both passes on a card node, and a
- * render node does not answer GET_UNIQUE at all (ENOTTY). */
+ * render node refuses GET_UNIQUE (EACCES, as read
+ * on freedev001). */
 int
 fake_get_unique(struct drm_unique *u, const struct fake_node *node)
 {
 	const char *text = fake.empty_unique ? "" : node->unique;
 
 	if (fake.empty_unique && node->render) {
-		errno = ENOTTY;
+		errno = EACCES;
 		return (-1);
 	}
 	if (u->unique == NULL || u->unique_len == 0) {

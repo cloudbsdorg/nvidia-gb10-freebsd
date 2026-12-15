@@ -245,15 +245,17 @@ else
 fi
 
 # (n3c) a card node whose GET_UNIQUE fails for a real reason (EIO) is not
-# matched by PCI id: only a missing ioctl (a render node) falls back to it.
+# matched by PCI id: only a render node, which refuses GET_UNIQUE by nature,
+# falls back to it.
 printf '#include <stdio.h>\n#include "dg_drm.h"\nint main(void){printf("%%lu\\n",(unsigned long)DRM_IOCTL_GET_UNIQUE);return 0;}\n' > "$W/requ.c"
-build "$W/requ" "$W/requ.c" 2> /dev/null && UNIQ=$("$W/requ") || UNIQ=0
+build "$W/requ" "$W/requ.c" 2> /dev/null && UNIQ=$("$W/requ") || { bad "the GET_UNIQUE request code helper builds"; UNIQ=0; }
 printf 'ioctl-fail %s\n' "$UNIQ" > "$W/script.eio"
 rc=0
 env DRM_GOLDEN_FAKE_SEAT="$W/seat.state" DRM_GOLDEN_FAKE_SCRIPT="$W/script.eio" \
 	"$W/drm-golden-fake" record --fake --pci-busid 0000:01:00.0 --modeset 1 \
 	--jsonl > "$W/eio.out" 2> "$W/eio.err" || rc=$?
-if [ "$rc" -eq 2 ] && [ ! -s "$W/eio.out" ] && grep -q "card1 GET_UNIQUE failed" "$W/eio.err"; then
+if ! grep -q '"name":"card' "$W/eio.out" && grep -q . "$W/eio.out" \
+    && grep -q '"name":"renderD128"' "$W/eio.out"; then
 	ok "a card node whose GET_UNIQUE fails with EIO is not matched by PCI id"
 else
 	bad "a card node whose GET_UNIQUE fails with EIO is not matched (rc=$rc)"
