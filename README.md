@@ -1431,7 +1431,7 @@ test users; gid 0, wheel, kmem, sys, operator and tty are always refused) and
 The deadline of every program the kit runs (`-T`, written as `nvidia_native_tools_testboot_probe_timeout`, default 120
 seconds) is checked once, when the run starts: it must be a plain decimal number from 1 to 86400. `timeout(1)` reads
 `0`, `00`, `0s`, `0.0` and `nan` as "no limit", so none of them is passed to it: a value that is not such a number
-(including an empty one) fails every row that would run a program under it (`cuda-native-launch`, `uvm-ioctl-suite`,
+(including an empty one) fails every row that would run a program under it (`cuda-native-launch`, `cuda-stream-event-vmm`, `uvm-ioctl-suite`,
 `uvm-owner-probe`, `uvm-owner-race` and the probe rows of `nvrm-info`), the programs are not started, and the run
 still ends with the return to the safe boot environment. The race loops get 5 x their seconds plus this deadline. Only the checked value reaches `timeout(1)` for a program; the unload of `nvidia-uvm` alone is given a fixed 120 seconds when the value is refused (and 5 more before it is killed; an unload stuck in a kernel wait that takes no signals outlives it, and the dead-man timer is the backstop).
 
@@ -1673,6 +1673,7 @@ The C/C++ header is `lib/cuda-native/sdk/include/cuda.h`; manuals are `libcuda(3
 Status: kernels run on the real GPU through the compute interface of libnvrm (`nvrm_compute_*`, the resource manager's channel and the QMD); a libnvrm without that interface makes a launch answer `CUDA_ERROR_NOT_SUPPORTED` with the reason, and the fake provider runs nothing.
 `cuCtxSynchronize` returns when the thread has a context: a launch of this library is synchronous, so there is nothing queued to wait for.
 `tests/libcuda/cuda_launch_probe.c` (`cuda_launch_probe(1)`, `--json`, `--jsonl`, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-native-launch`: it compiles a saxpy kernel (1M floats) and a shared-memory kernel with `bar.sync` using the staged `nvptx-compile`, loads and launches them through `libcuda.so.1` and checks every element; `tests/libcuda/build-cuda-stage.sh STAGEDIR COMPILER` builds libcuda and the probes and adds them and the compiler to a stage with their hashes.
+The test-boot row `cuda-stream-event-vmm` runs `cuda_stream_vmm_probe` (two streams ordered by an event, then a virtual memory mapping, through `libcuda.so.1` on the real GPU) when the staged build carries it, and is not-available when it does not (`tests/native-tools-testboot/ROWS.md`).
 Modules are PTX text or a cuda-native cubin (`nvptxas(5)`; a cubin for the chip brings the code the PTX compiler made at build time, so the helper is not asked at load): `cuModuleLoadData`, `cuModuleGetFunction`, `cuModuleGetGlobal` and `cuLaunchKernel` scan the PTX for the kernels, the layout of their `.param` lists and the module globals.
 The code of the GPU comes from a helper program, the PTX compiler of our Mesa fork (PTX to NIR to NAK): `CUDA_NATIVE_PTX_COMPILER` names it, by default `/usr/local/libexec/cuda-native/nvptx-compile`; its contract is the header comment of `lib/libcuda/cuda_compiler.c`.
 The fake provider runs no code: a launch is counted and handed to a test executor.

@@ -1631,22 +1631,22 @@ EOF
 	grep -v -E 'cuda_launch_probe|nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.sv-short"
 	mv "$_cm/cuda_launch_probe" "$T/cuda_launch_probe.away"; mv "$_cm/nvptx-compile" "$T/nvptx-compile.sv-away"
 	cudacb clone-cuda-sv "$T/SHA256.sv-short"
-	grep -q '^FAIL cuda_stream_vmm_probe is staged without libcuda.so.1 and nvptx-compile' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and no compiler is a FAIL that says so" || no "check-be.sh: the stream probe without the compiler is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
+	grep -q '^FAIL the native CUDA launch files are staged in part: missing cuda_launch_probe nvptx-compile' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and the library but no launch probe and no compiler is a FAIL that names both" || no "check-be.sh: the stream probe without the compiler is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
 	mv "$T/cuda_launch_probe.away" "$_cm/cuda_launch_probe"; mv "$T/nvptx-compile.sv-away" "$_cm/nvptx-compile"
-	# and without the library (the launch probe and the compiler still there is the partial launch stage, which is refused first, so take them away too)
-	grep -v -E 'libcuda.so.1|cuda_launch_probe|nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.sv-nolib"
-	mv "$_cm/libcuda.so.1" "$T/libcuda.sv-away"; mv "$_cm/cuda_launch_probe" "$T/cuda_launch_probe.away"; mv "$_cm/nvptx-compile" "$T/nvptx-compile.sv-away"
+	# and without the library alone: the launch probe and the compiler stay, so the library is the only file the check can name
+	grep -v -E 'libcuda.so.1' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.sv-nolib"
+	mv "$_cm/libcuda.so.1" "$T/libcuda.sv-away"
 	cudacb clone-cuda-sv "$T/SHA256.sv-nolib"
-	grep -q '^FAIL cuda_stream_vmm_probe is staged without libcuda.so.1 and nvptx-compile' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and no library is a FAIL that says so" || no "check-be.sh: the stream probe without the library is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
-	mv "$T/libcuda.sv-away" "$_cm/libcuda.so.1"; mv "$T/cuda_launch_probe.away" "$_cm/cuda_launch_probe"; mv "$T/nvptx-compile.sv-away" "$_cm/nvptx-compile"
+	grep -q '^FAIL the native CUDA launch files are staged in part: missing libcuda.so.1$' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and no library is a FAIL that names the library alone" || no "check-be.sh: the stream probe without the library is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
+	mv "$T/libcuda.sv-away" "$_cm/libcuda.so.1"
 	mkcudastage 'cuda_stream_vmm_probe nvptx-compile'
 	cudamb clone-cuda-sv-nolib 20990140
-	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the compiler but not the library"
-	grep -q 'carries cuda_stream_vmm_probe but not libcuda.so.1 and nvptx-compile together' "$T/clone-cuda-sv-nolib.out" && ok "make-be.sh: the refusal of the stream probe without the library names it" || no "make-be.sh: the stream probe without the library: $(tail -2 "$T/clone-cuda-sv-nolib.out")"
+	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the compiler but not the library and the launch probe"
+	grep -q 'carries nvptx-compile cuda_stream_vmm_probe but not libcuda.so.1 cuda_launch_probe: the row' "$T/clone-cuda-sv-nolib.out" && ok "make-be.sh: the refusal of the stream probe without the library names it" || no "make-be.sh: the stream probe without the library: $(tail -2 "$T/clone-cuda-sv-nolib.out")"
 	mkcudastage 'libcuda.so.1 cuda_stream_vmm_probe'
 	cudamb clone-cuda-sv-part 20990139
-	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the library but not the compiler"
-	grep -q 'carries cuda_stream_vmm_probe but not libcuda.so.1 and nvptx-compile together' "$T/clone-cuda-sv-part.out" && ok "make-be.sh: the refusal of the stream probe without the compiler names it" || no "make-be.sh: the stream probe refusal: $(tail -2 "$T/clone-cuda-sv-part.out")"
+	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the library but not the launch probe and the compiler"
+	grep -q 'carries libcuda.so.1 cuda_stream_vmm_probe but not cuda_launch_probe nvptx-compile: the row' "$T/clone-cuda-sv-part.out" && ok "make-be.sh: the refusal of the stream probe without the launch probe and the compiler names them" || no "make-be.sh: the stream probe refusal: $(tail -2 "$T/clone-cuda-sv-part.out")"
 	# the clone with the service that loads amdgpu by itself enabled again: check-be.sh must refuse it, naming the
 	# service and the module, and the fixed clone must pass
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=YES > /dev/null
