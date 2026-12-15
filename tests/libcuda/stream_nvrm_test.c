@@ -24,12 +24,13 @@
 #include "cuda_sync_internal.h"
 #include "t.h"
 
-/* The slots the scripted pool holds. */
-#define SLOTS 4
+/* The slots the scripted pool holds: the tests of this file allocate more
+ * than four events between them, and a slot is never handed out twice. */
+#define SLOTS 8
 
 static struct {
 	int fail_create, fail_alloc, fail_free, fail_read, fail_wait;
-	int fail_signal, hold_signal;
+	int fail_signal, hold_signal, no_event;
 	unsigned pools, destroyed, allocs, frees, waits, signals;
 	uint64_t values[SLOTS];
 	uint64_t last_wait_value, last_wait_ns, last_signal_value;
@@ -99,6 +100,9 @@ s_wait(nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t value,
 	script.waits++;
 	script.last_wait_value = value;
 	script.last_wait_ns = timeout_ns;
+	/* A pool with no OS event cannot be waited for, whatever it holds. */
+	if (script.no_event)
+		return (NVRM_E_NOTSUP);
 	return (script.fail_wait);
 }
 
@@ -118,6 +122,10 @@ s_signal(nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t value)
 		rc = script.fail_signal;
 	else if (!script.hold_signal)
 		*(uint64_t *)slot = value;
+	/* A pool with no OS event stores the value and says the wake did not
+	 * happen (nvrm_sem(3)). */
+	if (rc == NVRM_OK && script.no_event)
+		rc = NVRM_E_NOTSUP;
 	pthread_mutex_unlock(&script_lock);
 	return (rc);
 }
@@ -305,6 +313,56 @@ check_failures(void)
 	script.fail_free = 0;
 }
 
+/* The backend of the resource manager has no OS event: the pool stores
+ * every release and cannot wake a waiter, and the event is still released
+ * and reached.  A release that was not stored, or a slot that has not reached
+ * the value, is not made a success. */
+static void
+check_no_os_event(void)
+{
+	void *event = NULL;
+	uint64_t before = 0, after = 0;
+	unsigned slot;
+
+	script.no_event = 1;
+	CHECK_EQ(ops->event_create(context, &event), CUDA_SUCCESS);
+	slot = script.next - 1;		/* the slot this event was given */
+	CHECK_EQ(ops->event_record(context, event, NULL), CUDA_SUCCESS);
+	CHECK_EQ(script.last_signal_value, 1);
+	CHECK_EQ(ops->event_query(event), CUDA_SUCCESS);
+	CHECK_EQ(ops->event_synchronize(event), CUDA_SUCCESS);
+	CHECK_EQ(ops->event_time(event, &before), CUDA_SUCCESS);
+	CHECK(before != 0);
+	CHECK_EQ(ops->event_record(context, event, NULL), CUDA_SUCCESS);
+	CHECK_EQ(script.last_signal_value, 2);
+	CHECK_EQ(ops->event_synchronize(event), CUDA_SUCCESS);
+	/* A release the pool did not store is refused, with the reason, and
+	 * the event keeps its record. */
+	script.hold_signal = 1;
+	CHECK_EQ(ops->event_record(context, event, NULL),
+	    CUDA_ERROR_NOT_SUPPORTED);
+	CHECK(strstr(cudaNativeFailureReason(), "released") != NULL);
+	script.hold_signal = 0;
+	CHECK_EQ(ops->event_time(event, &after), CUDA_SUCCESS);
+	CHECK(after >= before);
+	CHECK_EQ(ops->event_query(event), CUDA_SUCCESS);
+	/* A wait that finds the slot short of the value says so. */
+	CHECK_EQ(script.values[slot], 2);
+	script.values[slot] = 0;
+	CHECK_EQ(ops->event_synchronize(event), CUDA_ERROR_NOT_SUPPORTED);
+	CHECK(strstr(cudaNativeFailureReason(), "wait on the semaphore") !=
+	    NULL);
+	/* A slot that cannot be read cannot be told reached. */
+	script.values[slot] = 2;
+	script.fail_read = NVRM_E_LOST;
+	CHECK_EQ(ops->event_synchronize(event), CUDA_ERROR_NOT_SUPPORTED);
+	CHECK(strstr(cudaNativeFailureReason(), "wait on the semaphore") !=
+	    NULL);
+	script.fail_read = 0;
+	script.no_event = 0;
+	CHECK_EQ(ops->event_destroy(event), CUDA_SUCCESS);
+}
+
 /* The threads of the record stress and the records each makes. */
 #define RECORD_THREADS 4
 #define RECORD_ROUNDS 100
@@ -366,6 +424,7 @@ main(void)
 	/* The queue of the context, as a module load opens it. */
 	((nvrm_context *)context)->compute = (nvrm_compute *)&script;
 	check_failures();
+	check_no_os_event();
 	check_record_threads();
 	/* The pool goes with the context. */
 	CHECK_EQ(script.destroyed, 0);

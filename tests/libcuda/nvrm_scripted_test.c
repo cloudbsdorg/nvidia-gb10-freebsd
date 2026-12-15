@@ -66,6 +66,7 @@
 #include "nvrm_rm_priv.h"	/* the escapes of the scripted kernel */
 #include "nvrm_rm_sys.h"	/* the seam of the scripted kernel */
 #include "cuda_nvrm.h"		/* the calls the provider makes */
+#include "cuda_nvrm_sem.h"	/* the semaphore calls of the events */
 #include "t.h"
 
 #include "scripted_rm.h"
@@ -94,6 +95,18 @@ static const cuda_nvrm_api api = {
 	.mem_write = nvrm_mem_write,
 	.cap_name = nvrm_cap_name,
 	.library_version = nvrm_library_version
+};
+
+/* The semaphore calls of the same copy: the events of the provider are
+ * slots of its pool. */
+static const cuda_nvrm_sem_api sem_api = {
+	.pool_create = nvrm_sem_pool_create,
+	.pool_destroy = nvrm_sem_pool_destroy,
+	.pool_alloc = nvrm_sem_pool_alloc,
+	.pool_free = nvrm_sem_pool_free,
+	.pool_read = nvrm_sem_pool_read,
+	.wait = nvrm_sem_wait,
+	.signal = nvrm_sem_signal
 };
 
 /* The size of the video memory the scripted kernel reports: 16 GiB. */
@@ -183,6 +196,171 @@ check_memory(void)
 	CHECK_EQ(cuCtxDestroy(context), CUDA_SUCCESS);
 }
 
+/* The bytes of one test copy, and the seed of its pattern. */
+#define VMM_PAGE 4096
+#define VMM_SEED 5
+
+/* Write a pattern into device memory and read it back, by the synchronous
+ * copies, and say whether it came back whole. */
+static int
+roundtrip(CUdeviceptr at, unsigned char seed)
+{
+	unsigned char pattern[VMM_PAGE], readback[VMM_PAGE];
+	size_t i;
+
+	for (i = 0; i < sizeof(pattern); i++)
+		pattern[i] = (unsigned char)(i * seed + 1);
+	memset(readback, 0, sizeof(readback));
+	if (cuMemcpyHtoD(at, pattern, sizeof(pattern)) != CUDA_SUCCESS ||
+	    cuMemcpyDtoH(readback, at, sizeof(readback)) != CUDA_SUCCESS)
+		return (0);
+	return (memcmp(pattern, readback, sizeof(pattern)) == 0);
+}
+
+/* Does device memory hold the bytes wanted?  Read through the library. */
+static int
+holds(CUdeviceptr at, const unsigned char *want, size_t bytes)
+{
+	unsigned char readback[VMM_PAGE];
+
+	if (bytes > sizeof(readback) ||
+	    cuMemcpyDtoH(readback, at, bytes) != CUDA_SUCCESS)
+		return (0);
+	return (memcmp(want, readback, bytes) == 0);
+}
+
+/* Does device memory hold one byte value throughout? */
+static int
+holds_byte(CUdeviceptr at, unsigned char byte, size_t bytes)
+{
+	unsigned char want[VMM_PAGE];
+
+	if (bytes > sizeof(want))
+		return (0);
+	memset(want, byte, bytes);
+	return (holds(at, want, bytes));
+}
+
+/* The sizes of the virtual memory test: two granules, and the pattern. */
+#define VMM_GRANULES 2
+#define VMM_PATTERN 0x6C
+#define VMM_WORDS 16
+
+/* A mapping of video memory the CPU never mapped is read and written by the
+ * copies of the library like any allocation: every copy and fill entry
+ * point, the synchronous and the asynchronous, reaches it by its address. */
+static void
+check_vmm_copies(void)
+{
+	CUcontext context = NULL;
+	CUdevice device = -1;
+	CUmemAllocationProp prop;
+	CUmemAccessDesc desc;
+	CUmemGenericAllocationHandle handle = 0;
+	CUdeviceptr va = 0, half;
+	unsigned char pattern[VMM_PAGE], readback[VMM_PAGE];
+	unsigned int words[VMM_WORDS];
+	size_t gran = 0, size, i;
+
+	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxCreate(&context, CU_CTX_SCHED_AUTO, device),
+	    CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(context), CUDA_SUCCESS);
+	memset(&prop, 0, sizeof(prop));
+	prop.type = CU_MEM_ALLOCATION_TYPE_PINNED;
+	prop.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+	prop.location.id = device;
+	memset(&desc, 0, sizeof(desc));
+	desc.location = prop.location;
+	desc.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+	CHECK_EQ(cuMemGetAllocationGranularity(&gran, &prop,
+	    CU_MEM_ALLOC_GRANULARITY_MINIMUM), CUDA_SUCCESS);
+	size = VMM_GRANULES * gran;
+	CHECK_EQ(cuMemAddressReserve(&va, size, 0, 0, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemCreate(&handle, size, &prop, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemMap(va, size, 0, handle, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemSetAccess(va, size, &desc, 1), CUDA_SUCCESS);
+	half = va + gran;
+	for (i = 0; i < sizeof(pattern); i++)
+		pattern[i] = (unsigned char)(i * VMM_SEED + 1);
+	/* The copy in and out, and the async twins on the default stream. */
+	CHECK(roundtrip(va, VMM_SEED));
+	memset(readback, 0, sizeof(readback));
+	CHECK_EQ(cuMemcpyDtoHAsync(readback, va, sizeof(readback), NULL),
+	    CUDA_SUCCESS);
+	CHECK_EQ(memcmp(pattern, readback, sizeof(pattern)), 0);
+	CHECK_EQ(cuMemcpyHtoDAsync(half, pattern, sizeof(pattern), NULL),
+	    CUDA_SUCCESS);
+	/* A copy inside the mapping, and the generic one: each lands where it
+	 * was sent and is read back. */
+	CHECK_EQ(cuMemcpyDtoD(va + sizeof(pattern), half, sizeof(pattern)),
+	    CUDA_SUCCESS);
+	CHECK(holds(va + sizeof(pattern), pattern, sizeof(pattern)));
+	CHECK_EQ(cuMemcpyDtoDAsync(va + 2 * sizeof(pattern), va,
+	    sizeof(pattern), NULL), CUDA_SUCCESS);
+	CHECK(holds(va + 2 * sizeof(pattern), pattern, sizeof(pattern)));
+	CHECK_EQ(cuMemcpyAsync(half + sizeof(pattern), va, sizeof(pattern),
+	    NULL), CUDA_SUCCESS);
+	CHECK(holds(half + sizeof(pattern), pattern, sizeof(pattern)));
+	/* The fills, with and without a stream. */
+	CHECK_EQ(cuMemsetD8(va, VMM_PATTERN, sizeof(pattern)), CUDA_SUCCESS);
+	CHECK(holds_byte(va, VMM_PATTERN, sizeof(pattern)));
+	CHECK_EQ(cuMemsetD8Async(half, VMM_PATTERN + 1, sizeof(pattern), NULL),
+	    CUDA_SUCCESS);
+	CHECK(holds_byte(half, VMM_PATTERN + 1, sizeof(pattern)));
+	CHECK_EQ(cuMemsetD32(va, 0xA5A5A5A5U, VMM_WORDS), CUDA_SUCCESS);
+	CHECK_EQ(cuMemsetD32Async(half, 0x5A5A5A5AU, VMM_WORDS, NULL),
+	    CUDA_SUCCESS);
+	memset(words, 0, sizeof(words));
+	CHECK_EQ(cuMemcpyDtoH(words, va, sizeof(words)), CUDA_SUCCESS);
+	for (i = 0; i < VMM_WORDS; i++)
+		CHECK_EQ(words[i], 0xA5A5A5A5U);
+	CHECK_EQ(cuMemcpyDtoH(words, half, sizeof(words)), CUDA_SUCCESS);
+	for (i = 0; i < VMM_WORDS; i++)
+		CHECK_EQ(words[i], 0x5A5A5A5AU);
+	/* A copy that runs past the mapping is still refused. */
+	CHECK_EQ(cuMemcpyDtoH(readback, va + size - 1, 2),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemUnmap(va, size), CUDA_SUCCESS);
+	CHECK_EQ(cuMemRelease(handle), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAddressFree(va, size), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxDestroy(context), CUDA_SUCCESS);
+}
+
+/* The events of the provider on the resource manager backend of libnvrm,
+ * which has no OS event (a pool there stores a release and cannot wake a
+ * waiter): a record releases the slot of the pool and a wait finds it
+ * released.  An event that was recorded is reached, and the time between two
+ * records is not negative. */
+static void
+check_events(void)
+{
+	CUcontext context = NULL;
+	CUdevice device = -1;
+	CUevent start = NULL, end = NULL;
+	float milliseconds = -1;
+
+	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxCreate(&context, CU_CTX_SCHED_AUTO, device),
+	    CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(context), CUDA_SUCCESS);
+	CHECK_EQ(cuEventCreate(&start, CU_EVENT_DEFAULT), CUDA_SUCCESS);
+	CHECK_EQ(cuEventCreate(&end, CU_EVENT_DEFAULT), CUDA_SUCCESS);
+	CHECK_EQ(cuEventRecord(start, NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuEventRecord(end, NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuEventQuery(start), CUDA_SUCCESS);
+	CHECK_EQ(cuEventSynchronize(start), CUDA_SUCCESS);
+	CHECK_EQ(cuEventSynchronize(end), CUDA_SUCCESS);
+	CHECK_EQ(cuEventElapsedTime(&milliseconds, start, end), CUDA_SUCCESS);
+	CHECK(milliseconds >= 0);
+	/* A second record of the same event releases the slot again. */
+	CHECK_EQ(cuEventRecord(start, NULL), CUDA_SUCCESS);
+	CHECK_EQ(cuEventSynchronize(start), CUDA_SUCCESS);
+	CHECK_EQ(cuEventDestroy(start), CUDA_SUCCESS);
+	CHECK_EQ(cuEventDestroy(end), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxDestroy(context), CUDA_SUCCESS);
+}
+
 int
 main(void)
 {
@@ -191,10 +369,13 @@ main(void)
 	 * compiled into this program. */
 	nvrm_rm_set_sys(&mem_sys);
 	cudaNvrmBindApi(&api);
+	cudaNvrmBindSemApi(&sem_api);
 	reset_all();
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
 	check_devices();
 	check_memory();
+	check_vmm_copies();
+	check_events();
 	/* The scripted kernel refuses nothing: it checks every request it
 	 * gets, and it refuses the ones the library sends wrongly. */
 	if (K.bad) {

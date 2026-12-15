@@ -32,8 +32,10 @@
 
 static struct {
 	int fail_reserve, fail_release, fail_alloc;
-	int fail_map, fail_unmap, fail_map_once;
+	int fail_map, fail_unmap, fail_map_once, fail_map_cpu;
 	unsigned reserves, releases, allocs, frees, maps, unmaps;
+	unsigned cpu_maps, cpu_unmaps;
+	unsigned cpu_prot;
 	nvrm_va_params reserve_params;
 	nvrm_mem_params alloc_params;
 	nvrm_gpu_map_params map_params;
@@ -108,6 +110,27 @@ s_unmap_gpu(nvrm_mem *mem, uint64_t va)
 	return (script.fail_unmap);
 }
 
+/* The CPU view of the memory: the copies of the library go through it. */
+static int
+s_map_cpu(nvrm_mem *mem, unsigned prot, void **addr)
+{
+	CHECK(mem == (nvrm_mem *)&script.token);
+	script.cpu_maps++;
+	script.cpu_prot = prot;
+	if (script.fail_map_cpu != 0)
+		return (script.fail_map_cpu);
+	*addr = &script.token;
+	return (NVRM_OK);
+}
+
+static int
+s_unmap_cpu(nvrm_mem *mem)
+{
+	CHECK(mem == (nvrm_mem *)&script.token);
+	script.cpu_unmaps++;
+	return (NVRM_OK);
+}
+
 static const char *
 s_errmsg(const nvrm_client *cl)
 {
@@ -125,7 +148,8 @@ static const cuda_nvrm_api scripted = {
 	.client_close = s_client_close, .client_errmsg = s_errmsg,
 	.va_reserve = s_va_reserve, .va_release = s_va_release,
 	.mem_alloc = s_mem_alloc, .mem_free = s_mem_free,
-	.mem_map_gpu = s_map_gpu, .mem_unmap_gpu = s_unmap_gpu
+	.mem_map_gpu = s_map_gpu, .mem_unmap_gpu = s_unmap_gpu,
+	.mem_map_cpu = s_map_cpu, .mem_unmap_cpu = s_unmap_cpu
 };
 
 static const cuda_vmm_ops *ops;
@@ -208,11 +232,16 @@ check_memory(void)
 	CHECK_EQ(script.alloc_params.kind, NVRM_MEM_VRAM);
 	CHECK_EQ(script.alloc_params.bytes, 2 * GRANULARITY);
 	CHECK_EQ(script.alloc_params.page_size, GRANULARITY);
+	/* The copies read and write the memory through a CPU view, so the
+	 * memory has one from the start. */
+	CHECK_EQ(script.cpu_maps, 1);
+	CHECK_EQ(script.cpu_prot, NVRM_CPU_READ | NVRM_CPU_WRITE);
 	/* The memory counts as held while it exists, and not after. */
 	CHECK_EQ(((nvrm_context *)context)->in_use, before + 2 * GRANULARITY);
 	CHECK_EQ(ops->phys_release(object), CUDA_SUCCESS);
 	CHECK_EQ(((nvrm_context *)context)->in_use, before);
 	CHECK_EQ(script.frees, 1);
+	CHECK_EQ(script.cpu_unmaps, 1);
 	CHECK_EQ(ops->phys_release(NULL), CUDA_ERROR_INVALID_VALUE);
 	script.fail_alloc = NVRM_E_NOMEM;
 	object = NULL;
@@ -220,6 +249,18 @@ check_memory(void)
 	    CUDA_ERROR_OUT_OF_MEMORY);
 	CHECK(object == NULL);
 	script.fail_alloc = 0;
+	/* A client that refuses the CPU view gives the memory back, and the
+	 * memory is not counted as held. */
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	object = NULL;
+	CHECK_EQ(ops->phys_create(context, GRANULARITY, &object),
+	    CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK(object == NULL);
+	CHECK_EQ(script.frees, 2);
+	CHECK_EQ(script.cpu_maps, 2);
+	CHECK_EQ(script.cpu_unmaps, 1);	/* a view that was never made is not unmapped */
+	CHECK_EQ(((nvrm_context *)context)->in_use, before);
+	script.fail_map_cpu = 0;
 }
 
 static void
