@@ -804,7 +804,14 @@ and
 for one that is not reached.
 The nvrm provider records an event by waiting for its compute queue and then
 releasing a slot of a semaphore pool of the context through libnvrm, and the
-time is the monotonic clock at the release; the fake provider keeps a
+time is the monotonic clock at the release.
+The resource manager backend of libnvrm cannot wake a thread that waits, so
+the library reads the slot instead: when the slot holds the value of the
+record, the event is reached.
+A slot that does not hold it returns
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with a reason that says to record the event before waiting for it.
+The fake provider keeps a
 timeline of its own that a test holds and releases.
 .Pp
 The flags are

@@ -93,9 +93,11 @@ nvrm_vmm_va_release(void *reservation)
 	return (result);
 }
 
-/* Video memory with no address of its own: no range of the address space
- * and no mapping for the CPU.  The memory is read and written through the
- * calls of the allocation (nvrm_read and nvrm_write). */
+/* Video memory with no address of its own: no range of the address space.
+ * The memory has a view for the CPU from the start, as every allocation of
+ * the library has: the copies and the fills of the library read and write
+ * the memory through it (nvrm_read and nvrm_write), whatever mapping the
+ * GPU has of it later. */
 static CUresult
 nvrm_vmm_phys_create(void *context, size_t bytes, void **object)
 {
@@ -103,6 +105,7 @@ nvrm_vmm_phys_create(void *context, size_t bytes, void **object)
 	nvrm_mem_params parameters;
 	nvrm_object *created;
 	nvrm_mem *memory = NULL;
+	void *view = NULL;
 	int rc;
 
 	if (model == NULL || object == NULL || bytes == 0)
@@ -116,6 +119,14 @@ nvrm_vmm_phys_create(void *context, size_t bytes, void **object)
 	parameters.page_size = NVRM_VMM_GRANULARITY;
 	rc = cuda_nvrm_calls.mem_alloc(model->client, &parameters, &memory);
 	if (rc != NVRM_OK) {
+		free(created);
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(model->client)));
+	}
+	rc = cuda_nvrm_calls.mem_map_cpu(memory, NVRM_CPU_READ | NVRM_CPU_WRITE,
+	    &view);
+	if (rc != NVRM_OK) {
+		cuda_nvrm_calls.mem_free(memory);
 		free(created);
 		return (cuda_nvrm_result(rc,
 		    cuda_nvrm_calls.client_errmsg(model->client)));
@@ -136,6 +147,9 @@ nvrm_vmm_phys_release(void *object)
 
 	if (held == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
+	/* The memory goes whatever the unmap says: a view that cannot be
+	 * given back is released with the memory by the client. */
+	(void)cuda_nvrm_calls.mem_unmap_cpu(held->memory);
 	cuda_nvrm_calls.mem_free(held->memory);
 	__atomic_fetch_sub(held->in_use, held->bytes, __ATOMIC_RELAXED);
 	free(held);

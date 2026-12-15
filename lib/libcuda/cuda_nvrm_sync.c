@@ -115,6 +115,36 @@ client_message(const nvrm_context *model)
 	return (cuda_nvrm_calls.client_errmsg(model->client));
 }
 
+/*
+ * A backend that has no OS event cannot wake a waiter: libnvrm stores the
+ * value of a release and answers NVRM_E_NOTSUP for the wake, and answers
+ * the same for a wait.  The resource manager of the driver is such a
+ * backend.  A record releases the slot before the call returns, so the
+ * answer for the wake is not a failure when the slot holds the value, and
+ * the wait is over when the slot holds the value it waits for.  A slot that
+ * does not hold the value is the failure libnvrm said.
+ */
+static int
+slot_reached(nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t value)
+{
+	uint64_t held = 0;
+
+	if (sem_api.pool_read(pool, slot, &held) != NVRM_OK)
+		return (0);
+	return (held >= value);
+}
+
+/* The result of a signal or a wait with the rule above applied: the answer
+ * for a missing wake is done when the slot holds the value, and any other
+ * answer is the one libnvrm gave.  The one place of the rule. */
+static int
+notsup_done(int rc, nvrm_sem_pool *pool, nvrm_sem_slot *slot, uint64_t value)
+{
+	if (rc == NVRM_E_NOTSUP && slot_reached(pool, slot, value))
+		return (NVRM_OK);
+	return (rc);
+}
+
 /* The pool of the context, made by the first event. */
 static CUresult
 pool_get(nvrm_context *model, nvrm_sem_pool **pool)
@@ -264,13 +294,17 @@ nvrm_event_record(void *context, void *event, void *stream)
 	pthread_mutex_lock(&recorded->lock);
 	rc = sem_api.signal(recorded->model->sem_pool, recorded->slot,
 	    recorded->value + 1);
+	rc = notsup_done(rc, recorded->model->sem_pool, recorded->slot,
+	    recorded->value + 1);
 	if (rc == NVRM_OK) {
 		recorded->value++;
 		recorded->nanoseconds = now;
 	}
 	pthread_mutex_unlock(&recorded->lock);
-	return (cuda_nvrm_result(rc, "the semaphore slot of the event could "
-	    "not be released"));
+	return (cuda_nvrm_result(rc, rc == NVRM_E_NOTSUP ?
+	    "the semaphore slot of the event could not be released: the "
+	    "backend has no OS event and the slot does not hold the value" :
+	    "the semaphore slot of the event could not be released"));
 }
 
 /* The value the last release of the event made. */
@@ -289,14 +323,20 @@ static CUresult
 nvrm_event_synchronize(void *event)
 {
 	nvrm_sync_event *waited = event;
+	uint64_t value;
 	int rc;
 
 	/* The wait is outside the lock: a record of the same event is not
 	 * held up by it. */
-	rc = sem_api.wait(waited->model->sem_pool, waited->slot,
-	    event_value(waited), NVRM_SYNC_NO_DEADLINE);
-	return (cuda_nvrm_result(rc, "the wait on the semaphore slot of the "
-	    "event failed"));
+	value = event_value(waited);
+	rc = sem_api.wait(waited->model->sem_pool, waited->slot, value,
+	    NVRM_SYNC_NO_DEADLINE);
+	rc = notsup_done(rc, waited->model->sem_pool, waited->slot, value);
+	return (cuda_nvrm_result(rc, rc == NVRM_E_NOTSUP ?
+	    "the wait on the semaphore slot of the event failed: the backend "
+	    "has no OS event to wait on and the slot does not hold the value; "
+	    "record the event before waiting for it" :
+	    "the wait on the semaphore slot of the event failed"));
 }
 
 static CUresult
