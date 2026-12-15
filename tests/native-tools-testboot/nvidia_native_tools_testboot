@@ -131,16 +131,47 @@ DM_OK=0
 DM_ARMED_AT=
 DM_WHY="the dead-man timer was never armed"
 
+# native_row_linux_loaded: the Linux-layer files and module records loaded now, one per line (nothing: none); status 2
+# when the module list cannot be read.  The listing is kept as row-guard.kldstat in the run directory.
+native_row_linux_loaded()
+{
+	kldstat -v > "$OUT/row-guard.kldstat" 2>&1 || return 2
+	[ -s "$OUT/row-guard.kldstat" ] || return 2
+	guard_linux_loaded "$OUT/row-guard.kldstat"
+}
+
 row()	# row <name> <status> <detail>
 {
 	# Every row of this kit runs on FreeBSD code with no Linux layer: it carries the label native and the number of
 	# the row schema (schema/native-tools-row-1.schema.json: native-tools-row/1).  A row of the linux layer is a
-	# comparison and is written by no step of this kit.
+	# comparison and is written by no step of this kit.  A row that passes while a Linux-layer module is loaded is a
+	# fail, whatever the step said.  The list is read when the row is written: a module that a step loaded and
+	# unloaded again inside itself is not seen.  The check starts when guard.sh has been read (ROW_GUARD_READ); the
+	# rows before it (the dead-man timer, the panic settings) load nothing.  A guard that was read and lacks its
+	# function is an error, never a pass that was not checked.
 	_row_layer=native
 	_row_schema_version=1
-	printf '{"row":"%s","status":"%s","detail":"%s","layer":"%s","schema_version":%s}\n' "$1" "$2" \
-	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" "$_row_layer" "$_row_schema_version" >> "$OUT/results.jsonl"
-	echo "== row $1: $2: $3"
+	_row_status=$2
+	_row_detail=$3
+	if [ "$2" = pass ] && [ -n "${ROW_GUARD_READ:-}" ]; then
+		if type guard_linux_loaded > /dev/null 2>&1 && type native_row_linux_loaded > /dev/null 2>&1; then
+			_row_linux=$(native_row_linux_loaded); _row_rc=$?
+		else
+			_row_linux=; _row_rc=127
+		fi
+		if [ "$_row_rc" != 0 ]; then
+			_row_status=error
+			_row_detail="a native pass could not be checked for a Linux layer (kldstat -v unreadable, or the guard library lacks guard_linux_loaded); the step said pass: $3"
+		elif [ -n "$_row_linux" ]; then
+			_row_status=fail
+			_row_names=$(printf '%s' "$_row_linux" | tr '\n' ' ')
+			_row_detail="a Linux-layer module is loaded when the native row is written (${_row_names% }); the step said pass: $3"
+			cp "$OUT/row-guard.kldstat" "$OUT/row-guard-$1.kldstat" 2> /dev/null
+		fi
+	fi
+	printf '{"row":"%s","status":"%s","detail":"%s","layer":"%s","schema_version":%s}\n' "$1" "$_row_status" \
+	    "$(printf '%s' "$_row_detail" | tr -c '[:print:]' ' ' | tr '"\\' "''")" "$_row_layer" "$_row_schema_version" >> "$OUT/results.jsonl"
+	echo "== row $1: $_row_status: $_row_detail"
 }
 
 running()	# running <name> <detail>: written and synced before a step that can panic
@@ -603,7 +634,7 @@ run_body()
 	deadman_arm	# check-be: deadman-arm
 	row kit-version info "kit commit $(cat "$nvidia_native_tools_testboot_version" 2> /dev/null || echo unknown), BE $(bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'), kernel $(sysctl -n kern.bootfile 2> /dev/null)"
 	# a dot of a missing file would end this shell and skip testboot-return: check first
-	if [ -r "$KIT/guard.sh" ]; then . "$KIT/guard.sh"; else row guard-lib error "$KIT/guard.sh cannot be read: nothing is loaded"; row done info "the run is over"; return; fi
+	if [ -r "$KIT/guard.sh" ]; then . "$KIT/guard.sh"; ROW_GUARD_READ=1; else row guard-lib error "$KIT/guard.sh cannot be read: nothing is loaded"; row done info "the run is over"; return; fi
 	# the guard names the loader it can see: the rc.conf and the rc.d scripts of this boot environment say which
 	# service loads a module by itself (a required_modules entry, or the hwprobe through devd)
 	GUARD_ROOT=/; export GUARD_ROOT

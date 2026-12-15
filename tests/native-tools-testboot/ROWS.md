@@ -53,6 +53,16 @@ is listed in `linux_rows` and never counted, and a row with no layer, a layer th
 `schema_version` other than the integer 1 is an error: the summary shows its layer as `unlabelled` and
 lists it in `unlabelled_rows`. This kit writes native rows only.
 
+A native row also fails when a Linux-layer kernel module is loaded when it is written. After every row
+that says pass, `row()` reads `kldstat -v` (`native_row_linux_loaded`, `guard_linux_loaded` of `guard.sh`:
+the files and the module records of loaded files that carry a Linux-layer name; the records of the kernel
+file itself are left alone). A Linux-layer name makes the row a fail that names the module and keeps what
+the step said; the listing it read is kept as `row-guard-<row>.kldstat`. A listing that cannot be read,
+or a guard library that was read and lacks `guard_linux_loaded`, makes it an error, never a pass. Rows
+that did not pass are written as they are. The list is read once, when the row is written: a module that
+a step loaded and unloaded again inside itself is not seen. The check applies from the moment `guard.sh`
+is read; the rows before it (the dead-man timer, the panic settings) load nothing.
+
 `summary.json` (schema `native-tools-summary/2`, `native-tools-summary.schema.json`) lists every
 planned row with its status and layer. It carries two verdicts:
 
@@ -110,6 +120,8 @@ then copied to the copy-out directory, by default
   document), `launch_probe.txt` and `launch_probe.json` (the same for the launch probe), and the sysctl and pciconf captures.
 - `nvrm-info.kdump` and `nvrm-info.execs`: the trace and every executed file with its brand.
 - `env-*.kldstat` and `env-*.compat-linux`, plus `dmesg-*.txt` and `rc.log`.
+- `row-guard.kldstat`: the module list `row()` read after the last row that said pass; `row-guard-<row>.kldstat`
+  for a row it failed.
 - `testboot-return.txt`, and `rc.log` again with the return in it: they are copied after the
   return. When the return reboots, the reboot may come first, and the full copies then stay in
   `/var/db/nvidia-native-tools-test/<stamp>/` of the test boot environment.

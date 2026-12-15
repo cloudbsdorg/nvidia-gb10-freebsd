@@ -724,6 +724,24 @@ guard_env_delta()
 	return 0
 }
 
+# guard_linux_loaded <kldstat -v file>: the Linux-layer files of the listing and the Linux-layer module records inside
+# loaded files, one per line ("file" or "file:record"), nothing when there are none; status 2 when the listing cannot be
+# read.  The module records compiled into the kernel file itself (usb_linux, lkpi_iic ...) are not loaded files and are
+# left alone, as in guard_env.  The row that has to be native (row() of the rc one-shot) asks it after every pass: a
+# Linux layer that is loaded when the row is written fails the row.
+guard_linux_loaded()
+{
+	_glrecs=$(awk '
+	/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+0x/ { f = $5; print "F|" f "|" f; next }
+	/^[[:space:]]+[0-9]+[[:space:]]+/ && f != "" { print "M|" f "|" $2 }
+	' "$1") || return 2
+	printf '%s\n' "$_glrecs" | while IFS='|' read -r _glt _glf _gln; do
+		[ "$_glf" = kernel ] && continue
+		guard_layer_name "$_gln" || continue
+		if [ "$_glt" = F ]; then printf '%s\n' "$_glf"; else printf '%s:%s\n' "$_glf" "$_gln"; fi
+	done
+}
+
 # guard_brand <path>: a FreeBSD-branded ELF, or a #! script; anything else fails, an unreadable file is an error
 guard_brand()
 {
