@@ -11,32 +11,44 @@
 
 #include "cuda_internal.h"
 #include "cuda_registry_internal.h"
+#include "cuda_vmm_internal.h"
+
+/* A taken allocation is done with: the entry goes, and the teardown of its
+ * context may go on.  Nothing of the context is touched after the lock is
+ * let go. */
+void
+cuda_registry_finish(cuda_allocation *entry)
+{
+	struct CUctx_st *context = entry->context;
+
+	free(entry);
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (--context->pending == 0)
+		pthread_cond_broadcast(&cuda_registry_idle);
+	pthread_mutex_unlock(&cuda_registry_lock);
+}
 
 /* Free one allocation with the provider it came from.  The provider's
- * context is still alive when this runs. */
+ * context is still alive when this runs.  A mapping of the virtual memory
+ * calls is unmapped, not freed: the memory is the memory of its handle. */
 void
 cuda_registry_free_allocation(cuda_allocation *entry)
 {
-	cuda_device *device;
 	const cuda_mem_ops *ops;
 
-	struct CUctx_st *context = entry->context;
-
-	device = context->device;
-	ops = device->provider->mem;
+	if (entry->vmm != NULL) {
+		cuda_vmm_discard(entry);
+		cuda_registry_finish(entry);
+		return;
+	}
+	ops = entry->context->device->provider->mem;
 	if (ops != NULL) {
 		if (entry->host)
 			(void)ops->host_free(entry->object);
 		else
 			(void)ops->device_free(entry->object);
 	}
-	free(entry);
-	/* The free is done: the context may go.  Nothing of it is touched
-	 * after the lock is let go. */
-	pthread_mutex_lock(&cuda_registry_lock);
-	if (--context->pending == 0)
-		pthread_cond_broadcast(&cuda_registry_idle);
-	pthread_mutex_unlock(&cuda_registry_lock);
+	cuda_registry_finish(entry);
 }
 
 static void allocation_wait_idle(cuda_allocation *entry);
@@ -90,6 +102,9 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 	while (context->pending != 0)
 		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
 	pthread_mutex_unlock(&cuda_registry_lock);
+	/* What the virtual memory calls left: memory nobody released and
+	 * ranges nobody freed. */
+	cuda_vmm_drop_context(context);
 }
 /* ---- the allocations -------------------------------------------------------- */
 
@@ -136,6 +151,16 @@ cuda_registry_allocate(struct CUctx_st *context, int host, size_t bytes,
 	pthread_mutex_unlock(&cuda_registry_lock);
 	*allocation = entry;
 	return (CUDA_SUCCESS);
+}
+
+/* Put an allocation the caller made (a mapping) in the registry. */
+void
+cuda_registry_insert(cuda_allocation *entry)
+{
+	pthread_mutex_lock(&cuda_registry_lock);
+	entry->next = registry.allocations;
+	registry.allocations = entry;
+	pthread_mutex_unlock(&cuda_registry_lock);
 }
 
 /* Wait, under cuda_registry_lock, until no call uses an allocation that is out of
@@ -209,11 +234,14 @@ cuda_registry_release(cuda_allocation *entry)
 
 /* The free of an allocation: the lookup, the checks and the removal are one
  * step under the lock.  A second free of the same pointer finds nothing. */
+enum take_kind { TAKE_DEVICE, TAKE_HOST, TAKE_MAPPING };
+
 static cuda_allocation *
-take_checked(CUdeviceptr device_ptr, void *host_address, int by_host,
+take_checked(CUdeviceptr device_ptr, void *host_address, enum take_kind kind,
     struct CUctx_st *context, CUresult *result)
 {
 	cuda_allocation **link, *entry = NULL;
+	int by_host = kind == TAKE_HOST;
 
 	pthread_mutex_lock(&cuda_registry_lock);
 	for (link = &registry.allocations; *link != NULL; link = &(*link)->next)
@@ -228,9 +256,18 @@ take_checked(CUdeviceptr device_ptr, void *host_address, int by_host,
 		    "context has this address" : "no allocation of this "
 		    "context has this address");
 		*result = CUDA_ERROR_INVALID_VALUE;
-	} else if (!by_host && entry->module_owned) {
+	} else if (kind == TAKE_DEVICE && entry->module_owned) {
 		cuda_reason_set("the memory is a global of a module: the "
 		    "module frees it");
+		*result = CUDA_ERROR_INVALID_VALUE;
+		entry = NULL;
+	} else if (kind == TAKE_DEVICE && entry->vmm != NULL) {
+		cuda_reason_set("the memory is a mapping of cuMemMap: "
+		    "cuMemUnmap ends it");
+		*result = CUDA_ERROR_INVALID_VALUE;
+		entry = NULL;
+	} else if (kind == TAKE_MAPPING && entry->vmm == NULL) {
+		cuda_reason_set("the memory is not a mapping of cuMemMap");
 		*result = CUDA_ERROR_INVALID_VALUE;
 		entry = NULL;
 	} else if (entry->context != context) {
@@ -252,14 +289,21 @@ cuda_allocation *
 cuda_registry_take_for(CUdeviceptr device_ptr, struct CUctx_st *context,
     CUresult *result)
 {
-	return (take_checked(device_ptr, NULL, 0, context, result));
+	return (take_checked(device_ptr, NULL, TAKE_DEVICE, context, result));
+}
+
+cuda_allocation *
+cuda_registry_take_mapping(CUdeviceptr device_ptr, struct CUctx_st *context,
+    CUresult *result)
+{
+	return (take_checked(device_ptr, NULL, TAKE_MAPPING, context, result));
 }
 
 cuda_allocation *
 cuda_registry_take_host_for(void *address, struct CUctx_st *context,
     CUresult *result)
 {
-	return (take_checked(0, address, 1, context, result));
+	return (take_checked(0, address, TAKE_HOST, context, result));
 }
 
 cuda_allocation *

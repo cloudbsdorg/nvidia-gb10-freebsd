@@ -52,6 +52,14 @@ CUDA_1.0 {
 		cuEventSynchronize;
 		cuEventQuery;
 		cuEventElapsedTime;
+		cuMemGetAllocationGranularity;
+		cuMemAddressReserve;
+		cuMemAddressFree;
+		cuMemCreate;
+		cuMemRelease;
+		cuMemMap;
+		cuMemUnmap;
+		cuMemSetAccess;
 		cuGetErrorName;
 		cuGetErrorString;
 		cuGetProcAddress;

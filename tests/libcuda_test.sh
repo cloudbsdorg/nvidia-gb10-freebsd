@@ -3351,6 +3351,62 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# Virtual memory management: the contract of each call and every error path
+# of it on the fake backend, and the backend of the nvrm provider against a
+# scripted libnvrm.  The library sources are compiled into each program, so
+# the tests reach the counts of the calls and the backend of the provider.
+for _vt in vmm_test vmm_nvrm_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
+	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
+	rc=$?
+	expect_rc "$_vt compiles with the library sources" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_vt.log"
+done
+if [ -x "$W/bin/vmm_test" ]; then
+	run_case "virtual memory calls before cuInit" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/vmm_test" preinit
+	run_case "virtual memory calls: every call and every error path" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/vmm_test" main
+fi
+if [ -x "$W/bin/vmm_nvrm_test" ]; then
+	run_case "virtual memory backend of the nvrm provider against a scripted libnvrm" \
+	    env CUDA_NATIVE_BACKEND=fake "$W/bin/vmm_nvrm_test"
+fi
+# The tests can fail: a library that gives a mapping access nobody set, and
+# one that ignores the offset of a mapping, are both caught.
+vmm_mutant() {	# vmm_mutant NAME FILE SED-EXPR
+	_md=$W/vmm-mutant.$1
+	mkdir -p "$_md"
+	libcuda_copy "$_md"/ && cp "$L"/*.h "$_md"/ || return
+	cp "$_md/$2" "$_md/$2.orig"
+	sed -i '' "$3" "$_md/$2"
+	if cmp -s "$_md/$2" "$_md/$2.orig"; then
+		bad "vmm mutant $1: the source edit did not apply"
+		return
+	fi
+	cc -std=gnu11 -w -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" \
+	    -I"$_md" -I"$SDK" -I"$T" -I"$NVRM_INC" "$T/vmm_test.c" \
+	    "$_md"/*.c -lthr -o "$_md/vmm_test" >"$_md/build.log" 2>&1
+	if [ "$?" -ne 0 ]; then
+		bad "vmm mutant $1: does not compile (not an assertion oracle)"
+		return
+	fi
+	env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$_md/vmm_test" main >"$_md/run.log" 2>&1
+	if [ "$?" -ne 0 ] && grep -q '^FAIL ' "$_md/run.log"; then
+		ok "vmm mutant killed by assertions: $1"
+	else
+		bad "vmm mutant SURVIVED or did not fail by assertion: $1"
+	fi
+}
+vmm_mutant access-unchecked cuda_vmm.c \
+    's/return ((access \& CUDA_VMM_ACCESS_WRITE) != 0);/return (1);/'
+vmm_mutant offset-ignored cuda_mem_copy.c \
+    's/offset += allocation->object_offset;//'
+vmm_mutant unmap-keeps-memory cuda_vmm.c \
+    's/cuda_vmm_physical_unref(mapping->physical);//'
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.

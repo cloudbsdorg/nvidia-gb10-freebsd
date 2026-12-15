@@ -16,6 +16,7 @@
 #include "cuda_internal.h"
 #include "cuda_fake_internal.h"
 #include "cuda_sync_internal.h"
+#include "cuda_vmm_internal.h"
 
 /* The most profiles one selection may name.  The array of the selected
  * profiles below holds this many of them: the write of a selected profile
@@ -293,5 +294,6 @@ const cuda_provider cuda_fake_provider = {
 	.attribute = fake_attribute,
 	.mem = &cuda_fake_mem_ops,
 	.launch = &cuda_fake_launch_ops,
-	.sync = &cuda_fake_sync_ops
+	.sync = &cuda_fake_sync_ops,
+	.vmm = &cuda_fake_vmm_ops
 };

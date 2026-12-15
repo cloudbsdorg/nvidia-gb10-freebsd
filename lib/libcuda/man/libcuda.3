@@ -103,6 +103,22 @@ libcuda
 .Ft CUresult
 .Fn cuEventElapsedTime "float *pMilliseconds" "CUevent hStart" "CUevent hEnd"
 .Ft CUresult
+.Fn cuMemGetAllocationGranularity "size_t *granularity" "const CUmemAllocationProp *prop" "CUmemAllocationGranularity_flags option"
+.Ft CUresult
+.Fn cuMemAddressReserve "CUdeviceptr *ptr" "size_t size" "size_t alignment" "CUdeviceptr addr" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemAddressFree "CUdeviceptr ptr" "size_t size"
+.Ft CUresult
+.Fn cuMemCreate "CUmemGenericAllocationHandle *handle" "size_t size" "const CUmemAllocationProp *prop" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemRelease "CUmemGenericAllocationHandle handle"
+.Ft CUresult
+.Fn cuMemMap "CUdeviceptr ptr" "size_t size" "size_t offset" "CUmemGenericAllocationHandle handle" "unsigned long long flags"
+.Ft CUresult
+.Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
+.Ft CUresult
+.Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
+.Ft CUresult
 .Fn cuGetErrorName "CUresult error" "const char **pStr"
 .Ft CUresult
 .Fn cuGetErrorString "CUresult error" "const char **pStr"
@@ -202,9 +218,18 @@ the streams and events
 .Fn cuEventDestroy ,
 .Fn cuEventRecord ,
 .Fn cuEventSynchronize ,
-.Fn cuEventQuery
+.Fn cuEventQuery ,
+.Fn cuEventElapsedTime ;
+and the virtual memory calls
+.Fn cuMemGetAllocationGranularity ,
+.Fn cuMemAddressReserve ,
+.Fn cuMemAddressFree ,
+.Fn cuMemCreate ,
+.Fn cuMemRelease ,
+.Fn cuMemMap ,
+.Fn cuMemUnmap
 and
-.Fn cuEventElapsedTime .
+.Fn cuMemSetAccess .
 Every other call of the Driver API is outside this subset: a name that this
 library does not export is not found by
 .Fn cuGetProcAddress .
@@ -755,6 +780,107 @@ and a handle of another context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 The streams and the events of a context are destroyed with it.
 A destroy waits for the calls that use the handle.
+.Ss Virtual memory
+The virtual memory calls separate the address of memory from the memory:
+.Fn cuMemAddressReserve
+reserves a range of addresses and
+.Fn cuMemCreate
+makes memory with no address, a physical allocation that a handle names;
+.Fn cuMemMap
+shows a part of the memory at a part of the range, and
+.Fn cuMemSetAccess
+says what the device may do there.
+A program grows a pool by mapping more memory after the end of the range it
+already uses, with no copy and with the addresses it handed out unchanged.
+The calls need a current context, as the other memory calls do, and
+.Fn cuMemRelease
+needs none: a handle belongs to the process, and a thread of any context may
+release it.
+Every size, address and offset is a whole number of the granularity that
+.Fn cuMemGetAllocationGranularity
+reports (two mebibytes, for both options, on the fake provider and on the
+nvrm provider).
+The properties of an allocation are the ones the calls accept: the type
+.Dv CU_MEM_ALLOCATION_TYPE_PINNED ,
+the location
+.Dv CU_MEM_LOCATION_TYPE_DEVICE
+of the device of the current context (another device is
+.Dv CUDA_ERROR_NOT_SUPPORTED
+and a device that does not exist is
+.Dv CUDA_ERROR_INVALID_DEVICE ) ,
+the handle type
+.Dv CU_MEM_HANDLE_TYPE_NONE
+and no compression, remote direct memory access or usage flag.
+Memory is not shared with another process: any other handle type, a location
+of the host and the flags above return
+.Dv CUDA_ERROR_NOT_SUPPORTED
+with the reason.
+Every flags argument of the calls must be zero.
+.Pp
+.Fn cuMemAddressReserve
+takes the address that the provider chooses: the address asked for is a hint
+and is not followed.
+The alignment is zero or a power of two, and the range is aligned to the
+granularity at least.
+.Fn cuMemAddressFree
+needs the address and the size of the reservation as they were made, and no
+memory mapped in the range.
+.Fn cuMemMap
+refuses a range that is not inside one reservation of the current context
+and a range that holds part of a mapping
+.Pq Dv CUDA_ERROR_ALREADY_MAPPED ,
+and an offset and size that run past the end of the memory.
+The same memory may be mapped in more than one range.
+.Fn cuMemUnmap
+and
+.Fn cuMemSetAccess
+take the mappings whole: the range is one mapping or several that follow each
+other, as
+.Fn cuMemMap
+made them.
+A range with no mapping is
+.Dv CUDA_ERROR_NOT_MAPPED ;
+a range that starts or ends inside a mapping, or has a hole, is
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Pp
+A mapping is memory of the context like any other, with its own address:
+.Fn cuMemcpyHtoD ,
+.Fn cuMemcpyDtoH ,
+.Fn cuMemcpyDtoD ,
+.Fn cuMemsetD8
+and
+.Fn cuMemsetD32
+reach it by that address.
+A new mapping gives the device no access: a call that reads it needs the
+access
+.Dv CU_MEM_ACCESS_FLAGS_PROT_READ
+and a call that writes it needs
+.Dv CU_MEM_ACCESS_FLAGS_PROT_READWRITE ,
+or the call returns
+.Dv CUDA_ERROR_INVALID_VALUE
+and the reason names
+.Fn cuMemSetAccess .
+The access of a descriptor list is the one of its last descriptor, for the
+device of the current context; another device is
+.Dv CUDA_ERROR_NOT_SUPPORTED
+(there is no peer access).
+.Fn cuMemFree
+refuses the address of a mapping: only
+.Fn cuMemUnmap
+ends it.
+.Pp
+A physical allocation is freed when its handle is released and its last
+mapping is gone, so
+.Fn cuMemRelease
+leaves the mappings of the memory as they are, and the handle cannot be
+named again.
+The ranges and the memory of a context that are left when it is destroyed go
+with it.
+The nvrm provider reserves the range in the address space of its client,
+makes video memory with a page size of two mebibytes, and fills the page
+tables of the GPU when the access is set: read only for a read access and
+whole for a read and write access.
+The fake provider keeps ranges of synthetic addresses of its own.
 .Ss Errors and entry points
 .Fn cuGetErrorName
 and

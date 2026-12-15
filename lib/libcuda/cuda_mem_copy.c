@@ -12,21 +12,37 @@
 
 #include "cuda_internal.h"
 #include "cuda_mem_internal.h"
+#include "cuda_vmm_internal.h"
 
 /* The allocation of the calling thread's context that holds a device
  * address, in use by the call until cuda_registry_release(): a free of it
- * waits.  The result is the reason of the failure when there is none. */
+ * waits.  The result is the reason of the failure when there is none.  A
+ * mapping of the virtual memory calls is used only as far as its access
+ * allows: a read needs read access and a write needs read and write. */
 static cuda_allocation *
-allocation_for(CUdeviceptr pointer, CUresult *result)
+allocation_for(CUdeviceptr pointer, int write, CUresult *result)
 {
 	struct CUctx_st *context;
+	cuda_allocation *allocation;
 
 	context = cuda_current_context();
 	if (context == NULL) {
 		*result = CUDA_ERROR_INVALID_CONTEXT;
 		return (NULL);
 	}
-	return (cuda_registry_acquire_at(pointer, context, result));
+	allocation = cuda_registry_acquire_at(pointer, context, result);
+	if (allocation != NULL && !cuda_vmm_access_ok(allocation, write)) {
+		cuda_registry_release(allocation);
+		cuda_reason_set(write ? "the destination is a mapping without "
+		    "write access: call cuMemSetAccess with "
+		    "CU_MEM_ACCESS_FLAGS_PROT_READWRITE for this device" :
+		    "the source is a mapping without read access: call "
+		    "cuMemSetAccess with CU_MEM_ACCESS_FLAGS_PROT_READ for this "
+		    "device");
+		*result = CUDA_ERROR_INVALID_VALUE;
+		return (NULL);
+	}
+	return (allocation);
 }
 
 /* The copy of a range of one allocation into another, or out of one, and
@@ -44,6 +60,7 @@ copy_range(cuda_allocation *allocation, uint64_t offset, void *buffer,
 	if (offset > allocation->bytes ||
 	    bytes > allocation->bytes - offset)
 		return (CUDA_ERROR_INVALID_VALUE);
+	offset += allocation->object_offset;
 	if (write)
 		return (ops->write(allocation->object, offset, buffer, bytes));
 	return (ops->read(allocation->object, offset, buffer, bytes));
@@ -62,7 +79,7 @@ cuMemcpyHtoD_body(CUdeviceptr dstDevice, const void *srcHost, size_t ByteCount)
 	/* A registered host buffer is in use as long as the copy runs: it is
 	 * taken first, so a free of it that comes later waits. */
 	host = cuda_registry_acquire_host(srcHost, ByteCount);
-	allocation = allocation_for(dstDevice, &result);
+	allocation = allocation_for(dstDevice, 1, &result);
 	if (allocation == NULL) {
 		if (host != NULL)
 			cuda_registry_release(host);
@@ -87,7 +104,7 @@ cuMemcpyDtoH_body(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
 	if (ByteCount == 0)
 		return (CUDA_SUCCESS);
 	host = cuda_registry_acquire_host(dstHost, ByteCount);
-	allocation = allocation_for(srcDevice, &result);
+	allocation = allocation_for(srcDevice, 0, &result);
 	if (allocation == NULL) {
 		if (host != NULL)
 			cuda_registry_release(host);
@@ -111,10 +128,10 @@ cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice,
 
 	if (ByteCount == 0)
 		return (CUDA_SUCCESS);
-	source = allocation_for(srcDevice, &result);
+	source = allocation_for(srcDevice, 0, &result);
 	if (source == NULL)
 		return (result);
-	destination = allocation_for(dstDevice, &result);
+	destination = allocation_for(dstDevice, 1, &result);
 	if (destination == NULL) {
 		cuda_registry_release(source);
 		return (result);
@@ -144,7 +161,7 @@ cuMemsetD8_body(CUdeviceptr dstDevice, unsigned char ui, size_t N)
 
 	if (N == 0)
 		return (CUDA_SUCCESS);
-	allocation = allocation_for(dstDevice, &result);
+	allocation = allocation_for(dstDevice, 1, &result);
 	if (allocation == NULL)
 		return (result);
 	buffer = malloc(N);
@@ -174,7 +191,7 @@ cuMemsetD32_body(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 	if (N == 0)
 		return (CUDA_SUCCESS);
 	bytes = N * sizeof(unsigned int);
-	allocation = allocation_for(dstDevice, &result);
+	allocation = allocation_for(dstDevice, 1, &result);
 	if (allocation == NULL)
 		return (result);
 	buffer = malloc(bytes);

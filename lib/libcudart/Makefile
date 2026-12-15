@@ -35,6 +35,10 @@ INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDKINC}/cuda.h ${SDKINC}/cuda_runtime_api.h
+# The headers cuda.h includes by their path.
+INCSGROUPS=	INCS NATIVEINCS
+NATIVEINCSDIR=	${INCLUDEDIR}/cuda_native
+NATIVEINCS=	${SDKINC}/cuda_native/cuda_vmm.h
 MAN=		man/libcudart.3
 CFLAGS+=	-I${.CURDIR} -I${SDKINC} -I${CNFATBIN} \
 		-std=gnu11 -Wall -Wextra -Werror

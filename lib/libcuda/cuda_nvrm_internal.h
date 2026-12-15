@@ -53,6 +53,9 @@ typedef struct nvrm_object {
 	nvrm_mem *memory;
 	uint64_t va;
 	size_t bytes;
+	/* The count of the context that holds the bytes (the virtual memory
+	 * calls give it back), or null. */
+	size_t *in_use;
 } nvrm_object;
 
 /* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is
