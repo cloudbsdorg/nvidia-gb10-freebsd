@@ -11,9 +11,11 @@
 # (Track #2381, phase 0; man drm-golden(8)).  `testbootctl arm --rc-script`
 # installs it into a test boot environment; it runs once, after LOGIN, and
 #
-#   1. loads nvidia, nvidia-modeset and nvidia-drm (today's LinuxKPI build, the
-#      one the native module must replace) from the staging directory, one
-#      module at a time, each behind a "running" row;
+#   1. checks the staging (the root-owned digest list, the staging directory and
+#      the recorded commit: see "Root-owned staging" below), then loads nvidia,
+#      nvidia-modeset and nvidia-drm (today's LinuxKPI build, the one the native
+#      module must replace) from the staging directory, one module at a time,
+#      each behind a "running" row;
 #   2. finds every NVIDIA display card by its PCI bus id (pciconf, vendor 10de,
 #      class 03: never by node number) and the driver major (hw.nvidia.version_major);
 #   3. builds drm-golden and the seat tool (the display-write probe: grant and
@@ -24,7 +26,11 @@
 #      card) or golden-<bus id>.jsonl (several cards), and keeps kldstat -v, the
 #      sysctls under hw.nvidiadrm and hw.nvidiamodeset, the node permissions and
 #      dmesg beside results.jsonl, all in <logroot>/drm-golden-<UTC stamp>/;
-#   6. returns to the normal boot environment with testboot-return.
+#   6. returns to the normal boot environment with testboot-return: once the
+#      test boot environment is confirmed, EVERY exit (a refusal, a missing or
+#      changed module, a failed recording) ends in that one call, made by
+#      drm_golden_testboot_start and nowhere else; before the test boot
+#      environment is confirmed nothing loads and nothing returns.
 #
 # results.jsonl has one object per row, {"row","result","detail"}: pass, fail,
 # info, skip or running (drm-golden-results-1.schema.json).  A "running" row is
@@ -38,11 +44,22 @@
 # and it refuses to leave the host on a test boot environment (Track #2398).
 # The dead-man revert of the test boot is the one testbootctl arm checks for.
 #
+# Root-owned staging: the manager runs tests/drm-golden-testboot/stage_root.sh
+# once, as root, before arming.  It copies the three modules into the staging
+# directory (default /var/db/drm-golden-testboot/mods) and writes the digest list
+# (default /var/db/drm-golden-testboot/digests, owner root, mode 0644: one
+# "SHA256 (<module>/<module>.ko) = <hex>" line per module and one "COMMIT = <hash>"
+# line).  Before any kldload the kit refuses unless the digest list, its
+# directory, the staging directory, each module directory and each module have
+# no symlink in their path, are owned by root and are not group or other
+# writable, each module's SHA-256 is the one in the list and the commit the kit
+# will build is the one in the list.
+#
 # Overrides (rc.conf, read by load_rc_config before any of them is used, or the
 # environment for a dry run): drm_golden_testboot_user (the video-group user
-# without a grant, default mlapointe), _moddir (the staging directory,
+# without a grant, default mlapointe), _moddir (the root-owned staging directory,
 # nvidia/nvidia.ko, nvidia-modeset/nvidia-modeset.ko and nvidia-drm/nvidia-drm.ko
-# under it), _repo (the checkout the kit's sources are exported from), _commit
+# under it), _digests (the root-owned digest list), _repo (the checkout the kit's sources are exported from), _commit
 # (the full hash of the commit of _repo that is built and run; without it, the
 # first word of _version, which testbootctl arm records; a real boot with
 # neither refuses to run), _work (the GB10_WORK tree the seat tool build reads
@@ -51,7 +68,8 @@
 # the user the script runs as, root at a boot, and writable by nobody else: the
 # run directory is created in it), _normal_be, _timeout (seconds for one card's
 # recording) and _harness (a dry run: see tests/drm_golden_testboot_test.sh;
-# refused at a real boot).  The log is <run directory>/kit.log, and the return
+# refused at a real boot; _trust_uid, the owner the staging must have, is read
+# only in the dry run: at a boot it is root).  The log is <run directory>/kit.log, and the return
 # program is /usr/local/sbin/testboot-return (a stub only in the dry run).
 #
 # Root writes only into the run directory <logroot>/drm-golden-<UTC stamp>, which
@@ -81,7 +99,8 @@ load_rc_config $name
 : "${drm_golden_testboot_repo:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd}"
 : "${drm_golden_testboot_commit:=}"
 : "${drm_golden_testboot_work:=/home/mlapointe/work/gb10}"
-: "${drm_golden_testboot_moddir:=/home/mlapointe/work/gb10/testboot-drm-golden/mods}"
+: "${drm_golden_testboot_moddir:=/var/db/drm-golden-testboot/mods}"
+: "${drm_golden_testboot_digests:=/var/db/drm-golden-testboot/digests}"
 : "${drm_golden_testboot_logroot:=/var/log/drm-golden-testboot}"
 : "${drm_golden_testboot_normal_be=cloudbsd-base}"	# an empty value is kept: the guard then refuses
 : "${drm_golden_testboot_timeout:=600}"	# seconds for one card's recording, then -k grace
@@ -108,13 +127,17 @@ SHA1_DIGITS=40
 SHA256_DIGITS=64
 MODE_FILE=100644
 MODE_EXEC=100755
+ROOT_UID=0
+if [ -n "$H" ]; then TRUST_UID=${drm_golden_testboot_trust_uid:-$(id -u)}; else TRUST_UID=$ROOT_UID; fi	# who must own the staging
+ROWS=no	# yes once results.jsonl exists
+BE_REFUSAL=	# why the running boot environment is not a confirmed test one; empty when it is
 TRUSTED_RETURN=/usr/local/sbin/testboot-return	# installed on the host, never taken from the checkout
 RETURN=$TRUSTED_RETURN
 [ -z "$H" ] || RETURN=${drm_golden_testboot_return:-$TRUSTED_RETURN}	# a stub only in the dry run: a boot never runs another program
 
 row()	# row <name> <pass|fail|info|skip|running> <detail>
 {
-	printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
+	[ "$ROWS" = yes ] && printf '{"row":"%s","result":"%s","detail":"%s"}\n' "$1" "$2" \
 	    "$(printf '%s' "$3" | tr -c '[:print:]' ' ' | tr '"\\' "''")" >> "$OUT/results.jsonl"
 	echo "== row $1: $2: $3"
 }
@@ -148,9 +171,12 @@ be_now()
 }
 
 # has_symlink PATH: some component of the absolute PATH that exists is a symlink.
+# Trailing slashes go first: test -L "alias/" follows the link and says no.
 has_symlink()
 {
 	_hs=$1
+	while [ "${_hs%/}" != "$_hs" ]; do _hs=${_hs%/}; done
+	[ -n "$_hs" ] || _hs=/
 	while [ "$_hs" != / ] && [ "$_hs" != . ] && [ -n "$_hs" ]; do
 		[ -L "$_hs" ] && return 0
 		_hs=$(dirname "$_hs")
@@ -169,13 +195,10 @@ safe_dir()
 	[ "$2" = "$(id -u)" ] && [ $(( 0$3 & MODE_UNSAFE )) -eq 0 ]
 }
 
-# export_sources: the recorded commit into $SRC.  The commit is the one the kit
-# was armed with (_commit, else the first word of _version) as a full hash; only
-# a dry run may fall back to the checkout's HEAD.  Git runs on a sanitized
-# repository in the run directory that borrows only the object store of _repo
-# (alternates), so no configuration, replace ref or archive command of the
-# user's checkout is read; the commit's tree must hold regular files only.
-export_sources()
+# resolve_commit: the commit the kit builds, in $commit: the one it was armed with
+# (_commit, else the first word of _version); only a dry run may fall back to the
+# checkout's HEAD.
+resolve_commit()
 {
 	commit=$drm_golden_testboot_commit
 	[ -n "$commit" ] || commit=$(sed -n '1s/[[:space:]].*//p' "$drm_golden_testboot_version" 2> /dev/null)
@@ -184,6 +207,69 @@ export_sources()
 		row source fail "no commit recorded: set drm_golden_testboot_commit or arm the kit with $drm_golden_testboot_version; nothing is built from the checkout"
 		return 1
 	fi
+}
+
+# trusted PATH: an absolute path that exists, has no symlink in it, is owned by
+# $TRUST_UID (root at a boot) and is not group or other writable.
+trusted()
+{
+	case $1 in /*) ;; *) return 1 ;; esac
+	has_symlink "$1" && return 1
+	[ -e "$1" ] || return 1
+	set -- "$1" $(stat -f '%u %Lp' "$1")
+	[ "$2" = "$TRUST_UID" ] && [ $(( 0$3 & MODE_UNSAFE )) -eq 0 ]
+}
+
+# digest_of NAME: the value the digest list holds for NAME: the SHA-256 of
+# "<module>/<module>.ko" (a line "SHA256 (<name>) = <hex>"), or the commit ("COMMIT = <hash>").
+digest_of()
+{
+	if [ "$1" = COMMIT ]; then
+		awk '$1 == "COMMIT" && $2 == "=" && NF == 3 { print $3 }' "$drm_golden_testboot_digests"
+	else
+		awk -v k="($1)" '$1 == "SHA256" && $2 == k && $3 == "=" && NF == 4 { print $4 }' "$drm_golden_testboot_digests"
+	fi
+}
+
+# verify_staging: before any kldload and before any code of the recorded commit
+# runs, the staged modules and the commit are the ones the root-owned digest list
+# names.  Everything the check reads is owned by $TRUST_UID, not group or other
+# writable and free of symlinks.
+verify_staging()
+{
+	for p in "$(dirname "$drm_golden_testboot_digests")" "$drm_golden_testboot_digests" "$drm_golden_testboot_moddir"; do
+		trusted "$p" || { row staging fail "$p is missing, has a symlink in its path, is not owned by uid $TRUST_UID or is group or other writable: run stage_root.sh as root first; refused before any load"; return 1; }
+	done
+	[ -f "$drm_golden_testboot_digests" ] && [ -d "$drm_golden_testboot_moddir" ] \
+	    || { row staging fail "$drm_golden_testboot_digests is not a file or $drm_golden_testboot_moddir is not a directory: refused before any load"; return 1; }
+	want_commit=$(digest_of COMMIT)
+	[ -n "$want_commit" ] && [ "$want_commit" = "$commit" ] \
+	    || { row staging fail "the commit to build ($commit) is not the one in $drm_golden_testboot_digests (${want_commit:-none}): re-run stage_root.sh as root with the commit to build, or arm the kit with the listed one; refused before any load"; return 1; }
+	for m in $KMODS; do
+		ko=$drm_golden_testboot_moddir/$m/$m.ko
+		for p in "$drm_golden_testboot_moddir/$m" "$ko"; do
+			trusted "$p" || { row staging fail "$p is missing, has a symlink in its path, is not owned by uid $TRUST_UID or is group or other writable: stage $m/$m.ko with stage_root.sh; refused before any load"; return 1; }
+		done
+		staged_module_ok "$m" || return 1
+	done
+	row staging pass "$drm_golden_testboot_digests names commit $commit and the digest of each of $KMODS; the staging is owned by uid $TRUST_UID and nobody else can write it"
+}
+
+# staged_module_ok MODULE: the staged file is a regular file with the digest the list holds.
+staged_module_ok()
+{
+	ko=$drm_golden_testboot_moddir/$1/$1.ko
+	want_digest=$(digest_of "$1/$1.ko")
+	[ -f "$ko" ] && [ -n "$want_digest" ] && [ "$(sha256 -q "$ko")" = "$want_digest" ] \
+	    || { row staging fail "$1/$1.ko is not a file with the digest in $drm_golden_testboot_digests (${want_digest:-no entry}): a rebuilt module needs stage_root.sh run again as root; refused before any load"; return 1; }
+}
+
+# export_sources: the recorded commit ($commit, a full hash) into $SRC.  Git runs on a sanitized
+# repository in the run directory that borrows only the object store of _repo
+# (alternates), so no configuration, replace ref or archive command of the
+# user's checkout is read; the commit's tree must hold regular files only.
+export_sources()
+{
 	case $commit in
 	*[!0-9a-f]*) commit_ok=no ;;
 	*) if [ ${#commit} -eq "$SHA1_DIGITS" ] || [ ${#commit} -eq "$SHA256_DIGITS" ]; then commit_ok=yes; else commit_ok=no; fi ;;
@@ -222,10 +308,7 @@ load_modules()
 {
 	for m in $KMODS; do
 		ko=$drm_golden_testboot_moddir/$m/$m.ko
-		if [ ! -f "$ko" ]; then
-			row "load-$m" fail "no $ko: stage the three modules under the staging directory as <module>/<module>.ko"
-			return 1
-		fi
+		staged_module_ok "$m" || return 1	# the digest again, right before this module's kldload
 		running "load-$m" "about to kldload $ko (sha256 $(sha256 -q "$ko")): a panic from here leaves this row last"
 		if [ -n "$H" ]; then
 			row "load-$m" info "dry run: $ko is not loaded"
@@ -343,47 +426,82 @@ record_cards()
 		fi
 		dest=$OUT/fixture/$host/$major
 		if [ "$n" -eq 1 ]; then file=golden.jsonl; else file=golden-$tag.jsonl; fi
-		mkdir -p "$dest" && cp "$OUT/golden-$tag.jsonl" "$dest/$file"
-		if [ -s "$dest/$file" ]; then
+		if mkdir -p "$dest" && cp "$OUT/golden-$tag.jsonl" "$dest/$file" && cmp -s "$OUT/golden-$tag.jsonl" "$dest/$file"; then
 			row "record-$tag" pass "recorded $(wc -l < "$OUT/golden-$tag.jsonl" | tr -d ' ') lines, staged as $dest/$file; after the run passes, summarize.sh RUNDIR FIXTURES installs it into FIXTURES"
 		else
-			row "record-$tag" fail "the fixture was not staged at $dest/$file"
+			rm -f "$dest/$file"	# never leave a partial copy for summarize.sh to find
+			row "record-$tag" fail "the fixture was not staged at $dest/$file: the copy failed or differs from $OUT/golden-$tag.jsonl"
 			status=1
 		fi
 	done
 	return $status
 }
 
+# confirm_test_be: BE_REFUSAL says why the running boot environment is not a
+# confirmed test boot environment, and is empty when it is one.  Nothing is
+# written here: until this passes nothing loads and nothing returns.
+confirm_test_be()
+{
+	BE_REFUSAL=
+	if [ -z "$be" ]; then
+		BE_REFUSAL="no boot environment name (bectl failed or lists no active one): make bectl list -H show exactly one active test boot environment; nothing was loaded"
+	elif [ "$(printf '%s\n' "$be" | wc -l | tr -d ' ')" -ne 1 ]; then
+		BE_REFUSAL="bectl lists more than one active boot environment: the kit cannot tell which one runs; nothing was loaded"
+	elif [ -z "$drm_golden_testboot_normal_be" ]; then
+		BE_REFUSAL="drm_golden_testboot_normal_be is empty: set it to the normal boot environment so the guard can tell it from a test one; nothing was loaded"
+	elif [ "$be" = "$drm_golden_testboot_normal_be" ]; then
+		BE_REFUSAL="running on the normal boot environment $be: this kit only runs in a test boot environment, nothing was loaded"
+	fi
+}
+
+# drm_golden_testboot_start: the only exit of the kit.  run_kit may refuse at any
+# point and return early; when the test boot environment is confirmed the return
+# to the normal one happens here, once, whatever run_kit did.
 drm_golden_testboot_start()
 {
 	if [ -n "$H" ] && [ "${autoboot:-}" = yes ]; then
 		echo "drm_golden_testboot: the dry run (_harness) is refused at a boot" >&2
 		return 1
 	fi
+	umask 022
+	be=$(be_now)
+	confirm_test_be
+	run_kit
+	kit_rc=$?
+	if [ -z "$BE_REFUSAL" ]; then
+		return_to_normal
+		return_rc=$?
+		[ "$kit_rc" -ne 0 ] || kit_rc=$return_rc
+	fi
+	return $kit_rc
+}
+
+# run_kit: everything between the boot environment check and the return.  It
+# loads nothing unless the boot environment is a confirmed test one; it may
+# return early on any refusal, because the return is not its business.
+run_kit()
+{
 	# root writes only below logroot, which must be a real directory nobody else owns or can write to,
 	# and the run directory is created fresh by this script
-	umask 022
 	! has_symlink "$drm_golden_testboot_logroot" && mkdir -p "$drm_golden_testboot_logroot" && safe_dir "$drm_golden_testboot_logroot" \
 	    || { echo "drm_golden_testboot: $drm_golden_testboot_logroot is not an absolute path without symlinks to a directory owned by $(id -un) that only it can write to" >&2; return 1; }
 	mkdir -m 0755 "$OUT" || { echo "cannot create $OUT" >&2; return 1; }
 	cd "$OUT" || return 1
 	: > "$OUT/results.jsonl"
+	ROWS=yes
 	(
-	be=$(be_now)
 	row start info "drm golden testboot $STAMP BE ${be:-none} kernel $(sysctl -n kern.bootfile 2> /dev/null || echo unknown)"
 	row kit-version info "kit commit $(cat "$drm_golden_testboot_version" 2> /dev/null || echo unknown)"
 	[ -n "$H" ] || { kldstat > "$OUT/kldstat-before.txt" 2>&1; dmesg > "$OUT/dmesg-before.txt" 2>&1; }
-	if [ -z "$be" ]; then
-		row boot-env fail "no boot environment name (bectl failed or lists no active one): make bectl list -H show exactly one active test boot environment; nothing was loaded"
-	elif [ "$(printf '%s\n' "$be" | wc -l | tr -d ' ')" -ne 1 ]; then
-		row boot-env fail "bectl lists more than one active boot environment: the kit cannot tell which one runs; nothing was loaded"
-	elif [ -z "$drm_golden_testboot_normal_be" ]; then
-		row boot-env fail "drm_golden_testboot_normal_be is empty: set it to the normal boot environment so the guard can tell it from a test one; nothing was loaded"
-	elif [ "$be" = "$drm_golden_testboot_normal_be" ]; then
-		row boot-env fail "running on the normal boot environment $be: this kit only runs in a test boot environment, nothing was loaded"
+	if [ -n "$BE_REFUSAL" ]; then
+		row boot-env fail "$BE_REFUSAL"
 	else
 		row boot-env pass "running on test boot environment $be"
-		if ! export_sources; then
+		if ! resolve_commit; then
+			row stack fail "the stack is not loaded: the source row failed, nothing was loaded"
+		elif ! verify_staging; then
+			row stack fail "the stack is not loaded: the staging row failed, nothing was loaded"
+		elif ! export_sources; then
 			row stack fail "the stack is not loaded: the source row failed, nothing was loaded"
 		elif load_modules; then
 			row stack pass "$KMODS are loaded"
@@ -404,24 +522,27 @@ drm_golden_testboot_start()
 	sync
 	echo "== done $(date -u +%FT%TZ)"
 	) > "$LOG" 2>&1
-	return_to_normal
 }
 
-# return_to_normal: the last step.  The results are written and copied out
-# first; testboot-return refuses to leave the host on a test boot environment.
+# return_to_normal: the last step, called once by drm_golden_testboot_start.  The
+# results are written and copied out first; testboot-return refuses to leave the
+# host on a test boot environment.  Without a run directory (a refused logroot)
+# the program's output is not kept.
 return_to_normal()
 {
+	return_out=/dev/null
+	[ "$ROWS" != yes ] || return_out=$OUT/return.txt
 	if [ ! -x "$RETURN" ]; then
 		row return fail "no $RETURN: the host stays on this test boot environment; run testboot-return $drm_golden_testboot_normal_be"
 		return 1
 	fi
 	running return "testboot-return $drm_golden_testboot_normal_be: the host reboots into it from here"
 	rc=0
-	"$RETURN" "$drm_golden_testboot_normal_be" > "$OUT/return.txt" 2>&1 || rc=$?
+	"$RETURN" "$drm_golden_testboot_normal_be" > "$return_out" 2>&1 || rc=$?
 	case $rc in
-	0) row return pass "testboot-return exited 0: $(tail -1 "$OUT/return.txt")" ;;
-	3) row return info "the reboot is held (testboot-return exited 3): $(tail -1 "$OUT/return.txt")" ;;
-	*) row return fail "testboot-return exited $rc: $(tail -1 "$OUT/return.txt")" ;;
+	0) row return pass "testboot-return exited 0: $(tail -1 "$return_out")" ;;
+	3) row return info "the reboot is held (testboot-return exited 3): $(tail -1 "$return_out")" ;;
+	*) row return fail "testboot-return exited $rc: $(tail -1 "$return_out")" ;;
 	esac
 	sync
 	return $rc

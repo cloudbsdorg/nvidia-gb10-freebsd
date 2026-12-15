@@ -1810,3 +1810,9 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - The four fp16/bf16 commits were carried onto main f6cb4bf (#2804) one at a time; the only conflict was JOURNAL.md, resolved by keeping main's entries and then the fp16 entries.
 - Toolchain suite on the carried tip: 304 passed, 4 failed (base 308/0). Fixed at the cause: the FMA macro operand `c` became `addend` (the provenance grep for `(c)` matched `packed(c)`, `TOFLOAT(c)`); the two child-skip cases failed only because of that; builtins.cu includes cuda_fp16.h and cuda_bf16.h so the toolchain suite compiles every header of the tree (the "exactly the headers" check is unchanged); cuda_native_fp16_test.sh builds its libraries with mklibs.sh and sets CUDA_NATIVE_LIBDIR itself.
 - Lesson: cuda_native_toolchain_test.sh runs on `git checkout-index` of the STAGED tree, so a fix is invisible to it until it is staged.
+
+## 2026-12-14 #2381 p0 test-boot kit: the return on every exit, root-owned staging (agent/2381-p0-drm-golden)
+- Fixed the Review-open DEFECT lines of 70661e6, red first: the new cases fail on the old kit (30 FAIL, DRM_GOLDEN_KIT points the test at a copy of it) and pass on the new one (86 ok, 0 FAIL).
+- Return: drm_golden_testboot_start is the only exit; it confirms the test BE, calls run_kit (which may refuse and return early anywhere), and then calls return_to_normal once. An unconfirmed BE loads and returns nothing.
+- Staging: stage_root.sh (one root command) copies the modules to /var/db/drm-golden-testboot/mods and writes digests (SHA256 per module, COMMIT); the kit refuses before any kldload unless everything is owned by root, not group/other writable, symlink-free, and matches the list and the commit.
+- The staging copy of the fixture is cmp-checked; summarize.sh validates, compares and installs the same staged files; has_symlink strips trailing slashes first (kit, summarize.sh, stage_root.sh).

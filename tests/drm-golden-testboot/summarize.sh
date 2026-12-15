@@ -23,8 +23,9 @@
 #      there are no rows.  The one exception is a trailing "running" return row
 #      after "done": the reboot itself ends the process that would write the
 #      result;
-#   3. every golden-*.jsonl of the run against schema/drm-golden-2.schema.json;
-#   4. drm-golden compare of each golden with itself (must exit 0) and with the
+#   3. every staged fixture, <RUNDIR>/fixture/<host>/<driver major>/golden*.jsonl
+#      (exactly the files that are installed), against schema/drm-golden-2.schema.json;
+#   4. drm-golden compare of each staged fixture with itself (must exit 0) and with the
 #      fake fixture tests/fixtures/drm-golden.jsonl (must exit 0 or 1: the
 #      differences are the real card against the scripted one, and they are
 #      written to compare-fake-<id>.txt and counted here; exit 2 is a failure).
@@ -50,6 +51,8 @@ FIXROOT=${2:-}
 has_symlink()
 {
 	_hs=$1
+	while [ "${_hs%/}" != "$_hs" ]; do _hs=${_hs%/}; done	# test -L "alias/" follows the link and says no
+	[ -n "$_hs" ] || _hs=/
 	while [ "$_hs" != / ] && [ "$_hs" != . ] && [ -n "$_hs" ]; do
 		[ -L "$_hs" ] && return 0
 		_hs=$(dirname "$_hs")
@@ -101,11 +104,13 @@ cat "$OUTD/rows-summary.txt"
 
 DG=$RUN/bin/drm-golden
 goldens=0
-for g in "$RUN"/golden-*.jsonl; do
+# the goldens checked are the staged fixtures, <run>/fixture/<host>/<driver major>/golden*.jsonl:
+# the very files that are installed below
+for g in "$RUN"/fixture/*/*/golden*.jsonl; do
 	[ -f "$g" ] || continue
 	goldens=$((goldens + 1))
-	id=$(basename "$g" .jsonl)
-	id=${id#golden-}
+	major_dir=$(dirname "$g")
+	id=$(basename "$(dirname "$major_dir")")-$(basename "$major_dir")-$(basename "$g" .jsonl)
 	if out=$(python3 -I "$HERE/validate.py" "$GOLDEN_SCHEMA" "$g" 2>&1); then
 		echo "ok   $id validates against drm-golden-2 ($out)"
 	else
@@ -145,10 +150,13 @@ fi
 if [ -n "$FIXROOT" ]; then
 	# the user installs what root staged.  First every target is checked (no symlink in the path, no
 	# non-file in the way), then everything is copied: a refusal installs nothing.
-	staged=0
+	if has_symlink "$FIXROOT"; then
+		echo "FAIL: $FIXROOT has a symlink in its path: nothing was installed"
+		echo "summary: FAIL (the fixture was not installed)"
+		exit 1
+	fi
 	for g in "$RUN"/fixture/*/*/golden*.jsonl; do
 		[ -f "$g" ] || continue
-		staged=$((staged + 1))
 		major_dir=$(dirname "$g")
 		dest=$FIXROOT/$(basename "$(dirname "$major_dir")")/$(basename "$major_dir")
 		target=$dest/$(basename "$g")
@@ -163,11 +171,6 @@ if [ -n "$FIXROOT" ]; then
 			exit 1
 		fi
 	done
-	if [ "$staged" -eq 0 ]; then
-		echo "FAIL: no staged fixture under $RUN/fixture"
-		echo "summary: FAIL (nothing to install)"
-		exit 1
-	fi
 	for g in "$RUN"/fixture/*/*/golden*.jsonl; do
 		[ -f "$g" ] || continue
 		major_dir=$(dirname "$g")

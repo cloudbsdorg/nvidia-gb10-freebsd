@@ -1236,12 +1236,33 @@ are several cards) and a schema-checked `results.jsonl`
 `hw.nvidiamodeset` sysctls and the node permissions beside it, then returns to
 the normal boot environment with `testboot-return`. Every step writes a
 `running` row first, so a panic or a hang leaves the step it died in. The kit
-refuses to load anything unless `bectl` names exactly one active boot
-environment and it is not the normal one. Its settings come from rc.conf
+refuses to load anything, and returns nothing, unless `bectl` names exactly one
+active boot environment and it is not the normal one. Once that test boot
+environment is confirmed, every exit (a refused log directory or staging, a
+missing module, a failed recording) ends in one call of `testboot-return`.
+Its settings come from rc.conf
 (`drm_golden_testboot_user`, `_repo`, `_commit` (a full commit hash), `_work`,
-`_moddir`, `_logroot`, `_normal_be`, `_timeout`; the staging directory holds
-`nvidia/nvidia.ko`, `nvidia-modeset/nvidia-modeset.ko` and
-`nvidia-drm/nvidia-drm.ko`). Root writes only into the run directory it creates
+`_moddir`, `_digests`, `_logroot`, `_normal_be`, `_timeout`).
+
+The modules and the commit are authenticated by a root step that runs once
+before arming: `doas sh tests/drm-golden-testboot/stage_root.sh <directory with
+nvidia/nvidia.ko, nvidia-modeset/nvidia-modeset.ko and nvidia-drm/nvidia-drm.ko>
+<full commit hash>`. It copies the modules into `/var/db/drm-golden-testboot/mods`
+and writes `/var/db/drm-golden-testboot/digests` (owner root, mode 0644: a
+`SHA256 (<module>/<module>.ko) = <hex>` line per module and `COMMIT = <hash>`);
+run it again after a rebuild. Before any `kldload` the kit refuses unless the
+list, its directory, the staging directory and each module are owned by root,
+free of symlinks and not group or other writable, each module's SHA-256 is the
+listed one, and the commit it will build (the `_commit` it is armed with) is the
+listed one. Arm the kit with the same hash:
+`testbootctl arm --src <FreeBSD source tree> --be <name> --kernel <kernel directory>
+--kernconf <kernel configuration> --rc-script
+tests/drm-golden-testboot/drm_golden_testboot --sysrc drm_golden_testboot_enable=YES
+--sysrc drm_golden_testboot_commit=<full commit hash>`, where `--kernel` is the
+directory name under /boot of the running kernel (`sysctl -n kern.bootfile` prints
+`/boot/<kernel directory>/kernel`) and `--kernconf` is its configuration
+(`uname -i`).
+Root writes only into the run directory it creates
 in `_logroot` (default `/var/log/drm-golden-testboot`: an absolute path without
 a symlink, a directory only root can write to), the log is `kit.log` in that
 run directory, and it builds `drm-golden` and the seat tool there from the
