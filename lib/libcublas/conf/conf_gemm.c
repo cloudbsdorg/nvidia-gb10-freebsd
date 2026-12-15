@@ -223,9 +223,10 @@ run_case(conf_ctx *ctx, const gemm_case *gc, uint32_t seed)
 /* The case of the sequence number, over one size, operation pair, type
  * combination and batch size. */
 static void
-case_fill(gemm_case *gc, const int *d, int op, const tycombo *tc, int seq)
+case_fill(gemm_case *gc, const int *d, int op, const tycombo *tc, int seq,
+    int pair_index)
 {
-	const double *pair = ab[seq % NAB];
+	const double *pair = ab[pair_index];
 
 	gc->ta = op & 1 ? CUBLAS_OP_T : CUBLAS_OP_N;
 	gc->tb = op & 2 ? CUBLAS_OP_T : CUBLAS_OP_N;
@@ -250,21 +251,23 @@ conf_run_gemm_positive(conf_ctx *ctx, int entry)
 	int ncombos = sgemm ? 1 : (int)(sizeof(combos_ex) / sizeof(combos_ex[0]));
 	int nb = conf_entry_is_batched(entry) ? NBATCH_SIZES : 1;
 	int total = NDIMS + (ctx->large ? NDIMS_LARGE : 0);
-	int di, op, ci, bc, seq = 0;
+	int di, op, ci, bc, pi, seq = 0;
 
 	for (di = 0; di < total; di++)
 		for (op = 0; op < NOPS; op++)
 			for (ci = 0; ci < ncombos; ci++)
-				for (bc = 0; bc < nb; bc++, seq++) {
-					gemm_case gc;
+				for (bc = 0; bc < nb; bc++)
+					for (pi = 0; pi < NAB; pi++, seq++) {
+						gemm_case gc;
 
-					memset(&gc, 0, sizeof(gc));
-					gc.entry = entry;
-					gc.batch = batch_sizes[bc];
-					case_fill(&gc, di < NDIMS ? dims[di] :
-					    dims_large[di - NDIMS], op,
-					    &combos[ci], seq + ci);
-					run_case(ctx, &gc, SEED_BASE +
-					    (uint32_t)seq * SEED_STEP);
-				}
+						memset(&gc, 0, sizeof(gc));
+						gc.entry = entry;
+						gc.batch = batch_sizes[bc];
+						case_fill(&gc, di < NDIMS ?
+						    dims[di] : dims_large[di -
+						    NDIMS], op, &combos[ci],
+						    seq, pi);
+						run_case(ctx, &gc, SEED_BASE +
+						    (uint32_t)seq * SEED_STEP);
+					}
 }

@@ -141,11 +141,14 @@ import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 bad = [e["name"] for e in doc["entries"] if e["failed"] > 0]
-assert sys.argv[2] in bad, (sys.argv[2], bad)
+want = sys.argv[2].split(",")
+assert all(w in bad for w in want), (want, bad)
 PY
 	expect_rc "fault $1 fails $2" "$?" 0
 }
-mutant 1 cublasSgemm_v2 "beta ignored"
+# The faults of the arithmetic must fail every GEMM form, not one.
+ALL_GEMM=cublasSgemm_v2,cublasSgemmBatched,cublasSgemmStridedBatched,cublasGemmEx,cublasGemmBatchedEx,cublasGemmStridedBatchedEx
+mutant 1 $ALL_GEMM "beta ignored"
 mutant 2 cublasSgemm_v2 "op A swapped"
 mutant 3 cublasGemmEx "ldb read as ldc"
 mutant 4 cublasSgemmStridedBatched "a padding row of C is written"
@@ -156,9 +159,9 @@ mutant 8 cublasSgemmStridedBatched "second matrix of a batch not offset"
 mutant 9 cublasGetStatusString "status text changed"
 mutant 10 cublasStrsmBatched "refused entry point answers success"
 mutant 11 cublasDestroy_v2 "destroy of a null handle succeeds"
-mutant 12 cublasSgemm_v2 "alpha ignored"
+mutant 12 $ALL_GEMM "alpha ignored"
 mutant 13 cublasGemmBatchedEx "output rounded to half twice"
-mutant 14 cublasSgemm_v2 "leading dimensions not checked"
+mutant 14 $ALL_GEMM "leading dimensions not checked"
 mutant 15 cublasGetVersion_v2 "version number wrong"
 
 # A library that lacks an entry point.
@@ -185,6 +188,8 @@ cc $CFLAGS -I"$W/gen" -I"$A" -DcublasLtCreate=fake_renamed_ltcreate -shared -fPI
 expect_rc "the fake library without cublasLtCreate builds" "$?" 0
 "$CONF" --lib "$W/fake/libcublas-noltcreate.so" --entry cublasStrsmBatched >"$W/noltcreate.out" 2>&1
 expect_rc "a refused entry point whose objects are missing fails, it does not crash" "$?" 1
+grep -q 'does not export cublasLtCreate' "$W/noltcreate.out"
+expect_rc "the failure names the export that is missing" "$?" 0
 "$CONF" --lib "$W/fake/libcublas-noltcreate.so" --entry cublasLtMatmulDescCreate >/dev/null 2>&1
 expect_rc "a group with a missing member fails under --entry" "$?" 1
 "$CONF" --lib "$FAKE" --entry cublasCreate_v2 --json >"$W/entry-one.json" 2>&1
@@ -203,8 +208,33 @@ FAKE_MUTANT=16 "$CONF" --lib "$FAKE" >/dev/null 2>&1
 expect_rc "a library of another minor and patch of the same major passes" "$?" 0
 FAKE_MUTANT=17 "$CONF" --lib "$FAKE" >/dev/null 2>&1
 expect_rc "a library that accumulates a 16F compute in half precision passes" "$?" 0
+mutant 18 cublasGemmEx,cublasGemmBatchedEx,cublasGemmStridedBatchedEx "the product skipped for a 16F compute type only"
+# The conversions of gemm_math.h against the compiler's own: all patterns, a
+# sweep of the floats and every tie.
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -o "$W/bin/convert_test" "$T/convert_test.c" -lm \
+    >"$W/build-convert.log" 2>&1
+expect_rc "the conversion test builds" "$?" 0
+"$W/bin/convert_test" >"$W/convert.out" 2>&1
+expect_rc "the half and bfloat16 conversions equal the compiler's, every pattern and every tie" "$?" 0
+tail -1 "$W/convert.out"
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$L/include" -I"$SDKINC" \
+    -o "$W/bin/plan_test" "$T/plan_test.c" >"$W/build-plan.log" 2>&1
+expect_rc "the batch plan test builds" "$?" 0
+"$W/bin/plan_test" >"$W/plan.out" 2>&1
+expect_rc "the device runs tile every batch size around the limit" "$?" 0
 
 # ---- usage errors ----------------------------------------------------------
+"$CONF" --help >"$W/help.out" 2>&1
+expect_rc "--help exits 0" "$?" 0
+for _o in --lib --memory --large --entry --json --jsonl --list --version; do
+	grep -q -- "^  $_o " "$W/help.out" || missing_opt="$missing_opt $_o"
+done
+[ -z "${missing_opt:-}" ] && grep -q '^exit: 0 every case passed' "$W/help.out"
+expect_rc "--help names every option and the exit codes${missing_opt:+ (missing:$missing_opt)}" "$?" 0
+"$CONF" --lib libcublas.so.13 >/dev/null 2>"$W/rel.err"
+expect_rc "a library name without a slash that the linker does not find is a usage error" "$?" 2
+grep -q 'give a path such as ./libcublas.so.13' "$W/rel.err"
+expect_rc "the error says to give a path or set LD_LIBRARY_PATH" "$?" 0
 "$CONF" --bogus >/dev/null 2>"$W/bogus.err"
 expect_rc "an unknown option is a usage error" "$?" 2
 grep -q -- '--bogus' "$W/bogus.err"
@@ -237,11 +267,12 @@ mkdir -p "$O/lt" "$O/blas"
 (cd "$L/lt" && MAKEOBJDIR="$O/lt" SDKINC="$SDKINC" make) >"$W/build-lt.log" 2>&1
 rc=$?
 expect_rc "libcublasLt builds with BSD make and -Werror" "$rc" 0
-[ "$rc" -eq 0 ] && (cd "$L" && MAKEOBJDIR="$O/blas" LT_OBJ="$O/lt" SDKINC="$SDKINC" make) \
+[ "$rc" -eq 0 ] || { sed -n '1,40p' "$W/build-lt.log"; exit 98; }
+(cd "$L" && MAKEOBJDIR="$O/blas" LT_OBJ="$O/lt" SDKINC="$SDKINC" make) \
     >"$W/build-blas.log" 2>&1
 rc=$?
 expect_rc "libcublas builds with BSD make and -Werror" "$rc" 0
-[ "$rc" -eq 0 ] || { sed -n '1,40p' "$W/build-lt.log" "$W/build-blas.log"; exit 98; }
+[ "$rc" -eq 0 ] || { sed -n '1,40p' "$W/build-blas.log"; exit 98; }
 LIB=$O/blas/libcublas.so.13
 LIBLT=$O/lt/libcublasLt.so.13
 LD_LIBRARY_PATH=$O/blas:$O/lt
@@ -308,11 +339,41 @@ PY
 expect_rc "the create cases ran and none failed" "$?" 0
 CUBLAS_NATIVE_BACKEND=nosuch "$CONF" --lib "$LIB" --entry cublasCreate_v2 >"$W/nobackend.out" 2>&1
 expect_rc "a backend the library does not have makes cublasCreate fail" "$?" 1
-# A GEMM that cannot run answers NOT_SUPPORTED, never a wrong result.
+grep -q 'CUBLAS_NATIVE_BACKEND="nosuch" is not a backend; use "device" or "host"' "$W/nobackend.out"
+expect_rc "the library says on standard error which variable and which values" "$?" 0
+# The host backend: every GEMM form on the library itself, every case.
+CUBLAS_NATIVE_BACKEND=host "$CONF" --lib "$LIB" --json >"$W/host.json" 2>&1
+expect_rc "cublas-conf passes libcublas on the host backend" "$?" 0
+python3 -I - "$W/host.json" <<'PY'
+import json
+import sys
+
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+assert doc["ok"] is True, doc["failed"]
+by = {e["name"]: e["cases"] for e in doc["entries"]}
+# The cases of each GEMM form: the positive axes (sizes, operation pairs,
+# alpha and beta pairs, type combinations, batch sizes) and the negative rows
+# that apply to the form.  A changed axis or row changes a number here.
+SIZES, OPS, PAIRS, EX_COMBOS, BATCH_SIZES = 12, 4, 4, 6, 2
+plain = SIZES * OPS * PAIRS
+want = {"cublasSgemm_v2": plain + 18,
+        "cublasSgemmBatched": plain * BATCH_SIZES + 20,
+        "cublasSgemmStridedBatched": plain * BATCH_SIZES + 20,
+        "cublasGemmEx": plain * EX_COMBOS + 26,
+        "cublasGemmBatchedEx": plain * EX_COMBOS * BATCH_SIZES + 28,
+        "cublasGemmStridedBatchedEx": plain * EX_COMBOS * BATCH_SIZES + 28}
+for name, cases in want.items():
+    assert by[name] == cases, (name, by[name], cases)
+PY
+expect_rc "every GEMM form ran its positive and negative cases, none dropped" "$?" 0
+# A library built without the SDK has no kernels: a device GEMM answers
+# NOT_SUPPORTED and says why on standard error, never a wrong result.
 "$CONF" --lib "$LIB" --entry cublasSgemm_v2 >"$W/sgemm-early.out" 2>&1
-expect_rc "cublasSgemm_v2 is not yet implemented and cublas-conf says so" "$?" 1
+expect_rc "a library built without the SDK refuses a device GEMM" "$?" 1
 grep -q 'NOT_SUPPORTED (15)' "$W/sgemm-early.out"
 expect_rc "the failure is the status NOT_SUPPORTED (15)" "$?" 0
+grep -q 'built without device kernels; rebuild with CUDA_NATIVE_SDK=<dir> or set CUBLAS_NATIVE_BACKEND=host' "$W/sgemm-early.out"
+expect_rc "the library says on standard error that it has no kernels and what to do" "$?" 0
 for _e in cublasLtCreate cublasLtDestroy cublasLtMatmulDescCreate \
     cublasLtMatmulDescDestroy cublasLtMatmulDescSetAttribute \
     cublasLtMatrixLayoutCreate cublasLtMatrixLayoutDestroy \
@@ -322,6 +383,71 @@ for _e in cublasLtCreate cublasLtDestroy cublasLtMatmulDescCreate \
 	"$CONF" --lib "$LIB" --entry "$_e" >"$W/lib-$_e.out" 2>&1
 	expect_rc "cublas-conf passes $_e on the libraries" "$?" 0
 done
+
+# ---- the device backend ------------------------------------------------------
+# The kernels are CUDA C++ built by the native toolchain, so this needs the
+# SDK tree: mksdk.sh builds it and clang compiles the device code.  The PTX
+# compiler helper is the golden one of the other suites (the fake provider
+# runs no device code), so the section checks what the toolchain makes of the
+# source, that the library links the runtime, and that a GEMM reaches the
+# provider.  The arithmetic is checked on the host backend, which runs the
+# same gemm_math.h.
+LLVM=${LLVM:-/usr/local/llvm23}
+if [ -x "$LLVM/bin/clang" ]; then
+	sh "$SRC/lib/cuda-native/mklibs.sh" "$W/cnlibs" >"$W/mklibs.log" 2>&1
+	expect_rc "mklibs.sh builds the libraries the SDK carries" "$?" 0
+	CUDA_NATIVE_LIBDIR=$W/cnlibs sh "$SRC/lib/cuda-native/mksdk.sh" "$W/sdk" >"$W/mksdk.log" 2>&1
+	expect_rc "mksdk.sh builds the SDK" "$?" 0
+	"$LLVM/bin/clang++" -x cuda --cuda-path="$W/sdk" --cuda-gpu-arch=sm_120 \
+	    --cuda-device-only -S -O2 -Wno-unknown-cuda-version -Wall -Wextra -Werror \
+	    -I"$L" -I"$A" -I"$L/include" -o "$W/device.ptx" "$L/device/cublas_device.cu" \
+	    >"$W/device-ptx.log" 2>&1
+	expect_rc "the kernels compile to PTX for sm_120 with -Werror" "$?" 0
+	grep -q '^\.visible \.entry .*gemm_strided_kernel' "$W/device.ptx" &&
+	    grep -q '^\.visible \.entry .*gemm_pointer_kernel' "$W/device.ptx"
+	expect_rc "the PTX has the two kernels as entries" "$?" 0
+	grep -Eq '^[[:space:]]*\.extern' "$W/device.ptx"
+	[ $? -eq 1 ]
+	expect_rc "the PTX has no external function: nothing outside the SDK is called" "$?" 0
+	mkdir -p "$W/fxptx"
+	cat >"$W/fxptx/nvptx-compile" <<'FXEOF'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+FXEOF
+	chmod 755 "$W/fxptx/nvptx-compile"
+	GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
+	CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
+	export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
+	mkdir -p "$O/dev"
+	(cd "$L" && MAKEOBJDIR="$O/dev" LT_OBJ="$O/lt" SDKINC="$SDKINC" CUDA_NATIVE_SDK="$W/sdk" make) \
+	    >"$W/build-dev.log" 2>&1
+	rc=$?
+	expect_rc "libcublas builds with the device backend" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-dev.log"
+	if [ "$rc" -eq 0 ]; then
+		DEVLIB=$O/dev/libcublas.so.13
+		readelf -d "$DEVLIB" 2>/dev/null | grep -q 'NEEDED.*libcudart.so.13'
+		expect_rc "the device library needs the runtime" "$?" 0
+		readelf -d "$DEVLIB" 2>/dev/null | grep -Eqi 'linux|nvidia'
+		[ $? -ne 0 ]
+		expect_rc "the device library has no Linux or NVIDIA binary dependency" "$?" 0
+		# On the fake provider a launch is accepted and runs nothing: the
+		# checker must see an output that was never computed, as a failure of
+		# the result, not of the status and not a crash.
+		LD_LIBRARY_PATH=$O/dev:$O/lt:$W/sdk/lib64 CUDA_NATIVE_BACKEND=fake \
+		    "$CONF" --lib "$DEVLIB" --memory device --entry cublasSgemm_v2 \
+		    >"$W/dev-sgemm.out" 2>&1
+		expect_rc "cublas-conf fails a device that computes nothing" "$?" 1
+		grep -q 'got ' "$W/dev-sgemm.out" && ! grep -q 'NOT_SUPPORTED' "$W/dev-sgemm.out"
+		expect_rc "the failure is a wrong result: the launch was accepted" "$?" 0
+	fi
+else
+	printf 'skip the device backend: no clang in %s/bin\n' "$LLVM"
+fi
 
 # ---- the manual -------------------------------------------------------------
 for _man in "$L/conf/cublas-conf.1" "$L/man/libcublas.3"; do

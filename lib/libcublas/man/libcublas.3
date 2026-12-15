@@ -22,6 +22,18 @@ cuBLAS Library (libcublas, -lcublas; libcublasLt, -lcublasLt)
 .Fn cublasSetWorkspace "cublasHandle_t handle" "void *workspace" "size_t size"
 .Ft cublasStatus_t
 .Fn cublasGetVersion "cublasHandle_t handle" "int *version"
+.Ft cublasStatus_t
+.Fn cublasSgemm "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const float *alpha" "const float *A" "int lda" "const float *B" "int ldb" "const float *beta" "float *C" "int ldc"
+.Ft cublasStatus_t
+.Fn cublasSgemmBatched "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const float *alpha" "const float *const *Aarray" "int lda" "const float *const *Barray" "int ldb" "const float *beta" "float *const *Carray" "int ldc" "int batchCount"
+.Ft cublasStatus_t
+.Fn cublasSgemmStridedBatched "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const float *alpha" "const float *A" "int lda" "long long strideA" "const float *B" "int ldb" "long long strideB" "const float *beta" "float *C" "int ldc" "long long strideC" "int batchCount"
+.Ft cublasStatus_t
+.Fn cublasGemmEx "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const void *alpha" "const void *A" "cudaDataType Atype" "int lda" "const void *B" "cudaDataType Btype" "int ldb" "const void *beta" "void *C" "cudaDataType Ctype" "int ldc" "cublasComputeType_t computeType" "cublasGemmAlgo_t algo"
+.Ft cublasStatus_t
+.Fn cublasGemmBatchedEx "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const void *alpha" "const void *const *Aarray" "cudaDataType Atype" "int lda" "const void *const *Barray" "cudaDataType Btype" "int ldb" "const void *beta" "void *const *Carray" "cudaDataType Ctype" "int ldc" "int batchCount" "cublasComputeType_t computeType" "cublasGemmAlgo_t algo"
+.Ft cublasStatus_t
+.Fn cublasGemmStridedBatchedEx "cublasHandle_t handle" "cublasOperation_t transa" "cublasOperation_t transb" "int m" "int n" "int k" "const void *alpha" "const void *A" "cudaDataType Atype" "int lda" "long long strideA" "const void *B" "cudaDataType Btype" "int ldb" "long long strideB" "const void *beta" "void *C" "cudaDataType Ctype" "int ldc" "long long strideC" "int batchCount" "cublasComputeType_t computeType" "cublasGemmAlgo_t algo"
 .Ft const char *
 .Fn cublasGetStatusString "cublasStatus_t status"
 .Ft void
@@ -65,6 +77,28 @@ flag on top); anything else is
 keeps the pointer and size; a null pointer with a size is
 .Dv CUBLAS_STATUS_INVALID_VALUE .
 .Pp
+The GEMM forms compute C = alpha op(A) op(B) + beta C on matrices stored by
+columns.
+The extended forms take the types of A, B and C and the compute type:
+F32, F16 and BF16 inputs with the output in the same type or in F32 and a
+32F compute type, and F16 in and out with a 16F compute type; anything else
+is
+.Dv CUBLAS_STATUS_NOT_SUPPORTED .
+Every form accumulates in a float, in the order of k, and rounds once to
+the type of C; with a 16F compute type alpha and beta are halves.
+All the algorithms of the reference run the same code.
+When alpha is zero A and B are not read, and when beta is zero C is not read
+(a NaN in it does not reach the result), as BLAS has it.
+An empty product (m, n or the batch count zero) is success and writes
+nothing; k zero scales C by beta.
+A request is checked in this order: the handle
+.Pq Dv CUBLAS_STATUS_NOT_INITIALIZED ,
+the types and the algorithm, null alpha or beta, negative sizes, an operation
+other than N, T or C, a leading dimension below the rows of its matrix, then
+null matrices; each is
+.Dv CUBLAS_STATUS_INVALID_VALUE
+unless said above, and a failed request writes nothing.
+.Pp
 The release is
 .Dv CUBLAS_VER_MAJOR ,
 .Dv CUBLAS_VER_MINOR
@@ -85,11 +119,18 @@ and writes nothing.
 .It Ev CUBLAS_NATIVE_BACKEND
 The backend a GEMM runs on:
 .Cm device
-(the default) runs the kernels on the GPU through the runtime.
+(the default) runs the kernels on the GPU through the runtime (a library
+built without the SDK tree has no kernels and answers
+.Dv CUBLAS_STATUS_NOT_SUPPORTED ) ,
+and
+.Cm host
+runs the same arithmetic on host memory, for the machines and the tests that
+have no device (the matrices are then host pointers).
 Any other value makes
 .Fn cublasCreate
 answer
-.Dv CUBLAS_STATUS_NOT_INITIALIZED .
+.Dv CUBLAS_STATUS_NOT_INITIALIZED
+and print one line on standard error that names the variable and the values.
 .El
 .Sh SEE ALSO
 .Xr cublas-conf 1

@@ -111,7 +111,7 @@ run_desc(conf_ctx *ctx)
 static void
 run_layout(conf_ctx *ctx)
 {
-	cublasLtMatrixLayout_t l = NULL;
+	cublasLtMatrixLayout_t l = NULL, row_major = NULL;
 	int32_t count = 3;
 	int64_t stride = 20;
 	const set_case sets[] = {
@@ -132,9 +132,15 @@ run_layout(conf_ctx *ctx)
 	conf_expect(ctx, E_LT_LAYOUT_CREATE, create(NULL, CUDA_R_32F,
 	    LAYOUT_ROWS, LAYOUT_COLS, LAYOUT_ROWS),
 	    CUBLAS_STATUS_INVALID_VALUE, "null result");
-	conf_expect(ctx, E_LT_LAYOUT_CREATE, create(&l, CUDA_R_8F_E4M3,
-	    LAYOUT_ROWS, LAYOUT_COLS, LAYOUT_ROWS - 1),
-	    CUBLAS_STATUS_INVALID_VALUE, "a leading dimension below the rows");
+	conf_expect(ctx, E_LT_LAYOUT_CREATE, create(&row_major, CUDA_R_32F,
+	    LAYOUT_ROWS, LAYOUT_COLS, -1), CUBLAS_STATUS_INVALID_VALUE,
+	    "a negative leading dimension");
+	conf_expect(ctx, E_LT_LAYOUT_CREATE, create(&row_major,
+	    CUDA_R_8F_E4M3, LAYOUT_COLS, LAYOUT_ROWS, LAYOUT_ROWS),
+	    CUBLAS_STATUS_SUCCESS, "a layout whose ld is below its rows (row-major)");
+	conf_expect(ctx, E_LT_LAYOUT_DESTROY, FN(E_LT_LAYOUT_DESTROY,
+	    layout_destroy_fn)(row_major), CUBLAS_STATUS_SUCCESS,
+	    "destroy the row-major layout");
 	conf_expect(ctx, E_LT_LAYOUT_CREATE, create(&l, CUDA_R_8F_E4M3,
 	    LAYOUT_ROWS, LAYOUT_COLS, LAYOUT_ROWS), CUBLAS_STATUS_SUCCESS,
 	    "create");

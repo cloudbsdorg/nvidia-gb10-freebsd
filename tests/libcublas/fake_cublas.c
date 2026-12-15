@@ -24,7 +24,7 @@ enum mutant {
 	M_ACCEPT_NEG, M_ACCEPT_TYPE, M_READ_C_AT_BETA0, M_BATCH_STRIDE,
 	M_STATUS_TEXT, M_REFUSED_OK, M_DESTROY_NULL_OK, M_IGNORE_ALPHA,
 	M_ROUND_TWICE, M_LD_NOT_CHECKED, M_VERSION, M_VERSION_MINOR,
-	M_HALF_ACC
+	M_HALF_ACC, M_SKIP_16F
 };
 
 static int
@@ -95,39 +95,49 @@ scalar(const void *p, int compute)
 	    (double)*(const float *)p);
 }
 
+/* The element (i, j) of the product, the faults applied. */
+static double
+element(const struct cb_gemm *g, const void *A, const void *B, int i, int j)
+{
+	int mu = mutant(), p;
+	int ta = mu == M_SWAP_A ? (g->ta == CUBLAS_OP_N ? CUBLAS_OP_T :
+	    CUBLAS_OP_N) : g->ta;
+	int ldb = mu == M_LDB_AS_LDC ? g->ldc : g->ldb;
+	double acc = 0;
+
+	for (p = 0; p < g->k; p++) {
+		double x = load(g->at, A, ta == CUBLAS_OP_N ?
+		    i + (long long)p * g->lda : p + (long long)i * g->lda);
+		double y = load(g->bt, B, g->tb == CUBLAS_OP_N ?
+		    p + (long long)j * ldb : j + (long long)p * ldb);
+
+		acc += x * y;
+		if (mu == M_HALF_ACC && g->compute == CUBLAS_COMPUTE_16F)
+			acc = (double)(_Float16)(float)acc;
+	}
+	if (mu == M_SKIP_16F && g->compute == CUBLAS_COMPUTE_16F)
+		acc = 0;
+	return (acc);
+}
+
 /* One matrix product; the pointers are those of one batch member. */
 static void
 product(const struct cb_gemm *g, const void *A, const void *B, void *C)
 {
-	int i, j, p, mu = mutant();
-	int ta = mu == M_SWAP_A ? (g->ta == CUBLAS_OP_N ? CUBLAS_OP_T :
-	    CUBLAS_OP_N) : g->ta;
-	int ldb = mu == M_LDB_AS_LDC ? g->ldc : g->ldb;
+	int i, j, mu = mutant();
 	double alpha = scalar(g->alpha, g->compute);
 	double beta = scalar(g->beta, g->compute);
 
 	for (j = 0; j < g->n; j++)
 		for (i = 0; i < g->m; i++) {
-			double acc = 0, old = 0, v;
+			double old = 0, v;
 
-			for (p = 0; p < g->k; p++) {
-				double x = load(g->at, A, ta == CUBLAS_OP_N ?
-				    i + (long long)p * g->lda :
-				    p + (long long)i * g->lda);
-				double y = load(g->bt, B, g->tb == CUBLAS_OP_N ?
-				    p + (long long)j * ldb :
-				    j + (long long)p * ldb);
-
-				acc += x * y;
-				if (mu == M_HALF_ACC && g->compute == CUBLAS_COMPUTE_16F)
-					acc = (double)(_Float16)(float)acc;
-			}
 			if (beta != 0 || mu == M_READ_C_AT_BETA0)
 				old = load(g->ct, C, i + (long long)j * g->ldc);
 			if (mu == M_IGNORE_BETA)
 				old = 0;
-			v = (mu == M_IGNORE_ALPHA ? 1.0 : alpha) * acc +
-			    beta * old;
+			v = (mu == M_IGNORE_ALPHA ? 1.0 : alpha) *
+			    element(g, A, B, i, j) + beta * old;
 			if (mu == M_ROUND_TWICE)
 				v = (double)(_Float16)(float)v;
 			store(g->ct, C, i + (long long)j * g->ldc, v);

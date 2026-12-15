@@ -13,8 +13,8 @@
 #   the flag w it packs its arguments and calls cb_impl_<name>; with the flag
 #   g it fills a struct cb_gemm and calls cb_gemm_run.  The compiler checks
 #   the signature against the public header the file includes.
-# calls: conf_call_<name>(fn, call) for the entry points with the flag c,
-#   calling fn with the arguments of a conf_call chosen by parameter name.
+# calls: call_<name>(fn, c) for the entry points with the flag c, calling
+#   fn with the arguments of a conf_call chosen by parameter name.
 BEGIN {
 	FS = "|"
 	field["handle"] = "h"; field["transa"] = "ta"; field["transb"] = "tb"

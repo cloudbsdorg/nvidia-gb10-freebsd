@@ -1,0 +1,194 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * The validation of a GEMM request: the types and the algorithm of the
+ * extended forms, the scale factors, the sizes, the operations and the
+ * leading dimensions, and the pointers.  Every form is checked the same way,
+ * in this order: handle, types and algorithm, scale factors, shape,
+ * pointers.  A request that fails a check is answered with the status the
+ * reference gives it and touches nothing.
+ */
+#include <stddef.h>
+
+#include "cublas_backend.h"
+#include "cublas_check.h"
+#include "cublas_internal.h"
+#include "gemm_math.h"
+
+/* The compute types by the accumulation they ask for. */
+enum compute_class { COMPUTE_NONE, COMPUTE_32, COMPUTE_16 };
+
+static int
+compute_class_of(int compute)
+{
+	switch (compute) {
+	case CUBLAS_COMPUTE_32F:
+	case CUBLAS_COMPUTE_32F_PEDANTIC:
+	case CUBLAS_COMPUTE_32F_FAST_16F:
+	case CUBLAS_COMPUTE_32F_FAST_16BF:
+	case CUBLAS_COMPUTE_32F_FAST_TF32:
+		return (COMPUTE_32);
+	case CUBLAS_COMPUTE_16F:
+	case CUBLAS_COMPUTE_16F_PEDANTIC:
+		return (COMPUTE_16);
+	default:
+		return (COMPUTE_NONE);
+	}
+}
+
+/* The element type of a data type, or -1 for one the library has no GEMM
+ * for. */
+static int
+dtype_of(int type)
+{
+	switch (type) {
+	case CUDA_R_32F:
+		return (CB_F32);
+	case CUDA_R_16F:
+		return (CB_F16);
+	case CUDA_R_16BF:
+		return (CB_BF16);
+	default:
+		return (-1);
+	}
+}
+
+/* The type combinations of the reference that the library runs: the types
+ * of A (and B) and of C with the accumulation they go with. */
+typedef struct combo {
+	int in, out, compute;
+} combo;
+static const combo combos[] = {
+	{ CB_F32, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_32 },
+	{ CB_F16, CB_F32, COMPUTE_32 }, { CB_BF16, CB_BF16, COMPUTE_32 },
+	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 }
+};
+#define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
+
+static int
+combo_known(int in, int out, int cls)
+{
+	int i;
+
+	for (i = 0; i < NCOMBOS; i++)
+		if (combos[i].in == in && combos[i].out == out &&
+		    combos[i].compute == cls)
+			return (1);
+	return (0);
+}
+
+/* The algorithms of the reference: the default, the numbered ones and the
+ * tensor-op ones; the library runs one algorithm for all of them. */
+static int
+algo_valid(int algo)
+{
+	return (algo == CUBLAS_GEMM_DEFAULT ||
+	    (algo >= CUBLAS_GEMM_ALGO0 && algo <= CUBLAS_GEMM_ALGO23) ||
+	    algo == CUBLAS_GEMM_DEFAULT_TENSOR_OP ||
+	    (algo >= CUBLAS_GEMM_ALGO0_TENSOR_OP &&
+	    algo <= CUBLAS_GEMM_ALGO15_TENSOR_OP));
+}
+
+/* The types of the job; the plain forms are single precision. */
+static cublasStatus_t
+check_types(const struct cb_gemm *g, struct cb_job *job, int *cls)
+{
+	*cls = COMPUTE_32;
+	job->adt = job->bdt = job->cdt = CB_F32;
+	if (!g->ex)
+		return (CUBLAS_STATUS_SUCCESS);
+	*cls = compute_class_of(g->compute);
+	if (*cls == COMPUTE_NONE)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	if (!algo_valid(g->algo))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	job->adt = dtype_of(g->at);
+	job->bdt = dtype_of(g->bt);
+	job->cdt = dtype_of(g->ct);
+	if (job->adt < 0 || job->bdt < 0 || job->cdt < 0 ||
+	    job->adt != job->bdt || !combo_known(job->adt, job->cdt, *cls))
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+/* The scale factors, widened to float: a 16F compute type gives them as
+ * halves. */
+static cublasStatus_t
+read_scales(const struct cb_gemm *g, struct cb_job *job, int cls)
+{
+	if (g->alpha == NULL || g->beta == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (cls == COMPUTE_16) {
+		job->alpha = cb_half_to_float(*(const uint16_t *)g->alpha);
+		job->beta = cb_half_to_float(*(const uint16_t *)g->beta);
+	} else {
+		job->alpha = *(const float *)g->alpha;
+		job->beta = *(const float *)g->beta;
+	}
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+static int
+op_valid(int op)
+{
+	return (op == CUBLAS_OP_N || op == CUBLAS_OP_T || op == CUBLAS_OP_C);
+}
+
+static int
+max1(int v)
+{
+	return (v > 1 ? v : 1);
+}
+
+/* The sizes, the operations and the leading dimensions: op(A) is m by k and
+ * is stored by columns, so a leading dimension holds its rows. */
+static cublasStatus_t
+check_shape(const struct cb_gemm *g)
+{
+	int rows_a = g->ta == CUBLAS_OP_N ? g->m : g->k;
+	int rows_b = g->tb == CUBLAS_OP_N ? g->k : g->n;
+
+	if (g->m < 0 || g->n < 0 || g->k < 0 || g->batch < 0)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (!op_valid(g->ta) || !op_valid(g->tb))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (g->lda < max1(rows_a) || g->ldb < max1(rows_b) ||
+	    g->ldc < max1(g->m))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+/* The pointers a request names, for a request that does work. */
+static cublasStatus_t
+check_pointers(const struct cb_gemm *g)
+{
+	if (g->form == CB_FORM_POINTERS)
+		return (g->Aarr != NULL && g->Barr != NULL && g->Carr != NULL ?
+		    CUBLAS_STATUS_SUCCESS : CUBLAS_STATUS_INVALID_VALUE);
+	if (g->C == NULL || (g->k > 0 && (g->A == NULL || g->B == NULL)))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
+{
+	cublasStatus_t st;
+	int cls;
+
+	if (!cb_handle_valid(g->h))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	job->g = g;
+	job->stream = g->h->stream;
+	job->empty = 0;
+	st = check_types(g, job, &cls);
+	if (st == CUBLAS_STATUS_SUCCESS)
+		st = read_scales(g, job, cls);
+	if (st == CUBLAS_STATUS_SUCCESS)
+		st = check_shape(g);
+	if (st != CUBLAS_STATUS_SUCCESS)
+		return (st);
+	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
+	return (job->empty ? CUBLAS_STATUS_SUCCESS : check_pointers(g));
+}

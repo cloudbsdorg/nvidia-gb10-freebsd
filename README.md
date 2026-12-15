@@ -1743,8 +1743,13 @@ calls, as our own library (`libcublas(3)`). The headers (`cublas_v2.h`, `cublasL
 points are the handle and stream calls (`cublasCreate`, `cublasDestroy`, `cublasSetStream`,
 `cublasSetMathMode`, `cublasSetWorkspace`, `cublasGetVersion`, `cublasGetStatusString`), the GEMM forms
 (`cublasSgemm`, `cublasSgemmBatched`, `cublasSgemmStridedBatched`, `cublasGemmEx`, `cublasGemmBatchedEx`,
-`cublasGemmStridedBatchedEx`) and the cuBLASLt handle, descriptors, layouts and preference. The GEMM forms
-are exported and answer `CUBLAS_STATUS_NOT_SUPPORTED` until their backend lands.
+`cublasGemmStridedBatchedEx`) and the cuBLASLt handle, descriptors, layouts and preference. Every GEMM form is
+validated the same way and runs on a backend: `CUBLAS_NATIVE_BACKEND=host` runs the arithmetic on host
+memory (what the suite uses where there is no device). The device backend is CUDA C++ built by the
+native toolchain (`device/cublas_device.cu`: one thread per element of C, plain global loads, a float
+accumulation, the arithmetic of `gemm_math.h`, no `cp.async` and no `mma` yet): build with
+`make CUDA_NATIVE_SDK=<the tree mksdk.sh built>`; a library built without it answers
+`CUBLAS_STATUS_NOT_SUPPORTED` for a device GEMM, never a wrong result.
 `cublasStrsmBatched`, the cuBLASLt heuristic search and `cublasLtMatmul` are declared and refused: they answer
 `CUBLAS_STATUS_NOT_SUPPORTED` and write nothing, and the search returns no algorithm, so ggml falls back to
 its plain GEMM. An entry point that cannot run never answers success with a wrong result. The reference
@@ -1752,7 +1757,7 @@ signatures of the GEMM forms have up to 23 parameters, so `lib/libcublas/api/cub
 and `genapi.awk` writes the exported wrappers at build time.
 
 `cublas-conf` (`lib/libcublas/conf/`, `cublas-conf(1)`) loads a cuBLAS library by name and runs every entry
-point against fixed vectors and a CPU reference: sizes from 1 to 1024, the four operation pairs, the type
+point against fixed vectors and a CPU reference: sizes up to 257 (1024 with `--large`), the four operation pairs, the type
 combinations ggml uses (F32, F16, BF16, F16 with F32 accumulate), padding rows and strided gaps checked
 untouched, an output with `beta` zero never read, and a negative case per error path. `--json` and `--jsonl`
 follow `schema/cublas-conf-1.schema.json`; every version is a string and three integers. It exits 1 when a

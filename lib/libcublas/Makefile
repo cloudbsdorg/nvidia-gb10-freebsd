@@ -10,7 +10,8 @@ SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 API=		${.CURDIR}/api
 SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
-		cublas_backend.c cublas_refuse.c cublas_api_gen.c
+		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
+		cublas_api_gen.c
 INCSDIR=	${INCLUDEDIR}
 INCS=		${.CURDIR}/include/cublas_v2.h ${.CURDIR}/include/cublasLt.h \
 		${.CURDIR}/include/library_types.h
@@ -23,6 +24,33 @@ WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
+
+# The device backend: its kernels are CUDA C++ built by the native toolchain,
+# so it needs the cuda-native SDK tree (CUDA_NATIVE_SDK, the directory
+# mksdk.sh built).  Without it the library builds with no device kernels and
+# a GEMM on the device backend answers CUBLAS_STATUS_NOT_SUPPORTED.
+CUDA_NATIVE_SDK?=
+.if !empty(CUDA_NATIVE_SDK)
+# cuda-native-clang prints the path of the clang++ the SDK uses (cuda-native-clang(1)),
+# so the != assignment is the compiler's path.
+CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
+		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
+		-Wall -Wextra -Werror -I${.CURDIR} -I${API} \
+		-I${.CURDIR}/include
+CFLAGS+=	-DCB_HAVE_DEVICE
+LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
+LDADD+=		-lcudart
+OBJS+=		cublas_device.o
+CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_math.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
+cublas_device.o: ${CUDA_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
+cublas_device.pico: ${CUDA_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
+.endif
 
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).

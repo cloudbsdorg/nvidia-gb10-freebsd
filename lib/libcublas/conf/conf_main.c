@@ -160,13 +160,30 @@ run_gemm(conf_ctx *ctx)
 	}
 }
 
+/* The first entry point a group needs and the library lacks, or -1. */
+static int
+first_missing(const conf_ctx *ctx, int entry)
+{
+	size_t g;
+	int i;
+
+	for (g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+		if (entry < groups[g].first || entry > groups[g].last)
+			continue;
+		for (i = groups[g].needs_first; i <= groups[g].needs_last; i++)
+			if (ctx->fn[i] == NULL)
+				return (i);
+	}
+	return (-1);
+}
+
 /* An entry point that was asked for and never ran is a failure, with the
  * reason the run can give: a green table for a library nothing was run
  * against is worse than a red one. */
 static void
 flag_unrun(conf_ctx *ctx)
 {
-	int i;
+	int i, missing;
 
 	for (i = 0; i < E_COUNT; i++) {
 		conf_entry *e = &ctx->entry[i];
@@ -174,12 +191,19 @@ flag_unrun(conf_ctx *ctx)
 		if (!selected(ctx, i) || e->cases != 0)
 			continue;
 		e->cases = 1;
-		snprintf(e->first, CONF_FIRST_LEN, !e->present ?
-		    "the library does not export %s" : ctx->handle == NULL &&
-		    i >= E_SGEMM && i <= E_GEMMSTRIDEDEX ?
-		    "not run: cublasCreate_v2 gave no handle" :
-		    "not run: an entry point its group calls is not exported",
-		    names[i]);
+		missing = !e->present ? i : first_missing(ctx, i);
+		if (missing == i)
+			snprintf(e->first, CONF_FIRST_LEN, "not run: the library "
+			    "does not export %s", names[i]);
+		else if (missing >= 0)
+			snprintf(e->first, CONF_FIRST_LEN, "not run: the library "
+			    "does not export %s, which the checks of %s call",
+			    names[missing], names[i]);
+		else
+			snprintf(e->first, CONF_FIRST_LEN, "not run: %s",
+			    ctx->handle == NULL ? "cublasCreate_v2 gave no handle" :
+			    "no case was made for it (a checker fault: report it "
+			    "with the output of --list)");
 	}
 }
 
@@ -207,7 +231,19 @@ usage(FILE *out)
 	fprintf(out,
 	    "usage: cublas-conf [--lib PATH] [--memory host|device] [--large]\n"
 	    "                   [--entry NAME] [--json | --jsonl | --list]\n"
-	    "       cublas-conf --version | --help\n");
+	    "       cublas-conf --version | --help\n"
+	    "  --lib PATH      the library to check (default %s; a name without\n"
+	    "                  a slash is searched by the dynamic linker only)\n"
+	    "  --memory M      host (default) or device, through libcudart.so.13\n"
+	    "  --large         also run the large sizes\n"
+	    "  --entry NAME    run one entry point (see --list)\n"
+	    "  --json          write one JSON document, schema cublas-conf/1\n"
+	    "  --jsonl         write JSON lines: a header, an entry each, a total\n"
+	    "  --list          name the entry points and whether each is refused\n"
+	    "  --version       print the version of the checker\n"
+	    "exit: 0 every case passed, 1 a case failed, an entry point is missing\n"
+	    "or nothing ran, 2 usage error or the library cannot be loaded\n",
+	    DEFAULT_LIBRARY);
 }
 
 static int
@@ -332,8 +368,12 @@ load_library(conf_ctx *ctx)
 
 	ctx->lib = dlopen(ctx->lib_path, RTLD_NOW | RTLD_LOCAL);
 	if (ctx->lib == NULL) {
-		fprintf(stderr, "cublas-conf: cannot load %s: %s\n",
-		    ctx->lib_path, dlerror());
+		fprintf(stderr, "cublas-conf: cannot load %s: %s\n", ctx->lib_path,
+		    dlerror());
+		if (strchr(ctx->lib_path, '/') == NULL)
+			fprintf(stderr, "cublas-conf: a name without a slash is "
+			    "searched by the dynamic linker only: give a path such "
+			    "as ./%s, or set LD_LIBRARY_PATH\n", ctx->lib_path);
 		return (-1);
 	}
 	for (i = 0; i < E_COUNT; i++) {

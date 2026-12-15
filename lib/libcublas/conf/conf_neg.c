@@ -300,7 +300,11 @@ conf_run_gemm_negative(conf_ctx *ctx, int entry)
 		cublasStatus_t st;
 		int untouched;
 
-		if (!neg_parse(cases[i], &nc) || !applies(nc.forms, entry))
+		if (!neg_parse(cases[i], &nc)) {
+			conf_record(ctx, entry, 0, "case row %d is malformed", i);
+			continue;
+		}
+		if (!applies(nc.forms, entry))
 			continue;
 		if (!apply_changes(&c, nc.changes)) {
 			conf_record(ctx, entry, 0, "%s: unknown field", nc.name);

@@ -5,7 +5,10 @@
  * The cuBLASLt descriptors ggml builds for its FP8 path: the matmul
  * descriptor, the matrix layout and the preference.  An object keeps what a
  * program sets on it; the sizes of the attributes are checked, so a call
- * with the wrong size is refused instead of read as another type.
+ * with the wrong size is refused instead of read as another type.  The
+ * leading dimension of a layout is not negative, but is not checked against its rows: the order
+ * attribute, set after the layout is made, says which of rows and columns
+ * it has to hold, and the matmul (refused for now) is where that is judged.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -117,7 +120,7 @@ cublasLtMatrixLayoutCreate(cublasLtMatrixLayout_t *matLayout, cudaDataType type,
 {
 	cublasStatus_t st;
 
-	if (matLayout == NULL || ld < 0 || (uint64_t)ld < rows)
+	if (matLayout == NULL || ld < 0)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	st = object_new((void **)matLayout, sizeof(**matLayout),
 	    CBLT_LAYOUT_MAGIC);

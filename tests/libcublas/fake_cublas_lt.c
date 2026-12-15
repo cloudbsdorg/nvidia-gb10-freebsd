@@ -137,8 +137,9 @@ cublasLtMatrixLayoutCreate(cublasLtMatrixLayout_t *l, cudaDataType t,
     uint64_t rows, uint64_t cols, int64_t ld)
 {
 	(void)t;
+	(void)rows;
 	(void)cols;
-	if (ld < (int64_t)rows)
+	if (ld < 0)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (object_new((void **)l, CUBLAS_STATUS_INVALID_VALUE));
 }

@@ -24,20 +24,29 @@
 /* The margin on the rounding of the output. */
 #define OUT_MARGIN 1.01
 
+/* The floors: half the smallest step of the type (2^-24 for a half, 2^-149
+ * for a float, 2^-133 for a bfloat16), written as exponents.  A float floor
+ * of 2^-140 is a margin over the subnormal range, which the vectors do not
+ * reach. */
+#define FLOOR_EXP_F32 (-140)
+#define FLOOR_EXP_F16 (-25)
+#define FLOOR_EXP_BF16 (-135)
+#define BF16_UNIT_EXP (-8)
+
 /* The unit roundoff of the output type and the smallest step of it, an
  * absolute floor under the tolerance. */
 static double
 unit_roundoff(conf_ty ty)
 {
 	return (ty == TY_F32 ? ldexp(1.0, ACC_UNIT_EXP) : ty == TY_F16 ?
-	    ldexp(1.0, ACC_UNIT_EXP_HALF) : ldexp(1.0, -8));
+	    ldexp(1.0, ACC_UNIT_EXP_HALF) : ldexp(1.0, BF16_UNIT_EXP));
 }
 
 static double
 floor_step(conf_ty ty)
 {
-	return (ty == TY_F32 ? ldexp(1.0, -140) : ty == TY_F16 ?
-	    ldexp(1.0, -25) : ldexp(1.0, -135));
+	return (ty == TY_F32 ? ldexp(1.0, FLOOR_EXP_F32) : ty == TY_F16 ?
+	    ldexp(1.0, FLOOR_EXP_F16) : ldexp(1.0, FLOOR_EXP_BF16));
 }
 
 static size_t
@@ -185,6 +194,19 @@ typedef struct cell {
 	int bi, i, j;
 } cell;
 
+/* The weight of the accumulation error, in units of the sum of the absolute
+ * products: a single precision sum is bounded by k + 2 steps of its unit
+ * roundoff; a half precision sum, which a 16F compute type allows, grows with
+ * the square root of k (the errors of random data do not line up), so that a
+ * library that skips the product is told from one that rounds in half. */
+static double
+accumulation_steps(const gemm_case *gc)
+{
+	if (gc->compute16)
+		return (sqrt(gc->k + 2.0) * ldexp(1.0, ACC_UNIT_EXP_HALF));
+	return ((gc->k + 2.0) * ldexp(1.0, ACC_UNIT_EXP));
+}
+
 /* One element of the output against the reference. */
 static int
 verify_cell(const gemm_case *gc, const mat *const abc[3], const cell *ce,
@@ -209,8 +231,7 @@ verify_cell(const gemm_case *gc, const mat *const abc[3], const cell *ce,
 		sum += fabs(x * y);
 	}
 	ref = ce->alpha * acc + ce->beta * cold;
-	tol = ACC_MARGIN * (gc->k + 2) * ldexp(1.0, gc->compute16 ?
-	    ACC_UNIT_EXP_HALF : ACC_UNIT_EXP) *
+	tol = ACC_MARGIN * accumulation_steps(gc) *
 	    (fabs(ce->alpha) * sum + fabs(ce->beta * cold)) +
 	    unit_roundoff(gc->ct) * fabs(ref) * OUT_MARGIN + floor_step(gc->ct);
 	memcpy(&bits, got + idx * csz, csz);
