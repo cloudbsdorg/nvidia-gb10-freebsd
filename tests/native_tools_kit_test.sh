@@ -584,7 +584,7 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 42 ] && ok "summarize --planned lists the 42 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+[ "$(echo $planned | wc -w | tr -d ' ')" = 43 ] && ok "summarize --planned lists the 43 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
@@ -876,6 +876,111 @@ PASS saxpy verify: all 1048576 elements equal fmaf(1.5, in[i], -0.25)'
 	done
 else
 	no "the cuda-native-launch row: the row functions of the rc script could not be read"
+fi
+# (d6) the cuda-stream-event-vmm row of the rc one-shot: cuda_stream_vmm_missing, cuda_stream_vmm_eval and cuda_stream_vmm_row
+# driven with fixtures (a stand-in probe whose output is the JSON lines of the real one, and FreeBSD ELF copies of sh)
+sed -n '/^row()/,/^}/p; /^running()/,/^}/p; /^hash_ok()/,/^}/p; /^cuda_stream_vmm_missing()/,/^}/p; /^cuda_stream_vmm_eval()/,/^}/p; /^cuda_stream_vmm_row()/,/^}/p; /^uvm_num_why()/,/^}/p; /^probe_timeout_init()/,/^}/p; /^pt_refused()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/sv.sh"
+if [ -s "$T/sv.sh" ] && grep -q '^cuda_stream_vmm_eval()' "$T/sv.sh" && grep -q '^cuda_stream_vmm_row()' "$T/sv.sh"; then
+	svl() { printf '{"schema_version":1,"kernel":"%s","step":"%s","status":"%s","detail":"%s"}\n' "$1" "$2" "$3" "$4"; }
+	SV_STEPS='streams:elapsed:cuEventElapsedTime from the first event to the last: 1.5 ms (above 0)
+streams:wait:B waits for the event of A
+streams:launch_dependent:cuLaunchKernel accepted 4096 blocks of 256 threads
+streams:verify_a:all 1048576 elements are saxpy of the input
+streams:verify_b:all 1048576 elements are saxpy of the input
+streams:verify_dependent:all 1048576 elements are saxpy of saxpy of the input
+vmm:map:the memory is mapped at the range
+vmm:access:read-write access for the device
+vmm:verify:all 1048576 elements are saxpy of the input
+vmm:free:the address space is freed'
+	svout() {	# svout <steps> [extra kernel:step:status:detail line]: the probe output of these steps (the extra one in the place of the same step), and a summary line that counts what was printed
+		{ printf '%s\n' "$1" | while IFS=: read -r _k _n _d; do
+			case "${2:-}" in "$_k:$_n:"*) continue ;; esac
+			svl "$_k" "$_n" pass "$_d"
+		done
+		[ -z "${2:-}" ] || { IFS=: read -r _k _n _st _d <<EOF
+$2
+EOF
+		svl "$_k" "$_n" "$_st" "$_d"; }; } > "$T/svout.lines"
+		cat "$T/svout.lines"
+		[ -n "${SV_NOSUMMARY:-}" ] || printf '{"schema_version":1,"summary":true,"tool":"cuda-stream-vmm-probe","version":{"string":"1.0.0","major":1,"minor":0,"patch":0},"passed":%s,"failed":%s,"not_run":%s}\n' "$(grep -c '"status":"pass"' "$T/svout.lines")" "$(grep -c '"status":"fail"' "$T/svout.lines")" "$(grep -c '"status":"not-run"' "$T/svout.lines")"
+	}
+	svcase() {	# svcase <name> <probe exit> <trace status> <delta status> <probe output> [execs]
+		rm -rf "$T/sv-$1"; mkdir -p "$T/sv-$1"
+		printf '%s\n' "$5" > "$T/sv-$1/cuda-stream-event-vmm.out"
+		printf '%s\n' "${6:-pass /mods/cuda_stream_vmm_probe is a FreeBSD-branded ELF
+pass /mods/nvptx-compile is a FreeBSD-branded ELF}" > "$T/sv-$1/cuda-stream-event-vmm.execs"
+		( OUT=$T/sv-$1; nvidia_native_tools_testboot_probe_timeout=120; . "$T/sv.sh"; probe_timeout_init
+		  cuda_stream_vmm_eval "$2" "x trace line" "$3" "x delta line" "$4" ) > "$T/sv-$1.out" 2>&1
+	}
+	svrow() { rowf "$T/svrun-$1/summary.json" cuda-stream-event-vmm "$2"; }
+	svwant() {	# svwant <name> <status> <detail pattern> <what>
+		rm -rf "$T/svrun-$1"; mkdir -p "$T/svrun-$1"
+		mkrun "$T/svrun-$1" pass
+		grep -v '"row":"cuda-stream-event-vmm"' "$T/svrun-$1/results.jsonl" > "$T/svrun-$1/x"
+		cat "$T/sv-$1/results.jsonl" >> "$T/svrun-$1/x"
+		mv "$T/svrun-$1/x" "$T/svrun-$1/results.jsonl"
+		$SUMM "$T/svrun-$1" > "$T/svrun-$1.out" 2>&1
+		if [ "$(svrow "$1" status)" = "$2" ] && svrow "$1" detail | grep -q -- "$3"; then ok "the cuda-stream-event-vmm row: $4"
+		else no "the cuda-stream-event-vmm row: $4 (status $(svrow "$1" status): $(svrow "$1" detail))"; fi
+	}
+	SV_OK=$(svout "$SV_STEPS")
+	svcase pass 0 0 0 "$SV_OK"
+	svwant pass pass 'above 0' "a probe that passed every step, with the compiler run and a clean trace, is a pass that carries the event time"
+	svcase rc1 1 0 0 "$SV_OK"
+	svwant rc1 fail 'the probe exited 1' "a probe that exits 1 is a fail even when every step says pass"
+	svcase timeout 124 0 0 "$SV_OK"
+	svwant timeout fail 'stopped after 120 s' "a probe that timed out is a fail that says so"
+	svcase failstep 1 0 0 "$(svout "$SV_STEPS" 'vmm:verify:fail:1048576 of 1048576 elements wrong')"
+	svwant failstep fail 'verify: 1048576 of 1048576 elements wrong' "a failed step is a fail and the detail holds the step with its reason"
+	svcase notrun 0 0 0 "$(svout "$SV_STEPS" 'vmm:verify:not-run:this backend runs no kernel (--launch-only)')"
+	svwant notrun fail 'step(s) not run' "a launch whose data was not checked (not-run) is a fail, never a pass"
+	svcase noverify 0 0 0 "$(svout "$(printf '%s\n' "$SV_STEPS" | grep -v '^vmm:verify:')")"
+	svwant noverify fail 'no passed step vmm verify' "a probe that never checked the data through the mapped address is a fail"
+	svcase nodep 0 0 0 "$(svout "$(printf '%s\n' "$SV_STEPS" | grep -v '^streams:verify_dependent:')")"
+	svwant nodep fail 'no passed step streams verify_dependent' "a probe that never checked the dependent launch is a fail"
+	SV_NOSUMMARY=1; svcase nosummary 0 0 0 "$(svout "$SV_STEPS")"; unset SV_NOSUMMARY
+	svwant nosummary fail 'no summary line' "a probe that stopped before its summary line is a fail"
+	svcase nopass 0 0 0 ''
+	svwant nopass fail 'no passed step at all' "an empty probe output is a fail"
+	svcase trace 0 1 0 "$SV_OK"
+	svwant trace fail 'exec check: ' "a trace that finds a file that is not FreeBSD-branded is a fail"
+	svcase delta 0 0 1 "$SV_OK"
+	svwant delta fail 'module check: ' "a module that appeared during the run is a fail"
+	svcase nocomp 0 0 0 "$SV_OK" 'pass /mods/cuda_stream_vmm_probe is a FreeBSD-branded ELF'
+	svwant nocomp fail 'no exec of nvptx-compile' "a trace that shows no exec of the compiler is a fail"
+	# cuda_stream_vmm_row: the files the stage must carry
+	MODS_SV=$T/sv-mods
+	mkdir -p "$T/sv-stubs"
+	printf '#!/bin/sh\necho "$*" >> "$TIMEOUT_LOG"\nexec /usr/bin/timeout "$@"\n' > "$T/sv-stubs/timeout"; chmod 0755 "$T/sv-stubs/timeout"
+	svrowrun() {	# svrowrun <name> <files to stage> [command run on the staged files before the row]: run the whole row against a stage of stand-ins
+		rm -rf "$T/sv-$1" "$MODS_SV"; mkdir -p "$T/sv-$1" "$MODS_SV"
+		: > "$T/sv-$1/SHA256.txt"
+		for _f in $2; do
+			cp /bin/sh "$MODS_SV/$_f"; chmod 755 "$MODS_SV/$_f"
+			printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$MODS_SV/$_f")" >> "$T/sv-$1/SHA256.txt"
+		done
+		[ -z "${3:-}" ] || eval "$3"
+		rm -f "$T/sv-$1.timeout"
+		( OUT=$T/sv-$1; MODS=$MODS_SV; KIT=$T/sv-$1; nvidia_native_tools_testboot_probe_timeout=${SV_PT-5}
+		  PATH=$T/sv-stubs:$PATH; TIMEOUT_LOG=$T/sv-$1.timeout; export PATH TIMEOUT_LOG
+		  . "$T/sv.sh"; probe_timeout_init; cuda_stream_vmm_row ) > "$T/sv-$1.out" 2>&1
+	}
+	svrowrun none 'libcuda.so.1 cuda_launch_probe nvptx-compile'
+	svwant none not-available 'carries no cuda_stream_vmm_probe' "a stage without the probe (an older stage) makes the row not-available, and says why"
+	[ ! -e "$T/sv-none/cuda-stream-event-vmm.out" ] && ok "the cuda-stream-event-vmm row: a stage without the probe starts nothing" || no "the cuda-stream-event-vmm row: a stage without the probe ran something"
+	svrowrun nocompiler 'libcuda.so.1 cuda_stream_vmm_probe'
+	svwant nocompiler fail 'does not carry nvptx-compile' "the compiler missing: a fail that names it"
+	svrowrun nolib 'cuda_stream_vmm_probe nvptx-compile'
+	svwant nolib fail 'does not carry libcuda.so.1' "the library missing: a fail that names it"
+	svrowrun badhash 'libcuda.so.1 cuda_stream_vmm_probe nvptx-compile' 'printf x >> "$MODS_SV/cuda_stream_vmm_probe"'
+	svwant badhash fail 'cuda_stream_vmm_probe is missing or not the hash of' "a staged probe that is not the hash of the list is a fail"
+	svrowrun good 'libcuda.so.1 cuda_stream_vmm_probe nvptx-compile'
+	[ -e "$T/sv-good/cuda-stream-event-vmm.out" ] && grep -q -- '^-k 5 5 .*cuda_stream_vmm_probe' "$T/sv-good.timeout" && ok "the cuda-stream-event-vmm row: with a good deadline (5) the probe is started under timeout -k 5 5" || no "the cuda-stream-event-vmm row: the probe was not started under the deadline: $(cat "$T/sv-good.out" 2> /dev/null)"
+	SV_PT=0; svrowrun pt0 'libcuda.so.1 cuda_stream_vmm_probe nvptx-compile'; unset SV_PT
+	svwant pt0 fail 'the program is not started' "a deadline of 0 fails the row"
+	[ ! -e "$T/sv-pt0/cuda-stream-event-vmm.out" ] && [ ! -s "$T/sv-pt0.timeout" ] && ok "the cuda-stream-event-vmm row: with a deadline of 0 the probe is not started" || no "the cuda-stream-event-vmm row: with a deadline of 0 the probe was started"
+else
+	no "the cuda-stream-event-vmm row: the row functions of the rc script could not be read"
 fi
 
 # (b2) guard_nvk_stage (make-be.sh -K): a staged NVK build is checked file by file
@@ -1510,6 +1615,38 @@ EOF
 	cudamb clone-cuda-script 20990135
 	expect 1 $? "make-be.sh refuses a staged compiler that is a script and not a FreeBSD ELF"
 	grep -q 'nvptx-compile is not an ELF file' "$T/clone-cuda-script.out" && ok "make-be.sh: the refusal of a script as the compiler says it is not an ELF" || no "make-be.sh: the script-compiler refusal: $(tail -2 "$T/clone-cuda-script.out")"
+	# the stream and virtual memory probe (row cuda-stream-event-vmm) joins the launch files: it is installed 0555, the
+	# list counts it, check-be.sh checks it, and it is refused without the library and the compiler
+	mkcudastage 'libcuda.so.1 cuda_launch_probe cuda_stream_vmm_probe nvptx-compile'
+	cudamb clone-cuda-sv 20990138
+	expect 0 $? "make-be.sh builds the fake clone with the stream and virtual memory probe"
+	_cm=$T/clone-cuda-sv/root/boot/modules.nvnative-test
+	cmp -s "$CUDASTAGE/cuda_stream_vmm_probe" "$_cm/cuda_stream_vmm_probe" && ok "make-be.sh: cuda_stream_vmm_probe is installed" || no "make-be.sh: cuda_stream_vmm_probe is not installed"
+	[ "$(stat -f %Lp "$_cm/cuda_stream_vmm_probe")" = 555 ] && ok "make-be.sh: cuda_stream_vmm_probe is 0555" || no "make-be.sh: cuda_stream_vmm_probe is not 0555"
+	cudacb clone-cuda-sv
+	_cbf=$(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin')
+	[ -z "$_cbf" ] && ok "check-be.sh: a clone with the stream and virtual memory probe passes every check but the comparison with the kit version" || no "check-be.sh on the stream clone: $_cbf"
+	grep -q '^ok   the list holds 12 entries (eight and the optional files: libcuda.so.1 cuda_launch_probe cuda_stream_vmm_probe nvptx-compile)' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: the list holds the eight and the four native CUDA entries" || no "check-be.sh: the entry count of the stream clone: $(grep 'entries' "$T/clone-cuda-sv-cb.out")"
+	grep -q '^ok   cuda_stream_vmm_probe is mode 0555 (owner not checked: -U)' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: cuda_stream_vmm_probe is checked as mode 0555" || no "check-be.sh: the mode check of the stream probe: $(grep 'cuda_stream_vmm_probe' "$T/clone-cuda-sv-cb.out" | head -2)"
+	grep -v -E 'cuda_launch_probe|nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.sv-short"
+	mv "$_cm/cuda_launch_probe" "$T/cuda_launch_probe.away"; mv "$_cm/nvptx-compile" "$T/nvptx-compile.sv-away"
+	cudacb clone-cuda-sv "$T/SHA256.sv-short"
+	grep -q '^FAIL cuda_stream_vmm_probe is staged without libcuda.so.1 and nvptx-compile' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and no compiler is a FAIL that says so" || no "check-be.sh: the stream probe without the compiler is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
+	mv "$T/cuda_launch_probe.away" "$_cm/cuda_launch_probe"; mv "$T/nvptx-compile.sv-away" "$_cm/nvptx-compile"
+	# and without the library (the launch probe and the compiler still there is the partial launch stage, which is refused first, so take them away too)
+	grep -v -E 'libcuda.so.1|cuda_launch_probe|nvptx-compile' "$CUDASTAGE/SHA256.txt" > "$T/SHA256.sv-nolib"
+	mv "$_cm/libcuda.so.1" "$T/libcuda.sv-away"; mv "$_cm/cuda_launch_probe" "$T/cuda_launch_probe.away"; mv "$_cm/nvptx-compile" "$T/nvptx-compile.sv-away"
+	cudacb clone-cuda-sv "$T/SHA256.sv-nolib"
+	grep -q '^FAIL cuda_stream_vmm_probe is staged without libcuda.so.1 and nvptx-compile' "$T/clone-cuda-sv-cb.out" && ok "check-be.sh: a clone with the stream probe and no library is a FAIL that says so" || no "check-be.sh: the stream probe without the library is not refused: $(grep '^FAIL' "$T/clone-cuda-sv-cb.out" | head -2)"
+	mv "$T/libcuda.sv-away" "$_cm/libcuda.so.1"; mv "$T/cuda_launch_probe.away" "$_cm/cuda_launch_probe"; mv "$T/nvptx-compile.sv-away" "$_cm/nvptx-compile"
+	mkcudastage 'cuda_stream_vmm_probe nvptx-compile'
+	cudamb clone-cuda-sv-nolib 20990140
+	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the compiler but not the library"
+	grep -q 'carries cuda_stream_vmm_probe but not libcuda.so.1 and nvptx-compile together' "$T/clone-cuda-sv-nolib.out" && ok "make-be.sh: the refusal of the stream probe without the library names it" || no "make-be.sh: the stream probe without the library: $(tail -2 "$T/clone-cuda-sv-nolib.out")"
+	mkcudastage 'libcuda.so.1 cuda_stream_vmm_probe'
+	cudamb clone-cuda-sv-part 20990139
+	expect 1 $? "make-be.sh refuses a stage that carries the stream probe and the library but not the compiler"
+	grep -q 'carries cuda_stream_vmm_probe but not libcuda.so.1 and nvptx-compile together' "$T/clone-cuda-sv-part.out" && ok "make-be.sh: the refusal of the stream probe without the compiler names it" || no "make-be.sh: the stream probe refusal: $(tail -2 "$T/clone-cuda-sv-part.out")"
 	# the clone with the service that loads amdgpu by itself enabled again: check-be.sh must refuse it, naming the
 	# service and the module, and the fixed clone must pass
 	sysrc -f "$R/etc/rc.conf" drm_ready_enable=YES > /dev/null
@@ -1965,7 +2102,7 @@ newline"
 	grep -q '"row":"deadman","status":"pass","detail":".*stubbed shutdown .* is used' "$RUN/results.jsonl" 2> /dev/null && ok "G3 control: the same stub on a hand run (onestart) is used (decided: a stub cannot reboot)" || no "G3 control: the stub on a hand run was not used: $(grep '"row":"deadman"' "$RUN/results.jsonl" 2> /dev/null)"
 	if [ -z "$RUN" ]; then no "the rc one-shot made no run directory: $(cat "$T/work.out")"; else
 		st() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r["status"] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "${2:-$RUN}/summary.json" "$1" 2> /dev/null; }
-		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass cuda-mem:not-available cuda-native-launch:fail uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
+		for _p in deadman:pass ko-native-nvidia:pass ko-native-nvidia-modeset:pass panic-settings:pass linux-enable:pass env-before:pass rm-msg:pass load:pass env-loaded:pass gpu-node:pass gpu-detect-native:pass root-open:pass gpu-verify:pass nvidiactl-open:pass modeset-open:pass nvrm-info-native:pass nvrm-info-no-new-module:pass cuda-mem:not-available cuda-native-launch:fail cuda-stream-event-vmm:not-available uvm-ioctl-suite:$UVM_WANT prime-import:$PRIME_WANT render-uapi:not-available env-after:pass env-after-delta:pass rm-msg-off:pass done:info; do
 			_r=${_p%%:*}; _w=${_p#*:}; _g=$(st "$_r")
 			[ "$_g" = "$_w" ] && ok "rc one-shot: row $_r is $_w" || no "rc one-shot: row $_r is '${_g:-missing}', wanted $_w"
 		done
