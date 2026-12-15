@@ -58,9 +58,12 @@ the runtime as
 .Pa libcudart.so.13
 and
 .Pa libcudart_static.a ,
-and
 .Pa libcudadevrt.a
-.Pq see Xr libcudart 3 , Xr libcudadevrt 3 .
+.Pq see Xr libcudart 3 , Xr libcudadevrt 3 ,
+and
+.Pa libnvidia-ml.so.1 ,
+the NVML subset over libnvrm
+.Pq see Xr libnvidia-ml 3 .
 .Ar libdir
 must be new or empty.
 .Pp
@@ -388,6 +391,7 @@ $(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native \e
 .Xr nvptxas 1 ,
 .Xr libcudadevrt 3 ,
 .Xr libcudart 3 ,
+.Xr libnvidia-ml 3 ,
 .Xr nvfatbin 5
 .Sh HISTORY
 The SDK tree is the first piece of native CUDA on
