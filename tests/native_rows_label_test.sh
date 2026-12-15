@@ -113,7 +113,8 @@ expect fail "$(rowf "$T/lin/summary.json" nvrm-info status)" "the planned row is
 rowf "$T/lin/summary.json" nvrm-info detail | grep -q 'not native' && ok "its detail says the row is not native" || no "its detail does not say not native: $(rowf "$T/lin/summary.json" nvrm-info detail)"
 expect linux "$(rowf "$T/lin/summary.json" nvrm-info layer)" "its layer stays linux in the summary"
 expect $((ran - 1)) "$(field "$T/lin/summary.json" "len(d['native_rows'])")" "the linux row is not counted as a native row"
-expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['linux_rows'])")" "the linux row is listed as a linux row"
+expect "" "$(field "$T/lin/summary.json" "','.join(d['linux_rows'])")" "linux_rows holds comparisons only: the planned row is not in it"
+expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['answered_rows'])")" "the planned row the linux layer wrote is in answered_rows"
 expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['failed_rows'])")" "the planned row is a failed row"
 oneline "$T/lin/summary.json" > "$T/lin.l"; $VALID "$T/lin.l" > /dev/null; expect 0 $? "the summary with a linux row validates against the schema"
 grep -q '^fail  *nvrm-info .*not native' "$T/lin.out" && ok "the text summary marks the row not native" || no "the text summary does not mark the row: $(grep nvrm-info "$T/lin.out")"
@@ -152,10 +153,20 @@ for _w in 'no "layer" field' 'must carry' 'status=pass'; do
 done
 rowf "$T/nolabel/summary.json" nvrm-info detail | grep -q '(native or linux)' && no "the unlabelled row's detail has the dangling (native or linux)" || ok "the unlabelled row's detail has no dangling fragment"
 
-grep -q '^native rows that ran: 40, failed: 0 (none)' "$T/nolabel.out" && ok "an unlabelled row is not in the native failed count either" || no "the native line of the unlabelled run reads: $(grep '^native rows' "$T/nolabel.out")"
-grep -q '^rows with no valid label (each is an error): nvrm-info' "$T/nolabel.out" && ok "the text lists the unlabelled row on its own line" || no "the text does not list it: $(grep 'no valid label' "$T/nolabel.out")"
+grep -q "^native rows that ran: $((ran - 1)), failed: 0 (none)" "$T/nolabel.out" && ok "an unlabelled row is not in the native failed count either" || no "the native line of the unlabelled run reads: $(grep '^native rows' "$T/nolabel.out")"
+grep -q '^rows with no valid layer label or schema_version (each is an error): nvrm-info' "$T/nolabel.out" && ok "the text lists the unlabelled row on its own line" || no "the text does not list it: $(grep 'no valid label' "$T/nolabel.out")"
 expect nvrm-info "$(field "$T/nolabel/summary.json" "','.join(d['unlabelled_rows'])")" "unlabelled_rows names it in summary.json"
 grep -q 'unlabelled' "$KIT/ROWS.md" && ok "ROWS.md says what an unlabelled row looks like" || no "ROWS.md does not mention unlabelled"
+
+# a clean run prints none of the three lists, and the summary's lists agree: failed = native_failed + answered + unlabelled
+grep -q 'linux layer\|valid layer label\|comparison rows' "$T/pass.out" && no "a clean run prints a line for an empty list" || ok "a clean run prints no line for the empty lists"
+expect "native-tools-summary/2" "$(field "$T/pass/summary.json" "'native-tools-summary/%d' % d['version']")" "the summary's schema string ends with its version number"
+for _run in lin nolabel; do
+	expect True "$(field "$T/$_run/summary.json" "sorted(d['failed_rows']) == sorted(d['native_failed_rows'] + d['answered_rows'] + d['unlabelled_rows'])")" "$_run: failed_rows is native_failed_rows, answered_rows and unlabelled_rows together"
+	expect True "$(field "$T/$_run/summary.json" "not (set(d['answered_rows']) & set(d['linux_rows'])) and not (set(d['unlabelled_rows']) & set(d['native_rows']))")" "$_run: the lists do not overlap"
+done
+$SUMM --bogus 2>&1 | grep -q -- '--row-schema-version' && ok "the usage names --row-schema-version" || no "the usage does not name --row-schema-version"
+$SUMM --bogus 2>&1 | grep -q -- '--planned' && ok "the usage names --planned" || no "the usage does not name --planned"
 
 # the schema_version is honoured: a row of another version, or with none, is an error row
 mkrun "$T/ver" pass
@@ -196,11 +207,10 @@ $SUMM "$T/lost" > /dev/null; expect 1 $? "a lost planned row beside a failing li
 expect error "$(rowf "$T/lost/summary.json" gpu-verify status)" "the lost row is an error, not not-run"
 
 # the text names a planned row answered by the linux layer apart from the comparisons
-grep -q '^planned rows that ran on the linux layer, not native (each is a fail; re-run it natively): nvrm-info' "$T/lin.out" && ok "the text lists the planned row the linux layer wrote, and says what to do" || no "the text does not list it: $(grep 'linux layer' "$T/lin.out")"
-grep -q '^native rows that ran: 40, failed: 0 (none)' "$T/lin.out" && ok "the native count does not pair 40 ran with a row outside them" || no "the native line reads: $(grep '^native rows' "$T/lin.out")"
-expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['answered_rows'])")" "answered_rows names the planned row the linux layer wrote"
+grep -q '^planned rows written by the linux layer, not native (each is a fail; .*): nvrm-info' "$T/lin.out" && ok "the text lists the planned row the linux layer wrote, and says what to do" || no "the text does not list it: $(grep 'linux layer' "$T/lin.out")"
+grep -q "^native rows that ran: $((ran - 1)), failed: 0 (none)" "$T/lin.out" && ok "the native count does not pair the rows that ran with a row outside them" || no "the native line reads: $(grep '^native rows' "$T/lin.out")"
 grep '^linux comparison rows' "$T/lin.out" | grep -q nvrm-info && no "the planned row is called a comparison" || ok "the planned row is not called a comparison"
-rowf "$T/lin/summary.json" nvrm-info detail | grep -q 're-run this row on the native layer' && ok "its detail says what to do" || no "its detail does not say what to do"
+rowf "$T/lin/summary.json" nvrm-info detail | grep -q 'check the step that wrote this one' && ok "its detail says what to do" || no "its detail does not say what to do"
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

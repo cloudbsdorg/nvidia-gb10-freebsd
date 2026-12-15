@@ -30,8 +30,8 @@ import json
 import os
 import sys
 
-SCHEMA = "native-tools-summary/2"
 SCHEMA_VERSION = 2
+SCHEMA = "native-tools-summary/%d" % SCHEMA_VERSION
 ROW_SCHEMA_VERSION = 1	# the schema_version every row of results.jsonl carries (native-tools-row/1)
 LAYER_NATIVE = "native"
 LAYER_LINUX = "linux"
@@ -83,7 +83,7 @@ def parse(lines):
     return order, last, bad
 
 
-def counts(name, row):
+def can_fail_run(name, row):
     """Whether a row can fail the run: it failed or hit an error, and it is a native or unlabelled row or a planned row.
     A linux row that is not planned is a comparison: it is never a verdict."""
     return row["status"] in ("fail", "error") and (row["layer"] != LAYER_LINUX or name in PLANNED)
@@ -101,10 +101,11 @@ def complete(rows, bad):
         # a native requirement is met only by a native row: a linux row on a planned row is a fail, not a pass
         if name in rows and rows[name]["layer"] == LAYER_LINUX:
             rows[name] = {"status": "fail", "layer": LAYER_LINUX,
-                          "detail": "not native: a linux row cannot meet a native requirement; re-run this row on the "
-                                    "native layer (the linux row said %s: %s)" % (rows[name]["status"], rows[name]["detail"])}
+                          "detail": "not native: a linux row cannot meet a native requirement. This kit writes native rows "
+                                    "only, so check the step that wrote this one (it said %s: %s)" %
+                                    (rows[name]["status"], rows[name]["detail"])}
     # a linux comparison row that is not planned is never a verdict, so its failure does not make a lost row "not reached"
-    any_failed = any(counts(n, r) for n, r in rows.items())
+    any_failed = any(can_fail_run(n, r) for n, r in rows.items())
     for name in PLANNED:
         if name not in rows:
             rows[name] = ({"status": "not-run", "layer": LAYER_NATIVE, "detail": "not reached: an earlier row failed"} if any_failed else
@@ -114,18 +115,19 @@ def complete(rows, bad):
     return rows
 
 
-def names(rows, wanted):
+def rows_where(rows, wanted):
     """The names of the rows for which wanted(name, row) holds, in the order of the run."""
     return [n for n, r in rows.items() if wanted(n, r)]
 
 
 def reading(rows):
     """The two verdicts and the row lists they rest on."""
-    native = names(rows, lambda n, r: r["status"] in RAN and r["layer"] == LAYER_NATIVE)
-    linux = names(rows, lambda n, r: r["layer"] == LAYER_LINUX)
-    failed = names(rows, counts)
+    native = rows_where(rows, lambda n, r: r["status"] in RAN and r["layer"] == LAYER_NATIVE)
+    linux = rows_where(rows, lambda n, r: r["layer"] == LAYER_LINUX)
+    failed = rows_where(rows, can_fail_run)
     answered = [n for n in linux if n in PLANNED]
-    unlabelled = names(rows, lambda n, r: r["layer"] == LAYER_UNLABELLED)
+    linux = [n for n in linux if n not in PLANNED]
+    unlabelled = rows_where(rows, lambda n, r: r["layer"] == LAYER_UNLABELLED)
     native_failed = [n for n in failed if n not in answered + unlabelled]
     skipped = [n for n in PLANNED if rows[n]["status"] in SKIPPED]
     done_ok = rows["done"]["status"] == "info"
@@ -158,11 +160,12 @@ def report(run, rows, order, r):
                                     "  [not native]" if rows[n]["layer"] == LAYER_LINUX else ""))
     print("native rows that ran: %d, failed: %d (%s)" % (len(r["native_rows"]), len(r["native_failed_rows"]),
                                                        ", ".join(r["native_failed_rows"]) or "none"))
-    print("planned rows that ran on the linux layer, not native (each is a fail; re-run it natively): %s" %
-          (", ".join(r["answered_rows"]) or "none"))
-    print("rows with no valid label (each is an error): %s" % (", ".join(r["unlabelled_rows"]) or "none"))
-    print("linux comparison rows (not native, never counted): %s" %
-          (", ".join(n for n in r["linux_rows"] if n not in r["answered_rows"]) or "none"))
+    for text, listed in (("planned rows written by the linux layer, not native (each is a fail; this kit writes native "
+                          "rows only, check the step that wrote them)", r["answered_rows"]),
+                         ("rows with no valid layer label or schema_version (each is an error)", r["unlabelled_rows"]),
+                         ("linux comparison rows (not native, never counted)", r["linux_rows"])):
+        if listed:
+            print("%s: %s" % (text, ", ".join(listed)))
     print("not run natively: %s" % (", ".join("%s (%s)" % (n, rows[n]["status"]) for n in r["skipped_rows"]) or "none"))
     if not r["done"]:
         print("the run has no final done row: it did not finish")
@@ -177,7 +180,7 @@ def main(argv):
         print(ROW_SCHEMA_VERSION)
         return 0
     if len(argv) != 2 or not os.path.isdir(argv[1]):
-        print("usage: summarize.py RUN_DIR", file=sys.stderr)
+        print("usage: summarize.py RUN_DIR | --planned | --row-schema-version", file=sys.stderr)
         return 2
     try:
         with open(os.path.join(argv[1], "results.jsonl"), encoding="utf-8") as f:

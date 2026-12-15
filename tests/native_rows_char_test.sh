@@ -6,7 +6,7 @@
 # (Track #2371): what summarize.py makes of a results.jsonl.  It pins what must not change when the rows get a
 # native or linux label: the planned rows, the verdict rules and the exit codes.  It also pins the gap the label
 # closed: a row of the linux layer on a planned row was read as a native pass (exit 0, 41 native rows); the label
-# commit turned those lines (exit 1, 40 native rows, the linux row listed as a linux row).
+# commit turned those lines (exit 1, 40 native rows, the linux row listed in answered_rows).
 #
 # Run: TMPDIR=<scratch dir> sh tests/native_rows_char_test.sh
 # TMPDIR must name an existing scratch directory; the system /tmp is never used.
@@ -98,7 +98,7 @@ $SUMM "$T/lin" > "$T/lin.out"; _rc=$?
 expect 1 "$_rc" "a linux row on a planned row gives exit 1 (it was exit 0 before the label)"
 expect fail "$(field "$T/lin/summary.json" "d['native_verdict']")" "its native_verdict is fail (it was pass)"
 expect 40 "$(field "$T/lin/summary.json" "len(d['native_rows'])")" "it counts 40 native rows, the linux row left out (it was 41)"
-expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['linux_rows'])")" "the linux row is kept, listed as a linux row"
+expect nvrm-info "$(field "$T/lin/summary.json" "','.join(d['answered_rows'])")" "the linux row is kept, listed as a planned row the linux layer wrote"
 
 mkdir -p "$T/nodir"
 $SUMM "$T/nodir/none" > /dev/null 2> "$T/nodir.err"; expect 2 $? "a missing run directory exits 2"
