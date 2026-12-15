@@ -59,6 +59,21 @@ ONLY="7b" $B vulkan "$T/o3" >/dev/null 2>&1
 STUB_FAIL=1 $B vulkan "$T/o4" >/dev/null 2>&1; check "a failing run gives rc 1" 1 $?
 grep -q 'rc=3' "$T/o4/run.log" && ok "failure recorded in run.log" || bad "failure not recorded"
 
+# --list-models is the same table the run goes through: TAG NAME FILE FA, one line per model
+$B --list-models > "$T/models.list" 2>&1; check "--list-models exits 0" 0 $?
+n=$(wc -l < "$T/models.list" | tr -d ' ')
+[ "$n" = 4 ] && ok "the model table lists four models" || bad "model table lines: $n (want 4)"
+[ "$(cut -d ' ' -f 1 "$T/models.list" | tr '\n' ' ')" = "3b 7b ornith qwen " ] &&
+    ok "the table's tags are the ones ONLY names" || bad "the table's tags are not 3b 7b ornith qwen"
+: > "$STUB_LOG"
+missing=
+while read -r tag name file fa; do
+	ONLY="$tag" $B vulkan "$T/o9" >/dev/null 2>&1
+	grep -q -- "-m $M/$file -ngl 99 -fa $fa " "$STUB_LOG" || missing="$missing $tag"
+done < "$T/models.list"
+[ -z "$missing" ] && ok "every listed model runs with its own file and flash-attention setting" ||
+    bad "listed models that did not run as listed:$missing"
+
 # run-cuda-llama.sh
 R="sh $here/scripts/run-cuda-llama.sh"
 $R >/dev/null 2>&1; check "run-cuda-llama: no arguments" 2 $?
