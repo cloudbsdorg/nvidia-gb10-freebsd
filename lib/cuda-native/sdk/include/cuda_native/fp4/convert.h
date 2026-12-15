@@ -17,8 +17,7 @@
  *
  * Every function has two paths.  On the architecture-specific targets that
  * have the conversion (sm_100a, sm_101a, sm_103a, sm_110a, sm_120a and
- * sm_121a, and the family targets of those, compiled with
- * __CUDA_ARCH_FEAT_SMxxx_ALL or __CUDA_ARCH_FAMILY_SPECIFIC__ defined) the
+ * sm_121a, compiled with __CUDA_ARCH_FEAT_SMxxx_ALL defined) the
  * device path is the PTX instruction the name says: cvt.rn.satfinite.e2m1x2.f32
  * for round to nearest, and cvt.rn.f16x2.e2m1x2 back.  A single value uses
  * the pair instruction with a zero in the other lane.  PTX has no conversion
@@ -40,7 +39,7 @@
 #if defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || \
     defined(__CUDA_ARCH_FEAT_SM101_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || \
     defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || \
-    defined(__CUDA_ARCH_FEAT_SM121_ALL) || defined(__CUDA_ARCH_FAMILY_SPECIFIC__))
+    defined(__CUDA_ARCH_FEAT_SM121_ALL))
 #define CUDA_NATIVE_FP4_HW 1
 #endif
 
@@ -89,7 +88,9 @@ __host__ __device__ __forceinline__ unsigned int pair_of_floats(float first,
     float second, enum cudaRoundMode mode)
 {
 #if defined(CUDA_NATIVE_FP4_HW)
-	if (mode == cudaRoundNearest)
+	/* A NaN goes the software way: the PTX ISA leaves the NaN result of the
+	 * instruction open, and the software one is +6 on every path. */
+	if (mode == cudaRoundNearest && first == first && second == second)
 		return hw_pair_f32(first, second);
 #endif
 	return pack_pair(encode_double(first, mode), encode_double(second, mode));

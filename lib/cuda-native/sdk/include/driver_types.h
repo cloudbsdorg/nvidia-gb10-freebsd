@@ -54,8 +54,8 @@ enum cudaMemcpyKind {
 };
 typedef enum cudaMemcpyKind cudaMemcpyKind;
 
-/* The rounding of a conversion, as the 4-bit and 8-bit conversion functions of
- * the CUDA Math API take it. */
+/* The rounding of a conversion, as the 4-bit conversion functions of the CUDA
+ * Math API take it (the 8-bit ones take a saturation mode). */
 enum cudaRoundMode {
 	cudaRoundNearest = 0,
 	cudaRoundZero = 1,
