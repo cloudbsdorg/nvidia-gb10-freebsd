@@ -179,9 +179,10 @@ public:
 		return cn_detail::parent_size<Parent>::get() / Size;
 	}
 
-	/* Read VALUE from the thread of rank SRC, or of the rank DELTA below
-	 * or above the calling one, or of the rank that differs in the bits
-	 * of MASK.  A rank out of range gives the calling thread's own. */
+	/* Read VALUE from the thread of rank SRC (taken modulo the size of the
+	 * tile), or of the rank DELTA below or above the calling one, or of
+	 * the rank that differs in the bits of MASK.  A rank out of range for
+	 * shfl_up, shfl_down and shfl_xor gives the calling thread's own. */
 	template <typename T>
 	CN_CG_QUALIFIER T shfl(T value, int src) const
 	{
@@ -242,12 +243,16 @@ tiled_partition(const thread_block_tile<ParentSize, Parent> &)
 	return thread_block_tile<Size, thread_block_tile<ParentSize, Parent> >();
 }
 
-/* A tile whose size is known when the kernel runs: SIZE is a power of two up
- * to 32, and the parent a block. */
+/* A tile whose size is known when the kernel runs.  SIZE is a power of two up
+ * to 32; any other size gives an invalid group (is_valid() is false, size()
+ * is 0).  The parent is not consulted: the tile is cut from the threads of the
+ * block, whatever group it is given. */
 CN_CG_QUALIFIER thread_group tiled_partition(const thread_group &parent,
     unsigned int size)
 {
 	(void)parent;
+	if (size == 0u || size > cn_detail::kWarpSize || (size & (size - 1u)) != 0u)
+		return thread_group();
 	return cn_detail::dynamic_tile(size);
 }
 
@@ -273,7 +278,8 @@ public:
 	CN_CG_QUALIFIER T shfl(T value, unsigned int src) const
 	{
 		const unsigned int mask = cn_mask_;
-		const unsigned int lane = cn_detail::lane_of_rank(mask, src);
+		const unsigned int lane = cn_detail::lane_of_rank(mask,
+		    cn_size_ == 0u ? 0u : src % cn_size_);
 
 		return cn_detail::shuffle_words(value,
 		    [=](unsigned int w) {

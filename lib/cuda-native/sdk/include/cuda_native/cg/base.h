@@ -17,8 +17,11 @@
  *     what a cooperative launch guarantees and a plain launch does not;
  *     is_valid() answers true and cannot tell the two apart.
  *   - the counters belong to the device module of one translation unit, so
- *     the kernels of one file share a barrier and the kernels of two files do
- *     not.  That is enough, because a grid runs one kernel.
+ *     the kernels of one file share one barrier: at most one kernel of a
+ *     file that calls grid sync may be running at a time (two in flight, on
+ *     two streams, would mix their arrivals and release or hang each other).
+ *     A cooperative launch of one grid at a time is the use the barrier is
+ *     for.
  */
 #ifndef CUDA_NATIVE_CG_BASE_H_
 #define CUDA_NATIVE_CG_BASE_H_

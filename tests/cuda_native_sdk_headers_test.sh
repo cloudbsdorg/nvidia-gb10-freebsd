@@ -227,6 +227,27 @@ else
 	sed -n 1,20p "$W/pipeline_host.log"
 fi
 
+# ---- the arithmetic of the Cooperative Groups headers, by value ---------------
+# cg_host_test.cpp runs the headers' own code for one thread on the host
+# through cg_host_shim.h: ranks, sizes, validity, lanes, masks and operators.
+"$CXX" -x c++ -std=c++17 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable \
+    -I"$SDK/include" -I"$K" -o "$W/cg_host" "$K/cg_host_test.cpp" >"$W/cg_host.log" 2>&1
+rc=$?
+expect_rc "cg_host_test.cpp compiles on the host with the headers' own code" $rc 0
+if [ $rc -eq 0 ]; then
+	"$W/cg_host" >"$W/cg_host.out" 2>&1
+	rc=$?
+	hok=$(grep -c '^ok ' "$W/cg_host.out")
+	if [ $rc -eq 0 ] && [ "$hok" -gt 0 ] && ! grep -q '^FAIL ' "$W/cg_host.out"; then
+		ok "the ranks, sizes, lanes, masks and operators of the groups are right ($hok checks)"
+	else
+		bad "the Cooperative Groups arithmetic: $hok ok, exit $rc"
+		grep '^FAIL ' "$W/cg_host.out" | sed -n 1,10p
+	fi
+else
+	sed -n 1,20p "$W/cg_host.log"
+fi
+
 # ---- the negative inputs: each must fail with the message it names ---------
 for n in "$K"/*_negative.cu; do
 	[ -f "$n" ] || continue
