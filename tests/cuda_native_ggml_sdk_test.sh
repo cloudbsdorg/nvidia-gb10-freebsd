@@ -6,7 +6,8 @@
 # first rounds (Track #2433): half, half2, nv_bfloat16 and make_half2, and
 # __dp4a, __dp2a_lo and __dp2a_hi, the programmatic dependent launch calls,
 # and the launch configuration (cudaLaunchConfig_t, cudaLaunchAttribute,
-# cudaLaunchKernelEx).
+# cudaLaunchKernelEx), the error queries in the documented form, the
+# default-stream handles, stream capture and the graph types and calls.
 # The shared steps are in cuda_native_hdr_lib.sh.
 #
 # Run: sh tests/cuda_native_ggml_sdk_test.sh

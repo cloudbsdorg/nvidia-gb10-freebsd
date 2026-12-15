@@ -13,12 +13,14 @@
 //   cudaGraphExecDestroy,
 //   cudaMemcpy2DAsync, cudaHostGetDevicePointer.
 //
-// Every check is at compile time: the signatures and the values are the
+// The signatures and the capture values are checked at compile time, the
+// handle values at run time: the signatures and the values are the
 // reference's, and the entry points that libcudart does not define yet are
 // not called here (a call to one is a link error, which the suite checks in
 // its own step).
 
 #include <stddef.h>
+#include <stdint.h>
 #include <type_traits>
 
 #include <cuda_runtime.h>
@@ -26,10 +28,6 @@
 #include "check.h"
 
 /* ---- the default-stream handles ------------------------------------------ */
-static_assert(cudaStreamLegacy == (cudaStream_t)0x1,
-    "the legacy default stream is the handle 1");
-static_assert(cudaStreamPerThread == (cudaStream_t)0x2,
-    "the per-thread default stream is the handle 2");
 static_assert(std::is_same<decltype(cudaStreamPerThread), cudaStream_t>::value,
     "cudaStreamPerThread has the type of a stream");
 
@@ -87,6 +85,11 @@ static_assert(std::is_same<decltype(cudaHostGetDevicePointer),
  * default stream of the runtime, and a program tells the three apart. */
 static void handles(void)
 {
+	/* A pointer cast is not a constant expression, so the values are runtime checks. */
+	bits("the legacy default stream is the handle 1",
+	    (unsigned int)(uintptr_t)cudaStreamLegacy, 1u);
+	bits("the per-thread default stream is the handle 2",
+	    (unsigned int)(uintptr_t)cudaStreamPerThread, 2u);
 	truth("cudaStreamPerThread is not the null stream",
 	    cudaStreamPerThread != (cudaStream_t)nullptr);
 	truth("cudaStreamLegacy is not the null stream",

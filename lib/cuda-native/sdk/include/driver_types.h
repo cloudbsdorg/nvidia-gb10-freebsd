@@ -190,6 +190,30 @@ typedef struct cudaLaunchAttribute cudaLaunchAttribute;
 /* Opaque handles. */
 typedef struct CUstream_st *cudaStream_t;
 typedef struct CUevent_st *cudaEvent_t;
+typedef struct CUgraph_st *cudaGraph_t;
+typedef struct CUgraphExec_st *cudaGraphExec_t;
+typedef struct CUgraphNode_st *cudaGraphNode_t;
+
+/*
+ * The two default streams that are handles and not null: the legacy default
+ * stream (handle 1) and the default stream of the calling thread (handle 2).
+ */
+#define cudaStreamLegacy ((cudaStream_t)0x1)
+#define cudaStreamPerThread ((cudaStream_t)0x2)
+
+/* Whether a stream is being captured into a graph. */
+enum cudaStreamCaptureStatus {
+	cudaStreamCaptureStatusNone = 0,
+	cudaStreamCaptureStatusActive = 1,
+	cudaStreamCaptureStatusInvalidated = 2
+};
+
+/* What a capture does with the calls of other threads. */
+enum cudaStreamCaptureMode {
+	cudaStreamCaptureModeGlobal = 0,
+	cudaStreamCaptureModeThreadLocal = 1,
+	cudaStreamCaptureModeRelaxed = 2
+};
 
 /* Texture and surface objects are 64-bit handles. */
 typedef unsigned long long cudaTextureObject_t;
