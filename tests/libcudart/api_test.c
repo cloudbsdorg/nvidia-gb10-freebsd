@@ -204,23 +204,29 @@ core_mode(int argc, char **argv)
 	CHECK_EQ(cudaNativeRuntimeVersion(), 100);
 	CHECK_STR(cudaNativeRuntimeVersionString(), "0.1.0");
 
-	/* The name and the text of a known code. */
-	CHECK_EQ(cudaGetErrorName(cudaErrorNotSupported, &name), cudaSuccess);
+	/* The name and the text of a known code: the documented form, a string. */
+	name = cudaGetErrorName(cudaErrorNotSupported);
 	CHECK_STR(name, "cudaErrorNotSupported");
-	CHECK_EQ(cudaGetErrorString(cudaErrorNotSupported, &text), cudaSuccess);
+	text = cudaGetErrorString(cudaErrorNotSupported);
 	CHECK(text != NULL && strstr(text, "not supported") != NULL);
-	CHECK_EQ(cudaGetErrorName(cudaErrorInvalidDevice, &name), cudaSuccess);
+	name = cudaGetErrorName(cudaErrorInvalidDevice);
 	CHECK_STR(name, "cudaErrorInvalidDevice");
+	CHECK_STR(cudaGetErrorName(cudaSuccess), "cudaSuccess");
+	CHECK_STR(cudaGetErrorString(cudaSuccess), "no error");
 
-	/* An unknown code is an invalid value and the output is null. */
-	name = (const char *)(uintptr_t)0x1;
-	CHECK_EQ(cudaGetErrorName((cudaError_t)12345, &name), cudaErrorInvalidValue);
-	CHECK(name == NULL);
-	text = (const char *)(uintptr_t)0x1;
-	CHECK_EQ(cudaGetErrorString((cudaError_t)12345, &text), cudaErrorInvalidValue);
-	CHECK(text == NULL);
-	CHECK_EQ(cudaGetErrorName(cudaSuccess, NULL), cudaErrorInvalidValue);
-	CHECK_EQ(cudaGetErrorString(cudaSuccess, NULL), cudaErrorInvalidValue);
+	/*
+	 * An unknown code is answered with the documented text, never a null
+	 * pointer: a program prints the answer without a check.
+	 */
+	(void)cudaGetLastError();	/* clear the state first */
+	name = cudaGetErrorName((cudaError_t)12345);
+	CHECK_STR(name, "unrecognized error code");
+	text = cudaGetErrorString((cudaError_t)12345);
+	CHECK_STR(text, "unrecognized error code");
+	CHECK_STR(cudaGetErrorString((cudaError_t)-1), "unrecognized error code");
+	CHECK_STR(cudaGetErrorName((cudaError_t)-1), "unrecognized error code");
+	/* The queries are not operations: they do not set the thread error. */
+	CHECK_EQ(cudaPeekAtLastError(), cudaSuccess);
 
 	/* A fresh thread has no error to report. */
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
