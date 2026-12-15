@@ -1,0 +1,160 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt NATIVE-ROWS 1
+.Os
+.Sh NAME
+.Nm native-rows
+.Nd run the native workload rows and read them back
+.Sh SYNOPSIS
+.Nm
+.Cm list
+.Op Fl Fl json | Fl Fl jsonl
+.Nm
+.Cm run
+.Op Fl Fl out Ar dir
+.Op Fl Fl rows Ar name,...
+.Op Fl Fl json | Fl Fl jsonl
+.Nm
+.Cm summarize
+.Ar file
+.Op Fl Fl json
+.Nm
+.Fl Fl help
+.Sh DESCRIPTION
+The
+.Nm
+harness runs workloads that use the native NVIDIA stack: FreeBSD code with no
+Linux layer under it.
+Every row it writes says which layer it ran on.
+A row of the
+.Sy native
+layer ran FreeBSD code.
+A row of the
+.Sy linux
+layer ran through the Linuxulator or on Linux user libraries: it is a
+comparison, it is shown as
+.Dq not native ,
+and it never meets a native requirement.
+.Pp
+A provider is a file in the
+.Pa providers
+directory next to the program.
+It registers itself when the program starts: the program names no provider,
+so a new provider is one new file.
+A provider has a layer, a requirement it serves, and rows.
+A requirement is met only when every native row of it ran and passed.
+A requirement with a passing native row and a native row that did not run is
+.Sy partial ;
+one with no native row that ran is
+.Sy unavailable ;
+both leave the run incomplete.
+A requirement that only a linux row passed is
+.Sy linux-only
+and fails the run.
+.Pp
+A native row fails when a Linux-layer kernel module (the Linuxulator, LinuxKPI,
+the DRM modules and the drivers that run on them) is loaded before the program
+starts or after it ends, whatever the program said.
+The rows of the linux layer run after all the native rows, so a comparison
+that leaves a module loaded does not fail a native row.
+A native provider whose rows run through a Linux launcher is refused, whatever
+the command.
+.Pp
+The commands are:
+.Bl -tag -width Ds
+.It Cm list
+Print the providers with their layer, their requirement and their rows.
+Nothing is run.
+.It Cm run
+Run the rows, each under a deadline.
+A row whose program is missing is a skip that names it.
+With
+.Fl Fl out
+the rows are written to
+.Pa results.jsonl
+and the summary to
+.Pa summary.json
+in that directory.
+.It Cm summarize
+Read a
+.Pa results.jsonl
+and print the state of every requirement and the verdict.
+A line with no layer, or with a layer that is neither native nor linux, is a
+problem and fails the run.
+.El
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl Fl out Ar dir
+The directory for
+.Pa results.jsonl
+and
+.Pa summary.json .
+.It Fl Fl rows Ar name,...
+Run only these rows.
+A name that is no row is a usage error.
+.It Fl Fl json
+One JSON document on standard output:
+.Dq rows
+and
+.Dq summary
+(schemas
+.Pa native-row-1
+and
+.Pa native-rows-summary-1 )
+for
+.Cm run
+and
+.Cm summarize ,
+.Dq providers
+for
+.Cm list .
+.It Fl Fl jsonl
+One JSON object per line as the rows finish, then the summary.
+.It Fl Fl help
+Print the usage; it may follow a command.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev NATIVE_ROWS_BIN
+Colon-separated directories searched for the programs of the rows before
+.Ev PATH .
+.It Ev NATIVE_ROWS_REPO
+The tree that holds the suites and scripts of the providers.
+The default is the tree the program is in.
+.It Ev NATIVE_ROWS_KLDSTAT
+The command that lists the loaded modules, default
+.Dq kldstat -v .
+.It Ev NATIVE_ROWS_PROVIDERS
+The directory of provider files, default the
+.Pa providers
+directory next to the program.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa schema/native-row-1.schema.json
+The schema of one row, version 1.
+.It Pa schema/native-rows-summary-1.schema.json
+The schema of the summary, version 1.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+Every requirement is met by a native row.
+.It 1
+A requirement failed, a linux row was the only pass for a requirement, or a
+line could not be read.
+.It 2
+Usage error, or a provider that breaks the rules.
+.It 3
+Nothing failed, but a requirement is unavailable or untested.
+.El
+.Sh EXAMPLES
+List what is registered, then run it into a directory:
+.Bd -literal -offset indent
+native-rows list
+native-rows run --out /var/tmp/native-rows
+.Ed
+.Sh SEE ALSO
+.Xr kldstat 8

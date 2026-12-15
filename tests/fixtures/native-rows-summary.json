@@ -1,0 +1,29 @@
+{
+  "comparison_rows": [
+    "cuda.vecadd-linux"
+  ],
+  "native_rows": [
+    "cuda.launch-probe",
+    "cuda.libcuda-suite",
+    "cuda.libcudart-suite",
+    "uvm.ioctl-suite"
+  ],
+  "problems": [],
+  "requirements": [
+    {
+      "requirement": "cuda-launch",
+      "state": "met"
+    },
+    {
+      "requirement": "cuda-runtime",
+      "state": "met"
+    },
+    {
+      "requirement": "uvm-ioctl",
+      "state": "met"
+    }
+  ],
+  "schema": "native-rows-summary/1",
+  "schema_version": 1,
+  "verdict": "pass"
+}

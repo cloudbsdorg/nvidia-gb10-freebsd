@@ -1817,3 +1817,8 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Red: native_rows_label_test 10 passed 23 failed on the unlabelled kit; green 33/0. The characterization test of 2f65ba2 (24/0) keeps its verdict lines and flips its three gap lines.
 - Follow-up: linux_rows holds comparisons only (the planned rows a linux row wrote are answered_rows), the helpers are renamed, a clean run prints no empty list line, the usage lists every form. native_rows_label_test is 69 passed 8 failed on the previous summarize.py and 77/0 now.
 - Lesson: a failing linux comparison row must not count in the any-row-failed rule that turns a lost planned row into not-run; the gate found it, a test pins it.
+
+## 2026-12-15 #2371 native-rows harness (agent/2371-native-rows)
+- tests/native-rows/native-rows is a new harness: providers register themselves from providers/ (uvm_ioctl, cuda_launch, cuda_runtime native; linux_cuda a comparison), rows carry layer and schema_version (native-row/1), the summary (native-rows-summary/1) meets a requirement only with a native row, and a native row fails when a Linux-layer module is loaded while it runs. The old multigpu-accept harness is untracked outside this repository and was not touched.
+- No Vulkan row: /usr/local/share/vulkan/icd.d does not exist on this host, so no ICD runs natively here today; the kit row nvk-nvrm-vulkan stays a boot-only row.
+- Red: native_rows_harness_test 5 passed 38 failed with the harness absent, 43/0 with it.

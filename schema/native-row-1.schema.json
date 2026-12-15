@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cloudbsd.org/schema/native-row-1.schema.json",
+  "title": "native-row/1",
+  "description": "one line of results.jsonl of the native-rows harness (tests/native-rows): a row, the layer it ran on and the requirement it serves. A row of the native layer ran FreeBSD code with no Linux layer under it. A row of the linux layer is a comparison, shown as not native, and never meets a native requirement.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "schema_version", "row", "layer", "provider", "requirement", "result", "detail"],
+  "properties": {
+    "schema": {"const": "native-row/1"},
+    "schema_version": {"const": 1},
+    "row": {"type": "string"},
+    "layer": {"enum": ["native", "linux"]},
+    "provider": {"type": "string"},
+    "requirement": {"type": "string"},
+    "result": {"enum": ["pass", "fail", "error", "skip"]},
+    "detail": {"type": "string"},
+    "milliseconds": {"type": "integer", "minimum": 0}
+  }
+}

@@ -1,0 +1,228 @@
+#!/usr/local/bin/python3 -I
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# native-rows - run the native workload rows and read them back (Track #2371).
+#
+#   native-rows list      [--json | --jsonl]
+#   native-rows run       [--out DIR] [--rows NAME,...] [--json | --jsonl]
+#   native-rows summarize FILE [--json]
+#   native-rows --help
+#
+# A native workload runs FreeBSD code with no Linux layer under it.  Every row carries its layer, native or linux; a
+# linux row is a comparison, shown as "not native", and never meets a native requirement.  The providers register
+# themselves from providers/; nothing here names one.  Exit: 0 pass, 1 fail, 3 incomplete, 2 usage.
+
+import importlib
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+# the modules next to this program (the providers import the same ones, so the registry is shared)
+registry = importlib.import_module("registry")
+rows = importlib.import_module("rows")
+
+PROVIDER_DIR = os.path.join(HERE, "providers")
+DEFAULT_REPO = os.path.dirname(os.path.dirname(HERE))
+RESULTS_FILE = "results.jsonl"
+SUMMARY_FILE = "summary.json"
+USAGE = """usage: native-rows list [--json | --jsonl]
+       native-rows run [--out DIR] [--rows NAME,...] [--json | --jsonl]
+       native-rows summarize FILE [--json]
+       native-rows --help
+
+list       the registered providers, their layer and requirement, and their rows (nothing is run)
+run        run the rows and write DIR/results.jsonl and DIR/summary.json; a row whose program is missing is a skip
+summarize  read a results.jsonl and print the verdict (a linux row never meets a native requirement)
+--json     one JSON document on standard output: {"rows": [...], "summary": {...}} for run and summarize
+           (native-row/1 and native-rows-summary/1), {"providers": [...]} for list;
+           --jsonl one JSON object per line as it happens, the summary last
+Environment: NATIVE_ROWS_BIN (directories searched before PATH), NATIVE_ROWS_REPO, NATIVE_ROWS_KLDSTAT (the
+command that lists the loaded modules, default "kldstat -v"), NATIVE_ROWS_PROVIDERS (the directory of provider files).
+Exit: 0 pass, 1 fail, 3 incomplete, 2 usage."""
+
+
+def environment():
+    env = dict(os.environ)
+    env.setdefault("NATIVE_ROWS_REPO", DEFAULT_REPO)
+    return env
+
+
+# the options each command takes; the ones that take a value are in VALUED
+COMMAND_OPTIONS = {"list": ("--json", "--jsonl"), "run": ("--out", "--rows", "--json", "--jsonl"),
+                   "summarize": ("--json",)}
+VALUED = ("--out", "--rows")
+
+
+def split_flags(command, args):
+    """(flags, rest, error): the options of a command and its other arguments.  --help anywhere is the help; an
+    option the command does not take, or a value that is missing, is an error that says which."""
+    flags, rest, i = {}, [], 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--help", "-h"):
+            flags["--help"] = True
+        elif arg.startswith("--"):
+            if arg not in COMMAND_OPTIONS[command]:
+                return None, None, "%s does not take %s" % (command, arg)
+            if arg in VALUED:
+                if i + 1 >= len(args):
+                    return None, None, "%s needs a value" % arg
+                flags[arg], i = args[i + 1], i + 1
+            else:
+                flags[arg] = True
+        else:
+            rest.append(arg)
+        i += 1
+    return flags, rest, None
+
+
+def emit(doc, mode):
+    if mode == "jsonl":
+        print(json.dumps(doc, sort_keys=True), flush=True)
+
+
+def cmd_list(env, mode):
+    docs = []
+    for prov in registry.providers():
+        listed = registry.rows_checked(prov, env)
+        docs.append({"provider": prov.name, "layer": prov.layer, "label": rows.LAYER_LABEL[prov.layer],
+                     "requirement": prov.requirement, "rows": [s.name for s in listed],
+                     "comparison": prov.layer != rows.LAYER_NATIVE})
+    if mode == "json":
+        print(json.dumps({"providers": docs}, indent=2, sort_keys=True))
+    elif mode == "jsonl":
+        for doc in docs:
+            emit(doc, mode)
+    else:
+        print("%-14s %-10s %-16s %s" % ("PROVIDER", "LAYER", "REQUIREMENT", "ROWS"))
+        for doc in docs:
+            print("%-14s %-10s %-16s %s" % (doc["provider"], doc["label"], doc["requirement"], " ".join(doc["rows"])))
+    return rows.EXIT_PASS
+
+
+def select(wanted, env):
+    """The (provider, spec) pairs to run, in provider order; the names asked for must all exist."""
+    # the rows of the linux layer run last: a comparison that leaves a Linux-layer module loaded must not fail a native row
+    ordered = sorted(registry.providers(), key=lambda p: p.layer != rows.LAYER_NATIVE)
+    pairs = [(p, s) for p in ordered for s in registry.rows_checked(p, env)]
+    if wanted is None:
+        return pairs, []
+    names = [w for w in wanted.split(",") if w]
+    if not names:
+        return None, ["(an empty list)"]
+    known = {s.name for _, s in pairs}
+    return [(p, s) for p, s in pairs if s.name in names], [n for n in names if n not in known]
+
+
+def cmd_run(env, out, wanted, mode):
+    pairs, unknown = select(wanted, env)
+    if unknown:
+        print("native-rows: --rows needs row names that exist, no such row: %s (see `native-rows list`)" %
+              ", ".join(unknown), file=sys.stderr)
+        return rows.EXIT_USAGE
+    log = None
+    if out:
+        os.makedirs(out, exist_ok=True)
+        log = open(os.path.join(out, RESULTS_FILE), "w", encoding="utf-8")
+    done = []
+    try:
+        for prov, spec in pairs:
+            if mode is None:
+                print("running %s (limit %s s)" % (spec.name, spec.timeout), file=sys.stderr, flush=True)
+            doc = registry.run_row(prov, spec, env)
+            done.append(doc)
+            if log:
+                log.write(json.dumps(doc, sort_keys=True) + "\n")
+                log.flush()
+            if mode == "jsonl":
+                emit(doc, mode)
+            elif mode is None:
+                print(rows.render_row(doc), flush=True)
+    finally:
+        if log:
+            log.close()
+    summary = rows.summarize(done, [], registry.requirements())
+    if out:
+        with open(os.path.join(out, SUMMARY_FILE), "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, sort_keys=True)
+            f.write("\n")
+    if mode is None:
+        print("wrote %s and %s" % (os.path.join(out, RESULTS_FILE), os.path.join(out, SUMMARY_FILE)) if out
+              else "(no files written; use --out DIR to keep the rows)")
+    return finish(summary, done, mode)
+
+
+def finish(summary, docs, mode):
+    if mode == "json":
+        print(json.dumps({"rows": docs, "summary": summary}, indent=2, sort_keys=True))
+    elif mode == "jsonl":
+        emit(summary, mode)
+    else:
+        for item in summary["requirements"]:
+            print("requirement %-16s %-12s %s" % (item["requirement"], item["state"], rows.STATE_HINT[item["state"]]))
+        if summary["comparison_rows"]:
+            print("comparison rows (not native, never counted): %s" % ", ".join(summary["comparison_rows"]))
+        for problem in summary["problems"]:
+            print("problem: %s" % problem)
+        print(summary["verdict"].upper())
+    return rows.exit_code(summary)
+
+
+def cmd_summarize(env, path, mode):
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as exc:
+        print("native-rows: cannot read %s: %s" % (path, exc), file=sys.stderr)
+        return rows.EXIT_USAGE
+    docs, problems = rows.read_rows(lines)
+    summary = rows.summarize(docs, problems, registry.requirements())
+    return finish(summary, docs, mode)
+
+
+def usage_error(why):
+    print("native-rows: %s" % why, file=sys.stderr)
+    print(USAGE, file=sys.stderr)
+    return rows.EXIT_USAGE
+
+
+def main(argv):
+    if len(argv) < 2:
+        return usage_error("no command")
+    if argv[1] in ("--help", "-h"):
+        print(USAGE)
+        return rows.EXIT_PASS
+    if argv[1] not in COMMAND_OPTIONS:
+        return usage_error("no such command: %s" % argv[1])
+    flags, rest, error = split_flags(argv[1], argv[2:])
+    if error:
+        return usage_error(error)
+    if flags.get("--help"):
+        print(USAGE)
+        return rows.EXIT_PASS
+    if flags.get("--json") and flags.get("--jsonl"):
+        return usage_error("--json and --jsonl cannot be used together")
+    mode = "json" if flags.get("--json") else ("jsonl" if flags.get("--jsonl") else None)
+    env = environment()
+    try:
+        registry.discover(env.get("NATIVE_ROWS_PROVIDERS", PROVIDER_DIR))
+        registry.check_all(env)
+    except registry.RegistryError as exc:
+        print("native-rows: %s" % exc, file=sys.stderr)
+        return rows.EXIT_USAGE
+    if argv[1] in ("list", "run") and rest:
+        return usage_error("%s takes no argument, got: %s" % (argv[1], " ".join(rest)))
+    if argv[1] == "summarize" and len(rest) != 1:
+        return usage_error("summarize needs one FILE (a results.jsonl)")
+    if argv[1] == "list":
+        return cmd_list(env, mode)
+    if argv[1] == "run":
+        return cmd_run(env, flags.get("--out"), flags.get("--rows"), mode)
+    return cmd_summarize(env, rest[0], mode)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

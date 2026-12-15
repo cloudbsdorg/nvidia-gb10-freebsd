@@ -1623,6 +1623,28 @@ chown root:wheel '/usr/local/etc/app-compat/credentials'
 chmod 600 '/usr/local/etc/app-compat/credentials'
 ```
 
+## Native workload rows (`native-rows`)
+
+`tests/native-rows/native-rows` runs the workloads of the native NVIDIA stack and reads the rows back
+(`man/native-rows.1`). A row of the `native` layer ran FreeBSD code with no Linux layer under it. A row
+of the `linux` layer is a comparison, shown as "not native"; it never meets a native requirement, and a
+requirement that only a linux row passed fails the run. A native row also fails when a Linux-layer kernel
+module (the Linuxulator, LinuxKPI, the DRM modules) is loaded while it runs.
+
+```sh
+tests/native-rows/native-rows list               # providers, layer, requirement, rows
+tests/native-rows/native-rows run --out DIR      # DIR/results.jsonl and DIR/summary.json
+tests/native-rows/native-rows summarize DIR/results.jsonl
+```
+
+Each provider is one file in `tests/native-rows/providers/` and registers itself; the core names none.
+Today: the native uvm ioctl suite (`uvm_ioctl_test`), the native CUDA launch probe (`cuda_launch_probe`
+with `nvptx-compile`), the libcuda and libcudart suites on the fake backend, and the Linux CUDA sample
+as a comparison. `--json` and `--jsonl` give machine output; the schemas are
+`schema/native-row-1.schema.json` and `schema/native-rows-summary-1.schema.json`. A Vulkan row waits for
+a Vulkan ICD that runs natively on the host. `sh tests/native_rows_harness_test.sh` tests it on fake
+programs, with no GPU and no module loaded.
+
 ## Native CUDA toolchain (cuda-native)
 
 `lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
