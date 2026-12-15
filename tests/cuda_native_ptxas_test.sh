@@ -741,6 +741,34 @@ rc=$?
 [ $rc -eq 1 ] && grep -Fq 'refused on purpose' "$W/wk.err"
 expect_rc "a module with a kernel still goes to the helper and its refusal fails the build" $? 0
 
+# The scan skips comments and strings, and it reads a directive as a word.  A
+# comment mark inside a string (a .file path) does not start a comment and
+# hide a kernel; .entry_x is not a kernel; the last bytes of a file count; an
+# unterminated block comment hides what follows it and ends the scan.
+for case in 'file-star:.file 1 "/src/*.cu"\n.visible .entry k()' \
+    'file-slashes:.file 1 "http://x/a.cu"\n.entry k()' \
+    'escaped-quote:.file 1 "a\\"/*b"\n.entry k()' \
+    'last-bytes:.entry'; do
+	name=${case%%:*}
+	printf '.version 8.7\n.target sm_120\n.address_size 64\n' >"$W/c-$name.ptx"
+	printf "${case#*:}" >>"$W/c-$name.ptx"
+	FX_REFUSE="nvptx-compile: asked on purpose" "$PT" --gpu-name sm_120 --output-file "$W/c-$name.cubin" "$W/c-$name.ptx" >"$W/c.out" 2>"$W/c.err"
+	rc=$?
+	[ $rc -eq 1 ] && grep -Fq 'asked on purpose' "$W/c.err"
+	expect_rc "the helper is asked about a module whose kernel the scan must not miss: $name" $? 0
+done
+for case in 'entry-word:.entry_x k()' 'unterminated:/* .entry k()' \
+    'string-entry:.file 1 ".entry"'; do
+	name=${case%%:*}
+	printf '.version 8.7\n.target sm_120\n.address_size 64\n' >"$W/n-$name.ptx"
+	printf '%s\n' "${case#*:}" >>"$W/n-$name.ptx"
+	rm -f "$W/n.log"
+	FX_REFUSE="nvptx-compile: the module has no kernel" FX_LOG="$W/n.log" "$PT" --gpu-name sm_120 --output-file "$W/n-$name.cubin" "$W/n-$name.ptx" >"$W/n.out" 2>"$W/n.err"
+	rc=$?
+	[ $rc -eq 0 ] && [ ! -e "$W/n.log" ] && [ -s "$W/n-$name.cubin" ]
+	expect_rc "a module with no kernel is assembled without the helper: $name" $? 0
+done
+
 # ---- the manuals -----------------------------------------------------------------
 for man in nvptxas.1 cuda-objdump.1 nvptxas.5; do
 	[ -f "$CN/man/$man" ] || { bad "the manual $man exists"; continue; }

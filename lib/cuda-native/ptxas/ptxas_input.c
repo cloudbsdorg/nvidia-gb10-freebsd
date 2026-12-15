@@ -85,35 +85,79 @@ identifier_char(char c)
 	    (c >= '0' && c <= '9') || c == '_' || c == '$';
 }
 
+/* The index after the string that starts at TEXT[I] (a quote): "..." with
+ * backslash escapes, to the closing quote or the end of the line.
+ * Time: O(string).  Space: O(1). */
+static size_t
+skip_string(const char *text, size_t size, size_t i)
+{
+	i++;
+	while (i < size && text[i] != '"' && text[i] != '\n')
+		i += text[i] == '\\' ? 2 : 1;
+	return i + 1;
+}
+
+/* The index of the end of the line comment that starts at TEXT[I].
+ * Time: O(comment).  Space: O(1). */
+static size_t
+skip_line_comment(const char *text, size_t size, size_t i)
+{
+	while (i < size && text[i] != '\n')
+		i++;
+	return i;
+}
+
+/* The index after the block comment that starts at TEXT[I]; the end of the
+ * text for one that is not closed.  Time: O(comment).  Space: O(1). */
+static size_t
+skip_block_comment(const char *text, size_t size, size_t i)
+{
+	i += 2;
+	while (i < size && !(text[i] == '*' && i + 1 < size &&
+	    text[i + 1] == '/'))
+		i++;
+	return i + 2;
+}
+
+/* Is TEXT[I] the start of the two-character mark MARK? */
+static int
+mark_at(const char *text, size_t size, size_t i, const char *mark)
+{
+	return i + 1 < size && text[i] == mark[0] && text[i + 1] == mark[1];
+}
+
+/* Is the directive at TEXT[I], with a word boundary after it? */
+static int
+entry_at(const char *text, size_t size, size_t i)
+{
+	static const char entry[] = DIRECTIVE_ENTRY;
+	size_t elen = sizeof(entry) - 1;
+
+	return size - i >= elen && memcmp(text + i, entry, elen) == 0 &&
+	    (size - i == elen || !identifier_char(text[i + elen]));
+}
+
 /* Does the PTX hold a .entry directive outside its comments (// to the end
- * of the line, and from the opening to the closing mark of a block comment)?
- * A .entry inside a string or one that follows another directive without a
- * blank counts: the answer errs towards "there is a kernel", which sends the
- * module to the helper.  Time: O(bytes).  Space: O(1). */
+ * of the line, and from the opening to the closing mark of a block comment)
+ * and outside its strings?  A comment mark inside a string (a .file path) is
+ * no comment.  A .entry that follows another directive without a blank
+ * counts, and so does one that ends a file.  Time: O(bytes).  Space: O(1). */
 static int
 text_has_entry(const char *text, size_t size)
 {
-	static const char entry[] = DIRECTIVE_ENTRY;
-	size_t i = 0, elen = sizeof(entry) - 1;
+	size_t i = 0;
 
 	while (i < size) {
-		if (text[i] == '/' && i + 1 < size && text[i + 1] == '/') {
-			while (i < size && text[i] != '\n')
-				i++;
-		} else if (text[i] == '/' && i + 1 < size &&
-		    text[i + 1] == '*') {
-			i += 2;
-			while (i < size && !(text[i] == '*' && i + 1 < size &&
-			    text[i + 1] == '/'))
-				i++;
-			i += 2;
-		} else if (size - i >= elen &&
-		    memcmp(text + i, entry, elen) == 0 &&
-		    (size - i == elen || !identifier_char(text[i + elen]))) {
+		if (text[i] == '"')
+			i = skip_string(text, size, i);
+		else if (mark_at(text, size, i, "//"))
+			i = skip_line_comment(text, size, i);
+		else if (mark_at(text, size, i, "/*"))
+			i = skip_block_comment(text, size, i);
+		else if (entry_at(text, size, i))
 			return 1;
-		} else {
+		else
 			i++;
-		}
 	}
 	return 0;
 }

@@ -49,8 +49,13 @@ instruction the helper names.
 A PTX with no
 .Li .entry
 directive outside its comments (a line comment, or a block comment) holds no
-kernel: the PTX compiler helper is not run, and the cubin holds the PTX and
-no code.
+kernel (a comment mark inside a string is not a comment): the PTX compiler
+helper is not run, the module is checked no further than its
+.Li .target
+and
+.Li .version
+lines, and the cubin holds the PTX and no code, so it has nothing to launch.
+The exit status is 0 on purpose.
 CMake compiles a source with no kernel to identify the compiler, so
 .Nm
 accepts it and succeeds; with

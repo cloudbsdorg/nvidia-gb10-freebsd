@@ -185,7 +185,9 @@ ptxas_assemble(const struct ptxas_options *options)
 		emit_cubin(options, &input, NULL, 0);
 		if (options->verbose)
 			fprintf(stderr, "ptxas info    : no .entry in %s: the "
-			    "cubin holds the PTX and no code\n", options->input);
+			    "cubin holds the PTX and no code; if the PTX should "
+			    "have a kernel, check that its .entry is not in a "
+			    "comment or a string\n", options->input);
 		ptxas_trace(options, 0, 0, 1);
 		free(input.text);
 		return;
