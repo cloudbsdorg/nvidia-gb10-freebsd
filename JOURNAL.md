@@ -1845,3 +1845,7 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - libcudart: cudaFuncGetAttributes, cudaFuncSetAttribute, cudaOccupancyMaxActiveBlocksPerMultiprocessor(WithFlags), cudaOccupancyMaxPotentialBlockSize, cudaHostRegister and cudaHostUnregister call the driver; cudaPointerGetAttributes and cudaLaunchKernelExC are new. The driver table has eight more functions; a driver without one is refused by name. The runtime types of the launch attributes have the layout of the driver's, so the attributes are passed through unconverted.
 - cudaMemcpyAsync and the other async copies of the runtime still wait for the stream and make the synchronous copy; they were not moved to the driver's async calls.
 - The runtime name field of cudaFuncAttributes is the device name of the registered kernel.
+
+## 2026-12-15 #2433 the stream, event and virtual memory probe (agent/2433-stream-vmm-row)
+- tests/libcuda/cuda_stream_vmm_probe (three .c files and a header, each under 500 lines): saxpy on two streams ordered by an event with a dependent launch, cuEventElapsedTime above 0, then saxpy written through a cuMemAddressReserve/cuMemCreate/cuMemMap/cuMemSetAccess range; one JSON line per step, schema, man page, staged by build-cuda-stage.sh.
+- The fake provider runs no kernel, so the suite runs it with --launch-only (verify steps say not-run) and proves that without the flag the check of the data fails.

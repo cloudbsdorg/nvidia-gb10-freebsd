@@ -957,8 +957,8 @@ EOF
 		fi
 	}
 	svp_run fake 0 --compiler "$W/svp-compiler.sh" --launch-only
-	for _svp_s in streams:cuStreamCreate streams:cuEventCreate streams:launch_a streams:launch_b streams:record_done \
-	    streams:wait streams:launch_dependent streams:cuEventSynchronize streams:elapsed streams:cuStreamSynchronize \
+	for _svp_s in streams:cuStreamCreate_a streams:cuStreamCreate_b streams:cuEventCreate_start streams:cuEventCreate_done streams:cuEventCreate_end streams:launch_a streams:launch_b streams:record_done \
+	    streams:wait streams:launch_dependent streams:cuEventSynchronize streams:elapsed streams:cuStreamSynchronize_a streams:cuStreamSynchronize_b \
 	    vmm:reserve vmm:create vmm:map vmm:access vmm:launch vmm:synchronize vmm:unmap vmm:release vmm:free; do
 		svp_has fake "${_svp_s%%:*}" "${_svp_s#*:}" pass
 	done
@@ -992,27 +992,61 @@ sys.exit(0 if ok else 1)' "$W/svp-fake.out"
 	rc=$?
 	if [ "$rc" -ne 0 ] && grep -q 'maybe' "$W/svp-badrecord.val"; then ok "stream and vmm probe: the schema refuses a status it does not define, and the refusal names it"; else bad "stream and vmm probe: the schema refuses a status it does not define"; cat "$W/svp-badrecord.val"; fi
 	# the check of the data is real: without --launch-only the fake backend (it writes nothing) FAILs every output
-	svp_run nocheck 1 --compiler "$W/svp-compiler.sh"
+	svp_n=4096	# the number of elements of the runs that check the data (a multiple of 256, small: they run on the host)
+	svp_run nocheck 1 --compiler "$W/svp-compiler.sh" --count "$svp_n"
 	svp_has nocheck streams verify_a fail
 	svp_has nocheck streams verify_b fail
 	svp_has nocheck streams verify_dependent fail
 	svp_has nocheck vmm verify fail
-	svp_n=1048576	# the default number of elements of the probe
-	grep -q "\"detail\":\"$svp_n of $svp_n elements wrong" "$W/svp-nocheck.out" && ok "stream and vmm probe: a launch that wrote nothing is $svp_n of $svp_n elements wrong" || bad "stream and vmm probe: the failed check does not count the elements"
+	[ "$(grep -c "\"detail\":\"$svp_n of $svp_n elements wrong" "$W/svp-nocheck.out")" = 4 ] && ok "stream and vmm probe: a launch that wrote nothing is $svp_n of $svp_n elements wrong in all four outputs" || bad "stream and vmm probe: the failed checks do not all count the elements"
 	svp_has nocheck cleanup release pass
 	grep -q '"kernel":"cleanup","step":"[^"]*","status":"fail"' "$W/svp-nocheck.out" && bad "stream and vmm probe: the cleanup after a failed check releases everything" || ok "stream and vmm probe: the cleanup after a failed check releases everything"
 	# every error path: a wrong command line is 2, a device that is not there and a compiler that is not there are 1
 	svp_run help 0 --help
 	svp_run badarg 2 --no-such-option
 	svp_run badcount 2 --count 100
+	grep -q "bad argument '--count' with the value '100'" "$W/svp-badcount.out" && ok "stream and vmm probe: a rejected value is reported under the name of its option, with the value" || bad "stream and vmm probe: the rejected count is not named: $(head -1 "$W/svp-badcount.out")"
 	svp_run novalue 2 --sm
-	svp_run device 1 --compiler "$W/svp-compiler.sh" --launch-only --device 5
+	grep -q "bad argument '--sm' without a value" "$W/svp-novalue.out" && ok "stream and vmm probe: an option without its value says so" || bad "stream and vmm probe: the missing value is not named: $(head -1 "$W/svp-novalue.out")"
+	svp_run lowsm 2 --sm 5
+	svp_run device 1 --compiler "$W/svp-compiler.sh" --launch-only --device 63	# the highest ordinal the probe takes: the fake has no such device
 	svp_has device driver cuDeviceGet fail
-	svp_run refuse 1 --compiler "$W/no-such-compiler" --launch-only
-	svp_has refuse module cuModuleLoadData fail
+	# with a fake GPU that runs saxpy (the library sources and the probe in one program) the checks of the data are
+	# reached in both directions: right data passes every check, one wrong element fails every check and is counted
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" -I"$NVRM_INC" -I"$T" \
+	    "$T/cuda_stream_vmm_executor_test.c" "$T/cuda_stream_vmm_report.c" "$T/cuda_stream_vmm_steps.c" \
+	    $LIBCUDA_SRCS -lthr -lm -o "$W/bin/svp_executor_test" >"$W/build-svp-exec.log" 2>&1
+	rc=$?
+	expect_rc "stream and vmm probe: the probe with a fake GPU that runs saxpy builds" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-svp-exec.log"
+	if [ "$rc" -eq 0 ]; then
+		svpx_run() {	# svpx_run NAME MODE WANT_RC ARGS...
+			_svpx_name=$1; _svpx_mode=$2; _svpx_want=$3; shift 3
+			env CUDA_NATIVE_BACKEND=fake SVP_EXECUTOR_MODE="$_svpx_mode" "$W/bin/svp_executor_test" "$@" >"$W/svp-$_svpx_name.out" 2>&1
+			expect_rc "stream and vmm probe: $_svpx_name (executor mode $_svpx_mode) exits $_svpx_want" "$?" "$_svpx_want"
+		}
+		svpx_run exec saxpy 0 --compiler "$W/svp-compiler.sh" --count "$svp_n"
+		for _svp_s in streams:verify_a streams:verify_b streams:verify_dependent vmm:verify; do
+			svp_has exec "${_svp_s%%:*}" "${_svp_s#*:}" pass
+		done
+		grep -q '"summary":true.*"failed":0,"not_run":0}' "$W/svp-exec.out" && ok "stream and vmm probe: with right data nothing failed and nothing was not run" || bad "stream and vmm probe: the summary of the run with right data: $(tail -1 "$W/svp-exec.out")"
+		# the target line of the PTX follows --sm (the default and 80), and a module that is not PTX is a failed load
+		svpx_run target target 0
+		svpx_run badptx badptx 1 --count "$svp_n"
+		svp_has badptx module cuModuleLoadData fail
+		svp_has badptx cleanup release pass
+		grep -q '"kernel":"streams"\|"kernel":"vmm"' "$W/svp-badptx.out" && bad "stream and vmm probe: after a failed load no part runs" || ok "stream and vmm probe: after a failed load no part runs"
+		svpx_run corrupt corrupt 1 --compiler "$W/svp-compiler.sh" --count "$svp_n"
+		for _svp_s in streams:verify_a streams:verify_b streams:verify_dependent vmm:verify; do
+			svp_has corrupt "${_svp_s%%:*}" "${_svp_s#*:}" fail
+		done
+		[ "$(grep -c "\"detail\":\"1 of $svp_n elements wrong, the first at 7: got -12345, want" "$W/svp-corrupt.out")" = 4 ] && ok "stream and vmm probe: one wrong element is found, counted and named in all four outputs" || bad "stream and vmm probe: the wrong element is not reported in all four outputs"
+	fi
+	# the fake provider never starts the compiler, so a compiler that is not there is a failed step only on the real
+	# provider; here the same run passes, which is proved so that the claim is not made twice
+	svp_run nocompiler 0 --compiler "$W/no-such-compiler" --launch-only
+	svp_has nocompiler module cuModuleLoadData pass
 	svp_run sm80 0 --compiler "$W/svp-compiler.sh" --sm 80 --launch-only
-	grep -q '^\.target sm_80$' "$W/svp-sm80.ptx" && ok "stream and vmm probe: --sm 80 is the .target of the PTX the compiler is given" || bad "stream and vmm probe: --sm 80 did not reach the PTX: $(grep '^.target' "$W/svp-sm80.ptx")"
-	grep -q '^\.target sm_120$' "$W/svp-fake.ptx" && ok "stream and vmm probe: the default target of the PTX is sm_120" || bad "stream and vmm probe: the default target is not sm_120: $(grep '^.target' "$W/svp-fake.ptx")"
 	if [ -n "${LIBCUDA_TEST_PTX_COMPILER:-}" ] && [ -x "$LIBCUDA_TEST_PTX_COMPILER" ]; then
 		svp_run real 0 --compiler "$LIBCUDA_TEST_PTX_COMPILER" --launch-only
 		svp_has real module cuModuleLoadData pass
@@ -1068,7 +1102,7 @@ expect_rc "build-cuda-stage.sh run again succeeds" "$?" 0
 (cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_launch_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run.out" 2>&1
 grep -q '^FAIL saxpy compile: ' "$W/bcs/run.out" && ok "build-cuda-stage.sh: the staged probe runs from the stage and reports a compiler that is not there" || bad "build-cuda-stage.sh: the staged probe run: $(head -3 "$W/bcs/run.out")"
 (cd "$W/bcs/stage" && env CUDA_NATIVE_BACKEND=fake LD_LIBRARY_PATH="$W/bcs/stage" ./cuda_stream_vmm_probe --compiler "$W/bcs/stub-sh-compiler" --launch-only) >"$W/bcs/run-svp.out" 2>&1
-grep -q '"step":"cuModuleLoadData","status":"fail"' "$W/bcs/run-svp.out" && ok "build-cuda-stage.sh: the staged stream and vmm probe runs from the stage and reports a compiler that is not there" || bad "build-cuda-stage.sh: the staged stream and vmm probe run: $(head -3 "$W/bcs/run-svp.out")"
+grep -q '"summary":true.*"failed":0' "$W/bcs/run-svp.out" && ok "build-cuda-stage.sh: the staged stream and vmm probe runs from the stage with the staged library and fails no step" || bad "build-cuda-stage.sh: the staged stream and vmm probe run: $(head -3 "$W/bcs/run-svp.out")"
 for man in "$T/cuda_launch_probe.1" "$T/cuda_stream_vmm_probe.1"; do
 	mandoc -T lint -W warning "$man" >"$W/mandoc.log" 2>&1
 	rc=$?
