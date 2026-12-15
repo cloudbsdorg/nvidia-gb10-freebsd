@@ -31,9 +31,6 @@
 #ifdef CUDA_NATIVE_DP4A_FIRST_ARCH
 #error "CUDA_NATIVE_DP4A_FIRST_ARCH leaks from cuda_native/dp4a.h: add #undef at its end"
 #endif
-#ifdef CUDA_NATIVE_WRAPPER_HOST_ARCH
-#error "CUDA_NATIVE_WRAPPER_HOST_ARCH leaks from cuda_native/dp4a.h: add #undef at its end"
-#endif
 
 #if defined(__CUDA_ARCH__)
 

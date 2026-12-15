@@ -27,13 +27,11 @@
 
 #include "host_defines.h"
 
-/* clang's CUDA wrapper defines __CUDA_ARCH__ as 9999 while it reads
- * <cuda_runtime.h> in a host compile (and __NVPTX__ is defined there too), so
- * the device is told by an architecture below that placeholder. */
-#define CUDA_NATIVE_WRAPPER_HOST_ARCH 9999
+#include "cuda_native/arch.h"
+
+/* The first architecture with dp4a and dp2a. */
 #define CUDA_NATIVE_DP4A_FIRST_ARCH 610
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= CUDA_NATIVE_DP4A_FIRST_ARCH) && \
-    (__CUDA_ARCH__ < CUDA_NATIVE_WRAPPER_HOST_ARCH) && \
+#if CUDA_NATIVE_DEVICE_ARCH_AT_LEAST(CUDA_NATIVE_DP4A_FIRST_ARCH) && \
     !defined(CUDA_NATIVE_DP4A_SOFTWARE)
 #define CUDA_NATIVE_HAS_DP4A 1
 #else
@@ -198,7 +196,6 @@ __host__ __device__ __forceinline__ unsigned int __dp2a_hi(unsigned int a,
 /* The working macros stay inside this header. */
 #undef CUDA_NATIVE_HAS_DP4A
 #undef CUDA_NATIVE_DP4A_FIRST_ARCH
-#undef CUDA_NATIVE_WRAPPER_HOST_ARCH
 
 #endif /* __cplusplus */
 

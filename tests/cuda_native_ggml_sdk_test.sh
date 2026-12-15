@@ -4,7 +4,7 @@
 #
 # cuda_native_ggml_sdk_test.sh - the SDK names ggml-cuda needs beyond the
 # first rounds (Track #2433): half, half2, nv_bfloat16 and make_half2, and
-# __dp4a, __dp2a_lo and __dp2a_hi.
+# __dp4a, __dp2a_lo and __dp2a_hi, and the programmatic dependent launch calls.
 # The shared steps are in cuda_native_hdr_lib.sh.
 #
 # Run: sh tests/cuda_native_ggml_sdk_test.sh
@@ -16,8 +16,9 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 hdr_setup ggml_sdk
 
 hdr_provenance "$HERE/cuda_native_ggml_sdk_test.sh" "$K/half_alias_test.cu" \
-    "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h"
-hdr_budget "$INC/cuda_native/dp4a.h"
+    "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h" \
+    "$K/pdl_test.cu" "$K/pdl_host_negative.cu" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
+hdr_budget "$INC/cuda_native/dp4a.h" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 
 hdr_host half_alias_test "$K/half_alias_test.cu" -I"$K"
 hdr_isa half_alias_test "$K/half_alias_test.cu" "$ARCH"
@@ -69,6 +70,24 @@ if hdr_ptx dp4a_soft "$K/dp4a_test.cu" "$ARCH" "$W/dp4a.soft.ptx" \
 		fi
 	done
 fi
+
+# Programmatic dependent launch: griddepcontrol from sm_90, a no-op below it,
+# and a host function may not call either.
+hdr_isa pdl_test "$K/pdl_test.cu" "$ARCH"
+if hdr_ptx pdl_sm80 "$K/pdl_test.cu" sm_80 "$W/pdl.sm80.ptx"; then
+	nentry=$(grep -c '^\.visible \.entry k_pdl' "$W/pdl.sm80.ptx")
+	if grep -q 'griddepcontrol' "$W/pdl.sm80.ptx"; then
+		bad "the sm_80 PTX of pdl_test.cu carries griddepcontrol, which sm_80 does not have"
+	elif [ "$nentry" -ne 3 ]; then
+		bad "the sm_80 PTX of pdl_test.cu has $nentry kernels, want 3"
+	else
+		ok "the sm_80 PTX of pdl_test.cu has the three kernels and no griddepcontrol (the no-op)"
+	fi
+fi
+# sm_90 is the first architecture with the instruction: every kernel there.
+hdr_isa pdl_sm90 "$K/pdl_test.cu" sm_90
+hdr_refused pdl_host_negative "$K/pdl_host_negative.cu" \
+    'call to __device__ function from __host__ function'
 
 # With the conversions opted out, make_half2 of floats is refused.
 hdr_refused half_alias_negative "$K/half_alias_negative.cu" \

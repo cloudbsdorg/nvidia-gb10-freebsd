@@ -32,5 +32,7 @@
 /* The integer dot products (sm_61 intrinsics; clang includes
  * sm_61_intrinsics.hpp where __host__ is not available). */
 #include "cuda_native/dp4a.h"
+/* Programmatic dependent launch (griddepcontrol from sm_90). */
+#include "cuda_native/pdl.h"
 
 #endif /* CUDA_NATIVE_CUDA_RUNTIME_H_ */
