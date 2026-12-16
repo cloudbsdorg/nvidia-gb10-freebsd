@@ -2,10 +2,13 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * kernel_test.c - the attributes of a kernel, the occupancy of a kernel and
- * the launch with attributes, on the fake backend: the contract of each
- * call and every error path of it.  The fake profile is the default one, a
- * GB206 of compute capability 12.0 with 36 multiprocessors.
+ * kernel_test.c - the attributes of a kernel and its occupancy, on the fake
+ * backend: the contract of each call and every error path of it.  The fake
+ * profile is the default one, a GB206 of compute capability 12.0 with 36
+ * multiprocessors.  The launch with a configuration and its attributes is in
+ * kernel_launch_test.c, which this file includes: the program is one
+ * translation unit, so the checks of the launch count in the summary of the
+ * run.
  *
  * Usage: kernel_test preinit | main
  * "preinit" runs in a process of its own: it needs a library that was never
@@ -336,32 +339,30 @@ check_potential(void)
 	    0, 0), CUDA_ERROR_INVALID_CONTEXT);
 }
 
-static CUlaunchConfig
-config_make(CUlaunchAttribute *attrs, unsigned count)
+/* Two contexts, and the kernels of the test in each: the function of the
+ * second is the one of another context. */
+static void
+setup(CUmodule *module, CUmodule *other)
 {
-	CUlaunchConfig config;
+	CUcontext made[2];
 
-	memset(&config, 0, sizeof(config));
-	config.gridDimX = 3;
-	config.gridDimY = 2;
-	config.gridDimZ = 1;
-	config.blockDimX = 64;
-	config.blockDimY = 1;
-	config.blockDimZ = 1;
-	config.sharedMemBytes = 256;
-	config.attrs = attrs;
-	config.numAttrs = count;
-	return (config);
-}
-
-static CUlaunchAttribute
-attribute_make(CUlaunchAttributeID id)
-{
-	CUlaunchAttribute attribute;
-
-	memset(&attribute, 0, sizeof(attribute));
-	attribute.id = id;
-	return (attribute);
+	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxCreate(&made[0], 0, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxCreate(&made[1], 0, 0), CUDA_SUCCESS);
+	ctx = made[0];
+	ctx2 = made[1];
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
+	check_all_refuse(CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuCtxSetCurrent(ctx2), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleLoadData(other, kernels_ptx), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&elsewhere, *other, "plain"), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleLoadData(module, kernels_ptx), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&plain, *module, "plain"), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&shared_k, *module, "shared_k"),
+	    CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&capped, *module, "capped"), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&exact, *module, "exact"), CUDA_SUCCESS);
 }
 
 /* A huge dynamic size does not wrap into one that fits, and a kernel with 65
@@ -398,132 +399,10 @@ check_limits(void)
 	    limits.threads / 128);
 }
 
-static void
-check_launch_ex(void)
-{
-	CUlaunchAttribute list[4];
-	CUlaunchConfig config = config_make(NULL, 0);
-	unsigned before = cuda_fake_launch_count();
-	CUstream s = NULL;
-
-	cuda_fake_set_executor(executor, NULL);
-	CHECK_EQ(cuLaunchKernelEx(NULL, plain, NULL, NULL), CUDA_ERROR_INVALID_VALUE);
-	config.numAttrs = 1;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_INVALID_VALUE);
-	config.numAttrs = 0;
-	CHECK_EQ(cuda_fake_launch_count(), before);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL), CUDA_SUCCESS);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
-	CHECK_EQ(seen.grid[0], 3);
-	CHECK_EQ(seen.grid[1], 2);
-	CHECK_EQ(seen.block[0], 64);
-	CHECK_EQ(seen.shared, 256);
-	/* The advice that changes nothing is taken, and the launch is made. */
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_IGNORE);
-	list[1] = attribute_make(CU_LAUNCH_ATTRIBUTE_PRIORITY);
-	list[1].value.priority = -1;
-	list[2] = attribute_make(CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION);
-	list[2].value.clusterDim.x = 1;
-	list[2].value.clusterDim.y = 1;
-	list[2].value.clusterDim.z = 1;
-	list[3] = attribute_make(CU_LAUNCH_ATTRIBUTE_COOPERATIVE);
-	config = config_make(list, 4);
-	before = cuda_fake_launch_count();
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL), CUDA_SUCCESS);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_ACCESS_POLICY_WINDOW);
-	list[1] = attribute_make(CU_LAUNCH_ATTRIBUTE_SYNCHRONIZATION_POLICY);
-	list[2] = attribute_make(CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION);
-	list[3] = attribute_make(CU_LAUNCH_ATTRIBUTE_MEM_SYNC_DOMAIN);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL), CUDA_SUCCESS);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT);
-	list[1] = attribute_make(CU_LAUNCH_ATTRIBUTE_MEM_SYNC_DOMAIN_MAP);
-	list[2] = attribute_make(CU_LAUNCH_ATTRIBUTE_CLUSTER_SCHEDULING_POLICY_PREFERENCE);
-	list[3] = attribute_make(CU_LAUNCH_ATTRIBUTE_PREFERRED_CLUSTER_DIMENSION);
-	list[3].value.clusterDim.x = 1;
-	list[3].value.clusterDim.y = 1;
-	list[3].value.clusterDim.z = 1;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL), CUDA_SUCCESS);
-	/* What the launch cannot do is refused, by name, and nothing runs. */
-	before = cuda_fake_launch_count();
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_COOPERATIVE);
-	list[0].value.cooperative = 1;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	CHECK(strstr(cudaNativeFailureReason(), "cooperative") != NULL);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_CLUSTER_DIMENSION);
-	list[0].value.clusterDim.x = 2;
-	list[0].value.clusterDim.y = 1;
-	list[0].value.clusterDim.z = 1;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	list[3].value.clusterDim.z = 2;
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_IGNORE);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_EVENT);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	CHECK(strstr(cudaNativeFailureReason(), "event") != NULL);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_LAUNCH_COMPLETION_EVENT);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	list[0] = attribute_make(CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_NOT_SUPPORTED);
-	list[0] = attribute_make((CUlaunchAttributeID)99);
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuda_fake_launch_count(), before);
-	/* The launch itself is the launch of cuLaunchKernel. */
-	config = config_make(NULL, 0);
-	CHECK_EQ(cuLaunchKernelEx(&config, NULL, NULL, NULL),
-	    CUDA_ERROR_INVALID_HANDLE);
-	config.hStream = BOGUS_STREAM;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_INVALID_HANDLE);
-	config.hStream = NULL;
-	config.blockDimX = 0;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_INVALID_VALUE);
-	config.blockDimX = 64;
-	config.sharedMemBytes = BLOCK_SHARED_OPTIN + 1;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL),
-	    CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES);
-	config.sharedMemBytes = 0;
-	CHECK_EQ(cuStreamCreate(&s, 0), CUDA_SUCCESS);
-	config.hStream = s;
-	CHECK_EQ(cuLaunchKernelEx(&config, plain, NULL, NULL), CUDA_SUCCESS);
-	CHECK_EQ(cuStreamDestroy(s), CUDA_SUCCESS);
-	cuda_fake_set_executor(NULL, NULL);
-}
-
-/* Two contexts, and the kernels of the test in each: the function of the
- * second is the one of another context. */
-static void
-setup(CUmodule *module, CUmodule *other)
-{
-	CUcontext made[2];
-
-	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxCreate(&made[0], 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxCreate(&made[1], 0, 0), CUDA_SUCCESS);
-	ctx = made[0];
-	ctx2 = made[1];
-	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
-	check_all_refuse(CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuCtxSetCurrent(ctx2), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleLoadData(other, kernels_ptx), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleGetFunction(&elsewhere, *other, "plain"), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleLoadData(module, kernels_ptx), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleGetFunction(&plain, *module, "plain"), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleGetFunction(&shared_k, *module, "shared_k"),
-	    CUDA_SUCCESS);
-	CHECK_EQ(cuModuleGetFunction(&capped, *module, "capped"), CUDA_SUCCESS);
-	CHECK_EQ(cuModuleGetFunction(&exact, *module, "exact"), CUDA_SUCCESS);
-}
+/* The launch with a configuration and its attributes.  The file is part of
+ * this translation unit: the checks of the launch count in the summary of the
+ * run and a failure of one of them fails the program. */
+#include "kernel_launch_test.c"
 
 static int
 mode_main(void)

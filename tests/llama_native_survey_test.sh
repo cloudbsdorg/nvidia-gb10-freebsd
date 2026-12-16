@@ -420,9 +420,25 @@ grep -q 'SURVEY_CLANG=/usr/local/llvm23/bin/clang++' "$DOC"
 expect_rc "the document gives the survey a compiler it can use" $? 0
 grep -q '^## 3\. The ladder behind the gate' "$DOC" && grep -q 'section 3' "$DOC"
 expect_rc "the document's reference to the ladder resolves to a heading" $? 0
-! grep -q '/home/' "$DOC"
-expect_rc "the document carries no personal path" $? 0
-
+# The needles of the personal paths are the ones the list of the repository
+# holds, and the list is read here: a file of the tests that carries the
+# needle itself is a hit of the scan of the tests.  The list must hold a
+# needle: an empty one would make this check pass without checking anything.
+LIST=$REAL_REPO/tests/lib/personal-paths.txt
+[ -r "$LIST" ]
+expect_rc "the list of the personal-path needles is readable" $? 0
+NEEDLES=0
+while IFS= read -r NEEDLE || [ -n "$NEEDLE" ]; do
+	NEEDLE=$(printf '%s' "$NEEDLE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+	case $NEEDLE in
+	'' | '#'*) continue ;;
+	esac
+	NEEDLES=$((NEEDLES + 1))
+	! grep -qF -e "$NEEDLE" "$DOC"
+	expect_rc "the document carries no personal path ($NEEDLE)" $? 0
+done < "$LIST"
+[ "$NEEDLES" -gt 0 ]
+expect_rc "the list of the personal-path needles holds a needle" $? 0
 # ---- refusals -------------------------------------------------------------
 rc=0
 sh "$SURVEY" "$SRC" "$SDK" "$W/work" > "$W/refuse-work.log" 2>&1 || rc=$?

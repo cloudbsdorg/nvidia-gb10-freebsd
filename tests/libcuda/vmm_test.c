@@ -4,7 +4,11 @@
  *
  * vmm_test.c - the virtual memory management calls of libcuda on the fake
  * backend: the contract of each call and every error path of it.  The
- * provider calls of the nvrm backend are in vmm_nvrm_test.c.
+ * provider calls of the nvrm backend are in vmm_nvrm_test.c.  The mapping
+ * with its access and the data of a mapping are in vmm_map_test.c and
+ * vmm_data_test.c; both files are part of this translation unit, which
+ * includes them after the fixtures they share with it, so their checks count
+ * in the summary of the run.
  *
  * Usage: vmm_test preinit | main
  * "preinit" runs in a process of its own: it needs a library that was never
@@ -261,116 +265,6 @@ check_no_backend(void)
 	CHECK_EQ(cuMemAddressFree(ptr, gran), CUDA_SUCCESS);
 }
 
-static void
-check_map_arguments(void)
-{
-	CUmemGenericAllocationHandle h = memory_make(2 * gran), other = 0;
-	CUdeviceptr r = 0, outside = 0;
-
-	CHECK_EQ(cuMemAddressReserve(&r, 4 * gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressReserve(&outside, gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemMap(r, 0, 0, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemMap(r, gran + 1, 0, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "size of a mapping") != NULL);
-	CHECK_EQ(cuMemMap(r + 1, gran, 0, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "address of a mapping") != NULL);
-	CHECK(strstr(cudaNativeFailureReason(),
-	    "cuMemGetAllocationGranularity") != NULL);
-	CHECK_EQ(cuMemMap(r, gran, 1, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "offset of a mapping") != NULL);
-	CHECK_EQ(cuMemMap(BOGUS_ADDRESS, gran, 0, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemMap(r + 3 * gran, 2 * gran, 0, h, 0),
-	    CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "reservation") != NULL);
-	CHECK_EQ(cuMemMap(r, gran, 0, BOGUS_HANDLE, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemMap(r, gran, 2 * gran, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemMap(r, 2 * gran, gran, h, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "past the end") != NULL);
-	/* The memory of another context. */
-	CHECK_EQ(cuCtxSetCurrent(ctx2), CUDA_SUCCESS);
-	other = memory_make(gran);
-	CHECK_EQ(cuMemMap(r, gran, 0, other, 0), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuMemRelease(other), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
-	/* A first mapping, then one that meets it. */
-	CHECK_EQ(cuMemMap(r + gran, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r + gran, gran, gran, h, 0), CUDA_ERROR_ALREADY_MAPPED);
-	CHECK_EQ(cuMemMap(r, 2 * gran, 0, h, 0), CUDA_ERROR_ALREADY_MAPPED);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r, 2 * gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(outside, gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(r, 4 * gran), CUDA_SUCCESS);
-}
-
-static void
-check_access_arguments(void)
-{
-	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE), bad;
-	CUmemGenericAllocationHandle h = memory_make(gran);
-	CUdeviceptr r = 0;
-
-	CHECK_EQ(cuMemAddressReserve(&r, 2 * gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemSetAccess(r, gran, NULL, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemSetAccess(r, 0, &rw, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemSetAccess(BOGUS_ADDRESS, gran, &rw, 1),
-	    CUDA_ERROR_INVALID_VALUE);
-	bad = rw;
-	bad.flags = (CUmemAccess_flags)2;
-	CHECK_EQ(cuMemSetAccess(r, gran, &bad, 1), CUDA_ERROR_INVALID_VALUE);
-	bad = rw;
-	bad.location.type = CU_MEM_LOCATION_TYPE_HOST;
-	CHECK_EQ(cuMemSetAccess(r, gran, &bad, 1), CUDA_ERROR_INVALID_VALUE);
-	bad = rw;
-	bad.location.id = 1;
-	CHECK_EQ(cuMemSetAccess(r, gran, &bad, 1), CUDA_ERROR_NOT_SUPPORTED);
-	CHECK(strstr(cudaNativeFailureReason(), "peer access") != NULL);
-	/* The range holds no mapping, or part of one. */
-	CHECK_EQ(cuMemSetAccess(r + gran, gran, &rw, 1), CUDA_ERROR_NOT_MAPPED);
-	CHECK_EQ(cuMemSetAccess(r, 2 * gran, &rw, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxSetCurrent(ctx2), CUDA_SUCCESS);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(r, 2 * gran), CUDA_SUCCESS);
-}
-
-static void
-check_unmap_arguments(void)
-{
-	CUmemGenericAllocationHandle h = memory_make(2 * gran);
-	CUdeviceptr r = 0, whole = 0;
-
-	CHECK_EQ(cuMemAddressReserve(&r, 4 * gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(BOGUS_ADDRESS, gran), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_ERROR_NOT_MAPPED);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r + gran, gran, gran, h, 0), CUDA_SUCCESS);
-	/* A range that cuts a mapping, or holds a hole, is not unmapped. */
-	CHECK_EQ(cuMemUnmap(r, gran / 2), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(r + gran / 2, gran), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(r + gran, 2 * gran), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(r + 2 * gran, gran), CUDA_ERROR_NOT_MAPPED);
-	CHECK_EQ(cuMemAddressFree(r, 4 * gran), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "cuMemUnmap") != NULL);
-	/* Both mappings in one call. */
-	CHECK_EQ(cuMemUnmap(r, 2 * gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_ERROR_NOT_MAPPED);
-	whole = r;
-	CHECK_EQ(cuMemMap(whole, 2 * gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(whole, 2 * gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(r, 4 * gran), CUDA_SUCCESS);
-}
-
 /* The bytes of a range of the device, read back. */
 static int
 bytes_are(CUdeviceptr at, size_t n, unsigned char value)
@@ -387,135 +281,6 @@ bytes_are(CUdeviceptr at, size_t n, unsigned char value)
 		same = buffer[i] == value;
 	free(buffer);
 	return (same);
-}
-
-static void
-check_data(void)
-{
-	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
-	CUmemAccessDesc ro = access_make(CU_MEM_ACCESS_FLAGS_PROT_READ);
-	CUmemAccessDesc none = access_make(CU_MEM_ACCESS_FLAGS_PROT_NONE);
-	CUmemGenericAllocationHandle p1 = memory_make(2 * gran);
-	CUmemGenericAllocationHandle p2 = memory_make(gran);
-	CUdeviceptr r = 0;
-	unsigned char byte = 0;
-
-	CHECK_EQ(cuMemAddressReserve(&r, 5 * gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r, 2 * gran, 0, p1, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r + 2 * gran, gran, 0, p2, 0), CUDA_SUCCESS);
-	/* No access yet: the device may not touch the range. */
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "cuMemSetAccess") != NULL);
-	CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemsetD32(r, 0, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemcpyHtoD(r, &byte, 1), CUDA_ERROR_INVALID_VALUE);
-	/* One call gives the access of both mappings. */
-	CHECK_EQ(cuMemSetAccess(r, 3 * gran, &rw, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemsetD8(r + gran, PATTERN, gran), CUDA_SUCCESS);
-	CHECK(bytes_are(r + gran, gran, PATTERN));
-	CHECK(bytes_are(r, gran, 0));
-	/* The second half of the first memory, shown where the first half
-	 * of nothing was: the offset names the bytes. */
-	CHECK_EQ(cuMemMap(r + 3 * gran, gran, gran, p1, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemSetAccess(r + 3 * gran, gran, &rw, 1), CUDA_SUCCESS);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	CHECK_EQ(cuMemcpyDtoD(r + 2 * gran, r + 3 * gran, gran), CUDA_SUCCESS);
-	CHECK(bytes_are(r + 2 * gran, gran, PATTERN));
-	/* A free is not an unmap, and the range stays. */
-	CHECK_EQ(cuMemFree(r + 3 * gran), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "cuMemUnmap") != NULL);
-	CHECK_EQ(cuMemFree(r), CUDA_ERROR_INVALID_VALUE);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	/* Read only: a read is allowed and a write is not. */
-	CHECK_EQ(cuMemSetAccess(r + 3 * gran, gran, &ro, 1), CUDA_SUCCESS);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	CHECK_EQ(cuMemsetD8(r + 3 * gran, 0, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "write") != NULL);
-	CHECK_EQ(cuMemcpyHtoD(r + 3 * gran, &byte, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemcpyDtoD(r + 3 * gran, r, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "destination") != NULL);
-	CHECK(strstr(cudaNativeFailureReason(), "READWRITE") != NULL);
-	CHECK_EQ(cuMemcpyDtoD(r, r + 3 * gran, 1), CUDA_SUCCESS);
-	/* No access: nothing is allowed, and the memory is kept. */
-	CHECK_EQ(cuMemSetAccess(r + 3 * gran, gran, &none, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemcpyDtoH(&byte, r + 3 * gran, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK(strstr(cudaNativeFailureReason(), "source") != NULL);
-	CHECK_EQ(cuMemSetAccess(r + 3 * gran, gran, &rw, 1), CUDA_SUCCESS);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	/* The memory outlives its handle: the mappings keep it. */
-	CHECK_EQ(cuMemRelease(p1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r + 4 * gran, gran, 0, p1, 0), CUDA_ERROR_INVALID_VALUE);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	CHECK_EQ(cuMemUnmap(r, 2 * gran), CUDA_SUCCESS);
-	CHECK(bytes_are(r + 3 * gran, gran, PATTERN));
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
-	/* Mapped again, the range is without access again. */
-	CHECK_EQ(cuMemMap(r, gran, 0, p2, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r + 2 * gran, 2 * gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(p2), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(r, 5 * gran), CUDA_SUCCESS);
-}
-
-/* A set-access that fails and cannot put the old access back leaves the
- * device without access, and the mapping says so. */
-static void
-check_protect_failure(void)
-{
-	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
-	CUmemAccessDesc ro = access_make(CU_MEM_ACCESS_FLAGS_PROT_READ);
-	CUmemGenericAllocationHandle h = memory_make(gran);
-	CUdeviceptr r = 0;
-	unsigned char byte = 0;
-
-	CHECK_EQ(cuMemAddressReserve(&r, gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
-	/* The new tables are refused and the old ones come back. */
-	cuda_fake_vmm_fail_protect(1);
-	CHECK_EQ(cuMemSetAccess(r, gran, &ro, 1), CUDA_ERROR_UNKNOWN);
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_SUCCESS);
-	/* Both are refused: no access is the truth. */
-	cuda_fake_vmm_fail_protect(2);
-	CHECK_EQ(cuMemSetAccess(r, gran, &ro, 1), CUDA_ERROR_UNKNOWN);
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_SUCCESS);
-	CHECK_EQ(cuMemUnmap(r, gran), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressFree(r, gran), CUDA_SUCCESS);
-}
-
-static void
-check_teardown(void)
-{
-	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
-	CUmemGenericAllocationHandle h;
-	unsigned reservations, physical, mappings;
-	CUdeviceptr r = 0, kept = 0;
-	CUcontext third = NULL;
-
-	CHECK_EQ(cuCtxCreate(&third, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuCtxSetCurrent(third), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressReserve(&r, 2 * gran, 0, 0, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemAddressReserve(&kept, gran, 0, 0, 0), CUDA_SUCCESS);
-	h = memory_make(2 * gran);
-	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
-	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
-	(void)memory_make(gran);
-	cuda_vmm_test_counts(&reservations, &physical, &mappings);
-	CHECK_EQ(mappings, 1);
-	CHECK(reservations >= 2 && physical >= 2);
-	/* The context goes with a mapping, a handle and two ranges left. */
-	CHECK_EQ(cuCtxDestroy(third), CUDA_SUCCESS);
-	cuda_vmm_test_counts(&reservations, &physical, &mappings);
-	CHECK_EQ(reservations, 0);
-	CHECK_EQ(physical, 0);
-	CHECK_EQ(mappings, 0);
-	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
-	CHECK_EQ(cuMemRelease(h), CUDA_ERROR_INVALID_VALUE);
 }
 
 /* The threads of the stress and the cycles each makes. */
@@ -583,6 +348,12 @@ check_names(void)
 	CHECK_EQ(sizeof(CUmemAllocationProp), 32);
 	CHECK_EQ(sizeof(CUmemAccessDesc), 12);
 }
+
+/* The mapping with its access and the data of a mapping.  The files are part
+ * of this translation unit: their checks count in the summary of the run and
+ * a failure of one of them fails the program. */
+#include "vmm_map_test.c"
+#include "vmm_data_test.c"
 
 int
 main(int argc, char **argv)

@@ -38,7 +38,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 TOOL=$REPO/tools/coverage-report
 DATA=$REPO/docs/coverage/native-cuda.jsonl
-SCHEMA=$REPO/schema/native-cuda-coverage-2.schema.json
+SCHEMA=$REPO/schema/native-cuda-coverage-3.schema.json
 OUT_SCHEMA=$REPO/schema/coverage-report-1.schema.json
 MAN=$REPO/man/coverage-report.1
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
@@ -154,6 +154,14 @@ elif mode == "test-name-unmatched-paren":
     r = first(repo_covered)
     set_repo(r, "tests/fixtures/coverage-name.c", "unmatched_paren")
     r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-keyword":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "while")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-macro-end":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "do")
+    r["item"] = "cuFixtureSymbol"
 elif mode == "test-mixed-scope":
     r = first(repo_covered)
     r["tests"].append({"scope": "unmerged-branch",
@@ -166,6 +174,20 @@ elif mode == "test-path-outside":
         if t["scope"] == "repo":
             t["path"] = "../../etc/passwd"
             break
+elif mode == "untested-test-missing":
+    r = first(lambda r: r["status"] == "covered-untested")
+    for t in r["tests"]:
+        if t["scope"] == "repo":
+            t["path"] = "tests/fixtures/coverage-name-none.c"
+            break
+elif mode == "status-unproven":
+    r = first(lambda r: r["status"] == "covered-untested")
+    r["status"] = "covered-tested"
+elif mode == "unproven-list-missing":
+    r = first(lambda r: r["status"] == "covered-untested")
+    head = next(x for x in recs if x.get("record") == "header")
+    head["device_unproven_rows"] = [i for i in head["device_unproven_rows"]
+                                    if i != r["id"]]
 elif mode == "duplicate-row":
     row = dict(first(lambda r: True))
     row["id"] = "ptx-9999"
@@ -254,13 +276,34 @@ rows = [json.loads(l) for l in open(sys.argv[2])]
 items = [r for r in rows if r["record"] == "item"]
 t = d["counts"]["total"]
 assert t["rows"] == len(items) > 0, (t, len(items))
-for s in ("covered-tested", "implemented-untested", "missing"):
+for s in json.load(open(sys.argv[3]))["$defs"]["status"]["enum"]:
     assert t[s] == sum(1 for r in items if r["status"] == s), s
 assert sum(a["rows"] for a in d["counts"]["areas"].values()) == len(items)
-' "$W/counts.json" "$DATA"; then
+' "$W/counts.json" "$DATA" "$SCHEMA"; then
 	ok "(b) the counts equal the rows of the file, per status"
 else
 	fail "(b) the counts differ from the rows of the file"
+fi
+
+# (b2) the rows no run on a device proves are the ones the header lists, and
+# they carry no evidence: the run of the test boot predates the fix of the
+# nvrm provider, and the NVML subset has never run on a device.
+if python3 -I -c '
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+head = next(r for r in rows if r.get("record") == "header")
+items = [r for r in rows if r["record"] == "item"]
+listed = set(head["device_unproven_rows"])
+untested = {r["id"] for r in items if r["status"] == "covered-untested"}
+assert len(head["device_unproven_rows"]) == len(listed), "the list names a row twice"
+assert listed == untested, (sorted(listed ^ untested))
+for r in items:
+    if r["status"] == "covered-untested":
+        assert not r.get("evidence"), (r["id"], r.get("evidence"))
+' "$DATA"; then
+	ok "(b2) the header lists exactly the rows no run on a device proves, and none of them carries an evidence"
+else
+	fail "(b2) the header does not list the rows no run on a device proves, or one of them carries an evidence"
 fi
 
 # (c) each planted defect is refused with exactly its rule.
@@ -276,7 +319,12 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "test-body-inactive test-body-missing" \
     "test-body-global test-body-missing" \
     "test-name-unmatched-paren test-name-not-found" \
+    "test-name-keyword test-name-not-found" \
+    "test-name-macro-end test-name-not-found" \
     "test-path-outside test-not-found" \
+    "untested-test-missing test-not-found" \
+    "status-unproven status-unproven" \
+    "unproven-list-missing status-unlisted" \
     "duplicate-row duplicate-row" "duplicate-id duplicate-id" \
     "no-section section-missing" "not-json line-not-json" \
     "wrong-type schema-invalid" "second-header header-count" \
@@ -338,7 +386,7 @@ schema = json.load(open(outschema))
 doc = json.load(open(path))
 assert m.validate(doc, schema, schema) == [], m.validate(doc, schema, schema)
 t = doc["counts"]["total"]
-assert t["verified"] + t["unverified"] == t["covered-tested"], t
+assert t["verified"] + t["unverified"] == t["covered-tested"] + t["covered-untested"], t
 ' "$TOOL" "$OUT_SCHEMA" "$W/all.json"; then
 	ok "(d) the whole file validates against the output schema and the split adds up"
 else
@@ -453,7 +501,7 @@ real = json.load(open(sys.argv[1]))["counts"]["total"]
 mixed = json.load(open(sys.argv[2]))["counts"]["total"]
 assert mixed["verified"] == real["verified"], (real, mixed)
 assert mixed["unverified"] == real["unverified"], (real, mixed)
-assert mixed["verified"] + mixed["unverified"] == mixed["covered-tested"], mixed
+assert mixed["verified"] + mixed["unverified"] == mixed["covered-tested"] + mixed["covered-untested"], mixed
 ' "$W/real.json" "$W/mixed.json"; then
 	ok "(f) a row with a test of this tree and one of another tree is counted once"
 else

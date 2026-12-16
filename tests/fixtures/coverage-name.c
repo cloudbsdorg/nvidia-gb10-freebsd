@@ -59,3 +59,8 @@ static void
 unmatched_paren(void
 {
 }
+
+/* The end of a macro is not a definition: the "while" of it is a keyword. */
+#define COVERAGE_NAME_MACRO(text) do {				\
+	(void)(text);						\
+} while (0)

@@ -22,7 +22,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_FILE = os.path.join("docs", "coverage", "native-cuda.jsonl")
-DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-2.schema.json")
+DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-3.schema.json")
 
 REPORT_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
 USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "

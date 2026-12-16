@@ -17,3 +17,8 @@ lib/**/*.debug
 lib/**/*.full
 lib/**/*.[0-9].gz
 lib/libnvrm/nvrm-info/nvrm-info
+# the droppings of a build run in the root of the tree
+/a.out
+/*.cubin
+/*.o
+/*.ptx

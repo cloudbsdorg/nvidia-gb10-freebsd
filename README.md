@@ -1773,14 +1773,23 @@ Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory
 instruction family, Driver and Runtime API call, cuBLAS and cuBLASLt entry point, cross-cutting feature
 and feature-per-architecture cell, with a status each. It is one JSON object per line: a header, one
 `section` per area (the public document and its version, as numbers), and one `item` per row. The
-format is `schema/native-cuda-coverage-1.schema.json`.
+format is `schema/native-cuda-coverage-3.schema.json`.
 
-The statuses are `covered-tested` (a test of ours drives it), `implemented-untested` and `missing`; an
-entry point that is exported but refuses its work is `missing`. `covered-tested` for PTX means the
-CPU evaluator of the compiler suites, never a device: no kernel from our compiler has run on a GPU yet.
-Every row names its tests as paths with a scope (this tree, the openmesa suites, an unmerged branch).
-The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public references and
-not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.
+The statuses are `covered-tested` (a test of ours drives it), `covered-untested` (a test of ours drives
+it as well, but no run on a device proves it), `implemented-untested` and `missing`; an entry point that is
+exported but refuses its work is `missing`. A `covered-tested` row makes no claim about a device: the
+rows the test boot proved carry the evidence of the run and the others carry none. `covered-tested` for
+PTX means the CPU evaluator of the compiler suites, never a device. A kernel of ours has run on a GPU:
+the saxpy and the shared-memory kernel of the 2026-12-15 test boot on the RTX 5060 Ti (sm_120), and the
+rows that carry that run say so. A row is `covered-untested` when the fix of the nvrm provider of
+2026-12-15 (9323754) changed the code it names (the events and the waits of the provider, the memory
+of the virtual memory with the copies and the fills into it) and the test boot of 2026-12-15 ran before
+that fix, or when it names the NVML subset of this tree, which has never run on a device at all. The
+header of the inventory carries the ids of those rows. Every row names its tests as paths with a scope
+(this tree, the openmesa suites, an unmerged branch) and the name of the test itself; a row whose test
+lives outside this tree cannot be verified here, and the report prints how many of the covered-tested
+rows it verified. The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public
+references and not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.
 
 ```sh
 tools/coverage-report                                   # rows per area and status
@@ -1789,9 +1798,11 @@ tools/coverage-report --json --area runtime_api         # for scripts (schema/co
 tools/coverage-report --check                           # the rules below; exit 1 on a violation
 ```
 
-`--check` fails when a row has no status or an unknown one, when a `covered-tested` row names no test or
-a test of this tree that does not exist, when a test outside the tree names no branch, when a row or an
-id appears twice, or when an area has no section. Run it with
+`--check` fails when a row has no status or an unknown one, when a `covered-tested` row names no test,
+when the test of a row of this tree does not exist (a `covered-untested` row names one too), when
+the test it names is not a function, a kernel or a label the file holds (the generic names are
+refused), when the body of that test never names the entry point of the row, when a test outside the
+tree names no branch, when a row or an id appears twice, or when an area has no section. Run it with
 `TMPDIR=/path/to/existing/scratch sh tests/native_cuda_coverage_test.sh`, which also plants each bad row
 and checks that exactly its rule fires. See `coverage-report(1)`. When work closes a row, change its
 status and tests in the same commit; ids are never reused.

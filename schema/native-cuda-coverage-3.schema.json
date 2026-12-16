@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:cloudbsd:nvidia-gb10:schema:native-cuda-coverage.v2",
-  "title": "Native CUDA coverage inventory (docs/coverage/native-cuda.jsonl), major version 2, minor 0",
+  "$id": "urn:cloudbsd:nvidia-gb10:schema:native-cuda-coverage.v3",
+  "title": "Native CUDA coverage inventory (docs/coverage/native-cuda.jsonl), major version 3, minor 0",
   "description": "One JSON object per line: one header, one section per area, one item per row. Every item has a status; tools/coverage-report --check enforces the rules the schema cannot (a covered row names a test that exists in the file it names, no row twice, every area has a section).",
   "oneOf": [
     { "$ref": "#/$defs/header" },
@@ -10,7 +10,7 @@
   ],
   "$defs": {
     "area": { "enum": ["ptx", "driver_api", "runtime_api", "cublas", "cublas_types", "cublas_lt", "features", "arch_matrix"] },
-    "status": { "enum": ["covered-tested", "implemented-untested", "missing"] },
+    "status": { "enum": ["covered-tested", "covered-untested", "implemented-untested", "missing"] },
     "consumer": { "enum": ["llama.cpp", "vllm-pytorch", "general"] },
     "test_scope": { "enum": ["repo", "openmesa", "unmerged-branch"] },
     "version_part": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
@@ -18,7 +18,7 @@
     "header": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["record", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "audit_date", "repository_base", "revisions", "status_values", "caveat", "corrections"],
+      "required": ["record", "schema_version", "schema_version_major", "schema_version_minor", "schema_version_patch", "audit_date", "repository_base", "revisions", "status_values", "device_unproven_rows", "caveat", "corrections"],
       "properties": {
         "record": { "const": "header" },
         "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
@@ -29,6 +29,7 @@
         "repository_base": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
         "revisions": { "type": "object", "additionalProperties": { "type": "string" } },
         "status_values": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/status" } },
+        "device_unproven_rows": { "type": "array", "items": { "type": "string" }, "description": "The ids of the rows no run on a device proves: the fix of the nvrm provider of 2026-12-15 (9323754) changed the code they name, or they name a library that has never run on a device. A covered-tested row may not be one of them." },
         "caveat": { "type": "string" },
         "corrections": { "type": "array", "items": { "type": "string" } }
       }

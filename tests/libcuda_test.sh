@@ -3484,14 +3484,26 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# The build of a program of the library: the sources of the library are
+# compiled into it, so the test reaches the counts of the calls and the
+# backend of the provider.  The include of the program is the fourth
+# argument: the copy of the tests in the teeth case needs its own.
+build_program() {	# build_program OUT LOG INCLUDE SOURCE...
+	_bp_out=$1
+	_bp_log=$2
+	_bp_inc=$3
+	shift 3
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$_bp_inc" "$@" $LIBCUDA_SRCS -lthr \
+	    -o "$_bp_out" >"$_bp_log" 2>&1
+}
+
 # Virtual memory management: the contract of each call and every error path
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so
 # the tests reach the counts of the calls and the backend of the provider.
 for _vt in vmm_test vmm_nvrm_test; do
-	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
-	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
+	build_program "$W/bin/$_vt" "$W/build-$_vt.log" "$T" "$T/$_vt.c"
 	rc=$?
 	expect_rc "$_vt compiles with the library sources" "$rc" 0
 	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_vt.log"
@@ -3544,9 +3556,8 @@ vmm_mutant unmap-keeps-memory cuda_vmm.c \
 # contract of each call and every error path of it on the fake backend.  The
 # library sources are compiled into the program, so it holds and releases the
 # timeline of the fake backend to show that a copy waits for its stream.
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/ptr_test.c" $LIBCUDA_SRCS -lthr \
-    -o "$W/bin/ptr_test" >"$W/build-ptr_test.log" 2>&1
+build_program "$W/bin/ptr_test" "$W/build-ptr_test.log" "$T" \
+    "$T/ptr_test.c"
 rc=$?
 expect_rc "ptr_test compiles with the library sources" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-ptr_test.log"
@@ -3559,9 +3570,8 @@ fi
 # The attributes of a kernel, its occupancy and the launch with attributes:
 # the contract of each call and every error path of it on the fake backend
 # (a GB206 of compute capability 12.0).
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/kernel_test.c" $LIBCUDA_SRCS -lthr \
-    -o "$W/bin/kernel_test" >"$W/build-kernel_test.log" 2>&1
+build_program "$W/bin/kernel_test" "$W/build-kernel_test.log" "$T" \
+    "$T/kernel_test.c"
 rc=$?
 expect_rc "kernel_test compiles with the library sources" "$rc" 0
 [ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-kernel_test.log"
@@ -3571,6 +3581,61 @@ if [ -x "$W/bin/kernel_test" ]; then
 	run_case "kernel attributes, occupancy and the launch with attributes: every call and every error path" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/kernel_test" main
 fi
+# The split files have teeth: a check that is false in one of them fails the
+# program that includes it.  Without this case a split that moved the checks
+# out of the file that reports the run would hide every failure of them.
+# The case runs the program without the planted check first: a program that
+# fails for another reason must not pass the case.
+split_check_fails() {	# split_check_fails PROGRAM FRAGMENT SED-EXPR [ENV]
+	_sc=$W/split-check.$1
+	mkdir -p "$_sc"
+	rm -f "$_sc"/*.c "$_sc"/*.h
+	cp "$T"/*.c "$T"/*.h "$_sc"/
+	build_program "$_sc/$1" "$_sc/build.log" "$_sc" "$_sc/$1.c"
+	rc=$?
+	expect_rc "the program of the split file $2 builds" "$rc" 0
+	[ "$rc" -eq 0 ] || { sed -n '1,40p' "$_sc/build.log"; return; }
+	env CUDA_NATIVE_BACKEND=fake ${4:+"$4"} "$_sc/$1" main >"$_sc/plain.log" 2>&1
+	rc=$?
+	expect_rc "the program of the split file $2 passes without the false check" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,20p' "$_sc/plain.log"
+	[ "$rc" -eq 0 ] || return
+	sed -i '' "$3" "$_sc/$2"
+	if cmp -s "$_sc/$2" "$T/$2"; then
+		bad "the sed expression of the false check of $2 no longer matches the file: update the expression in tests/libcuda_test.sh"
+		return
+	fi
+	ok "the false check of $2 was planted"
+	build_program "$_sc/$1" "$_sc/build.log" "$_sc" "$_sc/$1.c"
+	rc=$?
+	expect_rc "the program of the false check of $2 builds" "$rc" 0
+	[ "$rc" -eq 0 ] || { sed -n '1,40p' "$_sc/build.log"; return; }
+	env CUDA_NATIVE_BACKEND=fake ${4:+"$4"} "$_sc/$1" main >"$_sc/run.log" 2>&1
+	rc=$?
+	if [ "$rc" -ne 0 ] && grep -qF "FAIL $_sc/$2:" "$_sc/run.log"; then
+		ok "a false check in $2 fails the program that includes it"
+	else
+		bad "a false check in $2 fails the program that includes it (rc=$rc)"
+		sed -n '1,20p' "$_sc/run.log"
+	fi
+}
+split_check_fails kernel_test kernel_launch_test.c \
+    's/CHECK_EQ(seen.grid\[0\], 3);/CHECK_EQ(seen.grid[0], 4);/'
+split_check_fails kernel_test kernel_test.c \
+    's/CHECK_EQ(attribute_of(plain, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES), 0);/CHECK_EQ(attribute_of(plain, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES), 1);/'
+split_check_fails ptr_test ptr_register_test.c \
+    's/CHECK_EQ(cuMemHostRegister(NULL, BYTES, 0), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemHostRegister(NULL, BYTES, 0), CUDA_SUCCESS);/'
+split_check_fails ptr_test ptr_copy_test.c \
+    's/CHECK_EQ(cuMemsetD8Async(a, 0, BYTES, NULL), CUDA_SUCCESS);/CHECK_EQ(cuMemsetD8Async(a, 0, BYTES, NULL), CUDA_ERROR_INVALID_VALUE);/'
+# The virtual memory test runs with two devices: the location of another
+# device must be refused, and one device cannot name another.  Every case of
+# the program runs with that profile, the one the run of the suite uses.
+split_check_fails vmm_test vmm_map_test.c \
+    's/CHECK_EQ(cuMemUnmap(r, 0), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemUnmap(r, 0), CUDA_SUCCESS);/' \
+    'CUDA_NATIVE_FAKE_PROFILE=gb206,gb10'
+split_check_fails vmm_test vmm_data_test.c \
+    's/CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_ERROR_INVALID_VALUE);/CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_SUCCESS);/' \
+    'CUDA_NATIVE_FAKE_PROFILE=gb206,gb10'
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.
