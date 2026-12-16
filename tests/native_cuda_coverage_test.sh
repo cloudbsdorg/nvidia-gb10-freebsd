@@ -14,12 +14,19 @@
 #   (c) each planted bad row is refused with exactly its one rule:
 #       status removed, unknown status, covered row without a test, covered
 #       row naming a test that does not exist, covered row naming a test the
-#       file it names does not hold, duplicated row, duplicated id, area
-#       without a section record, line that is not JSON, field of the wrong
-#       type, second header, test outside the tree without a branch
+#       file it names does not hold (a name in a comment, in an assertion
+#       or in a heredoc), covered row naming a test whose body never names
+#       the entry point (an empty body, a string, a block that is never
+#       compiled), duplicated row, duplicated id, area without a section
+#       record, line that is not JSON, field of the wrong type, second
+#       header, test outside the tree without a branch
 #   (d) --json, --jsonl and --consumer give parseable, filtered output that
-#       validates against schema/coverage-report-1.schema.json
+#       validates against schema/coverage-report-1.schema.json, and the
+#       split of the covered rows adds up
 #   (e) usage errors exit 2, the man page lints, --help names every option
+#   (f) the split of the covered rows follows the name check and counts a
+#       mixed row once, and a generic name is refused with the reason and
+#       the remedy
 #
 # TMPDIR must name an existing scratch directory; never the system /tmp.
 
@@ -78,6 +85,16 @@ def repo_covered(r):
 
 
 raw = None
+
+
+def set_repo(r, path, name):
+    """Point every repo-scope test of the row at one file and one name."""
+    for t in r["tests"]:
+        if t["scope"] == "repo":
+            t["path"] = path
+            t["name"] = name
+
+
 if mode == "no-status":
     del first(lambda r: True)["status"]
 elif mode == "unknown-status":
@@ -91,6 +108,63 @@ elif mode == "test-name-not-found":
     for t in r["tests"]:
         if t["scope"] == "repo":
             t["name"] = "no_such_test_in_this_file"
+            break
+elif mode == "test-name-in-comment":
+    set_repo(first(repo_covered), "tests/fixtures/coverage-name.c",
+             "comment_only_name")
+elif mode == "test-name-in-assert":
+    set_repo(first(repo_covered), "tests/fixtures/coverage-name.c",
+             "assert_only_name")
+elif mode == "test-name-generic":
+    set_repo(first(repo_covered), "tests/fixtures/coverage-name.c", "main")
+elif mode == "test-name-ok":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "real_test_name")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-same-line-brace":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "same_line_brace")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-body-missing":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "empty_body_name")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-body-in-string":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "string_body_name")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-body-inactive":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "inactive_body_name")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-in-heredoc":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.sh", "heredoc_only_name")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-shell-ok":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.sh",
+             "the label of a real check")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-body-global":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "empty_body_then_global")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-unmatched-paren":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.c", "unmatched_paren")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-mixed-scope":
+    r = first(repo_covered)
+    r["tests"].append({"scope": "unmerged-branch",
+                       "path": "tests/other_cublas_test.sh",
+                       "branch": "agent/2432-cublas-subset",
+                       "name": "a case of another tree", "checked": False})
+elif mode == "test-path-outside":
+    r = first(repo_covered)
+    for t in r["tests"]:
+        if t["scope"] == "repo":
+            t["path"] = "../../etc/passwd"
             break
 elif mode == "duplicate-row":
     row = dict(first(lambda r: True))
@@ -147,6 +221,20 @@ assert d["check"]["status"] == "violations"
 ' "$W/out.json" "$1"
 }
 
+# rules_none FILE - run --check --json and succeed when nothing is wrong.
+# Time:  O(rows).
+# Space: O(rows).
+rules_none() {
+	python3 -I "$TOOL" --check --json --file "$1" > "$W/out.json" 2> "$W/err"
+	_rc=$?
+	[ "$_rc" -eq 0 ] || return 1
+	python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d["check"]["status"] == "ok", d["check"]["violations"]
+' "$W/out.json"
+}
+
 # (a) the real file passes.
 python3 -I "$TOOL" --check > "$W/real.out" 2>&1
 RC=$?
@@ -179,6 +267,16 @@ fi
 for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "covered-no-test test-missing" "test-not-found test-not-found" \
     "test-name-not-found test-name-not-found" \
+    "test-name-in-comment test-name-not-found" \
+    "test-name-in-assert test-name-not-found" \
+    "test-name-in-heredoc test-name-not-found" \
+    "test-name-generic test-name-not-found" \
+    "test-body-missing test-body-missing" \
+    "test-body-in-string test-body-missing" \
+    "test-body-inactive test-body-missing" \
+    "test-body-global test-body-missing" \
+    "test-name-unmatched-paren test-name-not-found" \
+    "test-path-outside test-not-found" \
     "duplicate-row duplicate-row" "duplicate-id duplicate-id" \
     "no-section section-missing" "not-json line-not-json" \
     "wrong-type schema-invalid" "second-header header-count" \
@@ -193,6 +291,22 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
 	else
 		fail "(c) $1 is not refused with exactly $2"
 		python3 -I "$TOOL" --check --file "$W/bad-$1.jsonl" | tail -3
+	fi
+done
+
+# The names a file really holds are taken: a definition of the fixture, and a
+# definition whose brace is on the line of its parameter list, are both
+# accepted, and nothing is reported.
+for CASE in "test-name-ok" "test-name-same-line-brace" "test-name-shell-ok"; do
+	if ! python3 -I "$W/plant.py" "$CASE" "$DATA" "$W/ok-$CASE.jsonl" 2> "$W/err"; then
+		fail "(c) $CASE: could not plant the row"
+		continue
+	fi
+	if rules_none "$W/ok-$CASE.jsonl"; then
+		ok "(c) $CASE is accepted"
+	else
+		fail "(c) $CASE is not accepted"
+		python3 -I "$TOOL" --check --file "$W/ok-$CASE.jsonl" | tail -3
 	fi
 done
 
@@ -212,6 +326,24 @@ else
 fi
 
 # (d) output forms.
+python3 -I "$TOOL" --json > "$W/all.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys, importlib.machinery, importlib.util
+tool, outschema, path = sys.argv[1:4]
+loader = importlib.machinery.SourceFileLoader("coverage_report", tool)
+spec = importlib.util.spec_from_loader("coverage_report", loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+schema = json.load(open(outschema))
+doc = json.load(open(path))
+assert m.validate(doc, schema, schema) == [], m.validate(doc, schema, schema)
+t = doc["counts"]["total"]
+assert t["verified"] + t["unverified"] == t["covered-tested"], t
+' "$TOOL" "$OUT_SCHEMA" "$W/all.json"; then
+	ok "(d) the whole file validates against the output schema and the split adds up"
+else
+	fail "(d) the whole file does not validate against the output schema"
+fi
 python3 -I "$TOOL" --json --consumer llama.cpp --status missing > "$W/c.json" 2> "$W/err"
 if python3 -I -c '
 import json, sys, importlib.machinery, importlib.util
@@ -292,6 +424,54 @@ assert [h["schema_version_major"], h["schema_version_minor"], h["schema_version_
 	ok "the header's status values are the schema's and its version parts are numbers"
 else
 	fail "the header and the schema disagree"
+fi
+
+# The split of the covered rows: a row whose repo test names nothing is not
+# verified, even when the check was not asked for.
+python3 -I "$W/plant.py" test-name-not-found "$DATA" "$W/bad-split.jsonl" 2> "$W/err"
+python3 -I "$TOOL" --json --file "$DATA" > "$W/real.json" 2> "$W/err"
+python3 -I "$TOOL" --json --file "$W/bad-split.jsonl" > "$W/bad.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys
+real = json.load(open(sys.argv[1]))["counts"]["total"]
+bad = json.load(open(sys.argv[2]))["counts"]["total"]
+assert bad["verified"] == real["verified"] - 1, (real, bad)
+assert bad["unverified"] == real["unverified"] + 1, (real, bad)
+' "$W/real.json" "$W/bad.json"; then
+	ok "(f) a row whose repo test names nothing is not counted as verified"
+else
+	fail "(f) the verified count does not follow the name check"
+fi
+
+# A row with a test of this tree and a test of another tree is counted once:
+# the split of the covered rows is a partition.
+python3 -I "$W/plant.py" test-mixed-scope "$DATA" "$W/mixed.jsonl" 2> "$W/err"
+python3 -I "$TOOL" --json --file "$W/mixed.jsonl" > "$W/mixed.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys
+real = json.load(open(sys.argv[1]))["counts"]["total"]
+mixed = json.load(open(sys.argv[2]))["counts"]["total"]
+assert mixed["verified"] == real["verified"], (real, mixed)
+assert mixed["unverified"] == real["unverified"], (real, mixed)
+assert mixed["verified"] + mixed["unverified"] == mixed["covered-tested"], mixed
+' "$W/real.json" "$W/mixed.json"; then
+	ok "(f) a row with a test of this tree and one of another tree is counted once"
+else
+	fail "(f) a mixed row is counted twice"
+fi
+
+# A generic name is refused with the reason and the remedy.
+python3 -I "$TOOL" --check --json --file "$W/bad-test-name-generic.jsonl" \
+    > "$W/out.json" 2> "$W/err"
+if python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+msgs = [v["message"] for v in d["check"]["violations"]]
+assert any("too generic" in m for m in msgs), msgs
+' "$W/out.json"; then
+	ok "(f) a generic name is refused with the reason and the remedy"
+else
+	fail "(f) the refusal of a generic name does not say why"
 fi
 
 printf 'passed: %s failed: %s\n' "$PASSED" "$FAILED"

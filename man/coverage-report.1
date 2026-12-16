@@ -38,7 +38,9 @@ A call that is exported but refuses its work counts as
 .Dq missing .
 The values are read from the schema, not from the tool.
 .Pp
-With none of the options below the output is the table of counts.
+With none of the options below the output is the table of counts, followed
+by the number of the covered-tested rows this tool verified and the number
+of the covered-tested rows whose test lives on a branch outside this tree.
 .Bl -tag -width "Fl -consumer Ar name"
 .It Fl -file Ar file
 The inventory to read.
@@ -58,6 +60,11 @@ The default is the directory above the one the tool is in.
 Print one JSON document.
 Its format is
 .Pa schema/coverage-report-1.schema.json .
+The counts of the whole file carry two more numbers:
+.Ar verified ,
+the covered-tested rows a test of this tree covers, and
+.Ar unverified ,
+the covered-tested rows whose test lives on a branch outside this tree.
 .It Fl -jsonl
 Print one JSON object per line: a header, one record per area, a total,
 one record per selected row, one per violation, and an end record.
@@ -106,7 +113,13 @@ names a path that does not exist under the root.
 .It Li test-name-not-found
 A test of scope
 .Dq repo
-names a test the file it names does not hold.
+names a test the file it names does not hold: the name must be a function or
+a kernel of a C file, or a label of a shell file, and the generic names
+(main, static_assert) are refused.
+A name in a comment, in a string, in an assertion, in a heredoc or in a
+block that is never compiled is not a name of the file.
+.It Li test-body-missing
+The body of the named test never names the entry point of the row.
 .It Li test-branch-missing
 A test outside this tree (scope
 .Dq openmesa

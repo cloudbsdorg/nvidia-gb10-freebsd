@@ -1,0 +1,19 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# coverage-name.sh - the fixture of the coverage inventory's checker for the
+# shell suites: a file whose label is the label of a check, and a heredoc
+# whose body holds a name that is not a check.  The suite of the inventory
+# plants a row that names each of them, to prove that the checker takes the
+# label of a check and nothing else.
+#
+# This file is never run: it is a fixture, and it is not a test.
+
+cat <<'EOF'
+heredoc_only_name() {
+	:
+}
+EOF
+
+ok "the label of a real check"

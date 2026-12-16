@@ -16,6 +16,7 @@ Exit status: 0 ok, 1 --check found violations, 2 usage or unreadable input.
 import json
 import os
 import re
+import stat
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +35,13 @@ EXIT_USAGE = 2
 
 STATUS_COVERED = "covered-tested"
 SCOPE_REPO = "repo"
+# The names that say nothing about what a file checks.
+GENERIC_NAMES = ("main", "static_assert")
+# How much of a test file is read: a test file is a source file, not a log.
+MAX_TEST_BYTES = 4 * 1024 * 1024
+# How many lines a definition may run over: a definition whose parameter
+# list does not close is not a definition.
+MAX_LOOKAHEAD = 50
 
 RULE_JSON = "line-not-json"
 RULE_HEADER = "header-count"
@@ -43,6 +51,7 @@ RULE_STATUS_UNKNOWN = "status-unknown"
 RULE_TEST_MISSING = "test-missing"
 RULE_TEST_NOT_FOUND = "test-not-found"
 RULE_TEST_NAME = "test-name-not-found"
+RULE_TEST_BODY = "test-body-missing"
 RULE_TEST_BRANCH = "test-branch-missing"
 RULE_DUPLICATE_ROW = "duplicate-row"
 RULE_DUPLICATE_ID = "duplicate-id"
@@ -184,37 +193,286 @@ def violation(rule, row_id, line, message):
     return {"rule": rule, "id": row_id, "line": line, "message": message}
 
 
-def test_exists(root, ref):
-    """True when a repo-scope test path names something under root; an
-    absolute path or one that climbs out of root names nothing.
-    Time:  O(matches of the glob).
-    Space: O(matches of the glob).
+def under_root(root, path):
+    """The path under the root, or None when it is not there: an absolute
+    path, one that climbs out of the root, or one that is not a regular
+    file.
+    Time:  O(1).
+    Space: O(1).
     """
-    path = ref.get("path")
     if not isinstance(path, str) or not path or os.path.isabs(path) \
             or ".." in path.split("/"):
-        return False
-    return os.path.exists(os.path.join(root, path))
+        return None
+    full = os.path.realpath(os.path.join(root, path))
+    if os.path.commonpath([os.path.realpath(root), full]) \
+            != os.path.realpath(root):
+        return None
+    if not os.path.isfile(full):
+        return None
+    return full
+
+
+def read_test(root, path):
+    """The text of the file a test names, read once from the descriptor the
+    path names: the file cannot change under the check.  Nothing is read
+    when the path leaves the root or is not a regular file.
+    Time:  O(size of the file), bounded.
+    Space: O(size of the file).
+    """
+    full = under_root(root, path)
+    if full is None:
+        return None
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        data = os.read(fd, MAX_TEST_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data[:MAX_TEST_BYTES].decode("utf-8", "replace")
+
+
+def test_exists(root, ref):
+    """True when a repo-scope test path names a file under the root; an
+    absolute path, one that climbs out of root, or one that is not a
+    regular file names nothing.
+    Time:  O(1).
+    Space: O(1).
+    """
+    return under_root(root, ref.get("path")) is not None
+
+
+def blank_c(text):
+    """The text of a C file with its comments and its string literals
+    blanked out, one line for one line: a name in a comment or in a string
+    is not a definition of the file.  A block of "#if 0" is blanked out too:
+    the code in it is never compiled.
+    Time:  O(size of the text).
+    Space: O(size of the text).
+    """
+    out = []
+    i = 0
+    n = len(text)
+    stack = []
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            out.append("\n")
+            i += 1
+            continue
+        if c == "/" and text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if c == "/" and text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+            continue
+        if c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+            continue
+        if c == "#":
+            # A block that is never compiled is not code: "#if 0" and the
+            # "#else" of one are dead, and so is a nested block inside it.
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            line = text[i:j].strip()
+            if re.match(r"#\s*if\b", line):
+                stack.append(bool(re.match(r"#\s*if\s+0\b", line)))
+            elif re.match(r"#\s*(else|elif)\b", line) and stack:
+                stack[-1] = not stack[-1]
+            elif re.match(r"#\s*endif\b", line) and stack:
+                stack.pop()
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if any(stack):
+            out.append(" ")
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def blank_shell(text):
+    """The text of a shell file with its comments blanked out, one line for
+    one line: a '#' outside the quotes starts a comment.  The body of a
+    heredoc is data, not code: it is blanked out too.
+    Time:  O(size of the text).
+    Space: O(size of the text).
+    """
+    out = []
+    heredoc = None
+    for line in text.splitlines():
+        if heredoc is not None:
+            out.append("")
+            if line.strip() == heredoc:
+                heredoc = None
+            continue
+        quote = None
+        cut = len(line)
+        for i, ch in enumerate(line):
+            if quote:
+                if ch == quote:
+                    quote = None
+                continue
+            if ch in "'\"":
+                quote = ch
+                continue
+            if ch == "#" and (i == 0 or line[i - 1].isspace()):
+                cut = i
+                break
+        m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line[:cut])
+        if m:
+            heredoc = m.group(1)
+        out.append(line[:cut])
+    return out
+
+
+def c_names(text):
+    """The names of the functions and the kernels a C file defines, with
+    the comments and the strings blanked out, and the body of each one.
+    A call is not a definition: a definition starts at the beginning of a
+    line and its parameter list closes on that line (the brace may follow
+    it on the same line).  The body of a definition ends at the brace that
+    closes it.
+    Time:  O(size of the file).
+    Space: O(names and bodies of the file).
+    """
+    lines = blank_c(text).splitlines()
+    out = {}
+    starts = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line or line[0].isspace() or line.startswith("#") \
+                or "(" not in line:
+            i += 1
+            continue
+        chunk = line
+        depth = line.count("(") - line.count(")")
+        j = i
+        while depth > 0 and j + 1 < len(lines) and j - i < MAX_LOOKAHEAD:
+            j += 1
+            chunk += " " + lines[j].strip()
+            depth += lines[j].count("(") - lines[j].count(")")
+        head = chunk.rstrip()
+        if head.endswith("{"):
+            head = head[:-1].rstrip()
+        if head.endswith(")"):
+            names = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", head)
+            if names:
+                starts.append((names[-1], i, j))
+        i = j + 1
+    for name, first, last in starts:
+        out[name] = body_of(lines, first)
+    return out
+
+
+def body_of(lines, first):
+    """The body of the definition that starts at the line `first`: the
+    lines up to the brace that closes it.
+    Time:  O(size of the body).
+    Space: O(size of the body).
+    """
+    depth = 0
+    started = False
+    out = []
+    for i in range(first, len(lines)):
+        line = lines[i]
+        out.append(line)
+        depth += line.count("{") - line.count("}")
+        if depth > 0:
+            started = True
+        elif started:
+            break
+    return "\n".join(out)
+
+
+def shell_names(text):
+    """The labels of the checks a shell file names, with the comments
+    blanked out.
+    Time:  O(size of the file).
+    Space: O(labels of the file).
+    """
+    out = set()
+    for line in blank_shell(text):
+        for m in re.finditer(r"\b(?:ok|bad|skip|expect_rc|run_case|check_case)"
+                             r"\s+\"([^\"]*)\"", line):
+            out.add(m.group(1))
+    return out
 
 
 def test_name_exists(root, ref, cache):
-    """True when the file a repo-scope test names holds the test it names.
-    The text of a file is read once and kept.
-    Time:  O(size of the file) the first time, O(size of the name) after.
-    Space: O(size of the files that were read).
+    """True when the file a repo-scope test names holds the test it names:
+    a function or a kernel of a C file, a label of a shell file.  The
+    generic names are refused: the entry point of a program says nothing
+    about what the program checks.
+    Time:  O(size of the file) the first time, O(1) after.
+    Space: O(names and bodies of the files that were read).
     """
     path = ref.get("path")
     name = ref.get("name")
     if not isinstance(path, str) or not isinstance(name, str) or not name:
         return False
-    full = os.path.join(root, path)
-    if full not in cache:
-        try:
-            with open(full, encoding="utf-8", errors="replace") as f:
-                cache[full] = f.read()
-        except OSError:
-            cache[full] = ""
-    return name in cache[full]
+    if name in GENERIC_NAMES:
+        return False
+    full = os.path.realpath(os.path.join(root, path)) \
+        if isinstance(path, str) and path and not os.path.isabs(path) \
+        and ".." not in path.split("/") else None
+    key = full or path
+    if key not in cache:
+        text = read_test(root, path)
+        if text is None:
+            cache[key] = (set(), {})
+        elif path.endswith(".sh"):
+            cache[key] = (shell_names(text), {})
+        else:
+            bodies = c_names(text)
+            cache[key] = (set(bodies), bodies)
+    return name in cache[key][0]
+
+
+def test_body_holds(root, ref, cache, symbol):
+    """True when the body of the named test holds the symbol the row names.
+    The check is skipped when the file is a shell suite: its label is a
+    string, not a function.
+    Time:  O(size of the file) the first time, O(size of the body) after.
+    Space: O(names and bodies of the files that were read).
+    """
+    path = ref.get("path")
+    name = ref.get("name")
+    if not isinstance(path, str) or not isinstance(name, str) \
+            or not symbol:
+        return True
+    if isinstance(path, str) and path.endswith(".sh"):
+        return True
+    full = os.path.realpath(os.path.join(root, path)) \
+        if isinstance(path, str) and path and not os.path.isabs(path) \
+        and ".." not in path.split("/") else None
+    key = full or path
+    if key not in cache:
+        test_name_exists(root, ref, cache)
+    bodies = cache.get(key, (set(), {}))[1]
+    body = bodies.get(name) if isinstance(bodies, dict) else None
+    if body is None:
+        return False
+    return re.search(r"\b%s\b" % re.escape(symbol), body) is not None
 
 
 def check_item(n, rec, statuses, root, cache):
@@ -235,6 +493,7 @@ def check_item(n, rec, statuses, root, cache):
     if rec["status"] == STATUS_COVERED and not tests:
         out.append(violation(RULE_TEST_MISSING, rid, n,
                              "a covered-tested row names no test"))
+    symbol = row_symbol(rec)
     for ref in tests:
         if not isinstance(ref, dict):
             continue
@@ -242,6 +501,25 @@ def check_item(n, rec, statuses, root, cache):
             if not test_exists(root, ref):
                 out.append(violation(RULE_TEST_NOT_FOUND, rid, n,
                                      "no such test: %s" % ref.get("path")))
+            elif ref.get("name") in GENERIC_NAMES:
+                out.append(violation(RULE_TEST_NAME, rid, n,
+                                     "\"%s\" is too generic to name a test "
+                                     "in %s: name the function or the kernel "
+                                     "that checks %s, or the label of the "
+                                     "shell case that checks it" % (
+                                         ref.get("name"), ref.get("path"),
+                                         symbol or "the entry point")))
+            elif not test_name_exists(root, ref, cache):
+                out.append(violation(RULE_TEST_NAME, rid, n,
+                                     "no function, kernel or label \"%s\" is "
+                                     "defined in %s (the comments, the "
+                                     "strings and the calls do not count)"
+                                     % (ref.get("name"), ref.get("path"))))
+            elif not test_body_holds(root, ref, cache, symbol):
+                out.append(violation(RULE_TEST_BODY, rid, n,
+                                     "the body of %s in %s never names %s"
+                                     % (ref.get("name"), ref.get("path"),
+                                        symbol)))
         elif not ref.get("branch"):
             out.append(violation(RULE_TEST_BRANCH, rid, n,
                                  "a test outside this tree names no branch: %s"
@@ -321,6 +599,48 @@ def count(rows, statuses):
     return by_area, total
 
 
+def row_symbol(rec):
+    """The entry point a row names, when the row names one: the rows of the
+    driver and the runtime API name one entry point, the other rows name a
+    set of them or a form of an opcode.
+    Time:  O(1).
+    Space: O(1).
+    """
+    item = rec.get("item", "")
+    if rec.get("area") in ("driver_api", "runtime_api") \
+            and isinstance(item, str) \
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", item.strip()):
+        return item.strip()
+    return ""
+
+
+def covered_split(items, statuses, root):
+    """The covered-tested rows this tool can verify (a test of this tree
+    whose file and whose name hold and whose body names the entry point) and
+    the ones whose test lives on a branch outside this tree.
+    Time:  O(rows * tests).
+    Space: O(rows).
+    """
+    verified = unverified = 0
+    cache = {}
+    for r in items:
+        if r["status"] != STATUS_COVERED:
+            continue
+        tests = r.get("tests") or []
+        repo = [t for t in tests if isinstance(t, dict)
+                and t.get("scope") == SCOPE_REPO]
+        if not repo:
+            unverified += 1
+            continue
+        symbol = row_symbol(r)
+        if all(test_exists(root, t) and test_name_exists(root, t, cache)
+               and test_body_holds(root, t, cache, symbol) for t in repo):
+            verified += 1
+        else:
+            unverified += 1
+    return verified, unverified
+
+
 def select(items, opts):
     """The rows that match every filter given.
     Time:  O(rows).
@@ -338,7 +658,7 @@ def select(items, opts):
     return out
 
 
-def text_report(by_area, total, statuses, rows, viols):
+def text_report(by_area, total, statuses, rows, viols, split=None):
     """The human form.
     Time:  O(areas + rows + violations).
     Space: O(output).
@@ -352,6 +672,10 @@ def text_report(by_area, total, statuses, rows, viols):
     for line in [head] + table:
         lines.append("  ".join(c.rjust(w) if i else c.ljust(w)
                                for i, (c, w) in enumerate(zip(line, widths))).rstrip())
+    if split is not None:
+        lines.append("")
+        lines.append("covered-tested rows: %d verified by this tree, %d on a "
+                     "branch outside it" % split)
     if rows is not None:
         lines.append("")
         for r in rows:
@@ -423,6 +747,9 @@ def main(argv):
     if opts["check"]:
         viols = bad + check(records, schema, opts["root"])
     by_area, total = count(items, statuses)
+    verified, unverified = covered_split(items, statuses, opts["root"])
+    total["verified"] = verified
+    total["unverified"] = unverified
     filtered = any(opts[k] for k in ("consumer", "status", "area"))
     rows = select(items, opts) if filtered else None
     source = {"file": os.path.relpath(opts["file"], opts["root"]),
@@ -452,7 +779,8 @@ def main(argv):
         print(json.dumps({"record": "end", "rows": len(rows or []),
                           "violations": len(viols or [])}))
     else:
-        print(text_report(by_area, total, statuses, rows, viols))
+        print(text_report(by_area, total, statuses, rows, viols,
+                          (verified, unverified)))
     return EXIT_VIOLATIONS if viols else EXIT_OK
 
 
