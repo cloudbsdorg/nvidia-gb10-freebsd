@@ -1,0 +1,201 @@
+# Runbook: a cloudbsd-src boot environment with the native NVIDIA driver on a DGX Spark (GB10)
+
+This is the recipe that was run on dgx004 first and is meant to be repeated on every other
+Spark. It builds on amp001 (the arm64 builder), prepares a new boot environment on the Spark,
+stops before activation, and then runs one test boot through the native-tools kit
+(`tests/native-tools-testboot`). Nothing here loads a module on the running system, activates
+a boot environment, or reboots.
+
+Names: `SPARK` is the host (dgx004), `SRC` the cloudbsd-src worktree, `OBJ` the object
+directory, `OUT` a scratch directory outside both, `DATE` the day as YYYYMMDD, `BE` the new
+boot environment `cloudbsd-src-dch-gb10-DATE`.
+
+## 0. Rules for every step
+
+- One build at a time on amp001, `-j` from `hw.ncpu` lowered so that the one-minute load stays
+  at or below 32 (`/sbin/sysctl -n vm.loadavg hw.ncpu`).
+- `/usr/bin` ahead of `/usr/local/bin` in `PATH`. A module linked with binutils' GNU `ld`
+  builds and does not load. Check every `.ko` with `readelf -p .comment x.ko | grep 'Linker: LLD'`.
+- The running boot environment is never written to. Everything goes into the clone.
+- A kernel is smoke-booted in an arm64 VM (bhyve through vmm on amp001) before the real test
+  boot, unless the owner waives that for the host.
+- The BE is named for what it tests.
+
+## 1. The source
+
+Branch `agent/2576-dgx004-src` of cloudbsdorg/cloudbsd-src (or its successor): main, plus the
+whole of Dave Cottlehuber's `feature/dgx-spark` merged unchanged, plus our fixes on top. The
+kernel version string carries the commit (`uname -v`).
+
+## 2. Build world and the kernels on amp001
+
+```sh
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export MAKEOBJDIRPREFIX=<OBJ>
+cd <SRC>
+A="TARGET=arm64 TARGET_ARCH=aarch64"
+make -j32 $A buildworld
+make -j32 $A KERNCONF=GENERIC buildkernel
+make -j32 $A KERNCONF=GENERIC-IOMMU-NODEBUG buildkernel
+```
+
+Count `warning:` in each log; the number is 0 or each warning is named in the report.
+`GENERIC` is the kernel the native driver is built for and tested with first: its
+`gb10smmu.ko` programs the SMMU in front of the GPU. `GENERIC-IOMMU-NODEBUG` is Dave
+Cottlehuber's DGX kernel (SMMUv3 and busdma IOMMU in the kernel; boot it with
+`hw.iommu.dma=1`). It is installed beside the first as `/boot/kernel.iommu` and is never
+combined with `gb10smmu.ko`.
+
+## 3. Stage the install tree as a normal user
+
+```sh
+STAGE=<OUT>/stage
+B="$A DESTDIR=$STAGE -DNO_ROOT -DDB_FROM_SRC"
+make $B installworld
+make $B distribution
+make $B KERNCONF=GENERIC installkernel
+make $B KERNCONF=GENERIC-IOMMU-NODEBUG INSTKERNNAME=kernel.iommu installkernel
+cd $STAGE
+tar -czf <OUT>/cloudbsd-src-stage.tgz --exclude './etc' --exclude './etc/*' @METALOG
+tar -czf <OUT>/cloudbsd-src-etc.tgz ./etc
+```
+
+The first tarball carries modes and owners from the METALOG and no `/etc`. The second is
+for the manual merge in step 6.
+
+## 4. Build the NVIDIA stage against this kernel tree
+
+The modules must match the kernel's `__FreeBSD_version`, so they are built against `SRC/sys`.
+Use a private work root so that the build does not share `build/` with another agent. In a
+checkout of nvidia-gb10-freebsd main (or the branch under test):
+
+```sh
+export GB10_WORK=<OUT>/gb10work       # logs/ and build/ inside; sources/ is a link to the shared copy
+export SYSDIR=<SRC>/sys
+sh scripts/build-rm-cores.sh $GB10_WORK          # the RM cores; it empties build/
+sh scripts/prepare-tree.sh
+env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT sh scripts/build-shim.sh
+sh scripts/build-firmware.sh
+env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT sh scripts/build-shim.sh --module=nvidia-modeset
+sh scripts/build-gb10smmu.sh
+# libnvrm, nvrm-info and the probes, then the CUDA files:
+#   the steps of cuda-mgr/build-stage-from.sh from "MAKEOBJDIR=$OL ... make -C lib/libnvrm" on
+sh tests/libcuda/build-cuda-stage.sh <stage dir> <nvptx-compile binary> <cuda obj dir>
+```
+
+Then `nvidia-uvm.ko` and its tests from cloudbsdorg/uvm-bsd main (it holds Dave Cottlehuber's
+no-video-memory GB10 change) against the same `SYSDIR`, with the base linker:
+
+```sh
+make build-native SYSDIR=<SRC>/sys
+cc -O2 -std=gnu11 -I sys -I tests/ioctl -o <tests dir>/uvm_ioctl_test tests/ioctl/uvm_ioctl_test.c -lpthread   # and uvm_owner_probe, uvm_owner_race
+```
+
+Write `SHA256.txt` in the tests dir (`SHA256 (name) = <64 hex>`, three lines). Check the LLD
+stamp of every `.ko`.
+
+## 5. Copy to the Spark
+
+`scp` the two tarballs, the stage directory, `gb10smmu.ko`, `nvidia-uvm.ko`, the uvm tests
+and `git archive` of the nvidia-gb10-freebsd commit to the Spark's home directory.
+
+## 6. Prepare the boot environment on the Spark (doas)
+
+```sh
+doas bectl create -e default cloudbsd-src-dch-gb10-DATE
+doas mkdir -p /mnt/be-gb10
+doas bectl mount cloudbsd-src-dch-gb10-DATE /mnt/be-gb10
+mount | grep -q ' /mnt/be-gb10 ' || exit 1        # never run the next lines on the running root
+sha256 cloudbsd-src-stage.tgz cloudbsd-src-etc.tgz    # compare with the sums printed on amp001
+doas chflags -R noschg,nouchg /mnt/be-gb10      # a pkgbase install sets schg on libc, init, su ...
+doas tar -xpf cloudbsd-src-stage.tgz -C /mnt/be-gb10
+```
+
+Without the `chflags` line tar fails with "Can't unlink already-existing object" on libc, init,
+login, su and others.
+
+`/etc` is merged by hand, never replaced. Unpack `cloudbsd-src-etc.tgz` into a scratch
+directory and `doas diff -rq` it against `/mnt/be-gb10/etc`. Files that differ only because
+the host edited them (`rc.conf`, `passwd`, `group`, `ssh`, `resolv.conf`, `fstab`) stay. Take
+only what the new source adds (on dgx004: `rc.d/netdump`, the netdump lines of
+`defaults/rc.conf`, `mtree/BSD.tests.dist`), copy those with `doas cp -p`, and `doas chown
+root:wheel` them.
+
+The BE came from pkgbase and now holds files that no longer match the package database. It is
+a test environment and is never upgraded with `pkg`.
+
+Check it and leave it unmounted and not activated:
+
+```sh
+strings /mnt/be-gb10/boot/kernel/kernel | grep -m1 '^FreeBSD 16'      # the cloudbsd-src commit
+ls /mnt/be-gb10/boot/kernel/kernel /mnt/be-gb10/boot/kernel.iommu/kernel
+strings /mnt/be-gb10/boot/kernel/kernel | grep -c sbsa_wdt      # built in (std.arm); not 0
+doas bectl umount cloudbsd-src-dch-gb10-DATE
+```
+
+## 7. The native-tools test BE (a clone of the BE, with the driver)
+
+`tests/native-tools-testboot/make-be.sh` clones a named BE and installs the driver stage into
+`/boot/modules.nvnative-test`, with the dead-man timer, the return to the normal BE and the
+checks. It needs `git` and `python3` on the running system, root, and a checkout of the kit
+commit. `doas pkg install git` writes to the running BE: this is the one exception to "the
+running BE is never written to", and it is a package install, not a boot or a load. The GB10 is a unified-memory part: `-V 0` (no video memory,
+`-R` is not used), `-S 12.1` (compute capability).
+
+```sh
+doas sh tests/native-tools-testboot/make-be.sh -N default -b cloudbsd-src-dch-gb10-DATE \
+    -m <stage dir> -u <nvidia-uvm.ko> -t <uvm tests dir> -V 0 -S 12.1 --dry-run
+```
+
+`--dry-run` builds and checks the clone and arms nothing; it is the default.
+
+## 8. The activation (the manager's step)
+
+After the arm64 VM smoke boot passed, or the owner waived it for the host, and after the
+`gb10smmu.ko` gap of step 9 is closed in the kit (a boot of the BE without the driver is not
+affected by it):
+
+```sh
+doas bectl activate -t nvidia-native-tools-test-DATE-1
+```
+
+`-t` is a one-boot activation: the next reboot after that boot returns to `default`. To boot
+the BE of step 6 alone, without the driver, use `doas bectl activate -t cloudbsd-src-dch-gb10-DATE`.
+The kernel `kernel.iommu` is selected at the loader prompt (`set kernel=kernel.iommu`) and
+needs `hw.iommu.dma=1`; do not load `gb10smmu.ko` with it.
+
+## 9. What to expect and check
+
+At boot: the GPU is `GB20B [GB10]`, `10de:2e12`, at `pci15:1:0:0` behind `pcib11`
+(`10de:22d1`), class `0300`. Until a driver attaches it is `vgapci0` with the EFI frame
+buffer. In the test BE `nvidia.ko` is not in `kld_list`: the kit's rc one-shot loads the
+firmware module, `nvidia.ko` and `nvidia-modeset.ko`. **Gap:** the kit does not stage or load
+`gb10smmu.ko`, and on a GB10 the SMMU in front of the GPU must be programmed before
+`nvidia.ko` loads (README, "gb10smmu"). Until the kit does that (a stage entry and a load
+line before `nvidia.ko`), the first GB10 test boot cannot be expected to get past the
+attach, and the manager should add it to the kit first. `gb10smmu.ko` is built by
+`scripts/build-gb10smmu.sh` and is in the dgx004 hand-off directory. Check:
+
+1. `uname -v` names the cloudbsd-src commit; `kenv | grep nvidia` shows
+   `hw.nvidia.registry.EnableGpuFirmware=1`.
+2. `dmesg | grep -i -E 'nvidia|gb10smmu|sbsa_wdt'`: the SMMU module programs the SMMU of the
+   GPU, an `nvidia` unit attaches at `10de:2e12`, and `sbsa_wdt0` attaches (it is built into
+   GENERIC now).
+3. Device nodes: `ls -l /dev/nvidiactl /dev/nvidia0 /dev/nvidia-modeset`
+   (the unit number is not fixed: find the GPU by `sysctl dev.nvidia.<unit>.pci_bus_id`).
+4. `nvrm-info --json` (the native enumeration): one GPU, `10de:2e12`, compute capability
+   12.1, no video memory (unified), `versions.driver` equal to `hw.nvidia.version_*`.
+5. The native monitor `gpu-smi` (README, "gpu-smi") instead of Linux `nvidia-smi`.
+6. The kit rows (`summary.json`, `native-tools-summary/1`): `nvrm-s2-memory`, `nvrm-s3-channel`,
+   `nvrm-s4-launch`, `cuda-mem` and `cuda-native-launch` (a CUDA program compiled by our
+   compiler and launched through our libcuda), and with `-u`: `uvm-ioctl-suite`,
+   `uvm-owner-probe`, `uvm-owner-race`. A correct run ends `incomplete` (rows that need Linux
+   are `needs-linux`); any `fail` or `error` is a defect.
+7. `dmesg | grep sbsa_wdt` shows the watchdog attached, and `watchdogd` is running: GB10
+   firmware resets the machine about twenty minutes after boot when nothing adopts the
+   watchdog (Track #2576 review). Never stop `watchdogd` while the GPU is loaded.
+8. After the run: the one-shot returns to the normal BE (`bectl list` shows `default` as
+   `NR`); copy `<copy-out>/summary.json` and the logs.
+
+Never unload the GPU modules, `nvidia-drm` least of all: a new driver build means a new BE
+and a reboot.
