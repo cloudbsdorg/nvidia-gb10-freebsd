@@ -333,7 +333,9 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
+5060 Ti (GB206). The DGX Spark dgx004 (GB10, `10de:2e12`, FreeBSD 16.0-CURRENT arm64) is the
+primary GB10 test target, next to the Altra box: native CUDA, this driver and basalt are to be
+tested there. Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
 GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
 what follows is what it is written to do, not a measured result.
 

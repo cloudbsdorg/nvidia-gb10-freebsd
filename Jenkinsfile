@@ -5,7 +5,9 @@
 // #2228) on a native builder of the chosen architecture.
 //
 //   ARCH   amd64 -> a freebsd-amd64 node; arm64 -> amp001 (our Ampere Altra,
-//          the native arm64 builder). There is no emulated path.
+//          the native arm64 builder). There is no emulated path. The GB10
+//          hardware target is the DGX Spark dgx004; it is a test-boot
+//          host, not a Jenkins node.
 //   BRANCH the branch of this repository to test (checked out here, so the
 //          suites that run are the ones on that branch, whichever branch
 //          the Jenkinsfile itself was read from).
