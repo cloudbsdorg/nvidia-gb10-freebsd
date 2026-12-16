@@ -61,8 +61,11 @@ static_assert(std::is_same<decltype(cudaStreamBeginCapture),
 static_assert(std::is_same<decltype(cudaStreamEndCapture),
     cudaError_t(cudaStream_t, cudaGraph_t *)>::value,
     "cudaStreamEndCapture(stream, graph *)");
-static_assert(std::is_same<decltype(cudaGraphInstantiate),
-    cudaError_t(cudaGraphExec_t *, cudaGraph_t, unsigned long long)>::value,
+/* cudaGraphInstantiate has two overloads in C++ (the form with an error node
+ * and a log buffer is the second), so the CUDA 12 form is selected by type. */
+static_assert(std::is_same<decltype(static_cast<cudaError_t (*)(
+    cudaGraphExec_t *, cudaGraph_t, unsigned long long)>(cudaGraphInstantiate)),
+    cudaError_t (*)(cudaGraphExec_t *, cudaGraph_t, unsigned long long)>::value,
     "cudaGraphInstantiate(exec *, graph, flags)");
 static_assert(std::is_same<decltype(cudaGraphLaunch),
     cudaError_t(cudaGraphExec_t, cudaStream_t)>::value,

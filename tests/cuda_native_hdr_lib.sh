@@ -234,12 +234,20 @@ hdr_unresolved() {
 	fi
 }
 
+# hdr_device_cc ARCH OUT SRC [FLAGS]: the device compile to PTX that hdr_ptx
+# and hdr_ptx_refused share.
+hdr_device_cc() {
+	_ca=$1 _co=$2 _cs=$3
+	shift 3
+	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_ca" \
+	    --cuda-device-only -S "$@" -o "$_co" "$_cs"
+}
+
 # hdr_ptx NAME SRC ARCH OUT [FLAGS]: the device compile to PTX.
 hdr_ptx() {
 	_pn=$1 _ps=$2 _pa=$3 _po=$4
 	shift 4
-	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_pa" \
-	    --cuda-device-only -S "$@" -o "$_po" "$_ps" >"$_po.log" 2>&1
+	hdr_device_cc "$_pa" "$_po" "$_ps" "$@" >"$_po.log" 2>&1
 	rc=$?
 	expect_rc "$_pn compiles to PTX for $_pa" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,20p "$_po.log"
@@ -252,9 +260,8 @@ hdr_ptx() {
 hdr_ptx_refused() {
 	_dn=$1 _ds=$2 _da=$3 _dp=$4
 	shift 4
-	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_da" \
-	    --cuda-device-only -S -Wno-unknown-cuda-version "$@" \
-	    -o "$W/$_dn.$_da.ptx" "$_ds" >"$W/$_dn.$_da.log" 2>&1
+	hdr_device_cc "$_da" "$W/$_dn.$_da.ptx" "$_ds" -Wno-unknown-cuda-version "$@" \
+	    >"$W/$_dn.$_da.log" 2>&1
 	rc=$?
 	if [ $rc -eq 0 ]; then
 		bad "$_dn compiled for $_da; it must be refused with /$_dp/"

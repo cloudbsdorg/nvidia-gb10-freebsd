@@ -22,6 +22,8 @@ enum cudaError {
 	cudaErrorMemoryAllocation = 2,
 	cudaErrorInitializationError = 3,
 	cudaErrorInvalidConfiguration = 9,
+	/* The graph update failure is the one code of the 900s here. */
+	cudaErrorGraphExecUpdateFailure = (910),
 	cudaErrorInvalidPitchValue = 12,
 	cudaErrorInvalidMemcpyDirection = 21,
 	cudaErrorInvalidDeviceFunction = 98,
@@ -87,6 +89,17 @@ enum cudaEventWaitFlags {
 	cudaEventWaitDefault = 0
 };
 typedef enum cudaEventWaitFlags cudaEventWaitFlags;
+
+/* The flags of cudaHostAlloc. */
+#define cudaHostAllocDefault 0x00
+#define cudaHostAllocPortable 0x01
+#define cudaHostAllocMapped 0x02
+#define cudaHostAllocWriteCombined 0x04
+
+/* The attach flags of cudaMallocManaged. */
+#define cudaMemAttachGlobal 0x01
+#define cudaMemAttachHost 0x02
+#define cudaMemAttachSingle 0x04
 
 /* The flags of cudaSetDeviceFlags: how a thread waits for the device. */
 enum cudaDeviceFlags {
@@ -179,6 +192,10 @@ struct cudaDeviceProp {
 	int pciBusID;
 	int pciDeviceID;
 	int pciDomainID;
+	/* The most dynamic shared memory a block can opt in to (the driver's
+	 * attribute of that name); the last field, after the reference's
+	 * order. */
+	size_t sharedMemPerBlockOptin;
 };
 
 /* What the runtime knows about one kernel. */
@@ -295,6 +312,43 @@ enum cudaStreamCaptureMode {
 	cudaStreamCaptureModeThreadLocal = 1,
 	cudaStreamCaptureModeRelaxed = 2
 };
+
+/* What a graph node is. */
+enum cudaGraphNodeType {
+	cudaGraphNodeTypeKernel = 0,
+	cudaGraphNodeTypeMemcpy = 1,
+	cudaGraphNodeTypeMemset = 2,
+	cudaGraphNodeTypeHost = 3,
+	cudaGraphNodeTypeGraph = 4,
+	cudaGraphNodeTypeEmpty = 5,
+	cudaGraphNodeTypeWaitEvent = 6,
+	cudaGraphNodeTypeEventRecord = 7,
+	cudaGraphNodeTypeExtSemaphoreSignal = 8,
+	cudaGraphNodeTypeExtSemaphoreWait = 9,
+	cudaGraphNodeTypeMemAlloc = 10,
+	cudaGraphNodeTypeMemFree = 11
+};
+
+/* What cudaGraphExecUpdate reports. */
+enum cudaGraphExecUpdateResult {
+	cudaGraphExecUpdateSuccess = 0,
+	cudaGraphExecUpdateError = 1,
+	cudaGraphExecUpdateErrorTopologyChanged = 2,
+	cudaGraphExecUpdateErrorNodeTypeChanged = 3,
+	cudaGraphExecUpdateErrorFunctionChanged = 4,
+	cudaGraphExecUpdateErrorParametersChanged = 5,
+	cudaGraphExecUpdateErrorNotSupported = 6,
+	cudaGraphExecUpdateErrorUnsupportedFunctionChange = 7,
+	cudaGraphExecUpdateErrorAttributesChanged = 8
+};
+
+/* The result of cudaGraphExecUpdate and the nodes that caused it. */
+struct cudaGraphExecUpdateResultInfo {
+	enum cudaGraphExecUpdateResult result;
+	cudaGraphNode_t errorNode;
+	cudaGraphNode_t errorFromNode;
+};
+typedef struct cudaGraphExecUpdateResultInfo cudaGraphExecUpdateResultInfo;
 
 /* Texture and surface objects are 64-bit handles. */
 typedef unsigned long long cudaTextureObject_t;

@@ -96,6 +96,11 @@ extern cudaError_t cudaDeviceCanAccessPeer(int *canAccessPeer, int device,
 extern cudaError_t cudaDeviceEnablePeerAccess(int peerDevice,
     unsigned int flags);
 extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
+/* The PCI address of a device as "domain:bus:device.function" in hexadecimal
+ * ("000f:01:00.0"), written into pciBusId, which has room for len characters
+ * with the terminator: 13 for a domain of four digits; a text that does not
+ * fit is cudaErrorInvalidValue, never a cut-off one. */
+extern cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device);
 
 /* ---- memory ---- */
 
@@ -103,6 +108,13 @@ extern cudaError_t cudaMalloc(void **ptr, size_t size);
 extern cudaError_t cudaFree(void *ptr);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
 extern cudaError_t cudaFreeHost(void *ptr);
+/* Page-locked host memory with the cudaHostAlloc flags, and memory the host
+ * and the device both address.  Declared only: libcudart defines neither, so
+ * a call is a link error that names the function. */
+extern cudaError_t cudaHostAlloc(void **pHost, size_t size,
+    unsigned int flags);
+extern cudaError_t cudaMallocManaged(void **devPtr, size_t size,
+    unsigned int flags __dv(cudaMemAttachGlobal));
 extern cudaError_t cudaMemcpy(void *dst, const void *src,
     size_t count, cudaMemcpyKind kind);
 extern cudaError_t cudaMemcpyAsync(void *dst, const void *src,
@@ -142,7 +154,7 @@ extern cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
 extern cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
     unsigned int flags, int priority);
 extern cudaError_t cudaStreamWaitEvent(cudaStream_t stream,
-    cudaEvent_t event, unsigned int flags);
+    cudaEvent_t event, unsigned int flags __dv(0));
 extern cudaError_t cudaStreamDestroy(cudaStream_t stream);
 extern cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 extern cudaError_t cudaStreamQuery(cudaStream_t stream);
@@ -169,12 +181,44 @@ extern cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
     enum cudaStreamCaptureMode mode);
 extern cudaError_t cudaStreamEndCapture(cudaStream_t stream,
     cudaGraph_t *pGraph);
+/* The CUDA 12 form: the flags default to 0.  <cuda_runtime.h> adds the form
+ * with an error node and a log buffer that ggml-cuda calls. */
 extern cudaError_t cudaGraphInstantiate(cudaGraphExec_t *pGraphExec,
-    cudaGraph_t graph, unsigned long long flags);
+    cudaGraph_t graph, unsigned long long flags __dv(0));
 extern cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec,
     cudaStream_t stream);
 extern cudaError_t cudaGraphDestroy(cudaGraph_t graph);
 extern cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec);
+
+/* The parameters of a kernel node. */
+struct cudaKernelNodeParams {
+	void *func;
+	dim3 gridDim;
+	dim3 blockDim;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+};
+typedef struct cudaKernelNodeParams cudaKernelNodeParams;
+
+/* The nodes of a graph: with nodes null, numNodes is set to their number;
+ * otherwise up to *numNodes are written and *numNodes is set to the number
+ * written. */
+extern cudaError_t cudaGraphGetNodes(cudaGraph_t graph,
+    cudaGraphNode_t *nodes, size_t *numNodes);
+extern cudaError_t cudaGraphNodeGetType(cudaGraphNode_t node,
+    enum cudaGraphNodeType *pType);
+extern cudaError_t cudaGraphKernelNodeGetParams(cudaGraphNode_t node,
+    struct cudaKernelNodeParams *pNodeParams);
+extern cudaError_t cudaGraphKernelNodeSetParams(cudaGraphNode_t node,
+    const struct cudaKernelNodeParams *pNodeParams);
+extern cudaError_t cudaGraphKernelNodeGetAttribute(cudaGraphNode_t hNode,
+    cudaLaunchAttributeID attr, cudaLaunchAttributeValue *value_out);
+/* Update an executable graph from a graph of the same shape; a graph that
+ * cannot be updated is cudaErrorGraphExecUpdateFailure, with the reason in
+ * resultInfo. */
+extern cudaError_t cudaGraphExecUpdate(cudaGraphExec_t hGraphExec,
+    cudaGraph_t hGraph, cudaGraphExecUpdateResultInfo *resultInfo);
 
 /* ---- kernels ---- */
 

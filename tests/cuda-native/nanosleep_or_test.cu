@@ -52,3 +52,4 @@ extern "C" __global__ void k_or_old(unsigned int *p, unsigned int v, unsigned in
 // isa-no: k_or_u32|(atom|red)(\.[a-z0-9]+)*\.sys\.
 // isa-no: k_or_s32|(atom|red)(\.[a-z0-9]+)*\.sys\.
 // isa-no: k_or_u64|(atom|red)(\.[a-z0-9]+)*\.sys\.
+// isa-no: k_or_old|(atom|red)(\.[a-z0-9]+)*\.sys\.

@@ -34,5 +34,26 @@
 #include "cuda_native/dp4a.h"
 /* Programmatic dependent launch (griddepcontrol from sm_90). */
 #include "cuda_native/pdl.h"
+/* __nanosleep (the PTX nanosleep instruction, from sm_70). */
+#include "cuda_native/nanosleep.h"
+
+#if defined(__cplusplus)
+/*
+ * cudaGraphInstantiate with an error node and a log buffer, the form that
+ * ggml-cuda calls beside the CUDA 12 form of cuda_runtime_api.h (exec, graph,
+ * flags).  The flags are 0; no node is blamed and the log is empty, since
+ * this runtime has no instantiation log to give.
+ */
+static __inline__ cudaError_t
+cudaGraphInstantiate(cudaGraphExec_t *pGraphExec, cudaGraph_t graph,
+    cudaGraphNode_t *pErrorNode, char *pLogBuffer, size_t bufferSize)
+{
+	if (pErrorNode != nullptr)
+		*pErrorNode = nullptr;
+	if (pLogBuffer != nullptr && bufferSize > 0)
+		pLogBuffer[0] = '\0';
+	return cudaGraphInstantiate(pGraphExec, graph, 0ULL);
+}
+#endif
 
 #endif /* CUDA_NATIVE_CUDA_RUNTIME_H_ */

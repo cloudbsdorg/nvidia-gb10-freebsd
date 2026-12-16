@@ -302,7 +302,7 @@ devices_mode(int argc, char **argv)
 		memset(too_short, 'y', sizeof(too_short));
 		CHECK_EQ(cudaDeviceGetPCIBusId(too_short, (int)sizeof(too_short), 1),
 		    cudaErrorInvalidValue);
-		CHECK_EQ(too_short[0], 'y');
+		CHECK_EQ(memcmp(too_short, "yyyyyyyyyyyy", sizeof(too_short)), 0);
 		CHECK_EQ(cudaDeviceGetPCIBusId(NULL, 32, 1), cudaErrorInvalidValue);
 		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, 0, 1), cudaErrorInvalidValue);
 		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, -5, 1), cudaErrorInvalidValue);
@@ -320,6 +320,19 @@ devices_mode(int argc, char **argv)
 	CHECK_EQ(properties.minor, 0);
 	CHECK_EQ(properties.multiProcessorCount, 36);
 	CHECK_EQ(properties.integrated, 0);
+	CHECK_EQ(properties.sharedMemPerBlockOptin, (size_t)99 * 1024);
+	{
+		char bus_id[32], want[32];
+
+		/* The text is the three PCI properties of this very device. */
+		snprintf(want, sizeof(want), "%04x:%02x:%02x.0",
+		    (unsigned int)properties.pciDomainID,
+		    (unsigned int)properties.pciBusID,
+		    (unsigned int)properties.pciDeviceID);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 0),
+		    cudaSuccess);
+		CHECK_STR(bus_id, want);
+	}
 
 	/* Setting a device makes it the device of the thread. */
 	CHECK_EQ(cudaSetDevice(1), cudaSuccess);

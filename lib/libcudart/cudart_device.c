@@ -338,7 +338,67 @@ cudaGetDeviceProperties(struct cudaDeviceProp *prop, int device)
 	CUDART_ATTRIBUTE(pciBusID, CU_DEVICE_ATTRIBUTE_PCI_BUS_ID);
 	CUDART_ATTRIBUTE(pciDeviceID, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID);
 	CUDART_ATTRIBUTE(pciDomainID, CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID);
+	CUDART_ATTRIBUTE(sharedMemPerBlockOptin,
+	    CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN);
 #undef CUDART_ATTRIBUTE
+	return (cudaSuccess);
+}
+
+/*
+ * The PCI address of a device as "domain:bus:device.function" in lower case
+ * hexadecimal: four digits of domain and two each of bus and device, and the
+ * function 0 (the driver names a device by these three attributes).  The
+ * text is "0000:00:00.0" at its shortest, twelve characters, so the buffer
+ * must hold PCI_BUS_ID_LENGTH_MIN with its terminator.
+ */
+#define PCI_BUS_ID_LENGTH_MIN	13
+#define PCI_FUNCTION_ZERO	0
+/* The longest text: three 32-bit values in hexadecimal, two separators, the
+ * dot, the function digit and the terminator. */
+#define PCI_BUS_ID_TEXT_MAX	(8 + 1 + 8 + 1 + 8 + 1 + 1 + 1)
+
+cudaError_t
+cudaDeviceGetPCIBusId(char *pciBusId, int len, int device)
+{
+	int domain = 0, bus = 0, slot = 0, count = 0, written;
+	char text[PCI_BUS_ID_TEXT_MAX];
+	cudaError_t status;
+	CUresult result;
+
+	if (pciBusId == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI bus id output pointer is null"));
+	if (len < PCI_BUS_ID_LENGTH_MIN)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI bus id buffer is shorter than the shortest PCI "
+		    "address text and its terminator"));
+	status = cudart_device_count(&count);
+	if (status != cudaSuccess)
+		return (status);
+	if (device < 0 || device >= count)
+		return (cudart_fail(cudaErrorInvalidDevice,
+		    "the device ordinal is outside the devices the driver exposes"));
+	result = cuDeviceGetAttribute(&domain, CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID,
+	    device);
+	if (result == CUDA_SUCCESS)
+		result = cuDeviceGetAttribute(&bus, CU_DEVICE_ATTRIBUTE_PCI_BUS_ID,
+		    device);
+	if (result == CUDA_SUCCESS)
+		result = cuDeviceGetAttribute(&slot,
+		    CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID, device);
+	if (result != CUDA_SUCCESS)
+		return (cudart_fail(cudart_driver_error(result),
+		    "the driver did not report the PCI address of the device"));
+	/* A domain above four digits makes the text longer than the minimum:
+	 * a text that does not fit is refused, not cut. */
+	written = snprintf(text, sizeof(text), "%04x:%02x:%02x.%x",
+	    (unsigned int)domain, (unsigned int)bus, (unsigned int)slot,
+	    PCI_FUNCTION_ZERO);
+	if (written < 0 || written >= len)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI bus id buffer is too short for the PCI address "
+		    "of the device"));
+	memcpy(pciBusId, text, (size_t)written + 1);
 	return (cudaSuccess);
 }
 

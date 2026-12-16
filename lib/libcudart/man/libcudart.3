@@ -77,6 +77,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaDeviceDisablePeerAccess "int peerDevice"
 .Ft cudaError_t
+.Fn cudaDeviceGetPCIBusId "char *pciBusId" "int len" "int device"
+.Ft cudaError_t
 .Fn cudaMemGetInfo "size_t *free" "size_t *total"
 .Ft cudaError_t
 .Fn cudaMemcpy2D "void *dst" "size_t dpitch" "const void *src" "size_t spitch" "size_t width" "size_t height" "cudaMemcpyKind kind"
@@ -360,6 +362,34 @@ the reasons naming
 as the way to move memory;
 a device is not its own peer
 .Pq Dv cudaErrorInvalidDevice .
+.Pp
+.Fn cudaDeviceGetPCIBusId
+writes the PCI address of a device as
+.Dq domain:bus:device.function
+in lower case hexadecimal, for example
+.Dq 000f:01:00.0 ,
+from the three PCI attributes of the driver.
+The buffer holds at least 13 characters with the terminator
+.Pq Dv cudaErrorInvalidValue
+otherwise.
+.Pp
+.Va cudaDeviceProp.sharedMemPerBlockOptin
+is the driver's opt-in limit of dynamic shared memory per block.
+.Pp
+The header declares entry points that the library does not define:
+.Fn cudaHostAlloc ,
+.Fn cudaMallocManaged ,
+.Fn cudaHostGetDevicePointer ,
+the stream capture and graph calls
+.Pq including Fn cudaGraphGetNodes ,
+.Fn cudaGraphNodeGetType ,
+the kernel node queries and
+.Fn cudaGraphExecUpdate ,
+so that programs compile.
+A call to one is a link error that names the function, never a success that
+did not happen.
+The list is
+.Pa tests/cuda-native/declared_only.names .
 .Pp
 .Fn cudaHostRegister
 and

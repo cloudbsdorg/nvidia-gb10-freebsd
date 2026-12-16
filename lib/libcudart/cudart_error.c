@@ -88,6 +88,8 @@ static const error_text errors[] = {
 	    "the launch failed" },
 	{ cudaErrorNotSupported, "cudaErrorNotSupported",
 	    "the operation is not supported by the driver" },
+	{ cudaErrorGraphExecUpdateFailure, "cudaErrorGraphExecUpdateFailure",
+	    "the executable graph could not be updated from the graph" },
 	{ cudaErrorUnknown, "cudaErrorUnknown",
 	    "the driver reported an unknown error" }
 };

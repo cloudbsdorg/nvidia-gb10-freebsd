@@ -38,6 +38,14 @@
 #define __cudart_builtin__
 #define __location__(a) __attribute__((a))
 
+/* The default argument of a Runtime API function, in C++ only: the reference
+ * documents cudaStreamWaitEvent(stream, event, flags = 0) and others. */
+#if defined(__cplusplus)
+#define __dv(value) = value
+#else
+#define __dv(value)
+#endif
+
 /* Restricted pointers in kernels. */
 #define __restrict__ __restrict
 
