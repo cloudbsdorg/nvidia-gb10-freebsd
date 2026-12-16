@@ -3,18 +3,20 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # native_cuda_coverage_test.sh - tests for the native CUDA coverage inventory
-# (docs/coverage/native-cuda.jsonl, schema/native-cuda-coverage-1.schema.json)
+# (docs/coverage/native-cuda.jsonl, schema/native-cuda-coverage-2.schema.json)
 # and its tool tools/coverage-report.
 #
 # Cases:
 #   (a) the real file passes --check: every row has a known status, every
-#       covered-tested row names tests, every repo test exists, no row twice
+#       covered-tested row names tests, every repo test exists and holds the
+#       test it names, no row twice
 #   (b) the counts of the tool equal the rows of the file, per status
 #   (c) each planted bad row is refused with exactly its one rule:
 #       status removed, unknown status, covered row without a test, covered
-#       row naming a test that does not exist, duplicated row, duplicated id,
-#       area without a section record, line that is not JSON, field of the
-#       wrong type, second header, test outside the tree without a branch
+#       row naming a test that does not exist, covered row naming a test the
+#       file it names does not hold, duplicated row, duplicated id, area
+#       without a section record, line that is not JSON, field of the wrong
+#       type, second header, test outside the tree without a branch
 #   (d) --json, --jsonl and --consumer give parseable, filtered output that
 #       validates against schema/coverage-report-1.schema.json
 #   (e) usage errors exit 2, the man page lints, --help names every option
@@ -29,7 +31,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 TOOL=$REPO/tools/coverage-report
 DATA=$REPO/docs/coverage/native-cuda.jsonl
-SCHEMA=$REPO/schema/native-cuda-coverage-1.schema.json
+SCHEMA=$REPO/schema/native-cuda-coverage-2.schema.json
 OUT_SCHEMA=$REPO/schema/coverage-report-1.schema.json
 MAN=$REPO/man/coverage-report.1
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
@@ -84,6 +86,12 @@ elif mode == "covered-no-test":
     first(repo_covered)["tests"] = []
 elif mode == "test-not-found":
     first(repo_covered)["tests"][0]["path"] = "tests/no_such_test_anywhere.sh"
+elif mode == "test-name-not-found":
+    r = first(repo_covered)
+    for t in r["tests"]:
+        if t["scope"] == "repo":
+            t["name"] = "no_such_test_in_this_file"
+            break
 elif mode == "duplicate-row":
     row = dict(first(lambda r: True))
     row["id"] = "ptx-9999"
@@ -170,6 +178,7 @@ fi
 # (c) each planted defect is refused with exactly its rule.
 for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "covered-no-test test-missing" "test-not-found test-not-found" \
+    "test-name-not-found test-name-not-found" \
     "duplicate-row duplicate-row" "duplicate-id duplicate-id" \
     "no-section section-missing" "not-json line-not-json" \
     "wrong-type schema-invalid" "second-header header-count" \

@@ -48,7 +48,7 @@ under the root.
 .It Fl -schema Ar file
 The JSON Schema of the inventory.
 The default is
-.Pa schema/native-cuda-coverage-1.schema.json
+.Pa schema/native-cuda-coverage-2.schema.json
 under the root.
 .It Fl -root Ar dir
 The repository root: the default for the two files above, and the place
@@ -103,6 +103,10 @@ A covered-tested row names no test.
 A test of scope
 .Dq repo
 names a path that does not exist under the root.
+.It Li test-name-not-found
+A test of scope
+.Dq repo
+names a test the file it names does not hold.
 .It Li test-branch-missing
 A test outside this tree (scope
 .Dq openmesa
@@ -117,10 +121,10 @@ Two rows have the same identifier.
 A row names an area that has no section record.
 .El
 .Sh FILES
-.Bl -tag -width "schema/native-cuda-coverage-1.schema.json" -compact
+.Bl -tag -width "schema/native-cuda-coverage-2.schema.json" -compact
 .It Pa docs/coverage/native-cuda.jsonl
 the inventory
-.It Pa schema/native-cuda-coverage-1.schema.json
+.It Pa schema/native-cuda-coverage-2.schema.json
 its schema
 .It Pa schema/coverage-report-1.schema.json
 the schema of the output

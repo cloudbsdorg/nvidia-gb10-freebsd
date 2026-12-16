@@ -21,7 +21,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_FILE = os.path.join("docs", "coverage", "native-cuda.jsonl")
-DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-1.schema.json")
+DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-2.schema.json")
 
 REPORT_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
 USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "
@@ -42,6 +42,7 @@ RULE_STATUS_MISSING = "status-missing"
 RULE_STATUS_UNKNOWN = "status-unknown"
 RULE_TEST_MISSING = "test-missing"
 RULE_TEST_NOT_FOUND = "test-not-found"
+RULE_TEST_NAME = "test-name-not-found"
 RULE_TEST_BRANCH = "test-branch-missing"
 RULE_DUPLICATE_ROW = "duplicate-row"
 RULE_DUPLICATE_ID = "duplicate-id"
@@ -196,7 +197,27 @@ def test_exists(root, ref):
     return os.path.exists(os.path.join(root, path))
 
 
-def check_item(n, rec, statuses, root):
+def test_name_exists(root, ref, cache):
+    """True when the file a repo-scope test names holds the test it names.
+    The text of a file is read once and kept.
+    Time:  O(size of the file) the first time, O(size of the name) after.
+    Space: O(size of the files that were read).
+    """
+    path = ref.get("path")
+    name = ref.get("name")
+    if not isinstance(path, str) or not isinstance(name, str) or not name:
+        return False
+    full = os.path.join(root, path)
+    if full not in cache:
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                cache[full] = f.read()
+        except OSError:
+            cache[full] = ""
+    return name in cache[full]
+
+
+def check_item(n, rec, statuses, root, cache):
     """Violations of one item record.
     Time:  O(tests of the row).
     Space: O(violations).
@@ -236,6 +257,7 @@ def check(records, schema, root):
     defs = schema["$defs"]
     statuses = defs["status"]["enum"]
     out = []
+    cache = {}
     heads = [r for r in records if r[1].get("record") == "header"]
     if len(heads) != 1:
         out.append(violation(RULE_HEADER, None, None,
@@ -250,7 +272,7 @@ def check(records, schema, root):
                                  "record is not header, section or item"))
             continue
         if kind == "item":
-            specific = check_item(n, rec, statuses, root)
+            specific = check_item(n, rec, statuses, root, cache)
             out += specific
             # A missing or unknown status is reported by its own rule above;
             # the schema pass sees the row with a valid one so it adds no twin.
