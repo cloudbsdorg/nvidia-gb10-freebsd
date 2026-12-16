@@ -179,11 +179,14 @@ grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$SDKINC/cuda_runtime_api.h" |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/header-all"
 # The entry points the header declares and the library does not define on
 # purpose (tests/cuda_native_ggml_sdk_test.sh requires a link error that names
-# them): stream capture, graphs and cudaHostGetDevicePointer.  Defining one
-# means removing it from this list.
-DECLARED_ONLY="cudaGraphDestroy cudaGraphExecDestroy cudaGraphInstantiate
-cudaGraphLaunch cudaHostGetDevicePointer cudaStreamBeginCapture
-cudaStreamEndCapture cudaStreamIsCapturing"
+# them): stream capture, graphs, host and managed allocation and
+# cudaHostGetDevicePointer.  The list is the file tests/cuda-native/
+# declared_only.names, which the SDK suite reads too.  Defining one means
+# removing it from that file.
+DECLARED_ONLY=$(cat "$SRC/tests/cuda-native/declared_only.names")
+[ -n "$DECLARED_ONLY" ]
+rc=$?
+expect_rc "the list of declared-only entry points is not empty" "$rc" 0
 missing=
 stale=
 while read -r _name; do

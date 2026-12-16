@@ -194,6 +194,7 @@ core_mode(int argc, char **argv)
 	CHECK_EQ(cudaErrorSymbolNotFound, 500);
 	CHECK_EQ(cudaErrorLaunchFailure, 719);
 	CHECK_EQ(cudaErrorNotSupported, 801);
+	CHECK_EQ(cudaErrorGraphExecUpdateFailure, 910);
 	CHECK_EQ(cudaErrorUnknown, 999);
 	/* CPD-ON */
 
@@ -213,6 +214,10 @@ core_mode(int argc, char **argv)
 	CHECK_STR(name, "cudaErrorInvalidDevice");
 	CHECK_STR(cudaGetErrorName(cudaSuccess), "cudaSuccess");
 	CHECK_STR(cudaGetErrorString(cudaSuccess), "no error");
+	CHECK_STR(cudaGetErrorName(cudaErrorGraphExecUpdateFailure),
+	    "cudaErrorGraphExecUpdateFailure");
+	text = cudaGetErrorString(cudaErrorGraphExecUpdateFailure);
+	CHECK_STR(text, "the executable graph could not be updated from the graph");
 
 	/*
 	 * An unknown code is answered with the documented text, never a null
@@ -276,6 +281,36 @@ devices_mode(int argc, char **argv)
 	CHECK_EQ(properties.pciBusID, 1);
 	CHECK_EQ(properties.pciDeviceID, 0);
 	CHECK_EQ(properties.pciDomainID, 15);
+	/* The opt-in limit is the driver's attribute of that name. */
+	CHECK_EQ(properties.sharedMemPerBlockOptin, (size_t)99 * 1024);
+
+	/* The PCI bus id is domain:bus:device.function in hexadecimal. */
+	{
+		char bus_id[32];
+		char tight[13];
+		char too_short[12];
+
+		memset(bus_id, 'x', sizeof(bus_id));
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 1),
+		    cudaSuccess);
+		CHECK_STR(bus_id, "000f:01:00.0");
+		/* Twelve characters and the terminator fit exactly. */
+		CHECK_EQ(cudaDeviceGetPCIBusId(tight, (int)sizeof(tight), 1),
+		    cudaSuccess);
+		CHECK_STR(tight, "000f:01:00.0");
+		/* A shorter buffer is refused and holds what it did before. */
+		memset(too_short, 'y', sizeof(too_short));
+		CHECK_EQ(cudaDeviceGetPCIBusId(too_short, (int)sizeof(too_short), 1),
+		    cudaErrorInvalidValue);
+		CHECK_EQ(too_short[0], 'y');
+		CHECK_EQ(cudaDeviceGetPCIBusId(NULL, 32, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, 0, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, -5, 1), cudaErrorInvalidValue);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), 2),
+		    cudaErrorInvalidDevice);
+		CHECK_EQ(cudaDeviceGetPCIBusId(bus_id, (int)sizeof(bus_id), -1),
+		    cudaErrorInvalidDevice);
+	}
 
 	/* The first device is the other profile. */
 	memset(&properties, 0, sizeof(properties));

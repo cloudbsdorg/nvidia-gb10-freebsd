@@ -22,7 +22,9 @@ hdr_provenance "$HERE/cuda_native_ggml_sdk_test.sh" "$K/half_alias_test.cu" \
     "$K/half_alias_negative.cu" "$K/dp4a_test.cu" "$INC/cuda_native/dp4a.h" \
     "$K/launch_cfg_test.cu" "$K/launch_cfg_negative.cu" \
     "$K/error_string_test.cu" "$K/stream_graph_decl_test.cu" \
-    "$K/graph_unimplemented_negative.cu" \
+    "$K/graph_unimplemented_negative.cu" "$K/runtime_decls_test.cu" \
+    "$K/declared_only_negative.cu" "$K/nanosleep_or_test.cu" \
+    "$K/nanosleep_sm60_negative.cu" \
     "$K/pdl_test.cu" "$K/pdl_host_negative.cu" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 hdr_budget "$INC/cuda_native/dp4a.h" "$INC/cuda_native/pdl.h" "$INC/cuda_native/arch.h"
 
@@ -110,6 +112,26 @@ hdr_host stream_graph_decl_test "$K/stream_graph_decl_test.cu" -I"$K"
 # A graph call libcudart does not define yet is a link error that names it.
 hdr_unresolved graph_unimplemented_negative \
     "$K/graph_unimplemented_negative.cu" cudaGraphLaunch
+
+# The declarations ggml-cuda needed after round 4: signatures, values and
+# default arguments of the Runtime API reference (cudaStreamWaitEvent's flags,
+# cudaHostAlloc, cudaMallocManaged, cudaDeviceGetPCIBusId, the graph node
+# queries, cudaGraphExecUpdate, cudaGraphInstantiate in both forms).
+hdr_host runtime_decls_test "$K/runtime_decls_test.cu" -I"$K"
+# Every entry point libcudart does not define is on the list
+# tests/cuda-native/declared_only.names (tests/libcudart_test.sh reads it
+# too): a call is a link error that names the function.
+while read -r sym; do
+	[ -n "$sym" ] || continue
+	hdr_unresolved "declared_only_$sym" "$K/declared_only_negative.cu" "$sym" \
+	    "-DCALL_$sym" -I"$K"
+done <"$K/declared_only.names"
+# __nanosleep (from sm_70) and atomicOr (device scope, three types); below
+# sm_70 there is no nanosleep instruction, so the call is refused.
+hdr_isa nanosleep_or_sm70 "$K/nanosleep_or_test.cu" sm_70
+hdr_isa nanosleep_or_sm120 "$K/nanosleep_or_test.cu" sm_120
+hdr_ptx_refused nanosleep_sm60_negative "$K/nanosleep_sm60_negative.cu" sm_60 \
+    '__nanosleep needs sm_70 or later'
 
 # With the conversions opted out, make_half2 of floats is refused.
 hdr_refused half_alias_negative "$K/half_alias_negative.cu" \

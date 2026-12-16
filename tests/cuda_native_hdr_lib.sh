@@ -12,10 +12,12 @@
 #   hdr_host NAME SRC [FLAGS]    compile SRC for the host, link, run it
 #   hdr_refused NAME SRC PATTERN [FLAGS]   a host compile of SRC must fail
 #                       with a diagnostic matching PATTERN
-#   hdr_unresolved NAME SRC SYMBOL   a host link of SRC must fail with an
-#                       undefined symbol SYMBOL (a declared entry point the
-#                       runtime does not define yet)
+#   hdr_unresolved NAME SRC SYMBOL [FLAGS]   a host link of SRC must fail
+#                       with an undefined symbol SYMBOL (a declared entry
+#                       point the runtime does not define yet)
 #   hdr_isa NAME SRC ARCH        compile SRC to PTX for ARCH; check its lines
+#   hdr_ptx_refused NAME SRC ARCH PATTERN [FLAGS]   a device compile of SRC
+#                       for ARCH must fail with a diagnostic matching PATTERN
 #   hdr_ptx NAME SRC ARCH OUT [FLAGS]   compile SRC to PTX for ARCH into OUT
 #   hdr_finish          the summary line and the exit status
 #
@@ -214,11 +216,12 @@ hdr_refused() {
 # obsolete, and the failure says so.
 hdr_unresolved() {
 	_un=$1 _us=$2 _uy=$3
+	shift 3
 	if [ "$HAVE_LLD" -ne 1 ]; then
 		skip_check "the $_un link check (no lld)"
 		return
 	fi
-	hdr_cxx_host -O2 "$_us" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
+	hdr_cxx_host -O2 "$@" "$_us" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
 	    -fuse-ld=lld -o "$W/$_un.host" >"$W/$_un.log" 2>&1
 	rc=$?
 	if [ $rc -eq 0 ]; then
@@ -241,6 +244,26 @@ hdr_ptx() {
 	expect_rc "$_pn compiles to PTX for $_pa" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,20p "$_po.log"
 	return $rc
+}
+
+# hdr_ptx_refused NAME SRC ARCH PATTERN [FLAGS]: the device compile of SRC for
+# ARCH must fail with a diagnostic matching PATTERN ("it compiled" and "it
+# failed for another reason" are told apart, as in hdr_refused).
+hdr_ptx_refused() {
+	_dn=$1 _ds=$2 _da=$3 _dp=$4
+	shift 4
+	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_da" \
+	    --cuda-device-only -S -Wno-unknown-cuda-version "$@" \
+	    -o "$W/$_dn.$_da.ptx" "$_ds" >"$W/$_dn.$_da.log" 2>&1
+	rc=$?
+	if [ $rc -eq 0 ]; then
+		bad "$_dn compiled for $_da; it must be refused with /$_dp/"
+	elif grep -q "$_dp" "$W/$_dn.$_da.log"; then
+		ok "$_dn is refused for $_da with /$_dp/"
+	else
+		bad "$_dn failed for $_da for another reason (rc=$rc); wanted /$_dp/; the first lines of its log follow"
+		sed -n 1,10p "$W/$_dn.$_da.log"
+	fi
 }
 
 # hdr_kernel_ptx PTX KERNEL: the PTX of one kernel, from its .entry to the next.
