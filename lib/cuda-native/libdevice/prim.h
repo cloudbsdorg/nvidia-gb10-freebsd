@@ -18,8 +18,14 @@
 #ifdef CN_LIBDEVICE_HOST
 #define CN_DEV
 #include "cuda_native_host_math.h"
-#else
+#elif defined(CN_LIBDEVICE_NEUTRAL)
+/* mksdk.sh's build: plain C++ for nvptx64, so the module carries no
+ * nvvm-reflect-ftz flag (see mksdk.sh).  Every function is device code. */
+#define CN_DEV
+#elif defined(__CUDA__)
 #define CN_DEV __attribute__((device))
+#else
+#error "libdevice is built as CUDA, as host C++ (-DCN_LIBDEVICE_HOST) or as plain C++ for nvptx64 (-DCN_LIBDEVICE_NEUTRAL, mksdk.sh)"
 #endif
 
 /* An exported libdevice entry: C linkage, device code. */

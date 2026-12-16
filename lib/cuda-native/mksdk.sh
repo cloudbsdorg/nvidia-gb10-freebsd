@@ -349,9 +349,17 @@ printf '"compiler":{"path":"%s","version":"%s.%s.%s","major":%d,"minor":%d,"patc
 printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major":%d,"minor":%d},"fixes":%s}}\n' \
     "$(json_str "$layout")" "$arch_json" "$ptx_text" "$ptx_major" "$ptx_minor" "$(cn_fixes_json)" \
     >>"$NEW/version.json" || exit 1
-# libdevice is compiled by the clang that links it.
-"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
-    --cuda-device-only -emit-llvm -c -O3 -nocudalib $WNO_VERSION \
+# libdevice is compiled by the clang that links it, as plain C++ for the
+# nvptx64 target and not as CUDA: a CUDA device compile writes the module flag
+# nvvm-reflect-ftz (0 without -fcuda-flush-denormals-to-zero), with the merge
+# behaviour Override, and the IR linker refuses two Override values that
+# differ, so every -use_fast_math compile (flag 1) would fail to link.  The
+# toolkit's libdevice carries no such flag: the module that links it decides
+# what __nvvm_reflect("__CUDA_FTZ") answers.  The PTX version feature is the
+# one the CUDA mode would have set (the probe above read it).
+"$CLANG" -x c++ --target=nvptx64-nvidia-cuda -march=$LIBDEVICE_ARCH \
+    -Xclang -target-feature -Xclang +ptx$((ptx_major * 10 + ptx_minor)) \
+    -DCN_LIBDEVICE_NEUTRAL -emit-llvm -c -O3 \
     -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$HERE/libdevice/libdevice.cu" || exit 1
 # The libraries: the runtime (shared and static), the device runtime
 # archive and the driver the runtime opens.  nvcc's link line names

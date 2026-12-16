@@ -123,7 +123,17 @@ the header of the device runtime archive,
 the device library that clang links into every device compile.
 It is compiled from
 .Pa libdevice.cu
-by the clang that built the tree.
+by the clang that built the tree, as plain C++ for the nvptx64 target.
+The bitcode carries no
+.Li nvvm-reflect-ftz
+module flag, as the toolkit's does not: the module that links it decides
+whether
+.Li __nvvm_reflect("__CUDA_FTZ")
+is 1 (with
+.Fl use_fast_math
+or
+.Fl fcuda-flush-denormals-to-zero )
+or 0, and a compile in either mode links.
 .It Pa version.json
 cuda-native's own name and version, generated from the
 .Dv CUDA_VERSION
