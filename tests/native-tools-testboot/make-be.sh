@@ -17,18 +17,21 @@
 #                 nvidia-gb10-freebsd main
 #                 The native CUDA files are optional in the stage: libcuda.so.1, cuda_mem_probe (row cuda-mem),
 #                 cuda_launch_probe and nvptx-compile (row cuda-native-launch: a CUDA program compiled by our compiler,
-#                 launched through our libcuda on the GPU).  libcuda.so.1, cuda_launch_probe and nvptx-compile go
+#                 launched through our libcuda on the GPU), and cuda_stream_vmm_probe (row cuda-stream-event-vmm: two
+#                 streams, an event dependency and a virtual memory mapping through our libcuda; it goes with the
+#                 other three, and without it that row is not-available).  libcuda.so.1, cuda_launch_probe and nvptx-compile go
 #                 together (a stage with the probe or the compiler and not all three is refused; libcuda.so.1 with
 #                 cuda_mem_probe alone is the memory-only stage and is accepted), and a stage with none of them gives
 #                 a boot whose cuda-native-launch row fails and names the missing files (never a skip).
 #   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
 #                 for every optional file the stage carries
 #   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
-#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
+#                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute, bin/nvk-nvrm-probe and
+#                 bin/nvk-nvrm-draw, with
 #                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
 #                 hash and is a FreeBSD-branded ELF; they are installed into the new directory
-#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary and the compute
-#                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
+#                 /boot/modules.nvnative-test/nvk, and the one-shot runs vulkaninfo --summary, the compute
+#                 dispatch and the draw test with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
 #   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
@@ -157,7 +160,10 @@ FORBID_RE=$GUARD_FORBID_RE
 # needs libcuda.so.1, cuda_launch_probe and nvptx-compile together: a stage
 # that carries one of the three without the others is refused, and a stage
 # that carries none of them makes that row fail with the missing names.
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
+# The stream row (cuda-stream-event-vmm) also needs cuda_stream_vmm_probe: a stage without it makes that row
+# not-available, and a stage that carries it without the other three (libcuda.so.1, cuda_launch_probe and
+# nvptx-compile) is refused: the four go together or the stream probe is left out.
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -367,8 +373,8 @@ _have=; _lack=
 for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do
 	if [ -f "$STAGE/$_f" ]; then _have="$_have $_f"; else _lack="$_lack $_f"; fi
 done
-if [ -f "$STAGE/cuda_launch_probe" ] || [ -f "$STAGE/nvptx-compile" ]; then
-	[ -z "$_lack" ] || { echo "make-be.sh: the stage $STAGE carries${_have} but not${_lack}: the row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile together" >&2; exit 1; }
+if [ -f "$STAGE/cuda_launch_probe" ] || [ -f "$STAGE/nvptx-compile" ] || [ -f "$STAGE/cuda_stream_vmm_probe" ]; then
+	[ -z "$_lack" ] || { echo "make-be.sh: the stage $STAGE carries${_have}$([ ! -f "$STAGE/cuda_stream_vmm_probe" ] || echo " cuda_stream_vmm_probe") but not${_lack}: the row cuda-native-launch needs libcuda.so.1, cuda_launch_probe and nvptx-compile together, and the row cuda-stream-event-vmm needs the same three and cuda_stream_vmm_probe" >&2; exit 1; }
 fi
 [ ! -f "$STAGE/cuda_mem_probe" ] || [ -f "$STAGE/libcuda.so.1" ] || { echo "make-be.sh: the stage $STAGE carries cuda_mem_probe but not libcuda.so.1: the row cuda-mem needs the library" >&2; exit 1; }
 for _f in $OPTIONAL; do
@@ -657,7 +663,7 @@ fi
 # The optional files are installed when the stage carries them.
 for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
-	case $_f in cuda_mem_probe | cuda_launch_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
+	case $_f in cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
 	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
 	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
 done

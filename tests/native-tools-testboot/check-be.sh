@@ -20,9 +20,10 @@
 #
 # Checks, each printed "ok" or "FAIL"; exit 0 when all are ok, 1 when one failed, 2 on a usage error:
 #   - staged files: the eight files of the list (and the optional native CUDA files libcuda.so.1, cuda_mem_probe,
-#     cuda_launch_probe and nvptx-compile when the clone has them, all or none of the last three) equal their
+#     cuda_launch_probe, cuda_stream_vmm_probe and nvptx-compile when the clone has them, all or none of
+#     libcuda.so.1, cuda_launch_probe and nvptx-compile, and cuda_stream_vmm_probe only with those three) equal their
 #     full hashes, are root-owned (0444, nvrm-info, mem_probe, chan_probe, launch_probe, cuda_mem_probe,
-#     cuda_launch_probe and nvptx-compile 0555), are
+#     cuda_launch_probe, cuda_stream_vmm_probe and nvptx-compile 0555), are
 #     not symbolic links; no other file is in /boot/modules.nvnative-test; each .ko has no Linuxulator, LinuxKPI or drm
 #     dependency (kldxref -d -v) and no undefined linux_, lkpi_ or linuxkpi_ symbol; nvrm-info, libnvrm.so.1,
 #     mem_probe, chan_probe and launch_probe are FreeBSD-branded;
@@ -122,7 +123,7 @@ RCS=$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot
 RCC=$MNT/etc/rc.conf
 FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # the native CUDA files are optional (make-be.sh): the ones that are in the clone are checked like the others
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile"
 _opt=
 for _f in $OPTIONAL; do [ -f "$MODS/$_f" ] && _opt="$_opt $_f"; done
 # the modules a kld_list, a loader.conf or an rc.d service must not load.  The list is the one of guard.sh
@@ -145,7 +146,7 @@ if [ -z "$_opt" ]; then _ewant="eight"; _ok="the list holds eight entries"; else
 # the launch row needs the library, the probe and the compiler together (libcuda.so.1 alone, with or without
 # cuda_mem_probe, is the memory-only stage); cuda_mem_probe needs the library
 _lack=; for _f in libcuda.so.1 cuda_launch_probe nvptx-compile; do [ -f "$MODS/$_f" ] || _lack="$_lack $_f"; done
-if [ -f "$MODS/cuda_launch_probe" ] || [ -f "$MODS/nvptx-compile" ]; then
+if [ -f "$MODS/cuda_launch_probe" ] || [ -f "$MODS/nvptx-compile" ] || [ -f "$MODS/cuda_stream_vmm_probe" ]; then
 	[ -z "$_lack" ] && ok "the native CUDA launch files are all staged or none is" || bad "the native CUDA launch files are staged in part: missing$_lack"
 elif [ -f "$MODS/cuda_mem_probe" ] && [ ! -f "$MODS/libcuda.so.1" ]; then
 	bad "cuda_mem_probe is staged without libcuda.so.1"
@@ -157,7 +158,7 @@ for _f in $FILES$_opt; do
 	[ -f "$MODS/$_f" ] || { bad "$_f is not in /boot/modules.nvnative-test"; continue; }
 	_g=$(sha256 -q "$MODS/$_f")
 	[ "$_g" = "$_w" ] && ok "$_f is $_g" || bad "$_f is $_g, the list says $_w"
-	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe | cuda_mem_probe | cuda_launch_probe | nvptx-compile) _wm=555 ;; *) _wm=444 ;; esac
+	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe | cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile) _wm=555 ;; *) _wm=444 ;; esac
 	_m=$(stat -f %Lp "$MODS/$_f"); _o=$(stat -f %u "$MODS/$_f")
 	if [ "$NOOWNER" = 1 ]; then [ "$_m" = "$_wm" ] && ok "$_f is mode 0$_m (owner not checked: -U)" || bad "$_f is mode $_m, not 0$_wm"
 	else [ "$_m $_o" = "$_wm 0" ] && ok "$_f is root-owned, mode 0$_m" || bad "$_f is mode $_m owner uid $_o: root-owned 0$_wm wanted"; fi
@@ -168,7 +169,7 @@ _nvk=
 # uvm is allowed only as a real directory (make-be.sh -u native, -t): checked below
 _uvmd=0; _uvmx=
 [ -d "$MODS/uvm" ] && [ ! -L "$MODS/uvm" ] && { _uvmd=1; _uvmx='|uvm'; }
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile$_nvk$_uvmx" | tr '\n' ' ')
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|cuda_stream_vmm_probe|nvptx-compile$_nvk$_uvmx" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
 # the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
 # guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,

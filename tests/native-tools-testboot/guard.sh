@@ -915,10 +915,10 @@ EOF
 	return 0
 }
 
-# guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K); it lists the four NVK files
+# guard_nvk_stage <dir>: the staged NVK build (make-be.sh -K); it lists the five NVK files
 guard_nvk_stage()
 {
-	guard_stage_dir "$1" "lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe"
+	guard_stage_dir "$1" "lib/libvulkan_nvk_nvrm.so lib/libnvrm.so.1 bin/nvk-nvrm-compute bin/nvk-nvrm-probe bin/nvk-nvrm-draw"
 }
 
 # guard_uvm_stage <dir>: the staged uvm-bsd files (make-be.sh -u and -t): the module and the three test programs
