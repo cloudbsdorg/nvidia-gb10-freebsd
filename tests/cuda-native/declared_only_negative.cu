@@ -3,7 +3,7 @@
 //
 // declared_only_negative.cu - links that must fail (Track #2433).  The entry
 // points below are declared, so that ggml-cuda compiles, and libcudart does
-// not define them: they are the names of tests/cuda-native/declared_only.names,
+// not define them: they are the names of tests/data/declared_only.names,
 // which tests/libcudart_test.sh reads too.  A call to one is a link error that
 // names the function, never a silent success.  The SDK suite builds this file
 // once per name of the list with -DCALL_<name>; a name without a branch here

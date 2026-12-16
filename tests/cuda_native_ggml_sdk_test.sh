@@ -119,13 +119,19 @@ hdr_unresolved graph_unimplemented_negative \
 # queries, cudaGraphExecUpdate, cudaGraphInstantiate in both forms).
 hdr_host runtime_decls_test "$K/runtime_decls_test.cu" -I"$K"
 # Every entry point libcudart does not define is on the list
-# tests/cuda-native/declared_only.names (tests/libcudart_test.sh reads it
+# tests/data/declared_only.names (tests/libcudart_test.sh reads it
 # too): a call is a link error that names the function.
-while read -r sym; do
-	[ -n "$sym" ] || continue
-	hdr_unresolved "declared_only_$sym" "$K/declared_only_negative.cu" "$sym" \
-	    "-DCALL_$sym" -I"$K"
-done <"$K/declared_only.names"
+DECLARED_ONLY_LIST=$REPO/tests/data/declared_only.names
+if [ -s "$DECLARED_ONLY_LIST" ]; then
+	ok "the declared-only list is readable and not empty"
+	while read -r sym; do
+		[ -n "$sym" ] || continue
+		hdr_unresolved "declared_only_$sym" "$K/declared_only_negative.cu" "$sym" \
+		    "-DCALL_$sym" -I"$K"
+	done <"$DECLARED_ONLY_LIST"
+else
+	bad "the declared-only list $DECLARED_ONLY_LIST is missing or empty, so no link check ran"
+fi
 # __nanosleep (from sm_70) and atomicOr (device scope, three types); below
 # sm_70 there is no nanosleep instruction, so the call is refused.
 hdr_isa nanosleep_or_sm70 "$K/nanosleep_or_test.cu" sm_70
