@@ -1215,6 +1215,19 @@ EOF
 		[ $? = 0 ] && [ -e "$T/clone-lz/root/etc/rc.conf.d/nvidia_native_tools_testboot" ] || _lzbad="$_lzbad [control $_o: $(head -c 200 "$T/mb-lz.out")]"
 	done
 	[ -z "$_lzbad" ] && ok "make-be.sh: a number with a leading zero never reaches rc.conf.d (a real clone, a good run's arguments)" || no "make-be.sh: a number with a leading zero was written to rc.conf.d or the run did not stop at the option:$_lzbad"
+	# (#2576) a stage that carries gb10smmu.ko, on a base with a loader.conf that does not select the in-kernel IOMMU
+	# and has no loader.conf.local and no loader.conf.d (a stock install): the run goes through, and a refusal always
+	# prints its reason.  A dry run once exited 1 with no message after "bectl mount": a status 1
+	# of guard_loader_iommu ("no conflict") captured in an assignment ended the script under set -e.
+	_gs=$T/stage-gb10; rm -rf "$_gs"; mkdir -p "$_gs"; cp "$STAGE"/* "$_gs/"
+	cp "$STAGE/nvidia.ko" "$_gs/gb10smmu.ko"
+	cp "$SHAFILE" "$_gs/SHA256.txt"; printf 'SHA256 (gb10smmu.ko) = %s\n' "$(sha256 -q "$_gs/gb10smmu.ko")" >> "$_gs/SHA256.txt"
+	mkclone "$T/clone-gb/root"; [ ! -e "$T/clone-gb/root/boot/loader.conf.local" ] && [ ! -e "$T/clone-gb/root/boot/loader.conf.d" ] && [ -f "$T/clone-gb/root/boot/loader.conf" ] && ok "the fake base has a loader.conf and neither loader.conf.local nor loader.conf.d" || no "the fake base is not a loader.conf-only base"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990114 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb.out" 2>&1; expect 0 $? "make-be.sh: a stage with gb10smmu.ko on a base with only a loader.conf is built: $(tail -c 200 "$T/mb-gb.out")"
+	[ -f "$T/clone-gb/root/boot/modules.nvnative-test/gb10smmu.ko" ] && ok "make-be.sh: gb10smmu.ko is installed into the clone" || no "make-be.sh: gb10smmu.ko is not in the clone"
+	mkclone "$T/clone-gb2/root"; printf 'kernel="kernel.iommu"\n' >> "$T/clone-gb2/root/boot/loader.conf"
+	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990115 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb2.out" 2>&1; _gs2=$?
+	[ "$_gs2" != 0 ] && grep -q 'is not known to be free of the in-kernel IOMMU.*kernel.iommu' "$T/mb-gb2.out" && ok "make-be.sh: a base that boots kernel.iommu is refused, with the reason" || no "make-be.sh: kernel.iommu base: exit $_gs2, message '$(tail -c 200 "$T/mb-gb2.out")'"
 	mkclone "$T/clone/root"
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root

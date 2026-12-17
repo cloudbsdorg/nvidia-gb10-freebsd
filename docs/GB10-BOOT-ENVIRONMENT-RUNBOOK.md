@@ -107,8 +107,17 @@ make build-native SYSDIR=<SRC>/sys
 cc -O2 -std=gnu11 -I sys -I tests/ioctl -o <tests dir>/uvm_ioctl_test tests/ioctl/uvm_ioctl_test.c -lpthread   # and uvm_owner_probe, uvm_owner_race
 ```
 
-Write `SHA256.txt` in the tests dir (`SHA256 (name) = <64 hex>`, three lines). Check the LLD
-stamp of every `.ko`.
+Write `SHA256.txt` in the tests dir with `/sbin/sha256` (`SHA256 (name) = <64 hex>`, three lines;
+the GNU form `<hex>  <name>` is refused). Check the LLD stamp of every `.ko`.
+
+### What `--dry-run` does
+
+`make-be.sh --dry-run` (the default) is a dry run of the activation, not of the build: it
+clones the base BE with `bectl create`, mounts it, installs and checks everything, leaves the
+new BE unmounted and not armed, and prints "built, NOT armed". The BE stays on disk for the
+manager's `bectl activate -t`. A failed run removes the half-built BE and says why; a run that
+ends without a reason line is a defect: rerun it as `sh -x make-be.sh ...` and read the last
+command of the trace.
 
 ## 5. Copy to the Spark
 

@@ -460,6 +460,7 @@ cleanup() {
 	trap '' INT TERM HUP
 	if [ "$BE_MADE" -eq 1 ] && [ "$BE_DONE" -eq 0 ]; then
 		echo "make-be.sh: failed (exit $_rc); removing the half-built boot environment $BE" >&2
+		echo "make-be.sh: if no 'make-be.sh: ...' reason precedes this line, a command ended the script under set -e; run it again as 'sh -x make-be.sh ...' and read the last command of the trace" >&2
 		$BECTL umount -f "$BE" > /dev/null 2>&1 || true
 		$BECTL destroy -F "$BE" > /dev/null 2>&1 && echo "make-be.sh: $BE is removed" >&2 || echo "make-be.sh: COULD NOT remove $BE: remove it with bectl destroy" >&2
 	fi
@@ -496,7 +497,9 @@ for _f in boot/loader.conf boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lf="
 for _f in $_lf; do
 	# gb10smmu.ko and the in-kernel IOMMU program the same SMMU: a stage with the first and a clone that boots the second is refused
 	if [ -f "$STAGE/gb10smmu.ko" ]; then
-		_why=$(guard_loader_iommu "$_f"); _is=$?
+		# status 1 is the good answer ("no conflict"): an assignment that ends in it would end the script under set -e
+		# with no message, so the status is taken in the same list
+		_is=0; _why=$(guard_loader_iommu "$_f") || _is=$?
 		[ "$_is" = 1 ] || { echo "make-be.sh: the stage carries gb10smmu.ko and $BASE is not known to be free of the in-kernel IOMMU ($_why): use the GENERIC kernel for the driver, or take gb10smmu.ko out of the stage" >&2; exit 1; }
 	fi
 	if sed -e :a -e '/\\$/N; s/\\\n//; ta' "$_f" | grep -Eiq '^[[:space:]]*[A-Za-z0-9_-]*(linux|amdgpu|radeonkms|i915kms|drm|dmabuf|nvidia)[A-Za-z0-9_-]*_load[[:space:]]*=[[:space:]]*"?[Yy]'; then
