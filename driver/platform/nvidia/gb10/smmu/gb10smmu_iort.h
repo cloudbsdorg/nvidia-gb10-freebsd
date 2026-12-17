@@ -97,6 +97,7 @@ struct gb10smmu_iort {
 	uint32_t	smmu_node;	/* the SMMUv3 node's offset in the table */
 	uint32_t	holder_node;	/* the node that holds the GPU's mappings */
 	uint32_t	holder_type;	/* the type of that node */
+	uint32_t	gpu_sid;	/* final StreamID of the queried RID */
 	uint32_t	rid_lo;		/* the requester IDs the mappings cover */
 	uint32_t	rid_hi;		/* the last of them */
 	int		nsid;		/* the number of stream-ID ranges */

@@ -166,10 +166,11 @@ plant_work() {
 	done
 	_l=$_w/build/libnvrm-obj
 	_ogkm=$_w/sources/open-gpu-kernel-modules-$(awk '$1 == "ogkm_tag" { print $2 }' "$REPO/SOURCES")
-	mkdir -p "$_l/lib" "$_l/info" "$_w/sources" "$_w/src/sys/sys" "$_ogkm/.git"
+	mkdir -p "$_l/lib" "$_l/info" "$_l/gpusmi" "$_w/sources" "$_w/src/sys/sys" "$_ogkm/.git"
 	printf 'so\n' > "$_l/lib/libnvrm.so.1"
 	printf 'a\n' > "$_l/lib/libnvrm.a"
 	printf 'prog\n' > "$_l/info/nvrm-info"
+	printf 'prog\n' > "$_l/gpusmi/gpu-smi"
 	printf 'drm\n' > "$_w/build/drm.ko"
 	printf 'dmabuf\n' > "$_w/build/dmabuf.ko"
 	# The module of ours: on a host that cannot build it (not arm64) the
@@ -358,6 +359,14 @@ if [ -e "$TESTROOT/evil/marker" ]; then
 	fail "(h) the build ran a rule of the caller's MAKEFILES"
 else
 	ok "(h) the build does not run a rule of the caller's MAKEFILES"
+fi
+
+if [ -f "$ACPIHDR" ]; then
+	if TMPDIR="$TESTROOT" sh "$TESTSDIR/gb10smmu_stream_test.sh"; then
+		ok "full PCI requester range with no reserved memory"
+	else
+		fail "full PCI requester range with no reserved memory"
+	fi
 fi
 
 # (f) the IORT parser: the same source the module builds, over tables the

@@ -134,12 +134,17 @@ iort_pass1_mappings(struct iort_parse *p, uint32_t off, ACPI_IORT_NODE *node,
 		if (!p->have_smmu) {
 			p->have_smmu = 1;
 			p->gpu_smmu = smmu_off;
+			p->out->gpu_sid = (uint32_t)out.lo;
 			p->out->holder_node = off;
 			p->out->holder_type = node->Type;
 		} else if (p->gpu_smmu != smmu_off) {
 			return (iort_err(p->err, GB10SMMU_IORT_EAMBIG,
 			    "the requester ID leads to two SMMUs", off,
 			    node->Length, node->Type, smmu_off));
+		} else if (p->out->gpu_sid != out.lo) {
+			return (iort_err(p->err, GB10SMMU_IORT_EAMBIG,
+			    "the requester ID leads to two stream IDs", off,
+			    node->Length, node->Type, out.lo));
 		}
 		error = iort_add_holder(p, off, node);
 		if (error != 0)
@@ -193,9 +198,9 @@ iort_read_smmu(struct iort_parse *p)
 /*
  * iort_pass2_mappings - the stream-ID ranges of the GPU's mappings.
  *
- * Every mapping of a holder that leads to the GPU's SMMU is the GPU's:
- * its requester IDs can be split over several mappings, and all of them
- * are counted.
+ * Keep the root complex ranges for diagnostics.  DEN 0049 E.g A.1
+ * illustrates why a range can include many other PCI functions.  Only
+ * the requester resolved in pass 1 selects the GPU's STE.
  *
  * The stream IDs are the ones the chain resolves to: the IDs of the
  * SMMUv3 the GPU is behind, not the IDs of a node in between.  A chain

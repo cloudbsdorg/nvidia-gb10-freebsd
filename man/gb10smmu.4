@@ -76,11 +76,25 @@ The module reads three things from it:
 the node of the GPU:
 its base address, the register block the module maps and programs;
 .It ID mapping
-the mappings that give the PCI requester IDs of the GPU the stream IDs of
-the SMMU, which is how the module learns which stream table entries need
-stage-2 translation and which stay in bypass.
-The GPU may have more than one such mapping, and the module installs all
-of them;
+the root complex maps the GPU's PCI requester ID to one stream ID.
+For a range mapping the module adds the requester's offset within the
+input range to the output base.
+Only that stream uses stage-2 translation.
+In the identity mode that is the GPU's own stream.
+In the trap mode every stream of the GPU's PCI device is translated, the
+sibling functions of the device included, because their DMA is the GPU's
+too and the trap mode exists to contain it.
+The linear table covers every stream ID the mappings of this SMMU can
+produce, which on the GB10 is 0 through 0xffff: 65536 entries of 64
+bytes, 4 MiB.
+.Dv IDR1.SIDSIZE
+says how many bits of stream ID the SMMU carries; the table is sized by
+the IORT instead, because a requester whose stream ID is not in the table
+faults even when every other entry bypasses, and the module says so when
+the two disagree.
+Other entries bypass translation.
+A stream ID beyond one PCI segment's width, or a GPU stream outside the
+table, prevents attachment.
 .It RMR nodes
 the memory ranges the firmware reserves for the GPU, which the trap mode
 maps and every other access terminates.
@@ -122,6 +136,9 @@ refuses to load and says which region it is.
 .Ql identity :
 the stage-2 table identity-maps the first 512 GiB in 1 GiB blocks.
 This is the mode the GB10 needs.
+An empty RMR list leaves this mapping unchanged.
+The three historical board ranges lie inside it and serve only as
+diagnostics, never as additional reservations.
 .El
 .Pp
 Three more loader variables:

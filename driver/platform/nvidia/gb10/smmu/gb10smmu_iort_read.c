@@ -88,6 +88,7 @@ iort_adopt(const struct gb10smmu_iort *out)
 	sc.iort_holder_type = out->holder_type;
 	sc.iort_rid_lo = out->rid_lo;
 	sc.iort_rid_hi = out->rid_hi;
+	sc.gpu_sid = out->gpu_sid;
 	sc.nsid = out->nsid;
 	for (i = 0; i < out->nsid; i++)
 		sc.sid[i] = out->sid[i];

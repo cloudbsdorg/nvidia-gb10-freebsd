@@ -6,8 +6,9 @@
  * FreeBSD leaves this SMMU disabled (global bypass); Linux enables it.
  * This module programs it by hand, without interrupts:
  *
- *   - linear stream table, 2^11 entries; every STE is BYPASS except the
- *     stream IDs the IORT gives for the GPU, which use stage-2 translation;
+ *   - linear stream table sized for the stream IDs the IORT maps; every STE
+ *     is BYPASS except the stream ID the IORT gives for the GPU, which uses
+ *     stage-2 translation;
  *   - gb10smmu.mode=1 "trap": the stage-2 table maps only the RMR regions
  *     the IORT reserves for the GPU (gb10smmu.rmr=0 leaves even those out);
  *     every other access is terminated and recorded in the event queue;
@@ -157,11 +158,12 @@ gb10smmu_start_held(void)
 	sc.enabled = 1;
 	callout_init(&sc.co, 1);
 	callout_reset(&sc.co, 1, evtq_poll, NULL);
-	printf("gb10smmu: enabled, mode %s%s, %d stream-ID range(s) of the "
-	    "GPU translated, others bypass; strtab %#jx l1 %#jx evtq %#jx\n",
+	printf("gb10smmu: enabled, mode %s%s, GPU stream %#x "
+	    "translated, the other %u entries bypass; strtab %#jx l1 %#jx "
+	    "evtq %#jx\n",
 	    sc.mode == MODE_TRAP ? "trap" : "identity",
 	    sc.mode == MODE_TRAP ? (sc.rmr ? " (RMR regions mapped)" : " (nothing "
-	    "mapped)") : "", sc.nsid,
+	    "mapped)") : "", sc.gpu_sid, (1u << sc.strtab_log2) - 1,
 	    (uintmax_t)vtophys(sc.strtab), (uintmax_t)vtophys(sc.l1),
 	    (uintmax_t)vtophys(sc.evtq));
 	dump_state();

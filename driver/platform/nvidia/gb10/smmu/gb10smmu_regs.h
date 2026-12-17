@@ -46,7 +46,12 @@
 #define	R_EVENTQ_CONS	0x100ac
 #define	MAPSIZE		0x20000
 
-#define	STRTAB_LOG2	11		/* SIDs 0-0x7ff (HDA0 is 0x500) */
+#define	IDR1_SIDSIZE_MASK	0x3fu	/* IDR1.SIDSIZE, bits 5:0 */
+#define	IDR0_ST_LVL_S		27	/* IDR0.ST_LVL, bits 28:27 */
+#define	IDR0_ST_LVL_M		(0x3u << IDR0_ST_LVL_S)
+#define	 IDR0_ST_LVL_2LEVEL	(0x1u << IDR0_ST_LVL_S)
+#define	SID_BITS_MAX		32	/* IHI 0070 StreamID width */
+#define	SID_TABLE_BITS_MAX	16	/* one PCI segment: 65536 entries */
 #define	CMDQ_LOG2	5
 #define	EVTQ_LOG2	10
 #define	NSAVED		256

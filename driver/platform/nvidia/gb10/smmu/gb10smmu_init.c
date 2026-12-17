@@ -69,26 +69,12 @@ gb10smmu_facts(void)
 }
 
 /*
- * gb10smmu_check_facts - the stream IDs and the base address.
- *
- * The stream IDs the IORT gives the GPU must fit in the stream table, and
- * the SMMU must have a base address to be mapped at.
+ * gb10smmu_check_facts - the facts the module needs before it touches the
+ * SMMU: the register block it maps, which the IORT gives.
  */
 int
 gb10smmu_check_facts(void)
 {
-	int i;
-
-	for (i = 0; i < sc.nsid; i++) {
-		if (sc.sid[i].lo > sc.sid[i].hi ||
-		    sc.sid[i].hi >= (1u << STRTAB_LOG2)) {
-			printf("gb10smmu: the IORT maps the GPU onto stream "
-			    "IDs %#x-%#x, which do not fit in a %d-entry "
-			    "stream table: refusing to attach\n",
-			    sc.sid[i].lo, sc.sid[i].hi, 1 << STRTAB_LOG2);
-			return (EINVAL);
-		}
-	}
 	if (sc.iort_base == 0) {
 		printf("gb10smmu: the IORT gives the SMMU no base address: "
 		    "refusing to attach\n");
@@ -238,12 +224,107 @@ gb10smmu_check_coherent(void)
 }
 
 /*
+ * sid_bits - the number of bits a stream ID needs: the bits of its last ID.
+ */
+static u_int
+sid_bits(uint32_t sid)
+{
+	u_int bits = 0;
+
+	while (bits < SID_BITS_MAX && (1u << bits) <= sid)
+		bits++;
+	return (bits);
+}
+
+/*
+ * strtab_bytes - the size of a stream table of the given width.
+ *
+ * One entry is eight doublewords, as in FreeBSD's own stream table
+ * (STRTAB_STE_DWORDS in sys/arm64/iommu/smmureg.h).
+ */
+static size_t
+strtab_bytes(u_int bits)
+{
+	return (((size_t)1 << bits) * STE_DWORDS * sizeof(uint64_t));
+}
+
+/*
+ * gb10smmu_size_strtab - the size of the linear stream table.
+ *
+ * IHI 0070 section 3.3.1: a stream ID that is not in the table faults,
+ * even when every other entry of the table bypasses.  The table has to
+ * cover every stream ID a requester on this segment can present, and
+ * the IORT says which those are: the stream-ID ranges of the mappings
+ * that lead to this SMMU.  The GB10's root complex maps its requester
+ * IDs onto 0-0xffff, so the table has 65536 entries of 64 bytes: 4 MiB.
+ *
+ * A two-level table (IDR0.ST_LVL, IHI 0070 section 3.3.2) is smaller
+ * only when the stream IDs in use are sparse: the second-level table is
+ * allocated for the block a stream ID falls in.  The IORT gives the
+ * GPU's own stream ID and not the ones of the other requesters on the
+ * segment, so every block of the range would have to be there anyway,
+ * and a two-level table would cost more than the linear one.  A linear
+ * table is also the one every SMMU supports.
+ *
+ * IDR1.SIDSIZE says how many bits of stream ID this SMMU carries.  A
+ * table wider than that is harmless (those entries are never used) and
+ * a table narrower than the IORT's range would fault the requesters
+ * that use it, so the IORT decides the size.  When the two disagree the
+ * module says so: the firmware maps stream IDs the SMMU cannot carry.
+ */
+static int
+gb10smmu_size_strtab(uint32_t idr0, uint32_t idr1)
+{
+	uint32_t max_sid = 0;
+	u_int need, sidsize, lvl;
+	int i;
+
+	for (i = 0; i < sc.nsid; i++) {
+		if (sc.sid[i].hi > max_sid)
+			max_sid = sc.sid[i].hi;
+	}
+	need = sid_bits(max_sid);
+	if (need > SID_TABLE_BITS_MAX) {
+		printf("gb10smmu: the IORT maps stream IDs up to %#x, which "
+		    "need a %u-bit stream table (%zu KiB): refusing to "
+		    "attach\n", max_sid, need, strtab_bytes(need) / 1024);
+		return (EINVAL);
+	}
+	sc.strtab_log2 = need;
+	if (sc.gpu_sid >= (1u << sc.strtab_log2)) {
+		printf("gb10smmu: the GPU's stream ID %#x is not in the "
+		    "%u-entry stream table the IORT's stream IDs need: "
+		    "refusing to attach\n", sc.gpu_sid,
+		    1u << sc.strtab_log2);
+		return (EINVAL);
+	}
+	sidsize = idr1 & IDR1_SIDSIZE_MASK;
+	lvl = (idr0 & IDR0_ST_LVL_M) >> IDR0_ST_LVL_S;
+	printf("gb10smmu: stream table: %u entries (%zu KiB) for the stream "
+	    "IDs 0-%#x the IORT maps; this SMMU carries %u-bit stream IDs "
+	    "(IDR1.SIDSIZE), IDR0.ST_LVL %u (%s a two-level stream table)\n",
+	    1u << sc.strtab_log2, strtab_bytes(sc.strtab_log2) / 1024,
+	    max_sid, sidsize, lvl, (idr0 & IDR0_ST_LVL_2LEVEL) != 0 ?
+	    "supports" : "does not support");
+	if (need > sidsize) {
+		printf("gb10smmu: the IORT maps stream IDs up to %#x (%u bits) "
+		    "and this SMMU carries %u-bit stream IDs (IDR1.SIDSIZE): "
+		    "the table is wide enough for the IORT, but the firmware "
+		    "and the SMMU disagree about the width of a stream ID\n",
+		    max_sid, need, sidsize);
+	}
+	return (0);
+}
+
+/*
  * gb10smmu_alloc_tables - the stream table and the queues.
  */
 int
 gb10smmu_alloc_tables(void)
 {
-	sc.strtab = alloc_tbl((size_t)(STE_DWORDS * sizeof(uint64_t)) << STRTAB_LOG2);
+	if (gb10smmu_size_strtab(rd4(R_IDR0), rd4(R_IDR1)) != 0)
+		return (EINVAL);
+	sc.strtab = alloc_tbl(strtab_bytes(sc.strtab_log2));
 	sc.cmdq = alloc_tbl(PAGE_SIZE);
 	sc.evtq = alloc_tbl((size_t)EVT_BYTES << EVTQ_LOG2);
 	if (sc.strtab == NULL || sc.cmdq == NULL || sc.evtq == NULL) {
@@ -301,7 +382,7 @@ gb10smmu_fill_strtab(void)
 	    STE2_S2SL0_L1 | STE2_S2IR0_WB | STE2_S2OR0_WB |
 	    STE2_S2SH0_ISH | STE2_S2PS_40 | STE2_S2AA64 | STE2_S2R;
 	ste3 = vtophys(sc.l1) & STE3_S2TTB_MASK;
-	for (sid = 0; sid < (1u << STRTAB_LOG2); sid++) {
+	for (sid = 0; sid < (1u << sc.strtab_log2); sid++) {
 		uint64_t *s = &sc.strtab[sid * STE_DWORDS];
 
 		if (sid_is_gpu(sid)) {
@@ -330,7 +411,7 @@ gb10smmu_program(void)
 	    (CR1_CACHE_WB << CR1_QUEUE_IC_SHIFT));
 	wr4(R_CR2, CR2_PTM | CR2_RECINVSID);
 	wr8(R_STRTAB_BASE, vtophys(sc.strtab) | BASE_RA);
-	wr4(R_STRTAB_CFG, STRTAB_LOG2);		/* linear */
+	wr4(R_STRTAB_CFG, sc.strtab_log2);		/* linear */
 	wr8(R_CMDQ_BASE, vtophys(sc.cmdq) | BASE_RA | CMDQ_LOG2);
 	wr4(R_CMDQ_PROD, 0);
 	wr4(R_CMDQ_CONS, 0);

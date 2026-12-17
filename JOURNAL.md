@@ -1810,3 +1810,71 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - The four fp16/bf16 commits were carried onto main f6cb4bf (#2804) one at a time; the only conflict was JOURNAL.md, resolved by keeping main's entries and then the fp16 entries.
 - Toolchain suite on the carried tip: 304 passed, 4 failed (base 308/0). Fixed at the cause: the FMA macro operand `c` became `addend` (the provenance grep for `(c)` matched `packed(c)`, `TOFLOAT(c)`); the two child-skip cases failed only because of that; builtins.cu includes cuda_fp16.h and cuda_bf16.h so the toolchain suite compiles every header of the tree (the "exactly the headers" check is unchanged); cuda_native_fp16_test.sh builds its libraries with mklibs.sh and sets CUDA_NATIVE_LIBDIR itself.
 - Lesson: cuda_native_toolchain_test.sh runs on `git checkout-index` of the STAGED tree, so a fix is invisible to it until it is staged.
+
+## 2026-12-17 GB10 stream table (Track #2438)
+
+Red on dgx004's IORT shape. A single PCI mapping from 0 through 0xffff
+with no RMR reaches the original 2048-entry refusal in gb10smmu_check_facts.
+Arm DEN 0049 E.g A.1 gives this mapping as StreamID = RID. Preserve the
+root complex ranges for reporting and use the resolved requester for STEs.
+
+Resolved the selected PCI requester through the IORT chain and kept
+root complex ranges for diagnostics. Only that SID translates. The
+linear table covers min(SIDSIZE, 16) bits (superseded below: the table is
+sized by the stream IDs the IORT maps, and a table wider than the SMMU's
+own SIDSIZE is reported). Identity covers 512 GiB
+regardless of the RMR list. Guarded fixture green, dgx004 sys tree
+identical to f2df2929c772, base LLD 21.1.8 module built. The suite's
+staging fixture also needed the gpu-smi executable placeholder.
+
+Red review stopped after discovering automatic remote scanner transport.
+The second, local run could not reach SonarQube and wrote no receipt.
+No commit or push. Red remains staged separately from the implementation.
+
+Guarded tests/gb10smmu_test.sh passed 75 checks, zero failures after
+the staging fixture fix. Module sources match the working tree byte for byte.
+
+Review by a different model family, and the fix that came out of it.
+- The table must cover every stream ID a requester on the segment can
+  present, not the width the SMMU reports.  The GB10's IORT maps the root
+  complex onto 0-0xffff, so the table is 65536 entries of 64 bytes (4 MiB).
+  Sizing it by IDR1.SIDSIZE (as min(SIDSIZE, 16)) leaves a SMMU that says
+  11 bits with a table of 2048 entries: every requester whose stream ID is
+  above 0x7ff then faults, even though every entry bypasses (IHI 0070
+  3.3.1).  The fixture fails on that and passes with the IORT's range.
+- A two-level table (IDR0.ST_LVL, IHI 0070 3.3.2) is smaller only when the
+  stream IDs in use are sparse: the second-level table is allocated for the
+  block a stream ID falls in.  The IORT gives the GPU's own stream ID and
+  not those of the other requesters on the segment, so every block of
+  0-0xffff would have to be there anyway, and a two-level table would cost
+  more than the linear one.  A linear table is also the one every SMMU
+  supports.  The module prints IDR0.ST_LVL at attach time so the machine's
+  answer is in the boot log.
+- The range above one PCI segment's width (17 bits) is refused with the
+  size it would need, and the dead "bits > SID_BITS_MAX" check is gone.
+- A table wider than IDR1.SIDSIZE is harmless and narrower one would fault,
+  so the IORT decides the size; when the two disagree the module says so in
+  the boot log (the firmware maps stream IDs the SMMU cannot carry).
+- The trap mode translates the whole device, not only the GPU function: the
+  sibling functions of the same device (the audio function of a graphics
+  card) are the GPU's DMA too, and the trap exists to contain that DMA.
+  The identity mode translates only the GPU's own function, because its
+  stage-2 table is an identity map and the siblings keep the addresses they
+  had.  The IORT maps requester IDs to stream IDs one for one, so the
+  siblings sit the same distance from the GPU's stream ID as they sit from
+  its requester ID.
+- Two mappings that cover the GPU's requester ID and lead to the same SMMU
+  with different stream IDs are refused as a table that contradicts itself,
+  and the fixture now builds that table.
+- Identity mode: the stage-2 table maps 0-512 GiB in 1 GiB blocks whatever
+  the RMR list says, and the three historical board ranges lie inside that
+  window, so they stay a cross-check (what the IORT says, printed) and not
+  reservations.  The IORT reserving no memory changes nothing in identity
+  mode and leaves the trap mode with nothing mapped.
+
+Module built against the dgx004 tree (sys/ identical to f2df2929c772) with
+the base toolchain: 36760 bytes, sha256
+902981acb9a7ce33134dbef09e6a7dfb91990326bbe76ff8534a0e91c8be6334, linker
+stamp "Linker: LLD 21.1.8".  The path is in the comment on #2438.
+Guarded fixture green (13 checks), the whole
+suite green (75 checks, 0 failures).
