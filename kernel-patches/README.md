@@ -24,7 +24,12 @@ the other architectures the platform code is not compiled in.
 They change nothing on a machine the registry does not know. In particular they do not change
 the stock LinuxKPI write-combining mapping of arm64 (`VM_MEMATTR_WRITE_COMBINING`, cacheable
 write-through) or `memcpy_toio()` on other machines: the forced mappings and the aligned
-accessors apply only where the platform asks for them.
+accessors apply only where the platform asks for them. That is true of these patches on a
+stock FreeBSD tree. The cloudbsd-src kernel differs: it follows Dave Cottlehuber's GB10 work and
+maps every arm64 write-combining mapping (`pgprot_writecombine()`, `ioremap_wc()` and
+`io_mapping_init_wc()`) as Normal non-cacheable on every platform, because the cacheable
+write-through attribute is wrong for a PCIe BAR. On that kernel the Altra workaround still
+turns the windows of the Altra into Device where the platform asks for it.
 
 They are BSD-2-Clause, written for this project. They are not part of FreeBSD.
 

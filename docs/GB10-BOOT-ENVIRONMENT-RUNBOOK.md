@@ -34,9 +34,11 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export MAKEOBJDIRPREFIX=<OBJ>
 cd <SRC>
 A="TARGET=arm64 TARGET_ARCH=aarch64"
-make -j32 $A buildworld
-make -j32 $A KERNCONF=GENERIC buildkernel
-make -j32 $A KERNCONF=GENERIC-IOMMU-NODEBUG buildkernel
+# -j comes from hw.ncpu: a quarter of it (at least 1, at most 32) keeps the one-minute load at or below 32
+J=$(( $(/sbin/sysctl -n hw.ncpu) / 4 )); [ "$J" -ge 1 ] || J=1; [ "$J" -le 32 ] || J=32
+make -j$J $A buildworld
+make -j$J $A KERNCONF=GENERIC buildkernel
+make -j$J $A KERNCONF=GENERIC-IOMMU-NODEBUG buildkernel
 ```
 
 Count `warning:` in each log; the number is 0 or each warning is named in the report.
@@ -61,7 +63,11 @@ tar -czf <OUT>/cloudbsd-src-etc.tgz ./etc
 ```
 
 The first tarball carries modes and owners from the METALOG and no `/etc`. The second is
-for the manual merge in step 6.
+for the manual merge in step 6. Print the sums now and keep them for step 6:
+
+```sh
+sha256 <OUT>/cloudbsd-src-stage.tgz <OUT>/cloudbsd-src-etc.tgz
+```
 
 ## 4. Build the NVIDIA stage against this kernel tree
 
@@ -78,9 +84,19 @@ env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT sh scripts/build-shim.sh
 sh scripts/build-firmware.sh
 env -u NV_CORE_LINUX_COMPAT -u NVKMS_CORE_LINUX_COMPAT sh scripts/build-shim.sh --module=nvidia-modeset
 sh scripts/build-gb10smmu.sh
-# libnvrm, nvrm-info and the probes, then the CUDA files:
-#   the steps of cuda-mgr/build-stage-from.sh from "MAKEOBJDIR=$OL ... make -C lib/libnvrm" on
-sh tests/libcuda/build-cuda-stage.sh <stage dir> <nvptx-compile binary> <cuda obj dir>
+# libnvrm, nvrm-info and the probes (the object directories must exist, or make builds in the checkout):
+OL=$GB10_WORK/build/obj-lib; OI=$GB10_WORK/build/obj-info; S=$GB10_WORK/logs/native-tools/stage
+mkdir -p $OL $OI $S
+MAKEOBJDIR=$OL OGKM=$GB10_WORK/sources/open-gpu-kernel-modules-580.178.04 make -C lib/libnvrm
+MAKEOBJDIR=$OI LIBNVRM_OBJ=$OL make -C lib/libnvrm/nvrm-info
+cp $GB10_WORK/build/tree/nvidia/nvidia.ko $GB10_WORK/build/tree/nvidia-modeset/nvidia-modeset.ko \
+   $GB10_WORK/build/tree/firmware/gsp_ga10x/nvidia_gsp_ga10x_fw.ko $GB10_WORK/build/gb10smmu.ko \
+   $OL/libnvrm.so.1 $OI/nvrm-info $S/
+sh tests/libnvrm/build-probes.sh $OL $S
+# SHA256.txt: one line per file, the eight of the kit and gb10smmu.ko ...
+(cd $S && for f in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe gb10smmu.ko; do sha256 $f; done > SHA256.txt)
+# ... then the CUDA files, which add their four lines (the compiler is the nvptx-compile of the Mesa fork build):
+sh tests/libcuda/build-cuda-stage.sh $S <nvptx-compile binary> $GB10_WORK/build/obj-cuda
 ```
 
 Then `nvidia-uvm.ko` and its tests from cloudbsdorg/uvm-bsd main (it holds Dave Cottlehuber's
@@ -151,9 +167,7 @@ doas sh tests/native-tools-testboot/make-be.sh -N default -b cloudbsd-src-dch-gb
 
 ## 8. The activation (the manager's step)
 
-After the arm64 VM smoke boot passed, or the owner waived it for the host, and after the
-`gb10smmu.ko` gap of step 9 is closed in the kit (a boot of the BE without the driver is not
-affected by it):
+After the arm64 VM smoke boot passed, or the owner waived it for the host:
 
 ```sh
 doas bectl activate -t nvidia-native-tools-test-DATE-1
@@ -169,12 +183,14 @@ needs `hw.iommu.dma=1`; do not load `gb10smmu.ko` with it.
 At boot: the GPU is `GB20B [GB10]`, `10de:2e12`, at `pci15:1:0:0` behind `pcib11`
 (`10de:22d1`), class `0300`. Until a driver attaches it is `vgapci0` with the EFI frame
 buffer. In the test BE `nvidia.ko` is not in `kld_list`: the kit's rc one-shot loads the
-firmware module, `nvidia.ko` and `nvidia-modeset.ko`. **Gap:** the kit does not stage or load
-`gb10smmu.ko`, and on a GB10 the SMMU in front of the GPU must be programmed before
-`nvidia.ko` loads (README, "gb10smmu"). Until the kit does that (a stage entry and a load
-line before `nvidia.ko`), the first GB10 test boot cannot be expected to get past the
-attach, and the manager should add it to the kit first. `gb10smmu.ko` is built by
-`scripts/build-gb10smmu.sh` and is in the dgx004 hand-off directory. Check:
+firmware module, `nvidia.ko` and `nvidia-modeset.ko`. On a GB10 the SMMU in front of the GPU
+must be programmed before `nvidia.ko` loads (README, "gb10smmu"): the kit stages
+`gb10smmu.ko` (built by `scripts/build-gb10smmu.sh`; `make-be.sh` takes it from the stage as an
+optional file) and the one-shot loads it first when `pciconf -l` lists `10de:2e12` at run time
+(rows `gb10smmu-detect`, `hash-gb10smmu.ko`, `ko-native-gb10smmu`, `load-gb10smmu`). A GB10
+whose stage has no `gb10smmu.ko` (row `gb10smmu-missing`) or that boots the in-kernel IOMMU
+(row `iommu-conflict`) loads nothing. `make-be.sh` refuses a clone whose `loader.conf`
+selects `kernel.iommu` or `hw.iommu.dma=1` when the stage carries `gb10smmu.ko`. Check:
 
 1. `uname -v` names the cloudbsd-src commit; `kenv | grep nvidia` shows
    `hw.nvidia.registry.EnableGpuFirmware=1`.
