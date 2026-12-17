@@ -157,5 +157,25 @@ _r=$(guard_ko_linker "$T/text.ko" 2> /dev/null); _s=$?
 if [ "$_s" != 0 ] && [ -n "$_r" ]; then ok "guard_ko_linker: a file that is not an ELF is refused"; else no "guard_ko_linker: a text file passed or the function is missing"; fi
 grep -q 'guard_ko_linker' "$MB" && grep -q 'guard_ko_linker' "$KIT/check-be.sh" && ok "make-be.sh and check-be.sh run guard_ko_linker on the staged modules" || no "make-be.sh or check-be.sh does not run guard_ko_linker"
 
+# (g) loader.conf values are kenv strings: longer than 127 bytes the kernel ignores them
+_w=$(printf 'a%.0s' $(seq 1 60))
+_r=$(guard_kenv_fit 127 $_w $_w $_w 2> /dev/null)
+if [ "${#_r}" = 121 ] && [ "${_r%% *}" = "$_w" ]; then ok "guard_kenv_fit: two 60-byte words fit in 127 bytes, the third does not (121 bytes)"; else no "guard_kenv_fit gave ${#_r} bytes '$_r'"; fi
+_r=$(guard_kenv_fit 127 amdgpu radeonkms 2> /dev/null)
+[ "$_r" = "amdgpu radeonkms" ] && ok "guard_kenv_fit: a short list is kept whole" || no "guard_kenv_fit: a short list gave '$_r'"
+_v127=$(printf 'b%.0s' $(seq 1 127)); _v128=$(printf 'b%.0s' $(seq 1 128))
+printf 'x="%s"\n# y="%s"\nz=%s\n' "$_v127" "$_v128" "$_v127" > "$T/k1"
+if type guard_kenv_toolong > /dev/null 2>&1 && ! guard_kenv_toolong "$T/k1" > /dev/null; then ok "guard_kenv_toolong: a value of 127 bytes (quoted or not) and a commented 128 are fine"; else no "guard_kenv_toolong: 127-byte values refused or the function is missing"; fi
+printf 'x="ok"\ndevmatch_blocklist="%s"\n' "$_v128" > "$T/k2"
+_r=$(guard_kenv_toolong "$T/k2" 2> /dev/null); _s=$?
+if [ "$_s" = 0 ] && printf '%s' "$_r" | grep -q 'devmatch_blocklist is 128 bytes'; then ok "guard_kenv_toolong: a 128-byte value is named with its length"; else no "guard_kenv_toolong: 128 bytes gave status $_s '$_r'"; fi
+_r=$(guard_kenv_toolong "$T/nosuchfile" 2> /dev/null); _s=$?
+[ "$_s" = 2 ] && ok "guard_kenv_toolong: an unreadable file is status 2" || no "guard_kenv_toolong: an unreadable file gave status $_s"
+_blk="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
+[ "${#_blk}" -gt 127 ] && ok "the kit's own block list is longer than a kenv string (${#_blk} bytes), which is why it needs the fit" || no "the kit's block list is no longer than a kenv string: the fit is not needed"
+grep -q 'GUARD_GB10SMMU_MODE_IDENTITY' "$MB" && ok "make-be.sh writes gb10smmu.mode from GUARD_GB10SMMU_MODE_IDENTITY" || no "make-be.sh does not write gb10smmu.mode"
+grep -q 'guard_kenv_fit' "$MB" && ok "make-be.sh fits the loader devmatch_blocklist into a kenv string" || no "make-be.sh does not fit the loader blocklist"
+grep -q 'guard_kenv_toolong' "$KIT/check-be.sh" && grep -q 'gb10smmu.mode' "$KIT/check-be.sh" && ok "check-be.sh checks the kenv lengths and gb10smmu.mode" || no "check-be.sh does not check the kenv lengths or gb10smmu.mode"
+
 echo "failed checks: $fails"
 exit "$fails"

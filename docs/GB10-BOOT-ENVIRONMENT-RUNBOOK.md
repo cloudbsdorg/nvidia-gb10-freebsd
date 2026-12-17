@@ -241,6 +241,15 @@ and a reboot.
   editing root's git config.
 - Packages installed in the running BE after the clone (git, python) are not in the clone.
   Install what the clone needs into the clone, or clone after installing.
+- `gb10smmu.ko` refuses to attach without `gb10smmu.mode` ("MOD_LOAD error 22"). `make-be.sh` writes
+  `gb10smmu.mode="2"` (identity, the mode gb10smmu(4) says the GB10 needs; 1 is the trap mode)
+  into the clone's `loader.conf` when the stage carries the module, and `check-be.sh` checks it.
+- A `loader.conf` value is a kenv string and the kernel ignores one over 127 bytes ("WARNING: too
+  long kenv string, ignoring ..."). The kit's `devmatch_blocklist` was 164 bytes before any module of
+  the clone was added, so the loader copy of it was ignored on 20 of the 24 amp001 test boots and on
+  the first dgx004 boot. The list in `rc.conf` has no such limit and is the one `rc.d/devmatch`
+  reads (it joins both), so the block held; the loader copy now holds the leading words that fit
+  and `check-be.sh` fails a clone with any loader value over the limit.
 - The cloudbsd-src BE is the permanent BE on dgx004, not a throwaway: it carries the sbsa_wdt
   fix that stops the firmware watchdog reset about twenty minutes after boot. The recipe is
   therefore also the way a Spark is updated; keep the previous BE until the new one has run.

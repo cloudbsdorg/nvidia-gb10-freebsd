@@ -260,11 +260,23 @@ grep -Eq '^devmatch_blocklist="(.* )?amdgpu .*linuxkpi.*"' "$MNT/boot/loader.con
 # every module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
 # it sees the device of it (Track #2437: a Wi-Fi card in the host brought a LinuxKPI driver with it)
 _lkm=$(guard_linux_modules "$SCR/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
-_lfbl=$(sed -n 's/^devmatch_blocklist="\(.*\)"$/\1/p' "$MNT/boot/loader.conf" 2> /dev/null | tail -1)
+# the loader.conf copy of the list is a kenv string: it holds the leading words that fit (make-be.sh), the rc.conf list
+# holds every module; a loader.conf value longer than a kenv string is ignored by the kernel with a warning, so no
+# value of a loader file may be longer than that
+_lfl="$MNT/boot/loader.conf"
+for _f in boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lfl="$_lfl $MNT/$_f"; done
+[ -d "$MNT/boot/loader.conf.d" ] && _lfl="$_lfl $(find "$MNT/boot/loader.conf.d" -type f | tr '\n' ' ')"
+_kl=$(guard_kenv_toolong $_lfl); _ks=$?
+if [ "$_ks" = 1 ]; then ok "loader files: no value is longer than $GUARD_KENV_VALUE_MAX bytes (the kernel ignores a longer kenv string)"
+else bad "loader files: the kernel ignores a kenv string longer than $GUARD_KENV_VALUE_MAX bytes: $(printf '%s' "$_kl" | tr '\n' ';')"; fi
+# gb10smmu.ko refuses to attach without its mode (gb10smmu(4)): a clone that carries it sets the identity mode
+if [ -f "$MODS/gb10smmu.ko" ]; then
+	_gm=$(sed -n 's/^gb10smmu\.mode="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' "$MNT/boot/loader.conf" 2> /dev/null | tail -1)
+	[ "$_gm" = "$GUARD_GB10SMMU_MODE_IDENTITY" ] && ok "loader.conf: gb10smmu.mode is $_gm (identity), gb10smmu.ko carries it" || bad "loader.conf: gb10smmu.mode is '${_gm:-unset}', not $GUARD_GB10SMMU_MODE_IDENTITY: gb10smmu.ko refuses to attach without its mode"
+fi
 _lkmiss=
 for _m in $_lkm; do
 	case "$_bl" in *" $_m "*) ;; *) _lkmiss="$_lkmiss $_m" ;; esac
-	case " $_lfbl " in *" $_m "*) ;; *) bad "loader.conf: the devmatch_blocklist kenv does not name $_m" ;; esac
 done
 [ -z "$_lkmiss" ] && ok "rc.conf: devmatch_blocklist names every module that depends on the Linux layer (${_lkm:-none})" || bad "rc.conf: devmatch_blocklist does not name$_lkmiss: devmatch would load them"
 _ov=0

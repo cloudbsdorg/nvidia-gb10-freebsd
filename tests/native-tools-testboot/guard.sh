@@ -725,6 +725,40 @@ guard_ko_linker()
 	esac
 }
 
+# A loader.conf value is a kenv string, and the kernel ignores one longer than KENV_MVALLEN - 1 bytes with a warning
+# ("too long kenv string, ignoring ...").  Twenty of the twenty-four amp001 test boots lost their devmatch_blocklist
+# kenv that way (the list is 164 bytes before a module of the clone is added).
+GUARD_KENV_VALUE_MAX=127
+
+# guard_kenv_fit <max> <word>...: the longest leading run of the words that fits in <max> bytes, joined by blanks
+guard_kenv_fit()
+{
+	_kmax=$1; shift; _kout=
+	for _kw in "$@"; do
+		_kcand=${_kout:+$_kout }$_kw
+		[ ${#_kcand} -le "$_kmax" ] || break
+		_kout=$_kcand
+	done
+	printf '%s\n' "$_kout"
+}
+
+# guard_kenv_toolong <loader.conf file>...: status 0 and one "<file>: <name> is <n> bytes" line per assignment whose
+# value is longer than GUARD_KENV_VALUE_MAX (a quoted value counts without its quotes); status 1 when none is; 2 when a
+# file cannot be read
+guard_kenv_toolong()
+{
+	_kfound=1
+	for _kf in "$@"; do
+		[ -r "$_kf" ] || { echo "$_kf cannot be read"; return 2; }
+		_kl=$(sed -e :a -e '/\\$/N; s/\\\n//; ta' "$_kf" | grep -v '^[[:space:]]*#' | awk -v f="$_kf" -v m="$GUARD_KENV_VALUE_MAX" '
+			/=/ { n = index($0, "="); name = substr($0, 1, n - 1); v = substr($0, n + 1)
+			      gsub(/^[ \t]+|[ \t]+$/, "", name); sub(/^"/, "", v); sub(/"[ \t]*$/, "", v)
+			      if (length(v) > m) printf "%s: %s is %d bytes\n", f, name, length(v) }')
+		if [ -n "$_kl" ]; then printf '%s\n' "$_kl"; _kfound=0; fi
+	done
+	return $_kfound
+}
+
 # The GB10 (Track #2576).  Its GPU sits behind an SMMU that FreeBSD leaves in global bypass, and gb10smmu.ko programs
 # that SMMU before nvidia.ko loads.  Whether the machine is a GB10 is read from its PCI ids when the kit runs; no
 # option makes a machine a GB10.  gb10smmu.ko and the in-kernel SMMU driver (GENERIC-IOMMU, hw.iommu.dma=1) would both
@@ -733,6 +767,9 @@ GUARD_GB10_VENDOR=0x10de
 GUARD_GB10_DEVICE=0x2e12
 GUARD_IOMMU_KERNEL_DIR=kernel.iommu
 GUARD_IOMMU_DMA_ON=1
+# gb10smmu(4): the loader variable gb10smmu.mode is required; 1 is the trap mode, 2 the identity mode, "the mode the
+# GB10 needs" for driver bring-up.  Without it the module refuses to attach (MOD_LOAD error 22).
+GUARD_GB10SMMU_MODE_IDENTITY=2
 
 # guard_is_gb10: status 0 when pciconf -l lists a device with the GB10 ids, 1 when it lists devices and none is one,
 # 2 (and a reason on standard output) when the list could not be read or is empty: a machine whose PCI ids cannot be

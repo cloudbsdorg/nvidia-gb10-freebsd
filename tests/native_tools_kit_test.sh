@@ -1225,7 +1225,20 @@ EOF
 	mkclone "$T/clone-gb/root"; [ ! -e "$T/clone-gb/root/boot/loader.conf.local" ] && [ ! -e "$T/clone-gb/root/boot/loader.conf.d" ] && [ -f "$T/clone-gb/root/boot/loader.conf" ] && ok "the fake base has a loader.conf and neither loader.conf.local nor loader.conf.d" || no "the fake base is not a loader.conf-only base"
 	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990114 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb.out" 2>&1; expect 0 $? "make-be.sh: a stage with gb10smmu.ko on a base with only a loader.conf is built: $(tail -c 200 "$T/mb-gb.out")"
 	[ -f "$T/clone-gb/root/boot/modules.nvnative-test/gb10smmu.ko" ] && ok "make-be.sh: gb10smmu.ko is installed into the clone" || no "make-be.sh: gb10smmu.ko is not in the clone"
-	mkclone "$T/clone-gb2/root"; printf 'kernel="kernel.iommu"\n' >> "$T/clone-gb2/root/boot/loader.conf"
+	# the mode gb10smmu.ko needs, and a loader.conf with no kenv string over the limit the kernel ignores
+	grep -q '^gb10smmu\.mode="2"$' "$T/clone-gb/root/boot/loader.conf" && ok "make-be.sh: a GB10 stage writes gb10smmu.mode=\"2\" into the loader.conf of the clone" || no "make-be.sh: no gb10smmu.mode=\"2\" in the loader.conf of the clone"
+	_gl=$(guard_kenv_toolong "$T/clone-gb/root/boot/loader.conf"); _gls=$?
+	[ "$_gls" = 1 ] && ok "make-be.sh: no value of the loader.conf of the clone is over 127 bytes (the blocklist is fitted)" || no "make-be.sh: a loader.conf value is too long: $_gl"
+	grep -Eq '^devmatch_blocklist="amdgpu .*linuxkpi' "$T/clone-gb/root/boot/loader.conf" && ok "make-be.sh: the fitted loader blocklist still names amdgpu and linuxkpi" || no "make-be.sh: the fitted loader blocklist lost amdgpu or linuxkpi"
+	_cbgb() { env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$T/clone-gb/root" -U -s "$_gs/SHA256.txt" > "$T/cb-gb.out" 2>&1; }
+	_cbgb; grep -q 'FAIL.*loader files\|FAIL.*gb10smmu.mode' "$T/cb-gb.out" && no "check-be.sh fails the good GB10 clone: $(grep -E 'FAIL.*(loader files|gb10smmu.mode)' "$T/cb-gb.out" | head -2)" || ok "check-be.sh passes the loader files and the mode of the good GB10 clone"
+	cp "$T/clone-gb/root/boot/loader.conf" "$T/loader.conf.good"
+	printf 'devmatch_blocklist="%s"\n' "$(printf 'w%.0s' $(seq 1 130))" >> "$T/clone-gb/root/boot/loader.conf"; _cbgb
+	grep -q 'FAIL.*loader files.*bytes' "$T/cb-gb.out" && ok "check-be.sh: a loader.conf value over 127 bytes fails" || no "check-be.sh: a 130-byte loader.conf value did not fail"
+	grep -v '^gb10smmu\.mode=' "$T/loader.conf.good" > "$T/clone-gb/root/boot/loader.conf"; _cbgb
+	grep -q 'FAIL.*gb10smmu.mode' "$T/cb-gb.out" && ok "check-be.sh: a clone with gb10smmu.ko and no gb10smmu.mode fails" || no "check-be.sh: a GB10 clone without gb10smmu.mode did not fail"
+	cp "$T/loader.conf.good" "$T/clone-gb/root/boot/loader.conf"
+	mkclone "$T/clone-gb2/root";printf 'kernel="kernel.iommu"\n' >> "$T/clone-gb2/root/boot/loader.conf"
 	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990115 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb2.out" 2>&1; _gs2=$?
 	[ "$_gs2" != 0 ] && grep -q 'is not known to be free of the in-kernel IOMMU.*kernel.iommu' "$T/mb-gb2.out" && ok "make-be.sh: a base that boots kernel.iommu is refused, with the reason" || no "make-be.sh: kernel.iommu base: exit $_gs2, message '$(tail -c 200 "$T/mb-gb2.out")'"
 	mkclone "$T/clone/root"
@@ -1271,7 +1284,9 @@ EOF
 	printf '%s\n' $_blkv | tr ' ' '\n' | sort -u > "$T/blkgot"
 	cmp -s "$T/blkexpect" "$T/blkgot" && ok "make-be.sh: the blocklist is the list of the kit, the entry of the base and the discovered module" || no "make-be.sh: the blocklist is not that list: $(tr '\n' ' ' < "$T/blkgot")"
 	grep -q '^blocked if_rtw89' "$T/mb-blk.out" && ok "make-be.sh: the blocked module is printed" || no "make-be.sh: the blocked module is not printed: $(grep -c '^blocked' "$T/mb-blk.out") blocked lines"
-	grep -q '^devmatch_blocklist=".*if_rtw89' "$_RB/boot/loader.conf" && ok "make-be.sh: the loader.conf kenv names the blocked module" || no "make-be.sh: the loader.conf kenv does not name if_rtw89"
+	case " $_blkv " in *" if_rtw89 "*) ok "make-be.sh: the rc.conf blocklist (not limited in length) names the blocked module" ;; *) no "make-be.sh: the rc.conf blocklist does not name if_rtw89" ;; esac
+	_kv=$(sed -n 's/^devmatch_blocklist="\(.*\)"$/\1/p' "$_RB/boot/loader.conf" | tail -1)
+	[ -n "$_kv" ] && [ "${#_kv}" -le 127 ] && ok "make-be.sh: the loader.conf kenv copy of the blocklist is a kenv string (${#_kv} bytes) of leading words" || no "make-be.sh: the loader.conf kenv copy is ${#_kv} bytes"
 	# make-be.sh -K reads the paths of the NVK build one per line: a file named "*" is that file, never a glob
 	# that expands against the working directory (every file of $T would be listed and installed)
 	mknvk "$T/nvkglob"; cp /bin/sh "$T/nvkglob/*"; chmod u+w "$T/nvkglob/*"

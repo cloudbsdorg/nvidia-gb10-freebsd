@@ -634,7 +634,17 @@ while IFS='|' read -r _f _w; do
 	echo "make-be.sh: the devd rule $_f $_w loads a driver by itself: it cannot be made safe in the clone; use a base without it" >&2
 	exit 1
 done < "$SCRATCH/devd-loaders.txt"
-printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "${_blk# }" >> "$MNT/boot/loader.conf"
+# The loader.conf copy of the blocklist is a kenv string and the kernel ignores one longer than 127 bytes, so it holds
+# the leading words that fit (the kit's own words first); the rc.conf blocklist above is not limited and is the one
+# devmatch always reads (rc.d/devmatch joins both).
+_kblk=$(guard_kenv_fit "$GUARD_KENV_VALUE_MAX" $BLOCK $_lkm)
+_full=${_blk# }; echo "loader.conf devmatch_blocklist: ${#_kblk} bytes of the ${#_full} of the full list (the rest is in rc.conf)"
+printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
+# a GB10 stage: gb10smmu.ko refuses to attach without its mode (gb10smmu(4): identity is the mode the GB10 needs)
+if [ -f "$STAGE/gb10smmu.ko" ]; then
+	printf '\n# gb10smmu.ko (the GB10 stage): the identity mode, which gb10smmu(4) names as the mode the GB10 needs\ngb10smmu.mode="%s"\n' "$GUARD_GB10SMMU_MODE_IDENTITY" >> "$MNT/boot/loader.conf"
+	echo "gb10smmu.mode=$GUARD_GB10SMMU_MODE_IDENTITY written to loader.conf"
+fi
 
 # 6. the staged files and the kit
 MODS=$MNT/boot/modules.nvnative-test
