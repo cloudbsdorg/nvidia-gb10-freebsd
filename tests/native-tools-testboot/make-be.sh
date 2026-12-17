@@ -376,6 +376,9 @@ for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
 	_w=$(literal "$_f") || { echo "make-be.sh: $SHAFILE has no single full sha256 for $_f" >&2; exit 1; }
 	[ "$(sha256 -q "$STAGE/$_f")" = "$_w" ] || { echo "make-be.sh: $STAGE/$_f differs from the list" >&2; exit 1; }
+	# a kernel module carries no FreeBSD brand (OS/ABI is System V, as nvidia.ko's): it is checked by its
+	# dependencies and undefined symbols in the loop above, not by guard_elf
+	case $_f in *.ko) echo "native $_f: a kernel module, checked by its dependencies above"; continue ;; esac
 	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_f: ${_l#* }"
 done

@@ -130,5 +130,16 @@ grep -q '^OPTIONAL=.*gb10smmu\.ko' "$MB" && ok "make-be.sh: gb10smmu.ko is an op
 grep -q 'guard_loader_iommu' "$MB" && ok "make-be.sh: the loader.conf of the clone is checked for the in-kernel IOMMU" || no "make-be.sh: no guard_loader_iommu call"
 grep -q 'gb10smmu' "$KIT/check-be.sh" && ok "check-be.sh: knows gb10smmu.ko" || no "check-be.sh: does not know gb10smmu.ko"
 
+# (e) a kernel module has no FreeBSD brand (OS/ABI System V), so the brand check must not be applied to gb10smmu.ko
+# (the dry run of 2026-12-17 on dgx004 stopped on "is an ELF of brand 'SVR4', not FreeBSD")
+KMOD=$(ls /boot/kernel/if_*.ko 2> /dev/null | head -1)
+if [ -n "$KMOD" ]; then
+	_r=$(guard_brand "$KMOD"); _s=$?
+	if [ "$_s" = 1 ] && printf '%s' "$_r" | grep -q SVR4; then ok "a real kernel module ($KMOD) is brand SVR4: guard_brand refuses every .ko"; else no "guard_brand on $KMOD gave status $_s '$_r'"; fi
+fi
+_n=$(awk '/^for _f in \$OPTIONAL; do/ { inopt = 1 } inopt && /case \$_f in \*\.ko\)/ { c++ } /^done/ { inopt = 0 } END { print c + 0 }' "$MB")
+[ "$_n" -ge 1 ] && ok "make-be.sh: the optional loop does not brand-check a .ko" || no "make-be.sh: the optional loop brand-checks a .ko"
+grep -q 'case \$_f in \*\.ko) continue' "$KIT/check-be.sh" && ok "check-be.sh: the optional loop does not brand-check a .ko" || no "check-be.sh: the optional loop brand-checks a .ko"
+
 echo "failed checks: $fails"
 exit "$fails"

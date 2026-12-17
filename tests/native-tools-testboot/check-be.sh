@@ -242,6 +242,7 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko gb10smmu.ko; do
 done
 for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe $_opt; do
 	[ -f "$MODS/$_f" ] || continue
+	case $_f in *.ko) continue ;; esac	# a kernel module has no FreeBSD brand; its dependencies are checked above
 	_l=$(guard_elf "$MODS/$_f") && ok "${_l#* }" || bad "${_l#* }"
 done
 if [ -f "$KROOT/SHA256.txt" ] && cmp -s "$SHAFILE" "$KROOT/SHA256.txt"; then ok "the installed hash list is the given one"; else bad "the installed hash list is missing or differs from $SHAFILE"; fi

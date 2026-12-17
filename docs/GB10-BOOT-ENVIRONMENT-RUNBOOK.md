@@ -66,7 +66,7 @@ The first tarball carries modes and owners from the METALOG and no `/etc`. The s
 for the manual merge in step 6. Print the sums now and keep them for step 6:
 
 ```sh
-sha256 <OUT>/cloudbsd-src-stage.tgz <OUT>/cloudbsd-src-etc.tgz
+/sbin/sha256 <OUT>/cloudbsd-src-stage.tgz <OUT>/cloudbsd-src-etc.tgz
 ```
 
 ## 4. Build the NVIDIA stage against this kernel tree
@@ -94,7 +94,7 @@ cp $GB10_WORK/build/tree/nvidia/nvidia.ko $GB10_WORK/build/tree/nvidia-modeset/n
    $OL/libnvrm.so.1 $OI/nvrm-info $S/
 sh tests/libnvrm/build-probes.sh $OL $S
 # SHA256.txt: one line per file, the eight of the kit and gb10smmu.ko ...
-(cd $S && for f in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe gb10smmu.ko; do sha256 $f; done > SHA256.txt)
+(cd $S && for f in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe gb10smmu.ko; do /sbin/sha256 $f; done > SHA256.txt)
 # ... then the CUDA files, which add their four lines (the compiler is the nvptx-compile of the Mesa fork build):
 sh tests/libcuda/build-cuda-stage.sh $S <nvptx-compile binary> $GB10_WORK/build/obj-cuda
 ```
@@ -122,7 +122,7 @@ doas bectl create -e default cloudbsd-src-dch-gb10-DATE
 doas mkdir -p /mnt/be-gb10
 doas bectl mount cloudbsd-src-dch-gb10-DATE /mnt/be-gb10
 mount | grep -q ' /mnt/be-gb10 ' || exit 1        # never run the next lines on the running root
-sha256 cloudbsd-src-stage.tgz cloudbsd-src-etc.tgz    # compare with the sums printed on amp001
+/sbin/sha256 cloudbsd-src-stage.tgz cloudbsd-src-etc.tgz    # compare with the sums printed on amp001
 doas chflags -R noschg,nouchg /mnt/be-gb10      # a pkgbase install sets schg on libc, init, su ...
 doas tar -xpf cloudbsd-src-stage.tgz -C /mnt/be-gb10
 ```
@@ -215,3 +215,23 @@ selects `kernel.iommu` or `hw.iommu.dma=1` when the stage carries `gb10smmu.ko`.
 
 Never unload the GPU modules, `nvidia-drm` least of all: a new driver build means a new BE
 and a reboot.
+
+## 10. What the first run on dgx004 taught
+
+- Use `/sbin/sha256` for every hash list: a `sha256` from `/usr/local/bin` prints the GNU
+  layout (`<hex>  <name>`), not the `SHA256 (<name>) = <hex>` layout the kit reads. The stage's
+  `SHA256.txt` of the first hand-off lacked the `gb10smmu.ko` line for that reason; the kit
+  refuses a list with the wrong number of lines.
+- A kernel module has OS/ABI System V (`SVR4` to `brandelf`), like `nvidia.ko`. The kit's brand
+  check applies to programs and libraries only; a `.ko` is checked by its dependencies and
+  undefined symbols (the dry run stopped on this before the fix). Check the linker instead:
+  `readelf -p .comment x.ko | grep 'Linker: LLD'`.
+- `make-be.sh` runs as root from a git checkout of the kit commit. Root refuses a checkout it
+  does not own: give it `safe.directory` through the environment, e.g.
+  `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=<checkout>`, rather than
+  editing root's git config.
+- Packages installed in the running BE after the clone (git, python) are not in the clone.
+  Install what the clone needs into the clone, or clone after installing.
+- The cloudbsd-src BE is the permanent BE on dgx004, not a throwaway: it carries the sbsa_wdt
+  fix that stops the firmware watchdog reset about twenty minutes after boot. The recipe is
+  therefore also the way a Spark is updated; keep the previous BE until the new one has run.
