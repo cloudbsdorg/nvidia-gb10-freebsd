@@ -122,7 +122,7 @@ RCS=$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot
 RCC=$MNT/etc/rc.conf
 FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # the native CUDA files are optional (make-be.sh): the ones that are in the clone are checked like the others
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile gb10smmu.ko"
 _opt=
 for _f in $OPTIONAL; do [ -f "$MODS/$_f" ] && _opt="$_opt $_f"; done
 # the modules a kld_list, a loader.conf or an rc.d service must not load.  The list is the one of guard.sh
@@ -168,7 +168,7 @@ _nvk=
 # uvm is allowed only as a real directory (make-be.sh -u native, -t): checked below
 _uvmd=0; _uvmx=
 [ -d "$MODS/uvm" ] && [ ! -L "$MODS/uvm" ] && { _uvmd=1; _uvmx='|uvm'; }
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile$_nvk$_uvmx" | tr '\n' ' ')
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile|gb10smmu\\.ko$_nvk$_uvmx" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
 # the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
 # guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,
@@ -232,7 +232,7 @@ if [ "$_uvmd" = 1 ]; then
 		_l=$(guard_undef "$MODS/uvm/nvidia-uvm.ko") && ok "uvm/nvidia-uvm.ko: ${_l#* }" || bad "uvm/nvidia-uvm.ko: ${_l#* }"
 	fi
 fi
-for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
+for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko gb10smmu.ko; do
 	[ -f "$MODS/$_k" ] || continue
 	_d=$(guard_kld_deps "$SCR/kd" "$MODS/$_k" | tr '\n' ' ')
 	if [ -z "$_d" ]; then bad "kldxref reports no dependency for $_k: it could not read it"

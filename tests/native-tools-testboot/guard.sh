@@ -712,6 +712,58 @@ guard_ko_native()
 	return 0
 }
 
+# The GB10 (Track #2576).  Its GPU sits behind an SMMU that FreeBSD leaves in global bypass, and gb10smmu.ko programs
+# that SMMU before nvidia.ko loads.  Whether the machine is a GB10 is read from its PCI ids when the kit runs; no
+# option makes a machine a GB10.  gb10smmu.ko and the in-kernel SMMU driver (GENERIC-IOMMU, hw.iommu.dma=1) would both
+# program the same SMMU, so the kit refuses to combine them.
+GUARD_GB10_VENDOR=0x10de
+GUARD_GB10_DEVICE=0x2e12
+GUARD_IOMMU_KERNEL_DIR=kernel.iommu
+GUARD_IOMMU_DMA_ON=1
+
+# guard_is_gb10: status 0 when pciconf -l lists a device with the GB10 ids, 1 when it lists devices and none is one,
+# 2 (and a reason on standard output) when the list could not be read or is empty: a machine whose PCI ids cannot be
+# read is not known to be anything, and the caller loads nothing
+guard_is_gb10()
+{
+	_pl=$(pciconf -l 2> /dev/null); _ps=$?
+	if [ "$_ps" != 0 ] || [ -z "$_pl" ]; then echo "pciconf -l exited $_ps and listed no device: the PCI ids of this machine are unknown"; return 2; fi
+	printf '%s\n' "$_pl" | grep -Eq "vendor=$GUARD_GB10_VENDOR device=$GUARD_GB10_DEVICE( |	|$)"
+}
+
+# guard_iommu_conflict <kern.bootfile>: status 0 and the reason on standard output when this boot uses the in-kernel
+# IOMMU (a kernel booted from the directory kernel.iommu, or hw.iommu.dma=1); status 1 when it does not; status 2 and
+# a reason when it cannot be told (no boot file, or a sysctl that failed for another reason than "unknown oid", which
+# is what a kernel without the IOMMU driver answers)
+guard_iommu_conflict()
+{
+	[ -n "$1" ] || { echo "kern.bootfile is empty: the kernel directory is unknown"; return 2; }
+	_kdir=$(basename "$(dirname "$1")")
+	if [ "$_kdir" = "$GUARD_IOMMU_KERNEL_DIR" ]; then echo "the kernel was booted from $_kdir (the in-kernel IOMMU)"; return 0; fi
+	_dma=$(sysctl -n hw.iommu.dma 2>&1); _ds=$?
+	if [ "$_ds" != 0 ]; then
+		case $_dma in
+		*"unknown oid"*) return 1 ;;
+		*) echo "sysctl hw.iommu.dma exited $_ds: $_dma"; return 2 ;;
+		esac
+	fi
+	if [ "$_dma" = "$GUARD_IOMMU_DMA_ON" ]; then echo "hw.iommu.dma=$GUARD_IOMMU_DMA_ON (the in-kernel IOMMU maps DMA)"; return 0; fi
+	return 1
+}
+
+# guard_loader_iommu <loader.conf file>: status 0 and the reason when the file selects the in-kernel IOMMU (the
+# kernel kernel.iommu, as "kernel.iommu", "/boot/kernel.iommu" or "kernel.iommu/kernel", or hw.iommu.dma set to 1),
+# quoted or not; comments are not read.  An unreadable file is status 2 and a reason.
+guard_loader_iommu()
+{
+	[ -r "$1" ] || { echo "$1 cannot be read"; return 2; }
+	_lc=$(sed -e :a -e '/\\$/N; s/\\\n//; ta' "$1" 2> /dev/null | grep -v '^[[:space:]]*#')
+	_kre=$(printf '%s' "$GUARD_IOMMU_KERNEL_DIR" | sed 's/\./\\./g')
+	if printf '%s\n' "$_lc" | grep -Eq "^[[:space:]]*kernel[[:space:]]*=[[:space:]]*\"?(/boot/)?$_kre(/kernel)?\"?[[:space:]]*$"; then echo "$1 selects the kernel $GUARD_IOMMU_KERNEL_DIR"; return 0; fi
+	if printf '%s\n' "$_lc" | grep -Eq "^[[:space:]]*hw\\.iommu\\.dma[[:space:]]*=[[:space:]]*\"?$GUARD_IOMMU_DMA_ON\"?[[:space:]]*$"; then echo "$1 sets hw.iommu.dma=$GUARD_IOMMU_DMA_ON"; return 0; fi
+	return 1
+}
+
 # guard_env_delta <kldstat -v before> <kldstat -v after>: names in the second listing that the first does not have
 guard_env_delta()
 {

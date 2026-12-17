@@ -2034,6 +2034,55 @@ EOF
 	else
 		no "the value another administrator put there is '${_ko:-gone}'"
 	fi
+	# (#2576) the GB10: the rc one-shot loads gb10smmu.ko before nvidia.ko when pciconf -l lists 10de:2e12 at run time, and
+	# loads nothing when the stage has no gb10smmu.ko, when the boot uses the in-kernel IOMMU, or when the PCI ids cannot
+	# be read; on another machine it does not load gb10smmu.ko at all.
+	cp "$T/mods/nvidia.ko" "$T/mods/gb10smmu.ko"
+	cp "$T/kitroot/SHA256.txt" "$T/kitroot/SHA256.nosmmu"
+	printf 'SHA256 (gb10smmu.ko) = %s\n' "$(sha256 -q "$T/mods/gb10smmu.ko")" >> "$T/kitroot/SHA256.txt"
+	mkdir -p "$T/stubs-gb10" "$T/stubs-gb10-iommu" "$T/stubs-gb10-nopci"
+	cat > "$T/stubs-gb10/pciconf" <<'EOF'
+#!/bin/sh
+case "$*" in
+-l) printf 'vgapci0@pci15:1:0:0:\tclass=0x030000 rev=0xa1 hdr=0x00 vendor=0x10de device=0x2e12 subvendor=0x10de subdevice=0x21ec\n' ;;
+*) exit 0 ;;
+esac
+EOF
+	printf '#!/bin/sh\nexit 1\n' > "$T/stubs-gb10-nopci/pciconf"
+	cp "$T/stubs-gb10/pciconf" "$T/stubs-gb10-iommu/pciconf"
+	cat > "$T/stubs-gb10-iommu/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n hw.iommu.dma") echo 1 ;;
+*) exec "$S/sysctl" "\$@" ;;
+esac
+EOF
+	chmod 0755 "$T/stubs-gb10/pciconf" "$T/stubs-gb10-nopci/pciconf" "$T/stubs-gb10-iommu/pciconf" "$T/stubs-gb10-iommu/sysctl"
+	gb10run() {	# gb10run <name> <stub dir or empty>: one run, the rows in $T/gb10-<name>.rows, the loaded modules in $T/gb10-<name>.loaded
+		echo > "$T/loaded"; rm -f "$T/kenv-gb10.value"
+		rcrun "$T/work-gb10-$1" "$T/copyout-gb10-$1" "$T/return" "$2" "$T/kenv-gb10.value" > /dev/null 2>&1
+		cat "$(ls -d "$T/work-gb10-$1"/* 2> /dev/null | head -1)/results.jsonl" > "$T/gb10-$1.rows" 2> /dev/null
+		grep -v '^$' "$T/loaded" > "$T/gb10-$1.loaded"
+	}
+	gb10row() { grep -q "\"row\":\"$2\",\"status\":\"$3\"" "$T/gb10-$1.rows" 2> /dev/null; }
+	gb10run on "$T/stubs-gb10"
+	gb10row on gb10smmu-detect info && ok "gb10 rc: a GB10 in the PCI ids is detected (row gb10smmu-detect)" || no "gb10 rc: no gb10smmu-detect row for a GB10"
+	gb10row on hash-gb10smmu.ko pass && ok "gb10 rc: the staged gb10smmu.ko is checked against its hash" || no "gb10 rc: no passing hash row for gb10smmu.ko"
+	gb10row on ko-native-gb10smmu pass && ok "gb10 rc: gb10smmu.ko is checked for the Linux layer" || no "gb10 rc: no passing ko-native-gb10smmu row"
+	gb10row on load-gb10smmu pass && ok "gb10 rc: gb10smmu.ko is loaded" || no "gb10 rc: gb10smmu.ko is not loaded: $(cat "$T/gb10-on.loaded" | tr '\n' ' ')"
+	[ "$(sed -n 1p "$T/gb10-on.loaded")" = gb10smmu ] && grep -qx nvidia "$T/gb10-on.loaded" && ok "gb10 rc: gb10smmu is the first module loaded, before nvidia ($(tr '\n' ' ' < "$T/gb10-on.loaded"))" || no "gb10 rc: the load order on a GB10 is: $(tr '\n' ' ' < "$T/gb10-on.loaded")"
+	gb10run iommu "$T/stubs-gb10-iommu"
+	gb10row iommu iommu-conflict fail && ok "gb10 rc: hw.iommu.dma=1 on a GB10 is a failed row (iommu-conflict)" || no "gb10 rc: no iommu-conflict failure with hw.iommu.dma=1"
+	[ ! -s "$T/gb10-iommu.loaded" ] && ok "gb10 rc: nothing is loaded when the in-kernel IOMMU is in use" || no "gb10 rc: modules loaded with the in-kernel IOMMU: $(tr '\n' ' ' < "$T/gb10-iommu.loaded")"
+	gb10run nopci "$T/stubs-gb10-nopci"
+	gb10row nopci gb10smmu-detect fail && ok "gb10 rc: PCI ids that cannot be read are a failed row (gb10smmu-detect), not 'not a GB10'" || no "gb10 rc: unreadable PCI ids are not a failed row"
+	[ ! -s "$T/gb10-nopci.loaded" ] && ok "gb10 rc: nothing is loaded when the PCI ids cannot be read" || no "gb10 rc: modules loaded without PCI ids: $(tr '\n' ' ' < "$T/gb10-nopci.loaded")"
+	gb10run other ""
+	gb10row other gb10smmu-detect info && ! grep -qx gb10smmu "$T/gb10-other.loaded" && grep -qx nvidia "$T/gb10-other.loaded" && ok "gb10 rc: on another machine (device 0x2d04) gb10smmu.ko is staged and not loaded; nvidia is" || no "gb10 rc: another machine loaded: $(tr '\n' ' ' < "$T/gb10-other.loaded")"
+	rm -f "$T/mods/gb10smmu.ko"; cp "$T/kitroot/SHA256.nosmmu" "$T/kitroot/SHA256.txt"
+	gb10run missing "$T/stubs-gb10"
+	gb10row missing gb10smmu-missing fail && ok "gb10 rc: a GB10 whose stage has no gb10smmu.ko is a failed row (gb10smmu-missing)" || no "gb10 rc: no gb10smmu-missing failure"
+	[ ! -s "$T/gb10-missing.loaded" ] && ok "gb10 rc: nothing is loaded on a GB10 without gb10smmu.ko" || no "gb10 rc: modules loaded without gb10smmu.ko: $(tr '\n' ' ' < "$T/gb10-missing.loaded")"
 	# the hand-over of the copy to the owner, on its own: the function of the rc script, taken out of it
 	sed -n '/^own_run()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/own_run.sh"
 	if [ -s "$T/own_run.sh" ]; then

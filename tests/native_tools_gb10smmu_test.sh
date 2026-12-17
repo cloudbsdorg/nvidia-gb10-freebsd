@@ -1,0 +1,134 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# native_tools_gb10smmu_test.sh - the native-tools test-boot kit stages and loads gb10smmu.ko on a GB10 and only
+# there (Track #2576):
+#   (a) guard_is_gb10 reads the PCI ids of the machine (vendor 0x10de, device 0x2e12) from pciconf -l: a GB10 passes,
+#       an RTX 5060 Ti (0x2d04) and a machine with no NVIDIA card do not, and a pciconf that fails is "not a GB10"
+#       (the answer is read at run time; there is no flag that makes a machine a GB10);
+#   (b) guard_iommu_conflict refuses the in-kernel IOMMU: hw.iommu.dma=1, or a kernel booted from a directory named
+#       kernel.iommu; gb10smmu.ko and the in-kernel SMMU driver would both program the same SMMU;
+#   (c) guard_loader_iommu reads a loader.conf of a clone: kernel="kernel.iommu" or hw.iommu.dma="1" is a conflict,
+#       comments and other values are not;
+#   (d) the rc one-shot loads gb10smmu.ko before nvidia.ko, only when guard_is_gb10 says so, and refuses a GB10 whose
+#       stage has no gb10smmu.ko or whose boot uses the in-kernel IOMMU; make-be.sh stages gb10smmu.ko as an optional
+#       file and refuses a clone whose loader.conf selects the in-kernel IOMMU when it stages it.
+# Fake programs and fake files only: no module, no root, no reboot.
+#
+# Usage: sh tests/native_tools_gb10smmu_test.sh      Exit status: the number of failed checks.
+
+set -u
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
+export PATH
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+KIT=$HERE/native-tools-testboot
+T=${TMPDIR:-$HERE/../tmp}/gb10smmu-test.$$
+mkdir -p "$T/stubs" || { echo "cannot make $T" >&2; exit 99; }
+trap 'rm -rf "$T"' EXIT
+fails=0
+ok() { echo "ok - $1"; }
+no() { echo "FAIL - $1"; fails=$((fails + 1)); }
+
+# pciconf -l and sysctl, as stubs: the lines they print come from files the test writes
+cat > "$T/stubs/pciconf" <<EOF
+#!/bin/sh
+[ -f "$T/pciconf.fail" ] && exit 1
+[ "\$*" = "-l" ] && cat "$T/pciconf.out"
+exit 0
+EOF
+cat > "$T/stubs/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n hw.iommu.dma") [ -f "$T/iommu.dma" ] && cat "$T/iommu.dma" || { echo "sysctl: unknown oid 'hw.iommu.dma'" >&2; exit 1; } ;;
+*) exit 0 ;;
+esac
+EOF
+chmod 0755 "$T/stubs/pciconf" "$T/stubs/sysctl"
+PATH=$T/stubs:$PATH
+export PATH
+
+GB10='vgapci0@pci15:1:0:0:	class=0x030000 rev=0xa1 hdr=0x00 vendor=0x10de device=0x2e12 subvendor=0x10de subdevice=0x21ec'
+RTX='vgapci1@pci13:1:0:0:	class=0x030000 rev=0xa1 hdr=0x00 vendor=0x10de device=0x2d04 subvendor=0x1462 subdevice=0x5351'
+AMD='vgapci0@pci12:3:0:0:	class=0x030000 rev=0xc7 hdr=0x00 vendor=0x1002 device=0x7480 subvendor=0x1849 subdevice=0x5313'
+
+[ -r "$KIT/guard.sh" ] && . "$KIT/guard.sh"
+
+# (a)
+printf '%s\n' "$AMD" "$GB10" > "$T/pciconf.out"
+if type guard_is_gb10 > /dev/null 2>&1 && guard_is_gb10; then ok "guard_is_gb10: a GB10 among other cards is found"; else no "guard_is_gb10: a GB10 among other cards is not found"; fi
+printf '%s\n' "$AMD" "$RTX" > "$T/pciconf.out"
+if type guard_is_gb10 > /dev/null 2>&1 && ! guard_is_gb10; then ok "guard_is_gb10: an RTX 5060 Ti (0x2d04) is not a GB10"; else no "guard_is_gb10: an RTX 5060 Ti counts as a GB10 or the function is missing"; fi
+printf '%s\n' "$AMD" > "$T/pciconf.out"
+if type guard_is_gb10 > /dev/null 2>&1 && ! guard_is_gb10; then ok "guard_is_gb10: no NVIDIA card is not a GB10"; else no "guard_is_gb10: no NVIDIA card counts as a GB10 or the function is missing"; fi
+printf '%s\n' "$GB10" > "$T/pciconf.out"; : > "$T/pciconf.fail"
+_r=$(guard_is_gb10); _s=$?; if [ "$_s" = 2 ] && [ -n "$_r" ]; then ok "guard_is_gb10: a pciconf that fails is status 2 with a reason, not an answer"; else no "guard_is_gb10: a failing pciconf gave status $_s '$_r'"; fi
+rm -f "$T/pciconf.fail"
+: > "$T/pciconf.out"
+_r=$(guard_is_gb10); _s=$?; if [ "$_s" = 2 ] && [ -n "$_r" ]; then ok "guard_is_gb10: an empty device list is status 2 with a reason"; else no "guard_is_gb10: an empty device list gave status $_s '$_r'"; fi
+printf '%s\n' 'vgapci0@pci15:1:0:0:	class=0x030000 vendor=0x10de device=0x2e120 subvendor=0x10de' > "$T/pciconf.out"
+if type guard_is_gb10 > /dev/null 2>&1 && ! guard_is_gb10; then ok "guard_is_gb10: device 0x2e120 is not 0x2e12"; else no "guard_is_gb10: a longer device id matches"; fi
+
+# (b)
+rm -f "$T/iommu.dma"
+if type guard_iommu_conflict > /dev/null 2>&1 && ! guard_iommu_conflict /boot/kernel/kernel > /dev/null; then ok "guard_iommu_conflict: stock kernel, no hw.iommu.dma: no conflict"; else no "guard_iommu_conflict: a stock kernel conflicts or the function is missing"; fi
+echo 0 > "$T/iommu.dma"
+if type guard_iommu_conflict > /dev/null 2>&1 && ! guard_iommu_conflict /boot/kernel/kernel > /dev/null; then ok "guard_iommu_conflict: hw.iommu.dma=0: no conflict"; else no "guard_iommu_conflict: hw.iommu.dma=0 conflicts or the function is missing"; fi
+echo 1 > "$T/iommu.dma"
+_r=$(guard_iommu_conflict /boot/kernel/kernel 2> /dev/null); _s=$?
+if [ "$_s" = 0 ] && printf '%s' "$_r" | grep -q 'hw.iommu.dma'; then ok "guard_iommu_conflict: hw.iommu.dma=1 conflicts and says why"; else no "guard_iommu_conflict: hw.iommu.dma=1 gave status $_s '$_r'"; fi
+rm -f "$T/iommu.dma"
+_r=$(guard_iommu_conflict /boot/kernel.iommu/kernel 2> /dev/null); _s=$?
+if [ "$_s" = 0 ] && printf '%s' "$_r" | grep -q 'kernel.iommu'; then ok "guard_iommu_conflict: a kernel booted from kernel.iommu conflicts and says why"; else no "guard_iommu_conflict: kernel.iommu gave status $_s '$_r'"; fi
+if ! guard_iommu_conflict /boot/kernel.iommu.old/kernel > /dev/null 2>&1; then ok "guard_iommu_conflict: a directory that only starts with kernel.iommu is not the IOMMU kernel"; else no "guard_iommu_conflict: kernel.iommu.old conflicts"; fi
+
+_r=$(guard_iommu_conflict ""); _s=$?
+if [ "$_s" = 2 ] && [ -n "$_r" ]; then ok "guard_iommu_conflict: an empty kern.bootfile is status 2 with a reason"; else no "guard_iommu_conflict: an empty bootfile gave status $_s '$_r'"; fi
+cat > "$T/stubs/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n hw.iommu.dma") echo "sysctl: some other failure" >&2; exit 3 ;;
+*) exit 0 ;;
+esac
+EOF
+_r=$(guard_iommu_conflict /boot/kernel/kernel); _s=$?
+if [ "$_s" = 2 ] && printf '%s' "$_r" | grep -q 'hw.iommu.dma'; then ok "guard_iommu_conflict: a sysctl that fails for another reason than unknown oid is status 2"; else no "guard_iommu_conflict: a failing sysctl gave status $_s '$_r'"; fi
+cat > "$T/stubs/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n hw.iommu.dma") [ -f "$T/iommu.dma" ] && cat "$T/iommu.dma" || { echo "sysctl: unknown oid 'hw.iommu.dma'" >&2; exit 1; } ;;
+*) exit 0 ;;
+esac
+EOF
+
+# (c)
+printf '%s\n' '# kernel="kernel.iommu"' 'kernel="kernel"' 'hw.iommu.dma="0"' > "$T/l1"
+if type guard_loader_iommu > /dev/null 2>&1 && ! guard_loader_iommu "$T/l1" > /dev/null; then ok "guard_loader_iommu: a comment and other values are no conflict"; else no "guard_loader_iommu: a clean loader.conf conflicts or the function is missing"; fi
+printf '%s\n' 'kernel="kernel.iommu"' > "$T/l2"
+if type guard_loader_iommu > /dev/null 2>&1 && guard_loader_iommu "$T/l2" > /dev/null; then ok "guard_loader_iommu: kernel=\"kernel.iommu\" conflicts"; else no "guard_loader_iommu: kernel=\"kernel.iommu\" is not found"; fi
+printf '%s\n' 'kernel="/boot/kernel.iommu/kernel"' > "$T/l5"
+if guard_loader_iommu "$T/l5" > /dev/null; then ok "guard_loader_iommu: kernel=\"/boot/kernel.iommu/kernel\" conflicts"; else no "guard_loader_iommu: the full path of the IOMMU kernel is not found"; fi
+printf '%s\n' 'kernel="kernelXiommu"' > "$T/l6"
+if ! guard_loader_iommu "$T/l6" > /dev/null; then ok "guard_loader_iommu: the dot of kernel.iommu is a dot, not a wildcard"; else no "guard_loader_iommu: kernelXiommu conflicts"; fi
+_r=$(guard_loader_iommu "$T/nosuchfile"); _s=$?
+if [ "$_s" = 2 ] && [ -n "$_r" ]; then ok "guard_loader_iommu: an unreadable file is status 2 with a reason"; else no "guard_loader_iommu: an unreadable file gave status $_s '$_r'"; fi
+printf '%s\n' 'hw.iommu.dma="1"' > "$T/l3"
+if type guard_loader_iommu > /dev/null 2>&1 && guard_loader_iommu "$T/l3" > /dev/null; then ok "guard_loader_iommu: hw.iommu.dma=\"1\" conflicts"; else no "guard_loader_iommu: hw.iommu.dma=\"1\" is not found"; fi
+printf '%s\n' 'hw.iommu.dma=1' > "$T/l4"
+if type guard_loader_iommu > /dev/null 2>&1 && guard_loader_iommu "$T/l4" > /dev/null; then ok "guard_loader_iommu: hw.iommu.dma=1 without quotes conflicts"; else no "guard_loader_iommu: hw.iommu.dma=1 is not found"; fi
+
+# (d) the scripts
+RC=$KIT/nvidia_native_tools_testboot
+MB=$KIT/make-be.sh
+grep -q 'guard_is_gb10' "$RC" && ok "rc: the GB10 is decided by guard_is_gb10" || no "rc: no guard_is_gb10 call"
+_a=$(grep -n 'kldload "\$MODS/gb10smmu.ko"' "$RC" | head -1 | cut -d: -f1)
+_b=$(grep -n 'for _k in nvidia_gsp_ga10x_fw nvidia nvidia-modeset; do' "$RC" | head -1 | cut -d: -f1)
+if [ -n "$_a" ] && [ -n "$_b" ] && [ "$_a" -lt "$_b" ]; then ok "rc: gb10smmu.ko is loaded (line $_a) before the loop that loads nvidia.ko (line $_b)"; else no "rc: gb10smmu.ko is not loaded before nvidia.ko (${_a:-none}, ${_b:-none})"; fi
+grep -q 'guard_iommu_conflict' "$RC" && ok "rc: the in-kernel IOMMU is refused with guard_iommu_conflict" || no "rc: no guard_iommu_conflict call"
+grep -q 'gb10smmu-missing' "$RC" && ok "rc: a GB10 whose stage has no gb10smmu.ko is a failed row" || no "rc: no gb10smmu-missing row"
+grep -q '^OPTIONAL=.*gb10smmu\.ko' "$MB" && ok "make-be.sh: gb10smmu.ko is an optional staged file" || no "make-be.sh: gb10smmu.ko is not in OPTIONAL"
+grep -q 'guard_loader_iommu' "$MB" && ok "make-be.sh: the loader.conf of the clone is checked for the in-kernel IOMMU" || no "make-be.sh: no guard_loader_iommu call"
+grep -q 'gb10smmu' "$KIT/check-be.sh" && ok "check-be.sh: knows gb10smmu.ko" || no "check-be.sh: does not know gb10smmu.ko"
+
+echo "failed checks: $fails"
+exit "$fails"

@@ -627,6 +627,37 @@ run_body()
 		guard_row "ko-native-$_k" "$_l" "$_s"
 		[ "$_s" = 0 ] || ok=0
 	done
+	# A GB10 is told by its PCI ids, now; the SMMU in front of its GPU is programmed by gb10smmu.ko before nvidia.ko
+	# loads.  A GB10 with no gb10smmu.ko in the stage, or booted with the in-kernel IOMMU (which programs the same
+	# SMMU), loads nothing.
+	_gb10=0
+	_gbw=$(guard_is_gb10); _gbs=$?
+	if [ "$_gbs" = 2 ]; then
+		row gb10smmu-detect fail "$_gbw; nothing is loaded"
+		ok=0
+	elif [ "$_gbs" = 0 ]; then
+		_gb10=1
+		row gb10smmu-detect info "a GB10 (PCI vendor $GUARD_GB10_VENDOR, device $GUARD_GB10_DEVICE) is in this machine: gb10smmu.ko is loaded before nvidia.ko"
+		if [ ! -f "$MODS/gb10smmu.ko" ]; then
+			row gb10smmu-missing fail "this machine is a GB10 and $MODS/gb10smmu.ko is not staged: make-be.sh -m needs gb10smmu.ko in the stage (scripts/build-gb10smmu.sh); nothing is loaded"
+			ok=0
+		else
+			if hash_ok gb10smmu.ko; then row hash-gb10smmu.ko pass "$(sha256 -q "$MODS/gb10smmu.ko")"; else row hash-gb10smmu.ko fail "$MODS/gb10smmu.ko is not the hash of $KIT/SHA256.txt"; ok=0; fi
+			_l=$(guard_ko_native "$MODS/gb10smmu.ko" "$OUT/kodep" $_lk); _s=$?
+			guard_row ko-native-gb10smmu "$_l" "$_s"
+			[ "$_s" = 0 ] || ok=0
+		fi
+		_why=$(guard_iommu_conflict "$(sysctl -n kern.bootfile 2> /dev/null)"); _is=$?
+		if [ "$_is" = 0 ]; then
+			row iommu-conflict fail "gb10smmu.ko and the in-kernel IOMMU program the same SMMU: $_why; nothing is loaded"
+			ok=0
+		elif [ "$_is" != 1 ]; then
+			row iommu-conflict fail "it cannot be told whether the in-kernel IOMMU is in use ($_why); nothing is loaded"
+			ok=0
+		fi
+	else
+		row gb10smmu-detect info "no GB10 in this machine: gb10smmu.ko is not loaded"
+	fi
 
 	if [ "$ok" = 1 ]; then
 		# The RM's own reason for a refusal: its debug messages for the
@@ -645,8 +676,19 @@ run_body()
 		else
 			row rm-msg fail "the RM message rule was not taken: $(cat "$OUT/rm-msg.txt" 2>/dev/null): the reason a refusal gives may be missing from the log"
 		fi
-		running load "kldload the GSP firmware, nvidia.ko, nvidia-modeset.ko: a panic from here leaves this row last"
+		if [ "$_gb10" = 1 ]; then
+			running load-gb10smmu "kldload gb10smmu.ko before nvidia.ko: a panic from here leaves this row last"
+			if kldload "$MODS/gb10smmu.ko" > "$OUT/kldload-gb10smmu.txt" 2>&1; then
+				row load-gb10smmu pass "loaded $MODS/gb10smmu.ko before nvidia.ko"
+			else
+				row load-gb10smmu fail "kldload gb10smmu failed: $(cat "$OUT/kldload-gb10smmu.txt")"
+				ok=0
+			fi
+		fi
+		# nothing of the driver is loaded when gb10smmu.ko did not load
+		if [ "$ok" = 1 ]; then running load "kldload the GSP firmware, nvidia.ko, nvidia-modeset.ko: a panic from here leaves this row last"; fi
 		for _k in nvidia_gsp_ga10x_fw nvidia nvidia-modeset; do	# check-be: load-order
+			[ "$ok" = 1 ] || break
 			if kldload "$MODS/$_k.ko" > "$OUT/kldload-$_k.txt" 2>&1; then
 				row "load-$_k" pass "loaded $MODS/$_k.ko"
 			else

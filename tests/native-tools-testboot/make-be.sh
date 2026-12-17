@@ -157,7 +157,8 @@ FORBID_RE=$GUARD_FORBID_RE
 # needs libcuda.so.1, cuda_launch_probe and nvptx-compile together: a stage
 # that carries one of the three without the others is refused, and a stage
 # that carries none of them makes that row fail with the missing names.
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile"
+# gb10smmu.ko is staged for a GB10 (the rc one-shot loads it before nvidia.ko when the PCI ids say the machine is one).
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile gb10smmu.ko"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -338,7 +339,7 @@ done
 # deps <ko>: the dependency names kldxref reads from one module (guard_kld_deps copies the file into a directory of
 # its own: kldxref reads a directory)
 deps() { guard_kld_deps "$SCRATCH/kodep" "$1"; }
-for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
+for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko $([ ! -f "$STAGE/gb10smmu.ko" ] || echo gb10smmu.ko); do
 	_d=$(deps "$STAGE/$_k") || { echo "make-be.sh: cannot read the dependencies of $_k" >&2; exit 1; }
 	[ -n "$_d" ] || { echo "make-be.sh: kldxref reports no dependency at all for $_k (not even kernel): it could not read it" >&2; exit 1; }
 	_bad=$(printf '%s\n' "$_d" | grep -iE 'linux|drm|dmabuf' | tr '\n' ' ')
@@ -489,6 +490,11 @@ _lf=
 for _f in boot/loader.conf boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lf="$_lf $MNT/$_f"; done
 [ -d "$MNT/boot/loader.conf.d" ] && _lf="$_lf $(find "$MNT/boot/loader.conf.d" -type f | tr '\n' ' ')"
 for _f in $_lf; do
+	# gb10smmu.ko and the in-kernel IOMMU program the same SMMU: a stage with the first and a clone that boots the second is refused
+	if [ -f "$STAGE/gb10smmu.ko" ]; then
+		_why=$(guard_loader_iommu "$_f"); _is=$?
+		[ "$_is" = 1 ] || { echo "make-be.sh: the stage carries gb10smmu.ko and $BASE is not known to be free of the in-kernel IOMMU ($_why): use the GENERIC kernel for the driver, or take gb10smmu.ko out of the stage" >&2; exit 1; }
+	fi
 	if sed -e :a -e '/\\$/N; s/\\\n//; ta' "$_f" | grep -Eiq '^[[:space:]]*[A-Za-z0-9_-]*(linux|amdgpu|radeonkms|i915kms|drm|dmabuf|nvidia)[A-Za-z0-9_-]*_load[[:space:]]*=[[:space:]]*"?[Yy]'; then
 		echo "make-be.sh: $_f of $BASE loads a Linux, LinuxKPI, drm or nvidia module from the loader: use a base without it" >&2; exit 1
 	fi
