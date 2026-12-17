@@ -141,5 +141,21 @@ _n=$(awk '/^for _f in \$OPTIONAL; do/ { inopt = 1 } inopt && /case \$_f in \*\.k
 [ "$_n" -ge 1 ] && ok "make-be.sh: the optional loop does not brand-check a .ko" || no "make-be.sh: the optional loop brand-checks a .ko"
 grep -q 'case \$_f in \*\.ko) continue' "$KIT/check-be.sh" && ok "check-be.sh: the optional loop does not brand-check a .ko" || no "check-be.sh: the optional loop brand-checks a .ko"
 
+# (f) the kernel-module checks of a staged .ko: the LLD linker stamp, on a real module, a copy without the stamp
+# (what a GNU ld module lacks) and a file that is not an ELF
+if [ -n "$KMOD" ]; then
+	if type guard_ko_linker > /dev/null 2>&1 && _r=$(guard_ko_linker "$KMOD") && printf '%s' "$_r" | grep -q '^pass'; then ok "guard_ko_linker: the real module $KMOD is linked by LLD"; else no "guard_ko_linker: the real module gave '$_r' or the function is missing"; fi
+	if objcopy --remove-section .comment "$KMOD" "$T/nostamp.ko" 2> /dev/null && ! readelf -p .comment "$T/nostamp.ko" 2> /dev/null | grep -q LLD; then
+		_r=$(guard_ko_linker "$T/nostamp.ko" 2> /dev/null); _s=$?
+		if [ "$_s" != 0 ] && [ -n "$_r" ]; then ok "guard_ko_linker: a module without the linker stamp is refused (status $_s)"; else no "guard_ko_linker: a module without the stamp passed or the function is missing"; fi
+	else
+		no "the fixture without the linker stamp could not be made from $KMOD"
+	fi
+fi
+printf 'not an elf\n' > "$T/text.ko"
+_r=$(guard_ko_linker "$T/text.ko" 2> /dev/null); _s=$?
+if [ "$_s" != 0 ] && [ -n "$_r" ]; then ok "guard_ko_linker: a file that is not an ELF is refused"; else no "guard_ko_linker: a text file passed or the function is missing"; fi
+grep -q 'guard_ko_linker' "$MB" && grep -q 'guard_ko_linker' "$KIT/check-be.sh" && ok "make-be.sh and check-be.sh run guard_ko_linker on the staged modules" || no "make-be.sh or check-be.sh does not run guard_ko_linker"
+
 echo "failed checks: $fails"
 exit "$fails"

@@ -223,9 +223,9 @@ and a reboot.
   `SHA256.txt` of the first hand-off lacked the `gb10smmu.ko` line for that reason; the kit
   refuses a list with the wrong number of lines.
 - A kernel module has OS/ABI System V (`SVR4` to `brandelf`), like `nvidia.ko`. The kit's brand
-  check applies to programs and libraries only; a `.ko` is checked by its dependencies and
-  undefined symbols (the dry run stopped on this before the fix). Check the linker instead:
-  `readelf -p .comment x.ko | grep 'Linker: LLD'`.
+  check applies to programs and libraries only; a `.ko` is checked by its dependencies, its
+  undefined symbols and the `Linker: LLD` stamp of its `.comment` section (`make-be.sh` and
+  `check-be.sh` run `guard_ko_linker`; the dry run stopped on the brand check before the fix).
 - `make-be.sh` runs as root from a git checkout of the kit commit. Root refuses a checkout it
   does not own: give it `safe.directory` through the environment, e.g.
   `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=<checkout>`, rather than

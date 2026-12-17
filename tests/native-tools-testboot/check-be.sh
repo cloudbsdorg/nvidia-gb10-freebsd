@@ -239,6 +239,7 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko gb10smmu.ko; do
 	elif printf '%s\n' $_d | grep -Eiq 'linux|drm|dmabuf'; then bad "$_k depends on $_d: not native"
 	else ok "$_k depends only on $_d"; fi
 	_l=$(guard_undef "$MODS/$_k") && ok "${_l#* }" || bad "${_l#* }"
+	_l=$(guard_ko_linker "$MODS/$_k") && ok "${_l#* }" || bad "${_l#* }"
 done
 for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe $_opt; do
 	[ -f "$MODS/$_f" ] || continue

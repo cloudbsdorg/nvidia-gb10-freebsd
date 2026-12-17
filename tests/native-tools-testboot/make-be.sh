@@ -345,6 +345,7 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko $([ ! -f "$STAGE/gb
 	_bad=$(printf '%s\n' "$_d" | grep -iE 'linux|drm|dmabuf' | tr '\n' ' ')
 	[ -z "$_bad" ] || { echo "make-be.sh: $_k depends on $_bad: not a native module; build nvidia.ko and nvidia-modeset.ko from main (no Linux dependency since #2363) and stage them with -m" >&2; exit 1; }
 	_l=$(guard_undef "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+	_l=$(guard_ko_linker "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_k: depends on $(printf '%s\n' "$_d" | tr '\n' ' ')"
 done
 for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do

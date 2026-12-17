@@ -712,6 +712,19 @@ guard_ko_native()
 	return 0
 }
 
+# guard_ko_linker <ko>: a kernel module is linked by the base LLD.  A module linked by binutils' GNU ld builds and does
+# not load (no .gnu.hash), so the linker stamp in .comment is the check; a kernel module has OS/ABI System V and no
+# FreeBSD brand, so guard_brand is not asked about it.  pass, or fail/error with a reason (status 1 / 2).
+guard_ko_linker()
+{
+	if [ ! -r "$1" ]; then echo "error $1 cannot be read"; return 2; fi
+	_cm=$(readelf -p .comment "$1" 2> /dev/null) || { echo "error readelf could not read the .comment section of $1: it is not an ELF file or has no .comment"; return 2; }
+	case $_cm in
+	*"Linker: LLD"*) echo "pass ${1##*/} was linked by LLD"; return 0 ;;
+	*) echo "fail ${1##*/} has no 'Linker: LLD' stamp: link kernel modules with /usr/bin/ld (base LLD), not binutils' ld"; return 1 ;;
+	esac
+}
+
 # The GB10 (Track #2576).  Its GPU sits behind an SMMU that FreeBSD leaves in global bypass, and gb10smmu.ko programs
 # that SMMU before nvidia.ko loads.  Whether the machine is a GB10 is read from its PCI ids when the kit runs; no
 # option makes a machine a GB10.  gb10smmu.ko and the in-kernel SMMU driver (GENERIC-IOMMU, hw.iommu.dma=1) would both
