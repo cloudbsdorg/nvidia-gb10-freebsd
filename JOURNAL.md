@@ -2023,3 +2023,16 @@ scratch in tmp/.
 - Sweep on the merged tree (ninja -k 0 ggml-cuda, 150 files, SDK built from the merged tree, cuBLAS stubs by hand): 147 stop at the device link, 3 stop in the front end (ggml-cuda.cu, allreduce.cu, quantize.cu); none builds. Streams and vmm cleared batch-copy.cu; the front-end errors now left in those three files include two-argument cudaStreamWaitEvent calls, because the declaration, as the streams branch wrote it (not changed by a merge resolution), has no default for flags; CUDA's C++ header has `flags = 0`. That is the next SDK blocker, with __nanosleep, cudaHostAllocPortable/Mapped, cudaMallocManaged, sharedMemPerBlockOptin, the graph node queries, cudaDeviceGetPCIBusId and atomicOr.
 - Device link: libdevice.10.bc is compiled by our clang without -fcuda-flush-denormals-to-zero, so the module carries "nvvm-reflect-ftz" = 0 with merge behaviour Override (4); nvcc maps -use_fast_math to -ffast-math -fcuda-flush-denormals-to-zero, so the translation unit carries 1 with the same behaviour, and the IR linker refuses two Override values that differ. NVIDIA's own libdevice carries no such flag. Fix needs a design (two bitcode files by ftz, or no flag in libdevice with its reflect calls resolved by the user module): not done here.
 - Lesson: libcuda_test.sh skips the scripted-kernel tests unless OGKM names the pinned NVIDIA headers; the merge suites ran with it set.
+
+## 2026-12-18 — Runtime stream creation and priority range (#2433)
+
+The Runtime delegates priority clamping to libcuda. The fake provider models
+a priority range. The native NVRM provider reports a single priority because
+its streams share a compute queue. The four stream startup rows have fake
+coverage. Their device evidence awaits the Runtime stream-priority smoke run
+on GB10 and GB206.
+
+The named base refused both ordinary creation calls and lacked the priority
+exports. The integration tree failed six new checks for out-of-range
+priorities and the native range. The updated tree passes all 126 checks in
+the focused libcudart streams case.

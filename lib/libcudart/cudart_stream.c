@@ -58,7 +58,6 @@ cudaStreamCreateWithPriority(cudaStream_t *stream, unsigned int flags,
     int priority)
 {
 	cudaError_t status;
-	int least = 0, greatest = 0;
 
 	if (stream == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
@@ -69,16 +68,6 @@ cudaStreamCreateWithPriority(cudaStream_t *stream, unsigned int flags,
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	/* The driver takes a priority outside its range into the range; the
-	 * reference refuses it, and so does the runtime. */
-	status = poll_result(cuCtxGetStreamPriorityRange(&least, &greatest),
-	    "the driver did not report the range of the stream priorities");
-	if (status != cudaSuccess)
-		return (status);
-	if (priority > least || priority < greatest)
-		return (cudart_fail(cudaErrorInvalidValue,
-		    "the priority is outside the range of "
-		    "cudaDeviceGetStreamPriorityRange"));
 	return (poll_result(cuStreamCreateWithPriority(stream, flags,
 	    priority), "the driver could not create the stream"));
 }

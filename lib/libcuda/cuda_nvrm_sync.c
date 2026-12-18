@@ -366,6 +366,9 @@ nvrm_event_time(void *event, uint64_t *nanoseconds)
 }
 
 const cuda_sync_ops cuda_nvrm_sync_ops = {
+	/* All streams share the same native compute queue priority. */
+	.least_priority = CU_STREAM_PRIORITY_LEAST,
+	.greatest_priority = CU_STREAM_PRIORITY_LEAST,
 	.stream_create = nvrm_stream_create,
 	.stream_destroy = nvrm_stream_destroy,
 	.stream_synchronize = nvrm_stream_synchronize,

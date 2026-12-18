@@ -35,6 +35,9 @@
  * an event of another context, nor one that is destroyed.
  */
 struct cuda_sync_ops {
+	/* Inclusive priority bounds. Lower numbers mean higher priority. */
+	int least_priority;
+	int greatest_priority;
 	CUresult (*stream_create)(void *context, int priority, void **stream);
 	CUresult (*stream_destroy)(void *stream);
 	/* Return when the work queued on the stream is done. */

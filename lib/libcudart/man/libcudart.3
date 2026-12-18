@@ -292,15 +292,16 @@ calls
 .Fn cuCtxSynchronize :
 it waits for every stream of the device.
 .Fn cudaDeviceGetStreamPriorityRange
-reports the range of the driver: the least priority is 0 and the greatest is
--1, because a lower number is a higher priority; either output pointer may be
-null.
+reports the range of the current device.
+Lower numbers mean higher priority.
+Both limits are the default priority on a device with a single queue priority.
+Either output pointer may be null.
 .Fn cudaStreamCreateWithPriority
-refuses a priority outside the range with
-.Dv cudaErrorInvalidValue ;
-a wait flag other than
+clamps a priority outside the range to the nearest limit.
+A wait flag other than
 .Dv cudaEventWaitDefault
-is refused the same way.
+is refused with
+.Dv cudaErrorInvalidValue .
 .Ss Beside the streams
 .Fn cudaDeviceGetAttribute
 answers the attributes of the reference that the driver answers (the thread
