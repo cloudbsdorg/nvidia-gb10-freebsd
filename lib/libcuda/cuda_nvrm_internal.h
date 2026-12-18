@@ -92,6 +92,7 @@ CUresult cuda_nvrm_context_destroy(void *context);
 /* The device calls of the provider table (cuda_nvrm_device.c). */
 CUresult cuda_nvrm_provider_enumerate(unsigned *count);
 CUresult cuda_nvrm_provider_name(unsigned index, char *name, int len);
+CUresult cuda_nvrm_provider_pci(unsigned index, struct cuda_pci *id);
 CUresult cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid);
 CUresult cuda_nvrm_provider_memory(unsigned index, size_t *bytes);
 CUresult cuda_nvrm_provider_attribute(unsigned index,

@@ -19,6 +19,14 @@ libcuda
 .Ft CUresult
 .Fn cuDeviceGet "CUdevice *device" "int ordinal"
 .Ft CUresult
+.Fn cuDeviceGetPCIBusId "char *pciBusId" "int len" "CUdevice dev"
+.Ft CUresult
+.Fn cuDeviceGetByPCIBusId "CUdevice *device" "const char *pciBusId"
+.Ft CUresult
+.Fn cuDeviceCanAccessPeer "int *canAccessPeer" "CUdevice dev" "CUdevice peerDev"
+.Ft CUresult
+.Fn cuDeviceGetP2PAttribute "int *value" "CUdevice_P2PAttribute attrib" "CUdevice srcDevice" "CUdevice dstDevice"
+.Ft CUresult
 .Fn cuDeviceGetName "char *name" "int len" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetUuid "CUuuid *uuid" "CUdevice dev"
@@ -201,12 +209,36 @@ The C declarations are also enclosed in C++ linkage guards.
 All exported functions have the provisional symbol version
 .Dv CUDA_1.0 .
 .Pp
+.Fn cuDeviceGetPCIBusId
+prints a visible device's domain:bus:slot.function in lowercase hexadecimal.
+A buffer shorter than 13 bytes including the terminator returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuDeviceGetByPCIBusId
+accepts hexadecimal input in either case.
+The domain and function are optional and default to zero.
+An unmatched address returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+if any visible device reports its location or the visible list is empty.
+If no visible device can report its location, use ordinal enumeration after
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
+.Fn cuDeviceCanAccessPeer
+returns zero even for a device paired with itself.
+.Fn cuDeviceGetP2PAttribute
+requires distinct devices and returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+for a self pair.
+Neither provider supports direct peer mappings or peer atomics.
+All device pairs have equal performance rank zero.
+.Pp
 The calls that reach the real GPU are the ones of the nvrm provider: the
 device queries
 .Fn cuDeviceGetCount ,
 .Fn cuDeviceGet ,
 .Fn cuDeviceGetName ,
 .Fn cuDeviceGetUuid ,
+.Fn cuDeviceGetPCIBusId ,
+.Fn cuDeviceGetByPCIBusId ,
 .Fn cuDeviceTotalMem
 and
 .Fn cuDeviceGetAttribute ;

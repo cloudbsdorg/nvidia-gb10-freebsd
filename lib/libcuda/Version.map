@@ -8,6 +8,10 @@ CUDA_1.0 {
 	global:
 		cuInit;
 		cuDriverGetVersion;
+		cuDeviceGetPCIBusId;
+		cuDeviceGetByPCIBusId;
+		cuDeviceCanAccessPeer;
+		cuDeviceGetP2PAttribute;
 		cuDeviceGetCount;
 		cuDeviceGet;
 		cuDeviceGetName;

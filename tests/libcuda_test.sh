@@ -3484,6 +3484,21 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# Device discovery through the public shared library.
+for probe in device_bus_test peer_access_test; do
+	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
+	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
+	rc=$?
+	expect_rc "$probe builds" "$rc" 0
+	[ "$rc" -eq 0 ] || cat "$W/build-$probe.log"
+	run_case "$probe with two devices" env LD_LIBRARY_PATH="$O/lib" \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/$probe"
+done
+run_case "PCI lookup respects visibility" env LD_LIBRARY_PATH="$O/lib" \
+    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/device_bus_test" filtered
+
 # Virtual memory management: the contract of each call and every error path
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so

@@ -2023,3 +2023,12 @@ scratch in tmp/.
 - Sweep on the merged tree (ninja -k 0 ggml-cuda, 150 files, SDK built from the merged tree, cuBLAS stubs by hand): 147 stop at the device link, 3 stop in the front end (ggml-cuda.cu, allreduce.cu, quantize.cu); none builds. Streams and vmm cleared batch-copy.cu; the front-end errors now left in those three files include two-argument cudaStreamWaitEvent calls, because the declaration, as the streams branch wrote it (not changed by a merge resolution), has no default for flags; CUDA's C++ header has `flags = 0`. That is the next SDK blocker, with __nanosleep, cudaHostAllocPortable/Mapped, cudaMallocManaged, sharedMemPerBlockOptin, the graph node queries, cudaDeviceGetPCIBusId and atomicOr.
 - Device link: libdevice.10.bc is compiled by our clang without -fcuda-flush-denormals-to-zero, so the module carries "nvvm-reflect-ftz" = 0 with merge behaviour Override (4); nvcc maps -use_fast_math to -ffast-math -fcuda-flush-denormals-to-zero, so the translation unit carries 1 with the same behaviour, and the IR linker refuses two Override values that differ. NVIDIA's own libdevice carries no such flag. Fix needs a design (two bitcode files by ftz, or no flag in libdevice with its reflect calls resolved by the user module): not done here.
 - Lesson: libcuda_test.sh skips the scripted-kernel tests unless OGKM names the pinned NVIDIA headers; the merge suites ran with it set.
+
+## 2026-12-18 #2433 Driver API discovery
+
+The PCI and peer probes initially failed on undeclared calls. The visible
+device registry now resolves PCI locations in both directions. The existing
+lib/libnvrm/nvrm_rm_prop.c provides the slot separately from the product ID
+and reads the function from FreeBSD. Missing location data stays unavailable. Neither backend
+maps peer memory. The two-device fake tests exercise this capability and
+visibility filtering. Hardware PCI round trips remain pending.

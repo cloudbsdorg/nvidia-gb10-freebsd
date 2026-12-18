@@ -132,6 +132,14 @@ check_devices(void)
 	CHECK_EQ(cuDeviceGetCount(&count), CUDA_SUCCESS);
 	CHECK_EQ(count, 1);
 	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
+	/* Scripted card at slot zero, with a nonzero PCI function. */
+	CHECK_EQ(cuDeviceGetPCIBusId(name, sizeof(name), device), CUDA_SUCCESS);
+	CHECK_STR(name, "0000:0d:00.3");
+	CHECK_EQ(cuDeviceGetByPCIBusId(&device, "0000:0d:00.3"), CUDA_SUCCESS);
+	CHECK_EQ(device, 0);
+	CHECK_EQ(cuDeviceGetAttribute(&value, CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID,
+	    device), CUDA_SUCCESS);
+	CHECK_EQ(value, 0);
 	/* The name is the generation the resource manager reported. */
 	CHECK_EQ(cuDeviceGetName(name, sizeof(name), device), CUDA_SUCCESS);
 	CHECK_STR(name, "NVIDIA GB20x");
