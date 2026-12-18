@@ -2062,3 +2062,7 @@ The red memory probe lacked allocation range lookup, host alias translation and 
 ## 2026-12-18 #2433 Stream copies and fills
 
 The base headers lacked the three directed asynchronous copies and the byte and word fills. Record the fake and scripted evidence for the integrated CPU copies after stream waits. Device readback remains pending.
+
+## 2026-12-18 #2433 Kernel selection and dispatch
+
+The integrated kernel tests cover attribute reads and writes, occupancy bounds and extended launches absent from the base SDK. Occupancy and device launch checks remain pending on hardware.
