@@ -2046,3 +2046,7 @@ The red probe lacked push, pop and primary flag selection. Keep saved
 bindings under the registry lock and drop them across threads before a
 primary handle can be reused. The native scheduling policy is automatic.
 Exercise invalid modes, empty stacks, thread exit and allocation failure.
+
+## 2026-12-18 #2433 Event dependencies
+
+Record the integrated event creation, recording, destruction and stream wait calls. The base declarations were missing. Fake ordering tests and scripted semaphores pass. Cross-stream waits on hardware remain pending.
