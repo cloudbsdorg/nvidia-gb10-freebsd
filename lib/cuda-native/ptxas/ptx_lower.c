@@ -14,7 +14,7 @@
 
 #include "ptx_lower.h"
 
-enum operation { ABS, POPC, CLZ, BREV, COPYSIGN };
+enum operation { LANE, ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
@@ -28,6 +28,7 @@ struct instruction {
 	UNARY(name, op, type "32", WORD), \
 	UNARY(name, op, type "64", DOUBLE_WORD)
 static const struct instruction instructions[] = {
+	UNARY("mov", LANE, "u32", WORD),
 	UNARY("abs", ABS, "s16", HALF),
 	BOTH("abs", ABS, "s"),
 	BOTH("popc", POPC, "b"),
@@ -137,6 +138,32 @@ temporary(const char *reg)
 	return (!strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y"));
 }
 
+/* PTX ISA, special registers. Threads in a CTA are grouped into
+ * warps in x-major linear order, including the final partial warp. */
+#define PTX_WARP_SIZE 32
+static bool
+lane(FILE *out, const char *dst, const char *src)
+{
+	bool id = strcmp(src, "%laneid") == 0;
+	bool lt = strcmp(src, "%lanemask_lt") == 0;
+
+	if (!id && !lt && strcmp(src, "%lanemask_eq") != 0)
+		return (false);
+	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
+	    "mov.u32 %%__cn_x,%%tid.z; mov.u32 %%__cn_y,%%ntid.y;"
+	    "mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%tid.y; add.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%ntid.x; mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%tid.x; add.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "and.b32 %%__cn_x,%%__cn_x,%u;", PTX_WARP_SIZE - 1);
+	if (!id)
+		fputs("shl.b32 %__cn_x,1,%__cn_x;", out);
+	if (lt)
+		fputs("sub.u32 %__cn_x,%__cn_x,1;", out);
+	fprintf(out, "mov.b32 %s,%%__cn_x; }", dst);
+	return (true);
+}
+
 static const char *
 expand(FILE *out, const char *p, const char *end)
 {
@@ -158,6 +185,8 @@ expand(FILE *out, const char *p, const char *end)
 		/* Scoped temporaries shadow only operands of this expansion. */
 		if (p != NULL && (temporary(dst) || temporary(src) || temporary(mag)))
 			return (NULL);
+		if (p != NULL && ins->op == LANE)
+			return (lane(out, dst, src) ? p : NULL);
 		if (p != NULL)
 			emit(out, ins, dst, src, mag);
 		return (p);

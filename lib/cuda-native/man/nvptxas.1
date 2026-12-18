@@ -54,6 +54,8 @@ and floating-point
 .Li copysign .
 For these expansions, load immediate operands into registers first.
 Predicated instructions pass through to the helper unchanged.
+The mov.u32 forms of %laneid, %lanemask_eq and %lanemask_lt use the
+linear thread rank within the block.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.

@@ -55,7 +55,7 @@ def evaluate(body, **inputs):
             continue
         op, dest, *args = fields
         name, kind, *_ = op.split('.')
-        bits = int(kind[1:])
+        bits = WORD if kind == 'lo' else int(kind[1:])
         values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
         a = values[0] & mask(bits)
         if kind.startswith('s') and a >> (bits - 1):
@@ -64,6 +64,7 @@ def evaluate(body, **inputs):
         result = {
             'cvt': lambda: a, 'mov': lambda: a, 'and': lambda: a & b, 'or': lambda: a | b,
             'xor': lambda: a ^ b, 'not': lambda: ~a, 'add': lambda: a + b,
+            'mul': lambda: a * b,
             'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
         }[name]()
         regs[dest] = result & mask(bits)
@@ -98,6 +99,42 @@ class Integer(unittest.TestCase):
                     self.assertEqual(evaluate(f'copysign.f{width} %d,%s,%d;',
                                               d=dest, s=src),
                                      (src & sign) | (dest & (sign - 1)))
+
+    def compile_body(self, body):
+        kernel = f""".version 8.0
+.target sm_80
+.address_size 64
+.visible .entry probe(.param .u64 ptr) {{
+.reg .b64 %rd; .reg .b32 %d; .reg .b32 %a; .reg .b32 %b; .reg .b16 %h;
+ld.param.u64 %rd,[ptr]; ld.global.b32 %a,[%rd];
+ld.global.b32 %b,[%rd+4]; ld.global.b32 %d,[%rd+8];
+{lower(body)}
+st.global.b32 [%rd],%d; ret; }}"""
+        result = subprocess.run([os.environ['CUDA_NATIVE_PTX_COMPILER'],
+                                 '--sm', '120'], input=kernel.encode(),
+                                capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'entry probe ', result.stdout)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_lane(self):
+        for name in ('laneid', 'lanemask_lt', 'lanemask_eq'):
+            with self.subTest(name=name):
+                self.compile_body(f'mov.u32 %d,%{name};')
+
+    def test_lane(self):
+        warp_size = 32
+        for x, y, z in ((1, 1, 1), (7, 5, 3), (32, 2, 1), (19, 3, 2)):
+            for rank in range(x * y * z):
+                lane = rank % warp_size
+                inputs = {'tid.x': rank % x, 'tid.y': rank // x % y,
+                          'tid.z': rank // (x * y), 'ntid.x': x, 'ntid.y': y}
+                for name, want in [('laneid', lane), ('lanemask_eq', 1 << lane),
+                                   ('lanemask_lt', (1 << lane) - 1)]:
+                    self.assertEqual(evaluate(f'mov.u32 %d,%{name};', **inputs), want)
+        for body in ['mov.u64 %d,%laneid;', 'mov.u32 %d,%laneid2;',
+                     'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
+            self.assertEqual(lower(body), body)
 
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
