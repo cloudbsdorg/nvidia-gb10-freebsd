@@ -347,11 +347,10 @@ An unknown or empty profile is an invalid value.
 Fake names, UUIDs, memory sizes, and attributes are test data, not hardware
 measurements.
 .Pp
-The nvrm provider reports what the resource manager reports, and nothing
-else: a name it does not have is a generation with the board decorators the
-manager names, the UUID is the one the manager reports, the size of the
-video memory is the one the manager reports, and an attribute the manager
-does not report stays unavailable.
+The nvrm provider uses the resource manager's device name when available.
+Otherwise it uses the generation and any board decorators.
+The UUID comes from the resource manager.
+An attribute the manager does not report stays unavailable.
 Every such attribute returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 and leaves the destination unchanged.
@@ -630,8 +629,14 @@ fills a range of bytes and
 fills a range of 32-bit elements, the count of elements being the count of
 the call.
 .Fn cuMemGetInfo
-reports the size of the video memory of the device of the current context
-and what this library's own allocations hold of it.
+reports free and total bytes for the device of the current context.
+For dedicated video memory the native provider subtracts the context's
+allocations from the capacity reported by the resource manager.
+For an SoC with zero dedicated memory, both this call and
+.Fn cuDeviceTotalMem
+use the physical pages managed by FreeBSD as total capacity.
+Free bytes are a snapshot of system-wide free pages, excluding swap.
+Other clients can change this value at any time.
 .Pp
 Several threads may use one context and its memory, as long as no thread
 releases or destroys the context while another is using it.

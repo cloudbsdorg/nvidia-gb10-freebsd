@@ -2027,3 +2027,4 @@ scratch in tmp/.
 ## 2026-12-18 #2433 GB10 boot 4
 - dgx004 exposed BAR0 alone. The boot comparison now accepts that layout with RM SoC, zero VRAM and zero BAR1. The captured layout failed before and passes now alongside the discrete and negative cases.
 - S2 memory now counts distinct GPU ordinals in passing steps. The kit fixture expected two devices for two steps on GPU 0. Corrected that case and added an interleaved pair. Boot 4 replay now reports one GPU.
+- Native CUDA now uses the RM device name and, for SoCs with no local VRAM, FreeBSD managed and free pages. CUDA for Tegra section 3.3 describes the shared DRAM snapshot excluding swap. The unified fake exposed zero capacity and a generic name before the change. All 22 mixed-device checks now pass. Candidate libnvrm passed 901 checks, coverage inventory 21.

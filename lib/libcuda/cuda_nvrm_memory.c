@@ -268,28 +268,17 @@ nvrm_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
 	    cuda_nvrm_calls.client_errmsg(allocation->client)));
 }
 
-/* The memory of the device: what the RM reports and what this library's
- * own allocations hold of it. */
 static CUresult
 nvrm_info_bytes(void *context, size_t *free_bytes, size_t *total_bytes)
 {
 	nvrm_context *model = context;
 	const nvrm_device_info *info;
-	uint64_t total, used;
 
 	if (model == NULL || free_bytes == NULL || total_bytes == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	info = cuda_nvrm_calls.device_info_get(model->device);
-	if (info == NULL || !NVRM_HAVE(info->vram_size)) {
-		cuda_reason_set("the resource manager did not report the size "
-		    "of the video memory of this device");
-		return (CUDA_ERROR_NOT_SUPPORTED);
-	}
-	total = info->vram_size.value;
-	used = model->in_use;
-	*total_bytes = (size_t)total;
-	*free_bytes = used < total ? (size_t)(total - used) : 0;
-	return (CUDA_SUCCESS);
+	return (cuda_nvrm_memory_bytes(info, model->in_use, free_bytes,
+	    total_bytes));
 }
 
 const cuda_mem_ops cuda_nvrm_mem_ops = {

@@ -132,7 +132,7 @@ check_devices(void)
 	CHECK_EQ(cuDeviceGetCount(&count), CUDA_SUCCESS);
 	CHECK_EQ(count, 1);
 	CHECK_EQ(cuDeviceGet(&device, 0), CUDA_SUCCESS);
-	/* The name is the generation the resource manager reported. */
+	/* Use the generation when the RM cannot report a device name. */
 	CHECK_EQ(cuDeviceGetName(name, sizeof(name), device), CUDA_SUCCESS);
 	CHECK_STR(name, "NVIDIA GB20x");
 	/* The video memory is the one the resource manager reported. */
@@ -371,6 +371,7 @@ main(void)
 	cudaNvrmBindApi(&api);
 	cudaNvrmBindSemApi(&sem_api);
 	reset_all();
+	K.fail_name = 1;
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
 	check_devices();
 	check_memory();
