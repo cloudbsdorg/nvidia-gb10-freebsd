@@ -18,6 +18,7 @@ SRCS+=		cublas_vector_reduce.c
 SRCS+=		cublas_vector_update.c
 # The scaled norm only takes square roots of nonnegative values.
 CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
+SRCS+=		cublas_trsm.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -78,6 +79,16 @@ cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS}
 cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
+OBJS+=		cublas_trsm_device.o
+TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
+TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
+		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h
+cublas_trsm_device.o: ${TRSM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${TRSM_DEVICE} -o ${.TARGET}
+cublas_trsm_device.pico: ${TRSM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${TRSM_DEVICE} -o ${.TARGET}
 .endif
 
 # The absolute reduction kernel shares its arithmetic with the host backend.
@@ -112,5 +123,7 @@ cublas_gemv.o cublas_gemv.pico: cublas_api_args.h
 
 cublas_vector_reduce.o cublas_vector_reduce.pico \
 cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
+
+cublas_trsm.o cublas_trsm.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>

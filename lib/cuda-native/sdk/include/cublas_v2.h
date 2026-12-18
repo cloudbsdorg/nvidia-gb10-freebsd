@@ -146,6 +146,9 @@ typedef struct __half __half;
 #define cublasDnrm2 cublasDnrm2_v2
 #define cublasSscal cublasSscal_v2
 #define cublasDscal cublasDscal_v2
+#define cublasStrsm cublasStrsm_v2
+#define cublasDtrsm cublasDtrsm_v2
+#define cublasCtrsm cublasCtrsm_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -298,6 +301,19 @@ cublasStatus_t cublasNrm2Ex(cublasHandle_t handle, int n, const void *x,
 cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
     cudaDataType_t alphaType, void *x, cudaDataType_t xType, int incx,
     cudaDataType_t executionType);
+
+cublasStatus_t cublasStrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const float *alpha, const float *A, int lda, float *B, int ldb);
+cublasStatus_t cublasDtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const double *alpha, const double *A, int lda,
+    double *B, int ldb);
+
+cublasStatus_t cublasCtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
+    cuComplex *B, int ldb);
 
 #ifdef __cplusplus
 }

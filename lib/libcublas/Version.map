@@ -62,6 +62,9 @@ libcublas.so.13 {
 		cublasDotEx;
 		cublasNrm2Ex;
 		cublasScalEx;
+		cublasStrsm_v2;
+		cublasDtrsm_v2;
+		cublasCtrsm_v2;
 	local:
 		*;
 };

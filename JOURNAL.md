@@ -2107,3 +2107,8 @@ scratch in tmp/.
 
 - Add AxpyEx, DotEx, Nrm2Ex and ScalEx with typed arithmetic and result dispatch for supported half, bfloat16, FP32, FP64 and complex inputs.
 - Guarded missing-export reds, host arithmetic and invalid datatype tuples, and fake launches for the supported tuples and pointer modes.
+
+## 2026-12-18 #2433 Add native typed triangular solves
+
+- Add FP32, FP64 and complex FP32 triangular solves with both sides, transpose and conjugation, and unit and non-unit diagonals. Zero host alpha skips coefficient matrix extent checks because the coefficient matrix is unused.
+- Guarded missing-export and zero-alpha reds, host substitution and diagonal modes, invalid address checks, and fake stream-ordered scalar launches and FP64 zero-alpha checks.
