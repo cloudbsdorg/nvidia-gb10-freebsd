@@ -2050,3 +2050,7 @@ Exercise invalid modes, empty stacks, thread exit and allocation failure.
 ## 2026-12-18 #2433 Event dependencies
 
 Record the integrated event creation, recording, destruction and stream wait calls. The base declarations were missing. Fake ordering tests and scripted semaphores pass. Cross-stream waits on hardware remain pending.
+
+## 2026-12-18 #2433 Host registration and pointer queries
+
+The base SDK lacked both attribute queries and host registration. The fake tests cover interior addresses, bulk results, duplicate registration and invalid flags. Device mapping of registered memory remains unsupported.
