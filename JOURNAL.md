@@ -2054,3 +2054,7 @@ Record the integrated event creation, recording, destruction and stream wait cal
 ## 2026-12-18 #2433 Host registration and pointer queries
 
 The base SDK lacked both attribute queries and host registration. The fake tests cover interior addresses, bulk results, duplicate registration and invalid flags. Device mapping of registered memory remains unsupported.
+
+## 2026-12-18 #2433 Allocation bounds and halfword fills
+
+The red memory probe lacked allocation range lookup, host alias translation and halfword fills. Hold allocations while reading their bounds, validate alignment and size before filling, and release the stream on provider failures.

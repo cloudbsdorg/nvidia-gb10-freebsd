@@ -3569,6 +3569,18 @@ vmm_mutant offset-ignored cuda_mem_copy.c \
     's/offset += allocation->object_offset;//'
 vmm_mutant unmap-keeps-memory cuda_vmm.c \
     's/cuda_vmm_physical_unref(mapping->physical);//'
+# Public allocation ranges, host aliases and stream-ordered halfword fills.
+cc $CFLAGS -I"$SDK" -I"$T" -I"$L" "$T/memory_ranges_test.c" -L"$O/lib" -lcuda \
+    -o "$W/bin/memory_ranges_test" >"$W/build-memory_ranges_test.log" 2>&1
+rc=$?
+expect_rc "memory_ranges_test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "device allocation ranges, host aliases and halfword fills" \
+	    env LD_LIBRARY_PATH="$O/lib" CUDA_NATIVE_BACKEND=fake \
+	    "$W/bin/memory_ranges_test"
+else
+	sed -n '1,40p' "$W/build-memory_ranges_test.log"
+fi
 # Pointers, registered host memory and the copies and fills on a stream: the
 # contract of each call and every error path of it on the fake backend.  The
 # library sources are compiled into the program, so it holds and releases the

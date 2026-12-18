@@ -15,6 +15,9 @@
 
 #include "cuda_internal.h"
 
+/* Fill on an already ordered stream, with cancellation disabled. */
+CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
+
 /* The memory backend of the device of a context, or null. */
 static inline const cuda_mem_ops *
 cuda_mem_backend(const struct CUctx_st *context)

@@ -71,13 +71,11 @@ cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags)
 
 	if (pp == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* The memory handed out is ordinary system memory: it is neither
-	 * write-combining nor cache-mapped, and it is not registered with
-	 * the device. */
+	/* Both providers give a host allocation a device address. The
+	 * caller cannot select additional allocation attributes. */
 	if (flags != 0) {
-		cuda_reason_set("the host memory is ordinary system memory: no "
-		    "portable, device-mapped, write-combining or cache-mapped "
-		    "host memory is implemented");
+		cuda_reason_set("host allocation flags are unsupported: use "
+		    "zero and query the address with cuMemHostGetDevicePointer");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
 	context = cuda_current_context();
@@ -182,6 +180,63 @@ cuMemHostUnregister(void *p)
 	if (entry != NULL)
 		cuda_registry_free_allocation(entry);
 	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
+cuMemGetAddressRange(CUdeviceptr *pbase, size_t *psize, CUdeviceptr dptr)
+{
+	struct CUctx_st *context;
+	cuda_allocation *allocation;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	allocation = cuda_registry_acquire_at(dptr, context, &result);
+	if (allocation == NULL)
+		return (result);
+	if (allocation->host || allocation->module_owned ||
+	    allocation->vmm != NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else {
+		if (pbase != NULL)
+			*pbase = allocation->device_ptr;
+		if (psize != NULL)
+			*psize = allocation->bytes;
+	}
+	cuda_registry_release(allocation);
+	return (result);
+}
+
+CUresult
+cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
+{
+	struct CUctx_st *context;
+	cuda_allocation *allocation;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if (pdptr == NULL || p == NULL || Flags != 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	/* Hold the byte being translated until both bases have been read. */
+	allocation = cuda_registry_acquire_host(p, 1);
+	if (allocation == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (allocation->context != context)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else if (allocation->registered)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else
+		*pdptr = allocation->device_ptr +
+		    ((uintptr_t)p - (uintptr_t)allocation->host_address);
+	cuda_registry_release(allocation);
 	return (result);
 }
 

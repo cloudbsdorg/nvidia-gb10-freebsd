@@ -174,6 +174,22 @@ cuMemsetD8Async(CUdeviceptr dstDevice, unsigned char uc, size_t N,
 }
 
 CUresult
+cuMemsetD16Async(CUdeviceptr dstDevice, unsigned short us, size_t N,
+    CUstream hStream)
+{
+	struct CUstream_st *held = NULL;
+	int old = cuda_mem_cancel_off();
+	CUresult result = async_begin(hStream, &held);
+
+	if (result == CUDA_SUCCESS) {
+		result = cuda_mem_fill16(dstDevice, us, N);
+		cuda_stream_release(held);
+	}
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+CUresult
 cuMemsetD32Async(CUdeviceptr dstDevice, unsigned int ui, size_t N,
     CUstream hStream)
 {

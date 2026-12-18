@@ -77,6 +77,10 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD32 "CUdeviceptr dstDevice" "unsigned int ui" "size_t N"
 .Ft CUresult
+.Fn cuMemGetAddressRange "CUdeviceptr *pbase" "size_t *psize" "CUdeviceptr dptr"
+.Ft CUresult
+.Fn cuMemHostGetDevicePointer "CUdeviceptr *pdptr" "void *p" "unsigned int Flags"
+.Ft CUresult
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
 .Ft CUresult
 .Fn cuModuleLoadData "CUmodule *module" "const void *image"
@@ -150,6 +154,8 @@ libcuda
 .Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD16Async "CUdeviceptr dstDevice" "unsigned short us" "size_t N" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
 .Ft CUresult
@@ -271,7 +277,10 @@ the fills
 .Fn cuMemsetD8
 and
 .Fn cuMemsetD32 ;
-the memory query
+the memory queries
+.Fn cuMemGetAddressRange ,
+.Fn cuMemHostGetDevicePointer
+and
 .Fn cuMemGetInfo ;
 and the modules and kernel launches
 .Fn cuModuleLoadData ,
@@ -313,7 +322,8 @@ and the pointer, registered memory and stream copy calls
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async ;
 and the kernel calls
@@ -660,12 +670,25 @@ and
 .Fn cuMemHostAlloc
 allocate system memory the caller writes to with ordinary stores.
 .Fn cuMemHostAlloc
-implements no flag: portable, device-mapped, write-combining and
-cache-mapped host memory are not implemented, and a flag returns
+accepts only zero flags.
+Requesting any allocation flag returns
 .Dv CUDA_ERROR_NOT_SUPPORTED .
 The device pointer of an allocation is the address the GPU knows the memory
 by: for the nvrm provider it is a range of the address space of the RM
 client of the context.
+.Fn cuMemHostGetDevicePointer
+returns the corresponding device address of a byte in a host allocation
+of this context.
+Flags must be zero.
+A registered range has no device mapping and returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuMemGetAddressRange
+accepts any byte of a live
+.Fn cuMemAlloc
+allocation of this context and reports the base address and size in bytes.
+Either output may be null.
+A host allocation, module global or virtual memory mapping returns
+.Dv CUDA_ERROR_INVALID_VALUE .
 .Fn cuMemFree
 and
 .Fn cuMemFreeHost
@@ -1050,12 +1073,17 @@ refuses registered memory.
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async
 wait for the work queued on the stream, as a launch does, and then make the
-copy or the fill of the call without a stream: nothing is pending when they
-return.
+copy or fill before returning.
+.Fn cuMemsetD16Async
+fills a count of 16-bit elements.
+A misaligned destination or a fill extending past the allocation returns
+.Dv CUDA_ERROR_INVALID_VALUE
+without writing any bytes.
 A stream that was destroyed is
 .Dv CUDA_ERROR_INVALID_HANDLE
 and one of another context is

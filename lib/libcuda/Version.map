@@ -34,6 +34,8 @@ CUDA_1.0 {
 		cuMemAllocHost;
 		cuMemHostAlloc;
 		cuMemFreeHost;
+		cuMemGetAddressRange;
+		cuMemHostGetDevicePointer;
 		cuMemcpyHtoD;
 		cuMemcpyDtoH;
 		cuMemcpyDtoD;
@@ -76,6 +78,7 @@ CUDA_1.0 {
 		cuMemcpyDtoDAsync;
 		cuMemcpyAsync;
 		cuMemsetD8Async;
+		cuMemsetD16Async;
 		cuMemsetD32Async;
 		cuFuncGetAttribute;
 		cuFuncSetAttribute;
