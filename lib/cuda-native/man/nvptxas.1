@@ -44,6 +44,62 @@ and the PTX text itself; see
 The device code is therefore compiled when the program is built, and the PTX
 stays in the cubin so that the loader can compile it again for another chip
 or for a newer compiler.
+Before invoking the helper, the assembler expands unpredicated register
+forms of signed integer
+.Li abs ,
+.Li popc ,
+.Li clz ,
+.Li brev
+and floating-point
+.Li copysign .
+For these expansions, load immediate operands into registers first.
+Predicated instructions pass through to the helper unchanged.
+The mov.u32 forms of %laneid, %lanemask_eq and %lanemask_lt use the
+linear thread rank within the block.
+The register forms of neg and abs support f16, bf16 and their packed
+pairs without the flush-to-zero modifier.
+The same types support unmodified min and max.
+They select the numeric operand when only one input is NaN and order
+negative zero below positive zero.
+The cvt.rn.f16x2.f32 and cvt.rn.bf16x2.f32 register forms round each
+source to nearest even and place the first source in the high half.
+The cvt.rn.satfinite.e2m1x2.f32 register form packs two FP4 values
+into a b8 destination, with the first input in the high nibble.
+The cvt.rp.satfinite.ue8m0x2.f32 and cvt.rz.satfinite.ue8m0x2.f32
+forms pack two unsigned exponent scales into a b16 register.
+Use cvt.rn.bf16x2.ue8m0x2 to expand the scales to a bfloat pair.
+The cvt.rn.satfinite.e4m3x2.f32 and cvt.rn.satfinite.e5m2x2.f32
+register forms round to nearest even, clamp overflow to the largest
+finite magnitude and place the first source in the high byte.
+The reverse cvt.rn.f16x2 forms expand both bytes to packed half precision.
+The add, sub and mul register forms for f16, f16x2, bf16 and bf16x2
+round each lane independently to nearest even with default or explicit
+.Li .rn
+rounding.
+The add.f32.f16, add.f32.bf16, sub.f32.f16 and sub.f32.bf16 register
+forms widen the first source exactly before binary32 arithmetic with
+rounding to nearest even.
+The fma.f32.f16 and fma.f32.bf16 register forms widen both factors
+before a fused binary32 multiply-add with default or explicit .rn rounding.
+The cvt.rna.tf32.f32 register form rounds ties away from zero.
+The movmatrix.sync.aligned.m8n8.trans.b16 register form transposes
+a full warp of packed elements using two indexed shuffles.
+The stmatrix.sync.aligned.m8n8 shared b16 forms store one, two or four
+matrices with optional transpose and a simple 32-bit shared address
+register.
+Each group of eight address lanes supplies the row bases for one matrix.
+All lanes must participate in both matrix operations.
+Funnel shifts accept register operands in both wrap and clamp modes.
+Global vector loads and stores accept v2 and v4 with b32, b64 or f32
+elements and a simple address register.
+Load destinations must be distinct and separate from the address.
+Prefetch and cache priority hints with simple register addresses emit no
+code.
+Both grid dependency operations rely on synchronous launches.
+Byte permutation accepts a register selector and all six specialized modes.
+An unpredicated exit in a kernel lowers to ret.
+An exit in a device function passes through unchanged.
+The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
 A PTX with no

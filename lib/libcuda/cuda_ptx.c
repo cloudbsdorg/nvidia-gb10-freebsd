@@ -78,6 +78,8 @@ cuda_ptx_free(cuda_ptx_info *info)
 	for (i = 0; i < info->nentries; i++)
 		free(info->entries[i].params);
 	free(info->entries);
+	for (i = 0; i < info->nglobals; i++)
+		free(info->globals[i].initial);
 	free(info->globals);
 	info->entries = NULL;
 	info->globals = NULL;

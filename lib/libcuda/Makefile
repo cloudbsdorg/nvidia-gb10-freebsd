@@ -14,7 +14,7 @@ SRCS=		cuda_core.c cuda_device.c cuda_registry.c cuda_registry_provider.c \
 		cuda_mem_copy.c cuda_mem_pitched.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_ptx_lex.c \
 		cuda_ptx_decl.c cuda_ptx_entry.c cuda_ptx_module.c \
-		cuda_compiler.c cuda_compiler_process.c \
+		cuda_compiler.c cuda_compiler_process.c ptx_lower.c ptx_lower_source.c ptx_lower_bytes.c ptx_lower_half.c ptx_lower_convert.c ptx_lower_warp.c \
 		cuda_module.c cuda_module_image.c cuda_module_cubin.c \
 		cuda_module_build.c cuda_module_params.c cuda_module_launch.c \
 		cuda_sync.c cuda_stream.c cuda_event.c cuda_fake_sync.c \
@@ -26,7 +26,7 @@ SRCS=		cuda_core.c cuda_device.c cuda_registry.c cuda_registry_provider.c \
 # The reader of the cuda-native cubin is the one of the SDK tools.
 CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
 .PATH.c: ${.CURDIR}/test/fixtures
-.PATH:		${CNFATBIN}
+.PATH:		${CNFATBIN} ${.CURDIR}/../cuda-native/ptxas
 CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 INCSDIR=	${INCLUDEDIR}
 INCS=		${.CURDIR}/../cuda-native/sdk/include/cuda.h

@@ -2296,3 +2296,134 @@ bounded private fixtures.
 
 - Add FP32, FP64 and complex FP32 batched solves from packed LU factors. Use the specified transpose mode and the corresponding pivot order.
 - Guarded missing-export reds, host packed-LU solves for each transpose mode, inverse pivots and invalid inputs, and an accepted and refused fake launch per precision.
+## 2026-12-18 #2433 PTX module initializers
+
+The fake provider rejected initialized tables at module load. Parse literal
+scalar and array definitions, upload the explicit prefix and clear the
+remaining bytes even when the allocation contains poison. The launch test
+went from 11 failures to 685 passing checks. Readback on GB206/GB10 is
+pending. Symbol addresses still need relocations.
+
+## 2026-12-18 #2433 PTX scalar operations
+
+The native helper refused all eleven register forms of signed abs, popc,
+clz, brev and copysign. Expand them at the shared compiler boundary for
+nvptxas and libcuda, keeping the original PTX for the cubin. The CPU oracle
+checks sign bits, integer boundaries, random words and malformed input.
+The sm_120 helper accepted all eleven generated kernels. Device execution
+and comparison with the CPU oracle are pending.
+
+## 2026-12-18 #2433 Read lane ID and lane masks from thread coordinates
+
+Compute lane ID in x-major CTA order and derive equality and lower-lane masks. Test partial warps and multidimensional blocks.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Expand scalar and packed half sign operations
+
+Use the sign bit of each half or bfloat lane for abs and neg. Check signed zeros and payload bits.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Lower register funnel shifts in both directions
+
+Use a double word for both source halves and a masked selection for clamp. Test zero, wrap, clamp, extreme shifts and aliased counts.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Scalarize simple global vector loads and stores
+
+Expand two and four component global accesses in element order. Reject ambiguous destination aliases and malformed vectors.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Handle PTX cache hints and serial grid dependencies
+
+Recognize optional cache advice with register addresses and grid dependencies on synchronous launches. Test malformed operands and sizes.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Lower byte permutation and specialized selectors
+
+Select bytes from a register pair, replicating signs for generic selectors. Check all six specialized modes and aliased selectors.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Terminate kernel threads at unpredicated exit
+
+Track entry scope across nested braces and preserve exit in device functions. Test both scopes.
+Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Correct PTX coverage references after the source split
+
+The byte permutation emitter lives in ptx_lower_bytes.c and the kernel
+exit rewrite lives in ptx_lower_source.c. Point each row at its definition.
+The device checks and coverage counts stay the same.
+
+## 2026-12-18 #2433 Half and bfloat extrema
+
+The native helper rejected min and max. Convert each lane to an ordered
+integer key and select the original bits, with explicit handling of NaNs.
+The CPU oracle and sm_120 compile probes cover scalar and packed forms.
+Device output verification on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Packed half and TF32 conversion
+
+The helper rejected three-operand conversions and emitted the same code
+for TF32 as for a move. Round the binary32 fields with integer operations.
+Check half results against binary16 packing, bfloat ties against a quotient
+and remainder oracle, and TF32 against signed boundary cases. Compare the
+compiled TF32 probe with a move. Device verification remains pending.
+
+## 2026-12-18 #2433 Warp matrix transpose
+
+The native compiler rejected movmatrix. Two indexed shuffles collect
+the two source rows for each destination lane before writing the result.
+The transpose test checks every lane against an 8 by 8 matrix, including
+an aliased destination. Both variants compile for sm_120. GB206 and GB10
+still need a full-warp execution check.
+
+## 2026-12-18 #2433 Warp matrix stores
+
+The native compiler rejected stmatrix. Each group of four lanes now
+shuffles its row address from the corresponding group of eight address
+lanes, then writes one packed word per lane. Transposed stores reuse
+the movmatrix lowering. The CPU reference checks every store for six
+layouts with scattered row bases. All six compile for sm_120 after
+widening the shared offset for the helper. Device validation is pending.
+
+## 2026-12-18 #2433 Packed FP8 conversions
+
+The helper rejected both three-operand FP8 conversions. The integer
+lowering now shares nearest-even rounding with binary16, clamps each
+FP8 lane to its finite range and expands the bytes into packed halves.
+The CPU oracle checks every finite midpoint and every byte encoding.
+Both round trips compile for sm_120. Device comparison is pending.
+
+## 2026-12-18 #2433 Mixed-precision add and subtract
+
+All four default-rounding register forms failed the native compiler's
+operand width check. Widen the first source exactly, sharing subnormal
+normalization with E4M3. The second source stays binary32. The CPU oracle
+and sm_120 compilation passed for both input formats and operations.
+PTX ISA 9.7.5 specifies sm_100 as the minimum. Device comparison is pending.
+
+## 2026-12-18 #2433 Mixed-precision fused multiply-add
+
+The native compiler rejected both mixed forms without explicit rounding.
+Widen both factors in separate scopes and issue one fma.rn.f32 as specified
+by PTX ISA 9.7.5.3. A bfloat product halfway to the smallest binary32
+subnormal distinguishes fusion from early rounding. CPU cases and sm_120
+compilation passed. GB206 and GB10 execution remains pending.
+
+## 2026-12-18 #2433 Half and bfloat arithmetic
+
+The sm_120 compiler rejected every tested group of half and bfloat add,
+subtract and multiply, including mul.rn.f16x2. Widen each lane, compute
+in binary32 and round to nearest even before packing. Preserve aliased
+inputs until both lanes are complete. The instruction table now has its
+own header in the assembler, SDK and driver test builds. All 24 native
+compilation probes passed. GB206 and GB10 comparisons remain pending.
+
+## 2026-12-18 #2433 FP4 data and exponent scales
+
+The native helper rejected the paired conversions. Lower E2M1 packing
+with one nearest-even rounding and positive saturation for NaN. Handle
+UE8M0 separately because code zero represents the BF16 subnormal 2^-127.
+Exercise each FP4 midpoint and its neighbors, all scale codes and both
+rounding directions. Compile with a b8 FP4 destination on sm_120 and sm_121.
+Device comparison remains pending on GB206 and GB10.

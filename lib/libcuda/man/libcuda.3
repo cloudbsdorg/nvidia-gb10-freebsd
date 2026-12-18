@@ -807,13 +807,20 @@ The library scans the PTX for the kernels, the layout of the parameters of
 each kernel and the globals of the module.
 The parameters are laid out as the PTX ISA says: each at the next offset
 that is a multiple of its alignment.
-The globals are device memory of the context, zeroed at load and owned by the
+The globals are device memory of the context, initialized at load and owned by the
 module: freeing one with
 .Fn cuMemFree
 fails;
 .Fn cuModuleGetGlobal
 returns the address and the size.
-A global with an initializer is not supported yet.
+The module loader accepts integer and floating-point literals for scalar
+and one-dimensional array definitions in
+.Li .global
+and
+.Li .const .
+It infers an omitted array extent from the list of initial values.
+Any remaining elements start at zero.
+Symbolic addresses and constant expressions are unsupported.
 .Pp
 A provider that runs compiled code gets the code from a helper program, the
 PTX compiler of the Mesa fork (PTX to NIR to NAK).

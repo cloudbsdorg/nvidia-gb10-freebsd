@@ -1,0 +1,34 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef CUDA_NATIVE_PTX_LOWER_H
+#define CUDA_NATIVE_PTX_LOWER_H
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+const char *ptx_expand(FILE *, const char *, const char *);
+bool ptx_lane(FILE *, const char *, const char *);
+void ptx_transpose(FILE *, const char *, const char *);
+void ptx_store_fragment(FILE *, unsigned, bool, const char *, const char *);
+bool ptx_mixed_fma(FILE *, const char *, size_t, const char *, const char *,
+    const char *, const char *);
+void ptx_half_arithmetic(FILE *, const char *, bool, bool, const char *,
+    const char *, const char *);
+void ptx_mixed(FILE *, bool, bool, const char *, const char *, const char *);
+void ptx_block_pair(FILE *, unsigned, bool, const char *, const char *,
+    const char *);
+void ptx_fp8(FILE *, bool, bool, const char *, const char *, const char *);
+void ptx_pack(FILE *, bool, const char *, const char *, const char *);
+void ptx_tf32(FILE *, const char *, const char *);
+void ptx_extreme(FILE *, bool, bool, bool, const char *, const char *,
+    const char *);
+bool ptx_permute(FILE *, const char *, size_t, const char *, const char *,
+    const char *, const char *);
+
+/* Return owned compiler input, or NULL on allocation failure. */
+char *ptx_lower(const char *, size_t, size_t *);
+
+#endif

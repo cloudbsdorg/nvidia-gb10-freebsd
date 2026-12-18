@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "ptxas.h"
+#include "ptx_lower.h"
 
 extern char **environ;
 
@@ -450,6 +451,8 @@ ptxas_helper_run(const struct ptxas_input *input, unsigned sm,
 {
 	char sm_text[NUMBER_TEXT_MAX], opt_text[NUMBER_TEXT_MAX];
 	char reg_text[NUMBER_TEXT_MAX];
+	char *lowered;
+	size_t length;
 	char *argv[ARGV_MAX];
 	int n = 0;
 
@@ -470,5 +473,13 @@ ptxas_helper_run(const struct ptxas_input *input, unsigned sm,
 		argv[n++] = reg_text;
 	}
 	argv[n] = NULL;
-	run_helper(argv, input->text, input->size, PTXAS_ANSWER_MAX, result);
+	lowered = ptx_lower(input->text, input->size, &length);
+	if (lowered == NULL) {
+		result->status = PTXAS_HELPER_FAILED;
+		snprintf(result->complaint, sizeof(result->complaint),
+		    "out of memory preparing PTX, try a smaller module");
+		return;
+	}
+	run_helper(argv, lowered, length, PTXAS_ANSWER_MAX, result);
+	free(lowered);
 }
