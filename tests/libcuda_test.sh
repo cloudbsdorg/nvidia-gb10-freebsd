@@ -3498,8 +3498,8 @@ else
 	cat "$W/build-context-stack.log"
 fi
 
-# Device discovery through the public shared library.
-for probe in device_bus_test peer_access_test; do
+# Public queries through the shared library.
+for probe in module_info_test device_bus_test peer_access_test; do
 	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
 	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
 	rc=$?

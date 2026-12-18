@@ -45,6 +45,8 @@ CUDA_1.0 {
 		cuModuleLoadData;
 		cuModuleLoadDataEx;
 		cuModuleUnload;
+		cuModuleGetFunctionCount;
+		cuFuncGetModule;
 		cuModuleGetFunction;
 		cuModuleGetGlobal;
 		cuLaunchKernel;

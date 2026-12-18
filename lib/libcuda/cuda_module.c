@@ -274,6 +274,43 @@ cuModuleUnload(CUmodule hmod)
 }
 
 CUresult
+cuModuleGetFunctionCount(unsigned int *count, CUmodule mod)
+{
+	struct CUmod_st *m;
+	CUresult result;
+
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_module_enter(mod, &m);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	*count = m->info.nentries;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuFuncGetModule(CUmodule *module, CUfunction function)
+{
+	struct CUfunc_st *func;
+	CUresult result;
+
+	if (module == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(function);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_HANDLE;
+	else
+		*module = func->module;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
 cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod, const char *name)
 {
 	struct CUmod_st *m;

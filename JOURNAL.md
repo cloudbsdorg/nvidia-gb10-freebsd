@@ -2066,3 +2066,7 @@ The base headers lacked the three directed asynchronous copies and the byte and 
 ## 2026-12-18 #2433 Kernel selection and dispatch
 
 The integrated kernel tests cover attribute reads and writes, occupancy bounds and extended launches absent from the base SDK. Occupancy and device launch checks remain pending on hardware.
+
+## 2026-12-18 #2433 Loaded module metadata
+
+Count the parsed entries while holding the module lock and resolve a function through the live module list. The module metadata probe checks both calls before initialization, after unload and with invalid handles.

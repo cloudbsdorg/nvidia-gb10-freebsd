@@ -89,6 +89,10 @@ libcuda
 .Ft CUresult
 .Fn cuModuleUnload "CUmodule hmod"
 .Ft CUresult
+.Fn cuModuleGetFunctionCount "unsigned int *count" "CUmodule mod"
+.Ft CUresult
+.Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
+.Ft CUresult
 .Fn cuModuleGetFunction "CUfunction *hfunc" "CUmodule hmod" "const char *name"
 .Ft CUresult
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
@@ -244,6 +248,12 @@ requires distinct devices and returns
 for a self pair.
 Neither provider supports direct peer mappings or peer atomics.
 All device pairs have equal performance rank zero.
+.Pp
+.Fn cuModuleGetFunctionCount
+counts the kernel entries in a loaded module.
+.Fn cuFuncGetModule
+returns the module that owns a kernel handle.
+Unloading the module invalidates both queries.
 .Pp
 The calls that reach the real GPU are the ones of the nvrm provider: the
 device queries
