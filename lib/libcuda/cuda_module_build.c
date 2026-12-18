@@ -76,18 +76,25 @@ module_compile(struct CUmod_st *m, const cuda_module_source *source,
 	return (CUDA_SUCCESS);
 }
 
-/* A global starts as zeros: fresh device memory is not zero. */
+/* Upload explicit values, then clear any remaining device storage. */
+#define GLOBAL_ZERO_CHUNK 4096
 static CUresult
-global_zero(const struct CUctx_st *context, const cuda_allocation *a)
+global_init(const struct CUctx_st *context, const cuda_allocation *a,
+    const cuda_ptx_global *g)
 {
-	static const unsigned char zeros[4096];
+	static const unsigned char zeros[GLOBAL_ZERO_CHUNK];
 	const cuda_mem_ops *mem = context->device->provider->mem;
 	size_t done, n;
 	CUresult result;
 
 	if (mem == NULL)
 		return (CUDA_SUCCESS);
-	for (done = 0; done < a->bytes; done += n) {
+	if (g->initial_bytes != 0) {
+		result = mem->write(a->object, 0, g->initial, g->initial_bytes);
+		if (result != CUDA_SUCCESS)
+			return (result);
+	}
+	for (done = g->initial_bytes; done < a->bytes; done += n) {
 		n = a->bytes - done < sizeof(zeros) ? a->bytes - done :
 		    sizeof(zeros);
 		result = mem->write(a->object, done, zeros, n);
@@ -128,7 +135,7 @@ module_tables(struct CUmod_st *m)
 			return (result);
 		m->globals[i] = a->device_ptr;
 		a->module_owned = 1;
-		result = global_zero(m->context, a);
+		result = global_init(m->context, a, &m->info.globals[i]);
 		if (result != CUDA_SUCCESS)
 			return (result);
 	}

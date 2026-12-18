@@ -38,13 +38,9 @@ scan_global(cuda_ptx_scan_state *sc, int is_extern)
 
 	if (cuda_ptx_read_decl(sc, &d, &endt) != 0)
 		return (-1);
-	if (is_extern || d.extern_ || d.unsized)
+	if (is_extern || d.extern_ || (d.unsized && !d.initialized))
 		return (skip_to_end(sc, &endt));
-	if (d.initialized)
-		return (cuda_ptx_fail(sc, endt.line, "the global %s has an "
-		    "initializer: initialized globals are not supported yet",
-		    d.name));
-	if (endt.punct != ';')
+	if (!d.initialized && endt.punct != ';')
 		return (cuda_ptx_fail(sc, endt.line, "';' is expected after the "
 		    "global %s", d.name));
 	for (i = 0; i < sc->info->nglobals; i++)
@@ -61,6 +57,8 @@ scan_global(cuda_ptx_scan_state *sc, int is_extern)
 	memset(g, 0, sizeof(*g));
 	memcpy(g->name, d.name, sizeof(d.name));
 	g->size = (size_t)d.elem * d.count;
+	if (d.initialized)
+		return (cuda_ptx_initializer(sc, &d, g));
 	return (0);
 }
 
@@ -217,6 +215,8 @@ dir_shared(cuda_ptx_scan_state *sc, cuda_ptx_module_state *st)
 	(void)st;
 	if (cuda_ptx_read_decl(sc, &d, &endt) != 0)
 		return (-1);
+	if (d.initialized)
+		return (cuda_ptx_fail(sc, endt.line, "shared initializer"));
 	if (d.unsized || d.extern_)
 		return (0);
 	if (!cuda_ptx_shared_add(&sc->module_shared, &d))

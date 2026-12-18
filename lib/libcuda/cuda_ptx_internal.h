@@ -11,6 +11,7 @@
 #ifndef CUDA_NATIVE_CUDA_PTX_INTERNAL_H_
 #define CUDA_NATIVE_CUDA_PTX_INTERNAL_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -48,7 +49,9 @@ typedef struct cuda_ptx_decl {
 	unsigned long count;
 	int unsized;
 	int extern_;
-	int initialized;
+	bool initialized;
+	bool array;
+	cuda_ptx_token type;
 	char name[CUDA_PTX_NAME_MAX];
 } cuda_ptx_decl;
 
@@ -109,9 +112,12 @@ int cuda_ptx_parse_uint(const cuda_ptx_token *t, unsigned long *value);
 /* The name the token holds. */
 int cuda_ptx_copy_name(cuda_ptx_scan_state *sc, const cuda_ptx_token *t, char *name);
 /* Read one declaration.  The token that ends it comes back in *end: ';' for
- * a global or a shared variable, ',' or ')' for a parameter, and -1 at the
- * end of the module. */
+ * a global or shared variable, '=' for an initializer, ',' or ')' for a
+ * parameter, and -1 at the end of the module. */
 int cuda_ptx_read_decl(cuda_ptx_scan_state *sc, cuda_ptx_decl *d, cuda_ptx_token *end);
+/* Read the literal values after '=' and consume the semicolon. */
+int cuda_ptx_initializer(cuda_ptx_scan_state *, const cuda_ptx_decl *,
+    cuda_ptx_global *);
 /* Read one kernel of the module. */
 int cuda_ptx_scan_entry(cuda_ptx_scan_state *sc);
 /* One directive of the module scope. */
