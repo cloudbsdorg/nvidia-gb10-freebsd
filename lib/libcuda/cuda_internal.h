@@ -10,11 +10,10 @@
 
 #include <cuda.h>
 
-/* Maximum visible count. Without a filter, a provider reporting more
- * devices is refused with an invalid value. */
+/* The limit counts visible devices, the selected ones. Without a filter,
+ * every provider device counts toward the limit. */
 #define CUDA_NATIVE_MAX_DEVICES 64
-/* Physical registry capacity before filtering. A visibility list can
- * name more distinct devices than the library can expose. */
+/* Physical registry capacity is a buffer bound before filtering. */
 #define CUDA_NATIVE_MAX_PHYSICAL_DEVICES 128
 #define CUDA_NATIVE_VERSION_TEXT_MAX 255
 #define CUDA_NATIVE_CONTEXT_MAGIC 0x43545831U

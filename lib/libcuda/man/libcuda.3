@@ -210,7 +210,9 @@ All exported functions have the provisional symbol version
 .Dv CUDA_1.0 .
 .Pp
 .Fn cuDeviceGetPCIBusId
-prints a visible device's domain:bus:slot.function in lowercase hexadecimal.
+prints the PCI address of a visible device in lowercase hexadecimal
+using the format
+.Li domain:bus:slot.function .
 A buffer shorter than 13 bytes including the terminator returns
 .Dv CUDA_ERROR_INVALID_VALUE .
 .Fn cuDeviceGetByPCIBusId

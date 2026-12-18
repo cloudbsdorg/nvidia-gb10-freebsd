@@ -2032,3 +2032,10 @@ lib/libnvrm/nvrm_rm_prop.c provides the slot separately from the product ID
 and reads the function from FreeBSD. Missing location data stays unavailable. Neither backend
 maps peer memory. The two-device fake tests exercise this capability and
 visibility filtering. Hardware PCI round trips remain pending.
+
+## 2026-12-18 #2433 Stream creation and synchronization
+
+The base SDK lacks the priority and stream calls. The integrated provider
+passes the fake lifecycle and priority tests and scripted semaphore tests.
+Record those results and restore the device limit wording and manual lint
+checks after the discovery change. Live stream checks remain pending.
