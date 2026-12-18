@@ -22,6 +22,13 @@ union cb_trsm_scalar {
 	cuComplex complex_f32;
 };
 
+struct cb_trsm_batch {
+	const void *a_array;
+	const void *b_array;
+	int count;
+	bool pointer_arrays;
+};
+
 /* Each lane solves one independent right-hand side. A row of B becomes a
  * strided vector for a right-side solve, and a column is contiguous. */
 struct cb_trsm_job {
@@ -40,6 +47,7 @@ struct cb_trsm_job {
 	bool conjugate;
 	bool forward;
 	bool unit;
+	struct cb_trsm_batch batch;
 };
 
 #ifdef __cplusplus

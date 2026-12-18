@@ -82,7 +82,8 @@ cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
 OBJS+=		cublas_trsm_device.o
 TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
 TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
-		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h
+		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
 cublas_trsm_device.o: ${TRSM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}

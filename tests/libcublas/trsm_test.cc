@@ -7,8 +7,12 @@
 
 #if defined(TEST_FLOAT)
 constexpr auto solve = cublasStrsm;
+#elif defined(TEST_DOUBLE) && defined(TEST_BATCH)
+constexpr auto solve = cublasDtrsmBatched;
 #elif defined(TEST_DOUBLE)
 constexpr auto solve = cublasDtrsm;
+#elif defined(TEST_COMPLEX) && defined(TEST_BATCH)
+constexpr auto solve = cublasCtrsmBatched;
 #elif defined(TEST_COMPLEX)
 constexpr auto solve = cublasCtrsm;
 #endif
@@ -24,18 +28,24 @@ struct Call {
 	cublasFillMode_t uplo;
 	cublasOperation_t op;
 	cublasDiagType_t diag;
-	int m = rows, n = cols, ald = lda, bld = ldb;
+	int m = rows, n = cols, ald = lda, bld = ldb, batch = members;
 	const Element *alpha;
 	const Element *a;
 	Element *b;
 	const Element *const *a_array;
+	Element *const *b_array;
 };
 
 static cublasStatus_t
 invoke(const Call &x)
 {
+#if defined(TEST_BATCH)
+	return solve(x.handle, x.side, x.uplo, x.op, x.diag, x.m, x.n, x.alpha,
+	    x.a_array, x.ald, x.b_array, x.bld, x.batch);
+#else
 	return solve(x.handle, x.side, x.uplo, x.op, x.diag, x.m, x.n, x.alpha,
 	    x.a, x.ald, x.b, x.bld);
+#endif
 }
 
 static Scalar
@@ -135,15 +145,20 @@ verify(cublasHandle_t handle, cublasSideMode_t side, cublasFillMode_t uplo,
 	const Element *a[] = {triangular[1].data(), triangular[0].data()};
 	Element *b[] = {rhs[0].data(), rhs[1].data()};
 	const Call call{.handle = handle, .side = side, .uplo = uplo, .op = op,
-	    .diag = diag, .alpha = &alpha, .a = a[0], .b = b[0], .a_array = a};
+	    .diag = diag, .alpha = &alpha, .a = a[0], .b = b[0], .a_array = a,
+	    .b_array = b};
 
 	for (int member = 0; member < members; member++)
 		prepare_matrix(triangular[member], call, member, order, poison);
 	for (int member = 0; member < members; member++)
 		prepare_rhs(rhs[member], call, member, order);
 
+#if defined(TEST_BATCH)
+	constexpr int active = members;
+#else
 	const Rhs unused = rhs[1];
 	constexpr int active = 1;
+#endif
 	assert(invoke(call) == CUBLAS_STATUS_SUCCESS);
 	for (int member = 0; member < active; member++)
 		verify_rhs(rhs[member], member, false);
@@ -161,8 +176,10 @@ verify(cublasHandle_t handle, cublasSideMode_t side, cublasFillMode_t uplo,
 	for (int member = 0; member < active; member++)
 		verify_rhs(rhs[member], member, true);
 
+#if !defined(TEST_BATCH)
 	for (size_t i = 0; i < unused.size(); i++)
 		expect(rhs[1][i], value(unused[i]));
+#endif
 }
 
 static void
@@ -235,10 +252,32 @@ invalid_storage(const Call &good, const Rhs &rhs)
 	check_rejected(bad, rhs);
 	bad = good;
 	bad.a = nullptr;
+	bad.a_array = nullptr;
 	check_rejected(bad, rhs);
 	bad = good;
 	bad.b = nullptr;
+	bad.b_array = nullptr;
 	check_rejected(bad, rhs);
+#if defined(TEST_BATCH)
+	bad = good;
+	bad.batch = -1;
+	check_rejected(bad, rhs);
+	bad.batch = 0;
+	check_rejected(bad, rhs, CUBLAS_STATUS_SUCCESS);
+	const Element *null_a_member[members] = {good.a_array[0], nullptr};
+	const Element *valid_a_members[members] = {good.a_array[0], good.a_array[0]};
+	Rhs second_rhs{};
+	Element *null_b_member[members] = {good.b_array[0], nullptr};
+	Element *valid_b_members[members] = {good.b_array[0], second_rhs.data()};
+	bad = good;
+	bad.batch = members;
+	bad.a_array = null_a_member;
+	bad.b_array = valid_b_members;
+	check_rejected(bad, rhs);
+	bad.a_array = valid_a_members;
+	bad.b_array = null_b_member;
+	check_rejected(bad, rhs);
+#endif
 }
 
 static void
@@ -252,8 +291,8 @@ invalid(cublasHandle_t handle)
 	Element *b[] = {rhs.data()};
 	const Call good{.handle = handle, .side = CUBLAS_SIDE_RIGHT,
 	    .uplo = CUBLAS_FILL_MODE_UPPER, .op = CUBLAS_OP_N,
-	    .diag = CUBLAS_DIAG_NON_UNIT, .alpha = &alpha,
-	    .a = a[0], .b = b[0], .a_array = a};
+	    .diag = CUBLAS_DIAG_NON_UNIT, .batch = 1, .alpha = &alpha,
+	    .a = a[0], .b = b[0], .a_array = a, .b_array = b};
 
 	invalid_shape(good, rhs);
 	invalid_storage(good, rhs);
@@ -264,7 +303,7 @@ invalid(cublasHandle_t handle)
 	    CUBLAS_STATUS_SUCCESS);
 }
 
-#if defined(TEST_COMPLEX)
+#if defined(TEST_COMPLEX) && !defined(TEST_BATCH)
 static void
 check_complex_division(cublasHandle_t handle)
 {
@@ -293,9 +332,17 @@ unavailable(cublasHandle_t handle)
 	const Element a = element(scalar(1.0));
 	Element b = element(scalar(pad));
 
+#if defined(TEST_BATCH)
+	const Element *a_array[] = {&a};
+	Element *b_array[] = {&b};
+	assert(solve(handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER,
+	    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, cell, cell, &alpha, a_array,
+	    cell, b_array, cell, cell) == CUBLAS_STATUS_NOT_SUPPORTED);
+#else
 	assert(solve(handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER,
 	    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, cell, cell, &alpha, &a,
 	    cell, &b, cell) == CUBLAS_STATUS_NOT_SUPPORTED);
+#endif
 	expect(b, scalar(pad));
 }
 
@@ -310,7 +357,7 @@ main(int argc, char **argv)
 		return (0);
 	}
 	invalid(handle);
-#if defined(TEST_COMPLEX)
+#if defined(TEST_COMPLEX) && !defined(TEST_BATCH)
 	check_complex_division(handle);
 #endif
 	for (auto side : {CUBLAS_SIDE_LEFT, CUBLAS_SIDE_RIGHT})

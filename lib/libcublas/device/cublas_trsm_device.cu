@@ -3,18 +3,20 @@
 
 #include <cuda_runtime.h>
 
+#include "cublas_backend.h"
 #include "trsm_math.h"
 
 /* One thread owns the in-place substitutions of one right-hand side. */
 static constexpr unsigned TRSM_BLOCK_THREADS = 128;
 
 static __global__ void
-trsm_kernel(struct cb_trsm_job job)
+trsm_kernel(struct cb_trsm_job job, int first)
 {
 	const unsigned rhs = blockIdx.x * blockDim.x + threadIdx.x;
 
 	if (rhs < static_cast<unsigned>(job.rhs_count))
-		cb_trsm_rhs(&job, static_cast<int>(rhs));
+		cb_trsm_rhs_member(&job, static_cast<int>(rhs),
+		    first + static_cast<int>(blockIdx.z));
 }
 
 extern "C" cublasStatus_t
@@ -25,10 +27,19 @@ cb_device_trsm(const struct cb_trsm_job *job)
 	    TRSM_BLOCK_THREADS;
 
 	struct cb_trsm_job launch_job = *job;
-	void *args[] = { &launch_job };
-	const cudaError_t result = cudaLaunchKernel((const void *)trsm_kernel,
-	    dim3(blocks), dim3(TRSM_BLOCK_THREADS), args, 0, job->stream);
+	int first = 0;
+	void *args[] = { &launch_job, &first };
 
-	return (result == cudaSuccess ? CUBLAS_STATUS_SUCCESS :
-	    CUBLAS_STATUS_EXECUTION_FAILED);
+	for (; first < job->batch.count;) {
+		const int count = cb_run_count(job->batch.count, first);
+		const dim3 grid(blocks, 1, count);
+
+		const cudaError_t result = cudaLaunchKernel((const void *)trsm_kernel,
+		    grid, dim3(TRSM_BLOCK_THREADS), args, 0, job->stream);
+
+		if (result != cudaSuccess)
+			return (CUBLAS_STATUS_EXECUTION_FAILED);
+		first += count;
+	}
+	return (CUBLAS_STATUS_SUCCESS);
 }

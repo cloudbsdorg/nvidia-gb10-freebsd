@@ -65,6 +65,8 @@ libcublas.so.13 {
 		cublasStrsm_v2;
 		cublasDtrsm_v2;
 		cublasCtrsm_v2;
+		cublasDtrsmBatched;
+		cublasCtrsmBatched;
 	local:
 		*;
 };

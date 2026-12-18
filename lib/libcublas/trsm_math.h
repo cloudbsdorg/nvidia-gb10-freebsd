@@ -31,37 +31,61 @@ trsm_step(const struct cb_trsm_job *job, int step)
 	return (job->forward ? step : job->order - 1 - step);
 }
 
+/* Only FP64 and FP32 complex entry points pass pointer arrays. Recover
+ * the declared pointer type when accessing each caller-owned table. */
+static inline CB_TRSM_HD const void *
+trsm_member_a(const struct cb_trsm_job *job, int member)
+{
+	if (!job->batch.pointer_arrays)
+		return (job->a);
+	if (job->type == CB_TRSM_F64)
+		return (((const double *const *)job->batch.a_array)[member]);
+	return (((const cuComplex *const *)job->batch.a_array)[member]);
+}
+
+static inline CB_TRSM_HD void *
+trsm_member_b(const struct cb_trsm_job *job, int member)
+{
+	if (!job->batch.pointer_arrays)
+		return (job->b);
+	if (job->type == CB_TRSM_F64)
+		return (((double *const *)job->batch.b_array)[member]);
+	return (((cuComplex *const *)job->batch.b_array)[member]);
+}
+
 /* The two real APIs share substitution while keeping their own precision.
  * Prefix entries already contain X; unread entries still contain B. */
-#define CB_TRSM_REAL(SUFFIX, TYPE)                                           \
-static inline CB_TRSM_HD void                                                 \
-trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs)                    \
-{                                                                             \
+#define CB_TRSM_REAL(SUFFIX, TYPE)                                             \
+static inline CB_TRSM_HD void                                                  \
+trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)        \
+{                                                                              \
 	const TYPE alpha = job->device_alpha != NULL ?                         \
-	    *(const TYPE *)job->device_alpha : (TYPE)job->alpha.real;               \
-	const TYPE *a = (const TYPE *)job->a;                                  \
-	TYPE *b = (TYPE *)job->b + (int64_t)rhs * job->rhs_stride;              \
-                                                                              \
-	if (alpha == 0) {                                                     \
+	    *(const TYPE *)job->device_alpha : (TYPE)job->alpha.real;          \
+	const TYPE *a;                                                         \
+	TYPE *b = (TYPE *)trsm_member_b(job, member) +                         \
+	    (int64_t)rhs * job->rhs_stride;                                    \
+                                                                               \
+	if (alpha == 0) {                                                      \
 		for (int i = 0; i < job->order; i++)                           \
 			b[(int64_t)i * job->vector_stride] = 0;                \
-		return;                                                       \
-	}                                                                     \
+		return;                                                        \
+	}                                                                      \
+	a = (const TYPE *)trsm_member_a(job, member);                          \
 	for (int step = 0; step < job->order; step++) {                        \
 		const int i = trsm_step(job, step);                            \
 		TYPE *out = b + (int64_t)i * job->vector_stride;               \
-		TYPE value = alpha * *out;                                    \
-                                                                              \
+		TYPE value = alpha * *out;                                     \
+                                                                               \
 		for (int prev = 0; prev < step; prev++) {                      \
 			const int j = trsm_step(job, prev);                    \
-                                                                              \
+                                                                               \
 			value -= a[trsm_index(job, i, j)] *                    \
-			    b[(int64_t)j * job->vector_stride];               \
-		}                                                             \
-		if (!job->unit)                                               \
+			    b[(int64_t)j * job->vector_stride];                \
+		}                                                              \
+		if (!job->unit)                                                \
 			value /= a[trsm_index(job, i, i)];                     \
-		*out = value;                                                 \
-	}                                                                     \
+		*out = value;                                                  \
+	}                                                                      \
 }
 
 CB_TRSM_REAL(f32, float)
@@ -97,12 +121,13 @@ trsm_quotient(cuComplex numerator, cuComplex denominator)
 }
 
 static inline CB_TRSM_HD void
-trsm_rhs_c32(const struct cb_trsm_job *job, int rhs)
+trsm_rhs_c32(const struct cb_trsm_job *job, int rhs, int member)
 {
 	const cuComplex alpha = job->device_alpha != NULL ?
 	    *(const cuComplex *)job->device_alpha : job->alpha.complex_f32;
-	const cuComplex *a = (const cuComplex *)job->a;
-	cuComplex *b = (cuComplex *)job->b + (int64_t)rhs * job->rhs_stride;
+	const cuComplex *a;
+	cuComplex *b = (cuComplex *)trsm_member_b(job, member) +
+	    (int64_t)rhs * job->rhs_stride;
 
 	if (cb_c32_zero(alpha)) {
 		const cuComplex zero = {0.0f, 0.0f};
@@ -111,6 +136,7 @@ trsm_rhs_c32(const struct cb_trsm_job *job, int rhs)
 			b[(int64_t)i * job->vector_stride] = zero;
 		return;
 	}
+	a = (const cuComplex *)trsm_member_a(job, member);
 	for (int step = 0; step < job->order; step++) {
 		const int i = trsm_step(job, step);
 		cuComplex *out = b + (int64_t)i * job->vector_stride;
@@ -132,19 +158,25 @@ trsm_rhs_c32(const struct cb_trsm_job *job, int rhs)
 }
 
 static inline CB_TRSM_HD void
-cb_trsm_rhs(const struct cb_trsm_job *job, int rhs)
+cb_trsm_rhs_member(const struct cb_trsm_job *job, int rhs, int member)
 {
 	switch (job->type) {
 	case CB_TRSM_F32:
-		trsm_rhs_f32(job, rhs);
+		trsm_rhs_f32(job, rhs, member);
 		break;
 	case CB_TRSM_F64:
-		trsm_rhs_f64(job, rhs);
+		trsm_rhs_f64(job, rhs, member);
 		break;
 	case CB_TRSM_C32:
-		trsm_rhs_c32(job, rhs);
+		trsm_rhs_c32(job, rhs, member);
 		break;
 	}
+}
+
+static inline CB_TRSM_HD void
+cb_trsm_rhs(const struct cb_trsm_job *job, int rhs)
+{
+	cb_trsm_rhs_member(job, rhs, 0);
 }
 
 #undef CB_TRSM_HD

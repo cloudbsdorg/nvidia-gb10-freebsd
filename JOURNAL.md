@@ -2112,3 +2112,8 @@ scratch in tmp/.
 
 - Add FP32, FP64 and complex FP32 triangular solves with both sides, transpose and conjugation, and unit and non-unit diagonals. Zero host alpha skips coefficient matrix extent checks because the coefficient matrix is unused.
 - Guarded missing-export and zero-alpha reds, host substitution and diagonal modes, invalid address checks, and fake stream-ordered scalar launches and FP64 zero-alpha checks.
+
+## 2026-12-18 #2433 Add native double and complex batched TRSM
+
+- Add FP64 and complex FP32 triangular solves through native pointer tables. Preserve argument validation and split batches to respect launch limits.
+- Guarded missing-export reds, host batched arithmetic and invalid inputs, and fake pointer-table submission and batch splitting.

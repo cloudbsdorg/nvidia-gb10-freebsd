@@ -315,6 +315,15 @@ cublasStatus_t cublasCtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
     int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
     cuComplex *B, int ldb);
 
+cublasStatus_t cublasDtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const double *alpha, const double *const A[], int lda,
+    double *const B[], int ldb, int batchCount);
+cublasStatus_t cublasCtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const cuComplex *alpha, const cuComplex *const A[], int lda,
+    cuComplex *const B[], int ldb, int batchCount);
+
 #ifdef __cplusplus
 }
 #endif
