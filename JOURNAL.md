@@ -2146,3 +2146,12 @@ in binary32 and round to nearest even before packing. Preserve aliased
 inputs until both lanes are complete. The instruction table now has its
 own header in the assembler, SDK and driver test builds. All 24 native
 compilation probes passed. GB206 and GB10 comparisons remain pending.
+
+## 2026-12-18 #2433 FP4 data and exponent scales
+
+The native helper rejected the paired conversions. Lower E2M1 packing
+with one nearest-even rounding and positive saturation for NaN. Handle
+UE8M0 separately because code zero represents the BF16 subnormal 2^-127.
+Exercise each FP4 midpoint and its neighbors, all scale codes and both
+rounding directions. Compile with a b8 FP4 destination on sm_120 and sm_121.
+Device comparison remains pending on GB206 and GB10.

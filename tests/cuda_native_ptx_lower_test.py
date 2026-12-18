@@ -136,9 +136,9 @@ class Integer(unittest.TestCase):
                                               d=dest, s=src),
                                      (src & sign) | (dest & (sign - 1)))
 
-    def compile_body(self, body):
-        kernel = f""".version 8.0
-.target sm_80
+    def compile_body(self, body, target="80", sm="120", version="8.0"):
+        kernel = f""".version {version}
+.target sm_{target}
 .address_size 64
 .visible .entry probe(.param .u64 ptr) {{
 .reg .b64 %rd; .reg .b32 %d; .reg .b32 %a; .reg .b32 %b; .reg .b16 %h;
@@ -147,7 +147,7 @@ ld.global.b32 %b,[%rd+4]; ld.global.b32 %d,[%rd+8];
 {lower(body)}
 st.global.b32 [%rd],%d; ret; }}"""
         result = subprocess.run([os.environ['CUDA_NATIVE_PTX_COMPILER'],
-                                 '--sm', '120'], input=kernel.encode(),
+                                 '--sm', sm], input=kernel.encode(),
                                 capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'entry probe ', result.stdout)
@@ -418,6 +418,67 @@ st.global.b32 [%rd],%d; ret; }}"""
         for kind in ('f16', 'bf16'):
             with self.subTest(kind=kind):
                 self.compile_body(f'cvt.rn.{kind}x2.f32 %d,%a,%b;')
+
+    def test_fp4(self):
+        import struct
+        pack = 'cvt.rn.satfinite.e2m1x2.f32 %d,%a,%b;'
+        levels = [0, .5, 1, 1.5, 2, 3, 4, 6]
+        nibble = 4
+        sign = 1 << (WORD - 1)
+        for i, (left, right) in enumerate(zip(levels, levels[1:])):
+            tie, = struct.unpack('<I', struct.pack('<f', (left + right) / 2))
+            for x, want in [(tie - 1, i), (tie, i + (i & 1)), (tie + 1, i + 1)]:
+                self.assertEqual(evaluate(pack, a=x, b=x | sign),
+                                 (want << nibble) | (1 << (nibble - 1)) | want)
+        infinity = 0x7f800000
+        for x, want in [(0, 0x08), (infinity, 0x7f), (infinity + 1, 0x77)]:
+            self.assertEqual(evaluate(pack, a=x, b=x | sign), want)
+        for bad in [pack.replace('.rn', '.rz'), pack.replace('.satfinite', ''),
+                    pack.replace(',%b', ''), pack.replace('%a', '%__cn_s'), '@%p ' + pack]:
+            self.assertEqual(lower(bad), bad)
+
+    def test_scale_pair(self):
+        byte, fraction, bf_fraction = 8, 23, 7
+        minimum = 1 << (fraction - 1)
+        nan = mask(byte)
+        infinity = nan << fraction
+        sign = 1 << (WORD - 1)
+        unpack = 'cvt.rn.bf16x2.ue8m0x2 %d,%a;'
+
+        def bf(code):
+            if code == nan:
+                return 0x7fff
+            return code << bf_fraction if code else 1 << (bf_fraction - 1)
+
+        for code in range(nan + 1):
+            other = nan - code
+            self.assertEqual(evaluate(unpack, a=(code << byte) | other),
+                             (bf(code) << HALF) | bf(other))
+        for mode in ('rp', 'rz'):
+            pack = f'cvt.{mode}.satfinite.ue8m0x2.f32 %d,%a,%b;'
+            for code in range(nan):
+                value = code << fraction if code else minimum
+                for delta in (-1, 0, 1):
+                    expected = code + (delta > 0 if mode == 'rp' else -(delta < 0))
+                    expected = min(nan - 1, max(0, expected))
+                    self.assertEqual(evaluate(pack, a=value + delta, b=sign | (value + delta)),
+                                     (expected << byte) | expected)
+            self.assertEqual(evaluate(pack, a=0, b=infinity), nan - 1)
+            self.assertEqual(evaluate(pack, a=infinity + 1, b=sign | infinity), 0xfffe)
+            for bad in [pack.replace(mode, 'rn'), pack.replace(',%b', ''),
+                        pack.replace('%b', '1'), unpack.replace('%a', '%__cn_r'),
+                        unpack.replace('%a', '%a,%b'), '@%p ' + unpack]:
+                self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_block_formats(self):
+        for sm in ('120', '121'):
+            target = sm + 'f'
+            self.compile_body('.reg .b8 %q;cvt.rn.satfinite.e2m1x2.f32 %q,%a,%b;'
+                              'cvt.u32.u8 %d,%q;', target, sm, '8.8')
+            for mode in ('rp', 'rz'):
+                self.compile_body(f'cvt.{mode}.satfinite.ue8m0x2.f32 %h,%a,%b;'
+                                  'cvt.rn.bf16x2.ue8m0x2 %d,%h;', target, sm, '8.8')
 
     def test_fp8(self):
         import struct

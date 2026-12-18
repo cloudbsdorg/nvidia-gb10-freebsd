@@ -379,6 +379,12 @@ emit_registers(FILE *out, const struct instruction *ins, const char *dst,
 	case TRANSPOSE:
 		ptx_transpose(out, dst, src);
 		break;
+	case PACK_FP4:
+	case PACK_SCALE:
+	case UNPACK_SCALE:
+		ptx_block_pair(out, ins->bits, strstr(ins->opcode, ".rp.") != NULL,
+		    dst, src, other);
+		break;
 	case PACK_FP8:
 	case UNPACK_FP8:
 		ptx_fp8(out, strstr(ins->opcode, ".e4m3") != NULL,
@@ -408,7 +414,8 @@ static bool
 binary_operation(enum operation op)
 {
 	return (op == HALF_ARITH || op == MIX_ADD || op == MIX_SUB || op == HALF_MIN ||
-	    op == HALF_MAX || op == COPYSIGN || op == PACK || op == PACK_FP8);
+	    op == HALF_MAX || op == COPYSIGN || op == PACK || op == PACK_FP8 ||
+	    op == PACK_FP4 || op == PACK_SCALE);
 }
 
 static const char *

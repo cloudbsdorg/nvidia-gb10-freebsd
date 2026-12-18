@@ -5,10 +5,11 @@
 #ifndef CUDA_NATIVE_PTX_LOWER_OPS_H
 #define CUDA_NATIVE_PTX_LOWER_OPS_H
 
-enum operation { MIX_ADD, MIX_SUB, LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8, TF32,
+enum operation { MIX_ADD, MIX_SUB, LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8,
+    PACK_FP4, PACK_SCALE, UNPACK_SCALE, TF32,
     HALF_ARITH, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
     ABS, POPC, CLZ, BREV, COPYSIGN };
-enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
+enum width { BYTE = 8, HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
 	enum operation op;
@@ -28,6 +29,10 @@ static const struct instruction instructions[] = {
 	UNARY("add.f32", MIX_ADD, "bf16", WORD),
 	UNARY("sub.f32", MIX_SUB, "f16", WORD),
 	UNARY("sub.f32", MIX_SUB, "bf16", WORD),
+	UNARY("cvt.rn.satfinite.e2m1x2", PACK_FP4, "f32", BYTE),
+	UNARY("cvt.rp.satfinite.ue8m0x2", PACK_SCALE, "f32", HALF),
+	UNARY("cvt.rz.satfinite.ue8m0x2", PACK_SCALE, "f32", HALF),
+	UNARY("cvt.rn.bf16x2", UNPACK_SCALE, "ue8m0x2", WORD),
 	UNARY("cvt.rn.satfinite.e4m3x2", PACK_FP8, "f32", HALF),
 	UNARY("cvt.rn.satfinite.e5m2x2", PACK_FP8, "f32", HALF),
 	UNARY("cvt.rn.f16x2", UNPACK_FP8, "e4m3x2", WORD),

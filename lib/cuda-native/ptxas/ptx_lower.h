@@ -18,6 +18,8 @@ bool ptx_mixed_fma(FILE *, const char *, size_t, const char *, const char *,
 void ptx_half_arithmetic(FILE *, const char *, bool, bool, const char *,
     const char *, const char *);
 void ptx_mixed(FILE *, bool, bool, const char *, const char *, const char *);
+void ptx_block_pair(FILE *, unsigned, bool, const char *, const char *,
+    const char *);
 void ptx_fp8(FILE *, bool, bool, const char *, const char *, const char *);
 void ptx_pack(FILE *, bool, const char *, const char *, const char *);
 void ptx_tf32(FILE *, const char *, const char *);

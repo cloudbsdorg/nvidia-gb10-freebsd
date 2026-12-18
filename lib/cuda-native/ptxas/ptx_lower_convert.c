@@ -308,3 +308,79 @@ ptx_half_arithmetic(FILE *out, const char *opcode, bool bfloat, bool packed,
 	}
 	fprintf(out, "%s %s,%%__cn_r; }", packed ? "mov.b32" : "cvt.u16.u32", dst);
 }
+
+/* PTX cvt.satfinite E2M1 has no NaN. Positive maximum replaces NaN. */
+enum { NIBBLE_BITS = BYTE_BITS / 2, E2_FRACTION = 1, E2_BIAS = 1,
+    E2_SIGN = 1U << (NIBBLE_BITS - 1), E2_MAX = E2_SIGN - 1 };
+
+static void
+pack_nibble(FILE *out, const char *src)
+{
+	enum { DELTA = SINGLE_BIAS - E2_BIAS,
+	    LIMIT = (DELTA << FRACTION) + (E2_MAX << (FRACTION - E2_FRACTION)) };
+
+	fprintf(out, "and.b32 %%__cn_y,%s,%u;", src, INT32_MAX);
+	narrow(out, E2_FRACTION, DELTA, LIMIT, E2_MAX);
+	fprintf(out, "shr.u32 %%__cn_s,%s,%u;and.b32 %%__cn_s,%%__cn_s,%u;",
+	    src, WORD_SIGN + 1 - NIBBLE_BITS, E2_SIGN);
+	finish_lane(out, SINGLE_INFINITY, E2_MAX);
+}
+
+/* UE8M0 codes 0 through 254 represent powers of two from 2^-127
+ * through 2^127. The smallest scale is subnormal in both wider types. */
+enum { SCALE_MAX = UINT8_MAX - 1, SCALE_MIN_F32 = HIDDEN / 2,
+    BF_FRACTION = FRACTION - HALF_BITS, SCALE_MIN_BF = 1U << (BF_FRACTION - 1) };
+
+static void
+pack_scale(FILE *out, const char *src, bool upward)
+{
+	fprintf(out, "and.b32 %%__cn_y,%s,%u;"
+	    "add.u32 %%__cn_x,%%__cn_y,%u;shr.u32 %%__cn_x,%%__cn_x,%u;",
+	    src, INT32_MAX, upward ? HIDDEN - 1 : 0, FRACTION);
+	/* Round up only above the smallest representable power of two. */
+	fprintf(out, "sub.u32 %%__cn_m,%u,%%__cn_y;shr.s32 %%__cn_m,%%__cn_m,%u;"
+	    "and.b32 %%__cn_x,%%__cn_x,%%__cn_m;"
+	    "sub.u32 %%__cn_m,%u,%%__cn_x;shr.s32 %%__cn_m,%%__cn_m,%u;"
+	    "or.b32 %%__cn_x,%%__cn_x,%%__cn_m;"
+	    "and.b32 %%__cn_m,%%__cn_m,%u;xor.b32 %%__cn_x,%%__cn_x,%%__cn_m;"
+	    "mov.u32 %%__cn_s,0;", SCALE_MIN_F32, WORD_SIGN, SCALE_MAX,
+	    WORD_SIGN, ~((unsigned)SCALE_MAX));
+	finish_lane(out, SINGLE_INFINITY, UINT8_MAX);
+}
+
+static void
+unpack_scale(FILE *out, const char *src, unsigned shift)
+{
+	fprintf(out, "cvt.u32.u16 %%__cn_y,%s;shr.u32 %%__cn_y,%%__cn_y,%u;"
+	    "and.b32 %%__cn_y,%%__cn_y,%u;shl.b32 %%__cn_x,%%__cn_y,%u;"
+	    "sub.u32 %%__cn_s,%%__cn_y,1;shr.s32 %%__cn_s,%%__cn_s,%u;"
+	    "and.b32 %%__cn_s,%%__cn_s,%u;",
+	    src, shift, UINT8_MAX, BF_FRACTION, WORD_SIGN, SCALE_MIN_BF);
+	finish_lane(out, SCALE_MAX, INT16_MAX);
+}
+
+void
+ptx_block_pair(FILE *out, unsigned bits, bool upward, const char *dst,
+    const char *a, const char *b)
+{
+	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y; .reg .b32 %__cn_t;"
+	    ".reg .b32 %__cn_s; .reg .b32 %__cn_m; .reg .b32 %__cn_n;"
+	    ".reg .b32 %__cn_r;", out);
+	if (bits == BYTE_BITS) {
+		pack_nibble(out, a);
+		fprintf(out, "shl.b32 %%__cn_r,%%__cn_x,%u;", NIBBLE_BITS);
+		pack_nibble(out, b);
+	} else if (bits == HALF_BITS) {
+		pack_scale(out, a, upward);
+		fprintf(out, "shl.b32 %%__cn_r,%%__cn_x,%u;", BYTE_BITS);
+		pack_scale(out, b, upward);
+	} else {
+		unpack_scale(out, a, BYTE_BITS);
+		fprintf(out, "shl.b32 %%__cn_r,%%__cn_x,%u;", HALF_BITS);
+		unpack_scale(out, a, 0);
+		fprintf(out, "or.b32 %s,%%__cn_r,%%__cn_x; }", dst);
+		return;
+	}
+	fprintf(out, "or.b32 %%__cn_r,%%__cn_r,%%__cn_x;"
+	    "cvt.u%u.u32 %s,%%__cn_r; }", bits, dst);
+}
