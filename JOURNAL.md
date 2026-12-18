@@ -1917,3 +1917,11 @@ supervisor runs /etc/rc in a child so a nonzero exit or fatal signal
 at any point requests a quick reboot to the permanent selection.
 Check the loader setting, installed script, init and reboot support
 and shell syntax before activation. Hangs still need the watchdog.
+
+## 2026-12-18 Staged native-tools kernel (#2576)
+
+Ten focused assertions failed against the original kit. Added paired
+-k and -H inputs, full manifest comparison before cloning and after
+installation, and loader selection checks alongside the existing embedded
+config gate. The real 751-file GB10TEST stage exposed two module aliases.
+Verified a local copy with both aliases materialized as regular files.

@@ -3,6 +3,20 @@
 Track #2362. This one-shot boot environment measures the NVIDIA card with native FreeBSD tools only.
 It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux binary.
 
+## Staged test kernel
+
+Pass `-k DIR -H LIST` to `make-be.sh` for a flat kernel directory and an
+independent BSD SHA256 list with names such as `./kernel/kernel`. Keep
+`-K` for Mesa NVK. The builder verifies the entire directory before cloning,
+copies verified bytes to a new `/boot/kernel.test` in the clone and checks
+the copy. Direct module aliases to listed files become regular files.
+The inherited `/boot/kernel` stays in place.
+
+Pass the same `-H LIST` to `check-be.sh`. It requires a single
+`kernel="kernel.test"` selection, exact file membership and hashes, and
+checks the selected kernel with `config -x` for `KDB_UNATTENDED`,
+`SW_WATCHDOG` and `sbsa_wdt`. Both scripts use Python 3 on the build host.
+
 ## Before the first row
 
 The loader selects a plain swap dump provider and enables SBSA attachment

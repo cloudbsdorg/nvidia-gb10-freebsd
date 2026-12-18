@@ -6,7 +6,7 @@
 # environment and says whether it will do what the kit says.  Run it on every built boot environment before arming
 # it.  It reads only (bectl mounts read-write, so atime may change): nothing is loaded, booted or written.
 #
-# Usage: check-be.sh [-s SHA256FILE] [-c COMMIT] [-U] [-m MOUNTED_ROOT | BE]
+# Usage: check-be.sh [-s SHA256FILE] [-H KERNEL_LIST] [-c COMMIT] [-U] [-m MOUNTED_ROOT | BE]
 #   BE         a boot environment to mount with bectl (run as root)
 #   -m ROOT    check the tree already mounted at ROOT instead
 #   -s FILE    the hash list it was built from (default $GB10_WORK/logs/native-tools/stage/SHA256.txt,
@@ -64,9 +64,11 @@ COMMIT=
 MNT=
 NOOWNER=0
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
+KHASH=
 usage() { echo "check-be.sh: ${1:-give a boot environment or -m ROOT} (check-be.sh -h shows every option)" >&2; exit 2; }
 while [ $# -gt 0 ]; do
 	case $1 in
+	-H) [ $# -ge 2 ] || usage "-H needs a value"; KHASH=$2; [ -n "$KHASH" ] || usage "empty kernel list"; shift 2 ;;
 	-s) [ $# -ge 2 ] || usage "-s needs a value"; SHAFILE=$2; SHAFILE_GIVEN=1; shift 2 ;;
 	-c) [ $# -ge 2 ] || usage "-c needs a value"; COMMIT=$2; shift 2 ;;
 	-m) [ $# -ge 2 ] || usage "-m needs a value"; MNT=$2; shift 2 ;;
@@ -268,7 +270,20 @@ case $_bl in *" amdgpu "*" linuxkpi "*) ok "rc.conf: devmatch_blocklist names am
 grep -Eq '^devmatch_blocklist="(.* )?amdgpu .*linuxkpi.*"' "$MNT/boot/loader.conf" 2> /dev/null && ok "loader.conf: devmatch_blocklist kenv names amdgpu and linuxkpi" || bad "loader.conf: no devmatch_blocklist kenv naming amdgpu and linuxkpi"
 # every module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
 # it sees the device of it (Track #2437: a Wi-Fi card in the host brought a LinuxKPI driver with it)
-_lkm=$(guard_linux_modules "$SCR/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
+BOOT_KERNEL=kernel
+if [ -n "$KHASH" ] || [ -e "$MNT/boot/kernel.test" ] || [ -L "$MNT/boot/kernel.test" ]; then
+	BOOT_KERNEL=kernel.test
+	if [ -z "$KHASH" ]; then
+		bad "kernel.test needs -H"
+	elif linked boot/kernel.test || [ ! -f "$KHASH" ]; then
+		bad "unsafe kernel.test path or missing kernel list"
+	elif _result=$(/usr/local/bin/python3 -I "$KITDIR/staged-kernel.py" -- "$MNT/boot/kernel.test" "$KHASH" 2>&1); then
+		ok "kernel.test manifest matches every file"
+	else
+		bad "kernel manifest mismatch: $_result"
+	fi
+fi
+_lkm=$(guard_linux_modules "$SCR/lkmod" "$MNT/boot/$BOOT_KERNEL" "$MNT/boot/modules")
 # the loader.conf copy of the list is a kenv string: it holds the leading words that fit (make-be.sh), the rc.conf list
 # holds every module; a loader.conf value longer than a kenv string is ignored by the kernel with a warning, so no
 # value of a loader file may be longer than that
@@ -415,6 +430,14 @@ else
 fi
 [ ! -f "$RCS" ] || boot_safety_check
 
+if [ "$BOOT_KERNEL" = kernel.test ]; then
+	if ! grep -qx 'kernel="kernel.test"' "$MNT/boot/loader.conf" ||
+	    [ "$(awk '/^[[:space:]]*kernel[[:space:]]*=/ {print}' $_lfl)" != 'kernel="kernel.test"' ]; then
+		bad "loader must select kernel.test exactly once"
+	else
+		ok "loader selects kernel.test"
+	fi
+fi
 # A conflicting loader fragment could bypass the supervisor altogether.
 if ! grep -qx 'init_rc="/etc/rc.native-test"' "$MNT/boot/loader.conf" ||
     [ "$(awk '/^[[:space:]]*init_rc[[:space:]]*=/ {print}' $_lfl)" != 'init_rc="/etc/rc.native-test"' ]; then

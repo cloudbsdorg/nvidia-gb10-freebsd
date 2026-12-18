@@ -5,7 +5,7 @@
 # make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only
 # (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
 #
-# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
+# Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-k KERNELDIR -H LIST] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
 #                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
@@ -31,6 +31,8 @@
 #                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
+#   -k DIR -H LIST install a flat kernel directory as /boot/kernel.test, with
+#                 BSD SHA256 (./kernel/file) entries for every file. Keep LIST for check-be.
 #   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
 #                 tests/libnvrm/board-amp001.env):
 #                 -V the NOMINAL VRAM in bytes (0 for a unified-memory part);
@@ -162,6 +164,8 @@ OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile gb10smmu.k
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
+KDIR=
+KHASH=
 usage() { echo "make-be.sh: $1 (make-be.sh -h shows every option)" >&2; exit 2; }
 need() { [ "$2" -ge 2 ] || usage "$1 needs a value"; }
 while [ $# -gt 0 ]; do
@@ -172,6 +176,8 @@ while [ $# -gt 0 ]; do
 	-n) need "$1" "$#"; SEQ=$2; shift 2 ;;
 	-m) need "$1" "$#"; STAGE=$2; STAGE_GIVEN=1; shift 2 ;;
 	-s) need "$1" "$#"; SHAFILE=$2; SHAFILE_GIVEN=1; shift 2 ;;
+	-k) need "$1" "$#"; KDIR=$2; [ -d "$KDIR" ] || usage "missing kernel directory"; shift 2 ;;
+	-H) need "$1" "$#"; KHASH=$2; [ -f "$KHASH" ] || usage "missing kernel list"; shift 2 ;;
 	-K) need "$1" "$#"; [ -d "$2" ] || usage "the NVK build $2 is not a directory"; NVKDIR=$2; shift 2 ;;
 	-o) need "$1" "$#"; COPYOUT=$2; COPYOUT_GIVEN=1; shift 2 ;;
 	-V) need "$1" "$#"; VRAM=$2; shift 2 ;;
@@ -192,6 +198,8 @@ while [ $# -gt 0 ]; do
 	*) usage "unknown argument: $1" ;;
 	esac
 done
+[ -z "$KDIR" ] || [ -n "$KHASH" ] || usage "-k needs -H"
+[ -z "$KHASH" ] || [ -n "$KDIR" ] || usage "-H needs -k"
 [ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 [ -z "$APPPROBE" ] || [ "$APP" = 1 ] || usage "-Q needs -A: the probe belongs to the application compatibility step"
 [ -z "$APPCRED" ] || [ "$APP" = 1 ] || usage "-W needs -A: the credentials belong to the application compatibility step"
@@ -323,6 +331,10 @@ for _f in gpu-detect.sh testboot-return; do
 	[ -n "$_w" ] && [ "$_g" = "$_w" ] || { echo "make-be.sh: $_f of commit $COMMIT is $_g, VENDOR pins ${_w:-nothing}" >&2; exit 1; }
 done
 . "$A/guard.sh"
+if [ -n "$KDIR" ]; then
+	cp "$KHASH" "$SCRATCH/kit/kernel.sha"
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" --source-aliases -- "$KDIR" "$SCRATCH/kit/kernel.sha"
+fi
 
 # 2. the staged build
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
@@ -490,7 +502,15 @@ for _d in boot/modules boot/kernel; do
 done
 # the modules of the clone that depend on the Linux layer: devmatch loads a driver of its own when it sees the device
 # of it (a Wi-Fi card in the host brings a LinuxKPI driver with it), so every one of them is blocked below
-_lkm=$(guard_linux_modules "$SCRATCH/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
+BOOT_KERNEL=kernel
+if [ -n "$KDIR" ]; then
+	BOOT_KERNEL=kernel.test
+	[ ! -L "$MNT/boot" ] || { echo "unsafe clone boot link" >&2; exit 1; }
+	_dest=$MNT/boot/$BOOT_KERNEL
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" --source-aliases -- "$KDIR" "$SCRATCH/kit/kernel.sha" "$_dest"
+	/usr/local/bin/python3 -I "$A/staged-kernel.py" "$_dest" "$SCRATCH/kit/kernel.sha"
+fi
+_lkm=$(guard_linux_modules "$SCRATCH/lkmod" "$MNT/boot/$BOOT_KERNEL" "$MNT/boot/modules")
 _lf=
 for _f in boot/loader.conf boot/loader.conf.local; do [ -f "$MNT/$_f" ] && _lf="$_lf $MNT/$_f"; done
 [ -d "$MNT/boot/loader.conf.d" ] && _lf="$_lf $(find "$MNT/boot/loader.conf.d" -type f | tr '\n' ' ')"
@@ -660,6 +680,9 @@ printf '\n# Native test boot recovery\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$
 [ ! -L "$MNT/etc/rc.native-test" ] || { echo "unsafe clone rc supervisor link" >&2; exit 1; }
 run install $ROOTOWN -m 0555 "$A/rc.native-test" "$MNT/etc/rc.native-test"
 printf 'init_rc="/etc/rc.native-test"\n' >> "$MNT/boot/loader.conf"
+if [ -n "$KDIR" ]; then
+	printf 'kernel="%s"\n' "$BOOT_KERNEL" >> "$MNT/boot/loader.conf"
+fi
 boot_loader_settings "$_dump" >> "$MNT/boot/loader.conf"
 # a GB10 stage: gb10smmu.ko refuses to attach without its mode (gb10smmu(4): identity is the mode the GB10 needs)
 if [ -f "$STAGE/gb10smmu.ko" ]; then
@@ -748,7 +771,9 @@ run $BECTL umount "$BE"
 BE_DONE=1
 if [ "$ACTIVATE" -eq 1 ]; then
 	# never arm a boot environment check-be.sh has not passed
-	if ! sh "$KITDIR/check-be.sh" -s "$SHAFILE" -c "$COMMIT" "$BE"; then
+	set -- -s "$SHAFILE" -c "$COMMIT"
+	[ -z "$KHASH" ] || set -- "$@" -H "$KHASH"
+	if ! sh "$KITDIR/check-be.sh" "$@" "$BE"; then
 		echo "make-be.sh: check-be.sh failed: $BE is built but NOT armed; see its FAIL lines" >&2
 		exit 1
 	fi
@@ -756,7 +781,7 @@ if [ "$ACTIVATE" -eq 1 ]; then
 	echo "armed: $BE boots once and returns to $NORMAL by itself; results in $COPYOUT/<stamp>/summary.json and summary.txt"
 else
 	echo "built, NOT armed (dry run): $BE (commit $COMMIT); the base is $BASE, the host returns to $NORMAL"
-	echo "check it with: sh $KITDIR/check-be.sh -s $SHAFILE -c $COMMIT $BE"
+	echo "check it with: sh $KITDIR/check-be.sh -s $SHAFILE -c $COMMIT ${KHASH:+-H $KHASH }$BE"
 	echo "arm it with: bectl activate -t $BE   (only after check-be.sh passed and when no Fable agent runs on this host)"
 	echo "the test boot then starts at the next reboot (shutdown -r now); it returns to $NORMAL by itself"
 fi
