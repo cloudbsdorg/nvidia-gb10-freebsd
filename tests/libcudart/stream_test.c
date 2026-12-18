@@ -431,7 +431,7 @@ check_other_device(void)
 	FAILS_REASON(cudaStreamSynchronize(s), cudaErrorInvalidResourceHandle, "another context");
 	FAILS(cudaStreamDestroy(s), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(e, NULL), cudaErrorInvalidResourceHandle);
-	FAILS(cudaEventQuery(e), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cudaEventQuery(e), cudaSuccess);
 	CHECK_EQ(cudaSetDevice(0), cudaSuccess);
 	CHECK_EQ(cudaStreamSynchronize(s), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(e), cudaSuccess);

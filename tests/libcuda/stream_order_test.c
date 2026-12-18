@@ -311,8 +311,8 @@ check_context_sync(void)
 	CHECK_EQ(cuStreamDestroy(s), CUDA_SUCCESS);
 }
 
-/* A handle belongs to the context that made it: another context refuses it,
- * and the context that made it still has it. */
+/* Work submission still requires matching contexts. Observation uses the
+ * event's own context. */
 static void
 check_cross_context(void)
 {
@@ -334,8 +334,8 @@ check_cross_context(void)
 	CHECK_EQ(cuStreamWaitEvent(s, e2, 0), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuEventRecord(e, s2), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuEventRecord(e2, s), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuEventSynchronize(e), CUDA_ERROR_INVALID_CONTEXT);
-	CHECK_EQ(cuEventQuery(e), CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuEventSynchronize(e), CUDA_SUCCESS);
+	CHECK_EQ(cuEventQuery(e), CUDA_SUCCESS);
 	CHECK_EQ(cuEventDestroy(e), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuEventElapsedTime(&ms, e, e2), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuEventElapsedTime(&ms, e2, e), CUDA_ERROR_INVALID_CONTEXT);

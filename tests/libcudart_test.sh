@@ -277,7 +277,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -296,6 +296,9 @@ run_case "streams and events: not ready is an answer, waits block, order across 
     "$STREAM" ordering
 run_case "event creation flags, outputs and provider failures" \
     env CUDA_NATIVE_BACKEND=fake "$W/bin/event_creation_test"
+run_case "query and synchronize an event from a different current device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/event_observer_test"
 run_case "device attributes, device flags and the memory of the device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" device

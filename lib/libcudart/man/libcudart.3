@@ -282,8 +282,12 @@ A stream that was destroyed, a handle that was never made, a handle of the
 default stream given to
 .Fn cudaStreamDestroy ,
 and a handle of another device's context are
-.Dv cudaErrorInvalidResourceHandle ;
-the reason says which.
+.Dv cudaErrorInvalidResourceHandle
+when the operation requires ownership by the current context.
+.Fn cudaEventQuery
+and
+.Fn cudaEventSynchronize
+can observe an event on another device.
 A flag the runtime does not know, or a null output pointer (but for the priority range), is
 .Dv cudaErrorInvalidValue
 and is refused before the driver is asked.

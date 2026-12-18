@@ -9,6 +9,7 @@
  * checks are here; the clock and the ordering are the provider's
  * (cuda_sync_internal.h).
  */
+#include <pthread.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
@@ -60,15 +61,18 @@ cuEventDestroy(CUevent hEvent)
 	const cuda_sync_ops *ops;
 	struct CUevent_st *entry;
 	CUresult result;
+	int cancel_state;
 
 	result = cuda_sync_enter(&context, &ops);
 	if (result != CUDA_SUCCESS)
 		return (result);
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
 	result = cuda_event_take(hEvent, context, &entry);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	result = ops->event_destroy(entry->base.provider);
-	free(entry);
+	if (result == CUDA_SUCCESS) {
+		result = ops->event_destroy(entry->base.provider);
+		cuda_sync_retire(&entry->base);
+	}
+	(void)pthread_setcancelstate(cancel_state, NULL);
 	return (result);
 }
 
@@ -101,44 +105,48 @@ cuEventRecord(CUevent hEvent, CUstream hStream)
 	return (result);
 }
 
-CUresult
-cuEventSynchronize(CUevent hEvent)
+enum event_observation {
+	EVENT_QUERY,
+	EVENT_SYNCHRONIZE,
+};
+
+static CUresult
+event_observe(CUevent handle, enum event_observation observation)
 {
-	struct CUctx_st *context;
 	const cuda_sync_ops *ops;
 	struct CUevent_st *event;
 	CUresult result;
+	int cancel_state;
 
-	result = cuda_sync_enter(&context, &ops);
+	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
 		return (result);
-	result = cuda_event_acquire(hEvent, context, &event);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	if (__atomic_load_n(&event->recorded, __ATOMIC_ACQUIRE))
-		result = ops->event_synchronize(event->base.provider);
+	if (cuda_current_context() == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
+	result = cuda_event_acquire(handle, NULL, &event);
+	if (result == CUDA_SUCCESS &&
+	    __atomic_load_n(&event->recorded, __ATOMIC_ACQUIRE)) {
+		ops = event->base.context->device->provider->sync;
+		result = observation == EVENT_SYNCHRONIZE ?
+		    ops->event_synchronize(event->base.provider) :
+		    ops->event_query(event->base.provider);
+	}
 	cuda_event_release(event);
+	(void)pthread_setcancelstate(cancel_state, NULL);
 	return (result);
+}
+
+CUresult
+cuEventSynchronize(CUevent hEvent)
+{
+	return (event_observe(hEvent, EVENT_SYNCHRONIZE));
 }
 
 CUresult
 cuEventQuery(CUevent hEvent)
 {
-	struct CUctx_st *context;
-	const cuda_sync_ops *ops;
-	struct CUevent_st *event;
-	CUresult result;
-
-	result = cuda_sync_enter(&context, &ops);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	result = cuda_event_acquire(hEvent, context, &event);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	if (__atomic_load_n(&event->recorded, __ATOMIC_ACQUIRE))
-		result = ops->event_query(event->base.provider);
-	cuda_event_release(event);
-	return (result);
+	return (event_observe(hEvent, EVENT_QUERY));
 }
 
 /* The two events of a time: both recorded, both made with timing, both

@@ -2055,3 +2055,15 @@ and two failures to 32 passing checks. Default event creation passed on the
 integration tree after the named base refused it. The row awaits native
 GB10 and GB206 device coverage. IPC needs descriptor transport and a shareable
 event allocation.
+
+## 2026-12-18 — Observe Runtime events from their owning context (#2433)
+
+Event query and synchronization acquire the event from the Driver registry
+and keep its owning provider alive while reading or waiting. Explicit stream
+and event destruction keeps provider cleanup visible to context teardown
+after removing the public handle. The fake observer case exercises readiness,
+a cross-device wait, invalid handles, and teardown during an event destructor.
+
+The native Runtime event-query smoke run remains pending on GB10 and GB206.
+Event synchronization still needs capture lifetime and blocking-mode handling.
+Event destruction still waits for active handle users.

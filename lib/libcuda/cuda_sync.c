@@ -7,6 +7,7 @@
  * of the CUDA API are in cuda_stream.c and cuda_event.c.
  */
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -56,6 +57,9 @@ struct handle_list {
 
 static struct handle_list streams = { NULL, "stream" };
 static struct handle_list events = { NULL, "event" };
+/* Explicit destruction is no longer visible to callers once it starts.
+ * Keep the handle on this list until its provider has released it. */
+static struct handle_list retiring;
 
 /* The link that holds the handle, or null.  Time: O(handles); Space: O(1). */
 static struct cuda_sync_handle **
@@ -85,7 +89,8 @@ list_refuse(const struct handle_list *list, int other_context)
 	    CUDA_ERROR_INVALID_HANDLE);
 }
 
-/* Use the handle of the context: it stays alive until list_release(). */
+/* Retain a live handle until list_release(). A supplied context also
+ * constrains which handle can be used. */
 static CUresult
 list_acquire(struct handle_list *list, void *handle,
     struct CUctx_st *context, struct cuda_sync_handle **entry)
@@ -98,7 +103,7 @@ list_acquire(struct handle_list *list, void *handle,
 	link = list_link_locked(list, handle);
 	if (link == NULL)
 		result = list_refuse(list, 0);
-	else if ((*link)->context != context)
+	else if (context != NULL && (*link)->context != context)
 		result = list_refuse(list, 1);
 	else {
 		(*link)->busy++;
@@ -145,11 +150,37 @@ list_take(struct handle_list *list, void *handle, struct CUctx_st *context,
 	else {
 		*entry = *link;
 		*link = (*entry)->next;
+		(*entry)->next = retiring.head;
+		retiring.head = *entry;
 		while ((*entry)->busy > 0)
 			pthread_cond_wait(&sync_idle, &sync_lock);
 	}
 	pthread_mutex_unlock(&sync_lock);
 	return (result);
+}
+
+void
+cuda_sync_retire(struct cuda_sync_handle *entry)
+{
+	struct cuda_sync_handle **link;
+
+	pthread_mutex_lock(&sync_lock);
+	link = list_link_locked(&retiring, entry);
+	*link = entry->next;
+	pthread_cond_broadcast(&sync_idle);
+	pthread_mutex_unlock(&sync_lock);
+	free(entry);
+}
+
+static bool
+retiring_in_context_locked(const struct CUctx_st *context)
+{
+	const struct cuda_sync_handle *entry;
+
+	for (entry = retiring.head; entry != NULL; entry = entry->next)
+		if (entry->context == context)
+			return (true);
+	return (false);
 }
 
 /* Take every handle of the context out of the list and hand it to destroy,
@@ -300,4 +331,8 @@ cuda_sync_drop_context(struct CUctx_st *context)
 		return;
 	list_drop_context(&events, context, destroy_event);
 	list_drop_context(&streams, context, destroy_stream);
+	pthread_mutex_lock(&sync_lock);
+	while (retiring_in_context_locked(context))
+		pthread_cond_wait(&sync_idle, &sync_lock);
+	pthread_mutex_unlock(&sync_lock);
 }

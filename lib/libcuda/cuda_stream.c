@@ -8,6 +8,7 @@
  * their checks are here; what it takes for the work of a stream to be done
  * is the provider's (cuda_sync_internal.h).
  */
+#include <pthread.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
@@ -90,6 +91,7 @@ cuStreamDestroy(CUstream hStream)
 	const cuda_sync_ops *ops;
 	struct CUstream_st *entry;
 	CUresult result;
+	int cancel_state;
 
 	result = cuda_sync_enter(&context, &ops);
 	if (result != CUDA_SUCCESS)
@@ -98,11 +100,13 @@ cuStreamDestroy(CUstream hStream)
 		cuda_reason_set("the default stream cannot be destroyed");
 		return (CUDA_ERROR_INVALID_HANDLE);
 	}
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
 	result = cuda_stream_take(hStream, context, &entry);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	result = ops->stream_destroy(entry->base.provider);
-	free(entry);
+	if (result == CUDA_SUCCESS) {
+		result = ops->stream_destroy(entry->base.provider);
+		cuda_sync_retire(&entry->base);
+	}
+	(void)pthread_setcancelstate(cancel_state, NULL);
 	return (result);
 }
 

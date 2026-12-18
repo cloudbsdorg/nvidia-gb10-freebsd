@@ -839,7 +839,12 @@ A handle names a stream or an event only while it lives: a destroyed handle,
 a handle that was never made and a second destroy return
 .Dv CUDA_ERROR_INVALID_HANDLE ,
 and a handle of another context returns
-.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Dv CUDA_ERROR_INVALID_CONTEXT
+except for
+.Fn cuEventQuery
+and
+.Fn cuEventSynchronize ,
+which observe the event in its owning context.
 The streams and the events of a context are destroyed with it.
 A destroy waits for the calls that use the handle.
 .Ss Virtual memory
