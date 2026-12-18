@@ -14,6 +14,7 @@ SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_grouped.c cublas_api_gen.c
 SRCS+=		cublas_gemv.c
 SRCS+=		cublas_vector_transfer.c
+SRCS+=		cublas_vector_reduce.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -63,6 +64,19 @@ cublas_gemv_device.o: ${GEMV_DEPS}
 cublas_gemv_device.pico: ${GEMV_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
+.endif
+
+# The absolute reduction kernel shares its arithmetic with the host backend.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_vector_reduce_device.o
+REDUCE_CUDA=	${.CURDIR}/device/cublas_vector_reduce.cu
+REDUCE_DEPS=	${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h
+cublas_vector_reduce_device.o: ${REDUCE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${REDUCE_CUDA} -o ${.TARGET}
+cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${REDUCE_CUDA} -o ${.TARGET}
 .endif
 
 # The wrappers of the wide entry points and their argument structs are

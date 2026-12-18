@@ -132,6 +132,10 @@ typedef struct __half __half;
 #define cublasSgemv cublasSgemv_v2
 #define cublasDgemv cublasDgemv_v2
 #define cublasCgemv cublasCgemv_v2
+#define cublasIsamax cublasIsamax_v2
+#define cublasIdamax cublasIdamax_v2
+#define cublasSasum cublasSasum_v2
+#define cublasDasum cublasDasum_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -239,6 +243,15 @@ cublasStatus_t cublasSetVector(int n, int elemSize, const void *x, int incx,
     void *y, int incy);
 cublasStatus_t cublasGetVector(int n, int elemSize, const void *x, int incx,
     void *y, int incy);
+
+cublasStatus_t cublasIsamax_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, int *result);
+cublasStatus_t cublasIdamax_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, int *result);
+cublasStatus_t cublasSasum_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, float *result);
+cublasStatus_t cublasDasum_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, double *result);
 
 #ifdef __cplusplus
 }

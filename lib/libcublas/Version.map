@@ -44,6 +44,10 @@ libcublas.so.13 {
 		cublasSgemvStridedBatched;
 		cublasSetVector;
 		cublasGetVector;
+		cublasIsamax_v2;
+		cublasIdamax_v2;
+		cublasSasum_v2;
+		cublasDasum_v2;
 	local:
 		*;
 };

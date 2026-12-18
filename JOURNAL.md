@@ -2082,3 +2082,8 @@ scratch in tmp/.
 
 - Add pointer-array and signed-stride FP32 GEMV batching. Implement SetVector and GetVector through the native CUDA copy paths with contiguous and strided addressing. The host backend validates all pointer-table members before modifying any output.
 - Guarded missing-export reds, batched GEMV host arithmetic and four accepted fake launches, and fake device vector transfer checks for contiguous and strided copies and invalid arguments, and null batch member red and green checks.
+
+## 2026-12-18 #2433 Add native absolute vector reductions
+
+- Add FP32 and FP64 index-of-maximum-absolute-value and absolute-sum reductions. Support both result pointer modes and preserve index tie ordering.
+- Guarded missing-export reds, host absolute reductions and index ties, and six accepted fake launches per precision.
