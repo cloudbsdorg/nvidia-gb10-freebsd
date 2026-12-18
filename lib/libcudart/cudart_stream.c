@@ -216,7 +216,7 @@ cudaEventRecord(cudaEvent_t event, cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuEventRecord(event, stream),
+	return (poll_result(cuEventRecord(event, legacy_stream_handle(stream)),
 	    "the driver refused to record the event"));
 }
 

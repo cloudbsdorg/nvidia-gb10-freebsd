@@ -1066,6 +1066,10 @@ and its
 form find the block size with the most resident threads, a warp at a time
 from the largest the kernel and the limit allow, and the grid that fills the
 device.
+The Runtime bridge
+.Fn cudaNativeDriverOccupancyVariableSMem
+passes callback data through the same candidate search and scores active
+warps for the public C++ occupancy query.
 .Pp
 .Fn cuLaunchKernelEx
 launches like

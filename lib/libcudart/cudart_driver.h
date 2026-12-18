@@ -70,7 +70,8 @@
 	X(cudaNativeProviderHint)	\
 	X(cuDeviceGetByPCIBusId)		\
 	X(cuDeviceGetPCIBusId)		\
-	X(cuGetProcAddress_v2)
+	X(cuGetProcAddress_v2)		\
+	X(cudaNativeDriverOccupancyVariableSMem)
 
 struct cudart_driver_table {
 #define CUDART_DRIVER_SLOT(name) __typeof__(name) *name;

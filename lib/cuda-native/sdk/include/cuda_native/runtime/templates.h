@@ -138,6 +138,48 @@ cudaOccupancyMaxActiveBlocksPerMultiprocessor(int *numBlocks, T func,
 	    reinterpret_cast<const void *>(func), blockSize, dynamicSMemSize));
 }
 
+namespace cuda_native_runtime {
+
+/* A null function pointer cannot be called. Function objects are passed by
+ * value by the public API and live through the synchronous bridge call. */
+template <class F>
+static __inline__ bool
+occupancy_callback_present(F &)
+{
+	return (true);
+}
+
+template <class F>
+static __inline__ bool
+occupancy_callback_present(F *&callback)
+{
+	return (callback != nullptr);
+}
+
+template <class F>
+static __inline__ size_t
+occupancy_shared_size(int blockSize, void *user)
+{
+	return ((*static_cast<F *>(user))(blockSize));
+}
+
+} // namespace cuda_native_runtime
+
+template <typename UnaryFunction, class T>
+static __inline__ cudaError_t
+cudaOccupancyMaxPotentialBlockSizeVariableSMem(int *minGridSize,
+    int *blockSize, T func, UnaryFunction blockSizeToDynamicSMemSize,
+    int blockSizeLimit = 0)
+{
+	auto callback = cuda_native_runtime::occupancy_callback_present(
+	    blockSizeToDynamicSMemSize) ?
+	    &cuda_native_runtime::occupancy_shared_size<UnaryFunction> : nullptr;
+
+	return (::cudaNativeRuntimeOccupancyVariableSMem(minGridSize,
+	    blockSize, reinterpret_cast<const void *>(func), callback,
+	    __builtin_addressof(blockSizeToDynamicSMemSize), blockSizeLimit));
+}
+
 /* ---- symbols: a __device__ or __constant__ variable is the argument ---- */
 
 template <class T>

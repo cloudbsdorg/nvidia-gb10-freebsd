@@ -2106,3 +2106,22 @@ check native kernel access through the returned stride.
 Capture-mode exchange swaps the requested state with the calling thread's
 current state without initializing a device. The two tests failed red on
 the missing Runtime declarations before their implementations were added.
+
+## 2026-12-18 — Runtime variable occupancy and legacy event record (#2433)
+
+The C++ Runtime occupancy query carries its shared-memory callable through a
+native Driver callback and uses the Driver's occupancy traversal with active
+warps as the selection metric. The C++ red compile failed on the missing
+entry point. The GB10 and GB206 native runs will compare the recommendations
+against compiled-kernel resource metadata.
+
+Recording an event on the explicit legacy stream uses the same path as a
+null stream handle. The fake ordering case previously rejected that handle.
+Native queue-backed event completion, per-thread streams, and capture remain
+open for the event-record row.
+
+The Driver documentation counts all current exports. The provider test now
+verifies the reported warp size and checks that the still unsupported opt-in
+shared memory size returns a reason and preserves the output. The existing
+Driver API test keeps its translation unit and splits domain cases into
+bounded private fixtures.

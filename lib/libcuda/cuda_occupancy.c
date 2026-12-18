@@ -10,6 +10,7 @@
  * kernel with no compiled code has no register count: the registers do not
  * limit it.
  */
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "cuda_internal.h"
@@ -172,13 +173,18 @@ cuOccupancyMaxActiveBlocksPerMultiprocessor(int *numBlocks, CUfunction func,
 	    func, blockSize, dynamicSMemSize, CU_OCCUPANCY_DEFAULT));
 }
 
-/* The best block size: the most resident threads, from the largest block
- * the kernel and the caller allow down to one warp, a warp at a time; the
- * largest of equals wins. */
+struct potential_callback {
+	cudaNativeOccupancySizeFn size_for_block;
+	void *user;
+	bool count_warps;
+};
+
+/* Search the largest allowed block and then each smaller whole warp.
+ * Visiting large candidates first breaks ties in favor of fewer blocks. */
 static void
 potential_search(const cuda_function_info *info, const cuda_sm_limits *limits,
-    unsigned largest, CUoccupancyB2DSize blockSizeToDynamicSMemSize,
-    size_t dynamicSMemSize, unsigned *best_size, unsigned *best_blocks)
+    unsigned largest, const struct potential_callback *callback,
+    unsigned *best_size, unsigned *best_blocks)
 {
 	unsigned size, blocks, resident, best_resident = 0;
 	size_t dynamic;
@@ -189,10 +195,10 @@ potential_search(const cuda_function_info *info, const cuda_sm_limits *limits,
 	    size -= CUDA_WARP_SIZE) {
 		unsigned tried = size < largest ? size : largest;
 
-		dynamic = blockSizeToDynamicSMemSize != NULL ?
-		    blockSizeToDynamicSMemSize((int)tried) : dynamicSMemSize;
+		dynamic = callback->size_for_block((int)tried, callback->user);
 		blocks = cuda_occupancy_blocks(limits, info, tried, dynamic);
-		resident = blocks * tried;
+		resident = blocks * (callback->count_warps ?
+		    size / CUDA_WARP_SIZE : tried);
 		if (resident > best_resident) {
 			best_resident = resident;
 			*best_size = tried;
@@ -201,10 +207,10 @@ potential_search(const cuda_function_info *info, const cuda_sm_limits *limits,
 	}
 }
 
-CUresult
-cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
-    CUfunction func, CUoccupancyB2DSize blockSizeToDynamicSMemSize,
-    size_t dynamicSMemSize, int blockSizeLimit, unsigned int flags)
+static CUresult
+potential_occupancy(int *minGridSize, int *blockSize, CUfunction func,
+    const struct potential_callback *callback, int blockSizeLimit,
+    unsigned int flags)
 {
 	cuda_function_info info;
 	cuda_sm_limits limits;
@@ -216,7 +222,8 @@ cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
 		cuda_reason_set("an output pointer of the block size is null");
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
-	if (blockSizeLimit < 0 || (flags & ~(unsigned)CU_OCCUPANCY_DISABLE_CACHING_OVERRIDE) != 0) {
+	if (blockSizeLimit < 0 ||
+	    (flags & ~(unsigned)CU_OCCUPANCY_DISABLE_CACHING_OVERRIDE) != 0) {
 		cuda_reason_set("the block size limit is negative, or the flags "
 		    "are not ones the occupancy calls know");
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -232,11 +239,62 @@ cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
 	largest = cuda_function_max_threads(info.context, &info, &limits);
 	if (blockSizeLimit != 0 && (unsigned)blockSizeLimit < largest)
 		largest = (unsigned)blockSizeLimit;
-	potential_search(&info, &limits, largest, blockSizeToDynamicSMemSize,
-	    dynamicSMemSize, &best_size, &best_blocks);
+	potential_search(&info, &limits, largest, callback, &best_size,
+	    &best_blocks);
 	*blockSize = (int)best_size;
 	*minGridSize = (int)(best_blocks * (unsigned)sms);
 	return (CUDA_SUCCESS);
+}
+
+struct driver_size {
+	CUoccupancyB2DSize by_block;
+	size_t fixed;
+};
+
+static size_t
+driver_size_for_block(int blockSize, void *user)
+{
+	const struct driver_size *size = user;
+
+	return (size->by_block != NULL ? size->by_block(blockSize) : size->fixed);
+}
+
+CUresult
+cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
+    CUfunction func, CUoccupancyB2DSize blockSizeToDynamicSMemSize,
+    size_t dynamicSMemSize, int blockSizeLimit, unsigned int flags)
+{
+	struct driver_size size = {
+		.by_block = blockSizeToDynamicSMemSize,
+		.fixed = dynamicSMemSize,
+	};
+	const struct potential_callback callback = {
+		.size_for_block = driver_size_for_block,
+		.user = &size,
+		.count_warps = false,
+	};
+
+	return (potential_occupancy(minGridSize, blockSize, func, &callback,
+	    blockSizeLimit, flags));
+}
+
+CUresult
+cudaNativeDriverOccupancyVariableSMem(int *minGridSize, int *blockSize,
+    CUfunction func, cudaNativeOccupancySizeFn sizeForBlock, void *user,
+    int blockSizeLimit)
+{
+	const struct potential_callback callback = {
+		.size_for_block = sizeForBlock,
+		.user = user,
+		.count_warps = true,
+	};
+
+	if (sizeForBlock == NULL) {
+		cuda_reason_set("the shared-memory callback is null");
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	return (potential_occupancy(minGridSize, blockSize, func, &callback,
+	    blockSizeLimit, CU_OCCUPANCY_DEFAULT));
 }
 
 CUresult

@@ -203,7 +203,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" |
     grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
@@ -260,6 +260,27 @@ if [ "$rc" -eq 0 ]; then
 	    env CUDA_NATIVE_DRIVER_LIBRARY=/nonexistent/libcuda.so.1 "$CAPTURE_MODE"
 else
 	sed -n '1,60p' "$W/build-capture-mode.log"
+fi
+
+# Exercise the public C++ wrapper and the shared Runtime with a stateful functor.
+OCCUPANCY_VARIABLE=$W/bin/occupancy_variable_test
+clang++ -x cuda --cuda-host-only -nocudainc -nocudalib \
+    -std=c++11 -Wall -Wextra -Werror -pthread -I"$SDKINC" \
+    -c "$T/occupancy_variable_test.cc" -o "$W/occupancy_variable.o" \
+    >"$W/build-occupancy-variable.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then
+	c++ -pthread "$W/occupancy_variable.o" -L"$O/libcudart" -lcudart \
+	    -o "$OCCUPANCY_VARIABLE" >>"$W/build-occupancy-variable.log" 2>&1
+	rc=$?
+fi
+expect_rc "the C++ variable shared-memory occupancy test links to the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "variable shared memory occupancy honors functors and block limits" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206 \
+	    "$OCCUPANCY_VARIABLE"
+else
+	sed -n '1,60p' "$W/build-occupancy-variable.log"
 fi
 
 # ---- the runtime launches kernels: libcuda and libcudart in one program ---

@@ -470,7 +470,13 @@ and
 .Fn cuFuncSetAttribute ,
 and the occupancy calls call the occupancy calls of the driver (the
 maximum potential block size has no limit and no function of the block size
-in the C entry point).
+in that C entry point).
+The C++ API
+.Fn cudaOccupancyMaxPotentialBlockSizeVariableSMem
+uses a caller-provided function object to calculate the dynamic shared
+memory for each block size and respects a positive block-size limit.
+It recommends the block and grid sizes that maximize active warps
+with the fewest blocks.
 .Fn cudaLaunchKernelExC
 passes its configuration and its attributes, which have the layout of the
 driver's, to

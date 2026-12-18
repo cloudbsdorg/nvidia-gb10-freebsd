@@ -199,6 +199,10 @@ streams_mode(int argc, char **argv)
 	CHECK_EQ(cudaEventDestroy(gone), cudaSuccess);
 	FAILS(cudaEventDestroy(gone), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(gone, s), cudaErrorInvalidResourceHandle);
+	FAILS(cudaEventRecord(gone, cudaStreamLegacy),
+	    cudaErrorInvalidResourceHandle);
+	FAILS(cudaEventRecord(NULL, cudaStreamLegacy),
+	    cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventRecord(a, dead), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventSynchronize(gone), cudaErrorInvalidResourceHandle);
 	FAILS(cudaEventQuery(gone), cudaErrorInvalidResourceHandle);
@@ -278,13 +282,14 @@ static void
 check_not_ready(void)
 {
 	cudaStream_t s = NULL;
-	cudaEvent_t e = NULL, f = NULL;
+	cudaEvent_t e = NULL, f = NULL, explicit_legacy = NULL;
 	struct waiter ev = { 0 }, st = { 0 }, legacy = { 0 }, dev = { 0 };
 	float ms = 0;
 
 	CHECK_EQ(cudaStreamCreate(&s), cudaSuccess);
 	CHECK_EQ(cudaEventCreate(&e), cudaSuccess);
 	CHECK_EQ(cudaEventCreate(&f), cudaSuccess);
+	CHECK_EQ(cudaEventCreate(&explicit_legacy), cudaSuccess);
 	cuda_fake_sync_hold(1);
 	CHECK_EQ(cudaEventRecord(e, s), cudaSuccess);
 	CHECK_EQ(cudaEventQuery(e), cudaErrorNotReady);
@@ -294,7 +299,12 @@ check_not_ready(void)
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
 	CHECK_EQ(cudaStreamWaitEvent(cudaStreamLegacy, e, cudaEventWaitDefault),
 	    cudaSuccess);
+	/* Later records are held by the stream dependency. */
+	cuda_fake_sync_hold(0);
 	CHECK_EQ(cudaEventRecord(f, NULL), cudaSuccess);
+	CHECK_EQ(cudaEventRecord(explicit_legacy, cudaStreamLegacy), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(f), cudaErrorNotReady);
+	CHECK_EQ(cudaEventQuery(explicit_legacy), cudaErrorNotReady);
 	CHECK_EQ(cudaEventElapsedTime(&ms, e, f), cudaErrorNotReady);
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
 	ev.event = e;
@@ -322,6 +332,9 @@ check_not_ready(void)
 	CHECK_EQ(cudaStreamQuery(s), cudaSuccess);
 	CHECK_EQ(cudaStreamQuery(cudaStreamLegacy), cudaSuccess);
 	CHECK_EQ(cudaEventElapsedTime(&ms, e, f), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(f), cudaSuccess);
+	CHECK_EQ(cudaEventQuery(explicit_legacy), cudaSuccess);
+	CHECK_EQ(cudaEventDestroy(explicit_legacy), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(e), cudaSuccess);
 	CHECK_EQ(cudaEventDestroy(f), cudaSuccess);
 	CHECK_EQ(cudaStreamDestroy(s), cudaSuccess);

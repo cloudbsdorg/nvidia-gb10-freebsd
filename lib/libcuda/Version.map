@@ -79,6 +79,7 @@ CUDA_1.0 {
 		cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
 		cuOccupancyMaxPotentialBlockSize;
 		cuOccupancyMaxPotentialBlockSizeWithFlags;
+		cudaNativeDriverOccupancyVariableSMem;
 		cuGetErrorName;
 		cuGetErrorString;
 		cuGetProcAddress;
