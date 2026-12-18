@@ -16,19 +16,20 @@
 #include "cublas_internal.h"
 #include "gemm_math.h"
 
-/* The compute types by the accumulation they ask for. */
-enum compute_class { COMPUTE_NONE, COMPUTE_32, COMPUTE_16 };
+/* Storage compatibility classes. Both FP32 classes use FP32 accumulation. */
+enum compute_class { COMPUTE_NONE, COMPUTE_32, COMPUTE_32_FAST, COMPUTE_16 };
 
-static int
+static enum compute_class
 compute_class_of(int compute)
 {
 	switch (compute) {
 	case CUBLAS_COMPUTE_32F:
 	case CUBLAS_COMPUTE_32F_PEDANTIC:
+		return (COMPUTE_32);
 	case CUBLAS_COMPUTE_32F_FAST_16F:
 	case CUBLAS_COMPUTE_32F_FAST_16BF:
 	case CUBLAS_COMPUTE_32F_FAST_TF32:
-		return (COMPUTE_32);
+		return (COMPUTE_32_FAST);
 	case CUBLAS_COMPUTE_16F:
 	case CUBLAS_COMPUTE_16F_PEDANTIC:
 		return (COMPUTE_16);
@@ -54,20 +55,22 @@ dtype_of(int type)
 	}
 }
 
-/* The type combinations of the reference that the library runs: the types
- * of A (and B) and of C with the accumulation they go with. */
+/* Supported A/B and C storage types. The FAST modes allow narrowing FP32
+ * operands in a Tensor Core algorithm. The CUDA-core backend keeps FP32. */
 typedef struct combo {
-	int in, out, compute;
+	int in, out;
+	enum compute_class compute;
 } combo;
 static const combo combos[] = {
 	{ CB_F32, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_32 },
 	{ CB_F16, CB_F32, COMPUTE_32 }, { CB_BF16, CB_BF16, COMPUTE_32 },
-	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 }
+	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 },
+	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST }
 };
 #define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
 
 static int
-combo_known(int in, int out, int cls)
+combo_known(int in, int out, enum compute_class cls)
 {
 	int i;
 
@@ -92,7 +95,7 @@ algo_valid(int algo)
 
 /* The types of the job; the plain forms are single precision. */
 static cublasStatus_t
-check_types(const struct cb_gemm *g, struct cb_job *job, int *cls)
+check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
 	*cls = COMPUTE_32;
 	job->adt = job->bdt = job->cdt = CB_F32;
@@ -114,7 +117,7 @@ check_types(const struct cb_gemm *g, struct cb_job *job, int *cls)
 
 /* Widen host factors now. Keep device addresses for a stream-ordered load. */
 static cublasStatus_t
-read_scales(const struct cb_gemm *g, struct cb_job *job, int cls)
+read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 {
 	const enum cb_dtype dtype = cls == COMPUTE_16 ? CB_F16 : CB_F32;
 
@@ -178,7 +181,7 @@ cublasStatus_t
 cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 {
 	cublasStatus_t st;
-	int cls;
+	enum compute_class cls;
 
 	if (!cb_handle_valid(g->h))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);

@@ -2050,3 +2050,8 @@ scratch in tmp/.
 
 - The guarded FP4 red named the missing scale-mode attributes and values. The Lt kernel now reads packed E2M1 inputs and their tiled UE4M3 scale factors through the native runtime.
 - The regression covers block offsets across K tiles and row groups, FP32, FP16 and BF16 output, and rejected scaling configurations. It uses the same output conversion and launch path as the FP8 case.
+
+## 2026-12-18 #2433 native cuBLAS FAST precision validation
+
+- The guarded red showed that the FAST GEMM Ex modes accepted reduced storage. Separate these modes' FP32 storage validation from ordinary FP32 accumulation, retaining native FP32 arithmetic for the supported tuples.
+- The regression exercises single, strided, and pointer-array GEMM Ex and checks valid arithmetic and rejected FP16 and BF16 storage in each mode.
