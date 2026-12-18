@@ -18,6 +18,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <cublas_v2.h>
+
+#include "../cuda-native/sdk/include/cuComplex.h"
+
 #ifdef __CUDACC__
 #define CB_HD __host__ __device__
 #else
@@ -25,7 +29,7 @@
 #endif
 
 /* The element types of a matrix. */
-enum cb_dtype { CB_F32, CB_F16, CB_BF16, CB_F64, CB_DTYPES };
+enum cb_dtype { CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_DTYPES };
 
 /* The layout of the 16-bit and 32-bit floating point formats. */
 #define CB_HALF_SIGN 0x8000u
@@ -157,11 +161,23 @@ cb_load(const void *p, int dt, long long i)
 	return (((const float *)p)[i]);
 }
 
-/* A scalar keeps its original precision in the shared request. */
-static inline CB_HD double
+/* A scalar keeps its original precision and both complex components. */
+union cb_gemm_scalar {
+	double real;
+	cuComplex c32;
+};
+
+static inline CB_HD union cb_gemm_scalar
 cb_load_scalar(const void *p, enum cb_dtype dtype)
 {
-	return (dtype == CB_F64 ? *(const double *)p : cb_load(p, dtype, 0));
+	union cb_gemm_scalar value;
+
+	if (dtype == CB_C32)
+		value.c32 = *(const cuComplex *)p;
+	else
+		value.real = dtype == CB_F64 ? *(const double *)p :
+		    cb_load(p, dtype, 0);
+	return (value);
 }
 
 static inline CB_HD void
@@ -179,6 +195,8 @@ cb_store(void *p, int dt, long long i, float v)
 static inline CB_HD int
 cb_dtype_size(int dt)
 {
+	if (dt == CB_C32)
+		return (sizeof(cuComplex));
 	if (dt == CB_F64)
 		return (sizeof(double));
 	return (dt == CB_F32 ? sizeof(float) : sizeof(uint16_t));
@@ -186,18 +204,19 @@ cb_dtype_size(int dt)
 
 /* What one element needs to know about the product. */
 struct cb_dims {
-	int ta, tb, m, n, k;
+	cublasOperation_t ta, tb;
+	int m, n, k;
 	int lda, ldb, ldc;
 	int adt, bdt, cdt;
-	double alpha, beta;
+	union cb_gemm_scalar alpha, beta;
 };
 
 /* The address of a logical (row, col) cell after applying the real
  * matrix operation. The underlying layout is column-major. */
 static inline CB_HD long long
-cb_op_index(int row, int col, int ld, bool transposed)
+cb_op_index(int row, int col, int ld, cublasOperation_t op)
 {
-	if (transposed)
+	if (op != CUBLAS_OP_N)
 		return ((long long)col + (long long)row * ld);
 	return ((long long)row + (long long)col * ld);
 }
@@ -208,32 +227,88 @@ cb_gemm_cell_fp64(const struct cb_dims *d, const double *A, const double *B,
 {
 	double acc = 0.0, out;
 
-	if (d->alpha != 0.0)
+	if (d->alpha.real != 0.0)
 		for (int p = 0; p < d->k; p++)
 			acc = __builtin_fma(A[cb_op_index(i, p, d->lda, d->ta)],
 			    B[cb_op_index(p, j, d->ldb, d->tb)], acc);
-	out = d->alpha * acc;
-	if (d->beta != 0.0)
-		out += d->beta * C[at];
+	out = d->alpha.real * acc;
+	if (d->beta.real != 0.0)
+		out += d->beta.real * C[at];
 	C[at] = out;
 }
 
-/* One element of C. The non-FP64 paths retain FP32 scalar arithmetic. */
+static inline CB_HD bool
+cb_c32_zero(cuComplex value)
+{
+	return (value.x == 0.0f && value.y == 0.0f);
+}
+
+static inline CB_HD cuComplex
+cb_c32_product(cuComplex x, cuComplex y)
+{
+	const cuComplex product = {
+		x.x * y.x - x.y * y.y,
+		x.x * y.y + x.y * y.x
+	};
+
+	return (product);
+}
+
+static inline CB_HD void
+cb_gemm_cell_c32(const struct cb_dims *d, const cuComplex *A,
+    const cuComplex *B, cuComplex *C, int i, int j, long long at)
+{
+	const cuComplex alpha = d->alpha.c32, beta = d->beta.c32;
+	cuComplex out = {0.0f, 0.0f};
+
+	if (d->k > 0 && !cb_c32_zero(alpha)) {
+		cuComplex sum = {0.0f, 0.0f};
+
+		for (int p = 0; p < d->k; p++) {
+			cuComplex x = A[cb_op_index(i, p, d->lda, d->ta)];
+			cuComplex y = B[cb_op_index(p, j, d->ldb, d->tb)];
+
+			if (d->ta == CUBLAS_OP_C)
+				x.y = -x.y;
+			if (d->tb == CUBLAS_OP_C)
+				y.y = -y.y;
+			sum.x = __builtin_fmaf(x.x, y.x, sum.x);
+			sum.x = __builtin_fmaf(-x.y, y.y, sum.x);
+			sum.y = __builtin_fmaf(x.x, y.y, sum.y);
+			sum.y = __builtin_fmaf(x.y, y.x, sum.y);
+		}
+		out = cb_c32_product(alpha, sum);
+	}
+	if (!cb_c32_zero(beta)) {
+		const cuComplex addend = cb_c32_product(beta, C[at]);
+
+		out.x += addend.x;
+		out.y += addend.y;
+	}
+	C[at] = out;
+}
+
+/* One element of C, in the validated precision. */
 static inline CB_HD void
 cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
     int i, int j)
 {
-	long long at = cb_op_index(i, j, d->ldc, false);
+	long long at = cb_op_index(i, j, d->ldc, CUBLAS_OP_N);
 	float alpha, beta;
 	float acc = 0.0f, out;
 
+	if (d->adt == CB_C32) {
+		cb_gemm_cell_c32(d, (const cuComplex *)A, (const cuComplex *)B,
+		    (cuComplex *)C, i, j, at);
+		return;
+	}
 	if (d->adt == CB_F64) {
 		cb_gemm_cell_fp64(d, (const double *)A, (const double *)B,
 		    (double *)C, i, j, at);
 		return;
 	}
-	alpha = (float)d->alpha;
-	beta = (float)d->beta;
+	alpha = (float)d->alpha.real;
+	beta = (float)d->beta.real;
 	if (alpha != 0.0f)
 		for (int p = 0; p < d->k; p++) {
 			float x = cb_load(A, d->adt, cb_op_index(i, p, d->lda, d->ta));

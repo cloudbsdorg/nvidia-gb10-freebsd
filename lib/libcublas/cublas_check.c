@@ -49,6 +49,8 @@ static int
 dtype_of(int type)
 {
 	switch (type) {
+	case CUDA_C_32F:
+		return (CB_C32);
 	case CUDA_R_64F:
 		return (CB_F64);
 	case CUDA_R_32F:
@@ -73,7 +75,8 @@ static const combo combos[] = {
 	{ CB_F16, CB_F32, COMPUTE_32 }, { CB_BF16, CB_BF16, COMPUTE_32 },
 	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 },
 	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST },
-	{ .in = CB_F64, .out = CB_F64, .compute = COMPUTE_64 }
+	{ .in = CB_F64, .out = CB_F64, .compute = COMPUTE_64 },
+	{ .in = CB_C32, .out = CB_C32, .compute = COMPUTE_32 }
 };
 #define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
 
@@ -114,7 +117,8 @@ check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls
 	job->adt = dtype_of(g->at);
 	job->bdt = dtype_of(g->bt);
 	job->cdt = dtype_of(g->ct);
-	if (job->adt < 0 || job->bdt < 0 || job->cdt < 0 ||
+	if ((g->ex && job->adt == CB_C32) ||
+	    job->adt < 0 || job->bdt < 0 || job->cdt < 0 ||
 	    job->adt != job->bdt || !combo_known(job->adt, job->cdt, *cls))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	return (CUBLAS_STATUS_SUCCESS);
@@ -130,6 +134,8 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 		dtype = CB_F16;
 	else if (cls == COMPUTE_64)
 		dtype = CB_F64;
+	else if (job->adt == CB_C32)
+		dtype = CB_C32;
 
 	if (g->alpha == NULL || g->beta == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -137,7 +143,7 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 	if (g->h->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
 		job->device_scales.alpha = g->alpha;
 		job->device_scales.beta = g->beta;
-		job->alpha = job->beta = 0.0;
+		job->alpha = job->beta = (union cb_gemm_scalar){ .real = 0.0 };
 	} else {
 		job->alpha = cb_load_scalar(g->alpha, dtype);
 		job->beta = cb_load_scalar(g->beta, dtype);
@@ -175,15 +181,53 @@ check_shape(const struct cb_gemm *g)
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
-/* The typed FP64 batch offsets must fit in bytes, including the last
- * member. A strided batch describes nonzero distances between matrices. */
-static int
-fp64_stride_fits(long long stride, int batch)
+/* Typed FP64 and complex batch displacements must fit in bytes. */
+static bool
+stride_fits(long long stride, int batch, int width)
 {
-	long long last = batch > 1 ? batch - 1 : 1;
-	long long limit = PTRDIFF_MAX / (long long)sizeof(double) / last;
+	const long long last = batch > 1 ? batch - 1 : 1;
+	const long long limit = PTRDIFF_MAX / (long long)width / last;
 
 	return (stride != 0 && stride >= -limit && stride <= limit);
+}
+
+/* The largest element index a column-major operand can access. */
+static long long
+matrix_last(int rows, int cols, int ld)
+{
+	if (rows == 0 || cols == 0)
+		return (0);
+	return ((long long)(cols - 1) * ld + rows - 1);
+}
+
+/* The C32 matrix footprint and any positive displacement both contribute
+ * to the largest byte offset. For negative strides the maxima are in the
+ * first member, and stride_fits() checks the lower end separately. */
+static bool
+complex_extent_fits(long long last, long long stride, int batch)
+{
+	const long long limit = PTRDIFF_MAX / (long long)sizeof(cuComplex) - 1;
+
+	if (last > limit)
+		return (false);
+	return (batch <= 1 || stride <= 0 ||
+	    stride <= (limit - last) / (batch - 1));
+}
+
+static bool
+complex_layout_fits(const struct cb_gemm *g)
+{
+	const bool transpose_a = g->ta != CUBLAS_OP_N;
+	const bool transpose_b = g->tb != CUBLAS_OP_N;
+	const long long a = matrix_last(transpose_a ? g->k : g->m,
+	    transpose_a ? g->m : g->k, g->lda);
+	const long long b = matrix_last(transpose_b ? g->n : g->k,
+	    transpose_b ? g->k : g->n, g->ldb);
+	const long long c = matrix_last(g->m, g->n, g->ldc);
+
+	return (complex_extent_fits(a, g->sa, g->batch) &&
+	    complex_extent_fits(b, g->sb, g->batch) &&
+	    complex_extent_fits(c, g->sc, g->batch));
 }
 
 /* The pointers a request names, for a request that does work. */
@@ -219,10 +263,13 @@ cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
 	if (job->empty)
 		return (CUBLAS_STATUS_SUCCESS);
-	if (cls == COMPUTE_64 && g->form == CB_FORM_STRIDED &&
-	    (!fp64_stride_fits(g->sa, g->batch) ||
-	    !fp64_stride_fits(g->sb, g->batch) ||
-	    !fp64_stride_fits(g->sc, g->batch)))
+	if ((cls == COMPUTE_64 || job->adt == CB_C32) &&
+	    g->form == CB_FORM_STRIDED &&
+	    (!stride_fits(g->sa, g->batch, cb_dtype_size(job->adt)) ||
+	    !stride_fits(g->sb, g->batch, cb_dtype_size(job->bdt)) ||
+	    !stride_fits(g->sc, g->batch, cb_dtype_size(job->cdt))))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (job->adt == CB_C32 && !complex_layout_fits(g))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (check_pointers(g));
 }

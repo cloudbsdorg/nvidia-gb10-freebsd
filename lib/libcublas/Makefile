@@ -11,11 +11,11 @@ VERSION_MAP=	${.CURDIR}/Version.map
 API=		${.CURDIR}/api
 SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
-		cublas_api_gen.c
+		cublas_grouped.c cublas_api_gen.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
-		${SDK_HEADERS}/library_types.h
+		${SDK_HEADERS}/library_types.h ${SDK_HEADERS}/cuComplex.h
 MAN=		man/libcublas.3
 SDKINC?=	${SDK_HEADERS}
 LT_OBJ?=	${.OBJDIR}/../lt
@@ -43,7 +43,8 @@ LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
 OBJS+=		cublas_device.o
 CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_math.h \
-		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
+		${SDK_HEADERS}/cuComplex.h
 cublas_device.o: ${CUDA_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
@@ -62,7 +63,8 @@ cublas_api_gen.c: ${API}/cublas_api.def ${API}/genapi.awk cublas_api_args.h
 	awk -v mode=wrapper -v select=blas -f ${API}/genapi.awk \
 	    ${API}/cublas_api.def > ${.TARGET}
 
-cublas_refuse.o cublas_refuse.pico cublas_api_gen.o cublas_api_gen.pico: \
+cublas_grouped.o cublas_grouped.pico cublas_refuse.o cublas_refuse.pico \
+    cublas_api_gen.o cublas_api_gen.pico: \
     cublas_api_args.h
 
 .include <bsd.lib.mk>

@@ -322,3 +322,11 @@ cb_impl_cublasStrsmBatched(const struct cb_args_cublasStrsmBatched *a)
 	return (mutant() == M_REFUSED_OK ? CUBLAS_STATUS_SUCCESS :
 	    CUBLAS_STATUS_NOT_SUPPORTED);
 }
+
+cublasStatus_t
+cb_impl_cublasGemmGroupedBatchedEx(
+    const struct cb_args_cublasGemmGroupedBatchedEx *a)
+{
+	(void)a;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}

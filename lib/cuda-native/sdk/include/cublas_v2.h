@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <cuComplex.h>
 #include <driver_types.h>
 #include <library_types.h>
 
@@ -127,6 +128,7 @@ typedef struct __half __half;
 #define cublasSetWorkspace cublasSetWorkspace_v2
 #define cublasSgemm cublasSgemm_v2
 #define cublasDgemm cublasDgemm_v2
+#define cublasCgemm cublasCgemm_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -150,48 +152,31 @@ cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,
  * CUBLAS_NATIVE_VERSION_STRING). */
 void cublasNativeGetVersion(int *major, int *minor, int *patch);
 
-cublasStatus_t cublasSgemm_v2(cublasHandle_t handle, cublasOperation_t transa,
-    cublasOperation_t transb, int m, int n, int k, const float *alpha,
-    const float *A, int lda, const float *B, int ldb, const float *beta,
-    float *C, int ldc);
-cublasStatus_t cublasSgemmBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const float *alpha, const float *const Aarray[], int lda,
-    const float *const Barray[], int ldb, const float *beta,
-    float *const Carray[], int ldc, int batchCount);
-cublasStatus_t cublasSgemmStridedBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const float *alpha, const float *A, int lda, long long strideA,
-    const float *B, int ldb, long long strideB, const float *beta, float *C,
-    int ldc, long long strideC, int batchCount);
-cublasStatus_t cublasHgemm(cublasHandle_t handle, cublasOperation_t transa,
-    cublasOperation_t transb, int m, int n, int k, const __half *alpha,
-    const __half *A, int lda, const __half *B, int ldb, const __half *beta,
-    __half *C, int ldc);
-cublasStatus_t cublasHgemmBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const __half *alpha, const __half *const Aarray[], int lda,
-    const __half *const Barray[], int ldb, const __half *beta,
-    __half *const Carray[], int ldc, int batchCount);
-cublasStatus_t cublasHgemmStridedBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const __half *alpha, const __half *A, int lda, long long strideA,
-    const __half *B, int ldb, long long strideB, const __half *beta,
-    __half *C, int ldc, long long strideC, int batchCount);
-cublasStatus_t cublasDgemm_v2(cublasHandle_t handle, cublasOperation_t transa,
-    cublasOperation_t transb, int m, int n, int k, const double *alpha,
-    const double *A, int lda, const double *B, int ldb, const double *beta,
-    double *C, int ldc);
-cublasStatus_t cublasDgemmBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const double *alpha, const double *const Aarray[], int lda,
-    const double *const Barray[], int ldb, const double *beta,
-    double *const Carray[], int ldc, int batchCount);
-cublasStatus_t cublasDgemmStridedBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const double *alpha, const double *A, int lda, long long strideA,
-    const double *B, int ldb, long long strideB, const double *beta, double *C,
-    int ldc, long long strideC, int batchCount);
+#define CUBLAS_DECLARE_TYPED_GEMM(TYPE, SINGLE, BATCHED, STRIDED)          \
+cublasStatus_t SINGLE(cublasHandle_t handle, cublasOperation_t transa,     \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *A, int lda, const TYPE *B, int ldb, const TYPE *beta,      \
+    TYPE *C, int ldc);                                                     \
+cublasStatus_t BATCHED(cublasHandle_t handle, cublasOperation_t transa,    \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *const Aarray[], int lda, const TYPE *const Barray[], int ldb,\
+    const TYPE *beta, TYPE *const Carray[], int ldc, int batchCount);      \
+cublasStatus_t STRIDED(cublasHandle_t handle, cublasOperation_t transa,    \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *A, int lda, long long strideA, const TYPE *B, int ldb,     \
+    long long strideB, const TYPE *beta, TYPE *C, int ldc,                 \
+    long long strideC, int batchCount);
+
+CUBLAS_DECLARE_TYPED_GEMM(float, cublasSgemm_v2, cublasSgemmBatched,
+    cublasSgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(__half, cublasHgemm, cublasHgemmBatched,
+    cublasHgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(double, cublasDgemm_v2, cublasDgemmBatched,
+    cublasDgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(cuComplex, cublasCgemm_v2, cublasCgemmBatched,
+    cublasCgemmStridedBatched)
+#undef CUBLAS_DECLARE_TYPED_GEMM
+
 cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, const void *alpha,
     const void *A, cudaDataType Atype, int lda, const void *B,
@@ -211,6 +196,15 @@ cublasStatus_t cublasGemmStridedBatchedEx(cublasHandle_t handle,
     long long strideB, const void *beta, void *C, cudaDataType Ctype,
     int ldc, long long strideC, int batchCount,
     cublasComputeType_t computeType, cublasGemmAlgo_t algo);
+
+cublasStatus_t cublasGemmGroupedBatchedEx(cublasHandle_t handle,
+    const cublasOperation_t transa_array[], const cublasOperation_t transb_array[],
+    const int m_array[], const int n_array[], const int k_array[],
+    const void *alpha_array, const void *const Aarray[], cudaDataType_t Atype,
+    const int lda_array[], const void *const Barray[], cudaDataType_t Btype,
+    const int ldb_array[], const void *beta_array, void *const Carray[],
+    cudaDataType_t Ctype, const int ldc_array[], int group_count,
+    const int group_size[], cublasComputeType_t computeType);
 
 /* Declared, not implemented: they answer CUBLAS_STATUS_NOT_SUPPORTED. */
 cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,

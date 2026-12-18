@@ -16,13 +16,6 @@
 #include "cublas_backend.h"
 #include "gemm_math.h"
 
-// The edge of the square tile of C one block covers.
-#define CB_TILE 16
-// The largest value of the y grid dimension: 65535 blocks, so one launch
-// covers 65535 * CB_TILE columns.  The x dimension (2^31 - 1 blocks) holds
-// every int row count, and the batch (z, 65535) is split by cb_run_count.
-#define CB_GRID_Y_MAX 65535
-
 // Load both device factors when this output cell does work on the stream.
 static __device__ void
 load_device_scales(struct cb_dims *d, const struct cb_device_scales &scales)
@@ -85,24 +78,36 @@ tiles(int size)
 	return (((long long)size + CB_TILE - 1) / CB_TILE);
 }
 
-// One launch over a run of the batch.
-static void
-launch_run(const struct cb_job *job, const struct cb_dims *d, int first,
-    int count)
+// One launch over a run of the batch. Use the launch's return value so
+// a prior runtime error cannot change this request's status.
+static cudaError_t
+launch_run(const struct cb_job *job, struct cb_dims d, int first, int count)
 {
 	const struct cb_gemm *g = job->g;
 	dim3 block(CB_TILE, CB_TILE);
-	dim3 grid((unsigned)tiles(d->m), (unsigned)tiles(d->n), count);
-	cudaStream_t stream = (cudaStream_t)job->stream;
+	dim3 grid((unsigned)tiles(d.m), (unsigned)tiles(d.n), count);
+	struct cb_device_scales scales = job->device_scales;
 
-	if (g->form == CB_FORM_POINTERS)
-		gemm_pointer_kernel<<<grid, block, 0, stream>>>(*d, g->Aarr,
-		    g->Barr, g->Carr, first, job->device_scales);
-	else
-		gemm_strided_kernel<<<grid, block, 0, stream>>>(*d,
-		    (const char *)g->A, (const char *)g->B, (char *)g->C,
-		    g->sa * cb_dtype_size(d->adt), g->sb * cb_dtype_size(d->bdt),
-		    g->sc * cb_dtype_size(d->cdt), first, job->device_scales);
+	if (g->form == CB_FORM_POINTERS) {
+		const void *const *a = g->Aarr;
+		const void *const *b = g->Barr;
+		void *const *c = g->Carr;
+		void *args[] = {&d, &a, &b, &c, &first, &scales};
+
+		return (cudaLaunchKernel((const void *)gemm_pointer_kernel,
+		    grid, block, args, 0, job->stream));
+	}
+
+	const char *a = (const char *)g->A;
+	const char *b = (const char *)g->B;
+	char *c = (char *)g->C;
+	long long sa = g->sa * cb_dtype_size(d.adt);
+	long long sb = g->sb * cb_dtype_size(d.bdt);
+	long long sc = g->sc * cb_dtype_size(d.cdt);
+	void *args[] = {&d, &a, &b, &c, &sa, &sb, &sc, &first, &scales};
+
+	return (cudaLaunchKernel((const void *)gemm_strided_kernel,
+	    grid, block, args, 0, job->stream));
 }
 
 extern "C" cublasStatus_t
@@ -112,12 +117,17 @@ cb_device_gemm(const struct cb_job *job)
 	struct cb_dims d = cb_job_dims(job);
 	long long first;
 
-	if (tiles(d.n) > CB_GRID_Y_MAX) {
+	if (!cb_device_gemm_columns_fit(d.n)) {
 		fprintf(stderr, "libcublas: n=%d is more than the %lld columns "
 		    "one launch covers\n", d.n, (long long)CB_GRID_Y_MAX * CB_TILE);
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	}
-	for (first = 0; first < g->batch; first += CB_RUN_MAX)
-		launch_run(job, &d, (int)first, cb_run_count(g->batch, (int)first));
-	return (launch_status(cudaGetLastError()));
+	for (first = 0; first < g->batch; first += CB_RUN_MAX) {
+		cudaError_t status = launch_run(job, d, (int)first,
+		    cb_run_count(g->batch, (int)first));
+
+		if (status != cudaSuccess)
+			return (launch_status(status));
+	}
+	return (CUBLAS_STATUS_SUCCESS);
 }

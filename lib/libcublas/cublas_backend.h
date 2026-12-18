@@ -25,7 +25,7 @@ struct cb_job {
 	const struct cb_gemm *g;
 	int empty;			/* nothing to run: an empty product */
 	int adt, bdt, cdt;
-	double alpha, beta;
+	union cb_gemm_scalar alpha, beta;
 	struct cb_device_scales device_scales;
 	cudaStream_t stream;
 };
@@ -41,11 +41,21 @@ static inline struct cb_dims
 cb_job_dims(const struct cb_job *job)
 {
 	const struct cb_gemm *g = job->g;
-	struct cb_dims d = { g->ta != CUBLAS_OP_N, g->tb != CUBLAS_OP_N, g->m,
+	struct cb_dims d = { g->ta, g->tb, g->m,
 	    g->n, g->k, g->lda, g->ldb, g->ldc, job->adt, job->bdt, job->cdt,
 	    job->alpha, job->beta };
 
 	return (d);
+}
+
+/* Tile edge and y-grid limit of the native GEMM device kernel. */
+#define CB_TILE 16
+#define CB_GRID_Y_MAX 65535
+
+static inline bool
+cb_device_gemm_columns_fit(int columns)
+{
+	return (columns <= CB_TILE * CB_GRID_Y_MAX);
 }
 
 /* A device launch covers at most this many batch members (the limit of the

@@ -23,7 +23,8 @@ struct cb_gemm {
 	cublasHandle_t h;
 	int form;
 	int ex;			/* the extended forms: types and algorithm count */
-	int ta, tb, m, n, k, lda, ldb, ldc;
+	cublasOperation_t ta, tb;
+	int m, n, k, lda, ldb, ldc;
 	int at, bt, ct, compute, algo, batch;
 	long long sa, sb, sc;
 	const void *alpha, *beta;

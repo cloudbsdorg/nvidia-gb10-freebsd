@@ -29,9 +29,13 @@ libcublas.so.13 {
 		cublasDgemm_v2;
 		cublasDgemmBatched;
 		cublasDgemmStridedBatched;
+		cublasCgemm_v2;
+		cublasCgemmBatched;
+		cublasCgemmStridedBatched;
 		cublasGemmEx;
 		cublasGemmBatchedEx;
 		cublasGemmStridedBatchedEx;
+		cublasGemmGroupedBatchedEx;
 		cublasStrsmBatched;
 	local:
 		*;

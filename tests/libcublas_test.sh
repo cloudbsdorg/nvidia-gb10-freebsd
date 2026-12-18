@@ -211,7 +211,7 @@ expect_rc "a library that accumulates a 16F compute in half precision passes" "$
 mutant 18 cublasGemmEx,cublasGemmBatchedEx,cublasGemmStridedBatchedEx "the product skipped for a 16F compute type only"
 # The conversions of gemm_math.h against the compiler's own: all patterns, a
 # sweep of the floats and every tie.
-cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -o "$W/bin/convert_test" "$T/convert_test.c" -lm \
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$SDKINC" -o "$W/bin/convert_test" "$T/convert_test.c" -lm \
     >"$W/build-convert.log" 2>&1
 expect_rc "the conversion test builds" "$?" 0
 "$W/bin/convert_test" >"$W/convert.out" 2>&1

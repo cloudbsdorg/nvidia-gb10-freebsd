@@ -2065,3 +2065,9 @@ scratch in tmp/.
 
 - Missing-export reds identified all three typed Dgemm forms. Their shared dispatcher retains FP64 operands, scalars and accumulation across single, pointer-array and strided-batch calls.
 - The regression uses FP64 inputs close enough to round to the same FP32 value, plus padding and invalid-operation checks. The runtime fixture observes stream-ordered FP64 scalars with the fake provider.
+
+## 2026-12-18 #2433 native complex and grouped GEMM dispatch
+
+- Missing-export reds identified the three typed complex GEMM forms and grouped GEMM Ex. The typed kernels preserve complex operands and conjugation, and the shared typed fixture covers host and device scalar paths.
+- Grouped GEMM validates the complete shape and storage request before submitting any group, then uses native GEMM with the appropriate pointer-table offset. Its wide ABI uses the existing entry-point generator.
+- A fake-provider regression leaves an earlier runtime error pending before grouped GEMM. GEMM now reports each launch's direct return status and preserves the caller's pending error.

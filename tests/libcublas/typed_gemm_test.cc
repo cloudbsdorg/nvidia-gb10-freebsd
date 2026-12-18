@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include <cassert>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -152,7 +153,7 @@ verify_invalid(Form form, const Call &call, double initial, double initial_imag)
 		bad.count = 0;
 		invalid(bad, CUBLAS_STATUS_SUCCESS);
 	}
-#if defined(TEST_DOUBLE)
+#if defined(TEST_DOUBLE) || defined(TEST_COMPLEX)
 	if (form == Form::strided)
 		for (long long Call::*field : {&Call::sa, &Call::sb, &Call::sc}) {
 			bad = call;
@@ -163,6 +164,19 @@ verify_invalid(Form form, const Call &call, double initial, double initial_imag)
 			bad.*field = std::numeric_limits<long long>::min();
 			invalid(bad);
 		}
+#endif
+#if defined(TEST_COMPLEX)
+	bad = call;
+	bad.op_a = CUBLAS_OP_N;
+	bad.m = bad.k = bad.lda = bad.ldb = bad.ldc =
+	    std::numeric_limits<int>::max();
+	invalid(bad);
+	if (form == Form::strided) {
+		bad = call;
+		bad.sa = std::numeric_limits<std::ptrdiff_t>::max() /
+		    static_cast<long long>(sizeof(Element));
+		invalid(bad);
+	}
 #endif
 	bad = call;
 	bad.m = 0;
@@ -193,6 +207,39 @@ expect_cells(Form form, const Element *out, double first, double first_y,
 	expect(out[batch_padding], padding);
 	expect(out[out_stride + batch_padding], padding);
 }
+
+#if defined(TEST_COMPLEX)
+static void
+verify_complex_inputs(Form form, const Call &call, const Element &zero,
+    const Element &poison, double scaled_initial, double scaled_imag)
+{
+	Element *out = call.c;
+
+	out[0] = out[out_stride] = number(initial, initial_imag);
+	Call both_conjugated = call;
+	both_conjugated.op_b = CUBLAS_OP_C;
+	// Transposed B is stored as a packed row rather than a column.
+	both_conjugated.ldb = cols;
+	assert(invoke(form, both_conjugated) == CUBLAS_STATUS_SUCCESS);
+	// The conjugated products before alpha are -8-22i and 12-10i.
+	constexpr double first_both_real = 24.0, first_both_imag = -48.0;
+	constexpr double second_both_real = 52.0, second_both_imag = -4.0;
+	expect_cells(form, out, first_both_real, first_both_imag, second_both_real,
+	    second_both_imag);
+
+	out[0] = out[out_stride] = number(initial, initial_imag);
+	const Element poisoned_left[] = {poison, poison, poison, poison, poison, poison};
+	const Element *poisoned_pointers[] = {
+	    poisoned_left, poisoned_left + input_stride
+	};
+	Call zero_alpha = call;
+	zero_alpha.alpha = &zero;
+	zero_alpha.a = poisoned_left;
+	zero_alpha.a_array = poisoned_pointers;
+	assert(invoke(form, zero_alpha) == CUBLAS_STATUS_SUCCESS);
+	expect_cells(form, out, scaled_initial, scaled_imag, scaled_initial, scaled_imag);
+}
+#endif
 
 static void
 verify(Form form)
@@ -279,12 +326,15 @@ verify(Form form)
 	out[0] = out[out_stride] = number(initial, initial_imag);
 	Call scale_only = call;
 	scale_only.k = 0;
-#if defined(TEST_DOUBLE)
+#if defined(TEST_DOUBLE) || defined(TEST_COMPLEX)
 	if (form != Form::pointers)
 		scale_only.a = scale_only.b = nullptr;
 #endif
 	assert(invoke(form, scale_only) == CUBLAS_STATUS_SUCCESS);
 	expect_batch(scaled_initial, scaled_imag, scaled_initial, scaled_imag);
+#if defined(TEST_COMPLEX)
+	verify_complex_inputs(form, call, zero, poison, scaled_initial, scaled_imag);
+#endif
 	assert(cublasDestroy(handle) == CUBLAS_STATUS_SUCCESS);
 }
 
