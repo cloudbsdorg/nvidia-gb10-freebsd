@@ -2045,3 +2045,8 @@ and comparison with the CPU oracle are pending.
 
 Compute lane ID in x-major CTA order and derive equality and lower-lane masks. Test partial warps and multidimensional blocks.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Expand scalar and packed half sign operations
+
+Use the sign bit of each half or bfloat lane for abs and neg. Check signed zeros and payload bits.
+Device execution on GB206 and GB10 remains pending.

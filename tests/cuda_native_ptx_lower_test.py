@@ -136,6 +136,29 @@ st.global.b32 [%rd],%d; ret; }}"""
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
 
+    def test_half_sign(self):
+        for kind in ('f16', 'bf16', 'f16x2', 'bf16x2'):
+            bits = WORD if kind.endswith('x2') else HALF
+            signs = sum(1 << i for i in range(HALF - 1, bits, HALF))
+            for value in (0, signs, mask(bits), mask(HALF), 1 << (HALF - 1)):
+                for op, want in [('neg', value ^ signs), ('abs', value & ~signs)]:
+                    with self.subTest(kind=kind, op=op, value=value):
+                        self.assertEqual(evaluate(f'{op}.{kind} %d,%d;', d=value), want)
+        for body in ['neg.f16x4 %d,%s;', 'abs.b16 %d,%s;', 'neg.bf16x2 %d;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_half(self):
+        for op in ('neg', 'abs'):
+            for kind in ('f16', 'bf16', 'f16x2', 'bf16x2'):
+                with self.subTest(op=op, kind=kind):
+                    if kind.endswith('x2'):
+                        self.compile_body(f'{op}.{kind} %d,%a;')
+                    else:
+                        self.compile_body('ld.global.b16 %h,[%rd];'
+                                          f'{op}.{kind} %h,%h;'
+                                          'st.global.b16 [%rd+4],%h;')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))

@@ -14,7 +14,7 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, ABS, POPC, CLZ, BREV, COPYSIGN };
+enum operation { LANE, HALF_NEG, HALF_ABS, ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
@@ -27,7 +27,12 @@ struct instruction {
 #define BOTH(name, op, type) \
 	UNARY(name, op, type "32", WORD), \
 	UNARY(name, op, type "64", DOUBLE_WORD)
+#define HALF_FORMS(name, op) \
+	UNARY(name, op, "f16", HALF), UNARY(name, op, "bf16", HALF), \
+	UNARY(name, op, "f16x2", WORD), UNARY(name, op, "bf16x2", WORD)
 static const struct instruction instructions[] = {
+	HALF_FORMS("neg", HALF_NEG),
+	HALF_FORMS("abs", HALF_ABS),
 	UNARY("mov", LANE, "u32", WORD),
 	UNARY("abs", ABS, "s16", HALF),
 	BOTH("abs", ABS, "s"),
@@ -78,6 +83,16 @@ emit(FILE *out, const struct instruction *ins, const char *dst,
 	fprintf(out, "{ .reg .b%u %%__cn_x; .reg .b%u %%__cn_y;"
 	    "mov.b%u %%__cn_x,%s;", bits, bits, bits, src);
 	switch (ins->op) {
+	case HALF_NEG:
+	case HALF_ABS:
+		/* Both encodings keep the sign in the high bit of each lane. */
+		if (bits == WORD)
+			sign |= sign >> HALF;
+		if (ins->op == HALF_ABS)
+			sign ^= (UINT64_C(1) << bits) - 1;
+		fprintf(out, "%s.b%u %%__cn_x,%%__cn_x,0x%llx;",
+		    ins->op == HALF_ABS ? "and" : "xor", bits, sign);
+		break;
 	case ABS:
 		/* Two's complement also preserves the most negative value. */
 		fprintf(out, "shr.s%u %%__cn_y,%%__cn_x,%u;"

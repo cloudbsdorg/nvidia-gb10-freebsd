@@ -56,6 +56,8 @@ For these expansions, load immediate operands into registers first.
 Predicated instructions pass through to the helper unchanged.
 The mov.u32 forms of %laneid, %lanemask_eq and %lanemask_lt use the
 linear thread rank within the block.
+The register forms of neg and abs support f16, bf16 and their packed
+pairs without the flush-to-zero modifier.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
