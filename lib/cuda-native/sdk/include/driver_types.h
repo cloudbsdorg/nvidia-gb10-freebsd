@@ -48,6 +48,20 @@ enum cudaError {
 };
 typedef enum cudaError cudaError_t;
 
+/* Driver symbol search modes and outcomes from the Runtime API. */
+enum cudaGetDriverEntryPointFlags {
+	cudaEnableDefault = 0,
+	cudaEnableLegacyStream = 1,
+	cudaEnablePerThreadDefaultStream = 2
+};
+
+enum cudaDriverEntryPointQueryResult {
+	cudaDriverEntryPointSuccess = 0,
+	cudaDriverEntryPointSymbolNotFound = 1,
+	cudaDriverEntryPointVersionNotSufficent = 2
+};
+typedef enum cudaDriverEntryPointQueryResult cudaDriverEntryPointQueryResult;
+
 /* The direction of a copy.  The values are the ones the public CUDA
  * Runtime API reference documents. */
 enum cudaMemcpyKind {

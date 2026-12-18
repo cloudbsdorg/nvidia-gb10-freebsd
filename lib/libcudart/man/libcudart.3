@@ -19,6 +19,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaGetDeviceProperties "struct cudaDeviceProp *prop" "int device"
 .Ft cudaError_t
+.Fn cudaChooseDevice "int *device" "const struct cudaDeviceProp *prop"
+.Ft cudaError_t
 .Fn cudaDeviceReset void
 .Ft cudaError_t
 .Fn cudaDeviceSynchronize void
@@ -126,6 +128,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaRuntimeGetVersion "int *version"
 .Ft cudaError_t
 .Fn cudaDriverGetVersion "int *version"
+.Ft cudaError_t
+.Fn cudaGetDriverEntryPoint "const char *symbol" "void **funcPtr" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
 .Ft void **
 .Fn __cudaRegisterFatBinary "void *wrapper"
 .Ft void
@@ -243,6 +247,22 @@ integrated and the PCI identity.
 A property the driver does not report stays at zero.
 The structure is this SDK's: a program built against another SDK must not
 exchange one with a program built against this one.
+.Pp
+.Fn cudaChooseDevice
+returns the visible device whose reported properties best match the request.
+A zero property is unspecified, except that specifying any part of the PCI
+address or compute version compares the entire address or version.
+The runtime ranks matches by name, PCI domain, bus and slot, compute major
+and minor version, global memory, multiprocessor count, integration, block
+thread limit, block shared memory and warp width, in that order.
+A closer numeric value ranks higher, and equal matches select the first
+visible ordinal.
+A request for an unreported property returns
+.Dv cudaErrorNotSupported
+if no visible candidate can report it.
+With no visible devices the call returns
+.Dv cudaErrorNoDevice .
+The call leaves the current device unchanged.
 .Ss Streams and events
 A stream and an event of the runtime are the stream and the event of the
 driver: the handle the driver makes is the handle the program holds, so the
@@ -702,6 +722,17 @@ A host stub that names no registered kernel is
 a fat binary with no cubin for the device and no PTX image is
 .Dv cudaErrorNoKernelImageForDevice ,
 and the other refusals are the driver's, mapped as described above.
+.Ss Driver entry point lookup
+.Fn cudaGetDriverEntryPoint
+looks up the base name of a Driver API function at the Runtime API version.
+A missing or incompatible symbol returns
+.Dv cudaSuccess
+with a null function pointer and the lookup outcome in the optional
+.Fa driverStatus .
+The per-thread search falls back to the legacy function if the Driver
+provides no per-thread variant.
+If the loaded Driver lacks the versioned lookup operation, the call returns
+.Dv cudaErrorNotSupported .
 .Ss The cuda-native extensions
 .Fn cudaNativeLastFailureReason
 returns the reason of the last failure of the calling thread, or null when

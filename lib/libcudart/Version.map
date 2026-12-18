@@ -11,6 +11,7 @@ CUDART_1.0 {
 		cudaGetDevice;
 		cudaSetDevice;
 		cudaGetDeviceProperties;
+		cudaChooseDevice;
 		cudaDeviceReset;
 		cudaDeviceSynchronize;
 		cudaMalloc;
@@ -65,6 +66,7 @@ CUDART_1.0 {
 		cudaGetErrorString;
 		cudaRuntimeGetVersion;
 		cudaDriverGetVersion;
+		cudaGetDriverEntryPoint;
 		__cudaRegisterFatBinary;
 		__cudaRegisterFatBinaryEnd;
 		__cudaUnregisterFatBinary;

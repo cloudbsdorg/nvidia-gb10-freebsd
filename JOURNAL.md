@@ -2081,3 +2081,17 @@ all 72 checks. The scripted provider case went from nine failures to zero
 in 4,229 checks. Both bus-ID rows await native GB10 and GB206 round trips.
 The broader attribute row still needs native properties and per-function
 opt-in shared-memory validation.
+
+## 2026-12-18 — Runtime device selection and Driver entry point lookup (#2433)
+
+The Runtime ranks visible devices on the properties the native Driver
+reports and preserves the current device during selection. It looks up
+Driver functions through the optional versioned Driver interface and
+reports the lookup result separately from Runtime errors.
+
+Both red cases failed on missing declarations. The device-selection
+cases passed 51 checks and Driver lookup passed 46, including no-device
+and unavailable-provider cases. The coverage check passed. Driver
+lookup is covered-tested. Device selection still needs native reporting
+for the remaining requested properties. The PCI coverage rows now
+record the exports added in the previous step.

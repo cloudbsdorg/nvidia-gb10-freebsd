@@ -73,6 +73,7 @@ extern cudaError_t cudaSetDevice(int device);
 /* The properties of a device, as the driver reports them. */
 extern cudaError_t cudaGetDeviceProperties(struct cudaDeviceProp *prop,
     int device);
+extern cudaError_t cudaChooseDevice(int *device, const struct cudaDeviceProp *prop);
 /* Release the primary context the runtime retained for the calling
  * thread's device. */
 extern cudaError_t cudaDeviceReset(void);
@@ -209,6 +210,12 @@ extern const char *cudaGetErrorName(cudaError_t error);
 extern const char *cudaGetErrorString(cudaError_t error);
 extern cudaError_t cudaRuntimeGetVersion(int *version);
 extern cudaError_t cudaDriverGetVersion(int *version);
+extern cudaError_t cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
+    unsigned long long flags, cudaDriverEntryPointQueryResult *driverStatus
+#ifdef __cplusplus
+    = NULL
+#endif
+    );
 
 /* ---- the registration contract of clang's CUDA mode ---- */
 
