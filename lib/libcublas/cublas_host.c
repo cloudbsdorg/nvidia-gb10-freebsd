@@ -19,6 +19,8 @@ member(const struct cb_gemm *g, const void *base, const void *const *arr,
 {
 	if (g->form == CB_FORM_POINTERS)
 		return (arr[index]);
+	if (base == NULL)
+		return (NULL);
 	return ((const char *)base + (long long)index * stride *
 	    cb_dtype_size(dt));
 }

@@ -10,6 +10,7 @@
  * reference gives it and touches nothing.
  */
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cublas_backend.h"
 #include "cublas_check.h"
@@ -17,7 +18,9 @@
 #include "gemm_math.h"
 
 /* Storage compatibility classes. Both FP32 classes use FP32 accumulation. */
-enum compute_class { COMPUTE_NONE, COMPUTE_32, COMPUTE_32_FAST, COMPUTE_16 };
+enum compute_class {
+	COMPUTE_NONE, COMPUTE_16, COMPUTE_32, COMPUTE_32_FAST, COMPUTE_64
+};
 
 static enum compute_class
 compute_class_of(int compute)
@@ -30,6 +33,8 @@ compute_class_of(int compute)
 	case CUBLAS_COMPUTE_32F_FAST_16BF:
 	case CUBLAS_COMPUTE_32F_FAST_TF32:
 		return (COMPUTE_32_FAST);
+	case CUBLAS_COMPUTE_64F:
+		return (COMPUTE_64);
 	case CUBLAS_COMPUTE_16F:
 	case CUBLAS_COMPUTE_16F_PEDANTIC:
 		return (COMPUTE_16);
@@ -44,6 +49,8 @@ static int
 dtype_of(int type)
 {
 	switch (type) {
+	case CUDA_R_64F:
+		return (CB_F64);
 	case CUDA_R_32F:
 		return (CB_F32);
 	case CUDA_R_16F:
@@ -65,7 +72,8 @@ static const combo combos[] = {
 	{ CB_F32, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_32 },
 	{ CB_F16, CB_F32, COMPUTE_32 }, { CB_BF16, CB_BF16, COMPUTE_32 },
 	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 },
-	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST }
+	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST },
+	{ .in = CB_F64, .out = CB_F64, .compute = COMPUTE_64 }
 };
 #define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
 
@@ -93,12 +101,13 @@ algo_valid(int algo)
 	    algo <= CUBLAS_GEMM_ALGO15_TENSOR_OP));
 }
 
-/* The generated typed forms supply their fixed storage and compute types. */
+/* Typed wrappers supply their own storage and compute types. */
 static cublasStatus_t
 check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
 	*cls = compute_class_of(g->compute);
-	if (*cls == COMPUTE_NONE)
+	/* FP64 is implemented for the typed GEMM entry points. */
+	if (*cls == COMPUTE_NONE || (g->ex && *cls == COMPUTE_64))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	if (g->ex && !algo_valid(g->algo))
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -115,7 +124,12 @@ check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls
 static cublasStatus_t
 read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 {
-	const enum cb_dtype dtype = cls == COMPUTE_16 ? CB_F16 : CB_F32;
+	enum cb_dtype dtype = CB_F32;
+
+	if (cls == COMPUTE_16)
+		dtype = CB_F16;
+	else if (cls == COMPUTE_64)
+		dtype = CB_F64;
 
 	if (g->alpha == NULL || g->beta == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -123,10 +137,10 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 	if (g->h->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
 		job->device_scales.alpha = g->alpha;
 		job->device_scales.beta = g->beta;
-		job->alpha = job->beta = 0.0f;
+		job->alpha = job->beta = 0.0;
 	} else {
-		job->alpha = cb_load(g->alpha, dtype, 0);
-		job->beta = cb_load(g->beta, dtype, 0);
+		job->alpha = cb_load_scalar(g->alpha, dtype);
+		job->beta = cb_load_scalar(g->beta, dtype);
 	}
 	return (CUBLAS_STATUS_SUCCESS);
 }
@@ -161,6 +175,17 @@ check_shape(const struct cb_gemm *g)
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
+/* The typed FP64 batch offsets must fit in bytes, including the last
+ * member. A strided batch describes nonzero distances between matrices. */
+static int
+fp64_stride_fits(long long stride, int batch)
+{
+	long long last = batch > 1 ? batch - 1 : 1;
+	long long limit = PTRDIFF_MAX / (long long)sizeof(double) / last;
+
+	return (stride != 0 && stride >= -limit && stride <= limit);
+}
+
 /* The pointers a request names, for a request that does work. */
 static cublasStatus_t
 check_pointers(const struct cb_gemm *g)
@@ -192,5 +217,12 @@ cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 	if (st != CUBLAS_STATUS_SUCCESS)
 		return (st);
 	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
-	return (job->empty ? CUBLAS_STATUS_SUCCESS : check_pointers(g));
+	if (job->empty)
+		return (CUBLAS_STATUS_SUCCESS);
+	if (cls == COMPUTE_64 && g->form == CB_FORM_STRIDED &&
+	    (!fp64_stride_fits(g->sa, g->batch) ||
+	    !fp64_stride_fits(g->sb, g->batch) ||
+	    !fp64_stride_fits(g->sc, g->batch)))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (check_pointers(g));
 }

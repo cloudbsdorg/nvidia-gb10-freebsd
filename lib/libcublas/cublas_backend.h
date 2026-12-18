@@ -25,7 +25,7 @@ struct cb_job {
 	const struct cb_gemm *g;
 	int empty;			/* nothing to run: an empty product */
 	int adt, bdt, cdt;
-	float alpha, beta;
+	double alpha, beta;
 	struct cb_device_scales device_scales;
 	cudaStream_t stream;
 };

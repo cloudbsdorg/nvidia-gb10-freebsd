@@ -7,13 +7,15 @@
  * kernels (compiled as CUDA C++).  The element types are read and written
  * by their bit patterns: a half and a bfloat16 are a 16-bit integer here,
  * converted with round to nearest even, so the host and the device round
- * the same way and neither needs the type headers of the other.  The sum is
- * accumulated in a float, in order of k.  When alpha is zero the product is
- * not read (the BLAS rule), and when beta is zero C is not read.
+ * the same way and neither needs the type headers of the other. The sum
+ * uses FP64 for double matrices and FP32 for the other real matrix types.
+ * When alpha is zero the product is not read, and when beta is zero C is
+ * not read.
  */
 #ifndef CB_GEMM_MATH_H_
 #define CB_GEMM_MATH_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __CUDACC__
@@ -23,7 +25,7 @@
 #endif
 
 /* The element types of a matrix. */
-enum cb_dtype { CB_F32, CB_F16, CB_BF16, CB_DTYPES };
+enum cb_dtype { CB_F32, CB_F16, CB_BF16, CB_F64, CB_DTYPES };
 
 /* The layout of the 16-bit and 32-bit floating point formats. */
 #define CB_HALF_SIGN 0x8000u
@@ -155,6 +157,13 @@ cb_load(const void *p, int dt, long long i)
 	return (((const float *)p)[i]);
 }
 
+/* A scalar keeps its original precision in the shared request. */
+static inline CB_HD double
+cb_load_scalar(const void *p, enum cb_dtype dtype)
+{
+	return (dtype == CB_F64 ? *(const double *)p : cb_load(p, dtype, 0));
+}
+
 static inline CB_HD void
 cb_store(void *p, int dt, long long i, float v)
 {
@@ -170,7 +179,9 @@ cb_store(void *p, int dt, long long i, float v)
 static inline CB_HD int
 cb_dtype_size(int dt)
 {
-	return (dt == CB_F32 ? (int)sizeof(float) : (int)sizeof(uint16_t));
+	if (dt == CB_F64)
+		return (sizeof(double));
+	return (dt == CB_F32 ? sizeof(float) : sizeof(uint16_t));
 }
 
 /* What one element needs to know about the product. */
@@ -178,33 +189,61 @@ struct cb_dims {
 	int ta, tb, m, n, k;
 	int lda, ldb, ldc;
 	int adt, bdt, cdt;
-	float alpha, beta;
+	double alpha, beta;
 };
 
-/* The element (i, j) of C.  op(A) is m by k and op(B) is k by n; both are
- * stored by columns; an operation other than N reads the transpose. */
+/* The address of a logical (row, col) cell after applying the real
+ * matrix operation. The underlying layout is column-major. */
+static inline CB_HD long long
+cb_op_index(int row, int col, int ld, bool transposed)
+{
+	if (transposed)
+		return ((long long)col + (long long)row * ld);
+	return ((long long)row + (long long)col * ld);
+}
+
+static inline CB_HD void
+cb_gemm_cell_fp64(const struct cb_dims *d, const double *A, const double *B,
+    double *C, int i, int j, long long at)
+{
+	double acc = 0.0, out;
+
+	if (d->alpha != 0.0)
+		for (int p = 0; p < d->k; p++)
+			acc = __builtin_fma(A[cb_op_index(i, p, d->lda, d->ta)],
+			    B[cb_op_index(p, j, d->ldb, d->tb)], acc);
+	out = d->alpha * acc;
+	if (d->beta != 0.0)
+		out += d->beta * C[at];
+	C[at] = out;
+}
+
+/* One element of C. The non-FP64 paths retain FP32 scalar arithmetic. */
 static inline CB_HD void
 cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
     int i, int j)
 {
+	long long at = cb_op_index(i, j, d->ldc, false);
+	float alpha, beta;
 	float acc = 0.0f, out;
-	long long at = (long long)i + (long long)j * d->ldc;
-	int p;
 
-	if (d->alpha != 0.0f)
-		for (p = 0; p < d->k; p++) {
-			float x = cb_load(A, d->adt, d->ta == 0 ?
-			    (long long)i + (long long)p * d->lda :
-			    (long long)p + (long long)i * d->lda);
-			float y = cb_load(B, d->bdt, d->tb == 0 ?
-			    (long long)p + (long long)j * d->ldb :
-			    (long long)j + (long long)p * d->ldb);
+	if (d->adt == CB_F64) {
+		cb_gemm_cell_fp64(d, (const double *)A, (const double *)B,
+		    (double *)C, i, j, at);
+		return;
+	}
+	alpha = (float)d->alpha;
+	beta = (float)d->beta;
+	if (alpha != 0.0f)
+		for (int p = 0; p < d->k; p++) {
+			float x = cb_load(A, d->adt, cb_op_index(i, p, d->lda, d->ta));
+			float y = cb_load(B, d->bdt, cb_op_index(p, j, d->ldb, d->tb));
 
 			acc = __builtin_fmaf(x, y, acc);
 		}
-	out = d->alpha * acc;
-	if (d->beta != 0.0f)
-		out += d->beta * cb_load(C, d->cdt, at);
+	out = alpha * acc;
+	if (beta != 0.0f)
+		out += beta * cb_load(C, d->cdt, at);
 	cb_store(C, d->cdt, at, out);
 }
 

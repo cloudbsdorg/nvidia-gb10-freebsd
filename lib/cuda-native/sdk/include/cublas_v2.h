@@ -126,6 +126,7 @@ typedef struct __half __half;
 #define cublasSetStream cublasSetStream_v2
 #define cublasSetWorkspace cublasSetWorkspace_v2
 #define cublasSgemm cublasSgemm_v2
+#define cublasDgemm cublasDgemm_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -177,6 +178,20 @@ cublasStatus_t cublasHgemmStridedBatched(cublasHandle_t handle,
     const __half *alpha, const __half *A, int lda, long long strideA,
     const __half *B, int ldb, long long strideB, const __half *beta,
     __half *C, int ldc, long long strideC, int batchCount);
+cublasStatus_t cublasDgemm_v2(cublasHandle_t handle, cublasOperation_t transa,
+    cublasOperation_t transb, int m, int n, int k, const double *alpha,
+    const double *A, int lda, const double *B, int ldb, const double *beta,
+    double *C, int ldc);
+cublasStatus_t cublasDgemmBatched(cublasHandle_t handle,
+    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
+    const double *alpha, const double *const Aarray[], int lda,
+    const double *const Barray[], int ldb, const double *beta,
+    double *const Carray[], int ldc, int batchCount);
+cublasStatus_t cublasDgemmStridedBatched(cublasHandle_t handle,
+    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
+    const double *alpha, const double *A, int lda, long long strideA,
+    const double *B, int ldb, long long strideB, const double *beta, double *C,
+    int ldc, long long strideC, int batchCount);
 cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, const void *alpha,
     const void *A, cudaDataType Atype, int lda, const void *B,

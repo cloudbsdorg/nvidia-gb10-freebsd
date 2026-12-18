@@ -2060,3 +2060,8 @@ scratch in tmp/.
 
 - Missing-export reds identified the single, pointer-array, and strided-batch half GEMM entry points. Their generated wrappers now use the shared native GEMM validation and CUDA-core arithmetic with binary16 scalars, inputs and output.
 - The regressions check distinct batch operands, invalid parameters and padding. Device scalar reads and batch submission are observed through the fake provider.
+
+## 2026-12-18 #2433 native double-precision GEMM entry points
+
+- Missing-export reds identified all three typed Dgemm forms. Their shared dispatcher retains FP64 operands, scalars and accumulation across single, pointer-array and strided-batch calls.
+- The regression uses FP64 inputs close enough to round to the same FP32 value, plus padding and invalid-operation checks. The runtime fixture observes stream-ordered FP64 scalars with the fake provider.

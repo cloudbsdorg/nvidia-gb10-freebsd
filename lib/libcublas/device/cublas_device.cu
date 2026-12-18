@@ -4,7 +4,7 @@
 // cublas_device.cu - the device backend of libcublas: the GEMM kernels and
 // their launch.  One thread computes one element of C: it reads A and B from
 // global memory (plain loads, no shared memory, no asynchronous copies, no
-// tensor cores) and accumulates in a float, with the arithmetic of
+// tensor cores) and accumulates in the validated precision with
 // gemm_math.h that the host backend runs too.  A 16 by 16 block covers a
 // tile of C; the third grid dimension is the batch.  The kernels are
 // compiled by the native toolchain (clang -x cuda with the cuda-native SDK).
@@ -28,8 +28,8 @@ static __device__ void
 load_device_scales(struct cb_dims *d, const struct cb_device_scales &scales)
 {
 	if (scales.alpha != NULL) {
-		d->alpha = cb_load(scales.alpha, scales.dtype, 0);
-		d->beta = cb_load(scales.beta, scales.dtype, 0);
+		d->alpha = cb_load_scalar(scales.alpha, scales.dtype);
+		d->beta = cb_load_scalar(scales.beta, scales.dtype);
 	}
 }
 
@@ -47,7 +47,8 @@ gemm_strided_kernel(struct cb_dims d, const char *A, const char *B, char *C,
 
 	if (i < d.m && j < d.n) {
 		load_device_scales(&d, scales);
-		cb_gemm_cell(&d, A + z * sa, B + z * sb, C + z * sc, i, j);
+		cb_gemm_cell(&d, A != nullptr ? A + z * sa : nullptr,
+		    B != nullptr ? B + z * sb : nullptr, C + z * sc, i, j);
 	}
 }
 
