@@ -5,9 +5,9 @@
  * <cublasLt.h> - cuda-native libcublas (Track #2432).  The subset of the
  * cuBLASLt API that ggml's CUDA backend names: the handle, the matmul
  * descriptor, the matrix layout, the preference and the heuristic search.
- * The descriptors keep what a program sets on them. The native FP8 path
- * supports tensorwide scaling and single column-major matmuls with FP32
- * or BF16 output. The public attributes use the reference values.
+ * The native narrow-input paths support single column-major matmuls
+ * with tensorwide FP8 or block-scaled FP4. The public attributes use the
+ * reference values.
  */
 #ifndef CUBLASLT_H_
 #define CUBLASLT_H_
@@ -56,8 +56,15 @@ typedef enum cublasLtMatmulDescAttributes_t {
 	CUBLASLT_MATMUL_DESC_B_SCALE_POINTER = 18,
 	CUBLASLT_MATMUL_DESC_C_SCALE_POINTER = 19,
 	CUBLASLT_MATMUL_DESC_D_SCALE_POINTER = 20,
-	CUBLASLT_MATMUL_DESC_AMAX_D_POINTER = 21
+	CUBLASLT_MATMUL_DESC_AMAX_D_POINTER = 21,
+	CUBLASLT_MATMUL_DESC_A_SCALE_MODE = 31,
+	CUBLASLT_MATMUL_DESC_B_SCALE_MODE = 32
 } cublasLtMatmulDescAttributes_t;
+
+typedef enum cublasLtMatmulMatrixScale_t {
+	CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F = 0,
+	CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 = 1
+} cublasLtMatmulMatrixScale_t;
 
 typedef enum cublasLtMatrixLayoutAttribute_t {
 	CUBLASLT_MATRIX_LAYOUT_TYPE = 0,

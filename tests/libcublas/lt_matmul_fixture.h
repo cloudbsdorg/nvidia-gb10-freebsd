@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  */
-#ifndef TEST_LIBCUBLAS_LT_FP8_FIXTURE_H_
-#define TEST_LIBCUBLAS_LT_FP8_FIXTURE_H_
+#ifndef TEST_LIBCUBLAS_LT_MATMUL_FIXTURE_H_
+#define TEST_LIBCUBLAS_LT_MATMUL_FIXTURE_H_
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +18,7 @@
 	}                                                               \
 } while (0)
 
-struct fp8_fixture {
+struct lt_fixture {
 	cublasLtHandle_t handle;
 	cublasLtMatmulDesc_t desc;
 	cublasLtMatmulPreference_t pref;
@@ -26,7 +26,7 @@ struct fp8_fixture {
 	const void *a, *b;
 };
 
-struct fp8_call {
+struct lt_call {
 	const void *alpha, *beta, *c;
 	void *d;
 	cublasLtMatrixLayout_t cd, dd;
@@ -36,8 +36,8 @@ struct fp8_call {
 };
 
 static inline void
-fp8_fixture_init(struct fp8_fixture *f, int width, const void *scale_a,
-    const void *scale_b, const void *scale_c)
+lt_fixture_init(struct lt_fixture *f, const void *scale_a, const void *scale_b,
+    const void *scale_c)
 {
 	const int32_t transpose = CUBLAS_OP_T;
 
@@ -45,9 +45,6 @@ fp8_fixture_init(struct fp8_fixture *f, int width, const void *scale_a,
 	CHECK(cublasLtMatmulDescCreate(&f->desc, CUBLAS_COMPUTE_32F,
 	    CUDA_R_32F) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatmulPreferenceCreate(&f->pref) == CUBLAS_STATUS_SUCCESS);
-	CHECK(cublasLtMatrixLayoutCreate(&f->ad, CUDA_R_8F_E4M3, width, width,
-	    width) == CUBLAS_STATUS_SUCCESS);
-	f->bd = f->ad;
 	CHECK(cublasLtMatmulDescSetAttribute(f->desc, CUBLASLT_MATMUL_DESC_TRANSA,
 	    &transpose, sizeof(transpose)) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatmulDescSetAttribute(f->desc,
@@ -62,8 +59,20 @@ fp8_fixture_init(struct fp8_fixture *f, int width, const void *scale_a,
 }
 
 static inline void
-fp8_fixture_destroy(const struct fp8_fixture *f)
+fp8_fixture_init(struct lt_fixture *f, int width, const void *scale_a,
+    const void *scale_b, const void *scale_c)
 {
+	lt_fixture_init(f, scale_a, scale_b, scale_c);
+	CHECK(cublasLtMatrixLayoutCreate(&f->ad, CUDA_R_8F_E4M3, width, width,
+	    width) == CUBLAS_STATUS_SUCCESS);
+	f->bd = f->ad;
+}
+
+static inline void
+lt_fixture_destroy(const struct lt_fixture *f)
+{
+	if (f->bd != f->ad)
+		CHECK(cublasLtMatrixLayoutDestroy(f->bd) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatrixLayoutDestroy(f->ad) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatmulPreferenceDestroy(f->pref) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatmulDescDestroy(f->desc) == CUBLAS_STATUS_SUCCESS);
@@ -71,7 +80,7 @@ fp8_fixture_destroy(const struct fp8_fixture *f)
 }
 
 static inline cublasStatus_t
-fp8_matmul(const struct fp8_fixture *f, const struct fp8_call *call)
+lt_fixture_matmul(const struct lt_fixture *f, const struct lt_call *call)
 {
 	return (cublasLtMatmul(f->handle, f->desc, call->alpha, f->a, f->ad,
 	    f->b, f->bd, call->beta, call->c, call->cd, call->d, call->dd,
@@ -79,7 +88,7 @@ fp8_matmul(const struct fp8_fixture *f, const struct fp8_call *call)
 }
 
 static inline cublasStatus_t
-fp8_heuristic(const struct fp8_fixture *f, const struct fp8_call *call,
+lt_fixture_heuristic(const struct lt_fixture *f, const struct lt_call *call,
     int requested, cublasLtMatmulHeuristicResult_t *result, int *found)
 {
 	return (cublasLtMatmulAlgoGetHeuristic(f->handle, f->desc, f->ad,

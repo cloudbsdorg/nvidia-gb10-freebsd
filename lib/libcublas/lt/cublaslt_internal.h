@@ -31,7 +31,7 @@ bool cblt_object_live(const void *object, uint32_t magic);
  * attribute (a pointer or a 64-bit integer), and there is one slot per
  * attribute number of the reference up to the last one the library knows. */
 #define CBLT_ATTR_BYTES 8
-#define CBLT_DESC_SLOTS (CUBLASLT_MATMUL_DESC_AMAX_D_POINTER + 1)
+#define CBLT_DESC_SLOTS (CUBLASLT_MATMUL_DESC_B_SCALE_MODE + 1)
 #define CBLT_LAYOUT_SLOTS (CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET + 1)
 #define CBLT_PREF_SLOTS (CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES + 1)
 

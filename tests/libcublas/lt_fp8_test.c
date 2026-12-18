@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "lt_fp8_fixture.h"
+#include "lt_matmul_fixture.h"
 
 enum {
 	TILE_WIDTH = 16,
@@ -29,43 +29,43 @@ enum {
 };
 
 static void
-test_invalid_calls(struct fp8_fixture f, const struct fp8_call *valid)
+test_invalid_calls(struct lt_fixture f, const struct lt_call *valid)
 {
 	const cublasLtMatmulAlgo_t unknown_algo = { 0 };
-	struct fp8_call call;
-	struct fp8_fixture fixture;
+	struct lt_call call;
+	struct lt_fixture fixture;
 
 	fixture = f;
 	fixture.handle = NULL;
-	CHECK(fp8_matmul(&fixture, valid) == CUBLAS_STATUS_NOT_INITIALIZED);
+	CHECK(lt_fixture_matmul(&fixture, valid) == CUBLAS_STATUS_NOT_INITIALIZED);
 	fixture = f;
 	fixture.a = NULL;
-	CHECK(fp8_matmul(&fixture, valid) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&fixture, valid) == CUBLAS_STATUS_INVALID_VALUE);
 	fixture = f;
 	fixture.b = NULL;
-	CHECK(fp8_matmul(&fixture, valid) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&fixture, valid) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.alpha = NULL;
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.beta = NULL;
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.c = NULL;
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.d = NULL;
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.algo = &unknown_algo;
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call = *valid;
 	call.workspace_size = sizeof(float);
-	CHECK(fp8_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(&f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 }
 
 static void
-test_layout_diagnostics(const struct fp8_fixture *f, const struct fp8_call *call,
+test_layout_diagnostics(const struct lt_fixture *f, const struct lt_call *call,
     cudaDataType dtype, int ld)
 {
 	const struct {
@@ -83,7 +83,7 @@ test_layout_diagnostics(const struct fp8_fixture *f, const struct fp8_call *call
 		{ .cols = TILE_WIDTH, .ld = ld, .order = CUBLASLT_ORDER_ROW,
 		  .status = CUBLAS_STATUS_NOT_SUPPORTED }
 	};
-	struct fp8_call bad = *call;
+	struct lt_call bad = *call;
 	cublasLtMatmulHeuristicResult_t rejected;
 	int found;
 
@@ -93,7 +93,7 @@ test_layout_diagnostics(const struct fp8_fixture *f, const struct fp8_call *call
 		CHECK(cublasLtMatrixLayoutSetAttribute(bad.dd,
 		    CUBLASLT_MATRIX_LAYOUT_ORDER, &cases[i].order,
 		    sizeof(cases[i].order)) == CUBLAS_STATUS_SUCCESS);
-		CHECK(fp8_heuristic(f, &bad, REQUESTED_ALGORITHMS, &rejected,
+		CHECK(lt_fixture_heuristic(f, &bad, REQUESTED_ALGORITHMS, &rejected,
 		    &found) == cases[i].status);
 		CHECK(found == 0);
 		CHECK(cublasLtMatrixLayoutDestroy(bad.dd) == CUBLAS_STATUS_SUCCESS);
@@ -101,43 +101,43 @@ test_layout_diagnostics(const struct fp8_fixture *f, const struct fp8_call *call
 }
 
 static void
-test_heuristic(const struct fp8_fixture *f, const struct fp8_call *call)
+test_heuristic(const struct lt_fixture *f, const struct lt_call *call)
 {
-	struct fp8_fixture invalid = *f;
+	struct lt_fixture invalid = *f;
 	cublasLtMatmulHeuristicResult_t rejected;
 	int found = -1;
 
 	invalid.handle = NULL;
-	CHECK(fp8_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
+	CHECK(lt_fixture_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
 	    &found) == CUBLAS_STATUS_NOT_INITIALIZED);
-	CHECK(fp8_heuristic(f, call, 0, &rejected, &found) ==
+	CHECK(lt_fixture_heuristic(f, call, 0, &rejected, &found) ==
 	    CUBLAS_STATUS_INVALID_VALUE);
-	CHECK(fp8_heuristic(f, call, REQUESTED_ALGORITHMS, NULL, &found) ==
+	CHECK(lt_fixture_heuristic(f, call, REQUESTED_ALGORITHMS, NULL, &found) ==
 	    CUBLAS_STATUS_INVALID_VALUE);
 	invalid = *f;
 	invalid.pref = NULL;
-	CHECK(fp8_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
+	CHECK(lt_fixture_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
 	    &found) == CUBLAS_STATUS_INVALID_VALUE);
 	CHECK(found == 0);
 	invalid = *f;
 	invalid.bd = NULL;
-	CHECK(fp8_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
+	CHECK(lt_fixture_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
 	    &found) == CUBLAS_STATUS_INVALID_VALUE);
 	CHECK(found == 0);
 	invalid = *f;
 	invalid.desc = NULL;
-	CHECK(fp8_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
+	CHECK(lt_fixture_heuristic(&invalid, call, REQUESTED_ALGORITHMS, &rejected,
 	    &found) == CUBLAS_STATUS_INVALID_VALUE);
 	CHECK(found == 0);
 }
 
 static void
-run_case(const struct fp8_fixture *f, cudaDataType dtype, int ld,
+run_case(const struct lt_fixture *f, cudaDataType dtype, int ld,
     const void *c, void *d, bool unavailable)
 {
 	cublasLtMatmulHeuristicResult_t result;
 	const float alpha = 0.5f, beta = 2.0f;
-	struct fp8_call call = { .alpha = &alpha, .beta = &beta, .c = c, .d = d };
+	struct lt_call call = { .alpha = &alpha, .beta = &beta, .c = c, .d = d };
 	const cublasStatus_t expected = unavailable ?
 	    CUBLAS_STATUS_NOT_SUPPORTED : CUBLAS_STATUS_SUCCESS;
 	int found = -1;
@@ -146,9 +146,9 @@ run_case(const struct fp8_fixture *f, cudaDataType dtype, int ld,
 	    TILE_WIDTH, ld) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatrixLayoutCreate(&call.dd, dtype, TILE_WIDTH,
 	    TILE_WIDTH, ld) == CUBLAS_STATUS_SUCCESS);
-	CHECK(fp8_heuristic(f, &call, REQUESTED_ALGORITHMS, &result, NULL) ==
+	CHECK(lt_fixture_heuristic(f, &call, REQUESTED_ALGORITHMS, &result, NULL) ==
 	    CUBLAS_STATUS_INVALID_VALUE);
-	CHECK(fp8_heuristic(f, &call, REQUESTED_ALGORITHMS, &result, &found) ==
+	CHECK(lt_fixture_heuristic(f, &call, REQUESTED_ALGORITHMS, &result, &found) ==
 	    expected);
 	if (unavailable) {
 		CHECK(found == 0);
@@ -160,10 +160,10 @@ run_case(const struct fp8_fixture *f, cudaDataType dtype, int ld,
 		test_layout_diagnostics(f, &call, dtype, ld);
 		call.algo = &result.algo;
 		test_invalid_calls(*f, &call);
-		CHECK(fp8_matmul(f, &call) == CUBLAS_STATUS_SUCCESS);
+		CHECK(lt_fixture_matmul(f, &call) == CUBLAS_STATUS_SUCCESS);
 		call.algo = NULL;
 	}
-	CHECK(fp8_matmul(f, &call) == expected);
+	CHECK(lt_fixture_matmul(f, &call) == expected);
 	CHECK(cublasLtMatrixLayoutDestroy(call.dd) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatrixLayoutDestroy(call.cd) == CUBLAS_STATUS_SUCCESS);
 }
@@ -207,7 +207,7 @@ main(int argc, char **argv)
 	for (size_t i = 0; i < sizeof(cb) / sizeof(cb[0]); i++)
 		cb[i] = BFLOAT_THREE;
 
-	struct fp8_fixture f = { .a = a, .b = b };
+	struct lt_fixture f = { .a = a, .b = b };
 
 	fp8_fixture_init(&f, TILE_WIDTH, &scale_a, &scale_b, &scale_c);
 	run_case(&f, CUDA_R_32F, FLOAT_LD, cf, df, unavailable);
@@ -223,6 +223,6 @@ main(int argc, char **argv)
 		CHECK(db[col * BFLOAT_LD + TILE_WIDTH] == 0);
 	}
 
-	fp8_fixture_destroy(&f);
+	lt_fixture_destroy(&f);
 	return (EXIT_SUCCESS);
 }

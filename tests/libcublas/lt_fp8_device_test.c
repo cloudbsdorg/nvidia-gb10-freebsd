@@ -8,7 +8,7 @@
 
 #include <cuda_runtime_api.h>
 
-#include "lt_fp8_fixture.h"
+#include "lt_matmul_fixture.h"
 
 enum {
 	TILE_WIDTH = 16,
@@ -30,13 +30,13 @@ upload(const void *data, size_t size, cudaStream_t stream)
 }
 
 static void
-run_case(const struct fp8_fixture *f, cudaDataType_t type, void *result,
+run_case(const struct lt_fixture *f, cudaDataType_t type, void *result,
     size_t bytes, cudaStream_t stream)
 {
 	const float alpha = 1.0f, beta = 0.0f;
 	cublasLtMatmulHeuristicResult_t heuristic;
 	void *device = upload(result, bytes, stream);
-	struct fp8_call call = {
+	struct lt_call call = {
 	    .alpha = &alpha, .beta = &beta, .c = device, .stream = stream
 	};
 	int found;
@@ -44,13 +44,13 @@ run_case(const struct fp8_fixture *f, cudaDataType_t type, void *result,
 	CHECK(cublasLtMatrixLayoutCreate(&call.cd, type, TILE_WIDTH, TILE_WIDTH,
 	    TILE_WIDTH) == CUBLAS_STATUS_SUCCESS);
 	call.dd = call.cd;
-	CHECK(fp8_heuristic(f, &call, 1, &heuristic, &found) ==
+	CHECK(lt_fixture_heuristic(f, &call, 1, &heuristic, &found) ==
 	    CUBLAS_STATUS_SUCCESS);
 	CHECK(found == 1);
 	call.algo = &heuristic.algo;
-	CHECK(fp8_matmul(f, &call) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(lt_fixture_matmul(f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call.d = device;
-	CHECK(fp8_matmul(f, &call) == CUBLAS_STATUS_SUCCESS);
+	CHECK(lt_fixture_matmul(f, &call) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cudaMemcpyAsync(result, device, bytes, cudaMemcpyDeviceToHost,
 	    stream) == cudaSuccess);
 	CHECK(cudaStreamSynchronize(stream) == cudaSuccess);
@@ -76,7 +76,7 @@ main(int argc, char **argv)
 	device_b = upload(b, sizeof(b), stream);
 	device_scale = upload(&scale, sizeof(scale), stream);
 
-	struct fp8_fixture f = { .a = device_a, .b = device_b };
+	struct lt_fixture f = { .a = device_a, .b = device_b };
 
 	fp8_fixture_init(&f, TILE_WIDTH, device_scale, device_scale, NULL);
 	run_case(&f, CUDA_R_32F, result_float, sizeof(result_float), stream);
@@ -86,7 +86,7 @@ main(int argc, char **argv)
 		CHECK(result_bfloat[i] == (fake ? 0 : BFLOAT_128));
 	}
 
-	fp8_fixture_destroy(&f);
+	lt_fixture_destroy(&f);
 	CHECK(cudaFree(device_scale) == cudaSuccess);
 	CHECK(cudaFree(device_b) == cudaSuccess);
 	CHECK(cudaFree(device_a) == cudaSuccess);

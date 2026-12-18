@@ -17,7 +17,7 @@ WARNS?=		3
 CLEANFILES+=	cublaslt_api_gen.c cublas_api_args.h
 LDFLAGS+=	-Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 
-# Optional CUDA-core FP8 kernels built with the native SDK.
+# Optional narrow-input CUDA-core kernels built with the native SDK.
 CUDA_NATIVE_SDK?=
 .if !empty(CUDA_NATIVE_SDK)
 CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
@@ -27,15 +27,15 @@ CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
-OBJS+=		cublaslt_fp8.o
-FP8_CUDA=	${.CURDIR}/../device/cublaslt_fp8.cu
-FP8_DEPS=	${FP8_CUDA} ${.CURDIR}/cublaslt_fp8.h ${.CURDIR}/../gemm_math.h
-cublaslt_fp8.o: ${FP8_DEPS}
+OBJS+=		cublaslt_narrow.o
+NARROW_CUDA=	${.CURDIR}/../device/cublaslt_narrow.cu
+NARROW_DEPS=	${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
+cublaslt_narrow.o: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
-	    -c ${FP8_CUDA} -o ${.TARGET}
-cublaslt_fp8.pico: ${FP8_DEPS}
+	    -c ${NARROW_CUDA} -o ${.TARGET}
+cublaslt_narrow.pico: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
-	    -c ${FP8_CUDA} -o ${.TARGET}
+	    -c ${NARROW_CUDA} -o ${.TARGET}
 .endif
 
 # The wrappers of the wide entry points and their argument structs are

@@ -8,20 +8,24 @@
 
 #include "cublas_api_args.h"
 #include "cublaslt_internal.h"
-#include "cublaslt_fp8.h"
+#include "cublaslt_narrow.h"
 #include "../cublas_internal.h"
 
 #define READ_ATTRIBUTE(dst, object, slot) \
 	memcpy(&(dst), (object)->attr[(slot)], sizeof(dst))
 
-/* Identifier for the workspace-free native FP8 algorithm. */
+/* Identifiers for the workspace-free native algorithms. */
 #define CBLT_ALGO_FP8 UINT64_C(0x43424c5446503801)
+#define CBLT_ALGO_FP4 UINT64_C(0x43424c5446503401)
 
-static const cublasLtMatmulAlgo_t fp8_algo = { .data = { CBLT_ALGO_FP8 } };
+static const cublasLtMatmulAlgo_t narrow_algos[] = {
+	[CBLT_INPUT_FP8] = { .data = { CBLT_ALGO_FP8 } },
+	[CBLT_INPUT_FP4] = { .data = { CBLT_ALGO_FP4 } }
+};
 
 enum matrix_operand { MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D, MATRIX_COUNT };
 
-enum fp8_backend { FP8_UNAVAILABLE, FP8_HOST, FP8_DEVICE };
+enum narrow_backend { NARROW_UNAVAILABLE, NARROW_HOST, NARROW_DEVICE };
 
 /* Alignment of caller-provided workspace required by cuBLASLt. */
 #define CBLT_WORKSPACE_ALIGNMENT 256
@@ -38,7 +42,7 @@ matrix_extent_valid(const struct cblt_matrix_info *m)
 }
 
 static bool
-fp8_desc_supported(cublasLtMatmulDesc_t desc)
+narrow_desc_supported(cublasLtMatmulDesc_t desc)
 {
 	int32_t compute, scale, pointer_mode, ta, tb, tc, fill;
 	uint32_t epilogue;
@@ -61,8 +65,20 @@ fp8_desc_supported(cublasLtMatmulDesc_t desc)
 	    d_scale == NULL && amax == NULL);
 }
 
+static bool
+narrow_types_supported(int32_t a, int32_t b, int32_t c, int32_t d)
+{
+	if (a != b || c != d)
+		return (false);
+	if (a == CUDA_R_8F_E4M3)
+		return (d == CUDA_R_32F || d == CUDA_R_16BF);
+	if (a == CUDA_R_4F_E2M1)
+		return (d == CUDA_R_32F || d == CUDA_R_16BF || d == CUDA_R_16F);
+	return (false);
+}
+
 static cublasStatus_t
-fp8_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
+narrow_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
 {
 	for (size_t i = 0; i < MATRIX_COUNT; i++)
 		if (!cblt_object_live(layouts[i], CBLT_LAYOUT_MAGIC))
@@ -72,10 +88,7 @@ fp8_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
 	const struct cblt_matrix_info *c = &layouts[MATRIX_C]->info;
 	const struct cblt_matrix_info *d = &layouts[MATRIX_D]->info;
 
-	/* Keep the fallback for ordinary GEMM and other narrow formats. */
-	if (a->type != CUDA_R_8F_E4M3 || b->type != CUDA_R_8F_E4M3 ||
-	    c->type != d->type ||
-	    (d->type != CUDA_R_32F && d->type != CUDA_R_16BF))
+	if (!narrow_types_supported(a->type, b->type, c->type, d->type))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	for (size_t i = 0; i < MATRIX_COUNT; i++) {
 		const struct cblt_matrix_info *m = &layouts[i]->info;
@@ -92,8 +105,70 @@ fp8_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
+static enum cb_dtype
+narrow_output_type(int32_t type)
+{
+	if (type == CUDA_R_32F)
+		return (CB_F32);
+	if (type == CUDA_R_16F)
+		return (CB_F16);
+	return (CB_BF16);
+}
+
+static bool
+fp4_aligned(const void *p)
+{
+	return ((uintptr_t)p % CBLT_FP4_ALIGNMENT == 0);
+}
+
+static bool
+fp4_scale_extent_valid(size_t outer, size_t inner_tiles)
+{
+	const size_t outer_tiles = 1 + (outer - 1) / CBLT_FP4_TILE_OUTER;
+
+	return (outer_tiles <= SIZE_MAX / CBLT_FP4_TILE_BYTES / inner_tiles);
+}
+
+static bool
+fp4_geometry_valid(const struct cblt_narrow_job *job)
+{
+	const size_t packed_align = CBLT_FP4_ALIGNMENT * CBLT_E2M1_PER_BYTE;
+	const size_t output_align = CBLT_FP4_ALIGNMENT / cb_dtype_size(job->output);
+	const size_t k_tiles = cblt_fp4_k_tiles(job->k);
+
+	return (job->lda % packed_align == 0 && job->ldb % packed_align == 0 &&
+	    job->ldc % output_align == 0 && job->ldd % output_align == 0 &&
+	    fp4_scale_extent_valid(job->m, k_tiles) &&
+	    fp4_scale_extent_valid(job->n, k_tiles));
+}
+
 static cublasStatus_t
-fp8_plan(struct cblt_fp8_job *job, cublasLtMatmulDesc_t desc,
+narrow_scales_check(const struct cblt_narrow_job *job,
+    cublasLtMatmulDesc_t desc)
+{
+	int32_t mode_a, mode_b;
+
+	READ_ATTRIBUTE(mode_a, desc, CUBLASLT_MATMUL_DESC_A_SCALE_MODE);
+	READ_ATTRIBUTE(mode_b, desc, CUBLASLT_MATMUL_DESC_B_SCALE_MODE);
+	if (job->input == CBLT_INPUT_FP8) {
+		if (mode_a != CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F ||
+		    mode_b != CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F)
+			return (CUBLAS_STATUS_NOT_SUPPORTED);
+		return (CUBLAS_STATUS_SUCCESS);
+	}
+	if (mode_a != CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 ||
+	    mode_b != CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 ||
+	    job->scale_c != NULL)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	if (job->scale_a == NULL || job->scale_b == NULL ||
+	    !fp4_aligned(job->scale_a) || !fp4_aligned(job->scale_b) ||
+	    !fp4_geometry_valid(job))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+static cublasStatus_t
+narrow_plan(struct cblt_narrow_job *job, cublasLtMatmulDesc_t desc,
     cublasLtMatrixLayout_t a, cublasLtMatrixLayout_t b,
     cublasLtMatrixLayout_t c, cublasLtMatrixLayout_t d)
 {
@@ -104,10 +179,10 @@ fp8_plan(struct cblt_fp8_job *job, cublasLtMatmulDesc_t desc,
 
 	if (!cblt_object_live(desc, CBLT_DESC_MAGIC))
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	status = fp8_layouts_check(layouts);
+	status = narrow_layouts_check(layouts);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (!fp8_desc_supported(desc))
+	if (!narrow_desc_supported(desc))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
 	job->m = d->info.rows;
@@ -117,33 +192,34 @@ fp8_plan(struct cblt_fp8_job *job, cublasLtMatmulDesc_t desc,
 	job->ldb = b->info.ld;
 	job->ldc = c->info.ld;
 	job->ldd = d->info.ld;
-	job->output = d->info.type == CUDA_R_32F ? CB_F32 : CB_BF16;
+	job->output = narrow_output_type(d->info.type);
+	job->input = a->info.type == CUDA_R_4F_E2M1 ? CBLT_INPUT_FP4 : CBLT_INPUT_FP8;
 	READ_ATTRIBUTE(job->scale_a, desc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER);
 	READ_ATTRIBUTE(job->scale_b, desc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER);
 	READ_ATTRIBUTE(job->scale_c, desc, CUBLASLT_MATMUL_DESC_C_SCALE_POINTER);
-	return (CUBLAS_STATUS_SUCCESS);
+	return (narrow_scales_check(job, desc));
 }
 
-static enum fp8_backend
-fp8_select_backend(void)
+static enum narrow_backend
+narrow_select_backend(void)
 {
 	const char *backend = getenv(CB_BACKEND_ENV);
 
 	if (backend != NULL && strcmp(backend, CB_BACKEND_HOST) == 0)
-		return (FP8_HOST);
+		return (NARROW_HOST);
 #ifdef CB_HAVE_DEVICE
 	if (backend == NULL || *backend == '\0' ||
 	    strcmp(backend, CB_BACKEND_DEVICE) == 0)
-		return (FP8_DEVICE);
+		return (NARROW_DEVICE);
 #endif
-	return (FP8_UNAVAILABLE);
+	return (NARROW_UNAVAILABLE);
 }
 
 cublasStatus_t
 cb_impl_cublasLtMatmulAlgoGetHeuristic(
     const struct cb_args_cublasLtMatmulAlgoGetHeuristic *a)
 {
-	struct cblt_fp8_job job;
+	struct cblt_narrow_job job;
 	cublasStatus_t status;
 	uint32_t search;
 
@@ -158,58 +234,78 @@ cb_impl_cublasLtMatmulAlgoGetHeuristic(
 	READ_ATTRIBUTE(search, a->preference, CUBLASLT_MATMUL_PREF_SEARCH_MODE);
 	if (search != CUBLASLT_SEARCH_BEST_FIT)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
-	status = fp8_plan(&job, a->operationDesc, a->Adesc, a->Bdesc,
+	status = narrow_plan(&job, a->operationDesc, a->Adesc, a->Bdesc,
 	    a->Cdesc, a->Ddesc);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (fp8_select_backend() == FP8_UNAVAILABLE)
+	if (narrow_select_backend() == NARROW_UNAVAILABLE)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
 	a->heuristicResultsArray[0] = (cublasLtMatmulHeuristicResult_t){
-	    .algo = fp8_algo, .state = CUBLAS_STATUS_SUCCESS
+	    .algo = narrow_algos[job.input], .state = CUBLAS_STATUS_SUCCESS
 	};
 	*a->returnAlgoCount = 1;
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
 static cublasStatus_t
-fp8_dispatch(const struct cblt_fp8_job *job, cudaStream_t stream)
+narrow_dispatch(const struct cblt_narrow_job *job, cudaStream_t stream)
 {
-	const enum fp8_backend backend = fp8_select_backend();
+	const enum narrow_backend backend = narrow_select_backend();
 
-	if (backend == FP8_HOST) {
+	if (backend == NARROW_HOST) {
 		for (size_t col = 0; col < job->n; col++)
 			for (size_t row = 0; row < job->m; row++)
-				cblt_fp8_cell(job, row, col);
+				cblt_narrow_cell(job, row, col);
 		return (CUBLAS_STATUS_SUCCESS);
 	}
 #ifdef CB_HAVE_DEVICE
-	if (backend == FP8_DEVICE)
-		return (cblt_fp8_device(job, stream));
+	if (backend == NARROW_DEVICE)
+		return (cblt_narrow_device(job, stream));
 #else
 	(void)stream;
 #endif
 	return (CUBLAS_STATUS_NOT_SUPPORTED);
 }
 
+static bool
+narrow_buffers_valid(const struct cb_args_cublasLtMatmul *a,
+    const struct cblt_narrow_job *job)
+{
+	if (a->alpha == NULL || a->beta == NULL || a->A == NULL ||
+	    a->B == NULL || a->C == NULL || a->D == NULL ||
+	    (a->C == a->D && job->ldc != job->ldd))
+		return (false);
+	if (job->input == CBLT_INPUT_FP4)
+		return (fp4_aligned(a->A) && fp4_aligned(a->B) &&
+		    fp4_aligned(a->C) && fp4_aligned(a->D));
+	return (true);
+}
+
+static bool
+narrow_algo_valid(const struct cb_args_cublasLtMatmul *a,
+    enum cblt_narrow_input input)
+{
+	const cublasLtMatmulAlgo_t *algo = &narrow_algos[input];
+
+	return (a->algo == NULL || memcmp(a->algo, algo, sizeof(*algo)) == 0);
+}
+
 cublasStatus_t
 cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 {
-	struct cblt_fp8_job job;
+	struct cblt_narrow_job job;
 	cublasStatus_t status;
 
 	if (!cblt_handle_valid(a->lightHandle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
-	status = fp8_plan(&job, a->computeDesc, a->Adesc, a->Bdesc,
+	status = narrow_plan(&job, a->computeDesc, a->Adesc, a->Bdesc,
 	    a->Cdesc, a->Ddesc);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (a->alpha == NULL || a->beta == NULL || a->A == NULL ||
-	    a->B == NULL || a->C == NULL || a->D == NULL ||
-	    (a->C == a->D && job.ldc != job.ldd) ||
+	if (!narrow_buffers_valid(a, &job) || !narrow_algo_valid(a, job.input) ||
 	    (a->workspaceSizeInBytes != 0 && (a->workspace == NULL ||
-	    (uintptr_t)a->workspace % CBLT_WORKSPACE_ALIGNMENT != 0)) ||
-	    (a->algo != NULL && memcmp(a->algo, &fp8_algo, sizeof(fp8_algo)) != 0))
+	    (uintptr_t)a->workspace % CBLT_WORKSPACE_ALIGNMENT != 0)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 
 	job.a = a->A;
@@ -218,5 +314,5 @@ cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 	job.d = a->D;
 	memcpy(&job.alpha, a->alpha, sizeof(job.alpha));
 	memcpy(&job.beta, a->beta, sizeof(job.beta));
-	return (fp8_dispatch(&job, a->stream));
+	return (narrow_dispatch(&job, a->stream));
 }

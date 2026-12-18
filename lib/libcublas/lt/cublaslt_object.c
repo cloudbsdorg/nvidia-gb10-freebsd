@@ -32,7 +32,9 @@ static const unsigned char desc_sizes[CBLT_DESC_SLOTS] = {
 	[CUBLASLT_MATMUL_DESC_B_SCALE_POINTER] = sizeof(void *),
 	[CUBLASLT_MATMUL_DESC_C_SCALE_POINTER] = sizeof(void *),
 	[CUBLASLT_MATMUL_DESC_D_SCALE_POINTER] = sizeof(void *),
-	[CUBLASLT_MATMUL_DESC_AMAX_D_POINTER] = sizeof(void *)
+	[CUBLASLT_MATMUL_DESC_AMAX_D_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_A_SCALE_MODE] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_B_SCALE_MODE] = sizeof(int32_t)
 };
 
 /* The sizes of the search preferences declared in the native SDK. */

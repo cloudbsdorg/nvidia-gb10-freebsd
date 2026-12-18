@@ -2045,3 +2045,8 @@ scratch in tmp/.
 
 - The guarded red regression failed when the native heuristic refused a valid E4M3 matmul. The new zero-workspace algorithm supports column-major TN matmul with tensorwide scaling, FP32 accumulation, and FP32 or BF16 output.
 - The device launch reads scale pointers on the caller's stream. The host backend shares the cell computation, and the device fixture can check fake-provider launch acceptance or arithmetic on GB10.
+
+## 2026-12-18 #2433 native cuBLASLt FP4 block scaling
+
+- The guarded FP4 red named the missing scale-mode attributes and values. The Lt kernel now reads packed E2M1 inputs and their tiled UE4M3 scale factors through the native runtime.
+- The regression covers block offsets across K tiles and row groups, FP32, FP16 and BF16 output, and rejected scaling configurations. It uses the same output conversion and launch path as the FP8 case.
