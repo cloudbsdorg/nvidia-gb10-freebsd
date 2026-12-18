@@ -2074,3 +2074,7 @@ Count the parsed entries while holding the module lock and resolve a function th
 ## 2026-12-18 #2433 Virtual memory reservations and allocations
 
 Record the integrated allocation granularity, address reservation, address release and physical object lifetime calls. The base lacked these declarations. Fake and scripted tests pass, with live allocation checks pending.
+
+## 2026-12-18 #2433 Mapping and permissions
+
+The integrated VMM tests exercise map, unmap and access changes missing at base. Record the fake and scripted checks while retaining the hardware requirement for device permissions.
