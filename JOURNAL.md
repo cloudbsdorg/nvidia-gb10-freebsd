@@ -2050,3 +2050,8 @@ Device execution on GB206 and GB10 remains pending.
 
 Use the sign bit of each half or bfloat lane for abs and neg. Check signed zeros and payload bits.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Lower register funnel shifts in both directions
+
+Use a double word for both source halves and a masked selection for clamp. Test zero, wrap, clamp, extreme shifts and aliased counts.
+Device execution on GB206 and GB10 remains pending.

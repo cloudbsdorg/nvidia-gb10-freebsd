@@ -150,7 +150,8 @@ operand(const char *p, const char *end, char *name, char delimiter)
 static bool
 temporary(const char *reg)
 {
-	return (!strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y"));
+	return (!strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y") ||
+	    !strcmp(reg, "%__cn_n") || !strcmp(reg, "%__cn_t"));
 }
 
 /* PTX ISA, special registers. Threads in a CTA are grouped into
@@ -179,12 +180,69 @@ lane(FILE *out, const char *dst, const char *src)
 	return (true);
 }
 
+/* The low and high words form a single unsigned double word. PTX shf
+ * selects the high result for a left shift and the low for a right shift. */
+static const char *
+funnel(FILE *out, const char *p, const char *end)
+{
+	static const char *const forms[] = {
+		"shf.l.wrap.b32", "shf.r.wrap.b32",
+		"shf.l.clamp.b32", "shf.r.clamp.b32"
+	};
+	char dst[REGISTER_SIZE], lo[REGISTER_SIZE], hi[REGISTER_SIZE], count[REGISTER_SIZE];
+	size_t i, n;
+	bool left, wrap;
+
+	for (i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+		n = strlen(forms[i]);
+		if ((size_t)(end - p) > n && !memcmp(p, forms[i], n) &&
+		    isspace((unsigned char)p[n]))
+			break;
+	}
+	if (i == sizeof(forms) / sizeof(forms[0]))
+		return (NULL);
+	left = strstr(forms[i], ".l.") != NULL;
+	wrap = strstr(forms[i], ".wrap.") != NULL;
+	p = operand(p + n, end, dst, ',');
+	if (p != NULL)
+		p = operand(p, end, lo, ',');
+	if (p != NULL)
+		p = operand(p, end, hi, ',');
+	if (p != NULL)
+		p = operand(p, end, count, ';');
+	if (!p || temporary(dst) || temporary(lo) || temporary(hi) || temporary(count))
+		return (NULL);
+	fputs("{ .reg .b64 %__cn_x; .reg .b64 %__cn_y; .reg .b32 %__cn_n;", out);
+	if (wrap)
+		fprintf(out, "and.b32 %%__cn_n,%s,%u;", count, WORD - 1);
+	else {
+		/* Negating the high bits yields a negative word exactly when
+		 * count >= WORD. Select WORD in that case by masked XOR. */
+		enum { WORD_LOG2 = 5 };
+		fprintf(out, ".reg .b32 %%__cn_t; shr.u32 %%__cn_n,%s,%u;"
+		    "sub.u32 %%__cn_n,0,%%__cn_n; shr.s32 %%__cn_n,%%__cn_n,%u;"
+		    "xor.b32 %%__cn_t,%s,%u; and.b32 %%__cn_n,%%__cn_n,%%__cn_t;"
+		    "xor.b32 %%__cn_n,%%__cn_n,%s;", count, WORD_LOG2, WORD - 1,
+		    count, WORD, count);
+	}
+	fprintf(out, "cvt.u64.u32 %%__cn_x,%s; cvt.u64.u32 %%__cn_y,%s;"
+	    "shl.b64 %%__cn_y,%%__cn_y,%u; or.b64 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "%s %%__cn_x,%%__cn_x,%%__cn_n;",
+	    lo, hi, WORD, left ? "shl.b64" : "shr.u64");
+	if (left)
+		fprintf(out, "shr.u64 %%__cn_x,%%__cn_x,%u;", WORD);
+	fprintf(out, "cvt.u32.u64 %s,%%__cn_x; }", dst);
+	return (p);
+}
+
 static const char *
 expand(FILE *out, const char *p, const char *end)
 {
 	char dst[REGISTER_SIZE], src[REGISTER_SIZE], mag[REGISTER_SIZE] = {0};
 	size_t i;
 
+	if (*p == 's')
+		return (funnel(out, p, end));
 	for (i = 0; i < sizeof(instructions) / sizeof(instructions[0]); i++) {
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);

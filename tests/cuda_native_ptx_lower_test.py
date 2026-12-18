@@ -159,6 +159,28 @@ st.global.b32 [%rd],%d; ret; }}"""
                                           f'{op}.{kind} %h,%h;'
                                           'st.global.b16 [%rd+4],%h;')
 
+    def test_funnel(self):
+        lo, hi = 0x12345678, 0x90abcdef
+        pair = (hi << WORD) | lo
+        for mode in ('clamp', 'wrap'):
+            for shift in (0, 1, WORD - 1, WORD, WORD + 1, mask(WORD)):
+                n = min(shift, WORD) if mode == 'clamp' else shift % WORD
+                for side, want in [('l', (pair << n) >> WORD), ('r', pair >> n)]:
+                    body = f'shf.{side}.{mode}.b32 %d,%a,%b,%d;'
+                    self.assertEqual(evaluate(body, a=lo, b=hi, d=shift), want & mask(WORD))
+        for body in ['shf.r.wrap.b32 %d,%a,%b;', 'shf.l.clamp.b64 %d,%a,%b,%c;',
+                     'shf.r.wrap.b32 %d,%a,%b,%__cn_y;',
+                     'shf.r.clamp.b32 %d,%a,%__cn_t,%d;',
+                     'shf.l.wrap.b32 %__cn_n,%a,%b,%d;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_funnel(self):
+        for mode in ('clamp', 'wrap'):
+            for side in ('l', 'r'):
+                with self.subTest(mode=mode, side=side):
+                    self.compile_body(f'shf.{side}.{mode}.b32 %d,%a,%b,%d;')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))
