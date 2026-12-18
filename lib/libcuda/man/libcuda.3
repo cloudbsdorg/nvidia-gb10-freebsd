@@ -135,6 +135,10 @@ libcuda
 .Ft CUresult
 .Fn cuMemRelease "CUmemGenericAllocationHandle handle"
 .Ft CUresult
+.Fn cuMemGetAllocationPropertiesFromHandle "CUmemAllocationProp *prop" "CUmemGenericAllocationHandle handle"
+.Ft CUresult
+.Fn cuMemRetainAllocationHandle "CUmemGenericAllocationHandle *handle" "void *addr"
+.Ft CUresult
 .Fn cuMemMap "CUdeviceptr ptr" "size_t size" "size_t offset" "CUmemGenericAllocationHandle handle" "unsigned long long flags"
 .Ft CUresult
 .Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
@@ -1023,11 +1027,22 @@ refuses the address of a mapping: only
 .Fn cuMemUnmap
 ends it.
 .Pp
-A physical allocation is freed when its handle is released and its last
-mapping is gone, so
-.Fn cuMemRelease
-leaves the mappings of the memory as they are, and the handle cannot be
-named again.
+.Fn cuMemGetAllocationPropertiesFromHandle
+reports the effective allocation properties of a live handle.
+.Fn cuMemRetainAllocationHandle
+takes a reference to the allocation at any byte of a mapping, including a
+mapping with no access rights or one whose original handle was released.
+A reservation hole or an expired handle returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+Both calls require the owning context to be current.
+A reference count at its limit returns
+.Dv CUDA_ERROR_OUT_OF_MEMORY .
+Each successful create or retain needs one
+.Fn cuMemRelease .
+Releasing the last handle reference invalidates that handle and leaves
+mappings intact.
+A later retain through a surviving mapping returns a fresh handle.
+The physical memory is freed when the last reference and mapping are gone.
 The ranges and the memory of a context that are left when it is destroyed go
 with it.
 The nvrm provider reserves the range in the address space of its client,

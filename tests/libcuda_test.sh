@@ -3517,7 +3517,7 @@ run_case "PCI lookup respects visibility" env LD_LIBRARY_PATH="$O/lib" \
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so
 # the tests reach the counts of the calls and the backend of the provider.
-for _vt in vmm_test vmm_nvrm_test; do
+for _vt in vmm_test vmm_handles_test vmm_nvrm_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
 	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
@@ -3531,6 +3531,11 @@ if [ -x "$W/bin/vmm_test" ]; then
 	run_case "virtual memory calls: every call and every error path" env \
 	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
 	    "$W/bin/vmm_test" main
+fi
+if [ -x "$W/bin/vmm_handles_test" ]; then
+	run_case "allocation properties and retained VMM handles" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/vmm_handles_test"
 fi
 if [ -x "$W/bin/vmm_nvrm_test" ]; then
 	run_case "virtual memory backend of the nvrm provider against a scripted libnvrm" \

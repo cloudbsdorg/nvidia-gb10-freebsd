@@ -9,6 +9,7 @@
  * (cuMemUnmap, cuMemSetAccess) take whole mappings: a range that starts or
  * ends inside one is refused.
  */
+#include <limits.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
@@ -128,6 +129,9 @@ cuMemMap(CUdeviceptr ptr, size_t size, size_t offset,
 				    "part of the range is mapped already");
 				break;
 			}
+	if (result == CUDA_SUCCESS && physical->refs == UINT_MAX)
+		result = cuda_vmm_refuse(CUDA_ERROR_OUT_OF_MEMORY,
+		    "the physical allocation reference count is full");
 	if (result == CUDA_SUCCESS)
 		result = ops->map(reservation->provider, ptr, physical->object,
 		    offset, size, &provider);
@@ -328,6 +332,91 @@ cuMemSetAccess(CUdeviceptr ptr, size_t size, const CUmemAccessDesc *desc,
 	    &mappings);
 	if (result == CUDA_SUCCESS)
 		result = access_apply(ops, first, mappings, access);
+	pthread_mutex_unlock(&cuda_vmm_lock);
+	return (result);
+}
+
+/* A query or retain holds the same lock as unmapping and releasing. No
+ * provider operation is needed to acquire a reference to existing memory. */
+CUresult
+cuMemGetAllocationPropertiesFromHandle(CUmemAllocationProp *prop,
+    CUmemGenericAllocationHandle handle)
+{
+	struct cuda_vmm_physical *physical;
+	struct CUctx_st *context;
+	const cuda_vmm_ops *ops;
+	CUresult result;
+
+	result = cuda_vmm_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (prop == NULL)
+		return (cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
+		    "the properties output pointer is null"));
+	pthread_mutex_lock(&cuda_vmm_lock);
+	physical = cuda_vmm_physical_find(handle);
+	if (physical == NULL)
+		result = cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
+		    "no live handle names this physical allocation");
+	else if (physical->context != context)
+		result = cuda_vmm_refuse(CUDA_ERROR_INVALID_CONTEXT,
+		    "the memory belongs to another context");
+	else
+		*prop = physical->prop;
+	pthread_mutex_unlock(&cuda_vmm_lock);
+	return (result);
+}
+
+/* Time: O(reservations + mappings). Space: O(1). The VMM lock is held. */
+static CUresult
+retain_at(CUmemGenericAllocationHandle *handle, CUdeviceptr ptr,
+    const struct CUctx_st *context)
+{
+	struct cuda_vmm_mapping *mapping;
+	struct cuda_vmm_physical *physical;
+	struct cuda_vmm_reservation *reservation;
+
+	reservation = cuda_vmm_reservation_find(ptr, sizeof(unsigned char));
+	if (reservation == NULL)
+		return (cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
+		    "the address is outside every reservation"));
+	if (reservation->context != context)
+		return (cuda_vmm_refuse(CUDA_ERROR_INVALID_CONTEXT,
+		    "the reservation belongs to another context"));
+	for (mapping = reservation->maps; mapping != NULL;
+	    mapping = mapping->next) {
+		if (ptr < mapping->base)
+			break;
+		if (ptr - mapping->base >= mapping->bytes)
+			continue;
+		physical = mapping->physical;
+		if (physical->refs == UINT_MAX)
+			return (cuda_vmm_refuse(CUDA_ERROR_OUT_OF_MEMORY,
+			    "the physical allocation reference count is full"));
+		physical->refs++;
+		physical->handle_refs++;
+		*handle = physical->handle;
+		return (CUDA_SUCCESS);
+	}
+	return (cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
+	    "the reserved address has no mapping"));
+}
+
+CUresult
+cuMemRetainAllocationHandle(CUmemGenericAllocationHandle *handle, void *addr)
+{
+	struct CUctx_st *context;
+	const cuda_vmm_ops *ops;
+	CUresult result;
+
+	result = cuda_vmm_enter(&context, &ops);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (handle == NULL || addr == NULL)
+		return (cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
+		    "the handle output pointer or mapped address is null"));
+	pthread_mutex_lock(&cuda_vmm_lock);
+	result = retain_at(handle, (CUdeviceptr)(uintptr_t)addr, context);
 	pthread_mutex_unlock(&cuda_vmm_lock);
 	return (result);
 }

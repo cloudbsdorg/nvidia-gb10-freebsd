@@ -2078,3 +2078,7 @@ Record the integrated allocation granularity, address reservation, address relea
 ## 2026-12-18 #2433 Mapping and permissions
 
 The integrated VMM tests exercise map, unmap and access changes missing at base. Record the fake and scripted checks while retaining the hardware requirement for device permissions.
+
+## 2026-12-18 #2433 VMM handle references
+
+Store creation properties and count caller references separately from mappings. Retain by an interior address under the mapping lock. Test released, unmapped and wrong-context handles along with reference overflow.

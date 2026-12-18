@@ -67,12 +67,12 @@ struct cuda_vmm_reservation {
 	struct cuda_vmm_reservation *next;
 };
 
-/* The memory a handle names.  The handle holds one reference and so does
- * each mapping: the memory is freed when the last is gone, so a release
- * leaves the mappings alone. */
+/* refs counts both handle references and mappings. The handle can be
+ * used only while at least one handle reference is outstanding. */
 struct cuda_vmm_physical {
 	CUmemGenericAllocationHandle handle;
-	int live;		/* the handle may still be named */
+	unsigned handle_refs;
+	CUmemAllocationProp prop;
 	size_t bytes;
 	struct CUctx_st *context;
 	void *object;
