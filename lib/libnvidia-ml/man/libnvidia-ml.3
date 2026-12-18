@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 15, 2026
+.Dd December 17, 2026
 .Dt LIBNVIDIA-ML 3
 .Os
 .Sh NAME
@@ -32,6 +32,34 @@ libnvidia-ml
 .Fn nvmlDeviceGetName "nvmlDevice_t device" "char *name" "unsigned int length"
 .Ft nvmlReturn_t
 .Fn nvmlDeviceGetBrand "nvmlDevice_t device" "nvmlBrandType_t *type"
+.Ft nvmlReturn_t
+.Fn nvmlInit void
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetCount "unsigned int *deviceCount"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetHandleByIndex "unsigned int index" "nvmlDevice_t *device"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetUtilizationRates "nvmlDevice_t device" "nvmlUtilization_t *utilization"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetMemoryInfo "nvmlDevice_t device" "nvmlMemory_t *memory"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetPowerState "nvmlDevice_t device" "nvmlPstates_t *pState"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetEncoderUtilization "nvmlDevice_t device" "unsigned int *utilization" "unsigned int *samplingPeriodUs"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetDecoderUtilization "nvmlDevice_t device" "unsigned int *utilization" "unsigned int *samplingPeriodUs"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetPowerUsage "nvmlDevice_t device" "unsigned int *power"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetPowerManagementLimit "nvmlDevice_t device" "unsigned int *limit"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetTemperature "nvmlDevice_t device" "nvmlTemperatureSensors_t sensorType" "unsigned int *temp"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetClockInfo "nvmlDevice_t device" "nvmlClockType_t type" "unsigned int *clock"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetTemperatureThreshold "nvmlDevice_t device" "nvmlTemperatureThresholds_t thresholdType" "unsigned int *temp"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetPcieThroughput "nvmlDevice_t device" "nvmlPcieUtilCounter_t counter" "unsigned int *value"
 .Sh DESCRIPTION
 .Nm
 is the part of the NVIDIA Management Library API that
@@ -78,6 +106,62 @@ gives the brand of the marketing name the driver reports for the device
 and
 .Dv NVML_BRAND_UNKNOWN
 for a name the table does not know.
+.Pp
+.Fn nvmlInit ,
+.Fn nvmlDeviceGetCount
+and
+.Fn nvmlDeviceGetHandleByIndex
+are the unversioned names of the calls that end in
+.Li _v2 ;
+a program that looks them up with
+.Xr dlsym 3 ,
+as btop does, finds them, and each is the
+.Li _v2
+call.
+.Pp
+The monitoring calls read one snapshot of the monitor of
+.Xr nvrm_monitor 3
+and return the value of the member that holds it:
+.Fn nvmlDeviceGetUtilizationRates
+the graphics and memory engines,
+.Fn nvmlDeviceGetMemoryInfo
+the video memory in bytes,
+.Fn nvmlDeviceGetPowerState
+the performance state,
+.Fn nvmlDeviceGetEncoderUtilization
+and
+.Fn nvmlDeviceGetDecoderUtilization
+the video engines
+.Pq the sampling period is 0, the monitor reports none ,
+.Fn nvmlDeviceGetPowerUsage
+and
+.Fn nvmlDeviceGetPowerManagementLimit
+the power in milliwatts,
+.Fn nvmlDeviceGetTemperature
+the GPU temperature in degrees Celsius and
+.Fn nvmlDeviceGetClockInfo
+the clocks in MHz.
+A member the driver cannot read is never turned into a number: no
+sample yet is
+.Dv NVML_ERROR_NO_DATA ,
+a read the driver failed is
+.Dv NVML_ERROR_UNKNOWN ,
+and any other reason is
+.Dv NVML_ERROR_NOT_SUPPORTED .
+The native driver does not report the power, the temperature or the clocks
+today, so those calls return
+.Dv NVML_ERROR_NOT_SUPPORTED
+until it does.
+.Fn nvmlDeviceGetTemperatureThreshold
+and
+.Fn nvmlDeviceGetPcieThroughput
+have no source in the driver and return
+.Dv NVML_ERROR_NOT_SUPPORTED
+for every selector they know.
+A handle the library did not give out, a selector it does not know and a null
+pointer are
+.Dv NVML_ERROR_INVALID_ARGUMENT ;
+nothing is written to the caller's output on an error.
 .Sh RETURN VALUES
 .Dv NVML_SUCCESS
 on success.
@@ -102,6 +186,8 @@ for a bus id no device has.
 when a buffer is too small for the string.
 .Dv NVML_ERROR_NOT_SUPPORTED
 when the driver does not report the value.
+.Dv NVML_ERROR_NO_DATA
+when the monitor has no sample yet.
 .Sh ENVIRONMENT
 .Bl -tag -width "CUDA_NATIVE_NVRM_LIBRARY"
 .It Ev CUDA_NATIVE_NVRM_LIBRARY
@@ -111,7 +197,8 @@ It is ignored by a program that runs with another's privilege.
 .El
 .Sh SEE ALSO
 .Xr libcuda 3 ,
-.Xr nvrm 3
+.Xr nvrm 3 ,
+.Xr nvrm_monitor 3
 .Sh STANDARDS
 The calls follow the public NVML API reference; the library is our own code and
 shares nothing with NVIDIA's.

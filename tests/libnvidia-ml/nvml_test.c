@@ -9,18 +9,23 @@
  *   nodriver  libnvrm answers that there is no driver
  *   empty     libnvrm finds no GPU
  *   nolib     libnvrm is not installed
+ *   aliases   legacy entry points share the v2 behavior and lifetime
+ *   btop      the 17 names btop loads and the monitoring calls
+ *   reported  a monitor that reports power, temperature and clocks
+ *   monitorfail  a monitor that fails
  *   exports   nothing but the calls of nvml.h is exported
  * Every check prints ok or FAIL; the exit status is the number of failures.
  */
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdbool.h>
 #include <string.h>
 
-#include "nvml.h"
+#include "nvml_test.h"
 
 static int failures;
 
-static void
+void
 check(int condition, const char *what)
 {
 	if (condition) {
@@ -33,7 +38,7 @@ check(int condition, const char *what)
 
 static void *lib;
 
-static void *
+void *
 symbol(const char *name)
 {
 	void *p = dlsym(lib, name);
@@ -44,8 +49,6 @@ symbol(const char *name)
 	}
 	return (p);
 }
-
-#define CALL(type, name) ((type)symbol(name))
 
 typedef nvmlReturn_t (*init_fn)(void);
 typedef nvmlReturn_t (*shutdown_fn)(void);
@@ -227,6 +230,149 @@ mode_nogpus(void)
 }
 
 static void
+mode_aliases(void)
+{
+	init_fn init = CALL(init_fn, "nvmlInit");
+	init_fn init_v2 = CALL(init_fn, "nvmlInit_v2");
+	count_fn count = CALL(count_fn, "nvmlDeviceGetCount");
+	index_fn index = CALL(index_fn, "nvmlDeviceGetHandleByIndex");
+	index_fn index_v2 = CALL(index_fn, "nvmlDeviceGetHandleByIndex_v2");
+	shutdown_fn stop = CALL(shutdown_fn, "nvmlShutdown");
+	nvmlDevice_t device = NULL, versioned = NULL;
+	unsigned int n = 0;
+
+	if (!init || !init_v2 || !count || !index || !index_v2 || !stop)
+		return;
+	check(count(&n) == NVML_ERROR_UNINITIALIZED &&
+	    index(0, &device) == NVML_ERROR_UNINITIALIZED,
+	    "unversioned lookups require initialization");
+	check(init() == NVML_SUCCESS, "nvmlInit starts NVML");
+	check(count(&n) == NVML_SUCCESS && n == 2,
+	    "unversioned count sees both devices");
+	check(index(0, &device) == NVML_SUCCESS &&
+	    index_v2(0, &versioned) == NVML_SUCCESS &&
+	    device != NULL && device == versioned,
+	    "both index names return the same handle");
+	check(count(NULL) == NVML_ERROR_INVALID_ARGUMENT,
+	    "unversioned count refuses a null output");
+	check(index(n, &device) == NVML_ERROR_INVALID_ARGUMENT &&
+	    index(0, NULL) == NVML_ERROR_INVALID_ARGUMENT,
+	    "unversioned index refuses a bad index or null output");
+	check(init_v2() == NVML_SUCCESS && stop() == NVML_SUCCESS &&
+	    count(&n) == NVML_SUCCESS && stop() == NVML_SUCCESS &&
+	    count(&n) == NVML_ERROR_UNINITIALIZED,
+	    "both initialization names share the same shutdown count");
+}
+
+/* Keep the required dlsym set in btop's lookup order (Track #2844). */
+static void
+check_btop_exports(void)
+{
+	static const char *const names[] = {
+		"nvmlErrorString",
+		"nvmlInit",
+		"nvmlShutdown",
+		"nvmlDeviceGetCount",
+		"nvmlDeviceGetHandleByIndex",
+		"nvmlDeviceGetName",
+		"nvmlDeviceGetPowerManagementLimit",
+		"nvmlDeviceGetTemperatureThreshold",
+		"nvmlDeviceGetUtilizationRates",
+		"nvmlDeviceGetClockInfo",
+		"nvmlDeviceGetPowerUsage",
+		"nvmlDeviceGetPowerState",
+		"nvmlDeviceGetTemperature",
+		"nvmlDeviceGetMemoryInfo",
+		"nvmlDeviceGetPcieThroughput",
+		"nvmlDeviceGetEncoderUtilization",
+		"nvmlDeviceGetDecoderUtilization",
+	};
+
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		check(dlsym(lib, names[i]) != NULL, names[i]);
+}
+
+static void
+mode_btop(void)
+{
+	struct api a;
+	nvmlDevice_t device = NULL, unavailable = NULL;
+
+	check_btop_exports();
+	if (!load_api(&a))
+		return;
+	check_before_start((nvmlDevice_t)&a);
+	if (a.init() != NVML_SUCCESS || a.by_index(0, &device) != NVML_SUCCESS ||
+	    a.by_index(1, &unavailable) != NVML_SUCCESS) {
+		check(false, "the monitor test opens a fake device");
+		return;
+	}
+	/* A real object with a different address from any NVML handle. */
+	check_unsupported(device, (nvmlDevice_t)&a);
+	check_monitor_arguments(device, (nvmlDevice_t)&a);
+	check_monitor_values(device, unavailable);
+	check_selectors(device);
+	check(a.stop() == NVML_SUCCESS, "stop after the monitor checks");
+}
+
+/* The monitor fills the power, the temperature and the clocks, or fails. */
+static void
+mode_monitor_reported(int fails)
+{
+	struct api a;
+	nvmlDevice_t device = NULL, other = NULL;
+
+	if (!load_api(&a))
+		return;
+	if (a.init() != NVML_SUCCESS || a.by_index(0, &device) != NVML_SUCCESS ||
+	    a.by_index(1, &other) != NVML_SUCCESS) {
+		check(false, "the monitor test opens a fake device");
+		return;
+	}
+	if (fails)
+		check_monitor_failure(device);
+	else
+		check_reported_values(device, other);
+	check(a.stop() == NVML_SUCCESS, "stop after the monitor checks");
+}
+
+/* A handle that is not ours and cannot be read: an error, not a fault. */
+static void
+mode_badhandle(void)
+{
+	struct api a;
+
+	if (!load_api(&a))
+		return;
+	if (a.init() != NVML_SUCCESS) {
+		check(false, "the handle test starts the library");
+		return;
+	}
+	check_unreadable_handle();
+	check(a.stop() == NVML_SUCCESS, "stop after the handle check");
+}
+
+/* A monitor that has nothing to give, and a performance state past P15. */
+static void
+mode_monitor_edge(int big_pstate)
+{
+	struct api a;
+	nvmlDevice_t device = NULL;
+
+	if (!load_api(&a))
+		return;
+	if (a.init() != NVML_SUCCESS || a.by_index(0, &device) != NVML_SUCCESS) {
+		check(false, "the monitor test opens a fake device");
+		return;
+	}
+	if (big_pstate)
+		check_pstate_unknown(device);
+	else
+		check_monitor_notsup(device);
+	check(a.stop() == NVML_SUCCESS, "stop after the monitor checks");
+}
+
+static void
 mode_exports(void)
 {
 	static const char *const names[] = {
@@ -238,7 +384,6 @@ mode_exports(void)
 		"nvmlDeviceGetBrand",
 	};
 	static const char *const absent[] = {
-		"nvmlDeviceGetMemoryInfo", "nvmlDeviceGetUtilizationRates",
 		"nvml_state", "nvml_brand_of_name", "nvml_nvrm_load",
 	};
 	flags_fn flags;
@@ -273,6 +418,20 @@ main(int argc, char **argv)
 		mode_init_fails(NVML_SUCCESS, "nvmlInit_v2 with no GPU succeeds", 1);
 	else if (strcmp(mode, "nogpus") == 0)
 		mode_nogpus();
+	else if (strcmp(mode, "aliases") == 0)
+		mode_aliases();
+	else if (strcmp(mode, "btop") == 0)
+		mode_btop();
+	else if (strcmp(mode, "reported") == 0)
+		mode_monitor_reported(0);
+	else if (strcmp(mode, "monitorfail") == 0)
+		mode_monitor_reported(1);
+	else if (strcmp(mode, "badhandle") == 0)
+		mode_badhandle();
+	else if (strcmp(mode, "monitornotsup") == 0)
+		mode_monitor_edge(0);
+	else if (strcmp(mode, "pstatebig") == 0)
+		mode_monitor_edge(1);
 	else if (strcmp(mode, "exports") == 0)
 		mode_exports();
 	else

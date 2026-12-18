@@ -7,7 +7,8 @@
  * and a host without it answers NVML_ERROR_DRIVER_NOT_LOADED instead of
  * failing to load libnvidia-ml.  A symbol it lacks is
  * NVML_ERROR_LIB_RM_VERSION_MISMATCH: the shim never calls what it could not
- * resolve.
+ * resolve.  The monitor is the exception: without it the monitor calls are
+ * NVML_ERROR_NOT_SUPPORTED.
  */
 #include <dlfcn.h>
 #include <stdlib.h>
@@ -52,6 +53,9 @@ bind_calls(void *handle, struct nvml_nvrm_api *api)
 	BIND(driver_version, const nvrm_version *(*)(const nvrm_ctx *),
 	    "nvrm_driver_version");
 #undef	BIND
+	/* The monitor is optional: a libnvrm without it still serves the rest. */
+	api->monitor_query = (int (*)(const nvrm_device *,
+	    nvrm_monitor_stats *))dlsym(handle, "nvrm_monitor_query");
 	return (failed);
 }
 

@@ -53,7 +53,7 @@ expect_rc "libnvidia-ml builds with its Makefile (-Wall -Wextra -Werror)" $rc 0
 cc -shared -fPIC -fuse-ld=lld -std=gnu11 -Wall -Wextra -Werror \
     -I"$REPO/lib/libnvrm/include" -o "$W/libfakenvrm.so.1" "$T/fake_nvrm.c" >"$W/fake.log" 2>&1
 expect_rc "the stand-in libnvrm builds" $? 0
-cc -std=gnu11 -Wall -Wextra -Werror -fuse-ld=lld -I"$SDKINC" -o "$W/nvml_test" "$T/nvml_test.c" >"$W/test.log" 2>&1
+cc -std=gnu11 -Wall -Wextra -Werror -fuse-ld=lld -I"$SDKINC" -o "$W/nvml_test" "$T/nvml_test.c" "$T/nvml_monitor_test.c" >"$W/test.log" 2>&1
 expect_rc "the test program builds" $? 0
 [ -x "$W/nvml_test" ] && [ -f "$W/libfakenvrm.so.1" ] || { sed -n 1,20p "$W/fake.log" "$W/test.log"; finish; }
 
@@ -75,6 +75,13 @@ run_mode() {
 	fi
 }
 run_mode "two devices: every call, the refusals and the counting" devices
+run_mode "the unversioned aliases share the v2 behavior" aliases
+run_mode "all 17 names btop loads and monitor return codes" btop
+run_mode "a monitor that reports power, temperature and clocks" reported FAKE_NVRM_MONITOR_FULL=1
+run_mode "a monitor that fails" monitorfail FAKE_NVRM_MONITOR_FAIL=1
+run_mode "a handle that cannot be read is an error, not a fault" badhandle
+run_mode "a monitor with nothing to give says NOT_SUPPORTED" monitornotsup FAKE_NVRM_MONITOR_NOTSUP=1
+run_mode "a performance state past P15 is UNKNOWN" pstatebig FAKE_NVRM_PSTATE_BIG=1
 run_mode "the exports are the calls of nvml.h and nothing else" exports
 run_mode "no driver: nvmlInit_v2 says DRIVER_NOT_LOADED" nodriver FAKE_NVRM_FAIL=1
 run_mode "no GPU: nvmlInit_v2 succeeds with a count of 0" empty FAKE_NVRM_EMPTY=1
@@ -118,7 +125,7 @@ expect_rc "the four calls ggml-cuda takes the address of are declared" $? 0
 # ---- the size budget and the provenance ---------------------------------------
 for f in "$SDKINC/nvml.h" "$REPO"/lib/libnvidia-ml/*.c "$REPO"/lib/libnvidia-ml/*.h \
     "$REPO/lib/libnvidia-ml/Makefile" "$REPO/lib/libnvidia-ml/Version.map" \
-    "$REPO/lib/libnvidia-ml/man/libnvidia-ml.3" "$T"/*.c "$HERE/libnvidia_ml_test.sh"; do
+    "$REPO/lib/libnvidia-ml/man/libnvidia-ml.3" "$T"/*.c "$T"/*.h "$HERE/libnvidia_ml_test.sh"; do
 	[ -f "$f" ] || { bad "$f exists"; continue; }
 	grep -q 'Copyright (c) 2026 REVYTECH, Inc\.' "$f" && grep -q 'SPDX-License-Identifier: BSD-2-Clause' "$f" &&
 	    ! grep -Eiq 'nvidia[[:space:]]+corp' "$f"
@@ -137,7 +144,12 @@ rc=$?
 expect_rc "libnvidia-ml(3) is mandoc -T lint -W warning clean" $? 0
 for name in nvmlInit_v2 nvmlInitWithFlags nvmlShutdown nvmlErrorString nvmlSystemGetDriverVersion \
     nvmlSystemGetNVMLVersion nvmlDeviceGetCount_v2 nvmlDeviceGetHandleByIndex_v2 \
-    nvmlDeviceGetHandleByPciBusId_v2 nvmlDeviceGetName nvmlDeviceGetBrand; do
+    nvmlDeviceGetHandleByPciBusId_v2 nvmlDeviceGetName nvmlDeviceGetBrand \
+    nvmlInit nvmlDeviceGetCount nvmlDeviceGetHandleByIndex nvmlDeviceGetUtilizationRates \
+    nvmlDeviceGetMemoryInfo nvmlDeviceGetPowerState nvmlDeviceGetEncoderUtilization \
+    nvmlDeviceGetDecoderUtilization nvmlDeviceGetPowerUsage nvmlDeviceGetPowerManagementLimit \
+    nvmlDeviceGetTemperature nvmlDeviceGetClockInfo nvmlDeviceGetTemperatureThreshold \
+    nvmlDeviceGetPcieThroughput; do
 	grep -Fq "Fn $name " "$REPO/lib/libnvidia-ml/man/libnvidia-ml.3" &&
 	    grep -Fq "$name;" "$REPO/lib/libnvidia-ml/Version.map" && grep -Fq "$name(" "$SDKINC/nvml.h"
 	expect_rc "$name is in the manual, the version map and the header" $? 0

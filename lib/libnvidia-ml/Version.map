@@ -18,6 +18,20 @@ NVML_1.0 {
 		nvmlDeviceGetHandleByPciBusId_v2;
 		nvmlDeviceGetName;
 		nvmlDeviceGetBrand;
+		nvmlInit;
+		nvmlDeviceGetCount;
+		nvmlDeviceGetHandleByIndex;
+		nvmlDeviceGetUtilizationRates;
+		nvmlDeviceGetMemoryInfo;
+		nvmlDeviceGetPowerState;
+		nvmlDeviceGetEncoderUtilization;
+		nvmlDeviceGetDecoderUtilization;
+		nvmlDeviceGetPowerUsage;
+		nvmlDeviceGetPowerManagementLimit;
+		nvmlDeviceGetTemperature;
+		nvmlDeviceGetClockInfo;
+		nvmlDeviceGetTemperatureThreshold;
+		nvmlDeviceGetPcieThroughput;
 	local:
 		*;
 };

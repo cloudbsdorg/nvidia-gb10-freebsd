@@ -2023,3 +2023,51 @@ scratch in tmp/.
 - Sweep on the merged tree (ninja -k 0 ggml-cuda, 150 files, SDK built from the merged tree, cuBLAS stubs by hand): 147 stop at the device link, 3 stop in the front end (ggml-cuda.cu, allreduce.cu, quantize.cu); none builds. Streams and vmm cleared batch-copy.cu; the front-end errors now left in those three files include two-argument cudaStreamWaitEvent calls, because the declaration, as the streams branch wrote it (not changed by a merge resolution), has no default for flags; CUDA's C++ header has `flags = 0`. That is the next SDK blocker, with __nanosleep, cudaHostAllocPortable/Mapped, cudaMallocManaged, sharedMemPerBlockOptin, the graph node queries, cudaDeviceGetPCIBusId and atomicOr.
 - Device link: libdevice.10.bc is compiled by our clang without -fcuda-flush-denormals-to-zero, so the module carries "nvvm-reflect-ftz" = 0 with merge behaviour Override (4); nvcc maps -use_fast_math to -ffast-math -fcuda-flush-denormals-to-zero, so the translation unit carries 1 with the same behaviour, and the IR linker refuses two Override values that differ. NVIDIA's own libdevice carries no such flag. Fix needs a design (two bitcode files by ftz, or no flag in libdevice with its reflect calls resolved by the user module): not done here.
 - Lesson: libcuda_test.sh skips the scripted-kernel tests unless OGKM names the pinned NVIDIA headers; the merge suites ran with it set.
+
+## 2026-12-17 #2844 NVML monitoring for btop (agent/2844-nvml-btop)
+
+- Base c566cf8. The authenticated work package lists the 17 symbols btop resolves at startup and specifies the NVML ABI for the new calls. Baseline libnvidia-ml passed 49 checks. The guarded baseline libnvrm suite is in progress.
+- The native RM monitor already returns graphics and memory engine utilization, encoder and decoder utilization, framebuffer memory, and the performance state. It marks temperature, power draw and limit, and clock rates unavailable. The thermal shutdown threshold has no monitor field. The MIT bus header declares raw TX and RX byte counters, while the native monitor exposes no PCIe counters or sampling window for KB/s.
+- Result: the 17 names export (14 calls in lib/libnvidia-ml/nvml_monitor.c, the three unversioned names in nvml_alias.c). Utilization, memory, power state, encoder and decoder read the monitor; power draw and limit, temperature and the clocks read their monitor members too, so they return values as soon as the driver fills them (today NOT_SUPPORTED, reason NO_CONTROL), with no made-up number. The shutdown temperature and the PCIe throughput have no member: NOT_SUPPORTED for a known selector. A handle the library did not give out, an unknown selector and a null output are INVALID_ARGUMENT. nvrm_monitor_query is bound as optional, so a libnvrm without it still serves the rest. Red (base lib, new tests): 55 passed, 18 failed; green: 77 passed, 0 failed.
+- Baseline libnvrm suite on c566cf8: 884 ok, 17 FAILED (before this change; libnvrm is untouched here).
+
+Review by a different model family, and what came out of it.
+- The library read a handle before it checked that the handle was one it
+  gave out: handle_known() dereferenced device->device first, so a handle
+  the library never handed out could fault where the answer is an error
+  code.  The man page promises NVML_ERROR_INVALID_ARGUMENT for such a
+  handle, so the check comes first now and the handle is read only after
+  it is known to be one of ours.  The fixture dies on a handle that cannot
+  be read (exit 139) before the fix and answers INVALID_ARGUMENT after it.
+- The 17 names: the built library is dlopened and every name btop resolves
+  is dlsym'd, so a partial export is a failure and not a quiet one.
+- Step 4 of the ticket, recorded: the driver has no source for the
+  temperature, the power draw, the power limit and the clocks.  The
+  libnvrm monitor carries the members (temperature_gpu, power_draw,
+  power_limit, clock_sm, clock_memory, clock_video) but the NVIDIA RM
+  provider fills them with NVRM_R_NO_CONTROL, because the open headers
+  name no RM control that reads them.  Those calls therefore answer
+  NVML_ERROR_NOT_SUPPORTED today and answer the value the moment the
+  driver fills them: the reason is carried through, never a made-up
+  number.  The shutdown temperature threshold and the PCIe TX/RX counters
+  have no member in the monitor at all, so they answer
+  NVML_ERROR_NOT_SUPPORTED for every selector they know.  btop's
+  acceptance test on a GB10 can show the utilization, the VRAM, the power
+  state and the video engines; the temperature and the power draw wait for
+  the driver.
+- The encoder and the decoder report a sampling period of 0: the monitor
+  has no sampling window, and the period is not invented.
+
+Review round, and what came out of it.
+- The fake libnvrm left clock_video zero, and NVRM_R_NONE is 0: the fake
+  therefore said the video clock was 0 MHz when the driver has none.  The
+  fake marks it NVRM_R_NO_CONTROL like the other three, and the fixture
+  checks NVML_CLOCK_VIDEO answers NOT_SUPPORTED in the default mode.
+- The handle and lifecycle check was written twice (check_handle and the
+  body of snapshot), so the two could drift; it is one helper now, called
+  under the lock from both.
+- The paths nothing exercised are covered now: a monitor that answers
+  NVRM_E_NOTSUP (every monitor call is NOT_SUPPORTED) and a performance
+  state past P15 (NVML_PSTATE_UNKNOWN, never a cut number).
+- The monitor call still runs under the library lock, so one slow driver
+  read blocks every other call; that is left as a Review-open line.
