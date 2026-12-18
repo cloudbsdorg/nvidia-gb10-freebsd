@@ -1873,10 +1873,10 @@ Review by a different model family, and the fix that came out of it.
   mode and leaves the trap mode with nothing mapped.
 
 Module built against the dgx004 tree (sys/ identical to f2df2929c772) with
-the base toolchain: 37000 bytes, sha256
-6939946ba8af50922131bf553af5e20844819a7b0b9007f1e922461867e9fc37, linker
+the base toolchain: 36984 bytes, sha256
+5e4cf6e7b3621300a6c7f0c0dd0f43109e970cc38b413808fe353d0e07468999, linker
 stamp "Linker: LLD 21.1.8".  The path is in the comment on #2438.
-Guarded fixture green (16 checks), the whole
+Guarded fixture green (17 checks), the whole
 suite green (75 checks, 0 failures).
 
 Second review round, and the fix that came out of it.
