@@ -1,0 +1,158 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+"""Evaluate the scalar PTX emitted at the native compiler boundary."""
+import ctypes
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import tempfile
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[1] / 'lib/cuda-native/ptxas'
+WORD = 32
+DOUBLE = 64
+HALF = 16
+
+
+def setUpModule():
+    global library
+    if not os.environ.get('TMPDIR'):
+        raise RuntimeError('set TMPDIR to the assigned scratch directory')
+    with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+        so = Path(tmp) / 'lower.so'
+        subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC',
+                        *sorted(SOURCE.glob('ptx_lower*.c')), '-o', so], check=True)
+        library = ctypes.CDLL(str(so))
+        library.ptx_lower.restype = ctypes.c_void_p
+        library.ptx_lower.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
+                                      ctypes.POINTER(ctypes.c_size_t)]
+
+
+def lower(body):
+    prefix = '.version 8.0\n.target sm_80\n.entry k() {'
+    data = (prefix + body + '}').encode()
+    size = ctypes.c_size_t()
+    output = library.ptx_lower(data, len(data), ctypes.byref(size))
+    if not output:
+        raise MemoryError
+    try:
+        return ctypes.string_at(output, size.value).decode()[len(prefix):-1]
+    finally:
+        ctypes.CDLL(None).free(ctypes.c_void_p(output))
+
+
+def mask(bits):
+    return (1 << bits) - 1
+
+
+def evaluate(body, **inputs):
+    regs = {'%' + key: val for key, val in inputs.items()}
+    for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
+        fields = stmt.replace(',', ' ').split()
+        if not fields or fields[0] == '.reg':
+            continue
+        op, dest, *args = fields
+        name, kind, *_ = op.split('.')
+        bits = int(kind[1:])
+        values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
+        a = values[0] & mask(bits)
+        if kind.startswith('s') and a >> (bits - 1):
+            a -= 1 << bits
+        b = values[-1]
+        result = {
+            'cvt': lambda: a, 'mov': lambda: a, 'and': lambda: a & b, 'or': lambda: a | b,
+            'xor': lambda: a ^ b, 'not': lambda: ~a, 'add': lambda: a + b,
+            'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
+        }[name]()
+        regs[dest] = result & mask(bits)
+    return regs['%d']
+
+
+class Integer(unittest.TestCase):
+    def test_bit_ops(self):
+        rng = random.Random(0)
+        for width in (WORD, DOUBLE):
+            for value in [0, 1, mask(width), 1 << (width - 1),
+                          *(rng.getrandbits(width) for _ in range(64))]:
+                expected = {'popc': bin(value).count('1'),
+                            'clz': width - value.bit_length(),
+                            'brev': int(format(value, f'0{width}b')[::-1], 2)}
+                for op, want in expected.items():
+                    with self.subTest(op=op, width=width, value=value):
+                        self.assertEqual(evaluate(f'{op}.b{width} %d,%d;', d=value), want)
+
+    def test_abs(self):
+        for width in (HALF, WORD, DOUBLE):
+            limit = 1 << (width - 1)
+            for x in (-limit, -1, 0, 1, limit - 1):
+                with self.subTest(width=width, x=x):
+                    self.assertEqual(evaluate(f'abs.s{width} %d,%d;', d=x), abs(x))
+
+    def test_copysign(self):
+        for width in (WORD, DOUBLE):
+            sign = 1 << (width - 1)
+            for src in (0, sign, mask(width)):
+                for dest in (0, sign, mask(width), sign - 1):
+                    self.assertEqual(evaluate(f'copysign.f{width} %d,%s,%d;',
+                                              d=dest, s=src),
+                                     (src & sign) | (dest & (sign - 1)))
+
+    def test_multiple(self):
+        body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
+        self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER to the native helper path')
+    def test_native(self):
+        for op in ('abs.s16', 'abs.s32', 'abs.s64', 'popc.b32', 'popc.b64',
+                   'clz.b32', 'clz.b64', 'brev.b32', 'brev.b64',
+                   'copysign.f32', 'copysign.f64'):
+            with self.subTest(op=op):
+                name, kind = op.split('.')
+                width = int(kind[1:])
+                out = WORD if name in ('popc', 'clz') else width
+                args = '%dst,%src,%dst' if name == 'copysign' else '%dst,%src'
+                body = lower(f'{op} {args};')
+                self.assertNotIn(op, body)
+                dst_kind = kind if name in ('copysign', 'abs') else f'b{out}'
+                kernel = f""".version 8.0
+.target sm_80
+.address_size 64
+.visible .entry scalar(.param .u64 ptr) {{
+.reg .b64 %rd; .reg .{kind} %src; .reg .{dst_kind} %dst;
+ld.param.u64 %rd,[ptr]; ld.global.b{width} %src,[%rd]; mov.b{out} %dst,1;
+{body}
+st.global.b{out} [%rd],%dst; ret; }}"""
+                result = subprocess.run([os.environ['CUDA_NATIVE_PTX_COMPILER'],
+                                         '--sm', '120'], input=kernel.encode(),
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(b'entry scalar ', result.stdout)
+
+    def test_lines(self):
+        body = 'abs.s32 %d,\n%s;\nret;'
+        self.assertEqual(lower(body).count('\n'), body.count('\n'))
+
+    def test_directives(self):
+        for prefix in ['.loc 1 2 3\n', '.file 1 "src.cu"\n', '// %__cn_x\n',
+                       '.pragma "%__cn_y";', '/* %__cn_ */']:
+            with self.subTest(prefix=prefix):
+                result = lower(prefix + 'abs.s32 %d,%s;')
+                self.assertTrue(result.startswith(prefix))
+                self.assertNotIn('abs.s32', result)
+
+    def test_preserve(self):
+        for body in ['// abs.s32 %d,%a;\n', '/* brev.b32 %d,%a; */',
+                     '.pragma "clz.b64 %d,%a;";', 'abs.u32 %d,%a;', 'copysign.f16 %d,%s,%d;',
+                     'copysign.f64 %d,%s;', 'clz.b32 %d,();',
+                     'popc.b16 %d,%a;', 'brev.b32 %d;', 'clz.b64 %d,%a,%b;',
+                     'abs.s32 1,%a;', 'abs.s32 %d,%a', 'fake.abs.s32 %d,%a;',
+                     'mov.b32 %d, %a;', '/* unfinished', '/*', '//',
+                     'abs.s32 %__cn_x,%s;', '@%p abs.s32 %d,%s;',
+                     'abs.s32 %d,%' + 'a' * 256 + ';', '"unfinished']:
+            self.assertEqual(lower(body), body)
+
+
+if __name__ == '__main__':
+    unittest.main()

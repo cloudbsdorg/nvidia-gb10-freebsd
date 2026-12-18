@@ -2031,3 +2031,12 @@ scalar and array definitions, upload the explicit prefix and clear the
 remaining bytes even when the allocation contains poison. The launch test
 went from 11 failures to 685 passing checks. Readback on GB206/GB10 is
 pending. Symbol addresses still need relocations.
+
+## 2026-12-18 #2433 PTX scalar operations
+
+The native helper refused all eleven register forms of signed abs, popc,
+clz, brev and copysign. Expand them at the shared compiler boundary for
+nvptxas and libcuda, keeping the original PTX for the cubin. The CPU oracle
+checks sign bits, integer boundaries, random words and malformed input.
+The sm_120 helper accepted all eleven generated kernels. Device execution
+and comparison with the CPU oracle are pending.

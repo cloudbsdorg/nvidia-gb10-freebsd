@@ -95,7 +95,7 @@ expect_rc "sources.sh names the sources of ptxas and of the fatbin tools" $? 0
 for f in $PTXAS_SRCS $FATBIN_SRCS; do
 	substitute "$SRC/$f" "$B/$(basename "$f")" || exit 99
 done
-cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
+cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptx_lower.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
 substitute "$CN/ptxas/ptxas.h" "$B/ptxas.h"
 awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "\t\"%s\\n\"\n", $0 }' \
     "$CN/schema/cuda-objdump-1.schema.json" >"$B/schema.inc"
@@ -149,7 +149,9 @@ if [ -n "${FX_REFUSE:-}" ]; then
 	printf '%s\n' "$FX_REFUSE" >&2
 	exit 1
 fi
-if [ -n "${FX_LOG:-}" ]; then
+if [ -n "${FX_CAPTURE:-}" ]; then
+	cat >"$FX_CAPTURE"
+elif [ -n "${FX_LOG:-}" ]; then
 	sha256 -q >>"$FX_LOG"
 else
 	cat >/dev/null
@@ -262,6 +264,13 @@ expect_rc "the cubin starts with the magic line CUDA-NATIVE-CUBIN 2" $? 0
 rc=$?
 [ $rc -eq 0 ] && cmp -s "$W/rt.ptx" "$W/vadd.ptx"
 expect_rc "the PTX round-trips byte for byte" $? 0
+sed 's/ret;/.reg .s32 %r; abs.s32 %r,%r; ret;/' "$W/vadd.ptx" >"$W/abs.ptx"
+FX_CAPTURE="$W/helper.ptx" "$PT" --gpu-name sm_120 -o "$W/abs.cubin" "$W/abs.ptx" &&
+    grep -Fq 'shr.s32' "$W/helper.ptx" &&
+    ! grep -Fq 'abs.s32' "$W/helper.ptx" &&
+    "$OD" --extract-ptx "$W/original.ptx" "$W/abs.cubin" &&
+    cmp -s "$W/original.ptx" "$W/abs.ptx"
+expect_rc "only the compiler sees the expanded signed absolute value" $? 0
 "$OD" --extract-code "$W/rt.code" "$W/vadd.cubin" >"$W/x2.out" 2>"$W/x2.err"
 rc=$?
 [ $rc -eq 0 ] && cmp -s "$W/rt.code" "$GOLD"

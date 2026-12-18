@@ -1,0 +1,13 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef CUDA_NATIVE_PTX_LOWER_H
+#define CUDA_NATIVE_PTX_LOWER_H
+
+#include <stddef.h>
+
+/* Return owned compiler input, or NULL on allocation failure. */
+char *ptx_lower(const char *, size_t, size_t *);
+
+#endif

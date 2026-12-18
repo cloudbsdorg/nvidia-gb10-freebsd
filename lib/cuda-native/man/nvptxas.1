@@ -44,6 +44,17 @@ and the PTX text itself; see
 The device code is therefore compiled when the program is built, and the PTX
 stays in the cubin so that the loader can compile it again for another chip
 or for a newer compiler.
+Before invoking the helper, the assembler expands unpredicated register
+forms of signed integer
+.Li abs ,
+.Li popc ,
+.Li clz ,
+.Li brev
+and floating-point
+.Li copysign .
+For these expansions, load immediate operands into registers first.
+Predicated instructions pass through to the helper unchanged.
+The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
 A PTX with no

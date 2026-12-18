@@ -77,6 +77,11 @@ libcuda_copy() {	# libcuda_copy TREE
 			exit 98
 		}
 	done
+	# Flatten the assembler source with its header. The libcuda compiler
+	# also includes that header relative to its own source directory.
+	mkdir -p "$1/../cuda-native/ptxas" &&
+	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" "$1/../cuda-native/ptxas/" &&
+	    cp "$SRC/lib/cuda-native/ptxas/ptx_lower.h" "$1/" || exit 98
 	# The headers of the cubin reader the sources include.
 	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h; do
 		cp "$SRC/lib/cuda-native/fatbin/$_f" "$1" || {
@@ -2050,15 +2055,9 @@ expect_rc "the shared backend-default mutant changed the library default" "$rc" 
     # replaces: the list is the SRCS of the Makefile, so the test and the
     # real build cannot name different files and a split adds no line here.
     set --
-    for _src in $(cd "$L" && make -V SRCS); do
-        [ "$_src" = cuda_backend.c ] && continue
-        if [ -f "$L/$_src" ]; then
-            set -- "$@" "$L/$_src"
-        elif [ -f "$SRC/lib/cuda-native/fatbin/$_src" ]; then
-            set -- "$@" "$SRC/lib/cuda-native/fatbin/$_src"
-        else
-            set -- "$@" "$L/test/fixtures/$_src"
-        fi
+    for _src in $LIBCUDA_SRCS; do
+        [ "$_src" = "$L/cuda_backend.c" ] && continue
+        set -- "$@" "$_src"
     done
     cc $CFLAGS -fPIC -shared -Wl,-Bsymbolic-functions \
         -Wl,--version-script="$L/Version.map" -I"$O/lib" -I"$L" -I"$SDK" \
