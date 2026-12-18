@@ -52,6 +52,18 @@ device_mode(int argc, char **argv)
 	CHECK_EQ(value, 1);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrWarpSize, 0), cudaSuccess);
 	CHECK_EQ(value, properties.warpSize);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrPciDeviceId, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, properties.pciDeviceID);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxThreadsPerBlock, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, properties.maxThreadsPerBlock);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxSharedMemoryPerBlock,
+	    0), cudaSuccess);
+	CHECK_EQ(value, properties.sharedMemPerBlock);
+	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrCooperativeLaunch, 0),
+	    cudaSuccess);
+	CHECK_EQ(value, 0);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrIntegrated, 1), cudaSuccess);
 	CHECK_EQ(value, 1);
 	CHECK_EQ(cudaDeviceGetAttribute(&value, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0),

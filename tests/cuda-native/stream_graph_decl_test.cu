@@ -6,6 +6,7 @@
 // rounds, written from the Runtime API reference:
 //
 //   cudaStreamPerThread and cudaStreamLegacy (the handles 2 and 1),
+//   the default flags of cudaStreamWaitEvent,
 //   cudaStreamCaptureStatus and cudaStreamCaptureMode with their values,
 //   cudaGraph_t, cudaGraphExec_t and cudaGraphNode_t,
 //   cudaStreamIsCapturing, cudaStreamBeginCapture, cudaStreamEndCapture,
@@ -30,6 +31,10 @@
 /* ---- the default-stream handles ------------------------------------------ */
 static_assert(std::is_same<decltype(cudaStreamPerThread), cudaStream_t>::value,
     "cudaStreamPerThread has the type of a stream");
+
+static_assert(std::is_same<decltype(cudaStreamWaitEvent(
+    cudaStream_t{}, cudaEvent_t{})), cudaError_t>::value,
+    "cudaStreamWaitEvent(stream, event) supplies its default flags");
 
 /* ---- stream capture ------------------------------------------------------ */
 static_assert(cudaStreamCaptureStatusNone == 0 &&

@@ -8,18 +8,19 @@
  * their checks are here; what it takes for the work of a stream to be done
  * is the provider's (cuda_sync_internal.h).
  */
+#include <pthread.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
 #include "cuda_sync_internal.h"
 
 static int
-priority_clamp(int priority)
+priority_clamp(const cuda_sync_ops *ops, int priority)
 {
-	if (priority > CU_STREAM_PRIORITY_LEAST)
-		return (CU_STREAM_PRIORITY_LEAST);
-	if (priority < CU_STREAM_PRIORITY_GREATEST)
-		return (CU_STREAM_PRIORITY_GREATEST);
+	if (priority > ops->least_priority)
+		return (ops->least_priority);
+	if (priority < ops->greatest_priority)
+		return (ops->greatest_priority);
 	return (priority);
 }
 
@@ -47,7 +48,7 @@ cuStreamCreateWithPriority(CUstream *phStream, unsigned int flags,
 		return (CUDA_ERROR_OUT_OF_MEMORY);
 	entry->base.context = context;
 	entry->base.flags = flags;
-	entry->priority = priority_clamp(priority);
+	entry->priority = priority_clamp(ops, priority);
 	result = ops->stream_create(context->provider_context, entry->priority,
 	    &entry->base.provider);
 	if (result != CUDA_SUCCESS) {
@@ -77,9 +78,9 @@ cuCtxGetStreamPriorityRange(int *leastPriority, int *greatestPriority)
 	if (result != CUDA_SUCCESS)
 		return (result);
 	if (leastPriority != NULL)
-		*leastPriority = CU_STREAM_PRIORITY_LEAST;
+		*leastPriority = ops->least_priority;
 	if (greatestPriority != NULL)
-		*greatestPriority = CU_STREAM_PRIORITY_GREATEST;
+		*greatestPriority = ops->greatest_priority;
 	return (CUDA_SUCCESS);
 }
 
@@ -90,6 +91,7 @@ cuStreamDestroy(CUstream hStream)
 	const cuda_sync_ops *ops;
 	struct CUstream_st *entry;
 	CUresult result;
+	int cancel_state;
 
 	result = cuda_sync_enter(&context, &ops);
 	if (result != CUDA_SUCCESS)
@@ -98,11 +100,13 @@ cuStreamDestroy(CUstream hStream)
 		cuda_reason_set("the default stream cannot be destroyed");
 		return (CUDA_ERROR_INVALID_HANDLE);
 	}
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel_state);
 	result = cuda_stream_take(hStream, context, &entry);
-	if (result != CUDA_SUCCESS)
-		return (result);
-	result = ops->stream_destroy(entry->base.provider);
-	free(entry);
+	if (result == CUDA_SUCCESS) {
+		result = ops->stream_destroy(entry->base.provider);
+		cuda_sync_retire(&entry->base);
+	}
+	(void)pthread_setcancelstate(cancel_state, NULL);
 	return (result);
 }
 

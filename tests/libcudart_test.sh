@@ -203,7 +203,8 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" | grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" |
+    grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
 while read -r _name; do
@@ -248,6 +249,40 @@ run_case "the error state of a thread is the error state of that thread" \
 run_case "the registration contract of clang's CUDA mode" \
     env CUDA_NATIVE_BACKEND=fake "$API" registration
 
+# Changing thread capture mode does not need an initialized driver.
+CAPTURE_MODE=$W/bin/capture_mode_test
+cc $CFLAGS -pthread -I"$SDKINC" "$T/capture_mode_test.c" -L"$O/libcudart" \
+    -lcudart -lthr -o "$CAPTURE_MODE" >"$W/build-capture-mode.log" 2>&1
+rc=$?
+expect_rc "capture_mode_test compiles against the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "capture mode exchange is thread-local without a driver" \
+	    env CUDA_NATIVE_DRIVER_LIBRARY=/nonexistent/libcuda.so.1 "$CAPTURE_MODE"
+else
+	sed -n '1,60p' "$W/build-capture-mode.log"
+fi
+
+# Exercise the public C++ wrapper and the shared Runtime with a stateful functor.
+OCCUPANCY_VARIABLE=$W/bin/occupancy_variable_test
+clang++ -x cuda --cuda-host-only -nocudainc -nocudalib \
+    -std=c++11 -Wall -Wextra -Werror -pthread -I"$SDKINC" \
+    -c "$T/occupancy_variable_test.cc" -o "$W/occupancy_variable.o" \
+    >"$W/build-occupancy-variable.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then
+	c++ -pthread "$W/occupancy_variable.o" -L"$O/libcudart" -lcudart \
+	    -o "$OCCUPANCY_VARIABLE" >>"$W/build-occupancy-variable.log" 2>&1
+	rc=$?
+fi
+expect_rc "the C++ variable shared-memory occupancy test links to the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "variable shared memory occupancy honors functors and block limits" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206 \
+	    "$OCCUPANCY_VARIABLE"
+else
+	sed -n '1,60p' "$W/build-occupancy-variable.log"
+fi
+
 # ---- the runtime launches kernels: libcuda and libcudart in one program ---
 # The sources of both libraries are compiled into the test, so it reaches the
 # executor of the fake provider, the part that plays the GPU.
@@ -277,7 +312,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test driver_entry_test malloc_pitch_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -294,16 +329,53 @@ run_case "streams and events: creation, wrong handles, flags and the time betwee
 run_case "streams and events: not ready is an answer, waits block, order across streams, another device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$STREAM" ordering
+run_case "event creation flags, outputs and provider failures" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/event_creation_test"
+run_case "query and synchronize an event from a different current device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/event_observer_test"
 run_case "device attributes, device flags and the memory of the device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" device
+run_case "PCI bus ID lookup and formatting across two GPU domains" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/pci_device_test" pci
+run_case "PCI bus IDs follow CUDA device visibility" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/pci_device_test" filtered
+run_case "an earlier driver without PCI calls can still initialize" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/pci_device_test" old-driver
+run_case "the versioned driver entry point and its lookup errors without a visible device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/driver_entry_test" entry
+run_case "entry point lookup reports driver initialization failure" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/driver_entry_test" driver-down
 run_case "the copy of a two-dimensional region, with its pitches and its stream" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" copy2d
+run_case "pitched allocation, row padding, overflow and provider refusal" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/malloc_pitch_test"
+run_case "pitched allocation when no CUDA device is visible" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/malloc_pitch_test" no-device
+run_case "pitched allocation reports provider initialization failure" \
+    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+    "$W/bin/malloc_pitch_test" driver-down
 run_case "peer access and the copy between two devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" peer
 run_case "what the runtime tells of a pointer and the registration of host memory" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
+
+run_case "choose the closest visible device without changing the current device" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/choose_test" choose
+run_case "choose can skip unreadable candidates and reports failed driver queries" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/choose_test" driver-errors
+run_case "choose compares a requested minor version of zero after reordering" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1,0 "$W/bin/choose_test" reordered
+run_case "choose device with no visible devices" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/choose_test" no-device
 
 # ---- the OffloadBinary container of clang's CUDA driver -------------------
 # The parser, the fuzz loop, the handles, four threads and the growth of the

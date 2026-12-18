@@ -566,6 +566,15 @@ Without a filter the visible set is every provider device, so a provider that
 reports more devices than the limit is an invalid value.
 A visibility list that selects more devices than the limit is an invalid value
 too, and not a silently shortened list.
+.Pp
+The PCI device ID is the slot within the bus.
+The native provider reports the warp width and the block thread limit used
+by the launch implementation.
+Its base shared-memory limit is capped at the default CUDA block limit
+when the device's family reports a shared-memory limit.
+The cooperative launch attribute is zero because the native provider has
+no cooperative launch support.
+.Pp
 .Fn cuDeviceGetName
 always terminates the destination and truncates a name to fit.
 .Fn cuDeviceTotalMem
@@ -939,7 +948,12 @@ A handle names a stream or an event only while it lives: a destroyed handle,
 a handle that was never made and a second destroy return
 .Dv CUDA_ERROR_INVALID_HANDLE ,
 and a handle of another context returns
-.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Dv CUDA_ERROR_INVALID_CONTEXT
+except for
+.Fn cuEventQuery
+and
+.Fn cuEventSynchronize ,
+which observe the event in its owning context.
 The streams and the events of a context are destroyed with it.
 A destroy waits for the calls that use the handle.
 .Ss Virtual memory
@@ -1163,6 +1177,10 @@ and its
 form find the block size with the most resident threads, a warp at a time
 from the largest the kernel and the limit allow, and the grid that fills the
 device.
+The Runtime bridge
+.Fn cudaNativeDriverOccupancyVariableSMem
+passes callback data through the same candidate search and scores active
+warps for the public C++ occupancy query.
 .Pp
 .Fn cuLaunchKernelEx
 launches like

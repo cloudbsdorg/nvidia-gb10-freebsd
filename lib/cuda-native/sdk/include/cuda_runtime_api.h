@@ -73,6 +73,7 @@ extern cudaError_t cudaSetDevice(int device);
 /* The properties of a device, as the driver reports them. */
 extern cudaError_t cudaGetDeviceProperties(struct cudaDeviceProp *prop,
     int device);
+extern cudaError_t cudaChooseDevice(int *device, const struct cudaDeviceProp *prop);
 /* Release the primary context the runtime retained for the calling
  * thread's device. */
 extern cudaError_t cudaDeviceReset(void);
@@ -81,6 +82,8 @@ extern cudaError_t cudaDeviceSynchronize(void);
 /* One attribute of a device; the attribute is a cudaDeviceAttr. */
 extern cudaError_t cudaDeviceGetAttribute(int *value,
     enum cudaDeviceAttr attr, int device);
+extern cudaError_t cudaDeviceGetByPCIBusId(int *device, const char *pciBusId);
+extern cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device);
 /* How the calling thread's device is waited for; the flags are
  * cudaDeviceFlags, and the schedule is the library's own, so the call
  * records the flags and changes nothing else. */
@@ -100,6 +103,8 @@ extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 /* ---- memory ---- */
 
 extern cudaError_t cudaMalloc(void **ptr, size_t size);
+extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
+    size_t height);
 extern cudaError_t cudaFree(void *ptr);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
 extern cudaError_t cudaFreeHost(void *ptr);
@@ -142,7 +147,11 @@ extern cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
 extern cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
     unsigned int flags, int priority);
 extern cudaError_t cudaStreamWaitEvent(cudaStream_t stream,
-    cudaEvent_t event, unsigned int flags);
+    cudaEvent_t event, unsigned int flags
+#ifdef __cplusplus
+    = cudaEventWaitDefault
+#endif
+    );
 extern cudaError_t cudaStreamDestroy(cudaStream_t stream);
 extern cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 extern cudaError_t cudaStreamQuery(cudaStream_t stream);
@@ -156,6 +165,8 @@ extern cudaError_t cudaEventSynchronize(cudaEvent_t event);
 extern cudaError_t cudaEventQuery(cudaEvent_t event);
 extern cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
     cudaEvent_t end);
+extern cudaError_t cudaThreadExchangeStreamCaptureMode(
+    enum cudaStreamCaptureMode *mode);
 
 /*
  * ---- stream capture and graphs ----
@@ -189,6 +200,10 @@ extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
     unsigned int flags);
 extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
     int *blockSize, const void *func, size_t dynamicSMemSize);
+/* Synchronous callback bridge for the typed variable shared memory API. */
+extern cudaError_t cudaNativeRuntimeOccupancyVariableSMem(int *minGridSize,
+    int *blockSize, const void *func, size_t (*sizeForBlock)(int, void *),
+    void *user, int blockSizeLimit);
 
 /* ---- errors and versions ---- */
 
@@ -203,6 +218,12 @@ extern const char *cudaGetErrorName(cudaError_t error);
 extern const char *cudaGetErrorString(cudaError_t error);
 extern cudaError_t cudaRuntimeGetVersion(int *version);
 extern cudaError_t cudaDriverGetVersion(int *version);
+extern cudaError_t cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
+    unsigned long long flags, cudaDriverEntryPointQueryResult *driverStatus
+#ifdef __cplusplus
+    = NULL
+#endif
+    );
 
 /* ---- the registration contract of clang's CUDA mode ---- */
 

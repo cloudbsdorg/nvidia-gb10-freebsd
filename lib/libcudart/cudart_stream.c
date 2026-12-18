@@ -24,7 +24,8 @@
  * the driver is asked to start. */
 #define STREAM_FLAGS_KNOWN ((unsigned int)cudaStreamNonBlocking)
 #define EVENT_FLAGS_KNOWN						\
-	((unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming))
+	((unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming | \
+	    cudaEventInterprocess))
 
 /* The priority of a stream made without one: the least priority. */
 #define STREAM_PRIORITY_DEFAULT 0
@@ -58,7 +59,6 @@ cudaStreamCreateWithPriority(cudaStream_t *stream, unsigned int flags,
     int priority)
 {
 	cudaError_t status;
-	int least = 0, greatest = 0;
 
 	if (stream == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
@@ -69,16 +69,6 @@ cudaStreamCreateWithPriority(cudaStream_t *stream, unsigned int flags,
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	/* The driver takes a priority outside its range into the range; the
-	 * reference refuses it, and so does the runtime. */
-	status = poll_result(cuCtxGetStreamPriorityRange(&least, &greatest),
-	    "the driver did not report the range of the stream priorities");
-	if (status != cudaSuccess)
-		return (status);
-	if (priority > least || priority < greatest)
-		return (cudart_fail(cudaErrorInvalidValue,
-		    "the priority is outside the range of "
-		    "cudaDeviceGetStreamPriorityRange"));
 	return (poll_result(cuStreamCreateWithPriority(stream, flags,
 	    priority), "the driver could not create the stream"));
 }
@@ -117,6 +107,13 @@ cudaDeviceGetStreamPriorityRange(int *leastPriority, int *greatestPriority)
 	return (cudaSuccess);
 }
 
+/* The Driver API uses a null handle for the legacy default stream. */
+static CUstream
+legacy_stream_handle(cudaStream_t stream)
+{
+	return (stream == cudaStreamLegacy ? NULL : stream);
+}
+
 cudaError_t
 cudaStreamDestroy(cudaStream_t stream)
 {
@@ -125,7 +122,7 @@ cudaStreamDestroy(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamDestroy(stream),
+	return (poll_result(cuStreamDestroy(legacy_stream_handle(stream)),
 	    "the driver refused to destroy the stream"));
 }
 
@@ -137,7 +134,7 @@ cudaStreamSynchronize(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamSynchronize(stream),
+	return (poll_result(cuStreamSynchronize(legacy_stream_handle(stream)),
 	    "the driver could not wait for the stream"));
 }
 
@@ -149,7 +146,7 @@ cudaStreamQuery(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamQuery(stream),
+	return (poll_result(cuStreamQuery(legacy_stream_handle(stream)),
 	    "the driver could not ask the stream for its state"));
 }
 
@@ -166,7 +163,8 @@ cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamWaitEvent(stream, event, flags),
+	return (poll_result(cuStreamWaitEvent(legacy_stream_handle(stream),
+	    event, flags),
 	    "the driver refused to make the stream wait for the event"));
 }
 
@@ -181,6 +179,10 @@ cudaEventCreateWithFlags(cudaEvent_t *event, unsigned int flags)
 	if ((flags & ~EVENT_FLAGS_KNOWN) != 0)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the event flags are not ones the runtime knows"));
+	if ((flags & cudaEventInterprocess) != 0 &&
+	    (flags & cudaEventDisableTiming) == 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "cudaEventInterprocess requires cudaEventDisableTiming"));
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
@@ -214,7 +216,7 @@ cudaEventRecord(cudaEvent_t event, cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuEventRecord(event, stream),
+	return (poll_result(cuEventRecord(event, legacy_stream_handle(stream)),
 	    "the driver refused to record the event"));
 }
 

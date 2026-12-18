@@ -35,6 +35,9 @@
  * an event of another context, nor one that is destroyed.
  */
 struct cuda_sync_ops {
+	/* Inclusive priority bounds. Lower numbers mean higher priority. */
+	int least_priority;
+	int greatest_priority;
 	CUresult (*stream_create)(void *context, int priority, void **stream);
 	CUresult (*stream_destroy)(void *stream);
 	/* Return when the work queued on the stream is done. */
@@ -89,6 +92,7 @@ CUresult cuda_sync_enter(struct CUctx_st **context, const cuda_sync_ops **ops);
 CUresult cuda_stream_acquire(CUstream stream, struct CUctx_st *context,
     struct CUstream_st **entry);
 void cuda_stream_release(struct CUstream_st *entry);
+/* A null context observes an event in its own context. */
 CUresult cuda_event_acquire(CUevent event, struct CUctx_st *context,
     struct CUevent_st **entry);
 void cuda_event_release(struct CUevent_st *entry);
@@ -102,6 +106,8 @@ CUresult cuda_stream_take(CUstream stream, struct CUctx_st *context,
     struct CUstream_st **entry);
 CUresult cuda_event_take(CUevent event, struct CUctx_st *context,
     struct CUevent_st **entry);
+/* Release a taken handle after its provider destructor has finished. */
+void cuda_sync_retire(struct cuda_sync_handle *entry);
 /* A launch on a stream: the stream is checked against the context and the
  * work queued on it is waited for first (the work of this library runs when
  * it is submitted, so an earlier wait or record on the stream has to be

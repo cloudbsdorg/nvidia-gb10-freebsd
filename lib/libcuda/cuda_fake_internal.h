@@ -29,6 +29,7 @@ typedef struct fake_profile {
 	int pci_domain;
 	int pci_bus;
 	int pci_device;
+	unsigned pci_function;
 	/* Listed profiles are the ones the library advertises; a profile
 	 * reserved for the library's own tests is accepted but not listed. */
 	unsigned listed;

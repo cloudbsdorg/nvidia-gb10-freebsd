@@ -19,11 +19,15 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaGetDeviceProperties "struct cudaDeviceProp *prop" "int device"
 .Ft cudaError_t
+.Fn cudaChooseDevice "int *device" "const struct cudaDeviceProp *prop"
+.Ft cudaError_t
 .Fn cudaDeviceReset void
 .Ft cudaError_t
 .Fn cudaDeviceSynchronize void
 .Ft cudaError_t
 .Fn cudaMalloc "void **ptr" "size_t size"
+.Ft cudaError_t
+.Fn cudaMallocPitch "void **devPtr" "size_t *pitch" "size_t width" "size_t height"
 .Ft cudaError_t
 .Fn cudaFree "void *ptr"
 .Ft cudaError_t
@@ -49,6 +53,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaStreamQuery "cudaStream_t stream"
 .Ft cudaError_t
+.Fn cudaThreadExchangeStreamCaptureMode "enum cudaStreamCaptureMode *mode"
+.Ft cudaError_t
 .Fn cudaEventCreate "cudaEvent_t *event"
 .Ft cudaError_t
 .Fn cudaEventCreateWithFlags "cudaEvent_t *event" "unsigned int flags"
@@ -64,6 +70,10 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaEventElapsedTime "float *ms" "cudaEvent_t start" "cudaEvent_t end"
 .Ft cudaError_t
 .Fn cudaDeviceGetAttribute "int *value" "enum cudaDeviceAttr attr" "int device"
+.Ft cudaError_t
+.Fn cudaDeviceGetByPCIBusId "int *device" "const char *pciBusId"
+.Ft cudaError_t
+.Fn cudaDeviceGetPCIBusId "char *pciBusId" "int len" "int device"
 .Ft cudaError_t
 .Fn cudaSetDeviceFlags "unsigned int flags"
 .Ft cudaError_t
@@ -122,6 +132,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaRuntimeGetVersion "int *version"
 .Ft cudaError_t
 .Fn cudaDriverGetVersion "int *version"
+.Ft cudaError_t
+.Fn cudaGetDriverEntryPoint "const char *symbol" "void **funcPtr" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
 .Ft void **
 .Fn __cudaRegisterFatBinary "void *wrapper"
 .Ft void
@@ -239,6 +251,22 @@ integrated and the PCI identity.
 A property the driver does not report stays at zero.
 The structure is this SDK's: a program built against another SDK must not
 exchange one with a program built against this one.
+.Pp
+.Fn cudaChooseDevice
+returns the visible device whose reported properties best match the request.
+A zero property is unspecified, except that specifying any part of the PCI
+address or compute version compares the entire address or version.
+The runtime ranks matches by name, PCI domain, bus and slot, compute major
+and minor version, global memory, multiprocessor count, integration, block
+thread limit, block shared memory and warp width, in that order.
+A closer numeric value ranks higher, and equal matches select the first
+visible ordinal.
+A request for an unreported property returns
+.Dv cudaErrorNotSupported
+if no visible candidate can report it.
+With no visible devices the call returns
+.Dv cudaErrorNoDevice .
+The call leaves the current device unchanged.
 .Ss Streams and events
 A stream and an event of the runtime are the stream and the event of the
 driver: the handle the driver makes is the handle the program holds, so the
@@ -264,14 +292,30 @@ call the driver call of the same meaning;
 and
 .Fn cudaEventElapsedTime
 call the event calls of the driver.
-The default stream is the stream of handle zero.
+The legacy default stream has handle zero.
+.Fn cudaStreamDestroy ,
+.Fn cudaStreamSynchronize ,
+.Fn cudaStreamQuery
+and
+.Fn cudaStreamWaitEvent
+also accept the explicit
+.Dv cudaStreamLegacy
+handle as a reference to that stream.
+In C++, the flags argument of
+.Fn cudaStreamWaitEvent
+defaults to
+.Dv cudaEventWaitDefault .
 .Pp
 A stream that was destroyed, a handle that was never made, a handle of the
 default stream given to
 .Fn cudaStreamDestroy ,
 and a handle of another device's context are
-.Dv cudaErrorInvalidResourceHandle ;
-the reason says which.
+.Dv cudaErrorInvalidResourceHandle
+when the operation requires ownership by the current context.
+.Fn cudaEventQuery
+and
+.Fn cudaEventSynchronize
+can observe an event on another device.
 A flag the runtime does not know, or a null output pointer (but for the priority range), is
 .Dv cudaErrorInvalidValue
 and is refused before the driver is asked.
@@ -285,6 +329,14 @@ for work that is not done: that is an answer, and it is not the error of the
 thread, so
 .Fn cudaGetLastError
 does not report it.
+The
+.Dv cudaEventInterprocess
+flag requires
+.Dv cudaEventDisableTiming .
+A valid interprocess event request returns
+.Dv cudaErrorNotSupported
+because the native provider has no cross-process event transport.
+.Pp
 An event that was never recorded is reached at once; the time between events
 needs both recorded and made with timing.
 .Fn cudaDeviceSynchronize
@@ -292,15 +344,27 @@ calls
 .Fn cuCtxSynchronize :
 it waits for every stream of the device.
 .Fn cudaDeviceGetStreamPriorityRange
-reports the range of the driver: the least priority is 0 and the greatest is
--1, because a lower number is a higher priority; either output pointer may be
-null.
+reports the range of the current device.
+Lower numbers mean higher priority.
+Both limits are the default priority on a device with a single queue priority.
+Either output pointer may be null.
 .Fn cudaStreamCreateWithPriority
-refuses a priority outside the range with
-.Dv cudaErrorInvalidValue ;
-a wait flag other than
+clamps a priority outside the range to the nearest limit.
+A wait flag other than
 .Dv cudaEventWaitDefault
-is refused the same way.
+is refused with
+.Dv cudaErrorInvalidValue .
+.Ss Thread capture interaction mode
+.Fn cudaThreadExchangeStreamCaptureMode
+sets the calling thread's capture interaction mode from
+.Fa mode
+and writes the previous mode to the same location.
+Each thread starts in
+.Dv cudaStreamCaptureModeGlobal .
+A null pointer or an invalid mode returns
+.Dv cudaErrorInvalidValue
+before changing the thread's mode.
+The exchange does not require a driver or a current CUDA context.
 .Ss Beside the streams
 .Fn cudaDeviceGetAttribute
 answers the attributes of the reference that the driver answers (the thread
@@ -313,6 +377,11 @@ An attribute that is no number of the reference is
 a number the runtime does not report is
 .Dv cudaErrorNotSupported
 and the reason names it.
+.Fn cudaDeviceGetByPCIBusId
+looks up a visible device by PCI address.
+.Fn cudaDeviceGetPCIBusId
+writes its complete PCI address to a buffer of at least 13 bytes.
+Use domain:bus:slot.function, domain:bus:slot or bus:slot.function.
 .Fn cudaSetDeviceFlags
 records the flags of the thread's device and
 .Fn cudaGetDeviceFlags
@@ -399,7 +468,13 @@ and
 .Fn cuFuncSetAttribute ,
 and the occupancy calls call the occupancy calls of the driver (the
 maximum potential block size has no limit and no function of the block size
-in the C entry point).
+in that C entry point).
+The C++ API
+.Fn cudaOccupancyMaxPotentialBlockSizeVariableSMem
+uses a caller-provided function object to calculate the dynamic shared
+memory for each block size and respects a positive block-size limit.
+It recommends the block and grid sizes that maximize active warps
+with the fewest blocks.
 .Fn cudaLaunchKernelExC
 passes its configuration and its attributes, which have the layout of the
 driver's, to
@@ -410,7 +485,20 @@ The runtime forwards each memory call to the driver call of the same
 meaning.
 .Fn cudaMalloc
 calls
-.Fn cuMemAlloc ,
+.Fn cuMemAlloc .
+.Fn cudaMallocPitch
+allocates device memory for
+.Fa height
+rows of at least
+.Fa width
+bytes each.
+It returns the aligned row stride in bytes through
+.Fa pitch .
+The stride includes padding for coalesced device access.
+Null output pointers and an allocation size that would overflow return
+.Dv cudaErrorInvalidValue .
+Release the allocation with
+.Fn cudaFree .
 .Fn cudaFree
 calls
 .Fn cuMemFree ,
@@ -666,6 +754,17 @@ A host stub that names no registered kernel is
 a fat binary with no cubin for the device and no PTX image is
 .Dv cudaErrorNoKernelImageForDevice ,
 and the other refusals are the driver's, mapped as described above.
+.Ss Driver entry point lookup
+.Fn cudaGetDriverEntryPoint
+looks up the base name of a Driver API function at the Runtime API version.
+A missing or incompatible symbol returns
+.Dv cudaSuccess
+with a null function pointer and the lookup outcome in the optional
+.Fa driverStatus .
+The per-thread search falls back to the legacy function if the Driver
+provides no per-thread variant.
+If the loaded Driver lacks the versioned lookup operation, the call returns
+.Dv cudaErrorNotSupported .
 .Ss The cuda-native extensions
 .Fn cudaNativeLastFailureReason
 returns the reason of the last failure of the calling thread, or null when

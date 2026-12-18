@@ -2091,3 +2091,105 @@ now order the stream once, check both extents for overflow and bounds, and
 copy rows through existing memory operations. Arrays require an array
 provider. The fake test exercises offsets, padding, invalid descriptors,
 cross-context use and stale streams. Hardware readback remains pending.
+
+## 2026-12-18 — Runtime stream creation and priority range (#2433)
+
+The Runtime delegates priority clamping to libcuda. The fake provider models
+a priority range. The native NVRM provider reports a single priority because
+its streams share a compute queue. The four stream startup rows have fake
+coverage. Their device evidence awaits the Runtime stream-priority smoke run
+on GB10 and GB206.
+
+The named base refused both ordinary creation calls and lacked the priority
+exports. The integration tree failed six new checks for out-of-range
+priorities and the native range. The updated tree passes all 126 checks in
+the focused libcudart streams case.
+
+## 2026-12-18 — Explicit legacy Runtime stream handle (#2433)
+
+The Runtime routes the explicit legacy stream handle through the existing
+null-stream path for destroy, synchronize, query and wait. The C++ declaration
+of cudaStreamWaitEvent supplies the default flag. The fake streams and
+ordering cases passed all 130 and 102 checks. The SDK declaration check passed
+after failing on the missing argument. The coverage rows record this evidence
+and the remaining stream lifetime, ordering and capture work.
+
+## 2026-12-18 — Runtime event creation flags (#2433)
+
+A valid interprocess event request reaches the native driver and receives its
+capability error. Requests without the required DisableTiming flag return an
+invalid-value error. The fake event-creation case went from 30 passing checks
+and two failures to 32 passing checks. Default event creation passed on the
+integration tree after the named base refused it. The row awaits native
+GB10 and GB206 device coverage. IPC needs descriptor transport and a shareable
+event allocation.
+
+## 2026-12-18 — Observe Runtime events from their owning context (#2433)
+
+Event query and synchronization acquire the event from the Driver registry
+and keep its owning provider alive while reading or waiting. Explicit stream
+and event destruction keeps provider cleanup visible to context teardown
+after removing the public handle. The fake observer case exercises readiness,
+a cross-device wait, invalid handles, and teardown during an event destructor.
+
+The native Runtime event-query smoke run remains pending on GB10 and GB206.
+Event synchronization still needs capture lifetime and blocking-mode handling.
+Event destruction still waits for active handle users.
+
+## 2026-12-18 — Runtime PCI address discovery (#2433)
+
+The Runtime can format PCI addresses and resolve them to visible ordinals.
+The Driver obtains domain, bus, slot, and function from the native
+provider. The PCI attribute now reports the slot. The provider also
+reports warp size, the block-thread limit, baseline shared memory, and
+whether cooperative launch is available.
+
+The two PCI declarations failed the red compile. The fake PCI tests passed
+all 72 checks. The scripted provider case went from nine failures to zero
+in 4,229 checks. Both bus-ID rows await native GB10 and GB206 round trips.
+The broader attribute row still needs native properties and per-function
+opt-in shared-memory validation.
+
+## 2026-12-18 — Runtime device selection and Driver entry point lookup (#2433)
+
+The Runtime ranks visible devices on the properties the native Driver
+reports and preserves the current device during selection. It looks up
+Driver functions through the optional versioned Driver interface and
+reports the lookup result separately from Runtime errors.
+
+Both red cases failed on missing declarations. The device-selection
+cases passed 51 checks and Driver lookup passed 46, including no-device
+and unavailable-provider cases. The coverage check passed. Driver
+lookup is covered-tested. Device selection still needs native reporting
+for the remaining requested properties. The PCI coverage rows now
+record the exports added in the previous step.
+
+## 2026-12-18 — Runtime pitched allocation and thread capture mode (#2433)
+
+Pitched allocation aligns the row stride for coalesced access, checks
+rounding and multiplication for overflow, and uses the native allocation
+and tracking path. The GB10 and GB206 pitched-allocation smoke run will
+check native kernel access through the returned stride.
+
+Capture-mode exchange swaps the requested state with the calling thread's
+current state without initializing a device. The two tests failed red on
+the missing Runtime declarations before their implementations were added.
+
+## 2026-12-18 — Runtime variable occupancy and legacy event record (#2433)
+
+The C++ Runtime occupancy query carries its shared-memory callable through a
+native Driver callback and uses the Driver's occupancy traversal with active
+warps as the selection metric. The C++ red compile failed on the missing
+entry point. The GB10 and GB206 native runs will compare the recommendations
+against compiled-kernel resource metadata.
+
+Recording an event on the explicit legacy stream uses the same path as a
+null stream handle. The fake ordering case previously rejected that handle.
+Native queue-backed event completion, per-thread streams, and capture remain
+open for the event-record row.
+
+The Driver documentation counts all current exports. The provider test now
+verifies the reported warp size and checks that the still unsupported opt-in
+shared memory size returns a reason and preserves the output. The existing
+Driver API test keeps its translation unit and splits domain cases into
+bounded private fixtures.

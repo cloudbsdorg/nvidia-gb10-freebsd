@@ -11,9 +11,11 @@ CUDART_1.0 {
 		cudaGetDevice;
 		cudaSetDevice;
 		cudaGetDeviceProperties;
+		cudaChooseDevice;
 		cudaDeviceReset;
 		cudaDeviceSynchronize;
 		cudaMalloc;
+		cudaMallocPitch;
 		cudaFree;
 		cudaMallocHost;
 		cudaFreeHost;
@@ -29,6 +31,8 @@ CUDART_1.0 {
 		cudaHostRegister;
 		cudaHostUnregister;
 		cudaDeviceGetAttribute;
+		cudaDeviceGetByPCIBusId;
+		cudaDeviceGetPCIBusId;
 		cudaSetDeviceFlags;
 		cudaGetDeviceFlags;
 		cudaDeviceCanAccessPeer;
@@ -41,6 +45,7 @@ CUDART_1.0 {
 		cudaStreamQuery;
 		cudaStreamCreateWithPriority;
 		cudaStreamWaitEvent;
+		cudaThreadExchangeStreamCaptureMode;
 		cudaDeviceGetStreamPriorityRange;
 		cudaEventCreate;
 		cudaEventCreateWithFlags;
@@ -57,12 +62,14 @@ CUDART_1.0 {
 		cudaOccupancyMaxActiveBlocksPerMultiprocessor;
 		cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
 		cudaOccupancyMaxPotentialBlockSize;
+		cudaNativeRuntimeOccupancyVariableSMem;
 		cudaGetLastError;
 		cudaPeekAtLastError;
 		cudaGetErrorName;
 		cudaGetErrorString;
 		cudaRuntimeGetVersion;
 		cudaDriverGetVersion;
+		cudaGetDriverEntryPoint;
 		__cudaRegisterFatBinary;
 		__cudaRegisterFatBinaryEnd;
 		__cudaUnregisterFatBinary;

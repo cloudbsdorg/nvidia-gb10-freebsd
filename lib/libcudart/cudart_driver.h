@@ -63,17 +63,20 @@
 	X(cuMemHostRegister)		\
 	X(cuMemHostUnregister)
 
-/* The three questions the runtime asks the library that holds the
- * providers; a driver that does not answer them leaves the slot empty. */
-#define CUDART_DRIVER_QUERIES(X)	\
+/* Optional entry points are absent in some supported Driver versions. */
+#define CUDART_DRIVER_OPTIONAL_FUNCTIONS(X)	\
 	X(cudaNativeFailureReason)	\
 	X(cudaNativeProviderInUse)	\
-	X(cudaNativeProviderHint)
+	X(cudaNativeProviderHint)	\
+	X(cuDeviceGetByPCIBusId)		\
+	X(cuDeviceGetPCIBusId)		\
+	X(cuGetProcAddress_v2)		\
+	X(cudaNativeDriverOccupancyVariableSMem)
 
 struct cudart_driver_table {
 #define CUDART_DRIVER_SLOT(name) __typeof__(name) *name;
 	CUDART_DRIVER_FUNCTIONS(CUDART_DRIVER_SLOT)
-	CUDART_DRIVER_QUERIES(CUDART_DRIVER_SLOT)
+	CUDART_DRIVER_OPTIONAL_FUNCTIONS(CUDART_DRIVER_SLOT)
 #undef CUDART_DRIVER_SLOT
 };
 
@@ -97,6 +100,8 @@ int cudart_driver_load(char *reason, size_t size);
 #define cuDeviceGetName(...)		CUDART_DRIVER_CALL(cuDeviceGetName, __VA_ARGS__)
 #define cuDeviceTotalMem(...)		CUDART_DRIVER_CALL(cuDeviceTotalMem, __VA_ARGS__)
 #define cuDeviceGetAttribute(...)	CUDART_DRIVER_CALL(cuDeviceGetAttribute, __VA_ARGS__)
+#define cuDeviceGetByPCIBusId(...)	CUDART_DRIVER_CALL(cuDeviceGetByPCIBusId, __VA_ARGS__)
+#define cuDeviceGetPCIBusId(...)	CUDART_DRIVER_CALL(cuDeviceGetPCIBusId, __VA_ARGS__)
 #define cuDevicePrimaryCtxRetain(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRetain, __VA_ARGS__)
 #define cuDevicePrimaryCtxRelease(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRelease, __VA_ARGS__)
 #define cuCtxSetCurrent(...)		CUDART_DRIVER_CALL(cuCtxSetCurrent, __VA_ARGS__)

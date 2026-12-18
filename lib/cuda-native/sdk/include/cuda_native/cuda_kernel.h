@@ -132,6 +132,12 @@ CUresult cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize,
     CUoccupancyB2DSize blockSizeToDynamicSMemSize, size_t dynamicSMemSize,
     int blockSizeLimit, unsigned int flags);
 
+/* Native callback used synchronously by the Runtime's C++ occupancy wrapper. */
+typedef size_t (*cudaNativeOccupancySizeFn)(int blockSize, void *user);
+CUresult cudaNativeDriverOccupancyVariableSMem(int *minGridSize,
+    int *blockSize, CUfunction func, cudaNativeOccupancySizeFn sizeForBlock,
+    void *user, int blockSizeLimit);
+
 #ifdef __cplusplus
 }
 #endif

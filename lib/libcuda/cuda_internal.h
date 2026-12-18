@@ -10,8 +10,13 @@
 
 #include <cuda.h>
 
-/* The limit counts visible devices, the selected ones. Without a filter,
- * every provider device counts toward the limit. */
+#include "cuda_device_internal.h"
+
+/* The number of devices the library exposes at once.  The limit counts the
+ * visible devices, the selected ones.  A provider may report more devices
+ * than the limit; the ones that no filter selects are not exposed.  Without
+ * a filter the visible set is every provider device, so a provider that
+ * reports more devices than the limit is an invalid value. */
 #define CUDA_NATIVE_MAX_DEVICES 64
 /* Physical registry capacity is a buffer bound before filtering. */
 #define CUDA_NATIVE_MAX_PHYSICAL_DEVICES 128
@@ -28,26 +33,12 @@ typedef struct cuda_native_version {
 	const char *reason;
 } cuda_native_version;
 
-#include "cuda_pci.h"
-typedef struct cuda_device_ops cuda_device_ops;
-typedef cuda_device_ops cuda_provider;
 typedef struct cuda_device cuda_device;
 typedef struct cuda_context cuda_context;
 typedef struct cuda_mem_ops cuda_mem_ops;
 typedef struct cuda_sync_ops cuda_sync_ops;
 typedef struct cuda_vmm_ops cuda_vmm_ops;
 struct cuda_vmm_mapping;
-
-/* The kind of a provider.  The kind is the one fact about a provider: it
- * decides whether the provider takes the fake profiles named by
- * CUDA_NATIVE_FAKE_PROFILE, and only the synthetic kind applies them. */
-enum cuda_provider_kind {
-	/* A provider of synthetic devices, driven by the fake profiles. */
-	CUDA_PROVIDER_SYNTHETIC,
-	/* A provider of real devices: it discovers them through the
-	 * resource manager and opens no device of its own. */
-	CUDA_PROVIDER_NATIVE
-};
 
 struct CUctx_st {
 	unsigned magic;
@@ -269,37 +260,6 @@ enum { CUDA_FAKE_OP_READ, CUDA_FAKE_OP_WRITE, CUDA_FAKE_OP_FREE };
 typedef void (*cuda_fake_hook)(int op, void *user);
 void cuda_fake_set_hook(cuda_fake_hook hook, void *user);
 #endif
-
-struct cuda_device_ops {
-	const char *backend;
-	/* The kind of the provider: it is the one fact about a provider.
-	 * The registry applies the profile selection under this kind, and
-	 * the library reports the capability from it, so the capability and
-	 * the handling cannot disagree. */
-	enum cuda_provider_kind kind;
-	/* The provider applies the profile selection the registry hands it:
-	 * the comma-separated list of profile names, or null when the
-	 * environment names none.  A provider that takes no profile has no
-	 * selection call. */
-	CUresult (*select)(const char *list);
-	CUresult (*enumerate)(unsigned *count);
-	CUresult (*name)(unsigned index, char *name, int len);
-	CUresult (*pci)(unsigned index, struct cuda_pci *id);
-	CUresult (*uuid)(unsigned index, CUuuid *uuid);
-	CUresult (*memory)(unsigned index, size_t *bytes);
-	CUresult (*attribute)(unsigned index, CUdevice_attribute attribute,
-	    int *value);
-	/* The memory backend of the provider, or null when it has none. */
-	const cuda_mem_ops *mem;
-	/* The launch backend of the provider, or null when it has none. */
-	const cuda_launch_ops *launch;
-	/* The stream and event backend of the provider, or null when it has
-	 * none (cuda_sync_internal.h). */
-	const cuda_sync_ops *sync;
-	/* The virtual memory backend of the provider, or null when it has
-	 * none (cuda_vmm_internal.h). */
-	const cuda_vmm_ops *vmm;
-};
 
 extern const cuda_provider cuda_fake_provider;
 extern const cuda_provider cuda_nvrm_provider;

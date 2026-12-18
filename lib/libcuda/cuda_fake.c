@@ -285,10 +285,11 @@ fake_pci(unsigned index, struct cuda_pci *id)
 	const fake_profile *profile = selected[index];
 
 	if (!cuda_pci_valid(profile->pci_domain, profile->pci_bus,
-	    profile->pci_device, 0))
+	    profile->pci_device, profile->pci_function))
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	*id = (struct cuda_pci){ .domain = profile->pci_domain,
-	    .bus = profile->pci_bus, .slot = profile->pci_device };
+	    .bus = profile->pci_bus, .slot = profile->pci_device,
+	    .function = profile->pci_function };
 	return (CUDA_SUCCESS);
 }
 
