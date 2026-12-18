@@ -1878,3 +1878,17 @@ the base toolchain: 36760 bytes, sha256
 stamp "Linker: LLD 21.1.8".  The path is in the comment on #2438.
 Guarded fixture green (13 checks), the whole
 suite green (75 checks, 0 failures).
+
+## 2026-12-18 — #2576 native-tools early recovery
+
+The GB10 firmware starts SBSA before the loader. FreeBSD's sbsa_wdt boot
+callout can refresh without progress in rc. Leave it unadopted in the clone
+with a newbus disabled hint and turn watchdogd off there. Keep the normal BE
+permanent. Install panic policy in loader.conf and sysctl.conf, use a plain
+swap provider for GEOM and verify the kernel config. After cleanvar the first
+rc pass arms the guarded shutdown. LOGIN checks its PID and keeps its budget.
+The firmware deadline can truncate a healthy test before the 30-minute timer.
+
+On 9b7ebb9 the host kit suite had 777 passes and two chip-family fixture
+failures without SDK class headers. Focused clone checks went from 16 failures
+to 25 passes. No real BE activation or reboot. See kit-deadman/REPORT.md.

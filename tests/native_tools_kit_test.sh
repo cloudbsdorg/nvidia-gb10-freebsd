@@ -1092,6 +1092,18 @@ if [ -n "$stage_error" ]; then
 else
 	mkclone() {
 		rm -rf "$1"; mkdir -p "$1/etc/rc.conf.d" "$1/boot/modules" "$1/boot/kernel" "$1/sbin" "$1/usr/local/etc/rc.d"
+		mkdir -p "$1/etc/rc.d"
+		# Keep the clone small while exercising the host's real dependency graph.
+		if [ ! -d "$T/rc-headers" ]; then
+			mkdir "$T/rc-headers"
+			awk -v out="$T/rc-headers" '/^# (PROVIDE|REQUIRE|BEFORE|KEYWORD):/ {
+				n=split(FILENAME,path,"/"); print > (out "/" path[n])
+			}' /etc/rc.d/*
+			chmod 0755 "$T/rc-headers"/*
+		fi
+		cp "$T/rc-headers"/* "$1/etc/rc.d/"
+		printf 'options KDB\noptions KDB_UNATTENDED\noptions SW_WATCHDOG\n' > "$1/boot/kernel/kernel.conf"
+		printf '/dev/gpt/testswap none swap sw 0 0\n' > "$1/etc/fstab"
 		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\ndrm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ndrm_named_enable="YES"\ncloudbsd_hwprobe_enable="YES"\n' > "$1/etc/rc.conf"
 		printf 'zfs_load="YES"\n' > "$1/boot/loader.conf"
 		printf '#!/bin/sh\nexit 0\n' > "$1/sbin/shutdown"; chmod 0755 "$1/sbin/shutdown"
@@ -1369,6 +1381,77 @@ EOF
 	# pass for a work tree installed with NVNT_NO_GIT_CHECK; every other check must
 	_cbf=$(grep '^FAIL' "$T/cb.out" | grep -v 'differs from the one of commit' | grep -v 'the clone records' | grep -v 'does not equal its VENDOR pin' | grep -v "$ENV_FAIL_RE")
 	[ -z "$_cbf" ] && ok "check-be.sh: every check but the commit comparison passes on the fake clone ($(grep -c '^ok' "$T/cb.out") ok)" || no "check-be.sh on the fake clone: $_cbf"
+	# WCS.EN is the live driver's hardware enable bit. No host device is touched.
+	(
+		. "$KIT/boot-safety.sh"
+		sysctl() { [ "$*" = "-n dev.sbsa_wdt.wcs" ] && echo "$wcs"; }
+		wcs=1; boot_watchdog_ready || exit 1
+		for wcs in 0 2 unknown ''; do
+			if boot_watchdog_ready; then exit 1; fi
+		done
+		exit 0
+	) && ok "GB10 requires live SBSA WCS.EN" || no "GB10 requires live SBSA WCS.EN"
+	# A confirmed early PID and the original start time must survive LOGIN.
+	sed -n '/^deadman_adopt()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/adopt.fn"
+	if (
+		. "$T/adopt.fn"
+		dm_confirm() { [ "$1" = 12345 ] && [ "$2" = 0 ]; }
+		row() { :; }
+		nvidia_native_tools_testboot_deadman=30
+		echo '12345 100 30' > "$T/pending"
+		deadman_adopt "$T/pending" &&
+		    [ "$DM_CHILD:$DM_ARMED_AT:$DM_OK" = 12345:100:1 ] || exit 1
+		echo '12346 100 30' > "$T/pending"
+		deadman_adopt "$T/pending"
+		[ "$DM_OK" = 0 ]
+	); then ok "early PID adoption and stale PID rejection"; else no "early PID adoption and stale PID rejection"; fi
+	# Exercise the actual clone and check the reason, since the commit comparison
+	# also fails on an uncommitted test tree.
+	early=$R/etc/rc.d/nvidia_native_deadman
+	loader=$R/boot/loader.conf
+	early_refusal() {
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/early.out" 2>&1
+		[ "$?" = 1 ] && grep '^FAIL' "$T/early.out" | grep -Fq "$1" &&
+		    ok "early refusal $1" || no "early refusal $1"
+	}
+	grep -q '^ok .*rcorder.*before kld' "$T/cb.out" && ok "early rcorder before kld" || no "early rcorder before kld"
+	grep -q '^ok .*KDB_UNATTENDED=yes SW_WATCHDOG=yes' "$T/cb.out" && ok "early kernel options" || no "early kernel options"
+	[ ! -e "$early" ] || mv "$early" "$T/early.save"
+	early_refusal 'early dead-man executable'
+	if [ -e "$T/early.save" ]; then
+		cp "$T/early.save" "$early"
+		chmod 0644 "$early"
+		early_refusal 'early dead-man executable'
+		sed 's/^# BEFORE:.*/# REQUIRE: LOGIN/' "$T/early.save" > "$early"
+		chmod 0555 "$early"
+		early_refusal 'rcorder'
+		mv -f "$T/early.save" "$early"
+	fi
+	cp "$loader" "$T/safe.loader"
+	for key in debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic kern.panic_reboot_wait_time hint.sbsa_wdt.0.disabled dumpdev; do
+		grep -v "^$key=" "$T/safe.loader" > "$loader"
+		early_refusal "loader.conf requires $key"
+	done
+	cp "$T/safe.loader" "$loader"
+	if [ -f "$R/etc/sysctl.conf" ]; then mv "$R/etc/sysctl.conf" "$T/sysctl.save"; fi
+	early_refusal 'sysctl.conf requires kern.powercycle_on_panic'
+	[ ! -f "$T/sysctl.save" ] || mv "$T/sysctl.save" "$R/etc/sysctl.conf"
+	echo 'debug.debugger_on_panic="1"' >> "$loader"
+	early_refusal 'loader.conf requires debug.debugger_on_panic'
+	cp "$T/safe.loader" "$loader"
+	cp "$R/etc/rc.conf" "$T/safe.rc"
+	echo 'nvidia_native_tools_testboot_deadman="08"' >> "$R/etc/rc.conf"
+	early_refusal 'dead-man minutes'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'nvidia_native_tools_testboot_deadman="31"' >> "$R/etc/rc.conf"
+	early_refusal 'dead-man minutes'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'watchdogd_enable="YES"' >> "$R/etc/rc.conf"
+	early_refusal 'watchdogd_enable'
+	cp "$T/safe.rc" "$R/etc/rc.conf"
+	sed -i .save '/KDB_UNATTENDED/d' "$R/boot/kernel/kernel.conf"
+	early_refusal 'KDB requires KDB_UNATTENDED'
+	mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
 	# the clone holds eight staged files: the hash list counts eight and the probes are two of them
 	grep -q '^ok   the list holds eight entries' "$T/cb.out" && ok "check-be.sh: the hash list of the clone holds eight entries" || no "check-be.sh: the list of the clone does not hold eight entries: $(grep 'entries' "$T/cb.out")"
 	grep -q '^ok   mem_probe is ' "$T/cb.out" && ok "check-be.sh: mem_probe is checked in the clone" || no "check-be.sh: mem_probe is not checked in the clone: $(grep 'mem_probe' "$T/cb.out")"
@@ -1892,7 +1975,7 @@ EOF
 #!/bin/sh
 case "$*" in
 "compat.linux") echo "sysctl: unknown oid 'compat.linux'" >&2; exit 1 ;;
-"-n kern.panic_reboot_wait_time debug.debugger_on_panic") printf '5\n0\n' ;;
+"-n kern.panic_reboot_wait_time debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic") printf '5\n0\n1\n1\n' ;;
 "-n dev.nvidia.1.%parent") echo vgapci1 ;;
 "-n dev.vgapci.1.%location") echo "slot=1 function=0 dbsf=pci13:1:0:0" ;;
 "-n kern.bootfile") echo /boot/kernel/kernel ;;

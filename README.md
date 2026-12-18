@@ -1338,6 +1338,34 @@ closes and only the host-side records go after it. A fork child only forgets the
 
 ## Native test boot (no Linux layer)
 
+### Recovery on GB10
+
+Use a one-shot clone with the normal BE still selected permanently. The Spark
+firmware must arm the SBSA watchdog on every boot. The test loader sets
+`hint.sbsa_wdt.0.disabled="1"` so FreeBSD leaves that running timer alone.
+Otherwise the driver's bootstrap callout can refresh it forever while rc is
+stuck. On GB10, the live preflight checks the running host’s SBSA enable bit.
+The clone also disables `watchdogd`. **Budget for a hardware reset
+about 20 minutes 40 seconds from power-on**, even during a healthy run or a
+deliberate hold. This firmware limit can expire before the software timer.
+The normal BE keeps its driver and daemon. Other firmware needs separate
+verification of its reset policy.
+
+Provide a plain dump-capable swap partition in the clone's fstab and build
+the kernel with KDB_UNATTENDED and SW_WATCHDOG. The kit uses the first
+eligible /dev swap entry as `dumpdev`. GEOM can enable it when the provider
+appears. Earlier panics may leave no dump. The loader disables debugger entry,
+enables tracing and power cycling, and sets a five-second panic wait.
+`check-be.sh` reads the clone's kernel configuration and refuses KDB without
+KDB_UNATTENDED. Check its SW_WATCHDOG report before activation.
+
+The first rc pass runs `/etc/rc.d/nvidia_native_deadman` after cleanvar and
+before FILESYSTEMS, kld, devmatch and LOGIN. The recorder verifies the same
+root-owned shutdown process at LOGIN. A missing timer blocks driver loads.
+The hardware deadline still applies if shutdown itself stalls.
+
+### Measurements
+
 `tests/native-tools-testboot/` builds a one-shot boot environment,
 `nvidia-native-tools-test-YYYYMMDD-N`. It measures the card with native FreeBSD tools only:
 

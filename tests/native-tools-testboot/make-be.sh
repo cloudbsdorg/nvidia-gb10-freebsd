@@ -310,7 +310,7 @@ rm -rf "$SCRATCH/kit"; mkdir "$SCRATCH/kit"
 tar -xf "$SCRATCH/kit.tar" -C "$SCRATCH/kit" || { echo "make-be.sh: the archive of $COMMIT does not unpack" >&2; exit 1; }
 [ -z "$(find "$SCRATCH/kit" ! -type f ! -type d)" ] || { echo "make-be.sh: the commit holds a symbolic link or special file in the kit paths" >&2; exit 1; }
 A=$SCRATCH/kit/tests/native-tools-testboot
-for _f in nvidia_native_tools_testboot guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
+for _f in nvidia_native_tools_testboot nvidia_native_deadman boot-safety.sh guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
 [ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
@@ -639,7 +639,17 @@ done < "$SCRATCH/devd-loaders.txt"
 # devmatch always reads (rc.d/devmatch joins both).
 _kblk=$(guard_kenv_fit "$GUARD_KENV_VALUE_MAX" $BLOCK $_lkm)
 _full=${_blk# }; echo "loader.conf devmatch_blocklist: ${#_kblk} bytes of the ${#_full} of the full list (the rest is in rc.conf)"
-printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
+. "$A/boot-safety.sh"
+for _rel in etc etc/rc.d etc/sysctl.conf etc/rc.d/nvidia_native_deadman boot/loader.conf; do
+	[ ! -L "$MNT/$_rel" ] || { echo "unsafe clone link: $_rel" >&2; exit 1; }
+done
+_dump=$(boot_dump_device "$MNT")
+[ -n "$_dump" ] || { echo "make-be.sh: need a plain swap device in the clone's fstab for early dumps" >&2; exit 1; }
+run sysrc -f "$RCC" watchdogd_enable=NO dumpdev="$_dump"
+printf '\n# Native test boot recovery\n' >> "$MNT/etc/sysctl.conf"
+printf '%s\n' $PANIC_SETTINGS >> "$MNT/etc/sysctl.conf"
+printf '\n# Native test boot recovery\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
+boot_loader_settings "$_dump" >> "$MNT/boot/loader.conf"
 # a GB10 stage: gb10smmu.ko refuses to attach without its mode (gb10smmu(4): identity is the mode the GB10 needs)
 if [ -f "$STAGE/gb10smmu.ko" ]; then
 	printf '\n# gb10smmu.ko (the GB10 stage): the identity mode, which gb10smmu(4) names as the mode the GB10 needs\ngb10smmu.mode="%s"\n' "$GUARD_GB10SMMU_MODE_IDENTITY" >> "$MNT/boot/loader.conf"
@@ -694,12 +704,15 @@ for _r in "$SR"/*; do install $ROOTOWN -m 0444 "$_r" "$KROOT/static-rows/"; done
 [ -z "$ROOTOWN" ] || chown -R root:wheel "$KROOT"
 chmod -R go-w "$KROOT"
 run install $ROOTOWN -m 0555 "$A/testboot-return" "$MNT/usr/local/sbin/testboot-return"
+run install $ROOTOWN -m 0555 "$A/nvidia_native_deadman" "$MNT/etc/rc.d/nvidia_native_deadman"
 run install $ROOTOWN -m 0555 "$A/nvidia_native_tools_testboot" "$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot"
 printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.version"
 printf '%s\n' "$BE" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 chmod 0444 "$MNT/usr/local/etc/nvidia_native_tools_testboot.marker"
 printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_normal_be="%s"\nnvidia_native_tools_testboot_copyout="%s"\nnvidia_native_tools_testboot_owner="%s"\nnvidia_native_tools_testboot_vram="%s"\nnvidia_native_tools_testboot_vram_reserve="%s"\nnvidia_native_tools_testboot_sm="%s"\nnvidia_native_tools_testboot_chan_stress="%s"\nnvidia_native_tools_testboot_chan_stress_seconds="%s"\nnvidia_native_tools_testboot_probe_timeout="%s"\n' \
     "$NORMAL" "$COPYOUT" "$_OWNER" "$VRAM" "$RESERVE" "$SM" "$CHAN_STRESS" "$CHAN_STRESS_SECONDS" "$PROBE_TIMEOUT" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+
+printf 'nvidia_native_tools_testboot_deadman="%s"\n' "$DEADMAN_MINUTES" >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 
 # the opt-in application compatibility step: its switch, its user and its probe, and the dry run of it on this host
 if [ "$APP" = 1 ]; then

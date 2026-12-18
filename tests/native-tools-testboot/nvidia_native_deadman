@@ -1,0 +1,13 @@
+#!/bin/sh
+# PROVIDE: nvidia_native_deadman
+# REQUIRE: cleanvar
+# BEFORE: FILESYSTEMS kld devmatch LOGIN
+# KEYWORD: nojail
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Run in rc's first pass. Share the recorder's root, boot and BE checks.
+# Keep the rc arguments and autoboot flag in the same shell.
+(
+	set -- "$1" early
+	. /usr/local/etc/rc.d/nvidia_native_tools_testboot
+)

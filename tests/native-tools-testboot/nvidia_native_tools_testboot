@@ -11,8 +11,8 @@
 # environment has linux_enable=NO, no Linux ABI module, no LinuxKPI module (make-be.sh strips amdgpu and drm from
 # kld_list and blocks them in devmatch) and no nvidia-drm.  make-be.sh installs this script; it runs once, in the
 # background, and:
-#   1. arms a dead-man timer (shutdown -r +N): nothing is loaded without one;
-#   2. sets and reads back kern.panic_reboot_wait_time=5 and debug.debugger_on_panic=0;
+#   1. confirms the early shutdown timer: nothing is loaded without one;
+#   2. sets and reads back all four loader panic settings;
 #   3. env-before: the no-Linux guard (guard.sh) on kldstat -v and compat.linux, before anything is loaded;
 #   4. checks the staged files against the hash list, then loads, as root and by full path, the GSP firmware module,
 #      nvidia.ko and nvidia-modeset.ko of /boot/modules.nvnative-test (a build of main without the Linux dependency,
@@ -281,6 +281,55 @@ deadman_arm()
 		DM_ARMED_AT=$(date +%s)
 	fi
 	sync
+}
+
+DM_DIR=/var/run/nvidia_native_deadman
+PANIC_WAIT_SECONDS=5
+
+deadman_early()
+{
+	[ "${autoboot:-}" = yes ] && deadman_allowed || return 1
+	# cleanvar deletes regular files but leaves empty directories behind.
+	# A pending record prevents rmdir and therefore a duplicate arm.
+	OUT=$DM_DIR
+	rmdir "$OUT" 2>/dev/null || :
+	mkdir -m 0700 "$OUT" || return 1
+	deadman_arm
+	[ "$DM_OK" = 1 ] || return 1
+	printf '%s %s %s\n' "$DM_CHILD" "$DM_ARMED_AT" "$nvidia_native_tools_testboot_deadman" > "$OUT/pending"
+}
+
+deadman_adopt()
+{
+	DM_OK=0
+	DM_CHILD=
+	DM_WHY="early shutdown timer missing, stale or changed"
+	if read -r _child _armed _minutes < "$1" &&
+	    [ "$_minutes" = "$nvidia_native_tools_testboot_deadman" ] &&
+	    dm_confirm "$_child" 0; then
+		case $_armed in '' | 0* | *[!0-9]*) ;; *)
+			DM_CHILD=$_child
+			DM_ARMED_AT=$_armed
+			DM_OK=1
+			row deadman pass "early timer of $_minutes minutes still pending as pid $DM_CHILD"
+			return 0 ;;
+		esac
+	fi
+	row deadman fail "$DM_WHY"
+}
+
+deadman_pending()
+{
+	if [ "${autoboot:-}" != yes ]; then
+		# Host tests use the guarded, non-setuid stub on a hand run.
+		deadman_arm
+	elif ! deadman_allowed; then
+		DM_WHY="REFUSED: not calling shutdown: $DM_REFUSE"
+		row deadman fail "$DM_WHY"
+	else
+		deadman_adopt "$DM_DIR/pending"
+		[ ! -f "$DM_DIR/deadman.txt" ] || cp "$DM_DIR/deadman.txt" "$OUT/"
+	fi
 }
 
 deadman_cancel()
@@ -595,19 +644,24 @@ run_body()
 {
 	probe_timeout_init
 	[ -z "$PT_WHY" ] || echo "== $PT_WHY: every program that would run under this deadline is not started"
-	deadman_arm	# check-be: deadman-arm
+	deadman_pending	# check-be: deadman-arm
 	row kit-version info "kit commit $(cat "$nvidia_native_tools_testboot_version" 2> /dev/null || echo unknown), BE $(bectl list -H 2> /dev/null | awk '$2 ~ /N/ {print $1}'), kernel $(sysctl -n kern.bootfile 2> /dev/null)"
 	# a dot of a missing file would end this shell and skip testboot-return: check first
 	if [ -r "$KIT/guard.sh" ]; then . "$KIT/guard.sh"; else row guard-lib error "$KIT/guard.sh cannot be read: nothing is loaded"; row done info "the run is over"; return; fi
 	# the guard names the loader it can see: the rc.conf and the rc.d scripts of this boot environment say which
 	# service loads a module by itself (a required_modules entry, or the hwprobe through devd)
 	GUARD_ROOT=/; export GUARD_ROOT
-	sysctl kern.panic_reboot_wait_time=5 debug.debugger_on_panic=0 > "$OUT/sysctl-set.txt" 2>&1
-	_ps=$(sysctl -n kern.panic_reboot_wait_time debug.debugger_on_panic 2>&1 | tr '\n' ' ')
+	sysctl kern.panic_reboot_wait_time="$PANIC_WAIT_SECONDS" debug.debugger_on_panic=0 debug.trace_on_panic=1 kern.powercycle_on_panic=1 > "$OUT/sysctl-set.txt" 2>&1
+	_ps=$(sysctl -n kern.panic_reboot_wait_time debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic 2>&1 | tr '\n' ' ')
 	ok=1
 	# check-be: deadman-gate (the next line)
 	if [ "$DM_OK" != 1 ]; then ok=0; row load-skipped-no-deadman fail "nothing is loaded because $DM_WHY"; fi
-	if [ "$_ps" = "5 0 " ]; then row panic-settings pass "kern.panic_reboot_wait_time 5, debug.debugger_on_panic 0"; else row panic-settings fail "read back '$_ps', not '5 0'"; ok=0; fi
+	if [ "$_ps" = "$PANIC_WAIT_SECONDS 0 1 1 " ]; then
+		row panic-settings pass "wait $PANIC_WAIT_SECONDS seconds, debugger off, trace and powercycle on"
+	else
+		row panic-settings fail "read back wait/debugger/trace/powercycle '$_ps'"
+		ok=0
+	fi
 	_le=$(sysrc -n linux_enable 2> /dev/null)
 	case $_le in [Nn][Oo]) row linux-enable pass "linux_enable is $_le" ;; *) row linux-enable fail "linux_enable is '${_le:-unset}', not NO"; ok=0 ;; esac
 	env_snapshot env-before || ok=0
@@ -1266,4 +1320,5 @@ run_all()
 	[ "$_trc" != 3 ] || deadman_cancel
 }
 
+if [ "${2:-}" = early ]; then start_cmd=deadman_early; fi
 run_rc_command "$1"

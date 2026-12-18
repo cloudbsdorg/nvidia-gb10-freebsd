@@ -3,6 +3,20 @@
 Track #2362. This one-shot boot environment measures the NVIDIA card with native FreeBSD tools only.
 It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux binary.
 
+## Before the first row
+
+GB10 firmware starts the hardware deadline before the loader. In the clone,
+`hint.sbsa_wdt.0.disabled="1"` prevents the driver's bootstrap refresh and
+`watchdogd_enable="NO"` prevents daemon feeding. Expect a reset at about
+20m40s from power-on even if the recorder never starts or the return is held.
+The loader sets the panic policy and names the first plain swap device for
+GEOM dumps. A hang before LOGIN may leave no results directory.
+
+The first rc pass runs `nvidia_native_deadman` after cleanvar and before
+FILESYSTEMS, kld, devmatch and LOGIN. It records the confirmed shutdown PID,
+start time and minutes in `/var/run/nvidia_native_deadman/pending`. The
+recorder rechecks that process and uses the original time budget.
+
 ## What the boot environment is
 
 - `nvidia-native-tools-test-YYYYMMDD-N`, cloned from `cloudbsd-current`.
@@ -56,8 +70,8 @@ planned row with its status. It carries two verdicts:
 
 | row | what |
 |---|---|
-| deadman | `shutdown -r +30` is pending; without it nothing is loaded |
-| panic-settings | `kern.panic_reboot_wait_time=5`, `debug.debugger_on_panic=0`, read back |
+| deadman | the early `shutdown -r +30` is still pending. No second timer is started. Failure blocks loads |
+| panic-settings | `kern.panic_reboot_wait_time=5`, `debug.debugger_on_panic=0`, `debug.trace_on_panic=1` and `kern.powercycle_on_panic=1` match loader.conf and sysctl.conf on live readback |
 | linux-enable | `linux_enable` is NO |
 | env-before | the no-Linux guard (`guard.sh`) before anything is loaded. No loaded kld file other than the kernel may have a Linux-layer name: one containing `linux`, or with a part that starts with `lkpi`, `lindebugfs`, `linsysfs`, `linprocfs`, `drm`, `dmabuf`, `ttm`, `amdgpu`, `radeonkms` or `i915kms`. No loaded file other than the kernel may hold a module record of such a name. `compat.linux` must be an unknown oid. The listing must name `kernel`. A failure names the loader it can see (the loader list, an rc.d service with a `required_modules` entry, a devd hotplug rule) and points at `check-be.sh`; when it cannot see a loader it says so instead of naming one. The clone's `devmatch_blocklist` (in `rc.conf` and in the `loader.conf` kenv) names every module of the clone's `/boot/kernel` and `/boot/modules` that depends on the Linux layer, so devmatch cannot load one of them by itself: on 2026-11-25 it loaded `if_rtw89.ko` of a Wi-Fi card in the host, which pulled in `linuxkpi_wlan.ko`, and the guard failed the boot at this row |
 | env-before-kernel-records, env-loaded-kernel-records, env-after-kernel-records | info: the Linux-layer module records compiled into the kernel file itself, such as `uhub/usb_linux`, `lkpi_iic/iicbus` and `pci/lkpi_mlx5_core_pci_table` on the stock kernel. They are not loaded files and never fail the guard; the ko-native rows make sure nothing loaded uses them. `tests/data/native-tools-env-before-20261122T072752Z.kldstat` is a real listing with them |
