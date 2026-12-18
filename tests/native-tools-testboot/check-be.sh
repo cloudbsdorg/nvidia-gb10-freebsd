@@ -141,6 +141,11 @@ for _rel in etc/rc.d/nvidia_native_deadman etc/sysctl.conf boot/loader.conf boot
 done
 [ -z "$(find "$MODS" "$KROOT" -type l 2> /dev/null)" ] || bad "a symbolic link lies in the staged or kit directory of the clone"
 
+if linked etc/fstab || [ ! -f "$MNT/etc/fstab" ] ||
+    ! awk -f "$KITDIR/native-fstab.awk" "$MNT/etc/fstab" > "$SCR/native.fstab" ||
+    ! cmp -s "$SCR/native.fstab" "$MNT/etc/fstab"; then
+	bad "unsafe compatibility mount or unreadable fstab, rebuild the native clone"
+fi
 # staged files
 literal() { awk -v n="($1)" '$1 == "SHA256" && $2 == n && $3 == "=" && length($4) == 64 && $4 ~ /^[0-9a-f]+$/ { print $4; c++ } END { exit (c == 1 ? 0 : 1) }' "$SHAFILE"; }
 _nwant=$((8 + $(printf '%s\n' $_opt | grep -c .)))

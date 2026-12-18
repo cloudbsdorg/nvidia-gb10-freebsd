@@ -1254,8 +1254,27 @@ EOF
 	env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$T/clone-gb2/root" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" sh "$KIT/make-be.sh" -D 20990115 -m "$_gs" -o "$WORK/logs/native-tools-testboot" > "$T/mb-gb2.out" 2>&1; _gs2=$?
 	[ "$_gs2" != 0 ] && grep -q 'is not known to be free of the in-kernel IOMMU.*kernel.iommu' "$T/mb-gb2.out" && ok "make-be.sh: a base that boots kernel.iommu is refused, with the reason" || no "make-be.sh: kernel.iommu base: exit $_gs2, message '$(tail -c 200 "$T/mb-gb2.out")'"
 	mkclone "$T/clone/root"
+	cat >> "$T/clone/root/etc/fstab" <<'MOUNTS'
+devfs /compat/linux/dev devfs rw,late 0 0
+tmpfs /compat/linux/dev/shm tmpfs rw,late,size=1g,mode=1777 0 0
+fdescfs /compat/linux/dev/fd fdescfs rw,late,linrdlnk 0 0
+linprocfs /compat/linux/proc linprocfs rw,late 0 0
+linsysfs /compat/linux/sys linsysfs rw,late 0 0
+tmpfs /other tmpfs rw,late 0 0
+MOUNTS
 	MB -D 20990102 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" > "$T/mb.out" 2>&1; expect 0 $? "make-be.sh builds the fake clone"
 	R=$T/clone/root
+	# A native boot must skip the whole compatibility mount tree.
+	grep -q '^/dev/gpt/testswap ' "$R/etc/fstab" &&
+	    grep -qx 'tmpfs /other tmpfs rw,late 0 0' "$R/etc/fstab" &&
+	    ! grep -E '^[^#].*/compat/linux/' "$R/etc/fstab" &&
+	    ok "native fstab preserves swap and unrelated late mounts" || no "unsafe native fstab"
+	cp "$R/etc/fstab" "$T/fstab.clean"
+	echo 'linsysfs /elsewhere linsysfs rw,late 0 0' >> "$R/etc/fstab"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/mount.out" 2>&1
+	grep -q '^FAIL unsafe compatibility mount' "$T/mount.out" &&
+	    ok "check-be refuses restored compatibility mounts" || no "check-be missed compatibility mount"
+	mv "$T/fstab.clean" "$R/etc/fstab"
 	# G6: the clone's marker names the one-shot BE, is read-only, and is checked by check-be.sh.
 	_marker=$R/usr/local/etc/nvidia_native_tools_testboot.marker
 	[ "$(cat "$_marker" 2> /dev/null)" = nvidia-native-tools-test-20990102-1 ] && [ "$(stat -f %Lp "$_marker" 2> /dev/null)" = 444 ] \

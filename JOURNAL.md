@@ -1892,3 +1892,11 @@ The firmware deadline can truncate a healthy test before the 30-minute timer.
 On 9b7ebb9 the host kit suite had 777 passes and two chip-family fixture
 failures without SDK class headers. Focused clone checks went from 16 failures
 to 25 passes. No real BE activation or reboot. See kit-deadman/REPORT.md.
+
+## 2026-12-18 Native compatibility mounts (Track #2576)
+
+Replayed the mounted test BE's mountlate and stop_boot with mount -d.
+Without linux_common the devfs shm directory was missing. The mandatory
+tmpfs mount killed rc before LOGIN. Comment out the five compatibility
+mounts in the clone and reject their return. The dry run reached LOGIN
+and both clone regression tests passed. No activation or reboot.

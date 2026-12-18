@@ -643,6 +643,13 @@ _full=${_blk# }; echo "loader.conf devmatch_blocklist: ${#_kblk} bytes of the ${
 for _rel in etc etc/rc.d etc/sysctl.conf etc/rc.d/nvidia_native_deadman boot/loader.conf; do
 	[ ! -L "$MNT/$_rel" ] || { echo "unsafe clone link: $_rel" >&2; exit 1; }
 done
+# Keep the native boot independent of compatibility modules and mountpoints.
+_fstab=$MNT/etc/fstab
+[ -f "$_fstab" ] && [ ! -L "$_fstab" ] || { echo "unsafe clone fstab" >&2; exit 1; }
+awk -f "$A/native-fstab.awk" "$_fstab" > "$SCRATCH/kit/native.fstab"
+if ! cmp -s "$_fstab" "$SCRATCH/kit/native.fstab"; then
+	run install $ROOTOWN -m 0644 "$SCRATCH/kit/native.fstab" "$_fstab"
+fi
 _dump=$(boot_dump_device "$MNT")
 [ -n "$_dump" ] || { echo "make-be.sh: need a plain swap device in the clone's fstab for early dumps" >&2; exit 1; }
 run sysrc -f "$RCC" watchdogd_enable=NO dumpdev="$_dump"
