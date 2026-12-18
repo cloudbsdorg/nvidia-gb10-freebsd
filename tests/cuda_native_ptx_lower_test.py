@@ -47,13 +47,19 @@ def mask(bits):
     return (1 << bits) - 1
 
 
-def evaluate(body, **inputs):
+def evaluate(body, warp=None, **inputs):
     regs = {'%' + key: val for key, val in inputs.items()}
     for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
         fields = stmt.replace(',', ' ').split()
         if not fields or fields[0] == '.reg':
             continue
         op, dest, *args = fields
+        if op == 'shfl.sync.idx.b32':
+            source, index, clamp, members = args
+            if source not in ('%a', '%d') or int(clamp) != len(warp) - 1 or int(members, 0) != mask(len(warp)):
+                raise ValueError(stmt)
+            regs[dest] = warp[regs[index]]
+            continue
         name, kind, *_ = op.split('.')
         bits = WORD if kind == 'lo' else int(kind[1:])
         values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
@@ -136,6 +142,38 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ['mov.u64 %d,%laneid;', 'mov.u32 %d,%laneid2;',
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
+
+    def test_movmatrix(self):
+        opcode = 'movmatrix.sync.aligned.m8n8.trans.b16'
+        side = 8
+        lanes = side * side // 2
+        matrix = [[random.Random(row * side + col).getrandbits(HALF)
+                   for col in range(side)] for row in range(side)]
+
+        def fragments(rows):
+            return [lo | (hi << HALF) for row in rows
+                    for lo, hi in zip(row[::2], row[1::2])]
+
+        words = fragments(matrix)
+        for lane, expected in enumerate(fragments(list(zip(*matrix)))):
+            coords = {'tid.x': lane, 'tid.y': 0, 'tid.z': 0,
+                      'ntid.x': lanes, 'ntid.y': 1}
+            for src in ('%a', '%d'):
+                with self.subTest(lane=lane, src=src):
+                    body = f'{opcode} %d,{src};'
+                    self.assertNotEqual(lower(body), body)
+                    self.assertEqual(evaluate(body, warp=words, **coords,
+                                              **{src[1:]: words[lane]}), expected)
+        for body in [f'{opcode} %d;', f'{opcode} %d,%a,%b;',
+                     f'{opcode} %__cn_n,%a;', f'{opcode} %d,%__cn_t;',
+                     f'{opcode} %d,0;', f'@%p {opcode} %d,%a;',
+                     'movmatrix.sync.m8n8.trans.b16 %d,%a;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_movmatrix(self):
+        for src in ('%a', '%d'):
+            self.compile_body(f'movmatrix.sync.aligned.m8n8.trans.b16 %d,{src};')
 
     def test_half_sign(self):
         for kind in ('f16', 'bf16', 'f16x2', 'bf16x2'):

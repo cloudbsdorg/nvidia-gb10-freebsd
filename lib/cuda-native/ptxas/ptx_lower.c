@@ -14,7 +14,7 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, PACK, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
+enum operation { LANE, TRANSPOSE, PACK, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
     ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
@@ -39,6 +39,7 @@ static const struct instruction instructions[] = {
 	HALF_FORMS("max", HALF_MAX),
 	HALF_FORMS("neg", HALF_NEG),
 	HALF_FORMS("abs", HALF_ABS),
+	UNARY("movmatrix.sync.aligned.m8n8.trans", TRANSPOSE, "b16", WORD),
 	UNARY("mov", LANE, "u32", WORD),
 	UNARY("abs", ABS, "s16", HALF),
 	BOTH("abs", ABS, "s"),
@@ -184,6 +185,37 @@ lane(FILE *out, const char *dst, const char *src)
 		fputs("sub.u32 %__cn_x,%__cn_x,1;", out);
 	fprintf(out, "mov.b32 %s,%%__cn_x; }", dst);
 	return (true);
+}
+
+/* PTX movmatrix m8n8, figures 112 and 113. Four lanes hold one row.
+ * Lane i needs column i/4 from rows 2*(i%4) and 2*(i%4)+1. Both
+ * shuffles read the original register before an in-place write. */
+static void
+transpose(FILE *out, const char *dst, const char *src)
+{
+	enum { ROW_LANES = 4, ROW_SHIFT = 2, PAIR_SHIFT = ROW_SHIFT + 1 };
+
+	fputs("{ .reg .b32 %__cn_n; .reg .b32 %__cn_t; .reg .b32 %__cn_s;"
+	    ".reg .b32 %__cn_m; .reg .b32 %__cn_r;", out);
+	(void)lane(out, "%__cn_n", "%laneid");
+	fprintf(out, "and.b32 %%__cn_t,%%__cn_n,%u;"
+	    "shl.b32 %%__cn_t,%%__cn_t,%u;"
+	    "shr.u32 %%__cn_s,%%__cn_n,%u;"
+	    "or.b32 %%__cn_t,%%__cn_t,%%__cn_s;",
+	    ROW_LANES - 1, PAIR_SHIFT, PAIR_SHIFT);
+	fprintf(out, "shfl.sync.idx.b32 %%__cn_m,%s,%%__cn_t,%u,0x%x;"
+	    "add.u32 %%__cn_t,%%__cn_t,%u;"
+	    "shfl.sync.idx.b32 %%__cn_r,%s,%%__cn_t,%u,0x%x;",
+	    src, PTX_WARP_SIZE - 1, UINT32_MAX, ROW_LANES,
+	    src, PTX_WARP_SIZE - 1, UINT32_MAX);
+	fprintf(out, "and.b32 %%__cn_n,%%__cn_n,%u;"
+	    "mul.lo.u32 %%__cn_n,%%__cn_n,%u;"
+	    "shr.u32 %%__cn_m,%%__cn_m,%%__cn_n;"
+	    "and.b32 %%__cn_m,%%__cn_m,%u;"
+	    "shr.u32 %%__cn_r,%%__cn_r,%%__cn_n;"
+	    "shl.b32 %%__cn_r,%%__cn_r,%u;"
+	    "or.b32 %s,%%__cn_m,%%__cn_r; }",
+	    ROW_LANES, HALF / ROW_LANES, UINT16_MAX, HALF, dst);
 }
 
 static void
@@ -390,6 +422,9 @@ emit_registers(FILE *out, const struct instruction *ins, const char *dst,
 	bool bfloat = strstr(ins->opcode, ".bf16") != NULL;
 
 	switch (ins->op) {
+	case TRANSPOSE:
+		transpose(out, dst, src);
+		break;
 	case PACK:
 		ptx_pack(out, bfloat, dst, src, other);
 		break;

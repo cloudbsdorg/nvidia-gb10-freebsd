@@ -2096,3 +2096,11 @@ for TF32 as for a move. Round the binary32 fields with integer operations.
 Check half results against binary16 packing, bfloat ties against a quotient
 and remainder oracle, and TF32 against signed boundary cases. Compare the
 compiled TF32 probe with a move. Device verification remains pending.
+
+## 2026-12-18 #2433 Warp matrix transpose
+
+The native compiler rejected movmatrix. Two indexed shuffles collect
+the two source rows for each destination lane before writing the result.
+The transpose test checks every lane against an 8 by 8 matrix, including
+an aliased destination. Both variants compile for sm_120. GB206 and GB10
+still need a full-warp execution check.
