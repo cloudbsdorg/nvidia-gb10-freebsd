@@ -193,9 +193,9 @@ expect_rc "man-link exports match Version.map" "$rc" 0
 EM=$W/export-map-mutant
 mkdir -p "$EM"
 cp "$L/Makefile" "$L/version_map.awk" "$EM/"
-awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuCtxPushCurrent;" }' \
+awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuSyntheticExportProbe;" }' \
     "$L/Version.map" >"$EM/Version.map"
-grep -q '^		cuCtxPushCurrent;$' "$EM/Version.map" &&
+grep -q '^		cuSyntheticExportProbe;$' "$EM/Version.map" &&
     ! cmp -s "$EM/Version.map" "$L/Version.map"
 rc=$?
 expect_rc "an added Version.map global was planted for the man-link check" "$rc" 0
@@ -203,7 +203,7 @@ expect_rc "an added Version.map global was planted for the man-link check" "$rc"
 rc=$?
 if [ "$rc" -eq 0 ]; then
 	tr -s '[:space:]' '\n' <"$EM/make-funcs.raw" | sed '/^$/d' |
-	    grep -Fxq cuCtxPushCurrent
+	    grep -Fxq cuSyntheticExportProbe
 	rc=$?
 fi
 expect_rc "man-link exports follow an added Version.map global" "$rc" 0
@@ -3484,6 +3484,20 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# Compile with the registry to exercise its allocation failure path.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/context_stack_test.c" \
+    $LIBCUDA_SRCS -lthr -o "$W/bin/context_stack_test" \
+    >"$W/build-context-stack.log" 2>&1
+rc=$?
+expect_rc "context stack test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "per-thread context bindings and primary flags" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/context_stack_test"
+else
+	cat "$W/build-context-stack.log"
+fi
+
 # Device discovery through the public shared library.
 for probe in device_bus_test peer_access_test; do
 	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \

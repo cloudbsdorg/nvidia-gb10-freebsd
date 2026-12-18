@@ -35,6 +35,12 @@ libcuda
 .Ft CUresult
 .Fn cuDeviceGetAttribute "int *pi" "CUdevice_attribute attrib" "CUdevice dev"
 .Ft CUresult
+.Fn cuDevicePrimaryCtxSetFlags "CUdevice dev" "unsigned int flags"
+.Ft CUresult
+.Fn cuCtxPushCurrent "CUcontext ctx"
+.Ft CUresult
+.Fn cuCtxPopCurrent "CUcontext *pctx"
+.Ft CUresult
 .Fn cuDevicePrimaryCtxRetain "CUcontext *pctx" "CUdevice dev"
 .Ft CUresult
 .Fn cuDevicePrimaryCtxRelease "CUdevice dev"
@@ -567,6 +573,15 @@ reports zero.
 is not returned for an empty device set.
 MIG selectors are not implemented.
 .Ss Context state
+.Fn cuDevicePrimaryCtxSetFlags
+selects the automatic scheduling policy before the first retain.
+An active primary context returns
+.Dv CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE .
+Unknown bits or conflicting schedules return
+.Dv CUDA_ERROR_INVALID_VALUE .
+Other recognized policies return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
 .Fn cuDevicePrimaryCtxRetain
 retains one reference-counted primary context per physical device.
 Retaining an already active primary context returns the same handle.
@@ -576,9 +591,19 @@ releases one reference; releasing an inactive primary context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 The final release invalidates the handle, which may be reused by a later retain.
 .Pp
-The current context is per thread and initially null.
+Each thread starts with an empty context stack.
+.Fn cuCtxPushCurrent
+makes an active context current, saving the previous binding.
+.Fn cuCtxPopCurrent
+returns the top handle and restores the previous binding.
+An empty stack returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuCtxSetCurrent
-accepts null or an active primary context owned by this library.
+replaces the top binding or creates the first one on an empty stack.
+A null argument removes the top binding if present.
+Binding a context adds no reference.
+Destroying a context or releasing the last primary reference removes every
+binding of that context, including saved bindings in other threads.
 .Fn cuCtxGetCurrent
 returns the calling thread's current handle.
 .Fn cuCtxGetDevice

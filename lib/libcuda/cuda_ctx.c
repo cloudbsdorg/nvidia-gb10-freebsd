@@ -8,7 +8,44 @@
  * fake one.
  */
 #include "cuda_internal.h"
+#include "cuda_registry_internal.h"
 #include "cuda_sync_internal.h"
+
+/* Mutually exclusive scheduling modes of the Driver API. */
+#define SCHEDULE_MODES (CU_CTX_SCHED_SPIN | CU_CTX_SCHED_YIELD | \
+    CU_CTX_SCHED_BLOCKING_SYNC)
+/* Other public bits in CUctx_flags. */
+#define CONTEXT_FLAGS (SCHEDULE_MODES | CU_CTX_MAP_HOST | \
+    CU_CTX_LMEM_RESIZE_TO_MAX | CU_CTX_COREDUMP_ENABLE | CU_CTX_SYNC_MEMOPS)
+
+CUresult
+cuDevicePrimaryCtxSetFlags(CUdevice dev, unsigned int flags)
+{
+	cuda_device *device;
+	CUresult result = cuda_registry_result();
+	unsigned int mode = flags & SCHEDULE_MODES;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	device = cuda_registry_get(dev);
+	if (device == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	if ((flags & ~(unsigned)CONTEXT_FLAGS) != 0 ||
+	    (mode != CU_CTX_SCHED_AUTO && mode != CU_CTX_SCHED_SPIN &&
+	    mode != CU_CTX_SCHED_YIELD && mode != CU_CTX_SCHED_BLOCKING_SYNC))
+		return (CUDA_ERROR_INVALID_VALUE);
+	/* The only implemented policy is the default. Serialize its selection
+	 * with the first retain, so an active context cannot be reconfigured. */
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (device->primary_state.references != 0)
+		result = CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE;
+	else if (flags != CU_CTX_SCHED_AUTO) {
+		cuda_reason_set("primary contexts support CU_CTX_SCHED_AUTO only");
+		result = CUDA_ERROR_NOT_SUPPORTED;
+	}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
+}
 
 CUresult
 cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev)

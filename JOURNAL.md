@@ -2039,3 +2039,10 @@ The base SDK lacks the priority and stream calls. The integrated provider
 passes the fake lifecycle and priority tests and scripted semaphore tests.
 Record those results and restore the device limit wording and manual lint
 checks after the discovery change. Live stream checks remain pending.
+
+## 2026-12-18 #2433 Per-thread context stack
+
+The red probe lacked push, pop and primary flag selection. Keep saved
+bindings under the registry lock and drop them across threads before a
+primary handle can be reused. The native scheduling policy is automatic.
+Exercise invalid modes, empty stacks, thread exit and allocation failure.

@@ -52,6 +52,8 @@ static const error_text errors[] = {
 	    "The launch asks for more resources than the device has." },
 	{ CUDA_ERROR_LAUNCH_TIMEOUT, "CUDA_ERROR_LAUNCH_TIMEOUT",
 	    "The launch did not finish in time." },
+	{ CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE, "CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE",
+	    "The primary context is already active." },
 	{ CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED,
 	    "CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED",
 	    "Part of the host memory is registered already." },
