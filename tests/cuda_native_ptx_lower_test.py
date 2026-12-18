@@ -209,6 +209,34 @@ st.global.b32 [%rd],%d; ret; }}"""
                                       f'ld.global.v{count}.{kind} {{{regs}}},[%rd];'
                                       f'st.global.v{count}.{kind} [%rd],{{{regs}}};')
 
+    def test_hints(self):
+        for name in ('prefetch.global.L1', 'prefetch.global.L2',
+                     'prefetch.local.L1', 'prefetch.local.L2',
+                     'prefetch.L1', 'prefetch.L2', 'prefetchu.L1'):
+            self.assertEqual(lower(f'{name} [%rd];ret;'), 'ret;')
+        self.assertEqual(lower('applypriority.global.L2::evict_normal [%rd],128;ret;'), 'ret;')
+        for body in ('prefetchu.L2 [%rd];', 'prefetch.shared.L1 [%rd];',
+                     'prefetch.global.L2 [0];', 'prefetch.L1 [%rd]',
+                     'prefetch.L1 [%rd,%r];', 'prefetch.L1 %rd;',
+                     'applypriority.global.L2::evict_normal [%rd],64;',
+                     'applypriority.global.L2::evict_normal [%rd],1280;',
+                     'applypriority.global.L2::evict_normal [%rd];',
+                     '@%p prefetch.L1 [%rd];'):
+            self.assertEqual(lower(body), body)
+
+    def test_grid(self):
+        for action in ('wait', 'launch_dependents'):
+            self.assertEqual(lower(f'griddepcontrol.{action};ret;'), 'ret;')
+        for body in ('griddepcontrol.wait %r;', 'griddepcontrol.launch;',
+                     'griddepcontrol.wait', 'griddepcontrol.waiting;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_hints(self):
+        self.compile_body('griddepcontrol.wait;prefetch.global.L1 [%rd];'
+                          'applypriority.global.L2::evict_normal [%rd],128;'
+                          'griddepcontrol.launch_dependents;')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))

@@ -2060,3 +2060,8 @@ Device execution on GB206 and GB10 remains pending.
 
 Expand two and four component global accesses in element order. Reject ambiguous destination aliases and malformed vectors.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Handle PTX cache hints and serial grid dependencies
+
+Recognize optional cache advice with register addresses and grid dependencies on synchronous launches. Test malformed operands and sizes.
+Device execution on GB206 and GB10 remains pending.

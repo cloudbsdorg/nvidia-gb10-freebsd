@@ -115,7 +115,6 @@ emit(FILE *out, const struct instruction *ins, const char *dst,
 	else
 		fprintf(out, "mov.b%u %s,%%__cn_x; }", bits, dst);
 }
-
 static const char *
 space(const char *p, const char *end)
 {
@@ -235,8 +234,7 @@ funnel(FILE *out, const char *p, const char *end)
 	return (p);
 }
 
-/* PTX vector memory operations have per-element memory semantics. Only
- * scalarize an unqualified global access with a simple address register. */
+/* Scalarize only unqualified global accesses with register addresses. */
 enum { PAIR = 2, QUAD = 4, BYTE_BITS = 8 };
 struct vector_access {
 	bool load;
@@ -244,7 +242,6 @@ struct vector_access {
 	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
 	const char *kind;
 };
-
 static const char *
 punctuation(const char *p, const char *end, char expected)
 {
@@ -253,7 +250,6 @@ punctuation(const char *p, const char *end, char expected)
 	p = space(p, end);
 	return (p < end && *p == expected ? p + 1 : NULL);
 }
-
 static const char *
 vector_regs(const char *p, const char *end, struct vector_access *v)
 {
@@ -270,7 +266,6 @@ vector_regs(const char *p, const char *end, struct vector_access *v)
 	}
 	return (p);
 }
-
 static const char *
 vector_operands(const char *p, const char *end, struct vector_access *v)
 {
@@ -292,7 +287,6 @@ vector_operands(const char *p, const char *end, struct vector_access *v)
 		p = vector_regs(punctuation(p, end, ','), end, v);
 	return (punctuation(p, end, ';'));
 }
-
 static const char *
 vector_memory(FILE *out, const char *p, const char *end)
 {
@@ -337,6 +331,47 @@ vector_memory(FILE *out, const char *p, const char *end)
 	return (p);
 }
 
+/* Cache hints are optional. The native driver serializes launches
+ * (cuda_launch_ex.c), so both grid dependency conditions already hold. */
+static const char *
+advice(const char *p, const char *end)
+{
+	static const char *const hints[] = {
+		"prefetch.L1", "prefetch.L2", "prefetch.global.L1",
+		"prefetch.global.L2", "prefetch.local.L1", "prefetch.local.L2",
+		"prefetchu.L1", "applypriority.global.L2::evict_normal",
+		"griddepcontrol.wait", "griddepcontrol.launch_dependents"
+	};
+	/* PTX applypriority requires exactly one 128-byte cache line. */
+	static const char line_size[] = "128";
+	char reg[REGISTER_SIZE];
+	size_t i, n;
+
+	for (i = 0; i < sizeof(hints) / sizeof(hints[0]); i++) {
+		n = strlen(hints[i]);
+		if ((size_t)(end - p) <= n || memcmp(p, hints[i], n))
+			continue;
+		if (*p == 'g')
+			return (punctuation(p + n, end, ';'));
+		bool priority = *p == 'a';
+		p = punctuation(p + n, end, '[');
+		if (p == NULL)
+			return (NULL);
+		p = operand(p, end, reg, ']');
+		if (!priority)
+			return (punctuation(p, end, ';'));
+		p = punctuation(p, end, ',');
+		if (p == NULL)
+			return (NULL);
+		p = space(p, end);
+		n = sizeof(line_size) - 1;
+		if ((size_t)(end - p) <= n || memcmp(p, line_size, n))
+			return (NULL);
+		return (punctuation(p + n, end, ';'));
+	}
+	return (NULL);
+}
+
 static const char *
 scalar(FILE *out, const char *p, const char *end)
 {
@@ -370,6 +405,9 @@ scalar(FILE *out, const char *p, const char *end)
 const char *
 ptx_expand(FILE *out, const char *p, const char *end)
 {
+	const char *next = advice(p, end);
+	if (next != NULL)
+		return (next);
 	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
 		return (vector_memory(out, p, end));
 	if (*p == 's')
