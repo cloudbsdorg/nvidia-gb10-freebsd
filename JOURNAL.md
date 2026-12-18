@@ -1893,6 +1893,15 @@ On 9b7ebb9 the host kit suite had 777 passes and two chip-family fixture
 failures without SDK class headers. Focused clone checks went from 16 failures
 to 25 passes. No real BE activation or reboot. See kit-deadman/REPORT.md.
 
+## 2026-12-18 Native test boot recovery (Track #2576)
+
+Test boot 3 outlasted the firmware timer. Enable SBSA attachment in the
+one-shot clone, take over the bootstrap callout before sysctl and fsck,
+and verify the actual hardware interval at each boot milestone. Require
+SW_WATCHDOG and KDB_UNATTENDED, share the panic policy with the recorder,
+and reject unsafe dump paths. The loader-to-handoff limitations and live
+checks are in README.md. No host was booted.
+
 ## 2026-12-18 Native compatibility mounts (Track #2576)
 
 Replayed the mounted test BE's mountlate and stop_boot with mount -d.

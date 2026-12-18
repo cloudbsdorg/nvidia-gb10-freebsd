@@ -1,0 +1,10 @@
+#!/bin/sh
+# PROVIDE: nvidia_native_watchdog
+# BEFORE: sysctl fsck cleanvar
+# KEYWORD: nojail
+# SPDX-License-Identifier: BSD-2-Clause
+# Take over from the bootstrap callout before the serial filesystem work.
+(
+	set -- "$1" watchdog
+	. /usr/local/etc/rc.d/nvidia_native_tools_testboot
+)

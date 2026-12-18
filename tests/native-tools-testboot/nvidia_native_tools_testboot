@@ -284,19 +284,37 @@ deadman_arm()
 }
 
 DM_DIR=/var/run/nvidia_native_deadman
-PANIC_WAIT_SECONDS=5
+if [ ! -r "$KIT/boot-safety.sh" ]; then
+	echo "cannot read $KIT/boot-safety.sh" >&2
+	exit 1
+fi
+. "$KIT/boot-safety.sh"
+
+recovery_allowed()
+{
+	[ "${autoboot:-}" = yes ] && deadman_allowed ||
+	    { echo "recovery is boot only: ${DM_REFUSE:-not an automatic start}" >&2; return 1; }
+}
+
+watchdog_early()
+{
+	recovery_allowed && boot_watchdog_arm
+}
 
 deadman_early()
 {
-	[ "${autoboot:-}" = yes ] && deadman_allowed || return 1
+	recovery_allowed || return 1
 	# cleanvar deletes regular files but leaves empty directories behind.
 	# A pending record prevents rmdir and therefore a duplicate arm.
 	OUT=$DM_DIR
 	rmdir "$OUT" 2>/dev/null || :
-	mkdir -m 0700 "$OUT" || return 1
+	mkdir -m 0700 "$OUT" || { echo "cannot create $OUT for early shutdown" >&2; return 1; }
 	deadman_arm
-	[ "$DM_OK" = 1 ] || return 1
-	printf '%s %s %s\n' "$DM_CHILD" "$DM_ARMED_AT" "$nvidia_native_tools_testboot_deadman" > "$OUT/pending"
+	[ "$DM_OK" = 1 ] || { echo "early shutdown failed: $DM_WHY" >&2; return 1; }
+	# Keep shutdown pending even if hardware verification fails.
+	boot_watchdog_arm || return 1
+	printf '%s %s %s\n' "$DM_CHILD" "$DM_ARMED_AT" "$nvidia_native_tools_testboot_deadman" > "$OUT/pending" ||
+	    { echo "cannot record early shutdown in $OUT" >&2; return 1; }
 }
 
 deadman_adopt()
@@ -328,7 +346,14 @@ deadman_pending()
 		row deadman fail "$DM_WHY"
 	else
 		deadman_adopt "$DM_DIR/pending"
-		[ ! -f "$DM_DIR/deadman.txt" ] || cp "$DM_DIR/deadman.txt" "$OUT/"
+		if [ "$DM_OK" = 1 ]; then
+			if ! boot_watchdog_arm; then
+				DM_OK=0
+				DM_WHY="SBSA watchdog refresh or readback failed"
+				row watchdog fail "$DM_WHY"
+			fi
+			[ ! -f "$DM_DIR/deadman.txt" ] || cp "$DM_DIR/deadman.txt" "$OUT/"
+		fi
 	fi
 }
 
@@ -651,12 +676,21 @@ run_body()
 	# the guard names the loader it can see: the rc.conf and the rc.d scripts of this boot environment say which
 	# service loads a module by itself (a required_modules entry, or the hwprobe through devd)
 	GUARD_ROOT=/; export GUARD_ROOT
-	sysctl kern.panic_reboot_wait_time="$PANIC_WAIT_SECONDS" debug.debugger_on_panic=0 debug.trace_on_panic=1 kern.powercycle_on_panic=1 > "$OUT/sysctl-set.txt" 2>&1
-	_ps=$(sysctl -n kern.panic_reboot_wait_time debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic 2>&1 | tr '\n' ' ')
+	_panic_keys=
+	_panic_want=
+	for _pair in $PANIC_SETTINGS; do
+		_panic_keys="$_panic_keys ${_pair%=*}"
+		_panic_want="$_panic_want${_pair#*=} "
+	done
+	_ps=
+	if sysctl $PANIC_SETTINGS > "$OUT/sysctl-set.txt" 2>&1 &&
+	    _readback=$(sysctl -n $_panic_keys 2>> "$OUT/sysctl-set.txt"); then
+		_ps=$(printf '%s\n' "$_readback" | tr '\n' ' ')
+	fi
 	ok=1
 	# check-be: deadman-gate (the next line)
 	if [ "$DM_OK" != 1 ]; then ok=0; row load-skipped-no-deadman fail "nothing is loaded because $DM_WHY"; fi
-	if [ "$_ps" = "$PANIC_WAIT_SECONDS 0 1 1 " ]; then
+	if [ "$_ps" = "$_panic_want" ]; then
 		row panic-settings pass "wait $PANIC_WAIT_SECONDS seconds, debugger off, trace and powercycle on"
 	else
 		row panic-settings fail "read back wait/debugger/trace/powercycle '$_ps'"
@@ -1320,5 +1354,8 @@ run_all()
 	[ "$_trc" != 3 ] || deadman_cancel
 }
 
-if [ "${2:-}" = early ]; then start_cmd=deadman_early; fi
+case ${2:-} in
+early) start_cmd=deadman_early ;;
+watchdog) start_cmd=watchdog_early ;;
+esac
 run_rc_command "$1"

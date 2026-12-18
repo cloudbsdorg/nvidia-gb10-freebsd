@@ -1102,7 +1102,9 @@ else
 			chmod 0755 "$T/rc-headers"/*
 		fi
 		cp "$T/rc-headers"/* "$1/etc/rc.d/"
-		printf 'options KDB\noptions KDB_UNATTENDED\noptions SW_WATCHDOG\n' > "$1/boot/kernel/kernel.conf"
+		mkdir -p "$1/usr/sbin"
+		cp "$1/etc/rc.d/fsck" "$1/usr/sbin/watchdog"
+		printf 'device sbsa_wdt\noptions KDB\noptions KDB_UNATTENDED\noptions SW_WATCHDOG\n' > "$1/boot/kernel/kernel.conf"
 		printf '/dev/gpt/testswap none swap sw 0 0\n' > "$1/etc/fstab"
 		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\ndrm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ndrm_named_enable="YES"\ncloudbsd_hwprobe_enable="YES"\n' > "$1/etc/rc.conf"
 		printf 'zfs_load="YES"\n' > "$1/boot/loader.conf"
@@ -1278,13 +1280,27 @@ MOUNTS
 	grep -q '^FAIL unsafe compatibility mount' "$T/mount.out" &&
 	    ok "check-be refuses restored compatibility mounts" || no "check-be missed compatibility mount"
 	mv "$T/fstab.clean" "$R/etc/fstab"
-	# Replace both absolute commands before running the supervisor as a user.
+	# Replace the hardware policy and both absolute commands before running the supervisor as a user.
 	_wrapper=$R/etc/rc.native-test
 	if [ -x "$_wrapper" ] && grep -qx 'init_rc="/etc/rc.native-test"' "$R/boot/loader.conf"; then
 		sed -e 's|/etc/rc |"$T/rc.stub" |' -e 's|/sbin/reboot|"$T/reboot.stub"|g' \
+		    -e 's|/usr/local/share/nvidia-native-tools-test/boot-safety.sh|"$T/policy.stub"|g' \
 		    -e 's/\$PPID/1/g' "$_wrapper" > "$T/supervisor"
 		printf '#!/bin/sh\necho "$*" >> "$T/reboots"\n' > "$T/reboot.stub"
 		chmod +x "$T/reboot.stub"
+		printf '%s\n' 'boot_watchdog_arm() { echo arm >> "$T/order"; }' > "$T/policy.stub"
+		echo 'echo rc >> "$T/order"' > "$T/rc.stub"
+		T="$T" sh "$T/supervisor" autoboot
+		[ "$(xargs < "$T/order")" = "arm rc" ] && ok "SBSA before rc" || no "SBSA before rc"
+		: > "$T/order"
+		: > "$T/reboots"
+		T="$T" sh "$T/supervisor" onestart
+		[ ! -s "$T/order" ] && [ ! -s "$T/reboots" ] && ok "no hand-run pat" || no "hand-run pat"
+		echo 'boot_watchdog_arm() { return 1; }' > "$T/policy.stub"
+		T="$T" sh "$T/supervisor" autoboot 2>"$T/arm-error"
+		[ ! -s "$T/order" ] && [ "$(cat "$T/reboots")" = -q ] && grep -q 'SBSA' "$T/arm-error" &&
+		    ok "failed SBSA arm skips rc and requests reboot" || no "failed SBSA arm continued"
+		echo 'boot_watchdog_arm() { return 0; }' > "$T/policy.stub"
 		for _action in 'exit 0' 'exit 1' 'kill -TERM $$'; do
 			printf '%s\n' '[ "$1" = autoboot ] || exit 1' "$_action" > "$T/rc.stub"
 			: > "$T/reboots"
@@ -1446,6 +1462,40 @@ EOF
 		done
 		exit 0
 	) && ok "GB10 requires live SBSA WCS.EN" || no "GB10 requires live SBSA WCS.EN"
+	sh "$KIT/recovery_test.sh" "$T" && ok "early wrappers, logged refusals, one shutdown and LOGIN handoff" || no "early wrappers, logged refusals, one shutdown and LOGIN handoff"
+	# Replace the absolute hardware command before sourcing the functions.
+	sed 's|/usr/sbin/watchdog|fake_watchdog|g' "$KIT/boot-safety.sh" > "$T/policy"
+	(
+		. "$T/policy"
+		boot_timeout_check || exit 1
+		WATCHDOG_SECONDS=$((DEADMAN_MINUTES * 60))
+		! boot_timeout_check
+	) && ok "watchdog exceeds full dead-man budget" || no "watchdog exceeds full dead-man budget"
+	(
+		. "$T/policy"
+		fake_watchdog() { [ "$*" = "-t 2048" ] && [ "$arm" = yes ]; }
+		sysctl() {
+			case "$2" in
+			dev.sbsa_wdt.clk) echo 100000000 ;;
+			dev.sbsa_wdt.wor) echo "$wor" ;;
+			dev.sbsa_wdt.panic_first|dev.sbsa_wdt.wcs) echo 1 ;;
+			*) return 1 ;;
+			esac
+		}
+		arm=yes; wor=219902325556
+		boot_watchdog_arm || exit 1
+		wor=1
+		if boot_watchdog_arm 2>"$T/wor"; then exit 1; fi
+		grep -q 'WOR' "$T/wor" || exit 1
+		arm=no
+		if boot_watchdog_arm 2>"$T/arm"; then exit 1; fi
+		grep -q 'watchdog -t' "$T/arm"
+	) && ok "watchdog arm, failed pat and software fallback logged" || no "watchdog arm, failed pat and software fallback logged"
+	if grep -q '^PANIC_WAIT_SECONDS=' "$KIT/nvidia_native_tools_testboot"; then
+		no "recorder shares panic policy"
+	else
+		ok "recorder shares panic policy"
+	fi
 	# A confirmed early PID and the original start time must survive LOGIN.
 	sed -n '/^deadman_adopt()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/adopt.fn"
 	if (
@@ -1483,7 +1533,7 @@ EOF
 		mv -f "$T/early.save" "$early"
 	fi
 	cp "$loader" "$T/safe.loader"
-	for key in debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic kern.panic_reboot_wait_time hint.sbsa_wdt.0.disabled dumpdev; do
+	for key in debug.debugger_on_panic debug.trace_on_panic kern.powercycle_on_panic kern.panic_reboot_wait_time hint.sbsa_wdt.0.disabled dev.sbsa_wdt.panic_first dumpdev; do
 		grep -v "^$key=" "$T/safe.loader" > "$loader"
 		early_refusal "loader.conf requires $key"
 	done
@@ -1504,6 +1554,45 @@ EOF
 	echo 'watchdogd_enable="YES"' >> "$R/etc/rc.conf"
 	early_refusal 'watchdogd_enable'
 	cp "$T/safe.rc" "$R/etc/rc.conf"
+	echo 'dev.sbsa_wdt.panic_first=0' > "$R/etc/sysctl.conf.local"
+	early_refusal 'sysctl.conf requires dev.sbsa_wdt.panic_first'
+	rm "$R/etc/sysctl.conf.local"
+	echo 'hint.sbsa_wdt.0.disabled="1"' >> "$loader"
+	early_refusal 'loader.conf requires hint.sbsa_wdt.0.disabled=0'
+	cp "$T/safe.loader" "$loader"
+	for option in SW_WATCHDOG sbsa_wdt; do
+		sed -i .save "/$option/d" "$R/boot/kernel/kernel.conf"
+		early_refusal "kernel requires $option"
+		mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
+	done
+	sed -i .save '/KDB/d' "$R/boot/kernel/kernel.conf"
+	early_refusal 'kernel requires KDB_UNATTENDED'
+	mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
+	sed -i .save 's|gpt/|../|' "$R/etc/fstab"
+	early_refusal 'no early dump device'
+	mv "$R/etc/fstab.save" "$R/etc/fstab"
+	chmod 0644 "$R/usr/sbin/watchdog"
+	early_refusal 'watchdog utility'
+	chmod 0555 "$R/usr/sbin/watchdog"
+	wdrc=$R/etc/rc.d/nvidia_native_watchdog
+	if [ -x "$wdrc" ]; then
+		mv "$wdrc" "$T/wdrc"
+		early_refusal 'watchdog service'
+		sed 's/^# BEFORE:.*/# REQUIRE: LOGIN/' "$T/wdrc" > "$wdrc"
+		chmod 0555 "$wdrc"
+		early_refusal 'rcorder'
+		mv -f "$T/wdrc" "$wdrc"
+	else
+		no "watchdog service and order"
+	fi
+	policy=$R/usr/local/share/nvidia-native-tools-test/boot-safety.sh
+	if [ -f "$policy" ]; then
+		sed -i .save 's/^WATCHDOG_SECONDS=.*/WATCHDOG_SECONDS=1/' "$policy"
+		early_refusal 'watchdog policy'
+		mv "$policy.save" "$policy"
+	else
+		no "watchdog policy"
+	fi
 	sed -i .save '/KDB_UNATTENDED/d' "$R/boot/kernel/kernel.conf"
 	early_refusal 'KDB requires KDB_UNATTENDED'
 	mv "$R/boot/kernel/kernel.conf.save" "$R/boot/kernel/kernel.conf"
@@ -2006,7 +2095,7 @@ EOF
 	ln -s /dev/null "$T/dev/nvidia1"; ln -s /dev/null "$T/dev/nvidiactl"; ln -s /dev/null "$T/dev/nvidia-modeset"
 	for _f in nvidia.ko nvidia-modeset.ko nvidia_gsp_ga10x_fw.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe; do cp "$STAGE/$_f" "$T/mods/"; done
 	cp "$SHAFILE" "$T/kitroot/SHA256.txt"
-	for _f in guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
+	for _f in boot-safety.sh guard.sh summarize.py gpu-detect.sh; do cp "$KIT/$_f" "$T/kitroot/"; done
 	mkdir -p "$T/kitroot/repo"; ( cd "$repo" && tar -cf - tests/libnvrm SOURCES lib/libnvrm/schema ) | tar -xf - -C "$T/kitroot/repo"
 	cp "$R"/usr/local/share/nvidia-native-tools-test/static-rows/* "$T/kitroot/static-rows/"
 	echo > "$T/loaded"

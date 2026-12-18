@@ -37,8 +37,8 @@
 #     every static row has a known status;
 #   - dead-man (static): the rc script arms the timer before its first kldload and gates the loads on it, the default
 #     matches the kit minutes. rcorder places the early script before kld, devmatch and LOGIN.
-#     The clone leaves the firmware watchdog running, has all four panic settings in loader.conf and
-#     sysctl.conf, and names a swap dump device. KDB requires KDB_UNATTENDED.
+#     The clone takes over SBSA before fsck, has all four panic settings in loader.conf and
+#     sysctl.conf, and names a swap dump device. Require KDB_UNATTENDED, SW_WATCHDOG and sbsa_wdt.
 #     The marker holds the test BE name, the shutdown call
 #     uses only nvidia_native_tools_testboot_shutdown, and shutdown(8) is in the clone; loader.conf has the panic settings;
 #   - order: the firmware module is loaded before nvidia.ko, the GPU is opened as root before nvrm-info runs;
@@ -136,7 +136,7 @@ echo "check-be.sh: ${BE:-$MNT}, commit ${COMMIT:-none}, list $SHAFILE"
 [ "$NO_GIT" = 0 ] || echo "check-be.sh: no git metadata; the commit comparisons below are expected to FAIL"
 
 linked() { _acc=$MNT; for _c in $(echo "$1" | tr / ' '); do _acc=$_acc/$_c; [ ! -L "$_acc" ] || return 0; done; return 1; }
-for _rel in etc/rc.d/nvidia_native_deadman etc/sysctl.conf boot/loader.conf boot/modules.nvnative-test usr/local/share/nvidia-native-tools-test usr/local/etc/rc.d/nvidia_native_tools_testboot usr/local/etc/nvidia_native_tools_testboot.version usr/local/etc/nvidia_native_tools_testboot.marker usr/local/sbin/testboot-return etc/rc.conf etc/rc.conf.d/nvidia_native_tools_testboot sbin/shutdown; do
+for _rel in etc/rc.d/nvidia_native_watchdog usr/sbin/watchdog usr/local/share/nvidia-native-tools-test/boot-safety.sh etc/rc.d/nvidia_native_deadman etc/sysctl.conf boot/loader.conf boot/modules.nvnative-test usr/local/share/nvidia-native-tools-test usr/local/etc/rc.d/nvidia_native_tools_testboot usr/local/etc/nvidia_native_tools_testboot.version usr/local/etc/nvidia_native_tools_testboot.marker usr/local/sbin/testboot-return etc/rc.conf etc/rc.conf.d/nvidia_native_tools_testboot sbin/shutdown; do
 	if linked "$_rel"; then bad "$_rel is, or lies below, a symbolic link of the clone"; fi
 done
 [ -z "$(find "$MODS" "$KROOT" -type l 2> /dev/null)" ] || bad "a symbolic link lies in the staged or kit directory of the clone"
@@ -363,7 +363,7 @@ elif printf '%s\n' "$_marked_be" | grep -Eq '^nvidia-native-tools-test-[0-9]{8}-
 else
 	bad "the marker holds '$_marked_be', not a native-tools test boot environment name"
 fi
-for _p in nvidia_native_deadman:"$MNT/etc/rc.d/nvidia_native_deadman" nvidia_native_tools_testboot:"$RCS" guard.sh:"$KROOT/guard.sh" summarize.py:"$KROOT/summarize.py" gpu-detect.sh:"$KROOT/gpu-detect.sh" native-tools-summary.schema.json:"$KROOT/native-tools-summary.schema.json" testboot-return:"$MNT/usr/local/sbin/testboot-return" check-be.sh:"$KROOT/repo/tests/native-tools-testboot/check-be.sh"; do
+for _p in boot-safety.sh:"$KROOT/boot-safety.sh" nvidia_native_watchdog:"$MNT/etc/rc.d/nvidia_native_watchdog" nvidia_native_deadman:"$MNT/etc/rc.d/nvidia_native_deadman" nvidia_native_tools_testboot:"$RCS" guard.sh:"$KROOT/guard.sh" summarize.py:"$KROOT/summarize.py" gpu-detect.sh:"$KROOT/gpu-detect.sh" native-tools-summary.schema.json:"$KROOT/native-tools-summary.schema.json" testboot-return:"$MNT/usr/local/sbin/testboot-return" check-be.sh:"$KROOT/repo/tests/native-tools-testboot/check-be.sh"; do
 	_n=${_p%%:*}; _dst=${_p#*:}
 	[ -f "$_dst" ] || { bad "$_n is not installed ($_dst)"; continue; }
 	git_ show "$COMMIT:tests/native-tools-testboot/$_n" 2> /dev/null | cmp -s - "$_dst" && ok "$_n is the one of commit $COMMIT" || bad "$_n differs from the one of commit $COMMIT"

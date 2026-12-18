@@ -3,6 +3,17 @@
 # init_rc in the one-shot clone only. Keep rc.subr's RC_PID in the child
 # so stop_boot can terminate rc without taking its supervisor with it.
 [ "$PPID" = 1 ] && [ "$1" = autoboot ] || exit 1
+# Take over before rc reads configuration, sorts services or mounts disks.
+# Isolate the policy so even a missing or broken include takes the reboot path.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export PATH
+if ! (
+	. /usr/local/share/nvidia-native-tools-test/boot-safety.sh
+	boot_watchdog_arm
+); then
+	echo "Native test boot: cannot confirm SBSA before startup, rebooting" >&2
+	exec /sbin/reboot -q
+fi
 unset RC_PID
 trap ':' INT QUIT TERM
 /bin/sh /etc/rc "$@"

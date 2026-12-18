@@ -5,17 +5,22 @@ It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux bina
 
 ## Before the first row
 
-GB10 firmware starts the hardware deadline before the loader. In the clone,
-`hint.sbsa_wdt.0.disabled="1"` prevents the driver's bootstrap refresh and
-`watchdogd_enable="NO"` prevents daemon feeding. Expect a reset at about
-20m40s from power-on even if the recorder never starts or the return is held.
-The loader sets the panic policy and names the first plain swap device for
-GEOM dumps. A hang before LOGIN may leave no results directory.
+The loader selects a plain swap dump provider and enables SBSA attachment
+and panic on WS0. Before /etc/rc, the init_rc supervisor requests
+2048 seconds and checks the hardware offset against the counter frequency.
+A failed check requests a quick reboot. Before sysctl and fsck,
+`nvidia_native_watchdog` repeats the request. The FreeBSD framework rounds SBSA to 2^41 ns (about 2199 seconds).
+The software watchdog counts 2048 seconds. Both exceed the 30-minute test.
+A failure this early goes to the console and may leave no results directory.
 
-The first rc pass runs `nvidia_native_deadman` after cleanvar and before
-FILESYSTEMS, kld, devmatch and LOGIN. It records the confirmed shutdown PID,
-start time and minutes in `/var/run/nvidia_native_deadman/pending`. The
-recorder rechecks that process and uses the original time budget.
+After cleanvar and before FILESYSTEMS, kld, devmatch and LOGIN,
+`nvidia_native_deadman` confirms shutdown, refreshes SBSA and records the
+PID, start time and minutes in `/var/run/nvidia_native_deadman/pending`.
+LOGIN rechecks that process before the last pat. A failed pat or readback
+at LOGIN writes a failing `watchdog` row and inhibits loads. The original
+shutdown budget stays in force. With `watchdogd_enable="NO"`, a stuck test
+cannot keep refreshing. The driver can still feed a stall before initial
+handoff if kernel callouts continue running.
 
 ## What the boot environment is
 

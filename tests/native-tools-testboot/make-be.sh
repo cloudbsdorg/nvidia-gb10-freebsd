@@ -310,7 +310,7 @@ rm -rf "$SCRATCH/kit"; mkdir "$SCRATCH/kit"
 tar -xf "$SCRATCH/kit.tar" -C "$SCRATCH/kit" || { echo "make-be.sh: the archive of $COMMIT does not unpack" >&2; exit 1; }
 [ -z "$(find "$SCRATCH/kit" ! -type f ! -type d)" ] || { echo "make-be.sh: the commit holds a symbolic link or special file in the kit paths" >&2; exit 1; }
 A=$SCRATCH/kit/tests/native-tools-testboot
-for _f in nvidia_native_tools_testboot nvidia_native_deadman boot-safety.sh guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
+for _f in nvidia_native_tools_testboot nvidia_native_deadman nvidia_native_watchdog boot-safety.sh guard.sh summarize.py gpu-detect.sh testboot-return VENDOR check-be.sh native-tools-summary.schema.json; do
 	[ -f "$A/$_f" ] || { echo "make-be.sh: commit $COMMIT has no tests/native-tools-testboot/$_f" >&2; exit 1; }
 done
 [ "$APP" = 0 ] || for _f in run.sh summary.py matrix.tsv lib/words.sh lib/driver.sh lib/result.sh lib/judge.sh lib/cell.sh lib/plan.sh lib/host-facts.sh lib/preflight.sh lib/prepare.sh lib/xwrapper.sh lib/xorg-config.sh lib/vt.sh lib/hostlog.sh lib/credentials.sh lib/path-trust.sh lib/compositor.sh lib/usage.txt tools/vtsession.c drivers/nvidia.sh drivers/DEFAULT; do
@@ -640,7 +640,7 @@ done < "$SCRATCH/devd-loaders.txt"
 _kblk=$(guard_kenv_fit "$GUARD_KENV_VALUE_MAX" $BLOCK $_lkm)
 _full=${_blk# }; echo "loader.conf devmatch_blocklist: ${#_kblk} bytes of the ${#_full} of the full list (the rest is in rc.conf)"
 . "$A/boot-safety.sh"
-for _rel in etc etc/rc.d etc/sysctl.conf etc/rc.d/nvidia_native_deadman boot/loader.conf; do
+for _rel in etc etc/rc.d etc/sysctl.conf etc/rc.d/nvidia_native_deadman etc/rc.d/nvidia_native_watchdog boot/loader.conf; do
 	[ ! -L "$MNT/$_rel" ] || { echo "unsafe clone link: $_rel" >&2; exit 1; }
 done
 # Keep the native boot independent of compatibility modules and mountpoints.
@@ -654,7 +654,7 @@ _dump=$(boot_dump_device "$MNT")
 [ -n "$_dump" ] || { echo "make-be.sh: need a plain swap device in the clone's fstab for early dumps" >&2; exit 1; }
 run sysrc -f "$RCC" watchdogd_enable=NO dumpdev="$_dump"
 printf '\n# Native test boot recovery\n' >> "$MNT/etc/sysctl.conf"
-printf '%s\n' $PANIC_SETTINGS >> "$MNT/etc/sysctl.conf"
+printf '%s\n' $PANIC_SETTINGS "$SBSA_PANIC" >> "$MNT/etc/sysctl.conf"
 printf '\n# Native test boot recovery\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
 # init(8) runs this supervisor even if rc fails before its first service.
 [ ! -L "$MNT/etc/rc.native-test" ] || { echo "unsafe clone rc supervisor link" >&2; exit 1; }
@@ -709,12 +709,13 @@ KROOT=$MNT/usr/local/share/nvidia-native-tools-test
 [ ! -e "$KROOT" ] || { echo "make-be.sh: $KROOT already exists in the clone" >&2; exit 1; }
 run install -d $ROOTOWN -m 0755 "$KROOT" "$KROOT/repo" "$KROOT/static-rows" "$MNT/usr/local/sbin" "$MNT/usr/local/etc/rc.d" "$MNT/etc/rc.conf.d" "$MNT/var/db"
 tar -xf "$SCRATCH/kit.tar" -C "$KROOT/repo" || { echo "make-be.sh: the kit does not unpack into the clone" >&2; exit 1; }
-for _f in guard.sh summarize.py gpu-detect.sh native-tools-summary.schema.json; do run install $ROOTOWN -m 0444 "$A/$_f" "$KROOT/$_f"; done
+for _f in boot-safety.sh guard.sh summarize.py gpu-detect.sh native-tools-summary.schema.json; do run install $ROOTOWN -m 0444 "$A/$_f" "$KROOT/$_f"; done
 run install $ROOTOWN -m 0444 "$SHAFILE" "$KROOT/SHA256.txt"
 for _r in "$SR"/*; do install $ROOTOWN -m 0444 "$_r" "$KROOT/static-rows/"; done
 [ -z "$ROOTOWN" ] || chown -R root:wheel "$KROOT"
 chmod -R go-w "$KROOT"
 run install $ROOTOWN -m 0555 "$A/testboot-return" "$MNT/usr/local/sbin/testboot-return"
+run install $ROOTOWN -m 0555 "$A/nvidia_native_watchdog" "$MNT/etc/rc.d/nvidia_native_watchdog"
 run install $ROOTOWN -m 0555 "$A/nvidia_native_deadman" "$MNT/etc/rc.d/nvidia_native_deadman"
 run install $ROOTOWN -m 0555 "$A/nvidia_native_tools_testboot" "$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot"
 printf '%s\n' "$COMMIT" > "$MNT/usr/local/etc/nvidia_native_tools_testboot.version"
