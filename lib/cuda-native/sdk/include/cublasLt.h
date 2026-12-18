@@ -72,6 +72,14 @@ typedef enum cublasLtMatrixLayoutAttribute_t {
 	CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET = 7
 } cublasLtMatrixLayoutAttribute_t;
 
+typedef enum cublasLtEpilogue_t {
+	CUBLASLT_EPILOGUE_DEFAULT = 1
+} cublasLtEpilogue_t;
+
+typedef enum cublasLtMatmulSearch_t {
+	CUBLASLT_SEARCH_BEST_FIT = 0
+} cublasLtMatmulSearch_t;
+
 typedef enum cublasLtMatmulPreferenceAttributes_t {
 	CUBLASLT_MATMUL_PREF_SEARCH_MODE = 0,
 	CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES = 1
@@ -84,6 +92,9 @@ cublasStatus_t cublasLtDestroy(cublasLtHandle_t lightHandle);
 cublasStatus_t cublasLtMatmulDescCreate(cublasLtMatmulDesc_t *matmulDesc,
     cublasComputeType_t computeType, cudaDataType_t scaleType);
 cublasStatus_t cublasLtMatmulDescDestroy(cublasLtMatmulDesc_t matmulDesc);
+cublasStatus_t cublasLtMatmulDescGetAttribute(cublasLtMatmulDesc_t matmulDesc,
+    cublasLtMatmulDescAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten);
 cublasStatus_t cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t matmulDesc,
     cublasLtMatmulDescAttributes_t attr, const void *buf, size_t sizeInBytes);
 
@@ -96,6 +107,9 @@ cublasStatus_t cublasLtMatrixLayoutSetAttribute(
 
 cublasStatus_t cublasLtMatmulPreferenceCreate(
     cublasLtMatmulPreference_t *pref);
+cublasStatus_t cublasLtMatmulPreferenceSetAttribute(
+    cublasLtMatmulPreference_t pref, cublasLtMatmulPreferenceAttributes_t attr,
+    const void *buf, size_t sizeInBytes);
 cublasStatus_t cublasLtMatmulPreferenceDestroy(
     cublasLtMatmulPreference_t pref);
 

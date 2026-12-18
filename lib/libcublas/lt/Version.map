@@ -12,11 +12,13 @@ libcublasLt.so.13 {
 		cublasLtDestroy;
 		cublasLtMatmulDescCreate;
 		cublasLtMatmulDescDestroy;
+		cublasLtMatmulDescGetAttribute;
 		cublasLtMatmulDescSetAttribute;
 		cublasLtMatrixLayoutCreate;
 		cublasLtMatrixLayoutDestroy;
 		cublasLtMatrixLayoutSetAttribute;
 		cublasLtMatmulPreferenceCreate;
+		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
 		cublasLtMatmulAlgoGetHeuristic;
 		cublasLtMatmul;

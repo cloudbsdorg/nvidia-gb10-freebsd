@@ -18,7 +18,26 @@
 /* The size in bytes of each matmul descriptor attribute, by attribute
  * number; zero is an attribute the library does not have. */
 static const unsigned char desc_sizes[CBLT_DESC_SLOTS] = {
-	4, 4, 4, 4, 4, 4, 4, 4, 8, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8
+	[CUBLASLT_MATMUL_DESC_COMPUTE_TYPE] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_SCALE_TYPE] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_POINTER_MODE] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_TRANSA] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_TRANSB] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_TRANSC] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_FILL_MODE] = sizeof(int32_t),
+	[CUBLASLT_MATMUL_DESC_EPILOGUE] = sizeof(uint32_t),
+	[CUBLASLT_MATMUL_DESC_BIAS_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_A_SCALE_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_B_SCALE_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_C_SCALE_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_D_SCALE_POINTER] = sizeof(void *),
+	[CUBLASLT_MATMUL_DESC_AMAX_D_POINTER] = sizeof(void *)
+};
+
+/* The sizes of the search preferences declared in the native SDK. */
+static const unsigned char pref_sizes[CBLT_PREF_SLOTS] = {
+	[CUBLASLT_MATMUL_PREF_SEARCH_MODE] = sizeof(uint32_t),
+	[CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES] = sizeof(uint64_t)
 };
 
 /* The same for the matrix layout attributes. */
@@ -85,23 +104,56 @@ cublasStatus_t
 cublasLtMatmulDescCreate(cublasLtMatmulDesc_t *matmulDesc,
     cublasComputeType_t computeType, cudaDataType_t scaleType)
 {
+	const int32_t compute = computeType, scale = scaleType;
+	const int32_t fill = CUBLAS_FILL_MODE_FULL;
+	const uint32_t epilogue = CUBLASLT_EPILOGUE_DEFAULT;
 	cublasStatus_t st;
+	cublasLtMatmulDesc_t desc;
 
 	if (matmulDesc == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	st = object_new((void **)matmulDesc, sizeof(**matmulDesc),
 	    CBLT_DESC_MAGIC);
-	if (st == CUBLAS_STATUS_SUCCESS) {
-		(*matmulDesc)->compute = (int)computeType;
-		(*matmulDesc)->scale = (int)scaleType;
-	}
-	return (st);
+	if (st != CUBLAS_STATUS_SUCCESS)
+		return (st);
+
+	/* Zero initializes host pointer mode, no transpose, and null pointers. */
+	desc = *matmulDesc;
+	memcpy(desc->attr[CUBLASLT_MATMUL_DESC_COMPUTE_TYPE], &compute,
+	    sizeof(compute));
+	memcpy(desc->attr[CUBLASLT_MATMUL_DESC_SCALE_TYPE], &scale, sizeof(scale));
+	memcpy(desc->attr[CUBLASLT_MATMUL_DESC_FILL_MODE], &fill, sizeof(fill));
+	memcpy(desc->attr[CUBLASLT_MATMUL_DESC_EPILOGUE], &epilogue,
+	    sizeof(epilogue));
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 cublasStatus_t
 cublasLtMatmulDescDestroy(cublasLtMatmulDesc_t matmulDesc)
 {
 	return (object_free(matmulDesc, CBLT_DESC_MAGIC));
+}
+
+cublasStatus_t
+cublasLtMatmulDescGetAttribute(cublasLtMatmulDesc_t matmulDesc,
+    cublasLtMatmulDescAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten)
+{
+	int index = (int)attr;
+	size_t width;
+
+	if (!object_live(matmulDesc, CBLT_DESC_MAGIC) ||
+	    index < 0 || index >= CBLT_DESC_SLOTS)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	width = desc_sizes[index];
+	if (width == 0 || (sizeInBytes == 0 && sizeWritten == NULL) ||
+	    (sizeInBytes != 0 && (buf == NULL || sizeInBytes != width)))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (sizeInBytes != 0)
+		memcpy(buf, matmulDesc->attr[index], width);
+	if (sizeWritten != NULL)
+		*sizeWritten = width;
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 cublasStatus_t
@@ -155,6 +207,17 @@ cublasLtMatmulPreferenceCreate(cublasLtMatmulPreference_t *pref)
 	if (pref == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (object_new((void **)pref, sizeof(**pref), CBLT_PREF_MAGIC));
+}
+
+cublasStatus_t
+cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t pref,
+    cublasLtMatmulPreferenceAttributes_t attr, const void *buf,
+    size_t sizeInBytes)
+{
+	if (!object_live(pref, CBLT_PREF_MAGIC))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (attr_status(attr_store(pref->attr, pref_sizes, CBLT_PREF_SLOTS,
+	    (int)attr, buf, sizeInBytes)));
 }
 
 cublasStatus_t

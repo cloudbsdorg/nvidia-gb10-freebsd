@@ -29,12 +29,12 @@ int cblt_handle_valid(cublasLtHandle_t h);
  * attribute (a pointer or a 64-bit integer), and there is one slot per
  * attribute number of the reference up to the last one the library knows. */
 #define CBLT_ATTR_BYTES 8
-#define CBLT_DESC_SLOTS 22
+#define CBLT_DESC_SLOTS (CUBLASLT_MATMUL_DESC_AMAX_D_POINTER + 1)
 #define CBLT_LAYOUT_SLOTS 8
+#define CBLT_PREF_SLOTS (CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES + 1)
 
 struct cublasLtMatmulDescOpaque {
 	uint32_t magic;
-	int compute, scale;
 	unsigned char attr[CBLT_DESC_SLOTS][CBLT_ATTR_BYTES];
 };
 
@@ -48,6 +48,7 @@ struct cublasLtMatrixLayoutOpaque {
 
 struct cublasLtMatmulPreferenceOpaque {
 	uint32_t magic;
+	unsigned char attr[CBLT_PREF_SLOTS][CBLT_ATTR_BYTES];
 };
 
 #endif /* CUBLASLT_INTERNAL_H_ */

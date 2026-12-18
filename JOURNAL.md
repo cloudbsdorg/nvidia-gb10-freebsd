@@ -2036,3 +2036,7 @@ scratch in tmp/.
 ## 2026-12-18 #2433 native cuBLAS pointer mode
 - Added per-handle host and device pointer modes after the startup regression failed for the missing API. The device GEMM kernels read their scalar addresses on the handle stream. The host conformance backend rejects device scalars.
 - The device regression queues scalar updates on the handle stream, checks launch acceptance and rejected null scalars on the fake provider, and can verify arithmetic on a real device.
+
+## 2026-12-18 #2433 native cuBLASLt attribute access
+- The guarded red regression failed for the missing descriptor getter and preference setter. The getter shares storage with the setter and returns documented defaults and exact attribute widths. The preference setter stores the SDK's search mode and workspace limit.
+- The host regression checks descriptor initialization and mutation, pointer and integer attributes, size queries, and invalid handles, buffers, sizes and attribute numbers.
