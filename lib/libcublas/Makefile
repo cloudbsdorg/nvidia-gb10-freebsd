@@ -1,0 +1,158 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# libcublas.so.13: the cuBLAS subset that ggml's CUDA backend calls, on our
+# own kernels.  It links libcublasLt (lt/), so a program that links either
+# finds every name.
+
+LIB=		cublas
+SHLIB_MAJOR=	13
+VERSION_MAP=	${.CURDIR}/Version.map
+API=		${.CURDIR}/api
+SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
+		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
+		cublas_grouped.c cublas_api_gen.c
+SRCS+=		cublas_gemv.c
+SRCS+=		cublas_vector_transfer.c
+SRCS+=		cublas_vector_reduce.c
+SRCS+=		cublas_vector_update.c
+# The scaled norm only takes square roots of nonnegative values.
+CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
+SRCS+=		cublas_trsm.c
+SRCS+=		cublas_lu_factor.c
+SRCS+=		cublas_lu_solve.c
+INCSDIR=	${INCLUDEDIR}
+SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
+INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
+		${SDK_HEADERS}/library_types.h ${SDK_HEADERS}/cuComplex.h
+MAN=		man/libcublas.3
+SDKINC?=	${SDK_HEADERS}
+LT_OBJ?=	${.OBJDIR}/../lt
+CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
+		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
+WARNS?=		3
+CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
+LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
+LDADD=		-lcublasLt
+
+# The device backend: its kernels are CUDA C++ built by the native toolchain,
+# so it needs the cuda-native SDK tree (CUDA_NATIVE_SDK, the directory
+# mksdk.sh built).  Without it the library builds with no device kernels and
+# a GEMM on the device backend answers CUBLAS_STATUS_NOT_SUPPORTED.
+CUDA_NATIVE_SDK?=
+.if !empty(CUDA_NATIVE_SDK)
+# cuda-native-clang prints the path of the clang++ the SDK uses (cuda-native-clang(1)),
+# so the != assignment is the compiler's path.
+CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
+		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
+		-Wall -Wextra -Werror -I${.CURDIR} -I${API}
+CFLAGS+=	-DCB_HAVE_DEVICE
+LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
+LDADD+=		-lcudart
+OBJS+=		cublas_device.o cublas_gemv_device.o
+CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_math.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
+		${SDK_HEADERS}/cuComplex.h
+cublas_device.o: ${CUDA_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
+cublas_device.pico: ${CUDA_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
+GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
+GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \
+		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h ${.CURDIR}/gemm_math.h
+cublas_gemv_device.o: ${GEMV_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -iquote${SDKINC} -c ${GEMV_DEVICE} -o ${.TARGET}
+cublas_gemv_device.pico: ${GEMV_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
+OBJS+=		cublas_vector_update_device.o
+VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
+		${.CURDIR}/cublas_vector_update.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/gemm_math.h
+
+cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
+cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
+OBJS+=		cublas_trsm_device.o
+TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
+TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
+		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
+cublas_trsm_device.o: ${TRSM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${TRSM_DEVICE} -o ${.TARGET}
+cublas_trsm_device.pico: ${TRSM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${TRSM_DEVICE} -o ${.TARGET}
+OBJS+=		cublas_lu_solve_device.o
+LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${.CURDIR}/lu_solve_math.h \
+		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
+		${.CURDIR}/gemm_math.h
+cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
+cublas_lu_solve_device.pico: ${LU_SOLVE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
+.endif
+
+# The absolute reduction kernel shares its arithmetic with the host backend.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_vector_reduce_device.o
+REDUCE_CUDA=	${.CURDIR}/device/cublas_vector_reduce.cu
+REDUCE_DEPS=	${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
+cublas_vector_reduce_device.o: ${REDUCE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${REDUCE_CUDA} -o ${.TARGET}
+cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${REDUCE_CUDA} -o ${.TARGET}
+.endif
+
+# Batched LU factorization uses one native device lane per matrix.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_lu_factor_device.o
+LU_FACTOR_CUDA=	${.CURDIR}/device/cublas_lu_factor.cu
+LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${.CURDIR}/lu_factor_math.h \
+		${.CURDIR}/lu_scalar_math.h ${SDK_HEADERS}/cuComplex.h
+cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
+cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
+.endif
+
+# The wrappers of the wide entry points and their argument structs are
+# written from the signatures of the reference (api/cublas_api.def).
+cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
+	awk -v mode=header -v select=blas -f ${API}/genapi.awk \
+	    ${API}/cublas_api.def > ${.TARGET}
+
+cublas_api_gen.c: ${API}/cublas_api.def ${API}/genapi.awk cublas_api_args.h
+	awk -v mode=wrapper -v select=blas -f ${API}/genapi.awk \
+	    ${API}/cublas_api.def > ${.TARGET}
+
+cublas_grouped.o cublas_grouped.pico cublas_refuse.o cublas_refuse.pico \
+    cublas_api_gen.o cublas_api_gen.pico: \
+    cublas_api_args.h
+
+cublas_gemv.o cublas_gemv.pico: cublas_api_args.h
+
+cublas_vector_reduce.o cublas_vector_reduce.pico \
+cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
+
+cublas_trsm.o cublas_trsm.pico: cublas_api_args.h
+
+cublas_lu_solve.o cublas_lu_solve.pico: cublas_api_args.h
+
+.include <bsd.lib.mk>

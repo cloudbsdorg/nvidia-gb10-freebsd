@@ -1,0 +1,104 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
+mode=${1:-host}
+suite=${2:-all}
+case "$mode" in
+host) sdk=; provider=host ;;
+fake) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=fake ;;
+device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
+*) echo 'unknown reduction test backend' >&2; exit 2 ;;
+esac
+case "$suite" in
+all) groups='absolute dot-norm' ;;
+absolute|dot-norm) groups=$suite ;;
+*) echo 'unknown reduction test group' >&2; exit 2 ;;
+esac
+work=$(mktemp -d "$TMPDIR/cublas-reductions.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+blas="$work/blas"
+lt="$work/lt"
+sdkinc="$root/lib/cuda-native/sdk/include"
+mkdir "$lt" "$blas"
+
+if [ "$mode" = fake ]; then
+    helper="$work/nvptx-compile"
+    printf '%s\n' '#!/bin/sh' 'case "$1" in' \
+        '--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;' \
+        'esac' 'cat >/dev/null' 'cat "$GOLDEN_IMG"' > "$helper"
+    chmod 755 "$helper"
+    export CUDA_NATIVE_PTX_COMPILER="$helper"
+    export GOLDEN_IMG="$root/tests/data/ptxas/vector_add.sm120.nvptximg"
+fi
+env MAKEOBJDIR="$lt" make -C "$root/lib/libcublas/lt" -j4 all CUDA_NATIVE_SDK=
+env MAKEOBJDIR="$blas" LT_OBJ="$lt" make -C "$root/lib/libcublas" -j4 all \
+    CUDA_NATIVE_SDK="$sdk"
+
+ld_path="$blas:$lt"
+set -- "$blas/libcublas.so.13" "$lt/libcublasLt.so.13" \
+    -Wl,-rpath,"$blas" -Wl,-rpath,"$lt"
+if [ "$mode" != host ]; then
+    driver="${CUDA_NATIVE_DRIVER_LIBRARY:-$sdk/lib64/libcuda.so.1}"
+    ld_path="$ld_path:$sdk/lib64"
+    set -- "$@" "$sdk/lib64/libcudart.so.13" -Wl,-rpath,"$sdk/lib64"
+fi
+for group in $groups; do
+    if [ "$group" = absolute ]; then
+        source="$root/tests/libcublas/vector_reduce_host_test.c"
+        if [ "$mode" != host ]; then
+            source="$root/tests/libcublas/vector_reduce_device_test.c"
+        fi
+        # Two operations in both modes, plus two empty device results.
+        launches=6
+    else
+        source="$root/tests/libcublas/vector_dot_norm_test.c"
+        set -- "$@" -lm
+        if [ "$mode" != host ]; then
+            set -- "$@" -DVECTOR_DOT_DEVICE
+        fi
+        # Seven arithmetic cases in both modes, plus two empty device results.
+        launches=16
+    fi
+    for precision in single double; do
+        define=-UVECTOR_TEST_DOUBLE
+        [ "$precision" != double ] || define=-DVECTOR_TEST_DOUBLE
+        bin="$work/reduce-$group-$precision"
+        cc -std=c11 -Wall -Wextra -Werror "$define" -I"$sdkinc" "$source" "$@" -o "$bin"
+        case "$mode" in
+        host)
+            LD_LIBRARY_PATH="$ld_path" CUBLAS_NATIVE_BACKEND=host "$bin"
+            ;;
+        fake)
+            trace="$work/$group-$precision.trace"
+            : > "$trace"
+            LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+                CUDA_NATIVE_STUB_TRACE="$trace" CUBLAS_NATIVE_BACKEND=device \
+                CUDA_NATIVE_BACKEND=fake "$bin" invalid
+            if rg -q '"event":"launch"' "$trace"; then
+                echo "rejected $group $precision reduction submitted a launch" >&2
+                exit 1
+            fi
+            : > "$trace"
+            LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+                CUDA_NATIVE_STUB_TRACE="$trace" CUBLAS_NATIVE_BACKEND=device \
+                CUDA_NATIVE_BACKEND=fake "$bin" fake
+            awk -v expected="$launches" '
+                /"event":"launch"/ && /"status":0/ { accepted++ }
+                END {
+                    printf "%d launches accepted (expected %d)\n", accepted, expected;
+                    exit !(accepted == expected)
+                }' "$trace"
+            ;;
+        device)
+            LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+                CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" "$bin"
+            ;;
+        esac
+        printf 'ok   %s %s reductions (%s)\n' "$precision" "$group" "$mode"
+    done
+done

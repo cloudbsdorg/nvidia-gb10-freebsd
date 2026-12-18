@@ -13,6 +13,12 @@
 extern "C" {
 #endif
 
+typedef enum libraryPropertyType_t {
+	MAJOR_VERSION = 0,
+	MINOR_VERSION = 1,
+	PATCH_LEVEL = 2
+} libraryPropertyType;
+
 typedef enum cudaDataType_t {
 	CUDA_R_32F = 0,
 	CUDA_R_64F = 1,

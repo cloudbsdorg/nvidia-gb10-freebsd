@@ -2193,3 +2193,106 @@ verifies the reported warp size and checks that the still unsupported opt-in
 shared memory size returns a reason and preserves the output. The existing
 Driver API test keeps its translation unit and splits domain cases into
 bounded private fixtures.
+## 2026-12-18 #2433 native cuBLAS GEMM Ex
+- Carried the repository's #2432 libcublas, libcublasLt and cublas-conf implementation into the integration worktree after the three GEMM Ex checks failed for the missing native library.
+- The single, pointer-array and strided Ex calls share validation and the FP32, FP16 and BF16 arithmetic in the host oracle and the native device kernel. The fake provider can verify launch acceptance. The coverage inventory keeps the three calls implemented-untested pending a GB10 arithmetic run with cublas-conf in device-memory mode.
+
+## 2026-12-18 #2433 native cuBLAS startup queries
+- The guarded red export test found all four startup queries missing. The new host test links the SDK declarations against the native libraries and checks version properties, stream and math mode round-trips, and invalid inputs.
+- The version queries work before handle creation. The stream and math getters return the existing per-handle state.
+- The first review flagged duplicate public headers. Both libraries and the checker now build against the SDK headers, which also supply the installed cuBLAS headers.
+
+## 2026-12-18 #2433 native cuBLAS pointer mode
+- Added per-handle host and device pointer modes after the startup regression failed for the missing API. The device GEMM kernels read their scalar addresses on the handle stream. The host conformance backend rejects device scalars.
+- The device regression queues scalar updates on the handle stream, checks launch acceptance and rejected null scalars on the fake provider, and can verify arithmetic on a real device.
+
+## 2026-12-18 #2433 native cuBLASLt attribute access
+- The guarded red regression failed for the missing descriptor getter and preference setter. The getter shares storage with the setter and returns documented defaults and exact attribute widths. The preference setter stores the SDK's search mode and workspace limit.
+- The host regression checks descriptor initialization and mutation, pointer and integer attributes, size queries, and invalid handles, buffers, sizes and attribute numbers.
+
+## 2026-12-18 #2433 native cuBLASLt FP8 tensor scaling
+
+- The guarded red regression failed when the native heuristic refused a valid E4M3 matmul. The new zero-workspace algorithm supports column-major TN matmul with tensorwide scaling, FP32 accumulation, and FP32 or BF16 output.
+- The device launch reads scale pointers on the caller's stream. The host backend shares the cell computation, and the device fixture can check fake-provider launch acceptance or arithmetic on GB10.
+
+## 2026-12-18 #2433 native cuBLASLt FP4 block scaling
+
+- The guarded FP4 red named the missing scale-mode attributes and values. The Lt kernel now reads packed E2M1 inputs and their tiled UE4M3 scale factors through the native runtime.
+- The regression covers block offsets across K tiles and row groups, FP32, FP16 and BF16 output, and rejected scaling configurations. It uses the same output conversion and launch path as the FP8 case.
+
+## 2026-12-18 #2433 native cuBLAS FAST precision validation
+
+- The guarded red showed that the FAST GEMM Ex modes accepted reduced storage. Separate these modes' FP32 storage validation from ordinary FP32 accumulation, retaining native FP32 arithmetic for the supported tuples.
+- The regression exercises single, strided, and pointer-array GEMM Ex and checks valid arithmetic and rejected FP16 and BF16 storage in each mode.
+
+## 2026-12-18 #2433 native half-precision GEMM entry points
+
+- Missing-export reds identified the single, pointer-array, and strided-batch half GEMM entry points. Their generated wrappers now use the shared native GEMM validation and CUDA-core arithmetic with binary16 scalars, inputs and output.
+- The regressions check distinct batch operands, invalid parameters and padding. Device scalar reads and batch submission are observed through the fake provider.
+
+## 2026-12-18 #2433 native double-precision GEMM entry points
+
+- Missing-export reds identified all three typed Dgemm forms. Their shared dispatcher retains FP64 operands, scalars and accumulation across single, pointer-array and strided-batch calls.
+- The regression uses FP64 inputs close enough to round to the same FP32 value, plus padding and invalid-operation checks. The runtime fixture observes stream-ordered FP64 scalars with the fake provider.
+
+## 2026-12-18 #2433 native complex and grouped GEMM dispatch
+
+- Missing-export reds identified the three typed complex GEMM forms and grouped GEMM Ex. The typed kernels preserve complex operands and conjugation, and the shared typed fixture covers host and device scalar paths.
+- Grouped GEMM validates the complete shape and storage request before submitting any group, then uses native GEMM with the appropriate pointer-table offset. Its wide ABI uses the existing entry-point generator.
+- A fake-provider regression leaves an earlier runtime error pending before grouped GEMM. GEMM now reports each launch's direct return status and preserves the caller's pending error.
+
+## 2026-12-18 #2433 native scalar GEMV
+
+- Missing-export reds identified Sgemv, Dgemv and Cgemv. The native kernels share transpose and signed-increment handling with the host implementation and read device scalars on the handle stream.
+- The host regression checks results and invalid arguments. The fake provider checks accepted launches and preserves earlier runtime errors.
+- A guarded regression reproduced the host path accepting device-mode scalars. The host backend now refuses them before reading scalar addresses or changing output.
+
+## 2026-12-18 #2433 Add native batched GEMV and vector transfers
+
+- Add pointer-array and signed-stride FP32 GEMV batching. Implement SetVector and GetVector through the native CUDA copy paths with contiguous and strided addressing. The host backend validates all pointer-table members before modifying any output.
+- Guarded missing-export reds, batched GEMV host arithmetic and four accepted fake launches, and fake device vector transfer checks for contiguous and strided copies and invalid arguments, and null batch member red and green checks.
+
+## 2026-12-18 #2433 Add native absolute vector reductions
+
+- Add FP32 and FP64 index-of-maximum-absolute-value and absolute-sum reductions. Support both result pointer modes and preserve index tie ordering.
+- Guarded missing-export reds, host absolute reductions and index ties, and six accepted fake launches per precision.
+
+## 2026-12-18 #2433 Add native AXPY and vector copy
+
+- Add FP32 and FP64 AXPY and copy with signed increments. The device AXPY kernel reads device alpha on the handle stream. Report the current kernel launch status without reading or clearing a previous CUDA error.
+- Guarded missing-export and pending-error reds, host precision and signed-increment cases, and fake AXPY and copy launches with prior error preservation.
+
+## 2026-12-18 #2433 Add native dot products and vector norms
+
+- Add FP32 and FP64 dot products and scaled Euclidean norms through the native reduction path. Honor both result pointer modes.
+- Guarded missing-export reds, host signed dot increments and stable norms, and fake launches in both result pointer modes with pre-launch rejection checks.
+
+## 2026-12-18 #2433 Add native single and double vector scaling
+
+- Add FP32 and FP64 scal through the native vector update path. Read a device alpha on the handle stream.
+- Guarded missing-export reds, host arithmetic and invalid pointers and increments, and four accepted fake launches across scalar pointer modes.
+
+## 2026-12-18 #2433 Add native Vector Ex operations
+
+- Add AxpyEx, DotEx, Nrm2Ex and ScalEx with typed arithmetic and result dispatch for supported half, bfloat16, FP32, FP64 and complex inputs.
+- Guarded missing-export reds, host arithmetic and invalid datatype tuples, and fake launches for the supported tuples and pointer modes.
+
+## 2026-12-18 #2433 Add native typed triangular solves
+
+- Add FP32, FP64 and complex FP32 triangular solves with both sides, transpose and conjugation, and unit and non-unit diagonals. Zero host alpha skips coefficient matrix extent checks because the coefficient matrix is unused.
+- Guarded missing-export and zero-alpha reds, host substitution and diagonal modes, invalid address checks, and fake stream-ordered scalar launches and FP64 zero-alpha checks.
+
+## 2026-12-18 #2433 Add native double and complex batched TRSM
+
+- Add FP64 and complex FP32 triangular solves through native pointer tables. Preserve argument validation and split batches to respect launch limits.
+- Guarded missing-export reds, host batched arithmetic and invalid inputs, and fake pointer-table submission and batch splitting.
+
+## 2026-12-18 #2433 Add native batched LU factorization
+
+- Add FP32, FP64 and complex FP32 batched LU factorization with optional one-based pivots and per-matrix diagnostics.
+- Guarded missing-export reds, host pivot order and singularity checks, argument diagnostics, and fake diagnostic, zero-order, and factorization launches.
+
+## 2026-12-18 #2433 Add native batched solves from LU factors
+
+- Add FP32, FP64 and complex FP32 batched solves from packed LU factors. Use the specified transpose mode and the corresponding pivot order.
+- Guarded missing-export reds, host packed-LU solves for each transpose mode, inverse pivots and invalid inputs, and an accepted and refused fake launch per precision.

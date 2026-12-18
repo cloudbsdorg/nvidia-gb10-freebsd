@@ -1,0 +1,87 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+# Run through landctl build-guard with the assigned scratch directory.
+
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
+mode=${1:-host}
+group=${2:-scalar}
+case $group in
+scalar)
+    types='FLOAT DOUBLE COMPLEX'
+    fixture=trsm_device_test.cc
+    accepted=3
+    set --
+    ;;
+batched)
+    types='DOUBLE COMPLEX'
+    fixture=trsm_batched_device_test.cc
+    accepted=4
+    set -- -DTEST_BATCH
+    ;;
+*) printf 'usage: %s [host|fake|device] [scalar|batched]\n' "$0" >&2; exit 2 ;;
+esac
+case $mode in
+host) sdk= ;;
+fake)
+    sdk=${CUDA_NATIVE_SDK:-"$TMPDIR/step-05-sdk/sdk-ptx-only"}
+    provider=fake
+    refused=1
+    ;;
+device)
+    sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
+    provider=nvrm
+    refused=0
+    ;;
+*) printf 'usage: %s [host|fake|device] [scalar|batched]\n' "$0" >&2; exit 2 ;;
+esac
+
+work=$(mktemp -d "$TMPDIR/cublas-trsm.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work/lt" "$work/blas"
+blas="$root/lib/libcublas"
+inc="$root/lib/cuda-native/sdk/include"
+fixtures="$root/tests/libcublas"
+env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all
+env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
+    make -C "$blas" -j4 all CUDA_NATIVE_SDK="$sdk"
+
+for type in $types; do
+    if [ "$mode" = host ]; then
+        c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$type" "$@" -isystem "$inc" \
+            "$fixtures/trsm_test.cc" "$work/blas/libcublas.so.13" \
+            "$work/lt/libcublasLt.so.13" -Wl,-rpath,"$work/blas" \
+            -Wl,-rpath,"$work/lt" -o "$work/trsm"
+        env LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=host \
+            "$work/trsm"
+        env LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=device \
+            "$work/trsm" unavailable
+        printf 'ok   TRSM %s host arithmetic and optional device support\n' "$type"
+        continue
+    fi
+    c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$type" "$@" -isystem "$inc" \
+        "$fixtures/$fixture" "$work/blas/libcublas.so.13" \
+        "$work/lt/libcublasLt.so.13" "$sdk/lib64/libcudart.so.13" \
+        "$sdk/lib64/libcuda.so.1" \
+        -Wl,-rpath,"$work/blas" -Wl,-rpath,"$work/lt" -Wl,-rpath,"$sdk/lib64" \
+        -o "$work/trsm"
+    trace="$work/trsm-$type.trace"
+    env LD_LIBRARY_PATH="$work/blas:$work/lt:$sdk/lib64" \
+        CUDA_NATIVE_DRIVER_LIBRARY="$sdk/lib64/libcuda.so.1" \
+        CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" \
+        CUDA_NATIVE_STUB_TRACE="$trace" "$work/trsm" "$mode"
+    expected=$accepted
+    if [ "$group:$mode:$type" = scalar:fake:DOUBLE ]; then
+        expected=$((expected + 1))
+    fi
+    awk -v expected_ok="$expected" -v expected_refused="$refused" \
+        '/"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
+        END {
+            printf "TRSM launches: %d accepted, %d refused\n", accepted, refused
+            exit !(accepted == expected_ok && refused == expected_refused)
+        }' "$trace"
+    printf 'ok   TRSM %s %s\n' "$type" "$mode"
+done

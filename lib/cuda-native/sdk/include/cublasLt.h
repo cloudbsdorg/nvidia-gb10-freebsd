@@ -5,11 +5,9 @@
  * <cublasLt.h> - cuda-native libcublas (Track #2432).  The subset of the
  * cuBLASLt API that ggml's CUDA backend names: the handle, the matmul
  * descriptor, the matrix layout, the preference and the heuristic search.
- * The descriptors keep what a program sets on them.  The search answers
- * CUBLAS_STATUS_NOT_SUPPORTED and returns no algorithm, and the matmul call
- * answers CUBLAS_STATUS_NOT_SUPPORTED: a caller that asks the search first,
- * as ggml does for its FP8 path, falls back to the plain GEMM.  The values
- * are the ones the public cuBLASLt reference documents.
+ * The native narrow-input paths support single column-major matmuls
+ * with tensorwide FP8 or block-scaled FP4. The public attributes use the
+ * reference values.
  */
 #ifndef CUBLASLT_H_
 #define CUBLASLT_H_
@@ -58,8 +56,15 @@ typedef enum cublasLtMatmulDescAttributes_t {
 	CUBLASLT_MATMUL_DESC_B_SCALE_POINTER = 18,
 	CUBLASLT_MATMUL_DESC_C_SCALE_POINTER = 19,
 	CUBLASLT_MATMUL_DESC_D_SCALE_POINTER = 20,
-	CUBLASLT_MATMUL_DESC_AMAX_D_POINTER = 21
+	CUBLASLT_MATMUL_DESC_AMAX_D_POINTER = 21,
+	CUBLASLT_MATMUL_DESC_A_SCALE_MODE = 31,
+	CUBLASLT_MATMUL_DESC_B_SCALE_MODE = 32
 } cublasLtMatmulDescAttributes_t;
+
+typedef enum cublasLtMatmulMatrixScale_t {
+	CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F = 0,
+	CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE4M3 = 1
+} cublasLtMatmulMatrixScale_t;
 
 typedef enum cublasLtMatrixLayoutAttribute_t {
 	CUBLASLT_MATRIX_LAYOUT_TYPE = 0,
@@ -72,17 +77,34 @@ typedef enum cublasLtMatrixLayoutAttribute_t {
 	CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET = 7
 } cublasLtMatrixLayoutAttribute_t;
 
+typedef enum cublasLtOrder_t {
+	CUBLASLT_ORDER_COL = 0,
+	CUBLASLT_ORDER_ROW = 1
+} cublasLtOrder_t;
+
+typedef enum cublasLtEpilogue_t {
+	CUBLASLT_EPILOGUE_DEFAULT = 1
+} cublasLtEpilogue_t;
+
+typedef enum cublasLtMatmulSearch_t {
+	CUBLASLT_SEARCH_BEST_FIT = 0
+} cublasLtMatmulSearch_t;
+
 typedef enum cublasLtMatmulPreferenceAttributes_t {
 	CUBLASLT_MATMUL_PREF_SEARCH_MODE = 0,
 	CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES = 1
 } cublasLtMatmulPreferenceAttributes_t;
 
+size_t cublasLtGetVersion(void);
 cublasStatus_t cublasLtCreate(cublasLtHandle_t *lightHandle);
 cublasStatus_t cublasLtDestroy(cublasLtHandle_t lightHandle);
 
 cublasStatus_t cublasLtMatmulDescCreate(cublasLtMatmulDesc_t *matmulDesc,
     cublasComputeType_t computeType, cudaDataType_t scaleType);
 cublasStatus_t cublasLtMatmulDescDestroy(cublasLtMatmulDesc_t matmulDesc);
+cublasStatus_t cublasLtMatmulDescGetAttribute(cublasLtMatmulDesc_t matmulDesc,
+    cublasLtMatmulDescAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten);
 cublasStatus_t cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t matmulDesc,
     cublasLtMatmulDescAttributes_t attr, const void *buf, size_t sizeInBytes);
 
@@ -95,6 +117,9 @@ cublasStatus_t cublasLtMatrixLayoutSetAttribute(
 
 cublasStatus_t cublasLtMatmulPreferenceCreate(
     cublasLtMatmulPreference_t *pref);
+cublasStatus_t cublasLtMatmulPreferenceSetAttribute(
+    cublasLtMatmulPreference_t pref, cublasLtMatmulPreferenceAttributes_t attr,
+    const void *buf, size_t sizeInBytes);
 cublasStatus_t cublasLtMatmulPreferenceDestroy(
     cublasLtMatmulPreference_t pref);
 

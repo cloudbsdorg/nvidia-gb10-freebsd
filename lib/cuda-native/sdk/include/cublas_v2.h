@@ -4,7 +4,7 @@
  *
  * <cublas_v2.h> - cuda-native libcublas (Track #2432).  The subset of the
  * cuBLAS API that ggml's CUDA backend calls, written from the public cuBLAS
- * reference: the handle and stream calls, the single precision GEMM forms
+ * reference: the handle and stream calls, the typed GEMM forms
  * and the extended GEMM forms with their strided and pointer-array batched
  * variants.  The numeric values are the ones the reference documents, so a
  * program built against this header links the same names.  An entry point
@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <cuComplex.h>
 #include <driver_types.h>
 #include <library_types.h>
 
@@ -73,6 +74,11 @@ typedef enum cublasSideMode_t {
 	CUBLAS_SIDE_RIGHT = 1
 } cublasSideMode_t;
 
+typedef enum cublasPointerMode_t {
+	CUBLAS_POINTER_MODE_HOST = 0,
+	CUBLAS_POINTER_MODE_DEVICE = 1
+} cublasPointerMode_t;
+
 typedef enum cublasMath_t {
 	CUBLAS_DEFAULT_MATH = 0,
 	CUBLAS_TENSOR_OP_MATH = 1,
@@ -107,20 +113,57 @@ typedef enum cublasGemmAlgo_t {
 struct cublasContext;
 typedef struct cublasContext *cublasHandle_t;
 
+/* cuda_fp16.h defines the type for C++ clients that use numeric conversions.
+ * These declarations also work in C, where the half values are opaque.
+ */
+typedef struct __half __half;
+
 /* The names the headers of the reference map the unversioned names to. */
 #define cublasCreate cublasCreate_v2
 #define cublasDestroy cublasDestroy_v2
+#define cublasGetPointerMode cublasGetPointerMode_v2
+#define cublasSetPointerMode cublasSetPointerMode_v2
+#define cublasGetStream cublasGetStream_v2
 #define cublasSetStream cublasSetStream_v2
 #define cublasSetWorkspace cublasSetWorkspace_v2
 #define cublasSgemm cublasSgemm_v2
+#define cublasDgemm cublasDgemm_v2
+#define cublasCgemm cublasCgemm_v2
+#define cublasSgemv cublasSgemv_v2
+#define cublasDgemv cublasDgemv_v2
+#define cublasCgemv cublasCgemv_v2
+#define cublasIsamax cublasIsamax_v2
+#define cublasIdamax cublasIdamax_v2
+#define cublasSasum cublasSasum_v2
+#define cublasDasum cublasDasum_v2
+#define cublasSaxpy cublasSaxpy_v2
+#define cublasDaxpy cublasDaxpy_v2
+#define cublasScopy cublasScopy_v2
+#define cublasDcopy cublasDcopy_v2
+#define cublasSdot cublasSdot_v2
+#define cublasDdot cublasDdot_v2
+#define cublasSnrm2 cublasSnrm2_v2
+#define cublasDnrm2 cublasDnrm2_v2
+#define cublasSscal cublasSscal_v2
+#define cublasDscal cublasDscal_v2
+#define cublasStrsm cublasStrsm_v2
+#define cublasDtrsm cublasDtrsm_v2
+#define cublasCtrsm cublasCtrsm_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
 cublasStatus_t cublasCreate_v2(cublasHandle_t *handle);
 cublasStatus_t cublasDestroy_v2(cublasHandle_t handle);
 cublasStatus_t cublasGetVersion_v2(cublasHandle_t handle, int *version);
+cublasStatus_t cublasGetProperty(libraryPropertyType type, int *value);
+cublasStatus_t cublasGetStream_v2(cublasHandle_t handle, cudaStream_t *stream);
 cublasStatus_t cublasSetStream_v2(cublasHandle_t handle,
     cudaStream_t stream);
+cublasStatus_t cublasGetPointerMode_v2(cublasHandle_t handle,
+    cublasPointerMode_t *mode);
+cublasStatus_t cublasSetPointerMode_v2(cublasHandle_t handle,
+    cublasPointerMode_t mode);
+cublasStatus_t cublasGetMathMode(cublasHandle_t handle, cublasMath_t *mode);
 cublasStatus_t cublasSetMathMode(cublasHandle_t handle, cublasMath_t mode);
 cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,
     size_t size);
@@ -129,20 +172,31 @@ cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,
  * CUBLAS_NATIVE_VERSION_STRING). */
 void cublasNativeGetVersion(int *major, int *minor, int *patch);
 
-cublasStatus_t cublasSgemm_v2(cublasHandle_t handle, cublasOperation_t transa,
-    cublasOperation_t transb, int m, int n, int k, const float *alpha,
-    const float *A, int lda, const float *B, int ldb, const float *beta,
-    float *C, int ldc);
-cublasStatus_t cublasSgemmBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const float *alpha, const float *const Aarray[], int lda,
-    const float *const Barray[], int ldb, const float *beta,
-    float *const Carray[], int ldc, int batchCount);
-cublasStatus_t cublasSgemmStridedBatched(cublasHandle_t handle,
-    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
-    const float *alpha, const float *A, int lda, long long strideA,
-    const float *B, int ldb, long long strideB, const float *beta, float *C,
-    int ldc, long long strideC, int batchCount);
+#define CUBLAS_DECLARE_TYPED_GEMM(TYPE, SINGLE, BATCHED, STRIDED)          \
+cublasStatus_t SINGLE(cublasHandle_t handle, cublasOperation_t transa,     \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *A, int lda, const TYPE *B, int ldb, const TYPE *beta,      \
+    TYPE *C, int ldc);                                                     \
+cublasStatus_t BATCHED(cublasHandle_t handle, cublasOperation_t transa,    \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *const Aarray[], int lda, const TYPE *const Barray[], int ldb,\
+    const TYPE *beta, TYPE *const Carray[], int ldc, int batchCount);      \
+cublasStatus_t STRIDED(cublasHandle_t handle, cublasOperation_t transa,    \
+    cublasOperation_t transb, int m, int n, int k, const TYPE *alpha,      \
+    const TYPE *A, int lda, long long strideA, const TYPE *B, int ldb,     \
+    long long strideB, const TYPE *beta, TYPE *C, int ldc,                 \
+    long long strideC, int batchCount);
+
+CUBLAS_DECLARE_TYPED_GEMM(float, cublasSgemm_v2, cublasSgemmBatched,
+    cublasSgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(__half, cublasHgemm, cublasHgemmBatched,
+    cublasHgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(double, cublasDgemm_v2, cublasDgemmBatched,
+    cublasDgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(cuComplex, cublasCgemm_v2, cublasCgemmBatched,
+    cublasCgemmStridedBatched)
+#undef CUBLAS_DECLARE_TYPED_GEMM
+
 cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, const void *alpha,
     const void *A, cudaDataType Atype, int lda, const void *B,
@@ -163,12 +217,132 @@ cublasStatus_t cublasGemmStridedBatchedEx(cublasHandle_t handle,
     int ldc, long long strideC, int batchCount,
     cublasComputeType_t computeType, cublasGemmAlgo_t algo);
 
+cublasStatus_t cublasGemmGroupedBatchedEx(cublasHandle_t handle,
+    const cublasOperation_t transa_array[], const cublasOperation_t transb_array[],
+    const int m_array[], const int n_array[], const int k_array[],
+    const void *alpha_array, const void *const Aarray[], cudaDataType_t Atype,
+    const int lda_array[], const void *const Barray[], cudaDataType_t Btype,
+    const int ldb_array[], const void *beta_array, void *const Carray[],
+    cudaDataType_t Ctype, const int ldc_array[], int group_count,
+    const int group_size[], cublasComputeType_t computeType);
+
 /* Declared, not implemented: they answer CUBLAS_STATUS_NOT_SUPPORTED. */
 cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,
     cublasSideMode_t side, cublasFillMode_t uplo, cublasOperation_t trans,
     cublasDiagType_t diag, int m, int n, const float *alpha,
     const float *const A[], int lda, float *const B[], int ldb,
     int batchCount);
+
+cublasStatus_t cublasSgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const float *alpha, const float *A, int lda, const float *x,
+    int incx, const float *beta, float *y, int incy);
+cublasStatus_t cublasDgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const double *alpha, const double *A, int lda, const double *x,
+    int incx, const double *beta, double *y, int incy);
+cublasStatus_t cublasCgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
+    const cuComplex *x, int incx, const cuComplex *beta, cuComplex *y, int incy);
+
+cublasStatus_t cublasSgemvBatched(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const float *alpha, const float *const Aarray[], int lda,
+    const float *const xarray[], int incx, const float *beta,
+    float *const yarray[], int incy, int batchCount);
+cublasStatus_t cublasSgemvStridedBatched(cublasHandle_t handle,
+    cublasOperation_t trans, int m, int n, const float *alpha, const float *A,
+    int lda, long long strideA, const float *x, int incx, long long stridex,
+    const float *beta, float *y, int incy, long long stridey, int batchCount);
+
+cublasStatus_t cublasSetVector(int n, int elemSize, const void *x, int incx,
+    void *y, int incy);
+cublasStatus_t cublasGetVector(int n, int elemSize, const void *x, int incx,
+    void *y, int incy);
+
+cublasStatus_t cublasIsamax_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, int *result);
+cublasStatus_t cublasIdamax_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, int *result);
+cublasStatus_t cublasSasum_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, float *result);
+cublasStatus_t cublasDasum_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, double *result);
+
+cublasStatus_t cublasSaxpy_v2(cublasHandle_t handle, int n,
+    const float *alpha, const float *x, int incx, float *y, int incy);
+cublasStatus_t cublasDaxpy_v2(cublasHandle_t handle, int n,
+    const double *alpha, const double *x, int incx, double *y, int incy);
+cublasStatus_t cublasScopy_v2(cublasHandle_t handle, int n,
+    const float *x, int incx, float *y, int incy);
+cublasStatus_t cublasDcopy_v2(cublasHandle_t handle, int n,
+    const double *x, int incx, double *y, int incy);
+
+cublasStatus_t cublasSdot_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, const float *y, int incy, float *result);
+cublasStatus_t cublasDdot_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, const double *y, int incy, double *result);
+cublasStatus_t cublasSnrm2_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, float *result);
+cublasStatus_t cublasDnrm2_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, double *result);
+
+cublasStatus_t cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha,
+    float *x, int incx);
+cublasStatus_t cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha,
+    double *x, int incx);
+
+cublasStatus_t cublasAxpyEx(cublasHandle_t handle, int n, const void *alpha,
+    cudaDataType_t alphaType, const void *x, cudaDataType_t xType, int incx,
+    void *y, cudaDataType_t yType, int incy, cudaDataType_t executionType);
+cublasStatus_t cublasDotEx(cublasHandle_t handle, int n, const void *x,
+    cudaDataType_t xType, int incx, const void *y, cudaDataType_t yType, int incy,
+    void *result, cudaDataType_t resultType, cudaDataType_t executionType);
+cublasStatus_t cublasNrm2Ex(cublasHandle_t handle, int n, const void *x,
+    cudaDataType_t xType, int incx, void *result, cudaDataType_t resultType,
+    cudaDataType_t executionType);
+cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
+    cudaDataType_t alphaType, void *x, cudaDataType_t xType, int incx,
+    cudaDataType_t executionType);
+
+cublasStatus_t cublasStrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const float *alpha, const float *A, int lda, float *B, int ldb);
+cublasStatus_t cublasDtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const double *alpha, const double *A, int lda,
+    double *B, int ldb);
+
+cublasStatus_t cublasCtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
+    cuComplex *B, int ldb);
+
+cublasStatus_t cublasDtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const double *alpha, const double *const A[], int lda,
+    double *const B[], int ldb, int batchCount);
+cublasStatus_t cublasCtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
+    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
+    int m, int n, const cuComplex *alpha, const cuComplex *const A[], int lda,
+    cuComplex *const B[], int ldb, int batchCount);
+
+cublasStatus_t cublasSgetrfBatched(cublasHandle_t handle, int n,
+    float *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+cublasStatus_t cublasDgetrfBatched(cublasHandle_t handle, int n,
+    double *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+cublasStatus_t cublasCgetrfBatched(cublasHandle_t handle, int n,
+    cuComplex *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+
+cublasStatus_t cublasSgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
+    int n, int nrhs, const float *const Aarray[], int lda, const int *devIpiv,
+    float *const Barray[], int ldb, int *info, int batchSize);
+cublasStatus_t cublasDgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
+    int n, int nrhs, const double *const Aarray[], int lda, const int *devIpiv,
+    double *const Barray[], int ldb, int *info, int batchSize);
+cublasStatus_t cublasCgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
+    int n, int nrhs, const cuComplex *const Aarray[], int lda, const int *devIpiv,
+    cuComplex *const Barray[], int ldb, int *info, int batchSize);
 
 #ifdef __cplusplus
 }

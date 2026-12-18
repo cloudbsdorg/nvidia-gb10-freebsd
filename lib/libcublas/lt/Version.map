@@ -1,0 +1,27 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * PROVISIONAL: libcublasLt.so.13 is frozen at the first package release,
+ * not before.
+ */
+libcublasLt.so.13 {
+	global:
+		cublasLtGetVersion;
+		cublasLtCreate;
+		cublasLtDestroy;
+		cublasLtMatmulDescCreate;
+		cublasLtMatmulDescDestroy;
+		cublasLtMatmulDescGetAttribute;
+		cublasLtMatmulDescSetAttribute;
+		cublasLtMatrixLayoutCreate;
+		cublasLtMatrixLayoutDestroy;
+		cublasLtMatrixLayoutSetAttribute;
+		cublasLtMatmulPreferenceCreate;
+		cublasLtMatmulPreferenceSetAttribute;
+		cublasLtMatmulPreferenceDestroy;
+		cublasLtMatmulAlgoGetHeuristic;
+		cublasLtMatmul;
+	local:
+		*;
+};
