@@ -2058,3 +2058,7 @@ The base SDK lacked both attribute queries and host registration. The fake tests
 ## 2026-12-18 #2433 Allocation bounds and halfword fills
 
 The red memory probe lacked allocation range lookup, host alias translation and halfword fills. Hold allocations while reading their bounds, validate alignment and size before filling, and release the stream on provider failures.
+
+## 2026-12-18 #2433 Stream copies and fills
+
+The base headers lacked the three directed asynchronous copies and the byte and word fills. Record the fake and scripted evidence for the integrated CPU copies after stream waits. Device readback remains pending.
