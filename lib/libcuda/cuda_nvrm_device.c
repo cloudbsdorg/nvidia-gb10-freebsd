@@ -6,8 +6,12 @@
  * about each GPU (name, UUID, memory, attributes) and the enumeration of the
  * devices.
  */
+#include <sys/types.h>
+#include <sys/sysctl.h>
+
 #include <stdbool.h>
 #include <stdint.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -141,9 +145,11 @@ cuda_nvrm_provider_name(unsigned index, char *name, int len)
 	info = cuda_nvrm_device_info(index);
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* The RM does not report the board's marketing name: the name is
-	 * the generation the RM reports, followed by the board decorators
-	 * it reports. */
+	if (NVRM_HAVE(info->device_name) && info->device_name.value[0] != '\0') {
+		(void)strlcpy(name, info->device_name.value, (size_t)len);
+		return (CUDA_SUCCESS);
+	}
+	/* Fall back to the family and board decorators. */
 	used = snprintf(text, sizeof(text), "NVIDIA %s",
 	    NVRM_HAVE(info->family) ? info->family.value : "GPU");
 	if (used < 0)
@@ -213,12 +219,56 @@ cuda_nvrm_provider_memory(unsigned index, size_t *bytes)
 	info = cuda_nvrm_device_info(index);
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (!NVRM_HAVE(info->vram_size)) {
+	return (cuda_nvrm_memory_bytes(info, 0, NULL, bytes));
+}
+
+/* FreeBSD VM counts managed DRAM pages. Free pages already exclude live
+ * allocations by all clients. CUDA for Tegra, section 3.3, excludes swap. */
+static CUresult
+shared_memory_bytes(size_t *available, size_t *total)
+{
+	unsigned pages = 0;
+	uint32_t free_pages = 0;
+	size_t len = sizeof(pages), page_size = (size_t)getpagesize();
+
+	if (sysctlbyname("vm.stats.vm.v_page_count", &pages, &len, NULL, 0)
+	    != 0 || len != sizeof(pages) || pages == 0 ||
+	    pages > SIZE_MAX / page_size)
+		goto unavailable;
+	if (available != NULL) {
+		len = sizeof(free_pages);
+		if (sysctlbyname("vm.stats.vm.v_free_count", &free_pages, &len,
+		    NULL, 0) != 0 || len != sizeof(free_pages) || free_pages > pages)
+			goto unavailable;
+		*available = free_pages * page_size;
+	}
+	*total = pages * page_size;
+	return (CUDA_SUCCESS);
+unavailable:
+	cuda_reason_set("FreeBSD did not report usable shared memory counts");
+	return (CUDA_ERROR_NOT_SUPPORTED);
+}
+
+CUresult
+cuda_nvrm_memory_bytes(const nvrm_device_info *info, size_t used,
+    size_t *available, size_t *total)
+{
+	int soc;
+
+	if (info == NULL || !NVRM_HAVE(info->vram_size)) {
 		cuda_reason_set("the resource manager did not report the size "
 		    "of the video memory of this device");
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
-	*bytes = (size_t)info->vram_size.value;
+	if (info->vram_size.value == 0) {
+		soc = nvrm_capability_index("soc");
+		if (soc >= 0 && NVRM_HAVE(info->caps[soc]) &&
+		    info->caps[soc].value != 0)
+			return (shared_memory_bytes(available, total));
+	}
+	*total = (size_t)info->vram_size.value;
+	if (available != NULL)
+		*available = used < *total ? *total - used : 0;
 	return (CUDA_SUCCESS);
 }
 

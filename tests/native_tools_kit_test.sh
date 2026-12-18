@@ -641,7 +641,14 @@ PASS gpu 0 (0000:01:00.0) nothing_left: ok'
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
 	[ "$_s2s" = pass ] && ok "the S2 memory row: a probe that passed every step is a pass" || no "the S2 memory row: the pass fixture gave $_s2s"
 	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
-	printf '%s' "$_s2d" | grep -q '2 GPU' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	printf '%s' "$_s2d" | grep -q '^1 GPU(s):' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	s2case 'PASS mem_probe: every memory step passed on every GPU' 'PASS gpu 0 (0000:01:00.0) client_open: ok
+PASS gpu 1 (0000:02:00.0) client_open: ok
+PASS gpu 0 (0000:01:00.0) nothing_left: ok
+PASS gpu 1 (0000:02:00.0) nothing_left: ok'
+	s2summary
+	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
+	printf '%s' "$_s2d" | grep -q '^2 GPU(s):' && ok "the S2 memory row counts distinct GPUs" || no "the S2 memory row counted steps: $_s2d"
 	s2case 'FAIL mem_probe exited 3 (nvrm-info/mem_probe.txt)'
 	s2summary
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)

@@ -86,6 +86,9 @@ CUresult cuda_nvrm_compute_wait_idle(nvrm_context *model);
 void cuda_nvrm_sync_context_close(nvrm_context *model);
 /* The device information of one GPU, or null. */
 const nvrm_device_info *cuda_nvrm_device_info(unsigned index);
+/* Pass NULL for available when querying only the device capacity. */
+CUresult cuda_nvrm_memory_bytes(const nvrm_device_info *info, size_t used,
+    size_t *available, size_t *total);
 /* Destroy a context: its compute queue, then its RM client. */
 CUresult cuda_nvrm_context_destroy(void *context);
 

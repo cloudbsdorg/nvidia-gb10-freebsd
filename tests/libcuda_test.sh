@@ -1197,6 +1197,12 @@ if [ -f "$W/nvrm/libnvrm.so.1" ]; then
 	run_case "the memory API against the native provider" env \
 	    LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
 	    NVRM_BACKEND=fake "$API" memory
+	cc $CFLAGS -pthread -I"$SDK" -o "$W/bin/unified_test" \
+	    "$T/unified_test.c" -L"$O/lib" -lcuda -lthr
+	expect_rc "the shared memory test builds" "$?" 0
+	run_case "shared and dedicated memory on the same host" env \
+	    LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
+	    NVRM_BACKEND=fake NVRM_FAKE_PROFILE=unified,discrete,untabled "$W/bin/unified_test"
 	# The tool reports the devices of the native provider as well.
 	env LD_LIBRARY_PATH="$O/lib:$W/nvrm" CUDA_NATIVE_BACKEND=nvrm \
 	    NVRM_BACKEND=fake "$INFO" >"$W/nvrm-info.txt" 2>&1
