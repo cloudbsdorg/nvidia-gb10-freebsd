@@ -14,7 +14,9 @@ libdir=$root/lib/libcublas
 mkdir "$work/lt" "$work/blas"
 env MAKEOBJDIR="$work/lt" make -C "$libdir/lt" -j4 all
 env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" make -C "$libdir" -j4 all
-cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
-    "$root/tests/libcublas/startup_test.c" "$work/blas/libcublas.so.13" \
-    "$work/lt/libcublasLt.so.13" -o "$work/startup"
-LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=host "$work/startup"
+for fixture in startup pointer_mode; do
+    cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
+        "$root/tests/libcublas/${fixture}_test.c" "$work/blas/libcublas.so.13" \
+        "$work/lt/libcublasLt.so.13" -o "$work/$fixture"
+    LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=host "$work/$fixture"
+done

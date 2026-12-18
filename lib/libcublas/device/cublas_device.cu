@@ -23,32 +23,48 @@
 // every int row count, and the batch (z, 65535) is split by cb_run_count.
 #define CB_GRID_Y_MAX 65535
 
+// Load both device factors when this output cell does work on the stream.
+static __device__ void
+load_device_scales(struct cb_dims *d, const struct cb_device_scales &scales)
+{
+	if (scales.alpha != NULL) {
+		d->alpha = cb_load(scales.alpha, scales.dtype, 0);
+		d->beta = cb_load(scales.beta, scales.dtype, 0);
+	}
+}
+
 // A matrix of the batch is the stride away from the first (the strides sa,
 // sb and sc are in bytes: the launch has multiplied them by the size of the
 // element).
 static __global__ void
 gemm_strided_kernel(struct cb_dims d, const char *A, const char *B, char *C,
-    long long sa, long long sb, long long sc, int first)
+    long long sa, long long sb, long long sc, int first,
+    struct cb_device_scales scales)
 {
 	long long z = (long long)first + blockIdx.z;
 	int i = blockIdx.x * CB_TILE + threadIdx.x;
 	int j = blockIdx.y * CB_TILE + threadIdx.y;
 
-	if (i < d.m && j < d.n)
+	if (i < d.m && j < d.n) {
+		load_device_scales(&d, scales);
 		cb_gemm_cell(&d, A + z * sa, B + z * sb, C + z * sc, i, j);
+	}
 }
 
 // The matrices of the batch are named by arrays of pointers in device memory.
 static __global__ void
 gemm_pointer_kernel(struct cb_dims d, const void *const *A,
-    const void *const *B, void *const *C, int first)
+    const void *const *B, void *const *C, int first,
+    struct cb_device_scales scales)
 {
 	int z = first + blockIdx.z;
 	int i = blockIdx.x * CB_TILE + threadIdx.x;
 	int j = blockIdx.y * CB_TILE + threadIdx.y;
 
-	if (i < d.m && j < d.n)
+	if (i < d.m && j < d.n) {
+		load_device_scales(&d, scales);
 		cb_gemm_cell(&d, A[z], B[z], C[z], i, j);
+	}
 }
 
 static cublasStatus_t
@@ -80,12 +96,12 @@ launch_run(const struct cb_job *job, const struct cb_dims *d, int first,
 
 	if (g->form == CB_FORM_POINTERS)
 		gemm_pointer_kernel<<<grid, block, 0, stream>>>(*d, g->Aarr,
-		    g->Barr, g->Carr, first);
+		    g->Barr, g->Carr, first, job->device_scales);
 	else
 		gemm_strided_kernel<<<grid, block, 0, stream>>>(*d,
 		    (const char *)g->A, (const char *)g->B, (char *)g->C,
 		    g->sa * cb_dtype_size(d->adt), g->sb * cb_dtype_size(d->bdt),
-		    g->sc * cb_dtype_size(d->cdt), first);
+		    g->sc * cb_dtype_size(d->cdt), first, job->device_scales);
 }
 
 extern "C" cublasStatus_t

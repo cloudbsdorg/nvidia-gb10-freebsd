@@ -4,7 +4,7 @@
  *
  * cublas_backend.h - the backend a validated GEMM request is run on.  The
  * library validates every request the same way; a backend only runs a
- * request that is valid, with the types and scale factors already read.
+ * request that is valid, with types and scalar locations resolved.
  */
 #ifndef CUBLAS_BACKEND_H_
 #define CUBLAS_BACKEND_H_
@@ -12,13 +12,21 @@
 #include "cb_gemm.h"
 #include "gemm_math.h"
 
-/* A validated request: the types of the matrices, the scale factors as
- * floats (a half alpha has been widened) and the stream of the handle. */
+/* Device scalar addresses are consumed by the kernel on the handle stream.
+ * Host scalar mode leaves these addresses null. */
+struct cb_device_scales {
+	const void *alpha, *beta;
+	enum cb_dtype dtype;
+};
+
+/* A validated request includes matrix types, host scalar values or device
+ * scalar addresses, and the handle stream. */
 struct cb_job {
 	const struct cb_gemm *g;
 	int empty;			/* nothing to run: an empty product */
 	int adt, bdt, cdt;
 	float alpha, beta;
+	struct cb_device_scales device_scales;
 	cudaStream_t stream;
 };
 

@@ -29,6 +29,7 @@ struct cublasContext {
 	uint32_t magic;
 	cudaStream_t stream;
 	cublasMath_t math;
+	cublasPointerMode_t pointer_mode;
 	void *workspace;
 	size_t workspace_size;
 	const struct cb_backend *backend;

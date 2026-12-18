@@ -73,6 +73,11 @@ typedef enum cublasSideMode_t {
 	CUBLAS_SIDE_RIGHT = 1
 } cublasSideMode_t;
 
+typedef enum cublasPointerMode_t {
+	CUBLAS_POINTER_MODE_HOST = 0,
+	CUBLAS_POINTER_MODE_DEVICE = 1
+} cublasPointerMode_t;
+
 typedef enum cublasMath_t {
 	CUBLAS_DEFAULT_MATH = 0,
 	CUBLAS_TENSOR_OP_MATH = 1,
@@ -110,6 +115,8 @@ typedef struct cublasContext *cublasHandle_t;
 /* The names the headers of the reference map the unversioned names to. */
 #define cublasCreate cublasCreate_v2
 #define cublasDestroy cublasDestroy_v2
+#define cublasGetPointerMode cublasGetPointerMode_v2
+#define cublasSetPointerMode cublasSetPointerMode_v2
 #define cublasGetStream cublasGetStream_v2
 #define cublasSetStream cublasSetStream_v2
 #define cublasSetWorkspace cublasSetWorkspace_v2
@@ -124,6 +131,10 @@ cublasStatus_t cublasGetProperty(libraryPropertyType type, int *value);
 cublasStatus_t cublasGetStream_v2(cublasHandle_t handle, cudaStream_t *stream);
 cublasStatus_t cublasSetStream_v2(cublasHandle_t handle,
     cudaStream_t stream);
+cublasStatus_t cublasGetPointerMode_v2(cublasHandle_t handle,
+    cublasPointerMode_t *mode);
+cublasStatus_t cublasSetPointerMode_v2(cublasHandle_t handle,
+    cublasPointerMode_t mode);
 cublasStatus_t cublasGetMathMode(cublasHandle_t handle, cublasMath_t *mode);
 cublasStatus_t cublasSetMathMode(cublasHandle_t handle, cublasMath_t mode);
 cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,

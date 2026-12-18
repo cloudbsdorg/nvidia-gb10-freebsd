@@ -41,6 +41,7 @@ cublasCreate_v2(cublasHandle_t *handle)
 		return (CUBLAS_STATUS_ALLOC_FAILED);
 	h->magic = CB_HANDLE_MAGIC;
 	h->math = CUBLAS_DEFAULT_MATH;
+	h->pointer_mode = CUBLAS_POINTER_MODE_HOST;
 	h->backend = backend;
 	*handle = h;
 	return (CUBLAS_STATUS_SUCCESS);
@@ -116,6 +117,28 @@ cublasSetStream_v2(cublasHandle_t handle, cudaStream_t stream)
 	if (!cb_handle_valid(handle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
 	handle->stream = stream;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasGetPointerMode_v2(cublasHandle_t handle, cublasPointerMode_t *mode)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (mode == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*mode = handle->pointer_mode;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasSetPointerMode_v2(cublasHandle_t handle, cublasPointerMode_t mode)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (mode != CUBLAS_POINTER_MODE_HOST && mode != CUBLAS_POINTER_MODE_DEVICE)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	handle->pointer_mode = mode;
 	return (CUBLAS_STATUS_SUCCESS);
 }
 

@@ -13,6 +13,8 @@ libcublas.so.13 {
 		cublasGetProperty;
 		cublasGetStream_v2;
 		cublasSetStream_v2;
+		cublasGetPointerMode_v2;
+		cublasSetPointerMode_v2;
 		cublasGetMathMode;
 		cublasSetMathMode;
 		cublasSetWorkspace_v2;

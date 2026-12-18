@@ -40,6 +40,9 @@ host_gemm(const struct cb_job *job)
 	struct cb_dims d = cb_job_dims(job);
 	int b;
 
+	/* The host oracle cannot dereference a device address. */
+	if (job->device_scales.alpha != NULL)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	for (b = 0; b < g->batch; b++)
 		run_member(&d, member(g, g->A, g->Aarr, g->sa, b, job->adt),
 		    member(g, g->B, g->Barr, g->sb, b, job->bdt),

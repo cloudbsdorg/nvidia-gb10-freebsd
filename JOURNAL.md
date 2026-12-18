@@ -2032,3 +2032,7 @@ scratch in tmp/.
 - The guarded red export test found all four startup queries missing. The new host test links the SDK declarations against the native libraries and checks version properties, stream and math mode round-trips, and invalid inputs.
 - The version queries work before handle creation. The stream and math getters return the existing per-handle state.
 - The first review flagged duplicate public headers. Both libraries and the checker now build against the SDK headers, which also supply the installed cuBLAS headers.
+
+## 2026-12-18 #2433 native cuBLAS pointer mode
+- Added per-handle host and device pointer modes after the startup regression failed for the missing API. The device GEMM kernels read their scalar addresses on the handle stream. The host conformance backend rejects device scalars.
+- The device regression queues scalar updates on the handle stream, checks launch acceptance and rejected null scalars on the fake provider, and can verify arithmetic on a real device.

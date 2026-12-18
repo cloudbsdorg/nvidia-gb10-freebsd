@@ -112,19 +112,22 @@ check_types(const struct cb_gemm *g, struct cb_job *job, int *cls)
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
-/* The scale factors, widened to float: a 16F compute type gives them as
- * halves. */
+/* Widen host factors now. Keep device addresses for a stream-ordered load. */
 static cublasStatus_t
 read_scales(const struct cb_gemm *g, struct cb_job *job, int cls)
 {
+	const enum cb_dtype dtype = cls == COMPUTE_16 ? CB_F16 : CB_F32;
+
 	if (g->alpha == NULL || g->beta == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (cls == COMPUTE_16) {
-		job->alpha = cb_half_to_float(*(const uint16_t *)g->alpha);
-		job->beta = cb_half_to_float(*(const uint16_t *)g->beta);
+	job->device_scales = (struct cb_device_scales){ .dtype = dtype };
+	if (g->h->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
+		job->device_scales.alpha = g->alpha;
+		job->device_scales.beta = g->beta;
+		job->alpha = job->beta = 0.0f;
 	} else {
-		job->alpha = *(const float *)g->alpha;
-		job->beta = *(const float *)g->beta;
+		job->alpha = cb_load(g->alpha, dtype, 0);
+		job->beta = cb_load(g->beta, dtype, 0);
 	}
 	return (CUBLAS_STATUS_SUCCESS);
 }

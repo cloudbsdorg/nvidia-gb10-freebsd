@@ -448,6 +448,23 @@ FXEOF
 			grep -q 'got ' "$output" && ! grep -q 'NOT_SUPPORTED' "$output"
 			expect_rc "$entry launch was accepted and returned a wrong result" "$?" 0
 		done
+
+		cc $CFLAGS "$T/pointer_device_test.c" "$DEVLIB" "$LIBLT" \
+		    "$W/sdk/lib64/libcudart.so.13" -o "$W/bin/pointer_device_test" \
+		    >"$W/build-pointer-device.log" 2>&1
+		rc=$?
+		expect_rc "the device pointer mode regression links" "$rc" 0
+		if [ "$rc" -eq 0 ]; then
+			LD_LIBRARY_PATH=$O/dev:$O/lt:$W/sdk/lib64 CUDA_NATIVE_BACKEND=fake \
+			    CUDA_NATIVE_STUB_TRACE=$W/pointer-device.trace \
+			    "$W/bin/pointer_device_test" fake >"$W/pointer-device.log" 2>&1
+			expect_rc "device pointer mode submits work using device scalar addresses" "$?" 0
+			awk '/"event":"launch"/ { count++; if (/"status":0/) successful++ }
+			    END { exit !(count == 1 && successful == 1) }' "$W/pointer-device.trace"
+			expect_rc "valid device scalars launch once and invalid scalars never launch" "$?" 0
+		else
+			sed -n '1,25p' "$W/build-pointer-device.log"
+		fi
 	fi
 else
 	printf 'skip the device backend: no clang in %s/bin\n' "$LLVM"
