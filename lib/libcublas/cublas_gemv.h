@@ -17,6 +17,23 @@ enum cb_gemv_dtype {
 	CB_GEMV_C32
 };
 
+enum cb_gemv_form {
+	CB_GEMV_SINGLE,
+	CB_GEMV_POINTERS,
+	CB_GEMV_STRIDED
+};
+
+struct cb_gemv_batch {
+	const float *const *a_array;
+	const float *const *x_array;
+	float *const *y_array;
+	int64_t stride_a;
+	int64_t stride_x;
+	int64_t stride_y;
+	int count;
+	enum cb_gemv_form form;
+};
+
 union cb_gemv_scalar {
 	float f32;
 	double f64;
@@ -33,6 +50,8 @@ struct cb_gemv_job {
 	const void *device_beta;
 	union cb_gemv_scalar alpha;
 	union cb_gemv_scalar beta;
+	/* Strided displacements in a validated job are in bytes. */
+	struct cb_gemv_batch batch;
 	cudaStream_t stream;
 	int64_t x_start;
 	int64_t y_start;

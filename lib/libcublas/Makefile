@@ -13,6 +13,7 @@ SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
 		cublas_grouped.c cublas_api_gen.c
 SRCS+=		cublas_gemv.c
+SRCS+=		cublas_vector_transfer.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -54,7 +55,8 @@ cublas_device.pico: ${CUDA_DEPS}
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
 GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \
-		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
+		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h \
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h ${.CURDIR}/gemm_math.h
 cublas_gemv_device.o: ${GEMV_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${GEMV_DEVICE} -o ${.TARGET}

@@ -259,6 +259,31 @@ check_batch_values(const struct batch_data *data)
 }
 
 static void
+check_null_batch_members(batch_fn run, cublasHandle_t handle)
+{
+	struct batch_data data;
+	const size_t last = BATCH_COUNT - 1;
+
+	start_batch(&data);
+#define POINTER_BATCH() run(handle, CUBLAS_OP_N, ROWS, COLS, &one, \
+    data.a_members, LD, data.x_members, 1, &zero, data.y_members, 1, BATCH_COUNT)
+	data.a_members[last] = NULL;
+	status("null matrix member", POINTER_BATCH(), CUBLAS_STATUS_INVALID_VALUE);
+	check_batch_unwritten(&data);
+
+	start_batch(&data);
+	data.x_members[last] = NULL;
+	status("null input member", POINTER_BATCH(), CUBLAS_STATUS_INVALID_VALUE);
+	check_batch_unwritten(&data);
+
+	start_batch(&data);
+	data.y_members[last] = NULL;
+	status("null output member", POINTER_BATCH(), CUBLAS_STATUS_INVALID_VALUE);
+	check_batch_unwritten(&data);
+#undef POINTER_BATCH
+}
+
+static void
 run_batch(batch_fn run, cublasHandle_t h)
 {
 	struct batch_data data;
@@ -281,6 +306,7 @@ run_batch(batch_fn run, cublasHandle_t h)
 	status("pointer-array batch", CALL(h, CUBLAS_OP_N, ROWS, COLS, LD, 1, 1),
 	    CUBLAS_STATUS_SUCCESS);
 	check_batch_values(&data);
+	check_null_batch_members(run, h);
 #undef CALL
 #undef BATCH
 }

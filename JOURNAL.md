@@ -2077,3 +2077,8 @@ scratch in tmp/.
 - Missing-export reds identified Sgemv, Dgemv and Cgemv. The native kernels share transpose and signed-increment handling with the host implementation and read device scalars on the handle stream.
 - The host regression checks results and invalid arguments. The fake provider checks accepted launches and preserves earlier runtime errors.
 - A guarded regression reproduced the host path accepting device-mode scalars. The host backend now refuses them before reading scalar addresses or changing output.
+
+## 2026-12-18 #2433 Add native batched GEMV and vector transfers
+
+- Add pointer-array and signed-stride FP32 GEMV batching. Implement SetVector and GetVector through the native CUDA copy paths with contiguous and strided addressing. The host backend validates all pointer-table members before modifying any output.
+- Guarded missing-export reds, batched GEMV host arithmetic and four accepted fake launches, and fake device vector transfer checks for contiguous and strided copies and invalid arguments, and null batch member red and green checks.

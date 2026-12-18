@@ -226,6 +226,20 @@ cublasStatus_t cublasCgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
     int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
     const cuComplex *x, int incx, const cuComplex *beta, cuComplex *y, int incy);
 
+cublasStatus_t cublasSgemvBatched(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const float *alpha, const float *const Aarray[], int lda,
+    const float *const xarray[], int incx, const float *beta,
+    float *const yarray[], int incy, int batchCount);
+cublasStatus_t cublasSgemvStridedBatched(cublasHandle_t handle,
+    cublasOperation_t trans, int m, int n, const float *alpha, const float *A,
+    int lda, long long strideA, const float *x, int incx, long long stridex,
+    const float *beta, float *y, int incy, long long stridey, int batchCount);
+
+cublasStatus_t cublasSetVector(int n, int elemSize, const void *x, int incx,
+    void *y, int incy);
+cublasStatus_t cublasGetVector(int n, int elemSize, const void *x, int incx,
+    void *y, int incy);
+
 #ifdef __cplusplus
 }
 #endif

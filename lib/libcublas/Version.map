@@ -40,6 +40,10 @@ libcublas.so.13 {
 		cublasSgemv_v2;
 		cublasDgemv_v2;
 		cublasCgemv_v2;
+		cublasSgemvBatched;
+		cublasSgemvStridedBatched;
+		cublasSetVector;
+		cublasGetVector;
 	local:
 		*;
 };

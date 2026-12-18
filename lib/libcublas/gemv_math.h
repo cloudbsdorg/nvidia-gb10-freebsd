@@ -98,6 +98,21 @@ gemv_cell_c32(const struct cb_gemv_job *job, int row)
 	y[y_index] = sum;
 }
 
+/* Select the member from its device table or its signed byte displacement. */
+static CB_GEMV_HD inline void
+cb_gemv_batch_member(struct cb_gemv_job *job, int member)
+{
+	if (job->batch.form == CB_GEMV_POINTERS) {
+		job->a = job->batch.a_array[member];
+		job->x = job->batch.x_array[member];
+		job->y = job->batch.y_array[member];
+	} else if (job->batch.form == CB_GEMV_STRIDED) {
+		job->a = (const char *)job->a + member * job->batch.stride_a;
+		job->x = (const char *)job->x + member * job->batch.stride_x;
+		job->y = (char *)job->y + member * job->batch.stride_y;
+	}
+}
+
 static CB_GEMV_HD inline void
 cb_gemv_cell(const struct cb_gemv_job *job, int row)
 {
