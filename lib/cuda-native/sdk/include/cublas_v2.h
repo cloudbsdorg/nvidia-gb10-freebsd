@@ -4,7 +4,7 @@
  *
  * <cublas_v2.h> - cuda-native libcublas (Track #2432).  The subset of the
  * cuBLAS API that ggml's CUDA backend calls, written from the public cuBLAS
- * reference: the handle and stream calls, the single precision GEMM forms
+ * reference: the handle and stream calls, the typed GEMM forms
  * and the extended GEMM forms with their strided and pointer-array batched
  * variants.  The numeric values are the ones the reference documents, so a
  * program built against this header links the same names.  An entry point
@@ -112,6 +112,11 @@ typedef enum cublasGemmAlgo_t {
 struct cublasContext;
 typedef struct cublasContext *cublasHandle_t;
 
+/* cuda_fp16.h defines the type for C++ clients that use numeric conversions.
+ * These declarations also work in C, where the half values are opaque.
+ */
+typedef struct __half __half;
+
 /* The names the headers of the reference map the unversioned names to. */
 #define cublasCreate cublasCreate_v2
 #define cublasDestroy cublasDestroy_v2
@@ -158,6 +163,20 @@ cublasStatus_t cublasSgemmStridedBatched(cublasHandle_t handle,
     const float *alpha, const float *A, int lda, long long strideA,
     const float *B, int ldb, long long strideB, const float *beta, float *C,
     int ldc, long long strideC, int batchCount);
+cublasStatus_t cublasHgemm(cublasHandle_t handle, cublasOperation_t transa,
+    cublasOperation_t transb, int m, int n, int k, const __half *alpha,
+    const __half *A, int lda, const __half *B, int ldb, const __half *beta,
+    __half *C, int ldc);
+cublasStatus_t cublasHgemmBatched(cublasHandle_t handle,
+    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
+    const __half *alpha, const __half *const Aarray[], int lda,
+    const __half *const Barray[], int ldb, const __half *beta,
+    __half *const Carray[], int ldc, int batchCount);
+cublasStatus_t cublasHgemmStridedBatched(cublasHandle_t handle,
+    cublasOperation_t transa, cublasOperation_t transb, int m, int n, int k,
+    const __half *alpha, const __half *A, int lda, long long strideA,
+    const __half *B, int ldb, long long strideB, const __half *beta,
+    __half *C, int ldc, long long strideC, int batchCount);
 cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, const void *alpha,
     const void *A, cudaDataType Atype, int lda, const void *B,

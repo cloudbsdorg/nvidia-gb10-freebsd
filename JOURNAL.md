@@ -2055,3 +2055,8 @@ scratch in tmp/.
 
 - The guarded red showed that the FAST GEMM Ex modes accepted reduced storage. Separate these modes' FP32 storage validation from ordinary FP32 accumulation, retaining native FP32 arithmetic for the supported tuples.
 - The regression exercises single, strided, and pointer-array GEMM Ex and checks valid arithmetic and rejected FP16 and BF16 storage in each mode.
+
+## 2026-12-18 #2433 native half-precision GEMM entry points
+
+- Missing-export reds identified the single, pointer-array, and strided-batch half GEMM entry points. Their generated wrappers now use the shared native GEMM validation and CUDA-core arithmetic with binary16 scalars, inputs and output.
+- The regressions check distinct batch operands, invalid parameters and padding. Device scalar reads and batch submission are observed through the fake provider.

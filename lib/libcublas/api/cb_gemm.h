@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * cb_gemm.h - the one request every GEMM entry point of the subset makes:
- * the six exported forms fill it (the wrappers genapi.awk writes) and a
+ * the wrappers genapi.awk writes fill it and a
  * single function, cb_gemm_run, answers it.  The arguments keep the types
  * of the reference: enums and sizes are ints, pointers are untyped.
  */

@@ -93,18 +93,14 @@ algo_valid(int algo)
 	    algo <= CUBLAS_GEMM_ALGO15_TENSOR_OP));
 }
 
-/* The types of the job; the plain forms are single precision. */
+/* The generated typed forms supply their fixed storage and compute types. */
 static cublasStatus_t
 check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
-	*cls = COMPUTE_32;
-	job->adt = job->bdt = job->cdt = CB_F32;
-	if (!g->ex)
-		return (CUBLAS_STATUS_SUCCESS);
 	*cls = compute_class_of(g->compute);
 	if (*cls == COMPUTE_NONE)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
-	if (!algo_valid(g->algo))
+	if (g->ex && !algo_valid(g->algo))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	job->adt = dtype_of(g->at);
 	job->bdt = dtype_of(g->bt);
