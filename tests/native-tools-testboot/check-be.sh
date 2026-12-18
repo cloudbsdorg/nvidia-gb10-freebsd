@@ -415,6 +415,24 @@ else
 fi
 [ ! -f "$RCS" ] || boot_safety_check
 
+# A conflicting loader fragment could bypass the supervisor altogether.
+if ! grep -qx 'init_rc="/etc/rc.native-test"' "$MNT/boot/loader.conf" ||
+    [ "$(awk '/^[[:space:]]*init_rc[[:space:]]*=/ {print}' $_lfl)" != 'init_rc="/etc/rc.native-test"' ]; then
+	bad "init_rc must name /etc/rc.native-test exactly once"
+fi
+if linked etc/rc.native-test || [ ! -x "$MNT/etc/rc.native-test" ] ||
+    ! cmp -s "$KITDIR/rc.native-test" "$MNT/etc/rc.native-test"; then
+	bad "init_rc supervisor missing or changed"
+fi
+if linked sbin/init || [ ! -x "$MNT/sbin/init" ] || ! grep -aqw init_rc "$MNT/sbin/init" ||
+    linked sbin/reboot || [ ! -x "$MNT/sbin/reboot" ]; then
+	bad "init_rc needs a supporting /sbin/init and executable /sbin/reboot"
+fi
+for _script in "$RCC" "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot" "$RCS" \
+    "$MNT/etc/rc.native-test" "$MNT"/etc/rc.d/nvidia_native_*; do
+	/bin/sh -n "$_script" || bad "invalid startup shell syntax in $_script"
+done
+
 # the one-shot, the other kits, the copy-out directory
 _rcd=$MNT/etc/rc.conf.d/nvidia_native_tools_testboot
 grep -q '^nvidia_native_tools_testboot_enable="YES"$' "$_rcd" 2> /dev/null && ok "the one-shot is enabled" || bad "the one-shot is not enabled"

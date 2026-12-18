@@ -1900,3 +1900,11 @@ Without linux_common the devfs shm directory was missing. The mandatory
 tmpfs mount killed rc before LOGIN. Comment out the five compatibility
 mounts in the clone and reject their return. The dry run reached LOGIN
 and both clone regression tests passed. No activation or reboot.
+
+## 2026-12-18 Supervise native test rc from init (Track #2576)
+
+The one-shot clone selects /etc/rc.native-test through init_rc. The
+supervisor runs /etc/rc in a child so a nonzero exit or fatal signal
+at any point requests a quick reboot to the permanent selection.
+Check the loader setting, installed script, init and reboot support
+and shell syntax before activation. Hangs still need the watchdog.

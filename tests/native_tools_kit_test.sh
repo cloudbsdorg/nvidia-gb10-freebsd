@@ -1107,6 +1107,9 @@ else
 		printf 'hostname="t"\nlinux_enable="YES"\nkld_list="filemon amdgpu /boot/kernel/linux64.ko"\nother_testboot_enable="YES"\ndrm_ready_enable="YES"\ndrm_ready_modules="amdgpu"\ndrm_named_enable="YES"\ncloudbsd_hwprobe_enable="YES"\n' > "$1/etc/rc.conf"
 		printf 'zfs_load="YES"\n' > "$1/boot/loader.conf"
 		printf '#!/bin/sh\nexit 0\n' > "$1/sbin/shutdown"; chmod 0755 "$1/sbin/shutdown"
+		printf '#!/bin/sh\n# init_rc\n' > "$1/sbin/init"
+		cp "$1/sbin/shutdown" "$1/sbin/reboot"
+		chmod 0755 "$1/sbin/init"
 		mkdir -p "$1/usr/local/bin"; printf '#!/bin/sh\n' > "$1/usr/local/bin/python3"; chmod 0755 "$1/usr/local/bin/python3"
 		# the users of the clone: the owner of the run directory must be one of them (the one-shot gives the run to
 		# it with chown(8)), and the one the tests name
@@ -1275,6 +1278,39 @@ MOUNTS
 	grep -q '^FAIL unsafe compatibility mount' "$T/mount.out" &&
 	    ok "check-be refuses restored compatibility mounts" || no "check-be missed compatibility mount"
 	mv "$T/fstab.clean" "$R/etc/fstab"
+	# Replace both absolute commands before running the supervisor as a user.
+	_wrapper=$R/etc/rc.native-test
+	if [ -x "$_wrapper" ] && grep -qx 'init_rc="/etc/rc.native-test"' "$R/boot/loader.conf"; then
+		sed -e 's|/etc/rc |"$T/rc.stub" |' -e 's|/sbin/reboot|"$T/reboot.stub"|g' \
+		    -e 's/\$PPID/1/g' "$_wrapper" > "$T/supervisor"
+		printf '#!/bin/sh\necho "$*" >> "$T/reboots"\n' > "$T/reboot.stub"
+		chmod +x "$T/reboot.stub"
+		for _action in 'exit 0' 'exit 1' 'kill -TERM $$'; do
+			printf '%s\n' '[ "$1" = autoboot ] || exit 1' "$_action" > "$T/rc.stub"
+			: > "$T/reboots"
+			T="$T" sh "$T/supervisor" autoboot
+			case $_action in
+			'exit 0') [ ! -s "$T/reboots" ] ;;
+			*) [ "$(cat "$T/reboots")" = -q ] ;;
+			esac && ok "rc supervisor handles $_action" || no "rc supervisor mishandled $_action"
+		done
+	else
+		no "missing init_rc supervisor"
+	fi
+	echo 'init_rc="/etc/rc"' >> "$R/boot/loader.conf"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/init.out" 2>&1
+	grep -q '^FAIL init_rc' "$T/init.out" && ok "check-be refuses init_rc override" || no "check-be missed init_rc override"
+	sed -i '' '$d' "$R/boot/loader.conf"
+	cp "$R/etc/rc.conf" "$T/valid.rc.conf"
+	echo 'if' >> "$R/etc/rc.conf"
+	chmod u-x "$R/sbin/reboot"
+	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/rc-bad.out" 2>&1
+	grep -q '^FAIL invalid startup shell syntax' "$T/rc-bad.out" &&
+	    ok "check-be refuses malformed rc.conf" || no "check-be missed malformed rc.conf"
+	grep -q '^FAIL init_rc needs' "$T/rc-bad.out" &&
+	    ok "check-be requires reboot" || no "check-be missed disabled reboot"
+	chmod u+x "$R/sbin/reboot"
+	mv "$T/valid.rc.conf" "$R/etc/rc.conf"
 	# G6: the clone's marker names the one-shot BE, is read-only, and is checked by check-be.sh.
 	_marker=$R/usr/local/etc/nvidia_native_tools_testboot.marker
 	[ "$(cat "$_marker" 2> /dev/null)" = nvidia-native-tools-test-20990102-1 ] && [ "$(stat -f %Lp "$_marker" 2> /dev/null)" = 444 ] \

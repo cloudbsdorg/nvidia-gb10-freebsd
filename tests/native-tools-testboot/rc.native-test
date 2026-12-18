@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# init_rc in the one-shot clone only. Keep rc.subr's RC_PID in the child
+# so stop_boot can terminate rc without taking its supervisor with it.
+[ "$PPID" = 1 ] && [ "$1" = autoboot ] || exit 1
+unset RC_PID
+trap ':' INT QUIT TERM
+/bin/sh /etc/rc "$@"
+status=$?
+[ "$status" != 0 ] || exit 0
+echo "Native test boot: /etc/rc failed (status $status), rebooting" >&2
+# The one-shot selection is spent. Do not depend on rc.shutdown or /var.
+exec /sbin/reboot -q

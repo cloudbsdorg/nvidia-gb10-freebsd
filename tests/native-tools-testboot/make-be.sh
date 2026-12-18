@@ -656,6 +656,10 @@ run sysrc -f "$RCC" watchdogd_enable=NO dumpdev="$_dump"
 printf '\n# Native test boot recovery\n' >> "$MNT/etc/sysctl.conf"
 printf '%s\n' $PANIC_SETTINGS >> "$MNT/etc/sysctl.conf"
 printf '\n# Native test boot recovery\ndevmatch_blocklist="%s"\n' "$_kblk" >> "$MNT/boot/loader.conf"
+# init(8) runs this supervisor even if rc fails before its first service.
+[ ! -L "$MNT/etc/rc.native-test" ] || { echo "unsafe clone rc supervisor link" >&2; exit 1; }
+run install $ROOTOWN -m 0555 "$A/rc.native-test" "$MNT/etc/rc.native-test"
+printf 'init_rc="/etc/rc.native-test"\n' >> "$MNT/boot/loader.conf"
 boot_loader_settings "$_dump" >> "$MNT/boot/loader.conf"
 # a GB10 stage: gb10smmu.ko refuses to attach without its mode (gb10smmu(4): identity is the mode the GB10 needs)
 if [ -f "$STAGE/gb10smmu.ko" ]; then
