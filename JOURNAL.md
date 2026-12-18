@@ -2129,3 +2129,11 @@ operand width check. Widen the first source exactly, sharing subnormal
 normalization with E4M3. The second source stays binary32. The CPU oracle
 and sm_120 compilation passed for both input formats and operations.
 PTX ISA 9.7.5 specifies sm_100 as the minimum. Device comparison is pending.
+
+## 2026-12-18 #2433 Mixed-precision fused multiply-add
+
+The native compiler rejected both mixed forms without explicit rounding.
+Widen both factors in separate scopes and issue one fma.rn.f32 as specified
+by PTX ISA 9.7.5.3. A bfloat product halfway to the smallest binary32
+subnormal distinguishes fusion from early rounding. CPU cases and sm_120
+compilation passed. GB206 and GB10 execution remains pending.

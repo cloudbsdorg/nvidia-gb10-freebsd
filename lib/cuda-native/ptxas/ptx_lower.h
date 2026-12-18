@@ -13,6 +13,8 @@ const char *ptx_expand(FILE *, const char *, const char *);
 bool ptx_lane(FILE *, const char *, const char *);
 void ptx_transpose(FILE *, const char *, const char *);
 void ptx_store_fragment(FILE *, unsigned, bool, const char *, const char *);
+bool ptx_mixed_fma(FILE *, const char *, size_t, const char *, const char *,
+    const char *, const char *);
 void ptx_mixed(FILE *, bool, bool, const char *, const char *, const char *);
 void ptx_fp8(FILE *, bool, bool, const char *, const char *, const char *);
 void ptx_pack(FILE *, bool, const char *, const char *, const char *);

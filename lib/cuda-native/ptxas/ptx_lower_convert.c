@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdint.h>
+#include <string.h>
 
 #include "ptx_lower.h"
 
@@ -210,16 +211,14 @@ ptx_fp8(FILE *out, bool e4, bool pack, const char *dst, const char *a,
 	}
 }
 
-/* PTX ISA 9.7.5 widens only the first operand. Binary16 infinities
- * and NaNs need the all-ones binary32 exponent instead of rebiasing. */
-void
-ptx_mixed(FILE *out, bool subtract, bool bfloat, const char *dst,
-    const char *a, const char *c)
+/* Binary16 infinities and NaNs need the all-ones binary32 exponent. */
+static void
+widen(FILE *out, bool bfloat, const char *a)
 {
 	enum { HALF_NORMAL = 1U << HALF_FRACTION,
 	    BIAS = BIAS_DELTA << FRACTION };
 
-	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
+	fprintf(out, ".reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
 	    ".reg .b32 %%__cn_t; .reg .b32 %%__cn_s; .reg .b32 %%__cn_m;"
 	    "cvt.u32.u16 %%__cn_y,%s;shl.b32 %%__cn_x,%%__cn_y,%u;",
 	    a, HALF_BITS);
@@ -236,6 +235,34 @@ ptx_mixed(FILE *out, bool subtract, bool bfloat, const char *dst,
 		    "or.b32 %%__cn_x,%%__cn_x,%%__cn_s;",
 		    HALF_INFINITY - 1, WORD_SIGN, SINGLE_INFINITY);
 	}
+}
+
+void
+ptx_mixed(FILE *out, bool subtract, bool bfloat, const char *dst,
+    const char *a, const char *c)
+{
+	fputs("{ ", out);
+	widen(out, bfloat, a);
 	fprintf(out, "%s.rn.f32 %s,%%__cn_x,%s; }",
 	    subtract ? "sub" : "add", dst, c);
+}
+
+/* PTX ISA 9.7.5.3 converts both factors exactly before one fused operation.
+ * Save the first factor outside the two scratch scopes. */
+bool
+ptx_mixed_fma(FILE *out, const char *op, size_t n, const char *dst,
+    const char *a, const char *b, const char *c)
+{
+#define MATCH(name) (n == sizeof(name) - 1 && !memcmp(op, name, n))
+	bool bfloat = MATCH("fma.f32.bf16") || MATCH("fma.rn.f32.bf16");
+
+	if (!bfloat && !MATCH("fma.f32.f16") && !MATCH("fma.rn.f32.f16"))
+		return (false);
+#undef MATCH
+	fputs("{ .reg .b32 %__cn_r; { ", out);
+	widen(out, bfloat, a);
+	fputs("mov.b32 %__cn_r,%__cn_x; } { ", out);
+	widen(out, bfloat, b);
+	fprintf(out, "fma.rn.f32 %s,%%__cn_r,%%__cn_x,%s; } }", dst, c);
+	return (true);
 }

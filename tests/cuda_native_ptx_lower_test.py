@@ -54,6 +54,15 @@ def evaluate(body, warp=None, stores=None, **inputs):
         if not fields or fields[0] == '.reg':
             continue
         op, dest, *args = fields
+        if op == 'fma.rn.f32':
+            import struct
+            a, b, c = args
+            x, y = struct.unpack('<ff', struct.pack('<II', regs[a], regs[b]))
+            fused = ctypes.CDLL(None).fmaf
+            fused.argtypes = [ctypes.c_float] * len(args)
+            fused.restype = ctypes.c_float
+            regs[dest] = fused(x, y, regs[c])
+            continue
         if op in ('add.rn.f32', 'sub.rn.f32'):
             import struct
             x, = struct.unpack('<f', struct.pack('<I', regs[args[0]]))
@@ -394,6 +403,39 @@ st.global.b32 [%rd],%d; ret; }}"""
             with self.subTest(kind=kind):
                 self.compile_body(f'cvt.rn.satfinite.{kind}x2.f32 %h,%a,%b;'
                                   f'cvt.rn.f16x2.{kind}x2 %d,%h;')
+
+    def test_mixed_fma(self):
+        import math
+        # The bfloat product is half a binary32 subnormal unit. Rounding
+        # before adding the accumulator would lose it and leave one unit.
+        unit = float.fromhex('0x1p-149')
+        bf_tiny = 0x1a00  # 2^-75
+        half_inf, bf_inf = 0x7c00, 0x7f80
+        for kind, a, b, c, want in [
+                ('f16', 0x3e00, 0xc000, 1.0, -2.0),
+                ('f16', 1, 1, 0.0, 2.0**-48),
+                ('f16', half_inf, 0, 1.0, math.nan),
+                ('bf16', bf_tiny, bf_tiny, unit, unit + unit),
+                ('bf16', bf_inf, 0xbf80, 1.0, -math.inf),
+                ('bf16', 0x8000, 0x3f80, -0.0, -0.0)]:
+            for rounding in ('', '.rn'):
+                body = f'fma{rounding}.f32.{kind} %d,%h,%k,%d;'
+                with self.subTest(body=body, a=a, b=b):
+                    self.assertEqual(lower(body).count('fma.rn.f32 '), 1)
+                    got = evaluate(body, h=a, k=b, d=c)
+                    self.assertEqual(got.hex(), want.hex())
+        for body in ['fma.f32.f16 %d,%h,%k;', 'fma.f32.bf16 %d,%h,0,%c;',
+                     'fma.f32.f16 %d,%h,%k,%__cn_r;', 'fma.f32.f16 %d,%h,%k,%c,%a;',
+                     'fma.rz.f32.f16 %d,%h,%k,%c;', '@%p fma.f32.bf16 %d,%h,%k,%c;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_mixed_fma(self):
+        for kind in ('f16', 'bf16'):
+            with self.subTest(kind=kind):
+                self.compile_body('.reg .b16 %k; ld.global.b16 %h,[%rd];'
+                                  'ld.global.b16 %k,[%rd+2];'
+                                  f'fma.f32.{kind} %d,%h,%k,%d;')
 
     def test_mixed(self):
         import struct

@@ -70,6 +70,8 @@ The reverse cvt.rn.f16x2 forms expand both bytes to packed half precision.
 The add.f32.f16, add.f32.bf16, sub.f32.f16 and sub.f32.bf16 register
 forms widen the first source exactly before binary32 arithmetic with
 rounding to nearest even.
+The fma.f32.f16 and fma.f32.bf16 register forms widen both factors
+before a fused binary32 multiply-add with default or explicit .rn rounding.
 The cvt.rna.tf32.f32 register form rounds ties away from zero.
 The movmatrix.sync.aligned.m8n8.trans.b16 register form transposes
 a full warp of packed elements using two indexed shuffles.

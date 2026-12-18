@@ -218,6 +218,8 @@ ternary(FILE *out, const char *p, const char *end)
 		p = operand(p, end, count, ';');
 	if (!p || temporary(dst) || temporary(lo) || temporary(hi) || temporary(count))
 		return (NULL);
+	if (*op == 'f')
+		return (ptx_mixed_fma(out, op, n, dst, lo, hi, count) ? p : NULL);
 	if (*op == 'p')
 		return (ptx_permute(out, op, n, dst, lo, hi, count) ? p : NULL);
 #define MATCH(name) (n == sizeof(name) - 1 && !memcmp(op, name, n))
@@ -490,7 +492,8 @@ ptx_expand(FILE *out, const char *p, const char *end)
 		return (vector_memory(out, p, end));
 	if ((size_t)(end - p) >= sizeof("shf.") - 1 &&
 	    (!memcmp(p, "shf.", sizeof("shf.") - 1) ||
-	    !memcmp(p, "prmt", sizeof("prmt") - 1)))
+	    !memcmp(p, "prmt", sizeof("prmt") - 1) ||
+	    !memcmp(p, "fma.", sizeof("fma.") - 1)))
 		return (ternary(out, p, end));
 	return (scalar(out, p, end));
 }
