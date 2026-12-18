@@ -2117,3 +2117,8 @@ scratch in tmp/.
 
 - Add FP64 and complex FP32 triangular solves through native pointer tables. Preserve argument validation and split batches to respect launch limits.
 - Guarded missing-export reds, host batched arithmetic and invalid inputs, and fake pointer-table submission and batch splitting.
+
+## 2026-12-18 #2433 Add native batched LU factorization
+
+- Add FP32, FP64 and complex FP32 batched LU factorization with optional one-based pivots and per-matrix diagnostics.
+- Guarded missing-export reds, host pivot order and singularity checks, argument diagnostics, and fake diagnostic, zero-order, and factorization launches.

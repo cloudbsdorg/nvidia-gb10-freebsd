@@ -19,6 +19,7 @@ SRCS+=		cublas_vector_update.c
 # The scaled norm only takes square roots of nonnegative values.
 CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
+SRCS+=		cublas_lu_factor.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -104,6 +105,20 @@ cublas_vector_reduce_device.o: ${REDUCE_DEPS}
 cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
+.endif
+
+# Batched LU factorization uses one native device lane per matrix.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_lu_factor_device.o
+LU_FACTOR_CUDA=	${.CURDIR}/device/cublas_lu_factor.cu
+LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${.CURDIR}/lu_factor_math.h \
+		${.CURDIR}/lu_scalar_math.h ${SDK_HEADERS}/cuComplex.h
+cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
+cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
 .endif
 
 # The wrappers of the wide entry points and their argument structs are

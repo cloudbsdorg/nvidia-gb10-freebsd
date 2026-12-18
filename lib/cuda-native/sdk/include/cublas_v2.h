@@ -324,6 +324,16 @@ cublasStatus_t cublasCtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
     int m, int n, const cuComplex *alpha, const cuComplex *const A[], int lda,
     cuComplex *const B[], int ldb, int batchCount);
 
+cublasStatus_t cublasSgetrfBatched(cublasHandle_t handle, int n,
+    float *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+cublasStatus_t cublasDgetrfBatched(cublasHandle_t handle, int n,
+    double *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+cublasStatus_t cublasCgetrfBatched(cublasHandle_t handle, int n,
+    cuComplex *const Aarray[], int lda, int *PivotArray, int *infoArray,
+    int batchSize);
+
 #ifdef __cplusplus
 }
 #endif
