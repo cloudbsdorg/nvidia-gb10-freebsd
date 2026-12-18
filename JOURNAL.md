@@ -2075,3 +2075,9 @@ Device execution on GB206 and GB10 remains pending.
 
 Track entry scope across nested braces and preserve exit in device functions. Test both scopes.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Correct PTX coverage references after the source split
+
+The byte permutation emitter lives in ptx_lower_bytes.c and the kernel
+exit rewrite lives in ptx_lower_source.c. Point each row at its definition.
+The device checks and coverage counts stay the same.
