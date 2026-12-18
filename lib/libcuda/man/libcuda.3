@@ -159,6 +159,10 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpy2DAsync "const CUDA_MEMCPY2D *pCopy" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpy3DAsync "const CUDA_MEMCPY3D *pCopy" "CUstream hStream"
+.Ft CUresult
 .Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
@@ -1115,6 +1119,17 @@ and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuMemcpyAsync
 takes the direction from the addresses.
+.Pp
+.Fn cuMemcpy2DAsync
+and
+.Fn cuMemcpy3DAsync
+wait for earlier work on the stream and copy pitched rows of linear
+host or device memory, including known unified addresses.
+Row widths and horizontal offsets are in bytes.
+An array operand returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+The three-dimensional copy requires zero levels of detail and null
+reserved pointers.
 .Ss Kernel attributes, occupancy and the launch with attributes
 .Fn cuFuncGetAttribute
 reports the maximum threads of a block (the device, the

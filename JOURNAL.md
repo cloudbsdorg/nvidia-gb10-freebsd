@@ -2082,3 +2082,12 @@ The integrated VMM tests exercise map, unmap and access changes missing at base.
 ## 2026-12-18 #2433 VMM handle references
 
 Store creation properties and count caller references separately from mappings. Retain by an interior address under the mapping lock. Test released, unmapped and wrong-context handles along with reference overflow.
+
+## 2026-12-18 #2433 Pitched transfers
+
+The public memory management reference describes row pitches and slice
+heights. The new test first failed on both undeclared calls. Linear copies
+now order the stream once, check both extents for overflow and bounds, and
+copy rows through existing memory operations. Arrays require an array
+provider. The fake test exercises offsets, padding, invalid descriptors,
+cross-context use and stale streams. Hardware readback remains pending.
