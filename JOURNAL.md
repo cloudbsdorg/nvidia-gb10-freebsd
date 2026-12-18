@@ -2095,3 +2095,14 @@ and unavailable-provider cases. The coverage check passed. Driver
 lookup is covered-tested. Device selection still needs native reporting
 for the remaining requested properties. The PCI coverage rows now
 record the exports added in the previous step.
+
+## 2026-12-18 — Runtime pitched allocation and thread capture mode (#2433)
+
+Pitched allocation aligns the row stride for coalesced access, checks
+rounding and multiplication for overflow, and uses the native allocation
+and tracking path. The GB10 and GB206 pitched-allocation smoke run will
+check native kernel access through the returned stride.
+
+Capture-mode exchange swaps the requested state with the calling thread's
+current state without initializing a device. The two tests failed red on
+the missing Runtime declarations before their implementations were added.

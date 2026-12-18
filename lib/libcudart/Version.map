@@ -15,6 +15,7 @@ CUDART_1.0 {
 		cudaDeviceReset;
 		cudaDeviceSynchronize;
 		cudaMalloc;
+		cudaMallocPitch;
 		cudaFree;
 		cudaMallocHost;
 		cudaFreeHost;
@@ -44,6 +45,7 @@ CUDART_1.0 {
 		cudaStreamQuery;
 		cudaStreamCreateWithPriority;
 		cudaStreamWaitEvent;
+		cudaThreadExchangeStreamCaptureMode;
 		cudaDeviceGetStreamPriorityRange;
 		cudaEventCreate;
 		cudaEventCreateWithFlags;

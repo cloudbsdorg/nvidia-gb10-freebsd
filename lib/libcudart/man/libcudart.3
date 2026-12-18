@@ -27,6 +27,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaMalloc "void **ptr" "size_t size"
 .Ft cudaError_t
+.Fn cudaMallocPitch "void **devPtr" "size_t *pitch" "size_t width" "size_t height"
+.Ft cudaError_t
 .Fn cudaFree "void *ptr"
 .Ft cudaError_t
 .Fn cudaMallocHost "void **ptr" "size_t size"
@@ -50,6 +52,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaStreamSynchronize "cudaStream_t stream"
 .Ft cudaError_t
 .Fn cudaStreamQuery "cudaStream_t stream"
+.Ft cudaError_t
+.Fn cudaThreadExchangeStreamCaptureMode "enum cudaStreamCaptureMode *mode"
 .Ft cudaError_t
 .Fn cudaEventCreate "cudaEvent_t *event"
 .Ft cudaError_t
@@ -350,6 +354,17 @@ A wait flag other than
 .Dv cudaEventWaitDefault
 is refused with
 .Dv cudaErrorInvalidValue .
+.Ss Thread capture interaction mode
+.Fn cudaThreadExchangeStreamCaptureMode
+sets the calling thread's capture interaction mode from
+.Fa mode
+and writes the previous mode to the same location.
+Each thread starts in
+.Dv cudaStreamCaptureModeGlobal .
+A null pointer or an invalid mode returns
+.Dv cudaErrorInvalidValue
+before changing the thread's mode.
+The exchange does not require a driver or a current CUDA context.
 .Ss Beside the streams
 .Fn cudaDeviceGetAttribute
 answers the attributes of the reference that the driver answers (the thread
@@ -466,7 +481,20 @@ The runtime forwards each memory call to the driver call of the same
 meaning.
 .Fn cudaMalloc
 calls
-.Fn cuMemAlloc ,
+.Fn cuMemAlloc .
+.Fn cudaMallocPitch
+allocates device memory for
+.Fa height
+rows of at least
+.Fa width
+bytes each.
+It returns the aligned row stride in bytes through
+.Fa pitch .
+The stride includes padding for coalesced device access.
+Null output pointers and an allocation size that would overflow return
+.Dv cudaErrorInvalidValue .
+Release the allocation with
+.Fn cudaFree .
 .Fn cudaFree
 calls
 .Fn cuMemFree ,

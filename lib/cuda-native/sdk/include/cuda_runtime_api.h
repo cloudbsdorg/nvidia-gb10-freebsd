@@ -103,6 +103,8 @@ extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 /* ---- memory ---- */
 
 extern cudaError_t cudaMalloc(void **ptr, size_t size);
+extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
+    size_t height);
 extern cudaError_t cudaFree(void *ptr);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
 extern cudaError_t cudaFreeHost(void *ptr);
@@ -163,6 +165,8 @@ extern cudaError_t cudaEventSynchronize(cudaEvent_t event);
 extern cudaError_t cudaEventQuery(cudaEvent_t event);
 extern cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
     cudaEvent_t end);
+extern cudaError_t cudaThreadExchangeStreamCaptureMode(
+    enum cudaStreamCaptureMode *mode);
 
 /*
  * ---- stream capture and graphs ----

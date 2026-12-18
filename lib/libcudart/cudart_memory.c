@@ -168,6 +168,38 @@ cudaMalloc(void **ptr, size_t size)
 	return (cudaSuccess);
 }
 
+/* Global-memory transaction width for coalesced access on the native
+ * targets (CUDA C++ Best Practices Guide, Coalesced Access to Global Memory). */
+#define CUDART_PITCH_ALIGNMENT_BYTES 32
+
+cudaError_t
+cudaMallocPitch(void **devPtr, size_t *pitch, size_t width, size_t height)
+{
+	size_t remainder, row_pitch = width;
+	cudaError_t status;
+
+	if (devPtr == NULL || pitch == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "a pitched allocation output pointer is null"));
+	remainder = width % CUDART_PITCH_ALIGNMENT_BYTES;
+	if (remainder != 0) {
+		size_t padding = CUDART_PITCH_ALIGNMENT_BYTES - remainder;
+
+		if (width > SIZE_MAX - padding)
+			return (cudart_fail(cudaErrorInvalidValue,
+			    "the aligned row width is too large"));
+		row_pitch += padding;
+	}
+	if (height != 0 && row_pitch > SIZE_MAX / height)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the pitched allocation size is too large"));
+
+	status = cudaMalloc(devPtr, row_pitch * height);
+	if (status == cudaSuccess)
+		*pitch = row_pitch;
+	return (status);
+}
+
 cudaError_t
 cudaFree(void *ptr)
 {
