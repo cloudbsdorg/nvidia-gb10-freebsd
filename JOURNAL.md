@@ -2102,3 +2102,8 @@ scratch in tmp/.
 
 - Add FP32 and FP64 scal through the native vector update path. Read a device alpha on the handle stream.
 - Guarded missing-export reds, host arithmetic and invalid pointers and increments, and four accepted fake launches across scalar pointer modes.
+
+## 2026-12-18 #2433 Add native Vector Ex operations
+
+- Add AxpyEx, DotEx, Nrm2Ex and ScalEx with typed arithmetic and result dispatch for supported half, bfloat16, FP32, FP64 and complex inputs.
+- Guarded missing-export reds, host arithmetic and invalid datatype tuples, and fake launches for the supported tuples and pointer modes.

@@ -286,6 +286,19 @@ cublasStatus_t cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha,
 cublasStatus_t cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha,
     double *x, int incx);
 
+cublasStatus_t cublasAxpyEx(cublasHandle_t handle, int n, const void *alpha,
+    cudaDataType_t alphaType, const void *x, cudaDataType_t xType, int incx,
+    void *y, cudaDataType_t yType, int incy, cudaDataType_t executionType);
+cublasStatus_t cublasDotEx(cublasHandle_t handle, int n, const void *x,
+    cudaDataType_t xType, int incx, const void *y, cudaDataType_t yType, int incy,
+    void *result, cudaDataType_t resultType, cudaDataType_t executionType);
+cublasStatus_t cublasNrm2Ex(cublasHandle_t handle, int n, const void *x,
+    cudaDataType_t xType, int incx, void *result, cudaDataType_t resultType,
+    cudaDataType_t executionType);
+cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
+    cudaDataType_t alphaType, void *x, cudaDataType_t xType, int incx,
+    cudaDataType_t executionType);
+
 #ifdef __cplusplus
 }
 #endif

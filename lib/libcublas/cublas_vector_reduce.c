@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cublas_api_args.h"
 #include "cublas_backend.h"
 #include "cublas_internal.h"
 #include "vector_reduce_math.h"
@@ -31,8 +32,8 @@ reduce_span_valid(const void *vector, int n, int stride, size_t width)
 static bool
 reduce_inputs_valid(const struct cb_reduce_job *job)
 {
-	const size_t width = job->type == CB_REDUCE_DOUBLE ?
-	    sizeof(double) : sizeof(float);
+	const size_t width = job->extended ? cb_vector_width(job->input) :
+	    (job->type == CB_REDUCE_DOUBLE ? sizeof(double) : sizeof(float));
 
 	return (reduce_span_valid(job->x, job->n, job->incx, width) &&
 	    (job->op != CB_REDUCE_DOT ||
@@ -117,4 +118,49 @@ cublasDdot_v2(cublasHandle_t handle, int n, const double *x, int incx,
 {
 	return (reduce(handle, reduce_job(CB_REDUCE_DOT, CB_REDUCE_DOUBLE, n,
 	    x, incx, y, incy), result));
+}
+
+static cublasStatus_t
+reduce_ex(cublasHandle_t handle, struct cb_reduce_job job, cudaDataType_t input,
+    cudaDataType_t input_y, cudaDataType_t output, void *result,
+    cudaDataType_t execution)
+{
+	cudaDataType_t result_type = input;
+	cudaDataType_t compute_type = cb_vector_exec_type(input);
+
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (cb_vector_width(input) == 0 || cb_vector_width(input_y) == 0 ||
+	    cb_vector_width(output) == 0 || !cb_vector_exec_valid(execution))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (job.op == CB_REDUCE_NORM && cb_vector_complex(input)) {
+		result_type = cb_vector_wide(input) ? CUDA_R_64F : CUDA_R_32F;
+		compute_type = result_type;
+	}
+	if (input != input_y || output != result_type || execution != compute_type)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	job.extended = true;
+	job.input = input;
+	job.output = output;
+	return (reduce(handle, job, result));
+}
+
+cublasStatus_t
+cb_impl_cublasDotEx(const struct cb_args_cublasDotEx *a)
+{
+	struct cb_reduce_job job = reduce_job(CB_REDUCE_DOT, CB_REDUCE_FLOAT,
+	    a->n, a->x, a->incx, a->y, a->incy);
+
+	return (reduce_ex(a->handle, job, a->xType, a->yType, a->resultType,
+	    a->result, a->executionType));
+}
+
+cublasStatus_t
+cublasNrm2Ex(cublasHandle_t handle, int n, const void *x, cudaDataType_t xType,
+    int incx, void *result, cudaDataType_t resultType, cudaDataType_t executionType)
+{
+	struct cb_reduce_job job = reduce_job(CB_REDUCE_NORM, CB_REDUCE_FLOAT, n,
+	    x, incx, NULL, 0);
+
+	return (reduce_ex(handle, job, xType, xType, resultType, result, executionType));
 }

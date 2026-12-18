@@ -7,6 +7,8 @@
 
 #include <stddef.h>
 
+#include "vector_value.h"
+
 #ifdef __CUDACC__
 #define CB_REDUCE_HD __host__ __device__
 #else
@@ -23,12 +25,15 @@ struct cb_reduce_job {
 	int n, incx, incy;
 	enum cb_reduce_op op;
 	enum cb_reduce_type type;
+	bool extended;
+	cudaDataType_t input, output;
 };
 
 union cb_reduce_result {
 	int index;
 	float f32;
 	double f64;
+	struct cb_vector_value pair;
 };
 
 /* Instantiate in each scalar precision so FP64 never narrows to float and
@@ -77,10 +82,34 @@ cb_dot_first(int n, ptrdiff_t stride)
 	return (stride < 0 ? ((ptrdiff_t)1 - n) * stride : 0);
 }
 
-/* Use the first logical element of each vector, including reversed storage.
- * The norm rescales its partial sum when it finds a larger magnitude.
- */
-#define CB_DOT_NORM(SUFFIX, TYPE, ABS, SQRT)                              \
+/* Share scaled sum-of-squares between typed and Ex norms. */
+#define CB_NORM_COMPONENT(SUFFIX, TYPE, ABS)                                \
+	static inline CB_REDUCE_HD bool                                     \
+	cb_norm_add_##SUFFIX(TYPE input, TYPE *scale, TYPE *sumsq)           \
+	{                                                                    \
+		const TYPE value = ABS(input);                               \
+		if (__builtin_isnan(value)) {                               \
+			*scale = value;                                     \
+			return (false);                                     \
+		}                                                            \
+		if (__builtin_isinf(value)) {                               \
+			*scale = value;                                     \
+		} else if (*scale < value) {                                \
+			const TYPE ratio = *scale / value;                  \
+			*sumsq = 1 + *sumsq * ratio * ratio;                 \
+			*scale = value;                                     \
+		} else if (value != 0) {                                    \
+			const TYPE ratio = value / *scale;                  \
+			*sumsq += ratio * ratio;                            \
+		}                                                            \
+		return (true);                                              \
+	}
+
+CB_NORM_COMPONENT(f32, float, __builtin_fabsf)
+CB_NORM_COMPONENT(f64, double, __builtin_fabs)
+
+/* Each signed dot stride starts at the first logical element. */
+#define CB_DOT_NORM(SUFFIX, TYPE, SQRT)                                  \
 	static inline CB_REDUCE_HD TYPE                                       \
 	cb_reduce_dot_##SUFFIX(const struct cb_reduce_job *job)                \
 	{                                                                      \
@@ -98,21 +127,10 @@ cb_dot_first(int n, ptrdiff_t stride)
 	cb_reduce_norm_##SUFFIX(const TYPE *x, int n, size_t stride)            \
 	{                                                                      \
 		TYPE scale = 0, sumsq = 1;                                    \
-		for (int i = 0; i < n; i++) {                                  \
-			const TYPE value = ABS(x[(size_t)i * stride]);          \
-			if (__builtin_isnan(value))                            \
-				return (value);                                \
-			if (__builtin_isinf(value)) {                          \
-				scale = value;                                 \
-			} else if (scale < value) {                            \
-				const TYPE ratio = scale / value;              \
-				sumsq = 1 + sumsq * ratio * ratio;              \
-				scale = value;                                 \
-			} else if (value != 0) {                              \
-				const TYPE ratio = value / scale;              \
-				sumsq += ratio * ratio;                        \
-			}                                                       \
-		}                                                               \
+		for (int i = 0; i < n; i++)                                    \
+			if (!cb_norm_add_##SUFFIX(x[(size_t)i * stride],       \
+			    &scale, &sumsq))                                   \
+				return (scale);                                \
 		return (scale * SQRT(sumsq));                                 \
 	}                                                                      \
 	static inline CB_REDUCE_HD TYPE                                       \
@@ -127,15 +145,71 @@ cb_dot_first(int n, ptrdiff_t stride)
 		return (cb_reduce_asum_##SUFFIX(x, job->n, stride));            \
 	}
 
-CB_DOT_NORM(f32, float, __builtin_fabsf, CB_SQRT_F32)
-CB_DOT_NORM(f64, double, __builtin_fabs, CB_SQRT_F64)
+CB_DOT_NORM(f32, float, CB_SQRT_F32)
+CB_DOT_NORM(f64, double, CB_SQRT_F64)
+
+static inline CB_REDUCE_HD struct cb_vector_value
+cb_reduce_dot_ex(const struct cb_reduce_job *job)
+{
+	const ptrdiff_t sx = job->incx, sy = job->incy;
+	const ptrdiff_t first_x = cb_dot_first(job->n, sx);
+	const ptrdiff_t first_y = cb_dot_first(job->n, sy);
+	struct cb_vector_value sum = {0, 0};
+
+	for (int i = 0; i < job->n; i++)
+		sum = cb_vector_madd(
+		    cb_vector_value_at(job->x, job->input, first_x + i * sx),
+		    cb_vector_value_at(job->y, job->input, first_y + i * sy),
+		    sum, job->input);
+	return (sum);
+}
+
+/* Apply the same stable norm update to each component without dropping
+ * the imaginary component or narrowing the accumulator. */
+#define CB_NORM_EX(SUFFIX, TYPE, SQRT)                                 \
+	static inline CB_REDUCE_HD TYPE                                \
+	cb_reduce_norm_ex_##SUFFIX(const struct cb_reduce_job *job)     \
+	{                                                               \
+		TYPE scale = 0, sumsq = 1;                             \
+		for (int i = 0; i < job->n; i++) {                     \
+			const struct cb_vector_value value =          \
+			    cb_vector_value_at(job->x, job->input,    \
+			    (int64_t)i * job->incx);                    \
+			if (!cb_norm_add_##SUFFIX((TYPE)value.re,      \
+			    &scale, &sumsq) ||                          \
+			    (cb_vector_complex(job->input) &&          \
+			    !cb_norm_add_##SUFFIX((TYPE)value.im,       \
+			    &scale, &sumsq)))                           \
+				return (scale);                        \
+		}                                                       \
+		return (scale * SQRT(sumsq));                          \
+	}
+
+CB_NORM_EX(f32, float, CB_SQRT_F32)
+CB_NORM_EX(f64, double, CB_SQRT_F64)
+
+static inline CB_REDUCE_HD void
+cb_reduce_cell_ex(const struct cb_reduce_job *job, void *result)
+{
+	struct cb_vector_value value = {0, 0};
+
+	if (job->op == CB_REDUCE_DOT)
+		value = cb_reduce_dot_ex(job);
+	else if (cb_vector_wide(job->input))
+		value.re = cb_reduce_norm_ex_f64(job);
+	else
+		value.re = cb_reduce_norm_ex_f32(job);
+	cb_vector_store_at(result, job->output, 0, value);
+}
 
 static inline CB_REDUCE_HD void
 cb_reduce_cell(const struct cb_reduce_job *job, void *result)
 {
 	const size_t stride = (size_t)job->incx;
 
-	if (job->op == CB_REDUCE_AMAX) {
+	if (job->extended) {
+		cb_reduce_cell_ex(job, result);
+	} else if (job->op == CB_REDUCE_AMAX) {
 		*(int *)result = job->type == CB_REDUCE_DOUBLE ?
 		    cb_reduce_amax_f64((const double *)job->x, job->n, stride) :
 		    cb_reduce_amax_f32((const float *)job->x, job->n, stride);
@@ -146,6 +220,8 @@ cb_reduce_cell(const struct cb_reduce_job *job, void *result)
 	}
 }
 
+#undef CB_NORM_EX
+#undef CB_NORM_COMPONENT
 #undef CB_DOT_NORM
 #undef CB_SQRT_F32
 #undef CB_SQRT_F64

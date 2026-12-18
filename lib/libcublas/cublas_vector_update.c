@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cublas_api_args.h"
 #include "cublas_backend.h"
 #include "cublas_internal.h"
 #include "cublas_vector_update.h"
@@ -31,7 +32,7 @@ static cublasStatus_t
 run_update(cublasHandle_t handle, struct cb_vector_update *job,
     const void *alpha)
 {
-	size_t width = job->type == CUDA_R_64F ? sizeof(double) : sizeof(float);
+	size_t width = cb_vector_width(job->type);
 
 	if (!cb_handle_valid(handle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
@@ -49,9 +50,10 @@ run_update(cublasHandle_t handle, struct cb_vector_update *job,
 		if (handle->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
 			job->device_alpha = alpha;
 		} else {
-			job->host_alpha = job->type == CUDA_R_64F ?
-			    *(const double *)alpha : *(const float *)alpha;
-			if (job->op == CB_VECTOR_AXPY && job->host_alpha == 0.0)
+			job->host_alpha = cb_vector_value_at(alpha,
+			    cb_vector_exec_type(job->type), 0);
+			if (job->op == CB_VECTOR_AXPY && job->host_alpha.re == 0.0 &&
+			    job->host_alpha.im == 0.0)
 				return (CUBLAS_STATUS_SUCCESS);
 		}
 	}
@@ -139,4 +141,44 @@ cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha, double *x,
 	};
 
 	return (run_update(handle, &job, alpha));
+}
+
+static cublasStatus_t
+update_ex(cublasHandle_t handle, struct cb_vector_update job, const void *alpha,
+    cudaDataType_t scalar, cudaDataType_t input, cudaDataType_t execution)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (cb_vector_width(input) == 0 || cb_vector_width(job.type) == 0 ||
+	    !cb_vector_exec_valid(scalar) || !cb_vector_exec_valid(execution))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (input != job.type || execution != cb_vector_exec_type(job.type) ||
+	    scalar != execution)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	return (run_update(handle, &job, alpha));
+}
+
+cublasStatus_t
+cb_impl_cublasAxpyEx(const struct cb_args_cublasAxpyEx *a)
+{
+	struct cb_vector_update job = {
+		.op = CB_VECTOR_AXPY, .type = a->yType, .n = a->n,
+		.x = a->x, .incx = a->incx, .y = a->y, .incy = a->incy
+	};
+
+	return (update_ex(a->handle, job, a->alpha, a->alphaType, a->xType,
+	    a->executionType));
+}
+
+cublasStatus_t
+cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
+    cudaDataType_t alphaType, void *x, cudaDataType_t xType,
+    int incx, cudaDataType_t executionType)
+{
+	struct cb_vector_update job = {
+		.op = CB_VECTOR_SCAL, .type = xType, .n = n,
+		.y = x, .incy = incx
+	};
+
+	return (update_ex(handle, job, alpha, alphaType, xType, executionType));
 }

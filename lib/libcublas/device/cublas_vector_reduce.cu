@@ -35,6 +35,8 @@ launch_result(cudaError_t error)
 static size_t
 result_size(const struct cb_reduce_job *job)
 {
+	if (job->extended)
+		return (cb_vector_width(job->output));
 	if (job->op == CB_REDUCE_AMAX)
 		return (sizeof(int));
 	return (job->type == CB_REDUCE_DOUBLE ? sizeof(double) : sizeof(float));

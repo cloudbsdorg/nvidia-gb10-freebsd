@@ -69,7 +69,8 @@ cublas_gemv_device.pico: ${GEMV_DEPS}
 	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_vector_update_device.o
 VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
-		${.CURDIR}/cublas_vector_update.h
+		${.CURDIR}/cublas_vector_update.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/gemm_math.h
 
 cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
@@ -83,7 +84,8 @@ cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
 .if !empty(CUDA_NATIVE_SDK)
 OBJS+=		cublas_vector_reduce_device.o
 REDUCE_CUDA=	${.CURDIR}/device/cublas_vector_reduce.cu
-REDUCE_DEPS=	${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h
+REDUCE_DEPS=	${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
 cublas_vector_reduce_device.o: ${REDUCE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
@@ -107,5 +109,8 @@ cublas_grouped.o cublas_grouped.pico cublas_refuse.o cublas_refuse.pico \
     cublas_api_args.h
 
 cublas_gemv.o cublas_gemv.pico: cublas_api_args.h
+
+cublas_vector_reduce.o cublas_vector_reduce.pico \
+cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>
