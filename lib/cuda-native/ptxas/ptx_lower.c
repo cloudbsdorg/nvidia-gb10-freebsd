@@ -14,7 +14,7 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, TRANSPOSE, PACK, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
+enum operation { LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
     ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
@@ -32,6 +32,10 @@ struct instruction {
 	UNARY(name, op, "f16", HALF), UNARY(name, op, "bf16", HALF), \
 	UNARY(name, op, "f16x2", WORD), UNARY(name, op, "bf16x2", WORD)
 static const struct instruction instructions[] = {
+	UNARY("cvt.rn.satfinite.e4m3x2", PACK_FP8, "f32", HALF),
+	UNARY("cvt.rn.satfinite.e5m2x2", PACK_FP8, "f32", HALF),
+	UNARY("cvt.rn.f16x2", UNPACK_FP8, "e4m3x2", WORD),
+	UNARY("cvt.rn.f16x2", UNPACK_FP8, "e5m2x2", WORD),
 	UNARY("cvt.rn.f16x2", PACK, "f32", WORD),
 	UNARY("cvt.rn.bf16x2", PACK, "f32", WORD),
 	UNARY("cvt.rna.tf32", TF32, "f32", WORD),
@@ -406,6 +410,11 @@ emit_registers(FILE *out, const struct instruction *ins, const char *dst,
 	case TRANSPOSE:
 		ptx_transpose(out, dst, src);
 		break;
+	case PACK_FP8:
+	case UNPACK_FP8:
+		ptx_fp8(out, strstr(ins->opcode, ".e4m3") != NULL,
+		    ins->op == PACK_FP8, dst, src, other);
+		break;
 	case PACK:
 		ptx_pack(out, bfloat, dst, src, other);
 		break;
@@ -432,7 +441,8 @@ scalar(FILE *out, const char *p, const char *end)
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);
 		bool extrema = ins->op == HALF_MIN || ins->op == HALF_MAX;
-		bool binary = extrema || ins->op == COPYSIGN || ins->op == PACK;
+		bool binary = extrema || ins->op == COPYSIGN ||
+		    ins->op == PACK || ins->op == PACK_FP8;
 
 		if ((size_t)(end - p) <= n || memcmp(p, ins->opcode, n) ||
 		    !isspace((unsigned char)p[n]))

@@ -330,6 +330,65 @@ st.global.b32 [%rd],%d; ret; }}"""
             with self.subTest(kind=kind):
                 self.compile_body(f'cvt.rn.{kind}x2.f32 %d,%a,%b;')
 
+    def test_fp8(self):
+        import struct
+        byte = 8
+        sign = 1 << (byte - 1)
+        nan = sign - 1
+        half_nan = mask(HALF - 1)
+
+        def bits(fmt, value):
+            return int.from_bytes(struct.pack('>' + fmt, value), 'big')
+
+        formats = {
+            'e4m3': dict(fraction=3, bias=7, maximum=0x7e),
+            'e5m2': dict(fraction=2, bias=15, maximum=0x7b),
+        }
+        for kind, spec in formats.items():
+            fraction, bias = spec['fraction'], spec['bias']
+            maximum = spec['maximum']
+            pack = f'cvt.rn.satfinite.{kind}x2.f32 %d,%a,%b;'
+            unpack = f'cvt.rn.f16x2.{kind}x2 %d,%a;'
+
+            def decode(code):
+                exp, tail = divmod(code, 1 << fraction)
+                return (bool(exp) + tail / (1 << fraction)) * 2.0 ** (max(exp, 1) - bias)
+
+            def half(code):
+                mag = code & (sign - 1)
+                if mag > maximum:
+                    if kind == 'e5m2' and mag == maximum + 1:
+                        return bits('e', -float('inf') if code & sign else float('inf'))
+                    return half_nan
+                return bits('e', (-1 if code & sign else 1) * decode(mag))
+
+            for code in range(1 << byte):
+                other = mask(byte) - code
+                self.assertEqual(evaluate(unpack, a=(code << byte) | other),
+                                 (half(code) << HALF) | half(other))
+            for code in range(maximum):
+                midpoint = bits('f', (decode(code) + decode(code + 1)) / 2)
+                for delta, rounded in [(-1, code), (0, code + (code & 1)), (1, code + 1)]:
+                    raw = midpoint + delta
+                    self.assertEqual(evaluate(pack, a=raw, b=raw | (1 << (WORD - 1))),
+                                     (rounded << byte) | sign | rounded)
+            for value, expected in [(0., 0), (1e30, maximum), (float('inf'), maximum),
+                                    (float('nan'), nan)]:
+                low = expected if expected == nan else sign | expected
+                self.assertEqual(evaluate(pack, a=bits('f', value), b=bits('f', -value)),
+                                 (expected << byte) | low)
+            for bad in [pack.replace('.satfinite', ''), pack.replace(',%b', ''),
+                        unpack.replace('%a', '%__cn_x'), unpack.replace('%a', '0'),
+                        unpack.replace('.rn', '.rz'), '@%p ' + pack]:
+                self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_fp8(self):
+        for kind in ('e4m3', 'e5m2'):
+            with self.subTest(kind=kind):
+                self.compile_body(f'cvt.rn.satfinite.{kind}x2.f32 %h,%a,%b;'
+                                  f'cvt.rn.f16x2.{kind}x2 %d,%h;')
+
     def test_tf32(self):
         fraction = 23
         retained = 10

@@ -2113,3 +2113,11 @@ lanes, then writes one packed word per lane. Transposed stores reuse
 the movmatrix lowering. The CPU reference checks every store for six
 layouts with scattered row bases. All six compile for sm_120 after
 widening the shared offset for the helper. Device validation is pending.
+
+## 2026-12-18 #2433 Packed FP8 conversions
+
+The helper rejected both three-operand FP8 conversions. The integer
+lowering now shares nearest-even rounding with binary16, clamps each
+FP8 lane to its finite range and expands the bytes into packed halves.
+The CPU oracle checks every finite midpoint and every byte encoding.
+Both round trips compile for sm_120. Device comparison is pending.
