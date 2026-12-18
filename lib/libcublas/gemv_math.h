@@ -1,0 +1,118 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef CUBLAS_GEMV_MATH_H_
+#define CUBLAS_GEMV_MATH_H_
+
+#include "cublas_gemv.h"
+
+#ifdef __CUDACC__
+#define CB_GEMV_HD __host__ __device__
+#else
+#define CB_GEMV_HD
+#endif
+
+/* Both real types use the same cell arithmetic in their own precision. */
+#define CB_GEMV_REAL_CELL(SUFFIX, TYPE)                                       \
+static CB_GEMV_HD inline void                                                \
+gemv_cell_ ## SUFFIX(const struct cb_gemv_job *job, int row)                   \
+{                                                                            \
+	const TYPE alpha = job->device_alpha != NULL ?                        \
+	    *(const TYPE *)job->device_alpha : job->alpha.SUFFIX;             \
+	const TYPE beta = job->device_beta != NULL ?                          \
+	    *(const TYPE *)job->device_beta : job->beta.SUFFIX;                \
+	const TYPE *a = (const TYPE *)job->a;                                 \
+	const TYPE *x = (const TYPE *)job->x;                                 \
+	TYPE *y = (TYPE *)job->y;                                             \
+	const int64_t y_index = job->y_start + (int64_t)row * job->incy;       \
+	const int64_t a_start = (int64_t)row * job->a_row_stride;              \
+	TYPE sum = 0;                                                        \
+                                                                             \
+	if (alpha == 0 && beta == 1)                                         \
+		return;                                                      \
+	if (alpha != 0) {                                                    \
+		for (int i = 0; i < job->inner; i++)                          \
+			sum += a[a_start + (int64_t)i * job->a_inner_stride] * \
+			    x[job->x_start + (int64_t)i * job->incx];         \
+		sum *= alpha;                                                \
+	}                                                                    \
+	if (beta != 0)                                                       \
+		sum += beta * y[y_index];                                    \
+	y[y_index] = sum;                                                    \
+}
+
+CB_GEMV_REAL_CELL(f32, float)
+CB_GEMV_REAL_CELL(f64, double)
+#undef CB_GEMV_REAL_CELL
+
+static CB_GEMV_HD inline cuComplex
+gemv_complex_product(cuComplex a, cuComplex b)
+{
+	const cuComplex product = {
+		a.x * b.x - a.y * b.y,
+		a.x * b.y + a.y * b.x
+	};
+
+	return (product);
+}
+
+static CB_GEMV_HD inline void
+gemv_cell_c32(const struct cb_gemv_job *job, int row)
+{
+	const cuComplex alpha = job->device_alpha != NULL ?
+	    *(const cuComplex *)job->device_alpha : job->alpha.c32;
+	const cuComplex beta = job->device_beta != NULL ?
+	    *(const cuComplex *)job->device_beta : job->beta.c32;
+	const cuComplex *a = (const cuComplex *)job->a;
+	const cuComplex *x = (const cuComplex *)job->x;
+	cuComplex *y = (cuComplex *)job->y;
+	const int64_t y_index = job->y_start + (int64_t)row * job->incy;
+	const int64_t a_start = (int64_t)row * job->a_row_stride;
+	const bool alpha_zero = alpha.x == 0 && alpha.y == 0;
+	cuComplex sum = {0, 0};
+
+	if (alpha_zero && beta.x == 1 && beta.y == 0)
+		return;
+	if (!alpha_zero) {
+		for (int i = 0; i < job->inner; i++) {
+			cuComplex matrix = a[a_start + (int64_t)i *
+			    job->a_inner_stride];
+			cuComplex product;
+
+			if (job->conjugate)
+				matrix.y = -matrix.y;
+			product = gemv_complex_product(matrix,
+			    x[job->x_start + (int64_t)i * job->incx]);
+			sum.x += product.x;
+			sum.y += product.y;
+		}
+		sum = gemv_complex_product(alpha, sum);
+	}
+	if (beta.x != 0 || beta.y != 0) {
+		const cuComplex old = gemv_complex_product(beta, y[y_index]);
+
+		sum.x += old.x;
+		sum.y += old.y;
+	}
+	y[y_index] = sum;
+}
+
+static CB_GEMV_HD inline void
+cb_gemv_cell(const struct cb_gemv_job *job, int row)
+{
+	switch (job->dtype) {
+	case CB_GEMV_F32:
+		gemv_cell_f32(job, row);
+		break;
+	case CB_GEMV_F64:
+		gemv_cell_f64(job, row);
+		break;
+	case CB_GEMV_C32:
+		gemv_cell_c32(job, row);
+		break;
+	}
+}
+
+#undef CB_GEMV_HD
+#endif /* CUBLAS_GEMV_MATH_H_ */

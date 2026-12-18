@@ -323,10 +323,16 @@ cb_impl_cublasStrsmBatched(const struct cb_args_cublasStrsmBatched *a)
 	    CUBLAS_STATUS_NOT_SUPPORTED);
 }
 
-cublasStatus_t
-cb_impl_cublasGemmGroupedBatchedEx(
-    const struct cb_args_cublasGemmGroupedBatchedEx *a)
-{
-	(void)a;
-	return (CUBLAS_STATUS_NOT_SUPPORTED);
+/* The checker fixture links the generated ABI, with these calls refused. */
+#define FAKE_WIDE_UNSUPPORTED(name)                                         \
+cublasStatus_t cb_impl_ ## name(const struct cb_args_ ## name *args)        \
+{                                                                           \
+	(void)args;                                                         \
+	return (CUBLAS_STATUS_NOT_SUPPORTED);                               \
 }
+
+FAKE_WIDE_UNSUPPORTED(cublasGemmGroupedBatchedEx)
+FAKE_WIDE_UNSUPPORTED(cublasSgemv_v2)
+FAKE_WIDE_UNSUPPORTED(cublasDgemv_v2)
+FAKE_WIDE_UNSUPPORTED(cublasCgemv_v2)
+#undef FAKE_WIDE_UNSUPPORTED

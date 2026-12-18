@@ -2071,3 +2071,9 @@ scratch in tmp/.
 - Missing-export reds identified the three typed complex GEMM forms and grouped GEMM Ex. The typed kernels preserve complex operands and conjugation, and the shared typed fixture covers host and device scalar paths.
 - Grouped GEMM validates the complete shape and storage request before submitting any group, then uses native GEMM with the appropriate pointer-table offset. Its wide ABI uses the existing entry-point generator.
 - A fake-provider regression leaves an earlier runtime error pending before grouped GEMM. GEMM now reports each launch's direct return status and preserves the caller's pending error.
+
+## 2026-12-18 #2433 native scalar GEMV
+
+- Missing-export reds identified Sgemv, Dgemv and Cgemv. The native kernels share transpose and signed-increment handling with the host implementation and read device scalars on the handle stream.
+- The host regression checks results and invalid arguments. The fake provider checks accepted launches and preserves earlier runtime errors.
+- A guarded regression reproduced the host path accepting device-mode scalars. The host backend now refuses them before reading scalar addresses or changing output.

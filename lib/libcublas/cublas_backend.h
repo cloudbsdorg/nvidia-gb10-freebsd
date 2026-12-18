@@ -30,9 +30,12 @@ struct cb_job {
 	cudaStream_t stream;
 };
 
+struct cb_gemv_job;
+
 struct cb_backend {
 	const char *name;
 	cublasStatus_t (*gemm)(const struct cb_job *job);
+	cublasStatus_t (*gemv)(const struct cb_gemv_job *job);
 };
 
 /* What one element needs to know, from a job: the one place that builds it,
@@ -73,6 +76,8 @@ cb_run_count(int batch, int first)
 /* The backend the environment names (the device when it names none), or
  * null when it names one the library does not have. */
 const struct cb_backend *cb_backend_select(void);
+
+cublasStatus_t cb_host_gemv(const struct cb_gemv_job *job);
 
 extern const struct cb_backend cb_backend_device;
 extern const struct cb_backend cb_backend_host;

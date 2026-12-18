@@ -54,5 +54,7 @@ host_gemm(const struct cb_job *job)
 }
 
 const struct cb_backend cb_backend_host = {
-	CB_BACKEND_HOST, host_gemm
+	.name = CB_BACKEND_HOST,
+	.gemm = host_gemm,
+	.gemv = cb_host_gemv
 };

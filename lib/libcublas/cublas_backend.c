@@ -18,6 +18,7 @@
 #ifdef CB_HAVE_DEVICE
 /* The kernels and their launch, in device/cublas_device.cu. */
 cublasStatus_t cb_device_gemm(const struct cb_job *job);
+cublasStatus_t cb_device_gemv(const struct cb_gemv_job *job);
 
 static cublasStatus_t
 device_gemm(const struct cb_job *job)
@@ -41,10 +42,19 @@ device_gemm(const struct cb_job *job)
 	}
 	return (CUBLAS_STATUS_NOT_SUPPORTED);
 }
+
+static cublasStatus_t
+cb_device_gemv(const struct cb_gemv_job *job)
+{
+	(void)job;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}
 #endif
 
 const struct cb_backend cb_backend_device = {
-	CB_BACKEND_DEVICE, device_gemm
+	.name = CB_BACKEND_DEVICE,
+	.gemm = device_gemm,
+	.gemv = cb_device_gemv
 };
 
 const struct cb_backend *

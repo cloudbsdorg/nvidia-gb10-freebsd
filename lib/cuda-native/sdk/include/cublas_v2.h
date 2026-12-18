@@ -129,6 +129,9 @@ typedef struct __half __half;
 #define cublasSgemm cublasSgemm_v2
 #define cublasDgemm cublasDgemm_v2
 #define cublasCgemm cublasCgemm_v2
+#define cublasSgemv cublasSgemv_v2
+#define cublasDgemv cublasDgemv_v2
+#define cublasCgemv cublasCgemv_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -212,6 +215,16 @@ cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,
     cublasDiagType_t diag, int m, int n, const float *alpha,
     const float *const A[], int lda, float *const B[], int ldb,
     int batchCount);
+
+cublasStatus_t cublasSgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const float *alpha, const float *A, int lda, const float *x,
+    int incx, const float *beta, float *y, int incy);
+cublasStatus_t cublasDgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const double *alpha, const double *A, int lda, const double *x,
+    int incx, const double *beta, double *y, int incy);
+cublasStatus_t cublasCgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
+    const cuComplex *x, int incx, const cuComplex *beta, cuComplex *y, int incy);
 
 #ifdef __cplusplus
 }
