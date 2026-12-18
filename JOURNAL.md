@@ -2087,3 +2087,8 @@ scratch in tmp/.
 
 - Add FP32 and FP64 index-of-maximum-absolute-value and absolute-sum reductions. Support both result pointer modes and preserve index tie ordering.
 - Guarded missing-export reds, host absolute reductions and index ties, and six accepted fake launches per precision.
+
+## 2026-12-18 #2433 Add native AXPY and vector copy
+
+- Add FP32 and FP64 AXPY and copy with signed increments. The device AXPY kernel reads device alpha on the handle stream. Report the current kernel launch status without reading or clearing a previous CUDA error.
+- Guarded missing-export and pending-error reds, host precision and signed-increment cases, and fake AXPY and copy launches with prior error preservation.

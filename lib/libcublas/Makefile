@@ -15,6 +15,7 @@ SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 SRCS+=		cublas_gemv.c
 SRCS+=		cublas_vector_transfer.c
 SRCS+=		cublas_vector_reduce.c
+SRCS+=		cublas_vector_update.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -64,6 +65,16 @@ cublas_gemv_device.o: ${GEMV_DEPS}
 cublas_gemv_device.pico: ${GEMV_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
+OBJS+=		cublas_vector_update_device.o
+VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
+		${.CURDIR}/cublas_vector_update.h
+
+cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
+cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
 .endif
 
 # The absolute reduction kernel shares its arithmetic with the host backend.
