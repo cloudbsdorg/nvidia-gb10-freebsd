@@ -13,12 +13,13 @@ SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
 		cublas_api_gen.c
 INCSDIR=	${INCLUDEDIR}
-INCS=		${.CURDIR}/include/cublas_v2.h ${.CURDIR}/include/cublasLt.h \
-		${.CURDIR}/include/library_types.h
+SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
+INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
+		${SDK_HEADERS}/library_types.h
 MAN=		man/libcublas.3
-SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
+SDKINC?=	${SDK_HEADERS}
 LT_OBJ?=	${.OBJDIR}/../lt
-CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} -I${.CURDIR}/include \
+CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
@@ -36,8 +37,7 @@ CUDA_NATIVE_SDK?=
 CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
 CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
-		-Wall -Wextra -Werror -I${.CURDIR} -I${API} \
-		-I${.CURDIR}/include
+		-Wall -Wextra -Werror -I${.CURDIR} -I${API}
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart

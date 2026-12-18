@@ -11,7 +11,7 @@ API=		${.CURDIR}/../api
 SRCS=		cublaslt_handle.c cublaslt_object.c cublaslt_refuse.c \
 		cublaslt_api_gen.c
 SDKINC?=	${.CURDIR}/../../cuda-native/sdk/include
-CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} -I${.CURDIR}/../include \
+CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
 CLEANFILES+=	cublaslt_api_gen.c cublas_api_args.h

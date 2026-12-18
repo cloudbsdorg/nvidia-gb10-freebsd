@@ -16,6 +16,12 @@ cblt_handle_valid(cublasLtHandle_t h)
 	return (h != NULL && h->magic == CBLT_HANDLE_MAGIC);
 }
 
+size_t
+cublasLtGetVersion(void)
+{
+	return (CUBLAS_VERSION);
+}
+
 cublasStatus_t
 cublasLtCreate(cublasLtHandle_t *lightHandle)
 {

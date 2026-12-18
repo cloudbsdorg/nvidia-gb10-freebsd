@@ -11,7 +11,7 @@ SRCS=		conf_main.c conf_data.c conf_gemm.c conf_ref.c conf_neg.c \
 MAN=		cublas-conf.1
 SDKINC?=	${.CURDIR}/../../cuda-native/sdk/include
 API=		${.CURDIR}/../api
-CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${.CURDIR}/../include -I${SDKINC} \
+CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${SDKINC} \
 		-std=gnu11 -Wall -Wextra -Werror
 # The calls of the GEMM forms are written from the signatures of the
 # reference (cublas_api.def), so the checker calls each with its types.

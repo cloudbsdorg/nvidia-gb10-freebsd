@@ -2027,3 +2027,8 @@ scratch in tmp/.
 ## 2026-12-18 #2433 native cuBLAS GEMM Ex
 - Carried the repository's #2432 libcublas, libcublasLt and cublas-conf implementation into the integration worktree after the three GEMM Ex checks failed for the missing native library.
 - The single, pointer-array and strided Ex calls share validation and the FP32, FP16 and BF16 arithmetic in the host oracle and the native device kernel. The fake provider can verify launch acceptance. The coverage inventory keeps the three calls implemented-untested pending a GB10 arithmetic run with cublas-conf in device-memory mode.
+
+## 2026-12-18 #2433 native cuBLAS startup queries
+- The guarded red export test found all four startup queries missing. The new host test links the SDK declarations against the native libraries and checks version properties, stream and math mode round-trips, and invalid inputs.
+- The version queries work before handle creation. The stream and math getters return the existing per-handle state.
+- The first review flagged duplicate public headers. Both libraries and the checker now build against the SDK headers, which also supply the installed cuBLAS headers.

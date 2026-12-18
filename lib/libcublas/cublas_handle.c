@@ -79,11 +79,54 @@ cublasNativeGetVersion(int *major, int *minor, int *patch)
 }
 
 cublasStatus_t
+cublasGetProperty(libraryPropertyType type, int *value)
+{
+	if (value == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	switch (type) {
+	case MAJOR_VERSION:
+		cublasNativeGetVersion(value, NULL, NULL);
+		break;
+	case MINOR_VERSION:
+		cublasNativeGetVersion(NULL, value, NULL);
+		break;
+	case PATCH_LEVEL:
+		cublasNativeGetVersion(NULL, NULL, value);
+		break;
+	default:
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	}
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasGetStream_v2(cublasHandle_t handle, cudaStream_t *stream)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (stream == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*stream = handle->stream;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
 cublasSetStream_v2(cublasHandle_t handle, cudaStream_t stream)
 {
 	if (!cb_handle_valid(handle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
 	handle->stream = stream;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasGetMathMode(cublasHandle_t handle, cublasMath_t *mode)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (mode == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*mode = handle->math;
 	return (CUBLAS_STATUS_SUCCESS);
 }
 

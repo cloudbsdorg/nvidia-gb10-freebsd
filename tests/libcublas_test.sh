@@ -63,7 +63,7 @@ expect_rc "an unknown genapi.awk mode writes nothing but the banner" "$?" 0
 # ---- the checker builds ----------------------------------------------------
 # Through the Makefile that ships, with the generated calls in the object
 # directory: a glob of the sources would hide a file the Makefile lacks.
-CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$L/include -I$SDKINC"
+CFLAGS="-std=gnu11 -Wall -Wextra -Werror -I$SDKINC"
 O=$W/obj
 mkdir -p "$O/conf"
 (cd "$L/conf" && MAKEOBJDIR="$O/conf" SDKINC="$SDKINC" make) >"$W/build-conf.log" 2>&1
@@ -217,7 +217,7 @@ expect_rc "the conversion test builds" "$?" 0
 "$W/bin/convert_test" >"$W/convert.out" 2>&1
 expect_rc "the half and bfloat16 conversions equal the compiler's, every pattern and every tie" "$?" 0
 tail -1 "$W/convert.out"
-cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$L/include" -I"$SDKINC" \
+cc -std=gnu11 -Wall -Wextra -Werror -I"$L" -I"$A" -I"$SDKINC" \
     -o "$W/bin/plan_test" "$T/plan_test.c" >"$W/build-plan.log" 2>&1
 expect_rc "the batch plan test builds" "$?" 0
 "$W/bin/plan_test" >"$W/plan.out" 2>&1
@@ -309,7 +309,7 @@ done
 # Every function the public headers declare is exported by one of the two
 # libraries: a declaration without an export is a link error in a program
 # that uses it.
-grep -ho 'cublas[A-Za-z0-9_]*(' "$L/include/cublas_v2.h" "$L/include/cublasLt.h" |
+grep -ho 'cublas[A-Za-z0-9_]*(' "$SDKINC/cublas_v2.h" "$SDKINC/cublasLt.h" |
     sed 's/(//' | sort -u >"$W/header-all"
 nm -D --defined-only "$LIB" "$LIBLT" 2>/dev/null |
     awk 'NF >= 3 { sub(/@@.*/, "", $3); print $3 }' | sort -u >"$W/exports.all"
@@ -400,7 +400,7 @@ if [ -x "$LLVM/bin/clang" ]; then
 	expect_rc "mksdk.sh builds the SDK" "$?" 0
 	"$LLVM/bin/clang++" -x cuda --cuda-path="$W/sdk" --cuda-gpu-arch=sm_120 \
 	    --cuda-device-only -S -O2 -Wno-unknown-cuda-version -Wall -Wextra -Werror \
-	    -I"$L" -I"$A" -I"$L/include" -o "$W/device.ptx" "$L/device/cublas_device.cu" \
+	    -I"$L" -I"$A" -o "$W/device.ptx" "$L/device/cublas_device.cu" \
 	    >"$W/device-ptx.log" 2>&1
 	expect_rc "the kernels compile to PTX for sm_120 with -Werror" "$?" 0
 	grep -q '^\.visible \.entry .*gemm_strided_kernel' "$W/device.ptx" &&
