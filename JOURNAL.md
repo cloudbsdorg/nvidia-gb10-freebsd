@@ -2121,3 +2121,11 @@ lowering now shares nearest-even rounding with binary16, clamps each
 FP8 lane to its finite range and expands the bytes into packed halves.
 The CPU oracle checks every finite midpoint and every byte encoding.
 Both round trips compile for sm_120. Device comparison is pending.
+
+## 2026-12-18 #2433 Mixed-precision add and subtract
+
+All four default-rounding register forms failed the native compiler's
+operand width check. Widen the first source exactly, sharing subnormal
+normalization with E4M3. The second source stays binary32. The CPU oracle
+and sm_120 compilation passed for both input formats and operations.
+PTX ISA 9.7.5 specifies sm_100 as the minimum. Device comparison is pending.

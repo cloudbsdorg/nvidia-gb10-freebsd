@@ -54,6 +54,12 @@ def evaluate(body, warp=None, stores=None, **inputs):
         if not fields or fields[0] == '.reg':
             continue
         op, dest, *args = fields
+        if op in ('add.rn.f32', 'sub.rn.f32'):
+            import struct
+            x, = struct.unpack('<f', struct.pack('<I', regs[args[0]]))
+            y = regs[args[1]]
+            regs[dest] = x + y if op.startswith('add') else x - y
+            continue
         if op == 'st.shared.b32':
             stores.append((regs[dest[1:-1]], regs[args[0]]))
             continue
@@ -388,6 +394,45 @@ st.global.b32 [%rd],%d; ret; }}"""
             with self.subTest(kind=kind):
                 self.compile_body(f'cvt.rn.satfinite.{kind}x2.f32 %h,%a,%b;'
                                   f'cvt.rn.f16x2.{kind}x2 %d,%h;')
+
+    def test_mixed(self):
+        import struct
+        import math
+        rng = random.Random(0)
+        half_inf, bf_inf = 0x7c00, 0x7f80
+        half_normal = 1 << 10  # First normal binary16 encoding.
+        for kind, infinity in [('f16', half_inf), ('bf16', bf_inf)]:
+            for op in ('add', 'sub'):
+                body = f'{op}.f32.{kind} %d,%h,%d;'
+                with self.subTest(body=body):
+                    for mag in [0, 1, half_normal - 1, half_normal, infinity - 1, infinity,
+                                infinity + 1, mask(HALF - 1),
+                                *(rng.randrange(infinity) for _ in range(100))]:
+                        for sign in (0, 1 << (HALF - 1)):
+                            h = mag | sign
+                            if kind == 'f16':
+                                x, = struct.unpack('<e', struct.pack('<H', h))
+                            else:
+                                x, = struct.unpack('<f', struct.pack('<I', h << HALF))
+                            for y in (0.0, -0.0, 1.5):
+                                result = evaluate(body, h=h, d=y)
+                                want = x + y if op == 'add' else x - y
+                                if math.isnan(want):
+                                    self.assertTrue(math.isnan(result))
+                                else:
+                                    self.assertEqual(struct.pack('<f', result),
+                                                     struct.pack('<f', want))
+        for body in ['add.f32.f16 %d,%h;', 'sub.f32.bf16 %d,%h,0;',
+                     'add.f32.f16 %d,%h,%b,%a;', 'sub.f32.f16 %d,%__cn_x,%d;',
+                     'add.sat.f32.bf16 %d,%h,%b;', '@%p sub.f32.f16 %d,%h,%b;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_mixed(self):
+        for kind in ('f16', 'bf16'):
+            for op in ('add', 'sub'):
+                with self.subTest(kind=kind, op=op):
+                    self.compile_body(f'ld.global.b16 %h,[%rd];{op}.f32.{kind} %d,%h,%d;')
 
     def test_tf32(self):
         fraction = 23

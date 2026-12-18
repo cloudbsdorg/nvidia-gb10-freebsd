@@ -152,17 +152,15 @@ pack_byte(FILE *out, const char *src, bool e4)
 	finish_lane(out, SINGLE_INFINITY, INT8_MAX);
 }
 
-/* Normalize the seven E4M3 subnormals into binary16. For each missing
- * leading bit, double the fraction and reduce the exponent by one. */
+/* Normalize subnormals while widening E4M3 or binary16. For each
+ * missing leading bit, double the fraction and decrement the exponent. */
 static void
-expand_e4(FILE *out)
+expand_magnitude(FILE *out, unsigned bias, unsigned unit, unsigned normal)
 {
-	enum { BIAS = (E5_BIAS - E4_BIAS) << HALF_FRACTION,
-	    UNIT = 1U << HALF_FRACTION };
-	unsigned threshold, step = UNIT / E4_MIN_NORMAL;
+	unsigned threshold, step = unit / normal;
 
-	fprintf(out, "add.u32 %%__cn_x,%%__cn_x,%u;", BIAS);
-	for (threshold = E4_MIN_NORMAL; threshold > 1; threshold >>= 1) {
+	fprintf(out, "add.u32 %%__cn_x,%%__cn_x,%u;", bias);
+	for (threshold = normal; threshold > 1; threshold >>= 1) {
 		fprintf(out, "sub.u32 %%__cn_t,%%__cn_y,%u;"
 		    "shr.s32 %%__cn_m,%%__cn_t,%u;"
 		    "and.b32 %%__cn_t,%%__cn_t,%%__cn_m;"
@@ -186,7 +184,8 @@ unpack_byte(FILE *out, const char *src, bool e4, unsigned shift)
 	    src, shift, INT8_MAX, BYTE_SIGN, HALF_BITS - BYTE_BITS,
 	    HALF_FRACTION - fraction);
 	if (e4)
-		expand_e4(out);
+		expand_magnitude(out, (E5_BIAS - E4_BIAS) << HALF_FRACTION,
+		    1U << HALF_FRACTION, E4_MIN_NORMAL);
 	finish_lane(out, e4 ? E4_MAX : E5_INFINITY, INT16_MAX);
 }
 
@@ -209,4 +208,34 @@ ptx_fp8(FILE *out, bool e4, bool pack, const char *dst, const char *a,
 		unpack_byte(out, a, e4, 0);
 		fprintf(out, "or.b32 %s,%%__cn_r,%%__cn_x; }", dst);
 	}
+}
+
+/* PTX ISA 9.7.5 widens only the first operand. Binary16 infinities
+ * and NaNs need the all-ones binary32 exponent instead of rebiasing. */
+void
+ptx_mixed(FILE *out, bool subtract, bool bfloat, const char *dst,
+    const char *a, const char *c)
+{
+	enum { HALF_NORMAL = 1U << HALF_FRACTION,
+	    BIAS = BIAS_DELTA << FRACTION };
+
+	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
+	    ".reg .b32 %%__cn_t; .reg .b32 %%__cn_s; .reg .b32 %%__cn_m;"
+	    "cvt.u32.u16 %%__cn_y,%s;shl.b32 %%__cn_x,%%__cn_y,%u;",
+	    a, HALF_BITS);
+	if (!bfloat) {
+		fprintf(out, "and.b32 %%__cn_s,%%__cn_x,%u;"
+		    "and.b32 %%__cn_y,%%__cn_y,%u;"
+		    "shl.b32 %%__cn_x,%%__cn_y,%u;",
+		    1U << WORD_SIGN, INT16_MAX, FRACTION - HALF_FRACTION);
+		expand_magnitude(out, BIAS, HIDDEN, HALF_NORMAL);
+		fprintf(out, "sub.u32 %%__cn_t,%u,%%__cn_y;"
+		    "shr.s32 %%__cn_t,%%__cn_t,%u;"
+		    "and.b32 %%__cn_t,%%__cn_t,%u;"
+		    "or.b32 %%__cn_x,%%__cn_x,%%__cn_t;"
+		    "or.b32 %%__cn_x,%%__cn_x,%%__cn_s;",
+		    HALF_INFINITY - 1, WORD_SIGN, SINGLE_INFINITY);
+	}
+	fprintf(out, "%s.rn.f32 %s,%%__cn_x,%s; }",
+	    subtract ? "sub" : "add", dst, c);
 }

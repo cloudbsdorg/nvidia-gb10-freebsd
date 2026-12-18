@@ -14,7 +14,8 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
+enum operation { MIX_ADD, MIX_SUB, LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8, TF32,
+    HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
     ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
@@ -32,6 +33,10 @@ struct instruction {
 	UNARY(name, op, "f16", HALF), UNARY(name, op, "bf16", HALF), \
 	UNARY(name, op, "f16x2", WORD), UNARY(name, op, "bf16x2", WORD)
 static const struct instruction instructions[] = {
+	UNARY("add.f32", MIX_ADD, "f16", WORD),
+	UNARY("add.f32", MIX_ADD, "bf16", WORD),
+	UNARY("sub.f32", MIX_SUB, "f16", WORD),
+	UNARY("sub.f32", MIX_SUB, "bf16", WORD),
 	UNARY("cvt.rn.satfinite.e4m3x2", PACK_FP8, "f32", HALF),
 	UNARY("cvt.rn.satfinite.e5m2x2", PACK_FP8, "f32", HALF),
 	UNARY("cvt.rn.f16x2", UNPACK_FP8, "e4m3x2", WORD),
@@ -407,6 +412,10 @@ emit_registers(FILE *out, const struct instruction *ins, const char *dst,
 	bool bfloat = strstr(ins->opcode, ".bf16") != NULL;
 
 	switch (ins->op) {
+	case MIX_ADD:
+	case MIX_SUB:
+		ptx_mixed(out, ins->op == MIX_SUB, bfloat, dst, src, other);
+		break;
 	case TRANSPOSE:
 		ptx_transpose(out, dst, src);
 		break;
@@ -431,6 +440,13 @@ emit_registers(FILE *out, const struct instruction *ins, const char *dst,
 	}
 }
 
+static bool
+binary_operation(enum operation op)
+{
+	return (op == MIX_ADD || op == MIX_SUB || op == HALF_MIN ||
+	    op == HALF_MAX || op == COPYSIGN || op == PACK || op == PACK_FP8);
+}
+
 static const char *
 scalar(FILE *out, const char *p, const char *end)
 {
@@ -440,9 +456,7 @@ scalar(FILE *out, const char *p, const char *end)
 	for (i = 0; i < sizeof(instructions) / sizeof(instructions[0]); i++) {
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);
-		bool extrema = ins->op == HALF_MIN || ins->op == HALF_MAX;
-		bool binary = extrema || ins->op == COPYSIGN ||
-		    ins->op == PACK || ins->op == PACK_FP8;
+		bool binary = binary_operation(ins->op);
 
 		if ((size_t)(end - p) <= n || memcmp(p, ins->opcode, n) ||
 		    !isspace((unsigned char)p[n]))
