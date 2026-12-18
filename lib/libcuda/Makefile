@@ -14,7 +14,7 @@ SRCS=		cuda_core.c cuda_registry.c cuda_registry_provider.c \
 		cuda_mem_copy.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_ptx_lex.c \
 		cuda_ptx_decl.c cuda_ptx_entry.c cuda_ptx_module.c \
-		cuda_compiler.c cuda_compiler_process.c ptx_lower.c \
+		cuda_compiler.c cuda_compiler_process.c ptx_lower.c ptx_lower_source.c \
 		cuda_module.c cuda_module_image.c cuda_module_cubin.c \
 		cuda_module_build.c cuda_module_params.c cuda_module_launch.c \
 		cuda_sync.c cuda_stream.c cuda_event.c cuda_fake_sync.c \

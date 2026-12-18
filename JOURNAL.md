@@ -2055,3 +2055,8 @@ Device execution on GB206 and GB10 remains pending.
 
 Use a double word for both source halves and a masked selection for clamp. Test zero, wrap, clamp, extreme shifts and aliased counts.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Scalarize simple global vector loads and stores
+
+Expand two and four component global accesses in element order. Reject ambiguous destination aliases and malformed vectors.
+Device execution on GB206 and GB10 remains pending.

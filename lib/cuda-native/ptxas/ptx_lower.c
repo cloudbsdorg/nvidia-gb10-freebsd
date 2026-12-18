@@ -235,14 +235,114 @@ funnel(FILE *out, const char *p, const char *end)
 	return (p);
 }
 
+/* PTX vector memory operations have per-element memory semantics. Only
+ * scalarize an unqualified global access with a simple address register. */
+enum { PAIR = 2, QUAD = 4, BYTE_BITS = 8 };
+struct vector_access {
+	bool load;
+	unsigned count, stride;
+	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
+	const char *kind;
+};
+
 static const char *
-expand(FILE *out, const char *p, const char *end)
+punctuation(const char *p, const char *end, char expected)
+{
+	if (p == NULL)
+		return (NULL);
+	p = space(p, end);
+	return (p < end && *p == expected ? p + 1 : NULL);
+}
+
+static const char *
+vector_regs(const char *p, const char *end, struct vector_access *v)
+{
+	unsigned i, j;
+
+	p = punctuation(p, end, '{');
+	for (i = 0; i < v->count && p != NULL; i++) {
+		p = operand(p, end, v->reg[i], i + 1 == v->count ? '}' : ',');
+		if (p == NULL || !v->load)
+			continue;
+		for (j = 0; j < i; j++)
+			if (!strcmp(v->reg[j], v->reg[i]))
+				return (NULL);
+	}
+	return (p);
+}
+
+static const char *
+vector_operands(const char *p, const char *end, struct vector_access *v)
+{
+	unsigned i;
+
+	if (v->load)
+		p = punctuation(vector_regs(p, end, v), end, ',');
+	p = punctuation(p, end, '[');
+	if (p == NULL)
+		return (NULL);
+	p = operand(p, end, v->address, ']');
+	if (p == NULL)
+		return (NULL);
+	if (v->load) {
+		for (i = 0; i < v->count; i++)
+			if (!strcmp(v->reg[i], v->address))
+				return (NULL);
+	} else
+		p = vector_regs(punctuation(p, end, ','), end, v);
+	return (punctuation(p, end, ';'));
+}
+
+static const char *
+vector_memory(FILE *out, const char *p, const char *end)
+{
+	static const char load[] = "ld.global.v", store[] = "st.global.v";
+	static const char *const kinds[] = { "b32", "b64", "f32" };
+	struct vector_access v;
+	size_t i, prefix = sizeof(load) - 1, suffix = sizeof("2.b32") - 1;
+
+	if ((size_t)(end - p) <= prefix + suffix)
+		return (NULL);
+	v.load = !memcmp(p, load, prefix);
+	if (!v.load && memcmp(p, store, prefix))
+		return (NULL);
+	p += prefix;
+	if (*p != '2' && *p != '4')
+		return (NULL);
+	v.count = *p++ == '2' ? PAIR : QUAD;
+	if (*p++ != '.' || !isspace((unsigned char)p[sizeof("b32") - 1]))
+		return (NULL);
+	for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+		if (!memcmp(p, kinds[i], strlen(kinds[i])))
+			break;
+	if (i == sizeof(kinds) / sizeof(kinds[0]))
+		return (NULL);
+	v.kind = kinds[i];
+	v.stride = (!strcmp(v.kind, "b64") ? DOUBLE_WORD : WORD) / BYTE_BITS;
+	p = vector_operands(p + strlen(v.kind), end, &v);
+	if (p == NULL)
+		return (NULL);
+	for (i = 0; i < v.count; i++) {
+		if (v.load)
+			fprintf(out, "ld.global.%s %s,[%s", v.kind, v.reg[i], v.address);
+		else
+			fprintf(out, "st.global.%s [%s", v.kind, v.address);
+		if (i)
+			fprintf(out, "+%zu", i * v.stride);
+		if (v.load)
+			fputs("];", out);
+		else
+			fprintf(out, "],%s;", v.reg[i]);
+	}
+	return (p);
+}
+
+static const char *
+scalar(FILE *out, const char *p, const char *end)
 {
 	char dst[REGISTER_SIZE], src[REGISTER_SIZE], mag[REGISTER_SIZE] = {0};
 	size_t i;
 
-	if (*p == 's')
-		return (funnel(out, p, end));
 	for (i = 0; i < sizeof(instructions) / sizeof(instructions[0]); i++) {
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);
@@ -267,97 +367,12 @@ expand(FILE *out, const char *p, const char *end)
 	return (NULL);
 }
 
-/* Advance over a quoted string or comment without matching its contents. */
-static const char *
-skip(const char *p, const char *end)
+const char *
+ptx_expand(FILE *out, const char *p, const char *end)
 {
-	if (*p == '"') {
-		while (++p < end) {
-			if (*p == '"')
-				return (p + 1);
-			if (*p == '\\' && p + 1 < end)
-				p++;
-		}
-	} else if (p + 1 < end && p[1] == '/') {
-		while (p < end && *p != '\n')
-			p++;
-	} else if (p + 1 < end && p[1] == '*') {
-		p += 2;
-		while (end - p >= 2 && !(p[0] == '*' && p[1] == '/'))
-			p++;
-		return (end - p >= 2 ? p + 2 : end);
-	} else
-		p++;
-	return (p);
-}
-
-static bool
-source_directive(const char *p, const char *end)
-{
-	static const char *const names[] = { ".file", ".loc" };
-	size_t i, length;
-
-	if (*p != '.')
-		return (false);
-	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-		length = strlen(names[i]);
-		if ((size_t)(end - p) > length && !memcmp(p, names[i], length) &&
-		    isspace((unsigned char)p[length]))
-			return (true);
-	}
-	return (false);
-}
-
-static bool
-statement_boundary(char ch)
-{
-	return (ch == '{' || ch == '}' || ch == ';' || ch == ':');
-}
-
-char *
-ptx_lower(const char *text, size_t len, size_t *size)
-{
-	const char *p = text, *end = text + len, *start = text, *next;
-	char *data = NULL;
-	FILE *out = open_memstream(&data, size);
-	bool boundary = false, failed;
-
-	if (out == NULL)
-		return (NULL);
-	while (p < end) {
-		if (*p == '/' || *p == '"') {
-			if (*p == '"')
-				boundary = false;
-			p = skip(p, end);
-			continue;
-		}
-		if (boundary && source_directive(p, end)) {
-			/* Source directives end at the newline, without a semicolon. */
-			while (p < end && *p != '\n')
-				p++;
-			continue;
-		}
-		if (boundary && isalpha((unsigned char)*p)) {
-			fwrite(start, 1, p - start, out);
-			start = p;
-			next = expand(out, p, end);
-			if (next != NULL) {
-				while (p < next)
-					if (*p++ == '\n')
-						fputc('\n', out);
-				start = next;
-				continue;
-			}
-		}
-		if (!isspace((unsigned char)*p))
-			boundary = statement_boundary(*p);
-		p++;
-	}
-	fwrite(start, 1, end - start, out);
-	failed = ferror(out);
-	if (fclose(out) != 0 || failed) {
-		free(data);
-		return (NULL);
-	}
-	return (data);
+	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
+		return (vector_memory(out, p, end));
+	if (*p == 's')
+		return (funnel(out, p, end));
+	return (scalar(out, p, end));
 }

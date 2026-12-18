@@ -59,6 +59,9 @@ linear thread rank within the block.
 The register forms of neg and abs support f16, bf16 and their packed
 pairs without the flush-to-zero modifier.
 Funnel shifts accept register operands in both wrap and clamp modes.
+Global vector loads and stores accept v2 and v4 with b32, b64 or f32
+elements and a simple address register.
+Load destinations must be distinct and separate from the address.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.

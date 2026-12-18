@@ -6,6 +6,10 @@
 #define CUDA_NATIVE_PTX_LOWER_H
 
 #include <stddef.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+const char *ptx_expand(FILE *, const char *, const char *);
 
 /* Return owned compiler input, or NULL on allocation failure. */
 char *ptx_lower(const char *, size_t, size_t *);

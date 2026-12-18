@@ -181,6 +181,34 @@ st.global.b32 [%rd],%d; ret; }}"""
                 with self.subTest(mode=mode, side=side):
                     self.compile_body(f'shf.{side}.{mode}.b32 %d,%a,%b,%d;')
 
+    def test_vector(self):
+        for count in (2, 4):
+            for kind in ('b32', 'b64', 'f32'):
+                stride = int(kind[1:]) // 8
+                regs = ','.join(f'%r{i}' for i in range(count))
+                for op in ('ld', 'st'):
+                    args = f'{{{regs}}},[%ptr]' if op == 'ld' else f'[%ptr],{{{regs}}}'
+                    body = lower(f'{op}.global.v{count}.{kind} {args};')
+                    self.assertEqual(body.count(f'{op}.global.{kind} '), count)
+                    for i in range(count):
+                        addr = f'[%ptr+{i * stride}]' if i else '[%ptr]'
+                        operands = f'%r{i},{addr}' if op == 'ld' else f'{addr},%r{i}'
+                        self.assertIn(f'{op}.global.{kind} {operands};', body)
+        for body in ['ld.global.v2.b32 {%x},[%a];', 'ld.global.v2.b64 {%a,%b},[%a];',
+                     'ld.global.v2.f32 {%x,%x},[%p];', 'st.global.v4.b32 [%p],{%x,%y};',
+                     'ld.global.v2.b32 {%x,%y},[1];', 'st.global.v2.b32 [%a],{%x,%y}']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_vector(self):
+        for count in (2, 4):
+            for kind in ('b32', 'b64', 'f32'):
+                regs = ','.join(f'%v{i}' for i in range(count))
+                with self.subTest(count=count, kind=kind):
+                    self.compile_body(f'.reg .{kind} %v<{count}>;'
+                                      f'ld.global.v{count}.{kind} {{{regs}}},[%rd];'
+                                      f'st.global.v{count}.{kind} [%rd],{{{regs}}};')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))
