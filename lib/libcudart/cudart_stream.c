@@ -24,7 +24,8 @@
  * the driver is asked to start. */
 #define STREAM_FLAGS_KNOWN ((unsigned int)cudaStreamNonBlocking)
 #define EVENT_FLAGS_KNOWN						\
-	((unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming))
+	((unsigned int)(cudaEventBlockingSync | cudaEventDisableTiming | \
+	    cudaEventInterprocess))
 
 /* The priority of a stream made without one: the least priority. */
 #define STREAM_PRIORITY_DEFAULT 0
@@ -178,6 +179,10 @@ cudaEventCreateWithFlags(cudaEvent_t *event, unsigned int flags)
 	if ((flags & ~EVENT_FLAGS_KNOWN) != 0)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the event flags are not ones the runtime knows"));
+	if ((flags & cudaEventInterprocess) != 0 &&
+	    (flags & cudaEventDisableTiming) == 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "cudaEventInterprocess requires cudaEventDisableTiming"));
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);

@@ -2045,3 +2045,13 @@ of cudaStreamWaitEvent supplies the default flag. The fake streams and
 ordering cases passed all 130 and 102 checks. The SDK declaration check passed
 after failing on the missing argument. The coverage rows record this evidence
 and the remaining stream lifetime, ordering and capture work.
+
+## 2026-12-18 — Runtime event creation flags (#2433)
+
+A valid interprocess event request reaches the native driver and receives its
+capability error. Requests without the required DisableTiming flag return an
+invalid-value error. The fake event-creation case went from 30 passing checks
+and two failures to 32 passing checks. Default event creation passed on the
+integration tree after the named base refused it. The row awaits native
+GB10 and GB206 device coverage. IPC needs descriptor transport and a shareable
+event allocation.

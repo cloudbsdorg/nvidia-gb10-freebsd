@@ -78,7 +78,8 @@ typedef enum cudaStreamFlags cudaStreamFlags;
 enum cudaEventFlags {
 	cudaEventDefault = 0,
 	cudaEventBlockingSync = 1,
-	cudaEventDisableTiming = 2
+	cudaEventDisableTiming = 2,
+	cudaEventInterprocess = 4
 };
 typedef enum cudaEventFlags cudaEventFlags;
 

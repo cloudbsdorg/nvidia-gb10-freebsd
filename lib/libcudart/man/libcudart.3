@@ -297,6 +297,14 @@ for work that is not done: that is an answer, and it is not the error of the
 thread, so
 .Fn cudaGetLastError
 does not report it.
+The
+.Dv cudaEventInterprocess
+flag requires
+.Dv cudaEventDisableTiming .
+A valid interprocess event request returns
+.Dv cudaErrorNotSupported
+because the native provider has no cross-process event transport.
+.Pp
 An event that was never recorded is reached at once; the time between events
 needs both recorded and made with timing.
 .Fn cudaDeviceSynchronize
