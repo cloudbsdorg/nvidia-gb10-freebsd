@@ -237,6 +237,43 @@ st.global.b32 [%rd],%d; ret; }}"""
                           'applypriority.global.L2::evict_normal [%rd],128;'
                           'griddepcontrol.launch_dependents;')
 
+    def test_permutation(self):
+        source = bytes.fromhex('0182ff007f819533')
+        low, high = (int.from_bytes(part, 'little') for part in (source[:4], source[4:]))
+        modes = {
+            'f4e': ('0123', '1234', '2345', '3456'),
+            'b4e': ('0765', '1076', '2107', '3210'),
+            'rc8': ('0000', '1111', '2222', '3333'),
+            'ecl': ('0123', '1123', '2223', '3333'),
+            'ecr': ('0000', '0111', '0122', '0123'),
+            'rc16': ('0101', '2323', '0101', '2323'),
+        }
+        for mode, selectors in modes.items():
+            for index, order in enumerate(selectors):
+                want = bytes(source[int(i)] for i in order)
+                self.assertEqual(evaluate(f'prmt.b32.{mode} %d,%a,%b,%d;',
+                                          a=low, b=high, d=index | 0xff00),
+                                 int.from_bytes(want, 'little'))
+        rng = random.Random(0)
+        for selector in [0, 0xffff, 0x3210, 0x7654, 0xfedc, 0xba98,
+                         *(rng.getrandbits(WORD) for _ in range(64))]:
+            expected = bytearray()
+            for i in range(4):
+                part = selector >> (4 * i)
+                byte = source[part & 7]
+                expected.append((255 if byte >= 128 else 0) if part & 8 else byte)
+            self.assertEqual(evaluate('prmt.b32 %d,%a,%b,%d;', a=low, b=high, d=selector),
+                             int.from_bytes(expected, 'little'))
+        for body in ('prmt.b32 %d,%a,%b;', 'prmt.b32.f4 %d,%a,%b,%d;',
+                     'prmt.b32 %d,%__cn_x,%b,%d;', 'prmt.b64 %d,%a,%b,%d;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_permutation(self):
+        for suffix in ('', '.f4e', '.b4e', '.rc8', '.ecl', '.ecr', '.rc16'):
+            with self.subTest(mode=suffix):
+                self.compile_body(f'prmt.b32{suffix} %d,%a,%b,%d;')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))

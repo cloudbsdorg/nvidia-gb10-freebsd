@@ -65,6 +65,7 @@ Load destinations must be distinct and separate from the address.
 Prefetch and cache priority hints with simple register addresses emit no
 code.
 Both grid dependency operations rely on synchronous launches.
+Byte permutation accepts a register selector and all six specialized modes.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.

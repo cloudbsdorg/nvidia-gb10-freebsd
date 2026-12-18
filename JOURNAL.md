@@ -2065,3 +2065,8 @@ Device execution on GB206 and GB10 remains pending.
 
 Recognize optional cache advice with register addresses and grid dependencies on synchronous launches. Test malformed operands and sizes.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Lower byte permutation and specialized selectors
+
+Select bytes from a register pair, replicating signs for generic selectors. Check all six specialized modes and aliased selectors.
+Device execution on GB206 and GB10 remains pending.

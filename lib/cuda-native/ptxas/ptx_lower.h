@@ -11,6 +11,9 @@
 
 const char *ptx_expand(FILE *, const char *, const char *);
 
+bool ptx_permute(FILE *, const char *, size_t, const char *, const char *,
+    const char *, const char *);
+
 /* Return owned compiler input, or NULL on allocation failure. */
 char *ptx_lower(const char *, size_t, size_t *);
 

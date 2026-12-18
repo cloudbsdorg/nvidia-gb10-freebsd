@@ -150,7 +150,8 @@ static bool
 temporary(const char *reg)
 {
 	return (!strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y") ||
-	    !strcmp(reg, "%__cn_n") || !strcmp(reg, "%__cn_t"));
+	    !strcmp(reg, "%__cn_n") || !strcmp(reg, "%__cn_t") ||
+	    !strcmp(reg, "%__cn_r") || !strcmp(reg, "%__cn_s"));
 }
 
 /* PTX ISA, special registers. Threads in a CTA are grouped into
@@ -179,38 +180,10 @@ lane(FILE *out, const char *dst, const char *src)
 	return (true);
 }
 
-/* The low and high words form a single unsigned double word. PTX shf
- * selects the high result for a left shift and the low for a right shift. */
-static const char *
-funnel(FILE *out, const char *p, const char *end)
+static void
+emit_funnel(FILE *out, const char *dst, const char *lo, const char *hi,
+    const char *count, bool left, bool wrap)
 {
-	static const char *const forms[] = {
-		"shf.l.wrap.b32", "shf.r.wrap.b32",
-		"shf.l.clamp.b32", "shf.r.clamp.b32"
-	};
-	char dst[REGISTER_SIZE], lo[REGISTER_SIZE], hi[REGISTER_SIZE], count[REGISTER_SIZE];
-	size_t i, n;
-	bool left, wrap;
-
-	for (i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
-		n = strlen(forms[i]);
-		if ((size_t)(end - p) > n && !memcmp(p, forms[i], n) &&
-		    isspace((unsigned char)p[n]))
-			break;
-	}
-	if (i == sizeof(forms) / sizeof(forms[0]))
-		return (NULL);
-	left = strstr(forms[i], ".l.") != NULL;
-	wrap = strstr(forms[i], ".wrap.") != NULL;
-	p = operand(p + n, end, dst, ',');
-	if (p != NULL)
-		p = operand(p, end, lo, ',');
-	if (p != NULL)
-		p = operand(p, end, hi, ',');
-	if (p != NULL)
-		p = operand(p, end, count, ';');
-	if (!p || temporary(dst) || temporary(lo) || temporary(hi) || temporary(count))
-		return (NULL);
 	fputs("{ .reg .b64 %__cn_x; .reg .b64 %__cn_y; .reg .b32 %__cn_n;", out);
 	if (wrap)
 		fprintf(out, "and.b32 %%__cn_n,%s,%u;", count, WORD - 1);
@@ -231,6 +204,38 @@ funnel(FILE *out, const char *p, const char *end)
 	if (left)
 		fprintf(out, "shr.u64 %%__cn_x,%%__cn_x,%u;", WORD);
 	fprintf(out, "cvt.u32.u64 %s,%%__cn_x; }", dst);
+}
+
+/* The low and high words form a single unsigned double word. PTX shf
+ * selects the high result for a left shift and the low for a right shift. */
+static const char *
+ternary(FILE *out, const char *p, const char *end)
+{
+	const char *op = p;
+	char dst[REGISTER_SIZE], lo[REGISTER_SIZE], hi[REGISTER_SIZE], count[REGISTER_SIZE];
+	bool left, wrap;
+	size_t n = 0;
+
+	while (p + n < end && !isspace((unsigned char)p[n]))
+		n++;
+	p = operand(p + n, end, dst, ',');
+	if (p != NULL)
+		p = operand(p, end, lo, ',');
+	if (p != NULL)
+		p = operand(p, end, hi, ',');
+	if (p != NULL)
+		p = operand(p, end, count, ';');
+	if (!p || temporary(dst) || temporary(lo) || temporary(hi) || temporary(count))
+		return (NULL);
+	if (*op == 'p')
+		return (ptx_permute(out, op, n, dst, lo, hi, count) ? p : NULL);
+#define MATCH(name) (n == sizeof(name) - 1 && !memcmp(op, name, n))
+	left = MATCH("shf.l.wrap.b32") || MATCH("shf.l.clamp.b32");
+	wrap = MATCH("shf.l.wrap.b32") || MATCH("shf.r.wrap.b32");
+	if (!left && !wrap && !MATCH("shf.r.clamp.b32"))
+		return (NULL);
+#undef MATCH
+	emit_funnel(out, dst, lo, hi, count, left, wrap);
 	return (p);
 }
 
@@ -410,7 +415,9 @@ ptx_expand(FILE *out, const char *p, const char *end)
 		return (next);
 	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
 		return (vector_memory(out, p, end));
-	if (*p == 's')
-		return (funnel(out, p, end));
+	if ((size_t)(end - p) >= sizeof("shf.") - 1 &&
+	    (!memcmp(p, "shf.", sizeof("shf.") - 1) ||
+	    !memcmp(p, "prmt", sizeof("prmt") - 1)))
+		return (ternary(out, p, end));
 	return (scalar(out, p, end));
 }
