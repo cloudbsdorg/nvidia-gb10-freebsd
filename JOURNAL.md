@@ -2122,3 +2122,8 @@ scratch in tmp/.
 
 - Add FP32, FP64 and complex FP32 batched LU factorization with optional one-based pivots and per-matrix diagnostics.
 - Guarded missing-export reds, host pivot order and singularity checks, argument diagnostics, and fake diagnostic, zero-order, and factorization launches.
+
+## 2026-12-18 #2433 Add native batched solves from LU factors
+
+- Add FP32, FP64 and complex FP32 batched solves from packed LU factors. Use the specified transpose mode and the corresponding pivot order.
+- Guarded missing-export reds, host packed-LU solves for each transpose mode, inverse pivots and invalid inputs, and an accepted and refused fake launch per precision.

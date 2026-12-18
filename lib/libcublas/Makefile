@@ -20,6 +20,7 @@ SRCS+=		cublas_vector_update.c
 CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
 SRCS+=		cublas_lu_factor.c
+SRCS+=		cublas_lu_solve.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -91,6 +92,16 @@ cublas_trsm_device.o: ${TRSM_DEPS}
 cublas_trsm_device.pico: ${TRSM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
+OBJS+=		cublas_lu_solve_device.o
+LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${.CURDIR}/lu_solve_math.h \
+		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
+		${.CURDIR}/gemm_math.h
+cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
+cublas_lu_solve_device.pico: ${LU_SOLVE_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
 .endif
 
 # The absolute reduction kernel shares its arithmetic with the host backend.
@@ -141,5 +152,7 @@ cublas_vector_reduce.o cublas_vector_reduce.pico \
 cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
 
 cublas_trsm.o cublas_trsm.pico: cublas_api_args.h
+
+cublas_lu_solve.o cublas_lu_solve.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>
