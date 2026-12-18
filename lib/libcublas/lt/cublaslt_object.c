@@ -8,8 +8,9 @@
  * with the wrong size is refused instead of read as another type.  The
  * leading dimension of a layout is not negative, but is not checked against its rows: the order
  * attribute, set after the layout is made, says which of rows and columns
- * it has to hold, and the matmul (refused for now) is where that is judged.
+ * it has to hold. Matmul checks the leading dimension against that order.
  */
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -40,9 +41,26 @@ static const unsigned char pref_sizes[CBLT_PREF_SLOTS] = {
 	[CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES] = sizeof(uint64_t)
 };
 
-/* The same for the matrix layout attributes. */
-static const unsigned char layout_sizes[CBLT_LAYOUT_SLOTS] = {
-	4, 4, 8, 8, 8, 4, 8, 8
+/* Each public layout attribute selects one member of the typed layout. */
+struct layout_attribute {
+	size_t offset;
+	size_t size;
+};
+
+#define LAYOUT_ATTRIBUTE(field) { \
+	.offset = offsetof(struct cblt_matrix_info, field), \
+	.size = sizeof(((struct cblt_matrix_info *)0)->field) \
+}
+
+static const struct layout_attribute layout_fields[CBLT_LAYOUT_SLOTS] = {
+	[CUBLASLT_MATRIX_LAYOUT_TYPE] = LAYOUT_ATTRIBUTE(type),
+	[CUBLASLT_MATRIX_LAYOUT_ORDER] = LAYOUT_ATTRIBUTE(order),
+	[CUBLASLT_MATRIX_LAYOUT_ROWS] = LAYOUT_ATTRIBUTE(rows),
+	[CUBLASLT_MATRIX_LAYOUT_COLS] = LAYOUT_ATTRIBUTE(cols),
+	[CUBLASLT_MATRIX_LAYOUT_LD] = LAYOUT_ATTRIBUTE(ld),
+	[CUBLASLT_MATRIX_LAYOUT_BATCH_COUNT] = LAYOUT_ATTRIBUTE(batch),
+	[CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET] = LAYOUT_ATTRIBUTE(stride),
+	[CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET] = LAYOUT_ATTRIBUTE(plane)
 };
 
 /* Keep the bytes of an attribute: 0 when the attribute is unknown or the
@@ -77,13 +95,13 @@ object_new(void **out, size_t size, uint32_t magic)
 }
 
 /* Whether the pointer is a live object of the kind the mark names. */
-static int
-object_live(const void *object, uint32_t magic)
+bool
+cblt_object_live(const void *object, uint32_t magic)
 {
 	uint32_t seen = 0;
 
 	if (object == NULL)
-		return (0);
+		return (false);
 	memcpy(&seen, object, sizeof(seen));
 	return (seen == magic);
 }
@@ -93,7 +111,7 @@ object_free(void *object, uint32_t magic)
 {
 	uint32_t dead = 0;
 
-	if (!object_live(object, magic))
+	if (!cblt_object_live(object, magic))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	memcpy(object, &dead, sizeof(dead));
 	free(object);
@@ -142,7 +160,7 @@ cublasLtMatmulDescGetAttribute(cublasLtMatmulDesc_t matmulDesc,
 	int index = (int)attr;
 	size_t width;
 
-	if (!object_live(matmulDesc, CBLT_DESC_MAGIC) ||
+	if (!cblt_object_live(matmulDesc, CBLT_DESC_MAGIC) ||
 	    index < 0 || index >= CBLT_DESC_SLOTS)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	width = desc_sizes[index];
@@ -160,7 +178,7 @@ cublasStatus_t
 cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t matmulDesc,
     cublasLtMatmulDescAttributes_t attr, const void *buf, size_t sizeInBytes)
 {
-	if (!object_live(matmulDesc, CBLT_DESC_MAGIC))
+	if (!cblt_object_live(matmulDesc, CBLT_DESC_MAGIC))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (attr_status(attr_store(matmulDesc->attr, desc_sizes,
 	    CBLT_DESC_SLOTS, (int)attr, buf, sizeInBytes)));
@@ -170,19 +188,18 @@ cublasStatus_t
 cublasLtMatrixLayoutCreate(cublasLtMatrixLayout_t *matLayout, cudaDataType type,
     uint64_t rows, uint64_t cols, int64_t ld)
 {
-	cublasStatus_t st;
+	cublasStatus_t status;
 
 	if (matLayout == NULL || ld < 0)
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	st = object_new((void **)matLayout, sizeof(**matLayout),
+	status = object_new((void **)matLayout, sizeof(**matLayout),
 	    CBLT_LAYOUT_MAGIC);
-	if (st == CUBLAS_STATUS_SUCCESS) {
-		(*matLayout)->type = (int)type;
-		(*matLayout)->rows = rows;
-		(*matLayout)->cols = cols;
-		(*matLayout)->ld = ld;
-	}
-	return (st);
+	if (status == CUBLAS_STATUS_SUCCESS)
+		(*matLayout)->info = (struct cblt_matrix_info){
+		    .type = type, .order = CUBLASLT_ORDER_COL, .rows = rows,
+		    .cols = cols, .ld = ld, .batch = 1
+		};
+	return (status);
 }
 
 cublasStatus_t
@@ -195,10 +212,18 @@ cublasStatus_t
 cublasLtMatrixLayoutSetAttribute(cublasLtMatrixLayout_t matLayout,
     cublasLtMatrixLayoutAttribute_t attr, const void *buf, size_t sizeInBytes)
 {
-	if (!object_live(matLayout, CBLT_LAYOUT_MAGIC))
+	const int index = (int)attr;
+	const struct layout_attribute *field;
+
+	if (!cblt_object_live(matLayout, CBLT_LAYOUT_MAGIC) || buf == NULL ||
+	    index < 0 || index >= CBLT_LAYOUT_SLOTS)
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	return (attr_status(attr_store(matLayout->attr, layout_sizes,
-	    CBLT_LAYOUT_SLOTS, (int)attr, buf, sizeInBytes)));
+	field = &layout_fields[index];
+	if (field->size == 0 || sizeInBytes != field->size)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	memcpy((unsigned char *)&matLayout->info + field->offset, buf,
+	    field->size);
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 cublasStatus_t
@@ -214,7 +239,7 @@ cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t pref,
     cublasLtMatmulPreferenceAttributes_t attr, const void *buf,
     size_t sizeInBytes)
 {
-	if (!object_live(pref, CBLT_PREF_MAGIC))
+	if (!cblt_object_live(pref, CBLT_PREF_MAGIC))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (attr_status(attr_store(pref->attr, pref_sizes, CBLT_PREF_SLOTS,
 	    (int)attr, buf, sizeInBytes)));

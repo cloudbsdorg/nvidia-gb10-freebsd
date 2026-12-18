@@ -2040,3 +2040,8 @@ scratch in tmp/.
 ## 2026-12-18 #2433 native cuBLASLt attribute access
 - The guarded red regression failed for the missing descriptor getter and preference setter. The getter shares storage with the setter and returns documented defaults and exact attribute widths. The preference setter stores the SDK's search mode and workspace limit.
 - The host regression checks descriptor initialization and mutation, pointer and integer attributes, size queries, and invalid handles, buffers, sizes and attribute numbers.
+
+## 2026-12-18 #2433 native cuBLASLt FP8 tensor scaling
+
+- The guarded red regression failed when the native heuristic refused a valid E4M3 matmul. The new zero-workspace algorithm supports column-major TN matmul with tensorwide scaling, FP32 accumulation, and FP32 or BF16 output.
+- The device launch reads scale pointers on the caller's stream. The host backend shares the cell computation, and the device fixture can check fake-provider launch acceptance or arithmetic on GB10.

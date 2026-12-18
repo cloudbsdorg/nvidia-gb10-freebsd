@@ -8,7 +8,7 @@ LIB=		cublasLt
 SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 API=		${.CURDIR}/../api
-SRCS=		cublaslt_handle.c cublaslt_object.c cublaslt_refuse.c \
+SRCS=		cublaslt_handle.c cublaslt_object.c cublaslt_matmul.c \
 		cublaslt_api_gen.c
 SDKINC?=	${.CURDIR}/../../cuda-native/sdk/include
 CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
@@ -16,6 +16,27 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 WARNS?=		3
 CLEANFILES+=	cublaslt_api_gen.c cublas_api_args.h
 LDFLAGS+=	-Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
+
+# Optional CUDA-core FP8 kernels built with the native SDK.
+CUDA_NATIVE_SDK?=
+.if !empty(CUDA_NATIVE_SDK)
+CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
+		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
+		-Wall -Wextra -Werror -I${SDKINC}
+CFLAGS+=	-DCB_HAVE_DEVICE
+LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
+LDADD+=		-lcudart
+OBJS+=		cublaslt_fp8.o
+FP8_CUDA=	${.CURDIR}/../device/cublaslt_fp8.cu
+FP8_DEPS=	${FP8_CUDA} ${.CURDIR}/cublaslt_fp8.h ${.CURDIR}/../gemm_math.h
+cublaslt_fp8.o: ${FP8_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${FP8_CUDA} -o ${.TARGET}
+cublaslt_fp8.pico: ${FP8_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${FP8_CUDA} -o ${.TARGET}
+.endif
 
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).
@@ -27,7 +48,7 @@ cublaslt_api_gen.c: ${API}/cublas_api.def ${API}/genapi.awk cublas_api_args.h
 	awk -v mode=wrapper -v select=lt -f ${API}/genapi.awk \
 	    ${API}/cublas_api.def > ${.TARGET}
 
-cublaslt_refuse.o cublaslt_refuse.pico cublaslt_api_gen.o cublaslt_api_gen.pico: \
+cublaslt_matmul.o cublaslt_matmul.pico cublaslt_api_gen.o cublaslt_api_gen.pico: \
     cublas_api_args.h
 
 .include <bsd.lib.mk>

@@ -7,6 +7,7 @@
 #ifndef CUBLASLT_INTERNAL_H_
 #define CUBLASLT_INTERNAL_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <cublasLt.h>
@@ -19,6 +20,7 @@ struct cublasLtContext {
 };
 
 int cblt_handle_valid(cublasLtHandle_t h);
+bool cblt_object_live(const void *object, uint32_t magic);
 
 /* The marks of the live descriptors, layouts and preferences. */
 #define CBLT_DESC_MAGIC 0x43424c44u
@@ -30,7 +32,7 @@ int cblt_handle_valid(cublasLtHandle_t h);
  * attribute number of the reference up to the last one the library knows. */
 #define CBLT_ATTR_BYTES 8
 #define CBLT_DESC_SLOTS (CUBLASLT_MATMUL_DESC_AMAX_D_POINTER + 1)
-#define CBLT_LAYOUT_SLOTS 8
+#define CBLT_LAYOUT_SLOTS (CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET + 1)
 #define CBLT_PREF_SLOTS (CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES + 1)
 
 struct cublasLtMatmulDescOpaque {
@@ -38,12 +40,15 @@ struct cublasLtMatmulDescOpaque {
 	unsigned char attr[CBLT_DESC_SLOTS][CBLT_ATTR_BYTES];
 };
 
+struct cblt_matrix_info {
+	uint64_t rows, cols;
+	int64_t ld, stride, plane;
+	int32_t type, order, batch;
+};
+
 struct cublasLtMatrixLayoutOpaque {
 	uint32_t magic;
-	int type;
-	uint64_t rows, cols;
-	int64_t ld;
-	unsigned char attr[CBLT_LAYOUT_SLOTS][CBLT_ATTR_BYTES];
+	struct cblt_matrix_info info;
 };
 
 struct cublasLtMatmulPreferenceOpaque {

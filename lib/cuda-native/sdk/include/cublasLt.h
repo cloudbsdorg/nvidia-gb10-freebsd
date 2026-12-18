@@ -5,11 +5,9 @@
  * <cublasLt.h> - cuda-native libcublas (Track #2432).  The subset of the
  * cuBLASLt API that ggml's CUDA backend names: the handle, the matmul
  * descriptor, the matrix layout, the preference and the heuristic search.
- * The descriptors keep what a program sets on them.  The search answers
- * CUBLAS_STATUS_NOT_SUPPORTED and returns no algorithm, and the matmul call
- * answers CUBLAS_STATUS_NOT_SUPPORTED: a caller that asks the search first,
- * as ggml does for its FP8 path, falls back to the plain GEMM.  The values
- * are the ones the public cuBLASLt reference documents.
+ * The descriptors keep what a program sets on them. The native FP8 path
+ * supports tensorwide scaling and single column-major matmuls with FP32
+ * or BF16 output. The public attributes use the reference values.
  */
 #ifndef CUBLASLT_H_
 #define CUBLASLT_H_
@@ -71,6 +69,11 @@ typedef enum cublasLtMatrixLayoutAttribute_t {
 	CUBLASLT_MATRIX_LAYOUT_STRIDED_BATCH_OFFSET = 6,
 	CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET = 7
 } cublasLtMatrixLayoutAttribute_t;
+
+typedef enum cublasLtOrder_t {
+	CUBLASLT_ORDER_COL = 0,
+	CUBLASLT_ORDER_ROW = 1
+} cublasLtOrder_t;
 
 typedef enum cublasLtEpilogue_t {
 	CUBLASLT_EPILOGUE_DEFAULT = 1
