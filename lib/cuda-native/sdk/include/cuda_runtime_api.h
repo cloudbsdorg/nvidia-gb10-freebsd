@@ -142,7 +142,11 @@ extern cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
 extern cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
     unsigned int flags, int priority);
 extern cudaError_t cudaStreamWaitEvent(cudaStream_t stream,
-    cudaEvent_t event, unsigned int flags);
+    cudaEvent_t event, unsigned int flags
+#ifdef __cplusplus
+    = cudaEventWaitDefault
+#endif
+    );
 extern cudaError_t cudaStreamDestroy(cudaStream_t stream);
 extern cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 extern cudaError_t cudaStreamQuery(cudaStream_t stream);

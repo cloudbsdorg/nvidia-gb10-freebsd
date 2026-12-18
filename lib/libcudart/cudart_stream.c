@@ -106,6 +106,13 @@ cudaDeviceGetStreamPriorityRange(int *leastPriority, int *greatestPriority)
 	return (cudaSuccess);
 }
 
+/* The Driver API uses a null handle for the legacy default stream. */
+static CUstream
+legacy_stream_handle(cudaStream_t stream)
+{
+	return (stream == cudaStreamLegacy ? NULL : stream);
+}
+
 cudaError_t
 cudaStreamDestroy(cudaStream_t stream)
 {
@@ -114,7 +121,7 @@ cudaStreamDestroy(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamDestroy(stream),
+	return (poll_result(cuStreamDestroy(legacy_stream_handle(stream)),
 	    "the driver refused to destroy the stream"));
 }
 
@@ -126,7 +133,7 @@ cudaStreamSynchronize(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamSynchronize(stream),
+	return (poll_result(cuStreamSynchronize(legacy_stream_handle(stream)),
 	    "the driver could not wait for the stream"));
 }
 
@@ -138,7 +145,7 @@ cudaStreamQuery(cudaStream_t stream)
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamQuery(stream),
+	return (poll_result(cuStreamQuery(legacy_stream_handle(stream)),
 	    "the driver could not ask the stream for its state"));
 }
 
@@ -155,7 +162,8 @@ cudaStreamWaitEvent(cudaStream_t stream, cudaEvent_t event,
 	status = stream_ready();
 	if (status != cudaSuccess)
 		return (status);
-	return (poll_result(cuStreamWaitEvent(stream, event, flags),
+	return (poll_result(cuStreamWaitEvent(legacy_stream_handle(stream),
+	    event, flags),
 	    "the driver refused to make the stream wait for the event"));
 }
 

@@ -264,7 +264,19 @@ call the driver call of the same meaning;
 and
 .Fn cudaEventElapsedTime
 call the event calls of the driver.
-The default stream is the stream of handle zero.
+The legacy default stream has handle zero.
+.Fn cudaStreamDestroy ,
+.Fn cudaStreamSynchronize ,
+.Fn cudaStreamQuery
+and
+.Fn cudaStreamWaitEvent
+also accept the explicit
+.Dv cudaStreamLegacy
+handle as a reference to that stream.
+In C++, the flags argument of
+.Fn cudaStreamWaitEvent
+defaults to
+.Dv cudaEventWaitDefault .
 .Pp
 A stream that was destroyed, a handle that was never made, a handle of the
 default stream given to

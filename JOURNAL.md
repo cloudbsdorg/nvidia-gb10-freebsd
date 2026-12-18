@@ -2036,3 +2036,12 @@ The named base refused both ordinary creation calls and lacked the priority
 exports. The integration tree failed six new checks for out-of-range
 priorities and the native range. The updated tree passes all 126 checks in
 the focused libcudart streams case.
+
+## 2026-12-18 — Explicit legacy Runtime stream handle (#2433)
+
+The Runtime routes the explicit legacy stream handle through the existing
+null-stream path for destroy, synchronize, query and wait. The C++ declaration
+of cudaStreamWaitEvent supplies the default flag. The fake streams and
+ordering cases passed all 130 and 102 checks. The SDK declaration check passed
+after failing on the missing argument. The coverage rows record this evidence
+and the remaining stream lifetime, ordering and capture work.
