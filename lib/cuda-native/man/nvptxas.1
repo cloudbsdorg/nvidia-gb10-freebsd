@@ -58,6 +58,9 @@ The mov.u32 forms of %laneid, %lanemask_eq and %lanemask_lt use the
 linear thread rank within the block.
 The register forms of neg and abs support f16, bf16 and their packed
 pairs without the flush-to-zero modifier.
+The same types support unmodified min and max.
+They select the numeric operand when only one input is NaN and order
+negative zero below positive zero.
 Funnel shifts accept register operands in both wrap and clamp modes.
 Global vector loads and stores accept v2 and v4 with b32, b64 or f32
 elements and a simple address register.

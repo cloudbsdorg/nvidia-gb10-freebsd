@@ -10,6 +10,8 @@
 #include <stdio.h>
 
 const char *ptx_expand(FILE *, const char *, const char *);
+void ptx_extreme(FILE *, bool, bool, bool, const char *, const char *,
+    const char *);
 bool ptx_permute(FILE *, const char *, size_t, const char *, const char *,
     const char *, const char *);
 

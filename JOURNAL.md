@@ -2081,3 +2081,10 @@ Device execution on GB206 and GB10 remains pending.
 The byte permutation emitter lives in ptx_lower_bytes.c and the kernel
 exit rewrite lives in ptx_lower_source.c. Point each row at its definition.
 The device checks and coverage counts stay the same.
+
+## 2026-12-18 #2433 Half and bfloat extrema
+
+The native helper rejected min and max. Convert each lane to an ordered
+integer key and select the original bits, with explicit handling of NaNs.
+The CPU oracle and sm_120 compile probes cover scalar and packed forms.
+Device output verification on GB206 and GB10 remains pending.

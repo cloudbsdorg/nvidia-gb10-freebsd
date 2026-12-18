@@ -159,6 +159,41 @@ st.global.b32 [%rd],%d; ret; }}"""
                                           f'{op}.{kind} %h,%h;'
                                           'st.global.b16 [%rd+4],%h;')
 
+    def test_extrema(self):
+        sign = 1 << (HALF - 1)
+        canonical_nan = sign - 1
+        for kind, infinity in [('f16', 0x7c00), ('bf16', 0x7f80)]:
+            ordered = [sign | infinity, sign | (infinity - 1), sign | 1,
+                       sign, 0, 1, infinity - 1, infinity]
+            cases = ordered + [infinity + 1, mask(HALF)]
+            for a in cases:
+                for b in cases:
+                    numbers = [x for x in ordered if x in (a, b)]
+                    for op, want in [('min', numbers[0] if numbers else canonical_nan),
+                                     ('max', numbers[-1] if numbers else canonical_nan)]:
+                        self.assertEqual(evaluate(f'{op}.{kind} %d,%d,%b;', d=a, b=b), want)
+                        high = want if a == b else (sign if op == 'min' else 0)
+                        upper_a, upper_b = (a, b) if a == b else (sign, 0)
+                        self.assertEqual(evaluate(f'{op}.{kind}x2 %d,%a,%d;',
+                                                  a=a | (upper_a << HALF),
+                                                  d=b | (upper_b << HALF)),
+                                         want | (high << HALF))
+        for body in ['min.ftz.f16 %d,%a,%b;', 'max.NaN.bf16 %d,%a,%b;',
+                     'min.f16 %d,%a;', 'max.bf16 %__cn_m,%a,%b;', 'max.f16 %d,%a,%__cn_r;',
+                     'min.f16x2 %d,%a,1;', 'max.bf16 %d,%a,%b,%d;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_extrema(self):
+        for op in ('min', 'max'):
+            for kind in ('f16', 'bf16'):
+                with self.subTest(op=op, kind=kind):
+                    self.compile_body(f'{op}.{kind}x2 %d,%a,%b;')
+                    self.compile_body('.reg .b16 %j; ld.global.b16 %h,[%rd];'
+                                      'ld.global.b16 %j,[%rd+2];'
+                                      f'{op}.{kind} %h,%h,%j;'
+                                      'st.global.b16 [%rd+4],%h;')
+
     def test_funnel(self):
         lo, hi = 0x12345678, 0x90abcdef
         pair = (hi << WORD) | lo

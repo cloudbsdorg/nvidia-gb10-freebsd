@@ -14,7 +14,7 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, HALF_NEG, HALF_ABS, ABS, POPC, CLZ, BREV, COPYSIGN };
+enum operation { LANE, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS, ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
@@ -31,6 +31,8 @@ struct instruction {
 	UNARY(name, op, "f16", HALF), UNARY(name, op, "bf16", HALF), \
 	UNARY(name, op, "f16x2", WORD), UNARY(name, op, "bf16x2", WORD)
 static const struct instruction instructions[] = {
+	HALF_FORMS("min", HALF_MIN),
+	HALF_FORMS("max", HALF_MAX),
 	HALF_FORMS("neg", HALF_NEG),
 	HALF_FORMS("abs", HALF_ABS),
 	UNARY("mov", LANE, "u32", WORD),
@@ -149,7 +151,7 @@ operand(const char *p, const char *end, char *name, char delimiter)
 static bool
 temporary(const char *reg)
 {
-	return (!strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y") ||
+	return (!strcmp(reg, "%__cn_m") || !strcmp(reg, "%__cn_x") || !strcmp(reg, "%__cn_y") ||
 	    !strcmp(reg, "%__cn_n") || !strcmp(reg, "%__cn_t") ||
 	    !strcmp(reg, "%__cn_r") || !strcmp(reg, "%__cn_s"));
 }
@@ -386,21 +388,27 @@ scalar(FILE *out, const char *p, const char *end)
 	for (i = 0; i < sizeof(instructions) / sizeof(instructions[0]); i++) {
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);
+		bool extrema = ins->op == HALF_MIN || ins->op == HALF_MAX;
+		bool binary = extrema || ins->op == COPYSIGN;
 
 		if ((size_t)(end - p) <= n || memcmp(p, ins->opcode, n) ||
 		    !isspace((unsigned char)p[n]))
 			continue;
 		p = operand(p + n, end, dst, ',');
 		if (p != NULL)
-			p = operand(p, end, src, ins->op == COPYSIGN ? ',' : ';');
-		if (p != NULL && ins->op == COPYSIGN)
+			p = operand(p, end, src, binary ? ',' : ';');
+		if (p != NULL && binary)
 			p = operand(p, end, mag, ';');
 		/* Scoped temporaries shadow only operands of this expansion. */
-		if (p != NULL && (temporary(dst) || temporary(src) || temporary(mag)))
+		if (p == NULL || temporary(dst) || temporary(src) || temporary(mag))
 			return (NULL);
-		if (p != NULL && ins->op == LANE)
+		if (ins->op == LANE)
 			return (lane(out, dst, src) ? p : NULL);
-		if (p != NULL)
+		if (extrema)
+			ptx_extreme(out, ins->op == HALF_MAX,
+			    strstr(ins->opcode, ".bf16") != NULL,
+			    ins->bits == WORD, dst, src, mag);
+		else
 			emit(out, ins, dst, src, mag);
 		return (p);
 	}
