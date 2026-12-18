@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:cuda-native:schema:cublas-conf/1",
+  "title": "cublas-conf output, version 1",
+  "description": "What cublas-conf writes: one document for --json, and for --jsonl a header line, one line per entry point and a total line. Every object names its schema. Every version is a string and three integers.",
+  "oneOf": [
+    { "$ref": "#/$defs/document" },
+    { "$ref": "#/$defs/header" },
+    { "$ref": "#/$defs/entry_line" },
+    { "$ref": "#/$defs/total" }
+  ],
+  "$defs": {
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["string", "major", "minor", "patch"],
+      "properties": {
+        "string": { "type": "string" },
+        "major": { "type": "integer", "minimum": 0 },
+        "minor": { "type": "integer", "minimum": 0 },
+        "patch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "failure": {
+      "oneOf": [ { "type": "string" }, { "const": null } ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "cases", "passed", "failed", "status", "first_failure"],
+      "properties": {
+        "name": { "type": "string" },
+        "kind": { "enum": ["implemented", "refused"] },
+        "cases": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "status": { "enum": ["pass", "fail", "missing", "skipped"] },
+        "first_failure": { "$ref": "#/$defs/failure" }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "tool", "version", "library", "memory", "entries", "cases", "passed", "failed", "ok"],
+      "properties": {
+        "schema": { "const": "cublas-conf/1" },
+        "kind": { "const": "document" },
+        "tool": { "const": "cublas-conf" },
+        "version": { "$ref": "#/$defs/version" },
+        "library": { "type": "string" },
+        "memory": { "enum": ["host", "device"] },
+        "entries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entry" } },
+        "cases": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "ok": { "type": "boolean" }
+      }
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "tool", "version", "library", "memory"],
+      "properties": {
+        "schema": { "const": "cublas-conf/1" },
+        "kind": { "const": "header" },
+        "tool": { "const": "cublas-conf" },
+        "version": { "$ref": "#/$defs/version" },
+        "library": { "type": "string" },
+        "memory": { "enum": ["host", "device"] }
+      }
+    },
+    "entry_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "entry"],
+      "properties": {
+        "schema": { "const": "cublas-conf/1" },
+        "kind": { "const": "entry" },
+        "entry": { "$ref": "#/$defs/entry" }
+      }
+    },
+    "total": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "kind", "cases", "passed", "failed", "ok"],
+      "properties": {
+        "schema": { "const": "cublas-conf/1" },
+        "kind": { "const": "total" },
+        "cases": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "ok": { "type": "boolean" }
+      }
+    }
+  }
+}

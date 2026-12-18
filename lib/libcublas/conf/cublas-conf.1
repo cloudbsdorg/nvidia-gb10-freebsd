@@ -1,0 +1,95 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 15, 2026
+.Dt CUBLAS-CONF 1
+.Os
+.Sh NAME
+.Nm cublas-conf
+.Nd conformance checker of the cuBLAS subset
+.Sh SYNOPSIS
+.Nm
+.Op Fl -lib Ar path
+.Op Fl -memory Cm host | device
+.Op Fl -large
+.Op Fl -entry Ar name
+.Op Fl -json | Fl -jsonl | Fl -list
+.Nm
+.Fl -version | Fl -help
+.Sh DESCRIPTION
+.Nm
+loads a cuBLAS library by name, runs every entry point of the subset that
+ggml's CUDA backend calls against fixed vectors and a CPU reference, and
+reports one row per entry point.
+It links no cuBLAS: it opens the library with
+.Xr dlopen 3 ,
+so the same program checks the host backend of
+.Xr libcublas 3 ,
+a library on a device, and the fake library of its own tests.
+.Pp
+The reference sums every product in double precision.
+The tolerance is the rounding an entry point is allowed: a single
+precision accumulation of
+.Dq k + 2
+steps on the sum of the absolute products, and one rounding to the type of
+the output.
+Every case also checks that the output outside the
+.Dq m x n
+block of each matrix, the padding rows of a leading dimension and the
+padding between two strided matrices, is exactly as it was, and that an
+output with
+.Dq beta
+zero is never read (it starts as NaN).
+.Pp
+The negative cases call each GEMM entry point with one argument made wrong
+(a null handle, a negative size, a leading dimension below the rows, an
+operation out of range, a null pointer, an unsupported type, an unknown
+algorithm) and check the status and that the output stays untouched.
+The entry points the library declares and refuses answer
+.Dv CUBLAS_STATUS_NOT_SUPPORTED
+and are checked for exactly that.
+.Pp
+The options are:
+.Bl -tag -width Ds
+.It Fl -lib Ar path
+The library to load; the default is
+.Pa libcublas.so.13 ,
+found by the dynamic linker.
+.It Fl -memory Cm host | device
+Where the matrices live.
+.Cm host
+is plain memory, for the host backend and the fake library;
+.Cm device
+allocates through
+.Pa libcudart.so.13
+and copies the results back.
+.It Fl -large
+Also run the large sizes.
+.It Fl -entry Ar name
+Run one entry point, for example
+.Ar cublasGemmEx .
+.It Fl -json
+Write one JSON document, schema
+.Sy cublas-conf/1 .
+.It Fl -jsonl
+Write a header line, one line per entry point and a total line, schema
+.Sy cublas-conf/1 .
+.It Fl -list
+List the entry points and whether each is implemented or refused.
+.El
+.Pp
+Every version in the JSON is a string with three integers.
+The schema is
+.Pa share/cuda-native/schema/cublas-conf-1.schema.json .
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+Every case passed.
+.It 1
+A case failed, or an entry point is not exported.
+.It 2
+The usage is wrong or the library cannot be loaded.
+.El
+.Sh SEE ALSO
+.Xr libcublas 3
+.Sh AUTHORS
+.An REVYTECH, Inc.
