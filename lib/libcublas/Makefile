@@ -16,6 +16,8 @@ SRCS+=		cublas_gemv.c
 SRCS+=		cublas_vector_transfer.c
 SRCS+=		cublas_vector_reduce.c
 SRCS+=		cublas_vector_update.c
+# The scaled norm only takes square roots of nonnegative values.
+CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \

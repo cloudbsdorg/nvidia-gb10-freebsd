@@ -140,6 +140,10 @@ typedef struct __half __half;
 #define cublasDaxpy cublasDaxpy_v2
 #define cublasScopy cublasScopy_v2
 #define cublasDcopy cublasDcopy_v2
+#define cublasSdot cublasSdot_v2
+#define cublasDdot cublasDdot_v2
+#define cublasSnrm2 cublasSnrm2_v2
+#define cublasDnrm2 cublasDnrm2_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -265,6 +269,15 @@ cublasStatus_t cublasScopy_v2(cublasHandle_t handle, int n,
     const float *x, int incx, float *y, int incy);
 cublasStatus_t cublasDcopy_v2(cublasHandle_t handle, int n,
     const double *x, int incx, double *y, int incy);
+
+cublasStatus_t cublasSdot_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, const float *y, int incy, float *result);
+cublasStatus_t cublasDdot_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, const double *y, int incy, double *result);
+cublasStatus_t cublasSnrm2_v2(cublasHandle_t handle, int n, const float *x,
+    int incx, float *result);
+cublasStatus_t cublasDnrm2_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, double *result);
 
 #ifdef __cplusplus
 }

@@ -2092,3 +2092,8 @@ scratch in tmp/.
 
 - Add FP32 and FP64 AXPY and copy with signed increments. The device AXPY kernel reads device alpha on the handle stream. Report the current kernel launch status without reading or clearing a previous CUDA error.
 - Guarded missing-export and pending-error reds, host precision and signed-increment cases, and fake AXPY and copy launches with prior error preservation.
+
+## 2026-12-18 #2433 Add native dot products and vector norms
+
+- Add FP32 and FP64 dot products and scaled Euclidean norms through the native reduction path. Honor both result pointer modes.
+- Guarded missing-export reds, host signed dot increments and stable norms, and fake launches in both result pointer modes with pre-launch rejection checks.
