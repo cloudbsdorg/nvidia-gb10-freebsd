@@ -274,6 +274,17 @@ st.global.b32 [%rd],%d; ret; }}"""
             with self.subTest(mode=suffix):
                 self.compile_body(f'prmt.b32{suffix} %d,%a,%b,%d;')
 
+    def test_exit(self):
+        self.assertEqual(lower('exit;'), 'ret;')
+        self.assertEqual(lower('{exit;}'), '{ret;}')
+        self.assertEqual(lower('exit;} .func helper() { exit;'), 'ret;} .func helper() { exit;')
+        for body in ('exit %r;', 'exit', 'exitx;', '@%p exit;', '// exit;\n'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_exit(self):
+        self.compile_body('exit;')
+
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'
         self.assertEqual(evaluate(body, s=-1), 1 << (WORD - 1))

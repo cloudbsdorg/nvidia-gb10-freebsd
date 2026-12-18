@@ -2070,3 +2070,8 @@ Device execution on GB206 and GB10 remains pending.
 
 Select bytes from a register pair, replicating signs for generic selectors. Check all six specialized modes and aliased selectors.
 Device execution on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Terminate kernel threads at unpredicated exit
+
+Track entry scope across nested braces and preserve exit in device functions. Test both scopes.
+Device execution on GB206 and GB10 remains pending.

@@ -55,6 +55,50 @@ source_directive(const char *p, const char *end)
 	return (false);
 }
 
+/* A ret terminates the thread only in a kernel. Ignore braces in strings
+ * and comments, and remember a pending entry across its parameter list. */
+struct scope {
+	size_t depth;
+	bool entry;
+};
+
+static void
+track_scope(struct scope *scope, const char *p, const char *end)
+{
+	static const char entry[] = ".entry";
+	size_t n = sizeof(entry) - 1;
+
+	if (*p == '{')
+		scope->depth++;
+	else if (*p == '}' && scope->depth) {
+		if (--scope->depth == 0)
+			scope->entry = false;
+	} else if (!scope->depth && *p == ';')
+		scope->entry = false;
+	else if (!scope->depth && (size_t)(end - p) > n &&
+	    !memcmp(p, entry, n) && isspace((unsigned char)p[n]))
+		scope->entry = true;
+}
+
+static const char *
+instruction(FILE *out, const char *p, const char *end, struct scope scope)
+{
+	static const char exit_op[] = "exit";
+	size_t n = sizeof(exit_op) - 1;
+
+	if (scope.entry && scope.depth && (size_t)(end - p) > n &&
+	    !memcmp(p, exit_op, n)) {
+		p += n;
+		while (p < end && isspace((unsigned char)*p))
+			p++;
+		if (p == end || *p != ';')
+			return (NULL);
+		fputs("ret;", out);
+		return (p + 1);
+	}
+	return (ptx_expand(out, p, end));
+}
+
 static bool
 statement_boundary(char ch)
 {
@@ -68,6 +112,7 @@ ptx_lower(const char *text, size_t len, size_t *size)
 	char *data = NULL;
 	FILE *out = open_memstream(&data, size);
 	bool boundary = false, failed;
+	struct scope scope = {0};
 
 	if (out == NULL)
 		return (NULL);
@@ -84,10 +129,11 @@ ptx_lower(const char *text, size_t len, size_t *size)
 				p++;
 			continue;
 		}
+		track_scope(&scope, p, end);
 		if (boundary && isalpha((unsigned char)*p)) {
 			fwrite(start, 1, p - start, out);
 			start = p;
-			next = ptx_expand(out, p, end);
+			next = instruction(out, p, end, scope);
 			if (next != NULL) {
 				while (p < next)
 					if (*p++ == '\n')

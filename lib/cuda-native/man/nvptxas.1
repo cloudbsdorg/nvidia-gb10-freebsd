@@ -66,6 +66,8 @@ Prefetch and cache priority hints with simple register addresses emit no
 code.
 Both grid dependency operations rely on synchronous launches.
 Byte permutation accepts a register selector and all six specialized modes.
+An unpredicated exit in a kernel lowers to ret.
+An exit in a device function passes through unchanged.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
