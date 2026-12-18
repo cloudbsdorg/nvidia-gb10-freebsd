@@ -95,7 +95,7 @@ expect_rc "sources.sh names the sources of ptxas and of the fatbin tools" $? 0
 for f in $PTXAS_SRCS $FATBIN_SRCS; do
 	substitute "$SRC/$f" "$B/$(basename "$f")" || exit 99
 done
-cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptx_lower.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
+cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptx_lower.h "$CN"/ptxas/ptx_lower_ops.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
 substitute "$CN/ptxas/ptxas.h" "$B/ptxas.h"
 awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "\t\"%s\\n\"\n", $0 }' \
     "$CN/schema/cuda-objdump-1.schema.json" >"$B/schema.inc"

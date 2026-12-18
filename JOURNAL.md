@@ -2137,3 +2137,12 @@ Widen both factors in separate scopes and issue one fma.rn.f32 as specified
 by PTX ISA 9.7.5.3. A bfloat product halfway to the smallest binary32
 subnormal distinguishes fusion from early rounding. CPU cases and sm_120
 compilation passed. GB206 and GB10 execution remains pending.
+
+## 2026-12-18 #2433 Half and bfloat arithmetic
+
+The sm_120 compiler rejected every tested group of half and bfloat add,
+subtract and multiply, including mul.rn.f16x2. Widen each lane, compute
+in binary32 and round to nearest even before packing. Preserve aliased
+inputs until both lanes are complete. The instruction table now has its
+own header in the assembler, SDK and driver test builds. All 24 native
+compilation probes passed. GB206 and GB10 comparisons remain pending.

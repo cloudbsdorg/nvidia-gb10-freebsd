@@ -63,11 +63,17 @@ def evaluate(body, warp=None, stores=None, **inputs):
             fused.restype = ctypes.c_float
             regs[dest] = fused(x, y, regs[c])
             continue
-        if op in ('add.rn.f32', 'sub.rn.f32'):
+        if op in ('add.rn.f32', 'sub.rn.f32', 'mul.rn.f32'):
             import struct
             x, = struct.unpack('<f', struct.pack('<I', regs[args[0]]))
             y = regs[args[1]]
-            regs[dest] = x + y if op.startswith('add') else x - y
+            if isinstance(y, float):
+                regs[dest] = x + y if op.startswith('add') else x - y
+            else:
+                y, = struct.unpack('<f', struct.pack('<I', y))
+                result = {'add': x + y, 'sub': x - y, 'mul': x * y}[op.split('.')[0]]
+                rounded = ctypes.c_float(result).value
+                regs[dest], = struct.unpack('<I', struct.pack('<f', rounded))
             continue
         if op == 'st.shared.b32':
             stores.append((regs[dest[1:-1]], regs[args[0]]))
@@ -266,6 +272,74 @@ st.global.b32 [%rd],%d; ret; }}"""
                     else:
                         self.compile_body('ld.global.b16 %h,[%rd];'
                                           f'{op}.{kind} %h,%h;'
+                                          'st.global.b16 [%rd+4],%h;')
+
+    def test_half_arithmetic(self):
+        import math
+        import operator
+        import struct
+        rng = random.Random(0)
+        sign = 1 << (HALF - 1)
+        canonical_nan = sign - 1
+        bf_fraction = 7
+        bf_bias = 127
+        bf_min_exp = 1 - bf_bias
+
+        def decode(bits):
+            if kind == 'f16':
+                return struct.unpack('<e', struct.pack('<H', bits))[0]
+            return struct.unpack('<f', struct.pack('<I', bits << HALF))[0]
+
+        def encode(value):
+            if math.isnan(value):
+                return canonical_nan
+            polarity = sign if math.copysign(1, value) < 0 else 0
+            if value == 0:
+                return polarity
+            if math.isinf(value):
+                return polarity | infinity
+            if kind == 'f16':
+                try:
+                    return int.from_bytes(struct.pack('<e', value), 'little')
+                except OverflowError:
+                    return polarity | infinity
+            # Round in units of the bfloat spacing at this exponent.
+            exponent = max(bf_min_exp, math.frexp(abs(value))[1] - 1)
+            units = round(math.ldexp(abs(value), bf_fraction - exponent))
+            code = ((exponent - bf_min_exp) << bf_fraction) + units
+            return polarity | min(code, infinity)
+
+        for kind, infinity, one, tie in [('f16', 0x7c00, 0x3c00, 0x1000),
+                                         ('bf16', 0x7f80, 0x3f80, 0x3b80)]:
+            cases = [(0, sign), (sign, sign), (infinity, infinity), (infinity, 0),
+                     (1, 1), (one, tie), (one + 1, tie), (infinity - 1, infinity - 1),
+                     (infinity + 1, one), (1, one - 1)]
+            cases.extend((rng.getrandbits(HALF), rng.getrandbits(HALF)) for _ in range(64))
+            for op, compute in [('add', operator.add), ('sub', operator.sub), ('mul', operator.mul)]:
+                with self.subTest(kind=kind, op=op):
+                    for a, b in cases:
+                        lo = encode(compute(decode(a), decode(b)))
+                        hi = encode(compute(decode(b), decode(a)))
+                        self.assertEqual(evaluate(f'{op}.{kind} %d,%d,%b;', d=a, b=b), lo)
+                        self.assertEqual(evaluate(f'{op}.rn.{kind}x2 %d,%a,%d;',
+                                                  a=a | (b << HALF), d=b | (a << HALF)),
+                                         lo | (hi << HALF))
+        for body in ['mul.sat.f16 %d,%a,%b;', 'sub.bf16 %d,%a;', 'add.f16 %d,%a,1;',
+                     'mul.bf16x2 %d,%a,%__cn_v;', 'add.f16 %__cn_lane,%a,%b;',
+                     'sub.bf16 %d,%__cn_factor,%b;', 'sub.f16 %d,%a,%b,%c;',
+                     '@%p add.f16x2 %d,%a,%b;', 'add.rz.f16 %d,%a,%b;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_half_arithmetic(self):
+        for op in ('add', 'sub', 'mul'):
+            for kind in ('f16', 'bf16'):
+                for rounding in ('', '.rn'):
+                    with self.subTest(op=op, kind=kind, rounding=rounding):
+                        self.compile_body(f'{op}{rounding}.{kind}x2 %d,%a,%d;')
+                        self.compile_body('.reg .b16 %j; ld.global.b16 %h,[%rd];'
+                                          'ld.global.b16 %j,[%rd+2];'
+                                          f'{op}{rounding}.{kind} %h,%h,%j;'
                                           'st.global.b16 [%rd+4],%h;')
 
     def test_extrema(self):

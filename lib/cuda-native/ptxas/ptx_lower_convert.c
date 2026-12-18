@@ -266,3 +266,45 @@ ptx_mixed_fma(FILE *out, const char *op, size_t n, const char *dst,
 	fprintf(out, "fma.rn.f32 %s,%%__cn_r,%%__cn_x,%s; } }", dst, c);
 	return (true);
 }
+
+static void
+widen_lane(FILE *out, bool bfloat, bool packed, const char *src,
+    unsigned offset)
+{
+	if (packed) {
+		fprintf(out, "shr.u32 %%__cn_v,%s,%u;"
+		    "cvt.u16.u32 %%__cn_lane,%%__cn_v;", src, offset);
+		src = "%__cn_lane";
+	}
+	widen(out, bfloat, src);
+}
+
+/* Products have at most 22 significant bits. For addition and subtraction,
+ * operands close enough to affect a half-precision tie fit together in
+ * binary32. Round each lane independently before packing the result. */
+void
+ptx_half_arithmetic(FILE *out, const char *opcode, bool bfloat, bool packed,
+    const char *dst, const char *a, const char *b)
+{
+	enum { MNEMONIC_LENGTH = sizeof("add") - 1 };
+	unsigned offset;
+
+	fputs("{ .reg .b32 %__cn_r; .reg .b32 %__cn_v; .reg .b16 %__cn_lane;"
+	    ".reg .b32 %__cn_factor;", out);
+	for (offset = 0; offset < (packed ? 2 * HALF_BITS : HALF_BITS);
+	    offset += HALF_BITS) {
+		fputs("{ ", out);
+		widen_lane(out, bfloat, packed, a, offset);
+		fputs("mov.b32 %__cn_factor,%__cn_x; } { .reg .b32 %__cn_n;", out);
+		widen_lane(out, bfloat, packed, b, offset);
+		fprintf(out, "%.*s.rn.f32 %%__cn_factor,%%__cn_factor,%%__cn_x;",
+		    MNEMONIC_LENGTH, opcode);
+		convert_lane(out, "%__cn_factor", bfloat);
+		if (offset == 0)
+			fputs("mov.b32 %__cn_r,%__cn_x; }", out);
+		else
+			fprintf(out, "shl.b32 %%__cn_x,%%__cn_x,%u;"
+			    "or.b32 %%__cn_r,%%__cn_r,%%__cn_x; }", offset);
+	}
+	fprintf(out, "%s %s,%%__cn_r; }", packed ? "mov.b32" : "cvt.u16.u32", dst);
+}

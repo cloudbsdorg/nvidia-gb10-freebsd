@@ -138,7 +138,7 @@ PTXAS_SRCS=`sh "$HERE/sources.sh" ptxas "$HERE"` || exit 1
 # Time: O(number of required source files).  Space: O(1).
 for src in sdk/include/cuda.h libdevice/libdevice.cu \
     tools/cuda-native-clang.sh tools/cuda-native-fixes.sh \
-    probe/empty.cu probe/limits.cu probe/texture.cu ptxas/ptxas.h ptxas/ptx_lower.h ptxas/ptxas_options.def \
+    probe/empty.cu probe/limits.cu probe/texture.cu ptxas/ptxas.h ptxas/ptx_lower.h ptxas/ptx_lower_ops.h ptxas/ptxas_options.def \
     fatbin/cn_clang.h fatbin/cnfatbin.h fatbin/cncubin.h \
     fatbin/cuda-objdump-cubin.h \
     fatbin/cnfatbin_wire.h fatbin/cn_names.h fatbin/cntool.h \
@@ -257,7 +257,7 @@ cp "$HERE/nvcc/nvcc_options.def" "$BUILD/nvcc_options.def" || exit 1
     "$BUILD/cn_clang.c" || exit 1
 # ptxas: the sources of ptxas/, the cubin writer and the argument checks the
 # fatbin tools share.  bin/ptxas is the same program as bin/nvptxas.
-for src in ptxas/ptxas.h ptxas/ptx_lower.h $PTXAS_SRCS; do
+for src in ptxas/ptxas.h ptxas/ptx_lower.h ptxas/ptx_lower_ops.h $PTXAS_SRCS; do
 	substitute "$HERE/$src" "$BUILD/${src#ptxas/}" || exit 1
 done
 cp "$HERE/ptxas/ptxas_options.def" "$BUILD/ptxas_options.def" || exit 1

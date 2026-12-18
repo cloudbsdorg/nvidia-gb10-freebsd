@@ -67,6 +67,10 @@ The cvt.rn.satfinite.e4m3x2.f32 and cvt.rn.satfinite.e5m2x2.f32
 register forms round to nearest even, clamp overflow to the largest
 finite magnitude and place the first source in the high byte.
 The reverse cvt.rn.f16x2 forms expand both bytes to packed half precision.
+The add, sub and mul register forms for f16, f16x2, bf16 and bf16x2
+round each lane independently to nearest even with default or explicit
+.Li .rn
+rounding.
 The add.f32.f16, add.f32.bf16, sub.f32.f16 and sub.f32.bf16 register
 forms widen the first source exactly before binary32 arithmetic with
 rounding to nearest even.
