@@ -26,6 +26,7 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 0,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 1
 	},
 	{
@@ -41,6 +42,7 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 15,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 1
 	},
 #ifdef CUDA_NATIVE_TESTING
@@ -58,6 +60,7 @@ const fake_profile fake_profiles[] = {
 		.pci_domain = 0,
 		.pci_bus = 1,
 		.pci_device = 0,
+		.pci_function = 0,
 		.listed = 0
 	}
 #endif

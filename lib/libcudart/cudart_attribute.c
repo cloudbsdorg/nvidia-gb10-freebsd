@@ -119,6 +119,50 @@ cudaDeviceGetAttribute(int *value, enum cudaDeviceAttr attr, int device)
 	return (cudaSuccess);
 }
 
+cudaError_t
+cudaDeviceGetByPCIBusId(int *device, const char *pciBusId)
+{
+	cudaError_t status;
+	CUresult result;
+
+	if (device == NULL || pciBusId == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI lookup needs a device output and a PCI address"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuDeviceGetByPCIBusId == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not export PCI device lookup"));
+	result = cuDeviceGetByPCIBusId(device, pciBusId);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not find the device by PCI address"));
+	return (cudaSuccess);
+}
+
+cudaError_t
+cudaDeviceGetPCIBusId(char *pciBusId, int len, int device)
+{
+	cudaError_t status;
+	CUresult result;
+
+	if (pciBusId == NULL || len <= 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the PCI address output buffer is missing or empty"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuDeviceGetPCIBusId == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not export PCI device addresses"));
+	result = cuDeviceGetPCIBusId(pciBusId, len, device);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not return the device's PCI address"));
+	return (cudaSuccess);
+}
+
 /* The flags a thread's device was given: what cudaSetDeviceFlags records
  * for each device. */
 static unsigned int device_flags[CUDART_MAX_DEVICES];

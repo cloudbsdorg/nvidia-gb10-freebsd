@@ -81,6 +81,8 @@ extern cudaError_t cudaDeviceSynchronize(void);
 /* One attribute of a device; the attribute is a cudaDeviceAttr. */
 extern cudaError_t cudaDeviceGetAttribute(int *value,
     enum cudaDeviceAttr attr, int device);
+extern cudaError_t cudaDeviceGetByPCIBusId(int *device, const char *pciBusId);
+extern cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device);
 /* How the calling thread's device is waited for; the flags are
  * cudaDeviceFlags, and the schedule is the library's own, so the call
  * records the flags and changes nothing else. */

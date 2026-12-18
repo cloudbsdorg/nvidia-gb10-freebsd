@@ -89,5 +89,6 @@ const cuda_provider cuda_nvrm_provider = {
 	.name = cuda_nvrm_provider_name,
 	.uuid = cuda_nvrm_provider_uuid,
 	.memory = cuda_nvrm_provider_memory,
-	.attribute = cuda_nvrm_provider_attribute
+	.attribute = cuda_nvrm_provider_attribute,
+	.pci_location = cuda_nvrm_provider_pci_location,
 };

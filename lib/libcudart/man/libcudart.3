@@ -65,6 +65,10 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaDeviceGetAttribute "int *value" "enum cudaDeviceAttr attr" "int device"
 .Ft cudaError_t
+.Fn cudaDeviceGetByPCIBusId "int *device" "const char *pciBusId"
+.Ft cudaError_t
+.Fn cudaDeviceGetPCIBusId "char *pciBusId" "int len" "int device"
+.Ft cudaError_t
 .Fn cudaSetDeviceFlags "unsigned int flags"
 .Ft cudaError_t
 .Fn cudaGetDeviceFlags "unsigned int *flags"
@@ -338,6 +342,13 @@ An attribute that is no number of the reference is
 a number the runtime does not report is
 .Dv cudaErrorNotSupported
 and the reason names it.
+.Fn cudaDeviceGetByPCIBusId
+looks up a visible device by PCI address.
+.Fn cudaDeviceGetPCIBusId
+writes its complete PCI address to a buffer of at least 13 bytes.
+See
+.Xr cuDeviceGetByPCIBusId 3
+for the accepted forms.
 .Fn cudaSetDeviceFlags
 records the flags of the thread's device and
 .Fn cudaGetDeviceFlags

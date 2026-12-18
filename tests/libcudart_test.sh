@@ -203,7 +203,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" | grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" | grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
 while read -r _name; do
@@ -277,7 +277,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test event_observer_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -302,6 +302,14 @@ run_case "query and synchronize an event from a different current device" \
 run_case "device attributes, device flags and the memory of the device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" device
+run_case "PCI bus ID lookup and formatting across two GPU domains" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/pci_device_test" pci
+run_case "PCI bus IDs follow CUDA device visibility" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/pci_device_test" filtered
+run_case "an earlier driver without PCI calls can still initialize" \
+    env CUDA_NATIVE_BACKEND=fake "$W/bin/pci_device_test" old-driver
 run_case "the copy of a two-dimensional region, with its pitches and its stream" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" copy2d
 run_case "peer access and the copy between two devices" \

@@ -2067,3 +2067,17 @@ a cross-device wait, invalid handles, and teardown during an event destructor.
 The native Runtime event-query smoke run remains pending on GB10 and GB206.
 Event synchronization still needs capture lifetime and blocking-mode handling.
 Event destruction still waits for active handle users.
+
+## 2026-12-18 — Runtime PCI address discovery (#2433)
+
+The Runtime can format PCI addresses and resolve them to visible ordinals.
+The Driver obtains domain, bus, slot, and function from the native
+provider. The PCI attribute now reports the slot. The provider also
+reports warp size, the block-thread limit, baseline shared memory, and
+whether cooperative launch is available.
+
+The two PCI declarations failed the red compile. The fake PCI tests passed
+all 72 checks. The scripted provider case went from nine failures to zero
+in 4,229 checks. Both bus-ID rows await native GB10 and GB206 round trips.
+The broader attribute row still needs native properties and per-function
+opt-in shared-memory validation.

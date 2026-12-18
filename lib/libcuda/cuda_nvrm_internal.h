@@ -94,6 +94,8 @@ CUresult cuda_nvrm_provider_enumerate(unsigned *count);
 CUresult cuda_nvrm_provider_name(unsigned index, char *name, int len);
 CUresult cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid);
 CUresult cuda_nvrm_provider_memory(unsigned index, size_t *bytes);
+CUresult cuda_nvrm_provider_pci_location(unsigned index,
+    cuda_pci_location *location);
 CUresult cuda_nvrm_provider_attribute(unsigned index,
     CUdevice_attribute attribute, int *value);
 

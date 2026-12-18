@@ -29,6 +29,8 @@ CUDART_1.0 {
 		cudaHostRegister;
 		cudaHostUnregister;
 		cudaDeviceGetAttribute;
+		cudaDeviceGetByPCIBusId;
+		cudaDeviceGetPCIBusId;
 		cudaSetDeviceFlags;
 		cudaGetDeviceFlags;
 		cudaDeviceCanAccessPeer;

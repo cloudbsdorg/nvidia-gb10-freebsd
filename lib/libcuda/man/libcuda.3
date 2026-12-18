@@ -27,6 +27,10 @@ libcuda
 .Ft CUresult
 .Fn cuDeviceGetAttribute "int *pi" "CUdevice_attribute attrib" "CUdevice dev"
 .Ft CUresult
+.Fn cuDeviceGetByPCIBusId "CUdevice *device" "const char *pciBusId"
+.Ft CUresult
+.Fn cuDeviceGetPCIBusId "char *pciBusId" "int len" "CUdevice device"
+.Ft CUresult
 .Fn cuDevicePrimaryCtxRetain "CUcontext *pctx" "CUdevice dev"
 .Ft CUresult
 .Fn cuDevicePrimaryCtxRelease "CUdevice dev"
@@ -498,6 +502,15 @@ Without a filter the visible set is every provider device, so a provider that
 reports more devices than the limit is an invalid value.
 A visibility list that selects more devices than the limit is an invalid value
 too, and not a silently shortened list.
+.Pp
+The PCI device ID is the slot within the bus.
+The native provider reports the warp width and the block thread limit used
+by the launch implementation.
+Its base shared-memory limit is capped at the default CUDA block limit
+when the device's family reports a shared-memory limit.
+The cooperative launch attribute is zero because the native provider has
+no cooperative launch support.
+.Pp
 .Fn cuDeviceGetName
 always terminates the destination and truncates a name to fit.
 .Fn cuDeviceTotalMem
@@ -506,6 +519,18 @@ returns bytes.
 returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 for an attribute outside the subset and leaves the destination unchanged.
+.Fn cuDeviceGetByPCIBusId
+looks up a visible ordinal by hexadecimal PCI address.
+The accepted forms are
+.Dq domain:bus:slot.function ,
+.Dq domain:bus:slot ,
+and
+.Dq bus:slot.function .
+An omitted domain or function defaults to zero.
+.Fn cuDeviceGetPCIBusId
+formats the complete address in a buffer of at least 13 bytes.
+If a provider cannot report the complete address, formatting returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
 .Ss Visibility
 .Ev CUDA_VISIBLE_DEVICES
 is read during the first initialization attempt.

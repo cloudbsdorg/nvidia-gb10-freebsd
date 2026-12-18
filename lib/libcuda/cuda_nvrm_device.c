@@ -6,11 +6,13 @@
  * about each GPU (name, UUID, memory, attributes) and the enumeration of the
  * devices.
  */
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "cuda_internal.h"
+#include "cuda_kernel_internal.h"
 #include "cuda_nvrm.h"
 #include "cuda_nvrm_internal.h"
 
@@ -202,6 +204,26 @@ cuda_nvrm_provider_memory(unsigned index, size_t *bytes)
 }
 
 CUresult
+cuda_nvrm_provider_pci_location(unsigned index, cuda_pci_location *location)
+{
+	const nvrm_device_info *info = cuda_nvrm_device_info(index);
+
+	if (info == NULL || !NVRM_HAVE(info->pci_domain) ||
+	    !NVRM_HAVE(info->pci_bus) || !NVRM_HAVE(info->pci_slot) ||
+	    !NVRM_HAVE(info->pci_function)) {
+		cuda_reason_set("the native provider did not report the complete PCI location");
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	*location = (cuda_pci_location){
+		.domain = info->pci_domain.value,
+		.bus = info->pci_bus.value,
+		.slot = info->pci_slot.value,
+		.function = info->pci_function.value,
+	};
+	return (CUDA_SUCCESS);
+}
+
+CUresult
 cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
     int *value)
 {
@@ -218,6 +240,19 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
+		*value = NVRM_COMPUTE_MAX_THREADS;
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
+		*value = CUDA_WARP_SIZE;
+		return (CUDA_SUCCESS);
+	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
+		source = &info->max_smem_per_wg;
+		break;
+	case CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH:
+		/* The native launch path does not support cooperative grids. */
+		*value = false;
+		return (CUDA_SUCCESS);
 	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
 		source = &info->sm_count;
 		break;
@@ -231,7 +266,7 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 		source = &info->pci_bus;
 		break;
 	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
-		source = &info->pci_device;
+		source = &info->pci_slot;
 		break;
 	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
 		source = &info->pci_domain;
@@ -259,6 +294,9 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 		return (CUDA_ERROR_NOT_SUPPORTED);
 	}
 	number = source->value;
+	if (attribute == CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK &&
+	    number > CUDA_DEFAULT_MAX_SHARED)
+		number = CUDA_DEFAULT_MAX_SHARED;
 	*value = (int)number;
 	return (CUDA_SUCCESS);
 }

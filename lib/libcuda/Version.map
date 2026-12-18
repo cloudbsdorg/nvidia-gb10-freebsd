@@ -14,6 +14,8 @@ CUDA_1.0 {
 		cuDeviceGetUuid;
 		cuDeviceTotalMem;
 		cuDeviceGetAttribute;
+		cuDeviceGetByPCIBusId;
+		cuDeviceGetPCIBusId;
 		cuDevicePrimaryCtxRetain;
 		cuDevicePrimaryCtxRelease;
 		cuCtxGetCurrent;
