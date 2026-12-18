@@ -279,6 +279,19 @@ fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
 }
 
 
+static CUresult
+fake_pci(unsigned index, struct cuda_pci *id)
+{
+	const fake_profile *profile = selected[index];
+
+	if (!cuda_pci_valid(profile->pci_domain, profile->pci_bus,
+	    profile->pci_device, 0))
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	*id = (struct cuda_pci){ .domain = profile->pci_domain,
+	    .bus = profile->pci_bus, .slot = profile->pci_device };
+	return (CUDA_SUCCESS);
+}
+
 /* This provider is the synthetic kind: the registry hands it the profiles
  * named by CUDA_NATIVE_FAKE_PROFILE, and it applies them.  The provider
  * itself reads no environment variable, so the capability the library
@@ -289,6 +302,7 @@ const cuda_provider cuda_fake_provider = {
 	.select = fake_select,
 	.enumerate = fake_enumerate,
 	.name = fake_name,
+	.pci = fake_pci,
 	.uuid = fake_uuid,
 	.memory = fake_memory,
 	.attribute = fake_attribute,

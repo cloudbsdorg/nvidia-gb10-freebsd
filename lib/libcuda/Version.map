@@ -8,12 +8,19 @@ CUDA_1.0 {
 	global:
 		cuInit;
 		cuDriverGetVersion;
+		cuDeviceGetPCIBusId;
+		cuDeviceGetByPCIBusId;
+		cuDeviceCanAccessPeer;
+		cuDeviceGetP2PAttribute;
 		cuDeviceGetCount;
 		cuDeviceGet;
 		cuDeviceGetName;
 		cuDeviceGetUuid;
 		cuDeviceTotalMem;
 		cuDeviceGetAttribute;
+		cuDevicePrimaryCtxSetFlags;
+		cuCtxPushCurrent;
+		cuCtxPopCurrent;
 		cuDevicePrimaryCtxRetain;
 		cuDevicePrimaryCtxRelease;
 		cuCtxGetCurrent;
@@ -27,6 +34,8 @@ CUDA_1.0 {
 		cuMemAllocHost;
 		cuMemHostAlloc;
 		cuMemFreeHost;
+		cuMemGetAddressRange;
+		cuMemHostGetDevicePointer;
 		cuMemcpyHtoD;
 		cuMemcpyDtoH;
 		cuMemcpyDtoD;
@@ -36,6 +45,8 @@ CUDA_1.0 {
 		cuModuleLoadData;
 		cuModuleLoadDataEx;
 		cuModuleUnload;
+		cuModuleGetFunctionCount;
+		cuFuncGetModule;
 		cuModuleGetFunction;
 		cuModuleGetGlobal;
 		cuLaunchKernel;
@@ -57,6 +68,8 @@ CUDA_1.0 {
 		cuMemAddressFree;
 		cuMemCreate;
 		cuMemRelease;
+		cuMemGetAllocationPropertiesFromHandle;
+		cuMemRetainAllocationHandle;
 		cuMemMap;
 		cuMemUnmap;
 		cuMemSetAccess;
@@ -67,8 +80,11 @@ CUDA_1.0 {
 		cuMemcpyHtoDAsync;
 		cuMemcpyDtoHAsync;
 		cuMemcpyDtoDAsync;
+		cuMemcpy2DAsync;
+		cuMemcpy3DAsync;
 		cuMemcpyAsync;
 		cuMemsetD8Async;
+		cuMemsetD16Async;
 		cuMemsetD32Async;
 		cuFuncGetAttribute;
 		cuFuncSetAttribute;

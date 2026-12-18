@@ -19,6 +19,14 @@ libcuda
 .Ft CUresult
 .Fn cuDeviceGet "CUdevice *device" "int ordinal"
 .Ft CUresult
+.Fn cuDeviceGetPCIBusId "char *pciBusId" "int len" "CUdevice dev"
+.Ft CUresult
+.Fn cuDeviceGetByPCIBusId "CUdevice *device" "const char *pciBusId"
+.Ft CUresult
+.Fn cuDeviceCanAccessPeer "int *canAccessPeer" "CUdevice dev" "CUdevice peerDev"
+.Ft CUresult
+.Fn cuDeviceGetP2PAttribute "int *value" "CUdevice_P2PAttribute attrib" "CUdevice srcDevice" "CUdevice dstDevice"
+.Ft CUresult
 .Fn cuDeviceGetName "char *name" "int len" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetUuid "CUuuid *uuid" "CUdevice dev"
@@ -26,6 +34,12 @@ libcuda
 .Fn cuDeviceTotalMem "size_t *bytes" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetAttribute "int *pi" "CUdevice_attribute attrib" "CUdevice dev"
+.Ft CUresult
+.Fn cuDevicePrimaryCtxSetFlags "CUdevice dev" "unsigned int flags"
+.Ft CUresult
+.Fn cuCtxPushCurrent "CUcontext ctx"
+.Ft CUresult
+.Fn cuCtxPopCurrent "CUcontext *pctx"
 .Ft CUresult
 .Fn cuDevicePrimaryCtxRetain "CUcontext *pctx" "CUdevice dev"
 .Ft CUresult
@@ -63,6 +77,10 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD32 "CUdeviceptr dstDevice" "unsigned int ui" "size_t N"
 .Ft CUresult
+.Fn cuMemGetAddressRange "CUdeviceptr *pbase" "size_t *psize" "CUdeviceptr dptr"
+.Ft CUresult
+.Fn cuMemHostGetDevicePointer "CUdeviceptr *pdptr" "void *p" "unsigned int Flags"
+.Ft CUresult
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
 .Ft CUresult
 .Fn cuModuleLoadData "CUmodule *module" "const void *image"
@@ -70,6 +88,10 @@ libcuda
 .Fn cuModuleLoadDataEx "CUmodule *module" "const void *image" "unsigned int numOptions" "CUjit_option *options" "void **optionValues"
 .Ft CUresult
 .Fn cuModuleUnload "CUmodule hmod"
+.Ft CUresult
+.Fn cuModuleGetFunctionCount "unsigned int *count" "CUmodule mod"
+.Ft CUresult
+.Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
 .Ft CUresult
 .Fn cuModuleGetFunction "CUfunction *hfunc" "CUmodule hmod" "const char *name"
 .Ft CUresult
@@ -113,6 +135,10 @@ libcuda
 .Ft CUresult
 .Fn cuMemRelease "CUmemGenericAllocationHandle handle"
 .Ft CUresult
+.Fn cuMemGetAllocationPropertiesFromHandle "CUmemAllocationProp *prop" "CUmemGenericAllocationHandle handle"
+.Ft CUresult
+.Fn cuMemRetainAllocationHandle "CUmemGenericAllocationHandle *handle" "void *addr"
+.Ft CUresult
 .Fn cuMemMap "CUdeviceptr ptr" "size_t size" "size_t offset" "CUmemGenericAllocationHandle handle" "unsigned long long flags"
 .Ft CUresult
 .Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
@@ -133,9 +159,15 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpy2DAsync "const CUDA_MEMCPY2D *pCopy" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemcpy3DAsync "const CUDA_MEMCPY3D *pCopy" "CUstream hStream"
+.Ft CUresult
 .Fn cuMemcpyAsync "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
+.Ft CUresult
+.Fn cuMemsetD16Async "CUdeviceptr dstDevice" "unsigned short us" "size_t N" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
 .Ft CUresult
@@ -201,12 +233,44 @@ The C declarations are also enclosed in C++ linkage guards.
 All exported functions have the provisional symbol version
 .Dv CUDA_1.0 .
 .Pp
+.Fn cuDeviceGetPCIBusId
+prints the PCI address of a visible device in lowercase hexadecimal
+using the format
+.Li domain:bus:slot.function .
+A buffer shorter than 13 bytes including the terminator returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuDeviceGetByPCIBusId
+accepts hexadecimal input in either case.
+The domain and function are optional and default to zero.
+An unmatched address returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+if any visible device reports its location or the visible list is empty.
+If no visible device can report its location, use ordinal enumeration after
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
+.Fn cuDeviceCanAccessPeer
+returns zero even for a device paired with itself.
+.Fn cuDeviceGetP2PAttribute
+requires distinct devices and returns
+.Dv CUDA_ERROR_INVALID_DEVICE
+for a self pair.
+Neither provider supports direct peer mappings or peer atomics.
+All device pairs have equal performance rank zero.
+.Pp
+.Fn cuModuleGetFunctionCount
+counts the kernel entries in a loaded module.
+.Fn cuFuncGetModule
+returns the module that owns a kernel handle.
+Unloading the module invalidates both queries.
+.Pp
 The calls that reach the real GPU are the ones of the nvrm provider: the
 device queries
 .Fn cuDeviceGetCount ,
 .Fn cuDeviceGet ,
 .Fn cuDeviceGetName ,
 .Fn cuDeviceGetUuid ,
+.Fn cuDeviceGetPCIBusId ,
+.Fn cuDeviceGetByPCIBusId ,
 .Fn cuDeviceTotalMem
 and
 .Fn cuDeviceGetAttribute ;
@@ -231,7 +295,10 @@ the fills
 .Fn cuMemsetD8
 and
 .Fn cuMemsetD32 ;
-the memory query
+the memory queries
+.Fn cuMemGetAddressRange ,
+.Fn cuMemHostGetDevicePointer
+and
 .Fn cuMemGetInfo ;
 and the modules and kernel launches
 .Fn cuModuleLoadData ,
@@ -273,7 +340,8 @@ and the pointer, registered memory and stream copy calls
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async ;
 and the kernel calls
@@ -533,6 +601,15 @@ reports zero.
 is not returned for an empty device set.
 MIG selectors are not implemented.
 .Ss Context state
+.Fn cuDevicePrimaryCtxSetFlags
+selects the automatic scheduling policy before the first retain.
+An active primary context returns
+.Dv CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE .
+Unknown bits or conflicting schedules return
+.Dv CUDA_ERROR_INVALID_VALUE .
+Other recognized policies return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Pp
 .Fn cuDevicePrimaryCtxRetain
 retains one reference-counted primary context per physical device.
 Retaining an already active primary context returns the same handle.
@@ -542,9 +619,19 @@ releases one reference; releasing an inactive primary context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 The final release invalidates the handle, which may be reused by a later retain.
 .Pp
-The current context is per thread and initially null.
+Each thread starts with an empty context stack.
+.Fn cuCtxPushCurrent
+makes an active context current, saving the previous binding.
+.Fn cuCtxPopCurrent
+returns the top handle and restores the previous binding.
+An empty stack returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuCtxSetCurrent
-accepts null or an active primary context owned by this library.
+replaces the top binding or creates the first one on an empty stack.
+A null argument removes the top binding if present.
+Binding a context adds no reference.
+Destroying a context or releasing the last primary reference removes every
+binding of that context, including saved bindings in other threads.
 .Fn cuCtxGetCurrent
 returns the calling thread's current handle.
 .Fn cuCtxGetDevice
@@ -601,12 +688,25 @@ and
 .Fn cuMemHostAlloc
 allocate system memory the caller writes to with ordinary stores.
 .Fn cuMemHostAlloc
-implements no flag: portable, device-mapped, write-combining and
-cache-mapped host memory are not implemented, and a flag returns
+accepts only zero flags.
+Requesting any allocation flag returns
 .Dv CUDA_ERROR_NOT_SUPPORTED .
 The device pointer of an allocation is the address the GPU knows the memory
 by: for the nvrm provider it is a range of the address space of the RM
 client of the context.
+.Fn cuMemHostGetDevicePointer
+returns the corresponding device address of a byte in a host allocation
+of this context.
+Flags must be zero.
+A registered range has no device mapping and returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+.Fn cuMemGetAddressRange
+accepts any byte of a live
+.Fn cuMemAlloc
+allocation of this context and reports the base address and size in bytes.
+Either output may be null.
+A host allocation, module global or virtual memory mapping returns
+.Dv CUDA_ERROR_INVALID_VALUE .
 .Fn cuMemFree
 and
 .Fn cuMemFreeHost
@@ -931,11 +1031,22 @@ refuses the address of a mapping: only
 .Fn cuMemUnmap
 ends it.
 .Pp
-A physical allocation is freed when its handle is released and its last
-mapping is gone, so
-.Fn cuMemRelease
-leaves the mappings of the memory as they are, and the handle cannot be
-named again.
+.Fn cuMemGetAllocationPropertiesFromHandle
+reports the effective allocation properties of a live handle.
+.Fn cuMemRetainAllocationHandle
+takes a reference to the allocation at any byte of a mapping, including a
+mapping with no access rights or one whose original handle was released.
+A reservation hole or an expired handle returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+Both calls require the owning context to be current.
+A reference count at its limit returns
+.Dv CUDA_ERROR_OUT_OF_MEMORY .
+Each successful create or retain needs one
+.Fn cuMemRelease .
+Releasing the last handle reference invalidates that handle and leaves
+mappings intact.
+A later retain through a surviving mapping returns a fresh handle.
+The physical memory is freed when the last reference and mapping are gone.
 The ranges and the memory of a context that are left when it is destroyed go
 with it.
 The nvrm provider reserves the range in the address space of its client,
@@ -991,18 +1102,34 @@ refuses registered memory.
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
 .Fn cuMemcpyAsync ,
-.Fn cuMemsetD8Async
+.Fn cuMemsetD8Async ,
+.Fn cuMemsetD16Async
 and
 .Fn cuMemsetD32Async
 wait for the work queued on the stream, as a launch does, and then make the
-copy or the fill of the call without a stream: nothing is pending when they
-return.
+copy or fill before returning.
+.Fn cuMemsetD16Async
+fills a count of 16-bit elements.
+A misaligned destination or a fill extending past the allocation returns
+.Dv CUDA_ERROR_INVALID_VALUE
+without writing any bytes.
 A stream that was destroyed is
 .Dv CUDA_ERROR_INVALID_HANDLE
 and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 .Fn cuMemcpyAsync
 takes the direction from the addresses.
+.Pp
+.Fn cuMemcpy2DAsync
+and
+.Fn cuMemcpy3DAsync
+wait for earlier work on the stream and copy pitched rows of linear
+host or device memory, including known unified addresses.
+Row widths and horizontal offsets are in bytes.
+An array operand returns
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+The three-dimensional copy requires zero levels of detail and null
+reserved pointers.
 .Ss Kernel attributes, occupancy and the launch with attributes
 .Fn cuFuncGetAttribute
 reports the maximum threads of a block (the device, the

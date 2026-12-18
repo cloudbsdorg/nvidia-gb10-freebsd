@@ -10,16 +10,10 @@
 
 #include <cuda.h>
 
-/* The number of devices the library exposes at once.  The limit counts the
- * visible devices, the selected ones.  A provider may report more devices
- * than the limit; the ones that no filter selects are not exposed.  Without
- * a filter the visible set is every provider device, so a provider that
- * reports more devices than the limit is an invalid value. */
+/* The limit counts visible devices, the selected ones. Without a filter,
+ * every provider device counts toward the limit. */
 #define CUDA_NATIVE_MAX_DEVICES 64
-/* The number of provider devices the registry can hold.  This is a buffer
- * bound, not the policy limit: a provider may report more devices than the
- * library exposes, and a visibility list may then name more distinct devices
- * than the library exposes. */
+/* Physical registry capacity is a buffer bound before filtering. */
 #define CUDA_NATIVE_MAX_PHYSICAL_DEVICES 128
 #define CUDA_NATIVE_VERSION_TEXT_MAX 255
 #define CUDA_NATIVE_CONTEXT_MAGIC 0x43545831U
@@ -34,6 +28,7 @@ typedef struct cuda_native_version {
 	const char *reason;
 } cuda_native_version;
 
+#include "cuda_pci.h"
 typedef struct cuda_device_ops cuda_device_ops;
 typedef cuda_device_ops cuda_provider;
 typedef struct cuda_device cuda_device;
@@ -289,6 +284,7 @@ struct cuda_device_ops {
 	CUresult (*select)(const char *list);
 	CUresult (*enumerate)(unsigned *count);
 	CUresult (*name)(unsigned index, char *name, int len);
+	CUresult (*pci)(unsigned index, struct cuda_pci *id);
 	CUresult (*uuid)(unsigned index, CUuuid *uuid);
 	CUresult (*memory)(unsigned index, size_t *bytes);
 	CUresult (*attribute)(unsigned index, CUdevice_attribute attribute,

@@ -177,6 +177,48 @@ cuMemsetD8_body(CUdeviceptr dstDevice, unsigned char ui, size_t N)
 	return (result);
 }
 
+/* Bound the stack buffer independently of the size of the allocation. */
+#define FILL_CHUNK_WORDS 512
+
+CUresult
+cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count)
+{
+	unsigned short chunk[FILL_CHUNK_WORDS];
+	cuda_allocation *allocation;
+	CUresult result;
+	size_t i, n;
+	uint64_t offset;
+
+	if (count == 0)
+		return (CUDA_SUCCESS);
+	if (dst % sizeof(value) != 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	allocation = allocation_for(dst, 1, &result);
+	if (allocation == NULL)
+		return (result);
+	offset = dst - allocation->device_ptr;
+	/* The lookup established offset < bytes. Check the whole range
+	 * before any write, without multiplying an unchecked count. */
+	if (count > (allocation->bytes - offset) / sizeof(value)) {
+		cuda_registry_release(allocation);
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	for (i = 0; i < count && i < FILL_CHUNK_WORDS; i++)
+		chunk[i] = value;
+	/* Time: O(count). Space: O(1). */
+	while (count != 0) {
+		n = count < FILL_CHUNK_WORDS ? count : FILL_CHUNK_WORDS;
+		result = copy_range(allocation, offset, chunk,
+		    n * sizeof(value), 1);
+		if (result != CUDA_SUCCESS)
+			break;
+		count -= n;
+		offset += n * sizeof(value);
+	}
+	cuda_registry_release(allocation);
+	return (result);
+}
+
 static CUresult
 cuMemsetD32_body(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 {

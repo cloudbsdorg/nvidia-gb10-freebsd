@@ -2023,3 +2023,71 @@ scratch in tmp/.
 - Sweep on the merged tree (ninja -k 0 ggml-cuda, 150 files, SDK built from the merged tree, cuBLAS stubs by hand): 147 stop at the device link, 3 stop in the front end (ggml-cuda.cu, allreduce.cu, quantize.cu); none builds. Streams and vmm cleared batch-copy.cu; the front-end errors now left in those three files include two-argument cudaStreamWaitEvent calls, because the declaration, as the streams branch wrote it (not changed by a merge resolution), has no default for flags; CUDA's C++ header has `flags = 0`. That is the next SDK blocker, with __nanosleep, cudaHostAllocPortable/Mapped, cudaMallocManaged, sharedMemPerBlockOptin, the graph node queries, cudaDeviceGetPCIBusId and atomicOr.
 - Device link: libdevice.10.bc is compiled by our clang without -fcuda-flush-denormals-to-zero, so the module carries "nvvm-reflect-ftz" = 0 with merge behaviour Override (4); nvcc maps -use_fast_math to -ffast-math -fcuda-flush-denormals-to-zero, so the translation unit carries 1 with the same behaviour, and the IR linker refuses two Override values that differ. NVIDIA's own libdevice carries no such flag. Fix needs a design (two bitcode files by ftz, or no flag in libdevice with its reflect calls resolved by the user module): not done here.
 - Lesson: libcuda_test.sh skips the scripted-kernel tests unless OGKM names the pinned NVIDIA headers; the merge suites ran with it set.
+
+## 2026-12-18 #2433 Driver API discovery
+
+The PCI and peer probes initially failed on undeclared calls. The visible
+device registry now resolves PCI locations in both directions. The existing
+lib/libnvrm/nvrm_rm_prop.c provides the slot separately from the product ID
+and reads the function from FreeBSD. Missing location data stays unavailable. Neither backend
+maps peer memory. The two-device fake tests exercise this capability and
+visibility filtering. Hardware PCI round trips remain pending.
+
+## 2026-12-18 #2433 Stream creation and synchronization
+
+The base SDK lacks the priority and stream calls. The integrated provider
+passes the fake lifecycle and priority tests and scripted semaphore tests.
+Record those results and restore the device limit wording and manual lint
+checks after the discovery change. Live stream checks remain pending.
+
+## 2026-12-18 #2433 Per-thread context stack
+
+The red probe lacked push, pop and primary flag selection. Keep saved
+bindings under the registry lock and drop them across threads before a
+primary handle can be reused. The native scheduling policy is automatic.
+Exercise invalid modes, empty stacks, thread exit and allocation failure.
+
+## 2026-12-18 #2433 Event dependencies
+
+Record the integrated event creation, recording, destruction and stream wait calls. The base declarations were missing. Fake ordering tests and scripted semaphores pass. Cross-stream waits on hardware remain pending.
+
+## 2026-12-18 #2433 Host registration and pointer queries
+
+The base SDK lacked both attribute queries and host registration. The fake tests cover interior addresses, bulk results, duplicate registration and invalid flags. Device mapping of registered memory remains unsupported.
+
+## 2026-12-18 #2433 Allocation bounds and halfword fills
+
+The red memory probe lacked allocation range lookup, host alias translation and halfword fills. Hold allocations while reading their bounds, validate alignment and size before filling, and release the stream on provider failures.
+
+## 2026-12-18 #2433 Stream copies and fills
+
+The base headers lacked the three directed asynchronous copies and the byte and word fills. Record the fake and scripted evidence for the integrated CPU copies after stream waits. Device readback remains pending.
+
+## 2026-12-18 #2433 Kernel selection and dispatch
+
+The integrated kernel tests cover attribute reads and writes, occupancy bounds and extended launches absent from the base SDK. Occupancy and device launch checks remain pending on hardware.
+
+## 2026-12-18 #2433 Loaded module metadata
+
+Count the parsed entries while holding the module lock and resolve a function through the live module list. The module metadata probe checks both calls before initialization, after unload and with invalid handles.
+
+## 2026-12-18 #2433 Virtual memory reservations and allocations
+
+Record the integrated allocation granularity, address reservation, address release and physical object lifetime calls. The base lacked these declarations. Fake and scripted tests pass, with live allocation checks pending.
+
+## 2026-12-18 #2433 Mapping and permissions
+
+The integrated VMM tests exercise map, unmap and access changes missing at base. Record the fake and scripted checks while retaining the hardware requirement for device permissions.
+
+## 2026-12-18 #2433 VMM handle references
+
+Store creation properties and count caller references separately from mappings. Retain by an interior address under the mapping lock. Test released, unmapped and wrong-context handles along with reference overflow.
+
+## 2026-12-18 #2433 Pitched transfers
+
+The public memory management reference describes row pitches and slice
+heights. The new test first failed on both undeclared calls. Linear copies
+now order the stream once, check both extents for overflow and bounds, and
+copy rows through existing memory operations. Arrays require an array
+provider. The fake test exercises offsets, padding, invalid descriptors,
+cross-context use and stale streams. Hardware readback remains pending.

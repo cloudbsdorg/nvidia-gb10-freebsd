@@ -193,9 +193,9 @@ expect_rc "man-link exports match Version.map" "$rc" 0
 EM=$W/export-map-mutant
 mkdir -p "$EM"
 cp "$L/Makefile" "$L/version_map.awk" "$EM/"
-awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuCtxPushCurrent;" }' \
+awk '{ print } $0 == "\t\tcuInit;" { print "\t\tcuSyntheticExportProbe;" }' \
     "$L/Version.map" >"$EM/Version.map"
-grep -q '^		cuCtxPushCurrent;$' "$EM/Version.map" &&
+grep -q '^		cuSyntheticExportProbe;$' "$EM/Version.map" &&
     ! cmp -s "$EM/Version.map" "$L/Version.map"
 rc=$?
 expect_rc "an added Version.map global was planted for the man-link check" "$rc" 0
@@ -203,7 +203,7 @@ expect_rc "an added Version.map global was planted for the man-link check" "$rc"
 rc=$?
 if [ "$rc" -eq 0 ]; then
 	tr -s '[:space:]' '\n' <"$EM/make-funcs.raw" | sed '/^$/d' |
-	    grep -Fxq cuCtxPushCurrent
+	    grep -Fxq cuSyntheticExportProbe
 	rc=$?
 fi
 expect_rc "man-link exports follow an added Version.map global" "$rc" 0
@@ -3484,11 +3484,40 @@ if [ -x "$W/bin/stream_nvrm_test" ]; then
 	run_case "streams and events on the nvrm backend against scripted semaphores" \
 	    env CUDA_NATIVE_BACKEND=fake "$W/bin/stream_nvrm_test"
 fi
+# Compile with the registry to exercise its allocation failure path.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/context_stack_test.c" \
+    $LIBCUDA_SRCS -lthr -o "$W/bin/context_stack_test" \
+    >"$W/build-context-stack.log" 2>&1
+rc=$?
+expect_rc "context stack test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "per-thread context bindings and primary flags" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/context_stack_test"
+else
+	cat "$W/build-context-stack.log"
+fi
+
+# Public queries through the shared library.
+for probe in pitched_test module_info_test device_bus_test peer_access_test; do
+	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
+	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
+	rc=$?
+	expect_rc "$probe builds" "$rc" 0
+	[ "$rc" -eq 0 ] || cat "$W/build-$probe.log"
+	run_case "$probe with two devices" env LD_LIBRARY_PATH="$O/lib" \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/$probe"
+done
+run_case "PCI lookup respects visibility" env LD_LIBRARY_PATH="$O/lib" \
+    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    CUDA_VISIBLE_DEVICES=1 "$W/bin/device_bus_test" filtered
+
 # Virtual memory management: the contract of each call and every error path
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so
 # the tests reach the counts of the calls and the backend of the provider.
-for _vt in vmm_test vmm_nvrm_test; do
+for _vt in vmm_test vmm_handles_test vmm_nvrm_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
 	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
@@ -3502,6 +3531,11 @@ if [ -x "$W/bin/vmm_test" ]; then
 	run_case "virtual memory calls: every call and every error path" env \
 	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
 	    "$W/bin/vmm_test" main
+fi
+if [ -x "$W/bin/vmm_handles_test" ]; then
+	run_case "allocation properties and retained VMM handles" env \
+	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+	    "$W/bin/vmm_handles_test"
 fi
 if [ -x "$W/bin/vmm_nvrm_test" ]; then
 	run_case "virtual memory backend of the nvrm provider against a scripted libnvrm" \
@@ -3540,6 +3574,18 @@ vmm_mutant offset-ignored cuda_mem_copy.c \
     's/offset += allocation->object_offset;//'
 vmm_mutant unmap-keeps-memory cuda_vmm.c \
     's/cuda_vmm_physical_unref(mapping->physical);//'
+# Public allocation ranges, host aliases and stream-ordered halfword fills.
+cc $CFLAGS -I"$SDK" -I"$T" -I"$L" "$T/memory_ranges_test.c" -L"$O/lib" -lcuda \
+    -o "$W/bin/memory_ranges_test" >"$W/build-memory_ranges_test.log" 2>&1
+rc=$?
+expect_rc "memory_ranges_test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "device allocation ranges, host aliases and halfword fills" \
+	    env LD_LIBRARY_PATH="$O/lib" CUDA_NATIVE_BACKEND=fake \
+	    "$W/bin/memory_ranges_test"
+else
+	sed -n '1,40p' "$W/build-memory_ranges_test.log"
+fi
 # Pointers, registered host memory and the copies and fills on a stream: the
 # contract of each call and every error path of it on the fake backend.  The
 # library sources are compiled into the program, so it holds and releases the
