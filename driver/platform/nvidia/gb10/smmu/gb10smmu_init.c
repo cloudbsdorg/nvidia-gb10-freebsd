@@ -333,6 +333,13 @@ gb10smmu_alloc_tables(void)
 		    "and load gb10smmu.ko again\n");
 		return (ENOMEM);
 	}
+	/* IHI 0070: STRTAB_BASE is aligned to the size of the table. */
+	if ((vtophys(sc.strtab) & (strtab_bytes(sc.strtab_log2) - 1)) != 0) {
+		printf("gb10smmu: the stream table at %#jx is not aligned to "
+		    "its size: refusing to attach\n",
+		    (uintmax_t)vtophys(sc.strtab));
+		return (EINVAL);
+	}
 	return (0);
 }
 

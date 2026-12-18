@@ -1873,8 +1873,23 @@ Review by a different model family, and the fix that came out of it.
   mode and leaves the trap mode with nothing mapped.
 
 Module built against the dgx004 tree (sys/ identical to f2df2929c772) with
-the base toolchain: 36760 bytes, sha256
-902981acb9a7ce33134dbef09e6a7dfb91990326bbe76ff8534a0e91c8be6334, linker
+the base toolchain: 37000 bytes, sha256
+6939946ba8af50922131bf553af5e20844819a7b0b9007f1e922461867e9fc37, linker
 stamp "Linker: LLD 21.1.8".  The path is in the comment on #2438.
-Guarded fixture green (13 checks), the whole
+Guarded fixture green (16 checks), the whole
 suite green (75 checks, 0 failures).
+
+Second review round, and the fix that came out of it.
+- The trap mode's sibling window wrapped when the GPU's stream ID was below
+  its function number (base = gpu_sid - (gpu_rid & 7) in unsigned arithmetic
+  goes to 0xffffffff and base + 7 wraps to 6, so no stream was translated).
+  The window is clamped to the stream-ID range the GPU's own stream ID came
+  from now, and a GPU whose stream ID is below its function number
+  translates only its own stream.  The GB10's GPU is function 0, so the
+  boot is unaffected; the fixture builds the wrapping case.
+- The stream table's base is checked against its size before the module
+  programs it (IHI 0070: STRTAB_BASE is aligned to the size of the table),
+  and the fixture checks that the GPU's stream ID is refused when it is
+  outside the table the IORT's ranges need.
+- The extraction guard fails when a function is missing or found twice, so
+  a reformatted function cannot silently drop out of the fixture.

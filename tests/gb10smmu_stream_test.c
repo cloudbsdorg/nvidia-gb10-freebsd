@@ -91,19 +91,28 @@ size_with_small_sidsize(void)
 	return (gb10smmu_size_strtab(0, SIDSIZE_SMALL));
 }
 
-int
-main(void)
-{
-	unsigned char table[sizeof(ACPI_TABLE_IORT) + 2 * sizeof(ACPI_IORT_NODE)
-	    + IORT_SMMUV3_DATASIZE + IORT_RC_DATASIZE +
-	    2 * sizeof(ACPI_IORT_ID_MAPPING)] = { 0 };
-	ACPI_TABLE_IORT *hdr = (void *)table;
-	ACPI_IORT_NODE *smmu = (void *)(hdr + 1), *rc;
-	ACPI_IORT_ID_MAPPING *map;
-	struct gb10smmu_iort_query query = { .rid = GPU_RID };
-	struct gb10smmu_iort out = { 0 };
+/*
+ * The fixture: an SMMUv3 node and one PCI root complex whose mapping covers
+ * 0-0xffff, with no reserved memory (the shape the first GB10 boot logged).
+ */
+static unsigned char table[sizeof(ACPI_TABLE_IORT) +
+    2 * sizeof(ACPI_IORT_NODE) + IORT_SMMUV3_DATASIZE + IORT_RC_DATASIZE +
+    2 * sizeof(ACPI_IORT_ID_MAPPING)] = { 0 };
 
-	memcpy(hdr->Header.Signature, ACPI_SIG_IORT, sizeof(hdr->Header.Signature));
+static ACPI_TABLE_IORT *hdr;
+static ACPI_IORT_NODE *rc;
+static ACPI_IORT_ID_MAPPING *map;
+
+static void
+build_fixture(void)
+{
+	ACPI_IORT_NODE *smmu;
+
+	hdr = (void *)table;
+	smmu = (void *)(hdr + 1);
+
+	memcpy(hdr->Header.Signature, ACPI_SIG_IORT,
+	    sizeof(hdr->Header.Signature));
 	hdr->Header.Length = sizeof(table);
 	hdr->NodeOffset = sizeof(*hdr);
 	hdr->NodeCount = 2;	/* SMMUv3 and PCI root complex */
@@ -118,15 +127,33 @@ main(void)
 	map = (void *)(rc->NodeData + IORT_RC_DATASIZE);
 	map->OutputReference = hdr->NodeOffset;
 	map->IdCount = UINT16_MAX;
+}
+
+/* Parse the fixture for one requester ID into the state the driver keeps,
+ * and check the shape it parsed: one stream-ID range of LO-HI, no memory. */
+static int
+adopt(uint32_t rid, uint32_t lo, uint32_t hi)
+{
+	struct gb10smmu_iort_query query = { .rid = rid };
+	struct gb10smmu_iort out = { 0 };
 
 	if (gb10smmu_iort_parse(table, sizeof(table), &query, &out, NULL) ||
-	    out.nsid != 1 || out.sid[0].lo != 0 || out.sid[0].hi != UINT16_MAX ||
-	    out.nrmr_total != 0) {
+	    out.nsid != 1 || out.sid[0].lo != lo || out.sid[0].hi != hi ||
+	    out.nrmr_total != 0)
+		return (1);
+	iort_adopt(&out);
+	return (0);
+}
+
+/* The table's size, and the stream IDs that are translated. */
+static void
+check_sizing_and_streams(void)
+{
+	if (adopt(GPU_RID, 0, UINT16_MAX)) {
 		check(0, "the fixture parses: one range of 0-0xffff, no memory");
-		return (failures);
+		return;
 	}
 	check(1, "the fixture parses: one range of 0-0xffff, no memory");
-	iort_adopt(&out);
 	sc.gpu_rid = GPU_RID;
 	sc.mode = MODE_IDENTITY;
 	check(gb10smmu_check_facts() == 0, "the register block is not refused");
@@ -154,33 +181,73 @@ main(void)
 	    !sid_is_gpu(GPU_RID + 8),
 	    "in the trap mode the sibling functions of the device are too");
 	sc.mode = MODE_IDENTITY;
+}
+
+/* The mappings: their offsets, the refusals and a table that contradicts. */
+static void
+check_mappings(void)
+{
+	/*
+	 * A GPU at function 3 whose stream ID is below its function number:
+	 * the window would wrap.  It starts at the bottom of the ID space and
+	 * is clamped to the range, so the siblings above the GPU's function
+	 * (3 to 6 here) are translated and 7, outside the range, is not.
+	 */
+	map->InputBase = 0x103;
+	map->IdCount = 4;
+	map->OutputBase = 2;
+	if (adopt(0x103, 2, 6)) {
+		check(0, "the low-stream fixture parses");
+		return;
+	}
+	check(1, "the low-stream fixture parses");
+	sc.gpu_rid = 0x103;
+	sc.mode = MODE_TRAP;
+	check(sid_is_gpu(2) && sid_is_gpu(3) && sid_is_gpu(6) &&
+	    !sid_is_gpu(7) && !sid_is_gpu(0xffffffff),
+	    "a stream ID below the function number does not wrap the window");
+	sc.gpu_rid = GPU_RID;
+	sc.mode = MODE_IDENTITY;
 	/* Translate a nonzero input base to the last PCI-sized SID. */
 	map->InputBase = GPU_RID - 1;
 	map->IdCount = 1;
 	map->OutputBase = UINT16_MAX - 1;
-	if (gb10smmu_iort_parse(table, sizeof(table), &query, &out, NULL)) {
+	if (adopt(GPU_RID, UINT16_MAX - 1, UINT16_MAX)) {
 		check(0, "the remapped fixture parses");
-		return (failures);
+		return;
 	}
 	check(1, "the remapped fixture parses");
-	iort_adopt(&out);
 	check(sid_is_gpu(UINT16_MAX) && !sid_is_gpu(GPU_RID),
 	    "the requester's offset in the range is added to the output base");
 	check(gb10smmu_size_strtab(0, SIDSIZE_WIDE) == 0 &&
 	    sc.strtab_log2 == SID_BITS_IORT,
 	    "the remapped range still needs the same table");
+	/* The window does not leave the range the GPU's stream came from. */
+	sc.mode = MODE_TRAP;
+	check(sid_is_gpu(UINT16_MAX) && !sid_is_gpu(WIDE_SID),
+	    "the window does not leave the stream table");
+	sc.mode = MODE_IDENTITY;
 	/* A stream ID beyond the PCI segment's width is refused. */
 	map->InputBase = GPU_RID;
 	map->IdCount = 0;
 	map->OutputBase = WIDE_SID;
-	if (gb10smmu_iort_parse(table, sizeof(table), &query, &out, NULL)) {
+	if (adopt(GPU_RID, WIDE_SID, WIDE_SID)) {
 		check(0, "the wide fixture parses");
-		return (failures);
+		return;
 	}
 	check(1, "the wide fixture parses");
-	iort_adopt(&out);
 	check(gb10smmu_size_strtab(0, SIDSIZE_WIDE) == EINVAL,
 	    "a stream ID above the PCI segment's width is refused");
+	/*
+	 * The GPU's stream ID has to be in the table: the parser cannot make
+	 * one that is not, so the state is set here.
+	 */
+	sc.nsid = 1;
+	sc.sid[0].lo = 0;
+	sc.sid[0].hi = 1;
+	sc.gpu_sid = 5;
+	check(gb10smmu_size_strtab(0, SIDSIZE_WIDE) == EINVAL,
+	    "a GPU stream ID outside the table is refused");
 	/*
 	 * Two mappings that cover the GPU's requester ID and lead to the
 	 * same SMMU with different stream IDs are a table that contradicts
@@ -195,8 +262,17 @@ main(void)
 	map[1].InputBase = 0;
 	map[1].IdCount = UINT16_MAX;
 	map[1].OutputBase = 0x100;
-	check(gb10smmu_iort_parse(table, sizeof(table), &query, &out, NULL) ==
-	    GB10SMMU_IORT_EAMBIG,
+	check(gb10smmu_iort_parse(table, sizeof(table),
+	    &(struct gb10smmu_iort_query){ .rid = GPU_RID },
+	    &(struct gb10smmu_iort){ 0 }, NULL) == GB10SMMU_IORT_EAMBIG,
 	    "one requester ID with two stream IDs is refused");
+}
+
+int
+main(void)
+{
+	build_fixture();
+	check_sizing_and_streams();
+	check_mappings();
 	return (failures);
 }

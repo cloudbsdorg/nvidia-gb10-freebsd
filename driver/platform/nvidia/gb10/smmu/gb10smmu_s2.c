@@ -134,8 +134,14 @@ build_s2(void)
  * function: the sibling functions of the same device (the audio function
  * of a graphics card) are the GPU's DMA too, and the trap mode exists to
  * contain that DMA.  The IORT maps requester IDs to stream IDs one for
- * one, so the sibling functions of the device sit the same distance from
- * the GPU's stream ID as they sit from the GPU's requester ID.
+ * one, so a sibling sits the same distance from the GPU's stream ID as it
+ * sits from the GPU's requester ID.
+ *
+ * The window is clamped on both sides to the stream-ID range the GPU's own
+ * stream ID came from: a stream ID outside it belongs to another device.
+ * The low end is computed in signed arithmetic, so a GPU whose stream ID is
+ * below its function number gets a window that starts at the bottom of the
+ * ID space instead of wrapping.
  *
  * In the identity mode only the GPU's own function is translated: the
  * stage-2 table is an identity map, and the sibling functions keep the
@@ -144,13 +150,27 @@ build_s2(void)
 int
 sid_is_gpu(u_long sid)
 {
-	uint32_t base;
+	int64_t hi, lo;
+	uint32_t off;
+	int i;
 
-	if (sc.mode == MODE_TRAP) {
-		base = sc.gpu_sid - (sc.gpu_rid & 7);
-		return (sid >= base && sid <= base + 7);
+	if (sc.mode != MODE_TRAP)
+		return (sid == sc.gpu_sid);
+	off = sc.gpu_rid & 7;
+	lo = (int64_t)sc.gpu_sid - off;
+	hi = lo + 7;
+	if (lo < 0)
+		lo = 0;
+	for (i = 0; i < sc.nsid; i++) {
+		if (sc.gpu_sid < sc.sid[i].lo || sc.gpu_sid > sc.sid[i].hi)
+			continue;
+		if (lo < sc.sid[i].lo)
+			lo = sc.sid[i].lo;
+		if (hi > sc.sid[i].hi)
+			hi = sc.sid[i].hi;
+		break;
 	}
-	return (sid == sc.gpu_sid);
+	return (sid >= (u_long)lo && sid <= (u_long)hi);
 }
 
 void
