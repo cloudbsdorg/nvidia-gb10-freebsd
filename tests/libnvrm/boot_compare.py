@@ -284,6 +284,9 @@ def check_bar1(d, pci, hit):
         say(False, "GPU %d bar1_size cannot be checked: no pciconf -lvb line has %s" % (i, want))
     elif not found:
         say(False, "GPU %d bar1_size cannot be checked: no memory BAR is listed under %s" % (i, name))
+    elif set(found) == {"10"} and found["10"] > 0 and bar1 == 0 and val(d["memory"]["vram_size"]) == 0 and any(
+            c["name"] == "soc" and val(c) is True for c in d["capabilities"]):
+        say(True, "GPU %d bar1_size nvrm-info=0, integrated GPU with shared memory and only BAR0 in pciconf -lvb" % i)
     elif "14" not in found:
         say(False, "GPU %d bar1_size cannot be checked: %s has no memory BAR at config offset 0x14 (BAR1); it lists %s" % (i, name, sorted(found)))
     else:

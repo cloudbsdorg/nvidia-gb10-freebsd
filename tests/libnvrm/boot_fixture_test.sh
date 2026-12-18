@@ -48,6 +48,8 @@ want_pass() {
 	if has "$1" "^PASS $2"; then ok "$3"; else bad "$3 (no PASS line matching $2)"; fi
 }
 
+if python3 -B "$HERE/boot_bar_test.py"; then ok "BAR layout matches RM memory model"; else bad "BAR layout disagrees with RM"; fi
+
 # the derived fixture is what make-after.py makes from the capture
 mkdir -p "$W/gen"
 cp "$DATA/nvrm-info.json" "$DATA/sysctl.txt" "$W/gen/"
