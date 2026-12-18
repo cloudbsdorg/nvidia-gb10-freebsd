@@ -2070,3 +2070,7 @@ The integrated kernel tests cover attribute reads and writes, occupancy bounds a
 ## 2026-12-18 #2433 Loaded module metadata
 
 Count the parsed entries while holding the module lock and resolve a function through the live module list. The module metadata probe checks both calls before initialization, after unload and with invalid handles.
+
+## 2026-12-18 #2433 Virtual memory reservations and allocations
+
+Record the integrated allocation granularity, address reservation, address release and physical object lifetime calls. The base lacked these declarations. Fake and scripted tests pass, with live allocation checks pending.
