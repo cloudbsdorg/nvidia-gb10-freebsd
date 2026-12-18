@@ -15,15 +15,19 @@
 typedef double real;
 #define AXPY cublasDaxpy
 #define COPY cublasDcopy
+#define SCAL cublasDscal
 #define AXPY_NAME "cublasDaxpy_v2"
 #define COPY_NAME "cublasDcopy_v2"
+#define SCAL_NAME "cublasDscal_v2"
 #define REAL_EPSILON DBL_EPSILON
 #else
 typedef float real;
 #define AXPY cublasSaxpy
 #define COPY cublasScopy
+#define SCAL cublasSscal
 #define AXPY_NAME "cublasSaxpy_v2"
 #define COPY_NAME "cublasScopy_v2"
+#define SCAL_NAME "cublasSscal_v2"
 #define REAL_EPSILON FLT_EPSILON
 #endif
 

@@ -144,6 +144,8 @@ typedef struct __half __half;
 #define cublasDdot cublasDdot_v2
 #define cublasSnrm2 cublasSnrm2_v2
 #define cublasDnrm2 cublasDnrm2_v2
+#define cublasSscal cublasSscal_v2
+#define cublasDscal cublasDscal_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
@@ -278,6 +280,11 @@ cublasStatus_t cublasSnrm2_v2(cublasHandle_t handle, int n, const float *x,
     int incx, float *result);
 cublasStatus_t cublasDnrm2_v2(cublasHandle_t handle, int n, const double *x,
     int incx, double *result);
+
+cublasStatus_t cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha,
+    float *x, int incx);
+cublasStatus_t cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha,
+    double *x, int incx);
 
 #ifdef __cplusplus
 }

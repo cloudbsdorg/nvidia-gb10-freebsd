@@ -35,12 +35,15 @@ run_update(cublasHandle_t handle, struct cb_vector_update *job,
 
 	if (!cb_handle_valid(handle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
-	if (job->n <= 0)
+	/* BLAS scaling takes a positive increment; a nonpositive one
+	 * has no logical elements to scale. */
+	if (job->n <= 0 || (job->op == CB_VECTOR_SCAL && job->incy <= 0))
 		return (CUBLAS_STATUS_SUCCESS);
-	if (!vector_origin(job->x, job->n, job->incx, width, &job->start_x) ||
-	    !vector_origin(job->y, job->n, job->incy, width, &job->start_y))
+	if (!vector_origin(job->y, job->n, job->incy, width, &job->start_y) ||
+	    (job->op != CB_VECTOR_SCAL &&
+	    !vector_origin(job->x, job->n, job->incx, width, &job->start_x)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (job->op == CB_VECTOR_AXPY) {
+	if (job->op != CB_VECTOR_COPY) {
 		if (alpha == NULL)
 			return (CUBLAS_STATUS_INVALID_VALUE);
 		if (handle->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
@@ -48,7 +51,7 @@ run_update(cublasHandle_t handle, struct cb_vector_update *job,
 		} else {
 			job->host_alpha = job->type == CUDA_R_64F ?
 			    *(const double *)alpha : *(const float *)alpha;
-			if (job->host_alpha == 0.0)
+			if (job->op == CB_VECTOR_AXPY && job->host_alpha == 0.0)
 				return (CUBLAS_STATUS_SUCCESS);
 		}
 	}
@@ -113,4 +116,27 @@ cublasDcopy_v2(cublasHandle_t handle, int n, const double *x, int incx,
 	};
 
 	return (run_update(handle, &job, NULL));
+}
+
+cublasStatus_t
+cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha, float *x, int incx)
+{
+	struct cb_vector_update job = {
+		.op = CB_VECTOR_SCAL, .type = CUDA_R_32F, .n = n,
+		.y = x, .incy = incx
+	};
+
+	return (run_update(handle, &job, alpha));
+}
+
+cublasStatus_t
+cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha, double *x,
+    int incx)
+{
+	struct cb_vector_update job = {
+		.op = CB_VECTOR_SCAL, .type = CUDA_R_64F, .n = n,
+		.y = x, .incy = incx
+	};
+
+	return (run_update(handle, &job, alpha));
 }

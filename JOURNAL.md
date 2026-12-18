@@ -2097,3 +2097,8 @@ scratch in tmp/.
 
 - Add FP32 and FP64 dot products and scaled Euclidean norms through the native reduction path. Honor both result pointer modes.
 - Guarded missing-export reds, host signed dot increments and stable norms, and fake launches in both result pointer modes with pre-launch rejection checks.
+
+## 2026-12-18 #2433 Add native single and double vector scaling
+
+- Add FP32 and FP64 scal through the native vector update path. Read a device alpha on the handle stream.
+- Guarded missing-export reds, host arithmetic and invalid pointers and increments, and four accepted fake launches across scalar pointer modes.

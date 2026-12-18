@@ -15,7 +15,7 @@
 #define CB_VECTOR_HD
 #endif
 
-enum cb_vector_update_op { CB_VECTOR_AXPY, CB_VECTOR_COPY };
+enum cb_vector_update_op { CB_VECTOR_AXPY, CB_VECTOR_COPY, CB_VECTOR_SCAL };
 
 struct cb_vector_update {
 	enum cb_vector_update_op op;
@@ -58,7 +58,9 @@ cb_vector_update_cell(const struct cb_vector_update *job, int i)
 		double alpha = job->device_alpha == NULL ? job->host_alpha :
 		    *(const double *)job->device_alpha;
 
-		if (alpha != 0.0)
+		if (job->op == CB_VECTOR_SCAL)
+			y[iy] *= alpha;
+		else if (alpha != 0.0)
 			y[iy] = __builtin_fma(alpha, x[ix], y[iy]);
 	} else {
 		const float *x = (const float *)job->x;
@@ -74,7 +76,9 @@ cb_vector_update_cell(const struct cb_vector_update *job, int i)
 		float alpha = job->device_alpha == NULL ? (float)job->host_alpha :
 		    *(const float *)job->device_alpha;
 
-		if (alpha != 0.0f)
+		if (job->op == CB_VECTOR_SCAL)
+			y[iy] *= alpha;
+		else if (alpha != 0.0f)
 			y[iy] = __builtin_fmaf(alpha, x[ix], y[iy]);
 	}
 }

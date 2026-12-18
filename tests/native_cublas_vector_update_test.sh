@@ -11,12 +11,12 @@ if [ "$#" -ne 0 ]; then shift; fi
 case $mode in
 host) sdk= ;;
 fake|device) sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK} ;;
-*) printf 'usage: %s [host|fake|device] [axpy|copy ...]\n' "$0" >&2; exit 2 ;;
+*) printf 'usage: %s [host|fake|device] [axpy|copy|scal ...]\n' "$0" >&2; exit 2 ;;
 esac
-[ "$#" -ne 0 ] || set -- axpy copy
+[ "$#" -ne 0 ] || set -- axpy copy scal
 for operation do
     case $operation in
-    axpy|copy) ;;
+    axpy|copy|scal) ;;
     *) printf 'unknown vector operation: %s\n' "$operation" >&2; exit 2 ;;
     esac
 done
@@ -70,7 +70,7 @@ for precision in single double; do
             CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND=fake \
                 CUDA_NATIVE_STUB_TRACE="$trace" "$exe" "$operation" fake
             case $operation in
-            axpy) expected=2 ;;
+            axpy|scal) expected=2 ;;
             copy) expected=1 ;;
             esac
             awk -v expected="$expected" '

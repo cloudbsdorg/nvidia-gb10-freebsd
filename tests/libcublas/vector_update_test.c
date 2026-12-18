@@ -96,6 +96,38 @@ check_copy(cublasHandle_t handle)
 	    CUBLAS_STATUS_SUCCESS);
 }
 
+static void
+check_scal(cublasHandle_t handle)
+{
+	const real zero = 0.0;
+	const real expected[STORAGE] = {
+		[FIRST] = factor * vector_x[FIRST], [1] = PAD_VALUE,
+		[MIDDLE] = factor * vector_x[MIDDLE], [MIDDLE + 1] = PAD_VALUE,
+		[LAST] = factor * vector_x[LAST]
+	};
+	real x[STORAGE];
+
+	memcpy(x, vector_x, sizeof(x));
+	assert(SCAL(NULL, LENGTH, &factor, x, STRIDE) == CUBLAS_STATUS_NOT_INITIALIZED);
+	assert(SCAL(handle, 0, NULL, NULL, 0) == CUBLAS_STATUS_SUCCESS);
+	assert(SCAL(handle, LENGTH, NULL, NULL, -STRIDE) == CUBLAS_STATUS_SUCCESS);
+	assert(SCAL(handle, LENGTH, NULL, NULL, 0) == CUBLAS_STATUS_SUCCESS);
+	assert(SCAL(handle, LENGTH, NULL, x, STRIDE) == CUBLAS_STATUS_INVALID_VALUE);
+	assert(SCAL(handle, LENGTH, &factor, NULL, STRIDE) == CUBLAS_STATUS_INVALID_VALUE);
+	assert(SCAL(handle, INT_MAX, &factor, x, INT_MAX) == CUBLAS_STATUS_INVALID_VALUE);
+	expect_storage(x, vector_x);
+	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE) ==
+	    CUBLAS_STATUS_SUCCESS);
+	assert(SCAL(handle, LENGTH, &factor, x, STRIDE) == CUBLAS_STATUS_NOT_SUPPORTED);
+	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST) ==
+	    CUBLAS_STATUS_SUCCESS);
+	assert(SCAL(handle, LENGTH, &factor, x, STRIDE) == CUBLAS_STATUS_SUCCESS);
+	expect_storage(x, expected);
+	assert(SCAL(handle, LENGTH, &zero, x, STRIDE) == CUBLAS_STATUS_SUCCESS);
+	assert(x[FIRST] == zero && x[MIDDLE] == zero && x[LAST] == zero);
+	assert(x[1] == PAD_VALUE && x[MIDDLE + 1] == PAD_VALUE);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -109,6 +141,9 @@ main(int argc, char **argv)
 	} else if (strcmp(argv[1], "copy") == 0) {
 		check_copy(handle);
 		puts("ok   " COPY_NAME " host");
+	} else if (strcmp(argv[1], "scal") == 0) {
+		check_scal(handle);
+		puts("ok   " SCAL_NAME " host");
 	} else {
 		return (EXIT_FAILURE);
 	}
