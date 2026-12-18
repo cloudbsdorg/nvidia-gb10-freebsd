@@ -115,6 +115,7 @@ st.global.b32 [%rd],%d; ret; }}"""
                                 capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'entry probe ', result.stdout)
+        return result.stdout
 
     @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
     def test_native_lane(self):
@@ -193,6 +194,71 @@ st.global.b32 [%rd],%d; ret; }}"""
                                       'ld.global.b16 %j,[%rd+2];'
                                       f'{op}.{kind} %h,%h,%j;'
                                       'st.global.b16 [%rd+4],%h;')
+
+    def test_pack(self):
+        import struct
+        rng = random.Random(0)
+        infinity = 0x7f800000
+        sign = 1 << (WORD - 1)
+        half_infinity = 0x7c00
+        canonical_nan = 0x7fff
+
+        def reference(x, kind):
+            if (x & (sign - 1)) > infinity:
+                return canonical_nan
+            if kind == 'bf16':
+                high, low = divmod(x, 1 << HALF)
+                tie = 1 << (HALF - 1)
+                return high + (low > tie or (low == tie and high % 2))
+            value, = struct.unpack('>f', struct.pack('>I', x))
+            try:
+                return int.from_bytes(struct.pack('>e', value), 'big')
+            except OverflowError:
+                return ((x & sign) >> HALF) | half_infinity
+
+        boundaries = [0, 1, 0x33000000, 0x33800000, 0x387fe000, 0x38800000,
+                      0x3f801000, 0x3f803000, 0x3f808000, 0x3f818000,
+                      0x477ff000, infinity, mask(WORD)]
+        values = [(x + delta) & mask(WORD) for x in boundaries for delta in (-1, 0, 1)]
+        values += [x | sign for x in values] + [rng.getrandbits(WORD) for _ in range(256)]
+        for kind in ('f16', 'bf16'):
+            body = f'cvt.rn.{kind}x2.f32 %d,%a,%d;'
+            for a, b in zip(values, reversed(values)):
+                want = (reference(a, kind) << HALF) | reference(b, kind)
+                self.assertEqual(evaluate(body, a=a, d=b), want, (kind, hex(a), hex(b)))
+        for body in ['cvt.rz.f16x2.f32 %d,%a,%b;', 'cvt.rn.bf16x2.f32 %d,%a;',
+                     'cvt.rn.f16x2.f32 %d,%a,%__cn_y;',
+                     'cvt.rn.f16x2.f32 %d,%a,0;', 'cvt.rn.bf16x2.f32 %d,%a,%b,%d;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_pack(self):
+        for kind in ('f16', 'bf16'):
+            with self.subTest(kind=kind):
+                self.compile_body(f'cvt.rn.{kind}x2.f32 %d,%a,%b;')
+
+    def test_tf32(self):
+        fraction = 23
+        retained = 10
+        discarded = fraction - retained
+        infinity = 0x7f800000
+        canonical_nan = 0x7fffffff
+        halfway = 1 << (discarded - 1)
+        for sign in (0, 1 << (WORD - 1)):
+            for base in (0, 1 << fraction, 0x3f800000, infinity - (1 << discarded), infinity):
+                for tail in (0, 1, halfway - 1, halfway, halfway + 1, mask(discarded)):
+                    value = base | tail
+                    rounded = base + ((tail >= halfway) << discarded)
+                    want = canonical_nan if value > infinity else sign | rounded
+                    self.assertEqual(evaluate('cvt.rna.tf32.f32 %d,%d;', d=sign | value), want)
+        for body in ['cvt.rn.tf32.f32 %d,%a;', 'cvt.rna.tf32.f32 %d,1;',
+                     'cvt.rna.tf32.f32 %d,%a,%b;', 'cvt.rna.tf32.f32 %__cn_t,%a;']:
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_tf32(self):
+        converted = self.compile_body('cvt.rna.tf32.f32 %d,%a;')
+        self.assertNotEqual(converted, self.compile_body('mov.b32 %d,%a;'))
 
     def test_funnel(self):
         lo, hi = 0x12345678, 0x90abcdef

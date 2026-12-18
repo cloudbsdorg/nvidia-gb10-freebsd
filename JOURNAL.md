@@ -2088,3 +2088,11 @@ The native helper rejected min and max. Convert each lane to an ordered
 integer key and select the original bits, with explicit handling of NaNs.
 The CPU oracle and sm_120 compile probes cover scalar and packed forms.
 Device output verification on GB206 and GB10 remains pending.
+
+## 2026-12-18 #2433 Packed half and TF32 conversion
+
+The helper rejected three-operand conversions and emitted the same code
+for TF32 as for a move. Round the binary32 fields with integer operations.
+Check half results against binary16 packing, bfloat ties against a quotient
+and remainder oracle, and TF32 against signed boundary cases. Compare the
+compiled TF32 probe with a move. Device verification remains pending.

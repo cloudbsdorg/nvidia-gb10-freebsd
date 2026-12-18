@@ -14,7 +14,8 @@
 
 #include "ptx_lower.h"
 
-enum operation { LANE, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS, ABS, POPC, CLZ, BREV, COPYSIGN };
+enum operation { LANE, PACK, TF32, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
+    ABS, POPC, CLZ, BREV, COPYSIGN };
 enum width { HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
@@ -31,6 +32,9 @@ struct instruction {
 	UNARY(name, op, "f16", HALF), UNARY(name, op, "bf16", HALF), \
 	UNARY(name, op, "f16x2", WORD), UNARY(name, op, "bf16x2", WORD)
 static const struct instruction instructions[] = {
+	UNARY("cvt.rn.f16x2", PACK, "f32", WORD),
+	UNARY("cvt.rn.bf16x2", PACK, "f32", WORD),
+	UNARY("cvt.rna.tf32", TF32, "f32", WORD),
 	HALF_FORMS("min", HALF_MIN),
 	HALF_FORMS("max", HALF_MAX),
 	HALF_FORMS("neg", HALF_NEG),
@@ -379,6 +383,29 @@ advice(const char *p, const char *end)
 	return (NULL);
 }
 
+static void
+emit_registers(FILE *out, const struct instruction *ins, const char *dst,
+    const char *src, const char *other)
+{
+	bool bfloat = strstr(ins->opcode, ".bf16") != NULL;
+
+	switch (ins->op) {
+	case PACK:
+		ptx_pack(out, bfloat, dst, src, other);
+		break;
+	case TF32:
+		ptx_tf32(out, dst, src);
+		break;
+	case HALF_MIN:
+	case HALF_MAX:
+		ptx_extreme(out, ins->op == HALF_MAX, bfloat,
+		    ins->bits == WORD, dst, src, other);
+		break;
+	default:
+		emit(out, ins, dst, src, other);
+	}
+}
+
 static const char *
 scalar(FILE *out, const char *p, const char *end)
 {
@@ -389,7 +416,7 @@ scalar(FILE *out, const char *p, const char *end)
 		const struct instruction *ins = &instructions[i];
 		size_t n = strlen(ins->opcode);
 		bool extrema = ins->op == HALF_MIN || ins->op == HALF_MAX;
-		bool binary = extrema || ins->op == COPYSIGN;
+		bool binary = extrema || ins->op == COPYSIGN || ins->op == PACK;
 
 		if ((size_t)(end - p) <= n || memcmp(p, ins->opcode, n) ||
 		    !isspace((unsigned char)p[n]))
@@ -404,12 +431,7 @@ scalar(FILE *out, const char *p, const char *end)
 			return (NULL);
 		if (ins->op == LANE)
 			return (lane(out, dst, src) ? p : NULL);
-		if (extrema)
-			ptx_extreme(out, ins->op == HALF_MAX,
-			    strstr(ins->opcode, ".bf16") != NULL,
-			    ins->bits == WORD, dst, src, mag);
-		else
-			emit(out, ins, dst, src, mag);
+		emit_registers(out, ins, dst, src, mag);
 		return (p);
 	}
 	return (NULL);
