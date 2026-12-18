@@ -66,7 +66,11 @@ source to nearest even and place the first source in the high half.
 The cvt.rna.tf32.f32 register form rounds ties away from zero.
 The movmatrix.sync.aligned.m8n8.trans.b16 register form transposes
 a full warp of packed elements using two indexed shuffles.
-All lanes must participate.
+The stmatrix.sync.aligned.m8n8 shared b16 forms store one, two or four
+matrices with optional transpose and a simple 32-bit shared address
+register.
+Each group of eight address lanes supplies the row bases for one matrix.
+All lanes must participate in both matrix operations.
 Funnel shifts accept register operands in both wrap and clamp modes.
 Global vector loads and stores accept v2 and v4 with b32, b64 or f32
 elements and a simple address register.

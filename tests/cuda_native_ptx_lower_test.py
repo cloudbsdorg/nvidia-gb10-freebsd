@@ -47,18 +47,27 @@ def mask(bits):
     return (1 << bits) - 1
 
 
-def evaluate(body, warp=None, **inputs):
+def evaluate(body, warp=None, stores=None, **inputs):
     regs = {'%' + key: val for key, val in inputs.items()}
     for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
         fields = stmt.replace(',', ' ').split()
         if not fields or fields[0] == '.reg':
             continue
         op, dest, *args = fields
+        if op == 'st.shared.b32':
+            stores.append((regs[dest[1:-1]], regs[args[0]]))
+            continue
         if op == 'shfl.sync.idx.b32':
             source, index, clamp, members = args
-            if source not in ('%a', '%d') or int(clamp) != len(warp) - 1 or int(members, 0) != mask(len(warp)):
+            if isinstance(warp, dict):
+                warp_values = warp[source]
+            else:
+                if source not in ('%a', '%d'):
+                    raise ValueError(stmt)
+                warp_values = warp
+            if int(clamp) != len(warp_values) - 1 or int(members, 0) != mask(len(warp_values)):
                 raise ValueError(stmt)
-            regs[dest] = warp[regs[index]]
+            regs[dest] = warp_values[regs[index]]
             continue
         name, kind, *_ = op.split('.')
         bits = WORD if kind == 'lo' else int(kind[1:])
@@ -142,6 +151,52 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ['mov.u64 %d,%laneid;', 'mov.u32 %d,%laneid2;',
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
+
+    def test_stmatrix(self):
+        side, lanes, word_bytes = 8, WORD, WORD // 8
+        prefix = 'stmatrix.sync.aligned.m8n8'
+        rng = random.Random(0)
+        # Each block of eight lanes supplies independent row bases.
+        addresses = [i * side * word_bytes for i in rng.sample(range(lanes), lanes)]
+        sources = {name: [rng.getrandbits(WORD) for _ in range(lanes)]
+                   for name in ('%a', '%b', '%c', '%d')}
+        for count in (1, 2, 4):
+            names = list(sources)[:count]
+            for layout in ('', '.trans'):
+                op = f'{prefix}.x{count}{layout}.shared.b16'
+                body = f'{op} [%ptr],{{{",".join(names)}}};'
+                with self.subTest(op=op):
+                    self.assertNotEqual(lower(body), body)
+                    stores, expected = [], []
+                    for lane in range(lanes):
+                        evaluate(body, warp={**sources, '%ptr': addresses},
+                                 stores=stores, ptr=addresses[lane],
+                                 **{'tid.x': lane, 'tid.y': 0, 'tid.z': 0,
+                                    'ntid.x': lanes, 'ntid.y': 1},
+                                 **{k[1:]: v[lane] for k, v in sources.items()})
+                    for index, name in enumerate(names):
+                        elements = [(word >> shift) & mask(HALF)
+                                    for word in sources[name] for shift in (0, HALF)]
+                        rows = [elements[i:i+side] for i in range(0, len(elements), side)]
+                        for row, values in enumerate(zip(*rows) if layout else rows):
+                            base = addresses[index * side + row]
+                            for col, (lo, hi) in enumerate(zip(values[::2], values[1::2])):
+                                expected.append((base + col * word_bytes, lo | (hi << HALF)))
+                    self.assertCountEqual(stores, expected)
+        good = f'{prefix}.x1.shared.b16 [%ptr],{{%a}};'
+        for old, new in [('x1', 'x3'), ('x1', 'x2'), ('shared', 'global'),
+                         ('b16', 'b8'), ('%ptr', '%ptr+4'), ('%ptr', '%__cn_n'),
+                         ('%a', '%__cn_x'), ('{%a}', '%a'), (';', ''),
+                         (prefix, '@%p ' + prefix)]:
+            bad = good.replace(old, new)
+            self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_stmatrix(self):
+        for count in (1, 2, 4):
+            for layout in ('', '.trans'):
+                regs = ','.join(['%b'] * count)
+                self.compile_body(f'stmatrix.sync.aligned.m8n8.x{count}{layout}.shared.b16 [%a],{{{regs}}};')
 
     def test_movmatrix(self):
         opcode = 'movmatrix.sync.aligned.m8n8.trans.b16'

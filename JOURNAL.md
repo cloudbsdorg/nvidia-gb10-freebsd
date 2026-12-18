@@ -2104,3 +2104,12 @@ the two source rows for each destination lane before writing the result.
 The transpose test checks every lane against an 8 by 8 matrix, including
 an aliased destination. Both variants compile for sm_120. GB206 and GB10
 still need a full-warp execution check.
+
+## 2026-12-18 #2433 Warp matrix stores
+
+The native compiler rejected stmatrix. Each group of four lanes now
+shuffles its row address from the corresponding group of eight address
+lanes, then writes one packed word per lane. Transposed stores reuse
+the movmatrix lowering. The CPU reference checks every store for six
+layouts with scattered row bases. All six compile for sm_120 after
+widening the shared offset for the helper. Device validation is pending.

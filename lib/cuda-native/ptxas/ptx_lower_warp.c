@@ -1,0 +1,93 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#include <stdint.h>
+#include <string.h>
+
+#include "ptx_lower.h"
+
+/* PTX ISA, special registers. Threads in a CTA are grouped into
+ * warps in x-major linear order, including the final partial warp. */
+#define PTX_WARP_SIZE 32
+bool
+ptx_lane(FILE *out, const char *dst, const char *src)
+{
+	bool id = strcmp(src, "%laneid") == 0;
+	bool lt = strcmp(src, "%lanemask_lt") == 0;
+
+	if (!id && !lt && strcmp(src, "%lanemask_eq") != 0)
+		return (false);
+	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
+	    "mov.u32 %%__cn_x,%%tid.z; mov.u32 %%__cn_y,%%ntid.y;"
+	    "mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%tid.y; add.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%ntid.x; mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "mov.u32 %%__cn_y,%%tid.x; add.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "and.b32 %%__cn_x,%%__cn_x,%u;", PTX_WARP_SIZE - 1);
+	if (!id)
+		fputs("shl.b32 %__cn_x,1,%__cn_x;", out);
+	if (lt)
+		fputs("sub.u32 %__cn_x,%__cn_x,1;", out);
+	fprintf(out, "mov.b32 %s,%%__cn_x; }", dst);
+	return (true);
+}
+
+/* PTX movmatrix m8n8, figures 112 and 113. Four lanes hold one row.
+ * Lane i needs column i/4 from rows 2*(i%4) and 2*(i%4)+1. Both
+ * shuffles read the original register before an in-place write. */
+void
+ptx_transpose(FILE *out, const char *dst, const char *src)
+{
+	enum { HALF = 16, ROW_LANES = 4, ROW_SHIFT = 2, PAIR_SHIFT = ROW_SHIFT + 1 };
+
+	fputs("{ .reg .b32 %__cn_n; .reg .b32 %__cn_t; .reg .b32 %__cn_s;"
+	    ".reg .b32 %__cn_m; .reg .b32 %__cn_r;", out);
+	(void)ptx_lane(out, "%__cn_n", "%laneid");
+	fprintf(out, "and.b32 %%__cn_t,%%__cn_n,%u;"
+	    "shl.b32 %%__cn_t,%%__cn_t,%u;"
+	    "shr.u32 %%__cn_s,%%__cn_n,%u;"
+	    "or.b32 %%__cn_t,%%__cn_t,%%__cn_s;",
+	    ROW_LANES - 1, PAIR_SHIFT, PAIR_SHIFT);
+	fprintf(out, "shfl.sync.idx.b32 %%__cn_m,%s,%%__cn_t,%u,0x%x;"
+	    "add.u32 %%__cn_t,%%__cn_t,%u;"
+	    "shfl.sync.idx.b32 %%__cn_r,%s,%%__cn_t,%u,0x%x;",
+	    src, PTX_WARP_SIZE - 1, UINT32_MAX, ROW_LANES,
+	    src, PTX_WARP_SIZE - 1, UINT32_MAX);
+	fprintf(out, "and.b32 %%__cn_n,%%__cn_n,%u;"
+	    "mul.lo.u32 %%__cn_n,%%__cn_n,%u;"
+	    "shr.u32 %%__cn_m,%%__cn_m,%%__cn_n;"
+	    "and.b32 %%__cn_m,%%__cn_m,%u;"
+	    "shr.u32 %%__cn_r,%%__cn_r,%%__cn_n;"
+	    "shl.b32 %%__cn_r,%%__cn_r,%u;"
+	    "or.b32 %s,%%__cn_m,%%__cn_r; }",
+	    ROW_LANES, HALF / ROW_LANES, UINT16_MAX, HALF, dst);
+}
+
+/* PTX ISA, stmatrix m8n8. Lanes 8*k through 8*k+7 supply the
+ * independent shared row addresses for matrix k. Four lanes write
+ * consecutive words of each row after a full-warp rendezvous. */
+void
+ptx_store_fragment(FILE *out, unsigned matrix, bool transposed,
+    const char *address, const char *src)
+{
+	enum { ROWS = 8, ROW_LANES = 4, ROW_SHIFT = 2 };
+
+	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y;"
+	    ".reg .b32 %__cn_v; .reg .b32 %__cn_vaddr; .reg .b64 %__cn_ptr;", out);
+	if (transposed) {
+		ptx_transpose(out, "%__cn_v", src);
+		src = "%__cn_v";
+	}
+	(void)ptx_lane(out, "%__cn_vaddr", "%laneid");
+	fprintf(out, "shr.u32 %%__cn_x,%%__cn_vaddr,%u;"
+	    "add.u32 %%__cn_x,%%__cn_x,%u;"
+	    "shfl.sync.idx.b32 %%__cn_y,%s,%%__cn_x,%u,0x%x;"
+	    "and.b32 %%__cn_x,%%__cn_vaddr,%u;"
+	    "mul.lo.u32 %%__cn_x,%%__cn_x,%zu;"
+	    "add.u32 %%__cn_y,%%__cn_y,%%__cn_x;"
+	    "cvt.u64.u32 %%__cn_ptr,%%__cn_y;"
+	    "st.shared.b32 [%%__cn_ptr],%s; }",
+	    ROW_SHIFT, matrix * ROWS, address, PTX_WARP_SIZE - 1,
+	    UINT32_MAX, ROW_LANES - 1, sizeof(uint32_t), src);
+}
