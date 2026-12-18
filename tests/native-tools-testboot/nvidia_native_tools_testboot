@@ -424,7 +424,8 @@ s2_memory_row()
 		return 1
 	fi
 	if grep -q '^PASS mem_probe: every memory step passed on every GPU' "$_mr"; then
-		_mg=$(grep -c '^PASS gpu' "$_mp" 2> /dev/null)
+		# Each device emits one PASS per step. Count its ordinal once.
+		_mg=$(awk '/^PASS gpu [0-9]+ / && !seen[$3]++ { n++ } END { print n+0 }' "$_mp" 2> /dev/null)
 		row nvrm-s2-memory pass "${_mg:-0} GPU(s): mem_probe passed every memory step on every GPU"
 		return 0
 	fi
