@@ -24,7 +24,7 @@ DEFAULT_ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_FILE = os.path.join("docs", "coverage", "native-cuda.jsonl")
 DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-3.schema.json")
 
-REPORT_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
+REPORT_VERSION = {"string": "2.0.0", "major": 2, "minor": 0, "patch": 0}
 USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "
          "[--json | --jsonl] [--check] [--consumer NAME] [--status NAME] "
          "[--area NAME]")
@@ -34,9 +34,24 @@ EXIT_VIOLATIONS = 1
 EXIT_USAGE = 2
 
 STATUS_COVERED = "covered-tested"
+STATUS_COVERED_UNTESTED = "covered-untested"
+COVERED_STATUSES = (STATUS_COVERED, STATUS_COVERED_UNTESTED)
 SCOPE_REPO = "repo"
 # The names that say nothing about what a file checks.
-GENERIC_NAMES = ("main", "static_assert")
+GENERIC_NAMES = ("main", "static_assert", "_Static_assert")
+# Reserved C identifiers cannot name test functions.
+C_KEYWORDS = (
+    "auto", "break", "case", "char", "const", "continue", "default", "do",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if",
+    "inline", "int", "long", "register", "restrict", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while",
+    # Additional reserved identifiers from C11 and C23.
+    "_Alignas", "_Alignof", "_Atomic", "_BitInt", "_Bool", "_Complex",
+    "_Generic", "_Imaginary", "_Noreturn",
+    "_Thread_local", "alignas", "alignof", "bool", "constexpr", "false",
+    "nullptr", "thread_local", "true", "typeof", "typeof_unqual",
+)
 # How much of a test file is read: a test file is a source file, not a log.
 MAX_TEST_BYTES = 4 * 1024 * 1024
 # How many lines a definition may run over: a definition whose parameter
@@ -48,6 +63,12 @@ RULE_HEADER = "header-count"
 RULE_SCHEMA = "schema-invalid"
 RULE_STATUS_MISSING = "status-missing"
 RULE_STATUS_UNKNOWN = "status-unknown"
+RULE_STATUS_UNPROVEN = "status-unproven"
+RULE_STATUS_UNLISTED = "status-unlisted"
+RULE_STATUS_LISTED_WRONG = "status-listed-wrong"
+RULE_STATUS_NO_REPO_TEST = "status-no-repo-test"
+RULE_EVIDENCE_STALE = "evidence-stale"
+RULE_ID_UNKNOWN = "id-unknown"
 RULE_TEST_MISSING = "test-missing"
 RULE_TEST_NOT_FOUND = "test-not-found"
 RULE_TEST_NAME = "test-name-not-found"
@@ -97,12 +118,14 @@ def validate(value, schema, root, path="$"):
     """Return a list of "path: message" strings; the subset of JSON Schema
     this schema uses: type, enum, const, required, properties,
     additionalProperties false, items, minItems, minimum, maximum, minLength,
-    pattern, $ref.
+    pattern, allOf, uniqueItems for string arrays, $ref.
     Time:  O(size of value).
     Space: O(depth of value + errors).
     """
     schema = resolve(schema, root)
     errs = []
+    for part in schema.get("allOf", ()):
+        errs.extend(validate(value, part, root, path))
     want = schema.get("type")
     if want is not None:
         names = want if isinstance(want, list) else [want]
@@ -125,6 +148,9 @@ def validate(value, schema, root, path="$"):
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0):
             errs.append("%s: fewer than %d items" % (path, schema["minItems"]))
+        if schema.get("uniqueItems") and all(isinstance(v, str) for v in value):
+            if len(set(value)) != len(value):
+                errs.append("%s: duplicate items" % path)
         if "items" in schema:
             for i, v in enumerate(value):
                 errs += validate(v, schema["items"], root, "%s[%d]" % (path, i))
@@ -361,6 +387,7 @@ def c_names(text):
     while i < len(lines):
         line = lines[i]
         if not line or line[0].isspace() or line.startswith("#") \
+                or not (line[0].isalpha() or line[0] == "_") \
                 or "(" not in line:
             i += 1
             continue
@@ -418,61 +445,54 @@ def shell_names(text):
     return out
 
 
-def test_name_exists(root, ref, cache):
-    """True when the file a repo-scope test names holds the test it names:
-    a function or a kernel of a C file, a label of a shell file.  The
-    generic names are refused: the entry point of a program says nothing
-    about what the program checks.
-    Time:  O(size of the file) the first time, O(1) after.
-    Space: O(names and bodies of the files that were read).
-    """
+def is_shell_source(path, text):
+    """Recognize shell suites by suffix or interpreter."""
+    if path.endswith((".sh", ".bash")):
+        return True
+    first = text.partition("\n")[0]
+    return re.fullmatch(
+        r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?"
+        r"(?:sh|bash|dash|ksh|zsh)(?:[ \t].*)?", first
+    ) is not None
+
+
+def resolve_test(root, ref, cache):
+    """Return a repo test's source type and body, or None if it is unresolved."""
     path = ref.get("path")
     name = ref.get("name")
     if not isinstance(path, str) or not isinstance(name, str) or not name:
-        return False
+        return None
     if name in GENERIC_NAMES:
-        return False
-    full = os.path.realpath(os.path.join(root, path)) \
-        if isinstance(path, str) and path and not os.path.isabs(path) \
-        and ".." not in path.split("/") else None
-    key = full or path
-    if key not in cache:
-        text = read_test(root, path)
-        if text is None:
-            cache[key] = (set(), {})
-        elif path.endswith(".sh"):
-            cache[key] = (shell_names(text), {})
+        return None
+    if path not in cache:
+        source = read_test(root, path)
+        if source is None:
+            cache[path] = (False, {})
+        elif is_shell_source(path, source):
+            cache[path] = (True, shell_names(source))
         else:
-            bodies = c_names(text)
-            cache[key] = (set(bodies), bodies)
-    return name in cache[key][0]
+            cache[path] = (False, c_names(source))
+    shell, names = cache[path]
+    if name not in names or (not shell and name in C_KEYWORDS):
+        return None
+    return shell, None if shell else names[name]
 
 
-def test_body_holds(root, ref, cache, symbol):
-    """True when the body of the named test holds the symbol the row names.
-    The check is skipped when the file is a shell suite: its label is a
-    string, not a function.
-    Time:  O(size of the file) the first time, O(size of the body) after.
-    Space: O(names and bodies of the files that were read).
-    """
-    path = ref.get("path")
-    name = ref.get("name")
-    if not isinstance(path, str) or not isinstance(name, str) \
-            or not symbol:
+def test_body_holds(resolved, symbol):
+    """Check the entry point in a resolved C test. Shell labels have no body."""
+    shell, body = resolved
+    if shell or not symbol:
         return True
-    if isinstance(path, str) and path.endswith(".sh"):
-        return True
-    full = os.path.realpath(os.path.join(root, path)) \
-        if isinstance(path, str) and path and not os.path.isabs(path) \
-        and ".." not in path.split("/") else None
-    key = full or path
-    if key not in cache:
-        test_name_exists(root, ref, cache)
-    bodies = cache.get(key, (set(), {}))[1]
-    body = bodies.get(name) if isinstance(bodies, dict) else None
-    if body is None:
-        return False
     return re.search(r"\b%s\b" % re.escape(symbol), body) is not None
+
+
+def repo_tests(rec):
+    """Return repo-scope references from a row's test array."""
+    tests = rec.get("tests")
+    if not isinstance(tests, list):
+        return []
+    return [ref for ref in tests
+            if isinstance(ref, dict) and ref.get("scope") == SCOPE_REPO]
 
 
 def check_item(n, rec, statuses, root, cache):
@@ -509,13 +529,13 @@ def check_item(n, rec, statuses, root, cache):
                                      "shell case that checks it" % (
                                          ref.get("name"), ref.get("path"),
                                          symbol or "the entry point")))
-            elif not test_name_exists(root, ref, cache):
+            elif (resolved := resolve_test(root, ref, cache)) is None:
                 out.append(violation(RULE_TEST_NAME, rid, n,
                                      "no function, kernel or label \"%s\" is "
                                      "defined in %s (the comments, the "
                                      "strings and the calls do not count)"
                                      % (ref.get("name"), ref.get("path"))))
-            elif not test_body_holds(root, ref, cache, symbol):
+            elif not test_body_holds(resolved, symbol):
                 out.append(violation(RULE_TEST_BODY, rid, n,
                                      "the body of %s in %s never names %s"
                                      % (ref.get("name"), ref.get("path"),
@@ -524,6 +544,44 @@ def check_item(n, rec, statuses, root, cache):
             out.append(violation(RULE_TEST_BRANCH, rid, n,
                                  "a test outside this tree names no branch: %s"
                                  % ref.get("path")))
+    return out
+
+
+def check_device_status(n, rec, statuses, unproven):
+    """Check the row against the header's list of device-unproven IDs."""
+    rid = rec.get("id")
+    if not isinstance(rid, str):
+        return []
+    status = rec.get("status")
+    listed = rid in unproven
+    out = []
+    if status == STATUS_COVERED and listed:
+        out.append(violation(RULE_STATUS_UNPROVEN, rid, n,
+                             "covered-tested row is listed in device_unproven_rows. "
+                             "Set status to covered-untested pending a device run, "
+                             "or remove this ID when recording device evidence"))
+    if status == STATUS_COVERED_UNTESTED:
+        if not listed:
+            out.append(violation(RULE_STATUS_UNLISTED, rid, n,
+                                 "covered-untested row is absent from device_unproven_rows. "
+                                 "Add the ID while device validation is pending"))
+        if rec.get("evidence"):
+            out.append(violation(RULE_EVIDENCE_STALE, rid, n,
+                                 "covered-untested row carries evidence. Clear evidence "
+                                 "while device validation is pending. If the evidence "
+                                 "proves the row, set status to covered-tested and "
+                                 "remove the ID from device_unproven_rows"))
+        if not repo_tests(rec):
+            out.append(violation(RULE_STATUS_NO_REPO_TEST, rid, n,
+                                 "covered-untested row has no repo-scope test. Add its "
+                                 "repo-scope reference to tests. If there is no such "
+                                 "test, reassess status and remove the ID from "
+                                 "device_unproven_rows"))
+    elif listed and status in statuses and status != STATUS_COVERED:
+        out.append(violation(RULE_STATUS_LISTED_WRONG, rid, n,
+                             "row in device_unproven_rows has status %r. Remove the "
+                             "ID or correct status to covered-untested if a repo-scope "
+                             "test exists and device validation is pending" % status))
     return out
 
 
@@ -542,6 +600,17 @@ def check(records, schema, root):
                              "want one header record, found %d" % len(heads)))
     sections = {r.get("area") for _, r in records
                 if r.get("record") == "section" and isinstance(r.get("area"), str)}
+    # The rows no run on a device proves are the ones the header lists: the
+    # fix of the provider of 2026-12-15 changed the code they name, or they
+    # name a library that has never run on a device.  The list and the
+    # statuses of the rows must agree.
+    head = heads[0][1] if heads else {}
+    listed = head.get("device_unproven_rows")
+    unproven = set(x for x in listed if isinstance(x, str)) \
+        if isinstance(listed, list) else set()
+    if isinstance(listed, list) and len(unproven) != sum(isinstance(x, str) for x in listed):
+        out.append(violation(RULE_SCHEMA, None, heads[0][0],
+                             "$.device_unproven_rows: an id is listed twice; list each id once"))
     seen_rows, seen_ids = {}, {}
     for n, rec in records:
         kind = rec.get("record")
@@ -552,6 +621,7 @@ def check(records, schema, root):
         if kind == "item":
             specific = check_item(n, rec, statuses, root, cache)
             out += specific
+            out += check_device_status(n, rec, statuses, unproven)
             # A missing or unknown status is reported by its own rule above;
             # the schema pass sees the row with a valid one so it adds no twin.
             probe = dict(rec)
@@ -580,6 +650,11 @@ def check(records, schema, root):
         else:
             for m in validate(rec, defs[kind], schema, "$"):
                 out.append(violation(RULE_SCHEMA, None, n, m))
+    ids = {r.get("id") for _, r in records
+           if r.get("record") == "item" and isinstance(r.get("id"), str)}
+    for rid in sorted(unproven - ids):
+        out.append(violation(RULE_ID_UNKNOWN, rid, None,
+                             "remove this unknown ID from device_unproven_rows"))
     return out
 
 
@@ -614,30 +689,28 @@ def row_symbol(rec):
     return ""
 
 
-def covered_split(items, statuses, root):
-    """The covered-tested rows this tool can verify (a test of this tree
-    whose file and whose name hold and whose body names the entry point) and
-    the ones whose test lives on a branch outside this tree.
+def covered_split(items, root):
+    """Partition covered rows by whether this tool can verify their tests.
     Time:  O(rows * tests).
     Space: O(rows).
     """
     verified = unverified = 0
     cache = {}
     for r in items:
-        if r["status"] != STATUS_COVERED:
+        if r["status"] not in COVERED_STATUSES:
             continue
-        tests = r.get("tests") or []
-        repo = [t for t in tests if isinstance(t, dict)
-                and t.get("scope") == SCOPE_REPO]
+        repo = repo_tests(r)
         if not repo:
             unverified += 1
             continue
         symbol = row_symbol(r)
-        if all(test_exists(root, t) and test_name_exists(root, t, cache)
-               and test_body_holds(root, t, cache, symbol) for t in repo):
-            verified += 1
+        for ref in repo:
+            resolved = resolve_test(root, ref, cache)
+            if resolved is None or not test_body_holds(resolved, symbol):
+                unverified += 1
+                break
         else:
-            unverified += 1
+            verified += 1
     return verified, unverified
 
 
@@ -674,8 +747,8 @@ def text_report(by_area, total, statuses, rows, viols, split=None):
                                for i, (c, w) in enumerate(zip(line, widths))).rstrip())
     if split is not None:
         lines.append("")
-        lines.append("covered-tested rows: %d verified by this tree, %d on a "
-                     "branch outside it" % split)
+        lines.append("covered rows: %d verified by this tree, %d unverified "
+                     "(external or unresolved tests)" % split)
     if rows is not None:
         lines.append("")
         for r in rows:
@@ -747,7 +820,7 @@ def main(argv):
     if opts["check"]:
         viols = bad + check(records, schema, opts["root"])
     by_area, total = count(items, statuses)
-    verified, unverified = covered_split(items, statuses, opts["root"])
+    verified, unverified = covered_split(items, opts["root"])
     total["verified"] = verified
     total["unverified"] = unverified
     filtered = any(opts[k] for k in ("consumer", "status", "area"))

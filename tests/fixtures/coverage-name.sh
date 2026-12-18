@@ -17,3 +17,7 @@ heredoc_only_name() {
 EOF
 
 ok "the label of a real check"
+
+# The label of a shell case may be a word that is a keyword of C: the rule
+# of the keywords holds for the C files only.
+ok "default"

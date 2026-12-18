@@ -13,5 +13,6 @@
   {"schema": "schema/app-compat-baseline-1.schema.json", "fixture": "tests/fixtures/app-compat-baseline.json", "format": "json", "command": "python3 tests/app-compat/baseline.py --json BASELINE.jsonl RESULTS/results.jsonl"},
   {"schema": "schema/vt-share-status-1.schema.json", "fixture": "tests/fixtures/vt-share-status.json", "format": "json", "command": "sysctl -n kern.vt.share.status"},
   {"schema": "schema/native-cuda-coverage-3.schema.json", "fixture": "docs/coverage/native-cuda.jsonl", "format": "jsonl", "command": "the inventory itself; tools/coverage-report --check validates it"},
-  {"schema": "schema/coverage-report-1.schema.json", "fixture": "tests/fixtures/coverage-report.json", "format": "json", "command": "tools/coverage-report --json --check --area cublas_types --status missing"}
+  {"schema": "schema/coverage-report-1.schema.json", "fixture": "tests/fixtures/coverage-report.json", "format": "json", "frozen": true},
+  {"schema": "schema/coverage-report-2.schema.json", "fixture": "tests/fixtures/coverage-report-2.json", "format": "json", "command": "tools/coverage-report --json --check --area cublas_types --status missing"}
 ]}

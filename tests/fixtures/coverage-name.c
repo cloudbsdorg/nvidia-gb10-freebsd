@@ -55,12 +55,18 @@ empty_body_then_global(void)
 
 static const char *global_table[] = { "x", cuFixtureSymbol };
 
+/* A column-zero control statement exercises the C keyword check. */
+while (0) {
+	cuFixtureSymbol(0);
+}
+
+/* Give the macro end an identifier that the C keyword check accepts. */
+#define COVERAGE_END(value) while (value)
+#define COVERAGE_NAME_MACRO(text) do {				\
+	(void)(text);						\
+} COVERAGE_END(0)
+
 static void
 unmatched_paren(void
 {
 }
-
-/* The end of a macro is not a definition: the "while" of it is a keyword. */
-#define COVERAGE_NAME_MACRO(text) do {				\
-	(void)(text);						\
-} while (0)

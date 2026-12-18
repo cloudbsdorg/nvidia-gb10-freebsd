@@ -1773,7 +1773,8 @@ Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory
 instruction family, Driver and Runtime API call, cuBLAS and cuBLASLt entry point, cross-cutting feature
 and feature-per-architecture cell, with a status each. It is one JSON object per line: a header, one
 `section` per area (the public document and its version, as numbers), and one `item` per row. The
-format is `schema/native-cuda-coverage-3.schema.json`.
+format is version 3.1. The inventory uses one schema file per major version, currently
+`schema/native-cuda-coverage-3.schema.json`.
 
 The statuses are `covered-tested` (a test of ours drives it), `covered-untested` (a test of ours drives
 it as well, but no run on a device proves it), `implemented-untested` and `missing`; an entry point that is
@@ -1785,24 +1786,21 @@ rows that carry that run say so. A row is `covered-untested` when the fix of the
 2026-12-15 (9323754) changed the code it names (the events and the waits of the provider, the memory
 of the virtual memory with the copies and the fills into it) and the test boot of 2026-12-15 ran before
 that fix, or when it names the NVML subset of this tree, which has never run on a device at all. The
-header of the inventory carries the ids of those rows. Every row names its tests as paths with a scope
-(this tree, the openmesa suites, an unmerged branch) and the name of the test itself; a row whose test
-lives outside this tree cannot be verified here, and the report prints how many of the covered-tested
-rows it verified. The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public
-references and not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.
+header lists those row IDs in `device_unproven_rows`. Every row names its tests as paths with a
+scope (this tree, the openmesa suites, an unmerged branch) and the name of the test itself; a row whose
+test lives outside this tree cannot be verified here, and the report prints how many of the covered
+rows (both `covered-tested` and `covered-untested`) it verified. The minimum architecture (`min_sm`)
+and the vLLM/PyTorch tags are taken from public references and not verified: `min_sm_verified` and
+`vllm_tag_verified` say so on every row.
 
 ```sh
 tools/coverage-report                                   # rows per area and status
 tools/coverage-report --consumer llama.cpp --status missing   # what llama.cpp still needs
-tools/coverage-report --json --area runtime_api         # for scripts (schema/coverage-report-1.schema.json)
-tools/coverage-report --check                           # the rules below; exit 1 on a violation
+tools/coverage-report --json --area runtime_api         # for scripts (schema/coverage-report-2.schema.json)
+tools/coverage-report --check                           # validate the inventory; exit 1 on a violation
 ```
 
-`--check` fails when a row has no status or an unknown one, when a `covered-tested` row names no test,
-when the test of a row of this tree does not exist (a `covered-untested` row names one too), when
-the test it names is not a function, a kernel or a label the file holds (the generic names are
-refused), when the body of that test never names the entry point of the row, when a test outside the
-tree names no branch, when a row or an id appears twice, or when an area has no section. Run it with
-`TMPDIR=/path/to/existing/scratch sh tests/native_cuda_coverage_test.sh`, which also plants each bad row
-and checks that exactly its rule fires. See `coverage-report(1)`. When work closes a row, change its
-status and tests in the same commit; ids are never reused.
+The checker validates statuses and device evidence, resolves repository test names, checks C API test
+bodies and external branch references, and checks for duplicate rows, duplicate IDs and missing area
+sections. See `coverage-report(1)` for each rule and the fields to update. When work
+closes a row, change its status and tests in the same commit; ids are never reused.

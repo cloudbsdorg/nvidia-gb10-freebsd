@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # native_cuda_coverage_test.sh - tests for the native CUDA coverage inventory
-# (docs/coverage/native-cuda.jsonl, schema/native-cuda-coverage-2.schema.json)
+# (docs/coverage/native-cuda.jsonl, schema/native-cuda-coverage-3.schema.json)
 # and its tool tools/coverage-report.
 #
 # Cases:
@@ -21,7 +21,7 @@
 #       record, line that is not JSON, field of the wrong type, second
 #       header, test outside the tree without a branch
 #   (d) --json, --jsonl and --consumer give parseable, filtered output that
-#       validates against schema/coverage-report-1.schema.json, and the
+#       validates against schema/coverage-report-2.schema.json, and the
 #       split of the covered rows adds up
 #   (e) usage errors exit 2, the man page lints, --help names every option
 #   (f) the split of the covered rows follows the name check and counts a
@@ -39,7 +39,7 @@ REPO=$(CDPATH= cd -- "$HERE/.." && pwd)
 TOOL=$REPO/tools/coverage-report
 DATA=$REPO/docs/coverage/native-cuda.jsonl
 SCHEMA=$REPO/schema/native-cuda-coverage-3.schema.json
-OUT_SCHEMA=$REPO/schema/coverage-report-1.schema.json
+OUT_SCHEMA=$REPO/schema/coverage-report-2.schema.json
 MAN=$REPO/man/coverage-report.1
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 W=$(mktemp -d "$TMPDIR/native-cuda-coverage-test.XXXXXXXX") || exit 1
@@ -160,8 +160,25 @@ elif mode == "test-name-keyword":
     r["item"] = "cuFixtureSymbol"
 elif mode == "test-name-macro-end":
     r = first(repo_covered)
-    set_repo(r, "tests/fixtures/coverage-name.c", "do")
+    set_repo(r, "tests/fixtures/coverage-name.c", "COVERAGE_END")
     r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-shell-keyword":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.sh", "default")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-bash-keyword":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.bash", "default")
+    r["item"] = "cuFixtureSymbol"
+elif mode in ("test-path-null", "test-path-number"):
+    r = first(repo_covered)
+    t = next(t for t in r["tests"] if t["scope"] == "repo")
+    t["path"] = None if mode == "test-path-null" else 42
+elif mode == "tests-scalar":
+    first(repo_covered)["tests"] = 42
+elif mode == "duplicate-unproven-id":
+    head = next(x for x in recs if x.get("record") == "header")
+    head["device_unproven_rows"].append(head["device_unproven_rows"][0])
 elif mode == "test-mixed-scope":
     r = first(repo_covered)
     r["tests"].append({"scope": "unmerged-branch",
@@ -188,6 +205,36 @@ elif mode == "unproven-list-missing":
     head = next(x for x in recs if x.get("record") == "header")
     head["device_unproven_rows"] = [i for i in head["device_unproven_rows"]
                                     if i != r["id"]]
+elif mode == "status-listed-wrong":
+    r = first(lambda r: r["status"] == "covered-untested")
+    r["status"] = "implemented-untested"
+elif mode == "evidence-stale":
+    r = first(lambda r: r["status"] == "covered-untested")
+    other = first(lambda r: r["status"] == "covered-tested"
+                  and r.get("evidence"))
+    r["evidence"] = other.get("evidence")
+elif mode == "id-unknown":
+    head = next(x for x in recs if x.get("record") == "header")
+    head["device_unproven_rows"] = head["device_unproven_rows"] + \
+        ["driver_api-9999"]
+elif mode == "status-no-repo-test":
+    r = first(lambda r: r["status"] == "covered-untested")
+    for t in r["tests"]:
+        if t.get("scope") == "repo":
+            t["scope"] = "openmesa"
+            t["branch"] = "agent/2433-llama-native"
+elif mode == "listed-no-status":
+    r = first(lambda r: r["status"] == "covered-untested")
+    del r["status"]
+elif mode == "status-two-defects":
+    r = first(lambda r: r["status"] == "covered-untested")
+    other = first(lambda r: r["status"] == "covered-tested"
+                  and r.get("evidence"))
+    r["evidence"] = other.get("evidence")
+    for t in r["tests"]:
+        if t.get("scope") == "repo":
+            t["scope"] = "openmesa"
+            t["branch"] = "agent/2433-llama-native"
 elif mode == "duplicate-row":
     row = dict(first(lambda r: True))
     row["id"] = "ptx-9999"
@@ -237,8 +284,19 @@ rules_are() {
 	python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
+fields = {
+    "status-unproven": "device_unproven_rows",
+    "status-unlisted": "device_unproven_rows",
+    "status-listed-wrong": "status",
+    "evidence-stale": "evidence",
+    "id-unknown": "device_unproven_rows",
+    "status-no-repo-test": "tests",
+}
+for v in d["check"]["violations"]:
+    field = fields.get(v["rule"])
+    assert not field or field in v["message"], v
 got = sorted({v["rule"] for v in d["check"]["violations"]})
-assert got == [sys.argv[2]], got
+assert got == sorted(sys.argv[2].split(",")), got
 assert d["check"]["status"] == "violations"
 ' "$W/out.json" "$1"
 }
@@ -321,10 +379,20 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "test-name-unmatched-paren test-name-not-found" \
     "test-name-keyword test-name-not-found" \
     "test-name-macro-end test-name-not-found" \
+    "test-path-null schema-invalid,test-not-found" \
+    "test-path-number schema-invalid,test-not-found" \
+    "tests-scalar schema-invalid" \
+    "duplicate-unproven-id schema-invalid" \
     "test-path-outside test-not-found" \
     "untested-test-missing test-not-found" \
     "status-unproven status-unproven" \
     "unproven-list-missing status-unlisted" \
+    "status-listed-wrong status-listed-wrong" \
+    "evidence-stale evidence-stale" \
+    "id-unknown id-unknown" \
+    "status-no-repo-test status-no-repo-test" \
+    "status-two-defects evidence-stale,status-no-repo-test" \
+    "listed-no-status status-missing" \
     "duplicate-row duplicate-row" "duplicate-id duplicate-id" \
     "no-section section-missing" "not-json line-not-json" \
     "wrong-type schema-invalid" "second-header header-count" \
@@ -345,7 +413,8 @@ done
 # The names a file really holds are taken: a definition of the fixture, and a
 # definition whose brace is on the line of its parameter list, are both
 # accepted, and nothing is reported.
-for CASE in "test-name-ok" "test-name-same-line-brace" "test-name-shell-ok"; do
+for CASE in "test-name-ok" "test-name-same-line-brace" "test-name-shell-ok" \
+    "test-name-shell-keyword" "test-name-bash-keyword"; do
 	if ! python3 -I "$W/plant.py" "$CASE" "$DATA" "$W/ok-$CASE.jsonl" 2> "$W/err"; then
 		fail "(c) $CASE: could not plant the row"
 		continue
@@ -391,6 +460,34 @@ assert t["verified"] + t["unverified"] == t["covered-tested"] + t["covered-untes
 	ok "(d) the whole file validates against the output schema and the split adds up"
 else
 	fail "(d) the whole file does not validate against the output schema"
+fi
+if python3 -I -B -c '
+import json, re, runpy, sys
+from pathlib import Path
+
+tool, repo, man = sys.argv[1:4]
+module = runpy.run_path(tool)
+root = Path(repo)
+fixtures = ((1, None, "coverage-report.json"), (2, 1, "coverage-report-2.json"))
+for major, wrong_major, fixture in fixtures:
+    schema = json.loads((root / "schema" / f"coverage-report-{major}.schema.json").read_text())
+    report = json.loads((root / "tests" / "fixtures" / fixture).read_text())
+    validate = module["validate"]
+    assert validate(report, schema, schema) == []
+    if wrong_major is None:  # the frozen version 1 schema is not narrowed: a narrowing needs a new major
+        continue
+    report["report_version"]["major"] = wrong_major
+    errors = validate(report, schema, schema)
+    assert any(error.startswith("$.report_version.major:") for error in errors), errors
+
+assert "while" not in module["c_names"]("} while (0)\n")
+rules = {value for name, value in module.items() if name.startswith("RULE_")}
+documented = set(re.findall(r"^\.It Li ([-a-z]+)$", Path(man).read_text(), re.M))
+assert rules == documented, (rules - documented, documented - rules)
+' "$TOOL" "$REPO" "$MAN"; then
+	ok "(d) report majors are enforced, literal macro ends are ignored and rules are documented"
+else
+	fail "(d) report major, literal macro end or rule documentation check"
 fi
 python3 -I "$TOOL" --json --consumer llama.cpp --status missing > "$W/c.json" 2> "$W/err"
 if python3 -I -c '

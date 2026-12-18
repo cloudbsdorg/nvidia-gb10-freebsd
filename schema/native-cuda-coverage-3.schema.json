@@ -29,7 +29,7 @@
         "repository_base": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
         "revisions": { "type": "object", "additionalProperties": { "type": "string" } },
         "status_values": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/status" } },
-        "device_unproven_rows": { "type": "array", "items": { "type": "string" }, "description": "The ids of the rows no run on a device proves: the fix of the nvrm provider of 2026-12-15 (9323754) changed the code they name, or they name a library that has never run on a device. A covered-tested row may not be one of them." },
+        "device_unproven_rows": { "type": "array", "items": { "type": "string" }, "description": "The ids of the rows no run on a device proves: the fix of the nvrm provider of 2026-12-15 (9323754) changed the code they name, or they name a library that has never run on a device. A covered-tested row may not be one of them, and a covered-untested row must be one of them." },
         "caveat": { "type": "string" },
         "corrections": { "type": "array", "items": { "type": "string" } }
       }

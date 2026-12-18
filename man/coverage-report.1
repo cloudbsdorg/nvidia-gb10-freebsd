@@ -31,6 +31,7 @@ point, a cross-cutting feature, or a feature on one GPU architecture.
 .Pp
 The statuses are
 .Dq covered-tested ,
+.Dq covered-untested ,
 .Dq implemented-untested
 and
 .Dq missing .
@@ -38,9 +39,18 @@ A call that is exported but refuses its work counts as
 .Dq missing .
 The values are read from the schema, not from the tool.
 .Pp
+Device runs that prove a covered-tested row are recorded in its
+.Va evidence
+field.
+A covered-untested row has a test in this repository and awaits device
+validation.
+This includes rows affected by the nvrm provider fix of 2026-12-15
+(9323754) and the NVML subset.
+The inventory header lists these IDs in
+.Va device_unproven_rows .
+.Pp
 With none of the options below the output is the table of counts, followed
-by the number of the covered-tested rows this tool verified and the number
-of the covered-tested rows whose test lives on a branch outside this tree.
+by the verified and unverified counts for both covered statuses.
 .Bl -tag -width "Fl -consumer Ar name"
 .It Fl -file Ar file
 The inventory to read.
@@ -50,7 +60,7 @@ under the root.
 .It Fl -schema Ar file
 The JSON Schema of the inventory.
 The default is
-.Pa schema/native-cuda-coverage-2.schema.json
+.Pa schema/native-cuda-coverage-3.schema.json
 under the root.
 .It Fl -root Ar dir
 The repository root: the default for the two files above, and the place
@@ -59,12 +69,13 @@ The default is the directory above the one the tool is in.
 .It Fl -json
 Print one JSON document.
 Its format is
-.Pa schema/coverage-report-1.schema.json .
+.Pa schema/coverage-report-2.schema.json .
 The counts of the whole file carry two more numbers:
 .Ar verified ,
-the covered-tested rows a test of this tree covers, and
+the covered rows a test of this tree covers, and
 .Ar unverified ,
-the covered-tested rows whose test lives on a branch outside this tree.
+the remaining covered rows.
+This includes rows with tests on external branches or unresolved test references.
 .It Fl -jsonl
 Print one JSON object per line: a header, one record per area, a total,
 one record per selected row, one per violation, and an end record.
@@ -80,6 +91,7 @@ The selected rows are printed after the counts.
 .It Fl -status Ar name
 Select the rows in one status:
 .Dq covered-tested ,
+.Dq covered-untested ,
 .Dq implemented-untested
 or
 .Dq missing .
@@ -104,6 +116,43 @@ A record does not match the schema.
 A row has no status.
 .It Li status-unknown
 A row has a status that is not in the schema.
+.It Li status-unproven
+A covered-tested row appears in the device-unproven list.
+Set
+.Va status
+to covered-untested for a listed row, or remove its ID from
+.Va device_unproven_rows
+when recording device evidence.
+.It Li status-unlisted
+A covered-untested row is absent from the device-unproven list.
+Add the ID to
+.Va device_unproven_rows
+while device validation is pending.
+.It Li status-listed-wrong
+The header lists a missing or implemented-untested row.
+Correct the row's
+.Va status
+to covered-untested or remove its ID from
+.Va device_unproven_rows .
+.It Li status-no-repo-test
+The covered-untested row has no repository test reference.
+Add a repo-scope reference to
+.Va tests ,
+or update
+.Va status
+and remove the ID from
+.Va device_unproven_rows .
+.It Li evidence-stale
+A covered-untested row carries evidence of a device run.
+Clear
+.Va evidence
+on a covered-untested row, or update its status and remove its ID from
+.Va device_unproven_rows
+when recording device evidence.
+.It Li id-unknown
+The header lists an ID absent from the inventory.
+Remove the unknown ID from the header's
+.Va device_unproven_rows .
 .It Li test-missing
 A covered-tested row names no test.
 .It Li test-not-found
@@ -114,12 +163,18 @@ names a path that does not exist under the root.
 A test of scope
 .Dq repo
 names a test the file it names does not hold: the name must be a function or
-a kernel of a C file, or a label of a shell file, and the generic names
-(main, static_assert) are refused.
+a kernel of a C file, or a label of a shell file.
+The generic names main, static_assert and _Static_assert are reserved.
+C keywords are reserved for C files.
+Shell sources include
+.Pa .sh
+and
+.Pa .bash
+scripts and scripts with a recognized shell interpreter line.
 A name in a comment, in a string, in an assertion, in a heredoc or in a
 block that is never compiled is not a name of the file.
 .It Li test-body-missing
-The body of the named test never names the entry point of the row.
+The named C test body must name the entry point of the API row.
 .It Li test-branch-missing
 A test outside this tree (scope
 .Dq openmesa
@@ -134,12 +189,12 @@ Two rows have the same identifier.
 A row names an area that has no section record.
 .El
 .Sh FILES
-.Bl -tag -width "schema/native-cuda-coverage-2.schema.json" -compact
+.Bl -tag -width "schema/native-cuda-coverage-3.schema.json" -compact
 .It Pa docs/coverage/native-cuda.jsonl
 the inventory
-.It Pa schema/native-cuda-coverage-2.schema.json
+.It Pa schema/native-cuda-coverage-3.schema.json
 its schema
-.It Pa schema/coverage-report-1.schema.json
+.It Pa schema/coverage-report-2.schema.json
 the schema of the output
 .El
 .Sh EXIT STATUS
