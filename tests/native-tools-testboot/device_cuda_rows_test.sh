@@ -68,3 +68,15 @@ for script in make-be.sh check-be.sh; do
     grep '^OPTIONAL=' "$kit/$script" | grep -q 'device_math'
 done
 echo 'ok distinct arguments run independently and shared cases run once'
+. "$kit/guard.sh"
+guard_device_manifest "$MODS" "device_math"
+for invalid in 'ptx-0043 ../device_math' 'ptx-0043 device_unknown' 'ptx-0043 device_math --bad' 'ptx-0043 device_math add extra'; do
+    echo "$invalid" > "$MODS/device-cuda-rows.txt"
+    if guard_device_manifest "$MODS" "device_math"; then exit 1; fi
+done
+printf 'ptx-0043 device_math\nptx-0043 device_math\n' > "$MODS/device-cuda-rows.txt"
+if guard_device_manifest "$MODS" "device_math"; then exit 1; fi
+for script in make-be.sh check-be.sh; do
+    grep -q 'guard_device_manifest ' "$kit/$script"
+done
+echo 'ok stage and clone validate the checked text manifest separately from ELF probes'

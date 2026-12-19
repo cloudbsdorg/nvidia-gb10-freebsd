@@ -1931,3 +1931,9 @@ Verified a local copy with both aliases materialized as regular files.
 Added a checksummed optional manifest and timed device probes after the
 CUDA launch check. The fixture failed on the missing row, then verified
 that a timeout and a checksum failure leave later evidence intact.
+
+## 2026-12-19 GB10 device manifest validation (#2433)
+
+The BE preflight treated the text manifest as an ELF file. Verify its
+format, unique IDs and referenced programs after the checksum check.
+Validate every actual executable with the existing FreeBSD ELF guard.

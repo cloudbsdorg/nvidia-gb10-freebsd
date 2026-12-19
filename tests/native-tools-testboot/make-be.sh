@@ -392,6 +392,10 @@ for _f in $OPTIONAL; do
 	# a kernel module carries no FreeBSD brand (OS/ABI is System V, as nvidia.ko's): it is checked by its
 	# dependencies and undefined symbols in the loop above, not by guard_elf
 	case $_f in *.ko) echo "native $_f: a kernel module, checked by its dependencies above"; continue ;; esac
+	if [ "$_f" = device-cuda-rows.txt ]; then
+		_l=$(guard_device_manifest "$STAGE" "$OPTIONAL") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
+		continue
+	fi
 	_l=$(guard_elf "$STAGE/$_f") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_f: ${_l#* }"
 done
