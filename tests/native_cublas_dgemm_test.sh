@@ -26,7 +26,7 @@ env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
     make -C "$blas" -j4 all CUDA_NATIVE_SDK="$sdk"
 export LD_LIBRARY_PATH="$work/blas:$work/lt"
 if [ "$mode" = host ]; then
-    c++ -std=c++20 -Wall -Wextra -Werror -DTEST_DOUBLE -I"$inc" \
+    c++ -std=c++20 -Wall -Wextra -Werror -DTEST_DOUBLE -isystem "$inc" \
         "$fixtures/typed_gemm_test.cc" "$work/blas/libcublas.so.13" \
         -Wl,-rpath,"$work/blas" -Wl,-rpath,"$work/lt" -o "$work/dgemm"
     for form in single strided pointers; do
