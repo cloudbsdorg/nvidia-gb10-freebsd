@@ -123,7 +123,7 @@ RCS=$MNT/usr/local/etc/rc.d/nvidia_native_tools_testboot
 RCC=$MNT/etc/rc.conf
 FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # the native CUDA files are optional (make-be.sh): the ones that are in the clone are checked like the others
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile"
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe cuda_stream_vmm_probe nvptx-compile device_driver device_runtime device_ptx device_startup device_math device_occupancy device_directives device_sgemm device_dgemm device_cgemm device_hgemm device_grouped device_fast device_fp4 device_fp8 device_gemv device_gemv_batch device_vector_ex device_update_s device_update_d device_reduce_s device_reduce_d device_dot_s device_dot_d device_getrf_s device_getrf_d device_getrf_c device_getrs_s device_getrs_d device_getrs_c device_trsm_s device_trsm_d device_trsm_c device_trsm_batch_d device_trsm_batch_c device-cuda-rows.txt libcudart.so.13 libcublas.so.13 libcublasLt.so.13"
 _opt=
 for _f in $OPTIONAL; do [ -f "$MODS/$_f" ] && _opt="$_opt $_f"; done
 # the modules a kld_list, a loader.conf or an rc.d service must not load.  The list is the one of guard.sh
@@ -158,7 +158,7 @@ for _f in $FILES$_opt; do
 	[ -f "$MODS/$_f" ] || { bad "$_f is not in /boot/modules.nvnative-test"; continue; }
 	_g=$(sha256 -q "$MODS/$_f")
 	[ "$_g" = "$_w" ] && ok "$_f is $_g" || bad "$_f is $_g, the list says $_w"
-	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe | cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile) _wm=555 ;; *) _wm=444 ;; esac
+	case $_f in nvrm-info | mem_probe | chan_probe | launch_probe | cuda_mem_probe | cuda_launch_probe | cuda_stream_vmm_probe | nvptx-compile | device_*) _wm=555 ;; *) _wm=444 ;; esac
 	_m=$(stat -f %Lp "$MODS/$_f"); _o=$(stat -f %u "$MODS/$_f")
 	if [ "$NOOWNER" = 1 ]; then [ "$_m" = "$_wm" ] && ok "$_f is mode 0$_m (owner not checked: -U)" || bad "$_f is mode $_m, not 0$_wm"
 	else [ "$_m $_o" = "$_wm 0" ] && ok "$_f is root-owned, mode 0$_m" || bad "$_f is mode $_m owner uid $_o: root-owned 0$_wm wanted"; fi
@@ -169,7 +169,7 @@ _nvk=
 # uvm is allowed only as a real directory (make-be.sh -u native, -t): checked below
 _uvmd=0; _uvmx=
 [ -d "$MODS/uvm" ] && [ ! -L "$MODS/uvm" ] && { _uvmd=1; _uvmx='|uvm'; }
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|cuda_stream_vmm_probe|nvptx-compile$_nvk$_uvmx" | tr '\n' ' ')
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|cuda_stream_vmm_probe|nvptx-compile|device_driver|device_runtime|device_ptx|device_startup|device_math|device_occupancy|device_directives|device_sgemm|device_dgemm|device_cgemm|device_hgemm|device_grouped|device_fast|device_fp4|device_fp8|device_gemv|device_gemv_batch|device_vector_ex|device_update_s|device_update_d|device_reduce_s|device_reduce_d|device_dot_s|device_dot_d|device_getrf_s|device_getrf_d|device_getrf_c|device_getrs_s|device_getrs_d|device_getrs_c|device_trsm_s|device_trsm_d|device_trsm_c|device_trsm_batch_d|device_trsm_batch_c|device-cuda-rows[.]txt|libcudart[.]so[.]13|libcublas[.]so[.]13|libcublasLt[.]so[.]13$_nvk$_uvmx" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
 # the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
 # guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,
@@ -243,6 +243,10 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 done
 for _f in nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe $_opt; do
 	[ -f "$MODS/$_f" ] || continue
+	if [ "$_f" = device-cuda-rows.txt ]; then
+		_l=$(guard_device_manifest "$MODS" "$OPTIONAL") && ok "${_l#* }" || bad "${_l#* }"
+		continue
+	fi
 	_l=$(guard_elf "$MODS/$_f") && ok "${_l#* }" || bad "${_l#* }"
 done
 if [ -f "$KROOT/SHA256.txt" ] && cmp -s "$SHAFILE" "$KROOT/SHA256.txt"; then ok "the installed hash list is the given one"; else bad "the installed hash list is missing or differs from $SHAFILE"; fi

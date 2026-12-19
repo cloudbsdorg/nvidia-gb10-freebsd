@@ -2438,3 +2438,13 @@ The combined map has 106 exports. The README count test caught the old
 105 after the runtime occupancy addition. The base C++ compiler also
 rejected CUDA-only host and device attributes in the FP64 host fixture.
 Use the installed SDK include convention of the complex GEMM fixture.
+
+## 2026-12-19 GB10 device CUDA rows (#2433)
+
+The new row follows CUDA launch and stream/VMM. Its manifest maps
+143 pending driver, runtime, cuBLAS, type and PTX IDs to 61 invocations
+of 35 programs. Each invocation gets a timeout, a log and an exit status.
+The staging fixture caught the text manifest being handled as ELF.
+The corrected guard checks the format and referenced files independently
+of the ELF checks on the binaries. All 21 generated arithmetic and vector
+PTX kernels compiled for sm_121. Device execution is pending.

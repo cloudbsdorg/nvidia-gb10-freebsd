@@ -927,3 +927,33 @@ guard_uvm_stage()
 	guard_stage_dir "$1" "nvidia-uvm.ko uvm_ioctl_test uvm_owner_probe uvm_owner_race" modules
 }
 
+
+# The manifest is data. Each referenced executable must also be in the
+# kit's list of optional native files and pass its own ELF and hash checks.
+guard_device_manifest()
+{
+	local directory allowed program
+	directory=$1
+	allowed=$2
+	if ! awk -v allowed="$allowed" '
+	    BEGIN {
+	        count = split(allowed, names)
+	        for (i = 1; i <= count; i++) valid[names[i]] = 1
+	    }
+	    NF != 2 && NF != 3 { exit 1 }
+	    $1 !~ /^[a-z_0-9]+-[0-9]+$/ || seen[$1]++ { exit 1 }
+	    $2 !~ /^device_[a-z0-9_]+$/ || !valid[$2] { exit 1 }
+	    NF == 3 && $3 !~ /^[a-z0-9_]+$/ { exit 1 }
+	    END { if (!NR) exit 1 }
+	' "$directory/device-cuda-rows.txt"; then
+		echo "fail invalid device coverage manifest"
+		return 1
+	fi
+	for program in $(awk '!seen[$2]++ { print $2 }' "$directory/device-cuda-rows.txt"); do
+		if [ ! -f "$directory/$program" ] || [ -L "$directory/$program" ]; then
+			echo "fail missing or linked device probe $program"
+			return 1
+		fi
+	done
+	echo "pass device coverage manifest names staged native probes"
+}

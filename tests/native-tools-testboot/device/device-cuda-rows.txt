@@ -1,0 +1,143 @@
+ptx-0009 device_ptx
+ptx-0010 device_ptx
+ptx-0014 device_ptx
+ptx-0015 device_ptx
+ptx-0018 device_ptx
+ptx-0032 device_math sign
+ptx-0043 device_math add
+ptx-0044 device_math sub
+ptx-0045 device_math mul
+ptx-0047 device_math neg
+ptx-0048 device_math abs
+ptx-0049 device_math min
+ptx-0050 device_math max
+ptx-0053 device_math mxadd
+ptx-0054 device_math mxsub
+ptx-0055 device_math mxfma
+ptx-0057 device_ptx
+ptx-0066 device_math shift
+ptx-0071 device_math permute
+ptx-0073 device_ptx
+ptx-0077 device_ptx
+ptx-0080 device_math hints
+ptx-0081 device_math hints
+ptx-0088 device_math pack
+ptx-0089 device_math fp8
+ptx-0090 device_math fp4
+ptx-0091 device_math tf32
+ptx-0109 device_ptx
+ptx-0128 device_math hints
+ptx-0151 device_math store
+ptx-0152 device_math transpose
+ptx-0193 device_ptx
+ptx-0199 device_ptx
+ptx-0201 device_ptx
+ptx-0233 device_directives
+ptx-0234 device_directives
+ptx-0236 device_ptx
+ptx-0237 device_directives
+ptx-0238 device_directives
+ptx-0248 device_directives
+driver_api-0012 device_driver
+driver_api-0013 device_driver
+driver_api-0089 device_driver
+driver_api-0090 device_driver
+driver_api-0093 device_driver
+driver_api-0095 device_driver
+driver_api-0105 device_driver
+driver_api-0106 device_driver
+driver_api-0107 device_driver
+driver_api-0109 device_driver
+driver_api-0112 device_driver
+driver_api-0127 device_driver
+driver_api-0128 device_driver
+driver_api-0129 device_driver
+driver_api-0146 device_driver
+driver_api-0147 device_driver
+driver_api-0148 device_driver
+driver_api-0149 device_driver
+driver_api-0150 device_driver
+driver_api-0151 device_driver
+driver_api-0152 device_driver
+driver_api-0154 device_driver
+driver_api-0155 device_driver
+driver_api-0158 device_driver
+driver_api-0190 device_driver
+driver_api-0191 device_driver
+driver_api-0192 device_driver
+driver_api-0193 device_driver
+driver_api-0195 device_driver
+driver_api-0212 device_driver
+driver_api-0213 device_driver
+driver_api-0214 device_driver
+driver_api-0232 device_ptx
+driver_api-0275 device_ptx
+runtime_api-0007 device_runtime
+runtime_api-0008 device_runtime
+runtime_api-0009 device_runtime
+runtime_api-0039 device_startup
+runtime_api-0040 device_runtime
+runtime_api-0041 device_runtime
+runtime_api-0064 device_runtime
+runtime_api-0069 device_runtime
+runtime_api-0097 device_occupancy
+runtime_api-0106 device_runtime
+cublas-0002 device_startup
+cublas-0003 device_startup
+cublas-0006 device_startup
+cublas-0009 device_startup
+cublas-0016 device_startup
+cublas-0017 device_startup
+cublas-0018 device_startup
+cublas-0033 device_reduce_s
+cublas-0034 device_reduce_d
+cublas-0041 device_reduce_s
+cublas-0042 device_reduce_d
+cublas-0045 device_update_s axpy
+cublas-0046 device_update_d axpy
+cublas-0049 device_update_s copy
+cublas-0050 device_update_d copy
+cublas-0053 device_dot_s
+cublas-0054 device_dot_d
+cublas-0061 device_dot_s
+cublas-0062 device_dot_d
+cublas-0081 device_update_s scal
+cublas-0082 device_update_d scal
+cublas-0089 device_vector_ex axpy
+cublas-0090 device_vector_ex dot
+cublas-0092 device_vector_ex nrm2
+cublas-0093 device_vector_ex scal
+cublas-0101 device_gemv device
+cublas-0102 device_gemv device
+cublas-0103 device_gemv device
+cublas-0183 device_gemv_batch device
+cublas-0187 device_gemv_batch device
+cublas-0191 device_sgemm
+cublas-0192 device_dgemm
+cublas-0193 device_cgemm device
+cublas-0195 device_hgemm
+cublas-0199 device_dgemm
+cublas-0200 device_cgemm device
+cublas-0202 device_hgemm
+cublas-0204 device_dgemm
+cublas-0205 device_cgemm device
+cublas-0207 device_hgemm
+cublas-0228 device_trsm_s device
+cublas-0229 device_trsm_d device
+cublas-0230 device_trsm_c device
+cublas-0249 device_trsm_batch_d device
+cublas-0250 device_trsm_batch_c device
+cublas-0252 device_getrf_s
+cublas-0253 device_getrf_d
+cublas-0254 device_getrf_c
+cublas-0260 device_getrs_s
+cublas-0261 device_getrs_d
+cublas-0262 device_getrs_c
+cublas-0284 device_sgemm
+cublas-0285 device_sgemm
+cublas-0286 device_sgemm
+cublas-0287 device_grouped
+cublas_types-0007 device_fast
+cublas_types-0008 device_fast
+cublas_types-0011 device_fp8
+cublas_types-0012 device_fp4

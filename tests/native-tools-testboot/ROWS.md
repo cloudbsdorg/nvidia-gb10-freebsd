@@ -134,3 +134,26 @@ by itself.
 `sh tests/native_tools_kit_test.sh` tests the guard, the reading rule, `make-be.sh`, `check-be.sh`
 and a foreground run of the rc one-shot with stubbed system commands. It needs no root and no
 boot.
+
+### device-cuda-rows
+
+After the CUDA probes, run each distinct program and argument in the
+checksummed device-cuda-rows.txt manifest under the probe timeout.
+Each line names a coverage ID, a device program and an optional argument.
+device-cuda-rows.tsv records the ID, pass or fail and the output filename.
+Rows sharing a program and argument share its result. A failure leaves
+later probes enabled. Without a manifest the row is unavailable.
+
+From the repository root, run under the build guard with PAYLOAD set
+to an absolute directory containing the arm64 libcuda.so.1, libcudart.so.13,
+libcublas.so.13, libcublasLt.so.13, libnvrm.so.1 and nvptx-compile.
+Build the two BLAS libraries with CUDA_NATIVE_SDK set for device kernels.
+
+    sh tests/native-tools-testboot/device/build.sh
+    python3 tests/native-tools-testboot/device/coverage_test.py
+    sh tests/native-tools-testboot/device_cuda_rows_test.sh
+
+Include the resulting programs and manifest in the stage checksum list.
+A pass means the indicated case passed on this boot. It covers the
+specific inputs in the probe and does not certify every instruction form,
+other SM versions or the architecture and application feature matrices.
