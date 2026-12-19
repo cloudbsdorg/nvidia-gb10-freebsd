@@ -160,7 +160,7 @@ FORBID_RE=$GUARD_FORBID_RE
 # that carries one of the three without the others is refused, and a stage
 # that carries none of them makes that row fail with the missing names.
 # gb10smmu.ko is staged for a GB10 (the rc one-shot loads it before nvidia.ko when the PCI ids say the machine is one).
-OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile gb10smmu.ko"
+OPTIONAL="libcuda.so.1 cuda_mem_probe cuda_launch_probe nvptx-compile gb10smmu.ko device_driver device_runtime device_ptx device_startup device_math device_occupancy device_directives device_sgemm device_dgemm device_cgemm device_hgemm device_grouped device_fast device_fp4 device_fp8 device_gemv device_gemv_batch device_vector_ex device_update_s device_update_d device_reduce_s device_reduce_d device_dot_s device_dot_d device_getrf_s device_getrf_d device_getrf_c device_getrs_s device_getrs_d device_getrs_c device_trsm_s device_trsm_d device_trsm_c device_trsm_batch_d device_trsm_batch_c device-cuda-rows.txt libcudart.so.13 libcublas.so.13 libcublasLt.so.13"
 BLOCK="amdgpu radeonkms i915kms drm dmabuf linuxkpi linuxkpi_video lindebugfs linux linux64 linux_common nvidia nvidia-modeset nvidia-drm nvidia_linux nvidia_modeset_linux"
 
 help() { awk 'NR >= 5 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 5 { exit }' "$0"; exit 0; }
@@ -724,7 +724,7 @@ fi
 # The optional files are installed when the stage carries them.
 for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
-	case $_f in cuda_mem_probe | cuda_launch_probe | nvptx-compile) _m=0555 ;; *) _m=0444 ;; esac
+	case $_f in cuda_mem_probe | cuda_launch_probe | nvptx-compile | device_*) _m=0555 ;; *) _m=0444 ;; esac
 	run install $ROOTOWN -m "$_m" "$STAGE/$_f" "$MODS/$_f"
 	[ "$(sha256 -q "$MODS/$_f")" = "$(literal "$_f")" ] || { echo "make-be.sh: $_f differs after the copy" >&2; exit 1; }
 done

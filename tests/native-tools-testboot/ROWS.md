@@ -167,3 +167,12 @@ by itself.
 `sh tests/native_tools_kit_test.sh` tests the guard, the reading rule, `make-be.sh`, `check-be.sh`
 and a foreground run of the rc one-shot with stubbed system commands. It needs no root and no
 boot.
+
+### device-cuda-rows
+
+After the CUDA probes, run each distinct program and argument in the
+checksummed device-cuda-rows.txt manifest under the probe timeout.
+Each line names a coverage ID, a device program and an optional argument.
+device-cuda-rows.tsv records the ID, pass or fail and the output filename.
+Rows sharing a program and argument share its result. A failure leaves
+later probes enabled. Without a manifest the row is unavailable.

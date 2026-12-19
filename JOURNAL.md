@@ -1925,3 +1925,9 @@ Ten focused assertions failed against the original kit. Added paired
 installation, and loader selection checks alongside the existing embedded
 config gate. The real 751-file GB10TEST stage exposed two module aliases.
 Verified a local copy with both aliases materialized as regular files.
+
+## 2026-12-18 GB10 device CUDA coverage (#2433)
+
+Added a checksummed optional manifest and timed device probes after the
+CUDA launch check. The fixture failed on the missing row, then verified
+that a timeout and a checksum failure leave later evidence intact.
