@@ -21,6 +21,10 @@ LDFLAGS+=	-Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 CUDA_NATIVE_SDK?=
 .if !empty(CUDA_NATIVE_SDK)
 CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
+.if ${CB_SCALAR_PTX:Uno} == "yes"
+CB_LOWER=	${.CURDIR}/../device/scalar_ptx.py
+CUDA_CXX:=	python3 ${CB_LOWER} ${CUDA_CXX}
+.endif
 CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
 		-Wall -Wextra -Werror -I${SDKINC}
@@ -29,7 +33,7 @@ LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
 OBJS+=		cublaslt_narrow.o
 NARROW_CUDA=	${.CURDIR}/../device/cublaslt_narrow.cu
-NARROW_DEPS=	${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
+NARROW_DEPS=	${CB_LOWER} ${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
 cublaslt_narrow.o: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${NARROW_CUDA} -o ${.TARGET}

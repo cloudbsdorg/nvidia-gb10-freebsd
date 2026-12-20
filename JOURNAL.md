@@ -2457,3 +2457,18 @@ lock and undo registration on allocation failure. Empty-stack fixtures now
 remove both created frames. The rebuilt arm64 library passed all 78 public
 stack checks. The fake driver probe completed and PTX reached readback.
 Fake launches do not execute arithmetic or establish native JIT support.
+
+## 2026-12-20 #2433 GB10 cuBLAS native images
+
+The fake provider accepted the BLAS launch paths, but the SM 12.1 compiler
+rejected all eight original PTX modules. For both libcublas and libcublasLt,
+build with CB_SCALAR_PTX=yes and CUDA_NATIVE_SDK set to the native SDK.
+The optional Python 3 build step lowers the BLAS kernels' vector operands,
+bit operations and comparisons before assembly. GEMV loads device scalars
+explicitly. The norm uses an integer square root for its scaled sum.
+Both architectures must assemble successfully. The fat binaries include
+SM 12.0 and 12.1 images plus the lowered PTX.
+
+All nine entry points are present twice. All fake-aware BLAS probes passed.
+SGEMM and the PTX arithmetic cases require real computation. BE 8 passed
+check-be and independent safeguard checks on dgx004 and remains unarmed.

@@ -1,0 +1,46 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+"""Checks for the optional native cuBLAS device build."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib/libcublas/device"))
+from scalar_ptx import scalarize
+
+
+class Lowering(unittest.TestCase):
+    def test_pair_offset(self):
+        self.assertEqual(scalarize("ld.param.v2.b32 {%a, %b}, [job+8];"),
+                         "ld.param.b32 %a, [job+8];\n\tld.param.b32 %b, [job+12];")
+
+    def test_negative_offset(self):
+        self.assertEqual(scalarize("ld.v2.b32 {%a, %b}, [%ptr+-4];"),
+                         "ld.global.b32 %a, [%ptr+-4];\n\tld.global.b32 %b, [%ptr+0];")
+
+    def test_discard_high(self):
+        self.assertEqual(scalarize("mov.b64 {%low, _}, %pair;"),
+                         "cvt.u32.u64 %low, %pair;")
+
+    def test_address_space(self):
+        with self.assertRaises(ValueError):
+            scalarize("cvta.local.u64 %p, %q; ld.b32 %a, [%p];")
+
+    def test_ordered_comparison(self):
+        self.assertEqual(scalarize("setp.nan.f64 %p, %d, %d;"),
+                         "setp.eq.f64 %p, %d, %d; not.pred %p, %p;")
+        other = "setp.nan.f64 %p, %a, %b;"
+        self.assertEqual(scalarize(other), other)
+
+    def test_split(self):
+        output = scalarize("mov.b64 {_, %high}, %pair;")
+        self.assertIn("shr.u64 %cb_high64, %pair, 32;", output)
+        self.assertNotIn("_,", output)
+
+    def test_store(self):
+        self.assertEqual(scalarize("st.v2.b32 [%ptr], {%a, %b};"),
+                         "st.global.b32 [%ptr], %a; st.global.b32 [%ptr+4], %b;")
+
+
+if __name__ == "__main__":
+    unittest.main()

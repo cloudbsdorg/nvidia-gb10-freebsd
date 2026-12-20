@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+"""Compile the native BLAS kernels with the scalar PTX subset."""
+
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def load_pair(match):
+    space, low, high, base, offset = match.groups()
+    start = int(offset or 0)
+    return (f"ld.{space}.b32 {low}, [{base}+{start}];\n"
+            f"\tld.{space}.b32 {high}, [{base}+{start + 4}];")
+
+
+def split_pair(match):
+    width, low, high, src = match.groups()
+    half = int(width) // 2
+    tmp = f"%cb_high{width}"
+    extract = "" if low == "_" else f"cvt.u{half}.u{width} {low}, {src};"
+    if high == "_":
+        return extract
+    return (f"{{ .reg .b{width} {tmp}; {extract} "
+            f"shr.u{width} {tmp}, {src}, {half}; "
+            f"cvt.u{half}.u{width} {high}, {tmp}; }}")
+
+
+def absolute(match):
+    width, dest, src = match.groups()
+    magnitude = (1 << (int(width) - 1)) - 1
+    return f"and.b{width} {dest}, {src}, {magnitude:#x};"
+
+
+def scalarize(text):
+    # Only the BLAS kernels are in scope. Their generic memory operands
+    # point into device allocations. Reject stack or shared pointer escapes.
+    if re.search(r"\bcvta\.(local|shared)\.", text):
+        raise ValueError("mixed address spaces in BLAS kernel")
+    text = re.sub(r"\b(ld|st)\.(b\d+|v2\.)", r"\1.global.\2", text)
+    text = re.sub(r"ld\.(param|global)\.v2\.b32\s+\{(%\w+), (%\w+)\}, "
+                  r"\[([%\w]+)(?:\+(-?\d+))?\];", load_pair, text)
+    text = re.sub(r"st\.global\.v2\.b32\s+\[(%\w+)\], \{(%\w+), (%\w+)\};",
+                  r"st.global.b32 [\1], \2; st.global.b32 [\1+4], \3;", text)
+    text = re.sub(r"mov\.b(32|64)\s+\{(_|%\w+), (_|%\w+)\}, (%\w+);",
+                  split_pair, text)
+    text = re.sub(r"mov\.b64\s+(%\w+), \{(%\w+), (%\w+)\};",
+                  r"{ .reg .b64 %cb_hi; cvt.u64.u32 %cb_hi, \3; "
+                  r"shl.b64 %cb_hi, %cb_hi, 32; cvt.u64.u32 \1, \2; "
+                  r"or.b64 \1, \1, %cb_hi; }", text)
+    # LLVM sometimes passes a wide register to a narrow signed conversion.
+    text = re.sub(r"cvt\.s64\.s32\s+(%rd\d+), (%rd\d+);",
+                  r"shl.b64 \1, \2, 32; shr.s64 \1, \1, 32;", text)
+    text = re.sub(r"abs\.f(32|64)\s+(%\w+), (%\w+);", absolute, text)
+    # Ordered self-comparison is false precisely for a NaN.
+    text = re.sub(r"setp\.num\.(f32|f64)\s+(%\w+), (%\w+), \3;",
+                  r"setp.eq.\1 \2, \3, \3;", text)
+    text = re.sub(r"setp\.nan\.(f32|f64)\s+(%\w+), (%\w+), \3;",
+                  r"setp.eq.\1 \2, \3, \3; not.pred \2, \2;", text)
+    for unordered, inverse in (("neu", "eq"), ("geu", "lt")):
+        text = re.sub(rf"setp\.{unordered}\.(f32|f64)\s+(%\w+), ([^;]+);",
+                      rf"setp.{inverse}.\1 \2, \3; not.pred \2, \2;", text)
+    # These selectors take one byte from the low word and three zero bytes.
+    text = re.sub(r"prmt\.b32\s+(%\w+), (%\w+), 0, 0x777([1-3])U;",
+                  lambda m: f"shr.u32 {m[1]}, {m[2]}, {8 * int(m[3])}; "
+                            f"and.b32 {m[1]}, {m[1]}, 255;", text)
+    text = re.sub(r"bfe\.u64\s+(%\w+), (%\w+), 4, 2;",
+                  r"shr.u64 \1, \2, 4; and.b64 \1, \1, 3;", text)
+    return re.sub(r"min\.u64\s+(%\w+), (%\w+), (\d+);",
+                  r"{ .reg .pred %cb_lt; setp.lt.u64 %cb_lt, \2, \3; "
+                  r"selp.b64 \1, \2, \3, %cb_lt; }", text)
+
+
+def build(args):
+    compiler, *flags = args
+    output = flags.index("-o")
+    target = flags[output + 1]
+    del flags[output:output + 2]
+    flags.remove("-c")
+    flags.remove("--cuda-include-ptx=sm_120")
+    flags.append("-DCB_SCALAR_PTX")
+    with tempfile.TemporaryDirectory() as tmp:
+        ptx = Path(tmp) / "kernel.ptx"
+        fat = Path(tmp) / "kernel.fatbin"
+        subprocess.run([compiler, *flags, "--cuda-device-only", "-S",
+                        "-o", ptx], check=True)
+        lowered = scalarize(ptx.read_text())
+        ptx.write_text(lowered)
+        images = []
+        for sm in ("120", "121"):
+            source = Path(tmp) / f"sm_{sm}.ptx"
+            source.write_text(lowered.replace(".target sm_120", f".target sm_{sm}"))
+            obj = Path(tmp) / f"sm_{sm}.o"
+            subprocess.run(["ptxas", "-m64", "-O2", "--gpu-name", f"sm_{sm}",
+                            "--output-file", obj, source], check=True)
+            images.append(f"--image3=kind=elf,sm={sm},file={obj}")
+        subprocess.run(["fatbinary", "-64", "--create", fat, *images,
+                        f"--image3=kind=ptx,sm=120,file={ptx}"], check=True)
+        subprocess.run([compiler, *flags, "--cuda-host-only", "-Xclang",
+                        "-fcuda-include-gpubinary", "-Xclang", fat,
+                        "-c", "-o", target], check=True)
+
+
+if __name__ == "__main__":
+    build(sys.argv[1:])

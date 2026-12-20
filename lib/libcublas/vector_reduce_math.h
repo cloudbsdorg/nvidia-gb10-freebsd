@@ -68,7 +68,11 @@ union cb_reduce_result {
 CB_ABS_REDUCTIONS(f32, float, __builtin_fabsf)
 CB_ABS_REDUCTIONS(f64, double, __builtin_fabs)
 
-#ifdef __CUDA_ARCH__
+#if defined(__CUDA_ARCH__) && defined(CB_SCALAR_PTX)
+#include "device/norm_root.h"
+#define CB_SQRT_F32 cb_norm_root_f32
+#define CB_SQRT_F64 cb_norm_root_f64
+#elif defined(__CUDA_ARCH__)
 #define CB_SQRT_F32 __nvvm_sqrt_rn_f
 #define CB_SQRT_F64 __nvvm_sqrt_rn_d
 #else
