@@ -26,6 +26,8 @@ node_kind(CUgraphNodeType type)
 		return ("record");
 	case CU_GRAPH_NODE_TYPE_WAIT_EVENT:
 		return ("wait");
+	case CU_GRAPH_NODE_TYPE_GRAPH:
+		return ("child");
 	case CU_GRAPH_NODE_TYPE_EMPTY:
 		return ("empty");
 	default:

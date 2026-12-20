@@ -2527,3 +2527,10 @@ Row 0114 validates device-to-device volume geometry and holds both
 context-specific allocations throughout the transfer. Stage one row
 at a time after ordering the stream. The 35 volume, 62 peer and 208
 pitched checks passed. GB10 and GB206 nvrm readback remains pending.
+
+### #2433 CUDA child graph snapshots
+
+Row 0250 embeds an acyclic graph by value. A parent snapshot expands
+nested actions without recursive replay or access to the original graph.
+The 29 child checks include cloning, later edits and source destruction.
+GB10 and GB206 nvrm child kernel launches remain pending.

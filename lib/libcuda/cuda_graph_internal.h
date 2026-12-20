@@ -20,9 +20,12 @@ struct cuda_graph_action {
 		CUDA_MEMCPY3D copy;
 		CUDA_MEMSET_NODE_PARAMS fill;
 		CUevent event;
+		CUgraphExec child;
 	};
 };
 
+void cuda_graph_child_retain(CUgraphExec child);
+void cuda_graph_child_drop(CUgraphExec child);
 void cuda_graph_retain_action(const struct cuda_graph_action *action);
 void cuda_graph_drop_action(const struct cuda_graph_action *action);
 CUresult cuda_graph_launch_kernel(struct cuda_graph_kernel *kernel, CUstream stream);

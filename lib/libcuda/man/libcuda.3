@@ -159,6 +159,7 @@ libcuda
 .Fn cuGraphExecKernelNodeSetParams "CUgraphExec exec" "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
 .Fn cuGraphClone "CUgraph *out" "CUgraph original"
 .Fn cuGraphDebugDotPrint "CUgraph graph" "const char *path" "unsigned int flags"
+.Fn cuGraphAddChildGraphNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUgraph child"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1071,6 +1072,10 @@ Both endpoints must belong to the graph.
 .Fn cuGraphGetEdges
 counts edges when both arrays are null.
 Otherwise it returns paired endpoints and clears unused slots.
+.Fn cuGraphAddChildGraphNode
+takes a private snapshot of an acyclic child graph.
+Later edits or destruction of the source leave that node unchanged.
+Parent instantiation expands nested actions in dependency order.
 .Fn cuGraphClone
 copies graph nodes and dependencies into a separately owned graph.
 Callbacks, referenced buffers and events retain their original lifetimes.

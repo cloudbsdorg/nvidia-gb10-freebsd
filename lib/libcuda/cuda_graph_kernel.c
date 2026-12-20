@@ -22,14 +22,18 @@ struct cuda_graph_kernel {
 void
 cuda_graph_retain_action(const struct cuda_graph_action *action)
 {
-	if (action->type == CU_GRAPH_NODE_TYPE_KERNEL)
+	if (action->type == CU_GRAPH_NODE_TYPE_GRAPH)
+		cuda_graph_child_retain(action->child);
+	else if (action->type == CU_GRAPH_NODE_TYPE_KERNEL)
 		atomic_fetch_add(&action->kernel->refs, 1);
 }
 
 void
 cuda_graph_drop_action(const struct cuda_graph_action *action)
 {
-	if (action->type == CU_GRAPH_NODE_TYPE_KERNEL &&
+	if (action->type == CU_GRAPH_NODE_TYPE_GRAPH)
+		cuda_graph_child_drop(action->child);
+	else if (action->type == CU_GRAPH_NODE_TYPE_KERNEL &&
 	    atomic_fetch_sub(&action->kernel->refs, 1) == 1) {
 		free(action->kernel->packed);
 		free(action->kernel);

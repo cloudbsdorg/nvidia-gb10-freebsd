@@ -6,6 +6,7 @@
  * mutable graph. No registry lock is held across a stream wait or callback.
  */
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
 #include "cuda_graph_internal.h"
@@ -14,7 +15,7 @@
 
 struct CUgraphExec_st {
 	CUgraphExec next;
-	size_t refs;
+	atomic_size_t refs;
 	pthread_mutex_t launch;
 	size_t count;
 	struct cuda_graph_action actions[];
@@ -30,6 +31,23 @@ struct visit {
 	size_t next;
 	bool done;
 };
+
+/* Expand nested snapshots once at instantiation. A child node owns
+ * its private actions, so their original graph IDs cannot be updated
+ * through a parent executable. */
+static void
+append_action(CUgraphExec exec, const struct cuda_graph_action *action)
+{
+	if (action->type == CU_GRAPH_NODE_TYPE_GRAPH) {
+		CUgraphExec child = action->child;
+
+		for (size_t i = 0; i < child->count; i++) {
+			exec->actions[exec->count] = child->actions[i];
+			exec->actions[exec->count++].id = 0;
+		}
+	} else if (action->type != CU_GRAPH_NODE_TYPE_EMPTY)
+		exec->actions[exec->count++] = *action;
+}
 
 static CUresult
 visit_node(CUgraphExec exec, struct visit *visits, CUgraphNode root)
@@ -54,15 +72,14 @@ visit_node(CUgraphExec exec, struct visit *visits, CUgraphNode root)
 			v = child;
 			continue;
 		}
-		if (node->action.type != CU_GRAPH_NODE_TYPE_EMPTY)
-			exec->actions[exec->count++] = node->action;
+		append_action(exec, &node->action);
 		v->done = true;
 		v = v->parent;
 	}
 	return (CUDA_SUCCESS);
 }
 
-/* Time O(nodes + edges). Space O(nodes). */
+/* Time O(nodes + edges + child actions). Space O(nodes) beyond output. */
 static CUresult
 snapshot(CUgraphExec exec, CUgraph graph)
 {
@@ -83,6 +100,25 @@ snapshot(CUgraphExec exec, CUgraph graph)
 	return (result);
 }
 
+static CUgraphExec
+allocate_snapshot(CUgraph graph)
+{
+	size_t count = 0;
+	const size_t limit = (SIZE_MAX - sizeof(struct CUgraphExec_st)) /
+	    sizeof(struct cuda_graph_action);
+
+	for (CUgraphNode n = graph->nodes; n != NULL; n = n->next) {
+		size_t extra = n->action.type == CU_GRAPH_NODE_TYPE_GRAPH ?
+		    n->action.child->count : 1;
+
+		if (extra > limit - count)
+			return (NULL);
+		count += extra;
+	}
+	return (cuda_graph_allocate(1, sizeof(struct CUgraphExec_st) +
+	    count * sizeof(struct cuda_graph_action)));
+}
+
 static CUresult
 instantiate(CUgraphExec *out, CUgraph graph)
 {
@@ -91,10 +127,7 @@ instantiate(CUgraphExec *out, CUgraph graph)
 
 	if (graph == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (graph->count > (SIZE_MAX - sizeof(*exec)) / sizeof(*exec->actions))
-		return (CUDA_ERROR_OUT_OF_MEMORY);
-	exec = cuda_graph_allocate(1, sizeof(*exec) +
-	    graph->count * sizeof(*exec->actions));
+	exec = allocate_snapshot(graph);
 	if (exec == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
 	result = snapshot(exec, graph);
@@ -106,9 +139,7 @@ instantiate(CUgraphExec *out, CUgraph graph)
 	}
 	for (size_t i = 0; i < exec->count; i++)
 		cuda_graph_retain_action(&exec->actions[i]);
-	exec->refs = 1;
-	exec->next = executables;
-	executables = exec;
+	atomic_init(&exec->refs, 1);
 	*out = exec;
 	return (CUDA_SUCCESS);
 }
@@ -125,6 +156,10 @@ cuGraphInstantiateWithFlags(CUgraphExec *out, CUgraph graph,
 		return (CUDA_ERROR_INVALID_VALUE);
 	pthread_mutex_lock(&cuda_graph_lock);
 	result = instantiate(out, cuda_graph_find_locked(graph));
+	if (result == CUDA_SUCCESS) {
+		(*out)->next = executables;
+		executables = *out;
+	}
 	pthread_mutex_unlock(&cuda_graph_lock);
 	return (result);
 }
@@ -158,8 +193,14 @@ cuda_graph_exec_action_locked(CUgraphExec exec, uint64_t id,
 	return (CUDA_ERROR_INVALID_VALUE);
 }
 
-static void
-drop_locked(CUgraphExec exec)
+void
+cuda_graph_child_retain(CUgraphExec child)
+{
+	atomic_fetch_add(&child->refs, 1);
+}
+
+void
+cuda_graph_child_drop(CUgraphExec exec)
 {
 	if (--exec->refs == 0) {
 		for (size_t i = 0; i < exec->count; i++)
@@ -167,6 +208,28 @@ drop_locked(CUgraphExec exec)
 		pthread_mutex_destroy(&exec->launch);
 		free(exec);
 	}
+}
+
+CUresult
+cuGraphAddChildGraphNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, CUgraph child)
+{
+	struct cuda_graph_action action = { .type = CU_GRAPH_NODE_TYPE_GRAPH };
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (graph == child || node == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	result = instantiate(&action.child, cuda_graph_find_locked(child));
+	pthread_mutex_unlock(&cuda_graph_lock);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = cuda_graph_add(node, graph, deps, count, &action);
+	if (result != CUDA_SUCCESS)
+		cuda_graph_child_drop(action.child);
+	return (result);
 }
 
 CUresult
@@ -183,7 +246,7 @@ cuGraphExecDestroy(CUgraphExec exec)
 		result = CUDA_ERROR_INVALID_VALUE;
 	else {
 		*link = exec->next;
-		drop_locked(exec);
+		cuda_graph_child_drop(exec);
 	}
 	pthread_mutex_unlock(&cuda_graph_lock);
 	return (result);
@@ -232,7 +295,7 @@ submit(CUgraphExec exec, CUstream stream, bool launch)
 	else {
 		result = run_snapshot(exec, stream, launch);
 		pthread_mutex_lock(&cuda_graph_lock);
-		drop_locked(exec);
+		cuda_graph_child_drop(exec);
 		pthread_mutex_unlock(&cuda_graph_lock);
 	}
 	cuda_mem_cancel_restore(old);
