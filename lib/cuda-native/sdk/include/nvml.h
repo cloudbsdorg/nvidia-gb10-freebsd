@@ -99,6 +99,19 @@ typedef enum nvmlBrandType_enum {
 	NVML_BRAND_COUNT
 } nvmlBrandType_t;
 
+/* Framebuffer memory in bytes. */
+typedef struct nvmlMemory_st {
+	unsigned long long total;
+	unsigned long long free;
+	unsigned long long used;
+} nvmlMemory_t;
+
+/* Percentage of the sampling interval spent on GPU or memory work. */
+typedef struct nvmlUtilization_st {
+	unsigned int gpu;
+	unsigned int memory;
+} nvmlUtilization_t;
+
 /* The unversioned names of the calls that have a versioned one. */
 #ifndef NVML_NO_UNVERSIONED_FUNC_DEFS
 #define nvmlInit nvmlInit_v2
@@ -126,6 +139,9 @@ nvmlReturn_t nvmlDeviceGetHandleByPciBusId_v2(const char *pciBusId,
 nvmlReturn_t nvmlDeviceGetName(nvmlDevice_t device, char *name,
     unsigned int length);
 nvmlReturn_t nvmlDeviceGetBrand(nvmlDevice_t device, nvmlBrandType_t *type);
+nvmlReturn_t nvmlDeviceGetMemoryInfo(nvmlDevice_t device, nvmlMemory_t *memory);
+nvmlReturn_t nvmlDeviceGetUtilizationRates(nvmlDevice_t device,
+    nvmlUtilization_t *utilization);
 
 #ifdef __cplusplus
 }

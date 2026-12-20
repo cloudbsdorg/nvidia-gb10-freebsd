@@ -14,9 +14,11 @@
  */
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "nvml.h"
+#include "monitor_fixture.h"
 
 static int failures;
 
@@ -226,6 +228,88 @@ mode_nogpus(void)
 	check(stop() == NVML_SUCCESS && count(&n) == NVML_ERROR_UNINITIALIZED, "NO_GPUS stops cleanly");
 }
 
+typedef __typeof__(&nvmlDeviceGetMemoryInfo) memory_fn;
+typedef __typeof__(&nvmlDeviceGetUtilizationRates) utilization_fn;
+
+static void
+check_monitor_values(nvmlDevice_t device, memory_fn memory,
+    utilization_fn utilization)
+{
+	static const struct {
+		const char *mode;
+		nvmlReturn_t memory;
+		nvmlReturn_t utilization;
+	} cases[] = {
+		{ .mode = "missing", .memory = NVML_ERROR_NOT_SUPPORTED,
+		    .utilization = NVML_ERROR_NOT_SUPPORTED },
+		{ .mode = "unsupported", .memory = NVML_ERROR_NOT_SUPPORTED,
+		    .utilization = NVML_ERROR_NOT_SUPPORTED },
+		{ .mode = "denied", .memory = NVML_ERROR_NO_PERMISSION,
+		    .utilization = NVML_ERROR_NO_PERMISSION },
+		{ .mode = "lost", .memory = NVML_ERROR_GPU_IS_LOST,
+		    .utilization = NVML_ERROR_GPU_IS_LOST },
+		{ .mode = "failed", .memory = NVML_ERROR_UNKNOWN,
+		    .utilization = NVML_ERROR_UNKNOWN },
+		{ .mode = "malformed", .memory = NVML_SUCCESS,
+		    .utilization = NVML_ERROR_UNKNOWN },
+	};
+	const char *mode = getenv("FAKE_NVRM_MONITOR");
+	nvmlReturn_t memory_result = NVML_SUCCESS, utilization_result = NVML_SUCCESS;
+	nvmlMemory_t bytes = { 0 };
+	nvmlUtilization_t rates = { 0 };
+
+	for (size_t i = 0; mode != NULL && i < sizeof(cases) / sizeof(cases[0]); i++) {
+		if (strcmp(mode, cases[i].mode) == 0) {
+			memory_result = cases[i].memory;
+			utilization_result = cases[i].utilization;
+			break;
+		}
+	}
+	check(memory(device, &bytes) == memory_result, "memory status");
+	check(utilization(device, &rates) == utilization_result, "utilization status");
+	if (memory_result == NVML_SUCCESS)
+		check(bytes.total == FIXTURE_TOTAL_BYTES && bytes.free == FIXTURE_FREE_BYTES &&
+		    bytes.used == FIXTURE_TOTAL_BYTES - FIXTURE_FREE_BYTES, "framebuffer bytes");
+	else
+		check(bytes.total == 0 && bytes.free == 0 && bytes.used == 0,
+		    "memory output remains intact on error");
+	if (utilization_result == NVML_SUCCESS)
+		check(rates.gpu == FIXTURE_GPU_PERCENT && rates.memory == FIXTURE_MEMORY_PERCENT,
+		    "graphics and memory utilization percentages");
+	else
+		check(rates.gpu == 0 && rates.memory == 0,
+		    "utilization output remains intact on error");
+}
+
+static void
+mode_monitor(void)
+{
+	memory_fn memory = CALL(memory_fn, "nvmlDeviceGetMemoryInfo");
+	utilization_fn utilization = CALL(utilization_fn, "nvmlDeviceGetUtilizationRates");
+	nvmlMemory_t bytes = { 0 };
+	nvmlUtilization_t rates = { 0 };
+	struct api a;
+	nvmlDevice_t device = NULL, foreign = (nvmlDevice_t)&bytes;
+
+	if (memory == NULL || utilization == NULL || !load_api(&a))
+		return;
+	check(memory(foreign, &bytes) == NVML_ERROR_UNINITIALIZED &&
+	    utilization(foreign, &rates) == NVML_ERROR_UNINITIALIZED,
+	    "monitor requires initialization");
+	check(a.init() == NVML_SUCCESS &&
+	    a.by_index(0, &device) == NVML_SUCCESS, "open the monitored device");
+	check(memory(NULL, &bytes) == NVML_ERROR_INVALID_ARGUMENT &&
+	    memory(device, NULL) == NVML_ERROR_INVALID_ARGUMENT &&
+	    memory(foreign, &bytes) == NVML_ERROR_INVALID_ARGUMENT,
+	    "memory rejects null arguments and foreign handles");
+	check(utilization(NULL, &rates) == NVML_ERROR_INVALID_ARGUMENT &&
+	    utilization(device, NULL) == NVML_ERROR_INVALID_ARGUMENT &&
+	    utilization(foreign, &rates) == NVML_ERROR_INVALID_ARGUMENT,
+	    "utilization rejects null arguments and foreign handles");
+	check_monitor_values(device, memory, utilization);
+	check(a.stop() == NVML_SUCCESS, "close the monitored device");
+}
+
 static void
 mode_exports(void)
 {
@@ -235,10 +319,10 @@ mode_exports(void)
 		"nvmlSystemGetNVMLVersion", "nvmlDeviceGetCount_v2",
 		"nvmlDeviceGetHandleByIndex_v2",
 		"nvmlDeviceGetHandleByPciBusId_v2", "nvmlDeviceGetName",
-		"nvmlDeviceGetBrand",
+		"nvmlDeviceGetBrand", "nvmlDeviceGetMemoryInfo",
+		"nvmlDeviceGetUtilizationRates",
 	};
 	static const char *const absent[] = {
-		"nvmlDeviceGetMemoryInfo", "nvmlDeviceGetUtilizationRates",
 		"nvml_state", "nvml_brand_of_name", "nvml_nvrm_load",
 	};
 	flags_fn flags;
@@ -275,6 +359,8 @@ main(int argc, char **argv)
 		mode_nogpus();
 	else if (strcmp(mode, "exports") == 0)
 		mode_exports();
+	else if (strcmp(mode, "monitor") == 0)
+		mode_monitor();
 	else
 		return (98);
 	return (failures);

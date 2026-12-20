@@ -9,7 +9,7 @@
 LIB=		nvidia-ml
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		nvml_core.c nvml_nvrm.c nvml_device.c nvml_brand.c
+SRCS=		nvml_core.c nvml_nvrm.c nvml_device.c nvml_brand.c nvml_monitor.c
 SDKINC?=	${.CURDIR}/../cuda-native/sdk/include
 INCSDIR=	${INCLUDEDIR}
 INCS=		${SDKINC}/nvml.h

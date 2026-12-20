@@ -18,6 +18,8 @@ NVML_1.0 {
 		nvmlDeviceGetHandleByPciBusId_v2;
 		nvmlDeviceGetName;
 		nvmlDeviceGetBrand;
+		nvmlDeviceGetMemoryInfo;
+		nvmlDeviceGetUtilizationRates;
 	local:
 		*;
 };

@@ -12,6 +12,9 @@
 #include <string.h>
 
 #include <nvrm/nvrm.h>
+#include <nvrm/nvrm_monitor.h>
+
+#include "monitor_fixture.h"
 
 struct nvrm_ctx {
 	int unused;
@@ -88,3 +91,37 @@ nvrm_driver_version(const nvrm_ctx *ctx)
 	(void)ctx;
 	return (&fake_driver);
 }
+
+#ifndef FAKE_NVRM_NO_MONITOR
+int
+nvrm_monitor_query(const nvrm_device *dev, nvrm_monitor_stats *stats)
+{
+	const char *mode = getenv("FAKE_NVRM_MONITOR");
+
+	if (dev != &fake_devices[0] ||
+	    (mode != NULL && strcmp(mode, "unsupported") == 0))
+		return (NVRM_E_NOTSUP);
+	if (mode != NULL && strcmp(mode, "denied") == 0)
+		return (NVRM_E_DENIED);
+	if (mode != NULL && strcmp(mode, "lost") == 0)
+		return (NVRM_E_LOST);
+	if (mode != NULL && strcmp(mode, "failed") == 0)
+		return (NVRM_E_IO);
+	*stats = (nvrm_monitor_stats) {
+		.memory_total = { .value = FIXTURE_TOTAL_BYTES },
+		.memory_free = { .value = FIXTURE_FREE_BYTES },
+		.memory_used = { .value = FIXTURE_TOTAL_BYTES - FIXTURE_FREE_BYTES },
+		.utilization = {
+			[NVRM_ENGINE_GRAPHICS] = { .value = FIXTURE_GPU_PERCENT },
+			[NVRM_ENGINE_MEMORY] = { .value = FIXTURE_MEMORY_PERCENT },
+		},
+	};
+	if (mode != NULL && strcmp(mode, "missing") == 0) {
+		stats->memory_used.reason = NVRM_R_NO_CONTROL;
+		stats->utilization[NVRM_ENGINE_MEMORY].reason = NVRM_R_NO_SAMPLE;
+	}
+	if (mode != NULL && strcmp(mode, "malformed") == 0)
+		stats->utilization[NVRM_ENGINE_GRAPHICS].value = FIXTURE_INVALID_PERCENT;
+	return (NVRM_OK);
+}
+#endif

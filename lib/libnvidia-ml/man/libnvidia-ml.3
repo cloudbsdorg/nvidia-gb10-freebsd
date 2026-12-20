@@ -32,6 +32,10 @@ libnvidia-ml
 .Fn nvmlDeviceGetName "nvmlDevice_t device" "char *name" "unsigned int length"
 .Ft nvmlReturn_t
 .Fn nvmlDeviceGetBrand "nvmlDevice_t device" "nvmlBrandType_t *type"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetMemoryInfo "nvmlDevice_t device" "nvmlMemory_t *memory"
+.Ft nvmlReturn_t
+.Fn nvmlDeviceGetUtilizationRates "nvmlDevice_t device" "nvmlUtilization_t *utilization"
 .Sh DESCRIPTION
 .Nm
 is the part of the NVIDIA Management Library API that
@@ -78,6 +82,15 @@ gives the brand of the marketing name the driver reports for the device
 and
 .Dv NVML_BRAND_UNKNOWN
 for a name the table does not know.
+.Pp
+.Fn nvmlDeviceGetMemoryInfo
+returns the total, free and used framebuffer memory in bytes.
+.Fn nvmlDeviceGetUtilizationRates
+returns the native monitor's graphics and compute utilization and its memory
+engine utilization as percentages.
+Both functions return
+.Dv NVML_ERROR_NOT_SUPPORTED
+when the native monitor or a required statistic is unavailable.
 .Sh RETURN VALUES
 .Dv NVML_SUCCESS
 on success.

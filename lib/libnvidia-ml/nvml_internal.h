@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include <nvrm/nvrm.h>
+#include <nvrm/nvrm_monitor.h>
 
 #include "nvml.h"
 
@@ -39,6 +40,7 @@ struct nvml_nvrm_api {
 	nvrm_device *(*device_get)(const nvrm_ctx *, unsigned);
 	const nvrm_device_info *(*device_info_get)(const nvrm_device *);
 	const nvrm_version *(*driver_version)(const nvrm_ctx *);
+	int (*monitor_query)(const nvrm_device *, nvrm_monitor_stats *);
 };
 
 /* One device of the library: what the handle points to. */

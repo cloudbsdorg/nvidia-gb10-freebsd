@@ -2531,3 +2531,7 @@ evidence matching their probe invocation.
   The missing entry failed the fake Runtime assertion before the
   implementation. The GB10 and GB206 device Runtime alias writeback
   runs remain pending.
+- Step 07 extends the native NVML shim with framebuffer memory and
+  utilization queries over the libnvrm monitor. The fake provider checks
+  result values, refusals and compatibility with an older libnvrm.
+  GB10 and GB206 NVML monitoring runs remain pending.
