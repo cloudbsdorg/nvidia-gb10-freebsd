@@ -2290,3 +2290,17 @@ Widen 24-bit inputs to retain the upper word of the 48-bit product.
 Select the direction of an absolute difference before taking its
 magnitude to handle signed extrema. Verify both signs and all three
 distance widths. Device runs remain pending.
+
+## 2026-12-20 #2433 PTX assignments 151–175
+
+Prioritize linking, matrix products and packed arithmetic for generated
+kernels before scalar video operations. These general entries have no
+measured consumer order.
+
+1. Module linkage and calling convention (ptx-0241, ptx-0246).
+2. Matrix kernels (ptx-0146, ptx-0148).
+3. Packed byte and halfword arithmetic (ptx-0171, ptx-0172, ptx-0173,
+   ptx-0174, ptx-0175, ptx-0164, ptx-0165, ptx-0166, ptx-0167,
+   ptx-0168, ptx-0169, ptx-0170).
+4. Scalar video arithmetic (ptx-0155, ptx-0156, ptx-0157, ptx-0158,
+   ptx-0159, ptx-0160, ptx-0161, ptx-0162, ptx-0163).
