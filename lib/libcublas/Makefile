@@ -25,6 +25,7 @@ SRCS+=		cublas_getri.c
 SRCS+=		cublas_matinv.c
 SRCS+=		cublas_gels.c
 SRCS+=		cublas_dgmm.c
+SRCS+=		cublas_rankk.c
 SRCS+=		cublas_ger.c
 # The shared QR norm only takes square roots of nonnegative values.
 CFLAGS.cublas_gels.c+=	-fno-math-errno
@@ -45,6 +46,7 @@ WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
 INCS+=		${SDK_HEADERS}/cublas_geam_api.h ${SDK_HEADERS}/cublas_vector_update_api.h
+INCS+=		${SDK_HEADERS}/cublas_rankk_api.h
 INCS+=		${SDK_HEADERS}/cublas_ger_api.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
@@ -57,12 +59,14 @@ CUDA_NATIVE_SDK?=
 .if !empty(CUDA_NATIVE_SDK)
 # cuda-native-clang prints the path of the clang++ the SDK uses (cuda-native-clang(1)),
 # so the != assignment is the compiler's path.
-CUDA_CXX!=	${CUDA_NATIVE_SDK}/bin/cuda-native-clang
-CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
+CUDA_SDK_PATH=	${CUDA_NATIVE_SDK:Q}
+CUDA_CXX!=	${CUDA_SDK_PATH}/bin/cuda-native-clang
+CUDA_COMPILE=	PATH=${CUDA_SDK_PATH}/bin:${PATH:Q} ${CUDA_CXX:Q}
+CUDAFLAGS=	-x cuda --cuda-path=${CUDA_SDK_PATH} --cuda-gpu-arch=sm_120 \
 		--cuda-include-ptx=sm_120 -O2 -Wno-unknown-cuda-version \
 		-Wall -Wextra -Werror -I${.CURDIR} -I${API}
 CFLAGS+=	-DCB_HAVE_DEVICE
-LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
+LDFLAGS+=	-L${CUDA_SDK_PATH}/lib64
 LDADD+=		-lcudart
 OBJS+=		cublas_device.o cublas_gemv_device.o cublas_geam_device.o
 # Keep the runtime type switches free of PTX lookup tables.
@@ -71,20 +75,20 @@ GEAM_DEVICE=	${.CURDIR}/device/cublas_geam.cu
 GEAM_DEPS=	${GEAM_DEVICE} ${.CURDIR}/cublas_geam.h ${.CURDIR}/matrix_add_math.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h ${SDKINC}/cublas_geam_api.h
 cublas_geam_device.o: ${GEAM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GEAM_CUDAFLAGS} \
+	${CUDA_COMPILE} ${GEAM_CUDAFLAGS} \
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
 cublas_geam_device.pico: ${GEAM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GEAM_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${GEAM_CUDAFLAGS} -fPIC \
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
 CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_cell.h \
 		${.CURDIR}/gemm_math.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
 		${SDK_HEADERS}/cuComplex.h
 cublas_device.o: ${CUDA_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 cublas_device.pico: ${CUDA_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
 GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \
@@ -92,10 +96,10 @@ GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \
 		${SDKINC}/cuComplex.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h ${.CURDIR}/gemm_math.h
 cublas_gemv_device.o: ${GEMV_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${GEMV_DEVICE} -o ${.TARGET}
 cublas_gemv_device.pico: ${GEMV_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -iquote${SDKINC} -fPIC -c ${GEMV_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_vector_update_device.o
 VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
@@ -103,10 +107,10 @@ VECTOR_UPDATE_DEPS= ${.CURDIR}/device/cublas_vector_update.cu \
 		${.CURDIR}/gemm_math.h
 
 cublas_vector_update_device.o: ${VECTOR_UPDATE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
 cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_vector_update.cu -o ${.TARGET}
 OBJS+=		cublas_trsm_device.o
 TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
@@ -116,10 +120,10 @@ TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
 		${SDK_HEADERS}/cublas_solver_api.h
 cublas_trsm_device.o: ${TRSM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
 cublas_trsm_device.pico: ${TRSM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_lu_solve_device.o
 LU_SOLVE_MATH_DEPS=	${.CURDIR}/lu_solve_math.h \
@@ -128,10 +132,10 @@ LU_SOLVE_MATH_DEPS=	${.CURDIR}/lu_solve_math.h \
 		${SDK_HEADERS}/cublas_solver_api.h
 LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${LU_SOLVE_MATH_DEPS}
 cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
 cublas_lu_solve_device.pico: ${LU_SOLVE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
 .endif
 
@@ -142,10 +146,10 @@ REDUCE_CUDA=	${.CURDIR}/device/cublas_vector_reduce.cu
 REDUCE_DEPS=	${REDUCE_CUDA} ${.CURDIR}/vector_reduce_math.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
 cublas_vector_reduce_device.o: ${REDUCE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
 cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${REDUCE_CUDA} -o ${.TARGET}
 .endif
 
@@ -158,10 +162,10 @@ LU_FACTOR_MATH_DEPS=	${.CURDIR}/lu_factor_math.h \
 		${SDK_HEADERS}/cuComplex.h ${SDK_HEADERS}/cublas_solver_api.h
 LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${LU_FACTOR_MATH_DEPS}
 cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
 cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
 .endif
 
@@ -176,10 +180,10 @@ GETRI_DEPS=	${GETRI_DEVICE} ${.CURDIR}/cublas_getri.h \
 		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
 		${.CURDIR}/vector_value.h
 cublas_getri_device.o: ${GETRI_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GETRI_CUDAFLAGS} \
+	${CUDA_COMPILE} ${GETRI_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
 cublas_getri_device.pico: ${GETRI_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GETRI_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${GETRI_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
 .endif
 
@@ -193,10 +197,10 @@ MATINV_DEPS=	${MATINV_DEVICE} ${.CURDIR}/cublas_matinv.h \
 		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
 		${.CURDIR}/vector_value.h ${LU_FACTOR_MATH_DEPS}
 cublas_matinv_device.o: ${MATINV_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${MATINV_CUDAFLAGS} \
+	${CUDA_COMPILE} ${MATINV_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
 cublas_matinv_device.pico: ${MATINV_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${MATINV_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${MATINV_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
 .endif
 
@@ -211,10 +215,10 @@ QR_DEPS=	${QR_DEVICE} ${.CURDIR}/cublas_qr.h ${.CURDIR}/qr_factor_math.h \
 		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
 		${SDKINC}/cublas_solver_api.h
 cublas_qr_device.o: ${QR_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${QR_CUDAFLAGS} \
+	${CUDA_COMPILE} ${QR_CUDAFLAGS} \
 	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
 cublas_qr_device.pico: ${QR_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${QR_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${QR_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
 .endif
 
@@ -232,10 +236,10 @@ GELS_DEPS=	${GELS_DEVICE} ${.CURDIR}/gels_math.h ${.CURDIR}/cublas_qr.h \
 		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
 		${SDKINC}/cublas_solver_api.h
 cublas_gels_device.o: ${GELS_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GELS_CUDAFLAGS} \
+	${CUDA_COMPILE} ${GELS_CUDAFLAGS} \
 	    -c ${GELS_DEVICE} -o ${.TARGET}
 cublas_gels_device.pico: ${GELS_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GELS_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${GELS_CUDAFLAGS} -fPIC \
 	    -c ${GELS_DEVICE} -o ${.TARGET}
 .endif
 
@@ -249,15 +253,28 @@ DGMM_DEPS=	${DGMM_DEVICE} ${.CURDIR}/cublas_dgmm.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
 		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
 cublas_dgmm_device.o: ${DGMM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${DGMM_CUDAFLAGS} \
+	${CUDA_COMPILE} ${DGMM_CUDAFLAGS} \
 	    -c ${DGMM_DEVICE} -o ${.TARGET}
 cublas_dgmm_device.pico: ${DGMM_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${DGMM_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${DGMM_CUDAFLAGS} -fPIC \
 	    -c ${DGMM_DEVICE} -o ${.TARGET}
 .endif
 
-# General rank-one updates use the typed vector element arithmetic.
+# Symmetric rank-k updates use the typed vector element arithmetic.
 .if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_rankk_device.o
+RANKK_DEVICE=	${.CURDIR}/device/cublas_rankk.cu
+RANKK_DEPS=	${RANKK_DEVICE} ${.CURDIR}/cublas_rankk.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h
+RANKK_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+cublas_rankk_device.o: ${RANKK_DEPS}
+	${CUDA_COMPILE} ${RANKK_CUDAFLAGS} \
+	    -c ${RANKK_DEVICE} -o ${.TARGET}
+cublas_rankk_device.pico: ${RANKK_DEPS}
+	${CUDA_COMPILE} ${RANKK_CUDAFLAGS} -fPIC \
+	    -c ${RANKK_DEVICE} -o ${.TARGET}
+
+# General rank-one updates use the typed vector element arithmetic.
 OBJS+=		cublas_ger_device.o
 GER_DEVICE=	${.CURDIR}/device/cublas_ger.cu
 # The native PTX loader does not accept initialized lookup tables.
@@ -266,10 +283,10 @@ GER_DEPS=	${GER_DEVICE} ${.CURDIR}/cublas_ger.h \
 		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
 		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
 cublas_ger_device.o: ${GER_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GER_CUDAFLAGS} \
+	${CUDA_COMPILE} ${GER_CUDAFLAGS} \
 	    -c ${GER_DEVICE} -o ${.TARGET}
 cublas_ger_device.pico: ${GER_DEPS}
-	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GER_CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${GER_CUDAFLAGS} -fPIC \
 	    -c ${GER_DEVICE} -o ${.TARGET}
 .endif
 
@@ -300,6 +317,8 @@ cublas_lu_solve.o cublas_lu_solve.pico \
 cublas_gels.o cublas_gels.pico: cublas_api_args.h
 
 cublas_dgmm.o cublas_dgmm.pico: cublas_api_args.h
+
+cublas_rankk.o cublas_rankk.pico: cublas_api_args.h
 
 cublas_ger.o cublas_ger.pico: cublas_api_args.h
 

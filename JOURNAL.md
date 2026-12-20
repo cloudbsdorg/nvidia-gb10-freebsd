@@ -2352,3 +2352,9 @@ scratch in tmp/.
 - Add C/Z GEMM3M through the existing typed GEMM validator and host and device backends. Accumulate three real dot products using Gauss reconstruction and retain the existing scalar epilogue.
 - Compiling `tests/libcublas/gemm3m_test.cc` with `-DTEST_COMPLEX` or `-DTEST_COMPLEX_DOUBLE` against the preceding SDK headers fails with an undeclared identifier for each GEMM3M name.
 - The host and fake runs of `tests/native_cublas_gemm3m_test.sh` cover the difference from ordinary GEMM rounding, padded transpose and conjugate-transpose products, invalid arguments, both scalar pointer modes, and closed-stream refusal.
+
+## 2026-12-20 #2433 Add native real symmetric rank-k updates
+
+- Add `cublasSsyrk` and `cublasDsyrk` with shared host and CUDA arithmetic that updates only the selected triangle.
+- With the preceding SDK, compiling the fixture for either precision fails at the missing declaration. The native tests exercise padded storage, transpose, zero scales, argument validation, both scalar pointer modes and closed-stream refusal. GB10 arithmetic remains pending.
+- Quote the SDK and compiler paths in the shared CUDA build command. The guarded build probe checks that an SDK path containing a space reaches the compiler as a single argument.

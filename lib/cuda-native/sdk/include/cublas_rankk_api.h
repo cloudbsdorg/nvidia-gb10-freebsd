@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+#ifndef CUBLAS_RANKK_API_H_
+#define CUBLAS_RANKK_API_H_
+
+#include "cublas_v2.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define cublasSsyrk cublasSsyrk_v2
+#define cublasDsyrk cublasDsyrk_v2
+
+#define CUBLAS_DECLARE_RANKK(NAME, SCALE, TYPE)                            \
+cublasStatus_t NAME(cublasHandle_t handle, cublasFillMode_t uplo,            \
+    cublasOperation_t trans, int n, int k, const SCALE *alpha,              \
+    const TYPE *A, int lda, const SCALE *beta, TYPE *C, int ldc)
+
+CUBLAS_DECLARE_RANKK(cublasSsyrk_v2, float, float);
+CUBLAS_DECLARE_RANKK(cublasDsyrk_v2, double, double);
+#undef CUBLAS_DECLARE_RANKK
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CUBLAS_RANKK_API_H_ */
