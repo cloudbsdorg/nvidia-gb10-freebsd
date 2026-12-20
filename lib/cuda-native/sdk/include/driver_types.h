@@ -88,6 +88,56 @@ struct cudaPitchedPtr {
 	size_t ysize;
 };
 
+/* Storage encoding of the channels in a CUDA array element.
+ * Each format family starts at its published ABI value. Keep the
+ * documented order within each family. */
+enum cudaChannelFormatKind {
+	cudaChannelFormatKindSigned = 0,
+	cudaChannelFormatKindUnsigned,
+	cudaChannelFormatKindFloat,
+	cudaChannelFormatKindNone,
+	cudaChannelFormatKindNV12,
+
+	cudaChannelFormatKindUnsignedNormalized8X1 = 5,
+	cudaChannelFormatKindUnsignedNormalized8X2,
+	cudaChannelFormatKindUnsignedNormalized8X4,
+	cudaChannelFormatKindUnsignedNormalized16X1,
+	cudaChannelFormatKindUnsignedNormalized16X2,
+	cudaChannelFormatKindUnsignedNormalized16X4,
+
+	cudaChannelFormatKindSignedNormalized8X1 = 11,
+	cudaChannelFormatKindSignedNormalized8X2,
+	cudaChannelFormatKindSignedNormalized8X4,
+	cudaChannelFormatKindSignedNormalized16X1,
+	cudaChannelFormatKindSignedNormalized16X2,
+	cudaChannelFormatKindSignedNormalized16X4,
+
+	cudaChannelFormatKindUnsignedBlockCompressed1 = 17,
+	cudaChannelFormatKindUnsignedBlockCompressed1SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed2,
+	cudaChannelFormatKindUnsignedBlockCompressed2SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed3,
+	cudaChannelFormatKindUnsignedBlockCompressed3SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed4,
+	cudaChannelFormatKindSignedBlockCompressed4,
+	cudaChannelFormatKindUnsignedBlockCompressed5,
+	cudaChannelFormatKindSignedBlockCompressed5,
+	cudaChannelFormatKindUnsignedBlockCompressed6H,
+	cudaChannelFormatKindSignedBlockCompressed6H,
+	cudaChannelFormatKindUnsignedBlockCompressed7,
+	cudaChannelFormatKindUnsignedBlockCompressed7SRGB,
+
+	cudaChannelFormatKindUnsignedNormalized1010102 = 31,
+};
+
+struct cudaChannelFormatDesc {
+	int x;
+	int y;
+	int z;
+	int w;
+	enum cudaChannelFormatKind f;
+};
+
 /* The rounding of a conversion, as the 4-bit conversion functions of the CUDA
  * Math API take it (the 8-bit ones take a saturation mode). */
 enum cudaRoundMode {

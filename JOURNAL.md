@@ -2405,3 +2405,10 @@ Channel descriptors and texture or surface resource handles
 - `runtime_api-0168` `cudaGetTextureObjectResourceDesc`
 - `runtime_api-0169` `cudaCreateSurfaceObject`
 - `runtime_api-0170` `cudaDestroySurfaceObject`
+
+## 2026-12-20 — Runtime channel format descriptors (#2433)
+
+Expose the documented Runtime channel encodings and construct the C
+descriptor value from four channel widths and the format. The constructor
+uses no Driver context and preserves Runtime error state. Guarded host
+tests exercise integer, floating-point, packed and empty channels.

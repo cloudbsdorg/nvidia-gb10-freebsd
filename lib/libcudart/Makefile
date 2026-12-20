@@ -30,7 +30,7 @@ RUNTIME_SRCS=	cudart_device.c cudart_device_order.c cudart_choose.c cudart_error
 		cudart_memory.c cudart_register.c cudart_container.c \
 		cudart_launch_config.c cudart_kernel.c cudart_stream.c \
 		cudart_attribute.c cudart_memcpy2d.c cudart_peer.c cudart_host.c \
-		cudart_pointer.c cudart_capture.c cudart_symbol.c
+		cudart_pointer.c cudart_capture.c cudart_symbol.c cudart_channel.c
 SRCS=	${RUNTIME_SRCS} ${CONTAINER_SRCS} ${CUBIN_SRCS}
 INCSDIR=	${INCLUDEDIR}
 # The headers of the SDK: the runtime API and the driver API.

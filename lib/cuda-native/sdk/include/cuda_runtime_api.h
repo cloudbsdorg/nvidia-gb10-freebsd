@@ -103,6 +103,9 @@ extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 
 /* ---- memory ---- */
 
+extern struct cudaChannelFormatDesc cudaCreateChannelDesc(int x, int y,
+    int z, int w, enum cudaChannelFormatKind f);
+
 static __inline__ struct cudaExtent
 make_cudaExtent(size_t width, size_t height, size_t depth)
 {

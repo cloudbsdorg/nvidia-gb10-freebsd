@@ -38,6 +38,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaGetSymbolAddress "void **devPtr" "const void *symbol"
 .Ft cudaError_t
 .Fn cudaGetSymbolSize "size_t *size" "const void *symbol"
+.Ft struct cudaChannelFormatDesc
+.Fn cudaCreateChannelDesc "int x" "int y" "int z" "int w" "enum cudaChannelFormatKind f"
 .Ft cudaError_t
 .Fn cudaMemcpyToSymbol "const void *symbol" "const void *src" "size_t count" "size_t offset" "cudaMemcpyKind kind"
 .Ft cudaError_t
@@ -608,6 +610,12 @@ The driver has no queued copy, so no copy is ever pending on a stream.
 .Fn cudaDeviceSynchronize
 waits for the streams of the device, makes it current and reports a sticky
 error, if there is one.
+.Ss Channel descriptors
+.Fn cudaCreateChannelDesc
+constructs a host value from four channel widths in bits and the storage
+encoding.
+A zero width describes an absent channel.
+The constructor leaves CUDA error state unchanged.
 .Ss Device variables
 The registration of a fat binary also registers each
 .Li __device__

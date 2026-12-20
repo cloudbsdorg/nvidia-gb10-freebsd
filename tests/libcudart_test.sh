@@ -206,7 +206,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" \
     "$T/pci_device_test.c" "$T/choose_test.c" "$T/device_order_test.c" \
     "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" \
-    "$T/occupancy_variable_test.cc" "$T/symbol_test.cc" |
+    "$T/occupancy_variable_test.cc" "$T/symbol_test.cc" "$T/channel_desc_test.c" |
     grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
@@ -251,6 +251,19 @@ run_case "the error state of a thread is the error state of that thread" \
     env CUDA_NATIVE_BACKEND=fake "$API" thread-errors
 run_case "the registration contract of clang's CUDA mode" \
     env CUDA_NATIVE_BACKEND=fake "$API" registration
+
+# Channel descriptions are values and need no Driver.
+CHANNEL_DESC=$W/bin/channel_desc_test
+cc $CFLAGS -pthread -I"$SDKINC" "$T/channel_desc_test.c" -L"$O/libcudart" \
+    -lcudart -lthr -o "$CHANNEL_DESC" >"$W/build-channel-desc.log" 2>&1
+rc=$?
+expect_rc "channel_desc_test compiles against the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "channel descriptors preserve widths, encoding and error state without a driver" \
+	    env CUDA_NATIVE_DRIVER_LIBRARY=/nonexistent/libcuda.so.1 "$CHANNEL_DESC"
+else
+	sed -n '1,60p' "$W/build-channel-desc.log"
+fi
 
 # Changing thread capture mode does not need an initialized driver.
 CAPTURE_MODE=$W/bin/capture_mode_test
