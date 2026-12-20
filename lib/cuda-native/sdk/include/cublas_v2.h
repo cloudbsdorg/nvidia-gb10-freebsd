@@ -136,6 +136,8 @@ typedef struct __half __half;
 #define cublasZgemv cublasZgemv_v2
 #define cublasIsamax cublasIsamax_v2
 #define cublasIdamax cublasIdamax_v2
+#define cublasIcamax cublasIcamax_v2
+#define cublasIzamax cublasIzamax_v2
 #define cublasSasum cublasSasum_v2
 #define cublasDasum cublasDasum_v2
 #define cublasSaxpy cublasSaxpy_v2
@@ -267,6 +269,10 @@ cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,
 cublasStatus_t cublasIsamax_v2(cublasHandle_t handle, int n, const float *x,
     int incx, int *result);
 cublasStatus_t cublasIdamax_v2(cublasHandle_t handle, int n, const double *x,
+    int incx, int *result);
+cublasStatus_t cublasIcamax_v2(cublasHandle_t handle, int n, const cuComplex *x,
+    int incx, int *result);
+cublasStatus_t cublasIzamax_v2(cublasHandle_t handle, int n, const cuDoubleComplex *x,
     int incx, int *result);
 cublasStatus_t cublasSasum_v2(cublasHandle_t handle, int n, const float *x,
     int incx, float *result);

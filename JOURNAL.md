@@ -2291,3 +2291,8 @@ scratch in tmp/.
 
 - Add cublasDotcEx with the same six storage and execution tuples as DotEx. Use the existing extended reduction and conjugate the first vector before multiplication.
 - Guarded declaration red, signed-stride host arithmetic, widened accumulation, invalid layouts and types, both fake result pointer modes, and closed-stream refusal.
+
+## 2026-12-20 #2433 Add native complex AMAX
+
+- Add typed complex first-maximum index reductions using the sum of absolute component values in the input precision. Write an integer index in either result pointer mode.
+- Guarded declaration reds and host/fake checks cover ties, stride gaps, empty inputs, argument refusal, closed streams, and host-result allocation failure.

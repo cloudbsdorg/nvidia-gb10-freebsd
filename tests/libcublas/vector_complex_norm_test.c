@@ -140,25 +140,6 @@ verify_untouched(const struct results *out)
 
 #ifdef VECTOR_DOT_DEVICE
 static void
-check_launch_failure(cublasHandle_t handle, const complex_value *x,
-    real *device_out)
-{
-	cudaStream_t closed;
-	real host_out = sentinel;
-
-	assert(cudaStreamCreate(&closed) == cudaSuccess);
-	assert(cublasSetStream(handle, closed) == CUBLAS_STATUS_SUCCESS);
-	assert(cudaStreamDestroy(closed) == cudaSuccess);
-	assert(NORM(handle, COMPLEX_COUNT, x, STRIDE, &host_out) ==
-	    CUBLAS_STATUS_EXECUTION_FAILED);
-	assert(host_out == sentinel);
-	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE) ==
-	    CUBLAS_STATUS_SUCCESS);
-	assert(NORM(handle, COMPLEX_COUNT, x, STRIDE, device_out) ==
-	    CUBLAS_STATUS_EXECUTION_FAILED);
-}
-
-static void
 run_device(cublasHandle_t handle, const struct fixture *initial, bool fake,
     bool invalid_only)
 {
@@ -182,8 +163,10 @@ run_device(cublasHandle_t handle, const struct fixture *initial, bool fake,
 		run_cases(handle, device, readback.values);
 		if (fake) {
 			verify_empty(&readback);
-			check_launch_failure(handle, device->x[ORDINARY],
-			    device->out.values);
+			real host_out = sentinel;
+			CHECK_CLOSED_UNARY_REDUCTION(NORM, handle, COMPLEX_COUNT,
+			    device->x[ORDINARY], STRIDE, host_out, device->out.values);
+			assert(host_out == sentinel);
 		} else {
 			verify_values(&readback);
 		}

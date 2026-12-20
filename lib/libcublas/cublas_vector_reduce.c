@@ -104,6 +104,27 @@ CB_REDUCE_UNARY_EXPORT(cublasDnrm2_v2, double, double, CB_REDUCE_NORM,
 
 #undef CB_REDUCE_UNARY_EXPORT
 
+/* Typed complex unary operations share the extended storage metadata. */
+#define CB_COMPLEX_UNARY_EXPORT(NAME, COMPLEX, REAL, OP, INPUT, OUTPUT) \
+cublasStatus_t                                                         \
+NAME(cublasHandle_t handle, int n, const COMPLEX *x, int incx,          \
+    REAL *result)                                                     \
+{                                                                     \
+	struct cb_reduce_job job = reduce_job(OP, CB_REDUCE_FLOAT,     \
+	    n, x, incx, NULL, 0);                                      \
+	job.extended = true;                                          \
+	job.input = INPUT;                                            \
+	job.output = OUTPUT;                                          \
+	return (reduce(handle, job, result));                         \
+}
+
+CB_COMPLEX_UNARY_EXPORT(cublasIcamax_v2, cuComplex, int,
+    CB_REDUCE_AMAX, CUDA_C_32F, CUDA_R_32I)
+CB_COMPLEX_UNARY_EXPORT(cublasIzamax_v2, cuDoubleComplex, int,
+    CB_REDUCE_AMAX, CUDA_C_64F, CUDA_R_32I)
+
+#undef CB_COMPLEX_UNARY_EXPORT
+
 cublasStatus_t
 cublasSdot_v2(cublasHandle_t handle, int n, const float *x, int incx,
     const float *y, int incy, float *result)

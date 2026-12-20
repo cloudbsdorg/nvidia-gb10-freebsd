@@ -13,11 +13,23 @@ fake) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=fake ;;
 device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
 *) echo 'unknown reduction test backend' >&2; exit 2 ;;
 esac
-case "$suite" in
-all) groups='absolute dot-norm complex-dot complex-norm' ;;
-absolute|dot-norm|complex-dot|complex-norm) groups=$suite ;;
-*) echo 'unknown reduction test group' >&2; exit 2 ;;
-esac
+supported_groups='absolute dot-norm complex-dot complex-norm complex-amax'
+groups=
+if [ "$suite" = all ]; then
+    groups=$supported_groups
+else
+    for group in $supported_groups; do
+        if [ "$suite" = "$group" ]; then
+            groups=$group
+            break
+        fi
+    done
+fi
+if [ -z "$groups" ]; then
+    printf 'unknown reduction test group "%s". Valid groups: all %s\n' \
+        "$suite" "$supported_groups" >&2
+    exit 2
+fi
 work=$(mktemp -d "$TMPDIR/cublas-reductions.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -60,6 +72,10 @@ for group in $groups; do
         # Four arithmetic cases in both pointer modes and one empty device
         # result, for each of the two operations.
         launches=18
+    elif [ "$group" = complex-amax ]; then
+        source="$root/tests/libcublas/vector_absolute_test.c"
+        # Three nonempty cases in both modes and four empty device results.
+        launches=10
     elif [ "$group" = complex-norm ]; then
         source="$root/tests/libcublas/vector_complex_norm_test.c"
         # Four arithmetic cases in both modes and three empty device results.
@@ -97,7 +113,7 @@ for group in $groups; do
             LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
                 CUDA_NATIVE_STUB_TRACE="$trace" CUBLAS_NATIVE_BACKEND=device \
                 CUDA_NATIVE_BACKEND=fake "$bin" fake
-            if [ "$group" = complex-norm ]; then
+            if [ "$group" = complex-norm ] || [ "$group" = complex-amax ]; then
                 refused_expected=2
             else
                 refused_expected=any

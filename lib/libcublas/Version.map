@@ -63,6 +63,8 @@ libcublas.so.13 {
 		cublasGetMatrix;
 		cublasIsamax_v2;
 		cublasIdamax_v2;
+		cublasIcamax_v2;
+		cublasIzamax_v2;
 		cublasSasum_v2;
 		cublasDasum_v2;
 		cublasSaxpy_v2;

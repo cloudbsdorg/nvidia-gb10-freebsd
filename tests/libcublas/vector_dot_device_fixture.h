@@ -49,4 +49,23 @@ read_dot_results(cudaStream_t stream, void *out, const void *device,
 	assert(cudaStreamSynchronize(stream) == cudaSuccess);
 }
 
+static inline void
+close_dot_stream(cublasHandle_t handle)
+{
+	cudaStream_t closed;
+
+	assert(cudaStreamCreate(&closed) == cudaSuccess);
+	assert(cublasSetStream(handle, closed) == CUBLAS_STATUS_SUCCESS);
+	assert(cudaStreamDestroy(closed) == cudaSuccess);
+}
+
+/* Verify both output modes with the same closed native stream. */
+#define CHECK_CLOSED_UNARY_REDUCTION(OP, H, N, X, INC, HOST_OUT, DEVICE_OUT) do { \
+	close_dot_stream(H);                                                   \
+	assert(OP(H, N, X, INC, &(HOST_OUT)) == CUBLAS_STATUS_EXECUTION_FAILED); \
+	assert(cublasSetPointerMode(H, CUBLAS_POINTER_MODE_DEVICE) ==          \
+	    CUBLAS_STATUS_SUCCESS);                                            \
+	assert(OP(H, N, X, INC, DEVICE_OUT) == CUBLAS_STATUS_EXECUTION_FAILED); \
+} while (0)
+
 #endif

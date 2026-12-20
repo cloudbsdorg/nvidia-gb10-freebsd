@@ -37,33 +37,50 @@ union cb_reduce_result {
 	struct cb_vector_value pair;
 };
 
-/* Instantiate in each scalar precision so FP64 never narrows to float and
- * FP32 sums use FP32 accumulation. Strict comparison keeps the first tie.
- */
-#define CB_ABS_REDUCTIONS(SUFFIX, TYPE, ABS)                                     \
-	static inline CB_REDUCE_HD int                                           \
-	cb_reduce_amax_##SUFFIX(const TYPE *x, int n, size_t stride)               \
-	{                                                                        \
-		if (n == 0)                                                      \
-			return (0);                                               \
-		TYPE maximum = ABS(x[0]);                                        \
-		int best = 1;                                                    \
-		for (int i = 1; i < n; i++) {                                     \
-			const TYPE abs_value = ABS(x[(size_t)i * stride]);       \
-			if (abs_value > maximum) {                               \
-				maximum = abs_value;                            \
-				best = i + 1;                                   \
-			}                                                        \
-		}                                                                \
-		return (best);                                                   \
-	}                                                                        \
-	static inline CB_REDUCE_HD TYPE                                          \
-	cb_reduce_asum_##SUFFIX(const TYPE *x, int n, size_t stride)               \
-	{                                                                        \
-		TYPE sum = 0;                                                    \
-		for (int i = 0; i < n; i++)                                       \
-			sum += ABS(x[(size_t)i * stride]);                        \
-		return (sum);                                                    \
+static inline CB_REDUCE_HD bool
+cb_reduce_index_result(const struct cb_reduce_job *job)
+{
+	return (job->op == CB_REDUCE_AMAX);
+}
+
+/* Accumulate each complex magnitude and compare in its component precision. */
+#define CB_ABS_REDUCTIONS(SUFFIX, TYPE, ABS)                             \
+	static inline CB_REDUCE_HD TYPE                                 \
+	cb_reduce_magnitude_##SUFFIX(const struct cb_reduce_job *job,   \
+	    size_t at)                                                 \
+	{                                                               \
+		if (job->extended) {                                   \
+			const struct cb_vector_value value =           \
+			    cb_vector_value_at(job->x, job->input, at); \
+			return (ABS((TYPE)value.re) + ABS((TYPE)value.im)); \
+		}                                                      \
+		return (ABS(((const TYPE *)job->x)[at]));              \
+	}                                                               \
+	static inline CB_REDUCE_HD int                                  \
+	cb_reduce_amax_##SUFFIX(const struct cb_reduce_job *job)        \
+	{                                                               \
+		if (job->n == 0)                                       \
+			return (0);                                     \
+		const size_t stride = (size_t)job->incx;                \
+		TYPE maximum = cb_reduce_magnitude_##SUFFIX(job, 0);   \
+		int best = 1;                                          \
+		for (int i = 1; i < job->n; i++) {                      \
+			const TYPE magnitude = cb_reduce_magnitude_##SUFFIX(job, \
+			    (size_t)i * stride);                       \
+			if (magnitude > maximum) {                     \
+				maximum = magnitude;                   \
+				best = i + 1;                          \
+			}                                              \
+		}                                                      \
+		return (best);                                         \
+	}                                                               \
+	static inline CB_REDUCE_HD TYPE                                 \
+	cb_reduce_asum_##SUFFIX(const TYPE *x, int n, size_t stride)     \
+	{                                                               \
+		TYPE sum = 0;                                          \
+		for (int i = 0; i < n; i++)                             \
+			sum += ABS(x[(size_t)i * stride]);              \
+		return (sum);                                          \
 	}
 
 CB_ABS_REDUCTIONS(f32, float, __builtin_fabsf)
@@ -211,14 +228,13 @@ cb_reduce_cell_ex(const struct cb_reduce_job *job, void *result)
 static inline CB_REDUCE_HD void
 cb_reduce_cell(const struct cb_reduce_job *job, void *result)
 {
-	const size_t stride = (size_t)job->incx;
+	if (cb_reduce_index_result(job)) {
+		const bool wide = job->extended ? cb_vector_wide(job->input) :
+		    job->type == CB_REDUCE_DOUBLE;
 
-	if (job->extended) {
+		*(int *)result = wide ? cb_reduce_amax_f64(job) : cb_reduce_amax_f32(job);
+	} else if (job->extended) {
 		cb_reduce_cell_ex(job, result);
-	} else if (job->op == CB_REDUCE_AMAX) {
-		*(int *)result = job->type == CB_REDUCE_DOUBLE ?
-		    cb_reduce_amax_f64((const double *)job->x, job->n, stride) :
-		    cb_reduce_amax_f32((const float *)job->x, job->n, stride);
 	} else if (job->type == CB_REDUCE_DOUBLE) {
 		*(double *)result = cb_reduce_scalar_f64(job);
 	} else {
