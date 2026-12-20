@@ -2285,3 +2285,10 @@ Rows 0047, 0048 and 0057 failed on missing declarations. Cache hints
 belong to the context and reset on primary recreation. The providers
 support only automatic scheduling. All 47 configuration, 88 stack and
 49 state checks passed.
+
+## Dynamic shared memory at target occupancy (#2433)
+
+Row 0279 failed on the absent declaration. After accounting for the
+per-block reserve and static storage, one byte past the reported limit
+reduced occupancy in the fake test. All 27 checks passed. Device
+confirmation remains pending.

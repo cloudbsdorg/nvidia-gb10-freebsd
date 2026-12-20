@@ -134,6 +134,36 @@ occupancy_enter(CUfunction function, cuda_function_info *info,
 }
 
 CUresult
+cuOccupancyAvailableDynamicSMemPerBlock(size_t *dynamicSmemSize,
+    CUfunction func, int numBlocks, int blockSize)
+{
+	cuda_function_info info;
+	cuda_sm_limits limits;
+	unsigned budget;
+	CUresult result;
+
+	if (dynamicSmemSize == NULL || numBlocks <= 0 || blockSize <= 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = occupancy_enter(func, &info, &limits);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	/* A zero-byte request first checks every other residency constraint,
+	 * including the static allocation and the per-block reserve. */
+	if ((unsigned)blockSize > cuda_function_max_threads(info.context, &info,
+	    &limits) || cuda_occupancy_blocks(&limits, &info, (unsigned)blockSize,
+	    0) < (unsigned)numBlocks) {
+		*dynamicSmemSize = 0;
+		return (CUDA_SUCCESS);
+	}
+	budget = limits.shared / (unsigned)numBlocks - limits.shared_reserved;
+	budget -= budget % limits.shared_unit;
+	if (budget > limits.block_shared)
+		budget = limits.block_shared;
+	*dynamicSmemSize = budget - info.static_shared;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
 cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(int *numBlocks,
     CUfunction func, int blockSize, size_t dynamicSMemSize, unsigned int flags)
 {

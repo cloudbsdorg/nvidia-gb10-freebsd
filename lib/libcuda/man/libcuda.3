@@ -217,6 +217,12 @@ libcuda
 .Ft CUresult
 .Fn cuLaunchKernelEx "const CUlaunchConfig *config" "CUfunction f" "void **kernelParams" "void **extra"
 .Ft CUresult
+.Fo cuOccupancyAvailableDynamicSMemPerBlock
+.Fa "size_t *dynamicSmemSize"
+.Fa "CUfunction func"
+.Fa "int numBlocks"
+.Fa "int blockSize"
+.Fc
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessor "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize"
 .Ft CUresult
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags "int *numBlocks" "CUfunction func" "int blockSize" "size_t dynamicSMemSize" "unsigned int flags"
@@ -1295,6 +1301,11 @@ The cluster attributes return
 sets the dynamic shared memory (within the opt-in limit of the device, less
 the static shared memory) and the carveout (-1 or 0 to 100); the launch
 checks the opt-in limit of the device as before.
+.Pp
+.Fn cuOccupancyAvailableDynamicSMemPerBlock
+reports the remaining dynamic shared memory per block after accounting
+for the per-block reserve, allocation granularity and static storage.
+It reports zero if the requested blocks cannot be resident together.
 .Pp
 .Fn cuOccupancyMaxActiveBlocksPerMultiprocessor
 and its

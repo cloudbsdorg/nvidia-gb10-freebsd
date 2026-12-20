@@ -117,6 +117,7 @@ CUDA_1.0 {
 		cuFuncGetAttribute;
 		cuFuncSetAttribute;
 		cuLaunchKernelEx;
+		cuOccupancyAvailableDynamicSMemPerBlock;
 		cuOccupancyMaxActiveBlocksPerMultiprocessor;
 		cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
 		cuOccupancyMaxPotentialBlockSize;
