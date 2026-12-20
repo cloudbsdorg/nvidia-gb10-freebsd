@@ -14,37 +14,10 @@
 #define READ_ATTRIBUTE(dst, object, slot) \
 	memcpy(&(dst), (object)->attr[(slot)], sizeof(dst))
 
-/* Identifiers for the workspace-free native algorithms. */
-#define CBLT_ALGO_FP8 UINT64_C(0x43424c5446503801)
-#define CBLT_ALGO_FP4 UINT64_C(0x43424c5446503401)
-
-enum narrow_algo_word { CBLT_ALGO_KERNEL, CBLT_ALGO_OUTPUT, CBLT_ALGO_BINDING };
-
-/*
- * Earlier heuristic tokens carried only the kernel tag. New tokens bind the
- * output type as well so Check can detect a change to the initialized tuple.
- */
-static const cublasLtMatmulAlgo_t legacy_narrow_algos[CBLT_INPUT_COUNT] = {
-	[CBLT_INPUT_FP8] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP8 } },
-	[CBLT_INPUT_FP4] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP4 } }
-};
-
-enum { CBLT_ALGO_BOUND = 1 };
-
 /* No scratch space is needed. The host fallback has no GPU occupancy. */
 enum { CBLT_NARROW_WORKSPACE_BYTES = 0, CBLT_HOST_WAVES = 0 };
 
 enum matrix_operand { MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D, MATRIX_COUNT };
-
-static cublasLtMatmulAlgo_t
-narrow_algo_make(enum cblt_narrow_input input, int32_t output)
-{
-	cublasLtMatmulAlgo_t algo = legacy_narrow_algos[input];
-
-	algo.data[CBLT_ALGO_OUTPUT] = (uint64_t)output;
-	algo.data[CBLT_ALGO_BINDING] = CBLT_ALGO_BOUND;
-	return (algo);
-}
 
 static enum cblt_narrow_input
 narrow_input_type(int32_t type)
@@ -101,13 +74,9 @@ narrow_desc_supported(cublasLtMatmulDesc_t desc)
 static bool
 narrow_types_supported(int32_t a, int32_t b, int32_t c, int32_t d)
 {
-	if (a != b || c != d)
-		return (false);
-	if (a == CUDA_R_8F_E4M3)
-		return (d == CUDA_R_32F || d == CUDA_R_16BF);
-	if (a == CUDA_R_4F_E2M1)
-		return (d == CUDA_R_32F || d == CUDA_R_16BF || d == CUDA_R_16F);
-	return (false);
+	return (a == b && c == d &&
+	    (a == CUDA_R_8F_E4M3 || a == CUDA_R_4F_E2M1) &&
+	    cblt_narrow_output_supported(narrow_input_type(a), d));
 }
 
 static bool
@@ -126,10 +95,10 @@ static bool
 narrow_algo_matches(const cublasLtMatmulAlgo_t *algo,
     enum cblt_narrow_input input, int32_t output_type)
 {
-	const cublasLtMatmulAlgo_t bound = narrow_algo_make(input, output_type);
+	struct cblt_narrow_algo_info info;
 
-	return (memcmp(algo, &bound, sizeof(bound)) == 0 ||
-	    memcmp(algo, &legacy_narrow_algos[input], sizeof(bound)) == 0);
+	return (cblt_narrow_algo_read(algo, &info) && info.input == input &&
+	    (!info.bound || info.output == output_type));
 }
 
 static bool
@@ -317,7 +286,7 @@ cb_impl_cublasLtMatmulAlgoInit(
 	    !narrow_types_supported(a->Atype, a->Btype, a->Ctype, a->Dtype) ||
 	    a->algoId != (int)narrow_input_type(a->Atype))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
-	*a->algo = narrow_algo_make(narrow_input_type(a->Atype), a->Dtype);
+	*a->algo = cblt_narrow_algo_make(narrow_input_type(a->Atype), a->Dtype);
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
@@ -397,7 +366,7 @@ cb_impl_cublasLtMatmulAlgoGetHeuristic(
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
 	a->heuristicResultsArray[0] = (cublasLtMatmulHeuristicResult_t){
-	    .algo = narrow_algo_make(job.input, a->Ddesc->info.type),
+	    .algo = cblt_narrow_algo_make(job.input, a->Ddesc->info.type),
 	    .state = CUBLAS_STATUS_SUCCESS
 	};
 	*a->returnAlgoCount = 1;

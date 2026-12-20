@@ -26,6 +26,9 @@ libcublasLt.so.13 {
 		cublasLtMatmulPreferenceGetAttribute;
 		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
+		cublasLtMatmulAlgoCapGetAttribute;
+		cublasLtMatmulAlgoConfigSetAttribute;
+		cublasLtMatmulAlgoConfigGetAttribute;
 		cublasLtMatmulAlgoGetIds;
 		cublasLtMatmulAlgoInit;
 		cublasLtMatmulAlgoCheck;

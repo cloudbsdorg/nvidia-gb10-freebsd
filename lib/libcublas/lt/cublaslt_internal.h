@@ -21,6 +21,8 @@ struct cublasLtContext {
 
 int cblt_handle_valid(cublasLtHandle_t h);
 bool cblt_object_live(const void *object, uint32_t magic);
+cublasStatus_t cblt_attr_load(const void *value, size_t width, void *buf,
+    size_t size, size_t *written);
 
 /* The marks of the live descriptors, layouts and preferences. */
 #define CBLT_DESC_MAGIC 0x43424c44u

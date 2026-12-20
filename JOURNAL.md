@@ -2176,3 +2176,8 @@ scratch in tmp/.
 
 - Read matrix layout and matmul preference attributes. Enumerate, initialize and validate explicit native FP8 and FP4 algorithms, preserving existing heuristic algorithm compatibility. Report device wave estimates using native occupancy and SM counts.
 - Guarded missing-declaration reds, host attribute and algorithm validation, and fake explicit algorithm launches, descriptor mismatches and occupancy checks.
+
+## 2026-12-20 #2433 Query and configure native cuBLASLt algorithms
+
+- Report native FP8 and FP4 algorithm capabilities at their documented widths. Read and set the supported algorithm configuration fields and preserve tokens on rejected changes.
+- Guarded missing-declaration reds, capability and configuration round trips, rejection and token preservation, configured host matmul and fake narrow-input regression launches.

@@ -5,6 +5,7 @@
 #ifndef CUBLASLT_NARROW_H_
 #define CUBLASLT_NARROW_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include <cublasLt.h>
@@ -13,6 +14,13 @@
 
 /* The input formats also identify the native algorithms. */
 enum cblt_narrow_input { CBLT_INPUT_FP8, CBLT_INPUT_FP4, CBLT_INPUT_COUNT };
+
+struct cblt_narrow_algo_info {
+	enum cblt_narrow_input input;
+	int32_t output;
+	uint32_t split_k;
+	bool bound;
+};
 
 /* CUDA's FP4 layout stores two E2M1 elements per byte and requires 16-byte
  * aligned bases, leading dimension strides, and scale tensors.
@@ -56,6 +64,11 @@ struct cblt_narrow_job {
 #ifdef __cplusplus
 extern "C" {
 #endif
+bool cblt_narrow_output_supported(enum cblt_narrow_input input, int32_t output);
+cublasLtMatmulAlgo_t cblt_narrow_algo_make(enum cblt_narrow_input input,
+    int32_t output);
+bool cblt_narrow_algo_read(const cublasLtMatmulAlgo_t *algo,
+    struct cblt_narrow_algo_info *info);
 cublasStatus_t cblt_narrow_device(const struct cblt_narrow_job *, cudaStream_t);
 cublasStatus_t cblt_narrow_device_waves(const struct cblt_narrow_job *, float *);
 #ifdef __cplusplus

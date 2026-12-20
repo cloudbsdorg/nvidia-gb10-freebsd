@@ -87,8 +87,8 @@ static const struct layout_attribute layout_fields[CBLT_LAYOUT_SLOTS] = {
 };
 
 /* A zero-size request returns only the attribute's width. */
-static cublasStatus_t
-attr_load(const void *value, size_t width, void *buf, size_t size,
+cublasStatus_t
+cblt_attr_load(const void *value, size_t width, void *buf, size_t size,
     size_t *written)
 {
 	if (width == 0 || (size == 0 && written == NULL) ||
@@ -110,7 +110,7 @@ object_attr_load(const void *object, const struct object_attribute_table *table,
 	if (!cblt_object_live(object, table->magic) ||
 	    index < 0 || index >= table->count)
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	return (attr_load(bytes + table->offset + index * CBLT_ATTR_BYTES,
+	return (cblt_attr_load(bytes + table->offset + index * CBLT_ATTR_BYTES,
 	    table->sizes[index], buf, size, written));
 }
 
@@ -260,7 +260,7 @@ cublasLtMatrixLayoutGetAttribute(cublasLtMatrixLayout_t matLayout,
 	    index < 0 || index >= CBLT_LAYOUT_SLOTS)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	field = &layout_fields[index];
-	return (attr_load((const unsigned char *)&matLayout->info +
+	return (cblt_attr_load((const unsigned char *)&matLayout->info +
 	    field->offset, field->size, buf, sizeInBytes, sizeWritten));
 }
 

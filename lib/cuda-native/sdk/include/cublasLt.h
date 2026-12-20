@@ -86,6 +86,82 @@ typedef enum cublasLtEpilogue_t {
 	CUBLASLT_EPILOGUE_DEFAULT = 1
 } cublasLtEpilogue_t;
 
+/* The public capability IDs are consecutive on either side of reserved ID 20. */
+typedef enum cublasLtMatmulAlgoCapAttributes_t {
+	CUBLASLT_ALGO_CAP_SPLITK_SUPPORT = 0,
+	CUBLASLT_ALGO_CAP_REDUCTION_SCHEME_MASK,
+	CUBLASLT_ALGO_CAP_CTA_SWIZZLING_SUPPORT,
+	CUBLASLT_ALGO_CAP_STRIDED_BATCH_SUPPORT,
+	CUBLASLT_ALGO_CAP_OUT_OF_PLACE_RESULT_SUPPORT,
+	CUBLASLT_ALGO_CAP_UPLO_SUPPORT,
+	CUBLASLT_ALGO_CAP_TILE_IDS,
+	CUBLASLT_ALGO_CAP_CUSTOM_OPTION_MAX,
+	CUBLASLT_ALGO_CAP_MATHMODE_IMPL,
+	CUBLASLT_ALGO_CAP_GAUSSIAN_IMPL,
+	CUBLASLT_ALGO_CAP_CUSTOM_MEMORY_ORDER,
+	CUBLASLT_ALGO_CAP_POINTER_MODE_MASK,
+	CUBLASLT_ALGO_CAP_EPILOGUE_MASK,
+	CUBLASLT_ALGO_CAP_STAGES_IDS,
+	CUBLASLT_ALGO_CAP_LD_NEGATIVE,
+	CUBLASLT_ALGO_CAP_NUMERICAL_IMPL_FLAGS,
+	CUBLASLT_ALGO_CAP_MIN_ALIGNMENT_A_BYTES,
+	CUBLASLT_ALGO_CAP_MIN_ALIGNMENT_B_BYTES,
+	CUBLASLT_ALGO_CAP_MIN_ALIGNMENT_C_BYTES,
+	CUBLASLT_ALGO_CAP_MIN_ALIGNMENT_D_BYTES,
+	CUBLASLT_ALGO_CAP_POINTER_ARRAY_BATCH_SUPPORT = 21,
+	CUBLASLT_ALGO_CAP_FLOATING_POINT_EMULATION_SUPPORT,
+	CUBLASLT_ALGO_CAP_POINTER_ARRAY_GROUPED_SUPPORT
+} cublasLtMatmulAlgoCapAttributes_t;
+
+typedef enum cublasLtMatmulAlgoConfigAttributes_t {
+	CUBLASLT_ALGO_CONFIG_ID = 0,
+	CUBLASLT_ALGO_CONFIG_TILE_ID = 1,
+	CUBLASLT_ALGO_CONFIG_SPLITK_NUM = 2,
+	CUBLASLT_ALGO_CONFIG_REDUCTION_SCHEME = 3,
+	CUBLASLT_ALGO_CONFIG_CTA_SWIZZLING = 4,
+	CUBLASLT_ALGO_CONFIG_CUSTOM_OPTION = 5,
+	CUBLASLT_ALGO_CONFIG_STAGES_ID = 6,
+	CUBLASLT_ALGO_CONFIG_INNER_SHAPE_ID = 7,
+	CUBLASLT_ALGO_CONFIG_CLUSTER_SHAPE_ID = 8
+} cublasLtMatmulAlgoConfigAttributes_t;
+
+typedef enum cublasLtMatmulTile_t {
+	CUBLASLT_MATMUL_TILE_UNDEFINED = 0
+} cublasLtMatmulTile_t;
+
+typedef enum cublasLtMatmulStages_t {
+	CUBLASLT_MATMUL_STAGES_UNDEFINED = 0
+} cublasLtMatmulStages_t;
+
+typedef enum cublasLtMatmulInnerShape_t {
+	CUBLASLT_MATMUL_INNER_SHAPE_UNDEFINED = 0
+} cublasLtMatmulInnerShape_t;
+
+typedef enum cublasLtClusterShape_t {
+	CUBLASLT_CLUSTER_SHAPE_AUTO = 0
+} cublasLtClusterShape_t;
+
+typedef enum cublasLtPointerModeMask_t {
+	CUBLASLT_POINTER_MODE_MASK_HOST = 1,
+	CUBLASLT_POINTER_MODE_MASK_DEVICE = 2,
+	CUBLASLT_POINTER_MODE_MASK_DEVICE_VECTOR = 4,
+	CUBLASLT_POINTER_MODE_MASK_ALPHA_DEVICE_VECTOR_BETA_ZERO = 8,
+	CUBLASLT_POINTER_MODE_MASK_ALPHA_DEVICE_VECTOR_BETA_HOST = 16
+} cublasLtPointerModeMask_t;
+
+typedef enum cublasLtReductionScheme_t {
+	CUBLASLT_REDUCTION_SCHEME_NONE = 0,
+	CUBLASLT_REDUCTION_SCHEME_INPLACE = 1,
+	CUBLASLT_REDUCTION_SCHEME_COMPUTE_TYPE = 2,
+	CUBLASLT_REDUCTION_SCHEME_OUTPUT_TYPE = 4,
+	CUBLASLT_REDUCTION_SCHEME_MASK = 7
+} cublasLtReductionScheme_t;
+
+/* Public bit positions for the numerical implementation capabilities. */
+#define CUBLASLT_NUMERICAL_IMPL_FLAGS_FMA UINT64_C(0x000001)
+#define CUBLASLT_NUMERICAL_IMPL_FLAGS_ACCUMULATOR_32F UINT64_C(0x000200)
+#define CUBLASLT_NUMERICAL_IMPL_FLAGS_INPUT_32F UINT64_C(0x080000)
+
 typedef enum cublasLtMatmulSearch_t {
 	CUBLASLT_SEARCH_BEST_FIT = 0
 } cublasLtMatmulSearch_t;
@@ -133,6 +209,15 @@ cublasStatus_t cublasLtMatmulPreferenceSetAttribute(
 cublasStatus_t cublasLtMatmulPreferenceDestroy(
     cublasLtMatmulPreference_t pref);
 
+cublasStatus_t cublasLtMatmulAlgoCapGetAttribute(
+    const cublasLtMatmulAlgo_t *algo, cublasLtMatmulAlgoCapAttributes_t attr,
+    void *buf, size_t sizeInBytes, size_t *sizeWritten);
+cublasStatus_t cublasLtMatmulAlgoConfigSetAttribute(
+    cublasLtMatmulAlgo_t *algo, cublasLtMatmulAlgoConfigAttributes_t attr,
+    const void *buf, size_t sizeInBytes);
+cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(
+    const cublasLtMatmulAlgo_t *algo, cublasLtMatmulAlgoConfigAttributes_t attr,
+    void *buf, size_t sizeInBytes, size_t *sizeWritten);
 cublasStatus_t cublasLtMatmulAlgoGetIds(cublasLtHandle_t lightHandle,
     cublasComputeType_t computeType, cudaDataType_t scaleType,
     cudaDataType_t Atype, cudaDataType_t Btype, cudaDataType_t Ctype,

@@ -25,6 +25,12 @@ LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=device "$work/lt_algo" unavailable
 printf 'ok   cuBLASLt algorithm discovery, initialization and compatibility\n'
 
 cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
+    "$root/tests/libcublas/lt_algo_attributes_test.c" "$work/libcublasLt.so.13" \
+    -o "$work/lt_algo_attributes"
+LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=host "$work/lt_algo_attributes"
+printf 'ok   cuBLASLt algorithm capabilities and configuration\n'
+
+cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
     "$root/tests/libcublas/lt_fp8_test.c" "$work/libcublasLt.so.13" \
     -o "$work/lt_fp8"
 LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=host "$work/lt_fp8"

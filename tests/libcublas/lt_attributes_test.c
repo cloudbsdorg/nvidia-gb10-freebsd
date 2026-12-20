@@ -10,6 +10,8 @@
 
 #include <cublasLt.h>
 
+#include "lt_attribute_fixture.h"
+
 #define CHECK(condition) do {						\
 	if (!(condition)) {						\
 		fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__,	\
@@ -153,51 +155,24 @@ check_pref(void)
 	CHECK(cublasLtMatmulPreferenceDestroy(pref) == CUBLAS_STATUS_SUCCESS);
 }
 
-typedef cublasStatus_t (*attribute_reader)(void *, int, void *, size_t,
-    size_t *);
-
 static cublasStatus_t
-read_layout(void *layout, int attr, void *buf, size_t bytes, size_t *written)
+read_layout(const void *layout, int attr, void *buf, size_t bytes, size_t *written)
 {
-	return (cublasLtMatrixLayoutGetAttribute(layout, attr, buf, bytes,
+	return (cublasLtMatrixLayoutGetAttribute((cublasLtMatrixLayout_t)layout,
+	    attr, buf, bytes,
 	    written));
 }
 
 static cublasStatus_t
-read_preference(void *pref, int attr, void *buf, size_t bytes, size_t *written)
+read_preference(const void *pref, int attr, void *buf, size_t bytes, size_t *written)
 {
-	return (cublasLtMatmulPreferenceGetAttribute(pref, attr, buf, bytes,
+	return (cublasLtMatmulPreferenceGetAttribute(
+	    (cublasLtMatmulPreference_t)pref, attr, buf, bytes,
 	    written));
 }
 
 static void
-check_read(attribute_reader read, void *object, int attr, const void *expected,
-    size_t width)
-{
-	unsigned char value[sizeof(uint64_t)];
-	unsigned char untouched[sizeof(value)];
-	size_t written;
-
-	memset(untouched, UCHAR_MAX, sizeof(untouched));
-	memcpy(value, untouched, sizeof(value));
-	CHECK(read(object, attr, NULL, 0, &written) == CUBLAS_STATUS_SUCCESS);
-	CHECK(written == width);
-	CHECK(read(object, attr, value, 0, &written) == CUBLAS_STATUS_SUCCESS);
-	CHECK(written == width);
-	CHECK(memcmp(value, untouched, sizeof(value)) == 0);
-	CHECK(read(object, attr, value, width, &written) ==
-	    CUBLAS_STATUS_SUCCESS);
-	CHECK(written == width);
-	CHECK(memcmp(value, expected, width) == 0);
-	CHECK(memcmp(value + width, untouched + width, sizeof(value) - width) == 0);
-	memcpy(value, untouched, sizeof(value));
-	CHECK(read(object, attr, value, width, NULL) == CUBLAS_STATUS_SUCCESS);
-	CHECK(memcmp(value, expected, width) == 0);
-	CHECK(memcmp(value + width, untouched + width, sizeof(value) - width) == 0);
-}
-
-static void
-check_bad_reads(attribute_reader read, void *object, void *other, int attr,
+check_bad_reads(lt_attribute_reader read, void *object, void *other, int attr,
     size_t width)
 {
 	enum { NEGATIVE_ATTRIBUTE = -1 };
@@ -266,11 +241,11 @@ check_layout_reads(cublasLtMatrixLayout_t layout)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
 		const struct layout_case *entry = &cases[i];
 
-		check_read(read_layout, layout, entry->attr, entry->initial,
+		check_lt_attribute_value(read_layout, layout, entry->attr, entry->initial,
 		    entry->width);
 		CHECK(cublasLtMatrixLayoutSetAttribute(layout, entry->attr,
 		    entry->updated, entry->width) == CUBLAS_STATUS_SUCCESS);
-		check_read(read_layout, layout, entry->attr, entry->updated,
+		check_lt_attribute_value(read_layout, layout, entry->attr, entry->updated,
 		    entry->width);
 	}
 }
@@ -286,14 +261,14 @@ check_object_getters(void)
 	    LEADING_DIMENSION) == CUBLAS_STATUS_SUCCESS);
 	CHECK(cublasLtMatmulPreferenceCreate(&pref) == CUBLAS_STATUS_SUCCESS);
 	check_layout_reads(layout);
-	check_read(read_preference, pref, CUBLASLT_MATMUL_PREF_SEARCH_MODE,
+	check_lt_attribute_value(read_preference, pref, CUBLASLT_MATMUL_PREF_SEARCH_MODE,
 	    &mode, sizeof(mode));
-	check_read(read_preference, pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
+	check_lt_attribute_value(read_preference, pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
 	    &default_workspace, sizeof(default_workspace));
 	CHECK(cublasLtMatmulPreferenceSetAttribute(pref,
 	    CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &workspace,
 	    sizeof(workspace)) == CUBLAS_STATUS_SUCCESS);
-	check_read(read_preference, pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
+	check_lt_attribute_value(read_preference, pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
 	    &workspace, sizeof(workspace));
 	check_bad_reads(read_layout, layout, pref, CUBLASLT_MATRIX_LAYOUT_ROWS,
 	    sizeof(uint64_t));
