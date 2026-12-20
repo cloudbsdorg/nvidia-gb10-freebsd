@@ -132,6 +132,10 @@ CB_COMPLEX_UNARY_EXPORT(cublasIcamin_v2, cuComplex, int,
     CB_REDUCE_AMIN, CUDA_C_32F, CUDA_R_32I)
 CB_COMPLEX_UNARY_EXPORT(cublasIzamin_v2, cuDoubleComplex, int,
     CB_REDUCE_AMIN, CUDA_C_64F, CUDA_R_32I)
+CB_COMPLEX_UNARY_EXPORT(cublasScasum_v2, cuComplex, float,
+    CB_REDUCE_ASUM, CUDA_C_32F, CUDA_R_32F)
+CB_COMPLEX_UNARY_EXPORT(cublasDzasum_v2, cuDoubleComplex, double,
+    CB_REDUCE_ASUM, CUDA_C_64F, CUDA_R_64F)
 
 #undef CB_COMPLEX_UNARY_EXPORT
 

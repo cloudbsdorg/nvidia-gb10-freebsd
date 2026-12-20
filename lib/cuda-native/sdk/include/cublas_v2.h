@@ -144,6 +144,8 @@ typedef struct __half __half;
 #define cublasIzamin cublasIzamin_v2
 #define cublasSasum cublasSasum_v2
 #define cublasDasum cublasDasum_v2
+#define cublasScasum cublasScasum_v2
+#define cublasDzasum cublasDzasum_v2
 #define cublasSaxpy cublasSaxpy_v2
 #define cublasDaxpy cublasDaxpy_v2
 #define cublasCaxpy cublasCaxpy_v2
@@ -286,10 +288,16 @@ cublasStatus_t cublasIcamin_v2(cublasHandle_t handle, int n, const cuComplex *x,
     int incx, int *result);
 cublasStatus_t cublasIzamin_v2(cublasHandle_t handle, int n, const cuDoubleComplex *x,
     int incx, int *result);
-cublasStatus_t cublasSasum_v2(cublasHandle_t handle, int n, const float *x,
-    int incx, float *result);
-cublasStatus_t cublasDasum_v2(cublasHandle_t handle, int n, const double *x,
-    int incx, double *result);
+
+#define CUBLAS_DECLARE_ASUM(FUNCTION, INPUT, OUTPUT)                    \
+cublasStatus_t FUNCTION(cublasHandle_t handle, int n, const INPUT *x,   \
+    int incx, OUTPUT *result);
+
+CUBLAS_DECLARE_ASUM(cublasSasum_v2, float, float)
+CUBLAS_DECLARE_ASUM(cublasDasum_v2, double, double)
+CUBLAS_DECLARE_ASUM(cublasScasum_v2, cuComplex, float)
+CUBLAS_DECLARE_ASUM(cublasDzasum_v2, cuDoubleComplex, double)
+#undef CUBLAS_DECLARE_ASUM
 
 cublasStatus_t cublasSaxpy_v2(cublasHandle_t handle, int n,
     const float *alpha, const float *x, int incx, float *y, int incy);

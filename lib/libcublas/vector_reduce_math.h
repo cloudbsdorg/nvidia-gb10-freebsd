@@ -78,11 +78,12 @@ cb_reduce_index_result(const struct cb_reduce_job *job)
 		return (best);                                         \
 	}                                                               \
 	static inline CB_REDUCE_HD TYPE                                 \
-	cb_reduce_asum_##SUFFIX(const TYPE *x, int n, size_t stride)     \
+	cb_reduce_asum_##SUFFIX(const struct cb_reduce_job *job)        \
 	{                                                               \
+		const size_t stride = (size_t)job->incx;                \
 		TYPE sum = 0;                                          \
-		for (int i = 0; i < n; i++)                             \
-			sum += ABS(x[(size_t)i * stride]);              \
+		for (int i = 0; i < job->n; i++)                        \
+			sum += cb_reduce_magnitude_##SUFFIX(job, (size_t)i * stride); \
 		return (sum);                                          \
 	}
 
@@ -163,7 +164,7 @@ CB_NORM_COMPONENT(f64, double, __builtin_fabs)
 			return (cb_reduce_dot_##SUFFIX(job));                  \
 		if (job->op == CB_REDUCE_NORM)                                \
 			return (cb_reduce_norm_##SUFFIX(x, job->n, stride));   \
-		return (cb_reduce_asum_##SUFFIX(x, job->n, stride));            \
+		return (cb_reduce_asum_##SUFFIX(job));            \
 	}
 
 CB_DOT_NORM(f32, float, CB_SQRT_F32)
@@ -221,6 +222,9 @@ cb_reduce_cell_ex(const struct cb_reduce_job *job, void *result)
 
 	if (job->op == CB_REDUCE_DOT)
 		value = cb_reduce_dot_ex(job);
+	else if (job->op == CB_REDUCE_ASUM)
+		value.re = cb_vector_wide(job->input) ?
+		    cb_reduce_asum_f64(job) : cb_reduce_asum_f32(job);
 	else if (cb_vector_wide(job->input))
 		value.re = cb_reduce_norm_ex_f64(job);
 	else

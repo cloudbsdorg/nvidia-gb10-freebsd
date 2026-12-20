@@ -16,8 +16,9 @@
 #endif
 
 #if (defined(VECTOR_ABS_REAL_MIN) + defined(VECTOR_ABS_COMPLEX_MIN) + \
-    defined(VECTOR_ABS_COMPLEX_MAX)) != 1
-#error "Select exactly one absolute reduction test mode"
+    defined(VECTOR_ABS_COMPLEX_MAX) + defined(VECTOR_ABS_COMPLEX_SUM)) != 1
+#error Define exactly one of VECTOR_ABS_REAL_MIN, VECTOR_ABS_COMPLEX_MIN, \
+    VECTOR_ABS_COMPLEX_MAX, or VECTOR_ABS_COMPLEX_SUM
 #endif
 
 #ifdef VECTOR_TEST_DOUBLE
@@ -26,6 +27,9 @@ typedef cuDoubleComplex complex_value;
 #define REAL_MIN cublasIdamin
 #define COMPLEX_MIN cublasIzamin
 #define COMPLEX_MAX cublasIzamax
+#define COMPLEX_SUM cublasDzasum
+#define REAL_MAXIMUM DBL_MAX
+#define REAL_MANTISSA_BITS DBL_MANT_DIG
 #define REAL_EPSILON DBL_EPSILON
 #define MAX_PROBE DBL_EPSILON
 #define MAX_PRECISE_INDEX 2
@@ -36,6 +40,9 @@ typedef cuComplex complex_value;
 #define REAL_MIN cublasIsamin
 #define COMPLEX_MIN cublasIcamin
 #define COMPLEX_MAX cublasIcamax
+#define COMPLEX_SUM cublasScasum
+#define REAL_MAXIMUM FLT_MAX
+#define REAL_MANTISSA_BITS FLT_MANT_DIG
 #define REAL_EPSILON FLT_EPSILON
 #define MAX_PROBE (FLT_EPSILON / ROUNDING_DIVISOR)
 #define MAX_PRECISE_INDEX 1
@@ -53,19 +60,32 @@ typedef complex_value input_t;
 #ifdef VECTOR_ABS_COMPLEX_MIN
 #define ABSOLUTE COMPLEX_MIN
 #define PRECISE_RESULT 2
+#elif defined(VECTOR_ABS_COMPLEX_SUM)
+#define ABSOLUTE COMPLEX_SUM
+#define PRECISE_RESULT (LARGE_REAL_PART + LARGE_IMAGINARY_PART)
 #else
 #define ABSOLUTE COMPLEX_MAX
 #define PRECISE_RESULT MAX_PRECISE_INDEX
 #endif
 #endif
 
+#ifdef VECTOR_ABS_COMPLEX_SUM
+typedef real output_t;
+#define STRIDED_RESULT 28
+#define LARGE_REAL_PART (REAL_MAXIMUM / LARGE_REAL_DIVISOR)
+#define LARGE_IMAGINARY_PART (REAL_MAXIMUM / LARGE_IMAGINARY_DIVISOR)
+#define SINGLE_RESULT PRECISE_RESULT
+#else
 typedef int output_t;
+#define STRIDED_RESULT 2
+#define SINGLE_RESULT 1
+#endif
 
 enum {
 	COUNT = 4, STRIDE = 2, STORAGE = (COUNT - 1) * STRIDE + 1,
 	PRECISION_COUNT = 2, ROUNDING_DIVISOR = 4,
 	SINGLE_COMPLEX_SPAN_DIVISOR = 2, DOUBLE_COMPLEX_SPAN_DIVISOR = 4,
-	STRIDED_RESULT = 2, SINGLE_RESULT = 1
+	LARGE_REAL_DIVISOR = 2, LARGE_IMAGINARY_DIVISOR = 4
 };
 enum result_id {
 	STRIDED, PRECISE, SINGLE, RESULT_WIDTH_CANARY, EMPTY_COUNT, EMPTY_NEGATIVE_COUNT,
@@ -109,9 +129,13 @@ make_fixture(void)
 			[STRIDE + STRIDE] = { .x = -3, .y = 5 },
 			[STORAGE - 1] = { .x = -2, .y = 4 }
 		},
+#ifdef VECTOR_ABS_COMPLEX_SUM
+		.precise = { [0] = { .x = LARGE_REAL_PART, .y = -LARGE_IMAGINARY_PART } },
+#else
 		.precise = {
 			[0] = { .x = 1 }, [1] = { .x = 1, .y = MAX_PROBE }
 		},
+#endif
 #endif
 		.out = { .canary = sentinel }
 	};
@@ -264,6 +288,23 @@ run_device(cublasHandle_t handle, const struct fixture *initial, struct dot_test
 }
 #endif
 
+
+#if defined(VECTOR_ABS_COMPLEX_SUM) && !defined(VECTOR_DOT_DEVICE)
+static void
+check_sum_rounding(cublasHandle_t handle)
+{
+	/* At this value, adding one is a half-ULP round-to-even tie. */
+	const real gap = (real)(UINT64_C(1) << REAL_MANTISSA_BITS);
+	const input_t input[] = { { .x = gap }, { .x = 1 }, { .x = 1 } };
+	const int count = (int)(sizeof(input) / sizeof(input[0]));
+	output_t result = sentinel;
+
+	assert(ABSOLUTE(handle, count, input, 1, &result) ==
+	    CUBLAS_STATUS_SUCCESS);
+	assert(result == gap);
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -286,6 +327,9 @@ main(int argc, char **argv)
 	    CUBLAS_STATUS_SUCCESS);
 	run_cases(handle, &args, args.out.value);
 	verify_values(&args.out);
+#ifdef VECTOR_ABS_COMPLEX_SUM
+	check_sum_rounding(handle);
+#endif
 #endif
 	assert(cublasDestroy(handle) == CUBLAS_STATUS_SUCCESS);
 	return (0);

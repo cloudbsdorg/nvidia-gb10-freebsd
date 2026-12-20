@@ -71,6 +71,8 @@ libcublas.so.13 {
 		cublasIzamin_v2;
 		cublasSasum_v2;
 		cublasDasum_v2;
+		cublasScasum_v2;
+		cublasDzasum_v2;
 		cublasSaxpy_v2;
 		cublasDaxpy_v2;
 		cublasCaxpy_v2;

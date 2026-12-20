@@ -13,7 +13,7 @@ fake) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=fake ;;
 device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
 *) echo 'unknown reduction test backend' >&2; exit 2 ;;
 esac
-supported_groups='absolute dot-norm complex-dot complex-norm complex-amax real-amin complex-amin'
+supported_groups='absolute dot-norm complex-dot complex-norm complex-amax real-amin complex-amin complex-asum'
 groups=
 if [ "$suite" = all ]; then
     groups=$supported_groups
@@ -76,12 +76,13 @@ for group in $groups; do
         # Four nonempty cases in each mode and one empty device result per operation.
         launches=18
         ;;
-    complex-amax|real-amin|complex-amin)
+    complex-amax|real-amin|complex-amin|complex-asum)
         source="$root/tests/libcublas/vector_absolute_test.c"
         case "$group" in
         complex-amax) operation_flag=-DVECTOR_ABS_COMPLEX_MAX ;;
         real-amin) operation_flag=-DVECTOR_ABS_REAL_MIN ;;
         complex-amin) operation_flag=-DVECTOR_ABS_COMPLEX_MIN ;;
+        complex-asum) operation_flag=-DVECTOR_ABS_COMPLEX_SUM ;;
         esac
         # Three nonempty cases in both modes and four empty device results.
         launches=10

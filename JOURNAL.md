@@ -2302,3 +2302,9 @@ scratch in tmp/.
 - Add S/D/C/Z IAMIN with first-tie selection, real and complex magnitude arithmetic, and integer result handling. Match complex descriptor precision to its input storage.
 - Guarded declaration reds and host/fake checks cover magnitude ties, strided inputs, result width, empty arguments, allocation refusal, and both scalar result modes.
 - Compare device result bytes before and after the expected closed-stream failure. A guarded mutation probe confirms that the fixture catches a write on failure.
+
+## 2026-12-20 #2433 Add native complex absolute sums
+
+- Add Scasum and Dzasum across the native host and CUDA reduction dispatch. Sum the absolute real and imaginary components using the component precision.
+- Correct the public spellings in the two inventory rows. Guarded host and fake checks cover strided sums, wide finite magnitudes, scalar result widths, allocation refusal, and closed-stream failure.
+- Confirm that the host sum rounds after each term at the input precision. A widened-accumulator mutation now fails the fixture.
