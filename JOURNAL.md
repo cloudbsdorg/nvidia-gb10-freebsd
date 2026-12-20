@@ -2384,3 +2384,38 @@ cubin against its actual member size, and terminate PTX before loading.
 Prefer exact compiled images and fall back to compatible PTX. The fake
 provider passed 34 loader and 19 module metadata checks. GB10 and GB206
 nvrm launches remain pending.
+
+## Driver API fourth workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. These
+rows are grouped around capture, replay and stream scheduling.
+
+* Capture and graph replay
+  * 0245 cuGraphCreate
+  * 0251 cuGraphAddEmptyNode
+  * 0256 cuGraphAddDependencies
+  * 0257 cuGraphRemoveDependencies
+  * 0246 cuGraphAddKernelNode
+  * 0247 cuGraphAddMemcpyNode
+  * 0248 cuGraphAddMemsetNode
+  * 0249 cuGraphAddHostNode
+  * 0252 cuGraphAddEventRecordNode
+  * 0253 cuGraphAddEventWaitNode
+  * 0259 cuGraphInstantiateWithFlags
+  * 0261 cuGraphUpload
+  * 0265 cuGraphExecKernelNodeSetParams
+  * 0266 cuGraphKernelNodeGetParams
+  * 0267 cuGraphKernelNodeSetParams
+  * 0269 cuGraphGetNodes
+  * 0270 cuGraphGetEdges
+  * 0271 cuGraphNodeGetType
+
+* Graph allocation policy and stream scheduling
+  * 0022 cuDeviceGetGraphMemAttribute
+  * 0023 cuDeviceSetGraphMemAttribute
+  * 0024 cuDeviceGraphMemTrim
+  * 0203 cuStreamGetAttribute
+  * 0204 cuStreamSetAttribute
+  * 0202 cuStreamCopyAttributes
+  * 0209 cuStreamUpdateCaptureDependencies
