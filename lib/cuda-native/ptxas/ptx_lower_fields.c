@@ -119,6 +119,130 @@ operation(const char *op, size_t n)
 	return (OTHER);
 }
 
+/* PTX bfind. Signed inputs search for the first bit unlike the sign.
+ * A count equal to the width yields an all-ones result in both modes. */
+static void
+find_bit(FILE *out, const struct fields *f, unsigned bits, bool sign, bool shift)
+{
+	fprintf(out, "{ .reg .b%u %%__cn_x; .reg .b%u %%__cn_y;"
+	    "mov.b%u %%__cn_x,%s;", bits, bits, bits, f->a);
+	if (sign)
+		fprintf(out, "shr.s%u %%__cn_y,%%__cn_x,%u;"
+		    "xor.b%u %%__cn_x,%%__cn_x,%%__cn_y;", bits, bits - 1, bits);
+	ptx_count_leading(out, bits);
+	fprintf(out, "sub.u%u %%__cn_y,%u,%%__cn_x;", bits, bits - 1);
+	if (shift)
+		fprintf(out, "shr.s%u %%__cn_y,%%__cn_y,%u;"
+		    "or.b%u %%__cn_y,%%__cn_y,%%__cn_x;", bits, bits - 1, bits);
+	fprintf(out, "%s %s,%%__cn_y; }", bits == WORD_BITS ? "mov.b32" :
+	    "cvt.u32.u64", f->dst);
+}
+
+/* The complement of the low-bit mask fills the high bits only when
+ * the top retained bit was set. A zero width must produce zero. */
+static void
+extend(FILE *out, const struct fields *f, bool sign, bool wrap)
+{
+	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y; .reg .b32 %__cn_n;", out);
+	if (wrap)
+		fprintf(out, "and.b32 %%__cn_n,%s,%u;", f->b, WORD_BITS - 1);
+	else
+		fprintf(out, "mov.b32 %%__cn_n,%s;", f->b);
+	fprintf(out, "shl.b32 %%__cn_x,0x%" PRIx32 ",%%__cn_n;"
+	    "not.b32 %%__cn_y,%%__cn_x; and.b32 %%__cn_y,%%__cn_y,%s;", UINT32_MAX, f->a);
+	if (sign)
+		fprintf(out, "sub.u32 %%__cn_n,%%__cn_n,1;"
+		    "shr.u32 %%__cn_n,%%__cn_y,%%__cn_n;"
+		    "sub.u32 %%__cn_n,0,%%__cn_n; and.b32 %%__cn_x,%%__cn_x,%%__cn_n;"
+		    "or.b32 %%__cn_y,%%__cn_y,%%__cn_x;");
+	fprintf(out, "mov.b32 %s,%%__cn_y; }", f->dst);
+}
+
+static void
+lane_value(FILE *out, const char *dst, const char *src, unsigned offset,
+    unsigned width, bool sign)
+{
+	fprintf(out, "shl.b32 %s,%s,%u; shr.%s32 %s,%s,%u;", dst, src,
+	    WORD_BITS - width - offset, sign ? "s" : "u", dst, dst, WORD_BITS - width);
+}
+
+/* PTX dp2a pairs the two halfwords with the selected two bytes. */
+static void
+dot_pair(FILE *out, const struct fields *f, bool high, bool left, bool right)
+{
+	enum { HALF_BITS = WORD_BITS / 2, BYTE_WIDTH = HALF_BITS / 2 };
+
+	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y; .reg .b32 %%__cn_t;"
+	    "mov.b32 %%__cn_t,%s;", f->c);
+	for (unsigned i = 0; i < PAIR; i++) {
+		lane_value(out, "%__cn_x", f->a, i * HALF_BITS, HALF_BITS, left);
+		lane_value(out, "%__cn_y", f->b, (high ? HALF_BITS : 0) + i * BYTE_WIDTH,
+		    BYTE_WIDTH, right);
+		fputs("mul.lo.u32 %__cn_x,%__cn_x,%__cn_y;"
+		    "add.u32 %__cn_t,%__cn_t,%__cn_x;", out);
+	}
+	fprintf(out, "mov.b32 %s,%%__cn_t; }", f->dst);
+}
+
+enum integer_action { FIND_BIT, EXTEND, DOT_PAIR };
+static const struct integer_form {
+	const char *name;
+	enum integer_action action;
+	bool sign, shift, wide, wrap, high, right;
+} integers[] = {
+#define FIND(type, signed_input, double_word) \
+	{ .name = "bfind." type, .action = FIND_BIT, .sign = signed_input, .wide = double_word }, \
+	{ .name = "bfind.shiftamt." type, .action = FIND_BIT, .sign = signed_input, \
+	    .wide = double_word, .shift = true }
+	FIND("s32", true, false), FIND("u32", false, false),
+	FIND("s64", true, true), FIND("u64", false, true),
+#undef FIND
+	{ .name = "szext.clamp.u32", .action = EXTEND },
+	{ .name = "szext.clamp.s32", .action = EXTEND, .sign = true },
+	{ .name = "szext.wrap.u32", .action = EXTEND, .wrap = true },
+	{ .name = "szext.wrap.s32", .action = EXTEND, .wrap = true, .sign = true },
+#define DOT(types, left_signed, right_signed) \
+	{ .name = "dp2a.lo." types, .action = DOT_PAIR, .sign = left_signed, .right = right_signed }, \
+	{ .name = "dp2a.hi." types, .action = DOT_PAIR, .sign = left_signed, \
+	    .right = right_signed, .high = true }
+	DOT("s32.s32", true, true), DOT("s32.u32", true, false),
+	DOT("u32.s32", false, true), DOT("u32.u32", false, false)
+#undef DOT
+};
+
+static const char *
+integer_form(FILE *out, const char *op, size_t n, const char *p, const char *end)
+{
+	struct fields f;
+
+	for (size_t i = 0; i < sizeof(integers) / sizeof(integers[0]); i++) {
+		const struct integer_form *form = &integers[i];
+		if (strlen(form->name) != n || memcmp(op, form->name, n))
+			continue;
+		p = ptx_register(p, end, f.dst, ',');
+		p = ptx_register(p, end, f.a, form->action == FIND_BIT ? ';' : ',');
+		if (form->action != FIND_BIT)
+			p = ptx_register(p, end, f.b, form->action == EXTEND ? ';' : ',');
+		if (form->action == DOT_PAIR)
+			p = ptx_register(p, end, f.c, ';');
+		if (!p)
+			return (NULL);
+		switch (form->action) {
+		case FIND_BIT:
+			find_bit(out, &f, form->wide ? DOUBLE_BITS : WORD_BITS, form->sign, form->shift);
+			break;
+		case EXTEND:
+			extend(out, &f, form->sign, form->wrap);
+			break;
+		case DOT_PAIR:
+			dot_pair(out, &f, form->high, form->sign, form->right);
+			break;
+		}
+		return (p);
+	}
+	return (NULL);
+}
+
 const char *
 ptx_fields(FILE *out, const char *p, const char *end)
 {
@@ -131,7 +255,7 @@ ptx_fields(FILE *out, const char *p, const char *end)
 	bool mask = kind == MASK_WRAP || kind == MASK_CLAMP;
 
 	if (kind == OTHER)
-		return (NULL);
+		return (integer_form(out, op, p - op, p, end));
 	p = ptx_register(p, end, f.dst, ',');
 	p = ptx_register(p, end, f.a, ',');
 	p = ptx_register(p, end, f.b, mask ? ';' : ',');

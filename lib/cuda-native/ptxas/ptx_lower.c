@@ -46,6 +46,12 @@ groups(FILE *out, enum operation op, unsigned bits)
 	}
 }
 
+void
+ptx_count_leading(FILE *out, unsigned bits)
+{
+	groups(out, CLZ, bits);
+}
+
 static void
 emit(FILE *out, const struct instruction *ins, const char *dst,
     const char *src, const char *magnitude)
@@ -459,7 +465,7 @@ word_operation(FILE *out, const char *p, const char *end)
 	if ((size_t)(end - p) >= sizeof("set.") - 1 &&
 	    (!memcmp(p, "set.", sizeof("set.") - 1) || !memcmp(p, "slct", sizeof("slct") - 1)))
 		return (ptx_selection(out, p, end));
-	if (*p == 'b' || *p == 'l')
+	if (*p == 'b' || *p == 'l' || *p == 's' || *p == 'd')
 		return (ptx_fields(out, p, end));
 	return (NULL);
 }

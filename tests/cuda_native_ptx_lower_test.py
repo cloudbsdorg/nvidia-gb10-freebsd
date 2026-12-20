@@ -1062,6 +1062,72 @@ st.global.b32 [%rd],%d; ret; }}"""
                      'exit /*a*/x;', '} .func helper() { exit /**/;'):
             self.assertEqual(lower(body), body)
 
+    def test_bfind(self):
+        for width in (WORD, DOUBLE):
+            sign = 1 << (width - 1)
+            for kind in ('s', 'u'):
+                for value in (0, 1, sign - 1, sign, sign + 1, mask(width) - 1, mask(width)):
+                    bits = value ^ mask(width) if kind == 's' and value >= sign else value
+                    for modifier in ('', '.shiftamt'):
+                        body = f'bfind{modifier}.{kind}{width} %d,%a;'
+                        want = bits.bit_length() - 1
+                        if bits and modifier:
+                            want = width - bits.bit_length()
+                        with self.subTest(body=body, value=value):
+                            self.assertEqual(evaluate(body, a=value), want & mask(WORD))
+        for body in ('bfind.b32 %d,%a;', 'bfind.u32 %d;', 'bfind.s64 %d,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    def test_szext(self):
+        for mode in ('wrap', 'clamp'):
+            for kind in ('s32', 'u32'):
+                for length in (0, 1, HALF, WORD - 1, WORD, WORD + 1, mask(WORD)):
+                    size = length % WORD if mode == 'wrap' else min(WORD, length)
+                    for value in (0, 1, mask(WORD), mask(HALF), 1 << (WORD - 1)):
+                        want = value & mask(size)
+                        if kind == 's32' and size and want >> (size - 1):
+                            want -= 1 << size
+                        body = f'szext.{mode}.{kind} %d,%d,%n;'
+                        with self.subTest(body=body, value=value, length=length):
+                            self.assertEqual(evaluate(body, d=value, n=length), want & mask(WORD))
+        for body in ('szext.clamp.b32 %d,%a,%n;', 'szext.wrap.s32 %d,%n;',
+                     'szext.wrap.s32 %d,%a,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    def test_dp2a(self):
+        def extend(value, width, kind):
+            part = value & mask(width)
+            return part - (1 << width) if kind == 's32' and part >> (width - 1) else part
+
+        rng = random.Random(WORD)
+        for offset, mode in ((0, 'lo'), (HALF, 'hi')):
+            for left in ('s32', 'u32'):
+                for right in ('s32', 'u32'):
+                    body = f'dp2a.{mode}.{left}.{right} %d,%d,%b,%c;'
+                    for _ in range(WORD):
+                        a, b, c = (rng.getrandbits(WORD) for _ in range(3))
+                        want = c + sum(extend(a >> (i * HALF), HALF, left) *
+                                       extend(b >> (offset + i * BYTE_BITS), BYTE_BITS, right)
+                                       for i in range(2))
+                        with self.subTest(body=body, a=a, b=b, c=c):
+                            self.assertEqual(evaluate(body, d=a, b=b, c=c), want & mask(WORD))
+        for body in ('dp2a.lo.u32 %d,%a,%b,%c;', 'dp2a.hi.s32.u32 %d,%a,%b;',
+                     'dp2a.lo.s32.s32 %d,%a,%b,%__cn_t;', 'dp2a.hi.s32.b32 %d,%a,%b,%c;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_integer_fields(self):
+        for sm in ('120', '121'):
+            for kind in ('s', 'u'):
+                for mode in ('clamp', 'wrap'):
+                    self.compile_body(f'szext.{mode}.{kind}32 %d,%a,%b;', sm=sm)
+                for modifier in ('', '.shiftamt'):
+                    self.compile_body(f'bfind{modifier}.{kind}32 %d,%a;', sm=sm)
+                    self.compile_body(f'bfind{modifier}.{kind}64 %d,%rd;', sm=sm)
+                for mode in ('lo', 'hi'):
+                    for right in ('s32', 'u32'):
+                        self.compile_body(f'dp2a.{mode}.{kind}32.{right} %d,%a,%b,%d;', sm=sm)
+
     def test_lop3(self):
         # PTX ISA lop3 input patterns enumerate the eight Boolean triples.
         patterns = (0xf0, 0xcc, 0xaa)

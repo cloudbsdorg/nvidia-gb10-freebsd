@@ -65,6 +65,11 @@ The bfi.b32 and bfi.b64 register forms use the low byte of each count.
 The bmsk.b32 forms support clamp and wrap modes with register counts.
 The lop3.b32 form takes three registers and an unsigned decimal or
 hexadecimal byte literal.
+The bfind register forms support signed and unsigned words and double
+words with or without shiftamt.
+The szext register forms support clamp and wrap for s32 and u32.
+The dp2a register forms support both byte pairs and independent
+signedness for each packed input.
 The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
 %lanemask_ge and %lanemask_gt use the linear thread rank within the block.
 The masks compare all warp positions, including inactive lanes.

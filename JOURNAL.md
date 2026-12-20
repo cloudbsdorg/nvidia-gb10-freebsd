@@ -2254,3 +2254,10 @@ Check all lop3 byte tables, both bfi widths with low-byte count
 truncation and both bmsk modes at the word boundary. Read all inputs
 before overwriting a destination. Both targets compile the expansions.
 GB206 and GB10 results and throughput remain unverified.
+
+## 2026-12-20 #2433 Bit search, extension and packed dot products
+
+Use the leading-zero count for bfind and preserve the missing-bit
+sentinel in shiftamt mode. Extend low fields using clamped or wrapped
+widths. Select either byte pair for dp2a and widen each packed input
+independently. Compare device output on GB206 and GB10 when available.
