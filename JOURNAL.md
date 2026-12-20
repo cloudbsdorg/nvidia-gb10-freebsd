@@ -2335,3 +2335,14 @@ scratch in tmp/.
 
 - Add the public atomics-mode type and per-handle setter and getter. New handles default to disallowing alternate atomic implementations.
 - Compile probes reproduced the missing declarations before the implementation. The native atomics-mode test now covers both values, independent handles, null arguments, and invalid mode without changing the saved value.
+
+## 2026-12-20 #2433 Queue cuBLAS matrix operations and heuristic cache controls
+
+- Prioritize operations adjacent to verified complex GEMM, triangular solver and cuBLASLt heuristic paths. The audited workload sources had no reachable direct calls to these exact missing symbols on the current GB10 stack.
+- Plan to implement complex GEMM3M with `cublasCgemm3m` (cublas-0196), `cublasZgemm3m` (cublas-0197).
+- Plan to implement symmetric and Hermitian rank-k updates with `cublasSsyrk` (cublas-0212), `cublasDsyrk` (cublas-0213), `cublasCsyrk` (cublas-0214), `cublasZsyrk` (cublas-0215), `cublasCherk` (cublas-0234), `cublasZherk` (cublas-0235).
+- Plan to implement typed complex rank-k Ex with `cublasCsyrkEx` (cublas-0288).
+- Plan to implement triangular vector multiplication with `cublasStrmv` (cublas-0127), `cublasDtrmv` (cublas-0128), `cublasCtrmv` (cublas-0129), `cublasZtrmv` (cublas-0130).
+- Plan to implement triangular matrix multiplication with `cublasStrmm` (cublas-0224), `cublasDtrmm` (cublas-0225), `cublasCtrmm` (cublas-0226), `cublasZtrmm` (cublas-0227).
+- Plan to implement symmetric and Hermitian matrix multiplication with `cublasSsymm` (cublas-0208), `cublasDsymm` (cublas-0209), `cublasCsymm` (cublas-0210), `cublasZsymm` (cublas-0211), `cublasChemm` (cublas-0232), `cublasZhemm` (cublas-0233).
+- Plan to add `cublasLtHeuristicsCacheGetCapacity` (cublas_lt-0040) to query capacity and `cublasLtHeuristicsCacheSetCapacity` (cublas_lt-0041) to update it.
