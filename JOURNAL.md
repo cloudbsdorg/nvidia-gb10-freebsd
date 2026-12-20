@@ -2324,3 +2324,20 @@ Widen unsigned word differences before testing their sign. Cover
 addition, subtraction, absolute difference, minimum and maximum with
 aliased destinations, including values on opposite sides of the sign
 boundary. Device comparisons remain pending.
+
+## 2026-12-20 #2433 Final PTX assignments 176–187
+
+The last 12 general entries exhaust the unassigned PTX inventory.
+Start with runtime state, then resource declarations and sampling
+before less common surface updates and profiling.
+
+1. Graph and environment registers (ptx-0221, ptx-0210).
+2. Texture and surface declarations (ptx-0247).
+3. Texture sampling, gathering and queries (ptx-0098, ptx-0099, ptx-0100).
+4. Surface access, reduction and queries (ptx-0101, ptx-0102, ptx-0103, ptx-0104).
+5. Profiling (ptx-0209, ptx-0226).
+
+Both compiler targets reject the texture and surface declarations and
+queries. Sampling and surface probes fail when parsing the coordinate
+operands. Graph and environment registers, performance counters and
+profiling events also lack native helper support. These rows stay missing.
