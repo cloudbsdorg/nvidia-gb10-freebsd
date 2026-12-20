@@ -2283,3 +2283,10 @@ texture and video operations.
 4. Scheduling and timing (ptx-0195, ptx-0197, ptx-0198, ptx-0213,
    ptx-0204, ptx-0205, ptx-0208).
 5. Device stack allocation (ptx-0222).
+
+## 2026-12-20 #2433 Integer products and absolute differences
+
+Widen 24-bit inputs to retain the upper word of the 48-bit product.
+Select the direction of an absolute difference before taking its
+magnitude to handle signed extrema. Verify both signs and all three
+distance widths. Device runs remain pending.

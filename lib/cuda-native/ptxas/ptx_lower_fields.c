@@ -184,11 +184,51 @@ dot_pair(FILE *out, const struct fields *f, bool high, bool left, bool right)
 	fprintf(out, "mov.b32 %s,%%__cn_t; }", f->dst);
 }
 
-enum integer_action { FIND_BIT, EXTEND, DOT_PAIR };
+/* PTX mul24 and mad24 select either end of a 48-bit product.
+ * Widen before multiplying so bits 16 through 47 are available. */
+static void
+product24(FILE *out, const struct fields *f, bool sign, bool high, bool add)
+{
+	enum { INPUT_BITS = 24, EXTEND_SHIFT = DOUBLE_BITS - INPUT_BITS,
+	    HIGH_SHIFT = INPUT_BITS * PAIR - WORD_BITS };
+
+	fputs("{ .reg .b64 %__cn_x; .reg .b64 %__cn_y; .reg .b32 %__cn_t;", out);
+	fprintf(out, "cvt.u64.u32 %%__cn_x,%s; cvt.u64.u32 %%__cn_y,%s;"
+	    "shl.b64 %%__cn_x,%%__cn_x,%u; shl.b64 %%__cn_y,%%__cn_y,%u;",
+	    f->a, f->b, EXTEND_SHIFT, EXTEND_SHIFT);
+	fprintf(out, "shr.%s64 %%__cn_x,%%__cn_x,%u; shr.%s64 %%__cn_y,%%__cn_y,%u;"
+	    "mul.lo.u64 %%__cn_x,%%__cn_x,%%__cn_y;",
+	    sign ? "s" : "u", EXTEND_SHIFT, sign ? "s" : "u", EXTEND_SHIFT);
+	if (high)
+		fprintf(out, "shr.u64 %%__cn_x,%%__cn_x,%u;", HIGH_SHIFT);
+	fputs("cvt.u32.u64 %__cn_t,%__cn_x;", out);
+	if (add)
+		fprintf(out, "add.u32 %%__cn_t,%%__cn_t,%s;", f->c);
+	fprintf(out, "mov.b32 %s,%%__cn_t; }", f->dst);
+}
+
+/* Compute a < b without trusting the sign of an overflowing difference.
+ * Negate the modular difference only for lanes where a was smaller. */
+static void
+distance_sum(FILE *out, const struct fields *f, unsigned bits, bool sign)
+{
+	fprintf(out, "{ .reg .b%u %%__cn_x; .reg .b%u %%__cn_y; .reg .b%u %%__cn_t;"
+	    "sub.u%u %%__cn_x,%s,%s; xor.b%u %%__cn_y,%s,%s;",
+	    bits, bits, bits, bits, f->a, f->b, bits, f->a, f->b);
+	fprintf(out, "xor.b%u %%__cn_t,%%__cn_x,%s; and.b%u %%__cn_y,%%__cn_y,%%__cn_t;"
+	    "xor.b%u %%__cn_y,%%__cn_y,%%__cn_x; shr.s%u %%__cn_y,%%__cn_y,%u;",
+	    bits, sign ? f->a : f->b, bits, bits, bits, bits - 1);
+	fprintf(out, "xor.b%u %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "sub.u%u %%__cn_x,%%__cn_x,%%__cn_y; add.u%u %s,%%__cn_x,%s; }",
+	    bits, bits, bits, f->dst, f->c);
+}
+
+enum integer_action { FIND_BIT, EXTEND, DOT_PAIR, MULTIPLY, ACCUMULATE, DISTANCE };
 static const struct integer_form {
 	const char *name;
 	enum integer_action action;
 	bool sign, shift, wide, wrap, high, right;
+	unsigned bits;
 } integers[] = {
 #define FIND(type, signed_input, double_word) \
 	{ .name = "bfind." type, .action = FIND_BIT, .sign = signed_input, .wide = double_word }, \
@@ -206,9 +246,34 @@ static const struct integer_form {
 	{ .name = "dp2a.hi." types, .action = DOT_PAIR, .sign = left_signed, \
 	    .right = right_signed, .high = true }
 	DOT("s32.s32", true, true), DOT("s32.u32", true, false),
-	DOT("u32.s32", false, true), DOT("u32.u32", false, false)
+	DOT("u32.s32", false, true), DOT("u32.u32", false, false),
 #undef DOT
+#define PRODUCT(mnemonic, op, type, signed_input) \
+	{ .name = mnemonic ".lo." type, .action = op, .sign = signed_input }, \
+	{ .name = mnemonic ".hi." type, .action = op, .sign = signed_input, .high = true }
+	PRODUCT("mul24", MULTIPLY, "s32", true), PRODUCT("mul24", MULTIPLY, "u32", false),
+	PRODUCT("mad24", ACCUMULATE, "s32", true), PRODUCT("mad24", ACCUMULATE, "u32", false),
+#undef PRODUCT
+#define DIST(width) \
+	{ .name = "sad.s" #width, .action = DISTANCE, .bits = width, .sign = true }, \
+	{ .name = "sad.u" #width, .action = DISTANCE, .bits = width }
+	DIST(16), DIST(32), DIST(64)
+#undef DIST
 };
+
+static const char *
+integer_operands(const char *p, const char *end, enum integer_action action,
+    struct fields *f)
+{
+	bool two = action == EXTEND || action == MULTIPLY;
+
+	p = ptx_register(p, end, f->dst, ',');
+	p = ptx_register(p, end, f->a, action == FIND_BIT ? ';' : ',');
+	if (action == FIND_BIT)
+		return (p);
+	p = ptx_register(p, end, f->b, two ? ';' : ',');
+	return (two ? p : ptx_register(p, end, f->c, ';'));
+}
 
 static const char *
 integer_form(FILE *out, const char *op, size_t n, const char *p, const char *end)
@@ -219,15 +284,17 @@ integer_form(FILE *out, const char *op, size_t n, const char *p, const char *end
 		const struct integer_form *form = &integers[i];
 		if (strlen(form->name) != n || memcmp(op, form->name, n))
 			continue;
-		p = ptx_register(p, end, f.dst, ',');
-		p = ptx_register(p, end, f.a, form->action == FIND_BIT ? ';' : ',');
-		if (form->action != FIND_BIT)
-			p = ptx_register(p, end, f.b, form->action == EXTEND ? ';' : ',');
-		if (form->action == DOT_PAIR)
-			p = ptx_register(p, end, f.c, ';');
+		p = integer_operands(p, end, form->action, &f);
 		if (!p)
 			return (NULL);
 		switch (form->action) {
+		case DISTANCE:
+			distance_sum(out, &f, form->bits, form->sign);
+			break;
+		case MULTIPLY:
+		case ACCUMULATE:
+			product24(out, &f, form->sign, form->high, form->action == ACCUMULATE);
+			break;
 		case FIND_BIT:
 			find_bit(out, &f, form->wide ? DOUBLE_BITS : WORD_BITS, form->sign, form->shift);
 			break;

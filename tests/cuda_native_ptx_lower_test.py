@@ -118,8 +118,8 @@ def counter_result(body, memory, limit):
 
 
 def integer_result(op, args, regs):
-    name, kind, *_ = op.split('.')
-    bits = WORD if kind == 'lo' else int(kind[1:])
+    name, kind, *suffix = op.split('.')
+    bits = int((suffix[0] if kind == 'lo' else kind)[1:])
     values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
     a = values[0] & mask(bits)
     if kind.startswith('s') and a >> (bits - 1):
@@ -1143,6 +1143,59 @@ st.global.b32 [%rd],%d; ret; }}"""
             for op in ('inc', 'dec'):
                 with self.subTest(sm=sm, op=op):
                     self.compile_body(f'atom.global.{op}.u32 %d,[%rd],%a;' * 2, sm=sm)
+
+    def test_product24(self):
+        width = 24
+        top = 1 << (width - 1)
+        for kind in ('s32', 'u32'):
+            bounds = (-top, -1, 0, 1, top - 1) if kind == 's32' else (0, 1, top, mask(width))
+            for a in bounds:
+                for b in bounds:
+                    for mode in ('lo', 'hi'):
+                        shift = 0 if mode == 'lo' else width * 2 - WORD
+                        product = (a * b) >> shift
+                        for op in ('mul24', 'mad24'):
+                            args = '%d,%a,%b' + (',%d' if op == 'mad24' else '')
+                            body = f'{op}.{mode}.{kind} {args};'
+                            want = product + (mask(WORD) if op == 'mad24' else 0)
+                            with self.subTest(body=body, a=a, b=b):
+                                self.assertEqual(evaluate(body, a=a & mask(WORD), b=b & mask(WORD),
+                                                          d=mask(WORD)), want & mask(WORD))
+        for body in ('mul24.lo.s32 %d,%a;', 'mad24.hi.u32 %d,%a,%b;',
+                     'mad24.hi.sat.s32 %d,%a,%b,%d;', 'mul24.lo.u32 %d,%a,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    def test_sad(self):
+        for width in (HALF, WORD, DOUBLE):
+            top = 1 << (width - 1)
+            for kind in ('s', 'u'):
+                bounds = (-top, -1, 0, top - 1) if kind == 's' else (0, 1, top, mask(width))
+                for a in bounds:
+                    for b in bounds:
+                        body = f'sad.{kind}{width} %d,%a,%b,%d;'
+                        want = (abs(a - b) + mask(width)) & mask(width)
+                        with self.subTest(body=body, a=a, b=b):
+                            self.assertEqual(evaluate(body, a=a & mask(width), b=b & mask(width),
+                                                      d=mask(width)), want)
+        for body in ('sad.b32 %d,%a,%b,%d;', 'sad.s16 %d,%a,%b;',
+                     'sad.u64 %d,%a,%b,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_products(self):
+        for sm in ('120', '121'):
+            for kind in ('s', 'u'):
+                for mode in ('hi', 'lo'):
+                    for op in ('mul24', 'mad24'):
+                        args = '%d,%a,%b' + (',%d' if op == 'mad24' else '')
+                        with self.subTest(sm=sm, kind=kind, mode=mode, op=op):
+                            self.compile_body(f'{op}.{mode}.{kind}32 {args};', sm=sm)
+                for width, body in (
+                    (HALF, 'cvt.u16.u32 %h,%a; sad.K %h,%h,%h,%h; cvt.u32.u16 %d,%h;'),
+                    (WORD, 'sad.K %d,%a,%b,%d;'),
+                    (DOUBLE, '.reg .b64 %v; sad.K %v,%rd,%rd,%rd; cvt.u32.u64 %d,%v;')):
+                    with self.subTest(sm=sm, kind=kind, width=width):
+                        self.compile_body(body.replace('.K', f'.{kind}{width}'), sm=sm)
 
     def test_bfind(self):
         for width in (WORD, DOUBLE):
