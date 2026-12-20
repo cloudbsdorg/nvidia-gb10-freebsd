@@ -8,6 +8,7 @@
 
 #include <cuda_runtime_api.h>
 
+#include "device_copy_fixture.h"
 #include "vector_update_fixture.h"
 
 enum operation { UPDATE_AXPY, UPDATE_COPY, UPDATE_SCAL };
@@ -16,25 +17,6 @@ struct device_vectors {
 	real *x, *y, *factor;
 	cudaStream_t stream;
 };
-
-static void *
-upload(const void *source, size_t bytes, cudaStream_t stream)
-{
-	void *device;
-
-	assert(cudaMalloc(&device, bytes) == cudaSuccess);
-	assert(cudaMemcpyAsync(device, source, bytes, cudaMemcpyHostToDevice,
-	    stream) == cudaSuccess);
-	return (device);
-}
-
-static void
-download(const struct device_vectors *d, real *result)
-{
-	assert(cudaMemcpyAsync(result, d->y, sizeof(vector_y), cudaMemcpyDeviceToHost,
-	    d->stream) == cudaSuccess);
-	assert(cudaStreamSynchronize(d->stream) == cudaSuccess);
-}
 
 static cublasStatus_t
 call_scaled(cublasHandle_t handle, const struct device_vectors *d,
@@ -86,7 +68,7 @@ run_scaled(cublasHandle_t handle, const struct device_vectors *d,
 		assert(call_scaled(handle, d, operation, LENGTH, scale) ==
 		    CUBLAS_STATUS_SUCCESS);
 		assert(cudaGetLastError() == cudaErrorInvalidValue);
-		download(d, result);
+		fixture_receive(result, d->y, sizeof(result), d->stream);
 		expect_storage(result, fake ? vector_y : expected);
 	}
 }
@@ -109,7 +91,7 @@ run_copy(cublasHandle_t handle, const struct device_vectors *d, bool fake)
 	assert(COPY(handle, LENGTH, d->x, STRIDE, d->y, -STRIDE) ==
 	    CUBLAS_STATUS_SUCCESS);
 	assert(cudaGetLastError() == cudaErrorInvalidValue);
-	download(d, result);
+	fixture_receive(result, d->y, sizeof(result), d->stream);
 	expect_storage(result, fake ? vector_y : expected);
 }
 
@@ -156,9 +138,9 @@ main(int argc, char **argv)
 	assert(cublasCreate(&handle) == CUBLAS_STATUS_SUCCESS);
 	assert(cublasSetStream(handle, d.stream) == CUBLAS_STATUS_SUCCESS);
 
-	d.x = upload(vector_x, sizeof(vector_x), d.stream);
-	d.y = upload(vector_y, sizeof(vector_y), d.stream);
-	d.factor = upload(&factor, sizeof(factor), d.stream);
+	d.x = fixture_upload(vector_x, sizeof(vector_x), d.stream);
+	d.y = fixture_upload(vector_y, sizeof(vector_y), d.stream);
+	d.factor = fixture_upload(&factor, sizeof(factor), d.stream);
 	if (operation == UPDATE_COPY)
 		run_copy(handle, &d, fake);
 	else

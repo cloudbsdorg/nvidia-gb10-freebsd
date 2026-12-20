@@ -12,7 +12,7 @@ API=		${.CURDIR}/api
 SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
 		cublas_grouped.c cublas_api_gen.c
-SRCS+=		cublas_gemv.c
+SRCS+=		cublas_gemv.c cublas_geam.c
 SRCS+=		cublas_transfer.c
 SRCS+=		cublas_vector_reduce.c
 SRCS+=		cublas_vector_update.c
@@ -40,6 +40,7 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
+INCS+=		${SDK_HEADERS}/cublas_geam_api.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
 
@@ -58,7 +59,18 @@ CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
-OBJS+=		cublas_device.o cublas_gemv_device.o
+OBJS+=		cublas_device.o cublas_gemv_device.o cublas_geam_device.o
+# Keep the runtime type switches free of PTX lookup tables.
+GEAM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+GEAM_DEVICE=	${.CURDIR}/device/cublas_geam.cu
+GEAM_DEPS=	${GEAM_DEVICE} ${.CURDIR}/cublas_geam.h ${.CURDIR}/matrix_add_math.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h ${SDKINC}/cublas_geam_api.h
+cublas_geam_device.o: ${GEAM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GEAM_CUDAFLAGS} \
+	    -c ${GEAM_DEVICE} -o ${.TARGET}
+cublas_geam_device.pico: ${GEAM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GEAM_CUDAFLAGS} -fPIC \
+	    -c ${GEAM_DEVICE} -o ${.TARGET}
 CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_math.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
 		${SDK_HEADERS}/cuComplex.h
@@ -198,7 +210,7 @@ cublas_grouped.o cublas_grouped.pico cublas_refuse.o cublas_refuse.pico \
     cublas_api_gen.o cublas_api_gen.pico: \
     cublas_api_args.h
 
-cublas_gemv.o cublas_gemv.pico: cublas_api_args.h
+cublas_gemv.o cublas_gemv.pico cublas_geam.o cublas_geam.pico: cublas_api_args.h
 
 cublas_vector_reduce.o cublas_vector_reduce.pico \
 cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h

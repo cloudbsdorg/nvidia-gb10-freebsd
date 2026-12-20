@@ -39,7 +39,8 @@ cublaslt_narrow.pico: ${NARROW_DEPS}
 	    -c ${NARROW_CUDA} -o ${.TARGET}
 TRANSFORM_CUDA=	${.CURDIR}/../device/cublaslt_transform.cu
 TRANSFORM_DEPS=	${TRANSFORM_CUDA} ${.CURDIR}/cublaslt_transform.h \
-		${.CURDIR}/../vector_value.h ${.CURDIR}/../gemm_math.h \
+		${.CURDIR}/../matrix_add_math.h ${.CURDIR}/../vector_value.h \
+		${.CURDIR}/../gemm_math.h \
 		${SDKINC}/cublasLt.h
 cublaslt_transform_kernel.o: ${TRANSFORM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \

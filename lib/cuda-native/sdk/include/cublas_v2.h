@@ -312,5 +312,6 @@ cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
 #endif
 
 #include "cublas_solver_api.h"
+#include "cublas_geam_api.h"
 
 #endif /* CUBLAS_V2_H_ */

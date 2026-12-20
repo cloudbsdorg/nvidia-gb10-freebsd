@@ -8,6 +8,10 @@
 #include "cublaslt_internal.h"
 #include "cublaslt_transform.h"
 
+#ifdef CB_HAVE_DEVICE
+#include "../matrix_add_runtime.h"
+#endif
+
 struct transform_settings {
 	int32_t scale, pointer_mode, trans_a, trans_b;
 };
@@ -59,13 +63,13 @@ transform_settings_check(const struct transform_settings *settings,
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
-static struct cblt_transform_view
+static struct cb_matrix_add_view
 transform_view(const struct cblt_matrix_info *matrix, const void *data,
     cublasOperation_t op)
 {
 	const bool transpose = op == CUBLAS_OP_T || op == CUBLAS_OP_C;
 
-	return ((struct cblt_transform_view){
+	return ((struct cb_matrix_add_view){
 	    .data = data,
 	    .rows = transpose ? matrix->cols : matrix->rows,
 	    .cols = transpose ? matrix->rows : matrix->cols,
@@ -76,7 +80,7 @@ transform_view(const struct cblt_matrix_info *matrix, const void *data,
 }
 
 static bool
-transform_batch_span(const struct cblt_transform_view *view, size_t elements,
+transform_batch_span(const struct cb_matrix_add_view *view, size_t elements,
     size_t limit, bool output, size_t *span)
 {
 	const size_t preceding_batches = view->batches - 1;
@@ -91,7 +95,7 @@ transform_batch_span(const struct cblt_transform_view *view, size_t elements,
 
 /* Bound the last copied element including matrix and batch padding. */
 static bool
-transform_extent_valid(const struct cblt_transform_view *view, size_t width,
+transform_extent_valid(const struct cb_matrix_add_view *view, size_t width,
     bool output)
 {
 	const bool rows_are_major = view->row_major != view->transpose;
@@ -114,7 +118,7 @@ transform_extent_valid(const struct cblt_transform_view *view, size_t width,
 }
 
 static cublasStatus_t
-transform_layout_check(struct cblt_transform_view *view,
+transform_layout_check(struct cb_matrix_add_view *view,
     cublasLtMatrixLayout_t layout, const void *data, cublasOperation_t op,
     cudaDataType_t scale, bool output)
 {
@@ -136,8 +140,8 @@ transform_layout_check(struct cblt_transform_view *view,
 }
 
 static bool
-transform_input_fits(const struct cblt_transform_view *input,
-    const struct cblt_transform_view *output)
+transform_input_fits(const struct cb_matrix_add_view *input,
+    const struct cb_matrix_add_view *output)
 {
 	if (input->rows != output->rows || input->cols != output->cols ||
 	    input->batches != output->batches)
@@ -150,7 +154,7 @@ transform_input_fits(const struct cblt_transform_view *input,
 }
 
 static cublasStatus_t
-transform_scalar_prepare(struct cblt_transform_scalar *scalar,
+transform_scalar_prepare(struct cb_matrix_add_scalar *scalar,
     const void *address, cublasLtPointerMode_t mode, cudaDataType_t scale,
     cudaStream_t stream, bool omitted)
 {
@@ -160,7 +164,7 @@ transform_scalar_prepare(struct cblt_transform_scalar *scalar,
 		scalar->device = address;
 #ifdef CB_HAVE_DEVICE
 	else {
-		const cublasStatus_t status = cblt_transform_read_device_scalar(
+		const cublasStatus_t status = cb_matrix_read_device_scalar(
 		    address, scale, stream, &scalar->host);
 
 		if (status != CUBLAS_STATUS_SUCCESS)
@@ -169,7 +173,7 @@ transform_scalar_prepare(struct cblt_transform_scalar *scalar,
 #else
 	(void)stream;
 #endif
-	return (!omitted || cblt_transform_scalar_zero(scalar->host) ?
+	return (!omitted || cb_matrix_add_scalar_zero(scalar->host) ?
 	    CUBLAS_STATUS_SUCCESS : CUBLAS_STATUS_INVALID_VALUE);
 }
 
@@ -180,9 +184,9 @@ struct transform_operand {
 };
 
 static cublasStatus_t
-transform_input_prepare(struct cblt_transform_view *view,
-    struct cblt_transform_scalar *scalar, const struct transform_operand *input,
-    const struct cblt_transform_job *job, cublasLtPointerMode_t mode,
+transform_input_prepare(struct cb_matrix_add_view *view,
+    struct cb_matrix_add_scalar *scalar, const struct transform_operand *input,
+    const struct cb_matrix_add_job *job, cublasLtPointerMode_t mode,
     cudaStream_t stream)
 {
 	if (input->data != NULL) {
@@ -201,7 +205,7 @@ transform_input_prepare(struct cblt_transform_view *view,
 }
 
 static cublasStatus_t
-transform_dispatch(const struct cblt_transform_job *job,
+transform_dispatch(const struct cb_matrix_add_job *job,
     enum cblt_backend backend, cudaStream_t stream)
 {
 	if (job->c.rows == 0 || job->c.cols == 0)
@@ -216,7 +220,7 @@ transform_dispatch(const struct cblt_transform_job *job,
 	for (size_t batch = 0; batch < (size_t)job->c.batches; batch++)
 		for (size_t col = 0; col < job->c.cols; col++)
 			for (size_t row = 0; row < job->c.rows; row++)
-				cblt_transform_cell(job, row, col, batch);
+				cb_matrix_add_cell(job, row, col, batch);
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
@@ -234,7 +238,7 @@ cb_impl_cublasLtMatrixTransform(
 	    transform_settings_read(args->transformDesc);
 	const enum cblt_backend backend = cblt_backend_select();
 	cublasStatus_t status = transform_settings_check(&settings, backend);
-	struct cblt_transform_job job = {
+	struct cb_matrix_add_job job = {
 	    .output = args->C, .scale_type = settings.scale
 	};
 

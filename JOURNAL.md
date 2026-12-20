@@ -2235,3 +2235,8 @@ scratch in tmp/.
 - **Small batched matrix inversion.** Rows cublas-0264, cublas-0265, cublas-0266, cublas-0267.
 - **Typed complex GemmEx.** Rows cublas-0292.
 - Record the existing matrix-scaling constructor ABI blocker in the coverage matrix alongside the four recorded async transfer blockers.
+
+## 2026-12-20 #2433 Add native typed matrix addition
+
+- Add the four unsuffixed GEAM interfaces for padded column-major matrices, including transposed inputs, documented in-place cases, and host or device scalar pointers.
+- Share typed matrix addition with cuBLASLt transforms and verify both backends with guarded declaration reds, host results, and fake stream submissions.
