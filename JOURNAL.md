@@ -2448,3 +2448,12 @@ The staging fixture caught the text manifest being handled as ELF.
 The corrected guard checks the format and referenced files independently
 of the ELF checks on the binaries. All 21 generated arithmetic and vector
 PTX kernels compiled for sm_121. Device execution is pending.
+
+## 2026-12-20 #2433 GB10 context creation
+
+BE 7 reproduced the missing current context with the fake provider. A nested
+create/pop test failed three checks. Register and push under the registry
+lock and undo registration on allocation failure. Empty-stack fixtures now
+remove both created frames. The rebuilt arm64 library passed all 78 public
+stack checks. The fake driver probe completed and PTX reached readback.
+Fake launches do not execute arithmetic or establish native JIT support.

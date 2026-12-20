@@ -135,8 +135,9 @@ memory_test(void)
 	/* cuCtxSynchronize: no context is an invalid context. */
 	CHECK_EQ(cuCtxSynchronize(), CUDA_ERROR_INVALID_CONTEXT);
 	memory_device_test(device);
-	/* The host memory needs a context of its own: the device case
-	 * freed the one it made. */
+	CHECK_EQ(cuCtxDestroy(memory_context), CUDA_SUCCESS);
+	/* The host memory needs a context of its own: the caller
+	 * just destroyed the device context. */
 	memory_context = NULL;
 	CHECK_EQ(cuCtxCreate(&memory_context, CU_CTX_SCHED_AUTO, device),
 	    CUDA_SUCCESS);

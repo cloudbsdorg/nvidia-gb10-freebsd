@@ -156,6 +156,7 @@ cuda_registry_context_create(cuda_device *device, void *provider_context,
     CUcontext *context)
 {
 	cuda_context *entry;
+	CUresult result;
 
 	if (device == NULL || context == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -169,7 +170,16 @@ cuda_registry_context_create(cuda_device *device, void *provider_context,
 	pthread_mutex_lock(&cuda_registry_lock);
 	entry->next = registry.created;
 	registry.created = entry;
+	/* Publish the handle only after the caller has a new stack frame.
+	 * On failure cuCtxCreate still owns the provider context. */
+	result = cuda_context_push_locked(&entry->state);
+	if (result != CUDA_SUCCESS)
+		registry.created = entry->next;
 	pthread_mutex_unlock(&cuda_registry_lock);
+	if (result != CUDA_SUCCESS) {
+		free(entry);
+		return (result);
+	}
 	*context = &entry->state;
 	return (CUDA_SUCCESS);
 }

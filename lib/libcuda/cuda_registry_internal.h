@@ -43,8 +43,9 @@ extern pthread_cond_t cuda_registry_idle;
  * may be cancelled. */
 void cuda_registry_wait_nocancel(pthread_cond_t *cond, pthread_mutex_t *lock);
 
-/* Both calls require the registry lock. */
+/* These calls require the registry lock. */
 cuda_device *cuda_context_lookup_locked(const void *context);
+CUresult cuda_context_push_locked(CUcontext context);
 void cuda_context_unbind_locked(CUcontext context);
 
 #ifdef CUDA_NATIVE_TESTING

@@ -605,6 +605,8 @@ main(int argc, char **argv)
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxCreate(&ctx, 0, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxCreate(&ctx2, 0, 0), CUDA_SUCCESS);
+	/* Restore the first binding before testing an empty stack. */
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
 	gran = 1;
 	check_all_refuse(CUDA_ERROR_INVALID_CONTEXT);

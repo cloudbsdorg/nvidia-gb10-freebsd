@@ -169,6 +169,12 @@ cuda_registry_current_set(void *context)
 }
 
 CUresult
+cuda_context_push_locked(CUcontext context)
+{
+	return (bind_locked(context, false));
+}
+
+CUresult
 cuCtxPushCurrent(CUcontext ctx)
 {
 	CUresult result = cuda_registry_result();
@@ -176,7 +182,7 @@ cuCtxPushCurrent(CUcontext ctx)
 	if (result != CUDA_SUCCESS)
 		return (result);
 	pthread_mutex_lock(&cuda_registry_lock);
-	result = bind_locked(ctx, false);
+	result = cuda_context_push_locked(ctx);
 	pthread_mutex_unlock(&cuda_registry_lock);
 	return (result);
 }
