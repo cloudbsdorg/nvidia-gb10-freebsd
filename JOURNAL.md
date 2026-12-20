@@ -2346,3 +2346,9 @@ scratch in tmp/.
 - Plan to implement triangular matrix multiplication with `cublasStrmm` (cublas-0224), `cublasDtrmm` (cublas-0225), `cublasCtrmm` (cublas-0226), `cublasZtrmm` (cublas-0227).
 - Plan to implement symmetric and Hermitian matrix multiplication with `cublasSsymm` (cublas-0208), `cublasDsymm` (cublas-0209), `cublasCsymm` (cublas-0210), `cublasZsymm` (cublas-0211), `cublasChemm` (cublas-0232), `cublasZhemm` (cublas-0233).
 - Plan to add `cublasLtHeuristicsCacheGetCapacity` (cublas_lt-0040) to query capacity and `cublasLtHeuristicsCacheSetCapacity` (cublas_lt-0041) to update it.
+
+## 2026-12-20 #2433 Add native complex GEMM3M
+
+- Add C/Z GEMM3M through the existing typed GEMM validator and host and device backends. Accumulate three real dot products using Gauss reconstruction and retain the existing scalar epilogue.
+- Compiling `tests/libcublas/gemm3m_test.cc` with `-DTEST_COMPLEX` or `-DTEST_COMPLEX_DOUBLE` against the preceding SDK headers fails with an undeclared identifier for each GEMM3M name.
+- The host and fake runs of `tests/native_cublas_gemm3m_test.sh` cover the difference from ordinary GEMM rounding, padded transpose and conjugate-transpose products, invalid arguments, both scalar pointer modes, and closed-stream refusal.

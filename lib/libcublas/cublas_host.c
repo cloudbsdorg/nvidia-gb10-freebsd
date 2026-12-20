@@ -9,7 +9,7 @@
  */
 #include "cublas_backend.h"
 #include "cublas_internal.h"
-#include "gemm_math.h"
+#include "gemm_cell.h"
 
 /* The address of a matrix of the batch: a member of a pointer array, or the
  * stride away from the first. */

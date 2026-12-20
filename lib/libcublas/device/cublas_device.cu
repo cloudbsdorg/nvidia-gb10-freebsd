@@ -15,7 +15,7 @@
 
 #include "cublas_backend.h"
 #include "cublas_internal.h"
-#include "gemm_math.h"
+#include "gemm_cell.h"
 
 // Load both device factors when this output cell does work on the stream.
 static __device__ void

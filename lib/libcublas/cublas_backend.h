@@ -46,7 +46,7 @@ cb_job_dims(const struct cb_job *job)
 	const struct cb_gemm *g = job->g;
 	struct cb_dims d = { g->ta, g->tb, g->m,
 	    g->n, g->k, g->lda, g->ldb, g->ldc, job->adt, job->bdt, job->cdt,
-	    job->alpha, job->beta };
+	    g->three_multiply, job->alpha, job->beta };
 
 	return (d);
 }

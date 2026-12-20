@@ -41,6 +41,8 @@ libcublas.so.13 {
 		cublasZgemm_v2;
 		cublasZgemmBatched;
 		cublasZgemmStridedBatched;
+		cublasCgemm3m;
+		cublasZgemm3m;
 		cublasCgemmEx;
 		cublasGemmEx;
 		cublasGemmBatchedEx;

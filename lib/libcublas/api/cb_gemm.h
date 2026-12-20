@@ -10,6 +10,7 @@
 #ifndef CB_GEMM_H_
 #define CB_GEMM_H_
 
+#include <stdbool.h>
 #include <cublas_v2.h>
 
 /* How the matrices of a request are given. */
@@ -24,6 +25,7 @@ struct cb_gemm {
 	int form;
 	int ex;			/* the extended forms: types and algorithm count */
 	int typed_cgemmex;	/* fixed complex FP32 computation */
+	bool three_multiply;
 	cublasOperation_t ta, tb;
 	int m, n, k, lda, ldb, ldc;
 	int at, bt, ct, compute, algo, batch;

@@ -76,7 +76,8 @@ cublas_geam_device.o: ${GEAM_DEPS}
 cublas_geam_device.pico: ${GEAM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GEAM_CUDAFLAGS} -fPIC \
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
-CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_math.h \
+CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_cell.h \
+		${.CURDIR}/gemm_math.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
 		${SDK_HEADERS}/cuComplex.h
 cublas_device.o: ${CUDA_DEPS}

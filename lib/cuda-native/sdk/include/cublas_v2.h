@@ -229,6 +229,15 @@ CUBLAS_DECLARE_TYPED_GEMM(cuDoubleComplex, cublasZgemm_v2, cublasZgemmBatched,
     cublasZgemmStridedBatched)
 #undef CUBLAS_DECLARE_TYPED_GEMM
 
+cublasStatus_t cublasCgemm3m(cublasHandle_t handle, cublasOperation_t transa,
+    cublasOperation_t transb, int m, int n, int k, const cuComplex *alpha,
+    const cuComplex *A, int lda, const cuComplex *B, int ldb,
+    const cuComplex *beta, cuComplex *C, int ldc);
+cublasStatus_t cublasZgemm3m(cublasHandle_t handle, cublasOperation_t transa,
+    cublasOperation_t transb, int m, int n, int k, const cuDoubleComplex *alpha,
+    const cuDoubleComplex *A, int lda, const cuDoubleComplex *B, int ldb,
+    const cuDoubleComplex *beta, cuDoubleComplex *C, int ldc);
+
 cublasStatus_t cublasCgemmEx(cublasHandle_t handle, cublasOperation_t transa,
     cublasOperation_t transb, int m, int n, int k, const cuComplex *alpha,
     const void *A, cudaDataType_t Atype, int lda, const void *B,
