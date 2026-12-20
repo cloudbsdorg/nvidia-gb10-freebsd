@@ -39,6 +39,17 @@ cb_norm_root(Float value)
 	return (__builtin_bit_cast(Float, result));
 }
 
+/* A reciprocal of a divisor above 2^1022 is subnormal in binary64.
+ * Scale both operands by the same exact power of two before division. */
+static inline CB_REDUCE_HD double
+cb_norm_division_scale(double divisor)
+{
+	constexpr double reciprocal_limit = 0x1p1022;
+	constexpr double downscale = 0.25;
+
+	return (divisor > reciprocal_limit ? downscale : 1.0);
+}
+
 /* IEEE binary32 and binary64 fraction widths and exponent biases. */
 static inline CB_REDUCE_HD float
 cb_norm_root_f32(float value)

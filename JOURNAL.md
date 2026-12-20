@@ -2488,3 +2488,10 @@ factorization loops and use a two-dimensional narrow grid. Separate direct
 TRSM operands from pointer tables and load device alpha explicitly. The
 image regression checks both targets and the scalar lowering covers the
 low byte selector. Keep the GETRF invalid argument assertion.
+
+### #2433 GB10 double norm at large scale
+
+The core contains normalized values 5, 5 and 4. Only the last denominator
+has a subnormal reciprocal. Scale both operands by an exact power of two
+before division in the native scalar path. The root remains unchanged and
+passes the host reference comparisons. Confirm the diagnosis on hardware.
