@@ -57,6 +57,8 @@ dtype_of(int type)
 		return (CB_I32);
 	case CUDA_C_32F:
 		return (CB_C32);
+	case CUDA_C_64F:
+		return (CB_C64);
 	case CUDA_R_64F:
 		return (CB_F64);
 	case CUDA_R_32F:
@@ -83,6 +85,7 @@ static const combo combos[] = {
 	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST },
 	{ .in = CB_F64, .out = CB_F64, .compute = COMPUTE_64 },
 	{ .in = CB_C32, .out = CB_C32, .compute = COMPUTE_32 },
+	{ .in = CB_C64, .out = CB_C64, .compute = COMPUTE_64 },
 	{ .in = CB_I8, .out = CB_I32, .compute = COMPUTE_INT32 }
 };
 #define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
@@ -122,6 +125,8 @@ check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	if (g->ex && !algo_valid(g->algo))
 		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (g->ex && g->at == CUDA_C_64F)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	job->adt = dtype_of(g->at);
 	job->bdt = dtype_of(g->bt);
 	job->cdt = dtype_of(g->ct);
@@ -137,14 +142,14 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 {
 	enum cb_dtype dtype = CB_F32;
 
-	if (cls == COMPUTE_16)
+	if (job->adt == CB_C32 || job->adt == CB_C64)
+		dtype = job->adt;
+	else if (cls == COMPUTE_16)
 		dtype = CB_F16;
 	else if (cls == COMPUTE_64)
 		dtype = CB_F64;
 	else if (cls == COMPUTE_INT32)
 		dtype = CB_I32;
-	else if (job->adt == CB_C32)
-		dtype = CB_C32;
 
 	if (g->alpha == NULL || g->beta == NULL)
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -152,7 +157,7 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 	if (g->h->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
 		job->device_scales.alpha = g->alpha;
 		job->device_scales.beta = g->beta;
-		job->alpha = job->beta = (union cb_gemm_scalar){ .real = 0.0 };
+		job->alpha = job->beta = (union cb_gemm_scalar){ .c64 = {0, 0} };
 	} else {
 		job->alpha = cb_load_scalar(g->alpha, dtype);
 		job->beta = cb_load_scalar(g->beta, dtype);
@@ -298,7 +303,7 @@ cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
 	if (job->empty)
 		return (CUBLAS_STATUS_SUCCESS);
-	if ((job->adt == CB_F64 || job->adt == CB_C32) &&
+	if ((job->adt == CB_F64 || job->adt == CB_C32 || job->adt == CB_C64) &&
 	    !wide_layout_fits(g, cb_dtype_size(job->adt)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (check_pointers(g));

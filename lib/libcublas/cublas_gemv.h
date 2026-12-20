@@ -14,7 +14,8 @@
 enum cb_gemv_dtype {
 	CB_GEMV_F32,
 	CB_GEMV_F64,
-	CB_GEMV_C32
+	CB_GEMV_C32,
+	CB_GEMV_C64
 };
 
 enum cb_gemv_form {
@@ -35,6 +36,7 @@ struct cb_gemv_batch {
 };
 
 union cb_gemv_scalar {
+	cuDoubleComplex c64;
 	float f32;
 	double f64;
 	cuComplex c32;

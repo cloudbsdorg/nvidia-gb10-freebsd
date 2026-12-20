@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <cublas_v2.h>
+#include <cuComplex.h>
 #include <vector_types.h>
 
 /* cuComplex uses the CUDA float2 ABI. */
@@ -35,6 +36,7 @@ typedef cublasStatus_t (*strided_fn)(cublasHandle_t, cublasOperation_t, int,
     long long, const float *, float *, int, long long, int);
 typedef cublasStatus_t (*create_fn)(cublasHandle_t *);
 typedef cublasStatus_t (*destroy_fn)(cublasHandle_t);
+typedef cublasStatus_t (*set_mode_fn)(cublasHandle_t, cublasPointerMode_t);
 
 /* A two-row, three-column matrix with one padding entry per column. */
 enum { ROWS = 2, COLS = 3, LD = ROWS + 1, MATRIX_STORAGE = LD * COLS };
@@ -214,6 +216,8 @@ run_cgemv(cgemv_fn run, cublasHandle_t h)
 	    y[COLS - 1].x == 1 && y[COLS - 1].y == 11);
 }
 
+#include "gemv_z_host_fixture.h"
+
 struct batch_data {
 	float y[BATCH_COUNT * OUTPUT_STRIDE];
 	const float *a_members[BATCH_COUNT];
@@ -369,7 +373,6 @@ run_strided(strided_fn run, cublasHandle_t h)
 static void
 reject_device_scalars(void *library, sgemv_fn run, cublasHandle_t handle)
 {
-	typedef cublasStatus_t (*set_mode_fn)(cublasHandle_t, cublasPointerMode_t);
 	set_mode_fn set_mode = (set_mode_fn)dlsym(library, "cublasSetPointerMode_v2");
 	float result = zero;
 
@@ -424,6 +427,9 @@ main(int argc, char **argv)
 				run_dgemv((dgemv_fn)symbol, handle);
 			else if (strcmp(entry, "cublasCgemv_v2") == 0)
 				run_cgemv((cgemv_fn)symbol, handle);
+			else if (strcmp(entry, "cublasZgemv_v2") == 0)
+				run_zgemv((zgemv_fn)symbol, handle, (set_mode_fn)dlsym(
+				    library, "cublasSetPointerMode_v2"));
 			else if (strcmp(entry, "cublasSgemvBatched") == 0)
 				run_batch((batch_fn)symbol, handle);
 			else if (strcmp(entry, "cublasSgemvStridedBatched") == 0)

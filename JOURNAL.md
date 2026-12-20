@@ -2151,3 +2151,8 @@ scratch in tmp/.
 
 - Implement the signed INT8 input and INT32 output tuple in scalar GemmEx. Keep integer scales and accumulation in the shared host and device arithmetic. Check A and B alignment, leading dimensions and the output byte extent.
 - Guarded red reproduced rejection of an aligned request. Host and fake tests exercise exact integers, transposed input, rejected arguments, and stream-ordered integer scales.
+
+## 2026-12-20 #2433 Add native complex FP64 GEMM and GEMV
+
+- Expose scalar, strided and pointer-array Zgemm and scalar Zgemv. Keep complex FP64 arithmetic, matrix spans and device scalar transport at their declared widths.
+- Guarded missing-export reds and host precision, conjugation and invalid-argument checks. Fake launches exercised the three GEMM forms and scalar GEMV, with intentional launch refusals.

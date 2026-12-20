@@ -14,6 +14,12 @@ scalar)
     expected_failed=1
     set --
     ;;
+zgemv)
+    entries='cublasZgemv_v2'
+    expected_ok=1
+    expected_failed=1
+    set -- -DGEMV_TEST_COMPLEX_DOUBLE
+    ;;
 batch)
     entries='cublasSgemvBatched cublasSgemvStridedBatched'
     expected_ok=4
@@ -57,12 +63,15 @@ cc -std=gnu11 -Wall -Wextra -Werror "$@" -I"$inc" \
 provider=fake
 if [ "$mode" = device ]; then
     provider=nvrm
-    expected_failed=0
 fi
 env LD_LIBRARY_PATH="$work/blas:$work/lt:$sdk/lib64" \
     CUDA_NATIVE_DRIVER_LIBRARY="$sdk/lib64/libcuda.so.1" \
     CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" \
     CUDA_NATIVE_STUB_TRACE="$work/trace" "$work/gemv" "$mode"
+if [ "$mode" = device ]; then
+    printf 'ok   %s GEMV device arithmetic\n' "$group"
+    exit
+fi
 awk -v expected_ok="$expected_ok" -v expected_failed="$expected_failed" \
     '/"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
     END {

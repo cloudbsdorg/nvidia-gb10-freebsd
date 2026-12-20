@@ -29,7 +29,8 @@ struct gemv_request {
 static const size_t scalar_width[] = {
 	[CB_GEMV_F32] = sizeof(float),
 	[CB_GEMV_F64] = sizeof(double),
-	[CB_GEMV_C32] = sizeof(cuComplex)
+	[CB_GEMV_C32] = sizeof(cuComplex),
+	[CB_GEMV_C64] = sizeof(cuDoubleComplex)
 };
 
 static const struct cb_gemv_batch single = {
@@ -207,6 +208,7 @@ cb_impl_ ## name(const struct cb_args_ ## name *args)                      \
 GEMV_SCALAR_ENTRY(cublasSgemv_v2, CB_GEMV_F32)
 GEMV_SCALAR_ENTRY(cublasDgemv_v2, CB_GEMV_F64)
 GEMV_SCALAR_ENTRY(cublasCgemv_v2, CB_GEMV_C32)
+GEMV_SCALAR_ENTRY(cublasZgemv_v2, CB_GEMV_C64)
 
 #undef GEMV_SCALAR_ENTRY
 

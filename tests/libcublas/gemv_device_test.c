@@ -49,6 +49,26 @@ download(const struct fixture *fixture, void *data, const void *device,
 
 #ifndef GEMV_TEST_BATCH
 static void
+select_closed_stream(const struct fixture *fixture)
+{
+	cudaStream_t closed_stream;
+
+	CHECK(cudaStreamCreate(&closed_stream) == cudaSuccess);
+	CHECK(cudaStreamDestroy(closed_stream) == cudaSuccess);
+	CHECK(cublasSetStream(fixture->handle, closed_stream) ==
+	    CUBLAS_STATUS_SUCCESS);
+}
+
+static void
+restore_stream(const struct fixture *fixture)
+{
+	(void)cudaGetLastError();
+	CHECK(cublasSetStream(fixture->handle, fixture->stream) ==
+	    CUBLAS_STATUS_SUCCESS);
+}
+
+#ifndef GEMV_TEST_COMPLEX_DOUBLE
+static void
 test_single(const struct fixture *fixture)
 {
 	const float alpha = 2.0f, beta = 3.0f;
@@ -75,18 +95,11 @@ test_single(const struct fixture *fixture)
 	CHECK(actual == (fixture->fake ? initial : expected));
 
 	if (fixture->fake) {
-		cudaStream_t closed_stream;
-
-		CHECK(cudaStreamCreate(&closed_stream) == cudaSuccess);
-		CHECK(cudaStreamDestroy(closed_stream) == cudaSuccess);
-		CHECK(cublasSetStream(fixture->handle, closed_stream) ==
-		    CUBLAS_STATUS_SUCCESS);
+		select_closed_stream(fixture);
 		CHECK(cublasSgemv(fixture->handle, CUBLAS_OP_N, CELL_COUNT,
 		    CELL_COUNT, da, dm, CELL_COUNT, dx, UNIT_INCREMENT, db,
 		    dy, UNIT_INCREMENT) == CUBLAS_STATUS_EXECUTION_FAILED);
-		(void)cudaGetLastError();
-		CHECK(cublasSetStream(fixture->handle, fixture->stream) ==
-		    CUBLAS_STATUS_SUCCESS);
+		restore_stream(fixture);
 		download(fixture, &actual, dy, sizeof(actual));
 		CHECK(actual == initial);
 	}
@@ -122,25 +135,53 @@ test_double(const struct fixture *fixture)
 	CHECK(cudaFree((void *)da) == cudaSuccess);
 }
 
+#endif
+
+#ifdef GEMV_TEST_COMPLEX_DOUBLE
+typedef cuDoubleComplex complex_element;
+#define GEMV_COMPLEX cublasZgemv
+#define GEMV_PERTURBATION 0x1p-40
+#else
+typedef cuComplex complex_element;
+#define GEMV_COMPLEX cublasCgemv
+#define GEMV_PERTURBATION 0.0
+#endif
+
 static void
 test_complex(const struct fixture *fixture)
 {
-	const cuComplex alpha = {.x = 0, .y = 1}, beta = {.x = 1, .y = 1};
-	const cuComplex a = {.x = 1, .y = 2}, x = {.x = 1, .y = 1};
-	const cuComplex initial = {.x = 2, .y = 1}, expected = {.x = 2, .y = 6};
-	const cuComplex *da = upload(fixture, &alpha, sizeof(alpha));
-	const cuComplex *db = upload(fixture, &beta, sizeof(beta));
-	const cuComplex *dm = upload(fixture, &a, sizeof(a));
-	const cuComplex *dx = upload(fixture, &x, sizeof(x));
-	cuComplex *dy = upload(fixture, &initial, sizeof(initial));
-	const cuComplex want = fixture->fake ? initial : expected;
-	cuComplex actual;
+	const complex_element alpha = {.x = 0, .y = 1}, beta = {.x = 1, .y = 1};
+	const complex_element a = {.x = 1.0 + GEMV_PERTURBATION, .y = 2};
+	const complex_element x = {.x = 1, .y = 1};
+	const complex_element initial = {.x = 2, .y = 1};
+	const complex_element expected = {
+		.x = 2.0 - GEMV_PERTURBATION, .y = 6.0 + GEMV_PERTURBATION
+	};
+	const complex_element *da = upload(fixture, &alpha, sizeof(alpha));
+	const complex_element *db = upload(fixture, &beta, sizeof(beta));
+	const complex_element *dm = upload(fixture, &a, sizeof(a));
+	const complex_element *dx = upload(fixture, &x, sizeof(x));
+	complex_element *dy = upload(fixture, &initial, sizeof(initial));
+	const complex_element want = fixture->fake ? initial : expected;
+	complex_element actual;
 
-	CHECK(cublasCgemv(fixture->handle, CUBLAS_OP_C, CELL_COUNT, CELL_COUNT,
+	CHECK(GEMV_COMPLEX(fixture->handle, CUBLAS_OP_C, CELL_COUNT, CELL_COUNT,
+	    da, dm, CELL_COUNT, dx, UNIT_INCREMENT, NULL, dy, UNIT_INCREMENT) ==
+	    CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(GEMV_COMPLEX(fixture->handle, CUBLAS_OP_C, CELL_COUNT, CELL_COUNT,
 	    da, dm, CELL_COUNT, dx, UNIT_INCREMENT, db, dy, UNIT_INCREMENT) ==
 	    CUBLAS_STATUS_SUCCESS);
 	download(fixture, &actual, dy, sizeof(actual));
 	CHECK(actual.x == want.x && actual.y == want.y);
+#ifdef GEMV_TEST_COMPLEX_DOUBLE
+	if (fixture->fake) {
+		select_closed_stream(fixture);
+		CHECK(GEMV_COMPLEX(fixture->handle, CUBLAS_OP_C, CELL_COUNT,
+		    CELL_COUNT, da, dm, CELL_COUNT, dx, UNIT_INCREMENT, db,
+		    dy, UNIT_INCREMENT) == CUBLAS_STATUS_EXECUTION_FAILED);
+		restore_stream(fixture);
+	}
+#endif
 	CHECK(cudaFree(dy) == cudaSuccess);
 	CHECK(cudaFree((void *)dx) == cudaSuccess);
 	CHECK(cudaFree((void *)dm) == cudaSuccess);
@@ -254,8 +295,10 @@ main(int argc, char **argv)
 	CHECK(cublasSetPointerMode(fixture.handle, CUBLAS_POINTER_MODE_DEVICE) ==
 	    CUBLAS_STATUS_SUCCESS);
 #ifndef GEMV_TEST_BATCH
+#ifndef GEMV_TEST_COMPLEX_DOUBLE
 	test_single(&fixture);
 	test_double(&fixture);
+#endif
 	test_complex(&fixture);
 #else
 	test_batch(&fixture);

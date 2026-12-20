@@ -31,7 +31,7 @@
 
 /* The element types of a matrix. */
 enum cb_dtype {
-	CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_I8, CB_I32, CB_DTYPES
+	CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_I8, CB_I32, CB_C64, CB_DTYPES
 };
 
 /* The layout of the 16-bit and 32-bit floating point formats. */
@@ -166,6 +166,7 @@ cb_load(const void *p, int dt, long long i)
 
 /* A scalar keeps its original precision and both complex components. */
 union cb_gemm_scalar {
+	cuDoubleComplex c64;
 	double real;
 	cuComplex c32;
 	int32_t i32;
@@ -174,10 +175,12 @@ union cb_gemm_scalar {
 static inline CB_HD union cb_gemm_scalar
 cb_load_scalar(const void *p, enum cb_dtype dtype)
 {
-	union cb_gemm_scalar value;
+	union cb_gemm_scalar value = {{0, 0}};
 
 	if (dtype == CB_C32)
 		value.c32 = *(const cuComplex *)p;
+	else if (dtype == CB_C64)
+		value.c64 = *(const cuDoubleComplex *)p;
 	else if (dtype == CB_I32)
 		value.i32 = *(const int32_t *)p;
 	else
@@ -203,6 +206,8 @@ cb_dtype_size(int dt)
 {
 	if (dt == CB_C32)
 		return (sizeof(cuComplex));
+	if (dt == CB_C64)
+		return (sizeof(cuDoubleComplex));
 	if (dt == CB_F64)
 		return (sizeof(double));
 	if (dt == CB_I8)
@@ -267,56 +272,62 @@ cb_gemm_cell_int8(const struct cb_dims *d, const int8_t *A, const int8_t *B,
 	__builtin_memcpy(C + at, &out, sizeof(out));
 }
 
-static inline CB_HD bool
-cb_c32_zero(cuComplex value)
-{
-	return (value.x == 0.0f && value.y == 0.0f);
+/* Both complex precisions use the same operation and accumulation order. */
+#define CB_DEFINE_COMPLEX_GEMM(field, type, fma_fn)                           \
+static inline CB_HD bool                                                      \
+cb_##field##_zero(type value)                                                 \
+{                                                                             \
+	return (value.x == 0 && value.y == 0);                                \
+}                                                                             \
+                                                                              \
+static inline CB_HD type                                                      \
+cb_##field##_product(type x, type y)                                          \
+{                                                                             \
+	const type product = {                                                \
+		x.x * y.x - x.y * y.y,                                        \
+		x.x * y.y + x.y * y.x                                         \
+	};                                                                    \
+                                                                              \
+	return (product);                                                     \
+}                                                                             \
+                                                                              \
+static inline CB_HD void                                                      \
+cb_gemm_cell_##field(const struct cb_dims *d, const type *A, const type *B,   \
+    type *C, int i, int j, long long at)                                      \
+{                                                                             \
+	const type alpha = d->alpha.field, beta = d->beta.field;              \
+	type out = {0, 0};                                                    \
+                                                                              \
+	if (d->k > 0 && !cb_##field##_zero(alpha)) {                          \
+		type sum = {0, 0};                                            \
+                                                                              \
+		for (int p = 0; p < d->k; p++) {                              \
+			type x = A[cb_op_index(i, p, d->lda, d->ta)];         \
+			type y = B[cb_op_index(p, j, d->ldb, d->tb)];         \
+                                                                              \
+			if (d->ta == CUBLAS_OP_C)                             \
+				x.y = -x.y;                                   \
+			if (d->tb == CUBLAS_OP_C)                             \
+				y.y = -y.y;                                   \
+			sum.x = fma_fn(x.x, y.x, sum.x);                      \
+			sum.x = fma_fn(-x.y, y.y, sum.x);                     \
+			sum.y = fma_fn(x.x, y.y, sum.y);                      \
+			sum.y = fma_fn(x.y, y.x, sum.y);                      \
+		}                                                             \
+		out = cb_##field##_product(alpha, sum);                       \
+	}                                                                     \
+	if (!cb_##field##_zero(beta)) {                                       \
+		const type addend = cb_##field##_product(beta, C[at]);        \
+                                                                              \
+		out.x += addend.x;                                            \
+		out.y += addend.y;                                            \
+	}                                                                     \
+	C[at] = out;                                                          \
 }
 
-static inline CB_HD cuComplex
-cb_c32_product(cuComplex x, cuComplex y)
-{
-	const cuComplex product = {
-		x.x * y.x - x.y * y.y,
-		x.x * y.y + x.y * y.x
-	};
-
-	return (product);
-}
-
-static inline CB_HD void
-cb_gemm_cell_c32(const struct cb_dims *d, const cuComplex *A,
-    const cuComplex *B, cuComplex *C, int i, int j, long long at)
-{
-	const cuComplex alpha = d->alpha.c32, beta = d->beta.c32;
-	cuComplex out = {0.0f, 0.0f};
-
-	if (d->k > 0 && !cb_c32_zero(alpha)) {
-		cuComplex sum = {0.0f, 0.0f};
-
-		for (int p = 0; p < d->k; p++) {
-			cuComplex x = A[cb_op_index(i, p, d->lda, d->ta)];
-			cuComplex y = B[cb_op_index(p, j, d->ldb, d->tb)];
-
-			if (d->ta == CUBLAS_OP_C)
-				x.y = -x.y;
-			if (d->tb == CUBLAS_OP_C)
-				y.y = -y.y;
-			sum.x = __builtin_fmaf(x.x, y.x, sum.x);
-			sum.x = __builtin_fmaf(-x.y, y.y, sum.x);
-			sum.y = __builtin_fmaf(x.x, y.y, sum.y);
-			sum.y = __builtin_fmaf(x.y, y.x, sum.y);
-		}
-		out = cb_c32_product(alpha, sum);
-	}
-	if (!cb_c32_zero(beta)) {
-		const cuComplex addend = cb_c32_product(beta, C[at]);
-
-		out.x += addend.x;
-		out.y += addend.y;
-	}
-	C[at] = out;
-}
+CB_DEFINE_COMPLEX_GEMM(c32, cuComplex, __builtin_fmaf)
+CB_DEFINE_COMPLEX_GEMM(c64, cuDoubleComplex, __builtin_fma)
+#undef CB_DEFINE_COMPLEX_GEMM
 
 /* One element of C, in the validated precision. */
 static inline CB_HD void
@@ -330,6 +341,11 @@ cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
 	if (d->adt == CB_C32) {
 		cb_gemm_cell_c32(d, (const cuComplex *)A, (const cuComplex *)B,
 		    (cuComplex *)C, i, j, at);
+		return;
+	}
+	if (d->adt == CB_C64) {
+		cb_gemm_cell_c64(d, (const cuDoubleComplex *)A,
+		    (const cuDoubleComplex *)B, (cuDoubleComplex *)C, i, j, at);
 		return;
 	}
 	if (d->adt == CB_F64) {

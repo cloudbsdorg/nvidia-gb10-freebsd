@@ -129,9 +129,11 @@ typedef struct __half __half;
 #define cublasSgemm cublasSgemm_v2
 #define cublasDgemm cublasDgemm_v2
 #define cublasCgemm cublasCgemm_v2
+#define cublasZgemm cublasZgemm_v2
 #define cublasSgemv cublasSgemv_v2
 #define cublasDgemv cublasDgemv_v2
 #define cublasCgemv cublasCgemv_v2
+#define cublasZgemv cublasZgemv_v2
 #define cublasIsamax cublasIsamax_v2
 #define cublasIdamax cublasIdamax_v2
 #define cublasSasum cublasSasum_v2
@@ -197,6 +199,8 @@ CUBLAS_DECLARE_TYPED_GEMM(double, cublasDgemm_v2, cublasDgemmBatched,
     cublasDgemmStridedBatched)
 CUBLAS_DECLARE_TYPED_GEMM(cuComplex, cublasCgemm_v2, cublasCgemmBatched,
     cublasCgemmStridedBatched)
+CUBLAS_DECLARE_TYPED_GEMM(cuDoubleComplex, cublasZgemm_v2, cublasZgemmBatched,
+    cublasZgemmStridedBatched)
 #undef CUBLAS_DECLARE_TYPED_GEMM
 
 cublasStatus_t cublasGemmEx(cublasHandle_t handle, cublasOperation_t transa,
@@ -244,6 +248,10 @@ cublasStatus_t cublasDgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
 cublasStatus_t cublasCgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
     int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
     const cuComplex *x, int incx, const cuComplex *beta, cuComplex *y, int incy);
+cublasStatus_t cublasZgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
+    int m, int n, const cuDoubleComplex *alpha, const cuDoubleComplex *A,
+    int lda, const cuDoubleComplex *x, int incx, const cuDoubleComplex *beta,
+    cuDoubleComplex *y, int incy);
 
 cublasStatus_t cublasSgemvBatched(cublasHandle_t handle, cublasOperation_t trans,
     int m, int n, const float *alpha, const float *const Aarray[], int lda,

@@ -24,10 +24,17 @@ constexpr auto strided = cublasDgemmStridedBatched;
 constexpr auto pointers = cublasDgemmBatched;
 #elif defined(TEST_COMPLEX)
 #include <cuComplex.h>
+#if defined(TEST_COMPLEX_DOUBLE)
+using Element = cuDoubleComplex;
+constexpr auto single = cublasZgemm;
+constexpr auto strided = cublasZgemmStridedBatched;
+constexpr auto pointers = cublasZgemmBatched;
+#else
 using Element = cuComplex;
 constexpr auto single = cublasCgemm;
 constexpr auto strided = cublasCgemmStridedBatched;
 constexpr auto pointers = cublasCgemmBatched;
+#endif
 #else
 #error select TEST_HALF, TEST_DOUBLE or TEST_COMPLEX
 #endif
@@ -47,6 +54,8 @@ number(double real, [[maybe_unused]] double imag = 0.0)
 {
 #if defined(TEST_HALF)
 	return __float2half_rn(static_cast<float>(real));
+#elif defined(TEST_COMPLEX_DOUBLE)
+	return Element{real, imag};
 #elif defined(TEST_COMPLEX)
 	return make_cuComplex(static_cast<float>(real), static_cast<float>(imag));
 #else
@@ -241,6 +250,39 @@ verify_complex_inputs(Form form, const Call &call, const Element &zero,
 }
 #endif
 
+#if defined(TEST_COMPLEX_DOUBLE)
+static void
+verify_double_precision(Form form, const Call &call)
+{
+	// The real perturbation is lost if either operands or scales narrow.
+	constexpr double epsilon = 0x1p-40;
+	const Element alpha = number(1.0 + epsilon);
+	const Element beta = number(0.0);
+	const Element a[] = { number(1.0, epsilon), number(padding),
+	    number(1.0, epsilon), number(padding) };
+	const Element b[] = { number(1.0 + epsilon), number(padding),
+	    number(1.0 + epsilon), number(padding) };
+	const Element *a_pointers[] = { a, a + out_stride };
+	const Element *b_pointers[] = { b, b + out_stride };
+	Call precise = call;
+
+	call.c[0] = call.c[out_stride] = number(initial, initial_imag);
+	precise.k = 1;
+	precise.a = a;
+	precise.b = b;
+	precise.a_array = a_pointers;
+	precise.b_array = b_pointers;
+	precise.sa = precise.sb = out_stride;
+	precise.alpha = &alpha;
+	precise.beta = &beta;
+	assert(invoke(form, precise) == CUBLAS_STATUS_SUCCESS);
+	// The real and imaginary results are (1+e)² and -e(1+e)².
+	const double scaled = (1.0 + epsilon) * (1.0 + epsilon);
+	const double imag = -epsilon * scaled;
+	expect_cells(form, call.c, scaled, imag, scaled, imag);
+}
+#endif
+
 static void
 verify(Form form)
 {
@@ -334,6 +376,9 @@ verify(Form form)
 	expect_batch(scaled_initial, scaled_imag, scaled_initial, scaled_imag);
 #if defined(TEST_COMPLEX)
 	verify_complex_inputs(form, call, zero, poison, scaled_initial, scaled_imag);
+#endif
+#if defined(TEST_COMPLEX_DOUBLE)
+	verify_double_precision(form, call);
 #endif
 	assert(cublasDestroy(handle) == CUBLAS_STATUS_SUCCESS);
 }

@@ -46,57 +46,63 @@ CB_GEMV_REAL_CELL(f32, float)
 CB_GEMV_REAL_CELL(f64, double)
 #undef CB_GEMV_REAL_CELL
 
-static CB_GEMV_HD inline cuComplex
-gemv_complex_product(cuComplex a, cuComplex b)
-{
-	const cuComplex product = {
-		a.x * b.x - a.y * b.y,
-		a.x * b.y + a.y * b.x
-	};
-
-	return (product);
+/* Complex GEMV shares the reduction order and conjugation at both widths. */
+#define CB_GEMV_COMPLEX_CELL(SUFFIX, TYPE, PRODUCT)                           \
+static CB_GEMV_HD inline TYPE                                                 \
+PRODUCT(TYPE a, TYPE b)                                                       \
+{                                                                             \
+	const TYPE product = {                                                \
+		a.x * b.x - a.y * b.y,                                        \
+		a.x * b.y + a.y * b.x                                         \
+	};                                                                    \
+                                                                              \
+	return (product);                                                     \
+}                                                                             \
+                                                                              \
+static CB_GEMV_HD inline void                                                 \
+gemv_cell_ ## SUFFIX(const struct cb_gemv_job *job, int row)                  \
+{                                                                             \
+	const TYPE alpha = job->device_alpha != NULL ?                        \
+	    *(const TYPE *)job->device_alpha : job->alpha.SUFFIX;             \
+	const TYPE beta = job->device_beta != NULL ?                          \
+	    *(const TYPE *)job->device_beta : job->beta.SUFFIX;               \
+	const TYPE *a = (const TYPE *)job->a;                                 \
+	const TYPE *x = (const TYPE *)job->x;                                 \
+	TYPE *y = (TYPE *)job->y;                                             \
+	const int64_t y_index = job->y_start + (int64_t)row * job->incy;      \
+	const int64_t a_start = (int64_t)row * job->a_row_stride;             \
+	const bool alpha_zero = alpha.x == 0 && alpha.y == 0;                 \
+	TYPE sum = {0, 0};                                                    \
+                                                                              \
+	if (alpha_zero && beta.x == 1 && beta.y == 0)                         \
+		return;                                                       \
+	if (!alpha_zero) {                                                    \
+		for (int i = 0; i < job->inner; i++) {                        \
+			TYPE matrix = a[a_start + (int64_t)i *                \
+			    job->a_inner_stride];                             \
+			TYPE product;                                         \
+                                                                              \
+			if (job->conjugate)                                   \
+				matrix.y = -matrix.y;                         \
+			product = PRODUCT(matrix,                             \
+			    x[job->x_start + (int64_t)i * job->incx]);        \
+			sum.x += product.x;                                   \
+			sum.y += product.y;                                   \
+		}                                                             \
+		sum = PRODUCT(alpha, sum);                                    \
+	}                                                                     \
+	if (beta.x != 0 || beta.y != 0) {                                     \
+		const TYPE old = PRODUCT(beta, y[y_index]);                   \
+                                                                              \
+		sum.x += old.x;                                               \
+		sum.y += old.y;                                               \
+	}                                                                     \
+	y[y_index] = sum;                                                     \
 }
 
-static CB_GEMV_HD inline void
-gemv_cell_c32(const struct cb_gemv_job *job, int row)
-{
-	const cuComplex alpha = job->device_alpha != NULL ?
-	    *(const cuComplex *)job->device_alpha : job->alpha.c32;
-	const cuComplex beta = job->device_beta != NULL ?
-	    *(const cuComplex *)job->device_beta : job->beta.c32;
-	const cuComplex *a = (const cuComplex *)job->a;
-	const cuComplex *x = (const cuComplex *)job->x;
-	cuComplex *y = (cuComplex *)job->y;
-	const int64_t y_index = job->y_start + (int64_t)row * job->incy;
-	const int64_t a_start = (int64_t)row * job->a_row_stride;
-	const bool alpha_zero = alpha.x == 0 && alpha.y == 0;
-	cuComplex sum = {0, 0};
-
-	if (alpha_zero && beta.x == 1 && beta.y == 0)
-		return;
-	if (!alpha_zero) {
-		for (int i = 0; i < job->inner; i++) {
-			cuComplex matrix = a[a_start + (int64_t)i *
-			    job->a_inner_stride];
-			cuComplex product;
-
-			if (job->conjugate)
-				matrix.y = -matrix.y;
-			product = gemv_complex_product(matrix,
-			    x[job->x_start + (int64_t)i * job->incx]);
-			sum.x += product.x;
-			sum.y += product.y;
-		}
-		sum = gemv_complex_product(alpha, sum);
-	}
-	if (beta.x != 0 || beta.y != 0) {
-		const cuComplex old = gemv_complex_product(beta, y[y_index]);
-
-		sum.x += old.x;
-		sum.y += old.y;
-	}
-	y[y_index] = sum;
-}
+CB_GEMV_COMPLEX_CELL(c32, cuComplex, gemv_product_c32)
+CB_GEMV_COMPLEX_CELL(c64, cuDoubleComplex, gemv_product_c64)
+#undef CB_GEMV_COMPLEX_CELL
 
 /* Select the member from its device table or its signed byte displacement. */
 static CB_GEMV_HD inline void
@@ -125,6 +131,9 @@ cb_gemv_cell(const struct cb_gemv_job *job, int row)
 		break;
 	case CB_GEMV_C32:
 		gemv_cell_c32(job, row);
+		break;
+	case CB_GEMV_C64:
+		gemv_cell_c64(job, row);
 		break;
 	}
 }
