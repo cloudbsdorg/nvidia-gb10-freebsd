@@ -125,6 +125,7 @@ primary_release_body(cuda_device *device)
 		if (device->primary_state.references == 0) {
 			device->primary_state.magic = 0;
 			device->primary_state.id = 0;
+			device->primary_state.default_stream_id = 0;
 			provider_context = device->primary_state.provider_context;
 			device->primary_state.provider_context = NULL;
 			cuda_context_unbind_locked(&device->primary_state);

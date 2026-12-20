@@ -6,6 +6,7 @@
  * handle against its context, and the teardown with the context.  The calls
  * of the CUDA API are in cuda_stream.c and cuda_event.c.
  */
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@
 
 #include "cuda_internal.h"
 #include "cuda_sync_internal.h"
+#include "cuda_registry_internal.h"
 
 static pthread_mutex_t sync_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sync_idle = PTHREAD_COND_INITIALIZER;
@@ -119,6 +121,63 @@ stream_metadata(CUstream stream, struct stream_metadata *info)
 		info->priority = stream->priority;
 	}
 	pthread_mutex_unlock(&sync_lock);
+	return (result);
+}
+
+/* The registry lock protects the ID sequence and the current binding.
+ * Explicit streams also require sync_lock to exclude destruction. */
+static CUresult
+stream_id_locked(unsigned long long *slot, unsigned long long *output)
+{
+	if (*slot == 0) {
+		if (registry.last_stream_id == ULLONG_MAX)
+			return (CUDA_ERROR_OUT_OF_MEMORY);
+		*slot = ++registry.last_stream_id;
+	}
+	*output = *slot;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuStreamGetId(CUstream hStream, unsigned long long *streamId)
+{
+	struct cuda_sync_handle **link;
+	CUcontext ctx;
+	CUresult result;
+
+	if (streamId == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (hStream == NULL) {
+		ctx = cuda_current_context_locked();
+		result = ctx == NULL ? CUDA_ERROR_INVALID_CONTEXT :
+		    stream_id_locked(&ctx->default_stream_id, streamId);
+	} else {
+		pthread_mutex_lock(&sync_lock);
+		link = list_link_locked(&streams, hStream);
+		result = link == NULL ? CUDA_ERROR_INVALID_HANDLE :
+		    stream_id_locked(&hStream->id, streamId);
+		pthread_mutex_unlock(&sync_lock);
+	}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
+}
+
+CUresult
+cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus)
+{
+	struct stream_metadata info;
+	CUresult result;
+
+	if (captureStatus == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = stream_metadata(hStream, &info);
+	/* No native stream can currently enter graph capture. */
+	if (result == CUDA_SUCCESS)
+		*captureStatus = CU_STREAM_CAPTURE_STATUS_NONE;
 	return (result);
 }
 

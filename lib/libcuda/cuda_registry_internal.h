@@ -29,6 +29,7 @@ extern struct cuda_registry_table {
 	cuda_context *created;
 	/* Monotonic across primary releases and created-context teardown. */
 	unsigned long long last_context_id;
+	unsigned long long last_stream_id;
 	/* The allocations of every context.  The registry owns them, so it
 	 * knows which context they belong to and frees them when that
 	 * context goes away. */
@@ -46,6 +47,7 @@ extern pthread_cond_t cuda_registry_idle;
 void cuda_registry_wait_nocancel(pthread_cond_t *cond, pthread_mutex_t *lock);
 
 /* These calls require the registry lock. */
+CUcontext cuda_current_context_locked(void);
 cuda_device *cuda_context_lookup_locked(const void *context);
 CUresult cuda_context_push_locked(CUcontext context);
 void cuda_context_unbind_locked(CUcontext context);

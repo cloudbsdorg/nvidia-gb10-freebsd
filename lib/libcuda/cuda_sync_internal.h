@@ -73,6 +73,7 @@ struct cuda_sync_handle {
 struct CUstream_st {
 	struct cuda_sync_handle base;	/* first: the handle is the pointer */
 	int priority;
+	unsigned long long id; /* Assigned by the first ID query. */
 };
 
 struct CUevent_st {

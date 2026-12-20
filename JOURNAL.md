@@ -2194,3 +2194,10 @@ Rows 0094 and 0098 failed on undeclared calls. The default stream orders
 the synchronous copy, and host flag queries share the allocation hold
 with alias queries. All 35 new checks and 8277 range checks passed.
 GB10 and GB206 readback and host flag verification remain pending.
+
+## Stream identity and capture state (#2433)
+
+Rows 0200 and 0207 failed on missing declarations. The 65 identity
+checks cover default stream recreation, explicit streams, exhausted IDs
+and invalid handles. Valid streams cannot enter capture yet. All 73
+metadata and 46 context identity checks passed.

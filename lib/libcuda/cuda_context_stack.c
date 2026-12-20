@@ -201,16 +201,21 @@ bind_locked(CUcontext context, bool replace)
 	return (CUDA_SUCCESS);
 }
 
-struct CUctx_st *
+CUcontext
+cuda_current_context_locked(void)
+{
+	struct context_stack *stack = current_stack();
+
+	return (stack != NULL && stack->top != NULL ? stack->top->context : NULL);
+}
+
+CUcontext
 cuda_current_context(void)
 {
-	struct context_stack *stack;
-	CUcontext context = NULL;
+	CUcontext context;
 
 	pthread_mutex_lock(&cuda_registry_lock);
-	stack = current_stack();
-	if (stack != NULL && stack->top != NULL)
-		context = stack->top->context;
+	context = cuda_current_context_locked();
 	pthread_mutex_unlock(&cuda_registry_lock);
 	return (context);
 }

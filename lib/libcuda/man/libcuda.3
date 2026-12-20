@@ -122,6 +122,8 @@ libcuda
 .Ft CUresult
 .Fn cuStreamSynchronize "CUstream hStream"
 .Ft CUresult
+.Fn cuStreamGetId "CUstream hStream" "unsigned long long *streamId"
+.Fn cuStreamIsCapturing "CUstream hStream" "CUstreamCaptureStatus *captureStatus"
 .Fn cuStreamGetCtx "CUstream hStream" "CUcontext *pctx"
 .Fn cuStreamGetFlags "CUstream hStream" "unsigned int *flags"
 .Fn cuStreamGetPriority "CUstream hStream" "int *priority"
@@ -989,6 +991,14 @@ reports the least priority 0 and the greatest priority -1; a priority outside
 the range given to
 .Fn cuStreamCreateWithPriority
 is taken into it.
+.Pp
+.Fn cuStreamGetId
+returns a process-wide unique identifier for each stream lifetime.
+Each context owns its default stream.
+.Fn cuStreamIsCapturing
+reports
+.Dv CU_STREAM_CAPTURE_STATUS_NONE
+for valid streams because graph capture is unavailable.
 .Pp
 .Fn cuStreamGetCtx ,
 .Fn cuStreamGetFlags
