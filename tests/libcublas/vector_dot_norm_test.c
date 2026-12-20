@@ -206,10 +206,9 @@ main(int argc, char **argv)
 
 	assert(cublasCreate(&handle) == CUBLAS_STATUS_SUCCESS);
 #ifdef VECTOR_DOT_DEVICE
-	const bool invalid_only = argc > 1 && strcmp(argv[1], "invalid") == 0;
-	const bool fake = argc > 1 && strcmp(argv[1], "fake") == 0;
+	const struct dot_test_mode mode = read_dot_test_mode(argc, argv);
 
-	run_device(handle, &data, fake, invalid_only);
+	run_device(handle, &data, mode.fake, mode.invalid_only);
 #else
 	(void)argc;
 	(void)argv;

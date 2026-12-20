@@ -6,8 +6,23 @@
 #define CUBLAS_VECTOR_DOT_DEVICE_FIXTURE_H
 
 #include <assert.h>
+#include <stdbool.h>
+#include <string.h>
 #include <cuda_runtime_api.h>
 #include <cublas_v2.h>
+
+struct dot_test_mode {
+	bool fake, invalid_only;
+};
+
+static inline struct dot_test_mode
+read_dot_test_mode(int argc, char **argv)
+{
+	return ((struct dot_test_mode){
+		.fake = argc > 1 && strcmp(argv[1], "fake") == 0,
+		.invalid_only = argc > 1 && strcmp(argv[1], "invalid") == 0
+	});
+}
 
 static inline void *
 open_dot_device(cublasHandle_t handle, cudaStream_t *stream,

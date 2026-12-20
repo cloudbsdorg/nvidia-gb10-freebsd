@@ -14,8 +14,8 @@ device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
 *) echo 'unknown reduction test backend' >&2; exit 2 ;;
 esac
 case "$suite" in
-all) groups='absolute dot-norm complex-dot' ;;
-absolute|dot-norm|complex-dot) groups=$suite ;;
+all) groups='absolute dot-norm complex-dot complex-norm' ;;
+absolute|dot-norm|complex-dot|complex-norm) groups=$suite ;;
 *) echo 'unknown reduction test group' >&2; exit 2 ;;
 esac
 work=$(mktemp -d "$TMPDIR/cublas-reductions.XXXXXXXX")
@@ -60,6 +60,10 @@ for group in $groups; do
         # Four arithmetic cases in both pointer modes and one empty device
         # result, for each of the two operations.
         launches=18
+    elif [ "$group" = complex-norm ]; then
+        source="$root/tests/libcublas/vector_complex_norm_test.c"
+        # Four arithmetic cases in both modes and three empty device results.
+        launches=11
     else
         source="$root/tests/libcublas/vector_dot_norm_test.c"
         # Seven arithmetic cases in both modes, plus two empty device results.
@@ -93,11 +97,16 @@ for group in $groups; do
             LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
                 CUDA_NATIVE_STUB_TRACE="$trace" CUBLAS_NATIVE_BACKEND=device \
                 CUDA_NATIVE_BACKEND=fake "$bin" fake
-            awk -v expected="$launches" '
-                /"event":"launch"/ && /"status":0/ { accepted++ }
+            if [ "$group" = complex-norm ]; then
+                refused_expected=2
+            else
+                refused_expected=any
+            fi
+            awk -v expected="$launches" -v failures="$refused_expected" '
+                /"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
                 END {
                     printf "%d launches accepted (expected %d)\n", accepted, expected;
-                    exit !(accepted == expected)
+                    exit !(accepted == expected && (failures == "any" || refused == failures))
                 }' "$trace"
             ;;
         device)

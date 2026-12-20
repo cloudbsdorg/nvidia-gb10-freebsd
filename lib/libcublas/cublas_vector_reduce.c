@@ -166,6 +166,22 @@ reduce_ex(cublasHandle_t handle, struct cb_reduce_job job, cudaDataType_t input,
 	return (reduce(handle, job, result));
 }
 
+/* A typed complex norm has the corresponding real result and computation. */
+#define CB_COMPLEX_NORM_EXPORT(NAME, COMPLEX, REAL, INPUT, OUTPUT)             \
+cublasStatus_t                                                               \
+NAME(cublasHandle_t handle, int n, const COMPLEX *x, int incx, REAL *result)    \
+{                                                                            \
+	struct cb_reduce_job job = reduce_job(CB_REDUCE_NORM, CB_REDUCE_FLOAT, \
+	    n, x, incx, NULL, 0);                                              \
+	return (reduce_ex(handle, job, INPUT, INPUT, OUTPUT, result, OUTPUT)); \
+}
+
+CB_COMPLEX_NORM_EXPORT(cublasScnrm2_v2, cuComplex, float,
+    CUDA_C_32F, CUDA_R_32F)
+CB_COMPLEX_NORM_EXPORT(cublasDznrm2_v2, cuDoubleComplex, double,
+    CUDA_C_64F, CUDA_R_64F)
+#undef CB_COMPLEX_NORM_EXPORT
+
 cublasStatus_t
 cb_impl_cublasDotEx(const struct cb_args_cublasDotEx *a)
 {

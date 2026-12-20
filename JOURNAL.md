@@ -2250,3 +2250,8 @@ scratch in tmp/.
 
 - Add complex FP32 and FP64 in-place vector scaling through the existing typed update dispatch. Preserve host and device factor pointers and the no-work behavior for nonpositive increments.
 - Guarded missing-declaration reds, complex arithmetic and precision checks, both alpha modes, fake stream refusals, and S/D scaling regressions.
+
+## 2026-12-20 #2433 Add native complex vector norms
+
+- Add Scnrm2 and Dznrm2 through native scaled complex reduction with real results in both pointer modes. Keep the inventory IDs and use the public API names.
+- Guarded declaration reds, host complex magnitude and output-width checks, fake scalar-result ordering, empty inputs, and existing reduction regressions.
