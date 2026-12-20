@@ -9,6 +9,8 @@
 #ifndef _NVKMS_BACKEND_H_
 #define _NVKMS_BACKEND_H_
 
+#include <limits.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -41,17 +43,17 @@ struct nvkms_connector {
 	int		type;		/* enum nvkms_connector_type */
 	int		signal_format;	/* enum nvkms_signal_format */
 	int		connected;
-	uint32_t	dpy_id;		/* the display the connector drives */
+	uint32_t	dpy_id;		/* the static display of the connector */
+	uint32_t	possible_heads;	/* hardware routing capability */
 	unsigned	nmode;
 	nvkms_mode	*mode;
 	nvkms_edid	edid;
 };
 
 struct nvkms_head {
-	nvkms_disp	*disp;
 	unsigned	index;		/* the head in the disp */
-	uint32_t	dpy_id;		/* the display the head drives */
-	unsigned	connector;	/* the connector in the disp */
+	uint32_t	dpy_id;		/* NVKMS_DPY_UNKNOWN in this slice */
+	unsigned	connector;	/* NVKMS_CONNECTOR_UNKNOWN in this slice */
 };
 
 struct nvkms_ctx {
@@ -67,16 +69,8 @@ struct nvkms_ctx {
  * version it speaks, lists the GPUs and allocates the display device of a
  * GPU.  The framework holds no name of a chip, a board or a machine.
  */
-/* The score of a provider: the higher one wins among the usable ones.  The
- * driver beats the fixtures, so a machine with a driver reads the driver. */
-#define NVKMS_BACKEND_SCORE_REAL	10
-#define NVKMS_BACKEND_SCORE_FAKE	1
-
 typedef struct nvkms_backend_ops {
 	const char	*name;
-	int		score;		/* higher wins among usable backends */
-	/* 1 when this backend can run on this host. */
-	int		(*probe)(void);
 	/* Open the display device.  Returns enum nvkms_error. */
 	int		(*open)(nvkms_backend **be, const nvkms_open_opts *opts,
 		    char *err, size_t errlen);
@@ -92,12 +86,9 @@ typedef struct nvkms_backend_ops {
 	void		(*free_device)(nvkms_backend *be, nvkms_device *dev);
 } nvkms_backend_ops;
 
-/* Registry: the providers, and the one that is selected. */
-int	nvkms_backend_register(const nvkms_backend_ops *ops);
 const nvkms_backend_ops *nvkms_backend_select(const char *name);
-void	nvkms_registry_builtin(void);
-extern const nvkms_backend_ops nvkms_backend_real_ops;
-extern const nvkms_backend_ops nvkms_backend_fake_ops;
+void	nvkms_backend_name_error(const char *name, bool from_env, char *err,
+	    size_t errlen);
 
 /* The message of a failure, in the caller's buffer. */
 void	nvkms_set_err(char *buf, size_t len, const char *msg);
@@ -114,7 +105,17 @@ void	nvkms_edid_parse(nvkms_edid *edid);
 void	nvkms_json_edid(FILE *fp, const nvkms_edid *edid);
 void	nvkms_json_preferred_mode(FILE *fp, const nvkms_connector *conn);
 
-void	nvkms_add_heads(nvkms_disp *disp, uint32_t dpy_id, uint32_t head_mask,
-	    unsigned connector_index);
+/* Inventory scope: only static displays, including their connection state. */
+#define NVKMS_DISPLAY_SCOPE_STATIC	"static"
+
+void	nvkms_init_heads(nvkms_disp *disp, unsigned count);
+
+/* Every set bit must name a head on the same disp. */
+static inline bool
+nvkms_possible_heads_valid(const nvkms_disp *disp, uint32_t mask)
+{
+	return (disp->nhead >= sizeof(mask) * CHAR_BIT ||
+	    (mask >> disp->nhead) == 0);
+}
 
 #endif /* _NVKMS_BACKEND_H_ */

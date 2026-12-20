@@ -30,11 +30,16 @@ test_open(void)
 	ctx = NULL;
 	memset(&opts, 0, sizeof(opts));
 	opts.backend = "nosuch";
-	check(nvkms_open(&ctx, &opts, err, sizeof(err)) == NVKMS_E_NOBACKEND,
+	check(nvkms_open(&ctx, &opts, err, sizeof(err)) == NVKMS_E_INVAL,
 	    "an unknown backend is refused");
 	check(ctx == NULL, "an unknown backend leaves no context");
 	check(strstr(err, "nvkms") != NULL && strstr(err, "fake") != NULL,
 	    "the message about an unknown backend names the known ones");
+
+	opts.backend = "";
+	check(nvkms_open(&ctx, &opts, err, sizeof(err)) == NVKMS_E_INVAL,
+	    "an explicitly empty backend is refused");
+	check(ctx == NULL, "an explicitly empty backend leaves no context");
 
 	/* Unknown flags and options of another version: refused. */
 	err[0] = '\0';
@@ -142,15 +147,17 @@ test_device(void)
 	check(nvkms_disp_head_get(disp, 0, NULL) == NVKMS_E_NODEV,
 	    "a null head out is refused");
 	check(nvkms_head_index(head) == 0, "the first head is the head 0");
-	check(nvkms_head_dpy_id(head) == 1, "the first head drives display 1");
-	check(nvkms_head_connector_index(head) == 0,
-	    "the first head is driven by the connector 0");
+	check(nvkms_head_dpy_id(head) == NVKMS_DPY_UNKNOWN,
+	    "the first head has no known active display");
+	check(nvkms_head_connector_index(head) == NVKMS_CONNECTOR_UNKNOWN,
+	    "the first head has no known active connector");
 	check(nvkms_disp_head_get(disp, 1, &head) == NVKMS_OK,
 	    "the second head is readable");
 	check(nvkms_head_index(head) == 1, "the second head is the head 1");
-	check(nvkms_head_dpy_id(head) == 2, "the second head drives display 2");
-	check(nvkms_head_connector_index(head) == 1,
-	    "the second head is driven by the connector 1");
+	check(nvkms_head_dpy_id(head) == NVKMS_DPY_UNKNOWN,
+	    "the second head has no known active display");
+	check(nvkms_head_connector_index(head) == NVKMS_CONNECTOR_UNKNOWN,
+	    "the second head has no known active connector");
 	check(nvkms_device_free(dev) == NVKMS_OK, "the device is freed");
 	check(nvkms_device_free(NULL) == NVKMS_E_INVAL,
 	    "freeing no device is refused");

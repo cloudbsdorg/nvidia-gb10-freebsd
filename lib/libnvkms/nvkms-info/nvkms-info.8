@@ -20,6 +20,9 @@ lists the NVIDIA displays through
 .Xr nvkms 3 :
 the GPUs, their disps, their connectors, the displays attached to them, the
 EDID of each, the preferred mode and the number of modes.
+The display scope is static and excludes dynamic DisplayPort MST displays.
+The listing gives the possible heads for each connector and leaves active
+head associations unknown.
 .Pp
 The tool reads and nothing else.
 It opens the display device read-only, and it sends no modeset and no
@@ -30,10 +33,23 @@ The options are:
 .It Fl j , Fl -json
 Print one JSON document instead of the text.
 The contract of the document is
-.Pa nvkms-info-1.schema.json ,
+.Pa nvkms-info-2.schema.json ,
 under
-.Pa /usr/share/nvkms/schema .
+.Pa /usr/local/share/nvkms/schema .
 Every version in it is a string and its integer parts.
+If backend selection or opening fails, the schema describes an error document
+with the error code and message.
+The error code follows the extensible vocabulary of
+.Fn nvkms_error_id
+in
+.Xr nvkms 3 .
+It includes
+.Dq no_backend
+for backend selection failure,
+.Dq open_failed
+for device open failure, and
+.Dq version_mismatch
+for version refusal.
 .It Fl s , Fl -schema
 Print the JSON Schema of the document, and nothing else.
 .It Fl b , Fl -backend Ar name
@@ -44,16 +60,20 @@ for the driver, or
 for the fixtures of the test build.
 When this option is omitted, the tool uses
 .Ev NVKMS_BACKEND
-if set.
-Otherwise it selects
+if it has a nonempty value.
+Otherwise it attempts
 .Dq nvkms
-when the modeset device is present, or
+and reports an error if the modeset device is unavailable.
+Select
 .Dq fake
-when it is absent.
+explicitly to use the test backend.
 The installed fake backend returns an empty listing.
 .It Fl d , Fl -device Ar path
 The display device to read.
-The default is
+The path must identify the modeset character device.
+With this option and automatic selection, the tool attempts the real backend
+even if the default node is absent.
+The default path is
 .Pa /dev/nvidia-modeset .
 .It Fl h , Fl -help
 Print the usage and exit.
@@ -64,6 +84,7 @@ Print the usage and exit.
 The backend to read through, when no
 .Fl -backend
 is given.
+An empty value has the same effect as an unset variable.
 .It Ev NVKMS_FAKE_FAIL
 The fault the fake backend injects, for the tests.
 The exact names are
@@ -79,8 +100,21 @@ and
 .Dq modes .
 .El
 .Sh EXIT STATUS
-.Ex -std nvkms-info
-A machine without an NVIDIA display is a success: the listing is empty.
+.Bl -tag -width indent
+.It 0
+The inventory succeeded, including an empty inventory.
+.It 1
+Backend selection, backend opening, or one or more GPU queries failed.
+An invalid
+.Ev NVKMS_BACKEND
+value is a backend selection failure.
+The listing preserves any successful GPU results and includes an error
+for each failed GPU query.
+.It 2
+The command line was invalid, including an unknown
+.Fl -backend
+value.
+.El
 .Sh EXAMPLES
 .Bd -literal -offset indent
 nvkms-info

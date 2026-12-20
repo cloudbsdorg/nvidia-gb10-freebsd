@@ -20,11 +20,13 @@
 .Nm nvkms_disp_gpu_string ,
 .Nm nvkms_disp_connector_count ,
 .Nm nvkms_disp_connector_get ,
+.Nm nvkms_disp_display_scope ,
 .Nm nvkms_disp_head_count ,
 .Nm nvkms_disp_head_get ,
 .Nm nvkms_connector_type ,
 .Nm nvkms_connector_signal_format ,
 .Nm nvkms_connector_connected ,
+.Nm nvkms_connector_possible_heads ,
 .Nm nvkms_connector_edid ,
 .Nm nvkms_connector_mode_count ,
 .Nm nvkms_connector_mode_get ,
@@ -85,6 +87,8 @@ libnvkms
 .Fn nvkms_disp_connector_count "const nvkms_disp *disp"
 .Ft int
 .Fn nvkms_disp_connector_get "const nvkms_disp *disp" "unsigned index" "nvkms_connector **connp"
+.Ft "const char *"
+.Fn nvkms_disp_display_scope "const nvkms_disp *disp"
 .Ft unsigned
 .Fn nvkms_disp_head_count "const nvkms_disp *disp"
 .Ft int
@@ -97,6 +101,8 @@ libnvkms
 .Fn nvkms_connector_signal_format "const nvkms_connector *conn"
 .Ft int
 .Fn nvkms_connector_connected "const nvkms_connector *conn"
+.Ft uint32_t
+.Fn nvkms_connector_possible_heads "const nvkms_connector *conn"
 .Ft const nvkms_edid *
 .Fn nvkms_connector_edid "const nvkms_connector *conn"
 .Ft unsigned
@@ -173,6 +179,23 @@ never sets a mode: it reads what the driver reports.
 sends the NVKMS version string in the device allocation request.
 On success it reads the disps, connectors, heads, EDID and modes of the
 allocated display device.
+.Fn nvkms_disp_display_scope
+returns
+.Dq static .
+The inventory covers static displays and excludes dynamic DisplayPort MST
+displays.
+.Fn nvkms_connector_possible_heads
+returns a mask of heads the connector's static display can use.
+Active associations are unknown, so
+.Fn nvkms_head_dpy_id
+and
+.Fn nvkms_head_connector_index
+return
+.Dv NVKMS_DPY_UNKNOWN
+and
+.Dv NVKMS_CONNECTOR_UNKNOWN ,
+respectively.
+.Pp
 .Fn nvkms_device_free
 releases the device and everything read from it, in the reverse order.
 .Pp
@@ -188,10 +211,10 @@ A program that compares versions compares the parts, never the strings.
 The JSON writers print the listing of
 .Xr nvkms-info 8
 as one document, and the schema of that document.
-The schema the library prints is the schema it was built with; the file
-under
-.Pa /usr/share/nvkms/schema
-is the same file.
+The library prints its embedded schema.
+The same schema is installed as
+.Pa /usr/local/share/nvkms/schema/nvkms-info-2.schema.json .
+The version 1 schema is also installed for use with older documents.
 .Sh RETURN VALUES
 .Fn nvkms_open ,
 .Fn nvkms_gpu_get ,
@@ -212,8 +235,7 @@ The other calls return a count, a pointer, a version or a name.
 .Sh ERRORS
 .Bl -tag -width "NVKMS_E_NOENT"
 .It Dv NVKMS_E_NOBACKEND
-No backend is usable: the display device is missing, so the NVIDIA modeset
-module is not loaded, or the named backend is unknown.
+No backend is usable, or the environment names an unknown backend.
 .It Dv NVKMS_E_OPEN
 The display device could not be opened.
 .It Dv NVKMS_E_VERSION
@@ -223,8 +245,8 @@ An NVKMS request failed.
 .It Dv NVKMS_E_NOMEM
 Out of memory.
 .It Dv NVKMS_E_INVAL
-A bad argument, an unknown flag, or options that were built for another
-version of the library.
+A bad argument, an unknown backend or flag in the open options, or options
+that were built for another version of the library.
 .It Dv NVKMS_E_NODEV
 No such GPU, disp, connector, head or mode.
 .It Dv NVKMS_E_NOSUP

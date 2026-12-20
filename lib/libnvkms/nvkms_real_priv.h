@@ -15,16 +15,12 @@
 
 #include "nvkms_backend.h"
 
-#ifndef NVKMS_PATH_MAX
-#define NVKMS_PATH_MAX		PATH_MAX
-#endif
-
 /* The node the driver serves the NVKMS interface on. */
-#define NVKMS_DEVICE_PATH	"/dev/nvidia-modeset"
+#define NVKMS_DEVICE_NAME	"nvidia-modeset"
+#define NVKMS_DEVICE_PATH	"/dev/" NVKMS_DEVICE_NAME
 
 struct nvkms_real {
 	int	fd;
-	char	path[NVKMS_PATH_MAX];
 	/* The GPUs, found through libnvrm: the RM device id of a GPU is
 	 * what the NVKMS device allocation names. */
 	nvrm_ctx	*rm;

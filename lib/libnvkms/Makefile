@@ -29,11 +29,28 @@ OGKM?=	${GB10_WORK:U${.CURDIR}/../../work}/sources/open-gpu-kernel-modules-${OGK
 LIB=		nvkms
 SHLIB_MAJOR=	1
 VERSION_MAP=	${.CURDIR}/Version.map
-SRCS=		nvkms.c nvkms_edid.c nvkms_fake.c nvkms_json.c \
-		nvkms_json_schema.c nvkms_names.c nvkms_query.c \
-		nvkms_real.c nvkms_registry.c
+SRCS=		nvkms.c nvkms_edid.c nvkms_json.c nvkms_json_schema.c \
+		nvkms_names.c nvkms_query.c nvkms_registry.c
+# Read the provider paths once. The generated header supplies archive
+# references from the same basenames that make adds to SRCS.
+PROVIDER_LIST=	${.CURDIR}/nvkms_providers.def
+NVKMS_PROVIDERS!=	awk 'NF && $$1 !~ /^\#/ { print $$1 }' ${PROVIDER_LIST:Q}
+.for provider in ${NVKMS_PROVIDERS}
+.PATH:		${.CURDIR}/${provider:H}
+SRCS+=		${provider:T}
+.endfor
+SRCS+=		nvkms_provider_table.h
+CLEANFILES+=	nvkms_provider_table.h nvkms_provider_table.h.tmp
+
+nvkms_provider_table.h: .NOTMAIN ${PROVIDER_LIST} ${.CURDIR}/Makefile
+	: > ${.TARGET}.tmp
+.for provider in ${NVKMS_PROVIDERS}
+	@printf 'NVKMS_PROVIDER(%s)\n' ${provider:T:R} >> ${.TARGET}.tmp
+.endfor
+	mv ${.TARGET}.tmp ${.TARGET}
+
 # Embed the installed JSON Schema verbatim.
-SCHEMA=		${.CURDIR}/schema/nvkms-info-1.schema.json
+SCHEMA=		${.CURDIR}/schema/nvkms-info-2.schema.json
 SRCS+=		nvkms_schema.h
 CLEANFILES+=	nvkms_schema.h nvkms_schema.h.tmp
 CFLAGS+=	-I${.OBJDIR}
@@ -62,7 +79,7 @@ INCS=		include/nvkms/nvkms.h include/nvkms/nvkms_info.h \
 MAN=		man/nvkms.3 man/nvkms.7
 # The man links come from Version.map, the one list of the exported calls:
 # every call of NVKMS_1.0 links to nvkms.3.
-NVKMS_FUNCS!=	awk '/^NVKMS_1\.0 /{v=1;next} /^}/{v=0} v && /^\t\tnvkms_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
+NVKMS_FUNCS!=	awk -f ${.CURDIR:Q}/manual_aliases.awk ${VERSION_MAP:Q}
 .for f in ${NVKMS_FUNCS}
 MLINKS+=	nvkms.3 ${f}.3
 .endfor
@@ -81,11 +98,9 @@ CFLAGS+=	-I${OGKM}/src/nvidia-modeset/interface \
 		-I${OGKM}/src/common/unix/common/inc \
 		-I${OGKM}/src/common/inc
 WARNS?=		3
-# pthread_once for the registry.  LDADD, not LIBADD: LIBADD is only
-# processed by a build inside the FreeBSD source tree.
 # Only the PIC objects (the shared library) carry symbol versions; the static
 # archive keeps the plain names.
 SHARED_CFLAGS+=	-DNVKMS_SHLIB
-LDADD=		-lthr -lnvrm
+LDADD=		-lnvrm
 
 .include <bsd.lib.mk>

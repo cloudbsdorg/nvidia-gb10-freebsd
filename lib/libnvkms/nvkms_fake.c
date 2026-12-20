@@ -56,12 +56,6 @@ failed(const char *name)
 	return (strcmp(fake_fail(), name) == 0);
 }
 
-static int
-fake_probe(void)
-{
-	return (1);
-}
-
 /* Is the fault one the fake backend knows? */
 static int
 known_fault(const char *name)
@@ -155,6 +149,10 @@ fake_connector(nvkms_disp *disp, const nvkms_fake_connector *fc, char *err,
 	nvkms_connector *conn = &disp->conn[disp->nconn];
 	unsigned i;
 
+	if (!nvkms_possible_heads_valid(disp, fc->head_mask)) {
+		nvkms_set_err(err, errlen, "the fixture connector names an unknown head");
+		return (NVKMS_E_IO);
+	}
 	conn->disp = disp;
 	conn->handle = fc->handle;
 	conn->type = fc->type;
@@ -185,7 +183,7 @@ fake_connector(nvkms_disp *disp, const nvkms_fake_connector *fc, char *err,
 			    fc->mode[i].pixel_clock_hz;
 			conn->mode[i].refresh_mhz = fc->mode[i].refresh_mhz;
 			conn->mode[i].refresh_hz =
-			    fc->mode[i].refresh_mhz / 1000;
+			    fc->mode[i].refresh_mhz / NVKMS_MILLIHZ_PER_HZ;
 			conn->mode[i].preferred = fc->mode[i].preferred;
 			conn->mode[i].source = fc->mode[i].source;
 			(void)snprintf(conn->mode[i].name,
@@ -193,7 +191,7 @@ fake_connector(nvkms_disp *disp, const nvkms_fake_connector *fc, char *err,
 		}
 		conn->nmode = fc->nmode;
 	}
-	nvkms_add_heads(disp, fc->dpy_id, fc->head_mask, disp->nconn);
+	conn->possible_heads = fc->head_mask;
 	disp->nconn++;
 	return (NVKMS_OK);
 }
@@ -245,12 +243,51 @@ fake_query_fault(char *err, size_t errlen)
 }
 
 static int
+fake_build_disp(nvkms_device *dev, unsigned index, const nvkms_fake_disp *fd,
+    char *err, size_t errlen)
+{
+	nvkms_disp *disp = &dev->disp[index];
+	unsigned c;
+	int rc;
+
+	disp->dev = dev;
+	disp->handle = fd->handle;
+	(void)snprintf(disp->gpu_string, sizeof(disp->gpu_string), "%s",
+	    fd->gpu_string);
+	if (fd->nhead > NVKMS_MAX_HEADS) {
+		nvkms_set_err(err, errlen,
+		    "the fixture head count exceeds the inventory limit");
+		return (NVKMS_E_IO);
+	}
+	disp->head = fd->nhead > 0 ? calloc(fd->nhead, sizeof(*disp->head)) : NULL;
+	if (fd->nhead > 0 && disp->head == NULL)
+		goto nomem;
+	nvkms_init_heads(disp, fd->nhead);
+	disp->conn = fd->nconn > 0 ? calloc(fd->nconn, sizeof(*disp->conn)) : NULL;
+	if (fd->nconn > 0 && disp->conn == NULL)
+		goto nomem;
+	for (c = 0; c < fd->nconn; c++) {
+		rc = fake_query_fault(err, errlen);
+		if (rc != NVKMS_OK)
+			return (rc);
+		rc = fake_connector(disp, &fd->conn[c], err, errlen);
+		if (rc != NVKMS_OK)
+			return (rc);
+	}
+	return (NVKMS_OK);
+
+nomem:
+	nvkms_set_err(err, errlen, "out of memory");
+	return (NVKMS_E_NOMEM);
+}
+
+static int
 fake_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
     char *err, size_t errlen)
 {
 	const nvkms_fake_gpu *fg = NULL;
 	nvkms_device *dev;
-	unsigned d, c;
+	unsigned d;
 	int rc;
 
 	*devp = NULL;
@@ -294,39 +331,10 @@ fake_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
 		return (NVKMS_E_NOMEM);
 	}
 	for (d = 0; d < fg->ndisp; d++) {
-		nvkms_disp *disp = &dev->disp[d];
-		const nvkms_fake_disp *fd = &fg->disp[d];
-
-		disp->dev = dev;
-		disp->handle = fd->handle;
-		(void)snprintf(disp->gpu_string, sizeof(disp->gpu_string), "%s",
-		    fd->gpu_string);
-		disp->head = calloc(NVKMS_MAX_HEADS,
-		    sizeof(*disp->head));
-		if (disp->head == NULL) {
-			nvkms_set_err(err, errlen, "out of memory");
+		rc = fake_build_disp(dev, d, &fg->disp[d], err, errlen);
+		if (rc != NVKMS_OK) {
 			fake_free_partial(dev);
-			return (NVKMS_E_NOMEM);
-		}
-		disp->conn = fd->nconn > 0 ?
-		    calloc(fd->nconn, sizeof(*disp->conn)) : NULL;
-		if (fd->nconn > 0 && disp->conn == NULL) {
-			nvkms_set_err(err, errlen, "out of memory");
-			fake_free_partial(dev);
-			return (NVKMS_E_NOMEM);
-		}
-		disp->nconn = 0;
-		for (c = 0; c < fd->nconn; c++) {
-			rc = fake_query_fault(err, errlen);
-			if (rc != NVKMS_OK) {
-				fake_free_partial(dev);
-				return (rc);
-			}
-			rc = fake_connector(disp, &fd->conn[c], err, errlen);
-			if (rc != NVKMS_OK) {
-				fake_free_partial(dev);
-				return (rc);
-			}
+			return (rc);
 		}
 	}
 	*devp = dev;
@@ -340,10 +348,8 @@ fake_free_device(nvkms_backend *be, nvkms_device *dev)
 	fake_free_partial(dev);
 }
 
-const nvkms_backend_ops nvkms_backend_fake_ops = {
+const nvkms_backend_ops nvkms_fake_ops = {
 	.name = "fake",
-	.score = NVKMS_BACKEND_SCORE_FAKE,
-	.probe = fake_probe,
 	.open = fake_open,
 	.close = fake_close,
 	.driver_version = fake_driver_version,

@@ -25,10 +25,10 @@
 #include <nvkms-ioctl.h>
 
 #include "nvkms_real_priv.h"
+#include "nvkms_text.h"
 
-/* The number of display identifiers of a disp: the driver names a display
- * with a bit of a 32-bit mask. */
-#define NVKMS_DPY_ID_BITS	32
+/* See NvKmsDeviceId: zero selects the physical GPU without a MIG device. */
+#define NVKMS_NO_MIG_DEVICE	0
 
 /* The ioctl of the NVKMS interface: the command and the address of the
  * parameters of the request, in one structure the driver copies in. */
@@ -94,25 +94,36 @@ query_alloc_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
 	(void)snprintf(p.request.versionString,
 	    sizeof(p.request.versionString), "%s", NVKMS_BUILT_FOR_VERSION);
 	p.request.deviceId.rmDeviceId = rm_gpu_id;
-	p.request.deviceId.migDevice = 0;	/* NO_MIG_DEVICE */
+	p.request.deviceId.migDevice = NVKMS_NO_MIG_DEVICE;
 	p.request.sliMosaic = NV_FALSE;
 	p.request.tryInferSliMosaicFromExistingDevice = NV_FALSE;
 	p.request.no3d = NV_FALSE;
 	/* Preserve the driver's existing console hotplug handling. */
 	p.request.enableConsoleHotplugHandling = NV_FALSE;
 	rc = nvkms_ioctl(r->fd, NVKMS_IOCTL_ALLOC_DEVICE, &p, sizeof(p));
-	if (rc != 0) {
-		nvkms_set_err_errno(err, errlen,
-		    "the NVKMS device allocation failed", rc);
-		return (NVKMS_E_IO);
-	}
+	/* FreeBSD can copy out a refusal and still return an ioctl error.
+	 * A reply left at its zero-initialized success value supplies no
+	 * refusal status, so propagate the system error in that case. */
 	if (p.reply.status != NVKMS_ALLOC_DEVICE_STATUS_SUCCESS) {
 		nvkms_set_err(err, errlen, alloc_status_text(p.reply.status));
 		return (p.reply.status ==
 		    NVKMS_ALLOC_DEVICE_STATUS_VERSION_MISMATCH ?
 		    NVKMS_E_VERSION : NVKMS_E_IO);
 	}
+	if (rc != 0) {
+		nvkms_set_err_errno(err, errlen,
+		    "the NVKMS device allocation failed", rc);
+		return (NVKMS_E_IO);
+	}
 	dev->handle = p.reply.deviceHandle;
+	/* The allocation reply specifies the number of heads on each disp. */
+	if (p.reply.numHeads > NVKMS_MAX_HEADS) {
+		if (err != NULL && errlen > 0)
+			(void)snprintf(err, errlen,
+			    "NVKMS reported %u heads, limit %u (upgrade libnvkms)",
+			    p.reply.numHeads, (unsigned)NVKMS_MAX_HEADS);
+		return (NVKMS_E_IO);
+	}
 	n = p.reply.numDisps;
 	if (n > NVKMS_MAX_DISPS_PER_GPU)
 		n = NVKMS_MAX_DISPS_PER_GPU;
@@ -120,8 +131,10 @@ query_alloc_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
 	if (n > 0 && dev->disp == NULL)
 		return (NVKMS_E_NOMEM);
 	dev->ndisp = n;
-	for (i = 0; i < n; i++)
+	for (i = 0; i < n; i++) {
 		dev->disp[i].handle = p.reply.dispHandles[i];
+		dev->disp[i].nhead = p.reply.numHeads;
+	}
 	return (NVKMS_OK);
 }
 
@@ -154,8 +167,8 @@ query_disp(struct nvkms_real *r, nvkms_disp *disp, uint32_t *dpys, char *err,
 		disp->conn[i].disp = disp;
 		disp->conn[i].handle = p.reply.connectorHandles[i];
 	}
-	(void)snprintf(disp->gpu_string, sizeof(disp->gpu_string), "%s",
-	    p.reply.gpuString);
+	nvkms_copy_printable(disp->gpu_string, sizeof(disp->gpu_string),
+	    p.reply.gpuString, sizeof(p.reply.gpuString));
 	*dpys = nvDpyIdListToNvU32(p.reply.validDpys);
 	return (NVKMS_OK);
 }
@@ -181,6 +194,7 @@ query_connector_static(struct nvkms_real *r, nvkms_connector *conn, char *err,
 	}
 	conn->type = (int)p.reply.type;
 	conn->signal_format = (int)p.reply.signalFormat;
+	conn->dpy_id = nvDpyIdToNvU32(p.reply.dpyId);
 	return (NVKMS_OK);
 }
 
@@ -226,7 +240,7 @@ query_modes(struct nvkms_real *r, nvkms_connector *conn, uint32_t dpy_id,
 		modes[n].height = p.reply.mode.timings.vVisible;
 		modes[n].pixel_clock_hz = p.reply.mode.timings.pixelClockHz;
 		modes[n].refresh_mhz = p.reply.mode.timings.RRx1k;
-		modes[n].refresh_hz = p.reply.mode.timings.RRx1k / 1000;
+		modes[n].refresh_hz = p.reply.mode.timings.RRx1k / NVKMS_MILLIHZ_PER_HZ;
 		modes[n].h_total = p.reply.mode.timings.hTotal;
 		modes[n].h_sync_start = p.reply.mode.timings.hSyncStart;
 		modes[n].h_sync_end = p.reply.mode.timings.hSyncEnd;
@@ -236,8 +250,8 @@ query_modes(struct nvkms_real *r, nvkms_connector *conn, uint32_t dpy_id,
 		modes[n].interlaced = p.reply.mode.timings.interlaced;
 		modes[n].preferred = p.reply.preferredMode;
 		modes[n].source = (int)p.reply.source;
-		(void)snprintf(modes[n].name, sizeof(modes[n].name), "%s",
-		    p.reply.mode.name);
+		nvkms_copy_printable(modes[n].name, sizeof(modes[n].name),
+		    p.reply.mode.name, sizeof(p.reply.mode.name));
 		n++;
 	}
 	conn->nmode = n;
@@ -281,71 +295,42 @@ query_dpy_dynamic(struct nvkms_real *r, nvkms_connector *conn, uint32_t dpy_id,
 	return (NVKMS_OK);
 }
 
-/* The static data of a display: the connector that drives it and the heads
- * it can drive.  The connector is looked up in the disp: the index is
- * returned with it, and NVKMS_NO_CONNECTOR when the disp has no such
- * connector. */
-#define NVKMS_NO_CONNECTOR	((unsigned)-1)
-
+/* Query the connector's static display. A static mask represents possible
+ * routes; the driver does not report the live association here. */
 static int
-query_dpy_static(struct nvkms_real *r, nvkms_disp *disp, uint32_t dpy_id,
-    unsigned *connector_index, uint32_t *head_mask, char *err, size_t errlen)
+query_dpy(struct nvkms_real *r, nvkms_connector *conn, char *err, size_t errlen)
 {
-	struct NvKmsQueryDpyStaticDataParams p;
-	unsigned i;
+	struct NvKmsQueryDpyStaticDataParams p = {0};
 	int rc;
 
-	memset(&p, 0, sizeof(p));
-	p.request.deviceHandle = disp->dev->handle;
-	p.request.dispHandle = disp->handle;
-	p.request.dpyId = nvNvU32ToDpyId(dpy_id);
-	rc = nvkms_ioctl(r->fd, NVKMS_IOCTL_QUERY_DPY_STATIC_DATA, &p,
-	    sizeof(p));
+	p.request.deviceHandle = conn->disp->dev->handle;
+	p.request.dispHandle = conn->disp->handle;
+	p.request.dpyId = nvNvU32ToDpyId(conn->dpy_id);
+	rc = nvkms_ioctl(r->fd, NVKMS_IOCTL_QUERY_DPY_STATIC_DATA, &p, sizeof(p));
 	if (rc != 0) {
-		nvkms_set_err_errno(err, errlen,
-		    "the NVKMS display query failed", rc);
+		nvkms_set_err_errno(err, errlen, "the NVKMS display query failed",
+		    rc);
 		return (NVKMS_E_IO);
 	}
-	*head_mask = p.reply.headMask;
-	*connector_index = NVKMS_NO_CONNECTOR;
-	for (i = 0; i < disp->nconn; i++) {
-		if (disp->conn[i].handle == p.reply.connectorHandle) {
-			*connector_index = i;
-			break;
-		}
+	if (p.reply.connectorHandle != conn->handle) {
+		nvkms_set_err(err, errlen, "the NVKMS display and connector disagree");
+		return (NVKMS_E_IO);
 	}
-	return (NVKMS_OK);
-}
-
-/* One display of a disp: the connector that drives it, its EDID, its modes
- * and the heads it drives. */
-static int
-query_dpy(struct nvkms_real *r, nvkms_disp *disp, uint32_t dpy_id, char *err,
-    size_t errlen)
-{
-	uint32_t head_mask = 0;
-	unsigned connector_index;
-	int rc;
-
-	rc = query_dpy_static(r, disp, dpy_id, &connector_index, &head_mask,
-	    err, errlen);
+	if (!nvkms_possible_heads_valid(conn->disp, p.reply.headMask)) {
+		if (err != NULL && errlen > 0)
+			(void)snprintf(err, errlen,
+			    "connector handle %#x advertises mask %#x for %u heads "
+			    "(retry the inventory)",
+			    (unsigned)conn->handle, (unsigned)p.reply.headMask,
+			    conn->disp->nhead);
+		return (NVKMS_E_IO);
+	}
+	conn->possible_heads = p.reply.headMask;
+	rc = query_dpy_dynamic(r, conn, conn->dpy_id, err, errlen);
 	if (rc != NVKMS_OK)
 		return (rc);
-	if (connector_index != NVKMS_NO_CONNECTOR) {
-		nvkms_connector *conn = &disp->conn[connector_index];
-
-		conn->dpy_id = dpy_id;
-		rc = query_dpy_dynamic(r, conn, dpy_id, err, errlen);
-		if (rc != NVKMS_OK)
-			return (rc);
-		rc = query_modes(r, conn, dpy_id, err, errlen);
-		if (rc != NVKMS_OK)
-			return (rc);
-	}
-	/* A display with no connector of the disp has no EDID and no modes,
-	 * but its heads are still heads of the disp. */
-	nvkms_add_heads(disp, dpy_id, head_mask,
-	    connector_index == NVKMS_NO_CONNECTOR ? 0 : connector_index);
+	if (conn->connected)
+		return (query_modes(r, conn, conn->dpy_id, err, errlen));
 	return (NVKMS_OK);
 }
 
@@ -353,7 +338,7 @@ int
 nvkms_query_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
     char *err, size_t errlen)
 {
-	unsigned d, c, h;
+	unsigned d, c, nhead;
 	int rc;
 
 	rc = query_alloc_device(r, rm_gpu_id, dev, err, errlen);
@@ -367,24 +352,22 @@ nvkms_query_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
 		rc = query_disp(r, disp, &dpys, err, errlen);
 		if (rc != NVKMS_OK)
 			return (rc);
+		nhead = disp->nhead;
+		disp->head = query_array(nhead, sizeof(*disp->head), err, errlen);
+		if (nhead > 0 && disp->head == NULL)
+			return (NVKMS_E_NOMEM);
+		nvkms_init_heads(disp, nhead);
 		for (c = 0; c < disp->nconn; c++) {
-			rc = query_connector_static(r, &disp->conn[c], err,
-			    errlen);
+			nvkms_connector *conn = &disp->conn[c];
+
+			rc = query_connector_static(r, conn, err, errlen);
 			if (rc != NVKMS_OK)
 				return (rc);
-		}
-		disp->head = calloc(NVKMS_MAX_HEADS,
-		    sizeof(*disp->head));
-		if (disp->head == NULL) {
-			nvkms_set_err(err, errlen, "out of memory");
-			return (NVKMS_E_NOMEM);
-		}
-		for (h = 0; h < NVKMS_DPY_ID_BITS; h++) {
-			uint32_t dpy_id = 1U << h;
-
-			if ((dpys & dpy_id) == 0)
+			if ((dpys & conn->dpy_id) == 0) {
+				conn->dpy_id = NVKMS_DPY_UNKNOWN;
 				continue;
-			rc = query_dpy(r, disp, dpy_id, err, errlen);
+			}
+			rc = query_dpy(r, conn, err, errlen);
 			if (rc != NVKMS_OK)
 				return (rc);
 		}

@@ -1816,3 +1816,12 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Preserved the implementation, fixture backend, CLI, schema, docs and test evidence from the handoff.
 - Reproduced the install-flow regression and added the expected libnvkms build artifacts to its staged-install fixture.
 - Confirmed the amp001 device node was absent and documented the NVKMS allocation handshake separately from the RM version check at open.
+
+# JOURNAL - #2847 libnvkms HOLD review
+
+- Preserve copied-out NVKMS refusals and the system error when the driver supplies no refusal. Pin the real provider to RM, check the opened modeset device, and close the descriptor on exec.
+- Report static display scope, head capabilities and unknown active routes. Decode only complete, valid EDID base blocks and sanitize external text. Fail inventories with failed GPU queries while retaining their results.
+- Read the provider build list from the registry and the NVKMS manual aliases from the version map. The guarded arm64 and amd64 link evidence, run logs and live device availability are in the ticket report.
+- Require explicit fake selection, label CLI connectors, and keep failed GPU lookups visible in partial inventories. Check reply and fixture head masks against the per-disp head count, and validate the amd64 compiler's sysroot argument before make expands it.
+- Keep the original version 1 JSON schema and publish the updated inventory under version 2. Use the first registered provider as the default and link libnvkms directly to libnvrm without a thread-library dependency.
+- Distinguish path search from device access, show the reported and supported head counts on refusal, and document the embedded schema and empty backend environment value.

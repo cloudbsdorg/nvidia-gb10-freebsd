@@ -102,9 +102,9 @@ expect_rc "the host tests run more than 200 checks ($n)" $rc 0
 NVKMS_BACKEND=fake "$INFO" >"$W/text.out" 2>&1
 expect_rc "the tool prints the listing of the fake backend" $? 0
 for want in "backend: fake" "driver version: 580.178.04" "GPU 0" \
-    "made-up display adapter" "connector: DisplayPort" \
+    "made-up display adapter" "connector 0: DisplayPort" "connector 1: DisplayPort" \
     "manufacturer DEL" "product \"DELL U2415\"" "preferred mode: 1920x1080" \
-    "modes: 3" "head 0: display 1" "GPU 1"; do
+    "modes: 3" "head 0: active route unknown" "GPU 1"; do
 	grep -q "$want" "$W/text.out"; rc=$?
 	expect_rc "the listing holds: $want" $rc 0
 done
@@ -124,12 +124,31 @@ NVKMS_BACKEND=fake "$INFO" --json >"$W/doc.json" 2>&1
 expect_rc "the tool prints the JSON document" $? 0
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$W/doc.json"
 expect_rc "the JSON document is JSON" $? 0
-python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-1.schema.json" \
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
     "$W/doc.json" >"$W/schema.out" 2>&1
 expect_rc "the JSON document matches the schema" $? 0
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-1.schema.json" \
+    "$T/fixtures/nvkms-info-1.json" >"$W/schema-v1.out" 2>&1
+expect_rc "the original listing still validates against schema 1" $? 0
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-1.schema.json" \
+    "$W/doc.json" >"$W/schema-v1-rejects-v2.out" 2>&1
+expect_rc "schema 1 refuses the version 2 listing" $? 1
+python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["schema"] == "nvkms-info/2"' "$W/doc.json"
+expect_rc "the current listing identifies schema 2" $? 0
+"$INFO" --backend nvkms --device /dev/null --json >"$W/open-error.json"
+expect_rc "an invalid endpoint returns an open error" $? 1
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
+    "$W/open-error.json"
+expect_rc "the open error matches schema 2" $? 0
+python3 -I -c 'import json,sys; print(json.dumps({"kind": "error", "error": "open_failed"}))' >"$W/bad-error.json"
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
+    "$W/bad-error.json" >"$W/schema-bad-error.out" 2>&1
+expect_rc "schema 2 refuses an open error with no message" $? 1
+grep -q 'missing message' "$W/schema-bad-error.out"
+expect_rc "invalid open errors report the missing field" $? 0
 # the schema the tool prints is the checked-in schema
 "$INFO" --schema >"$W/schema-printed.json" 2>&1
-cmp -s "$W/schema-printed.json" "$L/schema/nvkms-info-1.schema.json"; rc=$?
+cmp -s "$W/schema-printed.json" "$L/schema/nvkms-info-2.schema.json"; rc=$?
 expect_rc "the schema the tool prints is the checked-in schema" $rc 0
 # the validator's controls: a document that breaks the schema is refused
 python3 -I -c 'import json,sys
@@ -137,10 +156,12 @@ d = json.load(open(sys.argv[1]))
 d["gpus"][0]["disps"][0]["connectors"][0]["mode_count"] = "three"
 d["unexpected"] = 1
 json.dump(d, open(sys.argv[2], "w"))' "$W/doc.json" "$W/bad.json"
-python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-1.schema.json" \
+python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
     "$W/bad.json" >"$W/schema-bad.out" 2>&1
 rc=$?
 if [ $rc -ne 0 ]; then ok "the validator refuses a document that breaks the schema"; else bad "the validator accepted a broken document"; fi
+grep -q 'mode_count: expected "integer"' "$W/schema-bad.out"
+expect_rc "invalid listings report the field and expected type" $? 0
 python3 -I "$T/schema_validate.py" "$W/nosuch.schema.json" "$W/doc.json" \
     >"$W/schema-none.out" 2>&1
 rc=$?
@@ -154,6 +175,77 @@ assert v["parts"] == [580, 178, 4], v
 assert d["versions"]["library"]["parts"] == [1, 0, 0], d["versions"]["library"]
 assert d["versions"]["driver"]["string"] != "", d["versions"]["driver"]' "$W/doc.json"
 expect_rc "the document carries every version as a string and as integer parts" $? 0
+
+# HOLD review regressions.
+sh "$T/cli_contract_test.sh" "$INFO" "$W" >"$W/cli-contract-test.out" 2>&1
+expect_rc "the CLI distinguishes real errors and labels connectors" $? 0
+for output in text json; do
+	(
+		set --
+		[ "$output" = json ] && set -- --json
+		NVKMS_BACKEND=fake NVKMS_FAKE_FAIL=alloc "$INFO" "$@"
+	) >"$W/failed-$output.out" 2>&1
+	expect_rc "all GPU queries failing exits 1 in $output mode" $? 1
+done
+python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+assert len(d["gpus"]) == 2 and all(not g["allocated"] and g["error"] for g in d["gpus"])
+' "$W/failed-json.out"
+expect_rc "failed JSON inventory preserves both GPU errors" $? 0
+NVKMS_BACKEND=fake NVKMS_FAKE_FAIL=connector "$INFO" --json >"$W/partial.json"
+expect_rc "a failed GPU makes a partial inventory exit 1" $? 1
+python3 -I -c 'import json,sys
+failed, succeeded = json.load(open(sys.argv[1]))["gpus"]
+assert not failed["allocated"] and failed["error"]
+assert succeeded["allocated"] and succeeded["disps"]
+' "$W/partial.json"
+expect_rc "partial inventory retains the successful GPU and the query error" $? 0
+NVKMS_BACKEND=fake NVKMS_FAKE_FAIL=nogpu "$INFO" --json >"$W/empty-inventory.json"
+expect_rc "an empty successful inventory exits 0" $? 0
+python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["gpus"] == []' \
+    "$W/empty-inventory.json"
+expect_rc "an empty successful inventory has no GPU records" $? 0
+"$INFO" --backend nvkms --device /dev/null --json >"$W/wrong-device.out"
+expect_rc "real selection rejects an unrelated character device" $? 1
+python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+assert d["error"] == "open_failed", d
+' "$W/wrong-device.out"
+expect_rc "real selection identifies the wrong endpoint as an open failure" $? 0
+if mkfifo "$W/modeset-fifo"; then
+	/usr/bin/timeout 2 "$INFO" --backend nvkms --device "$W/modeset-fifo" --json \
+	    >"$W/wrong-fifo.out" 2>&1
+	expect_rc "real selection rejects a FIFO without blocking" $? 1
+else
+	bad "create an unrelated FIFO for modeset path validation"
+fi
+python3 -I -c 'import json,sys
+d = json.load(open(sys.argv[1]))["gpus"][0]["disps"][0]
+assert d["display_scope"] == "static"
+assert all(h["dpy_id"] is None and h["connector"] is None for h in d["heads"])
+assert [c["possible_heads"] for c in d["connectors"]] == [[0], [0, 1], []]
+' "$W/doc.json"
+expect_rc "inventory identifies its scope and separates possible heads from active routing" $? 0
+for empty in empty whitespace; do
+	case $empty in
+	empty) : >"$W/empty.json" ;;
+	whitespace) printf ' \n\t\n' >"$W/empty.json" ;;
+	esac
+	python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
+	    "$W/empty.json" >"$W/schema-empty.out" 2>&1
+	expect_rc "schema validator refuses $empty output" $? 1
+done
+
+for m in "$L/man/nvkms.3" "$L/man/nvkms.7" "$L/nvkms-info/nvkms-info.8"; do
+	grep -q '/usr/local/share/nvkms/schema' "$m"
+	expect_rc "manual gives the default schema installation path: $(basename "$m")" $? 0
+done
+sed -n '/^What `make install` writes/,/^`make configure/p' "$REPO/README.md" |
+    grep -q 'share/nvkms/schema/nvkms-info-2.schema.json'
+expect_rc "README lists NVKMS in the installed files" $? 0
+sed -n '/^\.It 1$/,/^\.It 2$/p' "$L/nvkms-info/nvkms-info.8" |
+    grep -q 'NVKMS_BACKEND'
+expect_rc "the manual documents invalid environment selection as exit 1" $? 0
 
 # ---- the man pages -----------------------------------------------------------
 
@@ -192,9 +284,9 @@ expect_rc "nvkms(3) documents every exported call" $rc 0
 
 # ---- no Linux, no LinuxKPI ---------------------------------------------------
 
-readelf -d "$O/shipped/libnvkms.so.1" | grep NEEDED | grep -viE 'libc\.so|libthr\.so|libnvrm\.so' >"$W/needed.txt"
+readelf -d "$O/shipped/libnvkms.so.1" | grep NEEDED | grep -viE 'libc\.so|libnvrm\.so' >"$W/needed.txt"
 [ ! -s "$W/needed.txt" ]; rc=$?
-expect_rc "libnvkms needs only libc, libthr and libnvrm" $rc 0
+expect_rc "libnvkms needs only libc and libnvrm" $rc 0
 readelf -d "$INFO" | grep NEEDED | grep -viE 'libnvkms\.so|libnvrm\.so|libc\.so' >"$W/needed-info.txt"
 [ ! -s "$W/needed-info.txt" ]; rc=$?
 expect_rc "nvkms-info needs only libnvkms, libnvrm and libc" $rc 0
@@ -220,14 +312,17 @@ for f in usr/lib/libnvkms.so.1 usr/lib/libnvkms.a usr/sbin/nvkms-info \
     usr/include/nvkms/nvkms.h usr/include/nvkms/nvkms_info.h \
     usr/include/nvkms/nvkms_device.h usr/include/nvkms/nvkms_json.h \
     usr/share/nvkms/schema/nvkms-info-1.schema.json \
+    usr/share/nvkms/schema/nvkms-info-2.schema.json \
     usr/share/man/man3/nvkms.3.gz usr/share/man/man7/nvkms.7.gz \
     usr/share/man/man8/nvkms-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done
-cmp -s "$D/usr/share/nvkms/schema/nvkms-info-1.schema.json" \
-    "$L/schema/nvkms-info-1.schema.json"; rc=$?
-expect_rc "the installed schema is the checked-in schema" $rc 0
+for schema_version in 1 2; do
+	schema_file="nvkms-info-$schema_version.schema.json"
+	cmp -s "$D/usr/share/nvkms/schema/$schema_file" "$L/schema/$schema_file"
+	expect_rc "installed schema $schema_version matches its source" $? 0
+done
 # the installed library carries no fixture: the fake backend of an installed
 # library reports no GPU
 strings "$D/usr/lib/libnvkms.so.1" | grep -q "made-up display adapter"; rc=$?
@@ -291,7 +386,7 @@ mutant_tree "$M"
 if [ $? -eq 0 ]; then
 	# A tool linked to the previous embedded schema must fail the check.
 	sed -i '' 's/"mode_count": { "type": "integer"/"mode_count": { "type": "string"/' \
-	    "$M/lib/libnvkms/schema/nvkms-info-1.schema.json"
+	    "$M/lib/libnvkms/schema/nvkms-info-2.schema.json"
 	(cd "$M/lib/libnvkms/nvkms-info" && MAKEOBJDIR="$W/mut-schema-info" \
 	    LIBNVKMS_OBJ="$W/mut-schema-obj" LIBNVRM_OBJ="$O/libnvrm" make) \
 	    >"$W/mut-schema-info.log" 2>&1
@@ -340,12 +435,100 @@ cc --target=$OTHER-unknown-freebsd16.0 -std=gnu11 -Wall -Wextra -Werror \
     >>"$W/otherarch.log" 2>&1
 expect_rc "nvkms-info compiles for $OTHER with the base toolchain" $? 0
 
-# Exercise userspace cleanup with no hardware and no ioctl on a live fd.
-cc "$@" -Wl,--wrap=calloc -Wl,--wrap=ioctl \
-    "$L/nvkms_query.c" "$L/nvkms_edid.c" "$T/nvkms_query_test.c" \
+unsafe_root="$W/sysroot with whitespace"
+mkdir "$unsafe_root"
+OGKM="$OGKM" sh "$T/amd64_link_test.sh" "$REPO" "$W/invalid-cross" \
+    "$unsafe_root" >"$W/invalid-cross.log" 2>&1
+expect_rc "amd64 link rejects an invalid compiler argument" $? 1
+[ ! -e "$W/invalid-cross" ]
+expect_rc "invalid compiler arguments are rejected before the build" $? 0
+if [ "$ARCH" = aarch64 ] && [ -n "${NVKMS_TEST_AMD64_SYSROOT:-}" ]; then
+	OGKM="$OGKM" sh "$T/amd64_link_test.sh" "$REPO" "$W/amd64-link" \
+	    "$NVKMS_TEST_AMD64_SYSROOT" >"$W/amd64-link.log" 2>&1
+	expect_rc "the base toolchain links both amd64 libraries and nvkms-info" $? 0
+elif [ "$ARCH" = aarch64 ]; then
+	printf '%s\n' 'skip amd64 link (set NVKMS_TEST_AMD64_SYSROOT to an extracted amd64 FreeBSD base)'
+fi
+
+# Exercise real-backend contracts without a live device.
+static_libs="$O/shipped/libnvkms.a"
+cc "$@" -Wno-unused-parameter -fsanitize=shift -fno-sanitize-recover=shift \
+    -Wl,--wrap=calloc,--wrap=free,--wrap=ioctl "$L/nvkms_query.c" "$L/nvkms_fake.c" \
+    "$T/nvkms_query_test.c" "$T/fixtures/nvkms_fake_profiles.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
     -o "$W/nvkms_query_test" >"$W/build-query-test.log" 2>&1 && \
     "$W/nvkms_query_test" >"$W/query-test.out" 2>&1
-expect_rc "device allocation preserves console hotplug and safely unwinds allocation failures" $? 0
+expect_rc "query allocation keeps refusal status and unwinds safely" $? 0
+cc "$@" -Wl,--wrap=open,--wrap=stat,--wrap=devname_r,--wrap=fdevname_r \
+    -Wl,--wrap=nvrm_enumerate \
+    "$T/nvkms_real_test.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
+    -o "$W/nvkms_real_test" >"$W/build-real-test.log" 2>&1 && \
+    "$W/nvkms_real_test" >"$W/real-test.out" 2>&1
+expect_rc "real open validates path length, uses CLOEXEC and pins RM" $? 0
+cc "$@" "$T/nvkms_edid_test.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
+    -o "$W/nvkms_edid_test" >"$W/build-edid-test.log" 2>&1 && \
+    "$W/nvkms_edid_test" >"$W/edid-test.out" 2>&1
+expect_rc "EDID parsing respects validity, bounds and printable bytes" $? 0
+for char_mode in signed unsigned; do
+	cc "$@" "-f${char_mode}-char" "$L/nvkms_json.c" "$T/nvkms_edid_test.c" \
+	    "$static_libs" -L"$O/libnvrm" -lnvrm -o "$W/json-byte-test" \
+	    >"$W/build-json-byte-$char_mode.log" 2>&1 && \
+	    "$W/json-byte-test" json >"$W/hostile.json" && \
+	    python3 -I -c 'import json, sys
+assert json.load(open(sys.argv[1], encoding="utf-8"))["message"] == "\ufffd\ufffd"
+' "$W/hostile.json"
+	expect_rc "JSON replaces external high bytes with $char_mode char" $? 0
+done
+cc "$@" -Wl,--wrap=nvkms_gpu_get,--wrap=nvkms_device_disp_get,--wrap=nvkms_device_alloc \
+    -Wl,--wrap=nvkms_connector_edid \
+    "$L/nvkms-info/nvkms-info.c" "$T/nvkms_info_lookup_test.c" \
+    "$O/lib/libnvkms.a" -L"$O/libnvrm" -lnvrm -o "$W/nvkms_lookup" \
+    >"$W/build-lookup.log" 2>&1
+expect_rc "build the CLI with injected lookup failures" $? 0
+for lookup in GPU DISP; do
+	case $lookup in
+	GPU) lookup_error='cannot read GPU' ;;
+	DISP) lookup_error='cannot read disp' ;;
+	esac
+	env "NVKMS_TEST_${lookup}_LOOKUP=1" "$W/nvkms_lookup" --backend fake --json \
+	    >"$W/$lookup-lookup.json"
+	expect_rc "a failed $lookup lookup makes the CLI exit 1" $? 1
+	python3 -I -c 'import json, sys
+first, second = json.load(open(sys.argv[1]))["gpus"]
+assert first["allocated"] and first["disps"] and not first["error"]
+assert second["error"].startswith(sys.argv[2]) and not second["disps"]
+assert "not_found" in second["error"] and "retry the inventory" in second["error"]
+if sys.argv[2] == "cannot read GPU":
+    assert second["rm_gpu_id"] is None
+' "$W/$lookup-lookup.json" "$lookup_error"
+	expect_rc "the $lookup lookup error preserves the successful GPU" $? 0
+	python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" "$W/$lookup-lookup.json"
+	expect_rc "the failed $lookup lookup matches the JSON schema" $? 0
+done
+"$W/nvkms_lookup" --backend fake >"$W/lookup-text.out"
+expect_rc "success ignores unused allocation messages in text mode" $? 0
+grep -q 'fake gpu 1' "$W/lookup-text.out"
+expect_rc "success renders the display despite an unused error buffer" $? 0
+for edid_case in invalid incomplete; do
+	NVKMS_TEST_EDID="$edid_case" "$W/nvkms_lookup" --backend fake \
+	    >"$W/$edid_case-edid-text.out" &&
+	    grep -Eq "EDID: (.*bytes, )?$edid_case" "$W/$edid_case-edid-text.out" &&
+	    ! grep -q 'product id' "$W/$edid_case-edid-text.out"
+	expect_rc "$edid_case EDID text omits undecoded identification" $? 0
+done
+mkdir "$W/invalid-heads-obj"
+sed 's/\.nhead = 2,/.nhead = 1,/' "$T/fixtures/nvkms_fake_profiles.c" \
+    >"$W/invalid_head_fixture.c"
+MAKEOBJDIR="$W/invalid-heads-obj" make -C "$L" OGKM="$OGKM" \
+    LIBNVRM_OBJ="$O/libnvrm" NVKMS_FAKE_FIXTURES="$W/invalid_head_fixture.c" \
+    >"$W/build-invalid-heads.log" 2>&1
+expect_rc "build the fixture with a mismatched head mask" $? 0
+LD_LIBRARY_PATH="$W/invalid-heads-obj:$O/libnvrm" "$INFO" --backend fake --json \
+    >"$W/invalid-heads.json"
+expect_rc "a fixture connector cannot advertise a head outside its disp" $? 1
+grep -q 'fixture connector names an unknown head' "$W/invalid-heads.json"
+expect_rc "the fixture describes the inconsistent routing capability" $? 0
+sh "$T/install_man_paths_test.sh" "$REPO" >"$W/man-paths-test.out" 2>&1
+expect_rc "the install allowlist accepts only the generated NVKMS manuals" $? 0
 
 printf '\nlibnvkms_test: %d ok, %d FAILED\n' "$PASS" "$FAIL"
 exit $FAIL

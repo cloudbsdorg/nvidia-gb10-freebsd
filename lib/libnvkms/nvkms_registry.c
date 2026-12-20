@@ -2,62 +2,61 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvkms_registry.c - the backend registry: registration, the built-in
- *   providers and the selection by name.
+ * Read-only provider registry. Explicit references keep providers reachable
+ * when an application links the static archive.
  */
 
-#include <pthread.h>
+#include <sys/param.h>
+
 #include <string.h>
 
 #include "nvkms_backend.h"
 
-#define NVKMS_MAX_BACKENDS	8
+#define NVKMS_PROVIDER(source) extern const nvkms_backend_ops source##_ops;
+#include "nvkms_provider_table.h"
+#undef NVKMS_PROVIDER
 
-static const nvkms_backend_ops *registry[NVKMS_MAX_BACKENDS];
-static unsigned nregistered;
-/* The built-in providers are registered once, by the first select, however
- * many threads race to it (pthread_once: libnvkms links libthr for this). */
-static pthread_once_t builtins_once = PTHREAD_ONCE_INIT;
-
-int
-nvkms_backend_register(const nvkms_backend_ops *ops)
-{
-	if (nregistered == NVKMS_MAX_BACKENDS)
-		return (NVKMS_E_INVAL);
-	registry[nregistered++] = ops;
-	return (NVKMS_OK);
-}
-
-static void
-register_builtins(void)
-{
-	(void)nvkms_backend_register(&nvkms_backend_real_ops);
-	(void)nvkms_backend_register(&nvkms_backend_fake_ops);
-}
-
-void
-nvkms_registry_builtin(void)
-{
-	pthread_once(&builtins_once, register_builtins);
-}
+static const nvkms_backend_ops *const providers[] = {
+#define NVKMS_PROVIDER(source) &source##_ops,
+#include "nvkms_provider_table.h"
+#undef NVKMS_PROVIDER
+};
 
 const nvkms_backend_ops *
 nvkms_backend_select(const char *name)
 {
-	const nvkms_backend_ops *best = NULL;
-	unsigned i;
+	size_t i;
 
-	pthread_once(&builtins_once, register_builtins);
-	for (i = 0; i < nregistered; i++) {
-		if (name != NULL) {
-			if (strcmp(registry[i]->name, name) == 0)
-				return (registry[i]);
-			continue;
-		}
-		if (!registry[i]->probe())
-			continue;
-		if (best == NULL || registry[i]->score > best->score)
-			best = registry[i];
+	if (name == NULL)
+		return (providers[0]);
+	for (i = 0; i < nitems(providers); i++)
+		if (strcmp(providers[i]->name, name) == 0)
+			return (providers[i]);
+	return (NULL);
+}
+
+/* Leave room in CLI diagnostics for registered names and recovery. */
+#define NVKMS_BACKEND_NAME_PREVIEW 48
+
+void
+nvkms_backend_name_error(const char *name, bool from_env, char *err,
+    size_t errlen)
+{
+	const char *suffix = strnlen(name, NVKMS_BACKEND_NAME_PREVIEW + 1) >
+	    NVKMS_BACKEND_NAME_PREVIEW ? "..." : "";
+	size_t i;
+
+	if (err == NULL || errlen == 0)
+		return;
+	(void)snprintf(err, errlen, from_env ?
+	    "invalid NVKMS_BACKEND \"%.*s%s\" (known: " :
+	    "unknown backend \"%.*s%s\" (known: ",
+	    NVKMS_BACKEND_NAME_PREVIEW, name, suffix);
+	for (i = 0; i < nitems(providers); i++) {
+		if (i != 0)
+			(void)strlcat(err, ", ", errlen);
+		(void)strlcat(err, providers[i]->name, errlen);
 	}
-	return (best);
+	(void)strlcat(err, from_env ? "). Set a listed backend or unset NVKMS_BACKEND" :
+	    ")", errlen);
 }

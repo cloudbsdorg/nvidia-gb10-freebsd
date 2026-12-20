@@ -18,16 +18,17 @@
 /* The first character that has to be escaped in a JSON string: the control
  * characters below it. */
 #define JSON_CONTROL_FIRST	0x20
+#define JSON_PRINTABLE_ASCII_LAST	0x7e
 
 /* A string in the document: the quotes, the backslash and the control
  * characters are escaped. */
 static void
 put_string(FILE *fp, const char *s)
 {
-	const unsigned char *p;
+	const unsigned char *p = (const unsigned char *)s;
 
 	(void)fputc('"', fp);
-	for (p = (const unsigned char *)s; *p != '\0'; p++) {
+	for (; *p != '\0'; p++) {
 		switch (*p) {
 		case '"':
 			(void)fputs("\\\"", fp);
@@ -52,7 +53,9 @@ put_string(FILE *fp, const char *s)
 			break;
 		default:
 			if (*p < JSON_CONTROL_FIRST)
-				(void)fprintf(fp, "\\u%04x", *p);
+				(void)fprintf(fp, "\\u%04x", (unsigned int)*p);
+			else if (*p > JSON_PRINTABLE_ASCII_LAST)
+				(void)fputs("\\ufffd", fp);
 			else
 				(void)fputc(*p, fp);
 			break;
@@ -80,7 +83,7 @@ nvkms_json_header(FILE *fp, const nvkms_ctx *ctx)
 {
 	(void)fputs("{\n", fp);
 	(void)fputs("  \"tool\": \"nvkms-info\",\n", fp);
-	(void)fputs("  \"schema\": \"nvkms-info/1\",\n", fp);
+	(void)fputs("  \"schema\": \"nvkms-info/2\",\n", fp);
 	(void)fputs("  \"backend\": ", fp);
 	put_string(fp, nvkms_backend_name(ctx));
 	(void)fputs(",\n", fp);
@@ -104,12 +107,15 @@ nvkms_json_gpu(FILE *fp, unsigned index, const nvkms_gpu *gpu, int allocated,
 {
 	(void)fprintf(fp, "%s\n    {\n", index != 0 ? "," : "");
 	(void)fprintf(fp, "      \"index\": %u,\n", index);
-	(void)fprintf(fp, "      \"rm_gpu_id\": %u,\n", gpu->rm_gpu_id);
+	if (gpu != NULL)
+		(void)fprintf(fp, "      \"rm_gpu_id\": %u,\n", gpu->rm_gpu_id);
+	else
+		(void)fputs("      \"rm_gpu_id\": null,\n", fp);
 	(void)fputs("      \"name\": ", fp);
-	put_string(fp, gpu->name);
+	put_string(fp, gpu != NULL ? gpu->name : "");
 	(void)fputs(",\n", fp);
 	(void)fputs("      \"uuid\": ", fp);
-	put_string(fp, gpu->uuid);
+	put_string(fp, gpu != NULL ? gpu->uuid : "");
 	(void)fprintf(fp, ",\n      \"allocated\": %s,\n",
 	    allocated ? "true" : "false");
 	(void)fputs("      \"error\": ", fp);
@@ -161,6 +167,22 @@ nvkms_json_preferred_mode(FILE *fp, const nvkms_connector *conn)
 }
 
 static void
+put_possible_heads(FILE *fp, uint32_t mask)
+{
+	unsigned h;
+	const char *sep = "";
+
+	(void)fputs("[", fp);
+	for (h = 0; h < NVKMS_MAX_HEADS; h++) {
+		if ((mask & (UINT32_C(1) << h)) != 0) {
+			(void)fprintf(fp, "%s%u", sep, h);
+			sep = ", ";
+		}
+	}
+	(void)fputs("]", fp);
+}
+
+static void
 put_connector(FILE *fp, unsigned index, const nvkms_connector *conn)
 {
 	(void)fprintf(fp, "%s\n            {\n", index != 0 ? "," : "");
@@ -173,6 +195,9 @@ put_connector(FILE *fp, unsigned index, const nvkms_connector *conn)
 	(void)fprintf(fp, ",\n              \"connected\": %s,\n",
 	    conn->connected ? "true" : "false");
 	(void)fprintf(fp, "              \"dpy_id\": %u,\n", conn->dpy_id);
+	(void)fputs("              \"possible_heads\": ", fp);
+	put_possible_heads(fp, conn->possible_heads);
+	(void)fputs(",\n", fp);
 	nvkms_json_edid(fp, &conn->edid);
 	nvkms_json_preferred_mode(fp, conn);
 	(void)fprintf(fp, ",\n              \"mode_count\": %u\n", conn->nmode);
@@ -184,8 +209,17 @@ put_head(FILE *fp, unsigned index, const nvkms_head *head)
 {
 	(void)fprintf(fp, "%s\n            {\n", index != 0 ? "," : "");
 	(void)fprintf(fp, "              \"index\": %u,\n", head->index);
-	(void)fprintf(fp, "              \"dpy_id\": %u,\n", head->dpy_id);
-	(void)fprintf(fp, "              \"connector\": %u\n", head->connector);
+	(void)fputs("              \"dpy_id\": ", fp);
+	if (head->dpy_id == NVKMS_DPY_UNKNOWN)
+		(void)fputs("null", fp);
+	else
+		(void)fprintf(fp, "%u", head->dpy_id);
+	(void)fputs(",\n              \"connector\": ", fp);
+	if (head->connector == NVKMS_CONNECTOR_UNKNOWN)
+		(void)fputs("null", fp);
+	else
+		(void)fprintf(fp, "%u", head->connector);
+	(void)fputs("\n", fp);
 	(void)fputs("            }", fp);
 }
 
@@ -199,6 +233,8 @@ nvkms_json_disp(FILE *fp, unsigned index, const nvkms_disp *disp)
 	(void)fprintf(fp, "          \"handle\": %u,\n", disp->handle);
 	(void)fputs("          \"gpu_string\": ", fp);
 	put_string(fp, disp->gpu_string);
+	(void)fputs(",\n          \"display_scope\": ", fp);
+	put_string(fp, nvkms_disp_display_scope(disp));
 	(void)fputs(",\n          \"connectors\": [", fp);
 	for (c = 0; c < disp->nconn; c++)
 		put_connector(fp, c, &disp->conn[c]);

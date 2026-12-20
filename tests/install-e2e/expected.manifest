@@ -38,6 +38,7 @@
 /usr/local/share/man/man3/nvkms_connector_handle.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_connector_mode_count.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_connector_mode_get.3 link nvkms.3
+/usr/local/share/man/man3/nvkms_connector_possible_heads.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_connector_preferred_mode.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_connector_signal_format.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_connector_type.3 link nvkms.3
@@ -49,6 +50,7 @@
 /usr/local/share/man/man3/nvkms_device_free.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_disp_connector_count.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_disp_connector_get.3 link nvkms.3
+/usr/local/share/man/man3/nvkms_disp_display_scope.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_disp_gpu_string.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_disp_handle.3 link nvkms.3
 /usr/local/share/man/man3/nvkms_disp_head_count.3 link nvkms.3
@@ -117,5 +119,6 @@
 /usr/local/share/man/man8/nvkms-info.8 444 root:wheel
 /usr/local/share/man/man8/nvrm-info.8 444 root:wheel
 /usr/local/share/nvkms/schema/nvkms-info-1.schema.json 444 root:wheel
+/usr/local/share/nvkms/schema/nvkms-info-2.schema.json 444 root:wheel
 /usr/local/share/nvrm/schema/gpu-smi-v1.schema.json 444 root:wheel
 /usr/local/share/nvrm/schema/nvrm-info-1.schema.json 444 root:wheel

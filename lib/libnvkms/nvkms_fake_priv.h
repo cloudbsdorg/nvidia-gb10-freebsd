@@ -43,6 +43,7 @@ typedef struct nvkms_fake_connector {
 typedef struct nvkms_fake_disp {
 	uint32_t	handle;
 	char		gpu_string[NVKMS_GPU_STRING_MAX];
+	unsigned	nhead;
 	unsigned	nconn;
 	const nvkms_fake_connector *conn;
 } nvkms_fake_disp;

@@ -17,9 +17,9 @@ __BEGIN_DECLS
 /* The head of the document: the tool, the contract, the backend and the
  * versions. */
 void	nvkms_json_header(FILE *fp, const nvkms_ctx *ctx);
-/* One GPU: its identity, whether its display device was allocated, why not,
- * and its disps.  nvkms_json_disp() writes the disps, nvkms_json_gpu_end()
- * closes the GPU. */
+/* One GPU: its identity, allocation state, query error and disps.
+ * Pass NULL for gpu when its identity could not be read.
+ * nvkms_json_disp() writes the disps and nvkms_json_gpu_end() closes the GPU. */
 void	nvkms_json_gpu(FILE *fp, unsigned index, const nvkms_gpu *gpu,
 	    int allocated, const char *error);
 void	nvkms_json_disp(FILE *fp, unsigned index, const nvkms_disp *disp);

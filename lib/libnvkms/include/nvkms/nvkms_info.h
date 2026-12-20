@@ -15,7 +15,7 @@
 /* Return values.  0 is success. */
 enum nvkms_error {
 	NVKMS_OK = 0,
-	NVKMS_E_NOBACKEND,	/* no backend usable, or the named one unknown */
+	NVKMS_E_NOBACKEND,	/* no usable backend or invalid environment selection */
 	NVKMS_E_OPEN,		/* the modeset device could not be opened */
 	NVKMS_E_VERSION,	/* the NVKMS version handshake was refused */
 	NVKMS_E_IO,		/* an NVKMS request failed */
@@ -80,6 +80,7 @@ const char	*nvkms_mode_source_text(int source);
 #define NVKMS_MAX_CONNS_PER_DISP	16
 #define NVKMS_MAX_HEADS	8
 #define NVKMS_MAX_MODES_PER_CONNECTOR	512
+#define NVKMS_EDID_BASE_BLOCK_SIZE	128	/* EDID base block, in bytes */
 #define NVKMS_EDID_MAX		2048	/* the EDID buffer the driver reports */
 #define NVKMS_MODE_NAME_MAX	32	/* the name of a mode, with the NUL */
 #define NVKMS_GPU_NAME_MAX	80	/* the name of a GPU, with the NUL */
@@ -89,6 +90,9 @@ const char	*nvkms_mode_source_text(int source);
 #define NVKMS_EDID_PRODUCT_MAX		16	/* the product name, with the NUL */
 
 /* One mode of a connector.  The timings are the ones the driver reports. */
+/* Conversion from the NVKMS refresh unit to whole hertz. */
+#define NVKMS_MILLIHZ_PER_HZ	1000
+
 typedef struct nvkms_mode {
 	uint32_t	width, height;
 	uint64_t	pixel_clock_hz;

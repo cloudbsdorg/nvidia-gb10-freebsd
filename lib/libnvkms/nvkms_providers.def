@@ -1,0 +1,5 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+# One source path per provider, relative to libnvkms. The first is the default.
+nvkms_real.c
+nvkms_fake.c

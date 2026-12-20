@@ -64,14 +64,14 @@ static const nvkms_fake_connector connectors_display[] = {
 	  .mode = modes_display },
 	{ .handle = 2, .type = NVKMS_CONN_TYPE_DP,
 	  .signal_format = NVKMS_SIG_FORMAT_DP, .connected = 1,
-	  .dpy_id = 2, .head_mask = NVKMS_FAKE_HEAD_1 },
+	  .dpy_id = 2, .head_mask = NVKMS_FAKE_HEAD_0 | NVKMS_FAKE_HEAD_1 },
 	{ .handle = 3, .type = NVKMS_CONN_TYPE_HDMI,
 	  .signal_format = NVKMS_SIG_FORMAT_TMDS, .connected = 0,
 	  .dpy_id = 0, .head_mask = 0x0 },
 };
 
 static const nvkms_fake_disp disps_display[] = {
-	{ .handle = 1, .gpu_string = "fake gpu 0",
+	{ .handle = 1, .gpu_string = "fake gpu 0", .nhead = 2,
 	  .nconn = sizeof(connectors_display) / sizeof(connectors_display[0]),
 	  .conn = connectors_display },
 };

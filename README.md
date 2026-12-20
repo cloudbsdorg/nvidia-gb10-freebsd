@@ -229,6 +229,10 @@ or one that changed since it wrote it):
   `lib/libnvrm`,
   `include/nvrm/nvrm.h`, `sbin/nvrm-info` and its JSON schema, and the licences in
   `share/licenses/nvidia-gb10-freebsd`.
+- NVKMS files under `/usr/local`: `lib/libnvkms.so.1`, `lib/libnvkms.so`,
+  `lib/libnvkms.a`, `include/nvkms/*.h`, `sbin/nvkms-info`,
+  `share/nvkms/schema/nvkms-info-2.schema.json` and the original version 1 schema,
+  plus nvkms(3) with its API aliases, nvkms(7) and nvkms-info(8).
 
 `make configure` shows the change, backs up each file next to itself (`.bak-<UTC time>`), and
 asks (`YES=1` does not ask). To apply the boot-loading configuration:
@@ -1303,22 +1307,29 @@ driver reported) and its modes; the preferred mode is the one the EDID marks, an
 is reported in whole hertz and in thousandths, so 59.940 Hz is not 59 Hz. Backends are
 providers: `nvkms` (the driver) and `fake` (`NVKMS_BACKEND=fake`, for tests without a GPU; its
 made-up display is test data linked into test builds only, so the installed library's fake
-backend lists no GPU). No GPU is a success with zero devices. The interface is provisional until
+backend lists no GPU). Automatic selection attempts the real backend and reports an error
+when the modeset device is unavailable. A successful query can report zero GPUs. The interface is provisional until
 the first package release. A context is not thread-safe, and a forked child must only
 `nvkms_close` it (see `nvkms(3)`). `nvkms-info [--json | --schema]` prints the result; the schema
-is `lib/libnvkms/schema/nvkms-info-1.schema.json`. The library embeds that file, and the test suite
-validates the JSON listing against it. Man pages: `nvkms(3)`, `nvkms(7)`, `nvkms-info(8)`. The build needs the NVIDIA
-headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvkms_test.sh`.
+is `lib/libnvkms/schema/nvkms-info-2.schema.json`. The version 1 schema remains installed.
+The library embeds version 2, and the test suite
+validates the JSON listing against it. An inventory of static displays excludes dynamic
+DisplayPort MST displays. The tool shows per-connector routing capabilities and leaves active
+head routes unknown. A failed GPU query yields exit 1 and preserves the rest of the listing.
+Man pages: `nvkms(3)`, `nvkms(7)`, `nvkms-info(8)`. The build needs the NVIDIA
+headers from `scripts/fetch-sources.sh`. Run `sh tests/libnvkms_test.sh` through the build guard.
+On arm64, set `NVKMS_TEST_AMD64_SYSROOT` to an extracted amd64 FreeBSD base
+distribution to also link the libraries and tool for amd64.
 
 Source layout of `lib/libnvkms/`, by domain. The framework holds no name of a chip, a board or a
 machine; the requests of the NVKMS interface are one domain, and the fake backend another.
 
 | Domain | Files |
 |---|---|
-| core: the context, the backend registry, the names, the EDID, the JSON document and its schema | `nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`; the private contract is `nvkms_backend.h` |
+| core: the context, the backend registry, the names, the EDID, the JSON document and its schema | `nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`, `nvkms_text.h`; the private contract is `nvkms_backend.h` and providers are listed in `nvkms_providers.def` |
 | the NVKMS requests (the version handshake, the device, the disps, the connectors, the heads, the EDID, the modes) | `nvkms_query.c`, `nvkms_real_priv.h` |
 | the real backend (the display device, the GPUs through libnvrm) | `nvkms_real.c` |
-| the fake backend (a made-up display) | `nvkms_fake.c`, `nvkms_fake_priv.h`; the made-up display is a test fixture, `tests/libnvkms/fixtures/nvkms_fake_profiles.c` |
+| the fake backend (a made-up display) | `nvkms_fake.c`, `nvkms_fake_priv.h`, `nvkms_fake_profile_none.c`; the made-up display is a test fixture, `tests/libnvkms/fixtures/nvkms_fake_profiles.c` |
 | public headers | `include/nvkms/nvkms.h`, an umbrella of `nvkms_info.h`, `nvkms_device.h` and `nvkms_json.h` |
 
 The library is the read side of the native seat: the surfaces, the flips, the ownership and the

@@ -2096,18 +2096,19 @@ stage() {
 	done
 	install -m 444 -- "$_k/man/nvkms.3" "$_p/share/man/man3/nvkms.3"
 	install -m 444 -- "$_k/man/nvkms.7" "$_p/share/man/man7/nvkms.7"
-	# A failing make -V would leave the list empty inside a for word list,
-	# where set -e does not fire: check it first.
-	_kfuncs=$(MAKEOBJDIR="$LIBOBJ/nvkms" /usr/bin/make -C "$_k" -V NVKMS_FUNCS \
-	    OGKM="$ogkm_dir" LIBNVRM_OBJ="$LIBOBJ/lib") \
-	    || die "stage: make -V NVKMS_FUNCS failed in $_k"
-	[ -n "$_kfuncs" ] || die "stage: NVKMS_FUNCS is empty in $_k/Makefile"
+	_kfuncs=$(nvkms_manual_aliases) || die "stage: could not read NVKMS manual aliases"
+	[ -n "$_kfuncs" ] || die "stage: NVKMS manual alias list is empty"
 	for _f in $_kfuncs; do
 		ln -s nvkms.3 "$_p/share/man/man3/$_f.3"
 	done
 	install -m 555 -- "$LIBOBJ/nvkmsinfo/nvkms-info" "$_p/sbin/nvkms-info"
 	install -m 444 -- "$_k/nvkms-info/nvkms-info.8" "$_p/share/man/man8/nvkms-info.8"
-	install -m 444 -- "$_k/schema/nvkms-info-1.schema.json" "$_p/share/nvkms/schema/"
+	install -m 444 -- "$_k/schema/nvkms-info-1.schema.json" \
+	    "$_k/schema/nvkms-info-2.schema.json" "$_p/share/nvkms/schema/"
+}
+
+nvkms_manual_aliases() {
+	awk -f "$repo/lib/libnvkms/manual_aliases.awk" "$repo/lib/libnvkms/Version.map"
 }
 
 # allowed_path PATH PREFIX: the fixed set of paths make install may write.
@@ -2131,12 +2132,18 @@ allowed_path() {
 	/share/nvrm/schema/nvrm-info-1.schema.json|/share/nvrm/schema/gpu-smi-v1.schema.json|\
 	/lib/libnvkms.so.1|/lib/libnvkms.so|/lib/libnvkms.a|/include/nvkms/nvkms.h|\
 	/include/nvkms/nvkms_info.h|/include/nvkms/nvkms_device.h|/include/nvkms/nvkms_json.h|\
-	/sbin/nvkms-info|/share/man/man7/nvkms.7|/share/man/man8/nvkms-info.8|\
-	/share/nvkms/schema/nvkms-info-1.schema.json|\
+	/sbin/nvkms-info|/share/man/man3/nvkms.3|/share/man/man7/nvkms.7|/share/man/man8/nvkms-info.8|\
+	/share/nvkms/schema/nvkms-info-[12].schema.json|\
 	/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
 		return 0 ;;
-	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man4/vt_share.4|/share/man/man3/nvrm*.3|\
-	/share/man/man3/nvkms*.3)
+	/share/man/man3/nvkms_*.3)
+		_alias=${_ap#"$_pp/share/man/man3/"}
+		case $_alias in
+		*[!A-Za-z0-9_.-]*) return 1 ;;
+		esac
+		nvkms_manual_aliases | grep -qxF -- "${_alias%.3}"
+		return ;;
+	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man4/vt_share.4|/share/man/man3/nvrm*.3)
 		case ${_ap##*/} in
 		*[!A-Za-z0-9_.-]*) return 1 ;;
 		esac

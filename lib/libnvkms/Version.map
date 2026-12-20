@@ -26,12 +26,14 @@ NVKMS_1.0 {
 		nvkms_disp_gpu_string;
 		nvkms_disp_connector_count;
 		nvkms_disp_connector_get;
+		nvkms_disp_display_scope;
 		nvkms_disp_head_count;
 		nvkms_disp_head_get;
 		nvkms_connector_handle;
 		nvkms_connector_type;
 		nvkms_connector_signal_format;
 		nvkms_connector_connected;
+		nvkms_connector_possible_heads;
 		nvkms_connector_edid;
 		nvkms_connector_mode_count;
 		nvkms_connector_mode_get;

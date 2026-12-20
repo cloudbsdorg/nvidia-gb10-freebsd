@@ -86,18 +86,29 @@ or the
 member of the options.
 The fixtures of the fake backend are test data: they are in no installed
 library, and the fake backend of an installed library reports no GPU.
+The inventory covers static displays on the physical connectors.
+Dynamic DisplayPort MST displays are excluded.
+Head indices describe the hardware, and the per-connector masks describe
+possible routes.
+The inventory leaves active head associations unknown.
+Display names in the inventory use printable ASCII.
+The library replaces other bytes in driver and EDID names with a question mark.
+The EDID bytes remain available through
+.Fn nvkms_connector_edid .
 .Sh THE JSON CONTRACT
 .Xr nvkms-info 8
 prints the listing as one JSON document, whose schema is
-.Pa nvkms-info-1.schema.json .
+.Pa nvkms-info-2.schema.json .
 The library prints that schema, and the build refuses a tree whose checked-in
 schema is not what the library prints.
 Every version in the document is a string and its integer parts.
+The schema also describes the error document returned when backend selection
+or opening fails.
 .Sh FILES
-.Bl -tag -width ".Pa /usr/share/nvkms/schema/nvkms-info-1.schema.json" -compact
+.Bl -tag -width ".Pa /usr/local/share/nvkms/schema/nvkms-info-2.schema.json" -compact
 .It Pa /dev/nvidia-modeset
 The display device of the driver.
-.It Pa /usr/share/nvkms/schema/nvkms-info-1.schema.json
+.It Pa /usr/local/share/nvkms/schema/nvkms-info-2.schema.json
 The schema of the JSON document.
 .El
 .Pp

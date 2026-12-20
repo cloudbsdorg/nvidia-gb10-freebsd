@@ -31,62 +31,40 @@ nvkms_set_err_errno(char *buf, size_t len, const char *what, int err)
 	(void)snprintf(buf, len, "%s: %s", what, strerror(err));
 }
 
-/* The heads of a disp: the heads a display of the disp can drive.  A head
- * is a (disp, index) pair: two displays that share a head share the head,
- * and the head is reported once. */
+/* Initialise one record per hardware head. Slice 1 only reads capability
+ * masks and has no active route data. */
 void
-nvkms_add_heads(nvkms_disp *disp, uint32_t dpy_id, uint32_t head_mask,
-    unsigned connector_index)
+nvkms_init_heads(nvkms_disp *disp, unsigned count)
 {
-	unsigned bit, index;
+	unsigned index;
 
-	for (bit = 0; bit < NVKMS_MAX_HEADS; bit++) {
-		int found = 0;
-
-		if ((head_mask & (1U << bit)) == 0)
-			continue;
-		for (index = 0; index < disp->nhead; index++) {
-			if (disp->head[index].index == bit) {
-				found = 1;
-				break;
-			}
-		}
-		if (found)
-			continue;
-		disp->head[disp->nhead].disp = disp;
-		disp->head[disp->nhead].index = bit;
-		disp->head[disp->nhead].dpy_id = dpy_id;
-		disp->head[disp->nhead].connector = connector_index;
-		disp->nhead++;
+	disp->nhead = count;
+	for (index = 0; index < count; index++) {
+		disp->head[index].index = index;
+		disp->head[index].dpy_id = NVKMS_DPY_UNKNOWN;
+		disp->head[index].connector = NVKMS_CONNECTOR_UNKNOWN;
 	}
 }
 
 /* The backend named by the options, else NVKMS_BACKEND (not in a set-id
- * process), else the best usable one.  NULL, with err set, when none. */
+ * process), else the default provider.  NULL, with err set, when none. */
 static const nvkms_backend_ops *
 choose_backend(const nvkms_open_opts *opts, char *err, size_t errlen)
 {
 	const nvkms_backend_ops *ops;
 	const char *name;
-	int tainted;
+	bool from_env;
 
 	name = opts != NULL ? opts->backend : NULL;
-	if (name == NULL) {
-		tainted = issetugid();
-		if (!tainted)
-			name = getenv("NVKMS_BACKEND");
+	from_env = name == NULL && !issetugid();
+	if (from_env) {
+		name = getenv("NVKMS_BACKEND");
+		if (name != NULL && name[0] == '\0')
+			name = NULL;
 	}
-	if (name != NULL && name[0] == '\0')
-		name = NULL;
 	ops = nvkms_backend_select(name);
 	if (ops == NULL)
-		nvkms_set_err(err, errlen, name != NULL ?
-		    "no such backend (known: nvkms, fake)" :
-		    "no usable backend: /dev/nvidia-modeset is missing, so "
-		    "the NVIDIA modeset module is not loaded (kldload "
-		    "nvidia-modeset); for tests without hardware select the "
-		    "fake backend (opts->backend = \"fake\", or "
-		    "NVKMS_BACKEND=fake unless the process is set-user-ID)");
+		nvkms_backend_name_error(name, from_env, err, errlen);
 	return (ops);
 }
 
@@ -121,8 +99,11 @@ nvkms_open(nvkms_ctx **ctxp, const nvkms_open_opts *opts, char *err,
 		return (NVKMS_E_INVAL);
 	}
 	ops = choose_backend(opts, err, errlen);
-	if (ops == NULL)
+	if (ops == NULL) {
+		if (opts != NULL && opts->backend != NULL)
+			return (NVKMS_E_INVAL);
 		return (NVKMS_E_NOBACKEND);
+	}
 	ctx = calloc(1, sizeof(*ctx));
 	if (ctx == NULL) {
 		nvkms_set_err(err, errlen, "out of memory");
@@ -284,6 +265,19 @@ nvkms_disp_connector_get(const nvkms_disp *disp, unsigned index,
 		return (NVKMS_E_NODEV);
 	*connp = &disp->conn[index];
 	return (NVKMS_OK);
+}
+
+const char *
+nvkms_disp_display_scope(const nvkms_disp *disp)
+{
+	(void)disp;
+	return (NVKMS_DISPLAY_SCOPE_STATIC);
+}
+
+uint32_t
+nvkms_connector_possible_heads(const nvkms_connector *conn)
+{
+	return (conn->possible_heads);
 }
 
 unsigned

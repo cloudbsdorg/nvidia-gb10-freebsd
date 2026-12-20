@@ -8,6 +8,7 @@
 #ifndef _NVKMS_NVKMS_DEVICE_H_
 #define _NVKMS_NVKMS_DEVICE_H_
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -26,8 +27,8 @@ typedef struct nvkms_head nvkms_head;
 #define NVKMS_OPEN_KNOWN_FLAGS	NVKMS_OPEN_READONLY
 
 typedef struct nvkms_open_opts {
-	const char	*backend;	/* NULL: NVKMS_BACKEND, else the best probe */
-	/* NULL: the default node, /dev/nvidia-modeset. */
+	const char	*backend;	/* NULL: NVKMS_BACKEND, else default provider */
+	/* NULL: use the selected backend's default node. */
 	const char	*device_path;
 	/*
 	 * Zero-initialize the structure: nvkms_open_opts o = { 0 };.
@@ -94,6 +95,9 @@ const char	*nvkms_disp_gpu_string(const nvkms_disp *disp);
 unsigned	nvkms_disp_connector_count(const nvkms_disp *disp);
 int		nvkms_disp_connector_get(const nvkms_disp *disp,
 		    unsigned index, nvkms_connector **connp);
+/* "static" covers the physical connectors and their static displays.
+ * Dynamic DisplayPort MST displays are outside this inventory. */
+const char	*nvkms_disp_display_scope(const nvkms_disp *disp);
 unsigned	nvkms_disp_head_count(const nvkms_disp *disp);
 int		nvkms_disp_head_get(const nvkms_disp *disp, unsigned index,
 		    nvkms_head **headp);
@@ -105,6 +109,8 @@ uint32_t	nvkms_connector_handle(const nvkms_connector *conn);
 int		nvkms_connector_type(const nvkms_connector *conn);
 int		nvkms_connector_signal_format(const nvkms_connector *conn);
 int		nvkms_connector_connected(const nvkms_connector *conn);
+/* Each set bit is one head index that can drive the static display. */
+uint32_t	nvkms_connector_possible_heads(const nvkms_connector *conn);
 const nvkms_edid *nvkms_connector_edid(const nvkms_connector *conn);
 unsigned	nvkms_connector_mode_count(const nvkms_connector *conn);
 int		nvkms_connector_mode_get(const nvkms_connector *conn,
@@ -114,8 +120,11 @@ int		nvkms_connector_mode_get(const nvkms_connector *conn,
 int		nvkms_connector_preferred_mode(const nvkms_connector *conn,
 		    nvkms_mode *out);
 
-/* What a head is: its index in the disp, the display it drives and the
- * connector that drives that display. */
+/* A head is a display pipeline indexed within its disp. The inventory
+ * reports possible routes. Active display and connector associations are
+ * unknown, so the accessors return these values. */
+#define NVKMS_DPY_UNKNOWN		UINT32_C(0)
+#define NVKMS_CONNECTOR_UNKNOWN		UINT_MAX
 unsigned	nvkms_head_index(const nvkms_head *head);
 uint32_t	nvkms_head_dpy_id(const nvkms_head *head);
 unsigned	nvkms_head_connector_index(const nvkms_head *head);

@@ -197,7 +197,7 @@ test_json(void)
 	(void)fclose(fp);
 	check(strstr(buf, "\"tool\": \"nvkms-info\"") != NULL,
 	    "the document names the tool");
-	check(strstr(buf, "\"schema\": \"nvkms-info/1\"") != NULL,
+	check(strstr(buf, "\"schema\": \"nvkms-info/2\"") != NULL,
 	    "the document names its contract");
 	check(strstr(buf, "\"backend\": \"fake\"") != NULL,
 	    "the document names the backend");

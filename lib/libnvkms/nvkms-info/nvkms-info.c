@@ -11,7 +11,7 @@
  */
 #include <sys/types.h>
 
-#include <errno.h>
+#include <stdbool.h>
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +20,8 @@
 
 #include <nvkms/nvkms.h>
 #include <nvkms/nvkms_json.h>
+
+#include "../nvkms_text.h"
 
 /* The exit statuses of the tool. */
 #define NVKMS_INFO_EXIT_OK	0
@@ -30,19 +32,28 @@ static void
 usage(FILE *fp)
 {
 	fprintf(fp,
-	    "usage: nvkms-info [--json] [--schema] [--backend name]\n"
-	    "       nvkms-info [--device path]\n"
+	    "usage: nvkms-info [--json | --schema] [--backend name]\n"
+	    "                   [--device path]\n"
 	    "       nvkms-info --help\n"
 	    "\n"
-	    "  --json      one JSON document (schema nvkms-info/1); versions\n"
+	    "  --json      one JSON document (schema nvkms-info/2); versions\n"
 	    "              are strings plus integer parts\n"
 	    "  --schema    print the JSON Schema of the document\n"
 	    "  --backend   nvkms (the driver) or fake (no hardware);\n"
-	    "              default: NVKMS_BACKEND, else nvkms\n"
+	    "              default: NVKMS_BACKEND, else nvkms;\n"
+	    "              fake requires explicit selection\n"
 	    "  --device    the display device to read (default\n"
 	    "              /dev/nvidia-modeset)\n"
-	    "Exit status: 0 success (including no display), 1 failure (a JSON\n"
-	    "error record is printed in the JSON mode), 2 usage.\n");
+	    "Exit status: 0 success (including an empty inventory), 1 failure\n"
+	    "(including partial results), 2 usage.\n");
+}
+
+/* Print byte strings from the driver and environment safely on a terminal. */
+static void
+text_string(FILE *fp, const char *s)
+{
+	for (; *s != '\0'; s++)
+		(void)fputc(nvkms_printable_byte((unsigned char)*s), fp);
 }
 
 /* The text of one mode. */
@@ -50,9 +61,12 @@ static void
 text_mode(const nvkms_mode *mode)
 {
 	printf("%ux%u at %u.%03u Hz", mode->width, mode->height,
-	    mode->refresh_hz, mode->refresh_mhz % 1000);
-	if (mode->name[0] != '\0')
-		printf(" (%s)", mode->name);
+	    mode->refresh_hz, mode->refresh_mhz % NVKMS_MILLIHZ_PER_HZ);
+	if (mode->name[0] != '\0') {
+		printf(" (");
+		text_string(stdout, mode->name);
+		printf(")");
+	}
 	if (mode->interlaced)
 		printf(" interlaced");
 }
@@ -60,25 +74,38 @@ text_mode(const nvkms_mode *mode)
 /* One connector: what it is, whether a display is attached to it, its EDID
  * and its modes. */
 static void
-text_connector(const nvkms_connector *conn)
+text_connector(unsigned index, const nvkms_connector *conn)
 {
 	const nvkms_edid *edid = nvkms_connector_edid(conn);
+	uint32_t mask = nvkms_connector_possible_heads(conn);
+	unsigned h;
 	nvkms_mode mode;
 
-	printf("    connector: %s, signal %s, %s\n",
+	printf("    connector %u: %s, signal %s, %s\n", index,
 	    nvkms_connector_type_text(nvkms_connector_type(conn)),
 	    nvkms_signal_format_text(nvkms_connector_signal_format(conn)),
 	    nvkms_connector_connected(conn) ? "a display is attached" :
 	    "no display");
-	if (edid->present) {
-		printf("      EDID: %u bytes, %s, manufacturer %s, product "
+	printf("      possible heads:");
+	for (h = 0; h < NVKMS_MAX_HEADS; h++) {
+		if ((mask & (UINT32_C(1) << h)) != 0)
+			printf(" %u", h);
+	}
+	printf("%s\n", mask == 0 ? " none" : "");
+	if (!edid->present) {
+		printf("      EDID: none\n");
+	} else if (edid->size < NVKMS_EDID_BASE_BLOCK_SIZE) {
+		printf("      EDID: incomplete (%u of %u base-block bytes)\n",
+		    edid->size, NVKMS_EDID_BASE_BLOCK_SIZE);
+	} else if (!edid->valid) {
+		printf("      EDID: %u bytes, invalid\n", edid->size);
+	} else {
+		printf("      EDID: %u bytes, valid, manufacturer %s, product "
 		    "\"%s\", product id %u, serial %u, made in %u week %u\n",
-		    edid->size, edid->valid ? "valid" : "not valid",
+		    edid->size,
 		    edid->manufacturer[0] != '\0' ? edid->manufacturer :
 		    "unknown", edid->product, edid->product_id, edid->serial,
 		    edid->year, edid->week);
-	} else {
-		printf("      EDID: none\n");
 	}
 	if (nvkms_connector_preferred_mode(conn, &mode) == NVKMS_OK) {
 		printf("      preferred mode: ");
@@ -96,12 +123,14 @@ text_disp(const nvkms_disp *disp)
 {
 	unsigned c, h;
 
+	printf("    display scope: %s (DisplayPort MST displays excluded)\n",
+	    nvkms_disp_display_scope(disp));
 	for (c = 0; c < nvkms_disp_connector_count(disp); c++) {
 		nvkms_connector *conn = NULL;
 
 		if (nvkms_disp_connector_get(disp, c, &conn) != NVKMS_OK)
 			continue;
-		text_connector(conn);
+		text_connector(c, conn);
 	}
 	printf("    heads: %u\n", nvkms_disp_head_count(disp));
 	for (h = 0; h < nvkms_disp_head_count(disp); h++) {
@@ -109,40 +138,36 @@ text_disp(const nvkms_disp *disp)
 
 		if (nvkms_disp_head_get(disp, h, &head) != NVKMS_OK)
 			continue;
-		printf("      head %u: display %u, connector %u\n",
-		    nvkms_head_index(head), nvkms_head_dpy_id(head),
-		    nvkms_head_connector_index(head));
+		printf("      head %u: active route unknown\n", nvkms_head_index(head));
 	}
 }
 
 /* One GPU: its disps.  When the display device could not be allocated, the
  * reason is printed and the GPU is listed with no disp. */
 static void
-text_gpu(unsigned index, const nvkms_gpu *gpu, const nvkms_device *dev,
-    const char *error)
+text_gpu(unsigned index, const nvkms_gpu *gpu, nvkms_disp *const *disps,
+    unsigned count, const char *error)
 {
 	unsigned d;
 
-	printf("  GPU %u: rm_gpu_id %u", index, gpu->rm_gpu_id);
-	if (gpu->name[0] != '\0')
-		printf(", %s", gpu->name);
-	if (gpu->uuid[0] != '\0')
-		printf(", %s", gpu->uuid);
-	printf("\n");
-	if (error != NULL && error[0] != '\0') {
-		printf("    no display device: %s\n", error);
-		return;
+	printf("  GPU %u:", index);
+	if (gpu != NULL) {
+		printf(" rm_gpu_id %u", gpu->rm_gpu_id);
+		if (gpu->name[0] != '\0')
+			printf(", %s", gpu->name);
+		if (gpu->uuid[0] != '\0')
+			printf(", %s", gpu->uuid);
 	}
-	if (dev == NULL)
-		return;
-	for (d = 0; d < nvkms_device_disp_count(dev); d++) {
-		nvkms_disp *disp = NULL;
-
-		if (nvkms_device_disp_get(dev, d, &disp) != NVKMS_OK)
-			continue;
+	printf("\n");
+	if (error != NULL) {
+		printf("    display inventory failed: ");
+		text_string(stdout, error);
+		printf("\n");
+	}
+	for (d = 0; d < count; d++) {
 		printf("    disp %u: handle %u, gpu \"%s\"\n", d,
-		    nvkms_disp_handle(disp), nvkms_disp_gpu_string(disp));
-		text_disp(disp);
+		    nvkms_disp_handle(disps[d]), nvkms_disp_gpu_string(disps[d]));
+		text_disp(disps[d]);
 	}
 }
 
@@ -155,70 +180,105 @@ text_header(const nvkms_ctx *ctx)
 	const nvrm_version *v = nvkms_driver_version(ctx);
 
 	printf("backend: %s\n", nvkms_backend_name(ctx));
-	printf("driver version: %s\n", v->available ? v->string : "unknown");
+	printf("driver version: ");
+	text_string(stdout, v->available ? v->string : "unknown");
+	printf("\n");
 }
 
-/* The text listing: every GPU, its disps, its connectors and its heads. */
+/* Gather the disp objects before formatting a complete GPU record. */
 static int
-run_text(const nvkms_ctx *ctx)
+get_disps(const nvkms_device *dev, nvkms_disp **disps, unsigned *count,
+    char *err, size_t len)
 {
-	unsigned g;
+	unsigned d, n = nvkms_device_disp_count(dev);
 
-	text_header(ctx);
-	for (g = 0; g < nvkms_gpu_count(ctx); g++) {
-		nvkms_gpu gpu;
-		nvkms_device *dev = NULL;
-		char err[256];
-
-		if (nvkms_gpu_get(ctx, g, &gpu) != NVKMS_OK)
-			continue;
-		err[0] = '\0';
-		if (nvkms_device_alloc((nvkms_ctx *)ctx, g, &dev, err,
-		    sizeof(err)) != NVKMS_OK) {
-			text_gpu(g, &gpu, NULL, err);
-			continue;
-		}
-		text_gpu(g, &gpu, dev, NULL);
-		(void)nvkms_device_free(dev);
+	if (n > NVKMS_MAX_DISPS_PER_GPU) {
+		(void)snprintf(err, len, "too many display objects");
+		return (NVKMS_E_IO);
 	}
-	return (0);
+	for (d = 0; d < n; d++) {
+		int rc = nvkms_device_disp_get(dev, d, &disps[d]);
+
+		if (rc != NVKMS_OK) {
+			(void)snprintf(err, len,
+			    "cannot read disp %u (%s); retry the inventory",
+			    d, nvkms_error_id(rc));
+			return (rc);
+		}
+	}
+	*count = n;
+	return (NVKMS_OK);
 }
 
-/* The JSON document: the same listing, one document. */
-static int
-run_json(const nvkms_ctx *ctx)
+static void
+json_gpu(unsigned index, const nvkms_gpu *gpu, const nvkms_device *dev,
+    nvkms_disp *const *disps, unsigned count, const char *error)
 {
-	unsigned g;
+	unsigned d;
 
-	nvkms_json_header(stdout, ctx);
-	for (g = 0; g < nvkms_gpu_count(ctx); g++) {
+	nvkms_json_gpu(stdout, index, gpu, dev != NULL, error);
+	for (d = 0; d < count; d++)
+		nvkms_json_disp(stdout, d, disps[d]);
+	nvkms_json_gpu_end(stdout);
+}
+
+static int
+query_gpu(nvkms_ctx *ctx, unsigned index, const nvkms_gpu **identified,
+    nvkms_gpu *gpu, nvkms_device **dev, char *err, size_t len)
+{
+	int rc;
+
+	rc = nvkms_gpu_get(ctx, index, gpu);
+	if (rc != NVKMS_OK) {
+		(void)snprintf(err, len,
+		    "cannot read GPU %u identity (%s); retry the inventory",
+		    index, nvkms_error_id(rc));
+		return (rc);
+	}
+	*identified = gpu;
+	return (nvkms_device_alloc(ctx, index, dev, err, len));
+}
+
+static int
+run_inventory(nvkms_ctx *ctx, bool json)
+{
+	unsigned g, ngpu = nvkms_gpu_count(ctx);
+	int status = NVKMS_INFO_EXIT_OK;
+
+	if (json)
+		nvkms_json_header(stdout, ctx);
+	else {
+		text_header(ctx);
+		if (ngpu == 0)
+			puts("No GPUs found.");
+	}
+	for (g = 0; g < ngpu; g++) {
 		nvkms_gpu gpu;
+		const nvkms_gpu *identified = NULL;
 		nvkms_device *dev = NULL;
-		char err[256];
-		unsigned d;
+		nvkms_disp *disps[NVKMS_MAX_DISPS_PER_GPU];
+		unsigned count = 0;
+		char err[256] = "";
+		const char *error = NULL;
+		int rc;
 
-		if (nvkms_gpu_get(ctx, g, &gpu) != NVKMS_OK)
-			continue;
-		err[0] = '\0';
-		if (nvkms_device_alloc((nvkms_ctx *)ctx, g, &dev, err,
-		    sizeof(err)) != NVKMS_OK)
-			dev = NULL;
-		nvkms_json_gpu(stdout, g, &gpu, dev != NULL, err);
-		if (dev != NULL) {
-			for (d = 0; d < nvkms_device_disp_count(dev); d++) {
-				nvkms_disp *disp = NULL;
-
-				if (nvkms_device_disp_get(dev, d, &disp) !=
-				    NVKMS_OK)
-					continue;
-				nvkms_json_disp(stdout, d, disp);
-			}
+		rc = query_gpu(ctx, g, &identified, &gpu, &dev, err, sizeof(err));
+		if (rc == NVKMS_OK)
+			rc = get_disps(dev, disps, &count, err, sizeof(err));
+		if (rc != NVKMS_OK) {
+			status = NVKMS_INFO_EXIT_FAILURE;
+			error = err[0] != '\0' ? err : nvkms_error_id(rc);
+		}
+		if (json)
+			json_gpu(g, identified, dev, disps, count, error);
+		else
+			text_gpu(g, identified, disps, count, error);
+		if (dev != NULL)
 			(void)nvkms_device_free(dev);
-		}
-		nvkms_json_gpu_end(stdout);
 	}
-	nvkms_json_end(stdout);
-	return (0);
+	if (json)
+		nvkms_json_end(stdout);
+	return (status);
 }
 
 int
@@ -274,14 +334,14 @@ main(int argc, char **argv)
 	if (rc != NVKMS_OK) {
 		if (json)
 			nvkms_json_error(stdout, rc, err);
-		else
-			fprintf(stderr, "nvkms-info: %s\n", err);
-		return (NVKMS_INFO_EXIT_FAILURE);
+		else {
+			fprintf(stderr, "nvkms-info: ");
+			text_string(stderr, err);
+			fprintf(stderr, "\n");
+		}
+		return (rc == NVKMS_E_INVAL ? NVKMS_INFO_EXIT_USAGE : NVKMS_INFO_EXIT_FAILURE);
 	}
-	if (json)
-		(void)run_json(ctx);
-	else
-		(void)run_text(ctx);
+	rc = run_inventory(ctx, json);
 	nvkms_close(ctx);
-	return (NVKMS_INFO_EXIT_OK);
+	return (rc);
 }

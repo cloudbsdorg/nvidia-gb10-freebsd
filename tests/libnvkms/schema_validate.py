@@ -5,7 +5,7 @@
 # schema_validate.py - validate JSON against the subset of JSON Schema that
 # the libnvkms schema uses (draft-07 keywords: $ref into #/definitions, type
 # as a word or a list of words, required, properties, additionalProperties:
-# false, items, minimum).  An unknown keyword is an error, so the schema
+# false, items, minimum, string const, oneOf).  An unknown keyword is an error, so the schema
 # cannot start using something this validator silently ignores.
 #
 # usage: schema_validate.py SCHEMA [FILE]   (FILE or stdin: one JSON value
@@ -16,7 +16,7 @@ import sys
 
 KNOWN = {"$schema", "$id", "title", "description", "$ref", "definitions",
          "type", "required", "properties", "additionalProperties", "items",
-         "minimum"}
+         "minimum", "const", "oneOf"}
 
 
 def is_type(v, t):
@@ -68,6 +68,19 @@ def check_object(schema, v, root, path):
     return errors
 
 
+def check_one_of(choices, v, root, path):
+    results = [check(sub, v, root, path) for sub in choices]
+    matches = results.count([])
+    if matches == 1:
+        return []
+    if matches > 1:
+        return [path + ": more than one document shape matches"]
+    errors = [path + ": no document shape matches"]
+    for index, result in enumerate(results, 1):
+        errors.extend(f"alternative {index}: {error}" for error in result)
+    return errors
+
+
 def check(schema, v, root, path):
     if not isinstance(schema, dict):
         raise ValueError("a schema is not an object")
@@ -79,6 +92,13 @@ def check(schema, v, root, path):
     if "type" in schema and not type_ok(v, schema["type"]):
         return [path + ": expected " + json.dumps(schema["type"])]
     errors = []
+    if "oneOf" in schema:
+        errors.extend(check_one_of(schema["oneOf"], v, root, path))
+    if "const" in schema:
+        if not isinstance(schema["const"], str):
+            raise ValueError("only string const is supported")
+        if v != schema["const"]:
+            errors.append(path + ": expected " + json.dumps(schema["const"]))
     if "minimum" in schema and isinstance(v, (int, float)) and \
             not isinstance(v, bool) and v < schema["minimum"]:
         errors.append(path + ": below the minimum")
@@ -91,17 +111,20 @@ def check(schema, v, root, path):
     return errors
 
 
+INPUT_ERROR = 2
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: schema_validate.py SCHEMA [FILE]", file=sys.stderr)
-        return 2
+        return INPUT_ERROR
     try:
         with open(argv[1]) as fp:
             schema = json.load(fp)
     except (OSError, ValueError) as exc:
         print("schema_validate: cannot read the schema: " + str(exc),
               file=sys.stderr)
-        return 2
+        return INPUT_ERROR
     text = ""
     if len(argv) > 2:
         try:
@@ -110,7 +133,7 @@ def main(argv):
         except OSError as exc:
             print("schema_validate: cannot read the document: " + str(exc),
                   file=sys.stderr)
-            return 2
+            return INPUT_ERROR
     else:
         text = sys.stdin.read()
     failed = 0
@@ -129,13 +152,16 @@ def main(argv):
                 print("schema_validate: line %d is not JSON: %s" %
                     (lineno, exc), file=sys.stderr)
                 failed += 1
+    if not values and not failed:
+        print("schema_validate: no JSON documents", file=sys.stderr)
+        return 1
     for where, value in values:
         try:
             errors = check(schema, value, schema, where)
         except ValueError as exc:
             print("schema_validate: the schema is not supported: " + str(exc),
                   file=sys.stderr)
-            return 2
+            return INPUT_ERROR
         for error in errors:
             print("schema_validate: " + error, file=sys.stderr)
             failed += 1
