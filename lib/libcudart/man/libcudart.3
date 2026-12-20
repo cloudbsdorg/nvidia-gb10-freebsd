@@ -127,6 +127,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaOccupancyMaxPotentialBlockSize "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize"
 .Ft cudaError_t
+.Fn cudaOccupancyMaxPotentialBlockSizeWithFlags "int *minGridSize" "int *blockSize" "const void *func" "size_t dynamicSMemSize" "int blockSizeLimit" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaGetLastError void
 .Ft cudaError_t
 .Fn cudaPeekAtLastError void
@@ -484,9 +486,13 @@ call
 .Fn cuFuncGetAttribute
 and
 .Fn cuFuncSetAttribute ,
-and the occupancy calls call the occupancy calls of the driver (the
-maximum potential block size has no limit and no function of the block size
-in that C entry point).
+and the occupancy calls forward the native Driver calculations.
+.Fn cudaOccupancyMaxPotentialBlockSizeWithFlags
+applies the requested occupancy flags during a search bounded by a positive
+block-size limit.
+A zero limit lets the kernel and device constrain the search.
+The C++ maximum potential block size overload uses the same search for
+its block-size limit.
 The C++ API
 .Fn cudaOccupancyMaxPotentialBlockSizeVariableSMem
 uses a caller-provided function object to calculate the dynamic shared

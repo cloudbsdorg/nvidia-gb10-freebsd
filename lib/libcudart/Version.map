@@ -65,6 +65,7 @@ CUDART_1.0 {
 		cudaOccupancyMaxActiveBlocksPerMultiprocessor;
 		cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags;
 		cudaOccupancyMaxPotentialBlockSize;
+		cudaOccupancyMaxPotentialBlockSizeWithFlags;
 		cudaNativeRuntimeOccupancyVariableSMem;
 		cudaGetLastError;
 		cudaPeekAtLastError;

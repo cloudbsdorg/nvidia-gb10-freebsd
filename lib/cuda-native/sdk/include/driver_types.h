@@ -104,6 +104,10 @@ enum cudaEventWaitFlags {
 };
 typedef enum cudaEventWaitFlags cudaEventWaitFlags;
 
+/* Default occupancy calculation and the opt-out from caching override. */
+#define cudaOccupancyDefault 0x00
+#define cudaOccupancyDisableCachingOverride 0x01
+
 /* The flags of cudaSetDeviceFlags: how a thread waits for the device. */
 enum cudaDeviceFlags {
 	cudaDeviceScheduleAuto = 0x00,

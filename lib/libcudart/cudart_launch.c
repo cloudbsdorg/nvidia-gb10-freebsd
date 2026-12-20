@@ -277,12 +277,13 @@ cudaOccupancyMaxActiveBlocksPerMultiprocessor(int *numBlocks,
     const void *func, int blockSize, size_t dynamicSMemSize)
 {
 	return (cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(numBlocks,
-	    func, blockSize, dynamicSMemSize, 0));
+	    func, blockSize, dynamicSMemSize, cudaOccupancyDefault));
 }
 
 cudaError_t
-cudaOccupancyMaxPotentialBlockSize(int *minGridSize, int *blockSize,
-    const void *func, size_t dynamicSMemSize)
+cudaOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
+    const void *func, size_t dynamicSMemSize, int blockSizeLimit,
+    unsigned int flags)
 {
 	CUfunction function = NULL;
 	const char *name = NULL;
@@ -293,15 +294,35 @@ cudaOccupancyMaxPotentialBlockSize(int *minGridSize, int *blockSize,
 	if (minGridSize == NULL || blockSize == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the output pointer of the block size is null"));
+	if (blockSizeLimit < 0 ||
+	    (flags & ~(unsigned int)cudaOccupancyDisableCachingOverride) != 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the occupancy limit or flags are invalid"));
 	status = function_enter(func, &function, &name, &device);
 	if (status != cudaSuccess)
 		return (status);
-	result = cuOccupancyMaxPotentialBlockSize(minGridSize, blockSize,
-	    function, NULL, dynamicSMemSize, 0);
+	if (flags == cudaOccupancyDefault)
+		result = cuOccupancyMaxPotentialBlockSize(minGridSize, blockSize,
+		    function, NULL, dynamicSMemSize, blockSizeLimit);
+	else if (cudart_driver_api.cuOccupancyMaxPotentialBlockSizeWithFlags == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver cannot honor occupancy flags"));
+	else
+		result = cudart_driver_api.cuOccupancyMaxPotentialBlockSizeWithFlags(
+		    minGridSize, blockSize, function, NULL, dynamicSMemSize,
+		    blockSizeLimit, flags);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result, "the driver would not "
 		    "compute the occupancy of the kernel"));
 	return (cudaSuccess);
+}
+
+cudaError_t
+cudaOccupancyMaxPotentialBlockSize(int *minGridSize, int *blockSize,
+    const void *func, size_t dynamicSMemSize)
+{
+	return (cudaOccupancyMaxPotentialBlockSizeWithFlags(minGridSize,
+	    blockSize, func, dynamicSMemSize, 0, cudaOccupancyDefault));
 }
 
 cudaError_t

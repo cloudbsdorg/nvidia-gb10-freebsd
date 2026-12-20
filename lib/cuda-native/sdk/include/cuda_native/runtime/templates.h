@@ -101,24 +101,25 @@ cudaLaunchKernelEx(const cudaLaunchConfig_t *config,
 	})(static_cast<ActTypes &&>(args)...);
 }
 
-/*
- * The block size with the best occupancy.  blockSizeLimit, when above zero,
- * caps the answer; the C entry point has no such parameter, and a capped
- * answer would leave minGridSize wrong, so a cap that bites is refused with
- * cudaErrorNotSupported.
- */
+template <class T>
+static __inline__ cudaError_t
+cudaOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize, int *blockSize,
+    T func, size_t dynamicSMemSize = 0, int blockSizeLimit = 0,
+    unsigned int flags = cudaOccupancyDefault)
+{
+	return (::cudaOccupancyMaxPotentialBlockSizeWithFlags(minGridSize,
+	    blockSize, reinterpret_cast<const void *>(func), dynamicSMemSize,
+	    blockSizeLimit, flags));
+}
+
 template <class T>
 static __inline__ cudaError_t
 cudaOccupancyMaxPotentialBlockSize(int *minGridSize, int *blockSize, T func,
     size_t dynamicSMemSize = 0, int blockSizeLimit = 0)
 {
-	cudaError_t e = ::cudaOccupancyMaxPotentialBlockSize(minGridSize,
-	    blockSize, reinterpret_cast<const void *>(func), dynamicSMemSize);
-
-	/* A cap that bites would leave *minGridSize wrong: say so, do not guess. */
-	if (e == cudaSuccess && blockSizeLimit > 0 && *blockSize > blockSizeLimit)
-		return (cudaErrorNotSupported);
-	return (e);
+	return (::cudaOccupancyMaxPotentialBlockSizeWithFlags(minGridSize,
+	    blockSize, reinterpret_cast<const void *>(func), dynamicSMemSize,
+	    blockSizeLimit, cudaOccupancyDefault));
 }
 
 template <class T>

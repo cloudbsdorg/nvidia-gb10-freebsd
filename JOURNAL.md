@@ -2236,3 +2236,12 @@ lookup. Both Runtime entry points share validation, provider handling
 and query results through the native Driver table. The guarded host
 probe selects both cuGetProcAddress ABIs and checks missing symbols,
 unsupported versions, invalid arguments and unavailable providers.
+
+## 2026-12-20 — Runtime occupancy flags and fixed block limits (#2433)
+
+Expose the occupancy flags and route fixed-size occupancy queries to the
+native Driver search. The typed overload applies the block limit before
+computing either output. The default search remains available on drivers
+that omit the flags entry point. Fake GB206 tests verify capped grid and
+block sizes, matching active-block counts and refusal paths. Compiled
+kernel comparisons on native GB10 and GB206 remain pending.

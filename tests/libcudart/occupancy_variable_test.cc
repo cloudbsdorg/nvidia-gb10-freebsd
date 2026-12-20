@@ -5,6 +5,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <cuda_native/runtime/templates.h>
 
@@ -133,10 +134,69 @@ check_invalid()
 	CHECK_EQ(calls, 0);
 }
 
+void
+check_fixed_flags()
+{
+	enum { UnknownOccupancyFlag = 1U << 1 };
+	void (*absent_kernel)() = nullptr;
+	int grid = Unwritten, block = Unwritten, active = Unwritten;
+
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    kernel_stub, 0, SharedMemoryCutoff,
+	    cudaOccupancyDisableCachingOverride), cudaSuccess);
+	CHECK_EQ(block, SharedMemoryCutoff);
+	CHECK_EQ(cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
+	    &active, reinterpret_cast<const void *>(kernel_stub), block, 0,
+	    cudaOccupancyDisableCachingOverride), cudaSuccess);
+	CHECK_EQ(active, ResidentWarps / (SharedMemoryCutoff / WarpThreads));
+	CHECK_EQ(grid, active * Multiprocessors);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSize(&grid, &block, kernel_stub,
+	    0, SharedMemoryCutoff), cudaSuccess);
+	CHECK_EQ(block, SharedMemoryCutoff);
+	CHECK_EQ(grid, active * Multiprocessors);
+
+	grid = Unwritten;
+	block = Unwritten;
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(nullptr, &block,
+	    kernel_stub), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, nullptr,
+	    kernel_stub), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    kernel_stub, 0, Unwritten), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    kernel_stub, 0, 0, UnknownOccupancyFlag), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    absent_kernel), cudaErrorInvalidValue);
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    unregistered_stub), cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(cudaGetLastError(), cudaErrorInvalidDeviceFunction);
+	CHECK_EQ(grid, Unwritten);
+	CHECK_EQ(block, Unwritten);
+}
+
+void
+check_driver_without_flags()
+{
+	int grid = Unwritten, block = Unwritten;
+
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSizeWithFlags(&grid, &block,
+	    kernel_stub, 0, SharedMemoryCutoff,
+	    cudaOccupancyDisableCachingOverride), cudaErrorNotSupported);
+	CHECK_EQ(cudaGetLastError(), cudaErrorNotSupported);
+	CHECK_EQ(grid, Unwritten);
+	CHECK_EQ(block, Unwritten);
+
+	CHECK_EQ(cudaOccupancyMaxPotentialBlockSize(&grid, &block, kernel_stub,
+	    0, SharedMemoryCutoff), cudaSuccess);
+	CHECK_EQ(block, SharedMemoryCutoff);
+	CHECK_EQ(grid, ResidentWarps / (SharedMemoryCutoff / WarpThreads) *
+	    Multiprocessors);
+}
+
 } // namespace
 
 int
-main()
+main(int argc, char **argv)
 {
 	static char container[FatbinBufferBytes];
 	static const char header[] =
@@ -160,8 +220,13 @@ main()
 	    "occupancy_kernel", "occupancy_kernel", KernelLimit, nullptr, nullptr,
 	    nullptr, nullptr, nullptr), 0);
 
-	check_valid();
-	check_invalid();
+	if (argc == 2 && strcmp(argv[1], "driver-without-flags") == 0)
+		check_driver_without_flags();
+	else {
+		check_valid();
+		check_invalid();
+		check_fixed_flags();
+	}
 	__cudaUnregisterFatBinary(handle);
 	return (t_done("variable shared memory occupancy"));
 }

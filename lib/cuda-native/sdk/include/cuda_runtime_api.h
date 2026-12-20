@@ -207,6 +207,9 @@ extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
     unsigned int flags);
 extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
     int *blockSize, const void *func, size_t dynamicSMemSize);
+extern cudaError_t cudaOccupancyMaxPotentialBlockSizeWithFlags(
+    int *minGridSize, int *blockSize, const void *func, size_t dynamicSMemSize,
+    int blockSizeLimit, unsigned int flags);
 /* Synchronous callback bridge for the typed variable shared memory API. */
 extern cudaError_t cudaNativeRuntimeOccupancyVariableSMem(int *minGridSize,
     int *blockSize, const void *func, size_t (*sizeForBlock)(int, void *),

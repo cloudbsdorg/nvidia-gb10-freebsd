@@ -72,6 +72,7 @@
 	X(cuDeviceGetPCIBusId)		\
 	X(cuModuleGetGlobal)		\
 	X(cuGetProcAddress_v2)		\
+	X(cuOccupancyMaxPotentialBlockSizeWithFlags) \
 	X(cudaNativeDriverOccupancyVariableSMem)
 
 struct cudart_driver_table {
