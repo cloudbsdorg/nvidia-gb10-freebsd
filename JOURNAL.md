@@ -2330,3 +2330,8 @@ scratch in tmp/.
 
 - Add CGERU, ZGERU, CGERC, and ZGERC using the shared native GER backend and complex vector arithmetic.
 - GERU preserves the right-hand vector, and GERC conjugates it before multiplication. Check both complex precisions, padded layouts, signed increments, and host and device scalar modes.
+
+## 2026-12-20 #2433 Add native handle atomics mode
+
+- Add the public atomics-mode type and per-handle setter and getter. New handles default to disallowing alternate atomic implementations.
+- Compile probes reproduced the missing declarations before the implementation. The native atomics-mode test now covers both values, independent handles, null arguments, and invalid mode without changing the saved value.

@@ -17,6 +17,8 @@ libcublas.so.13 {
 		cublasSetPointerMode_v2;
 		cublasGetMathMode;
 		cublasSetMathMode;
+		cublasSetAtomicsMode;
+		cublasGetAtomicsMode;
 		cublasSetSmCountTarget;
 		cublasGetSmCountTarget;
 		cublasSetWorkspace_v2;

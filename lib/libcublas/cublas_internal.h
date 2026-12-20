@@ -34,6 +34,7 @@ struct cublasContext {
 	cublasMath_t math;
 	int sm_count_target;
 	cublasPointerMode_t pointer_mode;
+	cublasAtomicsMode_t atomics_mode;
 	void *workspace;
 	size_t workspace_size;
 	const struct cb_backend *backend;

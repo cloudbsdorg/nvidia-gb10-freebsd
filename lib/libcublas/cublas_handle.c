@@ -46,6 +46,7 @@ cublasCreate_v2(cublasHandle_t *handle)
 	h->math = CUBLAS_DEFAULT_MATH;
 	h->sm_count_target = CB_SM_TARGET_DEFAULT;
 	h->pointer_mode = CUBLAS_POINTER_MODE_HOST;
+	h->atomics_mode = CUBLAS_ATOMICS_NOT_ALLOWED;
 	h->backend = backend;
 	*handle = h;
 	return (CUBLAS_STATUS_SUCCESS);
@@ -134,6 +135,28 @@ cublasSetPointerMode_v2(cublasHandle_t handle, cublasPointerMode_t mode)
 	if (mode != CUBLAS_POINTER_MODE_HOST && mode != CUBLAS_POINTER_MODE_DEVICE)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	handle->pointer_mode = mode;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasSetAtomicsMode(cublasHandle_t handle, cublasAtomicsMode_t mode)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (mode != CUBLAS_ATOMICS_NOT_ALLOWED && mode != CUBLAS_ATOMICS_ALLOWED)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	handle->atomics_mode = mode;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasGetAtomicsMode(cublasHandle_t handle, cublasAtomicsMode_t *mode)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (mode == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*mode = handle->atomics_mode;
 	return (CUBLAS_STATUS_SUCCESS);
 }
 

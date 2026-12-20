@@ -79,6 +79,15 @@ typedef enum cublasPointerMode_t {
 	CUBLAS_POINTER_MODE_DEVICE = 1
 } cublasPointerMode_t;
 
+/*
+ * Each handle starts in CUBLAS_ATOMICS_NOT_ALLOWED mode. The allowed mode
+ * permits alternate atomic implementations where available.
+ */
+typedef enum cublasAtomicsMode_t {
+	CUBLAS_ATOMICS_NOT_ALLOWED = 0,
+	CUBLAS_ATOMICS_ALLOWED = 1
+} cublasAtomicsMode_t;
+
 typedef enum cublasMath_t {
 	CUBLAS_DEFAULT_MATH = 0,
 	CUBLAS_TENSOR_OP_MATH = 1,
@@ -181,9 +190,11 @@ cublasStatus_t cublasGetPointerMode_v2(cublasHandle_t handle,
 cublasStatus_t cublasSetPointerMode_v2(cublasHandle_t handle,
     cublasPointerMode_t mode);
 cublasStatus_t cublasGetMathMode(cublasHandle_t handle, cublasMath_t *mode);
+cublasStatus_t cublasSetMathMode(cublasHandle_t handle, cublasMath_t mode);
+cublasStatus_t cublasSetAtomicsMode(cublasHandle_t handle, cublasAtomicsMode_t mode);
+cublasStatus_t cublasGetAtomicsMode(cublasHandle_t handle, cublasAtomicsMode_t *mode);
 cublasStatus_t cublasSetSmCountTarget(cublasHandle_t handle, int target);
 cublasStatus_t cublasGetSmCountTarget(cublasHandle_t handle, int *target);
-cublasStatus_t cublasSetMathMode(cublasHandle_t handle, cublasMath_t mode);
 cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,
     size_t size);
 
