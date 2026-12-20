@@ -11,6 +11,34 @@
 	if (error != cudaSuccess) return (1); \
 } while (0)
 
+static int
+check_host_allocation(void)
+{
+	enum { HOST_SAMPLE = 0xa5 };
+	const unsigned int flags[] = { cudaHostAllocDefault, cudaHostAllocMapped };
+	struct cudaPointerAttributes attrs;
+	unsigned char sample = HOST_SAMPLE;
+	void *device;
+	void *host;
+
+	CHECK(cudaMalloc(&device, sizeof(sample)));
+	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+		host = NULL;
+		CHECK(cudaHostAlloc(&host, sizeof(sample), flags[i]));
+		CHECK(cudaPointerGetAttributes(&attrs, host));
+		if (attrs.type != cudaMemoryTypeHost || attrs.hostPointer != host ||
+		    attrs.devicePointer == NULL)
+			return (1);
+		CHECK(cudaMemcpy(device, &sample, sizeof(sample), cudaMemcpyHostToDevice));
+		CHECK(cudaMemcpy(host, device, sizeof(sample), cudaMemcpyDeviceToHost));
+		if (*(unsigned char *)host != sample)
+			return (1);
+		CHECK(cudaFreeHost(host));
+	}
+	CHECK(cudaFree(device));
+	return (0);
+}
+
 int
 main(void)
 {
@@ -44,5 +72,5 @@ main(void)
 	if (pitch < ROW_BYTES || ptr == NULL)
 		return (1);
 	CHECK(cudaFree(ptr));
-	return (0);
+	return (check_host_allocation());
 }

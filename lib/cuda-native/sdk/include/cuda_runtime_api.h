@@ -107,6 +107,7 @@ extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
     size_t height);
 extern cudaError_t cudaFree(void *ptr);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
+extern cudaError_t cudaHostAlloc(void **ptr, size_t size, unsigned int flags);
 extern cudaError_t cudaFreeHost(void *ptr);
 extern cudaError_t cudaMemcpy(void *dst, const void *src,
     size_t count, cudaMemcpyKind kind);

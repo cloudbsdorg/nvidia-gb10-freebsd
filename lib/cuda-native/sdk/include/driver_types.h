@@ -114,6 +114,12 @@ enum cudaDeviceFlags {
 };
 typedef enum cudaDeviceFlags cudaDeviceFlags;
 
+/* The flags of cudaHostAlloc. */
+#define cudaHostAllocDefault 0x00
+#define cudaHostAllocPortable 0x01
+#define cudaHostAllocMapped 0x02
+#define cudaHostAllocWriteCombined 0x04
+
 /* The flags of cudaHostRegister. */
 enum cudaHostRegisterFlags {
 	cudaHostRegisterDefault = 0x00,

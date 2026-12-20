@@ -50,6 +50,13 @@ cudaMallocHost(T **ptr, size_t size)
 	return (::cudaMallocHost(reinterpret_cast<void **>(ptr), size));
 }
 
+template <class T>
+static __inline__ cudaError_t
+cudaHostAlloc(T **ptr, size_t size, unsigned int flags)
+{
+	return (::cudaHostAlloc(reinterpret_cast<void **>(ptr), size, flags));
+}
+
 /* ---- kernels: the kernel itself is the argument ---- */
 
 template <class T>

@@ -2503,3 +2503,12 @@ native rows and all 143 device coverage rows. The coverage inventory now
 records the kit row, probe invocation and result artifact for each of the
 143 rows. The manifest test requires those rows to be covered-tested with
 evidence matching their probe invocation.
+
+## #2433 Native CUDA feature gaps
+
+- Step 01 adds the Runtime pinned host allocator. The guarded libcudart
+  regression failed to compile before the SDK and Runtime exported
+  `cudaHostAlloc`. The default and mapped flags share the existing native
+  allocation path. Portable and write-combined allocation need native
+  cross-context registration and cache policy support. The GB10 and GB206
+  `device_runtime` runs remain pending.

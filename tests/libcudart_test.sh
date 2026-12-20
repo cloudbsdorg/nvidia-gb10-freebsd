@@ -362,6 +362,8 @@ run_case "pitched allocation reports provider initialization failure" \
 run_case "peer access and the copy between two devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" peer
+run_case "Runtime host allocation checks flags, pins memory and preserves output on failure" \
+    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" host-alloc
 run_case "what the runtime tells of a pointer and the registration of host memory" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
 

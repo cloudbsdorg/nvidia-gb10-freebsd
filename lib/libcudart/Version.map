@@ -18,6 +18,7 @@ CUDART_1.0 {
 		cudaMallocPitch;
 		cudaFree;
 		cudaMallocHost;
+		cudaHostAlloc;
 		cudaFreeHost;
 		cudaMemcpy;
 		cudaMemcpyAsync;

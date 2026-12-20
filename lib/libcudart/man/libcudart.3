@@ -33,6 +33,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaMallocHost "void **ptr" "size_t size"
 .Ft cudaError_t
+.Fn cudaHostAlloc "void **ptr" "size_t size" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaFreeHost "void *ptr"
 .Ft cudaError_t
 .Fn cudaMemcpy "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind"
@@ -504,10 +506,12 @@ calls
 .Fn cuMemFree ,
 .Fn cudaMallocHost
 and
-.Fn cudaFreeHost
+.Fn cudaHostAlloc
 call
-.Fn cuMemHostAlloc
+.Fn cuMemHostAlloc ,
 and
+.Fn cudaFreeHost
+calls
 .Fn cuMemFreeHost ,
 .Fn cudaMemset
 calls
@@ -520,6 +524,17 @@ calls
 or
 .Fn cuMemcpyDtoD ,
 by the direction of the copy.
+.Fn cudaHostAlloc
+accepts
+.Dv cudaHostAllocDefault
+and
+.Dv cudaHostAllocMapped .
+The native allocator gives both a device mapping in the allocating context.
+Portable and write-combined allocations return
+.Dv cudaErrorNotSupported .
+Unknown flag bits return
+.Dv cudaErrorInvalidValue .
+.Pp
 Each call makes the device of the thread current first, retaining its
 primary context when the thread has none.
 An allocation of no bytes succeeds and names nothing: the pointer is set to

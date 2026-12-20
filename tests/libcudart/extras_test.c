@@ -10,7 +10,7 @@
  * (CUDA_NATIVE_TESTING), so the test holds and releases the timeline of the
  * fake backend to show that an async copy waits for its stream.
  *
- * Usage: extras_test device | copy2d | peer
+ * Usage: extras_test device | copy2d | peer | pointer | host-alloc
  * Each negative case names the error path it drives.
  */
 #include <stdint.h>
@@ -355,6 +355,50 @@ peer_mode(int argc, char **argv)
 /* What the runtime tells of a pointer, and the registration of host memory
  * a program already holds. */
 static int
+host_alloc_mode(int argc, char **argv)
+{
+	unsigned char sample = 0;
+	void *pinned = &sample;
+	struct cudaPointerAttributes attributes;
+
+	(void)argc;
+	(void)argv;
+	FAILS(cudaHostAlloc(NULL, sizeof(sample), cudaHostAllocDefault),
+	    cudaErrorInvalidValue);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample), UNKNOWN_FLAG),
+	    cudaErrorInvalidValue);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocPortable),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, sizeof(sample),
+	    cudaHostAllocMapped | cudaHostAllocWriteCombined),
+	    cudaErrorNotSupported);
+	FAILS(cudaHostAlloc(&pinned, SIZE_MAX, cudaHostAllocDefault),
+	    cudaErrorMemoryAllocation);
+	CHECK_EQ(pinned, &sample);
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocDefault),
+	    cudaSuccess);
+	CHECK(pinned != &sample && pinned != NULL);
+	if (pinned != &sample && pinned != NULL)
+		CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	pinned = NULL;
+	CHECK_EQ(cudaHostAlloc(&pinned, sizeof(sample), cudaHostAllocMapped),
+	    cudaSuccess);
+	CHECK(pinned != NULL);
+	if (pinned != NULL) {
+		*(unsigned char *)pinned = sample;
+		CHECK_EQ(cudaPointerGetAttributes(&attributes, pinned), cudaSuccess);
+		CHECK_EQ(attributes.type, cudaMemoryTypeHost);
+		CHECK_EQ(attributes.hostPointer, pinned);
+		CHECK(attributes.devicePointer != NULL);
+		CHECK_EQ(cudaFreeHost(pinned), cudaSuccess);
+	}
+	pinned = &sample;
+	CHECK_EQ(cudaHostAlloc(&pinned, 0, cudaHostAllocDefault), cudaSuccess);
+	CHECK_EQ(pinned, NULL);
+	return (t_done("host-alloc"));
+}
+
+static int
 pointer_mode(int argc, char **argv)
 {
 	struct cudaPointerAttributes a;
@@ -411,9 +455,10 @@ main(int argc, char **argv)
 {
 	static const struct test_mode modes[] = {
 		{ "device", device_mode }, { "copy2d", copy2d_mode },
-		{ "peer", peer_mode }, { "pointer", pointer_mode }
+		{ "peer", peer_mode }, { "pointer", pointer_mode },
+		{ "host-alloc", host_alloc_mode }
 	};
 
 	return (modes_main(argc, argv, modes, sizeof(modes) / sizeof(modes[0]),
-	    "extras_test device|copy2d|peer|pointer"));
+	    "extras_test device|copy2d|peer|pointer|host-alloc"));
 }

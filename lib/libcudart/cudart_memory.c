@@ -225,6 +225,14 @@ cudaFree(void *ptr)
 cudaError_t
 cudaMallocHost(void **ptr, size_t size)
 {
+	return (cudaHostAlloc(ptr, size, cudaHostAllocDefault));
+}
+
+cudaError_t
+cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
+{
+	const unsigned int known_flags = cudaHostAllocPortable |
+	    cudaHostAllocMapped | cudaHostAllocWriteCombined;
 	cudaError_t ready;
 	CUresult result;
 	void *memory = NULL;
@@ -232,6 +240,12 @@ cudaMallocHost(void **ptr, size_t size)
 	if (ptr == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
 		    "the allocation output pointer is null"));
+	if ((flags & ~known_flags) != 0)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "unknown host allocation flags"));
+	if ((flags & (cudaHostAllocPortable | cudaHostAllocWriteCombined)) != 0)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "portable and write-combined host allocations are unsupported"));
 	ready = cudart_driver_ready();
 	if (ready != cudaSuccess)
 		return (ready);
@@ -242,6 +256,7 @@ cudaMallocHost(void **ptr, size_t size)
 		*ptr = NULL;
 		return (cudaSuccess);
 	}
+	/* Native host allocations already have a device mapping. */
 	result = cuMemHostAlloc(&memory, size, 0);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
