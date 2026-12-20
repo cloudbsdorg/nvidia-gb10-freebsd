@@ -230,6 +230,7 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpy3DPeerAsync "const CUDA_MEMCPY3D_PEER *pCopy" "CUstream stream"
 .Fn cuMemcpyPeerAsync "CUdeviceptr dstDevice" "CUcontext dstContext" "CUdeviceptr srcDevice" "CUcontext srcContext" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemcpy2D "const CUDA_MEMCPY2D *pCopy"
@@ -1414,6 +1415,11 @@ A stream that was destroyed is
 .Dv CUDA_ERROR_INVALID_HANDLE
 and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemcpy3DPeerAsync
+copies pitched volumes between linear device allocations in two contexts.
+It orders the entire transfer on the supplied stream and checks both
+volumes before staging the first row.
+Array and host endpoints are unsupported.
 .Fn cuMemcpyPeerAsync
 uses the stream of the calling thread's current context and resolves each
 address in its specified context.

@@ -22,6 +22,19 @@ void cuda_test_copy_oom(void);
 /* Fill on an already ordered stream, with cancellation disabled. */
 CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
 
+/* Checked device extents relative to each base. The copy holds both
+ * allocations before staging any row. */
+struct cuda_mem_box {
+	CUdeviceptr base;
+	CUcontext context;
+	size_t first, end, pitch, plane;
+	cuda_allocation *held;
+};
+CUresult cuda_mem_copy_boxes(struct cuda_mem_box dst, struct cuda_mem_box src,
+    const CUDA_MEMCPY3D *volume);
+CUresult cuda_mem_peer_begin(CUcontext srcContext, CUcontext dstContext,
+    CUstream stream, struct CUstream_st **held);
+
 enum cuda_mem_operation { CUDA_MEM_VALIDATE, CUDA_MEM_EXECUTE };
 CUresult cuda_mem_volume(const CUDA_MEMCPY3D *copy, enum cuda_mem_operation op);
 

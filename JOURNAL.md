@@ -2520,3 +2520,10 @@ Rows 0268 and 0272 clone node handles and edges and export zero-flag
 DOT topology. Every allocation failure rolls back the clone. Rendering
 releases the graph lock before opening the output. The 48 host checks
 include replay after destruction of the original.
+
+### #2433 Pitched CUDA peer volumes
+
+Row 0114 validates device-to-device volume geometry and holds both
+context-specific allocations throughout the transfer. Stage one row
+at a time after ordering the stream. The 35 volume, 62 peer and 208
+pitched checks passed. GB10 and GB206 nvrm readback remains pending.

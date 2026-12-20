@@ -232,3 +232,74 @@ cuMemcpy3D(const CUDA_MEMCPY3D *pCopy)
 {
 	return (cuMemcpy3DAsync(pCopy, NULL));
 }
+
+static CUresult
+peer_box(struct region *region, const CUDA_MEMCPY3D *volume,
+    struct cuda_mem_box *box)
+{
+	CUresult result;
+
+	if (region->type == CU_MEMORYTYPE_ARRAY || region->type == CU_MEMORYTYPE_HOST)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	if (region->type != CU_MEMORYTYPE_DEVICE &&
+	    region->type != CU_MEMORYTYPE_UNIFIED)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = extent(region, volume, &box->end);
+	if (result == CUDA_SUCCESS) {
+		box->base = region->base;
+		box->first = region->first;
+		box->pitch = region->pitch;
+		box->plane = region->plane;
+	}
+	return (result);
+}
+
+static CUresult
+peer_volume(const CUDA_MEMCPY3D_PEER *p)
+{
+	CUDA_MEMCPY3D volume = {
+		.WidthInBytes = p->WidthInBytes, .Height = p->Height, .Depth = p->Depth
+	};
+	struct region src = {
+		.type = p->srcMemoryType, .pitch = p->srcPitch, .rows = p->srcHeight,
+		.x = p->srcXInBytes, .y = p->srcY, .z = p->srcZ, .base = p->srcDevice
+	};
+	struct region dst = {
+		.type = p->dstMemoryType, .pitch = p->dstPitch, .rows = p->dstHeight,
+		.x = p->dstXInBytes, .y = p->dstY, .z = p->dstZ, .base = p->dstDevice
+	};
+	struct cuda_mem_box from = { .context = p->srcContext };
+	struct cuda_mem_box to = { .context = p->dstContext };
+	CUresult result;
+
+	if (p->srcLOD != 0 || p->dstLOD != 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (p->WidthInBytes == 0 || p->Height == 0 || p->Depth == 0)
+		return (CUDA_SUCCESS);
+	result = peer_box(&src, &volume, &from);
+	if (result == CUDA_SUCCESS)
+		result = peer_box(&dst, &volume, &to);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	return (cuda_mem_copy_boxes(to, from, &volume));
+}
+
+CUresult
+cuMemcpy3DPeerAsync(const CUDA_MEMCPY3D_PEER *pCopy, CUstream stream)
+{
+	struct CUstream_st *held = NULL;
+	int old;
+	CUresult result;
+
+	if (pCopy == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	old = cuda_mem_cancel_off();
+	result = cuda_mem_peer_begin(pCopy->srcContext, pCopy->dstContext,
+	    stream, &held);
+	if (result == CUDA_SUCCESS) {
+		result = peer_volume(pCopy);
+		cuda_stream_release(held);
+	}
+	cuda_mem_cancel_restore(old);
+	return (result);
+}

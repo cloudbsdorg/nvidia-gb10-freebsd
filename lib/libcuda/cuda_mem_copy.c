@@ -148,44 +148,84 @@ staging_buffer(size_t bytes)
 }
 
 static CUresult
-copy_devices(CUdeviceptr dstDevice, CUcontext dstContext,
-    CUdeviceptr srcDevice, CUcontext srcContext,
-    size_t ByteCount)
+stage_rows(const struct cuda_mem_box *dst, const struct cuda_mem_box *src,
+    const CUDA_MEMCPY3D *volume, void *buffer)
 {
-	cuda_allocation *source, *destination;
-	unsigned char *buffer;
-	CUresult result;
+	for (size_t z = 0; z < volume->Depth; z++) {
+		for (size_t y = 0; y < volume->Height; y++) {
+			size_t from = src->first + z * src->plane + y * src->pitch;
+			size_t to = dst->first + z * dst->plane + y * dst->pitch;
+			CUresult result = copy_range(src->held, from, buffer,
+			    volume->WidthInBytes, 0);
 
-	if (ByteCount == 0)
-		return (CUDA_SUCCESS);
-	source = allocation_in(srcContext, srcDevice, 0, &result);
-	if (source == NULL)
-		return (result);
-	destination = allocation_in(dstContext, dstDevice, 1, &result);
-	if (destination == NULL) {
-		cuda_registry_release(source);
-		return (result);
+			if (result != CUDA_SUCCESS)
+				return (result);
+			result = copy_range(dst->held, to, buffer,
+			    volume->WidthInBytes, 1);
+			if (result != CUDA_SUCCESS)
+				return (result);
+		}
 	}
-	if (ByteCount > source->bytes - (srcDevice - source->device_ptr) ||
-	    ByteCount > destination->bytes - (dstDevice - destination->device_ptr)) {
-		cuda_registry_release(destination);
-		cuda_registry_release(source);
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+hold_box(struct cuda_mem_box *box, int write)
+{
+	CUresult result;
+	size_t offset;
+
+	box->held = allocation_in(box->context, box->base, write, &result);
+	if (box->held == NULL)
+		return (result);
+	offset = box->base - box->held->device_ptr;
+	if (box->end > box->held->bytes - offset) {
+		cuda_registry_release(box->held);
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
-	buffer = staging_buffer(ByteCount);
-	if (buffer == NULL)
-		result = CUDA_ERROR_OUT_OF_MEMORY;
-	else {
-		result = copy_range(source, (uint64_t)(srcDevice -
-		    source->device_ptr), buffer, ByteCount, 0);
-		if (result == CUDA_SUCCESS)
-			result = copy_range(destination, (uint64_t)(dstDevice -
-			    destination->device_ptr), buffer, ByteCount, 1);
+	box->first += offset;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuda_mem_copy_boxes(struct cuda_mem_box dst, struct cuda_mem_box src,
+    const CUDA_MEMCPY3D *volume)
+{
+	void *buffer;
+	CUresult result;
+
+	if (volume->WidthInBytes == 0)
+		return (CUDA_SUCCESS);
+	result = hold_box(&src, 0);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = hold_box(&dst, 1);
+	if (result == CUDA_SUCCESS) {
+		buffer = staging_buffer(volume->WidthInBytes);
+		result = buffer == NULL ? CUDA_ERROR_OUT_OF_MEMORY :
+		    stage_rows(&dst, &src, volume, buffer);
 		free(buffer);
+		cuda_registry_release(dst.held);
 	}
-	cuda_registry_release(destination);
-	cuda_registry_release(source);
+	cuda_registry_release(src.held);
 	return (result);
+}
+
+static CUresult
+copy_devices(CUdeviceptr dstDevice, CUcontext dstContext,
+    CUdeviceptr srcDevice, CUcontext srcContext, size_t ByteCount)
+{
+	const CUDA_MEMCPY3D volume = {
+		.WidthInBytes = ByteCount, .Height = 1, .Depth = 1
+	};
+	struct cuda_mem_box src = {
+		.base = srcDevice, .context = srcContext, .end = ByteCount
+	};
+	struct cuda_mem_box dst = {
+		.base = dstDevice, .context = dstContext, .end = ByteCount
+	};
+
+	return (cuda_mem_copy_boxes(dst, src, &volume));
 }
 
 static CUresult
@@ -350,14 +390,11 @@ cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 /* Stage through the CPU mappings, without changing the thread binding or
  * requiring either device to map the other device's memory. */
 CUresult
-cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
-    CUdeviceptr srcDevice, CUcontext srcContext, size_t ByteCount,
-    CUstream hStream)
+cuda_mem_peer_begin(CUcontext srcContext, CUcontext dstContext, CUstream stream,
+    struct CUstream_st **held)
 {
-	struct CUstream_st *held = NULL;
 	CUcontext current;
 	CUresult result;
-	int old;
 
 	result = cuda_registry_result();
 	if (result != CUDA_SUCCESS)
@@ -372,8 +409,18 @@ cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
 	pthread_mutex_unlock(&cuda_registry_lock);
 	if (result != CUDA_SUCCESS)
 		return (result);
-	old = cuda_mem_cancel_off();
-	result = cuda_stream_run_begin(hStream, current, &held);
+	return (cuda_stream_run_begin(stream, current, held));
+}
+
+CUresult
+cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
+    CUdeviceptr srcDevice, CUcontext srcContext, size_t ByteCount,
+    CUstream hStream)
+{
+	struct CUstream_st *held = NULL;
+	int old = cuda_mem_cancel_off();
+	CUresult result = cuda_mem_peer_begin(srcContext, dstContext, hStream, &held);
+
 	if (result == CUDA_SUCCESS) {
 		result = copy_devices(dstDevice, dstContext, srcDevice,
 		    srcContext, ByteCount);

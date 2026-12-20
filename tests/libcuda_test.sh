@@ -3536,7 +3536,7 @@ run_case "PCI lookup respects visibility" env LD_LIBRARY_PATH="$O/lib" \
 # of it on the fake backend, and the backend of the nvrm provider against a
 # scripted libnvrm.  The library sources are compiled into each program, so
 # the tests reach the counts of the calls and the backend of the provider.
-for _vt in peer_copy_test vmm_test vmm_handles_test vmm_nvrm_test; do
+for _vt in peer_volume_test peer_copy_test vmm_test vmm_handles_test vmm_nvrm_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$_vt.c" $LIBCUDA_SRCS -lthr \
 	    -o "$W/bin/$_vt" >"$W/build-$_vt.log" 2>&1
@@ -3544,6 +3544,10 @@ for _vt in peer_copy_test vmm_test vmm_handles_test vmm_nvrm_test; do
 	expect_rc "$_vt compiles with the library sources" "$rc" 0
 	[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-$_vt.log"
 done
+if [ -x "$W/bin/peer_volume_test" ]; then
+	run_case "pitched peer volumes" env CUDA_NATIVE_BACKEND=fake \
+	    CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 "$W/bin/peer_volume_test"
+fi
 if [ -x "$W/bin/peer_copy_test" ]; then
 	run_case "peer transfers across independent address spaces" env \
 	    CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \

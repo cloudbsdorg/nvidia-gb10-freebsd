@@ -138,6 +138,7 @@ CUDA_1.0 {
 		cuMemcpyHtoDAsync;
 		cuMemcpyDtoHAsync;
 		cuMemcpyDtoDAsync;
+		cuMemcpy3DPeerAsync;
 		cuMemcpyPeerAsync;
 		cuMemcpy2D;
 		cuMemcpy2DUnaligned;
