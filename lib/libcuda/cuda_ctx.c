@@ -18,21 +18,43 @@
 #define CONTEXT_FLAGS (SCHEDULE_MODES | CU_CTX_MAP_HOST | \
     CU_CTX_LMEM_RESIZE_TO_MAX | CU_CTX_COREDUMP_ENABLE | CU_CTX_SYNC_MEMOPS)
 
+static int
+context_flags_valid(unsigned int flags)
+{
+	unsigned int mode = flags & SCHEDULE_MODES;
+
+	return ((flags & ~(unsigned)CONTEXT_FLAGS) == 0 &&
+	    (mode == CU_CTX_SCHED_AUTO || mode == CU_CTX_SCHED_SPIN ||
+	    mode == CU_CTX_SCHED_YIELD || mode == CU_CTX_SCHED_BLOCKING_SYNC));
+}
+
+CUresult
+cuCtxSetFlags(unsigned int flags)
+{
+	unsigned int current;
+	CUresult result = cuCtxGetFlags(&current);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (!context_flags_valid(flags))
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (flags != current)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	return (CUDA_SUCCESS);
+}
+
 CUresult
 cuDevicePrimaryCtxSetFlags(CUdevice dev, unsigned int flags)
 {
 	cuda_device *device;
 	CUresult result = cuda_registry_result();
-	unsigned int mode = flags & SCHEDULE_MODES;
 
 	if (result != CUDA_SUCCESS)
 		return (result);
 	device = cuda_registry_get(dev);
 	if (device == NULL)
 		return (CUDA_ERROR_INVALID_DEVICE);
-	if ((flags & ~(unsigned)CONTEXT_FLAGS) != 0 ||
-	    (mode != CU_CTX_SCHED_AUTO && mode != CU_CTX_SCHED_SPIN &&
-	    mode != CU_CTX_SCHED_YIELD && mode != CU_CTX_SCHED_BLOCKING_SYNC))
+	if (!context_flags_valid(flags))
 		return (CUDA_ERROR_INVALID_VALUE);
 	/* The only implemented policy is the default. Serialize its selection
 	 * with the first retain, so an active context cannot be reconfigured. */
@@ -165,4 +187,47 @@ cuCtxSynchronize(void)
 		return (CUDA_SUCCESS);
 	return (context->device->provider->sync->stream_synchronize(
 	    context->provider_context, NULL));
+}
+
+CUresult
+cuCtxGetCacheConfig(CUfunc_cache *pconfig)
+{
+	CUcontext ctx;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (pconfig == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_registry_lock);
+	ctx = cuda_current_context_locked();
+	if (ctx == NULL)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else
+		*pconfig = ctx->cache_preference;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
+}
+
+CUresult
+cuCtxSetCacheConfig(CUfunc_cache config)
+{
+	CUcontext ctx;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (config != CU_FUNC_CACHE_PREFER_NONE &&
+	    config != CU_FUNC_CACHE_PREFER_SHARED &&
+	    config != CU_FUNC_CACHE_PREFER_L1 &&
+	    config != CU_FUNC_CACHE_PREFER_EQUAL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_registry_lock);
+	ctx = cuda_current_context_locked();
+	if (ctx == NULL)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else
+		ctx->cache_preference = config;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
 }

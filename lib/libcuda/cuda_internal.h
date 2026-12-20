@@ -7,7 +7,6 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
 #include <cuda.h>
 
 /* The limit counts visible devices, the selected ones. Without a filter,
@@ -50,6 +49,7 @@ enum cuda_provider_kind {
 };
 
 struct CUctx_st {
+	CUfunc_cache cache_preference;
 	unsigned long long id, default_stream_id; /* Zero until first queried. */
 	unsigned magic;
 	unsigned references;

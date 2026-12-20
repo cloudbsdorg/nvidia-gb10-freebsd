@@ -126,6 +126,7 @@ primary_release_body(cuda_device *device)
 			device->primary_state.magic = 0;
 			device->primary_state.id = 0;
 			device->primary_state.default_stream_id = 0;
+			device->primary_state.cache_preference = CU_FUNC_CACHE_PREFER_NONE;
 			provider_context = device->primary_state.provider_context;
 			device->primary_state.provider_context = NULL;
 			cuda_context_unbind_locked(&device->primary_state);

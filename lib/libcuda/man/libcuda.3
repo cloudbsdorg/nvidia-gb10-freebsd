@@ -52,6 +52,9 @@ libcuda
 .Fn cuCtxSetCurrent "CUcontext ctx"
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
+.Fn cuCtxSetFlags "unsigned int flags"
+.Fn cuCtxGetCacheConfig "CUfunc_cache *pconfig"
+.Fn cuCtxSetCacheConfig "CUfunc_cache config"
 .Fn cuCtxGetFlags "unsigned int *flags"
 .Fn cuCtxGetApiVersion "CUcontext ctx" "unsigned int *version"
 .Fn cuCtxGetId "CUcontext ctx" "unsigned long long *ctxId"
@@ -667,6 +670,16 @@ A missing binding or inactive handle returns
 reports whether the primary context has any retained references, even
 when it is not current.
 It returns the automatic scheduling flags without retaining the context.
+.Fn cuCtxSetFlags
+accepts automatic scheduling on the current context.
+Other recognized policies return
+.Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuCtxSetCacheConfig
+stores a preference for the current context, initially no preference.
+.Fn cuCtxGetCacheConfig
+reads that hint.
+The providers do not reconfigure the hardware cache partition.
+.Pp
 .Fn cuCtxGetFlags
 reports the flags of the calling thread's current context or returns
 .Dv CUDA_ERROR_INVALID_CONTEXT

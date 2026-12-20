@@ -2278,3 +2278,10 @@ Row 0087 failed on the missing declaration. Round the requested width
 to a full warp of elements and reject overflow before allocation.
 The 208 pitched checks include readback from the last padded row.
 Hardware allocation and copy checks remain pending.
+
+## Context preferences and flag validation (#2433)
+
+Rows 0047, 0048 and 0057 failed on missing declarations. Cache hints
+belong to the context and reset on primary recreation. The providers
+support only automatic scheduling. All 47 configuration, 88 stack and
+49 state checks passed.
