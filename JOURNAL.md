@@ -2217,3 +2217,10 @@ which forms generated kernels will need first. It is not a measured trace.
 5. Register and shared memory limits and SM scheduling
    (ptx-0243, ptx-0212, ptx-0211, ptx-0196).
 6. Specialized sub-byte matrix operations (ptx-0142, ptx-0143).
+
+## 2026-12-20 #2433 Inclusive and upper PTX lane masks
+
+The host oracle and both compiler targets rejected the three new masks.
+Derive the inclusive prefix by doubling the lane bit before subtraction.
+Complement the two prefixes for the upper masks. Test every lane and
+partial warps in multidimensional blocks. Device checks remain pending.

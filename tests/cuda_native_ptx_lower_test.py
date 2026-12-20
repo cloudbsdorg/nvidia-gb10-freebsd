@@ -183,9 +183,11 @@ st.global.b32 [%rd],%d; ret; }}"""
 
     @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
     def test_native_lane(self):
-        for name in ('laneid', 'lanemask_lt', 'lanemask_eq'):
-            with self.subTest(name=name):
-                self.compile_body(f'mov.u32 %d,%{name};')
+        for name in ('laneid', 'lanemask_lt', 'lanemask_eq',
+                     'lanemask_le', 'lanemask_ge', 'lanemask_gt'):
+            for sm in ('120', '121'):
+                with self.subTest(name=name, sm=sm):
+                    self.compile_body(f'mov.u32 %d,%{name};', sm=sm)
 
     def test_lane(self):
         warp_size = 32
@@ -195,8 +197,15 @@ st.global.b32 [%rd],%d; ret; }}"""
                 inputs = {'tid.x': rank % x, 'tid.y': rank // x % y,
                           'tid.z': rank // (x * y), 'ntid.x': x, 'ntid.y': y}
                 for name, want in [('laneid', lane), ('lanemask_eq', 1 << lane),
-                                   ('lanemask_lt', (1 << lane) - 1)]:
-                    self.assertEqual(evaluate(f'mov.u32 %d,%{name};', **inputs), want)
+                                   ('lanemask_lt', mask(lane)),
+                                   ('lanemask_le', mask(lane + 1)),
+                                   ('lanemask_ge', mask(warp_size) ^ mask(lane)),
+                                   ('lanemask_gt', mask(warp_size) ^ mask(lane + 1))]:
+                    with self.subTest(name=name, lane=lane):
+                        self.assertEqual(evaluate(f'mov.u32 %d,%{name};', **inputs), want)
+        for name in ('lanemask_le', 'lanemask_ge', 'lanemask_gt'):
+            for body in (f'mov.u64 %d,%{name};', f'mov.u32 %d,%{name}x;'):
+                self.assertEqual(lower(body), body)
         for body in ['mov.u64 %d,%laneid;', 'mov.u32 %d,%laneid2;',
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)

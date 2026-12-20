@@ -11,13 +11,31 @@
 /* PTX ISA, special registers. Threads in a CTA are grouped into
  * warps in x-major linear order, including the final partial warp. */
 #define PTX_WARP_SIZE 32
+enum lane_register {
+	LANE_ID, LANE_EQ, LANE_LT, LANE_LE, LANE_GE, LANE_GT, LANE_UNKNOWN
+};
+
+static enum lane_register
+lane_register_name(const char *src)
+{
+	static const char *const names[] = {
+		[LANE_ID] = "%laneid", [LANE_EQ] = "%lanemask_eq",
+		[LANE_LT] = "%lanemask_lt", [LANE_LE] = "%lanemask_le",
+		[LANE_GE] = "%lanemask_ge", [LANE_GT] = "%lanemask_gt"
+	};
+
+	for (enum lane_register reg = LANE_ID; reg < LANE_UNKNOWN; reg++)
+		if (strcmp(src, names[reg]) == 0)
+			return (reg);
+	return (LANE_UNKNOWN);
+}
+
 bool
 ptx_lane(FILE *out, const char *dst, const char *src)
 {
-	bool id = strcmp(src, "%laneid") == 0;
-	bool lt = strcmp(src, "%lanemask_lt") == 0;
+	enum lane_register reg = lane_register_name(src);
 
-	if (!id && !lt && strcmp(src, "%lanemask_eq") != 0)
+	if (reg == LANE_UNKNOWN)
 		return (false);
 	fprintf(out, "{ .reg .b32 %%__cn_x; .reg .b32 %%__cn_y;"
 	    "mov.u32 %%__cn_x,%%tid.z; mov.u32 %%__cn_y,%%ntid.y;"
@@ -26,10 +44,16 @@ ptx_lane(FILE *out, const char *dst, const char *src)
 	    "mov.u32 %%__cn_y,%%ntid.x; mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
 	    "mov.u32 %%__cn_y,%%tid.x; add.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
 	    "and.b32 %%__cn_x,%%__cn_x,%u;", PTX_WARP_SIZE - 1);
-	if (!id)
+	if (reg != LANE_ID)
 		fputs("shl.b32 %__cn_x,1,%__cn_x;", out);
-	if (lt)
+	/* Double the one-hot bit modulo 2^32 before subtracting one
+	 * for the inclusive mask. Lane 31 then yields all ones. */
+	if (reg == LANE_LE || reg == LANE_GT)
+		fputs("add.u32 %__cn_x,%__cn_x,%__cn_x;", out);
+	if (reg != LANE_ID && reg != LANE_EQ)
 		fputs("sub.u32 %__cn_x,%__cn_x,1;", out);
+	if (reg == LANE_GE || reg == LANE_GT)
+		fputs("not.b32 %__cn_x,%__cn_x;", out);
 	fprintf(out, "mov.b32 %s,%%__cn_x; }", dst);
 	return (true);
 }

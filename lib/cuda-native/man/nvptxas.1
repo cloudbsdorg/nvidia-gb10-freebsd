@@ -54,8 +54,9 @@ and floating-point
 .Li copysign .
 For these expansions, load immediate operands into registers first.
 Predicated instructions pass through to the helper unchanged.
-The mov.u32 forms of %laneid, %lanemask_eq and %lanemask_lt use the
-linear thread rank within the block.
+The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
+%lanemask_ge and %lanemask_gt use the linear thread rank within the block.
+The masks compare all warp positions, including inactive lanes.
 The register forms of neg and abs support f16, bf16 and their packed
 pairs without the flush-to-zero modifier.
 The same types support unmodified min and max.
