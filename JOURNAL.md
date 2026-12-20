@@ -2512,3 +2512,7 @@ evidence matching their probe invocation.
   allocation path. Portable and write-combined allocation need native
   cross-context registration and cache policy support. The GB10 and GB206
   `device_runtime` runs remain pending.
+- Step 02 reconciles the stream-priority and two cuBLAS SDK header rows
+  with their original red/green tests and GB10 boot 8 evidence. The native
+  provider advertises a single priority. The cuBLAS headers are present in
+  the SDK and tested with the C and CUDA front ends.
