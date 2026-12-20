@@ -27,6 +27,8 @@ extern struct cuda_registry_table {
 	unsigned visible_count;
 	/* The contexts the caller created with cuCtxCreate. */
 	cuda_context *created;
+	/* Monotonic across primary releases and created-context teardown. */
+	unsigned long long last_context_id;
 	/* The allocations of every context.  The registry owns them, so it
 	 * knows which context they belong to and frees them when that
 	 * context goes away. */

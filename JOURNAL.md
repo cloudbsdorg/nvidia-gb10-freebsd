@@ -2165,3 +2165,11 @@ The export comparison found nine existing calls marked missing. Rows
 ordering tests, and 0276–0278 have kernel tests. All nine still need
 device runs. The coverage suite now checks the driver's export list
 using the same parser as the library build. All 22 checks passed.
+
+## Context identity and ABI version (#2433)
+
+Rows 0042 and 0044 failed on missing declarations. The new test passed
+46 checks including ID exhaustion. A retained primary context keeps its
+ID across additional retains and gets a new ID after final release.
+The ABI version describes the size_t interfaces. It stays independent
+of the driver version. The 88 stack and 49 state checks also passed.

@@ -53,6 +53,8 @@ libcuda
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
 .Fn cuCtxGetFlags "unsigned int *flags"
+.Fn cuCtxGetApiVersion "CUcontext ctx" "unsigned int *version"
+.Fn cuCtxGetId "CUcontext ctx" "unsigned long long *ctxId"
 .Ft CUresult
 .Fn cuCtxCreate "CUcontext *pctx" "unsigned int flags" "CUdevice dev"
 .Ft CUresult
@@ -611,6 +613,15 @@ returns the same physical device identifier as
 .Fn cuDeviceGetUuid
 on these providers.
 .Ss Context state
+.Fn cuCtxGetApiVersion
+reports the context ABI version 3020 for the size_t interfaces.
+.Fn cuCtxGetId
+returns a process-local identifier that remains unique across context
+destruction and primary context recreation.
+Both calls accept a null context to query the current thread binding.
+A missing binding or inactive handle returns
+.Dv CUDA_ERROR_INVALID_CONTEXT .
+.Pp
 .Fn cuDevicePrimaryCtxGetState
 reports whether the primary context has any retained references, even
 when it is not current.

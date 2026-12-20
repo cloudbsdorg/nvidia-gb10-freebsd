@@ -8,6 +8,7 @@
  */
 #include <sys/queue.h>
 
+#include <limits.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -83,6 +84,69 @@ static struct context_stack *
 current_stack(void)
 {
 	return (key_ready ? pthread_getspecific(stack_key) : NULL);
+}
+
+/* Resolve the thread binding and validate the handle in one critical
+ * section so teardown cannot recycle the address between the two. */
+static CUcontext
+query_context_locked(CUcontext ctx)
+{
+	struct context_stack *stack;
+
+	if (ctx == NULL) {
+		stack = current_stack();
+		if (stack == NULL || stack->top == NULL)
+			return (NULL);
+		ctx = stack->top->context;
+	}
+	return (cuda_context_lookup_locked(ctx) != NULL ? ctx : NULL);
+}
+
+/* CUDA 3.2 introduced the size_t context ABI used by this SDK. */
+#define CUDA_CONTEXT_API_VERSION 3020U
+
+CUresult
+cuCtxGetApiVersion(CUcontext ctx, unsigned int *version)
+{
+	CUresult result;
+
+	if (version == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (query_context_locked(ctx) == NULL)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else
+		*version = CUDA_CONTEXT_API_VERSION;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
+}
+
+CUresult
+cuCtxGetId(CUcontext ctx, unsigned long long *ctxId)
+{
+	CUresult result;
+
+	if (ctxId == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_registry_lock);
+	ctx = query_context_locked(ctx);
+	if (ctx == NULL)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else if (ctx->id == 0 && registry.last_context_id == ULLONG_MAX)
+		result = CUDA_ERROR_OUT_OF_MEMORY;
+	else {
+		if (ctx->id == 0)
+			ctx->id = ++registry.last_context_id;
+		*ctxId = ctx->id;
+	}
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (result);
 }
 
 static struct context_stack *

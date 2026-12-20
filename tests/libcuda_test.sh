@@ -3498,6 +3498,20 @@ else
 	cat "$W/build-context-stack.log"
 fi
 
+# Exercise ID exhaustion in an isolated registry.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/context_identity_test.c" \
+    $LIBCUDA_SRCS -lthr -o "$W/bin/context_identity_test" \
+    >"$W/build-context-identity.log" 2>&1
+rc=$?
+expect_rc "context identity test builds" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "context IDs and API versions" env \
+	    CUDA_NATIVE_BACKEND=fake "$W/bin/context_identity_test"
+else
+	cat "$W/build-context-identity.log"
+fi
+
 # Public queries through the shared library.
 for probe in pitched_test module_info_test device_state_test device_bus_test peer_access_test; do
 	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \

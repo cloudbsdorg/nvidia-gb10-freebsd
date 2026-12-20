@@ -50,6 +50,7 @@ enum cuda_provider_kind {
 };
 
 struct CUctx_st {
+	unsigned long long id; /* Zero until first queried. */
 	unsigned magic;
 	unsigned references;
 	cuda_device *device;

@@ -29,6 +29,8 @@ CUDA_1.0 {
 		cuCtxSetCurrent;
 		cuCtxGetDevice;
 		cuCtxGetFlags;
+		cuCtxGetApiVersion;
+		cuCtxGetId;
 		cuCtxCreate;
 		cuCtxDestroy;
 		cuCtxSynchronize;
