@@ -3500,7 +3500,7 @@ fi
 
 # Internal fixtures need a private registry for ID exhaustion and
 # provider failure injection.
-for probe in graph_kernel_test graph_test graph_exec_test module_fatbin_test context_identity_test stream_identity_test primary_reset_test; do
+for probe in pointer_policy_test graph_kernel_test graph_test graph_exec_test module_fatbin_test context_identity_test stream_identity_test primary_reset_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$probe.c" \
 	    $LIBCUDA_SRCS -lthr -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1

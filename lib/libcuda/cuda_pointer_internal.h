@@ -20,6 +20,7 @@ typedef struct cuda_pointer_info {
 	/* Host memory: made by cuMemHostAlloc or registered with
 	 * cuMemHostRegister. */
 	int host;
+	int sync_memops;
 	/* The address that was asked about is a host address. */
 	int by_host_address;
 	/* The range of the allocation as the address that was asked about
@@ -36,6 +37,8 @@ typedef struct cuda_pointer_info {
 	int device_mapped;
 	unsigned access;
 } cuda_pointer_info;
+
+CUresult cuda_registry_sync_memops(CUdeviceptr address, int enabled);
 
 /* The allocation that holds an address of the calling process or of a
  * device, or 0 when none does.  A device address is looked up first, then a

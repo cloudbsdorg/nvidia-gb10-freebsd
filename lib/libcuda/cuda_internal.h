@@ -128,7 +128,7 @@ typedef struct cuda_allocation {
 	/* Host memory of the caller that cuMemHostRegister made known: it has
 	 * no provider object and no device address, and cuMemHostUnregister
 	 * ends it. */
-	int registered;
+	int registered, sync_memops;
 	/* Calls using the allocation now (a copy, a fill): the free waits for
 	 * them, so the memory a call reads is never freed under it. */
 	unsigned busy;

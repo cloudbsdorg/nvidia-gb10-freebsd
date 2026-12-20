@@ -2504,3 +2504,12 @@ rows are grouped around communication, shared memory and graph inspection.
   * 0268 cuGraphClone
   * 0272 cuGraphDebugDotPrint
   * 0274 cuGraphAddNode
+
+### #2433 Per-allocation synchronization policy
+
+Row 0183 sets the synchronous memory-operation flag on an allocation
+through an interior device address. Both pointer queries report the
+policy. Resolve overlapping virtual addresses by the current context
+and reject ambiguous matches. The alias regression failed four checks
+before the fix. All 55 checks now pass. GB10 and GB206 nvrm transfers
+and policy readback remain pending.

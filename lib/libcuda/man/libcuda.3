@@ -213,6 +213,7 @@ libcuda
 .Fn cuMemGetAccess "unsigned long long *flags" "const CUmemLocation *location" "CUdeviceptr ptr"
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
+.Fn cuPointerSetAttribute "const void *value" "CUpointer_attribute attribute" "CUdeviceptr ptr"
 .Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
 .Ft CUresult
 .Fn cuPointerGetAttributes "unsigned int numAttributes" "CUpointer_attribute *attributes" "void **data" "CUdeviceptr ptr"
@@ -1335,6 +1336,13 @@ tables of the GPU when the access is set: read only for a read access and
 whole for a read and write access.
 The fake provider keeps ranges of synthetic addresses of its own.
 .Ss Pointers, registered memory and calls on a stream
+.Fn cuPointerSetAttribute
+accepts zero or one for
+.Dv CU_POINTER_ATTRIBUTE_SYNC_MEMOPS
+at any address within a device allocation.
+Both query calls report the policy across the entire allocation.
+Native memory transfers already complete before returning.
+.Pp
 .Fn cuPointerGetAttribute
 and
 .Fn cuPointerGetAttributes

@@ -99,6 +99,8 @@ CUresult cuMemcpy3DAsync(const CUDA_MEMCPY3D *pCopy, CUstream hStream);
 #define CU_MEMHOSTREGISTER_IOMEMORY	0x04
 #define CU_MEMHOSTREGISTER_READ_ONLY	0x08
 
+CUresult cuPointerSetAttribute(const void *value, CUpointer_attribute attribute,
+    CUdeviceptr ptr);
 CUresult cuPointerGetAttribute(void *data, CUpointer_attribute attribute,
     CUdeviceptr ptr);
 CUresult cuPointerGetAttributes(unsigned int numAttributes,

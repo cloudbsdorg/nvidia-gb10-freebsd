@@ -77,6 +77,8 @@ store_fact(const cuda_pointer_info *info, CUpointer_attribute attribute,
 		    CU_MEMORYTYPE_DEVICE;
 		return (1);
 	case CU_POINTER_ATTRIBUTE_SYNC_MEMOPS:
+		*(unsigned int *)data = (unsigned int)info->sync_memops;
+		return (1);
 	case CU_POINTER_ATTRIBUTE_IS_MANAGED:
 	case CU_POINTER_ATTRIBUTE_IS_LEGACY_CUDA_IPC_CAPABLE:
 	case CU_POINTER_ATTRIBUTE_IS_GPU_DIRECT_RDMA_CAPABLE:
@@ -122,6 +124,23 @@ attribute_store(const cuda_pointer_info *info, uint64_t address,
 	    "peer-to-peer token, memory pool, handle sharing or memory block "
 	    "behind a pointer of this library");
 	return (CUDA_ERROR_NOT_SUPPORTED);
+}
+
+CUresult
+cuPointerSetAttribute(const void *value, CUpointer_attribute attribute,
+    CUdeviceptr ptr)
+{
+	CUresult result = cuda_registry_result();
+	unsigned int enabled;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (value == NULL || attribute != CU_POINTER_ATTRIBUTE_SYNC_MEMOPS)
+		return (CUDA_ERROR_INVALID_VALUE);
+	enabled = *(const unsigned int *)value;
+	if (enabled > 1)
+		return (CUDA_ERROR_INVALID_VALUE);
+	return (cuda_registry_sync_memops(ptr, (int)enabled));
 }
 
 CUresult
