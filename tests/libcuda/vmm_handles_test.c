@@ -28,6 +28,7 @@ check_entry(CUresult expected)
 
 	CHECK_EQ(cuMemGetAllocationPropertiesFromHandle(&prop, handle), expected);
 	CHECK_EQ(cuMemRetainAllocationHandle(&handle, NULL), expected);
+	CHECK_EQ(cuMemGetAccess(NULL, NULL, 0), expected);
 }
 
 /* The single-threaded fixture can exhaust the reference counter without
@@ -82,6 +83,42 @@ check_properties(CUmemGenericAllocationHandle original, CUmemAllocationProp *pro
 	CHECK(out.win32HandleMetaData == NULL);
 }
 
+static void
+check_access(CUdeviceptr va, size_t page)
+{
+	CUmemAccessDesc desc = {
+		.location = { .type = CU_MEM_LOCATION_TYPE_DEVICE, .id = TEST_DEVICE },
+		.flags = CU_MEM_ACCESS_FLAGS_PROT_READ
+	};
+	unsigned long long flags = ULLONG_MAX;
+	CUdeviceptr mapped = va + page;
+
+	CHECK_EQ(cuMemGetAccess(NULL, &desc.location, mapped), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemGetAccess(&flags, NULL, mapped), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, va), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped + page),
+	    CUDA_ERROR_INVALID_VALUE);
+	desc.location.type = CU_MEM_LOCATION_TYPE_HOST;
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped),
+	    CUDA_ERROR_INVALID_VALUE);
+	desc.location.type = CU_MEM_LOCATION_TYPE_DEVICE;
+	desc.location.id = 0;
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped),
+	    CUDA_ERROR_NOT_SUPPORTED);
+	CHECK_EQ(flags, ULLONG_MAX);
+	desc.location.id = TEST_DEVICE;
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped), CUDA_SUCCESS);
+	CHECK_EQ(flags, CU_MEM_ACCESS_FLAGS_PROT_NONE);
+	CHECK_EQ(cuMemSetAccess(mapped, page, &desc, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped + page - 1),
+	    CUDA_SUCCESS);
+	CHECK_EQ(flags, CU_MEM_ACCESS_FLAGS_PROT_READ);
+	desc.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+	CHECK_EQ(cuMemSetAccess(mapped, page, &desc, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemGetAccess(&flags, &desc.location, mapped), CUDA_SUCCESS);
+	CHECK_EQ(flags, CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+}
+
 int
 main(void)
 {
@@ -119,6 +156,7 @@ main(void)
 	CHECK_EQ(cuMemRetainAllocationHandle(&held, address(va)),
 	    CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemMap(va + page, page, 0, original, 0), CUDA_SUCCESS);
+	check_access(va, page);
 	check_ref_limit(original, va, page);
 	CHECK_EQ(cuMemMap(va, page, 0, original, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuMemRetainAllocationHandle(&held, address(va + page)),
@@ -135,6 +173,12 @@ main(void)
 	CHECK_EQ(held, 0);
 	CHECK_EQ(cuCtxCreate(&other, CU_CTX_SCHED_AUTO, TEST_DEVICE), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(other), CUDA_SUCCESS);
+	unsigned long long access = ULLONG_MAX;
+	CUmemLocation location = { .type = CU_MEM_LOCATION_TYPE_DEVICE,
+	    .id = TEST_DEVICE };
+	CHECK_EQ(cuMemGetAccess(&access, &location, va + page),
+	    CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(access, ULLONG_MAX);
 	CHECK_EQ(cuMemRetainAllocationHandle(&held, address(va + page)),
 	    CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemGetAllocationPropertiesFromHandle(&out, original),

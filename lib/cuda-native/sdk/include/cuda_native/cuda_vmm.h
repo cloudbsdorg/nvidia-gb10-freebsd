@@ -94,6 +94,8 @@ CUresult cuMemRetainAllocationHandle(CUmemGenericAllocationHandle *handle,
 CUresult cuMemMap(CUdeviceptr ptr, size_t size, size_t offset,
     CUmemGenericAllocationHandle handle, unsigned long long flags);
 CUresult cuMemUnmap(CUdeviceptr ptr, size_t size);
+CUresult cuMemGetAccess(unsigned long long *flags, const CUmemLocation *location,
+    CUdeviceptr ptr);
 CUresult cuMemSetAccess(CUdeviceptr ptr, size_t size,
     const CUmemAccessDesc *desc, size_t count);
 

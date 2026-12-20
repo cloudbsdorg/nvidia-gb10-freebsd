@@ -2257,3 +2257,10 @@ Rows 0108, 0110, 0111 and 0122 failed on missing declarations. The
 existing CPU row and fill operations finish before returning, so these
 calls use the default stream for ordering. The tests passed 169 pitched
 and 12385 memory range checks. Device readback remains pending.
+
+## CUDA mapping access query (#2433)
+
+Row 0153 failed on the missing access query. The query shares the
+locked mapping lookup with allocation retention and reports the access
+at the requested byte. All 88 VMM handle checks passed, including
+protection changes and a foreign context. Device confirmation is pending.

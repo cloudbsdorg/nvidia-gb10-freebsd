@@ -164,6 +164,7 @@ libcuda
 .Ft CUresult
 .Fn cuMemUnmap "CUdeviceptr ptr" "size_t size"
 .Ft CUresult
+.Fn cuMemGetAccess "unsigned long long *flags" "const CUmemLocation *location" "CUdeviceptr ptr"
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
 .Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
@@ -1109,6 +1110,9 @@ or the call returns
 .Dv CUDA_ERROR_INVALID_VALUE
 and the reason names
 .Fn cuMemSetAccess .
+.Fn cuMemGetAccess
+reports the current device's protection at any byte within a mapping.
+It rejects unmapped addresses and does not query peer devices.
 The access of a descriptor list is the one of its last descriptor, for the
 device of the current context; another device is
 .Dv CUDA_ERROR_NOT_SUPPORTED

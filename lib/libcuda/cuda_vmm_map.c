@@ -369,11 +369,10 @@ cuMemGetAllocationPropertiesFromHandle(CUmemAllocationProp *prop,
 
 /* Time: O(reservations + mappings). Space: O(1). The VMM lock is held. */
 static CUresult
-retain_at(CUmemGenericAllocationHandle *handle, CUdeviceptr ptr,
+mapping_at(struct cuda_vmm_mapping **found, CUdeviceptr ptr,
     const struct CUctx_st *context)
 {
 	struct cuda_vmm_mapping *mapping;
-	struct cuda_vmm_physical *physical;
 	struct cuda_vmm_reservation *reservation;
 
 	reservation = cuda_vmm_reservation_find(ptr, sizeof(unsigned char));
@@ -389,17 +388,55 @@ retain_at(CUmemGenericAllocationHandle *handle, CUdeviceptr ptr,
 			break;
 		if (ptr - mapping->base >= mapping->bytes)
 			continue;
-		physical = mapping->physical;
-		if (physical->refs == UINT_MAX)
-			return (cuda_vmm_refuse(CUDA_ERROR_OUT_OF_MEMORY,
-			    "the physical allocation reference count is full"));
-		physical->refs++;
-		physical->handle_refs++;
-		*handle = physical->handle;
+		*found = mapping;
 		return (CUDA_SUCCESS);
 	}
 	return (cuda_vmm_refuse(CUDA_ERROR_INVALID_VALUE,
 	    "the reserved address has no mapping"));
+}
+
+CUresult
+cuMemGetAccess(unsigned long long *flags, const CUmemLocation *location,
+    CUdeviceptr ptr)
+{
+	struct CUctx_st *context;
+	const cuda_vmm_ops *ops;
+	struct cuda_vmm_mapping *mapping;
+	CUresult result = cuda_vmm_enter(&context, &ops);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (flags == NULL || location == NULL ||
+	    location->type != CU_MEM_LOCATION_TYPE_DEVICE)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (location->id != cuda_registry_ordinal(context->device))
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	pthread_mutex_lock(&cuda_vmm_lock);
+	result = mapping_at(&mapping, ptr, context);
+	if (result == CUDA_SUCCESS)
+		*flags = __atomic_load_n(&mapping->access, __ATOMIC_ACQUIRE);
+	pthread_mutex_unlock(&cuda_vmm_lock);
+	return (result);
+}
+
+static CUresult
+retain_at(CUmemGenericAllocationHandle *handle, CUdeviceptr ptr,
+    const struct CUctx_st *context)
+{
+	struct cuda_vmm_mapping *mapping;
+	struct cuda_vmm_physical *physical;
+	CUresult result = mapping_at(&mapping, ptr, context);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	physical = mapping->physical;
+	if (physical->refs == UINT_MAX)
+		return (cuda_vmm_refuse(CUDA_ERROR_OUT_OF_MEMORY,
+		    "the physical allocation reference count is full"));
+	physical->refs++;
+	physical->handle_refs++;
+	*handle = physical->handle;
+	return (CUDA_SUCCESS);
 }
 
 CUresult
