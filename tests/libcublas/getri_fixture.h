@@ -5,6 +5,8 @@
 #ifndef CUBLAS_GETRI_FIXTURE_H
 #define CUBLAS_GETRI_FIXTURE_H
 
+#include <cstdint>
+
 #include "lu_test_fixture.h"
 
 #if defined(TEST_FLOAT)
@@ -20,6 +22,36 @@ constexpr auto invert = cublasZgetriBatched;
 constexpr int order = permutation_order, lda = order + 1, ldc = order + 2;
 using Factor = std::array<Element, lda * order>;
 using Inverse = std::array<Element, ldc * order>;
+
+struct InverseBatchPointers {
+	const Element *a[members];
+	Element *c[members];
+};
+
+/* Reverse the member order in both host and device tests. Derive the
+ * device addresses from the host layout without reading device memory. */
+template<typename Batch>
+static InverseBatchPointers
+inverse_batch_pointers(Batch &layout, Batch *storage)
+{
+	const auto base = reinterpret_cast<std::uintptr_t>(&layout);
+	const auto address = reinterpret_cast<std::uintptr_t>(storage);
+	InverseBatchPointers pointers;
+
+	for (int member = 0; member < members; member++) {
+		const int index = members - 1 - member;
+		const auto input =
+		    reinterpret_cast<std::uintptr_t>(layout.a[index].data());
+		const auto output =
+		    reinterpret_cast<std::uintptr_t>(layout.c[index].data());
+
+		pointers.a[member] =
+		    reinterpret_cast<const Element *>(address + (input - base));
+		pointers.c[member] =
+		    reinterpret_cast<Element *>(address + (output - base));
+	}
+	return pointers;
+}
 
 struct InverseBatch {
 	Factor a[members];

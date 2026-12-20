@@ -22,6 +22,7 @@ SRCS+=		cublas_trsm.c
 SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
 SRCS+=		cublas_getri.c
+SRCS+=		cublas_matinv.c
 SRCS+=		cublas_gels.c
 SRCS+=		cublas_dgmm.c
 # The shared QR norm only takes square roots of nonnegative values.
@@ -149,9 +150,10 @@ cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
 .if !empty(CUDA_NATIVE_SDK)
 OBJS+=		cublas_lu_factor_device.o
 LU_FACTOR_CUDA=	${.CURDIR}/device/cublas_lu_factor.cu
-LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${.CURDIR}/lu_factor_math.h \
+LU_FACTOR_MATH_DEPS=	${.CURDIR}/lu_factor_math.h \
 		${.CURDIR}/lu_scalar_math.h ${.CURDIR}/complex_f64_math.h \
 		${SDK_HEADERS}/cuComplex.h ${SDK_HEADERS}/cublas_solver_api.h
+LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${LU_FACTOR_MATH_DEPS}
 cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
@@ -176,6 +178,23 @@ cublas_getri_device.o: ${GETRI_DEPS}
 cublas_getri_device.pico: ${GETRI_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GETRI_CUDAFLAGS} -fPIC \
 	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
+.endif
+
+# Batched MATINV reuses one typed factor tile per device block.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_matinv_device.o
+MATINV_DEVICE=	${.CURDIR}/device/cublas_matinv.cu
+# Native PTX module loading requires code without initialized lookup tables.
+MATINV_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+MATINV_DEPS=	${MATINV_DEVICE} ${.CURDIR}/cublas_matinv.h \
+		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
+		${.CURDIR}/vector_value.h ${LU_FACTOR_MATH_DEPS}
+cublas_matinv_device.o: ${MATINV_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${MATINV_CUDAFLAGS} \
+	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
+cublas_matinv_device.pico: ${MATINV_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${MATINV_CUDAFLAGS} -fPIC \
+	    -iquote${SDKINC} -c ${MATINV_DEVICE} -o ${.TARGET}
 .endif
 
 # Batched QR factors one matrix per native device lane.

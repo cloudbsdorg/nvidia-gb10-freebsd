@@ -22,12 +22,12 @@ struct Call {
 
 struct Host {
 	InverseBatch values = make_inverse_batch();
-	const Element *a[members] = {values.a[1].data(), values.a[0].data()};
-	Element *c[members] = {values.c[1].data(), values.c[0].data()};
+	InverseBatchPointers tables = inverse_batch_pointers(values, &values);
 	Call call;
 
 	explicit Host(cublasHandle_t h)
-	    : call{h, order, lda, ldc, members, a, values.pivots, c, values.info}
+	    : call{h, order, lda, ldc, members, tables.a, values.pivots, tables.c,
+	        values.info}
 	{
 	}
 };
@@ -64,8 +64,8 @@ check_invalid(cublasHandle_t h)
 	bad = good;
 	bad.info = nullptr;
 	verify(bad);
-	const Element *missing_a[] = {fixture.a[0], nullptr};
-	Element *missing_c[] = {fixture.c[0], nullptr};
+	const Element *missing_a[] = {fixture.tables.a[0], nullptr};
+	Element *missing_c[] = {fixture.tables.c[0], nullptr};
 
 	bad = good;
 	bad.a = missing_a;
@@ -86,7 +86,7 @@ check_alias_rejected(cublasHandle_t h)
 	// rejected before the first inverse or either factor is changed.
 	fixture.values.a[1] = make_factors(false);
 	const InverseBatch before = fixture.values;
-	Element *aliased[] = {fixture.c[0], fixture.values.a[0].data()};
+	Element *aliased[] = {fixture.tables.c[0], fixture.values.a[0].data()};
 	Call call = fixture.call;
 
 	call.c = aliased;
@@ -102,7 +102,7 @@ check_offset_overlap_rejected(cublasHandle_t h)
 	Host fixture(h);
 	fixture.values.a[1] = make_factors(false);
 	const InverseBatch before = fixture.values;
-	Element *aliased[] = {fixture.c[0], fixture.values.a[0].data() + 1};
+	Element *aliased[] = {fixture.tables.c[0], fixture.values.a[0].data() + 1};
 	Call call = fixture.call;
 
 	call.c = aliased;
@@ -157,8 +157,8 @@ check_wrapping_views(cublasHandle_t h)
 	Host fixture(h);
 	constexpr auto end = std::numeric_limits<std::uintptr_t>::max();
 	Element *wrapped = reinterpret_cast<Element *>(end - sizeof(Element) + 1);
-	const Element *bad_a[] = {fixture.a[0], wrapped};
-	Element *bad_c[] = {fixture.c[0], wrapped};
+	const Element *bad_a[] = {fixture.tables.a[0], wrapped};
+	Element *bad_c[] = {fixture.tables.c[0], wrapped};
 	Call call = fixture.call;
 
 	call.a = bad_a;

@@ -2265,3 +2265,9 @@ scratch in tmp/.
 
 - Add left and right diagonal multiplication in four precisions. Support forward, reverse and broadcast increments and matching-leading-dimension in-place multiplication.
 - Reject overlapping reads and writes while allowing a diagonal stored in output padding. Guarded declaration and alias reds, host validation, and fake launch and closed-stream checks.
+
+## 2026-12-20 #2433 Add native small-batch matrix inversion
+
+- Add S/D/C/Z MATINV using the existing pivoted LU factorization and inverse solve. Bound each worker's temporary factor storage by the documented order limit and preserve the active input and padding.
+- Guarded declaration reds, inverse residuals, order and leading-dimension limits, singular diagnostics, fake stream submission, and GETRF and GETRI regressions.
+- Reuse inverse pointer-table fixtures across both APIs. Allocate only the active host factor tile so order 32 works on a 16 KiB worker stack.

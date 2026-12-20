@@ -16,17 +16,6 @@ struct cb_getri_job {
 	struct cb_lu_inverse shape;
 };
 
-/* Copy the object-pointer representation from its declared table type. */
-static inline CB_HD void *
-cb_inverse_batch_address(const void *table, size_t member)
-{
-	void *address;
-
-	__builtin_memcpy(&address, (const unsigned char *)table +
-	    member * sizeof(address), sizeof(address));
-	return (address);
-}
-
 /* Inversion reads packed factors throughout the output writes. */
 static inline CB_HD bool
 cb_getri_members_valid(const struct cb_lu_inverse *shape, const void *factor,

@@ -153,6 +153,23 @@ cb_lu_matrix(const struct cb_lu_job *job, size_t member)
 	return (NULL);
 }
 
+static inline CB_LU_HD int
+cb_lu_factor_matrix(enum cb_lu_type type, void *matrix, int ld, int n,
+    int *pivots)
+{
+	switch (type) {
+	case CB_LU_FLOAT:
+		return (cb_lu_factor_f32((float *)matrix, ld, n, pivots));
+	case CB_LU_DOUBLE:
+		return (cb_lu_factor_f64((double *)matrix, ld, n, pivots));
+	case CB_LU_COMPLEX:
+		return (cb_lu_factor_c32((cuComplex *)matrix, ld, n, pivots));
+	case CB_LU_COMPLEX_DOUBLE:
+		return (cb_lu_factor_c64((cuDoubleComplex *)matrix, ld, n, pivots));
+	}
+	return (CB_LU_INFO_INVALID_ARRAY);
+}
+
 static inline CB_LU_HD void
 cb_lu_member(const struct cb_lu_job *job, size_t member)
 {
@@ -169,21 +186,7 @@ cb_lu_member(const struct cb_lu_job *job, size_t member)
 		*info = CB_LU_INFO_INVALID_ARRAY;
 		return;
 	}
-	switch (job->type) {
-	case CB_LU_FLOAT:
-		*info = cb_lu_factor_f32((float *)matrix, job->ld, job->n, pivots);
-		break;
-	case CB_LU_DOUBLE:
-		*info = cb_lu_factor_f64((double *)matrix, job->ld, job->n, pivots);
-		break;
-	case CB_LU_COMPLEX:
-		*info = cb_lu_factor_c32((cuComplex *)matrix, job->ld, job->n, pivots);
-		break;
-	case CB_LU_COMPLEX_DOUBLE:
-		*info = cb_lu_factor_c64((cuDoubleComplex *)matrix, job->ld,
-		    job->n, pivots);
-		break;
-	}
+	*info = cb_lu_factor_matrix(job->type, matrix, job->ld, job->n, pivots);
 }
 
 #endif

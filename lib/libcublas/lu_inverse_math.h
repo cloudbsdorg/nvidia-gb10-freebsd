@@ -16,6 +16,17 @@ struct cb_lu_inverse {
 
 enum { CB_INVERSE_SUCCESS = 0 };
 
+/* Copy the object-pointer representation from its declared table type. */
+static inline CB_HD void *
+cb_inverse_batch_address(const void *table, size_t member)
+{
+	void *address;
+
+	__builtin_memcpy(&address, (const unsigned char *)table +
+	    member * sizeof(address), sizeof(address));
+	return (address);
+}
+
 static inline CB_HD int
 cb_lu_singular_diagonal(const struct cb_lu_inverse *shape, const void *factor)
 {
