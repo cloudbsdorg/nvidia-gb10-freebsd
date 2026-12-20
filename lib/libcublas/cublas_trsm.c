@@ -7,6 +7,7 @@
 #include "cublas_api_args.h"
 #include "cublas_backend.h"
 #include "cublas_internal.h"
+#include "matrix_memory_region.h"
 #include "trsm_math.h"
 
 static const size_t scalar_width[] = {
@@ -43,11 +44,10 @@ extent_fits(int rows, int cols, int ld, size_t width)
 }
 
 static bool
-modes_valid(cublasSideMode_t side, cublasFillMode_t uplo,
-    cublasOperation_t op, cublasDiagType_t diag)
+triangle_modes_valid(cublasFillMode_t uplo, cublasOperation_t op,
+    cublasDiagType_t diag)
 {
-	return ((side == CUBLAS_SIDE_LEFT || side == CUBLAS_SIDE_RIGHT) &&
-	    (uplo == CUBLAS_FILL_MODE_LOWER || uplo == CUBLAS_FILL_MODE_UPPER) &&
+	return ((uplo == CUBLAS_FILL_MODE_LOWER || uplo == CUBLAS_FILL_MODE_UPPER) &&
 	    (op == CUBLAS_OP_N || op == CUBLAS_OP_T || op == CUBLAS_OP_C) &&
 	    (diag == CUBLAS_DIAG_NON_UNIT || diag == CUBLAS_DIAG_UNIT));
 }
@@ -90,13 +90,25 @@ load_host_alpha(struct cb_trsm_job *job, const void *alpha)
 }
 
 static cublasStatus_t
+trsm_dispatch(cublasHandle_t handle, struct cb_trsm_job *job, bool zero)
+{
+	job->stream = handle->stream;
+	if (handle->backend == &cb_backend_host)
+		return (trsm_host(job, zero));
+#ifdef CB_HAVE_DEVICE
+	return (cb_device_trsm(job));
+#else
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+#endif
+}
+
+static cublasStatus_t
 trsm_execute(cublasHandle_t handle, struct cb_trsm_job *job, const void *alpha,
     size_t width)
 {
 	const bool a_fits = extent_fits(job->order, job->order, job->lda, width);
 	bool zero = false;
 
-	job->stream = handle->stream;
 	if (handle->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
 		/* The stream decides whether alpha is zero. Keep alpha and any
 		 * unused A address untouched on the host. */
@@ -109,13 +121,7 @@ trsm_execute(cublasHandle_t handle, struct cb_trsm_job *job, const void *alpha,
 		    job->batch.a_array == NULL : job->a == NULL)))
 			return (CUBLAS_STATUS_INVALID_VALUE);
 	}
-	if (handle->backend == &cb_backend_host)
-		return (trsm_host(job, zero));
-#ifdef CB_HAVE_DEVICE
-	return (cb_device_trsm(job));
-#else
-	return (CUBLAS_STATUS_NOT_SUPPORTED);
-#endif
+	return (trsm_dispatch(handle, job, zero));
 }
 
 static bool
@@ -153,8 +159,8 @@ trsm(const struct trsm_request *request, enum cb_trsm_type type,
 
 	if (!cb_handle_valid(handle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
-	if (!modes_valid(request->side, request->uplo, request->op,
-	    request->diag) ||
+	if ((!left && request->side != CUBLAS_SIDE_RIGHT) ||
+	    !triangle_modes_valid(request->uplo, request->op, request->diag) ||
 	    !dimensions_valid(request->m, request->n, request->lda,
 	    request->ldb, order) ||
 	    request->alpha == NULL || batch.count < 0)
@@ -214,3 +220,63 @@ TRSM_BATCH_ENTRY(cublasZtrsmBatched, CB_TRSM_C64)
 
 #undef TRSM_DIRECT_FIELDS
 #undef TRSM_COMMON_FIELDS
+
+static bool
+trsv_buffers_fit(const struct cb_trsm_job *job)
+{
+	const uint64_t width = scalar_width[job->type];
+	const int64_t inc = job->vector_stride;
+	const uint64_t stride = inc < 0 ? -inc : inc;
+	const struct cb_memory_region matrix = {
+		.first = (uintptr_t)job->a, .width = (uint64_t)job->order * width,
+		.step = (uint64_t)job->lda * width, .count = (uint64_t)job->order
+	};
+	const struct cb_memory_region vector = {
+		.first = (uintptr_t)job->b, .width = width,
+		.step = stride * width, .count = (uint64_t)job->order
+	};
+
+	return (cb_memory_region_fits(&matrix) && cb_memory_region_fits(&vector));
+}
+
+static cublasStatus_t
+trsv(cublasHandle_t handle, cublasFillMode_t uplo, cublasOperation_t op,
+    cublasDiagType_t diag, struct cb_trsm_job *job)
+{
+	const int minimum_ld = job->order > 0 ? job->order : 1;
+
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (!triangle_modes_valid(uplo, op, diag) || job->order < 0 ||
+	    job->lda < minimum_ld || job->vector_stride == 0)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (job->order == 0)
+		return (CUBLAS_STATUS_SUCCESS);
+	if (!trsv_buffers_fit(job))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+
+	job->a_transposed = op != CUBLAS_OP_N;
+	job->conjugate = op == CUBLAS_OP_C;
+	job->forward = (uplo == CUBLAS_FILL_MODE_LOWER) != job->a_transposed;
+	job->unit = diag == CUBLAS_DIAG_UNIT;
+	return (trsm_dispatch(handle, job, false));
+}
+
+#define TRSV_ENTRY(name, dtype)                                               \
+cublasStatus_t                                                                \
+cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
+{                                                                             \
+	struct cb_trsm_job job = {                                            \
+		.a = args->A, .b = args->x, .order = args->n, .lda = args->lda, \
+		.vector_stride = args->incx, .rhs_count = 1, .type = dtype,   \
+		.unscaled_rhs = true, .batch = single                         \
+	};                                                                    \
+                                                                              \
+	return (trsv(args->handle, args->uplo, args->trans, args->diag, &job)); \
+}
+
+TRSV_ENTRY(cublasStrsv_v2, CB_TRSM_F32)
+TRSV_ENTRY(cublasDtrsv_v2, CB_TRSM_F64)
+TRSV_ENTRY(cublasCtrsv_v2, CB_TRSM_C32)
+TRSV_ENTRY(cublasZtrsv_v2, CB_TRSM_C64)
+#undef TRSV_ENTRY

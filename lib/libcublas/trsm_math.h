@@ -32,6 +32,16 @@ trsm_step(const struct cb_trsm_job *job, int step)
 	return (job->forward ? step : job->order - 1 - step);
 }
 
+/* A negative BLAS increment starts at the high end of the vector. */
+static inline CB_TRSM_HD int64_t
+trsm_rhs_offset(const struct cb_trsm_job *job, int rhs)
+{
+	const int64_t start = job->vector_stride < 0 ?
+	    (1 - (int64_t)job->order) * job->vector_stride : 0;
+
+	return ((int64_t)rhs * job->rhs_stride + start);
+}
+
 /* Recover the declared pointer type when accessing each caller-owned table. */
 static inline CB_TRSM_HD const void *
 trsm_member_a(const struct cb_trsm_job *job, int member)
@@ -67,9 +77,9 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)        \
 	    *(const TYPE *)job->device_alpha : (TYPE)job->alpha.real;          \
 	const TYPE *a;                                                         \
 	TYPE *b = (TYPE *)trsm_member_b(job, member) +                         \
-	    (int64_t)rhs * job->rhs_stride;                                    \
+	    trsm_rhs_offset(job, rhs);                                         \
                                                                                \
-	if (alpha == 0) {                                                      \
+	if (!job->unscaled_rhs && alpha == 0) {                                \
 		for (int i = 0; i < job->order; i++)                           \
 			b[(int64_t)i * job->vector_stride] = 0;                \
 		return;                                                        \
@@ -78,7 +88,7 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)        \
 	for (int step = 0; step < job->order; step++) {                        \
 		const int i = trsm_step(job, step);                            \
 		TYPE *out = b + (int64_t)i * job->vector_stride;               \
-		TYPE value = alpha * *out;                                     \
+		TYPE value = job->unscaled_rhs ? *out : alpha * *out;          \
                                                                                \
 		for (int prev = 0; prev < step; prev++) {                      \
 			const int j = trsm_step(job, prev);                    \
@@ -149,9 +159,9 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)       \
 	    *(const TYPE *)job->device_alpha : job->alpha.FIELD;              \
 	const TYPE *a;                                                        \
 	TYPE *b = (TYPE *)trsm_member_b(job, member) +                        \
-	    (int64_t)rhs * job->rhs_stride;                                   \
+	    trsm_rhs_offset(job, rhs);                                         \
                                                                               \
-	if (IS_ZERO(alpha)) {                                                 \
+	if (!job->unscaled_rhs && IS_ZERO(alpha)) {                            \
 		const TYPE zero = {0.0f, 0.0f};                               \
                                                                               \
 		for (int i = 0; i < job->order; i++)                          \
@@ -162,7 +172,7 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)       \
 	for (int step = 0; step < job->order; step++) {                       \
 		const int i = trsm_step(job, step);                           \
 		TYPE *out = b + (int64_t)i * job->vector_stride;              \
-		TYPE value = PRODUCT(alpha, *out);                            \
+		TYPE value = job->unscaled_rhs ? *out : PRODUCT(alpha, *out);  \
                                                                               \
 		for (int prev = 0; prev < step; prev++) {                     \
 			const int j = trsm_step(job, prev);                   \

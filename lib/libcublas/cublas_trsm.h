@@ -49,6 +49,7 @@ struct cb_trsm_job {
 	bool conjugate;
 	bool forward;
 	bool unit;
+	bool unscaled_rhs;	/* TRSV takes no alpha argument. */
 	struct cb_trsm_batch batch;
 };
 

@@ -2308,3 +2308,9 @@ scratch in tmp/.
 - Add Scasum and Dzasum across the native host and CUDA reduction dispatch. Sum the absolute real and imaginary components using the component precision.
 - Correct the public spellings in the two inventory rows. Guarded host and fake checks cover strided sums, wide finite magnitudes, scalar result widths, allocation refusal, and closed-stream failure.
 - Confirm that the host sum rounds after each term at the input precision. A widened-accumulator mutation now fails the fixture.
+
+## 2026-12-20 #2433 Solve native triangular vectors
+
+- Route S/D/C/Z TRSV through the native triangular substitution for one right-hand side. Support signed vector increments and bypass scalar multiplication.
+- Cover unit and nonunit diagonals, transpose and conjugation, preserved padding, argument refusals, and fake stream submission.
+- Add conformance-fake definitions for the four generated wrappers. The guarded fake load reproduced the missing-symbol failure before this fix.

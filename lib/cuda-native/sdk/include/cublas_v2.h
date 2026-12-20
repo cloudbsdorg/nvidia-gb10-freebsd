@@ -172,6 +172,10 @@ typedef struct __half __half;
 #define cublasDtrsm cublasDtrsm_v2
 #define cublasCtrsm cublasCtrsm_v2
 #define cublasZtrsm cublasZtrsm_v2
+#define cublasStrsv cublasStrsv_v2
+#define cublasDtrsv cublasDtrsv_v2
+#define cublasCtrsv cublasCtrsv_v2
+#define cublasZtrsv cublasZtrsv_v2
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);

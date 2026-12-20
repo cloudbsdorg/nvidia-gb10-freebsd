@@ -8,6 +8,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 mode=${1:-host}
 group=${2:-scalar}
+operation=TRSM
 case $group in
 scalar)
     types='FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE'
@@ -21,7 +22,18 @@ batched)
     accepted=4
     set -- -DTEST_BATCH
     ;;
-*) printf 'usage: %s [host|fake|device] [scalar|batched]\n' "$0" >&2; exit 2 ;;
+trsv)
+    types='FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE'
+    operation=TRSV
+    fixture=trsv_test.cc
+    accepted=4
+    if [ "$mode" = host ]; then
+        set --
+    else
+        set -- -DTEST_TRSV_DEVICE
+    fi
+    ;;
+*) printf 'usage: %s [host|fake|device] [scalar|batched|trsv]\n' "$0" >&2; exit 2 ;;
 esac
 case $mode in
 host) sdk= ;;
@@ -34,8 +46,11 @@ device)
     sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
     provider=nvrm
     ;;
-*) printf 'usage: %s [host|fake|device] [scalar|batched]\n' "$0" >&2; exit 2 ;;
+*) printf 'usage: %s [host|fake|device] [scalar|batched|trsv]\n' "$0" >&2; exit 2 ;;
 esac
+if [ "$mode" = host ] && [ "$group" != trsv ]; then
+    fixture=trsm_test.cc
+fi
 
 work=$(mktemp -d "$TMPDIR/cublas-trsm.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -51,14 +66,14 @@ env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
 for type in $types; do
     if [ "$mode" = host ]; then
         c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$type" "$@" -isystem "$inc" \
-            "$fixtures/trsm_test.cc" "$work/blas/libcublas.so.13" \
+            "$fixtures/$fixture" "$work/blas/libcublas.so.13" \
             "$work/lt/libcublasLt.so.13" -Wl,-rpath,"$work/blas" \
             -Wl,-rpath,"$work/lt" -o "$work/trsm"
         env LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=host \
             "$work/trsm"
         env LD_LIBRARY_PATH="$work/blas:$work/lt" CUBLAS_NATIVE_BACKEND=device \
             "$work/trsm" unavailable
-        printf 'ok   TRSM %s host arithmetic and optional device support\n' "$type"
+        printf 'ok   %s %s host arithmetic and optional device support\n' "$operation" "$type"
         continue
     fi
     c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$type" "$@" -isystem "$inc" \
@@ -73,18 +88,18 @@ for type in $types; do
         CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" \
         CUDA_NATIVE_STUB_TRACE="$trace" "$work/trsm" "$mode"
     if [ "$mode" = device ]; then
-        printf 'ok   TRSM %s device arithmetic\n' "$type"
+        printf 'ok   %s %s device arithmetic\n' "$operation" "$type"
         continue
     fi
     expected=$accepted
     if [ "$group:$mode:$type" = scalar:fake:DOUBLE ]; then
         expected=$((expected + 1))
     fi
-    awk -v expected_ok="$expected" -v expected_refused="$refused" \
+    awk -v operation="$operation" -v expected_ok="$expected" -v expected_refused="$refused" \
         '/"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
         END {
-            printf "TRSM launches: %d accepted, %d refused\n", accepted, refused
+            printf "%s launches: %d accepted, %d refused\n", operation, accepted, refused
             exit !(accepted == expected_ok && refused == expected_refused)
         }' "$trace"
-    printf 'ok   TRSM %s %s\n' "$type" "$mode"
+    printf 'ok   %s %s %s\n' "$operation" "$type" "$mode"
 done

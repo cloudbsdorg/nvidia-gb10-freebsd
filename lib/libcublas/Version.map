@@ -104,6 +104,10 @@ libcublas.so.13 {
 		cublasDtrsm_v2;
 		cublasCtrsm_v2;
 		cublasZtrsm_v2;
+		cublasStrsv_v2;
+		cublasDtrsv_v2;
+		cublasCtrsv_v2;
+		cublasZtrsv_v2;
 		cublasDtrsmBatched;
 		cublasCtrsmBatched;
 		cublasZtrsmBatched;

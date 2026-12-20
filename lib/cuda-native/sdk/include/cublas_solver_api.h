@@ -29,6 +29,19 @@ cublasStatus_t cublasZtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
     int m, int n, const cuDoubleComplex *alpha, const cuDoubleComplex *A,
     int lda, cuDoubleComplex *B, int ldb);
 
+cublasStatus_t cublasStrsv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const float *A,
+    int lda, float *x, int incx);
+cublasStatus_t cublasDtrsv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const double *A,
+    int lda, double *x, int incx);
+cublasStatus_t cublasCtrsv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const cuComplex *A,
+    int lda, cuComplex *x, int incx);
+cublasStatus_t cublasZtrsv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const cuDoubleComplex *A,
+    int lda, cuDoubleComplex *x, int incx);
+
 cublasStatus_t cublasDtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
     cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
     int m, int n, const double *alpha, const double *const A[], int lda,
