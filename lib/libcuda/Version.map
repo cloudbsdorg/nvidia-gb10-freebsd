@@ -16,9 +16,11 @@ CUDA_1.0 {
 		cuDeviceGet;
 		cuDeviceGetName;
 		cuDeviceGetUuid;
+		cuDeviceGetUuid_v2;
 		cuDeviceTotalMem;
 		cuDeviceGetAttribute;
 		cuDevicePrimaryCtxSetFlags;
+		cuDevicePrimaryCtxGetState;
 		cuCtxPushCurrent;
 		cuCtxPopCurrent;
 		cuDevicePrimaryCtxRetain;
@@ -26,6 +28,7 @@ CUDA_1.0 {
 		cuCtxGetCurrent;
 		cuCtxSetCurrent;
 		cuCtxGetDevice;
+		cuCtxGetFlags;
 		cuCtxCreate;
 		cuCtxDestroy;
 		cuCtxSynchronize;

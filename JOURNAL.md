@@ -2149,3 +2149,11 @@ symbols already exist and need test and coverage reconciliation.
   * 0098 cuMemcpy
   * 0096 cuMemHostUnregister
   * 0094 cuMemHostGetFlags
+
+## Driver device identity and context queries (#2433)
+
+Rows 0010, 0032 and 0043 failed to compile before the SDK declarations.
+The two-device test passed 49 checks and the context stack passed 88.
+Primary activity follows retained references independently of thread
+bindings. Both context creation paths support automatic scheduling only.
+The physical UUID comparison on GB10 and GB206 is pending.

@@ -3499,7 +3499,7 @@ else
 fi
 
 # Public queries through the shared library.
-for probe in pitched_test module_info_test device_bus_test peer_access_test; do
+for probe in pitched_test module_info_test device_state_test device_bus_test peer_access_test; do
 	cc $CFLAGS -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
 	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
 	rc=$?

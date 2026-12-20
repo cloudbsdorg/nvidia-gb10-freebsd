@@ -30,12 +30,14 @@ libcuda
 .Fn cuDeviceGetName "char *name" "int len" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetUuid "CUuuid *uuid" "CUdevice dev"
+.Fn cuDeviceGetUuid_v2 "CUuuid *uuid" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceTotalMem "size_t *bytes" "CUdevice dev"
 .Ft CUresult
 .Fn cuDeviceGetAttribute "int *pi" "CUdevice_attribute attrib" "CUdevice dev"
 .Ft CUresult
 .Fn cuDevicePrimaryCtxSetFlags "CUdevice dev" "unsigned int flags"
+.Fn cuDevicePrimaryCtxGetState "CUdevice dev" "unsigned int *flags" "int *active"
 .Ft CUresult
 .Fn cuCtxPushCurrent "CUcontext ctx"
 .Ft CUresult
@@ -50,6 +52,7 @@ libcuda
 .Fn cuCtxSetCurrent "CUcontext ctx"
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
+.Fn cuCtxGetFlags "unsigned int *flags"
 .Ft CUresult
 .Fn cuCtxCreate "CUcontext *pctx" "unsigned int flags" "CUdevice dev"
 .Ft CUresult
@@ -603,7 +606,20 @@ reports zero.
 .Dv CUDA_ERROR_NO_DEVICE
 is not returned for an empty device set.
 MIG selectors are not implemented.
+.Fn cuDeviceGetUuid_v2
+returns the same physical device identifier as
+.Fn cuDeviceGetUuid
+on these providers.
 .Ss Context state
+.Fn cuDevicePrimaryCtxGetState
+reports whether the primary context has any retained references, even
+when it is not current.
+It returns the automatic scheduling flags without retaining the context.
+.Fn cuCtxGetFlags
+reports the flags of the calling thread's current context or returns
+.Dv CUDA_ERROR_INVALID_CONTEXT
+if there is none.
+.Pp
 .Fn cuDevicePrimaryCtxSetFlags
 selects the automatic scheduling policy before the first retain.
 An active primary context returns

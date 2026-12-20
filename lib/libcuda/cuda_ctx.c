@@ -48,6 +48,45 @@ cuDevicePrimaryCtxSetFlags(CUdevice dev, unsigned int flags)
 }
 
 CUresult
+cuDevicePrimaryCtxGetState(CUdevice dev, unsigned int *flags, int *active)
+{
+	cuda_device *device;
+	CUresult result;
+
+	if (flags == NULL || active == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	device = cuda_registry_get(dev);
+	if (device == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	pthread_mutex_lock(&cuda_registry_lock);
+	*flags = CU_CTX_SCHED_AUTO;
+	*active = device->primary_state.references != 0;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuCtxGetFlags(unsigned int *flags)
+{
+	CUcontext current;
+	CUresult result;
+
+	if (flags == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuCtxGetCurrent(&current);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (current == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	/* Both creation paths accept only automatic scheduling. */
+	*flags = CU_CTX_SCHED_AUTO;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
 cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev)
 {
 	cuda_device *device;
