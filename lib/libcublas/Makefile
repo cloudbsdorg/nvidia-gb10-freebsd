@@ -24,7 +24,8 @@ SRCS+=		cublas_lu_solve.c
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
-		${SDK_HEADERS}/library_types.h ${SDK_HEADERS}/cuComplex.h
+		${SDK_HEADERS}/library_types.h ${SDK_HEADERS}/cuComplex.h \
+		${SDK_HEADERS}/cublas_gemv_api.h
 MAN=		man/libcublas.3
 SDKINC?=	${SDK_HEADERS}
 LT_OBJ?=	${.OBJDIR}/../lt
@@ -62,7 +63,8 @@ cublas_device.pico: ${CUDA_DEPS}
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
 GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \
-		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h \
+		${SDKINC}/cublas_v2.h ${SDKINC}/cublas_gemv_api.h \
+		${SDKINC}/cuComplex.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h ${.CURDIR}/gemm_math.h
 cublas_gemv_device.o: ${GEMV_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \

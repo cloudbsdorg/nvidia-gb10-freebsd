@@ -2189,3 +2189,8 @@ scratch in tmp/.
 - **Typed batched GEMV.** Rows cublas-0184, cublas-0188, cublas-0185, cublas-0189, cublas-0186, cublas-0190.
 - **Matrix and vector transfers.** Rows cublas-0019, cublas-0020, cublas-0023, cublas-0024, cublas-0021, cublas-0022.
 - **Lt matrix transform.** Rows cublas_lt-0029, cublas_lt-0031, cublas_lt-0028, cublas_lt-0032, cublas_lt-0030.
+
+## 2026-12-20 #2433 Add native FP64 and complex FP32 batched GEMV
+
+- Add double and complex float GEMV for pointer arrays and signed strides. Reuse typed element validation and scalar transport for the host and device backends.
+- Guarded missing-declaration reds, host arithmetic and validation, native fake launch and closed-stream checks, and existing FP32 batch regressions.

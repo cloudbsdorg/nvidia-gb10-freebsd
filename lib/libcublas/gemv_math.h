@@ -104,14 +104,39 @@ CB_GEMV_COMPLEX_CELL(c32, cuComplex, gemv_product_c32)
 CB_GEMV_COMPLEX_CELL(c64, cuDoubleComplex, gemv_product_c64)
 #undef CB_GEMV_COMPLEX_CELL
 
+#define CB_GEMV_BIND_MEMBER(job, member, TYPE) do { \
+	(job)->a = ((const TYPE *const *)(job)->batch.a_array)[member]; \
+	(job)->x = ((const TYPE *const *)(job)->batch.x_array)[member]; \
+	(job)->y = ((TYPE *const *)(job)->batch.y_array)[member]; \
+} while (0)
+
+static CB_GEMV_HD inline void
+cb_gemv_pointer_member(struct cb_gemv_job *job, int member)
+{
+	switch (job->dtype) {
+	case CB_GEMV_F32:
+		CB_GEMV_BIND_MEMBER(job, member, float);
+		break;
+	case CB_GEMV_F64:
+		CB_GEMV_BIND_MEMBER(job, member, double);
+		break;
+	case CB_GEMV_C32:
+		CB_GEMV_BIND_MEMBER(job, member, cuComplex);
+		break;
+	case CB_GEMV_C64:
+		CB_GEMV_BIND_MEMBER(job, member, cuDoubleComplex);
+		break;
+	}
+}
+
+#undef CB_GEMV_BIND_MEMBER
+
 /* Select the member from its device table or its signed byte displacement. */
 static CB_GEMV_HD inline void
 cb_gemv_batch_member(struct cb_gemv_job *job, int member)
 {
 	if (job->batch.form == CB_GEMV_POINTERS) {
-		job->a = job->batch.a_array[member];
-		job->x = job->batch.x_array[member];
-		job->y = job->batch.y_array[member];
+		cb_gemv_pointer_member(job, member);
 	} else if (job->batch.form == CB_GEMV_STRIDED) {
 		job->a = (const char *)job->a + member * job->batch.stride_a;
 		job->x = (const char *)job->x + member * job->batch.stride_x;

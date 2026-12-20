@@ -309,7 +309,7 @@ done
 # Every function the public headers declare is exported by one of the two
 # libraries: a declaration without an export is a link error in a program
 # that uses it.
-grep -ho 'cublas[A-Za-z0-9_]*(' "$SDKINC/cublas_v2.h" "$SDKINC/cublasLt.h" |
+grep -ho 'cublas[A-Za-z0-9_]*(' "$SDKINC"/cublas*.h |
     sed 's/(//' | sort -u >"$W/header-all"
 nm -D --defined-only "$LIB" "$LIBLT" 2>/dev/null |
     awk 'NF >= 3 { sub(/@@.*/, "", $3); print $3 }' | sort -u >"$W/exports.all"

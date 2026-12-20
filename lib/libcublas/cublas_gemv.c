@@ -164,18 +164,26 @@ gemv(const struct gemv_request *request, enum cb_gemv_dtype dtype,
 	return (handle->backend->gemv(&job));
 }
 
+static bool
+host_members_valid(const struct cb_gemv_job *job)
+{
+	if (job->batch.form != CB_GEMV_POINTERS)
+		return (true);
+	for (int i = 0; i < job->batch.count; i++) {
+		struct cb_gemv_job member = *job;
+
+		cb_gemv_pointer_member(&member, i);
+		if (member.a == NULL || member.x == NULL || member.y == NULL)
+			return (false);
+	}
+	return (true);
+}
+
 cublasStatus_t
 cb_host_gemv(const struct cb_gemv_job *job)
 {
-	const struct cb_gemv_batch *batch = &job->batch;
-
-	if (batch->form == CB_GEMV_POINTERS) {
-		for (int i = 0; i < batch->count; i++) {
-			if (batch->a_array[i] == NULL || batch->x_array[i] == NULL ||
-			    batch->y_array[i] == NULL)
-				return (CUBLAS_STATUS_INVALID_VALUE);
-		}
-	}
+	if (!host_members_valid(job))
+		return (CUBLAS_STATUS_INVALID_VALUE);
 	for (int instance = 0; instance < job->batch.count; instance++) {
 		struct cb_gemv_job member = *job;
 
@@ -212,35 +220,47 @@ GEMV_SCALAR_ENTRY(cublasZgemv_v2, CB_GEMV_C64)
 
 #undef GEMV_SCALAR_ENTRY
 
-cublasStatus_t
-cb_impl_cublasSgemvBatched(const struct cb_args_cublasSgemvBatched *args)
-{
-	const struct gemv_request request = { GEMV_COMMON_FIELDS(args) };
-	const struct cb_gemv_batch batch = {
-		.a_array = args->Aarray,
-		.x_array = args->xarray,
-		.y_array = args->yarray,
-		.count = args->batchCount,
-		.form = CB_GEMV_POINTERS
-	};
-
-	return (gemv(&request, CB_GEMV_F32, batch));
+#define GEMV_POINTER_ENTRY(name, type)                                        \
+cublasStatus_t                                                                \
+cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
+{                                                                             \
+	const struct gemv_request request = { GEMV_COMMON_FIELDS(args) };     \
+	const struct cb_gemv_batch batch = {                                  \
+		.a_array = args->Aarray,                                      \
+		.x_array = args->xarray,                                      \
+		.y_array = args->yarray,                                      \
+		.count = args->batchCount,                                    \
+		.form = CB_GEMV_POINTERS                                      \
+	};                                                                    \
+                                                                              \
+	return (gemv(&request, type, batch));                                 \
 }
 
-cublasStatus_t
-cb_impl_cublasSgemvStridedBatched(const struct cb_args_cublasSgemvStridedBatched *args)
-{
-	const struct gemv_request request = { GEMV_DIRECT_FIELDS(args) };
-	const struct cb_gemv_batch batch = {
-		.stride_a = args->strideA,
-		.stride_x = args->stridex,
-		.stride_y = args->stridey,
-		.count = args->batchCount,
-		.form = CB_GEMV_STRIDED
-	};
+GEMV_POINTER_ENTRY(cublasSgemvBatched, CB_GEMV_F32)
+GEMV_POINTER_ENTRY(cublasDgemvBatched, CB_GEMV_F64)
+GEMV_POINTER_ENTRY(cublasCgemvBatched, CB_GEMV_C32)
+#undef GEMV_POINTER_ENTRY
 
-	return (gemv(&request, CB_GEMV_F32, batch));
+#define GEMV_STRIDED_ENTRY(name, type)                                        \
+cublasStatus_t                                                                \
+cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
+{                                                                             \
+	const struct gemv_request request = { GEMV_DIRECT_FIELDS(args) };     \
+	const struct cb_gemv_batch batch = {                                  \
+		.stride_a = args->strideA,                                    \
+		.stride_x = args->stridex,                                    \
+		.stride_y = args->stridey,                                    \
+		.count = args->batchCount,                                    \
+		.form = CB_GEMV_STRIDED                                       \
+	};                                                                    \
+                                                                              \
+	return (gemv(&request, type, batch));                                 \
 }
+
+GEMV_STRIDED_ENTRY(cublasSgemvStridedBatched, CB_GEMV_F32)
+GEMV_STRIDED_ENTRY(cublasDgemvStridedBatched, CB_GEMV_F64)
+GEMV_STRIDED_ENTRY(cublasCgemvStridedBatched, CB_GEMV_C32)
+#undef GEMV_STRIDED_ENTRY
 
 #undef GEMV_DIRECT_FIELDS
 #undef GEMV_COMMON_FIELDS

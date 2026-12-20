@@ -246,28 +246,7 @@ cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,
     const float *const A[], int lda, float *const B[], int ldb,
     int batchCount);
 
-cublasStatus_t cublasSgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
-    int m, int n, const float *alpha, const float *A, int lda, const float *x,
-    int incx, const float *beta, float *y, int incy);
-cublasStatus_t cublasDgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
-    int m, int n, const double *alpha, const double *A, int lda, const double *x,
-    int incx, const double *beta, double *y, int incy);
-cublasStatus_t cublasCgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
-    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
-    const cuComplex *x, int incx, const cuComplex *beta, cuComplex *y, int incy);
-cublasStatus_t cublasZgemv_v2(cublasHandle_t handle, cublasOperation_t trans,
-    int m, int n, const cuDoubleComplex *alpha, const cuDoubleComplex *A,
-    int lda, const cuDoubleComplex *x, int incx, const cuDoubleComplex *beta,
-    cuDoubleComplex *y, int incy);
-
-cublasStatus_t cublasSgemvBatched(cublasHandle_t handle, cublasOperation_t trans,
-    int m, int n, const float *alpha, const float *const Aarray[], int lda,
-    const float *const xarray[], int incx, const float *beta,
-    float *const yarray[], int incy, int batchCount);
-cublasStatus_t cublasSgemvStridedBatched(cublasHandle_t handle,
-    cublasOperation_t trans, int m, int n, const float *alpha, const float *A,
-    int lda, long long strideA, const float *x, int incx, long long stridex,
-    const float *beta, float *y, int incy, long long stridey, int batchCount);
+#include "cublas_gemv_api.h"
 
 cublasStatus_t cublasSetVector(int n, int elemSize, const void *x, int incx,
     void *y, int incy);

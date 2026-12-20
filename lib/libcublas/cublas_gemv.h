@@ -25,9 +25,10 @@ enum cb_gemv_form {
 };
 
 struct cb_gemv_batch {
-	const float *const *a_array;
-	const float *const *x_array;
-	float *const *y_array;
+	/* Each caller's table is accessed with its declared pointer type. */
+	const void *a_array;
+	const void *x_array;
+	const void *y_array;
 	int64_t stride_a;
 	int64_t stride_x;
 	int64_t stride_y;
