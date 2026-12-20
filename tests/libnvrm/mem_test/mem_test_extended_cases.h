@@ -37,6 +37,51 @@ test_extended_maps(void)
 	test_cpu_rw_mapping();
 }
 
+/* Use a whole device allocation page for exact pool deltas. */
+#define MEMORY_INFO_TEST_BYTES (64 * KiB)
+
+static void
+check_live_pool(const char *profile, bool shared)
+{
+	nvrm_client *first, *second;
+	nvrm_device *device;
+	nvrm_mem *device_memory, *host_memory;
+	uint64_t free_bytes = 0, total = 0, capacity;
+
+	setup(profile, NULL);
+	device = nvrm_device_get(ctx, 0);
+	CHECK_EQ(nvrm_device_memory_info(device, &free_bytes, &total), NVRM_OK);
+	CHECK_EQ(free_bytes, total);
+	CHECK(total >= MEMORY_INFO_TEST_BYTES);
+	capacity = total;
+
+	first = open_client(0, 0, 0);
+	second = open_client(0, 0, 0);
+	device_memory = alloc_mem(first, NVRM_MEM_VRAM, MEMORY_INFO_TEST_BYTES, 0);
+	host_memory = alloc_mem(second, NVRM_MEM_SYSMEM, MEMORY_INFO_TEST_BYTES, 0);
+	CHECK_EQ(nvrm_device_memory_info(device, &free_bytes, &total), NVRM_OK);
+	CHECK_EQ(total, capacity);
+	CHECK_EQ(free_bytes + MEMORY_INFO_TEST_BYTES +
+	    (shared ? MEMORY_INFO_TEST_BYTES : 0), capacity);
+
+	nvrm_mem_free(device_memory);
+	CHECK_EQ(nvrm_device_memory_info(device, &free_bytes, &total), NVRM_OK);
+	CHECK_EQ(free_bytes + (shared ? MEMORY_INFO_TEST_BYTES : 0), capacity);
+	nvrm_mem_free(host_memory);
+	nvrm_client_close(first);
+	nvrm_client_close(second);
+	CHECK_EQ(nvrm_device_memory_info(device, &free_bytes, &total), NVRM_OK);
+	CHECK_EQ(free_bytes, capacity);
+	teardown();
+}
+
+static void
+test_memory_info(void)
+{
+	check_live_pool("discrete", false);
+	check_live_pool("unified", true);
+}
+
 #define MEM_TESTS(X, N)						\
 	X("va", test_va_basic) \
 	X("va", test_va_take) \
@@ -83,6 +128,7 @@ test_extended_maps(void)
 	X("mmap", test_mmap_fixed_rc) \
 	X("mmap", test_mmap_excl_errno) \
 	X("info", test_info_no_stack) \
+	X("memory-info", test_memory_info) \
 	X("limits", test_client_limits)
 
 /* nvrm_mmap_range_taken(): a fixed range that was refused with ENOMEM or

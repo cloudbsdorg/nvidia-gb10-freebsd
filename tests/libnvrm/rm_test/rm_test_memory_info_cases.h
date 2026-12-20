@@ -8,7 +8,9 @@
 static void
 test_memory_info(void)
 {
-	const nvrm_enum_opts options = { .backend = "fake" };
+	const nvrm_backend_ops no_memory_ops = { 0 };
+	nvrm_ctx no_memory_ctx = { .ops = &no_memory_ops };
+	nvrm_device no_memory_device = { .ctx = &no_memory_ctx };
 	nvrm_ctx *ctx;
 	nvrm_device *dev;
 	uint64_t free_bytes, total_bytes;
@@ -48,12 +50,8 @@ test_memory_info(void)
 	    NVRM_E_NOTSUP);
 	nvrm_close(ctx);
 
-	CHECK_EQ(nvrm_enumerate(&ctx, &options, err, sizeof(err)), NVRM_OK);
-	dev = nvrm_device_get(ctx, 0);
-	CHECK(dev != NULL);
-	CHECK_EQ(nvrm_device_memory_info(dev, &free_bytes, &total_bytes),
-	    NVRM_E_NOTSUP);
-	nvrm_close(ctx);
+	CHECK_EQ(nvrm_device_memory_info(&no_memory_device, &free_bytes,
+	    &total_bytes), NVRM_E_NOTSUP);
 }
 
 static const char *const heap_sysctls[] = {

@@ -15,31 +15,66 @@
 #include <unistd.h>
 
 #include "nvrm_fake_mem_priv.h"
+#include "nvrm_fake_priv.h"
 
 /* ---- devices ------------------------------------------------------------- */
+
+enum fake_pool { FAKE_POOL_VIDEO, FAKE_POOL_SYSTEM };
+
+/* The profile reports framebuffer size in KiB. The fake backing has a cap. */
+static uint64_t
+fake_video_bytes(const nvrm_gpu *g)
+{
+	uint64_t bytes = FAKE_KIB(nvrm_fake_gpu_vram_kb(g));
+
+	return (bytes < FAKE_VRAM_MAX ? bytes : FAKE_VRAM_MAX);
+}
+
+static fake_dev *
+find_fake_device(uint32_t id)
+{
+	fake_dev *device;
+
+	for (device = nvrm_fake_mem_st.devs; device != NULL; device = device->next)
+		if (device->id == id)
+			return (device);
+	return (NULL);
+}
+
+int
+nvrm_fake_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
+    uint64_t *total_bytes)
+{
+	const fake_dev *device = find_fake_device(nvrm_fake_gpu_id(g));
+	enum fake_pool pool = shared ? FAKE_POOL_SYSTEM : FAKE_POOL_VIDEO;
+	const nvrm_va *region = device == NULL ? NULL : device->region[pool];
+
+	/* The pool is fully free until its first client opens the aperture. */
+	*total_bytes = shared ? FAKE_SYS_BYTES : fake_video_bytes(g);
+	*free_bytes = region == NULL ? *total_bytes : nvrm_va_free_bytes(region);
+	return (NVRM_OK);
+}
 
 /* The GPU's aperture, made on first use; *rc says why when NULL. */
 fake_dev *
 nvrm_fake_mem_dev_get(const nvrm_gpu *g, int *rc_out, char *err, size_t errlen)
 {
 	fake_dev *d;
-	uint64_t vram;
 	uint32_t id = nvrm_fake_gpu_id(g);
 	int rc;
 
-	for (d = nvrm_fake_mem_st.devs; d != NULL; d = d->next)
-		if (d->id == id) {
-			d->nclients++;
-			return (d);
-		}
+	d = find_fake_device(id);
+	if (d != NULL) {
+		d->nclients++;
+		return (d);
+	}
 	*rc_out = NVRM_E_NOMEM;
 	d = NVRM_CALLOC(1, sizeof(*d));
 	if (d == NULL) {
 		snprintf(err, errlen, "out of memory");
 		return (NULL);
 	}
-	vram = nvrm_fake_gpu_vram_kb(g) * 1024;
-	d->vram_bytes = vram < FAKE_VRAM_MAX ? vram : FAKE_VRAM_MAX;
+	d->vram_bytes = fake_video_bytes(g);
 	d->fd = shm_open(SHM_ANON, O_RDWR, 0600);
 	if (d->fd < 0) {
 		snprintf(err, errlen, "fake backend: cannot make the "
@@ -60,15 +95,15 @@ nvrm_fake_mem_dev_get(const nvrm_gpu *g, int *rc_out, char *err, size_t errlen)
 		return (NULL);
 	}
 	d->id = id;
-	d->region[1] = nvrm_va_new(d->vram_bytes,
+	d->region[FAKE_POOL_SYSTEM] = nvrm_va_new(d->vram_bytes,
 	    d->vram_bytes + FAKE_SYS_BYTES);
 	if (d->vram_bytes != 0)
-		d->region[0] = nvrm_va_new(0, d->vram_bytes);
-	if (d->region[1] == NULL || (d->vram_bytes != 0 &&
-	    d->region[0] == NULL)) {
+		d->region[FAKE_POOL_VIDEO] = nvrm_va_new(0, d->vram_bytes);
+	if (d->region[FAKE_POOL_SYSTEM] == NULL || (d->vram_bytes != 0 &&
+	    d->region[FAKE_POOL_VIDEO] == NULL)) {
 		snprintf(err, errlen, "out of memory");
-		nvrm_va_destroy(d->region[0]);
-		nvrm_va_destroy(d->region[1]);
+		nvrm_va_destroy(d->region[FAKE_POOL_VIDEO]);
+		nvrm_va_destroy(d->region[FAKE_POOL_SYSTEM]);
 		close(d->fd);
 		free(d);
 		return (NULL);
@@ -100,8 +135,8 @@ nvrm_fake_mem_dev_put(fake_dev *d)
 		nvrm_fake_mem_st.leaked_objects += o->orphans < o->refs;
 		free(o);
 	}
-	nvrm_va_destroy(d->region[0]);
-	nvrm_va_destroy(d->region[1]);
+	nvrm_va_destroy(d->region[FAKE_POOL_VIDEO]);
+	nvrm_va_destroy(d->region[FAKE_POOL_SYSTEM]);
 	close(d->fd);
 	free(d);
 }

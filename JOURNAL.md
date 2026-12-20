@@ -2169,3 +2169,12 @@ uses managed physical pages and the FreeBSD free queue above the VM
 reserve on shared-memory devices. The Driver uses the live provider
 query. The same scripts now verify both snapshots and refusal behavior.
 Native GB10 and GB206 Runtime memory information smoke runs are pending.
+
+## 2026-12-20 — Live memory queries on the libnvrm test provider (#2433)
+
+The full Driver suite caught a missing pool query in the libnvrm fake
+backend and VMM tests that still read the old per-context counter.
+The fake backend reports its own device-wide backing capacity and free
+extents. The VMM tests now observe a scripted live query through the
+Driver backend and check the result across physical creation, release
+and CPU mapping failure.

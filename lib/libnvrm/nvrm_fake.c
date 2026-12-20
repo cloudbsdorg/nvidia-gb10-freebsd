@@ -436,6 +436,7 @@ const nvrm_backend_ops nvrm_backend_fake_ops = {
 	.host_atom_size = fake_host_atom_size,
 	.limit = fake_limit,
 	.gpu_monitor = nvrm_fake_gpu_monitor,
+	.gpu_memory = nvrm_fake_gpu_memory,
 	.gpu_processes = nvrm_fake_gpu_processes,
 	.mem = &nvrm_fake_mem_ops,
 	.chan = &nvrm_fake_chan_ops,
