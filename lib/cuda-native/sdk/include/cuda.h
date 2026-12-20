@@ -54,6 +54,7 @@ typedef uint64_t cuuint64_t;
 	    "The PTX text is not valid.") \
 	ENTRY(CUDA_ERROR_JIT_COMPILER_NOT_FOUND, 221, \
 	    "The PTX compiler is not installed: install it or set CUDA_NATIVE_PTX_COMPILER.") \
+	ENTRY(CUDA_ERROR_UNSUPPORTED_EXEC_AFFINITY, 224, "Execution affinity is unavailable.") \
 	ENTRY(CUDA_ERROR_FILE_NOT_FOUND, 301, \
 	    "The requested file does not exist.") \
 	ENTRY(CUDA_ERROR_OPERATING_SYSTEM, 304, \

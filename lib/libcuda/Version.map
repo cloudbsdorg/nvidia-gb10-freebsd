@@ -38,6 +38,9 @@ CUDA_1.0 {
 		cuCtxGetApiVersion;
 		cuCtxGetId;
 		cuCtxCreate;
+		cuCtxCreate_v3;
+		cuCtxGetExecAffinity;
+		cuDeviceGetExecAffinitySupport;
 		cuCtxDestroy;
 		cuCtxSynchronize;
 		cuMemAlloc;

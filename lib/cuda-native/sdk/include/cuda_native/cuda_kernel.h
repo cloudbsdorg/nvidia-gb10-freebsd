@@ -19,6 +19,30 @@
 extern "C" {
 #endif
 
+/* Context execution resources. */
+typedef enum CUexecAffinityType_enum {
+	CU_EXEC_AFFINITY_TYPE_SM_COUNT = 0,
+	CU_EXEC_AFFINITY_TYPE_MAX = 1
+} CUexecAffinityType;
+
+typedef struct CUexecAffinitySmCount_st {
+	unsigned int val;
+} CUexecAffinitySmCount;
+
+typedef struct CUexecAffinityParam_st {
+	CUexecAffinityType type;
+	union {
+		CUexecAffinitySmCount smCount;
+	} param;
+} CUexecAffinityParam;
+
+CUresult cuDeviceGetExecAffinitySupport(int *supported,
+    CUexecAffinityType type, CUdevice dev);
+CUresult cuCtxGetExecAffinity(CUexecAffinityParam *affinity,
+    CUexecAffinityType type);
+CUresult cuCtxCreate_v3(CUcontext *pctx, CUexecAffinityParam *params,
+    int count, unsigned int flags, CUdevice dev);
+
 /* Context and function cache partition preferences. */
 typedef enum CUfunc_cache_enum {
 	CU_FUNC_CACHE_PREFER_NONE = 0,

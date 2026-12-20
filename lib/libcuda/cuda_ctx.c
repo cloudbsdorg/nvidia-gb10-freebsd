@@ -231,3 +231,64 @@ cuCtxSetCacheConfig(CUfunc_cache config)
 	pthread_mutex_unlock(&cuda_registry_lock);
 	return (result);
 }
+
+/* Both providers give the context the entire visible device. Neither
+ * can reserve a subset of multiprocessors for one context. */
+CUresult
+cuDeviceGetExecAffinitySupport(int *supported, CUexecAffinityType type,
+    CUdevice dev)
+{
+	CUresult result;
+
+	if (supported == NULL || type != CU_EXEC_AFFINITY_TYPE_SM_COUNT)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_registry_get(dev) == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	*supported = 0;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuCtxGetExecAffinity(CUexecAffinityParam *affinity, CUexecAffinityType type)
+{
+	CUdevice dev;
+	CUresult result;
+	int count;
+
+	if (affinity == NULL || type != CU_EXEC_AFFINITY_TYPE_SM_COUNT)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuCtxGetDevice(&dev);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	result = cuDeviceGetAttribute(&count,
+	    CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, dev);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	affinity->type = type;
+	affinity->param.smCount.val = (unsigned int)count;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuCtxCreate_v3(CUcontext *pctx, CUexecAffinityParam *params, int count,
+    unsigned int flags, CUdevice dev)
+{
+	int supported;
+	CUresult result;
+
+	if (pctx == NULL || count < 0 || (count != 0 && params == NULL))
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (count == 0)
+		return (cuCtxCreate(pctx, flags, dev));
+	for (int i = 0; i < count; i++) {
+		result = cuDeviceGetExecAffinitySupport(&supported,
+		    params[i].type, dev);
+		if (result != CUDA_SUCCESS)
+			return (result);
+	}
+	/* Do not silently create an unrestricted context. */
+	return (CUDA_ERROR_UNSUPPORTED_EXEC_AFFINITY);
+}

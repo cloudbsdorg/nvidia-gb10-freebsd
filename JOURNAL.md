@@ -2367,3 +2367,11 @@ Rows 0049, 0050 and 0239 validate bank preferences on live contexts and
 functions. The native targets have fixed four-byte banks. Fake provider
 checks cover invalid selectors, context ownership and module unload.
 Device queries and launches remain pending on GB10 and GB206.
+
+### #2433 Execution affinity on unpartitioned devices
+
+Rows 0018, 0034 and 0054 expose the full multiprocessor count of the
+current device. A v3 context with no affinity request uses the ordinary
+context stack. Reject reservations without creating a context because
+neither provider can partition SMs. Two fake profiles passed 44 checks.
+GB10 and GB206 nvrm queries and creation remain pending.

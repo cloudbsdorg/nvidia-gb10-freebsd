@@ -64,6 +64,9 @@ libcuda
 .Fn cuCtxGetApiVersion "CUcontext ctx" "unsigned int *version"
 .Fn cuCtxGetId "CUcontext ctx" "unsigned long long *ctxId"
 .Ft CUresult
+.Fn cuDeviceGetExecAffinitySupport "int *supported" "CUexecAffinityType type" "CUdevice dev"
+.Fn cuCtxGetExecAffinity "CUexecAffinityParam *affinity" "CUexecAffinityType type"
+.Fn cuCtxCreate_v3 "CUcontext *pctx" "CUexecAffinityParam *params" "int count" "unsigned int flags" "CUdevice dev"
 .Fn cuCtxCreate "CUcontext *pctx" "unsigned int flags" "CUdevice dev"
 .Ft CUresult
 .Fn cuCtxDestroy "CUcontext ctx"
@@ -764,6 +767,16 @@ returns the visible ordinal associated with that handle, or
 when no active context is current.
 These calls manage user-space state only; they do not submit GPU work.
 .Ss Contexts and memory
+.Fn cuDeviceGetExecAffinitySupport
+reports zero for multiprocessor partitioning.
+.Fn cuCtxGetExecAffinity
+returns the current device's full multiprocessor count.
+.Fn cuCtxCreate_v3
+uses ordinary context creation with an empty parameter list.
+An explicit multiprocessor reservation returns
+.Dv CUDA_ERROR_UNSUPPORTED_EXEC_AFFINITY
+and leaves the context stack unchanged.
+.Pp
 .Fn cuCtxCreate
 creates a context for a device and pushes it onto the calling thread's stack.
 Popping it restores the previous current context.
