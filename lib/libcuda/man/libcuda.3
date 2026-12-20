@@ -120,6 +120,9 @@ libcuda
 .Ft CUresult
 .Fn cuStreamSynchronize "CUstream hStream"
 .Ft CUresult
+.Fn cuStreamGetCtx "CUstream hStream" "CUcontext *pctx"
+.Fn cuStreamGetFlags "CUstream hStream" "unsigned int *flags"
+.Fn cuStreamGetPriority "CUstream hStream" "int *priority"
 .Fn cuStreamQuery "CUstream hStream"
 .Ft CUresult
 .Fn cuStreamWaitEvent "CUstream hStream" "CUevent hEvent" "unsigned int flags"
@@ -985,10 +988,19 @@ the range given to
 .Fn cuStreamCreateWithPriority
 is taken into it.
 .Pp
+.Fn cuStreamGetCtx ,
+.Fn cuStreamGetFlags
+and
+.Fn cuStreamGetPriority
+report the owning context, creation flags and effective priority.
+An explicit stream can be inspected without binding its owner.
+The null stream requires a current context and uses default flags
+and priority.
+.Pp
 A handle names a stream or an event only while it lives: a destroyed handle,
 a handle that was never made and a second destroy return
 .Dv CUDA_ERROR_INVALID_HANDLE ,
-and a handle of another context returns
+and for operations requiring a current owner, a handle of another context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
 The streams and the events of a context are destroyed with it.
 A destroy waits for the calls that use the handle.

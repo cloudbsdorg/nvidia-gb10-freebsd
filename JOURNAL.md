@@ -2180,3 +2180,10 @@ Rows 0067, 0241 and 0242 failed on missing SDK declarations. The driver
 builds every entry eagerly. Function names live until unload and the PTX
 parameter layout supplies offsets and sizes, including alignment gaps.
 All 34 new checks, 19 existing module checks and 22 coverage checks passed.
+
+## Stream metadata (#2433)
+
+Rows 0198, 0199 and 0201 failed to compile before the new declarations.
+Stream metadata is read while the registry excludes destruction. Explicit
+streams retain their owner across binding changes. The default stream
+uses the current context. All 73 stream metadata checks passed.

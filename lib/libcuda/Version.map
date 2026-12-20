@@ -62,6 +62,9 @@ CUDA_1.0 {
 		cuStreamCreateWithPriority;
 		cuStreamDestroy;
 		cuStreamSynchronize;
+		cuStreamGetCtx;
+		cuStreamGetFlags;
+		cuStreamGetPriority;
 		cuStreamQuery;
 		cuStreamWaitEvent;
 		cuCtxGetStreamPriorityRange;

@@ -85,6 +85,85 @@ list_refuse(const struct handle_list *list, int other_context)
 	    CUDA_ERROR_INVALID_HANDLE);
 }
 
+/* Explicit streams carry their owner even when another context is
+ * current. Snapshot the immutable fields while destruction is excluded. */
+struct stream_metadata {
+	CUcontext owner;
+	unsigned int flags;
+	int priority;
+};
+
+static CUresult
+stream_metadata(CUstream stream, struct stream_metadata *info)
+{
+	struct cuda_sync_handle **link;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (stream == NULL) {
+		info->owner = cuda_current_context();
+		if (info->owner == NULL)
+			return (CUDA_ERROR_INVALID_CONTEXT);
+		info->flags = CU_STREAM_DEFAULT;
+		info->priority = CU_STREAM_PRIORITY_LEAST;
+		return (CUDA_SUCCESS);
+	}
+	pthread_mutex_lock(&sync_lock);
+	link = list_link_locked(&streams, stream);
+	if (link == NULL)
+		result = list_refuse(&streams, 0);
+	else {
+		info->owner = (*link)->context;
+		info->flags = (*link)->flags;
+		info->priority = stream->priority;
+	}
+	pthread_mutex_unlock(&sync_lock);
+	return (result);
+}
+
+CUresult
+cuStreamGetCtx(CUstream hStream, CUcontext *pctx)
+{
+	struct stream_metadata info;
+	CUresult result;
+
+	if (pctx == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = stream_metadata(hStream, &info);
+	if (result == CUDA_SUCCESS)
+		*pctx = info.owner;
+	return (result);
+}
+
+CUresult
+cuStreamGetFlags(CUstream hStream, unsigned int *flags)
+{
+	struct stream_metadata info;
+	CUresult result;
+
+	if (flags == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = stream_metadata(hStream, &info);
+	if (result == CUDA_SUCCESS)
+		*flags = info.flags;
+	return (result);
+}
+
+CUresult
+cuStreamGetPriority(CUstream hStream, int *priority)
+{
+	struct stream_metadata info;
+	CUresult result;
+
+	if (priority == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = stream_metadata(hStream, &info);
+	if (result == CUDA_SUCCESS)
+		*priority = info.priority;
+	return (result);
+}
+
 /* Use the handle of the context: it stays alive until list_release(). */
 static CUresult
 list_acquire(struct handle_list *list, void *handle,
