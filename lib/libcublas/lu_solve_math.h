@@ -50,10 +50,8 @@ lu_swap(unsigned char *a, unsigned char *b, size_t width)
 
 /* Pivot indices are one-based. Apply them in reverse for a transposed solve. */
 static inline CB_LU_SOLVE_HD void
-lu_permute(const struct cb_lu_solve *job, int member, unsigned char *rhs)
+lu_permute(const struct cb_lu_solve *job, const int *pivots, unsigned char *rhs)
 {
-	const int *pivots = job->pivots + (int64_t)member * job->order;
-
 	for (int i = 0; i < job->order; i++) {
 		const int row = job->operation == CUBLAS_OP_N ?
 		    i : job->order - 1 - i;
@@ -68,11 +66,10 @@ lu_permute(const struct cb_lu_solve *job, int member, unsigned char *rhs)
 }
 
 static inline CB_LU_SOLVE_HD void
-cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
+cb_lu_solve_column(const struct cb_lu_solve *job, const void *factor,
+    const int *pivots, unsigned char *column)
 {
 	const bool transposed = job->operation != CUBLAS_OP_N;
-	unsigned char *column = (unsigned char *)job->b[member] +
-	    (int64_t)rhs * job->ldb * job->width;
 	const cuComplex one = {1.0f, 0.0f};
 	const cuDoubleComplex one_c64 = {1.0, 0.0};
 #ifdef __cplusplus
@@ -81,7 +78,7 @@ cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
 	struct cb_trsm_job solve = {0};
 #endif
 
-	solve.a = job->a[member];
+	solve.a = factor;
 	solve.b = column;
 	solve.alpha.real = 1.0;
 	solve.lda = job->lda;
@@ -97,14 +94,25 @@ cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
 		solve.alpha.complex_f32 = one;
 	else if (job->type == CB_TRSM_C64)
 		solve.alpha.complex_f64 = one_c64;
-	if (!transposed && job->pivots != NULL)
-		lu_permute(job, member, column);
+	if (!transposed && pivots != NULL)
+		lu_permute(job, pivots, column);
 	cb_trsm_rhs(&solve, 0);
 	solve.forward = false;
 	solve.unit = transposed;
 	cb_trsm_rhs(&solve, 0);
-	if (transposed && job->pivots != NULL)
-		lu_permute(job, member, column);
+	if (transposed && pivots != NULL)
+		lu_permute(job, pivots, column);
+}
+
+static inline CB_LU_SOLVE_HD void
+cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
+{
+	unsigned char *column = (unsigned char *)job->b[member] +
+	    (int64_t)rhs * job->ldb * job->width;
+	const int *pivots = job->pivots == NULL ? NULL :
+	    job->pivots + (int64_t)member * job->order;
+
+	cb_lu_solve_column(job, job->a[member], pivots, column);
 }
 
 #undef CB_LU_SOLVE_HD

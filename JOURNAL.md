@@ -2255,3 +2255,8 @@ scratch in tmp/.
 
 - Add Scnrm2 and Dznrm2 through native scaled complex reduction with real results in both pointer modes. Keep the inventory IDs and use the public API names.
 - Guarded declaration reds, host complex magnitude and output-width checks, fake scalar-result ordering, empty inputs, and existing reduction regressions.
+
+## 2026-12-20 #2433 Add native inversion from packed LU
+
+- Add four batched GETRI interfaces with optional one-based pivots and per-matrix singular diagnostics. Solve identity columns directly in the output and reject overlapping active factor and output columns before writes.
+- Guarded missing-declaration and alias reds, inverse residuals, order-33, input and padding preservation, fake submissions, and existing GETRS regressions.

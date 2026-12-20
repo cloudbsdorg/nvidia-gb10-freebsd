@@ -105,6 +105,10 @@ libcublas.so.13 {
 		cublasDgetrsBatched;
 		cublasCgetrsBatched;
 		cublasZgetrsBatched;
+		cublasSgetriBatched;
+		cublasDgetriBatched;
+		cublasCgetriBatched;
+		cublasZgetriBatched;
 		cublasSgelsBatched;
 		cublasDgelsBatched;
 		cublasCgelsBatched;

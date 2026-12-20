@@ -21,6 +21,7 @@ CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
 SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
+SRCS+=		cublas_getri.c
 SRCS+=		cublas_gels.c
 # The shared QR norm only takes square roots of nonnegative values.
 CFLAGS.cublas_gels.c+=	-fno-math-errno
@@ -116,10 +117,11 @@ cublas_trsm_device.pico: ${TRSM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
 OBJS+=		cublas_lu_solve_device.o
-LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${.CURDIR}/lu_solve_math.h \
+LU_SOLVE_MATH_DEPS=	${.CURDIR}/lu_solve_math.h \
 		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
 		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h \
 		${SDK_HEADERS}/cublas_solver_api.h
+LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${LU_SOLVE_MATH_DEPS}
 cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
@@ -155,6 +157,24 @@ cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
 cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
+.endif
+
+# Batched GETRI uses one lane per matrix and solves in caller storage.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_getri_device.o
+GETRI_DEVICE=	${.CURDIR}/device/cublas_getri.cu
+# Native PTX module loading requires code without initialized lookup tables.
+GETRI_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+GETRI_DEPS=	${GETRI_DEVICE} ${.CURDIR}/cublas_getri.h \
+		${.CURDIR}/matrix_memory_region.h \
+		${.CURDIR}/lu_inverse_math.h ${LU_SOLVE_MATH_DEPS} \
+		${.CURDIR}/vector_value.h
+cublas_getri_device.o: ${GETRI_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GETRI_CUDAFLAGS} \
+	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
+cublas_getri_device.pico: ${GETRI_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GETRI_CUDAFLAGS} -fPIC \
+	    -iquote${SDKINC} -c ${GETRI_DEVICE} -o ${.TARGET}
 .endif
 
 # Batched QR factors one matrix per native device lane.
@@ -217,7 +237,8 @@ cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
 
 cublas_trsm.o cublas_trsm.pico: cublas_api_args.h
 
-cublas_lu_solve.o cublas_lu_solve.pico: cublas_api_args.h
+cublas_lu_solve.o cublas_lu_solve.pico \
+    cublas_getri.o cublas_getri.pico: cublas_api_args.h
 
 cublas_gels.o cublas_gels.pico: cublas_api_args.h
 

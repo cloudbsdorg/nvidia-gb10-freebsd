@@ -71,6 +71,19 @@ cublasStatus_t cublasZgetrsBatched(cublasHandle_t handle, cublasOperation_t tran
     const int *devIpiv, cuDoubleComplex *const Barray[], int ldb, int *info,
     int batchSize);
 
+cublasStatus_t cublasSgetriBatched(cublasHandle_t handle, int n,
+    const float *const Aarray[], int lda, const int *PivotArray,
+    float *const Carray[], int ldc, int *infoArray, int batchSize);
+cublasStatus_t cublasDgetriBatched(cublasHandle_t handle, int n,
+    const double *const Aarray[], int lda, const int *PivotArray,
+    double *const Carray[], int ldc, int *infoArray, int batchSize);
+cublasStatus_t cublasCgetriBatched(cublasHandle_t handle, int n,
+    const cuComplex *const Aarray[], int lda, const int *PivotArray,
+    cuComplex *const Carray[], int ldc, int *infoArray, int batchSize);
+cublasStatus_t cublasZgetriBatched(cublasHandle_t handle, int n,
+    const cuDoubleComplex *const Aarray[], int lda, const int *PivotArray,
+    cuDoubleComplex *const Carray[], int ldc, int *infoArray, int batchSize);
+
 cublasStatus_t cublasSgeqrfBatched(cublasHandle_t handle, int m, int n,
     float *const Aarray[], int lda, float *const TauArray[],
     int *info, int batchSize);
