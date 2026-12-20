@@ -2199,3 +2199,21 @@ with the existing E4M3 or E5M2 converter, choosing the format independently
 for each operand. The warp reference checks all 128 binary32 outputs and
 aliased destinations with and without kind::f8f6f4. GB206 and GB10 device
 comparisons remain pending.
+
+## 2026-12-20 #2433 PTX assignments 101–125
+
+The remaining unassigned PTX rows all say general. This order estimates
+which forms generated kernels will need first. It is not a measured trace.
+
+1. Warp masks for reductions and early return from masked kernels
+   (ptx-0200, ptx-0202, ptx-0203, ptx-0227).
+2. Scalar selection and classification in pointwise kernels
+   (ptx-0064, ptx-0059, ptx-0056, ptx-0031).
+3. Bit manipulation and packing for quantized weights
+   (ptx-0065, ptx-0020, ptx-0022, ptx-0016, ptx-0087, ptx-0021,
+   ptx-0024, ptx-0017).
+4. Address spaces, uniform reads and counters
+   (ptx-0084, ptx-0075, ptx-0120).
+5. Register and shared memory limits and SM scheduling
+   (ptx-0243, ptx-0212, ptx-0211, ptx-0196).
+6. Specialized sub-byte matrix operations (ptx-0142, ptx-0143).
