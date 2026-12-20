@@ -22,6 +22,18 @@
  * large page of the GPU. */
 #define NVRM_VMM_GRANULARITY	((uint64_t)2 << 20)
 
+bool
+cuda_nvrm_vmm_page_supported(const nvrm_list *pages)
+{
+	if (!NVRM_HAVE(*pages) || pages->count > NVRM_MAX_CLASSES)
+		return (false);
+	for (uint32_t i = 0; i < pages->count; i++) {
+		if (pages->value[i] == NVRM_VMM_GRANULARITY)
+			return (true);
+	}
+	return (false);
+}
+
 /* A range of the address space of a client. */
 typedef struct nvrm_reservation {
 	nvrm_client *client;

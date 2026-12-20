@@ -272,6 +272,30 @@ cuda_nvrm_memory_bytes(const nvrm_device_info *info, size_t used,
 	return (CUDA_SUCCESS);
 }
 
+/* Attributes supplied directly by the native device information. */
+static const nvrm_u64 *
+nvrm_attribute_field(const nvrm_device_info *info, CUdevice_attribute attribute)
+{
+	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
+		return (&info->max_smem_per_wg);
+	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
+		return (&info->sm_count);
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR:
+		return (&info->compute_capability_major);
+	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
+		return (&info->compute_capability_minor);
+	case CU_DEVICE_ATTRIBUTE_PCI_BUS_ID:
+		return (&info->pci_bus);
+	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
+		return (&info->pci_slot);
+	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
+		return (&info->pci_domain);
+	default:
+		return (NULL);
+	}
+}
+
 CUresult
 cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
     int *value)
@@ -295,31 +319,13 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
 		*value = CUDA_WARP_SIZE;
 		return (CUDA_SUCCESS);
-	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
-		source = &info->max_smem_per_wg;
-		break;
 	case CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH:
 		/* The native launch path does not support cooperative grids. */
 		*value = false;
 		return (CUDA_SUCCESS);
-	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
-		source = &info->sm_count;
-		break;
-	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR:
-		source = &info->compute_capability_major;
-		break;
-	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
-		source = &info->compute_capability_minor;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_BUS_ID:
-		source = &info->pci_bus;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID:
-		source = &info->pci_slot;
-		break;
-	case CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID:
-		source = &info->pci_domain;
-		break;
+	case CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED:
+		*value = cuda_nvrm_vmm_page_supported(&info->page_sizes);
+		return (CUDA_SUCCESS);
 	case CU_DEVICE_ATTRIBUTE_INTEGRATED:
 		/* A GPU that is part of a system on a chip. */
 		soc = nvrm_capability_index("soc");
@@ -331,11 +337,13 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 		source = &info->caps[soc];
 		break;
 	default:
-		/* The RM does not report the other attributes: they stay
-		 * unavailable rather than guessed. */
-		cuda_reason_set("the resource manager does not report this "
-		    "attribute");
-		return (CUDA_ERROR_NOT_SUPPORTED);
+		source = nvrm_attribute_field(info, attribute);
+		if (source == NULL) {
+			cuda_reason_set("the resource manager does not report this "
+			    "attribute");
+			return (CUDA_ERROR_NOT_SUPPORTED);
+		}
+		break;
 	}
 	if (!NVRM_HAVE(*source)) {
 		cuda_reason_set("the resource manager did not report this "

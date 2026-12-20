@@ -12,6 +12,7 @@
 #define CUDA_NATIVE_CUDA_NVRM_INTERNAL_H_
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -100,6 +101,9 @@ CUresult cuda_nvrm_provider_uuid(unsigned index, CUuuid *uuid);
 CUresult cuda_nvrm_provider_memory(unsigned index, size_t *bytes);
 CUresult cuda_nvrm_provider_attribute(unsigned index,
     CUdevice_attribute attribute, int *value);
+
+/* Whether the GPU exposes the page size used for native VMM allocations. */
+bool cuda_nvrm_vmm_page_supported(const nvrm_list *pages);
 
 /* The memory and launch backends of the provider table. */
 extern const cuda_mem_ops cuda_nvrm_mem_ops;

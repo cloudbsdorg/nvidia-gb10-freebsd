@@ -2523,3 +2523,7 @@ evidence matching their probe invocation.
 - Step 04 records the SDK coverage for the installed FP8, FP4 and
   pipeline headers. Their existing tests cover host conversion or
   header behavior and CUDA code generation.
+- Step 05 makes the native VMM capability query reflect the GPU page size
+  used by the allocator. A scripted RM regression returned not supported
+  before the change. GB10 boot 8 proved the mapping round trip. The new
+  capability check still needs a combined GB10 and GB206 device run.

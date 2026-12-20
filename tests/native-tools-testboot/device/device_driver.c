@@ -27,7 +27,12 @@ mapping(CUdevice dev)
 	CUdeviceptr addr;
 	size_t page;
 	unsigned sent = 1, received = 0;
+	int vmm_supported = 0;
 
+	CHECK(cuDeviceGetAttribute(&vmm_supported,
+	    CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED, dev));
+	if (!vmm_supported)
+		return (1);
 	CHECK(cuMemGetAllocationGranularity(&page, &prop,
 	    CU_MEM_ALLOC_GRANULARITY_MINIMUM));
 	CHECK(cuMemAddressReserve(&addr, page, 0, 0, 0));
