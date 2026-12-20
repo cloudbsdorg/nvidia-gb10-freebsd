@@ -139,6 +139,32 @@ assert d["check"]["status"] == "violations"
 ' "$W/out.json" "$1"
 }
 
+# Check the native driver symbols using the same parser as the library.
+if awk -f "$REPO/lib/libcuda/version_map.awk" "$REPO/lib/libcuda/Version.map" \
+    > "$W/driver-exports" && python3 - "$DATA" "$W/driver-exports" <<'PY'
+import json
+import sys
+
+with open(sys.argv[2]) as symbols:
+    exports = set(symbols.read().splitlines())
+if not exports:
+    sys.exit("empty driver export list")
+stale = []
+with open(sys.argv[1]) as inventory:
+    for row in map(json.loads, inventory):
+        if row.get("area") != "driver_api" or row.get("item") not in exports:
+            continue
+        if not row["exported"] or row["status"] == "missing":
+            stale.append(row["item"])
+if stale:
+    sys.exit("unrecorded driver exports: " + ", ".join(stale))
+PY
+then
+	ok "driver inventory reflects the library exports"
+else
+	fail "driver inventory reflects the library exports"
+fi
+
 # (a) the real file passes.
 python3 -I "$TOOL" --check > "$W/real.out" 2>&1
 RC=$?

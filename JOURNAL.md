@@ -2157,3 +2157,11 @@ The two-device test passed 49 checks and the context stack passed 88.
 Primary activity follows retained references independently of thread
 bindings. Both context creation paths support automatic scheduling only.
 The physical UUID comparison on GB10 and GB206 is pending.
+
+## Driver inventory and exports (#2433)
+
+The export comparison found nine existing calls marked missing. Rows
+0096 and 0099 have pointer tests, 0194 and 0216–0218 have stream and
+ordering tests, and 0276–0278 have kernel tests. All nine still need
+device runs. The coverage suite now checks the driver's export list
+using the same parser as the library build. All 22 checks passed.
