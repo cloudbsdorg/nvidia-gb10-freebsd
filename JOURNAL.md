@@ -2467,3 +2467,40 @@ layout. Copy packed and pointer arguments into owned storage. A graph
 edit preserves executable snapshots. An executable edit replaces only
 the corresponding idle node. The fake executor verified both argument
 values after caller mutation. GB10 and GB206 nvrm replay remains pending.
+
+## Driver API fifth workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. These
+rows are grouped around communication, shared memory and graph inspection.
+
+* Communication and stream ordering
+  * 0113 cuMemcpy3DPeer
+  * 0114 cuMemcpy3DPeerAsync
+  * 0115 cuMemcpyBatchAsync
+  * 0183 cuPointerSetAttribute
+  * 0227 cuStreamWaitValue32
+  * 0228 cuStreamWaitValue64
+  * 0229 cuStreamWriteValue32
+  * 0230 cuStreamWriteValue64
+  * 0211 cuStreamBatchMemOp
+  * 0197 cuStreamAttachMemAsync
+
+* Memory sharing and data movement
+  * 0219 cuImportExternalMemory
+  * 0220 cuExternalMemoryGetMappedBuffer
+  * 0222 cuDestroyExternalMemory
+  * 0223 cuImportExternalSemaphore
+  * 0224 cuSignalExternalSemaphoresAsync
+  * 0225 cuWaitExternalSemaphoresAsync
+  * 0226 cuDestroyExternalSemaphore
+  * 0186 cuMemRangeGetAttribute
+  * 0187 cuMemRangeGetAttributes
+  * 0188 cuMemPrefetchBatchAsync
+  * 0189 cuMemDiscardBatchAsync
+
+* Graph construction and debugging
+  * 0250 cuGraphAddChildGraphNode
+  * 0268 cuGraphClone
+  * 0272 cuGraphDebugDotPrint
+  * 0274 cuGraphAddNode
