@@ -227,6 +227,23 @@ cudaGetSymbolAddress(void **devPtr, const void *symbol)
 	return (cudaSuccess);
 }
 
+cudaError_t
+cudaGetSymbolSize(size_t *size, const void *symbol)
+{
+	struct symbol_site site;
+	cudaError_t status;
+
+	if (size == NULL)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "the size output pointer is null"));
+	status = symbol_enter(symbol, &site);
+	if (status != cudaSuccess)
+		return (status);
+	pthread_mutex_unlock(&cudart_registry_lock);
+	*size = site.bytes;
+	return (cudaSuccess);
+}
+
 static CUresult
 symbol_transfer(CUdeviceptr address, void *dst, const void *src, size_t count,
     bool device_copy)

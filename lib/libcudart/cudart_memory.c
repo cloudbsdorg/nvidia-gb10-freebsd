@@ -201,6 +201,27 @@ cudaMallocPitch(void **devPtr, size_t *pitch, size_t width, size_t height)
 }
 
 cudaError_t
+cudaMalloc3D(struct cudaPitchedPtr *pitchedDevPtr, struct cudaExtent extent)
+{
+	struct cudaPitchedPtr volume =
+	    make_cudaPitchedPtr(NULL, 0, extent.width, extent.height);
+	size_t rows;
+	cudaError_t status;
+
+	if (pitchedDevPtr == NULL)
+		return (cudart_fail(cudaErrorInvalidValue, "the volume output pointer is null"));
+	if (extent.width != 0 && extent.height != 0 &&
+	    extent.depth > SIZE_MAX / extent.height)
+		return (cudart_fail(cudaErrorInvalidValue, "the volume has too many rows"));
+
+	rows = extent.width != 0 ? extent.height * extent.depth : 0;
+	status = cudaMallocPitch(&volume.ptr, &volume.pitch, extent.width, rows);
+	if (status == cudaSuccess)
+		*pitchedDevPtr = volume;
+	return (status);
+}
+
+cudaError_t
 cudaFree(void *ptr)
 {
 	cudaError_t ready;

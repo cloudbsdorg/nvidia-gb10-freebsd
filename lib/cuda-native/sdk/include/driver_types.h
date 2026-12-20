@@ -74,6 +74,20 @@ enum cudaMemcpyKind {
 };
 typedef enum cudaMemcpyKind cudaMemcpyKind;
 
+/* Dimensions of a 3D volume and the row stride of its linear storage. */
+struct cudaExtent {
+	size_t width;
+	size_t height;
+	size_t depth;
+};
+
+struct cudaPitchedPtr {
+	void *ptr;
+	size_t pitch;
+	size_t xsize;
+	size_t ysize;
+};
+
 /* The rounding of a conversion, as the 4-bit conversion functions of the CUDA
  * Math API take it (the 8-bit ones take a saturation mode). */
 enum cudaRoundMode {

@@ -2294,3 +2294,12 @@ Inference graph construction and executable updates
 Library lifetime after kernel work
 
 - `runtime_api-0215` `cudaLibraryUnload`
+
+## 2026-12-20 — Pitched volumes and device symbol sizes (#2433)
+
+Allocate a volume through the aligned native pitched allocator and
+retain its logical width and height beside the returned stride. Query
+global and constant variable sizes through the native module lookup.
+The tests cover volume bounds and failures, missing or retired symbols
+and unavailable devices and providers. Native GB10 and GB206 runs remain
+pending for both calls.

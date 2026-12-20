@@ -14,6 +14,7 @@ enum { ROW_BYTES = 37, ROW_COUNT = 3, PADDING_SENTINEL = 0xa5 };
 /* CUDA C++ Best Practices Guide, section 9.2.1, global-memory coalescing. */
 enum { DEVICE_ACCESS_UNIT_BYTES = 32 };
 enum { TEST_DEVICE };
+enum { SLICE_COUNT = 2 };
 
 static unsigned int allocation_calls;
 
@@ -38,6 +39,9 @@ check_failures(void)
 	unsigned char marker;
 	void *device = &marker;
 	size_t pitch = ROW_BYTES;
+	struct cudaPitchedPtr volume =
+	    make_cudaPitchedPtr(&marker, ROW_BYTES, ROW_BYTES, ROW_COUNT);
+	struct cudaExtent extent = make_cudaExtent(ROW_BYTES, ROW_COUNT, SLICE_COUNT);
 
 	FAILS(cudaMallocPitch(NULL, &pitch, ROW_BYTES, ROW_COUNT),
 	    cudaErrorInvalidValue);
@@ -71,6 +75,19 @@ check_failures(void)
 	CHECK(device == &marker);
 	CHECK_EQ(pitch, ROW_BYTES);
 	CHECK_EQ(allocation_calls, 1);
+
+	FAILS(cudaMalloc3D(NULL, extent), cudaErrorInvalidValue);
+	FAILS(cudaMalloc3D(&volume, make_cudaExtent(ROW_BYTES, SIZE_MAX,
+	    SLICE_COUNT)), cudaErrorInvalidValue);
+	FAILS(cudaMalloc3D(&volume, make_cudaExtent(SIZE_MAX, ROW_COUNT,
+	    SLICE_COUNT)), cudaErrorInvalidValue);
+	CHECK_EQ(allocation_calls, 1);
+	FAILS(cudaMalloc3D(&volume, extent), cudaErrorMemoryAllocation);
+	CHECK_EQ(allocation_calls, 2);
+	CHECK(volume.ptr == &marker);
+	CHECK_EQ(volume.pitch, ROW_BYTES);
+	CHECK_EQ(volume.xsize, ROW_BYTES);
+	CHECK_EQ(volume.ysize, ROW_COUNT);
 	context->device->provider = saved;
 }
 
@@ -119,16 +136,61 @@ check_rows(void)
 	CHECK_EQ(cudaFree(device), cudaSuccess);
 }
 
+static void
+check_volume(void)
+{
+	struct cudaExtent extent = make_cudaExtent(ROW_BYTES, ROW_COUNT, SLICE_COUNT);
+	struct cudaPitchedPtr volume = { 0 };
+	unsigned char observed = 0;
+	cudaError_t status = cudaMalloc3D(&volume, extent);
+
+	CHECK_EQ(status, cudaSuccess);
+	if (status != cudaSuccess)
+		return;
+	CHECK(volume.ptr != NULL);
+	CHECK_EQ(volume.xsize, ROW_BYTES);
+	CHECK_EQ(volume.ysize, ROW_COUNT);
+	CHECK_EQ(volume.pitch % DEVICE_ACCESS_UNIT_BYTES, 0);
+	CHECK(volume.pitch >= ROW_BYTES &&
+	    volume.pitch <= SIZE_MAX / (ROW_COUNT * SLICE_COUNT));
+	if (volume.ptr != NULL && volume.pitch >= ROW_BYTES &&
+	    volume.pitch <= SIZE_MAX / (ROW_COUNT * SLICE_COUNT)) {
+		size_t span = volume.pitch * ROW_COUNT * SLICE_COUNT;
+		const void *last_byte = (const void *)((uintptr_t)volume.ptr +
+		    span - 1);
+
+		CHECK_EQ(cudaMemset(volume.ptr, PADDING_SENTINEL, span), cudaSuccess);
+		CHECK_EQ(cudaMemcpy(&observed, last_byte, sizeof(observed),
+		    cudaMemcpyDeviceToHost), cudaSuccess);
+		CHECK_EQ(observed, PADDING_SENTINEL);
+	}
+	CHECK_EQ(cudaFree(volume.ptr), cudaSuccess);
+
+	extent.depth = 0;
+	CHECK_EQ(cudaMalloc3D(&volume, extent), cudaSuccess);
+	CHECK(volume.ptr == NULL);
+	CHECK_EQ(volume.xsize, ROW_BYTES);
+	CHECK_EQ(volume.ysize, ROW_COUNT);
+}
+
 static int
 check_startup_failure(cudaError_t expected, const char *name)
 {
 	unsigned char marker;
 	void *device = &marker;
 	size_t pitch = ROW_BYTES;
+	struct cudaPitchedPtr volume =
+	    make_cudaPitchedPtr(&marker, ROW_BYTES, ROW_BYTES, ROW_COUNT);
+	struct cudaExtent extent = make_cudaExtent(ROW_BYTES, ROW_COUNT, SLICE_COUNT);
 
 	FAILS(cudaMallocPitch(&device, &pitch, ROW_BYTES, ROW_COUNT), expected);
 	CHECK(device == &marker);
 	CHECK_EQ(pitch, ROW_BYTES);
+	FAILS(cudaMalloc3D(&volume, extent), expected);
+	CHECK(volume.ptr == &marker);
+	CHECK_EQ(volume.pitch, ROW_BYTES);
+	CHECK_EQ(volume.xsize, ROW_BYTES);
+	CHECK_EQ(volume.ysize, ROW_COUNT);
 	return (t_done(name));
 }
 
@@ -144,6 +206,7 @@ main(int argc, char **argv)
 
 	CHECK_EQ(cudaSetDevice(TEST_DEVICE), cudaSuccess);
 	check_rows();
+	check_volume();
 	check_failures();
 	CHECK_EQ(cudaGetLastError(), cudaSuccess);
 	return (t_done("pitched allocation"));

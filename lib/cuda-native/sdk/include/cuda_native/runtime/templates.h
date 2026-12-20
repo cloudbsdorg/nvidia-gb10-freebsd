@@ -200,6 +200,13 @@ cudaGetSymbolAddress(void **devPtr, const T &symbol)
 	return (::cudaGetSymbolAddress(devPtr, static_cast<const void *>(&symbol)));
 }
 
+template <class T>
+static __inline__ cudaError_t
+cudaGetSymbolSize(size_t *size, const T &symbol)
+{
+	return (::cudaGetSymbolSize(size, static_cast<const void *>(&symbol)));
+}
+
 #endif /* __cplusplus */
 
 #endif /* CUDA_NATIVE_RUNTIME_TEMPLATES_H_ */

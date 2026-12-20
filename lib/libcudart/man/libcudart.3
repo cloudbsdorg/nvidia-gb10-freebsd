@@ -29,9 +29,13 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaMallocPitch "void **devPtr" "size_t *pitch" "size_t width" "size_t height"
 .Ft cudaError_t
+.Fn cudaMalloc3D "struct cudaPitchedPtr *pitchedDevPtr" "struct cudaExtent extent"
+.Ft cudaError_t
 .Fn cudaFree "void *ptr"
 .Ft cudaError_t
 .Fn cudaGetSymbolAddress "void **devPtr" "const void *symbol"
+.Ft cudaError_t
+.Fn cudaGetSymbolSize "size_t *size" "const void *symbol"
 .Ft cudaError_t
 .Fn cudaMemcpyToSymbol "const void *symbol" "const void *src" "size_t count" "size_t offset" "cudaMemcpyKind kind"
 .Ft cudaError_t
@@ -519,6 +523,10 @@ bytes each.
 It returns the aligned row stride in bytes through
 .Fa pitch .
 The stride includes padding for coalesced device access.
+.Fn cudaMalloc3D
+allocates the rows of every slice using the same aligned stride and returns
+the logical width and height with the device address.
+The slice stride is the row pitch multiplied by the logical height.
 Null output pointers and an allocation size that would overflow return
 .Dv cudaErrorInvalidValue .
 Release the allocation with
@@ -604,7 +612,9 @@ binaries may define the same name and each has its own storage, and the
 variables go when the fat binary is unregistered.
 .Fn cudaGetSymbolAddress
 loads the module on the current device, if it is not loaded, and returns
-the device address of the variable;
+the device address of the variable.
+.Fn cudaGetSymbolSize
+returns the size of the registered device variable using the same lookup.
 .Fn cudaMemcpyToSymbol
 and
 .Fn cudaMemcpyFromSymbol

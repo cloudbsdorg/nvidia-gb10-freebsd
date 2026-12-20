@@ -119,7 +119,11 @@ check_refusals(symbol_value &known, symbol_value &unknown)
 {
 	symbol_value result = second_input;
 	void *address = &result;
+	size_t bytes = SIZE_MAX;
 
+	FAILS(cudaGetSymbolSize(nullptr, known), cudaErrorInvalidValue);
+	FAILS(cudaGetSymbolSize(&bytes, unknown), cudaErrorInvalidSymbol);
+	CHECK_EQ(bytes, SIZE_MAX);
 	FAILS(cudaGetSymbolAddress(&address, unknown), cudaErrorInvalidSymbol);
 	CHECK(address == &result);
 	FAILS(cudaMemcpyToSymbol(unknown, &first_input, sizeof(first_input)),
@@ -163,6 +167,9 @@ check_startup_failure(cudaError_t expected, const char *name)
 	register_symbol(module, shadow, "counter", false);
 	FAILS(cudaGetSymbolAddress(&address, shadow), expected);
 	CHECK(address == &result);
+	size_t bytes = SIZE_MAX;
+	FAILS(cudaGetSymbolSize(&bytes, shadow), expected);
+	CHECK_EQ(bytes, SIZE_MAX);
 	FAILS(cudaMemcpyToSymbol(shadow, &first_input, sizeof(first_input)),
 	    expected);
 	FAILS(cudaMemcpyFromSymbol(&result, shadow, sizeof(result)), expected);
@@ -202,8 +209,14 @@ main(int argc, char **argv)
 		register_symbol(module_a, first, "counter", false);
 		register_symbol(module_b, second, "counter", false);
 		register_symbol(module_a, table, "table", true);
+		register_symbol(module_b, unknown, "missing_global", false);
 		__cudaRegisterFatBinaryEnd(module_a);
 		__cudaRegisterFatBinaryEnd(module_b);
+		size_t bytes = SIZE_MAX;
+		CHECK_EQ(cudaGetSymbolSize(&bytes, first), cudaSuccess);
+		CHECK_EQ(bytes, sizeof(symbol_value));
+		CHECK_EQ(cudaGetSymbolSize(&bytes, table), cudaSuccess);
+		CHECK_EQ(bytes, sizeof(symbol_value));
 		check_transfers(first, second, table);
 		check_refusals(first, unknown);
 
@@ -219,6 +232,11 @@ main(int argc, char **argv)
 		module_a = nullptr;
 		FAILS(cudaGetSymbolAddress(&address, first), cudaErrorInvalidSymbol);
 		CHECK(address == &result);
+		bytes = SIZE_MAX;
+		FAILS(cudaGetSymbolSize(&bytes, first), cudaErrorInvalidSymbol);
+		CHECK_EQ(bytes, SIZE_MAX);
+		CHECK_EQ(cudaGetSymbolSize(&bytes, second), cudaSuccess);
+		CHECK_EQ(bytes, sizeof(symbol_value));
 		FAILS(cudaMemcpyFromSymbol(&result, table, sizeof(result)),
 		    cudaErrorInvalidSymbol);
 		CHECK_EQ(cudaMemcpyToSymbol(second, &second_input,

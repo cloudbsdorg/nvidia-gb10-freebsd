@@ -102,17 +102,43 @@ extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 
 /* ---- memory ---- */
 
+static __inline__ struct cudaExtent
+make_cudaExtent(size_t width, size_t height, size_t depth)
+{
+	struct cudaExtent extent;
+
+	extent.width = width;
+	extent.height = height;
+	extent.depth = depth;
+	return (extent);
+}
+
+static __inline__ struct cudaPitchedPtr
+make_cudaPitchedPtr(void *ptr, size_t pitch, size_t xsize, size_t ysize)
+{
+	struct cudaPitchedPtr pitched;
+
+	pitched.ptr = ptr;
+	pitched.pitch = pitch;
+	pitched.xsize = xsize;
+	pitched.ysize = ysize;
+	return (pitched);
+}
+
 extern cudaError_t cudaMalloc(void **ptr, size_t size);
 extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
     size_t height);
+extern cudaError_t cudaMalloc3D(struct cudaPitchedPtr *pitchedDevPtr,
+    struct cudaExtent extent);
 extern cudaError_t cudaFree(void *ptr);
 /* Copy to and from a __device__ or __constant__ variable by its host shadow,
- * and the device address of it. */
+ * and query its device address or size. */
 extern cudaError_t cudaMemcpyToSymbol(const void *symbol, const void *src,
     size_t count, size_t offset, cudaMemcpyKind kind);
 extern cudaError_t cudaMemcpyFromSymbol(void *dst, const void *symbol,
     size_t count, size_t offset, cudaMemcpyKind kind);
 extern cudaError_t cudaGetSymbolAddress(void **devPtr, const void *symbol);
+extern cudaError_t cudaGetSymbolSize(size_t *size, const void *symbol);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
 extern cudaError_t cudaFreeHost(void *ptr);
 extern cudaError_t cudaMemcpy(void *dst, const void *src,
