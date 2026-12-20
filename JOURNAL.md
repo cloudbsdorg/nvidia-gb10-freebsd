@@ -2240,3 +2240,10 @@ Use bitwise selection for signed conditions and compare sign bits
 separately when subtraction could overflow. The host oracle checks
 aliased operands, signed extremes and binary32 truth values. Both
 targets compile all 80 cases. Device comparisons remain pending.
+
+## 2026-12-20 #2433 Floating-point classification
+
+Classify binary32 and binary64 magnitudes as unsigned intervals so
+subnormals retain their exact encoding. Check both signs, zeros,
+range boundaries, infinities and NaN payloads. Both compiler targets
+accept all six predicates. Device results remain unverified.

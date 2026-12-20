@@ -462,6 +462,9 @@ ptx_expand(FILE *out, const char *p, const char *end)
 	if (end - p >= (ptrdiff_t)(sizeof("stm") - 1) &&
 	    !memcmp(p, "stm", sizeof("stm") - 1))
 		return (matrix_store(out, p, end));
+	if ((size_t)(end - p) >= sizeof("testp.") - 1 &&
+	    !memcmp(p, "testp.", sizeof("testp.") - 1))
+		return (ptx_classify(out, p + sizeof("testp.") - 1, end));
 	if ((size_t)(end - p) >= sizeof("set.") - 1 &&
 	    (!memcmp(p, "set.", sizeof("set.") - 1) || !memcmp(p, "slct", sizeof("slct") - 1)))
 		return (ptx_selection(out, p, end));

@@ -59,6 +59,8 @@ The set comparisons eq, ne, lt, le, gt and ge support s32 and u32
 sources and s32, u32 and f32 results.
 The slct register forms select b32, s32, u32 or f32 values using
 an s32 condition.
+All six testp classifications accept f32 and f64 registers.
+The sign does not affect classification.
 The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
 %lanemask_ge and %lanemask_gt use the linear thread rank within the block.
 The masks compare all warp positions, including inactive lanes.

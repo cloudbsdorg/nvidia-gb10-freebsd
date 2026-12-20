@@ -31,6 +31,7 @@ bool ptx_mma(FILE *, enum mma_input, const struct vector_access *,
     const struct vector_access *);
 
 const char *ptx_register(const char *, const char *, char *, char);
+const char *ptx_classify(FILE *, const char *, const char *);
 const char *ptx_selection(FILE *, const char *, const char *);
 const char *ptx_expand(FILE *, const char *, const char *);
 bool ptx_lane(FILE *, const char *, const char *);

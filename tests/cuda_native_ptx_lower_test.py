@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1] / 'lib/cuda-native/ptxas'
+BYTE_BITS = 8
 WORD = 32
 DOUBLE = 64
 HALF = 16
@@ -73,6 +74,23 @@ def shuffle(args, warp, regs, stmt):
     return warp_values[regs[index]]
 
 
+def integer_result(op, args, regs):
+    name, kind, *_ = op.split('.')
+    bits = WORD if kind == 'lo' else int(kind[1:])
+    values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
+    a = values[0] & mask(bits)
+    if kind.startswith('s') and a >> (bits - 1):
+        a -= 1 << bits
+    b = values[-1]
+    result = {
+        'cvt': lambda: a, 'mov': lambda: a, 'and': lambda: a & b, 'or': lambda: a | b,
+        'xor': lambda: a ^ b, 'not': lambda: ~a, 'add': lambda: a + b,
+        'mul': lambda: a * b,
+        'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
+    }[name]()
+    return result & mask(bits)
+
+
 def evaluate_registers(body, warp=None, stores=None, **inputs):
     regs = {'%' + key: val for key, val in inputs.items()}
     for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
@@ -108,26 +126,19 @@ def evaluate_registers(body, warp=None, stores=None, **inputs):
                 rounded = ctypes.c_float(result).value
                 regs[dest], = struct.unpack('<I', struct.pack('<f', rounded))
             continue
+        if op.startswith(('setp.eq.', 'setp.ne.', 'setp.lt.', 'setp.gt.')):
+            import operator
+            _, comparison, kind = op.split('.')
+            left, right = [regs[x] if x.startswith('%') else int(x, 0) for x in args]
+            regs[dest] = getattr(operator, comparison)(left, right)
+            continue
         if op == 'st.shared.b32':
             stores.append((regs[dest[1:-1]], regs[args[0]]))
             continue
         if op == 'shfl.sync.idx.b32':
             regs[dest] = shuffle(args, warp, regs, stmt)
             continue
-        name, kind, *_ = op.split('.')
-        bits = WORD if kind == 'lo' else int(kind[1:])
-        values = [regs[a] if a.startswith('%') else int(a, 0) for a in args]
-        a = values[0] & mask(bits)
-        if kind.startswith('s') and a >> (bits - 1):
-            a -= 1 << bits
-        b = values[-1]
-        result = {
-            'cvt': lambda: a, 'mov': lambda: a, 'and': lambda: a & b, 'or': lambda: a | b,
-            'xor': lambda: a ^ b, 'not': lambda: ~a, 'add': lambda: a + b,
-            'mul': lambda: a * b,
-            'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
-        }[name]()
-        regs[dest] = result & mask(bits)
+        regs[dest] = integer_result(op, args, regs)
     return regs
 
 
@@ -1050,6 +1061,40 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ('exit /;', 'exit /**/ %r;', 'exit /*;', 'exit //;',
                      'exit /*a*/x;', '} .func helper() { exit /**/;'):
             self.assertEqual(lower(body), body)
+
+    def test_classify(self):
+        import math
+        import struct
+        for width, fmt, fraction in ((WORD, 'f', 23), (DOUBLE, 'd', 52)):
+            normal = 1 << fraction
+            infinity = mask(width - fraction - 1) << fraction
+            for magnitude in (0, 1, normal - 1, normal, infinity - 1,
+                              infinity, infinity + 1, infinity | mask(fraction)):
+                for sign in (0, 1 << (width - 1)):
+                    bits = magnitude | sign
+                    value, = struct.unpack('<' + fmt, bits.to_bytes(width // BYTE_BITS, 'little'))
+                    checks = {'finite': math.isfinite(value), 'infinite': math.isinf(value),
+                              'number': not math.isnan(value), 'notanumber': math.isnan(value),
+                              'normal': normal <= magnitude < infinity,
+                              'subnormal': 0 < magnitude < normal}
+                    for op, want in checks.items():
+                        body = f'testp.{op}.f{width} %p,%a;'
+                        with self.subTest(body=body, bits=bits):
+                            self.assertEqual(evaluate_registers(body, a=bits)['%p'], want)
+        for body in ('testp.nan.f32 %p,%a;', 'testp.normal.f16 %p,%a;',
+                     'testp.finite.f32 %p;', 'testp.number.f64 %p,%__cn_t;',
+                     'testp.infinite.f32 %p,%a,%b;', '@%q testp.finite.f32 %p,%a;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_classify(self):
+        for sm in ('120', '121'):
+            for width in (WORD, DOUBLE):
+                source = '%a' if width == WORD else '%rd'
+                for op in ('finite', 'infinite', 'number', 'notanumber', 'normal', 'subnormal'):
+                    with self.subTest(width=width, op=op, sm=sm):
+                        self.compile_body(f'.reg .pred %p; testp.{op}.f{width} %p,{source};'
+                                          '@%p mov.b32 %d,%a;', sm=sm)
 
     def test_slct(self):
         for kind in ('b32', 'u32', 's32', 'f32'):
