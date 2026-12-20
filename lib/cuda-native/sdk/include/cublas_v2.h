@@ -172,6 +172,8 @@ cublasStatus_t cublasGetPointerMode_v2(cublasHandle_t handle,
 cublasStatus_t cublasSetPointerMode_v2(cublasHandle_t handle,
     cublasPointerMode_t mode);
 cublasStatus_t cublasGetMathMode(cublasHandle_t handle, cublasMath_t *mode);
+cublasStatus_t cublasSetSmCountTarget(cublasHandle_t handle, int target);
+cublasStatus_t cublasGetSmCountTarget(cublasHandle_t handle, int *target);
 cublasStatus_t cublasSetMathMode(cublasHandle_t handle, cublasMath_t mode);
 cublasStatus_t cublasSetWorkspace_v2(cublasHandle_t handle, void *workspace,
     size_t size);

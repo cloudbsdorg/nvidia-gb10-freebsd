@@ -2161,3 +2161,8 @@ scratch in tmp/.
 
 - Add unconjugated and conjugated dot products for complex FP32 and FP64. Reuse native reduction validation, signed increments, and host and device result-pointer modes.
 - Guarded missing-declaration reds, host arithmetic and precision checks, and fake launches for both result-pointer modes with intentional stale-stream refusals.
+
+## 2026-12-20 #2433 Set the native cuBLAS GEMM SM target
+
+- Store the target on the handle, validate the device's SM count, and restore the default scheduling when the target is zero. Targeted GEMM launches cap the block count and iterate over all tiles and batch members.
+- Guarded missing-declaration reds, host handle and validation tests, and fake device tests for target cap and reset across scalar, strided and pointer-array GEMM.

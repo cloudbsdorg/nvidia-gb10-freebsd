@@ -17,13 +17,13 @@
 
 #ifdef CB_HAVE_DEVICE
 /* The kernels and their launch, in device/cublas_device.cu. */
-cublasStatus_t cb_device_gemm(const struct cb_job *job);
+cublasStatus_t cb_device_gemm(const struct cb_job *job, int sm_count_target);
 cublasStatus_t cb_device_gemv(const struct cb_gemv_job *job);
 
 static cublasStatus_t
 device_gemm(const struct cb_job *job)
 {
-	return (cb_device_gemm(job));
+	return (cb_device_gemm(job, job->g->h->sm_count_target));
 }
 #else
 /* A library built without the SDK has no kernels: a request answers

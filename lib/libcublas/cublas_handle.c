@@ -44,6 +44,7 @@ cublasCreate_v2(cublasHandle_t *handle)
 		return (CUBLAS_STATUS_ALLOC_FAILED);
 	h->magic = CB_HANDLE_MAGIC;
 	h->math = CUBLAS_DEFAULT_MATH;
+	h->sm_count_target = CB_SM_TARGET_DEFAULT;
 	h->pointer_mode = CUBLAS_POINTER_MODE_HOST;
 	h->backend = backend;
 	*handle = h;
@@ -133,6 +134,54 @@ cublasSetPointerMode_v2(cublasHandle_t handle, cublasPointerMode_t mode)
 	if (mode != CUBLAS_POINTER_MODE_HOST && mode != CUBLAS_POINTER_MODE_DEVICE)
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	handle->pointer_mode = mode;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+static cublasStatus_t
+check_sm_target(cublasHandle_t handle, int target)
+{
+	if (target < CB_SM_TARGET_DEFAULT)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (target == CB_SM_TARGET_DEFAULT)
+		return (CUBLAS_STATUS_SUCCESS);
+#ifdef CB_HAVE_DEVICE
+	int device, limit;
+
+	if (handle->backend == &cb_backend_device) {
+		if (cudaGetDevice(&device) != cudaSuccess ||
+		    cudaDeviceGetAttribute(&limit, cudaDevAttrMultiProcessorCount,
+		    device) != cudaSuccess)
+			return (CUBLAS_STATUS_NOT_INITIALIZED);
+		return (target <= limit ? CUBLAS_STATUS_SUCCESS :
+		    CUBLAS_STATUS_INVALID_VALUE);
+	}
+#else
+	(void)handle;
+#endif
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}
+
+cublasStatus_t
+cublasSetSmCountTarget(cublasHandle_t handle, int target)
+{
+	cublasStatus_t status;
+
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	status = check_sm_target(handle, target);
+	if (status == CUBLAS_STATUS_SUCCESS)
+		handle->sm_count_target = target;
+	return (status);
+}
+
+cublasStatus_t
+cublasGetSmCountTarget(cublasHandle_t handle, int *target)
+{
+	if (!cb_handle_valid(handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (target == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*target = handle->sm_count_target;
 	return (CUBLAS_STATUS_SUCCESS);
 }
 

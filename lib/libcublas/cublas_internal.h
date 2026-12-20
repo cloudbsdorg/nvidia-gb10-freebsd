@@ -18,6 +18,9 @@
  * NOT_INITIALIZED as long as the memory has not been reused. */
 #define CB_HANDLE_MAGIC 0x43425348u
 
+/* An SM target of zero selects the original unrestricted launch. */
+#define CB_SM_TARGET_DEFAULT 0
+
 /* The environment variable that names the backend, and its values. */
 #define CB_BACKEND_ENV "CUBLAS_NATIVE_BACKEND"
 #define CB_BACKEND_DEVICE "device"
@@ -29,6 +32,7 @@ struct cublasContext {
 	uint32_t magic;
 	cudaStream_t stream;
 	cublasMath_t math;
+	int sm_count_target;
 	cublasPointerMode_t pointer_mode;
 	void *workspace;
 	size_t workspace_size;
