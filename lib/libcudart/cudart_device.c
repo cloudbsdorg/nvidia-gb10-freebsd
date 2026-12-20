@@ -172,43 +172,51 @@ cudart_device_count(int *count)
 	return (cudaSuccess);
 }
 
-/* Make the device the current device of the calling thread.  The primary
- * context of the device is retained once, by the runtime, and released by
- * cudaDeviceReset. */
+/* Bind a valid ordinal. Only the caller decides whether a failed attempt
+ * ends selection or automatic selection may try another device. */
+CUresult
+cudart_device_bind(int device, const char **reason)
+{
+	CUresult result;
+	CUcontext context;
+
+	pthread_mutex_lock(&devices_lock);
+	if (!devices[device].retained) {
+		*reason = "the driver refused the primary context of the device";
+		result = cuDevicePrimaryCtxRetain(&context, device);
+		if (result != CUDA_SUCCESS) {
+			pthread_mutex_unlock(&devices_lock);
+			return (result);
+		}
+		devices[device].context = context;
+		devices[device].retained = 1;
+	}
+	*reason = "the driver refused the current context of the device";
+	result = cuCtxSetCurrent(devices[device].context);
+	pthread_mutex_unlock(&devices_lock);
+
+	if (result == CUDA_SUCCESS)
+		thread_device = device;
+	return (result);
+}
+
 static cudaError_t
 device_select(int device)
 {
+	const char *reason;
 	CUresult result;
-	CUcontext context = NULL;
 	int count = 0;
 	cudaError_t status;
 
 	status = cudart_device_count(&count);
 	if (status != cudaSuccess)
 		return (status);
-	if (device < 0 || device >= count)
+	if (device < 0 || device >= count || device >= CUDART_MAX_DEVICES)
 		return (cudart_fail(cudaErrorInvalidDevice,
-		    "the device ordinal is outside the devices the driver exposes"));
-
-	pthread_mutex_lock(&devices_lock);
-	if (!devices[device].retained) {
-		result = cuDevicePrimaryCtxRetain(&context, device);
-		if (result != CUDA_SUCCESS) {
-			pthread_mutex_unlock(&devices_lock);
-			return (cudart_fail(cudart_driver_error(result),
-			    "the driver refused the primary context of the device"));
-		}
-		devices[device].context = context;
-		devices[device].retained = 1;
-	}
-	context = devices[device].context;
-	pthread_mutex_unlock(&devices_lock);
-
-	result = cuCtxSetCurrent(context);
+		    "the device ordinal is outside the devices the runtime can use"));
+	result = cudart_device_bind(device, &reason);
 	if (result != CUDA_SUCCESS)
-		return (cudart_fail(cudart_driver_error(result),
-		    "the driver refused the current context of the device"));
-	thread_device = device;
+		return (cudart_fail(cudart_driver_error(result), reason));
 	return (cudaSuccess);
 }
 
@@ -226,22 +234,21 @@ cudart_context_ensure(int *device)
 		pthread_mutex_unlock(&devices_lock);
 	}
 	if (mine < 0 || !retained) {
-		/* The first device is the default device of a thread that
-		 * has not named one; a device that was reset since is
-		 * selected again. */
+		/* A thread without a binding follows the configured order.
+		 * A thread with a reset binding selects the same ordinal. */
 		result = cudart_device_count(&count);
 		if (result != cudaSuccess)
 			return (result);
 		if (count == 0)
 			return (cudart_fail(cudaErrorNoDevice,
 			    "the driver exposes no device to this process"));
-		mine = mine < 0 ? 0 : mine;
-		result = device_select(mine);
+		result = mine < 0 ? cudart_device_select_default(count) :
+		    device_select(mine);
 		if (result != cudaSuccess)
 			return (result);
 	}
 	if (device != NULL)
-		*device = mine;
+		*device = thread_device;
 	return (cudaSuccess);
 }
 
@@ -258,7 +265,7 @@ cudaGetDeviceCount(int *count)
 int
 cudart_selected_device_ordinal(void)
 {
-	return (thread_device < 0 ? 0 : thread_device);
+	return (thread_device < 0 ? cudart_default_device_ordinal() : thread_device);
 }
 
 cudaError_t
@@ -277,9 +284,7 @@ cudaGetDevice(int *device)
 		return (cudart_fail(cudaErrorNoDevice,
 		    "the driver exposes no device to this process"));
 	if (thread_device < 0) {
-		/* The first device is the default device of a thread that
-		 * has not named one. */
-		result = device_select(0);
+		result = cudart_device_select_default(count);
 		if (result != cudaSuccess)
 			return (result);
 	}

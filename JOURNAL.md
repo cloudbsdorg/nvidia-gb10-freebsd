@@ -2350,3 +2350,12 @@ Graph event nodes, allocation nodes and dependency updates
 - `runtime_api-0189` `cudaGraphRemoveDependencies`
 - `runtime_api-0200` `cudaGraphKernelNodeSetAttribute`
 - `runtime_api-0205` `cudaGraphDebugDotPrint`
+
+## 2026-12-20 — Runtime automatic device selection order (#2433)
+
+Validate and copy an ordinal list for threads that have yet to select a
+device. Try native primary contexts in priority order and publish only
+the final failure if every attempt fails. Clear the list to resume
+visible-device order. The fake tests cover copied preferences, context
+failures and independent thread bindings. Native GB10 and GB206 runs
+remain pending.

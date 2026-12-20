@@ -10,6 +10,7 @@ CUDART_1.0 {
 		cudaGetDeviceCount;
 		cudaGetDevice;
 		cudaSetDevice;
+		cudaSetValidDevices;
 		cudaGetDeviceProperties;
 		cudaChooseDevice;
 		cudaDeviceReset;

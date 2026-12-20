@@ -17,6 +17,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaSetDevice "int device"
 .Ft cudaError_t
+.Fn cudaSetValidDevices "int *device_arr" "int len"
+.Ft cudaError_t
 .Fn cudaGetDeviceProperties "struct cudaDeviceProp *prop" "int device"
 .Ft cudaError_t
 .Fn cudaChooseDevice "int *device" "const struct cudaDeviceProp *prop"
@@ -244,15 +246,20 @@ driver's failure and the reason of it.
 .Fn cudaGetDeviceCount
 reports the devices the driver exposes to this process.
 .Fn cudaGetDevice
-reports the device of the calling thread; the first device is the default
-of a thread that has not named one, and the primary context of that device
-is retained like the context of any other device.
+reports the device of the calling thread.
+A thread without a binding retains the primary context of the first
+device it can bind in the configured order.
 .Fn cudaSetDevice
 makes a device the device of the calling thread: the runtime retains the
 primary context of that device, the one the driver holds for it, and makes
 it the current context of the thread.
 The retained context belongs to the device and not to a thread, so two
 threads that use the same device share one context.
+.Fn cudaSetValidDevices
+copies a preference order for automatic device selection.
+A thread without a binding tries the listed devices in order.
+An empty list restores the default order of all visible devices.
+Existing thread bindings and explicit selections retain their device.
 .Fn cudaDeviceReset
 releases the primary context the runtime retained for the device of the
 calling thread.

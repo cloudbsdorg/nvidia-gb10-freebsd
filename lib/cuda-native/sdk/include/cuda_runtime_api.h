@@ -70,6 +70,7 @@ extern cudaError_t cudaGetDevice(int *device);
 /* Make device the calling thread's device; its primary context is
  * retained and made current. */
 extern cudaError_t cudaSetDevice(int device);
+extern cudaError_t cudaSetValidDevices(int *device_arr, int len);
 /* The properties of a device, as the driver reports them. */
 extern cudaError_t cudaGetDeviceProperties(struct cudaDeviceProp *prop,
     int device);

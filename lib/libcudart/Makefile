@@ -25,7 +25,7 @@ CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
 # architecture of a compiled member to choose the one of the device.
 CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 # The sources of the runtime itself.
-RUNTIME_SRCS=	cudart_device.c cudart_choose.c cudart_error.c cudart_launch.c \
+RUNTIME_SRCS=	cudart_device.c cudart_device_order.c cudart_choose.c cudart_error.c cudart_launch.c \
 		cudart_driver_seam.c cudart_driver_entry.c cudart_trace.c \
 		cudart_memory.c cudart_register.c cudart_container.c \
 		cudart_launch_config.c cudart_kernel.c cudart_stream.c \

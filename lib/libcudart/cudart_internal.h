@@ -63,6 +63,9 @@ cudaError_t cudart_driver_fail(CUresult result, const char *what);
  * when the thread has none.  The device the thread works on comes back. */
 cudaError_t cudart_context_ensure(int *device);
 int cudart_selected_device_ordinal(void);
+int cudart_default_device_ordinal(void);
+CUresult cudart_device_bind(int device, const char **reason);
+cudaError_t cudart_device_select_default(int count);
 /* Unload the modules the runtime loaded on a device, and forget the kernels
  * it resolved there; the primary context of the device is about to go. */
 void cudart_modules_drop_device(int device);
