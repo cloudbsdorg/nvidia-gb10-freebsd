@@ -2155,3 +2155,13 @@ UE8M0 separately because code zero represents the BF16 subnormal 2^-127.
 Exercise each FP4 midpoint and its neighbors, all scale codes and both
 rounding directions. Compile with a b8 FP4 destination on sm_120 and sm_121.
 Device comparison remains pending on GB206 and GB10.
+
+## 2026-12-20 #2433 Signed byte warp matrix products
+
+The native helper rejected the integer matrix instruction and dp4a.
+Use the public PTX ISA fragment maps in sections 9.7.16.5.3 and
+9.7.16.5.9 to gather packed words across a warp. Sign extend each
+byte and accumulate modulo 2^32. Delay destination writes until the
+last shuffle so sources can overlap outputs. Both shapes passed the
+all-lane reference product and compiled on sm_120 and sm_121.
+Device results and the cost of this scalar expansion remain unmeasured.

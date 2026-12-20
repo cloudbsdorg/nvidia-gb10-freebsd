@@ -88,7 +88,11 @@ The stmatrix.sync.aligned.m8n8 shared b16 forms store one, two or four
 matrices with optional transpose and a simple 32-bit shared address
 register.
 Each group of eight address lanes supplies the row bases for one matrix.
-All lanes must participate in both matrix operations.
+The mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 and
+mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 register forms
+use warp shuffles and integer arithmetic for signed byte products.
+Accumulation wraps at 32 bits.
+All lanes must participate in these matrix operations.
 Funnel shifts accept register operands in both wrap and clamp modes.
 Global vector loads and stores accept v2 and v4 with b32, b64 or f32
 elements and a simple address register.

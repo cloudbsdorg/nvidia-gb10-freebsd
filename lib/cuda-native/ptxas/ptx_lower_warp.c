@@ -91,3 +91,83 @@ ptx_store_fragment(FILE *out, unsigned matrix, bool transposed,
 	    ROW_SHIFT, matrix * ROWS, address, PTX_WARP_SIZE - 1,
 	    UINT32_MAX, ROW_LANES - 1, sizeof(uint32_t), src);
 }
+
+/* PTX ISA 9.7.16.5.3 and 9.7.16.5.9. Each group supplies one row
+ * of A and one column of B in four consecutive packed words. */
+enum {
+	GROUP_LANES = 4, COLUMNS_PER_LANE = 2,
+	WORD_BITS = 32, ELEMENT_BITS = 8, SIGN_SHIFT = WORD_BITS - ELEMENT_BITS
+};
+
+static bool
+reserved(const struct vector_access *v)
+{
+	static const char prefix[] = "%__cn_";
+
+	for (unsigned i = 0; i < v->count; i++)
+		if (!strncmp(v->reg[i], prefix, sizeof(prefix) - 1))
+			return (true);
+	return (false);
+}
+
+static void
+dot_word(FILE *out, unsigned acc)
+{
+	for (unsigned shift = 0; shift < WORD_BITS; shift += ELEMENT_BITS)
+		fprintf(out, "shl.b32 %%__cn_x,%%__cn_a,%u;"
+		    "shl.b32 %%__cn_y,%%__cn_b,%u;"
+		    "shr.s32 %%__cn_x,%%__cn_x,%u;"
+		    "shr.s32 %%__cn_y,%%__cn_y,%u;"
+		    "mul.lo.u32 %%__cn_x,%%__cn_x,%%__cn_y;"
+		    "add.u32 %%__cn_c%u,%%__cn_c%u,%%__cn_x;",
+		    shift, shift, SIGN_SHIFT, SIGN_SHIFT, acc, acc);
+}
+
+static void
+gather_word(FILE *out, const char *src, const char *base, unsigned offset,
+    const char *dst)
+{
+	fprintf(out, "add.u32 %%__cn_i,%s,%u;"
+	    "shfl.sync.idx.b32 %s,%s,%%__cn_i,%u,0x%x;",
+	    base, offset, dst, src, PTX_WARP_SIZE - 1, UINT32_MAX);
+}
+
+bool
+ptx_signed_mma(FILE *out, const struct vector_access *d,
+    const struct vector_access *a, const struct vector_access *b,
+    const struct vector_access *c)
+{
+	unsigned i, k, col, row;
+
+	if (reserved(d) || reserved(a) || reserved(b) || reserved(c))
+		return (false);
+	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y; .reg .b32 %__cn_a;"
+	    ".reg .b32 %__cn_b; .reg .b32 %__cn_i; .reg .b32 %__cn_row;"
+	    ".reg .b32 %__cn_col;", out);
+	for (i = 0; i < d->count; i++)
+		fprintf(out, ".reg .b32 %%__cn_c%u;", i);
+	(void)ptx_lane(out, "%__cn_i", "%laneid");
+	fprintf(out, "and.b32 %%__cn_row,%%__cn_i,%u;"
+	    "and.b32 %%__cn_col,%%__cn_i,%u;"
+	    "mul.lo.u32 %%__cn_col,%%__cn_col,%u;",
+	    PTX_WARP_SIZE - GROUP_LANES, GROUP_LANES - 1,
+	    GROUP_LANES * COLUMNS_PER_LANE);
+	for (i = 0; i < d->count; i++)
+		fprintf(out, "mov.b32 %%__cn_c%u,%s;", i, c->reg[i]);
+	for (k = 0; k < GROUP_LANES; k++) {
+		for (col = 0; col < COLUMNS_PER_LANE; col++) {
+			gather_word(out, b->reg[0], "%__cn_col",
+			    col * GROUP_LANES + k, "%__cn_b");
+			for (row = 0; row < a->count; row++) {
+				gather_word(out, a->reg[row], "%__cn_row",
+				    k, "%__cn_a");
+				dot_word(out, row * COLUMNS_PER_LANE + col);
+			}
+		}
+	}
+	/* Delay writes until every lane has read all source fragments. */
+	for (i = 0; i < d->count; i++)
+		fprintf(out, "mov.b32 %s,%%__cn_c%u;", d->reg[i], i);
+	fputs("}", out);
+	return (true);
+}

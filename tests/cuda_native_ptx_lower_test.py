@@ -47,7 +47,11 @@ def mask(bits):
     return (1 << bits) - 1
 
 
-def evaluate(body, warp=None, stores=None, **inputs):
+def evaluate(body, **inputs):
+    return evaluate_registers(body, **inputs)['%d']
+
+
+def evaluate_registers(body, warp=None, stores=None, **inputs):
     regs = {'%' + key: val for key, val in inputs.items()}
     for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
         fields = stmt.replace(',', ' ').split()
@@ -104,7 +108,7 @@ def evaluate(body, warp=None, stores=None, **inputs):
             'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
         }[name]()
         regs[dest] = result & mask(bits)
-    return regs['%d']
+    return regs
 
 
 class Integer(unittest.TestCase):
@@ -172,6 +176,59 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ['mov.u64 %d,%laneid;', 'mov.u32 %d,%laneid2;',
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
+
+    def test_signed_mma(self):
+        lanes, group, depth, columns, pair = 32, 4, 16, 8, 2
+        rng = random.Random(0)
+        byte_bits = WORD // group
+        sign_bit = 1 << (byte_bits - 1)
+
+        def matrix(rows):
+            return [[rng.randrange(-sign_bit, sign_bit) for _ in range(depth)] for _ in range(rows)]
+        def pack(rows):
+            return [int.from_bytes(bytes(x & mask(byte_bits) for x in row[k:k+group]), 'little')
+                    for row in rows for k in range(0, depth, group)]
+        for height in (8, 16):
+            a, bt = matrix(height), matrix(columns)
+            warp = {'%a': pack(a[:columns]), '%b': pack(bt), '%e': pack(a[columns:])}
+            names = ['%d', '%b', '%a', '%e'][:height // group]
+            dest = '{' + ','.join(names) + '}'
+            left = '{%a}' if height == columns else '{%a,%e}'
+            op = f'mma.sync.aligned.m{height}n8k16.row.col.s32.s8.s8.s32'
+            body = f'{op} {dest},{left},{{%b}},{dest};'
+            with self.subTest(height=height):
+                self.assertNotEqual(lower(body), body)
+                for lane in range(lanes):
+                    inputs = {key[1:]: words[lane] for key, words in warp.items() if words}
+                    inputs['d'] = mask(WORD) if lane % pair else 1 << (WORD - 1)
+                    regs = evaluate_registers(body, warp=warp, **inputs,
+                                    **{'tid.x': lane, 'tid.y': 0, 'tid.z': 0,
+                                       'ntid.x': lanes, 'ntid.y': 1})
+                    for i, name in enumerate(names):
+                        row = lane // group + columns * (i // pair)
+                        col = pair * (lane % group) + i % pair
+                        dot = sum(x*y for x, y in zip(a[row], bt[col]))
+                        self.assertEqual(regs[name], (inputs[name[1:]] + dot) & mask(WORD))
+            for bad in (body.replace('{%b}', '{%__cn_b}'),
+                        body.rsplit(',', 1)[0] + ',%__cn_c0};',
+                        body.replace('.s32 ', '.s32'), body[:-1] + ',%d;'):
+                self.assertEqual(lower(bad), bad)
+            for old, new in [('row.col', 'col.row'), ('s8.s8', 's8.u8'),
+                             ('%d', '%b'), ('%d', '%__cn_tmp'), ('%a', '%__cn_x'),
+                             ('{%b}', '{%b,%a}'), ('{%b}', '%b'), (';', ''),
+                             (op, '@%p ' + op), (left, '{%a,%e,%b}'), ('},', '} ')]:
+                bad = body.replace(old, new)
+                self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_signed_mma(self):
+        for sm in ('120', '121'):
+            for shape, left, dest in [('m8n8k16', '{%a}', '{%d,%b}'),
+                                      ('m16n8k16', '{%a,%d}', '{%d,%b,%a,%e}')]:
+                op = f'mma.sync.aligned.{shape}.row.col.s32.s8.s8.s32'
+                body = f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{left},{{%b}},{dest};'
+                self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a; add.u32 %d,%d,%e;',
+                                  target=sm, sm=sm, version='8.6')
 
     def test_stmatrix(self):
         side, lanes, word_bytes = 8, WORD, WORD // 8

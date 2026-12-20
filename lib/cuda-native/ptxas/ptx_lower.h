@@ -9,6 +9,18 @@
 #include <stdbool.h>
 #include <stdio.h>
 
+#define REGISTER_SIZE 256
+enum { PAIR = 2, QUAD = 4 };
+struct vector_access {
+	bool load;
+	unsigned count, stride;
+	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
+	const char *kind;
+};
+bool ptx_signed_mma(FILE *, const struct vector_access *,
+    const struct vector_access *, const struct vector_access *,
+    const struct vector_access *);
+
 const char *ptx_expand(FILE *, const char *, const char *);
 bool ptx_lane(FILE *, const char *, const char *);
 void ptx_transpose(FILE *, const char *, const char *);
