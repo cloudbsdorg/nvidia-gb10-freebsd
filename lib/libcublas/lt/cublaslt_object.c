@@ -43,6 +43,27 @@ static const unsigned char pref_sizes[CBLT_PREF_SLOTS] = {
 	[CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES] = sizeof(uint64_t)
 };
 
+struct object_attribute_table {
+	uint32_t magic;
+	size_t offset;
+	int count;
+	const unsigned char *sizes;
+};
+
+static const struct object_attribute_table desc_attributes = {
+	.magic = CBLT_DESC_MAGIC,
+	.offset = offsetof(struct cublasLtMatmulDescOpaque, attr),
+	.count = CBLT_DESC_SLOTS,
+	.sizes = desc_sizes,
+};
+
+static const struct object_attribute_table pref_attributes = {
+	.magic = CBLT_PREF_MAGIC,
+	.offset = offsetof(struct cublasLtMatmulPreferenceOpaque, attr),
+	.count = CBLT_PREF_SLOTS,
+	.sizes = pref_sizes,
+};
+
 /* Each public layout attribute selects one member of the typed layout. */
 struct layout_attribute {
 	size_t offset;
@@ -65,23 +86,46 @@ static const struct layout_attribute layout_fields[CBLT_LAYOUT_SLOTS] = {
 	[CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET] = LAYOUT_ATTRIBUTE(plane)
 };
 
-/* Keep the bytes of an attribute: 0 when the attribute is unknown or the
- * value is missing or of another size. */
-static int
-attr_store(unsigned char (*slots)[CBLT_ATTR_BYTES], const unsigned char *sizes,
-    int count, int attr, const void *buf, size_t size)
+/* A zero-size request returns only the attribute's width. */
+static cublasStatus_t
+attr_load(const void *value, size_t width, void *buf, size_t size,
+    size_t *written)
 {
-	if (buf == NULL || attr < 0 || attr >= count || sizes[attr] == 0 ||
-	    size != sizes[attr])
-		return (0);
-	memcpy(slots[attr], buf, size);
-	return (1);
+	if (width == 0 || (size == 0 && written == NULL) ||
+	    (size != 0 && (buf == NULL || size != width)))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (size != 0)
+		memcpy(buf, value, width);
+	if (written != NULL)
+		*written = width;
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 static cublasStatus_t
-attr_status(int stored)
+object_attr_load(const void *object, const struct object_attribute_table *table,
+    int index, void *buf, size_t size, size_t *written)
 {
-	return (stored ? CUBLAS_STATUS_SUCCESS : CUBLAS_STATUS_INVALID_VALUE);
+	const unsigned char *bytes = object;
+
+	if (!cblt_object_live(object, table->magic) ||
+	    index < 0 || index >= table->count)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	return (attr_load(bytes + table->offset + index * CBLT_ATTR_BYTES,
+	    table->sizes[index], buf, size, written));
+}
+
+static cublasStatus_t
+object_attr_store(void *object, const struct object_attribute_table *table,
+    int index, const void *buf, size_t size)
+{
+	unsigned char *bytes = object;
+
+	if (!cblt_object_live(object, table->magic) || buf == NULL ||
+	    index < 0 || index >= table->count || table->sizes[index] == 0 ||
+	    size != table->sizes[index])
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	memcpy(bytes + table->offset + index * CBLT_ATTR_BYTES, buf, size);
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 /* A new zero-filled object of the size, its mark written first: every
@@ -159,31 +203,25 @@ cublasLtMatmulDescGetAttribute(cublasLtMatmulDesc_t matmulDesc,
     cublasLtMatmulDescAttributes_t attr, void *buf, size_t sizeInBytes,
     size_t *sizeWritten)
 {
-	int index = (int)attr;
-	size_t width;
+	return (object_attr_load(matmulDesc, &desc_attributes, (int)attr, buf,
+	    sizeInBytes, sizeWritten));
+}
 
-	if (!cblt_object_live(matmulDesc, CBLT_DESC_MAGIC) ||
-	    index < 0 || index >= CBLT_DESC_SLOTS)
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	width = desc_sizes[index];
-	if (width == 0 || (sizeInBytes == 0 && sizeWritten == NULL) ||
-	    (sizeInBytes != 0 && (buf == NULL || sizeInBytes != width)))
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (sizeInBytes != 0)
-		memcpy(buf, matmulDesc->attr[index], width);
-	if (sizeWritten != NULL)
-		*sizeWritten = width;
-	return (CUBLAS_STATUS_SUCCESS);
+cublasStatus_t
+cublasLtMatmulPreferenceGetAttribute(cublasLtMatmulPreference_t pref,
+    cublasLtMatmulPreferenceAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten)
+{
+	return (object_attr_load(pref, &pref_attributes, (int)attr, buf,
+	    sizeInBytes, sizeWritten));
 }
 
 cublasStatus_t
 cublasLtMatmulDescSetAttribute(cublasLtMatmulDesc_t matmulDesc,
     cublasLtMatmulDescAttributes_t attr, const void *buf, size_t sizeInBytes)
 {
-	if (!cblt_object_live(matmulDesc, CBLT_DESC_MAGIC))
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	return (attr_status(attr_store(matmulDesc->attr, desc_sizes,
-	    CBLT_DESC_SLOTS, (int)attr, buf, sizeInBytes)));
+	return (object_attr_store(matmulDesc, &desc_attributes, (int)attr, buf,
+	    sizeInBytes));
 }
 
 cublasStatus_t
@@ -208,6 +246,22 @@ cublasStatus_t
 cublasLtMatrixLayoutDestroy(cublasLtMatrixLayout_t matLayout)
 {
 	return (object_free(matLayout, CBLT_LAYOUT_MAGIC));
+}
+
+cublasStatus_t
+cublasLtMatrixLayoutGetAttribute(cublasLtMatrixLayout_t matLayout,
+    cublasLtMatrixLayoutAttribute_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten)
+{
+	const int index = (int)attr;
+	const struct layout_attribute *field;
+
+	if (!cblt_object_live(matLayout, CBLT_LAYOUT_MAGIC) ||
+	    index < 0 || index >= CBLT_LAYOUT_SLOTS)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	field = &layout_fields[index];
+	return (attr_load((const unsigned char *)&matLayout->info +
+	    field->offset, field->size, buf, sizeInBytes, sizeWritten));
 }
 
 cublasStatus_t
@@ -241,10 +295,8 @@ cublasLtMatmulPreferenceSetAttribute(cublasLtMatmulPreference_t pref,
     cublasLtMatmulPreferenceAttributes_t attr, const void *buf,
     size_t sizeInBytes)
 {
-	if (!cblt_object_live(pref, CBLT_PREF_MAGIC))
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	return (attr_status(attr_store(pref->attr, pref_sizes, CBLT_PREF_SLOTS,
-	    (int)attr, buf, sizeInBytes)));
+	return (object_attr_store(pref, &pref_attributes, (int)attr, buf,
+	    sizeInBytes));
 }
 
 cublasStatus_t

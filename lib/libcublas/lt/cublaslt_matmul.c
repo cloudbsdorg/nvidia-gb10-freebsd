@@ -18,12 +18,39 @@
 #define CBLT_ALGO_FP8 UINT64_C(0x43424c5446503801)
 #define CBLT_ALGO_FP4 UINT64_C(0x43424c5446503401)
 
-static const cublasLtMatmulAlgo_t narrow_algos[] = {
-	[CBLT_INPUT_FP8] = { .data = { CBLT_ALGO_FP8 } },
-	[CBLT_INPUT_FP4] = { .data = { CBLT_ALGO_FP4 } }
+enum narrow_algo_word { CBLT_ALGO_KERNEL, CBLT_ALGO_OUTPUT, CBLT_ALGO_BINDING };
+
+/*
+ * Earlier heuristic tokens carried only the kernel tag. New tokens bind the
+ * output type as well so Check can detect a change to the initialized tuple.
+ */
+static const cublasLtMatmulAlgo_t legacy_narrow_algos[CBLT_INPUT_COUNT] = {
+	[CBLT_INPUT_FP8] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP8 } },
+	[CBLT_INPUT_FP4] = { .data = { [CBLT_ALGO_KERNEL] = CBLT_ALGO_FP4 } }
 };
 
+enum { CBLT_ALGO_BOUND = 1 };
+
+/* No scratch space is needed. The host fallback has no GPU occupancy. */
+enum { CBLT_NARROW_WORKSPACE_BYTES = 0, CBLT_HOST_WAVES = 0 };
+
 enum matrix_operand { MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D, MATRIX_COUNT };
+
+static cublasLtMatmulAlgo_t
+narrow_algo_make(enum cblt_narrow_input input, int32_t output)
+{
+	cublasLtMatmulAlgo_t algo = legacy_narrow_algos[input];
+
+	algo.data[CBLT_ALGO_OUTPUT] = (uint64_t)output;
+	algo.data[CBLT_ALGO_BINDING] = CBLT_ALGO_BOUND;
+	return (algo);
+}
+
+static enum cblt_narrow_input
+narrow_input_type(int32_t type)
+{
+	return (type == CUDA_R_4F_E2M1 ? CBLT_INPUT_FP4 : CBLT_INPUT_FP8);
+}
 
 enum narrow_backend { NARROW_UNAVAILABLE, NARROW_HOST, NARROW_DEVICE };
 
@@ -39,6 +66,12 @@ matrix_extent_valid(const struct cblt_matrix_info *m)
 	return (m->rows != 0 && m->cols != 0 && m->ld > 0 &&
 	    (uint64_t)m->ld >= m->rows &&
 	    m->cols <= offset_limit / (uint64_t)m->ld);
+}
+
+static bool
+narrow_compute_supported(int32_t compute, int32_t scale)
+{
+	return (compute == CUBLAS_COMPUTE_32F && scale == CUDA_R_32F);
 }
 
 static bool
@@ -58,7 +91,7 @@ narrow_desc_supported(cublasLtMatmulDesc_t desc)
 	READ_ATTRIBUTE(epilogue, desc, CUBLASLT_MATMUL_DESC_EPILOGUE);
 	READ_ATTRIBUTE(d_scale, desc, CUBLASLT_MATMUL_DESC_D_SCALE_POINTER);
 	READ_ATTRIBUTE(amax, desc, CUBLASLT_MATMUL_DESC_AMAX_D_POINTER);
-	return (compute == CUBLAS_COMPUTE_32F && scale == CUDA_R_32F &&
+	return (narrow_compute_supported(compute, scale) &&
 	    pointer_mode == CUBLAS_POINTER_MODE_HOST && ta == CUBLAS_OP_T &&
 	    tb == CUBLAS_OP_N && tc == CUBLAS_OP_N &&
 	    fill == CUBLAS_FILL_MODE_FULL && epilogue == CUBLASLT_EPILOGUE_DEFAULT &&
@@ -77,12 +110,47 @@ narrow_types_supported(int32_t a, int32_t b, int32_t c, int32_t d)
 	return (false);
 }
 
+static bool
+narrow_operands_live(cublasLtMatmulDesc_t desc,
+    const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
+{
+	if (!cblt_object_live(desc, CBLT_DESC_MAGIC))
+		return (false);
+	for (size_t i = 0; i < MATRIX_COUNT; i++)
+		if (!cblt_object_live(layouts[i], CBLT_LAYOUT_MAGIC))
+			return (false);
+	return (true);
+}
+
+static bool
+narrow_algo_matches(const cublasLtMatmulAlgo_t *algo,
+    enum cblt_narrow_input input, int32_t output_type)
+{
+	const cublasLtMatmulAlgo_t bound = narrow_algo_make(input, output_type);
+
+	return (memcmp(algo, &bound, sizeof(bound)) == 0 ||
+	    memcmp(algo, &legacy_narrow_algos[input], sizeof(bound)) == 0);
+}
+
+static bool
+narrow_algo_matches_desc(const cublasLtMatmulAlgo_t *algo,
+    cublasLtMatmulDesc_t desc, const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
+{
+	const int32_t input = layouts[MATRIX_A]->info.type;
+	const int32_t output = layouts[MATRIX_D]->info.type;
+	int32_t compute, scale;
+
+	READ_ATTRIBUTE(compute, desc, CUBLASLT_MATMUL_DESC_COMPUTE_TYPE);
+	READ_ATTRIBUTE(scale, desc, CUBLASLT_MATMUL_DESC_SCALE_TYPE);
+	return (narrow_compute_supported(compute, scale) &&
+	    narrow_types_supported(input, layouts[MATRIX_B]->info.type,
+	    layouts[MATRIX_C]->info.type, output) &&
+	    narrow_algo_matches(algo, narrow_input_type(input), output));
+}
+
 static cublasStatus_t
 narrow_layouts_check(const cublasLtMatrixLayout_t layouts[MATRIX_COUNT])
 {
-	for (size_t i = 0; i < MATRIX_COUNT; i++)
-		if (!cblt_object_live(layouts[i], CBLT_LAYOUT_MAGIC))
-			return (CUBLAS_STATUS_INVALID_VALUE);
 	const struct cblt_matrix_info *a = &layouts[MATRIX_A]->info;
 	const struct cblt_matrix_info *b = &layouts[MATRIX_B]->info;
 	const struct cblt_matrix_info *c = &layouts[MATRIX_C]->info;
@@ -170,14 +238,16 @@ narrow_scales_check(const struct cblt_narrow_job *job,
 static cublasStatus_t
 narrow_plan(struct cblt_narrow_job *job, cublasLtMatmulDesc_t desc,
     cublasLtMatrixLayout_t a, cublasLtMatrixLayout_t b,
-    cublasLtMatrixLayout_t c, cublasLtMatrixLayout_t d)
+    cublasLtMatrixLayout_t c, cublasLtMatrixLayout_t d,
+    const cublasLtMatmulAlgo_t *algo)
 {
 	const cublasLtMatrixLayout_t layouts[MATRIX_COUNT] = {
 	    [MATRIX_A] = a, [MATRIX_B] = b, [MATRIX_C] = c, [MATRIX_D] = d
 	};
 	cublasStatus_t status;
 
-	if (!cblt_object_live(desc, CBLT_DESC_MAGIC))
+	if (!narrow_operands_live(desc, layouts) ||
+	    (algo != NULL && !narrow_algo_matches_desc(algo, desc, layouts)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	status = narrow_layouts_check(layouts);
 	if (status != CUBLAS_STATUS_SUCCESS)
@@ -193,7 +263,7 @@ narrow_plan(struct cblt_narrow_job *job, cublasLtMatmulDesc_t desc,
 	job->ldc = c->info.ld;
 	job->ldd = d->info.ld;
 	job->output = narrow_output_type(d->info.type);
-	job->input = a->info.type == CUDA_R_4F_E2M1 ? CBLT_INPUT_FP4 : CBLT_INPUT_FP8;
+	job->input = narrow_input_type(a->info.type);
 	READ_ATTRIBUTE(job->scale_a, desc, CUBLASLT_MATMUL_DESC_A_SCALE_POINTER);
 	READ_ATTRIBUTE(job->scale_b, desc, CUBLASLT_MATMUL_DESC_B_SCALE_POINTER);
 	READ_ATTRIBUTE(job->scale_c, desc, CUBLASLT_MATMUL_DESC_C_SCALE_POINTER);
@@ -216,6 +286,91 @@ narrow_select_backend(void)
 }
 
 cublasStatus_t
+cb_impl_cublasLtMatmulAlgoGetIds(
+    const struct cb_args_cublasLtMatmulAlgoGetIds *a)
+{
+	if (!cblt_handle_valid(a->lightHandle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (a->requestedAlgoCount <= 0 || a->algoIdsArray == NULL ||
+	    a->returnAlgoCount == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	*a->returnAlgoCount = 0;
+	if (narrow_compute_supported(a->computeType, a->scaleType) &&
+	    narrow_types_supported(a->Atype, a->Btype, a->Ctype,
+	    a->Dtype)) {
+		a->algoIdsArray[0] = narrow_input_type(a->Atype);
+		*a->returnAlgoCount = 1;
+	}
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cb_impl_cublasLtMatmulAlgoInit(
+    const struct cb_args_cublasLtMatmulAlgoInit *a)
+{
+	if (!cblt_handle_valid(a->lightHandle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (a->algo == NULL || a->algoId < 0 ||
+	    a->algoId >= CBLT_INPUT_COUNT)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (!narrow_compute_supported(a->computeType, a->scaleType) ||
+	    !narrow_types_supported(a->Atype, a->Btype, a->Ctype, a->Dtype) ||
+	    a->algoId != (int)narrow_input_type(a->Atype))
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	*a->algo = narrow_algo_make(narrow_input_type(a->Atype), a->Dtype);
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+static cublasStatus_t
+narrow_waves(const struct cblt_narrow_job *job, float *waves)
+{
+	switch (narrow_select_backend()) {
+	case NARROW_HOST:
+		*waves = CBLT_HOST_WAVES;
+		return (CUBLAS_STATUS_SUCCESS);
+	case NARROW_DEVICE:
+#ifdef CB_HAVE_DEVICE
+		return (cblt_narrow_device_waves(job, waves));
+#else
+		break;
+#endif
+	case NARROW_UNAVAILABLE:
+		break;
+	}
+	(void)job;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}
+
+cublasStatus_t
+cublasLtMatmulAlgoCheck(cublasLtHandle_t lightHandle,
+    cublasLtMatmulDesc_t operationDesc, cublasLtMatrixLayout_t Adesc,
+    cublasLtMatrixLayout_t Bdesc, cublasLtMatrixLayout_t Cdesc,
+    cublasLtMatrixLayout_t Ddesc, const cublasLtMatmulAlgo_t *algo,
+    cublasLtMatmulHeuristicResult_t *result)
+{
+	struct cblt_narrow_job job;
+	cublasStatus_t status;
+	float waves;
+
+	if (!cblt_handle_valid(lightHandle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (algo == NULL || result == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	status = narrow_plan(&job, operationDesc, Adesc, Bdesc, Cdesc, Ddesc,
+	    algo);
+	if (status != CUBLAS_STATUS_SUCCESS)
+		return (status);
+	status = narrow_waves(&job, &waves);
+	if (status != CUBLAS_STATUS_SUCCESS)
+		return (status);
+
+	result->workspaceSize = CBLT_NARROW_WORKSPACE_BYTES;
+	result->wavesCount = waves;
+	result->state = CUBLAS_STATUS_SUCCESS;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
 cb_impl_cublasLtMatmulAlgoGetHeuristic(
     const struct cb_args_cublasLtMatmulAlgoGetHeuristic *a)
 {
@@ -235,14 +390,15 @@ cb_impl_cublasLtMatmulAlgoGetHeuristic(
 	if (search != CUBLASLT_SEARCH_BEST_FIT)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	status = narrow_plan(&job, a->operationDesc, a->Adesc, a->Bdesc,
-	    a->Cdesc, a->Ddesc);
+	    a->Cdesc, a->Ddesc, NULL);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
 	if (narrow_select_backend() == NARROW_UNAVAILABLE)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
 	a->heuristicResultsArray[0] = (cublasLtMatmulHeuristicResult_t){
-	    .algo = narrow_algos[job.input], .state = CUBLAS_STATUS_SUCCESS
+	    .algo = narrow_algo_make(job.input, a->Ddesc->info.type),
+	    .state = CUBLAS_STATUS_SUCCESS
 	};
 	*a->returnAlgoCount = 1;
 	return (CUBLAS_STATUS_SUCCESS);
@@ -282,15 +438,6 @@ narrow_buffers_valid(const struct cb_args_cublasLtMatmul *a,
 	return (true);
 }
 
-static bool
-narrow_algo_valid(const struct cb_args_cublasLtMatmul *a,
-    enum cblt_narrow_input input)
-{
-	const cublasLtMatmulAlgo_t *algo = &narrow_algos[input];
-
-	return (a->algo == NULL || memcmp(a->algo, algo, sizeof(*algo)) == 0);
-}
-
 cublasStatus_t
 cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 {
@@ -300,10 +447,12 @@ cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 	if (!cblt_handle_valid(a->lightHandle))
 		return (CUBLAS_STATUS_NOT_INITIALIZED);
 	status = narrow_plan(&job, a->computeDesc, a->Adesc, a->Bdesc,
-	    a->Cdesc, a->Ddesc);
+	    a->Cdesc, a->Ddesc, NULL);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (!narrow_buffers_valid(a, &job) || !narrow_algo_valid(a, job.input) ||
+	if (!narrow_buffers_valid(a, &job) ||
+	    (a->algo != NULL && !narrow_algo_matches(a->algo, job.input,
+	    a->Ddesc->info.type)) ||
 	    (a->workspaceSizeInBytes != 0 && (a->workspace == NULL ||
 	    (uintptr_t)a->workspace % CBLT_WORKSPACE_ALIGNMENT != 0)))
 		return (CUBLAS_STATUS_INVALID_VALUE);

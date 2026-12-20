@@ -20,10 +20,15 @@ libcublasLt.so.13 {
 		cublasLtMatmulDescSetAttribute;
 		cublasLtMatrixLayoutCreate;
 		cublasLtMatrixLayoutDestroy;
+		cublasLtMatrixLayoutGetAttribute;
 		cublasLtMatrixLayoutSetAttribute;
 		cublasLtMatmulPreferenceCreate;
+		cublasLtMatmulPreferenceGetAttribute;
 		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
+		cublasLtMatmulAlgoGetIds;
+		cublasLtMatmulAlgoInit;
+		cublasLtMatmulAlgoCheck;
 		cublasLtMatmulAlgoGetHeuristic;
 		cublasLtMatmul;
 	local:

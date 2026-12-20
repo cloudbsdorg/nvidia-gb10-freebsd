@@ -34,12 +34,13 @@ run_case(const struct lt_fixture *f, cudaDataType_t type, void *result,
     size_t bytes, cudaStream_t stream)
 {
 	const float alpha = 1.0f, beta = 0.0f;
-	cublasLtMatmulHeuristicResult_t heuristic;
+	cublasLtMatmulHeuristicResult_t heuristic, checked;
+	cublasLtMatmulAlgo_t initialized;
 	void *device = upload(result, bytes, stream);
 	struct lt_call call = {
 	    .alpha = &alpha, .beta = &beta, .c = device, .stream = stream
 	};
-	int found;
+	int found, id;
 
 	CHECK(cublasLtMatrixLayoutCreate(&call.cd, type, TILE_WIDTH, TILE_WIDTH,
 	    TILE_WIDTH) == CUBLAS_STATUS_SUCCESS);
@@ -47,7 +48,20 @@ run_case(const struct lt_fixture *f, cudaDataType_t type, void *result,
 	CHECK(lt_fixture_heuristic(f, &call, 1, &heuristic, &found) ==
 	    CUBLAS_STATUS_SUCCESS);
 	CHECK(found == 1);
-	call.algo = &heuristic.algo;
+	CHECK(cublasLtMatmulAlgoGetIds(f->handle, CUBLAS_COMPUTE_32F,
+	    CUDA_R_32F, CUDA_R_8F_E4M3, CUDA_R_8F_E4M3, type, type, 1,
+	    &id, &found) == CUBLAS_STATUS_SUCCESS);
+	CHECK(found == 1);
+	CHECK(cublasLtMatmulAlgoInit(f->handle, CUBLAS_COMPUTE_32F, CUDA_R_32F,
+	    CUDA_R_8F_E4M3, CUDA_R_8F_E4M3, type, type, id, &initialized) ==
+	    CUBLAS_STATUS_SUCCESS);
+	checked = (cublasLtMatmulHeuristicResult_t){ .algo = initialized };
+	CHECK(cublasLtMatmulAlgoCheck(f->handle, f->desc, f->ad, f->bd,
+	    call.cd, call.dd, &checked.algo, &checked) == CUBLAS_STATUS_SUCCESS);
+	CHECK(checked.state == CUBLAS_STATUS_SUCCESS && checked.workspaceSize == 0);
+	CHECK(checked.wavesCount > 0.0f);
+	CHECK(memcmp(&checked.algo, &heuristic.algo, sizeof(checked.algo)) == 0);
+	call.algo = &checked.algo;
 	CHECK(lt_fixture_matmul(f, &call) == CUBLAS_STATUS_INVALID_VALUE);
 	call.d = device;
 	CHECK(lt_fixture_matmul(f, &call) == CUBLAS_STATUS_SUCCESS);

@@ -11,7 +11,8 @@
 
 #include "../gemm_math.h"
 
-enum cblt_narrow_input { CBLT_INPUT_FP8, CBLT_INPUT_FP4 };
+/* The input formats also identify the native algorithms. */
+enum cblt_narrow_input { CBLT_INPUT_FP8, CBLT_INPUT_FP4, CBLT_INPUT_COUNT };
 
 /* CUDA's FP4 layout stores two E2M1 elements per byte and requires 16-byte
  * aligned bases, leading dimension strides, and scale tensors.
@@ -56,6 +57,7 @@ struct cblt_narrow_job {
 extern "C" {
 #endif
 cublasStatus_t cblt_narrow_device(const struct cblt_narrow_job *, cudaStream_t);
+cublasStatus_t cblt_narrow_device_waves(const struct cblt_narrow_job *, float *);
 #ifdef __cplusplus
 }
 #endif

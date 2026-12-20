@@ -2171,3 +2171,8 @@ scratch in tmp/.
 
 - Add scalar and pointer-array Ztrsm and batched Zgetrf and Zgetrs. Share scaled complex FP64 division across the native solvers.
 - Guarded missing-declaration reds and host substitution, scaled arithmetic, pivot ordering, packed-LU solves and invalid argument checks. The fake provider exercised scalar and batched launches and verified intentional launch refusals.
+
+## 2026-12-20 #2433 Read cuBLASLt descriptors and discover native algorithms
+
+- Read matrix layout and matmul preference attributes. Enumerate, initialize and validate explicit native FP8 and FP4 algorithms, preserving existing heuristic algorithm compatibility. Report device wave estimates using native occupancy and SM counts.
+- Guarded missing-declaration reds, host attribute and algorithm validation, and fake explicit algorithm launches, descriptor mismatches and occupancy checks.

@@ -145,6 +145,21 @@ cublasLtMatrixLayoutCreate(cublasLtMatrixLayout_t *l, cudaDataType t,
 }
 
 cublasStatus_t
+cb_impl_cublasLtMatmulAlgoGetIds(
+    const struct cb_args_cublasLtMatmulAlgoGetIds *a)
+{
+	(void)a;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}
+
+cublasStatus_t
+cb_impl_cublasLtMatmulAlgoInit(const struct cb_args_cublasLtMatmulAlgoInit *a)
+{
+	(void)a;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}
+
+cublasStatus_t
 cb_impl_cublasLtMatmulAlgoGetHeuristic(
     const struct cb_args_cublasLtMatmulAlgoGetHeuristic *a)
 {
