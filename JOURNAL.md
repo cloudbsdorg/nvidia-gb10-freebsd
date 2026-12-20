@@ -2516,3 +2516,7 @@ evidence matching their probe invocation.
   with their original red/green tests and GB10 boot 8 evidence. The native
   provider advertises a single priority. The cuBLAS headers are present in
   the SDK and tested with the C and CUDA front ends.
+- Step 03 reconciles three installed SDK headers, including the NVML
+  ABI and cooperative-groups reduction headers. The SDK compile tests
+  recorded in their implementation commits cover header availability.
+  The runtime and device feature rows carry their own evidence.
