@@ -86,7 +86,7 @@ def integer_result(op, args, regs):
         'cvt': lambda: a, 'mov': lambda: a, 'and': lambda: a & b, 'or': lambda: a | b,
         'xor': lambda: a ^ b, 'not': lambda: ~a, 'add': lambda: a + b,
         'mul': lambda: a * b,
-        'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << b,
+        'sub': lambda: a - b, 'shr': lambda: a >> b, 'shl': lambda: a << min(b, bits),
     }[name]()
     return result & mask(bits)
 
@@ -1061,6 +1061,66 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ('exit /;', 'exit /**/ %r;', 'exit /*;', 'exit //;',
                      'exit /*a*/x;', '} .func helper() { exit /**/;'):
             self.assertEqual(lower(body), body)
+
+    def test_lop3(self):
+        # PTX ISA lop3 input patterns enumerate the eight Boolean triples.
+        patterns = (0xf0, 0xcc, 0xaa)
+        a, b, c = [int.from_bytes(bytes([v]) * (WORD // BYTE_BITS), 'little')
+                   for v in patterns]
+        for table in range(1 << BYTE_BITS):
+            body = f'lop3.b32 %d,%a,%b,%d,{table:#x};'
+            expected = int.from_bytes(bytes([table]) * (WORD // BYTE_BITS), 'little')
+            with self.subTest(table=table):
+                self.assertEqual(evaluate(body, a=a, b=b, d=c), expected)
+        for suffix in ('256;', '-1;', '0x;', '1x;', '%r;', '1,2;', '0', '0x100;', '010;', 'a;', ' ;'):
+            body = 'lop3.b32 %d,%a,%b,%c,' + suffix
+            self.assertEqual(lower(body), body)
+        for body in ('lop3.b32 %d,%a,%b,0;', 'lop3.b32 %d,%__cn_x,%a,%b,0;',
+                     'lop3.b64 %d,%a,%b,%c,0;'):
+            self.assertEqual(lower(body), body)
+        self.assertEqual(evaluate('lop3.b32 %d,%a,%b,%c,90;', a=a, b=b, c=c), a ^ c)
+
+    def test_bfi(self):
+        for width in (WORD, DOUBLE):
+            top = 1 << width
+            positions = (0, 1, width - 1, width, width + 1, mask(BYTE_BITS), 1 << BYTE_BITS)
+            for pos in positions:
+                for length in positions:
+                    a, d = (top - 1) // 3, (top - 1) // 5
+                    start = pos & mask(BYTE_BITS)
+                    field = mask(length & mask(BYTE_BITS)) << start
+                    want = ((d & ~field) | ((a << start) & field)) % top
+                    body = f'bfi.b{width} %d,%a,%d,%p,%n;'
+                    with self.subTest(width=width, pos=pos, length=length):
+                        self.assertEqual(evaluate(body, a=a, d=d, p=pos, n=length), want)
+        for body in ('bfi.b32 %d,%a,%b,%p;', 'bfi.b16 %d,%a,%b,%p,%n;',
+                     'bfi.b64 %d,%a,%b,%p,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    def test_bmsk(self):
+        for mode in ('clamp', 'wrap'):
+            limits = (0, 1, WORD - 1, WORD, WORD + 1, mask(WORD))
+            for pos in limits:
+                for length in limits:
+                    start = pos % WORD if mode == 'wrap' else min(pos, WORD)
+                    size = length % WORD if mode == 'wrap' else min(length, WORD)
+                    want = (mask(size) << start) & mask(WORD)
+                    body = f'bmsk.{mode}.b32 %d,%d,%n;'
+                    with self.subTest(body=body, pos=pos, length=length):
+                        self.assertEqual(evaluate(body, d=pos, n=length), want)
+        for body in ('bmsk.b32 %d,%a,%b;', 'bmsk.wrap.b32 %d,%a;',
+                     'bmsk.clamp.b32 %d,%a,%__cn_x;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_fields(self):
+        for sm in ('120', '121'):
+            for body in ('lop3.b32 %d,%a,%b,%d,0x96;', 'lop3.b32 %d,%a,%b,%d,255;',
+                         'bfi.b32 %d,%a,%d,%a,%b;',
+                         '.reg .b64 %v; bfi.b64 %v,%rd,%rd,%a,%b; cvt.u32.u64 %d,%v;',
+                         'bmsk.clamp.b32 %d,%a,%b;', 'bmsk.wrap.b32 %d,%a,%b;'):
+                with self.subTest(sm=sm, body=body):
+                    self.compile_body(body, sm=sm)
 
     def test_classify(self):
         import math

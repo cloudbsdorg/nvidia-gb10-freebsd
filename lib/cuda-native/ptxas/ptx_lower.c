@@ -450,6 +450,20 @@ ptx_register(const char *p, const char *end, char *reg, char delimiter)
 	return (next && !temporary(reg) ? next : NULL);
 }
 
+static const char *
+word_operation(FILE *out, const char *p, const char *end)
+{
+	if ((size_t)(end - p) >= sizeof("testp.") - 1 &&
+	    !memcmp(p, "testp.", sizeof("testp.") - 1))
+		return (ptx_classify(out, p + sizeof("testp.") - 1, end));
+	if ((size_t)(end - p) >= sizeof("set.") - 1 &&
+	    (!memcmp(p, "set.", sizeof("set.") - 1) || !memcmp(p, "slct", sizeof("slct") - 1)))
+		return (ptx_selection(out, p, end));
+	if (*p == 'b' || *p == 'l')
+		return (ptx_fields(out, p, end));
+	return (NULL);
+}
+
 const char *
 ptx_expand(FILE *out, const char *p, const char *end)
 {
@@ -462,12 +476,9 @@ ptx_expand(FILE *out, const char *p, const char *end)
 	if (end - p >= (ptrdiff_t)(sizeof("stm") - 1) &&
 	    !memcmp(p, "stm", sizeof("stm") - 1))
 		return (matrix_store(out, p, end));
-	if ((size_t)(end - p) >= sizeof("testp.") - 1 &&
-	    !memcmp(p, "testp.", sizeof("testp.") - 1))
-		return (ptx_classify(out, p + sizeof("testp.") - 1, end));
-	if ((size_t)(end - p) >= sizeof("set.") - 1 &&
-	    (!memcmp(p, "set.", sizeof("set.") - 1) || !memcmp(p, "slct", sizeof("slct") - 1)))
-		return (ptx_selection(out, p, end));
+	next = word_operation(out, p, end);
+	if (next)
+		return (next);
 	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
 		return (vector_memory(out, p, end));
 	if ((size_t)(end - p) >= sizeof("shf.") - 1 &&

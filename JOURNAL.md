@@ -2247,3 +2247,10 @@ Classify binary32 and binary64 magnitudes as unsigned intervals so
 subnormals retain their exact encoding. Check both signs, zeros,
 range boundaries, infinities and NaN payloads. Both compiler targets
 accept all six predicates. Device results remain unverified.
+
+## 2026-12-20 #2433 Boolean tables, insertion and masks
+
+Check all lop3 byte tables, both bfi widths with low-byte count
+truncation and both bmsk modes at the word boundary. Read all inputs
+before overwriting a destination. Both targets compile the expansions.
+GB206 and GB10 results and throughput remain unverified.
