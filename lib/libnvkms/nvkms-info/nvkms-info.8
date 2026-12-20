@@ -8,12 +8,12 @@
 .Nd list the NVIDIA displays of a FreeBSD machine
 .Sh SYNOPSIS
 .Nm
-.Op Fl json
-.Op Fl schema
-.Op Fl backend Ar name
-.Op Fl device Ar path
+.Op Fl -json
+.Op Fl -schema
+.Op Fl -backend Ar name
+.Op Fl -device Ar path
 .Nm
-.Fl help
+.Fl -help
 .Sh DESCRIPTION
 .Nm
 lists the NVIDIA displays through
@@ -27,37 +27,42 @@ ownership request: the display is not changed.
 .Pp
 The options are:
 .Bl -tag -width "--backend name"
-.It Fl json
+.It Fl j , Fl -json
 Print one JSON document instead of the text.
 The contract of the document is
 .Pa nvkms-info-1.schema.json ,
 under
 .Pa /usr/share/nvkms/schema .
 Every version in it is a string and its integer parts.
-.It Fl schema
+.It Fl s , Fl -schema
 Print the JSON Schema of the document, and nothing else.
-.It Fl backend Ar name
+.It Fl b , Fl -backend Ar name
 The backend to read through:
 .Dq nvkms
 for the driver, or
 .Dq fake
 for the fixtures of the test build.
-The default is
-.Ev NVKMS_BACKEND ,
-else
-.Dq nvkms .
-.It Fl device Ar path
+When this option is omitted, the tool uses
+.Ev NVKMS_BACKEND
+if set.
+Otherwise it selects
+.Dq nvkms
+when the modeset device is present, or
+.Dq fake
+when it is absent.
+The installed fake backend returns an empty listing.
+.It Fl d , Fl -device Ar path
 The display device to read.
 The default is
 .Pa /dev/nvidia-modeset .
-.It Fl help
+.It Fl h , Fl -help
 Print the usage and exit.
 .El
 .Sh ENVIRONMENT
 .Bl -tag -width "NVKMS_BACKEND"
 .It Ev NVKMS_BACKEND
 The backend to read through, when no
-.Fl backend
+.Fl -backend
 is given.
 .It Ev NVKMS_FAKE_FAIL
 The fault the fake backend injects, for the tests.
