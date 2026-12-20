@@ -2264,3 +2264,10 @@ Row 0153 failed on the missing access query. The query shares the
 locked mapping lookup with allocation retention and reports the access
 at the requested byte. All 88 VMM handle checks passed, including
 protection changes and a foreign context. Device confirmation is pending.
+
+## Thread capture policy and event flags (#2433)
+
+Rows 0210 and 0215 failed on missing declarations. The calling thread
+can exchange capture policy even when it has no binding. Default and
+external event recording share a timeline outside capture. All 30
+checks passed. Graph capture itself remains unavailable.

@@ -138,6 +138,8 @@ libcuda
 .Ft CUresult
 .Fn cuEventDestroy "CUevent hEvent"
 .Ft CUresult
+.Fn cuThreadExchangeStreamCaptureMode "CUstreamCaptureMode *mode"
+.Fn cuEventRecordWithFlags "CUevent hEvent" "CUstream hStream" "unsigned int flags"
 .Fn cuEventRecord "CUevent hEvent" "CUstream hStream"
 .Ft CUresult
 .Fn cuEventSynchronize "CUevent hEvent"
@@ -1009,6 +1011,13 @@ is taken into it.
 .Fn cuStreamGetId
 returns a process-wide unique identifier for each stream lifetime.
 Each context owns its default stream.
+.Fn cuThreadExchangeStreamCaptureMode
+swaps the calling thread's capture policy with the supplied mode.
+Each thread starts in global mode.
+.Fn cuEventRecordWithFlags
+accepts default and external recording.
+Outside capture both use the same event timeline.
+.Pp
 .Fn cuStreamIsCapturing
 reports
 .Dv CU_STREAM_CAPTURE_STATUS_NONE

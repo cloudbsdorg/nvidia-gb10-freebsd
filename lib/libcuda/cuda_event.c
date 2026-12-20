@@ -75,6 +75,12 @@ cuEventDestroy(CUevent hEvent)
 CUresult
 cuEventRecord(CUevent hEvent, CUstream hStream)
 {
+	return (cuEventRecordWithFlags(hEvent, hStream, CU_EVENT_RECORD_DEFAULT));
+}
+
+CUresult
+cuEventRecordWithFlags(CUevent hEvent, CUstream hStream, unsigned int flags)
+{
 	struct CUctx_st *context;
 	const cuda_sync_ops *ops;
 	struct CUstream_st *stream;
@@ -84,6 +90,9 @@ cuEventRecord(CUevent hEvent, CUstream hStream)
 	result = cuda_sync_enter(&context, &ops);
 	if (result != CUDA_SUCCESS)
 		return (result);
+	/* EXTERNAL changes graph construction only during capture. */
+	if (flags != CU_EVENT_RECORD_DEFAULT && flags != CU_EVENT_RECORD_EXTERNAL)
+		return (CUDA_ERROR_INVALID_VALUE);
 	result = cuda_event_acquire(hEvent, context, &event);
 	if (result != CUDA_SUCCESS)
 		return (result);

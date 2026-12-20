@@ -180,3 +180,26 @@ cuStreamWaitEvent(CUstream hStream, CUevent hEvent, unsigned int flags)
 	cuda_stream_release(stream);
 	return (result);
 }
+
+/* The mode is a calling-thread policy, independent of context bindings. */
+CUresult
+cuThreadExchangeStreamCaptureMode(CUstreamCaptureMode *mode)
+{
+	static _Thread_local CUstreamCaptureMode current =
+	    CU_STREAM_CAPTURE_MODE_GLOBAL;
+	CUstreamCaptureMode requested;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (mode == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	requested = *mode;
+	if (requested != CU_STREAM_CAPTURE_MODE_GLOBAL &&
+	    requested != CU_STREAM_CAPTURE_MODE_THREAD_LOCAL &&
+	    requested != CU_STREAM_CAPTURE_MODE_RELAXED)
+		return (CUDA_ERROR_INVALID_VALUE);
+	*mode = current;
+	current = requested;
+	return (CUDA_SUCCESS);
+}
