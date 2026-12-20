@@ -2520,3 +2520,6 @@ evidence matching their probe invocation.
   ABI and cooperative-groups reduction headers. The SDK compile tests
   recorded in their implementation commits cover header availability.
   The runtime and device feature rows carry their own evidence.
+- Step 04 records the SDK coverage for the installed FP8, FP4 and
+  pipeline headers. Their existing tests cover host conversion or
+  header behavior and CUDA code generation.
