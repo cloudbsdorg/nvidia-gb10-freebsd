@@ -13,6 +13,10 @@ extern "C" {
 
 #define cublasSger cublasSger_v2
 #define cublasDger cublasDger_v2
+#define cublasCgeru cublasCgeru_v2
+#define cublasZgeru cublasZgeru_v2
+#define cublasCgerc cublasCgerc_v2
+#define cublasZgerc cublasZgerc_v2
 
 #define CUBLAS_DECLARE_GER(NAME, TYPE)                                    \
 cublasStatus_t NAME(cublasHandle_t handle, int m, int n, const TYPE *alpha, \
@@ -20,6 +24,10 @@ cublasStatus_t NAME(cublasHandle_t handle, int m, int n, const TYPE *alpha, \
 
 CUBLAS_DECLARE_GER(cublasSger_v2, float);
 CUBLAS_DECLARE_GER(cublasDger_v2, double);
+CUBLAS_DECLARE_GER(cublasCgeru_v2, cuComplex);
+CUBLAS_DECLARE_GER(cublasZgeru_v2, cuDoubleComplex);
+CUBLAS_DECLARE_GER(cublasCgerc_v2, cuComplex);
+CUBLAS_DECLARE_GER(cublasZgerc_v2, cuDoubleComplex);
 #undef CUBLAS_DECLARE_GER
 
 #ifdef __cplusplus

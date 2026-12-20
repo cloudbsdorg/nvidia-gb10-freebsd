@@ -11,12 +11,32 @@
 #include "solver_device_fixture.h"
 #endif
 
+#if (defined(TEST_FLOAT) + defined(TEST_DOUBLE) + defined(TEST_COMPLEX) + \
+    defined(TEST_COMPLEX_DOUBLE)) != 1
+#error Select exactly one GER test type from TEST_FLOAT, TEST_DOUBLE, \
+    TEST_COMPLEX, and TEST_COMPLEX_DOUBLE
+#endif
+
+#if defined(TEST_CONJUGATE) && !defined(TEST_COMPLEX) && !defined(TEST_COMPLEX_DOUBLE)
+#error TEST_CONJUGATE requires TEST_COMPLEX or TEST_COMPLEX_DOUBLE
+#endif
+
 #if defined(TEST_FLOAT)
 constexpr auto ger = cublasSger;
 #elif defined(TEST_DOUBLE)
 constexpr auto ger = cublasDger;
+#elif defined(TEST_COMPLEX)
+#if defined(TEST_CONJUGATE)
+constexpr auto ger = cublasCgerc;
 #else
-#error select TEST_FLOAT or TEST_DOUBLE
+constexpr auto ger = cublasCgeru;
+#endif
+#elif defined(TEST_COMPLEX_DOUBLE)
+#if defined(TEST_CONJUGATE)
+constexpr auto ger = cublasZgerc;
+#else
+constexpr auto ger = cublasZgeru;
+#endif
 #endif
 
 constexpr int rows = 3, columns = 2, leading = rows + 2;
@@ -81,7 +101,11 @@ vector_index(int index, int count, int step)
 static Scalar
 right_operand(Element input)
 {
+#if defined(TEST_CONJUGATE)
+	return std::conj(value(input));
+#else
 	return value(input);
+#endif
 }
 
 static void

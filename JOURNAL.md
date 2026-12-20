@@ -2325,3 +2325,8 @@ scratch in tmp/.
 
 - Add SGER and DGER in the native cuBLAS backend. Respect signed increments, the column-major leading dimension, both scalar pointer modes, and output padding.
 - Check address extents and active overlap before writing. Preserve the matrix for zero alpha and empty updates.
+
+## 2026-12-20 #2433 Add native complex rank-one updates
+
+- Add CGERU, ZGERU, CGERC, and ZGERC using the shared native GER backend and complex vector arithmetic.
+- GERU preserves the right-hand vector, and GERC conjugates it before multiplication. Check both complex precisions, padded layouts, signed increments, and host and device scalar modes.

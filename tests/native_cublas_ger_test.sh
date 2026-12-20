@@ -7,16 +7,16 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 : "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 : "${CXX:=c++}"
 mode=${1:-host}
-group=${2:-real}
+group=${2:-all}
 case $mode in
 host) sdk=; provider=host ;;
 fake) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=fake ;;
 device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
-*) echo 'usage: native_cublas_ger_test.sh [host|fake|device] [real]' >&2; exit 2 ;;
+*) echo 'usage: native_cublas_ger_test.sh [host|fake|device] [all|real|complex]' >&2; exit 2 ;;
 esac
 case $group in
-real) ;;
-*) echo 'expected real GER group' >&2; exit 2 ;;
+all|real|complex) ;;
+*) echo 'expected all, real, or complex GER group' >&2; exit 2 ;;
 esac
 
 work=$(mktemp -d "$TMPDIR/cublas-ger.XXXXXXXX")
@@ -72,5 +72,13 @@ run_case()
     printf 'ok   %s GER (%s)\n' "$name" "$mode"
 }
 
-run_case SGER -DTEST_FLOAT
-run_case DGER -DTEST_DOUBLE
+if [ "$group" != complex ]; then
+    run_case SGER -DTEST_FLOAT
+    run_case DGER -DTEST_DOUBLE
+fi
+if [ "$group" != real ]; then
+    run_case CGERU -DTEST_COMPLEX
+    run_case ZGERU -DTEST_COMPLEX_DOUBLE
+    run_case CGERC -DTEST_COMPLEX -DTEST_CONJUGATE
+    run_case ZGERC -DTEST_COMPLEX_DOUBLE -DTEST_CONJUGATE
+fi

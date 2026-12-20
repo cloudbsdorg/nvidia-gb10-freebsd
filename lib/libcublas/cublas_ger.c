@@ -101,19 +101,24 @@ ger(cublasHandle_t handle, const void *alpha, struct cb_ger_job *job)
 	return (ger_dispatch(handle, job));
 }
 
-#define CB_GER(NAME, TYPE)                                              \
+#define CB_GER(NAME, TYPE, CONJUGATE)                                   \
 cublasStatus_t                                                          \
 cb_impl_ ## NAME(const struct cb_args_ ## NAME *args)                   \
 {                                                                       \
 	struct cb_ger_job job = {                                       \
 		.a = args->A, .x = args->x, .y = args->y,                \
 		.m = args->m, .n = args->n, .lda = args->lda,            \
-		.incx = args->incx, .incy = args->incy, .type = TYPE     \
+		.incx = args->incx, .incy = args->incy, .type = TYPE,    \
+		.conjugate_y = CONJUGATE                                \
 	};                                                              \
                                                                         \
 	return (ger(args->handle, args->alpha, &job));                   \
 }
 
-CB_GER(cublasSger_v2, CUDA_R_32F)
-CB_GER(cublasDger_v2, CUDA_R_64F)
+CB_GER(cublasSger_v2, CUDA_R_32F, false)
+CB_GER(cublasDger_v2, CUDA_R_64F, false)
+CB_GER(cublasCgeru_v2, CUDA_C_32F, false)
+CB_GER(cublasZgeru_v2, CUDA_C_64F, false)
+CB_GER(cublasCgerc_v2, CUDA_C_32F, true)
+CB_GER(cublasZgerc_v2, CUDA_C_64F, true)
 #undef CB_GER
