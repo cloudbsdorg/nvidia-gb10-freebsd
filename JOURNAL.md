@@ -2311,3 +2311,9 @@ Widen each byte separately for addition, rounded average, absolute
 difference, minimum and maximum. Reassemble only the low byte of each
 result. Check aliased operands and both compiler targets. Signed,
 masked and secondary operations pass through. Device checks remain.
+
+## 2026-12-20 #2433 Unsigned packed halfword operations
+
+Reuse the widened video lane arithmetic for pairs of halfwords.
+Add subtraction with independent wraparound. Verify aliased inputs,
+carry isolation and both compiler targets. Device checks remain pending.

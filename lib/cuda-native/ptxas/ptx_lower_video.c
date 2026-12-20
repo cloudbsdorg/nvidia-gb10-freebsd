@@ -9,7 +9,7 @@
 #include "ptx_lower.h"
 
 /* PTX SIMD video instructions with the default full write mask. */
-enum video_op { VIDEO_ADD, VIDEO_AVERAGE, VIDEO_DISTANCE, VIDEO_MIN, VIDEO_MAX };
+enum video_op { VIDEO_ADD, VIDEO_SUB, VIDEO_AVERAGE, VIDEO_DISTANCE, VIDEO_MIN, VIDEO_MAX };
 enum { WORD_BITS = 32 };
 static const struct video_form {
 	const char *name;
@@ -18,6 +18,12 @@ static const struct video_form {
 } videos[] = {
 #define FORM(opcode, action, count) \
 	{ .name = opcode #count ".u32.u32.u32", .operation = action, .lanes = count }
+	FORM("vadd", VIDEO_ADD, 2),
+	FORM("vsub", VIDEO_SUB, 2),
+	FORM("vavrg", VIDEO_AVERAGE, 2),
+	FORM("vabsdiff", VIDEO_DISTANCE, 2),
+	FORM("vmin", VIDEO_MIN, 2),
+	FORM("vmax", VIDEO_MAX, 2),
 	FORM("vadd", VIDEO_ADD, 4),
 	FORM("vavrg", VIDEO_AVERAGE, 4),
 	FORM("vabsdiff", VIDEO_DISTANCE, 4),
@@ -39,6 +45,10 @@ extract_lane(FILE *out, const char *dest, const char *src, unsigned shift,
 static void
 video_lane(FILE *out, enum video_op op)
 {
+	if (op == VIDEO_SUB) {
+		fputs("sub.u32 %__cn_x,%__cn_x,%__cn_y;", out);
+		return;
+	}
 	if (op == VIDEO_ADD || op == VIDEO_AVERAGE) {
 		fputs("add.u32 %__cn_x,%__cn_x,%__cn_y;", out);
 		if (op == VIDEO_AVERAGE)

@@ -75,7 +75,8 @@ def shuffle(args, warp, regs, stmt):
 
 
 def video_ops(lanes):
-    return ('add', 'absdiff', 'min', 'max', 'avrg')
+    common = ('add', 'absdiff', 'min', 'max', 'avrg')
+    return common + ('sub',) if lanes == 2 else common
 
 
 def counter_result(body, memory, limit):
@@ -1203,7 +1204,7 @@ st.global.b32 [%rd],%d; ret; }}"""
 
     def test_packed_video(self):
         rng = random.Random(WORD)
-        for lanes in (4,):
+        for lanes in (2, 4):
             width = WORD // lanes
             for op in video_ops(lanes):
                 for a, b in [(mask(WORD), 1), (1, mask(WORD)), (0, 0)] + [
@@ -1225,7 +1226,7 @@ st.global.b32 [%rd],%d; ret; }}"""
     @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
     def test_native_packed_video(self):
         for sm in ('120', '121'):
-            for lanes in (4,):
+            for lanes in (2, 4):
                 for op in video_ops(lanes):
                     with self.subTest(sm=sm, lanes=lanes, op=op):
                         self.compile_body(f'v{op}{lanes}.u32.u32.u32 %d,%a,%b,%d;', sm=sm)
