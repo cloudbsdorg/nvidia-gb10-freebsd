@@ -16,6 +16,7 @@ struct cb_rankk_job {
 	cublasFillMode_t uplo;
 	cublasOperation_t trans;
 	bool hermitian;
+	bool packed_complex_input;
 };
 
 static inline CB_HD cudaDataType_t
@@ -39,15 +40,27 @@ cb_rankk_stores(cublasFillMode_t uplo, int row, int col)
 }
 
 static inline CB_HD struct cb_vector_value
+cb_rankk_operand(const struct cb_rankk_job *job, int row, int p)
+{
+	const int64_t at = cb_op_index(row, p, job->lda, job->trans);
+
+	if (job->packed_complex_input) {
+		const cuComplex x = cb_load_c32(job->a, CB_C8I, at);
+		const struct cb_vector_value value = {x.x, x.y};
+
+		return (value);
+	}
+	return (cb_vector_value_at(job->a, job->type, at));
+}
+
+static inline CB_HD struct cb_vector_value
 cb_rankk_dot(const struct cb_rankk_job *job, int row, int col)
 {
 	struct cb_vector_value sum = {0, 0};
 
 	for (int p = 0; p < job->k; p++) {
-		struct cb_vector_value x = cb_vector_value_at(job->a,
-		    job->type, cb_op_index(row, p, job->lda, job->trans));
-		struct cb_vector_value y = cb_vector_value_at(job->a,
-		    job->type, cb_op_index(col, p, job->lda, job->trans));
+		struct cb_vector_value x = cb_rankk_operand(job, row, p);
+		struct cb_vector_value y = cb_rankk_operand(job, col, p);
 
 		if (job->hermitian) {
 			if (job->trans == CUBLAS_OP_C)

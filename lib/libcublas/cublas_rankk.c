@@ -52,8 +52,10 @@ rankk_input_readable(const struct cb_rankk_job *job, const struct cb_memory_regi
 	const bool no_transpose = job->trans == CUBLAS_OP_N;
 	const int rows = no_transpose ? job->n : job->k;
 	const int cols = no_transpose ? job->k : job->n;
+	const size_t width = job->packed_complex_input ?
+	    cb_dtype_size(CB_C8I) : cb_vector_width(job->type);
 	const struct cb_memory_region a = rankk_region(job->a, rows, cols,
-	    job->lda, cb_vector_width(job->type));
+	    job->lda, width);
 
 	return (cb_memory_region_fits(&a) && !cb_memory_regions_overlap(&a, c));
 }
@@ -178,3 +180,21 @@ CB_RANKK(cublasZsyrk_v2, CUDA_C_64F, false)
 CB_RANKK(cublasCherk_v2, CUDA_C_32F, true)
 CB_RANKK(cublasZherk_v2, CUDA_C_64F, true)
 #undef CB_RANKK
+
+cublasStatus_t
+cb_impl_cublasCsyrkEx(const struct cb_args_cublasCsyrkEx *args)
+{
+	if (!cb_handle_valid(args->handle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if ((args->Atype != CUDA_C_32F && args->Atype != CUDA_C_8I) ||
+	    args->Ctype != CUDA_C_32F)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+
+	struct cb_rankk_job job = {
+		.a = args->A, .c = args->C, .n = args->n, .k = args->k,
+		.lda = args->lda, .ldc = args->ldc, .type = CUDA_C_32F,
+		.uplo = args->uplo, .trans = args->trans,
+		.packed_complex_input = args->Atype == CUDA_C_8I
+	};
+	return (rankk(args->handle, args->alpha, args->beta, &job));
+}

@@ -33,6 +33,11 @@ CUBLAS_DECLARE_RANKK(cublasCherk_v2, float, cuComplex);
 CUBLAS_DECLARE_RANKK(cublasZherk_v2, double, cuDoubleComplex);
 #undef CUBLAS_DECLARE_RANKK
 
+cublasStatus_t cublasCsyrkEx(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, int n, int k, const cuComplex *alpha,
+    const void *A, cudaDataType_t Atype, int lda, const cuComplex *beta,
+    void *C, cudaDataType_t Ctype, int ldc);
+
 #ifdef __cplusplus
 }
 #endif

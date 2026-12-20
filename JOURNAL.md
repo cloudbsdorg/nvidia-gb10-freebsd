@@ -2364,3 +2364,9 @@ scratch in tmp/.
 - Add C/Z SYRK for symmetric products with complex scales, and C/Z HERK for conjugated products with real scales.
 - HERK ignores the imaginary input diagonal and writes a zero imaginary output diagonal. Each API updates only the selected triangle.
 - Compiling the fixture for each entry against the preceding SDK fails at the missing declaration. Guarded host and fake tests cover transpose forms, both triangles, padded storage, invalid arguments and device scalar launches. The named GB10 arithmetic runs remain pending.
+
+## 2026-12-20 #2433 Add native complex extended SYRK
+
+- Add the public `cublasCsyrkEx` entry point for complex FP32 and paired signed-byte input. Both compute and store results in complex FP32.
+- The preceding SDK fails the declaration probe. The native fixture covers padded rectangular storage in N and T, both input formats, invalid types, both scalar pointer modes and closed-stream refusal.
+- The expanded SYRK and HERK fixture rejects unreadable or overlapping input with nonzero device alpha before launching. Removing the device-scalar guard makes that fixture fail.

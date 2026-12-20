@@ -7,7 +7,7 @@ mode=${1:-host}
 group=${2:-all}
 usage()
 {
-    printf 'usage: %s [host|fake|device] [all|real-syrk|complex-syrk|herk]\n' "$0" >&2
+    printf 'usage: %s [host|fake|device] [all|real-syrk|complex-syrk|herk|complex-syrk-ex]\n' "$0" >&2
     exit 2
 }
 
@@ -16,7 +16,7 @@ host|fake|device) ;;
 *) usage ;;
 esac
 case $group in
-all|real-syrk|complex-syrk|herk) ;;
+all|real-syrk|complex-syrk|herk|complex-syrk-ex) ;;
 *) usage ;;
 esac
 [ "$#" -le 2 ] || usage
@@ -58,6 +58,10 @@ run_case()
 {
     api=$1
     shift
+    case $api in
+    CsyrkEx) fixture=csyrk_ex_test.cc ;;
+    *) fixture=rankk_test.cc ;;
+    esac
     bin="$work/rankk-$api"
     ld_path="$blas:$lt"
     set -- "$@" "$blas/libcublas.so.13" "$lt/libcublasLt.so.13"
@@ -68,7 +72,7 @@ run_case()
     fi
     "$CXX" -std=c++20 -Wall -Wextra -Werror "-DRANKK_ENTRY=cublas$api" \
         -isystem "$root/lib/cuda-native/sdk/include" \
-        "$root/tests/libcublas/rankk_test.cc" "$@" -o "$bin"
+        "$root/tests/libcublas/$fixture" "$@" -o "$bin"
     case $mode in
     host)
         LD_LIBRARY_PATH="$ld_path" CUBLAS_NATIVE_BACKEND=host "$bin"
@@ -116,5 +120,10 @@ case $group in
 all|herk)
     run_case Cherk -DTEST_COMPLEX -DTEST_HERMITIAN
     run_case Zherk -DTEST_COMPLEX_DOUBLE -DTEST_HERMITIAN
+    ;;
+esac
+case $group in
+all|complex-syrk-ex)
+    run_case CsyrkEx
     ;;
 esac

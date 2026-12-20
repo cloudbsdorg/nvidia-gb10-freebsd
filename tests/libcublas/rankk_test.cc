@@ -281,6 +281,8 @@ exercise_device_form(cublasHandle_t handle, cudaStream_t stream, bool fake,
 			const auto alias = reinterpret_cast<const Scale *>(device_out);
 			expect_rejection(request, &Request::alpha, alias);
 			expect_rejection(request, &Request::beta, alias);
+			expect_rejection(request, &Request::a, nullptr);
+			expect_rejection(request, &Request::a, request.c + 1);
 		}
 	}
 

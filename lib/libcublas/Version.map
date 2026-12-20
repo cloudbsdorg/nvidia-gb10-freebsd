@@ -55,6 +55,7 @@ libcublas.so.13 {
 		cublasZsyrk_v2;
 		cublasCherk_v2;
 		cublasZherk_v2;
+		cublasCsyrkEx;
 		cublasSger_v2;
 		cublasDger_v2;
 		cublasCgeru_v2;
