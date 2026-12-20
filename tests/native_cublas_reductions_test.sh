@@ -14,8 +14,8 @@ device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
 *) echo 'unknown reduction test backend' >&2; exit 2 ;;
 esac
 case "$suite" in
-all) groups='absolute dot-norm' ;;
-absolute|dot-norm) groups=$suite ;;
+all) groups='absolute dot-norm complex-dot' ;;
+absolute|dot-norm|complex-dot) groups=$suite ;;
 *) echo 'unknown reduction test group' >&2; exit 2 ;;
 esac
 work=$(mktemp -d "$TMPDIR/cublas-reductions.XXXXXXXX")
@@ -55,20 +55,26 @@ for group in $groups; do
         fi
         # Two operations in both modes, plus two empty device results.
         launches=6
+    elif [ "$group" = complex-dot ]; then
+        source="$root/tests/libcublas/vector_complex_dot_test.c"
+        # Four arithmetic cases in both pointer modes and one empty device
+        # result, for each of the two operations.
+        launches=18
     else
         source="$root/tests/libcublas/vector_dot_norm_test.c"
-        set -- "$@" -lm
-        if [ "$mode" != host ]; then
-            set -- "$@" -DVECTOR_DOT_DEVICE
-        fi
         # Seven arithmetic cases in both modes, plus two empty device results.
         launches=16
+    fi
+    extra_flags=
+    if [ "$group" != absolute ] && [ "$mode" != host ]; then
+        extra_flags=-DVECTOR_DOT_DEVICE
     fi
     for precision in single double; do
         define=-UVECTOR_TEST_DOUBLE
         [ "$precision" != double ] || define=-DVECTOR_TEST_DOUBLE
         bin="$work/reduce-$group-$precision"
-        cc -std=c11 -Wall -Wextra -Werror "$define" -I"$sdkinc" "$source" "$@" -o "$bin"
+        cc -std=c11 -Wall -Wextra -Werror "$define" ${extra_flags:+"$extra_flags"} \
+            -I"$sdkinc" "$source" "$@" -lm -o "$bin"
         case "$mode" in
         host)
             LD_LIBRARY_PATH="$ld_path" CUBLAS_NATIVE_BACKEND=host "$bin"

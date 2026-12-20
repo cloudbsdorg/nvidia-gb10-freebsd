@@ -144,6 +144,10 @@ typedef struct __half __half;
 #define cublasDcopy cublasDcopy_v2
 #define cublasSdot cublasSdot_v2
 #define cublasDdot cublasDdot_v2
+#define cublasCdotu cublasCdotu_v2
+#define cublasCdotc cublasCdotc_v2
+#define cublasZdotu cublasZdotu_v2
+#define cublasZdotc cublasZdotc_v2
 #define cublasSnrm2 cublasSnrm2_v2
 #define cublasDnrm2 cublasDnrm2_v2
 #define cublasSscal cublasSscal_v2
@@ -289,6 +293,18 @@ cublasStatus_t cublasSdot_v2(cublasHandle_t handle, int n, const float *x,
     int incx, const float *y, int incy, float *result);
 cublasStatus_t cublasDdot_v2(cublasHandle_t handle, int n, const double *x,
     int incx, const double *y, int incy, double *result);
+cublasStatus_t cublasCdotu_v2(cublasHandle_t handle, int n,
+    const cuComplex *x, int incx, const cuComplex *y, int incy,
+    cuComplex *result);
+cublasStatus_t cublasCdotc_v2(cublasHandle_t handle, int n,
+    const cuComplex *x, int incx, const cuComplex *y, int incy,
+    cuComplex *result);
+cublasStatus_t cublasZdotu_v2(cublasHandle_t handle, int n,
+    const cuDoubleComplex *x, int incx, const cuDoubleComplex *y, int incy,
+    cuDoubleComplex *result);
+cublasStatus_t cublasZdotc_v2(cublasHandle_t handle, int n,
+    const cuDoubleComplex *x, int incx, const cuDoubleComplex *y, int incy,
+    cuDoubleComplex *result);
 cublasStatus_t cublasSnrm2_v2(cublasHandle_t handle, int n, const float *x,
     int incx, float *result);
 cublasStatus_t cublasDnrm2_v2(cublasHandle_t handle, int n, const double *x,

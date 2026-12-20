@@ -120,6 +120,27 @@ cublasDdot_v2(cublasHandle_t handle, int n, const double *x, int incx,
 	    x, incx, y, incy), result));
 }
 
+/* The typed complex dots use the same storage and execution types as DotEx. */
+#define CB_COMPLEX_DOT_EXPORT(NAME, COMPLEX, TYPE, CONJUGATE)              \
+	cublasStatus_t                                                    \
+	NAME(cublasHandle_t handle, int n, const COMPLEX *x, int incx,       \
+	    const COMPLEX *y, int incy, COMPLEX *out)                       \
+	{                                                                  \
+		struct cb_reduce_job job = reduce_job(CB_REDUCE_DOT,         \
+		    CB_REDUCE_FLOAT, n, x, incx, y, incy);                    \
+		job.extended = true;                                        \
+		job.conjugate_x = CONJUGATE;                                 \
+		job.input = job.output = TYPE;                              \
+		return (reduce(handle, job, out));                           \
+	}
+
+CB_COMPLEX_DOT_EXPORT(cublasCdotu_v2, cuComplex, CUDA_C_32F, false)
+CB_COMPLEX_DOT_EXPORT(cublasCdotc_v2, cuComplex, CUDA_C_32F, true)
+CB_COMPLEX_DOT_EXPORT(cublasZdotu_v2, cuDoubleComplex, CUDA_C_64F, false)
+CB_COMPLEX_DOT_EXPORT(cublasZdotc_v2, cuDoubleComplex, CUDA_C_64F, true)
+
+#undef CB_COMPLEX_DOT_EXPORT
+
 static cublasStatus_t
 reduce_ex(cublasHandle_t handle, struct cb_reduce_job job, cudaDataType_t input,
     cudaDataType_t input_y, cudaDataType_t output, void *result,

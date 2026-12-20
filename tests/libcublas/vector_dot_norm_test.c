@@ -11,7 +11,7 @@
 
 #include <cublas_v2.h>
 #ifdef VECTOR_DOT_DEVICE
-#include <cuda_runtime_api.h>
+#include "vector_dot_device_fixture.h"
 #endif
 
 #ifdef VECTOR_TEST_DOUBLE
@@ -150,24 +150,14 @@ run_device(cublasHandle_t h, const struct fixture *initial, bool fake,
     bool invalid_only)
 {
 	cudaStream_t stream;
-	void *memory;
+	struct fixture *device = open_dot_device(h, &stream, initial,
+	    sizeof(*initial));
 	real readback[RESULT_COUNT];
 
-	assert(cudaStreamCreate(&stream) == cudaSuccess);
-	assert(cublasSetStream(h, stream) == CUBLAS_STATUS_SUCCESS);
-	assert(cudaMalloc(&memory, sizeof(*initial)) == cudaSuccess);
-	struct fixture *device = memory;
-
-	assert(cudaMemcpyAsync(device, initial, sizeof(*initial),
-	    cudaMemcpyHostToDevice, stream) == cudaSuccess);
-	assert(cublasSetPointerMode(h,
-	    CUBLAS_POINTER_MODE_DEVICE) == CUBLAS_STATUS_SUCCESS);
 	check_invalid(h, device, device->output);
 	if (!invalid_only)
 		run_cases(h, device, device->output);
-	assert(cudaMemcpyAsync(readback, device->output, sizeof(readback),
-	    cudaMemcpyDeviceToHost, stream) == cudaSuccess);
-	assert(cudaStreamSynchronize(stream) == cudaSuccess);
+	read_dot_results(stream, readback, device->output, sizeof(readback));
 	if (fake || invalid_only)
 		verify_untouched(readback);
 	else

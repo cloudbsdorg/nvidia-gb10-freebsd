@@ -2156,3 +2156,8 @@ scratch in tmp/.
 
 - Expose scalar, strided and pointer-array Zgemm and scalar Zgemv. Keep complex FP64 arithmetic, matrix spans and device scalar transport at their declared widths.
 - Guarded missing-export reds and host precision, conjugation and invalid-argument checks. Fake launches exercised the three GEMM forms and scalar GEMV, with intentional launch refusals.
+
+## 2026-12-20 #2433 Add native complex dot products
+
+- Add unconjugated and conjugated dot products for complex FP32 and FP64. Reuse native reduction validation, signed increments, and host and device result-pointer modes.
+- Guarded missing-declaration reds, host arithmetic and precision checks, and fake launches for both result-pointer modes with intentional stale-stream refusals.

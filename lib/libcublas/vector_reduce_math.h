@@ -26,6 +26,7 @@ struct cb_reduce_job {
 	enum cb_reduce_op op;
 	enum cb_reduce_type type;
 	bool extended;
+	bool conjugate_x;
 	cudaDataType_t input, output;
 };
 
@@ -156,11 +157,16 @@ cb_reduce_dot_ex(const struct cb_reduce_job *job)
 	const ptrdiff_t first_y = cb_dot_first(job->n, sy);
 	struct cb_vector_value sum = {0, 0};
 
-	for (int i = 0; i < job->n; i++)
-		sum = cb_vector_madd(
-		    cb_vector_value_at(job->x, job->input, first_x + i * sx),
-		    cb_vector_value_at(job->y, job->input, first_y + i * sy),
-		    sum, job->input);
+	for (int i = 0; i < job->n; i++) {
+		struct cb_vector_value x = cb_vector_value_at(job->x,
+		    job->input, first_x + i * sx);
+		const struct cb_vector_value y = cb_vector_value_at(job->y,
+		    job->input, first_y + i * sy);
+
+		if (job->conjugate_x)
+			x.im = -x.im;
+		sum = cb_vector_madd(x, y, sum, job->input);
+	}
 	return (sum);
 }
 
