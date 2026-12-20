@@ -8,7 +8,7 @@ LIB=		cublasLt
 SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 API=		${.CURDIR}/../api
-SRCS=		cublaslt_handle.c cublaslt_object.c cublaslt_matmul.c \
+SRCS=		cublaslt_handle.c cublaslt_status.c cublaslt_object.c cublaslt_matmul.c \
 		cublaslt_api_gen.c
 SDKINC?=	${.CURDIR}/../../cuda-native/sdk/include
 CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \

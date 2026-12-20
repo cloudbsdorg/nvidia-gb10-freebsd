@@ -96,6 +96,10 @@ typedef enum cublasLtMatmulPreferenceAttributes_t {
 } cublasLtMatmulPreferenceAttributes_t;
 
 size_t cublasLtGetVersion(void);
+size_t cublasLtGetCudartVersion(void);
+cublasStatus_t cublasLtGetProperty(libraryPropertyType type, int *value);
+const char *cublasLtGetStatusName(cublasStatus_t status);
+const char *cublasLtGetStatusString(cublasStatus_t status);
 cublasStatus_t cublasLtCreate(cublasLtHandle_t *lightHandle);
 cublasStatus_t cublasLtDestroy(cublasLtHandle_t lightHandle);
 

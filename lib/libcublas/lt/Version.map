@@ -8,6 +8,10 @@
 libcublasLt.so.13 {
 	global:
 		cublasLtGetVersion;
+		cublasLtGetCudartVersion;
+		cublasLtGetProperty;
+		cublasLtGetStatusName;
+		cublasLtGetStatusString;
 		cublasLtCreate;
 		cublasLtDestroy;
 		cublasLtMatmulDescCreate;

@@ -8,8 +8,11 @@
  */
 #include <stdlib.h>
 
+#include <cuda_runtime_api.h>
+
 #include "cublas_backend.h"
 #include "cublas_internal.h"
+#include "cublas_version.h"
 
 int
 cb_handle_valid(cublasHandle_t h)
@@ -79,25 +82,16 @@ cublasNativeGetVersion(int *major, int *minor, int *patch)
 		*patch = CUBLAS_VER_PATCH;
 }
 
+size_t
+cublasGetCudartVersion(void)
+{
+	return (CUDART_VERSION);
+}
+
 cublasStatus_t
 cublasGetProperty(libraryPropertyType type, int *value)
 {
-	if (value == NULL)
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	switch (type) {
-	case MAJOR_VERSION:
-		cublasNativeGetVersion(value, NULL, NULL);
-		break;
-	case MINOR_VERSION:
-		cublasNativeGetVersion(NULL, value, NULL);
-		break;
-	case PATCH_LEVEL:
-		cublasNativeGetVersion(NULL, NULL, value);
-		break;
-	default:
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	}
-	return (CUBLAS_STATUS_SUCCESS);
+	return (cb_version_property(type, value));
 }
 
 cublasStatus_t

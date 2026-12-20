@@ -19,6 +19,8 @@ libcublas.so.13 {
 		cublasSetMathMode;
 		cublasSetWorkspace_v2;
 		cublasGetStatusString;
+		cublasGetStatusName;
+		cublasGetCudartVersion;
 		cublasNativeGetVersion;
 		cublasSgemm_v2;
 		cublasSgemmBatched;

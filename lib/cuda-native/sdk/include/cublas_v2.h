@@ -152,6 +152,8 @@ typedef struct __half __half;
 #define cublasGetVersion cublasGetVersion_v2
 
 const char *cublasGetStatusString(cublasStatus_t status);
+const char *cublasGetStatusName(cublasStatus_t status);
+size_t cublasGetCudartVersion(void);
 cublasStatus_t cublasCreate_v2(cublasHandle_t *handle);
 cublasStatus_t cublasDestroy_v2(cublasHandle_t handle);
 cublasStatus_t cublasGetVersion_v2(cublasHandle_t handle, int *version);

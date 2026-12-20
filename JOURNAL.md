@@ -2127,3 +2127,8 @@ scratch in tmp/.
 
 - Add FP32, FP64 and complex FP32 batched solves from packed LU factors. Use the specified transpose mode and the corresponding pivot order.
 - Guarded missing-export reds, host packed-LU solves for each transpose mode, inverse pivots and invalid inputs, and an accepted and refused fake launch per precision.
+
+## 2026-12-20 #2433 Add native cuBLAS status names and runtime version queries
+
+- Add cublasGetStatusName, cublasGetCudartVersion and the handle-free cuBLASLt equivalents (status name and string, runtime version, library property). Both libraries compile the same private status table and report their own build's CUDA runtime version.
+- Red: the fixture failed to compile for the undeclared names; green: names, descriptions, versions, and null and unknown inputs pass. The startup fixture also checks that classic queries import no new Lt symbols.

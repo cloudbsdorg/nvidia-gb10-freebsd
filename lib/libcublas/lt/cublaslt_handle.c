@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * The cuBLASLt handle: ggml creates one per device and destroys it at exit;
- * nothing else of cuBLASLt keeps state in it.
+ * nothing else of cuBLASLt keeps state in it. Also reports library versions.
  */
 #include <stdint.h>
 #include <stdlib.h>
 
+#include <cuda_runtime_api.h>
+
+#include "../cublas_version.h"
 #include "cublaslt_internal.h"
 
 int
@@ -20,6 +23,18 @@ size_t
 cublasLtGetVersion(void)
 {
 	return (CUBLAS_VERSION);
+}
+
+size_t
+cublasLtGetCudartVersion(void)
+{
+	return (CUDART_VERSION);
+}
+
+cublasStatus_t
+cublasLtGetProperty(libraryPropertyType type, int *value)
+{
+	return (cb_version_property(type, value));
 }
 
 cublasStatus_t
