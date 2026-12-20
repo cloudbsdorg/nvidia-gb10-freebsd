@@ -2232,3 +2232,11 @@ Skip comments before the terminator and preserve source line counts.
 For cnot.b32 test the sign bit of the input combined with its negation.
 The host reference and both target compilers now accept the new cases.
 GB206 and GB10 execution remains pending.
+
+## 2026-12-20 #2433 Word comparisons and selection
+
+The native compiler rejected set, slct and a trial expansion using selp.
+Use bitwise selection for signed conditions and compare sign bits
+separately when subtraction could overflow. The host oracle checks
+aliased operands, signed extremes and binary32 truth values. Both
+targets compile all 80 cases. Device comparisons remain pending.

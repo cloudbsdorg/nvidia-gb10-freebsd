@@ -45,6 +45,13 @@ def lower(body):
         ctypes.CDLL(None).free(ctypes.c_void_p(output))
 
 
+FLOAT_ONE = 0x3f800000  # IEEE binary32 1.0
+
+
+def signed_word(value):
+    return ctypes.c_int32(value).value
+
+
 def mask(bits):
     return (1 << bits) - 1
 
@@ -1043,6 +1050,49 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ('exit /;', 'exit /**/ %r;', 'exit /*;', 'exit //;',
                      'exit /*a*/x;', '} .func helper() { exit /**/;'):
             self.assertEqual(lower(body), body)
+
+    def test_slct(self):
+        for kind in ('b32', 'u32', 's32', 'f32'):
+            for sign in (0, 1, mask(WORD - 1), 1 << (WORD - 1), mask(WORD)):
+                with self.subTest(kind=kind, sign=sign):
+                    a, b = mask(WORD), 1
+                    self.assertEqual(evaluate(f'slct.{kind}.s32 %d,%a,%b,%d;',
+                                              a=a, b=b, d=sign),
+                                     b if sign >> (WORD - 1) else a)
+        for body in ('slct.b32.f32 %d,%a,%b,%c;', 'slct.b32.s32 %d,%a,%b;',
+                     'slct.x32.s32 %d,%a,%b,%c;', 'slct.b32.s32 %d,%a,%b,%__cn_t;'):
+            self.assertEqual(lower(body), body)
+
+    def test_set(self):
+        import operator
+        for source in ('u32', 's32'):
+            for kind in ('s32', 'u32', 'f32'):
+                truth = FLOAT_ONE if kind == 'f32' else mask(WORD)
+                for cmp in ('eq', 'ne', 'lt', 'le', 'gt', 'ge'):
+                    for a, b in ((0, 0), (1, 0), (0, 1), (mask(WORD), 0),
+                                     (mask(WORD - 1), 1 << (WORD - 1)),
+                                     (1 << (WORD - 1), mask(WORD - 1))):
+                        left = signed_word(a) if source == 's32' else a
+                        right = signed_word(b) if source == 's32' else b
+                        want = truth if getattr(operator, cmp)(left, right) else 0
+                        body = f'set.{cmp}.{kind}.{source} %d,%d,%b;'
+                        with self.subTest(body=body, a=a, b=b):
+                            self.assertEqual(evaluate(body, d=a, b=b), want)
+        for body in ('set.bad.u32.s32 %d,%a,%b;', 'set.lt.b32.s32 %d,%a,%b;',
+                     'set.eq.u32.u32 %d,%a;', 'set.eq.s32.s32 %d,%a,%__cn_t;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_selection(self):
+        for sm in ('120', '121'):
+            for kind in ('b32', 'u32', 's32', 'f32'):
+                with self.subTest(kind=kind, sm=sm):
+                    self.compile_body(f'slct.{kind}.s32 %d,%a,%b,%d;', sm=sm)
+            for source in ('s32', 'u32'):
+                for kind in ('u32', 's32', 'f32'):
+                    for cmp in ('eq', 'ne', 'lt', 'le', 'gt', 'ge'):
+                        with self.subTest(source=source, kind=kind, cmp=cmp, sm=sm):
+                            self.compile_body(f'set.{cmp}.{kind}.{source} %d,%a,%b;', sm=sm)
 
     def test_cnot(self):
         for value in (0, 1, 2, 1 << (WORD - 1), mask(WORD)):

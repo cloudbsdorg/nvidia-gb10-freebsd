@@ -135,32 +135,6 @@ temporary(const char *reg)
 	    !strcmp(reg, "%__cn_r") || !strcmp(reg, "%__cn_s"));
 }
 
-static void
-emit_funnel(FILE *out, const char *dst, const char *lo, const char *hi,
-    const char *count, bool left, bool wrap)
-{
-	fputs("{ .reg .b64 %__cn_x; .reg .b64 %__cn_y; .reg .b32 %__cn_n;", out);
-	if (wrap)
-		fprintf(out, "and.b32 %%__cn_n,%s,%u;", count, WORD - 1);
-	else {
-		/* Negating the high bits yields a negative word exactly when
-		 * count >= WORD. Select WORD in that case by masked XOR. */
-		enum { WORD_LOG2 = 5 };
-		fprintf(out, ".reg .b32 %%__cn_t; shr.u32 %%__cn_n,%s,%u;"
-		    "sub.u32 %%__cn_n,0,%%__cn_n; shr.s32 %%__cn_n,%%__cn_n,%u;"
-		    "xor.b32 %%__cn_t,%s,%u; and.b32 %%__cn_n,%%__cn_n,%%__cn_t;"
-		    "xor.b32 %%__cn_n,%%__cn_n,%s;", count, WORD_LOG2, WORD - 1,
-		    count, WORD, count);
-	}
-	fprintf(out, "cvt.u64.u32 %%__cn_x,%s; cvt.u64.u32 %%__cn_y,%s;"
-	    "shl.b64 %%__cn_y,%%__cn_y,%u; or.b64 %%__cn_x,%%__cn_x,%%__cn_y;"
-	    "%s %%__cn_x,%%__cn_x,%%__cn_n;",
-	    lo, hi, WORD, left ? "shl.b64" : "shr.u64");
-	if (left)
-		fprintf(out, "shr.u64 %%__cn_x,%%__cn_x,%u;", WORD);
-	fprintf(out, "cvt.u32.u64 %s,%%__cn_x; }", dst);
-}
-
 /* The low and high words form a single unsigned double word. PTX shf
  * selects the high result for a left shift and the low for a right shift. */
 static const char *
@@ -192,7 +166,7 @@ ternary(FILE *out, const char *p, const char *end)
 	if (!left && !wrap && !MATCH("shf.r.clamp.b32"))
 		return (NULL);
 #undef MATCH
-	emit_funnel(out, dst, lo, hi, count, left, wrap);
+	ptx_funnel(out, dst, lo, hi, count, left, wrap);
 	return (p);
 }
 
@@ -470,6 +444,13 @@ scalar(FILE *out, const char *p, const char *end)
 }
 
 const char *
+ptx_register(const char *p, const char *end, char *reg, char delimiter)
+{
+	const char *next = p ? operand(p, end, reg, delimiter) : NULL;
+	return (next && !temporary(reg) ? next : NULL);
+}
+
+const char *
 ptx_expand(FILE *out, const char *p, const char *end)
 {
 	const char *next = advice(p, end);
@@ -481,6 +462,9 @@ ptx_expand(FILE *out, const char *p, const char *end)
 	if (end - p >= (ptrdiff_t)(sizeof("stm") - 1) &&
 	    !memcmp(p, "stm", sizeof("stm") - 1))
 		return (matrix_store(out, p, end));
+	if ((size_t)(end - p) >= sizeof("set.") - 1 &&
+	    (!memcmp(p, "set.", sizeof("set.") - 1) || !memcmp(p, "slct", sizeof("slct") - 1)))
+		return (ptx_selection(out, p, end));
 	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
 		return (vector_memory(out, p, end));
 	if ((size_t)(end - p) >= sizeof("shf.") - 1 &&

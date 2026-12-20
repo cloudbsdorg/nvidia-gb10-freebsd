@@ -30,6 +30,8 @@ bool ptx_mma(FILE *, enum mma_input, const struct vector_access *,
     const struct vector_access *, const struct vector_access *,
     const struct vector_access *);
 
+const char *ptx_register(const char *, const char *, char *, char);
+const char *ptx_selection(FILE *, const char *, const char *);
 const char *ptx_expand(FILE *, const char *, const char *);
 bool ptx_lane(FILE *, const char *, const char *);
 void ptx_transpose(FILE *, const char *, const char *);
@@ -46,6 +48,7 @@ void ptx_pack(FILE *, bool, const char *, const char *, const char *);
 void ptx_tf32(FILE *, const char *, const char *);
 void ptx_extreme(FILE *, bool, bool, bool, const char *, const char *,
     const char *);
+void ptx_funnel(FILE *, const char *, const char *, const char *, const char *, bool, bool);
 bool ptx_permute(FILE *, const char *, size_t, const char *, const char *,
     const char *, const char *);
 

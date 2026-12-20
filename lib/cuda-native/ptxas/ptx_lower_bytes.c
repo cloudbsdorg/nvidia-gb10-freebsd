@@ -87,3 +87,29 @@ ptx_permute(FILE *out, const char *op, size_t len, const char *dst,
 	fprintf(out, "mov.b32 %s,%%__cn_r; }", dst);
 	return (true);
 }
+
+void
+ptx_funnel(FILE *out, const char *dst, const char *lo, const char *hi,
+    const char *count, bool left, bool wrap)
+{
+	fputs("{ .reg .b64 %__cn_x; .reg .b64 %__cn_y; .reg .b32 %__cn_n;", out);
+	if (wrap)
+		fprintf(out, "and.b32 %%__cn_n,%s,%u;", count, WORD_BITS - 1);
+	else {
+		/* Negating the high bits yields a negative word exactly when
+		 * count >= WORD. Select WORD in that case by masked XOR. */
+		enum { WORD_LOG2 = 5 };
+		fprintf(out, ".reg .b32 %%__cn_t; shr.u32 %%__cn_n,%s,%u;"
+		    "sub.u32 %%__cn_n,0,%%__cn_n; shr.s32 %%__cn_n,%%__cn_n,%u;"
+		    "xor.b32 %%__cn_t,%s,%u; and.b32 %%__cn_n,%%__cn_n,%%__cn_t;"
+		    "xor.b32 %%__cn_n,%%__cn_n,%s;", count, WORD_LOG2, WORD_BITS - 1,
+		    count, WORD_BITS, count);
+	}
+	fprintf(out, "cvt.u64.u32 %%__cn_x,%s; cvt.u64.u32 %%__cn_y,%s;"
+	    "shl.b64 %%__cn_y,%%__cn_y,%u; or.b64 %%__cn_x,%%__cn_x,%%__cn_y;"
+	    "%s %%__cn_x,%%__cn_x,%%__cn_n;",
+	    lo, hi, WORD_BITS, left ? "shl.b64" : "shr.u64");
+	if (left)
+		fprintf(out, "shr.u64 %%__cn_x,%%__cn_x,%u;", WORD_BITS);
+	fprintf(out, "cvt.u32.u64 %s,%%__cn_x; }", dst);
+}

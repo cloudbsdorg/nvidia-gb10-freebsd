@@ -9,7 +9,7 @@
 # (lib/cuda-native/sources.sh reads it).
 
 SRCS=	ptxas_main.c ptxas_options.c ptxas_input.c ptxas_helper.c \
-	ptxas_run.c ptxas_report.c ptx_lower.c ptx_lower_source.c ptx_lower_bytes.c ptx_lower_half.c ptx_lower_convert.c ptx_lower_warp.c
+	ptxas_run.c ptxas_report.c ptx_lower.c ptx_lower_source.c ptx_lower_select.c ptx_lower_bytes.c ptx_lower_half.c ptx_lower_convert.c ptx_lower_warp.c
 
 # ptxas_options.def, the option table, is a data file that ptxas_options.c
 # includes; mksdk.sh copies it beside the sources.
