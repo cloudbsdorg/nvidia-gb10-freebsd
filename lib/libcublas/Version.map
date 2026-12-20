@@ -58,6 +58,8 @@ libcublas.so.13 {
 		cublasZgemvStridedBatched;
 		cublasSetVector;
 		cublasGetVector;
+		cublasSetMatrix;
+		cublasGetMatrix;
 		cublasIsamax_v2;
 		cublasIdamax_v2;
 		cublasSasum_v2;

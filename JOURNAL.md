@@ -2204,3 +2204,9 @@ scratch in tmp/.
 
 - Add pointer-array and signed-stride ZGEMV using the native complex FP64 arithmetic, scalar modes, and buffer-width validation.
 - Guarded missing-declaration reds, host arithmetic and sixteen-byte extent checks, and fake launch, intentional closed-stream, and existing precision regressions.
+
+## 2026-12-20 #2433 Add native synchronous cuBLAS matrix copies
+
+- Add set and get for column-major matrices, preflight device mappings before writes, and retain the existing vector transfers through the same synchronous copy path.
+- Keep the four async transfer rows missing until the native stream supports host-asynchronous pinned host-device copies.
+- Guarded missing-declaration reds, fake padded and pinned transfers, disjoint device columns and access errors, and SDK header checks.

@@ -15,9 +15,9 @@
 #define CB_DRIVER_DEFAULT "libcuda.so.1"
 #define CB_DRIVER_ENV "CUDA_NATIVE_DRIVER_LIBRARY"
 
-enum vector_direction { VECTOR_TO_DEVICE, VECTOR_FROM_DEVICE };
+enum transfer_direction { TRANSFER_TO_DEVICE, TRANSFER_FROM_DEVICE };
 
-struct vector_driver {
+struct transfer_driver {
 	__typeof__(&cuCtxGetCurrent) context;
 	__typeof__(&cuPointerGetAttributes) attributes;
 	__typeof__(&cuStreamSynchronize) sync;
@@ -25,15 +25,15 @@ struct vector_driver {
 	__typeof__(&cuMemcpyDtoH) get;
 };
 
-struct vector_span {
+struct transfer_span {
 	uintptr_t base;
 	size_t step, bytes;
 };
 
-struct vector_request {
-	struct vector_span host, device;
+struct transfer_request {
+	struct transfer_span host, device;
 	size_t count, width;
-	enum vector_direction direction;
+	enum transfer_direction direction;
 };
 
 static const char *
@@ -56,7 +56,7 @@ driver_symbol(void *handle, const Link_map *owner, const char *name)
 }
 
 static void *
-driver_open(struct vector_driver *driver)
+driver_open(struct transfer_driver *driver)
 {
 	void *handle = dlopen(driver_name(), RTLD_NOLOAD | RTLD_NOW | RTLD_LOCAL);
 	Link_map *owner;
@@ -85,13 +85,13 @@ invalid:
 }
 
 static bool
-span_init(struct vector_span *span, const void *address, size_t count,
-    size_t width, size_t inc)
+span_init(struct transfer_span *span, const void *address, size_t count,
+    size_t width, size_t element_size, size_t leading_dimension)
 {
-	if (address == NULL || inc > SIZE_MAX / width)
+	if (address == NULL || leading_dimension > SIZE_MAX / element_size)
 		return (false);
 	span->base = (uintptr_t)address;
-	span->step = width * inc;
+	span->step = element_size * leading_dimension;
 	if (count - 1 > (SIZE_MAX - width) / span->step)
 		return (false);
 	span->bytes = (count - 1) * span->step + width;
@@ -108,7 +108,7 @@ range_contains(CUdeviceptr base, size_t size, uintptr_t at, size_t bytes)
  * its host address, not its GPU address, and contain the complete host span.
  */
 static bool
-host_range(const struct vector_driver *driver, const struct vector_span *span)
+host_range(const struct transfer_driver *driver, const struct transfer_span *span)
 {
 	CUpointer_attribute keys[] = {
 		CU_POINTER_ATTRIBUTE_HOST_POINTER,
@@ -129,7 +129,7 @@ host_range(const struct vector_driver *driver, const struct vector_span *span)
 }
 
 static bool
-device_range(const struct vector_driver *driver, CUcontext expected,
+device_range(const struct transfer_driver *driver, CUcontext expected,
     unsigned int access, uintptr_t address, size_t width)
 {
 	CUpointer_attribute keys[] = {
@@ -155,12 +155,12 @@ device_range(const struct vector_driver *driver, CUcontext expected,
 	    range_contains(base, bytes, address, width));
 }
 
-/* A vector spanning distinct VMM mappings can be valid even if the gaps
- * between its data are unmapped. Check each copied element before any write.
+/* Vectors and matrices can span distinct VMM mappings with unmapped gaps.
+ * Check every segment that will be copied before making the first write.
  */
 static bool
-device_elements(const struct vector_driver *driver, CUcontext context,
-    unsigned int access, const struct vector_request *request)
+device_segments(const struct transfer_driver *driver, CUcontext context,
+    unsigned int access, const struct transfer_request *request)
 {
 	for (size_t i = 0; i < request->count; i++)
 		if (!device_range(driver, context, access,
@@ -170,17 +170,17 @@ device_elements(const struct vector_driver *driver, CUcontext context,
 }
 
 static CUresult
-copy_bytes(const struct vector_driver *driver, enum vector_direction direction,
+copy_bytes(const struct transfer_driver *driver, enum transfer_direction direction,
     uintptr_t host, uintptr_t device, size_t count)
 {
-	if (direction == VECTOR_TO_DEVICE)
+	if (direction == TRANSFER_TO_DEVICE)
 		return (driver->set(device, (const void *)host, count));
 	return (driver->get((void *)host, device, count));
 }
 
 static CUresult
-copy_elements(const struct vector_driver *driver,
-    const struct vector_request *request)
+copy_segments(const struct transfer_driver *driver,
+    const struct transfer_request *request)
 {
 	for (size_t i = 0; i < request->count; i++) {
 		CUresult status = copy_bytes(driver, request->direction,
@@ -193,10 +193,21 @@ copy_elements(const struct vector_driver *driver,
 	return (CUDA_SUCCESS);
 }
 
-static cublasStatus_t
-transfer(const struct vector_driver *driver, const struct vector_request *request)
+static CUresult
+copy_request(const struct transfer_driver *driver,
+    const struct transfer_request *request, bool whole)
 {
-	const unsigned int access = request->direction == VECTOR_TO_DEVICE ?
+	if (whole && request->device.step == request->width &&
+	    request->host.step == request->width)
+		return (copy_bytes(driver, request->direction, request->host.base,
+		    request->device.base, request->device.bytes));
+	return (copy_segments(driver, request));
+}
+
+static cublasStatus_t
+transfer(const struct transfer_driver *driver, const struct transfer_request *request)
+{
+	const unsigned int access = request->direction == TRANSFER_TO_DEVICE ?
 	    CU_MEM_ACCESS_FLAGS_PROT_READWRITE : CU_MEM_ACCESS_FLAGS_PROT_READ;
 	CUcontext context;
 	CUresult status;
@@ -207,35 +218,44 @@ transfer(const struct vector_driver *driver, const struct vector_request *reques
 	const bool whole = device_range(driver, context, access,
 	    request->device.base, request->device.bytes);
 
-	if (!whole && !device_elements(driver, context, access, request))
+	if (!whole && !device_segments(driver, context, access, request))
 		return (CUBLAS_STATUS_MAPPING_ERROR);
 	if (driver->sync(NULL) != CUDA_SUCCESS)
 		return (CUBLAS_STATUS_MAPPING_ERROR);
-	if (whole && request->device.step == request->width &&
-	    request->host.step == request->width)
-		status = copy_bytes(driver, request->direction, request->host.base,
-		    request->device.base, request->device.bytes);
-	else
-		status = copy_elements(driver, request);
+	status = copy_request(driver, request, whole);
 	return (status == CUDA_SUCCESS ? CUBLAS_STATUS_SUCCESS :
 	    CUBLAS_STATUS_MAPPING_ERROR);
 }
 
-static cublasStatus_t
-vector_copy(enum vector_direction direction, int n, int width, const void *host,
-    int host_inc, const void *device, int device_inc)
+static bool
+transfer_shape_valid(int rows, int cols, int elem_size, int host_ld, int device_ld)
 {
-	if (n < 0 || width <= 0 || host_inc <= 0 || device_inc <= 0)
+	return (rows >= 0 && cols >= 0 && elem_size > 0 && host_ld > 0 &&
+	    device_ld > 0 && rows <= host_ld && rows <= device_ld);
+}
+
+/* The contiguous segment is a column for matrices and one element for
+ * vectors. The leading dimension gives the distance between segment starts.
+ */
+static cublasStatus_t
+transfer_copy(enum transfer_direction direction, int rows, int cols,
+    int elem_size, const void *host, int host_ld, const void *device,
+    int device_ld)
+{
+	if (!transfer_shape_valid(rows, cols, elem_size, host_ld, device_ld))
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (n == 0)
+	if (rows == 0 || cols == 0)
 		return (CUBLAS_STATUS_SUCCESS);
+	if ((size_t)rows > SIZE_MAX / (size_t)elem_size)
+		return (CUBLAS_STATUS_INVALID_VALUE);
 
-	struct vector_request request = { .count = n, .width = width,
+	const size_t width = (size_t)rows * (size_t)elem_size;
+	struct transfer_request request = { .count = cols, .width = width,
 	    .direction = direction };
-	struct vector_driver driver;
+	struct transfer_driver driver;
 
-	if (!span_init(&request.host, host, n, width, host_inc) ||
-	    !span_init(&request.device, device, n, width, device_inc))
+	if (!span_init(&request.host, host, cols, width, elem_size, host_ld) ||
+	    !span_init(&request.device, device, cols, width, elem_size, device_ld))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	void *handle = driver_open(&driver);
 
@@ -250,11 +270,27 @@ vector_copy(enum vector_direction direction, int n, int width, const void *host,
 cublasStatus_t
 cublasSetVector(int n, int elemSize, const void *x, int incx, void *y, int incy)
 {
-	return (vector_copy(VECTOR_TO_DEVICE, n, elemSize, x, incx, y, incy));
+	return (transfer_copy(TRANSFER_TO_DEVICE, 1, n, elemSize, x, incx, y, incy));
 }
 
 cublasStatus_t
 cublasGetVector(int n, int elemSize, const void *x, int incx, void *y, int incy)
 {
-	return (vector_copy(VECTOR_FROM_DEVICE, n, elemSize, y, incy, x, incx));
+	return (transfer_copy(TRANSFER_FROM_DEVICE, 1, n, elemSize, y, incy, x, incx));
+}
+
+cublasStatus_t
+cublasSetMatrix(int rows, int cols, int elemSize, const void *A, int lda,
+    void *B, int ldb)
+{
+	return (transfer_copy(TRANSFER_TO_DEVICE, rows, cols, elemSize, A, lda,
+	    B, ldb));
+}
+
+cublasStatus_t
+cublasGetMatrix(int rows, int cols, int elemSize, const void *A, int lda,
+    void *B, int ldb)
+{
+	return (transfer_copy(TRANSFER_FROM_DEVICE, rows, cols, elemSize, B, ldb,
+	    A, lda));
 }

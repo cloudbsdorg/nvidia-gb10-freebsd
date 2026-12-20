@@ -13,7 +13,7 @@ SRCS=		cublas_handle.c cublas_status.c cublas_gemm.c \
 		cublas_backend.c cublas_check.c cublas_host.c cublas_refuse.c \
 		cublas_grouped.c cublas_api_gen.c
 SRCS+=		cublas_gemv.c
-SRCS+=		cublas_vector_transfer.c
+SRCS+=		cublas_transfer.c
 SRCS+=		cublas_vector_reduce.c
 SRCS+=		cublas_vector_update.c
 # The scaled norm only takes square roots of nonnegative values.
@@ -36,7 +36,7 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
-INCS+=		${SDK_HEADERS}/cublas_solver_api.h
+INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
 

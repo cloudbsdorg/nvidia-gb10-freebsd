@@ -248,10 +248,7 @@ cublasStatus_t cublasStrsmBatched(cublasHandle_t handle,
 
 #include "cublas_gemv_api.h"
 
-cublasStatus_t cublasSetVector(int n, int elemSize, const void *x, int incx,
-    void *y, int incy);
-cublasStatus_t cublasGetVector(int n, int elemSize, const void *x, int incx,
-    void *y, int incy);
+#include <cublas_transfer.h>
 
 cublasStatus_t cublasIsamax_v2(cublasHandle_t handle, int n, const float *x,
     int incx, int *result);
