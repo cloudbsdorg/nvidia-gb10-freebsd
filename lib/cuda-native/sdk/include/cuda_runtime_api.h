@@ -232,6 +232,14 @@ extern cudaError_t cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
 #endif
     );
 
+extern cudaError_t cudaGetDriverEntryPointByVersion(const char *symbol,
+    void **funcPtr, unsigned int cudaVersion, unsigned long long flags,
+    cudaDriverEntryPointQueryResult *driverStatus
+#ifdef __cplusplus
+    = NULL
+#endif
+    );
+
 /* ---- the registration contract of clang's CUDA mode ---- */
 
 /*

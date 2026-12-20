@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  * Runtime access to the Driver API's versioned function addresses.
  */
+#include <limits.h>
+
 #include "cudart_internal.h"
 
-cudaError_t
-cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
+static cudaError_t
+driver_entry_lookup(const char *symbol, void **funcPtr, unsigned int version,
     unsigned long long flags, cudaDriverEntryPointQueryResult *driverStatus)
 {
 	CUdriverProcAddressQueryResult query = CU_GET_PROC_ADDRESS_SYMBOL_NOT_FOUND;
@@ -44,8 +46,15 @@ cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
 		return (cudart_fail(cudaErrorNotSupported,
 		    "the driver does not provide versioned entry point lookup"));
 
+	/* The Driver API takes a signed version and cannot represent this
+	 * request. Return the same query outcome as an unsupported version. */
+	if (version > INT_MAX) {
+		if (driverStatus != NULL)
+			*driverStatus = cudaDriverEntryPointVersionNotSufficent;
+		return (cudaSuccess);
+	}
 	result = cudart_driver_api.cuGetProcAddress_v2(symbol, &address,
-	    CUDART_VERSION, driver_flags, &query);
+	    (int)version, driver_flags, &query);
 	if (result != CUDA_SUCCESS && result != CUDA_ERROR_NOT_FOUND &&
 	    !(result == CUDA_ERROR_INVALID_VALUE &&
 	    query == CU_GET_PROC_ADDRESS_VERSION_NOT_SUFFICIENT))
@@ -61,4 +70,21 @@ cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
 		*driverStatus = cudaDriverEntryPointVersionNotSufficent;
 	}
 	return (cudaSuccess);
+}
+
+cudaError_t
+cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
+    unsigned long long flags, cudaDriverEntryPointQueryResult *driverStatus)
+{
+	return (driver_entry_lookup(symbol, funcPtr, CUDART_VERSION, flags,
+	    driverStatus));
+}
+
+cudaError_t
+cudaGetDriverEntryPointByVersion(const char *symbol, void **funcPtr,
+    unsigned int cudaVersion, unsigned long long flags,
+    cudaDriverEntryPointQueryResult *driverStatus)
+{
+	return (driver_entry_lookup(symbol, funcPtr, cudaVersion, flags,
+	    driverStatus));
 }

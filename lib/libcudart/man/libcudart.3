@@ -140,6 +140,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Fn cudaDriverGetVersion "int *version"
 .Ft cudaError_t
 .Fn cudaGetDriverEntryPoint "const char *symbol" "void **funcPtr" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
+.Ft cudaError_t
+.Fn cudaGetDriverEntryPointByVersion "const char *symbol" "void **funcPtr" "unsigned int cudaVersion" "unsigned long long flags" "cudaDriverEntryPointQueryResult *driverStatus"
 .Ft void **
 .Fn __cudaRegisterFatBinary "void *wrapper"
 .Ft void
@@ -808,6 +810,8 @@ and the other refusals are the driver's, mapped as described above.
 .Ss Driver entry point lookup
 .Fn cudaGetDriverEntryPoint
 looks up the base name of a Driver API function at the Runtime API version.
+.Fn cudaGetDriverEntryPointByVersion
+passes the caller's CUDA version to the Driver's ABI lookup.
 A missing or incompatible symbol returns
 .Dv cudaSuccess
 with a null function pointer and the lookup outcome in the optional

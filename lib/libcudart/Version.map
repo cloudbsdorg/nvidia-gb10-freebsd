@@ -73,6 +73,7 @@ CUDART_1.0 {
 		cudaRuntimeGetVersion;
 		cudaDriverGetVersion;
 		cudaGetDriverEntryPoint;
+		cudaGetDriverEntryPointByVersion;
 		__cudaRegisterFatBinary;
 		__cudaRegisterFatBinaryEnd;
 		__cudaUnregisterFatBinary;

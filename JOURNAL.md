@@ -2228,3 +2228,11 @@ Allocator pool discovery and explicit pool allocation
 
 - `runtime_api-0014` `cudaDeviceGetMemPool`
 - `runtime_api-0150` `cudaMallocFromPoolAsync`
+
+## 2026-12-20 — Explicit CUDA Driver ABI lookup in the Runtime (#2433)
+
+The Runtime accepts the caller's CUDA version for Driver entry point
+lookup. Both Runtime entry points share validation, provider handling
+and query results through the native Driver table. The guarded host
+probe selects both cuGetProcAddress ABIs and checks missing symbols,
+unsupported versions, invalid arguments and unavailable providers.
