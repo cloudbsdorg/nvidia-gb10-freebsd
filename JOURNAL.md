@@ -2173,3 +2173,10 @@ Rows 0042 and 0044 failed on missing declarations. The new test passed
 ID across additional retains and gets a new ID after final release.
 The ABI version describes the size_t interfaces. It stays independent
 of the driver version. The 88 stack and 49 state checks also passed.
+
+## Function metadata and module loading mode (#2433)
+
+Rows 0067, 0241 and 0242 failed on missing SDK declarations. The driver
+builds every entry eagerly. Function names live until unload and the PTX
+parameter layout supplies offsets and sizes, including alignment gaps.
+All 34 new checks, 19 existing module checks and 22 coverage checks passed.

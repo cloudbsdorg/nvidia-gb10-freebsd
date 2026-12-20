@@ -274,6 +274,20 @@ cuModuleUnload(CUmodule hmod)
 }
 
 CUresult
+cuModuleGetLoadingMode(CUmoduleLoadingMode *mode)
+{
+	CUresult result;
+
+	if (mode == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	/* The module builder creates all functions before publishing a handle. */
+	if (result == CUDA_SUCCESS)
+		*mode = CU_MODULE_EAGER_LOADING;
+	return (result);
+}
+
+CUresult
 cuModuleGetFunctionCount(unsigned int *count, CUmodule mod)
 {
 	struct CUmod_st *m;

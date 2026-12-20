@@ -13,6 +13,7 @@
 
 #include "cuda_internal.h"
 #include "cuda_kernel_internal.h"
+#include "cuda_module_internal.h"
 
 /* The most the carveout is, as a percentage of the shared memory. */
 #define CARVEOUT_PERCENT_MAX	100
@@ -193,4 +194,54 @@ cuFuncSetAttribute(CUfunction hfunc, CUfunction_attribute attrib, int value)
 		return (CUDA_ERROR_INVALID_VALUE);
 	}
 	return (cuda_function_set_carveout(hfunc, value));
+}
+
+/* The entry and its parameter table belong to the module. Copy the
+ * requested layout while unload is excluded by the module lock. */
+CUresult
+cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset,
+    size_t *paramSize)
+{
+	const cuda_ptx_param *param;
+	CUresult result;
+
+	if (paramOffset == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(func);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else if (paramIndex >= func->entry->nparams)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else {
+		param = &func->entry->params[paramIndex];
+		*paramOffset = param->offset;
+		if (paramSize != NULL)
+			*paramSize = param->size;
+	}
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
+cuFuncGetName(const char **name, CUfunction func)
+{
+	CUresult result;
+
+	if (name == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	func = cuda_module_function_find_locked(func);
+	if (func == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else
+		*name = func->entry->name;
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
 }

@@ -244,6 +244,15 @@ typedef enum CUjit_option_enum {
 #define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
 #define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
 
+typedef enum CUmoduleLoadingMode_enum {
+	CU_MODULE_EAGER_LOADING = 1,
+	CU_MODULE_LAZY_LOADING = 2
+} CUmoduleLoadingMode;
+
+CUresult cuModuleGetLoadingMode(CUmoduleLoadingMode *mode);
+CUresult cuFuncGetName(const char **name, CUfunction func);
+CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex,
+    size_t *paramOffset, size_t *paramSize);
 CUresult cuModuleLoadData(CUmodule *module, const void *image);
 CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
     unsigned int numOptions, CUjit_option *options, void **optionValues);

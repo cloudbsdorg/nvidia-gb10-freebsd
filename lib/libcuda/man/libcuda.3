@@ -97,6 +97,14 @@ libcuda
 .Fn cuModuleGetFunctionCount "unsigned int *count" "CUmodule mod"
 .Ft CUresult
 .Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
+.Fn cuModuleGetLoadingMode "CUmoduleLoadingMode *mode"
+.Fn cuFuncGetName "const char **name" "CUfunction func"
+.Fo cuFuncGetParamInfo
+.Fa "CUfunction func"
+.Fa "size_t paramIndex"
+.Fa "size_t *paramOffset"
+.Fa "size_t *paramSize"
+.Fc
 .Ft CUresult
 .Fn cuModuleGetFunction "CUfunction *hfunc" "CUmodule hmod" "const char *name"
 .Ft CUresult
@@ -263,6 +271,17 @@ requires distinct devices and returns
 for a self pair.
 Neither provider supports direct peer mappings or peer atomics.
 All device pairs have equal performance rank zero.
+.Pp
+.Fn cuModuleGetLoadingMode
+reports
+.Dv CU_MODULE_EAGER_LOADING
+because the loader builds the entire function table before returning.
+.Fn cuFuncGetName
+returns the entry name, owned by the module until unload.
+.Fn cuFuncGetParamInfo
+reports a zero-based parameter's byte offset and size in the launch buffer.
+The offset includes alignment padding before the parameter.
+The size output is optional.
 .Pp
 .Fn cuModuleGetFunctionCount
 counts the kernel entries in a loaded module.
