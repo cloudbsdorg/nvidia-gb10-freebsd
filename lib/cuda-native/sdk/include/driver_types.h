@@ -73,6 +73,37 @@ enum cudaMemcpyKind {
 };
 typedef enum cudaMemcpyKind cudaMemcpyKind;
 
+/* Descriptors shared with the public Runtime 3D copy ABI. */
+typedef struct cudaArray *cudaArray_t;
+
+/* Offsets in a pitched linear volume: bytes, rows and slices. */
+typedef struct cudaPos {
+	size_t x, y, z;
+} cudaPos;
+
+/* A pitched linear region's width in bytes, height in rows and depth in slices. */
+typedef struct cudaExtent {
+	size_t width, height, depth;
+} cudaExtent;
+
+typedef struct cudaPitchedPtr {
+	void *ptr;
+	size_t pitch;	/* Byte stride between rows. */
+	size_t xsize;	/* Logical width of a row in bytes. */
+	size_t ysize;	/* Number of rows per slice. */
+} cudaPitchedPtr;
+
+typedef struct cudaMemcpy3DParms {
+	cudaArray_t srcArray;
+	struct cudaPos srcPos;
+	struct cudaPitchedPtr srcPtr;
+	cudaArray_t dstArray;
+	struct cudaPos dstPos;
+	struct cudaPitchedPtr dstPtr;
+	struct cudaExtent extent;
+	enum cudaMemcpyKind kind;
+} cudaMemcpy3DParms;
+
 /* The rounding of a conversion, as the 4-bit conversion functions of the CUDA
  * Math API take it (the 8-bit ones take a saturation mode). */
 enum cudaRoundMode {

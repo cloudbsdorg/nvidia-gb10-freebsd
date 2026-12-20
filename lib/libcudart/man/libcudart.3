@@ -43,6 +43,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaMemcpyAsync "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind" "cudaStream_t stream"
 .Ft cudaError_t
+.Fn cudaMemcpy3D "const struct cudaMemcpy3DParms *params"
+.Ft cudaError_t
 .Fn cudaMemset "void *dst" "int value" "size_t count"
 .Ft cudaError_t
 .Fn cudaMemsetAsync "void *dst" "int value" "size_t count" "cudaStream_t stream"
@@ -271,6 +273,76 @@ if no visible candidate can report it.
 With no visible devices the call returns
 .Dv cudaErrorNoDevice .
 The call leaves the current device unchanged.
+.Ss Pitched volume copies
+.Fn cudaMemcpy3D
+copies a rectangular pitched linear region on the current device's legacy
+default stream and waits for the copy to complete before returning success.
+Each row begins
+.Va pitch
+bytes apart and each slice holds
+.Va ysize
+rows.
+Set
+.Va xsize
+to the logical row width in bytes.
+The copy descriptor gives the X offset and width in bytes, the Y offset
+and height in rows, and the Z offset and depth in slices.
+The source and destination must contain their entire respective regions.
+For a volume starting at
+.Va ptr ,
+slice z starts at
+.Li "ptr + z * pitch * ysize"
+in bytes.
+Choose the number of allocated slices for each endpoint so that
+.Li "pos.z + extent.depth <= allocated_depth"
+using that endpoint's Z offset.
+For example, a Z offset of one and an extent depth of two require three
+allocated slices.
+For a host volume, allocate
+.Li "pitch * ysize * allocated_depth"
+bytes.
+For a device volume, allocate
+.Li "ysize * allocated_depth"
+rows with
+.Fn cudaMallocPitch
+and set the descriptor's
+.Va ysize
+to the rows per slice.
+Ordinary stack and heap buffers can be used without host registration.
+Device pointers must belong to the current device.
+.Pp
+The supported directions are
+.Dv cudaMemcpyHostToHost ,
+.Dv cudaMemcpyHostToDevice ,
+.Dv cudaMemcpyDeviceToHost ,
+.Dv cudaMemcpyDeviceToDevice ,
+and
+.Dv cudaMemcpyDefault .
+.Dv cudaMemcpyDefault
+infers the direction from the pointer types, treating unregistered pointers as
+host memory.
+.Pp
+After endpoint and layout validation, a zero width, height or depth returns
+success without transferring data or requiring an initialized driver or visible
+device.
+For a nonempty volume on a system without a visible device, the call returns
+.Dv cudaErrorNoDevice .
+The call returns
+.Dv cudaErrorInvalidValue
+for a null or ambiguous descriptor or an out-of-range region,
+.Dv cudaErrorInvalidPitchValue
+for a layout extending beyond its pitch, and
+.Dv cudaErrorInvalidMemcpyDirection
+for an unknown kind or a direction that disagrees with the pointers.
+A CUDA array endpoint, a device pointer owned by another device, or a Driver
+that lacks
+.Fn cuMemcpy3DAsync
+reports
+.Dv cudaErrorNotSupported .
+If the Driver lacks
+.Fn cuMemcpy3DAsync ,
+linear volumes can be copied slice by slice with
+.Fn cudaMemcpy2D .
 .Ss Streams and events
 A stream and an event of the runtime are the stream and the event of the
 driver: the handle the driver makes is the handle the program holds, so the

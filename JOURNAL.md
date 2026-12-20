@@ -2535,3 +2535,16 @@ evidence matching their probe invocation.
   utilization queries over the libnvrm monitor. The fake provider checks
   result values, refusals and compatibility with an older libnvrm.
   GB10 and GB206 NVML monitoring runs remain pending.
+- Step 08 exposes synchronous Runtime pitched linear volume copies through
+  the native Driver transfer. The guarded red test failed on the missing
+  SDK types and declaration. Tests cover different pitches, nonzero
+  offsets, padding, device bounds and invalid descriptors. A deferred
+  Driver transfer fails before the Runtime waits and completes after the
+  fix. The Runtime propagates an error from that wait. Run the
+  device_runtime volume round trip on GB10 and GB206. Array endpoints
+  require the native CUDA array work.
+  The review regressions cover invalid pitch and logical bounds,
+  refusal of device allocations owned by another device, and empty
+  transfers with no visible device or provider. The fake and device
+  probes include a device-to-device volume copy between different
+  pitches. The manual accounts for the Z offset when sizing each volume.

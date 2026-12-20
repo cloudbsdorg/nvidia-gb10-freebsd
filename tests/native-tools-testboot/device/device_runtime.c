@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdio.h>
+#include <string.h>
 #include <cuda.h>
 #include <cuda_runtime_api.h>
 
@@ -50,6 +51,48 @@ check_host_allocation(void)
 	return (0);
 }
 
+static int
+check_pitched_volume(void)
+{
+	enum { ROW_BYTES = 17, WIDE_ROW_BYTES = 35, ROWS_PER_SLICE = 3,
+	    SLICES = 2 };
+	unsigned char input[SLICES][ROWS_PER_SLICE][ROW_BYTES];
+	unsigned char output[SLICES][ROWS_PER_SLICE][ROW_BYTES] = { 0 };
+	struct cudaMemcpy3DParms copy = {
+		.srcPtr = { .ptr = input, .pitch = ROW_BYTES,
+		    .xsize = ROW_BYTES, .ysize = ROWS_PER_SLICE },
+		.dstPtr = { .xsize = ROW_BYTES, .ysize = ROWS_PER_SLICE },
+		.extent = { .width = ROW_BYTES, .height = ROWS_PER_SLICE, .depth = SLICES },
+		.kind = cudaMemcpyHostToDevice
+	};
+	struct cudaPitchedPtr host = copy.srcPtr;
+	struct cudaPitchedPtr wider = { .xsize = WIDE_ROW_BYTES,
+	    .ysize = ROWS_PER_SLICE };
+
+	for (size_t z = 0; z < SLICES; z++)
+		for (size_t y = 0; y < ROWS_PER_SLICE; y++)
+			for (size_t x = 0; x < ROW_BYTES; x++)
+				input[z][y][x] = (unsigned char)
+				    ((z * ROWS_PER_SLICE + y) * ROW_BYTES + x);
+	CHECK(cudaMallocPitch(&copy.dstPtr.ptr, &copy.dstPtr.pitch,
+	    ROW_BYTES, ROWS_PER_SLICE * SLICES));
+	CHECK(cudaMemcpy3D(&copy));
+	copy.srcPtr = copy.dstPtr;
+	CHECK(cudaMallocPitch(&wider.ptr, &wider.pitch, wider.xsize,
+	    ROWS_PER_SLICE * SLICES));
+	copy.dstPtr = wider;
+	copy.kind = cudaMemcpyDeviceToDevice;
+	CHECK(cudaMemcpy3D(&copy));
+	CHECK(cudaFree(copy.srcPtr.ptr));
+	copy.srcPtr = wider;
+	copy.dstPtr = host;
+	copy.dstPtr.ptr = output;
+	copy.kind = cudaMemcpyDeviceToHost;
+	CHECK(cudaMemcpy3D(&copy));
+	CHECK(cudaFree(copy.srcPtr.ptr));
+	return (memcmp(input, output, sizeof(input)) != 0);
+}
+
 int
 main(void)
 {
@@ -83,5 +126,7 @@ main(void)
 	if (pitch < ROW_BYTES || ptr == NULL)
 		return (1);
 	CHECK(cudaFree(ptr));
-	return (check_host_allocation());
+	if (check_host_allocation() != 0)
+		return (1);
+	return (check_pitched_volume());
 }

@@ -71,6 +71,7 @@
 	X(cuDeviceGetByPCIBusId)		\
 	X(cuDeviceGetPCIBusId)		\
 	X(cuMemHostGetDevicePointer)	\
+	X(cuMemcpy3DAsync)		\
 	X(cuGetProcAddress_v2)		\
 	X(cudaNativeDriverOccupancyVariableSMem)
 

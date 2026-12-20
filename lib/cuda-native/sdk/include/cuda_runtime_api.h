@@ -119,6 +119,7 @@ extern cudaError_t cudaMemcpy2D(void *dst, size_t dpitch, const void *src,
 extern cudaError_t cudaMemcpy2DAsync(void *dst, size_t dpitch,
     const void *src, size_t spitch, size_t width, size_t height,
     cudaMemcpyKind kind, cudaStream_t stream);
+extern cudaError_t cudaMemcpy3D(const struct cudaMemcpy3DParms *params);
 extern cudaError_t cudaMemcpyPeer(void *dst, int dstDevice, const void *src,
     int srcDevice, size_t count);
 extern cudaError_t cudaMemcpyPeerAsync(void *dst, int dstDevice,
