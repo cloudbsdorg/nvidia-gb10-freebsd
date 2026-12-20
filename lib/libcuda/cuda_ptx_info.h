@@ -38,6 +38,7 @@ typedef struct cuda_ptx_global {
 	size_t size;
 	unsigned char *initial;	/* explicit values in PTX byte order */
 	size_t initial_bytes;	/* trailing storage starts at zero */
+	size_t init_begin, init_end; /* source range excluding the semicolon */
 } cuda_ptx_global;
 
 typedef struct cuda_ptx_info {
@@ -53,6 +54,7 @@ typedef struct cuda_ptx_info {
 /* Scan a PTX module: 0 and the entries, the parameter layout of each and
  * the module globals; -1 and info->error / info->line on the first error. */
 int cuda_ptx_scan(const char *text, size_t len, cuda_ptx_info *info);
+void cuda_ptx_hide_initializers(char *, const cuda_ptx_info *);
 void cuda_ptx_free(cuda_ptx_info *info);
 
 #endif

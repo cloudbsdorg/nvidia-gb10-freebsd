@@ -56,9 +56,20 @@ module_compile(struct CUmod_st *m, const cuda_module_source *source,
 		    "compiler needs it"));
 	diag[0] = '\0';
 	if (!module_precompiled(m, source, (unsigned)(major * 10 + minor))) {
+		char *input = NULL;
+
+		if (m->info.nglobals != 0) {
+			input = malloc(len);
+			if (input == NULL)
+				return (CUDA_ERROR_OUT_OF_MEMORY);
+			memcpy(input, ptx, len);
+			cuda_ptx_hide_initializers(input, &m->info);
+			ptx = input;
+		}
 		result = cuda_compiler_compile(ptx, len,
 		    (unsigned)(major * 10 + minor), &m->code, diag,
 		    sizeof(diag));
+		free(input);
 		if (result != CUDA_SUCCESS) {
 			cuda_reason_set(diag);
 			cuda_module_log_write(logs->error, logs->error_size,

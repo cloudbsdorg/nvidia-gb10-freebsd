@@ -335,6 +335,7 @@ cuda_ptx_initializer(cuda_ptx_scan_state *sc, const cuda_ptx_decl *d,
 		return (-1);
 	if (t.punct != ';')
 		goto bad;
+	g->init_end = t.s - sc->start;
 	if (d->unsized)
 		g->size = g->initial_bytes;
 	return (0);

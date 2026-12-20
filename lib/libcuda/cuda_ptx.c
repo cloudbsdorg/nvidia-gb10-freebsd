@@ -42,7 +42,7 @@ cuda_ptx_scan(const char *text, size_t len, cuda_ptx_info *info)
 	cuda_ptx_token t;
 
 	memset(info, 0, sizeof(*info));
-	sc.p = text;
+	sc.start = sc.p = text;
 	sc.end = text + len;
 	sc.line = 1;
 	sc.info = info;
@@ -85,4 +85,18 @@ cuda_ptx_free(cuda_ptx_info *info)
 	info->globals = NULL;
 	info->nentries = 0;
 	info->nglobals = 0;
+}
+
+/* The driver uploads these bytes. Keep the declaration and line numbers
+ * intact for the compiler, which cannot consume initializer expressions. */
+void
+cuda_ptx_hide_initializers(char *text, const cuda_ptx_info *info)
+{
+	for (unsigned i = 0; i < info->nglobals; i++) {
+		const cuda_ptx_global *g = &info->globals[i];
+
+		for (size_t j = g->init_begin; j < g->init_end; j++)
+			if (text[j] != '\n')
+				text[j] = ' ';
+	}
 }

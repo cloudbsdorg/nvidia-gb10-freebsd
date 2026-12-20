@@ -2472,3 +2472,9 @@ SM 12.0 and 12.1 images plus the lowered PTX.
 All nine entry points are present twice. All fake-aware BLAS probes passed.
 SGEMM and the PTX arithmetic cases require real computation. BE 8 passed
 check-be and independent safeguard checks on dgx004 and remains unarmed.
+
+### #2433 GB10 initialized PTX globals
+
+Both native targets rejected the initializer before module upload. Preserve
+parsed bytes for global_init and blank only parsed expressions in the JIT
+copy. The scanner regression compiles the directive probe on SM 120 and 121.

@@ -57,8 +57,10 @@ scan_global(cuda_ptx_scan_state *sc, int is_extern)
 	memset(g, 0, sizeof(*g));
 	memcpy(g->name, d.name, sizeof(d.name));
 	g->size = (size_t)d.elem * d.count;
-	if (d.initialized)
+	if (d.initialized) {
+		g->init_begin = endt.s - sc->start;
 		return (cuda_ptx_initializer(sc, &d, g));
+	}
 	return (0);
 }
 

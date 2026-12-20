@@ -24,6 +24,7 @@
 
 /* The state of the scan. */
 typedef struct cuda_ptx_scan_state {
+	const char *start;
 	const char *p;
 	const char *end;
 	unsigned line;
