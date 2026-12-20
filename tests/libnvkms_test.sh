@@ -530,5 +530,9 @@ expect_rc "the fixture describes the inconsistent routing capability" $? 0
 sh "$T/install_man_paths_test.sh" "$REPO" >"$W/man-paths-test.out" 2>&1
 expect_rc "the install allowlist accepts only the generated NVKMS manuals" $? 0
 
+OGKM="$OGKM" sh "$T/provider_registration_test.sh" "$REPO" "$W" "$O/libnvrm" \
+    >"$W/provider-registration.out" 2>&1
+expect_rc "a second provider registers with one build-list line and static links" $? 0
+
 printf '\nlibnvkms_test: %d ok, %d FAILED\n' "$PASS" "$FAIL"
 exit $FAIL
