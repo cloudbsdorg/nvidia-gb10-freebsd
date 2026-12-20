@@ -2296,3 +2296,9 @@ scratch in tmp/.
 
 - Add typed complex first-maximum index reductions using the sum of absolute component values in the input precision. Write an integer index in either result pointer mode.
 - Guarded declaration reds and host/fake checks cover ties, stride gaps, empty inputs, argument refusal, closed streams, and host-result allocation failure.
+
+## 2026-12-20 #2433 Add native typed minimum magnitude indices
+
+- Add S/D/C/Z IAMIN with first-tie selection, real and complex magnitude arithmetic, and integer result handling. Match complex descriptor precision to its input storage.
+- Guarded declaration reds and host/fake checks cover magnitude ties, strided inputs, result width, empty arguments, allocation refusal, and both scalar result modes.
+- Compare device result bytes before and after the expected closed-stream failure. A guarded mutation probe confirms that the fixture catches a write on failure.

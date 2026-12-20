@@ -13,7 +13,7 @@ fake) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=fake ;;
 device) sdk=${CUDA_NATIVE_SDK:?set the native SDK}; provider=nvrm ;;
 *) echo 'unknown reduction test backend' >&2; exit 2 ;;
 esac
-supported_groups='absolute dot-norm complex-dot complex-norm complex-amax'
+supported_groups='absolute dot-norm complex-dot complex-norm complex-amax real-amin complex-amin'
 groups=
 if [ "$suite" = all ]; then
     groups=$supported_groups
@@ -60,31 +60,47 @@ if [ "$mode" != host ]; then
     set -- "$@" "$sdk/lib64/libcudart.so.13" -Wl,-rpath,"$sdk/lib64"
 fi
 for group in $groups; do
-    if [ "$group" = absolute ]; then
+    operation_flag=
+    refused_expected=any
+    case "$group" in
+    absolute)
         source="$root/tests/libcublas/vector_reduce_host_test.c"
         if [ "$mode" != host ]; then
             source="$root/tests/libcublas/vector_reduce_device_test.c"
         fi
         # Two operations in both modes, plus two empty device results.
         launches=6
-    elif [ "$group" = complex-dot ]; then
+        ;;
+    complex-dot)
         source="$root/tests/libcublas/vector_complex_dot_test.c"
-        # Four arithmetic cases in both pointer modes and one empty device
-        # result, for each of the two operations.
+        # Four nonempty cases in each mode and one empty device result per operation.
         launches=18
-    elif [ "$group" = complex-amax ]; then
+        ;;
+    complex-amax|real-amin|complex-amin)
         source="$root/tests/libcublas/vector_absolute_test.c"
+        case "$group" in
+        complex-amax) operation_flag=-DVECTOR_ABS_COMPLEX_MAX ;;
+        real-amin) operation_flag=-DVECTOR_ABS_REAL_MIN ;;
+        complex-amin) operation_flag=-DVECTOR_ABS_COMPLEX_MIN ;;
+        esac
         # Three nonempty cases in both modes and four empty device results.
         launches=10
-    elif [ "$group" = complex-norm ]; then
+        refused_expected=2
+        ;;
+    complex-norm)
         source="$root/tests/libcublas/vector_complex_norm_test.c"
-        # Four arithmetic cases in both modes and three empty device results.
+        # Four nonempty cases in both modes and three empty device results.
         launches=11
-    else
+        refused_expected=2
+        ;;
+    dot-norm)
         source="$root/tests/libcublas/vector_dot_norm_test.c"
-        # Seven arithmetic cases in both modes, plus two empty device results.
+        # Seven nonempty cases in both modes, plus two empty device results.
         launches=16
-    fi
+        ;;
+    *) printf 'unsupported reduction test group "%s"\n' "$group" >&2; exit 2 ;;
+    esac
+
     extra_flags=
     if [ "$group" != absolute ] && [ "$mode" != host ]; then
         extra_flags=-DVECTOR_DOT_DEVICE
@@ -94,6 +110,7 @@ for group in $groups; do
         [ "$precision" != double ] || define=-DVECTOR_TEST_DOUBLE
         bin="$work/reduce-$group-$precision"
         cc -std=c11 -Wall -Wextra -Werror "$define" ${extra_flags:+"$extra_flags"} \
+            ${operation_flag:+"$operation_flag"} \
             -I"$sdkinc" "$source" "$@" -lm -o "$bin"
         case "$mode" in
         host)
@@ -113,11 +130,6 @@ for group in $groups; do
             LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
                 CUDA_NATIVE_STUB_TRACE="$trace" CUBLAS_NATIVE_BACKEND=device \
                 CUDA_NATIVE_BACKEND=fake "$bin" fake
-            if [ "$group" = complex-norm ] || [ "$group" = complex-amax ]; then
-                refused_expected=2
-            else
-                refused_expected=any
-            fi
             awk -v expected="$launches" -v failures="$refused_expected" '
                 /"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
                 END {

@@ -93,6 +93,10 @@ CB_REDUCE_UNARY_EXPORT(cublasIsamax_v2, float, int, CB_REDUCE_AMAX,
     CB_REDUCE_FLOAT)
 CB_REDUCE_UNARY_EXPORT(cublasIdamax_v2, double, int, CB_REDUCE_AMAX,
     CB_REDUCE_DOUBLE)
+CB_REDUCE_UNARY_EXPORT(cublasIsamin_v2, float, int, CB_REDUCE_AMIN,
+    CB_REDUCE_FLOAT)
+CB_REDUCE_UNARY_EXPORT(cublasIdamin_v2, double, int, CB_REDUCE_AMIN,
+    CB_REDUCE_DOUBLE)
 CB_REDUCE_UNARY_EXPORT(cublasSasum_v2, float, float, CB_REDUCE_ASUM,
     CB_REDUCE_FLOAT)
 CB_REDUCE_UNARY_EXPORT(cublasDasum_v2, double, double, CB_REDUCE_ASUM,
@@ -110,7 +114,9 @@ cublasStatus_t                                                         \
 NAME(cublasHandle_t handle, int n, const COMPLEX *x, int incx,          \
     REAL *result)                                                     \
 {                                                                     \
-	struct cb_reduce_job job = reduce_job(OP, CB_REDUCE_FLOAT,     \
+	const enum cb_reduce_type type = cb_vector_wide(INPUT) ?       \
+	    CB_REDUCE_DOUBLE : CB_REDUCE_FLOAT;                        \
+	struct cb_reduce_job job = reduce_job(OP, type,                \
 	    n, x, incx, NULL, 0);                                      \
 	job.extended = true;                                          \
 	job.input = INPUT;                                            \
@@ -122,6 +128,10 @@ CB_COMPLEX_UNARY_EXPORT(cublasIcamax_v2, cuComplex, int,
     CB_REDUCE_AMAX, CUDA_C_32F, CUDA_R_32I)
 CB_COMPLEX_UNARY_EXPORT(cublasIzamax_v2, cuDoubleComplex, int,
     CB_REDUCE_AMAX, CUDA_C_64F, CUDA_R_32I)
+CB_COMPLEX_UNARY_EXPORT(cublasIcamin_v2, cuComplex, int,
+    CB_REDUCE_AMIN, CUDA_C_32F, CUDA_R_32I)
+CB_COMPLEX_UNARY_EXPORT(cublasIzamin_v2, cuDoubleComplex, int,
+    CB_REDUCE_AMIN, CUDA_C_64F, CUDA_R_32I)
 
 #undef CB_COMPLEX_UNARY_EXPORT
 

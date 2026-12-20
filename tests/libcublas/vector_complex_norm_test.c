@@ -164,7 +164,7 @@ run_device(cublasHandle_t handle, const struct fixture *initial, bool fake,
 		if (fake) {
 			verify_empty(&readback);
 			real host_out = sentinel;
-			CHECK_CLOSED_UNARY_REDUCTION(NORM, handle, COMPLEX_COUNT,
+			CHECK_CLOSED_UNARY_REDUCTION(NORM, handle, stream, COMPLEX_COUNT,
 			    device->x[ORDINARY], STRIDE, host_out, device->out.values);
 			assert(host_out == sentinel);
 		} else {

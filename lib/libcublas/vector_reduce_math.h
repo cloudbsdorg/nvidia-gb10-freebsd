@@ -16,7 +16,8 @@
 #endif
 
 enum cb_reduce_op {
-	CB_REDUCE_AMAX, CB_REDUCE_ASUM, CB_REDUCE_DOT, CB_REDUCE_NORM
+	CB_REDUCE_AMAX, CB_REDUCE_ASUM, CB_REDUCE_DOT, CB_REDUCE_NORM,
+	CB_REDUCE_AMIN
 };
 enum cb_reduce_type { CB_REDUCE_FLOAT, CB_REDUCE_DOUBLE };
 
@@ -40,7 +41,7 @@ union cb_reduce_result {
 static inline CB_REDUCE_HD bool
 cb_reduce_index_result(const struct cb_reduce_job *job)
 {
-	return (job->op == CB_REDUCE_AMAX);
+	return (job->op == CB_REDUCE_AMAX || job->op == CB_REDUCE_AMIN);
 }
 
 /* Accumulate each complex magnitude and compare in its component precision. */
@@ -57,18 +58,20 @@ cb_reduce_index_result(const struct cb_reduce_job *job)
 		return (ABS(((const TYPE *)job->x)[at]));              \
 	}                                                               \
 	static inline CB_REDUCE_HD int                                  \
-	cb_reduce_amax_##SUFFIX(const struct cb_reduce_job *job)        \
+	cb_reduce_extremum_##SUFFIX(const struct cb_reduce_job *job)        \
 	{                                                               \
 		if (job->n == 0)                                       \
 			return (0);                                     \
 		const size_t stride = (size_t)job->incx;                \
-		TYPE maximum = cb_reduce_magnitude_##SUFFIX(job, 0);   \
+		const bool minimum = job->op == CB_REDUCE_AMIN;        \
+		TYPE best_magnitude = cb_reduce_magnitude_##SUFFIX(job, 0); \
 		int best = 1;                                          \
 		for (int i = 1; i < job->n; i++) {                      \
 			const TYPE magnitude = cb_reduce_magnitude_##SUFFIX(job, \
 			    (size_t)i * stride);                       \
-			if (magnitude > maximum) {                     \
-				maximum = magnitude;                   \
+			if (minimum ? magnitude < best_magnitude :     \
+			    magnitude > best_magnitude) {              \
+				best_magnitude = magnitude;                   \
 				best = i + 1;                          \
 			}                                              \
 		}                                                      \
@@ -232,7 +235,7 @@ cb_reduce_cell(const struct cb_reduce_job *job, void *result)
 		const bool wide = job->extended ? cb_vector_wide(job->input) :
 		    job->type == CB_REDUCE_DOUBLE;
 
-		*(int *)result = wide ? cb_reduce_amax_f64(job) : cb_reduce_amax_f32(job);
+		*(int *)result = wide ? cb_reduce_extremum_f64(job) : cb_reduce_extremum_f32(job);
 	} else if (job->extended) {
 		cb_reduce_cell_ex(job, result);
 	} else if (job->type == CB_REDUCE_DOUBLE) {

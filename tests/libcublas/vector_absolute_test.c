@@ -15,18 +15,48 @@
 #include "vector_dot_device_fixture.h"
 #endif
 
+#if (defined(VECTOR_ABS_REAL_MIN) + defined(VECTOR_ABS_COMPLEX_MIN) + \
+    defined(VECTOR_ABS_COMPLEX_MAX)) != 1
+#error "Select exactly one absolute reduction test mode"
+#endif
+
 #ifdef VECTOR_TEST_DOUBLE
-typedef cuDoubleComplex input_t;
-#define ABSOLUTE cublasIzamax
-#define ROUNDING_IMAGINARY DBL_EPSILON
-#define PRECISE_RESULT 2
-#define SPAN_PROBE_STRIDE (INT_MAX / DOUBLE_COMPLEX_SPAN_DIVISOR)
+typedef double real;
+typedef cuDoubleComplex complex_value;
+#define REAL_MIN cublasIdamin
+#define COMPLEX_MIN cublasIzamin
+#define COMPLEX_MAX cublasIzamax
+#define REAL_EPSILON DBL_EPSILON
+#define MAX_PROBE DBL_EPSILON
+#define MAX_PRECISE_INDEX 2
+#define COMPLEX_SPAN_PROBE (INT_MAX / DOUBLE_COMPLEX_SPAN_DIVISOR)
 #else
-typedef cuComplex input_t;
-#define ABSOLUTE cublasIcamax
-#define ROUNDING_IMAGINARY (FLT_EPSILON / ROUNDING_DIVISOR)
-#define PRECISE_RESULT 1
-#define SPAN_PROBE_STRIDE (INT_MAX / SINGLE_COMPLEX_SPAN_DIVISOR)
+typedef float real;
+typedef cuComplex complex_value;
+#define REAL_MIN cublasIsamin
+#define COMPLEX_MIN cublasIcamin
+#define COMPLEX_MAX cublasIcamax
+#define REAL_EPSILON FLT_EPSILON
+#define MAX_PROBE (FLT_EPSILON / ROUNDING_DIVISOR)
+#define MAX_PRECISE_INDEX 1
+#define COMPLEX_SPAN_PROBE (INT_MAX / SINGLE_COMPLEX_SPAN_DIVISOR)
+#endif
+
+#ifdef VECTOR_ABS_REAL_MIN
+typedef real input_t;
+#define ABSOLUTE REAL_MIN
+#define SPAN_PROBE_STRIDE INT_MAX
+#define PRECISE_RESULT 2
+#else
+typedef complex_value input_t;
+#define SPAN_PROBE_STRIDE COMPLEX_SPAN_PROBE
+#ifdef VECTOR_ABS_COMPLEX_MIN
+#define ABSOLUTE COMPLEX_MIN
+#define PRECISE_RESULT 2
+#else
+#define ABSOLUTE COMPLEX_MAX
+#define PRECISE_RESULT MAX_PRECISE_INDEX
+#endif
 #endif
 
 typedef int output_t;
@@ -57,8 +87,22 @@ struct fixture {
 static struct fixture
 make_fixture(void)
 {
-	/* Logical magnitudes are 6, 8, 8, 6. Padding dominates each of them. */
 	struct fixture args = {
+#ifdef VECTOR_ABS_REAL_MIN
+		.strided = { [0] = -6, [STRIDE] = 4, [STRIDE + STRIDE] = -4,
+		    [STORAGE - 1] = 8 },
+		.precise = { 1 + REAL_EPSILON, 1 },
+#elif defined(VECTOR_ABS_COMPLEX_MIN)
+		/* L1 magnitudes are 8, 6, 6, 9. L2 would pick the first. */
+		.strided = {
+			[0] = { .x = 4, .y = 4 },
+			[STRIDE] = { .x = -6 },
+			[STRIDE + STRIDE] = { .y = -6 },
+			[STORAGE - 1] = { .x = 5, .y = 4 }
+		},
+		.precise = { [0] = { .x = 1, .y = REAL_EPSILON }, [1] = { .x = 1 } },
+#else
+		/* L1 magnitudes are 6, 8, 8, 6. L2 would pick the first. */
 		.strided = {
 			[0] = { .x = 6 },
 			[STRIDE] = { .x = 4, .y = -4 },
@@ -66,12 +110,18 @@ make_fixture(void)
 			[STORAGE - 1] = { .x = -2, .y = 4 }
 		},
 		.precise = {
-			[0] = { .x = 1 }, [1] = { .x = 1, .y = ROUNDING_IMAGINARY }
+			[0] = { .x = 1 }, [1] = { .x = 1, .y = MAX_PROBE }
 		},
+#endif
 		.out = { .canary = sentinel }
 	};
-	for (int i = 1; i < STORAGE; i += STRIDE)
+	for (int i = 1; i < STORAGE; i += STRIDE) {
+#ifdef VECTOR_ABS_REAL_MIN
+		args.strided[i] = sentinel;
+#else
 		args.strided[i].x = sentinel;
+#endif
+	}
 	for (int i = 0; i < RESULT_COUNT; i++)
 		args.out.value[i] = sentinel;
 	return (args);
@@ -89,7 +139,7 @@ check_invalid(cublasHandle_t handle, const input_t *x, output_t *out)
 		{ .count = COUNT, .stride = STRIDE, .input = x, .result = NULL },
 		{ .count = 0, .stride = 0, .input = NULL, .result = NULL },
 		{ .count = COUNT, .stride = STRIDE, .input = NULL, .result = out },
-		/* The span fits the component width but exceeds the complex width. */
+		/* For complex input, only its full width overflows the span. */
 		{ .count = INT_MAX, .stride = SPAN_PROBE_STRIDE, .input = x, .result = out },
 		{ .count = 1, .stride = 1, .input = past_span, .result = out }
 	};
@@ -202,7 +252,7 @@ run_device(cublasHandle_t handle, const struct fixture *initial, struct dot_test
 			verify_empty(&readback);
 			check_allocation_failure(handle, device->strided);
 			output_t host_out = sentinel;
-			CHECK_CLOSED_UNARY_REDUCTION(ABSOLUTE, handle, COUNT,
+			CHECK_CLOSED_UNARY_REDUCTION(ABSOLUTE, handle, stream, COUNT,
 			    device->strided, STRIDE, host_out, device->out.value);
 			assert(host_out == sentinel);
 		} else {

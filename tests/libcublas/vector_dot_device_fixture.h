@@ -59,13 +59,19 @@ close_dot_stream(cublasHandle_t handle)
 	assert(cudaStreamDestroy(closed) == cudaSuccess);
 }
 
-/* Verify both output modes with the same closed native stream. */
-#define CHECK_CLOSED_UNARY_REDUCTION(OP, H, N, X, INC, HOST_OUT, DEVICE_OUT) do { \
+/* Observe the failed result through the unrelated live stream. */
+#define CHECK_CLOSED_UNARY_REDUCTION(OP, H, LIVE_STREAM, N, X, INC,            \
+    HOST_OUT, DEVICE_OUT) do {                                                 \
+	unsigned char before[sizeof(*(DEVICE_OUT))];                           \
+	unsigned char after[sizeof(*(DEVICE_OUT))];                            \
+	read_dot_results(LIVE_STREAM, before, DEVICE_OUT, sizeof(before));     \
 	close_dot_stream(H);                                                   \
 	assert(OP(H, N, X, INC, &(HOST_OUT)) == CUBLAS_STATUS_EXECUTION_FAILED); \
 	assert(cublasSetPointerMode(H, CUBLAS_POINTER_MODE_DEVICE) ==          \
 	    CUBLAS_STATUS_SUCCESS);                                            \
 	assert(OP(H, N, X, INC, DEVICE_OUT) == CUBLAS_STATUS_EXECUTION_FAILED); \
+	read_dot_results(LIVE_STREAM, after, DEVICE_OUT, sizeof(after));       \
+	assert(memcmp(before, after, sizeof(before)) == 0);                    \
 } while (0)
 
 #endif
