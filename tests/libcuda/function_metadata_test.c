@@ -23,13 +23,22 @@ main(void)
 	CHECK_EQ(cuFuncGetName(&name, NULL), CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuFuncGetParamInfo(NULL, count_index, &offset, &size),
 	    CUDA_ERROR_NOT_INITIALIZED);
+	CHECK_EQ(cuFuncLoad(NULL), CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	CHECK_EQ(cuFuncLoad(NULL), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuModuleGetLoadingMode(NULL), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuModuleGetLoadingMode(&mode), CUDA_SUCCESS);
 	CHECK_EQ(mode, CU_MODULE_EAGER_LOADING);
 	CHECK_EQ(cuCtxCreate(&ctx, CU_CTX_SCHED_AUTO, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuModuleLoadData(&module, image), CUDA_SUCCESS);
 	CHECK_EQ(cuModuleGetFunction(&function, module, "padded"), CUDA_SUCCESS);
+	CHECK_EQ(cuFuncLoad(NULL), CUDA_ERROR_INVALID_HANDLE);
+	CHECK_EQ(cuFuncLoad(function), CUDA_SUCCESS);
+	CHECK_EQ(cuFuncLoad(function), CUDA_SUCCESS);
+	CUcontext other;
+	CHECK_EQ(cuCtxCreate(&other, CU_CTX_SCHED_AUTO, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuFuncLoad(function), CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuCtxDestroy(other), CUDA_SUCCESS);
 	CHECK_EQ(cuFuncGetName(NULL, function), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuFuncGetName(&name, NULL), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuFuncGetName(&name, function), CUDA_SUCCESS);
@@ -56,6 +65,7 @@ main(void)
 	CHECK_EQ(offset, sizeof(uint64_t));
 	CHECK_EQ(size, sizeof(uint64_t));
 	CHECK_EQ(cuModuleUnload(module), CUDA_SUCCESS);
+	CHECK_EQ(cuFuncLoad(function), CUDA_ERROR_INVALID_HANDLE);
 	CHECK_EQ(cuFuncGetName(&name, function), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuFuncGetParamInfo(function, address_index, &offset, NULL),
 	    CUDA_ERROR_INVALID_VALUE);

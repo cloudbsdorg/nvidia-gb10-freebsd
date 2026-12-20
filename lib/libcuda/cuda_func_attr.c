@@ -227,6 +227,16 @@ cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset,
 }
 
 CUresult
+cuFuncLoad(CUfunction function)
+{
+	cuda_function_info info;
+
+	/* Eager module publication guarantees that a live function already
+	 * has all code its provider needs. Repeated loads are idempotent. */
+	return (cuda_function_info_get(function, &info));
+}
+
+CUresult
 cuFuncGetName(const char **name, CUfunction func)
 {
 	CUresult result;

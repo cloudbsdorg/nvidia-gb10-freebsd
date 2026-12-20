@@ -113,6 +113,7 @@ libcuda
 .Ft CUresult
 .Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
 .Fn cuModuleGetLoadingMode "CUmoduleLoadingMode *mode"
+.Fn cuFuncLoad "CUfunction function"
 .Fn cuFuncGetName "const char **name" "CUfunction func"
 .Fo cuFuncGetParamInfo
 .Fa "CUfunction func"
@@ -309,6 +310,11 @@ All device pairs have equal performance rank zero.
 reports
 .Dv CU_MODULE_EAGER_LOADING
 because the loader builds the entire function table before returning.
+.Fn cuFuncLoad
+validates that the function belongs to a loaded module of the current
+context.
+The module loader has already prepared its code, so repeated calls
+require no further compilation.
 .Fn cuFuncGetName
 returns the entry name, owned by the module until unload.
 .Fn cuFuncGetParamInfo

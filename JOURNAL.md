@@ -2307,3 +2307,10 @@ replacement provider state before releasing the original resources.
 A failed replacement keeps the original allocations and bindings.
 All 50 reset, 88 stack and 46 identity checks passed. Device reset and
 reallocation are pending.
+
+## Eager function load (#2433)
+
+Row 0244 failed on the missing declaration. The module builder prepares
+every entry before publication. A load validates a live function in the
+calling context. The 43 function checks include repeated load and
+stale handles. All 19 module checks passed. Device launch is pending.
