@@ -95,7 +95,14 @@ elements and a simple address register.
 Load destinations must be distinct and separate from the address.
 Prefetch and cache priority hints with simple register addresses emit no
 code.
-Both grid dependency operations rely on synchronous launches.
+The native driver serializes launches even when the caller allows
+programmatic stream serialization.
+Unpredicated
+.Li griddepcontrol.wait
+and
+.Li griddepcontrol.launch_dependents
+therefore emit no code.
+Comments before the terminating semicolon are accepted.
 Byte permutation accepts a register selector and all six specialized modes.
 An unpredicated exit in a kernel lowers to ret.
 An exit in a device function passes through unchanged.

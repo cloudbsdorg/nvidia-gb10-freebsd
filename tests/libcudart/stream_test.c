@@ -253,6 +253,8 @@ streams_mode(int argc, char **argv)
 static void **
 register_noargs(void)
 {
+	/* Maximum threads per block for the registered SM 120 kernel. */
+	enum { thread_limit = 1024 };
 	static char fatbin_data[1024];
 	static struct fatbin_wrapper wrapper;
 	void **handle;
@@ -270,7 +272,7 @@ register_noargs(void)
 	handle = __cudaRegisterFatBinary(&wrapper);
 	if (handle != NULL)
 		CHECK_EQ(__cudaRegisterFunction(handle,
-		    (void *)(uintptr_t)0x2000, "noargs", "noargs", 1024, NULL,
+		    NOARGS_STUB, "noargs", "noargs", thread_limit, NULL,
 		    NULL, NULL, NULL, NULL), 0);
 	return (handle);
 }
@@ -340,6 +342,31 @@ check_not_ready(void)
 	CHECK_EQ(cudaStreamDestroy(s), cudaSuccess);
 }
 
+/* Programmatic serialization must respect the same stream dependency. */
+static void
+check_launch_order(cudaStream_t a, cudaStream_t b, cudaEvent_t first,
+    cudaError_t (*launch)(struct waiter *))
+{
+	struct waiter w = { .stream = b };
+	unsigned before = cuda_fake_launch_count();
+	cuda_fake_sync_hold(1);
+	CHECK_EQ(cudaEventRecord(first, a), cudaSuccess);
+	cuda_fake_sync_hold(0);
+	CHECK_EQ(cudaStreamWaitEvent(b, first, 0), cudaSuccess);
+	waiter_start(&w, launch);
+	settle();
+	CHECK_EQ(waiter_through(&w), 0);
+	CHECK_EQ(cuda_fake_launch_count(), before);
+	cuda_fake_sync_release();
+	waiter_join(&w);
+	CHECK_EQ(w.result, cudaSuccess);
+	CHECK_EQ(cuda_fake_launch_count(), before + 1);
+	/* A launch on a stream that is none is refused and runs nothing. */
+	w.stream = BOGUS_HANDLE;
+	FAILS(launch(&w), cudaErrorInvalidResourceHandle);
+	CHECK_EQ(cuda_fake_launch_count(), before + 1);
+}
+
 /* The work queued on a stream after a wait for an event is behind it: the
  * launch, the copy and the fill wait for it too. */
 static void
@@ -352,7 +379,6 @@ check_order(void)
 	unsigned char back[8] = { 0 };
 	void *device = NULL;
 	void **handle;
-	unsigned before;
 
 	CHECK_EQ(cudaStreamCreate(&a), cudaSuccess);
 	CHECK_EQ(cudaStreamCreate(&b), cudaSuccess);
@@ -400,23 +426,8 @@ check_order(void)
 	CHECK_EQ(back[0], 0x5a);
 	CHECK_EQ(back[7], 0x5a);
 
-	before = cuda_fake_launch_count();
-	cuda_fake_sync_hold(1);
-	CHECK_EQ(cudaEventRecord(first, a), cudaSuccess);
-	cuda_fake_sync_hold(0);
-	CHECK_EQ(cudaStreamWaitEvent(b, first, 0), cudaSuccess);
-	waiter_start(&w, call_launch);
-	settle();
-	CHECK_EQ(waiter_through(&w), 0);
-	CHECK_EQ(cuda_fake_launch_count(), before);
-	cuda_fake_sync_release();
-	waiter_join(&w);
-	CHECK_EQ(w.result, cudaSuccess);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
-	/* A launch on a stream that is none is refused and runs nothing. */
-	w.stream = BOGUS_HANDLE;
-	FAILS(call_launch(&w), cudaErrorInvalidResourceHandle);
-	CHECK_EQ(cuda_fake_launch_count(), before + 1);
+	check_launch_order(a, b, first, call_launch);
+	check_launch_order(a, b, first, call_dependent_launch);
 	/* A copy and a fill on a stream that is none are refused. */
 	w.stream = BOGUS_HANDLE;
 	FAILS(call_copy_async(&w), cudaErrorInvalidResourceHandle);

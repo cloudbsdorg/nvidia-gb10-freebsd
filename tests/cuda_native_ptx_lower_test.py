@@ -30,8 +30,8 @@ def setUpModule():
                                       ctypes.POINTER(ctypes.c_size_t)]
 
 
-def lower(body):
-    prefix = '.version 8.0\n.target sm_80\n.entry k() {'
+def lower(body, target="sm_80"):
+    prefix = '.version 8.8\n.target ' + target + '\n.entry k() {'
     data = (prefix + body + '}').encode()
     size = ctypes.c_size_t()
     output = library.ptx_lower(data, len(data), ctypes.byref(size))
@@ -698,6 +698,19 @@ st.global.b32 [%rd],%d; ret; }}"""
                      'applypriority.global.L2::evict_normal [%rd];',
                      '@%p prefetch.L1 [%rd];'):
             self.assertEqual(lower(body), body)
+
+    def test_serial_grid_controls(self):
+        for target in ('sm_121', 'sm_120'):
+            for action in ('wait', 'launch_dependents'):
+                op = 'griddepcontrol.' + action
+                for gap in ('/* barrier */', ' // comment\n', ' /* a */ /* b */ '):
+                    with self.subTest(target=target, op=op, gap=gap):
+                        body = f'L: {op}{gap};ret;'
+                        self.assertEqual(lower(body, target), 'L: ' + '\n' * gap.count('\n') + 'ret;')
+                for tail in ('/* unclosed;', '/;', '/* closed */ %r;',
+                             '// no terminator;', '/* closed */', '.bad;'):
+                    body = op + tail
+                    self.assertEqual(lower(body, target), body)
 
     def test_grid(self):
         for action in ('wait', 'launch_dependents'):

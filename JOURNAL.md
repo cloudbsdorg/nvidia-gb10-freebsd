@@ -2503,3 +2503,11 @@ native rows and all 143 device coverage rows. The coverage inventory now
 records the kit row, probe invocation and result artifact for each of the
 143 rows. The manifest test requires those rows to be covered-tested with
 evidence matching their probe invocation.
+
+### #2433 Serial grid dependencies on SM 120 and 121
+
+The PTX lowering test failed on both grid controls when comments preceded
+the semicolon. The source scanner now skips those comments and preserves
+line numbers. The runtime ordering test holds a producer event and checks
+that opting in to programmatic serialization still waits for its release.
+The four architecture rows await producer and consumer device runs.

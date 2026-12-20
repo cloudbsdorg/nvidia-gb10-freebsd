@@ -80,12 +80,44 @@ track_scope(struct scope *scope, const char *p, const char *end)
 		scope->entry = true;
 }
 
+/* Serial launches satisfy both grid dependencies (cuda_launch_ex.c).
+ * Only consume a complete, operand-free statement. PTX comments between
+ * tokens count as whitespace, including before the terminator. */
+static const char *
+grid_control(const char *p, const char *end)
+{
+	static const char *const ops[] = {
+		"griddepcontrol.wait", "griddepcontrol.launch_dependents"
+	};
+	size_t i, length;
+
+	for (i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+		length = strlen(ops[i]);
+		if ((size_t)(end - p) <= length || memcmp(p, ops[i], length))
+			continue;
+		p += length;
+		while (p < end) {
+			if (isspace((unsigned char)*p))
+				p++;
+			else if (*p == '/' && p + 1 < end &&
+			    (p[1] == '/' || p[1] == '*'))
+				p = skip(p, end);
+			else
+				return (*p == ';' ? p + 1 : NULL);
+		}
+		return (NULL);
+	}
+	return (NULL);
+}
+
 static const char *
 instruction(FILE *out, const char *p, const char *end, struct scope scope)
 {
 	static const char exit_op[] = "exit";
 	size_t n = sizeof(exit_op) - 1;
 
+	if (*p == 'g')
+		return (grid_control(p, end));
 	if (scope.entry && scope.depth && (size_t)(end - p) > n &&
 	    !memcmp(p, exit_op, n)) {
 		p += n;

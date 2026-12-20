@@ -324,16 +324,14 @@ vector_memory(FILE *out, const char *p, const char *end)
 	return (p);
 }
 
-/* Cache hints are optional. The native driver serializes launches
- * (cuda_launch_ex.c), so both grid dependency conditions already hold. */
+/* Cache hints are optional. */
 static const char *
 advice(const char *p, const char *end)
 {
 	static const char *const hints[] = {
 		"prefetch.L1", "prefetch.L2", "prefetch.global.L1",
 		"prefetch.global.L2", "prefetch.local.L1", "prefetch.local.L2",
-		"prefetchu.L1", "applypriority.global.L2::evict_normal",
-		"griddepcontrol.wait", "griddepcontrol.launch_dependents"
+		"prefetchu.L1", "applypriority.global.L2::evict_normal"
 	};
 	/* PTX applypriority requires exactly one 128-byte cache line. */
 	static const char line_size[] = "128";
@@ -344,8 +342,6 @@ advice(const char *p, const char *end)
 		n = strlen(hints[i]);
 		if ((size_t)(end - p) <= n || memcmp(p, hints[i], n))
 			continue;
-		if (*p == 'g')
-			return (punctuation(p + n, end, ';'));
 		bool priority = *p == 'a';
 		p = punctuation(p + n, end, '[');
 		if (p == NULL)
