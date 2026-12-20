@@ -2534,3 +2534,42 @@ Row 0250 embeds an acyclic graph by value. A parent snapshot expands
 nested actions without recursive replay or access to the original graph.
 The 29 child checks include cloning, later edits and source destruction.
 GB10 and GB206 nvrm child kernel launches remain pending.
+
+## Driver API sixth workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. These
+rows are grouped around allocators, collectives, linking and tensor addressing.
+
+* Allocator lifecycle and graph allocations
+  * 0171 cuMemPoolDestroy
+  * 0176 cuMemPoolGetAccess
+  * 0177 cuMemPoolExportToShareableHandle
+  * 0178 cuMemPoolImportFromShareableHandle
+  * 0179 cuMemPoolExportPointer
+  * 0180 cuMemPoolImportPointer
+  * 0254 cuGraphAddMemAllocNode
+  * 0255 cuGraphAddMemFreeNode
+  * 0273 cuGraphConditionalHandleCreate
+
+* Multi-device collectives and ordering
+  * 0162 cuMulticastAddDevice
+  * 0163 cuMulticastBindMem
+  * 0164 cuMulticastBindAddr
+  * 0165 cuMulticastUnbind
+  * 0166 cuMulticastGetGranularity
+  * 0025 cuFlushGPUDirectRDMAWrites
+  * 0234 cuLaunchCooperativeKernelMultiDevice
+
+* Runtime linking and kernel metadata
+  * 0075 cuLibraryGetGlobal
+  * 0076 cuLibraryGetManaged
+  * 0077 cuLibraryGetUnifiedFunction
+  * 0079 cuKernelGetLibrary
+  * 0082 cuKernelSetCacheConfig
+  * 0309 cuLinkAddFile
+
+* Tensor addressing and decompression
+  * 0292 cuTensorMapEncodeIm2col
+  * 0293 cuTensorMapReplaceAddress
+  * 0134 cuMemBatchDecompressAsync
