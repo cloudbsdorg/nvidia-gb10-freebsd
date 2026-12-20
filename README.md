@@ -1776,8 +1776,10 @@ and feature-per-architecture cell, with a status each. It is one JSON object per
 format is `schema/native-cuda-coverage-1.schema.json`.
 
 The statuses are `covered-tested` (a test of ours drives it), `implemented-untested` and `missing`; an
-entry point that is exported but refuses its work is `missing`. `covered-tested` for PTX means the
-CPU evaluator of the compiler suites, never a device: no kernel from our compiler has run on a GPU yet.
+entry point that is exported but refuses its work is `missing`. Device proof is recorded in the
+row's `evidence` field. PTX tests can exercise the CPU evaluator of the compiler suites or run a
+probe on a GPU. GB10 test boot 8 recorded device evidence for 143 rows, including 40 PTX rows,
+with the boot environment, kit row, and probe invocation on each row.
 Every row names its tests as paths with a scope (this tree, the openmesa suites, an unmerged branch).
 The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public references and
 not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.

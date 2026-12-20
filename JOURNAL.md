@@ -2495,3 +2495,11 @@ The core contains normalized values 5, 5 and 4. Only the last denominator
 has a subnormal reciprocal. Scale both operands by an exact power of two
 before division in the native scalar path. The root remains unchanged and
 passes the host reference comparisons. Confirm the diagnosis on hardware.
+
+### #2433 GB10 test boot 8 coverage evidence
+
+The 2026-12-20 run on nvidia-native-tools-test-20261220-9 passed 53
+native rows and all 143 device coverage rows. The coverage inventory now
+records the kit row, probe invocation and result artifact for each of the
+143 rows. The manifest test requires those rows to be covered-tested with
+evidence matching their probe invocation.
