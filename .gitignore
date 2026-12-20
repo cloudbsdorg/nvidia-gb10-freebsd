@@ -8,6 +8,7 @@ tests/install-e2e/results/*/checkout/
 __pycache__/
 # objects, libraries and compressed man pages from make run inside lib/
 lib/**/.depend
+lib/**/*.o
 lib/**/*.pico
 lib/**/*.pieo
 lib/**/*.a
@@ -17,3 +18,5 @@ lib/**/*.debug
 lib/**/*.full
 lib/**/*.[0-9].gz
 lib/libnvrm/nvrm-info/nvrm-info
+lib/libnvkms/nvkms-info/nvkms-info
+lib/libnvkms/nvkms_schema.h

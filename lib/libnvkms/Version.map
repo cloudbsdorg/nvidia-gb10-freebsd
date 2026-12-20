@@ -1,0 +1,60 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Symbol versions of libnvkms.so.1.  Additive changes add to NVKMS_1.0's
+ * successor (NVKMS_1.1, ...); a new major keeps the old library installed.
+ *
+ * PROVISIONAL: NVKMS_1.0 is frozen at the first package release and not
+ * before.  Until then the structures behind these calls may still change.
+ */
+NVKMS_1.0 {
+	global:
+		nvkms_open;
+		nvkms_close;
+		nvkms_backend_name;
+		nvkms_driver_version;
+		nvkms_built_for_version;
+		nvkms_library_version;
+		nvkms_gpu_count;
+		nvkms_gpu_get;
+		nvkms_device_alloc;
+		nvkms_device_free;
+		nvkms_device_disp_count;
+		nvkms_device_disp_get;
+		nvkms_disp_handle;
+		nvkms_disp_gpu_string;
+		nvkms_disp_connector_count;
+		nvkms_disp_connector_get;
+		nvkms_disp_head_count;
+		nvkms_disp_head_get;
+		nvkms_connector_handle;
+		nvkms_connector_type;
+		nvkms_connector_signal_format;
+		nvkms_connector_connected;
+		nvkms_connector_edid;
+		nvkms_connector_mode_count;
+		nvkms_connector_mode_get;
+		nvkms_connector_preferred_mode;
+		nvkms_head_index;
+		nvkms_head_dpy_id;
+		nvkms_head_connector_index;
+		nvkms_error_id;
+		nvkms_strerror;
+		nvkms_connector_type_name;
+		nvkms_connector_type_text;
+		nvkms_signal_format_name;
+		nvkms_signal_format_text;
+		nvkms_mode_source_name;
+		nvkms_mode_source_text;
+		nvkms_json_header;
+		nvkms_json_gpu;
+		nvkms_json_disp;
+		nvkms_json_gpu_end;
+		nvkms_json_end;
+		nvkms_json_version;
+		nvkms_json_error;
+		nvkms_json_schema;
+	local:
+		*;
+};

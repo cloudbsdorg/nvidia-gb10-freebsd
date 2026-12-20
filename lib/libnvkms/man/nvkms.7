@@ -1,0 +1,111 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt NVKMS 7
+.Os
+.Sh NAME
+.Nm nvkms
+.Nd the model of the NVIDIA display and the rules of the library that reads it
+.Sh DESCRIPTION
+.Xr nvkms 3
+reads the NVIDIA display of a FreeBSD machine through the NVKMS interface of
+the driver, on
+.Pa /dev/nvidia-modeset .
+This page describes the model, the version handshake, what the library reads
+and what it never does.
+.Sh THE MODEL
+The display is a tree.
+A GPU has disps; a disp has connectors and heads; a connector drives a
+display, and that display has an EDID and a list of modes.
+.Bl -tag -width "connector"
+.It GPU
+The GPUs are found through
+.Xr nvrm 3 ,
+the Resource Manager of the driver.
+The RM device id of a GPU is what names it in an NVKMS device allocation.
+A GPU that only computes has a disp without a connector.
+.It disp
+The display engine of a GPU.
+One GPU has one disp in the common case, and more when the GPUs are linked.
+The driver names the GPU of a disp with a string.
+.It connector
+A socket: DisplayPort, HDMI, DVI, VGA, LVDS, USB-C or DSI.
+A connector carries a signal format, and a display may or may not be attached
+to it.
+A connector that drives no display has no EDID and no modes.
+.It head
+The output of a disp.
+A head drives one display at a time, and a disp has as many heads as its
+hardware has.
+The heads of a disp are the ones a display of the disp can drive.
+.It EDID
+The description the display gives of itself: the manufacturer, the product
+code, the product name, the serial number, the week and the year of
+manufacture.
+The driver reports the bytes and whether it found them valid; the library
+reads the fields out of the bytes and invents none of them.
+.It mode
+A timing the display accepts: the width, the height, the pixel clock, the
+refresh rate and the synchronisation.
+The driver offers a list of candidates and marks the one the EDID prefers.
+The refresh rate is reported twice: in whole hertz and in thousandths, so
+that 59.940 Hz is not 59 Hz.
+.El
+.Sh THE VERSION HANDSHAKE
+The driver and the library speak one version of the NVKMS interface.
+The library sends the version it was built for in every device allocation,
+and the driver refuses a request that carries another one.
+The version is reported as a string and as its integer parts; a program that
+compares versions compares the parts.
+The version this library was built for is the version of the NVIDIA sources
+the tree pins, and the build refuses a tree whose pin and header disagree.
+The running driver is found through
+.Xr nvrm 3 ,
+which refuses a kernel module whose version is not the one it was built
+against.
+.Sh WHAT THE LIBRARY READS
+The library sends no modeset, no ownership request, no surface request and
+no event request.
+It allocates a display device, asks the driver which disps, connectors,
+heads, EDIDs and modes there are, and releases the device.
+The only write it makes is the allocation itself, which is a handle, not a
+change to the display.
+.Sh BACKENDS
+The backend is a provider in a registry.
+The
+.Dq nvkms
+backend is the driver;
+the
+.Dq fake
+backend answers the same requests from fixtures, with no hardware and no
+driver, so that every path has a test.
+The name is
+.Ev NVKMS_BACKEND ,
+or the
+.Va backend
+member of the options.
+The fixtures of the fake backend are test data: they are in no installed
+library, and the fake backend of an installed library reports no GPU.
+.Sh THE JSON CONTRACT
+.Xr nvkms-info 8
+prints the listing as one JSON document, whose schema is
+.Pa nvkms-info-1.schema.json .
+The library prints that schema, and the build refuses a tree whose checked-in
+schema is not what the library prints.
+Every version in the document is a string and its integer parts.
+.Sh FILES
+.Bl -tag -width ".Pa /usr/share/nvkms/schema/nvkms-info-1.schema.json" -compact
+.It Pa /dev/nvidia-modeset
+The display device of the driver.
+.It Pa /usr/share/nvkms/schema/nvkms-info-1.schema.json
+The schema of the JSON document.
+.El
+.Pp
+The sources of the library are one file per concern, and none of them is
+over 500 lines; the public header includes one header for each part of the
+interface.
+.Sh SEE ALSO
+.Xr nvkms 3 ,
+.Xr nvrm 3 ,
+.Xr nvrm 7 ,
+.Xr nvkms-info 8

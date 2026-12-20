@@ -1,0 +1,88 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt NVKMS-INFO 8
+.Os
+.Sh NAME
+.Nm nvkms-info
+.Nd list the NVIDIA displays of a FreeBSD machine
+.Sh SYNOPSIS
+.Nm
+.Op Fl json
+.Op Fl schema
+.Op Fl backend Ar name
+.Op Fl device Ar path
+.Nm
+.Fl help
+.Sh DESCRIPTION
+.Nm
+lists the NVIDIA displays through
+.Xr nvkms 3 :
+the GPUs, their disps, their connectors, the displays attached to them, the
+EDID of each, the preferred mode and the number of modes.
+.Pp
+The tool reads and nothing else.
+It opens the display device read-only, and it sends no modeset and no
+ownership request: the display is not changed.
+.Pp
+The options are:
+.Bl -tag -width "--backend name"
+.It Fl json
+Print one JSON document instead of the text.
+The contract of the document is
+.Pa nvkms-info-1.schema.json ,
+under
+.Pa /usr/share/nvkms/schema .
+Every version in it is a string and its integer parts.
+.It Fl schema
+Print the JSON Schema of the document, and nothing else.
+.It Fl backend Ar name
+The backend to read through:
+.Dq nvkms
+for the driver, or
+.Dq fake
+for the fixtures of the test build.
+The default is
+.Ev NVKMS_BACKEND ,
+else
+.Dq nvkms .
+.It Fl device Ar path
+The display device to read.
+The default is
+.Pa /dev/nvidia-modeset .
+.It Fl help
+Print the usage and exit.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width "NVKMS_BACKEND"
+.It Ev NVKMS_BACKEND
+The backend to read through, when no
+.Fl backend
+is given.
+.It Ev NVKMS_FAKE_FAIL
+The fault the fake backend injects, for the tests.
+The exact names are
+.Dq open ,
+.Dq list ,
+.Dq nogpu ,
+.Dq version ,
+.Dq alloc ,
+.Dq disp ,
+.Dq connector ,
+.Dq dpy
+and
+.Dq modes .
+.El
+.Sh EXIT STATUS
+.Ex -std nvkms-info
+A machine without an NVIDIA display is a success: the listing is empty.
+.Sh EXAMPLES
+.Bd -literal -offset indent
+nvkms-info
+nvkms-info --json
+nvkms-info --schema
+.Ed
+.Sh SEE ALSO
+.Xr nvkms 3 ,
+.Xr nvkms 7 ,
+.Xr nvrm-info 8

@@ -1061,12 +1061,14 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `driver/core/pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `driver/core/seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
 | `driver/core/seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `checks.sh`, `sources.sh`, `drm_seat_probe`; a check that needs a display is reported `not-run`, never `FAIL`, when none is connected) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
+| `lib/libnvkms/` | libnvkms and its tool: the framework and its domains in the top directory (`nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`), the NVKMS requests (`nvkms_query.c`), the real backend (`nvkms_real.c`), the fake backend (`nvkms_fake.c`), `include/`, `man/`, `schema/`, `nvkms-info/`; see [libnvkms and nvkms-info](#libnvkms-and-nvkms-info) |
 | `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
 | `lib/libcudart/` | the native CUDA Runtime API on our own `libcuda`: `libcudart.so.13` and `libcudart_static.a`; see [libcudart](#libcudart-native-cuda-runtime-api) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
+| `tests/libnvkms/` | the libnvkms tests (`tests/libnvkms_test.sh` runs them all): the host test of the library and the fake backend, `fixtures/` (the made-up display), the schema validator |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
 | `tests/cuda/` | Linux aarch64 CUDA test programs and the LD_PRELOAD shim ([`docs/llm.md`](docs/llm.md#cuda-linux-libcuda-through-the-linuxulator-linux-only-last-resort)); built by `scripts/build-linux-cuda.sh`, run by `scripts/run-linux-cuda.sh` |
@@ -1282,6 +1284,46 @@ overmap of a client mapping (the range is replaced with anonymous memory in plac
 is told to forget the mapping it made), the unmap of a range of GPU addresses, and the driver's
 handle of an object. The calls of one client take the client's own lock, so several threads may
 use one client at the same time; the calls of a context do not.
+
+## libnvkms and nvkms-info
+
+`lib/libnvkms/` is the user-space layer of the native display seat: C, BSD-2-Clause, no
+LinuxKPI and no Linux layer. It reads the NVIDIA display through the NVKMS interface of the
+driver, on `/dev/nvidia-modeset`, and it reads only: it allocates no mode, takes no ownership of
+the display and sets no mode. `nvkms_open()` opens the display device, checks the running RM
+version and lists the GPUs through [libnvrm](#libnvrm-and-nvrm-info).
+`nvkms_device_alloc()` sends the NVKMS version it was built for (580.178.04) when it allocates
+the display device of a GPU. The driver refuses a request that carries another version.
+The library reads the device's disps, connectors, heads, EDID bytes and the modes every
+connector offers, and `nvkms_device_free()` releases everything in the reverse order. A connector
+knows its type (DisplayPort, HDMI, DVI, VGA, LVDS, USB-C, DSI), the signal format it carries,
+whether a display is attached to it, its EDID (the manufacturer, the product code, the product
+name, the serial number, the week and the year of manufacture, all read out of the bytes the
+driver reported) and its modes; the preferred mode is the one the EDID marks, and a refresh rate
+is reported in whole hertz and in thousandths, so 59.940 Hz is not 59 Hz. Backends are
+providers: `nvkms` (the driver) and `fake` (`NVKMS_BACKEND=fake`, for tests without a GPU; its
+made-up display is test data linked into test builds only, so the installed library's fake
+backend lists no GPU). No GPU is a success with zero devices. The interface is provisional until
+the first package release. A context is not thread-safe, and a forked child must only
+`nvkms_close` it (see `nvkms(3)`). `nvkms-info [--json | --schema]` prints the result; the schema
+is `lib/libnvkms/schema/nvkms-info-1.schema.json`. The library embeds that file, and the test suite
+validates the JSON listing against it. Man pages: `nvkms(3)`, `nvkms(7)`, `nvkms-info(8)`. The build needs the NVIDIA
+headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvkms_test.sh`.
+
+Source layout of `lib/libnvkms/`, by domain. The framework holds no name of a chip, a board or a
+machine; the requests of the NVKMS interface are one domain, and the fake backend another.
+
+| Domain | Files |
+|---|---|
+| core: the context, the backend registry, the names, the EDID, the JSON document and its schema | `nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`; the private contract is `nvkms_backend.h` |
+| the NVKMS requests (the version handshake, the device, the disps, the connectors, the heads, the EDID, the modes) | `nvkms_query.c`, `nvkms_real_priv.h` |
+| the real backend (the display device, the GPUs through libnvrm) | `nvkms_real.c` |
+| the fake backend (a made-up display) | `nvkms_fake.c`, `nvkms_fake_priv.h`; the made-up display is a test fixture, `tests/libnvkms/fixtures/nvkms_fake_profiles.c` |
+| public headers | `include/nvkms/nvkms.h`, an umbrella of `nvkms_info.h`, `nvkms_device.h` and `nvkms_json.h` |
+
+The library is the read side of the native seat: the surfaces, the flips, the ownership and the
+events of the NVKMS interface are the next slices. The display device is opened read-only by the
+tool (`NVKMS_OPEN_READONLY`).
 
 ## gpu-decide (in progress)
 

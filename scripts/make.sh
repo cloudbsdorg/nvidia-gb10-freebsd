@@ -1883,6 +1883,7 @@ $_mt
 EOF
 	build_drm
 	build_libnvrm
+	build_libnvkms
 	for _ko in $(module_list); do
 		[ -f "$TREE/$_ko" ] || die "missing after the build: $TREE/$_ko"
 		lld_record "$TREE/$_ko"
@@ -1936,6 +1937,18 @@ build_libnvrm() {
 	step libnvrm env MAKEOBJDIR="$LIBOBJ/lib" OGKM="$ogkm_dir" /usr/bin/make -C "$repo/lib/libnvrm"
 	step nvrm-info env MAKEOBJDIR="$LIBOBJ/info" LIBNVRM_OBJ="$LIBOBJ/lib" /usr/bin/make -C "$repo/lib/libnvrm/nvrm-info"
 	step gpu-smi env MAKEOBJDIR="$LIBOBJ/gpusmi" LIBNVRM_OBJ="$LIBOBJ/lib" /usr/bin/make -C "$repo/lib/libnvrm/gpu-smi"
+}
+
+# libnvkms and nvkms-info build with their objects under WORK
+# (MAKEOBJDIR), so the checkout stays clean.
+build_libnvkms() {
+	rm -rf -- "$LIBOBJ/nvkms" "$LIBOBJ/nvkmsinfo"
+	mkdir -p -- "$LIBOBJ/nvkms" "$LIBOBJ/nvkmsinfo"
+	step libnvkms env MAKEOBJDIR="$LIBOBJ/nvkms" OGKM="$ogkm_dir" \
+	    LIBNVRM_OBJ="$LIBOBJ/lib" /usr/bin/make -C "$repo/lib/libnvkms"
+	step nvkms-info env MAKEOBJDIR="$LIBOBJ/nvkmsinfo" \
+	    LIBNVKMS_OBJ="$LIBOBJ/nvkms" LIBNVRM_OBJ="$LIBOBJ/lib" \
+	    /usr/bin/make -C "$repo/lib/libnvkms/nvkms-info"
 }
 
 # Build stamp: what the modules were built from.  install rebuilds when it
@@ -2036,7 +2049,8 @@ stage() {
 	_p=$STAGE$PREFIX
 	mkdir -p -- "$_m" "$_p/etc/rc.d" "$_p/etc/devd" "$_p/share/man/man4" "$_p/share/man/man3" \
 	    "$_p/share/man/man7" "$_p/share/man/man8" "$_p/lib" "$_p/include/nvrm" \
-	    "$_p/sbin" "$_p/share/nvrm/schema" "$_p/share/licenses/$name"
+	    "$_p/include/nvkms" "$_p/sbin" "$_p/share/nvrm/schema" \
+	    "$_p/share/nvkms/schema" "$_p/share/licenses/$name"
 	for _ko in $(module_list); do
 		install -m 555 -- "$TREE/$_ko" "$_m/"
 	done
@@ -2073,6 +2087,27 @@ stage() {
 	install -m 555 -- "$LIBOBJ/gpusmi/gpu-smi" "$_p/sbin/gpu-smi"
 	install -m 444 -- "$_l/gpu-smi/gpu-smi.8" "$_p/share/man/man8/gpu-smi.8"
 	install -m 444 -- "$_l/schema/gpu-smi-v1.schema.json" "$_p/share/nvrm/schema/"
+	_k=$repo/lib/libnvkms
+	install -m 444 -- "$LIBOBJ/nvkms/libnvkms.so.1" "$_p/lib/libnvkms.so.1"
+	ln -s libnvkms.so.1 "$_p/lib/libnvkms.so"
+	install -m 444 -- "$LIBOBJ/nvkms/libnvkms.a" "$_p/lib/libnvkms.a"
+	for _h in "$_k"/include/nvkms/*.h; do
+		install -m 444 -- "$_h" "$_p/include/nvkms/"
+	done
+	install -m 444 -- "$_k/man/nvkms.3" "$_p/share/man/man3/nvkms.3"
+	install -m 444 -- "$_k/man/nvkms.7" "$_p/share/man/man7/nvkms.7"
+	# A failing make -V would leave the list empty inside a for word list,
+	# where set -e does not fire: check it first.
+	_kfuncs=$(MAKEOBJDIR="$LIBOBJ/nvkms" /usr/bin/make -C "$_k" -V NVKMS_FUNCS \
+	    OGKM="$ogkm_dir" LIBNVRM_OBJ="$LIBOBJ/lib") \
+	    || die "stage: make -V NVKMS_FUNCS failed in $_k"
+	[ -n "$_kfuncs" ] || die "stage: NVKMS_FUNCS is empty in $_k/Makefile"
+	for _f in $_kfuncs; do
+		ln -s nvkms.3 "$_p/share/man/man3/$_f.3"
+	done
+	install -m 555 -- "$LIBOBJ/nvkmsinfo/nvkms-info" "$_p/sbin/nvkms-info"
+	install -m 444 -- "$_k/nvkms-info/nvkms-info.8" "$_p/share/man/man8/nvkms-info.8"
+	install -m 444 -- "$_k/schema/nvkms-info-1.schema.json" "$_p/share/nvkms/schema/"
 }
 
 # allowed_path PATH PREFIX: the fixed set of paths make install may write.
@@ -2094,9 +2129,14 @@ allowed_path() {
 	/include/nvrm/nvrm.h|/sbin/nvrm-info|/sbin/gpu-smi|/share/man/man7/nvrm.7|/share/man/man8/nvrm-info.8|\
 	/share/man/man8/gpu-smi.8|\
 	/share/nvrm/schema/nvrm-info-1.schema.json|/share/nvrm/schema/gpu-smi-v1.schema.json|\
+	/lib/libnvkms.so.1|/lib/libnvkms.so|/lib/libnvkms.a|/include/nvkms/nvkms.h|\
+	/include/nvkms/nvkms_info.h|/include/nvkms/nvkms_device.h|/include/nvkms/nvkms_json.h|\
+	/sbin/nvkms-info|/share/man/man7/nvkms.7|/share/man/man8/nvkms-info.8|\
+	/share/nvkms/schema/nvkms-info-1.schema.json|\
 	/share/licenses/$name/NVIDIA-LICENSE|/share/licenses/$name/LICENSE)
 		return 0 ;;
-	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man4/vt_share.4|/share/man/man3/nvrm*.3)
+	/share/man/man4/nvidia*.4|/share/man/man4/gb10smmu.4|/share/man/man4/vt_share.4|/share/man/man3/nvrm*.3|\
+	/share/man/man3/nvkms*.3)
 		case ${_ap##*/} in
 		*[!A-Za-z0-9_.-]*) return 1 ;;
 		esac

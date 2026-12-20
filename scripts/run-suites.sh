@@ -61,7 +61,7 @@ timeout_s=${SUITE_TIMEOUT:-3600}
 case $timeout_s in
 '' | *[!0-9]*) die "SUITE_TIMEOUT must be whole seconds, got: $timeout_s" ;;
 esac
-SUITES=${SUITES:-"libnvrm libcuda libcudart native_tools_kit"}
+SUITES=${SUITES:-"libnvrm libnvkms libcuda libcudart native_tools_kit"}
 SUITE_DIR=${SUITE_DIR:-$REPO/tests}
 for t in $SUITES; do
 	case $t in

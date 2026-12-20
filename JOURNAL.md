@@ -1810,3 +1810,9 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - The four fp16/bf16 commits were carried onto main f6cb4bf (#2804) one at a time; the only conflict was JOURNAL.md, resolved by keeping main's entries and then the fp16 entries.
 - Toolchain suite on the carried tip: 304 passed, 4 failed (base 308/0). Fixed at the cause: the FMA macro operand `c` became `addend` (the provenance grep for `(c)` matched `packed(c)`, `TOFLOAT(c)`); the two child-skip cases failed only because of that; builtins.cu includes cuda_fp16.h and cuda_bf16.h so the toolchain suite compiles every header of the tree (the "exactly the headers" check is unchanged); cuda_native_fp16_test.sh builds its libraries with mklibs.sh and sets CUDA_NATIVE_LIBDIR itself.
 - Lesson: cuda_native_toolchain_test.sh runs on `git checkout-index` of the STAGED tree, so a fix is invisible to it until it is staged.
+
+## 2026-12-20 — Track #2847, libnvkms slice 1
+
+- Preserved the implementation, fixture backend, CLI, schema, docs and test evidence from the handoff.
+- Reproduced the install-flow regression and added the expected libnvkms build artifacts to its staged-install fixture.
+- Confirmed the amp001 device node was absent and documented the NVKMS allocation handshake separately from the RM version check at open.

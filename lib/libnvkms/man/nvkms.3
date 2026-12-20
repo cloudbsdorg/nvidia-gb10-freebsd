@@ -1,0 +1,262 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt NVKMS 3
+.Os
+.Sh NAME
+.Nm nvkms_open ,
+.Nm nvkms_close ,
+.Nm nvkms_backend_name ,
+.Nm nvkms_driver_version ,
+.Nm nvkms_built_for_version ,
+.Nm nvkms_library_version ,
+.Nm nvkms_gpu_count ,
+.Nm nvkms_gpu_get ,
+.Nm nvkms_device_alloc ,
+.Nm nvkms_device_free ,
+.Nm nvkms_device_disp_count ,
+.Nm nvkms_device_disp_get ,
+.Nm nvkms_disp_handle ,
+.Nm nvkms_disp_gpu_string ,
+.Nm nvkms_disp_connector_count ,
+.Nm nvkms_disp_connector_get ,
+.Nm nvkms_disp_head_count ,
+.Nm nvkms_disp_head_get ,
+.Nm nvkms_connector_type ,
+.Nm nvkms_connector_signal_format ,
+.Nm nvkms_connector_connected ,
+.Nm nvkms_connector_edid ,
+.Nm nvkms_connector_mode_count ,
+.Nm nvkms_connector_mode_get ,
+.Nm nvkms_connector_preferred_mode ,
+.Nm nvkms_head_index ,
+.Nm nvkms_head_dpy_id ,
+.Nm nvkms_head_connector_index ,
+.Nm nvkms_error_id ,
+.Nm nvkms_strerror ,
+.Nm nvkms_connector_type_name ,
+.Nm nvkms_connector_type_text ,
+.Nm nvkms_signal_format_name ,
+.Nm nvkms_signal_format_text ,
+.Nm nvkms_mode_source_name ,
+.Nm nvkms_mode_source_text ,
+.Nm nvkms_json_header ,
+.Nm nvkms_json_gpu ,
+.Nm nvkms_json_disp ,
+.Nm nvkms_json_gpu_end ,
+.Nm nvkms_json_end ,
+.Nm nvkms_json_version ,
+.Nm nvkms_json_error ,
+.Nm nvkms_json_schema
+.Nd the NVIDIA display interface (NVKMS) of a FreeBSD machine
+.Sh LIBRARY
+libnvkms
+.Sh SYNOPSIS
+.In nvkms/nvkms.h
+.Ft int
+.Fn nvkms_open "nvkms_ctx **ctxp" "const nvkms_open_opts *opts" "char *err" "size_t errlen"
+.Ft void
+.Fn nvkms_close "nvkms_ctx *ctx"
+.Ft const char *
+.Fn nvkms_backend_name "const nvkms_ctx *ctx"
+.Ft const nvrm_version *
+.Fn nvkms_driver_version "const nvkms_ctx *ctx"
+.Ft const nvrm_version *
+.Fn nvkms_built_for_version "void"
+.Ft const nvrm_version *
+.Fn nvkms_library_version "void"
+.Ft unsigned
+.Fn nvkms_gpu_count "const nvkms_ctx *ctx"
+.Ft int
+.Fn nvkms_gpu_get "const nvkms_ctx *ctx" "unsigned index" "nvkms_gpu *out"
+.Ft int
+.Fn nvkms_device_alloc "nvkms_ctx *ctx" "unsigned gpu_index" "nvkms_device **devp" "char *err" "size_t errlen"
+.Ft int
+.Fn nvkms_device_free "nvkms_device *dev"
+.Ft unsigned
+.Fn nvkms_device_disp_count "const nvkms_device *dev"
+.Ft int
+.Fn nvkms_device_disp_get "const nvkms_device *dev" "unsigned index" "nvkms_disp **dispp"
+.Ft uint32_t
+.Fn nvkms_disp_handle "const nvkms_disp *disp"
+.Ft const char *
+.Fn nvkms_disp_gpu_string "const nvkms_disp *disp"
+.Ft unsigned
+.Fn nvkms_disp_connector_count "const nvkms_disp *disp"
+.Ft int
+.Fn nvkms_disp_connector_get "const nvkms_disp *disp" "unsigned index" "nvkms_connector **connp"
+.Ft unsigned
+.Fn nvkms_disp_head_count "const nvkms_disp *disp"
+.Ft int
+.Fn nvkms_disp_head_get "const nvkms_disp *disp" "unsigned index" "nvkms_head **headp"
+.Ft uint32_t
+.Fn nvkms_connector_handle "const nvkms_connector *conn"
+.Ft int
+.Fn nvkms_connector_type "const nvkms_connector *conn"
+.Ft int
+.Fn nvkms_connector_signal_format "const nvkms_connector *conn"
+.Ft int
+.Fn nvkms_connector_connected "const nvkms_connector *conn"
+.Ft const nvkms_edid *
+.Fn nvkms_connector_edid "const nvkms_connector *conn"
+.Ft unsigned
+.Fn nvkms_connector_mode_count "const nvkms_connector *conn"
+.Ft int
+.Fn nvkms_connector_mode_get "const nvkms_connector *conn" "unsigned index" "nvkms_mode *out"
+.Ft int
+.Fn nvkms_connector_preferred_mode "const nvkms_connector *conn" "nvkms_mode *out"
+.Ft unsigned
+.Fn nvkms_head_index "const nvkms_head *head"
+.Ft uint32_t
+.Fn nvkms_head_dpy_id "const nvkms_head *head"
+.Ft unsigned
+.Fn nvkms_head_connector_index "const nvkms_head *head"
+.Ft const char *
+.Fn nvkms_error_id "int err"
+.Ft const char *
+.Fn nvkms_strerror "int err"
+.Ft const char *
+.Fn nvkms_connector_type_name "int type"
+.Ft const char *
+.Fn nvkms_connector_type_text "int type"
+.Ft const char *
+.Fn nvkms_signal_format_name "int format"
+.Ft const char *
+.Fn nvkms_signal_format_text "int format"
+.Ft const char *
+.Fn nvkms_mode_source_name "int source"
+.Ft const char *
+.Fn nvkms_mode_source_text "int source"
+.Ft void
+.Fn nvkms_json_header "FILE *fp" "const nvkms_ctx *ctx"
+.Ft void
+.Fn nvkms_json_gpu "FILE *fp" "unsigned index" "const nvkms_gpu *gpu" "int allocated" "const char *error"
+.Ft void
+.Fn nvkms_json_disp "FILE *fp" "unsigned index" "const nvkms_disp *disp"
+.Ft void
+.Fn nvkms_json_gpu_end "FILE *fp"
+.Ft void
+.Fn nvkms_json_end "FILE *fp"
+.Ft void
+.Fn nvkms_json_version "FILE *fp" "const nvrm_version *v"
+.Ft void
+.Fn nvkms_json_error "FILE *fp" "int err" "const char *msg"
+.Ft void
+.Fn nvkms_json_schema "FILE *fp"
+.Sh DESCRIPTION
+The library reads the NVIDIA display of a FreeBSD machine through the NVKMS
+interface of the driver, on
+.Pa /dev/nvidia-modeset .
+.Xr nvkms 7
+describes the model.
+.Pp
+.Fn nvkms_open
+opens the display device, checks the running RM version and lists the GPUs
+through
+.Xr nvrm 3 .
+It returns
+.Dv NVKMS_OK
+and no GPU when the machine has no NVIDIA display; that is a result, not a
+failure.
+The options select the backend, the device to read and the mode the device
+is opened in; zero-initialize them:
+.Bd -literal -offset indent
+nvkms_open_opts opts = { 0 };
+.Ed
+.Pp
+.Dv NVKMS_OPEN_READONLY
+opens the device read-only.
+The library never allocates a mode, never takes ownership of the display and
+never sets a mode: it reads what the driver reports.
+.Pp
+.Fn nvkms_device_alloc
+sends the NVKMS version string in the device allocation request.
+On success it reads the disps, connectors, heads, EDID and modes of the
+allocated display device.
+.Fn nvkms_device_free
+releases the device and everything read from it, in the reverse order.
+.Pp
+The version of the driver is a string and its integer parts:
+.Fn nvkms_driver_version
+reports the version the driver speaks,
+.Fn nvkms_built_for_version
+the version this library was built for, and
+.Fn nvkms_library_version
+the version of the library.
+A program that compares versions compares the parts, never the strings.
+.Pp
+The JSON writers print the listing of
+.Xr nvkms-info 8
+as one document, and the schema of that document.
+The schema the library prints is the schema it was built with; the file
+under
+.Pa /usr/share/nvkms/schema
+is the same file.
+.Sh RETURN VALUES
+.Fn nvkms_open ,
+.Fn nvkms_gpu_get ,
+.Fn nvkms_device_alloc ,
+.Fn nvkms_device_free ,
+.Fn nvkms_device_disp_get ,
+.Fn nvkms_disp_connector_get ,
+.Fn nvkms_disp_head_get ,
+.Fn nvkms_connector_mode_get
+and
+.Fn nvkms_connector_preferred_mode
+return
+.Dv NVKMS_OK
+on success and an
+.Va enum nvkms_error
+otherwise.
+The other calls return a count, a pointer, a version or a name.
+.Sh ERRORS
+.Bl -tag -width "NVKMS_E_NOENT"
+.It Dv NVKMS_E_NOBACKEND
+No backend is usable: the display device is missing, so the NVIDIA modeset
+module is not loaded, or the named backend is unknown.
+.It Dv NVKMS_E_OPEN
+The display device could not be opened.
+.It Dv NVKMS_E_VERSION
+The driver refused the NVKMS version handshake.
+.It Dv NVKMS_E_IO
+An NVKMS request failed.
+.It Dv NVKMS_E_NOMEM
+Out of memory.
+.It Dv NVKMS_E_INVAL
+A bad argument, an unknown flag, or options that were built for another
+version of the library.
+.It Dv NVKMS_E_NODEV
+No such GPU, disp, connector, head or mode.
+.It Dv NVKMS_E_NOSUP
+The backend does not provide it.
+.It Dv NVKMS_E_NOENT
+There is nothing to report: the connector has no mode, or none of its modes
+is marked preferred.
+.El
+.Pp
+.Fn nvkms_error_id
+names an error code and
+.Fn nvkms_strerror
+describes it; a code this version does not know is named
+.Dq unknown .
+.Sh THREADS AND FORK
+A context and the devices it holds are not safe for concurrent use; use one
+context per thread, or your own lock.
+The fake backend keeps process-wide test state: use it from one thread.
+.Pp
+After
+.Fn fork 2
+the child must not use a context except to call
+.Fn nvkms_close ,
+which then releases only the child's copy of the descriptor and the memory:
+the display device belongs to the parent.
+.Sh SEE ALSO
+.Xr ioctl 2 ,
+.Xr nvkms 3 ,
+.Xr nvrm 3 ,
+.Xr nvkms 7 ,
+.Xr nvkms-info 8
+.Sh CAVEATS
+This interface is provisional.
+It is frozen at the first package release and not before; a future version
+may still reshape the structures below.

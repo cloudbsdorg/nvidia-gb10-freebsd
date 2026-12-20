@@ -3,7 +3,8 @@
 #
 # nvidia-gb10-freebsd: NVIDIA's FreeBSD driver built for arm64 and amd64
 # (nvidia.ko, nvidia-modeset.ko, nvidia-drm.ko, the GSP firmware module,
-# the optional Linux providers), libnvrm and nvrm-info, the rc.d script
+# the optional Linux providers), libnvrm and nvrm-info, libnvkms and
+# nvkms-info, the rc.d script
 # and the manual pages.  One Makefile for GNU make and bmake (skill
 # project-makefile-contract): recipe lines start with a tab, no make
 # conditionals, no GNU functions, no bmake modifiers.  Every recipe hands
@@ -55,7 +56,7 @@ DRIVER_ENV = MK_WORK="$(WORK)" MK_PREFIX="$(PREFIX)" MK_DESTDIR="$(DESTDIR)" MK_
 help:
 	@printf '%s\n' \
 		"purpose: $(REPO_PURPOSE)" \
-		"NVIDIA's FreeBSD driver for arm64 and amd64, libnvrm and nvrm-info," \
+		"NVIDIA's FreeBSD driver for arm64 and amd64, libnvrm, nvrm-info," \
 		"for any user on a stock FreeBSD arm64 or amd64 install." \
 		"" \
 		"Targets (same names on every OS):" \

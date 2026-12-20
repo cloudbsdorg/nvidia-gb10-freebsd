@@ -1,0 +1,131 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "nvkms-info-1.schema.json",
+  "title": "nvkms-info 1",
+  "description": "The document nvkms-info --json prints: the GPUs, their disps, their connectors, their heads, the EDID and the modes.  Every version is a string and its integer parts.",
+  "type": "object",
+  "required": ["tool", "schema", "backend", "versions", "gpus"],
+  "additionalProperties": false,
+  "properties": {
+    "tool": { "type": "string", "description": "the tool that printed the document" },
+    "schema": { "type": "string", "description": "the contract of the document" },
+    "backend": { "type": "string", "description": "the backend the listing came from" },
+    "versions": {
+      "type": "object",
+      "required": ["library", "built_for", "driver"],
+      "additionalProperties": false,
+      "properties": {
+        "library": { "$ref": "#/definitions/version" },
+        "built_for": { "$ref": "#/definitions/version" },
+        "driver": { "$ref": "#/definitions/version" }
+      }
+    },
+    "gpus": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/gpu" }
+    }
+  },
+  "definitions": {
+    "version": {
+      "type": "object",
+      "required": ["string", "parts"],
+      "additionalProperties": false,
+      "properties": {
+        "string": { "type": "string", "description": "the version as a string" },
+        "parts": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "gpu": {
+      "type": "object",
+      "required": ["index", "rm_gpu_id", "name", "uuid", "allocated", "error", "disps"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "description": "the place of the GPU in the list" },
+        "rm_gpu_id": { "type": "integer", "description": "the RM device id the driver knows the GPU by" },
+        "name": { "type": "string", "description": "the name of the GPU" },
+        "uuid": { "type": "string", "description": "the UUID of the GPU" },
+        "allocated": { "type": "boolean", "description": "whether the display device was allocated" },
+        "error": { "type": "string", "description": "why the display device was not allocated, empty when it was" },
+        "disps": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/disp" }
+        }
+      }
+    },
+    "disp": {
+      "type": "object",
+      "required": ["index", "handle", "gpu_string", "connectors", "heads"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "description": "the place of the disp in the GPU" },
+        "handle": { "type": "integer", "description": "the handle the driver gave the disp" },
+        "gpu_string": { "type": "string", "description": "the string the driver names the GPU of the disp by" },
+        "connectors": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/connector" }
+        },
+        "heads": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/head" }
+        }
+      }
+    },
+    "connector": {
+      "type": "object",
+      "required": ["index", "handle", "type", "signal_format", "connected", "dpy_id", "edid", "preferred_mode", "mode_count"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "description": "the place of the connector in the disp" },
+        "handle": { "type": "integer", "description": "the handle the driver gave the connector" },
+        "type": { "type": "string", "description": "the type of the connector" },
+        "signal_format": { "type": "string", "description": "the signal format the connector carries" },
+        "connected": { "type": "boolean", "description": "whether a display is attached to the connector" },
+        "dpy_id": { "type": "integer", "description": "the display the connector drives, 0 when it drives none" },
+        "edid": { "$ref": "#/definitions/edid" },
+        "preferred_mode": { "$ref": "#/definitions/preferred_mode" },
+        "mode_count": { "type": "integer", "description": "the modes the connector offers" }
+      }
+    },
+    "head": {
+      "type": "object",
+      "required": ["index", "dpy_id", "connector"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "description": "the head in the disp" },
+        "dpy_id": { "type": "integer", "description": "the display the head drives" },
+        "connector": { "type": "integer", "description": "the connector in the disp that drives the display" }
+      }
+    },
+    "edid": {
+      "type": "object",
+      "required": ["present", "valid", "size", "manufacturer", "product", "product_id", "serial", "year", "week"],
+      "additionalProperties": false,
+      "properties": {
+        "present": { "type": "boolean", "description": "whether the driver reported an EDID" },
+        "valid": { "type": "boolean", "description": "whether the driver says the EDID is valid" },
+        "size": { "type": "integer", "description": "the bytes of the EDID" },
+        "manufacturer": { "type": "string", "description": "the manufacturer code of the EDID" },
+        "product": { "type": "string", "description": "the product name of the EDID" },
+        "product_id": { "type": "integer", "description": "the product code of the EDID" },
+        "serial": { "type": "integer", "description": "the serial number of the EDID" },
+        "year": { "type": "integer", "description": "the year of manufacture" },
+        "week": { "type": "integer", "description": "the week of manufacture" }
+      }
+    },
+    "preferred_mode": {
+      "type": ["object", "null"],
+      "required": ["width", "height", "refresh_hz", "refresh_mhz", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "description": "the width of the mode in pixels" },
+        "height": { "type": "integer", "description": "the height of the mode in pixels" },
+        "refresh_hz": { "type": "integer", "description": "the refresh rate of the mode in whole hertz" },
+        "refresh_mhz": { "type": "integer", "description": "the refresh rate of the mode in thousandths of a hertz" },
+        "name": { "type": "string", "description": "the name of the mode" }
+      }
+    }
+  }
+}
