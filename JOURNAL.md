@@ -2631,3 +2631,34 @@ Rows 0144–0145 create and destroy ordinary mipmaps. The companion
 cuMipmappedArrayGetLevel exposes each level as a borrowed array with
 the lifetime of its parent. All 52 mipmap, 40 transfer and 41 storage
 checks passed. GB10 and GB206 nvrm readback remains pending.
+
+## Driver API final workload queue extension (#2433)
+
+The final 17 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. These
+rows are grouped around diagnostics, execution resources and legacy launches.
+
+* Profiling, diagnostics and optional driver discovery
+  * 0312 cuProfilerStart
+  * 0313 cuProfilerStop
+  * 0299 cuGetExportTable
+  * 0300 cuCoredumpGetAttribute
+  * 0301 cuCoredumpSetAttribute
+  * 0026 cuDeviceRegisterAsyncNotification
+  * 0027 cuDeviceUnregisterAsyncNotification
+
+* Execution resources
+  * 0304 cuDeviceGetDevResource
+  * 0305 cuDevSmResourceSplitByCount
+  * 0302 cuGreenCtxCreate
+  * 0306 cuCtxFromGreenCtx
+  * 0303 cuGreenCtxDestroy
+
+* Platform synchronization and identity
+  * 0014 cuDeviceGetLuid
+  * 0019 cuDeviceGetNvSciSyncAttributes
+
+* Legacy kernel launches
+  * 0314 cuParamSetSize
+  * 0315 cuLaunch
+  * 0316 cuLaunchGrid
