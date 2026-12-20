@@ -73,6 +73,8 @@ signedness for each packed input.
 The mul24 and nonsaturating mad24 register forms select low or high
 words of signed and unsigned products.
 The sad register forms support 16-bit, 32-bit and 64-bit integers.
+The vadd4, vavrg4, vabsdiff4, vmin4 and vmax4 forms accept unsigned
+register operands with the default full byte mask and no modifiers.
 The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
 %lanemask_ge and %lanemask_gt use the linear thread rank within the block.
 The masks compare all warp positions, including inactive lanes.

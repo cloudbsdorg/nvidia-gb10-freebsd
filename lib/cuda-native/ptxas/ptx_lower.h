@@ -31,6 +31,7 @@ bool ptx_mma(FILE *, enum mma_input, const struct vector_access *,
     const struct vector_access *);
 
 void ptx_count_leading(FILE *, unsigned);
+const char *ptx_video(FILE *, const char *, const char *);
 const char *ptx_fields(FILE *, const char *, const char *);
 const char *ptx_register(const char *, const char *, char *, char);
 const char *ptx_classify(FILE *, const char *, const char *);

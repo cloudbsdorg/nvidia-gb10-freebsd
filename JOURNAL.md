@@ -2304,3 +2304,10 @@ measured consumer order.
    ptx-0168, ptx-0169, ptx-0170).
 4. Scalar video arithmetic (ptx-0155, ptx-0156, ptx-0157, ptx-0158,
    ptx-0159, ptx-0160, ptx-0161, ptx-0162, ptx-0163).
+
+## 2026-12-20 #2433 Unsigned packed byte operations
+
+Widen each byte separately for addition, rounded average, absolute
+difference, minimum and maximum. Reassemble only the low byte of each
+result. Check aliased operands and both compiler targets. Signed,
+masked and secondary operations pass through. Device checks remain.

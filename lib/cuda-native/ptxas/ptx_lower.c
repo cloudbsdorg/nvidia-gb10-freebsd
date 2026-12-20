@@ -459,6 +459,8 @@ ptx_register(const char *p, const char *end, char *reg, char delimiter)
 static const char *
 word_operation(FILE *out, const char *p, const char *end)
 {
+	if (*p == 'v')
+		return (ptx_video(out, p, end));
 	if ((size_t)(end - p) >= sizeof("testp.") - 1 &&
 	    !memcmp(p, "testp.", sizeof("testp.") - 1))
 		return (ptx_classify(out, p + sizeof("testp.") - 1, end));

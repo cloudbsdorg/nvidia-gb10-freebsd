@@ -74,6 +74,10 @@ def shuffle(args, warp, regs, stmt):
     return warp_values[regs[index]]
 
 
+def video_ops(lanes):
+    return ('add', 'absdiff', 'min', 'max', 'avrg')
+
+
 def counter_result(body, memory, limit):
     import operator
     regs = {'%d': limit}
@@ -1196,6 +1200,35 @@ st.global.b32 [%rd],%d; ret; }}"""
                     (DOUBLE, '.reg .b64 %v; sad.K %v,%rd,%rd,%rd; cvt.u32.u64 %d,%v;')):
                     with self.subTest(sm=sm, kind=kind, width=width):
                         self.compile_body(body.replace('.K', f'.{kind}{width}'), sm=sm)
+
+    def test_packed_video(self):
+        rng = random.Random(WORD)
+        for lanes in (4,):
+            width = WORD // lanes
+            for op in video_ops(lanes):
+                for a, b in [(mask(WORD), 1), (1, mask(WORD)), (0, 0)] + [
+                        (rng.getrandbits(WORD), rng.getrandbits(WORD)) for _ in range(WORD)]:
+                    expected = 0
+                    for shift in range(0, WORD, width):
+                        x, y = (a >> shift) & mask(width), (b >> shift) & mask(width)
+                        value = {'add': x + y, 'sub': x - y, 'absdiff': abs(x - y),
+                                 'min': min(x, y), 'max': max(x, y), 'avrg': (x + y + 1) // 2}[op]
+                        expected |= (value & mask(width)) << shift
+                    body = f'v{op}{lanes}.u32.u32.u32 %d,%d,%a,%b;'
+                    with self.subTest(op=op, lanes=lanes, a=a, b=b):
+                        self.assertEqual(evaluate(body, d=a, a=b, b=mask(WORD)), expected)
+        for body in ('vadd4.u32.u32.u32 %d,%a,%b;', 'vadd2.u32.u32.u32 %d,%a,%b,%__cn_t;',
+                     'vmin4.u32.u32.u32 %d,%a.b0,%b,%c;', 'vmax2.u32.u32.u32.sat %d,%a,%b,%c;',
+                     'vavrg2.s32.u32.u32 %d,%a,%b,%c;', 'vadd3.u32.u32.u32 %d,%a,%b,%c;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_packed_video(self):
+        for sm in ('120', '121'):
+            for lanes in (4,):
+                for op in video_ops(lanes):
+                    with self.subTest(sm=sm, lanes=lanes, op=op):
+                        self.compile_body(f'v{op}{lanes}.u32.u32.u32 %d,%a,%b,%d;', sm=sm)
 
     def test_bfind(self):
         for width in (WORD, DOUBLE):
