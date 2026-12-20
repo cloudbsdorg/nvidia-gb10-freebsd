@@ -72,53 +72,40 @@ run_update(cublasHandle_t handle, struct cb_vector_update *job,
 #endif
 }
 
-cublasStatus_t
-cublasSaxpy_v2(cublasHandle_t handle, int n, const float *alpha,
-    const float *x, int incx, float *y, int incy)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_AXPY, .type = CUDA_R_32F, .n = n,
-		.x = x, .incx = incx, .y = y, .incy = incy
-	};
-
-	return (run_update(handle, &job, alpha));
+#define CB_VECTOR_AXPY_EXPORT(NAME, TYPE, DTYPE)                               \
+cublasStatus_t                                                                \
+NAME(cublasHandle_t handle, int n, const TYPE *alpha, const TYPE *x,           \
+    int incx, TYPE *y, int incy)                                              \
+{                                                                             \
+	struct cb_vector_update job = {                                       \
+		.op = CB_VECTOR_AXPY, .type = DTYPE, .n = n,                    \
+		.x = x, .incx = incx, .y = y, .incy = incy                      \
+	};                                                                    \
+	return (run_update(handle, &job, alpha));                              \
 }
 
-cublasStatus_t
-cublasDaxpy_v2(cublasHandle_t handle, int n, const double *alpha,
-    const double *x, int incx, double *y, int incy)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_AXPY, .type = CUDA_R_64F, .n = n,
-		.x = x, .incx = incx, .y = y, .incy = incy
-	};
+CB_VECTOR_AXPY_EXPORT(cublasSaxpy_v2, float, CUDA_R_32F)
+CB_VECTOR_AXPY_EXPORT(cublasDaxpy_v2, double, CUDA_R_64F)
+CB_VECTOR_AXPY_EXPORT(cublasCaxpy_v2, cuComplex, CUDA_C_32F)
+CB_VECTOR_AXPY_EXPORT(cublasZaxpy_v2, cuDoubleComplex, CUDA_C_64F)
+#undef CB_VECTOR_AXPY_EXPORT
 
-	return (run_update(handle, &job, alpha));
+#define CB_VECTOR_COPY_EXPORT(NAME, TYPE, DTYPE)                               \
+cublasStatus_t                                                                \
+NAME(cublasHandle_t handle, int n, const TYPE *x, int incx, TYPE *y, int incy) \
+{                                                                             \
+	struct cb_vector_update job = {                                       \
+		.op = CB_VECTOR_COPY, .type = DTYPE, .n = n,                    \
+		.x = x, .incx = incx, .y = y, .incy = incy                      \
+	};                                                                    \
+	return (run_update(handle, &job, NULL));                               \
 }
 
-cublasStatus_t
-cublasScopy_v2(cublasHandle_t handle, int n, const float *x, int incx,
-    float *y, int incy)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_COPY, .type = CUDA_R_32F, .n = n,
-		.x = x, .incx = incx, .y = y, .incy = incy
-	};
-
-	return (run_update(handle, &job, NULL));
-}
-
-cublasStatus_t
-cublasDcopy_v2(cublasHandle_t handle, int n, const double *x, int incx,
-    double *y, int incy)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_COPY, .type = CUDA_R_64F, .n = n,
-		.x = x, .incx = incx, .y = y, .incy = incy
-	};
-
-	return (run_update(handle, &job, NULL));
-}
+CB_VECTOR_COPY_EXPORT(cublasScopy_v2, float, CUDA_R_32F)
+CB_VECTOR_COPY_EXPORT(cublasDcopy_v2, double, CUDA_R_64F)
+CB_VECTOR_COPY_EXPORT(cublasCcopy_v2, cuComplex, CUDA_C_32F)
+CB_VECTOR_COPY_EXPORT(cublasZcopy_v2, cuDoubleComplex, CUDA_C_64F)
+#undef CB_VECTOR_COPY_EXPORT
 
 cublasStatus_t
 cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha, float *x, int incx)

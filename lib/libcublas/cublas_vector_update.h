@@ -38,22 +38,29 @@ cublasStatus_t cb_device_vector_update(const struct cb_vector_update *job,
 }
 #endif
 
-/* Typed copy preserves the source bit pattern, including a same-cell copy. */
+/* An intermediate representation makes an exact same-cell copy safe and
+ * preserves both complex components, including NaNs and signed zeros. */
+#define CB_COPY_VECTOR_BITS(TYPE) do {                                       \
+	unsigned char representation[sizeof(TYPE)];                        \
+	const size_t width = sizeof(representation);                        \
+	const char *source = (const char *)job->x + ix * width;              \
+	char *target = (char *)job->y + iy * width;                           \
+	__builtin_memcpy(representation, source, width);                    \
+	__builtin_memcpy(target, representation, width);                    \
+} while (0)
+
 static inline CB_VECTOR_HD void
 cb_vector_copy_cell(const struct cb_vector_update *job, int64_t ix, int64_t iy)
 {
-	if (job->type == CUDA_R_64F) {
-		uint64_t bits;
-
-		__builtin_memcpy(&bits, (const double *)job->x + ix, sizeof(bits));
-		__builtin_memcpy((double *)job->y + iy, &bits, sizeof(bits));
-	} else {
-		uint32_t bits;
-
-		__builtin_memcpy(&bits, (const float *)job->x + ix, sizeof(bits));
-		__builtin_memcpy((float *)job->y + iy, &bits, sizeof(bits));
-	}
+	if (job->type == CUDA_C_64F)
+		CB_COPY_VECTOR_BITS(struct cb_vector_value);
+	else if (job->type == CUDA_C_32F || job->type == CUDA_R_64F)
+		CB_COPY_VECTOR_BITS(uint64_t);
+	else
+		CB_COPY_VECTOR_BITS(uint32_t);
 }
+
+#undef CB_COPY_VECTOR_BITS
 
 static inline CB_VECTOR_HD void
 cb_vector_update_cell(const struct cb_vector_update *job, int i)

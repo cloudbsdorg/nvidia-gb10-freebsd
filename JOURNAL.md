@@ -2240,3 +2240,8 @@ scratch in tmp/.
 
 - Add the four unsuffixed GEAM interfaces for padded column-major matrices, including transposed inputs, documented in-place cases, and host or device scalar pointers.
 - Share typed matrix addition with cuBLASLt transforms and verify both backends with guarded declaration reds, host results, and fake stream submissions.
+
+## 2026-12-20 #2433 Add native complex AXPY and COPY
+
+- Add complex FP32 and FP64 AXPY and COPY with signed strides. Preserve both complex components byte for byte during copies.
+- Guarded missing-declaration reds, both alpha locations, raw signed-zero and NaN payload checks, fake stream refusals, and real vector regressions.

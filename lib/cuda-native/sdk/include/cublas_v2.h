@@ -140,8 +140,12 @@ typedef struct __half __half;
 #define cublasDasum cublasDasum_v2
 #define cublasSaxpy cublasSaxpy_v2
 #define cublasDaxpy cublasDaxpy_v2
+#define cublasCaxpy cublasCaxpy_v2
+#define cublasZaxpy cublasZaxpy_v2
 #define cublasScopy cublasScopy_v2
 #define cublasDcopy cublasDcopy_v2
+#define cublasCcopy cublasCcopy_v2
+#define cublasZcopy cublasZcopy_v2
 #define cublasSdot cublasSdot_v2
 #define cublasDdot cublasDdot_v2
 #define cublasCdotu cublasCdotu_v2
@@ -263,10 +267,18 @@ cublasStatus_t cublasSaxpy_v2(cublasHandle_t handle, int n,
     const float *alpha, const float *x, int incx, float *y, int incy);
 cublasStatus_t cublasDaxpy_v2(cublasHandle_t handle, int n,
     const double *alpha, const double *x, int incx, double *y, int incy);
+cublasStatus_t cublasCaxpy_v2(cublasHandle_t handle, int n,
+    const cuComplex *alpha, const cuComplex *x, int incx, cuComplex *y, int incy);
+cublasStatus_t cublasZaxpy_v2(cublasHandle_t handle, int n,
+    const cuDoubleComplex *alpha, const cuDoubleComplex *x, int incx, cuDoubleComplex *y, int incy);
 cublasStatus_t cublasScopy_v2(cublasHandle_t handle, int n,
     const float *x, int incx, float *y, int incy);
 cublasStatus_t cublasDcopy_v2(cublasHandle_t handle, int n,
     const double *x, int incx, double *y, int incy);
+cublasStatus_t cublasCcopy_v2(cublasHandle_t handle, int n,
+    const cuComplex *x, int incx, cuComplex *y, int incy);
+cublasStatus_t cublasZcopy_v2(cublasHandle_t handle, int n,
+    const cuDoubleComplex *x, int incx, cuDoubleComplex *y, int incy);
 
 cublasStatus_t cublasSdot_v2(cublasHandle_t handle, int n, const float *x,
     int incx, const float *y, int incy, float *result);
