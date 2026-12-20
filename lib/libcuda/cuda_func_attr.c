@@ -282,3 +282,56 @@ cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config)
 	return (cuFuncSetAttribute(hfunc,
 	    CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT, carveout));
 }
+
+/* All supported architectures have fixed four-byte banks. The legacy
+ * setters validate the request but cannot alter the bank width. */
+static CUresult
+bank_preference(CUsharedconfig config)
+{
+	switch (config) {
+	case CU_SHARED_MEM_CONFIG_DEFAULT_BANK_SIZE:
+	case CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE:
+	case CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE:
+		return (CUDA_SUCCESS);
+	default:
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+}
+
+CUresult
+cuCtxGetSharedMemConfig(CUsharedconfig *pConfig)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (pConfig == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (cuda_current_context() == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	*pConfig = CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuCtxSetSharedMemConfig(CUsharedconfig config)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_current_context() == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	return (bank_preference(config));
+}
+
+CUresult
+cuFuncSetSharedMemConfig(CUfunction hfunc, CUsharedconfig config)
+{
+	cuda_function_info info;
+	CUresult result = cuda_function_info_get(hfunc, &info);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	return (bank_preference(config));
+}

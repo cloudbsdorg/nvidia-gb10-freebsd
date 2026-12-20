@@ -54,6 +54,9 @@ libcuda
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
 .Fn cuCtxSetFlags "unsigned int flags"
+.Fn cuCtxGetSharedMemConfig "CUsharedconfig *pConfig"
+.Fn cuCtxSetSharedMemConfig "CUsharedconfig config"
+.Fn cuFuncSetSharedMemConfig "CUfunction hfunc" "CUsharedconfig config"
 .Fn cuFuncSetCacheConfig "CUfunction hfunc" "CUfunc_cache config"
 .Fn cuCtxGetCacheConfig "CUfunc_cache *pconfig"
 .Fn cuCtxSetCacheConfig "CUfunc_cache config"
@@ -694,6 +697,14 @@ It returns the automatic scheduling flags without retaining the context.
 accepts automatic scheduling on the current context.
 Other recognized policies return
 .Dv CUDA_ERROR_NOT_SUPPORTED .
+.Fn cuCtxGetSharedMemConfig
+reports fixed four-byte shared memory banks on supported devices.
+.Fn cuCtxSetSharedMemConfig
+and
+.Fn cuFuncSetSharedMemConfig
+accept the legacy default, four-byte and eight-byte preferences.
+The bank width remains fixed.
+.Pp
 .Fn cuCtxSetCacheConfig
 stores a preference for the current context, initially no preference.
 .Fn cuCtxGetCacheConfig

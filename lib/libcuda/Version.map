@@ -31,6 +31,8 @@ CUDA_1.0 {
 		cuCtxGetDevice;
 		cuCtxGetFlags;
 		cuCtxSetFlags;
+		cuCtxGetSharedMemConfig;
+		cuCtxSetSharedMemConfig;
 		cuCtxGetCacheConfig;
 		cuCtxSetCacheConfig;
 		cuCtxGetApiVersion;
@@ -123,6 +125,7 @@ CUDA_1.0 {
 		cuMemsetD16Async;
 		cuMemsetD32Async;
 		cuFuncGetAttribute;
+		cuFuncSetSharedMemConfig;
 		cuFuncSetCacheConfig;
 		cuFuncSetAttribute;
 		cuLaunchKernelEx;
