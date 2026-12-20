@@ -2314,3 +2314,42 @@ Row 0244 failed on the missing declaration. The module builder prepares
 every entry before publication. A load validates a live function in the
 calling context. The 43 function checks include repeated load and
 stale handles. All 19 module checks passed. Device launch is pending.
+
+## Driver API third workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. The
+loader rows share dependencies with the original library API work.
+
+* Initialization and context scheduling
+  * 0018 cuDeviceGetExecAffinitySupport
+  * 0054 cuCtxGetExecAffinity
+  * 0034 cuCtxCreate_v3
+  * 0035 cuCtxCreate_v4
+  * 0049 cuCtxGetSharedMemConfig
+  * 0050 cuCtxSetSharedMemConfig
+  * 0239 cuFuncSetSharedMemConfig
+  * 0295 cuCtxDisablePeerAccess
+
+* Loading and introspection for generated kernels
+  * 0061 cuModuleLoadFatBinary
+  * 0071 cuLibraryLoadFromFile
+  * 0072 cuLibraryUnload
+  * 0073 cuLibraryGetKernel
+  * 0074 cuLibraryGetModule
+  * 0080 cuKernelGetAttribute
+  * 0081 cuKernelSetAttribute
+  * 0083 cuKernelGetName
+  * 0084 cuKernelGetParamInfo
+
+* Pitched tensor initialization
+  * 0130 cuMemsetD2D8Async
+  * 0131 cuMemsetD2D16Async
+  * 0132 cuMemsetD2D32Async
+  * 0124 cuMemsetD2D8
+  * 0125 cuMemsetD2D16
+  * 0126 cuMemsetD2D32
+
+* Context-wide event ordering
+  * 0055 cuCtxRecordEvent
+  * 0056 cuCtxWaitEvent
