@@ -6,6 +6,7 @@
 #define CUBLAS_TRSM_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <cublas_v2.h>
 
@@ -26,7 +27,7 @@ struct cb_trsm_batch {
 	const void *a_array;
 	const void *b_array;
 	int count;
-	bool pointer_arrays;
+	uint32_t pointer_arrays;
 };
 
 /* Each lane solves one independent right-hand side. A row of B becomes a

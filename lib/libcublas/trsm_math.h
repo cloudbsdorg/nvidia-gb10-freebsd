@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "cublas_trsm.h"
+#include "device/scalar_load.h"
 #include "gemm_math.h"
 
 #ifdef __CUDACC__
@@ -60,7 +61,7 @@ static inline CB_TRSM_HD void                                                  \
 trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)        \
 {                                                                              \
 	const TYPE alpha = job->device_alpha != NULL ?                         \
-	    *(const TYPE *)job->device_alpha : (TYPE)job->alpha.real;          \
+	    CB_SCALAR_LOAD(TYPE, job->device_alpha) : (TYPE)job->alpha.real;          \
 	const TYPE *a;                                                         \
 	TYPE *b = (TYPE *)trsm_member_b(job, member) +                         \
 	    (int64_t)rhs * job->rhs_stride;                                    \
@@ -124,7 +125,7 @@ static inline CB_TRSM_HD void
 trsm_rhs_c32(const struct cb_trsm_job *job, int rhs, int member)
 {
 	const cuComplex alpha = job->device_alpha != NULL ?
-	    *(const cuComplex *)job->device_alpha : job->alpha.complex_f32;
+	    cb_scalar_complex_load(job->device_alpha) : job->alpha.complex_f32;
 	const cuComplex *a;
 	cuComplex *b = (cuComplex *)trsm_member_b(job, member) +
 	    (int64_t)rhs * job->rhs_stride;

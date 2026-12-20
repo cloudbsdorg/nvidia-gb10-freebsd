@@ -2478,3 +2478,13 @@ check-be and independent safeguard checks on dgx004 and remains unarmed.
 Both native targets rejected the initializer before module upload. Preserve
 parsed bytes for global_init and blank only parsed expressions in the JIT
 copy. The scanner regression compiles the directive probe on SM 120 and 121.
+
+### #2433 GB10 native BLAS image requirements
+
+The loader refuses nonzero per-thread local storage. Both BE 8 targets
+requested 3 bytes for GEMV, 8 for GETRS, 160 for GETRF and 20 for narrow
+matmul. Use full-width flags, specialize device kernels, avoid unrolling
+factorization loops and use a two-dimensional narrow grid. Separate direct
+TRSM operands from pointer tables and load device alpha explicitly. The
+image regression checks both targets and the scalar lowering covers the
+low byte selector. Keep the GETRF invalid argument assertion.

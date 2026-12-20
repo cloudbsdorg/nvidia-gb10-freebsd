@@ -7,30 +7,30 @@
 #include "lu_factor_math.h"
 
 enum {
-	CB_LU_FACTOR_THREADS = 128,  // Threads in a one-dimensional block.
-	CB_LU_FACTOR_BLOCK_CAP = 65535  // Limit the number of grid-stride workers.
+	CB_LU_FACTOR_THREADS = 128  // Threads in a one-dimensional block.
 };
 
+template<cb_lu_type Kind>
 static __global__ void
 factor_kernel(struct cb_lu_job job)
 {
+	job.type = Kind;
 	const size_t first = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-	const size_t stride = (size_t)gridDim.x * blockDim.x;
-
-	for (size_t member = first; member < (size_t)job.batch; member += stride)
-		cb_lu_member(&job, member);
+	if (first < (size_t)job.batch)
+		cb_lu_member(&job, first);
 }
 
 extern "C" cublasStatus_t
 cb_lu_factor_device(const struct cb_lu_job *job, cudaStream_t stream)
 {
 	const unsigned int blocks = 1 + (job->batch - 1) / CB_LU_FACTOR_THREADS;
-	const unsigned int grid = blocks > CB_LU_FACTOR_BLOCK_CAP ?
-	    CB_LU_FACTOR_BLOCK_CAP : blocks;
 	struct cb_lu_job args_job = *job;
+	const void *kernel = job->type == CB_LU_FLOAT ? (const void *)factor_kernel<CB_LU_FLOAT> :
+	    job->type == CB_LU_DOUBLE ? (const void *)factor_kernel<CB_LU_DOUBLE> :
+	    (const void *)factor_kernel<CB_LU_COMPLEX>;
 	void *args[] = { &args_job };
-	const cudaError_t result = cudaLaunchKernel((const void *)factor_kernel,
-	    dim3(grid), dim3(CB_LU_FACTOR_THREADS), args, 0, stream);
+	const cudaError_t result = cudaLaunchKernel(kernel,
+	    dim3(blocks), dim3(CB_LU_FACTOR_THREADS), args, 0, stream);
 
 	if (result == cudaSuccess)
 		return (CUBLAS_STATUS_SUCCESS);

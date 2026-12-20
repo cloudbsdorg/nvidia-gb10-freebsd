@@ -62,7 +62,7 @@ struct cb_gemv_job {
 	int outputs;
 	int inner;
 	enum cb_gemv_dtype dtype;
-	bool conjugate;
+	uint32_t conjugate;
 };
 
 #endif /* CUBLAS_GEMV_H_ */

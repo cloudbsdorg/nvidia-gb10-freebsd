@@ -37,6 +37,10 @@ class Lowering(unittest.TestCase):
         self.assertIn("shr.u64 %cb_high64, %pair, 32;", output)
         self.assertNotIn("_,", output)
 
+    def test_low_byte(self):
+        self.assertEqual(scalarize("prmt.b32 %a, %b, 0, 0x7770U;"),
+                         "shr.u32 %a, %b, 0; and.b32 %a, %a, 255;")
+
     def test_store(self):
         self.assertEqual(scalarize("st.v2.b32 [%ptr], {%a, %b};"),
                          "st.global.b32 [%ptr], %a; st.global.b32 [%ptr+4], %b;")

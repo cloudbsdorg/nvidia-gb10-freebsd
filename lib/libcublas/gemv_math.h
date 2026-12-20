@@ -13,36 +13,7 @@
 #define CB_GEMV_HD
 #endif
 
-/* Keep the global load separate from the by-value parameter. Otherwise
- * LLVM can select a mixed local/global pointer before loading the scalar. */
-#if defined(__CUDA_ARCH__) && defined(CB_SCALAR_PTX)
-static inline __device__ float
-cb_gemv_load(const float *ptr)
-{
-	float value;
-	asm("ld.global.f32 %0, [%1];" : "=f"(value) : "l"(ptr) : "memory");
-	return (value);
-}
-
-static inline __device__ double
-cb_gemv_load(const double *ptr)
-{
-	double value;
-	asm("ld.global.f64 %0, [%1];" : "=d"(value) : "l"(ptr) : "memory");
-	return (value);
-}
-
-#define CB_GEMV_LOAD(TYPE, ptr) cb_gemv_load((const TYPE *)(ptr))
-static inline __device__ cuComplex
-cb_gemv_complex_load(const void *ptr)
-{
-	const cuComplex *p = (const cuComplex *)ptr;
-	return (cuComplex{cb_gemv_load(&p->x), cb_gemv_load(&p->y)});
-}
-#else
-#define CB_GEMV_LOAD(TYPE, ptr) (*(const TYPE *)(ptr))
-#define cb_gemv_complex_load(ptr) CB_GEMV_LOAD(cuComplex, ptr)
-#endif
+#include "device/scalar_load.h"
 
 /* Both real types use the same cell arithmetic in their own precision. */
 #define CB_GEMV_REAL_CELL(SUFFIX, TYPE)                                       \
@@ -50,9 +21,9 @@ static CB_GEMV_HD inline void                                                \
 gemv_cell_ ## SUFFIX(const struct cb_gemv_job *job, int row)                   \
 {                                                                            \
 	const TYPE alpha = job->device_alpha != NULL ?                        \
-	    CB_GEMV_LOAD(TYPE, job->device_alpha) : job->alpha.SUFFIX;             \
+	    CB_SCALAR_LOAD(TYPE, job->device_alpha) : job->alpha.SUFFIX;             \
 	const TYPE beta = job->device_beta != NULL ?                          \
-	    CB_GEMV_LOAD(TYPE, job->device_beta) : job->beta.SUFFIX;                \
+	    CB_SCALAR_LOAD(TYPE, job->device_beta) : job->beta.SUFFIX;                \
 	const TYPE *a = (const TYPE *)job->a;                                 \
 	const TYPE *x = (const TYPE *)job->x;                                 \
 	TYPE *y = (TYPE *)job->y;                                             \
@@ -92,9 +63,9 @@ static CB_GEMV_HD inline void
 gemv_cell_c32(const struct cb_gemv_job *job, int row)
 {
 	const cuComplex alpha = job->device_alpha != NULL ?
-	    cb_gemv_complex_load(job->device_alpha) : job->alpha.c32;
+	    cb_scalar_complex_load(job->device_alpha) : job->alpha.c32;
 	const cuComplex beta = job->device_beta != NULL ?
-	    cb_gemv_complex_load(job->device_beta) : job->beta.c32;
+	    cb_scalar_complex_load(job->device_beta) : job->beta.c32;
 	const cuComplex *a = (const cuComplex *)job->a;
 	const cuComplex *x = (const cuComplex *)job->x;
 	cuComplex *y = (cuComplex *)job->y;

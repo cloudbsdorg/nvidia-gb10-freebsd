@@ -11,9 +11,11 @@ enum {
 	LU_SOLVE_GRID_BLOCKS = 65535
 };
 
+template<cb_trsm_type Kind>
 static __global__ void
 lu_solve_kernel(struct cb_lu_solve job, int64_t count)
 {
+	job.type = Kind;
 	const int64_t first = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
 	const int64_t stride = (int64_t)gridDim.x * blockDim.x;
 
@@ -33,8 +35,11 @@ cb_device_lu_solve(const struct cb_lu_solve *job)
 
 	struct cb_lu_solve launch = *job;
 	int64_t work = count;
+	const void *kernel = job->type == CB_TRSM_F32 ? (const void *)lu_solve_kernel<CB_TRSM_F32> :
+	    job->type == CB_TRSM_F64 ? (const void *)lu_solve_kernel<CB_TRSM_F64> :
+	    (const void *)lu_solve_kernel<CB_TRSM_C32>;
 	void *args[] = {&launch, &work};
-	const cudaError_t status = cudaLaunchKernel((const void *)lu_solve_kernel,
+	const cudaError_t status = cudaLaunchKernel(kernel,
 	    dim3(blocks), dim3(LU_SOLVE_BLOCK_THREADS), args, 0, job->stream);
 
 	return (status == cudaSuccess ? CUBLAS_STATUS_SUCCESS :

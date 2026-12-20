@@ -64,7 +64,7 @@ def scalarize(text):
         text = re.sub(rf"setp\.{unordered}\.(f32|f64)\s+(%\w+), ([^;]+);",
                       rf"setp.{inverse}.\1 \2, \3; not.pred \2, \2;", text)
     # These selectors take one byte from the low word and three zero bytes.
-    text = re.sub(r"prmt\.b32\s+(%\w+), (%\w+), 0, 0x777([1-3])U;",
+    text = re.sub(r"prmt\.b32\s+(%\w+), (%\w+), 0, 0x777([0-3])U;",
                   lambda m: f"shr.u32 {m[1]}, {m[2]}, {8 * int(m[3])}; "
                             f"and.b32 {m[1]}, {m[1]}, 255;", text)
     text = re.sub(r"bfe\.u64\s+(%\w+), (%\w+), 4, 2;",
@@ -81,6 +81,10 @@ def build(args):
     del flags[output:output + 2]
     flags.remove("-c")
     flags.remove("--cuda-include-ptx=sm_120")
+    # Unrolling pivot/elimination loops spills registers to unsupported
+    # per-thread local storage on both native targets.
+    if any(arg.endswith("cublas_lu_factor.cu") for arg in flags):
+        flags.append("-fno-unroll-loops")
     flags.append("-DCB_SCALAR_PTX")
     with tempfile.TemporaryDirectory() as tmp:
         ptx = Path(tmp) / "kernel.ptx"
