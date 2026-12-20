@@ -7,6 +7,8 @@
 constexpr auto solve = cublasSgetrsBatched;
 #elif defined(TEST_DOUBLE)
 constexpr auto solve = cublasDgetrsBatched;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto solve = cublasZgetrsBatched;
 #else
 constexpr auto solve = cublasCgetrsBatched;
 #endif
@@ -19,8 +21,15 @@ constexpr int initial_info = -99;
 static void
 test(cublasHandle_t handle, cudaStream_t stream, bool fake)
 {
+#if defined(TEST_COMPLEX_DOUBLE)
+	const Element a = element(scalar(large_complex_divisor, large_complex_divisor));
+	const Element b = element(scalar(large_complex_divisor, -large_complex_divisor));
+	const Scalar solution = scalar(1.0);
+#else
 	const Element a = element(scalar(2.0, 1.0));
 	const Element b = element(scalar(7.0, 2.0));
+	const Scalar solution = value(b) / std::conj(value(a));
+#endif
 	Element actual;
 	int info = initial_info;
 	Element *device_a = upload(a, stream);
@@ -44,7 +53,7 @@ test(cublasHandle_t handle, cudaStream_t stream, bool fake)
 	assert(info == success_info);
 	download(actual, device_b, stream);
 	assert(cudaStreamSynchronize(stream) == cudaSuccess);
-	expect(actual, fake ? value(b) : value(b) / std::conj(value(a)));
+	expect(actual, fake ? value(b) : solution);
 
 	if (fake)
 		expect_closed_stream_failure(handle, stream, [&] {

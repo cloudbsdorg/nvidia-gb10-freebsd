@@ -9,6 +9,8 @@
 constexpr auto solve = cublasDtrsmBatched;
 #elif defined(TEST_COMPLEX)
 constexpr auto solve = cublasCtrsmBatched;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto solve = cublasZtrsmBatched;
 #endif
 
 constexpr int cell = 1;

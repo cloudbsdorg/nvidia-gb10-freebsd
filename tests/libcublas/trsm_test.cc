@@ -15,6 +15,10 @@ constexpr auto solve = cublasDtrsm;
 constexpr auto solve = cublasCtrsmBatched;
 #elif defined(TEST_COMPLEX)
 constexpr auto solve = cublasCtrsm;
+#elif defined(TEST_COMPLEX_DOUBLE) && defined(TEST_BATCH)
+constexpr auto solve = cublasZtrsmBatched;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto solve = cublasZtrsm;
 #endif
 
 constexpr int rows = 2, cols = 3;
@@ -65,7 +69,7 @@ triangular_value(const Call &x, int matrix, int i, int j)
 static Scalar
 solution(int row, int col, int member)
 {
-#if defined(TEST_DOUBLE)
+#if defined(TEST_DOUBLE) || defined(TEST_COMPLEX_DOUBLE)
 	// The perturbation is lost by a float-only solve of the double API.
 	constexpr double perturbation = 0x1p-40;
 #else
@@ -134,7 +138,7 @@ verify(cublasHandle_t handle, cublasSideMode_t side, cublasFillMode_t uplo,
 {
 	const double nan = std::numeric_limits<double>::quiet_NaN();
 	const Element poison = element(scalar(nan, nan));
-#if defined(TEST_COMPLEX)
+#if defined(TEST_COMPLEX) || defined(TEST_COMPLEX_DOUBLE)
 	const Element alpha = element(scalar(0.0, 1.0));
 #else
 	const Element alpha = element(scalar(2.0));
@@ -303,13 +307,17 @@ invalid(cublasHandle_t handle)
 	    CUBLAS_STATUS_SUCCESS);
 }
 
-#if defined(TEST_COMPLEX) && !defined(TEST_BATCH)
+#if (defined(TEST_COMPLEX) || defined(TEST_COMPLEX_DOUBLE)) && !defined(TEST_BATCH)
 static void
 check_complex_division(cublasHandle_t handle)
 {
 	constexpr int cell = 1;
-	// Their squares underflow or overflow in float, but the solution is -i.
+	// Their squares underflow or overflow in the result's precision.
+#if defined(TEST_COMPLEX_DOUBLE)
+	constexpr double small = 0x1p-900, large = 0x1p900;
+#else
 	constexpr double small = 0x1p-100, large = 0x1p100;
+#endif
 	const Element one = element(scalar(1.0));
 
 	for (double magnitude : {small, large}) {
@@ -321,6 +329,18 @@ check_complex_division(cublasHandle_t handle)
 		    cell, &b, cell) == CUBLAS_STATUS_SUCCESS);
 		expect(b, scalar(0.0, -1.0));
 	}
+#if defined(TEST_COMPLEX_DOUBLE)
+	// One common scale on both denominator components loses the small one.
+	constexpr double diagonal_real = 0x1p500, diagonal_imag = 0x1p-600;
+	constexpr double quotient_real = 0x1p400, quotient_imag = -0x1p-700;
+	const Element a = element(scalar(diagonal_real, diagonal_imag));
+	Element b = element(scalar(large));
+
+	assert(solve(handle, CUBLAS_SIDE_LEFT, CUBLAS_FILL_MODE_LOWER,
+	    CUBLAS_OP_N, CUBLAS_DIAG_NON_UNIT, cell, cell, &one, &a,
+	    cell, &b, cell) == CUBLAS_STATUS_SUCCESS);
+	assert(b.x == quotient_real && b.y == quotient_imag);
+#endif
 }
 #endif
 
@@ -357,7 +377,7 @@ main(int argc, char **argv)
 		return (0);
 	}
 	invalid(handle);
-#if defined(TEST_COMPLEX) && !defined(TEST_BATCH)
+#if (defined(TEST_COMPLEX) || defined(TEST_COMPLEX_DOUBLE)) && !defined(TEST_BATCH)
 	check_complex_division(handle);
 #endif
 	for (auto side : {CUBLAS_SIDE_LEFT, CUBLAS_SIDE_RIGHT})

@@ -74,6 +74,7 @@ cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
 	unsigned char *column = (unsigned char *)job->b[member] +
 	    (int64_t)rhs * job->ldb * job->width;
 	const cuComplex one = {1.0f, 0.0f};
+	const cuDoubleComplex one_c64 = {1.0, 0.0};
 #ifdef __cplusplus
 	struct cb_trsm_job solve = {};
 #else
@@ -94,6 +95,8 @@ cb_lu_solve_rhs(const struct cb_lu_solve *job, int member, int rhs)
 
 	if (job->type == CB_TRSM_C32)
 		solve.alpha.complex_f32 = one;
+	else if (job->type == CB_TRSM_C64)
+		solve.alpha.complex_f64 = one_c64;
 	if (!transposed && job->pivots != NULL)
 		lu_permute(job, member, column);
 	cb_trsm_rhs(&solve, 0);

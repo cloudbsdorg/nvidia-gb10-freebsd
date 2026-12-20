@@ -18,10 +18,16 @@ constexpr std::array<int, permutation_order> cyclic_pivots = {
     second_pivot_row, third_pivot_row, third_pivot_row
 };
 
+// These finite powers of two overflow or underflow if squared in binary64.
+constexpr double tiny_complex_divisor = 0x1p-900;
+constexpr double large_complex_divisor = 0x1p900;
+
 #if defined(TEST_FLOAT)
 constexpr auto factorize = cublasSgetrfBatched;
 #elif defined(TEST_DOUBLE)
 constexpr auto factorize = cublasDgetrfBatched;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto factorize = cublasZgetrfBatched;
 #else
 constexpr auto factorize = cublasCgetrfBatched;
 #endif

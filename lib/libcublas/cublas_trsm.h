@@ -14,10 +14,12 @@
 enum cb_trsm_type {
 	CB_TRSM_F32,
 	CB_TRSM_F64,
-	CB_TRSM_C32
+	CB_TRSM_C32,
+	CB_TRSM_C64
 };
 
 union cb_trsm_scalar {
+	cuDoubleComplex complex_f64;
 	double real;
 	cuComplex complex_f32;
 };

@@ -12,7 +12,8 @@
 static const size_t scalar_width[] = {
 	[CB_TRSM_F32] = sizeof(float),
 	[CB_TRSM_F64] = sizeof(double),
-	[CB_TRSM_C32] = sizeof(cuComplex)
+	[CB_TRSM_C32] = sizeof(cuComplex),
+	[CB_TRSM_C64] = sizeof(cuDoubleComplex)
 };
 
 static const struct cb_trsm_batch single = { .count = 1 };
@@ -68,6 +69,26 @@ trsm_host(const struct cb_trsm_job *job, bool zero)
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
+static bool
+load_host_alpha(struct cb_trsm_job *job, const void *alpha)
+{
+	switch (job->type) {
+	case CB_TRSM_F32:
+		job->alpha.real = *(const float *)alpha;
+		return (job->alpha.real == 0.0);
+	case CB_TRSM_F64:
+		job->alpha.real = *(const double *)alpha;
+		return (job->alpha.real == 0.0);
+	case CB_TRSM_C32:
+		job->alpha.complex_f32 = *(const cuComplex *)alpha;
+		return (cb_c32_zero(job->alpha.complex_f32));
+	case CB_TRSM_C64:
+		job->alpha.complex_f64 = *(const cuDoubleComplex *)alpha;
+		return (trsm_c64_zero(job->alpha.complex_f64));
+	}
+	return (false);
+}
+
 static cublasStatus_t
 trsm_execute(cublasHandle_t handle, struct cb_trsm_job *job, const void *alpha,
     size_t width)
@@ -83,14 +104,7 @@ trsm_execute(cublasHandle_t handle, struct cb_trsm_job *job, const void *alpha,
 			return (CUBLAS_STATUS_INVALID_VALUE);
 		job->device_alpha = alpha;
 	} else {
-		if (job->type == CB_TRSM_C32) {
-			job->alpha.complex_f32 = *(const cuComplex *)alpha;
-			zero = cb_c32_zero(job->alpha.complex_f32);
-		} else {
-			job->alpha.real = job->type == CB_TRSM_F32 ? *(const float *)alpha :
-			    *(const double *)alpha;
-			zero = job->alpha.real == 0.0;
-		}
+		zero = load_host_alpha(job, alpha);
 		if (!zero && (!a_fits || (job->batch.pointer_arrays ?
 		    job->batch.a_array == NULL : job->a == NULL)))
 			return (CUBLAS_STATUS_INVALID_VALUE);
@@ -173,36 +187,30 @@ cb_impl_ ## name(const struct cb_args_ ## name *args)                      \
 TRSM_SCALAR_ENTRY(cublasStrsm_v2, CB_TRSM_F32)
 TRSM_SCALAR_ENTRY(cublasDtrsm_v2, CB_TRSM_F64)
 TRSM_SCALAR_ENTRY(cublasCtrsm_v2, CB_TRSM_C32)
+TRSM_SCALAR_ENTRY(cublasZtrsm_v2, CB_TRSM_C64)
 
 #undef TRSM_SCALAR_ENTRY
 
-cublasStatus_t
-cb_impl_cublasDtrsmBatched(const struct cb_args_cublasDtrsmBatched *args)
-{
-	const struct trsm_request request = { TRSM_COMMON_FIELDS(args) };
-	const struct cb_trsm_batch batch = {
-		.a_array = args->Aarray,
-		.b_array = args->Barray,
-		.count = args->batchCount,
-		.pointer_arrays = true
-	};
-
-	return (trsm(&request, CB_TRSM_F64, batch));
+#define TRSM_BATCH_ENTRY(name, type)                                          \
+cublasStatus_t                                                                \
+cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
+{                                                                             \
+	const struct trsm_request request = { TRSM_COMMON_FIELDS(args) };     \
+	const struct cb_trsm_batch batch = {                                  \
+		.a_array = args->Aarray,                                      \
+		.b_array = args->Barray,                                      \
+		.count = args->batchCount,                                    \
+		.pointer_arrays = true                                        \
+	};                                                                    \
+                                                                              \
+	return (trsm(&request, type, batch));                                 \
 }
 
-cublasStatus_t
-cb_impl_cublasCtrsmBatched(const struct cb_args_cublasCtrsmBatched *args)
-{
-	const struct trsm_request request = { TRSM_COMMON_FIELDS(args) };
-	const struct cb_trsm_batch batch = {
-		.a_array = args->Aarray,
-		.b_array = args->Barray,
-		.count = args->batchCount,
-		.pointer_arrays = true
-	};
+TRSM_BATCH_ENTRY(cublasDtrsmBatched, CB_TRSM_F64)
+TRSM_BATCH_ENTRY(cublasCtrsmBatched, CB_TRSM_C32)
+TRSM_BATCH_ENTRY(cublasZtrsmBatched, CB_TRSM_C64)
 
-	return (trsm(&request, CB_TRSM_C32, batch));
-}
+#undef TRSM_BATCH_ENTRY
 
 #undef TRSM_DIRECT_FIELDS
 #undef TRSM_COMMON_FIELDS

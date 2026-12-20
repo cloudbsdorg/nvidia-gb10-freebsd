@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "../cuda-native/sdk/include/cuComplex.h"
+#include "complex_f64_math.h"
 
 #ifdef __CUDACC__
 #define CB_LU_HD __host__ __device__
@@ -16,7 +17,9 @@
 #define CB_LU_HD
 #endif
 
-enum cb_lu_type { CB_LU_FLOAT, CB_LU_DOUBLE, CB_LU_COMPLEX };
+enum cb_lu_type {
+	CB_LU_FLOAT, CB_LU_DOUBLE, CB_LU_COMPLEX, CB_LU_COMPLEX_DOUBLE
+};
 
 static inline CB_LU_HD size_t
 cb_lu_index(int row, int col, int ld)
@@ -31,7 +34,8 @@ cb_lu_type_size(enum cb_lu_type type)
 		return (sizeof(float));
 	if (type == CB_LU_DOUBLE)
 		return (sizeof(double));
-	return (sizeof(cuComplex));
+	return (type == CB_LU_COMPLEX_DOUBLE ? sizeof(cuDoubleComplex) :
+	    sizeof(cuComplex));
 }
 
 static inline CB_LU_HD bool
@@ -62,6 +66,26 @@ cb_lu_complex_sub_product(cuComplex value, cuComplex lhs, cuComplex rhs)
 
 	return (make_cuComplex((float)(value.x - product_real),
 	    (float)(value.y - product_imag)));
+}
+
+static inline CB_LU_HD bool
+cb_lu_complex_f64_zero(cuDoubleComplex value)
+{
+	return (value.x == 0 && value.y == 0);
+}
+
+static inline CB_LU_HD cuDoubleComplex
+cb_lu_complex_f64_sub_product(cuDoubleComplex value, cuDoubleComplex lhs,
+    cuDoubleComplex rhs)
+{
+	const double product_real = lhs.x * rhs.x - lhs.y * rhs.y;
+	const double product_imag = lhs.x * rhs.y + lhs.y * rhs.x;
+
+	const cuDoubleComplex out = {
+		value.x - product_real, value.y - product_imag
+	};
+
+	return (out);
 }
 
 #endif

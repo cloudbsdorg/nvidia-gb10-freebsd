@@ -125,3 +125,15 @@ cublasCgetrfBatched(cublasHandle_t handle, int n, cuComplex *const Aarray[],
 
 	return (lu_factor(handle, job));
 }
+
+cublasStatus_t
+cublasZgetrfBatched(cublasHandle_t handle, int n, cuDoubleComplex *const Aarray[],
+    int lda, int *PivotArray, int *infoArray, int batchSize)
+{
+	const struct cb_lu_job job = {
+		.matrices = Aarray, .pivots = PivotArray, .info = infoArray,
+		.n = n, .ld = lda, .batch = batchSize, .type = CB_LU_COMPLEX_DOUBLE
+	};
+
+	return (lu_factor(handle, job));
+}

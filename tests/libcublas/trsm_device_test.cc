@@ -14,6 +14,8 @@ constexpr auto solve = cublasStrsm;
 constexpr auto solve = cublasDtrsm;
 #elif defined(TEST_COMPLEX)
 constexpr auto solve = cublasCtrsm;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto solve = cublasZtrsm;
 #endif
 
 static void

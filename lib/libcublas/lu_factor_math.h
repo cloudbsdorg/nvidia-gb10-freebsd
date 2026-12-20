@@ -5,6 +5,8 @@
 #ifndef CB_LU_FACTOR_MATH_H_
 #define CB_LU_FACTOR_MATH_H_
 
+#include <float.h>
+
 #include "lu_scalar_math.h"
 
 enum cb_lu_info {
@@ -32,6 +34,27 @@ cb_lu_complex_magnitude(cuComplex value)
 	return (__builtin_fabs((double)value.x) + __builtin_fabs((double)value.y));
 }
 
+/* Scale both 1-norms by the same factor if either sum could overflow.
+ * The unscaled path preserves the ordering of tiny and subnormal pivots. */
+static inline CB_LU_HD bool
+cb_lu_complex_f64_pivot_greater(cuDoubleComplex candidate, cuDoubleComplex pivot)
+{
+	const double cr = __builtin_fabs(candidate.x);
+	const double ci = __builtin_fabs(candidate.y);
+	const double pr = __builtin_fabs(pivot.x);
+	const double pi = __builtin_fabs(pivot.y);
+	const double half_max = DBL_MAX / 2;
+
+	if (cr > half_max || ci > half_max || pr > half_max || pi > half_max)
+		return (cr / 2 + ci / 2 > pr / 2 + pi / 2);
+	return (cr + ci > pr + pi);
+}
+
+#define CB_LU_F32_PIVOT_GREATER(x, y) (__builtin_fabsf(x) > __builtin_fabsf(y))
+#define CB_LU_F64_PIVOT_GREATER(x, y) (__builtin_fabs(x) > __builtin_fabs(y))
+#define CB_LU_COMPLEX_PIVOT_GREATER(x, y) \
+    (cb_lu_complex_magnitude(x) > cb_lu_complex_magnitude(y))
+
 #define CB_LU_REAL_ZERO(value) ((value) == 0)
 #define CB_LU_REAL_DIVIDE(x, y) ((x) / (y))
 #define CB_LU_REAL_SUB_PRODUCT(value, lhs, rhs) ((value) - (lhs) * (rhs))
@@ -39,14 +62,14 @@ cb_lu_complex_magnitude(cuComplex value)
 /* Each column swaps its pivot into place, then eliminates below it.
  * Whole-row swaps include the earlier multipliers in packed L.
  */
-#define CB_LU_FACTOR(SUFFIX, TYPE, ABS, ZERO, DIVIDE, SUB_PRODUCT)               \
+#define CB_LU_FACTOR(SUFFIX, TYPE, GREATER, ZERO, DIVIDE, SUB_PRODUCT)               \
 	static inline CB_LU_HD int                                            \
 	cb_lu_pivot_##SUFFIX(const TYPE *a, int n, int ld, int col)              \
 	{                                                                      \
 		int pivot = col;                                               \
 		for (int row = col + 1; row < n; row++)                         \
-			if (ABS(a[cb_lu_index(row, col, ld)]) >                 \
-			    ABS(a[cb_lu_index(pivot, col, ld)]))                \
+			if (GREATER(a[cb_lu_index(row, col, ld)],               \
+			    a[cb_lu_index(pivot, col, ld)]))                    \
 				pivot = row;                                   \
 		return (pivot);                                               \
 	}                                                                      \
@@ -97,13 +120,18 @@ cb_lu_complex_magnitude(cuComplex value)
 		return (CB_LU_INFO_SUCCESS);                                   \
 	}
 
-CB_LU_FACTOR(f32, float, __builtin_fabsf, CB_LU_REAL_ZERO, CB_LU_REAL_DIVIDE,
-    CB_LU_REAL_SUB_PRODUCT)
-CB_LU_FACTOR(f64, double, __builtin_fabs, CB_LU_REAL_ZERO, CB_LU_REAL_DIVIDE,
-    CB_LU_REAL_SUB_PRODUCT)
-CB_LU_FACTOR(c32, cuComplex, cb_lu_complex_magnitude, cb_lu_complex_zero,
+CB_LU_FACTOR(f32, float, CB_LU_F32_PIVOT_GREATER, CB_LU_REAL_ZERO,
+    CB_LU_REAL_DIVIDE, CB_LU_REAL_SUB_PRODUCT)
+CB_LU_FACTOR(f64, double, CB_LU_F64_PIVOT_GREATER, CB_LU_REAL_ZERO,
+    CB_LU_REAL_DIVIDE, CB_LU_REAL_SUB_PRODUCT)
+CB_LU_FACTOR(c32, cuComplex, CB_LU_COMPLEX_PIVOT_GREATER, cb_lu_complex_zero,
     cb_lu_complex_divide, cb_lu_complex_sub_product)
+CB_LU_FACTOR(c64, cuDoubleComplex, cb_lu_complex_f64_pivot_greater,
+    cb_lu_complex_f64_zero, cb_c64_divide, cb_lu_complex_f64_sub_product)
 
+#undef CB_LU_F32_PIVOT_GREATER
+#undef CB_LU_F64_PIVOT_GREATER
+#undef CB_LU_COMPLEX_PIVOT_GREATER
 #undef CB_LU_REAL_ZERO
 #undef CB_LU_REAL_DIVIDE
 #undef CB_LU_REAL_SUB_PRODUCT
@@ -119,6 +147,8 @@ cb_lu_matrix(const struct cb_lu_job *job, size_t member)
 		return (((double *const *)job->matrices)[member]);
 	case CB_LU_COMPLEX:
 		return (((cuComplex *const *)job->matrices)[member]);
+	case CB_LU_COMPLEX_DOUBLE:
+		return (((cuDoubleComplex *const *)job->matrices)[member]);
 	}
 	return (NULL);
 }
@@ -148,6 +178,10 @@ cb_lu_member(const struct cb_lu_job *job, size_t member)
 		break;
 	case CB_LU_COMPLEX:
 		*info = cb_lu_factor_c32((cuComplex *)matrix, job->ld, job->n, pivots);
+		break;
+	case CB_LU_COMPLEX_DOUBLE:
+		*info = cb_lu_factor_c64((cuDoubleComplex *)matrix, job->ld,
+		    job->n, pivots);
 		break;
 	}
 }

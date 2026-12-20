@@ -5,6 +5,16 @@
 
 constexpr int order = 2, ld = order + 1;
 
+#if defined(TEST_COMPLEX_DOUBLE)
+const Scalar pivot_value = scalar(large_complex_divisor, large_complex_divisor);
+const Scalar below_pivot = scalar(0.0, -large_complex_divisor);
+const Scalar multiplier = scalar(-0.5, -0.5);
+#else
+const Scalar pivot_value = scalar(4.0, 1.0);
+const Scalar below_pivot = scalar(0.0);
+const Scalar multiplier = scalar(0.0);
+#endif
+
 struct Batch {
 	Element matrices[members][ld * order];
 	int pivots[members * order];
@@ -16,7 +26,7 @@ input_batch()
 {
 	return {
 		.matrices = {
-			{ element(scalar(0)), element(scalar(4, 1)),
+			{ element(below_pivot), element(pivot_value),
 			    element(scalar(pad)), element(scalar(2, -1)),
 			    element(scalar(6, 1)), element(scalar(pad)) },
 			{ element(scalar(2)), element(scalar(1)),
@@ -33,9 +43,10 @@ verify_factorization(const Batch &out, const Batch &initial, bool fake)
 {
 	const Batch packed = {
 		.matrices = {
-			{ element(scalar(4, 1)), element(scalar(0)),
+			{ element(pivot_value), element(multiplier),
 			    element(scalar(pad)), element(scalar(6, 1)),
-			    element(scalar(2, -1)), element(scalar(pad)) },
+			    element(scalar(2, -1) - multiplier * scalar(6, 1)),
+			    element(scalar(pad)) },
 			{ element(scalar(2)), element(scalar(0.5)),
 			    element(scalar(pad)), element(scalar(4)),
 			    element(scalar(0)), element(scalar(pad)) }

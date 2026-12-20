@@ -126,4 +126,5 @@ cb_impl_cublas ## PREFIX ## getrsBatched(                                    \
 CB_GETRS(S, float, CB_TRSM_F32)
 CB_GETRS(D, double, CB_TRSM_F64)
 CB_GETRS(C, cuComplex, CB_TRSM_C32)
+CB_GETRS(Z, cuDoubleComplex, CB_TRSM_C64)
 #undef CB_GETRS

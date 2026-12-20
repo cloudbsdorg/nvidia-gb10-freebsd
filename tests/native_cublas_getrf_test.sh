@@ -35,7 +35,7 @@ if [ "$mode" != host ]; then
     source="$root/tests/libcublas/getrf_device_test.cc"
     set -- "$@" "$sdk/lib64/libcudart.so.13" -Wl,-rpath,"$sdk/lib64"
 fi
-for precision in FLOAT DOUBLE COMPLEX; do
+for precision in FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE; do
     bin="$work/getrf-$precision"
     "$CXX" -std=c++20 -Wall -Wextra -Werror -D"TEST_$precision" \
         -isystem "$sdkinc" "$source" "$@" -o "$bin"

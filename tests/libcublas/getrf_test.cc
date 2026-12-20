@@ -218,6 +218,44 @@ check_unavailable(cublasHandle_t handle)
 		assert(pivot == untouched);
 }
 
+#if defined(TEST_COMPLEX_DOUBLE)
+static void
+verify_scaled_division(cublasHandle_t handle)
+{
+	for (double magnitude : {tiny_complex_divisor, large_complex_divisor}) {
+		Matrix a = matrix(scalar(magnitude, magnitude),
+		    scalar(magnitude, -magnitude), scalar(0.0), scalar(2.0));
+		Element *array[] = {a.data()};
+		int info = untouched;
+
+		assert(factorize(handle, order, array, ld, nullptr, &info, 1) ==
+		    CUBLAS_STATUS_SUCCESS);
+		assert(info == factorization_success);
+		expect(a[column_index(1, 0, ld)], scalar(0.0, -1.0));
+		expect(a[column_index(1, 1, ld)], scalar(2.0));
+	}
+}
+
+static void
+verify_overflowing_pivot_norms(cublasHandle_t handle)
+{
+	// Both 1-norms exceed DBL_MAX. The larger pivot is in the second row.
+	const Scalar top = scalar(0x1.cp1023, 0x1.8p1023);
+	const Scalar bottom = scalar(0x1.ep1023, 0x1.ap1023);
+	Matrix a = matrix(top, bottom, scalar(2.0), scalar(0.0));
+	Element *array[] = {a.data()};
+	int info = untouched;
+	int pivots[order] = {untouched, untouched};
+
+	assert(factorize(handle, order, array, ld, pivots, &info, 1) ==
+	    CUBLAS_STATUS_SUCCESS);
+	assert(info == factorization_success);
+	assert(pivots[0] == second_pivot_row && pivots[1] == second_pivot_row);
+	expect(a[column_index(0, 0, ld)], bottom);
+	expect(a[column_index(1, 1, ld)], scalar(2.0));
+}
+#endif
+
 int
 main(int argc, char **argv)
 {
@@ -228,6 +266,10 @@ main(int argc, char **argv)
 	} else {
 		invalid(handle);
 		reject_missing_member(handle);
+#if defined(TEST_COMPLEX_DOUBLE)
+		verify_scaled_division(handle);
+		verify_overflowing_pivot_norms(handle);
+#endif
 		verify(handle, true);
 		verify(handle, false);
 		verify_first_singular_diagonal(handle);

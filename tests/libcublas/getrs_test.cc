@@ -8,6 +8,8 @@
 constexpr auto solve_factored = cublasSgetrsBatched;
 #elif defined(TEST_DOUBLE)
 constexpr auto solve_factored = cublasDgetrsBatched;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto solve_factored = cublasZgetrsBatched;
 #else
 constexpr auto solve_factored = cublasCgetrsBatched;
 #endif
@@ -46,7 +48,7 @@ original_entry(const Factor &packed, bool swapped, int row, int col)
 static Scalar
 solution(int row, int col, int member)
 {
-#if defined(TEST_DOUBLE)
+#if defined(TEST_DOUBLE) || defined(TEST_COMPLEX_DOUBLE)
 	constexpr double perturbation = 0x1p-40;
 #else
 	constexpr double perturbation = 0.0;
@@ -133,6 +135,26 @@ verify_two_swaps(cublasHandle_t handle, cublasOperation_t op)
 	for (size_t i = 0; i < factor.size(); i++)
 		expect(factor[i], value(original_factor[i]));
 }
+
+#if defined(TEST_COMPLEX_DOUBLE)
+static void
+verify_scaled_division(cublasHandle_t handle)
+{
+	for (double scale : {tiny_complex_divisor, large_complex_divisor}) {
+		const Element diagonal = element(scalar(scale, scale));
+		const Element *a[] = {&diagonal};
+		Element rhs = element(scalar(scale, -scale));
+		Element *b[] = {&rhs};
+		int info = untouched;
+
+		// The right-hand side equals the conjugated diagonal.
+		assert(solve_factored(handle, CUBLAS_OP_C, 1, 1, a, 1, nullptr,
+		    b, 1, &info, 1) == CUBLAS_STATUS_SUCCESS);
+		assert(info == no_error);
+		expect(rhs, scalar(1.0));
+	}
+}
+#endif
 
 struct SolveFixture {
 	const Factor factor = packed_factor(0);
@@ -270,6 +292,9 @@ main(int argc, char **argv)
 	invalid(handle);
 	invalid_arrays(handle);
 	verify_large_spans(handle);
+#if defined(TEST_COMPLEX_DOUBLE)
+	verify_scaled_division(handle);
+#endif
 	for (auto op : {CUBLAS_OP_N, CUBLAS_OP_T, CUBLAS_OP_C}) {
 		verify(handle, op, true);
 		verify(handle, op, false);

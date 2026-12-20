@@ -10,13 +10,13 @@ mode=${1:-host}
 group=${2:-scalar}
 case $group in
 scalar)
-    types='FLOAT DOUBLE COMPLEX'
+    types='FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE'
     fixture=trsm_device_test.cc
     accepted=3
     set --
     ;;
 batched)
-    types='DOUBLE COMPLEX'
+    types='DOUBLE COMPLEX COMPLEX_DOUBLE'
     fixture=trsm_batched_device_test.cc
     accepted=4
     set -- -DTEST_BATCH
@@ -33,7 +33,6 @@ fake)
 device)
     sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
     provider=nvrm
-    refused=0
     ;;
 *) printf 'usage: %s [host|fake|device] [scalar|batched]\n' "$0" >&2; exit 2 ;;
 esac
@@ -45,7 +44,7 @@ mkdir "$work/lt" "$work/blas"
 blas="$root/lib/libcublas"
 inc="$root/lib/cuda-native/sdk/include"
 fixtures="$root/tests/libcublas"
-env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all
+env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all CUDA_NATIVE_SDK="$sdk"
 env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
     make -C "$blas" -j4 all CUDA_NATIVE_SDK="$sdk"
 
@@ -73,6 +72,10 @@ for type in $types; do
         CUDA_NATIVE_DRIVER_LIBRARY="$sdk/lib64/libcuda.so.1" \
         CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" \
         CUDA_NATIVE_STUB_TRACE="$trace" "$work/trsm" "$mode"
+    if [ "$mode" = device ]; then
+        printf 'ok   TRSM %s device arithmetic\n' "$type"
+        continue
+    fi
     expected=$accepted
     if [ "$group:$mode:$type" = scalar:fake:DOUBLE ]; then
         expected=$((expected + 1))

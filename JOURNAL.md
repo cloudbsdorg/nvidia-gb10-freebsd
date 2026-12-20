@@ -2166,3 +2166,8 @@ scratch in tmp/.
 
 - Store the target on the handle, validate the device's SM count, and restore the default scheduling when the target is zero. Targeted GEMM launches cap the block count and iterate over all tiles and batch members.
 - Guarded missing-declaration reds, host handle and validation tests, and fake device tests for target cap and reset across scalar, strided and pointer-array GEMM.
+
+## 2026-12-20 #2433 Add native complex FP64 triangular and LU solves
+
+- Add scalar and pointer-array Ztrsm and batched Zgetrf and Zgetrs. Share scaled complex FP64 division across the native solvers.
+- Guarded missing-declaration reds and host substitution, scaled arithmetic, pivot ordering, packed-LU solves and invalid argument checks. The fake provider exercised scalar and batched launches and verified intentional launch refusals.

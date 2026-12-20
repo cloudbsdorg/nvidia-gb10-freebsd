@@ -84,7 +84,8 @@ cublas_vector_update_device.pico: ${VECTOR_UPDATE_DEPS}
 OBJS+=		cublas_trsm_device.o
 TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
 TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
-		${.CURDIR}/gemm_math.h ${SDK_HEADERS}/cuComplex.h \
+		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h \
+		${SDK_HEADERS}/cuComplex.h \
 		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
 cublas_trsm_device.o: ${TRSM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
@@ -95,7 +96,7 @@ cublas_trsm_device.pico: ${TRSM_DEPS}
 OBJS+=		cublas_lu_solve_device.o
 LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${.CURDIR}/lu_solve_math.h \
 		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
-		${.CURDIR}/gemm_math.h
+		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h
 cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
@@ -123,7 +124,8 @@ cublas_vector_reduce_device.pico: ${REDUCE_DEPS}
 OBJS+=		cublas_lu_factor_device.o
 LU_FACTOR_CUDA=	${.CURDIR}/device/cublas_lu_factor.cu
 LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${.CURDIR}/lu_factor_math.h \
-		${.CURDIR}/lu_scalar_math.h ${SDK_HEADERS}/cuComplex.h
+		${.CURDIR}/lu_scalar_math.h ${.CURDIR}/complex_f64_math.h \
+		${SDK_HEADERS}/cuComplex.h
 cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
