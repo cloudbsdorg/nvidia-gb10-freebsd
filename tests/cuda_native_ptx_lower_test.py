@@ -1033,7 +1033,29 @@ st.global.b32 [%rd],%d; ret; }}"""
 
     @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
     def test_native_exit(self):
-        self.compile_body('exit;')
+        for sm in ('120', '121'):
+            self.compile_body('exit;', sm=sm)
+            self.compile_body('exit /* done */;', sm=sm)
+
+    def test_exit_comments(self):
+        self.assertEqual(lower('exit /* } */;'), 'ret;')
+        self.assertEqual(lower('exit // comment\n;'), 'ret;\n')
+        for body in ('exit /;', 'exit /**/ %r;', 'exit /*;', 'exit //;',
+                     'exit /*a*/x;', '} .func helper() { exit /**/;'):
+            self.assertEqual(lower(body), body)
+
+    def test_cnot(self):
+        for value in (0, 1, 2, 1 << (WORD - 1), mask(WORD)):
+            self.assertEqual(evaluate('cnot.b32 %d,%d;', d=value), int(value == 0))
+        for body in ('cnot.u32 %d,%a;', 'cnot.b32 %d;', 'cnot.b32 %d,%a,%b;',
+                     '@%p cnot.b32 %d,%a;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_cnot(self):
+        for sm in ('120', '121'):
+            with self.subTest(sm=sm):
+                self.compile_body('cnot.b32 %d,%a;', sm=sm)
 
     def test_multiple(self):
         body = 'abs.s32 %d,%s; /* next */ brev.b32 %d,%d;'

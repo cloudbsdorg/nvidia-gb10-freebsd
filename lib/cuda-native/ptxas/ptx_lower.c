@@ -73,6 +73,13 @@ emit(FILE *out, const struct instruction *ins, const char *dst,
 		    "sub.u%u %%__cn_x,%%__cn_x,%%__cn_y;",
 		    bits, bits - 1, bits, bits);
 		break;
+	case CNOT:
+		/* Only zero has the top bit clear in both x and -x. */
+		fprintf(out, "sub.u32 %%__cn_y,0,%%__cn_x;"
+		    "or.b32 %%__cn_x,%%__cn_x,%%__cn_y;"
+		    "shr.u32 %%__cn_x,%%__cn_x,%u;"
+		    "xor.b32 %%__cn_x,%%__cn_x,1;", WORD - 1);
+		break;
 	case COPYSIGN:
 		fprintf(out, "and.b%u %%__cn_x,%%__cn_x,0x%llx;"
 		    "and.b%u %%__cn_y,%s,0x%llx;"

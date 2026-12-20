@@ -2224,3 +2224,11 @@ The host oracle and both compiler targets rejected the three new masks.
 Derive the inclusive prefix by doubling the lane bit before subtraction.
 Complement the two prefixes for the upper masks. Test every lane and
 partial warps in multidimensional blocks. Device checks remain pending.
+
+## 2026-12-20 #2433 Kernel exit comments and scalar conditional negation
+
+The second inventory reference to exit shares the kernel rule of ptx-0109.
+Skip comments before the terminator and preserve source line counts.
+For cnot.b32 test the sign bit of the input combined with its negation.
+The host reference and both target compilers now accept the new cases.
+GB206 and GB10 execution remains pending.

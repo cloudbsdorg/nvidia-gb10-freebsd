@@ -81,6 +81,20 @@ track_scope(struct scope *scope, const char *p, const char *end)
 }
 
 static const char *
+exit_terminator(const char *p, const char *end)
+{
+	while (p < end) {
+		if (isspace((unsigned char)*p))
+			p++;
+		else if (end - p >= 2 && *p == '/' && (p[1] == '/' || p[1] == '*'))
+			p = skip(p, end);
+		else
+			return (*p == ';' ? p : NULL);
+	}
+	return (NULL);
+}
+
+static const char *
 instruction(FILE *out, const char *p, const char *end, struct scope scope)
 {
 	static const char exit_op[] = "exit";
@@ -88,10 +102,8 @@ instruction(FILE *out, const char *p, const char *end, struct scope scope)
 
 	if (scope.entry && scope.depth && (size_t)(end - p) > n &&
 	    !memcmp(p, exit_op, n)) {
-		p += n;
-		while (p < end && isspace((unsigned char)*p))
-			p++;
-		if (p == end || *p != ';')
+		p = exit_terminator(p + n, end);
+		if (p == NULL)
 			return (NULL);
 		fputs("ret;", out);
 		return (p + 1);

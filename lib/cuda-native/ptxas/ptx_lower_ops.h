@@ -8,7 +8,7 @@
 enum operation { MIX_ADD, MIX_SUB, LANE, TRANSPOSE, PACK, PACK_FP8, UNPACK_FP8,
     PACK_FP4, PACK_SCALE, UNPACK_SCALE, TF32,
     HALF_ARITH, HALF_MIN, HALF_MAX, HALF_NEG, HALF_ABS,
-    ABS, POPC, CLZ, BREV, COPYSIGN };
+    ABS, CNOT, POPC, CLZ, BREV, COPYSIGN };
 enum width { BYTE = 8, HALF = 16, WORD = 32, DOUBLE_WORD = 64 };
 struct instruction {
 	const char *opcode;
@@ -54,6 +54,7 @@ static const struct instruction instructions[] = {
 	UNARY("mov", LANE, "u32", WORD),
 	UNARY("abs", ABS, "s16", HALF),
 	BOTH("abs", ABS, "s"),
+	UNARY("cnot", CNOT, "b32", WORD),
 	BOTH("popc", POPC, "b"),
 	BOTH("clz", CLZ, "b"),
 	BOTH("brev", BREV, "b"),
