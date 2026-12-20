@@ -31,6 +31,32 @@ cb_qr_batch_entry(const void *table, cudaDataType_t type, size_t member)
 	}
 }
 
+enum cb_qr_table_state {
+	CB_QR_TABLES_VALID,
+	CB_QR_FIRST_TABLE_INVALID,
+	CB_QR_SECOND_TABLE_INVALID
+};
+
+/* Device-resident tables are checked per member inside the kernel. */
+static inline enum cb_qr_table_state
+cb_qr_check_tables(const void *first, const void *second, cudaDataType_t type,
+    int count, bool host)
+{
+	if (first == NULL)
+		return (CB_QR_FIRST_TABLE_INVALID);
+	if (second == NULL)
+		return (CB_QR_SECOND_TABLE_INVALID);
+	if (!host)
+		return (CB_QR_TABLES_VALID);
+	for (int member = 0; member < count; member++) {
+		if (cb_qr_batch_entry(first, type, member) == NULL)
+			return (CB_QR_FIRST_TABLE_INVALID);
+		if (cb_qr_batch_entry(second, type, member) == NULL)
+			return (CB_QR_SECOND_TABLE_INVALID);
+	}
+	return (CB_QR_TABLES_VALID);
+}
+
 static inline CB_HD void
 cb_qr_factor_member(const struct cb_qr_job *job, size_t member)
 {

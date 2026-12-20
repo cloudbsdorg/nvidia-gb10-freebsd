@@ -2210,3 +2210,8 @@ scratch in tmp/.
 - Add set and get for column-major matrices, preflight device mappings before writes, and retain the existing vector transfers through the same synchronous copy path.
 - Keep the four async transfer rows missing until the native stream supports host-asynchronous pinned host-device copies.
 - Guarded missing-declaration reds, fake padded and pinned transfers, disjoint device columns and access errors, and SDK header checks.
+
+## 2026-12-20 #2433 Add native batched least squares
+
+- Add non-transposed overdetermined least squares in four precisions. Apply the shared Householder QR factors to padded right-hand sides and reuse native triangular substitution.
+- Guarded missing-declaration reds, host solutions and rank diagnostics, precision-sensitive and wide-exponent cases, and fake launch and closed-stream checks.

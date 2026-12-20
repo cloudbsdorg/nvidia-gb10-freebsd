@@ -42,19 +42,14 @@ qr_shape(const struct cb_qr_job *job)
 static enum cb_qr_info
 qr_arrays(const struct cb_qr_job *job, bool host)
 {
-	if (job->matrices == NULL)
-		return (CB_QR_INVALID_A);
-	if (job->taus == NULL)
-		return (CB_QR_INVALID_TAU);
-	if (host) {
-		for (int member = 0; member < job->batch; member++) {
-			if (cb_qr_batch_entry(job->matrices, job->type, member) == NULL)
-				return (CB_QR_INVALID_A);
-			if (cb_qr_batch_entry(job->taus, job->type, member) == NULL)
-				return (CB_QR_INVALID_TAU);
-		}
-	}
-	return (CB_QR_VALID);
+	static const enum cb_qr_info diagnostics[] = {
+		[CB_QR_TABLES_VALID] = CB_QR_VALID,
+		[CB_QR_FIRST_TABLE_INVALID] = CB_QR_INVALID_A,
+		[CB_QR_SECOND_TABLE_INVALID] = CB_QR_INVALID_TAU
+	};
+
+	return (diagnostics[cb_qr_check_tables(job->matrices, job->taus,
+	    job->type, job->batch, host)]);
 }
 
 static cublasStatus_t

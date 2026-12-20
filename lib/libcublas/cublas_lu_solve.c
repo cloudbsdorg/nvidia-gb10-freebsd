@@ -7,6 +7,7 @@
 #include "cublas_api_args.h"
 #include "cublas_backend.h"
 #include "cublas_internal.h"
+#include "cublas_solver_span.h"
 #include "lu_solve_math.h"
 
 enum lu_solve_argument {
@@ -22,14 +23,6 @@ enum lu_solve_argument {
 	LU_SOLVE_BATCH = -11
 };
 
-static bool
-extent_fits(int rows, int cols, int ld, size_t width)
-{
-	const int64_t last = (int64_t)(cols - 1) * ld + rows - 1;
-
-	return (last < PTRDIFF_MAX / (int64_t)width);
-}
-
 static enum lu_solve_argument
 lu_solve_shape(const struct cb_lu_solve *job)
 {
@@ -43,9 +36,9 @@ lu_solve_shape(const struct cb_lu_solve *job)
 		return (LU_SOLVE_ORDER);
 	if (job->nrhs < 0)
 		return (LU_SOLVE_RHS);
-	if (job->lda < min_ld || !extent_fits(n, n, job->lda, job->width))
+	if (job->lda < min_ld || !cb_solver_extent_fits(n, n, job->lda, job->width))
 		return (LU_SOLVE_LDA);
-	if (job->ldb < min_ld || !extent_fits(n, job->nrhs, job->ldb, job->width))
+	if (job->ldb < min_ld || !cb_solver_extent_fits(n, job->nrhs, job->ldb, job->width))
 		return (LU_SOLVE_LDB);
 	if (job->batch < 0)
 		return (LU_SOLVE_BATCH);
@@ -59,7 +52,7 @@ lu_solve_arrays(const struct cb_lu_solve *job, bool host)
 		return (LU_SOLVE_A);
 	if (job->b == NULL)
 		return (LU_SOLVE_B);
-	if (job->pivots != NULL && !extent_fits(job->order, job->batch,
+	if (job->pivots != NULL && !cb_solver_extent_fits(job->order, job->batch,
 	    job->order, sizeof(*job->pivots)))
 		return (LU_SOLVE_PIVOTS);
 	if (host) {

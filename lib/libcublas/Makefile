@@ -21,6 +21,9 @@ CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
 SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
+SRCS+=		cublas_gels.c
+# The shared QR norm only takes square roots of nonnegative values.
+CFLAGS.cublas_gels.c+=	-fno-math-errno
 SRCS+=		cublas_qr.c
 # The scaled QR norm only takes square roots of nonnegative values.
 CFLAGS.cublas_qr.c+=	-fno-math-errno
@@ -160,6 +163,27 @@ cublas_qr_device.pico: ${QR_DEPS}
 	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
 .endif
 
+# Batched least squares reuses the QR and triangular-solve arithmetic.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_gels_device.o
+GELS_DEVICE=	${.CURDIR}/device/cublas_gels.cu
+# The native PTX loader does not accept initialized lookup tables.
+GELS_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+GELS_DEPS=	${GELS_DEVICE} ${.CURDIR}/gels_math.h ${.CURDIR}/cublas_qr.h \
+		${.CURDIR}/qr_factor_math.h \
+		${.CURDIR}/vector_reduce_math.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/trsm_math.h \
+		${.CURDIR}/complex_f64_math.h ${.CURDIR}/cublas_trsm.h \
+		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
+		${SDKINC}/cublas_solver_api.h
+cublas_gels_device.o: ${GELS_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GELS_CUDAFLAGS} \
+	    -c ${GELS_DEVICE} -o ${.TARGET}
+cublas_gels_device.pico: ${GELS_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GELS_CUDAFLAGS} -fPIC \
+	    -c ${GELS_DEVICE} -o ${.TARGET}
+.endif
+
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).
 cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
@@ -182,5 +206,7 @@ cublas_vector_update.o cublas_vector_update.pico: cublas_api_args.h
 cublas_trsm.o cublas_trsm.pico: cublas_api_args.h
 
 cublas_lu_solve.o cublas_lu_solve.pico: cublas_api_args.h
+
+cublas_gels.o cublas_gels.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>

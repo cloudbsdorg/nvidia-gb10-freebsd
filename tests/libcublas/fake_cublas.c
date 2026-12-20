@@ -357,4 +357,8 @@ FAKE_WIDE_UNSUPPORTED(cublasSgetrsBatched)
 FAKE_WIDE_UNSUPPORTED(cublasDgetrsBatched)
 FAKE_WIDE_UNSUPPORTED(cublasCgetrsBatched)
 FAKE_WIDE_UNSUPPORTED(cublasZgetrsBatched)
+FAKE_WIDE_UNSUPPORTED(cublasSgelsBatched)
+FAKE_WIDE_UNSUPPORTED(cublasDgelsBatched)
+FAKE_WIDE_UNSUPPORTED(cublasCgelsBatched)
+FAKE_WIDE_UNSUPPORTED(cublasZgelsBatched)
 #undef FAKE_WIDE_UNSUPPORTED
