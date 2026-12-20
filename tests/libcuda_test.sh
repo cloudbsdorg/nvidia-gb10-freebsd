@@ -1231,6 +1231,8 @@ if [ -d "$OGKM/src/common/sdk/nvidia/inc" ]; then
 		cat "$W/scripted.out"
 		expect_rc "the native provider works against the scripted kernel" \
 		    "$rc" 0
+		run_case "the native provider estimates shared system memory" \
+		    env NVRM_BACKEND=rm "$W/bin/nvrm_scripted_test" system-memory
 	fi
 else
 	skip "the native provider against the scripted kernel: the NVIDIA headers are not at $OGKM"

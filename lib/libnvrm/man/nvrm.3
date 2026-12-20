@@ -18,6 +18,7 @@
 .Nm nvrm_device_get ,
 .Nm nvrm_device_info_get ,
 .Nm nvrm_device_refresh ,
+.Nm nvrm_device_memory_info ,
 .Nm nvrm_strerror ,
 .Nm nvrm_error_id ,
 .Nm nvrm_reason_id ,
@@ -51,6 +52,8 @@ libnvrm
 .Fn nvrm_device_info_get "const nvrm_device *dev"
 .Ft int
 .Fn nvrm_device_refresh "nvrm_device *dev"
+.Ft int
+.Fn nvrm_device_memory_info "const nvrm_device *dev" "uint64_t *free_bytes" "uint64_t *total_bytes"
 .Ft int
 .Fn nvrm_json_document "const nvrm_ctx *ctx" "FILE *fp"
 .Ft int
@@ -291,6 +294,24 @@ reason
 .Li os_call_failed ) ,
 and 0 otherwise; a value the RM itself refuses is not an error of the call.
 .Pp
+.Fn nvrm_device_memory_info
+returns the current allocation pool size and free estimate in bytes.
+For video memory it reads the size and free space of the RM heap in one
+request.
+For a GPU using system memory it reports managed physical pages and
+counts free pages above the
+.Fx
+VM reserve.
+Other processes may allocate or free memory between the query and its use.
+The function leaves both outputs unchanged on failure.
+It returns
+.Dv NVRM_E_INVAL
+for a null input,
+.Dv NVRM_E_NOTSUP
+if the source is unavailable, or
+.Dv NVRM_E_IO
+if the source fails or reports inconsistent counts.
+.Pp
 .Fn nvrm_info_nfields
 and
 .Fn nvrm_info_field
@@ -344,11 +365,11 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 2.3.0 .
+.Li 2.4.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_2.3
-with integer parts 2 and 3.
+.Li NVRM_2.4
+with integer parts 2 and 4.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
 .Li 2.8
@@ -657,6 +678,8 @@ API minor 2.3
 .Xr nvrm_sem 3
 and
 .Xr nvrm_event 3 ).
+Live device memory information is
+.Li NVRM_2.4 .
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND

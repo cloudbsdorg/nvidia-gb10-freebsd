@@ -31,7 +31,7 @@ static struct {
 	int		fail_name;		/* the name control fails */
 	int		fail_zcull;		/* the zcull control fails */
 	uint32_t	max_warps_per_sm;
-	uint64_t	vram_heap, vram_free;
+	uint64_t	vram_size, vram_heap, vram_free;
 	int		fn_ver;		/* 1 = hw.nvidia.version works */
 	int		fail_banner_read; /* probe succeeds, data read fails */
 	int		banner_probe_zero; /* probe reports a zero length */
@@ -130,6 +130,7 @@ reset_kernel(void)
 	K.device_name = "NVIDIA Test Graphics Adapter";
 	K.max_warps_per_sm = 48;
 	K.vram_heap = 16 * 1024 * 1024;
+	K.vram_size = K.vram_heap;
 	K.vram_free = 12 * 1024 * 1024;
 	K.fn_ver = 1;
 	K.numa = -1;

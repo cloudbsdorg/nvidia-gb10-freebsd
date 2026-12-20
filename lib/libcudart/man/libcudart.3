@@ -400,6 +400,12 @@ More than one schedule is
 .Fn cudaMemGetInfo
 calls
 .Fn cuMemGetInfo .
+It reports the current device-wide pool, using the RM heap on devices with
+video memory and the
+.Fx
+managed pages and free queue above the VM reserve on devices using
+system memory.
+The free estimate can change between the query and an allocation.
 .Pp
 .Fn cudaMemcpy2D
 and

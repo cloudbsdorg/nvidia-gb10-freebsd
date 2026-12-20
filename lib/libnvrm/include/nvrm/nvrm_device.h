@@ -71,6 +71,10 @@ nvrm_device	*nvrm_device_get(const nvrm_ctx *ctx, unsigned index);
 const nvrm_device_info *nvrm_device_info_get(const nvrm_device *dev);
 /* Query again through the already open descriptors (works in capability mode). */
 int		nvrm_device_refresh(nvrm_device *dev);
+/* Live allocatable memory and its free estimate, in bytes. Outputs change
+ * only on success. Returns NVRM_E_NOTSUP when the source is unavailable. */
+int		nvrm_device_memory_info(const nvrm_device *dev, uint64_t *free_bytes,
+		    uint64_t *total_bytes);
 __END_DECLS
 
 #endif /* _NVRM_DEVICE_H_ */

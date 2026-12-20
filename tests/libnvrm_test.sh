@@ -467,7 +467,7 @@ GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c 
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_memory_info.c nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
@@ -1290,7 +1290,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.3.0' 'library symbol version NVRM_2.3' 'schema version 2.8'; do
+for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.8'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -2184,18 +2184,19 @@ nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.0$/
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported21.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported22.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported23.txt"
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.4$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported24.txt"
 grep '^nvrm_compute_' "$W/exported21.txt" >"$W/exported21p.txt"
 grep '^nvrm_sem_' "$W/exported23.txt" >"$W/exported23s.txt"
 grep '^nvrm_event_' "$W/exported23.txt" >"$W/exported23e.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2 or NVRM_2.3, and all are used" $rc 0
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ -s "$W/exported24.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" "$W/exported24.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2, NVRM_2.3 or NVRM_2.4, and all are used" $rc 0
 readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3'; rc=$?
 expect_rc "readelf: discovery, memory, channel, monitor, semaphore and event symbol versions" $rc 0
 # (LLD does not write the parent of a version node into the object, so the
 # inheritance is checked where it is declared)
-grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map"; rc=$?
-expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 and NVRM_2.3 NVRM_2.2" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3; do
+grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map" && grep -q '^} NVRM_2\.3;$' "$L/Version.map"; rc=$?
+expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 and NVRM_2.3 NVRM_2.2 and NVRM_2.4 NVRM_2.3" $rc 0
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3 NVRM_2.4; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -2332,11 +2333,11 @@ for _mb in device_name chipset_name mp_per_tpc max_warps_per_mp max_blocks_per_m
 done
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
-cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"
+cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" "$W/exported24.txt" | sort >"$W/exported10_12.txt"
 for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS; do
 	_page=${pg%%:*}; _rest=${pg#*:}; _v=${_rest%%:*}; _var=${_rest#*:}
 	case $_v in
-	10_12) _lbl="NVRM_1.0, NVRM_1.2 and NVRM_2.0" ;;
+	10_12) _lbl="NVRM_1.0, NVRM_1.2, NVRM_2.0 and NVRM_2.4" ;;
 	11_21m) _lbl="NVRM_1.1 and the memory calls of NVRM_2.1" ;;
 	13c) _lbl="NVRM_1.3 nvrm_chan_" ;;
 	21p) _lbl="NVRM_2.1 nvrm_compute_" ;;

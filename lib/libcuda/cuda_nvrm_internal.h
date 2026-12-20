@@ -34,8 +34,6 @@ struct cuda_nvrm_device_state {
 typedef struct nvrm_context {
 	nvrm_device *device;
 	nvrm_client *client;
-	/* The bytes this context holds, for the free count of the device. */
-	size_t in_use;
 	/* The compute queue of the context, opened by the first module: the
 	 * modules of a context load from any thread, and the queue is opened
 	 * once (queue_lock). */
@@ -53,9 +51,6 @@ typedef struct nvrm_object {
 	nvrm_mem *memory;
 	uint64_t va;
 	size_t bytes;
-	/* The count of the context that holds the bytes (the virtual memory
-	 * calls give it back), or null. */
-	size_t *in_use;
 } nvrm_object;
 
 /* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is

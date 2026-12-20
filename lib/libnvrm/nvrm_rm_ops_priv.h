@@ -74,6 +74,11 @@ int	nvrm_rm_probe(void);
 int	nvrm_rm_unit_function(const nvrm_backend *be,
 	    const nv_pci_info_t *pci, uint64_t *out);
 void	nvrm_rm_read_sysctls(nvrm_backend *be);
+int	nvrm_rm_system_memory(uint64_t *free_bytes, uint64_t *total_bytes);
+int	nvrm_rm_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
+	    uint64_t *total_bytes);
+NvU32	nvrm_rm_fb_memory(nvrm_gpu *g, NvU32 size_index, uint64_t *free_kib,
+	    uint64_t *total_kib);
 void	nvrm_rm_read_rm_api_version(nvrm_backend *be);
 void	nvrm_rm_backend_running_version(nvrm_backend *be, nvrm_str *out);
 void	nvrm_rm_driver_version(nvrm_backend *be, nvrm_version *out);

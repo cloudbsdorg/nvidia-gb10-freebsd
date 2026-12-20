@@ -19,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +73,7 @@
 #include "scripted_rm.h"
 #include "scripted_mem.h"
 #include "nvrm_scripted_attributes.h"
+#include "nvrm_scripted_heap.h"
 
 enum pci_report_mode {
 	PCI_REPORT_NATIVE,
@@ -104,6 +106,7 @@ static const cuda_nvrm_api api = {
 	.device_count = nvrm_device_count,
 	.device_get = nvrm_device_get,
 	.device_info_get = pci_device_info,
+	.device_memory_info = nvrm_device_memory_info,
 	.client_open = nvrm_client_open,
 	.client_close = nvrm_client_close,
 	.client_errmsg = nvrm_client_errmsg,
@@ -225,7 +228,8 @@ check_memory(void)
 	CHECK(pointer != 0);
 	CHECK_EQ(cuMemGetInfo(&free_bytes, &total_bytes), CUDA_SUCCESS);
 	CHECK_EQ(total_bytes, SCRIPTED_VRAM_BYTES);
-	CHECK(free_bytes < total_bytes);
+	CHECK_EQ(free_bytes, K.vram_free * BYTES_PER_KIB);
+	check_memory_heap(&api);
 	/* The copy in and the copy out. */
 	for (i = 0; i < sizeof(pattern); i++)
 		pattern[i] = (unsigned char)(i * 7 + 3);
@@ -413,8 +417,10 @@ check_events(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
+	nvrm_rm_sys heap_sys = mem_sys;
+	bool system_memory = argc == 2 && strcmp(argv[1], "system-memory") == 0;
 	static const char expected[] = "0000:0d:00.3";
 	char pci_id[sizeof(expected)];
 	CUdevice device;
@@ -426,11 +432,20 @@ main(void)
 	/* The scripted kernel stands in front of the resource manager, and
 	 * the provider of libcuda talks to the copy of libnvrm that is
 	 * compiled into this program. */
-	nvrm_rm_set_sys(&mem_sys);
+	if (system_memory)
+		heap_sys.sysctlbyname = scripted_heap_sysctl;
+	nvrm_rm_set_sys(&heap_sys);
 	cudaNvrmBindApi(&api);
 	cudaNvrmBindSemApi(&sem_api);
 	reset_all();
+	if (system_memory)
+		K.vram_size = 0;
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	if (system_memory) {
+		check_system_memory_heap();
+		CHECK_EQ(K.bad, 0);
+		return (t_done("native provider shared system memory"));
+	}
 	check_devices();
 	check_pci_location();
 	check_memory();

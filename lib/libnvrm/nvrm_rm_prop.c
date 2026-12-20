@@ -73,6 +73,54 @@ info_one_fb(nvrm_gpu *g, NvU32 index, uint64_t *out)
 	    &p.fbInfoListSize, &p.fbInfoList[0], index, out));
 }
 
+/* The framebuffer control reports its memory sizes in KiB. */
+#define FB_BYTES_PER_KIB UINT64_C(1024)
+
+enum fb_memory_index {
+	FB_MEMORY_SIZE,
+	FB_MEMORY_FREE,
+	FB_MEMORY_FIELDS,
+};
+
+NvU32
+nvrm_rm_fb_memory(nvrm_gpu *g, NvU32 size_index, uint64_t *free_kib,
+    uint64_t *total_kib)
+{
+	NV2080_CTRL_FB_GET_INFO_V2_PARAMS p = { 0 };
+	NvU32 status;
+
+	p.fbInfoListSize = FB_MEMORY_FIELDS;
+	p.fbInfoList[FB_MEMORY_SIZE].index = size_index;
+	p.fbInfoList[FB_MEMORY_FREE].index = NV2080_CTRL_FB_INFO_INDEX_HEAP_FREE;
+	status = nvrm_rm_control(g->be, g->subdevice,
+	    NV2080_CTRL_CMD_FB_GET_INFO_V2, &p, sizeof(p));
+	if (status == NV_OK) {
+		*total_kib = p.fbInfoList[FB_MEMORY_SIZE].data;
+		*free_kib = p.fbInfoList[FB_MEMORY_FREE].data;
+	}
+	return (status);
+}
+
+int
+nvrm_rm_gpu_memory(nvrm_gpu *g, bool shared, uint64_t *free_bytes,
+    uint64_t *total_bytes)
+{
+	uint64_t free_kib, total_kib;
+	NvU32 status;
+
+	if (shared)
+		return (nvrm_rm_system_memory(free_bytes, total_bytes));
+	status = nvrm_rm_fb_memory(g, NV2080_CTRL_FB_INFO_INDEX_HEAP_SIZE,
+	    &free_kib, &total_kib);
+	if (status == NV_ERR_NOT_SUPPORTED)
+		return (NVRM_E_NOTSUP);
+	if (status != NV_OK || total_kib == 0 || free_kib > total_kib)
+		return (NVRM_E_IO);
+	*free_bytes = free_kib * FB_BYTES_PER_KIB;
+	*total_bytes = total_kib * FB_BYTES_PER_KIB;
+	return (NVRM_OK);
+}
+
 static int
 info_one_bios(nvrm_gpu *g, NvU32 index, uint64_t *out)
 {

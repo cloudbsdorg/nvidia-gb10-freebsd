@@ -2159,3 +2159,13 @@ releasing backing on the physical device. It covers independent devices,
 separate contexts, discrete and shared pinned memory, primary reset,
 VMM backing, invalid output pointers, and a provider failure. The Runtime
 row remains open for the live native heap and shared-memory queries.
+
+## 2026-12-20 — Live native Runtime memory information (#2433)
+
+The scripted native provider exposed ten failures on the discrete heap
+and seven on the shared-memory estimate with the old context counter.
+libnvrm now reads the RM heap in one control on discrete devices and
+uses managed physical pages and the FreeBSD free queue above the VM
+reserve on shared-memory devices. The Driver uses the live provider
+query. The same scripts now verify both snapshots and refusal behavior.
+Native GB10 and GB206 Runtime memory information smoke runs are pending.

@@ -118,6 +118,7 @@ const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.host_atom_size = rm_host_atom_size,
 	.limit = rm_limit,
 	.gpu_monitor = nvrm_rm_gpu_monitor,
+	.gpu_memory = nvrm_rm_gpu_memory,
 	.gpu_processes = nvrm_rm_gpu_processes,
 	.mem = &nvrm_rm_mem_ops,
 	.chan = &nvrm_rm_chan_ops,

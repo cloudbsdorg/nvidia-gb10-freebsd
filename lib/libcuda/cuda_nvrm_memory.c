@@ -147,7 +147,6 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	*object = created;
 	*cpu_address = address;
 	*device_ptr = va;
-	model->in_use += bytes;
 	return (CUDA_SUCCESS);
 }
 
@@ -268,27 +267,29 @@ nvrm_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
 	    cuda_nvrm_calls.client_errmsg(allocation->client)));
 }
 
-/* The memory of the device: what the RM reports and what this library's
- * own allocations hold of it. */
+/* Read the device-wide pool each time. Allocation and release accounting
+ * belongs to the allocator that serves every context and process. */
 static CUresult
 nvrm_info_bytes(void *context, size_t *free_bytes, size_t *total_bytes)
 {
 	nvrm_context *model = context;
-	const nvrm_device_info *info;
-	uint64_t total, used;
+	uint64_t free, total;
+	int rc;
 
 	if (model == NULL || free_bytes == NULL || total_bytes == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	info = cuda_nvrm_calls.device_info_get(model->device);
-	if (info == NULL || !NVRM_HAVE(info->vram_size)) {
-		cuda_reason_set("the resource manager did not report the size "
-		    "of the video memory of this device");
-		return (CUDA_ERROR_NOT_SUPPORTED);
-	}
-	total = info->vram_size.value;
-	used = model->in_use;
+	if (cuda_nvrm_calls.device_memory_info == NULL)
+		return (cuda_nvrm_result(NVRM_E_NOTSUP,
+		    "libnvrm does not provide a live memory query"));
+	rc = cuda_nvrm_calls.device_memory_info(model->device, &free, &total);
+	if (rc != NVRM_OK)
+		return (cuda_nvrm_result(rc,
+		    "the native allocator did not report device memory"));
+	if (total > SIZE_MAX)
+		return (cuda_nvrm_result(NVRM_E_IO,
+		    "the native memory report cannot fit in size_t"));
+	*free_bytes = (size_t)free;
 	*total_bytes = (size_t)total;
-	*free_bytes = used < total ? (size_t)(total - used) : 0;
 	return (CUDA_SUCCESS);
 }
 

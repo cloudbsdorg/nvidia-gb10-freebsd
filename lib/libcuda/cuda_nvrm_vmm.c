@@ -134,8 +134,6 @@ nvrm_vmm_phys_create(void *context, size_t bytes, void **object)
 	created->client = model->client;
 	created->memory = memory;
 	created->bytes = bytes;
-	created->in_use = &model->in_use;
-	__atomic_fetch_add(created->in_use, bytes, __ATOMIC_RELAXED);
 	*object = created;
 	return (CUDA_SUCCESS);
 }
@@ -151,7 +149,6 @@ nvrm_vmm_phys_release(void *object)
 	 * given back is released with the memory by the client. */
 	(void)cuda_nvrm_calls.mem_unmap_cpu(held->memory);
 	cuda_nvrm_calls.mem_free(held->memory);
-	__atomic_fetch_sub(held->in_use, held->bytes, __ATOMIC_RELAXED);
 	free(held);
 	return (CUDA_SUCCESS);
 }

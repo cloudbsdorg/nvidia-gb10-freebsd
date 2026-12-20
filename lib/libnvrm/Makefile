@@ -41,7 +41,7 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c \
 		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
 		nvrm_mem_gmap.c nvrm_mem_obj.c nvrm_mem_share.c \
-		nvrm_mem_va.c nvrm_monitor.c nvrm_monitor_json.c \
+		nvrm_mem_va.c nvrm_memory_info.c nvrm_monitor.c nvrm_monitor_json.c \
 		nvrm_monitor_schema.c nvrm_names.c nvrm_owner.c \
 		nvrm_platform.c nvrm_procname.c nvrm_query.c \
 		nvrm_registry.c nvrm_rm.c nvrm_rm_call.c nvrm_rm_chan.c \
@@ -100,8 +100,8 @@ MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_compute.3 \
 # and the memory calls of NVRM_2.1 to nvrm_mem.3, NVRM_1.3 (channels) to
 # nvrm_chan.3, the nvrm_compute_ calls of NVRM_2.1 to nvrm_compute.3, NVRM_2.2
 # (monitor) to nvrm_monitor.3 and the nvrm_sem_ and nvrm_event_ calls of
-# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3.
-NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.0) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
+# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3. NVRM_2.4 links to nvrm.3.
+NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.[04]) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
 NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.1) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_CHAN_FUNCS!=	awk '/^NVRM_1\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_COMPUTE_FUNCS!=	awk '/^NVRM_2\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
