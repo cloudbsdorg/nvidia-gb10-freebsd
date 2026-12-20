@@ -2260,3 +2260,8 @@ scratch in tmp/.
 
 - Add four batched GETRI interfaces with optional one-based pivots and per-matrix singular diagnostics. Solve identity columns directly in the output and reject overlapping active factor and output columns before writes.
 - Guarded missing-declaration and alias reds, inverse residuals, order-33, input and padding preservation, fake submissions, and existing GETRS regressions.
+
+## 2026-12-20 #2433 Add native typed diagonal matrix scaling
+
+- Add left and right diagonal multiplication in four precisions. Support forward, reverse and broadcast increments and matching-leading-dimension in-place multiplication.
+- Reject overlapping reads and writes while allowing a diagonal stored in output padding. Guarded declaration and alias reds, host validation, and fake launch and closed-stream checks.

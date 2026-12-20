@@ -23,6 +23,7 @@ SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
 SRCS+=		cublas_getri.c
 SRCS+=		cublas_gels.c
+SRCS+=		cublas_dgmm.c
 # The shared QR norm only takes square roots of nonnegative values.
 CFLAGS.cublas_gels.c+=	-fno-math-errno
 SRCS+=		cublas_qr.c
@@ -216,6 +217,23 @@ cublas_gels_device.pico: ${GELS_DEPS}
 	    -c ${GELS_DEVICE} -o ${.TARGET}
 .endif
 
+# Diagonal scaling reuses the typed vector element arithmetic.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_dgmm_device.o
+DGMM_DEVICE=	${.CURDIR}/device/cublas_dgmm.cu
+# The native PTX loader does not accept initialized lookup tables.
+DGMM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+DGMM_DEPS=	${DGMM_DEVICE} ${.CURDIR}/cublas_dgmm.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
+		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
+cublas_dgmm_device.o: ${DGMM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${DGMM_CUDAFLAGS} \
+	    -c ${DGMM_DEVICE} -o ${.TARGET}
+cublas_dgmm_device.pico: ${DGMM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${DGMM_CUDAFLAGS} -fPIC \
+	    -c ${DGMM_DEVICE} -o ${.TARGET}
+.endif
+
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).
 cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
@@ -241,5 +259,7 @@ cublas_lu_solve.o cublas_lu_solve.pico \
     cublas_getri.o cublas_getri.pico: cublas_api_args.h
 
 cublas_gels.o cublas_gels.pico: cublas_api_args.h
+
+cublas_dgmm.o cublas_dgmm.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>

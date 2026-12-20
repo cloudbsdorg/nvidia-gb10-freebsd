@@ -331,6 +331,19 @@ cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
     cudaDataType_t alphaType, void *x, cudaDataType_t xType, int incx,
     cudaDataType_t executionType);
 
+cublasStatus_t cublasSdgmm(cublasHandle_t handle, cublasSideMode_t mode,
+    int m, int n, const float *A, int lda, const float *x,
+    int incx, float *C, int ldc);
+cublasStatus_t cublasDdgmm(cublasHandle_t handle, cublasSideMode_t mode,
+    int m, int n, const double *A, int lda, const double *x,
+    int incx, double *C, int ldc);
+cublasStatus_t cublasCdgmm(cublasHandle_t handle, cublasSideMode_t mode,
+    int m, int n, const cuComplex *A, int lda, const cuComplex *x,
+    int incx, cuComplex *C, int ldc);
+cublasStatus_t cublasZdgmm(cublasHandle_t handle, cublasSideMode_t mode,
+    int m, int n, const cuDoubleComplex *A, int lda, const cuDoubleComplex *x,
+    int incx, cuDoubleComplex *C, int ldc);
+
 #ifdef __cplusplus
 }
 #endif
