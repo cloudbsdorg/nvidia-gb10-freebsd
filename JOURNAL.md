@@ -2209,3 +2209,44 @@ of the native cubin before passing the image to the pointer-only loader.
 All 125 cubin checks passed, including truncated headers, short reads,
 missing files and allocation failure. The existing module and function
 tests passed 19 and 34 checks. Device launch is pending.
+
+## Driver API second workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. The
+first extension reconciled all previously unrecorded driver exports.
+
+* Context setup and cache preferences before JIT dispatch
+  * 0030 cuDevicePrimaryCtxReset
+  * 0057 cuCtxSetFlags
+  * 0047 cuCtxGetCacheConfig
+  * 0048 cuCtxSetCacheConfig
+  * 0238 cuFuncSetCacheConfig
+
+* Kernel discovery and occupancy for launch tuning
+  * 0243 cuFuncIsLoaded
+  * 0244 cuFuncLoad
+  * 0068 cuModuleEnumerateFunctions
+  * 0279 cuOccupancyAvailableDynamicSMemPerBlock
+  * 0280 cuOccupancyMaxPotentialClusterSize
+  * 0281 cuOccupancyMaxActiveClusters
+
+* Virtual address checks and allocator configuration
+  * 0153 cuMemGetAccess
+  * 0133 cuMemGetHandleForAddressRange
+  * 0017 cuDeviceGetMemPool
+  * 0016 cuDeviceSetMemPool
+  * 0174 cuMemPoolGetAttribute
+  * 0172 cuMemPoolTrimTo
+
+* Capture guards and event recording
+  * 0210 cuThreadExchangeStreamCaptureMode
+  * 0215 cuEventRecordWithFlags
+
+* Peer, pitched and tensor transfers
+  * 0100 cuMemcpyPeer
+  * 0108 cuMemcpy2D
+  * 0110 cuMemcpy2DUnaligned
+  * 0111 cuMemcpy3D
+  * 0087 cuMemAllocPitch
+  * 0122 cuMemsetD16
