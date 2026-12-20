@@ -2178,3 +2178,53 @@ The fake backend reports its own device-wide backing capacity and free
 extents. The VMM tests now observe a scripted live query through the
 Driver backend and check the result across physical creation, release
 and CPU mapping failure.
+
+## 2026-12-20 — Runtime API workload queue extension (#2433)
+
+The next 25 missing Runtime rows are ordered by expected call sequence
+for PyTorch and vLLM, including Triton integration. The matrix marks
+all of these rows general. This order estimates workload priority.
+The external Runtime row file holds the original matrix records.
+
+Startup device state and versioned Driver entry point discovery
+
+- `runtime_api-0022` `cudaGetDeviceFlags`
+- `runtime_api-0026` `cudaInitDevice`
+- `runtime_api-0213` `cudaGetDriverEntryPointByVersion`
+
+Stream metadata for stream wrapping and scheduling
+
+- `runtime_api-0048` `cudaStreamGetFlags`
+- `runtime_api-0049` `cudaStreamGetPriority`
+- `runtime_api-0050` `cudaStreamGetId`
+- `runtime_api-0051` `cudaStreamGetDevice`
+
+Kernel metadata and resource queries used before launch
+
+- `runtime_api-0089` `cudaFuncGetParamInfo`
+- `runtime_api-0090` `cudaGetFuncBySymbol`
+- `runtime_api-0091` `cudaFuncGetFunction`
+- `runtime_api-0092` `cudaGetKernel`
+- `runtime_api-0094` `cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags`
+- `runtime_api-0096` `cudaOccupancyMaxPotentialBlockSizeWithFlags`
+
+Tensor transfers, pinned staging and event recording
+
+- `runtime_api-0117` `cudaHostGetFlags`
+- `runtime_api-0121` `cudaMemcpy2D`
+- `runtime_api-0125` `cudaMemcpyPeer`
+- `runtime_api-0068` `cudaEventRecordWithFlags`
+
+Graph creation, capture dependencies and replay setup
+
+- `runtime_api-0177` `cudaGraphCreate`
+- `runtime_api-0060` `cudaStreamUpdateCaptureDependencies`
+- `runtime_api-0183` `cudaGraphAddEmptyNode`
+- `runtime_api-0188` `cudaGraphAddDependencies`
+- `runtime_api-0191` `cudaGraphInstantiateWithFlags`
+- `runtime_api-0193` `cudaGraphUpload`
+
+Allocator pool discovery and explicit pool allocation
+
+- `runtime_api-0014` `cudaDeviceGetMemPool`
+- `runtime_api-0150` `cudaMallocFromPoolAsync`
