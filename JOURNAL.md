@@ -2271,3 +2271,10 @@ Rows 0210 and 0215 failed on missing declarations. The calling thread
 can exchange capture policy even when it has no binding. Default and
 external event recording share a timeline outside capture. All 30
 checks passed. Graph capture itself remains unavailable.
+
+## Pitched device allocation (#2433)
+
+Row 0087 failed on the missing declaration. Round the requested width
+to a full warp of elements and reject overflow before allocation.
+The 208 pitched checks include readback from the last padded row.
+Hardware allocation and copy checks remain pending.

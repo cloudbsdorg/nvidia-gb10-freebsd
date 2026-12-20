@@ -35,6 +35,7 @@ CUDA_1.0 {
 		cuCtxDestroy;
 		cuCtxSynchronize;
 		cuMemAlloc;
+		cuMemAllocPitch;
 		cuMemFree;
 		cuMemAllocHost;
 		cuMemHostAlloc;

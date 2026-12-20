@@ -84,6 +84,56 @@ check_layouts(CUdeviceptr d, CUstream stream)
 	CHECK_EQ(cuMemcpy3DAsync(&v, stream), CUDA_ERROR_INVALID_VALUE);
 }
 
+static void
+check_allocation(void)
+{
+	enum { WORD = 4, DOUBLE_WORD = 8, VECTOR = 16, INVALID_ELEMENT = 3 };
+	const unsigned elements[] = { WORD, DOUBLE_WORD, VECTOR };
+	CUdeviceptr device = 0;
+	size_t pitch = 0, bytes = 0;
+	unsigned char input[SIZE] = {0}, output[SIZE] = {0};
+	CUDA_MEMCPY2D copy = {
+		.srcMemoryType = CU_MEMORYTYPE_HOST, .srcHost = input,
+		.srcPitch = PITCH, .dstMemoryType = CU_MEMORYTYPE_DEVICE,
+		.WidthInBytes = WIDTH, .Height = ROWS
+	};
+
+	CHECK_EQ(cuMemAllocPitch(NULL, &pitch, WIDTH, ROWS, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, NULL, WIDTH, ROWS, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, 0, ROWS, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, WIDTH, 0, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, WIDTH, ROWS, INVALID_ELEMENT),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, SIZE_MAX, ROWS, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, WIDTH, SIZE_MAX, WORD),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAllocPitch(&device, &pitch, SIZE_MAX / ROWS, 1, WORD),
+	    CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK_EQ(device, 0);
+	CHECK_EQ(pitch, 0);
+	for (size_t i = 0; i < sizeof(elements) / sizeof(*elements); i++) {
+		CHECK_EQ(cuMemAllocPitch(&device, &pitch, WIDTH + OFFSET, ROWS,
+		    elements[i]), CUDA_SUCCESS);
+		CHECK(pitch >= WIDTH + OFFSET);
+		CHECK_EQ(pitch % elements[i], 0);
+		CHECK_EQ(cuMemGetAddressRange(NULL, &bytes, device), CUDA_SUCCESS);
+		CHECK_EQ(bytes, pitch * ROWS);
+		copy.dstDevice = device;
+		copy.dstPitch = pitch;
+		input[PITCH * (ROWS - 1)] = elements[i];
+		CHECK_EQ(cuMemcpy2D(&copy), CUDA_SUCCESS);
+		CHECK_EQ(cuMemcpyDtoH(output, device + pitch * (ROWS - 1), WIDTH),
+		    CUDA_SUCCESS);
+		CHECK_EQ(output[0], elements[i]);
+		CHECK_EQ(cuMemFree(device), CUDA_SUCCESS);
+	}
+}
+
 int
 main(void)
 {
@@ -111,7 +161,12 @@ main(void)
 	CHECK_EQ(cuMemcpy3D(&volume), CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuMemcpy2DAsync(&flat, NULL), CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuMemcpy3DAsync(&volume, NULL), CUDA_ERROR_NOT_INITIALIZED);
+	size_t pitch = 0;
+	CHECK_EQ(cuMemAllocPitch(&d, &pitch, WIDTH, ROWS, sizeof(uint32_t)),
+	    CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAllocPitch(&d, &pitch, WIDTH, ROWS, sizeof(uint32_t)),
+	    CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemcpy2D(&flat), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemcpy2DUnaligned(&flat), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemcpy3D(&volume), CUDA_ERROR_INVALID_CONTEXT);
@@ -120,6 +175,7 @@ main(void)
 	CHECK_EQ(cuCtxCreate(&ctx, CU_CTX_SCHED_AUTO, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
 	CHECK_EQ(cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING), CUDA_SUCCESS);
+	check_allocation();
 	CHECK_EQ(cuMemAlloc(&d, SIZE), CUDA_SUCCESS);
 	flat.dstDevice = volume.srcDevice = d;
 	CHECK_EQ(cuMemcpy2D(NULL), CUDA_ERROR_INVALID_VALUE);

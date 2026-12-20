@@ -62,6 +62,13 @@ libcuda
 .Ft CUresult
 .Fn cuCtxSynchronize void
 .Ft CUresult
+.Fo cuMemAllocPitch
+.Fa "CUdeviceptr *dptr"
+.Fa "size_t *pPitch"
+.Fa "size_t WidthInBytes"
+.Fa "size_t Height"
+.Fa "unsigned int ElementSizeBytes"
+.Fc
 .Fn cuMemAlloc "CUdeviceptr *dptr" "size_t bytesize"
 .Ft CUresult
 .Fn cuMemFree "CUdeviceptr dptr"
@@ -746,6 +753,10 @@ when it has none.
 .Pp
 The memory calls need a current context; without one they return
 .Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemAllocPitch
+rounds the width up to a warp of 4, 8 or 16 byte elements and returns
+the resulting row stride in bytes.
+The allocation includes the padding of the last row.
 .Fn cuMemAlloc
 allocates memory in the video memory of the device of the current context.
 .Fn cuMemAllocHost
