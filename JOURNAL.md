@@ -2573,3 +2573,40 @@ rows are grouped around allocators, collectives, linking and tensor addressing.
   * 0292 cuTensorMapEncodeIm2col
   * 0293 cuTensorMapReplaceAddress
   * 0134 cuMemBatchDecompressAsync
+
+## Driver API seventh workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. These
+rows are grouped around array storage, texture access and cache maintenance.
+
+* Array storage and transfers
+  * 0140 cuArrayCreate
+  * 0141 cuArrayDestroy
+  * 0142 cuArrayGetDescriptor
+  * 0143 cuArray3DCreate
+  * 0116 cuMemcpyDtoA
+  * 0117 cuMemcpyAtoD
+  * 0118 cuMemcpyHtoA
+  * 0119 cuMemcpyAtoH
+  * 0120 cuMemcpyAtoA
+  * 0144 cuMipmappedArrayCreate
+  * 0145 cuMipmappedArrayDestroy
+  * 0221 cuExternalMemoryGetMappedMipmappedArray
+
+* Texture and surface access
+  * 0020 cuDeviceGetTexture1DLinearMaxWidth
+  * 0065 cuModuleGetTexRef
+  * 0066 cuModuleGetSurfRef
+  * 0282 cuTexObjectCreate
+  * 0283 cuTexObjectDestroy
+  * 0284 cuSurfObjectCreate
+  * 0285 cuSurfObjectDestroy
+  * 0286 cuTexRefSetArray
+  * 0287 cuTexRefSetAddress
+  * 0288 cuTexRefSetFormat
+  * 0289 cuTexRefSetFlags
+  * 0290 cuTexRefGetAddress
+
+* Cache maintenance
+  * 0053 cuCtxResetPersistingL2Cache
