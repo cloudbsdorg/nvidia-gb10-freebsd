@@ -51,6 +51,10 @@ libcublas.so.13 {
 		cublasStrsmBatched;
 		cublasSsyrk_v2;
 		cublasDsyrk_v2;
+		cublasCsyrk_v2;
+		cublasZsyrk_v2;
+		cublasCherk_v2;
+		cublasZherk_v2;
 		cublasSger_v2;
 		cublasDger_v2;
 		cublasCgeru_v2;

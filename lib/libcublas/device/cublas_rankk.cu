@@ -16,10 +16,11 @@ rankk_kernel(struct cb_rankk_job job)
 	const size_t count = (size_t)job.n * job.n;
 	const size_t begin = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
 	const size_t step = (size_t)gridDim.x * blockDim.x;
+	const cudaDataType_t scales = cb_rankk_scale_type(&job);
 	const struct cb_vector_value alpha = job.device_alpha == nullptr ? job.alpha :
-	    cb_vector_value_at(job.device_alpha, job.type, 0);
+	    cb_vector_value_at(job.device_alpha, scales, 0);
 	const struct cb_vector_value beta = job.device_beta == nullptr ? job.beta :
-	    cb_vector_value_at(job.device_beta, job.type, 0);
+	    cb_vector_value_at(job.device_beta, scales, 0);
 
 	for (size_t cell = begin; cell < count; cell += step) {
 		const int row = cell % job.n;

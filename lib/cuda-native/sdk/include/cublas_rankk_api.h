@@ -14,6 +14,12 @@ extern "C" {
 #define cublasSsyrk cublasSsyrk_v2
 #define cublasDsyrk cublasDsyrk_v2
 
+#define cublasCsyrk cublasCsyrk_v2
+#define cublasZsyrk cublasZsyrk_v2
+
+#define cublasCherk cublasCherk_v2
+#define cublasZherk cublasZherk_v2
+
 #define CUBLAS_DECLARE_RANKK(NAME, SCALE, TYPE)                            \
 cublasStatus_t NAME(cublasHandle_t handle, cublasFillMode_t uplo,            \
     cublasOperation_t trans, int n, int k, const SCALE *alpha,              \
@@ -21,6 +27,10 @@ cublasStatus_t NAME(cublasHandle_t handle, cublasFillMode_t uplo,            \
 
 CUBLAS_DECLARE_RANKK(cublasSsyrk_v2, float, float);
 CUBLAS_DECLARE_RANKK(cublasDsyrk_v2, double, double);
+CUBLAS_DECLARE_RANKK(cublasCsyrk_v2, cuComplex, cuComplex);
+CUBLAS_DECLARE_RANKK(cublasZsyrk_v2, cuDoubleComplex, cuDoubleComplex);
+CUBLAS_DECLARE_RANKK(cublasCherk_v2, float, cuComplex);
+CUBLAS_DECLARE_RANKK(cublasZherk_v2, double, cuDoubleComplex);
 #undef CUBLAS_DECLARE_RANKK
 
 #ifdef __cplusplus

@@ -12,14 +12,24 @@
 #endif
 
 static bool
+rankk_transpose_valid(const struct cb_rankk_job *job)
+{
+	if (job->trans == CUBLAS_OP_N)
+		return (true);
+	if (job->hermitian)
+		return (job->trans == CUBLAS_OP_C);
+	return (job->trans == CUBLAS_OP_T ||
+	    (job->trans == CUBLAS_OP_C && !cb_vector_complex(job->type)));
+}
+
+static bool
 rankk_shape_valid(const struct cb_rankk_job *job)
 {
 	const int a_rows = job->trans == CUBLAS_OP_N ? job->n : job->k;
 
 	return ((job->uplo == CUBLAS_FILL_MODE_UPPER ||
 	    job->uplo == CUBLAS_FILL_MODE_LOWER) &&
-	    (job->trans == CUBLAS_OP_N || job->trans == CUBLAS_OP_T ||
-	    job->trans == CUBLAS_OP_C) && job->n >= 0 && job->k >= 0 &&
+	    rankk_transpose_valid(job) && job->n >= 0 && job->k >= 0 &&
 	    job->lda >= 1 && job->lda >= a_rows && job->ldc >= 1 &&
 	    job->ldc >= job->n);
 }
@@ -64,7 +74,7 @@ rankk_device_scales(cublasHandle_t handle, struct cb_rankk_job *job,
 
 	/* Only an unreadable input needs its device scale before submission. */
 	cublasStatus_t status = cb_matrix_read_device_scalar((const void *)alpha->first,
-	    job->type, handle->stream, &job->alpha);
+	    cb_rankk_scale_type(job), handle->stream, &job->alpha);
 
 	if (status == CUBLAS_STATUS_SUCCESS && !cb_rankk_scalar_zero(job->alpha))
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -99,12 +109,13 @@ rankk_execute(cublasHandle_t handle, struct cb_rankk_job *job,
     const struct cb_memory_region *c)
 {
 	const bool readable = rankk_input_readable(job, c);
+	const cudaDataType_t scales = cb_rankk_scale_type(job);
 
 	if (handle->pointer_mode == CUBLAS_POINTER_MODE_HOST) {
-		job->alpha = cb_vector_value_at((const void *)alpha->first, job->type, 0);
+		job->alpha = cb_vector_value_at((const void *)alpha->first, scales, 0);
 		if (!readable && !cb_rankk_scalar_zero(job->alpha))
 			return (CUBLAS_STATUS_INVALID_VALUE);
-		job->beta = cb_vector_value_at((const void *)beta->first, job->type, 0);
+		job->beta = cb_vector_value_at((const void *)beta->first, scales, 0);
 	} else {
 #ifdef CB_HAVE_DEVICE
 		if (handle->backend == &cb_backend_host)
@@ -130,8 +141,9 @@ rankk(cublasHandle_t handle, const void *alpha, const void *beta,
 	if (!rankk_shape_valid(job))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	const size_t width = cb_vector_width(job->type);
-	const struct cb_memory_region alpha_region = rankk_region(alpha, 1, 1, 1, width);
-	const struct cb_memory_region beta_region = rankk_region(beta, 1, 1, 1, width);
+	const size_t scale_width = cb_vector_width(cb_rankk_scale_type(job));
+	const struct cb_memory_region alpha_region = rankk_region(alpha, 1, 1, 1, scale_width);
+	const struct cb_memory_region beta_region = rankk_region(beta, 1, 1, 1, scale_width);
 
 	if (!cb_memory_region_fits(&alpha_region) || !cb_memory_region_fits(&beta_region))
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -146,18 +158,23 @@ rankk(cublasHandle_t handle, const void *alpha, const void *beta,
 	return (rankk_execute(handle, job, &alpha_region, &beta_region, &c));
 }
 
-#define CB_RANKK(NAME, TYPE)                                              \
+#define CB_RANKK(NAME, TYPE, HERMITIAN)                                              \
 cublasStatus_t                                                            \
 cb_impl_ ## NAME(const struct cb_args_ ## NAME *args)                      \
 {                                                                         \
 	struct cb_rankk_job job = {                                       \
 		.a = args->A, .c = args->C, .n = args->n, .k = args->k,     \
 		.lda = args->lda, .ldc = args->ldc, .type = TYPE,            \
-		.uplo = args->uplo, .trans = args->trans                     \
+		.uplo = args->uplo, .trans = args->trans,                   \
+		.hermitian = HERMITIAN                                    \
 	};                                                                \
 	return (rankk(args->handle, args->alpha, args->beta, &job));       \
 }
 
-CB_RANKK(cublasSsyrk_v2, CUDA_R_32F)
-CB_RANKK(cublasDsyrk_v2, CUDA_R_64F)
+CB_RANKK(cublasSsyrk_v2, CUDA_R_32F, false)
+CB_RANKK(cublasDsyrk_v2, CUDA_R_64F, false)
+CB_RANKK(cublasCsyrk_v2, CUDA_C_32F, false)
+CB_RANKK(cublasZsyrk_v2, CUDA_C_64F, false)
+CB_RANKK(cublasCherk_v2, CUDA_C_32F, true)
+CB_RANKK(cublasZherk_v2, CUDA_C_64F, true)
 #undef CB_RANKK

@@ -11,8 +11,21 @@
 #include "solver_device_fixture.h"
 #endif
 
+#if defined(TEST_HERMITIAN) && defined(TEST_COMPLEX)
+using Scale = float;
+#elif defined(TEST_HERMITIAN) && defined(TEST_COMPLEX_DOUBLE)
+using Scale = double;
+#else
 using Scale = Element;
+#endif
+
+#ifdef TEST_HERMITIAN
+constexpr bool hermitian = true;
+constexpr cublasOperation_t transpose_op = CUBLAS_OP_C;
+#else
+constexpr bool hermitian = false;
 constexpr cublasOperation_t transpose_op = CUBLAS_OP_T;
+#endif
 
 constexpr auto rankk = RANKK_ENTRY;
 /* Keep the stored non-transposed and transposed leading dimensions distinct. */
@@ -48,15 +61,23 @@ struct Request {
 };
 
 static Scale
-scale(double real, double imaginary = 0)
+scale(double real, [[maybe_unused]] double imaginary = 0)
 {
+#ifdef TEST_HERMITIAN
+	return static_cast<Scale>(real);
+#else
 	return element(scalar(real, imaginary));
+#endif
 }
 
 static Scalar
 scale_value(Scale stored)
 {
+#ifdef TEST_HERMITIAN
+	return {stored, 0};
+#else
 	return value(stored);
+#endif
 }
 
 static int
@@ -85,7 +106,7 @@ make_case(cublasOperation_t trans)
 	for (int col = 0; col < order; col++)
 		for (int row = 0; row < order; row++)
 			data.c[column_index(row, col, c_ld)] = element(scalar(
-			    row + col - 2, row - col));
+			    row + col - 2, hermitian && row == col ? nan_value : row - col));
 	return data;
 }
 
@@ -116,16 +137,22 @@ reference_cell(const MatrixCase &before, const Request &request, int row, int co
 		for (int p = 0; p < request.k; p++) {
 			const Scalar left = op_value(value(before.a[input_at(request.trans,
 			    row, p)]), request.trans);
-			const Scalar right = op_value(value(before.a[input_at(request.trans,
+			Scalar right = op_value(value(before.a[input_at(request.trans,
 			    col, p)]), request.trans);
+			if (hermitian)
+				right = std::conj(right);
 			sum += left * right;
 		}
 
 	Scalar result = alpha * sum;
 	if (beta != Scalar{}) {
-		const Scalar old = value(before.c[column_index(row, col, c_ld)]);
+		Scalar old = value(before.c[column_index(row, col, c_ld)]);
+		if (hermitian && row == col)
+			old.imag(0);
 		result += beta * old;
 	}
+	if (hermitian && row == col)
+		result.imag(0);
 	return result;
 }
 
@@ -140,6 +167,8 @@ check_cells(const MatrixCase &before, const Output &actual, const Request &reque
 				continue;
 			}
 			expect(actual[at], reference_cell(before, request, row, col));
+			if (hermitian && row == col)
+				assert(!std::signbit(value(actual[at]).imag()));
 		}
 }
 
@@ -169,6 +198,11 @@ check_validation(const Request &valid)
 	}
 	expect_rejection(valid, &Request::fill, CUBLAS_FILL_MODE_FULL);
 	expect_rejection(valid, &Request::trans, CUBLAS_OP_CONJG);
+#if defined(TEST_HERMITIAN)
+	expect_rejection(valid, &Request::trans, CUBLAS_OP_T);
+#elif defined(TEST_COMPLEX) || defined(TEST_COMPLEX_DOUBLE)
+	expect_rejection(valid, &Request::trans, CUBLAS_OP_C);
+#endif
 	expect_rejection(valid, &Request::lda, order - 1);
 	expect_rejection(valid, &Request::ldc, order - 1);
 	expect_rejection(valid, &Request::a, nullptr);
@@ -219,7 +253,10 @@ select_case(cublasHandle_t handle, MatrixCase &before, Element *out, Form form)
 }
 
 constexpr Form forms[] = {
-	Form::normal, Form::transpose, Form::conjugate_transpose,
+	Form::normal, Form::transpose,
+#if defined(TEST_FLOAT) || defined(TEST_DOUBLE)
+	Form::conjugate_transpose,
+#endif
 	Form::beta_zero, Form::alpha_zero, Form::inner_zero
 };
 

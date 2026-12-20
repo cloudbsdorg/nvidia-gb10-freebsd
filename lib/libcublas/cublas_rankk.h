@@ -15,7 +15,16 @@ struct cb_rankk_job {
 	cudaDataType_t type;
 	cublasFillMode_t uplo;
 	cublasOperation_t trans;
+	bool hermitian;
 };
+
+static inline CB_HD cudaDataType_t
+cb_rankk_scale_type(const struct cb_rankk_job *job)
+{
+	if (!job->hermitian)
+		return (job->type);
+	return (cb_vector_wide(job->type) ? CUDA_R_64F : CUDA_R_32F);
+}
 
 static inline CB_HD bool
 cb_rankk_scalar_zero(struct cb_vector_value value)
@@ -30,30 +39,36 @@ cb_rankk_stores(cublasFillMode_t uplo, int row, int col)
 }
 
 static inline CB_HD struct cb_vector_value
-cb_syrk_dot(const struct cb_rankk_job *job, int row, int col)
+cb_rankk_dot(const struct cb_rankk_job *job, int row, int col)
 {
 	struct cb_vector_value sum = {0, 0};
 
 	for (int p = 0; p < job->k; p++) {
-		const struct cb_vector_value x = cb_vector_value_at(job->a,
+		struct cb_vector_value x = cb_vector_value_at(job->a,
 		    job->type, cb_op_index(row, p, job->lda, job->trans));
-		const struct cb_vector_value y = cb_vector_value_at(job->a,
+		struct cb_vector_value y = cb_vector_value_at(job->a,
 		    job->type, cb_op_index(col, p, job->lda, job->trans));
 
+		if (job->hermitian) {
+			if (job->trans == CUBLAS_OP_C)
+				x.im = -x.im;
+			else
+				y.im = -y.im;
+		}
 		sum = cb_vector_madd(x, y, sum, job->type);
 	}
 	return (sum);
 }
 
 static inline CB_HD void
-cb_rankk_cell(const struct cb_rankk_job *job, struct cb_vector_value alpha,
+cb_syrk_cell(const struct cb_rankk_job *job, struct cb_vector_value alpha,
     struct cb_vector_value beta, int row, int col)
 {
 	const int64_t at = (int64_t)col * job->ldc + row;
 	struct cb_vector_value result = {0, 0};
 
 	if (job->k != 0 && !cb_rankk_scalar_zero(alpha))
-		result = cb_vector_product(alpha, cb_syrk_dot(job, row, col),
+		result = cb_vector_product(alpha, cb_rankk_dot(job, row, col),
 		    job->type);
 	if (!cb_rankk_scalar_zero(beta)) {
 		const struct cb_vector_value old =
@@ -61,6 +76,75 @@ cb_rankk_cell(const struct cb_rankk_job *job, struct cb_vector_value alpha,
 		result = cb_vector_madd(beta, old, result, job->type);
 	}
 	cb_vector_store_at(job->c, job->type, at, result);
+}
+
+static inline CB_HD double
+cb_rankk_real_madd(double a, double b, double c, bool wide)
+{
+	return (wide ? __builtin_fma(a, b, c) :
+	    __builtin_fmaf((float)a, (float)b, (float)c));
+}
+
+static inline CB_HD double
+cb_herk_diagonal(const struct cb_rankk_job *job, int i, bool wide)
+{
+	double sum = 0;
+
+	for (int p = 0; p < job->k; p++) {
+		const struct cb_vector_value x = cb_vector_value_at(job->a,
+		    job->type, cb_op_index(i, p, job->lda, job->trans));
+
+		sum = cb_rankk_real_madd(x.re, x.re, sum, wide);
+		sum = cb_rankk_real_madd(x.im, x.im, sum, wide);
+	}
+	return (sum);
+}
+
+static inline CB_HD struct cb_vector_value
+cb_herk_product(const struct cb_rankk_job *job, double alpha, int row, int col,
+    bool wide)
+{
+	if (alpha == 0 || job->k == 0)
+		return ((struct cb_vector_value){0, 0});
+	if (row == col)
+		return ((struct cb_vector_value){
+		    cb_rankk_real_madd(alpha, cb_herk_diagonal(job, row, wide), 0, wide), 0
+		});
+	const struct cb_vector_value product = cb_rankk_dot(job, row, col);
+
+	return ((struct cb_vector_value){
+	    cb_rankk_real_madd(alpha, product.re, 0, wide),
+	    cb_rankk_real_madd(alpha, product.im, 0, wide)
+	});
+}
+
+static inline CB_HD void
+cb_herk_cell(const struct cb_rankk_job *job, double alpha, double beta,
+    int row, int col)
+{
+	const int64_t at = (int64_t)col * job->ldc + row;
+	const bool wide = cb_vector_wide(job->type);
+	struct cb_vector_value result = cb_herk_product(job, alpha, row, col, wide);
+
+	if (beta != 0) {
+		const struct cb_vector_value old = cb_vector_value_at(job->c,
+		    job->type, at);
+
+		result.re = cb_rankk_real_madd(beta, old.re, result.re, wide);
+		if (row != col)
+			result.im = cb_rankk_real_madd(beta, old.im, result.im, wide);
+	}
+	cb_vector_store_at(job->c, job->type, at, result);
+}
+
+static inline CB_HD void
+cb_rankk_cell(const struct cb_rankk_job *job, struct cb_vector_value alpha,
+    struct cb_vector_value beta, int row, int col)
+{
+	if (job->hermitian)
+		cb_herk_cell(job, alpha.re, beta.re, row, col);
+	else
+		cb_syrk_cell(job, alpha, beta, row, col);
 }
 
 #ifdef __cplusplus

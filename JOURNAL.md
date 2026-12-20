@@ -2358,3 +2358,9 @@ scratch in tmp/.
 - Add `cublasSsyrk` and `cublasDsyrk` with shared host and CUDA arithmetic that updates only the selected triangle.
 - With the preceding SDK, compiling the fixture for either precision fails at the missing declaration. The native tests exercise padded storage, transpose, zero scales, argument validation, both scalar pointer modes and closed-stream refusal. GB10 arithmetic remains pending.
 - Quote the SDK and compiler paths in the shared CUDA build command. The guarded build probe checks that an SDK path containing a space reaches the compiler as a single argument.
+
+## 2026-12-20 #2433 Add native complex symmetric and Hermitian rank-k updates
+
+- Add C/Z SYRK for symmetric products with complex scales, and C/Z HERK for conjugated products with real scales.
+- HERK ignores the imaginary input diagonal and writes a zero imaginary output diagonal. Each API updates only the selected triangle.
+- Compiling the fixture for each entry against the preceding SDK fails at the missing declaration. Guarded host and fake tests cover transpose forms, both triangles, padded storage, invalid arguments and device scalar launches. The named GB10 arithmetic runs remain pending.

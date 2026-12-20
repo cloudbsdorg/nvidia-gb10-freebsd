@@ -7,7 +7,7 @@ mode=${1:-host}
 group=${2:-all}
 usage()
 {
-    printf 'usage: %s [host|fake|device] [all|real-syrk]\n' "$0" >&2
+    printf 'usage: %s [host|fake|device] [all|real-syrk|complex-syrk|herk]\n' "$0" >&2
     exit 2
 }
 
@@ -16,7 +16,7 @@ host|fake|device) ;;
 *) usage ;;
 esac
 case $group in
-all|real-syrk) ;;
+all|real-syrk|complex-syrk|herk) ;;
 *) usage ;;
 esac
 [ "$#" -le 2 ] || usage
@@ -104,5 +104,17 @@ case $group in
 all|real-syrk)
     run_case Ssyrk -DTEST_FLOAT
     run_case Dsyrk -DTEST_DOUBLE
+    ;;
+esac
+case $group in
+all|complex-syrk)
+    run_case Csyrk -DTEST_COMPLEX
+    run_case Zsyrk -DTEST_COMPLEX_DOUBLE
+    ;;
+esac
+case $group in
+all|herk)
+    run_case Cherk -DTEST_COMPLEX -DTEST_HERMITIAN
+    run_case Zherk -DTEST_COMPLEX_DOUBLE -DTEST_HERMITIAN
     ;;
 esac
