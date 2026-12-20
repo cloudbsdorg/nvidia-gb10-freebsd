@@ -2225,3 +2225,13 @@ scratch in tmp/.
 
 - Transform linear row- and column-major floating layouts, including transposition, conjugate transposition, strided batches, and host or device scalar pointers.
 - Guarded missing-declaration and boundary reds, host arithmetic and argument checks, fake stream submission and missing-image status, and existing FP8 and FP4 regressions.
+
+## 2026-12-20 #2433 Queue the next native cuBLAS coverage rows
+
+- **Typed matrix addition.** Rows cublas-0240, cublas-0241, cublas-0242, cublas-0243.
+- **Complex vector operations.** Rows cublas-0047, cublas-0048, cublas-0051, cublas-0052, cublas-0083, cublas-0084, cublas-0063, cublas-0064.
+- **Batched inversion from packed LU.** Rows cublas-0256, cublas-0257, cublas-0258, cublas-0259.
+- **Typed diagonal matrix multiplication.** Rows cublas-0244, cublas-0245, cublas-0246, cublas-0247.
+- **Small batched matrix inversion.** Rows cublas-0264, cublas-0265, cublas-0266, cublas-0267.
+- **Typed complex GemmEx.** Rows cublas-0292.
+- Record the existing matrix-scaling constructor ABI blocker in the coverage matrix alongside the four recorded async transfer blockers.
