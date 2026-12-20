@@ -159,6 +159,8 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyDtoDAsync "CUdeviceptr dstDevice" "CUdeviceptr srcDevice" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpyPeerAsync "CUdeviceptr dstDevice" "CUcontext dstContext" "CUdeviceptr srcDevice" "CUcontext srcContext" "size_t ByteCount" "CUstream hStream"
+.Ft CUresult
 .Fn cuMemcpy2DAsync "const CUDA_MEMCPY2D *pCopy" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemcpy3DAsync "const CUDA_MEMCPY3D *pCopy" "CUstream hStream"
@@ -339,6 +341,7 @@ and the pointer, registered memory and stream copy calls
 .Fn cuMemcpyHtoDAsync ,
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyPeerAsync ,
 .Fn cuMemcpyAsync ,
 .Fn cuMemsetD8Async ,
 .Fn cuMemsetD16Async
@@ -1102,6 +1105,7 @@ refuses registered memory.
 .Fn cuMemcpyHtoDAsync ,
 .Fn cuMemcpyDtoHAsync ,
 .Fn cuMemcpyDtoDAsync ,
+.Fn cuMemcpyPeerAsync ,
 .Fn cuMemcpyAsync ,
 .Fn cuMemsetD8Async ,
 .Fn cuMemsetD16Async
@@ -1118,6 +1122,11 @@ A stream that was destroyed is
 .Dv CUDA_ERROR_INVALID_HANDLE
 and one of another context is
 .Dv CUDA_ERROR_INVALID_CONTEXT .
+.Fn cuMemcpyPeerAsync
+uses the stream of the calling thread's current context and resolves each
+address in its specified context.
+The copy uses a host staging buffer and completes before returning.
+It does not enable direct device access to another context's memory.
 .Fn cuMemcpyAsync
 takes the direction from the addresses.
 .Pp

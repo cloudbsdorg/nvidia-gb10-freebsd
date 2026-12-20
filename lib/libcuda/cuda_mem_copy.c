@@ -7,25 +7,26 @@
  * engine and no work is submitted to the GPU.  A range that runs over the
  * end of an allocation is an invalid value and copies nothing.
  */
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cuda_internal.h"
 #include "cuda_mem_internal.h"
 #include "cuda_vmm_internal.h"
+#include "cuda_sync_internal.h"
+#include "cuda_registry_internal.h"
 
-/* The allocation of the calling thread's context that holds a device
+/* The allocation of the specified context that holds a device
  * address, in use by the call until cuda_registry_release(): a free of it
  * waits.  The result is the reason of the failure when there is none.  A
  * mapping of the virtual memory calls is used only as far as its access
  * allows: a read needs read access and a write needs read and write. */
 static cuda_allocation *
-allocation_for(CUdeviceptr pointer, int write, CUresult *result)
+allocation_in(CUcontext context, CUdeviceptr pointer, int write, CUresult *result)
 {
-	struct CUctx_st *context;
 	cuda_allocation *allocation;
 
-	context = cuda_current_context();
 	if (context == NULL) {
 		*result = CUDA_ERROR_INVALID_CONTEXT;
 		return (NULL);
@@ -43,6 +44,12 @@ allocation_for(CUdeviceptr pointer, int write, CUresult *result)
 		return (NULL);
 	}
 	return (allocation);
+}
+
+static cuda_allocation *
+allocation_for(CUdeviceptr pointer, int write, CUresult *result)
+{
+	return (allocation_in(cuda_current_context(), pointer, write, result));
 }
 
 /* The copy of a range of one allocation into another, or out of one, and
@@ -118,8 +125,31 @@ cuMemcpyDtoH_body(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
 	return (result);
 }
 
+#ifdef CUDA_NATIVE_TESTING
+static _Thread_local bool fail_staging;
+
+void
+cuda_test_copy_oom(void)
+{
+	fail_staging = true;
+}
+#endif
+
+static void *
+staging_buffer(size_t bytes)
+{
+#ifdef CUDA_NATIVE_TESTING
+	if (fail_staging) {
+		fail_staging = false;
+		return (NULL);
+	}
+#endif
+	return (malloc(bytes));
+}
+
 static CUresult
-cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice,
+copy_devices(CUdeviceptr dstDevice, CUcontext dstContext,
+    CUdeviceptr srcDevice, CUcontext srcContext,
     size_t ByteCount)
 {
 	cuda_allocation *source, *destination;
@@ -128,15 +158,21 @@ cuMemcpyDtoD_body(CUdeviceptr dstDevice, CUdeviceptr srcDevice,
 
 	if (ByteCount == 0)
 		return (CUDA_SUCCESS);
-	source = allocation_for(srcDevice, 0, &result);
+	source = allocation_in(srcContext, srcDevice, 0, &result);
 	if (source == NULL)
 		return (result);
-	destination = allocation_for(dstDevice, 1, &result);
+	destination = allocation_in(dstContext, dstDevice, 1, &result);
 	if (destination == NULL) {
 		cuda_registry_release(source);
 		return (result);
 	}
-	buffer = malloc(ByteCount);
+	if (ByteCount > source->bytes - (srcDevice - source->device_ptr) ||
+	    ByteCount > destination->bytes - (dstDevice - destination->device_ptr)) {
+		cuda_registry_release(destination);
+		cuda_registry_release(source);
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	buffer = staging_buffer(ByteCount);
 	if (buffer == NULL)
 		result = CUDA_ERROR_OUT_OF_MEMORY;
 	else {
@@ -277,11 +313,12 @@ cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount)
 CUresult
 cuMemcpyDtoD(CUdeviceptr dstDevice, CUdeviceptr srcDevice, size_t ByteCount)
 {
+	CUcontext context = cuda_current_context();
 	CUresult result;
 	int old;
 
 	old = cuda_mem_cancel_off();
-	result = cuMemcpyDtoD_body(dstDevice, srcDevice, ByteCount);
+	result = copy_devices(dstDevice, context, srcDevice, context, ByteCount);
 	cuda_mem_cancel_restore(old);
 	return (result);
 }
@@ -306,6 +343,42 @@ cuMemsetD32(CUdeviceptr dstDevice, unsigned int ui, size_t N)
 
 	old = cuda_mem_cancel_off();
 	result = cuMemsetD32_body(dstDevice, ui, N);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+/* Stage through the CPU mappings, without changing the thread binding or
+ * requiring either device to map the other device's memory. */
+CUresult
+cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
+    CUdeviceptr srcDevice, CUcontext srcContext, size_t ByteCount,
+    CUstream hStream)
+{
+	struct CUstream_st *held = NULL;
+	CUcontext current;
+	CUresult result;
+	int old;
+
+	result = cuda_registry_result();
+	if (result != CUDA_SUCCESS)
+		return (result);
+	current = cuda_current_context();
+	if (current == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	pthread_mutex_lock(&cuda_registry_lock);
+	if (cuda_context_lookup_locked(srcContext) == NULL ||
+	    cuda_context_lookup_locked(dstContext) == NULL)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	old = cuda_mem_cancel_off();
+	result = cuda_stream_run_begin(hStream, current, &held);
+	if (result == CUDA_SUCCESS) {
+		result = copy_devices(dstDevice, dstContext, srcDevice,
+		    srcContext, ByteCount);
+		cuda_stream_release(held);
+	}
 	cuda_mem_cancel_restore(old);
 	return (result);
 }

@@ -15,6 +15,10 @@
 
 #include "cuda_internal.h"
 
+#ifdef CUDA_NATIVE_TESTING
+void cuda_test_copy_oom(void);
+#endif
+
 /* Fill on an already ordered stream, with cancellation disabled. */
 CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
 

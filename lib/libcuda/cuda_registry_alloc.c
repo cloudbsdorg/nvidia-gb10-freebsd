@@ -6,6 +6,7 @@
  * that use them, and the free of one with the provider it came from.
  */
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -186,20 +187,25 @@ cuda_registry_acquire_at(CUdeviceptr pointer, struct CUctx_st *context,
     CUresult *result)
 {
 	cuda_allocation *entry;
+	bool foreign = false;
 
+	/* Independent address spaces can contain the same numeric VA. */
 	pthread_mutex_lock(&cuda_registry_lock);
-	for (entry = registry.allocations; entry != NULL; entry = entry->next)
-		if (!entry->registered && pointer >= entry->device_ptr &&
-		    (uint64_t)(pointer - entry->device_ptr) < entry->bytes)
+	for (entry = registry.allocations; entry != NULL; entry = entry->next) {
+		if (entry->registered || pointer < entry->device_ptr ||
+		    (uint64_t)(pointer - entry->device_ptr) >= entry->bytes)
+			continue;
+		if (entry->context == context)
 			break;
-	if (entry == NULL) {
+		foreign = true;
+	}
+	if (entry == NULL && foreign) {
+		cuda_reason_set("the allocation belongs to another context");
+		*result = CUDA_ERROR_INVALID_CONTEXT;
+	} else if (entry == NULL) {
 		cuda_reason_set("no allocation of this context holds this "
 		    "device address");
 		*result = CUDA_ERROR_INVALID_VALUE;
-	} else if (entry->context != context) {
-		cuda_reason_set("the allocation belongs to another context");
-		*result = CUDA_ERROR_INVALID_CONTEXT;
-		entry = NULL;
 	} else {
 		entry->busy++;
 		*result = CUDA_SUCCESS;

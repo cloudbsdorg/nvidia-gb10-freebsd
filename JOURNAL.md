@@ -2100,3 +2100,13 @@ lock and undo registration on allocation failure. Empty-stack fixtures now
 remove both created frames. The rebuilt arm64 library passed all 78 public
 stack checks. The fake driver probe completed and PTX reached readback.
 Fake launches do not execute arithmetic or establish native JIT support.
+
+## 2026-12-20 #2433 Driver row 0101
+
+The first two-device test failed on the missing cuMemcpyPeerAsync declaration.
+Independent clients can use the same numeric device address. Resolve each
+address in its own context and hold both allocations during the transfer.
+Like the other stream copies, this waits for earlier work and finishes on
+the CPU before returning. Direct peer mapping remains unavailable.
+The fake test passed 62 checks including a held event, equal addresses,
+provider errors and staging allocation failure. Device readback is pending.
