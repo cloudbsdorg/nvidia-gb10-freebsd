@@ -28,6 +28,7 @@ cublasStatus_t cblt_attr_load(const void *value, size_t width, void *buf,
 #define CBLT_DESC_MAGIC 0x43424c44u
 #define CBLT_LAYOUT_MAGIC 0x43424c4cu
 #define CBLT_PREF_MAGIC 0x43424c50u
+#define CBLT_TRANSFORM_MAGIC 0x43424c58u
 
 /* An attribute is kept as its bytes: a slot is as wide as the widest
  * attribute (a pointer or a 64-bit integer), and there is one slot per
@@ -36,10 +37,16 @@ cublasStatus_t cblt_attr_load(const void *value, size_t width, void *buf,
 #define CBLT_DESC_SLOTS (CUBLASLT_MATMUL_DESC_B_SCALE_MODE + 1)
 #define CBLT_LAYOUT_SLOTS (CUBLASLT_MATRIX_LAYOUT_PLANE_OFFSET + 1)
 #define CBLT_PREF_SLOTS (CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES + 1)
+#define CBLT_TRANSFORM_SLOTS (CUBLASLT_MATRIX_TRANSFORM_DESC_TRANSB + 1)
 
 struct cublasLtMatmulDescOpaque {
 	uint32_t magic;
 	unsigned char attr[CBLT_DESC_SLOTS][CBLT_ATTR_BYTES];
+};
+
+struct cublasLtMatrixTransformDescOpaque {
+	uint32_t magic;
+	unsigned char attr[CBLT_TRANSFORM_SLOTS][CBLT_ATTR_BYTES];
 };
 
 struct cblt_matrix_info {

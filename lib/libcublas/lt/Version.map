@@ -26,6 +26,10 @@ libcublasLt.so.13 {
 		cublasLtMatmulPreferenceGetAttribute;
 		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
+		cublasLtMatrixTransformDescCreate;
+		cublasLtMatrixTransformDescDestroy;
+		cublasLtMatrixTransformDescGetAttribute;
+		cublasLtMatrixTransformDescSetAttribute;
 		cublasLtMatmulAlgoCapGetAttribute;
 		cublasLtMatmulAlgoConfigSetAttribute;
 		cublasLtMatmulAlgoConfigGetAttribute;

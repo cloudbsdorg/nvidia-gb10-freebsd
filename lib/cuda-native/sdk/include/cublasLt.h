@@ -29,6 +29,8 @@ struct cublasLtMatrixLayoutOpaque;
 typedef struct cublasLtMatrixLayoutOpaque *cublasLtMatrixLayout_t;
 struct cublasLtMatmulPreferenceOpaque;
 typedef struct cublasLtMatmulPreferenceOpaque *cublasLtMatmulPreference_t;
+struct cublasLtMatrixTransformDescOpaque;
+typedef struct cublasLtMatrixTransformDescOpaque *cublasLtMatrixTransformDesc_t;
 
 typedef struct cublasLtMatmulAlgo_t {
 	uint64_t data[8];
@@ -141,6 +143,21 @@ typedef enum cublasLtClusterShape_t {
 	CUBLASLT_CLUSTER_SHAPE_AUTO = 0
 } cublasLtClusterShape_t;
 
+typedef enum cublasLtPointerMode_t {
+	CUBLASLT_POINTER_MODE_HOST = 0,
+	CUBLASLT_POINTER_MODE_DEVICE = 1,
+	CUBLASLT_POINTER_MODE_DEVICE_VECTOR = 2,
+	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_ZERO = 3,
+	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_HOST = 4
+} cublasLtPointerMode_t;
+
+typedef enum cublasLtMatrixTransformDescAttributes_t {
+	CUBLASLT_MATRIX_TRANSFORM_DESC_SCALE_TYPE = 0,
+	CUBLASLT_MATRIX_TRANSFORM_DESC_POINTER_MODE = 1,
+	CUBLASLT_MATRIX_TRANSFORM_DESC_TRANSA = 2,
+	CUBLASLT_MATRIX_TRANSFORM_DESC_TRANSB = 3
+} cublasLtMatrixTransformDescAttributes_t;
+
 typedef enum cublasLtPointerModeMask_t {
 	CUBLASLT_POINTER_MODE_MASK_HOST = 1,
 	CUBLASLT_POINTER_MODE_MASK_DEVICE = 2,
@@ -208,6 +225,19 @@ cublasStatus_t cublasLtMatmulPreferenceSetAttribute(
     const void *buf, size_t sizeInBytes);
 cublasStatus_t cublasLtMatmulPreferenceDestroy(
     cublasLtMatmulPreference_t pref);
+
+cublasStatus_t cublasLtMatrixTransformDescCreate(
+    cublasLtMatrixTransformDesc_t *transformDesc, cudaDataType scaleType);
+cublasStatus_t cublasLtMatrixTransformDescDestroy(
+    cublasLtMatrixTransformDesc_t transformDesc);
+cublasStatus_t cublasLtMatrixTransformDescGetAttribute(
+    cublasLtMatrixTransformDesc_t transformDesc,
+    cublasLtMatrixTransformDescAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten);
+cublasStatus_t cublasLtMatrixTransformDescSetAttribute(
+    cublasLtMatrixTransformDesc_t transformDesc,
+    cublasLtMatrixTransformDescAttributes_t attr, const void *buf,
+    size_t sizeInBytes);
 
 cublasStatus_t cublasLtMatmulAlgoCapGetAttribute(
     const cublasLtMatmulAlgo_t *algo, cublasLtMatmulAlgoCapAttributes_t attr,

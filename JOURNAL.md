@@ -2215,3 +2215,8 @@ scratch in tmp/.
 
 - Add non-transposed overdetermined least squares in four precisions. Apply the shared Householder QR factors to padded right-hand sides and reuse native triangular substitution.
 - Guarded missing-declaration reds, host solutions and rank diagnostics, precision-sensitive and wide-exponent cases, and fake launch and closed-stream checks.
+
+## 2026-12-20 #2433 Add cuBLASLt matrix transform descriptors
+
+- Add transform descriptor creation, destruction, and attribute access for the scale type, pointer mode, and both operand operations.
+- Guarded missing-declaration reds, host defaults and round trips, width checks, and wrong object and buffer validation.

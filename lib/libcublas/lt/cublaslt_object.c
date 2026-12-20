@@ -43,6 +43,13 @@ static const unsigned char pref_sizes[CBLT_PREF_SLOTS] = {
 	[CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES] = sizeof(uint64_t)
 };
 
+static const unsigned char transform_sizes[CBLT_TRANSFORM_SLOTS] = {
+	[CUBLASLT_MATRIX_TRANSFORM_DESC_SCALE_TYPE] = sizeof(int32_t),
+	[CUBLASLT_MATRIX_TRANSFORM_DESC_POINTER_MODE] = sizeof(int32_t),
+	[CUBLASLT_MATRIX_TRANSFORM_DESC_TRANSA] = sizeof(int32_t),
+	[CUBLASLT_MATRIX_TRANSFORM_DESC_TRANSB] = sizeof(int32_t)
+};
+
 struct object_attribute_table {
 	uint32_t magic;
 	size_t offset;
@@ -62,6 +69,13 @@ static const struct object_attribute_table pref_attributes = {
 	.offset = offsetof(struct cublasLtMatmulPreferenceOpaque, attr),
 	.count = CBLT_PREF_SLOTS,
 	.sizes = pref_sizes,
+};
+
+static const struct object_attribute_table transform_attributes = {
+	.magic = CBLT_TRANSFORM_MAGIC,
+	.offset = offsetof(struct cublasLtMatrixTransformDescOpaque, attr),
+	.count = CBLT_TRANSFORM_SLOTS,
+	.sizes = transform_sizes,
 };
 
 /* Each public layout attribute selects one member of the typed layout. */
@@ -303,4 +317,48 @@ cublasStatus_t
 cublasLtMatmulPreferenceDestroy(cublasLtMatmulPreference_t pref)
 {
 	return (object_free(pref, CBLT_PREF_MAGIC));
+}
+
+cublasStatus_t
+cublasLtMatrixTransformDescCreate(cublasLtMatrixTransformDesc_t *transformDesc,
+    cudaDataType scaleType)
+{
+	const int32_t scale = scaleType;
+	cublasStatus_t status;
+
+	if (transformDesc == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	status = object_new((void **)transformDesc, sizeof(**transformDesc),
+	    CBLT_TRANSFORM_MAGIC);
+	/* Zero initializes host scalar mode and both non-transpose operations. */
+	if (status == CUBLAS_STATUS_SUCCESS)
+		memcpy((*transformDesc)->attr[CUBLASLT_MATRIX_TRANSFORM_DESC_SCALE_TYPE],
+		    &scale, sizeof(scale));
+	return (status);
+}
+
+cublasStatus_t
+cublasLtMatrixTransformDescDestroy(cublasLtMatrixTransformDesc_t transformDesc)
+{
+	return (object_free(transformDesc, CBLT_TRANSFORM_MAGIC));
+}
+
+cublasStatus_t
+cublasLtMatrixTransformDescGetAttribute(
+    cublasLtMatrixTransformDesc_t transformDesc,
+    cublasLtMatrixTransformDescAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten)
+{
+	return (object_attr_load(transformDesc, &transform_attributes, (int)attr,
+	    buf, sizeInBytes, sizeWritten));
+}
+
+cublasStatus_t
+cublasLtMatrixTransformDescSetAttribute(
+    cublasLtMatrixTransformDesc_t transformDesc,
+    cublasLtMatrixTransformDescAttributes_t attr, const void *buf,
+    size_t sizeInBytes)
+{
+	return (object_attr_store(transformDesc, &transform_attributes, (int)attr,
+	    buf, sizeInBytes));
 }

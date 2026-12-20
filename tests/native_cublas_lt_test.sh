@@ -18,6 +18,12 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
 LD_LIBRARY_PATH="$work" "$work/lt_attributes"
 
 cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
+    "$root/tests/libcublas/lt_transform_desc_test.c" "$work/libcublasLt.so.13" \
+    -o "$work/lt_transform_desc"
+LD_LIBRARY_PATH="$work" "$work/lt_transform_desc"
+printf 'ok   cuBLASLt transform descriptor lifecycle and attributes\n'
+
+cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
     "$root/tests/libcublas/lt_algo_test.c" "$work/libcublasLt.so.13" \
     -o "$work/lt_algo"
 LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=host "$work/lt_algo"
