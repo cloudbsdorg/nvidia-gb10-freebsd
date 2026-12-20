@@ -2286,3 +2286,8 @@ scratch in tmp/.
 - Vector swaps (cublas-0085, cublas-0086, cublas-0087, cublas-0088).
 - Outer products (cublas-0151, cublas-0152, cublas-0155, cublas-0156, cublas-0157, cublas-0158).
 - Handle atomics mode (cublas-0025, cublas-0026).
+
+## 2026-12-20 #2433 Add native conjugated DotEx
+
+- Add cublasDotcEx with the same six storage and execution tuples as DotEx. Use the existing extended reduction and conjugate the first vector before multiplication.
+- Guarded declaration red, signed-stride host arithmetic, widened accumulation, invalid layouts and types, both fake result pointer modes, and closed-stream refusal.

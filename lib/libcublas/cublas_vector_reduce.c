@@ -182,15 +182,21 @@ CB_COMPLEX_NORM_EXPORT(cublasDznrm2_v2, cuDoubleComplex, double,
     CUDA_C_64F, CUDA_R_64F)
 #undef CB_COMPLEX_NORM_EXPORT
 
-cublasStatus_t
-cb_impl_cublasDotEx(const struct cb_args_cublasDotEx *a)
-{
-	struct cb_reduce_job job = reduce_job(CB_REDUCE_DOT, CB_REDUCE_FLOAT,
-	    a->n, a->x, a->incx, a->y, a->incy);
-
-	return (reduce_ex(a->handle, job, a->xType, a->yType, a->resultType,
-	    a->result, a->executionType));
+#define CB_DOT_EX_IMPL(NAME, CONJUGATE)                                    \
+cublasStatus_t                                                             \
+cb_impl_##NAME(const struct cb_args_##NAME *a)                             \
+{                                                                          \
+	struct cb_reduce_job job = reduce_job(CB_REDUCE_DOT, CB_REDUCE_FLOAT,\
+	    a->n, a->x, a->incx, a->y, a->incy);                           \
+                                                                           \
+	job.conjugate_x = CONJUGATE;                                       \
+	return (reduce_ex(a->handle, job, a->xType, a->yType, a->resultType,\
+	    a->result, a->executionType));                                 \
 }
+
+CB_DOT_EX_IMPL(cublasDotEx, false)
+CB_DOT_EX_IMPL(cublasDotcEx, true)
+#undef CB_DOT_EX_IMPL
 
 cublasStatus_t
 cublasNrm2Ex(cublasHandle_t handle, int n, const void *x, cudaDataType_t xType,

@@ -330,6 +330,9 @@ cublasStatus_t cublasAxpyEx(cublasHandle_t handle, int n, const void *alpha,
 cublasStatus_t cublasDotEx(cublasHandle_t handle, int n, const void *x,
     cudaDataType_t xType, int incx, const void *y, cudaDataType_t yType, int incy,
     void *result, cudaDataType_t resultType, cudaDataType_t executionType);
+cublasStatus_t cublasDotcEx(cublasHandle_t handle, int n, const void *x,
+    cudaDataType_t xType, int incx, const void *y, cudaDataType_t yType, int incy,
+    void *result, cudaDataType_t resultType, cudaDataType_t executionType);
 cublasStatus_t cublasNrm2Ex(cublasHandle_t handle, int n, const void *x,
     cudaDataType_t xType, int incx, void *result, cudaDataType_t resultType,
     cudaDataType_t executionType);

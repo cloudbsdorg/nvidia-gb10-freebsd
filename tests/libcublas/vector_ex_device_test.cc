@@ -12,7 +12,7 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime_api.h>
 
-enum class Operation { axpy, dot, norm, scal };
+enum class Operation { axpy, dot, dotc, norm, scal };
 enum { count = 2, stride = 2, storage = stride + 1 };
 constexpr int padding = 1;
 constexpr int last = storage - 1;
@@ -52,7 +52,7 @@ template<typename T, typename Alpha, typename Norm>
 struct data {
 	T x[storage], y[storage];
 	Alpha factor;
-	T axpy_first, axpy_last, dot, scal_first, scal_last;
+	T axpy_first, axpy_last, dot, dotc, scal_first, scal_last;
 	Norm norm;
 };
 
@@ -64,7 +64,7 @@ real_data()
 	    .x = {T(3), T(-99), T(-4)},
 	    .y = {T(2), T(-77), T(-1)},
 	    .factor = Alpha(2),
-	    .axpy_first = T(-6), .axpy_last = T(5), .dot = T(-11),
+	    .axpy_first = T(-6), .axpy_last = T(5), .dot = T(-11), .dotc = T(-11),
 	    .scal_first = T(6), .scal_last = T(-8), .norm = Norm(5)
 	};
 }
@@ -77,7 +77,7 @@ complex_data()
 	    .x = {{1, 2}, {-99, 0}, {2, 4}},
 	    .y = {{3, 2}, {-77, 0}, {-1, 1}},
 	    .factor = {2, 0},
-	    .axpy_first = {7, 10}, .axpy_last = {1, 5}, .dot = {-5, 15},
+	    .axpy_first = {7, 10}, .axpy_last = {1, 5}, .dot = {-5, 15}, .dotc = {15, -5},
 	    .scal_first = {2, 4}, .scal_last = {4, 8}, .norm = Real(5)
 	};
 }
@@ -122,17 +122,18 @@ check_result(device_buffer<Real> &device_result, bool device_mode, bool fake,
 
 template<typename T>
 static void
-check_dot(const tuple_options &options, const device_buffer<T> &x,
+check_dot(Operation op, const tuple_options &options, const device_buffer<T> &x,
     const device_buffer<T> &y, device_buffer<T> &device_result,
     bool device_mode, const T &sentinel, const T &expected)
 {
 	const cudaDataType_t type = options.type;
 	T dot = sentinel;
+	const auto dot_ex = op == Operation::dotc ? cublasDotcEx : cublasDotEx;
 
-	assert(cublasDotEx(options.handle, count, x.pointer, type, -stride,
+	assert(dot_ex(options.handle, count, x.pointer, type, -stride,
 	    y.pointer, type, stride, nullptr, type, options.scale_type) ==
 	    CUBLAS_STATUS_INVALID_VALUE);
-	assert(cublasDotEx(options.handle, count, x.pointer, type, -stride,
+	assert(dot_ex(options.handle, count, x.pointer, type, -stride,
 	    y.pointer, type, stride, device_mode ? device_result.pointer : &dot,
 	    type, options.scale_type) == CUBLAS_STATUS_SUCCESS);
 	check_result(device_result, device_mode, options.fake, dot, sentinel, expected);
@@ -208,7 +209,9 @@ check_tuple(Operation op, cublasHandle_t handle, cudaStream_t stream,
 			check_axpy(options, input, x, y, factor);
 			break;
 		case Operation::dot:
-			check_dot(options, x, y, dot_result, device_mode, sentinel, input.dot);
+		case Operation::dotc:
+			check_dot(op, options, x, y, dot_result, device_mode, sentinel,
+			    op == Operation::dotc ? input.dotc : input.dot);
 			break;
 		case Operation::norm:
 			check_norm(options, x, norm_result, device_mode, norm_sentinel,
@@ -243,9 +246,13 @@ check_launch_error(Operation op, cublasHandle_t handle, cudaStream_t stream)
 		    CUDA_R_32F, 1, y.pointer, CUDA_R_32F, 1, CUDA_R_32F);
 		break;
 	case Operation::dot:
-		status = cublasDotEx(handle, 1, x.pointer, CUDA_R_32F, 1, y.pointer,
+	case Operation::dotc: {
+		const auto dot_ex = op == Operation::dotc ? cublasDotcEx : cublasDotEx;
+
+		status = dot_ex(handle, 1, x.pointer, CUDA_R_32F, 1, y.pointer,
 		    CUDA_R_32F, 1, result.pointer, CUDA_R_32F, CUDA_R_32F);
 		break;
+	}
 	case Operation::norm:
 		status = cublasNrm2Ex(handle, 1, x.pointer, CUDA_R_32F, 1,
 		    result.pointer, CUDA_R_32F, CUDA_R_32F);
@@ -268,6 +275,8 @@ main(int argc, char **argv)
 		op = Operation::axpy;
 	else if (std::strcmp(argv[1], "dot") == 0)
 		op = Operation::dot;
+	else if (std::strcmp(argv[1], "dotc") == 0)
+		op = Operation::dotc;
 	else if (std::strcmp(argv[1], "nrm2") == 0)
 		op = Operation::norm;
 	else if (std::strcmp(argv[1], "scal") == 0)

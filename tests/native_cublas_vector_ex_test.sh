@@ -11,9 +11,9 @@ if [ "$#" -ne 0 ]; then shift; fi
 case $mode in
 host) sdk= ;;
 fake|device) sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK} ;;
-*) printf 'usage: %s [host|fake|device] [axpy|dot|nrm2|scal ...]\n' "$0" >&2; exit 2 ;;
+*) printf 'usage: %s [host|fake|device] [axpy|dot|dotc|nrm2|scal ...]\n' "$0" >&2; exit 2 ;;
 esac
-[ "$#" -ne 0 ] || set -- axpy dot nrm2 scal
+[ "$#" -ne 0 ] || set -- axpy dot dotc nrm2 scal
 work=$(mktemp -d "$TMPDIR/cublas-vector-ex.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -41,6 +41,7 @@ for operation do
     case $operation in
     axpy) define=TEST_AXPY; name=cublasAxpyEx ;;
     dot) define=TEST_DOT; name=cublasDotEx ;;
+    dotc) define=TEST_DOTC; name=cublasDotcEx ;;
     nrm2) define=TEST_NRM2; name=cublasNrm2Ex ;;
     scal) define=TEST_SCAL; name=cublasScalEx ;;
     *) printf 'unknown vector operation: %s\n' "$operation" >&2; exit 2 ;;

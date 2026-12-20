@@ -4,6 +4,7 @@
  */
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -95,7 +96,32 @@ check_tuple(cublasHandle_t handle, cudaDataType type, cudaDataType scalar,
 	CHECK(y[LAST] == values.axpy_last);
 	CHECK(y[PADDING] == sentinel);
 }
-#elif defined(TEST_DOT)
+#elif defined(TEST_DOT) || defined(TEST_DOTC)
+#if defined(TEST_DOTC)
+static constexpr auto dot_ex = cublasDotcEx;
+static constexpr bool conjugates_first = true;
+#else
+static constexpr auto dot_ex = cublasDotEx;
+static constexpr bool conjugates_first = false;
+#endif
+
+template<typename T>
+static T
+dot_expected(const vector_values<T> &values)
+{
+	return (values.dot);
+}
+
+template<typename T>
+static std::complex<T>
+dot_expected(const vector_values<std::complex<T>> &values)
+{
+	if (conjugates_first)
+		return (std::conj(values.x_last) * values.y_first +
+		    std::conj(values.x_first) * values.y_last);
+	return (values.dot);
+}
+
 template<typename T, typename Alpha, typename Real>
 static void
 check_tuple(cublasHandle_t handle, cudaDataType type, cudaDataType,
@@ -106,10 +132,10 @@ check_tuple(cublasHandle_t handle, cudaDataType type, cudaDataType,
 	const T y[] = {values.y_first, sentinel, values.y_last};
 	T dot = sentinel;
 
-	CHECK(cublasDotEx(handle, LENGTH, x, type, REVERSE_STRIDE, y, type,
+	CHECK(dot_ex(handle, LENGTH, x, type, REVERSE_STRIDE, y, type,
 	    STRIDE, &dot, type, compute) == CUBLAS_STATUS_SUCCESS);
-	CHECK(dot == values.dot);
-	CHECK(cublasDotEx(handle, EMPTY_LENGTH, nullptr, type, STRIDE, nullptr,
+	CHECK(dot == dot_expected(values));
+	CHECK(dot_ex(handle, EMPTY_LENGTH, nullptr, type, STRIDE, nullptr,
 	    type, STRIDE, &dot, type, compute) == CUBLAS_STATUS_SUCCESS);
 	CHECK(dot == T(0));
 }
@@ -208,7 +234,7 @@ check_failures(cublasHandle_t handle)
 	    1, y, CUDA_R_32F, 1, CUDA_R_8I) == CUBLAS_STATUS_INVALID_VALUE);
 	CHECK(y[FIRST] == 0 && y[FIRST + 1] == 0);
 }
-#elif defined(TEST_DOT)
+#elif defined(TEST_DOT) || defined(TEST_DOTC)
 template<typename T>
 static void
 check_widened_reduction(cublasHandle_t handle, cudaDataType type, float ulp)
@@ -218,7 +244,7 @@ check_widened_reduction(cublasHandle_t handle, cudaDataType type, float ulp)
 	const int count = static_cast<int>(sizeof(x) / sizeof(x[0]));
 	T dot;
 
-	CHECK(cublasDotEx(handle, count, x, type, 1, y, type, 1, &dot, type,
+	CHECK(dot_ex(handle, count, x, type, 1, y, type, 1, &dot, type,
 	    CUDA_R_32F) == CUBLAS_STATUS_SUCCESS);
 	CHECK(dot == T(1 + ulp));
 }
@@ -231,19 +257,47 @@ check_failures(cublasHandle_t handle)
 	const float y[LENGTH] = {1, 1};
 	float dot = 0;
 
-	CHECK(cublasDotEx(nullptr, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
+	CHECK(dot_ex(nullptr, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
 	    1, &dot, CUDA_R_32F, CUDA_R_32F) == CUBLAS_STATUS_NOT_INITIALIZED);
-	CHECK(cublasDotEx(handle, LENGTH, wide, CUDA_R_64F, 1, y, CUDA_R_32F,
+	CHECK(dot_ex(handle, LENGTH, wide, CUDA_R_64F, 1, y, CUDA_R_32F,
 	    1, &dot, CUDA_R_32F, CUDA_R_32F) == CUBLAS_STATUS_NOT_SUPPORTED);
-	CHECK(cublasDotEx(handle, LENGTH, x, CUDA_R_8I, 1, y, CUDA_R_32F,
+	CHECK(dot_ex(handle, LENGTH, x, CUDA_R_8I, 1, y, CUDA_R_32F,
 	    1, &dot, CUDA_R_32F, CUDA_R_32F) == CUBLAS_STATUS_INVALID_VALUE);
-	CHECK(cublasDotEx(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_8I,
+	CHECK(dot_ex(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_8I,
 	    1, &dot, CUDA_R_32F, CUDA_R_32F) == CUBLAS_STATUS_INVALID_VALUE);
-	CHECK(cublasDotEx(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
+	CHECK(dot_ex(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
 	    1, &dot, CUDA_R_8I, CUDA_R_32F) == CUBLAS_STATUS_INVALID_VALUE);
-	CHECK(cublasDotEx(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
+	CHECK(dot_ex(handle, LENGTH, x, CUDA_R_32F, 1, y, CUDA_R_32F,
 	    1, &dot, CUDA_R_32F, CUDA_R_8I) == CUBLAS_STATUS_INVALID_VALUE);
 	CHECK(dot == 0);
+}
+
+static void
+check_dot_spans(cublasHandle_t handle)
+{
+	const float x[LENGTH] = {1, 1};
+	float result = 1;
+	const auto call = [handle](const float *left, int left_stride,
+	    const float *right, int right_stride, float *out) {
+		return (dot_ex(handle, LENGTH, left, CUDA_R_32F, left_stride,
+		    right, CUDA_R_32F, right_stride, out, CUDA_R_32F, CUDA_R_32F));
+	};
+	const auto *unaddressable = reinterpret_cast<const float *>(
+	    std::numeric_limits<std::uintptr_t>::max());
+
+	CHECK(call(nullptr, 1, x, 1, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(x, 1, nullptr, 1, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(x, 1, x, 1, nullptr) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(x, NO_STRIDE, x, 1, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(x, 1, x, NO_STRIDE, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(unaddressable, 1, x, 1, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(call(x, 1, unaddressable, 1, &result) == CUBLAS_STATUS_INVALID_VALUE);
+	CHECK(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE) ==
+	    CUBLAS_STATUS_SUCCESS);
+	CHECK(call(x, 1, x, 1, &result) == CUBLAS_STATUS_NOT_SUPPORTED);
+	CHECK(result == 1);
+	CHECK(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST) ==
+	    CUBLAS_STATUS_SUCCESS);
 }
 #elif defined(TEST_NRM2)
 static void
@@ -310,7 +364,8 @@ main()
 	CHECK(cublasCreate(&handle) == CUBLAS_STATUS_SUCCESS);
 	check_supported_tuples(handle);
 	check_failures(handle);
-#if defined(TEST_DOT)
+#if defined(TEST_DOT) || defined(TEST_DOTC)
+	check_dot_spans(handle);
 	/* The spacing between adjacent FP16 and BF16 values at 1. */
 	static constexpr float HALF_ULP_AT_ONE = 0x1p-10f;
 	static constexpr float BFLOAT_ULP_AT_ONE = 0x1p-7f;
