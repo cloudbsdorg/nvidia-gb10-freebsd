@@ -17,7 +17,7 @@ struct CUgraphExec_st {
 	size_t refs;
 	pthread_mutex_t launch;
 	size_t count;
-	CUDA_HOST_NODE_PARAMS actions[];
+	struct cuda_graph_action actions[];
 };
 
 static CUgraphExec executables;
@@ -54,8 +54,8 @@ visit_node(CUgraphExec exec, struct visit *visits, CUgraphNode root)
 			v = child;
 			continue;
 		}
-		if (node->type == CU_GRAPH_NODE_TYPE_HOST)
-			exec->actions[exec->count++] = node->host;
+		if (node->action.type != CU_GRAPH_NODE_TYPE_EMPTY)
+			exec->actions[exec->count++] = node->action;
 		v->done = true;
 		v = v->parent;
 	}
@@ -179,11 +179,11 @@ run_snapshot(CUgraphExec exec, CUstream stream, bool launch)
 	pthread_mutex_lock(&exec->launch);
 	result = cuda_stream_run_begin(stream, ctx, &held);
 	if (result == CUDA_SUCCESS) {
-		/* Host-only snapshots are ready at instantiation. Upload
-		 * observes stream ordering without executing any action. */
-		if (launch) {
-			for (size_t i = 0; i < exec->count; i++)
-				exec->actions[i].fn(exec->actions[i].userData);
+		/* Native actions are ready at instantiation. */
+		for (size_t i = 0; launch && i < exec->count; i++) {
+			result = cuda_graph_run(&exec->actions[i], stream);
+			if (result != CUDA_SUCCESS)
+				break;
 		}
 		cuda_stream_release(held);
 	}

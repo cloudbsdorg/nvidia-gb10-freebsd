@@ -133,8 +133,8 @@ copy_rows(const struct region *dst, const struct region *src,
 	return (CUDA_SUCCESS);
 }
 
-static CUresult
-copy_volume(const CUDA_MEMCPY3D *c)
+CUresult
+cuda_mem_volume(const CUDA_MEMCPY3D *c, enum cuda_mem_operation op)
 {
 	CUresult result;
 
@@ -158,7 +158,7 @@ copy_volume(const CUDA_MEMCPY3D *c)
 	result = validate(&src, c);
 	if (result == CUDA_SUCCESS)
 		result = validate(&dst, c);
-	if (result == CUDA_SUCCESS)
+	if (result == CUDA_SUCCESS && op == CUDA_MEM_EXECUTE)
 		result = copy_rows(&dst, &src, c);
 	if (dst.held != NULL)
 		cuda_registry_release(dst.held);
@@ -183,7 +183,7 @@ cuMemcpy3DAsync(const CUDA_MEMCPY3D *pCopy, CUstream hStream)
 	old = cuda_mem_cancel_off();
 	result = cuda_stream_run_begin(hStream, ctx, &held);
 	if (result == CUDA_SUCCESS) {
-		result = copy_volume(pCopy);
+		result = cuda_mem_volume(pCopy, CUDA_MEM_EXECUTE);
 		cuda_stream_release(held);
 	}
 	cuda_mem_cancel_restore(old);

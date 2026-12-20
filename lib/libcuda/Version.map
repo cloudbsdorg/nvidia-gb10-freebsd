@@ -84,6 +84,10 @@ CUDA_1.0 {
 		cuGraphExecDestroy;
 		cuGraphLaunch;
 		cuGraphUpload;
+		cuGraphAddMemcpyNode;
+		cuGraphAddMemsetNode;
+		cuGraphAddEventRecordNode;
+		cuGraphAddEventWaitNode;
 		cuGraphGetNodes;
 		cuGraphNodeGetType;
 		cuStreamCreate;

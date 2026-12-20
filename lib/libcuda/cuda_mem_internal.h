@@ -22,7 +22,10 @@ void cuda_test_copy_oom(void);
 /* Fill on an already ordered stream, with cancellation disabled. */
 CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
 
-/* Ordered pitched fill of byte, halfword or word elements. */
+enum cuda_mem_operation { CUDA_MEM_VALIDATE, CUDA_MEM_EXECUTE };
+CUresult cuda_mem_volume(const CUDA_MEMCPY3D *copy, enum cuda_mem_operation op);
+
+/* An ordered pitched fill with a null value only validates the region. */
 CUresult cuda_mem_fill_rows(CUdeviceptr dst, size_t pitch, const void *value,
     size_t size, size_t width, size_t height);
 

@@ -22,11 +22,34 @@ typedef struct CUDA_HOST_NODE_PARAMS_st {
 	void *userData;
 } CUDA_HOST_NODE_PARAMS;
 
+typedef struct CUDA_MEMSET_NODE_PARAMS_st {
+	CUdeviceptr dst;
+	size_t pitch;
+	unsigned int value;
+	unsigned int elementSize;
+	size_t width;
+	size_t height;
+} CUDA_MEMSET_NODE_PARAMS;
+
 typedef enum CUgraphNodeType_enum {
+	CU_GRAPH_NODE_TYPE_MEMCPY = 1,
+	CU_GRAPH_NODE_TYPE_MEMSET = 2,
 	CU_GRAPH_NODE_TYPE_HOST = 3,
-	CU_GRAPH_NODE_TYPE_EMPTY = 5
+	CU_GRAPH_NODE_TYPE_EMPTY = 5,
+	CU_GRAPH_NODE_TYPE_WAIT_EVENT = 6,
+	CU_GRAPH_NODE_TYPE_EVENT_RECORD = 7
 } CUgraphNodeType;
 
+CUresult cuGraphAddMemcpyNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, const CUDA_MEMCPY3D *params,
+    CUcontext ctx);
+CUresult cuGraphAddMemsetNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, const CUDA_MEMSET_NODE_PARAMS *params,
+    CUcontext ctx);
+CUresult cuGraphAddEventRecordNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, CUevent event);
+CUresult cuGraphAddEventWaitNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, CUevent event);
 CUresult cuGraphAddHostNode(CUgraphNode *node, CUgraph graph,
     const CUgraphNode *dependencies, size_t count,
     const CUDA_HOST_NODE_PARAMS *params);

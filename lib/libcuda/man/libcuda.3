@@ -146,6 +146,10 @@ libcuda
 .Fn cuGraphExecDestroy "CUgraphExec exec"
 .Fn cuGraphLaunch "CUgraphExec exec" "CUstream stream"
 .Fn cuGraphUpload "CUgraphExec exec" "CUstream stream"
+.Fn cuGraphAddMemcpyNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_MEMCPY3D *params" "CUcontext ctx"
+.Fn cuGraphAddMemsetNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_MEMSET_NODE_PARAMS *params" "CUcontext ctx"
+.Fn cuGraphAddEventRecordNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
+.Fn cuGraphAddEventWaitNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1057,17 +1061,27 @@ reports the kind of a live node.
 .Fn cuGraphDestroy
 releases the graph, its nodes and their dependencies.
 .Pp
+.Fn cuGraphAddMemcpyNode
+and
+.Fn cuGraphAddMemsetNode
+validate and copy linear memory descriptors without touching the data.
+.Fn cuGraphAddEventRecordNode
+and
+.Fn cuGraphAddEventWaitNode
+order the graph against events in the current context.
+Keep buffers and events live through replay in that context.
+.Pp
 .Fn cuGraphAddHostNode
 copies the callback and its argument pointer.
 The caller keeps argument storage alive for every launch.
 .Fn cuGraphInstantiateWithFlags
-accepts zero flags and snapshots empty and host nodes in dependency order.
+accepts zero flags and snapshots nodes in dependency order.
 It rejects cycles and the executable survives destruction of the graph.
 .Fn cuGraphUpload
 waits for earlier stream work.
-Host actions are already resident and upload invokes no callback.
+Native actions are already resident and upload runs no graph nodes.
 .Fn cuGraphLaunch
-runs callbacks in order before returning.
+runs actions in order before returning.
 Callbacks must not call CUDA APIs.
 .Fn cuGraphExecDestroy
 retires the executable and releases it after outstanding submissions finish.

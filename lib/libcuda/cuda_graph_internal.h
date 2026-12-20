@@ -10,10 +10,24 @@
 
 /* Graphs own their nodes and the incoming edges of each node. Only
  * dereference public handles after lookup under cuda_graph_lock. */
-struct CUgraphNode_st {
+struct cuda_graph_action {
 	CUgraphNodeType type;
+	CUcontext context;
+	union {
+		CUDA_HOST_NODE_PARAMS host;
+		CUDA_MEMCPY3D copy;
+		CUDA_MEMSET_NODE_PARAMS fill;
+		CUevent event;
+	};
+};
+
+CUresult cuda_graph_add(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *deps, size_t count, const struct cuda_graph_action *action);
+CUresult cuda_graph_run(const struct cuda_graph_action *action, CUstream stream);
+
+struct CUgraphNode_st {
+	struct cuda_graph_action action;
 	size_t index;
-	CUDA_HOST_NODE_PARAMS host;
 	CUgraphNode *dependencies;
 	size_t count;
 	CUgraphNode next;

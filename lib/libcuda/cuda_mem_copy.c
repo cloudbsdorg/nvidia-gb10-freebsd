@@ -413,6 +413,8 @@ fill_rectangle(cuda_allocation *allocation, uint64_t offset, size_t pitch,
 	/* Validate the last row before writing the first. */
 	if (bytes > available || height - 1 > (available - bytes) / pitch)
 		return (CUDA_ERROR_INVALID_VALUE);
+	if (value == NULL)
+		return (CUDA_SUCCESS);
 	for (size_t i = 0; i < sizeof(chunk) && i < bytes; i += size)
 		memcpy(chunk + i, value, size);
 	for (size_t row = 0; row < height; row++) {

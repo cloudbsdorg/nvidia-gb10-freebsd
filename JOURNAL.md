@@ -2443,3 +2443,11 @@ iterative traversal rejects cycles and copies callbacks in dependency
 order. Graph edits and destruction leave the snapshot intact. The
 current actions are host callbacks and empty nodes. GB10 and GB206
 nvrm stream ordering remains pending for upload and launch.
+
+### #2433 CUDA graph memory and event actions
+
+Rows 0247, 0248, 0252 and 0253 snapshot copy and fill descriptors and
+order graph actions against current-context events. Construction checks
+bounds without changing memory. Replay checks context and resource
+lifetime again. All 61 action checks passed. GB10 and GB206 still need
+nvrm graph readback and event ordering checks.
