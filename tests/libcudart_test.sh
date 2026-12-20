@@ -203,7 +203,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" "$T/symbol_test.cc" |
     grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
@@ -281,6 +281,31 @@ if [ "$rc" -eq 0 ]; then
 	    "$OCCUPANCY_VARIABLE"
 else
 	sed -n '1,60p' "$W/build-occupancy-variable.log"
+fi
+
+# Exercise the public Device Symbol API with separately registered modules.
+SYMBOL_TEST=$W/bin/symbol_test
+clang++ -x cuda --cuda-host-only -nocudainc -nocudalib \
+    -std=c++20 -Wall -Wextra -Werror -pthread -I"$SDKINC" \
+    -c "$T/symbol_test.cc" -o "$W/symbol_test.o" \
+    >"$W/build-symbol-test.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then
+	c++ -pthread "$W/symbol_test.o" -L"$O/libcudart" -lcudart \
+	    -o "$SYMBOL_TEST" >>"$W/build-symbol-test.log" 2>&1
+	rc=$?
+fi
+expect_rc "the public C++ device symbol test links to the runtime" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	run_case "registered device symbols keep module ownership and copy direction" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206 "$SYMBOL_TEST"
+	run_case "device symbols when no CUDA device is visible" \
+	    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$SYMBOL_TEST" no-device
+	run_case "device symbols report provider initialization failure" \
+	    env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
+	    "$SYMBOL_TEST" driver-down
+else
+	sed -n '1,60p' "$W/build-symbol-test.log"
 fi
 
 # ---- the runtime launches kernels: libcuda and libcudart in one program ---

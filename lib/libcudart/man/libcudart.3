@@ -31,6 +31,12 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaFree "void *ptr"
 .Ft cudaError_t
+.Fn cudaGetSymbolAddress "void **devPtr" "const void *symbol"
+.Ft cudaError_t
+.Fn cudaMemcpyToSymbol "const void *symbol" "const void *src" "size_t count" "size_t offset" "cudaMemcpyKind kind"
+.Ft cudaError_t
+.Fn cudaMemcpyFromSymbol "void *dst" "const void *symbol" "size_t count" "size_t offset" "cudaMemcpyKind kind"
+.Ft cudaError_t
 .Fn cudaMallocHost "void **ptr" "size_t size"
 .Ft cudaError_t
 .Fn cudaFreeHost "void *ptr"
@@ -571,6 +577,41 @@ The driver has no queued copy, so no copy is ever pending on a stream.
 .Fn cudaDeviceSynchronize
 waits for the streams of the device, makes it current and reports a sticky
 error, if there is one.
+.Ss Device variables
+The registration of a fat binary also registers each
+.Li __device__
+and
+.Li __constant__
+variable with the host shadow that stands for it.
+The runtime keeps the shadows beside their fat binary, so two fat
+binaries may define the same name and each has its own storage, and the
+variables go when the fat binary is unregistered.
+.Fn cudaGetSymbolAddress
+loads the module on the current device, if it is not loaded, and returns
+the device address of the variable;
+.Fn cudaMemcpyToSymbol
+and
+.Fn cudaMemcpyFromSymbol
+copy
+.Fa count
+bytes at
+.Fa offset
+bytes into the variable, synchronously.
+The copy kind is
+.Dv cudaMemcpyDefault ,
+which names the other end from what the driver knows of its pointer,
+or a kind that fits the direction: host to device or device to device
+to the symbol, device to host or device to device from it.
+Any other kind returns
+.Dv cudaErrorInvalidMemcpyDirection .
+A pointer that is not the shadow of a registered variable returns
+.Dv cudaErrorInvalidSymbol
+and leaves the output unchanged.
+A null pointer, or an offset and count that reach past the end of the
+variable, return
+.Dv cudaErrorInvalidValue .
+A device reset unloads the modules; the registrations stay, and the next
+call loads the module again with the initial value of each variable.
 .Ss What the driver cannot do yet
 A call that needs a driver entry point the driver does not have reports
 .Dv cudaErrorNotSupported

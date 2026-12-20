@@ -106,6 +106,13 @@ extern cudaError_t cudaMalloc(void **ptr, size_t size);
 extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
     size_t height);
 extern cudaError_t cudaFree(void *ptr);
+/* Copy to and from a __device__ or __constant__ variable by its host shadow,
+ * and the device address of it. */
+extern cudaError_t cudaMemcpyToSymbol(const void *symbol, const void *src,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+extern cudaError_t cudaMemcpyFromSymbol(void *dst, const void *symbol,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+extern cudaError_t cudaGetSymbolAddress(void **devPtr, const void *symbol);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
 extern cudaError_t cudaFreeHost(void *ptr);
 extern cudaError_t cudaMemcpy(void *dst, const void *src,

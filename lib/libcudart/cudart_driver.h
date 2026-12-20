@@ -70,6 +70,7 @@
 	X(cudaNativeProviderHint)	\
 	X(cuDeviceGetByPCIBusId)		\
 	X(cuDeviceGetPCIBusId)		\
+	X(cuModuleGetGlobal)		\
 	X(cuGetProcAddress_v2)		\
 	X(cudaNativeDriverOccupancyVariableSMem)
 
@@ -102,6 +103,7 @@ int cudart_driver_load(char *reason, size_t size);
 #define cuDeviceGetAttribute(...)	CUDART_DRIVER_CALL(cuDeviceGetAttribute, __VA_ARGS__)
 #define cuDeviceGetByPCIBusId(...)	CUDART_DRIVER_CALL(cuDeviceGetByPCIBusId, __VA_ARGS__)
 #define cuDeviceGetPCIBusId(...)	CUDART_DRIVER_CALL(cuDeviceGetPCIBusId, __VA_ARGS__)
+#define cuModuleGetGlobal(...)		CUDART_DRIVER_CALL(cuModuleGetGlobal, __VA_ARGS__)
 #define cuDevicePrimaryCtxRetain(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRetain, __VA_ARGS__)
 #define cuDevicePrimaryCtxRelease(...)	CUDART_DRIVER_CALL(cuDevicePrimaryCtxRelease, __VA_ARGS__)
 #define cuCtxSetCurrent(...)		CUDART_DRIVER_CALL(cuCtxSetCurrent, __VA_ARGS__)

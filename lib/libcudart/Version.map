@@ -16,6 +16,9 @@ CUDART_1.0 {
 		cudaDeviceSynchronize;
 		cudaMalloc;
 		cudaMallocPitch;
+		cudaGetSymbolAddress;
+		cudaMemcpyToSymbol;
+		cudaMemcpyFromSymbol;
 		cudaFree;
 		cudaMallocHost;
 		cudaFreeHost;

@@ -23,6 +23,7 @@ enum cudaError {
 	cudaErrorInitializationError = 3,
 	cudaErrorInvalidConfiguration = 9,
 	cudaErrorInvalidPitchValue = 12,
+	cudaErrorInvalidSymbol = 13,
 	cudaErrorInvalidMemcpyDirection = 21,
 	cudaErrorInvalidDeviceFunction = 98,
 	cudaErrorNoDevice = 100,

@@ -9,10 +9,9 @@
  * CUDA Runtime API reference ("C++ API Routines"); each one converts its
  * typed argument and calls the C entry point of the same name.
  *
- * The symbol calls and cudaLaunchCooperativeKernel have C entry points that
- * this header declares and the runtime does not define yet
- * (groups B to D of the runtime).  A program that calls one does not link; it
- * never gets a success the runtime did not achieve.
+ * cudaLaunchCooperativeKernel has a C entry point that this header declares
+ * and the runtime does not define yet.  A program that calls it does not
+ * link; it never gets a success the runtime did not achieve.
  */
 #ifndef CUDA_NATIVE_RUNTIME_TEMPLATES_H_
 #define CUDA_NATIVE_RUNTIME_TEMPLATES_H_
@@ -22,13 +21,6 @@
 #include "cuda_runtime_api.h"
 
 extern "C" {
-/* Copy to and from a __device__ or __constant__ variable by its host shadow. */
-extern cudaError_t cudaMemcpyToSymbol(const void *symbol, const void *src,
-    size_t count, size_t offset, cudaMemcpyKind kind);
-extern cudaError_t cudaMemcpyFromSymbol(void *dst, const void *symbol,
-    size_t count, size_t offset, cudaMemcpyKind kind);
-/* The device address of such a variable. */
-extern cudaError_t cudaGetSymbolAddress(void **devPtr, const void *symbol);
 /* A launch whose blocks may synchronize across the grid. */
 extern cudaError_t cudaLaunchCooperativeKernel(const void *func, dim3 gridDim,
     dim3 blockDim, void **args, size_t sharedMem, cudaStream_t stream);

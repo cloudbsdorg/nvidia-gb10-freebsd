@@ -87,10 +87,35 @@ image_for_device(const struct cudart_fatbin *fatbin, int device,
 }
 
 cudaError_t
+cudart_fatbin_module(struct cudart_fatbin *fatbin, int device, CUmodule *module)
+{
+	const void *image = NULL;
+	cudaError_t status;
+	CUresult result;
+
+	if (fatbin->modules[device] == NULL) {
+		CUmodule loaded = NULL;
+
+		status = image_for_device(fatbin, device, &image);
+		if (status != cudaSuccess)
+			return (status);
+		result = cuModuleLoadData(&loaded, image);
+		if (result != CUDA_SUCCESS)
+			return (cudart_driver_fail(result,
+			    "the driver did not load the module of the fat "
+			    "binary"));
+		fatbin->modules[device] = loaded;
+	}
+	*module = fatbin->modules[device];
+	return (cudaSuccess);
+}
+
+cudaError_t
 cudart_kernel_function(const void *host_stub, int device, CUfunction *function)
 {
 	struct cudart_kernel *kernel;
 	cudaError_t status = cudaSuccess;
+	CUmodule module = NULL;
 	CUresult result;
 
 	if (device < 0 || device >= CUDART_MAX_DEVICES)
@@ -112,30 +137,16 @@ cudart_kernel_function(const void *host_stub, int device, CUfunction *function)
 		pthread_mutex_unlock(&cudart_registry_lock);
 		return (cudaSuccess);
 	}
-	if (kernel->fatbin->modules[device] == NULL) {
-		CUmodule module = NULL;
-		const void *image = NULL;
-
-		status = image_for_device(kernel->fatbin, device, &image);
-		if (status != cudaSuccess) {
-			pthread_mutex_unlock(&cudart_registry_lock);
-			return (status);
-		}
-		result = cuModuleLoadData(&module, image);
-		if (result != CUDA_SUCCESS) {
-			pthread_mutex_unlock(&cudart_registry_lock);
-			return (cudart_driver_fail(result,
-			    "the driver did not load the module of the fat "
-			    "binary"));
-		}
-		kernel->fatbin->modules[device] = module;
+	status = cudart_fatbin_module(kernel->fatbin, device, &module);
+	if (status != cudaSuccess) {
+		pthread_mutex_unlock(&cudart_registry_lock);
+		return (status);
 	}
-	result = cuModuleGetFunction(function, kernel->fatbin->modules[device],
-	    kernel->name);
+	result = cuModuleGetFunction(function, module, kernel->name);
 	if (result == CUDA_ERROR_NOT_FOUND && kernel->device_func != NULL &&
 	    strcmp(kernel->device_func, kernel->name) != 0)
-		result = cuModuleGetFunction(function,
-		    kernel->fatbin->modules[device], kernel->device_func);
+		result = cuModuleGetFunction(function, module,
+		    kernel->device_func);
 	if (result != CUDA_SUCCESS)
 		status = cudart_driver_fail(result,
 		    "the module holds no function of the name of the kernel");

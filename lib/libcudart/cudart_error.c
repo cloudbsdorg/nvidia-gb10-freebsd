@@ -58,6 +58,8 @@ static const error_text errors[] = {
 	    "the PTX of the kernel is not valid" },
 	{ cudaErrorJitCompilerNotFound, "cudaErrorJitCompilerNotFound",
 	    "the compiler of the PTX is not installed" },
+	{ cudaErrorInvalidSymbol, "cudaErrorInvalidSymbol",
+	    "the symbol is not a variable of a registered module" },
 	{ cudaErrorSymbolNotFound, "cudaErrorSymbolNotFound",
 	    "the module holds no kernel of this name" },
 	{ cudaErrorPeerAccessUnsupported, "cudaErrorPeerAccessUnsupported",

@@ -2125,3 +2125,18 @@ verifies the reported warp size and checks that the still unsupported opt-in
 shared memory size returns a reason and preserves the output. The existing
 Driver API test keeps its translation unit and splits domain cases into
 bounded private fixtures.
+
+## 2026-12-20 — Runtime device variables (#2433)
+
+`__cudaRegisterVar` now keeps the host shadow and module name of each
+variable with its fat binary. `cudaGetSymbolAddress`, `cudaMemcpyToSymbol`
+and `cudaMemcpyFromSymbol` load the module on the current device, ask the
+driver for the global (`cuModuleGetGlobal`, bound as optional so an older
+driver still initializes) and copy through the driver. The registry lock is
+held across the synchronous copy so unregistering cannot free the module.
+`cudaErrorInvalidSymbol` (13) is new. The red compile failed on the missing
+error code and entry points. The rows stay implemented-untested: a GB10
+and GB206 run must launch a compiled kernel that reads the updated global
+and constant, which proves the symbol relocation that fake readback cannot.
+A driver without the global lookup answers invalid symbol; that path has no
+test because the fake driver always binds it.
