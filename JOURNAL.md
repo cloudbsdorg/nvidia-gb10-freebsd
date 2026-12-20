@@ -2419,3 +2419,11 @@ rows are grouped around capture, replay and stream scheduling.
   * 0204 cuStreamSetAttribute
   * 0202 cuStreamCopyAttributes
   * 0209 cuStreamUpdateCaptureDependencies
+
+### #2433 Host graph lifetime and empty nodes
+
+Rows 0245, 0251, 0262, 0269 and 0271 now own and enumerate graph nodes
+without a current context. This resolves the original graph destruction
+dependency. Adding a node copies distinct predecessors only after checking
+their ownership. Failed allocations leave graph membership unchanged.
+All 58 graph checks passed, including teardown and stale handles.

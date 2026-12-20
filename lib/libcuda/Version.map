@@ -73,6 +73,11 @@ CUDA_1.0 {
 		cuModuleGetFunction;
 		cuModuleGetGlobal;
 		cuLaunchKernel;
+		cuGraphCreate;
+		cuGraphDestroy;
+		cuGraphAddEmptyNode;
+		cuGraphGetNodes;
+		cuGraphNodeGetType;
 		cuStreamCreate;
 		cuStreamCreateWithPriority;
 		cuStreamDestroy;

@@ -1,0 +1,225 @@
+/*
+ * Copyright (c) 2026 REVYTECH, Inc.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Context-independent CUDA graphs and their owned nodes.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "cuda_graph_internal.h"
+
+pthread_mutex_t cuda_graph_lock = PTHREAD_MUTEX_INITIALIZER;
+static CUgraph graphs;
+
+#ifdef CUDA_NATIVE_TESTING
+static _Thread_local size_t fail_after = SIZE_MAX;
+
+void
+cuda_test_graph_oom(size_t skip)
+{
+	fail_after = skip;
+}
+#endif
+
+void *
+cuda_graph_allocate(size_t count, size_t size)
+{
+#ifdef CUDA_NATIVE_TESTING
+	if (fail_after != SIZE_MAX && fail_after-- == 0)
+		return (NULL);
+#endif
+	return (calloc(count, size));
+}
+
+static CUgraph *
+graph_link(CUgraph graph)
+{
+	CUgraph *link;
+
+	for (link = &graphs; *link != NULL; link = &(*link)->next)
+		if (*link == graph)
+			break;
+	return (link);
+}
+
+CUgraph
+cuda_graph_find_locked(CUgraph graph)
+{
+	return (*graph_link(graph));
+}
+
+CUgraphNode
+cuda_graph_node_locked(CUgraph graph, CUgraphNode node)
+{
+	for (CUgraphNode n = graph->nodes; n != NULL; n = n->next)
+		if (n == node)
+			return (n);
+	return (NULL);
+}
+
+CUresult
+cuGraphCreate(CUgraph *graph, unsigned int flags)
+{
+	CUgraph created;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (graph == NULL || flags != 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	created = cuda_graph_allocate(1, sizeof(*created));
+	if (created == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	pthread_mutex_lock(&cuda_graph_lock);
+	created->next = graphs;
+	graphs = created;
+	*graph = created;
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuGraphDestroy(CUgraph graph)
+{
+	CUgraph *link;
+	CUgraphNode node;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_graph_lock);
+	link = graph_link(graph);
+	graph = *link;
+	if (graph != NULL)
+		*link = graph->next;
+	pthread_mutex_unlock(&cuda_graph_lock);
+	if (graph == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	while ((node = graph->nodes) != NULL) {
+		graph->nodes = node->next;
+		free(node->dependencies);
+		free(node);
+	}
+	free(graph);
+	return (CUDA_SUCCESS);
+}
+
+/* Every dependency must belong to this graph and occur exactly once.
+ * A newly created node has no successors, so it cannot close a cycle. */
+static int
+valid_dependencies(CUgraph graph, const CUgraphNode *deps, size_t count)
+{
+	if (count > graph->count || (count != 0 && deps == NULL))
+		return (0);
+	for (size_t i = 0; i < count; i++) {
+		if (cuda_graph_node_locked(graph, deps[i]) == NULL)
+			return (0);
+		for (size_t j = 0; j < i; j++)
+			if (deps[j] == deps[i])
+				return (0);
+	}
+	return (1);
+}
+
+static CUresult
+add_empty(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count)
+{
+	CUgraphNode node;
+
+	if (graph == NULL || !valid_dependencies(graph, deps, count))
+		return (CUDA_ERROR_INVALID_VALUE);
+	node = cuda_graph_allocate(1, sizeof(*node));
+	if (node == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	if (count != 0) {
+		node->dependencies = cuda_graph_allocate(count, sizeof(*deps));
+		if (node->dependencies == NULL) {
+			free(node);
+			return (CUDA_ERROR_OUT_OF_MEMORY);
+		}
+		memcpy(node->dependencies, deps, count * sizeof(*deps));
+	}
+	node->count = count;
+	node->type = CU_GRAPH_NODE_TYPE_EMPTY;
+	node->next = graph->nodes;
+	graph->nodes = node;
+	graph->count++;
+	*out = node;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuGraphAddEmptyNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *dependencies, size_t count)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (node == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	result = add_empty(node, cuda_graph_find_locked(graph), dependencies,
+	    count);
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (result);
+}
+
+static void
+list_nodes(CUgraph graph, CUgraphNode *nodes, size_t *count)
+{
+	size_t copied = 0;
+
+	if (nodes == NULL) {
+		*count = graph->count;
+		return;
+	}
+	for (CUgraphNode n = graph->nodes; n != NULL && copied < *count;
+	    n = n->next)
+		nodes[copied++] = n;
+	for (size_t i = copied; i < *count; i++)
+		nodes[i] = NULL;
+	*count = copied;
+}
+
+CUresult
+cuGraphGetNodes(CUgraph graph, CUgraphNode *nodes, size_t *count)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	graph = cuda_graph_find_locked(graph);
+	if (graph == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else
+		list_nodes(graph, nodes, count);
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (result);
+}
+
+CUresult
+cuGraphNodeGetType(CUgraphNode node, CUgraphNodeType *type)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (type == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	result = CUDA_ERROR_INVALID_VALUE;
+	for (CUgraph graph = graphs; graph != NULL; graph = graph->next) {
+		if (cuda_graph_node_locked(graph, node) != NULL) {
+			*type = node->type;
+			result = CUDA_SUCCESS;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (result);
+}

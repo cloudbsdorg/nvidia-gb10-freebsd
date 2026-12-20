@@ -330,6 +330,7 @@ CUresult cuGetProcAddress_v2(const char *symbol, void **pfn, int cudaVersion,
 #include "cuda_native/cuda_vmm.h"
 #include "cuda_native/cuda_ptr.h"
 #include "cuda_native/cuda_kernel.h"
+#include "cuda_native/cuda_graph.h"
 
 /* Why the first initialization attempt of the process failed.  The reason is
  * one of the cuda-native extensions: it tells a caller what the library could

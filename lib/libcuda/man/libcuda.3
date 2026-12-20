@@ -135,6 +135,11 @@ libcuda
 .Ft CUresult
 .Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
 .Ft CUresult
+.Fn cuGraphCreate "CUgraph *graph" "unsigned int flags"
+.Fn cuGraphDestroy "CUgraph graph"
+.Fn cuGraphAddEmptyNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *dependencies" "size_t count"
+.Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
+.Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
 .Ft CUresult
 .Fn cuStreamCreateWithPriority "CUstream *phStream" "unsigned int flags" "int priority"
@@ -1022,6 +1027,19 @@ The nvrm provider hands the launch to the compute interface of libnvrm; where
 libnvrm has none, a module load returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 with that reason.
+.Ss Graphs
+.Fn cuGraphCreate
+creates an empty graph with zero flags and needs no current context.
+.Fn cuGraphAddEmptyNode
+copies a list of distinct dependencies from the same graph.
+.Fn cuGraphGetNodes
+returns the node count for a null array.
+Otherwise it writes up to the supplied capacity, clears unused slots
+and returns the number copied.
+.Fn cuGraphNodeGetType
+reports the kind of a live node.
+.Fn cuGraphDestroy
+releases the graph, its nodes and their dependencies.
 .Ss Streams and events
 A stream is a queue of work of one context that runs in the order it was
 queued.
