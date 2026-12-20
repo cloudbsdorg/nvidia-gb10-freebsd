@@ -78,6 +78,13 @@ typedef struct CUDA_ARRAY3D_DESCRIPTOR_st {
 	unsigned int NumChannels, Flags;
 } CUDA_ARRAY3D_DESCRIPTOR;
 
+CUresult cuMemcpyHtoA(CUarray dst, size_t offset, const void *src, size_t bytes);
+CUresult cuMemcpyAtoH(void *dst, CUarray src, size_t offset, size_t bytes);
+CUresult cuMemcpyDtoA(CUarray dst, size_t offset, CUdeviceptr src, size_t bytes);
+CUresult cuMemcpyAtoD(CUdeviceptr dst, CUarray src, size_t offset, size_t bytes);
+CUresult cuMemcpyAtoA(CUarray dst, size_t dstOffset, CUarray src,
+    size_t srcOffset, size_t bytes);
+
 CUresult cuArrayCreate(CUarray *out, const CUDA_ARRAY_DESCRIPTOR *desc);
 CUresult cuArray3DCreate(CUarray *out, const CUDA_ARRAY3D_DESCRIPTOR *desc);
 CUresult cuArrayGetDescriptor(CUDA_ARRAY_DESCRIPTOR *desc, CUarray handle);

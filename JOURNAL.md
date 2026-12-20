@@ -2617,3 +2617,10 @@ Rows 0140–0143 allocate plain one-, two- and three-dimensional arrays
 with checked channel and dimension products. Array handles own provider
 storage and context teardown releases surviving arrays. The 41 host
 checks passed. GB10 and GB206 nvrm lifecycle verification remains pending.
+
+### #2433 CUDA array transfers
+
+Rows 0116–0120 copy complete elements between one-dimensional arrays,
+host buffers and device allocations. Check offsets and lengths before
+copying. The 40 transfer and 41 array storage checks passed. GB10 and
+GB206 nvrm array readback remains pending.

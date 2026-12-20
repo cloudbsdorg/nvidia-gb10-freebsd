@@ -11,7 +11,8 @@ SRCS=		cuda_core.c cuda_device.c cuda_registry.c cuda_registry_provider.c \
 		cuda_fake_launch.c cuda_fake_profiles.c cuda_nvrm.c \
 		cuda_nvrm_calls.c cuda_nvrm_device.c cuda_nvrm_memory.c \
 		cuda_nvrm_launch.c cuda_mem.c cuda_ctx.c \
-		cuda_array.c cuda_mem_copy.c cuda_mem_pitched.c cuda_errors.c cuda_backend.c \
+		cuda_array.c cuda_array_copy.c \
+		cuda_mem_copy.c cuda_mem_pitched.c cuda_errors.c cuda_backend.c \
 		cuda_version.c cuda_uuid.c cuda_ptx.c cuda_ptx_lex.c \
 		cuda_ptx_decl.c cuda_ptx_entry.c cuda_ptx_module.c \
 		cuda_compiler.c cuda_compiler_process.c \

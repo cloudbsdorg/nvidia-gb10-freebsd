@@ -217,6 +217,11 @@ libcuda
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
 .Fn cuPointerSetAttribute "const void *value" "CUpointer_attribute attribute" "CUdeviceptr ptr"
+.Fn cuMemcpyHtoA "CUarray dst" "size_t offset" "const void *src" "size_t bytes"
+.Fn cuMemcpyAtoH "void *dst" "CUarray src" "size_t offset" "size_t bytes"
+.Fn cuMemcpyDtoA "CUarray dst" "size_t offset" "CUdeviceptr src" "size_t bytes"
+.Fn cuMemcpyAtoD "CUdeviceptr dst" "CUarray src" "size_t offset" "size_t bytes"
+.Fn cuMemcpyAtoA "CUarray dst" "size_t dstOffset" "CUarray src" "size_t srcOffset" "size_t bytes"
 .Fn cuArrayCreate "CUarray *out" "const CUDA_ARRAY_DESCRIPTOR *desc"
 .Fn cuArray3DCreate "CUarray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc"
 .Fn cuArrayGetDescriptor "CUDA_ARRAY_DESCRIPTOR *desc" "CUarray handle"
@@ -1365,6 +1370,16 @@ reports the flat descriptor for one or two dimensions.
 .Fn cuArrayDestroy
 or context teardown frees the backing object.
 Texture and surface binding remain unsupported.
+.Pp
+.Fn cuMemcpyHtoA ,
+.Fn cuMemcpyAtoH ,
+.Fn cuMemcpyDtoA ,
+.Fn cuMemcpyAtoD
+and
+.Fn cuMemcpyAtoA
+transfer whole elements of one-dimensional arrays on the default stream.
+Offsets and lengths are in bytes.
+Copies between arrays require equal element sizes.
 .Ss Pointers, registered memory and calls on a stream
 .Fn cuPointerSetAttribute
 accepts zero or one for
