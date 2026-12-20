@@ -2268,3 +2268,18 @@ Use scalar global loads for uniform read-only inputs. Implement unsigned
 global increment and decrement with a CAS loop and a unique retry label.
 The oracle forces a lost update before success and checks old and new
 values at wraparound. Device contention tests remain pending.
+
+## 2026-12-20 #2433 PTX assignments 126–150
+
+The remaining general entries have no workload trace. Prioritize launch
+configuration, generated integer indexing and scheduling over specialized
+texture and video operations.
+
+1. Cluster requirements and launch geometry (ptx-0244, ptx-0220,
+   ptx-0214, ptx-0215, ptx-0216, ptx-0217, ptx-0218, ptx-0219).
+2. Integer indexing and distance calculations (ptx-0005, ptx-0006, ptx-0007).
+3. Multiword arithmetic (ptx-0025, ptx-0026, ptx-0027, ptx-0028,
+   ptx-0029, ptx-0030).
+4. Scheduling and timing (ptx-0195, ptx-0197, ptx-0198, ptx-0213,
+   ptx-0204, ptx-0205, ptx-0208).
+5. Device stack allocation (ptx-0222).
