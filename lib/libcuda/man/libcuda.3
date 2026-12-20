@@ -90,6 +90,7 @@ libcuda
 .Ft CUresult
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
 .Ft CUresult
+.Fn cuModuleLoad "CUmodule *module" "const char *fname"
 .Fn cuModuleLoadData "CUmodule *module" "const void *image"
 .Ft CUresult
 .Fn cuModuleLoadDataEx "CUmodule *module" "const void *image" "unsigned int numOptions" "CUjit_option *options" "void **optionValues"
@@ -824,6 +825,14 @@ gives a valid one again.
 .Ss Modules and kernel launches
 A module is PTX text or a cuda-native cubin
 .Pq see Xr nvptxas 5 .
+.Fn cuModuleLoad
+reads PTX or a native cubin from a regular file.
+It checks the declared cubin length against the file size.
+A missing file returns
+.Dv CUDA_ERROR_FILE_NOT_FOUND .
+An empty file or a truncated native cubin returns
+.Dv CUDA_ERROR_INVALID_IMAGE .
+.Pp
 .Fn cuModuleLoadData
 and
 .Fn cuModuleLoadDataEx

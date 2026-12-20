@@ -26,32 +26,66 @@ extern "C" {
 typedef uint32_t cuuint32_t;
 typedef uint64_t cuuint64_t;
 
+/* One ABI table supplies both CUresult and the driver error strings. */ \
+#define CUDA_NATIVE_DRIVER_RESULTS(ENTRY) \
+	ENTRY(CUDA_SUCCESS, 0, \
+	    "The operation completed successfully.") \
+	ENTRY(CUDA_ERROR_INVALID_VALUE, 1, \
+	    "An argument or option has an invalid value.") \
+	ENTRY(CUDA_ERROR_OUT_OF_MEMORY, 2, \
+	    "The operation could not allocate enough memory.") \
+	ENTRY(CUDA_ERROR_NOT_INITIALIZED, 3, \
+	    "The driver has not been initialized with cuInit.") \
+	ENTRY(CUDA_ERROR_DEINITIALIZED, 4, \
+	    "The driver is shutting down.") \
+	ENTRY(CUDA_ERROR_NO_DEVICE, 100, \
+	    "No usable compute device is available.") \
+	ENTRY(CUDA_ERROR_INVALID_DEVICE, 101, \
+	    "The device ordinal or handle is not valid.") \
+	ENTRY(CUDA_ERROR_INVALID_IMAGE, 200, \
+	    "The module image is not valid.") \
+	ENTRY(CUDA_ERROR_INVALID_CONTEXT, 201, \
+	    "The context is absent, inactive, or not valid.") \
+	ENTRY(CUDA_ERROR_ALREADY_MAPPED, 208, \
+	    "Part of the range is mapped already.") \
+	ENTRY(CUDA_ERROR_NOT_MAPPED, 211, \
+	    "No memory is mapped in the range.") \
+	ENTRY(CUDA_ERROR_INVALID_PTX, 218, \
+	    "The PTX text is not valid.") \
+	ENTRY(CUDA_ERROR_JIT_COMPILER_NOT_FOUND, 221, \
+	    "The PTX compiler is not installed: install it or set CUDA_NATIVE_PTX_COMPILER.") \
+	ENTRY(CUDA_ERROR_FILE_NOT_FOUND, 301, \
+	    "The requested file does not exist.") \
+	ENTRY(CUDA_ERROR_OPERATING_SYSTEM, 304, \
+	    "An operating system call failed.") \
+	ENTRY(CUDA_ERROR_INVALID_HANDLE, 400, \
+	    "The handle is not valid.") \
+	ENTRY(CUDA_ERROR_NOT_FOUND, 500, \
+	    "The requested symbol or object was not found.") \
+	ENTRY(CUDA_ERROR_NOT_READY, 600, \
+	    "The asynchronous work is not complete yet.") \
+	ENTRY(CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES, 701, \
+	    "The launch asks for more resources than the device has.") \
+	ENTRY(CUDA_ERROR_LAUNCH_TIMEOUT, 702, \
+	    "The launch did not finish in time.") \
+	ENTRY(CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE, 708, \
+	    "The primary context is already active.") \
+	ENTRY(CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED, 712, \
+	    "Part of the host memory is registered already.") \
+	ENTRY(CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED, 713, \
+	    "The host memory is not registered.") \
+	ENTRY(CUDA_ERROR_LAUNCH_FAILED, 719, \
+	    "The launch failed.") \
+	ENTRY(CUDA_ERROR_NOT_SUPPORTED, 801, \
+	    "The requested operation is not supported by this provider.") \
+	ENTRY(CUDA_ERROR_UNKNOWN, 999, \
+	    "The driver reported an unknown error.")
+
+#define CUDA_NATIVE_RESULT_CODE(name, code, text) name = code,
 typedef enum CUresult_enum {
-	CUDA_SUCCESS = 0,
-	CUDA_ERROR_INVALID_VALUE = 1,
-	CUDA_ERROR_OUT_OF_MEMORY = 2,
-	CUDA_ERROR_NOT_INITIALIZED = 3,
-	CUDA_ERROR_DEINITIALIZED = 4,
-	CUDA_ERROR_NO_DEVICE = 100,
-	CUDA_ERROR_INVALID_DEVICE = 101,
-	CUDA_ERROR_INVALID_IMAGE = 200,
-	CUDA_ERROR_INVALID_CONTEXT = 201,
-	CUDA_ERROR_ALREADY_MAPPED = 208,
-	CUDA_ERROR_NOT_MAPPED = 211,
-	CUDA_ERROR_INVALID_PTX = 218,
-	CUDA_ERROR_JIT_COMPILER_NOT_FOUND = 221,
-	CUDA_ERROR_INVALID_HANDLE = 400,
-	CUDA_ERROR_NOT_FOUND = 500,
-	CUDA_ERROR_NOT_READY = 600,
-	CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES = 701,
-	CUDA_ERROR_LAUNCH_TIMEOUT = 702,
-	CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE = 708,
-	CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED = 712,
-	CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED = 713,
-	CUDA_ERROR_LAUNCH_FAILED = 719,
-	CUDA_ERROR_NOT_SUPPORTED = 801,
-	CUDA_ERROR_UNKNOWN = 999
+	CUDA_NATIVE_DRIVER_RESULTS(CUDA_NATIVE_RESULT_CODE)
 } CUresult;
+#undef CUDA_NATIVE_RESULT_CODE
 
 typedef int CUdevice;
 typedef struct CUctx_st *CUcontext;
@@ -266,6 +300,7 @@ CUresult cuModuleGetLoadingMode(CUmoduleLoadingMode *mode);
 CUresult cuFuncGetName(const char **name, CUfunction func);
 CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex,
     size_t *paramOffset, size_t *paramSize);
+CUresult cuModuleLoad(CUmodule *module, const char *fname);
 CUresult cuModuleLoadData(CUmodule *module, const void *image);
 CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
     unsigned int numOptions, CUjit_option *options, void **optionValues);

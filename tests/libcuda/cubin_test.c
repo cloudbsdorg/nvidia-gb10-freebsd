@@ -367,10 +367,85 @@ check_fake(void)
 	    CUDA_ERROR_NOT_SUPPORTED);
 }
 
+static void *
+no_storage(size_t size)
+{
+	(void)size;
+	return (NULL);
+}
+
+static void
+check_file(void)
+{
+	char path[sizeof(dir) + sizeof("/kernel")];
+	CUmodule module = NULL;
+	CUfunction function = NULL;
+	uint8_t *cubin;
+	size_t size;
+	FILE *file;
+	const char *error;
+
+	snprintf(path, sizeof(path), "%s/kernel", dir);
+	CHECK_EQ(cuModuleLoad(NULL, path), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuModuleLoad(&module, NULL), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuModuleLoad(&module, ""), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_FILE_NOT_FOUND);
+	CHECK_EQ(cuGetErrorName(CUDA_ERROR_FILE_NOT_FOUND, &error), CUDA_SUCCESS);
+	CHECK_STR(error, "CUDA_ERROR_FILE_NOT_FOUND");
+	CHECK_EQ(cuModuleLoad(&module, dir), CUDA_ERROR_INVALID_IMAGE);
+	CHECK_EQ(cuda_module_load_fd(&module, -1, malloc),
+	    CUDA_ERROR_OPERATING_SYSTEM);
+	CHECK_EQ(symlink(path, path), 0);
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_OPERATING_SYSTEM);
+	CHECK_EQ(unlink(path), 0);
+	CHECK_EQ(cuGetErrorName(CUDA_ERROR_OPERATING_SYSTEM, &error), CUDA_SUCCESS);
+	CHECK_STR(error, "CUDA_ERROR_OPERATING_SYSTEM");
+	write_file(path, "", S_IRUSR | S_IWUSR);
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_INVALID_IMAGE);
+	write_file(path, KERNEL_PTX, S_IRUSR | S_IWUSR);
+	file = fopen(path, "rb");
+	CHECK(file != NULL);
+	if (file != NULL) {
+		CHECK_EQ(cuda_module_load_fd(&module, fileno(file), no_storage),
+		    CUDA_ERROR_OUT_OF_MEMORY);
+		CHECK_EQ(lseek(fileno(file), 0, SEEK_END), sizeof(KERNEL_PTX) - 1);
+		CHECK_EQ(cuda_module_load_fd(&module, fileno(file), malloc),
+		    CUDA_ERROR_OPERATING_SYSTEM);
+		CHECK_EQ(fclose(file), 0);
+	}
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleGetFunction(&function, module, "from_cubin"), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleUnload(module), CUDA_SUCCESS);
+	cubin = make_cubin("sm_120", CUBIN_ANSWER, &size);
+	file = fopen(path, "wb");
+	CHECK(file != NULL);
+	if (file != NULL) {
+		CHECK_EQ(fwrite(cubin, 1, size, file), size);
+		CHECK_EQ(fclose(file), 0);
+		CHECK_EQ(cuModuleLoad(&module, path), CUDA_SUCCESS);
+		CHECK_EQ(cuModuleGetFunction(&function, module, "from_cubin"),
+		    CUDA_SUCCESS);
+		CHECK_EQ(cuModuleUnload(module), CUDA_SUCCESS);
+		CHECK_EQ(truncate(path, size - 1), 0);
+		CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_INVALID_IMAGE);
+		CHECK_EQ(truncate(path, sizeof(CNCUBIN_MAGIC_LINE) - 1), 0);
+		CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_INVALID_IMAGE);
+	}
+	free(cubin);
+	write_file(path, "a", S_IRUSR | S_IWUSR);
+	CHECK_EQ(truncate(path, sizeof(KERNEL_PTX)), 0);
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_INVALID_IMAGE);
+	CHECK_EQ(truncate(path, CNCUBIN_PTX_MAX + CNCUBIN_CODE_MAX +
+	    CNCUBIN_HEADER_MAX + 1), 0);
+	CHECK_EQ(cuModuleLoad(&module, path), CUDA_ERROR_INVALID_IMAGE);
+	CHECK_EQ(unlink(path), 0);
+}
+
 int
 main(void)
 {
 	char path[320];
+	CUmodule module = NULL;
 
 	snprintf(dir, sizeof(dir), "%s/cubin-test.XXXXXX",
 	    getenv("TMPDIR") != NULL ? getenv("TMPDIR") : "/tmp");
@@ -378,12 +453,15 @@ main(void)
 		printf("FAIL: no scratch directory\n");
 		return (1);
 	}
+	CHECK_EQ(cuModuleLoad(&module, dir), CUDA_ERROR_NOT_INITIALIZED);
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
+	CHECK_EQ(cuModuleLoad(&module, dir), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuCtxCreate(&ctx, 0, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
 	check_source();
 	check_refusals();
 	check_fake();
+	check_file();
 	check_build();
 	CHECK_EQ(cuCtxDestroy(ctx), CUDA_SUCCESS);
 	/* The directory holds the helper and its marker, nothing else: no

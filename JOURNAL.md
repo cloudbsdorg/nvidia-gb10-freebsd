@@ -2201,3 +2201,11 @@ Rows 0200 and 0207 failed on missing declarations. The 65 identity
 checks cover default stream recreation, explicit streams, exhausted IDs
 and invalid handles. Valid streams cannot enter capture yet. All 73
 metadata and 46 context identity checks passed.
+
+## CUDA module files (#2433)
+
+Row 0058 failed on the missing loader. File loading validates the size
+of the native cubin before passing the image to the pointer-only loader.
+All 125 cubin checks passed, including truncated headers, short reads,
+missing files and allocation failure. The existing module and function
+tests passed 19 and 34 checks. Device launch is pending.

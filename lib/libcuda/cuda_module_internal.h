@@ -21,6 +21,11 @@
 struct CUmod_st;
 struct CUfunc_st;
 
+/* Read one file from offset zero. The caller owns the descriptor.
+ * The allocator must return storage compatible with free(). */
+CUresult cuda_module_load_fd(CUmodule *module, int fd,
+    void *(*allocate)(size_t));
+
 /* The magic of a module handle and of a function handle.  A handle whose
  * magic does not match is not a handle of this library. */
 #define CUDA_MODULE_MAGIC 0x4d4f4431U
