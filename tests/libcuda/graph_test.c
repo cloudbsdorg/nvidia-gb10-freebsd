@@ -86,6 +86,66 @@ check_failures(CUgraph graph, CUgraphNode first)
 	}
 }
 
+static void
+check_edges(CUgraph graph, CUgraphNode first, CUgraphNode second)
+{
+	CUgraphNode from[CAPACITY] = { first, first, first };
+	CUgraphNode to[CAPACITY] = { second, second, second };
+	CUgraphNode third = NULL;
+	size_t count = 0;
+
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, NULL), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphGetEdges(graph, from, NULL, &count), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, to, &count), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, 1);
+	CHECK_EQ(cuGraphAddDependencies(graph, from, to, 1),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphRemoveDependencies(graph, from, to, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuGraphRemoveDependencies(graph, from, to, 1),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphAddDependencies(graph, NULL, to, 1),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphRemoveDependencies(graph, from, NULL, 1),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphAddDependencies(graph, NULL, NULL, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuGraphAddDependencies(graph, from, from, 1),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphAddDependencies(graph, from, to, NODE_COUNT),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, 0);
+	CHECK_EQ(cuGraphAddEmptyNode(&third, graph, NULL, 0), CUDA_SUCCESS);
+	from[1] = second;
+	to[0] = to[1] = third;
+	cuda_test_graph_oom(0);
+	CHECK_EQ(cuGraphAddDependencies(graph, from, to, NODE_COUNT),
+	    CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, 0);
+	CHECK_EQ(cuGraphAddDependencies(graph, from, to, NODE_COUNT), CUDA_SUCCESS);
+	count = 1;
+	CHECK_EQ(cuGraphGetEdges(graph, from, to, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, 1);
+	CHECK(to[0] == third);
+	count = CAPACITY;
+	CHECK_EQ(cuGraphGetEdges(graph, from, to, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, NODE_COUNT);
+	CHECK(to[0] == third && to[1] == third);
+	CHECK(from[0] != from[1]);
+	CHECK(from[NODE_COUNT] == NULL && to[NODE_COUNT] == NULL);
+	to[1] = NULL;
+	CHECK_EQ(cuGraphRemoveDependencies(graph, from, to, NODE_COUNT),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, NODE_COUNT);
+	to[1] = third;
+	CHECK_EQ(cuGraphRemoveDependencies(graph, from, to, NODE_COUNT),
+	    CUDA_SUCCESS);
+	CHECK_EQ(cuGraphGetEdges(graph, NULL, NULL, &count), CUDA_SUCCESS);
+	CHECK_EQ(count, 0);
+}
+
 int
 main(void)
 {
@@ -112,6 +172,7 @@ main(void)
 	CHECK_EQ(cuGraphAddEmptyNode(&second, graph, &first, 1), CUDA_SUCCESS);
 	check_nodes(graph, first, second);
 	check_failures(graph, first);
+	check_edges(graph, first, second);
 	CHECK_EQ(cuGraphDestroy(graph), CUDA_SUCCESS);
 	CHECK_EQ(cuGraphDestroy(graph), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuGraphGetNodes(graph, NULL, &count), CUDA_ERROR_INVALID_VALUE);

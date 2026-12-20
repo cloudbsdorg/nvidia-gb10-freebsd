@@ -2427,3 +2427,10 @@ without a current context. This resolves the original graph destruction
 dependency. Adding a node copies distinct predecessors only after checking
 their ownership. Failed allocations leave graph membership unchanged.
 All 58 graph checks passed, including teardown and stale handles.
+
+### #2433 CUDA graph dependencies
+
+Rows 0256, 0257 and 0270 add, remove and list graph dependencies.
+Check the entire batch and reserve destination storage before publishing
+edges. Host tests cover duplicate edges, invalid endpoints, failed
+allocations, partial listings and unused slots.

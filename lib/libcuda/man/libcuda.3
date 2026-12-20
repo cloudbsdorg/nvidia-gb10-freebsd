@@ -138,6 +138,9 @@ libcuda
 .Fn cuGraphCreate "CUgraph *graph" "unsigned int flags"
 .Fn cuGraphDestroy "CUgraph graph"
 .Fn cuGraphAddEmptyNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *dependencies" "size_t count"
+.Fn cuGraphAddDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
+.Fn cuGraphRemoveDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
+.Fn cuGraphGetEdges "CUgraph graph" "CUgraphNode *from" "CUgraphNode *to" "size_t *count"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1032,6 +1035,14 @@ with that reason.
 creates an empty graph with zero flags and needs no current context.
 .Fn cuGraphAddEmptyNode
 copies a list of distinct dependencies from the same graph.
+.Fn cuGraphAddDependencies
+and
+.Fn cuGraphRemoveDependencies
+validate the entire batch before changing any dependency.
+Both endpoints must belong to the graph.
+.Fn cuGraphGetEdges
+counts edges when both arrays are null.
+Otherwise it returns paired endpoints and clears unused slots.
 .Fn cuGraphGetNodes
 returns the node count for a null array.
 Otherwise it writes up to the supplied capacity, clears unused slots
