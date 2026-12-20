@@ -93,6 +93,10 @@ libcublas.so.13 {
 		cublasDgetrsBatched;
 		cublasCgetrsBatched;
 		cublasZgetrsBatched;
+		cublasSgeqrfBatched;
+		cublasDgeqrfBatched;
+		cublasCgeqrfBatched;
+		cublasZgeqrfBatched;
 	local:
 		*;
 };

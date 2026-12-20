@@ -2194,3 +2194,8 @@ scratch in tmp/.
 
 - Add double and complex float GEMV for pointer arrays and signed strides. Reuse typed element validation and scalar transport for the host and device backends.
 - Guarded missing-declaration reds, host arithmetic and validation, native fake launch and closed-stream checks, and existing FP32 batch regressions.
+
+## 2026-12-20 #2433 Add native batched QR factorization
+
+- Add FP32, FP64, complex FP32 and complex FP64 QR for pointer-array batches. Preserve the documented packed Householder reflectors, compute norms with scaled sums, and rescale wide updates that could overflow before cancellation.
+- Guarded missing-declaration reds, host reconstruction and argument diagnostics, and fake launches with one accepted submission and one intentional stream refusal per precision.

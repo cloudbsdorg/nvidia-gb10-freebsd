@@ -21,11 +21,13 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$HERE/cuda_native_hdr_lib.sh"
 hdr_setup cublas
 
-hdr_provenance "$INC/cublas_v2.h" "$INC/cublasLt.h" "$INC/library_types.h" \
+hdr_provenance "$INC/cublas_v2.h" "$INC/cublasLt.h" \
+    "$INC/cublas_solver_api.h" "$INC/library_types.h" \
     "$HERE/cuda_native_cublas_headers_test.sh"
-hdr_budget "$INC/cublas_v2.h" "$INC/cublasLt.h" "$INC/library_types.h"
+hdr_budget "$INC/cublas_v2.h" "$INC/cublasLt.h" \
+    "$INC/cublas_solver_api.h" "$INC/library_types.h"
 
-for h in library_types.h cublas_v2.h cublasLt.h; do
+for h in library_types.h cublas_v2.h cublasLt.h cublas_solver_api.h; do
 	printf '#include <%s>\n' "$h" >"$W/alone.c"
 	"$CC" -x c -Werror -fsyntax-only -I"$SDK/include" "$W/alone.c" \
 	    >"$W/alone.log" 2>&1

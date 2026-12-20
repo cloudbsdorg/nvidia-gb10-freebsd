@@ -21,6 +21,9 @@ CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
 SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
+SRCS+=		cublas_qr.c
+# The scaled QR norm only takes square roots of nonnegative values.
+CFLAGS.cublas_qr.c+=	-fno-math-errno
 INCSDIR=	${INCLUDEDIR}
 SDK_HEADERS=	${.CURDIR}/../cuda-native/sdk/include
 INCS=		${SDK_HEADERS}/cublas_v2.h ${SDK_HEADERS}/cublasLt.h \
@@ -33,6 +36,7 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 		-I${SDKINC} -std=gnu11 -Wall -Wextra -Werror
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
+INCS+=		${SDK_HEADERS}/cublas_solver_api.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
 
@@ -88,7 +92,8 @@ TRSM_DEVICE=	${.CURDIR}/device/cublas_trsm_device.cu
 TRSM_DEPS=	${TRSM_DEVICE} ${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
 		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h \
 		${SDK_HEADERS}/cuComplex.h \
-		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h
+		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
+		${SDK_HEADERS}/cublas_solver_api.h
 cublas_trsm_device.o: ${TRSM_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${TRSM_DEVICE} -o ${.TARGET}
@@ -98,7 +103,8 @@ cublas_trsm_device.pico: ${TRSM_DEPS}
 OBJS+=		cublas_lu_solve_device.o
 LU_SOLVE_DEPS=	${.CURDIR}/device/cublas_lu_solve.cu ${.CURDIR}/lu_solve_math.h \
 		${.CURDIR}/trsm_math.h ${.CURDIR}/cublas_trsm.h \
-		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h
+		${.CURDIR}/complex_f64_math.h ${.CURDIR}/gemm_math.h \
+		${SDK_HEADERS}/cublas_solver_api.h
 cublas_lu_solve_device.o: ${LU_SOLVE_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${.CURDIR}/device/cublas_lu_solve.cu -o ${.TARGET}
@@ -127,13 +133,31 @@ OBJS+=		cublas_lu_factor_device.o
 LU_FACTOR_CUDA=	${.CURDIR}/device/cublas_lu_factor.cu
 LU_FACTOR_DEPS=	${LU_FACTOR_CUDA} ${.CURDIR}/lu_factor_math.h \
 		${.CURDIR}/lu_scalar_math.h ${.CURDIR}/complex_f64_math.h \
-		${SDK_HEADERS}/cuComplex.h
+		${SDK_HEADERS}/cuComplex.h ${SDK_HEADERS}/cublas_solver_api.h
 cublas_lu_factor_device.o: ${LU_FACTOR_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
 cublas_lu_factor_device.pico: ${LU_FACTOR_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${LU_FACTOR_CUDA} -o ${.TARGET}
+.endif
+
+# Batched QR factors one matrix per native device lane.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_qr_device.o
+QR_DEVICE=	${.CURDIR}/device/cublas_qr.cu
+# The native PTX module loader does not support initialized lookup tables.
+QR_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+QR_DEPS=	${QR_DEVICE} ${.CURDIR}/cublas_qr.h ${.CURDIR}/qr_factor_math.h \
+		${.CURDIR}/vector_reduce_math.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h \
+		${SDKINC}/cublas_solver_api.h
+cublas_qr_device.o: ${QR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${QR_CUDAFLAGS} \
+	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
+cublas_qr_device.pico: ${QR_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${QR_CUDAFLAGS} -fPIC \
+	    -iquote${SDKINC} -c ${QR_DEVICE} -o ${.TARGET}
 .endif
 
 # The wrappers of the wide entry points and their argument structs are

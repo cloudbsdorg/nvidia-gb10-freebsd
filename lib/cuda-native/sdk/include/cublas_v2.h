@@ -310,68 +310,10 @@ cublasStatus_t cublasScalEx(cublasHandle_t handle, int n, const void *alpha,
     cudaDataType_t alphaType, void *x, cudaDataType_t xType, int incx,
     cudaDataType_t executionType);
 
-cublasStatus_t cublasStrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const float *alpha, const float *A, int lda, float *B, int ldb);
-cublasStatus_t cublasDtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const double *alpha, const double *A, int lda,
-    double *B, int ldb);
-
-cublasStatus_t cublasCtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const cuComplex *alpha, const cuComplex *A, int lda,
-    cuComplex *B, int ldb);
-
-cublasStatus_t cublasZtrsm_v2(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const cuDoubleComplex *alpha, const cuDoubleComplex *A,
-    int lda, cuDoubleComplex *B, int ldb);
-
-cublasStatus_t cublasDtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const double *alpha, const double *const A[], int lda,
-    double *const B[], int ldb, int batchCount);
-cublasStatus_t cublasCtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const cuComplex *alpha, const cuComplex *const A[], int lda,
-    cuComplex *const B[], int ldb, int batchCount);
-cublasStatus_t cublasZtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
-    cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
-    int m, int n, const cuDoubleComplex *alpha,
-    const cuDoubleComplex *const Aarray[], int lda,
-    cuDoubleComplex *const Barray[], int ldb, int batchCount);
-
-cublasStatus_t cublasSgetrfBatched(cublasHandle_t handle, int n,
-    float *const Aarray[], int lda, int *PivotArray, int *infoArray,
-    int batchSize);
-cublasStatus_t cublasDgetrfBatched(cublasHandle_t handle, int n,
-    double *const Aarray[], int lda, int *PivotArray, int *infoArray,
-    int batchSize);
-cublasStatus_t cublasCgetrfBatched(cublasHandle_t handle, int n,
-    cuComplex *const Aarray[], int lda, int *PivotArray, int *infoArray,
-    int batchSize);
-
-cublasStatus_t cublasZgetrfBatched(cublasHandle_t handle, int n,
-    cuDoubleComplex *const Aarray[], int lda, int *PivotArray, int *infoArray,
-    int batchSize);
-
-cublasStatus_t cublasSgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
-    int n, int nrhs, const float *const Aarray[], int lda, const int *devIpiv,
-    float *const Barray[], int ldb, int *info, int batchSize);
-cublasStatus_t cublasDgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
-    int n, int nrhs, const double *const Aarray[], int lda, const int *devIpiv,
-    double *const Barray[], int ldb, int *info, int batchSize);
-cublasStatus_t cublasCgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
-    int n, int nrhs, const cuComplex *const Aarray[], int lda, const int *devIpiv,
-    cuComplex *const Barray[], int ldb, int *info, int batchSize);
-cublasStatus_t cublasZgetrsBatched(cublasHandle_t handle, cublasOperation_t trans,
-    int n, int nrhs, const cuDoubleComplex *const Aarray[], int lda,
-    const int *devIpiv, cuDoubleComplex *const Barray[], int ldb, int *info,
-    int batchSize);
-
 #ifdef __cplusplus
 }
 #endif
+
+#include "cublas_solver_api.h"
 
 #endif /* CUBLAS_V2_H_ */
