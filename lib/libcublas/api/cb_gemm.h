@@ -23,6 +23,7 @@ struct cb_gemm {
 	cublasHandle_t h;
 	int form;
 	int ex;			/* the extended forms: types and algorithm count */
+	int typed_cgemmex;	/* fixed complex FP32 computation */
 	cublasOperation_t ta, tb;
 	int m, n, k, lda, ldb, ldc;
 	int at, bt, ct, compute, algo, batch;

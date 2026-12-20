@@ -2271,3 +2271,8 @@ scratch in tmp/.
 - Add S/D/C/Z MATINV using the existing pivoted LU factorization and inverse solve. Bound each worker's temporary factor storage by the documented order limit and preserve the active input and padding.
 - Guarded declaration reds, inverse residuals, order and leading-dimension limits, singular diagnostics, fake stream submission, and GETRF and GETRI regressions.
 - Reuse inverse pointer-table fixtures across both APIs. Allocate only the active host factor tile so order 32 works on a 16 KiB worker stack.
+
+## 2026-12-20 #2433 Add native typed complex GemmEx
+
+- Add the public CgemmEx entry with complex FP32 scales and output. Accept complex FP32 and paired signed INT8 inputs. Decode the signed components before conjugation and validate each storage width independently.
+- Guarded declaration red, complex FP32 and INT8 arithmetic, numeric and argument failures, scalar pointer modes, and C/Z scalar and batched GEMM regressions.

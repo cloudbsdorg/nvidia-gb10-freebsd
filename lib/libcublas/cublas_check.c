@@ -114,11 +114,24 @@ algo_valid(int algo)
 	    algo <= CUBLAS_GEMM_ALGO15_TENSOR_OP));
 }
 
+static cublasStatus_t
+check_cgemmex_types(const struct cb_gemm *g, struct cb_job *job)
+{
+	if (g->at != g->bt || g->ct != CUDA_C_32F ||
+	    (g->at != CUDA_C_8I && g->at != CUDA_C_32F))
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	job->adt = job->bdt = g->at == CUDA_C_8I ? CB_C8I : CB_C32;
+	job->cdt = CB_C32;
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
 /* Typed wrappers supply their own storage and compute types. */
 static cublasStatus_t
 check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
 	*cls = compute_class_of(g->compute);
+	if (g->typed_cgemmex)
+		return (check_cgemmex_types(g, job));
 	/* The scalar Ex call has directly checkable INT8 operand alignment. */
 	if (*cls == COMPUTE_NONE ||
 	    (*cls == COMPUTE_INT32 && g->form != CB_FORM_SINGLE))
@@ -142,8 +155,8 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 {
 	enum cb_dtype dtype = CB_F32;
 
-	if (job->adt == CB_C32 || job->adt == CB_C64)
-		dtype = job->adt;
+	if (job->cdt == CB_C32 || job->cdt == CB_C64)
+		dtype = job->cdt;
 	else if (cls == COMPUTE_16)
 		dtype = CB_F16;
 	else if (cls == COMPUTE_64)
@@ -228,7 +241,7 @@ matrix_extent_fits(long long last, long long stride, int batch, int width)
 }
 
 static bool
-wide_layout_fits(const struct cb_gemm *g, int width)
+wide_layout_fits(const struct cb_gemm *g, int input_width, int output_width)
 {
 	const bool transpose_a = g->ta != CUBLAS_OP_N;
 	const bool transpose_b = g->tb != CUBLAS_OP_N;
@@ -239,13 +252,13 @@ wide_layout_fits(const struct cb_gemm *g, int width)
 	const long long c = matrix_last(g->m, g->n, g->ldc);
 
 	if (g->form == CB_FORM_STRIDED &&
-	    (!stride_fits(g->sa, g->batch, width) ||
-	    !stride_fits(g->sb, g->batch, width) ||
-	    !stride_fits(g->sc, g->batch, width)))
+	    (!stride_fits(g->sa, g->batch, input_width) ||
+	    !stride_fits(g->sb, g->batch, input_width) ||
+	    !stride_fits(g->sc, g->batch, output_width)))
 		return (false);
-	return (matrix_extent_fits(a, g->sa, g->batch, width) &&
-	    matrix_extent_fits(b, g->sb, g->batch, width) &&
-	    matrix_extent_fits(c, g->sc, g->batch, width));
+	return (matrix_extent_fits(a, g->sa, g->batch, input_width) &&
+	    matrix_extent_fits(b, g->sb, g->batch, input_width) &&
+	    matrix_extent_fits(c, g->sc, g->batch, output_width));
 }
 
 /* The public GemmEx INT8 contract requires four-byte aligned A/B and ld. */
@@ -303,8 +316,9 @@ cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
 	if (job->empty)
 		return (CUBLAS_STATUS_SUCCESS);
-	if ((job->adt == CB_F64 || job->adt == CB_C32 || job->adt == CB_C64) &&
-	    !wide_layout_fits(g, cb_dtype_size(job->adt)))
+	if ((job->adt == CB_F64 || job->adt == CB_C32 || job->adt == CB_C64 ||
+	    job->adt == CB_C8I) && !wide_layout_fits(g, cb_dtype_size(job->adt),
+	    cb_dtype_size(job->cdt)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (check_pointers(g));
 }

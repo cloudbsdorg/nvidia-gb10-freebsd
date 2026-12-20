@@ -31,7 +31,13 @@
 
 /* The element types of a matrix. */
 enum cb_dtype {
-	CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_I8, CB_I32, CB_C64, CB_DTYPES
+	CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_I8, CB_I32, CB_C64,
+	CB_C8I, CB_DTYPES
+};
+
+/* CUDA_C_8I stores signed real and imaginary bytes in that order. */
+struct cb_c8i {
+	int8_t real, imag;
 };
 
 /* The layout of the 16-bit and 32-bit floating point formats. */
@@ -204,6 +210,8 @@ cb_store(void *p, int dt, long long i, float v)
 static inline CB_HD int
 cb_dtype_size(int dt)
 {
+	if (dt == CB_C8I)
+		return (sizeof(struct cb_c8i));
 	if (dt == CB_C32)
 		return (sizeof(cuComplex));
 	if (dt == CB_C64)
@@ -273,7 +281,22 @@ cb_gemm_cell_int8(const struct cb_dims *d, const int8_t *A, const int8_t *B,
 }
 
 /* Both complex precisions use the same operation and accumulation order. */
-#define CB_DEFINE_COMPLEX_GEMM(field, type, fma_fn)                           \
+static inline CB_HD cuComplex
+cb_load_c32(const void *base, int dtype, long long i)
+{
+	if (dtype == CB_C8I) {
+		struct cb_c8i pair;
+		const unsigned char *bytes = (const unsigned char *)base;
+
+		__builtin_memcpy(&pair, bytes + i * (long long)sizeof(pair), sizeof(pair));
+		return ((cuComplex){ (float)pair.real, (float)pair.imag });
+	}
+	return (((const cuComplex *)base)[i]);
+}
+
+#define CB_LOAD_C64(base, dtype, i) (((const cuDoubleComplex *)(base))[i])
+
+#define CB_DEFINE_COMPLEX_GEMM(field, type, fma_fn, load)                      \
 static inline CB_HD bool                                                      \
 cb_##field##_zero(type value)                                                 \
 {                                                                             \
@@ -292,7 +315,7 @@ cb_##field##_product(type x, type y)                                          \
 }                                                                             \
                                                                               \
 static inline CB_HD void                                                      \
-cb_gemm_cell_##field(const struct cb_dims *d, const type *A, const type *B,   \
+cb_gemm_cell_##field(const struct cb_dims *d, const void *A, const void *B,   \
     type *C, int i, int j, long long at)                                      \
 {                                                                             \
 	const type alpha = d->alpha.field, beta = d->beta.field;              \
@@ -302,8 +325,10 @@ cb_gemm_cell_##field(const struct cb_dims *d, const type *A, const type *B,   \
 		type sum = {0, 0};                                            \
                                                                               \
 		for (int p = 0; p < d->k; p++) {                              \
-			type x = A[cb_op_index(i, p, d->lda, d->ta)];         \
-			type y = B[cb_op_index(p, j, d->ldb, d->tb)];         \
+			type x = load(A, d->adt,                            \
+			    cb_op_index(i, p, d->lda, d->ta));              \
+			type y = load(B, d->bdt,                            \
+			    cb_op_index(p, j, d->ldb, d->tb));              \
                                                                               \
 			if (d->ta == CUBLAS_OP_C)                             \
 				x.y = -x.y;                                   \
@@ -325,9 +350,10 @@ cb_gemm_cell_##field(const struct cb_dims *d, const type *A, const type *B,   \
 	C[at] = out;                                                          \
 }
 
-CB_DEFINE_COMPLEX_GEMM(c32, cuComplex, __builtin_fmaf)
-CB_DEFINE_COMPLEX_GEMM(c64, cuDoubleComplex, __builtin_fma)
+CB_DEFINE_COMPLEX_GEMM(c32, cuComplex, __builtin_fmaf, cb_load_c32)
+CB_DEFINE_COMPLEX_GEMM(c64, cuDoubleComplex, __builtin_fma, CB_LOAD_C64)
 #undef CB_DEFINE_COMPLEX_GEMM
+#undef CB_LOAD_C64
 
 /* One element of C, in the validated precision. */
 static inline CB_HD void
@@ -338,14 +364,12 @@ cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
 	float alpha, beta;
 	float acc = 0.0f, out;
 
-	if (d->adt == CB_C32) {
-		cb_gemm_cell_c32(d, (const cuComplex *)A, (const cuComplex *)B,
-		    (cuComplex *)C, i, j, at);
+	if (d->adt == CB_C32 || d->adt == CB_C8I) {
+		cb_gemm_cell_c32(d, A, B, (cuComplex *)C, i, j, at);
 		return;
 	}
 	if (d->adt == CB_C64) {
-		cb_gemm_cell_c64(d, (const cuDoubleComplex *)A,
-		    (const cuDoubleComplex *)B, (cuDoubleComplex *)C, i, j, at);
+		cb_gemm_cell_c64(d, A, B, (cuDoubleComplex *)C, i, j, at);
 		return;
 	}
 	if (d->adt == CB_F64) {

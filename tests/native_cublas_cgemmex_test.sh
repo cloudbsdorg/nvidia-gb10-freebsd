@@ -1,0 +1,67 @@
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
+mode=${1:-host}
+case $mode in
+host) sdk=; fixture=cgemmex_host_test.c ;;
+fake|device)
+    sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
+    fixture=cgemmex_device_test.c
+    if [ "$mode" = fake ]; then
+        provider=fake
+    else
+        provider=nvrm
+    fi
+    ;;
+*) printf 'usage: %s [host|fake|device]\n' "$0" >&2; exit 2 ;;
+esac
+
+work=$(mktemp -d "$TMPDIR/cublas-cgemmex.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$work/lt" "$work/blas"
+blas="$root/lib/libcublas"
+inc="$root/lib/cuda-native/sdk/include"
+if [ "$mode" = fake ]; then
+    export GOLDEN_IMG="$root/tests/data/ptxas/vector_add.sm120.nvptximg"
+    export CUDA_NATIVE_PTX_COMPILER="$work/nvptx-compile"
+    cat >"$CUDA_NATIVE_PTX_COMPILER" <<'WRAPPER'
+#!/bin/sh
+case $1 in
+--help) echo "usage: nvptx-compile --sm N"; exit 0 ;;
+esac
+cat >/dev/null
+cat "$GOLDEN_IMG"
+WRAPPER
+    chmod +x "$CUDA_NATIVE_PTX_COMPILER"
+fi
+env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all CUDA_NATIVE_SDK="$sdk"
+env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
+    make -C "$blas" -j4 all CUDA_NATIVE_SDK="$sdk"
+
+ld_path="$work/blas:$work/lt"
+set -- "$work/blas/libcublas.so.13" "$work/lt/libcublasLt.so.13"
+if [ "$mode" != host ]; then
+    set -- "$@" "$sdk/lib64/libcudart.so.13"
+    ld_path="$ld_path:$sdk/lib64"
+fi
+cc -std=c11 -Wall -Wextra -Werror -I"$inc" "$root/tests/libcublas/$fixture" \
+    "$@" -o "$work/cgemmex"
+if [ "$mode" = host ]; then
+    env LD_LIBRARY_PATH="$ld_path" CUBLAS_NATIVE_BACKEND=host "$work/cgemmex"
+else
+    trace="$work/cgemmex.trace"
+    driver=${CUDA_NATIVE_DRIVER_LIBRARY:-$sdk/lib64/libcuda.so.1}
+    env LD_LIBRARY_PATH="$ld_path" CUDA_NATIVE_DRIVER_LIBRARY="$driver" \
+        CUBLAS_NATIVE_BACKEND=device CUDA_NATIVE_BACKEND="$provider" \
+        CUDA_NATIVE_STUB_TRACE="$trace" "$work/cgemmex" "$mode"
+    if [ "$mode" = fake ]; then
+        awk '/"event":"launch"/ && /"status":0/ { accepted++ }
+            END { exit !(accepted == 4) }' "$trace"
+    fi
+fi
+printf 'ok   cublasCgemmEx complex FP32 and complex INT8 inputs (%s)\n' "$mode"
