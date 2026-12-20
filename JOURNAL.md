@@ -2150,3 +2150,12 @@ uses the default device without making a Driver context current. The
 two-device fake probe reproduced five failures and passed all 75 checks
 after the fix. The coverage row stays open for common-address pinned host
 mappings and native peer visibility.
+
+## 2026-12-20 — Runtime fake device memory accounting (#2433)
+
+The guarded Runtime probe for cudaMemGetInfo failed eight of 90 checks
+against per-context accounting and passed all 90 after charging and
+releasing backing on the physical device. It covers independent devices,
+separate contexts, discrete and shared pinned memory, primary reset,
+VMM backing, invalid output pointers, and a provider failure. The Runtime
+row remains open for the live native heap and shared-memory queries.

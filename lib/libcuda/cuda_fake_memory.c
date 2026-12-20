@@ -6,6 +6,8 @@
  * synthetic device address.
  */
 #include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +28,9 @@ _Static_assert((FAKE_DEVICE_STEP & (FAKE_DEVICE_STEP - 1)) == 0,
 
 static uint64_t fake_next_device = FAKE_DEVICE_BASE;
 
-/* A test makes fresh memory hold garbage, like the memory of a real device. */
+/* A nonzero pattern detects tests that assume newly allocated memory is zero. */
+#define FAKE_POISON_PATTERN 0xa5
+
 static int fake_poison;
 
 void
@@ -37,15 +41,23 @@ cuda_fake_set_poison(int on)
 
 typedef struct fake_context {
 	unsigned index;
-	size_t in_use;
 } fake_context;
+
+struct fake_allocation {
+	unsigned device;
+	size_t charge;
+	_Alignas(max_align_t) unsigned char data[];
+};
+
+/* All contexts on a physical device draw on the same modeled memory. */
+static size_t fake_bytes_used[CUDA_NATIVE_MAX_PHYSICAL_DEVICES];
 
 static CUresult
 fake_context_create(unsigned index, void **context)
 {
 	fake_context *created;
 
-	if (context == NULL)
+	if (context == NULL || index >= CUDA_NATIVE_MAX_PHYSICAL_DEVICES)
 		return (CUDA_ERROR_INVALID_VALUE);
 	created = calloc(1, sizeof(*created));
 	if (created == NULL)
@@ -65,33 +77,45 @@ fake_context_destroy(void *context)
 }
 
 static CUresult
-fake_device_alloc(void *context, size_t bytes, void **object,
+fake_allocate(void *context, size_t bytes, bool device_memory, void **object,
     uint64_t *device_ptr)
 {
 	fake_context *model = context;
-	void *memory;
+	const fake_profile *profile;
+	struct fake_allocation *memory;
 
-	if (object == NULL || device_ptr == NULL || model == NULL)
+	if (object == NULL || device_ptr == NULL || model == NULL || bytes == 0)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (bytes == 0)
+	profile = cuda_fake_selected(model->index);
+	if (profile == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* The address range of an allocation is its size to the page: a size
-	 * that does not round up is more than the address space holds. */
-	if (bytes > SIZE_MAX - (FAKE_DEVICE_STEP - 1))
+	/* Keep both the synthetic range and the payload size representable. */
+	if (bytes > SIZE_MAX - (FAKE_DEVICE_STEP - 1) ||
+	    bytes > SIZE_MAX - sizeof(*memory))
 		return (CUDA_ERROR_OUT_OF_MEMORY);
-	memory = calloc(1, bytes);
+	memory = calloc(1, sizeof(*memory) + bytes);
 	if (memory == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
 	if (fake_poison)
-		memset(memory, 0xa5, bytes);
-	*object = memory;
-	/* Any thread allocates: the addresses are handed out atomically (two
-	 * allocations never share one) and so is the count of the context. */
+		memset(memory->data, FAKE_POISON_PATTERN, bytes);
+	memory->device = model->index;
+	/* Pinned host memory draws from the same pool on the shared-memory
+	 * device. A discrete device has a separate host pool. */
+	memory->charge = device_memory || profile->integrated ? bytes : 0;
+	__atomic_fetch_add(&fake_bytes_used[memory->device], memory->charge,
+	    __ATOMIC_RELAXED);
 	*device_ptr = __atomic_fetch_add(&fake_next_device,
 	    (bytes + FAKE_DEVICE_STEP - 1) & ~(FAKE_DEVICE_STEP - 1),
 	    __ATOMIC_RELAXED);
-	__atomic_fetch_add(&model->in_use, bytes, __ATOMIC_RELAXED);
+	*object = memory;
 	return (CUDA_SUCCESS);
+}
+
+static CUresult
+fake_device_alloc(void *context, size_t bytes, void **object,
+    uint64_t *device_ptr)
+{
+	return (fake_allocate(context, bytes, true, object, device_ptr));
 }
 
 #ifdef CUDA_NATIVE_TESTING
@@ -129,10 +153,14 @@ fake_hook_call(int op)
 static CUresult
 fake_device_free(void *object)
 {
+	struct fake_allocation *memory = object;
+
 	fake_hook_call(CUDA_FAKE_OP_FREE);
-	if (object == NULL)
+	if (memory == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	free(object);
+	__atomic_fetch_sub(&fake_bytes_used[memory->device], memory->charge,
+	    __ATOMIC_RELAXED);
+	free(memory);
 	return (CUDA_SUCCESS);
 }
 
@@ -140,18 +168,16 @@ static CUresult
 fake_host_alloc(void *context, size_t bytes, void **object,
     void **host_address, uint64_t *device_ptr)
 {
-	uint64_t pointer = 0;
+	struct fake_allocation *memory;
 	CUresult result;
 
 	if (host_address == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	result = fake_device_alloc(context, bytes, object, &pointer);
+	result = fake_allocate(context, bytes, false, object, device_ptr);
 	if (result != CUDA_SUCCESS)
 		return (result);
-	/* The host memory is the memory of the allocation: the caller
-	 * writes to it with ordinary stores. */
-	*host_address = *object;
-	*device_ptr = pointer;
+	memory = *object;
+	*host_address = memory->data;
 	return (CUDA_SUCCESS);
 }
 
@@ -164,25 +190,28 @@ fake_host_free(void *object)
 static CUresult
 fake_read(void *object, uint64_t offset, void *buffer, size_t bytes)
 {
+	const struct fake_allocation *memory = object;
+
 	fake_hook_call(CUDA_FAKE_OP_READ);
-	if (object == NULL || buffer == NULL)
+	if (memory == NULL || buffer == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	memcpy(buffer, (const unsigned char *)object + offset, bytes);
+	memcpy(buffer, memory->data + offset, bytes);
 	return (CUDA_SUCCESS);
 }
 
 static CUresult
 fake_write(void *object, uint64_t offset, const void *buffer, size_t bytes)
 {
+	struct fake_allocation *memory = object;
+
 	fake_hook_call(CUDA_FAKE_OP_WRITE);
-	if (object == NULL || buffer == NULL)
+	if (memory == NULL || buffer == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	memcpy((unsigned char *)object + offset, buffer, bytes);
+	memcpy(memory->data + offset, buffer, bytes);
 	return (CUDA_SUCCESS);
 }
 
-/* The memory of the device: the size of the profile and what this
- * library's own allocations hold of it. */
+/* Report modeled device memory across all contexts on the same device. */
 static CUresult
 fake_info(void *context, size_t *free_bytes, size_t *total_bytes)
 {
@@ -196,7 +225,7 @@ fake_info(void *context, size_t *free_bytes, size_t *total_bytes)
 	if (profile == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	total = profile->memory;
-	used = __atomic_load_n(&model->in_use, __ATOMIC_RELAXED);
+	used = __atomic_load_n(&fake_bytes_used[model->index], __ATOMIC_RELAXED);
 	*total_bytes = total;
 	/* The free memory is what the allocations of this library do not
 	 * hold: nothing else holds any of it. */

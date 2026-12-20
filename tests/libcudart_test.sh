@@ -337,7 +337,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test driver_entry_test malloc_pitch_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test driver_entry_test malloc_pitch_test mem_info_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -375,6 +375,11 @@ run_case "the versioned driver entry point and its lookup errors without a visib
 run_case "entry point lookup reports driver initialization failure" \
     env CUDA_NATIVE_BACKEND=nvrm CUDA_NATIVE_NVRM_LIBRARY=/nonexistent/libnvrm.so.1 \
     "$W/bin/driver_entry_test" driver-down
+run_case "memory info tracks allocation, release and device ownership" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/mem_info_test"
+run_case "memory info with no CUDA device visible" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_VISIBLE_DEVICES= "$W/bin/mem_info_test" no-device
 run_case "the copy of a two-dimensional region, with its pitches and its stream" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" copy2d
 run_case "pitched allocation, row padding, overflow and provider refusal" \
