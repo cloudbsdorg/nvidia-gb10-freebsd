@@ -2527,3 +2527,7 @@ evidence matching their probe invocation.
   used by the allocator. A scripted RM regression returned not supported
   before the change. GB10 boot 8 proved the mapping round trip. The new
   capability check still needs a combined GB10 and GB206 device run.
+- Step 06 exports Runtime host alias lookup for native pinned allocations.
+  The missing entry failed the fake Runtime assertion before the
+  implementation. The GB10 and GB206 device Runtime alias writeback
+  runs remain pending.

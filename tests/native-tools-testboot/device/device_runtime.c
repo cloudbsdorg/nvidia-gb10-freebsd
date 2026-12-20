@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <stdio.h>
+#include <cuda.h>
 #include <cuda_runtime_api.h>
 
 #define CHECK(call) do { \
@@ -14,7 +15,7 @@
 static int
 check_host_allocation(void)
 {
-	enum { HOST_SAMPLE = 0xa5 };
+	enum { HOST_SAMPLE = 0xa5, HOST_SAMPLE_UPDATED = 0x5a };
 	const unsigned int flags[] = { cudaHostAllocDefault, cudaHostAllocMapped };
 	struct cudaPointerAttributes attrs;
 	unsigned char sample = HOST_SAMPLE;
@@ -33,6 +34,16 @@ check_host_allocation(void)
 		CHECK(cudaMemcpy(host, device, sizeof(sample), cudaMemcpyDeviceToHost));
 		if (*(unsigned char *)host != sample)
 			return (1);
+		if (flags[i] == cudaHostAllocMapped) {
+			void *alias = NULL;
+
+			CHECK(cudaHostGetDevicePointer(&alias, host, 0));
+			if (alias != attrs.devicePointer ||
+			    cuMemsetD8((CUdeviceptr)(uintptr_t)alias, HOST_SAMPLE_UPDATED,
+			    sizeof(sample)) != CUDA_SUCCESS ||
+			    *(unsigned char *)host != HOST_SAMPLE_UPDATED)
+				return (1);
+		}
 		CHECK(cudaFreeHost(host));
 	}
 	CHECK(cudaFree(device));

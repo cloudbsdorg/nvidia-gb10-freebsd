@@ -9,6 +9,7 @@
  * cudaHostRegisterIoMemory) are refused with the reason of the driver.
  */
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cudart_internal.h"
 
@@ -62,5 +63,34 @@ cudaHostUnregister(void *ptr)
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result, "the driver would not "
 		    "unregister the memory"));
+	return (cudaSuccess);
+}
+
+cudaError_t
+cudaHostGetDevicePointer(void **pDevice, void *pHost, unsigned int flags)
+{
+	const unsigned int no_flags = 0;
+	cudaError_t status;
+	CUdeviceptr address;
+	CUresult result;
+
+	if (pDevice == NULL || pHost == NULL || flags != no_flags)
+		return (cudart_fail(cudaErrorInvalidValue,
+		    "host alias lookup requires both pointers and zero flags"));
+	status = cudart_driver_ready();
+	if (status != cudaSuccess)
+		return (status);
+	if (cudart_driver_api.cuMemHostGetDevicePointer == NULL)
+		return (cudart_fail(cudaErrorNotSupported,
+		    "the driver does not provide pinned host alias lookup"));
+	status = cudart_context_ensure(NULL);
+	if (status != cudaSuccess)
+		return (status);
+	result = cudart_driver_api.cuMemHostGetDevicePointer(&address, pHost,
+	    flags);
+	if (result != CUDA_SUCCESS)
+		return (cudart_driver_fail(result,
+		    "the driver could not translate the pinned host pointer"));
+	*pDevice = (void *)(uintptr_t)address;
 	return (cudaSuccess);
 }

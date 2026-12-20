@@ -37,6 +37,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaFreeHost "void *ptr"
 .Ft cudaError_t
+.Fn cudaHostGetDevicePointer "void **pDevice" "void *pHost" "unsigned int flags"
+.Ft cudaError_t
 .Fn cudaMemcpy "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind"
 .Ft cudaError_t
 .Fn cudaMemcpyAsync "void *dst" "const void *src" "size_t count" "cudaMemcpyKind kind" "cudaStream_t stream"
@@ -534,6 +536,14 @@ Portable and write-combined allocations return
 .Dv cudaErrorNotSupported .
 Unknown flag bits return
 .Dv cudaErrorInvalidValue .
+.Pp
+.Fn cudaHostGetDevicePointer
+accepts zero flags and returns the device alias of a pinned host pointer
+in the current context.
+It also accepts an interior pointer within that allocation.
+The output is written on success.
+Lookup requires a driver with
+.Fn cuMemHostGetDevicePointer .
 .Pp
 Each call makes the device of the thread current first, retaining its
 primary context when the thread has none.

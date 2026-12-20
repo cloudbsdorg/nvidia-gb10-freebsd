@@ -70,6 +70,7 @@
 	X(cudaNativeProviderHint)	\
 	X(cuDeviceGetByPCIBusId)		\
 	X(cuDeviceGetPCIBusId)		\
+	X(cuMemHostGetDevicePointer)	\
 	X(cuGetProcAddress_v2)		\
 	X(cudaNativeDriverOccupancyVariableSMem)
 

@@ -179,10 +179,10 @@ grep -o '[A-Za-z_][A-Za-z0-9_]*(' "$SDKINC/cuda_runtime_api.h" |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/header-all"
 # The entry points the header declares and the library does not define on
 # purpose (tests/cuda_native_ggml_sdk_test.sh requires a link error that names
-# them): stream capture, graphs and cudaHostGetDevicePointer.  Defining one
+# them): stream capture and graphs.  Defining one
 # means removing it from this list.
 DECLARED_ONLY="cudaGraphDestroy cudaGraphExecDestroy cudaGraphInstantiate
-cudaGraphLaunch cudaHostGetDevicePointer cudaStreamBeginCapture
+cudaGraphLaunch cudaStreamBeginCapture
 cudaStreamEndCapture cudaStreamIsCapturing"
 missing=
 stale=
@@ -203,7 +203,7 @@ expect_rc "an entry point listed as declared only is not exported${stale:+ (expo
 
 # Every entry point the library exports is called by the API test or by the
 # stream tests: an entry point nobody calls is an entry point nobody proved.
-cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" |
+cat "$T/api_test.c" "$T/stream_test.c" "$T/extras_test.c" "$T/pci_device_test.c" "$T/choose_test.c" "$T/driver_entry_test.c" "$T/malloc_pitch_test.c" "$T/capture_mode_test.c" "$T/occupancy_variable_test.cc" "$T/host_alias_test.c" |
     grep -o '[A-Za-z_][A-Za-z0-9_]*(' |
     sed 's/(//' | grep -E '^(_*cuda[A-Za-z0-9_]*)$' | sort -u >"$W/test-calls"
 untested=
@@ -312,7 +312,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test driver_entry_test malloc_pitch_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test driver_entry_test malloc_pitch_test host_alias_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -364,6 +364,9 @@ run_case "peer access and the copy between two devices" \
     "$EXTRAS" peer
 run_case "Runtime host allocation checks flags, pins memory and preserves output on failure" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" host-alloc
+run_case "pinned host aliases preserve offsets and validate the allocating context" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/host_alias_test"
 run_case "what the runtime tells of a pointer and the registration of host memory" \
     env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
 
