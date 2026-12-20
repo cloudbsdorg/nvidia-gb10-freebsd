@@ -2245,3 +2245,8 @@ scratch in tmp/.
 
 - Add complex FP32 and FP64 AXPY and COPY with signed strides. Preserve both complex components byte for byte during copies.
 - Guarded missing-declaration reds, both alpha locations, raw signed-zero and NaN payload checks, fake stream refusals, and real vector regressions.
+
+## 2026-12-20 #2433 Add native complex SCAL
+
+- Add complex FP32 and FP64 in-place vector scaling through the existing typed update dispatch. Preserve host and device factor pointers and the no-work behavior for nonpositive increments.
+- Guarded missing-declaration reds, complex arithmetic and precision checks, both alpha modes, fake stream refusals, and S/D scaling regressions.

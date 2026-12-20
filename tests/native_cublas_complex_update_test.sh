@@ -40,8 +40,8 @@ for precision in COMPLEX COMPLEX_DOUBLE; do
     trace="$work/$precision.trace"
     CUDA_NATIVE_STUB_TRACE="$trace" "$work/update" "$mode"
     if [ "$mode" = fake ]; then
-        accepted_launches=3
-        refused_launches=2
+        accepted_launches=5
+        refused_launches=3
         awk -v accepted_expected="$accepted_launches" -v refused_expected="$refused_launches" '
             /"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
             END {

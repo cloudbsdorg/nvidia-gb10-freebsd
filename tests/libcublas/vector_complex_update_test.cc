@@ -15,6 +15,7 @@
 #if defined(TEST_COMPLEX_DOUBLE)
 constexpr auto axpy = cublasZaxpy;
 constexpr auto copy = cublasZcopy;
+constexpr auto scal = cublasZscal;
 using Bits = uint64_t;
 constexpr Bits quiet_nan = UINT64_C(0x7ff8000000000000);
 constexpr Bits sign_bit = UINT64_C(0x8000000000000000);
@@ -22,6 +23,7 @@ constexpr double precision_bit = 0x1p-40;
 #else
 constexpr auto axpy = cublasCaxpy;
 constexpr auto copy = cublasCcopy;
+constexpr auto scal = cublasCscal;
 using Bits = uint32_t;
 constexpr Bits quiet_nan = UINT32_C(0x7fc00000);
 constexpr Bits sign_bit = UINT32_C(0x80000000);
@@ -34,7 +36,7 @@ constexpr int storage = last + 1;
 constexpr Bits payload = 0x53;
 using Vector = std::array<Element, storage>;
 
-enum class Operation { axpy, copy };
+enum class Operation { axpy, copy, scal };
 
 struct Call {
 	cublasHandle_t handle;
@@ -52,6 +54,8 @@ Call::invoke() const
 {
 	if (operation == Operation::axpy)
 		return axpy(handle, count, alpha, x, incx, y, incy);
+	if (operation == Operation::scal)
+		return scal(handle, count, alpha, y, incy);
 	return copy(handle, count, x, incx, y, incy);
 }
 
@@ -71,11 +75,12 @@ input(Operation operation)
 }
 
 static Vector
-destination()
+destination(Operation operation)
 {
 	const Element padding = element(scalar(pad, -pad));
+	const double first = operation == Operation::scal ? 9 + precision_bit : 9;
 
-	return {element(scalar(9, 1)), padding, element(scalar(5, 2)), padding,
+	return {element(scalar(first, 1)), padding, element(scalar(5, 2)), padding,
 	    element(scalar(1, 3))};
 }
 
@@ -87,6 +92,8 @@ expected(const Vector &x, const Vector &initial, const Element &factor,
 	for (int i = 0; i < storage; i += stride) {
 		if (operation == Operation::copy) {
 			std::memcpy(&out[i], &x[last - i], sizeof(Element));
+		} else if (operation == Operation::scal) {
+			out[i] = element(value(factor) * value(initial[i]));
 		} else {
 			out[i] = element(value(factor) * value(x[last - i]) + value(initial[i]));
 		}
@@ -135,7 +142,7 @@ check_validation(const Call &call, const Vector &out, const Vector &initial)
 static void
 check_host(Operation operation, cublasHandle_t handle)
 {
-	const Vector x = input(operation), initial = destination();
+	const Vector x = input(operation), initial = destination(operation);
 	const Element alpha = element(scalar(2, -3));
 	Vector y = initial;
 	Call call{.handle = handle, .operation = operation, .x = x.data(),
@@ -176,6 +183,48 @@ check_host(Operation operation, cublasHandle_t handle)
 	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST) ==
 	    CUBLAS_STATUS_SUCCESS);
 }
+static void
+check_scal_host(cublasHandle_t handle)
+{
+	const Vector initial = destination(Operation::scal);
+	const Element alpha = element(scalar(2, -3));
+	Vector y = initial;
+	Call call{.handle = handle, .operation = Operation::scal, .x = nullptr,
+	    .alpha = &alpha, .y = y.data()};
+	const Vector want = expected(initial, initial, alpha, Operation::scal);
+
+	assert(scal(nullptr, logical_size, &alpha, y.data(), stride) ==
+	    CUBLAS_STATUS_NOT_INITIALIZED);
+	assert(scal(handle, 0, nullptr, nullptr, stride) == CUBLAS_STATUS_SUCCESS);
+	assert(scal(handle, logical_size, nullptr, nullptr, 0) == CUBLAS_STATUS_SUCCESS);
+	assert(scal(handle, logical_size, nullptr, nullptr, -stride) == CUBLAS_STATUS_SUCCESS);
+	assert(scal(handle, logical_size, nullptr, y.data(), stride) ==
+	    CUBLAS_STATUS_INVALID_VALUE);
+	assert(scal(handle, logical_size, &alpha, nullptr, stride) ==
+	    CUBLAS_STATUS_INVALID_VALUE);
+	constexpr int oversized = std::numeric_limits<int>::max();
+	assert(scal(handle, oversized, &alpha, y.data(), oversized) ==
+	    CUBLAS_STATUS_INVALID_VALUE);
+	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE) ==
+	    CUBLAS_STATUS_SUCCESS);
+	assert(call.invoke() == CUBLAS_STATUS_NOT_SUPPORTED);
+	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST) ==
+	    CUBLAS_STATUS_SUCCESS);
+	check_storage(y, initial);
+
+	assert(call.invoke() == CUBLAS_STATUS_SUCCESS);
+	check_storage(y, want);
+
+	const Element zero = element(scalar(0));
+	call.alpha = &zero;
+	assert(call.invoke() == CUBLAS_STATUS_SUCCESS);
+	for (int i = 0; i < storage; i++) {
+		const Scalar want_value = i % stride == 0 ? scalar(0) :
+		    value(initial[i]);
+
+		expect(y[i], want_value);
+	}
+}
 #else
 static Element *
 upload(const Element *source, size_t bytes, cudaStream_t stream)
@@ -195,9 +244,16 @@ check_launch(const Call &call, cudaStream_t stream, const Vector &initial,
 	assert(cudaMemcpyAsync(call.y, initial.data(), sizeof(initial),
 	    cudaMemcpyHostToDevice, stream) == cudaSuccess);
 	Call bad = call;
-	bad.incx = 0;
-	assert(bad.invoke() == CUBLAS_STATUS_INVALID_VALUE);
-	if (call.operation == Operation::axpy) {
+	if (call.operation == Operation::scal) {
+		bad.incy = 0;
+		assert(bad.invoke() == CUBLAS_STATUS_SUCCESS);
+		bad.incy = -stride;
+		assert(bad.invoke() == CUBLAS_STATUS_SUCCESS);
+	} else {
+		bad.incx = 0;
+		assert(bad.invoke() == CUBLAS_STATUS_INVALID_VALUE);
+	}
+	if (call.operation != Operation::copy) {
 		bad = call;
 		bad.alpha = nullptr;
 		assert(bad.invoke() == CUBLAS_STATUS_INVALID_VALUE);
@@ -236,7 +292,7 @@ static void
 check_device(Operation operation, cublasHandle_t handle, cudaStream_t stream,
     bool fake)
 {
-	const Vector x = input(operation), initial = destination();
+	const Vector x = input(operation), initial = destination(operation);
 	const Element alpha = element(scalar(2, -3));
 	const Vector want = fake ? initial : expected(x, initial, alpha, operation);
 	Element *dx = upload(x.data(), sizeof(x), stream);
@@ -251,7 +307,7 @@ check_device(Operation operation, cublasHandle_t handle, cudaStream_t stream,
 	}
 	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_HOST) ==
 	    CUBLAS_STATUS_SUCCESS);
-	if (operation == Operation::axpy)
+	if (operation != Operation::copy)
 		check_launch(call, stream, initial, want);
 	assert(cublasSetPointerMode(handle, CUBLAS_POINTER_MODE_DEVICE) ==
 	    CUBLAS_STATUS_SUCCESS);
@@ -279,6 +335,7 @@ main(int argc, char **argv)
 	assert(cublasSetStream(handle, stream) == CUBLAS_STATUS_SUCCESS);
 	check_device(Operation::axpy, handle, stream, fake);
 	check_device(Operation::copy, handle, stream, fake);
+	check_device(Operation::scal, handle, stream, fake);
 	assert(cublasDestroy(handle) == CUBLAS_STATUS_SUCCESS);
 	assert(cudaStreamDestroy(stream) == cudaSuccess);
 #else
@@ -286,6 +343,7 @@ main(int argc, char **argv)
 	(void)argv;
 	check_host(Operation::axpy, handle);
 	check_host(Operation::copy, handle);
+	check_scal_host(handle);
 	assert(cublasDestroy(handle) == CUBLAS_STATUS_SUCCESS);
 #endif
 }

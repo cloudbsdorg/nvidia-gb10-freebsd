@@ -107,28 +107,22 @@ CB_VECTOR_COPY_EXPORT(cublasCcopy_v2, cuComplex, CUDA_C_32F)
 CB_VECTOR_COPY_EXPORT(cublasZcopy_v2, cuDoubleComplex, CUDA_C_64F)
 #undef CB_VECTOR_COPY_EXPORT
 
-cublasStatus_t
-cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha, float *x, int incx)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_SCAL, .type = CUDA_R_32F, .n = n,
-		.y = x, .incy = incx
-	};
-
-	return (run_update(handle, &job, alpha));
+#define CB_VECTOR_SCAL_EXPORT(NAME, TYPE, DTYPE)                               \
+cublasStatus_t                                                                \
+NAME(cublasHandle_t handle, int n, const TYPE *alpha, TYPE *x, int incx)        \
+{                                                                             \
+	struct cb_vector_update job = {                                       \
+		.op = CB_VECTOR_SCAL, .type = DTYPE, .n = n,                    \
+		.y = x, .incy = incx                                          \
+	};                                                                    \
+	return (run_update(handle, &job, alpha));                              \
 }
 
-cublasStatus_t
-cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha, double *x,
-    int incx)
-{
-	struct cb_vector_update job = {
-		.op = CB_VECTOR_SCAL, .type = CUDA_R_64F, .n = n,
-		.y = x, .incy = incx
-	};
-
-	return (run_update(handle, &job, alpha));
-}
+CB_VECTOR_SCAL_EXPORT(cublasSscal_v2, float, CUDA_R_32F)
+CB_VECTOR_SCAL_EXPORT(cublasDscal_v2, double, CUDA_R_64F)
+CB_VECTOR_SCAL_EXPORT(cublasCscal_v2, cuComplex, CUDA_C_32F)
+CB_VECTOR_SCAL_EXPORT(cublasZscal_v2, cuDoubleComplex, CUDA_C_64F)
+#undef CB_VECTOR_SCAL_EXPORT
 
 static cublasStatus_t
 update_ex(cublasHandle_t handle, struct cb_vector_update job, const void *alpha,

@@ -82,6 +82,8 @@ libcublas.so.13 {
 		cublasDnrm2_v2;
 		cublasSscal_v2;
 		cublasDscal_v2;
+		cublasCscal_v2;
+		cublasZscal_v2;
 		cublasAxpyEx;
 		cublasDotEx;
 		cublasNrm2Ex;

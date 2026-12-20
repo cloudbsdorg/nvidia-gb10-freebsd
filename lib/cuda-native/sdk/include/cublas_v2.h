@@ -156,6 +156,8 @@ typedef struct __half __half;
 #define cublasDnrm2 cublasDnrm2_v2
 #define cublasSscal cublasSscal_v2
 #define cublasDscal cublasDscal_v2
+#define cublasCscal cublasCscal_v2
+#define cublasZscal cublasZscal_v2
 #define cublasStrsm cublasStrsm_v2
 #define cublasDtrsm cublasDtrsm_v2
 #define cublasCtrsm cublasCtrsm_v2
@@ -305,6 +307,10 @@ cublasStatus_t cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha,
     float *x, int incx);
 cublasStatus_t cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha,
     double *x, int incx);
+cublasStatus_t cublasCscal_v2(cublasHandle_t handle, int n, const cuComplex *alpha,
+    cuComplex *x, int incx);
+cublasStatus_t cublasZscal_v2(cublasHandle_t handle, int n, const cuDoubleComplex *alpha,
+    cuDoubleComplex *x, int incx);
 
 cublasStatus_t cublasAxpyEx(cublasHandle_t handle, int n, const void *alpha,
     cudaDataType_t alphaType, const void *x, cudaDataType_t xType, int incx,
