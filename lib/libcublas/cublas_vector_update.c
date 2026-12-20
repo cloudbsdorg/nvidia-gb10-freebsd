@@ -9,14 +9,21 @@
 #include "cublas_backend.h"
 #include "cublas_internal.h"
 #include "cublas_vector_update.h"
+#include "matrix_memory_region.h"
 
-/* Public signed increments name a vector from its low address. Widen
- * before negating so that INT_MIN is also representable. */
+/* Widen before negating so INT_MIN is representable. */
+static int64_t
+vector_stride(int increment)
+{
+	return (increment < 0 ? -(int64_t)increment : increment);
+}
+
+/* Public signed increments name a vector from its low address. */
 static bool
 vector_origin(const void *base, int n, int increment, size_t width,
     int64_t *start)
 {
-	int64_t stride = increment < 0 ? -(int64_t)increment : increment;
+	int64_t stride = vector_stride(increment);
 	int64_t end = (n - 1) * stride;
 	uintptr_t address = (uintptr_t)base;
 
@@ -26,6 +33,40 @@ vector_origin(const void *base, int n, int increment, size_t width,
 		return (false);
 	*start = increment < 0 ? end : 0;
 	return (true);
+}
+
+static bool
+swap_views_compatible(const struct cb_vector_update *job, size_t width)
+{
+	if (job->swap_x == job->y && (job->incx == job->incy || job->n == 1))
+		return (true);
+
+	/* Only active elements matter. Two interleaved views may be disjoint. */
+	const struct cb_memory_region x = {
+		.first = (uintptr_t)job->swap_x, .width = width,
+		.step = (uint64_t)vector_stride(job->incx) * width,
+		.count = (uint64_t)job->n
+	};
+	const struct cb_memory_region y = {
+		.first = (uintptr_t)job->y, .width = width,
+		.step = (uint64_t)vector_stride(job->incy) * width,
+		.count = (uint64_t)job->n
+	};
+
+	return (!cb_memory_regions_overlap(&x, &y));
+}
+
+static bool
+update_vectors_valid(struct cb_vector_update *job, size_t width)
+{
+	const bool swap = job->op == CB_VECTOR_SWAP;
+	const void *x = swap ? job->swap_x : job->x;
+
+	if (!vector_origin(job->y, job->n, job->incy, width, &job->start_y) ||
+	    (job->op != CB_VECTOR_SCAL &&
+	    !vector_origin(x, job->n, job->incx, width, &job->start_x)))
+		return (false);
+	return (!swap || swap_views_compatible(job, width));
 }
 
 static cublasStatus_t
@@ -40,11 +81,9 @@ run_update(cublasHandle_t handle, struct cb_vector_update *job,
 	 * has no logical elements to scale. */
 	if (job->n <= 0 || (job->op == CB_VECTOR_SCAL && job->incy <= 0))
 		return (CUBLAS_STATUS_SUCCESS);
-	if (!vector_origin(job->y, job->n, job->incy, width, &job->start_y) ||
-	    (job->op != CB_VECTOR_SCAL &&
-	    !vector_origin(job->x, job->n, job->incx, width, &job->start_x)))
+	if (!update_vectors_valid(job, width))
 		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (job->op != CB_VECTOR_COPY) {
+	if (job->op == CB_VECTOR_AXPY || job->op == CB_VECTOR_SCAL) {
 		if (alpha == NULL)
 			return (CUBLAS_STATUS_INVALID_VALUE);
 		if (handle->pointer_mode == CUBLAS_POINTER_MODE_DEVICE) {
@@ -106,6 +145,23 @@ CB_VECTOR_COPY_EXPORT(cublasDcopy_v2, double, CUDA_R_64F)
 CB_VECTOR_COPY_EXPORT(cublasCcopy_v2, cuComplex, CUDA_C_32F)
 CB_VECTOR_COPY_EXPORT(cublasZcopy_v2, cuDoubleComplex, CUDA_C_64F)
 #undef CB_VECTOR_COPY_EXPORT
+
+#define CB_VECTOR_SWAP_EXPORT(NAME, TYPE, DTYPE)                             \
+cublasStatus_t                                                               \
+NAME(cublasHandle_t handle, int n, TYPE *x, int incx, TYPE *y, int incy)     \
+{                                                                            \
+	struct cb_vector_update job = {                                      \
+		.op = CB_VECTOR_SWAP, .type = DTYPE, .n = n,                 \
+		.swap_x = x, .incx = incx, .y = y, .incy = incy              \
+	};                                                                   \
+	return (run_update(handle, &job, NULL));                             \
+}
+
+CB_VECTOR_SWAP_EXPORT(cublasSswap_v2, float, CUDA_R_32F)
+CB_VECTOR_SWAP_EXPORT(cublasDswap_v2, double, CUDA_R_64F)
+CB_VECTOR_SWAP_EXPORT(cublasCswap_v2, cuComplex, CUDA_C_32F)
+CB_VECTOR_SWAP_EXPORT(cublasZswap_v2, cuDoubleComplex, CUDA_C_64F)
+#undef CB_VECTOR_SWAP_EXPORT
 
 #define CB_VECTOR_SCAL_EXPORT(NAME, TYPE, DTYPE)                               \
 cublasStatus_t                                                                \

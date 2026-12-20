@@ -146,14 +146,6 @@ typedef struct __half __half;
 #define cublasDasum cublasDasum_v2
 #define cublasScasum cublasScasum_v2
 #define cublasDzasum cublasDzasum_v2
-#define cublasSaxpy cublasSaxpy_v2
-#define cublasDaxpy cublasDaxpy_v2
-#define cublasCaxpy cublasCaxpy_v2
-#define cublasZaxpy cublasZaxpy_v2
-#define cublasScopy cublasScopy_v2
-#define cublasDcopy cublasDcopy_v2
-#define cublasCcopy cublasCcopy_v2
-#define cublasZcopy cublasZcopy_v2
 #define cublasSdot cublasSdot_v2
 #define cublasDdot cublasDdot_v2
 #define cublasCdotu cublasCdotu_v2
@@ -164,10 +156,6 @@ typedef struct __half __half;
 #define cublasDnrm2 cublasDnrm2_v2
 #define cublasScnrm2 cublasScnrm2_v2
 #define cublasDznrm2 cublasDznrm2_v2
-#define cublasSscal cublasSscal_v2
-#define cublasDscal cublasDscal_v2
-#define cublasCscal cublasCscal_v2
-#define cublasZscal cublasZscal_v2
 #define cublasStrsm cublasStrsm_v2
 #define cublasDtrsm cublasDtrsm_v2
 #define cublasCtrsm cublasCtrsm_v2
@@ -303,22 +291,7 @@ CUBLAS_DECLARE_ASUM(cublasScasum_v2, cuComplex, float)
 CUBLAS_DECLARE_ASUM(cublasDzasum_v2, cuDoubleComplex, double)
 #undef CUBLAS_DECLARE_ASUM
 
-cublasStatus_t cublasSaxpy_v2(cublasHandle_t handle, int n,
-    const float *alpha, const float *x, int incx, float *y, int incy);
-cublasStatus_t cublasDaxpy_v2(cublasHandle_t handle, int n,
-    const double *alpha, const double *x, int incx, double *y, int incy);
-cublasStatus_t cublasCaxpy_v2(cublasHandle_t handle, int n,
-    const cuComplex *alpha, const cuComplex *x, int incx, cuComplex *y, int incy);
-cublasStatus_t cublasZaxpy_v2(cublasHandle_t handle, int n,
-    const cuDoubleComplex *alpha, const cuDoubleComplex *x, int incx, cuDoubleComplex *y, int incy);
-cublasStatus_t cublasScopy_v2(cublasHandle_t handle, int n,
-    const float *x, int incx, float *y, int incy);
-cublasStatus_t cublasDcopy_v2(cublasHandle_t handle, int n,
-    const double *x, int incx, double *y, int incy);
-cublasStatus_t cublasCcopy_v2(cublasHandle_t handle, int n,
-    const cuComplex *x, int incx, cuComplex *y, int incy);
-cublasStatus_t cublasZcopy_v2(cublasHandle_t handle, int n,
-    const cuDoubleComplex *x, int incx, cuDoubleComplex *y, int incy);
+#include "cublas_vector_update_api.h"
 
 cublasStatus_t cublasSdot_v2(cublasHandle_t handle, int n, const float *x,
     int incx, const float *y, int incy, float *result);
@@ -345,14 +318,6 @@ cublasStatus_t cublasScnrm2_v2(cublasHandle_t handle, int n, const cuComplex *x,
 cublasStatus_t cublasDznrm2_v2(cublasHandle_t handle, int n,
     const cuDoubleComplex *x, int incx, double *result);
 
-cublasStatus_t cublasSscal_v2(cublasHandle_t handle, int n, const float *alpha,
-    float *x, int incx);
-cublasStatus_t cublasDscal_v2(cublasHandle_t handle, int n, const double *alpha,
-    double *x, int incx);
-cublasStatus_t cublasCscal_v2(cublasHandle_t handle, int n, const cuComplex *alpha,
-    cuComplex *x, int incx);
-cublasStatus_t cublasZscal_v2(cublasHandle_t handle, int n, const cuDoubleComplex *alpha,
-    cuDoubleComplex *x, int incx);
 
 cublasStatus_t cublasAxpyEx(cublasHandle_t handle, int n, const void *alpha,
     cudaDataType_t alphaType, const void *x, cudaDataType_t xType, int incx,

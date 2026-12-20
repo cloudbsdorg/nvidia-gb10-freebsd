@@ -43,7 +43,7 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
-INCS+=		${SDK_HEADERS}/cublas_geam_api.h
+INCS+=		${SDK_HEADERS}/cublas_geam_api.h ${SDK_HEADERS}/cublas_vector_update_api.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
 

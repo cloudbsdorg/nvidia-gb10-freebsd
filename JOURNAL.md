@@ -2314,3 +2314,9 @@ scratch in tmp/.
 - Route S/D/C/Z TRSV through the native triangular substitution for one right-hand side. Support signed vector increments and bypass scalar multiplication.
 - Cover unit and nonunit diagonals, transpose and conjugation, preserved padding, argument refusals, and fake stream submission.
 - Add conformance-fake definitions for the four generated wrappers. The guarded fake load reproduced the missing-symbol failure before this fix.
+
+## 2026-12-20 #2433 Add native typed vector swaps
+
+- Add S/D/C/Z SWAP to the native vector-update backend. Validate both vector views, honor signed increments, and preserve the stored element representation.
+- Collect typed update declarations in the installed SDK header. Guarded declaration reds and host/fake checks cover writes to both vectors, preserved padding, argument refusal, and closed streams.
+- Refuse overlapping active elements in different views before writing so no device workers race on a shared cell. Identical views remain valid, and interleaved views can share an allocation if their elements are disjoint.

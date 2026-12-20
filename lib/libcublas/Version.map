@@ -81,6 +81,10 @@ libcublas.so.13 {
 		cublasDcopy_v2;
 		cublasCcopy_v2;
 		cublasZcopy_v2;
+		cublasSswap_v2;
+		cublasDswap_v2;
+		cublasCswap_v2;
+		cublasZswap_v2;
 		cublasSdot_v2;
 		cublasDdot_v2;
 		cublasCdotu_v2;
