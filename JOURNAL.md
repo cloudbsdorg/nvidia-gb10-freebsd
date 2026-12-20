@@ -2276,3 +2276,13 @@ scratch in tmp/.
 
 - Add the public CgemmEx entry with complex FP32 scales and output. Accept complex FP32 and paired signed INT8 inputs. Decode the signed components before conjugation and validate each storage width independently.
 - Guarded declaration red, complex FP32 and INT8 arithmetic, numeric and argument failures, scalar pointer modes, and C/Z scalar and batched GEMM regressions.
+
+## 2026-12-20 #2433 Queue cuBLAS reductions and vector updates
+
+- Prioritize native operations adjacent to PyTorch complex dot and triangular solve dispatch, followed by related vector updates, outer products, and handle settings. The inspected pinned PyTorch, vLLM, and Triton call sites did not directly reach these entries on the current GB10 stack.
+- Conjugated extended dot (cublas-0091).
+- Typed reductions (cublas-0035, cublas-0036, cublas-0037, cublas-0038, cublas-0039, cublas-0040, cublas-0043, cublas-0044).
+- Triangular vector solves (cublas-0139, cublas-0140, cublas-0141, cublas-0142).
+- Vector swaps (cublas-0085, cublas-0086, cublas-0087, cublas-0088).
+- Outer products (cublas-0151, cublas-0152, cublas-0155, cublas-0156, cublas-0157, cublas-0158).
+- Handle atomics mode (cublas-0025, cublas-0026).
