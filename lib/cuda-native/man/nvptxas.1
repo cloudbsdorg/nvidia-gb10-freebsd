@@ -103,6 +103,11 @@ and
 .Li griddepcontrol.launch_dependents
 therefore emit no code.
 Comments before the terminating semicolon are accepted.
+A grid control at module scope is invalid.
+The lowerer leaves it unchanged so the compiler can report the unexpected
+.Li griddepcontrol
+token.
+Move the instruction into the intended kernel or device function, or remove it.
 Byte permutation accepts a register selector and all six specialized modes.
 An unpredicated exit in a kernel lowers to ret.
 An exit in a device function passes through unchanged.

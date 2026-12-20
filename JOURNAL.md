@@ -2511,3 +2511,11 @@ the semicolon. The source scanner now skips those comments and preserves
 line numbers. The runtime ordering test holds a producer event and checks
 that opting in to programmatic serialization still waits for its release.
 The four architecture rows await producer and consumer device runs.
+
+### #2433 Serial grid dependencies on SM 90, 100 and 103
+
+Six negative cases showed that the lowerer discarded grid controls after
+the closing brace of a kernel. Leave those statements for the compiler to
+diagnose. In a function the serial fallback still removes both operations.
+The native helper emitted identical images for the guarded and plain adds
+on all three targets. Producer and consumer device tests remain pending.

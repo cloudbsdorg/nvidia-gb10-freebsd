@@ -117,7 +117,7 @@ instruction(FILE *out, const char *p, const char *end, struct scope scope)
 	size_t n = sizeof(exit_op) - 1;
 
 	if (*p == 'g')
-		return (grid_control(p, end));
+		return (scope.depth ? grid_control(p, end) : NULL);
 	if (scope.entry && scope.depth && (size_t)(end - p) > n &&
 	    !memcmp(p, exit_op, n)) {
 		p += n;

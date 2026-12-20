@@ -32,13 +32,17 @@ def setUpModule():
 
 def lower(body, target="sm_80"):
     prefix = '.version 8.8\n.target ' + target + '\n.entry k() {'
-    data = (prefix + body + '}').encode()
+    return lower_module(prefix + body + '}')[len(prefix):-1]
+
+
+def lower_module(source):
+    data = source.encode()
     size = ctypes.c_size_t()
     output = library.ptx_lower(data, len(data), ctypes.byref(size))
     if not output:
         raise MemoryError
     try:
-        return ctypes.string_at(output, size.value).decode()[len(prefix):-1]
+        return ctypes.string_at(output, size.value).decode()
     finally:
         ctypes.CDLL(None).free(ctypes.c_void_p(output))
 
@@ -144,7 +148,7 @@ class Integer(unittest.TestCase):
 .reg .b64 %rd; .reg .b32 %d; .reg .b32 %a; .reg .b32 %b; .reg .b16 %h;
 ld.param.u64 %rd,[ptr]; ld.global.b32 %a,[%rd];
 ld.global.b32 %b,[%rd+4]; ld.global.b32 %d,[%rd+8];
-{lower(body)}
+{lower(body, "sm_" + target)}
 st.global.b32 [%rd],%d; ret; }}"""
         result = subprocess.run([os.environ['CUDA_NATIVE_PTX_COMPILER'],
                                  '--sm', sm], input=kernel.encode(),
@@ -700,7 +704,7 @@ st.global.b32 [%rd],%d; ret; }}"""
             self.assertEqual(lower(body), body)
 
     def test_serial_grid_controls(self):
-        for target in ('sm_121', 'sm_120'):
+        for target in ('sm_121', 'sm_120', 'sm_103', 'sm_100', 'sm_90'):
             for action in ('wait', 'launch_dependents'):
                 op = 'griddepcontrol.' + action
                 for gap in ('/* barrier */', ' // comment\n', ' /* a */ /* b */ '):
@@ -711,6 +715,41 @@ st.global.b32 [%rd],%d; ret; }}"""
                              '// no terminator;', '/* closed */', '.bad;'):
                     body = op + tail
                     self.assertEqual(lower(body, target), body)
+
+    def test_grid_module_scope(self):
+        for target in ('sm_103', 'sm_100', 'sm_90'):
+            for action in ('wait', 'launch_dependents'):
+                with self.subTest(target=target, action=action):
+                    op = f'griddepcontrol.{action};'
+                    prefix = f'.version 8.8\n.target {target}\n.entry k() {{ret;}}\n'
+                    # Invalid instructions outside a function need a diagnostic.
+                    self.assertEqual(lower_module(prefix + op), prefix + op)
+                    func = '.func f() { { ' + op + ' } ret; }'
+                    self.assertEqual(lower_module(prefix + func),
+                                     prefix + '.func f() { {  } ret; }')
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_grid_diagnostic(self):
+        for sm in ('103', '100', '90'):
+            for action in ('wait', 'launch_dependents'):
+                with self.subTest(sm=sm, action=action):
+                    module = (f'.version 8.8\n.target sm_{sm}\n.entry k() {{ret;}}\n'
+                              f'griddepcontrol.{action};\n')
+                    result = subprocess.run(
+                        [os.environ['CUDA_NATIVE_PTX_COMPILER'], '--sm', sm],
+                        input=lower_module(module).encode(), capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b'griddepcontrol', result.stderr)
+                    self.assertEqual(result.stdout, b'')
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_serial_grid(self):
+        add = 'add.u32 %d,%a,%b;'
+        body = 'griddepcontrol.wait;' + add + 'griddepcontrol.launch_dependents;'
+        for sm in ('103', '100', '90'):
+            with self.subTest(sm=sm):
+                self.assertEqual(self.compile_body(body, sm, sm, '8.8'),
+                                 self.compile_body(add, sm, sm, '8.8'))
 
     def test_grid(self):
         for action in ('wait', 'launch_dependents'):
