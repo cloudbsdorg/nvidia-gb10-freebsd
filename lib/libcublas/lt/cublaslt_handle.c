@@ -7,11 +7,28 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <cuda_runtime_api.h>
 
+#include "../cublas_internal.h"
 #include "../cublas_version.h"
 #include "cublaslt_internal.h"
+
+enum cblt_backend
+cblt_backend_select(void)
+{
+	const char *backend = getenv(CB_BACKEND_ENV);
+
+	if (backend != NULL && strcmp(backend, CB_BACKEND_HOST) == 0)
+		return (CBLT_HOST);
+#ifdef CB_HAVE_DEVICE
+	if (backend == NULL || *backend == '\0' ||
+	    strcmp(backend, CB_BACKEND_DEVICE) == 0)
+		return (CBLT_DEVICE);
+#endif
+	return (CBLT_UNAVAILABLE);
+}
 
 int
 cblt_handle_valid(cublasLtHandle_t h)

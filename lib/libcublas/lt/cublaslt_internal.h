@@ -19,6 +19,9 @@ struct cublasLtContext {
 	uint32_t magic;
 };
 
+enum cblt_backend { CBLT_UNAVAILABLE, CBLT_HOST, CBLT_DEVICE };
+
+enum cblt_backend cblt_backend_select(void);
 int cblt_handle_valid(cublasLtHandle_t h);
 bool cblt_object_live(const void *object, uint32_t magic);
 cublasStatus_t cblt_attr_load(const void *value, size_t width, void *buf,

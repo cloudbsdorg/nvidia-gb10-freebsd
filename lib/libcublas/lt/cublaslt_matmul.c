@@ -3,13 +3,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 #include <limits.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "cublas_api_args.h"
 #include "cublaslt_internal.h"
 #include "cublaslt_narrow.h"
-#include "../cublas_internal.h"
 
 #define READ_ATTRIBUTE(dst, object, slot) \
 	memcpy(&(dst), (object)->attr[(slot)], sizeof(dst))
@@ -24,8 +22,6 @@ narrow_input_type(int32_t type)
 {
 	return (type == CUDA_R_4F_E2M1 ? CBLT_INPUT_FP4 : CBLT_INPUT_FP8);
 }
-
-enum narrow_backend { NARROW_UNAVAILABLE, NARROW_HOST, NARROW_DEVICE };
 
 /* Alignment of caller-provided workspace required by cuBLASLt. */
 #define CBLT_WORKSPACE_ALIGNMENT 256
@@ -239,21 +235,6 @@ narrow_plan(struct cblt_narrow_job *job, cublasLtMatmulDesc_t desc,
 	return (narrow_scales_check(job, desc));
 }
 
-static enum narrow_backend
-narrow_select_backend(void)
-{
-	const char *backend = getenv(CB_BACKEND_ENV);
-
-	if (backend != NULL && strcmp(backend, CB_BACKEND_HOST) == 0)
-		return (NARROW_HOST);
-#ifdef CB_HAVE_DEVICE
-	if (backend == NULL || *backend == '\0' ||
-	    strcmp(backend, CB_BACKEND_DEVICE) == 0)
-		return (NARROW_DEVICE);
-#endif
-	return (NARROW_UNAVAILABLE);
-}
-
 cublasStatus_t
 cb_impl_cublasLtMatmulAlgoGetIds(
     const struct cb_args_cublasLtMatmulAlgoGetIds *a)
@@ -293,17 +274,17 @@ cb_impl_cublasLtMatmulAlgoInit(
 static cublasStatus_t
 narrow_waves(const struct cblt_narrow_job *job, float *waves)
 {
-	switch (narrow_select_backend()) {
-	case NARROW_HOST:
+	switch (cblt_backend_select()) {
+	case CBLT_HOST:
 		*waves = CBLT_HOST_WAVES;
 		return (CUBLAS_STATUS_SUCCESS);
-	case NARROW_DEVICE:
+	case CBLT_DEVICE:
 #ifdef CB_HAVE_DEVICE
 		return (cblt_narrow_device_waves(job, waves));
 #else
 		break;
 #endif
-	case NARROW_UNAVAILABLE:
+	case CBLT_UNAVAILABLE:
 		break;
 	}
 	(void)job;
@@ -362,7 +343,7 @@ cb_impl_cublasLtMatmulAlgoGetHeuristic(
 	    a->Cdesc, a->Ddesc, NULL);
 	if (status != CUBLAS_STATUS_SUCCESS)
 		return (status);
-	if (narrow_select_backend() == NARROW_UNAVAILABLE)
+	if (cblt_backend_select() == CBLT_UNAVAILABLE)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 
 	a->heuristicResultsArray[0] = (cublasLtMatmulHeuristicResult_t){
@@ -376,16 +357,16 @@ cb_impl_cublasLtMatmulAlgoGetHeuristic(
 static cublasStatus_t
 narrow_dispatch(const struct cblt_narrow_job *job, cudaStream_t stream)
 {
-	const enum narrow_backend backend = narrow_select_backend();
+	const enum cblt_backend backend = cblt_backend_select();
 
-	if (backend == NARROW_HOST) {
+	if (backend == CBLT_HOST) {
 		for (size_t col = 0; col < job->n; col++)
 			for (size_t row = 0; row < job->m; row++)
 				cblt_narrow_cell(job, row, col);
 		return (CUBLAS_STATUS_SUCCESS);
 	}
 #ifdef CB_HAVE_DEVICE
-	if (backend == NARROW_DEVICE)
+	if (backend == CBLT_DEVICE)
 		return (cblt_narrow_device(job, stream));
 #else
 	(void)stream;

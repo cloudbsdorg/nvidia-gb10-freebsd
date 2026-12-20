@@ -9,7 +9,7 @@ SHLIB_MAJOR=	13
 VERSION_MAP=	${.CURDIR}/Version.map
 API=		${.CURDIR}/../api
 SRCS=		cublaslt_handle.c cublaslt_status.c cublaslt_object.c cublaslt_algo.c \
-		cublaslt_matmul.c \
+		cublaslt_matmul.c cublaslt_transform.c \
 		cublaslt_api_gen.c
 SDKINC?=	${.CURDIR}/../../cuda-native/sdk/include
 CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
@@ -28,7 +28,7 @@ CUDAFLAGS=	-x cuda --cuda-path=${CUDA_NATIVE_SDK} --cuda-gpu-arch=sm_120 \
 CFLAGS+=	-DCB_HAVE_DEVICE
 LDFLAGS+=	-L${CUDA_NATIVE_SDK}/lib64
 LDADD+=		-lcudart
-OBJS+=		cublaslt_narrow.o
+OBJS+=		cublaslt_narrow.o cublaslt_transform_kernel.o
 NARROW_CUDA=	${.CURDIR}/../device/cublaslt_narrow.cu
 NARROW_DEPS=	${NARROW_CUDA} ${.CURDIR}/cublaslt_narrow.h ${.CURDIR}/../gemm_math.h
 cublaslt_narrow.o: ${NARROW_DEPS}
@@ -37,6 +37,16 @@ cublaslt_narrow.o: ${NARROW_DEPS}
 cublaslt_narrow.pico: ${NARROW_DEPS}
 	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
 	    -c ${NARROW_CUDA} -o ${.TARGET}
+TRANSFORM_CUDA=	${.CURDIR}/../device/cublaslt_transform.cu
+TRANSFORM_DEPS=	${TRANSFORM_CUDA} ${.CURDIR}/cublaslt_transform.h \
+		${.CURDIR}/../vector_value.h ${.CURDIR}/../gemm_math.h \
+		${SDKINC}/cublasLt.h
+cublaslt_transform_kernel.o: ${TRANSFORM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} \
+	    -c ${TRANSFORM_CUDA} -o ${.TARGET}
+cublaslt_transform_kernel.pico: ${TRANSFORM_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${CUDAFLAGS} -fPIC \
+	    -c ${TRANSFORM_CUDA} -o ${.TARGET}
 .endif
 
 # The wrappers of the wide entry points and their argument structs are
@@ -49,7 +59,7 @@ cublaslt_api_gen.c: ${API}/cublas_api.def ${API}/genapi.awk cublas_api_args.h
 	awk -v mode=wrapper -v select=lt -f ${API}/genapi.awk \
 	    ${API}/cublas_api.def > ${.TARGET}
 
-cublaslt_matmul.o cublaslt_matmul.pico cublaslt_api_gen.o cublaslt_api_gen.pico: \
-    cublas_api_args.h
+cublaslt_matmul.o cublaslt_matmul.pico cublaslt_api_gen.o cublaslt_api_gen.pico \
+    cublaslt_transform.o cublaslt_transform.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>

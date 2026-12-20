@@ -26,6 +26,7 @@ libcublasLt.so.13 {
 		cublasLtMatmulPreferenceGetAttribute;
 		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
+		cublasLtMatrixTransform;
 		cublasLtMatrixTransformDescCreate;
 		cublasLtMatrixTransformDescDestroy;
 		cublasLtMatrixTransformDescGetAttribute;

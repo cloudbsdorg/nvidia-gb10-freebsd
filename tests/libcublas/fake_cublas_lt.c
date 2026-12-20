@@ -175,3 +175,10 @@ cb_impl_cublasLtMatmul(const struct cb_args_cublasLtMatmul *a)
 	(void)a;
 	return (CUBLAS_STATUS_NOT_SUPPORTED);
 }
+
+cublasStatus_t
+cb_impl_cublasLtMatrixTransform(const struct cb_args_cublasLtMatrixTransform *args)
+{
+	(void)args;
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+}

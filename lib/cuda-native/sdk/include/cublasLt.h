@@ -226,6 +226,11 @@ cublasStatus_t cublasLtMatmulPreferenceSetAttribute(
 cublasStatus_t cublasLtMatmulPreferenceDestroy(
     cublasLtMatmulPreference_t pref);
 
+cublasStatus_t cublasLtMatrixTransform(cublasLtHandle_t lightHandle,
+    cublasLtMatrixTransformDesc_t transformDesc, const void *alpha,
+    const void *A, cublasLtMatrixLayout_t Adesc, const void *beta,
+    const void *B, cublasLtMatrixLayout_t Bdesc, void *C,
+    cublasLtMatrixLayout_t Cdesc, cudaStream_t stream);
 cublasStatus_t cublasLtMatrixTransformDescCreate(
     cublasLtMatrixTransformDesc_t *transformDesc, cudaDataType scaleType);
 cublasStatus_t cublasLtMatrixTransformDescDestroy(

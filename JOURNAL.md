@@ -2220,3 +2220,8 @@ scratch in tmp/.
 
 - Add transform descriptor creation, destruction, and attribute access for the scale type, pointer mode, and both operand operations.
 - Guarded missing-declaration reds, host defaults and round trips, width checks, and wrong object and buffer validation.
+
+## 2026-12-20 #2433 Add native cuBLASLt matrix transforms
+
+- Transform linear row- and column-major floating layouts, including transposition, conjugate transposition, strided batches, and host or device scalar pointers.
+- Guarded missing-declaration and boundary reds, host arithmetic and argument checks, fake stream submission and missing-image status, and existing FP8 and FP4 regressions.
