@@ -117,7 +117,17 @@ ptx_mma_form(const char *p, const char *end)
 		{ .op = "mma.sync.aligned.m16n8k8.row.col.f16.f16.f16.f16",
 		  .input = MMA_F16, .outputs = PAIR, .blocks = 1 },
 		{ .op = "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32",
-		  .input = MMA_BF16, .outputs = QUAD, .blocks = PAIR }
+		  .input = MMA_BF16, .outputs = QUAD, .blocks = PAIR },
+#define FP8_FORM(kind, a, b) \
+		{ .op = "mma.sync.aligned.m16n8k32.row.col.f32." a "." b ".f32", \
+		  .input = kind, .outputs = QUAD, .blocks = PAIR }, \
+		{ .op = "mma.sync.aligned.kind::f8f6f4.m16n8k32.row.col.f32." \
+		  a "." b ".f32", .input = kind, .outputs = QUAD, .blocks = PAIR }
+		FP8_FORM(MMA_E4M3_E4M3, "e4m3", "e4m3"),
+		FP8_FORM(MMA_E4M3_E5M2, "e4m3", "e5m2"),
+		FP8_FORM(MMA_E5M2_E4M3, "e5m2", "e4m3"),
+		FP8_FORM(MMA_E5M2_E5M2, "e5m2", "e5m2")
+#undef FP8_FORM
 	};
 
 	for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
@@ -193,6 +203,51 @@ dot_half_pair(FILE *out, unsigned acc)
 	}
 }
 
+static bool
+fp8_input(enum mma_input input)
+{
+	return (input >= MMA_E4M3_E4M3);
+}
+
+/* Operand formats of a mixed-format FP8 product. */
+static bool
+fp8_e4m3(enum mma_input input, bool left)
+{
+	if (left)
+		return (input == MMA_E4M3_E4M3 || input == MMA_E4M3_E5M2);
+	return (input == MMA_E4M3_E4M3 || input == MMA_E5M2_E4M3);
+}
+
+/* PTX ISA 9.7.16.5.9. A packed word holds four consecutive terms, the
+ * lowest byte first. Widen each exactly to binary32 in prefix0..prefix3
+ * by way of the binary16 pair conversion for each 16-bit half. */
+static void
+decode_fp8_word(FILE *out, const char *src, const char *prefix, bool e4m3)
+{
+	enum { HALF_BITS = WORD_BITS / PAIR };
+
+	for (unsigned half = 0; half < PAIR; half++) {
+		fprintf(out, "shr.u32 %%__cn_x,%s,%u;"
+		    "cvt.u16.u32 %%__cn_h,%%__cn_x;", src, half * HALF_BITS);
+		ptx_fp8(out, e4m3, false, "%__cn_f", "%__cn_h", "%__cn_h");
+		for (unsigned lane = 0; lane < PAIR; lane++) {
+			char dst[REGISTER_SIZE];
+
+			(void)snprintf(dst, sizeof(dst), "%s%u", prefix,
+			    half * PAIR + lane);
+			ptx_unpack_half(out, dst, "%__cn_f", lane);
+		}
+	}
+}
+
+static void
+dot_fp8_word(FILE *out, unsigned acc)
+{
+	for (unsigned i = 0; i < GROUP_LANES; i++)
+		fprintf(out, "fma.rn.f32 %%__cn_c%u,%%__cn_p%u,%%__cn_q%u,"
+		    "%%__cn_c%u;", acc, i, i, acc);
+}
+
 /* PTX ISA 9.7.16.5.6-7. Each additional k4 block contributes
  * two A registers (rows 0-7 and 8-15) and one B register per lane.
  * Native cvt.rna.tf32.f32 stores TF32 in a binary32 word. */
@@ -206,12 +261,19 @@ multiply_block(FILE *out, enum mma_input input, unsigned block,
 		for (unsigned col = 0; col < COLUMNS_PER_LANE; col++) {
 			gather_word(out, b->reg[block], "%__cn_col",
 			    col * GROUP_LANES + k, "%__cn_b");
+			if (fp8_input(input))
+				decode_fp8_word(out, "%__cn_b", "%__cn_q",
+				    fp8_e4m3(input, false));
 			for (unsigned row = 0; row < rows; row++) {
 				unsigned acc = row * COLUMNS_PER_LANE + col;
 
 				gather_word(out, a->reg[block * rows + row],
 				    "%__cn_row", k, "%__cn_a");
-				if (input == MMA_S8)
+				if (fp8_input(input)) {
+					decode_fp8_word(out, "%__cn_a", "%__cn_p",
+					    fp8_e4m3(input, true));
+					dot_fp8_word(out, acc);
+				} else if (input == MMA_S8)
 					dot_word(out, acc);
 				else if (input == MMA_F16)
 					dot_half_pair(out, acc);
@@ -243,6 +305,11 @@ ptx_mma(FILE *out, enum mma_input input, const struct vector_access *d,
 	    ".reg .b32 %__cn_col;", out);
 	if (input == MMA_F16)
 		fputs(".reg .b32 %__cn_left; .reg .b32 %__cn_right;", out);
+	if (fp8_input(input)) {
+		fputs(".reg .b16 %__cn_h; .reg .b32 %__cn_f;", out);
+		for (i = 0; i < GROUP_LANES; i++)
+			fprintf(out, ".reg .b32 %%__cn_p%u; .reg .b32 %%__cn_q%u;", i, i);
+	}
 	for (i = 0; i < count; i++)
 		fprintf(out, ".reg .b32 %s;", acc[i]);
 	(void)ptx_lane(out, "%__cn_i", "%laneid");

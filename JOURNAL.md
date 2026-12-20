@@ -2191,3 +2191,11 @@ Gather eight terms per output, widen binary16 pairs and accumulate with
 binary32 FMA. Round packed destinations after all inputs have been read.
 The all-lane reference and native compilation on sm_120 and sm_121 pass.
 GB206 and GB10 comparisons remain pending.
+
+## 2026-12-20 #2433 FP8 m16n8k32 matrix products
+
+Gather four consecutive depth terms per word. Decode the two halfwords
+with the existing E4M3 or E5M2 converter, choosing the format independently
+for each operand. The warp reference checks all 128 binary32 outputs and
+aliased destinations with and without kind::f8f6f4. GB206 and GB10 device
+comparisons remain pending.

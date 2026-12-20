@@ -98,6 +98,11 @@ TF32 register fragments and accumulate with binary32 fused multiply-add
 in increasing depth order.
 The mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 form widens
 each packed BF16 pair and accumulates in the same order.
+The mma.sync.aligned.m16n8k32.row.col.f32 forms, with or without
+kind::f8f6f4, take e4m3 or e5m2 for either operand.
+Each packed byte is widened exactly to binary32 and accumulated in
+increasing depth order.
+Binary16 accumulators and the sparse and block scaled forms stay unsupported.
 For m16n8k8.row.col with two binary16 inputs, C and D must both use
 packed binary16 pairs or both use binary32 registers.
 The assembler widens half inputs, accumulates in binary32 and rounds

@@ -361,6 +361,84 @@ st.global.b32 [%rd],%d; ret; }}"""
                 self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a; add.u32 %d,%d,%e;',
                                   target=sm, sm=sm, version='8.6')
 
+    def test_fp8_mma(self):
+        import struct
+        lanes, group, depth, columns, rows, pair, byte = 32, 4, 32, 8, 16, 2, 8
+        sign = 1 << (byte - 1)
+        spec = {'e4m3': (3, 7, 0x7e), 'e5m2': (2, 15, 0x7b)}
+        rng = random.Random(0)
+        fused = ctypes.CDLL(None).fmaf
+        fused.argtypes = [ctypes.c_float] * 3
+        fused.restype = ctypes.c_float
+
+        def decode(kind, code):
+            fraction, bias, maximum = spec[kind]
+            exp, tail = divmod(code & (sign - 1), 1 << fraction)
+            value = (bool(exp) + tail / (1 << fraction)) * 2.0 ** (max(exp, 1) - bias)
+            return -value if code & sign else value
+
+        def matrix(kind, height):
+            top = spec[kind][2]
+            return [[rng.randrange(top + 1) | rng.choice((0, sign)) for _ in range(depth)]
+                    for _ in range(height)]
+
+        def words(data, start):
+            return [int.from_bytes(bytes(row[start + k * group + i] for i in range(group)), 'little')
+                    for row in data for k in range(group)]
+        for prefix in ('', 'kind::f8f6f4.'):
+            for left_kind, right_kind in (('e4m3', 'e4m3'), ('e4m3', 'e5m2'),
+                                          ('e5m2', 'e4m3'), ('e5m2', 'e5m2')):
+                a, bt = matrix(left_kind, rows), matrix(right_kind, columns)
+                warp = {}
+                for block, start in enumerate(range(0, depth, depth // pair)):
+                    warp[f'%a{block * pair}'] = words(a[:columns], start)
+                    warp[f'%a{block * pair + 1}'] = words(a[columns:], start)
+                    warp[f'%b{block}'] = words(bt, start)
+                names = ['%a0', '%b0', '%d', '%e']
+                dest = '{' + ','.join(names) + '}'
+                op = (f'mma.sync.aligned.{prefix}m16n8k32.row.col.f32.'
+                      f'{left_kind}.{right_kind}.f32')
+                body = f'{op} {dest},{{%a0,%a1,%a2,%a3}},{{%b0,%b1}},{{%c0,%c1,%c2,%c3}};'
+                with self.subTest(prefix=prefix, left=left_kind, right=right_kind):
+                    self.assertNotEqual(lower(body), body)
+                    for lane in range(lanes):
+                        inputs = {f'c{i}': float(lane - i) for i in range(len(names))}
+                        regs = evaluate_registers(
+                            body, warp=warp, **inputs,
+                            **{'tid.x': lane, 'tid.y': 0, 'tid.z': 0, 'ntid.x': lanes, 'ntid.y': 1})
+                        for i, name in enumerate(names):
+                            row = lane // group + columns * (i // pair)
+                            col = pair * (lane % group) + i % pair
+                            expected = ctypes.c_float(inputs[f'c{i}']).value
+                            for k in range(depth):
+                                expected = fused(decode(left_kind, a[row][k]),
+                                                 decode(right_kind, bt[col][k]), expected)
+                            self.assertEqual(regs[name], expected)
+        op = 'mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e5m2.f32'
+        body = f'{op} {{%a0,%b0,%d,%e}},{{%a0,%a1,%a2,%a3}},{{%b0,%b1}},{{%c0,%c1,%c2,%c3}};'
+        for old, new in [('{%a0,%a1,%a2,%a3}', '{%a0,%a1}'), ('{%b0,%b1}', '{%b0}'),
+                         ('{%b0,%b1}', '{%b0,%b1,%b2}'), ('%c3', '%__cn_c0'),
+                         ('{%a0,%b0', '{%__cn_x,%b0'), ('e4m3.e5m2', 'e4m3.f32'),
+                         ('e4m3.e5m2', 'e4m3.e4m3.s8'), ('row.col', 'col.row'),
+                         ('.f32.e4m3', '.f16.e4m3'), ('m16n8k32', 'm16n8k16'),
+                         ('aligned.', 'aligned.kind::f8f6f4.sparse.'), (';', ''),
+                         (op, '@%p ' + op), (op + ' ', op)]:
+            bad = body.replace(old, new)
+            self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_fp8_mma(self):
+        for sm in ('120', '121'):
+            for prefix in ('', 'kind::f8f6f4.'):
+                for kinds in ('e4m3.e4m3', 'e4m3.e5m2', 'e5m2.e4m3', 'e5m2.e5m2'):
+                    op = f'mma.sync.aligned.{prefix}m16n8k32.row.col.f32.{kinds}.f32'
+                    dest = '{%d,%b,%a,%e}'
+                    body = (f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{{%a,%b,%d,%e}},'
+                            f'{{%d,%e}},{dest};')
+                    with self.subTest(sm=sm, op=op):
+                        self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a;',
+                                          target=sm, sm=sm, version='8.6')
+
     def test_stmatrix(self):
         side, lanes, word_bytes = 8, WORD, WORD // 8
         prefix = 'stmatrix.sync.aligned.m8n8'

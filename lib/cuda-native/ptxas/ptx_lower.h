@@ -17,7 +17,8 @@ struct vector_access {
 	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
 	const char *kind;
 };
-enum mma_input { MMA_S8, MMA_TF32, MMA_BF16, MMA_F16 };
+enum mma_input { MMA_S8, MMA_TF32, MMA_BF16, MMA_F16,
+    MMA_E4M3_E4M3, MMA_E4M3_E5M2, MMA_E5M2_E4M3, MMA_E5M2_E5M2 };
 struct mma_form {
 	const char *op;
 	enum mma_input input;
