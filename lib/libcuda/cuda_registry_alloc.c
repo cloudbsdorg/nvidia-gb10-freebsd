@@ -11,6 +11,7 @@
 #include <stdlib.h>
 
 #include "cuda_internal.h"
+#include "cuda_array_internal.h"
 #include "cuda_pointer_internal.h"
 #include "cuda_registry_internal.h"
 #include "cuda_vmm_internal.h"
@@ -97,6 +98,7 @@ cuda_registry_release_allocations(struct CUctx_st *context)
 	 * allocations. */
 	cuda_sync_drop_context(context);
 	cuda_module_drop_context(context);
+	cuda_array_drop_context(context);
 	entry = take_allocations(context);
 	while (entry != NULL) {
 		next = entry->next;

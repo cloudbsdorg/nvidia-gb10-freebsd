@@ -217,6 +217,10 @@ libcuda
 .Fn cuMemSetAccess "CUdeviceptr ptr" "size_t size" "const CUmemAccessDesc *desc" "size_t count"
 .Ft CUresult
 .Fn cuPointerSetAttribute "const void *value" "CUpointer_attribute attribute" "CUdeviceptr ptr"
+.Fn cuArrayCreate "CUarray *out" "const CUDA_ARRAY_DESCRIPTOR *desc"
+.Fn cuArray3DCreate "CUarray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc"
+.Fn cuArrayGetDescriptor "CUDA_ARRAY_DESCRIPTOR *desc" "CUarray handle"
+.Fn cuArrayDestroy "CUarray handle"
 .Fn cuPointerGetAttribute "void *data" "CUpointer_attribute attribute" "CUdeviceptr ptr"
 .Ft CUresult
 .Fn cuPointerGetAttributes "unsigned int numAttributes" "CUpointer_attribute *attributes" "void **data" "CUdeviceptr ptr"
@@ -1349,6 +1353,18 @@ makes video memory with a page size of two mebibytes, and fills the page
 tables of the GPU when the access is set: read only for a read access and
 whole for a read and write access.
 The fake provider keeps ranges of synthetic addresses of its own.
+.Ss Arrays
+.Fn cuArrayCreate
+and
+.Fn cuArray3DCreate
+allocate private device storage for ordinary arrays in the current context.
+The native layouts support one, two or four channels of integer,
+half or single precision elements with zero flags.
+.Fn cuArrayGetDescriptor
+reports the flat descriptor for one or two dimensions.
+.Fn cuArrayDestroy
+or context teardown frees the backing object.
+Texture and surface binding remain unsupported.
 .Ss Pointers, registered memory and calls on a stream
 .Fn cuPointerSetAttribute
 accepts zero or one for

@@ -43,6 +43,10 @@ CUDA_1.0 {
 		cuDeviceGetExecAffinitySupport;
 		cuCtxDestroy;
 		cuCtxSynchronize;
+		cuArrayCreate;
+		cuArray3DCreate;
+		cuArrayGetDescriptor;
+		cuArrayDestroy;
 		cuMemAlloc;
 		cuMemAllocPitch;
 		cuMemFree;
