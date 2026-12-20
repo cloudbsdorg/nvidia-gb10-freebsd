@@ -22,11 +22,13 @@ inc=$root/lib/cuda-native/sdk/include
 env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all
 env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
     make -C "$blas" -j4 all CUDA_NATIVE_SDK="$build_sdk"
-cc -std=c11 -Wall -Wextra -Werror -I"$inc" \
-    "$root/tests/libcublas/gemm_ex_precision_test.c" \
-    "$work/blas/libcublas.so.13" "$sdk/lib64/libcudart.so.13" \
-    -Wl,-rpath,"$work/blas" -Wl,-rpath,"$work/lt" -Wl,-rpath,"$sdk/lib64" \
-    -o "$work/gemm-ex"
+for fixture in gemm_ex_precision_test gemm_ex_int8_test; do
+    cc -std=c11 -Wall -Wextra -Werror -I"$inc" \
+        "$root/tests/libcublas/$fixture.c" \
+        "$work/blas/libcublas.so.13" "$sdk/lib64/libcudart.so.13" \
+        -Wl,-rpath,"$work/blas" -Wl,-rpath,"$work/lt" -Wl,-rpath,"$sdk/lib64" \
+        -o "$work/$fixture"
+done
 export LD_LIBRARY_PATH="$work/blas:$work/lt:$sdk/lib64"
 export CUDA_NATIVE_DRIVER_LIBRARY="$sdk/lib64/libcuda.so.1"
 export CUDA_NATIVE_BACKEND="$provider"
@@ -36,9 +38,12 @@ if [ "$mode" = fake ]; then
 fi
 export CUBLAS_NATIVE_BACKEND
 failed=0
-for tuple in double complex; do
-    if CUDA_NATIVE_STUB_TRACE="$work/$tuple.trace" \
-        "$work/gemm-ex" "$tuple" "$mode"; then
+for tuple in double complex int8; do
+    case "$tuple" in
+    int8) set -- "$work/gemm_ex_int8_test" "$mode" ;;
+    *) set -- "$work/gemm_ex_precision_test" "$tuple" "$mode" ;;
+    esac
+    if CUDA_NATIVE_STUB_TRACE="$work/$tuple.trace" "$@"; then
         printf 'ok   %s GemmEx %s\n' "$tuple" "$mode"
     else
         printf 'FAIL %s GemmEx %s\n' "$tuple" "$mode" >&2
@@ -46,8 +51,11 @@ for tuple in double complex; do
     fi
 done
 if [ "$mode" = fake ] && [ "$failed" -eq 0 ]; then
-    forms=3
-    for tuple in double complex; do
+    for tuple in double complex int8; do
+        case "$tuple" in
+        int8) forms=1 ;;
+        *) forms=3 ;;
+        esac
         awk -v expected="$forms" -v tuple="$tuple" '
             /"event":"launch"/ { count++; if (/"status":0/) accepted++ }
             END {

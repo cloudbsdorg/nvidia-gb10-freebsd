@@ -19,7 +19,7 @@
 
 /* Storage compatibility classes. Both FP32 classes use FP32 accumulation. */
 enum compute_class {
-	COMPUTE_NONE, COMPUTE_16, COMPUTE_32, COMPUTE_32_FAST, COMPUTE_64
+	COMPUTE_NONE, COMPUTE_16, COMPUTE_32, COMPUTE_32_FAST, COMPUTE_64, COMPUTE_INT32
 };
 
 static enum compute_class
@@ -35,6 +35,8 @@ compute_class_of(int compute)
 		return (COMPUTE_32_FAST);
 	case CUBLAS_COMPUTE_64F:
 		return (COMPUTE_64);
+	case CUBLAS_COMPUTE_32I:
+		return (COMPUTE_INT32);
 	case CUBLAS_COMPUTE_16F:
 	case CUBLAS_COMPUTE_16F_PEDANTIC:
 		return (COMPUTE_16);
@@ -49,6 +51,10 @@ static int
 dtype_of(int type)
 {
 	switch (type) {
+	case CUDA_R_8I:
+		return (CB_I8);
+	case CUDA_R_32I:
+		return (CB_I32);
 	case CUDA_C_32F:
 		return (CB_C32);
 	case CUDA_R_64F:
@@ -76,7 +82,8 @@ static const combo combos[] = {
 	{ CB_BF16, CB_F32, COMPUTE_32 }, { CB_F16, CB_F16, COMPUTE_16 },
 	{ .in = CB_F32, .out = CB_F32, .compute = COMPUTE_32_FAST },
 	{ .in = CB_F64, .out = CB_F64, .compute = COMPUTE_64 },
-	{ .in = CB_C32, .out = CB_C32, .compute = COMPUTE_32 }
+	{ .in = CB_C32, .out = CB_C32, .compute = COMPUTE_32 },
+	{ .in = CB_I8, .out = CB_I32, .compute = COMPUTE_INT32 }
 };
 #define NCOMBOS ((int)(sizeof(combos) / sizeof(combos[0])))
 
@@ -109,7 +116,9 @@ static cublasStatus_t
 check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
 	*cls = compute_class_of(g->compute);
-	if (*cls == COMPUTE_NONE)
+	/* The scalar Ex call has directly checkable INT8 operand alignment. */
+	if (*cls == COMPUTE_NONE ||
+	    (*cls == COMPUTE_INT32 && g->form != CB_FORM_SINGLE))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	if (g->ex && !algo_valid(g->algo))
 		return (CUBLAS_STATUS_INVALID_VALUE);
@@ -132,6 +141,8 @@ read_scales(const struct cb_gemm *g, struct cb_job *job, enum compute_class cls)
 		dtype = CB_F16;
 	else if (cls == COMPUTE_64)
 		dtype = CB_F64;
+	else if (cls == COMPUTE_INT32)
+		dtype = CB_I32;
 	else if (job->adt == CB_C32)
 		dtype = CB_C32;
 
@@ -232,10 +243,32 @@ wide_layout_fits(const struct cb_gemm *g, int width)
 	    matrix_extent_fits(c, g->sc, g->batch, width));
 }
 
+/* The public GemmEx INT8 contract requires four-byte aligned A/B and ld. */
+static bool
+int8_input_aligned(const void *operand, int ld)
+{
+	enum { GEMM_INT8_ALIGNMENT = 4 };
+
+	return ((uintptr_t)operand % GEMM_INT8_ALIGNMENT == 0 &&
+	    ld % GEMM_INT8_ALIGNMENT == 0);
+}
+
+static bool
+int8_layout_valid(const struct cb_gemm *g)
+{
+	const long long c = matrix_last(g->m, g->n, g->ldc);
+
+	return (int8_input_aligned(g->A, g->lda) &&
+	    int8_input_aligned(g->B, g->ldb) &&
+	    matrix_extent_fits(c, g->sc, g->batch, sizeof(int32_t)));
+}
+
 /* The pointers a request names, for a request that does work. */
 static cublasStatus_t
 check_pointers(const struct cb_gemm *g)
 {
+	if (g->at == CUDA_R_8I && !int8_layout_valid(g))
+		return (CUBLAS_STATUS_INVALID_VALUE);
 	if (g->form == CB_FORM_POINTERS)
 		return (g->Aarr != NULL && g->Barr != NULL && g->Carr != NULL ?
 		    CUBLAS_STATUS_SUCCESS : CUBLAS_STATUS_INVALID_VALUE);

@@ -8,7 +8,8 @@
  * by their bit patterns: a half and a bfloat16 are a 16-bit integer here,
  * converted with round to nearest even, so the host and the device round
  * the same way and neither needs the type headers of the other. The sum
- * uses FP64 for double matrices and FP32 for the other real matrix types.
+ * uses FP64 for double matrices, INT32 for INT8 inputs, and FP32 for the
+ * other real matrix types.
  * When alpha is zero the product is not read, and when beta is zero C is
  * not read.
  */
@@ -29,7 +30,9 @@
 #endif
 
 /* The element types of a matrix. */
-enum cb_dtype { CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_DTYPES };
+enum cb_dtype {
+	CB_F32, CB_F16, CB_BF16, CB_F64, CB_C32, CB_I8, CB_I32, CB_DTYPES
+};
 
 /* The layout of the 16-bit and 32-bit floating point formats. */
 #define CB_HALF_SIGN 0x8000u
@@ -165,6 +168,7 @@ cb_load(const void *p, int dt, long long i)
 union cb_gemm_scalar {
 	double real;
 	cuComplex c32;
+	int32_t i32;
 };
 
 static inline CB_HD union cb_gemm_scalar
@@ -174,6 +178,8 @@ cb_load_scalar(const void *p, enum cb_dtype dtype)
 
 	if (dtype == CB_C32)
 		value.c32 = *(const cuComplex *)p;
+	else if (dtype == CB_I32)
+		value.i32 = *(const int32_t *)p;
 	else
 		value.real = dtype == CB_F64 ? *(const double *)p :
 		    cb_load(p, dtype, 0);
@@ -199,6 +205,10 @@ cb_dtype_size(int dt)
 		return (sizeof(cuComplex));
 	if (dt == CB_F64)
 		return (sizeof(double));
+	if (dt == CB_I8)
+		return (sizeof(int8_t));
+	if (dt == CB_I32)
+		return (sizeof(int32_t));
 	return (dt == CB_F32 ? sizeof(float) : sizeof(uint16_t));
 }
 
@@ -235,6 +245,26 @@ cb_gemm_cell_fp64(const struct cb_dims *d, const double *A, const double *B,
 	if (d->beta.real != 0.0)
 		out += d->beta.real * C[at];
 	C[at] = out;
+}
+
+/* Keep the lower 32 bits without signed overflow in the accumulation. */
+static inline CB_HD void
+cb_gemm_cell_int8(const struct cb_dims *d, const int8_t *A, const int8_t *B,
+    int32_t *C, int i, int j, long long at)
+{
+	uint32_t sum = 0, out;
+
+	if (d->alpha.i32 != 0)
+		for (int p = 0; p < d->k; p++) {
+			int32_t x = A[cb_op_index(i, p, d->lda, d->ta)];
+			int32_t y = B[cb_op_index(p, j, d->ldb, d->tb)];
+
+			sum += (uint32_t)(x * y);
+		}
+	out = (uint32_t)d->alpha.i32 * sum;
+	if (d->beta.i32 != 0)
+		out += (uint32_t)d->beta.i32 * (uint32_t)C[at];
+	__builtin_memcpy(C + at, &out, sizeof(out));
 }
 
 static inline CB_HD bool
@@ -305,6 +335,11 @@ cb_gemm_cell(const struct cb_dims *d, const void *A, const void *B, void *C,
 	if (d->adt == CB_F64) {
 		cb_gemm_cell_fp64(d, (const double *)A, (const double *)B,
 		    (double *)C, i, j, at);
+		return;
+	}
+	if (d->adt == CB_I8) {
+		cb_gemm_cell_int8(d, (const int8_t *)A, (const int8_t *)B,
+		    (int32_t *)C, i, j, at);
 		return;
 	}
 	alpha = (float)d->alpha.real;

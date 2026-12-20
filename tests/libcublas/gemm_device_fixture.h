@@ -48,7 +48,7 @@ upload(const void *data, size_t bytes, cudaStream_t stream)
 }
 
 /* Keep the CPU pointer tables live until the asynchronous uploads complete. */
-static void
+static inline void
 open_gemm(struct gemm_device *device, const void *alpha, const void *beta,
     const void *a, const void *b, size_t element_bytes, size_t stride,
     bool reverse)
@@ -85,7 +85,7 @@ open_gemm(struct gemm_device *device, const void *alpha, const void *beta,
 	    device->stream);
 }
 
-static void
+static inline void
 close_gemm(const struct gemm_device *device)
 {
 	const struct gemm_matrices *m = &device->matrices;

@@ -2146,3 +2146,8 @@ scratch in tmp/.
 
 - Admit FP64 and complex FP32 tuples in scalar, strided and pointer-array GemmEx. Check the combined byte extent of wide operands and positive batch displacements before executing.
 - Guarded host tests reproduced refusal of both valid tuples, then checked FP64 precision, complex conjugation, invalid arguments and all batch forms. The fake provider accepted three launches per tuple with stream-ordered scales.
+
+## 2026-12-20 #2433 Add native INT8 scalar GemmEx
+
+- Implement the signed INT8 input and INT32 output tuple in scalar GemmEx. Keep integer scales and accumulation in the shared host and device arithmetic. Check A and B alignment, leading dimensions and the output byte extent.
+- Guarded red reproduced rejection of an aligned request. Host and fake tests exercise exact integers, transposed input, rejected arguments, and stream-ordered integer scales.
