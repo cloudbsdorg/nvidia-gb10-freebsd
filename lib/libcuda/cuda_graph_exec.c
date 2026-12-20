@@ -104,6 +104,8 @@ instantiate(CUgraphExec *out, CUgraph graph)
 		free(exec);
 		return (result);
 	}
+	for (size_t i = 0; i < exec->count; i++)
+		cuda_graph_retain_action(&exec->actions[i]);
 	exec->refs = 1;
 	exec->next = executables;
 	executables = exec;
@@ -138,10 +140,30 @@ exec_link(CUgraphExec exec)
 	return (link);
 }
 
+CUresult
+cuda_graph_exec_action_locked(CUgraphExec exec, uint64_t id,
+    struct cuda_graph_action **target)
+{
+	exec = *exec_link(exec);
+	if (exec == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (exec->refs != 1)
+		return (CUDA_ERROR_NOT_READY);
+	for (size_t i = 0; i < exec->count; i++) {
+		if (exec->actions[i].id == id) {
+			*target = &exec->actions[i];
+			return (CUDA_SUCCESS);
+		}
+	}
+	return (CUDA_ERROR_INVALID_VALUE);
+}
+
 static void
 drop_locked(CUgraphExec exec)
 {
 	if (--exec->refs == 0) {
+		for (size_t i = 0; i < exec->count; i++)
+			cuda_graph_drop_action(&exec->actions[i]);
 		pthread_mutex_destroy(&exec->launch);
 		free(exec);
 	}

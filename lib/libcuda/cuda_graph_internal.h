@@ -12,14 +12,23 @@
  * dereference public handles after lookup under cuda_graph_lock. */
 struct cuda_graph_action {
 	CUgraphNodeType type;
+	uint64_t id;
 	CUcontext context;
 	union {
+		struct cuda_graph_kernel *kernel;
 		CUDA_HOST_NODE_PARAMS host;
 		CUDA_MEMCPY3D copy;
 		CUDA_MEMSET_NODE_PARAMS fill;
 		CUevent event;
 	};
 };
+
+void cuda_graph_retain_action(const struct cuda_graph_action *action);
+void cuda_graph_drop_action(const struct cuda_graph_action *action);
+CUresult cuda_graph_launch_kernel(struct cuda_graph_kernel *kernel, CUstream stream);
+CUgraphNode cuda_graph_find_node_locked(CUgraphNode node);
+CUresult cuda_graph_exec_action_locked(CUgraphExec exec, uint64_t id,
+    struct cuda_graph_action **target);
 
 CUresult cuda_graph_add(CUgraphNode *node, CUgraph graph,
     const CUgraphNode *deps, size_t count, const struct cuda_graph_action *action);

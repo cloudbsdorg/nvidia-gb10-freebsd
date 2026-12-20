@@ -114,6 +114,9 @@ void cuda_module_source_free(cuda_module_source *source);
 CUresult cuda_module_build(struct CUmod_st *module, const cuda_launch_ops *ops,
     const cuda_module_source *source, cuda_jit_logs *logs);
 
+CUresult cuda_graph_check_launch(CUcontext context, const cuda_ptx_entry *entry,
+    const CUDA_KERNEL_NODE_PARAMS *params);
+
 /* The parameters of a launch, packed (cuda_module_params.c). */
 CUresult cuda_module_pack_params(const cuda_ptx_entry *entry,
     void **kernel_params, void **extra, unsigned char **buffer);

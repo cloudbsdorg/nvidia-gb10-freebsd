@@ -121,6 +121,8 @@ cuda_graph_run(const struct cuda_graph_action *action, CUstream stream)
 	if (action->context != NULL && action->context != cuda_current_context())
 		return (CUDA_ERROR_INVALID_CONTEXT);
 	switch (action->type) {
+	case CU_GRAPH_NODE_TYPE_KERNEL:
+		return (cuda_graph_launch_kernel(action->kernel, stream));
 	case CU_GRAPH_NODE_TYPE_HOST:
 		action->host.fn(action->host.userData);
 		return (CUDA_SUCCESS);

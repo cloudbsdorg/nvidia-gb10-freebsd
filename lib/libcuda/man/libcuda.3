@@ -153,6 +153,10 @@ libcuda
 .Fn cuDeviceGetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
 .Fn cuDeviceSetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
 .Fn cuDeviceGraphMemTrim "CUdevice device"
+.Fn cuGraphAddKernelNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphKernelNodeGetParams "CUgraphNode node" "CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphKernelNodeSetParams "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphExecKernelNodeSetParams "CUgraphExec exec" "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1081,6 +1085,19 @@ and
 .Fn cuGraphAddEventWaitNode
 order the graph against events in the current context.
 Keep buffers and events live through replay in that context.
+.Pp
+.Fn cuGraphAddKernelNode
+uses the original function-based node layout.
+It checks the launch dimensions and copies argument values.
+Keep the module loaded through replay.
+.Fn cuGraphKernelNodeGetParams
+returns borrowed pointers valid until replacement or graph destruction.
+.Fn cuGraphKernelNodeSetParams
+replaces the graph parameters for future snapshots.
+.Fn cuGraphExecKernelNodeSetParams
+updates the corresponding node of an idle executable.
+An outstanding submission returns
+.Dv CUDA_ERROR_NOT_READY .
 .Pp
 .Fn cuGraphAddHostNode
 copies the callback and its argument pointer.

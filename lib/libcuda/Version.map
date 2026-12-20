@@ -91,6 +91,10 @@ CUDA_1.0 {
 		cuDeviceGetGraphMemAttribute;
 		cuDeviceSetGraphMemAttribute;
 		cuDeviceGraphMemTrim;
+		cuGraphAddKernelNode;
+		cuGraphKernelNodeGetParams;
+		cuGraphKernelNodeSetParams;
+		cuGraphExecKernelNodeSetParams;
 		cuGraphGetNodes;
 		cuGraphNodeGetType;
 		cuStreamCreate;

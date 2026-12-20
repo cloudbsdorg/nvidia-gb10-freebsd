@@ -2459,3 +2459,11 @@ graph-owned device pages. The executor owns no such pages. Check both
 peak resets and reject writes to current counters or nonzero peaks.
 The fake profiles passed 50 checks. GB10 and GB206 still need nvrm
 accounting and trim verification.
+
+### #2433 CUDA graph kernel argument ownership
+
+Rows 0246 and 0265–0267 use the original function-based kernel node
+layout. Copy packed and pointer arguments into owned storage. A graph
+edit preserves executable snapshots. An executable edit replaces only
+the corresponding idle node. The fake executor verified both argument
+values after caller mutation. GB10 and GB206 nvrm replay remains pending.

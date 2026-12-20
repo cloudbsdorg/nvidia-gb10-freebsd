@@ -152,6 +152,19 @@ config_check(const struct CUctx_st *context, const cuda_ptx_entry *entry,
 	return (CUDA_SUCCESS);
 }
 
+CUresult
+cuda_graph_check_launch(CUcontext context, const cuda_ptx_entry *entry,
+    const CUDA_KERNEL_NODE_PARAMS *params)
+{
+	cuda_launch_config cfg = {
+		{ params->gridDimX, params->gridDimY, params->gridDimZ },
+		{ params->blockDimX, params->blockDimY, params->blockDimZ },
+		params->sharedMemBytes
+	};
+
+	return (config_check(context, entry, &cfg));
+}
+
 /* A launch that is checked, packed and counted as in flight: what the
  * provider needs to run it once the module lock is let go. */
 typedef struct launch_job {

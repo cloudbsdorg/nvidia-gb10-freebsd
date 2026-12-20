@@ -21,7 +21,8 @@ SRCS=		cuda_core.c cuda_device.c cuda_registry.c cuda_registry_provider.c \
 		cuda_nvrm_sync.c cuda_vmm.c cuda_vmm_map.c cuda_fake_vmm.c \
 		cuda_nvrm_vmm.c cuda_pointer.c cuda_mem_async.c \
 		cuda_func_attr.c cuda_occupancy.c cuda_launch_ex.c \
-		cuda_graph.c cuda_graph_actions.c cuda_graph_edges.c cuda_graph_exec.c \
+		cuda_graph.c cuda_graph_kernel.c \
+		cuda_graph_actions.c cuda_graph_edges.c cuda_graph_exec.c \
 		cuda_module_fatbin.c ${CUBIN_SRCS} ${CONTAINER_SRCS}
 # The profiles of the fake provider are test data under test/fixtures.
 # The reader of the cuda-native cubin is the one of the SDK tools.

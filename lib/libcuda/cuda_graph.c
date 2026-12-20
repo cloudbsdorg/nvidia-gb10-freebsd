@@ -11,6 +11,8 @@
 
 pthread_mutex_t cuda_graph_lock = PTHREAD_MUTEX_INITIALIZER;
 static CUgraph graphs;
+/* Executable updates match the original node even if its storage is reused. */
+static uint64_t last_node_id;
 
 #ifdef CUDA_NATIVE_TESTING
 static _Thread_local size_t fail_after = SIZE_MAX;
@@ -98,6 +100,7 @@ cuGraphDestroy(CUgraph graph)
 		return (CUDA_ERROR_INVALID_VALUE);
 	while ((node = graph->nodes) != NULL) {
 		graph->nodes = node->next;
+		cuda_graph_drop_action(&node->action);
 		free(node->dependencies);
 		free(node);
 	}
@@ -130,6 +133,8 @@ add_node(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count,
 
 	if (graph == NULL || !valid_dependencies(graph, deps, count))
 		return (CUDA_ERROR_INVALID_VALUE);
+	if (last_node_id == UINT64_MAX)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
 	node = cuda_graph_allocate(1, sizeof(*node));
 	if (node == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
@@ -144,6 +149,7 @@ add_node(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count,
 	node->count = count;
 	node->index = graph->count;
 	node->action = *action;
+	node->action.id = ++last_node_id;
 	node->next = graph->nodes;
 	graph->nodes = node;
 	graph->count++;
@@ -225,6 +231,15 @@ cuGraphGetNodes(CUgraph graph, CUgraphNode *nodes, size_t *count)
 	return (result);
 }
 
+CUgraphNode
+cuda_graph_find_node_locked(CUgraphNode node)
+{
+	for (CUgraph graph = graphs; graph != NULL; graph = graph->next)
+		if (cuda_graph_node_locked(graph, node) != NULL)
+			return (node);
+	return (NULL);
+}
+
 CUresult
 cuGraphNodeGetType(CUgraphNode node, CUgraphNodeType *type)
 {
@@ -235,14 +250,11 @@ cuGraphNodeGetType(CUgraphNode node, CUgraphNodeType *type)
 	if (type == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	pthread_mutex_lock(&cuda_graph_lock);
-	result = CUDA_ERROR_INVALID_VALUE;
-	for (CUgraph graph = graphs; graph != NULL; graph = graph->next) {
-		if (cuda_graph_node_locked(graph, node) != NULL) {
-			*type = node->action.type;
-			result = CUDA_SUCCESS;
-			break;
-		}
-	}
+	node = cuda_graph_find_node_locked(node);
+	if (node == NULL)
+		result = CUDA_ERROR_INVALID_VALUE;
+	else
+		*type = node->action.type;
 	pthread_mutex_unlock(&cuda_graph_lock);
 	return (result);
 }
