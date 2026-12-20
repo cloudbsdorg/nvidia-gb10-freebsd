@@ -212,3 +212,23 @@ cuMemcpy2DAsync(const CUDA_MEMCPY2D *p, CUstream hStream)
 		volume.dstDevice = p->dstDevice;
 	return (cuMemcpy3DAsync(&volume, hStream));
 }
+
+/* The native row copier finishes on the CPU and takes arbitrary byte
+ * pitches. Synchronous copies use the default stream's ordering. */
+CUresult
+cuMemcpy2D(const CUDA_MEMCPY2D *pCopy)
+{
+	return (cuMemcpy2DAsync(pCopy, NULL));
+}
+
+CUresult
+cuMemcpy2DUnaligned(const CUDA_MEMCPY2D *pCopy)
+{
+	return (cuMemcpy2D(pCopy));
+}
+
+CUresult
+cuMemcpy3D(const CUDA_MEMCPY3D *pCopy)
+{
+	return (cuMemcpy3DAsync(pCopy, NULL));
+}

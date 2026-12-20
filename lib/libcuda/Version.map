@@ -97,10 +97,14 @@ CUDA_1.0 {
 		cuMemcpyDtoHAsync;
 		cuMemcpyDtoDAsync;
 		cuMemcpyPeerAsync;
+		cuMemcpy2D;
+		cuMemcpy2DUnaligned;
+		cuMemcpy3D;
 		cuMemcpy2DAsync;
 		cuMemcpy3DAsync;
 		cuMemcpyAsync;
 		cuMemsetD8Async;
+		cuMemsetD16;
 		cuMemsetD16Async;
 		cuMemsetD32Async;
 		cuFuncGetAttribute;

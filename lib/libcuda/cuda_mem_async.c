@@ -182,6 +182,12 @@ cuMemsetD8Async(CUdeviceptr dstDevice, unsigned char uc, size_t N,
 }
 
 CUresult
+cuMemsetD16(CUdeviceptr dstDevice, unsigned short us, size_t N)
+{
+	return (cuMemsetD16Async(dstDevice, us, N, NULL));
+}
+
+CUresult
 cuMemsetD16Async(CUdeviceptr dstDevice, unsigned short us, size_t N,
     CUstream hStream)
 {

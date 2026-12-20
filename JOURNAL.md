@@ -2250,3 +2250,10 @@ first extension reconciled all previously unrecorded driver exports.
   * 0111 cuMemcpy3D
   * 0087 cuMemAllocPitch
   * 0122 cuMemsetD16
+
+## Synchronous pitched transfers and halfword fills (#2433)
+
+Rows 0108, 0110, 0111 and 0122 failed on missing declarations. The
+existing CPU row and fill operations finish before returning, so these
+calls use the default stream for ordering. The tests passed 169 pitched
+and 12385 memory range checks. Device readback remains pending.

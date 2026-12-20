@@ -25,6 +25,7 @@ check_unavailable(CUresult want)
 
 	CHECK_EQ(cuMemGetAddressRange(&address, NULL, 0), want);
 	CHECK_EQ(cuMemHostGetDevicePointer(&address, &byte, 0), want);
+	CHECK_EQ(cuMemsetD16(0, PATTERN, 1), want);
 	CHECK_EQ(cuMemsetD16Async(0, PATTERN, 1, NULL), want);
 }
 
@@ -171,12 +172,20 @@ check_device(CUcontext owner, CUcontext other)
 	CHECK_EQ(cuCtxSetCurrent(other), CUDA_SUCCESS);
 	CHECK_EQ(cuMemGetAddressRange(&base, &bytes, d),
 	    CUDA_ERROR_INVALID_CONTEXT);
+	CHECK_EQ(cuMemsetD16(d, PATTERN, 1), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemsetD16Async(d, PATTERN, 1, NULL),
 	    CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuMemsetD16Async(d, PATTERN, 1, stream),
 	    CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuCtxSetCurrent(owner), CUDA_SUCCESS);
 	check_provider_errors(owner, d, stream);
+	CHECK_EQ(cuMemsetD16(d, PATTERN, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemsetD16(d + 1, PATTERN, 1), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemsetD16(d, PATTERN, SIZE_MAX), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemsetD16(d, PATTERN, WORD_COUNT), CUDA_SUCCESS);
+	CHECK_EQ(cuMemcpyDtoH(words, d, sizeof(words)), CUDA_SUCCESS);
+	for (i = 0; i < WORD_COUNT; i++)
+		CHECK_EQ(words[i], PATTERN);
 	CHECK_EQ(cuMemsetD16Async(d, PATTERN, 0, stream), CUDA_SUCCESS);
 	CHECK_EQ(cuMemsetD16Async(d + 1, PATTERN, 1, stream),
 	    CUDA_ERROR_INVALID_VALUE);
@@ -201,6 +210,7 @@ check_device(CUcontext owner, CUcontext other)
 	    CUDA_ERROR_INVALID_HANDLE);
 	CHECK_EQ(cuMemFree(d), CUDA_SUCCESS);
 	CHECK_EQ(cuMemGetAddressRange(&base, &bytes, d), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemsetD16(d, PATTERN, 1), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemsetD16Async(d, PATTERN, 1, NULL), CUDA_ERROR_INVALID_VALUE);
 }
 

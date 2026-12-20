@@ -182,6 +182,9 @@ libcuda
 .Ft CUresult
 .Fn cuMemcpyPeerAsync "CUdeviceptr dstDevice" "CUcontext dstContext" "CUdeviceptr srcDevice" "CUcontext srcContext" "size_t ByteCount" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemcpy2D "const CUDA_MEMCPY2D *pCopy"
+.Fn cuMemcpy2DUnaligned "const CUDA_MEMCPY2D *pCopy"
+.Fn cuMemcpy3D "const CUDA_MEMCPY3D *pCopy"
 .Fn cuMemcpy2DAsync "const CUDA_MEMCPY2D *pCopy" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemcpy3DAsync "const CUDA_MEMCPY3D *pCopy" "CUstream hStream"
@@ -190,6 +193,7 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemsetD16 "CUdeviceptr dstDevice" "unsigned short us" "size_t N"
 .Fn cuMemsetD16Async "CUdeviceptr dstDevice" "unsigned short us" "size_t N" "CUstream hStream"
 .Ft CUresult
 .Fn cuMemsetD32Async "CUdeviceptr dstDevice" "unsigned int ui" "size_t N" "CUstream hStream"
@@ -1216,6 +1220,16 @@ uses the default stream and completes before returning.
 reports the default flags for a host allocation owned by the current
 context and rejects caller-registered storage.
 .Pp
+.Fn cuMemsetD16
+fills a halfword-aligned range on the default stream before returning.
+The count is in halfwords.
+.Pp
+.Fn cuMemcpy2D ,
+.Fn cuMemcpy2DUnaligned
+and
+.Fn cuMemcpy3D
+complete on the default stream before returning.
+The native row copier accepts arbitrary byte pitches that fit the row.
 .Fn cuMemcpy2DAsync
 and
 .Fn cuMemcpy3DAsync
