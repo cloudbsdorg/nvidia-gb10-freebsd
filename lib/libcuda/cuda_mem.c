@@ -211,8 +211,10 @@ cuMemGetAddressRange(CUdeviceptr *pbase, size_t *psize, CUdeviceptr dptr)
 	return (result);
 }
 
-CUresult
-cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
+/* Query one live byte while holding the host allocation. Registration
+ * alone creates neither a host allocation nor a device alias. */
+static CUresult
+host_allocation_info(void *p, CUdeviceptr *alias, unsigned int *flags)
 {
 	struct CUctx_st *context;
 	cuda_allocation *allocation;
@@ -223,9 +225,8 @@ cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
 	context = cuda_current_context();
 	if (context == NULL)
 		return (CUDA_ERROR_INVALID_CONTEXT);
-	if (pdptr == NULL || p == NULL || Flags != 0)
+	if ((alias == NULL && flags == NULL) || p == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	/* Hold the byte being translated until both bases have been read. */
 	allocation = cuda_registry_acquire_host(p, 1);
 	if (allocation == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
@@ -233,11 +234,26 @@ cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
 		result = CUDA_ERROR_INVALID_CONTEXT;
 	else if (allocation->registered)
 		result = CUDA_ERROR_INVALID_VALUE;
-	else
-		*pdptr = allocation->device_ptr +
+	else if (alias != NULL)
+		*alias = allocation->device_ptr +
 		    ((uintptr_t)p - (uintptr_t)allocation->host_address);
+	else
+		/* cuMemHostAlloc accepts only the default flags. */
+		*flags = 0;
 	cuda_registry_release(allocation);
 	return (result);
+}
+
+CUresult
+cuMemHostGetFlags(unsigned int *pFlags, void *p)
+{
+	return (host_allocation_info(p, NULL, pFlags));
+}
+
+CUresult
+cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags)
+{
+	return (host_allocation_info(p, Flags == 0 ? pdptr : NULL, NULL));
 }
 
 CUresult

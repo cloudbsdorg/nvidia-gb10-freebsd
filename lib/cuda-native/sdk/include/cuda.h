@@ -164,6 +164,8 @@ CUresult cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags);
 CUresult cuMemFreeHost(void *p);
 CUresult cuMemGetAddressRange(CUdeviceptr *pbase, size_t *psize,
     CUdeviceptr dptr);
+CUresult cuMemHostGetFlags(unsigned int *pFlags, void *p);
+CUresult cuMemcpy(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount);
 CUresult cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags);
 CUresult cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost,
     size_t ByteCount);

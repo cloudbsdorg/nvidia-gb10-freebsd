@@ -2187,3 +2187,10 @@ Rows 0198, 0199 and 0201 failed to compile before the new declarations.
 Stream metadata is read while the registry excludes destruction. Explicit
 streams retain their owner across binding changes. The default stream
 uses the current context. All 73 stream metadata checks passed.
+
+## Unified memory copies and host flags (#2433)
+
+Rows 0094 and 0098 failed on undeclared calls. The default stream orders
+the synchronous copy, and host flag queries share the allocation hold
+with alias queries. All 35 new checks and 8277 range checks passed.
+GB10 and GB206 readback and host flag verification remain pending.

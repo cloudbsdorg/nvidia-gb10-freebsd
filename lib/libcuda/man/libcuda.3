@@ -84,6 +84,8 @@ libcuda
 .Ft CUresult
 .Fn cuMemGetAddressRange "CUdeviceptr *pbase" "size_t *psize" "CUdeviceptr dptr"
 .Ft CUresult
+.Fn cuMemHostGetFlags "unsigned int *pFlags" "void *p"
+.Fn cuMemcpy "CUdeviceptr dst" "CUdeviceptr src" "size_t ByteCount"
 .Fn cuMemHostGetDevicePointer "CUdeviceptr *pdptr" "void *p" "unsigned int Flags"
 .Ft CUresult
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
@@ -1185,8 +1187,15 @@ uses the stream of the calling thread's current context and resolves each
 address in its specified context.
 The copy uses a host staging buffer and completes before returning.
 It does not enable direct device access to another context's memory.
+.Fn cuMemcpy
+and
 .Fn cuMemcpyAsync
-takes the direction from the addresses.
+take the direction from the addresses.
+.Fn cuMemcpy
+uses the default stream and completes before returning.
+.Fn cuMemHostGetFlags
+reports the default flags for a host allocation owned by the current
+context and rejects caller-registered storage.
 .Pp
 .Fn cuMemcpy2DAsync
 and

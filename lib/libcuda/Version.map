@@ -40,6 +40,8 @@ CUDA_1.0 {
 		cuMemHostAlloc;
 		cuMemFreeHost;
 		cuMemGetAddressRange;
+		cuMemHostGetFlags;
+		cuMemcpy;
 		cuMemHostGetDevicePointer;
 		cuMemcpyHtoD;
 		cuMemcpyDtoH;

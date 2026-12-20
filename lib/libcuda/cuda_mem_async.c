@@ -121,6 +121,14 @@ host_copy(CUdeviceptr dst, CUdeviceptr src, size_t bytes, enum side to,
 	return (result);
 }
 
+/* This provider completes the copy before returning. The default stream
+ * also orders it after the context's earlier blocking work. */
+CUresult
+cuMemcpy(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount)
+{
+	return (cuMemcpyAsync(dst, src, ByteCount, NULL));
+}
+
 CUresult
 cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
     CUstream hStream)
