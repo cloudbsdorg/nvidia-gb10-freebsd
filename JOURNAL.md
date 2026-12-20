@@ -2110,3 +2110,42 @@ Like the other stream copies, this waits for earlier work and finishes on
 the CPU before returning. Direct peer mapping remains unavailable.
 The fake test passed 62 checks including a held event, equal addresses,
 provider errors and staging allocation failure. Device readback is pending.
+
+## Driver API workload queue extension (#2433)
+
+The next 25 missing driver rows are tagged general. This order follows
+the expected call sequence and has no verified consumer tags. Some
+symbols already exist and need test and coverage reconciliation.
+
+* Device discovery and context state before allocation
+  * 0010 cuDeviceGetUuid_v2
+  * 0032 cuDevicePrimaryCtxGetState
+  * 0043 cuCtxGetFlags
+  * 0042 cuCtxGetApiVersion
+  * 0044 cuCtxGetId
+
+* Module loading and launch configuration for Triton
+  * 0067 cuModuleGetLoadingMode
+  * 0058 cuModuleLoad
+  * 0276 cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags
+  * 0277 cuOccupancyMaxPotentialBlockSize
+  * 0278 cuOccupancyMaxPotentialBlockSizeWithFlags
+  * 0241 cuFuncGetName
+  * 0242 cuFuncGetParamInfo
+
+* Stream metadata, capture checks and completion in the inference loop
+  * 0198 cuStreamGetCtx
+  * 0199 cuStreamGetFlags
+  * 0201 cuStreamGetPriority
+  * 0200 cuStreamGetId
+  * 0207 cuStreamIsCapturing
+  * 0194 cuStreamQuery
+  * 0216 cuEventQuery
+  * 0217 cuEventSynchronize
+  * 0218 cuEventElapsedTime
+
+* Tensor transfers and pinned buffer lifetime
+  * 0099 cuMemcpyAsync
+  * 0098 cuMemcpy
+  * 0096 cuMemHostUnregister
+  * 0094 cuMemHostGetFlags
