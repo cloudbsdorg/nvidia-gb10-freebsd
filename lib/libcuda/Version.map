@@ -79,6 +79,11 @@ CUDA_1.0 {
 		cuGraphAddDependencies;
 		cuGraphRemoveDependencies;
 		cuGraphGetEdges;
+		cuGraphAddHostNode;
+		cuGraphInstantiateWithFlags;
+		cuGraphExecDestroy;
+		cuGraphLaunch;
+		cuGraphUpload;
 		cuGraphGetNodes;
 		cuGraphNodeGetType;
 		cuStreamCreate;

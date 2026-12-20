@@ -15,10 +15,26 @@ extern "C" {
 
 typedef struct CUgraph_st *CUgraph;
 typedef struct CUgraphNode_st *CUgraphNode;
+typedef struct CUgraphExec_st *CUgraphExec;
+typedef void (*CUhostFn)(void *userData);
+typedef struct CUDA_HOST_NODE_PARAMS_st {
+	CUhostFn fn;
+	void *userData;
+} CUDA_HOST_NODE_PARAMS;
+
 typedef enum CUgraphNodeType_enum {
+	CU_GRAPH_NODE_TYPE_HOST = 3,
 	CU_GRAPH_NODE_TYPE_EMPTY = 5
 } CUgraphNodeType;
 
+CUresult cuGraphAddHostNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *dependencies, size_t count,
+    const CUDA_HOST_NODE_PARAMS *params);
+CUresult cuGraphInstantiateWithFlags(CUgraphExec *out, CUgraph graph,
+    unsigned long long flags);
+CUresult cuGraphLaunch(CUgraphExec exec, CUstream stream);
+CUresult cuGraphUpload(CUgraphExec exec, CUstream stream);
+CUresult cuGraphExecDestroy(CUgraphExec exec);
 CUresult cuGraphCreate(CUgraph *graph, unsigned int flags);
 CUresult cuGraphDestroy(CUgraph graph);
 CUresult cuGraphAddEmptyNode(CUgraphNode *node, CUgraph graph,

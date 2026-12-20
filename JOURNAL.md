@@ -2434,3 +2434,12 @@ Rows 0256, 0257 and 0270 add, remove and list graph dependencies.
 Check the entire batch and reserve destination storage before publishing
 edges. Host tests cover duplicate edges, invalid endpoints, failed
 allocations, partial listings and unused slots.
+
+### #2433 Replay host callbacks from immutable graph snapshots
+
+Rows 0249, 0259, 0260, 0261 and 0263 add host nodes, instantiate
+with zero flags, upload, replay and retire executable graphs. An
+iterative traversal rejects cycles and copies callbacks in dependency
+order. Graph edits and destruction leave the snapshot intact. The
+current actions are host callbacks and empty nodes. GB10 and GB206
+nvrm stream ordering remains pending for upload and launch.

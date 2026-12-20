@@ -12,6 +12,8 @@
  * dereference public handles after lookup under cuda_graph_lock. */
 struct CUgraphNode_st {
 	CUgraphNodeType type;
+	size_t index;
+	CUDA_HOST_NODE_PARAMS host;
 	CUgraphNode *dependencies;
 	size_t count;
 	CUgraphNode next;

@@ -141,6 +141,11 @@ libcuda
 .Fn cuGraphAddDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
 .Fn cuGraphRemoveDependencies "CUgraph graph" "const CUgraphNode *from" "const CUgraphNode *to" "size_t count"
 .Fn cuGraphGetEdges "CUgraph graph" "CUgraphNode *from" "CUgraphNode *to" "size_t *count"
+.Fn cuGraphAddHostNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *dependencies" "size_t count" "const CUDA_HOST_NODE_PARAMS *params"
+.Fn cuGraphInstantiateWithFlags "CUgraphExec *out" "CUgraph graph" "unsigned long long flags"
+.Fn cuGraphExecDestroy "CUgraphExec exec"
+.Fn cuGraphLaunch "CUgraphExec exec" "CUstream stream"
+.Fn cuGraphUpload "CUgraphExec exec" "CUstream stream"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1051,6 +1056,21 @@ and returns the number copied.
 reports the kind of a live node.
 .Fn cuGraphDestroy
 releases the graph, its nodes and their dependencies.
+.Pp
+.Fn cuGraphAddHostNode
+copies the callback and its argument pointer.
+The caller keeps argument storage alive for every launch.
+.Fn cuGraphInstantiateWithFlags
+accepts zero flags and snapshots empty and host nodes in dependency order.
+It rejects cycles and the executable survives destruction of the graph.
+.Fn cuGraphUpload
+waits for earlier stream work.
+Host actions are already resident and upload invokes no callback.
+.Fn cuGraphLaunch
+runs callbacks in order before returning.
+Callbacks must not call CUDA APIs.
+.Fn cuGraphExecDestroy
+retires the executable and releases it after outstanding submissions finish.
 .Ss Streams and events
 A stream is a queue of work of one context that runs in the order it was
 queued.

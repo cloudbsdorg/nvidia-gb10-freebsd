@@ -123,7 +123,8 @@ valid_dependencies(CUgraph graph, const CUgraphNode *deps, size_t count)
 }
 
 static CUresult
-add_empty(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count)
+add_node(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count,
+    const CUDA_HOST_NODE_PARAMS *host)
 {
 	CUgraphNode node;
 
@@ -141,7 +142,10 @@ add_empty(CUgraphNode *out, CUgraph graph, const CUgraphNode *deps, size_t count
 		memcpy(node->dependencies, deps, count * sizeof(*deps));
 	}
 	node->count = count;
-	node->type = CU_GRAPH_NODE_TYPE_EMPTY;
+	node->index = graph->count;
+	node->type = host == NULL ? CU_GRAPH_NODE_TYPE_EMPTY : CU_GRAPH_NODE_TYPE_HOST;
+	if (host != NULL)
+		node->host = *host;
 	node->next = graph->nodes;
 	graph->nodes = node;
 	graph->count++;
@@ -160,8 +164,26 @@ cuGraphAddEmptyNode(CUgraphNode *node, CUgraph graph,
 	if (node == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	pthread_mutex_lock(&cuda_graph_lock);
-	result = add_empty(node, cuda_graph_find_locked(graph), dependencies,
-	    count);
+	result = add_node(node, cuda_graph_find_locked(graph), dependencies,
+	    count, NULL);
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (result);
+}
+
+CUresult
+cuGraphAddHostNode(CUgraphNode *node, CUgraph graph,
+    const CUgraphNode *dependencies, size_t count,
+    const CUDA_HOST_NODE_PARAMS *params)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (node == NULL || params == NULL || params->fn == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	result = add_node(node, cuda_graph_find_locked(graph), dependencies,
+	    count, params);
 	pthread_mutex_unlock(&cuda_graph_lock);
 	return (result);
 }
