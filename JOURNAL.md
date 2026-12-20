@@ -2141,3 +2141,8 @@ scratch in tmp/.
 - **SM count target.** PyTorch can set and reset the SM target around GEMM when the experimental carveout is enabled. Include the paired getter. Rows cublas-0012, cublas-0013.
 - **Complex FP64 solves and LU.** These complete the complex FP64 triangular and LU paths after dense math. Rows cublas-0231, cublas-0251, cublas-0255, cublas-0263.
 - **Lt algorithm and descriptor queries.** Prioritize the helpers for explicit selection and descriptor inspection after the existing heuristic-driven path used by Triton. Rows cublas_lt-0022, cublas_lt-0023, cublas_lt-0024, cublas_lt-0025, cublas_lt-0026, cublas_lt-0027, cublas_lt-0016, cublas_lt-0020.
+
+## 2026-12-20 #2433 Enable FP64 and complex FP32 GemmEx
+
+- Admit FP64 and complex FP32 tuples in scalar, strided and pointer-array GemmEx. Check the combined byte extent of wide operands and positive batch displacements before executing.
+- Guarded host tests reproduced refusal of both valid tuples, then checked FP64 precision, complex conjugation, invalid arguments and all batch forms. The fake provider accepted three launches per tuple with stream-ordered scales.

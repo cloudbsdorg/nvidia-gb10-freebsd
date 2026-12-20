@@ -109,16 +109,14 @@ static cublasStatus_t
 check_types(const struct cb_gemm *g, struct cb_job *job, enum compute_class *cls)
 {
 	*cls = compute_class_of(g->compute);
-	/* FP64 is implemented for the typed GEMM entry points. */
-	if (*cls == COMPUTE_NONE || (g->ex && *cls == COMPUTE_64))
+	if (*cls == COMPUTE_NONE)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	if (g->ex && !algo_valid(g->algo))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	job->adt = dtype_of(g->at);
 	job->bdt = dtype_of(g->bt);
 	job->cdt = dtype_of(g->ct);
-	if ((g->ex && job->adt == CB_C32) ||
-	    job->adt < 0 || job->bdt < 0 || job->cdt < 0 ||
+	if (job->adt < 0 || job->bdt < 0 || job->cdt < 0 ||
 	    job->adt != job->bdt || !combo_known(job->adt, job->cdt, *cls))
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
 	return (CUBLAS_STATUS_SUCCESS);
@@ -181,7 +179,7 @@ check_shape(const struct cb_gemm *g)
 	return (CUBLAS_STATUS_SUCCESS);
 }
 
-/* Typed FP64 and complex batch displacements must fit in bytes. */
+/* Batch displacements for wide elements must fit in bytes. */
 static bool
 stride_fits(long long stride, int batch, int width)
 {
@@ -200,13 +198,12 @@ matrix_last(int rows, int cols, int ld)
 	return ((long long)(cols - 1) * ld + rows - 1);
 }
 
-/* The C32 matrix footprint and any positive displacement both contribute
- * to the largest byte offset. For negative strides the maxima are in the
- * first member, and stride_fits() checks the lower end separately. */
+/* The matrix footprint and positive batch displacement must fit together.
+ * For negative strides, stride_fits() checks the lower end separately. */
 static bool
-complex_extent_fits(long long last, long long stride, int batch)
+matrix_extent_fits(long long last, long long stride, int batch, int width)
 {
-	const long long limit = PTRDIFF_MAX / (long long)sizeof(cuComplex) - 1;
+	const long long limit = PTRDIFF_MAX / (long long)width - 1;
 
 	if (last > limit)
 		return (false);
@@ -215,7 +212,7 @@ complex_extent_fits(long long last, long long stride, int batch)
 }
 
 static bool
-complex_layout_fits(const struct cb_gemm *g)
+wide_layout_fits(const struct cb_gemm *g, int width)
 {
 	const bool transpose_a = g->ta != CUBLAS_OP_N;
 	const bool transpose_b = g->tb != CUBLAS_OP_N;
@@ -225,9 +222,14 @@ complex_layout_fits(const struct cb_gemm *g)
 	    transpose_b ? g->k : g->n, g->ldb);
 	const long long c = matrix_last(g->m, g->n, g->ldc);
 
-	return (complex_extent_fits(a, g->sa, g->batch) &&
-	    complex_extent_fits(b, g->sb, g->batch) &&
-	    complex_extent_fits(c, g->sc, g->batch));
+	if (g->form == CB_FORM_STRIDED &&
+	    (!stride_fits(g->sa, g->batch, width) ||
+	    !stride_fits(g->sb, g->batch, width) ||
+	    !stride_fits(g->sc, g->batch, width)))
+		return (false);
+	return (matrix_extent_fits(a, g->sa, g->batch, width) &&
+	    matrix_extent_fits(b, g->sb, g->batch, width) &&
+	    matrix_extent_fits(c, g->sc, g->batch, width));
 }
 
 /* The pointers a request names, for a request that does work. */
@@ -263,13 +265,8 @@ cb_gemm_check(const struct cb_gemm *g, struct cb_job *job)
 	job->empty = g->m == 0 || g->n == 0 || g->batch == 0;
 	if (job->empty)
 		return (CUBLAS_STATUS_SUCCESS);
-	if ((cls == COMPUTE_64 || job->adt == CB_C32) &&
-	    g->form == CB_FORM_STRIDED &&
-	    (!stride_fits(g->sa, g->batch, cb_dtype_size(job->adt)) ||
-	    !stride_fits(g->sb, g->batch, cb_dtype_size(job->bdt)) ||
-	    !stride_fits(g->sc, g->batch, cb_dtype_size(job->cdt))))
-		return (CUBLAS_STATUS_INVALID_VALUE);
-	if (job->adt == CB_C32 && !complex_layout_fits(g))
+	if ((job->adt == CB_F64 || job->adt == CB_C32) &&
+	    !wide_layout_fits(g, cb_dtype_size(job->adt)))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	return (check_pointers(g));
 }
