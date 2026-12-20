@@ -2199,3 +2199,8 @@ scratch in tmp/.
 
 - Add FP32, FP64, complex FP32 and complex FP64 QR for pointer-array batches. Preserve the documented packed Householder reflectors, compute norms with scaled sums, and rescale wide updates that could overflow before cancellation.
 - Guarded missing-declaration reds, host reconstruction and argument diagnostics, and fake launches with one accepted submission and one intentional stream refusal per precision.
+
+## 2026-12-20 #2433 Add native complex FP64 batched GEMV
+
+- Add pointer-array and signed-stride ZGEMV using the native complex FP64 arithmetic, scalar modes, and buffer-width validation.
+- Guarded missing-declaration reds, host arithmetic and sixteen-byte extent checks, and fake launch, intentional closed-stream, and existing precision regressions.

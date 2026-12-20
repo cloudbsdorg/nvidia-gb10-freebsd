@@ -239,6 +239,7 @@ cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
 GEMV_POINTER_ENTRY(cublasSgemvBatched, CB_GEMV_F32)
 GEMV_POINTER_ENTRY(cublasDgemvBatched, CB_GEMV_F64)
 GEMV_POINTER_ENTRY(cublasCgemvBatched, CB_GEMV_C32)
+GEMV_POINTER_ENTRY(cublasZgemvBatched, CB_GEMV_C64)
 #undef GEMV_POINTER_ENTRY
 
 #define GEMV_STRIDED_ENTRY(name, type)                                        \
@@ -260,6 +261,7 @@ cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
 GEMV_STRIDED_ENTRY(cublasSgemvStridedBatched, CB_GEMV_F32)
 GEMV_STRIDED_ENTRY(cublasDgemvStridedBatched, CB_GEMV_F64)
 GEMV_STRIDED_ENTRY(cublasCgemvStridedBatched, CB_GEMV_C32)
+GEMV_STRIDED_ENTRY(cublasZgemvStridedBatched, CB_GEMV_C64)
 #undef GEMV_STRIDED_ENTRY
 
 #undef GEMV_DIRECT_FIELDS

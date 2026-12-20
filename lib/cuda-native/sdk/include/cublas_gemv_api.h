@@ -33,6 +33,8 @@ cublasStatus_t STRIDED(cublasHandle_t handle, cublasOperation_t trans, \
 CUBLAS_DECLARE_BATCHED_GEMV(float, cublasSgemvBatched, cublasSgemvStridedBatched)
 CUBLAS_DECLARE_BATCHED_GEMV(double, cublasDgemvBatched, cublasDgemvStridedBatched)
 CUBLAS_DECLARE_BATCHED_GEMV(cuComplex, cublasCgemvBatched, cublasCgemvStridedBatched)
+CUBLAS_DECLARE_BATCHED_GEMV(cuDoubleComplex, cublasZgemvBatched,
+    cublasZgemvStridedBatched)
 #undef CUBLAS_DECLARE_BATCHED_GEMV
 
 #endif /* CUDA_NATIVE_CUBLAS_GEMV_API_H_ */

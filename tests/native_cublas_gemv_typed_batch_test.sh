@@ -32,7 +32,7 @@ else
     [ "$mode" != fake ] || export CUDA_NATIVE_BACKEND=fake
     set -- -DTEST_DEVICE "$sdk/lib64/libcudart.so.13" -Wl,-rpath,"$sdk/lib64"
 fi
-for precision in DOUBLE COMPLEX; do
+for precision in DOUBLE COMPLEX COMPLEX_DOUBLE; do
     c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$precision" -isystem "$inc" \
         "$fixture" "$work/blas/libcublas.so.13" "$@" \
         -Wl,-rpath,"$work/blas" -Wl,-rpath,"$work/lt" -o "$work/gemv"

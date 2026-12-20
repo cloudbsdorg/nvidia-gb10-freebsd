@@ -1,6 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include <cstddef>
 #include <cstring>
 
 #include "solver_numeric_fixture.h"
@@ -17,6 +18,10 @@ constexpr double perturbation = 0x1p-40;
 constexpr auto gemv_pointers = cublasCgemvBatched;
 constexpr auto gemv_strided = cublasCgemvStridedBatched;
 constexpr double perturbation = 0.0;
+#elif defined(TEST_COMPLEX_DOUBLE)
+constexpr auto gemv_pointers = cublasZgemvBatched;
+constexpr auto gemv_strided = cublasZgemvStridedBatched;
+constexpr double perturbation = 0x1p-40;
 #endif
 
 enum class Form { pointers, strided };
@@ -137,6 +142,12 @@ check_shape(Form form, const Call &args)
 	bad = args;
 	bad.m = bad.n = bad.ld = huge;
 	assert(bad.invoke(form) == CUBLAS_STATUS_INVALID_VALUE);
+#if defined(TEST_COMPLEX_DOUBLE)
+	// The resulting matrix fits with eight-byte elements, but Z uses sixteen.
+	constexpr int wide_only = huge / 2;
+	bad.m = bad.n = bad.ld = wide_only;
+	assert(bad.invoke(form) == CUBLAS_STATUS_INVALID_VALUE);
+#endif
 	bad = args;
 	bad.op = CUBLAS_OP_N;
 	bad.m = bad.ld = 1;
@@ -186,6 +197,12 @@ check_addresses(Form form, const Call &args)
 			bad.*field = stride;
 			assert(bad.invoke(form) == CUBLAS_STATUS_INVALID_VALUE);
 		}
+#if defined(TEST_COMPLEX_DOUBLE)
+	// The final matrix cell extends beyond a representable byte offset.
+	bad = args;
+	bad.sa = std::numeric_limits<std::ptrdiff_t>::max() / sizeof(Element);
+	assert(bad.invoke(form) == CUBLAS_STATUS_INVALID_VALUE);
+#endif
 }
 
 static void
