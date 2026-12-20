@@ -2261,3 +2261,10 @@ Use the leading-zero count for bfind and preserve the missing-bit
 sentinel in shiftamt mode. Extend low fields using clamped or wrapped
 widths. Select either byte pair for dp2a and widen each packed input
 independently. Compare device output on GB206 and GB10 when available.
+
+## 2026-12-20 #2433 Uniform reads and atomic counters
+
+Use scalar global loads for uniform read-only inputs. Implement unsigned
+global increment and decrement with a CAS loop and a unique retry label.
+The oracle forces a lost update before success and checks old and new
+values at wraparound. Device contention tests remain pending.

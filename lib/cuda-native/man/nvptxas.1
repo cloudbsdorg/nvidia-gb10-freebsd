@@ -137,6 +137,12 @@ Byte permutation accepts a register selector and all six specialized modes.
 An unpredicated exit in a kernel lowers to ret, including when comments
 precede its semicolon.
 An exit in a device function passes through unchanged.
+Uniform global loads of 32-bit and 64-bit scalars from register addresses
+use ordinary loads under the uniform read-only address contract.
+The atom.global.inc.u32 and atom.global.dec.u32 register forms use
+compare-and-swap retries.
+Sources containing the internal label prefix __cn_retry_ pass these
+counter instructions through to avoid label collisions.
 The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.

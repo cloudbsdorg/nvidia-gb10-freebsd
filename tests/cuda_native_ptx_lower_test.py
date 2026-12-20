@@ -74,6 +74,49 @@ def shuffle(args, warp, regs, stmt):
     return warp_values[regs[index]]
 
 
+def counter_result(body, memory, limit):
+    import operator
+    regs = {'%d': limit}
+    program = lower(body)
+    # Model one losing CAS even when the initial memory equals zero.
+    interfere = True
+    lines = re.sub(r'\w+:', '', program.replace('{', '').replace('}', '')).split(';')
+    start = next(i for i, line in enumerate(program.split(';')) if ':' in line)
+    pc = 0
+    budget = len(lines) * 4  # Two losses, one success and setup.
+    while pc < len(lines):
+        budget -= 1
+        if not budget:
+            raise AssertionError('counter did not converge')
+        fields = lines[pc].replace(',', ' ').split()
+        pc += 1
+        if not fields or fields[0] == '.reg':
+            continue
+        if fields[0].startswith('@'):
+            if not regs[fields.pop(0)[1:]]:
+                continue
+        if fields[0] == 'bra':
+            pc = start
+            continue
+        op, dst, *args = fields
+        if op == 'atom.global.cas.b32':
+            address, expected, desired = args
+            assert address == '[%rd]'
+            old = memory
+            if interfere:
+                old = memory ^ 1 if memory == regs[expected] else memory
+                interfere = False
+            elif old == regs[expected]:
+                memory = regs[desired]
+            regs[dst] = old
+        elif op.startswith('setp.'):
+            values = [regs[x] if x.startswith('%') else int(x) for x in args]
+            regs[dst] = getattr(operator, op.split('.')[1])(*values)
+        else:
+            regs[dst] = integer_result(op, args, regs)
+    return regs['%d'], memory
+
+
 def integer_result(op, args, regs):
     name, kind, *_ = op.split('.')
     bits = WORD if kind == 'lo' else int(kind[1:])
@@ -1061,6 +1104,45 @@ st.global.b32 [%rd],%d; ret; }}"""
         for body in ('exit /;', 'exit /**/ %r;', 'exit /*;', 'exit //;',
                      'exit /*a*/x;', '} .func helper() { exit /**/;'):
             self.assertEqual(lower(body), body)
+
+    def test_uniform_load(self):
+        for kind in ('b32', 's32', 'u32', 'f32', 'b64', 's64', 'u64', 'f64'):
+            body = f'ldu.global.{kind} %d,[%rd];'
+            self.assertEqual(lower(body), body.replace('ldu.', 'ld.'))
+        for body in ('ldu.shared.u32 %d,[%rd];', 'ldu.global.bad %d,[%rd];',
+                     'ldu.global.u32 %d,%rd;', 'ldu.global.u32 %d,[%rd;',
+                     'ldu.global.u32 %d,[%rd+4];', '@%p ldu.global.u32 %d,[%rd];'):
+            self.assertEqual(lower(body), body)
+
+    def test_counter(self):
+        for op in ('inc', 'dec'):
+            body = f'atom.global.{op}.u32 %d,[%rd],%d;'
+            for limit in (0, 1, WORD, mask(WORD)):
+                for old in (0, 1, WORD, WORD + 1, mask(WORD)):
+                    if op == 'inc':
+                        want = 0 if old >= limit else old + 1
+                    else:
+                        want = limit if old == 0 or old > limit else old - 1
+                    with self.subTest(op=op, old=old, limit=limit):
+                        self.assertEqual(counter_result(body, old, limit), (old, want))
+        for body in ('__cn_retry_1: atom.global.inc.u32 %d,[%rd],%a;',
+                     'atom.global.inc.s32 %d,[%rd],%a;', 'atom.global.dec.u32 %d,%rd,%a;',
+                     'atom.global.inc.u32 %d,[%rd],%a,%b;', 'atom.inc.u32 %d,[%rd],%a;',
+                     'atom.global.dec.u32 %d,[%rd],%__cn_x;', 'atom.global.inc.u32 %d,[%rd,%a;',
+                     'atom.global.inc.u32 %d,[%rd] %a;', '@%p atom.global.inc.u32 %d,[%rd],%a;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_counters_and_loads(self):
+        for sm in ('120', '121'):
+            for kind in ('b32', 's32', 'u32', 'f32', 'b64', 's64', 'u64', 'f64'):
+                with self.subTest(sm=sm, kind=kind):
+                    body = (f'.reg .b64 %v; ldu.global.{kind} %v,[%rd]; cvt.u32.u64 %d,%v;'
+                            if kind.endswith('64') else f'ldu.global.{kind} %d,[%rd];')
+                    self.compile_body(body, sm=sm)
+            for op in ('inc', 'dec'):
+                with self.subTest(sm=sm, op=op):
+                    self.compile_body(f'atom.global.{op}.u32 %d,[%rd],%a;' * 2, sm=sm)
 
     def test_bfind(self):
         for width in (WORD, DOUBLE):
