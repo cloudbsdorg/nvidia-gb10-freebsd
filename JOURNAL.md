@@ -2303,3 +2303,50 @@ global and constant variable sizes through the native module lookup.
 The tests cover volume bounds and failures, missing or retired symbols
 and unavailable devices and providers. Native GB10 and GB206 runs remain
 pending for both calls.
+
+## 2026-12-20 — Third Runtime API workload queue extension (#2433)
+
+The next 25 missing Runtime rows prioritize device policy, kernel
+configuration and occupancy, memory transfers and graph updates.
+The inventory uses general consumer tags for these rows. The order
+estimates the sequence in which workload dependencies are needed.
+
+Startup device selection and execution configuration
+
+- `runtime_api-0027` `cudaSetValidDevices`
+- `runtime_api-0005` `cudaDeviceGetCacheConfig`
+- `runtime_api-0006` `cudaDeviceSetCacheConfig`
+- `runtime_api-0017` `cudaDeviceGetSharedMemConfig`
+- `runtime_api-0018` `cudaDeviceSetSharedMemConfig`
+
+Kernel configuration, metadata and occupancy
+
+- `runtime_api-0086` `cudaFuncSetCacheConfig`
+- `runtime_api-0087` `cudaFuncSetSharedMemConfig`
+- `runtime_api-0088` `cudaFuncGetName`
+- `runtime_api-0098` `cudaOccupancyAvailableDynamicSMemPerBlock`
+- `runtime_api-0099` `cudaOccupancyMaxActiveClusters`
+- `runtime_api-0100` `cudaOccupancyMaxPotentialClusterSize`
+- `runtime_api-0083` `cudaLaunchCooperativeKernelMultiDevice`
+
+Stream memory and batched transfers
+
+- `runtime_api-0047` `cudaStreamAttachMemAsync`
+- `runtime_api-0063` `cudaCtxResetPersistingL2Cache`
+- `runtime_api-0133` `cudaMemcpyBatchAsync`
+- `runtime_api-0145` `cudaMemRangeGetAttributes`
+
+Runtime-loaded kernel and global lookup
+
+- `runtime_api-0216` `cudaLibraryGetKernel`
+- `runtime_api-0217` `cudaLibraryGetGlobal`
+
+Graph event nodes, allocation nodes and dependency updates
+
+- `runtime_api-0184` `cudaGraphAddEventRecordNode`
+- `runtime_api-0185` `cudaGraphAddEventWaitNode`
+- `runtime_api-0186` `cudaGraphAddMemAllocNode`
+- `runtime_api-0187` `cudaGraphAddMemFreeNode`
+- `runtime_api-0189` `cudaGraphRemoveDependencies`
+- `runtime_api-0200` `cudaGraphKernelNodeSetAttribute`
+- `runtime_api-0205` `cudaGraphDebugDotPrint`
