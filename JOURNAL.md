@@ -2245,3 +2245,52 @@ computing either output. The default search remains available on drivers
 that omit the flags entry point. Fake GB206 tests verify capped grid and
 block sizes, matching active-block counts and refusal paths. Compiled
 kernel comparisons on native GB10 and GB206 remain pending.
+
+## 2026-12-20 — Second Runtime API workload queue extension (#2433)
+
+The next 25 missing Runtime rows focus on stream configuration,
+device symbols, tensor operations, pool controls and inference graphs.
+Consumer tags are general. The order estimates workload priority.
+
+Stream configuration and distributed-device cleanup
+
+- `runtime_api-0052` `cudaStreamCopyAttributes`
+- `runtime_api-0053` `cudaStreamGetAttribute`
+- `runtime_api-0054` `cudaStreamSetAttribute`
+- `runtime_api-0165` `cudaDeviceDisablePeerAccess`
+
+Device-symbol inspection and transfers
+
+- `runtime_api-0141` `cudaGetSymbolSize`
+- `runtime_api-0128` `cudaMemcpyToSymbolAsync`
+- `runtime_api-0130` `cudaMemcpyFromSymbolAsync`
+
+Tensor allocation, fills and multidimensional copies
+
+- `runtime_api-0136` `cudaMemset2D`
+- `runtime_api-0107` `cudaMalloc3D`
+- `runtime_api-0138` `cudaMemset3D`
+- `runtime_api-0139` `cudaMemset3DAsync`
+- `runtime_api-0123` `cudaMemcpy3D`
+- `runtime_api-0124` `cudaMemcpy3DAsync`
+
+Allocator pool selection, inspection and access
+
+- `runtime_api-0013` `cudaDeviceSetMemPool`
+- `runtime_api-0155` `cudaMemPoolGetAttribute`
+- `runtime_api-0152` `cudaMemPoolDestroy`
+- `runtime_api-0156` `cudaMemPoolSetAccess`
+- `runtime_api-0157` `cudaMemPoolGetAccess`
+
+Inference graph construction and executable updates
+
+- `runtime_api-0178` `cudaGraphAddKernelNode`
+- `runtime_api-0179` `cudaGraphAddMemcpyNode`
+- `runtime_api-0180` `cudaGraphAddMemsetNode`
+- `runtime_api-0199` `cudaGraphKernelNodeSetParams`
+- `runtime_api-0203` `cudaGraphGetEdges`
+- `runtime_api-0201` `cudaGraphClone`
+
+Library lifetime after kernel work
+
+- `runtime_api-0215` `cudaLibraryUnload`
