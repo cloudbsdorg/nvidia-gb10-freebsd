@@ -138,6 +138,10 @@ The input must contain exactly one
 line, and its architecture must equal
 .Fl -gpu-name ;
 a mismatch is refused with a diagnostic naming both.
+A line comment
+.Pq Li //
+may follow the architecture directly.
+The original PTX in the cubin retains the comment.
 It must also contain a
 .Li .version
 line, whose number goes into the header of the cubin.

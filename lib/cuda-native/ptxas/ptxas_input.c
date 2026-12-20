@@ -36,15 +36,18 @@ directive_value(const char *line, size_t len, const char *directive)
 	return line + i;
 }
 
-/* The text of a target: its characters up to a blank, comma or end. */
+/* Stop at horizontal whitespace, a comma, a line comment or a line ending. */
 static size_t
 token_length(const char *text, const char *end)
 {
 	size_t n = 0;
 
 	while (text + n < end && text[n] != ' ' && text[n] != '\t' &&
-	    text[n] != ',' && text[n] != '\r')
+	    text[n] != ',' && text[n] != '\r') {
+		if (text[n] == '/' && text + n + 1 < end && text[n + 1] == '/')
+			break;
 		n++;
+	}
 	return n;
 }
 

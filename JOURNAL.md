@@ -2519,3 +2519,11 @@ the closing brace of a kernel. Leave those statements for the compiler to
 diagnose. In a function the serial fallback still removes both operations.
 The native helper emitted identical images for the guarded and plain adds
 on all three targets. Producer and consumer device tests remain pending.
+
+### #2433 Preserve Blackwell targets through native assembly
+
+The assembler rejected a line comment adjacent to sm_121, sm_100 or sm_103
+before invoking the compiler. Stop the target token at the comment and
+keep the original PTX in the cubin. Six tests failed before the fix.
+On arm64 the scalar load, add and store code extracted from each cubin
+matches direct native helper output. Both CPU variants await device runs.
