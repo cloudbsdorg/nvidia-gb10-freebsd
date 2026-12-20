@@ -2412,3 +2412,42 @@ Expose the documented Runtime channel encodings and construct the C
 descriptor value from four channel widths and the format. The constructor
 uses no Driver context and preserves Runtime error state. Guarded host
 tests exercise integer, floating-point, packed and empty channels.
+
+## 2026-12-20 — Remaining Runtime API workload queue (#2433)
+
+The final batch records all 20 remaining missing Runtime inventory
+entries. The order prioritizes workload instrumentation and resource
+lifetime before optional graphics and foreign synchronization interop.
+The inventory assigns general consumer tags throughout the batch.
+
+Workload instrumentation and device notifications
+
+- `runtime_api-0218` `cudaProfilerStart`
+- `runtime_api-0219` `cudaProfilerStop`
+- `runtime_api-0033` `cudaDeviceRegisterAsyncNotification`
+- `runtime_api-0034` `cudaDeviceUnregisterAsyncNotification`
+
+Graph user-object reference lifetime
+
+- `runtime_api-0209` `cudaGraphRetainUserObject`
+- `runtime_api-0210` `cudaGraphReleaseUserObject`
+
+Mipmapped arrays and legacy texture binding
+
+- `runtime_api-0111` `cudaMallocMipmappedArray`
+- `runtime_api-0112` `cudaFreeMipmappedArray`
+- `runtime_api-0147` `cudaGetMipmappedArrayLevel`
+- `runtime_api-0172` `cudaBindTexture`
+- `runtime_api-0173` `cudaBindTextureToArray`
+- `runtime_api-0174` `cudaUnbindTexture`
+
+Graphics and foreign synchronization interop
+
+- `runtime_api-0015` `cudaDeviceGetNvSciSyncAttributes`
+- `runtime_api-0220` `cudaGraphicsGLRegisterBuffer`
+- `runtime_api-0221` `cudaGraphicsMapResources`
+- `runtime_api-0222` `cudaGraphicsUnmapResources`
+- `runtime_api-0223` `cudaGraphicsResourceGetMappedPointer`
+- `runtime_api-0224` `cudaGraphicsUnregisterResource`
+- `runtime_api-0225` `cudaGraphicsEGLRegisterImage`
+- `runtime_api-0226` `cudaGLGetDevices`
