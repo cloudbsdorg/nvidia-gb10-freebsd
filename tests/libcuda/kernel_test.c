@@ -509,6 +509,8 @@ setup(CUmodule *module, CUmodule *other)
 	CHECK_EQ(cuInit(0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxCreate(&made[0], 0, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxCreate(&made[1], 0, 0), CUDA_SUCCESS);
+	/* Restore the first binding before testing an empty stack. */
+	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);
 	ctx = made[0];
 	ctx2 = made[1];
 	CHECK_EQ(cuCtxSetCurrent(NULL), CUDA_SUCCESS);

@@ -97,7 +97,18 @@ main(void)
 	CHECK_EQ(cuCtxPushCurrent((CUcontext)&second), CUDA_ERROR_INVALID_CONTEXT);
 	CHECK_EQ(cuCtxPopCurrent(NULL), CUDA_ERROR_INVALID_VALUE);
 	expect_current(first);
+#ifdef CUDA_NATIVE_TESTING
+	cuda_test_context_stack_oom();
+	CHECK_EQ(cuCtxCreate(&second, CU_CTX_SCHED_AUTO, FIRST_DEVICE),
+	    CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK(second == NULL);
+	expect_current(first);
+#endif
 	CHECK_EQ(cuCtxCreate(&second, CU_CTX_SCHED_AUTO, FIRST_DEVICE), CUDA_SUCCESS);
+	expect_current(second);
+	CHECK_EQ(cuCtxPopCurrent(&popped), CUDA_SUCCESS);
+	CHECK(popped == second);
+	expect_current(first);
 	CHECK_EQ(cuCtxSetCurrent(second), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxPushCurrent(first), CUDA_SUCCESS);
 	CHECK_EQ(cuCtxPushCurrent(second), CUDA_SUCCESS);
