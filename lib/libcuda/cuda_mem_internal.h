@@ -22,6 +22,10 @@ void cuda_test_copy_oom(void);
 /* Fill on an already ordered stream, with cancellation disabled. */
 CUresult cuda_mem_fill16(CUdeviceptr dst, unsigned short value, size_t count);
 
+/* Ordered pitched fill of byte, halfword or word elements. */
+CUresult cuda_mem_fill_rows(CUdeviceptr dst, size_t pitch, const void *value,
+    size_t size, size_t width, size_t height);
+
 /* The memory backend of the device of a context, or null. */
 static inline const cuda_mem_ops *
 cuda_mem_backend(const struct CUctx_st *context)

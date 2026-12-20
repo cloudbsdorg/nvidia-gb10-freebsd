@@ -382,3 +382,63 @@ cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
 	cuda_mem_cancel_restore(old);
 	return (result);
 }
+
+/* A chunk contains complete elements for each supported width. */
+enum { FILL_CHUNK_BYTES = FILL_CHUNK_WORDS * sizeof(unsigned short) };
+
+static CUresult
+fill_row(cuda_allocation *allocation, uint64_t offset, unsigned char *chunk,
+    size_t bytes)
+{
+	while (bytes != 0) {
+		size_t n = bytes < FILL_CHUNK_BYTES ? bytes : FILL_CHUNK_BYTES;
+		CUresult result = copy_range(allocation, offset, chunk, n, 1);
+
+		if (result != CUDA_SUCCESS)
+			return (result);
+		bytes -= n;
+		offset += n;
+	}
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+fill_rectangle(cuda_allocation *allocation, uint64_t offset, size_t pitch,
+    const void *value, size_t size, size_t bytes, size_t height)
+{
+	unsigned char chunk[FILL_CHUNK_BYTES];
+	uint64_t available = allocation->bytes - offset;
+	CUresult result = CUDA_SUCCESS;
+
+	/* Validate the last row before writing the first. */
+	if (bytes > available || height - 1 > (available - bytes) / pitch)
+		return (CUDA_ERROR_INVALID_VALUE);
+	for (size_t i = 0; i < sizeof(chunk) && i < bytes; i += size)
+		memcpy(chunk + i, value, size);
+	for (size_t row = 0; row < height; row++) {
+		result = fill_row(allocation, offset + row * pitch, chunk, bytes);
+		if (result != CUDA_SUCCESS)
+			break;
+	}
+	return (result);
+}
+
+CUresult
+cuda_mem_fill_rows(CUdeviceptr dst, size_t pitch, const void *value,
+    size_t size, size_t width, size_t height)
+{
+	cuda_allocation *allocation;
+	CUresult result;
+
+	if (width == 0 || height == 0)
+		return (CUDA_SUCCESS);
+	if (dst % size != 0 || pitch % size != 0 || width > pitch / size)
+		return (CUDA_ERROR_INVALID_VALUE);
+	allocation = allocation_for(dst, 1, &result);
+	if (allocation == NULL)
+		return (result);
+	result = fill_rectangle(allocation, dst - allocation->device_ptr,
+	    pitch, value, size, width * size, height);
+	cuda_registry_release(allocation);
+	return (result);
+}

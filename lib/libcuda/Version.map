@@ -113,6 +113,12 @@ CUDA_1.0 {
 		cuMemcpy3DAsync;
 		cuMemcpyAsync;
 		cuMemsetD8Async;
+		cuMemsetD2D8;
+		cuMemsetD2D8Async;
+		cuMemsetD2D16;
+		cuMemsetD2D16Async;
+		cuMemsetD2D32;
+		cuMemsetD2D32Async;
 		cuMemsetD16;
 		cuMemsetD16Async;
 		cuMemsetD32Async;

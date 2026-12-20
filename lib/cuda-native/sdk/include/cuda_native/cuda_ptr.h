@@ -119,6 +119,18 @@ CUresult cuMemcpyPeerAsync(CUdeviceptr dstDevice, CUcontext dstContext,
     CUstream hStream);
 CUresult cuMemcpyAsync(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount,
     CUstream hStream);
+CUresult cuMemsetD2D8(CUdeviceptr dst, size_t pitch, unsigned char value,
+    size_t width, size_t height);
+CUresult cuMemsetD2D8Async(CUdeviceptr dst, size_t pitch, unsigned char value,
+    size_t width, size_t height, CUstream stream);
+CUresult cuMemsetD2D16(CUdeviceptr dst, size_t pitch, unsigned short value,
+    size_t width, size_t height);
+CUresult cuMemsetD2D16Async(CUdeviceptr dst, size_t pitch, unsigned short value,
+    size_t width, size_t height, CUstream stream);
+CUresult cuMemsetD2D32(CUdeviceptr dst, size_t pitch, unsigned int value,
+    size_t width, size_t height);
+CUresult cuMemsetD2D32Async(CUdeviceptr dst, size_t pitch, unsigned int value,
+    size_t width, size_t height, CUstream stream);
 CUresult cuMemsetD8Async(CUdeviceptr dstDevice, unsigned char uc, size_t N,
     CUstream hStream);
 CUresult cuMemsetD16(CUdeviceptr dstDevice, unsigned short us, size_t N);

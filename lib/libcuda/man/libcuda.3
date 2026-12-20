@@ -209,6 +209,12 @@ libcuda
 .Ft CUresult
 .Fn cuMemsetD8Async "CUdeviceptr dstDevice" "unsigned char uc" "size_t N" "CUstream hStream"
 .Ft CUresult
+.Fn cuMemsetD2D8 "CUdeviceptr dst" "size_t pitch" "unsigned char value" "size_t width" "size_t height"
+.Fn cuMemsetD2D8Async "CUdeviceptr dst" "size_t pitch" "unsigned char value" "size_t width" "size_t height" "CUstream stream"
+.Fn cuMemsetD2D16 "CUdeviceptr dst" "size_t pitch" "unsigned short value" "size_t width" "size_t height"
+.Fn cuMemsetD2D16Async "CUdeviceptr dst" "size_t pitch" "unsigned short value" "size_t width" "size_t height" "CUstream stream"
+.Fn cuMemsetD2D32 "CUdeviceptr dst" "size_t pitch" "unsigned int value" "size_t width" "size_t height"
+.Fn cuMemsetD2D32Async "CUdeviceptr dst" "size_t pitch" "unsigned int value" "size_t width" "size_t height" "CUstream stream"
 .Fn cuMemsetD16 "CUdeviceptr dstDevice" "unsigned short us" "size_t N"
 .Fn cuMemsetD16Async "CUdeviceptr dstDevice" "unsigned short us" "size_t N" "CUstream hStream"
 .Ft CUresult
@@ -1283,6 +1289,17 @@ context and rejects caller-registered storage.
 .Fn cuMemsetD16
 fills a halfword-aligned range on the default stream before returning.
 The count is in halfwords.
+.Pp
+.Fn cuMemsetD2D8 ,
+.Fn cuMemsetD2D16
+and
+.Fn cuMemsetD2D32
+fill rows on the default stream.
+Their Async variants wait for earlier work on the supplied stream.
+Width counts elements and pitch counts bytes.
+The address and pitch must be aligned to the element size.
+The entire rectangle must fit in one writable allocation.
+Row padding is preserved.
 .Pp
 .Fn cuMemcpy2D ,
 .Fn cuMemcpy2DUnaligned

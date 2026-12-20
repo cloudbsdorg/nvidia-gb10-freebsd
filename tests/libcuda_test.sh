@@ -3518,7 +3518,7 @@ done
 for probe in pitched_test module_info_test function_metadata_test \
     stream_metadata_test unified_memory_test device_state_test device_bus_test \
     peer_access_test capture_mode_test context_config_test available_shared_test \
-    function_cache_test; do
+    function_cache_test pitched_fill_test; do
 	cc $CFLAGS -pthread -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
 	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
 	rc=$?

@@ -2353,3 +2353,10 @@ loader rows share dependencies with the original library API work.
 * Context-wide event ordering
   * 0055 cuCtxRecordEvent
   * 0056 cuCtxWaitEvent
+
+### #2433 Pitched device fills
+
+Rows 0124–0126 and 0130–0132 fill byte, halfword and word rectangles
+after earlier stream work. Check the final row before writing and hold
+one writable allocation for all rows. The fake provider passed 43 fill
+and 208 pitched copy checks. GB10 and GB206 still need nvrm readback.
