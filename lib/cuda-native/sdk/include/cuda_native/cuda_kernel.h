@@ -61,6 +61,27 @@ typedef enum CUsharedconfig_enum {
 CUresult cuCtxGetSharedMemConfig(CUsharedconfig *pConfig);
 CUresult cuCtxSetSharedMemConfig(CUsharedconfig config);
 CUresult cuFuncSetSharedMemConfig(CUfunction hfunc, CUsharedconfig config);
+typedef enum CUmoduleLoadingMode_enum {
+	CU_MODULE_EAGER_LOADING = 1,
+	CU_MODULE_LAZY_LOADING = 2
+} CUmoduleLoadingMode;
+
+CUresult cuModuleGetLoadingMode(CUmoduleLoadingMode *mode);
+CUresult cuFuncGetName(const char **name, CUfunction func);
+CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex,
+    size_t *paramOffset, size_t *paramSize);
+CUresult cuModuleLoad(CUmodule *module, const char *fname);
+CUresult cuModuleLoadFatBinary(CUmodule *module, const void *fatCubin);
+CUresult cuModuleLoadData(CUmodule *module, const void *image);
+CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
+    unsigned int numOptions, CUjit_option *options, void **optionValues);
+CUresult cuModuleUnload(CUmodule hmod);
+CUresult cuModuleGetFunctionCount(unsigned int *count, CUmodule mod);
+CUresult cuFuncGetModule(CUmodule *module, CUfunction function);
+CUresult cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod,
+    const char *name);
+CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
+    const char *name);
 CUresult cuFuncLoad(CUfunction function);
 CUresult cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config);
 CUresult cuCtxGetCacheConfig(CUfunc_cache *pconfig);

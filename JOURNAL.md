@@ -2375,3 +2375,12 @@ current device. A v3 context with no affinity request uses the ordinary
 context stack. Reject reservations without creating a context because
 neither provider can partition SMs. Two fake profiles passed 44 checks.
 GB10 and GB206 nvrm queries and creation remain pending.
+
+### #2433 Native fat binary module loading
+
+Row 0061 reads embedded cuda-native OffloadBinary containers with the
+SDK reader. Bound the container by its loaded segment, check the selected
+cubin against its actual member size, and terminate PTX before loading.
+Prefer exact compiled images and fall back to compatible PTX. The fake
+provider passed 34 loader and 19 module metadata checks. GB10 and GB206
+nvrm launches remain pending.

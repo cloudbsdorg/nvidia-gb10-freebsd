@@ -60,6 +60,7 @@ CUDA_1.0 {
 		cuMemsetD32;
 		cuMemGetInfo;
 		cuModuleLoad;
+		cuModuleLoadFatBinary;
 		cuModuleLoadData;
 		cuModuleLoadDataEx;
 		cuModuleUnload;

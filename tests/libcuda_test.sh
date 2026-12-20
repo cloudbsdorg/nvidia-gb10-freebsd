@@ -78,7 +78,7 @@ libcuda_copy() {	# libcuda_copy TREE
 		}
 	done
 	# The headers of the cubin reader the sources include.
-	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h; do
+	for _f in cncubin.h cnfatbin.h cnfatbin_wire.h cn_names.h; do
 		cp "$SRC/lib/cuda-native/fatbin/$_f" "$1" || {
 			echo "libcuda_test: the copy of $_f into $1 failed" >&2
 			exit 98
@@ -3500,7 +3500,7 @@ fi
 
 # Internal fixtures need a private registry for ID exhaustion and
 # provider failure injection.
-for probe in context_identity_test stream_identity_test primary_reset_test; do
+for probe in module_fatbin_test context_identity_test stream_identity_test primary_reset_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
 	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$probe.c" \
 	    $LIBCUDA_SRCS -lthr -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1

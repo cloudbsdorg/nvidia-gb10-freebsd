@@ -64,6 +64,9 @@ struct CUmod_st {
 extern pthread_mutex_t cuda_module_lock;
 extern pthread_cond_t cuda_module_idle;
 
+/* Device architecture as a numeric module target. */
+CUresult cuda_module_device_version(const struct CUctx_st *context, int *version);
+
 /* The launch backend of the context, or null when the provider has none. */
 const cuda_launch_ops *cuda_module_launch(const struct CUctx_st *context);
 /* A failure and the reason of it. */

@@ -109,6 +109,7 @@ libcuda
 .Fn cuMemGetInfo "size_t *free" "size_t *total"
 .Ft CUresult
 .Fn cuModuleLoad "CUmodule *module" "const char *fname"
+.Fn cuModuleLoadFatBinary "CUmodule *module" "const void *fatCubin"
 .Fn cuModuleLoadData "CUmodule *module" "const void *image"
 .Ft CUresult
 .Fn cuModuleLoadDataEx "CUmodule *module" "const void *image" "unsigned int numOptions" "CUjit_option *options" "void **optionValues"
@@ -916,6 +917,17 @@ A missing file returns
 .Dv CUDA_ERROR_FILE_NOT_FOUND .
 An empty file or a truncated native cubin returns
 .Dv CUDA_ERROR_INVALID_IMAGE .
+.Pp
+.Fn cuModuleLoadFatBinary
+loads a cuda-native OffloadBinary container embedded in a loaded object.
+It bounds the read by the containing segment and checks member digests.
+An exact native cubin takes priority over compatible PTX.
+The highest compatible PTX target is selected for compilation.
+Architecture suffixes require an exact numeric match.
+An unbounded pointer or malformed image returns
+.Dv CUDA_ERROR_INVALID_IMAGE .
+A container without a compatible member returns
+.Dv CUDA_ERROR_NO_BINARY_FOR_GPU .
 .Pp
 .Fn cuModuleLoadData
 and

@@ -21,12 +21,13 @@ SRCS=		cuda_core.c cuda_device.c cuda_registry.c cuda_registry_provider.c \
 		cuda_nvrm_sync.c cuda_vmm.c cuda_vmm_map.c cuda_fake_vmm.c \
 		cuda_nvrm_vmm.c cuda_pointer.c cuda_mem_async.c \
 		cuda_func_attr.c cuda_occupancy.c cuda_launch_ex.c \
-		${CUBIN_SRCS} cnfatbin_sha256.c
+		cuda_module_fatbin.c ${CUBIN_SRCS} ${CONTAINER_SRCS}
 # The profiles of the fake provider are test data under test/fixtures.
 # The reader of the cuda-native cubin is the one of the SDK tools.
 CNFATBIN?=	${.CURDIR}/../cuda-native/fatbin
 .PATH.c: ${.CURDIR}/test/fixtures
 .PATH:		${CNFATBIN}
+CONTAINER_SRCS!=	sh "${CNFATBIN}/../sources.sh" container "${CNFATBIN}"
 CUBIN_SRCS!=	sh "${CNFATBIN}/../sources.sh" cubin "${CNFATBIN}"
 INCSDIR=	${INCLUDEDIR}
 INCS=		${.CURDIR}/../cuda-native/sdk/include/cuda.h

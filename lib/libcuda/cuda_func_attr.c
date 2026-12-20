@@ -20,8 +20,8 @@
 
 /* The architecture the code of a kernel is for: major * 10 + minor, the
  * binary version of the reference. */
-static CUresult
-binary_version(const struct CUctx_st *context, int *version)
+CUresult
+cuda_module_device_version(const struct CUctx_st *context, int *version)
 {
 	const cuda_provider *provider = context->device->provider;
 	unsigned index = context->device->physical_index;
@@ -90,7 +90,7 @@ attribute_value(const cuda_function_info *info, CUfunction_attribute attribute,
 		*value = (int)info->ptx_version;
 		return (CUDA_SUCCESS);
 	case CU_FUNC_ATTRIBUTE_BINARY_VERSION:
-		return (binary_version(info->context, value));
+		return (cuda_module_device_version(info->context, value));
 	case CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES:
 		*value = info->max_dynamic_shared;
 		return (CUDA_SUCCESS);
