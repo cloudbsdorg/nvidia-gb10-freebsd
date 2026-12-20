@@ -174,3 +174,63 @@ cuDeviceGetP2PAttribute(int *value, CUdevice_P2PAttribute attr,
 	}
 	return (CUDA_SUCCESS);
 }
+
+/* The graph executor stores its snapshots in host memory. Copy and fill
+ * actions refer to caller allocations. Neither is a graph-owned device
+ * allocation, so there are no device pages to trim or high marks to keep. */
+static CUresult
+graph_device(CUdevice device)
+{
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_registry_get(device) == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuDeviceGetGraphMemAttribute(CUdevice device, CUgraphMem_attribute attr,
+    void *value)
+{
+	CUresult result = graph_device(device);
+	const cuuint64_t bytes = 0;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (value == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	switch (attr) {
+	case CU_GRAPH_MEM_ATTR_USED_MEM_CURRENT:
+	case CU_GRAPH_MEM_ATTR_USED_MEM_HIGH:
+	case CU_GRAPH_MEM_ATTR_RESERVED_MEM_CURRENT:
+	case CU_GRAPH_MEM_ATTR_RESERVED_MEM_HIGH:
+		memcpy(value, &bytes, sizeof(bytes));
+		return (CUDA_SUCCESS);
+	default:
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+}
+
+CUresult
+cuDeviceSetGraphMemAttribute(CUdevice device, CUgraphMem_attribute attr,
+    void *value)
+{
+	CUresult result = graph_device(device);
+	cuuint64_t bytes;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (value == NULL || (attr != CU_GRAPH_MEM_ATTR_USED_MEM_HIGH &&
+	    attr != CU_GRAPH_MEM_ATTR_RESERVED_MEM_HIGH))
+		return (CUDA_ERROR_INVALID_VALUE);
+	memcpy(&bytes, value, sizeof(bytes));
+	return (bytes == 0 ? CUDA_SUCCESS : CUDA_ERROR_INVALID_VALUE);
+}
+
+CUresult
+cuDeviceGraphMemTrim(CUdevice device)
+{
+	return (graph_device(device));
+}

@@ -2451,3 +2451,11 @@ order graph actions against current-context events. Construction checks
 bounds without changing memory. Replay checks context and resource
 lifetime again. All 61 action checks passed. GB10 and GB206 still need
 nvrm graph readback and event ordering checks.
+
+### #2433 Device memory accounting for graphs
+
+Rows 0022–0024 distinguish host snapshots and ordinary buffers from
+graph-owned device pages. The executor owns no such pages. Check both
+peak resets and reject writes to current counters or nonzero peaks.
+The fake profiles passed 50 checks. GB10 and GB206 still need nvrm
+accounting and trim verification.

@@ -150,6 +150,9 @@ libcuda
 .Fn cuGraphAddMemsetNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "const CUDA_MEMSET_NODE_PARAMS *params" "CUcontext ctx"
 .Fn cuGraphAddEventRecordNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
 .Fn cuGraphAddEventWaitNode "CUgraphNode *node" "CUgraph graph" "const CUgraphNode *deps" "size_t count" "CUevent event"
+.Fn cuDeviceGetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
+.Fn cuDeviceSetGraphMemAttribute "CUdevice device" "CUgraphMem_attribute attr" "void *value"
+.Fn cuDeviceGraphMemTrim "CUdevice device"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1040,6 +1043,14 @@ libnvrm has none, a module load returns
 .Dv CUDA_ERROR_NOT_SUPPORTED
 with that reason.
 .Ss Graphs
+.Fn cuDeviceGetGraphMemAttribute
+reports zero current and peak device bytes used and reserved by graphs.
+Snapshots live on the host and reference caller-owned buffers.
+.Fn cuDeviceSetGraphMemAttribute
+allows resetting the two peaks to zero.
+.Fn cuDeviceGraphMemTrim
+has no graph-owned device pages to release.
+.Pp
 .Fn cuGraphCreate
 creates an empty graph with zero flags and needs no current context.
 .Fn cuGraphAddEmptyNode

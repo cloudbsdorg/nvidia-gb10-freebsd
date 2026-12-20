@@ -88,6 +88,9 @@ CUDA_1.0 {
 		cuGraphAddMemsetNode;
 		cuGraphAddEventRecordNode;
 		cuGraphAddEventWaitNode;
+		cuDeviceGetGraphMemAttribute;
+		cuDeviceSetGraphMemAttribute;
+		cuDeviceGraphMemTrim;
 		cuGraphGetNodes;
 		cuGraphNodeGetType;
 		cuStreamCreate;
