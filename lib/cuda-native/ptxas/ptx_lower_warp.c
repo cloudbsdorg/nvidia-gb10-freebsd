@@ -111,7 +111,9 @@ ptx_mma_form(const char *p, const char *end)
 		{ .op = "mma.sync.aligned.m16n8k4.row.col.f32.tf32.tf32.f32",
 		  .input = MMA_TF32, .outputs = QUAD, .blocks = 1 },
 		{ .op = "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32",
-		  .input = MMA_TF32, .outputs = QUAD, .blocks = PAIR }
+		  .input = MMA_TF32, .outputs = QUAD, .blocks = PAIR },
+		{ .op = "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32",
+		  .input = MMA_BF16, .outputs = QUAD, .blocks = PAIR }
 	};
 
 	for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
@@ -157,6 +159,23 @@ gather_word(FILE *out, const char *src, const char *base, unsigned offset,
 	    base, offset, dst, src, PTX_WARP_SIZE - 1, UINT32_MAX);
 }
 
+/* PTX ISA 9.7.16.5.8. A packed BF16 register supplies consecutive
+ * terms, low half first. Each widens to the high half of binary32. */
+static void
+dot_bfloat_pair(FILE *out, unsigned acc)
+{
+	enum { BFLOAT_BITS = WORD_BITS / PAIR };
+	const uint32_t high = UINT32_MAX << BFLOAT_BITS;
+
+	fprintf(out, "shl.b32 %%__cn_x,%%__cn_a,%u;"
+	    "shl.b32 %%__cn_y,%%__cn_b,%u;"
+	    "fma.rn.f32 %%__cn_c%u,%%__cn_x,%%__cn_y,%%__cn_c%u;"
+	    "and.b32 %%__cn_x,%%__cn_a,%u;"
+	    "and.b32 %%__cn_y,%%__cn_b,%u;"
+	    "fma.rn.f32 %%__cn_c%u,%%__cn_x,%%__cn_y,%%__cn_c%u;",
+	    BFLOAT_BITS, BFLOAT_BITS, acc, acc, high, high, acc, acc);
+}
+
 /* PTX ISA 9.7.16.5.6-7. Each additional k4 block contributes
  * two A registers (rows 0-7 and 8-15) and one B register per lane.
  * Native cvt.rna.tf32.f32 stores TF32 in a binary32 word. */
@@ -177,6 +196,8 @@ multiply_block(FILE *out, enum mma_input input, unsigned block,
 				    "%__cn_row", k, "%__cn_a");
 				if (input == MMA_S8)
 					dot_word(out, acc);
+				else if (input == MMA_BF16)
+					dot_bfloat_pair(out, acc);
 				else
 					fprintf(out, "fma.rn.f32 %%__cn_c%u,"
 					    "%%__cn_a,%%__cn_b,%%__cn_c%u;", acc, acc);

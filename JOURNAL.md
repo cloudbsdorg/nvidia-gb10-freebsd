@@ -2175,3 +2175,11 @@ upper four terms of k8. Gather each block with full-warp shuffles and
 accumulate in increasing depth order with binary32 FMA. Both shapes
 passed all-lane and alias checks and compiled for sm_120 and sm_121.
 Device comparison and performance measurements remain pending.
+
+## 2026-12-20 #2433 BF16 warp matrix products
+
+PTX ISA section 9.7.16.5.8 assigns adjacent depth terms to the low and
+high halves of each register. Widen each half to binary32 and accumulate
+both terms before gathering the next pair. The m16n8k16 reference failed
+before this change and now matches all 128 outputs. The form compiles
+on sm_120 and sm_121. Device comparisons remain pending.

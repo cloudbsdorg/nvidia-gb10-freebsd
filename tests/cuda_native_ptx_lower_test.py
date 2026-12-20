@@ -14,6 +14,8 @@ SOURCE = Path(__file__).resolve().parents[1] / 'lib/cuda-native/ptxas'
 WORD = 32
 DOUBLE = 64
 HALF = 16
+# PTX ISA 9.7.16.5.6-8, register fragment types and inner dimensions.
+FLOAT_MMA_SHAPES = (('tf32', 4), ('tf32', 8), ('bf16', 16))
 
 
 def setUpModule():
@@ -195,7 +197,7 @@ st.global.b32 [%rd],%d; ret; }}"""
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
 
-    def test_tf32_mma(self):
+    def test_float_mma(self):
         import struct
         lanes, group, rows, columns, pair = 32, 4, 16, 8, 2
         rng = random.Random(0)
@@ -205,13 +207,18 @@ st.global.b32 [%rd],%d; ret; }}"""
                     for _ in range(height)]
 
         def words(data, start):
-            return [struct.unpack('<I', struct.pack('<f', x))[0]
-                    for row in data for x in row[start:start + group]]
+            def bits(x):
+                return struct.unpack('<I', struct.pack('<f', x))[0]
+            if kind == 'tf32':
+                return [bits(x) for row in data for x in row[start:start + group]]
+            return [(bits(row[k]) >> HALF) | (bits(row[k + 1]) & (mask(HALF) << HALF))
+                    for row in data for k in range(start, start + block_size, pair)]
 
-        for depth in (group, group * pair):
+        for kind, depth in FLOAT_MMA_SHAPES:
+            block_size = group if kind == 'tf32' else group * pair
             a, bt = matrix(rows), matrix(columns)
             warp = {}
-            for block, start in enumerate(range(0, depth, group)):
+            for block, start in enumerate(range(0, depth, block_size)):
                 warp[f'%a{block * pair}'] = words(a[:columns], start)
                 warp[f'%a{block * pair + 1}'] = words(a[columns:], start)
                 warp[f'%b{block}'] = words(bt, start)
@@ -219,9 +226,9 @@ st.global.b32 [%rd],%d; ret; }}"""
             right = '{%b0}' if depth == group else '{%b0,%b1}'
             names = ['%a0', '%b0', '%d', '%e']
             dest = '{' + ','.join(names) + '}'
-            op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.tf32.tf32.f32'
+            op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.{kind}.{kind}.f32'
             body = f'{op} {dest},{left},{right},{{%c0,%c1,%c2,%c3}};'
-            with self.subTest(depth=depth):
+            with self.subTest(kind=kind, depth=depth):
                 self.assertNotEqual(lower(body), body)
                 for lane in range(lanes):
                     inputs = {f'c{i}': float(lane - i) for i in range(len(names))}
@@ -230,17 +237,20 @@ st.global.b32 [%rd],%d; ret; }}"""
                         self.assertEqual(actual, inputs[f'c{i}'] + dot)
             for old, new in [(left, '{%a0}'), (right, '{%b0,%b1,%b2}'),
                              ('%c3', '%__cn_c0'), ('%e', '%d'), (';', ''),
-                             ('row.col', 'row.row'), ('tf32.tf32', 'tf32.f32'),
+                             ('row.col', 'row.row'), (f'{kind}.{kind}', f'{kind}.f32'),
                              (op, '@%p ' + op), (op + ' ', op)]:
                 bad = body.replace(old, new)
                 self.assertEqual(lower(bad), bad)
 
     @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
-    def test_native_tf32_mma(self):
+    def test_native_float_mma(self):
+        group = 4
         for sm in ('120', '121'):
-            for depth, left, right in [(4, '{%a,%b}', '{%d}'),
-                                       (8, '{%a,%b,%d,%e}', '{%d,%e}')]:
-                op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.tf32.tf32.f32'
+            for kind, depth in FLOAT_MMA_SHAPES:
+                single_block = depth == group
+                left = '{%a,%b}' if single_block else '{%a,%b,%d,%e}'
+                right = '{%d}' if single_block else '{%d,%e}'
+                op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.{kind}.{kind}.f32'
                 dest = '{%d,%b,%a,%e}'
                 body = f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{left},{right},{dest};'
                 self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a; add.u32 %d,%d,%e;',

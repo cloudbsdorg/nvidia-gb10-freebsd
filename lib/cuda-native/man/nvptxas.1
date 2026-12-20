@@ -96,6 +96,8 @@ The mma.sync.aligned.m16n8k4.row.col.f32.tf32.tf32.f32 and
 mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 forms gather
 TF32 register fragments and accumulate with binary32 fused multiply-add
 in increasing depth order.
+The mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 form widens
+each packed BF16 pair and accumulates in the same order.
 Rounding can differ from tensor hardware.
 All lanes must participate in these matrix operations.
 Funnel shifts accept register operands in both wrap and clamp modes.
