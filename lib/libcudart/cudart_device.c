@@ -254,6 +254,13 @@ cudaGetDeviceCount(int *count)
 	return (cudart_device_count(count));
 }
 
+/* Query the selected ordinal without retaining the default primary context. */
+int
+cudart_selected_device_ordinal(void)
+{
+	return (thread_device < 0 ? 0 : thread_device);
+}
+
 cudaError_t
 cudaGetDevice(int *device)
 {

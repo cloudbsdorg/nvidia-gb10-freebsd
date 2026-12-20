@@ -13,7 +13,7 @@
 #include "cudart_internal.h"
 
 /* The attributes asked of the driver, in this order. */
-#define POINTER_ATTRIBUTES	4
+#define POINTER_ATTRIBUTES	5
 
 cudaError_t
 cudaPointerGetAttributes(struct cudaPointerAttributes *attributes,
@@ -23,13 +23,16 @@ cudaPointerGetAttributes(struct cudaPointerAttributes *attributes,
 		CU_POINTER_ATTRIBUTE_MEMORY_TYPE,
 		CU_POINTER_ATTRIBUTE_DEVICE_ORDINAL,
 		CU_POINTER_ATTRIBUTE_DEVICE_POINTER,
-		CU_POINTER_ATTRIBUTE_HOST_POINTER
+		CU_POINTER_ATTRIBUTE_HOST_POINTER,
+		CU_POINTER_ATTRIBUTE_ACCESS_FLAGS
 	};
-	unsigned int type = 0;
+	unsigned int type = 0, access = CU_MEM_ACCESS_FLAGS_PROT_NONE;
 	int ordinal = 0;
 	CUdeviceptr device = 0;
 	void *host = NULL;
-	void *data[POINTER_ATTRIBUTES] = { &type, &ordinal, &device, &host };
+	void *data[POINTER_ATTRIBUTES] = {
+		&type, &ordinal, &device, &host, &access
+	};
 	cudaError_t status;
 	CUresult result;
 
@@ -55,6 +58,10 @@ cudaPointerGetAttributes(struct cudaPointerAttributes *attributes,
 	attributes->type = type == CU_MEMORYTYPE_HOST ? cudaMemoryTypeHost :
 	    cudaMemoryTypeDevice;
 	attributes->device = ordinal;
+	/* Native device mappings are local to their owning device. */
+	if (ordinal != cudart_selected_device_ordinal() ||
+	    access == CU_MEM_ACCESS_FLAGS_PROT_NONE)
+		device = 0;
 	attributes->devicePointer = (void *)(uintptr_t)device;
 	attributes->hostPointer = host;
 	return (cudaSuccess);

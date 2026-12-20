@@ -459,8 +459,10 @@ and an address that is not a registration is
 .Pp
 .Fn cudaPointerGetAttributes
 asks the driver what the pointer is: device or host memory of the library,
-the device, and the two addresses (a device address has no host address, and
-registered memory has no device address).
+the owning device, and the host and device addresses.
+The device address is available when the current device owns the mapping
+and the mapping permits access.
+The query leaves the thread's current context unchanged.
 A pointer the driver does not know is
 .Dv cudaMemoryTypeUnregistered
 with the device

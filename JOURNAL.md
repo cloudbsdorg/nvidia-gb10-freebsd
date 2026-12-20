@@ -2140,3 +2140,13 @@ and GB206 run must launch a compiled kernel that reads the updated global
 and constant, which proves the symbol relocation that fake readback cannot.
 A driver without the global lookup answers invalid symbol; that path has no
 test because the fake driver always binds it.
+
+## 2026-12-20 — Runtime pointer accessibility (#2433)
+
+`cudaPointerGetAttributes` preserves the allocation type, owning device and
+host alias. The Runtime reports a device alias only when the selected device
+owns the mapping and the mapping permits access. A query on a fresh thread
+uses the default device without making a Driver context current. The
+two-device fake probe reproduced five failures and passed all 75 checks
+after the fix. The coverage row stays open for common-address pinned host
+mappings and native peer visibility.

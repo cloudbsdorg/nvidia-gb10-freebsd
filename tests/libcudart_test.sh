@@ -388,7 +388,8 @@ run_case "peer access and the copy between two devices" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" peer
 run_case "what the runtime tells of a pointer and the registration of host memory" \
-    env CUDA_NATIVE_BACKEND=fake "$EXTRAS" pointer
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$EXTRAS" pointer
 
 run_case "choose the closest visible device without changing the current device" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
