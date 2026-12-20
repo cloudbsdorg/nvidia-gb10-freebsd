@@ -15,6 +15,7 @@ struct CUarray_st {
 	const cuda_mem_ops *ops;
 	void *object;
 	size_t bytes;
+	CUmipmappedArray parent;
 	CUarray next;
 };
 

@@ -48,6 +48,9 @@ CUDA_1.0 {
 		cuMemcpyDtoA;
 		cuMemcpyAtoD;
 		cuMemcpyAtoA;
+		cuMipmappedArrayCreate;
+		cuMipmappedArrayGetLevel;
+		cuMipmappedArrayDestroy;
 		cuArrayCreate;
 		cuArray3DCreate;
 		cuArrayGetDescriptor;

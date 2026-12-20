@@ -2624,3 +2624,10 @@ Rows 0116–0120 copy complete elements between one-dimensional arrays,
 host buffers and device allocations. Check offsets and lengths before
 copying. The 40 transfer and 41 array storage checks passed. GB10 and
 GB206 nvrm array readback remains pending.
+
+### #2433 CUDA mipmap storage and borrowed levels
+
+Rows 0144–0145 create and destroy ordinary mipmaps. The companion
+cuMipmappedArrayGetLevel exposes each level as a borrowed array with
+the lifetime of its parent. All 52 mipmap, 40 transfer and 41 storage
+checks passed. GB10 and GB206 nvrm readback remains pending.

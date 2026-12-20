@@ -85,6 +85,13 @@ CUresult cuMemcpyAtoD(CUdeviceptr dst, CUarray src, size_t offset, size_t bytes)
 CUresult cuMemcpyAtoA(CUarray dst, size_t dstOffset, CUarray src,
     size_t srcOffset, size_t bytes);
 
+typedef struct CUmipmappedArray_st *CUmipmappedArray;
+CUresult cuMipmappedArrayCreate(CUmipmappedArray *out,
+    const CUDA_ARRAY3D_DESCRIPTOR *desc, unsigned int levels);
+CUresult cuMipmappedArrayGetLevel(CUarray *out, CUmipmappedArray mip,
+    unsigned int level);
+CUresult cuMipmappedArrayDestroy(CUmipmappedArray mip);
+
 CUresult cuArrayCreate(CUarray *out, const CUDA_ARRAY_DESCRIPTOR *desc);
 CUresult cuArray3DCreate(CUarray *out, const CUDA_ARRAY3D_DESCRIPTOR *desc);
 CUresult cuArrayGetDescriptor(CUDA_ARRAY_DESCRIPTOR *desc, CUarray handle);

@@ -222,6 +222,9 @@ libcuda
 .Fn cuMemcpyDtoA "CUarray dst" "size_t offset" "CUdeviceptr src" "size_t bytes"
 .Fn cuMemcpyAtoD "CUdeviceptr dst" "CUarray src" "size_t offset" "size_t bytes"
 .Fn cuMemcpyAtoA "CUarray dst" "size_t dstOffset" "CUarray src" "size_t srcOffset" "size_t bytes"
+.Fn cuMipmappedArrayCreate "CUmipmappedArray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc" "unsigned int levels"
+.Fn cuMipmappedArrayGetLevel "CUarray *out" "CUmipmappedArray mip" "unsigned int level"
+.Fn cuMipmappedArrayDestroy "CUmipmappedArray mip"
 .Fn cuArrayCreate "CUarray *out" "const CUDA_ARRAY_DESCRIPTOR *desc"
 .Fn cuArray3DCreate "CUarray *out" "const CUDA_ARRAY3D_DESCRIPTOR *desc"
 .Fn cuArrayGetDescriptor "CUDA_ARRAY_DESCRIPTOR *desc" "CUarray handle"
@@ -1370,6 +1373,15 @@ reports the flat descriptor for one or two dimensions.
 .Fn cuArrayDestroy
 or context teardown frees the backing object.
 Texture and surface binding remain unsupported.
+.Pp
+.Fn cuMipmappedArrayCreate
+clamps the requested level count to at least one and at most the number
+of halvings of the longest dimension including the base level.
+.Fn cuMipmappedArrayGetLevel
+returns a borrowed array indexed from zero.
+.Fn cuMipmappedArrayDestroy
+releases every level.
+Individual levels cannot be destroyed separately.
 .Pp
 .Fn cuMemcpyHtoA ,
 .Fn cuMemcpyAtoH ,

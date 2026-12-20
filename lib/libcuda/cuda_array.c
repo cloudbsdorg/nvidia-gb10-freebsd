@@ -195,7 +195,7 @@ cuArrayDestroy(CUarray handle)
 	old = cuda_mem_cancel_off();
 	pthread_mutex_lock(&cuda_array_lock);
 	link = array_link(handle);
-	if (*link == NULL)
+	if (*link == NULL || (*link)->parent != NULL)
 		result = CUDA_ERROR_INVALID_HANDLE;
 	else if ((*link)->context != cuda_current_context())
 		result = CUDA_ERROR_INVALID_CONTEXT;
@@ -206,12 +206,191 @@ cuArrayDestroy(CUarray handle)
 	return (result);
 }
 
+
+/* Each level is a normal array owned by its mipmap. The array lock
+ * protects both lists, including rollback of partially built levels. */
+struct CUmipmappedArray_st {
+	CUcontext context;
+	CUmipmappedArray next;
+	unsigned int count;
+	CUarray levels[];
+};
+
+static CUmipmappedArray mipmaps;
+
+static size_t
+smaller(size_t extent)
+{
+	return (extent > 1 ? extent / 2 : extent);
+}
+
+static unsigned int
+level_count(const CUDA_ARRAY3D_DESCRIPTOR *desc, unsigned int requested)
+{
+	size_t longest = desc->Width;
+	unsigned int levels = 1;
+
+	if (desc->Height > longest)
+		longest = desc->Height;
+	if (desc->Depth > longest)
+		longest = desc->Depth;
+	while (longest > 1 && levels < requested) {
+		longest = smaller(longest);
+		levels++;
+	}
+	return (levels);
+}
+
+static CUresult
+free_levels(CUmipmappedArray mip)
+{
+	CUresult result = CUDA_SUCCESS;
+
+	while (mip->count != 0) {
+		CUarray array = mip->levels[--mip->count];
+		CUresult one = remove_array(array_link(array));
+
+		if (result == CUDA_SUCCESS)
+			result = one;
+	}
+	free(mip);
+	return (result);
+}
+
+static CUresult
+create_levels(CUmipmappedArray *out, CUDA_ARRAY3D_DESCRIPTOR desc,
+    unsigned int requested)
+{
+	unsigned int levels = level_count(&desc, requested);
+	CUmipmappedArray mip;
+	CUresult result;
+
+	/* level_count is bounded by the bit width of size_t. */
+	mip = calloc(1, sizeof(*mip) + levels * sizeof(*mip->levels));
+	if (mip == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	while (mip->count < levels) {
+		CUarray level;
+
+		result = create_locked(&level, &desc);
+		if (result != CUDA_SUCCESS) {
+			(void)free_levels(mip);
+			return (result);
+		}
+		level->parent = mip;
+		mip->levels[mip->count++] = level;
+		desc.Width = smaller(desc.Width);
+		desc.Height = smaller(desc.Height);
+		desc.Depth = smaller(desc.Depth);
+	}
+	mip->context = mip->levels[0]->context;
+	mip->next = mipmaps;
+	mipmaps = mip;
+	*out = mip;
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuMipmappedArrayCreate(CUmipmappedArray *out,
+    const CUDA_ARRAY3D_DESCRIPTOR *desc, unsigned int levels)
+{
+	CUresult result = cuda_registry_result();
+	int old;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (out == NULL || desc == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	old = cuda_mem_cancel_off();
+	pthread_mutex_lock(&cuda_array_lock);
+	result = create_levels(out, *desc, levels);
+	pthread_mutex_unlock(&cuda_array_lock);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+static CUresult
+find_mipmap(CUmipmappedArray mip, CUmipmappedArray **found)
+{
+	CUmipmappedArray *link;
+
+	for (link = &mipmaps; *link != NULL; link = &(*link)->next) {
+		if (*link != mip)
+			continue;
+		if (mip->context != cuda_current_context())
+			return (CUDA_ERROR_INVALID_CONTEXT);
+		*found = link;
+		return (CUDA_SUCCESS);
+	}
+	return (CUDA_ERROR_INVALID_HANDLE);
+}
+
+CUresult
+cuMipmappedArrayGetLevel(CUarray *out, CUmipmappedArray mip, unsigned int level)
+{
+	CUmipmappedArray *link;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (out == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_array_lock);
+	result = find_mipmap(mip, &link);
+	if (result == CUDA_SUCCESS) {
+		if (level >= (*link)->count)
+			result = CUDA_ERROR_INVALID_VALUE;
+		else
+			*out = (*link)->levels[level];
+	}
+	pthread_mutex_unlock(&cuda_array_lock);
+	return (result);
+}
+
+CUresult
+cuMipmappedArrayDestroy(CUmipmappedArray mip)
+{
+	CUmipmappedArray *link;
+	CUresult result = cuda_registry_result();
+	int old;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	old = cuda_mem_cancel_off();
+	pthread_mutex_lock(&cuda_array_lock);
+	result = find_mipmap(mip, &link);
+	if (result == CUDA_SUCCESS) {
+		*link = mip->next;
+		result = free_levels(mip);
+	}
+	pthread_mutex_unlock(&cuda_array_lock);
+	cuda_mem_cancel_restore(old);
+	return (result);
+}
+
+static void
+drop_mipmaps(CUcontext context)
+{
+	CUmipmappedArray *link = &mipmaps;
+
+	while (*link != NULL) {
+		CUmipmappedArray mip = *link;
+
+		if (mip->context == context) {
+			*link = mip->next;
+			(void)free_levels(mip);
+		} else
+			link = &mip->next;
+	}
+}
+
 void
 cuda_array_drop_context(CUcontext context)
 {
 	CUarray *link = &arrays;
 
 	pthread_mutex_lock(&cuda_array_lock);
+	drop_mipmaps(context);
 	while (*link != NULL) {
 		if ((*link)->context == context)
 			(void)remove_array(link);
