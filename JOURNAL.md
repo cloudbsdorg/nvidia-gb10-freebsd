@@ -2359,3 +2359,49 @@ the final failure if every attempt fails. Clear the list to resume
 visible-device order. The fake tests cover copied preferences, context
 failures and independent thread bindings. Native GB10 and GB206 runs
 remain pending.
+
+## 2026-12-20 — Fourth Runtime API workload queue extension (#2433)
+
+The next 25 missing Runtime rows cover distributed-memory interop,
+pool sharing, graph resource ownership, arrays and channel descriptors.
+Consumer tags are general. The order estimates workload priority.
+
+Distributed inference memory and external readiness
+
+- `runtime_api-0016` `cudaDeviceFlushGPUDirectRDMAWrites`
+- `runtime_api-0076` `cudaImportExternalSemaphore`
+- `runtime_api-0077` `cudaSignalExternalSemaphoresAsync`
+- `runtime_api-0078` `cudaWaitExternalSemaphoresAsync`
+- `runtime_api-0079` `cudaDestroyExternalSemaphore`
+- `runtime_api-0074` `cudaExternalMemoryGetMappedMipmappedArray`
+
+Pool backing and allocation sharing
+
+- `runtime_api-0158` `cudaMemPoolExportToShareableHandle`
+- `runtime_api-0159` `cudaMemPoolImportFromShareableHandle`
+- `runtime_api-0160` `cudaMemPoolExportPointer`
+- `runtime_api-0161` `cudaMemPoolImportPointer`
+
+Graph host and child work and registered resource ownership
+
+- `runtime_api-0181` `cudaGraphAddHostNode`
+- `runtime_api-0182` `cudaGraphAddChildGraphNode`
+- `runtime_api-0208` `cudaUserObjectCreate`
+
+Array storage, metadata and transfers
+
+- `runtime_api-0108` `cudaMallocArray`
+- `runtime_api-0109` `cudaFreeArray`
+- `runtime_api-0110` `cudaMalloc3DArray`
+- `runtime_api-0146` `cudaArrayGetInfo`
+- `runtime_api-0131` `cudaMemcpy2DToArray`
+- `runtime_api-0132` `cudaMemcpy2DFromArray`
+
+Channel descriptors and texture or surface resource handles
+
+- `runtime_api-0171` `cudaCreateChannelDesc`
+- `runtime_api-0166` `cudaCreateTextureObject`
+- `runtime_api-0167` `cudaDestroyTextureObject`
+- `runtime_api-0168` `cudaGetTextureObjectResourceDesc`
+- `runtime_api-0169` `cudaCreateSurfaceObject`
+- `runtime_api-0170` `cudaDestroySurfaceObject`
