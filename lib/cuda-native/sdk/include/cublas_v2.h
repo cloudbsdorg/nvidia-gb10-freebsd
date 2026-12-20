@@ -354,5 +354,6 @@ cublasStatus_t cublasZdgmm(cublasHandle_t handle, cublasSideMode_t mode,
 
 #include "cublas_solver_api.h"
 #include "cublas_geam_api.h"
+#include "cublas_ger_api.h"
 
 #endif /* CUBLAS_V2_H_ */

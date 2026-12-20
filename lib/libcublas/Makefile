@@ -25,6 +25,7 @@ SRCS+=		cublas_getri.c
 SRCS+=		cublas_matinv.c
 SRCS+=		cublas_gels.c
 SRCS+=		cublas_dgmm.c
+SRCS+=		cublas_ger.c
 # The shared QR norm only takes square roots of nonnegative values.
 CFLAGS.cublas_gels.c+=	-fno-math-errno
 SRCS+=		cublas_qr.c
@@ -44,6 +45,7 @@ WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
 INCS+=		${SDK_HEADERS}/cublas_geam_api.h ${SDK_HEADERS}/cublas_vector_update_api.h
+INCS+=		${SDK_HEADERS}/cublas_ger_api.h
 LDFLAGS+=	-L${LT_OBJ} -Wl,-z,origin -Wl,-rpath,'$$ORIGIN'
 LDADD=		-lcublasLt
 
@@ -253,6 +255,23 @@ cublas_dgmm_device.pico: ${DGMM_DEPS}
 	    -c ${DGMM_DEVICE} -o ${.TARGET}
 .endif
 
+# General rank-one updates use the typed vector element arithmetic.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_ger_device.o
+GER_DEVICE=	${.CURDIR}/device/cublas_ger.cu
+# The native PTX loader does not accept initialized lookup tables.
+GER_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+GER_DEPS=	${GER_DEVICE} ${.CURDIR}/cublas_ger.h \
+		${.CURDIR}/vector_value.h ${.CURDIR}/gemm_math.h \
+		${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
+cublas_ger_device.o: ${GER_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GER_CUDAFLAGS} \
+	    -c ${GER_DEVICE} -o ${.TARGET}
+cublas_ger_device.pico: ${GER_DEPS}
+	PATH=${CUDA_NATIVE_SDK}/bin:${PATH} ${CUDA_CXX} ${GER_CUDAFLAGS} -fPIC \
+	    -c ${GER_DEVICE} -o ${.TARGET}
+.endif
+
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).
 cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
@@ -280,5 +299,7 @@ cublas_lu_solve.o cublas_lu_solve.pico \
 cublas_gels.o cublas_gels.pico: cublas_api_args.h
 
 cublas_dgmm.o cublas_dgmm.pico: cublas_api_args.h
+
+cublas_ger.o cublas_ger.pico: cublas_api_args.h
 
 .include <bsd.lib.mk>

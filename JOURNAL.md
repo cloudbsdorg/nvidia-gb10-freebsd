@@ -2320,3 +2320,8 @@ scratch in tmp/.
 - Add S/D/C/Z SWAP to the native vector-update backend. Validate both vector views, honor signed increments, and preserve the stored element representation.
 - Collect typed update declarations in the installed SDK header. Guarded declaration reds and host/fake checks cover writes to both vectors, preserved padding, argument refusal, and closed streams.
 - Refuse overlapping active elements in different views before writing so no device workers race on a shared cell. Identical views remain valid, and interleaved views can share an allocation if their elements are disjoint.
+
+## 2026-12-20 #2433 Add native real rank-one updates
+
+- Add SGER and DGER in the native cuBLAS backend. Respect signed increments, the column-major leading dimension, both scalar pointer modes, and output padding.
+- Check address extents and active overlap before writing. Preserve the matrix for zero alpha and empty updates.

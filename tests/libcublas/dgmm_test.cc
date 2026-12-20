@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cstdio>
 
+#include "matrix_request_fixture.h"
 #include "solver_numeric_fixture.h"
 #ifdef DGMM_TEST_DEVICE
 #include "solver_device_fixture.h"
@@ -102,14 +103,8 @@ struct Request {
 static void
 check_invalid(const Request &valid)
 {
+	check_matrix_request_shape(valid, &Request::invoke);
 	Request request = valid;
-	request.handle = nullptr;
-	assert(request.invoke() == CUBLAS_STATUS_NOT_INITIALIZED);
-	for (int Request::*dimension : {&Request::m, &Request::n}) {
-		request = valid;
-		request.*dimension = -1;
-		assert(request.invoke() == CUBLAS_STATUS_INVALID_VALUE);
-	}
 	for (int Request::*leading : {&Request::ald, &Request::cld}) {
 		request = valid;
 		request.*leading = rows - 1;
