@@ -2181,3 +2181,11 @@ scratch in tmp/.
 
 - Report native FP8 and FP4 algorithm capabilities at their documented widths. Read and set the supported algorithm configuration fields and preserve tokens on rejected changes.
 - Guarded missing-declaration reds, capability and configuration round trips, rejection and token preservation, configured host matmul and fake narrow-input regression launches.
+
+## 2026-12-20 #2433 Queue batched solvers, GEMV, transfers and Lt transforms
+
+- **Batched QR.** Rows cublas-0268, cublas-0269, cublas-0270, cublas-0271.
+- **Batched least squares.** Rows cublas-0272, cublas-0273, cublas-0274, cublas-0275.
+- **Typed batched GEMV.** Rows cublas-0184, cublas-0188, cublas-0185, cublas-0189, cublas-0186, cublas-0190.
+- **Matrix and vector transfers.** Rows cublas-0019, cublas-0020, cublas-0023, cublas-0024, cublas-0021, cublas-0022.
+- **Lt matrix transform.** Rows cublas_lt-0029, cublas_lt-0031, cublas_lt-0028, cublas_lt-0032, cublas_lt-0030.
