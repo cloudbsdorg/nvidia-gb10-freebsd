@@ -81,11 +81,115 @@ cuGraphCreate(CUgraph *graph, unsigned int flags)
 	return (CUDA_SUCCESS);
 }
 
+static void
+free_graph(CUgraph graph)
+{
+	CUgraphNode node;
+
+	while ((node = graph->nodes) != NULL) {
+		graph->nodes = node->next;
+		cuda_graph_drop_action(&node->action);
+		free(node->dependencies);
+		free(node);
+	}
+	free(graph);
+}
+
+static CUresult
+clone_nodes(CUgraph original, CUgraph copy, CUgraphNode *index)
+{
+	for (CUgraphNode n = original->nodes; n != NULL; n = n->next) {
+		CUgraphNode cloned = cuda_graph_allocate(1, sizeof(*cloned));
+
+		if (cloned == NULL)
+			return (CUDA_ERROR_OUT_OF_MEMORY);
+		cloned->action = n->action;
+		cuda_graph_retain_action(&cloned->action);
+		cloned->action.id = ++last_node_id;
+		cloned->index = n->index;
+		index[n->index] = cloned;
+		cloned->next = copy->nodes;
+		copy->nodes = cloned;
+		copy->count++;
+	}
+	return (CUDA_SUCCESS);
+}
+
+/* Resolve edges only after every destination has a new handle. */
+static CUresult
+clone_edges(CUgraph original, CUgraphNode *index)
+{
+	for (CUgraphNode n = original->nodes; n != NULL; n = n->next) {
+		CUgraphNode cloned = index[n->index];
+
+		if (n->count == 0)
+			continue;
+		cloned->dependencies = cuda_graph_allocate(n->count,
+		    sizeof(*cloned->dependencies));
+		if (cloned->dependencies == NULL)
+			return (CUDA_ERROR_OUT_OF_MEMORY);
+		for (size_t i = 0; i < n->count; i++)
+			cloned->dependencies[i] = index[n->dependencies[i]->index];
+		cloned->count = n->count;
+	}
+	return (CUDA_SUCCESS);
+}
+
+/* Return an unpublished graph. Time and space O(nodes + edges). */
+static CUresult
+clone_locked(CUgraph *out, CUgraph original)
+{
+	CUgraphNode *index = NULL;
+	CUgraph copy;
+	CUresult result = CUDA_SUCCESS;
+
+	if (original == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (original->count > UINT64_MAX - last_node_id)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	copy = cuda_graph_allocate(1, sizeof(*copy));
+	if (copy == NULL)
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	if (original->count != 0) {
+		index = cuda_graph_allocate(original->count, sizeof(*index));
+		result = index == NULL ? CUDA_ERROR_OUT_OF_MEMORY :
+		    clone_nodes(original, copy, index);
+		if (result == CUDA_SUCCESS)
+			result = clone_edges(original, index);
+		free(index);
+	}
+	if (result != CUDA_SUCCESS)
+		free_graph(copy);
+	else
+		*out = copy;
+	return (result);
+}
+
+CUresult
+cuGraphClone(CUgraph *out, CUgraph original)
+{
+	CUgraph copy;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (out == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	pthread_mutex_lock(&cuda_graph_lock);
+	result = clone_locked(&copy, cuda_graph_find_locked(original));
+	if (result == CUDA_SUCCESS) {
+		copy->next = graphs;
+		graphs = copy;
+		*out = copy;
+	}
+	pthread_mutex_unlock(&cuda_graph_lock);
+	return (result);
+}
+
 CUresult
 cuGraphDestroy(CUgraph graph)
 {
 	CUgraph *link;
-	CUgraphNode node;
 	CUresult result = cuda_registry_result();
 
 	if (result != CUDA_SUCCESS)
@@ -98,13 +202,7 @@ cuGraphDestroy(CUgraph graph)
 	pthread_mutex_unlock(&cuda_graph_lock);
 	if (graph == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	while ((node = graph->nodes) != NULL) {
-		graph->nodes = node->next;
-		cuda_graph_drop_action(&node->action);
-		free(node->dependencies);
-		free(node);
-	}
-	free(graph);
+	free_graph(graph);
 	return (CUDA_SUCCESS);
 }
 

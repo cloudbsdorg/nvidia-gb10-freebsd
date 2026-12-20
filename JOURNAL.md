@@ -2513,3 +2513,10 @@ policy. Resolve overlapping virtual addresses by the current context
 and reject ambiguous matches. The alias regression failed four checks
 before the fix. All 55 checks now pass. GB10 and GB206 nvrm transfers
 and policy readback remain pending.
+
+### #2433 CUDA graph cloning and diagnostics
+
+Rows 0268 and 0272 clone node handles and edges and export zero-flag
+DOT topology. Every allocation failure rolls back the clone. Rendering
+releases the graph lock before opening the output. The 48 host checks
+include replay after destruction of the original.

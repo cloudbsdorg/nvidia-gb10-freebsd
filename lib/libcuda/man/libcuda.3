@@ -157,6 +157,8 @@ libcuda
 .Fn cuGraphKernelNodeGetParams "CUgraphNode node" "CUDA_KERNEL_NODE_PARAMS *params"
 .Fn cuGraphKernelNodeSetParams "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
 .Fn cuGraphExecKernelNodeSetParams "CUgraphExec exec" "CUgraphNode node" "const CUDA_KERNEL_NODE_PARAMS *params"
+.Fn cuGraphClone "CUgraph *out" "CUgraph original"
+.Fn cuGraphDebugDotPrint "CUgraph graph" "const char *path" "unsigned int flags"
 .Fn cuGraphGetNodes "CUgraph graph" "CUgraphNode *nodes" "size_t *count"
 .Fn cuGraphNodeGetType "CUgraphNode node" "CUgraphNodeType *type"
 .Fn cuStreamCreate "CUstream *phStream" "unsigned int flags"
@@ -1068,6 +1070,12 @@ Both endpoints must belong to the graph.
 .Fn cuGraphGetEdges
 counts edges when both arrays are null.
 Otherwise it returns paired endpoints and clears unused slots.
+.Fn cuGraphClone
+copies graph nodes and dependencies into a separately owned graph.
+Callbacks, referenced buffers and events retain their original lifetimes.
+.Fn cuGraphDebugDotPrint
+writes DOT topology and node kinds with zero flags.
+Additional detail flags are unsupported.
 .Fn cuGraphGetNodes
 returns the node count for a null array.
 Otherwise it writes up to the supplied capacity, clears unused slots
