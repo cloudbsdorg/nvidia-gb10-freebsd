@@ -3498,38 +3498,27 @@ else
 	cat "$W/build-context-stack.log"
 fi
 
-# Exercise ID exhaustion in an isolated registry.
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/context_identity_test.c" \
-    $LIBCUDA_SRCS -lthr -o "$W/bin/context_identity_test" \
-    >"$W/build-context-identity.log" 2>&1
-rc=$?
-expect_rc "context identity test builds" "$rc" 0
-if [ "$rc" -eq 0 ]; then
-	run_case "context IDs and API versions" env \
-	    CUDA_NATIVE_BACKEND=fake "$W/bin/context_identity_test"
-else
-	cat "$W/build-context-identity.log"
-fi
-
-# Exercise ID exhaustion in an isolated registry.
-cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
-    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/stream_identity_test.c" \
-    $LIBCUDA_SRCS -lthr -o "$W/bin/stream_identity_test" \
-    >"$W/build-stream-identity.log" 2>&1
-rc=$?
-expect_rc "stream identity test builds" "$rc" 0
-if [ "$rc" -eq 0 ]; then
-	run_case "stream IDs and capture state" env \
-	    CUDA_NATIVE_BACKEND=fake "$W/bin/stream_identity_test"
-else
-	cat "$W/build-stream-identity.log"
-fi
+# Internal fixtures need a private registry for ID exhaustion and
+# provider failure injection.
+for probe in context_identity_test stream_identity_test primary_reset_test; do
+	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" \
+	    -I"$SDK" -I"$NVRM_INC" -I"$T" "$T/$probe.c" \
+	    $LIBCUDA_SRCS -lthr -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
+	rc=$?
+	expect_rc "$probe builds" "$rc" 0
+	if [ "$rc" -eq 0 ]; then
+		run_case "$probe with isolated registry" env \
+		    CUDA_NATIVE_BACKEND=fake "$W/bin/$probe"
+	else
+		cat "$W/build-$probe.log"
+	fi
+done
 
 # Public queries through the shared library.
 for probe in pitched_test module_info_test function_metadata_test \
     stream_metadata_test unified_memory_test device_state_test device_bus_test \
-    peer_access_test capture_mode_test context_config_test available_shared_test function_cache_test; do
+    peer_access_test capture_mode_test context_config_test available_shared_test \
+    function_cache_test; do
 	cc $CFLAGS -pthread -I"$SDK" -I"$T" "$T/$probe.c" -L"$O/lib" -lcuda \
 	    -o "$W/bin/$probe" >"$W/build-$probe.log" 2>&1
 	rc=$?

@@ -95,6 +95,64 @@ primary_retain_body(CUcontext *context, cuda_device *device)
 	return (result);
 }
 
+/* Reset the retained primary in place. The caller must quiesce users
+ * before reset. Serialize retain, release and reset across teardown. */
+static CUresult
+primary_reset(cuda_device *device)
+{
+	struct CUctx_st *ctx = &device->primary_state;
+	const cuda_mem_ops *ops = device->provider->mem;
+	void *replacement = NULL, *old;
+	CUresult result = CUDA_SUCCESS;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	while (device->closing)
+		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
+	if (ctx->references == 0) {
+		pthread_mutex_unlock(&cuda_registry_lock);
+		return (CUDA_SUCCESS);
+	}
+	/* Keep the old context usable if opening its replacement fails. */
+	if (ops != NULL)
+		result = ops->context_create(device->physical_index, &replacement);
+	if (result != CUDA_SUCCESS) {
+		pthread_mutex_unlock(&cuda_registry_lock);
+		return (result);
+	}
+	device->closing = 1;
+	old = ctx->provider_context;
+	pthread_mutex_unlock(&cuda_registry_lock);
+	cuda_registry_release_allocations(ctx);
+	if (old != NULL && ops != NULL)
+		(void)ops->context_destroy(old);
+	pthread_mutex_lock(&cuda_registry_lock);
+	ctx->provider_context = replacement;
+	ctx->cache_preference = CU_FUNC_CACHE_PREFER_NONE;
+	ctx->default_stream_id = 0;
+	device->closing = 0;
+	pthread_cond_broadcast(&cuda_registry_idle);
+	pthread_mutex_unlock(&cuda_registry_lock);
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuDevicePrimaryCtxReset(CUdevice dev)
+{
+	CUresult result = cuda_registry_result();
+	cuda_device *device;
+	int old;
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	device = cuda_registry_get(dev);
+	if (device == NULL)
+		return (CUDA_ERROR_INVALID_DEVICE);
+	(void)pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &old);
+	result = primary_reset(device);
+	(void)pthread_setcancelstate(old, &old);
+	return (result);
+}
+
 static CUresult primary_release_body(cuda_device *device);
 
 /* The teardown is not cancelled half way: the device would stay closing. */
@@ -118,6 +176,8 @@ primary_release_body(cuda_device *device)
 	int teardown = 0;
 
 	pthread_mutex_lock(&cuda_registry_lock);
+	while (device->closing)
+		cuda_registry_wait_nocancel(&cuda_registry_idle, &cuda_registry_lock);
 	if (device->primary_state.references == 0) {
 		result = CUDA_ERROR_INVALID_CONTEXT;
 	} else {

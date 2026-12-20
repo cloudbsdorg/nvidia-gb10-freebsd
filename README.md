@@ -1687,7 +1687,7 @@ Tests: `sh tests/cuda_native_sdk_headers_test.sh` (every call of the Cooperative
 
 ## libcuda (native CUDA Driver API)
 
-`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 135 device, context, stream, event, memory, virtual memory, pointer, module, kernel attribute, launch, error, entry-point and native-query calls.
+`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 136 device, context, stream, event, memory, virtual memory, pointer, module, kernel attribute, launch, error, entry-point and native-query calls.
 The default `nvrm` provider is the real GPU: it loads `libnvrm.so.1` when it is first used, discovers the devices through the resource manager and answers the device queries, the contexts, the allocations, the copies and the fills with what the resource manager says.
 The CPU copies data through memory mappings. `cuMemcpyPeerAsync` waits for the current context’s stream and stages the transfer between the two contexts through a host buffer before returning. It does not require direct peer access.
 `CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.

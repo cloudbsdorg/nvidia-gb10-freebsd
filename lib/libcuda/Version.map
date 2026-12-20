@@ -24,6 +24,7 @@ CUDA_1.0 {
 		cuCtxPushCurrent;
 		cuCtxPopCurrent;
 		cuDevicePrimaryCtxRetain;
+		cuDevicePrimaryCtxReset;
 		cuDevicePrimaryCtxRelease;
 		cuCtxGetCurrent;
 		cuCtxSetCurrent;

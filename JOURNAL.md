@@ -2299,3 +2299,11 @@ Row 0238 failed on the missing declaration. The native function
 carveout hint records cache preferences separately from context
 defaults. Hardware cache partitioning remains unchanged. All 30
 function and 47 context configuration checks passed.
+
+## Primary context reset (#2433)
+
+Row 0030 failed on the missing reset entry point. The reset prepares
+replacement provider state before releasing the original resources.
+A failed replacement keeps the original allocations and bindings.
+All 50 reset, 88 stack and 46 identity checks passed. Device reset and
+reallocation are pending.

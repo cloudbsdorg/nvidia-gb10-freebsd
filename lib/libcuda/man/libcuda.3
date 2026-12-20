@@ -45,6 +45,7 @@ libcuda
 .Ft CUresult
 .Fn cuDevicePrimaryCtxRetain "CUcontext *pctx" "CUdevice dev"
 .Ft CUresult
+.Fn cuDevicePrimaryCtxReset "CUdevice dev"
 .Fn cuDevicePrimaryCtxRelease "CUdevice dev"
 .Ft CUresult
 .Fn cuCtxGetCurrent "CUcontext *pctx"
@@ -709,6 +710,11 @@ Other recognized policies return
 retains one reference-counted primary context per physical device.
 Retaining an already active primary context returns the same handle.
 It does not make that context current.
+.Fn cuDevicePrimaryCtxReset
+discards resources of the device's primary context without consuming
+references or changing thread bindings.
+Callers must ensure no other thread is using those resources during reset.
+A failed replacement leaves the original context intact.
 .Fn cuDevicePrimaryCtxRelease
 releases one reference; releasing an inactive primary context returns
 .Dv CUDA_ERROR_INVALID_CONTEXT .
