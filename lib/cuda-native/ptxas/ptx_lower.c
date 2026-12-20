@@ -237,26 +237,22 @@ vector_operands(const char *p, const char *end, struct vector_access *v)
 	return (punctuation(p, end, ';'));
 }
 static const char *
-signed_mma(FILE *out, const char *p, const char *end)
+matrix_product(FILE *out, const char *p, const char *end)
 {
-	static const char small[] = "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32";
-	static const char large[] = "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32";
-	bool wide = (size_t)(end - p) >= sizeof(large) &&
-	    !memcmp(p, large, sizeof(large) - 1);
-	size_t n = wide ? sizeof(large) - 1 : sizeof(small) - 1;
-	struct vector_access d = { .count = wide ? QUAD : PAIR, .load = true };
-	struct vector_access a = { .count = d.count / PAIR };
-	struct vector_access b = { .count = 1 }, c = { .count = d.count };
+	const struct mma_form *form = ptx_mma_form(p, end);
+	struct vector_access d = { .load = true }, a = {0}, b = {0}, c = {0};
 
-	if ((size_t)(end - p) <= n || (!wide && memcmp(p, small, n)) ||
-	    !isspace((unsigned char)p[n]))
+	if (form == NULL)
 		return (NULL);
-	p = vector_regs(p + n, end, &d);
+	d.count = c.count = form->outputs;
+	b.count = form->blocks;
+	a.count = d.count / PAIR * b.count;
+	p = vector_regs(p + strlen(form->op), end, &d);
 	p = vector_regs(punctuation(p, end, ','), end, &a);
 	p = vector_regs(punctuation(p, end, ','), end, &b);
 	p = vector_regs(punctuation(p, end, ','), end, &c);
 	p = punctuation(p, end, ';');
-	if (p == NULL || !ptx_signed_mma(out, &d, &a, &b, &c))
+	if (p == NULL || !ptx_mma(out, form->input, &d, &a, &b, &c))
 		return (NULL);
 	return (p);
 }
@@ -474,7 +470,7 @@ ptx_expand(FILE *out, const char *p, const char *end)
 		return (next);
 	if (end - p >= (ptrdiff_t)(sizeof("mma.") - 1) &&
 	    !memcmp(p, "mma.", sizeof("mma.") - 1))
-		return (signed_mma(out, p, end));
+		return (matrix_product(out, p, end));
 	if (end - p >= (ptrdiff_t)(sizeof("stm") - 1) &&
 	    !memcmp(p, "stm", sizeof("stm") - 1))
 		return (matrix_store(out, p, end));

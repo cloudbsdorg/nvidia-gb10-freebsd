@@ -2165,3 +2165,13 @@ byte and accumulate modulo 2^32. Delay destination writes until the
 last shuffle so sources can overlap outputs. Both shapes passed the
 all-lane reference product and compiled on sm_120 and sm_121.
 Device results and the cost of this scalar expansion remain unmeasured.
+
+## 2026-12-20 #2433 TF32 warp matrix products
+
+Both m16n8k4 and m16n8k8 failed the all-lane reference before lowering.
+The PTX ISA fragment layouts in sections 9.7.16.5.6 and 9.7.16.5.7
+assign a second pair of A registers and a second B register to the
+upper four terms of k8. Gather each block with full-warp shuffles and
+accumulate in increasing depth order with binary32 FMA. Both shapes
+passed all-lane and alias checks and compiled for sm_120 and sm_121.
+Device comparison and performance measurements remain pending.

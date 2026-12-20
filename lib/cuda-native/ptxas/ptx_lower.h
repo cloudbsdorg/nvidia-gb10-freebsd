@@ -17,7 +17,14 @@ struct vector_access {
 	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
 	const char *kind;
 };
-bool ptx_signed_mma(FILE *, const struct vector_access *,
+enum mma_input { MMA_S8, MMA_TF32 };
+struct mma_form {
+	const char *op;
+	enum mma_input input;
+	unsigned outputs, blocks;
+};
+const struct mma_form *ptx_mma_form(const char *, const char *);
+bool ptx_mma(FILE *, enum mma_input, const struct vector_access *,
     const struct vector_access *, const struct vector_access *,
     const struct vector_access *);
 

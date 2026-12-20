@@ -2,6 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  */
+#include <ctype.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -99,6 +100,30 @@ enum {
 	WORD_BITS = 32, ELEMENT_BITS = 8, SIGN_SHIFT = WORD_BITS - ELEMENT_BITS
 };
 
+const struct mma_form *
+ptx_mma_form(const char *p, const char *end)
+{
+	static const struct mma_form forms[] = {
+		{ .op = "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32",
+		  .input = MMA_S8, .outputs = PAIR, .blocks = 1 },
+		{ .op = "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32",
+		  .input = MMA_S8, .outputs = QUAD, .blocks = 1 },
+		{ .op = "mma.sync.aligned.m16n8k4.row.col.f32.tf32.tf32.f32",
+		  .input = MMA_TF32, .outputs = QUAD, .blocks = 1 },
+		{ .op = "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32",
+		  .input = MMA_TF32, .outputs = QUAD, .blocks = PAIR }
+	};
+
+	for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+		size_t n = strlen(forms[i].op);
+
+		if ((size_t)(end - p) > n && isspace((unsigned char)p[n]) &&
+		    !memcmp(p, forms[i].op, n))
+			return (&forms[i]);
+	}
+	return (NULL);
+}
+
 static bool
 reserved(const struct vector_access *v)
 {
@@ -132,12 +157,40 @@ gather_word(FILE *out, const char *src, const char *base, unsigned offset,
 	    base, offset, dst, src, PTX_WARP_SIZE - 1, UINT32_MAX);
 }
 
+/* PTX ISA 9.7.16.5.6-7. Each additional k4 block contributes
+ * two A registers (rows 0-7 and 8-15) and one B register per lane.
+ * Native cvt.rna.tf32.f32 stores TF32 in a binary32 word. */
+static void
+multiply_block(FILE *out, enum mma_input input, unsigned block,
+    const struct vector_access *a, const struct vector_access *b)
+{
+	unsigned rows = a->count / b->count;
+
+	for (unsigned k = 0; k < GROUP_LANES; k++) {
+		for (unsigned col = 0; col < COLUMNS_PER_LANE; col++) {
+			gather_word(out, b->reg[block], "%__cn_col",
+			    col * GROUP_LANES + k, "%__cn_b");
+			for (unsigned row = 0; row < rows; row++) {
+				unsigned acc = row * COLUMNS_PER_LANE + col;
+
+				gather_word(out, a->reg[block * rows + row],
+				    "%__cn_row", k, "%__cn_a");
+				if (input == MMA_S8)
+					dot_word(out, acc);
+				else
+					fprintf(out, "fma.rn.f32 %%__cn_c%u,"
+					    "%%__cn_a,%%__cn_b,%%__cn_c%u;", acc, acc);
+			}
+		}
+	}
+}
+
 bool
-ptx_signed_mma(FILE *out, const struct vector_access *d,
+ptx_mma(FILE *out, enum mma_input input, const struct vector_access *d,
     const struct vector_access *a, const struct vector_access *b,
     const struct vector_access *c)
 {
-	unsigned i, k, col, row;
+	unsigned i;
 
 	if (reserved(d) || reserved(a) || reserved(b) || reserved(c))
 		return (false);
@@ -154,17 +207,8 @@ ptx_signed_mma(FILE *out, const struct vector_access *d,
 	    GROUP_LANES * COLUMNS_PER_LANE);
 	for (i = 0; i < d->count; i++)
 		fprintf(out, "mov.b32 %%__cn_c%u,%s;", i, c->reg[i]);
-	for (k = 0; k < GROUP_LANES; k++) {
-		for (col = 0; col < COLUMNS_PER_LANE; col++) {
-			gather_word(out, b->reg[0], "%__cn_col",
-			    col * GROUP_LANES + k, "%__cn_b");
-			for (row = 0; row < a->count; row++) {
-				gather_word(out, a->reg[row], "%__cn_row",
-				    k, "%__cn_a");
-				dot_word(out, row * COLUMNS_PER_LANE + col);
-			}
-		}
-	}
+	for (i = 0; i < b->count; i++)
+		multiply_block(out, input, i, a, b);
 	/* Delay writes until every lane has read all source fragments. */
 	for (i = 0; i < d->count; i++)
 		fprintf(out, "mov.b32 %s,%%__cn_c%u;", d->reg[i], i);

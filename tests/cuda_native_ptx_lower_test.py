@@ -51,6 +51,19 @@ def evaluate(body, **inputs):
     return evaluate_registers(body, **inputs)['%d']
 
 
+def shuffle(args, warp, regs, stmt):
+    source, index, clamp, members = args
+    if isinstance(warp, dict):
+        warp_values = warp[source]
+    else:
+        if source not in ('%a', '%d'):
+            raise ValueError(stmt)
+        warp_values = warp
+    if int(clamp) != len(warp_values) - 1 or int(members, 0) != mask(len(warp_values)):
+        raise ValueError(stmt)
+    return warp_values[regs[index]]
+
+
 def evaluate_registers(body, warp=None, stores=None, **inputs):
     regs = {'%' + key: val for key, val in inputs.items()}
     for stmt in re.sub(r'/\*.*?\*/', '', lower(body)).replace('{', '').replace('}', '').split(';'):
@@ -58,6 +71,9 @@ def evaluate_registers(body, warp=None, stores=None, **inputs):
         if not fields or fields[0] == '.reg':
             continue
         op, dest, *args = fields
+        if op == 'mov.b32' and isinstance(regs.get(args[0]), float):
+            regs[dest] = regs[args[0]]
+            continue
         if op == 'fma.rn.f32':
             import struct
             a, b, c = args
@@ -83,16 +99,7 @@ def evaluate_registers(body, warp=None, stores=None, **inputs):
             stores.append((regs[dest[1:-1]], regs[args[0]]))
             continue
         if op == 'shfl.sync.idx.b32':
-            source, index, clamp, members = args
-            if isinstance(warp, dict):
-                warp_values = warp[source]
-            else:
-                if source not in ('%a', '%d'):
-                    raise ValueError(stmt)
-                warp_values = warp
-            if int(clamp) != len(warp_values) - 1 or int(members, 0) != mask(len(warp_values)):
-                raise ValueError(stmt)
-            regs[dest] = warp_values[regs[index]]
+            regs[dest] = shuffle(args, warp, regs, stmt)
             continue
         name, kind, *_ = op.split('.')
         bits = WORD if kind == 'lo' else int(kind[1:])
@@ -109,6 +116,17 @@ def evaluate_registers(body, warp=None, stores=None, **inputs):
         }[name]()
         regs[dest] = result & mask(bits)
     return regs
+
+
+def matrix_lane(body, warp, inputs, lane, names, a, bt):
+    lanes, group, pair = 32, 4, 2
+    regs = evaluate_registers(body, warp=warp, **inputs,
+                              **{'tid.x': lane, 'tid.y': 0, 'tid.z': 0,
+                                 'ntid.x': lanes, 'ntid.y': 1})
+    for i, name in enumerate(names):
+        row = lane // group + len(bt) * (i // pair)
+        col = pair * (lane % group) + i % pair
+        yield regs[name], sum(x * y for x, y in zip(a[row], bt[col]))
 
 
 class Integer(unittest.TestCase):
@@ -177,6 +195,57 @@ st.global.b32 [%rd],%d; ret; }}"""
                      'mov.u32 %d,%warpid;', 'mov.u32 %d,%lanemask_lt,1;']:
             self.assertEqual(lower(body), body)
 
+    def test_tf32_mma(self):
+        import struct
+        lanes, group, rows, columns, pair = 32, 4, 16, 8, 2
+        rng = random.Random(0)
+
+        def matrix(height):
+            return [[rng.randrange(-rows, rows) / group for _ in range(depth)]
+                    for _ in range(height)]
+
+        def words(data, start):
+            return [struct.unpack('<I', struct.pack('<f', x))[0]
+                    for row in data for x in row[start:start + group]]
+
+        for depth in (group, group * pair):
+            a, bt = matrix(rows), matrix(columns)
+            warp = {}
+            for block, start in enumerate(range(0, depth, group)):
+                warp[f'%a{block * pair}'] = words(a[:columns], start)
+                warp[f'%a{block * pair + 1}'] = words(a[columns:], start)
+                warp[f'%b{block}'] = words(bt, start)
+            left = '{%a0,%a1}' if depth == group else '{%a0,%a1,%a2,%a3}'
+            right = '{%b0}' if depth == group else '{%b0,%b1}'
+            names = ['%a0', '%b0', '%d', '%e']
+            dest = '{' + ','.join(names) + '}'
+            op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.tf32.tf32.f32'
+            body = f'{op} {dest},{left},{right},{{%c0,%c1,%c2,%c3}};'
+            with self.subTest(depth=depth):
+                self.assertNotEqual(lower(body), body)
+                for lane in range(lanes):
+                    inputs = {f'c{i}': float(lane - i) for i in range(len(names))}
+                    results = matrix_lane(body, warp, inputs, lane, names, a, bt)
+                    for i, (actual, dot) in enumerate(results):
+                        self.assertEqual(actual, inputs[f'c{i}'] + dot)
+            for old, new in [(left, '{%a0}'), (right, '{%b0,%b1,%b2}'),
+                             ('%c3', '%__cn_c0'), ('%e', '%d'), (';', ''),
+                             ('row.col', 'row.row'), ('tf32.tf32', 'tf32.f32'),
+                             (op, '@%p ' + op), (op + ' ', op)]:
+                bad = body.replace(old, new)
+                self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_tf32_mma(self):
+        for sm in ('120', '121'):
+            for depth, left, right in [(4, '{%a,%b}', '{%d}'),
+                                       (8, '{%a,%b,%d,%e}', '{%d,%e}')]:
+                op = f'mma.sync.aligned.m16n8k{depth}.row.col.f32.tf32.tf32.f32'
+                dest = '{%d,%b,%a,%e}'
+                body = f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{left},{right},{dest};'
+                self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a; add.u32 %d,%d,%e;',
+                                  target=sm, sm=sm, version='8.6')
+
     def test_signed_mma(self):
         lanes, group, depth, columns, pair = 32, 4, 16, 8, 2
         rng = random.Random(0)
@@ -201,14 +270,9 @@ st.global.b32 [%rd],%d; ret; }}"""
                 for lane in range(lanes):
                     inputs = {key[1:]: words[lane] for key, words in warp.items() if words}
                     inputs['d'] = mask(WORD) if lane % pair else 1 << (WORD - 1)
-                    regs = evaluate_registers(body, warp=warp, **inputs,
-                                    **{'tid.x': lane, 'tid.y': 0, 'tid.z': 0,
-                                       'ntid.x': lanes, 'ntid.y': 1})
-                    for i, name in enumerate(names):
-                        row = lane // group + columns * (i // pair)
-                        col = pair * (lane % group) + i % pair
-                        dot = sum(x*y for x, y in zip(a[row], bt[col]))
-                        self.assertEqual(regs[name], (inputs[name[1:]] + dot) & mask(WORD))
+                    results = matrix_lane(body, warp, inputs, lane, names, a, bt)
+                    for i, (actual, dot) in enumerate(results):
+                        self.assertEqual(actual, (inputs[names[i][1:]] + dot) & mask(WORD))
             for bad in (body.replace('{%b}', '{%__cn_b}'),
                         body.rsplit(',', 1)[0] + ',%__cn_c0};',
                         body.replace('.s32 ', '.s32'), body[:-1] + ',%d;'):
