@@ -53,6 +53,7 @@ libcuda
 .Ft CUresult
 .Fn cuCtxGetDevice "CUdevice *device"
 .Fn cuCtxSetFlags "unsigned int flags"
+.Fn cuFuncSetCacheConfig "CUfunction hfunc" "CUfunc_cache config"
 .Fn cuCtxGetCacheConfig "CUfunc_cache *pconfig"
 .Fn cuCtxSetCacheConfig "CUfunc_cache config"
 .Fn cuCtxGetFlags "unsigned int *flags"
@@ -684,6 +685,10 @@ Other recognized policies return
 stores a preference for the current context, initially no preference.
 .Fn cuCtxGetCacheConfig
 reads that hint.
+.Fn cuFuncSetCacheConfig
+maps the kernel preference to the native shared memory carveout hint.
+Equal preference requests half, while no preference restores the default.
+Changing a kernel hint leaves the context preference alone.
 The providers do not reconfigure the hardware cache partition.
 .Pp
 .Fn cuCtxGetFlags

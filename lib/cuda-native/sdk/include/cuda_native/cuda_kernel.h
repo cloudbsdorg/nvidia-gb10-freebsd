@@ -27,6 +27,7 @@ typedef enum CUfunc_cache_enum {
 	CU_FUNC_CACHE_PREFER_EQUAL = 3
 } CUfunc_cache;
 
+CUresult cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config);
 CUresult cuCtxGetCacheConfig(CUfunc_cache *pconfig);
 CUresult cuCtxSetCacheConfig(CUfunc_cache config);
 

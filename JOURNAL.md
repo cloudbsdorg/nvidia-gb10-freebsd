@@ -2292,3 +2292,10 @@ Row 0279 failed on the absent declaration. After accounting for the
 per-block reserve and static storage, one byte past the reported limit
 reduced occupancy in the fake test. All 27 checks passed. Device
 confirmation remains pending.
+
+## Kernel cache preference (#2433)
+
+Row 0238 failed on the missing declaration. The native function
+carveout hint records cache preferences separately from context
+defaults. Hardware cache partitioning remains unchanged. All 30
+function and 47 context configuration checks passed.

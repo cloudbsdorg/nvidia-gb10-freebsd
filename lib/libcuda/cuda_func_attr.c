@@ -245,3 +245,30 @@ cuFuncGetName(const char **name, CUfunction func)
 	pthread_mutex_unlock(&cuda_module_lock);
 	return (result);
 }
+
+/* Use the native carveout hint for the kernel's cache preference.
+ * The providers retain the hint but do not change the hardware split. */
+CUresult
+cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config)
+{
+	int carveout;
+
+	switch (config) {
+	case CU_FUNC_CACHE_PREFER_NONE:
+		carveout = CU_SHAREDMEM_CARVEOUT_DEFAULT;
+		break;
+	case CU_FUNC_CACHE_PREFER_SHARED:
+		carveout = CU_SHAREDMEM_CARVEOUT_MAX_SHARED;
+		break;
+	case CU_FUNC_CACHE_PREFER_L1:
+		carveout = CU_SHAREDMEM_CARVEOUT_MAX_L1;
+		break;
+	case CU_FUNC_CACHE_PREFER_EQUAL:
+		carveout = CARVEOUT_PERCENT_MAX / 2;
+		break;
+	default:
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	return (cuFuncSetAttribute(hfunc,
+	    CU_FUNC_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT, carveout));
+}

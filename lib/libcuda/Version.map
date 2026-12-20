@@ -115,6 +115,7 @@ CUDA_1.0 {
 		cuMemsetD16Async;
 		cuMemsetD32Async;
 		cuFuncGetAttribute;
+		cuFuncSetCacheConfig;
 		cuFuncSetAttribute;
 		cuLaunchKernelEx;
 		cuOccupancyAvailableDynamicSMemPerBlock;
