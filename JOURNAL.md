@@ -2317,3 +2317,10 @@ masked and secondary operations pass through. Device checks remain.
 Reuse the widened video lane arithmetic for pairs of halfwords.
 Add subtraction with independent wraparound. Verify aliased inputs,
 carry isolation and both compiler targets. Device checks remain pending.
+
+## 2026-12-20 #2433 Unsigned scalar video arithmetic
+
+Widen unsigned word differences before testing their sign. Cover
+addition, subtraction, absolute difference, minimum and maximum with
+aliased destinations, including values on opposite sides of the sign
+boundary. Device comparisons remain pending.

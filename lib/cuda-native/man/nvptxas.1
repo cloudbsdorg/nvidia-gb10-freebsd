@@ -77,6 +77,8 @@ The vadd4, vavrg4, vabsdiff4, vmin4 and vmax4 forms accept unsigned
 register operands with the default full byte mask and no modifiers.
 The same restrictions apply to vadd2, vsub2, vavrg2, vabsdiff2,
 vmin2 and vmax2 with two halfword lanes.
+The unsigned scalar vadd, vsub, vabsdiff, vmin and vmax forms accept
+two full-word sources without selectors or secondary operations.
 The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
 %lanemask_ge and %lanemask_gt use the linear thread rank within the block.
 The masks compare all warp positions, including inactive lanes.

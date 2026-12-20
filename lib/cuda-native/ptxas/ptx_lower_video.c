@@ -10,12 +10,17 @@
 
 /* PTX SIMD video instructions with the default full write mask. */
 enum video_op { VIDEO_ADD, VIDEO_SUB, VIDEO_AVERAGE, VIDEO_DISTANCE, VIDEO_MIN, VIDEO_MAX };
-enum { WORD_BITS = 32 };
+enum { WORD_BITS = 32, DOUBLE_BITS = WORD_BITS * PAIR };
 static const struct video_form {
 	const char *name;
 	enum video_op operation;
 	unsigned lanes;
 } videos[] = {
+	{ .name = "vadd.u32.u32.u32", .operation = VIDEO_ADD, .lanes = 1 },
+	{ .name = "vsub.u32.u32.u32", .operation = VIDEO_SUB, .lanes = 1 },
+	{ .name = "vabsdiff.u32.u32.u32", .operation = VIDEO_DISTANCE, .lanes = 1 },
+	{ .name = "vmin.u32.u32.u32", .operation = VIDEO_MIN, .lanes = 1 },
+	{ .name = "vmax.u32.u32.u32", .operation = VIDEO_MAX, .lanes = 1 },
 #define FORM(opcode, action, count) \
 	{ .name = opcode #count ".u32.u32.u32", .operation = action, .lanes = count }
 	FORM("vadd", VIDEO_ADD, 2),
@@ -43,7 +48,7 @@ extract_lane(FILE *out, const char *dest, const char *src, unsigned shift,
 /* The widened difference always fits a signed word. Select by the
  * sign of the difference before narrowing the result back to a lane. */
 static void
-video_lane(FILE *out, enum video_op op)
+video_lane(FILE *out, enum video_op op, bool scalar)
 {
 	if (op == VIDEO_SUB) {
 		fputs("sub.u32 %__cn_x,%__cn_x,%__cn_y;", out);
@@ -55,8 +60,15 @@ video_lane(FILE *out, enum video_op op)
 			fputs("add.u32 %__cn_x,%__cn_x,1; shr.u32 %__cn_x,%__cn_x,1;", out);
 		return;
 	}
-	fprintf(out, "sub.u32 %%__cn_t,%%__cn_x,%%__cn_y;"
-	    "shr.s32 %%__cn_n,%%__cn_t,%u;", WORD_BITS - 1);
+	if (scalar) {
+		/* Full-width unsigned inputs need one more bit for the sign. */
+		fprintf(out, "cvt.u64.u32 %%__cn_s,%%__cn_x; cvt.u64.u32 %%__cn_m,%%__cn_y;"
+		    "sub.u64 %%__cn_s,%%__cn_s,%%__cn_m; cvt.u32.u64 %%__cn_t,%%__cn_s;"
+		    "shr.s64 %%__cn_s,%%__cn_s,%u; cvt.u32.u64 %%__cn_n,%%__cn_s;",
+		    DOUBLE_BITS - 1);
+	} else
+		fprintf(out, "sub.u32 %%__cn_t,%%__cn_x,%%__cn_y;"
+		    "shr.s32 %%__cn_n,%%__cn_t,%u;", WORD_BITS - 1);
 	if (op == VIDEO_DISTANCE)
 		fputs("xor.b32 %__cn_x,%__cn_t,%__cn_n; sub.u32 %__cn_x,%__cn_x,%__cn_n;", out);
 	else
@@ -70,15 +82,18 @@ packed_video(FILE *out, const struct video_form *form, const char *dst,
     const char *a, const char *b, const char *merge)
 {
 	unsigned width = WORD_BITS / form->lanes;
-	unsigned mask = (1u << width) - 1;
+	unsigned mask = UINT32_MAX >> (WORD_BITS - width);
 
 	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y; .reg .b32 %__cn_t;"
 	    ".reg .b32 %__cn_n; .reg .b32 %__cn_r;", out);
-	fprintf(out, "and.b32 %%__cn_r,%s,0;", merge);
+	if (form->lanes == 1)
+		fputs(".reg .b64 %__cn_s; .reg .b64 %__cn_m; mov.b32 %__cn_r,0;", out);
+	else
+		fprintf(out, "and.b32 %%__cn_r,%s,0;", merge);
 	for (unsigned shift = 0; shift < WORD_BITS; shift += width) {
 		extract_lane(out, "%__cn_x", a, shift, mask);
 		extract_lane(out, "%__cn_y", b, shift, mask);
-		video_lane(out, form->operation);
+		video_lane(out, form->operation, form->lanes == 1);
 		fprintf(out, "and.b32 %%__cn_x,%%__cn_x,%u; shl.b32 %%__cn_x,%%__cn_x,%u;"
 		    "or.b32 %%__cn_r,%%__cn_r,%%__cn_x;", mask, shift);
 	}
@@ -99,9 +114,10 @@ ptx_video(FILE *out, const char *p, const char *end)
 			continue;
 		p = ptx_register(p + n, end, dst, ',');
 		p = ptx_register(p, end, a, ',');
-		p = ptx_register(p, end, b, ',');
+		p = ptx_register(p, end, b, form->lanes == 1 ? ';' : ',');
 		/* No lane comes from the merge operand with the default mask. */
-		p = ptx_register(p, end, merge, ';');
+		if (form->lanes != 1)
+			p = ptx_register(p, end, merge, ';');
 		if (p)
 			packed_video(out, form, dst, a, b, merge);
 		return (p);

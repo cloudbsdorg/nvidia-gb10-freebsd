@@ -1231,6 +1231,27 @@ st.global.b32 [%rd],%d; ret; }}"""
                     with self.subTest(sm=sm, lanes=lanes, op=op):
                         self.compile_body(f'v{op}{lanes}.u32.u32.u32 %d,%a,%b,%d;', sm=sm)
 
+    def test_scalar_video(self):
+        bounds = (0, 1, mask(WORD - 1), 1 << (WORD - 1), mask(WORD))
+        for a in bounds:
+            for b in bounds:
+                for op, value in (('add', a + b), ('sub', a - b), ('absdiff', abs(a - b)),
+                                  ('min', min(a, b)), ('max', max(a, b))):
+                    body = f'v{op}.u32.u32.u32 %d,%d,%b;'
+                    with self.subTest(op=op, a=a, b=b):
+                        self.assertEqual(evaluate(body, d=a, b=b), value & mask(WORD))
+        for body in ('vsub.u32.u32.u32 %d,%a,%b,%c;', 'vmax.u32.u32.u32 %d,%a;',
+                     'vadd.u32.u32.u32.sat %d,%a,%b;', 'vadd.u32.u32.u32 %d,%a,%__cn_t;',
+                     'vmin.u32.u32.u32 %d,%a,%b.h0;', 'vabsdiff.u32.u32.s32 %d,%a,%b;'):
+            self.assertEqual(lower(body), body)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_scalar_video(self):
+        for sm in ('120', '121'):
+            for op in ('add', 'sub', 'min', 'max', 'absdiff'):
+                with self.subTest(sm=sm, op=op):
+                    self.compile_body(f'v{op}.u32.u32.u32 %d,%a,%b;', sm=sm)
+
     def test_bfind(self):
         for width in (WORD, DOUBLE):
             sign = 1 << (width - 1)
