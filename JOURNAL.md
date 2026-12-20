@@ -2132,3 +2132,12 @@ scratch in tmp/.
 
 - Add cublasGetStatusName, cublasGetCudartVersion and the handle-free cuBLASLt equivalents (status name and string, runtime version, library property). Both libraries compile the same private status table and report their own build's CUDA runtime version.
 - Red: the fixture failed to compile for the undeclared names; green: names, descriptions, versions, and null and unknown inputs pass. The startup fixture also checks that classic queries import no new Lt symbols.
+
+## 2026-12-20 #2433 Queue the next 25 cuBLAS coverage rows
+
+- **GEMM datatype coverage.** PyTorch exercises INT8/INT32 through Lt. The same datatype tuple is missing in classic GemmEx, alongside FP64 and complex FP32. Rows cublas_types-0009, cublas_types-0010, cublas_types-0013.
+- **Complex FP64 GEMM and GEMV.** PyTorch dispatches scalar and strided complex FP64 GEMM and scalar GEMV directly. The pointer-array form completes the GEMM group. Rows cublas-0194, cublas-0206, cublas-0201, cublas-0104.
+- **Complex dot products.** PyTorch dot and vdot use the unconjugated and conjugated variants. Rows cublas-0059, cublas-0060, cublas-0057, cublas-0058.
+- **SM count target.** PyTorch can set and reset the SM target around GEMM when the experimental carveout is enabled. Include the paired getter. Rows cublas-0012, cublas-0013.
+- **Complex FP64 solves and LU.** These complete the complex FP64 triangular and LU paths after dense math. Rows cublas-0231, cublas-0251, cublas-0255, cublas-0263.
+- **Lt algorithm and descriptor queries.** Prioritize the helpers for explicit selection and descriptor inspection after the existing heuristic-driven path used by Triton. Rows cublas_lt-0022, cublas_lt-0023, cublas_lt-0024, cublas_lt-0025, cublas_lt-0026, cublas_lt-0027, cublas_lt-0016, cublas_lt-0020.
