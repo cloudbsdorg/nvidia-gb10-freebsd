@@ -279,6 +279,15 @@ widen_lane(FILE *out, bool bfloat, bool packed, const char *src,
 	widen(out, bfloat, src);
 }
 
+/* Select one element of a packed binary16 fragment before widening. */
+void
+ptx_unpack_half(FILE *out, const char *dst, const char *src, unsigned lane)
+{
+	fputs("{ .reg .b32 %__cn_v; .reg .b16 %__cn_lane;", out);
+	widen_lane(out, false, true, src, lane * HALF_BITS);
+	fprintf(out, "mov.b32 %s,%%__cn_x; }", dst);
+}
+
 /* Products have at most 22 significant bits. For addition and subtraction,
  * operands close enough to affect a half-precision tie fit together in
  * binary32. Round each lane independently before packing the result. */

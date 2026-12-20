@@ -17,13 +17,14 @@ struct vector_access {
 	char address[REGISTER_SIZE], reg[QUAD][REGISTER_SIZE];
 	const char *kind;
 };
-enum mma_input { MMA_S8, MMA_TF32, MMA_BF16 };
+enum mma_input { MMA_S8, MMA_TF32, MMA_BF16, MMA_F16 };
 struct mma_form {
 	const char *op;
 	enum mma_input input;
 	unsigned outputs, blocks;
 };
 const struct mma_form *ptx_mma_form(const char *, const char *);
+void ptx_unpack_half(FILE *, const char *, const char *, unsigned);
 bool ptx_mma(FILE *, enum mma_input, const struct vector_access *,
     const struct vector_access *, const struct vector_access *,
     const struct vector_access *);

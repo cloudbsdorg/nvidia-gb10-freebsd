@@ -246,7 +246,7 @@ matrix_product(FILE *out, const char *p, const char *end)
 		return (NULL);
 	d.count = c.count = form->outputs;
 	b.count = form->blocks;
-	a.count = d.count / PAIR * b.count;
+	a.count = (form->input == MMA_F16 ? PAIR : d.count / PAIR) * b.count;
 	p = vector_regs(p + strlen(form->op), end, &d);
 	p = vector_regs(punctuation(p, end, ','), end, &a);
 	p = vector_regs(punctuation(p, end, ','), end, &b);

@@ -112,6 +112,10 @@ ptx_mma_form(const char *p, const char *end)
 		  .input = MMA_TF32, .outputs = QUAD, .blocks = 1 },
 		{ .op = "mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32",
 		  .input = MMA_TF32, .outputs = QUAD, .blocks = PAIR },
+		{ .op = "mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32",
+		  .input = MMA_F16, .outputs = QUAD, .blocks = 1 },
+		{ .op = "mma.sync.aligned.m16n8k8.row.col.f16.f16.f16.f16",
+		  .input = MMA_F16, .outputs = PAIR, .blocks = 1 },
 		{ .op = "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32",
 		  .input = MMA_BF16, .outputs = QUAD, .blocks = PAIR }
 	};
@@ -176,6 +180,19 @@ dot_bfloat_pair(FILE *out, unsigned acc)
 	    BFLOAT_BITS, BFLOAT_BITS, acc, acc, high, high, acc, acc);
 }
 
+/* PTX ISA 9.7.16.5.6. The low and high elements contribute
+ * successive products. Accumulate in binary32 for either C type. */
+static void
+dot_half_pair(FILE *out, unsigned acc)
+{
+	for (unsigned lane = 0; lane < PAIR; lane++) {
+		ptx_unpack_half(out, "%__cn_left", "%__cn_a", lane);
+		ptx_unpack_half(out, "%__cn_right", "%__cn_b", lane);
+		fprintf(out, "fma.rn.f32 %%__cn_c%u,%%__cn_left,"
+		    "%%__cn_right,%%__cn_c%u;", acc, acc);
+	}
+}
+
 /* PTX ISA 9.7.16.5.6-7. Each additional k4 block contributes
  * two A registers (rows 0-7 and 8-15) and one B register per lane.
  * Native cvt.rna.tf32.f32 stores TF32 in a binary32 word. */
@@ -196,6 +213,8 @@ multiply_block(FILE *out, enum mma_input input, unsigned block,
 				    "%__cn_row", k, "%__cn_a");
 				if (input == MMA_S8)
 					dot_word(out, acc);
+				else if (input == MMA_F16)
+					dot_half_pair(out, acc);
 				else if (input == MMA_BF16)
 					dot_bfloat_pair(out, acc);
 				else
@@ -211,28 +230,42 @@ ptx_mma(FILE *out, enum mma_input input, const struct vector_access *d,
     const struct vector_access *a, const struct vector_access *b,
     const struct vector_access *c)
 {
-	unsigned i;
+	static const char *const acc[QUAD] = {
+		"%__cn_c0", "%__cn_c1", "%__cn_c2", "%__cn_c3"
+	};
+	bool packed = input == MMA_F16 && d->count == PAIR;
+	unsigned i, count = packed ? QUAD : d->count;
 
 	if (reserved(d) || reserved(a) || reserved(b) || reserved(c))
 		return (false);
 	fputs("{ .reg .b32 %__cn_x; .reg .b32 %__cn_y; .reg .b32 %__cn_a;"
 	    ".reg .b32 %__cn_b; .reg .b32 %__cn_i; .reg .b32 %__cn_row;"
 	    ".reg .b32 %__cn_col;", out);
-	for (i = 0; i < d->count; i++)
-		fprintf(out, ".reg .b32 %%__cn_c%u;", i);
+	if (input == MMA_F16)
+		fputs(".reg .b32 %__cn_left; .reg .b32 %__cn_right;", out);
+	for (i = 0; i < count; i++)
+		fprintf(out, ".reg .b32 %s;", acc[i]);
 	(void)ptx_lane(out, "%__cn_i", "%laneid");
 	fprintf(out, "and.b32 %%__cn_row,%%__cn_i,%u;"
 	    "and.b32 %%__cn_col,%%__cn_i,%u;"
 	    "mul.lo.u32 %%__cn_col,%%__cn_col,%u;",
 	    PTX_WARP_SIZE - GROUP_LANES, GROUP_LANES - 1,
 	    GROUP_LANES * COLUMNS_PER_LANE);
-	for (i = 0; i < d->count; i++)
-		fprintf(out, "mov.b32 %%__cn_c%u,%s;", i, c->reg[i]);
+	for (i = 0; i < count; i++) {
+		if (packed)
+			ptx_unpack_half(out, acc[i], c->reg[i / PAIR], i % PAIR);
+		else
+			fprintf(out, "mov.b32 %s,%s;", acc[i], c->reg[i]);
+	}
 	for (i = 0; i < b->count; i++)
 		multiply_block(out, input, i, a, b);
 	/* Delay writes until every lane has read all source fragments. */
-	for (i = 0; i < d->count; i++)
-		fprintf(out, "mov.b32 %s,%%__cn_c%u;", d->reg[i], i);
+	for (i = 0; i < d->count; i++) {
+		if (packed)
+			ptx_pack(out, false, d->reg[i], acc[i * PAIR + 1], acc[i * PAIR]);
+		else
+			fprintf(out, "mov.b32 %s,%s;", d->reg[i], acc[i]);
+	}
 	fputs("}", out);
 	return (true);
 }

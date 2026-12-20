@@ -83,7 +83,11 @@ def evaluate_registers(body, warp=None, stores=None, **inputs):
             fused = ctypes.CDLL(None).fmaf
             fused.argtypes = [ctypes.c_float] * len(args)
             fused.restype = ctypes.c_float
-            regs[dest] = fused(x, y, regs[c])
+            if isinstance(regs[c], float):
+                regs[dest] = fused(x, y, regs[c])
+            else:
+                z, = struct.unpack('<f', struct.pack('<I', regs[c]))
+                regs[dest], = struct.unpack('<I', struct.pack('<f', fused(x, y, z)))
             continue
         if op in ('add.rn.f32', 'sub.rn.f32', 'mul.rn.f32'):
             import struct
@@ -255,6 +259,59 @@ st.global.b32 [%rd],%d; ret; }}"""
                 body = f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{left},{right},{dest};'
                 self.compile_body(body + 'add.u32 %d,%d,%b; add.u32 %d,%d,%a; add.u32 %d,%d,%e;',
                                   target=sm, sm=sm, version='8.6')
+
+    def test_half_mma(self):
+        import struct
+        lanes, rows, columns, depth, pair = 32, 16, 8, 8, 2
+        rng = random.Random(0)
+
+        def matrix(height):
+            return [[rng.randrange(-lanes, lanes) / (lanes * pair) for _ in range(depth)]
+                    for _ in range(height)]
+
+        def packed(values):
+            return struct.unpack('<I', struct.pack('<ee', *values))[0]
+
+        def words(data):
+            return [packed(row[k:k + pair]) for row in data for k in range(0, depth, pair)]
+
+        a, bt = matrix(rows), matrix(columns)
+        warp = {'%a0': words(a[:columns]), '%a1': words(a[columns:]), '%b0': words(bt)}
+        for kind, fmt in [('f16', 'ee'), ('f32', 'f')]:
+            names = ['%c0', '%c1', '%c2', '%c3']
+            if kind == 'f16':
+                names = ['%a0', '%a0', '%b0', '%b0']
+            dest = '{' + ','.join(names[::len(fmt)]) + '}'
+            op = f'mma.sync.aligned.m16n8k8.row.col.{kind}.f16.f16.{kind}'
+            body = f'{op} {dest},{{%a0,%a1}},{{%b0}},{dest};'
+            with self.subTest(kind=kind):
+                self.assertNotEqual(lower(body), body)
+                for lane in range(lanes):
+                    if kind == 'f16':
+                        inputs = {name[1:]: warp[name][lane] for name in names[::pair]}
+                    else:
+                        inputs = {name[1:]: struct.unpack('<I', struct.pack('<f', lane - i))[0]
+                                  for i, name in enumerate(names)}
+                    results = list(matrix_lane(body, warp, inputs, lane, names, a, bt))
+                    for i in range(0, len(names), len(fmt)):
+                        word = inputs[names[i][1:]]
+                        initial = struct.unpack('<' + fmt, struct.pack('<I', word))
+                        expected = [v + results[i + j][1] for j, v in enumerate(initial)]
+                        self.assertEqual(struct.pack('<I', results[i][0]),
+                                         struct.pack('<' + fmt, *expected))
+            for bad in [body.replace(dest, '{%d}', 1), body.replace('%a0,%a1', '%a0'),
+                        body.replace('{%b0}', '{%__cn_i}'), '@%p ' + body,
+                        body.replace(op, op[:-3] + ('f32' if kind == 'f16' else 'f16')),
+                        body[:-len(dest) - 1] + '{%d};']:
+                self.assertEqual(lower(bad), bad)
+
+    @unittest.skipUnless(os.getenv('CUDA_NATIVE_PTX_COMPILER'), 'set CUDA_NATIVE_PTX_COMPILER')
+    def test_native_half_mma(self):
+        for sm in ('120', '121'):
+            for kind, dest in [('f16', '{%d,%b}'), ('f32', '{%d,%b,%a,%e}')]:
+                op = f'mma.sync.aligned.m16n8k8.row.col.{kind}.f16.f16.{kind}'
+                body = f'.reg .b32 %e; mov.b32 %e,%a; {op} {dest},{{%a,%b}},{{%d}},{dest};'
+                self.compile_body(body + 'add.u32 %d,%d,%b;', target=sm, sm=sm, version='8.6')
 
     def test_signed_mma(self):
         lanes, group, depth, columns, pair = 32, 4, 16, 8, 2

@@ -2183,3 +2183,11 @@ high halves of each register. Widen each half to binary32 and accumulate
 both terms before gathering the next pair. The m16n8k16 reference failed
 before this change and now matches all 128 outputs. The form compiles
 on sm_120 and sm_121. Device comparisons remain pending.
+
+## 2026-12-20 #2433 Binary16 m16n8k8 matrix products
+
+Both accumulator layouts failed the warp reference before lowering.
+Gather eight terms per output, widen binary16 pairs and accumulate with
+binary32 FMA. Round packed destinations after all inputs have been read.
+The all-lane reference and native compilation on sm_120 and sm_121 pass.
+GB206 and GB10 comparisons remain pending.
