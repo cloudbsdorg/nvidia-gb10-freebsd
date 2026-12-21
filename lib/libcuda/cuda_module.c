@@ -144,6 +144,8 @@ cuda_module_destroy(struct CUmod_st *m, int free_globals)
 	}
 	m->magic = 0;
 	free(m->globals);
+	for (i = 0; m->functions != NULL && i < m->info.nentries; i++)
+		free(m->functions[i].legacy.params);
 	free(m->functions);
 	cuda_code_free(&m->code);
 	cuda_ptx_free(&m->info);

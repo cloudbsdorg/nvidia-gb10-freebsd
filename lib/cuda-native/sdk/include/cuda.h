@@ -312,6 +312,15 @@ typedef enum CUjit_option_enum {
 #define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
 #define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
 
+/* Deprecated per-function launch state. Reconfigure after cuLaunchKernel. */
+CUresult cuParamSetSize(CUfunction f, unsigned int bytes);
+CUresult cuParamSeti(CUfunction f, int offset, unsigned int value);
+CUresult cuParamSetf(CUfunction f, int offset, float value);
+CUresult cuParamSetv(CUfunction f, int offset, void *src, unsigned int bytes);
+CUresult cuFuncSetBlockShape(CUfunction f, int x, int y, int z);
+CUresult cuFuncSetSharedSize(CUfunction f, unsigned int bytes);
+CUresult cuLaunch(CUfunction f);
+CUresult cuLaunchGrid(CUfunction f, int width, int height);
 /* The count query rejects NULL first (CUDA_ERROR_INVALID_VALUE).
  * All three calls require cuInit (CUDA_ERROR_NOT_INITIALIZED) and a live
  * current context (CUDA_ERROR_INVALID_CONTEXT). Wait for reset to finish.

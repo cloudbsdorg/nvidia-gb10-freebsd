@@ -2669,3 +2669,10 @@ cuProfilerStart and cuProfilerStop control per-context counting at kernel
 submission. The native query reads the saturating count. Reset and final
 release clear it and disable collection. The fake provider probe exercises repeated transitions,
 rejected launches and independent contexts. Rows 0312 and 0313 passed.
+
+### #2433 Legacy kernel launch state
+
+Rows 0314–0316 use the module's parameter layout and default stream.
+The fake executor verifies argument copies, grid and block dimensions,
+dynamic shared memory, provider failure and invalidation by cuLaunchKernel.
+GB10 and GB206 launches with result readback remain pending.

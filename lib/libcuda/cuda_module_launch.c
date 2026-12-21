@@ -275,6 +275,10 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 	else
 		result = launch_prepare(context, func, &cfg, kernelParams,
 		    extra, &job);
+	if (result == CUDA_SUCCESS) {
+		free(func->legacy.params);
+		func->legacy = (cuda_legacy_state){ 0 };
+	}
 	pthread_mutex_unlock(&cuda_module_lock);
 	if (result == CUDA_SUCCESS)
 		result = launch_run(&job);
@@ -351,4 +355,73 @@ cudaNativeProfileLaunchCount(unsigned long long *count)
 	*count = ctx->profile_launches;
 	profile_unlock();
 	return (CUDA_SUCCESS);
+}
+
+
+/* The lock protects the legacy settings until launch_prepare copies the
+ * parameter buffer. The provider then runs without the lock. */
+static CUresult
+legacy_prepare(CUcontext ctx, CUfunction f, unsigned width, unsigned height,
+    launch_job *job)
+{
+	cuda_legacy_state *state = &f->legacy;
+	cuda_launch_config cfg = {
+		{ width, height, 1 }, { state->x, state->y, state->z },
+		state->shared
+	};
+	/* The declared total may include padding that was never allocated. */
+	size_t packed = state->size < f->entry->param_bytes ?
+	    state->size : f->entry->param_bytes;
+	void *extra[] = {
+		CU_LAUNCH_PARAM_BUFFER_POINTER, state->params,
+		CU_LAUNCH_PARAM_BUFFER_SIZE, &packed,
+		CU_LAUNCH_PARAM_END
+	};
+
+	if (f->module->context != ctx)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	/* A size declaration cannot substitute for the kernel arguments. */
+	if (packed != 0 && state->params == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (!cuda_legacy_shared_fits(f, state->shared))
+		return (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES);
+	return (launch_prepare(ctx, f, &cfg, NULL, extra, job));
+}
+
+CUresult
+cuLaunchGrid(CUfunction handle, int width, int height)
+{
+	CUcontext context;
+	CUfunction f;
+	struct CUstream_st *held = NULL;
+	launch_job job = { 0 };
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	context = cuda_current_context();
+	if (context == NULL)
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	if (width <= 0 || height <= 0)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_stream_run_begin(NULL, context, &held);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	f = cuda_module_function_find_locked(handle);
+	if (f == NULL)
+		result = CUDA_ERROR_INVALID_HANDLE;
+	else
+		result = legacy_prepare(context, f, width, height, &job);
+	pthread_mutex_unlock(&cuda_module_lock);
+	if (result == CUDA_SUCCESS)
+		result = launch_run(&job);
+	cuda_stream_release(held);
+	return (result);
+}
+
+CUresult
+cuLaunch(CUfunction handle)
+{
+	return (cuLaunchGrid(handle, 1, 1));
 }

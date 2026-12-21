@@ -31,6 +31,17 @@ CUresult cuda_module_load_fd(CUmodule *module, int fd,
 #define CUDA_MODULE_MAGIC 0x4d4f4431U
 #define CUDA_FUNCTION_MAGIC 0x46554e31U
 
+/* The module owns the argument storage until unload or a modern launch. */
+typedef struct cuda_legacy_state {
+	unsigned x, y, z, shared;
+	size_t size;
+	unsigned char *params;
+} cuda_legacy_state;
+
+bool cuda_legacy_shared_fits(CUfunction f, unsigned bytes);
+CUresult cuda_legacy_copy(CUfunction handle, int offset, void *src,
+    unsigned bytes, void *(*allocate)(size_t, size_t));
+
 /* One kernel of a module: the handle the caller holds. */
 struct CUfunc_st {
 	unsigned magic;
@@ -41,6 +52,7 @@ struct CUfunc_st {
 	 * may ask for (0 when unset) and the carveout it prefers. */
 	int max_dynamic_shared;
 	int carveout;
+	cuda_legacy_state legacy;
 };
 
 /* One loaded module: the PTX that was scanned, the code the compiler made

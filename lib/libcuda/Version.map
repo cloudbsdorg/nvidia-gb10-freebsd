@@ -84,6 +84,14 @@ CUDA_1.0 {
 		cuModuleGetLoadingMode;
 		cuModuleGetFunction;
 		cuModuleGetGlobal;
+		cuParamSetSize;
+		cuParamSeti;
+		cuParamSetf;
+		cuParamSetv;
+		cuFuncSetBlockShape;
+		cuFuncSetSharedSize;
+		cuLaunch;
+		cuLaunchGrid;
 		cuProfilerStart;
 		cuProfilerStop;
 		cudaNativeProfileLaunchCount;

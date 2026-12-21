@@ -133,6 +133,22 @@ libcuda
 .Ft CUresult
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
 .Ft CUresult
+.Fn cuParamSetSize "CUfunction f" "unsigned int bytes"
+.Ft CUresult
+.Fn cuParamSeti "CUfunction f" "int offset" "unsigned int value"
+.Ft CUresult
+.Fn cuParamSetf "CUfunction f" "int offset" "float value"
+.Ft CUresult
+.Fn cuParamSetv "CUfunction f" "int offset" "void *src" "unsigned int bytes"
+.Ft CUresult
+.Fn cuFuncSetBlockShape "CUfunction f" "int x" "int y" "int z"
+.Ft CUresult
+.Fn cuFuncSetSharedSize "CUfunction f" "unsigned int bytes"
+.Ft CUresult
+.Fn cuLaunch "CUfunction f"
+.Ft CUresult
+.Fn cuLaunchGrid "CUfunction f" "int width" "int height"
+.Ft CUresult
 .Fn cuProfilerStart void
 .Ft CUresult
 .Fn cuProfilerStop void
@@ -1030,6 +1046,48 @@ Without it a module load returns
 .Dv CUDA_ERROR_JIT_COMPILER_NOT_FOUND .
 The fake provider needs no compiler, and a launch on it succeeds and runs
 nothing: device memory is unchanged unless a test installs an executor.
+.Pp
+.Fn cuLaunch
+submits one block and
+.Fn cuLaunchGrid
+submits a grid of blocks on the default stream.
+Both width and height must be positive and within the device grid limits.
+A zero height, for example, returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+Set the block shape and dynamic shared bytes with
+.Fn cuFuncSetBlockShape
+and
+.Fn cuFuncSetSharedSize .
+Use
+.Fn cuParamSeti ,
+.Fn cuParamSetf
+or
+.Fn cuParamSetv
+to copy values at byte offsets within the kernel parameter layout.
+.Fn cuParamSetSize
+sets the total size, including any trailing padding.
+For kernels with parameters, supply both the argument data and the total
+before launch or the call
+returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+By default, static and dynamic shared bytes together must fit within
+.Dv CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK .
+A positive
+.Dv CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES
+override limits the dynamic portion separately.
+Exceeding the applicable limit in
+.Fn cuFuncSetSharedSize
+returns
+.Dv CUDA_ERROR_INVALID_VALUE .
+If lowering the limit causes
+.Dv CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES ,
+reduce the dynamic size with
+.Fn cuFuncSetSharedSize
+before launching again.
+The settings persist per function until module unload or dispatch by
+.Fn cuLaunchKernel .
+Reconfigure after dispatch even if the provider reports a launch failure.
+A request rejected before dispatch leaves the settings intact.
 .Pp
 .Fn cuProfilerStart
 and
