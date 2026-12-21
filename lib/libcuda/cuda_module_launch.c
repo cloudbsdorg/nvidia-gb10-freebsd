@@ -8,6 +8,7 @@
  * runs without the module lock: a long kernel blocks no other module call,
  * and an unload of its module waits for it.
  */
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -17,6 +18,7 @@
 #include "cuda_internal.h"
 #include "cuda_kernel_internal.h"
 #include "cuda_module_internal.h"
+#include "cuda_registry_internal.h"
 #include "cuda_sync_internal.h"
 
 /* The configuration of a launch: the grid, the block and the dynamic
@@ -211,6 +213,8 @@ launch_prepare(struct CUctx_st *context, struct CUfunc_st *func,
 	job->ops = ops;
 	job->provider_context = context->provider_context;
 	job->backend = func->module->backend;
+	if (context->profiling && context->profile_launches != ULLONG_MAX)
+		context->profile_launches++;
 	job->module->busy++;
 	return (CUDA_SUCCESS);
 }
@@ -276,4 +280,75 @@ cuLaunchKernel(CUfunction f, unsigned int gridDimX, unsigned int gridDimY,
 		result = launch_run(&job);
 	cuda_stream_release(held);
 	return (result);
+}
+
+/* Collection and submission share the module lock. Count each accepted
+ * kernel at dispatch, independently of the provider's eventual result. */
+static void
+profile_unlock(void)
+{
+	pthread_mutex_unlock(&cuda_registry_lock);
+	pthread_mutex_unlock(&cuda_module_lock);
+}
+
+/* Take locks in module -> registry order. Keep the binding live until
+ * the caller finishes accessing the counter or collection flag. */
+static CUresult
+profile_lock(CUcontext *ctx)
+{
+	cuda_device *device;
+	CUresult result = cuda_registry_result();
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	pthread_mutex_lock(&cuda_module_lock);
+	pthread_mutex_lock(&cuda_registry_lock);
+	*ctx = cuda_current_context_locked();
+	device = cuda_context_lookup_locked(*ctx);
+	if (device == NULL || (*ctx == &device->primary_state && device->closing)) {
+		profile_unlock();
+		return (CUDA_ERROR_INVALID_CONTEXT);
+	}
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+profile_set_enabled(bool enabled)
+{
+	CUcontext ctx;
+	CUresult result = profile_lock(&ctx);
+
+	if (result != CUDA_SUCCESS)
+		return (result);
+	ctx->profiling = enabled;
+	profile_unlock();
+	return (CUDA_SUCCESS);
+}
+
+CUresult
+cuProfilerStart(void)
+{
+	return (profile_set_enabled(true));
+}
+
+CUresult
+cuProfilerStop(void)
+{
+	return (profile_set_enabled(false));
+}
+
+CUresult
+cudaNativeProfileLaunchCount(unsigned long long *count)
+{
+	CUcontext ctx;
+	CUresult result;
+
+	if (count == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = profile_lock(&ctx);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	*count = ctx->profile_launches;
+	profile_unlock();
+	return (CUDA_SUCCESS);
 }

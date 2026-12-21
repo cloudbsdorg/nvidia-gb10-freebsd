@@ -84,6 +84,9 @@ CUDA_1.0 {
 		cuModuleGetLoadingMode;
 		cuModuleGetFunction;
 		cuModuleGetGlobal;
+		cuProfilerStart;
+		cuProfilerStop;
+		cudaNativeProfileLaunchCount;
 		cuLaunchKernel;
 		cuGraphCreate;
 		cuGraphDestroy;

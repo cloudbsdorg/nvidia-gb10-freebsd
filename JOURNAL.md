@@ -2662,3 +2662,10 @@ rows are grouped around diagnostics, execution resources and legacy launches.
   * 0314 cuParamSetSize
   * 0315 cuLaunch
   * 0316 cuLaunchGrid
+
+### #2433 Driver profiler controls
+
+cuProfilerStart and cuProfilerStop control per-context counting at kernel
+submission. The native query reads the saturating count. Reset and final
+release clear it and disable collection. The fake provider probe exercises repeated transitions,
+rejected launches and independent contexts. Rows 0312 and 0313 passed.

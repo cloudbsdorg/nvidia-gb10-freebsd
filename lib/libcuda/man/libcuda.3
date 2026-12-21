@@ -133,6 +133,12 @@ libcuda
 .Ft CUresult
 .Fn cuModuleGetGlobal "CUdeviceptr *dptr" "size_t *bytes" "CUmodule hmod" "const char *name"
 .Ft CUresult
+.Fn cuProfilerStart void
+.Ft CUresult
+.Fn cuProfilerStop void
+.Ft CUresult
+.Fn cudaNativeProfileLaunchCount "unsigned long long *count"
+.Ft CUresult
 .Fn cuLaunchKernel "CUfunction f" "unsigned int gridDimX" "unsigned int gridDimY" "unsigned int gridDimZ" "unsigned int blockDimX" "unsigned int blockDimY" "unsigned int blockDimZ" "unsigned int sharedMemBytes" "CUstream hStream" "void **kernelParams" "void **extra"
 .Ft CUresult
 .Fn cuGraphCreate "CUgraph *graph" "unsigned int flags"
@@ -1024,6 +1030,34 @@ Without it a module load returns
 .Dv CUDA_ERROR_JIT_COMPILER_NOT_FOUND .
 The fake provider needs no compiler, and a launch on it succeeds and runs
 nothing: device memory is unchanged unless a test installs an executor.
+.Pp
+.Fn cuProfilerStart
+and
+.Fn cuProfilerStop
+enable and disable kernel submission counting for the current context.
+Repeated calls leave the collection state unchanged.
+.Fn cudaNativeProfileLaunchCount
+reads only the calling thread's current context.
+It returns the cumulative number of launches submitted to the provider
+while collection was enabled, including submissions that later failed.
+The counter saturates at
+.Dv ULLONG_MAX .
+Collection starts disabled.
+Reset and final release clear the counter and disable collection.
+This native profiler measures submissions only.
+For
+.Dv CUDA_ERROR_NOT_INITIALIZED ,
+call
+.Fn cuInit
+first.
+For
+.Dv CUDA_ERROR_INVALID_CONTEXT ,
+wait for any primary reset to finish and make a live context current
+on the calling thread.
+Before checking initialization or context, the query rejects a null
+count pointer with
+.Dv CUDA_ERROR_INVALID_VALUE .
+Provide writable storage for the result.
 .Pp
 .Fn cuLaunchKernel
 packs the parameters of

@@ -4,7 +4,7 @@
  */
 #ifndef CUDA_NATIVE_INTERNAL_H_
 #define CUDA_NATIVE_INTERNAL_H_
-
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <cuda.h>
@@ -20,9 +20,7 @@
 typedef struct cuda_native_version {
 	int available;
 	char string[512];
-	uint32_t major;
-	uint32_t minor;
-	uint32_t patch;
+	uint32_t major, minor, patch;
 	char suffix[256];
 	const char *reason;
 } cuda_native_version;
@@ -49,6 +47,8 @@ enum cuda_provider_kind {
 };
 
 struct CUctx_st {
+	bool profiling;
+	unsigned long long profile_launches;
 	CUfunc_cache cache_preference;
 	unsigned long long id, default_stream_id; /* Zero until first queried. */
 	unsigned magic;

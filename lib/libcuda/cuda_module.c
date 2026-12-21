@@ -171,6 +171,8 @@ cuda_module_drop_context(struct CUctx_st *context)
 		/* The registry frees the globals with the context. */
 		cuda_module_destroy(m, 0);
 	}
+	context->profiling = false;
+	context->profile_launches = 0;
 	pthread_mutex_unlock(&cuda_module_lock);
 }
 

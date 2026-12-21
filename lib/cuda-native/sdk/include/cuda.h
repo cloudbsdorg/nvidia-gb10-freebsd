@@ -312,6 +312,15 @@ typedef enum CUjit_option_enum {
 #define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
 #define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
 
+/* The count query rejects NULL first (CUDA_ERROR_INVALID_VALUE).
+ * All three calls require cuInit (CUDA_ERROR_NOT_INITIALIZED) and a live
+ * current context (CUDA_ERROR_INVALID_CONTEXT). Wait for reset to finish.
+ * Repeated starts or stops have no effect. The current context's count
+ * saturates at ULLONG_MAX. Reset or final release clears it and stops
+ * collection. Pass writable count storage. */
+CUresult cuProfilerStart(void);
+CUresult cuProfilerStop(void);
+CUresult cudaNativeProfileLaunchCount(unsigned long long *count);
 CUresult cuLaunchKernel(CUfunction f, unsigned int gridDimX,
     unsigned int gridDimY, unsigned int gridDimZ, unsigned int blockDimX,
     unsigned int blockDimY, unsigned int blockDimZ,
