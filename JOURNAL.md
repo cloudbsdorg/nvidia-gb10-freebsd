@@ -2376,3 +2376,9 @@ scratch in tmp/.
 - Add S/D/C/Z TRMV using the native triangular vector backend and dependency-safe in-place traversal for positive and negative increments.
 - Reject vector overlap with any coefficient the operation reads. Shared storage confined to unstored triangle entries or unit diagonals remains valid.
 - The preceding SDK fails the four typed declaration probes. The overlap regression reproduced coefficient corruption before the fix. Guarded host and fake tests use the same public interfaces, and the named GB10 arithmetic runs remain pending.
+
+## 2026-12-21 #2433 Add native triangular matrix multiplication
+
+- Expose S/D/C/Z TRMM through the native cuBLAS library. Separate output uses independent cells, and an exact B/C alias uses traversal that preserves unread input.
+- Compiling against the preceding SDK fails at the missing declarations. Host and fake tests cover both sides, triangle selection, transpose and conjugate transpose, diagonal handling, scales, aliasing and stream refusal.
+- In device scalar mode with absent inputs, the current backend reads alpha before deciding whether the operands are used. A guarded fake-runtime probe observed that readback before launch. GB10 arithmetic and recoverable deferred operand errors remain follow-ups.

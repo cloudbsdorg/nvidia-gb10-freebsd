@@ -19,6 +19,7 @@ SRCS+=		cublas_vector_update.c
 # The scaled norm only takes square roots of nonnegative values.
 CFLAGS.cublas_vector_reduce.c+=	-fno-math-errno
 SRCS+=		cublas_trsm.c
+SRCS+=		cublas_trmm.c
 SRCS+=		cublas_lu_factor.c
 SRCS+=		cublas_lu_solve.c
 SRCS+=		cublas_getri.c
@@ -45,6 +46,7 @@ CFLAGS+=	-I${.OBJDIR} -I${.CURDIR} -I${API} \
 WARNS?=		3
 CLEANFILES+=	cublas_api_gen.c cublas_api_args.h
 INCS+=		${SDK_HEADERS}/cublas_solver_api.h ${SDK_HEADERS}/cublas_transfer.h
+INCS+=		${SDK_HEADERS}/cublas_trmm_api.h
 INCS+=		${SDK_HEADERS}/cublas_geam_api.h ${SDK_HEADERS}/cublas_vector_update_api.h
 INCS+=		${SDK_HEADERS}/cublas_rankk_api.h
 INCS+=		${SDK_HEADERS}/cublas_ger_api.h
@@ -290,6 +292,23 @@ cublas_ger_device.pico: ${GER_DEPS}
 	    -c ${GER_DEVICE} -o ${.TARGET}
 .endif
 
+# Triangular multiplication reuses the typed vector element arithmetic.
+.if !empty(CUDA_NATIVE_SDK)
+OBJS+=		cublas_trmm_device.o
+TRMM_DEVICE=	${.CURDIR}/device/cublas_trmm.cu
+# The native PTX loader does not accept initialized lookup tables.
+TRMM_CUDAFLAGS=	${CUDAFLAGS} -fno-jump-tables
+TRMM_DEPS=	${TRMM_DEVICE} ${.CURDIR}/cublas_trmm.h \
+		${.CURDIR}/matrix_add_math.h ${.CURDIR}/vector_value.h \
+		${.CURDIR}/gemm_math.h ${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
+cublas_trmm_device.o: ${TRMM_DEPS}
+	${CUDA_COMPILE} ${TRMM_CUDAFLAGS} \
+	    -c ${TRMM_DEVICE} -o ${.TARGET}
+cublas_trmm_device.pico: ${TRMM_DEPS}
+	${CUDA_COMPILE} ${TRMM_CUDAFLAGS} -fPIC \
+	    -c ${TRMM_DEVICE} -o ${.TARGET}
+.endif
+
 # The wrappers of the wide entry points and their argument structs are
 # written from the signatures of the reference (api/cublas_api.def).
 cublas_api_args.h: ${API}/cublas_api.def ${API}/genapi.awk
@@ -315,6 +334,8 @@ cublas_lu_solve.o cublas_lu_solve.pico \
     cublas_getri.o cublas_getri.pico: cublas_api_args.h
 
 cublas_gels.o cublas_gels.pico: cublas_api_args.h
+
+cublas_trmm.o cublas_trmm.pico: cublas_api_args.h
 
 cublas_dgmm.o cublas_dgmm.pico: cublas_api_args.h
 
