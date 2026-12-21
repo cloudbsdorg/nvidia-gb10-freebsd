@@ -2370,3 +2370,9 @@ scratch in tmp/.
 - Add the public `cublasCsyrkEx` entry point for complex FP32 and paired signed-byte input. Both compute and store results in complex FP32.
 - The preceding SDK fails the declaration probe. The native fixture covers padded rectangular storage in N and T, both input formats, invalid types, both scalar pointer modes and closed-stream refusal.
 - The expanded SYRK and HERK fixture rejects unreadable or overlapping input with nonzero device alpha before launching. Removing the device-scalar guard makes that fixture fail.
+
+## 2026-12-20 #2433 Add native triangular vector multiplication
+
+- Add S/D/C/Z TRMV using the native triangular vector backend and dependency-safe in-place traversal for positive and negative increments.
+- Reject vector overlap with any coefficient the operation reads. Shared storage confined to unstored triangle entries or unit diagonals remains valid.
+- The preceding SDK fails the four typed declaration probes. The overlap regression reproduced coefficient corruption before the fix. Guarded host and fake tests use the same public interfaces, and the named GB10 arithmetic runs remain pending.

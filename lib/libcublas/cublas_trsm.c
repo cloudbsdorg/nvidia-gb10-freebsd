@@ -8,7 +8,7 @@
 #include "cublas_backend.h"
 #include "cublas_internal.h"
 #include "matrix_memory_region.h"
-#include "trsm_math.h"
+#include "trmv_math.h"
 
 static const size_t scalar_width[] = {
 	[CB_TRSM_F32] = sizeof(float),
@@ -221,8 +221,47 @@ TRSM_BATCH_ENTRY(cublasZtrsmBatched, CB_TRSM_C64)
 #undef TRSM_DIRECT_FIELDS
 #undef TRSM_COMMON_FIELDS
 
+enum triangular_vector_operation {
+	TRIANGULAR_VECTOR_SOLVE,
+	TRIANGULAR_VECTOR_MULTIPLY
+};
+
+/* CUBLAS_OP_T and CUBLAS_OP_C change how the kernel uses the coefficients.
+ * The stored triangle is still the one named by uplo.
+ */
 static bool
-trsv_buffers_fit(const struct cb_trsm_job *job)
+trmv_overlaps_read_triangle(const struct cb_memory_region *matrix,
+    const struct cb_memory_region *vector, cublasFillMode_t uplo,
+    cublasDiagType_t diag)
+{
+	if (!cb_memory_regions_overlap(matrix, vector))
+		return (false);
+
+	const bool lower = uplo == CUBLAS_FILL_MODE_LOWER;
+	const bool unit = diag == CUBLAS_DIAG_UNIT;
+
+	for (uint64_t col = 0; col < matrix->count; col++) {
+		const uint64_t first_row = lower ? col + unit : 0;
+		const uint64_t end_row = lower ? matrix->count : col + !unit;
+
+		if (first_row == end_row)
+			continue;
+		const uint64_t offset = col * matrix->step + first_row * vector->width;
+		const uint64_t width = (end_row - first_row) * vector->width;
+		const struct cb_memory_region coefficients = {
+			.first = matrix->first + offset, .width = width,
+			.step = width, .count = 1
+		};
+
+		if (cb_memory_regions_overlap(&coefficients, vector))
+			return (true);
+	}
+	return (false);
+}
+
+static bool
+triangular_vector_buffers_fit(const struct cb_trsm_job *job, cublasFillMode_t uplo,
+    cublasDiagType_t diag, enum triangular_vector_operation operation)
 {
 	const uint64_t width = scalar_width[job->type];
 	const int64_t inc = job->vector_stride;
@@ -236,12 +275,31 @@ trsv_buffers_fit(const struct cb_trsm_job *job)
 		.step = stride * width, .count = (uint64_t)job->order
 	};
 
-	return (cb_memory_region_fits(&matrix) && cb_memory_region_fits(&vector));
+	if (!cb_memory_region_fits(&matrix) || !cb_memory_region_fits(&vector))
+		return (false);
+	return (operation != TRIANGULAR_VECTOR_MULTIPLY ||
+	    !trmv_overlaps_read_triangle(&matrix, &vector, uplo, diag));
 }
 
 static cublasStatus_t
-trsv(cublasHandle_t handle, cublasFillMode_t uplo, cublasOperation_t op,
-    cublasDiagType_t diag, struct cb_trsm_job *job)
+trmv_dispatch(cublasHandle_t handle, struct cb_trsm_job *job)
+{
+	if (handle->backend == &cb_backend_host) {
+		cb_trmv_vector(job);
+		return (CUBLAS_STATUS_SUCCESS);
+	}
+#ifdef CB_HAVE_DEVICE
+	job->stream = handle->stream;
+	return (cb_device_trmv(job));
+#else
+	return (CUBLAS_STATUS_NOT_SUPPORTED);
+#endif
+}
+
+static cublasStatus_t
+triangular_vector(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t op, cublasDiagType_t diag, struct cb_trsm_job *job,
+    enum triangular_vector_operation operation)
 {
 	const int minimum_ld = job->order > 0 ? job->order : 1;
 
@@ -252,17 +310,19 @@ trsv(cublasHandle_t handle, cublasFillMode_t uplo, cublasOperation_t op,
 		return (CUBLAS_STATUS_INVALID_VALUE);
 	if (job->order == 0)
 		return (CUBLAS_STATUS_SUCCESS);
-	if (!trsv_buffers_fit(job))
+	if (!triangular_vector_buffers_fit(job, uplo, diag, operation))
 		return (CUBLAS_STATUS_INVALID_VALUE);
 
 	job->a_transposed = op != CUBLAS_OP_N;
 	job->conjugate = op == CUBLAS_OP_C;
 	job->forward = (uplo == CUBLAS_FILL_MODE_LOWER) != job->a_transposed;
 	job->unit = diag == CUBLAS_DIAG_UNIT;
+	if (operation == TRIANGULAR_VECTOR_MULTIPLY)
+		return (trmv_dispatch(handle, job));
 	return (trsm_dispatch(handle, job, false));
 }
 
-#define TRSV_ENTRY(name, dtype)                                               \
+#define TRIANGULAR_VECTOR_ENTRY(name, dtype, operation)                       \
 cublasStatus_t                                                                \
 cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
 {                                                                             \
@@ -272,11 +332,16 @@ cb_impl_ ## name(const struct cb_args_ ## name *args)                         \
 		.unscaled_rhs = true, .batch = single                         \
 	};                                                                    \
                                                                               \
-	return (trsv(args->handle, args->uplo, args->trans, args->diag, &job)); \
+	return (triangular_vector(args->handle, args->uplo, args->trans,       \
+	    args->diag, &job, operation));                                     \
 }
 
-TRSV_ENTRY(cublasStrsv_v2, CB_TRSM_F32)
-TRSV_ENTRY(cublasDtrsv_v2, CB_TRSM_F64)
-TRSV_ENTRY(cublasCtrsv_v2, CB_TRSM_C32)
-TRSV_ENTRY(cublasZtrsv_v2, CB_TRSM_C64)
-#undef TRSV_ENTRY
+TRIANGULAR_VECTOR_ENTRY(cublasStrsv_v2, CB_TRSM_F32, TRIANGULAR_VECTOR_SOLVE)
+TRIANGULAR_VECTOR_ENTRY(cublasDtrsv_v2, CB_TRSM_F64, TRIANGULAR_VECTOR_SOLVE)
+TRIANGULAR_VECTOR_ENTRY(cublasCtrsv_v2, CB_TRSM_C32, TRIANGULAR_VECTOR_SOLVE)
+TRIANGULAR_VECTOR_ENTRY(cublasZtrsv_v2, CB_TRSM_C64, TRIANGULAR_VECTOR_SOLVE)
+TRIANGULAR_VECTOR_ENTRY(cublasStrmv_v2, CB_TRSM_F32, TRIANGULAR_VECTOR_MULTIPLY)
+TRIANGULAR_VECTOR_ENTRY(cublasDtrmv_v2, CB_TRSM_F64, TRIANGULAR_VECTOR_MULTIPLY)
+TRIANGULAR_VECTOR_ENTRY(cublasCtrmv_v2, CB_TRSM_C32, TRIANGULAR_VECTOR_MULTIPLY)
+TRIANGULAR_VECTOR_ENTRY(cublasZtrmv_v2, CB_TRSM_C64, TRIANGULAR_VECTOR_MULTIPLY)
+#undef TRIANGULAR_VECTOR_ENTRY

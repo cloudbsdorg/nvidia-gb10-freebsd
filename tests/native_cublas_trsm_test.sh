@@ -4,11 +4,21 @@
 # Run through landctl build-guard with the assigned scratch directory.
 
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 mode=${1:-host}
 group=${2:-scalar}
+usage()
+{
+    printf 'usage: %s [host|fake|device] [scalar|batched|trsv|trmv]\n' "$0" >&2
+    exit 2
+}
+
+[ "$#" -le 2 ] || usage
+case $mode in
+host|fake|device) ;;
+*) usage ;;
+esac
 operation=TRSM
+host_fixture=trsm_test.cc
 case $group in
 scalar)
     types='FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE'
@@ -22,19 +32,27 @@ batched)
     accepted=4
     set -- -DTEST_BATCH
     ;;
-trsv)
+trsv|trmv)
     types='FLOAT DOUBLE COMPLEX COMPLEX_DOUBLE'
     operation=TRSV
-    fixture=trsv_test.cc
+    fixture=triangular_vector_test.cc
+    host_fixture=$fixture
     accepted=4
-    if [ "$mode" = host ]; then
-        set --
-    else
-        set -- -DTEST_TRSV_DEVICE
+    set --
+    if [ "$group" = trmv ]; then
+        operation=TRMV
+        accepted=6
+        set -- -DTEST_TRMV
+    fi
+    if [ "$mode" != host ]; then
+        set -- "$@" -DTEST_TRIANGULAR_VECTOR_DEVICE
     fi
     ;;
-*) printf 'usage: %s [host|fake|device] [scalar|batched|trsv]\n' "$0" >&2; exit 2 ;;
+*) usage ;;
 esac
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+: "${TMPDIR:?set TMPDIR to the assigned scratch directory}"
 case $mode in
 host) sdk= ;;
 fake)
@@ -46,10 +64,9 @@ device)
     sdk=${CUDA_NATIVE_SDK:?set CUDA_NATIVE_SDK to the built native SDK}
     provider=nvrm
     ;;
-*) printf 'usage: %s [host|fake|device] [scalar|batched|trsv]\n' "$0" >&2; exit 2 ;;
 esac
-if [ "$mode" = host ] && [ "$group" != trsv ]; then
-    fixture=trsm_test.cc
+if [ "$mode" = host ]; then
+    fixture=$host_fixture
 fi
 
 work=$(mktemp -d "$TMPDIR/cublas-trsm.XXXXXXXX")
@@ -95,11 +112,16 @@ for type in $types; do
     if [ "$group:$mode:$type" = scalar:fake:DOUBLE ]; then
         expected=$((expected + 1))
     fi
-    awk -v operation="$operation" -v expected_ok="$expected" -v expected_refused="$refused" \
+    if ! awk -v operation="$operation" -v expected_ok="$expected" -v expected_refused="$refused" \
         '/"event":"launch"/ { if (/"status":0/) accepted++; else refused++ }
         END {
             printf "%s launches: %d accepted, %d refused\n", operation, accepted, refused
             exit !(accepted == expected_ok && refused == expected_refused)
-        }' "$trace"
+        }' "$trace"; then
+        printf '%s %s expected %d accepted and %d refused launches. Trace follows.\n' \
+            "$operation" "$type" "$expected" "$refused" >&2
+        cat "$trace" >&2
+        exit 1
+    fi
     printf 'ok   %s %s %s\n' "$operation" "$type" "$mode"
 done

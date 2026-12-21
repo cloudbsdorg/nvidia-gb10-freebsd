@@ -42,6 +42,25 @@ cublasStatus_t cublasZtrsv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
     cublasOperation_t trans, cublasDiagType_t diag, int n, const cuDoubleComplex *A,
     int lda, cuDoubleComplex *x, int incx);
 
+/*
+ * x := op(A) * x, with trans selecting A, its transpose, or its conjugate
+ * transpose. uplo identifies the stored triangle. With diag equal to
+ * CUBLAS_DIAG_UNIT, the diagonal is implicit. Keep x disjoint from the stored
+ * coefficients used by the operation.
+ */
+cublasStatus_t cublasStrmv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const float *A,
+    int lda, float *x, int incx);
+cublasStatus_t cublasDtrmv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const double *A,
+    int lda, double *x, int incx);
+cublasStatus_t cublasCtrmv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const cuComplex *A,
+    int lda, cuComplex *x, int incx);
+cublasStatus_t cublasZtrmv_v2(cublasHandle_t handle, cublasFillMode_t uplo,
+    cublasOperation_t trans, cublasDiagType_t diag, int n, const cuDoubleComplex *A,
+    int lda, cuDoubleComplex *x, int incx);
+
 cublasStatus_t cublasDtrsmBatched(cublasHandle_t handle, cublasSideMode_t side,
     cublasFillMode_t uplo, cublasOperation_t trans, cublasDiagType_t diag,
     int m, int n, const double *alpha, const double *const A[], int lda,

@@ -57,6 +57,7 @@ struct cb_trsm_job {
 extern "C" {
 #endif
 cublasStatus_t cb_device_trsm(const struct cb_trsm_job *job);
+cublasStatus_t cb_device_trmv(const struct cb_trsm_job *job);
 #ifdef __cplusplus
 }
 #endif

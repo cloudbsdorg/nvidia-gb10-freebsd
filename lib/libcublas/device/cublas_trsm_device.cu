@@ -4,7 +4,7 @@
 #include <cuda_runtime.h>
 
 #include "cublas_backend.h"
-#include "trsm_math.h"
+#include "trmv_math.h"
 
 /* One thread owns the in-place substitutions of one right-hand side. */
 static constexpr unsigned TRSM_BLOCK_THREADS = 128;
@@ -42,4 +42,23 @@ cb_device_trsm(const struct cb_trsm_job *job)
 		first += count;
 	}
 	return (CUBLAS_STATUS_SUCCESS);
+}
+
+/* One lane writes the vector in the order required by its dependencies. */
+static __global__ void
+trmv_kernel(struct cb_trsm_job job)
+{
+	cb_trmv_vector(&job);
+}
+
+extern "C" cublasStatus_t
+cb_device_trmv(const struct cb_trsm_job *job)
+{
+	struct cb_trsm_job launch_job = *job;
+	void *args[] = { &launch_job };
+	const cudaError_t result = cudaLaunchKernel((const void *)trmv_kernel,
+	    dim3(1), dim3(1), args, 0, job->stream);
+
+	return (result == cudaSuccess ? CUBLAS_STATUS_SUCCESS :
+	    CUBLAS_STATUS_EXECUTION_FAILED);
 }
