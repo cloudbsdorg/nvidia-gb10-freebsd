@@ -1825,3 +1825,7 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 - Require explicit fake selection, label CLI connectors, and keep failed GPU lookups visible in partial inventories. Check reply and fixture head masks against the per-disp head count, and validate the amd64 compiler's sysroot argument before make expands it.
 - Keep the original version 1 JSON schema and publish the updated inventory under version 2. Use the first registered provider as the default and link libnvkms directly to libnvrm without a thread-library dependency.
 - Distinguish path search from device access, show the reported and supported head counts on refusal, and document the embedded schema and empty backend environment value.
+
+## 2026-12-21 — Track #2847, GB10 read-only check
+
+- Built a fixture-free, statically linked FreeBSD arm64 `nvkms-info` with the base toolchain and copied it to a scratch directory on the GB10 test host. The unprivileged session found `/dev/nvidia-modeset` absent, so it skipped the listing. The exact result is in the ticket report.
