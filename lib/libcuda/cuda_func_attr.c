@@ -227,6 +227,20 @@ cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset,
 }
 
 CUresult
+cuFuncIsLoaded(CUfunctionLoadingState *state, CUfunction function)
+{
+	cuda_function_info info;
+	CUresult result;
+
+	if (state == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_function_info_get(function, &info);
+	if (result == CUDA_SUCCESS)
+		*state = CU_FUNCTION_LOADING_STATE_LOADED;
+	return (result);
+}
+
+CUresult
 cuFuncLoad(CUfunction function)
 {
 	cuda_function_info info;

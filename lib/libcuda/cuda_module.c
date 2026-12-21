@@ -308,6 +308,27 @@ cuModuleGetFunctionCount(unsigned int *count, CUmodule mod)
 }
 
 CUresult
+cuModuleEnumerateFunctions(CUfunction *functions, unsigned int capacity,
+    CUmodule mod)
+{
+	CUmodule m;
+	CUresult result;
+
+	if (functions == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	result = cuda_module_enter(mod, &m);
+	if (result != CUDA_SUCCESS)
+		return (result);
+	if (cuda_current_context() != m->context)
+		result = CUDA_ERROR_INVALID_CONTEXT;
+	else
+		for (unsigned i = 0; i < capacity && i < m->info.nentries; i++)
+			functions[i] = &m->functions[i];
+	pthread_mutex_unlock(&cuda_module_lock);
+	return (result);
+}
+
+CUresult
 cuFuncGetModule(CUmodule *module, CUfunction function)
 {
 	struct CUfunc_st *func;

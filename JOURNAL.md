@@ -2676,3 +2676,9 @@ Rows 0314–0316 use the module's parameter layout and default stream.
 The fake executor verifies argument copies, grid and block dimensions,
 dynamic shared memory, provider failure and invalidation by cuLaunchKernel.
 GB10 and GB206 launches with result readback remain pending.
+
+### #2433 Module enumeration and loading state
+
+Rows 0068 and 0243 expose the functions published by the eager module
+builder. The shared-library probe checks bounded enumeration, loading
+state, unchanged outputs on errors and invalid handles after unload.

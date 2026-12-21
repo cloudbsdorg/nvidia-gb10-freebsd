@@ -116,6 +116,10 @@ libcuda
 .Ft CUresult
 .Fn cuModuleUnload "CUmodule hmod"
 .Ft CUresult
+.Fn cuModuleEnumerateFunctions "CUfunction *functions" "unsigned int numFunctions" "CUmodule mod"
+.Ft CUresult
+.Fn cuFuncIsLoaded "CUfunctionLoadingState *state" "CUfunction function"
+.Ft CUresult
 .Fn cuModuleGetFunctionCount "unsigned int *count" "CUmodule mod"
 .Ft CUresult
 .Fn cuFuncGetModule "CUmodule *module" "CUfunction function"
@@ -402,7 +406,26 @@ The size output is optional.
 counts the kernel entries in a loaded module.
 .Fn cuFuncGetModule
 returns the module that owns a kernel handle.
-Unloading the module invalidates both queries.
+After module unload,
+.Fn cuModuleGetFunctionCount
+and
+.Fn cuFuncGetModule
+reject the invalidated handles.
+.Pp
+.Fn cuModuleEnumerateFunctions
+writes up to the supplied capacity in module order, leaving unused slots alone.
+A short buffer receives a prefix and the call still returns
+.Dv CUDA_SUCCESS
+without a count or truncation indicator.
+To enumerate every function, obtain the capacity first with
+.Fn cuModuleGetFunctionCount .
+.Fn cuFuncIsLoaded
+reports
+.Dv CU_FUNCTION_LOADING_STATE_LOADED
+for every live function because publication is eager.
+Both calls require a non-null output and the owning context to be current.
+They leave the output unchanged on error.
+Unloading the module invalidates its handles.
 .Pp
 The calls that reach the real GPU are the ones of the nvrm provider: the
 device queries

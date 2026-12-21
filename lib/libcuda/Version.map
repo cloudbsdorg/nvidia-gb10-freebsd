@@ -78,6 +78,8 @@ CUDA_1.0 {
 		cuModuleUnload;
 		cuModuleGetFunctionCount;
 		cuFuncGetModule;
+		cuModuleEnumerateFunctions;
+		cuFuncIsLoaded;
 		cuFuncLoad;
 		cuFuncGetName;
 		cuFuncGetParamInfo;

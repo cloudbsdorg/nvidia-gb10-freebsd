@@ -82,6 +82,16 @@ CUresult cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod,
     const char *name);
 CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
     const char *name);
+/* CUDA Driver API, Execution Control, CUfunctionLoadingState. */
+typedef enum CUfunctionLoadingState_enum {
+	CU_FUNCTION_LOADING_STATE_UNLOADED = 0,
+	CU_FUNCTION_LOADING_STATE_LOADED = 1,
+	CU_FUNCTION_LOADING_STATE_MAX
+} CUfunctionLoadingState;
+
+CUresult cuModuleEnumerateFunctions(CUfunction *functions,
+    unsigned int numFunctions, CUmodule mod);
+CUresult cuFuncIsLoaded(CUfunctionLoadingState *state, CUfunction function);
 CUresult cuFuncLoad(CUfunction function);
 CUresult cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config);
 CUresult cuCtxGetCacheConfig(CUfunc_cache *pconfig);
