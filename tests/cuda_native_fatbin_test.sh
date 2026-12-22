@@ -17,6 +17,9 @@
 #   happens with its own message, from a crafted file;
 # - a round trip through nvfatbin and cuda-objdump keeps the kinds, the
 #   arches, the sizes and the hashes, and --extract gives the bytes back;
+# - clang 21's --image=profile= form and clang 23's --image3= form make the
+#   same container, and every malformed specification of either is refused
+#   with its own message and no output;
 # - the JSON and the JSON lines validate against the schema, and a closed
 #   pipe is a clean end;
 # - the JSON is valid UTF-8 whatever the metadata holds, and the text output
@@ -230,6 +233,60 @@ rc=$?
     grep -q 'ptx arch=sm_121a' "$W/container.txt" &&
     grep -q 'cubin arch=sm_120' "$W/container.txt"
 expect_rc "the text form lists every member" $rc 0
+
+# ---- the two image forms ---------------------------------------------------
+# clang 21 names an image --image=profile=sm_NNN|compute_NNN,file=INPUT and
+# clang 23 names it --image3=kind=elf|ptx,sm=NNN,file=INPUT.  The same images
+# given either way, or both ways at once, make the same container.
+PROFILE_CONTAINER=$W/container-profile.bin
+"$SDK/bin/nvfatbin" -64 --create "$PROFILE_CONTAINER" \
+    --image=profile=compute_120,file="$PTX1" \
+    --image=profile=compute_121a,file="$PTX2" \
+    --image=profile=sm_120,file="$CUBIN" >"$W/profile.out" 2>&1
+rc=$?
+[ $rc -eq 0 ] && cmp -s "$CONTAINER" "$PROFILE_CONTAINER"
+expect_rc "--image=profile= makes the container --image3= makes" $? 0
+MIXED_CONTAINER=$W/container-mixed.bin
+"$SDK/bin/fatbinary" -64 --create "$MIXED_CONTAINER" \
+    --image=profile=compute_120,file="$PTX1" \
+    --image3=kind=ptx,sm=121a,file="$PTX2" \
+    --image=profile=sm_120,file="$CUBIN" >"$W/mixed.out" 2>&1
+rc=$?
+[ $rc -eq 0 ] && cmp -s "$CONTAINER" "$MIXED_CONTAINER"
+expect_rc "the two forms mix in one command line" $? 0
+
+# Each malformed specification is refused with exit status 2, its own
+# message and no output.  Fields: the argument, then the whole diagnostic.
+cat >"$W/image-refusals.txt" <<EOF
+--image=profile=sm_120|nvfatbin: malformed --image: profile=sm_120
+--image=file=$PTX1,profile=compute_120|nvfatbin: malformed --image: file=$PTX1,profile=compute_120
+--image=profile=sm_120,path=$CUBIN|nvfatbin: malformed --image: profile=sm_120,path=$CUBIN
+--image=profile=gfx_120,file=$CUBIN|nvfatbin: unsupported image profile: gfx_120
+--image=profile=elf,file=$CUBIN|nvfatbin: unsupported image profile: elf
+--image=profile=sm_,file=$CUBIN|nvfatbin: image sm must be a decimal number:
+--image=profile=compute_12x,file=$PTX1|nvfatbin: image sm must be a decimal number: 12x
+--image=profile=sm_121b,file=$CUBIN|nvfatbin: image sm must be a decimal number: 121b
+--image=profile=compute_121a,file=|nvfatbin: image file is empty
+--image3=kind=elf,sm=120|nvfatbin: malformed --image3: kind=elf,sm=120
+--image3=sm=120,kind=elf,file=$CUBIN|nvfatbin: malformed --image3: sm=120,kind=elf,file=$CUBIN
+--image3=profile=sm_120,file=$CUBIN|nvfatbin: malformed --image3: profile=sm_120,file=$CUBIN
+--image3=kind=cubin,sm=120,file=$CUBIN|nvfatbin: unsupported image kind: cubin
+--image3=kind=ptx,sm=12z,file=$PTX1|nvfatbin: image sm must be a decimal number: 12z
+--image3=kind=ptx,sm=120,file=|nvfatbin: image file is empty
+EOF
+n=0
+while IFS='|' read -r spec want; do
+	n=$((n + 1))
+	"$SDK/bin/nvfatbin" -64 --create "$W/refused-$n.bin" "$spec" \
+	    >"$W/refused-$n.out" 2>"$W/refused-$n.err"
+	rc=$?
+	if [ $rc -eq 2 ] && [ ! -e "$W/refused-$n.bin" ] &&
+	    [ "$(sed "s/ *\$//" "$W/refused-$n.err")" = "$want" ]; then
+		ok "a malformed image is refused: $spec"
+	else
+		bad "a malformed image is refused: $spec (rc=$rc: $(sed -n 1p "$W/refused-$n.err"))"
+	fi
+done <"$W/image-refusals.txt"
 
 # ---- JSON lines ----------------------------------------------------------
 "$SDK/bin/cuda-objdump" --jsonl "$CONTAINER" >"$W/container.jsonl" 2>&1

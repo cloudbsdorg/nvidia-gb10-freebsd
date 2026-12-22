@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 23, 2026
+.Dd December 22, 2026
 .Dt NVFATBIN 1
 .Os
 .Sh NAME
@@ -12,8 +12,8 @@
 .Op Fl 64
 .Fl -create
 .Ar file
-.Fl -image3 Ns = Ns Cm kind= Ns Ar kind Ns Cm ,sm= Ns Ar number Ns Cm ,file= Ns Ar input
-.Op Ar image ...
+.Brq Fl -image3 Ns = Ns Cm kind= Ns Ar kind Ns Cm ,sm= Ns Ar number Ns Cm ,file= Ns Ar input | Fl -image Ns = Ns Cm profile= Ns Ar profile Ns Cm ,file= Ns Ar input
+.Op Ar ...
 .Pp
 .Nm
 .Fl -version
@@ -32,11 +32,50 @@ says
 .Ql fatbinary .
 The JSON and the trace records keep the canonical name
 .Ql nvfatbin .
-It accepts the option subset that clang 23 emits when it collects CUDA device
-images.
-At least one
-.Fl -image3
-is required.
+It accepts the option subset that clang 21 and clang 23 emit when they
+collect CUDA device images.
+At least one image is required.
+.Pp
+An image is given in either of two forms, and the two may be mixed on one
+command line.
+Clang 23 writes
+.Bl -tag -width Ds
+.It Fl -image3 Ns = Ns Cm kind= Ns Ar kind Ns Cm ,sm= Ns Ar number Ns Cm ,file= Ns Ar input
+where
+.Ar kind
+is
+.Cm elf
+or
+.Cm ptx .
+.El
+.Pp
+Clang 21 writes
+.Bl -tag -width Ds
+.It Fl -image Ns = Ns Cm profile= Ns Ar profile Ns Cm ,file= Ns Ar input
+where
+.Ar profile
+is
+.Cm sm_ Ns Ar number ,
+a real architecture, which is an
+.Cm elf
+image, or
+.Cm compute_ Ns Ar number ,
+a virtual architecture, which is a
+.Cm ptx
+image.
+.El
+.Pp
+Both forms name the same image and go through the same checks:
+.Ql --image=profile=sm_121a,file=k.cubin
+and
+.Ql --image3=kind=elf,sm=121a,file=k.cubin
+make the same container.
+The fields come in the order shown, the file name is everything after the
+.Ql file=
+field, which must follow the other fields directly, and may hold commas, and an empty file name is refused.
+A specification that does not have this shape, an unknown kind or profile,
+or an SM value that is not a number with an optional suffix is refused with
+a message that names it, and no output is written.
 .Pp
 The program writes one container that holds every image in argument order.
 The container is LLVM's
@@ -95,6 +134,11 @@ in place, and the run ends with a diagnostic and exit status 1.
 and
 .Fl g
 are accepted for clang compatibility.
+.Pp
+.Fl -image3
+and
+.Fl -image
+each take one image, in the forms above.
 .Fl -create
 also accepts an equals sign before its value.
 .Fl h
@@ -170,6 +214,13 @@ Collect one cubin and its PTX source:
 fatbinary -64 --create kernel.fatbin \e
     --image3=kind=elf,sm=121,file=kernel.cubin \e
     --image3=kind=ptx,sm=121,file=kernel.ptx
+.Ed
+.Pp
+The same, in the form clang 21 writes:
+.Bd -literal -offset indent
+fatbinary -64 --create kernel.fatbin \e
+    --image=profile=sm_121,file=kernel.cubin \e
+    --image=profile=compute_121,file=kernel.ptx
 .Ed
 .Pp
 List what the container holds:

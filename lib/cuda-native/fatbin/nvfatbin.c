@@ -59,6 +59,8 @@ usage(void)
 	printf("usage: %s [-64] [-g] --create FILE\n", program_name);
 	printf("       %s --image3=kind=elf|ptx,sm=NNN,file=INPUT [...]\n",
 	    program_name);
+	printf("       %s --image=profile=sm_NNN|compute_NNN,file=INPUT [...]\n",
+	    program_name);
 	printf("       %s --version [--json]\n", program_name);
 	printf("       %s -h|--help\n", program_name);
 }
@@ -146,6 +148,40 @@ write_trace(const char *create, const struct image_spec *images, size_t count)
 		cntool_fail(program_name, 1, "cannot append trace: %s", path);
 }
 
+/* The parser of one form of image argument. */
+typedef void image_parser_fn(const char *spec, struct image_spec *image);
+
+/* The image options and their parsers, in the order they are tried. */
+static const struct image_option {
+	const char *name;
+	image_parser_fn *parse;
+} image_options[] = {
+	{ .name = IMAGE3_OPTION, .parse = parse_image3 },
+	{ .name = IMAGE_OPTION, .parse = parse_image },
+};
+
+/*
+ * The parser for an argument that is NAME=SPEC for one of the image
+ * options, with *spec set to SPEC, or NULL when it is not one of them.
+ */
+static image_parser_fn *
+image_parser(const char *arg, const char **spec)
+{
+	size_t i;
+
+	/* Time: O(image options).  Space: O(1). */
+	for (i = 0; i < sizeof(image_options) / sizeof(image_options[0]); i++) {
+		size_t length = strlen(image_options[i].name);
+
+		if (strncmp(arg, image_options[i].name, length) == 0 &&
+		    arg[length] == '=') {
+			*spec = arg + length + 1;
+			return image_options[i].parse;
+		}
+	}
+	return NULL;
+}
+
 /* What the command line asked for. */
 struct nvfatbin_options {
 	struct image_spec *images;
@@ -165,6 +201,8 @@ parse_arguments(int argc, char **argv, struct nvfatbin_options *options)
 	/* Time: O(arguments).  Space: O(arguments). */
 	for (argi = 1; argi < argc; argi++) {
 		const char *arg = argv[argi];
+		const char *spec;
+		image_parser_fn *parse;
 
 		if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
 			usage();
@@ -189,7 +227,8 @@ parse_arguments(int argc, char **argv, struct nvfatbin_options *options)
 				cntool_fail(program_name, 1, "host memory exhausted");
 			continue;
 		}
-		if (strncmp(arg, "--image3=", 9) == 0) {
+		parse = image_parser(arg, &spec);
+		if (parse != NULL) {
 			struct image_spec *grown;
 
 			validate_argument(arg, "image specifications");
@@ -200,13 +239,14 @@ parse_arguments(int argc, char **argv, struct nvfatbin_options *options)
 			options->images = grown;
 			memset(&options->images[options->count], 0,
 			    sizeof(options->images[options->count]));
-			parse_image(arg + 9, &options->images[options->count]);
+			parse(spec, &options->images[options->count]);
 			options->count++;
 			continue;
 		}
 		if (arg[0] == '-')
 			unsupported_option(arg);
-		unexpected_argument(arg, "images are given with --image3=");
+		unexpected_argument(arg, "images are given with " IMAGE3_OPTION
+		    "= or " IMAGE_OPTION "=");
 	}
 	return 0;
 }
@@ -411,7 +451,8 @@ main(int argc, char **argv)
 	if (options.create == NULL)
 		cntool_fail(program_name, 2, "--create is required");
 	if (options.count == 0)
-		cntool_fail(program_name, 2, "at least one --image3 is required");
+		cntool_fail(program_name, 2, "at least one " IMAGE3_OPTION " or "
+		    IMAGE_OPTION " is required");
 	validate_argument(options.create, "the output path");
 	check_output_path(options.create);
 	check_output_directory(options.create);

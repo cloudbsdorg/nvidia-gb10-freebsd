@@ -1116,11 +1116,12 @@ from pathlib import Path
 # its manual, its usage and every option it accepts.
 accepted = {
     "nvfatbin": ["-h", "--help", "-64", "-g", "--create", "--image3",
-                 "--version", "--json"],
+                 "--image", "--version", "--json"],
 }
 usage_forms = {
     "nvfatbin": ["[-64]", "[-g]", "--create FILE",
                  "--image3=kind=elf|ptx,sm=NNN,file=INPUT",
+                 "--image=profile=sm_NNN|compute_NNN,file=INPUT",
                  "--version [--json]", "-h|--help"],
 }
 for tool, options in accepted.items():
@@ -1152,6 +1153,7 @@ for tool, options in accepted.items():
         extra = {
             "--create": ["--create", str(output)],
             "--image3": ["--image3=kind=ptx,sm=120,file=" + str(ptx)],
+            "--image": ["--image=profile=compute_120,file=" + str(ptx)],
         }.get(option, [option])
         command = [str(Path(sys.argv[3]) / "bin" / tool)] + extra + [
             "--create", str(output), image]
@@ -1696,7 +1698,7 @@ expect_rc "ptxas reports a second input as an unexpected argument" $? 0
 "$SDK/bin/fatbinary" -64 --create "$W/stray.fatbin" stray.o \
     --image3=kind=elf,sm=120,file="$W/direct.elf" >"$W/stray.out" 2>"$W/stray.err"
 rc=$?
-[ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3=' \
+[ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3= or --image=' \
     "$W/stray.err" && [ ! -e "$W/stray.fatbin" ]
 expect_rc "fatbinary reports a stray operand as an unexpected argument" $? 0
 ! grep -Eqi 'real assembler is not provided|not an assembler|placeholder' "$CN/man/nvptxas.1"

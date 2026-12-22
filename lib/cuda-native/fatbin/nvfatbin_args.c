@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvfatbin_args.c - the argument checks of the nvfatbin tool: the UTF-8
- * validation of an argument and the parse of one --image3 specification.
+ * validation of an argument and the parse of one image specification, in
+ * either of its two forms (--image3 and --image).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -180,15 +181,23 @@ parse_image_sm(const char *start, const char *end, struct image_spec *image)
 		    (int)(end - start), start);
 }
 
-/* The input file of one image. */
+/* Refuse a specification that does not have the shape of its option. */
 static void
-parse_image_file(const char *spec, const char *rest, struct image_spec *image)
+malformed(const char *option, const char *spec)
+{
+	cntool_fail(program_name, 2, "malformed %s: %s", option, spec);
+}
+
+/* The input file of one image: the rest of the specification after file=. */
+static void
+parse_image_file(const char *option, const char *spec, const char *rest,
+    struct image_spec *image)
 {
 	const char *file;
 
-	if (strncmp(rest, "file=", 5) != 0)
-		cntool_fail(program_name, 2, "malformed --image3: %s", spec);
-	file = rest + 5;
+	if (strncmp(rest, IMAGE_FIELD_FILE, strlen(IMAGE_FIELD_FILE)) != 0)
+		malformed(option, spec);
+	file = rest + strlen(IMAGE_FIELD_FILE);
 	if (*file == '\0')
 		cntool_fail(program_name, 2, "image file is empty");
 	image->file = strdup(file);
@@ -199,7 +208,72 @@ parse_image_file(const char *spec, const char *rest, struct image_spec *image)
 /*
  * Parse one --image3 argument: kind=KIND,sm=SM,file=INPUT.  The file name
  * may hold commas; the three fields are the first three comma separated
- * parts, and the file name is everything after the first ",file=".
+ * parts, and the file name is everything after the "file=" field, which must
+ * follow the other fields directly.
+ */
+void
+parse_image3(const char *spec, struct image_spec *image)
+{
+	const char *rest = spec;
+	const char *comma;
+
+	if (strncmp(rest, "kind=", 5) != 0)
+		malformed(IMAGE3_OPTION, spec);
+	rest += 5;
+	comma = strchr(rest, ',');
+	if (comma == NULL)
+		malformed(IMAGE3_OPTION, spec);
+	parse_image_kind(rest, comma, image);
+	rest = comma + 1;
+	if (strncmp(rest, "sm=", 3) != 0)
+		malformed(IMAGE3_OPTION, spec);
+	rest += 3;
+	comma = strchr(rest, ',');
+	if (comma == NULL)
+		malformed(IMAGE3_OPTION, spec);
+	parse_image_sm(rest, comma, image);
+	parse_image_file(IMAGE3_OPTION, spec, comma + 1, image);
+}
+
+/*
+ * The profiles of the --image form and the kind each names: a real
+ * architecture (sm_) is a cubin and a virtual one (compute_) is PTX.
+ */
+static const struct image_profile {
+	const char *prefix;
+	int kind;
+} image_profiles[] = {
+	{ .prefix = "sm_", .kind = CNFATBIN_KIND_CUBIN },
+	{ .prefix = "compute_", .kind = CNFATBIN_KIND_PTX },
+};
+
+/* The profile of one --image argument: its kind, then its SM. */
+static void
+parse_image_profile(const char *start, const char *end,
+    struct image_spec *image)
+{
+	size_t length = (size_t)(end - start);
+	size_t i;
+
+	/* Time: O(profiles).  Space: O(1). */
+	for (i = 0; i < sizeof(image_profiles) / sizeof(image_profiles[0]); i++) {
+		size_t prefix = strlen(image_profiles[i].prefix);
+
+		if (length >= prefix &&
+		    memcmp(start, image_profiles[i].prefix, prefix) == 0) {
+			image->kind = image_profiles[i].kind;
+			parse_image_sm(start + prefix, end, image);
+			return;
+		}
+	}
+	cntool_fail(program_name, 2, "unsupported image profile: %.*s",
+	    (int)length, start);
+}
+
+/*
+ * Parse one --image argument: profile=sm_SM|compute_SM,file=INPUT.  As in
+ * --image3, the file name is everything after the "file=" field, which must
+ * follow the other fields directly, and may hold commas.
  */
 void
 parse_image(const char *spec, struct image_spec *image)
@@ -207,20 +281,12 @@ parse_image(const char *spec, struct image_spec *image)
 	const char *rest = spec;
 	const char *comma;
 
-	if (strncmp(rest, "kind=", 5) != 0)
-		cntool_fail(program_name, 2, "malformed --image3: %s", spec);
-	rest += 5;
+	if (strncmp(rest, "profile=", 8) != 0)
+		malformed(IMAGE_OPTION, spec);
+	rest += 8;
 	comma = strchr(rest, ',');
 	if (comma == NULL)
-		cntool_fail(program_name, 2, "malformed --image3: %s", spec);
-	parse_image_kind(rest, comma, image);
-	rest = comma + 1;
-	if (strncmp(rest, "sm=", 3) != 0)
-		cntool_fail(program_name, 2, "malformed --image3: %s", spec);
-	rest += 3;
-	comma = strchr(rest, ',');
-	if (comma == NULL)
-		cntool_fail(program_name, 2, "malformed --image3: %s", spec);
-	parse_image_sm(rest, comma, image);
-	parse_image_file(spec, comma + 1, image);
+		malformed(IMAGE_OPTION, spec);
+	parse_image_profile(rest, comma, image);
+	parse_image_file(IMAGE_OPTION, spec, comma + 1, image);
 }
