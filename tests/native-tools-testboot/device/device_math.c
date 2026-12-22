@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "device_math.h"
+
 /* Binary encodings of exact input and reference values. */
 #define ONE 0x3f800000u
 #define TWO 0x40000000u
@@ -15,13 +17,35 @@
 #define HALF_PAIR 0x3c003c00u
 #define HALF_TWOS 0x40004000u
 #define HALF_NEG 0xbc00bc00u
-#define CHECK(call) do { \
-	CUresult err = (call); \
-	const char *name = "unknown"; \
-	cuGetErrorName(err, &name); \
-	printf("%s: %s\n", #call, name); \
-	if (err != CUDA_SUCCESS) return (1); \
-} while (0)
+
+int
+device_load(const char *ptx, CUcontext *ctx, CUmodule *module, CUfunction *fn)
+{
+	CUdevice dev;
+
+	CHECK(cuInit(0));
+	CHECK(cuDeviceGet(&dev, 0));
+	CHECK(cuCtxCreate(ctx, 0, dev));
+	CHECK(cuModuleLoadData(module, ptx));
+	CHECK(cuModuleGetFunction(fn, *module, "probe"));
+	return (0);
+}
+
+int
+device_launch(CUfunction fn, unsigned threads, void **params)
+{
+	CHECK(cuLaunchKernel(fn, 1, 1, 1, threads, 1, 1, 0, NULL, params, NULL));
+	CHECK(cuCtxSynchronize());
+	return (0);
+}
+
+int
+device_unload(CUmodule module, CUcontext ctx)
+{
+	CHECK(cuModuleUnload(module));
+	CHECK(cuCtxDestroy(ctx));
+	return (0);
+}
 
 struct exercise {
 	const char *name, *code;
@@ -66,7 +90,6 @@ main(int argc, char **argv)
 	enum { WARP_THREADS = 32, BUFFER_BYTES = 128, PTX_BYTES = 2048 };
 	char text[PTX_BYTES];
 	const struct exercise *test = NULL;
-	CUdevice dev;
 	CUcontext ctx;
 	CUmodule module;
 	CUfunction fn;
@@ -79,8 +102,18 @@ main(int argc, char **argv)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
 		if (strcmp(argv[1], cases[i].name) == 0)
 			test = &cases[i];
-	if (!test)
-		return (1);
+	if (!test) {
+		int status = warp_exercise(argv[1]);
+
+		if (status < 0) {
+			fprintf(stderr, "device_math: unknown exercise %s; the names are:\n",
+			    argv[1]);
+			for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)
+				fprintf(stderr, "%s\n", cases[i].name);
+			warp_names(stderr);
+		}
+		return (status != 0);
+	}
 	data[0] = test->a;
 	data[1] = test->b;
 	int length = snprintf(text, sizeof(text), "%s%s%s",
@@ -95,19 +128,16 @@ main(int argc, char **argv)
 	    "st.global.b32 [%rd+8],%d;done: ret;}\n");
 	if (length < 0 || (size_t)length >= sizeof(text))
 		return (1);
-	CHECK(cuInit(0));
-	CHECK(cuDeviceGet(&dev, 0));
-	CHECK(cuCtxCreate(&ctx, 0, dev));
-	CHECK(cuModuleLoadData(&module, text));
-	CHECK(cuModuleGetFunction(&fn, module, "probe"));
+	if (device_load(text, &ctx, &module, &fn) != 0)
+		return (1);
 	CHECK(cuMemAlloc(&ptr, sizeof(data)));
 	CHECK(cuMemcpyHtoD(ptr, data, sizeof(data)));
-	CHECK(cuLaunchKernel(fn, 1, 1, 1, WARP_THREADS, 1, 1, 0, NULL, params, NULL));
-	CHECK(cuCtxSynchronize());
+	if (device_launch(fn, WARP_THREADS, params) != 0)
+		return (1);
 	CHECK(cuMemcpyDtoH(data, ptr, sizeof(data)));
 	CHECK(cuMemFree(ptr));
-	CHECK(cuModuleUnload(module));
-	CHECK(cuCtxDestroy(ctx));
+	if (device_unload(module, ctx) != 0)
+		return (1);
 	printf("%s expected %#x received %#x\n", test->name, test->expected, data[2]);
 	return (data[2] != test->expected);
 }

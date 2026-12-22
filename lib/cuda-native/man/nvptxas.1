@@ -89,6 +89,23 @@ matrices with optional transpose and a simple 32-bit shared address
 register.
 Each group of eight address lanes supplies the row bases for one matrix.
 All lanes must participate in both matrix operations.
+The mma.sync.aligned forms with binary32 accumulators and BF16
+(m16n8k16, m16n8k8), TF32 (m16n8k8, m16n8k4) or FP8 (m16n8k32, E4M3 and
+E5M2 in either order) operands, the kind::f8f6f4 m16n8k32 forms, and the
+block-scaled kind::mxf8f6f4, kind::mxf4 and kind::mxf4nvf4 forms with
+immediate selectors expand to indexed shuffles and fused binary32
+multiply-adds of exactly decoded elements.
+Each element is multiplied by its scale before its product, so a scale that
+carries an element beyond the binary32 range gives infinity.
+The scale byte selector must be a multiple of the scale vector size and
+below four, thread-id-a must be 0 or 1 and thread-id-b 0 to 3.
+Any block-scaled form that breaks these limits, uses a register selector
+or pairs a scale type with a vector size its kind does not allow passes
+through unchanged for the compiler to report.
+The summation order differs from a tensor core, which the PTX ISA leaves
+unspecified.
+Half precision accumulators and the FP8 m16n8k16 shape pass through
+unchanged for the compiler to report.
 Funnel shifts accept register operands in both wrap and clamp modes.
 Global vector loads and stores accept v2 and v4 with b32, b64 or f32
 elements and a simple address register.

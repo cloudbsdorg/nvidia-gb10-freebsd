@@ -2527,3 +2527,13 @@ before invoking the compiler. Stop the target token at the comment and
 keep the original PTX in the cubin. Six tests failed before the fix.
 On arm64 the scalar load, add and store code extracted from each cubin
 matches direct native helper output. Both CPU variants await device runs.
+
+### #2433 Warp mma forms for GB10 (gaps-gb10)
+
+BF16, TF32, FP8, kind::f8f6f4 and the block-scaled FP4 kinds had no native
+tensor operation. ptx_lower_mma.c expands them to shuffles and binary32
+fused multiply-adds, read from the PTX ISA fragment layouts. The warp test
+failed before the expansion and passes after; five mutations each fail it.
+Figure 46 is read as thread 2*thread-id-a+1 scaling rows 0 to 7: the
+device_math mma_mxf4 run on test boot 10 is meant to settle that; it is still pending. ldmatrix.b8 stays
+missing: the text gives no row addresses for 16-row shapes.

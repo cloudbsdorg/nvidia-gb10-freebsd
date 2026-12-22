@@ -27,6 +27,8 @@ void ptx_extreme(FILE *, bool, bool, bool, const char *, const char *,
     const char *);
 bool ptx_permute(FILE *, const char *, size_t, const char *, const char *,
     const char *, const char *);
+/* Expand one warp mma statement, or return NULL to leave it intact. */
+const char *ptx_mma(FILE *, const char *, const char *);
 
 /* Return owned compiler input, or NULL on allocation failure. */
 char *ptx_lower(const char *, size_t, size_t *);

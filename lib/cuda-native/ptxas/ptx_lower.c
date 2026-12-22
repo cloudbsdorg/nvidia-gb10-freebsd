@@ -455,6 +455,9 @@ ptx_expand(FILE *out, const char *p, const char *end)
 		return (matrix_store(out, p, end));
 	if (*p == 'l' || (*p == 's' && end - p > 1 && p[1] == 't'))
 		return (vector_memory(out, p, end));
+	if ((size_t)(end - p) > sizeof("mma.") - 1 &&
+	    !memcmp(p, "mma.", sizeof("mma.") - 1))
+		return (ptx_mma(out, p, end));
 	if ((size_t)(end - p) >= sizeof("shf.") - 1 &&
 	    (!memcmp(p, "shf.", sizeof("shf.") - 1) ||
 	    !memcmp(p, "prmt", sizeof("prmt") - 1) ||
