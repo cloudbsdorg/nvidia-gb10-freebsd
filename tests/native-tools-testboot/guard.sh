@@ -54,6 +54,38 @@ guard_kld_files()
 	awk '/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+0x/ { print $5 }' "$1" 2> /dev/null
 }
 
+# guard_drv_load_sites <rc script>: what is wrong with the places that call drv_load, or the one word clean (a caller takes
+# anything else, including no output at all, for a failure: a checker that did not run never passes).  The rows bt_row and wifi_row
+# are the only place drv_load may be called.  Each is found by its definition (the name and () alone on a line, then { alone,
+# and the first } alone on a line ends it); a call, or the word drv_load in code, anywhere else is reported whatever the
+# layout of its line, and a layout this cannot classify (a definition missing or twice, a body that never ends, a { that is
+# not alone on the line after the name) is reported as well, so an unreadable layout fails and is never passed.  Comment
+# lines are skipped; the definition of drv_load itself is the one other place its name may appear.
+guard_drv_load_sites()
+{
+	awk '
+	/^[[:space:]]*#/ { next }
+	expect_brace { expect_brace = 0; if ($0 != "{") bad = bad NR " (" fn " is not followed by a line holding only a brace) " }
+	$0 == "bt_row()" || $0 == "wifi_row()" {
+		if (inr) bad = bad NR " (" $0 " starts inside " fn ") "
+		fn = $0; inr = 1; seen[$0]++; expect_brace = 1; next
+	}
+	inr && /^[A-Za-z_][A-Za-z_0-9]*\(\)/ { bad = bad NR " (a definition starts before the closing brace of " fn "; cannot classify) " }
+	inr && /^[[:space:]]+}/ { bad = bad NR " (an indented closing brace inside " fn "; cannot classify) " }
+	!inr && /^[A-Za-z_][A-Za-z_0-9]*\(\)([[:space:]]|$)/ && !/}/ { other = 1 }
+	$0 == "drv_load()" { next }
+	!inr && /(^|[^A-Za-z_0-9])drv_load([^A-Za-z_0-9]|$)/ { bad = bad NR " (call outside bt_row and wifi_row) " }
+	!inr && !other && /^}/ { bad = bad NR " (stray closing brace outside any function; cannot classify) " }
+	other && $0 == "}" { other = 0 }
+	inr && $0 == "}" { inr = 0; fn = "" }
+	END {
+		if (inr) bad = bad "the body of " fn " has no closing brace alone on a line (cannot classify) "
+		if (seen["bt_row()"] != 1) bad = bad "bt_row() is defined " seen["bt_row()"] + 0 " times (cannot classify) "
+		if (seen["wifi_row()"] != 1) bad = bad "wifi_row() is defined " seen["wifi_row()"] + 0 " times (cannot classify) "
+		print (bad == "" ? "clean" : bad)
+	}' "$1"
+}
+
 # guard_layer_name <name>: succeeds when the name, or any /-separated part of a module record name, belongs to the
 # Linux layer (the Linuxulator, LinuxKPI and its filesystems, and the drm-kmod drivers that run on LinuxKPI)
 guard_layer_name()
@@ -1074,6 +1106,8 @@ guard_device_manifest()
 GUARD_BT_LIST=SHA256.txt
 GUARD_BT_FW_NAME=BT_RAM_CODE_MT7925_1_1_hdr.bin
 GUARD_BT_MODULE=ng_ubt.ko
+# how much of a usbconfig message the Bluetooth row quotes in its detail
+GUARD_USB_ERR_BYTES=160
 # TODO(MediaTek firmware loader, a future clean-room row): where that loader will read the firmware from.  bt-mt7925 does
 # not install the image (#2515 puts the card on ng_ubt's ignore list until the loader exists); confirm this one line then
 GUARD_BT_FW_DIR=/boot/firmware/mediatek/mt7925

@@ -1185,24 +1185,45 @@ bt_row()
 
 # bt_ugen <file>: the ugen name of the MT7925 Bluetooth half (GUARD_BT_USB_VENDOR:GUARD_BT_USB_PRODUCT) that usbconfig
 # lists, or nothing; what usbconfig said goes to <file> in the run directory.  A usbconfig that is stopped at the
-# deadline leaves <file>.hung with what was stopped (bt_hung reads it): a hung usbconfig is not a missing card
+# deadline, or that fails, leaves <file>.hung with what happened (bt_hung reads it): a usbconfig that hung or failed is
+# not a missing card
 bt_ugen()
 {
 	: > "$OUT/$1"; rm -f "$OUT/$1.hung"
-	timeout -k 5 "$PT" usbconfig list > "$OUT/$1.list" 2>> "$OUT/$1"; _ur=$?
-	cat "$OUT/$1.list" >> "$OUT/$1"
-	case $_ur in 124 | 137) printf 'usbconfig list was stopped after %s s (exit %s): timed out' "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;; esac
+	timeout -k 5 "$PT" usbconfig list > "$OUT/$1.list" 2> "$OUT/$1.err"; _ur=$?
+	cat "$OUT/$1.list" "$OUT/$1.err" >> "$OUT/$1"
+	case $_ur in
+	0) ;;
+	124 | 137) printf 'usbconfig list was stopped after %s s (exit %s): timed out' "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;;
+	*) bt_usb_failed "$_ur" "$OUT/$1.err" > "$OUT/$1.hung"; return 0 ;;
+	esac
+	_ufail=
 	for _u in $(sed -n 's/^\(ugen[0-9]*\.[0-9]*\):.*/\1/p' "$OUT/$1.list"); do
-		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2>> "$OUT/$1"); _ur=$?
-		case $_ur in 124 | 137) printf 'usbconfig -d %s dump_device_desc was stopped after %s s (exit %s): timed out' "$_u" "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;; esac
+		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2> "$OUT/$1.err"); _ur=$?
+		cat "$OUT/$1.err" >> "$OUT/$1"
+		case $_ur in
+		0) ;;
+		124 | 137) printf 'usbconfig -d %s dump_device_desc was stopped after %s s (exit %s): timed out' "$_u" "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;;
+		*) [ -n "$_ufail" ] || _ufail="$(bt_usb_failed "$_ur" "$OUT/$1.err") (usbconfig -d $_u dump_device_desc)" ;;
+		esac
 		printf '%s\n' "$_dd" >> "$OUT/$1"
 		if printf '%s\n' "$_dd" | grep -Eq "idVendor = $GUARD_BT_USB_VENDOR( |\$)" && printf '%s\n' "$_dd" | grep -Eq "idProduct = $GUARD_BT_USB_PRODUCT( |\$)"; then
 			echo "$_u"; return 0
 		fi
 	done
+	# the card was not found: when a dump failed, that failure is the reason, not a missing card
+	[ -z "$_ufail" ] || printf '%s' "$_ufail" > "$OUT/$1.hung"
+	return 0
 }
 
-# bt_hung <file>: why the last bt_ugen of that file was stopped, or nothing
+# bt_usb_failed <exit status> <stderr file>: "usbconfig failed: <status> <message>", the message cut to GUARD_USB_ERR_BYTES
+bt_usb_failed()
+{
+	_um=$(head -c "$GUARD_USB_ERR_BYTES" "$2" 2> /dev/null | tr '\n' ' ' | sed 's/ *$//')
+	printf 'usbconfig failed: %s %s' "$1" "${_um:-(no message)}"
+}
+
+# bt_hung <file>: why the last bt_ugen of that file was stopped at the deadline or failed, or nothing
 bt_hung()
 {
 	cat "$OUT/$1.hung" 2> /dev/null

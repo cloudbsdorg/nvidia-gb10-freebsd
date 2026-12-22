@@ -2154,6 +2154,10 @@ EOF
 	printf '/x/dep.ko\n  depends on linuxkpi_wlan.1 (2..2)\n  depends on mt76_core.1 (1,3)\n  depends on kernel.1600033 (1600033..1699999)\n' > "$T/needs.in"
 	_gn=$(guard_kld_needs "$T/needs.in" | tr '\n' ';')
 	[ "$_gn" = "dep.ko kernel 1600033 1699999;dep.ko linuxkpi_wlan 2 2;dep.ko mt76_core 1 3;" ] && ok "guard_kld_needs: a range written (2..2) and one written (1,3) give minimum and maximum" || no "guard_kld_needs: the ranges read as: $_gn"
+	# guard_drv_load_sites says clean for the real rc script and for nothing else that does not define both rows
+	[ "$(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")" = clean ] && ok "guard_drv_load_sites: the real rc script is clean" || no "guard_drv_load_sites: the real rc script gives: $(guard_drv_load_sites "$KIT/nvidia_native_tools_testboot")"
+	printf 'foo()\n{\n\t:\n}\n' > "$T/sites.rc"
+	[ "$(guard_drv_load_sites "$T/sites.rc")" != clean ] && ok "guard_drv_load_sites: a script without the two rows is not clean" || no "guard_drv_load_sites: a script without the two rows is called clean"
 	MT76=${NVNT_MT76:-$HOME/gb10-work/mediatek/mt76-ko}
 	KSRC=${NVNT_KERNEL_TEST:-$HOME/gb10-handoff/GB10TEST/kernel}
 	_bt=$T/btdir; rm -rf "$_bt"; mkdir -p "$_bt"
@@ -2305,14 +2309,30 @@ PY
 late() { drv_load x linuxkpi_wlan; }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
 		grep -q '^late() { drv_load x linuxkpi_wlan; }$' "$_orc" || no "control: the mutant rc script has no planted one-line function"
 		CBD "$T/clone-wl/root" -H "$T/wkernel.sha" > "$T/cb-wl.out" 2>&1
-		grep -q '^FAIL .*drv_load.*late()' "$T/cb-wl.out" && ok "check-be.sh: a drv_load in a one-line function after wifi_row fails the clone" || no "check-be.sh: a drv_load in a one-line function passes: $(grep -E 'drv_load' "$T/cb-wl.out" | head -2 | tr '\n' ';')"
+		grep -q '^FAIL .*drv_load.*call outside bt_row and wifi_row' "$T/cb-wl.out" && ok "check-be.sh: a drv_load in a one-line function after wifi_row fails the clone" || no "check-be.sh: a drv_load in a one-line function passes: $(grep -E 'drv_load' "$T/cb-wl.out" | head -2 | tr '\n' ';')"
 		# and so are a bare call after wifi_row's closing brace, and a call after a one-line function of an allowed name
 		for _m in 'drv_load x linuxkpi_wlan' 'bt_row() { :; }; drv_load x linuxkpi_wlan'; do
 			rm -rf "$T/clone-wm"; mkdir -p "$T/clone-wm"; cp -R "$T/clone-w/root" "$T/clone-wm/root"
 			_orc=$T/clone-wm/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
 			awk -v m="$_m" '/^# --- end of the MT7925 rows/ { print m } { print }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
 			CBD "$T/clone-wm/root" -H "$T/wkernel.sha" > "$T/cb-wm.out" 2>&1
-			grep -q '^FAIL .*drv_load' "$T/cb-wm.out" && ok "check-be.sh: a drv_load at top level after wifi_row fails the clone ($_m)" || no "check-be.sh: a planted top-level drv_load passes ($_m): $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
+			grep -q '^FAIL .*drv_load.*call outside bt_row and wifi_row' "$T/cb-wm.out" && ok "check-be.sh: a drv_load at top level after wifi_row fails the clone ($_m)" || no "check-be.sh: a planted top-level drv_load passes ($_m): $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
+		done
+		# the check does not depend on the layout: a call after the closing brace of wifi_row on its line, a closing brace that is
+		# indented and a definition that is indented are each refused (a layout the check cannot classify fails, it is never passed)
+		for _t in 'brace-call' 'indent-brace' 'indent-brace-stray' 'indent-def' 'brace-comment'; do
+			rm -rf "$T/clone-wm"; mkdir -p "$T/clone-wm"; cp -R "$T/clone-w/root" "$T/clone-wm/root"
+			_orc=$T/clone-wm/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+			case $_t in
+			brace-call) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "}; drv_load x linuxkpi_wlan"; w = 0; next } { print }' ;;
+			indent-brace) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "\t}"; print "drv_load x linuxkpi_wlan"; w = 0; next } { print }' ;;
+			indent-brace-stray) _want='an indented closing brace inside wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "\t}"; print "drv_load x linuxkpi_wlan"; print "}"; w = 0; next } { print }' ;;
+			indent-def) _want='wifi_row() is defined 0 times' _aw='/^wifi_row\(\)$/ { print "  wifi_row()"; next } { print }' ;;
+			brace-comment) _want='definition starts before the closing brace of wifi_row()' _aw='/^wifi_row\(\)$/ { w = 1 } w && /^}$/ { print "} # drv_load x linuxkpi_wlan"; print "drv_load y linuxkpi_wlan"; w = 0; next } { print }' ;;
+			esac
+			awk "$_aw" "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+			CBD "$T/clone-wm/root" -H "$T/wkernel.sha" > "$T/cb-wm.out" 2>&1
+			grep -q "^FAIL drv_load layout or call outside bt_row and wifi_row (line, what): .*$_want" "$T/cb-wm.out" && ok "check-be.sh: a drv_load layout of kind $_t fails the clone" || no "check-be.sh: a drv_load layout of kind $_t passes: $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
 		done
 		grep -q '^ok   .*drv_load' "$T/cb-w.out" && ok "check-be.sh: the real rc script calls drv_load only in bt_row and wifi_row" || no "check-be.sh: no drv_load ok line for the real rc script: $(grep drv_load "$T/cb-w.out" | head -2)"
 		_kwl=$T/clone-w/root/boot/kernel.test/linuxkpi_wlan.ko; cp "$_kwl" "$T/lkpi-wlan.keep"; chmod u+w "$T/clone-w/root/boot/kernel.test"; rm -f "$_kwl"
@@ -2542,12 +2562,13 @@ EOF
 #!/bin/sh
 _gone=0; [ "\${DRV_BT:-}" = gone ] && grep -qx ng_ubt "$T/loaded" && _gone=1
 case "\$*" in
-list) case "\${DRV_HANG:-}" in usbpre) exec sleep 60 ;; usbpost) grep -qx ng_ubt "$T/loaded" && exec sleep 60 ;; esac
+list) case "\${DRV_HANG:-}" in usbfailpre) echo "usbconfig: cannot open /dev/usb" >&2; exit 1 ;; usbfailpost) if grep -qx ng_ubt "$T/loaded"; then echo "usbconfig: cannot open /dev/usb" >&2; exit 1; fi ;; esac
+	case "\${DRV_HANG:-}" in usbpre) exec sleep 60 ;; usbpost) grep -qx ng_ubt "$T/loaded" && exec sleep 60 ;; esac
 	[ "\${DRV_BT:-}" = late ] && grep -qx ng_ubt "$T/loaded" && : > "$T/late-attach"
 	echo "ugen0.1: <Generic XHCI root HUB> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)"
 	[ "\$_gone" = 1 ] || echo "ugen5.2: <MediaTek Inc. Wireless_Device> at usbus5, cfg=0 md=HOST spd=HIGH (480Mbps) pwr=ON (100mA)" ;;
 "-d ugen0.1 dump_device_desc") printf '  idVendor = 0x0000 \n  idProduct = 0x0000 \n' ;;
-"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; [ "\${DRV_HANG:-}" = usbdesc ] && exec sleep 60; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
+"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; [ "\${DRV_HANG:-}" = usbdesc ] && exec sleep 60; if [ "\${DRV_HANG:-}" = usbfaildesc ]; then echo "usbconfig: cannot read the device" >&2; exit 1; fi; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
 *) exit 1 ;;
 esac
 EOF
@@ -2632,6 +2653,15 @@ EOF
 		DU1=$(DRV_HANG=usbpost; export DRV_HANG; drvrun usbpost); reap_stub_children
 		_u1=$(rowf "$DU1/summary.json" bt-mt7925 detail 2> /dev/null)
 		[ "$(st bt-mt7925 "$DU1")" = fail ] && printf '%s' "$_u1" | grep -q 'usbconfig list was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u1" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig that hangs after the load fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig after the load gave bt-mt7925 '$(st bt-mt7925 "$DU1")': $_u1"
+		# a usbconfig that fails (exit 1, not a timeout) is reported as failed with its exit status and its message, never as hardware that is missing
+		for _uf in usbfailpre usbfailpost; do
+			DUF=$(DRV_HANG=$_uf; export DRV_HANG; drvrun "$_uf"); reap_stub_children
+			_uft=$(rowf "$DUF/summary.json" bt-mt7925 detail 2> /dev/null)
+			[ "$(st bt-mt7925 "$DUF")" = fail ] && printf '%s' "$_uft" | grep -q 'usbconfig failed: 1 usbconfig: cannot open /dev/usb' && ! printf '%s' "$_uft" | grep -q 'no longer listed\|no ugen device' && ok "rc one-shot: a usbconfig list that exits 1 ($_uf) fails bt-mt7925 as usbconfig failed with its status and message" || no "rc one-shot: a failing usbconfig ($_uf) gave bt-mt7925 '$(st bt-mt7925 "$DUF")': $_uft"
+		done
+		DUD=$(DRV_HANG=usbfaildesc; export DRV_HANG; drvrun usbfaildesc); reap_stub_children
+		_ud2=$(rowf "$DUD/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DUD")" = fail ] && printf '%s' "$_ud2" | grep -q 'usbconfig failed: 1 usbconfig: cannot read the device (usbconfig -d ugen5.2 dump_device_desc)' && ! printf '%s' "$_ud2" | grep -q 'no longer listed\|no ugen device' && ok "rc one-shot: a usbconfig dump that exits 1 (list answered) fails bt-mt7925 as usbconfig failed, not as a missing device" || no "rc one-shot: a failing usbconfig dump gave bt-mt7925 '$(st bt-mt7925 "$DUD")': $_ud2"
 		DU3=$(DRV_HANG=usbdesc; export DRV_HANG; drvrun usbdesc); reap_stub_children
 		_u3=$(rowf "$DU3/summary.json" bt-mt7925 detail 2> /dev/null)
 		[ "$(st bt-mt7925 "$DU3")" = fail ] && printf '%s' "$_u3" | grep -q 'usbconfig -d ugen5.2 dump_device_desc was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u3" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig dump that hangs (list answered) fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig dump gave bt-mt7925 '$(st bt-mt7925 "$DU3")': $_u3"
