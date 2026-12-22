@@ -125,6 +125,9 @@ PT=; PT_OK=; PT_WHY=
 : "${nvidia_native_tools_testboot_bt:=NO}"
 : "${nvidia_native_tools_testboot_wifi:=NO}"
 : "${nvidia_native_tools_testboot_settle=5}"
+# wifi-mt7925 fails a scan that heard no network (nothing then shows the card receives); YES accepts it, for a site where no
+# network is in range
+: "${nvidia_native_tools_testboot_wifi_empty_ok:=NO}"
 : "${nvidia_native_tools_testboot_fw_root:=}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
 nvidia_native_tools_testboot_real_shutdown=/sbin/shutdown
@@ -1144,6 +1147,8 @@ bt_row()
 	_bid=${GUARD_BT_USB_VENDOR#0x}:${GUARD_BT_USB_PRODUCT#0x}
 	# the positive control: the card is there before the load, or nothing would be proven
 	_ugb=$(bt_ugen bt-mt7925.usb-before.txt)
+	_hw=$(bt_hung bt-mt7925.usb-before.txt)
+	[ -z "$_hw" ] || { row bt-mt7925 fail "$_hw (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
 	[ -n "$_ugb" ] || { row bt-mt7925 fail "no ugen device of $_bid before the load (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
 	dmesg > "$OUT/bt-mt7925.dmesg-before.txt" 2>&1
 	DRV_WHY=; drv_snapshot bt-mt7925 "$OUT/bt-mt7925.kldstat-before" || { row bt-mt7925 fail "$DRV_WHY"; return 1; }
@@ -1162,7 +1167,9 @@ bt_row()
 		_rst=$(grep -E "$GUARD_BT_RESET_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
 		[ -z "$_att" ] || DRV_WHY="$DRV_WHY a ubt attach appeared while ng_ubt was loaded (the card $_bid should be ignored; check the line names the card or another adapter):${_att%;};"
 		[ -z "$_rst" ] || DRV_WHY="$DRV_WHY an HCI_Reset status 0x0c (Command Disallowed) line appeared: ${_rst%;};"
-		[ -n "$_uga" ] || DRV_WHY="$DRV_WHY the ugen device of $_bid is no longer listed by usbconfig (it was $_ugb);"
+		_hw=$(bt_hung bt-mt7925.usb-after.txt)
+		if [ -n "$_hw" ]; then DRV_WHY="$DRV_WHY $_hw (bt-mt7925.usb-after.txt);"
+		elif [ -z "$_uga" ]; then DRV_WHY="$DRV_WHY the ugen device of $_bid is no longer listed by usbconfig (it was $_ugb);"; fi
 	fi
 	drv_unload_new bt-mt7925 "$OUT/bt-mt7925.kldstat-before"
 	_back=$(drv_listing_back bt-mt7925 "$OUT/bt-mt7925.kldstat-before")
@@ -1177,17 +1184,28 @@ bt_row()
 }
 
 # bt_ugen <file>: the ugen name of the MT7925 Bluetooth half (GUARD_BT_USB_VENDOR:GUARD_BT_USB_PRODUCT) that usbconfig
-# lists, or nothing; what usbconfig said goes to <file> in the run directory
+# lists, or nothing; what usbconfig said goes to <file> in the run directory.  A usbconfig that is stopped at the
+# deadline leaves <file>.hung with what was stopped (bt_hung reads it): a hung usbconfig is not a missing card
 bt_ugen()
 {
-	: > "$OUT/$1"
-	for _u in $(timeout -k 5 "$PT" usbconfig list 2>> "$OUT/$1" | tee -a "$OUT/$1" | sed -n 's/^\(ugen[0-9]*\.[0-9]*\):.*/\1/p'); do
-		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2>> "$OUT/$1")
+	: > "$OUT/$1"; rm -f "$OUT/$1.hung"
+	timeout -k 5 "$PT" usbconfig list > "$OUT/$1.list" 2>> "$OUT/$1"; _ur=$?
+	cat "$OUT/$1.list" >> "$OUT/$1"
+	case $_ur in 124 | 137) printf 'usbconfig list was stopped after %s s (exit %s): timed out' "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;; esac
+	for _u in $(sed -n 's/^\(ugen[0-9]*\.[0-9]*\):.*/\1/p' "$OUT/$1.list"); do
+		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2>> "$OUT/$1"); _ur=$?
+		case $_ur in 124 | 137) printf 'usbconfig -d %s dump_device_desc was stopped after %s s (exit %s): timed out' "$_u" "$PT" "$_ur" > "$OUT/$1.hung"; return 0 ;; esac
 		printf '%s\n' "$_dd" >> "$OUT/$1"
 		if printf '%s\n' "$_dd" | grep -Eq "idVendor = $GUARD_BT_USB_VENDOR( |\$)" && printf '%s\n' "$_dd" | grep -Eq "idProduct = $GUARD_BT_USB_PRODUCT( |\$)"; then
 			echo "$_u"; return 0
 		fi
 	done
+}
+
+# bt_hung <file>: why the last bt_ugen of that file was stopped, or nothing
+bt_hung()
+{
+	cat "$OUT/$1.hung" 2> /dev/null
 }
 
 # wifi_row: wifi-mt7925, the last row of the run.  mt76 is a LinuxKPI driver, which this kit keeps away from the native
@@ -1240,6 +1258,9 @@ wifi_row()
 			if drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF up scan" wifi-mt7925.scan.txt ifconfig "$GUARD_WIFI_IF" up scan; then
 				# the networks are the lines under the column header (SSID/MESH ID ...); an empty scan is no network
 				_scan=$(awk '/SSID\/MESH ID/ { h = 1; next } h && NF { n++ } END { print n + 0 }' "$OUT/wifi-mt7925.scan.txt")
+				if [ "$_scan" = 0 ] && [ "$nvidia_native_tools_testboot_wifi_empty_ok" != YES ]; then
+					DRV_WHY="$GUARD_WIFI_IF scan heard no network, so nothing shows the card receives (nvidia_native_tools_testboot_wifi_empty_ok=YES accepts a scan of no network where none is in range)"
+				fi
 			fi
 		elif ifconfig "$GUARD_WIFI_IF" > /dev/null 2>&1; then
 			_made=1		# the create failed or was stopped at the deadline after it made the interface: it is destroyed below

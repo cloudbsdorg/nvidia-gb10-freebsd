@@ -2298,6 +2298,22 @@ PY
 		grep -q '^	drv_load x linuxkpi_wlan$' "$_orc" || no "control: the mutant rc script has no planted drv_load"
 		CBD "$T/clone-wd/root" -H "$T/wkernel.sha" > "$T/cb-wd.out" 2>&1
 		grep -q '^FAIL .*drv_load' "$T/cb-wd.out" && ok "check-be.sh: a drv_load outside bt_row and wifi_row fails the clone" || no "check-be.sh: a planted drv_load before env-after passes: $(grep -c '^ok' "$T/cb-wd.out") ok lines, FAIL lines: $(grep '^FAIL' "$T/cb-wd.out" | head -2 | tr '\n' ';')"
+		# the same call inside a function written on one line, right after wifi_row, is not taken for wifi_row's
+		rm -rf "$T/clone-wl"; mkdir -p "$T/clone-wl"; cp -R "$T/clone-w/root" "$T/clone-wl/root"
+		_orc=$T/clone-wl/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e '/^# --- end of the MT7925 rows/i\
+late() { drv_load x linuxkpi_wlan; }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -q '^late() { drv_load x linuxkpi_wlan; }$' "$_orc" || no "control: the mutant rc script has no planted one-line function"
+		CBD "$T/clone-wl/root" -H "$T/wkernel.sha" > "$T/cb-wl.out" 2>&1
+		grep -q '^FAIL .*drv_load.*late()' "$T/cb-wl.out" && ok "check-be.sh: a drv_load in a one-line function after wifi_row fails the clone" || no "check-be.sh: a drv_load in a one-line function passes: $(grep -E 'drv_load' "$T/cb-wl.out" | head -2 | tr '\n' ';')"
+		# and so are a bare call after wifi_row's closing brace, and a call after a one-line function of an allowed name
+		for _m in 'drv_load x linuxkpi_wlan' 'bt_row() { :; }; drv_load x linuxkpi_wlan'; do
+			rm -rf "$T/clone-wm"; mkdir -p "$T/clone-wm"; cp -R "$T/clone-w/root" "$T/clone-wm/root"
+			_orc=$T/clone-wm/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+			awk -v m="$_m" '/^# --- end of the MT7925 rows/ { print m } { print }' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+			CBD "$T/clone-wm/root" -H "$T/wkernel.sha" > "$T/cb-wm.out" 2>&1
+			grep -q '^FAIL .*drv_load' "$T/cb-wm.out" && ok "check-be.sh: a drv_load at top level after wifi_row fails the clone ($_m)" || no "check-be.sh: a planted top-level drv_load passes ($_m): $(grep -E 'drv_load' "$T/cb-wm.out" | head -2 | tr '\n' ';')"
+		done
 		grep -q '^ok   .*drv_load' "$T/cb-w.out" && ok "check-be.sh: the real rc script calls drv_load only in bt_row and wifi_row" || no "check-be.sh: no drv_load ok line for the real rc script: $(grep drv_load "$T/cb-w.out" | head -2)"
 		_kwl=$T/clone-w/root/boot/kernel.test/linuxkpi_wlan.ko; cp "$_kwl" "$T/lkpi-wlan.keep"; chmod u+w "$T/clone-w/root/boot/kernel.test"; rm -f "$_kwl"
 		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w2.out" 2>&1
@@ -2526,11 +2542,12 @@ EOF
 #!/bin/sh
 _gone=0; [ "\${DRV_BT:-}" = gone ] && grep -qx ng_ubt "$T/loaded" && _gone=1
 case "\$*" in
-list) [ "\${DRV_BT:-}" = late ] && grep -qx ng_ubt "$T/loaded" && : > "$T/late-attach"
+list) case "\${DRV_HANG:-}" in usbpre) exec sleep 60 ;; usbpost) grep -qx ng_ubt "$T/loaded" && exec sleep 60 ;; esac
+	[ "\${DRV_BT:-}" = late ] && grep -qx ng_ubt "$T/loaded" && : > "$T/late-attach"
 	echo "ugen0.1: <Generic XHCI root HUB> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)"
 	[ "\$_gone" = 1 ] || echo "ugen5.2: <MediaTek Inc. Wireless_Device> at usbus5, cfg=0 md=HOST spd=HIGH (480Mbps) pwr=ON (100mA)" ;;
 "-d ugen0.1 dump_device_desc") printf '  idVendor = 0x0000 \n  idProduct = 0x0000 \n' ;;
-"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
+"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; [ "\${DRV_HANG:-}" = usbdesc ] && exec sleep 60; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
 *) exit 1 ;;
 esac
 EOF
@@ -2552,7 +2569,7 @@ EOF
 		drvrun() {	# drvrun <name>: the one-shot with both driver stages and both switches, the stubs above first in PATH
 			echo > "$T/loaded"; : > "$T/drv-calls"; rm -f "$T/wlan-created" "$T/fw-scan-error" "$T/late-attach"; DRV_WORK=$T/work-drv-$1; export DRV_WORK
 			[ -z "${DRV_PRELOAD:-}" ] || echo "$DRV_PRELOAD" >> "$T/loaded"	# modules that are loaded before the run
-			RC_EXTRA="nvidia_native_tools_testboot_mods=${DRV_MODS:-$_dm} nvidia_native_tools_testboot_fw_root=$T/fwroot nvidia_native_tools_testboot_probe_timeout=3 nvidia_native_tools_testboot_settle=1 nvidia_native_tools_testboot_bt=YES nvidia_native_tools_testboot_wifi=YES" \
+			RC_EXTRA="nvidia_native_tools_testboot_mods=${DRV_MODS:-$_dm} nvidia_native_tools_testboot_fw_root=$T/fwroot nvidia_native_tools_testboot_probe_timeout=3 nvidia_native_tools_testboot_settle=1 nvidia_native_tools_testboot_bt=YES nvidia_native_tools_testboot_wifi=YES ${DRV_EXTRA:-}" \
 			    rcrun "$T/work-drv-$1" "$T/copyout-drv-$1" "$T/return" "$_ds"
 		}
 		DR=$(drvrun ok); reap_stub_children
@@ -2611,8 +2628,22 @@ EOF
 		DL=$(DRV_BT=late; export DRV_BT; drvrun btlate); reap_stub_children
 		_ld=$(rowf "$DL/summary.json" bt-mt7925 detail 2> /dev/null)
 		[ "$(st bt-mt7925 "$DL")" = fail ] && printf '%s' "$_ld" | grep -q 'ubt attach' && ok "rc one-shot: a ubt attach that appears after usbconfig looked at the card fails bt-mt7925" || no "rc one-shot: a late ubt attach gave bt-mt7925 '$(st bt-mt7925 "$DL")': $_ld"
+		# a usbconfig that never returns is reported as hung, not as a card that is missing (after the load, and before it)
+		DU1=$(DRV_HANG=usbpost; export DRV_HANG; drvrun usbpost); reap_stub_children
+		_u1=$(rowf "$DU1/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU1")" = fail ] && printf '%s' "$_u1" | grep -q 'usbconfig list was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u1" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig that hangs after the load fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig after the load gave bt-mt7925 '$(st bt-mt7925 "$DU1")': $_u1"
+		DU3=$(DRV_HANG=usbdesc; export DRV_HANG; drvrun usbdesc); reap_stub_children
+		_u3=$(rowf "$DU3/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU3")" = fail ] && printf '%s' "$_u3" | grep -q 'usbconfig -d ugen5.2 dump_device_desc was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_u3" | grep -q 'no longer listed' && ok "rc one-shot: a usbconfig dump that hangs (list answered) fails bt-mt7925 as timed out, not as a missing device" || no "rc one-shot: a hung usbconfig dump gave bt-mt7925 '$(st bt-mt7925 "$DU3")': $_u3"
+		DU2=$(DRV_HANG=usbpre; export DRV_HANG; drvrun usbpre); reap_stub_children
+		_u2=$(rowf "$DU2/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU2")" = fail ] && printf '%s' "$_u2" | grep -q 'usbconfig list was stopped after 3 s (exit 124): timed out' && ! grep -Eq '^kldload .*ng_ubt' "$T/drv-calls" && ok "rc one-shot: a usbconfig that hangs before the load fails bt-mt7925 as timed out and nothing is loaded" || no "rc one-shot: a hung usbconfig before the load gave bt-mt7925 '$(st bt-mt7925 "$DU2")': $_u2"
 		# a scan that prints nothing is a scan of no network, never of -1
-		DE=$(DRV_WIFI=emptyscan; export DRV_WIFI; drvrun emptyscan); reap_stub_children
+		# and a scan that heard nothing proves nothing: it fails unless the row is told that no network is acceptable
+		DF0=$(DRV_WIFI=emptyscan; export DRV_WIFI; drvrun emptyfail); reap_stub_children
+		_e0=$(rowf "$DF0/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DF0")" = fail ] && printf '%s' "$_e0" | grep -q 'heard no network' && printf '%s' "$_e0" | grep -q 'wifi_empty_ok=YES' && ok "rc one-shot: an empty scan fails wifi-mt7925 and names the setting that accepts it" || no "rc one-shot: an empty scan by default gave wifi-mt7925 '$(st wifi-mt7925 "$DF0")': $_e0"
+		DE=$(DRV_WIFI=emptyscan DRV_EXTRA=nvidia_native_tools_testboot_wifi_empty_ok=YES; export DRV_WIFI DRV_EXTRA; drvrun emptyscan); reap_stub_children
 		_ed=$(rowf "$DE/summary.json" wifi-mt7925 detail 2> /dev/null)
 		[ "$(st wifi-mt7925 "$DE")" = pass ] && printf '%s' "$_ed" | grep -q 'scanned 0 network(s)' && ! printf '%s' "$_ed" | grep -q -- '-1' && ! printf '%s' "$_ed" | grep -q 'firmware loaded' && printf '%s' "$_ed" | grep -q 'no firmware error' && printf '%s' "$_ed" | grep -q 'scan, wlan0 scanned 0 network' && ok "rc one-shot: an empty scan (a scan: line and the column header only) is reported as 0 networks, and the firmware is claimed only as without error" || no "rc one-shot: an empty scan gave wifi-mt7925 '$(st wifi-mt7925 "$DE")': $_ed"
 		# the preflight of both rows checks every module before the first load: a later module of the stage that is already
