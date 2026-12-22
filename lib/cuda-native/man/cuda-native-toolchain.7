@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 13, 2026
+.Dd December 22, 2026
 .Dt CUDA-NATIVE-TOOLCHAIN 7
 .Os
 .Sh NAME
@@ -119,6 +119,25 @@ the JSON schemas for tool versions, optional tool traces and runtime events.
 the header of the device runtime archive,
 .Pa cuda_native_devrt.h
 .Pq see Xr libcudadevrt 3 .
+.It Pa libexec/cuda-native/offload/clang-linker-wrapper
+the tool clang runs for an offload link: a CUDA compile and link in one
+clang command, which clang 21 and later do with the new offload driver.
+clang-linker-wrapper comes with the LLVM of the clang, so this one runs the
+clang-linker-wrapper beside the clang that built the tree, else the one of
+the LLVM package of its major version
+.Pq Pa /usr/local/llvm21/bin/clang-linker-wrapper No for the base clang 21 ,
+.Pa /usr/local/llvm23/bin No for clang 23 .
+When neither is installed it fails with the package to install
+.Pq Ql pkg install llvm21 ,
+and
+.Pa mksdk.sh
+says so when it builds the tree.
+A clang finds it with
+.Fl B Ns Ar sdk Ns Pa /libexec/cuda-native/offload ;
+with CMake and
+.Dv CMAKE_CUDA_COMPILER
+set to clang++, pass that flag in
+.Dv CMAKE_CUDA_FLAGS .
 .It Pa nvvm/libdevice/libdevice.10.bc
 the device library that clang links into every device compile.
 It is compiled from

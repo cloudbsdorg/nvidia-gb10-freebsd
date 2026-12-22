@@ -53,6 +53,12 @@ NVPTX_TRIPLE=nvptx64-nvidia-cuda
 # The module flag libdevice must not carry: clang sets it in every device
 # module, and its Override behaviour makes two different values a link error.
 LIBDEVICE_DROPPED_FLAG=nvvm-reflect-ftz
+# Where the LLVM packages live: clang MAJOR's tools are in
+# $LLVM_PKG_ROOT/llvmMAJOR/bin (the llvm21 package for the base clang 21).
+LLVM_PKG_ROOT=/usr/local
+# The directory of the SDK that holds the offload link's tools; a clang finds
+# them with -B (cuda-native-toolchain(7)).
+OFFLOAD_DIR=libexec/cuda-native/offload
 # The two builds of libdevice's parts: as written, and flushing to zero.
 LIBDEVICE_MODES="ieee ftz"
 # clang's declarations of the __nv_ functions, in its resource include
@@ -95,6 +101,48 @@ drop_module_flag() {
 		return 1
 	}
 	mv -- "$1.new" "$1"
+}
+
+# offload_wrapper CLANG MAJOR ROOT DIR: write DIR/clang-linker-wrapper, the
+# tool clang runs for an offload link (the new offload driver, which clang 21
+# and later use for CUDA).  When it runs, it executes the clang-linker-wrapper
+# beside CLANG, else ROOT/llvmMAJOR/bin/clang-linker-wrapper, the one of the
+# LLVM package that pairs with a clang of that major, so installing the
+# package after the SDK was built is enough.  When neither is installed it
+# fails with the package to install, and a notice says so now.  CLANG must
+# name its directory, and the paths and MAJOR are written into a script, so
+# a character outside [A-Za-z0-9._/+-] (or a MAJOR that is not a number) is
+# refused.
+# Time: O(1).  Space: O(1).
+offload_wrapper() {
+	case $1 in
+	/*) ;;
+	*) echo "mksdk: offload_wrapper: the clang path must be absolute: $1" >&2; return 1 ;;
+	esac
+	case $2 in
+	'' | *[!0-9]*) echo "mksdk: offload_wrapper: the clang major is not a number: $2" >&2; return 1 ;;
+	esac
+	_ow_beside=$(dirname -- "$1")/clang-linker-wrapper
+	_ow_pkg=$3/llvm$2/bin/clang-linker-wrapper
+	case $_ow_beside$_ow_pkg in
+	*[!A-Za-z0-9._/+-]*) echo "mksdk: offload_wrapper: a path with a character outside [A-Za-z0-9._/+-] cannot go into the wrapper: $_ow_beside $_ow_pkg" >&2; return 1 ;;
+	esac
+	{
+		echo '#!/bin/sh'
+		echo '# Copyright (c) 2026 REVYTECH, Inc.'
+		echo '# SPDX-License-Identifier: BSD-2-Clause'
+		echo '#'
+		echo "# clang-linker-wrapper of the cuda-native SDK: the offload link of clang $2."
+		echo "for _t in $_ow_beside $_ow_pkg; do"
+		echo '	[ -x "$_t" ] && exec "$_t" "$@"'
+		echo 'done'
+		echo "echo 'clang-linker-wrapper: clang $2 runs the clang-linker-wrapper of its LLVM for an offload link, and $_ow_pkg is not installed: pkg install llvm$2' >&2"
+		echo 'exit 1'
+	} >"$4/clang-linker-wrapper" || return 1
+	chmod 755 "$4/clang-linker-wrapper" || return 1
+	[ -x "$_ow_beside" ] || [ -x "$_ow_pkg" ] ||
+	    echo "mksdk: notice: no clang-linker-wrapper for clang $2 (not beside it, not $3/llvm$2/bin): an offload link with this SDK fails until you pkg install llvm$2" >&2
+	return 0
 }
 
 # libdevice_dispatch DECLARES NAMES: the CUDA source of the dispatch module:
@@ -301,6 +349,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 mkdir "$NEW/bin" "$NEW/lib64" "$NEW/nvvm" "$NEW/nvvm/libdevice" || exit 1
+mkdir -p "$NEW/$OFFLOAD_DIR" || exit 1
+case $CLANG in
+/*) ow_clang=$CLANG ;;
+*/*) ow_clang=$PWD/$CLANG ;;
+*) ow_clang=$(command -v -- "$CLANG") || ow_clang=$CLANG ;;
+esac
+offload_wrapper "$ow_clang" "$cl_major" "$LLVM_PKG_ROOT" "$NEW/$OFFLOAD_DIR" || exit 1
 mkdir -p "$NEW/share/cuda-native/schema" || exit 1
 # The questions libcudadevrt.a answers: a header of the device runtime, not of
 # the SDK clang includes, so it sits beside the schemas.

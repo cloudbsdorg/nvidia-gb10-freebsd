@@ -799,6 +799,56 @@ expect_rc "mksdk.sh keeps a module that carries no nvvm-reflect-ftz as it is" $?
     grep -q 'cannot be dropped' "$W/dmf-two.err" && grep -q 'cannot be dropped' "$W/dmf-unlisted.err" &&
     [ ! -e "$W/dmf-two.ll.new" ] && [ ! -e "$W/dmf-unlisted.ll.new" ]
 expect_rc "mksdk.sh refuses two nvvm-reflect-ftz nodes and a node the list does not name" $? 0
+# The offload link: clang runs clang-linker-wrapper, which comes with the
+# LLVM of the clang (llvm21 for the base clang 21, llvm23 for clang 23).  The
+# SDK's libexec/cuda-native/offload/clang-linker-wrapper runs the one beside
+# the clang, else the one of the LLVM package of its major; when neither is
+# there it fails with the package to install.  mksdk.sh's offload_wrapper on
+# its own, against a fixture LLVM root.
+# Time: O(1) per case.  Space: O(1).
+sed -n '/^offload_wrapper() {$/,/^}$/p' "$CN/mksdk.sh" >"$W/ow.sh"
+mkdir -p "$W/ow-root/llvm21/bin" "$W/ow-clang/bin" "$W/ow-own/bin" "$W/ow-out21" "$W/ow-out22" "$W/ow-outown"
+printf '#!/bin/sh\necho "llvm21 wrapper $*"\n' >"$W/ow-root/llvm21/bin/clang-linker-wrapper"
+printf '#!/bin/sh\necho "own wrapper $*"\n' >"$W/ow-own/bin/clang-linker-wrapper"
+chmod 755 "$W/ow-root/llvm21/bin/clang-linker-wrapper" "$W/ow-own/bin/clang-linker-wrapper"
+# ow_run CLANG MAJOR OUT: offload_wrapper for that clang against the fixture root.
+ow_run() {
+	sh -c '. "$1"; offload_wrapper "$2" "$3" "$4" "$5"' sh "$W/ow.sh" "$1" "$2" "$W/ow-root" "$3" 2>"$3.err"
+}
+ow_run "$W/ow-clang/bin/clang++" 21 "$W/ow-out21"; ow21=$?
+ow_run "$W/ow-clang/bin/clang++" 22 "$W/ow-out22"; ow22=$?
+ow_run "$W/ow-own/bin/clang++" 21 "$W/ow-outown"; owown=$?
+[ -s "$W/ow.sh" ] && [ "$ow21" -eq 0 ] && [ ! -L "$W/ow-out21/clang-linker-wrapper" ] &&
+    [ "$("$W/ow-out21/clang-linker-wrapper" -x 2>&1)" = "llvm21 wrapper -x" ]
+expect_rc "the offload wrapper of a clang 21 without one beside it runs the llvm21 package's" $? 0
+[ "$owown" -eq 0 ] && [ "$("$W/ow-outown/clang-linker-wrapper" -x 2>&1)" = "own wrapper -x" ]
+expect_rc "the offload wrapper runs the one beside the clang first" $? 0
+"$W/ow-out22/clang-linker-wrapper" -x >"$W/ow22-run.out" 2>"$W/ow22-run.err"
+rc=$?
+[ "$ow22" -eq 0 ] && [ $rc -eq 1 ] && [ ! -s "$W/ow22-run.out" ] &&
+    grep -Fq "pkg install llvm22" "$W/ow22-run.err" && grep -Fq "$W/ow-root/llvm22/bin/clang-linker-wrapper" "$W/ow22-run.err" &&
+    grep -Fq "pkg install llvm22" "$W/ow-out22.err"
+expect_rc "with no wrapper for clang 22 the offload link fails naming llvm22, and mksdk.sh says so" $? 0
+# The wrapper looks for the tool when it runs: installing the package after the SDK was built makes the link work.
+mkdir -p "$W/ow-root/llvm22/bin"
+printf '#!/bin/sh\necho "llvm22 wrapper $*"\n' >"$W/ow-root/llvm22/bin/clang-linker-wrapper"
+chmod 755 "$W/ow-root/llvm22/bin/clang-linker-wrapper"
+[ "$("$W/ow-out22/clang-linker-wrapper" -x 2>&1)" = "llvm22 wrapper -x" ]
+expect_rc "the offload wrapper built before llvm22 was installed runs its wrapper once it is" $? 0
+# A path with a quote is refused, not written into the script; a clang named without a directory does not bake in the build directory's wrapper.
+mkdir -p "$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin" "$W/ow-out-evil" "$W/ow-decoy" "$W/ow-out-rel"
+printf '#!/bin/sh\nexit 0\n' >"$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin/clang-linker-wrapper"
+printf '#!/bin/sh\nexit 0\n' >"$W/ow-decoy/clang-linker-wrapper"
+chmod 755 "$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin/clang-linker-wrapper" "$W/ow-decoy/clang-linker-wrapper"
+sh -c '. "$1"; offload_wrapper "$2" 21 "$3" "$4"' sh "$W/ow.sh" "$W/ow-clang/bin/clang++" "$W/ow-evil'; touch $W/ow-pwned; '" "$W/ow-out-evil" 2>/dev/null; owevil=$?
+[ -x "$W/ow-out-evil/clang-linker-wrapper" ] && "$W/ow-out-evil/clang-linker-wrapper" >/dev/null 2>&1
+[ "$owevil" -ne 0 ] && [ ! -e "$W/ow-pwned" ]
+expect_rc "the offload wrapper refuses a root path with a quote and runs nothing from it" $? 0
+(cd "$W/ow-decoy" && sh -c '. "$1"; offload_wrapper clang++ 22 "$2" "$3"' sh "$W/ow.sh" "$W/ow-none" "$W/ow-out-rel" 2>"$W/ow-rel.err"); owrel=$?
+[ "$owrel" -ne 0 ] && [ ! -e "$W/ow-out-rel/clang-linker-wrapper" ] && grep -Fq "must be absolute" "$W/ow-rel.err"
+expect_rc "the offload wrapper refuses a clang given without a directory and writes nothing" $? 0
+[ -x "$SDK/libexec/cuda-native/offload/clang-linker-wrapper" ]
+expect_rc "the SDK installs libexec/cuda-native/offload/clang-linker-wrapper" $? 0
 # f32_ops PTX: the single-precision arithmetic opcodes of the PTX, one per
 # line, sorted: the multiply and the max (an operator and libdevice's
 # __nv_fmaxf, which the compiler lowers), the square root and the rounded add

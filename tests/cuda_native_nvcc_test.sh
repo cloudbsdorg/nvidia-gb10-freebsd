@@ -790,8 +790,12 @@ expect_rc "CMake with nvcc and the shared runtime: the program needs libcudart.s
 # from "nvcc -v __cmake_determine_cuda".  The identification of the compiler
 # itself then compiles for sm_75 and sm_52, which the PTX compiler does not
 # take for real; ptxas assembles the module with no kernel that CMake compiles
-# without the compiler, so the compiler is identified as Clang.
+# without the compiler, so the compiler is identified as Clang.  Its link is
+# an offload link: clang runs clang-linker-wrapper, which comes with the LLVM
+# of that clang (llvm21 for the base clang 21).  The SDK's offload directory
+# holds the one for the clang the SDK was built with, and -B names it.
 cmake -S "$PROJ" -B "$W/cmake-clang" -DCMAKE_CUDA_COMPILER="$RC_CLANG" \
+    -DCMAKE_CUDA_FLAGS="-B$SDK/libexec/cuda-native/offload" \
     -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-clang.log" 2>&1
 grep -q 'The CUDA compiler identification is Clang' "$W/cmake-clang.log" &&
     ! grep -q 'Failed to find nvcc\|Could not find nvcc\|Couldn.t find CUDA library root' "$W/cmake-clang.log" &&
