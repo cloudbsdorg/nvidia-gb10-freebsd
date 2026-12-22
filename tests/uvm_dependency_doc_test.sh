@@ -26,6 +26,8 @@
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 REPO=${UVM_DEP_DOC_REPO:-$(CDPATH= cd -- "$HERE/.." && pwd -P)}
 FAILED=0
+LC_ALL=C
+export LC_ALL
 ok() { printf 'ok   %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; FAILED=1; }
 
@@ -42,6 +44,8 @@ BRIDGE_MODULE='nvidia-uvm-linux.ko'
 BRIDGE_LOADER_VAR='nvidia_uvm_linux_load'
 BRIDGE_INSTALL_FLAG='WITH_LINUX=1'
 NATIVE_MODULE='nvidia-uvm.ko'
+# a commit hash in running text: seven to forty hex digits with at least one digit and one letter, standing alone
+HEX_TOKEN='(^|[^0-9A-Za-z_./-])[0-9a-f]{7,40}($|[^0-9A-Za-z_./-])'
 NATIVE_NAME='nvidia[-_]uvm([^-_[:alnum:]]|$)'
 # a sentence about the native module and a Linux layer must contain one of these
 NEEDS_NONE='needs no Linux|no Linux layer|declares only|does not depend|does not need'
@@ -65,6 +69,9 @@ old_patterns > "$T/old.txt"
 sentences() {
 	awk '
 	function flush() { if (buf != "") { n = split(buf, s, /(\. |; |: | [|] )/); for (i = 1; i <= n; i++) print s[i]; buf = "" } }
+	/<!-- uvm-deps:begin -->/ { flush(); skip = 1; next }
+	/<!-- uvm-deps:end -->/ { skip = 0; next }
+	skip { next }
 	/^[[:space:]]*$/ { flush(); next }
 	/^\|/ { flush(); buf = $0; flush(); next }
 	/^[[:space:]]*[-*] / || /^[[:space:]]*[0-9]+\. / { flush(); buf = $0; next }
@@ -85,7 +92,7 @@ old_wording() {
 
 # names_bridge <file>: success when a line of <file> names the bridge module and calls it optional
 names_bridge() {
-	grep -F -e "$BRIDGE_MODULE" "$1" | grep -i -e 'optional' | grep -v -i -E 'not optional|non-optional' | grep -q .
+	sentences "$1" | grep -F -e "$BRIDGE_MODULE" | grep -i -e "optional" | grep -v -i -E "not optional|non-optional" | grep -q .
 }
 
 README=$REPO/README.md
@@ -95,6 +102,19 @@ for f in "$README" "$AUDIT"; do
 	n=${f#"$REPO"/}
 	if [ ! -r "$f" ]; then
 		fail "$n is missing or unreadable"
+		continue
+	fi
+	# the markers hide a table from the prose checks: the README has none, and the audit's block holds only table rows
+	if [ "$f" = "$README" ] && grep -q 'uvm-deps:' "$f"; then
+		fail "$n: has uvm-deps markers, which only the audit may carry"
+		continue
+	fi
+	if [ "$f" = "$AUDIT" ] && awk '/uvm-deps:begin/ { on = 1; next } /uvm-deps:end/ { on = 0 } on && $0 != "" && $0 !~ /^\|/ { bad = 1 } END { exit !bad }' "$f"; then
+		fail "$n: the uvm-deps block holds something other than table rows; move the prose outside the markers"
+		continue
+	fi
+	if [ "$(grep -c '<!-- uvm-deps:begin -->' "$f")" != "$(grep -c '<!-- uvm-deps:end -->' "$f")" ]; then
+		fail "$n: unbalanced uvm-deps markers (the text between them is not checked as prose)"
 		continue
 	fi
 	hits=$(old_wording "$f")
@@ -118,7 +138,7 @@ if [ -r "$README" ]; then
 	else
 		fail "README.md: does not say both how the bridge is loaded ($BRIDGE_LOADER_VAR) and installed ($BRIDGE_INSTALL_FLAG)"
 	fi
-	if grep -E 'Linux (CUDA )?binar' "$README" | grep -F -e "$BRIDGE_MODULE" | grep -q .; then
+	if sentences "$README" | grep -E 'Linux (CUDA )?binar' | grep -F -e "$BRIDGE_MODULE" | grep -q .; then
 		ok "README.md: Linux binaries are tied to $BRIDGE_MODULE"
 	else
 		fail "README.md: no line ties Linux binaries to $BRIDGE_MODULE"
@@ -181,30 +201,157 @@ if names_bridge "$T/none.md"; then
 else
 	ok "a document without the bridge is refused"
 fi
-# the uvm-bsd commits named in the README are links, so a reader can tell what "or later" means
-if [ -r "$README" ]; then
-	# remove each link whose text is the hash of its own target; a hash left over is bare or wrongly linked
-	_doc=$(cat "$README")
-	_hashes=$(grep -o "uvm-bsd/commit/[0-9a-f]*" "$README" | sed "s#.*/##" | sort -u)
-	for _h in $_hashes; do
-		_doc=$(printf '%s\n' "$_doc" | sed "s#\[$_h\](https://github\.com/cloudbsdorg/uvm-bsd/commit/$_h)##g")
-	done
+# check_hashes <readme> <audit>: print one line per problem with the commits the documents name.  The README links
+# every uvm-bsd commit it names to its own commit page; the audit may name only commits the README links.
+check_hashes() {
+	_hashes=$(grep -o "uvm-bsd/commit/[0-9a-f]*" "$1" | sed "s#.*/##" | sort -u)
 	if [ -z "$_hashes" ]; then
-		fail "README.md: names no uvm-bsd commit link"
-	elif printf '%s\n' "$_doc" | grep -E -q "$(printf '%s' "$_hashes" | tr '\n' '|' | sed 's/|$//')"; then
-		fail "README.md: a uvm-bsd commit is named without a link to it"
+		echo "README names no uvm-bsd commit link"
+		return
+	fi
+	_rest=$(cat "$1")
+	for _h in $_hashes; do
+		_rest=$(printf '%s\n' "$_rest" | sed "s#\[$_h\](https://github\.com/cloudbsdorg/uvm-bsd/commit/$_h)##g")
+	done
+	# a hash left over, linked or not, is bare or linked to another commit
+	printf '%s\n' "$_rest" | grep -o -E "$HEX_TOKEN" | tr -d ' ,.()[]`:;' | grep '[0-9]' | grep '[a-f]' |
+	    sed 's/^/README names a commit without its own link: /'
+	printf '%s\n' "$_rest" | grep -E -o "$(printf '%s' "$_hashes" | tr '\n' '|' | sed 's/|$//')" |
+	    sed 's/^/README names a linked commit again without a link: /'
+	grep -o -E 'uvm-bsd [0-9a-f]{7,40}' "$2" | cut -d' ' -f2 | sort -u | while read -r _a; do
+		printf '%s\n' "$_hashes" | awk -v a="$_a" 'index($0, a) == 1 || index(a, $0) == 1 { f = 1 } END { exit !f }' || echo "audit names commit $_a, which the README does not link"
+	done
+}
+# the structured table of declared dependencies: module, then the set of modules it depends on
+DEPS_EXPECTED='nvidia-uvm.ko nvidia
+nvidia-uvm-linux.ko linux64 linux64elf linux_common nvidia_uvm'
+# doc_deps <audit>: the table between the markers as "module dep dep ..." lines, dependencies sorted
+doc_deps() {
+	awk '/<!-- uvm-deps:end -->/ { on = 0 } on && /^\| `/ { print } /<!-- uvm-deps:begin -->/ { on = 1 }' "$1" |
+	while IFS= read -r _row; do
+		_mod=$(printf '%s\n' "$_row" | awk -F'|' '{ print $2 }' | grep -o '`[^`]*`' | tr -d '`')
+		_dep=$(printf '%s\n' "$_row" | awk -F'|' '{ print $3 }' | grep -o '`[^`]*`' | tr -d '`' | sort | tr '\n' ' ')
+		printf '%s %s\n' "$_mod" "${_dep% }"
+	done
+}
+# check_deps <audit>: one line per difference between the table and the expected set
+check_deps() {
+	_begin=$(grep -c '<!-- uvm-deps:begin -->' "$1")
+	_end=$(grep -c '<!-- uvm-deps:end -->' "$1")
+	if [ "$_begin" != 1 ] || [ "$_end" != 1 ]; then
+		echo "expected one uvm-deps:begin and one uvm-deps:end marker, found $_begin and $_end"
+		return
+	fi
+	# the architecture of each Linux module of the bridge is part of the statement
+	awk '/uvm-deps:begin/ { on = 1 } on { print } /uvm-deps:end/ { on = 0 }' "$1" | grep -F -e '`linux64elf` (arm64)' | grep -q -F -e '`linux64` (amd64)' ||
+	    echo "the table does not say linux64elf is arm64 and linux64 is amd64"
+	doc_deps "$1" > "$T/deps.doc"
+	printf '%s\n' "$DEPS_EXPECTED" > "$T/deps.exp"
+	if [ ! -s "$T/deps.doc" ]; then
+		echo "no dependency table between the uvm-deps markers"
+		return
+	fi
+	sort "$T/deps.exp" -o "$T/deps.exp"; sort "$T/deps.doc" -o "$T/deps.doc"
+	diff "$T/deps.exp" "$T/deps.doc" | grep -E '^[<>]' | sed 's/^</expected:/; s/^>/documented:/'
+}
+# src_deps <uvm-bsd checkout>: the MODULE_DEPEND declarations of the sources in the same shape as the table
+src_deps() {
+	_root=$1
+	for _pair in "nvidia-uvm.ko nvidia_uvm sys/uvm_main.c" "nvidia-uvm-linux.ko nvidia_uvm_linux sys/linux/uvm_linux.c"; do
+		set -- $_pair
+		_d=$(sed -n "s/^MODULE_DEPEND($2, \\([A-Za-z0-9_]*\\),.*/\\1/p" "$_root/$3" 2>/dev/null | sort -u | tr '\n' ' ')
+		printf '%s %s\n' "$1" "${_d% }"
+	done
+}
+
+if [ -r "$README" ] && [ -r "$AUDIT" ]; then
+	_problems=$(check_hashes "$README" "$AUDIT")
+	if [ -z "$_problems" ]; then
+		ok "uvm-bsd commits: every one the README names is its own link, and the audit names only linked ones"
 	else
-		ok "README.md: every uvm-bsd commit it names is a link"
+		fail "uvm-bsd commits:"
+		printf '%s\n' "$_problems" | sed 's/^/       /'
+	fi
+	if grep -q -E 'verified at uvm-bsd [0-9a-f]{7,40}' "$AUDIT"; then
+		ok "the audit names the commit it verified the dependencies at"
+	else
+		fail "the audit does not say 'verified at uvm-bsd <commit>'"
+	fi
+	_problems=$(check_deps "$AUDIT")
+	if [ -z "$_problems" ]; then
+		ok "the audit's dependency table matches the expected declared dependencies"
+	else
+		fail "the audit's dependency table differs from the expected one:"
+		printf '%s\n' "$_problems" | sed 's/^/       /'
+	fi
+	# the declarations in the sources, when a uvm-bsd checkout is at hand
+	_src=${UVM_BSD_SRC:-${GB10_WORK:-$HOME/work/gb10}/nvidia-uvm-freebsd}
+	if [ -r "$_src/sys/uvm_main.c" ] && [ -r "$_src/sys/linux/uvm_linux.c" ]; then
+		src_deps "$_src" | sort > "$T/deps.src"
+		doc_deps "$AUDIT" | sort > "$T/deps.doc"
+		if diff "$T/deps.src" "$T/deps.doc" > "$T/deps.diff"; then
+			ok "the table matches the MODULE_DEPEND lines of $_src"
+		else
+			fail "the table differs from the MODULE_DEPEND lines of $_src:"
+			sed 's/^/       /' "$T/deps.diff"
+		fi
+	else
+		if [ -n "${UVM_BSD_SRC:-}" ]; then
+			fail "UVM_BSD_SRC=$_src has no sys/uvm_main.c and sys/linux/uvm_linux.c"
+		else
+			echo "skip no uvm-bsd checkout at $_src (set UVM_BSD_SRC to compare the declarations)"
+		fi
 	fi
 fi
-# the commit the audit says it verified at is one the README links
-if [ -r "$README" ] && [ -r "$AUDIT" ]; then
-	_verified=$(sed -n 's/.*verified at uvm-bsd \([0-9a-f]\{7\}\).*/\1/p' "$AUDIT" | sort -u)
-	if [ -n "$_verified" ] && printf '%s\n' "$_hashes" | grep -q -F -x "$_verified"; then
-		ok "the audit's verified-at commit ($_verified) is linked in the README"
-	else
-		fail "the audit's verified-at commit (${_verified:-none found}) is not one the README links"
-	fi
+# planted: the commit and table checks catch each mistake
+mkdir -p "$T/p"
+printf 'Use uvm-bsd [6392d6e](https://github.com/cloudbsdorg/uvm-bsd/commit/6392d6e) and also uvm-bsd abc1234 here.\n' > "$T/p/readme-bare.md"
+printf 'verified at uvm-bsd 6392d6e\n' > "$T/p/audit-ok.md"
+printf 'Use uvm-bsd [6392d6e](https://github.com/cloudbsdorg/uvm-bsd/commit/6392d6e).\n' > "$T/p/readme-ok.md"
+printf 'verified at uvm-bsd 1111111\n' > "$T/p/audit-other.md"
+printf 'no commits here\n' > "$T/p/readme-none.md"
+printf 'Use uvm-bsd [6392d6e](https://github.com/cloudbsdorg/uvm-bsd/commit/1111111).\n' > "$T/p/readme-wrong-link.md"
+[ -z "$(check_hashes "$T/p/readme-ok.md" "$T/p/audit-ok.md")" ] && ok "planted: linked commit and a matching audit pass" || fail "planted: correct commits are refused"
+[ -n "$(check_hashes "$T/p/readme-bare.md" "$T/p/audit-ok.md")" ] && ok "planted: a bare commit is caught" || fail "planted: a bare commit passes"
+[ -n "$(check_hashes "$T/p/readme-ok.md" "$T/p/audit-other.md")" ] && ok "planted: an audit commit the README does not link is caught" || fail "planted: an unlinked audit commit passes"
+[ -n "$(check_hashes "$T/p/readme-none.md" "$T/p/audit-ok.md")" ] && ok "planted: a README without a commit link is caught" || fail "planted: a README without a commit link passes"
+[ -n "$(check_hashes "$T/p/readme-wrong-link.md" "$T/p/audit-ok.md")" ] && ok "planted: a link whose text is not its target is caught" || fail "planted: a mismatched link passes"
+mutate_table() {	# mutate_table <name> <sed expression>: the audit with its table changed
+	sed "$2" "$AUDIT" > "$T/p/$1.md"
+	[ -n "$(check_deps "$T/p/$1.md")" ] && ok "planted: $1 is caught" || fail "planted: $1 passes the table check"
+}
+if [ -r "$AUDIT" ]; then
+mutate_table native-gains-linux '/^| `nvidia-uvm.ko` |/s/`nvidia`/`nvidia`, `linux64elf`/'
+mutate_table native-loses-nvidia '/^| `nvidia-uvm.ko` |/s/`nvidia`//'
+mutate_table bridge-loses-nvidia_uvm '/^| `nvidia-uvm-linux.ko` |/s/`nvidia_uvm`, //'
+mutate_table bridge-gains-dependency '/^| `nvidia-uvm-linux.ko` |/s/`linux_common`/`linux_common`, `linuxkpi`/'
+mutate_table table-removed '/uvm-deps:begin/,/uvm-deps:end/d'
+mutate_table markers-only '/^| `/d'
+mutate_table begin-marker-only '/uvm-deps:end/d'
+mutate_table architecture-dropped 's/ (arm64)//'
+# planted sources: the correct declarations match the table; a native module that also declares a Linux
+# dependency differs on the native line only
+mkdir -p "$T/p/src/sys/linux"
+BRIDGE_DECLS='MODULE_DEPEND(nvidia_uvm_linux, nvidia_uvm, 1, 1, 1);
+MODULE_DEPEND(nvidia_uvm_linux, linux64elf, 1, 1, 1);
+MODULE_DEPEND(nvidia_uvm_linux, linux64, 1, 1, 1);
+MODULE_DEPEND(nvidia_uvm_linux, linux_common, 1, 1, 1);'
+printf '%s\n' "$BRIDGE_DECLS" > "$T/p/src/sys/linux/uvm_linux.c"
+printf 'MODULE_DEPEND(nvidia_uvm, nvidia, 2, 2, 2);\n' > "$T/p/src/sys/uvm_main.c"
+src_deps "$T/p/src" | sort > "$T/p/src.deps"
+doc_deps "$AUDIT" | sort > "$T/p/doc.deps"
+if diff "$T/p/src.deps" "$T/p/doc.deps" > /dev/null; then
+	ok "planted: correct source declarations match the table"
+else
+	fail "planted: correct source declarations differ from the table"
+fi
+printf 'MODULE_DEPEND(nvidia_uvm, nvidia, 2, 2, 2);\nMODULE_DEPEND(nvidia_uvm, linux_common, 1, 1, 1);\n' > "$T/p/src/sys/uvm_main.c"
+src_deps "$T/p/src" | sort > "$T/p/src.deps"
+if diff "$T/p/src.deps" "$T/p/doc.deps" | grep -q '^< nvidia-uvm.ko linux_common nvidia$'; then
+	ok "planted: a native Linux dependency in the sources is seen on the native line"
+else
+	fail "planted: a native Linux dependency in the sources is not seen"
+fi
 fi
 # a missing document set must fail, not pass (the child run skips this block: UVM_DEP_DOC_SUBRUN)
 if [ -z "${UVM_DEP_DOC_SUBRUN:-}" ]; then

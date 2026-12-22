@@ -34,7 +34,16 @@ RTX 5060 Ti).
 | GSP firmware, open RM core | **native** | OS-neutral firmware; MIT RM core built for aarch64 | none |
 | Linux device exposure (linsysfs DRM nodes) | Linux-only by design | Lives in the Linuxulator, for third-party Linux binaries | none |
 
-Note on the uvm-bsd rows. Facts verified at uvm-bsd 6392d6e. `nvidia-uvm.ko` declares only `MODULE_DEPEND(nvidia_uvm, nvidia, ...)` (`sys/uvm_main.c`). The bridge `nvidia-uvm-linux.ko` (`sys/linux/uvm_linux.c`) declares `nvidia_uvm`; it also declares `linux_common` and `linux64elf` (`linux64` on amd64). `make build-native` builds the native module alone, with no Linuxulator header; the bridge loads with `nvidia_uvm_linux_load="YES"` and installs only with `make install WITH_LINUX=1`. Linux CUDA binaries require the bridge; native clients do not.
+Note on the uvm-bsd rows. Facts verified at uvm-bsd 6392d6e; the declared dependencies of both modules are in the table below (`sys/uvm_main.c`, `sys/linux/uvm_linux.c`). `make build-native` builds the native module alone, with no Linuxulator header; the bridge loads with `nvidia_uvm_linux_load="YES"` and installs only with `make install WITH_LINUX=1`. Linux CUDA binaries require the bridge; native clients do not.
+
+Declared dependencies (`MODULE_DEPEND`) of the two uvm-bsd modules. `tests/uvm_dependency_doc_test.sh` compares this table with the expected set and, when a uvm-bsd checkout is given, with the declarations in its sources.
+
+<!-- uvm-deps:begin -->
+| Module | Depends on |
+|---|---|
+| `nvidia-uvm.ko` | `nvidia` |
+| `nvidia-uvm-linux.ko` | `nvidia_uvm`, `linux_common`, `linux64elf` (arm64), `linux64` (amd64) |
+<!-- uvm-deps:end -->
 
 ## Scripts and docs checked for Linux use where a native path exists
 
