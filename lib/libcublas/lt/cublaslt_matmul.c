@@ -22,6 +22,11 @@ static const cublasLtMatmulAlgo_t narrow_algos[] = {
 	[CBLT_INPUT_FP8] = { .data = { CBLT_ALGO_FP8 } },
 	[CBLT_INPUT_FP4] = { .data = { CBLT_ALGO_FP4 } }
 };
+#define NARROW_ALGO_COUNT (sizeof(narrow_algos) / sizeof(narrow_algos[0]))
+
+/* The configuration every native algorithm reports: its index is its input
+ * kind, and its kernels reduce K in one pass (no split). */
+#define CBLT_ALGO_SPLITK_NONE UINT32_C(1)
 
 enum matrix_operand { MATRIX_A, MATRIX_B, MATRIX_C, MATRIX_D, MATRIX_COUNT };
 
@@ -289,6 +294,91 @@ narrow_algo_valid(const struct cb_args_cublasLtMatmul *a,
 	const cublasLtMatmulAlgo_t *algo = &narrow_algos[input];
 
 	return (a->algo == NULL || memcmp(a->algo, algo, sizeof(*algo)) == 0);
+}
+
+/* The native algorithm an algo descriptor holds: false when no call of
+ * this library made it. */
+static bool
+narrow_algo_known(const cublasLtMatmulAlgo_t *algo,
+    enum cblt_narrow_input *input)
+{
+	for (size_t i = 0; i < NARROW_ALGO_COUNT; i++)
+		if (memcmp(algo, &narrow_algos[i], sizeof(*algo)) == 0) {
+			*input = (enum cblt_narrow_input)i;
+			return (true);
+		}
+	return (false);
+}
+
+/* The problem is planned first, so a bad descriptor or layout and an
+ * unsupported type combination answer as they do in the heuristic; then an
+ * algorithm the library never made is NOT_SUPPORTED, and one made for the
+ * other input kind does not match the descriptors (INVALID_VALUE).  The
+ * result's algo is never written: algo may point to it. */
+cublasStatus_t
+cublasLtMatmulAlgoCheck(cublasLtHandle_t lightHandle,
+    cublasLtMatmulDesc_t operationDesc, cublasLtMatrixLayout_t Adesc,
+    cublasLtMatrixLayout_t Bdesc, cublasLtMatrixLayout_t Cdesc,
+    cublasLtMatrixLayout_t Ddesc, const cublasLtMatmulAlgo_t *algo,
+    cublasLtMatmulHeuristicResult_t *result)
+{
+	struct cblt_narrow_job job;
+	enum cblt_narrow_input input;
+	cublasStatus_t status;
+
+	if (!cblt_handle_valid(lightHandle))
+		return (CUBLAS_STATUS_NOT_INITIALIZED);
+	if (algo == NULL || result == NULL)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	status = narrow_plan(&job, operationDesc, Adesc, Bdesc, Cdesc, Ddesc);
+	if (status != CUBLAS_STATUS_SUCCESS)
+		return (status);
+	if (!narrow_algo_known(algo, &input))
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	if (input != job.input)
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (narrow_select_backend() == NARROW_UNAVAILABLE)
+		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	result->workspaceSize = 0;
+	result->state = CUBLAS_STATUS_SUCCESS;
+	result->wavesCount = 0.0f;	/* not estimated by the native kernels */
+	return (CUBLAS_STATUS_SUCCESS);
+}
+
+cublasStatus_t
+cublasLtMatmulAlgoConfigGetAttribute(const cublasLtMatmulAlgo_t *algo,
+    cublasLtMatmulAlgoConfigAttributes_t attr, void *buf, size_t sizeInBytes,
+    size_t *sizeWritten)
+{
+	enum cblt_narrow_input input;
+	int32_t id;
+	const uint32_t splitk = CBLT_ALGO_SPLITK_NONE;
+	const void *value;
+	size_t width;
+
+	if (algo == NULL || !narrow_algo_known(algo, &input))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	switch (attr) {
+	case CUBLASLT_ALGO_CONFIG_ID:
+		id = (int32_t)input;
+		value = &id;
+		width = sizeof(id);
+		break;
+	case CUBLASLT_ALGO_CONFIG_SPLITK_NUM:
+		value = &splitk;
+		width = sizeof(splitk);
+		break;
+	default:
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	}
+	if ((sizeInBytes == 0 && sizeWritten == NULL) ||
+	    (sizeInBytes != 0 && (buf == NULL || sizeInBytes != width)))
+		return (CUBLAS_STATUS_INVALID_VALUE);
+	if (sizeInBytes != 0)
+		memcpy(buf, value, width);
+	if (sizeWritten != NULL)
+		*sizeWritten = width;
+	return (CUBLAS_STATUS_SUCCESS);
 }
 
 cublasStatus_t

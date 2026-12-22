@@ -2548,3 +2548,18 @@ evidence matching their probe invocation.
   transfers with no visible device or provider. The fake and device
   probes include a device-to-device volume copy between different
   pitches. The manual accounts for the Z offset when sizing each volume.
+
+## 2026-12-22 #2433 native cuBLASLt algorithm check for basalt
+
+- basalt's cuBLAS table names cublasLtMatmulAlgoCheck and
+  cublasLtMatmulAlgoConfigGetAttribute, cublasLtPointerMode_t and
+  CUBLASLT_ALGO_CONFIG_SPLITK_NUM, and declares its pointers with
+  CUBLASWINAPI. The guarded red (lt_algo_test.c) failed to compile on the
+  missing declarations and names, then on the missing CUBLASWINAPI.
+- The check plans the problem as the heuristic does and accepts only the
+  FP8 or FP4 algorithm made for it. A foreign algorithm is NOT_SUPPORTED and
+  the other input's algorithm is INVALID_VALUE. The result's algo is never
+  written. The configuration query answers the algorithm index and a split
+  count of 1.
+- basalt's BF16 Lt problems and device pointer mode remain NOT_SUPPORTED, so
+  basalt takes cublasGemmEx. Six planted faults each failed the host test.

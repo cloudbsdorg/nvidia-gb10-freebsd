@@ -37,6 +37,12 @@ extern "C" {
     CUBLAS_VER_PATCH)
 #define CUBLAS_NATIVE_VERSION_STRING "13.0.0"
 
+/* The calling convention of the entry points, for a program that declares
+ * pointers to them; it is empty on every system the native stack runs on. */
+#ifndef CUBLASWINAPI
+#define CUBLASWINAPI
+#endif
+
 typedef enum cublasStatus_t {
 	CUBLAS_STATUS_SUCCESS = 0,
 	CUBLAS_STATUS_NOT_INITIALIZED = 1,

@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 15, 2026
+.Dd December 22, 2026
 .Dt LIBCUBLAS 3
 .Os
 .Sh NAME
@@ -43,6 +43,10 @@ cuBLAS Library (libcublas, -lcublas; libcublasLt, -lcublasLt)
 .Fn cublasLtCreate "cublasLtHandle_t *lightHandle"
 .Ft cublasStatus_t
 .Fn cublasLtDestroy "cublasLtHandle_t lightHandle"
+.Ft cublasStatus_t
+.Fn cublasLtMatmulAlgoCheck "cublasLtHandle_t lightHandle" "cublasLtMatmulDesc_t operationDesc" "cublasLtMatrixLayout_t Adesc" "cublasLtMatrixLayout_t Bdesc" "cublasLtMatrixLayout_t Cdesc" "cublasLtMatrixLayout_t Ddesc" "const cublasLtMatmulAlgo_t *algo" "cublasLtMatmulHeuristicResult_t *result"
+.Ft cublasStatus_t
+.Fn cublasLtMatmulAlgoConfigGetAttribute "const cublasLtMatmulAlgo_t *algo" "cublasLtMatmulAlgoConfigAttributes_t attr" "void *buf" "size_t sizeInBytes" "size_t *sizeWritten"
 .Sh DESCRIPTION
 .Nm
 is the part of the cuBLAS API that ggml's CUDA backend calls, written for
@@ -98,6 +102,32 @@ other than N, T or C, a leading dimension below the rows of its matrix, then
 null matrices; each is
 .Dv CUBLAS_STATUS_INVALID_VALUE
 unless said above, and a failed request writes nothing.
+.Pp
+The cuBLASLt matmul has two algorithms: FP8 E4M3 inputs with tensorwide
+scales and FP4 E2M1 inputs with VEC16 UE4M3 block scales, both TN on
+matrices stored by columns, with host scalars
+.Pq Dv CUBLASLT_POINTER_MODE_HOST .
+Other input types and
+.Dv CUBLASLT_POINTER_MODE_DEVICE
+answer
+.Dv CUBLAS_STATUS_NOT_SUPPORTED
+from the heuristic, the check and the matmul.
+.Fn cublasLtMatmulAlgoCheck
+plans the problem as the heuristic does, then answers
+.Dv CUBLAS_STATUS_NOT_SUPPORTED
+for an algorithm this library did not make and
+.Dv CUBLAS_STATUS_INVALID_VALUE
+for one made for the other input type; on success it writes the state and a
+workspace size of zero, never the algorithm, and its wave count is 0 (not
+estimated).
+.Fn cublasLtMatmulAlgoConfigGetAttribute
+answers
+.Dv CUBLASLT_ALGO_CONFIG_ID
+(an int32_t) and
+.Dv CUBLASLT_ALGO_CONFIG_SPLITK_NUM
+(a uint32_t, always 1: K is reduced in one pass) for the algorithms of this
+library; anything else is
+.Dv CUBLAS_STATUS_INVALID_VALUE .
 .Pp
 The release is
 .Dv CUBLAS_VER_MAJOR ,

@@ -21,6 +21,8 @@ libcublasLt.so.13 {
 		cublasLtMatmulPreferenceSetAttribute;
 		cublasLtMatmulPreferenceDestroy;
 		cublasLtMatmulAlgoGetHeuristic;
+		cublasLtMatmulAlgoCheck;
+		cublasLtMatmulAlgoConfigGetAttribute;
 		cublasLtMatmul;
 	local:
 		*;

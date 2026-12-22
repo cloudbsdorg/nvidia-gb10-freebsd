@@ -30,6 +30,13 @@ cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
 LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=host "$work/lt_fp4"
 printf 'ok   FP4 block scaling and FP32/FP16/BF16 output on the host\n'
 
+cc -std=c11 -Wall -Wextra -Werror -I"$root/lib/cuda-native/sdk/include" \
+    "$root/tests/libcublas/lt_algo_test.c" "$work/libcublasLt.so.13" \
+    -o "$work/lt_algo"
+LD_LIBRARY_PATH="$work" CUBLAS_NATIVE_BACKEND=host "$work/lt_algo"
+LD_LIBRARY_PATH="$work" "$work/lt_algo" unavailable
+printf 'ok   algorithm check and configuration queries on the host\n'
+
 # Pass "device" on GB10 to use the native compiler and verify arithmetic.
 mode=${1:-fake}
 case $mode in
