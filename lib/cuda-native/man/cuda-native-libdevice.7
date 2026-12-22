@@ -124,16 +124,20 @@ Subnormal arguments and results are handled as numbers, not flushed to zero,
 in a default compile; the approximate forms follow the PTX approximate
 instructions.
 Under
-.Fl -use_fast_math ,
-clang 21 gives the linked functions the flush-to-zero mode of the compile,
-so their single-precision instructions take the
+.Fl -use_fast_math
+.Pq Fl fcuda-flush-denormals-to-zero
+every single-precision instruction of the library takes its
 .Ql .ftz
-forms.
-clang 23 does not pass that mode to linked bitcode, and the library does not
-yet select its flush-to-zero forms itself with
+form, with every supported clang.
+The library holds two builds of its parts, one as written and one with the
+.Ql .ftz
+forms, and each
+.Fn __nv_*
+function calls one or the other on
 .Ql __nvvm_reflect("__CUDA_FTZ") ,
-so under clang 23 the library keeps subnormals while the user's own code
-flushes them.
+which the compiler replaces by the flush-to-zero mode of the user's module.
+Inlined into an optimised compile, only the build that mode picks is left in
+the PTX; an unoptimised compile keeps both and calls the one it picks.
 .Fn norm
 and
 .Fn rnorm

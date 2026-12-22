@@ -456,6 +456,8 @@ real_clang noptx '*" -S "*empty.cu*) echo "// no version"; exit 0;;'
 real_clang badlayout '*--target=nvptx64*-emit-llvm*) echo "target datalayout = \"e-i64:64-v16:16-v32:32-n16:32:64\""; exit 0;;'
 # hook_clang NAME ACTION: the real clang; after it has compiled libdevice.cu
 # ACTION runs (it plants something where the tree is to go, or fails).
+# mksdk.sh compiles libdevice.cu once per build mode, so ACTION must give the
+# same result when it runs again.
 hook_clang() {
 	printf '#!/bin/sh\ncase "$*" in\n*libdevice.cu*) "%s" "$@" || exit 1\n%s\n;;\n*) exec "%s" "$@" ;;\nesac\n' \
 	    "$CXX" "$2" "$CXX" >"$W/fx/$1"
@@ -574,7 +576,7 @@ expect_rc "the same directory builds on the next run" $? 0
 # Time: O(1) per case.  Space: O(tree).
 hook_clang cfile ": >\"$W/file/sdk\""
 hook_clang crace "mkdir -p \"$W/race/sdk/held\""
-hook_clang clink "mkdir -p \"$W/linked\"; ln -s \"$W/linked\" \"$W/link/sdk\""
+hook_clang clink "mkdir -p \"$W/linked\"; [ -L \"$W/link/sdk\" ] || ln -s \"$W/linked\" \"$W/link/sdk\""
 mkdir "$W/race" "$W/link"
 CUDA_NATIVE_CLANG=$W/fx/crace sh "$CN/mksdk.sh" "$W/race/sdk" >/dev/null 2>"$W/race.err"
 rc=$?
@@ -749,19 +751,23 @@ expect_rc "the device ULP program's host half compiles against the SDK headers" 
 # Override) into every device module: 0 by default, 1 under
 # -fcuda-flush-denormals-to-zero, which nvcc --use_fast_math passes.  The
 # bitcode must not carry it, or linking it into a fast-math compile fails on
-# the two Override values.  With the flag gone, the multiply in the kernel is
-# .ftz under --use_fast_math and plain by default (nvcc: --use_fast_math
-# implies --ftz=true; the default is false).  clang 21 also gives the linked
-# libdevice functions the denormal mode of the compile, so the max in
-# __nv_fmaxf follows it too; clang 23 does not pass its denormal_fpenv
-# attribute to builtin bitcode, so there libdevice keeps IEEE denormals until
-# it selects its FTZ forms itself (__nvvm_reflect("__CUDA_FTZ")).
+# the two Override values.  With the flag gone the user's module alone sets
+# the mode, and libdevice reads it with __nvvm_reflect("__CUDA_FTZ"): each
+# __nv_ function calls its IEEE or its FTZ build (mksdk.sh).  So under
+# --use_fast_math (nvcc: it implies --ftz=true; the default is false) every
+# single-precision instruction of the kernel and of the libdevice functions
+# it calls is the .ftz form, with clang 21 and clang 23 alike, and by default
+# none is.
 # Time: O(size of libdevice.10.bc).  Space: O(1).
 "$CXX" --target=nvptx64-nvidia-cuda -x ir -S -emit-llvm -o "$W/ld-flags.ll" "$SDK/nvvm/libdevice/libdevice.10.bc" >"$W/ld-flags.log" 2>&1
 rc=$?
 [ $rc -eq 0 ] && grep -q '^!llvm.module.flags = ' "$W/ld-flags.ll" &&
     ! grep -q '"nvvm-reflect-ftz"' "$W/ld-flags.ll"
 expect_rc "libdevice.10.bc carries module flags but not nvvm-reflect-ftz" $? 0
+grep -q 'call i32 @llvm.nvvm.reflect(' "$W/ld-flags.ll" && grep -Fq 'c"__CUDA_FTZ\00"' "$W/ld-flags.ll" &&
+    [ "$(grep -c '^define .*@__cn_ftz_' "$W/ld-flags.ll")" -eq "$(grep -c '^define .*@__cn_ieee_' "$W/ld-flags.ll")" ] &&
+    [ "$(grep -c '^define .*@__cn_ieee_' "$W/ld-flags.ll")" -gt 0 ]
+expect_rc "libdevice.10.bc holds an IEEE and an FTZ build and reflects __CUDA_FTZ to choose" $? 0
 # mksdk.sh's drop_module_flag on its own: one flag is dropped from the node
 # list and the list, a module without it is kept, and two nodes or a node the
 # list does not name are refused.
@@ -793,33 +799,29 @@ expect_rc "mksdk.sh keeps a module that carries no nvvm-reflect-ftz as it is" $?
     grep -q 'cannot be dropped' "$W/dmf-two.err" && grep -q 'cannot be dropped' "$W/dmf-unlisted.err" &&
     [ ! -e "$W/dmf-two.ll.new" ] && [ ! -e "$W/dmf-unlisted.ll.new" ]
 expect_rc "mksdk.sh refuses two nvvm-reflect-ftz nodes and a node the list does not name" $? 0
-# f32_ops PTX: the multiply and max opcodes of the PTX, one per line, sorted.
+# f32_ops PTX: the single-precision arithmetic opcodes of the PTX, one per
+# line, sorted: the multiply and the max (an operator and libdevice's
+# __nv_fmaxf, which the compiler lowers), the square root and the rounded add
+# (__nv_sqrtf and __nv_fadd_rz, which name their instruction as a builtin).
 # Time: O(PTX size).  Space: O(opcodes).
 f32_ops() {
-	awk '$1 ~ /^(mul|max)(\.ftz)?\.f32$/ { print $1 }' "$1" | sort -u
+	awk '$1 ~ /^(mul|max|sqrt|add)(\.r[nzmp])?(\.ftz)?\.f32$/ { print $1 }' "$1" | sort -u
 }
 for mode in default fast; do
 	flag=
 	[ $mode = fast ] && flag=--use_fast_math
-	CUDA_NATIVE_CLANG=$CXX "$SDK/bin/nvcc" -arch=sm_121 $flag -ptx \
+	CUDA_NATIVE_CLANG=$CXX "$SDK/bin/nvcc" -arch=sm_121 -O3 $flag -ptx \
 	    "$K/libdevice_ftz.cu" -o "$W/ftz-$mode.ptx" >"$W/ftz-$mode.log" 2>&1
 	rc=$?
 	[ $rc -eq 0 ] && [ -s "$W/ftz-$mode.ptx" ]
-	expect_rc "nvcc ${flag:-without --use_fast_math} links libdevice into a one-line kernel" $? 0
+	expect_rc "nvcc ${flag:-without --use_fast_math} links libdevice into the FTZ test kernel" $? 0
 	[ $rc -eq 0 ] || sed -n 1,4p "$W/ftz-$mode.log"
 done
-[ "$(f32_ops "$W/ftz-default.ptx" | tr '\n' ' ')" = "max.f32 mul.f32 " ]
-expect_rc "by default the kernel multiply and the libdevice max keep denormals" $? 0
-f32_ops "$W/ftz-fast.ptx" | grep -qx 'mul\.ftz\.f32' &&
-    ! f32_ops "$W/ftz-fast.ptx" | grep -qx 'mul\.f32'
-expect_rc "under --use_fast_math the kernel multiply flushes to zero" $? 0
-if [ "$("$CXX" -dumpversion | cut -d. -f1)" -le 22 ]; then
-	f32_ops "$W/ftz-fast.ptx" | grep -qx 'max\.ftz\.f32' &&
-	    ! f32_ops "$W/ftz-fast.ptx" | grep -qx 'max\.f32'
-	expect_rc "under --use_fast_math the libdevice max flushes to zero" $? 0
-else
-	skip_check "the libdevice max under --use_fast_math: clang $("$CXX" -dumpversion) does not pass the denormal mode to builtin bitcode"
-fi
+[ "$(f32_ops "$W/ftz-default.ptx" | tr '\n' ' ')" = "add.rz.f32 max.f32 mul.f32 sqrt.rn.f32 " ]
+expect_rc "by default the kernel and libdevice keep subnormals (add.rz, max, mul, sqrt.rn without .ftz)" $? 0
+[ "$(f32_ops "$W/ftz-fast.ptx" | tr '\n' ' ')" = "add.rz.ftz.f32 max.ftz.f32 mul.ftz.f32 sqrt.rn.ftz.f32 " ]
+expect_rc "under --use_fast_math the kernel and libdevice flush subnormals (add.rz, max, mul, sqrt.rn all .ftz)" $? 0
+echo "f32 opcodes: default: $(f32_ops "$W/ftz-default.ptx" | tr '\n' ' ')fast: $(f32_ops "$W/ftz-fast.ptx" | tr '\n' ' ')"
 
 # Time: O(arches x kernels x PTX size).  Space: O(1) beyond the PTX files.
 for arch in sm_120 sm_121 sm_120a sm_121a; do
