@@ -854,19 +854,21 @@ if [ "$rc" -eq 0 ]; then
 	else
 		skip "the program with a second clang: no clang of another major in $LLVM/bin"
 	fi
+	absent_major=98
 	# A clang of a major the SDK has no libdevice for (a stub that says it is
-	# clang 22 and runs the SDK's clang) is refused by the SDK's clang++,
-	# naming the clang and the majors the SDK has.
-	mkdir -p "$W/clang22"
-	printf '#!/bin/sh\ncase "$*" in\n*--version*) echo "clang version 22.1.0"; exit 0 ;;\nesac\nexec /usr/bin/clang++ "$@"\n' >"$W/clang22/clang++"
-	chmod 755 "$W/clang22/clang++"
-	build_program "$W/launch_22" "$W/clang22/clang++"
+	# clang 98, a major no LLVM package has, so the result does not depend on
+	# which packages the host holds, and runs the SDK's clang) is refused by
+	# the SDK's clang++, naming the clang and the majors the SDK has.
+	mkdir -p "$W/clang_absent"
+	printf '#!/bin/sh\ncase "$*" in\n*--version*) echo "clang version %s.1.0"; exit 0 ;;\nesac\nexec /usr/bin/clang++ "$@"\n' "$absent_major" >"$W/clang_absent/clang++"
+	chmod 755 "$W/clang_absent/clang++"
+	build_program "$W/launch_absent" "$W/clang_absent/clang++"
 	rc=$?
-	[ "$rc" -ne 0 ] && [ ! -e "$W/launch_22" ] &&
-	    grep -qF "$W/clang22/clang++ is clang 22" "$W/launch_22.log" &&
-	    grep -q "libdevice only for clang .*$sdk_major" "$W/launch_22.log"
-	expect_rc "a clang 22 is refused by name, with the majors the SDK has" "$?" 0
-	[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/launch_22.log"
+	[ "$rc" -ne 0 ] && [ ! -e "$W/launch_absent" ] &&
+	    grep -qF "$W/clang_absent/clang++ is clang $absent_major" "$W/launch_absent.log" &&
+	    grep -q "libdevice only for clang .*$sdk_major" "$W/launch_absent.log"
+	expect_rc "a clang $absent_major is refused by name, with the majors the SDK has" "$?" 0
+	[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/launch_absent.log"
 fi
 
 # ---- the manual and the README -------------------------------------------
