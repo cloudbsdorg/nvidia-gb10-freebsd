@@ -48,6 +48,49 @@ SDK_ARCHS="sm_120 sm_120a sm_121 sm_121a"
 # built for (the lowest clang accepts, so the bitcode is target-neutral).
 PTX_PROBE_ARCH=sm_120
 LIBDEVICE_ARCH=sm_50
+# The device triple libdevice's text is encoded for.
+NVPTX_TRIPLE=nvptx64-nvidia-cuda
+# The module flag libdevice must not carry: clang sets it in every device
+# module, and its Override behaviour makes two different values a link error.
+LIBDEVICE_DROPPED_FLAG=nvvm-reflect-ftz
+
+# drop_module_flag FILE FLAG: remove the module flag FLAG from the LLVM text
+# FILE: its node (!N = !{i32 BEHAVIOUR, !"FLAG", VALUE}) and its entry in
+# !llvm.module.flags.  The first pass finds the node, the second writes the
+# text without it.  A FILE without the flag is left as it is (a clang that no
+# longer writes it); two such nodes, a node the list does not name, or FLAG
+# still named afterwards is a failure, with the reason.
+# Time: O(size of FILE).  Space: O(1).
+drop_module_flag() {
+	awk -v flag="$2" '
+	BEGIN { head = "^![0-9]+ = ![{]i32 [0-9]+, !\"" flag "\", " }
+	NR == FNR {
+		if ($0 ~ head) { node = $1; nodes++ }
+		next
+	}
+	$0 ~ head { next }
+	/^!llvm[.]module[.]flags = ![{].*[}]$/ {
+		list = $0
+		sub(/^[^{]*[{]/, "", list)
+		sub(/[}]$/, "", list)
+		n = split(list, entry, ", ")
+		kept = ""
+		for (i = 1; i <= n; i++) {
+			if (entry[i] == node) { named++; continue }
+			kept = kept (kept == "" ? "" : ", ") entry[i]
+		}
+		print "!llvm.module.flags = !{" kept "}"
+		next
+	}
+	{ print }
+	END { if (nodes > 1 || named != nodes) exit 3 }' "$1" "$1" >"$1.new" &&
+	    ! grep -Fq "\"$2\"" "$1.new" || {
+		echo "mksdk: the module flag $2 of $1 is not one node named once in !llvm.module.flags; it cannot be dropped" >&2
+		rm -f -- "$1.new"
+		return 1
+	}
+	mv -- "$1.new" "$1"
+}
 
 # Time: O(1).  Space: O(1).
 usage() {
@@ -349,10 +392,23 @@ printf '"compiler":{"path":"%s","version":"%s.%s.%s","major":%d,"minor":%d,"patc
 printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major":%d,"minor":%d},"fixes":%s}}\n' \
     "$(json_str "$layout")" "$arch_json" "$ptx_text" "$ptx_major" "$ptx_minor" "$(cn_fixes_json)" \
     >>"$NEW/version.json" || exit 1
-# libdevice is compiled by the clang that links it.
+# libdevice is compiled by the clang that links it.  clang writes the module
+# flag nvvm-reflect-ftz into every CUDA device module, with the LLVM
+# behaviour Override and the flush-to-zero mode of that compile (0 here).
+# Two modules with different Override values do not link, so a libdevice
+# that carried it would break every -fcuda-flush-denormals-to-zero compile
+# (nvcc --use_fast_math).  libdevice is compiled to text, the flag and its
+# entry in !llvm.module.flags are dropped, and the text is encoded as
+# bitcode; the user's module then alone sets the mode (cuda-native-libdevice(7)
+# says what each clang does with it for libdevice's own functions).
+LD_TEXT=$NEW/nvvm/libdevice/libdevice.10.ll
 "$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
-    --cuda-device-only -emit-llvm -c -O3 -nocudalib $WNO_VERSION \
-    -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$HERE/libdevice/libdevice.cu" || exit 1
+    --cuda-device-only -emit-llvm -S -O3 -nocudalib $WNO_VERSION \
+    -o "$LD_TEXT" "$HERE/libdevice/libdevice.cu" || exit 1
+drop_module_flag "$LD_TEXT" "$LIBDEVICE_DROPPED_FLAG" || exit 1
+"$CLANG" --target=$NVPTX_TRIPLE -x ir -c -emit-llvm \
+    -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$LD_TEXT" || exit 1
+rm -f -- "$LD_TEXT" || exit 1
 # The libraries: the runtime (shared and static), the device runtime
 # archive and the driver the runtime opens.  nvcc's link line names
 # lib64/stubs, so that -lcuda links without a driver on the build host; the

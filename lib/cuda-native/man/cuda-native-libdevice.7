@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 13, 2026
+.Dd December 22, 2026
 .Dt CUDA-NATIVE-LIBDEVICE 7
 .Os
 .Sh NAME
@@ -25,6 +25,16 @@ from
 .Pa lib/cuda-native/libdevice/libdevice.cu ,
 one translation unit of parts, one directory per domain, with the clang that
 will link it, so the bitcode and the user's code agree on the data layout.
+clang marks every device module with the module flag
+.Ql nvvm-reflect-ftz ,
+whose LLVM behaviour is Override and whose value is the flush-to-zero mode
+of that compile; two modules with different values do not link.
+The build therefore drops that flag from the bitcode, so a
+.Fl fcuda-flush-denormals-to-zero
+compile
+.Pq Xr nvcc 1 Fl -use_fast_math
+links it as a default compile does, and the user's module alone sets the
+mode.
 The sources are our own, written from the CUDA Math API reference (the
 function list, the rounding of each, the documented maximum error), the PTX
 ISA (the instruction each rounded or approximate form is), and public
@@ -110,8 +120,20 @@ from their definitions
 .Xr libdevice-ulp 1 ,
 .Xr cuda-native-toolchain 7
 .Sh CAVEATS
-Subnormal arguments and results are handled as numbers, not flushed to zero;
-the approximate forms follow the PTX approximate instructions.
+Subnormal arguments and results are handled as numbers, not flushed to zero,
+in a default compile; the approximate forms follow the PTX approximate
+instructions.
+Under
+.Fl -use_fast_math ,
+clang 21 gives the linked functions the flush-to-zero mode of the compile,
+so their single-precision instructions take the
+.Ql .ftz
+forms.
+clang 23 does not pass that mode to linked bitcode, and the library does not
+yet select its flush-to-zero forms itself with
+.Ql __nvvm_reflect("__CUDA_FTZ") ,
+so under clang 23 the library keeps subnormals while the user's own code
+flushes them.
 .Fn norm
 and
 .Fn rnorm
