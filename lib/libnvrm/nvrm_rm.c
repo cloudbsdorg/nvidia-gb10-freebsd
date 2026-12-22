@@ -121,5 +121,6 @@ const nvrm_backend_ops nvrm_backend_rm_ops = {
 	.gpu_processes = nvrm_rm_gpu_processes,
 	.mem = &nvrm_rm_mem_ops,
 	.chan = &nvrm_rm_chan_ops,
+	.gpu_rm_instance = nvrm_rm_gpu_device_instance,
 };
 /* CPD-ON */

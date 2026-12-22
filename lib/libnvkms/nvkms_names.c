@@ -33,6 +33,9 @@ static const struct nvkms_name_entry error_names[] = {
 	{ NVKMS_E_NODEV, "not_found", "no such GPU, disp, connector or head" },
 	{ NVKMS_E_NOSUP, "not_supported", "not supported by the backend" },
 	{ NVKMS_E_NOENT, "nothing_to_report", "there is nothing to report" },
+	{ NVKMS_E_BADINSTANCE, "invalid_rm_device_instance",
+	    "the RM device instance of the GPU is missing or outside the range "
+	    "NVKMS accepts; see nvkms(3)" },
 };
 
 static const struct nvkms_name_entry connector_type_names[] = {

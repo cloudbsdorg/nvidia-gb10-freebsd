@@ -24,6 +24,7 @@ static struct {
 	int		version_parts;	/* 1 = the version_* sysctls exist */
 	int		ngpus;
 	uint32_t	gpu_id[2];
+	uint32_t	device_instance[2]; /* GET_ID_INFO_V2 deviceInstance */
 	int		have_card[2];
 	int		fn_wc;		/* sysctl wc value; -1 = sysctl fails */
 	int		fn_cache_line;	/* sysctl cache line size; -1 = no answer */
@@ -124,6 +125,8 @@ reset_kernel(void)
 	K.ngpus = 1;
 	K.gpu_id[0] = 0x0d00;
 	K.gpu_id[1] = 0x0e00;
+	K.device_instance[0] = 0;
+	K.device_instance[1] = 1;
 	K.have_card[0] = K.have_card[1] = 1;
 	K.fn_wc = 1;
 	K.fn_cache_line = 64;

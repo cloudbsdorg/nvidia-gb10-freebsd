@@ -177,6 +177,7 @@ test_boot_select(void)
 	X("model", test_model_unified) \
 	X("model", test_model_altra) \
 	X("model", test_model_unknown_and_sparse) \
+	X("model", test_device_rm_instance) \
 	X("model", test_device_versions) \
 	X("model", test_model_injections) \
 	X("model", test_model_engine) \

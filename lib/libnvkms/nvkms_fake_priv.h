@@ -51,6 +51,7 @@ typedef struct nvkms_fake_disp {
 /* One made-up GPU. */
 typedef struct nvkms_fake_gpu {
 	uint32_t	rm_gpu_id;
+	uint32_t	rm_device_instance;	/* what RM reports for the GPU */
 	char		name[NVKMS_GPU_NAME_MAX];
 	char		uuid[NVKMS_UUID_MAX];
 	unsigned	ndisp;

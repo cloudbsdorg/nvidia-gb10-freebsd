@@ -4,7 +4,7 @@
  *
  * Exercise allocation failures with a local ioctl and allocator stub.
  */
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/ioccom.h>
 
 #include <assert.h>
@@ -17,7 +17,13 @@
 
 #include <nvkms-api.h>
 #include <nvkms-ioctl.h>
+#include <nvrm/nvrm_device.h>
 
+#ifdef NDEBUG
+#error "these tests run their setup inside assert(): build without NDEBUG"
+#endif
+
+#include "nvkms_fake_priv.h"
 #include "nvkms_real_priv.h"
 
 enum {
@@ -336,6 +342,137 @@ check_fake_cleanup(void)
 	return (0);
 }
 
+/* The public error values already shipped must keep their numbers. */
+_Static_assert(NVKMS_OK == 0 && NVKMS_E_NOBACKEND == 1 && NVKMS_E_OPEN == 2 &&
+    NVKMS_E_VERSION == 3 && NVKMS_E_IO == 4 && NVKMS_E_NOMEM == 5 &&
+    NVKMS_E_INVAL == 6 && NVKMS_E_NODEV == 7 && NVKMS_E_NOSUP == 8 &&
+    NVKMS_E_NOENT == 9, "existing nvkms_error values must not renumber");
+_Static_assert(NVKMS_E_BADINSTANCE == NVKMS_E_NOENT + 1 &&
+    NVKMS_E__COUNT == NVKMS_E_BADINSTANCE + 1,
+    "a new error code is appended after the existing ones");
+
+static unsigned
+check_fake_instance_validation_order(void)
+{
+	const nvkms_backend_ops *ops = nvkms_backend_select("fake");
+	nvkms_ctx ctx = { .ops = ops, .ngpu = 1 };
+	nvkms_device sentinel = {0};
+	nvkms_device *dev = &sentinel;
+	unsigned count;
+	char err[192];
+	int rc;
+
+	assert(ops != NULL);
+	assert(unsetenv("NVKMS_FAKE_FAIL") == 0);
+	assert(ops->list_gpus(NULL, ctx.gpu, 1, &count, err, sizeof(err)) ==
+	    NVKMS_OK);
+	ctx.gpu[0].rm_device_instance = NVRM_RM_DEVICE_INSTANCE_COUNT;
+	assert(setenv("NVKMS_FAKE_FAIL", "alloc", 1) == 0);
+	rc = nvkms_device_alloc(&ctx, 0, &dev, err, sizeof(err));
+	assert(unsetenv("NVKMS_FAKE_FAIL") == 0);
+	if (rc != NVKMS_E_BADINSTANCE || dev != NULL) {
+		puts("FAIL an invalid instance is refused before any backend fault");
+		return (1);
+	}
+	puts("ok an invalid instance is refused before any backend fault");
+	return (0);
+}
+
+/* The widest values fit a 256-byte buffer with the whole text intact. */
+static unsigned
+check_widest_refusal(void)
+{
+	const nvkms_backend_ops *ops = nvkms_backend_select("fake");
+	nvkms_ctx ctx = { .ops = ops, .ngpu = 1 };
+	nvkms_device *dev = NULL;
+	unsigned count;
+	char err[256];
+	bool intact;
+	int rc;
+
+	assert(ops != NULL);
+	assert(unsetenv("NVKMS_FAKE_FAIL") == 0);
+	assert(ops->list_gpus(NULL, ctx.gpu, 1, &count, err, sizeof(err)) ==
+	    NVKMS_OK);
+	ctx.gpu[0].identity.rm_gpu_id = UINT32_MAX;
+	ctx.gpu[0].rm_device_instance = UINT32_MAX;
+	rc = nvkms_device_alloc(&ctx, 0, &dev, err, sizeof(err));
+	intact = strlen(err) < sizeof(err) - 1 &&
+	    strstr(err, "for this GPU only") != NULL &&
+	    strstr(err, "4294967295") != NULL;
+	printf("%s the widest refusal text fits 256 bytes whole\n",
+	    rc == NVKMS_E_BADINSTANCE && dev == NULL && intact ? "ok" : "FAIL");
+	return (rc != NVKMS_E_BADINSTANCE || dev != NULL || !intact);
+}
+
+static unsigned
+check_fake_instances(void)
+{
+	const nvkms_backend_ops *ops = nvkms_backend_select("fake");
+	nvkms_gpu_entry capped[1], full_list[NVKMS_MAX_GPUS];
+	nvkms_device sentinel = {0};
+	nvkms_device *dev = NULL;
+	unsigned count, failures = 0;
+	char err[192];
+	int rc;
+
+	assert(ops != NULL);
+	assert(unsetenv("NVKMS_FAKE_FAIL") == 0);
+	assert(nvkms_fake_gpu_total >= 2 && nvkms_fake_gpu_total <= nitems(full_list));
+	/* A list capacity below the fixture's GPU count truncates the list. */
+	memset(capped, 0, sizeof(capped));
+	assert(ops->list_gpus(NULL, capped, nitems(capped), &count,
+	    err, sizeof(err)) == NVKMS_OK);
+	assert(count == nitems(capped));
+	assert(ops->list_gpus(NULL, full_list, nitems(full_list), &count,
+	    err, sizeof(err)) == NVKMS_OK);
+	assert(count == nvkms_fake_gpu_total);
+	for (unsigned i = 0; i < count; i++) {
+		if (!full_list[i].have_rm_device_instance ||
+		    full_list[i].rm_device_instance !=
+		    nvkms_fake_gpus[i].rm_device_instance)
+			failures++;
+	}
+	/* The fixture's instances run against the listing order, and no two
+	 * GPUs share one: allocation takes the first match. */
+	assert(full_list[0].rm_device_instance != 0);
+	for (unsigned i = 0; i < count; i++)
+		for (unsigned j = i + 1; j < count; j++)
+			assert(full_list[i].rm_device_instance !=
+			    full_list[j].rm_device_instance);
+	printf("%s fake GPUs publish their instances\n", failures ? "FAIL" : "ok");
+
+	/* Keep the second GPU's instance (0) but give it the first GPU's ID. The
+	 * fixture GPUs differ in shape (a display adapter with connectors, a
+	 * compute adapter with none), so the shape tells which one was used. */
+	assert(nvkms_fake_gpus[0].disp[0].nconn != 0 &&
+	    nvkms_fake_gpus[1].disp[0].nconn == 0);
+	full_list[1].identity.rm_gpu_id = full_list[0].identity.rm_gpu_id;
+	rc = ops->alloc_device(NULL, &full_list[1], &dev, err, sizeof(err));
+	if (rc != NVKMS_OK || dev == NULL || dev->ndisp != 1 ||
+	    dev->disp[0].nconn != 0) {
+		puts("FAIL fake allocation follows the instance");
+		failures++;
+	} else {
+		puts("ok fake allocation follows the instance");
+	}
+	if (dev != NULL)
+		ops->free_device(NULL, dev);
+
+	full_list[1].rm_device_instance = 0;
+	for (unsigned i = 0; i < nvkms_fake_gpu_total; i++)
+		if (nvkms_fake_gpus[i].rm_device_instance >=
+		    full_list[1].rm_device_instance)
+			full_list[1].rm_device_instance =
+			    nvkms_fake_gpus[i].rm_device_instance + 1;
+	dev = &sentinel;
+	assert(ops->alloc_device(NULL, &full_list[1], &dev, err,
+	    sizeof(err)) == NVKMS_E_NODEV);
+	assert(dev == NULL && strstr(err, "no GPU with RM device instance"));
+
+	return (failures);
+}
+
 static unsigned
 check_display_scope(void)
 {
@@ -395,5 +532,8 @@ main(void)
 	failures += check_query_errors(&real);
 	failures += check_connector_mismatch(&real);
 	failures += check_fake_cleanup();
+	failures += check_fake_instances();
+	failures += check_fake_instance_validation_order();
+	failures += check_widest_refusal();
 	return (failures != 0);
 }

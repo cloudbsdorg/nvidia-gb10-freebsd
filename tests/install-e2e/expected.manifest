@@ -86,6 +86,7 @@
 /usr/local/share/man/man3/nvrm_device_get.3 link nvrm.3
 /usr/local/share/man/man3/nvrm_device_info_get.3 link nvrm.3
 /usr/local/share/man/man3/nvrm_device_refresh.3 link nvrm.3
+/usr/local/share/man/man3/nvrm_device_rm_instance.3 link nvrm.3
 /usr/local/share/man/man3/nvrm_driver_version.3 link nvrm.3
 /usr/local/share/man/man3/nvrm_enumerate.3 link nvrm.3
 /usr/local/share/man/man3/nvrm_error_id.3 link nvrm.3

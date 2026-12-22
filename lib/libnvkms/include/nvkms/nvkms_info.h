@@ -24,6 +24,7 @@ enum nvkms_error {
 	NVKMS_E_NODEV,		/* no such GPU, disp, connector or head */
 	NVKMS_E_NOSUP,		/* the backend does not provide it */
 	NVKMS_E_NOENT,		/* there is nothing to report */
+	NVKMS_E_BADINSTANCE,	/* missing or invalid RM device instance */
 	NVKMS_E__COUNT
 };
 

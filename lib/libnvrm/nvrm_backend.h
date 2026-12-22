@@ -175,6 +175,9 @@ typedef struct nvrm_backend_ops {
 	const struct nvrm_chan_ops *chan;
 	/* OS events (S4); NULL when the backend has none. */
 	const struct nvrm_event_ops *event;
+	/* The RM device instance at attach: false, writing nothing, when this
+	 * GPU has none; NULL when the provider never has one. */
+	bool (*gpu_rm_instance)(const nvrm_gpu *gpu, uint32_t *instance);
 } nvrm_backend_ops;
 
 /* Registry. */

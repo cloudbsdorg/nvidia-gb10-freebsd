@@ -46,11 +46,12 @@
  * discovery, NVRM_1.1 for memory and VA, NVRM_1.2 for version numbers,
  * NVRM_1.3 for channels, NVRM_2.0 for the published chip family names,
  * NVRM_2.1 for the extended device, memory and compute calls,
- * NVRM_2.2 for the monitor, NVRM_2.3 for semaphores and events).
+ * NVRM_2.2 for the monitor, NVRM_2.3 for semaphores and events, and
+ * NVRM_2.4 for the RM device instance accessor).
  * PROVISIONAL: the interface and the structures below are frozen at the first
  * package release and not before; a future version may still reshape them. */
 #define NVRM_API_MAJOR		2
-#define NVRM_API_MINOR		3
+#define NVRM_API_MINOR		4
 
 #include <nvrm/nvrm_info.h>
 #include <nvrm/nvrm_device.h>

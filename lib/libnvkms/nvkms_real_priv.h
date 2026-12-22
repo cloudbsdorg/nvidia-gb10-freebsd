@@ -21,13 +21,12 @@
 
 struct nvkms_real {
 	int	fd;
-	/* The GPUs, found through libnvrm: the RM device id of a GPU is
-	 * what the NVKMS device allocation names. */
+	/* The attached GPUs and their RM device instances. */
 	nvrm_ctx	*rm;
 };
 
 /* The NVKMS requests (nvkms_query.c): read the display of a GPU. */
-int	nvkms_query_device(struct nvkms_real *r, uint32_t rm_gpu_id,
+int	nvkms_query_device(struct nvkms_real *r, uint32_t rm_device_instance,
 	    nvkms_device *dev, char *err, size_t errlen);
 void	nvkms_query_free(struct nvkms_real *r, nvkms_device *dev);
 

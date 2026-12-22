@@ -6,6 +6,8 @@
  *   requests from the fixtures the build links.
  */
 
+#include <sys/param.h>
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -112,10 +114,10 @@ fake_driver_version(nvkms_backend *be, nvrm_version *out)
 }
 
 static int
-fake_list_gpus(nvkms_backend *be, nvkms_gpu *list, unsigned max, unsigned *n,
-    char *err, size_t errlen)
+fake_list_gpus(nvkms_backend *be, nvkms_gpu_entry *list, unsigned max,
+    unsigned *n, char *err, size_t errlen)
 {
-	unsigned i, count = 0;
+	unsigned count, i;
 
 	(void)be;
 	*n = 0;
@@ -126,15 +128,18 @@ fake_list_gpus(nvkms_backend *be, nvkms_gpu *list, unsigned max, unsigned *n,
 	}
 	if (failed(NVKMS_FAKE_FAIL_NOGPU))
 		return (NVKMS_OK);
-	for (i = 0; i < nvkms_fake_gpu_total && count < max; i++) {
+	count = MIN(max, nvkms_fake_gpu_total);
+	for (i = 0; i < count; i++) {
 		const nvkms_fake_gpu *g = &nvkms_fake_gpus[i];
+		nvkms_gpu *gpu = &list[i].identity;
 
-		list[count].rm_gpu_id = g->rm_gpu_id;
-		(void)snprintf(list[count].name, sizeof(list[count].name), "%s",
-		    g->name);
-		(void)snprintf(list[count].uuid, sizeof(list[count].uuid), "%s",
-		    g->uuid);
-		count++;
+		list[i] = (nvkms_gpu_entry){
+			.rm_device_instance = g->rm_device_instance,
+			.have_rm_device_instance = true,
+		};
+		gpu->rm_gpu_id = g->rm_gpu_id;
+		(void)snprintf(gpu->name, sizeof(gpu->name), "%s", g->name);
+		(void)snprintf(gpu->uuid, sizeof(gpu->uuid), "%s", g->uuid);
 	}
 	*n = count;
 	return (NVKMS_OK);
@@ -282,8 +287,8 @@ nomem:
 }
 
 static int
-fake_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
-    char *err, size_t errlen)
+fake_alloc_device(nvkms_backend *be, const nvkms_gpu_entry *gpu,
+    nvkms_device **devp, char *err, size_t errlen)
 {
 	const nvkms_fake_gpu *fg = NULL;
 	nvkms_device *dev;
@@ -305,14 +310,16 @@ fake_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
 		return (NVKMS_E_IO);
 	}
 	for (d = 0; d < nvkms_fake_gpu_total; d++) {
-		if (nvkms_fake_gpus[d].rm_gpu_id == gpu->rm_gpu_id) {
+		if (nvkms_fake_gpus[d].rm_device_instance ==
+		    gpu->rm_device_instance) {
 			fg = &nvkms_fake_gpus[d];
 			break;
 		}
 	}
 	if (fg == NULL) {
-		nvkms_set_err(err, errlen,
-		    "the fake backend knows no GPU with that RM device id");
+		nvkms_set_errf(err, errlen,
+		    "the fake backend has no GPU with RM device instance %u",
+		    gpu->rm_device_instance);
 		return (NVKMS_E_NODEV);
 	}
 	dev = calloc(1, sizeof(*dev));

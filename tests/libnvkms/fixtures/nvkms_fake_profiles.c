@@ -82,11 +82,14 @@ static const nvkms_fake_disp disps_compute[] = {
 };
 
 static const nvkms_fake_gpu gpus[] = {
-	{ .rm_gpu_id = 0, .name = "made-up display adapter",
+	/* The instances run against the listing order, as RM may report them. */
+	{ .rm_gpu_id = 0, .rm_device_instance = 1,
+	  .name = "made-up display adapter",
 	  .uuid = "GPU-00000000-0000-4000-8000-0000000000a1",
 	  .ndisp = sizeof(disps_display) / sizeof(disps_display[0]),
 	  .disp = disps_display },
-	{ .rm_gpu_id = 1, .name = "made-up compute adapter",
+	{ .rm_gpu_id = 1, .rm_device_instance = 0,
+	  .name = "made-up compute adapter",
 	  .uuid = "GPU-00000000-0000-4000-8000-0000000000a2",
 	  .ndisp = sizeof(disps_compute) / sizeof(disps_compute[0]),
 	  .disp = disps_compute },

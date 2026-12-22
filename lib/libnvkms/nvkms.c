@@ -7,11 +7,14 @@
  */
 
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <nvrm/nvrm_device.h>
 
 #include "nvkms_backend.h"
 
@@ -21,6 +24,18 @@ nvkms_set_err(char *buf, size_t len, const char *msg)
 	if (buf == NULL || len == 0)
 		return;
 	(void)snprintf(buf, len, "%s", msg);
+}
+
+void
+nvkms_set_errf(char *buf, size_t len, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (buf == NULL || len == 0)
+		return;
+	va_start(ap, fmt);
+	(void)vsnprintf(buf, len, fmt, ap);
+	va_end(ap);
 }
 
 void
@@ -187,8 +202,40 @@ nvkms_gpu_get(const nvkms_ctx *ctx, unsigned index, nvkms_gpu *out)
 {
 	if (index >= ctx->ngpu || out == NULL)
 		return (NVKMS_E_NODEV);
-	*out = ctx->gpu[index];
+	*out = ctx->gpu[index].identity;
 	return (NVKMS_OK);
+}
+
+/* NVIDIA 580.178.04 rejects an RM GPU device id at or above NV_MAX_DEVICES
+ * in the NVKMS device allocation of nvkms-rm.c. */
+static bool
+rm_instance_usable(const nvkms_gpu_entry *gpu)
+{
+	return (gpu->have_rm_device_instance &&
+	    gpu->rm_device_instance < NVRM_RM_DEVICE_INSTANCE_COUNT);
+}
+
+/* The cause first, which names the GPU and the value, then the action and the
+ * scope. The text is bounded by the caller's buffer and a short buffer cuts
+ * the end, so the cause survives. */
+static void
+rm_instance_refusal(const nvkms_gpu_entry *gpu, char *err, size_t errlen)
+{
+	const char scope[] = "display allocation was skipped for this GPU only; "
+	    "see nvkms(3)";
+
+	if (!gpu->have_rm_device_instance)
+		nvkms_set_errf(err, errlen,
+		    "RM GPU ID 0x%08x (%u) has no RM device instance: the RM "
+		    "provider reports none; %s",
+		    gpu->identity.rm_gpu_id, gpu->identity.rm_gpu_id, scope);
+	else
+		nvkms_set_errf(err, errlen,
+		    "RM reported instance %u for RM GPU ID 0x%08x (%u), "
+		    "outside the NVKMS range 0-%u; %s",
+		    gpu->rm_device_instance, gpu->identity.rm_gpu_id,
+		    gpu->identity.rm_gpu_id, NVRM_RM_DEVICE_INSTANCE_COUNT - 1,
+		    scope);
 }
 
 int
@@ -204,12 +251,16 @@ nvkms_device_alloc(nvkms_ctx *ctx, unsigned gpu_index, nvkms_device **devp,
 		nvkms_set_err(err, errlen, "no such GPU");
 		return (NVKMS_E_NODEV);
 	}
+	if (!rm_instance_usable(&ctx->gpu[gpu_index])) {
+		rm_instance_refusal(&ctx->gpu[gpu_index], err, errlen);
+		return (NVKMS_E_BADINSTANCE);
+	}
 	rc = ctx->ops->alloc_device(ctx->be, &ctx->gpu[gpu_index], &dev, err,
 	    errlen);
 	if (rc != NVKMS_OK)
 		return (rc);
 	dev->ctx = ctx;
-	dev->rm_gpu_id = ctx->gpu[gpu_index].rm_gpu_id;
+	dev->rm_gpu_id = ctx->gpu[gpu_index].identity.rm_gpu_id;
 	*devp = dev;
 	return (NVKMS_OK);
 }

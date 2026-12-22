@@ -76,7 +76,7 @@ int		nvkms_gpu_get(const nvkms_ctx *ctx, unsigned index,
  * connector.  Nothing on the display changes: the allocation asks the driver
  * for a handle and reads; it takes no ownership.
  *
- * On failure nothing is allocated and err (if not NULL) holds a one-line
+ * On failure *devp is NULL and err (if not NULL) holds a one-line
  * message.  nvkms_device_free() releases the device and everything read
  * from it, in the reverse order.
  */

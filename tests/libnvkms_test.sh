@@ -146,6 +146,25 @@ python3 -I "$T/schema_validate.py" "$L/schema/nvkms-info-2.schema.json" \
 expect_rc "schema 2 refuses an open error with no message" $? 1
 grep -q 'missing message' "$W/schema-bad-error.out"
 expect_rc "invalid open errors report the missing field" $? 0
+# Both schema versions distinguish GPU identity from device allocation.
+python3 -I - "$L/schema" "$REPO/lib/libnvrm/man/nvrm.3" <<'PY_CHECK'
+import json
+from pathlib import Path
+import sys
+
+schemas, manual = map(Path, sys.argv[1:])
+for version in (1, 2):
+    schema = json.loads((schemas / f"nvkms-info-{version}.schema.json").read_text())
+    description = schema["definitions"]["gpu"]["properties"]["rm_gpu_id"]["description"]
+    assert "RM-assigned GPU identifier" in description, version
+    assert "NVKMS allocation uses a separate RM device instance" in description, version
+
+text = manual.read_text()
+assert ".Va rm_gpu_id\nmember holds the RM-assigned GPU identifier." in text
+assert "NVKMS allocation uses the separate device instance" in text
+PY_CHECK
+expect_rc "schemas and nvrm(3) distinguish GPU identity from the allocation instance" $? 0
+
 # the schema the tool prints is the checked-in schema
 "$INFO" --schema >"$W/schema-printed.json" 2>&1
 cmp -s "$W/schema-printed.json" "$L/schema/nvkms-info-2.schema.json"; rc=$?
@@ -259,6 +278,32 @@ rc=$?
 if [ $rc -ne 0 ]; then ok "man lint plant: a broken page fails mandoc"; else bad "man lint plant: broken page passed"; fi
 grep -q "NVKMS_E_NOENT" "$L/man/nvkms.3"; rc=$?
 expect_rc "nvkms(3) documents the error code NVKMS_E_NOENT" $rc 0
+grep -q "NVKMS_E_BADINSTANCE" "$L/man/nvkms.3"; rc=$?
+expect_rc "nvkms(3) documents the error code NVKMS_E_BADINSTANCE" $rc 0
+grep -q "invalid_rm_device_instance" "$L/man/nvkms.3"; rc=$?
+expect_rc "nvkms(3) names the invalid_rm_device_instance identifier" $rc 0
+grep -q "NVRM_RM_DEVICE_INSTANCE_COUNT" "$L/man/nvkms.3" &&
+    grep -q "nvrm_device_rm_instance" "$L/man/nvkms.3"; rc=$?
+expect_rc "nvkms(3) states the instance range with the public names" $rc 0
+grep -q "NV_MAX_DEVICES" "$L/man/nvkms.3" "$L/nvkms-info/nvkms-info.8"; rc=$?
+expect_rc "the public pages do not present NV_MAX_DEVICES as the limit" $rc 1
+grep -q "can differ from" "$L/nvkms-info/nvkms-info.8" &&
+    grep -q "invalid_rm_device_instance" "$L/nvkms-info/nvkms-info.8"; rc=$?
+expect_rc "nvkms-info(8) names the error identifier" $rc 0
+grep -Eq "nvkms-rm\.c[:[:space:]]*[0-9]|at lines [0-9]" "$REPO/README.md" "$L/man/nvkms.3" \
+    "$L/../libnvrm/man/nvrm.3" "$L/nvkms-info/nvkms-info.8"; rc=$?
+expect_rc "the shipped pages cite no source line numbers" $rc 1
+grep -rEq "nvkms-rm\.c[:-][0-9]" "$L" --include='*.c' --include='*.h'; rc=$?
+expect_rc "the library sources cite no nvkms-rm.c line numbers" $rc 1
+grep -q "libnvrm defect" "$L/man/nvkms.3" &&
+    grep -q "does not show the RM device instance" "$L/nvkms-info/nvkms-info.8"; rc=$?
+expect_rc "nvkms-info(8) says where the instance is shown" $rc 0
+_last=$(awk '/define[[:space:]]+NVRM_RM_DEVICE_INSTANCE_COUNT/ { sub(/U$/, "", $3); print $3 - 1 }' \
+    "$L/../libnvrm/include/nvrm/nvrm_device.h")
+grep -q "zero through $_last" "$L/man/nvkms.3" &&
+    grep -q "0 through $_last" "$L/nvkms-info/nvkms-info.8" &&
+    grep -q "0 through $_last" "$REPO/README.md"; rc=$?
+expect_rc "the pages state the range the header publishes ($_last)" $rc 0
 grep -q "NVKMS_OPEN_READONLY" "$L/man/nvkms.3"; rc=$?
 expect_rc "nvkms(3) documents the read-only flag" $rc 0
 grep -q "Xr nvkms 7" "$L/man/nvkms.3"; rc=$?
@@ -457,13 +502,17 @@ cc "$@" -Wno-unused-parameter -fsanitize=shift -fno-sanitize-recover=shift \
     "$T/nvkms_query_test.c" "$T/fixtures/nvkms_fake_profiles.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
     -o "$W/nvkms_query_test" >"$W/build-query-test.log" 2>&1 && \
     "$W/nvkms_query_test" >"$W/query-test.out" 2>&1
-expect_rc "query allocation keeps refusal status and unwinds safely" $? 0
+rc=$?
+if [ "$rc" -ne 0 ] && [ -f "$W/query-test.out" ]; then cat "$W/query-test.out"; fi
+expect_rc "query allocation keeps refusal status and unwinds safely" "$rc" 0
 cc "$@" -Wl,--wrap=open,--wrap=stat,--wrap=devname_r,--wrap=fdevname_r \
-    -Wl,--wrap=nvrm_enumerate \
-    "$T/nvkms_real_test.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
+    -Wl,--wrap=nvrm_enumerate,--wrap=nvrm_close,--wrap=nvrm_device_rm_instance,--wrap=ioctl \
+    -I"$REPO/lib/libnvrm" "$T/nvkms_real_test.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
     -o "$W/nvkms_real_test" >"$W/build-real-test.log" 2>&1 && \
     "$W/nvkms_real_test" >"$W/real-test.out" 2>&1
-expect_rc "real open validates path length, uses CLOEXEC and pins RM" $? 0
+rc=$?
+if [ "$rc" -ne 0 ] && [ -f "$W/real-test.out" ]; then cat "$W/real-test.out"; fi
+expect_rc "real open and allocation obey the RM mapping and path contracts" "$rc" 0
 cc "$@" "$T/nvkms_edid_test.c" "$static_libs" -L"$O/libnvrm" -lnvrm \
     -o "$W/nvkms_edid_test" >"$W/build-edid-test.log" 2>&1 && \
     "$W/nvkms_edid_test" >"$W/edid-test.out" 2>&1

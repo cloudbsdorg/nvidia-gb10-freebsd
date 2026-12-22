@@ -179,6 +179,10 @@ never sets a mode: it reads what the driver reports.
 sends the NVKMS version string in the device allocation request.
 On success it reads the disps, connectors, heads, EDID and modes of the
 allocated display device.
+On failure it stores
+.Dv NULL
+in
+.Pf * Fa devp .
 .Fn nvkms_disp_display_scope
 returns
 .Dq static .
@@ -233,7 +237,7 @@ on success and an
 otherwise.
 The other calls return a count, a pointer, a version or a name.
 .Sh ERRORS
-.Bl -tag -width "NVKMS_E_NOENT"
+.Bl -tag -width "NVKMS_E_BADINSTANCE"
 .It Dv NVKMS_E_NOBACKEND
 No backend is usable, or the environment names an unknown backend.
 .It Dv NVKMS_E_OPEN
@@ -249,6 +253,28 @@ A bad argument, an unknown backend or flag in the open options, or options
 that were built for another version of the library.
 .It Dv NVKMS_E_NODEV
 No such GPU, disp, connector, head or mode.
+.It Dv NVKMS_E_BADINSTANCE
+The GPU's RM device instance, read with
+.Fn nvrm_device_rm_instance ,
+is missing or outside the NVKMS allocation range for RM GPUs, zero through 31
+(below
+.Dv NVRM_RM_DEVICE_INSTANCE_COUNT ,
+see
+.Xr nvrm 3 ) .
+NVIDIA's MIT 580.178.04 driver enforces this limit in the NVKMS device
+allocation (the
+.Pa nvkms-rm.c
+file of
+.Pa src/nvidia-modeset ) .
+Allocation stops before sending an NVKMS request.
+For an instance RM reported, check that the driver and library versions
+match and report the values.
+A GPU for which the RM provider reports no instance is a libnvrm defect:
+report it with the libnvrm version that
+.Xr nvrm-info 8
+prints.
+The error identifier is
+.Dq invalid_rm_device_instance .
 .It Dv NVKMS_E_NOSUP
 The backend does not provide it.
 .It Dv NVKMS_E_NOENT

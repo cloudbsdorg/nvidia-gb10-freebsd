@@ -1829,3 +1829,9 @@ Resume: read bottom-up; scratch in tmp/w (dev build: tmp/w/build.sh builds the h
 ## 2026-12-21 — Track #2847, GB10 read-only check
 
 - Built a fixture-free, statically linked FreeBSD arm64 `nvkms-info` with the base toolchain and copied it to a scratch directory on the GB10 test host. The unprivileged session found `/dev/nvidia-modeset` absent, so it skipped the listing. The exact result is in the ticket report.
+
+## 2026-12-21 — Track #2847, RM device instance for NVKMS inventory
+
+- Retain the device instance returned by the attach-time RM GPU ID lookup and pass it to NVKMS allocation. Keep the original RM GPU identifier in the inventory. An unavailable or out-of-range mapping returns `NVKMS_E_BADINSTANCE` with a per-GPU diagnostic before the allocation ioctl.
+- NVIDIA's MIT 580.178.04 driver compares the allocation request with RM's `deviceInstance` in `src/nvidia-modeset/src/nvkms-rm.c:4316` and rejects ordinary RM device instances at or above `NV_MAX_DEVICES` in lines 4493–4496.
+- The guarded regression exercises the real NVKMS request builder with three out-of-order instances, including GB206 at a nonzero instance and GB10 at instance zero. Live allocation remains unverified on this host because the modeset device node is absent.

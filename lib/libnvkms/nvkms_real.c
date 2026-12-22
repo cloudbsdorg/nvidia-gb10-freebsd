@@ -158,8 +158,8 @@ real_driver_version(nvkms_backend *be, nvrm_version *out)
 }
 
 static int
-real_list_gpus(nvkms_backend *be, nvkms_gpu *list, unsigned max, unsigned *n,
-    char *err, size_t errlen)
+real_list_gpus(nvkms_backend *be, nvkms_gpu_entry *list, unsigned max,
+    unsigned *n, char *err, size_t errlen)
 {
 	struct nvkms_real *r = (struct nvkms_real *)be;
 	unsigned i, count = 0;
@@ -171,24 +171,28 @@ real_list_gpus(nvkms_backend *be, nvkms_gpu *list, unsigned max, unsigned *n,
 		nvrm_device *dev = nvrm_device_get(r->rm, i);
 		const nvrm_device_info *info;
 		const nvrm_str *name;
+		nvkms_gpu_entry *entry = &list[count];
+		nvkms_gpu *gpu = &entry->identity;
 
 		if (dev == NULL)
 			continue;
 		info = nvrm_device_info_get(dev);
-		/* A GPU without an RM device id cannot be given a display
-		 * device: the allocation names the GPU by that id. */
+		/* The public identity of a GPU is its RM GPU ID, a plain
+		 * integer in the listing: a GPU RM does not identify has no
+		 * identity to list, and the instance does not replace it. */
 		if (!NVRM_HAVE(info->rm_gpu_id))
 			continue;
-		list[count].rm_gpu_id = (uint32_t)info->rm_gpu_id.value;
-		list[count].name[0] = '\0';
-		list[count].uuid[0] = '\0';
+		*entry = (nvkms_gpu_entry){0};
+		entry->have_rm_device_instance =
+		    nvrm_device_rm_instance(dev, &entry->rm_device_instance);
+		gpu->rm_gpu_id = (uint32_t)info->rm_gpu_id.value;
 		name = &info->device_name;
 		if (NVRM_HAVE(*name))
-			nvkms_copy_printable(list[count].name,
-			    sizeof(list[count].name), name->value, sizeof(name->value));
+			nvkms_copy_printable(gpu->name,
+			    sizeof(gpu->name), name->value, sizeof(name->value));
 		if (NVRM_HAVE(info->uuid))
-			nvkms_copy_printable(list[count].uuid,
-			    sizeof(list[count].uuid), info->uuid.value,
+			nvkms_copy_printable(gpu->uuid,
+			    sizeof(gpu->uuid), info->uuid.value,
 			    sizeof(info->uuid.value));
 		count++;
 	}
@@ -197,8 +201,8 @@ real_list_gpus(nvkms_backend *be, nvkms_gpu *list, unsigned max, unsigned *n,
 }
 
 static int
-real_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
-    char *err, size_t errlen)
+real_alloc_device(nvkms_backend *be, const nvkms_gpu_entry *gpu,
+    nvkms_device **devp, char *err, size_t errlen)
 {
 	struct nvkms_real *r = (struct nvkms_real *)be;
 	nvkms_device *dev;
@@ -210,7 +214,7 @@ real_alloc_device(nvkms_backend *be, const nvkms_gpu *gpu, nvkms_device **devp,
 		nvkms_set_err(err, errlen, "out of memory");
 		return (NVKMS_E_NOMEM);
 	}
-	rc = nvkms_query_device(r, gpu->rm_gpu_id, dev, err, errlen);
+	rc = nvkms_query_device(r, gpu->rm_device_instance, dev, err, errlen);
 	if (rc != NVKMS_OK) {
 		nvkms_query_free(r, dev);
 		free(dev);

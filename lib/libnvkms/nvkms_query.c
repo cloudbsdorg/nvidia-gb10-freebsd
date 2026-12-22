@@ -83,8 +83,8 @@ query_array(unsigned count, size_t item_size, char *err, size_t errlen)
 /* The version handshake and the device allocation: the handle of the NVKMS
  * device and the disps it has. */
 static int
-query_alloc_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
-    char *err, size_t errlen)
+query_alloc_device(struct nvkms_real *r, uint32_t rm_device_instance,
+    nvkms_device *dev, char *err, size_t errlen)
 {
 	struct NvKmsAllocDeviceParams p;
 	unsigned i, n;
@@ -93,7 +93,7 @@ query_alloc_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
 	memset(&p, 0, sizeof(p));
 	(void)snprintf(p.request.versionString,
 	    sizeof(p.request.versionString), "%s", NVKMS_BUILT_FOR_VERSION);
-	p.request.deviceId.rmDeviceId = rm_gpu_id;
+	p.request.deviceId.rmDeviceId = rm_device_instance;
 	p.request.deviceId.migDevice = NVKMS_NO_MIG_DEVICE;
 	p.request.sliMosaic = NV_FALSE;
 	p.request.tryInferSliMosaicFromExistingDevice = NV_FALSE;
@@ -335,13 +335,13 @@ query_dpy(struct nvkms_real *r, nvkms_connector *conn, char *err, size_t errlen)
 }
 
 int
-nvkms_query_device(struct nvkms_real *r, uint32_t rm_gpu_id, nvkms_device *dev,
-    char *err, size_t errlen)
+nvkms_query_device(struct nvkms_real *r, uint32_t rm_device_instance,
+    nvkms_device *dev, char *err, size_t errlen)
 {
 	unsigned d, c, nhead;
 	int rc;
 
-	rc = query_alloc_device(r, rm_gpu_id, dev, err, errlen);
+	rc = query_alloc_device(r, rm_device_instance, dev, err, errlen);
 	if (rc != NVKMS_OK)
 		return (rc);
 	for (d = 0; d < dev->ndisp; d++) {

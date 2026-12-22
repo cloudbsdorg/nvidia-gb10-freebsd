@@ -82,6 +82,7 @@ int	nvrm_rm_list_gpus(nvrm_backend *be, uint32_t *ids, unsigned max,
 	    unsigned *n, char *err, size_t errlen);
 int	nvrm_rm_gpu_open(nvrm_backend *be, uint32_t id, nvrm_gpu **gpup,
 	    char *err, size_t errlen);
+bool	nvrm_rm_gpu_device_instance(const nvrm_gpu *g, uint32_t *instance);
 void	nvrm_rm_gpu_close(nvrm_gpu *g);
 int	nvrm_rm_gpu_u64(nvrm_gpu *g, enum nvrm_prop p, uint32_t arg,
 	    uint64_t *out);

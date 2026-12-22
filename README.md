@@ -1298,6 +1298,12 @@ the display and sets no mode. `nvkms_open()` opens the display device, checks th
 version and lists the GPUs through [libnvrm](#libnvrm-and-nvrm-info).
 `nvkms_device_alloc()` sends the NVKMS version it was built for (580.178.04) when it allocates
 the display device of a GPU. The driver refuses a request that carries another version.
+The real backend uses the RM device instance returned by libnvrm's attach-time lookup.
+A missing instance or one outside NVKMS's range for RM GPUs produces a per-GPU error before the
+allocation ioctl. The instance comes from `nvrm_device_rm_instance()` and must be 0 through 31
+(below `NVRM_RM_DEVICE_INSTANCE_COUNT`). NVIDIA's MIT 580.178.04 driver enforces that range in
+the NVKMS device allocation (`nvkms-rm.c` in `src/nvidia-modeset`).
+The listing's `rm_gpu_id` continues to carry the RM GPU identifier.
 The library reads the device's disps, connectors, heads, EDID bytes and the modes every
 connector offers, and `nvkms_device_free()` releases everything in the reverse order. A connector
 knows its type (DisplayPort, HDMI, DVI, VGA, LVDS, USB-C, DSI), the signal format it carries,

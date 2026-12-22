@@ -306,9 +306,21 @@ test_happy(void)
 	reset_kernel();
 	K.ngpus = 2;
 	K.have_card[1] = 0;
+	/* Instances unlike the slots, so only the RM's own answer passes. */
+	K.device_instance[0] = 5;
+	K.device_instance[1] = 2;
 	ctx = enum_rm(&rc, err, sizeof(err));
 	CHECK_EQ(rc, NVRM_OK);
 	CHECK_EQ(nvrm_device_count(ctx), 2);
+	for (unsigned i = 0; i < nvrm_device_count(ctx); i++) {
+		uint32_t instance;
+		nvrm_device *dev = nvrm_device_get(ctx, i);
+
+		CHECK(nvrm_device_rm_instance(dev, &instance));
+		/* The scripted GET_ID_INFO_V2 reply carries K.device_instance. */
+		CHECK_EQ(instance, K.device_instance[i]);
+		CHECK_EQ(nvrm_device_info_get(dev)->rm_gpu_id.value, K.gpu_id[i]);
+	}
 	CHECK(!NVRM_HAVE(nvrm_device_info_get(nvrm_device_get(ctx, 1))->pci_bus));
 	CHECK_EQ(nvrm_device_info_get(nvrm_device_get(ctx, 1))->pci_bus.reason,
 	    NVRM_R_OS_NOT_REPORTED);

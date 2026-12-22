@@ -17,6 +17,7 @@
 .Nm nvrm_device_count ,
 .Nm nvrm_device_get ,
 .Nm nvrm_device_info_get ,
+.Nm nvrm_device_rm_instance ,
 .Nm nvrm_device_refresh ,
 .Nm nvrm_strerror ,
 .Nm nvrm_error_id ,
@@ -49,6 +50,8 @@ libnvrm
 .Fn nvrm_device_get "const nvrm_ctx *ctx" "unsigned index"
 .Ft const nvrm_device_info *
 .Fn nvrm_device_info_get "const nvrm_device *dev"
+.Ft bool
+.Fn nvrm_device_rm_instance "const nvrm_device *dev" "uint32_t *instance"
 .Ft int
 .Fn nvrm_device_refresh "nvrm_device *dev"
 .Ft int
@@ -188,7 +191,37 @@ or
 .Fn nvrm_device_info_get
 returns its description, a
 .Vt nvrm_device_info .
-Every member is an
+.Pp
+.Fn nvrm_device_rm_instance
+writes the RM device instance returned when attaching the GPU to
+.Fa instance
+and returns
+.Dv true .
+If
+.Fa instance
+is
+.Dv NULL
+or the provider has no mapping for this GPU, the function returns
+.Dv false
+without writing a result.
+The
+.Va rm_gpu_id
+member holds the RM-assigned GPU identifier.
+NVKMS allocation uses the separate device instance returned by
+.Fn nvrm_device_rm_instance .
+The two values can differ.
+For ordinary RM GPUs, NVKMS accepts instances from zero through
+.Dv NVRM_RM_DEVICE_INSTANCE_COUNT
+minus one.
+NVIDIA's MIT 580.178.04 driver enforces this limit in the NVKMS device
+allocation (the
+.Pa nvkms-rm.c
+file of
+.Pa src/nvidia-modeset ) .
+.Pp
+Every member of
+.Vt nvrm_device_info
+is an
 .Vt nvrm_u64 ,
 .Vt nvrm_str ,
 .Vt nvrm_list
@@ -344,11 +377,11 @@ returns the version answer to the RM query with source
 returns the RM version against which the library was built.
 .Fn nvrm_library_version
 returns the library API version, currently
-.Li 2.3.0 .
+.Li 2.4.0 .
 .Fn nvrm_symbol_version
 returns the library symbol version, currently the string
-.Li NVRM_2.3
-with integer parts 2 and 3.
+.Li NVRM_2.4
+with integer parts 2 and 4.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
 .Li 2.8
@@ -657,6 +690,9 @@ API minor 2.3
 .Xr nvrm_sem 3
 and
 .Xr nvrm_event 3 ).
+The RM device instance accessor is
+.Li NVRM_2.4 ,
+API minor 2.4.
 .Sh ENVIRONMENT
 .Bl -tag -width ".Ev NVRM_FAKE_PROFILE"
 .It Ev NVRM_BACKEND

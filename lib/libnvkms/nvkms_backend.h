@@ -9,6 +9,8 @@
 #ifndef _NVKMS_BACKEND_H_
 #define _NVKMS_BACKEND_H_
 
+#include <sys/cdefs.h>
+
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -56,11 +58,18 @@ struct nvkms_head {
 	unsigned	connector;	/* NVKMS_CONNECTOR_UNKNOWN in this slice */
 };
 
+/* Private GPU record. Public identity keeps the GPU ID from RM. */
+typedef struct nvkms_gpu_entry {
+	nvkms_gpu	identity;
+	uint32_t	rm_device_instance;
+	bool		have_rm_device_instance;
+} nvkms_gpu_entry;
+
 struct nvkms_ctx {
 	const struct nvkms_backend_ops *ops;
 	nvkms_backend	*be;
 	unsigned	ngpu;
-	nvkms_gpu	gpu[NVKMS_MAX_GPUS];
+	nvkms_gpu_entry gpu[NVKMS_MAX_GPUS];
 	nvrm_version	driver;		/* the version the driver speaks */
 };
 
@@ -77,11 +86,11 @@ typedef struct nvkms_backend_ops {
 	void		(*close)(nvkms_backend *be);
 	/* The version the driver speaks: a string and its integer parts. */
 	void		(*driver_version)(nvkms_backend *be, nvrm_version *out);
-	/* The GPUs: the RM device id and the identity of each. */
-	int		(*list_gpus)(nvkms_backend *be, nvkms_gpu *list,
+	/* The GPUs, their public identities and any RM device instances. */
+	int		(*list_gpus)(nvkms_backend *be, nvkms_gpu_entry *list,
 		    unsigned max, unsigned *n, char *err, size_t errlen);
 	/* The display device of a GPU, with everything read from it. */
-	int		(*alloc_device)(nvkms_backend *be, const nvkms_gpu *gpu,
+	int		(*alloc_device)(nvkms_backend *be, const nvkms_gpu_entry *gpu,
 		    nvkms_device **devp, char *err, size_t errlen);
 	void		(*free_device)(nvkms_backend *be, nvkms_device *dev);
 } nvkms_backend_ops;
@@ -92,6 +101,9 @@ void	nvkms_backend_name_error(const char *name, bool from_env, char *err,
 
 /* The message of a failure, in the caller's buffer. */
 void	nvkms_set_err(char *buf, size_t len, const char *msg);
+/* The same, from a printf format. */
+void	nvkms_set_errf(char *buf, size_t len, const char *fmt, ...)
+	    __printflike(3, 4);
 /* The message of an NVKMS request that failed, with the errno it failed
  * with. */
 void	nvkms_set_err_errno(char *buf, size_t len, const char *what,

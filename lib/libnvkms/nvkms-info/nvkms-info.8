@@ -110,6 +110,21 @@ An invalid
 value is a backend selection failure.
 The listing preserves any successful GPU results and includes an error
 for each failed GPU query.
+For the real backend,
+.Li rm_gpu_id
+identifies the GPU in the listing.
+The allocation uses the RM device instance of the GPU, 0 through 31, which
+can differ from
+.Li rm_gpu_id .
+The listing does not show the RM device instance.
+When a GPU is refused, its error message shows the instance, or states that
+RM reported none.
+A GPU whose instance is missing or above 31 is reported with the error
+.Dq invalid_rm_device_instance
+and is not allocated; the request never reaches the driver.
+The other GPUs are unaffected.
+.Xr nvkms 3
+describes the NVKMS limit.
 .It 2
 The command line was invalid, including an unknown
 .Fl -backend

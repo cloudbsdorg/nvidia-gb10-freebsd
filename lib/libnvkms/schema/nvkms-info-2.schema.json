@@ -60,7 +60,7 @@
       "additionalProperties": false,
       "properties": {
         "index": { "type": "integer", "description": "the place of the GPU in the list" },
-        "rm_gpu_id": { "type": ["integer", "null"], "description": "the RM device ID, or null if GPU identity could not be read" },
+        "rm_gpu_id": { "type": ["integer", "null"], "description": "The RM-assigned GPU identifier, or null if GPU identity could not be read. NVKMS allocation uses a separate RM device instance, which may have a different value." },
         "name": { "type": "string", "description": "the name of the GPU" },
         "uuid": { "type": "string", "description": "the UUID of the GPU" },
         "allocated": { "type": "boolean", "description": "whether the display device was allocated" },

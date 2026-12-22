@@ -100,8 +100,9 @@ MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_compute.3 \
 # and the memory calls of NVRM_2.1 to nvrm_mem.3, NVRM_1.3 (channels) to
 # nvrm_chan.3, the nvrm_compute_ calls of NVRM_2.1 to nvrm_compute.3, NVRM_2.2
 # (monitor) to nvrm_monitor.3 and the nvrm_sem_ and nvrm_event_ calls of
-# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3.
-NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.0) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
+# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3. The RM instance query in
+# NVRM_2.4 links to nvrm.3.
+NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.[04]) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
 NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.1) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_CHAN_FUNCS!=	awk '/^NVRM_1\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_COMPUTE_FUNCS!=	awk '/^NVRM_2\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map

@@ -173,3 +173,9 @@ NVRM_2.3 {
 		nvrm_event_trigger;
 		nvrm_event_wait_kind;
 } NVRM_2.2;
+
+/* API minor 2.4: the RM device instance of an attached GPU (nvrm(3)). */
+NVRM_2.4 {
+	global:
+		nvrm_device_rm_instance;
+} NVRM_2.3;
