@@ -14,7 +14,8 @@
  *   gpu_register   UVM_REGISTER_GPU(uuid, RM control fd, RM client)
  *   ...            the VA space, the channels, in the same way
  *   range_map      mmap of the primary descriptor, offset = address
- *   mm_unbind, node_close   close the descriptors
+ *   mm_unbind, node_close   close the descriptors (a failed close(2) is
+ *                  NVRM_E_IO, and the descriptor is gone all the same)
  */
 #include <sys/mman.h>
 #include <sys/ioctl.h>
@@ -315,21 +316,40 @@ rm_range_unmap(nvrm_buvm *s, uint64_t addr, uint64_t bytes, char *err,
 	return (NVRM_OK);
 }
 
-static void
-rm_mm_unbind(nvrm_buvm *s, int owner)
+/* close(2) of a descriptor: NVRM_E_IO with the errno when it failed.  The
+ * descriptor is released either way. */
+static int
+close_fd(int fd, char *err, size_t errlen)
 {
-	(void)owner;
-	if (s->mm_fd >= 0)
-		(void)sys->close(s->mm_fd);
-	s->mm_fd = -1;
+	if (sys->close(fd) != 0) {
+		snprintf(err, errlen, "close(2) of descriptor %d: %s", fd,
+		    strerror(errno));
+		return (NVRM_E_IO);
+	}
+	return (NVRM_OK);
 }
 
-static void
-rm_node_close(nvrm_buvm *s, int owner)
+static int
+rm_mm_unbind(nvrm_buvm *s, int owner, char *err, size_t errlen)
 {
+	int rc = NVRM_OK;
+
 	(void)owner;
-	(void)sys->close(s->fd);
+	if (s->mm_fd >= 0)
+		rc = close_fd(s->mm_fd, err, errlen);
+	s->mm_fd = -1;
+	return (rc);
+}
+
+static int
+rm_node_close(nvrm_buvm *s, int owner, char *err, size_t errlen)
+{
+	int rc;
+
+	(void)owner;
+	rc = close_fd(s->fd, err, errlen);
 	free(s);
+	return (rc);
 }
 
 /* The value of the two hex digits at p, or -1. */

@@ -140,6 +140,8 @@ typedef struct nvrm_fake_uvm_stats {
 	unsigned	nodes, bound, gpus, vaspaces, chans, maps;
 	/* what a closed node still held: the library left it registered */
 	unsigned	leaked;
+	/* the flags of the last UVM_INITIALIZE the node accepted */
+	uint64_t	init_flags;
 } nvrm_fake_uvm_stats;
 
 /* Fail the nth next call of an operation (nth 0 disarms it). */

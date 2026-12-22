@@ -23,6 +23,7 @@
 
 #include "nvrm_internal.h"
 #include "nvrm_managed_priv.h"
+#include "nvrm_uvm_abi.h"
 #include "nvrm_fake.h"
 #include "nvrm_support.h"
 #include "t.h"
@@ -43,6 +44,8 @@
 #include "managed_test/managed_test_fault_cases.h"
 
 #include "managed_test/managed_test_review_cases.h"
+
+#include "managed_test/managed_test_followup_cases.h"
 
 #define MANAGED_TESTS(X, N)						\
 	X("open", test_no_transport)					\
@@ -87,7 +90,11 @@
 	X("review", test_remove_retry)					\
 	X("review", test_release_races)					\
 	X("review", test_dead_channel)					\
-	X("review", test_references)
+	X("review", test_references)					\
+	X("followup", test_close_descriptor_failures)			\
+	X("followup", test_unregister_drains)				\
+	X("followup", test_alloc_clears_skip_message)			\
+	X("followup", test_init_flags)
 
 T_TABLE(tests, MANAGED_TESTS);
 

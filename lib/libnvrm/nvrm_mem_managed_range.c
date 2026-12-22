@@ -157,8 +157,11 @@ place_pick(nvrm_managed *m, uint64_t bytes, uint64_t *addrp)
 	}
 	for (i = 0; i < n; i++)
 		va_give(first, rej[i], bytes);
-	if (rc == NVRM_OK)
+	if (rc == NVRM_OK) {
+		/* a candidate that was skipped left its text behind */
+		m->errmsg[0] = '\0';
 		*addrp = addr;
+	}
 	return (rc);
 }
 

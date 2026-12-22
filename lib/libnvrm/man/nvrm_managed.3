@@ -111,7 +111,19 @@ registers a channel of a client that is already in the session, with the
 bounds of the memory the channel owns.
 A channel of any engine the client created is accepted.
 .Fn nvrm_managed_chan_unregister
-takes it out again.
+takes it out again, after the channel's work has finished.
+It waits for the work of a live channel as
+.Fn nvrm_managed_close
+does, for
+.Dv NVRM_CHAN_WAIT_DEFAULT_NS
+(two seconds); a dead channel is not waited for.
+A channel whose work has not finished by then is
+.Er NVRM_E_BUSY
+and stays registered, and the call may be repeated.
+Other calls on the session wait while it waits.
+A process that did not open the session is refused
+.Pq Er NVRM_E_DENIED
+before any wait.
 A refusal by the module leaves the channel registered and returns the error.
 Destroying a registered channel unregisters it first.
 .Pp
@@ -140,8 +152,11 @@ drains the work of every registered channel
 and leaves the session as it was when it does not drain, then unmaps every
 range, unregisters in the reverse order of registration and closes the
 descriptors.
-A refusal by the module does not stop the later steps: the first refusal is
-the answer, and
+A refusal by the module, or a
+.Xr close 2
+of one of the two descriptors that failed
+.Pq Er NVRM_E_IO ,
+does not stop the later steps: the first refusal is the answer, and
 .Fa err
 (it may be NULL) says what it was, because the session is gone.
 .Fn nvrm_managed_gpu_remove
@@ -200,6 +215,42 @@ if (nvrm_managed_gpu_add(m, cl, &gp) != NVRM_OK ||
 if (nvrm_managed_close(m, err, sizeof(err)) != NVRM_OK)
 	errx(1, "closing the session: %s", err);
 .Ed
+.Sh DIAGNOSTICS
+Which buffer carries the message of a failure depends on the call.
+.Bl -tag -width indent
+.It Fn nvrm_managed_open
+There is no session yet, so the message is in
+.Fa err
+only.
+.It Fn nvrm_managed_close
+The message is in
+.Fa err ,
+when there is one.
+When the channels do not drain
+.Pq Er NVRM_E_BUSY
+the session is still open and
+.Fn nvrm_managed_errmsg
+has the same text; after any other answer the session is closed, the handle
+must not be used again (it is refused with
+.Er NVRM_E_INVAL ) ,
+and
+.Fn nvrm_managed_errmsg
+only says so.
+.It Every other call
+.Fn nvrm_managed_gpu_add ,
+.Fn nvrm_managed_gpu_remove ,
+.Fn nvrm_managed_chan_register ,
+.Fn nvrm_managed_chan_unregister ,
+.Fn nvrm_managed_alloc ,
+.Fn nvrm_managed_free ,
+.Fn nvrm_managed_range_get
+and
+.Fn nvrm_managed_info_get
+take no buffer; the message, including that of a GPU or a channel that is
+registered already, is in
+.Fn nvrm_managed_errmsg
+only.
+.El
 .Sh SEE ALSO
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,

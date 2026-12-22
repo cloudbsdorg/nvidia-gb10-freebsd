@@ -24,8 +24,8 @@ ready_session(void)
 static void
 end_session(nvrm_buvm *s)
 {
-	OPS.mm_unbind(s, 1);
-	OPS.node_close(s, 1);
+	(void)OPS.mm_unbind(s, 1, NULL, 0);
+	(void)OPS.node_close(s, 1, NULL, 0);
 }
 
 /* The native request words are the module's, never the Linux numbers. */
@@ -67,7 +67,7 @@ test_node_open(void)
 	CHECK_EQ(open_count(), 0);
 	CHECK_EQ(OPS.node_open(&s, e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(open_count(), 1);
-	OPS.node_close(s, 1);
+	CHECK_EQ(OPS.node_close(s, 1, e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(open_count(), 0);
 	script_done();
 }
@@ -100,7 +100,7 @@ test_initialize(void)
 	CHECK(strstr(e, "rmStatus 0x17") != NULL);
 	CHECK(strstr(e, "UVM_INITIALIZE") != NULL);
 	CHECK(strstr(e, strerror(ENOTTY)) == NULL);
-	OPS.node_close(s, 1);
+	(void)OPS.node_close(s, 1, e, sizeof(e));
 	script_done();
 }
 
@@ -134,11 +134,12 @@ test_mm_bind(void)
 	CHECK_EQ(S.last_fd, FIRST_FD + 1);
 	CHECK_EQ(S.last.mm.uvmFd, FIRST_FD);
 	CHECK_EQ(open_count(), 2);
-	OPS.mm_unbind(s, 1);
+	CHECK_EQ(OPS.mm_unbind(s, 1, e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(open_count(), 1);
-	OPS.mm_unbind(s, 1);		/* twice: nothing more to close */
+	/* twice: nothing more to close */
+	CHECK_EQ(OPS.mm_unbind(s, 1, e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(open_count(), 1);
-	OPS.node_close(s, 1);
+	CHECK_EQ(OPS.node_close(s, 1, e, sizeof(e)), NVRM_OK);
 	script_done();
 }
 
@@ -359,16 +360,30 @@ static void
 test_close_descriptors(void)
 {
 	nvrm_buvm *s;
+	char e[200];
 
 	script_reset();
 	s = ready_session();
 	CHECK_EQ(open_count(), 2);
 	/* a fork child closes its own copies, nothing else */
-	OPS.mm_unbind(s, 0);
-	OPS.node_close(s, 0);
+	CHECK_EQ(OPS.mm_unbind(s, 0, NULL, 0), NVRM_OK);
+	CHECK_EQ(OPS.node_close(s, 0, NULL, 0), NVRM_OK);
 	CHECK_EQ(open_count(), 0);
 	CHECK_EQ(S.closes, 2);
 	CHECK_EQ(S.nioctl, 1 + 1);	/* the initialisation and the binding */
+	/* a close(2) that fails is told with its errno, and the descriptor is
+	 * released all the same: it is not closed twice */
+	s = ready_session();
+	S.fail_close_errno = EIO;
+	CHECK_EQ(OPS.mm_unbind(s, 1, e, sizeof(e)), NVRM_E_IO);
+	CHECK(strstr(e, strerror(EIO)) != NULL);
+	CHECK(strstr(e, "close(2)") != NULL);
+	CHECK_EQ(open_count(), 1);
+	CHECK_EQ(OPS.mm_unbind(s, 1, e, sizeof(e)), NVRM_OK);
+	S.fail_close_errno = EBADF;
+	CHECK_EQ(OPS.node_close(s, 1, e, sizeof(e)), NVRM_E_IO);
+	CHECK(strstr(e, strerror(EBADF)) != NULL);
+	CHECK_EQ(open_count(), 0);
 	script_done();
 }
 
@@ -385,7 +400,7 @@ test_real_sys(void)
 	rc = OPS.node_open(&s, e, sizeof(e));
 	CHECK(rc == NVRM_OK || rc == NVRM_E_OPEN);
 	if (rc == NVRM_OK)
-		OPS.node_close(s, 1);
+		(void)OPS.node_close(s, 1, e, sizeof(e));
 	else
 		CHECK(strstr(e, NVRM_UVM_PATH) != NULL);
 	/* the other entries on a descriptor that is not one */

@@ -28,6 +28,8 @@ static struct {
 	int		open_fd[MAX_FD];	/* 1 while open */
 	unsigned	opens, closes;
 	int		fail_open;		/* errno for the next open */
+	int		fail_close_errno;	/* errno of the next close,
+						 * which still releases the fd */
 	unsigned	fail_ioctl_nth;		/* the nth ioctl fails ... */
 	int		fail_ioctl_errno;	/* ... with this errno, or ... */
 	uint32_t	fail_status;		/* ... answers this rmStatus */
@@ -91,6 +93,11 @@ s_close(int fd)
 	    S.open_fd[fd - FIRST_FD]);
 	S.open_fd[fd - FIRST_FD] = 0;
 	S.closes++;
+	if (S.fail_close_errno != 0) {
+		errno = S.fail_close_errno;
+		S.fail_close_errno = 0;
+		return (-1);
+	}
 	return (0);
 }
 

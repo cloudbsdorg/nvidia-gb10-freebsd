@@ -30,8 +30,17 @@
  * NVRM_E_IO (a system call failed), NVRM_E_RM (the module refused a request;
  * the status is in the session's message), NVRM_E_BUSY (the address is taken,
  * or work is still running), NVRM_E_RANGE (no room, or a length that does
- * not fit), NVRM_E_NOTSUP (the backend has no UVM transport).  The message
- * of the failing call is in nvrm_managed_errmsg().
+ * not fit), NVRM_E_NOTSUP (the backend has no UVM transport).
+ *
+ * Where the message of a failure is: nvrm_managed_open() has no session yet
+ * and tells it only in its err buffer.  nvrm_managed_close() tells it in its
+ * err buffer (when there is one); when the channels do not drain
+ * (NVRM_E_BUSY) the session is still open and nvrm_managed_errmsg() has the
+ * same text, but after any other answer the session is closed, the handle
+ * must not be used again, and nvrm_managed_errmsg() only says so.  Every
+ * other call (gpu_add, gpu_remove, chan_register, chan_unregister, alloc,
+ * free, range_get, info_get) has no buffer and tells it only in
+ * nvrm_managed_errmsg().
  *
  * Structures with a size member: 0 or the size of the structure.
  */
@@ -97,19 +106,26 @@ __BEGIN_DECLS
 #define NVRM_MANAGED_ERRLEN	160
 int	nvrm_managed_open(nvrm_client *cl, const nvrm_managed_params *p,
 	    nvrm_managed **mp, char *err, size_t errlen);
-/* One line about the most recent call on the session: "" when it succeeded. */
+/* One line about the most recent call on the session: "" when it succeeded.
+ * Not the message of nvrm_managed_open() (its err has it) and, once
+ * nvrm_managed_close() has closed the session, not that of the close (its
+ * err has it). */
 const char *nvrm_managed_errmsg(nvrm_managed *m);
 /* Drain the registered channels, unmap every range, unregister in reverse
  * order and close the descriptors.  NVRM_E_BUSY when work did not drain:
  * the session is left as it was.  Any other error is the first refusal of a
- * step; the later steps still ran and the session is gone, and err (which
- * may be NULL) says what was refused.  Accepts NULL.  A handle that was
- * closed is refused with NVRM_E_INVAL. */
+ * step, close(2) of the two descriptors included (NVRM_E_IO); the later
+ * steps still ran and the session is gone, and err (which may be NULL) says
+ * what was refused.  Accepts NULL.  A handle that was closed is refused
+ * with NVRM_E_INVAL. */
 int	nvrm_managed_close(nvrm_managed *m, char *err, size_t errlen);
 int	nvrm_managed_gpu_add(nvrm_managed *m, nvrm_client *cl,
 	    const nvrm_managed_gpu_params *p);
 int	nvrm_managed_gpu_remove(nvrm_managed *m, nvrm_client *cl);
 int	nvrm_managed_chan_register(nvrm_managed *m, nvrm_chan *ch);
+/* Waits for the work of a live channel first (a dead one is not waited for),
+ * for NVRM_CHAN_WAIT_DEFAULT_NS; NVRM_E_BUSY when it does not drain, and the
+ * channel stays registered.  The session's other calls wait meanwhile. */
 int	nvrm_managed_chan_unregister(nvrm_managed *m, nvrm_chan *ch);
 int	nvrm_managed_alloc(nvrm_managed *m, const nvrm_managed_alloc_params *p,
 	    nvrm_managed_range_info *out);

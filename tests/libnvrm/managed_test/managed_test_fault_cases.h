@@ -154,8 +154,8 @@ test_fake_order(void)
 	fail_calloc_at(1);
 	CHECK_EQ(FOPS.gpu_register(s, &fgpu[1], e, sizeof(e)), NVRM_E_NOMEM);
 	fail_calloc_at(0);
-	FOPS.mm_unbind(s, 1);
-	FOPS.node_close(s, 1);
+	(void)FOPS.mm_unbind(s, 1, NULL, 0);
+	(void)FOPS.node_close(s, 1, NULL, 0);
 	teardown();
 }
 
@@ -200,8 +200,8 @@ test_fake_ranges(void)
 	fail_calloc_at(0);
 	/* a close counts what the session still holds as left over, and
 	 * frees it (the owner unmaps its own ranges) */
-	FOPS.mm_unbind(s, 1);
-	FOPS.node_close(s, 1);
+	(void)FOPS.mm_unbind(s, 1, NULL, 0);
+	(void)FOPS.node_close(s, 1, NULL, 0);
 	CHECK(ustats().leaked >= 2);
 	CHECK(!is_mapped(M0));
 	teardown();
@@ -220,12 +220,12 @@ test_fake_node(void)
 	setup(1);
 	fgpus_init();
 	CHECK_EQ(FOPS.node_open(&s, e, sizeof(e)), NVRM_OK);
-	FOPS.mm_unbind(s, 1);
-	FOPS.node_close(s, 1);
+	(void)FOPS.mm_unbind(s, 1, NULL, 0);
+	(void)FOPS.node_close(s, 1, NULL, 0);
 	nvrm_fake_uvm_log_clear();
 	nvrm_fake_uvm_fail(OP(NODE_OPEN), 2, NVRM_FAKE_UVM_FAIL_STATUS);
 	CHECK_EQ(FOPS.node_open(&s, e, sizeof(e)), NVRM_OK);
-	FOPS.node_close(s, 1);
+	(void)FOPS.node_close(s, 1, NULL, 0);
 	CHECK_EQ(FOPS.node_open(&s, e, sizeof(e)), NVRM_E_RM);
 	CHECK_EQ(nvrm_fake_uvm_log(ops, 1), 1);
 	CHECK_EQ(nvrm_fake_uvm_log(ops, 4), 3);
@@ -234,7 +234,7 @@ test_fake_node(void)
 	CHECK_EQ(FOPS.mm_bind(s, e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(FOPS.gpu_register(s, &fgpu[0], e, sizeof(e)), NVRM_OK);
 	CHECK_EQ(FOPS.range_map(s, M0, 4096, &got, e, sizeof(e)), NVRM_OK);
-	FOPS.node_close(s, 0);
+	(void)FOPS.node_close(s, 0, NULL, 0);
 	CHECK(is_mapped(M0));
 	(void)munmap((void *)(uintptr_t)M0, 4096);
 	/* an injected system call failure on the node is a system call that

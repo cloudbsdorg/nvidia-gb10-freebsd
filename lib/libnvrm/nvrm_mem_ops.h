@@ -198,7 +198,9 @@ typedef struct nvrm_uvm_chan {
  * status is in the message).  The two are never one answer.  A step either
  * succeeds or leaves nothing behind.  node_close and mm_unbind only close
  * descriptors: owner == 0 (a fork child) closes its own copies and makes no
- * other call.
+ * other call.  Both always release what they hold; a close(2) that failed is
+ * NVRM_E_IO with the errno in err, and the descriptor is gone all the same
+ * (it is not closed again).
  */
 typedef struct nvrm_uvm_ops {
 	int	(*gpu_uuid)(nvrm_bclient *bc, uint8_t uuid[16], char *err,
@@ -226,8 +228,8 @@ typedef struct nvrm_uvm_ops {
 		    uint64_t *got, char *err, size_t errlen);
 	int	(*range_unmap)(nvrm_buvm *s, uint64_t addr, uint64_t bytes,
 		    char *err, size_t errlen);
-	void	(*mm_unbind)(nvrm_buvm *s, int owner);
-	void	(*node_close)(nvrm_buvm *s, int owner);
+	int	(*mm_unbind)(nvrm_buvm *s, int owner, char *err, size_t errlen);
+	int	(*node_close)(nvrm_buvm *s, int owner, char *err, size_t errlen);
 } nvrm_uvm_ops;
 
 extern const nvrm_uvm_ops nvrm_fake_uvm_ops;

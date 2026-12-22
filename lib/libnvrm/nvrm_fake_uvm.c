@@ -199,6 +199,7 @@ fake_initialize(nvrm_buvm *s, uint64_t flags, char *err, size_t errlen)
 		return (status(err, errlen, NVRM_UVM_ERR_INVALID_ARGUMENT,
 		    "bad flags or initialized already"));
 	s->initialized = 1;
+	F.st.init_flags = flags;
 	return (NVRM_OK);
 }
 
@@ -421,24 +422,23 @@ fake_range_unmap(nvrm_buvm *s, uint64_t addr, uint64_t bytes, char *err,
 	return (NVRM_OK);
 }
 
-static void
-fake_mm_unbind(nvrm_buvm *s, int owner)
+static int
+fake_mm_unbind(nvrm_buvm *s, int owner, char *err, size_t errlen)
 {
-	char d[8];
+	int rc = begin(NVRM_FAKE_UVM_OP_MM_UNBIND, err, errlen);
 
-	(void)begin(NVRM_FAKE_UVM_OP_MM_UNBIND, d, sizeof(d));
 	(void)owner;
 	if (s->bound)
 		F.st.bound--;
 	s->bound = 0;
+	return (rc);
 }
 
-static void
-fake_node_close(nvrm_buvm *s, int owner)
+static int
+fake_node_close(nvrm_buvm *s, int owner, char *err, size_t errlen)
 {
-	char d[8];
+	int rc = begin(NVRM_FAKE_UVM_OP_NODE_CLOSE, err, errlen);
 
-	(void)begin(NVRM_FAKE_UVM_OP_NODE_CLOSE, d, sizeof(d));
 	/* The descriptor's release frees what the session still holds, as
 	 * the module does: a leak of the library's own shows in the counters
 	 * only when it left something registered. */
@@ -466,6 +466,7 @@ fake_node_close(nvrm_buvm *s, int owner)
 		F.st.bound--;
 	F.st.nodes--;
 	free(s);
+	return (rc);
 }
 
 const nvrm_uvm_ops nvrm_fake_uvm_ops = {

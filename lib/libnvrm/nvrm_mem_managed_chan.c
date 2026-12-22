@@ -126,6 +126,27 @@ chan_find(nvrm_managed *m, nvrm_chan *ch, nvrm_managed_gpu **gp)
 	return (c);
 }
 
+/* Wait for the work of one registered channel to finish: the GPU must not
+ * run while its memory is unmapped.  A channel that is dead is not waited
+ * for.  A wait that does not end in the point (it ran out of time, or the
+ * channel died while it waited) is not a drain: the session stays as it was,
+ * and a retry finds a dead channel and goes on. */
+static int
+drain_chan(nvrm_managed *m, nvrm_managed_chan *c)
+{
+	nvrm_chan_status st;
+
+	memset(&st, 0, sizeof(st));
+	(void)nvrm_chan_status_get(c->ch, &st);
+	if (st.state != NVRM_CHAN_ALIVE)
+		return (NVRM_OK);
+	if (nvrm_chan_wait(c->ch, st.submitted, 0) != NVRM_OK)
+		return (nvrm_managed_fail(m, NVRM_E_BUSY, "a registered "
+		    "channel did not drain: wait for its work to finish, or "
+		    "stop it, and try again"));
+	return (NVRM_OK);
+}
+
 int
 nvrm_managed_chan_unregister(nvrm_managed *m, nvrm_chan *ch)
 {
@@ -147,8 +168,13 @@ nvrm_managed_chan_unregister(nvrm_managed *m, nvrm_chan *ch)
 	else if (c == NULL)
 		rc = nvrm_managed_fail(m, NVRM_E_INVAL, "the channel is not "
 		    "registered in the session");
-	else
-		rc = nvrm_managed_chan_give(m, g, c, 0);
+	else {
+		/* the module stops looking at the channel's memory only
+		 * once the GPU has finished with it */
+		rc = drain_chan(m, c);
+		if (rc == NVRM_OK)
+			rc = nvrm_managed_chan_give(m, g, c, 0);
+	}
 	(void)pthread_mutex_unlock(&m->lock);
 	return (rc);
 }
@@ -173,30 +199,19 @@ nvrm_managed_chan_release(nvrm_chan *ch)
 	nvrm_managed_unref(m);
 }
 
-/* Wait for the work of one GPU's registered channels to finish: the GPU must
- * not run while its memory is unmapped.  A channel that is dead is not waited
- * for. */
+/* Wait for the work of one GPU's registered channels to finish. */
 int
 nvrm_managed_drain_gpu(nvrm_managed *m, nvrm_managed_gpu *g)
 {
 	nvrm_managed_chan *c;
-	nvrm_chan_status st;
+	int rc;
 
 	if (!nvrm_owner_is_me(&m->owner))
 		return (NVRM_OK);
 	for (c = g->chans; c != NULL; c = c->next) {
-		memset(&st, 0, sizeof(st));
-		(void)nvrm_chan_status_get(c->ch, &st);
-		if (st.state != NVRM_CHAN_ALIVE)
-			continue;
-		/* A wait that does not end in the point (it ran out of time,
-		 * or the channel died while it waited) is not a drain: the
-		 * session stays as it was, and a retry finds a dead channel
-		 * and goes on. */
-		if (nvrm_chan_wait(c->ch, st.submitted, 0) != NVRM_OK)
-			return (nvrm_managed_fail(m, NVRM_E_BUSY, "a "
-			    "registered channel did not drain: wait for its "
-			    "work to finish, or stop it, and try again"));
+		rc = drain_chan(m, c);
+		if (rc != NVRM_OK)
+			return (rc);
 	}
 	return (NVRM_OK);
 }
