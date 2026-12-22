@@ -59,6 +59,8 @@ LLVM_PKG_ROOT=/usr/local
 # The directory of the SDK that holds the offload link's tools; a clang finds
 # them with -B (cuda-native-toolchain(7)).
 OFFLOAD_DIR=libexec/cuda-native/offload
+# The name of the SDK's clang configuration in OFFLOAD_DIR.
+CLANG_CONFIG_NAME=clang.cfg
 # The two builds of libdevice's parts: as written, and flushing to zero.
 LIBDEVICE_MODES="ieee ftz"
 # clang's declarations of the __nv_ functions, in its resource include
@@ -143,6 +145,38 @@ offload_wrapper() {
 	[ -x "$_ow_beside" ] || [ -x "$_ow_pkg" ] ||
 	    echo "mksdk: notice: no clang-linker-wrapper for clang $2 (not beside it, not $3/llvm$2/bin): an offload link with this SDK fails until you pkg install llvm$2" >&2
 	return 0
+}
+
+# sdk_clang CLANG CONFIG: the SDK's bin/clang++ on standard output: a script
+# that runs CLANG with --config= the SDK's clang configuration (CONFIG,
+# relative to the tree) and every argument exactly as given.  It finds the
+# tree from its own resolved path, so the tree can move, and fails with the
+# file's name when the configuration is missing.  CLANG is written between
+# single quotes, so a CLANG holding one is refused.
+# Time: O(1).  Space: O(1).
+sdk_clang() {
+	case $1 in
+	*"'"*)
+		echo "mksdk: the clang path $1 holds a single quote; the SDK's clang++ cannot name it" >&2
+		return 1
+		;;
+	esac
+	cat <<EOF
+#!/bin/sh
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# clang++ of the cuda-native SDK: $1 with the SDK's clang configuration,
+# which puts the SDK's offload tools (clang-linker-wrapper) on clang's program
+# path, so a CUDA compile and link needs no flag.  See cuda-native-toolchain(7).
+self=\$(/bin/realpath -- "\$0") || exit 1
+cfg=\${self%/bin/*}/$2
+if [ ! -r "\$cfg" ]; then
+	echo "clang++: the clang configuration of the cuda-native SDK, \$cfg, is missing; build the SDK again with mksdk.sh" >&2
+	exit 1
+fi
+exec '$1' --config="\$cfg" "\$@"
+EOF
 }
 
 # libdevice_dispatch DECLARES NAMES: the CUDA source of the dispatch module:
@@ -356,6 +390,13 @@ case $CLANG in
 *) ow_clang=$(command -v -- "$CLANG") || ow_clang=$CLANG ;;
 esac
 offload_wrapper "$ow_clang" "$cl_major" "$LLVM_PKG_ROOT" "$NEW/$OFFLOAD_DIR" || exit 1
+# The SDK's clang configuration: -B<CFGDIR> puts the offload directory on
+# clang's program path (clang expands <CFGDIR> to the file's own directory,
+# so the tree can move).  nvcc names it on every clang command, and the SDK's
+# bin/clang++ runs the clang with it.
+printf '%s\n' '-B<CFGDIR>' >"$NEW/$OFFLOAD_DIR/$CLANG_CONFIG_NAME" || exit 1
+sdk_clang "$ow_clang" "$OFFLOAD_DIR/$CLANG_CONFIG_NAME" >"$NEW/bin/clang++" || exit 1
+chmod 755 "$NEW/bin/clang++" || exit 1
 mkdir -p "$NEW/share/cuda-native/schema" || exit 1
 # The questions libcudadevrt.a answers: a header of the device runtime, not of
 # the SDK clang includes, so it sits beside the schemas.

@@ -30,6 +30,10 @@ static const char *const static_libs[] = {
 static const char *const shared_libs[] = { "-lcudart", "-lrt", "-lpthread", "-ldl", NULL };
 #define DEFAULT_PROGRAM "a.out"
 #define FATBINARY_NAME "fatbinary"
+/* The SDK's clang configuration: it puts the SDK's offload tools
+ * (clang-linker-wrapper) on clang's program path; see
+ * cuda-native-toolchain(7). */
+#define CLANG_CONFIG "libexec/cuda-native/offload/clang.cfg"
 #define SCRATCH_TEMPLATE "nvcc.XXXXXX"
 #define DEFAULT_TMPDIR "/tmp"
 
@@ -54,6 +58,39 @@ nvcc_sdk_cccl(const struct nvcc_env *env, char *buf, size_t size)
 
 	sdk_path(env, "include/cccl", buf, size);
 	return (stat(buf, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+/*
+ * The SDK's clang configuration, in a buffer.  A tree without the file is
+ * broken: say which file and stop (exit 1), before anything is made.
+ * Time: O(path length).  Space: O(1).
+ */
+static const char *
+clang_config(const struct nvcc_env *env, char *buf, size_t size)
+{
+	sdk_path(env, CLANG_CONFIG, buf, size);
+	if (access(buf, R_OK) != 0) {
+		fflush(stdout);
+		fprintf(stderr, "%s: the clang configuration of the SDK, %s, is missing; "
+		    "build the SDK again with mksdk.sh\n", NVCC_TOOL, buf);
+		exit(NVCC_EXIT_FAILED);
+	}
+	return (buf);
+}
+
+/*
+ * The start of every clang command: the clang, then --config= the SDK's clang
+ * configuration, so an offload link finds the SDK's clang-linker-wrapper.
+ * Time: O(path length).  Space: O(1).
+ */
+static void
+clang_head(const struct nvcc_env *env, struct nvcc_strv *cmd)
+{
+	char cfg[4300], arg[4400];
+
+	snprintf(arg, sizeof(arg), "--config=%s", clang_config(env, cfg, sizeof(cfg)));
+	nvcc_strv_add(cmd, env->clang);
+	nvcc_strv_add(cmd, arg);
 }
 
 /* The defines only a CUDA source gets: nvcc's own identity. */
@@ -118,7 +155,7 @@ compile_cmd(const struct nvcc_job *job, const struct nvcc_env *env,
 {
 	char text[4300], cccl[4200];
 
-	nvcc_strv_add(cmd, env->clang);
+	clang_head(env, cmd);
 	nvcc_strv_add(cmd, "-x");
 	nvcc_strv_add(cmd, lang_name(in->lang));
 	if (in->lang == NVCC_LANG_CUDA) {
@@ -309,7 +346,7 @@ run_fatbin(const struct nvcc_job *job, const struct nvcc_env *env)
 {
 	struct scratch sc;
 	struct nvcc_strv fb = { 0 };
-	char base[512], name[600], tool[4200], image[4800], text[16];
+	char base[512], name[600], tool[4200], image[4800], text[16], cfgpath[4300];
 	const char *path, *out = job->output;
 	size_t i;
 	int rc = 0;
@@ -322,6 +359,7 @@ run_fatbin(const struct nvcc_job *job, const struct nvcc_env *env)
 		    base_of(job->inputs[0].path, base, sizeof(base)));
 		out = name;
 	}
+	(void)clang_config(env, cfgpath, sizeof(cfgpath));
 	scratch_make(&sc);
 	nvcc_strv_add(&fb, sdk_path(env, "bin/" FATBINARY_NAME, tool, sizeof(tool)));
 	nvcc_strv_add(&fb, "-64");
@@ -397,8 +435,8 @@ run_link(const struct nvcc_job *job, const struct nvcc_env *env)
 	char name[64];
 	const char *obj;
 
+	clang_head(env, &link);
 	scratch_make(&sc);
-	nvcc_strv_add(&link, env->clang);
 	nvcc_strv_add(&link, "-o");
 	nvcc_strv_add(&link, job->output != NULL ? job->output : DEFAULT_PROGRAM);
 	for (i = 0; i < job->ninputs && rc == 0; i++) {

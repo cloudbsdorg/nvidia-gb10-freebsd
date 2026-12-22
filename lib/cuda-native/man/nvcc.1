@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 13, 2026
+.Dd December 22, 2026
 .Dt NVCC 1
 .Os
 .Sh NAME
@@ -46,6 +46,14 @@ its root is two levels above the program, so an SDK can be moved, and
 .Nm
 can be reached through a symbolic link or from
 .Ev PATH .
+Every clang command starts with
+.Fl -config Ns = Ns Ar sdk Ns Pa /libexec/cuda-native/offload/clang.cfg ,
+the SDK's clang configuration, so an offload link finds the SDK's
+clang-linker-wrapper
+.Pq see Xr cuda-native-toolchain 7 ;
+when that file is missing,
+.Nm
+names it and exits 1 before it runs anything.
 clang gets
 .Fl -cuda-path Ns = Ns Ar sdk
 and, for a source in CUDA,

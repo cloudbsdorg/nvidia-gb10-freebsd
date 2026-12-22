@@ -132,12 +132,41 @@ When neither is installed it fails with the package to install
 and
 .Pa mksdk.sh
 says so when it builds the tree.
-A clang finds it with
-.Fl B Ns Ar sdk Ns Pa /libexec/cuda-native/offload ;
-with CMake and
+.It Pa libexec/cuda-native/offload/clang.cfg
+the SDK's clang configuration file.
+It holds
+.Ql -B<CFGDIR> ,
+which puts its own directory, and so the clang-linker-wrapper above, on
+clang's program path; clang expands
+.Ql <CFGDIR>
+itself, so the tree can move.
+.Xr nvcc 1
+names it with
+.Fl -config
+on every clang command it runs.
+.It Pa bin/clang++
+the clang that built the tree, run with
+.Fl -config Ns = Ns Pa libexec/cuda-native/offload/clang.cfg
+and every argument exactly as given.
+It finds the tree from its own path, and it fails, naming the file, when the
+configuration is missing.
+CMake users who want clang as the CUDA compiler set
 .Dv CMAKE_CUDA_COMPILER
-set to clang++, pass that flag in
-.Dv CMAKE_CUDA_FLAGS .
+to
+.Ar sdk Ns Pa /bin/clang++
+and
+.Dv CUDAToolkit_ROOT
+to
+.Ar sdk ,
+and need no flag for the offload link.
+A bare
+.Pa /usr/bin/clang++
+reads no configuration of the SDK, so it still needs
+.Fl B Ns Ar sdk Ns Pa /libexec/cuda-native/offload ,
+in
+.Dv CMAKE_CUDA_FLAGS
+for CMake.
+No file is installed in a system directory.
 .It Pa nvvm/libdevice/libdevice.10.bc
 the device library that clang links into every device compile.
 It is compiled from

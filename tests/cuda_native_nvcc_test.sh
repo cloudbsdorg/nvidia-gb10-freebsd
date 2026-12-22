@@ -150,8 +150,12 @@ export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 # ---- the fixture: a fake SDK, a recording clang++ and a recording fatbinary
 FIX=$W/fix
 FAKE=$W/fake
-mkdir -p "$FIX" "$FAKE/bin" "$FAKE/include" "$FAKE/lib64/stubs" "$FAKE/nvvm/libdevice"
+mkdir -p "$FIX" "$FAKE/bin" "$FAKE/include" "$FAKE/lib64/stubs" "$FAKE/nvvm/libdevice" \
+    "$FAKE/libexec/cuda-native/offload"
 cp "$SDK/bin/nvcc" "$FAKE/bin/nvcc"
+# The SDK's clang configuration, which nvcc names on every clang command.
+FAKE_CFG=$FAKE/libexec/cuda-native/offload/clang.cfg
+printf '%s\n' '-B<CFGDIR>' >"$FAKE_CFG"
 cat >"$FIX/clang++" <<'EOF'
 #!/bin/sh
 case $1 in
@@ -380,6 +384,23 @@ expect_rc "no clang: exit 2 with the remedy" $? 0
 nvc -c a.cu b.cu
 [ "$(grep -c '^clang++ ' "$FIXLOG")" -eq 2 ]
 expect_rc "-c with two inputs runs one clang per input" $? 0
+
+# ---- the SDK's clang configuration --------------------------------------------
+# nvcc names libexec/cuda-native/offload/clang.cfg on every clang command, the
+# compiles and the link, so an offload link finds the SDK's
+# clang-linker-wrapper with no flag; with the file gone nvcc says so and runs
+# nothing.
+# Time: O(run).  Space: O(1).
+nvc -o prog a.cu b.cu
+n_clang=$(grep -c '^clang++ ' "$FIXLOG")
+n_cfg=$(grep -cF -- " --config=$FAKE_CFG " "$FIXLOG")
+[ "$RC" -eq 0 ] && [ "$n_clang" -ge 3 ] && [ "$n_cfg" -eq "$n_clang" ]
+expect_rc "nvcc names the SDK's clang configuration on each of its $n_clang clang commands" $? 0
+mv "$FAKE_CFG" "$FAKE_CFG.away"
+nvc -c t.cu
+[ "$RC" -eq 1 ] && [ ! -s "$FIXLOG" ] && grep -qF "$FAKE_CFG" "$W/err" && grep -q 'missing' "$W/err"
+expect_rc "nvcc refuses a missing clang configuration, names it and runs nothing" $? 0
+mv "$FAKE_CFG.away" "$FAKE_CFG"
 
 # ---- architectures ----------------------------------------------------------
 nvc -c t.cu
@@ -644,8 +665,10 @@ mutant() {
 in_mutant() {
 	name=$1
 	shift
-	mkdir -p "$W/mutants/$name/sdk/bin" "$W/mutants/$name/sdk/include"
+	mkdir -p "$W/mutants/$name/sdk/bin" "$W/mutants/$name/sdk/include" \
+	    "$W/mutants/$name/sdk/libexec/cuda-native/offload"
 	cp "$W/mutants/$name/bin/nvcc" "$W/mutants/$name/sdk/bin/nvcc"
+	cp "$FAKE_CFG" "$W/mutants/$name/sdk/libexec/cuda-native/offload/clang.cfg"
 	: >"$FIXLOG"
 	CUDA_NATIVE_CLANG=$FIX/clang++ "$W/mutants/$name/sdk/bin/nvcc" "$@" >"$W/out" 2>"$W/err"
 	RC=$?
@@ -801,4 +824,30 @@ grep -q 'The CUDA compiler identification is Clang' "$W/cmake-clang.log" &&
     ! grep -q 'Failed to find nvcc\|Could not find nvcc\|Couldn.t find CUDA library root' "$W/cmake-clang.log" &&
     grep -q 'Detecting CUDA compiler ABI info' "$W/cmake-clang.log"
 expect_rc "CMake with CMAKE_CUDA_COMPILER=clang++ CUDAToolkit_ROOT=<sdk>: the toolkit is found" $? 0
+# The SDK's clang++ is the clang that built it with the SDK's clang
+# configuration, so a plain CMake CUDA project needs no flag: it configures,
+# builds and links (the link is an offload link).
+cmake -S "$K/cmake-plain" -B "$W/cmake-plain" -DCMAKE_CUDA_COMPILER="$SDK/bin/clang++" \
+    -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-plain.log" 2>&1 &&
+    cmake --build "$W/cmake-plain" >"$W/cmake-plain-build.log" 2>&1 && [ -x "$W/cmake-plain/x" ]
+expect_rc "CMake with CMAKE_CUDA_COMPILER=<sdk>/bin/clang++ and no flags: a plain CUDA project configures, builds and links" $? 0
+[ -x "$W/cmake-plain/x" ] || { grep -m5 'rror\|posix_spawn' "$W/cmake-plain.log" "$W/cmake-plain-build.log" 2>/dev/null; }
+# Its arguments reach clang unchanged: spaces, quotes, a dollar sign, a back
+# quote and a glob, as a macro the preprocessor prints back; the run is in a
+# directory with files, so an expanded glob would show.
+mkdir -p "$W/argv" && : >"$W/argv/one" && : >"$W/argv/two"
+argv_def='V=a b "q" '"'"'r'"'"' $HOME `id` *'
+(cd "$W/argv" && printf 'V\n' | "$SDK/bin/clang++" -x c++ -E -P "-D$argv_def" -) >"$W/argv.out" 2>"$W/argv.err"
+rc=$?
+[ $rc -eq 0 ] && [ "$(sed '/^[[:space:]]*$/d' "$W/argv.out")" = 'a b "q" '"'"'r'"'"' $HOME `id` *' ]
+expect_rc "the SDK's clang++ passes an argument with spaces, quotes, \$, a back quote and * unchanged" $? 0
+[ $rc -eq 0 ] || sed -n 1,5p "$W/argv.out" "$W/argv.err"
+# Without its configuration the SDK's clang++ says which file is missing.
+mkdir -p "$W/nocfg/bin"
+cp "$SDK/bin/clang++" "$W/nocfg/bin/clang++"
+"$W/nocfg/bin/clang++" --version >"$W/nocfg.out" 2>"$W/nocfg.err"
+rc=$?
+[ $rc -eq 1 ] && [ ! -s "$W/nocfg.out" ] &&
+    grep -qF "$W/nocfg/libexec/cuda-native/offload/clang.cfg" "$W/nocfg.err" && grep -q 'missing' "$W/nocfg.err"
+expect_rc "the SDK's clang++ without its configuration fails and names the file" $? 0
 finish
