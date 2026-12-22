@@ -584,7 +584,36 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 43 ] && ok "summarize --planned lists the 43 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+# planned_rows FILE: the PLANNED list of summarize.py FILE, read from its source (not by running it), one row per
+# line.  The count the check expects comes from here, so adding a row to the list never leaves a stale number behind.
+# Time: O(size of FILE).  Space: O(rows).
+planned_rows() {
+	/usr/local/bin/python3 -I -c '
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+for node in tree.body:
+    if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["PLANNED"]:
+        print("\n".join(ast.literal_eval(node.value)))
+        break
+else:
+    sys.exit("no PLANNED list in " + sys.argv[1])' "$1"
+}
+# planned_ok FILE OUTPUT: the --planned OUTPUT names every row of FILE's list once, in its order, ending with done.
+# Time: O(rows).  Space: O(rows).
+planned_ok() {
+	_want=$(planned_rows "$1") && [ -n "$_want" ] &&
+	    [ "$(echo $2 | tr ' ' '\n')" = "$_want" ] &&
+	    [ -z "$(echo "$_want" | sort | uniq -d)" ] &&
+	    [ "$(echo "$_want" | tail -n 1)" = done ]
+}
+n_planned=$(planned_rows "$KIT/summarize.py" | wc -l | tr -d ' ')
+planned_ok "$KIT/summarize.py" "$planned" && ok "summarize --planned lists the $n_planned planned rows of its PLANNED list, each once" ||
+	no "summarize --planned lists $(echo $planned | wc -w | tr -d ' ') rows, not the $n_planned of its PLANNED list"
+# The check is not a tautology: --planned output that drops a row, or a list that names one twice, fails it.
+planned_ok "$KIT/summarize.py" "${planned% done}" && no "planned_ok passes an output without the done row" || ok "planned_ok refuses an output that drops a row"
+sed 's/"deadman", /"deadman", "deadman", /' "$KIT/summarize.py" > "$T/summarize-dup.py"
+cmp -s "$KIT/summarize.py" "$T/summarize-dup.py" && no "the duplicate fixture differs from summarize.py"
+planned_ok "$T/summarize-dup.py" "$(planned_rows "$T/summarize-dup.py" | tr '\n' ' ')" && no "planned_ok passes a PLANNED list with a row twice" || ok "planned_ok refuses a PLANNED list that names a row twice"
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
