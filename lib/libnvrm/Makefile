@@ -38,9 +38,12 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_fake_mem_dev.c nvrm_fake_mem_gpu.c nvrm_fake_mem_obj.c \
 		nvrm_fake_mem_share.c nvrm_fake_mem_va.c \
 		nvrm_fake_monitor.c nvrm_fake_profile.c nvrm_fake_sem.c \
+		nvrm_fake_uvm.c nvrm_rm_uvm.c \
 		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c \
 		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
-		nvrm_mem_gmap.c nvrm_mem_obj.c nvrm_mem_share.c \
+		nvrm_mem_gmap.c nvrm_mem_managed.c \
+		nvrm_mem_managed_chan.c nvrm_mem_managed_range.c \
+		nvrm_mem_managed_verify.c nvrm_mem_obj.c nvrm_mem_share.c \
 		nvrm_mem_va.c nvrm_monitor.c nvrm_monitor_json.c \
 		nvrm_monitor_schema.c nvrm_names.c nvrm_owner.c \
 		nvrm_platform.c nvrm_procname.c nvrm_query.c \
@@ -90,23 +93,26 @@ INCS=		include/nvrm/nvrm.h include/nvrm/nvrm_info.h \
 		include/nvrm/nvrm_fields.h include/nvrm/nvrm_version.h \
 		include/nvrm/nvrm_chan.h include/nvrm/nvrm_compute.h \
 		include/nvrm/nvrm_compute_abi.h include/nvrm/nvrm_event.h \
-		include/nvrm/nvrm_monitor.h include/nvrm/nvrm_sem.h
+		include/nvrm/nvrm_monitor.h include/nvrm/nvrm_sem.h \
+		include/nvrm/nvrm_managed.h
 MAN=		man/nvrm.3 man/nvrm_mem.3 man/nvrm_chan.3 man/nvrm_compute.3 \
 		man/nvrm_monitor.3 man/nvrm_sem.3 man/nvrm_event.3 \
-		man/nvrm.7
+		man/nvrm_managed.3 man/nvrm.7
 # The man links come from Version.map, the one list of the exported calls:
 # NVRM_1.0 (discovery), NVRM_1.2 (version numbers) and NVRM_2.0 (the version
 # numbers that moved with the major) link to nvrm.3, NVRM_1.1 (memory and VA)
 # and the memory calls of NVRM_2.1 to nvrm_mem.3, NVRM_1.3 (channels) to
 # nvrm_chan.3, the nvrm_compute_ calls of NVRM_2.1 to nvrm_compute.3, NVRM_2.2
 # (monitor) to nvrm_monitor.3 and the nvrm_sem_ and nvrm_event_ calls of
-# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3.
+# NVRM_2.3 to nvrm_sem.3 and nvrm_event.3, and the nvrm_managed_ calls of
+# NVRM_2.4 to nvrm_managed.3.
 NVRM_FUNCS!=	awk '/^NVRM_(1\.[02]|2\.0) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");if (!s[$$1]++) print $$1}' ${.CURDIR}/Version.map
 NVRM_MEM_FUNCS!=	awk '/^NVRM_(1\.1|2\.1) /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/ && !/^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_CHAN_FUNCS!=	awk '/^NVRM_1\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_COMPUTE_FUNCS!=	awk '/^NVRM_2\.1 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_compute_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_MON_FUNCS!=	awk '/^NVRM_2\.2 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_SEM_FUNCS!=	awk '/^NVRM_2\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_sem_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
+NVRM_MANAGED_FUNCS!=	awk '/^NVRM_2\.4 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_managed_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 NVRM_EVENT_FUNCS!=	awk '/^NVRM_2\.3 /{v=1;next} /^}/{v=0} v && /^\t\tnvrm_event_/{sub(";","");print $$1}' ${.CURDIR}/Version.map
 .for f in ${NVRM_FUNCS}
 MLINKS+=	nvrm.3 ${f}.3
@@ -128,6 +134,9 @@ MLINKS+=	nvrm_sem.3 ${f}.3
 .endfor
 .for f in ${NVRM_EVENT_FUNCS}
 MLINKS+=	nvrm_event.3 ${f}.3
+.endfor
+.for f in ${NVRM_MANAGED_FUNCS}
+MLINKS+=	nvrm_managed.3 ${f}.3
 .endfor
 CFLAGS+=	-I${.CURDIR} -I${.CURDIR}/include -std=gnu11 -Wall -Wextra \
 		-Wno-unused-parameter -Werror

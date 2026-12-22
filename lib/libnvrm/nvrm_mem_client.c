@@ -300,6 +300,9 @@ nvrm_client_close(nvrm_client *cl)
 
 	if (cl == NULL)
 		return;
+	/* The managed session first: its descriptors and registrations go
+	 * before the channels and the RM handles they name. */
+	nvrm_managed_client_release(cl);
 	/* The message belongs to the client: the releases below write it. */
 	lock_err(cl);
 	while (cl->channels != NULL)

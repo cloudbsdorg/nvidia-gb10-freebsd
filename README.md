@@ -324,6 +324,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
 | Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
 | Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
+| Managed-memory session (libnvrm, `nvrm_managed(3)`) | passes against a simulated UVM device (the fake backend) and against a scripted `/dev/nvidia-uvm` and RM (the native transport); untested against the real module |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
@@ -1209,8 +1210,8 @@ enumeration descriptors never carry a mapping right). No GPU is a success with z
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
-the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
-the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
+the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm_managed(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
+the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`; with `UVMSYS=<the UVM module's sys directory>` it also checks the UVM ABI the library carries against the module's header (without it that check says `skip`).
 
 Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
 them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in
@@ -1223,7 +1224,8 @@ its own directory, named once in a `.def` file. (The fake backend's made-up prof
 | RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
 | fake backend (channels, the software GPU memory model, semaphores, events, the monitor provider, the lookup of profiles) | `nvrm_fake*.c`; the made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c` |
 | channels, compute, semaphores and events, monitor | `nvrm_chan*.c`, `nvrm_compute*.c`, `nvrm_cs.c`, `nvrm_sem*.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
-| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
+| managed session (UVM device: descriptors, registration, common-address ranges) | `nvrm_mem_managed*.c` (the core), `nvrm_fake_uvm.c` and `nvrm_rm_uvm.c` (the two transports, named by the `uvm` member of each backend's memory table), `nvrm_uvm_abi.h` |
+| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_managed.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
 | chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
 | platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
 

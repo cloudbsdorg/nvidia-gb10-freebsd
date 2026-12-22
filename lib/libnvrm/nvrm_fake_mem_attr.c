@@ -43,4 +43,5 @@ nvrm_fake_cpu_access(int attr, const volatile void *p, unsigned w, int write)
 const nvrm_mem_ops nvrm_fake_mem_ops = {
 	NVRM_MEM_OPS_COMMON(nvrm_fake)
 	.cpu_access = nvrm_fake_cpu_access,
+	.uvm = &nvrm_fake_uvm_ops,
 };

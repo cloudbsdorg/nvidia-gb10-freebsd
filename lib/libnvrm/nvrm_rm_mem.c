@@ -19,4 +19,5 @@ nvrm_rmm_host(void)
 const nvrm_mem_ops nvrm_rm_mem_ops = {
 	NVRM_MEM_OPS_COMMON(nvrm_rmm)
 	.cpu_access = NULL,
+	.uvm = &nvrm_rm_uvm_ops,
 };

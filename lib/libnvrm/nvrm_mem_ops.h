@@ -168,7 +168,70 @@ typedef struct nvrm_mem_ops {
 	/* NULL, or a check of each primitive CPU access (the fake traps). */
 	int	(*cpu_access)(int attr, const volatile void *p, unsigned width,
 		    int write);
+	/* NULL, or the UVM device transport of the managed session
+	 * (nvrm_managed.h).  One registration point: the table of the
+	 * backend names it. */
+	const struct nvrm_uvm_ops *uvm;
 } nvrm_mem_ops;
+
+/* ---- the UVM device transport (nvrm_managed.c) ------------------------- */
+
+typedef struct nvrm_buvm nvrm_buvm;	/* backend: one UVM session */
+struct nvrm_bchan;
+
+/* The GPU a call is about: its client and its UVM processor UUID. */
+typedef struct nvrm_uvm_gpu {
+	nvrm_bclient	*bc;
+	uint8_t		uuid[16];
+} nvrm_uvm_gpu;
+
+/* A channel and the bounds of the resources UVM may map for it. */
+typedef struct nvrm_uvm_chan {
+	struct nvrm_bchan *b;
+	uint64_t	base, length;
+} nvrm_uvm_chan;
+
+/*
+ * Every call that can fail returns an enum nvrm_error and says why in err:
+ * NVRM_E_OPEN (no device node), NVRM_E_IO (the system call failed; errno is
+ * in the message) or NVRM_E_RM (the module answered with an rmStatus; the
+ * status is in the message).  The two are never one answer.  A step either
+ * succeeds or leaves nothing behind.  node_close and mm_unbind only close
+ * descriptors: owner == 0 (a fork child) closes its own copies and makes no
+ * other call.
+ */
+typedef struct nvrm_uvm_ops {
+	int	(*gpu_uuid)(nvrm_bclient *bc, uint8_t uuid[16], char *err,
+		    size_t errlen);
+	int	(*node_open)(nvrm_buvm **s, char *err, size_t errlen);
+	int	(*initialize)(nvrm_buvm *s, uint64_t flags, char *err,
+		    size_t errlen);
+	int	(*mm_bind)(nvrm_buvm *s, char *err, size_t errlen);
+	int	(*gpu_register)(nvrm_buvm *s, const nvrm_uvm_gpu *g, char *err,
+		    size_t errlen);
+	int	(*vaspace_register)(nvrm_buvm *s, const nvrm_uvm_gpu *g,
+		    char *err, size_t errlen);
+	int	(*chan_register)(nvrm_buvm *s, const nvrm_uvm_gpu *g,
+		    const nvrm_uvm_chan *c, char *err, size_t errlen);
+	int	(*chan_unregister)(nvrm_buvm *s, const nvrm_uvm_gpu *g,
+		    const nvrm_uvm_chan *c, char *err, size_t errlen);
+	int	(*vaspace_unregister)(nvrm_buvm *s, const nvrm_uvm_gpu *g,
+		    char *err, size_t errlen);
+	int	(*gpu_unregister)(nvrm_buvm *s, const nvrm_uvm_gpu *g,
+		    char *err, size_t errlen);
+	/* Map the UVM descriptor at addr, offset equal to addr, without
+	 * replacing a mapping (MAP_FIXED | MAP_EXCL: an occupied range is
+	 * NVRM_E_BUSY).  *got is the address the mapping has. */
+	int	(*range_map)(nvrm_buvm *s, uint64_t addr, uint64_t bytes,
+		    uint64_t *got, char *err, size_t errlen);
+	int	(*range_unmap)(nvrm_buvm *s, uint64_t addr, uint64_t bytes,
+		    char *err, size_t errlen);
+	void	(*mm_unbind)(nvrm_buvm *s, int owner);
+	void	(*node_close)(nvrm_buvm *s, int owner);
+} nvrm_uvm_ops;
+
+extern const nvrm_uvm_ops nvrm_fake_uvm_ops;
+extern const nvrm_uvm_ops nvrm_rm_uvm_ops;
 
 /*
  * The operations every memory backend provides under the same names: a backend

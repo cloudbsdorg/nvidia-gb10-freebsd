@@ -106,6 +106,59 @@ void	nvrm_fake_mem_va_place(uint64_t addr);
 void	nvrm_fake_mem_stats_get(nvrm_fake_mem_stats *st);
 
 /*
+ * The UVM device of the fake backend (nvrm_fake_uvm.c): a software
+ * /dev/nvidia-uvm that checks the order of the calls (initialize before
+ * anything, a GPU before its VA space, a VA space before its channels) and
+ * keeps the CPU side real: a managed range is an anonymous mapping made at the
+ * address asked for without replacing another mapping.  Process-wide state:
+ * use one thread.
+ */
+enum {
+	NVRM_FAKE_UVM_OP_GPU_UUID = 1, NVRM_FAKE_UVM_OP_NODE_OPEN,
+	NVRM_FAKE_UVM_OP_INITIALIZE, NVRM_FAKE_UVM_OP_MM_BIND,
+	NVRM_FAKE_UVM_OP_GPU_REGISTER, NVRM_FAKE_UVM_OP_VASPACE_REGISTER,
+	NVRM_FAKE_UVM_OP_CHAN_REGISTER, NVRM_FAKE_UVM_OP_RANGE_MAP,
+	NVRM_FAKE_UVM_OP_RANGE_UNMAP, NVRM_FAKE_UVM_OP_CHAN_UNREGISTER,
+	NVRM_FAKE_UVM_OP_VASPACE_UNREGISTER, NVRM_FAKE_UVM_OP_GPU_UNREGISTER,
+	NVRM_FAKE_UVM_OP_MM_UNBIND, NVRM_FAKE_UVM_OP_NODE_CLOSE,
+	NVRM_FAKE_UVM_OP__COUNT
+};
+
+/* How an injected failure shows: the system call failed (NVRM_E_IO) or the
+ * module answered with an rmStatus (NVRM_E_RM). */
+enum { NVRM_FAKE_UVM_FAIL_SYSCALL = 1, NVRM_FAKE_UVM_FAIL_STATUS,
+    NVRM_FAKE_UVM_FAIL_BUSY };
+/* ORed into how: the call keeps failing from the nth one on. */
+#define NVRM_FAKE_UVM_FAIL_STICKY	0x100
+#define NVRM_FAKE_UVM_FAIL_KIND_MASK	0xff
+
+/* What the page-directory handover does to the client's own objects. */
+enum { NVRM_FAKE_UVM_HANDOVER_CLEAN = 0, NVRM_FAKE_UVM_HANDOVER_CLOBBER,
+    NVRM_FAKE_UVM_HANDOVER_KILL_CHANNEL };
+
+typedef struct nvrm_fake_uvm_stats {
+	unsigned	nodes, bound, gpus, vaspaces, chans, maps;
+	/* what a closed node still held: the library left it registered */
+	unsigned	leaked;
+} nvrm_fake_uvm_stats;
+
+/* Fail the nth next call of an operation (nth 0 disarms it). */
+void	nvrm_fake_uvm_fail(int op, unsigned nth, int how);
+void	nvrm_fake_uvm_node_missing(int on);
+void	nvrm_fake_uvm_handover(int mode);
+/* Every mapping lands this many bytes above the address asked for, until
+ * this is called with 0 (or the controls are reset). */
+void	nvrm_fake_uvm_map_skew(uint64_t delta);
+/* The calls made, oldest first: the operation, negated when it failed.
+ * Returns the number written; _log_clear forgets them. */
+unsigned nvrm_fake_uvm_log(int *ops, unsigned max);
+void	nvrm_fake_uvm_log_clear(void);
+void	nvrm_fake_uvm_stats_get(nvrm_fake_uvm_stats *st);
+/* Disarm every control and forget the log (the counters stay: a test
+ * checks them for leaks). */
+void	nvrm_fake_uvm_reset(void);
+
+/*
  * The fake channel engine (nvrm_fake_chan.c): the class numbers it reports,
  * the copy-engine methods it executes (offsets in bytes) and the launch bits
  * it understands.  Tests build pushbuffers from these names.

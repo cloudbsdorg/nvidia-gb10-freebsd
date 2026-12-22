@@ -290,6 +290,11 @@ keeps a pool of 64-bit semaphore slots in system memory, which the GPU releases
 and acquires and the CPU reads, waits for and writes;
 .Xr nvrm_event 3
 is the OS event the CPU wait sleeps on.
+.Ss Managed memory
+.Xr nvrm_managed 3
+opens the process's session with the UVM device, registers the GPUs of
+clients in it, and makes managed ranges that have the same address on the CPU
+and on every GPU of the session.
 .Ss JSON
 Schema
 .Li nvrm-info/2 ,
@@ -392,6 +397,7 @@ registry file.
 .Xr nvrm 3 ,
 .Xr nvrm_chan 3 ,
 .Xr nvrm_event 3 ,
+.Xr nvrm_managed 3 ,
 .Xr nvrm_mem 3 ,
 .Xr nvrm_sem 3 ,
 .Xr nvrm-info 8

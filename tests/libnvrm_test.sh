@@ -308,6 +308,39 @@ expect_rc "chan_test (GPFIFO core, tickets, fake semaphores, copies and faults)"
 rc=$?
 expect_rc "compute_test (QMD against NAK's, kernel validation, compute context, launches on the fake GPU, the fake compute engine's refusals)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/compute_test.out" | head -20
+# the managed session: the fake UVM transport (managed_test) and the native
+# transport against a scripted UVM node and RM (managed_rm_test)
+cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/managed_test" "$T/managed_test.c" $LIBSRC >"$W/cc-managed.log" 2>&1
+rc=$?
+expect_rc "managed_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed.log"
+cc $CINC -Werror -fprofile-instr-generate -fcoverage-mapping -o "$W/cov/managed_rm_test" "$T/managed_rm_test.c" $LIBSRC >"$W/cc-managed-rm.log" 2>&1
+rc=$?
+expect_rc "managed_rm_test compiles" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed-rm.log"
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=managed.%m.profraw ./managed_test >"$W/managed_test.out" 2>&1)
+rc=$?
+expect_rc "managed_test (session order, ownership, status translation, collisions, overflow, rollback, repeated cleanup, coexistence)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_test.out" | head -20
+(cd "$W/cov" && HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=managedrm.%m.profraw ./managed_rm_test >"$W/managed_rm_test.out" 2>&1)
+rc=$?
+expect_rc "managed_rm_test (the native transport: request words, parameters, errno and rmStatus apart)" $rc 0
+[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_rm_test.out" | head -20
+# the ABI the library carries against the module's own header (when the
+# module's sources are on this host: UVMSYS=<its sys directory>, see README;
+# a run without it says "skip" and does not count the check as passed)
+if [ -n "${UVMSYS:-}" ] && [ -f "$UVMSYS/nvidia_uvm_ioctl.h" ]; then
+	cc -std=gnu11 -Wall -Wextra -Werror -I"$UVMSYS" -I"$L" -o "$W/cov/uvm_abi_test" "$T/uvm_abi_test.c" >"$W/cc-uvm-abi.log" 2>&1
+	rc=$?
+	expect_rc "uvm_abi_test compiles: every size, offset and number matches the module's header" $rc 0
+	[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-uvm-abi.log"
+	"$W/cov/uvm_abi_test" >"$W/uvm_abi_test.out" 2>&1
+	rc=$?
+	expect_rc "uvm_abi_test (the native request word is the module's own)" $rc 0
+else
+	printf 'skip UVMSYS does not name the UVM module'"'"'s sys directory: the ABI cross-check did not run\n'
+	SKIPPED=$((${SKIPPED:-0} + 1))
+fi
 # The client's message lock: two threads make failing waits and status queries
 # on one client; ThreadSanitizer must report no race.
 if echo 'int main(void) { return 0; }' | cc -fsanitize=thread -x c - -o "$W/tsan_probe" >/dev/null 2>&1; then
@@ -485,6 +518,14 @@ expect_rc "channel core, fake GPFIFO (with its compute engine) and the compute l
 (cd "$W/cov" && llvm-profdata merge -o sem.profdata sem.*.profraw && llvm-cov export ./sem_test -instr-profile=sem.profdata --summary-only $L/nvrm_sem_pool.c $L/nvrm_sem_slot.c $L/nvrm_sem_wait.c $L/nvrm_event.c $L/nvrm_fake_sem.c | python3 -I "$T/coverage_gate.py" nvrm_sem_pool.c nvrm_sem_slot.c nvrm_sem_wait.c nvrm_event.c nvrm_fake_sem.c)
 rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
+# each transport is gated by its own test alone: managed_test must not hide a
+# gap of the native transport, nor managed_rm_test one of the core
+(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_chan.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
+rc=$?
+expect_rc "managed session core and fake UVM device: 100% line and branch coverage" $rc 0
+(cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)
+rc=$?
+expect_rc "native UVM transport: 100% line and branch coverage by the scripted node" $rc 0
 # gate plant: skipping the release tests must drop the memory core below 100%
 (cd "$W/cov" && NVRM_TEST_SKIP=release HOME=$W TMPDIR=$W LLVM_PROFILE_FILE=mskip.profraw ./mem_test >/dev/null 2>&1; llvm-profdata merge -o mskip.profdata mskip.profraw && llvm-cov export -object ./mem_test -instr-profile=mskip.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_va.c nvrm_mem_obj.c nvrm_mem_gmap.c nvrm_mem_cmap.c nvrm_mem_share.c >"$W/mplant.out" 2>&1)
 rc=$?
@@ -1290,7 +1331,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.3.0' 'library symbol version NVRM_2.3' 'schema version 2.8'; do
+for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.8'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done
@@ -2133,7 +2174,7 @@ expect_rc "NVRM_RM_VERSION equals SOURCES ogkm_tag ($want)" $rc 0
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T"{sub(/@.*/,"",$3); print $3}' | sort -u >"$W/exported.txt"
 # declarations only: a comment line (one that starts with "/*" or " *") may
 # name a manual page, nvrm_mem(3), which is not a function
-grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
+grep -vE '^[[:space:]]*/?\*' "$L/include/nvrm/nvrm.h" "$L/include/nvrm/nvrm_info.h" "$L/include/nvrm/nvrm_device.h" "$L/include/nvrm/nvrm_mem.h" "$L/include/nvrm/nvrm_fields.h" "$L/include/nvrm/nvrm_chan.h" "$L/include/nvrm/nvrm_compute.h" "$L/include/nvrm/nvrm_monitor.h" "$L/include/nvrm/nvrm_sem.h" "$L/include/nvrm/nvrm_event.h" "$L/include/nvrm/nvrm_managed.h" | grep -oE '\bnvrm_[a-z_0-9]+\(' | tr -d '(' | sort -u >"$W/declared.txt"
 cmp -s "$W/exported.txt" "$W/declared.txt"; rc=$?
 expect_rc "the library exports exactly the functions its public headers declare" $rc 0
 [ $rc -eq 0 ] || diff "$W/exported.txt" "$W/declared.txt"
@@ -2151,18 +2192,26 @@ nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.0$/
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.1$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported21.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.2$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported22.txt"
 nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.3$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported23.txt"
+nm -D --defined-only "$O/lib/libnvrm.so.1" | awk '$2=="T" && $3 ~ /@@NVRM_2\.4$/ {sub(/@@.*/,"",$3); print $3}' | sort >"$W/exported24.txt"
 grep '^nvrm_compute_' "$W/exported21.txt" >"$W/exported21p.txt"
 grep '^nvrm_sem_' "$W/exported23.txt" >"$W/exported23s.txt"
 grep '^nvrm_event_' "$W/exported23.txt" >"$W/exported23e.txt"
-[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
-expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2 or NVRM_2.3, and all are used" $rc 0
-readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3'; rc=$?
+[ -s "$W/exported10.txt" ] && [ -s "$W/exported11.txt" ] && [ -s "$W/exported12.txt" ] && [ -s "$W/exported13.txt" ] && [ -s "$W/exported20.txt" ] && [ -s "$W/exported21.txt" ] && [ -s "$W/exported22.txt" ] && [ -s "$W/exported23.txt" ] && [ -s "$W/exported24.txt" ] && [ $(cat "$W/exported10.txt" "$W/exported11.txt" "$W/exported12.txt" "$W/exported13.txt" "$W/exported20.txt" "$W/exported21.txt" "$W/exported22.txt" "$W/exported23.txt" "$W/exported24.txt" | wc -l) -eq $(wc -l <"$W/exported.txt") ]; rc=$?
+expect_rc "every export is in NVRM_1.0, NVRM_1.1, NVRM_1.2, NVRM_1.3, NVRM_2.0, NVRM_2.1, NVRM_2.2, NVRM_2.3 or NVRM_2.4, and all are used" $rc 0
+readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_client_open@@NVRM_1\.1' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_enumerate@@NVRM_1\.0' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_chan_create@@NVRM_1\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_monitor_query@@NVRM_2\.2' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_sem_pool_create@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_event_open@@NVRM_2\.3' && readelf --dyn-syms -W "$O/lib/libnvrm.so.1" | grep -q 'nvrm_managed_open@@NVRM_2\.4'; rc=$?
 expect_rc "readelf: discovery, memory, channel, monitor, semaphore and event symbol versions" $rc 0
 # (LLD does not write the parent of a version node into the object, so the
 # inheritance is checked where it is declared)
-grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map"; rc=$?
-expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 and NVRM_2.3 NVRM_2.2" $rc 0
-for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3; do
+grep -q '^} NVRM_1\.0;$' "$L/Version.map" && grep -q '^} NVRM_1\.1;$' "$L/Version.map" && grep -q '^} NVRM_1\.2;$' "$L/Version.map" && grep -q '^} NVRM_1\.3;$' "$L/Version.map" && grep -q '^} NVRM_2\.0;$' "$L/Version.map" && grep -q '^} NVRM_2\.1;$' "$L/Version.map" && grep -q '^} NVRM_2\.2;$' "$L/Version.map" && grep -q '^} NVRM_2\.3;$' "$L/Version.map"; rc=$?
+expect_rc "Version.map: NVRM_1.1 inherits NVRM_1.0, NVRM_1.2 NVRM_1.1, NVRM_1.3 NVRM_1.2, NVRM_2.0 NVRM_1.3, NVRM_2.1 NVRM_2.0, NVRM_2.2 NVRM_2.1 NVRM_2.3 NVRM_2.2 and NVRM_2.4 NVRM_2.3" $rc 0
+# each node closes with its own parent (the grep above only finds the lines)
+for _pair in NVRM_2.3:NVRM_2.2 NVRM_2.4:NVRM_2.3; do
+	_node=${_pair%%:*}; _parent=${_pair#*:}
+	awk -v n="$_node" '$1 == n && $2 == "{" { v = 1 } v && /^}/ { print; exit }' "$L/Version.map" | grep -qx "} $_parent;"
+	rc=$?
+	expect_rc "Version.map: $_node closes with its parent $_parent" $rc 0
+done
+for v in NVRM_1.0 NVRM_1.1 NVRM_1.2 NVRM_1.3 NVRM_2.0 NVRM_2.1 NVRM_2.2 NVRM_2.3 NVRM_2.4; do
 	objdump -T "$O/lib/libnvrm.so.1" 2>/dev/null | grep -q "$v" || readelf -V "$O/lib/libnvrm.so.1" | grep -q "$v"
 	rc=$?
 	expect_rc "symbols carry the version $v" $rc 0
@@ -2300,7 +2349,7 @@ done
 grep -qi "zero-initialize" "$L/man/nvrm.3"; rc=$?
 expect_rc "nvrm(3) tells callers to zero-initialize the options" $rc 0
 cat "$W/exported10.txt" "$W/exported12.txt" "$W/exported20.txt" | sort >"$W/exported10_12.txt"
-for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS; do
+for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVRM_CHAN_FUNCS nvrm_compute:21p:NVRM_COMPUTE_FUNCS nvrm_sem:23s:NVRM_SEM_FUNCS nvrm_event:23e:NVRM_EVENT_FUNCS nvrm_managed:24m:NVRM_MANAGED_FUNCS; do
 	_page=${pg%%:*}; _rest=${pg#*:}; _v=${_rest%%:*}; _var=${_rest#*:}
 	case $_v in
 	10_12) _lbl="NVRM_1.0, NVRM_1.2 and NVRM_2.0" ;;
@@ -2309,6 +2358,7 @@ for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVR
 	21p) _lbl="NVRM_2.1 nvrm_compute_" ;;
 	23s) _lbl="NVRM_2.3 nvrm_sem_" ;;
 	23e) _lbl="NVRM_2.3 nvrm_event_" ;;
+	24m) _lbl="NVRM_2.4 nvrm_managed_" ;;
 	*) _lbl="$_v" ;;
 	esac
 	: >"$W/exported-$_v.txt"
@@ -2319,6 +2369,7 @@ for pg in nvrm:10_12:NVRM_FUNCS nvrm_mem:11_21m:NVRM_MEM_FUNCS nvrm_chan:13c:NVR
 	21p) cat "$W/exported21p.txt" >>"$W/exported-$_v.txt" ;;
 	23s) cat "$W/exported23s.txt" >>"$W/exported-$_v.txt" ;;
 	23e) cat "$W/exported23e.txt" >>"$W/exported-$_v.txt" ;;
+	24m) cat "$W/exported24.txt" >>"$W/exported-$_v.txt" ;;
 	esac
 	sort -o "$W/exported-$_v.txt" "$W/exported-$_v.txt"
 	sed -n '/^\.Sh SYNOPSIS/,/^\.Sh DESCRIPTION/p' "$L/man/$_page.3" | grep -oE '^\.Fn nvrm_[a-z_0-9]+' | awk '{print $2}' | sort -u >"$W/man-fn-$_page.txt"
@@ -2472,7 +2523,7 @@ expect_rc "libnvrm installs" $rc 0
 (cd "$L/nvrm-info" && MAKEOBJDIR=$O/info LIBNVRM_OBJ=$O/shipped make install DESTDIR=$D $OWN >"$W/inst2.log" 2>&1)
 rc=$?
 expect_rc "nvrm-info installs" $rc 0
-for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
+for f in usr/lib/libnvrm.so.1 usr/lib/libnvrm.a usr/sbin/nvrm-info usr/include/nvrm/nvrm.h usr/include/nvrm/nvrm_info.h usr/include/nvrm/nvrm_device.h usr/include/nvrm/nvrm_mem.h usr/include/nvrm/nvrm_fields.h usr/include/nvrm/nvrm_version.h usr/include/nvrm/nvrm_chan.h usr/include/nvrm/nvrm_compute.h usr/include/nvrm/nvrm_sem.h usr/include/nvrm/nvrm_event.h usr/include/nvrm/nvrm_managed.h usr/share/nvrm/schema/nvrm-info-2.schema.json usr/share/nvrm/schema/nvrm-info-1.schema.json usr/share/man/man3/nvrm.3.gz usr/share/man/man3/nvrm_chan.3.gz usr/share/man/man3/nvrm_compute.3.gz usr/share/man/man3/nvrm_sem.3.gz usr/share/man/man3/nvrm_event.3.gz usr/share/man/man3/nvrm_managed.3.gz usr/share/man/man7/nvrm.7.gz usr/share/man/man8/nvrm-info.8.gz; do
 	[ -f "$D/$f" ]; rc=$?
 	expect_rc "installed: $f" $rc 0
 done

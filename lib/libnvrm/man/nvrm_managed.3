@@ -1,0 +1,207 @@
+.\" Copyright (c) 2026 REVYTECH, Inc.
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 22, 2026
+.Dt NVRM_MANAGED 3
+.Os
+.Sh NAME
+.Nm nvrm_managed_open ,
+.Nm nvrm_managed_close ,
+.Nm nvrm_managed_errmsg ,
+.Nm nvrm_managed_gpu_add ,
+.Nm nvrm_managed_gpu_remove ,
+.Nm nvrm_managed_chan_register ,
+.Nm nvrm_managed_chan_unregister ,
+.Nm nvrm_managed_alloc ,
+.Nm nvrm_managed_free ,
+.Nm nvrm_managed_range_get ,
+.Nm nvrm_managed_info_get
+.Nd the managed-memory session of a process
+.Sh LIBRARY
+libnvrm
+.Sh SYNOPSIS
+.In nvrm/nvrm_managed.h
+.Vt "typedef struct nvrm_managed nvrm_managed;"
+.Ft int
+.Fn nvrm_managed_open "nvrm_client *cl" "const nvrm_managed_params *p" "nvrm_managed **mp" "char *err" "size_t errlen"
+.Ft int
+.Fn nvrm_managed_close "nvrm_managed *m" "char *err" "size_t errlen"
+.Ft "const char *"
+.Fn nvrm_managed_errmsg "nvrm_managed *m"
+.Ft int
+.Fn nvrm_managed_gpu_add "nvrm_managed *m" "nvrm_client *cl" "const nvrm_managed_gpu_params *p"
+.Ft int
+.Fn nvrm_managed_gpu_remove "nvrm_managed *m" "nvrm_client *cl"
+.Ft int
+.Fn nvrm_managed_chan_register "nvrm_managed *m" "nvrm_chan *ch"
+.Ft int
+.Fn nvrm_managed_chan_unregister "nvrm_managed *m" "nvrm_chan *ch"
+.Ft int
+.Fn nvrm_managed_alloc "nvrm_managed *m" "const nvrm_managed_alloc_params *p" "nvrm_managed_range_info *out"
+.Ft int
+.Fn nvrm_managed_free "nvrm_managed *m" "uint64_t addr"
+.Ft int
+.Fn nvrm_managed_range_get "nvrm_managed *m" "uint64_t addr" "nvrm_managed_range_info *out"
+.Ft int
+.Fn nvrm_managed_info_get "nvrm_managed *m" "nvrm_managed_info *info"
+.Sh DESCRIPTION
+A session is the process's view of the UVM device: one address space shared by
+every GPU added to it.
+It is the base of managed allocation; it makes no CUDA call by itself.
+.Pp
+.Fn nvrm_managed_open
+opens the UVM device node, initialises it and binds a second descriptor to the
+process's memory map, in that order.
+The client names the backend the session talks through and the process that
+owns it; it is not registered.
+A failure says why in
+.Fa err ,
+which must hold at least one byte;
+.Dv NVRM_MANAGED_ERRLEN
+bytes hold the whole message.
+Only a missing device node is
+.Er NVRM_E_OPEN ;
+any other refusal of the system call is
+.Er NVRM_E_IO .
+.Pp
+The flags
+.Dv NVRM_MANAGED_DISABLE_HMM
+and
+.Dv NVRM_MANAGED_MULTI_PROCESS
+only choose the mode the module is initialised in (0 is the default of
+both); neither lets a child of
+.Xr fork 2
+use the session.
+.Pp
+.Fn nvrm_managed_gpu_add
+registers the GPU of a client, then its VA space, and verifies that the page
+directory handover left the client's objects as they were, before the GPU
+takes part: the bytes of every CPU-visible object (see below) and the counters
+and state of every channel are compared.
+The channels of the client must be idle
+.Pq Er NVRM_E_BUSY
+because a running queue changes what it writes.
+A handover that changed anything is
+.Er NVRM_E_IO ,
+and the registrations are undone.
+When the parameters name a channel (of any engine) it is
+registered last, with the
+bounds of the memory it owns;
+.Fn nvrm_managed_chan_register
+registers another.
+A client is in at most one session.
+.Fn nvrm_managed_gpu_remove
+undoes a GPU's registrations.
+.Pp
+.Fn nvrm_managed_alloc
+makes a range.
+The address is both the CPU address and the GPU address, on every GPU of the
+session: the library reserves it in the VA allocator of each client and maps
+the UVM descriptor there with an offset equal to the address, never replacing a
+mapping that is not its own (an occupied address is
+.Er NVRM_E_BUSY ) .
+The length asked for and the length mapped, rounded up to the page size, are
+both kept and reported.
+A length that overflows is
+.Er NVRM_E_RANGE .
+.Fn nvrm_managed_free
+unmaps a range from its start address.
+.Pp
+.Fn nvrm_managed_chan_register
+registers a channel of a client that is already in the session, with the
+bounds of the memory the channel owns.
+A channel of any engine the client created is accepted.
+.Fn nvrm_managed_chan_unregister
+takes it out again.
+A refusal by the module leaves the channel registered and returns the error.
+Destroying a registered channel unregisters it first.
+.Pp
+.Fn nvrm_managed_range_get
+describes the range that holds the address; an interior address names the
+range, an address outside every range is
+.Er NVRM_E_INVAL .
+The structure's
+.Va addr
+is the start, which is both the CPU and the GPU address,
+.Va requested
+the length asked for and
+.Va length
+the length mapped.
+.Fn nvrm_managed_info_get
+reports the number of GPUs, channels and ranges and the bytes asked for and
+mapped.
+.Fn nvrm_managed_errmsg
+is one line about the last call on the session, empty when it succeeded; the
+string is the calling thread's own copy and the next call of that thread on
+the same session replaces it.
+.Pp
+.Fn nvrm_managed_close
+drains the work of every registered channel
+.Pq Er NVRM_E_BUSY ,
+and leaves the session as it was when it does not drain, then unmaps every
+range, unregisters in the reverse order of registration and closes the
+descriptors.
+A refusal by the module does not stop the later steps: the first refusal is
+the answer, and
+.Fa err
+(it may be NULL) says what it was, because the session is gone.
+.Fn nvrm_managed_gpu_remove
+waits for the work of that GPU's channels only, and a refusal by the module
+leaves the GPU in the session as far along as it got, so a retry finishes it.
+Closing a client takes it out of the session first, before its RM handles
+go; a close cannot be refused, so the work still running on its channels is
+given up with the channels.
+A range whose unmap the module refused when the session closed keeps its
+address reserved.
+.Pp
+A process that did not open the session may only close it: no request
+reaches the device from it, and every other call, the queries too, is
+.Er NVRM_E_DENIED .
+.Pp
+The handover check compares up to 64 KiB of every object the CPU maps, and
+the state and counters of every channel.
+An object the CPU does not map cannot be read and is not compared.
+.Sh RETURN VALUES
+The calls return
+.Er NVRM_OK
+or an error of the library.
+A system call that failed is
+.Er NVRM_E_IO ,
+and a request the module refused is
+.Er NVRM_E_RM ;
+the message carries the errno or the status, never both.
+.Sh EXAMPLES
+Open a session, add the GPU of a client with its compute channel, make a
+range, use it from the CPU and the GPU, and close:
+.Bd -literal -offset indent
+#include <err.h>
+#include <nvrm/nvrm.h>
+#include <nvrm/nvrm_managed.h>
+
+/* cl is an open client and chan a channel it made */
+nvrm_client *cl;
+nvrm_chan *chan;
+nvrm_managed_params mp = { 0, 0 };
+nvrm_managed_gpu_params gp = { .chan = chan };
+nvrm_managed_alloc_params ap = { .bytes = 1 << 20 };
+nvrm_managed_range_info ri = { 0 };	/* size 0 means the whole structure */
+nvrm_managed *m;
+char err[NVRM_MANAGED_ERRLEN];
+
+if (nvrm_managed_open(cl, &mp, &m, err, sizeof(err)) != NVRM_OK)
+	errx(1, "managed session: %s", err);
+if (nvrm_managed_gpu_add(m, cl, &gp) != NVRM_OK ||
+    nvrm_managed_alloc(m, &ap, &ri) != NVRM_OK) {
+	warnx("managed session: %s", nvrm_managed_errmsg(m));
+	(void)nvrm_managed_close(m, NULL, 0);
+	exit(1);
+}
+/* ri.addr is the address on the CPU and on the GPU */
+(void)nvrm_managed_free(m, ri.addr);
+if (nvrm_managed_close(m, err, sizeof(err)) != NVRM_OK)
+	errx(1, "closing the session: %s", err);
+.Ed
+.Sh SEE ALSO
+.Xr nvrm 3 ,
+.Xr nvrm_chan 3 ,
+.Xr nvrm_mem 3 ,
+.Xr nvrm 7

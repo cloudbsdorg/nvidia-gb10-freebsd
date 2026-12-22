@@ -173,3 +173,20 @@ NVRM_2.3 {
 		nvrm_event_trigger;
 		nvrm_event_wait_kind;
 } NVRM_2.2;
+
+/* API minor 2.4: the managed session (nvrm_managed(3)).  Additive: nothing
+ * in NVRM_2.3 moved. */
+NVRM_2.4 {
+	global:
+		nvrm_managed_open;
+		nvrm_managed_close;
+		nvrm_managed_errmsg;
+		nvrm_managed_gpu_add;
+		nvrm_managed_gpu_remove;
+		nvrm_managed_chan_register;
+		nvrm_managed_chan_unregister;
+		nvrm_managed_alloc;
+		nvrm_managed_free;
+		nvrm_managed_range_get;
+		nvrm_managed_info_get;
+} NVRM_2.3;
