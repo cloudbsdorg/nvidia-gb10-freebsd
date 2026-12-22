@@ -99,6 +99,143 @@ test_launch(void)
 	teardown();
 }
 
+/* The constant data of a kernel is constant buffer 1 of its launches, and
+ * the address of the module data region is in constant buffer 0 at
+ * NVRM_CB0_MODDATA. */
+static void
+test_launch_moddata(void)
+{
+	static const uint8_t cdata[20] = "ABCDEFGHIJKLMNOPQRS";
+	static uint8_t big[NVRM_COMPUTE_CBUF_MAX + 1];
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	nvrm_compute_launch_params lp;
+	uint8_t cb[NVRM_CB0_PARAMS + sizeof(kparams)], back[32];
+	nvrm_compute_info xi = { 0 };
+	const uint64_t va = 0x123456789000ULL;
+	kparams kp;
+	uint64_t got;
+	unsigned slot;
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	kp.target = r.data.va + TARGET_OFF;
+	kp.value = PAYLOAD;
+	lp = launch_params(&kp);
+	/* a kernel without constant data has no buffer 1 */
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	CHECK(k->const_va == 0 && k->const_size == 0);
+	nvrm_compute_kernel_destroy(k);
+	/* a kernel with some: after its code, aligned, padded with zeros */
+	p.const_data = cdata;
+	p.const_bytes = sizeof(cdata);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	CHECK_EQ(k->const_size, 32);
+	CHECK(k->const_va % NVRM_COMPUTE_CBUF_ALIGN == 0);
+	CHECK(k->const_va >= k->va + p.code_bytes + NVRM_COMPUTE_CODE_PAD);
+	memset(back, 0x55, sizeof(back));
+	CHECK_EQ(nvrm_mem_read(k->mem, k->const_va - k->va, back,
+	    sizeof(back)), NVRM_OK);
+	CHECK(memcmp(back, cdata, sizeof(cdata)) == 0);
+	CHECK(memcmp(back + sizeof(cdata), (const uint8_t[12]){ 0 },
+	    sizeof(back) - sizeof(cdata)) == 0);
+	/* the launch runs and carries the address of the region */
+	lp.module_data_va = va;
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	CHECK_EQ(data_word(&r), PAYLOAD);
+	slot = (r.cx->next - 1) % NVRM_COMPUTE_SLOTS;
+	CHECK_EQ(nvrm_compute_info_get(r.cx, &xi), NVRM_OK);
+	CHECK_EQ(nvrm_mem_read(r.cx->mem, (uint64_t)slot * xi.slot_bytes +
+	    xi.cb0_offset, cb, sizeof(cb)), NVRM_OK);
+	memcpy(&got, cb + NVRM_CB0_MODDATA, sizeof(got));
+	CHECK(got == va);
+	CHECK_EQ(NVRM_CB0_MODDATA, 0x18);
+	/* the rest of buffer 0 is as before */
+	CHECK_EQ(cb[NVRM_CB0_NCTAID], 1);
+	CHECK_EQ(memcmp(cb + NVRM_CB0_PARAMS, &kp, sizeof(kp)), 0);
+	/* a launch of a kernel without a region leaves the address zero, even in
+	 * a slot that holds something else: the slot of the next launch has a
+	 * sentinel in it */
+	slot = r.cx->next % NVRM_COMPUTE_SLOTS;
+	got = 0x5a5a5a5a5a5a5a5aULL;
+	CHECK_EQ(nvrm_mem_write(r.cx->mem, (uint64_t)slot * xi.slot_bytes +
+	    xi.cb0_offset + NVRM_CB0_MODDATA, &got, sizeof(got)), NVRM_OK);
+	lp.module_data_va = 0;
+	CHECK_EQ(nvrm_compute_launch(r.cx, k, &lp), NVRM_OK);
+	CHECK_EQ(nvrm_compute_wait(r.cx, WAIT_NS), NVRM_OK);
+	slot = (r.cx->next - 1) % NVRM_COMPUTE_SLOTS;
+	CHECK_EQ(nvrm_mem_read(r.cx->mem, (uint64_t)slot * xi.slot_bytes +
+	    xi.cb0_offset, cb, sizeof(cb)), NVRM_OK);
+	memcpy(&got, cb + NVRM_CB0_MODDATA, sizeof(got));
+	CHECK(got == 0);
+	nvrm_compute_kernel_destroy(k);
+	/* refusals: data without a size, a size without data, too much data */
+	k = NULL;
+	p.const_bytes = 0;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_INVAL);
+	CHECK(k == NULL);
+	p.const_data = NULL;
+	p.const_bytes = 4;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_INVAL);
+	CHECK(k == NULL);
+	p.const_data = big;
+	p.const_bytes = sizeof(big);
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_E_RANGE);
+	CHECK(k == NULL);
+	rig_down(&r);
+	teardown();
+}
+
+/* The constant data of a kernel follows the code at the alignment of a
+ * buffer, and the most a buffer holds is taken; too much is refused. */
+static void
+test_kernel_const_layout(void)
+{
+	static const uint8_t cdata[20] = "ABCDEFGHIJKLMNOPQRS";
+	static const uint8_t code[2 * NVRM_COMPUTE_CBUF_ALIGN];
+	nvrm_compute_kernel_params p = kernel_params();
+	nvrm_compute_kernel *k = NULL;
+	/* a code that ends on the alignment once its padding is added, and one
+	 * byte more */
+	unsigned long aligned = (NVRM_COMPUTE_CBUF_ALIGN -
+	    NVRM_COMPUTE_CODE_PAD % NVRM_COMPUTE_CBUF_ALIGN) %
+	    NVRM_COMPUTE_CBUF_ALIGN + NVRM_COMPUTE_CBUF_ALIGN;
+	unsigned long sizes[2] = { aligned, aligned + 1 }, i;
+	rig r;
+
+	setup();
+	CHECK(rig_up(&r));
+	p.code = code;
+	p.const_data = cdata;
+	p.const_bytes = sizeof(cdata);
+	for (i = 0; i < 2; i++) {
+		p.code_bytes = sizes[i];
+		CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+		/* after the code and its padding, at the first aligned address
+		 * (the code itself is aligned) */
+		CHECK(k->va % NVRM_COMPUTE_CBUF_ALIGN == 0);
+		CHECK(k->const_va % NVRM_COMPUTE_CBUF_ALIGN == 0);
+		CHECK(k->const_va >= k->va + p.code_bytes +
+		    NVRM_COMPUTE_CODE_PAD);
+		CHECK(k->const_va < k->va + p.code_bytes +
+		    NVRM_COMPUTE_CODE_PAD + NVRM_COMPUTE_CBUF_ALIGN);
+		CHECK((k->const_va == k->va + p.code_bytes +
+		    NVRM_COMPUTE_CODE_PAD) == (i == 0));
+		nvrm_compute_kernel_destroy(k);
+	}
+	/* the most there is, is taken */
+	p = kernel_params();
+	p.const_data = (const uint8_t[NVRM_COMPUTE_CBUF_MAX]){ 0 };
+	p.const_bytes = NVRM_COMPUTE_CBUF_MAX;
+	CHECK_EQ(nvrm_compute_kernel_create(r.cx, &p, &k), NVRM_OK);
+	CHECK_EQ(k->const_size, NVRM_COMPUTE_CBUF_MAX);
+	nvrm_compute_kernel_destroy(k);
+	rig_down(&r);
+	teardown();
+}
+
 /* A queue on the other class of the table (the one the fake does not grant
  * by default) launches too: the class the queue holds, the class in the
  * launch methods and the launch itself are that class's. */

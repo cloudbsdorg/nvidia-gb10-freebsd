@@ -165,8 +165,6 @@ check_scan_refusals(void)
 		    "no size" },
 		{ ".version 8.0\n.target sm_120\n.entry k(.param .u32 p) {}\n"
 		  ".entry k() {}\n", "twice" },
-		{ ".version 8.0\n.target sm_120\n.global .u32 g = 5;\n",
-		    "initializer" },
 		{ ".version 8.0\n.target sm_120\n.global .u32 g\n",
 		    "';' is expected" },
 		{ ".version 8.0\n.target sm_120\nbogus\n", "module scope" },
@@ -218,6 +216,22 @@ check_scan_refusals(void)
 		CHECK_EQ(info.nentries, 1);
 		cuda_ptx_free(&info);
 	}
+	/* a global with values is scanned: the values come with the answer of
+	 * the compiler, and a .const object says what it is */
+	{
+		static const char init[] = ".version 8.0\n.target sm_120\n"
+		    ".global .align 4 .u32 g = 3;\n"
+		    ".const .align 1 .u8 c[4] = {1, 2, 3, 4};\n"
+		    ".global .align 4 .u32 z;\n.entry k() { ret; }\n";
+
+		CHECK_EQ(cuda_ptx_scan(init, sizeof(init) - 1, &info), 0);
+		CHECK_EQ(info.nglobals, 3);
+		CHECK(info.globals[0].initialized && !info.globals[0].is_const);
+		CHECK(info.globals[1].initialized && info.globals[1].is_const);
+		CHECK(!info.globals[2].initialized && !info.globals[2].is_const);
+		CHECK_EQ(info.globals[1].size, 4);
+		cuda_ptx_free(&info);
+	}
 	/* what a compiler writes at module scope is not refused */
 	{
 		static const char dbg[] = ".version 8.0\n.file 1 \"a.cu\"\n"
@@ -234,6 +248,102 @@ check_scan_refusals(void)
 	cuda_ptx_free(&info);
 }
 
+/* Answers of version 2 that are not good, and the rule each one breaks (and
+ * only that one: the offsets are aligned and the numbers in range). */
+static const struct {
+	const char *text;
+	const char *reason;
+} bad_v2[] = {
+	{ "NVPTXIMG 3\nend\n", "does not start with" },
+	{ "NVPTXIMG 0\nend\n", "does not start with" },
+	{ "NVPTXIMG 2\n", "no end line" },
+	{ "NVPTXIMG 2\nentry k 4 8 0 0\nABCD\n\nend\n", "bad entry line" },
+	{ "NVPTXIMG 2\nentry k 4 8 0 0 3\nABCD\nXY\nend\n",
+	    "shorter than its entry" },
+	{ "NVPTXIMG 2\nentry k 4 8 0 0 65537\nABCD\n\nend\n",
+	    "bad entry line" },
+	{ "NVPTXIMG 2\nentry k 4 8 0 0 1\nABCD\nX\nend\nextra",
+	    "bytes after" },
+	{ "NVPTXIMG 1\nmodule 8 8 1\nvar t 0 8 0\n" "entry k 4 8 0 0\nABCD\nend\n", "bad entry line" },
+	{ "NVPTXIMG 2\nmodule 8 8\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "bad module line" },
+	{ "NVPTXIMG 2\nmodule 0 8 1\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "module line out" },
+	{ "NVPTXIMG 2\nmodule 8 6 1\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "module line out" },
+	{ "NVPTXIMG 2\nmodule 8 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "module line out" },
+	{ "NVPTXIMG 2\nmodule 2147483648 8 1\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "module line out" },
+	{ "NVPTXIMG 2\nmodule 16 8 2\nvar t 0 8 0\nvar u 4 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "does not fit" },
+	{ "NVPTXIMG 2\nmodule 24 8 2\nvar t 0 16 0\nvar u 8 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "does not fit" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 8 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "does not fit" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 16 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "does not fit" },
+	{ "NVPTXIMG 2\nmodule 16 8 1\nvar t 4294967288 16 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "does not fit" },
+	{ "NVPTXIMG 2\nmodule 16 8 2\nvar u 8 8 0\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "does not fit" },
+	{ "NVPTXIMG 2\nmodule 16 8 2\nvar t 0 8 0\nvar t 8 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "two vars of one name" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 5\n12345\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "values are not its size" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 0 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "does not fit" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 8\n1234567\n" "entry k 4 8 0 0 0\nABCD\n\nend\n",
+	    "shorter than its var" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 0\n", "no end line" },
+	{ "NVPTXIMG 2\nmodule 8 8 2\nvar t 0 8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "bad var line" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 0 \n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "bad var line" },
+	{ "NVPTXIMG 2\nmodule 8 8 1\nvar t 0 -8 0\n" "entry k 4 8 0 0 0\nABCD\n\nend\n", "bad var line" },
+};
+
+/* A version 2 answer: the module data region, the values of an object, and
+ * the constant data of an entry. */
+static void
+check_code_parse_v2(void)
+{
+	static const char good[] = "NVPTXIMG 2\nmodule 40 16 3\n"
+	    "var tab 0 16 16\n0123456789abcdef\nvar zeros 16 12 0\n"
+	    "var last 32 8 8\nHGFEDCBA\n"
+	    "entry vecadd 4 8 16 0 3\nABCD\nXYZ\n"
+	    "entry noargs 2 4 0 0 0\nXY\n\nend\n";
+	/* constant data only, no module block */
+	static const char constonly[] = "NVPTXIMG 2\n"
+	    "entry k 4 8 0 0 2\nABCD\nQR\nend\n";
+	/* a version 2 answer with nothing in it */
+	static const char empty[] = "NVPTXIMG 2\nend\n";
+	cuda_code code;
+	char diag[256];
+
+	CHECK_EQ(cuda_code_parse((const unsigned char *)good,
+	    sizeof(good) - 1, &code, diag, sizeof(diag)), 0);
+	CHECK_EQ(code.version, 2);
+	CHECK_EQ(code.nvars, 3);
+	CHECK_EQ(code.module_bytes, 40);
+	CHECK_EQ(code.module_align, 16);
+	CHECK_STR(code.vars[0].name, "tab");
+	CHECK(code.vars[0].offset == 0 && code.vars[0].size == 16);
+	CHECK(code.vars[0].init != NULL &&
+	    memcmp(code.vars[0].init, "0123456789abcdef", 16) == 0);
+	CHECK_STR(code.vars[1].name, "zeros");
+	CHECK(code.vars[1].offset == 16 && code.vars[1].init == NULL);
+	CHECK(code.vars[2].offset == 32 &&
+	    memcmp(code.vars[2].init, "HGFEDCBA", 8) == 0);
+	CHECK_EQ(code.nentries, 2);
+	CHECK_EQ(code.entries[0].const_bytes, 3);
+	CHECK(memcmp(code.entries[0].const_data, "XYZ", 3) == 0);
+	CHECK(memcmp(code.entries[0].code, "ABCD", 4) == 0);
+	CHECK_EQ(code.entries[1].const_bytes, 0);
+	CHECK(code.entries[1].const_data == NULL);
+	cuda_code_free(&code);
+	CHECK(code.vars == NULL && code.nvars == 0);
+	CHECK_EQ(cuda_code_parse((const unsigned char *)constonly,
+	    sizeof(constonly) - 1, &code, diag, sizeof(diag)), 0);
+	CHECK(code.nvars == 0 && code.entries[0].const_bytes == 2);
+	cuda_code_free(&code);
+	CHECK_EQ(cuda_code_parse((const unsigned char *)empty,
+	    sizeof(empty) - 1, &code, diag, sizeof(diag)), 0);
+	CHECK(code.version == 2 && code.nentries == 0);
+	cuda_code_free(&code);
+}
+
 static void
 check_code_parse(void)
 {
@@ -241,7 +351,6 @@ check_code_parse(void)
 	    "entry noargs 2 4 0 0\nXY\nend\n";
 	static const char *const bad[] = {
 		"",
-		"NVPTXIMG 2\nend\n",
 		"NVPTXIMG 1\n",
 		"NVPTXIMG 1\nentry k 4 8 0 0\nAB\nend\n",
 		"NVPTXIMG 1\nentry k 4 8 0 0\nABCDE\nend\n",
@@ -264,7 +373,21 @@ check_code_parse(void)
 	CHECK_EQ(code.entries[0].gprs, 8);
 	CHECK_EQ(code.entries[0].shared_bytes, 16);
 	CHECK(memcmp(code.entries[1].code, "XY", 2) == 0);
+	CHECK_EQ(code.version, 1);
+	CHECK_EQ(code.nvars, 0);
 	cuda_code_free(&code);
+	check_code_parse_v2();
+	for (i = 0; i < sizeof(bad_v2) / sizeof(bad_v2[0]); i++) {
+		diag[0] = '\0';
+		CHECK_EQ(cuda_code_parse((const unsigned char *)bad_v2[i].text,
+		    strlen(bad_v2[i].text), &code, diag, sizeof(diag)), -1);
+		if (strstr(diag, bad_v2[i].reason) == NULL)
+			printf("the answer %zu is refused for \"%s\", not for "
+			    "\"%s\"\n", i, diag, bad_v2[i].reason);
+		CHECK(strstr(diag, bad_v2[i].reason) != NULL);
+		CHECK(code.entries == NULL && code.nentries == 0 &&
+		    code.vars == NULL && code.nvars == 0);
+	}
 	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
 		diag[0] = '\0';
 		CHECK_EQ(cuda_code_parse((const unsigned char *)bad[i],
@@ -469,6 +592,8 @@ static struct {
 	char kernel_names[4][64];
 	uint32_t last_param_bytes;
 	uint32_t last_shared;
+	char const_seen[8];		/* the constant data the kernel got */
+	size_t const_bytes;
 	const char *msg;
 } script;
 
@@ -506,6 +631,14 @@ s_kernel_create(nvrm_compute *c, const nvrm_compute_kernel_params *p,
 	script.last_kernel_size = p->size;
 	script.last_param_bytes = p->param_bytes;
 	script.last_shared = p->shared_bytes;
+	if (strcmp(p->name, "vecadd") == 0) {
+		script.const_bytes = p->const_bytes;
+		memset(script.const_seen, 0, sizeof(script.const_seen));
+		if (p->const_data != NULL &&
+		    p->const_bytes < sizeof(script.const_seen))
+			memcpy(script.const_seen, p->const_data,
+			    p->const_bytes);
+	}
 	*kp = (nvrm_compute_kernel *)(uintptr_t)(0x1000 + script.kernels);
 	return (NVRM_OK);
 }
@@ -809,6 +942,63 @@ check_nvrm_good_path(void)
 	check_nvrm_teardown_errors();
 }
 
+/* The module data region and the constant data of a version 2 answer reach
+ * libnvrm: the kernel gets the constant data, a launch gets the address of
+ * the region, and a launch without one is refused. */
+static void
+check_nvrm_module_data(void)
+{
+	static const char answer[] = "NVPTXIMG 2\nmodule 16 8 1\n"
+	    "var t 0 16 0\nentry vecadd 4 8 16 0 3\nABCD\nXYZ\n"
+	    "entry noargs 2 4 0 0 0\nXY\n\n"
+	    "entry packed 2 4 0 0 0\nZZ\n\nend\n";
+	cuda_ptx_info info;
+	cuda_code code;
+	cuda_module_image image;
+	cuda_launch_request req;
+	unsigned char params[28];
+	void *mod = NULL;
+
+	nv_image_make(&info, &code, &image, vecadd_ptx, answer);
+	nv_fresh_context();
+	script.kernels = script.destroyed = 0;
+	CHECK_EQ(nv.ops->module_load(nv.ctx, &image, &mod), CUDA_SUCCESS);
+	CHECK_EQ(script.kernels, 3);
+	/* the kernel with constant data was given it */
+	CHECK_EQ(script.const_bytes, 3);
+	CHECK_STR(script.const_seen, "XYZ");
+	memset(&req, 0, sizeof(req));
+	memset(params, 1, sizeof(params));
+	req.entry = &info.entries[0];
+	req.grid[0] = req.grid[1] = req.grid[2] = 1;
+	req.block[0] = req.block[1] = req.block[2] = 1;
+	req.params = params;
+	req.param_bytes = sizeof(params);
+	/* no address for the region: refused, nothing launched */
+	script.launches = 0;
+	CHECK_EQ(nv.ops->launch(nv.ctx, mod, &req), CUDA_ERROR_INVALID_VALUE);
+	CHECK(strstr(cudaNativeFailureReason(), "data region") != NULL);
+	CHECK_EQ(script.launches, 0);
+	/* the other kernel of the module is refused the same way */
+	req.entry = &info.entries[1];
+	req.params = NULL;
+	req.param_bytes = 0;
+	CHECK_EQ(nv.ops->launch(nv.ctx, mod, &req), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(script.launches, 0);
+	req.module_data = 0x7000cafe000ULL;
+	CHECK_EQ(nv.ops->launch(nv.ctx, mod, &req), CUDA_SUCCESS);
+	script.launches = 0;
+	req.entry = &info.entries[0];
+	req.params = params;
+	req.param_bytes = sizeof(params);
+	CHECK_EQ(nv.ops->launch(nv.ctx, mod, &req), CUDA_SUCCESS);
+	CHECK_EQ(script.launches, 1);
+	CHECK(script.last.module_data_va == 0x7000cafe000ULL);
+	CHECK_EQ(nv.ops->module_unload(mod), CUDA_SUCCESS);
+	cuda_ptx_free(&info);
+	cuda_code_free(&code);
+}
+
 static void
 check_nvrm_launch(void)
 {
@@ -820,6 +1010,7 @@ check_nvrm_launch(void)
 	check_nvrm_open_failures();
 	check_nvrm_kernel_failures();
 	check_nvrm_good_path();
+	check_nvrm_module_data();
 	nv_teardown();
 }
 
@@ -1101,8 +1292,10 @@ check_image_refusals(void)
 		    "fat binary" },
 		{ ".version 8.0\n.target sm_120\n.entry k(.param .u32 a) {\n",
 		    CUDA_ERROR_INVALID_PTX, "not closed" },
+		/* the values need the module data of the compiler's answer,
+		 * which a provider that runs no code never has */
 		{ ".version 8.0\n.target sm_120\n.global .u32 g = 3;\n",
-		    CUDA_ERROR_INVALID_PTX, "initializer" }
+		    CUDA_ERROR_NOT_SUPPORTED, "no module data" }
 	};
 	CUmodule m2 = NULL;
 	size_t i;

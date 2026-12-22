@@ -223,8 +223,54 @@ test_answer(void)
 	struct cncubin_entry *list = NULL;
 	size_t count = 0;
 	static const char *const bad[] = {
-		"NVPTXIMG 2\nend\n",
+		"NVPTXIMG 3\nend\n",
 		"NVPTXIMG 1\n",
+		/* version 2: the constant data and the module data region */
+		"NVPTXIMG 2\n",
+		"NVPTXIMG 2\nentry k 4 8 0 0\nabcd\nend\n",
+		"NVPTXIMG 2\nentry k 4 8 0 0 3\nabcd\nxy\nend\n",
+		"NVPTXIMG 2\nentry k 4 8 0 0 65537\nabcd\n\nend\n",
+		"NVPTXIMG 1\nmodule 8 8 1\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0\nabcd\nend\n",
+		"NVPTXIMG 2\nmodule 8 8\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 0 8 1\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 3 1\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 4 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 16 8 2\nvar t 0 8 0\nvar u 4 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 5\n12345\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 8\n1234567\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 0\n",
+		"NVPTXIMG 2\nmodule 8 8 2\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 0 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 16 8 2\nvar t 0 8 0\nvar t 8 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 2147483648 8 1\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 8 0 \n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 24 8 2\nvar t 0 16 0\nvar u 8 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 8 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 16 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 16 8 1\nvar t 4294967288 16 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 16 8 2\nvar u 8 8 0\nvar t 0 8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
+		"NVPTXIMG 2\nmodule 8 8 1\nvar t 0 -8 0\n"
+		    "entry k 4 8 0 0 0\nabcd\n\nend\n",
 		"NVPTXIMG 1\nend\nx",
 		"NVPTXIMG 1\nentry k 4 8 0 0\nabc\nend\n",
 		"NVPTXIMG 1\nentry k 4 8 0 0\nabcdX\nend\n",
@@ -255,6 +301,21 @@ test_answer(void)
 	    15, &list, &count), CNCUBIN_OK);
 	CHECK(count == 0);
 	free(list);
+	/* version 2: the region, the constant data, and both */
+	{
+		static const char v2[] = "NVPTXIMG 2\nmodule 16 8 2\n"
+		    "var t 0 8 8\n12345678\nvar u 8 8 0\n"
+		    "entry k1 4 8 0 0 3\nabcd\nxyz\n"
+		    "entry k2 2 4 0 0 0\nab\n\nend\n";
+
+		CHECK_ERR(cncubin_answer_entries((const uint8_t *)v2,
+		    sizeof(v2) - 1, &list, &count), CNCUBIN_OK);
+		CHECK(count == 2 && list[0].const_bytes == 3 &&
+		    list[0].code_bytes == 4 && list[1].const_bytes == 0);
+		free(list);
+		CHECK_ERR(cncubin_answer_entries((const uint8_t *)
+		    "NVPTXIMG 2\nend\n", 15, NULL, NULL), CNCUBIN_OK);
+	}
 	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
 		CHECK_ERR(cncubin_answer_entries((const uint8_t *)bad[i],
 		    strlen(bad[i]), NULL, NULL), CNCUBIN_E_ANSWER);

@@ -169,6 +169,8 @@ test_max_params(void)
 	X("launch", test_kernel_refused)				\
 	X("launch", test_launch)					\
 	X("launch", test_launch_class)					\
+	X("launch", test_launch_moddata)				\
+	X("launch", test_kernel_const_layout)				\
 	X("launch", test_dead_message)					\
 	X("launch", test_launch_refused)				\
 	X("launch", test_errmsg_under_lock)			\

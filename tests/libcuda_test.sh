@@ -3324,6 +3324,18 @@ if [ "$rc" -eq 0 ]; then
 	run_case "a cuda-native cubin as a module image: refusals, the code of the cubin, the compile of its PTX" \
 	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/cubin_test"
 fi
+# The module data region of the compiler's answer (NVPTXIMG 2): placed, filled,
+# found by cuModuleGetGlobal, handed to the launch and freed with the module.
+cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$W" -I"$O/lib" -I"$L" -I"$SDK" \
+    -I"$T" "$T/moddata_test.c" $LIBCUDA_SRCS -lthr -o "$W/bin/moddata_test" \
+    >"$W/build-moddata.log" 2>&1
+rc=$?
+expect_rc "moddata_test compiles with the library sources" "$rc" 0
+[ "$rc" -eq 0 ] || sed -n '1,40p' "$W/build-moddata.log"
+if [ "$rc" -eq 0 ]; then
+	run_case "the module data region: placement, values, globals inside it, the launch, the unload, and the refusals" \
+	    env CUDA_NATIVE_BACKEND=fake TMPDIR="$W" "$W/bin/moddata_test"
+fi
 # Misuse, concurrency and leaks (testing-standard rules 17 to 20): bad and
 # stale handles, double frees, use after the context is destroyed, launches
 # from several threads, and what is left after N and after 10N repetitions.
