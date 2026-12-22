@@ -196,6 +196,7 @@ launch_prepare(struct CUctx_st *context, struct CUfunc_st *func,
 	job->request.shared_bytes = cfg->shared;
 	job->request.params = job->packed;
 	job->request.param_bytes = func->entry->param_bytes;
+	job->request.module_data = func->module->region;
 	job->module = func->module;
 	job->ops = ops;
 	job->provider_context = context->provider_context;

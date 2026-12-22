@@ -62,6 +62,7 @@ struct cncubin_entry {
 	unsigned long gprs;
 	unsigned long shared_bytes;
 	unsigned long local_bytes;
+	unsigned long const_bytes;	/* the constant data of the module (version 2) */
 };
 
 const char *cncubin_strerror(enum cncubin_error err);
@@ -97,7 +98,9 @@ enum cncubin_error cncubin_write(struct cncubin_info *info,
     size_t ptx_bytes, uint8_t **out, size_t *out_size);
 
 /*
- * The kernels of an answer (NVPTXIMG 1), checked against its own framing.
+ * The kernels of an answer (NVPTXIMG 1 or 2), checked against its own framing:
+ * a version 2 answer may start with the module data region ("module" and
+ * "var" lines) and has the size of the constant data on every entry line.
  * entries and count may be NULL to check only; otherwise the list is
  * malloc'd (free it with free()), in the order of the answer.
  */

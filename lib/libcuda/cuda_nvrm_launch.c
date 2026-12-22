@@ -154,6 +154,8 @@ typedef struct nvrm_module {
 	unsigned count;
 	nvrm_compute_kernel **kernels;
 	const cuda_ptx_entry *entries;
+	int has_region;		/* the answer has a module data region: a launch
+				 * must be given its address */
 } nvrm_module;
 
 /* Destroy the kernels made so far and free the module. */
@@ -193,6 +195,9 @@ nvrm_kernel_make(nvrm_module *created, const cuda_module_image *image,
 	params.shared_bytes = code->shared_bytes;
 	params.local_bytes = code->local_bytes;
 	params.param_bytes = created->entries[i].param_bytes;
+	/* the constant data of the module is constant buffer 1 of the kernel */
+	params.const_data = code->const_data;
+	params.const_bytes = code->const_bytes;
 	rc = compute_api.kernel_create(created->model->compute, &params,
 	    &created->kernels[i]);
 	if (rc != NVRM_OK) {
@@ -236,6 +241,7 @@ nvrm_module_load(void *context, const cuda_module_image *image, void **module)
 	created->model = model;
 	created->count = image->info->nentries;
 	created->entries = image->info->entries;
+	created->has_region = image->code->nvars != 0;
 	created->kernels = calloc(created->count ? created->count : 1,
 	    sizeof(*created->kernels));
 	if (created->kernels == NULL) {
@@ -302,6 +308,13 @@ nvrm_launch(void *context, void *module, const cuda_launch_request *request)
 	params.shared_bytes = request->shared_bytes;
 	params.params = request->params;
 	params.param_bytes = request->param_bytes;
+	/* the code finds the .global objects of the module through this base */
+	if (loaded->has_region && request->module_data == 0) {
+		cuda_reason_set("the module has a data region and the launch "
+		    "has no address for it");
+		return (CUDA_ERROR_INVALID_VALUE);
+	}
+	params.module_data_va = request->module_data;
 	rc = compute_api.launch(model->compute, loaded->kernels[i],
 	    &params);
 	if (rc != NVRM_OK)

@@ -70,6 +70,10 @@ struct nvrm_compute_kernel {
 	char		name[64];
 	struct nvrm_compute_kernel *next;	/* the queue's list of kept kernels */
 	uint32_t	gprs, shared_bytes, param_bytes;
+	uint64_t	const_va;	/* constant buffer 1 of every launch: the
+					   module's constant data, after the code
+					   in the same memory; 0 when none */
+	uint32_t	const_size;	/* its size, a multiple of the cbuf unit */
 	int		launched;	/* the engine has run this code since it
 					   was written: a later launch need not
 					   drop the caches (a miss refetches the

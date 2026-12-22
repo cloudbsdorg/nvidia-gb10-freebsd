@@ -15,8 +15,10 @@
 /* ---- kernels --------------------------------------------------------------- */
 
 #define VRAM_BYTES	(2ULL << 20)
-#define CODE_PAD	4096U	/* zero bytes after the code: the fetch reads ahead */
-static const uint8_t code_pad[CODE_PAD];
+#define CODE_PAD	NVRM_COMPUTE_CODE_PAD
+/* zeros: the padding after the code, and the gap up to the aligned constant
+ * data (less than one constant buffer alignment more) */
+static const uint8_t code_pad[CODE_PAD + NVRM_COMPUTE_CBUF_ALIGN];
 
 /* The checks of a kernel's parameters: each refusal says which field. */
 static int
@@ -56,6 +58,16 @@ check_kernel_params(nvrm_compute *c, uint32_t kind,
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "param_bytes %u is above %u",
 		    p->param_bytes, NVRM_COMPUTE_PARAM_MAX));
+	if ((p->const_data == NULL) != (p->const_bytes == 0))
+		return (nvrm_compute_cfail(c, NVRM_E_INVAL,
+		    "the constant data and its size go together: "
+		    "const_data %s and const_bytes %zu",
+		    p->const_data == NULL ? "is NULL" : "is set",
+		    p->const_bytes));
+	if (p->const_bytes > NVRM_COMPUTE_CBUF_MAX)
+		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
+		    "the constant data is %zu bytes, the most is %u",
+		    p->const_bytes, NVRM_COMPUTE_CBUF_MAX));
 	if (p->code_bytes > NVRM_COMPUTE_CODE_MAX)
 		return (nvrm_compute_cfail(c, NVRM_E_RANGE,
 		    "the code is %zu bytes, the "
@@ -71,7 +83,9 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	nvrm_mem_params mp = { 0, kind, 0, 0, 0, 0, 0, 0, 0 };
 	nvrm_gpu_map_params gp = { 0 };
 	nvrm_compute_kernel *k;
-	uint64_t bytes, align = 0;
+	uint64_t bytes, align = 0, const_off;
+	uint32_t const_size;
+	uint8_t cbuf[NVRM_COMPUTE_CBUF_MAX];
 	char why[160];
 	void *cpu;
 	int rc;
@@ -93,7 +107,15 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	k->gprs = p->gprs;
 	k->shared_bytes = p->shared_bytes;
 	k->param_bytes = p->param_bytes;
-	bytes = ((uint64_t)p->code_bytes + CODE_PAD + 4095U) & ~4095ULL;
+	/* the constant data follows the code and its padding, at the alignment
+	 * of a constant buffer; its size is padded to the buffer unit with
+	 * zeros */
+	const_off = ((uint64_t)p->code_bytes + CODE_PAD +
+	    NVRM_COMPUTE_CBUF_ALIGN - 1) & ~(uint64_t)(NVRM_COMPUTE_CBUF_ALIGN - 1);
+	const_size = ((uint32_t)p->const_bytes + NVRM_COMPUTE_CBUF_UNIT - 1) &
+	    ~(uint32_t)(NVRM_COMPUTE_CBUF_UNIT - 1);
+	bytes = ((p->const_bytes ? const_off + const_size :
+	    (uint64_t)p->code_bytes + CODE_PAD) + 4095U) & ~4095ULL;
 	/* video memory is placed as the memory probe proved it: 2 MiB, at a
 	 * 2 MiB boundary (the code, at most 1 MiB and its padding, is smaller)
 	 * */
@@ -130,7 +152,17 @@ nvrm_compute_kernel_create_in(nvrm_compute *c, uint32_t kind,
 	 * memory held before */
 	if (rc == NVRM_OK)
 		rc = nvrm_mem_write(k->mem, p->code_bytes, code_pad,
-		    sizeof(code_pad));
+		    p->const_bytes != 0 ? const_off - p->code_bytes :
+		    CODE_PAD);
+	/* the constant data, padded to the buffer unit with zeros, in one
+	 * write */
+	if (rc == NVRM_OK && p->const_bytes != 0) {
+		memset(cbuf, 0, const_size);
+		memcpy(cbuf, p->const_data, p->const_bytes);
+		rc = nvrm_mem_write(k->mem, const_off, cbuf, const_size);
+		k->const_va = k->va + const_off;
+		k->const_size = const_size;
+	}
 	if (rc != NVRM_OK)
 		goto bad;
 	*kp = k;

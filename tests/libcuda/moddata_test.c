@@ -194,10 +194,10 @@ check_region(void)
 	CHECK(memcmp(back + 8, zeros, 4) == 0);
 	CHECK(memcmp(back + 12, "1234", 4) == 0);
 	/* a .const object is not in the region: the kernels read the constant
-	 * data of the answer, and the global of the name is memory of its own */
-	CHECK_EQ(cuModuleGetGlobal(&kc, &n, m, "kc"), CUDA_SUCCESS);
-	CHECK_EQ(n, 4);
-	CHECK(kc < tab || kc >= tab + REGION_BYTES);
+	 * data of the answer, and the global of the name has no address to
+	 * give (it would be memory the kernels do not read) */
+	CHECK_EQ(cuModuleGetGlobal(&kc, &n, m, "kc"), CUDA_ERROR_NOT_SUPPORTED);
+	CHECK(strstr(cudaNativeFailureReason(), "constant data") != NULL);
 	/* the region is the module's: freeing an object of it is refused */
 	CHECK_EQ(cuMemFree(tab), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemFree(flag), CUDA_ERROR_INVALID_VALUE);
@@ -232,6 +232,16 @@ check_refusals(void)
 	    "NVPTXIMG 2\nmodule 48 16 3\n"
 	    "var tab 0 16 0\nvar flag 32 4 0\nvar other 40 8 0\n"
 	    "entry k 4 8 0 0 0\nCODE\n\nend\n";
+	static const char no_values[] =
+	    "NVPTXIMG 2\nmodule 48 16 3\n"
+	    "var tab 0 32 0\nvar flag 32 4 0\nvar other 40 8 8\n"
+	    OTHER_BYTES "\n"
+	    "entry k 4 8 0 0 4\nCODE\nKCNT\nend\n";
+	static const char no_const[] =
+	    "NVPTXIMG 2\nmodule 48 16 3\n"
+	    "var tab 0 32 32\n" TAB_BYTES "\nvar flag 32 4 0\n"
+	    "var other 40 8 8\n" OTHER_BYTES "\n"
+	    "entry k 4 8 0 0 0\nCODE\n\nend\n";
 	static const char torn[] =
 	    "NVPTXIMG 2\nmodule 48 16 3\n"
 	    "var tab 0 32 32\n0123456789abcdef\n";
@@ -244,10 +254,20 @@ check_refusals(void)
 	CHECK_EQ(cuModuleLoadData(&m, MODULE_PTX), CUDA_ERROR_NOT_SUPPORTED);
 	CHECK(m == NULL);
 	CHECK(strstr(cudaNativeFailureReason(), "module data") != NULL);
+	CHECK(strstr(cudaNativeFailureReason(), "global tab") != NULL);
+	/* values in the PTX and the answer's var says none: refused, by name */
+	answer(no_values, sizeof(no_values) - 1);
+	CHECK_EQ(cuModuleLoadData(&m, MODULE_PTX), CUDA_ERROR_INVALID_IMAGE);
+	CHECK(strstr(cudaNativeFailureReason(), "global tab") != NULL);
+	/* a .const object with values and an answer with no constant data */
+	answer(no_const, sizeof(no_const) - 1);
+	CHECK_EQ(cuModuleLoadData(&m, MODULE_PTX), CUDA_ERROR_NOT_SUPPORTED);
+	CHECK(strstr(cudaNativeFailureReason(), "global kc") != NULL);
 	/* an object whose size is not the PTX's */
 	answer(wrong_size, sizeof(wrong_size) - 1);
 	CHECK_EQ(cuModuleLoadData(&m, MODULE_PTX), CUDA_ERROR_INVALID_IMAGE);
 	CHECK(m == NULL);
+	CHECK(strstr(cudaNativeFailureReason(), "another size") != NULL);
 	/* an answer cut inside the values: the answer is not an answer */
 	answer(torn, sizeof(torn) - 1);
 	CHECK_EQ(cuModuleLoadData(&m, MODULE_PTX), CUDA_ERROR_INVALID_IMAGE);

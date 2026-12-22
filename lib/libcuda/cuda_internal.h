@@ -157,6 +157,10 @@ typedef struct cuda_ptx_entry {
 typedef struct cuda_ptx_global {
 	char name[CUDA_PTX_NAME_MAX];
 	size_t size;
+	int initialized;	/* the PTX gives it values: the compiler's answer
+				 * must carry them (cuda_compiler.c) */
+	int is_const;		/* a .const object: its values are the constant
+				 * data of the answer, not a region object */
 } cuda_ptx_global;
 
 typedef struct cuda_ptx_info {
@@ -182,11 +186,30 @@ typedef struct cuda_code_entry {
 	unsigned gprs;
 	unsigned shared_bytes;
 	unsigned local_bytes;
+	unsigned char *const_data;	/* the constant data of the module, which
+					 * the launch binds as constant buffer 1;
+					 * null when there is none */
+	size_t const_bytes;
 } cuda_code_entry;
 
+/* One .global object of the module data region (NVPTXIMG 2). */
+typedef struct cuda_code_var {
+	char name[CUDA_PTX_NAME_MAX];
+	size_t offset;			/* in the region */
+	size_t size;
+	unsigned char *init;		/* size bytes, or null: zeros */
+} cuda_code_var;
+
+/* The answer of the compiler: the kernels, and the module data region (the
+ * .global objects of the module) when the module has any. */
 typedef struct cuda_code {
 	cuda_code_entry *entries;
 	unsigned nentries;
+	int version;			/* 1 or 2 of NVPTXIMG */
+	cuda_code_var *vars;
+	unsigned nvars;
+	size_t module_bytes;		/* the size of the region; 0 if none */
+	unsigned module_align;
 } cuda_code;
 
 /* The compiler is a helper program (see cuda_compiler.c for its contract).
@@ -210,6 +233,8 @@ typedef struct cuda_launch_request {
 	unsigned shared_bytes;		/* dynamic shared memory */
 	const void *params;		/* packed per the entry's layout */
 	size_t param_bytes;
+	CUdeviceptr module_data;	/* the module data region, 0 if none: the
+					 * launch puts it in constant buffer 0 */
 } cuda_launch_request;
 
 typedef struct cuda_module_image {

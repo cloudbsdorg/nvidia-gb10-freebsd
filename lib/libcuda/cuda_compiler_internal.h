@@ -28,6 +28,23 @@
 CUresult cuda_compiler_read_answer(const unsigned char *data, size_t len,
     const char *path, cuda_code *code, char *diag, size_t diag_size);
 
+/* One line of the answer, up to its line feed, and its length with the line
+ * feed; -1 when the line does not end or does not fit (cuda_compiler.c). */
+long cuda_code_line(const unsigned char *data, size_t len, size_t pos,
+    char *out, size_t out_size);
+
+/* The numbers of a line, read strictly (cuda_compiler_module.c). */
+int cuda_code_fields(const char *line, const char *word, char *name,
+    unsigned long *numbers, unsigned n);
+
+/* The module line of a version 2 answer and the var lines after it: the
+ * reason they are not good, or null.  pos moves past what was read. */
+const char *cuda_code_module_read(cuda_code *code, const char *line,
+    const unsigned char *data, size_t len, size_t *pos);
+
+/* Free the variables of the module data region of an answer. */
+void cuda_code_module_free(cuda_code *code);
+
 /* Write the diagnostic text of a failure.  The text is cut to the size of
  * the buffer, and a buffer of no size holds no diagnostic. */
 static inline void

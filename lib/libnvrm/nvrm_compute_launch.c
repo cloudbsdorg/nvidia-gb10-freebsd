@@ -13,6 +13,13 @@
 
 /* ---- the launch ---------------------------------------------------------- */
 
+/* What constant buffer 0 of a launch holds after the grid and the block. */
+struct launch_cb0 {
+	const void *params;
+	size_t nparams;
+	uint64_t moddata;	/* the address of the module data region, or 0 */
+};
+
 /*
  * One launch under the queue's lock: choose the slot (waiting for its
  * previous launch), write the QMD, the parameters and the pushbuffer into
@@ -23,8 +30,8 @@
  */
 static int
 launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
-    const nvrm_submit_opts *o, int cb0, const void *params, size_t nparams,
-    unsigned flags, nvrm_compute_launch_result *r)
+    const nvrm_submit_opts *o, const struct launch_cb0 *cb0, unsigned flags,
+    nvrm_compute_launch_result *r)
 {
 	nvrm_compute_desc dd;
 	uint8_t qmd[NVRM_CS_QMD_MAX_BYTES], pbuf[CB0_MAX_BYTES];
@@ -34,7 +41,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	char err[160];
 	uint64_t base, wait_ns;
 	unsigned slot, n;
-	size_t csize;
+	size_t csize, nparams;
 	int rc;
 
 	dd = *d;
@@ -50,6 +57,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	if (dd.max_blocks_per_mp > MAX_BLOCKS_LIMIT)
 		dd.max_blocks_per_mp = MAX_BLOCKS_LIMIT;
 	/* the buffer: the header, the parameters, up to the cbuf unit */
+	nparams = cb0 != NULL ? cb0->nparams : 0;
 	csize = (NVRM_CB0_HEADER_BYTES + nparams + NVRM_COMPUTE_CBUF_UNIT - 1) &
 	    ~(size_t)(NVRM_COMPUTE_CBUF_UNIT - 1);
 	(void)pthread_mutex_lock(&c->lock);
@@ -67,13 +75,15 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 		}
 	}
 	base = c->va + (uint64_t)slot * SLOT_BYTES;
-	if (cb0) {
-		dd.ncbufs = 1;
+	if (cb0 != NULL) {
+		/* the buffers after the first are the description's own (the
+		 * caller named buffer 0 among them) */
 		dd.cbufs[0].index = 0;
 		dd.cbufs[0].size = (uint32_t)csize;
 		dd.cbufs[0].va = base + SLOT_CBUF_OFF;
 		memset(pbuf, 0, csize);
-		nvrm_cb0_fill(pbuf, dd.grid, dd.block, params, nparams);
+		nvrm_cb0_fill(pbuf, dd.grid, dd.block, cb0->params, nparams);
+		nvrm_cb0_set_moddata(pbuf, cb0->moddata);
 	}
 	/* the callers have checked the description: the build cannot refuse
 	 * it (the class is the queue's own) */
@@ -83,7 +93,7 @@ launch_slot(nvrm_compute *c, const nvrm_compute_desc *d,
 	n = c->row->launch_words(c->cls, NVRM_SUBCH_COMPUTE,
 	    base + SLOT_QMD_OFF, flags, pb);
 	rc = NVRM_OK;
-	if (cb0)
+	if (cb0 != NULL)
 		rc = nvrm_mem_write(c->mem, (uint64_t)slot * SLOT_BYTES +
 		    SLOT_CBUF_OFF, pbuf, csize);
 	if (rc == NVRM_OK)
@@ -141,7 +151,7 @@ nvrm_compute_launch_desc(nvrm_compute *c, const nvrm_compute_desc *d,
 	if (rc != NVRM_OK)
 		return (nvrm_compute_cfail(c, rc, "%s", err));
 	/* the code is the caller's: it may be new at every launch */
-	return (launch_slot(c, d, o, 0, NULL, 0, NVRM_CS_LAUNCH_NEW_CODE, r));
+	return (launch_slot(c, d, o, NULL, NVRM_CS_LAUNCH_NEW_CODE, r));
 }
 
 int
@@ -149,6 +159,7 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
     const nvrm_compute_launch_params *p)
 {
 	nvrm_compute_desc d;
+	struct launch_cb0 cb0;
 	char err[160];
 	int rc;
 
@@ -195,12 +206,22 @@ nvrm_compute_launch(nvrm_compute *c, nvrm_compute_kernel *k,
 	d.ncbufs = 1;
 	d.cbufs[0].size = NVRM_CB0_HEADER_BYTES;
 	d.cbufs[0].va = c->va + SLOT_CBUF_OFF;
+	/* the constant data of the module is constant buffer 1 */
+	if (k->const_size != 0) {
+		d.ncbufs = 2;
+		d.cbufs[1].index = 1;
+		d.cbufs[1].size = k->const_size;
+		d.cbufs[1].va = k->const_va;
+	}
 	rc = nvrm_compute_check_desc(&d, err, sizeof(err));
 	if (rc != NVRM_OK)
 		return (nvrm_compute_cfail(c, rc, "%s", err));
 	/* the instruction cache is dropped until a launch of this code has
 	 * been submitted; a launch that failed leaves the flag alone */
-	rc = launch_slot(c, &d, NULL, 1, p->params, p->param_bytes,
+	cb0.params = p->params;
+	cb0.nparams = p->param_bytes;
+	cb0.moddata = p->module_data_va;
+	rc = launch_slot(c, &d, NULL, &cb0,
 	    __atomic_load_n(&k->launched, __ATOMIC_ACQUIRE) ? 0 :
 	    NVRM_CS_LAUNCH_NEW_CODE, NULL);
 	if (rc == NVRM_OK)

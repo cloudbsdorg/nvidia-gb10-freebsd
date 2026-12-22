@@ -42,6 +42,7 @@
 #define CNCUBIN_SEPARATOR_LINE		"---\n"
 /* The first line of the answer of nvptx-compile. */
 #define CNCUBIN_ANSWER_MAGIC		"NVPTXIMG 1\n"
+#define CNCUBIN_ANSWER_MAGIC_2		"NVPTXIMG 2\n"
 #define CNCUBIN_ANSWER_END_LINE		"end\n"
 /* The keys of the header, in the order they are written and read. */
 #define CNCUBIN_KEY_ARCH		"arch"
@@ -66,6 +67,13 @@
 #define CNCUBIN_PTX_MAX			(256u * 1024u * 1024u)
 /* A thread has at most this many registers; an entry of the answer says more. */
 #define CNCUBIN_GPRS_MAX		255u
+/* The limits of version 2 of the answer: the constant data of a module (one
+ * constant buffer), its data region and the variables in it (ptx_launch.h of
+ * the compiler). */
+#define CNCUBIN_CONST_MAX		65536u
+#define CNCUBIN_MODULE_MAX		(1ul << 30)
+#define CNCUBIN_ALIGN_MAX		4096ul
+#define CNCUBIN_VARS_MAX		65536ul
 /* Each part of the PTX version "major.minor" fits in 16 bits. */
 #define CNCUBIN_PTX_VERSION_PART_MAX	0xffffu
 /* The most digits of a decimal number of the header, and of one part of the

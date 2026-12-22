@@ -47,6 +47,10 @@ struct CUmod_st {
 	unsigned busy;		/* launches in flight */
 	struct CUfunc_st *functions;
 	CUdeviceptr *globals;	/* one device address per module global */
+	CUdeviceptr region;	/* the module data region of the compiler's
+				 * answer, 0 if none; the globals of the answer
+				 * are inside it */
+	size_t region_bytes;
 	struct CUmod_st *next;
 };
 

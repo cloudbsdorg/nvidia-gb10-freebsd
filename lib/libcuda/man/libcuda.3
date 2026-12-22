@@ -583,7 +583,26 @@ module: freeing one with
 fails;
 .Fn cuModuleGetGlobal
 returns the address and the size.
-A global with an initializer is not supported yet.
+A global with an initializer takes its values from the answer of the PTX
+compiler, which describes the module data region: one device allocation that
+holds every
+.Li .global
+object of the module, with the values the PTX gave them (zeros for the
+others), whose address the code reads from constant buffer 0 at every launch.
+The globals of such a module are inside that allocation, and the module owns
+it.
+The values of a
+.Li .const
+object are constant data of the answer, which every kernel of the module
+binds as constant buffer 1; such a global has no memory of its own, and
+.Fn cuModuleGetGlobal
+refuses it with
+.Dv CUDA_ERROR_NOT_SUPPORTED
+for a module that runs compiled code.
+A module whose
+.Li .global
+object has values and whose answer has no module data is refused with
+.Dv CUDA_ERROR_NOT_SUPPORTED .
 .Pp
 A provider that runs compiled code gets the code from a helper program, the
 PTX compiler of the Mesa fork (PTX to NIR to NAK).
