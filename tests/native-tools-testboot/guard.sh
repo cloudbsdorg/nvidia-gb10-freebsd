@@ -48,6 +48,12 @@ guard_kld_names()
 	' "$1" 2> /dev/null
 }
 
+# guard_kld_files <kldstat -v file>: the file name of every loaded file (kldstat's Name column), in the order of the listing
+guard_kld_files()
+{
+	awk '/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+0x/ { print $5 }' "$1" 2> /dev/null
+}
+
 # guard_layer_name <name>: succeeds when the name, or any /-separated part of a module record name, belongs to the
 # Linux layer (the Linuxulator, LinuxKPI and its filesystems, and the drm-kmod drivers that run on LinuxKPI)
 guard_layer_name()
@@ -984,7 +990,7 @@ guard_copyout_dataset()
 # prints "error <what is wrong>" and returns 1 (a list that is not readable, 2).
 guard_stage_dir()
 {
-	_nd=$1; _nneed=$2; _nko=${3:-}; _nl=$_nd/SHA256.txt
+	_nd=$1; _nneed=$2; _nko=${3:-}; _ndata=${4:-}; _nl=$_nd/SHA256.txt
 	[ -r "$_nl" ] || { echo "error no readable hash list $_nl"; return 2; }
 	_np=$(awk '$1 == "SHA256" && NF == 4 && $3 == "=" { print $2 }' "$_nl" | sed -n 's/^(\(.*\))$/\1/p')
 	_nlines=$(grep -c '^SHA256 (' "$_nl")
@@ -1005,7 +1011,8 @@ guard_stage_dir()
 		case $_f in
 		*.ko) [ -n "$_nko" ] || { echo "error $_nd/$_f is a module: only a stage that expects one may list it"; return 1; }
 			[ "$(head -c 4 "$_nd/$_f" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || { echo "error $_nd/$_f is not an ELF module"; return 1; } ;;
-		*) _e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; } ;;
+		*) case " $_ndata " in *" $_f "*) continue ;; esac	# a data file the caller names (a firmware image): hashed only
+			_e=$(guard_elf "$_nd/$_f") || { echo "error ${_e#* }"; return 1; } ;;
 		esac
 	done <<EOF
 $_np
@@ -1058,4 +1065,129 @@ guard_device_manifest()
 		fi
 	done
 	echo "pass device coverage manifest names staged native probes"
+}
+
+# --- the MediaTek MT7925 rows (Track #2576; Bluetooth: #2515) --------------------------------------------------------
+# Two optional rows that run after env-after, each only when make-be.sh set its switch: bt-mt7925 (-B, the #2515
+# ng_ubt module, native) and wifi-mt7925 (-w, mt76 on LinuxKPI, last of all).  Every value they share is named here once; make-be.sh, check-be.sh and the rc one-shot read
+# these names.
+GUARD_BT_LIST=SHA256.txt
+GUARD_BT_FW_NAME=BT_RAM_CODE_MT7925_1_1_hdr.bin
+GUARD_BT_MODULE=ng_ubt.ko
+# TODO(MediaTek firmware loader, a future clean-room row): where that loader will read the firmware from.  bt-mt7925 does
+# not install the image (#2515 puts the card on ng_ubt's ignore list until the loader exists); confirm this one line then
+GUARD_BT_FW_DIR=/boot/firmware/mediatek/mt7925
+# the Bluetooth half of the card (usbconfig dump_device_desc), what a ubt attach looks like in dmesg, and the
+# HCI_Reset (OGF 0x3, OCF 0x3) status 0x0c "Command Disallowed" line every boot without firmware showed since 2026-12-17
+GUARD_BT_USB_VENDOR=0x13d3
+GUARD_BT_USB_PRODUCT=0x3630
+GUARD_BT_ATTACH_RE='^ubt[0-9]+: '
+GUARD_BT_RESET_RE='OGF=0x3, OCF=0x3, status=0x0?c([^0-9a-f]|$)|Command Disallowed'
+GUARD_WIFI_SUMS=SHA256SUMS
+# the staged modules, in load order; the LinuxKPI 802.11 layer comes from the staged kernel.test and is loaded by name first
+GUARD_WIFI_KOS="mt76_core.ko if_mt7925.ko"
+GUARD_WIFI_LKPI=linuxkpi_wlan
+# the firmware of pkg wifi-firmware-mt76-kmod-mt7925, already in the base boot environment
+GUARD_WIFI_FW_DIR=/boot/firmware/mediatek/mt7925
+GUARD_WIFI_FW_FILES="WIFI_MT7925_PATCH_MCU_1_1_hdr.bin WIFI_RAM_CODE_MT7925_1_1.bin"
+GUARD_WIFI_IF=wlan0
+# a kernel message that says a firmware image did not load
+GUARD_FW_ERR_RE='firmware.*(fail|error|not found|cannot|unable|timeout)|(fail|error|unable|cannot).*firmware'
+
+# guard_bt_stage <dir> <scratch dir>: the staged #2515 Bluetooth files (make-be.sh -B): SHA256.txt in the kit's format
+# lists every file, a flat directory of at least one module and the firmware image; every hash equals; every module is
+# an ELF with no Linux-layer dependency (kldxref), no undefined Linux symbol (nm) and linked by LLD.  Prints the listed
+# names in list order (the modules load in that order) and returns 0; else "fail|error <why>" and 1 or 2.
+guard_bt_stage()
+{
+	# every status is taken in the same list: make-be.sh runs under set -e, which would end this function silently
+	_bss=0; _bs=$(guard_stage_dir "$1" "$GUARD_BT_FW_NAME" modules "$GUARD_BT_FW_NAME") || _bss=$?
+	[ "$_bss" = 0 ] || { echo "$_bs"; return "$_bss"; }
+	_bko=
+	while IFS= read -r _bf; do
+		case $_bf in
+		*/*) echo "fail $1/$GUARD_BT_LIST lists $_bf: the stage is a flat directory"; return 1 ;;
+		"$GUARD_BT_FW_NAME") ;;
+		*.ko) _bko="$_bko $_bf" ;;
+		*) echo "fail $1/$GUARD_BT_LIST lists $_bf: only modules and $GUARD_BT_FW_NAME belong in the Bluetooth stage"; return 1 ;;
+		esac
+	done <<GUARD_EOF
+$_bs
+GUARD_EOF
+	[ -n "$_bko" ] || { echo "fail $1/$GUARD_BT_LIST lists no module: the #2515 ng_ubt module is missing"; return 1; }
+	case " $_bko " in *" $GUARD_BT_MODULE "*) ;; *) echo "fail $1/$GUARD_BT_LIST lists no $GUARD_BT_MODULE (only:$_bko): the #2515 ng_ubt module is missing"; return 1 ;; esac
+	for _bf in $_bko; do
+		_bds=0; _bd=$(guard_kld_deps "$2" "$1/$_bf") || _bds=$?
+		[ "$_bds" = 0 ] && [ -n "$_bd" ] || { echo "error kldxref could not read the dependencies of $_bf"; return 2; }
+		for _bx in $_bd; do
+			if guard_layer_name "$_bx"; then echo "fail $_bf depends on $_bx: not a FreeBSD-native module (the Bluetooth row loads no Linux layer)"; return 1; fi
+		done
+		_bu=$(guard_undef "$1/$_bf") || { echo "fail ${_bu#* }"; return 1; }
+		_bu=$(guard_ko_linker "$1/$_bf") || { echo "fail ${_bu#* }"; return 1; }
+	done
+	printf '%s\n' "$_bs"
+	return 0
+}
+
+# guard_kld_provides <kldxref -d -v output>...: "<name> <version>" for every interface the files export (MODULE_VERSION)
+guard_kld_provides()
+{
+	awk '$1 == "interface" { n = $2; sub(/\.[0-9]+$/, "", n); v = $2; sub(/^.*\./, "", v); print n, v }' "$@"
+}
+
+# guard_kld_needs <kldxref -d -v output>: "<file> <name> <min> <max>" for every dependency a file declares (MODULE_DEPEND);
+# the range is read as "(min,max)", which kldxref prints, and as "(min..max)"
+guard_kld_needs()
+{
+	awk '/^\// { f = $1; sub(/^.*\//, "", f); next }
+	$1 == "depends" && $2 == "on" { n = $3; sub(/\.[0-9]+$/, "", n); r = $4; gsub(/[()]/, "", r); sub(/\.\./, ",", r); split(r, m, ","); print f, n, m[1], m[2] }' "$1" | sort -u
+}
+
+# guard_wifi_stage <dir> <kernel dir> <scratch dir>: the staged mt76 Wi-Fi files (make-be.sh -w) against the kernel they
+# must run on, without loading anything.  SHA256SUMS (sha256sum format: "<64 hex>  <name>") lists exactly mt76_core.ko and
+# if_mt7925.ko; (1) each equals its line; (2) every dependency each module declares (MODULE_DEPEND, read by kldxref -d -v
+# from the module's metadata: kernel, mt76_core, linuxkpi, linuxkpi_wlan) is exported by a file of the kernel directory,
+# or of the stage (mt76_core); (3) the version that file exports (MODULE_VERSION) lies in the range the dependency
+# declares.  These modules do not depend on the kernel configuration (a GB10TEST build is byte-identical to a GENERIC
+# one), so what is checked is what the loader itself will resolve.  Prints the listed names; else "fail|error <why>".
+guard_wifi_stage()
+{
+	_wd=$1; _wk=$2; _wsd=$3; _ws=$_wd/$GUARD_WIFI_SUMS
+	[ -r "$_ws" ] || { echo "error no readable $GUARD_WIFI_SUMS in $_wd"; return 2; }
+	awk 'NF != 2 || length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || $2 !~ /^[A-Za-z0-9_.-]+$/ || seen[$2]++ { bad = 1 } END { exit bad || !NR }' "$_ws" \
+	    || { echo "fail $_ws has a line that is not '<64 hex>  <name>', a name twice, or no line"; return 1; }
+	_wn=$(awk '{ print $2 }' "$_ws")
+	for _wf in $GUARD_WIFI_KOS; do
+		printf '%s\n' "$_wn" | grep -qx "$_wf" || { echo "fail $_ws does not list $_wf"; return 1; }
+	done
+	for _wf in $_wn; do
+		case " $GUARD_WIFI_KOS " in *" $_wf "*) ;; *) echo "fail $_ws lists $_wf: only $GUARD_WIFI_KOS belong in the Wi-Fi stage ($GUARD_WIFI_LKPI and the rest come from kernel.test)"; return 1 ;; esac
+		[ -f "$_wd/$_wf" ] && [ ! -L "$_wd/$_wf" ] || { echo "fail $_wd/$_wf is missing or not a regular file"; return 1; }
+		[ "$(sha256 -q "$_wd/$_wf" 2> /dev/null)" = "$(awk -v n="$_wf" '$2 == n { print $1 }' "$_ws")" ] || { echo "fail $_wd/$_wf differs from $GUARD_WIFI_SUMS"; return 1; }
+		[ "$(head -c 4 "$_wd/$_wf" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || { echo "fail $_wd/$_wf is not an ELF module"; return 1; }
+	done
+	[ -d "$_wk" ] || { echo "error no kernel directory $_wk to resolve the dependencies in"; return 2; }
+	rm -rf "$_wsd"; mkdir -p "$_wsd" || { echo "error cannot make $_wsd"; return 2; }
+	for _wf in $GUARD_WIFI_KOS; do cp "$_wd/$_wf" "$_wsd/" || { echo "error cannot copy $_wf to $_wsd"; return 2; }; done
+	# the statuses are taken in the same list: make-be.sh runs under set -e
+	_wx1=0; kldxref -d -v "$_wsd" > "$_wsd.stage" 2> /dev/null || _wx1=$?
+	_wx2=0; kldxref -d -v "$_wk" > "$_wsd.kernel" 2> /dev/null || _wx2=$?
+	rm -rf "$_wsd"
+	if [ "$_wx1" != 0 ] || [ "$_wx2" != 0 ] || ! grep -q '^[[:space:]]*interface kernel\.' "$_wsd.kernel"; then
+		echo "error kldxref -d -v could not read the stage (exit $_wx1) or $_wk (exit $_wx2, it must export the kernel interface)"
+		rm -f "$_wsd.stage" "$_wsd.kernel"; return 2
+	fi
+	_wneeds=$(guard_kld_needs "$_wsd.stage")
+	_wprov=$(guard_kld_provides "$_wsd.kernel" "$_wsd.stage")
+	rm -f "$_wsd.stage" "$_wsd.kernel"
+	[ -n "$_wneeds" ] || { echo "error kldxref reports no dependency of $GUARD_WIFI_KOS: they could not be read"; return 2; }
+	_wbad=$(printf '%s\n' "$_wneeds" | while read -r _f _n _lo _hi; do
+		_vs=$(printf '%s\n' "$_wprov" | awk -v n="$_n" '$1 == n { print $2 }' | sort -un | tr '\n' ' ')
+		if [ -z "$_vs" ]; then echo "$_f depends on $_n, which neither $_wk nor the stage exports;"; continue; fi
+		_wok=0; for _v in $_vs; do [ "$_v" -ge "$_lo" ] && [ "$_v" -le "$_hi" ] && _wok=1; done
+		[ "$_wok" = 1 ] || echo "$_f depends on $_n version $_lo to $_hi, and ${_vs% } is what is exported;"
+	done)
+	[ -z "$_wbad" ] || { echo "fail $(printf '%s' "$_wbad" | tr '\n' ' ') rebuild mt76_core.ko and if_mt7925.ko against kernel.test"; return 1; }
+	printf '%s\n' "$_wn"
+	return 0
 }

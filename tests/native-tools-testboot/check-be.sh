@@ -41,7 +41,14 @@
 #     sysctl.conf, and names a swap dump device. Require KDB_UNATTENDED, SW_WATCHDOG and sbsa_wdt.
 #     The marker holds the test BE name, the shutdown call
 #     uses only nvidia_native_tools_testboot_shutdown, and shutdown(8) is in the clone; loader.conf has the panic settings;
-#   - order: the firmware module is loaded before nvidia.ko, the GPU is opened as root before nvrm-info runs;
+#   - order: the firmware module is loaded before nvidia.ko, the GPU is opened as root before nvrm-info runs; the
+#     MT7925 rows come after env-after, Bluetooth first, Wi-Fi (LinuxKPI) last before done;
+#   - the MT7925 stages (make-be.sh -B, -w; Track #2576): bt/ holds exactly its SHA256.txt and the files it lists, each
+#     its hash, every module FreeBSD-native; wifi/ holds exactly its SHA256SUMS and the files it lists, each its hash,
+#     and every dependency the modules declare is exported by the clone's kernel.test (or the stage) in a version
+#     their range accepts, and the clone carries the Wi-Fi firmware; files root-owned 0444, directories 0755;
+#     rc.conf.d switches a row on (_bt, _wifi = "YES") exactly
+#     when its directory is staged.  Without them nothing of either is required;
 #   - the one-shot is enabled, every other *_testboot_enable is NO, the owner of the run directory is recorded, and
 #     the copy-out directory is absolute and not on a boot environment dataset (zfs list of its nearest existing
 #     parent, on this host).
@@ -179,7 +186,10 @@ _nvk=
 # uvm is allowed only as a real directory (make-be.sh -u native, -t): checked below
 _uvmd=0; _uvmx=
 [ -d "$MODS/uvm" ] && [ ! -L "$MODS/uvm" ] && { _uvmd=1; _uvmx='|uvm'; }
-_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile|device_driver|device_runtime|device_ptx|device_startup|device_math|device_occupancy|device_directives|device_sgemm|device_dgemm|device_cgemm|device_hgemm|device_grouped|device_fast|device_fp4|device_fp8|device_gemv|device_gemv_batch|device_vector_ex|device_update_s|device_update_d|device_reduce_s|device_reduce_d|device_dot_s|device_dot_d|device_getrf_s|device_getrf_d|device_getrf_c|device_getrs_s|device_getrs_d|device_getrs_c|device_trsm_s|device_trsm_d|device_trsm_c|device_trsm_batch_d|device_trsm_batch_c|device-cuda-rows[.]txt|libcudart[.]so[.]13|libcublas[.]so[.]13|libcublasLt[.]so[.]13|gb10smmu\\.ko$_nvk$_uvmx" | tr '\n' ' ')
+# bt and wifi are allowed only as real directories (make-be.sh -B, -w): checked below
+_drvx=
+for _d in bt wifi; do [ -d "$MODS/$_d" ] && [ ! -L "$MODS/$_d" ] && _drvx="$_drvx|$_d"; done
+_extra=$(ls "$MODS" 2> /dev/null | grep -vxE "nvidia_gsp_ga10x_fw\\.ko|nvidia\\.ko|nvidia-modeset\\.ko|nvrm-info|libnvrm\\.so\\.1|mem_probe|chan_probe|launch_probe|libcuda\\.so\\.1|cuda_mem_probe|cuda_launch_probe|nvptx-compile|device_driver|device_runtime|device_ptx|device_startup|device_math|device_occupancy|device_directives|device_sgemm|device_dgemm|device_cgemm|device_hgemm|device_grouped|device_fast|device_fp4|device_fp8|device_gemv|device_gemv_batch|device_vector_ex|device_update_s|device_update_d|device_reduce_s|device_reduce_d|device_dot_s|device_dot_d|device_getrf_s|device_getrf_d|device_getrf_c|device_getrs_s|device_getrs_d|device_getrs_c|device_trsm_s|device_trsm_d|device_trsm_c|device_trsm_batch_d|device_trsm_batch_c|device-cuda-rows[.]txt|libcudart[.]so[.]13|libcublas[.]so[.]13|libcublasLt[.]so[.]13|gb10smmu\\.ko$_nvk$_uvmx$_drvx" | tr '\n' ' ')
 [ -z "$_extra" ] && ok "no other file is staged (no nvidia-drm.ko, no Linux bridge)" || bad "other files are staged: $_extra"
 # the staged NVK build (make-be.sh -K): the contents of nvk/ are exactly the files of nvk/SHA256.txt (the rules of
 # guard_nvk_stage: relative paths, every hash, FreeBSD-branded ELF, the needed files) and the directories they need,
@@ -243,6 +253,60 @@ if [ "$_uvmd" = 1 ]; then
 		_l=$(guard_undef "$MODS/uvm/nvidia-uvm.ko") && ok "uvm/nvidia-uvm.ko: ${_l#* }" || bad "uvm/nvidia-uvm.ko: ${_l#* }"
 	fi
 fi
+# drv_modes <dir>: the directory is 0755 and every file 0444 (root unless -U); prints what is not
+drv_modes()
+{
+	_dmx=
+	for _p in . $(ls "$1"); do
+		case $_p in .) _w=755 ;; *) _w=444 ;; esac
+		_mo=$(stat -f %Lp "$1/$_p"); _uid=$(stat -f %u "$1/$_p")
+		if [ "$NOOWNER" = 1 ]; then [ "$_mo" = "$_w" ] || _dmx="$_dmx $_p:mode-$_mo"
+		else [ "$_mo $_uid" = "$_w 0" ] || _dmx="$_dmx $_p:mode-$_mo-uid-$_uid"; fi
+	done
+	printf '%s' "$_dmx"
+}
+# the MT7925 Bluetooth stage (make-be.sh -B)
+if [ -d "$MODS/bt" ] && [ ! -L "$MODS/bt" ]; then
+	if _bl=$(guard_bt_stage "$MODS/bt" "$SCR/kd"); then
+		ok "bt/: every file of $GUARD_BT_LIST equals its hash and every module is FreeBSD-native ($(echo $_bl))"
+		[ "$(ls "$MODS/bt" | sort | tr '\n' ' ')" = "$(printf '%s\n' $_bl "$GUARD_BT_LIST" | sort | tr '\n' ' ')" ] && ok "bt/ holds its list and the files it lists, nothing else" || bad "bt/ does not hold exactly its list and the files it lists: $(ls "$MODS/bt" | tr '\n' ' ')"
+	else
+		bad "bt/: ${_bl#* }"
+	fi
+	[ -z "$(find "$MODS/bt" -mindepth 1 \( -type l -o -type d \) 2> /dev/null)" ] || bad "bt/ holds a symbolic link or a directory"
+	_dmx=$(drv_modes "$MODS/bt"); [ -z "$_dmx" ] && ok "bt/: the files are 0444, the directory 0755 (owner root unless -U)" || bad "bt/: wrong mode or owner:$_dmx"
+else
+	ok "bt/ is not staged: the row bt-mt7925 is not planned (make-be.sh -B)"
+fi
+# drv_switch <row> <dir> <variable>: the rc.conf.d switch is YES exactly when the stage is there
+drv_switch()
+{
+	_sv=$(sed -n "s/^$3=\"\(.*\)\"\$/\1/p" "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot" 2> /dev/null | tail -1)
+	if [ -d "$MODS/$2" ]; then
+		[ "$_sv" = YES ] && ok "$2: $3 is YES: the row $1 is planned" || bad "$2: $2/ is staged but $3 is '${_sv:-unset}', not YES: the row $1 would not run"
+	else
+		[ -z "$_sv" ] || [ "$_sv" = NO ] && ok "$2: $3 is ${_sv:-unset}: the row $1 is not planned" || bad "$2: $3 is '$_sv' and $2/ is not staged: the row $1 would fail"
+	fi
+}
+drv_switch bt-mt7925 bt nvidia_native_tools_testboot_bt
+# the MT7925 Wi-Fi stage (make-be.sh -w): its dependencies must resolve in the clone's kernel.test
+if [ -d "$MODS/wifi" ] && [ ! -L "$MODS/wifi" ]; then
+	if [ ! -f "$MNT/boot/kernel.test/kernel" ]; then
+		bad "wifi/: the clone has no kernel.test: the Wi-Fi modules are built against kernel.test, not the GENERIC kernel"
+	elif _wl=$(guard_wifi_stage "$MODS/wifi" "$MNT/boot/kernel.test" "$SCR/kd"); then
+		ok "wifi/: every file of $GUARD_WIFI_SUMS equals its hash and every dependency of the modules is exported by the clone's kernel.test in a version their range accepts"
+		[ "$(ls "$MODS/wifi" | sort | tr '\n' ' ')" = "$(printf '%s\n' $_wl "$GUARD_WIFI_SUMS" | sort | tr '\n' ' ')" ] && ok "wifi/ holds its list and the files it lists, nothing else" || bad "wifi/ does not hold exactly its list and the files it lists: $(ls "$MODS/wifi" | tr '\n' ' ')"
+	else
+		bad "wifi/: ${_wl#* }"
+	fi
+	[ -z "$(find "$MODS/wifi" -mindepth 1 \( -type l -o -type d \) 2> /dev/null)" ] || bad "wifi/ holds a symbolic link or a directory"
+	_dmx=$(drv_modes "$MODS/wifi"); [ -z "$_dmx" ] && ok "wifi/: the files are 0444, the directory 0755 (owner root unless -U)" || bad "wifi/: wrong mode or owner:$_dmx"
+	_fwm=; for _f in $GUARD_WIFI_FW_FILES; do [ -s "$MNT$GUARD_WIFI_FW_DIR/$_f" ] || _fwm="$_fwm $_f"; done
+	[ -z "$_fwm" ] && ok "wifi: the clone carries the Wi-Fi firmware in $GUARD_WIFI_FW_DIR" || bad "wifi: the clone lacks the Wi-Fi firmware in $GUARD_WIFI_FW_DIR:$_fwm (pkg wifi-firmware-mt76-kmod-mt7925)"
+else
+	ok "wifi/ is not staged: the row wifi-mt7925 is not planned (make-be.sh -w)"
+fi
+drv_switch wifi-mt7925 wifi nvidia_native_tools_testboot_wifi
 for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko gb10smmu.ko; do
 	[ -f "$MODS/$_k" ] || continue
 	_d=$(guard_kld_deps "$SCR/kd" "$MODS/$_k" | tr '\n' ' ')
@@ -428,7 +492,15 @@ if [ -f "$RCS" ]; then
 	[ -n "$_lo" ] && ok "order: the firmware module is loaded first, then nvidia.ko and nvidia-modeset.ko (line $_lo)" || bad "order: no load loop with the firmware first"
 	_ro=$(markof root-open); _ni=$(markof nvrm-info)
 	[ -n "$_ro" ] && [ -n "$_ni" ] && [ "$_ro" -lt "$_ni" ] && ok "order: root opens the GPU (line $_ro) before nvrm-info runs (line $_ni)" || bad "order: the root open is not before nvrm-info"
-	grep -v '^[[:space:]]*#' "$RCS" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing but nvidia-uvm, activates no BE"
+	_ea=$(markof env-after); _ed=$(markof env-after-delta); _bt=$(markof bt-row); _wf=$(markof wifi-row); _dn=$(markof done)
+	[ -n "$_ea" ] && [ -n "$_ed" ] && [ -n "$_bt" ] && [ -n "$_wf" ] && [ -n "$_dn" ] && [ "$_ea" -lt "$_ed" ] && [ "$_ed" -lt "$_bt" ] && [ "$_bt" -lt "$_wf" ] && [ "$_wf" -lt "$_dn" ] \
+	    && ok "order: env-after (line $_ea) and its delta (line $_ed) before bt-mt7925 (line $_bt) before wifi-mt7925 (line $_wf) before done (line $_dn)" \
+	    || bad "order: the MT7925 rows are not after env-after and its delta with Wi-Fi last (env-after ${_ea:-none}, delta ${_ed:-none}, bt ${_bt:-none}, wifi ${_wf:-none}, done ${_dn:-none})"
+	# drv_load is called by bt_row and wifi_row only (the rows after env-after and its delta): a call from any other function
+	# could load a LinuxKPI module before the native rows, which no literal-name grep can see
+	_dlo=$(awk '/^[A-Za-z_][A-Za-z_0-9]*\(\)[[:space:]]*$/ { fn = $1; next } /^[[:space:]]*#/ { next } /(^|[^A-Za-z_])drv_load[[:space:]]+[^[:space:]]/ && fn != "bt_row()" && fn != "wifi_row()" { printf "%s(%s) ", NR, fn }' "$RCS")
+	[ -z "$_dlo" ] && ok "drv_load is called only in bt_row and wifi_row" || bad "drv_load is called outside bt_row and wifi_row (line, function): $_dlo"
+	grep -v '^[[:space:]]*#' "$RCS" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -vxE '[[:space:]]*timeout -k 5 "\$PT" kldunload -n "\$2" > "\$OUT/\$1\.unload-\$2\.txt" 2>&1	# check-be: driver-unload[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate' && bad "the rc script loads a linux module by a literal name, unloads other than through the nvidia-uvm line and drv_unload, or activates a BE" || ok "the rc script loads no linux module by a literal name (LinuxKPI only in wifi-mt7925, after env-after), unloads only nvidia-uvm and the MT7925 modules it loaded, activates no BE"
 else
 	bad "the rc script is not installed"
 fi

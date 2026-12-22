@@ -1,7 +1,8 @@
 # Native-tools test boot: rows and files
 
 Track #2362. This one-shot boot environment measures the NVIDIA card with native FreeBSD tools only.
-It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux binary.
+It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux binary, until every
+native row and env-after are recorded. Only then may the optional `wifi-mt7925` row load LinuxKPI.
 
 ## Staged test kernel
 
@@ -16,6 +17,38 @@ Pass the same `-H LIST` to `check-be.sh`. It requires a single
 `kernel="kernel.test"` selection, exact file membership and hashes, and
 checks the selected kernel with `config -x` for `KDB_UNATTENDED`,
 `SW_WATCHDOG` and `sbsa_wdt`. Both scripts use Python 3 on the build host.
+
+## MT7925 driver rows (Track #2576)
+
+Two optional rows run after `env-after` and `env-after-delta`: `bt-mt7925` first and `wifi-mt7925`
+last of all, because mt76 is the riskiest load of the run. A panic in either leaves the native
+and CUDA rows already on disk. A row is planned only when `make-be.sh` set its switch in
+rc.conf.d (`-B`: `nvidia_native_tools_testboot_bt="YES"`, `-w`: `nvidia_native_tools_testboot_wifi="YES"`).
+The one-shot writes the planned optional rows to `planned-optional.txt` before anything runs, and
+`summarize.py` adds them to the plan before `done`. A boot built without `-B` and `-w` has the
+plan and the verdict it had before these rows existed. The names both rows share with `make-be.sh` and `check-be.sh`
+are in `guard.sh` (`GUARD_BT_*`, `GUARD_WIFI_*`).
+
+- `make-be.sh -B BTDIR` stages the #2515 ng_ubt module(s) and `BT_RAM_CODE_MT7925_1_1_hdr.bin`
+  in `/boot/modules.nvnative-test/bt`. `BTDIR/SHA256.txt` uses the kit's format and lists every
+  file; the modules load in its order. Each file must equal its hash. Each module must be an ELF
+  with no Linux-layer dependency and no undefined Linux symbol, linked by LLD. The module names
+  join the clone's `devmatch_blocklist`, so the stock ng_ubt does not take the device first.
+  #2515 puts 13d3:3630 on ng_ubt's ignore list until a MediaTek firmware loader exists, so the
+  firmware image is hashed and recorded, never installed. `GUARD_BT_FW_DIR`
+  (`/boot/firmware/mediatek/mt7925`) is a named TODO for that future loader row.
+- `make-be.sh -k KERNELDIR -H LIST -w WIFIDIR` stages `mt76_core.ko` and `if_mt7925.ko` in
+  `/boot/modules.nvnative-test/wifi`. `WIFIDIR/SHA256SUMS` (`<64 hex>  <name>`) lists exactly
+  them, and each must equal its line. Every dependency a module declares (MODULE_DEPEND, read by
+  `kldxref -d -v`: kernel, linuxkpi, linuxkpi_wlan, mt76_core) must be exported by a file of
+  kernel.test, or of the stage for mt76_core, in a version within the declared range. Nothing is
+  loaded to find this out. These modules do not depend on the kernel configuration: the GB10TEST
+  build is byte-identical to the GENERIC one, so no build stamp could tell them apart. `-w`
+  needs `-k`. `linuxkpi_wlan` comes from kernel.test. The base must carry the Wi-Fi firmware of
+  pkg `wifi-firmware-mt76-kmod-mt7925` in `/boot/firmware/mediatek/mt7925`.
+- `check-be.sh` checks both directories in the clone again: exact contents, hashes, modes, the
+  native modules, the dependencies against the clone's kernel.test and the firmware. It also checks
+  that the rc script calls the rows after env-after, with Wi-Fi last.
 
 ## Before the first row
 
@@ -81,7 +114,9 @@ status there is recorded as an error.
 `summary.json` (schema `native-tools-summary/1`, `native-tools-summary.schema.json`) lists every
 planned row with its status. It carries two verdicts:
 
-- `native_verdict` covers the rows that ran. It is fail when any of them failed or hit an error.
+- `native_verdict` covers the native rows that ran. It is fail when any of them failed or hit an
+  error. The LinuxKPI rows (`linuxkpi_rows`: `wifi-mt7925`) are not native rows; a failure of one
+  is in `failed_rows` and fails `verdict`.
 - `verdict` covers the whole plan: fail when `native_verdict` is fail or the run did not finish,
   incomplete when any planned row is skipped, and pass only when every planned row passed.
 
@@ -117,6 +152,8 @@ planned row with its status. It carries two verdicts:
 | prime-import | `make-be.sh -d` classifies the supplied `nvidia-drm.ko`; a drm-kmod module is needs-linuxkpi. With no module the row is not-available |
 | render-uapi | not-available: main has the header and documents only |
 | env-after, env-after-delta | the guard a last time, and no module new since env-loaded |
+| bt-mt7925 | optional (`make-be.sh -B`), after env-after. The staged files and native modules are checked again (the stage must hold `ng_ubt.ko`; every check, the already-loaded one included, runs before the first load), and the ugen device of 13d3:3630 must be listed by `usbconfig` before the load (the positive control). The modules are loaded in list order, the row waits `_settle` seconds (5), and the dmesg delta, taken after the last step (the ugen check), must hold no ubt attach line and no HCI_Reset status 0x0c ("Command Disallowed") line. The ugen device must still be listed. Then every file that is loaded and was not loaded before the row is unloaded, the last loaded first, and the module listing must equal the one before the row. Every load and unload runs under the probe deadline, after a running row; a step stopped at the deadline is a fail that says "timed out". The firmware image is recorded as present, with its sha256, and not installed. A module of the same name that is already loaded is not replaced, and nothing is unloaded |
+| wifi-mt7925 | opt-in (`make-be.sh -w`), the last row: LinuxKPI, so it runs only after every native row and env-after. The dependencies are checked again against the running kernel's directory and the firmware against `GUARD_WIFI_FW_DIR`. Then `linuxkpi_wlan` (by name, from kernel.test), `mt76_core.ko` and `if_mt7925.ko` are loaded. The device is the new name in `net.wlan.devices` that has an attach line in the dmesg delta; it is never guessed. Then `ifconfig wlan0 create wlandev <device>`, one `ifconfig wlan0 up scan` (reported as the networks after its header line, none for an empty scan); the dmesg delta after the scan must have no firmware error; `ifconfig wlan0 destroy`; then every file that is loaded and was not loaded before the row is unloaded, the last loaded first (`linuxkpi`, which `linuxkpi_wlan` pulls in, included), each under the probe deadline after a running row. `summarize.py` lists it in `linuxkpi_rows`: its failure fails the run, never `native_verdict`. Not planned without `-w` |
 | `app-compat` | opt-in (`make-be.sh -A` with optionally `-Q` and `-W`, off by default; not a planned row, so a run without it reads as before): the application compatibility kit (`tests/app-compat`) runs real display and GPU programs as an ungranted video-group user, as the granted session user (the probe of `-Q` grants and revokes the seat) and as root, after the probe rows. pass when every cell is as the matrix expects; not-available when a program or package is missing (the run is incomplete); fail otherwise, the detail naming the unexpected cells. The results are `app-compat/results.jsonl` and `app-compat/summary.json`, the table is `app-compat.out` |
 | done | the run finished |
 

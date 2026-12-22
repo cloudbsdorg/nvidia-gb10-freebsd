@@ -7,7 +7,8 @@
 #
 # Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-k KERNELDIR -H LIST] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
-#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [--dry-run] [--activate]      (run as root)
+#                   [-C CHAN_STRESS_SECONDS] [-T PROBE_TIMEOUT] [-A [-Q PROBE] [-W CREDENTIALS]] [-B BTDIR] [-w WIFIDIR]
+#                   [--dry-run] [--activate]      (run as root)
 #   -N NORMAL_BE  the boot environment the host returns to (default cloudbsd-current)
 #   -b BASE_BE    the boot environment to clone (default NORMAL_BE)
 #   -D, -n        the name is nvidia-native-tools-test-<DATE>-<SEQ> (today, 1); an existing name is refused with the
@@ -67,6 +68,21 @@
 #   -W FILE       with -A: the credentials of the lock row (USER:PASSWORD lines, throwaway passwords of the test hosts, a
 #                 root: line); installed in the kit, root only, mode 600, and handed to the runner (-k).  wtype, which types the
 #                 password into the lock screen, is installed into the boot environment when -A is on
+#   -B BTDIR      optional row bt-mt7925 (Track #2576, #2515): the #2515 ng_ubt module(s) and BT_RAM_CODE_MT7925_1_1_hdr.bin
+#                 with BTDIR/SHA256.txt (SHA256 (name) = <64 hex> for every file; the modules load in the order of the
+#                 list).  Every file equals its hash and every module is a FreeBSD-native ELF (no Linux-layer dependency,
+#                 no undefined Linux symbol, linked by LLD); they go to /boot/modules.nvnative-test/bt, and the module
+#                 names are added to the clone's devmatch_blocklist so the stock module does not take the device first.
+#                 The row runs after env-after and proves that 13d3:3630 stays unattached (#2515 ignores it until a
+#                 firmware loader exists); the firmware image is hashed, not installed.  Without -B the row is not
+#                 planned: the run reads as it did without it
+#   -w WIFIDIR    opt-in row wifi-mt7925 (Track #2576), last of all: mt76_core.ko and if_mt7925.ko built against the
+#                 staged kernel.test (-k), with WIFIDIR/SHA256SUMS ("<64 hex>  <name>").  Each module equals its line,
+#                 and every dependency it declares (MODULE_DEPEND, read by kldxref -d -v: kernel, linuxkpi,
+#                 linuxkpi_wlan, mt76_core) is exported by kernel.test (or the stage) in a version its range accepts;
+#                 nothing is loaded to find out.  linuxkpi_wlan comes from kernel.test; the Wi-Fi firmware must be in the base (pkg wifi-firmware-mt76-kmod-mt7925).
+#                 Needs -k.  These modules use LinuxKPI: the row loads them only after every native row and env-after.
+#                 Without -w the row is not planned
 #   --dry-run     build and check the boot environment, never arm it (the default)
 #   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
 #
@@ -149,6 +165,8 @@ APPCRED=
 DRMKO=
 ACTIVATE=0
 NVKDIR=
+BTDIR=
+WIFIDIR=
 FILES="nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko nvrm-info libnvrm.so.1 mem_probe chan_probe launch_probe"
 # a kld_list or devmatch entry of these names is stripped from the clone (LinuxKPI drivers, the Linux ABI, NVIDIA).
 # The list is the one of guard.sh (GUARD_FORBID_RE), so the guard, this script and check-be.sh agree on it.
@@ -192,6 +210,8 @@ while [ $# -gt 0 ]; do
 	-A) APP=1; shift ;;
 	-Q) need "$1" "$#"; [ -f "$2" ] && [ -x "$2" ] || usage "-Q $2 is not an executable program"; APPPROBE=$2; shift 2 ;;
 	-W) need "$1" "$#"; [ -f "$2" ] && [ -r "$2" ] || usage "-W $2 is not a readable file"; APPCRED=$2; shift 2 ;;
+	-B) need "$1" "$#"; [ -d "$2" ] || usage "the Bluetooth stage $2 is not a directory"; BTDIR=$2; shift 2 ;;
+	-w) need "$1" "$#"; [ -d "$2" ] || usage "the Wi-Fi stage $2 is not a directory"; WIFIDIR=$2; shift 2 ;;
 	--dry-run) ACTIVATE=0; shift ;;
 	--activate) ACTIVATE=1; shift ;;
 	-h | --help) help ;;
@@ -203,6 +223,7 @@ done
 [ -z "$UVMTESTS" ] || [ -n "$UVMKO" ] || usage "-t needs -u: the test programs belong to a nvidia-uvm.ko"
 [ -z "$APPPROBE" ] || [ "$APP" = 1 ] || usage "-Q needs -A: the probe belongs to the application compatibility step"
 [ -z "$APPCRED" ] || [ "$APP" = 1 ] || usage "-W needs -A: the credentials belong to the application compatibility step"
+[ -z "$WIFIDIR" ] || [ -n "$KDIR" ] || usage "-w needs -k: the Wi-Fi modules are built against the staged kernel.test (GB10TEST), not the GENERIC kernel"
 _root_opts=
 [ "$STAGE_GIVEN" = 1 ] || _root_opts="$_root_opts -m"
 [ "$SHAFILE_GIVEN" = 1 ] || _root_opts="$_root_opts -s"
@@ -373,6 +394,17 @@ if [ -n "$NVKDIR" ]; then
 $NVKFILES
 EOF
 fi
+# the MT7925 stages (-B, -w): checked before the clone exists, like every staged file
+BTFILES=; WIFIFILES=; _drvblk=
+if [ -n "$BTDIR" ]; then
+	BTFILES=$(guard_bt_stage "$BTDIR" "$SCRATCH/kodep") || { echo "make-be.sh: -B: ${BTFILES#* }" >&2; exit 1; }
+	for _f in $BTFILES; do echo "native bt/$_f: checked against $BTDIR/$GUARD_BT_LIST"; case $_f in *.ko) _drvblk="$_drvblk ${_f%.ko}" ;; esac; done
+fi
+if [ -n "$WIFIDIR" ]; then
+	WIFIFILES=$(guard_wifi_stage "$WIFIDIR" "$KDIR" "$SCRATCH/kodep") || { echo "make-be.sh: -w: ${WIFIFILES#* }" >&2; exit 1; }
+	echo "wifi/: $(echo $WIFIFILES) checked against $WIFIDIR/$GUARD_WIFI_SUMS; every dependency resolves in $KDIR"
+	for _f in $GUARD_WIFI_KOS; do _drvblk="$_drvblk ${_f%.ko}"; done
+fi
 # The optional files are checked the same way when the stage carries them.
 # the launch row needs the library, the probe and the compiler together: a stage that carries some of the three and
 # not all is refused here, before a boot is spent on it
@@ -530,6 +562,12 @@ for _f in $_lf; do
 		echo "make-be.sh: $_f of $BASE loads a Linux, LinuxKPI, drm or nvidia module from the loader: use a base without it" >&2; exit 1
 	fi
 done
+# the Wi-Fi row reads the firmware the base carries (pkg wifi-firmware-mt76-kmod-mt7925)
+if [ -n "$WIFIDIR" ]; then
+	for _f in $GUARD_WIFI_FW_FILES; do
+		[ -s "$MNT$GUARD_WIFI_FW_DIR/$_f" ] || { echo "make-be.sh: -w: no $GUARD_WIFI_FW_DIR/$_f in $BASE: install pkg wifi-firmware-mt76-kmod-mt7925 in the base" >&2; exit 1; }
+	done
+fi
 # rc.conf.d files of the services this kit configures must not override what it writes into rc.conf
 for _s in linux kld devmatch; do
 	for _d in etc/rc.conf.d usr/local/etc/rc.conf.d; do
@@ -570,7 +608,7 @@ run sysrc -f "$RCC" kld_list="${_keep# }"
 # on the Linux layer (devmatch would load such a module by itself)
 _prev=$(sysrc -f "$RCC" -n devmatch_blocklist 2> /dev/null || :)
 _blk=
-for _b in $_prev $BLOCK $_lkm; do
+for _b in $_prev $BLOCK $_lkm $_drvblk; do
 	case " $_blk " in *" $_b "*) continue ;; esac
 	_blk="$_blk $_b"
 done
@@ -725,6 +763,17 @@ if [ "$UVMSTAGE" = 1 ]; then
 	done
 	run install $ROOTOWN -m 0444 "$UVMST/SHA256.txt" "$MODS/uvm/SHA256.txt"
 fi
+# the MT7925 stages: bt/ and wifi/, every file 0444, checked again where they now lie
+if [ -n "$BTDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/bt"
+	for _f in $BTFILES $GUARD_BT_LIST; do run install $ROOTOWN -m 0444 "$BTDIR/$_f" "$MODS/bt/$_f"; done
+	_l=$(guard_bt_stage "$MODS/bt" "$SCRATCH/kodep") || { echo "make-be.sh: bt/ after the copy: ${_l#* }" >&2; exit 1; }
+fi
+if [ -n "$WIFIDIR" ]; then
+	run install -d $ROOTOWN -m 0755 "$MODS/wifi"
+	for _f in $WIFIFILES $GUARD_WIFI_SUMS; do run install $ROOTOWN -m 0444 "$WIFIDIR/$_f" "$MODS/wifi/$_f"; done
+	_l=$(guard_wifi_stage "$MODS/wifi" "$MNT/boot/$BOOT_KERNEL" "$SCRATCH/kodep") || { echo "make-be.sh: wifi/ after the copy, against the clone's $BOOT_KERNEL: ${_l#* }" >&2; exit 1; }
+fi
 # The optional files are installed when the stage carries them.
 for _f in $OPTIONAL; do
 	[ -f "$STAGE/$_f" ] || continue
@@ -752,6 +801,9 @@ printf 'nvidia_native_tools_testboot_enable="YES"\nnvidia_native_tools_testboot_
     "$NORMAL" "$COPYOUT" "$_OWNER" "$VRAM" "$RESERVE" "$SM" "$CHAN_STRESS" "$CHAN_STRESS_SECONDS" "$PROBE_TIMEOUT" > "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 
 printf 'nvidia_native_tools_testboot_deadman="%s"\n' "$DEADMAN_MINUTES" >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+# the optional MT7925 rows are planned and run only with their switch (Track #2576)
+[ -z "$BTDIR" ] || printf 'nvidia_native_tools_testboot_bt="YES"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
+[ -z "$WIFIDIR" ] || printf 'nvidia_native_tools_testboot_wifi="YES"\n' >> "$MNT/etc/rc.conf.d/nvidia_native_tools_testboot"
 
 # the opt-in application compatibility step: its switch, its user and its probe, and the dry run of it on this host
 if [ "$APP" = 1 ]; then

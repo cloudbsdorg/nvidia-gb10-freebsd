@@ -584,7 +584,38 @@ SUMM="/usr/local/bin/python3 -I $KIT/summarize.py"
 VALID="/usr/local/bin/python3 -I $repo/tests/libnvrm/schema_validate.py $KIT/native-tools-summary.schema.json"
 rowf() { /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print([r[sys.argv[3]] for r in d["rows"] if r["name"]==sys.argv[2]][0])' "$1" "$2" "$3" 2> /dev/null; }
 planned=$($SUMM --planned)
-[ "$(echo $planned | wc -w | tr -d ' ')" = 42 ] && ok "summarize --planned lists the 42 planned rows" || no "summarize --planned lists $(echo $planned | wc -w) rows"
+# the count follows the list: every planned row is named once and is documented in ROWS.md (no fixed number to keep up)
+_pn=$(echo $planned | wc -w | tr -d ' '); _pu=$(printf '%s\n' $planned | sort -u | grep -c .)
+# (a row of a family is documented by its family: hash-nvidia.ko by hash-*, load-nvidia by load-*)
+_pdoc=; for _r in $planned; do grep -qF -- "$_r" "$KIT/ROWS.md" || grep -qF -- "${_r%%-*}-*" "$KIT/ROWS.md" || _pdoc="$_pdoc $_r"; done
+[ "$_pn" -gt 0 ] && [ "$_pn" = "$_pu" ] && [ -z "$_pdoc" ] && ok "summarize --planned lists $_pn planned rows, each once and each in ROWS.md" || no "summarize --planned: $_pn rows, $_pu distinct, not in ROWS.md:${_pdoc:- none}"
+# (#2576) the MT7925 rows are optional: a run plans them only when its planned-optional.txt (written by the rc one-shot
+# from the rc.conf.d switches make-be.sh -B and -w set) names them.  Without it the plan and the verdict are those of
+# 7beea01: the fixture runs in tests/data/native-tools-summary-7beea01 hold the summary.json the 7beea01 summarize.py wrote.
+FX=$repo/tests/data/native-tools-summary-7beea01
+for _k in pass incomplete; do
+	rm -rf "$T/fx-$_k"; mkdir -p "$T/fx-$_k"; cp "$FX/$_k/results.jsonl" "$T/fx-$_k/"
+	$SUMM "$T/fx-$_k" > /dev/null 2>&1
+	/usr/local/bin/python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); k=("planned","verdict","native_verdict","failed_rows","skipped_rows","native_rows","linuxkpi_rows","counts","rows"); sys.exit(0 if all(a.get(x)==b.get(x) for x in k) else 1)' "$T/fx-$_k/summary.json" "$FX/$_k/summary.json" 2> /dev/null \
+	    && ok "summarize: a run without -B and -w ($_k) has the plan and the verdict 7beea01 gave it" || no "summarize: the $_k run without -B and -w differs from 7beea01: $(grep -E '"(verdict|native_verdict)"' "$T/fx-$_k/summary.json" 2> /dev/null | tr -d '\n')"
+	# the committed fixture is a valid schema/1 document, and so is the summary generated from the same results
+	for _f in "committed:$FX/$_k/summary.json" "generated:$T/fx-$_k/summary.json"; do
+		/usr/local/bin/python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "${_f#*:}" > "$T/fx-$_k.l"
+		$VALID "$T/fx-$_k.l" > "$T/fx-$_k.v" 2>&1 && ok "schema: the ${_f%%:*} summary of the 7beea01 $_k fixture validates" || no "schema: the ${_f%%:*} summary of the 7beea01 $_k fixture does not validate: $(head -c 200 "$T/fx-$_k.v")"
+	done
+	# schema/1 gained linuxkpi_rows without a new version: a summary written before it existed still validates
+	/usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("linuxkpi_rows"); print(json.dumps(d))' "$T/fx-$_k/summary.json" > "$T/fx-$_k.o"
+	$VALID "$T/fx-$_k.o" > "$T/fx-$_k.v" 2>&1 && ok "schema: a summary of the $_k fixture without linuxkpi_rows (written before the field existed) validates" || no "schema: a summary of the $_k fixture without linuxkpi_rows does not validate: $(head -c 200 "$T/fx-$_k.v")"
+done
+[ "$planned" = "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$FX/pass/summary.json")" ] && ok "summarize --planned is the plan of 7beea01 (no optional row)" || no "summarize --planned is not the plan of 7beea01: $planned"
+rm -rf "$T/fx-opt"; mkdir -p "$T/fx-opt"; cp "$FX/pass/results.jsonl" "$T/fx-opt/"; printf 'bt-mt7925\nwifi-mt7925\n' > "$T/fx-opt/planned-optional.txt"
+$SUMM "$T/fx-opt" > /dev/null 2>&1
+_otail=$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"][-4:]))' "$T/fx-opt/summary.json" 2> /dev/null)
+[ "$_otail" = "env-after-delta bt-mt7925 wifi-mt7925 done" ] && ok "summarize: a run with both switches plans bt-mt7925 and wifi-mt7925 after env-after-delta, wifi-mt7925 last before done" || no "summarize: the plan with both switches ends '$_otail'"
+[ "$(rowf "$T/fx-opt/summary.json" wifi-mt7925 status)" = error ] && ok "summarize: a planned optional row the run never wrote (no failure before it) is an error" || no "summarize: the unwritten planned wifi-mt7925 is '$(rowf "$T/fx-opt/summary.json" wifi-mt7925 status)'"
+printf 'bt-mt7925\nfoo-row\n' > "$T/fx-opt/planned-optional.txt"; $SUMM "$T/fx-opt" > /dev/null 2>&1
+[ "$(rowf "$T/fx-opt/summary.json" planned-optional status)" = error ] && ok "summarize: an unknown name in planned-optional.txt is an error, not ignored" || no "summarize: an unknown optional row name was not an error"
+for _r in bt-mt7925 wifi-mt7925; do grep -qF -- "$_r" "$KIT/ROWS.md" || no "ROWS.md does not document the optional row $_r"; done
 mkrun() {	# mkrun <dir> <status of the static rows>
 	mkdir -p "$1"; : > "$1/results.jsonl"
 	for _r in $planned; do
@@ -616,6 +647,19 @@ mkdir -p "$T/r7"; printf '{"row":"deadman","status":"pass","detail":"d"}\n{"row"
 $SUMM "$T/r7" > /dev/null; [ "$(rowf "$T/r7/summary.json" load-nvidia status)" = not-run ] && ok "summarize: after a failed row that is not planned (preloaded), a missing row is not-run" || no "summarize: load-nvidia is $(rowf "$T/r7/summary.json" load-nvidia status) after preloaded failed"
 mkrun "$T/r6" pass; grep -v '"row":"gpu-verify"' "$T/r6/results.jsonl" > "$T/r6/x"; mv "$T/r6/x" "$T/r6/results.jsonl"; $SUMM "$T/r6" > /dev/null; expect 1 $? "summarize: a planned row missing with no earlier failure fails"
 [ "$(rowf "$T/r6/summary.json" gpu-verify status)" = error ] && ok "summarize: the missing row is an error" || no "summarize: the missing row is not an error"
+# (#2576) wifi-mt7925 runs on LinuxKPI after env-after: its failure fails the run, never the native verdict
+mkrun "$T/r11" pass; printf '{"row":"wifi-mt7925","status":"fail","detail":"scan timed out"}\n' >> "$T/r11/results.jsonl"; $SUMM "$T/r11" > "$T/r11.out"; expect 1 $? "summarize: a failed wifi-mt7925 row fails the run"
+/usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["native_verdict"] == "pass" and d["linuxkpi_rows"] == ["wifi-mt7925"] and "wifi-mt7925" not in d["native_rows"] and "wifi-mt7925" in d["failed_rows"] else 1)' "$T/r11/summary.json" 2> /dev/null \
+    && ok "summarize: wifi-mt7925 is a LinuxKPI row, not a native row: native_verdict stays pass" || no "summarize: the LinuxKPI row counts against the native rows: $(grep -E '"(native_verdict|linuxkpi_rows)"' "$T/r11/summary.json" 2> /dev/null | tr -d '\n')"
+grep -q '^native rows: [0-9]* ran, 0 failed (none)$' "$T/r11.out" && grep -q '^LinuxKPI rows .*wifi-mt7925 (fail)' "$T/r11.out" \
+    && ok "summarize: the text says no native row failed and names wifi-mt7925 only as a failed LinuxKPI row" || no "summarize: the text counts a LinuxKPI failure as native: $(grep -E '^(native rows|LinuxKPI)' "$T/r11.out" | tr '\n' ';')"
+oneline "$T/r11/summary.json" > "$T/r11.l";$VALID "$T/r11.l" > /dev/null 2>&1; expect 0 $? "summarize: summary.json with linuxkpi_rows validates against the schema"
+mkrun "$T/r12" pass; printf '{"row":"bt-mt7925","status":"fail","detail":"inquiry timed out"}\n' >> "$T/r12/results.jsonl"; $SUMM "$T/r12" > /dev/null
+mkrun "$T/r13" pass; printf '{"row":"env-after","status":"fail","detail":"x"}\n' >> "$T/r13/results.jsonl"; printf 'bt-mt7925\nwifi-mt7925\n' > "$T/r13/planned-optional.txt"; $SUMM "$T/r13" > "$T/r13.out"
+# a LinuxKPI row that was not reached is not described as one that was not run natively
+grep '^not run natively:' "$T/r13.out" | grep -q 'wifi-mt7925' && no "summarize: the text says wifi-mt7925 was not run natively: $(grep '^not run natively:' "$T/r13.out")" || ok "summarize: an unreached LinuxKPI row is not listed under not run natively"
+grep -q '^LinuxKPI rows not run: .*wifi-mt7925 (not-run)' "$T/r13.out" && ok "summarize: an unreached wifi-mt7925 is listed under the LinuxKPI rows not run" || no "summarize: no LinuxKPI line for the unreached wifi-mt7925: $(grep -E '^(LinuxKPI|not run)' "$T/r13.out" | tr '\n' ';')"
+grep -q '"native_verdict": "fail"' "$T/r12/summary.json" && ok "summarize: bt-mt7925 is native: its failure fails the native verdict" || no "summarize: a failed bt-mt7925 left the native verdict pass"
 
 # (d2) the S2 memory row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s2_memory_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s2.sh"
@@ -2098,6 +2142,174 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb2.out" 2>&1
 	grep -q '^FAIL rc.conf: linux_enable' "$T/cb2.out" && ok "check-be.sh catches linux_enable=YES planted in the clone" || no "check-be.sh misses a planted linux_enable=YES"
 
+	# (e2) the MT7925 rows (#2576; Bluetooth #2515): make-be.sh -B BTDIR and -w WIFIDIR stage and verify, check-be.sh verifies
+	# the clone.  Fixtures only.  The Bluetooth module is a copy of the staged nvidia.ko (a native, LLD-linked module), the
+	# firmware image is stand-in bytes.  The Wi-Fi modules are the mt76 set amp001 built (mt76-ko; its GB10TEST build is
+	# byte-identical to the GENERIC one, so no build stamp can tell them apart), checked against a fixture kernel.test of
+	# real files: the kernel, linuxkpi.ko and linuxkpi_wlan.ko of the staged GB10TEST set.  The refusals are a corrupted
+	# copy, a kernel directory without linuxkpi_wlan.ko and a module whose MODULE_DEPEND range on linuxkpi_wlan (2..2) the
+	# exported version 1 does not satisfy (depend_range.py edits the range in a scratch copy's metadata).
+	. "$KIT/guard.sh"
+	# guard_kld_needs reads a dependency range written "(min,max)" and one written "(min..max)": both give the two numbers
+	printf '/x/dep.ko\n  depends on linuxkpi_wlan.1 (2..2)\n  depends on mt76_core.1 (1,3)\n  depends on kernel.1600033 (1600033..1699999)\n' > "$T/needs.in"
+	_gn=$(guard_kld_needs "$T/needs.in" | tr '\n' ';')
+	[ "$_gn" = "dep.ko kernel 1600033 1699999;dep.ko linuxkpi_wlan 2 2;dep.ko mt76_core 1 3;" ] && ok "guard_kld_needs: a range written (2..2) and one written (1,3) give minimum and maximum" || no "guard_kld_needs: the ranges read as: $_gn"
+	MT76=${NVNT_MT76:-$HOME/gb10-work/mediatek/mt76-ko}
+	KSRC=${NVNT_KERNEL_TEST:-$HOME/gb10-handoff/GB10TEST/kernel}
+	_bt=$T/btdir; rm -rf "$_bt"; mkdir -p "$_bt"
+	cp "$STAGE/nvidia.ko" "$_bt/ng_ubt.ko"; printf 'stand-in MT7925 Bluetooth firmware\n' > "$_bt/$GUARD_BT_FW_NAME"
+	bt_list() { ( cd "$1" && for _f in ng_ubt.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done ) > "$1/SHA256.txt"; }
+	bt_list "$_bt"
+	cat > "$T/depend_range.py" <<'PY'
+# depend_range.py <in.ko> <out.ko> <dependency> <min> <max>: a copy of a module with the version range of one MODULE_DEPEND
+# changed (the struct mod_depend its modmetadata entry points at; aarch64 RELATIVE relocations resolved)
+import struct, sys
+src, dst, dep, lo, hi = sys.argv[1], sys.argv[2], sys.argv[3].encode(), int(sys.argv[4]), int(sys.argv[5])
+b = bytearray(open(src, "rb").read())
+assert b[:4] == b"\x7fELF" and b[4] == 2 and b[5] == 1, "ELF64 LE only"
+shoff, = struct.unpack_from("<Q", b, 0x28); shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 0x3a)
+secs = [struct.unpack_from("<IIQQQQIIQQ", b, shoff + i * shentsize) for i in range(shnum)]
+strtab = secs[shstrndx][4]
+name = lambda s: b[strtab + s[0]:b.index(b"\0", strtab + s[0])].decode()
+def off(addr):
+    for s in secs:
+        if s[1] != 8 and s[3] <= addr < s[3] + s[5]:
+            return s[4] + addr - s[3]
+    raise ValueError(hex(addr))
+rel = {}
+for s in secs:
+    if s[1] == 4:
+        for k in range(s[5] // 24):
+            r_off, r_info, r_add = struct.unpack_from("<QQq", b, s[4] + k * 24)
+            if r_info & 0xffffffff == 1027:
+                rel[r_off] = r_add
+ptr = lambda a: rel.get(a, struct.unpack_from("<Q", b, off(a))[0])
+meta = [s for s in secs if name(s) == "set_modmetadata_set"][0]
+hit = 0
+for a in range(meta[3], meta[3] + meta[5], 8):
+    md = ptr(a)
+    if struct.unpack_from("<ii", b, off(md))[1] != 1:
+        continue
+    s = off(ptr(md + 16))
+    if bytes(b[s:b.index(b"\0", s)]) == dep:
+        struct.pack_into("<iii", b, off(ptr(md + 8)), lo, lo, hi); hit += 1
+assert hit, "no MODULE_DEPEND on %s" % dep.decode()
+open(dst, "wb").write(b)
+PY
+	wifi_sums() { ( cd "$1" && for _f in $GUARD_WIFI_KOS; do printf '%s  %s\n' "$(sha256 -q "$_f")" "$_f"; done ) > "$1/$GUARD_WIFI_SUMS"; }
+	_wf=$T/wifidir
+	mk_wifi() { rm -rf "$_wf"; mkdir -p "$_wf"; cp "$MT76/mt76_core.ko" "$MT76/if_mt7925.ko" "$_wf/"; wifi_sums "$_wf"; }
+	_wk=$T/wkernel
+	mk_kernel() {	# mk_kernel <file>...: the fixture kernel.test with these files of the GB10TEST set, and its list
+		rm -rf "$_wk"; mkdir -p "$_wk"; for _f in "$@"; do cp "$KSRC/$_f" "$_wk/"; done
+		for _f in "$@"; do printf 'SHA256 (./kernel/%s) = %s\n' "$_f" "$(sha256 -q "$_wk/$_f")"; done > "$T/wkernel.sha"
+	}
+	fw_clone() {	# fw_clone <clone root>: the firmware of pkg wifi-firmware-mt76-kmod-mt7925 in the base
+		mkdir -p "$1$GUARD_WIFI_FW_DIR"; for _f in $GUARD_WIFI_FW_FILES; do printf 'stand-in %s\n' "$_f" > "$1$GUARD_WIFI_FW_DIR/$_f"; done
+	}
+	MBD() {	# MBD <clone root> <make-be options>
+		_mr=$1; shift
+		env -u DOAS_USER -u SUDO_USER GB10_TEST_HOOKS=1 NVNT_BECTL="$T/bectl" NVNT_MNT="$_mr" NVNT_NOT_ROOT=1 NVNT_NO_GIT_CHECK=1 GB10_WORK="$WORK" \
+		    sh "$KIT/make-be.sh" -D 20990301 -m "$STAGE" -o "$WORK/logs/native-tools-testboot" "$@"
+	}
+	CBD() {	# CBD <clone root> <check-be options>
+		_cr=$1; shift
+		env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$_cr" -U -s "$SHAFILE" "$@"
+	}
+	if [ ! -f "$MT76/if_mt7925.ko" ] || [ ! -f "$MT76/mt76_core.ko" ] || [ ! -f "$KSRC/kernel" ] || [ ! -f "$KSRC/linuxkpi_wlan.ko" ]; then
+		no "the mt76 modules ($MT76) or the GB10TEST kernel set ($KSRC) are missing: the Wi-Fi staging cannot be tested; set NVNT_MT76 and NVNT_KERNEL_TEST"
+	else
+		# Bluetooth: the good stage is built and installed as bt/, and the module is blocked in devmatch
+		mkclone "$T/clone-bt/root"
+		MBD "$T/clone-bt/root" -B "$_bt" > "$T/mb-bt.out" 2>&1; expect_msg 0 $? "make-be.sh -B: a native Bluetooth stage is built" "$(tail -c 300 "$T/mb-bt.out")"
+		_cbt=$T/clone-bt/root/boot/modules.nvnative-test/bt
+		[ -f "$_cbt/ng_ubt.ko" ] && [ -f "$_cbt/$GUARD_BT_FW_NAME" ] && cmp -s "$_cbt/SHA256.txt" "$_bt/SHA256.txt" && ok "make-be.sh -B: the module, the firmware image and the list are in bt/" || no "make-be.sh -B: bt/ is not the stage: $(ls "$_cbt" 2>&1 | tr '\n' ' ')"
+		sysrc -f "$T/clone-bt/root/etc/rc.conf" -n devmatch_blocklist | tr ' ' '\n' | grep -qx ng_ubt && ok "make-be.sh -B: devmatch is told not to load the stock ng_ubt" || no "make-be.sh -B: ng_ubt is not in the clone's devmatch_blocklist"
+		_rcdb=$T/clone-bt/root/etc/rc.conf.d/nvidia_native_tools_testboot
+		grep -qx 'nvidia_native_tools_testboot_bt="YES"' "$_rcdb" && ! grep -q '^nvidia_native_tools_testboot_wifi=' "$_rcdb" && ok "make-be.sh -B: rc.conf.d plans bt-mt7925 and not wifi-mt7925" || no "make-be.sh -B: rc.conf.d switches: $(grep -E '_(bt|wifi)=' "$_rcdb" | tr '\n' ' ')"
+		! grep -Eq '^nvidia_native_tools_testboot_(bt|wifi)=' "$R/etc/rc.conf.d/nvidia_native_tools_testboot" && ok "make-be.sh without -B and -w plans neither driver row (no switch in rc.conf.d)" || no "make-be.sh without -B and -w wrote a driver switch"
+		CBD "$T/clone-bt/root" > "$T/cb-bt.out" 2>&1
+		grep -q '^ok   bt/: ' "$T/cb-bt.out" && ! grep -q '^FAIL .*bt/' "$T/cb-bt.out" && ! grep -q '^FAIL other files are staged' "$T/cb-bt.out" && ok "check-be.sh: the Bluetooth stage of the clone passes" || no "check-be.sh: the Bluetooth stage: $(grep -E '^FAIL|bt/' "$T/cb-bt.out" | head -4 | tr '\n' ';')"
+		chmod u+w "$_cbt/ng_ubt.ko"; printf 'x' >> "$_cbt/ng_ubt.ko"
+		CBD "$T/clone-bt/root" > "$T/cb-bt2.out" 2>&1
+		grep -q '^FAIL bt/: .*differs' "$T/cb-bt2.out" && ok "check-be.sh: a changed Bluetooth module in the clone fails" || no "check-be.sh: a changed bt/ng_ubt.ko did not fail: $(grep 'bt/' "$T/cb-bt2.out" | head -2)"
+		grep -v '^nvidia_native_tools_testboot_bt=' "$_rcdb" > "$T/rcdb.n"; cat "$T/rcdb.n" > "$_rcdb"
+		CBD "$T/clone-bt/root" > "$T/cb-bt3.out" 2>&1
+		grep -q '^FAIL bt: .*nvidia_native_tools_testboot_bt' "$T/cb-bt3.out" && ok "check-be.sh: a staged bt/ that rc.conf.d does not plan fails" || no "check-be.sh: bt/ without its switch did not fail: $(grep -E 'bt[:/]' "$T/cb-bt3.out" | head -2)"
+		# refusals: a bad hash, a module that is not native (if_mt7925.ko depends on LinuxKPI), no firmware image
+		cp -R "$_bt" "$T/bt-badhash"; printf 'x' >> "$T/bt-badhash/ng_ubt.ko"
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-badhash" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko differs from the list' "$T/mb-btr.out" && ! grep -q '^+ bectl create' "$T/mb-btr.out" && ok "make-be.sh -B: a module that is not its hash is refused before the clone" || no "make-be.sh -B bad hash: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		rm -rf "$T/bt-linux"; cp -R "$_bt" "$T/bt-linux"; cp "$MT76/if_mt7925.ko" "$T/bt-linux/ng_ubt.ko"; bt_list "$T/bt-linux"
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-linux" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko depends on linuxkpi.*not a FreeBSD-native module' "$T/mb-btr.out" && ok "make-be.sh -B: a module that depends on LinuxKPI (a non-native ELF) is refused" || no "make-be.sh -B non-native: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		rm -rf "$T/bt-nofw"; mkdir "$T/bt-nofw"; cp "$_bt/ng_ubt.ko" "$T/bt-nofw/"; ( cd "$T/bt-nofw" && printf 'SHA256 (ng_ubt.ko) = %s\n' "$(sha256 -q ng_ubt.ko)" > SHA256.txt )
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-nofw" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q "does not list $GUARD_BT_FW_NAME" "$T/mb-btr.out" && ok "make-be.sh -B: a stage without the firmware image is refused" || no "make-be.sh -B no firmware: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		# a stage whose only module is some other native module is no #2515 stage: ng_ubt.ko is required
+		rm -rf "$T/bt-foo"; mkdir "$T/bt-foo"; cp "$STAGE/nvidia.ko" "$T/bt-foo/foo.ko"; cp "$_bt/$GUARD_BT_FW_NAME" "$T/bt-foo/"
+		( cd "$T/bt-foo" && for _f in foo.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done > SHA256.txt )
+		mkclone "$T/clone-btr/root"; MBD "$T/clone-btr/root" -B "$T/bt-foo" > "$T/mb-btr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'ng_ubt.ko' "$T/mb-btr.out" && ! grep -q '^+ bectl create' "$T/mb-btr.out" && ok "make-be.sh -B: a stage without ng_ubt.ko (another native module only) is refused" || no "make-be.sh -B without ng_ubt.ko: exit $_s: $(tail -c 200 "$T/mb-btr.out")"
+		# Wi-Fi refusals, each before the clone exists
+		mk_wifi; mk_kernel kernel linuxkpi.ko linuxkpi_wlan.ko
+		chmod u+w "$_wf/if_mt7925.ko"; printf 'x' >> "$_wf/if_mt7925.ko"
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko differs from SHA256SUMS' "$T/mb-wr.out" && ! grep -q '^+ bectl create' "$T/mb-wr.out" && ok "make-be.sh -w: a corrupted module (not its SHA256SUMS line) is refused before the clone" || no "make-be.sh -w bad hash: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		mk_wifi; mk_kernel kernel linuxkpi.ko
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko depends on linuxkpi_wlan, which neither .* nor the stage exports' "$T/mb-wr.out" && ok "make-be.sh -w: a dependency missing from kernel.test (linuxkpi_wlan) is refused" || no "make-be.sh -w missing dependency: exit $_s: $(tail -c 300 "$T/mb-wr.out")"
+		mk_wifi; mk_kernel kernel linuxkpi.ko linuxkpi_wlan.ko
+		/usr/local/bin/python3 -I "$T/depend_range.py" "$MT76/if_mt7925.ko" "$_wf/if_mt7925.ko" linuxkpi_wlan 2 2 && wifi_sums "$_wf"
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q 'if_mt7925.ko depends on linuxkpi_wlan version 2 to 2, and 1 is what is exported' "$T/mb-wr.out" && ok "make-be.sh -w: a MODULE_DEPEND range kernel.test's linuxkpi_wlan does not satisfy is refused" || no "make-be.sh -w version range: exit $_s: $(tail -c 300 "$T/mb-wr.out")"
+		mk_wifi
+		mkclone "$T/clone-wr/root"; fw_clone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q -- '-w needs -k' "$T/mb-wr.out" && ok "make-be.sh -w: without a staged kernel.test (-k) the Wi-Fi stage is refused" || no "make-be.sh -w without -k: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		mkclone "$T/clone-wr/root"
+		MBD "$T/clone-wr/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" > "$T/mb-wr.out" 2>&1; _s=$?
+		[ "$_s" != 0 ] && grep -q "no $GUARD_WIFI_FW_DIR/WIFI_" "$T/mb-wr.out" && ok "make-be.sh -w: a base without the mt7925 Wi-Fi firmware is refused" || no "make-be.sh -w no firmware: exit $_s: $(tail -c 200 "$T/mb-wr.out")"
+		# the positive control: the same modules against the full fixture kernel.test, and Bluetooth with them
+		mkclone "$T/clone-w/root"; fw_clone "$T/clone-w/root"
+		MBD "$T/clone-w/root" -k "$_wk" -H "$T/wkernel.sha" -w "$_wf" -B "$_bt" > "$T/mb-w.out" 2>&1; expect_msg 0 $? "make-be.sh -w -B: modules whose dependencies kernel.test satisfies are built" "$(tail -c 300 "$T/mb-w.out")"
+		_cwf=$T/clone-w/root/boot/modules.nvnative-test/wifi
+		[ -f "$_cwf/if_mt7925.ko" ] && [ -f "$_cwf/mt76_core.ko" ] && cmp -s "$_cwf/$GUARD_WIFI_SUMS" "$_wf/$GUARD_WIFI_SUMS" && ok "make-be.sh -w: the modules and their list are in wifi/" || no "make-be.sh -w: wifi/ is $(ls "$_cwf" 2>&1 | tr '\n' ' ')"
+		sysrc -f "$T/clone-w/root/etc/rc.conf" -n devmatch_blocklist | tr ' ' '\n' | grep -qx if_mt7925 && ok "make-be.sh -w: devmatch is told not to load if_mt7925 by itself" || no "make-be.sh -w: if_mt7925 is not in the clone's devmatch_blocklist"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w.out" 2>&1
+		grep -q '^ok   wifi/: ' "$T/cb-w.out" && grep -q '^ok   bt/: ' "$T/cb-w.out" && ! grep -Eq '^FAIL .*(wifi|bt)/|^FAIL other files are staged|^FAIL order: ' "$T/cb-w.out" && ok "check-be.sh: the Wi-Fi and Bluetooth stages of the clone pass" || no "check-be.sh: the driver stages: $(grep -E '^FAIL' "$T/cb-w.out" | head -4 | tr '\n' ';')"
+		grep -qx 'nvidia_native_tools_testboot_wifi="YES"' "$T/clone-w/root/etc/rc.conf.d/nvidia_native_tools_testboot" && ok "make-be.sh -w: rc.conf.d plans wifi-mt7925" || no "make-be.sh -w: no wifi switch in rc.conf.d"
+		grep -q '^ok   order: env-after .* before bt-mt7925 .* before wifi-mt7925 .* before done' "$T/cb-w.out" && ok "check-be.sh: the driver rows come after env-after, Wi-Fi last" || no "check-be.sh: no order check of the driver rows: $(grep 'order' "$T/cb-w.out" | tr '\n' ';')"
+		# the order check includes env-after-delta: a clone whose rc script records it after wifi-mt7925 fails
+		rm -rf "$T/clone-wo"; mkdir -p "$T/clone-wo"; cp -R "$T/clone-w/root" "$T/clone-wo/root"
+		_orc=$T/clone-wo/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e 's/[[:space:]]*# check-be: env-after-delta.*$//' -e 's/^\(.*# check-be: wifi-row\)$/\1\n\t: # check-be: env-after-delta/' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -c 'check-be: env-after-delta' "$_orc" | grep -qx 1 || no "control: the mutant rc script has no moved env-after-delta marker"
+		CBD "$T/clone-wo/root" -H "$T/wkernel.sha" > "$T/cb-wo.out" 2>&1
+		grep -q '^FAIL order: ' "$T/cb-wo.out" && ok "check-be.sh: env-after-delta recorded after wifi-mt7925 fails the order check" || no "check-be.sh: the order check ignores env-after-delta: $(grep 'order' "$T/cb-wo.out" | tr '\n' ';')"
+		# drv_load belongs to bt_row and wifi_row: a call anywhere else (a LinuxKPI load before the native rows) fails the clone
+		rm -rf "$T/clone-wd"; mkdir -p "$T/clone-wd"; cp -R "$T/clone-w/root" "$T/clone-wd/root"
+		_orc=$T/clone-wd/root/usr/local/etc/rc.d/nvidia_native_tools_testboot; chmod u+w "$_orc"
+		sed -e '/# check-be: env-after (the next line)/i\
+	drv_load x linuxkpi_wlan' "$_orc" > "$_orc.n" && cat "$_orc.n" > "$_orc"; rm -f "$_orc.n"
+		grep -q '^	drv_load x linuxkpi_wlan$' "$_orc" || no "control: the mutant rc script has no planted drv_load"
+		CBD "$T/clone-wd/root" -H "$T/wkernel.sha" > "$T/cb-wd.out" 2>&1
+		grep -q '^FAIL .*drv_load' "$T/cb-wd.out" && ok "check-be.sh: a drv_load outside bt_row and wifi_row fails the clone" || no "check-be.sh: a planted drv_load before env-after passes: $(grep -c '^ok' "$T/cb-wd.out") ok lines, FAIL lines: $(grep '^FAIL' "$T/cb-wd.out" | head -2 | tr '\n' ';')"
+		grep -q '^ok   .*drv_load' "$T/cb-w.out" && ok "check-be.sh: the real rc script calls drv_load only in bt_row and wifi_row" || no "check-be.sh: no drv_load ok line for the real rc script: $(grep drv_load "$T/cb-w.out" | head -2)"
+		_kwl=$T/clone-w/root/boot/kernel.test/linuxkpi_wlan.ko; cp "$_kwl" "$T/lkpi-wlan.keep"; chmod u+w "$T/clone-w/root/boot/kernel.test"; rm -f "$_kwl"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w2.out" 2>&1
+		grep -q '^FAIL wifi/: .*depends on linuxkpi_wlan, which neither' "$T/cb-w2.out" && ok "check-be.sh: a clone whose kernel.test lacks linuxkpi_wlan fails the Wi-Fi stage" || no "check-be.sh: a kernel.test without linuxkpi_wlan did not fail the Wi-Fi stage: $(grep 'wifi/' "$T/cb-w2.out" | head -2)"
+		cp "$T/lkpi-wlan.keep" "$_kwl"
+		rm "$T/clone-w/root$GUARD_WIFI_FW_DIR/WIFI_RAM_CODE_MT7925_1_1.bin"
+		CBD "$T/clone-w/root" -H "$T/wkernel.sha" > "$T/cb-w3.out" 2>&1
+		grep -q '^FAIL wifi: .*WIFI_RAM_CODE_MT7925_1_1.bin' "$T/cb-w3.out" && ok "check-be.sh: a clone without the Wi-Fi firmware fails" || no "check-be.sh: a missing Wi-Fi firmware did not fail: $(grep -i 'firmware' "$T/cb-w3.out" | head -2)"
+		# without -B and -w nothing of either is required, and check-be says so
+		grep -q '^ok   bt/ is not staged' "$T/cb-gb.out" && grep -q '^ok   wifi/ is not staged' "$T/cb-gb.out" && ok "check-be.sh: a clone without -B and -w passes without the driver stages" || no "check-be.sh: a clone without driver stages: $(grep -E 'bt/|wifi/' "$T/cb-gb.out" | head -2 | tr '\n' ';')"
+	fi
+
 	# (f) the rc one-shot, foreground, stubbed system commands
 	S=$T/stubs; mkdir -p "$S" "$T/dev" "$T/kitroot/static-rows" "$T/mods" "$T/copyout"
 	ln -s /dev/null "$T/dev/nvidia1"; ln -s /dev/null "$T/dev/nvidiactl"; ln -s /dev/null "$T/dev/nvidia-modeset"
@@ -2239,6 +2451,192 @@ newline"
 		else
 			no "rc one-shot: there is no kernel log of the run"
 		fi
+	fi
+	# (f2, #2576) without -B and -w the one-shot plans neither driver row: no row, no planned-optional entry, and the
+	# summary plans what 7beea01 planned
+	if [ -n "$RUN" ]; then
+		grep -Eq '"row":"(bt|wifi)-mt7925"' "$RUN/results.jsonl" && no "rc one-shot: without -B and -w a driver row was written: $(grep -E '"row":"(bt|wifi)-mt7925"' "$RUN/results.jsonl" | head -1)" || ok "rc one-shot: without -B and -w no driver row is written"
+		[ ! -s "$RUN/planned-optional.txt" ] && ok "rc one-shot: without -B and -w no optional row is planned" || no "rc one-shot: planned-optional.txt holds: $(tr '\n' ' ' < "$RUN/planned-optional.txt")"
+		[ "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$RUN/summary.json" 2> /dev/null)" = "$(/usr/local/bin/python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["planned"]))' "$FX/pass/summary.json")" ] \
+		    && ok "rc one-shot: without -B and -w the summary plans what 7beea01 planned" || no "rc one-shot: without -B and -w the plan differs from 7beea01"
+	fi
+	# (f3, #2576) the two driver rows with bt/ and wifi/ staged and both switches on, run with stubs that keep every load in a
+	# file: no module is loaded on this host.  Each stub that does something a panic could follow records the last line of
+	# results.jsonl at the moment it is called, so the test sees that a running row was written before every risky step.
+	# bt-mt7925 proves what #2515 is meant to do: with its ng_ubt loaded, 13d3:3630 stays unattached (it is on the ignore
+	# list until a MediaTek firmware loader exists), no HCI_Reset 0x0c line appears, and the ugen device stays listed.
+	if [ -f "$T/wifidir/if_mt7925.ko" ] && [ -f "$T/wkernel/linuxkpi_wlan.ko" ]; then
+		# the running kernel's directory (kern.bootfile) is the fixture kernel.test: the GB10TEST kernel, linuxkpi.ko, linuxkpi_wlan.ko
+		_dk=$T/drvkernel; rm -rf "$_dk"; cp -R "$T/wkernel" "$_dk"
+		_dm=$T/mods-drv; rm -rf "$_dm"; cp -R "$T/mods" "$_dm"; cp -R "$T/btdir" "$_dm/bt"; cp -R "$T/wifidir" "$_dm/wifi"
+		rm -rf "$T/fwroot"; fw_clone "$T/fwroot"
+		_ds=$T/drv-stubs; rm -rf "$_ds"; mkdir -p "$_ds"
+		# the last record of the run, and whether env-after was written, when a stub is called
+		_lastrec='_r=$(ls -d "$DRV_WORK"/2* 2> /dev/null | tail -1); _l=$(tail -1 "$_r/results.jsonl" 2> /dev/null); _e=$(grep -c "\"row\":\"env-after\"" "$_r/results.jsonl" 2> /dev/null)'
+		cat > "$_ds/kldload" <<EOF
+#!/bin/sh
+$_lastrec
+echo "kldload \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\${DRV_HANG:-}:\$1" in btload:*ng_ubt*) exec sleep 60 ;; esac
+# linuxkpi_wlan declares a dependency on linuxkpi: the kernel loads it first, on its own
+case "\$1" in *linuxkpi_wlan*) grep -qx linuxkpi "$T/loaded" || echo linuxkpi >> "$T/loaded" ;; esac
+_b=\${1##*/}; echo "\${_b%.ko}" >> "$T/loaded"
+EOF
+		cat > "$_ds/kldunload" <<EOF
+#!/bin/sh
+$_lastrec
+echo "kldunload \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\${DRV_HANG:-}:\$*" in unload:*ng_ubt*) exec sleep 60 ;; esac
+[ "\$1" = -n ] && shift
+_b=\${1%.ko}; grep -vx "\$_b" "$T/loaded" > "$T/loaded.n"; mv "$T/loaded.n" "$T/loaded"
+EOF
+		cat > "$_ds/kldstat" <<EOF
+#!/bin/sh
+if [ "\$1 \$2" = "-q -n" ]; then _b=\${3%.ko}; grep -qx "\$_b" "$T/loaded"; exit; fi
+[ "\${DRV_KLDSTAT:-}" = fail ] && [ "\$1" = -v ] && exit 1
+exec "$S/kldstat" "\$@"
+EOF
+		cat > "$_ds/sysctl" <<EOF
+#!/bin/sh
+case "\$*" in
+"-n kern.bootfile") echo "$_dk/kernel" ;;
+"-n net.wlan.devices") grep -qx if_mt7925 "$T/loaded" && echo mt7925x0 ;;
+*) exec "$S/sysctl" "\$@" ;;
+esac
+EOF
+		# DRV_BT: attach (ng_ubt attaches the card anyway), reset (the HCI_Reset 0x0c line of every boot since 2026-12-17)
+		cat > "$_ds/dmesg" <<EOF
+#!/bin/sh
+"$S/dmesg"
+if grep -qx ng_ubt "$T/loaded"; then
+	case "\${DRV_BT:-}" in
+	attach) echo "ubt0: <MediaTek Inc. WirelessDevice, class 239/2, rev 2.10/1.00, addr 1> on usbus5" ;;
+	reset) echo "ng_hci_process_command_complete: ubt0hci - HCI command failed, OGF=0x3, OCF=0x3, status=0xc" ;;
+	reset0) echo "ng_hci_process_command_complete: ubt0hci - HCI command failed, OGF=0x3, OCF=0x3, status=0x0c" ;;
+	esac
+fi
+grep -qx if_mt7925 "$T/loaded" && echo "mt7925x0: <MediaTek MT7925 stand-in> mem 0x73a00000-0x73bfffff at device 0.0 on pci9"
+# what the card does while wlan0 scans (DRV_WIFI=fwscan) and after usbconfig has looked at it (DRV_BT=late)
+[ ! -e "$T/fw-scan-error" ] || echo "mt7925x0: firmware load failed: timeout"
+[ ! -e "$T/late-attach" ] || echo "ubt0: <MediaTek Inc. WirelessDevice, class 239/2, rev 2.10/1.00, addr 1> on usbus5"
+exit 0
+EOF
+		# DRV_BT=gone: the ugen device of 13d3:3630 is no longer listed once ng_ubt is loaded
+		cat > "$_ds/usbconfig" <<EOF
+#!/bin/sh
+_gone=0; [ "\${DRV_BT:-}" = gone ] && grep -qx ng_ubt "$T/loaded" && _gone=1
+case "\$*" in
+list) [ "\${DRV_BT:-}" = late ] && grep -qx ng_ubt "$T/loaded" && : > "$T/late-attach"
+	echo "ugen0.1: <Generic XHCI root HUB> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)"
+	[ "\$_gone" = 1 ] || echo "ugen5.2: <MediaTek Inc. Wireless_Device> at usbus5, cfg=0 md=HOST spd=HIGH (480Mbps) pwr=ON (100mA)" ;;
+"-d ugen0.1 dump_device_desc") printf '  idVendor = 0x0000 \n  idProduct = 0x0000 \n' ;;
+"-d ugen5.2 dump_device_desc") [ "\$_gone" = 1 ] && exit 1; printf '  idVendor = 0x13d3 \n  idProduct = 0x3630 \n' ;;
+*) exit 1 ;;
+esac
+EOF
+		for _x in ngctl hccontrol; do printf '#!/bin/sh\necho "%s $*" >> "%s/drv-calls"\n' "$_x" "$T" > "$_ds/$_x"; done
+		cat > "$_ds/ifconfig" <<EOF
+#!/bin/sh
+[ "\$*" = "$GUARD_WIFI_IF" ] && { [ -e "$T/wlan-created" ]; exit; }
+$_lastrec
+echo "ifconfig \$* | envafter=\$_e | \$_l" >> "$T/drv-calls"
+case "\$*" in
+"$GUARD_WIFI_IF create wlandev mt7925x0") : > "$T/wlan-created"; if [ "\${DRV_WIFI:-}" = createhang ]; then exec sleep 60; fi ;;
+"$GUARD_WIFI_IF create wlandev "*) exit 1 ;;
+"$GUARD_WIFI_IF up scan") [ "\${DRV_HANG:-}" = scan ] && exec sleep 60; [ "\${DRV_WIFI:-}" = fwscan ] && : > "$T/fw-scan-error"; [ "\${DRV_WIFI:-}" = emptyscan ] && { printf 'scan:\n    SSID/MESH ID    BSSID              CHAN RATE    S:N     INT CAPS\n'; exit 0; }; printf 'SSID/MESH ID    BSSID              CHAN RATE    S:N     INT CAPS\nkit-ap          00:11:22:33:44:66    6   54M  -40:-95  100 EP\n' ;;
+"$GUARD_WIFI_IF destroy") rm -f "$T/wlan-created" ;;
+*) exit 1 ;;
+esac
+EOF
+		chmod 0755 "$_ds"/*
+		drvrun() {	# drvrun <name>: the one-shot with both driver stages and both switches, the stubs above first in PATH
+			echo > "$T/loaded"; : > "$T/drv-calls"; rm -f "$T/wlan-created" "$T/fw-scan-error" "$T/late-attach"; DRV_WORK=$T/work-drv-$1; export DRV_WORK
+			[ -z "${DRV_PRELOAD:-}" ] || echo "$DRV_PRELOAD" >> "$T/loaded"	# modules that are loaded before the run
+			RC_EXTRA="nvidia_native_tools_testboot_mods=${DRV_MODS:-$_dm} nvidia_native_tools_testboot_fw_root=$T/fwroot nvidia_native_tools_testboot_probe_timeout=3 nvidia_native_tools_testboot_settle=1 nvidia_native_tools_testboot_bt=YES nvidia_native_tools_testboot_wifi=YES" \
+			    rcrun "$T/work-drv-$1" "$T/copyout-drv-$1" "$T/return" "$_ds"
+		}
+		DR=$(drvrun ok); reap_stub_children
+		if [ -z "$DR" ] || [ ! -f "$DR/summary.json" ]; then no "the one-shot with the driver stages made no summary: $(tail -5 "$T/work-drv-ok.out" 2> /dev/null)"; else
+			[ "$(tr '\n' ' ' < "$DR/planned-optional.txt" 2> /dev/null)" = "bt-mt7925 wifi-mt7925 " ] && ok "rc one-shot: with both switches planned-optional.txt plans bt-mt7925 and wifi-mt7925" || no "rc one-shot: planned-optional.txt is '$(cat "$DR/planned-optional.txt" 2> /dev/null)'"
+			/usr/local/bin/python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1]))["planned"]; sys.exit(0 if p[-3:] == ["bt-mt7925", "wifi-mt7925", "done"] else 1)' "$DR/summary.json" && ok "rc one-shot: the summary of the run with both switches plans both rows" || no "rc one-shot: the summary does not plan both driver rows"
+			[ "$(st bt-mt7925 "$DR")" = pass ] && ok "rc one-shot: bt-mt7925 passes: no ubt attach, no HCI_Reset 0x0c, the ugen device stays listed" || no "rc one-shot: bt-mt7925 is '$(st bt-mt7925 "$DR")': $(rowf "$DR/summary.json" bt-mt7925 detail)"
+			_btd=$(rowf "$DR/summary.json" bt-mt7925 detail)
+			printf '%s' "$_btd" | grep -q "ugen5.2" && printf '%s' "$_btd" | grep -q "$(sha256 -q "$T/btdir/$GUARD_BT_FW_NAME")" && printf '%s' "$_btd" | grep -q 'not installed' \
+			    && ok "rc one-shot: bt-mt7925 names the ugen device and records the firmware image as present, hashed and not installed" || no "rc one-shot: the bt-mt7925 detail: $_btd"
+			[ ! -e "$T/fwroot$GUARD_BT_FW_DIR/$GUARD_BT_FW_NAME" ] && ok "rc one-shot: the Bluetooth firmware is not installed (no loader yet)" || no "rc one-shot: the Bluetooth firmware was installed"
+			grep -Eq '^(ngctl|hccontrol)' "$T/drv-calls" && no "rc one-shot: bt-mt7925 ran ngctl or hccontrol: $(grep -E '^(ngctl|hccontrol)' "$T/drv-calls" | head -2)" || ok "rc one-shot: bt-mt7925 runs no HCI command (that belongs to the future loader row)"
+			[ "$(st wifi-mt7925 "$DR")" = pass ] && ok "rc one-shot: wifi-mt7925 passes with the stage and the stubs" || no "rc one-shot: wifi-mt7925 is '$(st wifi-mt7925 "$DR")': $(rowf "$DR/summary.json" wifi-mt7925 detail)"
+			[ "$(st env-after "$DR")" = pass ] && [ "$(st env-after-delta "$DR")" = pass ] && ok "rc one-shot: env-after and env-after-delta pass: the LinuxKPI load is not counted against the native rows" || no "rc one-shot: env-after is $(st env-after "$DR"), env-after-delta $(st env-after-delta "$DR")"
+			_ord=$(sed -n 's/^{"row":"\([^"]*\)".*/\1/p' "$DR/results.jsonl" | awk '!seen[$0]++')
+			_ia=$(printf '%s\n' "$_ord" | grep -nx env-after-delta | cut -d: -f1); _ib=$(printf '%s\n' "$_ord" | grep -nx bt-mt7925 | cut -d: -f1); _iw=$(printf '%s\n' "$_ord" | grep -nx wifi-mt7925 | cut -d: -f1)
+			[ -n "$_ia" ] && [ -n "$_ib" ] && [ -n "$_iw" ] && [ "$_ia" -lt "$_ib" ] && [ "$_ib" -lt "$_iw" ] && ok "rc one-shot: bt-mt7925 comes after env-after-delta and wifi-mt7925 after bt-mt7925" || no "rc one-shot: the order is env-after-delta ${_ia:-?}, bt-mt7925 ${_ib:-?}, wifi-mt7925 ${_iw:-?}"
+			_bd=$(sed -n 's/^{"row":"\([^"]*\)".*/\1/p' "$DR/results.jsonl" | grep -B1 -x done | head -1)
+			[ "$_bd" = wifi-mt7925 ] && ok "rc one-shot: wifi-mt7925 is the last record before done" || no "rc one-shot: the record before done is '$_bd'"
+			_nr=$(grep -cE '^(kldload|kldunload) .*(ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan)|^ifconfig' "$T/drv-calls")
+			_bad=$(grep -E '^(kldload|kldunload) .*(ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan)|^ifconfig' "$T/drv-calls" | grep -vE '\| \{"row":"(bt|wifi)-mt7925","status":"running"' | head -2)
+			[ "$_nr" -ge 10 ] && [ -z "$_bad" ] && ok "rc one-shot: a running row of the driver row was written before each of its $_nr risky steps" || no "rc one-shot: $_nr risky steps, not each after a running row: $_bad"
+			grep -q '^kldload linuxkpi_wlan | envafter=1 ' "$T/drv-calls" && ! grep -E '^kldload .*linuxkpi' "$T/drv-calls" | grep -q 'envafter=0' && ok "rc one-shot: linuxkpi_wlan is loaded by name from kernel.test, only after env-after was recorded" || no "rc one-shot: the LinuxKPI load: $(grep linuxkpi "$T/drv-calls" | head -2)"
+			grep -q '^ifconfig wlan0 create wlandev mt7925x0 ' "$T/drv-calls" && ok "rc one-shot: wlan0 is created on the device named by the attach line (mt7925x0)" || no "rc one-shot: the wlan create: $(grep 'create' "$T/drv-calls")"
+			_ul=$(grep -E '^kldunload' "$T/drv-calls" | sed 's/ |.*//' | tr '\n' ' ')
+			[ "$_ul" = "kldunload -n ng_ubt.ko kldunload -n if_mt7925.ko kldunload -n mt76_core.ko kldunload -n linuxkpi_wlan.ko kldunload -n linuxkpi.ko " ] && ok "rc one-shot: the modules, and the linuxkpi that linuxkpi_wlan pulled in, are unloaded in reverse order" || no "rc one-shot: the unloads were: $_ul"
+			grep -Eqx 'ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan|linuxkpi' "$T/loaded" && no "rc one-shot: a driver module is still loaded: $(tr '\n' ' ' < "$T/loaded")" || ok "rc one-shot: no driver module is left loaded after the rows"
+			rowf "$DR/summary.json" wifi-mt7925 detail | grep -q 'LinuxKPI' && /usr/local/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["linuxkpi_rows"] == ["wifi-mt7925"] and "wifi-mt7925" not in d["native_rows"] else 1)' "$DR/summary.json" && ok "rc one-shot: wifi-mt7925 says it runs on LinuxKPI and the summary keeps it out of the native rows" || no "rc one-shot: wifi-mt7925 detail: $(rowf "$DR/summary.json" wifi-mt7925 detail)"
+		fi
+		# what bt-mt7925 must catch: ng_ubt attaching the card, the HCI_Reset 0x0c line, the ugen device going away
+		for _c in attach:'ubt attach' reset:'HCI_Reset' reset0:'HCI_Reset' gone:'13d3:3630 is no longer'; do
+			_cb=${_c%%:*}; _cw=${_c#*:}
+			DB=$(DRV_BT=$_cb; export DRV_BT; drvrun "bt-$_cb"); reap_stub_children
+			_bdd=$(rowf "$DB/summary.json" bt-mt7925 detail 2> /dev/null)
+			[ "$(st bt-mt7925 "$DB")" = fail ] && printf '%s' "$_bdd" | grep -q "$_cw" && ok "rc one-shot: bt-mt7925 fails when $_cb ($_cw), and unloads" || no "rc one-shot: with $_cb bt-mt7925 is '$(st bt-mt7925 "$DB")': $_bdd"
+			grep -qx ng_ubt "$T/loaded" && no "rc one-shot: ng_ubt is left loaded after the $_cb case" || :
+		done
+		# timeouts: a load and a scan that never return are stopped at the deadline, the row fails and says so, what was
+		# loaded is unloaded and the run reaches done
+		for _h in btload scan; do
+			case $_h in btload) _hr=bt-mt7925 ;; scan) _hr=wifi-mt7925 ;; esac
+			DH=$(DRV_HANG=$_h; export DRV_HANG; drvrun "hang-$_h"); reap_stub_children
+			_hd=$(rowf "$DH/summary.json" "$_hr" detail 2> /dev/null)
+			[ "$(st "$_hr" "$DH")" = fail ] && printf '%s' "$_hd" | grep -q 'stopped after 3 s.*timed out' && ok "rc one-shot: a $_h that never returns is stopped at the deadline and $_hr fails, timed out" || no "rc one-shot: a hung $_h gave $_hr '$(st "$_hr" "$DH")': $_hd"
+			[ "$(st done "$DH")" = info ] && ! grep -Eqx 'ng_ubt|mt76_core|if_mt7925|linuxkpi_wlan|linuxkpi' "$T/loaded" && ok "rc one-shot: after a hung $_h nothing is left loaded and the run reaches done" || no "rc one-shot: after a hung $_h: done $(st done "$DH"), loaded $(tr '\n' ' ' < "$T/loaded")"
+		done
+		[ "$(st wifi-mt7925 "$DH")" = fail ] && [ ! -e "$T/wlan-created" ] && ok "rc one-shot: wlan0 is destroyed after a hung scan" || no "rc one-shot: wlan0 is left after a hung scan"
+		# an unload that never returns is reported as a timeout, not as "exit 0"
+		DU=$(DRV_HANG=unload; export DRV_HANG; drvrun hang-unload); reap_stub_children
+		_ud=$(rowf "$DU/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DU")" = fail ] && printf '%s' "$_ud" | grep -q 'unload of ng_ubt.ko was stopped after 3 s (exit 124): timed out' && ! printf '%s' "$_ud" | grep -q 'exit 0' && ok "rc one-shot: an unload that never returns fails bt-mt7925 as timed out, not as exit 0" || no "rc one-shot: a hung unload gave '$(st bt-mt7925 "$DU")': $_ud"
+		# the dmesg that decides is the one after the last step: a firmware error during the scan, an attach after usbconfig
+		DF=$(DRV_WIFI=fwscan; export DRV_WIFI; drvrun fwscan); reap_stub_children
+		_fd=$(rowf "$DF/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DF")" = fail ] && printf '%s' "$_fd" | grep -qi 'firmware' && ok "rc one-shot: a firmware error that appears while wlan0 scans fails wifi-mt7925" || no "rc one-shot: a firmware error during the scan gave wifi-mt7925 '$(st wifi-mt7925 "$DF")': $_fd"
+		DL=$(DRV_BT=late; export DRV_BT; drvrun btlate); reap_stub_children
+		_ld=$(rowf "$DL/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DL")" = fail ] && printf '%s' "$_ld" | grep -q 'ubt attach' && ok "rc one-shot: a ubt attach that appears after usbconfig looked at the card fails bt-mt7925" || no "rc one-shot: a late ubt attach gave bt-mt7925 '$(st bt-mt7925 "$DL")': $_ld"
+		# a scan that prints nothing is a scan of no network, never of -1
+		DE=$(DRV_WIFI=emptyscan; export DRV_WIFI; drvrun emptyscan); reap_stub_children
+		_ed=$(rowf "$DE/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DE")" = pass ] && printf '%s' "$_ed" | grep -q 'scanned 0 network(s)' && ! printf '%s' "$_ed" | grep -q -- '-1' && ! printf '%s' "$_ed" | grep -q 'firmware loaded' && printf '%s' "$_ed" | grep -q 'no firmware error' && printf '%s' "$_ed" | grep -q 'scan, wlan0 scanned 0 network' && ok "rc one-shot: an empty scan (a scan: line and the column header only) is reported as 0 networks, and the firmware is claimed only as without error" || no "rc one-shot: an empty scan gave wifi-mt7925 '$(st wifi-mt7925 "$DE")': $_ed"
+		# the preflight of both rows checks every module before the first load: a later module of the stage that is already
+		# loaded leaves nothing loaded by the row and nothing unloaded
+		_dm2=$T/mods-drv2; rm -rf "$_dm2"; cp -R "$_dm" "$_dm2"; rm -rf "$_dm2/bt"; mkdir "$_dm2/bt"
+		cp "$T/btdir/ng_ubt.ko" "$_dm2/bt/ng_ubt.ko"; cp "$T/btdir/ng_ubt.ko" "$_dm2/bt/ubt_aux.ko"; cp "$T/btdir/$GUARD_BT_FW_NAME" "$_dm2/bt/"
+		( cd "$_dm2/bt" && for _f in ng_ubt.ko ubt_aux.ko "$GUARD_BT_FW_NAME"; do printf 'SHA256 (%s) = %s\n' "$_f" "$(sha256 -q "$_f")"; done > SHA256.txt )
+		DP=$(DRV_MODS=$_dm2; DRV_PRELOAD=ubt_aux; export DRV_MODS DRV_PRELOAD; drvrun preload); reap_stub_children
+		_pd=$(rowf "$DP/summary.json" bt-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DP")" = fail ] && printf '%s' "$_pd" | grep -q 'ubt_aux.ko is already loaded' && ! grep -Eq '^(kldload|kldunload) .*ng_ubt' "$T/drv-calls" && grep -qx ubt_aux "$T/loaded" && ! grep -qx ng_ubt "$T/loaded" && ok "rc one-shot: a later module of the Bluetooth stage that is already loaded: no module of the stage is loaded or unloaded" || no "rc one-shot: the preloaded second module: bt-mt7925 '$(st bt-mt7925 "$DP")': $_pd; calls $(grep -E 'ng_ubt' "$T/drv-calls" | head -2 | tr '\n' ';')"
+		# a module listing that cannot be read before the row means nothing can be told apart afterwards: nothing is loaded
+		DK=$(DRV_KLDSTAT=fail; export DRV_KLDSTAT; drvrun kldfail); reap_stub_children
+		_kd=$(rowf "$DK/summary.json" bt-mt7925 detail 2> /dev/null); _kw=$(rowf "$DK/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st bt-mt7925 "$DK")" = fail ] && [ "$(st wifi-mt7925 "$DK")" = fail ] && printf '%s%s' "$_kd" "$_kw" | grep -q 'module listing' && ! grep -Eq '^kld(un)?load .*(ng_ubt|mt76_core|if_mt7925|linuxkpi)' "$T/drv-calls" \
+		    && ok "rc one-shot: when the module listing cannot be read both rows fail before any load or unload of theirs" || no "rc one-shot: an unreadable module listing gave bt '$(st bt-mt7925 "$DK")' wifi '$(st wifi-mt7925 "$DK")': $_kd / $_kw; calls $(grep -E 'ng_ubt|mt76|linuxkpi' "$T/drv-calls" | head -3 | tr '\n' ';')"
+		# wlan0 that exists after a create that never returned is destroyed
+		DC=$(DRV_WIFI=createhang; export DRV_WIFI; drvrun createhang); reap_stub_children
+		_cd=$(rowf "$DC/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DC")" = fail ] && printf '%s' "$_cd" | grep -q 'timed out' && [ ! -e "$T/wlan-created" ] && ok "rc one-shot: a wlan0 create that never returns fails wifi-mt7925 as timed out and wlan0 is destroyed" || no "rc one-shot: a hung create gave wifi-mt7925 '$(st wifi-mt7925 "$DC")', wlan0 $([ -e "$T/wlan-created" ] && echo left || echo gone): $_cd"
+		DP2=$(DRV_PRELOAD=if_mt7925; export DRV_PRELOAD; drvrun preload2); reap_stub_children
+		_pd2=$(rowf "$DP2/summary.json" wifi-mt7925 detail 2> /dev/null)
+		[ "$(st wifi-mt7925 "$DP2")" = fail ] && printf '%s' "$_pd2" | grep -q 'already loaded' && ! grep -Eq '^kld(un)?load .*(linuxkpi_wlan|mt76_core)' "$T/drv-calls" && ok "rc one-shot: a Wi-Fi module that is already loaded: no other module of the row is loaded or unloaded" || no "rc one-shot: the preloaded Wi-Fi module: wifi-mt7925 '$(st wifi-mt7925 "$DP2")': $_pd2"
+	else
+		no "the driver-row run needs the Wi-Fi fixture ($T/wifidir) and the fixture kernel.test ($T/wkernel)"
 	fi
 	# A run that failed must not leave the RM message rule in the kernel
 	# environment: there was none before it, and there must be none after it.
@@ -3019,12 +3417,12 @@ for _f in make-be.sh check-be.sh bare-shutdown-check.sh guard.sh nvidia_native_t
 done
 sh -n "$repo/tests/libnvrm/build-probes.sh" && ok "build-probes.sh is valid sh" || no "build-probes.sh has a syntax error"
 /usr/local/bin/python3 -I -c "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], \"exec\")" "$KIT/summarize.py" 2> /dev/null && ok "summarize.py compiles" || no "summarize.py does not compile"
-grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module, unloads a module other than nvidia-uvm or activates a BE" || ok "the rc script loads no linux module, unloads nothing, activates no BE"
+grep -v '^[[:space:]]*#' "$KIT/nvidia_native_tools_testboot" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -vxE '[[:space:]]*timeout -k 5 "\$PT" kldunload -n "\$2" > "\$OUT/\$1\.unload-\$2\.txt" 2>&1	# check-be: driver-unload[[:space:]]*' | grep -E 'kldload[^"]*linux|kldunload|bectl activate' > /dev/null && no "the rc script loads a linux module by a literal name, unloads other than through the nvidia-uvm line and drv_unload, or activates a BE" || ok "the rc script loads no linux module by a literal name, unloads only through the nvidia-uvm line and drv_unload, activates no BE"
 # the filter that allows the one unload of nvidia-uvm exempts that exact line only: an rc script that adds another unload, a
 # Linux load or a BE activation on the same line, or elsewhere, is still caught (the filter of check-be.sh, run on copies)
-rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
-rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (one unload of nvidia-uvm, nothing else)"
-for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia'; do
+rc_allow_filter() { grep -v '^[[:space:]]*#' "$1" | grep -vxE '[[:space:]]*if timeout -k 5 "\$_ut" kldunload nvidia-uvm > "\$OUT/nvidia-uvm-unload\.txt" 2>&1; then[[:space:]]*' | grep -vxE '[[:space:]]*timeout -k 5 "\$PT" kldunload -n "\$2" > "\$OUT/\$1\.unload-\$2\.txt" 2>&1	# check-be: driver-unload[[:space:]]*' | grep -Eq 'kldload[^"]*linux|kldunload|bectl activate'; }
+rc_allow_filter "$KIT/nvidia_native_tools_testboot" && no "the allow filter flags the real rc script" || ok "the allow filter passes the real rc script (the unload of nvidia-uvm and the one of drv_unload, nothing else)"
+for _v in 'kldunload nvidia-uvm; kldunload nvidia' 'kldload linux64 && kldunload nvidia-uvm' 'kldunload nvidia-uvm && bectl activate x' 'kldunload nvidia' '	if timeout -k 5 "$PT" kldunload -n "$2" > "$OUT/$1.unload-$2.txt" 2>&1; then kldunload nvidia; fi'; do
 	{ cat "$KIT/nvidia_native_tools_testboot"; printf '%s\n' "$_v"; } > "$T/rc-allow-copy"
 	rc_allow_filter "$T/rc-allow-copy" && ok "the allow filter catches an rc script with the line: $_v" || no "the allow filter lets through: $_v"
 done

@@ -9,12 +9,14 @@
 #        summarize.py --planned   (print the planned rows, for the kit test)
 #
 # Reading rule:
-#   - every planned row (PLANNED below) appears in summary.json with a status; a planned row the run never wrote is
+#   - the plan is PLANNED below, with the optional rows the run's planned-optional.txt names (OPTIONAL_ROWS) before done;
+#   - every planned row appears in summary.json with a status; a planned row the run never wrote is
 #     "missing": an error when no row of the run failed (the run lost it), not-run when one did (it was never
 #     reached);
 #   - a row whose last record is "running" stopped there (a panic or a kill): error;
-#   - the native rows are the ones that ran (pass, fail, error); native_verdict is fail when one of them is fail or
-#     error, else pass;
+#   - the native rows are the ones that ran (pass, fail, error), less the LinuxKPI rows (LINUXKPI_ROWS: wifi-mt7925,
+#     which runs after env-after); native_verdict is fail when a native row is fail or error, else pass;
+#   - failed_rows are the native rows and the LinuxKPI rows that failed or hit an error;
 #   - a planned row other than done that records info is an error (a check must give a result);
 #   - verdict: fail when native_verdict is fail or the run has no final done row; incomplete when no row failed but a
 #     planned row is needs-linux, needs-linuxkpi, not-available or not-run; pass only when every planned row passed.
@@ -35,6 +37,14 @@ PLANNED = [
     "uvm-ioctl-suite", "uvm-owner-probe", "uvm-owner-race", "prime-import", "render-uapi", "nvrm-s2-memory", "nvrm-s3-channel", "nvrm-s4-launch", "nvk-nvrm-vulkan", "cuda-mem", "cuda-native-launch", "device-cuda-rows",
     "env-after", "env-after-delta", "done",
 ]
+# The optional rows (Track #2576), in run order, before done.  A run plans one only when its planned-optional.txt names
+# it: the rc one-shot writes that file from the rc.conf.d switches make-be.sh sets (-B: nvidia_native_tools_testboot_bt,
+# -w: nvidia_native_tools_testboot_wifi).  A run without the file plans PLANNED alone, as before the rows existed.
+OPTIONAL_ROWS = ["bt-mt7925", "wifi-mt7925"]
+OPTIONAL_MARKER = "planned-optional.txt"
+# Rows that run on LinuxKPI by design, after env-after (Track #2576): wifi-mt7925 loads mt76 on linuxkpi_wlan.  They
+# count in the verdict, never in the native verdict.
+LINUXKPI_ROWS = ["wifi-mt7925"]
 RAN = {"pass", "fail", "error"}
 SKIPPED = {"needs-linux", "needs-linuxkpi", "not-available", "not-run"}
 KNOWN = RAN | SKIPPED | {"info", "running"}
@@ -61,15 +71,27 @@ def parse(lines):
     return order, last, bad
 
 
-def complete(rows, bad):
+def plan_of(run):
+    """PLANNED, with the optional rows the run's planned-optional.txt names inserted before done (in OPTIONAL_ROWS
+    order), and the names in it that are no optional row."""
+    try:
+        with open(os.path.join(run, OPTIONAL_MARKER), encoding="utf-8") as f:
+            names = [n.strip() for n in f.read().splitlines() if n.strip()]
+    except FileNotFoundError:
+        names = []
+    unknown = [n for n in names if n not in OPTIONAL_ROWS]
+    return PLANNED[:-1] + [n for n in OPTIONAL_ROWS if n in names] + PLANNED[-1:], unknown
+
+
+def complete(rows, bad, planned=PLANNED):
     """Give every planned row a status.  A planned row the run never wrote has no place in the write order, so the
     rule looks at the whole run: when any written row (planned or not: preloaded, guard-lib, ...) failed, the missing
     row was not reached (not-run); when none failed, the run lost it (an error)."""
-    for name in PLANNED:
+    for name in planned:
         if name in rows and name != "done" and rows[name]["status"] == "info":
             rows[name] = {"status": "error", "detail": "a planned check recorded info, not a result: " + rows[name].get("detail", "")}
     any_failed = any(r["status"] in ("fail", "error") for r in rows.values())
-    for name in PLANNED:
+    for name in planned:
         if name not in rows:
             rows[name] = ({"status": "not-run", "detail": "not reached: an earlier row failed"} if any_failed else
                           {"status": "error", "detail": "missing: the run never wrote this row and no row failed"})
@@ -78,39 +100,48 @@ def complete(rows, bad):
     return rows
 
 
-def reading(rows):
+def reading(rows, planned=PLANNED):
     """The two verdicts and the row lists they rest on."""
-    native = [n for n, r in rows.items() if r["status"] in RAN]
-    failed = [n for n in native if rows[n]["status"] != "pass"]
-    skipped = [n for n in PLANNED if rows[n]["status"] in SKIPPED]
+    ran = [n for n, r in rows.items() if r["status"] in RAN]
+    native = [n for n in ran if n not in LINUXKPI_ROWS]
+    lkpi = [n for n in ran if n in LINUXKPI_ROWS]
+    native_failed = [n for n in native if rows[n]["status"] != "pass"]
+    failed = native_failed + [n for n in lkpi if rows[n]["status"] != "pass"]
+    skipped = [n for n in planned if rows[n]["status"] in SKIPPED]
     done_ok = rows["done"]["status"] == "info"
     verdict = "fail" if failed or not done_ok else ("incomplete" if skipped else "pass")
-    return {"verdict": verdict, "native_verdict": "fail" if failed else "pass", "native_rows": native,
-            "failed_rows": failed, "skipped_rows": skipped, "done": done_ok}
+    return {"verdict": verdict, "native_verdict": "fail" if native_failed else "pass", "native_rows": native,
+            "linuxkpi_rows": lkpi, "failed_rows": failed, "skipped_rows": skipped, "done": done_ok}
 
 
 def clip(text, n=200):
     return text if len(text) <= n else text[:n] + " ... (full text in summary.json)"
 
 
-def report(run, rows, order, r):
+def report(run, rows, order, r, planned=PLANNED):
     counts = {}
     for row in rows.values():
         counts[row["status"]] = counts.get(row["status"], 0) + 1
-    names = PLANNED + [n for n in order + list(rows) if n not in PLANNED]
+    names = planned + [n for n in order + list(rows) if n not in planned]
     names = list(dict.fromkeys(names))
     doc = {"schema": SCHEMA, "version": 1, "run": os.path.basename(os.path.normpath(run)),
-           "verdict": r["verdict"], "native_verdict": r["native_verdict"], "counts": counts, "planned": PLANNED,
-           "native_rows": r["native_rows"], "failed_rows": r["failed_rows"], "skipped_rows": r["skipped_rows"],
+           "verdict": r["verdict"], "native_verdict": r["native_verdict"], "counts": counts, "planned": planned,
+           "native_rows": r["native_rows"], "linuxkpi_rows": r["linuxkpi_rows"], "failed_rows": r["failed_rows"], "skipped_rows": r["skipped_rows"],
            "rows": [dict(name=n, **rows[n]) for n in names]}
     with open(os.path.join(run, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2, sort_keys=True)
         f.write("\n")
     for n in names:
         print("%-15s %-28s %s" % (rows[n]["status"], n, clip(rows[n]["detail"])))
-    print("native rows: %d ran, %d failed (%s)" % (len(r["native_rows"]), len(r["failed_rows"]),
-                                                    ", ".join(r["failed_rows"]) or "none"))
-    print("not run natively: %s" % (", ".join("%s (%s)" % (n, rows[n]["status"]) for n in r["skipped_rows"]) or "none"))
+    native_failed = [n for n in r["failed_rows"] if n in r["native_rows"]]
+    print("native rows: %d ran, %d failed (%s)" % (len(r["native_rows"]), len(native_failed),
+                                                    ", ".join(native_failed) or "none"))
+    if r["linuxkpi_rows"]:
+        print("LinuxKPI rows (after env-after, not native): %s" % ", ".join("%s (%s)" % (n, rows[n]["status"]) for n in r["linuxkpi_rows"]))
+    print("not run natively: %s" % (", ".join("%s (%s)" % (n, rows[n]["status"]) for n in r["skipped_rows"] if n not in LINUXKPI_ROWS) or "none"))
+    lkpi_skipped = [n for n in r["skipped_rows"] if n in LINUXKPI_ROWS]
+    if lkpi_skipped:
+        print("LinuxKPI rows not run: %s" % ", ".join("%s (%s)" % (n, rows[n]["status"]) for n in lkpi_skipped))
     if not r["done"]:
         print("the run has no final done row: it did not finish")
     print(r["verdict"].upper())
@@ -130,9 +161,12 @@ def main(argv):
         print("summarize: cannot read results.jsonl: %s" % e, file=sys.stderr)
         return 2
     order, rows, bad = parse(lines)
-    rows = complete(rows, bad)
-    r = reading(rows)
-    report(argv[1], rows, order, r)
+    planned, unknown = plan_of(argv[1])
+    rows = complete(rows, bad, planned)
+    if unknown:
+        rows["planned-optional"] = {"status": "error", "detail": "%s names no optional row: %s" % (OPTIONAL_MARKER, ", ".join(unknown))}
+    r = reading(rows, planned)
+    report(argv[1], rows, order, r, planned)
     return {"pass": 0, "fail": 1, "incomplete": 3}[r["verdict"]]
 
 

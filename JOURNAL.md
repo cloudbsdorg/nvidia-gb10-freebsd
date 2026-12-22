@@ -1937,3 +1937,11 @@ that a timeout and a checksum failure leave later evidence intact.
 The BE preflight treated the text manifest as an ELF file. Verify its
 format, unique IDs and referenced programs after the checksum check.
 Validate every actual executable with the existing FreeBSD ELF guard.
+
+## 2026-12-22 MT7925 rows rework (#2576)
+
+The gate found real defects in the bt-mt7925 and wifi-mt7925 rows; each got a failing test first. The Wi-Fi row now
+unloads every file its loads added (linuxkpi came in under linuxkpi_wlan), reads dmesg after the scan, and counts an
+empty scan as no network. A hung unload reads as timed out, the Bluetooth stage must hold ng_ubt.ko, the order check
+includes env-after-delta, the text summary keeps LinuxKPI failures out of the native count, and both committed
+7beea01 fixtures carry linuxkpi_rows.

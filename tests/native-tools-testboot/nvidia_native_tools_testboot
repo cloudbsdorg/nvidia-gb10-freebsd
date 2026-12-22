@@ -35,6 +35,10 @@
 #      launch_probe are staged beside nvrm-info and run with it, so the rows nvrm-s2-memory, nvrm-s3-channel and
 #      nvrm-s4-launch are what the probes measured on the card;
 #  10. env-after: the guard a last time, and a delta against env-loaded;
+#  10b. the two optional MT7925 rows, after every native row and env-after (Track #2576), planned and run only when
+#      make-be.sh set their switch: bt-mt7925 (-B: the #2515 ng_ubt module, native; 13d3:3630 must stay unattached)
+#      and, last of all because it is the riskiest, wifi-mt7925 (-w: mt76 on LinuxKPI).  Each loads, checks and unloads
+#      its modules under the probe deadline, with a running row before every step that can panic;
 #  11. summarize.py writes summary.json and summary.txt; the run is copied to the copy-out directory;
 #  12. ALWAYS ends with testboot-return NORMAL_BE (a panic excepted: it reboots in 5 seconds, the one-shot is used up).
 #
@@ -114,6 +118,14 @@ PT=; PT_OK=; PT_WHY=
 : "${nvidia_native_tools_testboot_app_compat_credentials:=}"
 : "${nvidia_native_tools_testboot_app_compat_drm_node:=}"
 : "${nvidia_native_tools_testboot_lockfile:=/var/run/noshutdown}"
+# the MT7925 rows (Track #2576) are optional: make-be.sh -B writes _bt="YES" and -w writes _wifi="YES", and only then is
+# the row planned (planned-optional.txt) and run; _settle is how long the Bluetooth row waits after the load for an
+# attach that must not come (seconds, checked like the deadline); _fw_root is a root the firmware directory is taken
+# under (empty at boot; only tests/native_tools_kit_test.sh sets it, so a test never reads /boot/firmware of the host)
+: "${nvidia_native_tools_testboot_bt:=NO}"
+: "${nvidia_native_tools_testboot_wifi:=NO}"
+: "${nvidia_native_tools_testboot_settle=5}"
+: "${nvidia_native_tools_testboot_fw_root:=}"
 : "${nvidia_native_tools_testboot_version:=/usr/local/etc/nvidia_native_tools_testboot.version}"
 nvidia_native_tools_testboot_real_shutdown=/sbin/shutdown
 : "${nvidia_native_tools_testboot_shutdown:=$nvidia_native_tools_testboot_real_shutdown}"
@@ -745,7 +757,9 @@ run_body()
 	ok=1
 	# check-be: deadman-gate (the next line)
 	if [ "$DM_OK" != 1 ]; then ok=0; row load-skipped-no-deadman fail "nothing is loaded because $DM_WHY"; fi
+	PANIC_OK=0
 	if [ "$_ps" = "$_panic_want" ]; then
+		PANIC_OK=1
 		row panic-settings pass "wait $PANIC_WAIT_SECONDS seconds, debugger off, trace and powercycle on"
 	else
 		row panic-settings fail "read back wait/debugger/trace/powercycle '$_ps'"
@@ -992,6 +1006,7 @@ run_body()
 	for _r in prime-import render-uapi; do static_row "$_r"; done
 	app_compat_row || :
 
+	# check-be: env-after (the next line)
 	if [ -f "$OUT/env-loaded.kldstat" ]; then
 		env_snapshot env-after nvidia.ko || :
 		_dl=$(guard_env_delta "$OUT/env-loaded.kldstat" "$OUT/env-after.kldstat"); _ds=$?
@@ -1000,9 +1015,257 @@ run_body()
 		env_snapshot env-after || :
 		row env-after-delta not-available "no env-loaded listing to compare with: nothing was loaded"
 	fi
-	dmesg > "$OUT/dmesg-after.txt" 2>&1
-	row done info "the run is over; summarize.py gives the reading"
+	dmesg > "$OUT/dmesg-after.txt" 2>&1	# check-be: env-after-delta (the line after its row)
+	# the MT7925 rows: after every native row and its env-after check are recorded, Wi-Fi (LinuxKPI) last
+	[ "$nvidia_native_tools_testboot_bt" != YES ] || bt_row || :	# check-be: bt-row
+	[ "$nvidia_native_tools_testboot_wifi" != YES ] || wifi_row || :	# check-be: wifi-row
+	row done info "the run is over; summarize.py gives the reading"	# check-be: done
 }
+
+# --- the MediaTek MT7925 rows (Track #2576; Bluetooth: #2515) ------------------------------------------------------
+# Both run after env-after and env-after-delta are recorded, so nothing they load is counted against the native rows;
+# wifi-mt7925 is last because mt76 on LinuxKPI is the riskiest load of the run.  The names they share with make-be.sh
+# and check-be.sh are in guard.sh (GUARD_BT_*, GUARD_WIFI_*).  Every load, unload, HCI command and wlan step runs under
+# the checked probe deadline ($PT) with a running row written and synced before it.  Neither row unloads a module it
+# did not load.
+
+# drv_gate <row>: 0 when this run may load a driver: the dead-man timer is pending, the panic settings read back and
+# the deadline was checked.  Otherwise the row says why and nothing is loaded.
+drv_gate()
+{
+	if [ "${DM_OK:-0}" != 1 ]; then row "$1" not-run "nothing is loaded because $DM_WHY"; return 1; fi
+	if [ "${PANIC_OK:-0}" != 1 ]; then row "$1" not-run "nothing is loaded: the panic settings did not read back (row panic-settings)"; return 1; fi
+	pt_refused "$1" && return 1
+	return 0
+}
+
+# drv_load <row> <module path or name>: kldload under the deadline; on failure DRV_WHY says what happened
+drv_load()
+{
+	_dn=${2##*/}; _dn=${_dn%.ko}
+	running "$1" "kldload $2 (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" kldload "$2" > "$OUT/$1.kldload-$_dn.txt" 2>&1
+	_drc=$?
+	case $_drc in
+	0) return 0 ;;
+	124 | 137) DRV_WHY="kldload $_dn was stopped after $PT s (exit $_drc): timed out" ;;
+	*) DRV_WHY="kldload $_dn failed (exit $_drc): $(head -c 160 "$OUT/$1.kldload-$_dn.txt" | tr '\n' ' ')" ;;
+	esac
+	return 1
+}
+
+# drv_unload <row> <file name>: kldunload -n (by name) under the deadline; a failure is added to DRV_UNWHY
+drv_unload()
+{
+	running "$1" "unload $2 (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" kldunload -n "$2" > "$OUT/$1.unload-$2.txt" 2>&1	# check-be: driver-unload
+	_drc=$?
+	[ "$_drc" -ne 0 ] || return 0
+	case $_drc in
+	124 | 137) DRV_UNWHY="$DRV_UNWHY the unload of $2 was stopped after $PT s (exit $_drc): timed out;" ;;
+	*) DRV_UNWHY="$DRV_UNWHY the unload of $2 failed (exit $_drc): $(head -c 120 "$OUT/$1.unload-$2.txt" | tr '\n' ' ');" ;;
+	esac
+	return 1
+}
+
+# drv_snapshot <row> <file>: kldstat -v into the file, before a row loads anything; fails with the reason in DRV_WHY when
+# kldstat failed or listed no file, because the unloads at the end tell what the row loaded from this listing alone
+drv_snapshot()
+{
+	if kldstat -v > "$2" 2>&1 && [ -n "$(guard_kld_files "$2" | sed -n 1p)" ]; then return 0; fi
+	DRV_WHY="the module listing before the row could not be read (kldstat -v, $2): nothing is loaded"
+	return 1
+}
+
+# drv_unload_new <row> <kldstat -v before>: unloads every file that is loaded now and was not before the row, the last
+# loaded first: the modules the row loaded, what their loads pulled in on their own (linuxkpi under linuxkpi_wlan) and a
+# module of a load that hung after it registered; a file that was loaded before the row is never unloaded
+drv_unload_new()
+{
+	kldstat -v > "$OUT/$1.kldstat-unload" 2>&1
+	guard_kld_files "$2" | sort -u > "$OUT/$1.files-before"
+	for _un in $(guard_kld_files "$OUT/$1.kldstat-unload" | tail -r); do
+		grep -qxF -- "$_un" "$OUT/$1.files-before" || drv_unload "$1" "$_un" || :
+	done
+}
+
+# drv_step <row> <what> <file> <command...>: a probe step under the deadline, after a running row; DRV_WHY on failure
+drv_step()
+{
+	_dr=$1; _dw=$2; _df=$3; shift 3
+	running "$_dr" "$_dw (deadline $PT s): a panic from here leaves this row last"
+	timeout -k 5 "$PT" "$@" > "$OUT/$_df" 2>&1
+	_drc=$?
+	case $_drc in
+	0) return 0 ;;
+	124 | 137) DRV_WHY="$_dw was stopped after $PT s (exit $_drc): timed out" ;;
+	*) DRV_WHY="$_dw failed (exit $_drc): $(head -c 160 "$OUT/$_df" | tr '\n' ' ')" ;;
+	esac
+	return 1
+}
+
+# drv_listing_back <row> <kldstat -v before>: empty when the module listing is the one before the row again, else why not
+drv_listing_back()
+{
+	kldstat -v > "$OUT/$1.kldstat-after" 2>&1
+	guard_kld_names "$2" | sort -u > "$OUT/$1.names-before"
+	guard_kld_names "$OUT/$1.kldstat-after" | sort -u > "$OUT/$1.names-after"
+	_dx=$(comm -13 "$OUT/$1.names-before" "$OUT/$1.names-after" | tr '\n' ' ')
+	_dy=$(comm -23 "$OUT/$1.names-before" "$OUT/$1.names-after" | tr '\n' ' ')
+	[ -z "$_dx$_dy" ] || printf 'after the unload: still there %s; gone %s;' "${_dx:-nothing}" "${_dy:-nothing}"
+}
+
+# bt_row: bt-mt7925 (planned only with make-be.sh -B).  #2515 puts 13d3:3630 on ng_ubt's ignore list: with the #2515
+# module, ubt is meant NOT to attach to this card until a MediaTek firmware loader exists (a future clean-room row,
+# which will install the firmware and run hccontrol).  So the row proves only that, with the #2515 module(s) loaded:
+# no ubt attach line appears in the dmesg delta; none of the HCI_Reset status 0x0c ("Command Disallowed") lines every
+# boot showed since 2026-12-17 appears; the ugen device of 13d3:3630 stays listed by usbconfig.  The firmware image of
+# the stage is recorded as present and hashed, and is not installed.  The modules (checked again: hash, native) are
+# loaded in the order of their list, the row waits _settle seconds for an attach, and unloads in reverse order; the
+# listing must be the one before the row again.  A module of the same name that is already loaded (the stock ng_ubt)
+# is not replaced: the row fails and unloads nothing.
+bt_row()
+{
+	_bd=$MODS/bt
+	drv_gate bt-mt7925 || return 1
+	if [ ! -d "$_bd" ]; then row bt-mt7925 fail "nvidia_native_tools_testboot_bt is YES and $_bd is missing: nothing is loaded (make-be.sh -B BTDIR stages it)"; return 1; fi
+	_sw=$(uvm_num_why "$nvidia_native_tools_testboot_settle" nvidia_native_tools_testboot_settle 1 600)
+	[ -z "$_sw" ] || { row bt-mt7925 fail "$_sw: nothing is loaded"; return 1; }
+	_bl=$(guard_bt_stage "$_bd" "$OUT/kodep") || { row bt-mt7925 fail "the Bluetooth stage: ${_bl#* }: nothing is loaded"; return 1; }
+	_bko=$(printf '%s\n' "$_bl" | grep '\.ko$')
+	for _k in $_bko; do
+		_l=$(guard_ko_native "$_bd/$_k" "$OUT/kodep" $_lk) || { row bt-mt7925 fail "${_l#* }: nothing is loaded"; return 1; }
+		if kldstat -q -n "$_k" > /dev/null 2>&1; then
+			row bt-mt7925 fail "$_k is already loaded (the stock module, loaded before devmatch_blocklist could stop it?): it is not replaced and nothing is unloaded"
+			return 1
+		fi
+	done
+	_fwh=$(sha256 -q "$_bd/$GUARD_BT_FW_NAME" 2> /dev/null)
+	_bid=${GUARD_BT_USB_VENDOR#0x}:${GUARD_BT_USB_PRODUCT#0x}
+	# the positive control: the card is there before the load, or nothing would be proven
+	_ugb=$(bt_ugen bt-mt7925.usb-before.txt)
+	[ -n "$_ugb" ] || { row bt-mt7925 fail "no ugen device of $_bid before the load (bt-mt7925.usb-before.txt): nothing is loaded, nothing would be proven"; return 1; }
+	dmesg > "$OUT/bt-mt7925.dmesg-before.txt" 2>&1
+	DRV_WHY=; drv_snapshot bt-mt7925 "$OUT/bt-mt7925.kldstat-before" || { row bt-mt7925 fail "$DRV_WHY"; return 1; }
+	DRV_WHY=; DRV_UNWHY=
+	for _k in $_bko; do
+		drv_load bt-mt7925 "$_bd/$_k" || break
+	done
+	_uga=
+	if [ -z "$DRV_WHY" ]; then
+		sleep "$nvidia_native_tools_testboot_settle"
+		# the dmesg delta is taken after the last step (usbconfig), so a line that step provokes is in it
+		_uga=$(bt_ugen bt-mt7925.usb-after.txt)
+		dmesg > "$OUT/bt-mt7925.dmesg-after.txt" 2>&1
+		diff "$OUT/bt-mt7925.dmesg-before.txt" "$OUT/bt-mt7925.dmesg-after.txt" | sed -n 's/^> //p' > "$OUT/bt-mt7925.dmesg-new.txt"
+		_att=$(grep -E "$GUARD_BT_ATTACH_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		_rst=$(grep -E "$GUARD_BT_RESET_RE" "$OUT/bt-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		[ -z "$_att" ] || DRV_WHY="$DRV_WHY a ubt attach appeared while ng_ubt was loaded (the card $_bid should be ignored; check the line names the card or another adapter):${_att%;};"
+		[ -z "$_rst" ] || DRV_WHY="$DRV_WHY an HCI_Reset status 0x0c (Command Disallowed) line appeared: ${_rst%;};"
+		[ -n "$_uga" ] || DRV_WHY="$DRV_WHY the ugen device of $_bid is no longer listed by usbconfig (it was $_ugb);"
+	fi
+	drv_unload_new bt-mt7925 "$OUT/bt-mt7925.kldstat-before"
+	_back=$(drv_listing_back bt-mt7925 "$OUT/bt-mt7925.kldstat-before")
+	_fw="firmware $GUARD_BT_FW_NAME present, sha256 ${_fwh:-unreadable}, not installed (no MediaTek loader yet)"
+	if [ -z "$DRV_WHY$DRV_UNWHY$_back" ]; then
+		row bt-mt7925 pass "native ng_ubt (#2515) after env-after: loaded ${_bko}; no ubt attach and no HCI_Reset 0x0c line in the dmesg delta; $_uga ($_bid) still listed; unloaded, the listing is the one before the row again; $_fw"
+		return 0
+	fi
+	_dw=${DRV_WHY# }
+	row bt-mt7925 fail "${_dw:+$_dw }${DRV_UNWHY# }$_back $_fw (bt-mt7925.dmesg-new.txt)"
+	return 1
+}
+
+# bt_ugen <file>: the ugen name of the MT7925 Bluetooth half (GUARD_BT_USB_VENDOR:GUARD_BT_USB_PRODUCT) that usbconfig
+# lists, or nothing; what usbconfig said goes to <file> in the run directory
+bt_ugen()
+{
+	: > "$OUT/$1"
+	for _u in $(timeout -k 5 "$PT" usbconfig list 2>> "$OUT/$1" | tee -a "$OUT/$1" | sed -n 's/^\(ugen[0-9]*\.[0-9]*\):.*/\1/p'); do
+		_dd=$(timeout -k 5 "$PT" usbconfig -d "$_u" dump_device_desc 2>> "$OUT/$1")
+		printf '%s\n' "$_dd" >> "$OUT/$1"
+		if printf '%s\n' "$_dd" | grep -Eq "idVendor = $GUARD_BT_USB_VENDOR( |\$)" && printf '%s\n' "$_dd" | grep -Eq "idProduct = $GUARD_BT_USB_PRODUCT( |\$)"; then
+			echo "$_u"; return 0
+		fi
+	done
+}
+
+# wifi_row: wifi-mt7925, the last row of the run.  mt76 is a LinuxKPI driver, which this kit keeps away from the native
+# rows: it is loaded only here, after env-after and env-after-delta are recorded, and summarize.py keeps the row out
+# of the native verdict (LINUXKPI_ROWS).  The staged modules (make-be.sh -w: $MODS/wifi) are checked again, with their
+# dependencies against the running kernel's directory (each exported there, or by the stage, in a version the range of
+# the dependency accepts); linuxkpi_wlan is loaded by name from the running kernel's directory,
+# then mt76_core.ko and if_mt7925.ko; the device is the one that appears in net.wlan.devices and in an attach line of
+# the dmesg delta (never a guessed name); the firmware files must be in GUARD_WIFI_FW_DIR and the dmesg delta after the
+# scan must have no firmware error (that is all the row can tell: no success line is known); wlan0 is created on the
+# device, scans once and is destroyed; every file the loads added is unloaded, the last loaded first.
+wifi_row()
+{
+	_wd=$MODS/wifi
+	drv_gate wifi-mt7925 || return 1
+	if [ ! -d "$_wd" ]; then row wifi-mt7925 fail "nvidia_native_tools_testboot_wifi is YES and $_wd is missing: nothing is loaded (make-be.sh -w WIFIDIR stages it)"; return 1; fi
+	_kf=$(sysctl -n kern.bootfile 2> /dev/null)
+	_wl=$(guard_wifi_stage "$_wd" "$(dirname "${_kf:-/nonexistent/kernel}")" "$OUT/kodep") || { row wifi-mt7925 fail "the Wi-Fi stage: ${_wl#* }: nothing is loaded"; return 1; }
+	_fwd=$nvidia_native_tools_testboot_fw_root$GUARD_WIFI_FW_DIR; _fwm=
+	for _f in $GUARD_WIFI_FW_FILES; do [ -s "$_fwd/$_f" ] || _fwm="$_fwm $_f"; done
+	[ -z "$_fwm" ] || { row wifi-mt7925 fail "the firmware of pkg wifi-firmware-mt76-kmod-mt7925 is missing from $GUARD_WIFI_FW_DIR:$_fwm: nothing is loaded"; return 1; }
+	if ifconfig "$GUARD_WIFI_IF" > /dev/null 2>&1; then row wifi-mt7925 fail "$GUARD_WIFI_IF exists already: nothing is loaded"; return 1; fi
+	_wnl=
+	for _k in $GUARD_WIFI_LKPI $GUARD_WIFI_KOS; do
+		if kldstat -q -n "$_k" > /dev/null 2>&1; then _wnl="$_wnl $_k"; fi
+	done
+	[ -z "$_wnl" ] || { row wifi-mt7925 fail "already loaded before the row:$_wnl: the row loads them itself and unloads what it loaded, so nothing is loaded"; return 1; }
+	_devb=$(sysctl -n net.wlan.devices 2> /dev/null)
+	dmesg > "$OUT/wifi-mt7925.dmesg-before.txt" 2>&1
+	DRV_WHY=; drv_snapshot wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before" || { row wifi-mt7925 fail "$DRV_WHY"; return 1; }
+	DRV_WHY=; DRV_UNWHY=; _dev=; _scan=; _made=0
+	for _k in $GUARD_WIFI_LKPI $GUARD_WIFI_KOS; do
+		case $_k in *.ko) _ka=$_wd/$_k ;; *) _ka=$_k ;; esac
+		drv_load wifi-mt7925 "$_ka" || break
+	done
+	dmesg > "$OUT/wifi-mt7925.dmesg-loaded.txt" 2>&1
+	diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-loaded.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
+	if [ -z "$DRV_WHY" ]; then
+		for _d in $(sysctl -n net.wlan.devices 2> /dev/null); do
+			case " $_devb " in *" $_d "*) continue ;; esac
+			if grep -q "^$_d: " "$OUT/wifi-mt7925.dmesg-new.txt"; then _dev=$_d; break; fi
+		done
+		_fwe=$(grep -iE "$GUARD_FW_ERR_RE" "$OUT/wifi-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		if [ -z "$_dev" ]; then
+			DRV_WHY="no new device in net.wlan.devices with an attach line in the dmesg delta: if_mt7925 did not attach"
+		elif [ -n "$_fwe" ]; then
+			DRV_WHY="$_dev attached but the firmware did not load: $_fwe"
+		elif drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF create wlandev $_dev" wifi-mt7925.create.txt ifconfig "$GUARD_WIFI_IF" create wlandev "$_dev"; then
+			_made=1
+			if drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF up scan" wifi-mt7925.scan.txt ifconfig "$GUARD_WIFI_IF" up scan; then
+				# the networks are the lines under the column header (SSID/MESH ID ...); an empty scan is no network
+				_scan=$(awk '/SSID\/MESH ID/ { h = 1; next } h && NF { n++ } END { print n + 0 }' "$OUT/wifi-mt7925.scan.txt")
+			fi
+		elif ifconfig "$GUARD_WIFI_IF" > /dev/null 2>&1; then
+			_made=1		# the create failed or was stopped at the deadline after it made the interface: it is destroyed below
+		fi
+		# the firmware is loaded by the scan at the latest: the verdict rests on the dmesg after the last step
+		dmesg > "$OUT/wifi-mt7925.dmesg-final.txt" 2>&1
+		diff "$OUT/wifi-mt7925.dmesg-before.txt" "$OUT/wifi-mt7925.dmesg-final.txt" | sed -n 's/^> //p' > "$OUT/wifi-mt7925.dmesg-new.txt"
+		_fwe=$(grep -iE "$GUARD_FW_ERR_RE" "$OUT/wifi-mt7925.dmesg-new.txt" | head -2 | tr '\n' ';')
+		[ -z "$_fwe" ] || [ -n "$DRV_WHY" ] || DRV_WHY="$_dev attached but a firmware error appeared by the end of the scan: $_fwe"
+	fi
+	if [ "$_made" = 1 ]; then
+		_dsv=$DRV_WHY
+		if ! drv_step wifi-mt7925 "ifconfig $GUARD_WIFI_IF destroy" wifi-mt7925.destroy.txt ifconfig "$GUARD_WIFI_IF" destroy; then DRV_UNWHY="$DRV_UNWHY $DRV_WHY;"; fi
+		DRV_WHY=$_dsv
+	fi
+	drv_unload_new wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before"
+	_back=$(drv_listing_back wifi-mt7925 "$OUT/wifi-mt7925.kldstat-before")
+	_ev=$(grep -iE 'mt79|mt76|firmware|wlan' "$OUT/wifi-mt7925.dmesg-new.txt" | head -3 | tr '\n' ';')
+	if [ -z "$DRV_WHY$DRV_UNWHY$_back" ]; then
+		row wifi-mt7925 pass "LinuxKPI row, run after env-after and every native row: $_dev attached, no firmware error in the dmesg delta by the end of the scan, $GUARD_WIFI_IF scanned ${_scan:-0} network(s), destroyed; unloaded, the listing is the one before the row again; dmesg: ${_ev:-none}"
+		return 0
+	fi
+	row wifi-mt7925 fail "LinuxKPI row, run after env-after: ${DRV_WHY:+$DRV_WHY; }${DRV_UNWHY# }$_back dmesg: ${_ev:-none} (wifi-mt7925.dmesg-new.txt)"
+	return 1
+}
+# --- end of the MT7925 rows -----------------------------------------------------------------------------------------
 
 # --- the uvm rows (Track #2362, #2363) ---------------------------------------------------------------------------
 # make-be.sh stages a NATIVE nvidia-uvm.ko (no Linux or LinuxKPI dependency) and the three uvm-bsd test programs in
@@ -1311,6 +1574,11 @@ nvidia_native_tools_testboot_start()
 	fi
 	cd "$OUT" 2> /dev/null || cd /
 	: > "$OUT/results.jsonl"
+	# the optional rows this run plans (summarize.py reads the file), written before anything runs, so a run that stops
+	# early still names them; summarize.py OPTIONAL_MARKER names the file
+	: > "$OUT/planned-optional.txt"
+	[ "$nvidia_native_tools_testboot_bt" != YES ] || echo bt-mt7925 >> "$OUT/planned-optional.txt"
+	[ "$nvidia_native_tools_testboot_wifi" != YES ] || echo wifi-mt7925 >> "$OUT/planned-optional.txt"
 	# _foreground=YES is for tests/native_tools_kit_test.sh only (it waits for the run); a boot runs in the background
 	if [ "${nvidia_native_tools_testboot_foreground:-NO}" = YES ]; then
 		( run_all ) > "$OUT/rc.log" 2>&1
