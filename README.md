@@ -274,11 +274,12 @@ Developers who need the individual build and test-load commands should use
   through [libnvrm](#libnvrm-and-nvrm-info). They pass against a simulated device but are untested on
   hardware. Native NVK and CUDA have not reached a workload.
 - CUDA, Vulkan and NVIDIA's own `nvidia-smi` monitoring are Linux-only fallbacks through NVIDIA's Linux
-  libraries and the Linuxulator. They need `nvidia_linux.ko` and `nvidia_modeset_linux.ko`;
-  CUDA additionally needs `nvidia-uvm.ko` and Linuxulator changes that are not in a stock
-  FreeBSD kernel. See [Linux dependencies](docs/LINUX-DEPENDENCY-AUDIT.md) and
+  libraries and the Linuxulator. They need `nvidia_linux.ko` and `nvidia_modeset_linux.ko`, and Linuxulator
+  changes that are not in a stock FreeBSD kernel. See [Linux dependencies](docs/LINUX-DEPENDENCY-AUDIT.md) and
   [Linux bridges](#linux-bridges-nvidia_linuxko). The native `gpu-smi` of this repository is
   the replacement for the monitoring part.
+- Linux CUDA binaries also need `nvidia-uvm.ko` and the uvm-bsd bridge `nvidia-uvm-linux.ko`, which is optional for everything
+  else. The native `nvidia-uvm.ko` needs no Linux layer.
 - Wayfire cannot yet use the NVIDIA output, cross-GPU PRIME import is not merged, and no
   packages are published.
 - Report problems at <https://github.com/cloudbsdorg/nvidia-gb10-freebsd/issues> with the
@@ -354,10 +355,19 @@ The module refuses to attach without the mode, refuses to attach while the nvidi
 attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
-FreeBSD. It comes from the clean-room module
-[uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd) (tested at commit 256297e; the version 2 `nvidia.ko` below needs a newer one, see Versions). It also needs
-Linuxulator additions in the kernel: the `/proc` files `libcuda` reads, and Linux abstract
-UNIX sockets. Those are kernel changes in the base system, not in this repository.
+FreeBSD. It comes from the clean-room module [uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd), which builds two modules: the native module `nvidia-uvm.ko`, and the bridge `nvidia-uvm-linux.ko`, the Linux ioctl handler that only Linux binaries need.
+
+- uvm-bsd [6392d6e](https://github.com/cloudbsdorg/uvm-bsd/commit/6392d6e) or later has this split, verified from the source and not yet run with `libcuda`. The steps below need it, and so does the version 2 `nvidia.ko` (see Versions).
+- uvm-bsd [256297e](https://github.com/cloudbsdorg/uvm-bsd/commit/256297e) is the last commit CUDA was tested at. Its single module predates the split and still depends on the Linuxulator, so there is no bridge step, and it is too old for the version 2 `nvidia.ko`.
+
+What each kind of program needs, on a uvm-bsd with the split:
+
+- Programs that use the native uvm-bsd interface, rather than NVIDIA's Linux `libcuda`, need `nvidia.ko` and `nvidia-uvm.ko`, which needs no Linux layer.
+- Linux CUDA binaries (NVIDIA's Linux `libcuda`) need `nvidia.ko`, `nvidia-uvm.ko` and the bridge `nvidia-uvm-linux.ko`, the optional module that only they require. In order:
+  1. Run `make install WITH_LINUX=1` in uvm-bsd, which installs both modules.
+  2. Add `nvidia_uvm_linux_load="YES"` to `/boot/loader.conf`.
+
+Linux `libcuda` needs the same Linuxulator additions in the kernel on either commit: the `/proc` files it reads, and Linux abstract UNIX sockets. Those are kernel changes in the base system, not in this repository.
 
 **Numbers.** These predate the BAR0 mapping fix, which has not been run on hardware yet. Linux-only, last resort: the official Ubuntu arm64 llama.cpp b12531 builds on
 NVIDIA's Linux libraries, under the Linuxulator (`llama-bench`, defaults otherwise), in tokens per
@@ -1154,8 +1164,9 @@ patch hooks, and runs deliberately broken copies of the header and the patch tha
 ## Linux bridges (`nvidia_linux.ko`)
 
 `nvidia.ko` and `nvidia-modeset.ko` load and work with no `linux64`, no `linux_common` and no
-`/compat/linux`. The `nvidia-uvm.ko` module from uvm-bsd currently depends on the Linuxulator.
-What Linux binaries need lives in two modules that belong to the Linuxulator:
+`/compat/linux`. The native `nvidia-uvm.ko` module from uvm-bsd also needs no Linux layer; it declares only its `nvidia`
+dependency, and only the optional bridge `nvidia-uvm-linux.ko` depends on the Linuxulator.
+What Linux binaries need lives in two modules of this repository that belong to the Linuxulator (the optional uvm-bsd bridge `nvidia-uvm-linux.ko` is the third, in its own repository):
 
 | Module | Serves | Depends on |
 |---|---|---|
