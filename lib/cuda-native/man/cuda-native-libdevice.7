@@ -25,6 +25,14 @@ from
 .Pa lib/cuda-native/libdevice/libdevice.cu ,
 one translation unit of parts, one directory per domain, with the clang that
 will link it, so the bitcode and the user's code agree on the data layout.
+It is built once per clang major the SDK supports, each by a clang of that
+major, as
+.Pa nvvm/libdevice/ Ns Ar major Ns Pa /libdevice.10.bc ;
+.Xr nvcc 1
+and the SDK's
+.Pa bin/clang++
+give each clang the one of its major (see
+.Xr cuda-native-toolchain 7 ) .
 clang marks every device module with the module flag
 .Ql nvvm-reflect-ftz ,
 whose LLVM behaviour is Override and whose value is the flush-to-zero mode

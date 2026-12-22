@@ -755,58 +755,118 @@ chmod 755 "$W/fxptx/nvptx-compile"
 GOLDEN_IMG=$SRC/tests/data/ptxas/vector_add.sm120.nvptximg
 CUDA_NATIVE_PTX_COMPILER=$W/fxptx/nvptx-compile
 export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
+# The SDK carries a libdevice for each clang major it was built for, each
+# built by that clang (its own nvptx64 data layout), and the SDK's clang++
+# and nvcc give clang the one of its major.  The program is built through the
+# SDK's clang++ with the SDK's own clang, and again with every other clang
+# that has a libdevice in the SDK (CUDA_NATIVE_CLANG); a clang of a major the
+# SDK has no libdevice for is refused by name, and so is a bare clang that is
+# given the libdevice of another major.
 LLVM=${LLVM:-/usr/local/llvm23}
-if [ -x "$LLVM/bin/clang" ]; then
-	SDK=$W/sdk
-	sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
-	rc=$?
-	expect_rc "mksdk.sh builds the SDK" "$rc" 0
-	if [ "$rc" -eq 0 ]; then
-		K=$SRC/tests/cuda-native
-		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang" -O2 -Werror -x cuda \
+SDK=$W/sdk
+sh "$CN/mksdk.sh" "$SDK" >"$W/mksdk.log" 2>&1
+rc=$?
+expect_rc "mksdk.sh builds the SDK" "$rc" 0
+if [ "$rc" -eq 0 ]; then
+	K=$SRC/tests/cuda-native
+	sdk_major=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["compiler"]["major"])' "$SDK/version.json")
+	# build_program OUT [CLANG]: launch_libcudart through the SDK's clang++,
+	# run by CLANG when given.  Time: O(compile).  Space: O(1).
+	build_program() {
+		env ${2:+CUDA_NATIVE_CLANG="$2"} PATH="$SDK/bin:$PATH" "$SDK/bin/clang++" -O2 -Werror -x cuda \
 		    --cuda-path="$SDK" --cuda-gpu-arch=sm_120 --cuda-include-ptx=sm_120 \
 		    "$K/launch_libcudart.cu" -L"$O/libcudart" -lcudart \
 		    -Wl,-rpath,"$O/libcudart" -Wl,-rpath,"$O/libcuda" \
-		    -o "$W/launch_libcudart" >"$W/link.log" 2>&1
+		    -o "$1" >"$1.log" 2>&1
+	}
+	build_program "$W/launch_libcudart"
+	rc=$?
+	expect_rc "the CUDA program links against the runtime" "$rc" 0
+	[ "$rc" -eq 0 ] || sed -n '1,60p' "$W/launch_libcudart.log"
+	if [ "$rc" -eq 0 ]; then
+		env CUDA_NATIVE_BACKEND=fake "$W/launch_libcudart" \
+		    >"$W/launch.out" 2>"$W/launch.err"
 		rc=$?
-		expect_rc "the CUDA program links against the runtime" "$rc" 0
-		[ "$rc" -eq 0 ] || sed -n '1,60p' "$W/link.log"
-		if [ "$rc" -eq 0 ]; then
-			env CUDA_NATIVE_BACKEND=fake "$W/launch_libcudart" \
-			    >"$W/launch.out" 2>"$W/launch.err"
-			rc=$?
-			expect_rc "the CUDA program runs" "$rc" 0
-			cat "$W/launch.out"
-			grep -qx 'kernels=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the fat binary registered its one kernel" "$rc" 0
-			grep -qx 'found=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the kernel is found by its host stub" "$rc" 0
-			grep -q '^name=.*vadd' "$W/launch.out"
-			rc=$?
-			expect_rc "the registered kernel carries its name" "$rc" 0
-			grep -qx 'memory=0' "$W/launch.out"
-			rc=$?
-			expect_rc "the program moves memory through the device" "$rc" 0
-			grep -qx 'roundtrip=1' "$W/launch.out"
-			rc=$?
-			expect_rc "the bytes come back from the device as they went in" "$rc" 0
-			grep -qx 'launch=0' "$W/launch.out"
-			rc=$?
-			expect_rc "cudaLaunchKernel runs the registered kernel through libcuda" "$rc" 0
-			grep -qx 'chevron=0' "$W/launch.out"
-			rc=$?
-			expect_rc "the <<<>>> launch runs the registered kernel through libcuda" "$rc" 0
-			# The fake provider runs no device code: the program
-			# makes no claim about a result of the kernel.
-			! grep -qi 'the kernel ran' "$W/launch.out"
-			rc=$?
-			expect_rc "the program claims no result of a kernel" "$rc" 0
-		fi
+		expect_rc "the CUDA program runs" "$rc" 0
+		cat "$W/launch.out"
+		grep -qx 'kernels=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the fat binary registered its one kernel" "$rc" 0
+		grep -qx 'found=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the kernel is found by its host stub" "$rc" 0
+		grep -q '^name=.*vadd' "$W/launch.out"
+		rc=$?
+		expect_rc "the registered kernel carries its name" "$rc" 0
+		grep -qx 'memory=0' "$W/launch.out"
+		rc=$?
+		expect_rc "the program moves memory through the device" "$rc" 0
+		grep -qx 'roundtrip=1' "$W/launch.out"
+		rc=$?
+		expect_rc "the bytes come back from the device as they went in" "$rc" 0
+		grep -qx 'launch=0' "$W/launch.out"
+		rc=$?
+		expect_rc "cudaLaunchKernel runs the registered kernel through libcuda" "$rc" 0
+		grep -qx 'chevron=0' "$W/launch.out"
+		rc=$?
+		expect_rc "the <<<>>> launch runs the registered kernel through libcuda" "$rc" 0
+		# The fake provider runs no device code: the program
+		# makes no claim about a result of the kernel.
+		! grep -qi 'the kernel ran' "$W/launch.out"
+		rc=$?
+		expect_rc "the program claims no result of a kernel" "$rc" 0
 	fi
-else
-	skip "the clang registration contract: no clang in $LLVM/bin"
+	# The other clang: the SDK has its libdevice too, and the program built
+	# with it links and runs the same way.
+	llvm_major=
+	[ -x "$LLVM/bin/clang++" ] &&
+	    llvm_major=$("$LLVM/bin/clang++" --version | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	if [ -n "$llvm_major" ] && [ "$llvm_major" != "$sdk_major" ]; then
+		[ -f "$SDK/nvvm/libdevice/$llvm_major/libdevice.10.bc" ] &&
+		    [ -f "$SDK/nvvm/libdevice/$sdk_major/libdevice.10.bc" ]
+		expect_rc "the SDK has a libdevice for clang $sdk_major and for clang $llvm_major" "$?" 0
+		build_program "$W/launch_other" "$LLVM/bin/clang++"
+		rc=$?
+		expect_rc "the CUDA program links against the runtime with clang $llvm_major" "$rc" 0
+		[ "$rc" -eq 0 ] || sed -n '1,30p' "$W/launch_other.log"
+		env CUDA_NATIVE_BACKEND=fake "$W/launch_other" >"$W/other.out" 2>&1 &&
+		    grep -qx 'kernels=1' "$W/other.out" && grep -qx 'launch=0' "$W/other.out"
+		expect_rc "the clang $llvm_major program registers its kernel and launches it" "$?" 0
+		# A bare clang given the SDK root gets the libdevice of the SDK's
+		# own clang: the SDK says so by name, a warning that -Werror turns
+		# into the error that stops the compile instead of a layout error.
+		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang++" -O2 -Werror -x cuda --cuda-path="$SDK" \
+		    --cuda-gpu-arch=sm_120 -c "$K/launch_libcudart.cu" -o "$W/bare.o" >"$W/bare.log" 2>&1
+		rc=$?
+		[ "$rc" -ne 0 ] && grep -q "cuda-native: clang $llvm_major is compiling against the libdevice of clang $sdk_major" "$W/bare.log" &&
+		    grep -q "libexec/cuda-native/clang/$llvm_major" "$W/bare.log" && ! grep -q 'different data layouts' "$W/bare.log"
+		expect_rc "a bare clang $llvm_major given the SDK root under -Werror stops on the named warning, not on a layout error" "$?" 0
+		[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/bare.log"
+		# Without -Werror the compile goes on as it always did, with the
+		# named warning: a kit that built this way keeps building.
+		PATH="$SDK/bin:$PATH" "$LLVM/bin/clang++" -O2 -x cuda --cuda-path="$SDK" \
+		    --cuda-gpu-arch=sm_120 -c "$K/launch_libcudart.cu" -o "$W/bare-warn.o" >"$W/bare-warn.log" 2>&1
+		rc=$?
+		[ "$rc" -eq 0 ] && [ -s "$W/bare-warn.o" ] &&
+		    grep -q "cuda-native: clang $llvm_major is compiling against the libdevice of clang $sdk_major" "$W/bare-warn.log"
+		expect_rc "without -Werror a bare clang $llvm_major given the SDK root still compiles, warned by name" "$?" 0
+		[ "$rc" -eq 0 ] || sed -n '1,10p' "$W/bare-warn.log"
+	else
+		skip "the program with a second clang: no clang of another major in $LLVM/bin"
+	fi
+	# A clang of a major the SDK has no libdevice for (a stub that says it is
+	# clang 22 and runs the SDK's clang) is refused by the SDK's clang++,
+	# naming the clang and the majors the SDK has.
+	mkdir -p "$W/clang22"
+	printf '#!/bin/sh\ncase "$*" in\n*--version*) echo "clang version 22.1.0"; exit 0 ;;\nesac\nexec /usr/bin/clang++ "$@"\n' >"$W/clang22/clang++"
+	chmod 755 "$W/clang22/clang++"
+	build_program "$W/launch_22" "$W/clang22/clang++"
+	rc=$?
+	[ "$rc" -ne 0 ] && [ ! -e "$W/launch_22" ] &&
+	    grep -qF "$W/clang22/clang++ is clang 22" "$W/launch_22.log" &&
+	    grep -q "libdevice only for clang .*$sdk_major" "$W/launch_22.log"
+	expect_rc "a clang 22 is refused by name, with the majors the SDK has" "$?" 0
+	[ "$rc" -ne 0 ] || sed -n '1,10p' "$W/launch_22.log"
 fi
 
 # ---- the manual and the README -------------------------------------------

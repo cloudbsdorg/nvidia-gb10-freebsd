@@ -219,9 +219,13 @@ void nvcc_arch_text(unsigned id, char *out, size_t size);
 struct nvcc_env {
 	char sdk[4096];		/* the SDK root: realpath($0)/.. */
 	char clang[4096];	/* the clang++ the SDK found */
+	int clang_major;	/* its major version: the libdevice it needs */
 };
 void nvcc_env_init(struct nvcc_env *env, const char *argv0);
 void nvcc_clang_find(struct nvcc_env *env);
+/* The --cuda-path for env's clang: the SDK's view of its major; a major the
+ * SDK has no libdevice for is refused by name (exit 1). */
+const char *nvcc_cuda_path(const struct nvcc_env *env, char *buf, size_t size);
 void nvcc_check_ccbin(const char *program);
 /* 1 unless version.json of the SDK records that the fix NAME is not needed. */
 int nvcc_sdk_fix_needed(const struct nvcc_env *env, const char *name);

@@ -137,17 +137,26 @@ the SDK's clang configuration file.
 It holds
 .Ql -B<CFGDIR> ,
 which puts its own directory, and so the clang-linker-wrapper above, on
-clang's program path; clang expands
+clang's program path (clang expands
 .Ql <CFGDIR>
-itself, so the tree can move.
+itself, so the tree can move).
 .Xr nvcc 1
 names it with
 .Fl -config
 on every clang command it runs.
 .It Pa bin/clang++
-the clang that built the tree, run with
+the clang that built the tree, or the clang
+.Ev CUDA_NATIVE_CLANG
+names, run with
 .Fl -config Ns = Ns Pa libexec/cuda-native/offload/clang.cfg
-and every argument exactly as given.
+and every argument exactly as given, except that a
+.Fl -cuda-path
+naming this tree becomes the tree's view for that clang's major (below), and
+with
+.Fl Wno-unknown-cuda-version ,
+since the tree's CUDA 13.0 is newer than a clang 21 knows.
+A clang of a major the tree has no libdevice for is refused, naming the
+clang and the majors the tree has.
 It finds the tree from its own path, and it fails, naming the file, when the
 configuration is missing.
 CMake users who want clang as the CUDA compiler set
@@ -167,11 +176,57 @@ in
 .Dv CMAKE_CUDA_FLAGS
 for CMake.
 No file is installed in a system directory.
-.It Pa nvvm/libdevice/libdevice.10.bc
-the device library that clang links into every device compile.
-It is compiled from
+.It Pa nvvm/libdevice/ Ns Ar major Ns Pa /libdevice.10.bc
+the device library that clang links into every device compile, once per
+clang major: bitcode carries the nvptx64 data layout and the intrinsics of
+the LLVM that wrote it (clang 23's layout adds
+.Ql i256:256
+to clang 21's), and a clang does not link the bitcode of another major
+without a layout error.
+.Pa mksdk.sh
+compiles
 .Pa libdevice.cu
-by the clang that built the tree.
+with the clang that builds the tree, then with every other clang of the
+search (the base clang, the clang of the llvm21 to llvm23 ports) whose major
+it has no libdevice for yet, each by its own clang;
+.Ev CUDA_NATIVE_LIBDEVICE_CLANGS
+names other clangs instead, and
+.Cm none
+builds only the tree's own.
+A clang that cannot build it is left out with a notice.
+.It Pa nvvm/libdevice/libdevice.10.bc
+the libdevice of the clang that built the tree, where clang looks for it
+under
+.Fl -cuda-path Ns = Ns Ar sdk .
+.It Pa libexec/cuda-native/clang/ Ns Ar major
+the
+.Fl -cuda-path
+for a clang of that major: its
+.Pa bin ,
+.Pa lib64
+and headers are the tree's, its
+.Pa nvvm/libdevice/libdevice.10.bc
+is the libdevice of that major.
+.Xr nvcc 1
+and
+.Pa bin/clang++
+give it to the clang they run; a bare clang of another major than the
+tree's is given it by hand.
+.It Pa include/cuda_native_libdevice.h
+included by
+.Pa cuda.h ,
+which clang includes in every CUDA compile, for the device side (the side
+that links libdevice) of a compile by a clang whose major is not the one the
+libdevice of its
+.Fl -cuda-path
+was built by.
+A major the tree has a libdevice for gets a warning that names the view of
+its major; the compile goes on as before, with clang's data layout warning
+at the libdevice link, and under
+.Fl Werror
+it stops on the named warning instead of the layout one.
+A major the tree has no libdevice for stops with an error that names it
+and the majors the tree has.
 .It Pa version.json
 cuda-native's own name and version, generated from the
 .Dv CUDA_VERSION
@@ -357,6 +412,18 @@ The clang++ that
 .Nm nvptxas
 and the test use; it must list the nvptx64 target and be version 21 or later.
 The default is the search described above.
+.Xr nvcc 1
+and
+.Pa bin/clang++
+run it, with the tree's libdevice of its major.
+.It Ev CUDA_NATIVE_LIBDEVICE_CLANGS
+The other clangs
+.Pa mksdk.sh
+builds a libdevice with, separated by spaces;
+.Cm none
+builds only the libdevice of the tree's own clang.
+The default is the base clang and the clang of the llvm21, llvm22 and llvm23
+ports, those that exist.
 .It Ev TMPDIR
 Where the test makes its scratch directory; the default is
 .Pa /tmp .

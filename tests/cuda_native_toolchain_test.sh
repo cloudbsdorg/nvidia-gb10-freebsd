@@ -857,21 +857,37 @@ expect_rc "the SDK installs libexec/cuda-native/offload/clang-linker-wrapper" $?
 f32_ops() {
 	awk '$1 ~ /^(mul|max|sqrt|add)(\.r[nzmp])?(\.ftz)?\.f32$/ { print $1 }' "$1" | sort -u
 }
-for mode in default fast; do
-	flag=
-	[ $mode = fast ] && flag=--use_fast_math
-	CUDA_NATIVE_CLANG=$CXX "$SDK/bin/nvcc" -arch=sm_121 -O3 $flag -ptx \
-	    "$K/libdevice_ftz.cu" -o "$W/ftz-$mode.ptx" >"$W/ftz-$mode.log" 2>&1
-	rc=$?
-	[ $rc -eq 0 ] && [ -s "$W/ftz-$mode.ptx" ]
-	expect_rc "nvcc ${flag:-without --use_fast_math} links libdevice into the FTZ test kernel" $? 0
-	[ $rc -eq 0 ] || sed -n 1,4p "$W/ftz-$mode.log"
+# Each libdevice of the SDK, one per clang major it was built for, gives the
+# same: the checks run with the clang of every major the SDK has a libdevice
+# for, among the suite's clang and the base and port clangs.
+# Time: O(majors x compile).  Space: O(1).
+ftz_seen=
+ftz_runs=0
+for ftz_clang in "$CXX" /usr/bin/clang++ /usr/local/llvm21/bin/clang++ /usr/local/llvm22/bin/clang++ /usr/local/llvm23/bin/clang++; do
+	[ -x "$ftz_clang" ] || continue
+	ftz_major=$("$ftz_clang" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	[ -n "$ftz_major" ] && [ -f "$SDK/nvvm/libdevice/$ftz_major/libdevice.10.bc" ] || continue
+	case " $ftz_seen " in *" $ftz_major "*) continue ;; esac
+	ftz_seen="$ftz_seen $ftz_major"
+	ftz_runs=$((ftz_runs + 1))
+	for mode in default fast; do
+		flag=
+		[ $mode = fast ] && flag=--use_fast_math
+		CUDA_NATIVE_CLANG=$ftz_clang "$SDK/bin/nvcc" -arch=sm_121 -O3 $flag -ptx \
+		    "$K/libdevice_ftz.cu" -o "$W/ftz-$ftz_major-$mode.ptx" >"$W/ftz-$ftz_major-$mode.log" 2>&1
+		rc=$?
+		[ $rc -eq 0 ] && [ -s "$W/ftz-$ftz_major-$mode.ptx" ]
+		expect_rc "clang $ftz_major: nvcc ${flag:-without --use_fast_math} links libdevice into the FTZ test kernel" $? 0
+		[ $rc -eq 0 ] || sed -n 1,4p "$W/ftz-$ftz_major-$mode.log"
+	done
+	[ "$(f32_ops "$W/ftz-$ftz_major-default.ptx" | tr '\n' ' ')" = "add.rz.f32 max.f32 mul.f32 sqrt.rn.f32 " ]
+	expect_rc "clang $ftz_major: by default the kernel and libdevice keep subnormals (add.rz, max, mul, sqrt.rn without .ftz)" $? 0
+	[ "$(f32_ops "$W/ftz-$ftz_major-fast.ptx" | tr '\n' ' ')" = "add.rz.ftz.f32 max.ftz.f32 mul.ftz.f32 sqrt.rn.ftz.f32 " ]
+	expect_rc "clang $ftz_major: under --use_fast_math the kernel and libdevice flush subnormals (add.rz, max, mul, sqrt.rn all .ftz)" $? 0
+	echo "clang $ftz_major f32 opcodes: default: $(f32_ops "$W/ftz-$ftz_major-default.ptx" | tr '\n' ' ')fast: $(f32_ops "$W/ftz-$ftz_major-fast.ptx" | tr '\n' ' ')"
 done
-[ "$(f32_ops "$W/ftz-default.ptx" | tr '\n' ' ')" = "add.rz.f32 max.f32 mul.f32 sqrt.rn.f32 " ]
-expect_rc "by default the kernel and libdevice keep subnormals (add.rz, max, mul, sqrt.rn without .ftz)" $? 0
-[ "$(f32_ops "$W/ftz-fast.ptx" | tr '\n' ' ')" = "add.rz.ftz.f32 max.ftz.f32 mul.ftz.f32 sqrt.rn.ftz.f32 " ]
-expect_rc "under --use_fast_math the kernel and libdevice flush subnormals (add.rz, max, mul, sqrt.rn all .ftz)" $? 0
-echo "f32 opcodes: default: $(f32_ops "$W/ftz-default.ptx" | tr '\n' ' ')fast: $(f32_ops "$W/ftz-fast.ptx" | tr '\n' ' ')"
+[ "$ftz_runs" -ge 1 ]
+expect_rc "the FTZ checks ran with at least one libdevice of the SDK (majors:$ftz_seen)" $? 0
 
 # Time: O(arches x kernels x PTX size).  Space: O(1) beyond the PTX files.
 for arch in sm_120 sm_121 sm_120a sm_121a; do

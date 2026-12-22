@@ -398,7 +398,14 @@ if [ -x "$LLVM/bin/clang" ]; then
 	expect_rc "mklibs.sh builds the libraries the SDK carries" "$?" 0
 	CUDA_NATIVE_LIBDIR=$W/cnlibs sh "$SRC/lib/cuda-native/mksdk.sh" "$W/sdk" >"$W/mksdk.log" 2>&1
 	expect_rc "mksdk.sh builds the SDK" "$?" 0
-	"$LLVM/bin/clang++" -x cuda --cuda-path="$W/sdk" --cuda-gpu-arch=sm_120 \
+	# The kernels compile with $LLVM's clang: its --cuda-path is the SDK's
+	# view of its major, whose libdevice that major built
+	# (cuda-native-toolchain(7)); the SDK root serves the SDK's own clang,
+	# which the library's Makefile uses.
+	llvm_major=$("$LLVM/bin/clang++" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	llvm_cuda_path=$W/sdk/libexec/cuda-native/clang/$llvm_major
+	[ -n "$llvm_major" ] && [ -d "$llvm_cuda_path" ] || llvm_cuda_path=$W/sdk
+	"$LLVM/bin/clang++" -x cuda --cuda-path="$llvm_cuda_path" --cuda-gpu-arch=sm_120 \
 	    --cuda-device-only -S -O2 -Wno-unknown-cuda-version -Wall -Wextra -Werror \
 	    -I"$L" -I"$A" -o "$W/device.ptx" "$L/device/cublas_device.cu" \
 	    >"$W/device-ptx.log" 2>&1

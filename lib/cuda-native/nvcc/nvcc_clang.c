@@ -9,16 +9,27 @@
  */
 
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "cn_clang.h"
 #include "nvcc.h"
+
+/* The per-major --cuda-path views of the SDK: clang MAJOR is given
+ * LIBDEVICE_VIEWS/MAJOR, whose libdevice was built by a clang of that major;
+ * the libdevices themselves are LIBDEVICE_DIR/MAJOR/. */
+#define LIBDEVICE_VIEWS "libexec/cuda-native/clang"
+#define LIBDEVICE_DIR "nvvm/libdevice"
+/* One more than the highest clang major the SDK can name. */
+#define LIBDEVICE_MAJOR_LIMIT 1000
 
 /* The status of a child that could not run its program. */
 #define EXEC_FAILED 127
@@ -104,6 +115,7 @@ nvcc_clang_find(struct nvcc_env *env)
 		nvcc_fail("%s", text);
 	}
 	snprintf(env->clang, sizeof(env->clang), "%s", found.path);
+	env->clang_major = found.major;
 }
 
 /*
@@ -203,4 +215,64 @@ nvcc_step(const struct nvcc_strv *argv, int echo)
 	if (WIFEXITED(status))
 		return (WEXITSTATUS(status));
 	return (WIFSIGNALED(status) ? SIGNAL_STATUS_BASE + WTERMSIG(status) : NVCC_EXIT_FAILED);
+}
+
+/*
+ * The clang majors the SDK has a libdevice for, ascending, as text ("21 23"):
+ * the numeric entries of LIBDEVICE_DIR.
+ * Time: O(entries).  Space: O(1).
+ */
+static void
+libdevice_majors(const struct nvcc_env *env, char *out, size_t size)
+{
+	char dir[4300];
+	DIR *d;
+	struct dirent *e;
+	int seen[LIBDEVICE_MAJOR_LIMIT] = { 0 };
+	int m;
+	size_t used = 0;
+
+	out[0] = '\0';
+	d = opendir((snprintf(dir, sizeof(dir), "%s/" LIBDEVICE_DIR, env->sdk), dir));
+	if (d == NULL)
+		return;
+	/* Time: O(entries).  Space: O(1). */
+	while ((e = readdir(d)) != NULL) {
+		char *end;
+		long v = strtol(e->d_name, &end, 10);
+
+		if (end != e->d_name && *end == '\0' && v > 0 && v < LIBDEVICE_MAJOR_LIMIT)
+			seen[v] = 1;
+	}
+	closedir(d);
+	for (m = 1; m < LIBDEVICE_MAJOR_LIMIT; m++)
+		if (seen[m] && used < size)
+			used += (size_t)snprintf(out + used, size - used, "%s%d",
+			    used == 0 ? "" : " ", m);
+}
+
+/*
+ * The --cuda-path for the job's clang: the SDK's view of its major.  A clang
+ * of a major the SDK has no libdevice for is refused by name, with the
+ * majors it has, before anything runs (exit 1).
+ * Time: O(entries of LIBDEVICE_DIR).  Space: O(1).
+ */
+const char *
+nvcc_cuda_path(const struct nvcc_env *env, char *buf, size_t size)
+{
+	struct stat st;
+	char tail[64], majors[256];
+
+	snprintf(tail, sizeof(tail), LIBDEVICE_VIEWS "/%d", env->clang_major);
+	snprintf(buf, size, "%s/%s", env->sdk, tail);
+	if (stat(buf, &st) == 0 && S_ISDIR(st.st_mode))
+		return (buf);
+	libdevice_majors(env, majors, sizeof(majors));
+	fflush(stdout);
+	fprintf(stderr, "%s: %s is clang %d, and this cuda-native SDK has libdevice "
+	    "only for clang %s; compile with one of those (CUDA_NATIVE_CLANG), or "
+	    "build an SDK with this clang (CUDA_NATIVE_CLANG=%s sh mksdk.sh)\n",
+	    NVCC_TOOL, env->clang, env->clang_major,
+	    majors[0] != '\0' ? majors : "none", env->clang);
+	exit(NVCC_EXIT_FAILED);
 }

@@ -12,6 +12,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * In an SDK tree, mksdk.sh writes cuda_native_libdevice.h beside this file:
+ * it refuses a CUDA compile by a clang whose major is not the one the
+ * libdevice of this --cuda-path was built by, naming the --cuda-path to use
+ * or the majors the SDK has (cuda-native-toolchain(7)).  clang includes this
+ * header in every CUDA compile, before it links libdevice.
+ */
+#if defined(__has_include)
+#if __has_include("cuda_native_libdevice.h")
+#include "cuda_native_libdevice.h"
+#endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

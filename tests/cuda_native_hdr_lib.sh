@@ -97,7 +97,9 @@ hdr_setup() {
 	[ $rc -eq 0 ] || { sed -n 1,10p "$W/mklibs.err" >&2; hdr_setup_failed "mklibs.sh failed (rc=$rc); it builds the libraries the SDK tree carries"; }
 	CUDA_NATIVE_LIBDIR=$W/libs
 	export CUDA_NATIVE_LIBDIR
-	sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
+	# The SDK is built by the clang the suite compiles with, so the libdevice
+	# at the SDK root is the one of its major (cuda-native-toolchain(7)).
+	CUDA_NATIVE_CLANG=$CXX sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
 	rc=$?
 	[ $rc -eq 0 ] || { sed -n 1,10p "$W/mksdk.err" >&2; hdr_setup_failed "mksdk.sh failed (rc=$rc); it builds the SDK tree"; }
 	ok "mksdk.sh builds the SDK tree"

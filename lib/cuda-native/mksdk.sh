@@ -61,6 +61,16 @@ LLVM_PKG_ROOT=/usr/local
 OFFLOAD_DIR=libexec/cuda-native/offload
 # The name of the SDK's clang configuration in OFFLOAD_DIR.
 CLANG_CONFIG_NAME=clang.cfg
+# Where the per-major --cuda-path views live: clang MAJOR is given
+# $LIBDEVICE_VIEWS/MAJOR, whose nvvm/libdevice is the libdevice of its major.
+LIBDEVICE_VIEWS=libexec/cuda-native/clang
+# The header cuda.h includes that refuses a clang the libdevice of its
+# --cuda-path was not built by (generated per view).
+LIBDEVICE_GUARD=cuda_native_libdevice.h
+# The clang majors the guard names: a refusal for every one of them the SDK
+# has no libdevice for.
+GUARD_MAJOR_FIRST=10
+GUARD_MAJOR_LAST=60
 # The two builds of libdevice's parts: as written, and flushing to zero.
 LIBDEVICE_MODES="ieee ftz"
 # clang's declarations of the __nv_ functions, in its resource include
@@ -147,13 +157,17 @@ offload_wrapper() {
 	return 0
 }
 
-# sdk_clang CLANG CONFIG: the SDK's bin/clang++ on standard output: a script
-# that runs CLANG with --config= the SDK's clang configuration (CONFIG,
-# relative to the tree) and every argument exactly as given.  It finds the
-# tree from its own resolved path, so the tree can move, and fails with the
-# file's name when the configuration is missing.  CLANG is written between
-# single quotes, so a CLANG holding one is refused.
-# Time: O(1).  Space: O(1).
+# sdk_clang CLANG MAJOR CONFIG VIEWS: the SDK's bin/clang++ on standard
+# output: a script that runs CLANG (clang MAJOR), or the clang
+# CUDA_NATIVE_CLANG names, with --config= the SDK's clang configuration
+# (CONFIG, relative to the tree) and every argument exactly as given, except
+# that a --cuda-path= naming this tree becomes the tree's view for the
+# clang's major (VIEWS/MAJOR), whose libdevice that clang built.  A clang of a
+# major the tree has no view for is refused by name with the majors it has.
+# It finds the tree from its own resolved path, so the tree can move, and
+# fails with the file's name when the configuration is missing.  CLANG is
+# written between single quotes, so a CLANG holding one is refused.
+# Time: O(arguments).  Space: O(arguments).
 sdk_clang() {
 	case $1 in
 	*"'"*)
@@ -166,17 +180,118 @@ sdk_clang() {
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# clang++ of the cuda-native SDK: $1 with the SDK's clang configuration,
-# which puts the SDK's offload tools (clang-linker-wrapper) on clang's program
-# path, so a CUDA compile and link needs no flag.  See cuda-native-toolchain(7).
+# clang++ of the cuda-native SDK: $1 (clang $2), or the clang
+# CUDA_NATIVE_CLANG names, with the SDK's clang configuration, which puts the
+# SDK's offload tools (clang-linker-wrapper) on clang's program path, and with
+# a --cuda-path of this SDK turned into the SDK's view for that clang's major,
+# whose libdevice a clang of that major built.  See cuda-native-toolchain(7).
 self=\$(/bin/realpath -- "\$0") || exit 1
-cfg=\${self%/bin/*}/$2
+sdk=\${self%/bin/*}
+cfg=\$sdk/$3
 if [ ! -r "\$cfg" ]; then
 	echo "clang++: the clang configuration of the cuda-native SDK, \$cfg, is missing; build the SDK again with mksdk.sh" >&2
 	exit 1
 fi
-exec '$1' --config="\$cfg" "\$@"
+clang='$1'
+major=$2
+if [ -n "\${CUDA_NATIVE_CLANG:-}" ]; then
+	clang=\$CUDA_NATIVE_CLANG
+	major=\$("\$clang" --version 2>/dev/null | sed -n 's/.*clang version \\([0-9][0-9]*\\)\\..*/\\1/p' | sed -n 1p)
+	if [ -z "\$major" ]; then
+		echo "clang++: CUDA_NATIVE_CLANG=\$clang does not say which clang version it is" >&2
+		exit 1
+	fi
+fi
+view=\$sdk/$4/\$major
+n=\$#
+while [ "\$n" -gt 0 ]; do
+	a=\$1
+	shift
+	n=\$((n - 1))
+	case \$a in
+	--cuda-path=*)
+		p=\$(/bin/realpath -- "\${a#--cuda-path=}" 2>/dev/null)
+		if [ "\$p" = "\$sdk" ]; then
+			if [ ! -d "\$view" ]; then
+				echo "clang++: \$clang is clang \$major, and this cuda-native SDK has libdevice only for clang \$(cd "\$sdk/$4" && ls | sort -n | tr '\\n' ' '); compile with one of those (CUDA_NATIVE_CLANG), or build an SDK with this clang (CUDA_NATIVE_CLANG=\$clang sh mksdk.sh)" >&2
+				exit 1
+			fi
+			a=--cuda-path=\$view
+		fi
+		;;
+	esac
+	set -- "\$@" "\$a"
+done
+# The SDK's CUDA 13.0 is newer than a clang 21 knows, and this may run any
+# clang the SDK has a libdevice for.  It is a driver warning, which a clang
+# configuration file does not turn off, so it is an argument here.
+exec "\$clang" --config="\$cfg" -Wno-unknown-cuda-version "\$@"
 EOF
+}
+
+# libdevice_guard MAJOR MAJORS: the header cuda.h includes, on standard
+# output, for a --cuda-path whose libdevice is the one of clang MAJOR, in an
+# SDK with libdevice for MAJORS (space separated), for a CUDA compile by a
+# clang of another major.  A major the SDK has a libdevice for gets a #warning
+# that names the view of its major: the compile still links this libdevice
+# (with clang's data layout warning), as it always did, and under -Werror it
+# stops on the named warning before the layout one.  A major the SDK has no
+# libdevice for stops with an #error that names it and the majors the SDK has.
+# Only the device side of a compile links libdevice, so only it is checked
+# (__CUDA_ARCH__); a host-only compile is left alone.
+# Time: O(majors).  Space: O(1).
+libdevice_guard() {
+	echo '/* Generated by mksdk.sh: the libdevice of this --cuda-path and its clang. */'
+	echo '#ifndef CUDA_NATIVE_LIBDEVICE_H'
+	echo '#define CUDA_NATIVE_LIBDEVICE_H'
+	echo "#define CUDA_NATIVE_LIBDEVICE_MAJOR $1"
+	echo "#define CUDA_NATIVE_LIBDEVICE_MAJORS \"$2\""
+	echo '#if defined(__CUDA_ARCH__) && defined(__clang__) && __clang_major__ != CUDA_NATIVE_LIBDEVICE_MAJOR'
+	_lg_kw=if
+	for _lg_m in $2; do
+		[ "$_lg_m" = "$1" ] && continue
+		echo "#$_lg_kw __clang_major__ == $_lg_m"
+		echo "#warning \"cuda-native: clang $_lg_m is compiling against the libdevice of clang $1, whose data layout differs; give clang --cuda-path=<sdk>/$LIBDEVICE_VIEWS/$_lg_m, or compile with the SDK's nvcc or bin/clang++, which do\""
+		_lg_kw=elif
+	done
+	_lg_m=$GUARD_MAJOR_FIRST
+	while [ "$_lg_m" -le "$GUARD_MAJOR_LAST" ]; do
+		case " $2 " in
+		*" $_lg_m "*) ;;
+		*)
+			echo "#$_lg_kw __clang_major__ == $_lg_m"
+			echo "#error \"cuda-native: clang $_lg_m is compiling, and this SDK has libdevice only for clang $2; compile with one of those, or build an SDK with this clang (CUDA_NATIVE_CLANG=<it> sh mksdk.sh)\""
+			_lg_kw=elif
+			;;
+		esac
+		_lg_m=$((_lg_m + 1))
+	done
+	echo '#else'
+	echo "#error \"cuda-native: this clang's major is not one this SDK has libdevice for (it has clang $2)\""
+	echo '#endif'
+	echo '#endif'
+	echo '#endif'
+}
+
+# libdevice_view TREE MAJOR MAJORS: TREE/$LIBDEVICE_VIEWS/MAJOR, the
+# --cuda-path for clang MAJOR: bin, lib64 and every entry of include link to
+# the tree (relative, so the tree can move), but nvvm/libdevice/libdevice.10.bc
+# is the libdevice of MAJOR and include/$LIBDEVICE_GUARD the guard of MAJOR.
+# Time: O(entries of include).  Space: O(entries of include).
+libdevice_view() {
+	_lv=$1/$LIBDEVICE_VIEWS/$2
+	_lv_up=../../../..
+	mkdir -p "$_lv/include" "$_lv/nvvm/libdevice" || return 1
+	for _lv_e in bin lib64; do
+		ln -s "$_lv_up/$_lv_e" "$_lv/$_lv_e" || return 1
+	done
+	ln -s "$_lv_up/../../nvvm/libdevice/$2/libdevice.10.bc" "$_lv/nvvm/libdevice/libdevice.10.bc" || return 1
+	for _lv_e in "$1"/include/*; do
+		_lv_n=${_lv_e##*/}
+		[ "$_lv_n" = "$LIBDEVICE_GUARD" ] && continue
+		ln -s "$_lv_up/../include/$_lv_n" "$_lv/include/$_lv_n" || return 1
+	done
+	libdevice_guard "$2" "$3" >"$_lv/include/$LIBDEVICE_GUARD"
 }
 
 # libdevice_dispatch DECLARES NAMES: the CUDA source of the dispatch module:
@@ -395,7 +510,7 @@ offload_wrapper "$ow_clang" "$cl_major" "$LLVM_PKG_ROOT" "$NEW/$OFFLOAD_DIR" || 
 # so the tree can move).  nvcc names it on every clang command, and the SDK's
 # bin/clang++ runs the clang with it.
 printf '%s\n' '-B<CFGDIR>' >"$NEW/$OFFLOAD_DIR/$CLANG_CONFIG_NAME" || exit 1
-sdk_clang "$ow_clang" "$OFFLOAD_DIR/$CLANG_CONFIG_NAME" >"$NEW/bin/clang++" || exit 1
+sdk_clang "$ow_clang" "$cl_major" "$OFFLOAD_DIR/$CLANG_CONFIG_NAME" "$LIBDEVICE_VIEWS" >"$NEW/bin/clang++" || exit 1
 chmod 755 "$NEW/bin/clang++" || exit 1
 mkdir -p "$NEW/share/cuda-native/schema" || exit 1
 # The questions libcudadevrt.a answers: a header of the device runtime, not of
@@ -574,38 +689,79 @@ printf '"nvptx_datalayout":"%s","archs":[%s],"ptx_version":{"string":"%s","major
 # function becomes a call of one or the other on the reflected mode.  The
 # dispatch module that links the three is not optimised, so the reflect
 # stays for the user's compile to resolve.
-LD_WORK=$NEW/nvvm/libdevice/build
-mkdir "$LD_WORK" || exit 1
+#
+# Bitcode is bound to the LLVM that wrote it: its nvptx64 data layout (clang
+# 23 adds i256:256 to clang 21's) and its intrinsics differ between majors,
+# and linking it into another major's module is a layout error.  So libdevice
+# is built once per clang major, each by its own clang: the SDK's clang, then
+# every other clang of the search (the base clang, the llvm21-23 ports) whose
+# major is not built yet, or the clangs CUDA_NATIVE_LIBDEVICE_CLANGS names
+# (none: only the SDK's clang).  Each goes to nvvm/libdevice/MAJOR/; the SDK's
+# own is also nvvm/libdevice/libdevice.10.bc, where clang looks for it.
+# build_libdevice CLANG WNO OUT WORK: libdevice for CLANG at OUT; WORK is a
+# scratch directory it makes and removes; WNO is the version-warning flag.
 # Time: O(size of libdevice) per mode.  Space: O(size of libdevice).
-for mode in $LIBDEVICE_MODES; do
-	flags=
-	[ "$mode" = ftz ] && flags="-DCN_LIBDEVICE_FTZ -fcuda-flush-denormals-to-zero"
-	"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
-	    --cuda-device-only -emit-llvm -S -O3 -nocudalib $WNO_VERSION $flags \
-	    -o "$LD_WORK/$mode.ll" "$HERE/libdevice/libdevice.cu" || exit 1
-	drop_module_flag "$LD_WORK/$mode.ll" "$LIBDEVICE_DROPPED_FLAG" || exit 1
-	sed -n 's/^define [^@]*@\(__nv_[A-Za-z0-9_]*\)(.*/\1/p' "$LD_WORK/$mode.ll" |
-	    sort -u >"$LD_WORK/$mode.names" || exit 1
-	sed "s/@__nv_/@__cn_${mode}_/g" "$LD_WORK/$mode.ll" >"$LD_WORK/$mode.renamed.ll" || exit 1
-	"$CLANG" --target=$NVPTX_TRIPLE -x ir -c -emit-llvm \
-	    -o "$LD_WORK/$mode.bc" "$LD_WORK/$mode.renamed.ll" || exit 1
+build_libdevice() {
+	_bl_clang=$1 _bl_wno=$2 _bl_out=$3 _bl_work=$4
+	mkdir "$_bl_work" || return 1
+	for mode in $LIBDEVICE_MODES; do
+		flags=
+		[ "$mode" = ftz ] && flags="-DCN_LIBDEVICE_FTZ -fcuda-flush-denormals-to-zero"
+		"$_bl_clang" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
+		    --cuda-device-only -emit-llvm -S -O3 -nocudalib $_bl_wno $flags \
+		    -o "$_bl_work/$mode.ll" "$HERE/libdevice/libdevice.cu" || return 1
+		drop_module_flag "$_bl_work/$mode.ll" "$LIBDEVICE_DROPPED_FLAG" || return 1
+		sed -n 's/^define [^@]*@\(__nv_[A-Za-z0-9_]*\)(.*/\1/p' "$_bl_work/$mode.ll" |
+		    sort -u >"$_bl_work/$mode.names" || return 1
+		sed "s/@__nv_/@__cn_${mode}_/g" "$_bl_work/$mode.ll" >"$_bl_work/$mode.renamed.ll" || return 1
+		"$_bl_clang" --target=$NVPTX_TRIPLE -x ir -c -emit-llvm \
+		    -o "$_bl_work/$mode.bc" "$_bl_work/$mode.renamed.ll" || return 1
+	done
+	if ! cmp -s "$_bl_work/ieee.names" "$_bl_work/ftz.names" || [ ! -s "$_bl_work/ieee.names" ]; then
+		echo "mksdk: the IEEE and FTZ builds of libdevice by $_bl_clang do not export the same functions" >&2
+		return 1
+	fi
+	libdevice_dispatch "$("$_bl_clang" -print-resource-dir)/include/$LIBDEVICE_DECLARES" \
+	    "$_bl_work/ieee.names" >"$_bl_work/dispatch.cu" || return 1
+	"$_bl_clang" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
+	    --cuda-device-only -emit-llvm -S -O3 -nocudalib $_bl_wno \
+	    -Xclang -disable-llvm-passes \
+	    -Xclang -mlink-bitcode-file -Xclang "$_bl_work/ieee.bc" \
+	    -Xclang -mlink-bitcode-file -Xclang "$_bl_work/ftz.bc" \
+	    -o "$_bl_work/libdevice.ll" "$_bl_work/dispatch.cu" || return 1
+	drop_module_flag "$_bl_work/libdevice.ll" "$LIBDEVICE_DROPPED_FLAG" || return 1
+	mkdir -p "$(dirname -- "$_bl_out")" || return 1
+	"$_bl_clang" --target=$NVPTX_TRIPLE -x ir -c -emit-llvm \
+	    -o "$_bl_out" "$_bl_work/libdevice.ll" || return 1
+	rm -rf -- "$_bl_work"
+}
+build_libdevice "$CLANG" "$WNO_VERSION" "$NEW/nvvm/libdevice/$cl_major/libdevice.10.bc" \
+    "$NEW/nvvm/libdevice/build" || exit 1
+cp "$NEW/nvvm/libdevice/$cl_major/libdevice.10.bc" "$NEW/nvvm/libdevice/libdevice.10.bc" || exit 1
+LIBDEVICE_MAJORS=$cl_major
+case ${CUDA_NATIVE_LIBDEVICE_CLANGS-} in
+none) ld_others= ;;
+'') ld_others="$CN_CLANG_BASE $CN_CLANG_PORTS" ;;
+*) ld_others=$CUDA_NATIVE_LIBDEVICE_CLANGS ;;
+esac
+# Time: O(clangs x size of libdevice).  Space: O(size of libdevice).
+for ld_clang in $ld_others; do
+	cn_clang_has_nvptx "$ld_clang" || continue
+	ld_v=$(cn_clang_version "$ld_clang")
+	ld_major=${ld_v%% *}
+	[ -n "$ld_major" ] && [ "$ld_major" -ge "$CN_CLANG_MIN" ] || continue
+	case " $LIBDEVICE_MAJORS " in *" $ld_major "*) continue ;; esac
+	# Every supported clang knows the warning flag; the SDK's 13.0 is newer
+	# than the CUDA version a clang 21 or 23 knows.
+	if build_libdevice "$ld_clang" -Wno-unknown-cuda-version \
+	    "$NEW/nvvm/libdevice/$ld_major/libdevice.10.bc" "$NEW/nvvm/libdevice/build-$ld_major"; then
+		LIBDEVICE_MAJORS="$LIBDEVICE_MAJORS $ld_major"
+	else
+		rm -rf -- "$NEW/nvvm/libdevice/build-$ld_major" "$NEW/nvvm/libdevice/$ld_major"
+		echo "mksdk: notice: $ld_clang (clang $ld_major) did not build libdevice; the SDK has no libdevice for clang $ld_major" >&2
+	fi
 done
-if ! cmp -s "$LD_WORK/ieee.names" "$LD_WORK/ftz.names" || [ ! -s "$LD_WORK/ieee.names" ]; then
-	echo "mksdk: the IEEE and FTZ builds of libdevice do not export the same functions" >&2
-	exit 1
-fi
-libdevice_dispatch "$("$CLANG" -print-resource-dir)/include/$LIBDEVICE_DECLARES" \
-    "$LD_WORK/ieee.names" >"$LD_WORK/dispatch.cu" || exit 1
-"$CLANG" -x cuda --cuda-path="$NEW" --cuda-gpu-arch=$LIBDEVICE_ARCH \
-    --cuda-device-only -emit-llvm -S -O3 -nocudalib $WNO_VERSION \
-    -Xclang -disable-llvm-passes \
-    -Xclang -mlink-bitcode-file -Xclang "$LD_WORK/ieee.bc" \
-    -Xclang -mlink-bitcode-file -Xclang "$LD_WORK/ftz.bc" \
-    -o "$LD_WORK/libdevice.ll" "$LD_WORK/dispatch.cu" || exit 1
-drop_module_flag "$LD_WORK/libdevice.ll" "$LIBDEVICE_DROPPED_FLAG" || exit 1
-"$CLANG" --target=$NVPTX_TRIPLE -x ir -c -emit-llvm \
-    -o "$NEW/nvvm/libdevice/libdevice.10.bc" "$LD_WORK/libdevice.ll" || exit 1
-rm -rf -- "$LD_WORK" || exit 1
+LIBDEVICE_MAJORS=$(printf '%s\n' $LIBDEVICE_MAJORS | sort -n | tr '\n' ' ' | sed 's/ $//')
 # The libraries: the runtime (shared and static), the device runtime
 # archive and the driver the runtime opens.  nvcc's link line names
 # lib64/stubs, so that -lcuda links without a driver on the build host; the
@@ -624,6 +780,12 @@ mkdir "$NEW/lib64/stubs" || exit 1
 ln -s ../libcuda.so.1 "$NEW/lib64/stubs/libcuda.so" || exit 1
 ln -s ../libnvidia-ml.so.1 "$NEW/lib64/stubs/libnvidia-ml.so" || exit 1
 
+# The guard every CUDA compile includes (cuda.h), and one --cuda-path view
+# per libdevice major, now that include/ is complete.
+libdevice_guard "$cl_major" "$LIBDEVICE_MAJORS" >"$NEW/include/$LIBDEVICE_GUARD" || exit 1
+for ld_major in $LIBDEVICE_MAJORS; do
+	libdevice_view "$NEW" "$ld_major" "$LIBDEVICE_MAJORS" || exit 1
+done
 # mktemp made NEW mode 0700; give the tree the usual directory mode.
 chmod 755 "$NEW" || exit 1
 # OUT may have changed while the tree was built: check it again, rename

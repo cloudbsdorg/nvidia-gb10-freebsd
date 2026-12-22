@@ -725,8 +725,13 @@ expect_rc "the packager container has no cloudbsd keys, and we say so" $? 0
 
 # ---- the ELF path --------------------------------------------------------
 # clang's CUDA driver runs our fatbinary and puts the container in the
-# object it writes.
-"$CXX" -x cuda --cuda-path="$SDK" --cuda-gpu-arch=sm_120 \
+# object it writes.  The SDK's --cuda-path for a clang is the view of its
+# major (libexec/cuda-native/clang/MAJOR, whose libdevice that major built);
+# the SDK root serves the clang that built the SDK.
+cxx_major=$("$CXX" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+CXX_CUDA_PATH=$SDK/libexec/cuda-native/clang/$cxx_major
+[ -n "$cxx_major" ] && [ -d "$CXX_CUDA_PATH" ] || CXX_CUDA_PATH=$SDK
+"$CXX" -x cuda --cuda-path="$CXX_CUDA_PATH" --cuda-gpu-arch=sm_120 \
     "$K/vector_add.cu" -c -o "$W/vector_add.o" >"$W/vector_add.log" 2>&1
 rc=$?
 [ $rc -eq 0 ] && [ -s "$W/vector_add.o" ]

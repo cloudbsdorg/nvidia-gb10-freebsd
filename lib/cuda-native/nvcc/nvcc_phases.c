@@ -153,13 +153,17 @@ compile_cmd(const struct nvcc_job *job, const struct nvcc_env *env,
     const struct nvcc_input *in, const struct nvcc_archs *archs,
     struct nvcc_strv *cmd)
 {
-	char text[4300], cccl[4200];
+	char text[4300], cccl[4200], view[4300];
+	const char *root = env->sdk;
 
 	clang_head(env, cmd);
 	nvcc_strv_add(cmd, "-x");
 	nvcc_strv_add(cmd, lang_name(in->lang));
 	if (in->lang == NVCC_LANG_CUDA) {
-		snprintf(text, sizeof(text), "--cuda-path=%s", env->sdk);
+		/* The view of the clang's major: its --cuda-path and, so that
+		 * cuda.h finds the guard of that major first, its include. */
+		root = nvcc_cuda_path(env, view, sizeof(view));
+		snprintf(text, sizeof(text), "--cuda-path=%s", root);
 		nvcc_strv_add(cmd, text);
 		if (nvcc_sdk_fix_needed(env, NVCC_FIX_UNKNOWN_VERSION))
 			nvcc_strv_add(cmd, "-Wno-unknown-cuda-version");
@@ -167,7 +171,7 @@ compile_cmd(const struct nvcc_job *job, const struct nvcc_env *env,
 		if (archs != NULL)
 			arch_args(archs, cmd);
 	}
-	snprintf(text, sizeof(text), "-I%s/include", env->sdk);
+	snprintf(text, sizeof(text), "-I%s/include", root);
 	nvcc_strv_add(cmd, text);
 	if (nvcc_sdk_cccl(env, cccl, sizeof(cccl))) {
 		nvcc_strv_add(cmd, "-isystem");

@@ -151,7 +151,10 @@ export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 FIX=$W/fix
 FAKE=$W/fake
 mkdir -p "$FIX" "$FAKE/bin" "$FAKE/include" "$FAKE/lib64/stubs" "$FAKE/nvvm/libdevice" \
-    "$FAKE/libexec/cuda-native/offload"
+    "$FAKE/libexec/cuda-native/offload" "$FAKE/nvvm/libdevice/21" "$FAKE/libexec/cuda-native/clang/21"
+# The SDK's view for clang 21 (the fixture clang's major): the --cuda-path
+# nvcc gives clang 21, whose nvvm/libdevice is the libdevice of clang 21.
+FAKE_VIEW=$FAKE/libexec/cuda-native/clang/21
 cp "$SDK/bin/nvcc" "$FAKE/bin/nvcc"
 # The SDK's clang configuration, which nvcc names on every clang command.
 FAKE_CFG=$FAKE/libexec/cuda-native/offload/clang.cfg
@@ -515,17 +518,35 @@ nvc -c plain.cpp
 ! grep -q -- '__NVCC__\|__CUDACC_VER' "$FIXLOG"
 expect_rc "a plain C++ source gets no __NVCC__ or version macros" $? 0
 nvc -c t.cu
-has_line "-Wno-unknown-cuda-version" && has_line "--cuda-path=$FAKE" && has_line "-x cuda"
-expect_rc "clang gets -Wno-unknown-cuda-version, --cuda-path=<sdk> and -x cuda" $? 0
+has_line "-Wno-unknown-cuda-version" && has_line "--cuda-path=$FAKE_VIEW" && has_line "-x cuda"
+expect_rc "clang gets -Wno-unknown-cuda-version, --cuda-path=<the SDK's view for its major> and -x cuda" $? 0
+# A clang of a major the SDK has no libdevice for is refused by name, with
+# the majors the SDK has, and nothing runs.
+cat >"$FIX/clang22++" <<'EOF'
+#!/bin/sh
+case $1 in
+--print-targets) echo '  nvptx64    - NVIDIA PTX 64-bit'; exit 0 ;;
+--version) echo 'clang version 22.1.0'; exit 0 ;;
+esac
+printf 'clang22++ %s\n' "$*" >>"$FIXLOG"
+exit 0
+EOF
+chmod 755 "$FIX/clang22++"
+: >"$FIXLOG"
+CUDA_NATIVE_CLANG=$FIX/clang22++ "$FAKE/bin/nvcc" -c t.cu >"$W/out" 2>"$W/err"
+rc=$?
+[ $rc -eq 1 ] && [ ! -s "$FIXLOG" ] && grep -qF "$FIX/clang22++ is clang 22" "$W/err" &&
+    grep -q 'libdevice only for clang 21' "$W/err"
+expect_rc "nvcc refuses a clang 22 by name, with the majors the SDK has, and runs nothing" $? 0
 mkdir -p "$W/bin2"
 ln -s "$FAKE/bin/nvcc" "$W/bin2/nvcc"
 : >"$FIXLOG"
 CUDA_NATIVE_CLANG=$FIX/clang++ "$W/bin2/nvcc" -c t.cu >/dev/null 2>&1
-has_line "--cuda-path=$FAKE"
+has_line "--cuda-path=$FAKE_VIEW"
 expect_rc "the SDK is found through a symbolic link to nvcc" $? 0
 : >"$FIXLOG"
 CUDA_NATIVE_CLANG=$FIX/clang++ PATH="$FAKE/bin:$PATH" nvcc -c t.cu >/dev/null 2>&1
-has_line "--cuda-path=$FAKE"
+has_line "--cuda-path=$FAKE_VIEW"
 expect_rc "the SDK is found when nvcc is run by name from PATH" $? 0
 nvc -c -Xcompiler -fPIC -Xcompiler=-Wall t.cu
 has_line "-Xarch_host -fPIC" && has_line "-Xarch_host -Wall"
@@ -666,7 +687,8 @@ in_mutant() {
 	name=$1
 	shift
 	mkdir -p "$W/mutants/$name/sdk/bin" "$W/mutants/$name/sdk/include" \
-	    "$W/mutants/$name/sdk/libexec/cuda-native/offload"
+	    "$W/mutants/$name/sdk/libexec/cuda-native/offload" \
+	    "$W/mutants/$name/sdk/nvvm/libdevice/21" "$W/mutants/$name/sdk/libexec/cuda-native/clang/21"
 	cp "$W/mutants/$name/bin/nvcc" "$W/mutants/$name/sdk/bin/nvcc"
 	cp "$FAKE_CFG" "$W/mutants/$name/sdk/libexec/cuda-native/offload/clang.cfg"
 	: >"$FIXLOG"
