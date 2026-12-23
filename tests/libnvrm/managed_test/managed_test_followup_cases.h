@@ -263,3 +263,89 @@ test_init_flags(void)
 	}
 	teardown();
 }
+
+/* A handle that is closed already is refused with a message in err: a caller
+ * that prints err prints why, not what the buffer held before. */
+static void
+test_close_closed_message(void)
+{
+	nvrm_managed *m;
+	char err[NVRM_MANAGED_ERRLEN] = "an older message";
+	char none[2] = { 'x', 'y' };
+
+	setup(1);
+	m = session(clients[0]);
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
+	CHECK_EQ(nvrm_managed_close(m, err, sizeof(err)), NVRM_E_INVAL);
+	CHECK_STR(err, nvrm_managed_errmsg(m));
+	CHECK(strstr(err, "closed") != NULL);
+	/* no room for a message: none is written */
+	CHECK_EQ(nvrm_managed_close(m, none, 0), NVRM_E_INVAL);
+	CHECK(none[0] == 'x' && none[1] == 'y');
+	/* no session at all is no error, and has no message */
+	(void)strlcpy(err, "an older message", sizeof(err));
+	CHECK_EQ(nvrm_managed_close(NULL, err, sizeof(err)), NVRM_OK);
+	CHECK_STR(err, "");
+	teardown();
+}
+
+/* The transport's UUID query, watched: whether the client was locked. */
+static const nvrm_uvm_ops *watched_ops;
+static nvrm_client *watched_client;
+static int uuid_queries, uuid_unlocked;
+
+/* Another thread, which tries the lock: the thread that holds it could take
+ * it again. */
+static void *
+try_client_lock(void *arg)
+{
+	nvrm_client *cl = arg;
+
+	if (pthread_mutex_trylock(&cl->errlock) == 0) {
+		uuid_unlocked++;
+		(void)pthread_mutex_unlock(&cl->errlock);
+	}
+	return (NULL);
+}
+
+static int
+watch_gpu_uuid(nvrm_bclient *c, uint8_t uuid[16], char *err, size_t errlen)
+{
+	pthread_t t;
+
+	uuid_queries++;
+	CHECK_EQ(pthread_create(&t, NULL, try_client_lock, watched_client), 0);
+	CHECK_EQ(pthread_join(t, NULL), 0);
+	return (watched_ops->gpu_uuid(c, uuid, err, errlen));
+}
+
+/* The query may make a subdevice on the client's device, and so does the
+ * client's first channel, under the client's lock: the RM allows one, so the
+ * query holds that lock too. */
+static void
+test_uuid_holds_client(void)
+{
+	const nvrm_mem_ops *saved;
+	nvrm_mem_ops mops;
+	nvrm_uvm_ops uvm;
+	nvrm_managed *m;
+
+	setup(1);
+	watched_client = clients[0];
+	saved = clients[0]->mops;
+	watched_ops = saved->uvm;
+	uvm = *watched_ops;
+	uvm.gpu_uuid = watch_gpu_uuid;
+	mops = *saved;
+	mops.uvm = &uvm;
+	uuid_queries = uuid_unlocked = 0;
+	clients[0]->mops = &mops;
+	m = session(clients[0]);
+	CHECK_EQ(add_gpu(m, clients[0], NULL), NVRM_OK);
+	CHECK_EQ(uuid_queries, 1);
+	CHECK_EQ(uuid_unlocked, 0);
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
+	clients[0]->mops = saved;
+	expect_clean();
+	teardown();
+}

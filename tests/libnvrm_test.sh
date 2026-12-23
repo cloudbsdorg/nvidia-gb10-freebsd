@@ -37,6 +37,7 @@ unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL NVRM_TEST_SKIP NVRM_TEST_ONL
 
 PASS=0
 FAIL=0
+SKIPPED=0
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 # covgate FILE...: the coverage gate over an llvm-cov export on stdin.  An empty
@@ -342,13 +343,16 @@ if [ -n "$UVMHDR" ]; then
 	cc -std=gnu11 -Wall -Wextra -Werror -I"$UVMHDR" -I"$UVMHDR/../.." -I"$L" -o "$W/cov/uvm_abi_test" "$T/uvm_abi_test.c" >"$W/cc-uvm-abi.log" 2>&1
 	rc=$?
 	expect_rc "uvm_abi_test compiles: every size, offset and number matches the module's header" $rc 0
-	[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-uvm-abi.log"
-	"$W/cov/uvm_abi_test" >"$W/uvm_abi_test.out" 2>&1
-	rc=$?
-	expect_rc "uvm_abi_test (the native request word is the module's own)" $rc 0
+	if [ $rc -eq 0 ]; then
+		"$W/cov/uvm_abi_test" >"$W/uvm_abi_test.out" 2>&1
+		rc=$?
+		expect_rc "uvm_abi_test (the native request word is the module's own)" $rc 0
+	else
+		sed -n 1,20p "$W/cc-uvm-abi.log"
+	fi
 else
 	printf 'skip UVMSYS does not name the UVM module'"'"'s sys directory: the ABI cross-check did not run\n'
-	SKIPPED=$((${SKIPPED:-0} + 1))
+	SKIPPED=$((SKIPPED + 1))
 fi
 # The client's message lock: two threads make failing waits and status queries
 # on one client; ThreadSanitizer must report no race.
@@ -503,13 +507,15 @@ expect_rc "an invalid SYSDIR diagnostic says how to set the sys tree" $rc 0
 
 # The discovery files carry a few helpers of the memory calls (the Capsicum
 # limit of a spare, the fake GPU's identity, the RM system call table), so
-# their gate counts the discovery tests and the memory tests together.
-(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw)
+# their gate counts the discovery tests and the memory tests together.  The
+# channel class file meets a subdevice that the managed transport kept: that
+# case is managed_rm_test's.
+(cd "$W/cov" && llvm-profdata merge -o core.profdata core.*.profraw mem.*.profraw mon.*.profraw && llvm-profdata merge -o rm.profdata rm.*.profraw rmmem.*.profraw rmmon.*.profraw managedrm.*.profraw)
 GATED="nvrm.c nvrm_registry.c nvrm_query.c nvrm_family.c nvrm_cap.c nvrm_fake.c nvrm_fake_profile.c nvrm_fake_monitor.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c nvrm_names.c nvrm_monitor.c nvrm_monitor_json.c nvrm_monitor_schema.c"
 (cd "$W/cov" && llvm-cov export -object ./core_test -object ./mem_test -object ./monitor_test -instr-profile=core.profdata --summary-only 2>> "$W/cov.err" | covgate $GATED)
 rc=$?
 expect_rc "core + fake backend: 100% line and branch coverage" $rc 0
-(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
+(cd "$W/cov" && llvm-cov export -object ./rm_test -object ./rm_mem_test -object ./rm_monitor_test -object ./managed_rm_test -instr-profile=rm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_call.c nvrm_rm_osinfo.c nvrm_rm_open.c nvrm_rm_gpu.c nvrm_rm_prop.c nvrm_rm_chan_class.c nvrm_rm.c nvrm_rm_monitor.c)
 rc=$?
 expect_rc "RM backend: 100% line and branch coverage by the scripted kernel" $rc 0
 # the memory gate counts mem_test alone: channel tests must not hide a gap
@@ -1523,6 +1529,59 @@ expect_rc "chan_probe --json validates against the schema" $rc 0
 _gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/chan.json" 2>/dev/null)
 [ "$_gpus" = 2 ]; rc=$?
 expect_rc "chan_probe --json holds one entry per GPU" $rc 0
+# the managed-session probe, which is run by hand on a card: every step of it
+# goes red on the fault it is for (managed_probe_test), and on the fake UVM
+# device it passes on every GPU.  The node steps need the real node.
+cc $CINC -Werror -o "$W/managed_probe_test" "$T/managed_probe_test.c" $LIBSRC >"$W/cc-managed-probe-test.log" 2>&1
+rc=$?
+expect_rc "managed_probe_test compiles" $rc 0
+if [ $rc -eq 0 ]; then
+	HOME=$W TMPDIR=$W "$W/managed_probe_test" >"$W/managed_probe_test.out" 2>&1
+	rc=$?
+	expect_rc "managed_probe_test (every probe step fails on its own fault, by a scripted node and the fake UVM device)" $rc 0
+	[ $rc -eq 0 ] || grep '^FAIL' "$W/managed_probe_test.out" | head -20
+else
+	sed -n 1,20p "$W/cc-managed-probe-test.log"
+fi
+sh "$T/build-probes.sh" "$O/lib" "$W" managed_probe >"$W/cc-managed-probe.log" 2>&1
+rc=$?
+expect_rc "managed_probe builds against libnvrm (build-probes.sh, -Werror)" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed-probe.log"
+NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/managed_probe" >"$W/managed-probe.out" 2>&1
+rc=$?
+expect_rc "managed_probe passes every step on two fake GPUs" $rc 0
+_missing=
+for g in 0 1; do for s in open gpu_add gpu_remove chan_create gpu_add_with_channel chan_unregister chan_register alloc account free free_again alloc_taken close close_again cleanup; do
+	grep -q "^PASS gpu $g ([^)]*) $s: " "$W/managed-probe.out" || _missing="$_missing gpu$g:$s"
+done; done
+[ -z "$_missing" ] && ! grep -q '^FAIL' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe reports every step on each GPU as PASS${_missing:+ (missing:$_missing)}" $rc 0
+[ $rc -eq 0 ] || sed -n 1,40p "$W/managed-probe.out"
+grep -q '^INFO gpu 0 .* node: not run: the fake backend has no device node' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe says that the node steps did not run on the fake backend" $rc 0
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=nogpu "$W/managed_probe" >"$W/managed-probe-nogpu.out" 2>&1
+rc=$?
+if [ $rc -eq 101 ] && grep -q '^FAIL enumerate: no GPU' "$W/managed-probe-nogpu.out"; then ok "managed_probe plant: no GPU is a FAIL (rc 101), never a pass"; else bad "managed_probe plant: no GPU gave rc=$rc"; fi
+NVRM_BACKEND=fake NVRM_FAKE_FAIL=chancreate "$W/managed_probe" >"$W/managed-probe-refused.out" 2>&1
+rc=$?
+if [ $rc -ne 0 ] && grep -q '^FAIL gpu 0 .* chan_create: .*the channel create failed (injected)' "$W/managed-probe-refused.out" && grep -q '^FAIL gpu 0 .* alloc: not reached' "$W/managed-probe-refused.out"; then
+	ok "managed_probe: a refused channel says why and the steps after it are not reached"
+else
+	bad "managed_probe: the refused channel gave rc=$rc: $(grep -m2 '^FAIL gpu 0' "$W/managed-probe-refused.out")"
+fi
+"$W/managed_probe" --no-such-option >"$W/managed-probe-usage.out" 2>&1
+rc=$?
+expect_rc "managed_probe refuses an unknown option (rc 102)" $rc 102
+NVRM_BACKEND=fake NVRM_FAKE_PROFILE=discrete,unified "$W/managed_probe" --json >"$W/managed-probe.json" 2>&1
+rc=$?
+expect_rc "managed_probe --json prints one document" $rc 0
+python3 -I "$T/schema_validate.py" "$T/schema/managed-probe-1.schema.json" "$W/managed-probe.json" >"$W/managed-probe-schema.log" 2>&1
+rc=$?
+expect_rc "managed_probe --json validates against the schema" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-schema.log"
+_gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/managed-probe.json" 2>/dev/null)
+[ "$_gpus" = 2 ]; rc=$?
+expect_rc "managed_probe --json holds one entry per GPU" $rc 0
 # the launch probe of the boot kit, built against the library under test and run on the
 # fake software GPU (on the test boot it runs on the driver): a kernel launched
 # through the compute calls, its word read back
@@ -2539,5 +2598,5 @@ done
 cmp -s "$D/usr/share/nvrm/schema/nvrm-info-2.schema.json" "$SCHEMA"; rc=$?
 expect_rc "installed schema is the checked-in schema" $rc 0
 
-printf '\nlibnvrm_test: %d ok, %d FAILED\n' "$PASS" "$FAIL"
+printf '\nlibnvrm_test: %d ok, %d FAILED, %d skipped\n' "$PASS" "$FAIL" "$SKIPPED"
 exit $FAIL

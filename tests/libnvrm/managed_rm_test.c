@@ -41,6 +41,8 @@
 
 #include "managed_rm_test/managed_rm_test_cases.h"
 
+#include "managed_rm_test/managed_rm_test_uuid_cases.h"
+
 #include "managed_rm_test/managed_rm_test_close_cases.h"
 
 #define RM_TESTS(X, N)							\
@@ -50,6 +52,10 @@
 	X("open", test_mm_bind)						\
 	X("uuid", test_gpu_uuid)					\
 	X("uuid", test_gpu_uuid_refusals)				\
+	X("uuid", test_gpu_uuid_with_channel)				\
+	X("uuid", test_gpu_uuid_with_channel_refusals)			\
+	X("uuid", test_gpu_uuid_then_channel)				\
+	X("uuid", test_gpu_uuid_free_refused)				\
 	X("reg", test_registrations)					\
 	X("reg", test_registration_failures)				\
 	X("map", test_range_map)					\

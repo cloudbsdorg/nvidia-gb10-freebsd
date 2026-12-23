@@ -324,7 +324,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
 | Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
 | Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
-| Managed-memory session (libnvrm, `nvrm_managed(3)`) | passes against a simulated UVM device (the fake backend) and against a scripted `/dev/nvidia-uvm` and RM (the native transport); untested against the real module |
+| Managed-memory session (libnvrm, `nvrm_managed(3)`) | passes against a simulated UVM device (the fake backend) and against a scripted `/dev/nvidia-uvm` and RM (the native transport); untested against the real module (`managed_probe` is the check to run there) |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
@@ -1224,7 +1224,7 @@ its own directory, named once in a `.def` file. (The fake backend's made-up prof
 | RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
 | fake backend (channels, the software GPU memory model, semaphores, events, the monitor provider, the lookup of profiles) | `nvrm_fake*.c`; the made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c` |
 | channels, compute, semaphores and events, monitor | `nvrm_chan*.c`, `nvrm_compute*.c`, `nvrm_cs.c`, `nvrm_sem*.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
-| managed session (UVM device: descriptors, registration, common-address ranges) | `nvrm_mem_managed*.c` (the core), `nvrm_fake_uvm.c` and `nvrm_rm_uvm.c` (the two transports, named by the `uvm` member of each backend's memory table), `nvrm_uvm_abi.h` |
+| managed session (UVM device: descriptors, registration, common-address ranges) | `nvrm_mem_managed*.c` (the core), `nvrm_fake_uvm.c` and `nvrm_rm_uvm.c` (the two transports, named by the `uvm` member of each backend's memory table), `nvrm_uvm_abi.h`; the private contracts are `nvrm_managed_priv.h` and `nvrm_rm_uvm.h` |
 | public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_managed.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
 | chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
 | platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
@@ -1379,6 +1379,18 @@ closes and only the host-side records go after it. A fork child only forgets the
   its status comes from the probe on the card, and its detail holds the two launch lines and the latency
   line of the probe, or its FAIL lines with the word read, the word wanted, the channel's state and the
   QMD. `libnvrm` has `nvrm_compute_*` for it (see `nvrm_compute(3)`).
+
+`managed_probe` is the live check of the managed session (`nvrm_managed(3)`). It is not part of the kit's
+run: it needs a native `nvidia-uvm.ko` (no Linux or LinuxKPI dependency) loaded beside `nvidia.ko`. For every
+GPU it first talks to `/dev/nvidia-uvm` directly and writes down the errno of each answer,
+and the rmStatus too when the call is an ioctl (open, a request before the initialisation, unknown flags, initialize, the memory-map binding, an unknown GPU,
+an unknown request, `mmap` with the offset equal to the address and with another one), then runs the library's
+session: open, add the GPU without and with a channel, register and unregister the channel, map, free, close,
+and the refusals of a taken address, a second free and a second close. It touches no managed memory from the
+CPU or the GPU. Build it with `sh tests/libnvrm/build-probes.sh LIBDIR OUTDIR managed_probe`; without an
+argument it prints a line per step, with `--json` one document
+(`tests/libnvrm/schema/managed-probe-1.schema.json`). The exit status is the number of failed steps (at most
+100), 101 when no GPU was found, 102 for a bad command line. On the fake backend the direct part is not run.
 
 The environment check fails when a loaded file other than the kernel, or a module record in such a
 file, has a Linux-layer name listed by `guard_layer_name`, or when `compat.linux` answers. Module

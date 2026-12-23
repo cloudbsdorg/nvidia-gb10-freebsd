@@ -59,6 +59,9 @@ nvrm_managed_unref(nvrm_managed *m)
 		session_free(m);
 }
 
+/* What every call on a handle without a session is told. */
+static const char closed_msg[] = "the session was closed, or never opened";
+
 int
 nvrm_managed_is_live(const nvrm_managed *m)
 {
@@ -83,19 +86,25 @@ nvrm_managed_step_fail(nvrm_managed *m, int rc, const char *what,
 	return (nvrm_managed_fail(m, rc, "%s: %s", what, detail));
 }
 
-/* The session's message into a caller's buffer (none: no buffer). */
+/* A message into a caller's buffer (none: no buffer). */
+static void
+put_msg(char *err, size_t errlen, const char *msg)
+{
+	if (err != NULL && errlen > 0)
+		snprintf(err, errlen, "%s", msg);
+}
+
 void
 nvrm_managed_copy_msg(const nvrm_managed *m, char *err, size_t errlen)
 {
-	if (err != NULL && errlen > 0)
-		snprintf(err, errlen, "%s", m->errmsg);
+	put_msg(err, errlen, m->errmsg);
 }
 
 const char *
 nvrm_managed_errmsg(nvrm_managed *m)
 {
 	if (!nvrm_managed_is_live(m))
-		return ("the session was closed, or never opened");
+		return (closed_msg);
 	/* a copy of the calling thread's own, one per session */
 	return (nvrm_thread_msg(m, &m->lock, m->errmsg));
 }
@@ -306,7 +315,10 @@ nvrm_managed_gpu_add(nvrm_managed *m, nvrm_client *cl,
 	g->cl = cl;
 	g->g.bc = cl->bc;
 	d[0] = '\0';
+	/* locked: it may make a subdevice, as the first channel does */
+	lock_client(cl);
 	rc = m->ops->gpu_uuid(cl->bc, g->g.uuid, d, sizeof(d));
+	unlock_client(cl);
 	if (rc != NVRM_OK) {
 		rc = nvrm_managed_step_fail(m, rc, "the GPU's UUID", d);
 		goto freeg;
@@ -444,10 +456,13 @@ nvrm_managed_close(nvrm_managed *m, char *err, size_t errlen)
 	int rc, first;
 	int mine, last;
 
+	put_msg(err, errlen, "");
 	if (m == NULL)
 		return (NVRM_OK);
-	if (!nvrm_managed_is_live(m))
+	if (!nvrm_managed_is_live(m)) {
+		put_msg(err, errlen, closed_msg);
 		return (NVRM_E_INVAL);
+	}
 	(void)pthread_mutex_lock(&m->lock);
 	m->errmsg[0] = '\0';
 	mine = nvrm_owner_is_me(&m->owner);

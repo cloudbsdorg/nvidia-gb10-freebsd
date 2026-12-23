@@ -242,7 +242,7 @@ schema_closing(FILE *fp)
 	/* the codes of schema 1.0: the monitor never talks to the UVM module,
 	 * so NVRM_E_AGAIN (and any code after it) is not one it answers with
 	 * and the published enum stays as it was */
-	for (i = 1; i < NVRM_E_AGAIN; i++)
+	for (i = 1; i <= MONITOR_LAST_ERROR; i++)
 		fprintf(fp, "%s\"%s\"", i != 1 ? ", " : "", nvrm_error_id(i));
 	fputs("] },\n"
 	    "            \"message\": { \"type\": \"string\" }\n"

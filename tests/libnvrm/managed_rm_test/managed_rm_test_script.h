@@ -15,6 +15,7 @@
 #define H_VASPACE	0xd1a00002u
 #define H_CHANNEL	0xd1a00033u
 #define H_SUBDEV	0xd1a00100u
+#define H_USERMODE	0xd1a00200u	/* made with the client's first channel */
 
 static void
 fail_calloc_at(int n)
@@ -224,6 +225,8 @@ static struct {
 	int		fail_ioctl;	/* the next RM ioctl fails */
 	unsigned	allocs, frees, controls;
 	NvHandle	freed;
+	NvHandle	live;		/* the device's subdevice, 0: none */
+	NvHandle	asked;		/* the object of the last control */
 } R;
 
 static int
@@ -238,18 +241,35 @@ r_ioctl(int fd, unsigned long cmd, void *arg)
 	if (cmd == IOC_RM_ALLOC) {
 		NVOS21_PARAMETERS *p = arg;
 
+		if (p->hClass == nvrm_rm_usermode_class()) {
+			CHECK(R.live != 0);
+			CHECK_EQ(p->hObjectParent, R.live);
+			p->hObjectNew = H_USERMODE;
+			p->status = NV_OK;
+			return (0);
+		}
 		R.allocs++;
 		CHECK_EQ(p->hClass, NV20_SUBDEVICE_0);
 		CHECK_EQ(p->hObjectParent, H_DEVICE);
-		p->hObjectNew = H_SUBDEV;
 		p->status = R.alloc_status;
+		/* a device has one subdevice of each instance at a time: the
+		 * RM refuses the second (the status is hand-written, not a
+		 * recorded answer) */
+		if (p->status == NV_OK && R.live != 0)
+			p->status = NV_ERR_INSUFFICIENT_RESOURCES;
+		if (p->status == NV_OK) {
+			p->hObjectNew = H_SUBDEV;
+			R.live = H_SUBDEV;
+		}
 	} else if (cmd == IOC_RM_CONTROL) {
 		NVOS54_PARAMETERS *p = arg;
 		NV2080_CTRL_GPU_GET_GID_INFO_PARAMS *g =
 		    NvP64_VALUE(p->params);
 
 		R.controls++;
-		CHECK_EQ(p->hObject, H_SUBDEV);
+		R.asked = p->hObject;
+		CHECK(R.live != 0);
+		CHECK_EQ(p->hObject, R.live);
 		CHECK_EQ(p->cmd, NV2080_CTRL_CMD_GPU_GET_GID_INFO);
 		memset(g->data, 0, sizeof(g->data));
 		strncpy((char *)g->data, R.gid, sizeof(g->data) - 1);
@@ -260,6 +280,8 @@ r_ioctl(int fd, unsigned long cmd, void *arg)
 		R.frees++;
 		R.freed = p->hObjectOld;
 		p->status = R.free_status;
+		if (p->status == NV_OK && p->hObjectOld == R.live)
+			R.live = 0;
 	} else
 		CHECK(0);
 	return (0);
@@ -285,6 +307,7 @@ script_reset(void)
 		CHECK_EQ(S.open_fd[i], 0);	/* the last test closed all */
 	memset(&S, 0, sizeof(S));
 	memset(&R, 0, sizeof(R));
+	bc.subdevice = 0;
 	R.gid = "GPU-01020304-0506-0708-090a-0b0c0d0e0f10";
 	nvrm_uvm_set_sys(&script_uvm);
 	nvrm_rm_set_sys(&script_rm);

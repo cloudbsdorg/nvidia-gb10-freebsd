@@ -13,6 +13,7 @@
 #include <sys/mman.h>
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,7 +96,9 @@
 	X("followup", test_unregister_drains)				\
 	X("followup", test_alloc_clears_skip_message)			\
 	X("followup", test_busy_module)					\
-	X("followup", test_init_flags)
+	X("followup", test_init_flags)					\
+	X("followup", test_close_closed_message)			\
+	X("followup", test_uuid_holds_client)
 
 T_TABLE(tests, MANAGED_TESTS);
 

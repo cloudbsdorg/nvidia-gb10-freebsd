@@ -47,6 +47,7 @@ nvrm_rm_usermode_class(void)
 
 /* The client's own objects for the channel backend: a subdevice of the
  * device and the usermode object under it, where the doorbell is written.
+ * A subdevice the client already has is the one: a device has one at a time.
  * The class and the parameters are the RM backend's own. */
 int
 nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
@@ -55,16 +56,17 @@ nvrm_rm_usermode_alloc(nvrm_bclient *c, char *err, size_t errlen)
 	NV_HOPPER_USERMODE_A_PARAMS up;
 	NvU32 st;
 
-	memset(&sp, 0, sizeof(sp));
-	sp.subDeviceId = 0;
-	c->subdevice = nvrm_rm_new_handle(c->s);
-	st = nvrm_rm_alloc(c->s, c->device, &c->subdevice, NV20_SUBDEVICE_0,
-	    &sp,
-	    sizeof(sp));
-	if (st != NV_OK) {
-		c->subdevice = 0;
-		return (nvrm_rmm_status_fail(err, errlen,
-		    "the subdevice allocation", st));
+	if (c->subdevice == 0) {
+		memset(&sp, 0, sizeof(sp));
+		sp.subDeviceId = 0;
+		c->subdevice = nvrm_rm_new_handle(c->s);
+		st = nvrm_rm_alloc(c->s, c->device, &c->subdevice,
+		    NV20_SUBDEVICE_0, &sp, sizeof(sp));
+		if (st != NV_OK) {
+			c->subdevice = 0;
+			return (nvrm_rmm_status_fail(err, errlen,
+			    "the subdevice allocation", st));
+		}
 	}
 	memset(&up, 0, sizeof(up));
 	up.bBar1Mapping = NV_FALSE;

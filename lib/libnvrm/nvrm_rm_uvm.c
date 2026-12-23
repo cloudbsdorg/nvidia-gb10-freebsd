@@ -45,6 +45,8 @@
 #define UUID_DASH_AT_3		18
 #define UUID_DASH_AT_4		23
 #define HEX_NIBBLE_BITS		4
+#define HEX_BYTE_DIGITS		2	/* the digits of one byte */
+#define HEX_DIGIT_A		10	/* the value of the digit 'a' */
 
 struct nvrm_buvm {
 	int	fd;		/* the primary descriptor: the VA space */
@@ -126,15 +128,18 @@ call(int fd, unsigned req, void *params, uint32_t *status, char *err,
 static int
 open_node(int *fd, char *err, size_t errlen)
 {
+	int e;
+
 	*fd = sys->open(NVRM_UVM_PATH, O_RDWR | O_CLOEXEC);
 	if (*fd < 0) {
+		e = errno;	/* before anything else can change it */
 		snprintf(err, errlen, "%s: %s%s", NVRM_UVM_PATH,
-		    strerror(errno), errno == ENOENT ? " (load the nvidia-uvm "
-		    "kernel module)" : errno == EACCES ? " (check the "
+		    strerror(e), e == ENOENT ? " (load the nvidia-uvm "
+		    "kernel module)" : e == EACCES ? " (check the "
 		    "permissions of the node)" : "");
 		/* only an absent node is NVRM_E_OPEN: a refusal of the
 		 * system call (permission, descriptors) is NVRM_E_IO */
-		return (errno == ENOENT ? NVRM_E_OPEN : NVRM_E_IO);
+		return (e == ENOENT ? NVRM_E_OPEN : NVRM_E_IO);
 	}
 	return (NVRM_OK);
 }
@@ -378,11 +383,12 @@ hex_byte(const char *p)
 {
 	int v = 0, i;
 
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < HEX_BYTE_DIGITS; i++) {
 		if (!isxdigit((unsigned char)p[i]))
 			return (-1);
 		v = (v << HEX_NIBBLE_BITS) | (isdigit((unsigned char)p[i]) ?
-		    p[i] - '0' : tolower((unsigned char)p[i]) - 'a' + 10);
+		    p[i] - '0' :
+		    tolower((unsigned char)p[i]) - 'a' + HEX_DIGIT_A);
 	}
 	return (v);
 }
@@ -415,27 +421,35 @@ parse_uuid(const char *t, uint8_t uuid[16])
 		if (v < 0)
 			return (-1);
 		uuid[n++] = (uint8_t)v;
-		p += 2;
+		p += HEX_BYTE_DIGITS;
 	}
 	return (0);
 }
 
-/* The GPU's UUID, as the RM names it, from a subdevice made for the asking. */
+/* The GPU's UUID, as the RM names it.  A device has one subdevice of an
+ * instance at a time, and a client with a channel holds it
+ * (nvrm_rm_usermode_alloc()): that one is asked.  Without it one is made for
+ * the asking and freed again; when the RM refuses that free, the client keeps
+ * it, for the device still has it.  The caller holds the client's lock, so no
+ * channel is created meanwhile. */
 static int
 rm_gpu_uuid(nvrm_bclient *c, uint8_t uuid[16], char *err, size_t errlen)
 {
 	NV2080_ALLOC_PARAMETERS sp;
 	NV2080_CTRL_GPU_GET_GID_INFO_PARAMS gid;
-	NvHandle h = nvrm_rm_new_handle(c->s);
+	NvHandle h = c->subdevice;
 	NvU32 st;
 	int rc = NVRM_OK;
 
-	memset(&sp, 0, sizeof(sp));
-	st = nvrm_rm_alloc(c->s, c->device, &h, NV20_SUBDEVICE_0, &sp,
-	    sizeof(sp));
-	if (st != NV_OK)
-		return (nvrm_rmm_status_fail(err, errlen,
-		    "the subdevice allocation", st));
+	if (h == 0) {
+		memset(&sp, 0, sizeof(sp));
+		h = nvrm_rm_new_handle(c->s);
+		st = nvrm_rm_alloc(c->s, c->device, &h, NV20_SUBDEVICE_0, &sp,
+		    sizeof(sp));
+		if (st != NV_OK)
+			return (nvrm_rmm_status_fail(err, errlen,
+			    "the subdevice allocation", st));
+	}
 	memset(&gid, 0, sizeof(gid));
 	gid.flags = DRF_DEF(2080_GPU_CMD, _GPU_GET_GID_FLAGS, _FORMAT, _ASCII) |
 	    DRF_DEF(2080_GPU_CMD, _GPU_GET_GID_FLAGS, _TYPE, _SHA1);
@@ -450,11 +464,14 @@ rm_gpu_uuid(nvrm_bclient *c, uint8_t uuid[16], char *err, size_t errlen)
 			rc = NVRM_E_RM;
 		}
 	}
+	if (h == c->subdevice)
+		return (rc);		/* the client's own stays */
 	st = nvrm_rm_free(c->s, c->device, h);
-	if (st != NV_OK && rc == NVRM_OK)
-		rc = nvrm_rmm_status_fail(err, errlen,
-		    "the free of the subdevice", st);
-	return (rc);
+	if (st == NV_OK)
+		return (rc);
+	c->subdevice = h;
+	return (rc != NVRM_OK ? rc : nvrm_rmm_status_fail(err, errlen,
+	    "the free of the subdevice", st));
 }
 
 const nvrm_uvm_ops nvrm_rm_uvm_ops = {

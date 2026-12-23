@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:cloudbsd:nvrm:schema:managed-probe/1",
+  "title": "managed_probe output, version 1",
+  "description": "One document: what the managed-session probe was answered by the UVM module and the library, one entry per GPU the library enumerated.  The probe prints it with --json; the lines of the default mode hold the same facts.  Copyright (c) 2026 REVYTECH, Inc.; SPDX-License-Identifier: BSD-2-Clause",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "version", "gpus"],
+  "properties": {
+    "schema": { "const": "managed-probe/1" },
+    "version": { "type": "integer", "minimum": 1 },
+    "gpus": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/gpu" }
+    }
+  },
+  "$defs": {
+    "gpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pci", "steps", "backend"],
+      "properties": {
+        "pci": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "backend": { "enum": ["fake", "rm"] }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status", "detail"],
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "enum": ["pass", "fail", "info"] },
+        "detail": { "type": "string" }
+      }
+    }
+  }
+}

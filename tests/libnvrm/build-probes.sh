@@ -8,7 +8,8 @@
 #   LIBDIR   the directory holding libnvrm.so.1 (the library the probe is built against)
 #   OUTDIR   where the probes are written
 #   PROBE    the name of a probe to build (default: mem_probe, chan_probe and launch_probe); the source is
-#            $REPO/tests/libnvrm/<probe>.c
+#            $REPO/tests/libnvrm/<probe>.c.  managed_probe is built when it is named: it needs
+#            nvidia-uvm.ko, which the kit does not load by default
 #
 # The compile line is the one of tests/libnvrm_test.sh: the same flags, the same library, the same
 # thread library.  A probe of the kit is therefore the probe of the suite, and not a second copy of it.

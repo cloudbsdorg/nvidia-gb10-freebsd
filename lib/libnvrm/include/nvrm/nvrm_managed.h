@@ -118,8 +118,9 @@ const char *nvrm_managed_errmsg(nvrm_managed *m);
  * the session is left as it was.  Any other error is the first refusal of a
  * step, close(2) of the two descriptors included (NVRM_E_IO); the later
  * steps still ran and the session is gone, and err (which may be NULL) says
- * what was refused.  Accepts NULL.  A handle that was closed is refused
- * with NVRM_E_INVAL. */
+ * what was refused, cut to errlen bytes with the NUL.  Accepts NULL.  A
+ * handle that was closed is refused with NVRM_E_INVAL, and err says so;
+ * after NVRM_OK err is "". */
 int	nvrm_managed_close(nvrm_managed *m, char *err, size_t errlen);
 int	nvrm_managed_gpu_add(nvrm_managed *m, nvrm_client *cl,
 	    const nvrm_managed_gpu_params *p);

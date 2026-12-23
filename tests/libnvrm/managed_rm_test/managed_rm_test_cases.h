@@ -204,15 +204,12 @@ test_gpu_uuid_refusals(void)
 	R.control_status = NV_ERR_GENERIC;
 	CHECK_EQ(OPS.gpu_uuid(&bc, u, e, sizeof(e)), NVRM_E_RM);
 	CHECK(strstr(e, "GID") != NULL);
-	/* a subdevice that cannot be freed is not success, and does not hide
-	 * the first error */
-	R.control_status = NV_OK;
+	/* a subdevice that cannot be freed does not hide the first error,
+	 * and it is not forgotten */
 	R.free_status = NV_ERR_GENERIC;
 	CHECK_EQ(OPS.gpu_uuid(&bc, u, e, sizeof(e)), NVRM_E_RM);
-	CHECK(strstr(e, "free of the subdevice") != NULL);
-	R.control_status = NV_ERR_GENERIC;
-	CHECK_EQ(OPS.gpu_uuid(&bc, u, e, sizeof(e)), NVRM_E_RM);
 	CHECK(strstr(e, "GID") != NULL);
+	CHECK_EQ(bc.subdevice, H_SUBDEV);
 	script_done();
 }
 

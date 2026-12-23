@@ -230,7 +230,10 @@ only.
 .It Fn nvrm_managed_close
 The message is in
 .Fa err ,
-when there is one.
+when the caller gives one, cut to
+.Fa errlen
+bytes with the terminating NUL; it is empty after
+.Er NVRM_OK .
 When the channels do not drain
 .Pq Er NVRM_E_BUSY
 the session is still open and
