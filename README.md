@@ -1232,7 +1232,7 @@ its own directory, named once in a `.def` file. (The fake backend's made-up prof
 To add a chip family: its directory `chips/<family>/<family>.c` with one `NVRM_CHIP_DEFINE`, and one line in
 `chips/nvrm_chips.def`, newest family first. To add a platform: `platform/<arch>/nvrm_platform_<arch>.c` and one line
 in `platform/nvrm_platforms.def`. Nothing in the framework changes. `tests/libnvrm/chip_test.c` registers a made-up chip
-(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
+(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`, `nvrm_fake_mem_priv.h`, `nvrm_rm_priv.h`, `nvrm_rm_mem_priv.h`, `nvrm_rm_ops_priv.h`). The other private headers are the contracts of one part each: `nvrm_chip.h` and `nvrm_platform.h` (the two registries), `nvrm_cs.h` and `nvrm_methods.h` (the command stream), `nvrm_barrier.h` (the memory barriers), `nvrm_rm_sys.h` (the RM backend's table of system calls, which the tests replace), `nvrm_fake.h` and `nvrm_fake_kernel.h` (the fake backend). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and
@@ -1384,13 +1384,17 @@ closes and only the host-side records go after it. A fork child only forgets the
 run: it needs a native `nvidia-uvm.ko` (no Linux or LinuxKPI dependency) loaded beside `nvidia.ko`. For every
 GPU it first talks to `/dev/nvidia-uvm` directly and writes down the errno of each answer,
 and the rmStatus too when the call is an ioctl (open, a request before the initialisation, unknown flags, initialize, the memory-map binding, an unknown GPU,
-an unknown request, `mmap` with the offset equal to the address and with another one), then runs the library's
-session: open, add the GPU without and with a channel, register and unregister the channel, map, free, close,
+an unknown request, `mmap` with the offset equal to the address and with another one). It then asks the RM, on a
+client of its own, for a second subdevice of a device that has one and records the status (expected: refused,
+0x1a), and runs the library's session: open, add the GPU without and with a channel, register and unregister the channel, map, free, close,
 and the refusals of a taken address, a second free and a second close. It touches no managed memory from the
 CPU or the GPU. Build it with `sh tests/libnvrm/build-probes.sh LIBDIR OUTDIR managed_probe`; without an
 argument it prints a line per step, with `--json` one document
 (`tests/libnvrm/schema/managed-probe-1.schema.json`). The exit status is the number of failed steps (at most
 100), 101 when no GPU was found, 102 for a bad command line. On the fake backend the direct part is not run.
+Before the steps it names the loaded `nvidia.ko` and `nvidia-uvm.ko` with the path and the SHA-256 of each file,
+and the version of `nvidia.ko` (`nvidia-uvm.ko` exposes none, and a version that could not be read is told apart). The build needs NVIDIA's RM headers: `OGKM` names
+them, by default the sources under `GB10_WORK`.
 
 The environment check fails when a loaded file other than the kernel, or a module record in such a
 file, has a Linux-layer name listed by `guard_layer_name`, or when `compat.linux` answers. Module

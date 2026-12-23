@@ -22,7 +22,7 @@
 
 #include <nvrm/nvrm.h>
 
-#define PROBE_MAX_STEPS		32
+#define PROBE_MAX_STEPS		40
 #define PROBE_DETAIL_LEN	768
 #define PROBE_FAILS_MAX		100	/* the exit status counts up to here */
 #define PROBE_EXIT_NO_GPU	101	/* nothing could be enumerated */
@@ -48,6 +48,8 @@ static int probe_json;		/* --json: the lines are not printed */
 static char probe_gpu_name[64];	/* "gpu N (dddd:bb:ss.f vvvv:dddd)" */
 static probe_gpu *probe_cur;	/* the GPU whose steps are being kept */
 static char probe_backend[16];	/* the name of the backend in use */
+/* A member of the JSON document before "gpus", or NULL. */
+static void (*probe_json_member)(void);
 
 /* One step, kept for the JSON document. */
 static void
@@ -301,7 +303,12 @@ probe_json_doc(const char *schema, const void *recs, unsigned n,
 	const char *r = recs;
 	unsigned i;
 
-	(void)printf("{\"schema\":\"%s\",\"version\":1,\"gpus\":[", schema);
+	(void)printf("{\"schema\":\"%s\",\"version\":1,", schema);
+	if (probe_json_member != NULL) {
+		probe_json_member();
+		(void)printf(",");
+	}
+	(void)printf("\"gpus\":[");
 	/* Time: O(gpus x steps); Space: O(1) beyond the records. */
 	for (i = 0; i < n; i++, r += recsize) {
 		if (i != 0)

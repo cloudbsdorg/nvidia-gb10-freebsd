@@ -251,9 +251,9 @@ nvrm_rm_chan_client_release(nvrm_bclient *c)
 		c->usermode = 0;
 		c->usermode_cpu = NULL;
 	}
-	if (c->subdevice != 0) {
-		(void)rm_free(c, c->subdevice, c->device, "the subdevice", err,
-		    sizeof(err));
+	/* One whose free the RM refuses is still the device's, and a device has
+	 * one at a time: it stays the client's, for the next channel. */
+	if (c->subdevice != 0 && rm_free(c, c->subdevice, c->device,
+	    "the subdevice", err, sizeof(err)) == NVRM_OK)
 		c->subdevice = 0;
-	}
 }

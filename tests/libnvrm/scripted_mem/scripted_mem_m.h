@@ -26,6 +26,7 @@ m_open_dev(const char *path, int flags)
 	if (M.map_dev_null || M.map_dev_null_n == M.map_opens)
 		return (open("/dev/null", O_RDWR | O_CLOEXEC));
 	fd = shm_open(SHM_ANON, O_RDWR | O_CLOEXEC, 0600);
+	forget_ctl_fd(fd);
 	if (fd >= 0 && ftruncate(fd, 64 * MiB) != 0)
 		bad("cannot size the stand-in device node");
 	if (M.prelimit_map && fd >= 0) {

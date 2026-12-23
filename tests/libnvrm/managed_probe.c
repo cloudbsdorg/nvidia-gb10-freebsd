@@ -11,9 +11,15 @@
  *            the offset equal to the address, close.  Each line has the errno
  *            as it came back, and an ioctl's the rmStatus too.  They are not run on the fake
  *            backend, which has no node.
+ *   subdev_* a second subdevice asked of a device that has one, on an RM
+ *            client of the probe's own: the status of the refusal.  Not on
+ *            the fake backend either.
  *   the rest the library's session: open, add the GPU without and with a
  *            channel, register, map, free, close, and the refusals of a taken
  *            address, a second free and a second close.
+ *
+ * Before the steps the loaded nvidia.ko and nvidia-uvm.ko are named, with the
+ * version (when the module exposes one), the path and the SHA-256 of the file.
  *
  * Not covered: a CPU or GPU access to a managed range, and a busy module
  * (EAGAIN), which cannot be brought about on purpose.
@@ -46,6 +52,10 @@
 
 #include "managed_probe_parts/managed_probe_steps.h"
 
+#include "managed_probe_parts/managed_probe_modules.h"
+
+#include "managed_probe_parts/managed_probe_subdev.h"
+
 #include "managed_probe_parts/managed_probe_node.h"
 
 #include "managed_probe_parts/managed_probe_session.h"
@@ -65,8 +75,10 @@ run_gpu(nvrm_device *dev, void *rec)
 	if (strcmp(probe_backend, FAKE_BACKEND) == 0)
 		probe_info("node", "not run: the %s backend has no device node",
 		    probe_backend);
-	else
+	else {
 		node_run();
+		subdev_run(dev);
+	}
 	session_run(dev, rec);
 }
 
@@ -97,6 +109,10 @@ main(int argc, char **argv)
 {
 	if (probe_args(argc, argv) != 0)
 		return (PROBE_EXIT_USAGE);
+	modules_read();
+	probe_json_member = modules_json;
+	if (!probe_json)
+		modules_print();
 	return (probe_main(banner, print_json, gpus, sizeof(gpus[0]),
 	    NVRM_MAX_GPUS, &ngpus, run_gpu));
 }

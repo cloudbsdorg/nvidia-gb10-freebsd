@@ -266,6 +266,10 @@ test_node_faults(void)
 	CHECK(step_says("node_mmap_offset", "info", "mapped at"));
 }
 
+#include "managed_probe_test/managed_probe_test_subdev_cases.h"
+
+#include "managed_probe_test/managed_probe_test_modules_cases.h"
+
 /* One GPU of the fake backend through the whole probe. */
 static void
 run_session(int op, unsigned nth, int how)
@@ -300,8 +304,12 @@ test_session_good(void)
 	(void)snprintf(probe_backend, sizeof(probe_backend), "rm");
 	script = (struct node_script){ .fault = NODE_GOOD };
 	node_sys = scripted_node;
+	rms = (struct rm_script){ .fault = RM_GOOD };
+	nvrm_rm_set_sys(&scripted_rm);
 	run_session(0, 0, 0);
+	nvrm_rm_set_sys(NULL);
 	CHECK(probe_fails == 0);
+	CHECK(step_says("subdev_second", "pass", "rmStatus 0x1a"));
 	CHECK(step_of(&rec, "node") == NULL);
 	CHECK(step_says("node_initialize", "pass", "rmStatus 0"));
 	CHECK(step_says("cleanup", "pass", "live_channels 0"));
@@ -440,6 +448,11 @@ main(void)
 	(void)setenv("NVRM_FAKE_PROFILE", "discrete", 1);
 	test_node_good();
 	test_node_faults();
+	test_subdev_good();
+	test_subdev_faults();
+	test_subdev_as_library();
+	test_subdev_no_id();
+	test_modules();
 	test_session_good();
 	test_session_faults();
 	test_session_free_again_reason();

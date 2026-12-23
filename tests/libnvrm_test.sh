@@ -1532,7 +1532,7 @@ expect_rc "chan_probe --json holds one entry per GPU" $rc 0
 # the managed-session probe, which is run by hand on a card: every step of it
 # goes red on the fault it is for (managed_probe_test), and on the fake UVM
 # device it passes on every GPU.  The node steps need the real node.
-cc $CINC -Werror -o "$W/managed_probe_test" "$T/managed_probe_test.c" $LIBSRC >"$W/cc-managed-probe-test.log" 2>&1
+cc $CINC -Werror -o "$W/managed_probe_test" "$T/managed_probe_test.c" $LIBSRC -lmd >"$W/cc-managed-probe-test.log" 2>&1
 rc=$?
 expect_rc "managed_probe_test compiles" $rc 0
 if [ $rc -eq 0 ]; then
@@ -1543,7 +1543,7 @@ if [ $rc -eq 0 ]; then
 else
 	sed -n 1,20p "$W/cc-managed-probe-test.log"
 fi
-sh "$T/build-probes.sh" "$O/lib" "$W" managed_probe >"$W/cc-managed-probe.log" 2>&1
+OGKM=$OGKM sh "$T/build-probes.sh" "$O/lib" "$W" managed_probe >"$W/cc-managed-probe.log" 2>&1
 rc=$?
 expect_rc "managed_probe builds against libnvrm (build-probes.sh, -Werror)" $rc 0
 [ $rc -eq 0 ] || sed -n 1,20p "$W/cc-managed-probe.log"
@@ -1582,6 +1582,28 @@ expect_rc "managed_probe --json validates against the schema" $rc 0
 _gpus=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["gpus"]))' "$W/managed-probe.json" 2>/dev/null)
 [ "$_gpus" = 2 ]; rc=$?
 expect_rc "managed_probe --json holds one entry per GPU" $rc 0
+grep -q '^INFO module nvidia: ' "$W/managed-probe.out" && grep -q '^INFO module nvidia-uvm: ' "$W/managed-probe.out"; rc=$?
+expect_rc "managed_probe names both kernel modules" $rc 0
+grep -q '^INFO module nvidia: version not readable, ' "$W/managed_probe_test.out" && grep -q '^INFO module nvidia-uvm: version not exposed, ' "$W/managed_probe_test.out"; rc=$?
+expect_rc "managed_probe tells a version it could not read from one that does not exist" $rc 0
+# the document of managed_probe_test: both modules loaded (scripted) and the steps of one GPU
+grep '^{"schema"' "$W/managed_probe_test.out" >"$W/managed-probe-modules.json"
+python3 -I - "$W/managed-probe-modules.json" >"$W/managed-probe-modules.log" 2>&1 <<'EOF'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+nvidia, uvm = doc["modules"]
+assert (nvidia["name"], uvm["name"]) == ("nvidia", "nvidia-uvm"), doc["modules"]
+assert nvidia["version"] == "580.1.2" and "version" not in uvm, doc["modules"]
+assert all(m["loaded"] and m["path"] and m["sha256"] for m in (nvidia, uvm)), doc["modules"]
+assert doc["gpus"][0]["steps"], doc
+EOF
+rc=$?
+expect_rc "managed_probe's document of two loaded modules has their values, and no version for the one that exposes none" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-modules.log"
+python3 -I "$T/schema_validate.py" "$T/schema/managed-probe-1.schema.json" "$W/managed-probe-modules.json" >"$W/managed-probe-schema.log" 2>&1
+rc=$?
+expect_rc "that document validates against the schema" $rc 0
+[ $rc -eq 0 ] || sed -n 1,20p "$W/managed-probe-schema.log"
 # the launch probe of the boot kit, built against the library under test and run on the
 # fake software GPU (on the test boot it runs on the driver): a kernel launched
 # through the compute calls, its word read back

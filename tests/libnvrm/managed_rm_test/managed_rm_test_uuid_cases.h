@@ -108,3 +108,32 @@ test_gpu_uuid_free_refused(void)
 	CHECK_EQ(R.frees, 1);
 	script_done();
 }
+
+/* The channel backend gives the client's objects back after a first channel
+ * that failed.  A subdevice whose free the RM refuses is still the device's:
+ * it stays the client's, so that the next channel uses it. */
+static void
+test_client_release_free_refused(void)
+{
+	uint8_t u[NVRM_UVM_UUID_BYTES];
+	char e[200] = "";
+
+	script_reset();
+	bc.usermode_fd = -1;		/* the page was never mapped */
+	client_makes_channel_objects();
+	R.free_status = NV_ERR_GENERIC;
+	nvrm_rm_chan_client_release(&bc);
+	CHECK_EQ(R.live, H_SUBDEV);
+	CHECK_EQ(bc.subdevice, H_SUBDEV);
+	CHECK_EQ(OPS.gpu_uuid(&bc, u, e, sizeof(e)), NVRM_OK);
+	CHECK_STR(e, "");
+	client_makes_channel_objects();
+	CHECK_EQ(R.allocs, 1);
+	/* the RM takes it back: nothing is kept */
+	R.free_status = NV_OK;
+	nvrm_rm_chan_client_release(&bc);
+	CHECK_EQ(R.live, 0);
+	CHECK_EQ(bc.subdevice, 0);
+	bc.usermode = 0;
+	script_done();
+}

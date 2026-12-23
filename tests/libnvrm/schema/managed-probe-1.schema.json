@@ -2,19 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:cloudbsd:nvrm:schema:managed-probe/1",
   "title": "managed_probe output, version 1",
-  "description": "One document: what the managed-session probe was answered by the UVM module and the library, one entry per GPU the library enumerated.  The probe prints it with --json; the lines of the default mode hold the same facts.  Copyright (c) 2026 REVYTECH, Inc.; SPDX-License-Identifier: BSD-2-Clause",
+  "description": "One document: what the managed-session probe was answered by the UVM module and the library, the kernel modules that were loaded, and one entry per GPU the library enumerated.  nvidia-uvm exposes no version; for nvidia a missing one could not be read.  The probe prints it with --json; the lines of the default mode hold the same facts.  Copyright (c) 2026 REVYTECH, Inc.; SPDX-License-Identifier: BSD-2-Clause",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "version", "gpus"],
+  "required": ["schema", "version", "modules", "gpus"],
   "properties": {
     "schema": { "const": "managed-probe/1" },
     "version": { "type": "integer", "minimum": 1 },
+    "modules": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "$ref": "#/$defs/module" }
+    },
     "gpus": {
       "type": "array",
       "items": { "$ref": "#/$defs/gpu" }
     }
   },
   "$defs": {
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "loaded"],
+      "properties": {
+        "name": { "enum": ["nvidia", "nvidia-uvm"] },
+        "loaded": { "type": "boolean" },
+        "version": { "type": "string" },
+        "path": { "type": "string" },
+        "sha256": { "type": "string" }
+      }
+    },
     "gpu": {
       "type": "object",
       "additionalProperties": false,

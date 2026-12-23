@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * rm_mem_test_chan_cases_2.h - 6 test cases: chan_alloc_fail, chan_ctl_fail, chan_map_fail, ... of rm_mem_test.  Included by rm_mem_test.c, in order; not a file of its own.
+ * rm_mem_test_chan_cases_2.h - the test cases chan_alloc_fail, chan_ctl_fail, chan_map_fail, ... of rm_mem_test.  Included by rm_mem_test.c, in order; not a file of its own.
  */
 
 static void
@@ -354,4 +354,32 @@ test_chan_no_memory(void)
 	calloc_fail_at = 0;
 	nvrm_client_close(cl);
 	down("chan no memory");
+}
+
+/* A first channel that fails gives the client's own objects back.  When the
+ * RM refuses the free of the subdevice, the client keeps it, and the next
+ * channel uses it: a device has one at a time. */
+static void
+test_chan_subdevice_kept(void)
+{
+	nvrm_client *cl;
+	nvrm_chan *ch;
+	nvrm_chan_params p = { 0, NVRM_ENG_COMPUTE, 0, 0 };
+	int before, fd;
+
+	up();
+	cl = client(NVRM_OPEN_ALLOW_MAP);
+	fd = M.session_fd;
+	before = live_in_session(fd);
+	M.fail_cls = CLS_USERMODE;
+	M.fail_free_n = sess_nfree(fd) + 1;	/* the subdevice */
+	CHECK(nvrm_chan_create(cl, &p, &ch) != NVRM_OK);
+	CHECK(strstr(nvrm_client_errmsg(cl), "usermode") != NULL);
+	CHECK_EQ(M.fail_free_n, 0);
+	CHECK_EQ(live_in_session(fd), before + 1);
+	CHECK_EQ(nvrm_chan_create(cl, &p, &ch), NVRM_OK);
+	nvrm_chan_destroy(ch);
+	CHECK_EQ(live_in_session(fd), before + 2);
+	nvrm_client_close(cl);
+	down("chan subdevice kept");
 }

@@ -108,6 +108,7 @@ static void test_extended_mem(void);
 	X("chan", test_chan_alloc_fail) \
 	X("chan", test_chan_ctl_fail) \
 	X("chan", test_chan_map_fail) \
+	X("chan", test_chan_subdevice_kept) \
 	X("chan", test_chan_free_refused) \
 	X("chan", test_chan_free_failures) \
 	X("chan", test_chan_no_memory) \

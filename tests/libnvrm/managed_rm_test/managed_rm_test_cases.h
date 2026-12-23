@@ -366,4 +366,3 @@ test_range_map_failures(void)
 	end_session(s);
 	script_done();
 }
-

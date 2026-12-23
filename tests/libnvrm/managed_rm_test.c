@@ -15,6 +15,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,8 @@
 
 #include "managed_rm_test/managed_rm_test_uuid_cases.h"
 
+#include "managed_rm_test/managed_rm_test_errno_cases.h"
+
 #include "managed_rm_test/managed_rm_test_close_cases.h"
 
 #define RM_TESTS(X, N)							\
@@ -56,6 +59,8 @@
 	X("uuid", test_gpu_uuid_with_channel_refusals)			\
 	X("uuid", test_gpu_uuid_then_channel)				\
 	X("uuid", test_gpu_uuid_free_refused)				\
+	X("uuid", test_client_release_free_refused)			\
+	X("open", test_errno_read_first)				\
 	X("reg", test_registrations)					\
 	X("reg", test_registration_failures)				\
 	X("map", test_range_map)					\
