@@ -98,6 +98,11 @@ nvrm_managed_gpu *nvrm_managed_gpu_find(nvrm_managed *m,
 /* Release one GPU's registrations in reverse order; the first error. */
 int	nvrm_managed_gpu_release(nvrm_managed *m, nvrm_managed_gpu *g,
 	    int force);
+/* The registrations of a new GPU, with the handover verified and its channel
+ * registered (nvrm_mem_managed_handover.c); a failure leaves the caller to
+ * release what the GPU's state says was done. */
+int	nvrm_managed_gpu_steps(nvrm_managed *m, nvrm_managed_gpu *g,
+	    nvrm_chan *ch);
 /* Page-directory handover verification (nvrm_mem_managed_verify.c). */
 typedef struct nvrm_managed_snap nvrm_managed_snap;
 nvrm_managed_snap *nvrm_managed_snap_take(nvrm_client *cl);

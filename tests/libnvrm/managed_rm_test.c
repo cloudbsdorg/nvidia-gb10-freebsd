@@ -41,6 +41,8 @@
 
 #include "managed_rm_test/managed_rm_test_cases.h"
 
+#include "managed_rm_test/managed_rm_test_close_cases.h"
+
 #define RM_TESTS(X, N)							\
 	X("word", test_native_words)					\
 	X("open", test_node_open)					\

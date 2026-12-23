@@ -100,9 +100,19 @@ static int
 call(int fd, unsigned req, void *params, uint32_t *status, char *err,
     size_t errlen)
 {
+	int e;
+
 	if (sys->ioctl(fd, NVRM_UVM_NATIVE(req), params) != 0) {
+		e = errno;	/* before anything else can change it */
+		if (e == EAGAIN) {
+			/* the module's lock was busy: it did nothing */
+			snprintf(err, errlen, "%s: the module was busy (the "
+			    "system call failed: %s): repeat the call",
+			    req_name(req), strerror(e));
+			return (NVRM_E_AGAIN);
+		}
 		snprintf(err, errlen, "%s: the system call failed: %s",
-		    req_name(req), strerror(errno));
+		    req_name(req), strerror(e));
 		return (NVRM_E_IO);
 	}
 	if (*status != NVRM_UVM_OK) {
@@ -285,6 +295,7 @@ rm_range_map(nvrm_buvm *s, uint64_t addr, uint64_t bytes, uint64_t *got,
     char *err, size_t errlen)
 {
 	void *p;
+	int e;
 
 	if (addr > (uint64_t)INT64_MAX) {
 		snprintf(err, errlen, "%#jx is not a file offset",
@@ -294,10 +305,19 @@ rm_range_map(nvrm_buvm *s, uint64_t addr, uint64_t bytes, uint64_t *got,
 	p = sys->mmap((void *)(uintptr_t)addr, bytes, PROT_READ | PROT_WRITE,
 	    MAP_SHARED | MAP_FIXED | MAP_EXCL, s->fd, (off_t)addr);
 	if (p == MAP_FAILED) {
+		e = errno;	/* before anything else can change it */
+		/* the module's lock was busy: another address would not
+		 * help, the same call may be repeated */
+		if (e == EAGAIN) {
+			snprintf(err, errlen, "mmap at %#jx: the module was "
+			    "busy (%s): repeat the call", (uintmax_t)addr,
+			    strerror(e));
+			return (NVRM_E_AGAIN);
+		}
 		snprintf(err, errlen, "mmap at %#jx: %s", (uintmax_t)addr,
-		    strerror(errno));
-		return (nvrm_mmap_range_taken(addr, errno) ||
-		    errno == EADDRINUSE ? NVRM_E_BUSY : NVRM_E_IO);
+		    strerror(e));
+		return (nvrm_mmap_range_taken(addr, e) ||
+		    e == EADDRINUSE ? NVRM_E_BUSY : NVRM_E_IO);
 	}
 	*got = (uint64_t)(uintptr_t)p;
 	return (NVRM_OK);

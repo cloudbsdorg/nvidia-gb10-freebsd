@@ -30,7 +30,9 @@
  * NVRM_E_IO (a system call failed), NVRM_E_RM (the module refused a request;
  * the status is in the session's message), NVRM_E_BUSY (the address is taken,
  * or work is still running), NVRM_E_RANGE (no room, or a length that does
- * not fit), NVRM_E_NOTSUP (the backend has no UVM transport).
+ * not fit), NVRM_E_NOTSUP (the backend has no UVM transport), NVRM_E_AGAIN
+ * (the module answered EAGAIN: its lock was busy, or a resource is short for
+ * now; repeat the call).
  *
  * Where the message of a failure is: nvrm_managed_open() has no session yet
  * and tells it only in its err buffer.  nvrm_managed_close() tells it in its

@@ -124,10 +124,11 @@ enum {
 	NVRM_FAKE_UVM_OP__COUNT
 };
 
-/* How an injected failure shows: the system call failed (NVRM_E_IO) or the
- * module answered with an rmStatus (NVRM_E_RM). */
+/* How an injected failure shows: the system call failed (NVRM_E_IO), the
+ * module answered with an rmStatus (NVRM_E_RM), the address is in use
+ * (NVRM_E_BUSY) or the module was busy (NVRM_E_AGAIN). */
 enum { NVRM_FAKE_UVM_FAIL_SYSCALL = 1, NVRM_FAKE_UVM_FAIL_STATUS,
-    NVRM_FAKE_UVM_FAIL_BUSY };
+    NVRM_FAKE_UVM_FAIL_BUSY, NVRM_FAKE_UVM_FAIL_AGAIN };
 /* ORed into how: the call keeps failing from the nth one on. */
 #define NVRM_FAKE_UVM_FAIL_STICKY	0x100
 #define NVRM_FAKE_UVM_FAIL_KIND_MASK	0xff

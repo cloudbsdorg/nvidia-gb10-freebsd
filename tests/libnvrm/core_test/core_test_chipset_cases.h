@@ -311,6 +311,7 @@ test_names_and_fields(void)
 		}
 		CHECK_STR(nvrm_error_id(NVRM_E_DENIED), "denied");
 		CHECK_STR(nvrm_error_id(NVRM_E_BUSY), "busy");
+		CHECK_STR(nvrm_error_id(NVRM_E_AGAIN), "try_again");
 	}
 	CHECK_STR(nvrm_reason_id(NVRM_R_NO_NUMA), "no_numa_node");
 	CHECK_STR(nvrm_reason_id(-1), "unknown");

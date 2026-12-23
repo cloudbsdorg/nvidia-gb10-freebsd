@@ -239,7 +239,10 @@ schema_closing(FILE *fp)
 	    "          \"properties\": {\n"
 	    "            \"code\": { \"enum\": [", MONITOR_SCHEMA_ID,
 	    MONITOR_SCHEMA_VERSION, MONITOR_SCHEMA_MINOR, MONITOR_TOOL);
-	for (i = 1; i < NVRM_E__COUNT; i++)
+	/* the codes of schema 1.0: the monitor never talks to the UVM module,
+	 * so NVRM_E_AGAIN (and any code after it) is not one it answers with
+	 * and the published enum stays as it was */
+	for (i = 1; i < NVRM_E_AGAIN; i++)
 		fprintf(fp, "%s\"%s\"", i != 1 ? ", " : "", nvrm_error_id(i));
 	fputs("] },\n"
 	    "            \"message\": { \"type\": \"string\" }\n"

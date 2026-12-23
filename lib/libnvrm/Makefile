@@ -42,7 +42,8 @@ SRCS=		nvrm.c nvrm_cap.c nvrm_chan.c nvrm_chan_create.c \
 		nvrm_family.c nvrm_fields.c nvrm_json.c nvrm_json_schema.c \
 		nvrm_mem_attr.c nvrm_mem_client.c nvrm_mem_cmap.c \
 		nvrm_mem_gmap.c nvrm_mem_managed.c \
-		nvrm_mem_managed_chan.c nvrm_mem_managed_range.c \
+		nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c \
+		nvrm_mem_managed_range.c \
 		nvrm_mem_managed_verify.c nvrm_mem_obj.c nvrm_mem_share.c \
 		nvrm_mem_va.c nvrm_monitor.c nvrm_monitor_json.c \
 		nvrm_monitor_schema.c nvrm_names.c nvrm_owner.c \

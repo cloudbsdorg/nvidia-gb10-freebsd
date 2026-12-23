@@ -163,6 +163,43 @@ test_alloc_clears_skip_message(void)
 	teardown();
 }
 
+/* A busy module is its own answer of the public calls, kept as it is: not an
+ * I/O error, and not an occupied address that the placement skips. */
+static void
+test_busy_module(void)
+{
+	nvrm_managed_params p = { 0, 0 };
+	nvrm_managed *m = NULL;
+	nvrm_managed_range_info ri;
+	char err[NVRM_MANAGED_ERRLEN];
+	uint64_t page = (uint64_t)getpagesize();
+	int rc;
+
+	setup(1);
+	nvrm_fake_uvm_fail(OP(INITIALIZE), 1, NVRM_FAKE_UVM_FAIL_AGAIN);
+	CHECK_EQ(nvrm_managed_open(clients[0], &p, &m, err, sizeof(err)),
+	    NVRM_E_AGAIN);
+	CHECK(m == NULL);
+	CHECK(strstr(err, "repeat the call") != NULL);
+	expect_clean();
+	CHECK_STR(nvrm_error_id(NVRM_E_AGAIN), "try_again");
+	/* the repeated call goes through, and so does a range */
+	m = session(clients[0]);
+	CHECK_EQ(add_gpu(m, clients[0], NULL), NVRM_OK);
+	nvrm_fake_uvm_log_clear();
+	nvrm_fake_uvm_fail(OP(RANGE_MAP), 1, NVRM_FAKE_UVM_FAIL_AGAIN);
+	ri = alloc_range(m, page, 0, &rc);
+	CHECK_EQ(rc, NVRM_E_AGAIN);
+	CHECK(strstr(nvrm_managed_errmsg(m), "repeat the call") != NULL);
+	EXPECT_LOG(-OP(RANGE_MAP));	/* one try: no other address was tried */
+	ri = alloc_range(m, page, 0, &rc);
+	CHECK_EQ(rc, NVRM_OK);
+	CHECK_EQ(nvrm_managed_free(m, ri.addr), NVRM_OK);
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
+	expect_clean();
+	teardown();
+}
+
 /* The public flags become the module's flags, bit for bit; anything else is
  * refused before the device is touched. */
 static void

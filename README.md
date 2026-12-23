@@ -1211,7 +1211,7 @@ until the first package release. A context is not thread-safe, and a forked chil
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
 the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm_managed(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
-the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`; with `UVMSYS=<the UVM module's sys directory>` it also checks the UVM ABI the library carries against the module's header (without it that check says `skip`).
+the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`; with `UVMSYS=<a uvm-bsd checkout (or its sys directory)>` it also checks the UVM ABI the library carries against the module's header (without it that check says `skip`).
 
 Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
 them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in

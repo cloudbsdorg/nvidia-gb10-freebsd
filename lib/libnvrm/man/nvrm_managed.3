@@ -184,6 +184,11 @@ A system call that failed is
 and a request the module refused is
 .Er NVRM_E_RM ;
 the message carries the errno or the status, never both.
+A system call that failed with
+.Er EAGAIN
+(the module's lock was busy, or a resource is short for now) is
+.Er NVRM_E_AGAIN :
+the call may be repeated.
 .Sh EXAMPLES
 Open a session, add the GPU of a client with its compute channel, make a
 range, use it from the CPU and the GPU, and close:

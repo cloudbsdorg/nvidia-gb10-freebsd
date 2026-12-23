@@ -351,8 +351,8 @@ returns the library symbol version, currently the string
 with integer parts 2 and 4.
 .Fn nvrm_schema_version
 returns the JSON schema version, currently
-.Li 2.8
-with integer parts 2 and 8.
+.Li 2.9
+with integer parts 2 and 9.
 The built-for, library, symbol and schema versions have source
 .Li derived .
 The schema version is also the
@@ -522,6 +522,11 @@ also return
 and
 .Dv NVRM_E_BUSY ;
 its ERRORS section says when.
+.Xr nvrm_managed 3
+also returns
+.Dv NVRM_E_AGAIN
+when a system call to the UVM module failed with EAGAIN: the call may be
+repeated.
 .Sh THREADS AND FORK
 A context and its devices are not safe for concurrent use.
 .Fn nvrm_device_refresh

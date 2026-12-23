@@ -327,10 +327,19 @@ rc=$?
 expect_rc "managed_rm_test (the native transport: request words, parameters, errno and rmStatus apart)" $rc 0
 [ $rc -eq 0 ] || grep '^FAIL' "$W/managed_rm_test.out" | head -20
 # the ABI the library carries against the module's own header (when the
-# module's sources are on this host: UVMSYS=<its sys directory>, see README;
-# a run without it says "skip" and does not count the check as passed)
-if [ -n "${UVMSYS:-}" ] && [ -f "$UVMSYS/nvidia_uvm_ioctl.h" ]; then
-	cc -std=gnu11 -Wall -Wextra -Werror -I"$UVMSYS" -I"$L" -o "$W/cov/uvm_abi_test" "$T/uvm_abi_test.c" >"$W/cc-uvm-abi.log" 2>&1
+# module's sources are on this host: UVMSYS=<a uvm-bsd checkout, or its sys
+# directory>, see README; a run without it says "skip" and does not count the
+# check as passed).  The header is under sys/nvidia/ioctl/ in uvm-bsd since
+# 6392d6e; the older layout had it in the sys directory itself.
+UVMHDR=
+for _d in "${UVMSYS:-}" "${UVMSYS:-}/sys/nvidia/ioctl" "${UVMSYS:-}/nvidia/ioctl" "${UVMSYS:-}/sys"; do
+	if [ -n "${UVMSYS:-}" ] && [ -f "$_d/nvidia_uvm_ioctl.h" ]; then
+		UVMHDR=$_d
+		break
+	fi
+done
+if [ -n "$UVMHDR" ]; then
+	cc -std=gnu11 -Wall -Wextra -Werror -I"$UVMHDR" -I"$UVMHDR/../.." -I"$L" -o "$W/cov/uvm_abi_test" "$T/uvm_abi_test.c" >"$W/cc-uvm-abi.log" 2>&1
 	rc=$?
 	expect_rc "uvm_abi_test compiles: every size, offset and number matches the module's header" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,20p "$W/cc-uvm-abi.log"
@@ -520,7 +529,7 @@ rc=$?
 expect_rc "semaphore core, the OS event and the fake event: 100% line and branch coverage" $rc 0
 # each transport is gated by its own test alone: managed_test must not hide a
 # gap of the native transport, nor managed_rm_test one of the core
-(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_chan.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
+(cd "$W/cov" && llvm-profdata merge -o managed.profdata managed.*.profraw && llvm-cov export -object ./managed_test -instr-profile=managed.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_mem_managed.c nvrm_mem_managed_chan.c nvrm_mem_managed_handover.c nvrm_mem_managed_range.c nvrm_mem_managed_verify.c nvrm_fake_uvm.c)
 rc=$?
 expect_rc "managed session core and fake UVM device: 100% line and branch coverage" $rc 0
 (cd "$W/cov" && llvm-profdata merge -o managedrm.profdata managedrm.*.profraw && llvm-cov export -object ./managed_rm_test -instr-profile=managedrm.profdata --summary-only 2>> "$W/cov.err" | covgate nvrm_rm_uvm.c)
@@ -1331,7 +1340,7 @@ rc=$?
 expect_rc "text mode shows the values" $rc 0
 grep -q 'built for RM 580.178.04, running RM 580.178.04' "$W/text.out"; rc=$?
 expect_rc "text mode shows the built-for and the running RM version" $rc 0
-for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.8'; do
+for v in 'RM API version 580.178.04' 'library version 2.4.0' 'library symbol version NVRM_2.4' 'schema version 2.9'; do
 	grep -Fqx "$v" "$W/text.out"; rc=$?
 	expect_rc "text mode shows the version string: $v" $rc 0
 done

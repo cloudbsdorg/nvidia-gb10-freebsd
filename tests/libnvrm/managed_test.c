@@ -94,6 +94,7 @@
 	X("followup", test_close_descriptor_failures)			\
 	X("followup", test_unregister_drains)				\
 	X("followup", test_alloc_clears_skip_message)			\
+	X("followup", test_busy_module)					\
 	X("followup", test_init_flags)
 
 T_TABLE(tests, MANAGED_TESTS);

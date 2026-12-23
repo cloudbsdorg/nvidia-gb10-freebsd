@@ -119,6 +119,11 @@ begin(int op, char *err, size_t errlen)
 		F.log[F.nlog++] = failed ? -op : op;
 	if (!failed)
 		return (NVRM_OK);
+	if (how == NVRM_FAKE_UVM_FAIL_AGAIN) {
+		snprintf(err, errlen, "the module was busy (injected): "
+		    "repeat the call");
+		return (NVRM_E_AGAIN);
+	}
 	if (how == NVRM_FAKE_UVM_FAIL_BUSY) {
 		snprintf(err, errlen, "the address is in use (injected)");
 		return (NVRM_E_BUSY);
