@@ -67,15 +67,17 @@ static struct cb_matrix_add_view
 transform_view(const struct cblt_matrix_info *matrix, const void *data,
     cublasOperation_t op)
 {
-	const bool transpose = op == CUBLAS_OP_T || op == CUBLAS_OP_C;
+	const unsigned int flags = cb_matrix_add_op_flags(op);
+	const bool transpose = cb_matrix_add_flags_transposed(flags);
 
 	return ((struct cb_matrix_add_view){
 	    .data = data,
 	    .rows = transpose ? matrix->cols : matrix->rows,
 	    .cols = transpose ? matrix->rows : matrix->cols,
 	    .ld = matrix->ld, .stride = matrix->stride, .batches = matrix->batch,
-	    .type = matrix->type, .row_major = matrix->order == CUBLASLT_ORDER_ROW,
-	    .transpose = transpose, .conjugate = op == CUBLAS_OP_C
+	    .type = matrix->type,
+	    .flags = flags | (matrix->order == CUBLASLT_ORDER_ROW ?
+		CB_MATRIX_ADD_ROW_MAJOR : 0)
 	});
 }
 
@@ -98,7 +100,8 @@ static bool
 transform_extent_valid(const struct cb_matrix_add_view *view, size_t width,
     bool output)
 {
-	const bool rows_are_major = view->row_major != view->transpose;
+	const bool rows_are_major = cb_matrix_add_is_row_major(view) !=
+	    cb_matrix_add_is_transposed(view);
 	const size_t major = rows_are_major ? view->rows : view->cols;
 	const size_t minor = rows_are_major ? view->cols : view->rows;
 	const size_t limit = PTRDIFF_MAX / width;
@@ -148,8 +151,10 @@ transform_input_fits(const struct cb_matrix_add_view *input,
 		return (false);
 	/* Aliasing the output is safe only for an elementwise identical view. */
 	return (input->data != output->data ||
-	    (!input->transpose && input->type == output->type &&
-	    input->row_major == output->row_major && input->ld == output->ld &&
+	    (!cb_matrix_add_is_transposed(input) &&
+	    input->type == output->type &&
+	    cb_matrix_add_is_row_major(input) ==
+	    cb_matrix_add_is_row_major(output) && input->ld == output->ld &&
 	    input->stride == output->stride));
 }
 

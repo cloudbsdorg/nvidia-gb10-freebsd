@@ -44,15 +44,16 @@ geam_view(const struct geam_request *request, const struct geam_input *input)
 	return ((struct cb_matrix_add_view){
 	    .data = input->data, .rows = request->rows, .cols = request->cols,
 	    .ld = input->ld, .type = request->type, .batches = 1,
-	    .transpose = input->op != CUBLAS_OP_N, .conjugate = input->op == CUBLAS_OP_C
+	    .flags = cb_matrix_add_op_flags(input->op)
 	});
 }
 
 static bool
 geam_span(const struct cb_matrix_add_view *view, size_t width, uintptr_t *end)
 {
-	const size_t rows = view->transpose ? view->cols : view->rows;
-	const size_t cols = view->transpose ? view->rows : view->cols;
+	const bool transpose = cb_matrix_add_is_transposed(view);
+	const size_t rows = transpose ? view->cols : view->rows;
+	const size_t cols = transpose ? view->rows : view->cols;
 	const uint64_t elements = (uint64_t)(cols - 1) * view->ld + rows;
 	const uintptr_t start = (uintptr_t)view->data;
 

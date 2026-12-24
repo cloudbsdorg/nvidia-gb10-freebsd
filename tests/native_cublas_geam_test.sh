@@ -45,6 +45,15 @@ env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
 
 ld_path="$work/blas:$work/lt"
 set -- "$work/blas/libcublas.so.13" "$work/lt/libcublasLt.so.13"
+
+# The factor of an operand: the value in device memory when the caller gave
+# one, the value on the host otherwise, and nothing when the operand has no
+# data.
+cc -std=c11 -Wall -Wextra -Werror -I"$blas" -I"$inc" \
+    "$root/tests/libcublas/matrix_add_factor_test.c" -o "$work/factor"
+"$work/factor"
+printf 'ok   the factor of an operand\n'
+
 if [ "$mode" != host ]; then
     set -- "$@" "$sdk/lib64/libcudart.so.13"
     ld_path="$ld_path:$sdk/lib64"
