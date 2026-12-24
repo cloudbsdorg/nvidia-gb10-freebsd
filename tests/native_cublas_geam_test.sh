@@ -54,6 +54,17 @@ cc -std=c11 -Wall -Wextra -Werror -I"$blas" -I"$inc" \
 "$work/factor"
 printf 'ok   the factor of an operand\n'
 
+# The PTX of the device kernels, and what the native PTX compiler says of it.
+# It needs the SDK and the compiler; without them the check is skipped, and
+# the skip says what to set.
+if [ -n "$sdk" ] && [ -n "${NVPTX_COMPILE:-}" ]; then
+    CUDA_NATIVE_SDK="$sdk" NVPTX_COMPILE="$NVPTX_COMPILE" \
+        sh "$root/tests/libcublas_geam_ptx_check.sh" || exit 1
+    printf 'ok   the PTX of the device kernels\n'
+else
+    printf 'skip the PTX of the device kernels: set CUDA_NATIVE_SDK and NVPTX_COMPILE\n'
+fi
+
 if [ "$mode" != host ]; then
     set -- "$@" "$sdk/lib64/libcudart.so.13"
     ld_path="$ld_path:$sdk/lib64"
