@@ -307,6 +307,15 @@ fi
 # difference between a card that attaches and a card that does not, so the
 # manual page and the README name it.
 check_man 'hw.nvidia.enforce_floor' 'the switch that enforces the floor'
+if grep -qF 'attach if it has the required firmware' "$REPO/README.md" &&
+    grep -qF 'A recognized GPU below the floor can attach by default' "$REPO/man/nvidia.4" &&
+    ! grep -iqE 'attaches to nothing older|attaches to GA10x.*only' \
+        "$REPO/README.md" "$REPO/man/nvidia.4" "$REPO/scripts/prepare-tree.sh" "$REPO/scripts/make.sh"; then
+	printf 'ok   the build guides and manual describe the default below-floor attach\n'
+else
+	echo 'FAIL the build guides or manual misstate the default below-floor attach' >&2
+	FAILED=$((FAILED + 1))
+fi
 if grep -q 'hw.nvidia.enforce_floor' "$REPO/README.md"; then
 	printf 'ok   the README names the switch that enforces the floor\n'
 else

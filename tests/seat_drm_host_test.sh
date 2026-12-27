@@ -3,8 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # seat_drm_host_test.sh - the real-host script and the test-boot
-# kit of the DRM seat check are well formed.  They are written here and run on
-# a test boot, never on this host: this test checks that every script parses,
+# kit of the DRM seat check are well formed. This suite checks that every script parses,
 # the probe builds with the strict flags, answers -h and a missing node the way
 # its manual page says, the manual page lints, the summary reads a good run, a
 # run that died and a run that skipped the host run, and the kit lists the
@@ -303,6 +302,47 @@ if runbe "$_be" --activate && grep -q '^activate -t ' "$_be/bectl.log"; then
 	ok "make-be.sh accepts the configured work path and primary video membership"
 else
 	bad "make-be.sh refuses the configured work path or primary video membership: $(cat "$_be/out")"
+fi
+
+_be=$T/alternate-startup
+mkbe "$_be" 'local_startup="/usr/local/etc/rc.d /custom/etc/rc.d"'
+mkdir -p "$_be/clone/custom/etc/rc.conf.d"
+printf 'seat_drm_testboot_work="/missing alternate work"\n' > "$_be/clone/custom/etc/rc.conf.d/seat_drm_testboot"
+if ! runbe "$_be" --activate &&
+    grep -qF '/missing alternate work' "$_be/out" &&
+    ! grep -q '^activate ' "$_be/bectl.log"; then
+	ok "make-be.sh checks the work path selected by the clone's local_startup"
+else
+	bad "make-be.sh ignored the work path selected by the clone's local_startup"
+fi
+
+_be=$T/alternate-runner
+mkbe "$_be" 'local_startup="/usr/local/etc/rc.d /custom/etc/rc.d"'
+mkdir -p "$_be/clone/custom/etc/rc.conf.d" "$_be/clone/custom work"
+printf '#!/bin/sh\nexit 0\n' > "$_be/clone/custom runner"
+printf 'alternate:*:124:123::0:0:Test Account:/nonexistent:/bin/sh\n' > "$_be/clone/etc/master.passwd"
+printf 'video:*:456:alternate\n' > "$_be/clone/etc/group"
+cat > "$_be/clone/custom/etc/rc.conf.d/seat_drm_testboot" <<'EOF'
+seat_drm_testboot_runscript="/custom runner"
+seat_drm_testboot_user=alternate
+seat_drm_testboot_work="/custom work"
+EOF
+if runbe "$_be" --activate && grep -q '^activate -t ' "$_be/bectl.log"; then
+	ok "make-be.sh accepts the runner, account and work path selected by local_startup"
+else
+	bad "make-be.sh did not use the alternate runner and account: $(cat "$_be/out")"
+fi
+
+_be=$T/broken-config-directory
+mkbe "$_be" 'hostname="t"'
+rmdir "$_be/clone/etc/rc.conf.d"
+ln -s missing "$_be/clone/etc/rc.conf.d"
+if ! runbe "$_be" --activate &&
+    grep -qF 'rc.conf.d is unavailable or resolves outside the clone' "$_be/out" &&
+    ! grep -q '^activate ' "$_be/bectl.log"; then
+	ok "make-be.sh checks rc.conf.d before trying to create it"
+else
+	bad "make-be.sh did not check rc.conf.d before trying to create it"
 fi
 
 _root=$T/be1/clone

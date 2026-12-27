@@ -28,11 +28,10 @@ started, on the first open of
 .Pa /dev/nvidia Ns Ar N ,
 and it is shut down again when the last open closes.
 .Pp
-For now the driver attaches to GA10x (RTX 30) and later GPUs only.
-The architecture names it knows, one per chip family, are
-TU10x, GV11x, GV10x, GP10x, GM20x and GM10x;
-a card of an earlier generation has no name in that table, and its
-message gives the architecture number instead.
+The architecture floor is GA10x (RTX 30).
+A recognized GPU below the floor can attach by default if it has the
+required firmware.
+For an unknown architecture, the driver reports its architecture number.
 .Pp
 The chip families and the chips they cover:
 .Bl -column "family" "chips" "product" -offset indent
@@ -53,9 +52,14 @@ When it probes a device it reads the identification registers
 .Dv PMC_BOOT_0
 and
 .Dv PMC_BOOT_42
-from the first BAR, the same read the resource manager makes a moment later,
-and refuses a GPU of an earlier architecture with
-.Er ENXIO :
+from the first BAR.
+Set
+.Va hw.nvidia.enforce_floor
+to 1 to refuse GPUs below the floor at probe.
+The driver always refuses an unreadable or unresponsive GPU, an unknown
+architecture, or a GPU whose firmware is missing from the build.
+When the probe returns
+.Er ENXIO ,
 the GPU stays unattached, gets no
 .Pa /dev/nvidia Ns Ar N
 and no
@@ -345,8 +349,6 @@ every architecture.
 .Nm nvidia_gsp_tu10x_fw
 serves the GA100 and exists on amd64 only; the arm64 build refuses a GA100 when
 it probes it.
-The driver attaches to nothing older than GA10x (RTX 30), so no TU10x GPU
-needs the image.
 .Pp
 .Nm
 depends on the modules built for its architecture, so

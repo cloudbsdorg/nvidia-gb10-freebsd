@@ -457,12 +457,15 @@ prime_import_testboot_start()
 	else
 		row xorg skip "no Xorg process: the modesetting X check needs a running display session"
 	fi
+	# sh(1) distinguishes a command it cannot execute from one it cannot find.
+	SH_CANNOT_EXECUTE=126
+	SH_COMMAND_NOT_FOUND=127
 	if [ -n "${prime_import_testboot_wayfire_cmd:-}" ]; then
 		sh -c "$prime_import_testboot_wayfire_cmd" > "$OUT/wayfire.txt" 2>&1
 		rc=$?
 		case $rc in
 		0) row wayfire pass "the Wayfire seat test exited 0" ;;
-		126|127) row wayfire not-run "the configured Wayfire command could not be started: see wayfire.txt" ;;
+		"$SH_CANNOT_EXECUTE"|"$SH_COMMAND_NOT_FOUND") row wayfire not-run "the configured Wayfire command could not be started: see wayfire.txt" ;;
 		*) row wayfire fail "the Wayfire seat test exited $rc: see wayfire.txt" ;;
 		esac
 	else

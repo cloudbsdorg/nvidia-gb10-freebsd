@@ -322,13 +322,20 @@ if [ "$DRY" -eq 1 ]; then
 	echo "+ enable prime_import_testboot in the clone and check its effective rc settings"
 else
 	# Append so existing service settings survive in either rc.conf.d form.
-	_config=$MNT/etc/rc.conf.d/prime_import_testboot
+	_rc_dir=$MNT/etc/rc.conf.d
+	_config=$_rc_dir/prime_import_testboot
 	_root=$(realpath "$MNT")
 	case $(realpath "$MNT/etc") in
 	"$_root"/*) ;;
 	*) echo "make-be.sh: the clone's etc directory is unavailable or resolves outside the clone" >&2; exit 1 ;;
 	esac
-	mkdir -p "${_config%/*}"
+	if [ -e "$_rc_dir" ] || [ -L "$_rc_dir" ]; then
+		case $(realpath "$_rc_dir" 2>/dev/null) in
+		"$_root"/*) ;;
+		*) echo "make-be.sh: $_rc_dir is unavailable or resolves outside the clone" >&2; exit 1 ;;
+		esac
+	fi
+	mkdir -p "$_rc_dir"
 	if [ -d "$_config" ]; then
 		_config=$_config/enable
 	fi

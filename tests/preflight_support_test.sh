@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # preflight_support_test.sh - what make preflight says about each NVIDIA
-# display device now that nvidia.ko attaches to GA10x (RTX 30) and later only: the support verdict from the chip name and the header's
+# display device: the support verdict from the chip name and the header's
 # table when nvidia.ko is not loaded, from the kernel's own answer when it is,
 # the JSON contract (schema 2.0: the document carries schema_version as a
 # string and schema_major and schema_minor as integers) and the text.

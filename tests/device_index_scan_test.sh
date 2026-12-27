@@ -5,7 +5,7 @@
 # device_index_scan_test.sh - fail when the docs, man pages or scripts
 # hard-code a GPU device node index (/dev/nvidia0, dri/renderD128, a dmesg
 # line "nvidia0: ..."). Device indexes change with slots and driver load
-# order; find the node with the hardware-preflight-and-verify skill instead. A line that is an
+# order. Discover the node at runtime. A line that is an
 # example on purpose carries the marker "hw-preflight: example".
 #
 # The scan() function is first run against tests/data/device-index/sample.txt

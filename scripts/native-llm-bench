@@ -333,7 +333,11 @@ class Harness:
         except OSError as e:
             message = "cannot execute %s: %s" % (command[0], e)
             if name == "hw-preflight":
-                message += ". Put hw-preflight on PATH, set HW_PREFLIGHT, or use --hw-preflight PATH."
+                message += (
+                    ". The hw-preflight helper checks the GPU and driver before benchmarking. "
+                    "Put it on PATH, set HW_PREFLIGHT, or use --hw-preflight PATH. "
+                    "No benchmark was run."
+                )
             raise ToolError(message, status, code)
         if result.returncode:
             detail = ((result.stderr or "").strip() or (result.stdout or "").strip() or

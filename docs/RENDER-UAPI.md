@@ -4,8 +4,8 @@ NVR is the ioctl interface that nvidia-drm offers to a user-space Vulkan driver:
 GPU address space the caller manages, queues and job submission. This file is the full
 semantics; the layouts and numbers are in `driver/core/render-uapi/nvidia-drm-render.h` and the
 manual page is `nvidia_drm_render(4)` (`man/nvidia_drm_render.4`). Where the header and this
-file disagree, the header's layout wins and this file is a defect to fix. Section 10 says
-which kernel work package implements which part and what each must test.
+file disagree, the header defines the layout. Section 10 lists component responsibilities
+and conformance cases.
 
 "MUST", "MUST NOT", "SHOULD" are meant as in RFC 2119. "The kernel" is nvidia-drm.
 

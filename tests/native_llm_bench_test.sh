@@ -150,6 +150,22 @@ if len(sys.argv) > 3:
 	return 0
 }
 
+setup_case missing-helper radeon radeon radeon
+(
+	unset NLB_HW_PREFLIGHT
+	HW_PREFLIGHT="$CASE/missing-helper" "$SCRIPT" --gpu "$GPU" --build "$CASE/build" \
+	    --models "$CASE/models" --out "$CASE/out" --icd-dir "$ICD_DIR" --medians "$MEDIANS"
+) > "$CASE/stdout.json" 2> "$CASE/stderr.txt"
+RC=$?
+if basic_result "missing hardware preflight helper" 3 refused "checks the GPU and driver before benchmarking" &&
+    grep -qF 'HW_PREFLIGHT' "$CASE/stderr.txt" &&
+    grep -qF 'No benchmark was run' "$CASE/stderr.txt" &&
+    [ ! -e "$FAKE_LOG/llama-bench.jsonl" ]; then
+	ok "missing hardware preflight helper explains its purpose and stops the benchmark"
+else
+	fail "missing hardware preflight helper gave the wrong diagnostic or launched a benchmark"
+fi
+
 # a. Native Radeon happy path, both model files and all median arithmetic.
 setup_case a radeon radeon radeon
 run_tool

@@ -13,9 +13,9 @@
 #                    report what is missing (--json or MK_JSON=1: the JSON
 #                    contract, schema/make-preflight-2.schema.json); exit 1
 #                    when something is missing.  Each NVIDIA display device
-#                    also gets a support verdict (nvidia.ko attaches to
-#                    GA10x (RTX 30) and later only); a card below that is
-#                    reported, never counted as missing
+#                    also gets a support verdict. A recognized GPU below
+#                    GA10x can attach by default if it has the required firmware.
+#                    GPU verdicts do not count as missing prerequisites.
 #   install-prereqs  install the missing packages (pkg), fetch the NVIDIA
 #                    sources (showing the NVIDIA licence first), the FreeBSD
 #                    source tree of the running kernel and drm-kmod
@@ -552,8 +552,8 @@ nvidia_devices() {
 
 # --- GPU support verdicts ----------------------------------
 #
-# nvidia.ko attaches to GA10x (RTX 30) and later only.  preflight
-# says, for each NVIDIA display device, whether the driver will take it.
+# Preflight reports a verdict for each NVIDIA display device. A recognized
+# GPU below GA10x can attach by default if it has the required firmware.
 # When nvidia.ko is loaded the kernel decides (what it attached, what it
 # refused: hw.nvidia.flagged); otherwise the chip name pciconf -lv gives is
 # looked up in the table of driver/core/archfloor/nv_arch_floor.h, which this

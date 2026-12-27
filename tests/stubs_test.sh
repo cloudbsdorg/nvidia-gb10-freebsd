@@ -27,7 +27,7 @@
 #   (c) build-stubs.sh prints "still undefined vs OS layer: 0"
 #   (d) a relative GB10_WORK is refused: build-stubs.sh cds into the ogkm
 #       copy before it compiles, so a relative work root would break the
-#       build and leave a stray directory behind (pass-3 u09 #1)
+#       build and leave a stray directory behind
 #
 # Run: sh tests/stubs_test.sh
 

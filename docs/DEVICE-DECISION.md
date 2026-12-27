@@ -15,8 +15,9 @@ incomplete. Keep PCI identification, provider policy and privileged
 activation as separate steps.
 
 Use `make preflight` or `make preflight JSON=1` for the current support verdict.
-For NVIDIA, the GA10x architecture floor reports recognized older devices by
-default. A below-floor device can attach if it has the required firmware.
+For NVIDIA, a recognized GPU below the GA10x architecture floor can attach by
+default if it has the required firmware. The probe reports it in
+`hw.nvidia.flagged`.
 Set the loader tunable `hw.nvidia.enforce_floor=1` to refuse below-floor
 devices at probe. The same setting is available as a sysctl for later probes.
 Firmware requirements follow the GPU architecture.

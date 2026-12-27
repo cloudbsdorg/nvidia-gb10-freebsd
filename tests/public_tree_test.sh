@@ -39,7 +39,8 @@ named_skill = (
     r"(?<![\w.-])(?:freebsd-kmod-base-[t]oolchain|versions-as-[n]umbers|"
     r"domain-[l]ayout|project-makefile-[c]ontract|firmware-shipping-[p]olicy)(?![\w.-])"
 )
-skill_note = r"\bskills?" + label + r"[a-z]+(?:-[a-z]+)+\b"
+skill_name = r"[a-z]+(?:-[a-z]+)+"
+skill_note = r"\b(?:skills?" + label + skill_name + "|" + skill_name + gap + r"+skills?)\b"
 memory_note = r"\bmemory" + gap + r"+(?:notes?\b|\#" + gap + r"*" + number + ")"
 internal_review = (
     r"\b(?:merge|our|internal|previous|prior)" + gap + r"+reviews?\b|"
@@ -109,6 +110,7 @@ def check_patterns():
         "patch continuation": "+ * ti" + "cket number #\n+ * # 2345",
         "named skill": "versions-as-" + "numbers",
         "skill label": "sk" + "ill example-check",
+        "skill after its name": "use the example-check sk" + "ill instead",
         "memory": "mem" + "ory note",
         "review": "mer" + "ge review",
         "reviewer": "rev" + "iewer B2",

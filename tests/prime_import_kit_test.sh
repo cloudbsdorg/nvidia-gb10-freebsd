@@ -362,6 +362,15 @@ out=$(FAKE_BASE_DIR="$TMPD/base3" run_be "$KIT/make-be.sh" -b base -D 20261120 -
 [ "$rc" -eq 0 ] && grep -q 'prime_import_testboot_enable="YES"' "$TMPD/mnt/etc/rc.conf.d/prime_import_testboot" && ok "(d) a base with neither /etc/rc.conf.d nor /usr/local/etc/rc.conf.d: the clone builds" || bad "(d) a base without rc.conf.d directories: rc=$rc $out"
 out=$(FAKE_BASE_DIR="$TMPD/base4" run_be "$KIT/make-be.sh" -b base -D 20261120 -n 4 -m "$TMPD/mods"); rc=$?
 [ "$rc" -eq 0 ] && grep -q '^only_testboot_enable="NO"' "$TMPD/mnt/usr/local/etc/rc.conf.d/only" && ok "(d) a base with only /usr/local/etc/rc.conf.d: the clone builds and that kit is turned off" || bad "(d) a base with one rc.conf.d directory: rc=$rc $out"
+mkdir -p "$TMPD/broken-config/etc"
+ln -s missing "$TMPD/broken-config/etc/rc.conf.d"
+out=$(FAKE_BASE_DIR="$TMPD/broken-config" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate); rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q 'bectl activate' "$TMPD/bectl.log" &&
+    printf '%s\n' "$out" | grep -qF 'rc.conf.d is unavailable or resolves outside the clone'; then
+	ok "(d) make-be.sh checks rc.conf.d before trying to create it"
+else
+	bad "(d) make-be.sh did not check rc.conf.d before trying to create it: $out"
+fi
 # a failure after the clone exists removes the half-built boot environment
 out=$(FAKE_BECTL_FAIL=mount run_be "$KIT/make-be.sh" -b base -D 20261120 -n 6 -m "$TMPD/mods"); rc=$?
 if [ "$rc" -ne 0 ] && grep -q 'destroy -F nvidia-prime-import-test-20261120-6' "$TMPD/bectl.log" && grep -q 'umount -f nvidia-prime-import-test-20261120-6' "$TMPD/bectl.log"; then
@@ -775,6 +784,7 @@ rc_run() {
 	    prime_import_testboot_probe="$_pr" prime_import_testboot_log="$FAKE/rc-$_n.log" \
 	    prime_import_testboot_src=/dev/null prime_import_testboot_dst=/dev/null \
 	    prime_import_testboot_loops=4 prime_import_testboot_probe_timeout=${RC_PROBE_TIMEOUT:-60} prime_import_testboot_loop_timeout=${RC_LOOP_TIMEOUT:-20} prime_import_testboot_deadman=${RC_DEADMAN:-60} prime_import_testboot_lockfile="$FAKE/noshutdown" prime_import_testboot_version="$FAKE/version" prime_import_testboot_linuxroot="" \
+	    prime_import_testboot_wayfire_cmd="${RC_WAYFIRE_CMD:-}" \
 	    prime_import_testboot_cudarun="" prime_import_testboot_marker="$FAKE/marker" prime_import_testboot_bectl="$FAKE/bin/bectl" \
 	    "$@" timeout 90 sh "$_rc" onestart > "$FAKE/rc-$_n.out" 2>&1
 	ls -d "$FAKE/logs-$_n"/prime-import-* 2>/dev/null | head -1
@@ -809,6 +819,16 @@ if [ -n "$d" ] && [ -f "$d/results.jsonl" ]; then
 else
 	bad "(f2) the rc script did not record a run: $(head -5 "$FAKE/rc-good.out" | tr '\n' ' ')"
 fi
+# A missing or non-executable Wayfire command leaves the run incomplete.
+: > "$FAKE/non-executable"
+for command in non-executable missing-wayfire; do
+	d=$(RC_WAYFIRE_CMD="$FAKE/$command" rc_run "$command" "$KIT/prime_import_testboot" "$FAKE/probe-good")
+	if [ -n "$d" ] && grep -qF '"row":"wayfire","result":"not-run"' "$d/results.jsonl"; then
+		ok "(f2) Wayfire command $command is recorded as not-run"
+	else
+		bad "(f2) Wayfire command $command did not report not-run"
+	fi
+done
 # Exercise the whole rc entry point with overrides supplied only by load_rc_config.
 (
 	config=$FAKE/rc-config

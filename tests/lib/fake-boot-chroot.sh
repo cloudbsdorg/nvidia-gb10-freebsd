@@ -7,12 +7,16 @@ root=$1
 [ "$2" = /bin/sh ] && [ "$3" = -c ] || exit 2
 shift 3
 export root
-# The fixture has the standard global and local startup paths. Service
-# directories use the same glob order as load_rc_config in rc.subr.
+# Global settings choose the startup paths. Service directories use the
+# same glob order as load_rc_config in rc.subr.
 rc_stub='
 load_rc_config() {
-	for conf in "$root/etc/rc.conf" "$root/etc/rc.conf.local" \
-	    "$root/etc/rc.conf.d/$1" "$root/usr/local/etc/rc.conf.d/$1"; do
+	local_startup=/usr/local/etc/rc.d
+	for conf in "$root/etc/rc.conf" "$root/etc/rc.conf.local"; do
+		[ ! -f "$conf" ] || . "$conf"
+	done
+	for dir in /etc ${local_startup}; do
+		conf=$root${dir%/rc.d}/rc.conf.d/$1
 		if [ -f "$conf" ]; then
 			. "$conf"
 		elif [ -d "$conf" ]; then

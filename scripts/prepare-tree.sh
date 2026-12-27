@@ -58,11 +58,10 @@
 # driver/core/client-owner/nv_client_owner.h and nvco_glue.h (the RM client
 # ownership table and its kernel glue for nvidia-uvm.ko) to
 # TREE/nvidia/. The architecture floor (driver/core/archfloor/nv_arch_floor.c and
-# .h, nvidia.ko attaches to GA10x (RTX 30) and later only) goes to
-# TREE/nvidia/ as well, built through the patched nvidia/Makefile. The GPU
-# access check and the wired memory accounting (driver/core/gpu-access: the rules,
-# the interface and the glue) go to TREE/nvidia/ too;
-# the glue is compiled into nvidia.ko through the nvidia/Makefile patch. The
+# .h) goes to TREE/nvidia/ as well, built through the patched nvidia/Makefile.
+# A recognized GPU below GA10x can attach by default if it has the required firmware.
+# The GPU access check and wired memory accounting (driver/core/gpu-access) go
+# to TREE/nvidia/ too. The nvidia/Makefile patch builds their glue into nvidia.ko. The
 # mode and the group of the RM nodes (driver/core/gpu-access/nvga_nodes.h) go to
 # TREE/nvidia/ and to TREE/nvidia-modeset/, because nvidia-modeset.ko makes a
 # node of its own and both modules must carry the same rule. The

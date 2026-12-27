@@ -19,7 +19,7 @@
 #                            exported, the build must FAIL (exit 3): make
 #                            runs under env -u MAKEFLAGS ..., so -i cannot
 #                            reach it and turn the failure into a false
-#                            "build: OK" (pass-3 u04 #1)
+#                            "build: OK"
 #   (c) make rc 0, no .ko:   "build: OK" requires a non-empty nvidia.ko;
 #                            a make that succeeds without producing one
 #                            exits 3 with "build: FAILED (no nvidia.ko)"
