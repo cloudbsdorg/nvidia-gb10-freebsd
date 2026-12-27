@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # firmware_arch_test.sh - scripts/build-firmware.sh builds the GSP
-# firmware module for the running architecture (Track #2475). Offline:
+# firmware module for the running architecture. Offline:
 # a fake firmware tree and a fake Makefile, no kldload, no /tmp.
 #   (a) Hooked amd64: make gets MACHINE=amd64 MACHINE_ARCH=amd64.
 #   (b) Hooked aarch64: make still gets MACHINE=arm64 MACHINE_ARCH=aarch64

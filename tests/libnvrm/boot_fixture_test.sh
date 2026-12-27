@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # boot_fixture_test.sh - boot_compare.py against the real boot capture of
-# 2026-11-22 (tests/data/nvrm-info-boot-20261122T095018Z, Track #2362):
+# 2026-11-22 (tests/data/nvrm-info-boot-20261122T095018Z):
 #   a. the capture as it was (before the library and OS fixes): the compute
 #      capability, uuid, running-version and versions rows FAIL;
 #   b. the derived "after" fixture (make-after.py): every comparison row of
@@ -27,7 +27,7 @@ mkdir -p "$SCRATCH" && W=$(mktemp -d "$SCRATCH/boot-fixture.XXXXXX") || {
 	printf 'boot_fixture_test: cannot create a scratch directory under %s\n' "$SCRATCH" >&2
 	exit 99
 }
-. "$HERE/board-amp001.env"
+. "$HERE/board-altra-rtx5060ti.env"
 FAILS=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; FAILS=$((FAILS + 1)); }

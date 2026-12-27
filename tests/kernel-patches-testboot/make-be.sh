@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# make-be.sh - build the one-shot test boot environment for kernel-patches/
-# (Track #2442): the patched FreeBSD kernel, booted once on an Ampere Altra
+# make-be.sh - build the one-shot test boot environment for kernel-patches/: the patched FreeBSD kernel, booted once on an Ampere Altra
 # with an AMD GPU, recording every tunable, sysctl and dmesg line of the
 # patches, the amdgpu load and a small GPU job, then returning to the
 # normal boot environment.  Run as root.
@@ -207,7 +206,7 @@ for _f in "$MNT/boot/loader.conf" "$MNT"/boot/loader.conf.d/*.conf "$MNT/boot/lo
 	if cmp -s "$_f" "$_f.kp-new"; then rm -f "$_f.kp-new"; else cat "$_f.kp-new" > "$_f"; rm -f "$_f.kp-new"; echo "rewrote the test settings in ${_f#$MNT}"; fi
 done
 install -d -m 0755 "$MNT/boot/loader.conf.d"
-printf '# kernel-patches test boot (Track #2442): this boot environment only\nkernel="%s"\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\n' "$KNAME" \
+printf '# kernel-patches test boot: this boot environment only\nkernel="%s"\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\n' "$KNAME" \
     > "$MNT/boot/loader.conf.d/zzz-kernel-patches-test.conf"
 # all_conf VAR: every value VAR is given in the loader files, one per line, unique
 # keep in step with check-be.sh

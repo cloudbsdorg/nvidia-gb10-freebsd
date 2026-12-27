@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # kapi_table_test.sh - the NVKMS KAPI function table has one layout on both
-# sides of the module boundary (Track #2228, docs/PRIME-IMPORT.md).
+# sides of the module boundary (docs/PRIME-IMPORT.md).
 #
 # nvidia-modeset.ko fills struct NvKmsKapiFunctionsTable and nvidia-drm.ko
 # calls through it.  Each module is built from its own copy of the header
@@ -19,7 +19,7 @@
 #   (b) a probe compiled against each copy prints the same sizeof of the
 #       table and the same offsetof of every member;
 #   (c) getSystemMemoryHandleFromPageArray retains its offset, setConsoleOwner and the new
-#       members cbsdSeatAllowed and cbsdSeatWatch (Track #2375) follow it, the last one last; the table is
+#       members cbsdSeatAllowed and cbsdSeatWatch follow it, the last one last; the table is
 #       filled with both (nvKmsKapiGetFunctionsTableInternal).  Mixing an old
 #       module with a new one is still unsafe: a new nvidia-modeset.ko fills
 #       pointers beyond the table of an old nvidia-drm.ko, an old

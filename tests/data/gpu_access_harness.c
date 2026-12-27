@@ -1846,7 +1846,7 @@ scenario_kacct(void)
 }
 
 
-/* ---- the follow-up scenarios (Track #2374, review of d90d55b) ---- */
+/* ---- additional allocation scenarios ---- */
 
 static int
 sysctl_write_int32(const char *name, int32_t value)

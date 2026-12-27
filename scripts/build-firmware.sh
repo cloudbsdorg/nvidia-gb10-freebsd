@@ -17,7 +17,7 @@
 # use the CFLAGS of /usr/src/sys/arm64/include (including
 # -mno-outline-atomics) while cc still targeted x86_64, and the compile
 # died with "'x86_64' does not support '-mno-outline-atomics'; flag
-# ignored [-Werror,-Woption-ignored]" (Track #2475).
+# ignored [-Werror,-Woption-ignored]".
 #
 # Usage: scripts/build-firmware.sh [TREE] [LOG]
 #   TREE      prepared working tree (from scripts/prepare-tree.sh, which
@@ -79,7 +79,7 @@ fi
 # must describe the architecture that compiler targets - otherwise
 # bsd.kmod.mk takes the CFLAGS of one architecture (the arm64 include
 # directory, with -mno-outline-atomics) for a compiler of another and
-# the compile dies (Track #2475).
+# the compile dies.
 #
 # The host's own architecture decides - `uname -p` - unless the test
 # hook GB10_TEST_ARCH says otherwise. The hook is read from the

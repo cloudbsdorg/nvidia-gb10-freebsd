@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# boot_nvrm_info.sh - the live proof of libnvrm (Track #2378; memory #2419), meant to run
+# boot_nvrm_info.sh - the hardware test for libnvrm, meant to run
 # once in a one-shot test boot environment where the NVIDIA driver is loaded
 # (rc one-shot, self-recording).  It runs nvrm-info in all its modes against the
 # real driver and compares what libnvrm reports with what the loaded driver
@@ -28,13 +28,13 @@
 #                           numbering (sm_version_*) and the raw rm_sm_version
 #                           are printed as INFO only.  A JSON without
 #                           compute_capability_* is a FAIL
-# The values of the amp001 board (RTX 5060 Ti) are in board-amp001.env next to
+# The values of the Ampere Altra test server board (RTX 5060 Ti) are in board-altra-rtx5060ti.env next to
 # this script; boot_compare.py describes the comparison.
 # The comparison is boot_compare.py (python3 -I, arguments OUTDIR and the repo
 # root).  What it checks beside the expectations, each from a source that does
 # not go through libnvrm:
 #   - GPU uuid: the sysctl unit is the one whose dev.nvidia.<unit>.pci_bus_id
-#     (dddd:bb:ss.f, lowercase hex, e.g. 000d:01:00.0 on amp001; a present but
+#     (dddd:bb:ss.f, lowercase hex, e.g. 000d:01:00.0 on the Ampere Altra test server; a present but
 #     malformed one is its own FAIL and the dbsf of dev.nvidia.<unit>.%location
 #     is tried) equals the device's domain/bus/slot/function (function 0, said
 #     in the line, when nvrm-info has it unavailable); hw.nvidia.gpus.<unit>
@@ -66,7 +66,7 @@
 # linuxkpi_video.ko, ...) are not a Linux layer and do not fail this check:
 # another GPU's driver may be loaded.
 #
-# Memory (Track #2419): BOOT_MEM_PROBE names the kit's mem_probe binary
+# Memory: BOOT_MEM_PROBE names the kit's mem_probe binary
 # (tests/libnvrm/mem_probe.c, linked to the libnvrm under test; default: a
 # mem_probe next to this script).  It runs on
 # every GPU the library finds, between the nvrm-info runs and the second Linux
@@ -77,7 +77,7 @@
 # probe is a FAIL; only BOOT_S1_ONLY=1 (a discovery-only kit) turns that into
 # an INFO line, and the run records that it was set.
 #
-# Channels (Track #2437): BOOT_CHAN_PROBE names the kit's chan_probe binary
+# Channels: BOOT_CHAN_PROBE names the kit's chan_probe binary
 # (tests/libnvrm/chan_probe.c, linked to the libnvrm under test; default: a
 # chan_probe next to this script).  It runs after the memory probe, on every
 # GPU the library finds: a compute GPFIFO channel, a semaphore release the GPU
@@ -92,7 +92,7 @@
 # BOOT_S1_ONLY=1 (a discovery-only kit) turns that into an INFO line, and the
 # run records that it was set.
 #
-# Launches (Track #2437): BOOT_LAUNCH_PROBE names the kit's launch_probe binary
+# Launches: BOOT_LAUNCH_PROBE names the kit's launch_probe binary
 # (tests/libnvrm/launch_probe.c, linked to the libnvrm under test; default: a
 # launch_probe next to this script).  It runs after the channel probe, on every
 # GPU the library finds: a compute channel and a compute context, a kernel
@@ -104,7 +104,7 @@
 # OUTDIR/launch_probe.txt and its --json document is OUTDIR/launch_probe.json.
 # A missing probe is a FAIL; only BOOT_S1_ONLY=1 turns that into an INFO line.
 #
-# NVK (Track #2379): BOOT_NVK_DIR names a staged NVK build (Mesa NVK on libnvrm,
+# NVK: BOOT_NVK_DIR names a staged NVK build (Mesa NVK on libnvrm,
 # the fork's cloudbsd/make.sh build): lib/libvulkan_nvk_nvrm.so with its libnvrm,
 # bin/nvk-nvrm-compute and bin/nvk-nvrm-probe.  It runs after the channel probe,
 # against the driver: "vulkaninfo --summary" through that ICD (the loader and
@@ -381,7 +381,7 @@ else
 	fail "launch probe missing: $LPROBE is not an executable (set BOOT_LAUNCH_PROBE, or BOOT_S1_ONLY=1 for a discovery-only kit)"
 fi
 
-# NVK on libnvrm against the real driver (Track #2379).  nvk_reason prints the
+# NVK on libnvrm against the real driver.  nvk_reason prints the
 # failure of a JSON Lines run of nvk-nvrm-compute in one line: the first step
 # that did not return VK_SUCCESS, with its result and reason, then up to three
 # of the driver's own log lines.

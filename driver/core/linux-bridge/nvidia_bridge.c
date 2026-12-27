@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvidia_bridge.c - the core side of the compat provider KPI (Track #2363).
+ * nvidia_bridge.c - the core side of the compat provider KPI.
  * Built into nvidia.ko. No Linux header, no Linux symbol.
  */
 #include <sys/param.h>

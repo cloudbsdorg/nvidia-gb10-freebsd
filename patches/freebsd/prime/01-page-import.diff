@@ -13,7 +13,7 @@
  }
  
 +/*
-+ * Cross-GPU buffer import (PRIME), Track #2228, docs/PRIME-IMPORT.md.  The
++ * Cross-GPU buffer import (PRIME), docs/PRIME-IMPORT.md.  The
 + * logic is in nv_pageimport.h and the FreeBSD side in nv_pageimport_os.c
 + * (our own files; nv_import_pages() and nv_unimport_pages() are there too).
 + * The SGT path below is the RM's entry into it: the RM calls

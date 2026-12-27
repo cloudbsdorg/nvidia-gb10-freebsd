@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# drm_seat_write_test.sh - Track #2375: the DRM ioctls that change what the
+# drm_seat_write_test.sh - the DRM ioctls that change what the
 # screen shows need the seat grant.
 #
 # nvidia-drm.ko is a kernel-space client of NVKMS, so the modeset core never

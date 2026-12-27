@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# check-be.sh - the mount check of a native-tools test boot environment (Track #2362): looks into a built boot
+# check-be.sh - the mount check of a native-tools test boot environment: looks into a built boot
 # environment and says whether it will do what the kit says.  Run it on every built boot environment before arming
 # it.  It reads only (bectl mounts read-write, so atime may change): nothing is loaded, booted or written.
 #
@@ -256,7 +256,7 @@ _bl=" $(_v devmatch_blocklist) "
 case $_bl in *" amdgpu "*" linuxkpi "*) ok "rc.conf: devmatch_blocklist names amdgpu and linuxkpi" ;; *) bad "rc.conf: devmatch_blocklist does not name amdgpu and linuxkpi: '$_bl'" ;; esac
 grep -Eq '^devmatch_blocklist="(.* )?amdgpu .*linuxkpi.*"' "$MNT/boot/loader.conf" 2> /dev/null && ok "loader.conf: devmatch_blocklist kenv names amdgpu and linuxkpi" || bad "loader.conf: no devmatch_blocklist kenv naming amdgpu and linuxkpi"
 # every module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
-# it sees the device of it (Track #2437: a Wi-Fi card in the host brought a LinuxKPI driver with it)
+# it sees the device of it (a Wi-Fi card in the host brought a LinuxKPI driver with it)
 _lkm=$(guard_linux_modules "$SCR/lkmod" "$MNT/boot/kernel" "$MNT/boot/modules")
 _lfbl=$(sed -n 's/^devmatch_blocklist="\(.*\)"$/\1/p' "$MNT/boot/loader.conf" 2> /dev/null | tail -1)
 _lkmiss=

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp32/float.inc - the single precision math functions (Track #2433, S4b).
+ * fp32/float.inc - the single precision math functions.
  * Each is the double precision function of fp64/ evaluated on the argument
  * widened to double and rounded once to float.  The double function is
  * within 0.51 ulp of the true value, so the float result is within about 0.5

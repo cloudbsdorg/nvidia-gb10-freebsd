@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * harness_round.h - the exact-rounding checker of the libdevice suite (Track
- * #2433, S4b).  An operation with a rounding mode is exact: its result is the
+ * harness_round.h - the exact-rounding checker of the libdevice suite.  An operation with a rounding mode is exact: its result is the
  * correctly rounded value of the true result.  The model gives the true
  * result as an unevaluated sum s + e in quad precision (s the nearest quad,
  * e the exact residual, so the sum is exact even where one quad is not), and

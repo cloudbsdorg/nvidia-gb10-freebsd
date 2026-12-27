@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_display_write_test.sh - Track #2375: six NVKMS commands change what
+# seat_display_write_test.sh - six NVKMS commands change what
 # the screen shows and must need the seat grant.
 #
 # /dev/nvidia-modeset is 0660 root:video, so any user of the video group may
@@ -339,7 +339,7 @@ for _h in $HANDLERS; do
 	    "s/(^static NvBool $_h\\((?:(?!^\\}\\n).)*?if \\(!$HOOK\\(\\n[^\\n]*\\n\\s*)return FALSE;/\$1return TRUE;/ms"
 	# the check moved behind the first call of the handler
 	cmutant "$_h asks after the first call" \
-	    "s/(^static NvBool $_h\\((?:(?!^\\}\\n).)*?)(    \\/\\*\\n     \\* CloudBSD \\(Track #2375\\)(?:(?!\\n\\n).)*\\n\\n)((?:[^\\n]+\\n)+\\n)/\$1\$3\$2/ms"
+	    "s/(^static NvBool $_h\\((?:(?!^\\}\\n).)*?)(    \\/\\*\\n     \\* CloudBSD:(?:(?!\\n\\n).)*\\n\\n)((?:[^\\n]+\\n)+\\n)/\$1\$3\$2/ms"
 done
 cmutant "the dispatcher drops the handler's answer" \
     's/ret = dispatch\[cmd\]\.proc\(pOpen, pParamsKernelPointer\);/dispatch[cmd].proc(pOpen, pParamsKernelPointer); ret = TRUE;/'

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # run-suites.sh - run the native NVIDIA stack suites on this machine and write
-# a verdict (Track #2582).  The Jenkinsfile calls it; it also runs by hand.
+# a verdict.  The Jenkinsfile calls it; it also runs by hand.
 #
 # Usage: scripts/run-suites.sh [--allow-absent] ARCH RESULTS_DIR
 #   ARCH          amd64 or arm64; refused when this machine is the other one

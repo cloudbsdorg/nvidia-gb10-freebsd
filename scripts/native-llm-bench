@@ -134,8 +134,10 @@ def parse_cli(argv):
         opts["out"] = os.path.join(work, "llm", "history", "runs", "%s-native-%s-%s" %
                                    (stamp, opts["gpu"], DRIVER_SUFFIX[opts["gpu"]]))
     opts["out"] = os.path.abspath(os.path.expanduser(opts["out"]))
-    opts["hw_preflight"] = os.path.abspath(os.path.expanduser(opts.get(
-        "hw_preflight", "~/git/skills/skills/hardware-preflight-and-verify/scripts/hw-preflight")))
+    if opts.get("hw_preflight"):
+        opts["hw_preflight"] = os.path.abspath(os.path.expanduser(opts["hw_preflight"]))
+    else:
+        opts["hw_preflight"] = "/usr/local/bin/hw-preflight"
     opts["icd_dir"] = os.path.abspath(os.path.expanduser(
         opts.get("icd_dir", "/usr/local/share/vulkan/icd.d")))
     opts["medians"] = os.path.abspath(os.path.expanduser(
@@ -330,7 +332,10 @@ class Harness:
         try:
             result = subprocess.run(command, text=True, env=self.env, **output)
         except OSError as e:
-            raise ToolError("cannot execute %s: %s" % (command[0], e), status, code)
+            message = "cannot execute %s: %s" % (command[0], e)
+            if name == "hw-preflight":
+                message += ". Use --hw-preflight PATH to select an installed helper."
+            raise ToolError(message, status, code)
         if result.returncode:
             detail = ((result.stderr or "").strip() or (result.stdout or "").strip() or
                       "no diagnostic")

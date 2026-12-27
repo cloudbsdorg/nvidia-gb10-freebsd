@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nv_seat_policy.h - who may take the NVIDIA display (Track #2375).
+ * nv_seat_policy.h - who may take the NVIDIA display.
  *
  * Pure logic, no kernel header: the same file is compiled into
  * nvidia-modeset.ko and into the user-space test
@@ -20,7 +20,7 @@
  * Three kinds of caller exist:
  *
  *   - the seat daemon itself (root), which owns the display at all times;
- *   - the kernel-space clients (the console owner of Track #2448 and the
+ *   - the kernel-space clients (the console owner and the
  *     native DRM module), which NVKMS asks for the display from the kernel
  *     side;
  *   - a user-space client, which may take the display only while the seat

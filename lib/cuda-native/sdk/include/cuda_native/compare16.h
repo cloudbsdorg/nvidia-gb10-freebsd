@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/compare16.h> - cuda-native SDK (Track #2433).  The comparison,
+ * <cuda_native/compare16.h> - cuda-native SDK.  The comparison,
  * NaN and infinity tests and the max/min functions every 16-bit family
  * publishes, written once so that the two families cannot drift apart.
  *

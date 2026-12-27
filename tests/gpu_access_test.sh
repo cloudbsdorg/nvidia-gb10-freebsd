@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# gpu_access_test.sh - Track #2374 and #2376: the behaviour of the REAL
+# gpu_access_test.sh - the behaviour of the REAL
 # GPU access check and of the REAL wired memory accounting.
 #
 # driver/core/gpu-access/nvga_policy.h (the rules), nvga_glue.h (the interface)

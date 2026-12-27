@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # run_suites_test.sh - scripts/run-suites.sh decides the verdict of the native
-# suites (Track #2582): stub suites cover all pass, a failing suite that does
+# suites: stub suites cover all pass, a failing suite that does
 # not stop the next, exit 1 with no FAIL line, no ok lines, an absent suite
 # with and without --allow-absent, a hung suite, every setup refusal, and the
 # summary.json contents.  TMPDIR must name an existing scratch directory.

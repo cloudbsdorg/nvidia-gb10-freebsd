@@ -7,7 +7,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# One-shot test-boot recorder for Track #2363 (the Linux ioctl bridges are
+# One-shot test-boot recorder for the separate Linux ioctl bridges (the bridges are
 # optional modules). Installed into a test boot environment by make-be.sh;
 # it runs once, after kld_list has loaded nvidia (and nvidia_modeset) with NO
 # Linux layer (the BE sets linux_enable=NO), and records everything under
@@ -23,7 +23,7 @@
 # a trailing "running" is a failure (summarize.sh).
 #
 # Phase A (no Linux layer): the modules are loaded, no linux* kmod is loaded,
-#   /dev/nvidiactl and /dev/nvidia0 exist, nvrm-info (libnvrm, Track #2378)
+#   /dev/nvidiactl and /dev/nvidia0 exist, nvrm-info (libnvrm)
 #   runs its whole proof against the real driver.
 # Provenance: rows P1-staged and A1-staged-* / B2-staged-* prove that the modules the
 #   kernel loaded (kldstat -v path, sha256 of that file) are the ones make-be.sh staged;

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_fp16_test.sh - cuda_fp16.h and cuda_bf16.h (Track #2433).
+# cuda_native_fp16_test.sh - cuda_fp16.h and cuda_bf16.h.
 #
 # Steps:
 # - mklibs.sh builds the libraries, then mksdk.sh builds the SDK tree from

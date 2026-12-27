@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# summarize.py - read one native-tools test-boot run (Track #2362) and write summary.json (schema
+# summarize.py - read one native-tools test-boot run and write summary.json (schema
 # native-tools-summary/1, native-tools-summary.schema.json) and a text summary on standard output.
 #
 # usage: summarize.py RUN_DIR      (the directory holding results.jsonl)

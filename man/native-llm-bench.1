@@ -208,8 +208,9 @@ Emit JSON Lines instead of one indented JSON document.
 .It Fl -hw-preflight Ar path
 Run the hardware preflight helper at
 .Ar path .
-The default is the hardware preflight helper from the skills checkout.
-Use this option to give its path explicitly.
+The default is
+.Pa /usr/local/bin/hw-preflight .
+Use this option when the helper is installed in a different location.
 .It Fl -icd-dir Ar dir
 Search
 .Ar dir

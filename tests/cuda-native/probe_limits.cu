@@ -4,7 +4,7 @@
 // probe_limits.cu - device code that uses INT_MAX and INT_MIN.  The CUDA
 // wrapper of clang 21 includes its math header without <climits>; the SDK's
 // cuda_runtime.h includes <limits.h> first, so this compiles with any clang
-// 21 (Track #2433).
+// 21.
 #include <cuda_runtime.h>
 
 __global__ void clamp_limits(int *out, int v)

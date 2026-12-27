@@ -4,7 +4,7 @@
  include nvidia-sources.mk
  
  SRCS=		${NVIDIA_SOURCES}
-+# Our own BSD-licensed FreeBSD side of the cross-GPU import (Track #2228),
++# Our own BSD-licensed FreeBSD side of the cross-GPU import,
 +# copied here by scripts/prepare-tree.sh, kept out of NVIDIA's files.
 +SRCS+=		nv_pageimport_os.c
 +SRCS+=		nv_version_sysctl.c
@@ -19,7 +19,7 @@
  CFLAGS+=	-DNV_KERNEL_INTERFACE_LAYER
  
 +# The symbols nvidia-modeset.ko and nvidia-drm.ko take from this module
-+# (nv_import_pages and nv_unimport_pages: the cross-GPU import, Track #2228).
++# (nv_import_pages and nv_unimport_pages: the cross-GPU import).
 +# bsd.kmod.mk exports nothing unless EXPORT_SYMS names it, and arm64 kernel
 +# modules are shared objects whose undefined symbols resolve only against
 +# exported ones.
@@ -167,8 +167,8 @@
 + * write-combining requests for BAR pages are mapped Device-nGnRE
 + * (VM_MEMATTR_DEVICE) instead of Normal non-cacheable
 + * (VM_MEMATTR_UNCACHEABLE, arm64's write-combining attribute), because
-+ * Normal memory accesses to PCIe BARs are not safe on that platform
-+ * (Track #1908).  A system that is not an Altra keeps Normal-NC
++ * Normal memory accesses to PCIe BARs are not safe on that platform.  A
++ * system that is not an Altra keeps Normal-NC
 + * write-combining and is otherwise undisturbed by this code.
 + */
 +int os_arm64_altra_device_wc;
@@ -454,8 +454,8 @@
 +     * pmap_kenter() (subr_devmap.c): no direct-map rewrite, no pv_memattr
 +     * change, no cache maintenance (amd64's changes the DMAP attribute
 +     * itself), so an uncached or Device attribute on RAM leaves a
-+     * mismatched alias beside the write-back direct map - the Track #1908
-+     * hazard.  So classify the range first with nv_memattr_range_kind_of() above
++     * mismatched alias beside the write-back direct map.
++     *  So classify the range first with nv_memattr_range_kind_of() above
 +     * and let nv_memattr_range_action() (nv_memattr.h) pick the policy:
 +     *
 +     *   system RAM  nv_memattr_ram(): cached and default stay
@@ -651,7 +651,7 @@
          if (write) {
 -            vm_page_dirty(user_pages[i]);
 +            /*
-+             * The dirty step is ours (Track #2228): the page is busied
++             * The dirty step is ours: the page is busied
 +             * (for a short spin) and dirtied only when it has an object and
 +             * is all valid, which vm_page_dirty() asserts and which the
 +             * pages of a buffer from another GPU driver never are; a page
@@ -1004,8 +1004,8 @@
 +     * attribute must never cross that line: a non-write-back attribute
 +     * on managed RAM puts a mismatched alias beside the pages'
 +     * write-back direct map, with no cache maintenance (nothing on
-+     * this path rewrites the direct map itself) - the Track #1908
-+     * hazard.  Classify the area first with
++     * this path rewrites the direct map itself).
++     *  Classify the area first with
 +     * nv_memattr_memarea_kind() above and let nv_memattr_range_action()
 +     * (nv_memattr.h) pick the policy:
 +     *

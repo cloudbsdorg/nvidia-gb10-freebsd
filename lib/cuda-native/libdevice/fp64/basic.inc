@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/basic.inc - the exact functions of the double library (Track #2433,
- * S4b): fabs, copysign, fmin, fmax, fdim, fma, the rounding to integral
+ * fp64/basic.inc - the exact functions of the double library: fabs, copysign, fmin, fmax, fdim, fma, the rounding to integral
  * values (ceil, floor, trunc, rint, nearbyint, round), llrint, llround,
  * fmod, remainder, remquo, frexp, ldexp, scalbn, modf, ilogb, logb,
  * nextafter, nan and the classification predicates.  Every result here is

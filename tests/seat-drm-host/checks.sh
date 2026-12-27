@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# checks.sh - the check helpers of run.sh (Track #2375).  Source it; it is not
+# checks.sh - the check helpers of run.sh.  Source it; it is not
 # run on its own.  The caller sets $tmp (the directory with the built probe)
 # and $node (the DRM node) before send is called.
 #

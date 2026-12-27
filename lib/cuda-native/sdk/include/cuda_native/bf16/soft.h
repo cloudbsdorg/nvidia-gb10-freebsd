@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/soft.h> - cuda-native SDK (Track #2433).  The software
+ * <cuda_native/bf16/soft.h> - cuda-native SDK.  The software
  * conversions of the host path for bfloat16, the format that keeps the sign,
  * the exponent and the top seven fraction bits of an IEEE 754 binary32
  * value.  The device path uses the PTX instructions instead; the rounding

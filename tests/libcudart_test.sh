@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Native CUDA C1.5 (Track #2430): the runtime in lib/libcudart on the fake
+# Native CUDA C1.5: the runtime in lib/libcudart on the fake
 # backend of libcuda.  Build and test a FRESH COPY OF THE INDEX, never the
 # working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.

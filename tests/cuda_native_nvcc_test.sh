@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_nvcc_test.sh - nvcc of the cuda-native SDK (Track #2433, S2), on
+# cuda_native_nvcc_test.sh - nvcc of the cuda-native SDK, on
 # a FRESH COPY of the STAGED content (checkout-index).  Stage new files before
 # running it.
 #

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # kapi_table_handshake_test.sh - the pairing handshake of nvidia-modeset.ko and
-# nvidia-drm.ko (Track #2228, #2375): the kld versions, the layout tag and the
+# nvidia-drm.ko: the kld versions, the layout tag and the
 # mismatch refusals in both directions, with planted mismatches.  This is
 # section (e) of kapi_table_test.sh, split out to keep both files short; the
 # shared setup is tests/kapi_table_lib.sh.

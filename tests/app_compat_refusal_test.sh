@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_refusal_test.sh - how a refusal is proven (Track #2375): the driver logs it, or the row declares a host rule
+# app_compat_refusal_test.sh - how a refusal is proven: the driver logs it, or the row declares a host rule
 # (the refusal column of matrix.tsv: host: and one anchored regular expression) that the output of the cell matches while
 # the driver logged nothing.  The result line says which (refused_by, schema app-compat-result/3).  No root, no display.
 #   (a) a host rule: the ungranted cell is refused, refused_by host; the other cells are not refused (none)

@@ -4,7 +4,7 @@
  *
  * fp32/fast.inc - the approximate single precision functions, the __fast_*
  * entries behind __expf, __exp10f, __logf, __log2f, __log10f, __sinf, __cosf,
- * __tanf, __powf and __fdividef (Track #2433, S4b).  Each is a short
+ * __tanf, __powf and __fdividef.  Each is a short
  * composition of the PTX approximate instructions, as the CUDA Math API
  * describes them: exp(x) = ex2.approx(x log2 e); exp10 likewise with log2 10;
  * log(x) = lg2.approx(x) ln 2 (and log10 with log10 2); tan = sin.approx /

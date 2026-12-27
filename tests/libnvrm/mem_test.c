@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * mem_test.c - libnvrm S2 (Track #2419): the VA allocator, the memory
+ * mem_test.c - libnvrm S2: the VA allocator, the memory
  * attribute rule, and the memory core on the fake backend's software GPU.
  * Built with the library sources and coverage; the gate demands 100% line
  * and branch coverage of nvrm_va.c, the nvrm_mem_*.c files and the nvrm_fake_mem_*.c files.

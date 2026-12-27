@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp32/basic.inc - the exact functions of the float library (Track #2433,
- * S4b): the single precision forms of fp64/basic.inc.  A float is converted
+ * fp32/basic.inc - the exact functions of the float library: the single precision forms of fp64/basic.inc.  A float is converted
  * to double, which is exact, the double function is evaluated, and the
  * result, which is exactly a float, is converted back: fmodf, remainderf,
  * remquof and the rounding functions need no separate algorithm, and the

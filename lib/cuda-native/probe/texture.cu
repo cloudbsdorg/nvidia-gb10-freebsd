@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// texture.cu - the probe of texture_fetch_header (Track #2804): device code
+// texture.cu - the probe of texture_fetch_header: device code
 // that fetches from a texture object.  A wrapper that includes
 // texture_fetch_functions.h needs the tree to carry it; one that does not
 // compiles with the file absent.

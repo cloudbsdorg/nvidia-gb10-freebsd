@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # app_compat_fakes.sh - the shared fixtures of the application compatibility suites (tests/app_compat_run_test.sh,
-# app_compat_steps_test.sh, app_compat_xorg_test.sh; Track #2375): the scratch directory and its clean-up, the tally and
+# app_compat_steps_test.sh, app_compat_xorg_test.sh): the scratch directory and its clean-up, the tally and
 # the expect_* helpers, the fake programs (a seat probe, pkg, sysctl, kldstat, small stand-ins for the compositor and
 # the server) and the run_it / outcome_of helpers.  Sourced by a suite, which sets nothing before it; not a command.
 

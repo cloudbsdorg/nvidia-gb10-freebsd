@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# client_owner_test.sh - Track #2373: the client ownership table nvidia.ko
+# client_owner_test.sh - the client ownership table nvidia.ko
 # keeps for nvidia-uvm.ko (driver/core/client-owner/nv_client_owner.h and
 # patches/freebsd/owner/01-client-owner.diff).  Checks:
 #   (a) the table logic (tests/client_owner_test.c): two files, allocation

@@ -4,7 +4,7 @@
 #
 # dma_window_test.sh - the DMA window RM reports for the GPU on arm64.
 #
-# nvidia-uvm logs "DMA window 0-0xffffffff" for the RTX 5060 Ti on amp001
+# nvidia-uvm logs "DMA window 0-0xffffffff" for the RTX 5060 Ti on the Ampere Altra test server
 # (RAM 98 GB).  The window is sc->dma_mask, handed to nvidia-uvm by
 # nv-uvm-interface.c (dma_addressable_limit) and used by RM itself as the
 # high bound of every system-memory allocation (nv_alloc_pages()).  RM

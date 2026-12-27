@@ -551,7 +551,7 @@ nvidia_devices() {
 		}'
 }
 
-# --- GPU support verdicts (Track #2457) ----------------------------------
+# --- GPU support verdicts ----------------------------------
 #
 # nvidia.ko attaches to GA10x (RTX 30) and later only.  preflight
 # says, for each NVIDIA display device, whether the driver will take it.

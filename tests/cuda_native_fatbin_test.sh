@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_fatbin_test.sh - the cuda-native fatbin container (Track #2427,
-# slice 1): the C nvfatbin that writes our container, the C cuda-objdump that
+# cuda_native_fatbin_test.sh - the cuda-native fatbin container: the C nvfatbin that writes our container, the C cuda-objdump that
 # reads it, and the container itself, which is LLVM's OffloadBinary layout
 # version 2.
 #

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # preflight_platform_test.sh - make.sh preflight accepts FreeBSD amd64 as
-# well as aarch64 (Track #2475). Run as a normal user. Scratch under
+# well as aarch64. Run as a normal user. Scratch under
 # WORK/tmp, never /tmp.
 #   (a) On a live FreeBSD amd64 host, platform is ok and the fix does not
 #       send the user to `pkg install nvidia-driver`.
@@ -13,7 +13,7 @@
 #       and a non-FreeBSD or other-arch host is missing without the
 #       nvidia-driver redirect. The hook probe itself must pass on every
 #       host: it is not waived on amd64, because a waiver there hid the
-#       broken hook plumbing on aarch64 (Track #2475).
+#       broken hook plumbing on aarch64.
 #   (d) On hooked or live amd64, without a foreign drm.ko, the drm.ko item
 #       is missing and tells the user to install FreeBSD's drm-kmod
 #       packages; with a foreign drm.ko, the item is ok and we do not
@@ -44,8 +44,7 @@ bad() { printf 'FAIL  %s\n' "$1"; fail=$((fail + 1)); }
 # A prefix assignment on a shell function call is not reliably exported to
 # the children that function starts. FreeBSD sh keeps it local to the
 # function, so the `env ... sh make.sh' child never saw the hook variables:
-# metadata.os/metadata.arch stayed at uname and the hook probe failed
-# (Track #2475). The hook variables the caller set are therefore handed to
+# metadata.os/metadata.arch stayed at uname and the hook probe failed. The hook variables the caller set are therefore handed to
 # the child explicitly on the env line, so the child always receives them.
 mk() {
 	set -- MK_WORK="$W"
@@ -151,7 +150,7 @@ if hook_probe; then
 else
 	# The hook probe is a hard failure on every host, including a live
 	# amd64 one. A live amd64 host used to waive it, and that waiver is
-	# exactly what hid the broken hook plumbing on aarch64 (Track #2475):
+	# exactly what hid the broken hook plumbing on aarch64:
 	# the probe has to fail where it fails.
 	bad "(c) GB10_TEST_OS/GB10_TEST_ARCH hooks not honoured (needed to test amd64 off this host)"
 fi

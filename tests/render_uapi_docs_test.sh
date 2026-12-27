@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# render_uapi_docs_test.sh - the render uAPI documents agree with the header
-# (Track #2314).  Checks:
+# render_uapi_docs_test.sh - the render uAPI documents agree with the header.  Checks:
 #   1. man/nvidia_drm_render.4 is clean under `mandoc -T lint`;
 #   2. every DRM_IOCTL_NVR_* in the header appears in the man page, and the
 #      man page names no ioctl the header lacks;
@@ -103,7 +102,7 @@ check_docs() {
 			case $ln in *_MIN) ;; *) echo "limit $ln carries a param: tag but its name does not end in _MIN"; _rc=1;; esac
 			grep -Eq "^\| $rowre \| $txt( \([^|]*\))? \| \`$par\` \|\$" "$_doc" \
 			    || { echo "limits table: $ln = $v ($txt) and GETPARAM $par not matched by the row '$row'"; _rc=1; }
-			grep -q "^#define[[:space:]]*NVR_PARAM_$par[[:space:]]" "$H" || { echo "limits table: $ln names GETPARAM $par, which the header lacks"; _rc=1; }
+			grep -q "^#define[[:space:]]*NVR_PARAM_${par}[[:space:]]" "$H" || { echo "limits table: $ln names GETPARAM $par, which the header lacks"; _rc=1; }
 		else
 			grep -Eq "^\| $rowre \| $txt( \([^|]*\))? \|" "$_doc" \
 			    || { echo "limits table: $ln = $v ($txt) not matched by the row '$row'"; _rc=1; }

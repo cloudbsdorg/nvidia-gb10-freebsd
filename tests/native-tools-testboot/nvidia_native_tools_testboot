@@ -7,7 +7,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# One-shot test-boot recorder: measure the NVIDIA card with native FreeBSD tools only (Track #2362).  The boot
+# One-shot test-boot recorder: measure the NVIDIA card with native FreeBSD tools only.  The boot
 # environment has linux_enable=NO, no Linux ABI module, no LinuxKPI module (make-be.sh strips amdgpu and drm from
 # kld_list and blocks them in devmatch) and no nvidia-drm.  make-be.sh installs this script; it runs once, in the
 # background, and:
@@ -48,7 +48,7 @@
 # _lkpi (the LinuxKPI modules the guards compare with, space separated; default: those beside the running kernel),
 # _devdir (/dev), _vram (the board's nominal VRAM in bytes), _vram_reserve
 # (the most the driver may reserve of it, in bytes) and _sm (the compute capability, major.minor), for
-# boot_nvrm_info.sh (values: tests/libnvrm/board-amp001.env), _chan_stress and _chan_stress_seconds (how many
+# boot_nvrm_info.sh (values: tests/libnvrm/board-altra-rtx5060ti.env), _chan_stress and _chan_stress_seconds (how many
 # semaphore releases the channel probe pushes and how long it may run), _node_groups (the groups, names or numbers, separated by spaces or commas, that the RM nodes may belong to for the uvm rows to hand it to their test users, video; gid 0 and the privileged groups are always refused), _uvm_race_seconds (how long each of the five
 # uvm race loops runs, 20; with a native nvidia-uvm.ko staged), _probe_timeout (the deadline, in seconds, of every program the kit
 # runs under timeout(1): the memory and channel probes, the cuda launch probe, the three uvm programs and the unload;
@@ -368,7 +368,7 @@ s2_memory_row()
 	return 1
 }
 
-# nvk_vulkan_row: the NVK row of the kit (Track #2379).  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
+# nvk_vulkan_row: the NVK row of the kit.  boot_nvrm_info.sh runs "vulkaninfo --summary" and the compute
 # dispatch (nvk-nvrm-compute) through the staged NVK build (make-be.sh -K) and writes their PASS and FAIL lines, with
 # the full reason of a failure (the step, the VkResult, the reason, the driver's log lines), into results.txt.  The
 # row is pass when both passed, fail with those lines as the detail, and not-available when no build was staged.
@@ -818,7 +818,7 @@ run_body()
 	row done info "the run is over; summarize.py gives the reading"
 }
 
-# --- the uvm rows (Track #2362, #2363) ---------------------------------------------------------------------------
+# --- the uvm rows ---------------------------------------------------------------------------
 # make-be.sh stages a NATIVE nvidia-uvm.ko (no Linux or LinuxKPI dependency) and the three uvm-bsd test programs in
 # $MODS/uvm with a hash list.  Here the module is checked again (hash, no Linux layer), loaded after nvidia.ko, the
 # three programs run as the rows uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race (each with a deadline), and the

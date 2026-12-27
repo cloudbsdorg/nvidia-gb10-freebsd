@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # console_owner_patch_test.sh - apply the NVKMS console-owner patches to the
-# pinned MIT sources and check the ownership hand-off contract (Track #2448).
+# pinned MIT sources and check the ownership hand-off contract.
 #
 # Besides the ownership contract it checks that SetConsoleOwner logs its
 # failure reasons through nvKmsKapiLogDevice and that the header patch

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * core_test.c - the decision core, driven with the test provider and fake
- * device lists (Track #2455, phase 2 slice 1).
+ * device lists (phase 2 slice 1).
  *
  * The program takes the directory of the fixtures and runs every case of the
  * design (section 14) that this slice covers.  Every check prints "ok" or

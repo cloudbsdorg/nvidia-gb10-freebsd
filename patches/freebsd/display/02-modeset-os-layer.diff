@@ -67,7 +67,7 @@
  }
 +
 +/*
-+ * CloudBSD (Track #2375): who is told when the seat grant is revoked; the
++ * CloudBSD: who is told when the seat grant is revoked; the
 + * seat ioctl below tells them.
 + */
 +#include "nv_seat_watch.h"
@@ -80,7 +80,7 @@
      nr = cmd & 0xFF;
 +
 +    /*
-+     * CloudBSD (Track #2375): the seat control ioctl.  It says who may
++     * CloudBSD: the seat control ioctl.  It says who may
 +     * take the display, so it is the seat daemon's alone; the seat glue
 +     * refuses it for anybody else.
 +     */
@@ -123,7 +123,7 @@
 +}
 +
 +/*
-+ * CloudBSD (Track #2375): the seat checks of the display.
++ * CloudBSD: the seat checks of the display.
 + *
 + * Two hooks answer for the core: may this client take modeset ownership,
 + * and may it change what the screen shows without taking it.  Both read the
@@ -131,7 +131,7 @@
 + * its file to the session, and the session may hand it on.  A file that
 + * reaches somebody else must not give them the display.
 + *
-+ * A kernel-space client (the console owner of Track #2448 and the native
++ * A kernel-space client (the console owner and the native
 + * DRM module) asks from a kernel thread now and then, and has no
 + * credential of its own; it is always allowed.
 + */
@@ -211,7 +211,7 @@
 +    return NV_FALSE;
 +}
 +
-+/* CloudBSD (Track #2375): may this client take modeset ownership? */
++/* CloudBSD: may this client take modeset ownership? */
 +NvBool
 +nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient)
 +{
@@ -219,7 +219,7 @@
 +}
 +
 +/*
-+ * CloudBSD (Track #2375): may this client change what the screen shows?
++ * CloudBSD: may this client change what the screen shows?
 + *
 + * The six commands of the core that write the display without taking
 + * ownership ask here before anything else (cursor image and position,
@@ -232,7 +232,7 @@
 +}
 +
 +/*
-+ * CloudBSD (Track #2375): may the user-space caller behind the native DRM
++ * CloudBSD: may the user-space caller behind the native DRM
 + * module do this?  The module is a kernel client of the core, so it asks
 + * here, through the KAPI, for the caller of its ioctl: the credential is
 + * the thread's, never a kernel client's.  An unknown operation is refused.
@@ -247,7 +247,7 @@
 +}
 +
 +/*
-+ * CloudBSD (Track #2375): the native DRM module registers, or removes, the
++ * CloudBSD: the native DRM module registers, or removes, the
 + * callback that tells it the seat grant is revoked.
 + * A notice that arrives after the next session was granted releases that
 + * session's display too; the session's next permitted write takes it again
@@ -273,7 +273,7 @@
 +    return NV_FALSE;
  }
  
-+/* CloudBSD (Track #2375): the epoch of the seat grant, for the DRM module. */
++/* CloudBSD: the epoch of the seat grant, for the DRM module. */
 +NvU32
 +nvkms_cbsd_seat_epoch(void)
 +{
@@ -287,11 +287,11 @@
          LIST_INIT(&nvkms_timers.list);
          mtx_init(&nvkms_timers.lock, "nvidia-modeset timer lock", NULL, MTX_SPIN);
  
-+        /* CloudBSD (Track #2375): the seat watch registry, before the node. */
++        /* CloudBSD: the seat watch registry, before the node. */
 +        nv_seat_watch_init();
 +
 +        /*
-+         * CloudBSD (Track #2375): the node is 0660 root:video (the group
++         * CloudBSD: the node is 0660 root:video (the group
 +         * policy patch sets that, after this one).  The seat daemon keeps
 +         * its file open and stays the owner of the display; a user of the
 +         * video group may open the node, but the grab path refuses anybody
@@ -377,7 +377,7 @@
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
 +
 +/*!
-+ * CloudBSD (Track #2375): may this client take modeset ownership?
++ * CloudBSD: may this client take modeset ownership?
 + *
 + * The display belongs to the seat: the seat daemon (root) owns it, and a
 + * user-space client may take it only while the seat daemon has granted it
@@ -385,13 +385,13 @@
 + * grab path asks before it changes anything, so a client that may not have
 + * the display cannot make the console owner give it up either.
 + *
-+ * isKernelClient is set for the kernel-space clients (the console owner of
-+ * Track #2448 and the native DRM module), which are always allowed.
++ * isKernelClient is set for the kernel-space clients (the console owner
++ * and the native DRM module), which are always allowed.
 + */
 +NvBool nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient);
 +
 +/*!
-+ * CloudBSD (Track #2375): may this client change what the screen shows?
++ * CloudBSD: may this client change what the screen shows?
 + *
 + * Six commands of the core write the display without taking modeset
 + * ownership: the cursor image and position, the attributes of a dpy
@@ -406,7 +406,7 @@
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
 +
 +/*!
-+ * CloudBSD (Track #2375): the operations the seat is asked about.
++ * CloudBSD: the operations the seat is asked about.
 + *
 + * The first two are asked by the core itself (the grab path and the display
 + * write commands, through the hooks above).  The others are asked by the
@@ -428,7 +428,7 @@
 +};
  
 +/*!
-+ * CloudBSD (Track #2375): may the user-space caller behind the DRM module
++ * CloudBSD: may the user-space caller behind the DRM module
 + * do this?  The credential judged is the one of the calling thread, never
 + * a kernel client's: the DRM module is a kernel client of the core, and
 + * the caller of its ioctl is not.  An operation at or above
@@ -437,7 +437,7 @@
 +NvBool nvkms_cbsd_seat_allowed(NvU32 op);
 +
 +/*!
-+ * CloudBSD (Track #2375): register, or with a NULL callback remove, a
++ * CloudBSD: register, or with a NULL callback remove, a
 + * watcher of the seat grant.  The OS layer calls revoked(data, epoch) once each
 + * time the seat daemon revokes the grant, from the revoking thread with the
 + * seat-watch lock held shared (the callback must not register or remove);
@@ -450,7 +450,7 @@
 +                            void *data);
 +
 +/*!
-+ * CloudBSD (Track #2375): the epoch of the seat grant: it moves on every
++ * CloudBSD: the epoch of the seat grant: it moves on every
 + * grant and every revoke, and the revoke notice carries the epoch of the
 + * revoke.
 + */
@@ -465,7 +465,7 @@
  #define NVKMS_IOCTL_CMD 0
  
 +/*
-+ * CloudBSD (Track #2375): the seat control ioctl.  The display belongs to
++ * CloudBSD: the seat control ioctl.  The display belongs to
 + * the seat: the seat daemon (root) opens /dev/nvidia-modeset, keeps it open
 + * and stays the owner of the display.  It grants the display to the session
 + * user with this ioctl and revokes the grant when the session ends; it

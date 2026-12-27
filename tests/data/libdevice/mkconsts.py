@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # mkconsts.py - generates lib/cuda-native/libdevice/fp64/tables.inc, the
-# constants of the double precision parts of libdevice (Track #2433, S4b).
+# constants of the double precision parts of libdevice.
 # Every number is computed here from its definition with exact integer and
 # rational arithmetic (no library of special functions, no table copied from
 # any source): pi by Machin's formula, ln 2 and ln 10 by the atanh series,

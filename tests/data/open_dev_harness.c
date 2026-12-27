@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * open_dev_harness.c - Track #2417: nvidia_open_dev() and nvidia_close_dev()
+ * open_dev_harness.c - nvidia_open_dev() and nvidia_close_dev()
  * of the OS layer, compiled as the driver compiles them (the test extracts
  * the two functions from a prepared nvidia_subr.c into OPEN_DEV_SRC and this
  * file includes that text), against stubs for the resource manager.

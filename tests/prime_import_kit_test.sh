@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # prime_import_kit_test.sh - the hardware test kit for the cross-GPU buffer
-# import (tests/prime-import-testboot/, Track #2228) is sound without the
+# import (tests/prime-import-testboot/) is sound without the
 # hardware:
 #
 #   (a) prime_import_probe.c compiles with -Wall -Wextra -Werror; --help
@@ -925,8 +925,8 @@ _dm=$(sed -n 's/^: "${prime_import_testboot_deadman:=\([0-9]*\)}".*/\1/p' "$KIT/
 _pt=$(sed -n 's/^: "${prime_import_testboot_probe_timeout:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _lt=$(sed -n 's/^: "${prime_import_testboot_loop_timeout:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _lp=$(sed -n 's/^: "${prime_import_testboot_loops:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
-_cu=$(sed -n 's/.*timeout -k 5 \([0-9]*\) sh \$CUDARUN.*/\1/p' "$KIT/prime_import_testboot")
-_vk=$(sed -n 's/.*timeout -k 5 \([0-9]*\) \$LINUXROOT.*vulkaninfo.*/\1/p' "$KIT/prime_import_testboot")
+_cu=$(sed -nE 's/.*timeout -k 5 ([0-9]+) sh "?\$CUDARUN.*/\1/p' "$KIT/prime_import_testboot")
+_vk=$(sed -nE 's/.*timeout -k 5 ([0-9]+) "?\$LINUXROOT.*vulkaninfo.*/\1/p' "$KIT/prime_import_testboot")
 _worst=$(( (_pt + 5) + _lp * (_lt + 5) + (_pt + 5) + (_cu + 5) + (_vk + 5) ))
 [ -n "$_cu" ] && [ -n "$_vk" ] || bad "(f2) the CUDA and Vulkan timeouts have no -k, or cannot be read from the script"
 if [ -n "$_dm" ] && [ $((_dm * 60)) -gt "$_worst" ]; then

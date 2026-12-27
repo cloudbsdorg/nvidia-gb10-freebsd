@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvidia_display_write_harness.c - user-space harness for the display write
- * hook of nvidia-modeset.ko (Track #2375).
+ * hook of nvidia-modeset.ko.
  *
  * The real seat glue (driver/core/seat/nv_seat_glue.h) and the real OS layer
  * code that answers nvkms_cbsd_display_write_allowed() (cut out of the

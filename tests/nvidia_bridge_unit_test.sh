@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # nvidia_bridge_unit_test.sh - host unit test of the core side of the compat
-# provider KPI (driver/core/linux-bridge/nvidia_bridge.c, Track #2363), plus
+# provider KPI (driver/core/linux-bridge/nvidia_bridge.c), plus
 # mutants of that file that the test must refuse. No kernel, no root.
 set -u
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# tests/lib/mutant.sh - the mutant harness of the host unit tests (Track #2363).
+# tests/lib/mutant.sh - the mutant harness of the host unit tests.
 # Source it, define build_unit <source file> <out> (build the unit test against
 # that source file, leaving cc's stderr in $TMPD/cc.err), then call
 # mutant_check <name> <original source> <sed expression>. A mutant that does

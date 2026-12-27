@@ -12,7 +12,7 @@
 # FreeBSD the OS layer has no dma-buf import at all (nvidia_subr.c:
 # nv_dma_import_dma_buf() returns NV_ERR_NOT_SUPPORTED), so
 # getSystemMemoryHandleFromDmaBuf() returns NULL and the GEM object is
-# created without a handle.  amp001, 2026-11-19: a Wayland login on a
+# created without a handle.  the Ampere Altra test server, 2026-11-19: a Wayland login on a
 # machine with an amdgpu and an NVIDIA card panicked the kernel in
 # IsVidmem (x0=0, far 0x28) through drm_mode_addfb2.
 #

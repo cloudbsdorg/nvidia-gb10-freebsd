@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nv_seat_glue.h - the seat policy of nvidia-modeset.ko (Track #2375).
+ * nv_seat_glue.h - the seat policy of nvidia-modeset.ko.
  *
  * The display belongs to the seat.  /dev/nvidia-modeset is 0660 root:video
  * like the other RM nodes, so the group decides who may open it, and this

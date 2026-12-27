@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only
-# (Track #2362): no Linuxulator, no LinuxKPI, no Linux binary.
+# make-be.sh - assemble the one-shot boot environment that measures the NVIDIA card with native FreeBSD tools only: no Linuxulator, no LinuxKPI, no Linux binary.
 #
 # Usage: make-be.sh [-N NORMAL_BE] [-b BASE_BE] [-D YYYYMMDD] [-n SEQ] [-m STAGEDIR] [-s SHA256FILE] [-K NVKDIR] [-o COPYOUT]
 #                   [-V VRAM_BYTES] [-R RESERVE_BYTES] [-S SM] [-u UVM_KO] [-t UVM_TESTS] [-d DRM_KO] [-c CHAN_STRESS]
@@ -23,7 +22,7 @@
 #                 a boot whose cuda-native-launch row fails and names the missing files (never a skip).
 #   -s FILE       the hash list (default STAGEDIR/SHA256.txt): eight lines SHA256 (name) = <64 hex>, and one more line
 #                 for every optional file the stage carries
-#   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build, Track #2379):
+#   -K NVKDIR     a staged NVK build (Mesa NVK on libnvrm, the cloudbsd-mesa fork's make build):
 #                 lib/libvulkan_nvk_nvrm.so, lib/libnvrm.so.1, bin/nvk-nvrm-compute and bin/nvk-nvrm-probe, with
 #                 NVKDIR/SHA256.txt listing every file as SHA256 (relative/path) = <64 hex>.  Each file equals its
 #                 hash and is a FreeBSD-branded ELF; they are installed into the new directory
@@ -31,8 +30,8 @@
 #                 dispatch with them (row nvk-nvrm-vulkan).  Without -K that row is not-available.
 #   -o COPYOUT    where the one-shot copies its run (default $GB10_WORK/logs/native-tools-testboot);
 #                 an absolute path on a dataset outside the boot environments
-#   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the amp001 board, in
-#                 tests/libnvrm/board-amp001.env):
+#   -V, -R, -S    what the board is, for boot_nvrm_info.sh (defaults: the Ampere Altra test server board, in
+#                 tests/libnvrm/board-altra-rtx5060ti.env):
 #                 -V the NOMINAL VRAM in bytes (0 for a unified-memory part);
 #                 -R the most the driver may reserve of it, in bytes, below -V unless -V is 0 (refused otherwise,
 #                 as the boot would); the reported VRAM must lie in [nominal - reserve, nominal];
@@ -66,7 +65,7 @@
 #                 root: line); installed in the kit, root only, mode 600, and handed to the runner (-k).  wtype, which types the
 #                 password into the lock screen, is installed into the boot environment when -A is on
 #   --dry-run     build and check the boot environment, never arm it (the default)
-#   --activate    finish with bectl activate -t BE (the orchestrator's decision; never while a Fable agent runs)
+#   --activate    finish with bectl activate -t BE
 #
 # What it does, in order (a failure after the clone exists removes the half-built boot environment):
 #   1. the kit must be committed (tests/native-tools-testboot, tests/libnvrm, lib/libnvrm,
@@ -131,7 +130,7 @@ SHAFILE=
 SHAFILE_GIVEN=0
 COPYOUT=$WORK/logs/native-tools-testboot
 COPYOUT_GIVEN=0
-. "$REPO/tests/libnvrm/board-amp001.env"
+. "$REPO/tests/libnvrm/board-altra-rtx5060ti.env"
 VRAM=$BOARD_VRAM_BYTES
 RESERVE=$BOARD_VRAM_RESERVE_MAX_BYTES
 SM=$BOARD_SM
@@ -621,7 +620,7 @@ while IFS='|' read -r _f _w; do
 	echo "make-be.sh: the devd rule $_f $_w loads a driver by itself: it cannot be made safe in the clone; use a base without it" >&2
 	exit 1
 done < "$SCRATCH/devd-loaders.txt"
-printf '\n# nvidia native tools test boot (Track #2362): a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "${_blk# }" >> "$MNT/boot/loader.conf"
+printf '\n# nvidia native tools test boot: a panic restarts in 5 seconds, no debugger; devmatch loads no LinuxKPI, Linux or nvidia driver\n# (every module of the clone that depends on the Linux layer is blocked as well)\nkern.panic_reboot_wait_time="5"\ndebug.debugger_on_panic="0"\ndevmatch_blocklist="%s"\n' "${_blk# }" >> "$MNT/boot/loader.conf"
 
 # 6. the staged files and the kit
 MODS=$MNT/boot/modules.nvnative-test
@@ -709,6 +708,6 @@ if [ "$ACTIVATE" -eq 1 ]; then
 else
 	echo "built, NOT armed (dry run): $BE (commit $COMMIT); the base is $BASE, the host returns to $NORMAL"
 	echo "check it with: sh $KITDIR/check-be.sh -s $SHAFILE -c $COMMIT $BE"
-	echo "arm it with: bectl activate -t $BE   (only after check-be.sh passed and when no Fable agent runs on this host)"
+	echo "arm it with: bectl activate -t $BE   (after check-be.sh passes and other work on the host has finished)"
 	echo "the test boot then starts at the next reboot (shutdown -r now); it returns to $NORMAL by itself"
 fi

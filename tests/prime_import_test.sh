@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # prime_import_test.sh - the cross-GPU import (PRIME) glue is wired the way
-# docs/PRIME-IMPORT.md says (Track #2228).  The pure logic is tested by
+# docs/PRIME-IMPORT.md says.  The pure logic is tested by
 # tests/pageimport_test.sh and the KAPI table by tests/kapi_table_test.sh;
 # this test reads the patched sources, because the kernel pieces cannot run
 # without the GPU.  The repository's patches are applied to NVIDIA's
@@ -541,7 +541,7 @@ check_tree() {
 	grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_refused, CTLFLAG_RD' "$_t/$OSF" && grep -q 'SYSCTL_ULONG(_hw, OID_AUTO, nvidia_unlock_dirty_busy_fallback, CTLFLAG_RD' "$_t/$OSF" || { echo "O2: the counters are not read-only sysctls"; return; }
 	grep -Eq 'printf\([^;]*%p' "$TMPD/od.c" && { echo "O2: the tripwire prints a kernel pointer"; return; }
 	grep -q 'VM_PAGE_TO_PHYS' "$TMPD/od.c" && { echo "O2: the tripwire log line prints a physical address to an unprivileged reader of dmesg"; return; }
-	grep -q 'PRIME-IMPORT.md' "$TMPD/od.c" && grep -q 'Track #2228' "$TMPD/od.c" || { echo "O2: the tripwire log line does not say where to report it and what to read"; return; }
+	grep -q 'PRIME-IMPORT.md' "$TMPD/od.c" && grep -q 'issue tracker' "$TMPD/od.c" || { echo "O2: the tripwire log line does not say where to report it and what to read"; return; }
 	grep -q 'imported = 1' "$TMPD/ip.c" || { echo "D1: the descriptor is not marked imported once the RM has the pages (the second-wiring rule needs it)"; return; }
 	grep -q 'ppsratecheck(' "$TMPD/od.c" || { echo "O2: the tripwire log is not rate limited"; return; }
 	# NVIDIA's proprietary files carry no logic of ours, only calls into our file

@@ -7,7 +7,7 @@
 # BEFORE: LOGIN
 # KEYWORD: nojail
 #
-# Load the Linux compatibility providers of the NVIDIA driver (Track #2363)
+# Load the Linux compatibility providers of the NVIDIA driver
 # when the Linuxulator is configured. nvidia.ko and nvidia-modeset.ko need no
 # Linux layer; nvidia_linux.ko and nvidia_modeset_linux.ko give Linux binaries
 # (nvidia-smi, Linux libcuda, a Linux Vulkan ICD) the ioctl and device-name

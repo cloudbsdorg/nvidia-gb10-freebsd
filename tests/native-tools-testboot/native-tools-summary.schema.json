@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cloudbsd.org/schema/native-tools-summary-1.schema.json",
   "title": "native-tools-summary/1",
-  "description": "summary.json of one native-tools test-boot run (tests/native-tools-testboot/summarize.py, Track #2362)",
+  "description": "summary.json of one native-tools test-boot run (tests/native-tools-testboot/summarize.py)",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "version", "run", "verdict", "native_verdict", "counts", "planned", "native_rows", "failed_rows", "skipped_rows", "rows"],

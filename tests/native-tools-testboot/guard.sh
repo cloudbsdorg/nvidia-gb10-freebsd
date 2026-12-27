@@ -1,7 +1,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# guard.sh - the no-Linux guard of the native-tools test boot (Track #2362), sourced by the rc one-shot
+# guard.sh - the no-Linux guard of the native-tools test boot, sourced by the rc one-shot
 # nvidia_native_tools_testboot and by tests/native_tools_kit_test.sh.  It only reads: kldstat output, a sysctl
 # answer, ELF headers and ktrace dumps.  Each function prints one line "<status> <detail>" on standard output, with
 # status pass, fail or error, and returns 0 for pass, 1 for fail, 2 for error.  error means the guard could not look:

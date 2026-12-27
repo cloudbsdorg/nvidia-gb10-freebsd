@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nv_seat_watch.h - who is told when the seat grant is revoked
- * (Track #2375).
+ * nv_seat_watch.h - who is told when the seat grant is revoked.
  *
  * The display belongs to the granted session.  The native DRM module takes
  * modeset ownership for that session on its first permitted display write;

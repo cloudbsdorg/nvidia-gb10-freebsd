@@ -218,7 +218,7 @@ abstract_name(const struct sockaddr *sa, socklen_t len,
 		return (0);
 	/*
 	 * SHIM_ABSTRACT=off leaves abstract names to the kernel: the test for
-	 * a Linuxulator that maps them itself (Track #2101) keeps the /proc
+	 * a Linuxulator that maps them itself keeps the /proc
 	 * redirects but must not have this emulation in front of it.
 	 */
 	if (abstract_off())

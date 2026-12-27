@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda.h> - cuda-native SDK: the clean-room Driver API subset implemented by
+ * <cuda.h> - cuda-native SDK: the Driver API subset implemented by
  * libcuda(3).  Numeric ABI values come from NVIDIA's public Driver API
  * reference, not from a CUDA toolkit header.
  */

@@ -7,8 +7,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# One-shot test-boot recorder for the seat check on the DRM path (Track #2375,
-# man nvidia(4), "The DRM path").  Installed into a test boot environment by
+# One-shot test-boot recorder for the seat check on the DRM path (see nvidia(4), "The DRM path"). Installed into a test boot environment by
 # make-be.sh; it runs once, after the nvidia stack is loaded by kld_list, and
 # records everything under <logroot>/seat-drm-<UTC stamp>/:
 #
@@ -31,7 +30,7 @@
 # what run.sh does (nothing visible).  Its only restart is the dead-man timer
 # of deadman_arm(), armed at the start and cancelled at the done row.
 # Overrides (rc.conf): seat_drm_testboot_user (the video-group user without a
-# grant, default mlapointe), _runscript (default /usr/local/share/seat-drm/run.sh),
+# grant, default gpu-test), _runscript (default /usr/local/share/seat-drm/run.sh),
 # _logroot, _log, _deadman (minutes, 60, 0 disables), _lockfile, _timeout
 # (seconds for the host run, 600).
 
@@ -51,7 +50,7 @@ seat_drm_testboot_real_shutdown=/sbin/shutdown
 : "${seat_drm_testboot_deadman:=60}"	# minutes until the dead-man timer fires; 0 disables.
 # Longer than the bounded worst case of the run, every timeout plus its -k 5:
 
-: "${seat_drm_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
+: "${seat_drm_testboot_logroot:=/var/log/gpu-test/logs}"
 
 : "${seat_drm_testboot_incomplete:=3}"	# run.sh's exit status: none failed, some did not run
 : "${seat_drm_testboot_log:=/var/log/seat-drm-testboot.log}"
@@ -59,7 +58,6 @@ LOGROOT=$seat_drm_testboot_logroot
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOGROOT/seat-drm-$STAMP
 LOG=$seat_drm_testboot_log
-U="env HOME=/home/mlapointe USER=mlapointe PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin"
 
 row()	# row <name> <pass|fail|info|skip> <detail>
 {
@@ -232,8 +230,8 @@ deadman_cancel()
 	fi
 }
 
-: "${seat_drm_testboot_user:=mlapointe}"
-: "${seat_drm_testboot_runscript:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd/tests/seat-drm-host/run.sh}"
+: "${seat_drm_testboot_user:=gpu-test}"
+: "${seat_drm_testboot_runscript:=/usr/local/share/seat-drm/run.sh}"
 : "${seat_drm_testboot_timeout:=600}"
 
 seat_drm_testboot_start()

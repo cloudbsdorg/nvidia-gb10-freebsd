@@ -659,14 +659,13 @@ Fixed values and maxima: no device changes these.
 - **Signals:** an ioctl that sleeps (EXEC with a full ring, CPU_PREP, synchronous VM_BIND
   waiting for the queue) returns `EINTR` and has changed nothing; the caller retries.
 
-## 10. Conformance list (what each kernel work package must satisfy)
+## 10. Conformance list
 
 The plan this contract belongs to is `docs/NATIVE-NVIDIA-RENDERING.md` (§11 lists the work
 packages N3-N9 named below; N9 is the Mesa backend). The design study's §3.5 lists behaviours
 that only the Linux nouveau code shows; this file defines each of them for NVR, so nobody needs
 that code: VM_BIND edge cases in 6.2, EXEC ordering and errors in 6.3 and 6.4, GEM domains, tile
-mode and kinds in 4.2, device info in 2.2, GETPARAM values in 2.1. Track #2314 holds this work
-package.
+mode and kinds in 4.2, device info in 2.2, GETPARAM values in 2.1.
 
 | WP | Contract points it implements |
 |---|---|
@@ -770,6 +769,6 @@ Found by replaying NVK's real call sequences against this contract. None changes
 - **VRAM_USED** is per file and can be 0; do not assert it is positive.
 - **BAR_DEVICE_MEM.** Do not offer host-visible device-local memory types: applications `memcpy`
   into mapped pointers and Device-nGnRE memory faults on unaligned access.
-- **Open questions that are not decided here** (Mark's): the per-credential cap values (section
+- **Open questions that are not decided here**: the per-credential cap values (section
   8), the major-version number plan (header comment, section 1.1) and the `VRAM_FREE` privacy
   tunable (section 2.1) stay open.

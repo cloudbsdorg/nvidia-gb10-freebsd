@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/convert.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/fp16/convert.h> - cuda-native SDK.  The
  * conversions between float and __half / __half2, under the names the CUDA
  * Math API gives them.
  *

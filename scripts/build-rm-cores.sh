@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-rm-cores.sh - build, from the pinned sources, the two RM core objects
-# the native tools kit test links its kernel modules against (Track #2582):
+# the native tools kit test links its kernel modules against:
 #   WORK/build/nv-kernel-gb10.o            the open RM core with the fail-closed stubs
 #   WORK/build/nv-modeset-kernel-<arch>.o  the open modeset core
 # <arch> is aarch64 or amd64.  The same steps, in the same order, as make

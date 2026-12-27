@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * fp64/bessel.inc - j0, j1, jn, y0, y1, yn, cyl_bessel_i0 and cyl_bessel_i1 in
- * double (Track #2433, S4b).  Documented bounds (CUDA Math API, double):
+ * double.  Documented bounds (CUDA Math API, double):
  * j0, j1, y0, y1 7 ulp for |x| < 8 and an absolute error 5e-12 beyond; jn
  * and yn an absolute error 5e-12 (jn at n = 128, yn for |x| > 1.5 n);
  * cyl_bessel_i0 and i1 6 ulp.

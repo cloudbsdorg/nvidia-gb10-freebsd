@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_wayfire_test.sh - tests/app-compat/steps/with-wayfire.sh (Track #2763) with a fake compositor and a fake
+# app_compat_wayfire_test.sh - tests/app-compat/steps/with-wayfire.sh with a fake compositor and a fake
 # wlr-randr: no module, no root, no display.  The fake binds the Wayland socket the way wayfire does and leaves on
 # SIGTERM.  Cases: the generated configuration, the card the compositor is told to use, the private runtime directory
 # and the socket limit, readiness (an enabled output with a current mode, read from wlr-randr), what the step reports

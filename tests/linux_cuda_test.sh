@@ -125,8 +125,8 @@ if [ -d "$LINUXROOT/rl9/usr/lib64" ] &&
 	R=$LINUXROOT/rl9
 	LDSO=$R/usr/lib/ld-linux-aarch64.so.1
 	# (b) without the shim: the kernel's own answer.  A Linuxulator without
-	# abstract sockets fails the bind; one with them (cloudbsd-src
-	# agent/2101-linux-abstract-sockets) passes.  Either is recorded; (k)
+	# abstract sockets fails the bind; one with them passes.
+	#  Either is recorded; (k)
 	# checks that SHIM_ABSTRACT=off gives the same answer.
 	brc=0
 	"$LDSO" --library-path "$R/usr/lib64:$R/usr/lib" "$RB/test_shim_abstract" \

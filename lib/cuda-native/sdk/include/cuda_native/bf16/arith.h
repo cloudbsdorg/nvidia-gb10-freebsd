@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/arith.h> - cuda-native SDK (Track #2433).  The arithmetic
+ * <cuda_native/bf16/arith.h> - cuda-native SDK.  The arithmetic
  * of __nv_bfloat16 and __nv_bfloat162, under the names the CUDA Math API
  * gives it.
  *

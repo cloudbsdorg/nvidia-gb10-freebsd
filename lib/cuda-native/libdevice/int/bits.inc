@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * int/bits.inc - integer and bit operations of libdevice (Track #2433, S4b),
+ * int/bits.inc - integer and bit operations of libdevice,
  * from the CUDA Math API integer intrinsics and the PTX ISA (abs, min, max,
  * mul.hi, mul24, popc, clz, brev, prmt, sad, and the averages).  The
  * results of each are defined bit for bit, so the host test compares them to

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nv_client_owner.h - which open /dev/nvidiactl file an RM client was
- * allocated on (Track #2373).  The RM resolves a client handle with kernel
+ * allocated on.  The RM resolves a client handle with kernel
  * privilege and never asks who is calling, so a module that takes a handle
  * from a user (nvidia-uvm.ko does: nvUvmInterfaceDupAddressSpace,
  * nvUvmInterfaceDupMemory, nvUvmInterfaceRetainChannel) must ask this table

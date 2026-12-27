@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_ptxas_test.sh - ptxas of the cuda-native SDK (Track #2433, S4a),
+# cuda_native_ptxas_test.sh - ptxas of the cuda-native SDK,
 # on a FRESH COPY of the STAGED content (checkout-index; stage new files
 # before running it).  ptxas is a C program over the PTX compiler helper
 # nvptx-compile; this suite builds it, and the tools that read its cubin,

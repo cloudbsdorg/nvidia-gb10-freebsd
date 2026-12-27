@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_policy.h - the policy of the GPU access check (Track #2374) and of
- * the wired GPU memory accounting (Track #2376), as pure logic.
+ * nvga_policy.h - the policy of the GPU access check and of
+ * the wired GPU memory accounting, as pure logic.
  *
  * No kernel type appears in this file: the decisions are taken from plain
  * facts about a credential (uid, groups, jail) and from the rules the

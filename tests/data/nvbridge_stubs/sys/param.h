@@ -1,4 +1,4 @@
-/* host stub for the unit test of nvidia_bridge.c (Track #2363) */
+/* host stub for the unit test of nvidia_bridge.c */
 #ifndef _STUB_PARAM_H
 #define _STUB_PARAM_H
 #include <errno.h>

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # check-be.sh - check the boot environment make-be.sh built for the
-# kernel-patches test boot (Track #2442) before it is armed.  Run as root;
+# kernel-patches test boot before it is armed.  Run as root;
 # the boot environment is mounted, read and unmounted, never changed.
 #
 # Usage: check-be.sh -s SRCDIR -o OBJDIR [-N NORMAL_BE] BE

@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <check.h> - the check harness the fp16 and bf16 test inputs share
- * (Track #2433).  It is included inside the host half of each input, so the
+ * <check.h> - the check harness the fp16 and bf16 test inputs share.  It is included inside the host half of each input, so the
  * device compile never sees it.  Every check prints one "ok" or "FAIL" line;
  * a run's exit status is its number of failures, capped so that it can never
  * read as the suite's 77 ("no LLVM") or wrap through 256.

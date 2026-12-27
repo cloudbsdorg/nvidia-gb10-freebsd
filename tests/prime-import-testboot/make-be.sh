@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # make-be.sh - assemble the one-shot test boot environment for the cross-GPU
-# buffer import (Track #2228, docs/PRIME-IMPORT.md, section 5).
+# buffer import (docs/PRIME-IMPORT.md, section 5).
 #
 # Usage: make-be.sh -b BASE_BE [-D YYYYMMDD] [-n SEQ] [-m MODDIR] [-u UVM_KO]
 #                   [-V COMMIT] [--dry-run] [--activate]
@@ -23,7 +23,7 @@
 #               refused.  The commit is recorded in the BE and in the run's results (row kit-version).
 #   --dry-run   print every command and change nothing
 #   --activate  finish with `bectl activate -t`.  Without it the BE is left
-#               unactivated: arming a boot is the orchestrator's decision.
+#               unactivated until the operator arms it.
 #
 # The BE is named nvidia-prime-import-test-<date>-<n>.  Everything that
 # differs from the base BE goes into the clone only; the running system is
@@ -335,5 +335,5 @@ if [ "$ACTIVATE" -eq 1 ]; then
 	run "$BECTL" activate -t "$BE"
 	echo "armed: $BE boots once; results land in $(sed -n 's/^: "${prime_import_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/prime_import_testboot")/prime-import-<stamp>/"
 else
-	echo "built: $BE (not armed; the orchestrator arms it with a one-shot boot environment activation)"
+	echo "built: $BE (not armed; arm it with a one-shot boot environment activation)"
 fi

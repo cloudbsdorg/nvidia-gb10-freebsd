@@ -496,12 +496,13 @@ if grep -q 'devvn_refthread' "$TMPD/hdr_bad.h" && ! grep -q 'si_devsw->d_name' "
 # user docs carry no tracker references
 _docs_ok=1
 for d in README.md man/nvidia.4 man/nvidia_linux.4; do [ -f "$REPO/$d" ] || { fail "(j) no $d to check"; _docs_ok=0; }; done
+ticket_example=2363
 if [ "$_docs_ok" = 1 ]; then
-	grep -q 'Track #2363' "$REPO/README.md" "$REPO/man/nvidia.4" "$REPO/man/nvidia_linux.4" && _rc=0 || _rc=$?
-	if [ "$_rc" = 1 ]; then pass "(j) no Track #2363 in README or the man pages"; else fail "(j) a Track #2363 reference is in the user documents (grep rc $_rc)"; fi
+	grep -q "Track #$ticket_example" "$REPO/README.md" "$REPO/man/nvidia.4" "$REPO/man/nvidia_linux.4" && _rc=0 || _rc=$?
+	if [ "$_rc" = 1 ]; then pass "(j) no Track #$ticket_example in README or the man pages"; else fail "(j) a Track #$ticket_example reference is in the user documents (grep rc $_rc)"; fi
 fi
-printf 'see Track #2363\n' > "$TMPD/doc_bad.md"
-grep -q 'Track #2363' "$TMPD/doc_bad.md" && pass "plant (j): the Track-reference pattern fires" || fail "plant (j): the Track-reference pattern cannot fire"
+printf 'see Track #%s\n' "$ticket_example" > "$TMPD/doc_bad.md"
+grep -q "Track #$ticket_example" "$TMPD/doc_bad.md" && pass "plant (j): the Track-reference pattern fires" || fail "plant (j): the Track-reference pattern cannot fire"
 # the rc.conf synopsis does not list a provider in kld_list
 if ! sed -n '/^\.Sh SYNOPSIS/,/^\.Sh DESCRIPTION/p' "$REPO/man/nvidia_linux.4" | grep -q 'kld_list='; then fail "(j) the nvidia_linux(4) synopsis has no kld_list line to check"
 elif sed -n '/^\.Sh SYNOPSIS/,/^\.Sh DESCRIPTION/p' "$REPO/man/nvidia_linux.4" | grep 'kld_list=' | grep -q '_linux'; then fail "(j) the nvidia_linux(4) synopsis puts a provider in kld_list"; else pass "(j) the nvidia_linux(4) synopsis kld_list holds no provider"; fi

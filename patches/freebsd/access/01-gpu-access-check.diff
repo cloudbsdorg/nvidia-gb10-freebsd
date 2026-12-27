@@ -2,10 +2,10 @@
 +++ nvidia/Makefile
 @@ -19,6 +19,15 @@
  SRCS+=		nv_version_sysctl.c
- # The architecture floor (Track #2457), our own BSD-licensed file
+ # The architecture floor, our own BSD-licensed file
  SRCS+=		nv_arch_floor.c
-+# Our own BSD-licensed GPU access check and wired memory accounting
-+# (Track #2374 and #2376), copied here by scripts/prepare-tree.sh.
++# Our own BSD-licensed GPU access check and wired memory accounting,
++# copied here by scripts/prepare-tree.sh.
 +SRCS+=		nvga_glue.c
 +# The kernel's RACCT option (scripts/build-shim.sh passes NVGA_RACCT=yes
 +# when the kernel has it): without -DRACCT <sys/racct.h> makes the racct
@@ -31,7 +31,7 @@
              status = 0;
  
 +            /*
-+             * Track #2374: the caller may attach only the GPUs it may use.
++             * the caller may attach only the GPUs it may use.
 +             * The check runs before any GPU is opened, so the RM never sees
 +             * a GPU the caller has no right to, and a refused attach leaves
 +             * nothing open.
@@ -97,7 +97,7 @@
              if (nvffp->attached_gpus[i] != 0)
 +            {
                  nvidia_close_dev_kernel(nvffp->attached_gpus[i], sp);
-+                /* Track #2374: the client of the GPU is gone */
++                /* the client of the GPU is gone */
 +                nvga_client_forget(nvffp->attached_gpus[i], nvffp);
 +            }
          }
@@ -108,7 +108,7 @@
              sc->nv_state = (void *)&nvidia_ctl_state;
  
 +            /*
-+             * Track #2374 and #2376: the lock and the rules of the access
++             * the lock and the rules of the access
 +             * check exist before the sysctls that read them are published,
 +             * and before any client can ask for a GPU.
 +             */
@@ -120,7 +120,7 @@
              NV_UMA_ZONE_FREE_STACK(sp);
  
              nvidia_sysctl_exit();
-+            nvga_fini();	/* Track #2374: the access state goes with the driver */
++            nvga_fini();	/* the access state goes with the driver */
              nvidia_linux_exit();
              nv_uvm_glue_exit();
  
@@ -129,7 +129,7 @@
  )
  {
 +    /*
-+     * Track #2374: the RM asks whether it may use this GPU.  The answer is
++     * the RM asks whether it may use this GPU.  The answer is
 +     * the right of the calling credential to use that GPU, decided per
 +     * credential and per jail (driver/core/gpu-access/nvga_glue.h).  The
 +     * control device is not a GPU: it is the only state that is allowed
@@ -171,7 +171,7 @@
      nv_arch_floor_sysctl_init(&sysctl_ctx, oid_nvidia);
  
 +    /*
-+     * Track #2374 and #2376: the state of the GPU access check and of the
++     * the state of the GPU access check and of the
 +     * wired memory accounting, under this node.
 +     */
 +    nvga_sysctl_init(&sysctl_ctx, oid_nvidia);
@@ -184,7 +184,7 @@
  void nvidia_sysctl_exit(void)
  {
 +    /*
-+     * Track #2374 and #2376: the state goes with the node.
++     * the state goes with the node.
 +     */
 +    nvga_sysctl_exit();
      sysctl_ctx_free(&sysctl_ctx);

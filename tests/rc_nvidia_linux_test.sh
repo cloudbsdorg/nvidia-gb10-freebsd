@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # rc_nvidia_linux_test.sh - rc.d/nvidia_linux decides when the Linux provider
-# modules load (Track #2363): the truth table of nvidia_linux_wanted, the
+# modules load: the truth table of nvidia_linux_wanted, the
 # start path with stubbed kldstat and kldload, and plants (a mutated script
 # must turn the table red). No kldload of the real kernel, no root.
 set -u

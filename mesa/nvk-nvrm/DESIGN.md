@@ -1,105 +1,13 @@
-# NVK on libnvrm: the nvkmd "nvrm" backend
+# NVK on libnvrm
 
-Track #2379 (epic #2362). Status: built. The backend creates a device and runs
-a compute dispatch on libnvrm's fake backend; its first run on a card is the
-test-boot row `nvk-nvrm-vulkan`. Section 3.2 is the plan; section 11 records
-what was built and how it differs from the plan.
+The Mesa NVK backend submits to NVIDIA's Open RM through `libnvrm`. Native
+CUDA uses the same library. The Vulkan backend does not need a DRM render
+node. It creates a device and runs compute against the simulated RM. The
+`nvk-nvrm-vulkan` row exercises the backend on a GPU; this document records only
+the runs against the simulated RM.
 
-This design is for a Mesa NVK kernel-mode-driver backend that submits directly
-to NVIDIA's open RM through `libnvrm`. It uses no nouveau driver, no
-nouveau-shaped uAPI and no DRM render node (Mark, 2026-11-21: the nouveau driver
-and anything shaped like its uAPI must go). It is the Vulkan half of the shared
-layer in `docs/NATIVE-NVIDIA-SUBMISSION.md` (section 4, WP S7). Native CUDA
-reuses the same libnvrm.
-
-Terms used below:
-
-- **RM**: NVIDIA's resource manager in `nvidia.ko`, driven by the ioctls of
-  open-gpu-kernel-modules (MIT).
-- **libnvrm**: our C library over those ioctls, in `lib/libnvrm/`.
-- **S1 to S5**: the libnvrm stages in section 10 of the submission document.
-  S1 is enumeration (on main), S2 memory and VA (#2419), S3 channels and submit
-  (#2437), S4 sync and events (#2438), S5 compute dispatch for CUDA.
-- **S6'** and **S8'**: cross-vendor buffer sharing and the native display seat
-  on NVKMS (#2381).
-- **V0 / V1**: NVK enumeration / NVK compute (section 6.1 of the same
-  document).
-- **uvm-bsd**: our BSD nvidia-uvm, which already runs kernel GPFIFO channels.
-- **Memory attribute rule**: on the Ampere Altra host (amp001), CPU mappings
-  of GPU BAR memory are Device-nGnRE, where only aligned 1, 2, 4 or 8 byte
-  accesses are safe (`nvrm_mem(7)`, `src/gb10-memattr/`).
-- **Heavy tier**: the review level for kernel changes (two Opus voices plus
-  Fable).
-- **Test-boot kit**: the self-recording one-shot boot environment that runs
-  rows with the nvidia driver loaded.
-
-## 0. The AI policy of Mesa and nouveau on src/nouveau (answered)
-
-**Answered 2026-11-22 by Mark (Track #2379, comment 16854): our own fork.**
-Mesa is MIT. CloudBSD keeps a private fork, `cloudbsdorg/mesa-cloudbsd`
-(branch `cloudbsd/26.3` on top of the unchanged `upstream/26.3.1`), and never
-submits it upstream. Mesa's `AGENTS.md` governs contributions to the Mesa
-project, not this fork. In the fork, agents write the nvkmd nvrm backend and
-any `src/nouveau` change, including the `graphics/mesa-devel` patches (#2309)
-and the NAK work for native CUDA. No `Generated-by` trailers are added: our
-no-tool-trailers rule stands. Who writes the code (which models, and the
-fallback) is recorded once, in `JOURNAL.md`.
-
-Later the same day, Mark made two more decisions for the fork:
-- **Our own `AGENTS.md`** (fork commit 084b498fbbe). It governs every agent
-  in the fork. Mesa's text is kept as `UPSTREAM-AGENTS.md`, for any patch
-  that would ever leave the fork. `FORK-NOTES.md` records why.
-- **No "nouveau" in anything a user sees** (fork commit 019a93c8543): the
-  library, the ICD, the driver name and the reports.
-- **The nouveau kernel-driver code goes** (fork commits 4b21c1c37f2 and
-  00e288210ac). Deleted: the nvkmd nouveau backend, the nouveau winsys,
-  `src/nouveau/drm`, the drm-shim, the NAK and MME hardware tests, the
-  loader's nouveau GL selection and `nouveau_drm.h`. The gallium nouveau
-  driver and winsys are out of the build, but their files are not deleted
-  in a commit yet (see the journal). NVK, NAK, nil and the hardware headers
-  stay, and so does the directory name `src/nouveau`.
-
-The analysis below is kept for the record. It recommended option (a), a
-person writing the `src/nouveau` patches. Mark chose otherwise: agents write
-them in a private fork, which is option (b) without the trailer. Option (a)
-is not being pursued.
-
-The Mesa 26.3.1 tarball ships an `AGENTS.md` (also as `CLAUDE.md`) at its root.
-It says that AI agents must not make changes in `src/nouveau`, and it refers to
-<https://nouveau.freedesktop.org/Humanity.html>. The same `AGENTS.md` also asks
-that AI-written Mesa commits carry a `Generated-by: LLM` trailer, and that no
-AI-generated code comments or commit messages go into Mesa.
-
-Every Mesa file the backend changes is listed in section 2's table, plus the
-new `nvkmd/nvrm/` directory, `nvkmd/nvkmd.h` (the new pdev entry point and
-the `copy_sync_payloads` member) and `src/nouveau/vulkan/meson.build`. All of them
-are under `src/nouveau/vulkan/`. The one exception is the new `nvk-kmd` option
-in the root `meson.options`, which is outside `src/nouveau`. It is a one-line
-build option, but it only makes sense together with the `src/nouveau` patches,
-so it follows the same decision.
-
-No patch under `src/nouveau` exists, and none is written until this decision
-is made. This document is private design text in our repository, not Mesa
-text, and the libnvrm side is our own code. Neither is affected by the
-policy. The options:
-
-- **(a), recommended:** a person writes the patches under `src/nouveau`, with
-  this document as the spec. The libnvrm stages (#2437, #2438, #2439) and the
-  build scaffolding in this directory (Makefile, fetch, verify, CI on the fake
-  backend) stay with agents.
-- **(b):** Mark decides that the policy, which is aimed at contributions to the
-  Mesa community, does not bind a private fork that is never submitted
-  upstream. Agents then write the code with `Generated-by: LLM` on each patch
-  and no generated code comments, and Mark writes the patch commit messages.
-  This also needs an exception to our own no-tool-trailers commit rule for
-  `mesa/nvk-nvrm/patches/`, because the two rules conflict on that trailer.
-  (b) is not recommended: `AGENTS.md` states the wishes of the Mesa and
-  nouveau authors for the tree as a whole, and an agent should not decide on
-  its own that a private fork is exempt.
-
-Related finding: `graphics/mesa-devel` (#2309) already carries agent-written
-patches under `src/nouveau` (`patch-src_nouveau_*`). Under the same policy they
-need the same decision (section 9).
+On Ampere Altra, CPU mappings of GPU BAR memory are Device-nGnRE. Use
+aligned accesses of 1, 2, 4 or 8 bytes. See `nvrm_mem(7)` for the mapping rules.
 
 ## 1. Pins and provenance
 
@@ -107,7 +15,7 @@ need the same decision (section 9).
 |---|---|---|
 | Mesa | **26.3.1** (2026-11-18), the newest release on archive.mesa3d.org when checked live on 2026-11-22 | SHA256 `4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961`, the same as in the release notes |
 | libnvrm S1 | origin/main `7e28d7b` | `lib/libnvrm/include/nvrm/nvrm.h` |
-| libnvrm S2 | merged to main: PR #11, merge commit `4a745c7` (#2419) | `lib/libnvrm/include/nvrm/nvrm.h` at `4a745c7` has SHA256 `85cb8807ecda8a815fd3593f324baa05646f6e1cf264fefe815eeaa6c0a1152f`. The S2 rows of section 3 were checked against it: the client calls are `nvrm_client_open` and `nvrm_client_close` (named `nvrm_device_open` and `nvrm_device_close` in the earlier working tree); every other call the op map names is unchanged, and the gaps for #2439 (PTE kind, fixed or second CPU mapping, `nvrm_mem_info.handle`, unmap by VA range) are still gaps |
+| libnvrm S2 | revision `4a745c7` | `lib/libnvrm/include/nvrm/nvrm.h` at `4a745c7` has SHA256 `85cb8807ecda8a815fd3593f324baa05646f6e1cf264fefe815eeaa6c0a1152f`. The S2 rows of section 3 were checked against it: the client calls are `nvrm_client_open` and `nvrm_client_close`. The remaining interface requirements (PTE kind, fixed or second CPU mapping, `nvrm_mem_info.handle`, unmap by VA range) are still gaps |
 | RM headers | open-gpu-kernel-modules `580.178.04` (MIT) | the `ogkm_tag` line of the repository root `SOURCES` |
 | Class and method headers for push buffers | Mesa `src/nouveau/headers/nvidia/classes/` (MIT, from open-gpu-doc) | see section 5 for the trimmed `clc96f.h` |
 
@@ -132,7 +40,7 @@ dispatch. Line numbers in this document are for Mesa 26.3.1.
 |---|---|---|
 | `nvk_instance.c`: `physical_devices.try_create_for_drm = nvk_create_drm_physical_device` | GPUs are found only by walking DRM devices | set `physical_devices.enumerate` (the runtime hook in `vk_instance.h:158`) to an nvrm enumerator that calls `nvrm_enumerate()` and creates one pdev per GPU. A host with no `/dev/dri` still lists the GPU. If both backends are ever built, DRM stays the fallback |
 | `nvk_device.c:264`: `copy_sync_payloads = vk_drm_syncobj_copy_payloads` | DRM syncobj | take it from the pdev (`nvkmd_pdev` gets a `copy_sync_payloads` member). Section 5 defines it |
-| `nvk_device.c:260`, `nvk_wsi.c:24`: DRM fds for WSI and `VK_EXT_physical_device_drm` | a DRM fd exists | return -1, and do not advertise `VK_EXT_physical_device_drm`. Direct-to-display goes through NVKMS later (S8', #2381) |
+| `nvk_device.c:260`, `nvk_wsi.c:24`: DRM fds for WSI and `VK_EXT_physical_device_drm` | a DRM fd exists | return -1, and do not advertise `VK_EXT_physical_device_drm`. Direct-to-display goes through NVKMS later |
 | `nvk_physical_device.c`: the DRM render/primary `dev_t` in `pdev->drm` | DRM device numbers | zero. The device UUID comes from the RM UUID (`nvrm_device_info.uuid`) |
 | nvkmd core, `nvkmd.c`: `nvkmd_try_create_pdev_for_drm` calls only nouveau | one backend | add `nvkmd_try_create_pdev_for_nvrm(nvrm_device *, ...)` and build `nvkmd/nouveau/` off for this target (meson option, section 7) |
 
@@ -175,7 +83,7 @@ lock.**
   seen at the next slice.
 - A CPU signal of a shared sync goes through the RM control of its
   `NV_SEMAPHORE_SURFACE` that sets the value, so that the value waiters in
-  other processes fire; a plain store would wake no one there (#2438).
+  other processes fire; a plain store would wake no one there.
 - A CPU signal of a pool sync within the process wakes waiters with
   `NV2080_CTRL_CMD_EVENT_SET_TRIGGER` on the device notification.
 - **Ownership:** a descriptor is opened, used and closed only by its own
@@ -197,7 +105,7 @@ lock.**
   flag that another thread must set is involved.
 
 **Test knobs:** the sleep slice is `nvrm_open_opts.wait_slice_ms` (new in
-#2438; the default is 100 ms), and in the fake backend also
+default 100 ms), and in the fake backend also
 `NVRM_FAKE_SLICE_MS`. One bound, **T_wake = 20 ms**, is used by every wake
 test below. It must be far below the slice used in the test (10 s), so that
 passing shows a wake by event and not by slice timeout. On a loaded CI runner
@@ -235,24 +143,24 @@ Longer reasoning is in section 3.3.
 |---|---|---|---|
 | `try_create_pdev_for_nvrm` | `nvrm_device_get`, `nvrm_device_info_get` (S1) | `NV0000_CTRL_CMD_GPU_*`, `GPU_GET_INFO_V2`, `GR_GET_INFO`, class list | to work: fills `nv_device_info` (section 6) |
 | `pdev.destroy` | `nvrm_close` (S1) | free the root client | to work |
-| `pdev.get_vram_used` | none yet: `has_get_vram_used = false` | `FB_GET_INFO_V2` (#2439) | returns 0 |
+| `pdev.get_vram_used` | none yet: `has_get_vram_used = false` | `FB_GET_INFO_V2` | returns 0 |
 | `pdev.get_drm_primary_fd` | none | none | NULL op (returns -1) |
 | `pdev.create_dev` | `nvrm_client_open(NVRM_OPEN_ALLOW_MAP)`, `nvrm_vaspace_info_get` (S2) | `NV01_DEVICE_0`, `NV20_SUBDEVICE_0`, `FERMI_VASPACE_A` | every `vkCreateDevice` returns `VK_ERROR_FEATURE_NOT_PRESENT` and logs the stub line (3.3) |
 | `dev.get_gpu_timestamp` | `nvrm_gpu_timestamp` (**S3**) | `NVC361_TIME_0/1` in USERMODE (3.3) | returns 0 |
 | `dev.alloc_mem` | `nvrm_mem_alloc` (S2): `LOCAL`/`VRAM` to `NVRM_MEM_VRAM`, `GART` to `NVRM_MEM_SYSMEM` (GB10: always system memory) | `NV01_MEMORY_LOCAL_USER` / `NV01_MEMORY_SYSTEM` via `NVOS32` | not reached |
-| `dev.alloc_tiled_mem` | **gap (#2439)**: no PTE kind or compression in `nvrm_mem_params` | `NVOS32_ATTR_*` | `has_alloc_tiled = false` |
+| `dev.alloc_tiled_mem` | **gap**: no PTE kind or compression in `nvrm_mem_params` | `NVOS32_ATTR_*` | `has_alloc_tiled = false` |
 | `dev.import_dma_buf` | `nvrm_mem_import_fd` (S2) for RM export fds; real dma-buf is S6' | `NV_ESC_RM_IMPORT_OBJECT_FROM_FD` | `has_dma_buf = false` |
 | `dev.alloc_va` | `nvrm_va_reserve` (S2): `SPARSE`, `ALLOC_FIXED`; `REPLAY` from a range the backend reserves at the top | `NV50_MEMORY_VIRTUAL` | not reached |
 | `dev.create_ctx` | `nvrm_chan_create` (**S3**) | section 4 | not reached |
 | `mem.free` | `nvrm_mem_free` (S2) | free | n/a |
-| `mem.map` | `nvrm_mem_map_cpu` (S2); **gaps (#2439)**: fixed address, a second mapping | `NV_ESC_RM_MAP_MEMORY` + mmap | n/a |
-| `mem.overmap` | **gap (#2439)**: replace-first order (3.3) | none (CPU side) | `has_overmap = false` |
+| `mem.map` | `nvrm_mem_map_cpu` (S2); **gaps**: fixed address, a second mapping | `NV_ESC_RM_MAP_MEMORY` + mmap | n/a |
+| `mem.overmap` | **gap**: replace-first order (3.3) | none (CPU side) | `has_overmap = false` |
 | `mem.sync_to_gpu`, `sync_from_gpu` | cached sysmem: cache clean/invalidate by range (`util/cache_ops.h`); WC or Device: no-op | none | n/a |
 | `mem.export_dma_buf` | `nvrm_mem_export_fd` (S2): an RM export fd (OPAQUE_FD), not a dma-buf | `NV_ESC_RM_EXPORT_OBJECT_TO_FD` | n/a |
-| `mem.log_handle` | RM handle (**#2439**: `nvrm_mem_info.handle`) | none | n/a |
+| `mem.log_handle` | RM handle (`nvrm_mem_info.handle`) | none | n/a |
 | `va.free` | `nvrm_va_release` (S2) | free | n/a |
 | `va.bind_mem` | `nvrm_mem_map_gpu` (S2) at `va->addr + va_offset_B` | `NV_ESC_RM_MAP_MEMORY_DMA`, `DMA_OFFSET_FIXED` | n/a |
-| `va.unbind` | `nvrm_mem_unmap_gpu` (S2); **gap (#2439)**: unmap by VA range | `NVOS47` | n/a |
+| `va.unbind` | `nvrm_mem_unmap_gpu` (S2); **gap**: unmap by VA range | `NVOS47` | n/a |
 | `ctx.exec` | `nvrm_chan_submit` (**S3**) | GPFIFO, `GP_PUT`, doorbell | not reached |
 | `ctx.bind` | `bind_mem`/`unbind` on a worker thread (3.3) | as above | not reached |
 | `ctx.wait` | GPU: semaphore acquire, except on an imported sync, which goes to the CPU-side worker (3.3); bind ctx: the worker | section 5 | not reached |
@@ -292,7 +200,7 @@ Longer reasoning is in section 3.3.
      leaked. This goes through **its own libnvrm entry point**, which issues
      only the ioctl and never calls `munmap` on the client range; the plain
      `nvrm_mem_unmap_cpu` must not be used here, because its `munmap` would
-     free the range again and reopen the race. #2439 has to read the MIT
+     free the range again and reopen the race. Use the published
      unmap path in open-gpu-kernel-modules first, to confirm what RM checks
      when the VMA has already been replaced. If RM refuses, the fallback is an
      RM-side "forget mapping" call.
@@ -318,7 +226,7 @@ Longer reasoning is in section 3.3.
     holds the waiting batch until the value is reached.
   - **`copy_sync_payloads` from an imported source** (section 5): the same.
 
-## 4. Channels (libnvrm S3, #2437)
+## 4. Channels (libnvrm S3)
 
 One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
 
@@ -340,9 +248,9 @@ One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
   for `COPY` only gets a TSG and channel on a copy engine. Whether a channel
   on the graphics runlist can also host the copy class, which NVK's graphics
   queue uses in the same push stream, is **not known**. The S3 spike answers
-  it (#2437). If it cannot, the backend must not offer `COPY` on a graphics
+  it. If it cannot, the backend must not offer `COPY` on a graphics
   context. NVK's copies on that queue then need another path, and that is a
-  design decision to record in #2437 before the backend is written. Fake
+  driver capability to verify. Fake
   test: create a `3D|COPY` context and check which channel the copy
   subchannel lands on;
 - the **work-submit token** (`NVC36F_CTRL_CMD_GPFIFO_GET_WORK_SUBMIT_TOKEN`,
@@ -477,7 +385,7 @@ advance `GP_GET`. The waiter must proceed within T_wake (section 3.1).
 - Once a context is dead, every later op on it returns `VK_ERROR_DEVICE_LOST`.
 
 
-API shape (proposal, final in #2437):
+API shape:
 `nvrm_chan_create(cl, &nvrm_chan_params{engines, gpfifo_entries}, &ch)`,
 `nvrm_chan_submit(ch, const nvrm_gp_entry *, n)`, `nvrm_chan_kick(ch)`,
 `nvrm_chan_gp_space(ch)`, `nvrm_chan_status(ch)` and `nvrm_chan_destroy(ch)`.
@@ -488,7 +396,7 @@ The fake backend runs the GPFIFO: it decodes entries, runs NOP, semaphore
 release and acquire, and copy methods, and records the rest. CI drives NVK's
 own init push through it.
 
-## 5. Fences: one RM semaphore model in place of DRM syncobj (libnvrm S4, #2438)
+## 5. Fences: one RM semaphore model in place of DRM syncobj (libnvrm S4)
 
 NVK hands its sync types to the Vulkan runtime (`pdev->sync_types`;
 `nvk_mem_stream.c` uses `sync_types[0]`). The nvrm backend provides **one
@@ -601,19 +509,19 @@ S3 exit measures it.
 | `type` | `SOC` only on a positive signal, otherwise `DIS` (note 6.1) |
 | `pci.{domain,bus,dev,func,revision_id}`, `device_id` | `pci_*` |
 | `chipset` | `architecture` + `implementation` (e.g. 0x1b0 + 0x6 = GB206). Check against the NVK chipset table |
-| `device_name`, `chipset_name` | **gap (#2439)**: the RM marketing name (`NV2080_CTRL_CMD_GPU_GET_NAME_STRING`) and a family name from the chip family table |
+| `device_name`, `chipset_name` | **gap**: the RM marketing name (`NV2080_CTRL_CMD_GPU_GET_NAME_STRING`) and a family name from the chip family table |
 | `sm` | `sm_version_major * 10 + minor` (120 / 121) |
 | `gpc_count`, `tpc_count` | `gpc_count`, `tpc_count` |
-| `mp_per_tpc`, `max_warps_per_mp`, `max_blocks_per_mp` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_INFO` indices, or the chip family table |
+| `mp_per_tpc`, `max_warps_per_mp`, `max_blocks_per_mp` | **gap**: `NV2080_CTRL_CMD_GR_GET_INFO` indices, or the chip family table |
 | `cls_gpfifo`, `cls_compute`, `cls_eng3d`, `cls_copy` | as is |
-| `cls_eng2d`, `cls_m2mf`, `cls_vdec` | **gap (#2439)**: pick from `classes` (2D `FERMI_TWOD_A` 0x902d, I2M 0xcd40, NVDEC) in the chip family table |
+| `cls_eng2d`, `cls_m2mf`, `cls_vdec` | **gap**: pick from `classes` (2D `FERMI_TWOD_A` 0x902d, I2M 0xcd40, NVDEC) in the chip family table |
 | `has_transfer_queue` | `cls_copy != 0` |
 | `has_video` | false in V0/V1 |
-| `nc_atom_size_B` | **gap (#2439)**: the host CPU cache line size, read at run time (note 6.3) |
+| `nc_atom_size_B` | **gap**: the host CPU cache line size, read at run time (note 6.3) |
 | `vram_size_B` | `vram_size` |
 | `bar_size_B` | `bar1_size` only where BAR mappings are known to be Normal memory; otherwise 0 (note 6.2) |
-| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap (#2439)**: chip family table |
-| `zcull_info` | **gap (#2439)**: `NV2080_CTRL_CMD_GR_GET_ZCULL_INFO`; `has_zcull_info = false` until then |
+| `max_smem_per_wg_kB`, `sm_smem_sizes_kB[]` | **gap**: chip family table |
+| `zcull_info` | **gap**: `NV2080_CTRL_CMD_GR_GET_ZCULL_INFO`; `has_zcull_info = false` until then |
 
 Without these gaps closed, NVK either refuses the device or computes wrong
 limits.
@@ -647,152 +555,8 @@ Notes:
   the Neoverse N1 cores of the Altra. On a coherent GB10 path it is not used
   for correctness.
 
-## 7. Build layout (superseded by the fork)
+## Implemented backend
 
-Since the section 0 answer, the code and its build live in the private fork
-`cloudbsdorg/mesa-cloudbsd`, branch `cloudbsd/26.3`:
-- the root `Makefile` (purpose fork) and `cloudbsd/make.sh`, with the
-  targets preflight, install-deps, configure, build, test and clean;
-- `cloudbsd/tests/nvk-nvrm-probe.c`;
-- the backend in `src/nouveau/vulkan/nvkmd/nvrm/`.
-
-`make build NVRM_SRC=<a checkout of this repository>` builds libnvrm from its
-`lib/libnvrm`, then NVK with `-Dvulkan-drivers=nvk -Dnvk-kmd=nvrm`, and
-installs it into `WORK/prefix`. The installed library is
-`libvulkan_nvk_nvrm.so`, and the ICD is `nvk_nvrm_icd.<arch>.json`;
-`make configure` prints the full option list. With `NVRM_SRC` unset, the
-default is `$HOME/work/gb10/nvidia-gb10-freebsd`, and the build stops with
-"no libnvrm at ..." when that checkout has none. "Purpose fork" is the
-project-makefile-contract term for a thin wrapper around an upstream build.
-`make test` runs on the libnvrm fake backend.
-This directory keeps only `DESIGN.md` and `JOURNAL.md`. The layout below was
-the plan before the fork, kept for the record:
-
-```
-mesa/nvk-nvrm/
-  Makefile    deps (root), fetch, verify, extract, patch, configure, build, test, clean
-  SOURCES     Mesa version, URL, SHA256 (then the one source for the pin)
-  patches/    the Mesa patch series (0001-...), pending the section 0 decision
-  ci/         build against the libnvrm fake backend (NVRM_BACKEND=fake)
-  testboot/   the kit rows and the nvk-nvrm-probe program (section 8)
-  DESIGN.md, JOURNAL.md
-```
-
-The Makefile follows the project-makefile-contract skill. The meson line for
-arm64 is `-Dvulkan-drivers=nvk -Dgallium-drivers= -Dplatforms=
--Dnvk-kmd=nvrm`. The last option is new: it chooses the nvrm backend. The dependencies are the
-ones `graphics/mesa-devel` (#2309) already proved on arm64 (rust, bindgen,
-libclc, spirv-tools, llvm).
-
-Privilege split:
-
-- Only a `deps` target installs packages with pkg. It needs root and says so.
-- `extract` depends on `verify`, and it also re-checks the SHA256 of the
-  distfile against `SOURCES` itself, so a file swapped after `verify` is
-  caught. On a mismatch it exits non-zero and creates no extract directory.
-  CI row: flip one byte in the distfile and run `make build`; it must fail
-  with no extract directory.
-- `fetch`, `verify`, `extract`, `patch`, `configure`, `build`, `test` and
-  `clean` refuse to run when `id -u` is 0. So the Python and meson scripts of
-  the downloaded tarball never run as root, and no root-owned files land in
-  the build tree.
-- Every path that `clean` removes is guarded with `${VAR:?}`.
-
-Later, the series moves into `graphics/mesa-devel` as a `nvrm` option for
-amd64 and arm64.
-
-## 8. Test-boot rows (prepared; to run once the stub exists)
-
-The nvidia driver is loaded only inside the test-boot kit, never on the build host.
-
-Every row runs with the same environment:
-
-- `VK_ICD_FILENAMES=<kit>/nvk_nvrm_icd.<arch>.json`, with `VK_LOADER_DRIVERS_SELECT`
-  unset, so an installed NVIDIA ICD cannot answer in its place;
-- `NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1`, because NVK hides devices it does not
-  list as conformant, and a GB206 on this backend is not.
-
-`kldstat -v` is recorded before and after each row. It lists the modules
-inside each file, including the ones compiled into `kernel`.
-
-| Row | Command (in the kit, self-recording) | Pass on hardware | Pass on the fake backend (CI) |
-|---|---|---|---|
-| nvk-nvrm-enum | `nvrm-info --json` | exit 0; one GPU; identity matches the hardware preflight (PCI address and UUID) | exit 0; profiles `discrete` (GB206-shaped) and `unified` (GB10-shaped) each list one GPU |
-| nvk-nvrm-vulkaninfo | `vulkaninfo --summary` | one device with `driverID` `DRIVER_ID_MESA_NVK`; vendor, device ID and UUID equal the `nvrm-info --json` values from the row above | the same comparison against the fake `nvrm-info --json` |
-| nvk-nvrm-device | `nvk-nvrm-probe` (planned in `testboot/`): prints `driverID`, then calls `vkCreateDevice` with one compute queue and prints the exact `VkResult` | `driverID == DRIVER_ID_MESA_NVK`, `VK_ERROR_FEATURE_NOT_PRESENT`, and stderr contains the literal stub line from section 3.3 | the same |
-| nvk-nvrm-nolinux | the `kldstat -v` snapshots of the rows above | every snapshot exists, is not empty and lists `kernel` and `nvidia.ko`; no file name and no module name inside any file (including `kernel`) matches the patterns below | n/a; fixtures that must fail: a snapshot with `drm2.ko`, one with `lindebugfs.ko`, one whose `kernel` contains the module `linuxkpi`, an empty one, and one without `nvidia.ko` |
-
-The nvk-nvrm-nolinux patterns, as extended regular expressions (copy them
-from here, not from the table, where Markdown would need a pipe escape). For
-file names:
-
-```
-^(linux.*|lin(sys|debug|proc)fs|.*drm.*)\.ko$
-```
-
-For module names inside a file, including `kernel`:
-
-```
-^(linux.*|lin(sys|debug|proc)fs|.*drm.*)$
-```
-
-`vkcube` is not used: the stub has no WSI platform, so it would fail at surface
-creation before reaching the backend. The GPU is selected by `nvrm_enumerate()`
-and the hardware-preflight-and-verify skill (by PCI address or UUID), never by
-`/dev/nvidia0`.
-
-## 9. Gaps and work packages
-
-| Gap | WP |
-|---|---|
-| Device info fields NVK needs (section 6), the SoC signal | #2439 (S1 and S2 extensions) |
-| PTE kind and compression on alloc; fixed-address and second CPU mapping; replace-first overmap; `mem_info.handle`; unmap by VA | #2439 |
-| TSG, GPFIFO, USERD, engine objects, token, doorbell and both barriers, GP_GET tracking with the E - 2 batch bound, splitting and arrival order, progress-semaphore entry, the copy-engine question, mapped error notifiers, torn-free GPU timestamp, fake GPFIFO | **#2437** (libnvrm S3) |
-| Verify the GB10x and GB20x host-class semaphore fields (64-bit payload, `ACQ_CIRC_GEQ`, any strict GEQ), the non-stall interrupt method after a release, the copy class on a graphics channel, and the chipset value against the NVK chipset table | #2437 (S3 spike) |
-| Semaphore pool, per-export `NV_SEMAPHORE_SURFACE` syncs with the class check on import, per-(thread, device) event descriptors bound at device level, SET_TRIGGER wake, the fixed wait loop, CPU-side waits for imported syncs, CPU wait (spin then poll, kevent after `d_kqfilter`), device-loss events | **#2438** (libnvrm S4) |
-| Check against `vk_queue.c` that the section 5 feature set selects immediate submit with no `vk_sync_timeline` emulation | #2379 |
-| Re-pin S2: done at `4a745c7` (section 1) | #2379 |
-| `mesa/nvk-nvrm/SOURCES` as the one source for the Mesa pin; section 1 then cites it | #2379 |
-| The nvkmd nvrm backend itself, from stub to V1 | #2379, blocked on the section 0 decision |
-| The existing agent-written `src/nouveau` patches in `graphics/mesa-devel` | #2309, the same section 0 decision |
-| dma-buf import from other vendors, `SYNC_FD` | S6' (later) |
-| Display (`VK_KHR_display`, WSI) | S8' / #2381 |
-
-S5 (compute dispatch and the QMD builder) is **not** on the path to NVK. NVK
-builds its own QMDs with NAK. S5 is for native CUDA (#2380).
-
-## 10. Order of work to the first native llama.cpp Vulkan number on the RTX 5060 Ti
-
-No durations or dates are given (Mark, 2026-11-22). The work goes in this
-order, and each step has a gate:
-
-| Step | Work | Gate before the next step |
-|---|---|---|
-| 1 | libnvrm S2, memory and VA (#2419) | done: merged at `4a745c7`, S2 rows of section 3 re-checked |
-| 2 | libnvrm S1/S2 extensions for NVK (#2439), alongside S3 | fake-backend tests green |
-| 3 | libnvrm S3, channels and submit (#2437), including the spike items of section 9 | NOP and semaphore release complete on the card in a test boot |
-| 4 | libnvrm S4, the poll path (#2438) | a CPU wait wakes on a GPU release, fake and hardware |
-| 5 | the nvkmd nvrm backend from stub to V1 compute, in the fork | dEQP compute subset on the fake backend, then in a test boot |
-| 6 | bring-up on the card | `vulkaninfo --summary` lists the GPU; the dEQP compute subset passes in a test boot |
-| 7 | the first native llama.cpp Vulkan number | `llama-bench` on the RTX 5060 Ti in a test boot, with no `linux*` module loaded |
-| later | S4 kevent and `d_kqfilter` (#2438) | not needed for the first number |
-
-Steps 1, 3 and 4 are the critical path. Step 2, and the parts of step 5 that
-need no channels (enumeration, memory, VA and the sync type on the fake
-backend), can run beside step 3. The rest of step 5 needs steps 3 and 4.
-
-Two risks remain:
-
-- The RM channel-setup details in the S3 spike (USERD placement, the token on
-  user channels).
-- NVK behaviour on GB206 with RM-placed memory (the PTE kinds behind
-  `alloc_tiled_mem`). Compute-only llama.cpp paths need the tiled allocations
-  only for images, so they can run before that gap closes.
-
-## 11. What was built, and where it differs from the plan
-
-The backend is `src/nouveau/vulkan/nvkmd/nvrm/` of the Mesa fork (branch
-`agent/2379-nvkmd-nvrm`). Against section 3.2:
 
 - **Device, memory, VA, bind, context, exec, sync** are implemented with
   libnvrm's calls. Every memory object gets a VA of its own, bound over the

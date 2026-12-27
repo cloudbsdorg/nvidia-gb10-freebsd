@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/operators16.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/operators16.h> - cuda-native SDK.  The C++
  * operators every 16-bit family publishes, written once so that the two
  * families cannot drift apart.
  *

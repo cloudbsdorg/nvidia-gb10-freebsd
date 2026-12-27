@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * prim.h - what every libdevice part (the .inc files under libdevice/<domain>)
- * is written against (Track #2433, S4b).  The parts are plain C++ over three
+ * uses for target-independent arithmetic.  The parts are plain C++ over three
  * things: the C++ language, the compiler builtins for the PTX instructions
  * (__nvvm_add_rm_f, __nvvm_ex2_approx_f and the other rounding forms; each is
  * one PTX instruction, named in the PTX ISA), and the declarations here.

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// builtins.cu - cuda-native toolchain test input (Track #2380): the builtin
+// builtins.cu - cuda-native toolchain test input: the builtin
 // variables, shared memory, a barrier, atomics and a warp shuffle.  It also
-// includes the two half-precision headers (Track #2433), so the toolchain
+// includes the two half-precision headers, so the toolchain
 // suite compiles every header of the SDK tree and the "clang includes exactly
 // the headers of the tree" check holds.
 

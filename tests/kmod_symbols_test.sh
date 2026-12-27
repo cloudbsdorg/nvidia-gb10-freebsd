@@ -6,7 +6,7 @@
 # (TREE/nvidia/nvidia.ko) on aarch64 and on amd64. No kldload(8), no root:
 #   (a) the ELF header says the machine of THIS architecture and the type
 #       this architecture's build produces. The architecture comes from
-#       `uname -p` (aarch64 or amd64; Track #2475):
+#       `uname -p` (aarch64 or amd64):
 #       on aarch64: machine AArch64 and type DYN (shared object) -
 #       bsd.kmod.mk links nvidia.ko from the REL nvidia.kld with
 #       `ld -Bshareable`, the same type as the system's own kmods;
@@ -17,11 +17,11 @@
 #   (b) every undefined symbol (nm -u) is defined in the running kernel
 #       ($(sysctl -n kern.bootfile)) or in a module nvidia.ko depends on
 #       (mem, io on amd64, and the GSP firmware modules, see (c); the
-#       Linuxulator modules are no longer dependencies of the core since
-#       Track #2363), looked up in the running kernel's own directory; mem
+#       Linuxulator modules are no longer dependencies of the core
+#       module), looked up in the running kernel's own directory; mem
 #       is a dependency but its interface symbols live in the kernel, io
 #       is the same on amd64 when io.ko is compiled into the kernel, and
-#       the firmware modules (Track #2417) export no symbols.
+#       the firmware modules export no symbols.
 #       Only GLOBAL defined symbols count as resolvers: the kernel linker
 #       never resolves a module's undefined symbols against STB_LOCAL
 #       symbols (kern/link_elf.c:1589-1590, 1705), so a local kernel
@@ -41,11 +41,11 @@
 #       __set_modmetadata_set_sym__m_depend_on_<dep> and a static struct
 #       _m_depend_on_<dep> (/usr/src/sys/sys/module.h:120-127), so
 #       "nm nvidia.ko | grep _depend_on_" yields the dependency list.
-#       Asserted: the set is EXACTLY {mem} (Track #2363: the Linux bridge is
+#       Asserted: the set is EXACTLY {mem} (the Linux bridge is
 #       the separate nvidia_linux.ko) plus io on amd64 only (x86 port I/O;
 #       the io(4) device exists only on x86, and NVIDIA's MODULE_DEPEND on
 #       io is wrapped that way by patches/freebsd/core/01-os-layer.diff) plus
-#       the GSP firmware modules (Track #2417: nvidia_gsp_ga10x_fw_fw, and
+#       the GSP firmware modules (nvidia_gsp_ga10x_fw_fw, and
 #       nvidia_gsp_tu10x_fw_fw on amd64). A membership
 #       check ("mem present, nvidia_gsp_ga10x_fw_fw present, linux64elf absent") would let a
 #       regression like MODULE_DEPEND(nvidia, linux) through, and no such
@@ -71,7 +71,7 @@
 #   (f) the nvidia-modeset.ko module, when it has been built (or always,
 #       with --modeset):
 #       (f1) its declared dependency set is exactly
-#            {nvidia} plus the kernel itself (Track #2363: the Linux bridge is
+#            {nvidia} plus the kernel itself (the Linux bridge is
 #            nvidia_modeset_linux.ko)
 #            (MODULE_DEPEND(nvidia_modeset, kernel) may or may not be
 #            there - the kernel is not a module and has no .ko file), and
@@ -191,7 +191,7 @@ fail() {
 
 # The architecture the modules are built for, from `uname -p` (aarch64
 # on the arm64 product, amd64 on the x86 build). The ELF header and the
-# GNU property notes differ per architecture (Track #2475), so the
+# GNU property notes differ per architecture, so the
 # checks below are architecture-aware: an unknown architecture is a
 # failure, never a silently skipped check.
 ARCH=$(uname -p)
@@ -517,8 +517,7 @@ echo "deps: $(tr '\n' ' ' < "$TMPD/deps")"
 # Exact set, not membership: an extra dependency (a regression putting
 # back MODULE_DEPEND(nvidia, linux) - no such module on arm64) or a
 # missing one must both fail here, before kldload could.
-# The GSP firmware modules are dependencies too (Track #2417,
-# patches/freebsd/lifecycle/01-firmware-depend.diff): ga10x on every architecture,
+# The GSP firmware modules are dependencies too (patches/freebsd/lifecycle/01-firmware-depend.diff): ga10x on every architecture,
 # tu10x on amd64 only. On amd64, nvidia.ko also depends on io (x86 port
 # I/O; MODULE_DEPEND in nvidia_pci.c, guarded to amd64/i386). The kernel
 # names a firmware module after its file with _fw appended, so the

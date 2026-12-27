@@ -22,7 +22,7 @@
 
 CN_CLANG_MIN=21
 # The port named in the remedy: a stock FreeBSD installs this one; a clang 21
-# works as well, because the SDK probes the clang for each fix it needs (Track #2804).
+# works as well, because the SDK probes the clang for each fix it needs.
 CN_CLANG_PKG=22
 CN_CLANG_BASE=/usr/bin/clang++
 CN_CLANG_PORTS="/usr/local/llvm21/bin/clang++ /usr/local/llvm22/bin/clang++ /usr/local/llvm23/bin/clang++"

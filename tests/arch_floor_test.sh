@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
-# User-space tests of the real architecture floor source (Track #2457)
+# User-space tests of the real architecture floor source
 # against a fake kernel interface, in the default build, an amd64 build and
 # an arm64 build of the GA100 firmware condition, plus mutants of the real
 # source.

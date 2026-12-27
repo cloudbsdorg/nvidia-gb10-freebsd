@@ -1,7 +1,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# boot_compare.py - the comparison half of boot_nvrm_info.sh (Track #2362).
+# boot_compare.py - the comparison half of boot_nvrm_info.sh.
 # It reads OUTDIR/nvrm-info.json, OUTDIR/sysctl.txt and OUTDIR/pciconf.txt
 # and prints one PASS or FAIL line per check (plus INFO lines), comparing what
 # libnvrm reports with sources that do not go through it: the OS layer's
@@ -14,8 +14,8 @@
 # Versions are compared as integers, never as parsed strings.
 # usage: python3 -I boot_compare.py OUTDIR REPO
 # Exit status 0; the caller counts the FAIL lines.
-# The facts of the amp001 board (the numbers that are examples in the
-# messages and docs) are in board-amp001.env next to this file.
+# The facts of the Ampere Altra test server board (the numbers that are examples in the
+# messages and docs) are in board-altra-rtx5060ti.env next to this file.
 import json
 import os
 import re

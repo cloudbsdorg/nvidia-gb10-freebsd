@@ -1,8 +1,10 @@
 nvrm-info on a real board, 2026-11-22
 ====================================================
 
-Real, captured by tests/libnvrm/boot_nvrm_info.sh in a test boot of amp001 (an
-RTX 5060 Ti, device unit 1, a BMC display on unit 0).  Never edited:
+Real, captured by tests/libnvrm/boot_nvrm_info.sh in a test boot of an Ampere Altra server with an
+RTX 5060 Ti (device unit 1) and a BMC display (unit 0). The recorded
+outputs below preserve all numeric values. The hostname is replaced
+with a hardware label.
 
   nvrm-info.json   nvrm-info --json of that boot (library before the fixes:
                    no compute capability, no versions object,

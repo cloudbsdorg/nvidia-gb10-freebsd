@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# client_owner_glue_test.sh - Track #2373: behaviour tests of the REAL nvidia.ko glue.
+# client_owner_glue_test.sh - behaviour tests of the REAL nvidia.ko glue.
 # driver/core/client-owner/nvco_glue.h (file owner lookup, the exported hold and
 # release, the ioctl begin/end hook, the close-time forget) is compiled in
 # userland against fakes of the kernel
@@ -182,7 +182,7 @@ pmutant own-free-of-args 's|^+        goto nvco_out;|+        free(args, M_NVIDI
 pmutant end-commented 's|^+    nvco_ioctl_end(&nvco_ctx, nvco_who, status, nr, size, args);.*|+    /* nvco_ioctl_end(\&nvco_ctx, nvco_who, status, nr, size, args); */|'
 pmutant forget-commented 's|^+    nvco_forget_owner(nvffp);|+    /* nvco_forget_owner(nvffp); */|'
 pmutant forget-disabled 's|^+    nvco_forget_owner(nvffp);|+    if (0) nvco_forget_owner(nvffp);|'
-pmutant begin-after-lock 's|^+     \* Track #2373: a client free waits for its holds here|+    sx_xlock(\&nvffp->fops_sx);\
+pmutant begin-after-lock 's|^+     \* a client free waits for its holds here|+    sx_xlock(\&nvffp->fops_sx);\
 &|'
 if [ "$rc" = 0 ]; then echo "client_owner_glue_test.sh: all checks passed"; else echo "client_owner_glue_test.sh: FAILED"; fi
 exit $rc

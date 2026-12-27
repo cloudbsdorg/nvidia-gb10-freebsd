@@ -5,7 +5,7 @@
  MODULE_DEPEND(nvidia_drm, drmn, 2, 2, 2);
  MODULE_DEPEND(nvidia_drm, dmabuf, 1, 1, 1);
 -MODULE_DEPEND(nvidia_drm, nvidia, 1, 1, 1);
-+MODULE_DEPEND(nvidia_drm, nvidia, 2, 2, 2);	/* nvidia.ko 2 (Track #2373) */
++MODULE_DEPEND(nvidia_drm, nvidia, 2, 2, 2);	/* nvidia.ko 2 */
  /* 2: getSystemMemoryHandleFromPageArray; 3: setConsoleOwner; 4: cbsdSeatAllowed; 5: cbsdSeatWatch; 6: cbsdSeatEpoch */
  MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6);
  
@@ -16,7 +16,7 @@
  MODULE_DEPEND(nvidia_modeset,               /* module name */
                nvidia,                       /* prerequisite module */
 -              1, 1, 1);                     /* vmin, vpref, vmax */
-+              2, 2, 2);                     /* vmin, vpref, vmax: nvidia.ko 2 (Track #2373) */
++              2, 2, 2);                     /* vmin, vpref, vmax: nvidia.ko 2 */
  
  #if defined(NVKMS_SUPPORT_LINUX_COMPAT)
  #if defined(NVCPU_AARCH64)
@@ -26,7 +26,7 @@
  EXPORT_SYMS=	YES
  .endif
  
-+# The client hold/release pair nvidia-uvm.ko calls (Track #2373); amd64 modules
++# The client hold/release pair nvidia-uvm.ko calls; amd64 modules
 +# export every global symbol.
 +.if ${MACHINE_CPUARCH} == "aarch64"
 +EXPORT_SYMS+=	nvUvmInterfaceClientHold nvUvmInterfaceClientRelease
@@ -42,7 +42,7 @@
  DRIVER_MODULE(nvidia, vgapci, nvidia_pci_driver, nvidia_devclass, nvidia_modevent, 0);
  #endif
 -MODULE_VERSION(nvidia, 1);
-+/* 2: nvidia-uvm.ko of Track #2373 asks for the client hold exports; an older nvidia-uvm.ko must not load */
++/* 2: nvidia-uvm.ko asks for the client hold exports; an older nvidia-uvm.ko must not load */
 +MODULE_VERSION(nvidia, 2);
  
  MODULE_DEPEND(nvidia, mem, 1, 1, 1);
@@ -53,7 +53,7 @@
      return 0;
  }
  
-+/* Track #2373: which nvidiactl file owns each RM client (table, hold/release, ioctl hook, close) */
++/* which nvidiactl file owns each RM client (table, hold/release, ioctl hook, close) */
 +#include "nvco_glue.h"
 +
  int nvidia_handle_ioctl(
@@ -66,7 +66,7 @@
 +    }
 +
 +    /*
-+     * Track #2373: a client free waits for its holds here, before fops_sx
++     * a client free waits for its holds here, before fops_sx
 +     * and every RM lock (see nvco_glue.h); the ioctl proper follows.
 +     */
 +    struct nvco_ioctl_ctx nvco_ctx;
@@ -84,7 +84,7 @@
              break;
      }
 +
-+    nvco_ioctl_end(&nvco_ctx, nvco_who, status, nr, size, args);    /* Track #2373: under fops_sx, so one file's records follow its RM order */
++    nvco_ioctl_end(&nvco_ctx, nvco_who, status, nr, size, args);    /* under fops_sx, so one file's records follow its RM order */
  
      sx_xunlock(&nvffp->fops_sx);
  
@@ -97,7 +97,7 @@
      struct nvidia_softc *sc = nv->os_state;
      nvidia_stack_t *sp = nvffp->fops_sp;
 +
-+    /* Track #2373: the file's clients stop being its own before RM frees them */
++    /* the file's clients stop being its own before RM frees them */
 +    nvco_forget_owner(nvffp);
  
      rm_cleanup_file_private(sp, nv, &nvffp->nvfp);

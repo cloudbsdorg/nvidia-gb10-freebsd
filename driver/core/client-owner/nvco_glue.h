@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvco_glue.h - the kernel glue of the RM client ownership table (Track
- * #2373), included by the patched nvidia_subr.c before nvidia_handle_ioctl.
+ * nvco_glue.h - the kernel glue of the RM client ownership table, included by the patched nvidia_subr.c before nvidia_handle_ioctl.
  * tests/client_owner_glue_test.sh compiles this very file in userland against
  * fakes of the kernel and runs it.
  *

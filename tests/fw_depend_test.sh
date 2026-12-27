@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# fw_depend_test.sh - Track #2417: nvidia.ko depends on its GSP firmware
+# fw_depend_test.sh - nvidia.ko depends on its GSP firmware
 # modules, so a first open by a caller without PRIV_FIRMWARE_LOAD finds the
 # firmware already registered. No kldload(8), no root.
 #
@@ -122,7 +122,7 @@ build_sets() {
 # region <nvidia_pci.c> <out>: the text this change added, from the comment
 # line before its marker to the end of the file.
 region() {
-	awk -v marker='Track #2417: the GSP firmware' '
+	awk -v marker='the GSP firmware' '
 	{ if (!on && index($0, marker)) { on = 1; print prev } if (on) print; prev = $0 }' "$1" > "$2"
 	[ -s "$2" ]
 }

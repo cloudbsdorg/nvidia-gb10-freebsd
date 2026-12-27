@@ -14,7 +14,7 @@
  * ACPI table header (neither NUL terminated) identify an Ampere Altra or
  * Altra Max system?  OEM ID exactly "Ampere" and an OEM table ID starting
  * with "Altra" ("Altra   ", "AltraMax", ...): the same rule the kernel-side
- * Altra quirk of Track #1908 uses.  Callers pass the oem_id and
+ * Altra quirk uses.  Callers pass the oem_id and
  * oem_table_id fields of an ACPI_TABLE_HEADER (or NUL-terminated copies -
  * only the first 6 and 5 bytes are read).
  *

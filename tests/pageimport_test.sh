@@ -4,7 +4,7 @@
 #
 # pageimport_test.sh - fake-driven userland test of
 # driver/core/pageimport/nv_pageimport.h, the pure core of the cross-GPU
-# buffer import (PRIME, Track #2228, docs/PRIME-IMPORT.md).
+# buffer import (PRIME, docs/PRIME-IMPORT.md).
 #
 # The header turns a foreign buffer's scatter list into the array of
 # vm_page pointers the RM's page-array descriptor wants, wires the pages

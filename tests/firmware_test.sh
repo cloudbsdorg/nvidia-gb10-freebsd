@@ -7,7 +7,7 @@
 # nvidia.ko asks firmware(9) for. No kldload(8), no root:
 #   (a) the .ko is an ELF of the architecture it was built for: the
 #       RUNNING architecture - readelf -h says "AArch64" on aarch64 and
-#       "Advanced Micro Devices X86-64" on amd64 (Track #2475);
+#       "Advanced Micro Devices X86-64" on amd64;
 #   (b) the image embedded in the .ko is byte-identical to NVIDIA's
 #       gsp_ga10x.bin. FIRMWS= gsp_ga10x.bin:nvidia_gsp_ga10x_fw is
 #       assembled by sys/kern/firmw.S, which puts the file in .rodata
@@ -23,7 +23,7 @@
 #       a REL (amd64) module every PROGBITS section has sh_addr 0, so
 #       the first section containing the start address is .text and the
 #       image was cut from the wrong offset - a false sha256 MISMATCH
-#       on a byte-perfect image (Track #2475). Falsifiability
+#       on a byte-perfect image. Falsifiability
 #       control: the SAME
 #       extraction-and-compare function, run on a scratch copy of the
 #       .ko with one byte flipped inside the embedded image (file
@@ -224,7 +224,7 @@ section_rows() {
 # identify the section that holds the image: the FIRST section
 # containing the start address is .text (size 0x1000), and cutting
 # "length" bytes from there produced a wrong sha256 for a byte-perfect
-# image (Track #2475). The image lives in the section that spans the
+# image. The image lives in the section that spans the
 # whole [start, end) range - .rodata on amd64 (size 0x478e000) - so
 # the range test finds it. The same rule stays correct on an ET_DYN
 # (aarch64) module, where the section virtual addresses are unique and

@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_toolchain_test.sh - the cuda-native SDK tree (Track #2380,
-# stage C1.1 #2425), on a FRESH COPY of the STAGED content (checkout-index;
+# cuda_native_toolchain_test.sh - the cuda-native SDK tree, on a FRESH COPY of the STAGED content (checkout-index;
 # after a commit that is the commit).  Stage new files before running it.
 # No GPU and no driver are needed: it checks that a clang 21 or later with the
 # NVPTX target (the CloudBSD base clang, else the llvm21 port) accepts our
@@ -969,8 +968,8 @@ expect_rc "CUDART_VERSION is 13000, the same API level as CUDA_VERSION" $? 0
 grep -qx '#define CUDA_NATIVE_LEGACY_TEXTURE_REFERENCES 0' "$CN/sdk/include/texture_fetch_functions.h"
 expect_rc "texture_fetch_functions.h states that texture references do not exist" $? 0
 
-# A clang that rejects sm_121 (the base clang before the cherry-pick of
-# Track #2798) lists sm_120 and sm_120a only; nothing is silently renamed.
+# A clang that rejects sm_121 (such as an older base clang
+# without sm_121 support) lists sm_120 and sm_120a only; nothing is silently renamed.
 CUDA_NATIVE_CLANG=$W/fx/noarch121 sh "$CN/mksdk.sh" "$W/sdk-noarch121b" >"$W/noarch121.log" 2>&1
 rc=$?
 expect_rc "mksdk.sh builds with a clang that rejects sm_121" $rc 0

@@ -123,7 +123,7 @@ trap 'exit 143' TERM
 
 # The RM core's own compile flags, copied verbatim from the first "cc"
 # line that compiles a file under src/libraries/libspdm/ in the
-# orchestrator's verbose diagnostic log
+# caller’s verbose diagnostic log
 # (<work>/logs/rmcore-arm64-diag-1.log, whose paths point at
 # <work>/build/diag-rm - the flags are relative to src/nvidia and
 # identical for the ogkm copy this script cd's into). -Werror is ours,

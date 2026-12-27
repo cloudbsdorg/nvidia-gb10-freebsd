@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * int/simd.inc - the SIMD-in-a-word intrinsics of libdevice (Track #2433,
- * S4b): 2 x 16-bit and 4 x 8-bit lanes of a 32-bit word, from the CUDA Math
+ * int/simd.inc - the SIMD-in-a-word intrinsics of libdevice: 2 x 16-bit and 4 x 8-bit lanes of a 32-bit word, from the CUDA Math
  * API (SIMD Intrinsics) and the PTX ISA video instructions.  One template
  * per shape of operation, instantiated per lane width; the entries below
  * name the lane width in the suffix (2 or 4) as the API does.

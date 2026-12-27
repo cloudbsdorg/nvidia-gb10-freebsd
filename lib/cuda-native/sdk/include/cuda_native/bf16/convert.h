@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/convert.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/bf16/convert.h> - cuda-native SDK.  The
  * conversions between float and __nv_bfloat16 / __nv_bfloat162, under the
  * names the CUDA Math API gives them.
  *

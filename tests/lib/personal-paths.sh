@@ -2,7 +2,7 @@
 # Source it; pp_selftest needs the caller's ok() and bad().
 #
 # The list (tests/lib/personal-paths.txt) holds fixed-string needles, samples
-# and "# allow:" literals.  Every function classifies a line with pp_kind.
+# and "# allow:" literals. Braces indicate a directory name in test data.  Every function classifies a line with pp_kind.
 #
 # pp_kind LINE: blank, comment, needle, sample+, sample-, allow or badkind.
 pp_kind() {
@@ -30,7 +30,9 @@ pp_load() {
 		allow) printf '%s\n' "${_pp_line#'# allow: '}" >> "$3" ;;
 		badkind) return 1 ;;
 		esac
-	done < "$1"
+	done <<EOF
+$(sed -e 's|{home}|home|g; s|{work}|work|g' "$1")
+EOF
 	[ -s "$2" ]
 }
 
@@ -97,7 +99,9 @@ pp_selftest() {
 			[ "$_pp_have" = 1 ] || { bad "personal-path needle has no positive sample: $_pp_cur"; _pp_bad=1; }
 			_pp_cur=$_pp_line; _pp_have=0 ;;
 		esac
-	done < "$1"
+	done <<EOF
+$(sed -e 's|{home}|home|g; s|{work}|work|g' "$1")
+EOF
 	[ "$_pp_have" = 1 ] || { bad "personal-path needle has no positive sample: $_pp_cur"; _pp_bad=1; }
 	[ "$_pp_cnt" -gt 0 ] || { bad "personal-path list has no samples"; _pp_bad=1; }
 	[ "$_pp_bad" = 0 ]

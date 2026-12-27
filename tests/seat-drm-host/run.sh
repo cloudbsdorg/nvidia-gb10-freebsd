@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# run.sh - the real-host run of the seat check on the DRM path (Track #2375).
+# run.sh - the real-host run of the seat check on the DRM path.
 #
 # Needs nvidia-modeset.ko and nvidia-drm.ko loaded with the DRM seat check,
 # run as root on a host where no seat grant is in force, the seat daemon holds

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# libnvrm_test.sh - the whole libnvrm suite (Track #2378, memory #2419), on a FRESH COPY
+# libnvrm_test.sh - the whole libnvrm suite (memory #2419), on a FRESH COPY
 # of the STAGED content (checkout-index; after a commit that is the commit),
 # built out of tree with base LLD.  Stage new files before running it.  No
 # hardware and no loaded driver are needed: the fake backend and a scripted
@@ -646,7 +646,7 @@ mutant fake-leak-count nvrm_fake_mem_dev.c 's/	nvrm_fake_mem_st.leaked_objects +
 mutant rm-give-back nvrm_rm_mem_obj.c '/^give_back/,/^}/s/	(void)nvrm_rm_free(c->s, c->device, m->h);//' rm_mem_test
 mutant rm-writeback-text nvrm_rm_mem_obj.c 's/(uintmax_t)(a->page_size >> 10));/(uintmax_t)(a->page_size >> 11));/' rm_mem_test
 mutant rm-leak nvrm_rm_gpu.c 's/		nvrm_rm_free(g->be, g->device, g->subdevice);//' rm_test
-# merge-review fixes (Opus A R1 R6, Opus B 1-10): each has a mutant that must die
+# Each regression check rejects a deliberately broken implementation.
 mutant ad10x-copy ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0,/' core_test
 mutant ad10x-copy-wrong ad10x.c 's/\.cls_copy = AMPERE_DMA_COPY_B,/.cls_copy = 0xC6B5,/' core_test
 mutant unknown-gpfifo nvrm_family.c 's/nvrm_core_unavail(&info->cls_gpfifo, reason, NVRM_S_FAMILY);/nvrm_core_unavail(\&info->cls_gpfifo, NVRM_R_INPUT_MISSING, NVRM_S_FAMILY);/' core_test
@@ -688,7 +688,7 @@ mutant chan-payload-64 nvrm_methods.h 's/NVRM_SEM_RELEASE | NVRM_SEM_WFI | NVRM_
 mutant chan-dead-only-own nvrm_fake_chan.c 's/if (b->error == 0) {/for (b = nvrm_fake_chan_list; b != NULL; b = b->next) if (b->error == 0) {/' chan_test
 mutant chan-acq-geq nvrm_fake_chan_methods.c 's/(int64_t)(value - payload) < 0/(int64_t)(value - payload) <= 0/' chan_test
 mutant chan-copy-on-graphics nvrm_chan_create.c 's/if (ch->runlist == NVRM_RUNLIST_GRAPHICS \&\&/if (0 \&\&/' chan_test
-# review round 1: the wire encoding, the kick before a space wait, fork children,
+# Check the wire encoding, the kick before a space wait, fork children,
 # the semaphore sanity check, a refused destroy, wakeups, deadlines and grants
 mutant chan-addr-lo-encoding nvrm_methods.h 's/seg\[1\] = (uint32_t)sem_va \& 0xfffffffcU;/seg[1] = (uint32_t)((sem_va >> 2) \& 0x3fffffffU);/' chan_test
 mutant chan-no-kick-before-wait nvrm_chan_submit.c '/^submit_step/,/^}/s/if (ch->kick_pending) {/if (0) {/' chan_test
@@ -1076,13 +1076,13 @@ expect_rc "identifiers (frozen): a baseline equal to its parent is accepted" $rc
 #   unavailable REF the base cannot be fetched (shallow clone, wrong
 #                   NVRM_IDS_BASE_REF, or an explicit ref without the file): FAIL
 # The base is $NVRM_IDS_BASE_REF if set.  Else it is the merge base of HEAD with
-# origin/agent/2088-build-host, which checks the whole branch; but a merge base
+# origin/main, which checks the whole branch; but a merge base
 # that is HEAD itself (the branch was just pushed, or HEAD is behind it) would
 # compare the baseline with itself, and a merge base that lacks the file (the
 # baseline was born on this branch) would check nothing, so in both cases the
 # local rule applies: HEAD while the baseline has uncommitted changes, else HEAD^
 # (a clean checkout of a commit is checked against its parent).
-MBREF=origin/agent/2088-build-host
+MBREF=origin/main
 ids_ref_local() {
 	if git -C "$1" diff --quiet HEAD -- "$2" >/dev/null 2>&1; then echo 'HEAD^'; else echo HEAD; fi
 }
@@ -1555,7 +1555,7 @@ grep -q '^PASS mem_probe: every memory step passed on every GPU' "$W/bootm/resul
 expect_rc "boot script: runs the memory probe and records its rows" $rc 0
 grep -q '^PASS chan_probe: every channel step passed on every GPU' "$W/bootm/results.txt" && grep -q '^PASS gpu 0 .* isolation:' "$W/bootm/results.txt" && [ -s "$W/bootm/chan_probe.txt" ]; rc=$?
 expect_rc "boot script: runs the channel probe and records its rows" $rc 0
-# NVK step of the boot script (Track #2379): stand-ins for the staged build, the
+# NVK step of the boot script: stand-ins for the staged build, the
 # loader's vulkaninfo and the compute probe; every outcome has its row and its reason.
 mkdir -p "$W/nvkstub/lib" "$W/nvkstub/bin"
 : >"$W/nvkstub/lib/libvulkan_nvk_nvrm.so"
@@ -1939,7 +1939,7 @@ bootrun() {
 }
 line() { grep -q "$2" "$1/results.txt"; }
 # BOOT_EXPECT_SM is the compute capability (12.0), not the RM numbering (10.4).
-. "$T/board-amp001.env"
+. "$T/board-altra-rtx5060ti.env"
 EXP="BOOT_EXPECT_VRAM_BYTES=$BOARD_VRAM_BYTES BOOT_EXPECT_VRAM_RESERVE_MAX_BYTES=$BOARD_VRAM_RESERVE_MAX_BYTES BOOT_EXPECT_SM=$BOARD_SM"
 # the true values: each of VRAM, SM and BAR1 has a PASS and no FAIL
 bootrun "$W/ba" "$INFO" $EXP STUB_LOG="$W/ba.calls"
@@ -2443,7 +2443,7 @@ doc_plant arm64-wc man/nvrm.7 's/^is 0;$/is clear;/'
 doc_plant mem-attr-rule man/nvrm.7 's/^\.Ss Memory attributes/.Ss Memory/'
 doc_plant mem-page-name include/nvrm/nvrm_mem.h 's/nvrm(7), Memory attributes/nvrm_mem(7)/'
 doc_plant label-s2 man/nvrm_mem.3 's/^These calls allocate GPU memory/These S2 calls allocate GPU memory/'
-doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #2419)/'
+doc_plant label-track include/nvrm/nvrm_mem.h 's/^ \* ---- Memory and virtual address space (nvrm_mem(3))/ * ---- Memory (Track #'2419')/'
 doc_plant rfork-gone man/nvrm.3 's/^\.Xr rfork 2/.Xr setsid 2/'
 doc_plant readme-flag README.md 's/NVRM_ENUM_ALLOW_ALLOC/NVRM_ENUM_ALLOW/'
 doc_plant threads-gone man/nvrm.3 's/^\.Sh THREADS AND FORK/.Sh CAVEATS/'

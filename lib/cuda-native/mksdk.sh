@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# mksdk.sh - assemble the cuda-native SDK tree (Track #2380), the directory
+# mksdk.sh - assemble the cuda-native SDK tree, the directory
 # clang takes as --cuda-path: include/, bin/ptxas (a C program over the PTX
 # compiler helper) and fatbinary, bin/nvcc,
 # lib64 with the runtime (libcudart.so.13 and libcudart_static.a), the

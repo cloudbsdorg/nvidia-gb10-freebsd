@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # cuda_native_fixes_test.sh - the fixes the cuda-native SDK applies for a
-# particular clang, and the probes that decide them (Track #2804), on a FRESH
+# particular clang, and the probes that decide them, on a FRESH
 # COPY of the STAGED content (checkout-index; stage new files before running
 # it).  No GPU and no driver are needed.
 #

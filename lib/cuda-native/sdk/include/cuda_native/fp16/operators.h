@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/operators.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/fp16/operators.h> - cuda-native SDK.  The C++
  * operators of __half and __half2, under the opt-out macros of the CUDA Math
  * API: __CUDA_NO_HALF_OPERATORS__ takes the scalar operators away and
  * __CUDA_NO_HALF2_OPERATORS__ the pair ones.  The operator bodies are the

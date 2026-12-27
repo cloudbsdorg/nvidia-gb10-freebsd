@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # app_compat_summary_test.sh - tests/app-compat/summary.py, the reader of the application
-# compatibility results (Track #2375): the JSONL lines of the runner and the matrix
+# compatibility results: the JSONL lines of the runner and the matrix
 # (tests/app-compat/matrix.tsv) become one table, and every cell says whether the result is
 # the one the matrix expects.  No program is run and no module is needed.
 #   (a) a run whose cells all match: PASS, exit 0, one row per application, the table fits one screen

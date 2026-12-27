@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# linux_bridge_kit_test.sh - the one-shot test-boot kit of Track #2363
+# linux_bridge_kit_test.sh - the one-shot test-boot kit
 # (tests/linux-bridge-testboot): summarize.sh verdicts, the make-be.sh dry run
 # and its refusals, and the structure of the recorder (phase A before the
 # Linuxulator loads, the veto row, reverse unload). No bectl, no kldload.

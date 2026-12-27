@@ -56,12 +56,12 @@
 # cross-GPU import core) to TREE/common/inc/nv_pageimport.h, which
 # nvidia.ko and nvidia-drm.ko both find through -I../common/inc.
 # driver/core/client-owner/nv_client_owner.h and nvco_glue.h (the RM client
-# ownership table and its kernel glue for nvidia-uvm.ko, Track #2373) to
+# ownership table and its kernel glue for nvidia-uvm.ko) to
 # TREE/nvidia/. The architecture floor (driver/core/archfloor/nv_arch_floor.c and
-# .h, Track #2457: nvidia.ko attaches to GA10x (RTX 30) and later only) goes to
+# .h, nvidia.ko attaches to GA10x (RTX 30) and later only) goes to
 # TREE/nvidia/ as well, built through the patched nvidia/Makefile. The GPU
 # access check and the wired memory accounting (driver/core/gpu-access: the rules,
-# the interface and the glue, Track #2374 and #2376) go to TREE/nvidia/ too;
+# the interface and the glue) go to TREE/nvidia/ too;
 # the glue is compiled into nvidia.ko through the nvidia/Makefile patch. The
 # mode and the group of the RM nodes (driver/core/gpu-access/nvga_nodes.h) go to
 # TREE/nvidia/ and to TREE/nvidia-modeset/, because nvidia-modeset.ko makes a
@@ -71,7 +71,7 @@
 # of those copies has its own manifest line with a third column, the
 # destination relative to TREE, so a stale copy is named by the freshness check.
 # The seat policy of the NVIDIA display (driver/core/seat/nv_seat_policy.h and
-# nv_seat_glue.h, Track #2375) goes to TREE/nvidia-modeset/, the module that
+# nv_seat_glue.h) goes to TREE/nvidia-modeset/, the module that
 # owns the display.
 # Nothing is written outside TREE and /tmp is never used.
 
@@ -208,7 +208,7 @@ copy_repo_src() {
 			    "$_module/$(basename "$_f")" >> "$TREE/.prepared.patches"
 		done
 	done
-	# The seat policy of the NVIDIA display (Track #2375): the pure policy
+	# The seat policy of the NVIDIA display: the pure policy
 	# and the kernel glue are compiled into nvidia-modeset.ko, which is the
 	# module that owns the display.
 	for _f in driver/core/seat/nv_seat_policy.h \
@@ -218,7 +218,7 @@ copy_repo_src() {
 		printf '%s  %s  %s\n' "$_f" "$(sha256 -q "$REPO/$_f")" \
 		    "nvidia-modeset/$(basename "$_f")" >> "$TREE/.prepared.patches"
 	done
-	# The seat gate of the DRM ioctls (Track #2375): a header of nvidia-drm.ko,
+	# The seat gate of the DRM ioctls: a header of nvidia-drm.ko,
 	# which asks the seat before it lets a display-changing ioctl through.
 	mkdir -p "$TREE/nvidia-drm"
 	for _f in nv_drm_seat.h nv_drm_seat_scanout.h; do
@@ -255,7 +255,7 @@ copy_repo_src() {
 	    >> "$TREE/.prepared.patches"
 }
 
-# copy_bridge_src - the Linux compat provider KPI (Track #2363): the core side
+# copy_bridge_src - the Linux compat provider KPI: the core side
 # (nvidia_bridge.h and nvidia_bridge.c) goes to TREE/nvidia/, where the zz
 # Makefile patch adds nvidia_bridge.c to SRCS; the two provider modules get
 # their own directories, TREE/nvidia-linux (nvidia_linux.ko) and

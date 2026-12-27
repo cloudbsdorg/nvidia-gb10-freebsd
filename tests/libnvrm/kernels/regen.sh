@@ -7,7 +7,7 @@
 #   tests/libnvrm/launch_kernel.h     the kernel's numbers, and the golden QMD of the tests (its nonzero dwords)
 #
 # The kernel is PTX (store_const.ptx here: it stores a 32-bit value to a global address, both of them
-# parameters), compiled by nvptx-compile, the PTX helper of our Mesa fork (mesa-cloudbsd, Track #2426), for the
+# parameters), compiled by nvptx-compile, the PTX helper of our Mesa fork (mesa-cloudbsd), for the
 # card's shader model; its constant buffer 0 is the one of nvrm_compute_abi.h (grid at 0x00, block at 0x0c,
 # parameters at 0x20).  The golden QMD is what NAK, the compiler of the same fork, writes (nak_fill_qmd) for a
 # kernel of 24 registers, one block of one thread, and constant buffer 0 of 16 bytes at 0x2000000
@@ -17,7 +17,7 @@
 #   MESA_BUILD_DIR  a configured and built meson directory of the fork with src/nouveau/compiler/libnak.a and
 #                   libnak_rs.a, src/compiler/nir/libnir.a, src/compiler/libcompiler.a and
 #                   src/util/libmesa_util.a built; its compile_commands.json gives the include flags.
-#   NVPTX_COMPILE   the nvptx-compile binary (built from the branch agent/2426-nvptx-compile or later:
+#   NVPTX_COMPILE   the nvptx-compile binary (built with the NVIDIA target:
 #                   ninja -C <builddir> src/nouveau/compiler/ptx/nvptx-compile)
 # Environment: SM (default 120) and CLS (default 0xcec0): the shader model and the compute class to compile for.
 #

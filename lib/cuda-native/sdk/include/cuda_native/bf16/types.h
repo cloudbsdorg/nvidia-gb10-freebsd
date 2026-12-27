@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/types.h> - cuda-native SDK (Track #2433).  The bfloat16
+ * <cuda_native/bf16/types.h> - cuda-native SDK.  The bfloat16
  * types __nv_bfloat16, __nv_bfloat162 and their raw views, as the CUDA Math
  * API names them.  __nv_bfloat16 stores the bfloat16 encoding in 16 bits;
  * __nv_bfloat162 stores two of them, the low one (x) in the low 16 bits of

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # make-be.sh - assemble the one-shot test boot environment for the
-# seat check on the DRM path (Track #2375, nvidia(4) "The DRM path").
+# seat check on the DRM path (nvidia(4) "The DRM path").
 #
 # Usage: make-be.sh -b BASE_BE [-D YYYYMMDD] [-n SEQ] [-m MODDIR] [-u UVM_KO]
 #                   [-V COMMIT] [--dry-run] [--activate]
@@ -24,7 +24,7 @@
 #               refused.  The commit is recorded in the BE and in the run's results (row kit-version).
 #   --dry-run   print every command and change nothing
 #   --activate  finish with `bectl activate -t`.  Without it the BE is left
-#               unactivated: arming a boot is the orchestrator's decision.
+#               unactivated until the operator arms it.
 #
 # The BE is named nvidia-seat-drm-test-<date>-<n>.  Everything that
 # differs from the base BE goes into the clone only; the running system is
@@ -362,5 +362,5 @@ if [ "$ACTIVATE" -eq 1 ]; then
 	run "$BECTL" activate -t "$BE"
 	echo "armed: $BE boots once; results land in $(sed -n 's/^: "${seat_drm_testboot_logroot:=\(.*\)}"$/\1/p' "$KITDIR/seat_drm_testboot")/seat-drm-<stamp>/"
 else
-	echo "built: $BE (not armed; the orchestrator arms it with a one-shot boot environment activation)"
+	echo "built: $BE (not armed; arm it with a one-shot boot environment activation)"
 fi

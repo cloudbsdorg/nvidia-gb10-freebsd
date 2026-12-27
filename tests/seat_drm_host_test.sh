@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_drm_host_test.sh - Track #2375: the real-host script and the test-boot
+# seat_drm_host_test.sh - the real-host script and the test-boot
 # kit of the DRM seat check are well formed.  They are written here and run on
 # a test boot, never on this host: this test checks that every script parses,
 # the probe builds with the strict flags, answers -h and a missing node the way

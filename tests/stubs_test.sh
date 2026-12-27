@@ -42,8 +42,7 @@ export PATH LC_ALL
 # used to sit here (GB10_TEST_HOOKS=1 with GB10_TEST_ARCH=aarch64, "so
 # these cases stay valid on amd64 hosts") forced the aarch64 object on an
 # amd64 tree, and the build died with "build-stubs: missing
-# .../build/nv-kernel-aarch64.o" while the tree held nv-kernel-amd64.o
-# (Track #2475). The hook now carries the running architecture, so it
+# .../build/nv-kernel-aarch64.o" while the tree held nv-kernel-amd64.o. The hook now carries the running architecture, so it
 # always names the object that is in $WORK/build; a stale exported
 # GB10_TEST_ARCH cannot survive it, because the value is set here and not
 # inherited.

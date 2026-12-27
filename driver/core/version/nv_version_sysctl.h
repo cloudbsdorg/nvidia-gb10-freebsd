@@ -48,7 +48,7 @@ void nv_version_sysctl_modeset_init(const char *);
 void nv_version_sysctl_modeset_exit(void);
 /*
  * The context and the node of hw.nvidiamodeset, so that another module of
- * the same driver (the seat policy of Track #2375) can add its leaves to
+ * the same driver (the seat policy) can add its leaves to
  * that node: one context owns the node and every leaf under it.
  */
 struct sysctl_ctx_list *nv_version_sysctl_modeset_ctx(void);

@@ -70,7 +70,7 @@ scan_sysctl() {
 }
 
 # the check itself can fail: planted numbers are found (a pipe, no file)
-if printf 'see Track #2478 for more\n' | grep -qE "$PAT" &&
+if printf 'see Track #%s for more\n' 2478 | grep -qE "$PAT" &&
     printf 'a row (#2228) here\n' | grep -qE "$PAT" &&
     ! printf 'colour #abc123 and issue-free text\n' | grep -qE "$PAT"; then
 	ok 'the pattern finds a planted Track number and passes plain text'
@@ -78,7 +78,7 @@ else
 	bad 'the pattern does not behave on planted text'
 fi
 planted='SYSCTL_ADD_INT(ctx, kids, OID_AUTO, "x", CTLFLAG_RD, &v, 0,
-    "the value (Track #2478)");'
+    "the value (Track #'2478')");'
 if printf '%s\n' "$planted" | sysctl_text | sysctl_hits >/dev/null; then
 	ok 'a ticket number on the second line of a sysctl statement is found'
 else

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# run.sh - the real-host run of the display write check (Track #2375).
+# run.sh - the real-host run of the display write check.
 #
 # Needs nvidia-modeset.ko loaded with the display write check, run as root on
 # a host where no seat grant is in force.  It sends each of the six display

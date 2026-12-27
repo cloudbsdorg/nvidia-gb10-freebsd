@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * libdevice_ulp_test.cu - the host ULP suite of the cuda-native libdevice
- * (Track #2433, S4b).  Despite the suffix this is a HOST program: it is built
+ * libdevice_ulp_test.cu - the host ULP suite of the cuda-native libdevice.  Despite the suffix this is a HOST program: it is built
  * as C++ (-x c++ -DCN_LIBDEVICE_HOST) together with the very sources of the
  * device library (lib/cuda-native/libdevice/libdevice.cu and its parts), and
  * cuda_native_host_math.h models the PTX approximations those parts use to

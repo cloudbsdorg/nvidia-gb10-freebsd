@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/arith16.h> - cuda-native SDK (Track #2433).  The arithmetic
+ * <cuda_native/arith16.h> - cuda-native SDK.  The arithmetic
  * API every 16-bit family publishes, written once so that the two families
  * cannot drift apart.  A family names its types and defines the overloaded
  * helpers (add, sub, mul, fma, div, neg, abs and their saturating forms, for

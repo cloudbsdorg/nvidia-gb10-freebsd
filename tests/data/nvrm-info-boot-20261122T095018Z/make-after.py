@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # make-after.py - derive the "after" fixture from the real boot capture of
-# 2026-11-22 (Track #2362).  It reads nvrm-info.json and sysctl.txt next to
+# 2026-11-22.  It reads nvrm-info.json and sysctl.txt next to
 # this script and writes nvrm-info.after.json and sysctl.after.txt, adding ONLY
 # what the fixed library and OS layer add for this boot's raw values.
 # Derived from the capture:

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Native CUDA C1.4a (Track #2428).  Build and test a FRESH COPY OF THE INDEX,
+# Native CUDA C1.4a.  Build and test a FRESH COPY OF THE INDEX,
 # never the working tree.  Stage every new file and every edit before running.
 # TMPDIR must name an existing scratch directory; never use the system /tmp.
 

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# make-be.sh - assemble the one-shot test boot environment for Track #2363
+# make-be.sh - assemble the one-shot test boot environment for the Linux ioctl bridges
 # (the Linux ioctl bridges are optional modules).
 #
 # Usage: make-be.sh -b BASE_BE [-N NORMAL_BE] [-t TREE] [-D YYYYMMDD] [-n SEQ] [-k KLD_LIST]
@@ -41,7 +41,7 @@
 #               script refuses
 #   --dry-run   print every command and change nothing
 #   --activate  finish with `bectl activate -t`; without it the BE is left
-#               unactivated: arming a boot is the orchestrator's decision.
+#               unactivated until the operator arms it.
 #
 # The BE is named nvidia-linux-bridge-test-<date>-<n>. The clone gets
 # rc.conf.d/kld (kld_list), rc.conf.d/linux (linux_enable=NO) and
@@ -395,6 +395,6 @@ if [ "$ACTIVATE" -eq 1 ]; then
 	run "$BECTL" activate -t "$BE"
 	echo "armed: $BE boots once; results land in $LOGROOT/linux-bridge-<stamp>.<random>/ and are copied to $WORK/logs/linux-bridge-testboot/runs/"
 else
-	echo "built: $BE (not armed; the orchestrator arms it with bectl activate -t)"
+	echo "built: $BE (not armed; arm it with bectl activate -t)"
 fi
 [ "$DRY" -eq 1 ] || echo "after the boot: sh $KITDIR/summarize.sh --kit $COMMIT --hashes $HASHLIST $WORK/logs/linux-bridge-testboot/runs/<run>/results.jsonl   (<run> is the newest linux-bridge-* directory there)"

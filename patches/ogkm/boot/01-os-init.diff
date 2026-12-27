@@ -4,7 +4,7 @@
      nv_priv_t *nvp  = NV_GET_NV_PRIV(nv);
  
      //
-+    // CloudBSD (Track #2417): a GPU whose init failed has no pGpu (RmInitAdapter's
++    // CloudBSD: a GPU whose init failed has no pGpu (RmInitAdapter's
 +    // cleanup clears it), and there is nothing to disable then.  The FreeBSD OS
 +    // layer no longer calls this after a failed init (nvidia_open_dev, patches/
 +    // patch-zz-nvidia_init_failure_subr.c); this guard keeps any other caller

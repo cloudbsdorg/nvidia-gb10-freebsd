@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * fp64/erf.inc - erf, erfc, erfcx, erfinv, erfcinv, normcdf and normcdfinv in
- * double (Track #2433, S4b).  Documented bounds (CUDA Math API): erf 2, erfc
+ * double.  Documented bounds (CUDA Math API): erf 2, erfc
  * 5, erfcx 4, normcdf 5, erfinv 5, erfcinv 6, normcdfinv 8 ulp.
  *
  * Methods (public mathematics): for 0 <= x < 4, erf(x) = (2/sqrt(pi)) e^-x^2

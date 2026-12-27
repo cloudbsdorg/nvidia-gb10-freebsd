@@ -9,18 +9,18 @@
 # word after the "#" starts with "sample" or "allow" must be one of the kinds
 # above: a mistyped kind is an error, not a comment.  An allow literal must
 # contain a needle, be at least 8 characters, and not start with "/".
-/home/
-# sample+: cd /home/anyone/x
-# sample+: see `/home/anyone/x`
-# sample+: (/home/anyone/x)
-# sample+: -L/home/anyone/x
-# sample+: -I/home/anyone/x
-# sample+: ../../home/anyone/x
-# sample+: cd /usr/home/anyone/x
-# sample+: "/home/anyone/x"
-# sample-: zroot/home/test
-# sample-: the dataset zroot/home/test
-# allow: zroot/home/test
+/{home}/
+# sample+: cd /{home}/anyone/x
+# sample+: see `/{home}/anyone/x`
+# sample+: (/{home}/anyone/x)
+# sample+: -L/{home}/anyone/x
+# sample+: -I/{home}/anyone/x
+# sample+: ../../{home}/anyone/x
+# sample+: cd /usr/{home}/anyone/x
+# sample+: "/{home}/anyone/x"
+# sample-: zroot/{home}/test
+# sample-: the dataset zroot/{home}/test
+# allow: zroot/{home}/test
 /Users/
 # sample+: cd /Users/anyone/x
 # sample+: see `/Users/anyone/x`
@@ -32,6 +32,6 @@ $HOME/work
 ${HOME}/work
 # sample+: cd ${HOME}/work/x
 # sample+: (${HOME}/work/x)
-~/work
-# sample+: cd ~/work/x
-# sample+: `~/work/x`
+~/{work}
+# sample+: cd ~/{work}/x
+# sample+: `~/{work}/x`

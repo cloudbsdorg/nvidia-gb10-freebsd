@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # kernel_patches_testboot_kit_test.sh - static and unprivileged runtime checks in
-# tests/kernel-patches-testboot/ (Track #2442); no root, no boot environment:
+# tests/kernel-patches-testboot/; no root, no boot environment:
 #   (a) every kit script parses (sh -n);
 #   (b) testboot-return matches the sha256 pin in VENDOR;
 #   (c) the recorder arms the dead-man timer before it loads amdgpu, loads

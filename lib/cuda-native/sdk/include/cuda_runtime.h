@@ -12,8 +12,7 @@
  * The standard limits come first: the Runtime API makes INT_MAX and the other
  * limits available to device code, and the CUDA wrapper of some clang
  * versions uses them in its math header without including <climits> itself.
- * mksdk.sh probes the clang that builds the tree and writes the config header
- * (Track #2804): the include is compiled out for a clang that needs no help.
+ * mksdk.sh probes the clang that builds the tree and writes the config header: the include is compiled out for a clang that needs no help.
  */
 #include "cuda_native_config.h"
 #if CUDA_NATIVE_FIX_LIMITS_HEADER

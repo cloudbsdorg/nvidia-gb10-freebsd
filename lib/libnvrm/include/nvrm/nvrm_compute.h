@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_compute.h - compute launches on a GPFIFO channel (Track #2437).
+ * nvrm_compute.h - compute launches on a GPFIFO channel.
  */
 #ifndef _NVRM_NVRM_COMPUTE_H_
 #define _NVRM_NVRM_COMPUTE_H_

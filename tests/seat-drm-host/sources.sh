@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # sources.sh - where run.sh finds the headers it builds the seat tool and the
-# DRM probe against (Track #2375).  Source it; it is not run on its own.
+# DRM probe against.  Source it; it is not run on its own.
 #
 #   seat_sources REPO WORK VER DEST
 #

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 """
-summary.py - read the results of the application compatibility run (Track #2375) and say, for
+summary.py - read the results of the application compatibility run and say, for
 every application and every identity, whether the result is the one the matrix expects.
 
 usage: summary.py [--matrix FILE] [--json] RESULTS.jsonl

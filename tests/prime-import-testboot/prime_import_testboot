@@ -7,11 +7,10 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# One-shot test-boot recorder for the cross-GPU buffer import (Track #2228,
-# docs/PRIME-IMPORT.md, section 5).  Installed into a test boot environment
+# One-shot test-boot recorder for the cross-GPU buffer import (see docs/PRIME-IMPORT.md, section 5). Installed into a test boot environment
 # by make-be.sh; it runs once, after the nvidia stack and amdgpu are loaded by
 # kld_list, and records everything under
-# /home/mlapointe/work/gb10/logs/prime-import-<UTC stamp>/:
+# /var/log/gpu-test/logs/prime-import-<UTC stamp>/:
 #
 #   results.jsonl   one object per row: {"row","result","detail"};
 #                   result is pass, fail, info or skip (a skip names why:
@@ -67,7 +66,7 @@ prime_import_testboot_real_shutdown=/sbin/shutdown
 # import 125 s + loops x 25 s + reverse 125 s + CUDA 305 s + Vulkan 125 s =
 # about 32 minutes with 50 loops (the Wayfire row is not part of this boot)
 
-: "${prime_import_testboot_logroot:=/home/mlapointe/work/gb10/logs}"
+: "${prime_import_testboot_logroot:=/var/log/gpu-test/logs}"
 : "${prime_import_testboot_probe:=/usr/local/bin/prime_import_probe}"
 : "${prime_import_testboot_log:=/var/log/prime-import-testboot.log}"
 LOGROOT=$prime_import_testboot_logroot
@@ -75,11 +74,11 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOGROOT/prime-import-$STAMP
 LOG=$prime_import_testboot_log
 PROBE=$prime_import_testboot_probe
-: "${prime_import_testboot_linuxroot:=/home/mlapointe/work/gb10/linuxroot}"
-: "${prime_import_testboot_cudarun:=/home/mlapointe/work/gb10/nvidia-gb10-freebsd-uvm0/scripts/run-linux-cuda.sh}"
+: "${prime_import_testboot_linuxroot:=/usr/local/share/gpu-test/linuxroot}"
+: "${prime_import_testboot_cudarun:=/usr/local/share/gpu-test/run-linux-cuda.sh}"
 LINUXROOT=$prime_import_testboot_linuxroot
 CUDARUN=$prime_import_testboot_cudarun
-U="env HOME=/home/mlapointe USER=mlapointe PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin"
+: "${prime_import_testboot_user:=gpu-test}"
 
 row()	# row <name> <pass|fail|info|skip> <detail>
 {
@@ -380,16 +379,17 @@ prime_import_testboot_start()
 
 	echo "== 5.3 regressions"
 	running regressions "CUDA, Vulkan, Xorg and Wayfire checks are about to run"
+	test_home=$(getent passwd "$prime_import_testboot_user" | cut -d: -f6)
 	if [ -f "$CUDARUN" ] && [ -f /boot/modules.nvtest/nvidia-uvm.ko ]; then
 		kldstat | grep -q nvidia_uvm || echo "(nvidia-uvm is loaded by kld_list in this BE or the row fails)"
-		su -m mlapointe -c "$U timeout -k 5 300 sh $CUDARUN cuda_smoke" > "$OUT/cuda-smoke.txt" 2>&1
+		su -m "$prime_import_testboot_user" -c 'exec "$@"' sh env HOME="$test_home" USER="$prime_import_testboot_user" PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin timeout -k 5 300 sh "$CUDARUN" cuda_smoke > "$OUT/cuda-smoke.txt" 2>&1
 		rc=$?
 		[ "$rc" -eq 0 ] && row cuda-smoke pass "cuda_smoke exited 0" || row cuda-smoke fail "cuda_smoke exited $rc: $(tail -2 "$OUT/cuda-smoke.txt")"
 	else
 		row cuda-smoke skip "no run-linux-cuda.sh or no nvidia-uvm.ko in this BE"
 	fi
 	if [ -x "$LINUXROOT/rl9/usr/bin/vulkaninfo" ]; then
-		su -m mlapointe -c "$U env LD_LIBRARY_PATH=$LINUXROOT/rl9/usr/lib64:$LINUXROOT/nv timeout -k 5 120 $LINUXROOT/rl9/usr/bin/vulkaninfo --summary" > "$OUT/vulkaninfo.txt" 2>&1
+		su -m "$prime_import_testboot_user" -c 'exec "$@"' sh env HOME="$test_home" USER="$prime_import_testboot_user" PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin LD_LIBRARY_PATH="$LINUXROOT/rl9/usr/lib64:$LINUXROOT/nv" timeout -k 5 120 "$LINUXROOT/rl9/usr/bin/vulkaninfo" --summary > "$OUT/vulkaninfo.txt" 2>&1
 		grep -q 'NVIDIA GeForce RTX 5060 Ti' "$OUT/vulkaninfo.txt" \
 		    && row vulkan pass "vulkaninfo lists the RTX 5060 Ti" \
 		    || row vulkan fail "vulkaninfo does not list the RTX 5060 Ti: see vulkaninfo.txt"
@@ -432,7 +432,7 @@ prime_import_testboot_start()
 	echo "== done $(date -u +%FT%TZ)"
 	) > "$LOG" 2>&1
 	cp "$LOG" "$OUT/" 2>/dev/null
-	chown -R mlapointe "$OUT" 2>/dev/null
+	chown -R "$prime_import_testboot_user" "$OUT" 2>/dev/null
 }
 
 load_rc_config $name

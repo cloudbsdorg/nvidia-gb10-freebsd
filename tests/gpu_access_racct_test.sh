@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# gpu_access_racct_test.sh - Track #2374 and #2376: the kernel's accounting
+# gpu_access_racct_test.sh - the kernel's accounting
 # (RACCT) is really linked into nvidia.ko, or the module honestly says it is
 # unavailable.
 #

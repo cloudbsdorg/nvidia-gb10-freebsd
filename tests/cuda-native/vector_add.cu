@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// vector_add.cu - cuda-native toolchain test input (Track #2380): c = a + b.
+// vector_add.cu - cuda-native toolchain test input: c = a + b.
 
 __global__ void vadd(const float *a, const float *b, float *c, int n)
 {

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: MIT
  *
- * nvidia-drm-render.h - the render uAPI of nvidia-drm (Track #2314, "NVR").
+ * nvidia-drm-render.h - the render uAPI of nvidia-drm (NVR).
  *
  * One contract, two consumers: the kernel work packages (nvidia-drm and the
  * nvidia-modeset KAPI, N3-N8c) implement it, and the private Mesa backend

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// both_test.cu - both headers in one translation unit (Track #2433).  The two
+// both_test.cu - both headers in one translation unit.  The two
 // families' raw views are distinct types, so their overloads resolve to their
 // own family; both_test_negative.cu is the compile that must fail.
 //

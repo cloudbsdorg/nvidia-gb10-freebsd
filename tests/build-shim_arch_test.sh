@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-shim_arch_test.sh - scripts/build-shim.sh builds the OS layer for
-# the running architecture (Track #2475). Offline: a fake prepared tree
+# the running architecture. Offline: a fake prepared tree
 # and a fake module Makefile, no kldload. Scratch under work/tmp, never
 # /tmp.
 #   (a) Hooked amd64 nvidia: make gets MACHINE=amd64 MACHINE_ARCH=amd64,

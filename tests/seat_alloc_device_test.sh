@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_alloc_device_test.sh - Track #2375: the address of the VT framebuffer
+# seat_alloc_device_test.sh - the address of the VT framebuffer
 # stays out of user space.
 #
 # NVKMS_IOCTL_ALLOC_DEVICE replies with vtFbBaseAddress and vtFbSize, the

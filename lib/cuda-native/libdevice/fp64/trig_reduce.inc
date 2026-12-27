@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/trig_reduce.inc - argument reduction for the trigonometric functions
- * (Track #2433, S4b): x = q pi/2 + r with |r| <= pi/4, for every finite
+ * fp64/trig_reduce.inc - argument reduction for the trigonometric functions: x = q pi/2 + r with |r| <= pi/4, for every finite
  * double, by the Payne-Hanek method (M. Payne and R. Hanek, 1983; public
  * mathematics): x = m 2^e with m a 53-bit integer, so x 2/pi mod 4 needs
  * only the bits of 2/pi from position e - 1 on; a 192-bit window of them

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# build-probes.sh - build the native probes of the test-boot kit (Track #2362, #2437).
+# build-probes.sh - build the native probes of the test-boot kit.
 #
 # usage: build-probes.sh LIBDIR OUTDIR [PROBE...]
 #   LIBDIR   the directory holding libnvrm.so.1 (the library the probe is built against)

@@ -354,7 +354,7 @@ The module refuses to attach without the mode, refuses to attach while the nvidi
 attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
-FreeBSD. It comes from the clean-room module
+FreeBSD. It comes from the module
 [uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd) (tested at commit 256297e; the version 2 `nvidia.ko` below needs a newer one, see Versions). It also needs
 Linuxulator additions in the kernel: the `/proc` files `libcuda` reads, and Linux abstract
 UNIX sockets. Those are kernel changes in the base system, not in this repository.
@@ -519,8 +519,8 @@ native FreeBSD code, where `PAGE_MASK` means what FreeBSD says.
 
 ## Cross-GPU buffers (PRIME import)
 
-A buffer another GPU rendered into (the RX 7600 on amp001, through `amdgpu`) can be imported by
-`nvidia-drm` when it is **system memory**. NVIDIA's unpatched FreeBSD OS layer answers every
+The NVIDIA driver can import a **system memory** buffer rendered by another GPU. One example
+is an Ampere Altra server with an RTX 5060 Ti and an RX 7600 running `amdgpu`. NVIDIA's unpatched FreeBSD OS layer answers every
 dma-buf import with "not supported" and then `nvidia-drm` hands the KAPI a NULL handle.
 [`patches/freebsd/display/03-drm-os-layer.diff`](patches/freebsd/display/03-drm-os-layer.diff) rejects
 that NULL handle with `EINVAL` instead of panicking. The design, the exact failure chain and
@@ -938,8 +938,7 @@ ship (`nv_uvm_types.h`, `nv_uvm_user_types.h`, `nvgputypes.h`) are copied into t
 `ogkm:<path>`. `tests/uvm_glue_test.sh` checks the exports, the structure layouts against the
 UVM specification, the interrupt order and the manifest.
 
-The module itself lives in its own repository (uvm-bsd), written clean-room
-from a specification; this repository holds only the `nvidia.ko` side.
+The module itself is maintained in the uvm-bsd repository. This tree holds the `nvidia.ko` interface.
 
 ## gpu-smi (the native monitor)
 
@@ -1078,7 +1077,7 @@ is calling, and handles are predictable (`0xC1D00000` is the first client of a b
 `nvidia.ko` records which open `/dev/nvidiactl` file each client was allocated on
 (`driver/core/client-owner/nv_client_owner.h`, hooked into `nvidia_handle_ioctl` and
 `nvidia_close_ctl` by `patches/freebsd/owner/01-client-owner.diff`) and exports two
-functions for `nvidia-uvm.ko` (the clean-room UVM driver, uvm-bsd):
+functions for `nvidia-uvm.ko` (the UVM driver, uvm-bsd):
 
 - `NV_STATUS nvUvmInterfaceClientHold(struct file *fp, NvHandle hClient)`: `NV_OK` only for a
   devfs character device `nvidiactl` file of this module that owns the client, otherwise
@@ -1108,8 +1107,7 @@ another file of the same user is enough, so it does not need validation to be of
 The free counts use 64-bit generation numbers that are never 0.
 
 **Versions.** `nvidia.ko` is module version 2. `nvidia-modeset.ko`, `nvidia-drm.ko` and
-`nvidia-uvm.ko` depend on exactly that. `nvidia-uvm.ko` has to come from the uvm-bsd branch
-`agent/2373-uvm-client-ownership` or later (its `MODULE_DEPEND` is in that repository).
+`nvidia-uvm.ko` depend on exactly that. `nvidia-uvm.ko` must declare the version 2 dependency in uvm-bsd.
 Updating `nvidia.ko` alone does not fix the cross-user hole or keep the display: the four
 modules go together.
 
@@ -1404,10 +1402,9 @@ statuses, the files and the build, check and arm commands. `sh tests/native_tool
 tests the kit without a boot.
 
 What the `nvrm-info` row expects of the board. `boot_nvrm_info.sh` requires three environment
-variables; `make-be.sh` always writes them to `rc.conf.d` from its options, whose defaults are the
-amp001 board (the 16 GiB RTX 5060 Ti; the values are in `tests/libnvrm/board-amp001.env`, the one
-place that states them). The comparison is `tests/libnvrm/boot_compare.py`, which refuses a reserve
-the boot would reject, as `make-be.sh` does:
+variables; `make-be.sh` always writes them to `rc.conf.d` from its options, whose defaults come from
+`tests/libnvrm/board-altra-rtx5060ti.env` (an Ampere Altra server with a 16 GiB RTX 5060 Ti). `tests/libnvrm/boot_compare.py`
+and `make-be.sh` reject reserves that would fail at boot.
 
 - `-V` (`BOOT_EXPECT_VRAM_BYTES`, default 17179869184): the nominal VRAM in bytes, 0 for a
   unified-memory part;
@@ -1446,7 +1443,7 @@ refused is not refused twice for two different faults. The date (`-D 20240105`, 
 numbers they are.
 
 The GPU uuid is found through the device unit whose `dev.nvidia.<unit>.pci_bus_id` is the device's
-PCI location (000d:01:00.0 on amp001; the units are not nvrm-info's indexes: a BMC display can take
+PCI location (000d:01:00.0 on the Ampere Altra test server; the units are not nvrm-info's indexes: a BMC display can take
 unit 0). When the unit was found that way (a module with the new sysctls),
 `dev.nvidia.<unit>.uuid` is required and must equal the nvrm-info uuid, as must
 `hw.nvidia.gpus.<unit>.uuid`. When it was found only through `dev.nvidia.<unit>.%location` (an older

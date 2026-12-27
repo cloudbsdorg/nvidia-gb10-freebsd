@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_vt_test.sh - the virtual terminal of the application compatibility run (Track #2375): the console session
+# app_compat_vt_test.sh - the virtual terminal of the application compatibility run: the console session
 # helper tools/vtsession.c and tests/app-compat/lib/vt.sh (the active VT, a free one, the switch and the wait, the
 # restore).  A pseudo-terminal stands for a VT and fake vidcontrol and fuser for the console: no root, no display.
 #   (a) vtsession: the command runs in a session of its own whose controlling terminal and standard input is the given

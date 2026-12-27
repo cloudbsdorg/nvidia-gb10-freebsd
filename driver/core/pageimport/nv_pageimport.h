@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nv_pageimport.h - the pure core of the cross-GPU buffer import (PRIME)
- * on FreeBSD (Track #2228, docs/PRIME-IMPORT.md).
+ * on FreeBSD (docs/PRIME-IMPORT.md).
  *
  * A buffer rendered on another GPU reaches nvidia-drm as a scatter list of
  * pages.  The RM's page-array memory descriptor wants an array of vm_page

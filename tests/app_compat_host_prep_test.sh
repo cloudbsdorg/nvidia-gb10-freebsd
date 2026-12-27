@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_host_prep_test.sh - the host preparation of the application compatibility run
-# (Track #2375): the NVIDIA DRM node the rows run on.  Fake programs and fake files only: no
+# app_compat_host_prep_test.sh - the host preparation of the application compatibility run: the NVIDIA DRM node the rows run on.  Fake programs and fake files only: no
 # module, no root, no display, no real DRM node.
 #   (a) find-drm-node.sh: the card the kernel names nvidia-drm (a fake hw.dri sysctl): one card,
 #       two cards with the NVIDIA one second, no NVIDIA card, another spelling of the driver name,

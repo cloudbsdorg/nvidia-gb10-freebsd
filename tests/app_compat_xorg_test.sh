@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_xorg_test.sh - the generated X server configuration of tests/app-compat (Track #2375): where the runner
+# app_compat_xorg_test.sh - the generated X server configuration of tests/app-compat: where the runner
 # places it for the setuid wrapper, and that every cell finds only its own file.  Case (i).
 # Shared fixtures: tests/lib/app_compat_fakes.sh.  The runner itself is tests/app_compat_run_test.sh.
 # Run: sh tests/app_compat_xorg_test.sh   (as a normal user; scratch under TMPDIR or tmp/)

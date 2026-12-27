@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # app_compat_kit_test.sh - the opt-in application compatibility step of the native-tools test-boot
-# kit (Track #2375): tests/native-tools-testboot/nvidia_native_tools_testboot (the rc one-shot),
+# kit: tests/native-tools-testboot/nvidia_native_tools_testboot (the rc one-shot),
 # make-be.sh and check-be.sh.  No boot, no module and no root: the step function of the rc script
 # is run with a stub runner.
 #   (a) off by default: with nothing set the step writes no row and runs nothing

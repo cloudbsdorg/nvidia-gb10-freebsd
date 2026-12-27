@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nv_drm_seat_scanout.h - who may read back a scanned-out buffer
- * (Track #2375).
+ * nv_drm_seat_scanout.h - who may read back a scanned-out buffer.
  *
  * The pixels of a buffer the atomic update has shown (cbsdScanout in
  * struct nv_drm_gem_object) are the screen of the session that owns the

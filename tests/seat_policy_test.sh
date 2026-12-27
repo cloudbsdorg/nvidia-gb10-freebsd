@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# seat_policy_test.sh - Track #2375: the seat policy of the NVIDIA display.
+# seat_policy_test.sh - the seat policy of the NVIDIA display.
 #
 # The real glue of nvidia-modeset.ko (driver/core/seat/nv_seat_glue.h, which
 # includes the pure policy driver/core/seat/nv_seat_policy.h) is compiled in

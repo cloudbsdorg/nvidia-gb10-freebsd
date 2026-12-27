@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvidia_drm_seat_own_harness.c - user-space harness for the display
- * ownership of nvidia-drm.ko (Track #2375).
+ * ownership of nvidia-drm.ko.
  *
  * The real master_set, master_drop and ownership code is cut out of the
  * patched nvidia-drm-drv.c by tests/drm_seat_own_test.sh (spans.inc) and

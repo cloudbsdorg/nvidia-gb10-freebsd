@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Offline tests for scripts/fetch-sys.sh (the kernel sys/ tree the suites
-# compile against, Track #2582).  The "remote" is a real local git
+# compile against).  The "remote" is a real local git
 # repository; the script reads it through a SOURCES file of its own and the
 # test hooks FS_SOURCES, FS_NODE_SYS and FS_OSRELDATE, which it honours only
 # with GB10_TEST_HOOKS=1.  Nothing touches the network.  Scratch files live

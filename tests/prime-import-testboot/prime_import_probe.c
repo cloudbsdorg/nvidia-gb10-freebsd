@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * prime_import_probe - cross-GPU buffer import probe (Track #2228,
- * docs/PRIME-IMPORT.md, section 5.2).  Creates a dumb buffer on one DRM
+ * prime_import_probe - cross-GPU buffer import probe (docs/PRIME-IMPORT.md, section 5.2).  Creates a dumb buffer on one DRM
  * card, fills it, exports it as a dma-buf (PRIME), imports it on a second
  * card and adds a framebuffer for the imported handle, and reports every
  * step.  It never sets a mode and never touches a CRTC.  See

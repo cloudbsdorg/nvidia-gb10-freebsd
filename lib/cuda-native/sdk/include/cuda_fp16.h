@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_fp16.h> - cuda-native SDK (Track #2433).  The half precision types
+ * <cuda_fp16.h> - cuda-native SDK.  The half precision types
  * and intrinsics of the CUDA Math API.  The content lives in the parts
  * under cuda_native/fp16/, so that this header and every part stay small:
  *

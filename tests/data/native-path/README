@@ -1,0 +1,2 @@
+These fixtures exercise benchmark path validation. The example record
+sources use relative paths. The recorded numbers are preserved.

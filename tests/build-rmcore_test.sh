@@ -114,7 +114,7 @@ trap 'exit 143' TERM
 # is set (case (g) proves it).
 GB10_TEST_HOOKS=1
 export GB10_TEST_HOOKS
-# Pin the aarch64 path so these cases stay valid on amd64 hosts (Track #2475).
+# Pin the aarch64 path so these cases stay valid on amd64 hosts.
 GB10_TEST_ARCH=aarch64
 export GB10_TEST_ARCH
 
@@ -137,7 +137,7 @@ fi
 
 # Fake source checkout: a git repo shaped like ogkm (has src/nvidia), at a
 # known commit. hooksPath is pointed at an empty dir and --no-verify is
-# used so no host git hook (e.g. the commit review gate) fires in tests.
+# used so no host git hook fires in tests.
 SRC="$TESTROOT/sources/$OGKMDIR"
 mkdir -p "$SRC/src/nvidia" "$SRC/src/nvidia-modeset"
 printf 'int dummy(void) { return 0; }\n' > "$SRC/src/nvidia/dummy.c"
@@ -163,7 +163,7 @@ cat >> "$SRC/src/nvidia/Makefile" <<'MKEOF'
 
 .PHONY: clean
 MKEOF
-# The repo's other ogkm patches (the cross-GPU import, Track #2228) patch
+# The repo's other ogkm patches (the cross-GPU import) patch
 # source files that the fake checkout does not have.  Give it, for each, a
 # pre-image rebuilt from the patch itself: the lines each hunk expects, at
 # the line each hunk starts on (filler lines in between; patch(1) ignores a
@@ -196,7 +196,7 @@ printf 'ogkm_commit %s\n' "0000000000000000000000000000000000000000" \
 # requires before "state done" (pass-3 u09 #2); the second copy, built
 # WITHOUT the flag, is the note-less object case (r) must refuse.
 # -target aarch64-unknown-freebsd is required so this compile succeeds on
-# amd64 hosts too, where the aarch64 path is pinned (Track #2475).
+# amd64 hosts too, where the aarch64 path is pinned.
 printf 'extern int rmcore_missing_1(void);\nint f(void) { return rmcore_missing_1(); }\n' \
 	> "$TESTROOT/fake-kernel.c"
 cc -c -fno-stack-protector -target aarch64-unknown-freebsd \

@@ -12,7 +12,7 @@
  * making one step of the scripted kernel fail.  No driver and no hardware.
  *
  * The device node of the GPU comes from the card list (minor 1 here, as on
- * amp001, where a BMC display chip is the minor 0): nothing here or in the
+ * the Ampere Altra test server, where a BMC display chip is the minor 0): nothing here or in the
  * library names /dev/nvidia0.
  */
 #include <sys/param.h>

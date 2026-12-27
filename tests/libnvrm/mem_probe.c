@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * mem_probe.c - the live check of the libnvrm memory calls (Track #2419) for a
+ * mem_probe.c - the live check of the libnvrm memory calls for a
  * test boot: on every GPU the library enumerates (no index is assumed; each
  * line names the GPU by its PCI address), open a client with CPU mapping,
  * reserve VA, allocate video and system memory, map them for the GPU and the

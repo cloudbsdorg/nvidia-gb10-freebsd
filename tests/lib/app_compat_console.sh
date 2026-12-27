@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# app_compat_console.sh - a fake console for the application compatibility suites (Track #2375): the terminal devices
+# app_compat_console.sh - a fake console for the application compatibility suites: the terminal devices
 # ttyv0 to ttyvb as empty files, and a fake vidcontrol, fuser and ps.  FK_VT_STATE names the file that holds the active
 # window (1 is ttyv0), FK_VT_BUSY lists "ttyvN:PID" for terminals a process has open, FK_VT_REFUSE makes a switch fail and
 # FK_VT_STUCK makes it never take effect.  Sourced by a suite; not a command.

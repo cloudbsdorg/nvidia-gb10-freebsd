@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# open_dev_failure_test.sh - Track #2417: a failed GPU init must not panic
+# open_dev_failure_test.sh - a failed GPU init must not panic
 # the host.
 #
 # 2026-11-22 (the #2373 test boot): the first open of the GPU came from

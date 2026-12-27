@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# native_tools_kit_test.sh - the native-tools test-boot kit (tests/native-tools-testboot/, Track #2362) is sound
+# native_tools_kit_test.sh - the native-tools test-boot kit (tests/native-tools-testboot/) is sound
 # without a boot:
 #   (a) guard_env: a listing with a linux module (linux64, nvidia_linux.ko without linux64, linuxkpi) fails; a
 #       compat.linux that answers fails; a kldstat that failed, printed nothing or lacks kernel or a required file is
@@ -59,7 +59,7 @@ LC_ALL=C
 export PATH LC_ALL
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 KIT=$repo/tests/native-tools-testboot
-. "$repo/tests/libnvrm/board-amp001.env"
+. "$repo/tests/libnvrm/board-altra-rtx5060ti.env"
 WORK=${GB10_WORK:-$repo/work}
 mkdir -p "$WORK/tmp"
 # check-be.sh finds the dataset of the copy-out directory with zfs(8) and refuses a copy-out it cannot place.  On a
@@ -429,7 +429,7 @@ printf '%s\n' "$_l23u" | grep -q '^drm_unknown|?|unknown|' && ok "guard_rc_offen
 printf '%s\n' "$_l23u" | grep -q '^drm_unknown|drm_unknown_enable|' && no "guard_rc_offenders: the service that cannot be read is reported as a known offender" || ok "guard_rc_offenders: the service that cannot be read is not reported as a known offender"
 # a service whose enable state cannot be read (it has no rcvar: devd starts it per device) and whose modules are
 # known is an offender only when the modules it loads are forbidden: the kit refused a base because of
-# /etc/rc.d/bluetooth, whose modules are ng_bluetooth and friends, and none of them is a driver (Track #2437)
+# /etc/rc.d/bluetooth, whose modules are ng_bluetooth and friends, and none of them is a driver
 mkdir -p "$T/fakeroot-bt/etc/rc.d"
 cat > "$T/fakeroot-bt/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
@@ -940,7 +940,7 @@ sed "s|^SHA256 (lib/libnvrm.so.1) = .*|SHA256 (lib/libnvrm.so.1) = $(sha256 -q "
 _nl=$(guard_nvk_stage "$nvkdir"); _ns=$?
 [ "$_ns" = 1 ] && printf '%s' "$_nl" | grep -q "brand 'Linux'" && ok "guard_nvk_stage: a Linux-branded file is refused" || no "guard_nvk_stage: the Linux file gave $_ns: $_nl"
 
-# (d4) the NVK row of the rc one-shot (Track #2379): the row function itself, driven with a fixture of results.txt
+# (d4) the NVK row of the rc one-shot: the row function itself, driven with a fixture of results.txt
 sed -n '/^row()/,/^}/p; /^nvk_vulkan_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/nvk.sh"
 if [ -s "$T/nvk.sh" ]; then
 	nvkcase() {	# nvkcase <lines of results.txt>
@@ -1227,7 +1227,7 @@ EOF
 	sysrc -f "$R/etc/rc.conf" -n devmatch_blocklist | grep -q 'amdgpu .*linuxkpi' && ok "make-be.sh: devmatch_blocklist is set in rc.conf" || no "make-be.sh: no devmatch_blocklist in rc.conf"
 	grep -q '^devmatch_blocklist=".*amdgpu' "$R/boot/loader.conf" && ok "make-be.sh: devmatch_blocklist kenv in loader.conf" || no "make-be.sh: no devmatch_blocklist kenv"
 	# A module of the clone that depends on the Linux layer must be blocked: devmatch loads a driver of its own when
-	# it sees the device of it (Track #2437: a Wi-Fi card in the host brought if_rtw89.ko, which pulled in
+	# it sees the device of it (a Wi-Fi card in the host brought if_rtw89.ko, which pulled in
 	# linuxkpi_wlan.ko).  The stub of kldxref reads the name of the file it is given.
 	mkdir -p "$T/blkstub"
 	cat > "$T/blkstub/kldxref" <<'EOF'
@@ -1521,7 +1521,7 @@ EOF
 	    || no "check-be.sh: the service that cannot be read is not refused: $(grep '^FAIL' "$T/cb-unknown.out" | head -3)"
 	rm -f "$R/usr/local/etc/rc.d/drm_unknown"
 	# a service whose enable state cannot be read (its script has no rcvar) and whose modules are not forbidden is not
-	# a FAIL: the base of a machine with /etc/rc.d/bluetooth must pass (Track #2437)
+	# a FAIL: the base of a machine with /etc/rc.d/bluetooth must pass
 	cat > "$R/usr/local/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
 # PROVIDE: bluetooth
@@ -1672,7 +1672,7 @@ EOF
 	expect 1 $? "make-be.sh refuses a base with a service whose required_modules cannot be read"
 	grep -q 'drm_unknown has a required_modules entry that could not be read' "$T/mb-unknown.out" && ok "make-be.sh: the refusal names the service that cannot be read" || no "make-be.sh: the refusal is not clear: $(tail -2 "$T/mb-unknown.out")"
 	# a base with /etc/rc.d/bluetooth is not refused: its enable state cannot be read (the script has no rcvar) but
-	# the modules it loads are none of the drivers the kit refuses (Track #2437)
+	# the modules it loads are none of the drivers the kit refuses
 	mkclone "$T/clone-bt/root"
 	cat > "$T/clone-bt/root/usr/local/etc/rc.d/bluetooth" <<'EOF'
 #!/bin/sh
@@ -1823,8 +1823,8 @@ EOF
 	guard_copyout_dataset /x zroot/bootenv/cloudbsd-rx7600 zroot/bootenv/cloudbsd-rx7600 > /dev/null; expect 1 $? "guard_copyout_dataset: under a boot environment root named bootenv fails"
 	guard_copyout_dataset /x zroot/ROOT zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 1 $? "guard_copyout_dataset: the boot environment root itself fails"
 	guard_copyout_dataset /x tank/ROOT/x zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: another pool's ROOT is not a boot environment"
-	guard_copyout_dataset /x zroot/home/test zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: the home dataset passes"
-	guard_copyout_dataset /x zroot/home/test - > /dev/null; expect 2 $? "guard_copyout_dataset: no bootfs is an error"
+	guard_copyout_dataset /x zroot/'home'/test zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: the home dataset passes"
+	guard_copyout_dataset /x zroot/'home'/test - > /dev/null; expect 2 $? "guard_copyout_dataset: no bootfs is an error"
 	guard_copyout_dataset /x tank/results - zroot/ROOT/cloudbsd-rx7600 > /dev/null; expect 0 $? "guard_copyout_dataset: a data pool without bootfs passes"
 	guard_copyout_dataset /x tank/ROOT/a zroot/ROOT/b tank/ROOT/c > /dev/null; expect 1 $? "guard_copyout_dataset: under the boot environment root of a second pool fails"
 	mkdir -p "$R/etc/rc.conf.d"; : > "$R/etc/rc.conf.d/linux"
@@ -2338,7 +2338,7 @@ EOF
 		ok "control: comments, the allowlisted lines and row/echo/printf messages that hold the word shutdown are not flagged"
 	fi
 
-# --- the uvm rows (Track #2362, #2363): a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
+# --- the uvm rows: a native nvidia-uvm.ko staged by make-be.sh -u and -t is loaded after nvidia.ko,
 # its three rows run, and it is unloaded again --------------------------------------------------------------------
 mkuvm() {	# mkuvm <dir> <nvidia-uvm.ko to stage>: the three uvm-bsd programs as FreeBSD ELF stand-ins, and the hash list
 	rm -rf "$1"; mkdir -p "$1/src"
@@ -2761,14 +2761,14 @@ else
 	no "G2 unexpected shutdown sentinel hits: $(cat "$SENT/hits")"
 fi
 
-# the boot comparison against the real boot capture of 2026-11-22 (Track #2362): its own result is counted here
+# the boot comparison against the real boot capture of 2026-11-22: its own result is counted here
 _bf=$(sh "$repo/tests/libnvrm/boot_fixture_test.sh" "$T" 2>&1); _bfrc=$?
 [ "$_bfrc" = 0 ] && ok "boot_fixture_test.sh: boot_compare.py fails the old capture, passes the derived one, fails every mutation ($(printf '%s\n' "$_bf" | grep -c '^ok') ok)" || no "boot_fixture_test.sh: $_bfrc failure(s): $(printf '%s\n' "$_bf" | grep '^FAIL' | head -3)"
 
 # the documented standalone run (no argument) works on a fresh checkout, which has no tmp/, and says so when it cannot
 _fc=$T/fresh-checkout
 mkdir -p "$_fc/tests/libnvrm" "$_fc/tests/data" "$_fc/lib/libnvrm"
-cp "$repo/tests/libnvrm/boot_fixture_test.sh" "$repo/tests/libnvrm/boot_compare.py" "$repo/tests/libnvrm/board-amp001.env" "$_fc/tests/libnvrm/"
+cp "$repo/tests/libnvrm/boot_fixture_test.sh" "$repo/tests/libnvrm/boot_compare.py" "$repo/tests/libnvrm/board-altra-rtx5060ti.env" "$_fc/tests/libnvrm/"
 cp -R "$repo/tests/data/nvrm-info-boot-20261122T095018Z" "$_fc/tests/data/"
 # the chip family table: the boot fixture test translates the recorded family
 # value to the chip family this table gives for the classes of the capture
