@@ -906,7 +906,8 @@ RCSTUB
 		sed -e 's|"$config/rc.subr"|"$config/rc.clone"|' \
 		    -e 's|/usr/local/share/gpu-test|"$config"/missing-default|g' "$config/recorder" > "$config/clone-recorder"
 		sh "$config/clone-recorder" onestart > "$config/clone-console" 2>&1
-		d=$(find "$config/results-$form" "$config/unused" -name results.jsonl 2>/dev/null | head -1)
+		# Only the directory the clone names counts, not the recorder's own default.
+		d=$(find "$config/results-$form" -name results.jsonl 2>/dev/null | head -1)
 		if [ -n "$d" ]; then
 			sh "$KIT/summarize.sh" "$d" > "$config/clone-summary"
 			if [ "$?" -eq 3 ] && grep -q '^not-run cuda-smoke' "$config/clone-summary" &&
