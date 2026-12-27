@@ -77,6 +77,21 @@ lost_worker()
 	await_file "$W/blocked.count" && kill -KILL -- "-$!"
 }
 
+orphaned()
+{
+	sleep "$long_worker_delay" &
+	printf '%s\n' "$!" >"$W/orphan.pid.new"
+	mv "$W/orphan.pid.new" "$W/orphan.pid"
+	wait "$!"
+}
+
+# Only the worker is killed, not its group: its command must end as well.
+worker_alone()
+{
+	part orphaned
+	await_file "$W/orphan.pid" && kill -KILL "$!"
+}
+
 first_worker()
 {
 	touch "$W/first.ready"
@@ -125,6 +140,11 @@ check 1 'FAIL mutant loop: timed out' mutant loop unit.c 's/return/for (;;) {} r
 check 1 'FAIL broken library build' broken_build
 killed_status=137
 check 1 "FAIL blocked: no result (rc=$killed_status)" lost_worker
+check 1 "FAIL orphaned: no result (rc=$killed_status)" worker_alone
+if kill -0 "$(cat "$W/orphan.pid")" 2>/dev/null; then
+	echo 'FAIL the command of a dead worker is still running'
+	exit 1
+fi
 check 1 'collected 2 passed, 1 failed' two_workers
 if ! grep -Fqx 'ok first result' "$W/result" ||
     ! grep -Fqx 'ok second result' "$W/result"; then

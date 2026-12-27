@@ -18,6 +18,12 @@ interrupt_parts()
 	[ "$launching_worker" -ne 0 ] || exit 1
 }
 
+# end_group PGID: end what is left of a worker's group after the worker is reaped.
+end_group()
+{
+	while kill -KILL -- "-$1" 2>/dev/null; do sleep "$reap_interval"; done
+}
+
 cleanup_parts()
 {
 	trap '' HUP INT TERM
@@ -28,8 +34,7 @@ cleanup_parts()
 	for job in $pending; do
 		pgid=${job#*:}
 		wait "$pgid" 2>/dev/null
-		# Descendants can still be exiting when the worker itself is reaped.
-		while kill -0 -- "-$pgid" 2>/dev/null; do sleep "$reap_interval"; done
+		end_group "$pgid"
 	done
 	rm -rf "$W"
 }
@@ -67,6 +72,8 @@ finish_parts()
 		name=${job%:*}
 		wait "${job#*:}"
 		status=$?
+		# A worker that died can leave its own commands behind.
+		[ "$status" -eq 0 ] || end_group "${job#*:}"
 		cat "$W/$name.results"
 		if [ "$status" -ne 0 ] || ! read -r passed failed <"$W/$name.count" ||
 		    [ $((passed + failed)) -eq 0 ]; then
