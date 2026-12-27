@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # Shared by tests/make_install_flow_test.sh and tests/readme_install_doc_test.sh.
 # Source it; pp_selftest needs the caller's ok() and bad().
 #

@@ -1324,8 +1324,8 @@ licence_current() {
 }
 
 # show_licence: NVIDIA's driver licence (doc/license.txt of the fetched
-# tarball) must be accepted before the build uses NVIDIA's files. The build fetches the GSP firmware
-# separately under the same licence. Accepted by
+# tarball) must be accepted before the build uses NVIDIA's files. The build extracts the GSP firmware
+# from the same driver archive as the sources. Accepted by
 # ACCEPT_NVIDIA_LICENSE=1 or ACCEPT_ALL_LICENSES=1, or by answering on a
 # terminal after it is shown; YES=1 alone never accepts it.  The acceptance
 # is recorded with the licence's sha256, so a changed licence asks again.

@@ -330,7 +330,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | CUDA, native | in progress: the SDK tree carries `ptxas`, which compiles device code ahead of time through the PTX compiler helper, the real runtime (`libcudart.so.13`, `libcudart_static.a`), `libcudadevrt.a` and `libcuda.so.1`, so compile, link and launch work; a launch goes through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider, which runs no device code |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
-| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
+| Accelerated native rendering and native Vulkan (Mesa NVK) | The desktop render interface is a contract ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)). The NVK compute backend uses libnvrm and has run against a simulated RM. A native NVIDIA Vulkan LLM run has yet to be measured. |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
 5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other

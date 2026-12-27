@@ -223,7 +223,7 @@ mkbe() {	# mkbe <root> <rc.conf text>: a clone with the given rc.conf and a fake
 }
 runbe() {	# runbe <root> [options]: run make-be.sh on the fake clone
 	_be_root=$1; shift
-	GB10_TEST_HOOKS=1 SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$_be_root/work" BECTL="$_be_root/bin/bectl" SEATDRM_MNT="$_be_root/clone" \
+	GB10_TEST_HOOKS=1 TESTBOOT_CHROOT="$REPO/tests/lib/fake-boot-chroot.sh" SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$_be_root/work" BECTL="$_be_root/bin/bectl" SEATDRM_MNT="$_be_root/clone" \
 	    sh "$KIT/make-be.sh" -b base -D 20990101 -m "$_be_root/mods" "$@" > "$_be_root/out" 2>&1
 }
 mkbe "$T/be1" 'hostname="t"
@@ -249,6 +249,26 @@ if runbe "$T/be2"; then
 else
 	grep -q 'does not load' "$T/be2/out" && ok "make-be.sh refuses a clone whose effective kld_list lacks the stack, and says why" || bad "make-be.sh refused without saying why: $(cat "$T/be2/out")"
 	grep -q '^destroy ' "$T/be2/bectl.log" && ok "the refused clone is removed" || bad "the refused clone was left in place"
+fi
+
+mkbe "$T/be-log" 'seat_drm_testboot_logroot="/var/log/custom seat"'
+if runbe "$T/be-log" --activate &&
+    grep -qF 'results land in /var/log/custom seat/seat-drm-' "$T/be-log/out" &&
+    grep -q '^activate -t ' "$T/be-log/bectl.log"; then
+	ok "Seat activation names the configured log root"
+else
+	bad "Seat activation did not report the configured log root"
+fi
+
+mkbe "$T/be-disabled" 'hostname="t"'
+mkdir "$T/be-disabled/clone/etc/rc.conf.d/seat_drm_testboot"
+printf 'seat_drm_testboot_enable="NO"\n' > "$T/be-disabled/clone/etc/rc.conf.d/seat_drm_testboot/settings"
+if ! runbe "$T/be-disabled" --activate &&
+    grep -q 'effective seat_drm_testboot_enable' "$T/be-disabled/out" &&
+    ! grep -q '^activate ' "$T/be-disabled/bectl.log"; then
+	ok "later Seat settings can prevent activation"
+else
+	bad "disabled Seat clone was accepted or gave the wrong diagnostic"
 fi
 
 cmp -s "$HOST/run.sh" "$T/be1/clone/usr/local/share/seat-drm/tests/seat-drm-host/run.sh" &&

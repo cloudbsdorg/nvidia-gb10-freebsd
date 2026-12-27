@@ -256,7 +256,10 @@ cat > "$TMPD/fake-bectl" <<'FEOF'
 #!/bin/sh
 echo "bectl $*" >> "$FAKE_BECTL_LOG"
 # bectl mount <be> <dir>: the base BE's files, when the test provides some
-if [ "$1" = mount ] && [ -n "${FAKE_BASE_DIR:-}" ]; then cp -R "$FAKE_BASE_DIR/." "$3/"; fi
+if [ "$1" = mount ]; then
+	mkdir -p "$3/etc"
+	if [ -n "${FAKE_BASE_DIR:-}" ]; then cp -R "$FAKE_BASE_DIR/." "$3/"; fi
+fi
 # a signal arrives while the clone is mounting (the fake mount signals its parent, the make-be.sh shell)
 if [ "$1" = mount ] && [ -n "${FAKE_MOUNT_SIGNAL:-}" ]; then kill -"$FAKE_MOUNT_SIGNAL" "$PPID"; fi
 # a failure to order, after the clone exists
@@ -286,7 +289,7 @@ run_be() {
 	shift
 	rm -rf "${TMPD:?}/mnt"
 	: > "$TMPD/bectl.log"
-	GB10_TEST_HOOKS=1 PRIME_KO_ORDER_TOOL="${PRIME_KO_TOOL_OVERRIDE:-$TMPD/ko-tool-good}" FAKE_MOUNT_SIGNAL="${FAKE_MOUNT_SIGNAL:-}" PRIME_ALLOW_DIRTY="${PRIME_ALLOW_DIRTY_OVERRIDE-1}" FAKE_BECTL_FAIL="${FAKE_BECTL_FAIL:-none}" FAKE_BASE_DIR="${FAKE_BASE_DIR:-}" FAKE_BECTL_LOG="$TMPD/bectl.log" BECTL="$TMPD/fake-bectl" PRIME_MNT="$TMPD/mnt" GB10_WORK="$WORK" \
+	GB10_TEST_HOOKS=1 TESTBOOT_CHROOT="$repo/tests/lib/fake-boot-chroot.sh" PRIME_KO_ORDER_TOOL="${PRIME_KO_TOOL_OVERRIDE:-$TMPD/ko-tool-good}" FAKE_MOUNT_SIGNAL="${FAKE_MOUNT_SIGNAL:-}" PRIME_ALLOW_DIRTY="${PRIME_ALLOW_DIRTY_OVERRIDE-1}" FAKE_BECTL_FAIL="${FAKE_BECTL_FAIL:-none}" FAKE_BASE_DIR="${FAKE_BASE_DIR:-}" FAKE_BECTL_LOG="$TMPD/bectl.log" BECTL="$TMPD/fake-bectl" PRIME_MNT="$TMPD/mnt" GB10_WORK="$WORK" \
 	    python3 -I "$TMPD/unignore.py" sh "$_s" "$@" 2>&1
 }
 # the clone of a base BE that has other kits armed and an old nvidia-uvm.ko
@@ -656,6 +659,18 @@ else
 	bad "(d) the armed message names another directory: $(tail -1 "$TMPD/act.out")"
 fi
 
+# Service settings in a later startup directory take precedence at boot.
+base=$TMPD/base-disabled
+mkdir -p "$base/usr/local/etc/rc.conf.d"
+printf 'prime_import_testboot_enable="NO"\n' > "$base/usr/local/etc/rc.conf.d/prime_import_testboot"
+out=$(FAKE_BASE_DIR="$base" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate); rc=$?
+if [ "$rc" -ne 0 ] && ! grep -q '^bectl activate ' "$TMPD/bectl.log" &&
+    printf '%s\n' "$out" | grep -q 'effective prime_import_testboot_enable'; then
+	ok "(d) later PRIME settings can prevent activation"
+else
+	bad "(d) disabled PRIME clone was accepted or gave the wrong diagnostic: $out"
+fi
+
 # (e) forbidden commands anywhere in the kit.  Shutdown has its own exact
 # static checks below: the real path is data, and the only call is quoted via
 # prime_import_testboot_shutdown.
@@ -858,6 +873,48 @@ RCSTUB
 			echo incomplete
 		fi
 	fi
+	# Start from a base BE with explicitly required, now missing probe inputs.
+	# Feed the cloned configuration to the real recorder and its summary.
+	for form in file directory; do
+		base=$config/base-$form
+		service=$base/etc/rc.conf.d/prime_import_testboot
+		mkdir -p "${service%/*}"
+		if [ "$form" = directory ]; then
+			mkdir "$service"
+			service=$service/settings
+		fi
+		printf '%s\n' "prime_import_testboot_cudarun=$config/missing-launcher" \
+		    "prime_import_testboot_linuxroot=$config/missing-linuxroot" \
+		    "prime_import_testboot_logroot=$config/results-$form" > "$service"
+		out=$(FAKE_BASE_DIR="$base" run_be "$KIT/make-be.sh" -b base -m "$TMPD/mods" --activate)
+		rc=$?
+		if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qF "results land in $config/results-$form/prime-import-"; then
+			echo "armed-$form"
+		fi
+		# Keep the base's log and probe fakes, while taking the probe options
+		# and result directory from the configuration in the clone.
+		sed -E '/^[[:space:]]*prime_import_testboot_(logroot|linuxroot|cudarun|work|builddir)=/d
+		    /^load_rc_config[(][)] [{]/a\
+	. "$config/clone-settings"
+		' "$config/rc.subr" > "$config/rc.clone"
+		clone=$TMPD/mnt/etc/rc.conf.d/prime_import_testboot
+		if [ -d "$clone" ]; then
+			cat "$clone"/* > "$config/clone-settings"
+		else
+			cat "$clone" > "$config/clone-settings"
+		fi
+		sed -e 's|"$config/rc.subr"|"$config/rc.clone"|' \
+		    -e 's|/usr/local/share/gpu-test|"$config"/missing-default|g' "$config/recorder" > "$config/clone-recorder"
+		sh "$config/clone-recorder" onestart > "$config/clone-console" 2>&1
+		d=$(find "$config/results-$form" "$config/unused" -name results.jsonl 2>/dev/null | head -1)
+		if [ -n "$d" ]; then
+			sh "$KIT/summarize.sh" "$d" > "$config/clone-summary"
+			if [ "$?" -eq 3 ] && grep -q '^not-run cuda-smoke' "$config/clone-summary" &&
+			    grep -q '^not-run vulkan' "$config/clone-summary"; then
+				echo "incomplete-$form"
+			fi
+		fi
+	done
 	mv "$config/new" "$config/second-run" 2>/dev/null
 	: > "$config/new"
 	if ! sh "$config/recorder" onestart > "$config/console" 2>&1 &&
@@ -866,7 +923,7 @@ RCSTUB
 		echo diagnostic
 	fi
 ) > "$FAKE/rc-config-checks"
-for check in paths incomplete diagnostic; do
+for check in paths incomplete armed-file incomplete-file armed-directory incomplete-directory diagnostic; do
 	grep -qx "$check" "$FAKE/rc-config-checks" &&
 	    ok "(f2) rc settings: $check" || bad "(f2) rc settings: $check"
 done

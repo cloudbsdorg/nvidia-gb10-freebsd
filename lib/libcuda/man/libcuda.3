@@ -113,7 +113,9 @@ libcuda
 .Sh DESCRIPTION
 The
 .Nm
-library provides a small, native FreeBSD subset of the CUDA Driver API.
+library provides a small, native
+.Fx
+subset of the CUDA Driver API.
 It uses neither the Linux compatibility layer nor NVIDIA's CUDA libraries.
 The public header is
 .In cuda.h .
@@ -669,8 +671,8 @@ An unknown name returns
 .Dv CUDA_ERROR_NOT_FOUND ,
 sets the function pointer to null, and sets a supplied status to
 .Dv CU_GET_PROC_ADDRESS_SYMBOL_NOT_FOUND .
-The unknown-name result is intentionally stricter than the success-with-null-pointer
-behavior in the current public reference.
+The unknown-name result is intentionally stricter than the
+success-with-null-pointer behavior in the current public reference.
 Every failed entry-point query sets
 .Va *pfn
 to null when that pointer is supplied; the current form also updates a supplied
