@@ -7,8 +7,44 @@ objects=$T/objects.py
 # Each worker owns its output and counters. Check wait as well as the
 # counters so even a signal after the last check cannot look like success.
 pending=
+launching_worker=0
+interrupted=
+reap_interval=.01
+
+interrupt_parts()
+{
+	interrupted=1
+	# A signal can arrive between starting a worker and saving its group ID.
+	[ "$launching_worker" -ne 0 ] || exit 1
+}
+
+cleanup_parts()
+{
+	trap '' HUP INT TERM
+	local job pgid
+	for job in $pending; do
+		kill -KILL -- "-${job#*:}" 2>/dev/null
+	done
+	for job in $pending; do
+		pgid=${job#*:}
+		wait "$pgid" 2>/dev/null
+		# Descendants can still be exiting when the worker itself is reaped.
+		while kill -0 -- "-$pgid" 2>/dev/null; do sleep "$reap_interval"; done
+	done
+	rm -rf "$W"
+}
+
+trap_parts()
+{
+	trap cleanup_parts EXIT
+	trap interrupt_parts HUP INT TERM
+}
+
 part()
 {
+	launching_worker=1
+	# FreeBSD sh gives each background job its own process group in monitor mode.
+	set -m
 	(
 		PASS=0 FAIL=0
 		label=$1
@@ -17,6 +53,9 @@ part()
 		printf '%d %d\n' "$PASS" "$FAIL" >"$W/$label.count"
 	) >"$W/$1.results" 2>&1 &
 	pending="$pending $1:$!"
+	set +m
+	launching_worker=0
+	[ -z "$interrupted" ] || exit 1
 	set -- $pending
 	if [ "$#" -ge "$MUTANT_JOBS" ]; then finish_parts; fi
 }
@@ -116,6 +155,7 @@ build_mutant() {
 	    { bad "mutant $1: does not compile"; return; }
 	# Keep any core dump in this worker's private directory.
 	cd "$MD" || { bad "mutant $1: missing directory"; return; }
+	# A mutant that itself exits with status 124 through 127 still fails the suite.
 	timeout -k "$kill_grace" "$mutant_deadline" ./t >/dev/null 2>&1
 	case $? in
 	0) bad "mutant SURVIVED: $1" ;;

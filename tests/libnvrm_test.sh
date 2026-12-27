@@ -33,7 +33,7 @@ SYSDIR=${SYSDIR:-/usr/src/sys}
 mkdir -p "$GB10/tmp" || exit 1
 W=$(mktemp -d "$GB10/tmp/libnvrm-test.XXXXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 unset NVRM_BACKEND NVRM_FAKE_PROFILE NVRM_FAKE_FAIL NVRM_TEST_SKIP NVRM_TEST_ONLY
 
 PASS=0
@@ -83,6 +83,7 @@ default_limit=16
 MUTANT_JOBS=${MUTANT_JOBS:-$cpus}
 case $MUTANT_JOBS in ''|0*|*[!0-9]*) echo "libnvrm_test: MUTANT_JOBS=$MUTANT_JOBS is not a number above 0" >&2; exit 64 ;; esac
 . "$T/parallel.sh" || exit 1
+trap_parts
 
 # ---- toolchain -----------------------------------------------------------
 ld --version 2>&1 | grep -q LLD
