@@ -13,10 +13,22 @@
 
 static int t_checks, t_fails;
 
+/* A mutant that has already failed a check may wedge a later test by
+ * corrupting the state it needs. Only the mutant runner stops here. */
+static inline void
+t_failed(void)
+{
+#ifdef NVRM_TEST_FAIL_FAST
+	_Exit(EXIT_FAILURE);
+#else
+	t_fails++;
+#endif
+}
+
 #define CHECK(cond) do {						\
 	t_checks++;							\
 	if (!(cond)) {							\
-		t_fails++;						\
+		t_failed();						\
 		printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);	\
 	}								\
 } while (0)
@@ -25,7 +37,7 @@ static int t_checks, t_fails;
 	uintmax_t _a = (uintmax_t)(a), _b = (uintmax_t)(b);		\
 	t_checks++;							\
 	if (_a != _b) {							\
-		t_fails++;						\
+		t_failed();						\
 		printf("FAIL %s:%d: %s == %s (%#jx vs %#jx)\n", __FILE__, \
 		    __LINE__, #a, #b, _a, _b);				\
 	}								\
@@ -35,7 +47,7 @@ static int t_checks, t_fails;
 	const char *_a = (a), *_b = (b);				\
 	t_checks++;							\
 	if (_a == NULL || strcmp(_a, _b) != 0) {			\
-		t_fails++;						\
+		t_failed();						\
 		printf("FAIL %s:%d: %s is \"%s\", want \"%s\"\n",	\
 		    __FILE__, __LINE__, #a, _a ? _a : "(null)", _b);	\
 	}								\
