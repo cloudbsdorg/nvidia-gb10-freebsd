@@ -110,6 +110,25 @@ run_tool() {
 	RC=$?
 }
 
+# Run the documented default lookup with the fixture helper on PATH.
+setup_case default-helper radeon radeon radeon
+(
+	unset NLB_HW_PREFLIGHT HW_PREFLIGHT
+	PATH="$CASE/bin:$PATH" "$SCRIPT" --gpu "$GPU" --build "$CASE/build" \
+	    --models "$CASE/models" --out "$CASE/out" --icd-dir "$ICD_DIR" \
+	    --medians "$MEDIANS" --dry-run
+) > "$CASE/stdout.json" 2> "$CASE/stderr.txt"
+if [ "$?" -eq 0 ] && python3 -I -c '
+import json, sys
+data = json.load(open(sys.argv[1]))
+steps = [step for step in data["steps"] if step["step"] == "preflight"]
+assert len(steps) == 1 and steps[0]["command"][0] == "hw-preflight"
+' "$CASE/stdout.json"; then
+	ok "default hardware preflight helper runs from PATH without an override"
+else
+	fail "default hardware preflight helper: $(cat "$CASE/stdout.json")"
+fi
+
 basic_result() {
 	# NAME WANT_RC WANT_STATUS [ERROR_SUBSTRING]
 	name=$1 want_rc=$2 want_status=$3 text=${4:-}

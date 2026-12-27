@@ -255,8 +255,7 @@ default flash attention looks like: that default is AUTO, llama-bench writes it 
 
 ## NVIDIA
 
-Neither native path runs an LLM from this repository yet, and this page has no native
-NVIDIA number:
+This repository has no measured native NVIDIA LLM run on either path:
 
 - **Vulkan.** The [Mesa NVK backend](../mesa/nvk-nvrm/DESIGN.md) that submits directly to
   `nvidia.ko` through libnvrm is in development. Its design says what has been tested against a
@@ -348,6 +347,13 @@ published-median comparisons. For NVIDIA it pins only `nvk_nvrm_icd.<arch>.json`
 `libvulkan_nvk_nvrm.so`; any `libvulkan_nouveau.so` ICD or inherited override to another ICD is
 refused. It refuses Linux ICDs, Linux binaries and loaded Linux compatibility modules; until that
 native path exists, it exits with the "not available yet" refusal instead of running the Linux path.
+
+The benchmark calls a helper program named `hw-preflight`, which verifies the
+selected PCI device and its driver node. The helper is not part of this
+repository, and without one the benchmark refuses to run. Add the directory containing the helper to `PATH` or place
+the helper in a directory already on `PATH`, such as `/usr/local/bin`.
+Set `HW_PREFLIGHT` for a helper outside `PATH` or use `--hw-preflight PATH`
+for one invocation.
 
 Check the working Radeon path without starting a benchmark:
 

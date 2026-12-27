@@ -192,12 +192,14 @@ fi
 mkbe() {	# mkbe <root> <rc.conf text>: a clone with the given rc.conf and a fake bectl
 	rm -rf "$1"; mkdir -p "$1/clone/etc/rc.conf.d" "$1/mods/nvidia" "$1/mods/nvidia-modeset" "$1/mods/nvidia-drm" "$1/work/tmp" "$1/bin"
 	printf '%s\n' "$2" > "$1/clone/etc/rc.conf"
+	printf 'gpu-test:*:123:123::0:0:Test Account:/nonexistent:/bin/sh\n' > "$1/clone/etc/master.passwd"
 	for _m in nvidia nvidia-modeset nvidia-drm; do printf 'ko %s\n' "$_m" > "$1/mods/$_m/$_m.ko"; done
 	printf '#!/bin/sh\necho "$*" >> "%s/bectl.log"\nexit 0\n' "$1" > "$1/bin/bectl"; chmod 755 "$1/bin/bectl"
 }
-runbe() {	# runbe <root>: run make-be.sh on the fake clone
-	GB10_TEST_HOOKS=1 SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$1/work" BECTL="$1/bin/bectl" SEATDRM_MNT="$1/clone" \
-	    sh "$KIT/make-be.sh" -b base -D 20990101 -m "$1/mods" > "$1/out" 2>&1
+runbe() {	# runbe <root> [options]: run make-be.sh on the fake clone
+	_be_root=$1; shift
+	GB10_TEST_HOOKS=1 SEATDRM_ALLOW_DIRTY=1 GB10_WORK="$_be_root/work" BECTL="$_be_root/bin/bectl" SEATDRM_MNT="$_be_root/clone" \
+	    sh "$KIT/make-be.sh" -b base -D 20990101 -m "$_be_root/mods" "$@" > "$_be_root/out" 2>&1
 }
 mkbe "$T/be1" 'hostname="t"
 kld_list="filemon /boot/kernel/linux64.ko"
@@ -223,6 +225,55 @@ else
 	grep -q 'does not load' "$T/be2/out" && ok "make-be.sh refuses a clone whose effective kld_list lacks the stack, and says why" || bad "make-be.sh refused without saying why: $(cat "$T/be2/out")"
 	grep -q '^destroy ' "$T/be2/bectl.log" && ok "the refused clone is removed" || bad "the refused clone was left in place"
 fi
+
+cmp -s "$HOST/run.sh" "$T/be1/clone/usr/local/share/seat-drm/tests/seat-drm-host/run.sh" &&
+    cmp -s "$HOST/checks.sh" "$T/be1/clone/usr/local/share/seat-drm/tests/seat-drm-host/checks.sh" &&
+    ok "make-be.sh stages the runner with its dependencies" || bad "make-be.sh did not stage the runner"
+
+for missing in account runner; do
+	_be=$T/missing-$missing
+	mkbe "$_be" 'hostname="t"'
+	case $missing in
+	account) : > "$_be/clone/etc/master.passwd"; expected='test account' ;;
+	runner) printf 'seat_drm_testboot_runscript=/nonexistent/seat-runner\n' > "$_be/clone/etc/rc.conf.d/seat_drm_testboot"
+		expected='runner' ;;
+	esac
+	if ! runbe "$_be" --activate && grep -q "$expected" "$_be/out" &&
+	    ! grep -q '^activate ' "$_be/bectl.log" &&
+	    ! grep -qs 'seat_drm_testboot_enable=' "$_be/clone/etc/rc.conf.d/seat_drm_testboot"; then
+		ok "make-be.sh refuses a missing $missing before enabling or activating the kit"
+	else
+		bad "make-be.sh armed the kit or failed to diagnose the missing $missing"
+	fi
+done
+
+(
+	config=$T/seat-rc
+	mkdir -p "$config"
+	cat > "$config/rc.subr" <<'RCSTUB'
+load_rc_config() {
+	seat_drm_testboot_logroot=$config/new/logs
+	seat_drm_testboot_log=$config/recorder.log
+	seat_drm_testboot_runscript=$config/runner
+	seat_drm_testboot_user=fixture
+}
+run_rc_command() { "$start_cmd"; }
+kldstat() { printf 'nvidia-drm nvidia-modeset\n'; }
+sysctl() { :; }
+bectl() { :; }
+dmesg() { :; }
+sync() { :; }
+RCSTUB
+	printf '#!/bin/sh\n[ "$*" = "-u fixture" ]\n' > "$config/runner"
+	sed -e 's|^\. /etc/rc.subr$|. "$config/rc.subr"|' \
+	    -e 's|\[ -c /dev/dri/card0 \]|[ -c /dev/null ]|' \
+	    "$KIT/seat_drm_testboot" > "$config/recorder"
+	export config seat_drm_testboot_deadman=0
+	export seat_drm_testboot_logroot="$config/unused" seat_drm_testboot_log="$config/unused.log"
+	sh "$config/recorder" onestart > "$config/console" 2>&1
+	grep -q '"row":"host-run","result":"pass"' "$config/new/logs"/seat-drm-*/results.jsonl
+) && ok "seat recorder uses configured paths and creates log parents" ||
+    bad "seat recorder missed the configured log root or runner"
 
 if [ "$failed" -ne 0 ]; then
 	echo "seat_drm_host_test.sh: FAIL ($failed failures, $passed ok)"

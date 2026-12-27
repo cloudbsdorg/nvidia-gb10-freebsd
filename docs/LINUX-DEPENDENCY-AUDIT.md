@@ -2,8 +2,8 @@
 
 The FreeBSD driver and its GSP firmware, open RM core, modesetting, GPU
 enumeration and monitoring run natively. The DRM module uses FreeBSD's
-LinuxKPI kernel interfaces. Linux binaries use the Linuxulator and need the
-optional Linux ioctl bridge modules.
+LinuxKPI kernel interfaces. Linux binaries use the Linuxulator. Workloads that
+issue NVIDIA ioctls also need the corresponding Linux ioctl bridges.
 
 Use native FreeBSD binaries and their matching drivers for Radeon Vulkan
 and CPU workloads. For NVIDIA, see the [native CUDA toolchain](../README.md#native-cuda-toolchain-cuda-native)

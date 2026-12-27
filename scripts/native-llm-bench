@@ -64,7 +64,7 @@ HELP_LINES = (
     "  --device BUS          PCI selector when several devices are eligible",
     "  --dry-run             check the native path and print planned commands",
     "  --jsonl               emit steps and rows as JSON Lines",
-    "  --hw-preflight PATH   hardware preflight helper",
+    "  --hw-preflight PATH   hardware preflight helper (overrides HW_PREFLIGHT)",
     "  --icd-dir DIR         Vulkan ICD directory",
     "                        (default: /usr/local/share/vulkan/icd.d)",
     "  --medians FILE        published comparison medians",
@@ -134,10 +134,9 @@ def parse_cli(argv):
         opts["out"] = os.path.join(work, "llm", "history", "runs", "%s-native-%s-%s" %
                                    (stamp, opts["gpu"], DRIVER_SUFFIX[opts["gpu"]]))
     opts["out"] = os.path.abspath(os.path.expanduser(opts["out"]))
-    if opts.get("hw_preflight"):
-        opts["hw_preflight"] = os.path.abspath(os.path.expanduser(opts["hw_preflight"]))
-    else:
-        opts["hw_preflight"] = "/usr/local/bin/hw-preflight"
+    preflight = opts.get("hw_preflight") or os.environ.get("HW_PREFLIGHT")
+    opts["hw_preflight"] = (os.path.abspath(os.path.expanduser(preflight))
+                            if preflight else "hw-preflight")
     opts["icd_dir"] = os.path.abspath(os.path.expanduser(
         opts.get("icd_dir", "/usr/local/share/vulkan/icd.d")))
     opts["medians"] = os.path.abspath(os.path.expanduser(
@@ -334,7 +333,7 @@ class Harness:
         except OSError as e:
             message = "cannot execute %s: %s" % (command[0], e)
             if name == "hw-preflight":
-                message += ". Use --hw-preflight PATH to select an installed helper."
+                message += ". Put hw-preflight on PATH, set HW_PREFLIGHT, or use --hw-preflight PATH."
             raise ToolError(message, status, code)
         if result.returncode:
             detail = ((result.stderr or "").strip() or (result.stdout or "").strip() or

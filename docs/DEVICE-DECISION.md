@@ -15,8 +15,11 @@ incomplete. Keep PCI identification, provider policy and privileged
 activation as separate steps.
 
 Use `make preflight` or `make preflight JSON=1` for the current support verdict.
-For NVIDIA, the architecture floor prevents attaching a driver that cannot
-initialize the hardware. Firmware requirements follow the GPU architecture.
+For NVIDIA, the GA10x architecture floor reports recognized older devices by
+default. A below-floor device can attach if it has the required firmware.
+Set the loader tunable `hw.nvidia.enforce_floor=1` to refuse below-floor
+devices at probe. The same setting is available as a sysctl for later probes.
+Firmware requirements follow the GPU architecture.
 In particular, GA100 needs `gsp_tu10x`, while GA10x and later supported chips
 use `gsp_ga10x`. Consult [the support matrix](../README.md) for what the
 current driver builds and loads on each host architecture.

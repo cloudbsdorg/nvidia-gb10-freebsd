@@ -587,11 +587,23 @@ the decisions in the core, and every mutation must cause a test failure.
 
 **Kit.** The optional CUDA and Vulkan probes run as `prime_import_testboot_user`
 (default `gpu-test`). Configure an unprivileged account with access to the GPU.
-Set `prime_import_testboot_linuxroot`, `prime_import_testboot_cudarun` and
-`prime_import_testboot_logroot` in the boot environment for a custom layout. Create the log root in a
-root-owned directory before booting. The default log root is
-`/var/log/gpu-test/logs`. If the directory is private to the test boot
-environment, use `bectl mount` to retrieve the results after the run.
+Set the paths in the boot environment's rc configuration. The default
+`prime_import_testboot_logroot` is `/var/log/gpu-test/logs`. The recorder creates
+missing parents and reports creation errors on the console and in the system
+log. Use a root-owned log location. If the directory is private to the test
+boot environment, use `bectl mount` to retrieve the results after the run.
+
+For the Linux probes, the default work directory is `/usr/local/share/gpu-test`.
+Set `prime_import_testboot_work`, `prime_import_testboot_builddir`,
+`prime_import_testboot_linuxroot` and `prime_import_testboot_cudarun` for a
+custom layout. The build directory defaults to `build/linux-cuda` under the
+work directory. The Linux root and CUDA launcher default to `linuxroot` and
+`run-linux-cuda.sh` under `/usr/local/share/gpu-test`. Make the Linux root,
+launcher and built smoke program available in the boot environment before
+configuring the probes. Setting the launcher, work or build directory requires
+the CUDA probe. Setting the Linux root requires the Vulkan probe. If a required probe cannot start,
+`summarize.sh` lists it as `not-run` and exits 3 for an otherwise clean run.
+An empty launcher or Linux root disables its corresponding probe.
 
 The rc one-shot stops each probe after `prime_import_testboot_probe_timeout` seconds
 (120; 20 per probe of the wire loop; CUDA 300, Vulkan 120; each with `-k 5`) and records a hang as a

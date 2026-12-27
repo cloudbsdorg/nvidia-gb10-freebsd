@@ -7,7 +7,7 @@ node. It creates a device and runs compute against the simulated RM. The
 the runs against the simulated RM.
 
 On Ampere Altra, CPU mappings of GPU BAR memory are Device-nGnRE. Use
-aligned accesses of 1, 2, 4 or 8 bytes. See `nvrm_mem(7)` for the mapping rules.
+aligned accesses of 1, 2, 4 or 8 bytes. See `nvrm_mem(3)` for the mapping rules.
 
 ## 1. Pins and provenance
 

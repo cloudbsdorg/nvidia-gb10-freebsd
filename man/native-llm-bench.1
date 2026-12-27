@@ -208,9 +208,12 @@ Emit JSON Lines instead of one indented JSON document.
 .It Fl -hw-preflight Ar path
 Run the hardware preflight helper at
 .Ar path .
-The default is
-.Pa /usr/local/bin/hw-preflight .
-Use this option when the helper is installed in a different location.
+This option takes precedence over
+.Ev HW_PREFLIGHT .
+Without either setting, the benchmark looks for
+.Ic hw-preflight
+on
+.Ev PATH .
 .It Fl -icd-dir Ar dir
 Search
 .Ar dir
@@ -251,6 +254,8 @@ These layer overrides are refused when set, including when empty.
 .It Ev LD_PRELOAD , Ev LD_LIBRARY_PATH , Ev GGML_VK_VISIBLE_DEVICES
 These dynamic-loader and device-order overrides are refused when set,
 including when empty.
+.It Ev HW_PREFLIGHT
+Path to the executable hardware preflight helper.
 .It Ev NLB_TEST
 Set to 1 to enable the fixture-command interface.
 Any other value, or none, leaves it off, and the command overrides listed after

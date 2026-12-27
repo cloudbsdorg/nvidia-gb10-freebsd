@@ -1,10 +1,12 @@
 # Console sharing: the boot console on every monitor, NVIDIA included
 
-
 Loading amdgpu moves the boot console onto the Radeon's monitor; loading the NVIDIA driver
 leaves its monitors dark. The goal is that the console is **shared**, not moved: with several
 monitors it shows on **all** of them by default, on every connected head of every NVIDIA GPU
 and on the outputs of other drivers too.
+
+This document describes the design. Phase 1 covers NVIDIA heads and the firmware output.
+Sharing outputs from drm-kmod drivers is proposed for phase 2.
 
 ## 1. Summary
 
@@ -19,8 +21,9 @@ Plus one small patch to NVKMS (in `patches/ogkm/`, MIT code we already patch): a
 owner** that NVKMS asks to yield when another client grabs the display, and calls back when
 the display is free again (section 6).
 
-Why two modules and not a part of nvidia-modeset: the fan-out is not NVIDIA's business. A
-Radeon on drm-kmod, efifb and a future Intel provider all feed the same backend, through one registry with self-registering providers.
+The two modules separate console fan-out from NVIDIA display ownership.
+The provider registry takes NVIDIA and firmware outputs in phase 1. The
+phase 2 backend mux would let drm-kmod drivers share the same console.
 Keeping `nvidia_console` out of `nvidia-modeset.ko` also leaves NVIDIA's module with no vt(4)
 code, lets the console be unloaded and reloaded on its own (section 8), and keeps the KAPI
 client in our own source, not in a patch to NVIDIA's.

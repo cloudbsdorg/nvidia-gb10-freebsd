@@ -22,7 +22,15 @@ ipv4 = (
     r"|192\.168)\." + octet + r"\." + octet + r"(?![0-9]|\.[0-9])"
 )
 private_v6 = re.compile(r"(?<![0-9a-f:])f[cd][0-9a-f]{2}:[0-9a-f:.]+", re.I)
-public_patterns = re.compile("|".join((host, record, home, ipv4)), re.I)
+# Issue bookkeeping and local display setup notes do not belong in published text.
+ticket_key = r'"ticket[s]?"\s*:'
+track = r"\b[T]rack +#[0-9]+\b"
+site_display_config = r"\b[0-9]{2}-[c]loudbsd-nvidia\.conf\b"
+named_display_check = r"\b[A-Z][a-z]+ checks the pictur[e]\b"
+public_patterns = re.compile("|".join((
+    host, record, home, ipv4, ticket_key, track, site_display_config,
+    named_display_check,
+)), re.I)
 
 
 def matches(text):
@@ -35,6 +43,24 @@ def matches(text):
             continue
         return True
     return False
+
+
+def check_patterns():
+    samples = (
+        "am" + "p123",
+        "jour" + "nal.md",
+        "/ho" + "me/sample",
+        "192." + "168.21.34",
+        "fd12:" + "3456::1",
+        '"tick' + 'ets": [1234]',
+        "Tra" + "ck #1234",
+        "50-cloud" + "bsd-nvidia.conf",
+        "Sample checks the pic" + "ture",
+    )
+    for number, sample in enumerate(samples, 1):
+        if not matches(sample):
+            raise ValueError(f"pattern control {number} did not match")
+    print(f"public tree scan: {len(samples)} pattern controls passed")
 
 
 def indexed_files(root):
@@ -94,6 +120,7 @@ def scan():
     return failures
 
 try:
+    check_patterns()
     failures = scan()
 except (OSError, ValueError, subprocess.CalledProcessError) as error:
     sys.exit(f"public tree scan failed: {error}")

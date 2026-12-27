@@ -451,12 +451,20 @@ fi
 # archive carries its commit in KIT-COMMIT (git archive expands it), and -V is checked against it, never trusted
 # a copy of the kit with the literal KIT-COMMIT of the work tree (when the suite itself runs from an archive,
 # $KIT/KIT-COMMIT is the expanded commit, which must not leak into the fake repositories)
+# Materialize synthetic history for the provenance checks in the scratch repos.
+fixture_revision() {
+	_fixture_message=$1; shift
+	_fixture_tree=$(git write-tree) || return 1
+	_fixture_head=$(git -c user.name=Fixture -c user.email=fixture@example.invalid \
+	    commit-tree "$_fixture_tree" "$@" -m "$_fixture_message") || return 1
+	git update-ref HEAD "$_fixture_head"
+}
 kitcopy() { rm -rf "$1"; mkdir -p "$1"; cp "$KIT"/* "$1/"; printf '%s\n' '$Format:%H$' > "$1/KIT-COMMIT"; }
 kitcopy "$TMPD/gitkit"
 printf 'KIT-COMMIT export-subst\n' > "$TMPD/gitkit/.gitattributes"
 # the order checker that sits in the kit: a stand-in that accepts (the staged module of these tests is not an ELF file)
 cp "$TMPD/ko-tool-good" "$TMPD/gitkit/ko_sysinit_order.py"
-( cd "$TMPD/gitkit" && git init -q . && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m kit ) > /dev/null 2>&1
+( cd "$TMPD/gitkit" && git init -q . && git add -A . && fixture_revision kit ) > /dev/null 2>&1
 gsha=$(git -C "$TMPD/gitkit" rev-parse --verify HEAD 2>/dev/null)
 case $gsha in ''|*[!0-9a-f]*) bad "(d) the test could not make a git repository of the kit to commit in" ;; esac
 bev() { cat "$TMPD/mnt/usr/local/etc/prime_import_testboot.version" 2>/dev/null; }
@@ -488,7 +496,8 @@ git -C "$TMPD/gitkit" rm -q --cached KIT-COMMIT; printf '%s\n' "$gsha" > "$TMPD/
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/gitkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"differs from the committed"* | *"is not tracked"*) [ "$rc" -eq 2 ] && ok "(d) an untracked forged KIT-COMMIT beside a tracked make-be.sh is refused" || bad "(d) un-tracked KIT-COMMIT rc=$rc" ;; *) bad "(d) an index entry removed for KIT-COMMIT made a dirty tree build: rc=$rc $out" ;; esac
 git -C "$TMPD/gitkit" reset -q -- KIT-COMMIT; git -C "$TMPD/gitkit" checkout -q -- make-be.sh KIT-COMMIT 2>/dev/null
-printf '%s\n' "$gsha" > "$TMPD/gitkit/KIT-COMMIT"; git -C "$TMPD/gitkit" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -am forged
+printf '%s\n' "$gsha" > "$TMPD/gitkit/KIT-COMMIT"
+( cd "$TMPD/gitkit" && git add KIT-COMMIT && fixture_revision forged -p "$gsha" )
 echo "# edited after the hex record was committed" >> "$TMPD/gitkit/make-be.sh"
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/gitkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"differs from the committed"*) [ "$rc" -eq 2 ] && ok "(d) a committed hex KIT-COMMIT with an edited make-be.sh is refused" || bad "(d) committed hex KIT-COMMIT rc=$rc" ;; *) bad "(d) a committed hex KIT-COMMIT made a dirty tree build: rc=$rc $out" ;; esac
@@ -515,7 +524,7 @@ out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods" -V "$(echo "$gsha" | cut -c1-8 | tr a-f A-F)"); rc=$?
 [ "$rc" -eq 0 ] && ok "(d) an upper-case -V that is the commit is accepted" || bad "(d) upper-case -V refused: rc=$rc $out"
 rm -rf "$TMPD/outer2"; mkdir -p "$TMPD/outer2/inner"; cp -R "$TMPD/archkit/." "$TMPD/outer2/inner/"
-( cd "$TMPD/outer2" && git init -q . && printf 'junk\n' > junk && git add junk && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer2" && git init -q . && printf 'junk\n' > junk && git add junk && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer2/inner/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 [ "$rc" -eq 0 ] && ok "(d) a git archive extracted inside some other git work tree is accepted (its KIT-COMMIT decides)" || bad "(d) an archive inside a git tree refused: rc=$rc $out"
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/archkit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods" -V 'not hex'); rc=$?
@@ -525,11 +534,11 @@ out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/plaink/make-be.sh" -b base -D 2
 [ "$rc" -eq 2 ] && ok "(d) a copied kit (no git, no expanded KIT-COMMIT) is refused even with -V: the commit cannot be checked" || bad "(d) a copied kit with -V built a BE: rc=$rc"
 # a kit that sits untracked (here: ignored) inside somebody else's repository is not a committed kit
 kitcopy "$TMPD/outer/kit"; cp "$TMPD/ko-tool-good" "$TMPD/outer/kit/ko_sysinit_order.py"
-( cd "$TMPD/outer" && git init -q . && printf 'kit/\n' > .gitignore && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer" && git init -q . && printf 'kit/\n' > .gitignore && git add -A . && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer/kit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"not tracked"*) [ "$rc" -eq 2 ] && ok "(d) a kit that is not tracked by the repository around it is refused" || bad "(d) untracked kit rc=$rc" ;; *) bad "(d) an untracked kit inside another repository builds a BE: rc=$rc" ;; esac
 kitcopy "$TMPD/outer3/kit"
-( cd "$TMPD/outer3" && git init -q . && printf 'kit/*\n!kit/make-be.sh\n' > .gitignore && git add -A . && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q --no-verify -m x ) > /dev/null 2>&1
+( cd "$TMPD/outer3" && git init -q . && printf 'kit/*\n!kit/make-be.sh\n' > .gitignore && git add -A . && fixture_revision x ) > /dev/null 2>&1
 out=$(PRIME_ALLOW_DIRTY_OVERRIDE=0 run_be "$TMPD/outer3/kit/make-be.sh" -b base -D 20261120 -n 2 -m "$TMPD/mods"); rc=$?
 case $out in *"prime_import_testboot is not tracked"*) [ "$rc" -eq 2 ] && ok "(d) a kit of which only make-be.sh is tracked is refused, naming the untracked file" || bad "(d) partly tracked kit rc=$rc" ;; *) bad "(d) a partly tracked kit builds a BE: rc=$rc $out" ;; esac
 out=$(GB10_TEST_HOOKS=1 PRIME_ALLOW_DIRTY=1 sh "$KIT/make-be.sh" -b base -D 20261120 -n 3 --dry-run 2>&1)
@@ -750,8 +759,8 @@ rc_run() {
 	    prime_import_testboot_logroot="$FAKE/logs-$_n" \
 	    prime_import_testboot_probe="$_pr" prime_import_testboot_log="$FAKE/rc-$_n.log" \
 	    prime_import_testboot_src=/dev/null prime_import_testboot_dst=/dev/null \
-	    prime_import_testboot_loops=4 prime_import_testboot_probe_timeout=${RC_PROBE_TIMEOUT:-60} prime_import_testboot_loop_timeout=${RC_LOOP_TIMEOUT:-20} prime_import_testboot_deadman=${RC_DEADMAN:-60} prime_import_testboot_lockfile="$FAKE/noshutdown" prime_import_testboot_version="$FAKE/version" prime_import_testboot_linuxroot="$FAKE/none" \
-	    prime_import_testboot_cudarun="$FAKE/none" prime_import_testboot_marker="$FAKE/marker" prime_import_testboot_bectl="$FAKE/bin/bectl" \
+	    prime_import_testboot_loops=4 prime_import_testboot_probe_timeout=${RC_PROBE_TIMEOUT:-60} prime_import_testboot_loop_timeout=${RC_LOOP_TIMEOUT:-20} prime_import_testboot_deadman=${RC_DEADMAN:-60} prime_import_testboot_lockfile="$FAKE/noshutdown" prime_import_testboot_version="$FAKE/version" prime_import_testboot_linuxroot="" \
+	    prime_import_testboot_cudarun="" prime_import_testboot_marker="$FAKE/marker" prime_import_testboot_bectl="$FAKE/bin/bectl" \
 	    "$@" timeout 90 sh "$_rc" onestart > "$FAKE/rc-$_n.out" 2>&1
 	ls -d "$FAKE/logs-$_n"/prime-import-* 2>/dev/null | head -1
 }
@@ -785,6 +794,83 @@ if [ -n "$d" ] && [ -f "$d/results.jsonl" ]; then
 else
 	bad "(f2) the rc script did not record a run: $(head -5 "$FAKE/rc-good.out" | tr '\n' ' ')"
 fi
+# Exercise the whole rc entry point with overrides supplied only by load_rc_config.
+(
+	config=$FAKE/rc-config
+	mkdir -p "$config/linux/rl9/usr/bin" "$config/linux/rl9/usr/lib" "$config/build"
+	: > "$config/linux/rl9/usr/lib/ld-linux-aarch64.so.1"
+	: > "$config/build/shim.so"
+	: > "$config/build/cuda_smoke"
+	: > "$config/cuda-launcher"
+	: > "$config/uvm.ko"
+	printf '#!/bin/sh\nexit 0\n' > "$config/linux/rl9/usr/bin/vulkaninfo"
+	chmod +x "$config/linux/rl9/usr/bin/vulkaninfo"
+	cat > "$config/rc.subr" <<'RCSTUB'
+load_rc_config() {
+	prime_import_testboot_logroot=$config/new/logs
+	prime_import_testboot_log=$config/recorder.log
+	prime_import_testboot_probe=$FAKE/probe-good
+	prime_import_testboot_linuxroot=$config/linux
+	prime_import_testboot_cudarun=$config/cuda-launcher
+	prime_import_testboot_work=$config
+	prime_import_testboot_builddir=$config/build
+	prime_import_testboot_user=fixture
+}
+run_rc_command() { "$start_cmd"; }
+getent() { printf 'fixture:*:123:123::%s:/bin/sh\n' "$config"; }
+su() {
+	printf '%s\n' "$@" >> "$config/launch-args"
+	printf 'NVIDIA GeForce RTX 5060 Ti\n'
+}
+pgrep() {
+	[ "$*" = '-x Xorg' ]
+}
+xrandr() { printf 'fixture monitor\n'; }
+logger() { printf '%s\n' "$@" >> "$config/system.log"; }
+RCSTUB
+	sed -e 's|^\. /etc/rc.subr$|. "$config/rc.subr"|' \
+	    -e 's|/boot/modules.nvtest/nvidia-uvm.ko|"$config/uvm.ko"|' \
+	    "$KIT/prime_import_testboot" > "$config/recorder"
+	export FAKE config
+	PATH="$FAKE/bin:$PATH"
+	export prime_import_testboot_src=/dev/null prime_import_testboot_dst=/dev/null
+	export prime_import_testboot_loops=4 prime_import_testboot_deadman=0
+	export prime_import_testboot_logroot="$config/unused" prime_import_testboot_probe="$config/absent"
+	sh "$config/recorder" onestart > "$config/console" 2>&1
+	d=$(find "$config/new/logs" -name results.jsonl 2>/dev/null | head -1)
+	if [ -n "$d" ] && grep -q '"row":"import","result":"pass"' "$d" &&
+	    grep -q '"row":"xorg","result":"info"' "$d" &&
+	    grep -qxF "LINUXROOT=$config/linux" "$config/launch-args" &&
+	    grep -qxF "GB10_WORK=$config" "$config/launch-args" &&
+	    grep -qxF "BUILDDIR=$config/build" "$config/launch-args" &&
+	    grep -qxF "$config/cuda-launcher" "$config/launch-args"; then
+		echo paths
+	fi
+	mv "$config/new/logs" "$config/first-run" 2>/dev/null
+	mv "$config/cuda-launcher" "$config/disabled-cuda"
+	mv "$config/linux/rl9/usr/bin/vulkaninfo" "$config/disabled-vulkan"
+	sh "$config/recorder" onestart > "$config/console" 2>&1
+	d=$(find "$config/new/logs" -name results.jsonl 2>/dev/null | head -1)
+	if [ -n "$d" ]; then
+		sh "$KIT/summarize.sh" "$d" > "$config/summary"
+		if [ "$?" -eq 3 ] && grep -q '^not-run cuda-smoke' "$config/summary" &&
+		    grep -q '^not-run vulkan' "$config/summary"; then
+			echo incomplete
+		fi
+	fi
+	mv "$config/new" "$config/second-run" 2>/dev/null
+	: > "$config/new"
+	if ! sh "$config/recorder" onestart > "$config/console" 2>&1 &&
+	    grep -q 'cannot create' "$config/console" &&
+	    grep -q 'cannot create' "$config/system.log"; then
+		echo diagnostic
+	fi
+) > "$FAKE/rc-config-checks"
+for check in paths incomplete diagnostic; do
+	grep -qx "$check" "$FAKE/rc-config-checks" &&
+	    ok "(f2) rc settings: $check" || bad "(f2) rc settings: $check"
+done
+
 echo 2 > "$FAKE/refused"
 d=$(rc_run trip "$KIT/prime_import_testboot" "$FAKE/probe-good")
 if [ -n "$d" ] && [ -f "$d/results.jsonl" ]; then
@@ -926,7 +1012,7 @@ _pt=$(sed -n 's/^: "${prime_import_testboot_probe_timeout:=\([0-9]*\)}".*/\1/p' 
 _lt=$(sed -n 's/^: "${prime_import_testboot_loop_timeout:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _lp=$(sed -n 's/^: "${prime_import_testboot_loops:=\([0-9]*\)}".*/\1/p' "$KIT/prime_import_testboot")
 _cu=$(sed -nE 's/.*timeout -k 5 ([0-9]+) sh "?\$CUDARUN.*/\1/p' "$KIT/prime_import_testboot")
-_vk=$(sed -nE 's/.*timeout -k 5 ([0-9]+) "?\$LINUXROOT.*vulkaninfo.*/\1/p' "$KIT/prime_import_testboot")
+_vk=$(sed -nE 's/.*timeout -k 5 ([0-9]+) "?\$(LINUXROOT.*vulkaninfo|VULKANINFO).*/\1/p' "$KIT/prime_import_testboot")
 _worst=$(( (_pt + 5) + _lp * (_lt + 5) + (_pt + 5) + (_cu + 5) + (_vk + 5) ))
 [ -n "$_cu" ] && [ -n "$_vk" ] || bad "(f2) the CUDA and Vulkan timeouts have no -k, or cannot be read from the script"
 if [ -n "$_dm" ] && [ $((_dm * 60)) -gt "$_worst" ]; then
