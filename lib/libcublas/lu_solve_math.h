@@ -77,6 +77,8 @@ cb_lu_solve_column(const struct cb_lu_solve *job, const void *factor,
 #else
 	struct cb_trsm_job solve = {0};
 #endif
+	struct cb_trsm_factor solve_factor;
+	struct cb_trsm_members solve_members;
 
 	solve.a = factor;
 	solve.b = column;
@@ -96,10 +98,15 @@ cb_lu_solve_column(const struct cb_lu_solve *job, const void *factor,
 		solve.alpha.complex_f64 = one_c64;
 	if (!transposed && pivots != NULL)
 		lu_permute(job, pivots, column);
-	cb_trsm_rhs(&solve, 0);
+	solve_members.a_ptr = solve.a;
+	solve_members.b_ptr = solve.b;
+	solve_members.a_array = solve.batch.a_array;
+	solve_members.b_array = solve.batch.b_array;
+	trsm_alpha_host(&solve, NULL, &solve_factor);
+	cb_trsm_rhs(&solve, 0, solve_factor, solve_members);
 	solve.forward = false;
 	solve.unit = transposed;
-	cb_trsm_rhs(&solve, 0);
+	cb_trsm_rhs(&solve, 0, solve_factor, solve_members);
 	if (transposed && pivots != NULL)
 		lu_permute(job, pivots, column);
 }

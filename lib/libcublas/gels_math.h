@@ -55,6 +55,8 @@ static inline CB_HD void
 gels_backsolve(const struct cb_gels_job *job, const void *a, void *c)
 {
 	struct cb_trsm_job solve;
+	struct cb_trsm_factor solve_factor;
+	struct cb_trsm_members solve_members;
 
 	__builtin_memset(&solve, 0, sizeof(solve));
 	solve.a = a;
@@ -70,8 +72,13 @@ gels_backsolve(const struct cb_gels_job *job, const void *a, void *c)
 	solve.rhs_stride = job->ldc;
 	solve.vector_stride = 1;
 	solve.type = job->solve_type;
+	solve_members.a_ptr = solve.a;
+	solve_members.b_ptr = solve.b;
+	solve_members.a_array = solve.batch.a_array;
+	solve_members.b_array = solve.batch.b_array;
+	trsm_alpha_host(&solve, NULL, &solve_factor);
 	for (int rhs = 0; rhs < job->nrhs; rhs++)
-		cb_trsm_rhs(&solve, rhs);
+		cb_trsm_rhs(&solve, rhs, solve_factor, solve_members);
 }
 
 static inline CB_HD void

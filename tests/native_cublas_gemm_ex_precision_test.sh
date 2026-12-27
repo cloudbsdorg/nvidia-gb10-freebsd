@@ -19,7 +19,7 @@ trap 'exit 1' HUP INT TERM
 mkdir "$work/lt" "$work/blas"
 blas=$root/lib/libcublas
 inc=$root/lib/cuda-native/sdk/include
-env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all
+env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all CUDA_NATIVE_SDK="$build_sdk"
 env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
     make -C "$blas" -j4 all CUDA_NATIVE_SDK="$build_sdk"
 for fixture in gemm_ex_precision_test gemm_ex_int8_test; do

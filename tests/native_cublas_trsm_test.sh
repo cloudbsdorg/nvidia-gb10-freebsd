@@ -80,6 +80,18 @@ env MAKEOBJDIR="$work/lt" make -C "$blas/lt" -j4 all CUDA_NATIVE_SDK="$sdk"
 env MAKEOBJDIR="$work/blas" LT_OBJ="$work/lt" \
     make -C "$blas" -j4 all CUDA_NATIVE_SDK="$sdk"
 
+# The factor of a solve on the host: the value of the operation, as the two
+# doubles a kernel takes.
+cc -std=c11 -Wall -Wextra -Werror -I"$blas" -I"$inc" \
+    "$fixtures/trsm_alpha_test.c" -o "$work/alpha"
+c++ -std=c++20 -Wall -Wextra -Werror -I"$blas" -isystem "$inc" \
+    "$fixtures/device_scalar_test.cc" -o "$work/device-scalars"
+"$work/alpha" && "$work/device-scalars" || {
+    echo "FAIL: scalar factor arithmetic" >&2
+    exit 1
+}
+printf 'ok   scalar factor arithmetic\n'
+
 for type in $types; do
     if [ "$mode" = host ]; then
         c++ -std=c++20 -Wall -Wextra -Werror -D"TEST_$type" "$@" -isystem "$inc" \

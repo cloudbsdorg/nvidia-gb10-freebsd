@@ -46,22 +46,36 @@ struct cb_matrix_add_job {
  * in device memory, the value of the first factor on the host, and the same
  * for the second factor.
  *
- * A kernel takes them as the six parameters of the first macro, and a
- * launcher holds them in the six values of the second and passes their
- * addresses in that order.  The two lists are written here, and the test
- * holds the order: an alpha and a beta have the same types, and a swap of
- * the two would compute the wrong sum without any complaint.  The two
- * lists cannot be one, because the values have six different types and the
- * preprocessor cannot spell a parameter list, a set of declarations and an
- * array of addresses at once.
+ * The list below is the one place the order is written: a kernel takes the
+ * values as its parameters, and a launcher holds them in the six values of
+ * the struct and passes their addresses in the order of the same list.  An
+ * alpha and a beta have the same types, and a swap of the two would compute
+ * the wrong sum without any complaint, so the order must not be written
+ * twice.
  *
  * The factors are parameters of their own because a kernel that took them
  * from the job would select between the address of the value in the job and
  * the address in device memory, and read global memory at the offset of the
  * parameter. */
+#define CB_MATRIX_ADD_FACTOR_LIST(X) \
+	X(alpha_device, const void *), \
+	X(alpha_re, double), \
+	X(alpha_im, double), \
+	X(beta_device, const void *), \
+	X(beta_re, double), \
+	X(beta_im, double)
+
+/* The parameters of a kernel: the six values, in the order of the list. */
+#define CB_MATRIX_ADD_FACTOR_PARAMETER(name, type) type name
 #define CB_MATRIX_ADD_FACTOR_PARAMETERS \
-	const void *alpha_device, double alpha_re, double alpha_im, \
-	const void *beta_device, double beta_re, double beta_im
+	CB_MATRIX_ADD_FACTOR_LIST(CB_MATRIX_ADD_FACTOR_PARAMETER)
+
+/* The addresses of the values, in the order of the list: the arguments of a
+ * kernel, after the job.  The kernel takes the job by value, so the first
+ * argument is the job itself. */
+#define CB_MATRIX_ADD_FACTOR_ADDRESS(name, type) (void *)&arguments.name
+#define CB_MATRIX_ADD_FACTOR_ARGUMENT_LIST \
+	CB_MATRIX_ADD_FACTOR_LIST(CB_MATRIX_ADD_FACTOR_ADDRESS)
 
 /* The values of the factors of a run, as a launcher holds them. */
 struct cb_matrix_add_arguments {
@@ -85,16 +99,12 @@ cb_matrix_add_arguments_read(struct cb_matrix_add_arguments *arguments,
 }
 
 /* The arguments of a kernel: the job first, then the six factors in the
- * order of the parameters.  The kernel takes the job by value, so the first
- * argument is the job itself and the six others are the addresses of the
- * values. */
+ * order of the list. */
 #define CB_MATRIX_ADD_FACTOR_ARGUMENTS(job) \
 	struct cb_matrix_add_arguments arguments; \
 	cb_matrix_add_arguments_read(&arguments, (job)); \
-	void *argv[] = { (void *)(job), (void *)&arguments.alpha_device, \
-	    &arguments.alpha_re, &arguments.alpha_im, \
-	    (void *)&arguments.beta_device, &arguments.beta_re, \
-	    &arguments.beta_im }
+	void *argv[] = { (void *)(job), \
+	    CB_MATRIX_ADD_FACTOR_ARGUMENT_LIST }
 
 /* The factors of the run, in a kernel: the value on the host of each factor
  * and the factor itself. */
@@ -150,6 +160,17 @@ cb_matrix_add_scalar_zero(struct cb_vector_value value)
 	return (value.re == 0.0 && value.im == 0.0);
 }
 
+/* The factor of an operation: the value in device memory when the caller
+ * gave one, the value on the host otherwise. */
+static inline CB_HD struct cb_vector_value
+cb_matrix_add_scale(const void *device, struct cb_vector_value host,
+    cudaDataType_t scale_type)
+{
+	if (device == NULL)
+		return (host);
+	return (cb_vector_value_at(device, scale_type, 0));
+}
+
 /* The factor of an operand: the value in device memory when the caller gave
  * one, the value on the host otherwise.  The host value is a value and not
  * the address of a copy inside a by-value parameter: a kernel that selects
@@ -164,9 +185,7 @@ cb_matrix_add_factor(const struct cb_matrix_add_view *view,
 {
 	if (view->data == NULL)
 		return ((struct cb_vector_value){ 0.0, 0.0 });
-	if (device == NULL)
-		return (host);
-	return (cb_vector_value_at(device, scale_type, 0));
+	return (cb_matrix_add_scale(device, host, scale_type));
 }
 
 /* The factors of a run: the factor of each operand, with the value on the

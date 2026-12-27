@@ -84,13 +84,13 @@ cublas_geam_device.pico: ${GEAM_DEPS}
 	    -c ${GEAM_DEVICE} -o ${.TARGET}
 CUDA_DEPS=	${.CURDIR}/device/cublas_device.cu ${.CURDIR}/gemm_cell.h \
 		${.CURDIR}/gemm_math.h \
-		${.CURDIR}/cublas_backend.h ${API}/cb_gemm.h \
-		${SDK_HEADERS}/cuComplex.h
+		${.CURDIR}/cublas_backend.h ${.CURDIR}/cublas_internal.h \
+		${API}/cb_gemm.h ${SDKINC}/cublas_v2.h ${SDKINC}/cuComplex.h
 cublas_device.o: ${CUDA_DEPS}
-	${CUDA_COMPILE} ${CUDAFLAGS} \
+	${CUDA_COMPILE} ${CUDAFLAGS} -I${SDKINC} \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 cublas_device.pico: ${CUDA_DEPS}
-	${CUDA_COMPILE} ${CUDAFLAGS} -fPIC \
+	${CUDA_COMPILE} ${CUDAFLAGS} -I${SDKINC} -fPIC \
 	    -c ${.CURDIR}/device/cublas_device.cu -o ${.TARGET}
 GEMV_DEVICE=	${.CURDIR}/device/cublas_gemv_device.cu
 GEMV_DEPS=	${GEMV_DEVICE} ${.CURDIR}/gemv_math.h ${.CURDIR}/cublas_gemv.h \

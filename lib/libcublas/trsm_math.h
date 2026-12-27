@@ -42,49 +42,111 @@ trsm_rhs_offset(const struct cb_trsm_job *job, int rhs)
 	return ((int64_t)rhs * job->rhs_stride + start);
 }
 
-/* Recover the declared pointer type when accessing each caller-owned table. */
+/* Recover the address of the matrix of a member: the table of the batch when
+ * it has one, the single address otherwise.  A kernel takes the addresses as
+ * parameters of their own, so that the compiler does not select between the
+ * address of the copy inside the parameter and the address of the table: it
+ * would read global memory at the offset of the parameter. */
 static inline CB_TRSM_HD const void *
-trsm_member_a(const struct cb_trsm_job *job, int member)
+trsm_member_a(const struct cb_trsm_job *job, int member, const void *a,
+    const void *array)
 {
 	if (!job->batch.pointer_arrays)
-		return (job->a);
+		return (a);
 	if (job->type == CB_TRSM_F64)
-		return (((const double *const *)job->batch.a_array)[member]);
+		return (((const double *const *)array)[member]);
 	if (job->type == CB_TRSM_C64)
-		return (((const cuDoubleComplex *const *)job->batch.a_array)[member]);
-	return (((const cuComplex *const *)job->batch.a_array)[member]);
+		return (((const cuDoubleComplex *const *)array)[member]);
+	return (((const cuComplex *const *)array)[member]);
 }
 
 static inline CB_TRSM_HD void *
-trsm_member_b(const struct cb_trsm_job *job, int member)
+trsm_member_b(const struct cb_trsm_job *job, int member, void *b,
+    const void *array)
 {
 	if (!job->batch.pointer_arrays)
-		return (job->b);
+		return (b);
 	if (job->type == CB_TRSM_F64)
-		return (((double *const *)job->batch.b_array)[member]);
+		return (((double *const *)array)[member]);
 	if (job->type == CB_TRSM_C64)
-		return (((cuDoubleComplex *const *)job->batch.b_array)[member]);
-	return (((cuComplex *const *)job->batch.b_array)[member]);
+		return (((cuDoubleComplex *const *)array)[member]);
+	return (((cuComplex *const *)array)[member]);
+}
+
+/* The factor of a solve: the address of the value in device memory, and the
+ * value on the host as two doubles, the real part and the imaginary part.
+ *
+ * A kernel takes the factor as a parameter of its own, so that it never
+ * selects between the address of the copy inside the parameter and the
+ * address in device memory: such a kernel reads global memory at the offset
+ * of the parameter, and the factor on the host is a wrong factor without a
+ * message. */
+struct cb_trsm_factor {
+	const void *device;
+	double re;
+	double im;
+};
+
+/* The addresses of the matrices of a member: the single address, and the
+ * table of the batch when it has one.  A kernel takes them as a parameter of
+ * their own, so that the compiler does not select between the address of the
+ * copy inside the parameter and the address of the table: it would read
+ * global memory at the offset of the parameter. */
+struct cb_trsm_members {
+	const void *a_ptr;
+	void *b_ptr;
+	const void *a_array;
+	const void *b_array;
+};
+
+/* The value of the factor on the host, as two doubles: the real part and
+ * the imaginary part.  The union of the job holds the value in the type of
+ * the operation, and the imaginary part of a real factor is zero. */
+static inline CB_TRSM_HD void
+trsm_alpha_host(const struct cb_trsm_job *job, const void *device,
+    struct cb_trsm_factor *factor)
+{
+	factor->device = device;
+	factor->re = 0.0;
+	factor->im = 0.0;
+	if (device != NULL)
+		return;
+	switch (job->type) {
+	case CB_TRSM_F32:
+	case CB_TRSM_F64:
+		factor->re = job->alpha.real;
+		break;
+	case CB_TRSM_C32:
+		factor->re = (double)job->alpha.complex_f32.x;
+		factor->im = (double)job->alpha.complex_f32.y;
+		break;
+	case CB_TRSM_C64:
+		factor->re = job->alpha.complex_f64.x;
+		factor->im = job->alpha.complex_f64.y;
+		break;
+	}
 }
 
 /* The two real APIs share substitution while keeping their own precision.
  * Prefix entries already contain X; unread entries still contain B. */
 #define CB_TRSM_REAL(SUFFIX, TYPE)                                             \
 static inline CB_TRSM_HD void                                                  \
-trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)        \
+trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member,       \
+    struct cb_trsm_factor factor, struct cb_trsm_members members)             \
 {                                                                              \
-	const TYPE alpha = job->device_alpha != NULL ?                         \
-	    *(const TYPE *)job->device_alpha : (TYPE)job->alpha.real;          \
+	const TYPE alpha = factor.device != NULL ?                                   \
+	    *(const TYPE *)factor.device : (TYPE)factor.re;                          \
 	const TYPE *a;                                                         \
-	TYPE *b = (TYPE *)trsm_member_b(job, member) +                         \
-	    trsm_rhs_offset(job, rhs);                                         \
+	TYPE *b = (TYPE *)trsm_member_b(job, member, members.b_ptr,                  \
+	    members.b_array) + trsm_rhs_offset(job, rhs);                            \
                                                                                \
 	if (!job->unscaled_rhs && alpha == 0) {                                \
 		for (int i = 0; i < job->order; i++)                           \
 			b[(int64_t)i * job->vector_stride] = 0;                \
 		return;                                                        \
 	}                                                                      \
-	a = (const TYPE *)trsm_member_a(job, member);                          \
+	a = (const TYPE *)trsm_member_a(job, member, members.a_ptr,                  \
+	    members.a_array);                                                        \
 	for (int step = 0; step < job->order; step++) {                        \
 		const int i = trsm_step(job, step);                            \
 		TYPE *out = b + (int64_t)i * job->vector_stride;               \
@@ -140,7 +202,8 @@ trsm_c64_product(cuDoubleComplex lhs, cuDoubleComplex rhs)
 	return (out);
 }
 
-#define CB_TRSM_COMPLEX(SUFFIX, TYPE, FIELD, IS_ZERO, PRODUCT, QUOTIENT)      \
+#define CB_TRSM_COMPLEX(SUFFIX, TYPE, COMPONENT, IS_ZERO, PRODUCT,            \
+    QUOTIENT)                                                                 \
 static inline CB_TRSM_HD TYPE                                                 \
 trsm_coefficient_ ## SUFFIX(const struct cb_trsm_job *job, const TYPE *a,     \
     int row, int col)                                                         \
@@ -153,13 +216,15 @@ trsm_coefficient_ ## SUFFIX(const struct cb_trsm_job *job, const TYPE *a,     \
 }                                                                             \
                                                                               \
 static inline CB_TRSM_HD void                                                 \
-trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)       \
+trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member,       \
+    struct cb_trsm_factor factor, struct cb_trsm_members members)             \
 {                                                                             \
-	const TYPE alpha = job->device_alpha != NULL ?                        \
-	    *(const TYPE *)job->device_alpha : job->alpha.FIELD;              \
+	const TYPE alpha = factor.device != NULL ?                                   \
+	    *(const TYPE *)factor.device :                                           \
+	    (TYPE){ (COMPONENT)factor.re, (COMPONENT)factor.im };                    \
 	const TYPE *a;                                                        \
-	TYPE *b = (TYPE *)trsm_member_b(job, member) +                        \
-	    trsm_rhs_offset(job, rhs);                                         \
+	TYPE *b = (TYPE *)trsm_member_b(job, member, members.b_ptr,                  \
+	    members.b_array) + trsm_rhs_offset(job, rhs);                            \
                                                                               \
 	if (!job->unscaled_rhs && IS_ZERO(alpha)) {                            \
 		const TYPE zero = {0.0f, 0.0f};                               \
@@ -168,7 +233,8 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)       \
 			b[(int64_t)i * job->vector_stride] = zero;            \
 		return;                                                       \
 	}                                                                     \
-	a = (const TYPE *)trsm_member_a(job, member);                         \
+	a = (const TYPE *)trsm_member_a(job, member, members.a_ptr,                  \
+	    members.a_array);                                                        \
 	for (int step = 0; step < job->order; step++) {                       \
 		const int i = trsm_step(job, step);                           \
 		TYPE *out = b + (int64_t)i * job->vector_stride;              \
@@ -189,35 +255,37 @@ trsm_rhs_ ## SUFFIX(const struct cb_trsm_job *job, int rhs, int member)       \
 	}                                                                     \
 }
 
-CB_TRSM_COMPLEX(c32, cuComplex, complex_f32, cb_c32_zero, cb_c32_product,
+CB_TRSM_COMPLEX(c32, cuComplex, float, cb_c32_zero, cb_c32_product,
     trsm_quotient)
-CB_TRSM_COMPLEX(c64, cuDoubleComplex, complex_f64, trsm_c64_zero,
+CB_TRSM_COMPLEX(c64, cuDoubleComplex, double, trsm_c64_zero,
     trsm_c64_product, cb_c64_divide)
 #undef CB_TRSM_COMPLEX
 
 static inline CB_TRSM_HD void
-cb_trsm_rhs_member(const struct cb_trsm_job *job, int rhs, int member)
+cb_trsm_rhs_member(const struct cb_trsm_job *job, int rhs, int member,
+    struct cb_trsm_factor factor, struct cb_trsm_members members)
 {
 	switch (job->type) {
 	case CB_TRSM_F32:
-		trsm_rhs_f32(job, rhs, member);
+		trsm_rhs_f32(job, rhs, member, factor, members);
 		break;
 	case CB_TRSM_F64:
-		trsm_rhs_f64(job, rhs, member);
+		trsm_rhs_f64(job, rhs, member, factor, members);
 		break;
 	case CB_TRSM_C32:
-		trsm_rhs_c32(job, rhs, member);
+		trsm_rhs_c32(job, rhs, member, factor, members);
 		break;
 	case CB_TRSM_C64:
-		trsm_rhs_c64(job, rhs, member);
+		trsm_rhs_c64(job, rhs, member, factor, members);
 		break;
 	}
 }
 
 static inline CB_TRSM_HD void
-cb_trsm_rhs(const struct cb_trsm_job *job, int rhs)
+cb_trsm_rhs(const struct cb_trsm_job *job, int rhs,
+    struct cb_trsm_factor factor, struct cb_trsm_members members)
 {
-	cb_trsm_rhs_member(job, rhs, 0);
+	cb_trsm_rhs_member(job, rhs, 0, factor, members);
 }
 
 #undef CB_TRSM_HD

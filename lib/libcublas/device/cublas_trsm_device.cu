@@ -10,13 +10,15 @@
 static constexpr unsigned TRSM_BLOCK_THREADS = 128;
 
 static __global__ void
-trsm_kernel(struct cb_trsm_job job, int first)
+trsm_kernel(struct cb_trsm_job job, int first, struct cb_trsm_factor factor,
+    struct cb_trsm_members members)
 {
 	const unsigned rhs = blockIdx.x * blockDim.x + threadIdx.x;
+	const int member = first + static_cast<int>(blockIdx.z);
 
 	if (rhs < static_cast<unsigned>(job.rhs_count))
-		cb_trsm_rhs_member(&job, static_cast<int>(rhs),
-		    first + static_cast<int>(blockIdx.z));
+		cb_trsm_rhs_member(&job, static_cast<int>(rhs), member, factor,
+		    members);
 }
 
 extern "C" cublasStatus_t
@@ -27,9 +29,17 @@ cb_device_trsm(const struct cb_trsm_job *job)
 	    TRSM_BLOCK_THREADS;
 
 	struct cb_trsm_job launch_job = *job;
+	struct cb_trsm_factor factor;
+	struct cb_trsm_members members = {
+		.a_ptr = job->a,
+		.b_ptr = job->b,
+		.a_array = job->batch.a_array,
+		.b_array = job->batch.b_array
+	};
 	int first = 0;
-	void *args[] = { &launch_job, &first };
+	void *args[] = { &launch_job, &first, &factor, &members };
 
+	trsm_alpha_host(job, job->device_alpha, &factor);
 	for (; first < job->batch.count;) {
 		const int count = cb_run_count(job->batch.count, first);
 		const dim3 grid(blocks, 1, count);

@@ -55,17 +55,28 @@ triangle_modes_valid(cublasFillMode_t uplo, cublasOperation_t op,
 static cublasStatus_t
 trsm_host(const struct cb_trsm_job *job, bool zero)
 {
+	struct cb_trsm_factor factor;
+	struct cb_trsm_members members = {
+		.a_ptr = job->a,
+		.b_ptr = job->b,
+		.a_array = job->batch.a_array,
+		.b_array = job->batch.b_array
+	};
+
 	if (job->device_alpha != NULL)
 		return (CUBLAS_STATUS_NOT_SUPPORTED);
+	trsm_alpha_host(job, NULL, &factor);
 	/* The host oracle can reject a missing member before any writes.
 	 * Device tables are consumed on the stream. */
 	for (int member = 0; member < job->batch.count; member++)
-		if (trsm_member_b(job, member) == NULL ||
-		    (!zero && trsm_member_a(job, member) == NULL))
+		if (trsm_member_b(job, member, members.b_ptr,
+		    members.b_array) == NULL ||
+		    (!zero && trsm_member_a(job, member, members.a_ptr,
+		    members.a_array) == NULL))
 			return (CUBLAS_STATUS_INVALID_VALUE);
 	for (int member = 0; member < job->batch.count; member++)
 		for (int rhs = 0; rhs < job->rhs_count; rhs++)
-			cb_trsm_rhs_member(job, rhs, member);
+			cb_trsm_rhs_member(job, rhs, member, factor, members);
 	return (CUBLAS_STATUS_SUCCESS);
 }
 

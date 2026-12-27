@@ -13,10 +13,16 @@
 #error "cuda-native headers are for clang's CUDA mode (clang -x cuda)"
 #endif
 
-/* Execution spaces. */
+/* Host-only C++ can include these headers without CUDA execution spaces. */
+#if defined(__CUDA__)
 #define __host__ __attribute__((host))
 #define __device__ __attribute__((device))
 #define __global__ __attribute__((global))
+#else
+#define __host__
+#define __device__
+#define __global__
+#endif
 
 /* Memory spaces. */
 #define __shared__ __attribute__((shared))
