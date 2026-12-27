@@ -1146,7 +1146,7 @@ else
 	bad "(guard G4) the real rc script fails the static shutdown guard rule '$_gs_out'"
 fi
 
-# F3: dm_decide is pure; run it over a table of every single failure plus the all-true row.
+# dm_decide is pure; run it over a table of every single failure plus the all-true row.
 # Fields: expected status | uid | autoboot | rc_fast | rc_arg | marker | current BE | refusal text must contain
 dm_table_wrong() {	# dm_table_wrong <rc script>: the numbers of the table rows that give a wrong answer
 	sed -n '/^dm_decide()/,/^}/p' "$1" > "$TMPD/dm-decide.sh"
@@ -1180,9 +1180,9 @@ EOF
 }
 _dtw=$(dm_table_wrong "$KIT/prime_import_testboot")
 if [ -z "$_dtw" ]; then
-	ok "(guard F3) dm_decide: the all-true row returns 0 and each of 10 single-condition failures is refused with its reason"
+	ok "(guard) dm_decide: the all-true row returns 0 and each of 10 single-condition failures is refused with its reason"
 else
-	bad "(guard F3) dm_decide table rows wrong:$_dtw"
+	bad "(guard) dm_decide table rows wrong:$_dtw"
 fi
 for _mv in uid:'s/^	if \[ "\$1" != 0 \]; then$/	if false; then/' \
     autoboot:'s/^	if \[ "\$2" != yes \]; then$/	if [ "$2" = yes ]; then/' \
@@ -1192,11 +1192,11 @@ for _mv in uid:'s/^	if \[ "\$1" != 0 \]; then$/	if false; then/' \
 	_mve=${_mv#*:}
 	sed "$_mve" "$KIT/prime_import_testboot" > "$TMPD/mdm-$_mvn"
 	if cmp -s "$KIT/prime_import_testboot" "$TMPD/mdm-$_mvn"; then
-		bad "(guard F3) mutant $_mvn changed nothing (stale test)"
+		bad "(guard) mutant $_mvn changed nothing (stale test)"
 	elif [ -n "$(dm_table_wrong "$TMPD/mdm-$_mvn")" ]; then
-		ok "(guard F3) control: mutant '$_mvn test removed' is seen as a wrong table row ($(dm_table_wrong "$TMPD/mdm-$_mvn" | tr -d ' ' | cut -c1-1) first)"
+		ok "(guard) control: mutant '$_mvn test removed' is seen as a wrong table row ($(dm_table_wrong "$TMPD/mdm-$_mvn" | tr -d ' ' | cut -c1-1) first)"
 	else
-		bad "(guard F3) mutant $_mvn gave the right table: not seen"
+		bad "(guard) mutant $_mvn gave the right table: not seen"
 	fi
 done
 
@@ -1226,53 +1226,53 @@ elif [ "$G3_SAFE" = 1 ]; then
 	fi
 fi
 
-# F1: at an rc boot (autoboot=yes) a stub override is ignored: the real conditions
+# at an rc boot (autoboot=yes) a stub override is ignored: the real conditions
 # apply and the override program is never called.  Run on the G3 sentinel copy.
 if [ "$(id -u)" = 0 ] || [ "$G3_SAFE" != 1 ]; then
-	bad "(guard F1) needs a non-root user and a proven sentinel copy"
+	bad "(guard) needs a non-root user and a proven sentinel copy"
 else
 	rm -f "$SENT2/hits"
 	d=$(RC_AUTOBOOT=yes rc_run f1boot "$_g3" "$FAKE/probe-good")
 	if [ ! -s "$FAKE/dead-man.log" ] && [ ! -e "$SENT2/hits" ] && [ ! -s "$SENT/hits" ] &&
 	    grep -q '"row":"deadman","result":"fail","detail":"REFUSED: not calling shutdown: uid ' "$d/results.jsonl"; then
-		ok "(guard F1) with autoboot=yes the stub override is ignored: refused (uid), the stub and the real-path sentinel are not called"
+		ok "(guard) with autoboot=yes the stub override is ignored: refused (uid), the stub and the real-path sentinel are not called"
 	else
-		bad "(guard F1) a stub override was honoured at an rc boot: stub log '$(cat "$FAKE/dead-man.log" 2> /dev/null)' rows $(grep '"row":"deadman"' "$d/results.jsonl" 2> /dev/null | head -1)"
+		bad "(guard) a stub override was honoured at an rc boot: stub log '$(cat "$FAKE/dead-man.log" 2> /dev/null)' rows $(grep '"row":"deadman"' "$d/results.jsonl" 2> /dev/null | head -1)"
 	fi
 	rm -f "$SENT2/hits"
 	_mf1=$TMPD/mf1-honour-override
 	sed 's/^	if \[ "\${autoboot:-}" != yes \] &&$/	if true \&\&/' "$_g3" > "$_mf1"
 	if cmp -s "$_g3" "$_mf1"; then
-		bad "(guard F1) mutant honouring the override at boot changed nothing (stale test)"
+		bad "(guard) mutant honouring the override at boot changed nothing (stale test)"
 	else
 		RC_AUTOBOOT=yes rc_run mf1 "$_mf1" "$FAKE/probe-good" > /dev/null
 		if grep -q 'shutdown -r' "$FAKE/dead-man.log" 2> /dev/null; then
-			ok "(guard F1) control: a mutant that honours the override at an rc boot is seen (the stub is called)"
+			ok "(guard) control: a mutant that honours the override at an rc boot is seen (the stub is called)"
 		else
-			bad "(guard F1) the override-at-boot mutant was not seen"
+			bad "(guard) the override-at-boot mutant was not seen"
 		fi
 	fi
 	rm -f "$SENT2/hits"
 fi
 
-# F4: with the lock file present, shutdown is not called at all (the stub log stays empty)
+# with the lock file present, shutdown is not called at all (the stub log stays empty)
 touch "$FAKE/noshutdown"
 d=$(rc_run f4lock "$KIT/prime_import_testboot" "$FAKE/probe-good")
 rm -f "$FAKE/noshutdown"
 if [ ! -s "$FAKE/dead-man.log" ] && grep -q '"row":"deadman","result":"fail","detail":"the dead-man timer was requested but is not pending (the lock file .*shutdown was not called' "$d/results.jsonl"; then
-	ok "(guard F4) with the lock file present shutdown is not called and the deadman row is fail"
+	ok "(guard) with the lock file present shutdown is not called and the deadman row is fail"
 else
-	bad "(guard F4) the lock file case called shutdown or has the wrong row: log '$(cat "$FAKE/dead-man.log" 2> /dev/null)'"
+	bad "(guard) the lock file case called shutdown or has the wrong row: log '$(cat "$FAKE/dead-man.log" 2> /dev/null)'"
 fi
 
 # G5/M1: a bare command must find only the PATH sentinel, and static checks fail.
-# F11: the mutant is never run unless the sentinel dir is first in PATH with an executable shutdown.
+# The mutant is never run unless the sentinel dir is first in PATH with an executable shutdown.
 _m1=$TMPD/m1-bare-shutdown
 sed 's|^	"\$prime_import_testboot_shutdown" -r |	shutdown -r |' "$KIT/prime_import_testboot" > "$_m1"
 if cmp -s "$KIT/prime_import_testboot" "$_m1"; then
 	bad "(guard G5) M1 mutation changed nothing"
 elif [ "${PATH%%:*}" != "$SENT" ] || [ ! -x "$SENT/shutdown" ] || [ -u "$SENT/shutdown" ]; then
-	bad "(guard F11) M1 not run: the PATH sentinel dir is not first in PATH with an executable shutdown"
+	bad "(guard) M1 not run: the PATH sentinel dir is not first in PATH with an executable shutdown"
 else
 	_m1_static=$(guard_static "$_m1")
 	rm -f "$SENT/hits"
@@ -1320,7 +1320,7 @@ else
 	fi
 fi
 
-# G5/M4 (F5): the call rewritten behind an if ! is a bare call.  Never run: only the detector looks at it.
+# G5/M4: the call rewritten behind an if ! is a bare call.  Never run: only the detector looks at it.
 _m4=$TMPD/m4-if-bare
 sed 's|^	"\$prime_import_testboot_shutdown" -r .*$|	if ! shutdown -r "+$prime_import_testboot_deadman" "m"; then :; fi|' "$KIT/prime_import_testboot" > "$_m4"
 if cmp -s "$KIT/prime_import_testboot" "$_m4"; then

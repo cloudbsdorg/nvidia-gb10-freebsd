@@ -91,7 +91,7 @@ rm_limit(nvrm_backend *be, int allow_alloc)
 
 	/* The default keeps only the controls and the frees; allocation needs
 	 * the caller's explicit request.  No mapping right is ever granted:
-	 * nothing in S1 maps memory (CPU mapping goes through descriptors a
+	 * the device descriptor does not map memory (CPU mapping goes through descriptors a
 	 * later step opens before the limit). */
 	if (!allow_alloc)
 		return (nvrm_cap_limit_fd(be->fd, query, 2));

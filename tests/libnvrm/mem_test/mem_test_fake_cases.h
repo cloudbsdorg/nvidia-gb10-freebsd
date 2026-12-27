@@ -100,46 +100,13 @@ test_va_gaps(void)
 	nvrm_va_destroy(va);
 }
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
 static void
-test_gaps(void)
+test_export_pool_and_import_records(void)
 {
-	nvrm_client *cl, *cl2;
+	nvrm_client *cl;
 	nvrm_mem *m, *m2;
-	nvrm_mem_params mp;
-	nvrm_va_params vp;
-	nvrm_gpu_map_params gp;
-	nvrm_device *d;
-	nvrm_open_opts oo = { 0, 0x80, 0, 0 };
-	nvrm_fake_mem_stats st;
-	uint64_t va, va2, vb;
 	uint8_t buf[64];
-	char err[100];
 	int fd, zfd;
-
-	setup("discrete,unified", "amd64");
-	d = nvrm_device_get(ctx, 0);
-	/* an error buffer of no length is accepted */
-	cl = NULL;
-	CHECK_EQ(nvrm_client_open(d, &oo, &cl, err, 0), NVRM_E_INVAL);
-	cl = open_client(NVRM_OPEN_ALLOW_MAP, 1, 1);
-	/* parameter structures that carry their own size */
-	vp = (nvrm_va_params){ sizeof(vp), 0, 1 * MiB, 0, 0 };
-	CHECK_EQ(nvrm_va_reserve(cl, &vp, &va), NVRM_OK);
-	vp = (nvrm_va_params){ sizeof(vp), 0, 1 * MiB, 0, 0 };
-	CHECK_EQ(nvrm_va_reserve(cl, &vp, &va2), NVRM_OK);
-	mp = (nvrm_mem_params){ sizeof(mp), NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
-	CHECK_EQ(nvrm_mem_alloc(cl, &mp, &m), NVRM_OK);
-	gp = (nvrm_gpu_map_params){ sizeof(gp), 0, va, 0, 0 };
-	CHECK_EQ(nvrm_mem_map_gpu(m, &gp), NVRM_OK);
-	/* an address below every reservation */
-	m2 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
-	CHECK_EQ(map_gpu(m2, va - 4096, 0, 0, 0), NVRM_E_RANGE);
-	CHECK_EQ(map_gpu(m2, va2 + 1 * MiB, 0, 0, 0), NVRM_E_RANGE);
-	/* a client closed with objects, mappings, reservations and a CPU map in it */
-	CHECK_EQ(nvrm_mem_map_cpu(m2, NVRM_CPU_READ, (void *[]){ NULL }), NVRM_OK);
-	nvrm_client_close(cl);
-	expect_clean("close with live objects");
 
 	/* the export pool, in capability mode, with none left */
 	cl = open_client(0, 0, 1);
@@ -186,6 +153,48 @@ test_gaps(void)
 	nvrm_mem_free(m);
 	nvrm_mem_free(m2);
 	nvrm_client_close(cl);
+}
+
+static void
+test_gaps(void)
+{
+	nvrm_client *cl, *cl2;
+	nvrm_mem *m, *m2;
+	nvrm_mem_params mp;
+	nvrm_va_params vp;
+	nvrm_gpu_map_params gp;
+	nvrm_device *d;
+	nvrm_open_opts oo = { 0, 0x80, 0, 0 };
+	nvrm_fake_mem_stats st;
+	uint64_t va, va2, vb;
+	uint8_t buf[64];
+	char err[100];
+
+	setup("discrete,unified", "amd64");
+	d = nvrm_device_get(ctx, 0);
+	/* an error buffer of no length is accepted */
+	cl = NULL;
+	CHECK_EQ(nvrm_client_open(d, &oo, &cl, err, 0), NVRM_E_INVAL);
+	cl = open_client(NVRM_OPEN_ALLOW_MAP, 1, 1);
+	/* parameter structures that carry their own size */
+	vp = (nvrm_va_params){ sizeof(vp), 0, 1 * MiB, 0, 0 };
+	CHECK_EQ(nvrm_va_reserve(cl, &vp, &va), NVRM_OK);
+	vp = (nvrm_va_params){ sizeof(vp), 0, 1 * MiB, 0, 0 };
+	CHECK_EQ(nvrm_va_reserve(cl, &vp, &va2), NVRM_OK);
+	mp = (nvrm_mem_params){ sizeof(mp), NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
+	CHECK_EQ(nvrm_mem_alloc(cl, &mp, &m), NVRM_OK);
+	gp = (nvrm_gpu_map_params){ sizeof(gp), 0, va, 0, 0 };
+	CHECK_EQ(nvrm_mem_map_gpu(m, &gp), NVRM_OK);
+	/* an address below every reservation */
+	m2 = alloc_mem(cl, NVRM_MEM_SYSMEM, 4096, 0);
+	CHECK_EQ(map_gpu(m2, va - 4096, 0, 0, 0), NVRM_E_RANGE);
+	CHECK_EQ(map_gpu(m2, va2 + 1 * MiB, 0, 0, 0), NVRM_E_RANGE);
+	/* a client closed with objects, mappings, reservations and a CPU map in it */
+	CHECK_EQ(nvrm_mem_map_cpu(m2, NVRM_CPU_READ, (void *[]){ NULL }), NVRM_OK);
+	nvrm_client_close(cl);
+	expect_clean("close with live objects");
+
+	test_export_pool_and_import_records();
 
 	/* a hole of a sparse reservation next to a mapping of another one */
 	cl = open_client(0, 0, 0);
@@ -238,17 +247,67 @@ failed_releases(nvrm_client *cl)
 	return (st.failed_releases);
 }
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
+static void
+test_cpu_unmap_and_alloc_cleanup_failures(nvrm_client *cl)
+{
+	nvrm_client_stats st = { 0 };
+	nvrm_mem_info mi = { 0 };
+	nvrm_mem *m3;
+	void *cpu;
+
+	/* a CPU unmap the RM refuses: the CPU side is gone either way */
+	m3 = alloc_mem(cl, NVRM_MEM_SYSMEM, 64 * KiB, 0);
+	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ | NVRM_CPU_WRITE, &cpu), NVRM_OK);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
+	CHECK_EQ(nvrm_mem_unmap_cpu(m3), NVRM_E_RM);
+	CHECK_EQ(failed_releases(cl), 6);
+	/* the contract: a refused unmap still removed the mapping from the
+	 * caller's address space (no page of the range is mapped) */
+	{
+		char vec[16];
+
+		CHECK(mincore(cpu, 4096, vec) != 0 && errno == ENOMEM);
+	}
+	CHECK_EQ(nvrm_mem_info_get(m3, &mi), NVRM_OK);
+	CHECK_EQ(mi.cpu_mapped, 0);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 0);
+	/* ... and inside a free */
+	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ, &cpu), NVRM_OK);
+	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
+	nvrm_mem_free(m3);
+	CHECK_EQ(failed_releases(cl), 7);
+	/* an object the core cannot record, whose free is refused as well */
+	{
+		nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
+		nvrm_mem *x = NULL;
+		int n;
+
+		for (n = 1; n < 10; n++) {
+			fail_calloc_at(n);
+			nvrm_fake_mem_fail(NVRM_FAKE_OP_FREE, 1);
+			if (nvrm_mem_alloc(cl, &mp, &x) == NVRM_OK) {
+				fail_calloc_at(0);
+				nvrm_fake_mem_fail(NVRM_FAKE_OP_FREE, 0);
+				nvrm_mem_free(x);
+				break;
+			}
+			fail_calloc_at(0);
+			CHECK(strstr(nvrm_client_errmsg(cl), "out of") != NULL);
+		}
+		CHECK(n > 2 && n < 10);
+		CHECK(failed_releases(cl) >= 8);
+	}
+}
+
 static void
 test_release_failures(void)
 {
 	nvrm_client *cl;
 	nvrm_client_stats st = { 0 };
-	nvrm_mem_info mi = { 0 };
 	nvrm_va_params p;
-	nvrm_mem *m, *m2, *m3;
+	nvrm_mem *m, *m2;
 	uint64_t va, va2, got;
-	void *cpu;
 
 	setup("discrete", NULL);
 	cl = open_client(NVRM_OPEN_ALLOW_MAP, 2, 0);
@@ -310,49 +369,7 @@ test_release_failures(void)
 		nvrm_mem_free(u);
 		CHECK_EQ(failed_releases(cl), 5);
 	}
-	/* a CPU unmap the RM refuses: the CPU side is gone either way */
-	m3 = alloc_mem(cl, NVRM_MEM_SYSMEM, 64 * KiB, 0);
-	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ | NVRM_CPU_WRITE, &cpu), NVRM_OK);
-	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
-	CHECK_EQ(nvrm_mem_unmap_cpu(m3), NVRM_E_RM);
-	CHECK_EQ(failed_releases(cl), 6);
-	/* the contract: a refused unmap still removed the mapping from the
-	 * caller's address space (no page of the range is mapped) */
-	{
-		char vec[16];
-
-		CHECK(mincore(cpu, 4096, vec) != 0 && errno == ENOMEM);
-	}
-	CHECK_EQ(nvrm_mem_info_get(m3, &mi), NVRM_OK);
-	CHECK_EQ(mi.cpu_mapped, 0);
-	stats_get(cl, &st);
-	CHECK_EQ(st.live_cpu_maps, 0);
-	/* ... and inside a free */
-	CHECK_EQ(nvrm_mem_map_cpu(m3, NVRM_CPU_READ, &cpu), NVRM_OK);
-	nvrm_fake_mem_fail(NVRM_FAKE_OP_UNMAP_CPU, 1);
-	nvrm_mem_free(m3);
-	CHECK_EQ(failed_releases(cl), 7);
-	/* an object the core cannot record, whose free is refused as well */
-	{
-		nvrm_mem_params mp = { 0, NVRM_MEM_SYSMEM, 0, 0, 4096, 0, 0 };
-		nvrm_mem *x = NULL;
-		int n;
-
-		for (n = 1; n < 10; n++) {
-			fail_calloc_at(n);
-			nvrm_fake_mem_fail(NVRM_FAKE_OP_FREE, 1);
-			if (nvrm_mem_alloc(cl, &mp, &x) == NVRM_OK) {
-				fail_calloc_at(0);
-				nvrm_fake_mem_fail(NVRM_FAKE_OP_FREE, 0);
-				nvrm_mem_free(x);
-				break;
-			}
-			fail_calloc_at(0);
-			CHECK(strstr(nvrm_client_errmsg(cl), "out of") != NULL);
-		}
-		CHECK(n > 2 && n < 10);
-		CHECK(failed_releases(cl) >= 8);
-	}
+	test_cpu_unmap_and_alloc_cleanup_failures(cl);
 	/* the close releases what is left, a refusal among it: the fake, like
 	 * the RM, frees the client with everything still in it */
 	(void)reserve(cl, 64 * KiB, 0, 0);

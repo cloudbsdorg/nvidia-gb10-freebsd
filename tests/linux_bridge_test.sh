@@ -2,8 +2,8 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# linux_bridge_test.sh - the Linux ioctl bridges are optional modules (Track
-# #2363): nvidia.ko and nvidia-modeset.ko load and work with no linux64elf and
+# linux_bridge_test.sh - the Linux ioctl bridges are optional modules:
+# nvidia.ko and nvidia-modeset.ko load and work with no linux64elf and
 # no linux_common; the Linux-facing code lives in nvidia_linux.ko and
 # nvidia_modeset_linux.ko. No kldload(8), no root.
 #

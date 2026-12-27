@@ -1302,7 +1302,7 @@ decisions as text, as one JSON document or as JSON Lines; the schema is
 device holds the bytes of its text line. Man pages: `gpudecide(3)`, `gpu-decide(8)`.
 Tests: `sh tests/gpu_decide_test.sh`.
 Semaphores and the OS event (`nvrm_sem(3)`, `nvrm_event(3)`, API minor 2.3, symbol version
-`NVRM_2.3`) are the user-space half of the S4 synchronisation. A semaphore pool is
+`NVRM_2.3`) are the user-space semaphore interface. A semaphore pool is
 one object of system memory with 64-bit slots, mapped for the GPU and for the CPU; it is never a
 mapping of the device's own memory, because a CPU wait reads a slot constantly. `nvrm_sem_wait()`
 spins for a bounded time and then waits on the OS event of the client: `kevent(2)` on a kqueue of
@@ -1321,7 +1321,7 @@ that was given back is a place of the pool's own table, so it is refused without
 peer's `nvrm_sem_ext` is checked against the memory it was imported with, and against the cap of a
 pool of our own, before any slot is read or written). The
 RM backend has no OS event yet: on the real device a wait reports that the backend has none, until
-the kernel half of S4 (`d_kqfilter` on the nvidia character devices, so that a waiter can use
+the kernel event notification interface (`d_kqfilter` on the nvidia character devices, so that a waiter can use
 `kevent(2)`) and the test boot land. `nvrm-info --json` reports the capabilities `semaphores` and
 `events` (schema minor 8): derived from the backend, so the fake has both and the RM backend has
 semaphores only.
@@ -1620,7 +1620,7 @@ chmod 600 '/usr/local/etc/app-compat/credentials'
 
 ## Native CUDA toolchain (cuda-native)
 
-`lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
+`lib/cuda-native/` holds the native CUDA
 SDK tree that clang takes as `--cuda-path`. Its headers are written from the public CUDA
 references and from what clang's CUDA runtime wrapper includes by name; no file of NVIDIA's CUDA
 toolkit is used. The compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install `devel/llvm22` (`pkg install llvm22`); the SDK finds it at `/usr/local/llvm22`. A clang 21 works too.

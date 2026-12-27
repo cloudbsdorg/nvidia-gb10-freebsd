@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvrm_va.c - the GPU virtual address range allocator (libnvrm S2, Track
- * #2419).  Pure bookkeeping, no system calls: the library keeps track of
+ * nvrm_va.c - the GPU virtual address range allocator.
+ * Pure bookkeeping, no system calls: the library keeps track of
  * which addresses a client uses, and the RM places a reservation inside the
  * VA space, so one allocator serves every backend.  Free space is a sorted
  * list of extents [start, end); the end is exclusive and may be 2^64 - 1 at

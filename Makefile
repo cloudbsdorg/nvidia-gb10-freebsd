@@ -4,8 +4,7 @@
 # nvidia-gb10-freebsd: NVIDIA's FreeBSD driver built for arm64 and amd64
 # (nvidia.ko, nvidia-modeset.ko, nvidia-drm.ko, the GSP firmware module,
 # the optional Linux providers), libnvrm and nvrm-info, the rc.d script
-# and the manual pages.  One Makefile for GNU make and bmake (skill
-# project-makefile-contract): recipe lines start with a tab, no make
+# and the manual pages.  One Makefile for GNU make and bmake: recipe lines start with a tab, no make
 # conditionals, no GNU functions, no bmake modifiers.  Every recipe hands
 # its target to scripts/make.sh, which holds the logic in sh(1).
 #

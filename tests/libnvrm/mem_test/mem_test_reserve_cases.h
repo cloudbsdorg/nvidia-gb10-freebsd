@@ -93,9 +93,8 @@ test_reserve(void)
 
 /* ---- memory objects ------------------------------------------------------ */
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
 static void
-test_alloc(void)
+test_alloc_discrete(void)
 {
 	nvrm_client *cl;
 	nvrm_mem *m, *m2;
@@ -190,6 +189,15 @@ test_alloc(void)
 	CHECK(n > 2 && n < 10);
 	nvrm_client_close(cl);
 	teardown();
+}
+
+static void
+test_alloc_other_device_profiles(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	nvrm_mem_params p;
+	nvrm_mem_info mi = { sizeof(mi) };
 
 	/* a card with no video memory (unified): VRAM is system memory */
 	setup("unified", "amd64");
@@ -223,6 +231,14 @@ test_alloc(void)
 	nvrm_client_close(cl);
 	teardown();
 	expect_clean("alloc");
+}
+
+static void
+test_alloc(void)
+{
+
+	test_alloc_discrete();
+	test_alloc_other_device_profiles();
 }
 
 static void

@@ -53,7 +53,7 @@ test_fork_child_release(void)
 	teardown(NULL);
 }
 
-/* ---- what the merge review found: peer input, NULL, dead handles ------- */
+/* ---- peer input, NULL, dead handles ------- */
 
 /* A peer's descriptor is untrusted: its pool size is checked against the
  * memory that was imported, and the slot count is capped like the creator's

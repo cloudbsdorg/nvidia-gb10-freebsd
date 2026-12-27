@@ -71,6 +71,6 @@ nvmlinux_unload(void)
 
 NVBRIDGE_PROVIDER_MODULE(nvmlinux, nvidia_modeset_linux);
 MODULE_VERSION(nvidia_modeset_linux, 1);
-/* nvidia_modeset is at version 2 (the KAPI table of #2228); no symbol is used, so any of 1 to 2 serves. */
+/* nvidia_modeset is at version 2 (the page-array KAPI extension); the bridge uses no exported symbol, so versions 1 and 2 both work. */
 MODULE_DEPEND(nvidia_modeset_linux, nvidia_modeset, 1, 2, 2);
 NVBRIDGE_LINUXULATOR_DEPEND(nvidia_modeset_linux);

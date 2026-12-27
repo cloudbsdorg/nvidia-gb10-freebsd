@@ -273,8 +273,7 @@ for tun in $(sed -n 's/^\.It Cm \(hw\.[a-z_.]*\)$/\1/p' "$REPO/man/vt_share.4" "
 	fi
 done
 
-# Domain layout: the size budget (the skill domain-layout names the numbers),
-# one concern per file.
+# Apply the source-size budget and keep one concern per file.
 MAX_C=500 MAX_H=400
 over=$(find "$REPO/src/vt-share" "$REPO/src/nvidia-console" "$REPO"/tests/vt_share_*test* \
     "$REPO"/tests/nvidia_console_*test* -name '*.c' -o -name '*.h' |

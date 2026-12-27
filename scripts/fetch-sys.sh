@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # fetch-sys.sh - choose the FreeBSD kernel source tree (sys/) the suites
-# compile against, and fetch it when the machine has none that fits (Track
-# #2582).  Usage: scripts/fetch-sys.sh --work WORK
+# compile against, and fetch it when the machine has none that fits.
+# Usage: scripts/fetch-sys.sh --work WORK
 #
 #   1. The machine's own /usr/src/sys is used when it is a sys tree whose
 #      __FreeBSD_version has the running kernel's major and is not newer

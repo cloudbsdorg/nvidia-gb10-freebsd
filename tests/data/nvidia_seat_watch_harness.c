@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * nvidia_seat_watch_harness.c - user-space harness for the seat watch
- * registry of nvidia-modeset.ko (driver/core/seat/nv_seat_watch.h, Track
- * #2375).  The real header is compiled against a fake of the shared-
+ * registry of nvidia-modeset.ko (driver/core/seat/nv_seat_watch.h).
+ * The real header is compiled against a fake of the shared-
  * exclusive lock that counts its holders, so the harness sees that the
  * callbacks run under the shared lock and registration under the exclusive
  * one.

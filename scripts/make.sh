@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# make.sh - the logic behind the root Makefile (skill
-# project-makefile-contract).  The Makefile passes its switches as MK_*
+# make.sh - the logic behind the root Makefile.  The Makefile passes its switches as MK_*
 # variables and one target name; this script does the work in sh(1), so the
 # Makefile stays portable between bmake and GNU make.  It is written for any
 # user on a stock FreeBSD arm64 or amd64 install: nothing on the machine is
@@ -95,7 +94,7 @@
 set -eu
 
 # Base tools first: /usr/local/bin may hold GNU ld, which links a .ko that
-# builds but does not load (skill freebsd-kmod-base-toolchain).
+# builds but does not load.
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
 LC_ALL=C
 LD=/usr/bin/ld
@@ -1325,9 +1324,8 @@ licence_current() {
 }
 
 # show_licence: NVIDIA's driver licence (doc/license.txt of the fetched
-# tarball) must be accepted before the build uses NVIDIA's files (skill
-# firmware-shipping-policy: the GSP firmware is fetched, not shipped, and
-# the licence asks to be read and agreed first).  Accepted by
+# tarball) must be accepted before the build uses NVIDIA's files. The build fetches the GSP firmware
+# separately under the same licence. Accepted by
 # ACCEPT_NVIDIA_LICENSE=1 or ACCEPT_ALL_LICENSES=1, or by answering on a
 # terminal after it is shown; YES=1 alone never accepts it.  The acceptance
 # is recorded with the licence's sha256, so a changed licence asks again.
@@ -1782,11 +1780,10 @@ lld_check() {
 	if [ -n "$_lck_other" ]; then
 		die "$_lck_f was not linked by LLD: its comment names another linker ($_lck_other). $(lld_fix)"
 	fi
-	# LLD writes "Linker: LLD <version>" into the .comment of what it links
-	# (Mark's call, #2375: the stock arm64 modules and gb10smmu.ko carry no
-	# build record).  The check guards against an accidental GNU ld link,
-	# not against a forged file: a comment that names another linker is
-	# refused above.
+	# LLD writes "Linker: LLD <version>" into the .comment of what it links.
+	# The stock arm64 modules and gb10smmu.ko carry no build record.
+	# A comment naming another linker detects an accidental GNU ld link.
+	# This check assumes the file is genuine.
 	if printf '%s\n' "$_lck_c" | grep -q 'Linker: LLD'; then
 		return 0
 	fi
@@ -2251,7 +2248,7 @@ install_schema_version=2.1
 
 # install_schema_fields: the JSON fields that name the install contract's
 # version: the string and its parts as integers, so no consumer has to parse
-# the string to compare it (skill versions-as-numbers).  One parser feeds
+# the string to compare it. One parser feeds
 # both, so the string and the numbers cannot disagree.
 install_schema_fields() {
 	_isv=$install_schema_version

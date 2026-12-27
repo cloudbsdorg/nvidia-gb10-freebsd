@@ -5,8 +5,8 @@
  * nvidia-drm-render.h - the render uAPI of nvidia-drm (NVR).
  *
  * One contract, two consumers: the kernel work packages (nvidia-drm and the
- * nvidia-modeset KAPI, N3-N8c) implement it, and the private Mesa backend
- * ("nvdrm", N9) calls it.  The semantics of every ioctl, the error codes,
+ * nvidia-modeset KAPI) implement it, and the private Mesa backend
+ * ("nvdrm") calls it.  The semantics of every ioctl, the error codes,
  * ordering, lifetime, concurrency and limits are in docs/RENDER-UAPI.md and
  * nvidia_drm_render(4); this header is the layout and the numbers only.
  *

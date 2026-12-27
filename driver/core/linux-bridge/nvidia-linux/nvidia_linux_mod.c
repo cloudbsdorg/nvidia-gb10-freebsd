@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvidia_linux.ko - the Linux compatibility provider of nvidia.ko (Track
- * #2363). It belongs to the Linuxulator: it depends on linux64elf and
+ * nvidia_linux.ko - the Linux compatibility provider of nvidia.ko.
+ * It belongs to the Linuxulator: it depends on linux64elf and
  * linux_common, translates the Linux NVIDIA ioctls (0x4600-0x46ff) into the
  * native encoding, and tells the Linuxulator which device names and
  * major:minor numbers nvidiactl and nvidia<unit> have, so stat(2) and /proc
@@ -122,6 +122,6 @@ nvlinux_unload(void)
 
 NVBRIDGE_PROVIDER_MODULE(nvlinux, nvidia_linux);
 MODULE_VERSION(nvidia_linux, 1);
-/* nvidia 1 is today's core, 2 is the core with the #2373 client table. */
+/* nvidia 1 is today's core, 2 is the core with the client ownership table. */
 MODULE_DEPEND(nvidia_linux, nvidia, 1, 2, 2);
 NVBRIDGE_LINUXULATOR_DEPEND(nvidia_linux);

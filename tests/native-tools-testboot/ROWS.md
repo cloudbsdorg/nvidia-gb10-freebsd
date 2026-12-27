@@ -5,7 +5,7 @@ It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux bina
 
 ## What the boot environment is
 
-- `nvidia-native-tools-test-YYYYMMDD-N`, cloned from `cloudbsd-current`.
+- `nvidia-native-tools-test-YYYYMMDD-N`, cloned from the normal boot environment by default. Use `-b` to select a different base.
 - In the clone, `make-be.sh` sets `linux_enable="NO"` and strips amdgpu, drm, nvidia and every
   `*linux*` entry from `kld_list`. It also blocks those drivers in devmatch, through rc.conf and
   the loader kenv. The AMD card therefore has no driver during this boot, and the console stays
@@ -25,8 +25,7 @@ It loads no Linuxulator module and no LinuxKPI module, and it runs no Linux bina
   rule: devd runs it when the device appears, and the kit cannot make it safe.
 - `/boot/modules.nvnative-test` holds a build of nvidia-gb10-freebsd main without the Linux dependency:
   `nvidia_gsp_ga10x_fw.ko`, `nvidia.ko` and `nvidia-modeset.ko`, plus `nvrm-info`,
-  `libnvrm.so.1`, `mem_probe` (the memory probe of the S2 row), `chan_probe` (the channel probe of the S3
-  row) and `launch_probe` (the launch probe of the S4 row). `make-be.sh` and `check-be.sh` refuse a module
+  `libnvrm.so.1`, `mem_probe`, `chan_probe` and `launch_probe`. `make-be.sh` and `check-be.sh` refuse a module
   that depends on `linux*`, `drm*` or `dmabuf`, or that has undefined `linux_`, `lkpi_` or
   `linuxkpi_` symbols.
 
@@ -126,8 +125,8 @@ sudo sh tests/native-tools-testboot/check-be.sh nvidia-native-tools-test-YYYYMMD
 sudo bectl activate -t nvidia-native-tools-test-YYYYMMDD-N   # arms the boot: the host REBOOTS into it at the next restart
 ```
 
-Arm the boot environment after check-be.sh passes and other work on the host has finished. The test boot reboots the host, and the kit returns it to `cloudbsd-current`
-by itself.
+Arm the boot environment after check-be.sh passes and other work on the host has finished.
+After the test run, the kit reboots into the normal boot environment selected with `-N` (default `cloudbsd-current`).
 
 `sh tests/native_tools_kit_test.sh` tests the guard, the reading rule, `make-be.sh`, `check-be.sh`
 and a foreground run of the rc one-shot with stubbed system commands. It needs no root and no

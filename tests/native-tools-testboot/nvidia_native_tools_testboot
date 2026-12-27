@@ -15,8 +15,7 @@
 #   2. sets and reads back kern.panic_reboot_wait_time=5 and debug.debugger_on_panic=0;
 #   3. env-before: the no-Linux guard (guard.sh) on kldstat -v and compat.linux, before anything is loaded;
 #   4. checks the staged files against the hash list, then loads, as root and by full path, the GSP firmware module,
-#      nvidia.ko and nvidia-modeset.ko of /boot/modules.nvnative-test (a build of main without the Linux dependency,
-#      see #2363);
+#      nvidia.ko and nvidia-modeset.ko of /boot/modules.nvnative-test (built without Linux dependencies);
 #   5. env-loaded: the guard again, with nvidia.ko as the positive control;
 #   6. finds the GPU with gpu-detect.sh (vendored from uvm-bsd: PCI class, vendor, the driver parent, never
 #      /dev/nvidia0), opens the chosen node once as root and verifies it is the chosen card;
@@ -28,10 +27,10 @@
 #      uvm-owner-race (each under a deadline), the guards env-uvm-loaded, env-uvm-delta and env-uvm-unloaded-delta,
 #      uvm-leftovers, then kldunload nvidia-uvm (the only unload of the recorder);
 #   9. records the rows that cannot run natively yet, with their evidence (needs-linux, needs-linuxkpi,
-#      not-available): the uvm-bsd ioctl suite and the #2373 probe and race tests, only when no native nvidia-uvm.ko
+#      not-available): the uvm-bsd ioctl suite and the ownership probe and race tests, only when no native nvidia-uvm.ko
 #      is staged (step 8b runs them then; a Linux-dependent module is never installed: nvidia-uvm.ko depends on the
 #      Linuxulator), PRIME import (nvidia-drm.ko depends on LinuxKPI), the render uAPI (no kernel part yet); the
-#      S2 memory row, the S3 channel row and the S4 launch row are not one of them: mem_probe, chan_probe and
+#      memory row, the channel row and the launch row are not one of them: mem_probe, chan_probe and
 #      launch_probe are staged beside nvrm-info and run with it, so the rows nvrm-s2-memory, nvrm-s3-channel and
 #      nvrm-s4-launch are what the probes measured on the card;
 #  10. env-after: the guard a last time, and a delta against env-loaded;
@@ -338,7 +337,7 @@ static_row()
 	esac
 }
 
-# s2_memory_row: the S2 memory row of the kit.  The memory probe (mem_probe, staged beside nvrm-info) runs inside
+# s2_memory_row: the memory row of the kit.  The memory probe (mem_probe, staged beside nvrm-info) runs inside
 # boot_nvrm_info.sh: its PASS and FAIL lines join results.txt and its whole output is mem_probe.txt.  The row is
 # pass when the probe passed every step on every GPU, and the detail is the number of GPUs it measured.
 s2_memory_row()
@@ -394,7 +393,7 @@ nvk_vulkan_row()
 	return 1
 }
 
-# s3_channel_row: the S3 channel row of the kit.  The channel probe (chan_probe, staged beside mem_probe) runs
+# s3_channel_row: the channel row of the kit.  The channel probe (chan_probe, staged beside mem_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # chan_probe.txt.  The row is pass when the probe passed every channel step on every GPU, and the detail is the
 # latency the probe measured and the stress it ran.
@@ -557,7 +556,7 @@ app_compat_row()
 	return 0
 }
 
-# s4_launch_row: the S4 launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
+# s4_launch_row: the launch row of the kit.  The launch probe (launch_probe, staged beside chan_probe) runs
 # inside boot_nvrm_info.sh: its PASS, FAIL and INFO lines join results.txt and its whole output is
 # launch_probe.txt.  The row is pass when the probe passed every launch step on every GPU; the detail is the
 # line that says the GPU wrote the word (the first launch) and the latency of the repeated launches, or, when

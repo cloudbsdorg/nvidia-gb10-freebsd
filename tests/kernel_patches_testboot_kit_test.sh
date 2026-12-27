@@ -514,7 +514,7 @@ guard_cleanup()
 trap guard_cleanup 0
 trap 'exit 130' 1 2 15
 
-# F5: the bare-call detector sees a bare shutdown after every command prefix
+# the bare-call detector sees a bare shutdown after every command prefix
 # and does not see comments, quoted text or the variable call.
 _bare_bad=
 for _pre in '' 'if' 'if !' 'then' 'else' 'do' 'while' 'until' '!' '{' '(' ';' '&&' '||' '|' 'exec' 'command' 'nohup' 'time' 'x=1'; do
@@ -525,15 +525,15 @@ for _line in 'sh -c "shutdown -r now"' "eval 'shutdown -r now'" 'bash -c "x; shu
 	printf '%s\n' "$_line" > "$TMPD/bare.t"
 	has_bare_shutdown "$TMPD/bare.t" || _bare_bad="$_bare_bad [$_line]"
 done
-[ -z "$_bare_bad" ] && ok "(guard) F5 the detector sees a bare shutdown after every command prefix and inside quoted sh -c and eval text" ||
-    bad "(guard) F5 the detector missed:$_bare_bad"
+[ -z "$_bare_bad" ] && ok "(guard) the detector sees a bare shutdown after every command prefix and inside quoted sh -c and eval text" ||
+    bad "(guard) the detector missed:$_bare_bad"
 _bare_bad=
 for _line in '# shutdown -r +1 x' '	# if shutdown -r +1' '"$kernel_patches_testboot_shutdown" -r "+1" "x"' 'row deadman fail "not calling shutdown: x"' "echo 'shutdown'" 'x=$kernel_patches_testboot_real_shutdown' 'kernel_patches_testboot_real_shutdown=/sbin/shutdown'; do
 	printf '%s\n' "$_line" > "$TMPD/bare.t"
 	if has_bare_shutdown "$TMPD/bare.t"; then _bare_bad="$_bare_bad [$_line]"; fi
 done
-[ -z "$_bare_bad" ] && ok "(guard) F5 control: comments, quoted text, the variable call and the assignment are not bare calls" ||
-    bad "(guard) F5 false positive:$_bare_bad"
+[ -z "$_bare_bad" ] && ok "(guard) control: comments, quoted text, the variable call and the assignment are not bare calls" ||
+    bad "(guard) false positive:$_bare_bad"
 
 # G3: the one real-path literal is replaceable, and the resulting real default
 # refuses as the current non-root user without reaching its sentinel.
@@ -606,13 +606,13 @@ else
 fi
 : > "$SENT2/hits"
 
-# F3: dm_decide is a pure function; run it as a table, then plant mutants.
+# dm_decide is a pure function; run it as a table, then plant mutants.
 _dd_orig=$TMPD/dm-decide.fn
 sed -n '/^dm_decide()/,/^}/p' "$rc" > "$_dd_orig"
 if [ -s "$_dd_orig" ] && sh -n "$_dd_orig"; then
-	ok "(guard) F3 dm_decide is extracted from the recorder"
+	ok "(guard) dm_decide is extracted from the recorder"
 else
-	bad "(guard) F3 could not extract dm_decide"
+	bad "(guard) could not extract dm_decide"
 fi
 dd_table()	# dd_table FILE: prints the numbers of the table rows with a wrong result
 {
@@ -648,9 +648,9 @@ DDEOF
 }
 _dd_wrong=$(dd_table "$_dd_orig")
 if [ -z "$_dd_wrong" ]; then
-	ok "(guard) F3 dm_decide table: the all-true row returns 0 and every single-condition failure returns 1 with its reason"
+	ok "(guard) dm_decide table: the all-true row returns 0 and every single-condition failure returns 1 with its reason"
 else
-	bad "(guard) F3 dm_decide table has wrong rows:$_dd_wrong"
+	bad "(guard) dm_decide table has wrong rows:$_dd_wrong"
 fi
 dd_mutant()	# dd_mutant NAME SED-EXPRESSION
 {
@@ -764,7 +764,7 @@ else
 fi
 
 # G5 M1: removing the variable from the call must hit the PATH sentinel.  The
-# mutant is only run when the sentinel is first in PATH and executable (F11).
+# mutant is only run when the sentinel is first in PATH and executable.
 _m1=$TMPD/m1-rc
 if [ "${PATH%%:*}" != "$SENT" ] || [ ! -x "$SENT/shutdown" ] || [ -u "$SENT/shutdown" ]; then
 	bad "(guard) M1 refused to run: the PATH sentinel is not first in PATH with an executable shutdown"
@@ -892,7 +892,7 @@ else
 	bad "(guard) G6 check-be.sh lacks marker or shutdown checks"
 fi
 
-# F1/F5 in check-be.sh: its detector and its rc.conf override scan, extracted
+# Checks in check-be.sh: its detector and its rc.conf override scan, extracted
 # and run on fakes.  The detector must agree with the test's on the mutants.
 sed -n '/^dm_override_lines()/,/^}/p' "$kit/check-be.sh" > "$TMPD/cb-ovr.fn"
 _cb_src=$(grep -F '. "$(dirname "$0")/bare-shutdown-check.sh"' "$kit/check-be.sh" | head -1)
@@ -913,9 +913,9 @@ bare_shutdown_lines "$1"' "$1/check-be.sh" "$2"
 	_cb_m6=$(cb_detect "$_cbk" "$_m6")
 	_cb_m7=$(cb_detect "$_cbk" "$_m7")
 	if [ -z "$_cb_clean" ] && [ -n "$_cb_m1" ] && [ -n "$_cb_m4" ] && [ -n "$_cb_m6" ] && [ -n "$_cb_m7" ]; then
-		ok "(guard) F5 check-be.sh detector (sourced from its directory): clean recorder passes, M1, M4, M6 and M7 are seen"
+		ok "(guard) check-be.sh detector (sourced from its directory): clean recorder passes, M1, M4, M6 and M7 are seen"
 	else
-		bad "(guard) F5 check-be.sh detector: clean='$_cb_clean' m1='$_cb_m1' m4='$_cb_m4' m6='$_cb_m6' m7='$_cb_m7'"
+		bad "(guard) check-be.sh detector: clean='$_cb_clean' m1='$_cb_m1' m4='$_cb_m4' m6='$_cb_m6' m7='$_cb_m7'"
 	fi
 	# G2 mutant of the shared file: the function never reports anything.  Both users
 	# must then fail to see M1 (their own control turns red).
@@ -946,10 +946,10 @@ bare_shutdown_lines "$1"' "$1/check-be.sh" "$2"
 			[ -n "$(MNT=$_ov_mnt; . "$TMPD/cb-ovr.fn"; dm_override_lines)" ] || _ov_bad="$_ov_bad $_ov_file:$_ov_name"
 		done
 	done
-	[ -z "$_ov_bad" ] && ok "(guard) F1 check-be.sh flags _shutdown, _marker and _bectl in every rc.conf location and passes a clean clone" ||
-	    bad "(guard) F1 check-be.sh override scan wrong for:$_ov_bad"
+	[ -z "$_ov_bad" ] && ok "(guard) check-be.sh flags _shutdown, _marker and _bectl in every rc.conf location and passes a clean clone" ||
+	    bad "(guard) check-be.sh override scan wrong for:$_ov_bad"
 else
-	bad "(guard) F1 could not extract check-be.sh dm_override_lines or its bare-shutdown-check.sh source line"
+	bad "(guard) could not extract check-be.sh dm_override_lines or its bare-shutdown-check.sh source line"
 fi
 
 # G2 is deliberately last, after all mutant hits have been checked and cleared.

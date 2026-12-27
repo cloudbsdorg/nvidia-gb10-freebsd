@@ -661,26 +661,24 @@ Fixed values and maxima: no device changes these.
 
 ## 10. Conformance list
 
-The plan this contract belongs to is `docs/NATIVE-NVIDIA-RENDERING.md` (§11 lists the work
-packages N3-N9 named below; N9 is the Mesa backend). The design study's §3.5 lists behaviours
+The design study in `docs/NATIVE-NVIDIA-RENDERING.md` lists behaviours in §3.5
 that only the Linux nouveau code shows; this file defines each of them for NVR, so nobody needs
 that code: VM_BIND edge cases in 6.2, EXEC ordering and errors in 6.3 and 6.4, GEM domains, tile
 mode and kinds in 4.2, device info in 2.2, GETPARAM values in 2.1.
 
-| WP | Contract points it implements |
+| Component | Contract points it implements |
 |---|---|
-| N3 | section 6.1 (one VA space per file, create and destroy, no leak) |
-| N4 | 4.2 placement, `pte_kind`, `tile_mode`, `COHERENT`, `NO_SHARE`; 6.2 page sizes; sparse range |
-| N5 | 4.1, 4.3, 4.4, 5 (the mmap attribute rule), GEM_CLOSE and PRIME `EPERM` for `NO_SHARE` |
-| N6 | 6.1, 6.2 synchronous, 6.2.1 atomicity, all overlap and unmap rules, sparse |
-| N7 | 6.2 asynchronous: bind queue order, waits, signals, no failure after accept |
-| N8a | 2 (GETPARAM, GETINFO, class list), 3 (channels, objects) |
-| N8b | 6.3 EXEC, 6.5, `drm_sched` ordering, timeouts |
-| N8c | 6.4 device loss: per-channel kill, whole-GPU loss, liveness probe |
-| N9 | the whole file, as the caller |
+| VA space | section 6.1 (one VA space per file, create and destroy, no leak) |
+| Buffer placement | 4.2 placement, `pte_kind`, `tile_mode`, `COHERENT`, `NO_SHARE`; 6.2 page sizes; sparse range |
+| Buffer mapping and sharing | 4.1, 4.3, 4.4, 5 (the mmap attribute rule), GEM_CLOSE and PRIME `EPERM` for `NO_SHARE` |
+| Synchronous VM binding | 6.1, 6.2 synchronous, 6.2.1 atomicity, all overlap and unmap rules, sparse |
+| Asynchronous VM binding | 6.2 asynchronous: bind queue order, waits, signals, no failure after accept |
+| Device queries, channels and objects | 2 (GETPARAM, GETINFO, class list), 3 (channels, objects) |
+| Execution | 6.3 EXEC, 6.5, `drm_sched` ordering, timeouts |
+| Device loss | 6.4 device loss: per-channel kill, whole-GPU loss, liveness probe |
+| Mesa backend | the whole file, as the caller |
 
-Boundary cases every owning WP's user-space test must include (each one a hole a naive
-implementation leaves):
+Boundary cases for the user-space conformance tests:
 
 - UNMAP of a range that was never bound, or has holes, succeeds; a MAP inside a sparse region over
   an already bound page succeeds and replaces it; UNMAP of the whole VA of a sparse resource with
@@ -752,10 +750,11 @@ implementation leaves):
 - a faulted job that wrote BO B, then CPU_PREP(B): `ENODEV`;
 - `VRAM|GART|COHERENT` with video memory full: the returned domain is `GART|COHERENT`.
 
-Every ioctl and every error code above has a user-space test in the owning WP; a behaviour
+Every ioctl and every error code above has a user-space test with the component of the
+table that implements it; a behaviour
 this file leaves out is undefined and a defect in this file, to be fixed by a minor version.
 
-## 11. Notes for the Mesa backend (N9)
+## 11. Notes for the Mesa backend
 
 Found by replaying NVK's real call sequences against this contract. None changes a layout.
 

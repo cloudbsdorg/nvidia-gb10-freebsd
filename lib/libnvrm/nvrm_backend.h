@@ -169,11 +169,11 @@ typedef struct nvrm_backend_ops {
 	 * answered) and returns NVRM_OK, or an enum nvrm_error. */
 	int	(*gpu_processes)(nvrm_gpu *gpu, nvrm_monitor_process *list,
 		    unsigned max, unsigned *count, int *reason);
-	/* Memory and VA (S2); NULL when the backend has none. */
+	/* Memory and VA; NULL when the backend has none. */
 	const struct nvrm_mem_ops *mem;
-	/* GPFIFO channels (S3); NULL when the backend has none. */
+	/* GPFIFO channels; NULL when the backend has none. */
 	const struct nvrm_chan_ops *chan;
-	/* OS events (S4); NULL when the backend has none. */
+	/* OS events; NULL when the backend has none. */
 	const struct nvrm_event_ops *event;
 } nvrm_backend_ops;
 

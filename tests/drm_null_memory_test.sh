@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # drm_null_memory_test.sh - nvidia-drm must never hand a NULL NVKMS memory
-# handle to the KAPI (#2103).
+# handle to the KAPI.
 #
 # The NVKMS KAPI's isVidmem() dereferences the handle it is given
 # (nvkms-kapi.c: IsVidmem() returns memory->isVidmem), so a NULL handle is

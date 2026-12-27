@@ -5490,8 +5490,8 @@ index 0000000000..013e222bb5
 +}
 +
 +/*
-+ * The owner's decision: a near miss gets no quirk, whatever it is a near
-+ * miss of.  A firmware that changes its OEM revision, its OEM table id or
++ * A near miss gets no quirk. Firmware with a different
++ * OEM revision, OEM table id or
 + * its OEM id is not matched, has no flag in effect, and is named, so that
 + * the boot line can say where to look.
 + */

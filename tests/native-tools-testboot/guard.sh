@@ -14,7 +14,7 @@
 # for the clone, and the guard uses them (with GUARD_ROOT set) to name the loader it can see.  The rule is one list
 # (GUARD_FORBID_RE) and one reader (guard_rcconf_pairs), so every caller reads the configuration the same way.
 #
-# The rule (Mark, 2026-11-22: native test results, not going through Linux):
+# Requirements for an entirely native FreeBSD test run:
 #   - modules: no loaded kld FILE other than the kernel whose name contains "linux" (the Linuxulator linux.ko,
 #     linux64.ko, linux_common.ko; LinuxKPI linuxkpi.ko, linuxkpi_video.ko; the optional NVIDIA bridges nvidia_linux.ko
 #     and nvidia_modeset_linux.ko; any future one) or has a part that starts with lkpi, lindebugfs, linsysfs,
@@ -703,7 +703,7 @@ guard_ko_native()
 	rm -f "$_sd.out"
 	_bad=
 	for _x in $_d; do if guard_layer_name "$_x"; then _bad="$_bad $_x"; fi; done
-	if [ -n "$_bad" ]; then echo "fail ${_k##*/} depends on$_bad: it needs the Linux layer; build nvidia.ko and nvidia-modeset.ko from main (no Linux dependency since #2363) and stage them with -m"; return 1; fi
+	if [ -n "$_bad" ]; then echo "fail ${_k##*/} depends on$_bad: it needs the Linux layer; build nvidia.ko and nvidia-modeset.ko without Linux dependencies and stage them with -m"; return 1; fi
 	_ul=$(guard_undef "$_k"); _us=$?
 	[ "$_us" = 0 ] || { echo "$_ul"; return "$_us"; }
 	_ll=$(guard_lkpi_imports "$_k" "$@"); _ls=$?

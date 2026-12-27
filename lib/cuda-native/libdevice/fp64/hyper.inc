@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/hyper.inc - sinh, cosh, tanh, asinh, acosh, atanh in double (Track
- * #2433, S4b).  Documented bounds (CUDA Math API): sinh 2, cosh 1, tanh 1,
+ * fp64/hyper.inc - sinh, cosh, tanh, asinh, acosh, atanh in double.
+ * Documented bounds (CUDA Math API): sinh 2, cosh 1, tanh 1,
  * asinh 3, acosh 3, atanh 2 ulp.  Method: below 0.35 the Taylor series of
  * sinh and cosh in double-double; above, exp(|x|) from exp_log.inc as a
  * double-double and sinh = (E - 1/E) / 2, cosh = (E + 1/E) / 2, tanh =

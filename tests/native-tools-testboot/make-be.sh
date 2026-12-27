@@ -76,8 +76,8 @@
 #      Linuxulator or LinuxKPI (kldxref -d -v, nm -u); nvrm-info, libnvrm.so.1, mem_probe and chan_probe are
 #      FreeBSD-branded ELF;
 #   3. writes the evidence of the rows that cannot run natively (static-rows/): the uvm rows from UVM_KO's
-#      dependencies, PRIME from DRM_KO's, the render uAPI from the commit's tree; the S2 memory row and the S3
-#      channel row are not one of them: mem_probe and chan_probe are staged and run, so their rows are measured
+#      dependencies, PRIME from DRM_KO's, the render uAPI from the commit's tree; the memory and
+#      channel rows are not one of them: mem_probe and chan_probe are staged and run, so their rows are measured
 #      on the card;
 #   4. bectl create -e BASE BE, mounts it under a new root-owned directory of /var/run, refuses a clone with an
 #      nvidia module in /boot/modules or /boot/kernel or a loader.conf that loads a Linux, LinuxKPI, drm or nvidia
@@ -341,7 +341,7 @@ for _k in nvidia_gsp_ga10x_fw.ko nvidia.ko nvidia-modeset.ko; do
 	_d=$(deps "$STAGE/$_k") || { echo "make-be.sh: cannot read the dependencies of $_k" >&2; exit 1; }
 	[ -n "$_d" ] || { echo "make-be.sh: kldxref reports no dependency at all for $_k (not even kernel): it could not read it" >&2; exit 1; }
 	_bad=$(printf '%s\n' "$_d" | grep -iE 'linux|drm|dmabuf' | tr '\n' ' ')
-	[ -z "$_bad" ] || { echo "make-be.sh: $_k depends on $_bad: not a native module; build nvidia.ko and nvidia-modeset.ko from main (no Linux dependency since #2363) and stage them with -m" >&2; exit 1; }
+	[ -z "$_bad" ] || { echo "make-be.sh: $_k depends on $_bad: not a native module; build nvidia.ko and nvidia-modeset.ko without Linux dependencies and stage them with -m" >&2; exit 1; }
 	_l=$(guard_undef "$STAGE/$_k") || { echo "make-be.sh: ${_l#* }" >&2; exit 1; }
 	echo "native $_k: depends on $(printf '%s\n' "$_d" | tr '\n' ' ')"
 done
@@ -442,7 +442,7 @@ if [ "$COMMIT" != unchecked-test-hook ] && git_ ls-tree -r --name-only "$COMMIT"
 else
 	printf 'not-available\nthe render uAPI is a header and documents only (driver/core/render-uapi/nvidia-drm-render.h, docs/RENDER-UAPI.md) at commit %s: no kernel module serves it yet\n' "$COMMIT" > "$SR/render-uapi"
 fi
-# the S2 memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
+# the memory row is not a static row: the kit stages mem_probe and the one-shot runs it (row nvrm-s2-memory)
 for _p in "$SR"/*; do echo "static row ${_p##*/}: $(head -1 "$_p")"; done
 [ "$UVMSTAGE" = 0 ] || echo "uvm rows: uvm-ioctl-suite, uvm-owner-probe and uvm-owner-race run at boot (no static row)"
 

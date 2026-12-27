@@ -4,7 +4,7 @@
 #
 # drm_fault_index_test.sh - the FreeBSD build of nvidia-drm's GEM fault
 # handlers must map each page of a buffer to its own page and must not panic
-# on a bad index (#2101).
+# on a bad index.
 #
 # linuxkpi's pager passes vmf->pgoff = 0 and the page index in vmf->address
 # (vma->vm_start = 0), and its vmf_insert_pfn() uses the pfn as given.

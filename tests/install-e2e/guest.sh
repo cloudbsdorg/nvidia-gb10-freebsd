@@ -5,7 +5,7 @@
 # guest.sh - the stock-install test, run INSIDE a fresh stock FreeBSD
 # machine (a VM made by run.sh, or any machine you are willing to install
 # on) as a normal user.  It knows nothing about the repository it tests
-# beyond the project Makefile contract (skill project-makefile-contract):
+# beyond the project Makefile contract:
 #
 #   git clone REPO; make preflight; make install-prereqs YES=1;
 #   make install YES=1; make configure YES=1 (when the repo has it);

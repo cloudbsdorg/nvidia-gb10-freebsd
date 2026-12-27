@@ -132,19 +132,19 @@ check_docs() {
 		grep -q "^#define[[:space:]]*$id\([[:space:]]\|(\)" "$H" || echo "the prose names $id, which the header does not define"
 	done >"$W/ids.txt"
 	[ -s "$W/ids.txt" ] && { cat "$W/ids.txt"; _rc=1; }
-	# man page prose for the rules reviewers asked to see
+	# man page contract details
 	awk '/^\.It Dv DRM_IOCTL_NVR_EXEC/ {s=1; next} /^\.It Dv/ {s=0} s' "$_man" | grep -q 'NVR_EXEC_PUSH_LEN_MAX' || { echo "man page: EXEC does not name NVR_EXEC_PUSH_LEN_MAX"; _rc=1; }
 	awk '/^\.It Dv DRM_IOCTL_NVR_GETPARAM/ {s=1; next} /^\.It Dv/ {s=0} s' "$_man" | grep -q 'rounded down' || { echo "man page: GETPARAM does not say the free video memory is rounded down"; _rc=1; }
 	awk '/^\.It Dv DRM_IOCTL_NVR_CHANNEL_ALLOC/ {s=1; next} /^\.It Dv/ {s=0} s' "$_man" | grep -q '1-based' || { echo "man page: CHANNEL_ALLOC does not say engine_instance is 1-based"; _rc=1; }
 	awk '/^\.It Er ENODEV/ {s=1; next} /^\.It Er/ {s=0} /^\.Sh / {s=0} s' "$_man" | grep -q 'CHANNEL_FREE' || { echo "man page: ENODEV does not say to free the channel"; _rc=1; }
 	awk '/^\.It Er ENOSPC/ {s=1; next} /^\.It Er/ {s=0} /^\.Sh / {s=0} s' "$_man" | grep -q 'wait\|drain' || { echo "man page: ENOSPC gives no next step"; _rc=1; }
-	# review fixes B1, B2 and the N9 notes
+	# channel classes, sparse mapping and Mesa backend notes
 	tr '\n' ' ' <"$_doc" | tr -s ' ' | grep -q 'for `GR`, the 3D, compute, copy, inline-to-memory and 2D classes' || { echo "document: a GR channel must list the copy class"; _rc=1; }
 	grep -q 'copy' "$H_DIR/nvidia-drm-render.h" && sed -n '/define[[:space:]]*NVR_ENGINE_GR/p' "$H_DIR/nvidia-drm-render.h" | grep -q copy || { echo "header: NVR_ENGINE_GR comment must list copy"; _rc=1; }
 	awk '/^\.It Dv DRM_IOCTL_NVR_CHANNEL_ALLOC/ {s=1; next} /^\.It Dv/ {s=0} s' "$_man" | grep -q 'copy object' || { echo "man page: CHANNEL_ALLOC must list the copy object"; _rc=1; }
 	tr '\n' ' ' <"$_doc" | tr -s ' ' | grep -q 'UNMAP treats holes as no-ops' || { echo "document: UNMAP must treat holes as no-ops"; _rc=1; }
 	tr '\n' ' ' <"$_doc" | tr -s ' ' | grep -q 'MAP inside a sparse region replaces' || { echo "document: a MAP inside a sparse region must replace mappings"; _rc=1; }
-	grep -q '^## 11\. Notes for the Mesa backend' "$_doc" || { echo "document: the section of notes for N9 is missing"; _rc=1; }
+	grep -q '^## 11\. Notes for the Mesa backend' "$_doc" || { echo "document: the Mesa backend notes is missing"; _rc=1; }
 	grep -q 'EACCES' "$_doc" || { echo "document: the mmap authorisation rule (EACCES) is missing"; _rc=1; }
 	awk '/^\.It Er EBUSY/ {s=1; next} /^\.It Er/ {s=0} /^\.Sh / {s=0} s' "$_man" | grep -q 'VM_INIT' || { echo "man page: EBUSY does not mention VM_INIT"; _rc=1; }
 	awk '/^\.It Er ENOSPC/ {s=1; next} /^\.It Er/ {s=0} /^\.Sh / {s=0} s' "$_man" | grep -q 'open the device again' || { echo "man page: ENOSPC does not say to open the device again"; _rc=1; }

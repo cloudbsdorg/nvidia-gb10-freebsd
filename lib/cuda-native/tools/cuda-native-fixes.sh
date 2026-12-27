@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # cuda-native-fixes.sh - the fixes the SDK applies for a particular clang, and
-# the probe that decides whether the clang at hand needs each one (Track
-# #2804).  Sourced by mksdk.sh.  A fix is never decided from a version number:
+# the probe that decides whether the clang at hand needs each one.
+# Sourced by mksdk.sh.  A fix is never decided from a version number:
 # the clang is asked, by compiling a minimal CUDA file against the SDK tree
 # with the fix left out.
 #

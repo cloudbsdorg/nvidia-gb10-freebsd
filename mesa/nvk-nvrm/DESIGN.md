@@ -14,8 +14,8 @@ aligned accesses of 1, 2, 4 or 8 bytes. See `nvrm_mem(3)` for the mapping rules.
 | Input | Version | Evidence |
 |---|---|---|
 | Mesa | **26.3.1** (2026-11-18), the newest release on archive.mesa3d.org when checked live on 2026-11-22 | SHA256 `4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961`, the same as in the release notes |
-| libnvrm S1 | origin/main `7e28d7b` | `lib/libnvrm/include/nvrm/nvrm.h` |
-| libnvrm S2 | revision `4a745c7` | `lib/libnvrm/include/nvrm/nvrm.h` at `4a745c7` has SHA256 `85cb8807ecda8a815fd3593f324baa05646f6e1cf264fefe815eeaa6c0a1152f`. The S2 rows of section 3 were checked against it: the client calls are `nvrm_client_open` and `nvrm_client_close`. The remaining interface requirements (PTE kind, fixed or second CPU mapping, `nvrm_mem_info.handle`, unmap by VA range) are still gaps |
+| libnvrm device discovery | origin/main `7e28d7b` | `lib/libnvrm/include/nvrm/nvrm.h` |
+| libnvrm memory and VA | revision `4a745c7` | `lib/libnvrm/include/nvrm/nvrm.h` at `4a745c7` has SHA256 `85cb8807ecda8a815fd3593f324baa05646f6e1cf264fefe815eeaa6c0a1152f`. The memory and VA calls in section 3 were checked against it: the client calls are `nvrm_client_open` and `nvrm_client_close`. The remaining interface requirements (PTE kind, fixed or second CPU mapping, `nvrm_mem_info.handle`, unmap by VA range) are still gaps |
 | RM headers | open-gpu-kernel-modules `580.178.04` (MIT) | the `ogkm_tag` line of the repository root `SOURCES` |
 | Class and method headers for push buffers | Mesa `src/nouveau/headers/nvidia/classes/` (MIT, from open-gpu-doc) | see section 5 for the trimmed `clc96f.h` |
 
@@ -72,7 +72,7 @@ lock.**
     with its releases (the non-stall interrupt);
   - `NV2080_NOTIFIERS_RC_ERROR`.
 
-  The exact notifier indices are verified in S4. Because these bindings are
+  The exact notifier indices need verification for semaphore notifications. Because these bindings are
   not per channel, a channel created after the descriptor was opened is
   covered without rebinding.
 - **The one per-object exception:** a sync shared with another process
@@ -141,27 +141,27 @@ Longer reasoning is in section 3.3.
 
 | nvkmd op | libnvrm call (stage) | RM class or control | Planned stub behaviour |
 |---|---|---|---|
-| `try_create_pdev_for_nvrm` | `nvrm_device_get`, `nvrm_device_info_get` (S1) | `NV0000_CTRL_CMD_GPU_*`, `GPU_GET_INFO_V2`, `GR_GET_INFO`, class list | to work: fills `nv_device_info` (section 6) |
-| `pdev.destroy` | `nvrm_close` (S1) | free the root client | to work |
+| `try_create_pdev_for_nvrm` | `nvrm_device_get`, `nvrm_device_info_get` | `NV0000_CTRL_CMD_GPU_*`, `GPU_GET_INFO_V2`, `GR_GET_INFO`, class list | to work: fills `nv_device_info` (section 6) |
+| `pdev.destroy` | `nvrm_close` | free the root client | to work |
 | `pdev.get_vram_used` | none yet: `has_get_vram_used = false` | `FB_GET_INFO_V2` | returns 0 |
 | `pdev.get_drm_primary_fd` | none | none | NULL op (returns -1) |
-| `pdev.create_dev` | `nvrm_client_open(NVRM_OPEN_ALLOW_MAP)`, `nvrm_vaspace_info_get` (S2) | `NV01_DEVICE_0`, `NV20_SUBDEVICE_0`, `FERMI_VASPACE_A` | every `vkCreateDevice` returns `VK_ERROR_FEATURE_NOT_PRESENT` and logs the stub line (3.3) |
-| `dev.get_gpu_timestamp` | `nvrm_gpu_timestamp` (**S3**) | `NVC361_TIME_0/1` in USERMODE (3.3) | returns 0 |
-| `dev.alloc_mem` | `nvrm_mem_alloc` (S2): `LOCAL`/`VRAM` to `NVRM_MEM_VRAM`, `GART` to `NVRM_MEM_SYSMEM` (GB10: always system memory) | `NV01_MEMORY_LOCAL_USER` / `NV01_MEMORY_SYSTEM` via `NVOS32` | not reached |
+| `pdev.create_dev` | `nvrm_client_open(NVRM_OPEN_ALLOW_MAP)`, `nvrm_vaspace_info_get` | `NV01_DEVICE_0`, `NV20_SUBDEVICE_0`, `FERMI_VASPACE_A` | every `vkCreateDevice` returns `VK_ERROR_FEATURE_NOT_PRESENT` and logs the stub line (3.3) |
+| `dev.get_gpu_timestamp` | `nvrm_gpu_timestamp` | `NVC361_TIME_0/1` in USERMODE (3.3) | returns 0 |
+| `dev.alloc_mem` | `nvrm_mem_alloc`: `LOCAL`/`VRAM` to `NVRM_MEM_VRAM`, `GART` to `NVRM_MEM_SYSMEM` (GB10: always system memory) | `NV01_MEMORY_LOCAL_USER` / `NV01_MEMORY_SYSTEM` via `NVOS32` | not reached |
 | `dev.alloc_tiled_mem` | **gap**: no PTE kind or compression in `nvrm_mem_params` | `NVOS32_ATTR_*` | `has_alloc_tiled = false` |
-| `dev.import_dma_buf` | `nvrm_mem_import_fd` (S2) for RM export fds; real dma-buf is S6' | `NV_ESC_RM_IMPORT_OBJECT_FROM_FD` | `has_dma_buf = false` |
-| `dev.alloc_va` | `nvrm_va_reserve` (S2): `SPARSE`, `ALLOC_FIXED`; `REPLAY` from a range the backend reserves at the top | `NV50_MEMORY_VIRTUAL` | not reached |
-| `dev.create_ctx` | `nvrm_chan_create` (**S3**) | section 4 | not reached |
-| `mem.free` | `nvrm_mem_free` (S2) | free | n/a |
-| `mem.map` | `nvrm_mem_map_cpu` (S2); **gaps**: fixed address, a second mapping | `NV_ESC_RM_MAP_MEMORY` + mmap | n/a |
+| `dev.import_dma_buf` | `nvrm_mem_import_fd` for RM export fds; dma-buf import requires a separate interface | `NV_ESC_RM_IMPORT_OBJECT_FROM_FD` | `has_dma_buf = false` |
+| `dev.alloc_va` | `nvrm_va_reserve`: `SPARSE`, `ALLOC_FIXED`; `REPLAY` from a range the backend reserves at the top | `NV50_MEMORY_VIRTUAL` | not reached |
+| `dev.create_ctx` | `nvrm_chan_create` | section 4 | not reached |
+| `mem.free` | `nvrm_mem_free` | free | n/a |
+| `mem.map` | `nvrm_mem_map_cpu`, more than one per object; **gap**: fixed address | `NV_ESC_RM_MAP_MEMORY` + mmap | n/a |
 | `mem.overmap` | **gap**: replace-first order (3.3) | none (CPU side) | `has_overmap = false` |
 | `mem.sync_to_gpu`, `sync_from_gpu` | cached sysmem: cache clean/invalidate by range (`util/cache_ops.h`); WC or Device: no-op | none | n/a |
-| `mem.export_dma_buf` | `nvrm_mem_export_fd` (S2): an RM export fd (OPAQUE_FD), not a dma-buf | `NV_ESC_RM_EXPORT_OBJECT_TO_FD` | n/a |
+| `mem.export_dma_buf` | `nvrm_mem_export_fd`: an RM export fd (OPAQUE_FD), not a dma-buf | `NV_ESC_RM_EXPORT_OBJECT_TO_FD` | n/a |
 | `mem.log_handle` | RM handle (`nvrm_mem_info.handle`) | none | n/a |
-| `va.free` | `nvrm_va_release` (S2) | free | n/a |
-| `va.bind_mem` | `nvrm_mem_map_gpu` (S2) at `va->addr + va_offset_B` | `NV_ESC_RM_MAP_MEMORY_DMA`, `DMA_OFFSET_FIXED` | n/a |
-| `va.unbind` | `nvrm_mem_unmap_gpu` (S2); **gap**: unmap by VA range | `NVOS47` | n/a |
-| `ctx.exec` | `nvrm_chan_submit` (**S3**) | GPFIFO, `GP_PUT`, doorbell | not reached |
+| `va.free` | `nvrm_va_release` | free | n/a |
+| `va.bind_mem` | `nvrm_mem_map_gpu` at `va->addr + va_offset_B` | `NV_ESC_RM_MAP_MEMORY_DMA`, `DMA_OFFSET_FIXED` | n/a |
+| `va.unbind` | `nvrm_mem_unmap_gpu`; **gap**: unmap by VA range | `NVOS47` | n/a |
+| `ctx.exec` | `nvrm_chan_submit` | GPFIFO, `GP_PUT`, doorbell | not reached |
 | `ctx.bind` | `bind_mem`/`unbind` on a worker thread (3.3) | as above | not reached |
 | `ctx.wait` | GPU: semaphore acquire, except on an imported sync, which goes to the CPU-side worker (3.3); bind ctx: the worker | section 5 | not reached |
 | `ctx.signal` | GPU: semaphore release, then flush; bind ctx: the worker | section 5 | not reached |
@@ -187,7 +187,7 @@ Longer reasoning is in section 3.3.
   wraps between reads must still give a monotonic value.
 - **`mem.map`:** NVK needs an internal mapping and a client mapping of the same
   object at the same time, and `NVKMD_MEM_MAP_FIXED` for the client mapping.
-  S2 has one CPU mapping per object and no fixed address. Unless BAR mappings
+  libnvrm allows more than one CPU mapping per object, but no fixed address. Unless BAR mappings
   are known to be Normal memory, `mem.map` of an `NVRM_MEM_VRAM`
   object is refused with `VK_ERROR_MEMORY_MAP_FAILED` (note 6.2).
 - **`mem.overmap`:**
@@ -211,7 +211,7 @@ Longer reasoning is in section 3.3.
   page) and reads back as zero-filled memory. A 10^5-iteration overmap loop
   on one object must leave the client's
   RM mapping count where it started.
-- **`va.unbind`:** the S2 call takes the mem object, and nvkmd `unbind` gives
+- **`va.unbind`:** the libnvrm call takes the mem object, and nvkmd `unbind` gives
   only a VA range. Either libnvrm unmaps by range, or the backend keeps a VA
   to (mem, offset) interval map per va.
 - **The CPU-side worker.** Each queue has one worker thread, which does the
@@ -226,7 +226,7 @@ Longer reasoning is in section 3.3.
     holds the waiting batch until the value is reached.
   - **`copy_sync_payloads` from an imported source** (section 5): the same.
 
-## 4. Channels (libnvrm S3)
+## 4. Submission channels
 
 One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
 
@@ -247,7 +247,7 @@ One `nvkmd_ctx` with any of `COPY`, `2D`, `3D`, `M2MF` or `COMPUTE` becomes:
 - **copy** (`BLACKWELL_DMA_COPY_B` 0xcab5, `_A` on GB10x): a context that asks
   for `COPY` only gets a TSG and channel on a copy engine. Whether a channel
   on the graphics runlist can also host the copy class, which NVK's graphics
-  queue uses in the same push stream, is **not known**. The S3 spike answers
+  queue uses in the same push stream, is **not known**. The channel submission probe answers
   it. If it cannot, the backend must not offer `COPY` on a graphics
   context. NVK's copies on that queue then need another path, and that is a
   driver capability to verify. Fake
@@ -315,7 +315,7 @@ the submit path.
 
 The same sequence goes into the shared encoder path used by uvm-bsd. A unit
 test checks the barrier sequence in the encoder output, because a hardware
-stress row may never hit the window. No syscall is needed per submit. The S3
+stress row may never hit the window. No syscall is needed per submit. The channel submission probe
 test boot has a stress row: 10^6 single-entry submits, each followed by a
 wait, with no timeout allowed.
 
@@ -396,7 +396,7 @@ The fake backend runs the GPFIFO: it decodes entries, runs NOP, semaphore
 release and acquire, and copy methods, and records the rest. CI drives NVK's
 own init push through it.
 
-## 5. Fences: one RM semaphore model in place of DRM syncobj (libnvrm S4)
+## 5. Fences: one RM semaphore model in place of DRM syncobj
 
 NVK hands its sync types to the Vulkan runtime (`pdev->sync_types`;
 `nvk_mem_stream.c` uses `sync_types[0]`). The nvrm backend provides **one
@@ -419,13 +419,13 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   interrupt method**, which raises the semaphore-release notification that
   CPU waiters and ring-space waiters sleep on (section 3.1). Without it, every
   GPU-signalled CPU wait would wake only at the slice timeout. The method's
-  name and encoding are verified in the S3 spike (section 9). A fake decode
+  name and encoding are verified in the channel submission probe (section 9). A fake decode
   test asserts that the backend's release segment contains it, and a hardware
   row checks that a GPU release wakes a CPU waiter within T_wake with the
   slice at 10 s. Mesa's copy of `clc96f.h` and the RM copy
   are both trimmed: they carry no `ACQ_CIRC_GEQ` and no 64-bit payload value.
   Both are in `clc86f.h`, and the GB10x and GB20x values are **to be verified** in the
-  S3 spike (a fake-backend decode test plus one hardware release).
+  channel submission probe (a fake-backend decode test plus one hardware release).
 - **GPU wait:** semaphore acquire on the 64-bit value. The acquire in
   `clc86f.h` is `ACQ_CIRC_GEQ`, a wraparound compare: it passes when
   `(int64_t)(current - wanted) >= 0`, which is not a plain `>=`. The design
@@ -433,7 +433,7 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   - the CPU wait uses the same signed difference;
   - `maxTimelineSemaphoreValueDifference` is reported as at most `2^63 - 1`.
 
-  If the S3 spike finds a strict (non-circular) 64-bit GEQ acquire on
+  If the channel submission probe finds a strict (non-circular) 64-bit GEQ acquire on
   GB10x and GB20x, it may replace this, with the CPU side changed to match. Fake
   decode tests, with the GPU acquire and the CPU wait checked separately:
   - `current = 0`, `wanted = 2^63 - 1` (inside the advertised difference):
@@ -457,8 +457,7 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   `NV_SEMAPHORE_SURFACE` (the exception in section 3.1). Every sleep is
   capped and reads the mapped error notifiers of every live channel
   (section 4). The FreeBSD way to wait is `kevent(2)` on the device fd, which
-  needs `d_kqfilter` in `nvidia_dev.c` (S4, a kernel change, heavy tier, test
-  boot). Until then, `poll(2)` works, because the cdev already has `d_poll`.
+  needs `d_kqfilter` in `nvidia_dev.c` (which requires a kernel change and boot test). Until then, `poll(2)` works, because the cdev already has `d_poll`.
 - **CPU signal:** a store-release of the value, then a wake with
   `NV2080_CTRL_CMD_EVENT_SET_TRIGGER` on the device notification (section 3.1).
 - **vk_sync features for V1:** `TIMELINE | GPU_WAIT | GPU_MULTI_WAIT |
@@ -488,23 +487,22 @@ native timeline sync type**, `nvkmd_nvrm_sync`:
   allocation cannot have. A size check alone would accept any one-page buffer.
   Anything that is not a semaphore surface is refused with
   `VK_ERROR_INVALID_EXTERNAL_HANDLE`. Fake test: export a one-page
-  `VkDeviceMemory` and import it as a semaphore; it must be refused. If the S4
-  spike finds that 0xda objects cannot be exported, the fallback is a weaker
+  `VkDeviceMemory` and import it as a semaphore; it must be refused. If the semaphore export probe finds that 0xda objects cannot be exported, the fallback is a weaker
   check, and the documentation then says plainly that a shared value is only
   as trustworthy as its exporter. `SYNC_FD` is not
   advertised: it needs the cross-vendor `gpusync(9)` bridge. The compositor's
-  explicit sync on the native seat uses the same 64-bit semaphores (S8').
+  explicit sync on the native seat uses the same 64-bit semaphores.
 - **Device loss:** a wait that finds an error in the mapped error notifier of
   any live channel of the device returns `VK_ERROR_DEVICE_LOST` (section 4).
 
 The kernel has no scheduler and no syncobj: ordering is in-order channels plus
 semaphore acquires. This is the model NVIDIA's own user space uses on RM. Its
 goal is to reach the submit latency Linux has. That is not measured yet; the
-S3 exit measures it.
+channel submission probe measures it.
 
 ## 6. Device information: `nvrm_device_info` to `nv_device_info`
 
-| `nv_device_info` | Source (S1 unless marked) |
+| `nv_device_info` | Source |
 |---|---|
 | `type` | `SOC` only on a positive signal, otherwise `DIS` (note 6.1) |
 | `pci.{domain,bus,dev,func,revision_id}`, `device_id` | `pci_*` |

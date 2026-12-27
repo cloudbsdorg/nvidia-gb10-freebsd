@@ -423,7 +423,7 @@ run_mutant location-not-decimal nv_arch_floor.c \
 run_mutant log-not-against-parent nv_arch_floor.c \
 	's/device_printf(pdev != NULL ? pdev : dev, "nvidia: %s\\n", line);/device_printf(dev, "%s\\n", line);/'
 
-# The three defects the merge review named: the read is not bounded by the
+# The three failure cases are these: the read is not bounded by the
 # size of the BAR, the mapping is not tested for NULL, and the mapping does
 # not go through the memory-attribute policy of the project.
 run_mutant bar-size-check-removed nv_arch_floor.c \

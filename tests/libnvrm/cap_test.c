@@ -78,7 +78,7 @@ fake_case(void)
 	fd = nvrm_fake_fd();
 	CHECK(fd >= 0);
 	/* the descriptor's rights: ioctl and event only, with or without the
-	 * allocation opt-in: S1 maps nothing, so no mapping right is held */
+	 * allocation opt-in: the device descriptor holds no mapping right */
 	CHECK_EQ(cap_rights_get(fd, &have), 0);
 	CHECK(cap_rights_is_set(&have, CAP_IOCTL));
 	CHECK(!cap_rights_is_set(&have, CAP_MMAP_RW));
@@ -183,7 +183,7 @@ rm_case(void)
 		    NVOS21_PARAMETERS), &ap), -1);
 		CHECK_EQ(errno, ENOTTY);
 	}
-	/* ... but even with the opt-in there is no mapping right: S1 cannot
+	/* ... but even with the opt-in the device descriptor still cannot
 	 * map memory in capability mode (the docs say so) */
 	{
 		cap_rights_t held;

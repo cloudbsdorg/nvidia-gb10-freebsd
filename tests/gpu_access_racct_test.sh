@@ -6,7 +6,7 @@
 # (RACCT) is really linked into nvidia.ko, or the module honestly says it is
 # unavailable.
 #
-# The finding (merge review of c3cf17a): <sys/racct.h> makes racct_add_cred(),
+# <sys/racct.h> makes racct_add_cred(),
 # racct_sub_cred() and racct_get_available() inline no-ops unless the module
 # is compiled with RACCT, and the module build never saw the kernel's option
 # set, so `nm -u nvidia.ko | grep racct` was empty and rctl(8) never saw the

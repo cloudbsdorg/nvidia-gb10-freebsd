@@ -320,7 +320,7 @@ attach_has_get "$SUBR"; [ $? -eq 1 ] && ok "nvidia_attach() does not call firmwa
 awk '{ print } /^int nvidia_attach\(/ { print "    (void)firmware_get(\"x\");" }' "$SUBR" > "$TMPD/attach.plant.c"
 attach_has_get "$TMPD/attach.plant.c"; [ $? -eq 0 ] && ok "plant: firmware_get() added to nvidia_attach goes red" || bad "plant: firmware_get in attach not seen"
 
-# Cross-references to this repository's own pages (nvidia_linux(4) from #2363,
+# Cross-references to this repository's own pages (nvidia_linux(4),
 # nvidia_drm_render(4)) are not installed where mandoc looks; only that
 # message is allowed (the filter of tests/linux_bridge_test.sh, minus the
 # self-reference). mandoc must exit 0, or exit non-zero having printed only

@@ -418,7 +418,7 @@ expect_rc "mksdk.sh fills an existing empty directory" $? 0
 # Fixture clangs, each one a script that stands in for clang++:
 #   old19     a clang 19 that lists nvptx64 (too old);
 #   nonvptx   a clang 21 whose target list has no nvptx64 (the base clang of
-#             a CloudBSD without #2798, and the stock one);
+#             some FreeBSD base systems);
 #   nover     lists nvptx64 and prints no version;
 #   nolayout  lists nvptx64 and fails every compile for it;
 #   noarch121 the real clang, except that it rejects sm_121 and sm_121a;
@@ -873,7 +873,7 @@ cp "$M/include/host_config.h" "$M/include/never_included.h"
 includes_exactly "$M" deadstub
 expect_rc "mutant: an extra header that clang never includes is noticed" $? 1
 
-# ---- the SDK and clang 21 (Tracks #2433 and #2804) ----------------------------
+# ---- the SDK and clang 21 ----------------------------
 # The two gaps of clang 21's CUDA wrapper are absorbed by the SDK: INT_MAX
 # needs <limits.h>, and the wrapper includes texture_fetch_functions.h
 # unconditionally.  mksdk.sh probes the clang that builds the tree and applies
@@ -1074,7 +1074,7 @@ rc=$?
 [ $rc -eq 0 ] && [ ! -s "$W/mandoc-cnc.out" ]
 expect_rc "cuda-native-clang.1 is mandoc -T lint -W warning clean" $? 0
 
-# ---- C1.1 round B: full compile, link and launch stubs ---------------------
+# ---- Full compile, link and launch stubs ---------------------
 SCHEMAS=$SDK/share/cuda-native/schema
 native_rel=$(sed -n 's/^#define CUDA_NATIVE_VERSION \([0-9][0-9]*\)$/\1/p' "$CN/sdk/include/cuda.h")
 native_version=$(printf '%d.%d.%d' \

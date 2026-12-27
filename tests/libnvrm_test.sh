@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# libnvrm_test.sh - the whole libnvrm suite (memory #2419), on a FRESH COPY
+# libnvrm_test.sh - the whole libnvrm suite, on a FRESH COPY
 # of the STAGED content (checkout-index; after a commit that is the commit),
 # built out of tree with base LLD.  Stage new files before running it.  No
 # hardware and no loaded driver are needed: the fake backend and a scripted

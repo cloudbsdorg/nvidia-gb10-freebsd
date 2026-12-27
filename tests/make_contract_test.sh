@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# make_contract_test.sh - the root Makefile and scripts/make.sh (skill
-# project-makefile-contract), run as a normal user, with a planted build so
+# make_contract_test.sh - the root Makefile and scripts/make.sh, run as a normal user, with a planted build so
 # nothing is compiled:
 #   (a) bmake and GNU make: help prints "purpose: application" first, purpose
 #       prints the value, the documented targets are listed, the install

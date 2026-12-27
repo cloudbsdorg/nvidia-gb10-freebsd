@@ -213,78 +213,14 @@ hook_capmode(void)
 	return (capmode);
 }
 
-/* #lizard forgives -- one scripted scenario, steps share state; split tracked as DEBT on #2419 */
 static void
-test_cpu_map(void)
+test_cpu_map_descriptor_and_backend_failures(nvrm_client *cl)
 {
-	nvrm_client *cl;
 	nvrm_mem *m, *m2, *m3;
 	nvrm_mem_info mi = { sizeof(mi) };
 	nvrm_client_stats st = { sizeof(st) };
-	void *addr, *addr2;
-	uint8_t buf[4096], back[4096];
-	uint64_t va;
+	void *addr;
 	int n;
-
-	setup("discrete", "amd64");
-	/* the default client refuses */
-	cl = open_client(0, 0, 0);
-	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_E_DENIED);
-	CHECK(strstr(nvrm_client_errmsg(cl), "NVRM_OPEN_ALLOW_MAP") != NULL);
-	CHECK_EQ(nvrm_mem_read(m, 0, buf, 4), NVRM_E_INVAL);	/* not mapped */
-	nvrm_mem_free(m);
-	nvrm_client_close(cl);
-
-	cl = open_client(NVRM_OPEN_ALLOW_MAP, 2, 1);
-	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
-	/* protection errors, then a mapping */
-	CHECK_EQ(nvrm_mem_map_cpu(m, 0, &addr), NVRM_E_INVAL);
-	CHECK_EQ(nvrm_mem_map_cpu(m, 8, &addr), NVRM_E_INVAL);
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &addr), NVRM_OK);
-	CHECK(addr != NULL);
-	nvrm_mem_info_get(m, &mi);
-	CHECK_EQ(mi.cpu_mapped, 1);
-	/* a second mapping of the same object is allowed */
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr2), NVRM_OK);
-	CHECK(addr2 != addr);
-	nvrm_mem_info_get(m, &mi);
-	CHECK_EQ(mi.cpu_mapped, 1);
-	CHECK_EQ(mi.cpu_mappings, 2);
-	stats_get(cl, &st);
-	CHECK_EQ(st.live_cpu_maps, 2);
-	/* the accessors: bounds, and the bytes arrive */
-	fill(buf, sizeof(buf), 3);
-	CHECK_EQ(nvrm_mem_write(m, 5, buf, 4096), NVRM_OK);
-	CHECK_EQ(nvrm_mem_read(m, 5, back, 4096), NVRM_OK);
-	CHECK(memcmp(buf, back, 4096) == 0);
-	CHECK(memcmp((char *)addr + 5, buf, 4096) == 0);	/* a raw pointer sees them too */
-	CHECK_EQ(nvrm_mem_write(m, 8192, buf, 1), NVRM_E_RANGE);
-	CHECK_EQ(nvrm_mem_write(m, 8190, buf, 3), NVRM_E_RANGE);
-	CHECK_EQ(nvrm_mem_write(m, UINT64_MAX, buf, 1), NVRM_E_RANGE);
-	CHECK_EQ(nvrm_mem_read(m, 8191, back, 1), NVRM_OK);
-	CHECK_EQ(nvrm_mem_read(m, 8192, back, 0), NVRM_OK);
-	/* the GPU sees what the CPU wrote */
-	va = reserve(cl, 1 * MiB, 0, 0);
-	CHECK_EQ(map_gpu(m, va, 0, 0, 0), NVRM_OK);
-	CHECK_EQ(nvrm_fake_gpu_access(cl, va + 5, back, 4096, 0), 0);
-	CHECK(memcmp(buf, back, 4096) == 0);
-	/* the unmap removes every mapping of the object */
-	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
-	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_E_INVAL);
-	stats_get(cl, &st);
-	CHECK_EQ(st.live_cpu_maps, 0);
-	/* a read-only mapping refuses the write accessor, a write-only the read */
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_OK);
-	CHECK_EQ(nvrm_mem_write(m, 0, buf, 1), NVRM_E_DENIED);
-	CHECK_EQ(nvrm_mem_read(m, 0, back, 1), NVRM_OK);
-	nvrm_mem_unmap_cpu(m);
-	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_WRITE, &addr), NVRM_OK);
-	CHECK_EQ(nvrm_mem_read(m, 0, back, 1), NVRM_E_DENIED);
-	nvrm_mem_free(m);	/* freed while mapped: the mapping and the GPU map go too */
-	stats_get(cl, &st);
-	CHECK_EQ(st.live_cpu_maps, 0);
-	CHECK_EQ(st.live_gpu_maps, 0);
 
 	/* two descriptors were pre-opened (map_slots 2): a third mapping is opened on
 	 * demand when the process is not in capability mode, and refused when it is.
@@ -359,6 +295,80 @@ test_cpu_map(void)
 		CHECK_EQ(nvrm_client_open(nvrm_device_get(ctx, 0), &o, &cl, err,
 		    sizeof(err)), NVRM_E_CAPSICUM);
 	}
+}
+
+static void
+test_cpu_map(void)
+{
+	nvrm_client *cl;
+	nvrm_mem *m;
+	nvrm_mem_info mi = { sizeof(mi) };
+	nvrm_client_stats st = { sizeof(st) };
+	void *addr, *addr2;
+	uint8_t buf[4096], back[4096];
+	uint64_t va;
+
+	setup("discrete", "amd64");
+	/* the default client refuses */
+	cl = open_client(0, 0, 0);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_E_DENIED);
+	CHECK(strstr(nvrm_client_errmsg(cl), "NVRM_OPEN_ALLOW_MAP") != NULL);
+	CHECK_EQ(nvrm_mem_read(m, 0, buf, 4), NVRM_E_INVAL);	/* not mapped */
+	nvrm_mem_free(m);
+	nvrm_client_close(cl);
+
+	cl = open_client(NVRM_OPEN_ALLOW_MAP, 2, 1);
+	m = alloc_mem(cl, NVRM_MEM_SYSMEM, 8192, 0);
+	/* protection errors, then a mapping */
+	CHECK_EQ(nvrm_mem_map_cpu(m, 0, &addr), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_map_cpu(m, 8, &addr), NVRM_E_INVAL);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ | NVRM_CPU_WRITE, &addr), NVRM_OK);
+	CHECK(addr != NULL);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mapped, 1);
+	/* a second mapping of the same object is allowed */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr2), NVRM_OK);
+	CHECK(addr2 != addr);
+	nvrm_mem_info_get(m, &mi);
+	CHECK_EQ(mi.cpu_mapped, 1);
+	CHECK_EQ(mi.cpu_mappings, 2);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 2);
+	/* the accessors: bounds, and the bytes arrive */
+	fill(buf, sizeof(buf), 3);
+	CHECK_EQ(nvrm_mem_write(m, 5, buf, 4096), NVRM_OK);
+	CHECK_EQ(nvrm_mem_read(m, 5, back, 4096), NVRM_OK);
+	CHECK(memcmp(buf, back, 4096) == 0);
+	CHECK(memcmp((char *)addr + 5, buf, 4096) == 0);	/* a raw pointer sees them too */
+	CHECK_EQ(nvrm_mem_write(m, 8192, buf, 1), NVRM_E_RANGE);
+	CHECK_EQ(nvrm_mem_write(m, 8190, buf, 3), NVRM_E_RANGE);
+	CHECK_EQ(nvrm_mem_write(m, UINT64_MAX, buf, 1), NVRM_E_RANGE);
+	CHECK_EQ(nvrm_mem_read(m, 8191, back, 1), NVRM_OK);
+	CHECK_EQ(nvrm_mem_read(m, 8192, back, 0), NVRM_OK);
+	/* the GPU sees what the CPU wrote */
+	va = reserve(cl, 1 * MiB, 0, 0);
+	CHECK_EQ(map_gpu(m, va, 0, 0, 0), NVRM_OK);
+	CHECK_EQ(nvrm_fake_gpu_access(cl, va + 5, back, 4096, 0), 0);
+	CHECK(memcmp(buf, back, 4096) == 0);
+	/* the unmap removes every mapping of the object */
+	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_OK);
+	CHECK_EQ(nvrm_mem_unmap_cpu(m), NVRM_E_INVAL);
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 0);
+	/* a read-only mapping refuses the write accessor, a write-only the read */
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_READ, &addr), NVRM_OK);
+	CHECK_EQ(nvrm_mem_write(m, 0, buf, 1), NVRM_E_DENIED);
+	CHECK_EQ(nvrm_mem_read(m, 0, back, 1), NVRM_OK);
+	nvrm_mem_unmap_cpu(m);
+	CHECK_EQ(nvrm_mem_map_cpu(m, NVRM_CPU_WRITE, &addr), NVRM_OK);
+	CHECK_EQ(nvrm_mem_read(m, 0, back, 1), NVRM_E_DENIED);
+	nvrm_mem_free(m);	/* freed while mapped: the mapping and the GPU map go too */
+	stats_get(cl, &st);
+	CHECK_EQ(st.live_cpu_maps, 0);
+	CHECK_EQ(st.live_gpu_maps, 0);
+
+	test_cpu_map_descriptor_and_backend_failures(cl);
 	teardown();
 	expect_clean("cpu map");
 }

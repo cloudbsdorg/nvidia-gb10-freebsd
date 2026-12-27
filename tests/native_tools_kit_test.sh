@@ -101,7 +101,7 @@ printf '%s\n' "\$*" >> "$T/shutdown-args"
 "$SENT/shutdown-child/shutdown" 300 &
 _child=\$!
 printf '%s\n' "\$_child" >> "$T/shutdown-children"
-# F6: the pid is not printed until the child is a process named shutdown (the fork has exec'd); a bounded poll on ps, no sleep
+# the pid is not printed until the child is a process named shutdown (the fork has exec'd); a bounded poll on ps, no sleep
 _i=0
 while [ "\$(ps -o comm= -p "\$_child" 2> /dev/null | tr -d ' ')" != shutdown ]; do
 	_i=\$((_i + 1))
@@ -147,6 +147,17 @@ SHAFILE=$STAGE/SHA256.txt
 pass=0; fail=0
 ok() { pass=$((pass + 1)); echo "ok   $*"; }
 no() { fail=$((fail + 1)); echo "FAIL $*"; }
+
+# The guide should describe the configurable return target and its default.
+normal_default=$(sed -n 's/^NORMAL=//p' "$KIT/make-be.sh")
+if [ -n "$normal_default" ] &&
+    grep -Fq 'normal boot environment selected with `-N`' "$KIT/ROWS.md" &&
+    grep -Fq "(default \`$normal_default\`)" "$KIT/ROWS.md" &&
+    grep -Fq 'Use `-b` to select a different base.' "$KIT/ROWS.md"; then
+	ok "the guide gives the configurable return target, its default and the base selector"
+else
+	no "the guide does not describe the return and base boot environments"
+fi
 skip() { echo "skip $1: $2 not set ($3)"; }
 ok "G1 sentinels are first in PATH and the exported shutdown override is a non-setuid executable stub"
 expect() {	# expect <want status> <got status> <what>
@@ -617,7 +628,7 @@ $SUMM "$T/r7" > /dev/null; [ "$(rowf "$T/r7/summary.json" load-nvidia status)" =
 mkrun "$T/r6" pass; grep -v '"row":"gpu-verify"' "$T/r6/results.jsonl" > "$T/r6/x"; mv "$T/r6/x" "$T/r6/results.jsonl"; $SUMM "$T/r6" > /dev/null; expect 1 $? "summarize: a planned row missing with no earlier failure fails"
 [ "$(rowf "$T/r6/summary.json" gpu-verify status)" = error ] && ok "summarize: the missing row is an error" || no "summarize: the missing row is not an error"
 
-# (d2) the S2 memory row of the rc one-shot: the row function itself, driven with a fixture
+# (d2) the memory row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s2_memory_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s2.sh"
 if [ -s "$T/s2.sh" ]; then
 	s2case() {	# s2case <line of results.txt> [content of mem_probe.txt]
@@ -639,20 +650,20 @@ if [ -s "$T/s2.sh" ]; then
 PASS gpu 0 (0000:01:00.0) nothing_left: ok'
 	s2summary
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
-	[ "$_s2s" = pass ] && ok "the S2 memory row: a probe that passed every step is a pass" || no "the S2 memory row: the pass fixture gave $_s2s"
+	[ "$_s2s" = pass ] && ok "the memory row: a probe that passed every step is a pass" || no "the memory row: the pass fixture gave $_s2s"
 	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
-	printf '%s' "$_s2d" | grep -q '2 GPU' && ok "the S2 memory row: the detail counts the GPUs the probe measured" || no "the S2 memory row: the detail does not count the GPUs: $_s2d"
+	printf '%s' "$_s2d" | grep -q '2 GPU' && ok "the memory row: the detail counts the GPUs the probe measured" || no "the memory row: the detail does not count the GPUs: $_s2d"
 	s2case 'FAIL mem_probe exited 3 (nvrm-info/mem_probe.txt)'
 	s2summary
 	_s2s=$(rowf "$T/s2run/summary.json" nvrm-s2-memory status)
-	[ "$_s2s" = fail ] && ok "the S2 memory row: a probe that failed is a fail" || no "the S2 memory row: the fail fixture gave $_s2s"
+	[ "$_s2s" = fail ] && ok "the memory row: a probe that failed is a fail" || no "the memory row: the fail fixture gave $_s2s"
 	_s2d=$(rowf "$T/s2run/summary.json" nvrm-s2-memory detail)
-	printf '%s' "$_s2d" | grep -q 'FAIL mem_probe exited 3' && ok "the S2 memory row: the detail holds the FAIL line" || no "the S2 memory row: the detail does not hold the FAIL line: $_s2d"
+	printf '%s' "$_s2d" | grep -q 'FAIL mem_probe exited 3' && ok "the memory row: the detail holds the FAIL line" || no "the memory row: the detail does not hold the FAIL line: $_s2d"
 else
-	no "the S2 memory row: the row function of the rc script could not be read"
+	no "the memory row: the row function of the rc script could not be read"
 fi
 
-# (d3) the S3 channel row of the rc one-shot: the row function itself, driven with a fixture
+# (d3) the channel row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s3_channel_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s3.sh"
 if [ -s "$T/s3.sh" ]; then
 	s3case() {	# s3case <line of results.txt> [content of chan_probe.txt]
@@ -676,29 +687,29 @@ PASS gpu 0 (0000:01:00.0) stress: done 100000/100000 in 3 s, every wait returned
 PASS gpu 0 (0000:01:00.0) isolation: the second channel died (state dead, error 31, gp_get 0, gp_put 2, submitted 1, completed 0)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
-	[ "$_s3s" = pass ] && ok "the S3 channel row: a probe that passed every step is a pass" || no "the S3 channel row: the pass fixture gave $_s3s"
+	[ "$_s3s" = pass ] && ok "the channel row: a probe that passed every step is a pass" || no "the channel row: the pass fixture gave $_s3s"
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	printf '%s' "$_s3d" | grep -q 'p50 6000 ns' && ok "the S3 channel row: the detail holds the latency line" || no "the S3 channel row: the detail does not hold the latency line: $_s3d"
-	printf '%s' "$_s3d" | grep -q 'done 100000/100000' && ok "the S3 channel row: the detail holds the stress line" || no "the S3 channel row: the detail does not hold the stress line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'p50 6000 ns' && ok "the channel row: the detail holds the latency line" || no "the channel row: the detail does not hold the latency line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'done 100000/100000' && ok "the channel row: the detail holds the stress line" || no "the channel row: the detail does not hold the stress line: $_s3d"
 	# a FAIL line of the probe: the row is a fail and the detail holds it
 	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) release: wait: the channel is dead (state dead, error 31)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
-	[ "$_s3s" = fail ] && ok "the S3 channel row: a probe that failed is a fail" || no "the S3 channel row: the fail fixture gave $_s3s"
+	[ "$_s3s" = fail ] && ok "the channel row: a probe that failed is a fail" || no "the channel row: the fail fixture gave $_s3s"
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	printf '%s' "$_s3d" | grep -q 'FAIL gpu 0' && ok "the S3 channel row: the detail holds the FAIL line" || no "the S3 channel row: the detail does not hold the FAIL line: $_s3d"
+	printf '%s' "$_s3d" | grep -q 'FAIL gpu 0' && ok "the channel row: the detail holds the FAIL line" || no "the channel row: the detail does not hold the FAIL line: $_s3d"
 	# a channel that timed out: the row is a fail and the status is in the detail
 	s3case 'FAIL chan_probe exited 1 (nvrm-info/chan_probe.txt)' 'FAIL gpu 0 (0000:01:00.0) isolation: the second channel is alive (state alive, error 0, gp_get 0, gp_put 2, submitted 1, completed 0)'
 	s3summary
 	_s3s=$(rowf "$T/s3run/summary.json" nvrm-s3-channel status)
 	_s3d=$(rowf "$T/s3run/summary.json" nvrm-s3-channel detail)
-	if [ "$_s3s" = fail ] && printf '%s' "$_s3d" | grep -q 'state alive'; then ok "the S3 channel row: a channel that did not die is a fail and the detail holds its status"
-	else no "the S3 channel row: the timeout fixture gave $_s3s: $_s3d"; fi
+	if [ "$_s3s" = fail ] && printf '%s' "$_s3d" | grep -q 'state alive'; then ok "the channel row: a channel that did not die is a fail and the detail holds its status"
+	else no "the channel row: the timeout fixture gave $_s3s: $_s3d"; fi
 else
-	no "the S3 channel row: the row function of the rc script could not be read"
+	no "the channel row: the row function of the rc script could not be read"
 fi
 
-# (d4) the S4 launch row of the rc one-shot: the row function itself, driven with a fixture
+# (d4) the launch row of the rc one-shot: the row function itself, driven with a fixture
 sed -n '/^row()/,/^}/p; /^s4_launch_row()/,/^}/p' "$KIT/nvidia_native_tools_testboot" > "$T/s4.sh"
 if [ -s "$T/s4.sh" ]; then
 	s4case() {	# s4case <line of results.txt> [content of launch_probe.txt]
@@ -722,44 +733,44 @@ PASS gpu 0 (0000:01:00.0 10de:2d04) launch_vid: the program in video memory: the
 INFO gpu 0 (0000:01:00.0 10de:2d04) latency_ns: p50 9000 ns, p99 9400 ns, max 12000 ns (launch, wait and read back)'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
-	[ "$_s4s" = pass ] && ok "the S4 launch row: a probe that passed every step is a pass" || no "the S4 launch row: the pass fixture gave $_s4s"
+	[ "$_s4s" = pass ] && ok "the launch row: a probe that passed every step is a pass" || no "the launch row: the pass fixture gave $_s4s"
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the S4 launch row: the detail holds the launch_sys line" || no "the S4 launch row: the detail does not hold the launch_sys line: $_s4d"
-	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the S4 launch row: the detail holds the launch_vid line" || no "the S4 launch row: the detail does not hold the launch_vid line: $_s4d"
-	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the S4 launch row: the detail holds the latency line" || no "the S4 launch row: the detail does not hold the latency line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_sys: the program in system memory' && ok "the launch row: the detail holds the launch_sys line" || no "the launch row: the detail does not hold the launch_sys line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'launch_vid: the program in video memory' && ok "the launch row: the detail holds the launch_vid line" || no "the launch row: the detail does not hold the launch_vid line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'p50 9000 ns' && ok "the launch row: the detail holds the latency line" || no "the launch row: the detail does not hold the latency line: $_s4d"
 	# a FAIL line of the probe: the row is a fail and the detail holds it with its reason
 	s4case 'FAIL launch_probe exited 1 (nvrm-info/launch_probe.txt)' 'FAIL gpu 0 (0000:01:00.0 10de:2d04) launch_sys: the wait for point 1 returned, but the word at 0x1e040 holds 0xdeadbeef, not 0xc0def00d (it was reset to 0xdeadbeef): the kernel ran and wrote nothing, or did not run; state alive, error 0'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
-	[ "$_s4s" = fail ] && ok "the S4 launch row: a probe that failed is a fail" || no "the S4 launch row: the fail fixture gave $_s4s"
+	[ "$_s4s" = fail ] && ok "the launch row: a probe that failed is a fail" || no "the launch row: the fail fixture gave $_s4s"
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the S4 launch row: the detail holds the FAIL line and its reason" || no "the S4 launch row: the detail does not hold the FAIL line: $_s4d"
+	printf '%s' "$_s4d" | grep -q 'FAIL gpu 0' && printf '%s' "$_s4d" | grep -q 'holds 0xdeadbeef, not 0xc0def00d' && ok "the launch row: the detail holds the FAIL line and its reason" || no "the launch row: the detail does not hold the FAIL line: $_s4d"
 	# a probe that did not write its file: the FAIL lines of results.txt are the detail
 	s4case 'FAIL launch_probe: timed out after 120 s'
 	s4summary
 	_s4s=$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the S4 launch row: a probe that timed out is a fail and the detail says so"
-	else no "the S4 launch row: the timeout fixture gave $_s4s: $_s4d"; fi
+	if [ "$_s4s" = fail ] && printf '%s' "$_s4d" | grep -q 'timed out after 120 s'; then ok "the launch row: a probe that timed out is a fail and the detail says so"
+	else no "the launch row: the timeout fixture gave $_s4s: $_s4d"; fi
 	# neither a FAIL line nor a probe file: the row names what is missing
 	s4case 'PASS something else'
 	s4summary
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the S4 launch row: no probe file and no FAIL line is a fail that says the file is missing"
-	else no "the S4 launch row: the missing-file fixture gave: $_s4d"; fi
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe.txt missing'; then ok "the launch row: no probe file and no FAIL line is a fail that says the file is missing"
+	else no "the launch row: the missing-file fixture gave: $_s4d"; fi
 	# the same with a probe file that holds no FAIL line
 	s4case 'PASS something else' 'INFO backend rm, 1 GPU(s)'
 	s4summary
 	_s4d=$(rowf "$T/s4run/summary.json" nvrm-s4-launch detail)
-	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the S4 launch row: a probe file with no FAIL line and no PASS summary is a fail"
-	else no "the S4 launch row: the no-FAIL fixture gave: $_s4d"; fi
+	if [ "$(rowf "$T/s4run/summary.json" nvrm-s4-launch status)" = fail ] && printf '%s' "$_s4d" | grep -q 'launch_probe did not pass'; then ok "the launch row: a probe file with no FAIL line and no PASS summary is a fail"
+	else no "the launch row: the no-FAIL fixture gave: $_s4d"; fi
 	# no results.txt at all
 	s4case ''
 	rm -f "$T/s4/nvrm-info/results.txt"
 	( OUT=$T/s4; . "$T/s4.sh"; s4_launch_row ) > "$T/s4.out" 2>&1
-	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the S4 launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the S4 launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
+	grep -q '"row":"nvrm-s4-launch","status":"fail","detail":"launch_probe.txt missing: boot_nvrm_info.sh wrote no results.txt"' "$T/s4/results.jsonl" && ok "the launch row: no results.txt is a fail that says boot_nvrm_info.sh wrote none" || no "the launch row: no results.txt gave: $(cat "$T/s4/results.jsonl" 2> /dev/null)"
 else
-	no "the S4 launch row: the row function of the rc script could not be read"
+	no "the launch row: the row function of the rc script could not be read"
 fi
 
 # (d5) the cuda-native-launch row of the rc one-shot: cuda_launch_missing, cuda_launch_eval and cuda_launch_row driven
@@ -1068,7 +1079,7 @@ else
 			stage_file "$T/obj/lib/libnvrm.so.1"
 			stage_file "$T/obj/info/nvrm-info"
 		fi
-		# the probes of the S2 and S3 rows, built against the library that was just built: the same line as the suite's
+		# the memory and channel probes, built against the library that was just built: the same line as the suite's
 		if ! stage_step probes sh "$repo/tests/libnvrm/build-probes.sh" "$T/obj/lib" "$STAGE"; then
 			stage_error="$stage_error probes-build-failed"
 		fi
@@ -1585,10 +1596,10 @@ EOF
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-marker-mutant.out" 2>&1
 	grep -q "^FAIL the marker holds 'wrong-be'" "$T/cb-marker-mutant.out" && ok "G6 control: a wrong marker is seen" || no "G6 control: check-be.sh did not reject the wrong marker"
 	printf 'nvidia-native-tools-test-20990102-1\n' > "$_marker"; chmod 0444 "$_marker"
-	# F1 control: an rc.conf.local that sets the shutdown override is refused by check-be.sh
+	# control: an rc.conf.local that sets the shutdown override is refused by check-be.sh
 	printf 'nvidia_native_tools_testboot_shutdown="/usr/bin/true"\n' > "$R/etc/rc.conf.local"
 	env TMPDIR="$T" GB10_TEST_HOOKS=1 NVNT_NO_GIT_CHECK=1 sh "$KIT/check-be.sh" -m "$R" -U -s "$SHAFILE" > "$T/cb-ovr-mutant.out" 2>&1
-	grep -q "^FAIL dead-man: an rc.conf file of the clone sets nvidia_native_tools_testboot_shutdown" "$T/cb-ovr-mutant.out" && ok "F1 control: a shutdown override in rc.conf.local is seen by check-be.sh" || no "F1 control: check-be.sh did not reject the shutdown override"
+	grep -q "^FAIL dead-man: an rc.conf file of the clone sets nvidia_native_tools_testboot_shutdown" "$T/cb-ovr-mutant.out" && ok "control: a shutdown override in rc.conf.local is seen by check-be.sh" || no "control: check-be.sh did not reject the shutdown override"
 	rm -f "$R/etc/rc.conf.local"
 	# G2 (fix 3): the shared detector file is used by BOTH check-be.sh and the host test; a blinded copy makes each miss a planted bare call
 	_rcins=$R/usr/local/etc/rc.d/nvidia_native_tools_testboot
@@ -2128,7 +2139,7 @@ EOF
 	case $_cancel_pid in
 	'' | *[!0-9]*) no "exact-pid cancellation: no numeric child pid was recorded" ;;
 	*)
-		[ "$(cat "$T/hold-seen" 2> /dev/null)" = "$_cancel_pid $(id -u)shutdown" ] && ok "F6 the recorded child $_cancel_pid was a live shutdown of ours just before the cancel" || no "F6 the recorded child was not a live shutdown before the cancel: '$(cat "$T/hold-seen" 2> /dev/null)'"
+		[ "$(cat "$T/hold-seen" 2> /dev/null)" = "$_cancel_pid $(id -u)shutdown" ] && ok "the recorded child $_cancel_pid was a live shutdown of ours just before the cancel" || no "the recorded child was not a live shutdown before the cancel: '$(cat "$T/hold-seen" 2> /dev/null)'"
 		[ -z "$(ps -o uid= -o comm= -p "$_cancel_pid" 2> /dev/null | tr -d ' ')" ] && ok "exact-pid cancellation killed the recorded child $_cancel_pid" || no "exact-pid cancellation left child $_cancel_pid alive"
 		[ "$(ps -o uid= -o comm= -p "$DM_DECOY" 2> /dev/null | tr -d ' ')" = "$(id -u)shutdown" ] && ok "exact-pid cancellation leaves the same-named decoy $DM_DECOY alive" || no "exact-pid cancellation killed or lost the decoy $DM_DECOY"
 		grep -qF "killed only the confirmed dead-man shutdown pid $_cancel_pid" "$RUNC/results.jsonl" && ok "exact-pid cancellation records the confirmed pid" || no "exact-pid cancellation has no exact-pid row"
@@ -2198,29 +2209,29 @@ EOF
 		unset RC_SCRIPT RC_UNSET_SHUTDOWN
 		if [ -n "$RUN_G3" ] && [ -f "$RUN_G3/results.jsonl" ]; then
 			grep -q '"row":"deadman","status":"fail","detail":"REFUSED: not calling shutdown: uid [0-9][0-9]* is not 0: this boot is NOT protected against a hang"' "$RUN_G3/results.jsonl" \
-			    && ok "G3 non-root onestart refuses the real default, names uid, keeps the suffix (F8)" || no "G3 did not produce the uid refusal row: $(grep '"row":"deadman"' "$RUN_G3/results.jsonl")"
+			    && ok "G3 non-root onestart refuses the real default, names uid, keeps the suffix" || no "G3 did not produce the uid refusal row: $(grep '"row":"deadman"' "$RUN_G3/results.jsonl")"
 			[ "$(grep -c '"row":"deadman",' "$RUN_G3/results.jsonl")" = 1 ] && ok "G3 refusal writes one deadman row" || no "G3 refusal did not write exactly one deadman row"
 			grep -q '"row":"deadman-cancel","status":"fail","detail":"no confirmed dead-man shutdown pid was recorded; killed nothing"' "$RUN_G3/results.jsonl" \
 			    && ok "cancellation with no recorded pid says so and kills nothing" || no "cancellation with no recorded pid did not produce the refusal row"
 		else
 			no "G3 sentinel copy made no run directory"
 		fi
-		# F1: at an rc boot (autoboot=yes) a stub override is ignored: the real conditions apply (here the uid fails), the stub is not called
+		# at an rc boot (autoboot=yes) a stub override is ignored: the real conditions apply (here the uid fails), the stub is not called
 		: > "$T/shutdown-args"
 		RC_SCRIPT=$RC_G3; RC_EXTRA="autoboot=yes rc_fast=yes"
 		RUN_F1=$(rcrun "$T/work-f1" "$T/copyout-f1" "$T/return")
 		unset RC_SCRIPT RC_EXTRA
 		reap_stub_children
 		grep -q '"row":"deadman","status":"fail","detail":"REFUSED: not calling shutdown: uid [0-9][0-9]* is not 0' "$RUN_F1/results.jsonl" 2> /dev/null && [ ! -s "$T/shutdown-args" ] && [ ! -s "$SENT2/hits" ] \
-		    && ok "F1 at an rc boot the stub override is ignored: refused by the real conditions, stub never called" || no "F1 the stub override was honoured at an rc boot: $(grep '"row":"deadman"' "$RUN_F1/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
-		# F4: a lock file stops the arm before shutdown is called
+		    && ok "at an rc boot the stub override is ignored: refused by the real conditions, stub never called" || no "the stub override was honoured at an rc boot: $(grep '"row":"deadman"' "$RUN_F1/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
+		# a lock file stops the arm before shutdown is called
 		: > "$T/shutdown-args"; : > "$T/lockf"
 		RC_LOCK=$T/lockf
 		RUN_F4=$(rcrun "$T/work-f4" "$T/copyout-f4" "$T/return")
 		unset RC_LOCK
 		reap_stub_children
 		grep -q '"row":"deadman","status":"fail","detail":"the dead-man timer is not pending (lock file .* exists): shutdown was not called: this boot is NOT protected against a hang"' "$RUN_F4/results.jsonl" 2> /dev/null && [ ! -s "$T/shutdown-args" ] \
-		    && ok "F4 a lock file is checked before shutdown is called (stub not called)" || no "F4 lock file: stub called or wrong row: $(grep '"row":"deadman"' "$RUN_F4/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
+		    && ok "a lock file is checked before shutdown is called (stub not called)" || no "lock file: stub called or wrong row: $(grep '"row":"deadman"' "$RUN_F4/results.jsonl" 2> /dev/null) args '$(cat "$T/shutdown-args")'"
 		# G3 (fix 3): an override that is not an absolute, executable, non-setuid file is not a stub: the real conditions apply (non-root: refused)
 		cp "$nvidia_native_tools_testboot_shutdown" "$T/shutdown-stub-suid"; chmod 4755 "$T/shutdown-stub-suid"	# a file mode on our own copy of the stub
 		for _ov in "true:true" "relative:stubs/shutdown-rel" "setuid:$T/shutdown-stub-suid"; do
@@ -2240,14 +2251,14 @@ EOF
 	# G5/M1: replacing the variable call with a bare command must hit the PATH sentinel.
 	RC_M1=$T/rc-m1-bare
 	sed 's/^\([[:space:]]*\)"\$nvidia_native_tools_testboot_shutdown" -r /\1shutdown -r /' "$KIT/nvidia_native_tools_testboot" > "$RC_M1"
-	# F11: the bare-call mutant runs only when the PATH sentinel is first and the real shutdown cannot be found before it
+	# The bare-call mutant runs only when the PATH sentinel is first and the real shutdown cannot be found before it
 	_m1_path=$S:$PATH
 	if [ "${PATH%%:*}" != "$SENT" ] || [ ! -x "$SENT/shutdown" ] || [ -e "$S/shutdown" ] || [ "$(PATH=$_m1_path command -v shutdown)" != "$SENT/shutdown" ]; then
-		no "F11 the PATH sentinel is not first with an executable shutdown: mutant M1 is not run"
+		no "The PATH sentinel is not first with an executable shutdown: mutant M1 is not run"
 	elif cmp -s "$KIT/nvidia_native_tools_testboot" "$RC_M1" || ! sh -n "$RC_M1"; then
 		no "control: mutant M1 was not made as a distinct valid shell copy"
 	else
-		ok "F11 the PATH sentinel is first and holds an executable shutdown before mutant M1 runs"
+		ok "The PATH sentinel is first and holds an executable shutdown before mutant M1 runs"
 		: > "$SENT/hits"
 		RC_SCRIPT=$RC_M1
 		RUN_M1=$(rcrun "$T/work-m1" "$T/copyout-m1" "$T/return")
@@ -2726,10 +2737,10 @@ else
 	no "G4 static checks failed: $(tr '\n' ';' < "$T/g4-static.out")"
 fi
 
-# F3: the pure decision function, run as a table; every single-condition failure refuses, only the all-true row passes
+# the pure decision function, run as a table; every single-condition failure refuses, only the all-true row passes
 _dm_want="1 1 1 1 1 1 1 1 0"
 _dm_got=$(dm_table "$KIT/nvidia_native_tools_testboot")
-[ "$_dm_got" = "$_dm_want" ] && ok "F3 dm_decide table: every single-condition failure refuses, only the all-true row returns 0 ($_dm_got)" || no "F3 dm_decide table is '$_dm_got', not '$_dm_want'"
+[ "$_dm_got" = "$_dm_want" ] && ok "dm_decide table: every single-condition failure refuses, only the all-true row returns 0 ($_dm_got)" || no "dm_decide table is '$_dm_got', not '$_dm_want'"
 _mk_mutant() {	# _mk_mutant <name> <sed expression>: a copy of the rc with one decision condition changed, cmp-checked distinct
 	sed "$2" "$KIT/nvidia_native_tools_testboot" > "$T/rc-mut-$1"
 	if cmp -s "$KIT/nvidia_native_tools_testboot" "$T/rc-mut-$1"; then no "control: dm_decide mutant $1 does not differ from the original"; return 1; fi

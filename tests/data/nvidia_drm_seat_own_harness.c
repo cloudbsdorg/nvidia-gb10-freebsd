@@ -323,7 +323,7 @@ characterize_framebuffer_console(void)
 static void
 epoch_rules(void)
 {
-	/* N3b: a notice of an earlier epoch is about an earlier grant and leaves the display alone */
+	/* a notice of an earlier epoch is about an earlier grant and leaves the display alone */
 	setup(1);
 	become_master();
 	display_write(DRM_IOCTL_MODE_SETCRTC);
@@ -334,7 +334,7 @@ epoch_rules(void)
 	CHECK(owned_by_nvkms == 1 && cnt.releases == 0, "a notice of an earlier epoch is stale");
 	CHECK(cnt.revoke_sub_ownership == 0, "a stale notice leaves the sub-ownership alone");
 
-	/* N3c: a late notice of session A's revoke does not release session B's display */
+	/* a late notice of session A's revoke does not release session B's display */
 	setup(1);
 	become_master();
 	display_write(DRM_IOCTL_MODE_SETCRTC);
@@ -355,13 +355,13 @@ epoch_rules(void)
 static void
 new_rules(void)
 {
-	/* N1: becoming master takes nothing, for anybody */
+	/* becoming master takes nothing, for anybody */
 	setup(1);
 	become_master();
 	CHECK(cnt.grabs == 0 && owned_by_nvkms == 0, "master_set takes no ownership");
 	CHECK(nvdev.cbsdOwnsModeset == NV_FALSE, "and sets no flag");
 
-	/* N2: a caller the seat refuses takes nothing, whatever it sends */
+	/* a caller the seat refuses takes nothing, whatever it sends */
 	setup(0);
 	become_master();
 	display_write(DRM_IOCTL_MODE_ATOMIC);
@@ -370,7 +370,7 @@ new_rules(void)
 	nv_drm_master_drop(&dev, &file);
 	CHECK(cnt.releases == 0 && cnt.disables == 0, "and its drop of master releases nothing");
 
-	/* N3: a revoke gives the display up once, and a second revoke does nothing */
+	/* a revoke gives the display up once, and a second revoke does nothing */
 	setup(1);
 	become_master();
 	display_write(DRM_IOCTL_MODE_SETCRTC);
@@ -387,7 +387,7 @@ new_rules(void)
 
 	epoch_rules();
 
-	/* N4: a revoke between the seat answer and the grab: the second answer gives it back */
+	/* a revoke between the seat answer and the grab: the second answer gives it back */
 	setup(1);
 	fake_seat_flip_after_grab = 1;
 	become_master();
@@ -397,7 +397,7 @@ new_rules(void)
 	CHECK(nvdev.cbsdOwnsModeset == NV_FALSE, "and the flag is clear");
 	CHECK(cnt.seat_asked[NVKMS_KAPI_CBSD_SEAT_OP_MASTER] == SEAT_ASKS_AROUND_GRAB, "the seat was asked before and after the grab");
 
-	/* N5: a grab the core refuses is logged and leaves no flag */
+	/* a grab the core refuses is logged and leaves no flag */
 	setup(1);
 	fake_grab_result = NV_FALSE;
 	display_write(DRM_IOCTL_MODE_ATOMIC);
@@ -407,25 +407,25 @@ new_rules(void)
 	display_write(DRM_IOCTL_MODE_ATOMIC);
 	CHECK(owned_by_nvkms == 1, "the next write tries again");
 
-	/* N6: a second permitted write does not grab twice */
+	/* a second permitted write does not grab twice */
 	setup(1);
 	display_write(DRM_IOCTL_MODE_ATOMIC);
 	display_write(DRM_IOCTL_MODE_CURSOR);
 	CHECK(cnt.grabs == 1, "the display is taken once");
 
-	/* N7: a file that is not DRM master takes nothing (a lessee) */
+	/* a file that is not DRM master takes nothing (a lessee) */
 	setup(1);
 	fake_master = 0;
 	display_write(DRM_IOCTL_MODE_ATOMIC);
 	CHECK(cnt.grabs == 0, "a file that is not master takes nothing");
 
-	/* N8: the console framebuffer device never grabs */
+	/* the console framebuffer device never grabs */
 	setup(1);
 	nvdev.hasFramebufferConsole = NV_TRUE;
 	display_write(DRM_IOCTL_MODE_ATOMIC);
 	CHECK(cnt.grabs == 0, "a device that owns the display for the console never grabs lazily");
 
-	/* N9: no NVKMS device, nothing to grab */
+	/* No NVKMS device, nothing to grab */
 	setup(1);
 	nvdev.pDevice = NULL;
 	display_write(DRM_IOCTL_MODE_ATOMIC);

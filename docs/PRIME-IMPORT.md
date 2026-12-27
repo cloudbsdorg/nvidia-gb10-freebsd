@@ -319,10 +319,10 @@ here; where the two disagree, this section is right.
 | Piece | File | Tests that go red without it |
 |---|---|---|
 | The pure core: conversion, wiring, the SGT logic | `driver/core/pageimport/nv_pageimport.h` (installed as `common/inc/nv_pageimport.h`) | `tests/pageimport_test.sh` (conversion cases, busy/re-check/wire, dirty rule, exporter lifetime, SGT cases, about 35 mutants, a line-coverage gate of 100 percent with llvm-cov) |
-| KAPI entry `getSystemMemoryHandleFromPageArray()`, last member of the table, in both header copies | `patches/ogkm/modeset/01-nvkms-kapi.diff` (the header and `nvkms-kapi.c` parts), `patches/freebsd/display/01-nvkms-kapi-header.diff` | `tests/kapi_table_test.sh`, `tests/prime_import_test.sh` (K1) |
-| RM core: a kernel client may create a page-array descriptor | `patches/ogkm/memory/01-os-memdesc.diff` | `tests/prime_import_test.sh` (R1) |
-| nvidia-drm: scatter list to page array, import, export from the retained pages | `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm-gem-dma-buf.c`, `.h`) | `tests/prime_import_test.sh` (D1 to D3) |
-| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/nv_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh` (O1 to O4); `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
+| KAPI entry `getSystemMemoryHandleFromPageArray()`, last member of the table, in both header copies | `patches/ogkm/modeset/01-nvkms-kapi.diff` (the header and `nvkms-kapi.c` parts), `patches/freebsd/display/01-nvkms-kapi-header.diff` | `tests/kapi_table_test.sh`, `tests/prime_import_test.sh` |
+| RM core: a kernel client may create a page-array descriptor | `patches/ogkm/memory/01-os-memdesc.diff` | `tests/prime_import_test.sh` |
+| nvidia-drm: scatter list to page array, import, export from the retained pages | `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm-gem-dma-buf.c`, `.h`) | `tests/prime_import_test.sh` |
+| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/nv_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh`; `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
 | The pairing handshake: kld version 6 of `nvidia_modeset` against `MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6)`, and the layout tag `NVKMS_KAPI_CBSD_LAYOUT` ("+cbsd-kapi.6") in the table's version string, in both header copies (version 2 added the page-array import; version 3, appends `setConsoleOwner` for console sharing, see `docs/CONSOLE-SHARING.md` section 6; version 4, appends `cbsdSeatAllowed`, the seat question of the DRM module; version 5 appends `cbsdSeatWatch`, the revoke notice the DRM module registers) | `patches/freebsd/display/01-nvkms-kapi-header.diff`, `patches/freebsd/display/02-modeset-os-layer.diff`, `patches/freebsd/display/03-drm-os-layer.diff`, `patches/ogkm/modeset/01-nvkms-kapi.diff` | `tests/kapi_table_handshake_test.sh` (both directions, planted mismatches) |
 
 ### 7.2 Where the sketches were wrong or incomplete
@@ -393,7 +393,7 @@ here; where the two disagree, this section is right.
    nvidia-modeset never writes past an old nvidia-drm's table. Bump the tag and both versions
    whenever a member is appended. The import still checks the member for NULL.
 9. **The RM rule the ownership report relies on** (kernel callers' allocation parameters are used
-   in place) is pinned by `tests/prime_import_test.sh` (R2) against the pristine RM source, so a
+   in place) is pinned by `tests/prime_import_test.sh` against the pristine RM source, so a
    source bump that changes it goes red.
 
 ### 7.3 Refusals
@@ -576,7 +576,7 @@ functions on the guard's real order:
   holds taken on it (one object can be exported twice) and a release without a hold does nothing.
   The behaviour is modelled in `tests/pageimport_test.sh` (two holds, one release, the quiesce still
   refused; a quiesce that closes the gate; a refused hold takes nothing; two exports of one object) and
-  the wiring is checked in `tests/prime_import_test.sh` (D6).
+  the wiring is checked in `tests/prime_import_test.sh`.
 
 **Coverage.** `tests/pageimport_test.sh` gates the lines of the core header at 100 percent with
 llvm-cov and tests the gate (a header with a line that never runs must fail it). Branch coverage is

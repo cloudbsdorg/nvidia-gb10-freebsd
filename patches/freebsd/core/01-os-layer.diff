@@ -468,7 +468,7 @@
 +     *               arm64); write-combined becomes Normal
 +     *               non-cacheable - arm64's write-combining attribute -
 +     *               except on Altra, where Normal accesses to BARs are
-+     *               unsafe (#1908) and it becomes Device-nGnRE too.
++     *               unsafe and it becomes Device-nGnRE too.
 +     *               VM_MEMATTR_WRITE_COMBINING must never be used here:
 +     *               on arm64 it aliases WRITE_THROUGH and is cacheable
 +     *               (sys/arm64/include/vm.h:46).
@@ -1022,8 +1022,8 @@
 +     *               non-cacheable attribute _convert_caching_to_attr()
 +     *               would return for uncached and write-combined BAR
 +     *               requests allows speculative reads and merged writes
-+     *               to registers, and on Ampere Altra it is the Track
-+     *               #1908 hazard, which is why BARs get their own table.
++     *               to registers, which are unsafe for Altra BARs.
++     *               This is why BARs get their own table.
 +     *   mixed       refuse with EINVAL: no single attribute is correct
 +     *               for both halves of the area.
 +     */

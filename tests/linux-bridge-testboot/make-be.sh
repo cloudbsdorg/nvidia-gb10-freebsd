@@ -27,8 +27,8 @@
 #   -k KLD_LIST kld_list of the clone: the native modules only, NO Linux layer,
 #               by FILE name so that no linker.hints entry decides what loads
 #               (default "nvidia_gsp_ga10x_fw nvidia nvidia-modeset")
-#   -i, -p      the nvrm-info binary and libnvrm's boot_nvrm_info.sh (Track
-#               #2378); both or neither (without them row A4 is a skip)
+#   -i, -p      the nvrm-info binary and libnvrm's boot_nvrm_info.sh;
+#               supply both or neither (without them row A4 is a skip)
 #   -u UVM_KO   a nvidia-uvm.ko; it is loaded in phase B, after linux64, for
 #               the Linux CUDA smoke (it still depends on the Linuxulator)
 #   -U, -C      the user and the Linux CUDA runner (run-linux-cuda.sh) for row
