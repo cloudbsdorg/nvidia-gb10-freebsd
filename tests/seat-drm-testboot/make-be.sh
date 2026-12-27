@@ -240,6 +240,58 @@ BE_MADE=1
 run mkdir -p "$MNT"
 run "$BECTL" mount "$BE" "$MNT"
 
+# Read the clone's seat settings before enabling the kit. Use the same
+# rc.conf.d precedence as the recorder for the standard startup directories.
+SEAT_CONFIG=etc/rc.conf.d/seat_drm_testboot
+validate_seat_setup() (
+	for _seat_conf in "$MNT/etc/rc.conf" "$MNT/etc/rc.conf.local" \
+	    "$MNT/$SEAT_CONFIG" "$MNT/usr/local/etc/rc.conf.d/seat_drm_testboot"; do
+		if [ -f "$_seat_conf" ]; then
+			. "$_seat_conf" || :
+		elif [ -d "$_seat_conf" ]; then
+			for _seat_file in "$_seat_conf"/*; do
+				[ -f "$_seat_file" ] || continue
+				. "$_seat_file" || :
+			done
+		fi
+	done
+
+	_seat_user=${seat_drm_testboot_user:-gpu-test}
+
+	_seat_runner=${seat_drm_testboot_runscript:-$DEFAULT_RUNNER}
+	if [ "$_seat_runner" = "$DEFAULT_RUNNER" ]; then
+		for _seat_file in $RUNNER_FILES; do
+			_dest=$MNT$RUNNER_ROOT/$_seat_file
+			run install -d "$(dirname "$_dest")"
+			run install -m 0444 "$REPO/$_seat_file" "$_dest"
+		done
+		# GB10_WORK belongs to the builder. The staged runner supplies
+		# its own default unless the clone config names a work directory.
+		unset GB10_WORK
+		set -- --check-only --root "$MNT" -u "$_seat_user"
+		if [ -n "${seat_drm_testboot_work:-}" ]; then
+			set -- "$@" -w "$seat_drm_testboot_work"
+		fi
+		sh "$MNT$_seat_runner" "$@"
+	else
+		sh "$REPO/tests/seat-drm-host/run.sh" --check-only --root "$MNT" --account-only -u "$_seat_user" || exit 1
+		_seat_path=$(realpath "$MNT$_seat_runner" 2>/dev/null) || _seat_path=
+		case $_seat_runner:$_seat_path in
+		/*:"$(realpath "$MNT")"/*)
+			[ -f "$_seat_path" ] && [ -r "$_seat_path" ] && exit 0
+			;;
+		esac
+		echo "make-be.sh: missing runner $_seat_runner in the boot environment" >&2
+		exit 1
+	fi
+)
+
+if [ "$DRY" -eq 1 ]; then
+	echo "+ stage $DEFAULT_RUNNER and check its prerequisites in the clone, or validate the configured custom runner"
+else
+	validate_seat_setup
+fi
+
 # The clone inherits the base BE's rc.conf and module directory, and this boot
 # must run the kit alone.  Any other *_testboot_enable in it is turned off
 # (a second kit would load other modules, run other probes and reboot on its
@@ -359,54 +411,6 @@ else
 		esac
 	done
 	echo "the stack loads at boot: $_got"
-fi
-
-# Read the clone's seat settings before enabling the kit. Use the same
-# rc.conf.d precedence as the recorder for the standard startup directories.
-SEAT_CONFIG=etc/rc.conf.d/seat_drm_testboot
-validate_seat_setup() (
-	for _seat_conf in "$MNT/etc/rc.conf" "$MNT/etc/rc.conf.local" \
-	    "$MNT/$SEAT_CONFIG" "$MNT/usr/local/etc/rc.conf.d/seat_drm_testboot"; do
-		if [ -f "$_seat_conf" ]; then
-			. "$_seat_conf" || :
-		elif [ -d "$_seat_conf" ]; then
-			for _seat_file in "$_seat_conf"/*; do
-				[ -f "$_seat_file" ] || continue
-				. "$_seat_file" || :
-			done
-		fi
-	done
-
-	_seat_user=${seat_drm_testboot_user:-gpu-test}
-	if ! awk -F: -v user="$_seat_user" '$1 == user && $3 ~ /^[0-9]+$/ && $3 > 0 { found = 1 }
-	    END { exit !found }' "$MNT/etc/master.passwd"; then
-		echo "make-be.sh: configure the unprivileged local test account $_seat_user in the base boot environment" >&2
-		exit 1
-	fi
-
-	_seat_runner=${seat_drm_testboot_runscript:-$DEFAULT_RUNNER}
-	if [ "$_seat_runner" = "$DEFAULT_RUNNER" ]; then
-		for _seat_file in $RUNNER_FILES; do
-			_dest=$MNT$RUNNER_ROOT/$_seat_file
-			run install -d "$(dirname "$_dest")"
-			run install -m 0444 "$REPO/$_seat_file" "$_dest"
-		done
-	else
-		_seat_path=$(realpath "$MNT$_seat_runner" 2>/dev/null) || _seat_path=
-		case $_seat_runner:$_seat_path in
-		/*:"$(realpath "$MNT")"/*)
-			[ -f "$_seat_path" ] && [ -r "$_seat_path" ] && exit 0
-			;;
-		esac
-		echo "make-be.sh: missing runner $_seat_runner in the boot environment" >&2
-		exit 1
-	fi
-)
-
-if [ "$DRY" -eq 1 ]; then
-	echo "+ validate the configured test account and stage or validate the runner $DEFAULT_RUNNER"
-else
-	validate_seat_setup
 fi
 
 run install -d "$MNT/usr/local/etc/rc.d"

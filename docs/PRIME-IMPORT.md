@@ -432,7 +432,8 @@ overflow cases are checked before any allocation or wiring (`tests/pageimport_te
 
 `tests/prime-import-testboot/` is the kit for a one-shot test boot environment named
 `nvidia-prime-import-test-<date>-<n>`: `make-be.sh` assembles it, `prime_import_testboot` is the
-self-recording rc one-shot (results under `<repo>/work/logs/prime-import-*`), and
+self-recording rc one-shot (results in `prime-import-<stamp>/` under
+`prime_import_testboot_logroot`, which defaults to `/var/log/gpu-test/logs`), and
 `prime_import_probe` (`prime_import_probe(8)`, JSON schema `prime-import-probe/1`) does the
 create, export, import and `ADDFB2` of section 5.2. It never sets a mode and never loads or
 unloads anything on a running system; the regressions of section 5.3 run from the rc script
@@ -527,10 +528,8 @@ wiring; they move only in the tripwire scenarios.
 
 The rc script writes a `running` row and syncs the disk before each step that can panic the machine
 (the import probe, the wire loop, the reverse probe, the regressions), and ends with a `done` row, so a
-panic leaves the row it died in as the last line. `tests/prime-import-testboot/summarize.sh
-<run directory | results.jsonl>` reads a run (usage in its header; exit 0 for a complete run
-without a failure whose import passed, 1 for a failure, 2 for a usage error, 3 for a complete run that
-skipped the import and so tested nothing): a missing `done` row or a trailing `running` row is a failure that names the step.
+panic leaves the row it died in as the last line. Use the summary below to identify
+a failed or unfinished step.
 `tests/prime_import_kit_test.sh` runs the rc script itself against a fake probe, `sysctl`, `kldstat`
 and `su` and checks the rows for a good probe, a failing probe and no probe (a skip, never a pass).
 The row `wire-count-stable` says only that the wired page count did not grow; it cannot see a single
@@ -601,9 +600,9 @@ work directory. The Linux root and CUDA launcher default to `linuxroot` and
 `run-linux-cuda.sh` under `/usr/local/share/gpu-test`. Make the Linux root,
 launcher and built smoke program available in the boot environment before
 configuring the probes. Setting the launcher, work or build directory requires
-the CUDA probe. Setting the Linux root requires the Vulkan probe. If a required probe cannot start,
-`summarize.sh` lists it as `not-run` and exits 3 for an otherwise clean run.
-An empty launcher or Linux root disables its corresponding probe.
+the CUDA probe. Setting the Linux root requires the Vulkan probe. The recorder marks
+a required probe that cannot start as `not-run`. An empty launcher or Linux root
+disables its corresponding probe.
 
 The rc one-shot stops each probe after `prime_import_testboot_probe_timeout` seconds
 (120; 20 per probe of the wire loop; CUDA 300, Vulkan 120; each with `-k 5`) and records a hang as a
@@ -620,7 +619,18 @@ unset; a second-stage Wayfire step after login is a follow-up.
 
 What to expect on the day: the machine boots into the test boot environment and the kit runs while
 the boot is held, for about 30 minutes (a hang ends in the dead-man restart after 60). After the done
-row it stays in the test boot environment until the next reboot. A missing run directory under
-`<repo>/work/logs/prime-import-<stamp>` means the boot died before the rc script. Read a run with
-`tests/prime-import-testboot/summarize.sh <run directory>`: 0 passed, 1 failed, 3 finished but the
-import or the wire measurement was skipped.
+row it stays in the test boot environment until the next reboot. Look for
+`prime-import-<stamp>/results.jsonl` under the boot environment's configured
+`prime_import_testboot_logroot` (default `/var/log/gpu-test/logs`). If the run
+directory is missing there, check the console and system log for recorder startup
+and directory creation errors.
+
+Run `tests/prime-import-testboot/summarize.sh` with the run directory or its
+`results.jsonl` file. The script returns the following statuses.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The run finished, `import`, `wire-count-stable` and `guard-order` all passed, and there were no failures or rows whose last result was `not-run`. Ordinary skips and informational rows are listed. |
+| `1` | There were no rows, a row failed at any point, a step's last result was `running`, or the `done` row was missing or its last result was anything other than `info`. |
+| `2` | The invocation supplied the wrong number of arguments or the results file is unreadable. |
+| `3` | The run finished without a failure, but `import`, `wire-count-stable` or `guard-order` was missing or did not pass, or a row's last result was `not-run`, as when a configured probe could not start. |

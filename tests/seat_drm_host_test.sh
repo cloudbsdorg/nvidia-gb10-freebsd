@@ -71,7 +71,7 @@ for c in set-master setcrtc atomic-test cursor setgamma obj-setproperty crc getf
 done
 
 _results=$(tr -d '\n ' < "$KIT/seat-drm-results.schema.json")
-for w in '"row"' '"result"' '"detail"' '"running"'; do
+for w in '"row"' '"result"' '"detail"' '"running"' '"not-run"'; do
 	case $_results in *"$w"*) ;; *) bad "the results schema lacks $w" ;; esac
 done
 case $(tr -d '\n ' < "$KIT/seat_drm_testboot") in *seat-drm-results.schema.json*) ok "the recorder names the results schema" ;; *) bad "the recorder does not name the results schema" ;; esac
@@ -187,12 +187,37 @@ else
 	grep -q 'has no seat ioctl' "$SD/e4" && ok "run.sh says when the built header lacks the seat ioctl" || bad "run.sh refused an unpatched built header with the wrong reason: $(cat "$SD/e4")"
 fi
 
+# Plant the headers and account database of a ready clone.
+runner_inputs() {
+	_input_root=$1
+	_input_work=$2
+	_input_ogkm=$_input_work/sources/open-gpu-kernel-modules-$ver
+	mkdir -p "$_input_root/usr/local/include/libdrm" "$_input_ogkm/src/nvidia-modeset/interface" \
+	    "$_input_work/build/tree/nvidia-modeset" "$_input_work/build/tree/nvidia-drm"
+	for _header in drm.h drm_mode.h; do
+		: > "$_input_root/usr/local/include/libdrm/$_header"
+	done
+	cp "$SD/built/build/tree/nvidia-modeset/nvkms-ioctl.h" "$_input_work/build/tree/nvidia-modeset/"
+	: > "$_input_work/build/tree/nvidia-drm/nvidia-drm-ioctl.h"
+	for _header in nvidia-modeset/interface/nvkms-api.h \
+	    nvidia-modeset/interface/nvkms-api-types.h nvidia-modeset/interface/nvkms-format.h \
+	    common/sdk/nvidia/inc/cpuopsys.h common/sdk/nvidia/inc/nvgputypes.h \
+	    common/sdk/nvidia/inc/nvlimits.h common/sdk/nvidia/inc/nvmisc.h common/sdk/nvidia/inc/nvtypes.h \
+	    common/inc/nv_mig_types.h common/unix/common/inc/nv_common_utils.h \
+	    common/unix/common/inc/nv_dpy_id.h common/unix/common/inc/nv_mode_timings.h; do
+		mkdir -p "$_input_ogkm/src/${_header%/*}"
+		: > "$_input_ogkm/src/$_header"
+	done
+}
+
 # make-be.sh puts the stack where rc's kld script reads it: a fake clone, a fake bectl, the module
 # staging directory with the three modules, run with the test hooks.
 mkbe() {	# mkbe <root> <rc.conf text>: a clone with the given rc.conf and a fake bectl
 	rm -rf "$1"; mkdir -p "$1/clone/etc/rc.conf.d" "$1/mods/nvidia" "$1/mods/nvidia-modeset" "$1/mods/nvidia-drm" "$1/work/tmp" "$1/bin"
 	printf '%s\n' "$2" > "$1/clone/etc/rc.conf"
 	printf 'gpu-test:*:123:123::0:0:Test Account:/nonexistent:/bin/sh\n' > "$1/clone/etc/master.passwd"
+	printf 'video:*:456:gpu-test\n' > "$1/clone/etc/group"
+	runner_inputs "$1/clone" "$1/clone/usr/local/share/seat-drm/work"
 	for _m in nvidia nvidia-modeset nvidia-drm; do printf 'ko %s\n' "$_m" > "$1/mods/$_m/$_m.ko"; done
 	printf '#!/bin/sh\necho "$*" >> "%s/bectl.log"\nexit 0\n' "$1" > "$1/bin/bectl"; chmod 755 "$1/bin/bectl"
 }
@@ -230,13 +255,16 @@ cmp -s "$HOST/run.sh" "$T/be1/clone/usr/local/share/seat-drm/tests/seat-drm-host
     cmp -s "$HOST/checks.sh" "$T/be1/clone/usr/local/share/seat-drm/tests/seat-drm-host/checks.sh" &&
     ok "make-be.sh stages the runner with its dependencies" || bad "make-be.sh did not stage the runner"
 
-for missing in account runner; do
+for missing in account runner video headers; do
 	_be=$T/missing-$missing
 	mkbe "$_be" 'hostname="t"'
 	case $missing in
 	account) : > "$_be/clone/etc/master.passwd"; expected='test account' ;;
 	runner) printf 'seat_drm_testboot_runscript=/nonexistent/seat-runner\n' > "$_be/clone/etc/rc.conf.d/seat_drm_testboot"
 		expected='runner' ;;
+	video) printf 'video:*:456:\n' > "$_be/clone/etc/group"; expected='video group' ;;
+	headers) printf 'seat_drm_testboot_work="/missing work"\n' > "$_be/clone/etc/rc.conf.d/seat_drm_testboot"
+		expected='/missing work' ;;
 	esac
 	if ! runbe "$_be" --activate && grep -q "$expected" "$_be/out" &&
 	    ! grep -q '^activate ' "$_be/bectl.log" &&
@@ -246,6 +274,42 @@ for missing in account runner; do
 		bad "make-be.sh armed the kit or failed to diagnose the missing $missing"
 	fi
 done
+
+_be=$T/configured-work
+mkbe "$_be" 'seat_drm_testboot_work="/custom work"'
+runner_inputs "$_be/clone" "$_be/clone/custom work"
+printf 'video:*:123:\n' > "$_be/clone/etc/group"
+if runbe "$_be" --activate && grep -q '^activate -t ' "$_be/bectl.log"; then
+	ok "make-be.sh accepts the configured work path and primary video membership"
+else
+	bad "make-be.sh refuses the configured work path or primary video membership: $(cat "$_be/out")"
+fi
+
+_root=$T/be1/clone
+_runner=$_root/usr/local/share/seat-drm/tests/seat-drm-host/run.sh
+if env -u GB10_WORK TMPDIR="$T/no-scratch" sh "$_runner" --check-only --root "$_root" -u gpu-test; then
+	ok "check-only accepts a ready clone without scratch or DRM devices"
+else
+	bad "check-only refused a ready clone"
+fi
+if ! sh "$_runner" --check-only --root "$_root" -u absent -w /absent > "$T/check.out" 2>&1 &&
+    grep -q 'test account absent' "$T/check.out" &&
+    grep -q 'nvkms-api.h' "$T/check.out" &&
+    grep -q 'nvkms-ioctl.h' "$T/check.out" &&
+    grep -q 'nvidia-drm-ioctl.h' "$T/check.out"; then
+	ok "check-only reports the missing account and work headers together"
+else
+	bad "check-only missed prerequisites: $(cat "$T/check.out")"
+fi
+for _header in drm.h drm_mode.h; do
+	mv "$_root/usr/local/include/libdrm/$_header" "$T/$_header"
+done
+if ! sh "$_runner" --check-only --root "$_root" -u gpu-test > "$T/check.out" 2>&1 &&
+    grep -q '/libdrm/drm.h' "$T/check.out" && grep -q '/libdrm/drm_mode.h' "$T/check.out"; then
+	ok "check-only names both missing libdrm headers in the clone"
+else
+	bad "check-only missed clone libdrm prerequisites: $(cat "$T/check.out")"
+fi
 
 (
 	config=$T/seat-rc
@@ -266,7 +330,7 @@ sync() { :; }
 RCSTUB
 	printf '#!/bin/sh\n[ "$*" = "-u fixture" ]\n' > "$config/runner"
 	sed -e 's|^\. /etc/rc.subr$|. "$config/rc.subr"|' \
-	    -e 's|\[ -c /dev/dri/card0 \]|[ -c /dev/null ]|' \
+	    -e 's|! -c /dev/dri/card0|! -c /dev/null|' \
 	    "$KIT/seat_drm_testboot" > "$config/recorder"
 	export config seat_drm_testboot_deadman=0
 	export seat_drm_testboot_logroot="$config/unused" seat_drm_testboot_log="$config/unused.log"
@@ -274,6 +338,22 @@ RCSTUB
 	grep -q '"row":"host-run","result":"pass"' "$config/new/logs"/seat-drm-*/results.jsonl
 ) && ok "seat recorder uses configured paths and creates log parents" ||
     bad "seat recorder missed the configured log root or runner"
+
+(
+	config=$T/seat-rc
+	export config seat_drm_testboot_deadman=0
+	# Use the default-runner branch with the real check and a missing work path.
+	sed -e '/seat_drm_testboot_runscript=[$]config\/runner/d' \
+	    -e 's|[$]config/new/logs|$config/check-logs|' "$config/rc.subr" > "$config/rc-check"
+	sed -e 's|^[.] /etc/rc.subr$|. "$config/rc-check"|' \
+	    -e "s|/usr/local/share/seat-drm/tests/seat-drm-host/run.sh|$HOST/run.sh|g" \
+	    "$KIT/seat_drm_testboot" > "$config/check-recorder"
+	export seat_drm_testboot_work="$config/no-work"
+	sh "$config/check-recorder" onestart > "$config/check-console" 2>&1
+	grep -q '"row":"host-run","result":"not-run".*no-work.*nvkms-api.h' \
+	    "$config/check-logs"/seat-drm-*/results.jsonl
+) && ok "seat recorder names missing prerequisites in a not-run host row" ||
+    bad "seat recorder missed the missing prerequisite"
 
 if [ "$failed" -ne 0 ]; then
 	echo "seat_drm_host_test.sh: FAIL ($failed failures, $passed ok)"
