@@ -46,6 +46,8 @@ extern const char *const fake_default_profile;
  * selection. */
 const fake_profile *cuda_fake_selected(unsigned index);
 
+int cuda_fake_uses_host_pages(void);
+
 /* The memory and launch backends of the provider table. */
 extern const cuda_mem_ops cuda_fake_mem_ops;
 extern const cuda_launch_ops cuda_fake_launch_ops;

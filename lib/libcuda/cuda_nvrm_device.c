@@ -218,6 +218,10 @@ cuda_nvrm_provider_attribute(unsigned index, CUdevice_attribute attribute,
 	if (info == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS:
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES:
+		*value = 0;
+		return (CUDA_SUCCESS);
 	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
 		source = &info->sm_count;
 		break;

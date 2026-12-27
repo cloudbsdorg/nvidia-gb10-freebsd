@@ -4,7 +4,7 @@
  *
  * The memory of the runtime.  The device memory of a program is allocated by
  * the driver; the runtime forwards each call to the driver call of the same
- * meaning and keeps one thing of its own: the list of the device allocations
+ * meaning and keeps one thing of its own: the list of the allocations
  * it made.  The list answers two questions the driver call does not ask: which
  * side of a copy is the device (cudaMemcpyDefault names no side), and whether
  * a copy kind agrees with the pointers it was given.  The driver still checks
@@ -23,11 +23,12 @@
 
 #include "cudart_internal.h"
 
-/* One device allocation of the runtime. */
+/* One allocation of the runtime. */
 struct allocation {
 	uintptr_t base;
 	size_t size;
 	int device;
+	enum cudaMemoryType type;
 };
 
 static struct allocation *allocations;
@@ -37,7 +38,8 @@ static pthread_mutex_t allocation_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* Record an allocation.  Time: O(1) amortized; Space: O(allocations). */
 static int
-allocation_add(uintptr_t base, size_t size, int device)
+allocation_add(uintptr_t base, size_t size, int device,
+    enum cudaMemoryType type)
 {
 	pthread_mutex_lock(&allocation_lock);
 	if (allocation_count == allocation_capacity) {
@@ -56,6 +58,7 @@ allocation_add(uintptr_t base, size_t size, int device)
 	allocations[allocation_count].base = base;
 	allocations[allocation_count].size = size;
 	allocations[allocation_count].device = device;
+	allocations[allocation_count].type = type;
 	allocation_count++;
 	pthread_mutex_unlock(&allocation_lock);
 	return (0);
@@ -76,10 +79,10 @@ allocation_remove(uintptr_t base)
 	pthread_mutex_unlock(&allocation_lock);
 }
 
-/* Whether an address lies inside a device allocation of the runtime.
+/* Look up an address inside an allocation of the runtime.
  * Time: O(allocations); Space: O(1). */
 static int
-allocation_holds(const void *pointer)
+allocation_find(const void *pointer, struct allocation *out)
 {
 	uintptr_t address = (uintptr_t)pointer;
 	size_t i;
@@ -89,11 +92,39 @@ allocation_holds(const void *pointer)
 	for (i = 0; i < allocation_count; i++)
 		if (address >= allocations[i].base &&
 		    address - allocations[i].base < allocations[i].size) {
+			*out = allocations[i];
 			found = 1;
 			break;
 		}
 	pthread_mutex_unlock(&allocation_lock);
 	return (found);
+}
+
+static int
+allocation_holds(const void *pointer)
+{
+	struct allocation a;
+
+	return (allocation_find(pointer, &a) && a.type == cudaMemoryTypeDevice);
+}
+
+cudaError_t
+cudaPointerGetAttributes(struct cudaPointerAttributes *attributes,
+    const void *ptr)
+{
+	struct allocation a;
+
+	if (attributes == NULL || ptr == NULL)
+		return (cudart_fail(cudaErrorInvalidValue, "null pointer query"));
+	if (!allocation_find(ptr, &a)) {
+		a.type = cudaMemoryTypeUnregistered;
+		a.device = -1;
+	}
+	attributes->type = a.type;
+	attributes->device = a.device;
+	attributes->devicePointer = a.type == cudaMemoryTypeDevice ? (void *)ptr : NULL;
+	attributes->hostPointer = a.type == cudaMemoryTypeDevice ? NULL : (void *)ptr;
+	return (cudaSuccess);
 }
 
 void
@@ -137,7 +168,8 @@ cudaMalloc(void **ptr, size_t size)
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver could not allocate memory on the device"));
-	if (allocation_add((uintptr_t)device_pointer, size, device) != 0) {
+	if (allocation_add((uintptr_t)device_pointer, size, device,
+	    cudaMemoryTypeDevice) != 0) {
 		(void)cuMemFree(device_pointer);
 		return (cudart_fail(cudaErrorMemoryAllocation,
 		    "host memory is exhausted; the allocation was released"));
@@ -174,6 +206,7 @@ cudaMallocHost(void **ptr, size_t size)
 	cudaError_t ready;
 	CUresult result;
 	void *memory = NULL;
+	int device;
 
 	if (ptr == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
@@ -181,7 +214,7 @@ cudaMallocHost(void **ptr, size_t size)
 	ready = cudart_driver_ready();
 	if (ready != cudaSuccess)
 		return (ready);
-	ready = cudart_context_ensure(NULL);
+	ready = cudart_context_ensure(&device);
 	if (ready != cudaSuccess)
 		return (ready);
 	if (size == 0) {
@@ -192,6 +225,12 @@ cudaMallocHost(void **ptr, size_t size)
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver could not allocate pinned host memory"));
+	if (allocation_add((uintptr_t)memory, size, device,
+	    cudaMemoryTypeHost) != 0) {
+		(void)cuMemFreeHost(memory);
+		return (cudart_fail(cudaErrorMemoryAllocation,
+		    "could not record host allocation"));
+	}
 	*ptr = memory;
 	return (cudaSuccess);
 }
@@ -214,6 +253,7 @@ cudaFreeHost(void *ptr)
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver did not release the pinned host memory"));
+	allocation_remove((uintptr_t)ptr);
 	return (cudaSuccess);
 }
 

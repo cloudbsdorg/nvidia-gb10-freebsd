@@ -233,6 +233,8 @@ run_case "the error state of a thread is the error state of that thread" \
 run_case "the registration contract of clang's CUDA mode" \
     env CUDA_NATIVE_BACKEND=fake "$API" registration
 
+run_case "application edges on the fake device" env TMPDIR="$W" sh "$T/app_edges.sh"
+
 # ---- the runtime launches kernels: libcuda and libcudart in one program ---
 # The sources of both libraries are compiled into the test, so it reaches the
 # executor of the fake provider, the part that plays the GPU.

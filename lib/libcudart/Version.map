@@ -13,6 +13,7 @@ CUDART_1.0 {
 		cudaGetDeviceProperties;
 		cudaDeviceReset;
 		cudaDeviceSynchronize;
+		cudaPointerGetAttributes;
 		cudaMalloc;
 		cudaFree;
 		cudaMallocHost;

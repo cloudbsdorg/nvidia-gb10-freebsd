@@ -44,6 +44,9 @@ const fake_profile fake_profiles[] = {
 		.listed = 1
 	},
 #ifdef CUDA_NATIVE_TESTING
+	/* Each half of this device spans multiple synthetic address steps. */
+	{ .profile = "tiny", .name = "capacity test", .memory = 16 * 1024,
+	    .compute_major = 12, .multiprocessors = 1 },
 	{
 		.profile = "utf8",
 		.name = "cuda-native fake \xE2\x84\xA2 \xC3\xA9 \xFF "

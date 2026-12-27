@@ -631,6 +631,7 @@ static int
 memory_mode(int argc, char **argv)
 {
 	unsigned char host[64], back[64], pattern[64];
+	struct cudaPointerAttributes attributes;
 	void *a = NULL, *b = NULL, *pinned = NULL;
 	size_t i;
 
@@ -643,6 +644,9 @@ memory_mode(int argc, char **argv)
 	CHECK(a != NULL);
 	CHECK_EQ(cudaMalloc(&b, 64), cudaSuccess);
 	CHECK(b != NULL && b != a);
+	CHECK_EQ(cudaPointerGetAttributes(&attributes, host), cudaSuccess);
+	CHECK_EQ(attributes.type, cudaMemoryTypeUnregistered);
+	CHECK(attributes.hostPointer == host && attributes.devicePointer == NULL);
 
 	/* Host to device and back, with the kind named and with the default
 	 * kind the runtime resolves from the pointers. */

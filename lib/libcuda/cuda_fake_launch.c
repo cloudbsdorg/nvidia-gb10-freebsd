@@ -21,14 +21,41 @@ static pthread_mutex_t fake_launch_lock = PTHREAD_MUTEX_INITIALIZER;
 static cuda_fake_executor fake_executor;
 static void *fake_executor_user;
 static unsigned fake_launches;
+static int fake_host_pages;
 
-void
-cuda_fake_set_executor(cuda_fake_executor executor, void *user)
+static void
+set_executor(cuda_fake_executor executor, void *user, int host_pages)
 {
 	pthread_mutex_lock(&fake_launch_lock);
 	fake_executor = executor;
 	fake_executor_user = user;
+	fake_host_pages = executor != NULL && host_pages;
 	pthread_mutex_unlock(&fake_launch_lock);
+}
+
+void
+cuda_fake_set_executor(cuda_fake_executor executor, void *user)
+{
+	set_executor(executor, user, 0);
+}
+
+#ifdef CUDA_NATIVE_TESTING
+void
+cuda_fake_set_host_executor(cuda_fake_executor executor, void *user)
+{
+	set_executor(executor, user, 1);
+}
+#endif
+
+int
+cuda_fake_uses_host_pages(void)
+{
+	int enabled;
+
+	pthread_mutex_lock(&fake_launch_lock);
+	enabled = fake_host_pages;
+	pthread_mutex_unlock(&fake_launch_lock);
+	return (enabled);
 }
 
 unsigned

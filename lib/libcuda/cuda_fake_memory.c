@@ -5,6 +5,7 @@
  * The fake provider, the memory model: ordinary host memory under a
  * synthetic device address.
  */
+#include <sys/param.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -35,8 +36,32 @@ cuda_fake_set_poison(int on)
 
 typedef struct fake_context {
 	unsigned index;
-	size_t in_use;
 } fake_context;
+
+/* Contexts on one device share its capacity. */
+static size_t in_use[CUDA_NATIVE_MAX_PHYSICAL_DEVICES];
+
+struct fake_block {
+	unsigned index;
+	size_t bytes;
+	_Alignas(max_align_t) unsigned char data[];
+};
+
+static int
+reserve_bytes(unsigned index, size_t bytes)
+{
+	const fake_profile *profile = cuda_fake_selected(index);
+	size_t used = __atomic_load_n(&in_use[index], __ATOMIC_RELAXED);
+
+	if (profile == NULL)
+		return (0);
+	while (used <= profile->memory && bytes <= profile->memory - used) {
+		if (__atomic_compare_exchange_n(&in_use[index], &used,
+		    used + bytes, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+			return (1);
+	}
+	return (0);
+}
 
 static CUresult
 fake_context_create(unsigned index, void **context)
@@ -44,6 +69,8 @@ fake_context_create(unsigned index, void **context)
 	fake_context *created;
 
 	if (context == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+	if (index >= CUDA_NATIVE_MAX_PHYSICAL_DEVICES)
 		return (CUDA_ERROR_INVALID_VALUE);
 	created = calloc(1, sizeof(*created));
 	if (created == NULL)
@@ -67,23 +94,29 @@ fake_device_alloc(void *context, size_t bytes, void **object,
     uint64_t *device_ptr)
 {
 	fake_context *model = context;
-	void *memory;
+	struct fake_block *block;
 
 	if (object == NULL || device_ptr == NULL || model == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	if (bytes == 0)
 		return (CUDA_ERROR_INVALID_VALUE);
-	memory = calloc(1, bytes);
-	if (memory == NULL)
+	if (bytes > SIZE_MAX - sizeof(*block) ||
+	    !reserve_bytes(model->index, bytes))
 		return (CUDA_ERROR_OUT_OF_MEMORY);
+	block = calloc(1, sizeof(*block) + bytes);
+	if (block == NULL) {
+		__atomic_fetch_sub(&in_use[model->index], bytes, __ATOMIC_RELAXED);
+		return (CUDA_ERROR_OUT_OF_MEMORY);
+	}
+	block->index = model->index;
+	block->bytes = bytes;
 	if (fake_poison)
-		memset(memory, 0xa5, bytes);
-	*object = memory;
+		memset(block->data, 0xa5, bytes);
+	*object = block->data;
 	/* Any thread allocates: the addresses are handed out atomically (two
-	 * allocations never share one) and so is the count of the context. */
-	*device_ptr = __atomic_fetch_add(&fake_next_device, FAKE_DEVICE_STEP,
-	    __ATOMIC_RELAXED);
-	__atomic_fetch_add(&model->in_use, bytes, __ATOMIC_RELAXED);
+	 * allocations never share one) and so is the device byte count. */
+	*device_ptr = __atomic_fetch_add(&fake_next_device,
+	    roundup2(bytes, FAKE_DEVICE_STEP), __ATOMIC_RELAXED);
 	return (CUDA_SUCCESS);
 }
 
@@ -122,10 +155,16 @@ fake_hook_call(int op)
 static CUresult
 fake_device_free(void *object)
 {
+	struct fake_block *block;
+
 	fake_hook_call(CUDA_FAKE_OP_FREE);
 	if (object == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	free(object);
+	block = (struct fake_block *)
+	    ((char *)object - offsetof(struct fake_block, data));
+
+	__atomic_fetch_sub(&in_use[block->index], block->bytes, __ATOMIC_RELAXED);
+	free(block);
 	return (CUDA_SUCCESS);
 }
 
@@ -189,7 +228,7 @@ fake_info(void *context, size_t *free_bytes, size_t *total_bytes)
 	if (profile == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
 	total = profile->memory;
-	used = __atomic_load_n(&model->in_use, __ATOMIC_RELAXED);
+	used = __atomic_load_n(&in_use[model->index], __ATOMIC_RELAXED);
 	*total_bytes = total;
 	/* The free memory is what the allocations of this library do not
 	 * hold: nothing else holds any of it. */

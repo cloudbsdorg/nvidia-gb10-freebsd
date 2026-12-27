@@ -16,6 +16,20 @@
 
 #include "host_defines.h"
 
+enum cudaMemoryType {
+	cudaMemoryTypeUnregistered = 0,
+	cudaMemoryTypeHost = 1,
+	cudaMemoryTypeDevice = 2,
+	cudaMemoryTypeManaged = 3
+};
+
+struct cudaPointerAttributes {
+	enum cudaMemoryType type;
+	int device;
+	void *devicePointer;
+	void *hostPointer;
+};
+
 enum cudaError {
 	cudaSuccess = 0,
 	cudaErrorInvalidValue = 1,

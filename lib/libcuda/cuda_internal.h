@@ -253,6 +253,8 @@ unsigned cuda_fake_launch_count(void);
 /* Fresh fake device memory holds 0xa5 instead of zeros. */
 void cuda_fake_set_poison(int on);
 #ifdef CUDA_NATIVE_TESTING
+/* Install a kernel executor that reads ordinary process memory. */
+void cuda_fake_set_host_executor(cuda_fake_executor executor, void *user);
 /* A hook the fake memory calls when it starts a read, a write or a free
  * (before it touches the memory): tests block a call in flight with it. */
 enum { CUDA_FAKE_OP_READ, CUDA_FAKE_OP_WRITE, CUDA_FAKE_OP_FREE };

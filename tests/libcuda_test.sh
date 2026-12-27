@@ -1655,7 +1655,7 @@ assert a["attributes"]["max_threads_per_block"] == 1024
 assert a["attributes"]["max_shared_memory_per_block"] == 48 * 1024
 assert a["attributes"]["max_shared_memory_per_block_optin"] == 99 * 1024
 assert a["attributes"]["warp_size"] == 32
-assert a["attributes"]["virtual_memory_management_supported"] == 1
+assert a["attributes"]["virtual_memory_management_supported"] == 0
 assert a["attributes"]["cooperative_launch"] == 0
 b = two["devices"][1]
 assert b["name"] == "cuda-native fake GB10"

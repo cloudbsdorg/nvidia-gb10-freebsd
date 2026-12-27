@@ -65,6 +65,8 @@ extern cudaError_t cudaDeviceSynchronize(void);
 
 /* ---- memory ---- */
 
+extern cudaError_t cudaPointerGetAttributes(struct cudaPointerAttributes *attributes,
+    const void *ptr);
 extern cudaError_t cudaMalloc(void **ptr, size_t size);
 extern cudaError_t cudaFree(void *ptr);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);

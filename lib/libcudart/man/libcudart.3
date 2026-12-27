@@ -23,6 +23,8 @@ CUDA Runtime Library (libcudart, -lcudart; libcudart_static.a, -lcudart_static)
 .Ft cudaError_t
 .Fn cudaDeviceSynchronize void
 .Ft cudaError_t
+.Fn cudaPointerGetAttributes "struct cudaPointerAttributes *attributes" "const void *ptr"
+.Ft cudaError_t
 .Fn cudaMalloc "void **ptr" "size_t size"
 .Ft cudaError_t
 .Fn cudaFree "void *ptr"
@@ -245,7 +247,13 @@ null.
 Releasing a null pointer succeeds.
 The fill takes the low byte of its value.
 .Pp
-The runtime keeps the list of the device allocations it made.
+The runtime records its host and device allocations.
+.Fn cudaPointerGetAttributes
+reports the allocation type and device for an address in either list.
+For an unknown non-null address the call succeeds with
+.Dv cudaMemoryTypeUnregistered ,
+the original host address and a null device pointer.
+It does not read the address or check whether it is mapped.
 The list lets a copy be checked against its kind, and lets
 .Dv cudaMemcpyDefault
 find the direction: an address inside a device allocation is the device,

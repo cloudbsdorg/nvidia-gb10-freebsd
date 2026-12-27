@@ -217,29 +217,12 @@ fake_memory(unsigned index, size_t *bytes)
 	return (CUDA_SUCCESS);
 }
 
+/* What the profile of the card says; the rest is the same on every fake card. */
 static CUresult
-fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
+fake_profile_attribute(const fake_profile *profile,
+    CUdevice_attribute attribute, int *value)
 {
-	const fake_profile *profile;
-
-	if (!fake_valid(index) || value == NULL)
-		return (CUDA_ERROR_INVALID_VALUE);
-#ifdef CUDA_NATIVE_TESTING
-	if (attribute == CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH &&
-	    getenv("CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE") != NULL)
-		return (CUDA_ERROR_NOT_SUPPORTED);
-#endif
-	profile = selected[index];
 	switch (attribute) {
-	case CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
-		*value = FAKE_MAX_THREADS_PER_BLOCK;
-		break;
-	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
-		*value = FAKE_SHARED_BYTES_PER_BLOCK;
-		break;
-	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
-		*value = FAKE_WARP_SIZE;
-		break;
 	case CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT:
 		*value = profile->multiprocessors;
 		break;
@@ -261,17 +244,47 @@ fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
 	case CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR:
 		*value = profile->compute_minor;
 		break;
+	default:
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	}
+	return (CUDA_SUCCESS);
+}
+
+static CUresult
+fake_attribute(unsigned index, CUdevice_attribute attribute, int *value)
+{
+	if (!fake_valid(index) || value == NULL)
+		return (CUDA_ERROR_INVALID_VALUE);
+#ifdef CUDA_NATIVE_TESTING
+	if (attribute == CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH &&
+	    getenv("CUDA_NATIVE_FAKE_UNSUPPORTED_COOPERATIVE") != NULL)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+#endif
+	switch (attribute) {
+	case CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK:
+		*value = FAKE_MAX_THREADS_PER_BLOCK;
+		break;
+	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK:
+		*value = FAKE_SHARED_BYTES_PER_BLOCK;
+		break;
+	case CU_DEVICE_ATTRIBUTE_WARP_SIZE:
+		*value = FAKE_WARP_SIZE;
+		break;
 	case CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH:
 		*value = 0;
 		break;
 	case CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN:
 		*value = FAKE_SHARED_BYTES_OPTIN;
 		break;
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS:
+	case CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES:
+		*value = cuda_fake_uses_host_pages();
+		break;
 	case CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED:
-		*value = 1;
+		*value = 0;
 		break;
 	default:
-		return (CUDA_ERROR_NOT_SUPPORTED);
+		return (fake_profile_attribute(selected[index], attribute, value));
 	}
 	return (CUDA_SUCCESS);
 }
