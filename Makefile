@@ -74,6 +74,9 @@ help:
 		"                        nvrm-info (drm.ko: from drm-kmod packages" \
 		"                        on amd64; built here on arm64)" \
 		"  make test             the repository unit tests" \
+		"  make red              the red set: a test for every missing row of the" \
+		"                        CUDA coverage list, red for its recorded reason" \
+		"                        (the PTX half needs RED_PTX_COMPILER=nvptx-compile)" \
 		"  make install          prerequisites, build if needed, then install" \
 		"  make deinstall        remove what install and configure wrote" \
 		"                        (uninstall: the same)" \
@@ -112,7 +115,7 @@ help:
 		"Run make in this directory as a normal user; steps that" \
 		"need root use doas, sudo or su."
 
-.PHONY: help purpose preflight install-prereqs deps install-deps configure build all test install deinstall uninstall test-install clean
+.PHONY: help purpose preflight install-prereqs deps install-deps configure build all test red install deinstall uninstall test-install clean
 
 purpose:
 	@printf '%s\n' "$(REPO_PURPOSE)"
@@ -151,6 +154,9 @@ all: build
 
 test:
 	@$(DRIVER_ENV) $(DRIVER) test
+
+red:
+	@sh tests/red/make-red.sh
 
 install:
 	@$(DRIVER_ENV) $(DRIVER) install

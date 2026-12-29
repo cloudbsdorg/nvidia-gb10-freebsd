@@ -502,7 +502,7 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "no-section section-missing" "not-json line-not-json" \
     "wrong-type schema-invalid" "second-header header-count" \
     "branch-missing test-branch-missing" \
-    "missing-implemented missing-implemented" \
+    "missing-implemented missing-implemented,missing-test-not-red,red-test-missing" \
     "test-name-not-fixed test-name-not-fixed" \
     "note-no-test note-no-test" \
     "untested-has-test untested-has-test" \

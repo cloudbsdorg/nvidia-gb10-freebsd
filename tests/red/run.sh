@@ -39,8 +39,13 @@
 #                not-supported  it is there and answers not-supported (801)
 #                form-refused   the compiler refuses the PTX form
 #                type-absent    the type or constant is not declared
-#              (the first two belong to this runner, the last two to the
-#              compiler runner).  A row that cannot have a red test says why
+#                effect-absent  the compiler accepts the form and it has no
+#                               effect (a .maxnreg that does not cap the
+#                               registers)
+#              (the first two belong to this runner, the last three to the
+#              compiler runner, tests/red/run-ptx.sh, which needs a built
+#              compiler: RED_PTX_COMPILER).  make red runs both and says in
+#              its last line which ran.  A row that cannot have a red test says why
 #              in one sentence, and is not run:
 #                no-known-path: <why>   nobody knows how to build it
 #                needs-hardware: <why>  nothing about the row can be checked
@@ -136,7 +141,10 @@ cc -std=gnu11 -Wall -Wextra -Werror -o "$W/red_probe" "$HERE/red_probe.c" -ldl |
 }
 
 if [ "$#" -eq 0 ]; then
-	set -- "$HERE"/*.tab
+	# every table but the one of the compiler (ptx.tab: run-ptx.sh)
+	for _t in "$HERE"/*.tab; do
+		[ "$(basename "$_t")" = ptx.tab ] || set -- "$@" "$_t"
+	done
 fi
 
 # expand the generators of the tables into $W/tab

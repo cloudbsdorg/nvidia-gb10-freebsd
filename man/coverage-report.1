@@ -12,6 +12,9 @@
 .Op Fl -file Ar file
 .Op Fl -schema Ar file
 .Op Fl -root Ar dir
+.Op Fl -red Ar dir
+.Op Fl -limit-ref Ar ref
+.Op Fl -base-dir Ar dir
 .Op Fl -json | Fl -jsonl | Fl -missing
 .Op Fl -check
 .Op Fl -consumer Ar name
@@ -66,7 +69,24 @@ under the root.
 The repository root: the default for the two files above, and the place
 where the paths of the tests are looked up.
 The default is the directory above the one the tool is in.
-.It Fl -json
+.It Fl -red Ar dir
+The red set: the directory of the red tables and of the list
+.Pa UNCOVERED .
+The default is
+.Pa tests/red
+under the root.
+.It Fl -limit-ref Ar ref
+The branch whose list
+.Pa tests/red/UNCOVERED
+the list of the tree may not add to, and whose inventory is read at the merge
+base to see that no id changed its item or its GPU generation.
+The default is main.
+.It Fl -base-dir Ar dir
+Take the base from a directory instead of a branch: the inventory and the
+list
+.Pa UNCOVERED
+at their paths of the tree.
+No branch is read.
 Print one JSON document.
 Its format is
 .Pa schema/coverage-report-2.schema.json .
@@ -218,6 +238,35 @@ Two rows have the same area, section and item.
 Two rows have the same identifier.
 .It Li section-missing
 A row names an area that has no section record.
+.It Li red-test-missing
+A missing row has no entry in a table of the red set and is not on the list
+.Pa tests/red/UNCOVERED .
+Write its red test.
+.It Li red-list-stale
+The list names a row that has an entry now, or is not missing.
+Take it off the list.
+.It Li red-list-grew
+The list names a row that the main branch does not list.
+The list only loses entries.
+.It Li red-list-unreadable
+The list is not there.
+.It Li red-ref-unreadable
+The branch of
+.Fl -limit-ref
+is not there, so the list and the ids cannot be compared with it.
+.It Li red-entry-duplicate
+Two entries of the red set are for one row.
+.It Li red-entry-orphan
+An entry of the red set names a row that is not missing.
+Move the entry out.
+.It Li red-entry-mismatch
+An entry names a function that is not the item of its row.
+.It Li missing-test-not-red
+A missing row names a test that does not exist or is not in the red set.
+.It Li id-changed
+An id has another item or another GPU generation than at the merge base with
+the main branch.
+A new item or target gets a new id.
 .El
 .Sh FILES
 .Bl -tag -width "schema/native-cuda-coverage-3.schema.json" -compact

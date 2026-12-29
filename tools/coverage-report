@@ -8,15 +8,23 @@
 status, the rows a consumer needs, or the violations of its rules.
 
 Usage: coverage-report [--file FILE] [--schema FILE] [--root DIR]
+                       [--red DIR] [--limit-ref REF] [--base-dir DIR]
                        [--json | --jsonl | --missing] [--check]
                        [--consumer NAME] [--status NAME] [--area NAME]
 
+--red DIR names the red set (default tests/red under the root), --limit-ref
+the branch whose tests/red/UNCOVERED the list of today may not add to
+(default main).  --base-dir DIR takes the base from a directory instead (the
+inventory and the list at their paths of the tree): no branch is read.
+
 Exit status: 0 ok, 1 --check found violations, 2 usage or unreadable input.
 """
+import glob
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +34,7 @@ DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-3.schema.json")
 
 REPORT_VERSION = {"string": "2.0.0", "major": 2, "minor": 0, "patch": 0}
 USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "
+         "[--red DIR] [--limit-ref REF] [--base-dir DIR] "
          "[--json | --jsonl | --missing] [--check] [--consumer NAME] [--status NAME] "
          "[--area NAME]")
 
@@ -101,7 +110,19 @@ RULE_TEST_NAME_NOT_FIXED = "test-name-not-fixed"
 RULE_NOTE_NO_TEST = "note-no-test"
 RULE_UNTESTED_HAS_TEST = "untested-has-test"
 RULE_STREAM_REFUSAL = "stream-refusal-stale"
+RULE_RED_MISSING = "red-test-missing"
+RULE_RED_STALE = "red-list-stale"
+RULE_RED_GREW = "red-list-grew"
+RULE_RED_ORPHAN = "red-entry-orphan"
+RULE_RED_MISMATCH = "red-entry-mismatch"
+RULE_RED_NOT_RED = "missing-test-not-red"
+RULE_RED_LIST = "red-list-unreadable"
+RULE_ID_CHANGED = "id-changed"
 STATUS_RULES = (RULE_STATUS_MISSING, RULE_STATUS_UNKNOWN)
+DEFAULT_RED = os.path.join("tests", "red")
+RED_LIST = "UNCOVERED"
+DEFAULT_LIMIT_REF = "main"
+RED_FIELDS = 6
 
 TYPE_NAMES = {
     "object": dict, "array": list, "string": str, "boolean": bool,
@@ -753,7 +774,308 @@ def check_device_status(n, rec, statuses, unproven):
     return out
 
 
-def check(records, schema, root):
+RULE_RED_REF = "red-ref-unreadable"
+RULE_RED_DUPLICATE = "red-entry-duplicate"
+
+
+def red_fill(line, key, value):
+    """A template line of a generator for one item: {K}, {V}, {V1} to {V3}
+    (the parts of the value split at /), as plain text.
+    Time:  O(len(line)).
+    Space: O(len(line)).
+    """
+    parts = value.split("/")
+    out = line.replace("{K}", key).replace("{V}", value)
+    for i in range(1, 4):
+        out = out.replace("{V%d}" % i, parts[i - 1] if i <= len(parts) else "")
+    return out
+
+
+def read_text(path):
+    """The text of a file; Fail when it cannot be read as UTF-8.
+    Time:  O(size).
+    Space: O(size).
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeError) as e:
+        raise Fail("cannot read %s: %s" % (path, e))
+
+
+def red_lines(path):
+    """The lines of a red table with its generators (@each K=V ... @end)
+    expanded as tests/red/expand.awk does.
+    Time:  O(size of the table).
+    Space: O(size of the table).
+    """
+    out, body, items, inside = [], [], [], False
+    for line in read_text(path).splitlines():
+        if line.startswith("@each "):
+            inside, body = True, []
+            items = [i.split("=", 1) for i in line.split()[1:] if "=" in i]
+        elif line.startswith("@end"):
+            inside = False
+            out += [red_fill(b, k, v) for k, v in items for b in body]
+        elif inside:
+            body.append(line)
+        else:
+            out.append(line)
+    return out
+
+
+def red_tables(red_dir):
+    """The tables of the red set, in name order (the name of the directory is
+    taken as it is: no pattern characters in it are read).
+    Time:  O(directory).
+    Space: O(tables).
+    """
+    try:
+        names = sorted(n for n in os.listdir(red_dir) if n.endswith(".tab"))
+    except OSError as e:
+        raise Fail("cannot read the red set %s: %s" % (red_dir, e))
+    return [os.path.join(red_dir, n) for n in names]
+
+
+def red_entries(red_dir):
+    """Every entry of the red set, in order: [(id, table, symbol, reason)].
+    Time:  O(size of the tables).
+    Space: O(entries).
+    """
+    out = []
+    for path in red_tables(red_dir):
+        for line in red_lines(path):
+            fields = [x.strip() for x in line.split(" | ")]
+            if len(fields) == RED_FIELDS and not line.startswith(("#", "@")):
+                out.append((fields[0], os.path.basename(path), fields[1], fields[2]))
+    return out
+
+
+def id_list(text):
+    """The ids of a list file: one per line, # starts a comment.
+    Time:  O(size of the text).
+    Space: O(ids).
+    """
+    ids = [l.split("#")[0].strip() for l in text.splitlines()]
+    return [i for i in ids if i]
+
+
+def ref_exists(root, ref):
+    """The name of the branch as the version control tool has it, or None.
+    Time:  one call of the version control tool.
+    Space: O(1).
+    """
+    for name in (ref, "origin/" + ref):
+        try:
+            subprocess.run(["git", "-C", root, "rev-parse", "--verify", "--quiet",
+                            name + "^{commit}"], capture_output=True, check=True)
+            return name
+        except (subprocess.CalledProcessError, OSError):
+            continue
+    return None
+
+
+def show_at(root, rev, rel):
+    """A file at a revision; None when the revision has no such file.
+    Time:  one call of the version control tool.
+    Space: O(size).
+    """
+    try:
+        return subprocess.run(["git", "-C", root, "show", "%s:%s" % (rev, rel)],
+                              capture_output=True, text=True, check=True).stdout
+    except (subprocess.CalledProcessError, OSError, UnicodeError):
+        return None
+
+
+def list_in_ref(root, name, rel):
+    """The ids of the list at a revision; None when it has no list.
+    Time:  one call of the version control tool.
+    Space: O(ids).
+    """
+    text = show_at(root, name, rel)
+    return None if text is None else set(id_list(text))
+
+
+def symbol_of_row(rid, rec, symbol):
+    """The function of an entry is the item of its row (its first word).  The
+    symbol of a PTX entry is the label of a form, not a name: the id decides.
+    Time:  O(len(item)).
+    Space: O(1).
+    """
+    item = str(rec.get("item", ""))
+    if (item.split() or [""])[0] == symbol:
+        return True
+    return rid.startswith("ptx-")
+
+
+def red_entry_rules(entries, missing):
+    """An entry names a missing row, its function is the row's item, and
+    an id has one entry.
+    Time:  O(entries).
+    Space: O(violations).
+    """
+    out, seen = [], {}
+    for rid, table, symbol, _ in entries:
+        rec = missing.get(rid)
+        if rid in seen:
+            out.append(violation(RULE_RED_DUPLICATE, rid, None,
+                                 "the red set has two entries for this row (%s and %s)"
+                                 % (seen[rid], table)))
+        seen.setdefault(rid, table)
+        if rec is None:
+            out.append(violation(RULE_RED_ORPHAN, rid, None,
+                                 "the red set (%s) has an entry for a row that is "
+                                 "not missing: move the entry out" % table))
+        elif not symbol_of_row(rid, rec, symbol):
+            out.append(violation(RULE_RED_MISMATCH, rid, None,
+                                 "the entry of %s (%s) is for %s, the row is %s"
+                                 % (rid, table, symbol, rec.get("item"))))
+    return out
+
+
+def red_list_rules(root, red_rel, label, before, lacking):
+    """The rows with no entry are the list UNCOVERED of the red set, id by
+    id, and the list may only lose entries against the branch.
+    Time:  O(rows).
+    Space: O(rows).
+    """
+    rel = "%s/%s" % (red_rel, RED_LIST)
+    text = None
+    try:
+        text = read_text(os.path.join(root, rel))
+    except Fail:
+        return [violation(RULE_RED_LIST, None, None, "%s is not readable" % rel)]
+    listed = set(id_list(text))
+    out = []
+    for rid in sorted(lacking - listed):
+        out.append(violation(RULE_RED_MISSING, rid, None,
+                             "a missing row with no red test and no stated reason "
+                             "is not in %s: write its red test" % rel))
+    for rid in sorted(listed - lacking):
+        out.append(violation(RULE_RED_STALE, rid, None,
+                             "%s lists a row that has an entry now or is not "
+                             "missing: take it off the list" % rel))
+    for rid in sorted(listed - before) if before is not None else []:
+        out.append(violation(RULE_RED_GREW, rid, None,
+                             "%s lists a row that %s does not: the list only "
+                             "loses entries" % (rel, label)))
+    return out
+
+
+def rows_of(text, label):
+    """The key of every row of an inventory text: {id: (item, arch_limits,
+    min_sm)}.
+    Time:  O(file).
+    Space: O(rows).
+    """
+    try:
+        rows = [json.loads(l) for l in text.splitlines() if l.strip()]
+    except ValueError as e:
+        raise Fail("the inventory of %s is not JSON: %s" % (label, e))
+    return {r["id"]: (r.get("item"), r.get("arch_limits"), r.get("min_sm"))
+            for r in rows if isinstance(r, dict) and r.get("record") == "item"
+            and "id" in r}
+
+
+def merge_base(root, name):
+    """The commit where HEAD and a branch part; None when there is none.
+    Time:  one call of the version control tool.
+    Space: O(1).
+    """
+    try:
+        return subprocess.run(["git", "-C", root, "merge-base", "HEAD", name],
+                              capture_output=True, text=True, check=True
+                              ).stdout.split()[0]
+    except (subprocess.CalledProcessError, OSError, IndexError):
+        return None
+
+
+def base_of_ref(root, name, rel, list_rel):
+    """The base of a branch: the inventory and the list at the merge base of
+    HEAD with it, as (label, list ids or None, rows or None).
+    Time:  O(file).
+    Space: O(rows).
+    """
+    base = merge_base(root, name)
+    label = "the merge base with %s" % name
+    if base is None:
+        return label, None, None
+    text = show_at(root, base, rel)
+    listed = list_in_ref(root, base, list_rel)
+    return label, listed, None if text is None else rows_of(text, label)
+
+
+def base_of_dir(base_dir, rel, list_rel):
+    """The base from a directory that holds the inventory and the list at
+    their paths of the tree, as (label, list ids or None, rows or None).
+    Time:  O(file).
+    Space: O(rows).
+    """
+    label = "the base directory"
+    rows = listed = None
+    if os.path.exists(os.path.join(base_dir, rel)):
+        rows = rows_of(read_text(os.path.join(base_dir, rel)), label)
+    if os.path.exists(os.path.join(base_dir, list_rel)):
+        listed = set(id_list(read_text(os.path.join(base_dir, list_rel))))
+    return label, listed, rows
+
+
+def id_rules(records, label, before):
+    """An id never changes its item or its GPU generation: the matrix of
+    the project keys on the id alone.  A new target gets a new id.
+    Time:  O(rows).
+    Space: O(rows).
+    """
+    out = []
+    for n, rec in records:
+        old = before.get(rec.get("id")) if before and rec.get("record") == "item" else None
+        now = (rec.get("item"), rec.get("arch_limits"), rec.get("min_sm"))
+        if old is not None and old != now:
+            out.append(violation(RULE_ID_CHANGED, rec.get("id"), n,
+                                 "the id is for %r (%r, %r) on %s, here it is %r "
+                                 "(%r, %r): a new item or target gets a new id"
+                                 % ((old[0], old[1], old[2], label) + now)))
+    return out
+
+
+def check_red(records, root, red_dir, ref, rel, base_dir=None):
+    """The rules of the red set (tests/red/run.sh) and of the ids.
+    Time:  O(rows + entries).
+    Space: O(rows + entries).
+    """
+    red_rel = os.path.relpath(os.path.abspath(red_dir), os.path.abspath(root))
+    list_rel = "%s/%s" % (red_rel, RED_LIST)
+    if base_dir is not None:
+        label, listed, rows = base_of_dir(base_dir, rel, list_rel)
+    else:
+        name = ref_exists(root, ref)
+        if name is None:
+            return [violation(RULE_RED_REF, None, None,
+                              "the branch %s (--limit-ref) is not there: the list and "
+                              "the ids cannot be compared with it" % ref)]
+        label, listed, rows = base_of_ref(root, name, rel, list_rel)
+    entries = red_entries(red_dir)
+    missing = {r["id"]: r for _, r in records
+               if r.get("record") == "item" and r.get("status") == STATUS_MISSING
+               and isinstance(r.get("id"), str)}
+    out = red_entry_rules(entries, missing)
+    out += red_list_rules(root, red_rel, label, listed, set(missing) - {e[0] for e in entries})
+    tables = {os.path.relpath(t, os.path.abspath(root)) if os.path.isabs(t) else t
+              for t in (os.path.join(red_rel, os.path.basename(p))
+                        for p in red_tables(red_dir))}
+    for rid, rec in sorted(missing.items()):
+        for t in repo_tests(rec):
+            path = t.get("path")
+            if not isinstance(path, str) or path not in tables \
+                    or under_root(root, path) is None:
+                out.append(violation(RULE_RED_NOT_RED, rid, None,
+                                     "names a test that does not exist or is not in "
+                                     "the red set: %r" % (path,)))
+    return out + id_rules(records, label, rows)
+
+
+def check(records, schema, root, red_dir=None, ref=DEFAULT_LIMIT_REF, rel=DEFAULT_FILE,
+          base_dir=None):
     """All violations of the records, in file order.
     Time:  O(rows * tests).
     Space: O(rows).
@@ -824,6 +1146,7 @@ def check(records, schema, root):
     for rid in sorted(unproven - ids):
         out.append(violation(RULE_ID_UNKNOWN, rid, None,
                              "remove this unknown ID from device_unproven_rows"))
+    out += check_red(records, root, red_dir or os.path.join(root, DEFAULT_RED), ref, rel, base_dir)
     return out
 
 
@@ -998,8 +1321,10 @@ def parse_args(argv):
     Space: O(len(argv)).
     """
     opts = {"file": None, "schema": None, "root": DEFAULT_ROOT, "mode": "text",
-            "check": False, "consumer": None, "status": None, "area": None}
+            "check": False, "consumer": None, "status": None, "area": None,
+            "red": None, "limit_ref": DEFAULT_LIMIT_REF, "base_dir": None}
     valued = {"--file": "file", "--schema": "schema", "--root": "root",
+              "--red": "red", "--limit-ref": "limit_ref", "--base-dir": "base_dir",
               "--consumer": "consumer", "--status": "status", "--area": "area"}
     i = 0
     while i < len(argv):
@@ -1049,7 +1374,14 @@ def main(argv):
     head = next((r for _, r in records if r.get("record") == "header"), {})
     viols = None
     if opts["check"]:
-        viols = bad + check(records, schema, opts["root"])
+        try:
+            viols = bad + check(records, schema, opts["root"], opts["red"],
+                                opts["limit_ref"],
+                                os.path.relpath(opts["file"], opts["root"]),
+                                opts["base_dir"])
+        except Fail as e:
+            print("coverage-report: %s" % e, file=sys.stderr)
+            return EXIT_USAGE
     by_area, total = count(items, statuses)
     verified, unverified = covered_split(items, opts["root"])
     total["verified"] = verified

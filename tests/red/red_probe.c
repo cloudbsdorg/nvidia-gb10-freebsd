@@ -896,7 +896,7 @@ is_exempt(const char *reason)
 }
 
 /* The reasons a function is red for: a fixed list.  The engine of the
- * libraries can meet the first two; form-refused and type-absent belong to
+ * libraries can meet the first two; form-refused, type-absent and effect-absent belong to
  * the compiler runner. */
 static int
 is_reason_code(const char *reason)
@@ -904,7 +904,8 @@ is_reason_code(const char *reason)
 	return (strcmp(reason, "symbol-absent") == 0 ||
 	    strcmp(reason, "not-supported") == 0 ||
 	    strcmp(reason, "form-refused") == 0 ||
-	    strcmp(reason, "type-absent") == 0);
+	    strcmp(reason, "type-absent") == 0 ||
+	    strcmp(reason, "effect-absent") == 0);
 }
 
 static int models_check(const struct table *t, const struct entry *e, char *why);
@@ -923,7 +924,7 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 	}
 	if (!is_reason_code(reason)) {
 		printf("error %s the reason %s is not one of symbol-absent, "
-		    "not-supported, form-refused, type-absent, no-known-path:, "
+		    "not-supported, form-refused, type-absent, effect-absent, no-known-path:, "
 		    "needs-hardware:\n", e->field[0], reason);
 		return (2);
 	}
