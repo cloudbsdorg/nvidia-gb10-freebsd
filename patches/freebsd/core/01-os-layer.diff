@@ -142,10 +142,10 @@
  #include <sys/linker.h>
  #include <sys/timex.h>
  #include <sys/stack.h>
++#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page(), for every architecture */
 +#if defined(__aarch64__)
 +#include <machine/armreg.h>	/* READ_SPECIALREG(cntfrq_el0) */
 +#include <machine/atomic.h>	/* dsb(st) */
-+#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page() */
 +#include <contrib/dev/acpica/include/acpi.h>	/* AcpiGetTable(ACPI_SIG_MCFG) */
 +#include "nv_memattr.h"	/* nv_memattr_bar(), nv_memattr_ram(),
 +				 * nv_memattr_range_class(), nv_memattr_range_action() */
@@ -708,9 +708,9 @@
  #include <dev/syscons/syscons.h>
 +#endif
  #include <machine/metadata.h>
++#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page(), vm_phys_fictitious_*(): for every architecture */
 +#if defined(__aarch64__)
 +#include <machine/atomic.h>	/* dsb(sy) */
-+#include <vm/vm_phys.h>		/* vm_phys_paddr_to_vm_page() */
 +#include "nv_memattr.h"	/* nv_memattr_bar(), nv_memattr_range_class(),
 +				 * nv_memattr_range_action() for device mmaps */
  
