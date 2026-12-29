@@ -24,7 +24,9 @@
 
 #include "cudart_internal.h"
 
-/* One device allocation of the runtime. */
+/* One device allocation of the runtime, or the device address of a pinned
+ * host allocation: the memory has one address for the host and another for
+ * the device, and a copy that names the second one is a device copy. */
 struct allocation {
 	uintptr_t base;
 	size_t size;
@@ -95,6 +97,45 @@ allocation_holds(const void *pointer)
 		}
 	pthread_mutex_unlock(&allocation_lock);
 	return (found);
+}
+
+/* The device address of pinned host memory; the entry point is optional in
+ * the driver, and a driver without it gives none. */
+static CUresult
+host_device_address(CUdeviceptr *alias, void *host)
+{
+	if (cudart_driver_api.cuMemHostGetDevicePointer == NULL)
+		return (CUDA_ERROR_NOT_SUPPORTED);
+	return (cudart_driver_api.cuMemHostGetDevicePointer(alias, host, 0));
+}
+
+/*
+ * Whether the driver knows the address as device memory: memory of the
+ * driver itself, or the device address of pinned host memory that the driver
+ * made (a program that uses both APIs).  The driver is asked only when it is
+ * loaded already, or when load is set; a driver that does not start knows no
+ * such memory.  Time: O(allocations of the driver); Space: O(1).
+ */
+static int
+driver_holds(const void *pointer, int load)
+{
+	CUpointer_attribute list[2] = { CU_POINTER_ATTRIBUTE_MEMORY_TYPE,
+	    CU_POINTER_ATTRIBUTE_HOST_POINTER };
+	unsigned int type = 0;
+	void *host = NULL;
+	void *data[2] = { &type, &host };
+
+	if (cudart_driver_api.cuPointerGetAttributes == NULL &&
+	    (!load || cudart_driver_init() != CUDA_SUCCESS))
+		return (0);
+	if (cuPointerGetAttributes(2, list, data,
+	    (CUdeviceptr)(uintptr_t)pointer) != CUDA_SUCCESS)
+		return (0);
+	if (type == CU_MEMORYTYPE_DEVICE)
+		return (1);
+	/* Pinned host memory seen by its device address: the host address of
+	 * the same byte is another one. */
+	return (type == CU_MEMORYTYPE_HOST && host != NULL && host != pointer);
 }
 
 /* The bytes from an address to the end of the device allocation of the
@@ -255,8 +296,10 @@ cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
 	const unsigned int known_flags = cudaHostAllocPortable |
 	    cudaHostAllocMapped | cudaHostAllocWriteCombined;
 	cudaError_t ready;
+	CUdeviceptr alias = 0;
 	CUresult result;
 	void *memory = NULL;
+	int device = 0;
 
 	if (ptr == NULL)
 		return (cudart_fail(cudaErrorInvalidValue,
@@ -270,7 +313,7 @@ cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
 	ready = cudart_driver_ready();
 	if (ready != cudaSuccess)
 		return (ready);
-	ready = cudart_context_ensure(NULL);
+	ready = cudart_context_ensure(&device);
 	if (ready != cudaSuccess)
 		return (ready);
 	if (size == 0) {
@@ -282,6 +325,16 @@ cudaHostAlloc(void **ptr, size_t size, unsigned int flags)
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver could not allocate pinned host memory"));
+	/* A device address that is another one than the host address is what
+	 * a copy has to know; memory with none (not mapped, or one address for
+	 * both) is ordinary pinned host memory. */
+	if (host_device_address(&alias, memory) == CUDA_SUCCESS &&
+	    alias != (CUdeviceptr)(uintptr_t)memory &&
+	    allocation_add((uintptr_t)alias, size, device) != 0) {
+		(void)cuMemFreeHost(memory);
+		return (cudart_driver_fail(CUDA_ERROR_OUT_OF_MEMORY,
+		    "the device address of the pinned host memory is not kept"));
+	}
 	*ptr = memory;
 	return (cudaSuccess);
 }
@@ -290,6 +343,7 @@ cudaError_t
 cudaFreeHost(void *ptr)
 {
 	cudaError_t ready;
+	CUdeviceptr alias = 0;
 	CUresult result;
 
 	if (ptr == NULL)
@@ -300,10 +354,14 @@ cudaFreeHost(void *ptr)
 	ready = cudart_context_ensure(NULL);
 	if (ready != cudaSuccess)
 		return (ready);
+	if (host_device_address(&alias, ptr) != CUDA_SUCCESS)
+		alias = 0;
 	result = cuMemFreeHost(ptr);
 	if (result != CUDA_SUCCESS)
 		return (cudart_driver_fail(result,
 		    "the driver did not release the pinned host memory"));
+	if (alias != 0)
+		allocation_remove((uintptr_t)alias);
 	return (cudaSuccess);
 }
 
@@ -318,9 +376,10 @@ static cudaError_t
 copy_kind(const void *dst, const void *src, cudaMemcpyKind *kind)
 {
 	int dst_device, src_device;
+	int load = *kind != cudaMemcpyHostToHost;
 
-	dst_device = allocation_holds(dst);
-	src_device = allocation_holds(src);
+	dst_device = allocation_holds(dst) || driver_holds(dst, load);
+	src_device = allocation_holds(src) || driver_holds(src, load);
 	switch (*kind) {
 	case cudaMemcpyDefault:
 		if (dst_device && src_device)

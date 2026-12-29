@@ -140,6 +140,14 @@ copy_volume(const struct cudaMemcpy3DParms *p)
 		return (status);
 	src_device = src.type == cudaMemoryTypeDevice;
 	dst_device = dst.type == cudaMemoryTypeDevice;
+	/* Pinned host memory named by its device address is device memory
+	 * for the copy: its host address is another one. */
+	if (src.type == cudaMemoryTypeHost && src.hostPointer != NULL &&
+	    src.hostPointer != p->srcPtr.ptr)
+		src_device = true;
+	if (dst.type == cudaMemoryTypeHost && dst.hostPointer != NULL &&
+	    dst.hostPointer != p->dstPtr.ptr)
+		dst_device = true;
 	if ((src_device && src.device != device) ||
 	    (dst_device && dst.device != device))
 		return (cudart_fail(cudaErrorNotSupported,
