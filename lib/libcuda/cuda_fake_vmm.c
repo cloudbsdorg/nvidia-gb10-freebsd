@@ -96,13 +96,19 @@ fake_map(void *reservation, uint64_t va, void *object, uint64_t offset,
 
 #ifdef CUDA_NATIVE_TESTING
 /* The unmap and protect calls a test makes fail. */
-static unsigned unmap_failures;
+static unsigned unmap_failures, unmap_calls;
 static unsigned protect_failures;
 
 void
 cuda_fake_vmm_fail_unmap(unsigned count)
 {
 	unmap_failures = count;
+}
+
+unsigned
+cuda_fake_vmm_unmap_calls(void)
+{
+	return (unmap_calls);
 }
 
 void
@@ -117,6 +123,7 @@ fake_unmap(void *mapping)
 {
 	(void)mapping;
 #ifdef CUDA_NATIVE_TESTING
+	unmap_calls++;
 	if (unmap_failures != 0) {
 		unmap_failures--;
 		return (CUDA_ERROR_UNKNOWN);

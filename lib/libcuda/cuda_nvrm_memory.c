@@ -8,6 +8,7 @@
  * libcuda(3) says so.
  */
 #include <pthread.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,7 @@ nvrm_context_create(unsigned index, void **context)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
 	created->device = cuda_nvrm_state.device[index];
 	pthread_mutex_init(&created->queue_lock, NULL);
+	pthread_mutex_init(&created->pending_lock, NULL);
 	memset(&options, 0, sizeof(options));
 	/* The client needs the CPU mapping: the copies are made through
 	 * it.  One descriptor per allocation the context holds. */
@@ -45,11 +47,88 @@ nvrm_context_create(unsigned index, void **context)
 	    &created->client, error, sizeof(error));
 	if (rc != NVRM_OK) {
 		pthread_mutex_destroy(&created->queue_lock);
+		pthread_mutex_destroy(&created->pending_lock);
 		free(created);
 		return (cuda_nvrm_result(rc, error));
 	}
 	*context = created;
 	return (CUDA_SUCCESS);
+}
+
+/* The room for the names of the allocations that stay at the teardown. */
+#define NVRM_PENDING_TEXT	512
+
+static CUresult nvrm_object_release(nvrm_object *object);
+
+/* An allocation the client could not unmap for the GPU is not freed: the
+ * memory and its addresses stay the client's, and the object goes on the
+ * list of its context to be asked again. */
+static void
+nvrm_defer(nvrm_context *model, nvrm_object *object)
+{
+	pthread_mutex_lock(&model->pending_lock);
+	object->next = model->pending;
+	model->pending = object;
+	pthread_mutex_unlock(&model->pending_lock);
+}
+
+/* Give an object back; one the client refuses goes on the list. */
+static void
+nvrm_release_or_defer(nvrm_context *model, nvrm_object *object)
+{
+	if (nvrm_object_release(object) != CUDA_SUCCESS)
+		nvrm_defer(model, object);
+}
+
+/* Ask again for every pending object; the ones the client still refuses
+ * stay.  Time: O(pending); Space: O(1). */
+static void
+nvrm_pending_retry(nvrm_context *model)
+{
+	nvrm_object *list, *object, *next, *kept = NULL;
+
+	pthread_mutex_lock(&model->pending_lock);
+	list = model->pending;
+	model->pending = NULL;
+	pthread_mutex_unlock(&model->pending_lock);
+	for (object = list; object != NULL; object = next) {
+		next = object->next;
+		if (nvrm_object_release(object) != CUDA_SUCCESS) {
+			object->next = kept;
+			kept = object;
+		}
+	}
+	while (kept != NULL) {
+		object = kept;
+		kept = object->next;
+		nvrm_defer(model, object);
+	}
+}
+
+/* The context goes: one more try, then what the client still refuses is
+ * named (its address and size) in the reason of the library; the client
+ * closes the memory with its handle. */
+static void
+nvrm_pending_close(nvrm_context *model)
+{
+	nvrm_object *object;
+	char text[NVRM_PENDING_TEXT];
+	size_t used = 0;
+
+	nvrm_pending_retry(model);
+	text[0] = '\0';
+	while ((object = model->pending) != NULL) {
+		model->pending = object->next;
+		if (used < sizeof(text))
+			used += (size_t)snprintf(text + used, sizeof(text) - used,
+			    "%s0x%llx (%zu bytes)", used == 0 ? "the resource "
+			    "manager did not unmap for the GPU, closed with the "
+			    "client: " : ", ", (unsigned long long)object->va,
+			    object->bytes);
+		free(object);
+	}
+	if (text[0] != '\0')
+		cuda_reason_set(text);
 }
 
 CUresult
@@ -64,8 +143,10 @@ cuda_nvrm_context_destroy(void *context)
 	 * the same. */
 	result = cuda_nvrm_compute_close(model);
 	cuda_nvrm_sync_context_close(model);
+	nvrm_pending_close(model);
 	cuda_nvrm_calls.client_close(model->client);
 	pthread_mutex_destroy(&model->queue_lock);
+	pthread_mutex_destroy(&model->pending_lock);
 	free(model);
 	return (result);
 }
@@ -86,9 +167,11 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	void *address = NULL;
 	int rc;
 
+	nvrm_pending_retry(model);
 	created = calloc(1, sizeof(*created));
 	if (created == NULL)
 		return (CUDA_ERROR_OUT_OF_MEMORY);
+	created->owner = model;
 	memset(&parameters, 0, sizeof(parameters));
 	parameters.kind = kind;
 	parameters.bytes = bytes;
@@ -134,12 +217,13 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	    &address);
 	if (rc != NVRM_OK) {
 		/* Memory the GPU still has mapped is not given back, nor its
-		 * addresses: the client closes them with its handle. */
-		if (cuda_nvrm_calls.mem_unmap_gpu(memory, va) == NVRM_OK) {
-			(void)cuda_nvrm_calls.va_release(model->client, va);
-			cuda_nvrm_calls.mem_free(memory);
-		}
-		free(created);
+		 * addresses: the object waits on the list of the context for
+		 * the unmap to be asked again. */
+		created->client = model->client;
+		created->memory = memory;
+		created->va = va;
+		created->bytes = information.bytes;
+		nvrm_release_or_defer(model, created);
 		return (cuda_nvrm_result(rc,
 		    cuda_nvrm_calls.client_errmsg(model->client)));
 	}
@@ -197,9 +281,16 @@ nvrm_device_free(void *object)
 {
 	nvrm_object *allocation = object;
 
+	nvrm_context *model;
+	CUresult result;
+
 	if (allocation == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	return (nvrm_object_release(allocation));
+	model = allocation->owner;
+	result = nvrm_object_release(allocation);
+	if (model != NULL)
+		nvrm_pending_retry(model);
+	return (result);
 }
 
 static CUresult
@@ -226,13 +317,13 @@ nvrm_host_alloc(void *context, size_t bytes, void **object,
 	memset(&information, 0, sizeof(information));
 	if (cuda_nvrm_calls.mem_info_get(allocation->memory, &information) !=
 	    NVRM_OK) {
-		(void)nvrm_object_release(allocation);
+		nvrm_release_or_defer(model, allocation);
 		cuda_reason_set("the resource manager did not report the "
 		    "attribute of the memory it made");
 		return (CUDA_ERROR_UNKNOWN);
 	}
 	if (information.cpu_attr == NVRM_ATTR_DEVICE) {
-		(void)nvrm_object_release(allocation);
+		nvrm_release_or_defer(model, allocation);
 		cuda_reason_set("the system memory of this device is device "
 		    "memory for the CPU: the caller cannot write it with "
 		    "ordinary stores");

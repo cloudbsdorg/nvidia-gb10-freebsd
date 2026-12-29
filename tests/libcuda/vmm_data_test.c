@@ -189,6 +189,7 @@ check_teardown_refused(void)
 	CUmemGenericAllocationHandle h;
 	unsigned reservations, physical, mappings;
 	unsigned char byte = 0;
+	unsigned unmaps;
 	CUdeviceptr r = 0;
 	CUcontext fourth = NULL;
 
@@ -198,8 +199,12 @@ check_teardown_refused(void)
 	h = memory_make(gran);
 	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
 	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
+	unmaps = cuda_fake_vmm_unmap_calls();
 	cuda_fake_vmm_fail_unmap(1);
 	CHECK_EQ(cuCtxDestroy(fourth), CUDA_SUCCESS);
+	/* The refused unmap of the teardown is asked again before the memory
+	 * and the range go. */
+	CHECK_EQ(cuda_fake_vmm_unmap_calls(), unmaps + 2);
 	cuda_vmm_test_counts(&reservations, &physical, &mappings);
 	CHECK_EQ(mappings, 0);
 	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);

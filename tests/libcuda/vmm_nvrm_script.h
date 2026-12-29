@@ -18,6 +18,17 @@
 #define GRANULARITY	((size_t)2 << 20)
 /* The scripted device has room for the successful VMM allocations. */
 #define SCRIPT_HEAP_BYTES (4 * GRANULARITY)
+/* The memory objects the client can hold at once, each with its own token. */
+#define SCRIPT_MEMS	8
+
+/* One memory object of the scripted client: live from its allocation to its
+ * free, and mapped for the GPU between a map and an unmap that was taken. */
+struct script_mem {
+	int live;
+	int gpu_mapped;
+	uint64_t bytes;
+};
+static struct script_mem mems[SCRIPT_MEMS];
 
 static struct {
 	int fail_reserve, fail_release, fail_alloc;
@@ -31,8 +42,19 @@ static struct {
 	nvrm_gpu_map_params map_params;
 	uint64_t released_va, unmapped_va, next_va;
 	uint64_t live_bytes, made_bytes;
+	unsigned live_objects, freed_mapped;
+	unsigned info_calls, info_fail_at;	/* the nth info call fails */
 	int token;
 } script;
+
+static struct script_mem *
+s_mem_of(const nvrm_mem *mem)
+{
+	struct script_mem *m = (struct script_mem *)(uintptr_t)mem;
+
+	CHECK(m >= &mems[0] && m < &mems[SCRIPT_MEMS] && m->live);
+	return (m);
+}
 
 static int
 s_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
@@ -66,25 +88,44 @@ s_mem_alloc(nvrm_client *cl, const nvrm_mem_params *p, nvrm_mem **memp)
 	script.alloc_params = *p;
 	if (script.fail_alloc != 0)
 		return (script.fail_alloc);
-	script.live_bytes = p->bytes;
-	script.made_bytes = p->bytes;
-	*memp = (nvrm_mem *)&script.token;
-	return (NVRM_OK);
+	for (struct script_mem *m = mems; m < &mems[SCRIPT_MEMS]; m++) {
+		if (m->live)
+			continue;
+		m->live = 1;
+		m->gpu_mapped = 0;
+		m->bytes = p->bytes;
+		script.live_bytes += p->bytes;
+		script.live_objects++;
+		script.made_bytes = p->bytes;
+		*memp = (nvrm_mem *)m;
+		return (NVRM_OK);
+	}
+	CHECK(0);
+	return (NVRM_E_NOMEM);
 }
 
 static void
 s_mem_free(nvrm_mem *mem)
 {
-	CHECK(mem == (nvrm_mem *)&script.token);
+	struct script_mem *m = s_mem_of(mem);
+
 	script.frees++;
-	script.live_bytes = 0;
+	if (m->gpu_mapped)
+		script.freed_mapped++;
+	script.live_bytes -= m->bytes;
+	script.live_objects--;
+	m->live = 0;
 }
 
 static int
 s_mem_info_get(const nvrm_mem *mem, nvrm_mem_info *info)
 {
-	CHECK(mem == (const nvrm_mem *)&script.token);
-	info->bytes = script.made_bytes;
+	struct script_mem *m = s_mem_of(mem);
+
+	script.info_calls++;
+	if (script.info_fail_at != 0 && script.info_calls == script.info_fail_at)
+		return (NVRM_E_INVAL);
+	info->bytes = m->bytes;
 	info->page_size = GRANULARITY;
 	return (NVRM_OK);
 }
@@ -104,7 +145,8 @@ s_device_memory_info(const nvrm_device *device, uint64_t *free_bytes,
 static int
 s_map_gpu(nvrm_mem *mem, const nvrm_gpu_map_params *p)
 {
-	CHECK(mem == (nvrm_mem *)&script.token);
+	struct script_mem *m = s_mem_of(mem);
+
 	script.maps++;
 	script.map_params = *p;
 	if (script.fail_map_once != 0) {
@@ -113,15 +155,20 @@ s_map_gpu(nvrm_mem *mem, const nvrm_gpu_map_params *p)
 		script.fail_map_once = 0;
 		return (rc);
 	}
+	if (script.fail_map == 0)
+		m->gpu_mapped = 1;
 	return (script.fail_map);
 }
 
 static int
 s_unmap_gpu(nvrm_mem *mem, uint64_t va)
 {
-	CHECK(mem == (nvrm_mem *)&script.token);
+	struct script_mem *m = s_mem_of(mem);
+
 	script.unmaps++;
 	script.unmapped_va = va;
+	if (script.fail_unmap == 0)
+		m->gpu_mapped = 0;
 	return (script.fail_unmap);
 }
 
@@ -129,7 +176,7 @@ s_unmap_gpu(nvrm_mem *mem, uint64_t va)
 static int
 s_map_cpu(nvrm_mem *mem, unsigned prot, void **addr)
 {
-	CHECK(mem == (nvrm_mem *)&script.token);
+	(void)s_mem_of(mem);
 	script.cpu_maps++;
 	script.cpu_prot = prot;
 	if (script.fail_map_cpu != 0)
@@ -141,7 +188,7 @@ s_map_cpu(nvrm_mem *mem, unsigned prot, void **addr)
 static int
 s_unmap_cpu(nvrm_mem *mem)
 {
-	CHECK(mem == (nvrm_mem *)&script.token);
+	(void)s_mem_of(mem);
 	script.cpu_unmaps++;
 	return (NVRM_OK);
 }

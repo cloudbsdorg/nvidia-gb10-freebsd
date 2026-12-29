@@ -43,6 +43,12 @@ typedef struct nvrm_context {
 	/* The semaphore pool of the context, made by the first event: one
 	 * slot for each event (queue_lock). */
 	nvrm_sem_pool *sem_pool;
+	/* The allocations the client refused to unmap for the GPU: the memory
+	 * and its addresses are still the client's, and the unmap is asked
+	 * again at the next allocation, at a free and at the teardown
+	 * (pending_lock). */
+	pthread_mutex_t pending_lock;
+	struct nvrm_object *pending;
 } nvrm_context;
 
 /* One allocation: the RM's memory object and the address the GPU knows it
@@ -52,6 +58,8 @@ typedef struct nvrm_object {
 	nvrm_mem *memory;
 	uint64_t va;
 	size_t bytes;
+	nvrm_context *owner;		/* the context that made it */
+	struct nvrm_object *next;	/* the list of pending clean-ups */
 } nvrm_object;
 
 /* The calls of libnvrm (cuda_nvrm_calls.c); filled when the provider is

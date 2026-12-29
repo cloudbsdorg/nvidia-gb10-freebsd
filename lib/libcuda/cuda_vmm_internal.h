@@ -147,6 +147,8 @@ void cuda_vmm_test_no_backend(int on);
 /* The fake backend fails its next count protect calls. */
 void cuda_fake_vmm_fail_protect(unsigned count);
 void cuda_fake_vmm_fail_unmap(unsigned count);
+/* How many unmaps the fake backend was asked for. */
+unsigned cuda_fake_vmm_unmap_calls(void);
 /* What the calls hold now, for the leak checks: the ranges, the physical
  * memory and the mappings of every context. */
 void cuda_vmm_test_counts(unsigned *reservations, unsigned *physical,

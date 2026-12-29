@@ -347,13 +347,16 @@ check_device_free_refused(void)
 }
 
 /* An allocation that fails after the memory is mapped for the GPU, and
- * cannot unmap it, keeps the memory and its addresses with the client. */
+ * cannot unmap it, keeps the memory and its addresses with the client; the
+ * unmap is asked again at the next allocation, and the memory is given back
+ * once, never while the GPU has it mapped. */
 static void
 check_alloc_rollback_refused(void)
 {
-	void *object = NULL;
+	void *object = NULL, *second = NULL;
 	uint64_t device_ptr = 0;
 	unsigned frees = script.frees, releases = script.releases;
+	unsigned objects = script.live_objects;
 
 	script.fail_map_cpu = NVRM_E_NOMEM;
 	script.fail_unmap = NVRM_E_INVAL;
@@ -362,13 +365,123 @@ check_alloc_rollback_refused(void)
 	CHECK(object == NULL);
 	CHECK_EQ(script.frees, frees);
 	CHECK_EQ(script.releases, releases);
+	CHECK_EQ(script.live_objects, objects + 1);
 	script.fail_unmap = 0;
-	/* The same failure with a client that unmaps gives everything back. */
-	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &object,
-	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	script.fail_map_cpu = 0;
+	/* The next allocation asks again: the first memory goes once, and the
+	 * new one is a different object that stays. */
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &second,
+	    &device_ptr), CUDA_SUCCESS);
 	CHECK_EQ(script.frees, frees + 1);
 	CHECK_EQ(script.releases, releases + 1);
+	CHECK_EQ(script.live_objects, objects + 1);
+	CHECK_EQ(script.freed_mapped, 0);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(second), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, objects);
+	/* The same failure with a client that unmaps gives everything back. */
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK_EQ(script.frees, frees + 3);
+	CHECK_EQ(script.live_objects, objects);
 	script.fail_map_cpu = 0;
+}
+
+/* A system memory allocation that cannot say what the CPU sees of it is given
+ * back; when the client refuses the unmap the memory waits to be asked
+ * again, and is not lost with its only pointer. */
+static void
+check_host_attribute_refused(void)
+{
+	void *object = NULL, *second = NULL;
+	void *address = NULL;
+	uint64_t device_ptr = 0;
+	unsigned frees = script.frees, objects = script.live_objects;
+
+	/* the second information call is the one of the host allocation */
+	script.info_fail_at = script.info_calls + 2;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_mem_ops.host_alloc(context, GRANULARITY, &object,
+	    &address, &device_ptr), CUDA_ERROR_UNKNOWN);
+	script.info_fail_at = 0;
+	CHECK_EQ(script.frees, frees);
+	CHECK_EQ(script.live_objects, objects + 1);
+	script.fail_unmap = 0;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &second,
+	    &device_ptr), CUDA_SUCCESS);
+	CHECK_EQ(script.frees, frees + 1);
+	CHECK_EQ(script.live_objects, objects + 1);
+	CHECK_EQ(script.freed_mapped, 0);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(second), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, objects);
+}
+
+/* A free is also a moment to ask again for what a client refused earlier. */
+static void
+check_pending_at_free(void)
+{
+	void *object = NULL, *kept = NULL;
+	uint64_t device_ptr = 0;
+	unsigned objects = script.live_objects;
+
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &kept,
+	    &device_ptr), CUDA_SUCCESS);
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	script.fail_map_cpu = 0;
+	script.fail_unmap = 0;
+	CHECK_EQ(script.live_objects, objects + 2);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(kept), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, objects);
+	CHECK_EQ(script.freed_mapped, 0);
+}
+
+/* The context goes while the client still refuses: one more try is made for
+ * each object, none is freed while the GPU has it mapped, and the reason of
+ * the library names every allocation that stays (its size, twice).  A client
+ * that unmaps by then gets the memory back. */
+static void
+check_pending_at_teardown(void)
+{
+	void *other = NULL, *object = NULL;
+	uint64_t device_ptr = 0;
+	unsigned unmaps, objects = script.live_objects;
+	const char *reason;
+
+	CHECK_EQ(cuda_nvrm_test_context(&other), CUDA_SUCCESS);
+	((nvrm_context *)other)->client = (nvrm_client *)&script;
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, 2 * GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	script.fail_map_cpu = 0;
+	unmaps = script.unmaps;
+	cuda_reason_clear();
+	CHECK_EQ(cuda_nvrm_test_destroy(other), CUDA_SUCCESS);
+	/* the retry of the second allocation also retried the first */
+	CHECK(script.unmaps > unmaps);
+	CHECK_EQ(script.freed_mapped, 0);
+	CHECK_EQ(script.live_objects, objects + 2);
+	reason = cudaNativeFailureReason();
+	CHECK(reason != NULL && strstr(reason, "(2097152 bytes)") != NULL);
+	CHECK(reason != NULL && strstr(reason, "(4194304 bytes)") != NULL);
+	/* the client unmaps before the context goes: the memory is given back */
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_test_context(&other), CUDA_SUCCESS);
+	((nvrm_context *)other)->client = (nvrm_client *)&script;
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(other, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	script.fail_map_cpu = 0;
+	script.fail_unmap = 0;
+	CHECK_EQ(script.live_objects, objects + 3);
+	CHECK_EQ(cuda_nvrm_test_destroy(other), CUDA_SUCCESS);
+	CHECK_EQ(script.live_objects, objects + 2);
+	CHECK_EQ(script.freed_mapped, 0);
 }
 
 static void
@@ -398,6 +511,9 @@ main(void)
 	check_unmap_refused();
 	check_device_free_refused();
 	check_alloc_rollback_refused();
+	check_host_attribute_refused();
+	check_pending_at_free();
+	check_pending_at_teardown();
 	CHECK_EQ(cuda_nvrm_test_destroy(context), CUDA_SUCCESS);
 	return (t_done("vmm_nvrm_test"));
 }

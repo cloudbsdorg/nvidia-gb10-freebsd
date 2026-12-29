@@ -8,6 +8,7 @@
  * owns the contract; the provider owns the address space and the memory
  * (cuda_vmm_internal.h).
  */
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "cuda_internal.h"
@@ -450,6 +451,42 @@ cuda_vmm_access_ok(const cuda_allocation *entry, int write)
 /* The context goes: the mappings are gone already (they are allocations of
  * the context); what is left is the memory nobody released and the ranges
  * nobody freed. */
+/* The room for the reason that names a range that stays mapped. */
+#define VMM_REASON_BYTES	160
+
+/* A mapping the provider refused to unmap while the context went is still
+ * on its range: ask once more before the memory and the range go, and name
+ * what stays mapped.  The caller holds the lock.  Time: O(mappings);
+ * Space: O(1). */
+static void
+vmm_unmap_left(struct CUctx_st *context)
+{
+	struct cuda_vmm_reservation *reservation;
+	struct cuda_vmm_mapping **link, *left;
+	char text[VMM_REASON_BYTES];
+
+	for (reservation = reservations_list; reservation != NULL;
+	    reservation = reservation->next) {
+		if (reservation->context != context)
+			continue;
+		link = &reservation->maps;
+		while ((left = *link) != NULL) {
+			if (context->device->provider->vmm->unmap(
+			    left->provider) == CUDA_SUCCESS) {
+				*link = left->next;
+				free(left);
+				continue;
+			}
+			(void)snprintf(text, sizeof(text), "the provider did not "
+			    "unmap the range at 0x%llx (%zu bytes) when its "
+			    "context went: it still has it mapped",
+			    (unsigned long long)left->base, left->bytes);
+			cuda_reason_set(text);
+			link = &left->next;
+		}
+	}
+}
+
 void
 cuda_vmm_drop_context(struct CUctx_st *context)
 {
@@ -457,6 +494,7 @@ cuda_vmm_drop_context(struct CUctx_st *context)
 	struct cuda_vmm_physical **plink, *physical;
 
 	pthread_mutex_lock(&cuda_vmm_lock);
+	vmm_unmap_left(context);
 	plink = &physicals;
 	while ((physical = *plink) != NULL) {
 		if (physical->context != context) {
