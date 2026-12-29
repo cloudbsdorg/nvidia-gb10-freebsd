@@ -457,20 +457,30 @@ static void
 test_holds_are_counted(void)
 {
 	nvrm_managed *m;
-	nvrm_chan *ch;
-	nvrm_managed_chan *c;
+	nvrm_chan *ch, *dead;
+	nvrm_managed_chan *c, *d;
 
 	setup(1);
 	m = session(clients[0]);
 	ch = make_chan(clients[0]);
+	dead = make_chan(clients[0]);
 	CHECK_EQ(add_gpu(m, clients[0], ch), NVRM_OK);
-	c = m->gpus->chans;
+	CHECK_EQ(nvrm_managed_chan_register(m, dead), NVRM_OK);
+	/* a channel that died is not held: the release skips it */
+	dead->state = NVRM_CHAN_DEAD;
+	d = m->gpus->chans;
+	c = d->next;
+	CHECK(d->ch == dead);
+	CHECK(c->ch == ch);
 	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
 	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
 	CHECK_EQ(c->held, 2);
 	CHECK_EQ(m->nheld, 2);
 	CHECK_EQ(ch->hold, 2);
+	CHECK_EQ(dead->hold, 0);
+	CHECK_EQ(d->held, 0);
 	nvrm_managed_resume(m);
+	CHECK_EQ(d->held, 0);
 	CHECK_EQ(c->held, 0);
 	CHECK_EQ(m->nheld, 0);
 	CHECK_EQ(ch->hold, 0);
@@ -480,6 +490,7 @@ test_holds_are_counted(void)
 	CHECK_EQ(nvrm_managed_chan_unregister(m, ch), NVRM_OK);
 	CHECK_EQ(m->nheld, 0);
 	CHECK_EQ(ch->hold, 0);
+	dead->state = NVRM_CHAN_ALIVE;
 	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
 	teardown();
 }
