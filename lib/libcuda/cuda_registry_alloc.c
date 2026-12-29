@@ -31,6 +31,21 @@ cuda_registry_finish(cuda_allocation *entry)
 	pthread_mutex_unlock(&cuda_registry_lock);
 }
 
+/* A taken allocation that is not done with: it goes back in the registry as
+ * it was, and the teardown of its context may go on. */
+void
+cuda_registry_restore(cuda_allocation *entry)
+{
+	struct CUctx_st *context = entry->context;
+
+	pthread_mutex_lock(&cuda_registry_lock);
+	entry->next = registry.allocations;
+	registry.allocations = entry;
+	if (--context->pending == 0)
+		pthread_cond_broadcast(&cuda_registry_idle);
+	pthread_mutex_unlock(&cuda_registry_lock);
+}
+
 /* Free one allocation with the provider it came from.  The provider's
  * context is still alive when this runs.  A mapping of the virtual memory
  * calls is unmapped, not freed: the memory is the memory of its handle. */

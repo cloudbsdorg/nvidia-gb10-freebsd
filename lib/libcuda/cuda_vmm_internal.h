@@ -131,7 +131,7 @@ void cuda_vmm_physical_unref(struct cuda_vmm_physical *physical);
  * a reference and the reservation forgets the range.  The first form takes
  * the lock, the second holds it. */
 void cuda_vmm_discard(cuda_allocation *entry);
-void cuda_vmm_discard_locked(cuda_allocation *entry);
+CUresult cuda_vmm_discard_locked(cuda_allocation *entry);
 /* Whether the mapping of an allocation lets a call read it, or write it.
  * An allocation that is not a mapping always does. */
 int cuda_vmm_access_ok(const cuda_allocation *entry, int write);
@@ -146,6 +146,7 @@ void cuda_vmm_drop_context(struct CUctx_st *context);
 void cuda_vmm_test_no_backend(int on);
 /* The fake backend fails its next count protect calls. */
 void cuda_fake_vmm_fail_protect(unsigned count);
+void cuda_fake_vmm_fail_unmap(unsigned count);
 /* What the calls hold now, for the leak checks: the ranges, the physical
  * memory and the mappings of every context. */
 void cuda_vmm_test_counts(unsigned *reservations, unsigned *physical,

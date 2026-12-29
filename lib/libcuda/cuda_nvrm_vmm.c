@@ -219,10 +219,15 @@ nvrm_vmm_unmap(void *mapping)
 
 	if (held == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	if (held->mapped)
+	/* A client that refuses the unmap leaves the GPU with its mapping:
+	 * the record stays, so that the unmap can be asked again. */
+	if (held->mapped) {
 		result = vmm_gpu_unmap(held);
+		if (result != CUDA_SUCCESS)
+			return (result);
+	}
 	free(held);
-	return (result);
+	return (CUDA_SUCCESS);
 }
 
 /* The page tables of a mapping for an access: none leaves them empty. */

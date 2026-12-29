@@ -317,6 +317,8 @@ cuda_allocation *cuda_registry_take_registered(void *address,
  * taken allocation whose memory the caller has dealt with. */
 void cuda_registry_insert(cuda_allocation *entry);
 void cuda_registry_finish(cuda_allocation *entry);
+/* A taken allocation the caller could not deal with goes back as it was. */
+void cuda_registry_restore(cuda_allocation *entry);
 /* Take an allocation out of the registry whatever it is (the globals of a
  * module).  The caller owns it afterwards and frees it with the provider. */
 cuda_allocation *cuda_registry_take(CUdeviceptr device_ptr);

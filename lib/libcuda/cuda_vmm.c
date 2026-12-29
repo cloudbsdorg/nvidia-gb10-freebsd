@@ -391,14 +391,20 @@ cuMemRelease(CUmemGenericAllocationHandle handle)
 
 /* ---- the mappings go ------------------------------------------------------------ */
 
-void
+/* A provider that refuses the unmap still has the range mapped: the mapping
+ * stays as it is, in its reservation, and the result says so. */
+CUresult
 cuda_vmm_discard_locked(cuda_allocation *entry)
 {
 	struct cuda_vmm_mapping *mapping = entry->vmm;
 	struct cuda_vmm_mapping **link;
 	struct cuda_vmm_reservation *reservation = mapping->reservation;
+	CUresult result;
 
-	(void)entry->context->device->provider->vmm->unmap(mapping->provider);
+	result = entry->context->device->provider->vmm->unmap(
+	    mapping->provider);
+	if (result != CUDA_SUCCESS)
+		return (result);
 	for (link = &reservation->maps; *link != NULL; link = &(*link)->next)
 		if (*link == mapping) {
 			*link = mapping->next;
@@ -407,13 +413,16 @@ cuda_vmm_discard_locked(cuda_allocation *entry)
 	cuda_vmm_physical_unref(mapping->physical);
 	entry->vmm = NULL;
 	free(mapping);
+	return (CUDA_SUCCESS);
 }
 
+/* The teardown of a context has nobody to tell: a mapping the provider
+ * cannot unmap is left where it is. */
 void
 cuda_vmm_discard(cuda_allocation *entry)
 {
 	pthread_mutex_lock(&cuda_vmm_lock);
-	cuda_vmm_discard_locked(entry);
+	(void)cuda_vmm_discard_locked(entry);
 	pthread_mutex_unlock(&cuda_vmm_lock);
 }
 
@@ -468,6 +477,14 @@ cuda_vmm_drop_context(struct CUctx_st *context)
 		*rlink = reservation->next;
 		(void)context->device->provider->vmm->va_release(
 		    reservation->provider);
+		/* A mapping the provider refused to unmap at the teardown is
+		 * still on the range: its record goes with the range. */
+		while (reservation->maps != NULL) {
+			struct cuda_vmm_mapping *left = reservation->maps;
+
+			reservation->maps = left->next;
+			free(left);
+		}
 		free(reservation);
 	}
 	pthread_mutex_unlock(&cuda_vmm_lock);

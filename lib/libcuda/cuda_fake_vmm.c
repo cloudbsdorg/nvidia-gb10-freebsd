@@ -94,16 +94,16 @@ fake_map(void *reservation, uint64_t va, void *object, uint64_t offset,
 	return (CUDA_SUCCESS);
 }
 
-static CUresult
-fake_unmap(void *mapping)
-{
-	(void)mapping;
-	return (CUDA_SUCCESS);
-}
-
 #ifdef CUDA_NATIVE_TESTING
-/* The protect calls a test makes fail. */
+/* The unmap and protect calls a test makes fail. */
+static unsigned unmap_failures;
 static unsigned protect_failures;
+
+void
+cuda_fake_vmm_fail_unmap(unsigned count)
+{
+	unmap_failures = count;
+}
 
 void
 cuda_fake_vmm_fail_protect(unsigned count)
@@ -111,6 +111,19 @@ cuda_fake_vmm_fail_protect(unsigned count)
 	protect_failures = count;
 }
 #endif
+
+static CUresult
+fake_unmap(void *mapping)
+{
+	(void)mapping;
+#ifdef CUDA_NATIVE_TESTING
+	if (unmap_failures != 0) {
+		unmap_failures--;
+		return (CUDA_ERROR_UNKNOWN);
+	}
+#endif
+	return (CUDA_SUCCESS);
+}
 
 static CUresult
 fake_protect(void *mapping, unsigned access)

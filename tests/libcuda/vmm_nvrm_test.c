@@ -11,6 +11,7 @@
  * one the library makes for its own tests.  The shared rules of the calls
  * are in vmm_test.c, on the fake backend.
  */
+#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,154 +23,25 @@
 #include "cuda_vmm_internal.h"
 #include "t.h"
 
-/* The addresses the scripted client hands out, and the memory it makes. */
-#define SCRIPT_VA_BASE	0x200000000ULL
-/* The mapping of the tests: where, from where in the memory, how long. */
-#define MAP_VA		0x400000ULL
-#define MAP_OFFSET	0x200000ULL
-#define MAP_BYTES	0x400000ULL
-#define GRANULARITY	((size_t)2 << 20)
-/* The scripted device has room for the successful VMM allocations. */
-#define SCRIPT_HEAP_BYTES (4 * GRANULARITY)
+#include "vmm_nvrm_script.h"
 
-static struct {
-	int fail_reserve, fail_release, fail_alloc;
-	int fail_map, fail_unmap, fail_map_once, fail_map_cpu;
-	int free_over_total;
-	unsigned reserves, releases, allocs, frees, maps, unmaps;
-	unsigned cpu_maps, cpu_unmaps;
-	unsigned cpu_prot;
-	nvrm_va_params reserve_params;
-	nvrm_mem_params alloc_params;
-	nvrm_gpu_map_params map_params;
-	uint64_t released_va, unmapped_va, next_va;
-	uint64_t live_bytes;
-	int token;
-} script;
+/* The record a test watches: the number of times it is handed back to the
+ * allocator.  The library sources are in this program, so this free is the
+ * one they call. */
+static const void *watched;
+static unsigned watched_frees;
 
-static int
-s_va_reserve(nvrm_client *cl, const nvrm_va_params *p, uint64_t *va)
+void
+free(void *address)
 {
-	(void)cl;
-	script.reserves++;
-	script.reserve_params = *p;
-	if (script.fail_reserve != 0)
-		return (script.fail_reserve);
-	script.next_va = (script.next_va + p->alignment - 1) &
-	    ~(p->alignment - 1);
-	*va = script.next_va;
-	script.next_va += p->bytes;
-	return (NVRM_OK);
+	static void (*real)(void *);
+
+	if (real == NULL)
+		real = (void (*)(void *))(uintptr_t)dlsym(RTLD_NEXT, "free");
+	if (address != NULL && address == watched)
+		watched_frees++;
+	real(address);
 }
-
-static int
-s_va_release(nvrm_client *cl, uint64_t va)
-{
-	(void)cl;
-	script.releases++;
-	script.released_va = va;
-	return (script.fail_release);
-}
-
-static int
-s_mem_alloc(nvrm_client *cl, const nvrm_mem_params *p, nvrm_mem **memp)
-{
-	(void)cl;
-	script.allocs++;
-	script.alloc_params = *p;
-	if (script.fail_alloc != 0)
-		return (script.fail_alloc);
-	script.live_bytes = p->bytes;
-	*memp = (nvrm_mem *)&script.token;
-	return (NVRM_OK);
-}
-
-static void
-s_mem_free(nvrm_mem *mem)
-{
-	CHECK(mem == (nvrm_mem *)&script.token);
-	script.frees++;
-	script.live_bytes = 0;
-}
-
-static int
-s_device_memory_info(const nvrm_device *device, uint64_t *free_bytes,
-    uint64_t *total_bytes)
-{
-	(void)device;
-	*total_bytes = SCRIPT_HEAP_BYTES;
-	*free_bytes = *total_bytes - script.live_bytes;
-	if (script.free_over_total != 0)
-		*free_bytes = *total_bytes + 1;
-	return (NVRM_OK);
-}
-
-static int
-s_map_gpu(nvrm_mem *mem, const nvrm_gpu_map_params *p)
-{
-	CHECK(mem == (nvrm_mem *)&script.token);
-	script.maps++;
-	script.map_params = *p;
-	if (script.fail_map_once != 0) {
-		int rc = script.fail_map_once;
-
-		script.fail_map_once = 0;
-		return (rc);
-	}
-	return (script.fail_map);
-}
-
-static int
-s_unmap_gpu(nvrm_mem *mem, uint64_t va)
-{
-	CHECK(mem == (nvrm_mem *)&script.token);
-	script.unmaps++;
-	script.unmapped_va = va;
-	return (script.fail_unmap);
-}
-
-/* The CPU view of the memory: the copies of the library go through it. */
-static int
-s_map_cpu(nvrm_mem *mem, unsigned prot, void **addr)
-{
-	CHECK(mem == (nvrm_mem *)&script.token);
-	script.cpu_maps++;
-	script.cpu_prot = prot;
-	if (script.fail_map_cpu != 0)
-		return (script.fail_map_cpu);
-	*addr = &script.token;
-	return (NVRM_OK);
-}
-
-static int
-s_unmap_cpu(nvrm_mem *mem)
-{
-	CHECK(mem == (nvrm_mem *)&script.token);
-	script.cpu_unmaps++;
-	return (NVRM_OK);
-}
-
-static const char *
-s_errmsg(const nvrm_client *cl)
-{
-	(void)cl;
-	return ("the scripted client refused");
-}
-
-static void
-s_client_close(nvrm_client *cl)
-{
-	(void)cl;
-}
-
-static const cuda_nvrm_api scripted = {
-	.client_close = s_client_close, .client_errmsg = s_errmsg,
-	.va_reserve = s_va_reserve, .va_release = s_va_release,
-	.mem_alloc = s_mem_alloc,
-	.device_memory_info = s_device_memory_info, .mem_free = s_mem_free,
-	.mem_map_gpu = s_map_gpu, .mem_unmap_gpu = s_unmap_gpu,
-	.mem_map_cpu = s_map_cpu, .mem_unmap_cpu = s_unmap_cpu
-};
 
 static const cuda_vmm_ops *ops;
 static void *context;
@@ -398,6 +270,107 @@ check_mapping(void)
 	CHECK_EQ(ops->phys_release(object), CUDA_SUCCESS);
 }
 
+/* A GPU unmap the client refuses leaves the GPU with a live mapping: the
+ * record of it must stay, so that the unmap can be asked again, and the
+ * result of the call says what happened. */
+static void
+check_unmap_refused(void)
+{
+	void *object = NULL, *reservation = NULL, *mapping = NULL;
+	uint64_t va = 0;
+	unsigned unmaps;
+
+	CHECK_EQ(ops->phys_create(context, 4 * GRANULARITY, &object),
+	    CUDA_SUCCESS);
+	CHECK_EQ(ops->va_reserve(context, 4 * GRANULARITY, GRANULARITY, &va,
+	    &reservation), CUDA_SUCCESS);
+	CHECK_EQ(ops->map(reservation, MAP_VA, object, MAP_OFFSET, MAP_BYTES,
+	    &mapping), CUDA_SUCCESS);
+	CHECK_EQ(ops->protect(mapping, CU_MEM_ACCESS_FLAGS_PROT_READWRITE),
+	    CUDA_SUCCESS);
+	unmaps = script.unmaps;
+	watched = mapping;
+	watched_frees = 0;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(ops->unmap(mapping), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(script.unmaps, unmaps + 1);
+	CHECK_EQ(watched_frees, 0);
+	if (watched_frees != 0) {	/* the record is gone: no second ask */
+		watched = NULL;
+		return;
+	}
+	/* The client answers this time: the same record is unmapped. */
+	script.fail_unmap = 0;
+	CHECK_EQ(ops->unmap(mapping), CUDA_SUCCESS);
+	CHECK_EQ(script.unmaps, unmaps + 2);
+	CHECK_EQ(script.unmapped_va, MAP_VA);
+	CHECK_EQ(watched_frees, 1);
+	watched = NULL;
+	CHECK_EQ(ops->va_release(reservation), CUDA_SUCCESS);
+	CHECK_EQ(ops->phys_release(object), CUDA_SUCCESS);
+}
+
+/* The free of a device allocation: memory the GPU still has mapped is not
+ * given back, nor its range of addresses, and the record stays for a
+ * second free. */
+static void
+check_device_free_refused(void)
+{
+	void *object = NULL;
+	uint64_t device_ptr = 0;
+	unsigned frees, releases;
+
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, 2 * GRANULARITY,
+	    &object, &device_ptr), CUDA_SUCCESS);
+	frees = script.frees;
+	releases = script.releases;
+	watched = object;
+	watched_frees = 0;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object),
+	    CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(script.frees, frees);
+	CHECK_EQ(script.releases, releases);
+	CHECK_EQ(watched_frees, 0);
+	if (watched_frees != 0) {	/* the record is gone: no second free */
+		watched = NULL;
+		script.fail_unmap = 0;
+		return;
+	}
+	script.fail_unmap = 0;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_free(object), CUDA_SUCCESS);
+	CHECK_EQ(script.frees, frees + 1);
+	CHECK_EQ(script.releases, releases + 1);
+	CHECK_EQ(script.released_va, device_ptr);
+	CHECK_EQ(watched_frees, 1);
+	watched = NULL;
+}
+
+/* An allocation that fails after the memory is mapped for the GPU, and
+ * cannot unmap it, keeps the memory and its addresses with the client. */
+static void
+check_alloc_rollback_refused(void)
+{
+	void *object = NULL;
+	uint64_t device_ptr = 0;
+	unsigned frees = script.frees, releases = script.releases;
+
+	script.fail_map_cpu = NVRM_E_NOMEM;
+	script.fail_unmap = NVRM_E_INVAL;
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK(object == NULL);
+	CHECK_EQ(script.frees, frees);
+	CHECK_EQ(script.releases, releases);
+	script.fail_unmap = 0;
+	/* The same failure with a client that unmaps gives everything back. */
+	CHECK_EQ(cuda_nvrm_mem_ops.device_alloc(context, GRANULARITY, &object,
+	    &device_ptr), CUDA_ERROR_OUT_OF_MEMORY);
+	CHECK_EQ(script.frees, frees + 1);
+	CHECK_EQ(script.releases, releases + 1);
+	script.fail_map_cpu = 0;
+}
+
 static void
 check_provider_table(void)
 {
@@ -422,6 +395,9 @@ main(void)
 	check_reserve();
 	check_memory();
 	check_mapping();
+	check_unmap_refused();
+	check_device_free_refused();
+	check_alloc_rollback_refused();
 	CHECK_EQ(cuda_nvrm_test_destroy(context), CUDA_SUCCESS);
 	return (t_done("vmm_nvrm_test"));
 }

@@ -208,11 +208,11 @@ cuMemUnmap(CUdeviceptr ptr, size_t size)
 {
 	struct cuda_vmm_reservation *reservation;
 	struct cuda_vmm_mapping *first = NULL, *mapping;
-	cuda_allocation *taken = NULL, *entry;
+	cuda_allocation *taken = NULL, *kept = NULL, *entry, *next;
 	struct CUctx_st *context;
 	const cuda_vmm_ops *ops;
 	unsigned count = 0, i;
-	CUresult result;
+	CUresult result, status;
 
 	result = cuda_vmm_enter(&context, &ops);
 	if (result != CUDA_SUCCESS)
@@ -230,13 +230,31 @@ cuMemUnmap(CUdeviceptr ptr, size_t size)
 		entry->next = taken;
 		taken = entry;
 	}
-	for (entry = taken; entry != NULL; entry = entry->next)
-		cuda_vmm_discard_locked(entry);
+	/* A mapping the provider cannot unmap goes back in the registry as
+	 * it was, and the call says so; the others are gone. */
+	for (entry = taken, taken = NULL; entry != NULL; entry = next) {
+		next = entry->next;
+		status = cuda_vmm_discard_locked(entry);
+		if (status == CUDA_SUCCESS) {
+			entry->next = taken;
+			taken = entry;
+			continue;
+		}
+		entry->next = kept;
+		kept = entry;
+		if (result == CUDA_SUCCESS)
+			result = status;
+	}
 	pthread_mutex_unlock(&cuda_vmm_lock);
 	while (taken != NULL) {
 		entry = taken;
 		taken = entry->next;
 		cuda_registry_finish(entry);
+	}
+	while (kept != NULL) {
+		entry = kept;
+		kept = entry->next;
+		cuda_registry_restore(entry);
 	}
 	return (result);
 }

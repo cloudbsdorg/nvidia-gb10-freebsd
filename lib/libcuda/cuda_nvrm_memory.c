@@ -133,9 +133,12 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	rc = cuda_nvrm_calls.mem_map_cpu(memory, NVRM_CPU_READ | NVRM_CPU_WRITE,
 	    &address);
 	if (rc != NVRM_OK) {
-		(void)cuda_nvrm_calls.mem_unmap_gpu(memory, va);
-		(void)cuda_nvrm_calls.va_release(model->client, va);
-		cuda_nvrm_calls.mem_free(memory);
+		/* Memory the GPU still has mapped is not given back, nor its
+		 * addresses: the client closes them with its handle. */
+		if (cuda_nvrm_calls.mem_unmap_gpu(memory, va) == NVRM_OK) {
+			(void)cuda_nvrm_calls.va_release(model->client, va);
+			cuda_nvrm_calls.mem_free(memory);
+		}
 		free(created);
 		return (cuda_nvrm_result(rc,
 		    cuda_nvrm_calls.client_errmsg(model->client)));
@@ -150,14 +153,22 @@ nvrm_allocate(nvrm_context *model, uint32_t kind, size_t bytes,
 	return (CUDA_SUCCESS);
 }
 
-static void
+/* Give the memory back: the GPU mapping first.  A client that refuses that
+ * unmap keeps the memory, its addresses and the record, and the call can
+ * be made again. */
+static CUresult
 nvrm_object_release(nvrm_object *object)
 {
+	int rc = cuda_nvrm_calls.mem_unmap_gpu(object->memory, object->va);
+
+	if (rc != NVRM_OK)
+		return (cuda_nvrm_result(rc,
+		    cuda_nvrm_calls.client_errmsg(object->client)));
 	(void)cuda_nvrm_calls.mem_unmap_cpu(object->memory);
-	(void)cuda_nvrm_calls.mem_unmap_gpu(object->memory, object->va);
 	(void)cuda_nvrm_calls.va_release(object->client, object->va);
 	cuda_nvrm_calls.mem_free(object->memory);
 	free(object);
+	return (CUDA_SUCCESS);
 }
 
 static CUresult
@@ -188,8 +199,7 @@ nvrm_device_free(void *object)
 
 	if (allocation == NULL)
 		return (CUDA_ERROR_INVALID_VALUE);
-	nvrm_object_release(allocation);
-	return (CUDA_SUCCESS);
+	return (nvrm_object_release(allocation));
 }
 
 static CUresult
@@ -216,13 +226,13 @@ nvrm_host_alloc(void *context, size_t bytes, void **object,
 	memset(&information, 0, sizeof(information));
 	if (cuda_nvrm_calls.mem_info_get(allocation->memory, &information) !=
 	    NVRM_OK) {
-		nvrm_object_release(allocation);
+		(void)nvrm_object_release(allocation);
 		cuda_reason_set("the resource manager did not report the "
 		    "attribute of the memory it made");
 		return (CUDA_ERROR_UNKNOWN);
 	}
 	if (information.cpu_attr == NVRM_ATTR_DEVICE) {
-		nvrm_object_release(allocation);
+		(void)nvrm_object_release(allocation);
 		cuda_reason_set("the system memory of this device is device "
 		    "memory for the CPU: the caller cannot write it with "
 		    "ordinary stores");

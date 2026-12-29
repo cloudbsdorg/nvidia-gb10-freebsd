@@ -118,6 +118,36 @@ check_protect_failure(void)
 	CHECK_EQ(cuMemAddressFree(r, gran), CUDA_SUCCESS);
 }
 
+/* A provider that refuses to unmap leaves the range mapped: the call says
+ * so, the memory is still there and readable, and a second call ends it. */
+static void
+check_unmap_failure(void)
+{
+	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+	CUmemGenericAllocationHandle h = memory_make(2 * gran);
+	CUdeviceptr r = 0;
+	unsigned reservations, physical, mappings;
+	unsigned char byte = 0;
+
+	CHECK_EQ(cuMemAddressReserve(&r, 2 * gran, 0, 0, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
+	CHECK_EQ(cuMemsetD8(r, PATTERN, 1), CUDA_SUCCESS);
+	cuda_fake_vmm_fail_unmap(1);
+	CHECK_EQ(cuMemUnmap(r, gran), CUDA_ERROR_UNKNOWN);
+	cuda_vmm_test_counts(&reservations, &physical, &mappings);
+	CHECK_EQ(mappings, 1);
+	/* The mapping that was refused is still a mapping. */
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_SUCCESS);
+	CHECK_EQ(byte, PATTERN);
+	CHECK_EQ(cuMemUnmap(r, gran), CUDA_SUCCESS);
+	cuda_vmm_test_counts(&reservations, &physical, &mappings);
+	CHECK_EQ(mappings, 0);
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemRelease(h), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAddressFree(r, 2 * gran), CUDA_SUCCESS);
+}
+
 static void
 check_teardown(void)
 {
@@ -145,5 +175,36 @@ check_teardown(void)
 	CHECK_EQ(physical, 0);
 	CHECK_EQ(mappings, 0);
 	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemRelease(h), CUDA_ERROR_INVALID_VALUE);
+}
+
+/* The provider refuses to unmap while the context goes: nobody can be told,
+ * the mapping stays on its range, and nothing is reached afterwards: not
+ * the range, the memory or the record (the sanitizer finds a record that is
+ * not freed, or one used after the free). */
+static void
+check_teardown_refused(void)
+{
+	CUmemAccessDesc rw = access_make(CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+	CUmemGenericAllocationHandle h;
+	unsigned reservations, physical, mappings;
+	unsigned char byte = 0;
+	CUdeviceptr r = 0;
+	CUcontext fourth = NULL;
+
+	CHECK_EQ(cuCtxCreate(&fourth, 0, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuCtxSetCurrent(fourth), CUDA_SUCCESS);
+	CHECK_EQ(cuMemAddressReserve(&r, gran, 0, 0, 0), CUDA_SUCCESS);
+	h = memory_make(gran);
+	CHECK_EQ(cuMemMap(r, gran, 0, h, 0), CUDA_SUCCESS);
+	CHECK_EQ(cuMemSetAccess(r, gran, &rw, 1), CUDA_SUCCESS);
+	cuda_fake_vmm_fail_unmap(1);
+	CHECK_EQ(cuCtxDestroy(fourth), CUDA_SUCCESS);
+	cuda_vmm_test_counts(&reservations, &physical, &mappings);
+	CHECK_EQ(mappings, 0);
+	CHECK_EQ(cuCtxSetCurrent(ctx), CUDA_SUCCESS);
+	CHECK_EQ(cuMemcpyDtoH(&byte, r, 1), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemUnmap(r, gran), CUDA_ERROR_INVALID_VALUE);
+	CHECK_EQ(cuMemAddressFree(r, gran), CUDA_ERROR_INVALID_VALUE);
 	CHECK_EQ(cuMemRelease(h), CUDA_ERROR_INVALID_VALUE);
 }

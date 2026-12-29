@@ -394,7 +394,9 @@ main(int argc, char **argv)
 	check_unmap_arguments();
 	check_data();
 	check_protect_failure();
+	check_unmap_failure();
 	check_teardown();
+	check_teardown_refused();
 	check_threads();
 	check_names();
 	CHECK_EQ(cuCtxDestroy(ctx2), CUDA_SUCCESS);
