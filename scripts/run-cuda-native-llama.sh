@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # run-cuda-native-llama.sh - run a program of a native llama.cpp build that
-# carries our CUDA backend (Track #2433).  The program has to be a FreeBSD
+# carries our CUDA backend.  The program has to be a FreeBSD
 # binary for this machine, the build's CUDA backend has to be a shared object,
 # and the CUDA libraries have to be ours: nothing here starts the Linuxulator,
 # and a Linux binary is refused before it is run.  What both runners check is

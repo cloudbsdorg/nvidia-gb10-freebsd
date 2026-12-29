@@ -57,6 +57,12 @@ cd nvidia-gb10-freebsd
 make install ACCEPT_NVIDIA_LICENSE=1
 ```
 
+Set `RMCORE_JOBS` to a positive integer to cap parallel RM compilation.
+For a manual arm64 build, run `sh scripts/build-rmcore.sh`, then
+`GB10_SHIM_PASS=compile sh scripts/build-shim.sh` to compile the OS layer
+(the first link exits 3). Run `sh scripts/build-stubs.sh` to produce
+`work/build/nv-kernel-gb10.o` before the final `sh scripts/build-shim.sh`.
+
 This install path has not yet been run end to end on a stock FreeBSD VM. Its pieces are
 tested separately, so expect rough edges. Report them at
 <https://github.com/cloudbsdorg/nvidia-gb10-freebsd/issues>.
@@ -168,9 +174,10 @@ add `ACCEPT_ALL_LICENSES=1`, or run the command on a terminal and answer the lic
 question. `make preflight` shows the same checks without installing, with `make install-prereqs`
 in its fix. For a missing kernel change, see [`kernel-patches/README.md`](kernel-patches/README.md).
 
-`make preflight` also says, for each NVIDIA display device, whether the driver will take it
-(it attaches to GA10x (RTX 30) and later only): with `nvidia.ko` loaded the answer is the kernel's (attached,
-or refused with its message), otherwise it comes from the chip name `pciconf -lv` gives and the
+`make preflight` also reports a support verdict for each NVIDIA display device. A recognized GPU
+below the GA10x (RTX 30) floor can attach by default if it has the required firmware. With
+`nvidia.ko` loaded, the verdict comes from the kernel. Otherwise it comes from the chip name
+`pciconf -lv` gives and the
 architecture table in `driver/core/archfloor/nv_arch_floor.h`. A GM10x, GM20x, GP10x, GV10x, GV11x
 or TU10x card below the floor prints `present, below the supported floor: ...`; an older card
 (one the table has no row for) has no name in it and prints `present, support unknown: ...` until
@@ -229,6 +236,10 @@ or one that changed since it wrote it):
   `lib/libnvrm`,
   `include/nvrm/nvrm.h`, `sbin/nvrm-info` and its JSON schema, and the licences in
   `share/licenses/nvidia-gb10-freebsd`.
+- NVKMS files under `/usr/local`: `lib/libnvkms.so.1`, `lib/libnvkms.so`,
+  `lib/libnvkms.a`, `include/nvkms/*.h`, `sbin/nvkms-info`,
+  `share/nvkms/schema/nvkms-info-2.schema.json` and the original version 1 schema,
+  plus nvkms(3) with its API aliases, nvkms(7) and nvkms-info(8).
 
 `make configure` shows the change, backs up each file next to itself (`.bak-<UTC time>`), and
 asks (`YES=1` does not ask). To apply the boot-loading configuration:
@@ -274,11 +285,12 @@ Developers who need the individual build and test-load commands should use
   through [libnvrm](#libnvrm-and-nvrm-info). They pass against a simulated device but are untested on
   hardware. Native NVK and CUDA have not reached a workload.
 - CUDA, Vulkan and NVIDIA's own `nvidia-smi` monitoring are Linux-only fallbacks through NVIDIA's Linux
-  libraries and the Linuxulator. They need `nvidia_linux.ko` and `nvidia_modeset_linux.ko`;
-  CUDA additionally needs `nvidia-uvm.ko` and Linuxulator changes that are not in a stock
-  FreeBSD kernel. See [Linux dependencies](docs/LINUX-DEPENDENCY-AUDIT.md) and
+  libraries and the Linuxulator. They need `nvidia_linux.ko` and `nvidia_modeset_linux.ko`, and Linuxulator
+  changes that are not in a stock FreeBSD kernel. See [Linux dependencies](docs/LINUX-DEPENDENCY-AUDIT.md) and
   [Linux bridges](#linux-bridges-nvidia_linuxko). The native `gpu-smi` of this repository is
   the replacement for the monitoring part.
+- Linux CUDA binaries also need `nvidia-uvm.ko` and the uvm-bsd bridge `nvidia-uvm-linux.ko`, which is optional for everything
+  else. The native `nvidia-uvm.ko` needs no Linux layer.
 - Wayfire cannot yet use the NVIDIA output, cross-GPU PRIME import is not merged, and no
   packages are published.
 - Report problems at <https://github.com/cloudbsdorg/nvidia-gb10-freebsd/issues> with the
@@ -289,9 +301,7 @@ Developers who need the individual build and test-load commands should use
 `nvidia.ko` depends on the GSP firmware module for its GPUs. `nvidia_gsp_ga10x_fw` serves
 GA10x other than GA100, AD10x, GH100, GB10x and GB20x, on every architecture. `nvidia_gsp_tu10x_fw`
 serves the GA100 (it uses the tu10x firmware) and is built on amd64 only, so an arm64 build
-refuses a GA100 when it probes it. The driver attaches to nothing older than GA10x (RTX 30), so no
-TU10x GPU needs that image. Once the
-modules are installed next to `nvidia.ko` and `kldxref` has indexed the directory, `kldload nvidia`
+refuses a GA100 when it probes it. Once the modules are installed next to `nvidia.ko` and `kldxref` has indexed the directory, `kldload nvidia`
 loads them first, as root, so the first open of the GPU by an unprivileged process finds the
 firmware already registered. The kernel names the module after the file with `_fw` appended, so
 `nvidia_gsp_ga10x_fw_fw` shows in `kldstat -v`; a firmware module cannot be unloaded while
@@ -315,7 +325,7 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | | Status |
 |---|---|
 | `nvidia.ko` loads and attaches to the GPU; GSP firmware boots | works |
-| GPUs older than GA10x (RTX 30): the RTX 20 series and earlier | reported at probe, not refused: one log line, listed in `hw.nvidia.flagged`, and the card attaches; `hw.nvidia.enforce_floor=1` (a loader tunable and a sysctl) refuses them at probe (no `/dev/nvidiaN`); it is off by default, because a wrong refusal can take the user's GPU away |
+| Recognized GPUs below GA10x (RTX 30) with the required firmware | Reported at probe and listed in `hw.nvidia.flagged`. They can attach by default. Set `hw.nvidia.enforce_floor=1` as a loader tunable or sysctl to refuse them at probe. |
 | `nvidia-modeset.ko` and `nvidia-drm.ko` load | works |
 | Display (DRM/KMS on the NVIDIA card: mode set, scan-out) | works: colour bars on the NVIDIA card's DRM node, found by PCI bus; Xorg modesetting at 2560x1440 on HDMI, software rendering only |
 | CPU writes to a dumb buffer in video memory | works: written data reads back through a fresh `mmap` |
@@ -324,16 +334,19 @@ find it by PCI bus, never by assuming 0. See `man/nvidia.4`.
 | Native GPU memory (libnvrm: allocation, mappings, export/import) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s2-memory`), not yet on hardware |
 | Native compute launch (libnvrm: `nvrm_compute_*`, a NAK-compiled kernel) | in the tree, against the fake backend; the test-boot kit measures it on the card (row `nvrm-s4-launch`), not yet on hardware |
 | Semaphore pool, CPU wait and OS event (libnvrm, `nvrm_sem(3)`, `nvrm_event(3)`) | passes against a simulated device only (the fake backend); untested on hardware |
+| Managed-memory session (libnvrm, `nvrm_managed(3)`) | passes against a simulated UVM device (the fake backend) and against a scripted `/dev/nvidia-uvm` and RM (the native transport); untested against the real module (`managed_probe` is the check to run there) |
 | `nvidia-smi` (NVIDIA's Linux arm64 build, through the Linuxulator) | works; Linux-only, last resort |
 | Vulkan (NVIDIA's Linux arm64 ICD, through the Linuxulator) | not tested on hardware since the BAR0 mapping fix (register window as Device memory, not cached); it ran earlier on the tested machine (numbers below); Linux-only, last resort |
 | CUDA (NVIDIA's Linux `libcuda`, through the Linuxulator) | works, with the prerequisites below; Linux-only, last resort |
 | CUDA, native | in progress: the SDK tree carries `ptxas`, which compiles device code ahead of time through the PTX compiler helper, the real runtime (`libcudart.so.13`, `libcudart_static.a`), `libcudadevrt.a` and `libcuda.so.1`, so compile, link and launch work; a launch goes through `libcuda`, which runs the kernel on the GPU through `libnvrm` (saxpy checked on an RTX 5060 Ti test boot) or on the fake provider, which runs no device code |
 | Wayfire on the NVIDIA output | not yet: Wayfire runs on the other GPU and the NVIDIA output stays blank. It needs cross-GPU import. A framebuffer without NVIDIA memory is refused with `EINVAL` |
 | Cross-GPU buffer import (PRIME) of system-memory buffers | implemented; not tested on hardware yet; see [Cross-GPU buffers](#cross-gpu-buffers-prime-import) |
-| Accelerated native rendering and native Vulkan (Mesa NVK; on libnvrm for compute) | not started: only the interface contract exists ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)) |
+| Accelerated native rendering and native Vulkan (Mesa NVK) | The desktop render interface is a contract ([`nvidia-drm-render.h`](driver/core/render-uapi/nvidia-drm-render.h), [nvidia_drm_render(4)](man/nvidia_drm_render.4)). The NVK compute backend uses libnvrm and has run against a simulated RM. A native NVIDIA Vulkan LLM run has yet to be measured. |
 
 Tested on one machine so far: an Ampere Altra running FreeBSD 16.0-CURRENT with a GeForce RTX
-5060 Ti (GB206). Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
+5060 Ti (GB206). The DGX Spark (GB10, `10de:2e12`, FreeBSD 16.0-CURRENT arm64) is the
+primary GB10 test target, next to the Altra box: native CUDA, this driver and basalt are to be
+tested there. Not tested yet: the driver on the DGX Spark (GB10), other arm64 machines, other
 GPUs, amd64. The SMMU module of ours is a separate piece and has not run on a GB10 either, so
 what follows is what it is written to do, not a measured result.
 
@@ -354,10 +367,19 @@ The module refuses to attach without the mode, refuses to attach while the nvidi
 attached, and refuses to unload while it is.
 
 **CUDA prerequisites.** `libcuda` needs `/dev/nvidia-uvm`, which NVIDIA does not ship for
-FreeBSD. It comes from the clean-room module
-[uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd) (tested at commit 256297e; the version 2 `nvidia.ko` below needs a newer one, see Versions). It also needs
-Linuxulator additions in the kernel: the `/proc` files `libcuda` reads, and Linux abstract
-UNIX sockets. Those are kernel changes in the base system, not in this repository.
+FreeBSD. It comes from the module [uvm-bsd](https://github.com/cloudbsdorg/uvm-bsd), which builds two modules: the native module `nvidia-uvm.ko`, and the bridge `nvidia-uvm-linux.ko`, the Linux ioctl handler that only Linux binaries need.
+
+- uvm-bsd [6392d6e](https://github.com/cloudbsdorg/uvm-bsd/commit/6392d6e) or later has this split, verified from the source and not yet run with `libcuda`. The steps below need it, and so does the version 2 `nvidia.ko` (see Versions).
+- uvm-bsd [256297e](https://github.com/cloudbsdorg/uvm-bsd/commit/256297e) is the last commit CUDA was tested at. Its single module predates the split and still depends on the Linuxulator, so there is no bridge step, and it is too old for the version 2 `nvidia.ko`.
+
+What each kind of program needs, on a uvm-bsd with the split:
+
+- Programs that use the native uvm-bsd interface, rather than NVIDIA's Linux `libcuda`, need `nvidia.ko` and `nvidia-uvm.ko`, which needs no Linux layer.
+- Linux CUDA binaries (NVIDIA's Linux `libcuda`) need `nvidia.ko`, `nvidia-uvm.ko` and the bridge `nvidia-uvm-linux.ko`, the optional module that only they require. In order:
+  1. Run `make install WITH_LINUX=1` in uvm-bsd, which installs both modules.
+  2. Add `nvidia_uvm_linux_load="YES"` to `/boot/loader.conf`.
+
+Linux `libcuda` needs the same Linuxulator additions in the kernel on either commit: the `/proc` files it reads, and Linux abstract UNIX sockets. Those are kernel changes in the base system, not in this repository.
 
 **Numbers.** These predate the BAR0 mapping fix, which has not been run on hardware yet. Linux-only, last resort: the official Ubuntu arm64 llama.cpp b12531 builds on
 NVIDIA's Linux libraries, under the Linuxulator (`llama-bench`, defaults otherwise), in tokens per
@@ -427,13 +449,10 @@ from the ACPI MCFG table and reports the decision in `hw.nvidia.altra_device_wc_
   programs, or install `rc.d/nvidia_linux` in `/usr/local/etc/rc.d`, put `nvidia` (and `nvidia_modeset` if you use it) in `kld_list`, set
   `linux_enable=YES` and let it do it at boot (`nvidia_linux_mode=AUTO` loads a provider only for a
   driver that is already loaded).
-- A GPU of the GA10x (RTX 30) generation or newer (the RTX 30 series and later, and data-centre parts of the
-  same generations). For now the driver attaches to nothing older: when it probes a device it
-  reads the architecture from `PMC_BOOT_42` and refuses an earlier one (TU10x, GV10x, GP10x,
-  GM10x) with `ENXIO`, so only the GPUs this repository is tested on are claimed.
-  GA10x (RTX 30) and later run the `gsp_ga10x` firmware this repository builds. The
-  GA100 runs `gsp_tu10x`, which only the amd64 build carries, so the arm64 build
-  refuses a GA100 as well.
+- For GPU use, a recognized NVIDIA GPU with the required firmware. The driver reports GPUs
+  below GA10x (RTX 30) at probe and lets them attach by default. The build provides
+  `gsp_ga10x` on both architectures and `gsp_tu10x` on amd64 only. GA100 needs
+  `gsp_tu10x`, so the arm64 build refuses it.
 
 ## Memory attributes on arm64
 
@@ -519,8 +538,8 @@ native FreeBSD code, where `PAGE_MASK` means what FreeBSD says.
 
 ## Cross-GPU buffers (PRIME import)
 
-A buffer another GPU rendered into (the RX 7600 on amp001, through `amdgpu`) can be imported by
-`nvidia-drm` when it is **system memory**. NVIDIA's unpatched FreeBSD OS layer answers every
+The NVIDIA driver can import a **system memory** buffer rendered by another GPU. One example
+is an Ampere Altra server with an RTX 5060 Ti and an RX 7600 running `amdgpu`. NVIDIA's unpatched FreeBSD OS layer answers every
 dma-buf import with "not supported" and then `nvidia-drm` hands the KAPI a NULL handle.
 [`patches/freebsd/display/03-drm-os-layer.diff`](patches/freebsd/display/03-drm-os-layer.diff) rejects
 that NULL handle with `EINVAL` instead of panicking. The design, the exact failure chain and
@@ -617,14 +636,11 @@ Forcing `0` on an Altra brings back the unsafe Normal accesses to BARs. Use it o
 
 ### Supported architecture and refused GPUs
 
-`nvidia.ko` attaches to GA10x (RTX 30) and later GPUs only. A GPU below that floor is
-**reported**, not refused: the driver reads the chip once at probe, logs the verdict,
-lists it under `hw.nvidia`, and the card attaches as it always did. The register read
-that decides the floor has not run on the hardware yet, and a refusal that has never run
-can take the user's GPU away, so the switch that turns the report into a refusal,
-`hw.nvidia.enforce_floor`, is off by default. It decides the below-floor verdict only: a
-card that does not respond, whose registers cannot be read, with an architecture the
-driver does not know, or whose firmware image this build lacks, is refused either way.
+GA10x (RTX 30) is the architecture floor. By default a recognized below-floor GPU can
+attach if it has the required firmware. The driver logs the verdict at probe and lists
+it in `hw.nvidia.flagged`. Set `hw.nvidia.enforce_floor=1` to refuse a below-floor GPU.
+The driver always refuses a card that does not respond, whose registers cannot be read,
+whose architecture is unknown, or whose firmware image this build lacks.
 Set it in `/boot/loader.conf` (`hw.nvidia.enforce_floor="1"`) to apply it from the first
 probe, or change it later with `sysctl`:
 
@@ -938,8 +954,7 @@ ship (`nv_uvm_types.h`, `nv_uvm_user_types.h`, `nvgputypes.h`) are copied into t
 `ogkm:<path>`. `tests/uvm_glue_test.sh` checks the exports, the structure layouts against the
 UVM specification, the interrupt order and the manifest.
 
-The module itself lives in its own repository (uvm-bsd), written clean-room
-from a specification; this repository holds only the `nvidia.ko` side.
+The module itself is maintained in the uvm-bsd repository. This tree holds the `nvidia.ko` interface.
 
 ## gpu-smi (the native monitor)
 
@@ -1061,6 +1076,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `driver/core/pageimport/` | the pure core of the cross-GPU buffer import: scatter list to page array, wiring, the SGT entry points |
 | `driver/core/seat/` | the display ownership policy of `nvidia-modeset.ko`: `nv_seat_policy.h` (who may take the display), `nv_seat_glue.h` (the state, the seat ioctl and the sysctls that report it) and `nv_seat_watch.h` (the registry that tells the DRM module when the grant is revoked) |
 | `driver/core/seat/` | the seat gates of `nvidia-drm.ko`: `nv_drm_seat.h` (the table of gated DRM commands and the probe and RMFB recognizers) and `nv_drm_seat_scanout.h` (who may read back a scanned-out buffer); `tests/seat-drm-host/` is the real-host run of them (`run.sh`, `checks.sh`, `sources.sh`, `drm_seat_probe`; a check that needs a display is reported `not-run`, never `FAIL`, when none is connected) and `tests/seat-drm-testboot/` the one-shot test-boot kit that runs it |
+| `lib/libnvkms/` | libnvkms and its tool: the framework and its domains in the top directory (`nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`), the NVKMS requests (`nvkms_query.c`), the real backend (`nvkms_real.c`), the fake backend (`nvkms_fake.c`), `include/`, `man/`, `schema/`, `nvkms-info/`; see [libnvkms and nvkms-info](#libnvkms-and-nvkms-info) |
 | `lib/libnvrm/` | libnvrm and its tools: the framework and its domains in the top directory, `chips/<family>/` (one directory per chip family: its family rows, compute capabilities, chipset names, channel classes), `chips/shared/` (what several families share), `platform/<arch>/` (what differs by host CPU architecture), `include/`, `man/`, `schema/`, `tool/`, `nvrm-info/`, `gpu-smi/`; see [libnvrm and nvrm-info](#libnvrm-and-nvrm-info) |
 | `driver/core/uvm-interface/` | the UVM interface of the OS layer: `nvUvmInterface*` exports, callback table, ISR hook; `nv-uvm-interface.c` includes the `nvuvm_*.inc` parts, one concern each, in one translation unit |
 | `lib/cuda-native/` | the native CUDA SDK tree for clang (`--cuda-path`): our headers, the libdevice source, `mksdk.sh`; see [Native CUDA toolchain](#native-cuda-toolchain-cuda-native) |
@@ -1068,6 +1084,7 @@ comparison tables): [`docs/llm.md`](docs/llm.md).
 | `lib/libnvidia-ml/` | the NVML subset `libnvidia-ml.so.1` over `libnvrm`; `nvml.h` is in the SDK headers; see [Cooperative Groups, the pipeline primitives and NVML](#cooperative-groups-the-pipeline-primitives-and-nvml-what-ggml-cuda-includes) |
 | `docs/` | how-tos: [`llm.md`](docs/llm.md), running LLMs; [`PRIME-IMPORT.md`](docs/PRIME-IMPORT.md), cross-GPU buffer import |
 | `tests/` | one `*_test.sh` per script, plus the ABI layout and symbol checks; run each with `sh` |
+| `tests/libnvkms/` | the libnvkms tests (`tests/libnvkms_test.sh` runs them all): the host test of the library and the fake backend, `fixtures/` (the made-up display), the schema validator |
 | `tests/libnvrm/` | the libnvrm tests (`tests/libnvrm_test.sh` runs them all): one `*_test.c` per domain, `fixtures/` (the made-up chip of `chip_test.c`), the schema checks, the boot comparison |
 | `tests/app-compat/` | the application compatibility kit: the matrix, the runner, the summary and the steps; see [Application compatibility](#application-compatibility-opt-in-test-boot-step) |
 | `docs/coverage/`, `tools/` | the native CUDA coverage inventory (`native-cuda.jsonl`) and `tools/coverage-report`, its counts and check; see [Native CUDA coverage](#native-cuda-coverage) |
@@ -1080,7 +1097,7 @@ is calling, and handles are predictable (`0xC1D00000` is the first client of a b
 `nvidia.ko` records which open `/dev/nvidiactl` file each client was allocated on
 (`driver/core/client-owner/nv_client_owner.h`, hooked into `nvidia_handle_ioctl` and
 `nvidia_close_ctl` by `patches/freebsd/owner/01-client-owner.diff`) and exports two
-functions for `nvidia-uvm.ko` (the clean-room UVM driver, uvm-bsd):
+functions for `nvidia-uvm.ko` (the UVM driver, uvm-bsd):
 
 - `NV_STATUS nvUvmInterfaceClientHold(struct file *fp, NvHandle hClient)`: `NV_OK` only for a
   devfs character device `nvidiactl` file of this module that owns the client, otherwise
@@ -1110,8 +1127,7 @@ another file of the same user is enough, so it does not need validation to be of
 The free counts use 64-bit generation numbers that are never 0.
 
 **Versions.** `nvidia.ko` is module version 2. `nvidia-modeset.ko`, `nvidia-drm.ko` and
-`nvidia-uvm.ko` depend on exactly that. `nvidia-uvm.ko` has to come from the uvm-bsd branch
-`agent/2373-uvm-client-ownership` or later (its `MODULE_DEPEND` is in that repository).
+`nvidia-uvm.ko` depend on exactly that. `nvidia-uvm.ko` must declare the version 2 dependency in uvm-bsd.
 Updating `nvidia.ko` alone does not fix the cross-user hole or keep the display: the four
 modules go together.
 
@@ -1156,8 +1172,9 @@ patch hooks, and runs deliberately broken copies of the header and the patch tha
 ## Linux bridges (`nvidia_linux.ko`)
 
 `nvidia.ko` and `nvidia-modeset.ko` load and work with no `linux64`, no `linux_common` and no
-`/compat/linux`. The `nvidia-uvm.ko` module from uvm-bsd currently depends on the Linuxulator.
-What Linux binaries need lives in two modules that belong to the Linuxulator:
+`/compat/linux`. The native `nvidia-uvm.ko` module from uvm-bsd also needs no Linux layer; it declares only its `nvidia`
+dependency, and only the optional bridge `nvidia-uvm-linux.ko` depends on the Linuxulator.
+What Linux binaries need lives in two modules of this repository that belong to the Linuxulator (the optional uvm-bsd bridge `nvidia-uvm-linux.ko` is the third, in its own repository):
 
 | Module | Serves | Depends on |
 |---|---|---|
@@ -1211,8 +1228,8 @@ enumeration descriptors never carry a mapping right). No GPU is a success with z
 until the first package release. A context is not thread-safe, and a forked child must only
 `nvrm_close` it (see `nvrm(3)`). `nvrm-info [--json | --jsonl | --schema]` prints the result; the schema is
 `lib/libnvrm/schema/nvrm-info-2.schema.json`, generated from the field table of the library, and
-the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
-the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`.
+the build fails when it drifts. Man pages: `nvrm(3)`, `nvrm_mem(3)`, `nvrm_chan(3)`, `nvrm_compute(3)`, `nvrm_monitor(3)`, `nvrm_sem(3)`, `nvrm_event(3)`, `nvrm_managed(3)`, `nvrm(7)`, `nvrm-info(8)`. The build needs
+the NVIDIA headers from `scripts/fetch-sources.sh`. Tests: `sh tests/libnvrm_test.sh`; with `UVMSYS=<a uvm-bsd checkout (or its sys directory)>` it also checks the UVM ABI the library carries against the module's header (without it that check says `skip`).
 
 Source layout of `lib/libnvrm/`, by domain. The registries (`nvrm_chip.c`, `nvrm_platform.c`) and the lookups built on
 them (`nvrm_cs.c`, the core `nvrm.c`) name no chip, board or architecture; each kind of behaviour that differs is data in
@@ -1225,14 +1242,15 @@ its own directory, named once in a `.def` file. (The fake backend's made-up prof
 | RM backend (calls, OS facts, open, GPUs, properties, channel classes, memory, channels, monitor) | `nvrm_rm*.c` |
 | fake backend (channels, the software GPU memory model, semaphores, events, the monitor provider, the lookup of profiles) | `nvrm_fake*.c`; the made-up profiles are test fixtures, `tests/libnvrm/fixtures/nvrm_fake_profiles.c` |
 | channels, compute, semaphores and events, monitor | `nvrm_chan*.c`, `nvrm_compute*.c`, `nvrm_cs.c`, `nvrm_sem*.c`, `nvrm_event.c`, `nvrm_monitor*.c` |
-| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
+| managed session (UVM device: descriptors, registration, common-address ranges) | `nvrm_mem_managed*.c` (the core), `nvrm_fake_uvm.c` and `nvrm_rm_uvm.c` (the two transports, named by the `uvm` member of each backend's memory table), `nvrm_uvm_abi.h`; the private contracts are `nvrm_managed_priv.h` and `nvrm_rm_uvm.h` |
+| public headers | `include/nvrm/nvrm.h`, an umbrella of `nvrm_info.h`, `nvrm_device.h`, `nvrm_mem.h` and `nvrm_fields.h`; `nvrm_chan.h`, `nvrm_compute.h`, `nvrm_compute_abi.h`, `nvrm_event.h`, `nvrm_managed.h`, `nvrm_monitor.h`, `nvrm_sem.h`, `nvrm_version.h` |
 | chip data: family rows, compute capability, chipset names, channel classes, usermode class, launch row | `chips/<family>/<family>.c`, one directory per family, registered by one line in `chips/nvrm_chips.def` (which lists them); what several families share is in `chips/shared/` |
 | platform data: the memory attribute of a CPU mapping of video memory | `platform/<arch>/nvrm_platform_<arch>.c`, registered by one line in `platform/nvrm_platforms.def` (which lists them) |
 
 To add a chip family: its directory `chips/<family>/<family>.c` with one `NVRM_CHIP_DEFINE`, and one line in
 `chips/nvrm_chips.def`, newest family first. To add a platform: `platform/<arch>/nvrm_platform_<arch>.c` and one line
 in `platform/nvrm_platforms.def`. Nothing in the framework changes. `tests/libnvrm/chip_test.c` registers a made-up chip
-(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
+(`tests/libnvrm/fixtures/`) through the same call the built-in chips use. A source file of the library is at most 500 lines and a header at most 400; a set of files cut from one file shares a private header named for the set (`nvrm_chan_priv.h`, `nvrm_compute_priv.h`, `nvrm_core_priv.h`, `nvrm_fake_priv.h`, `nvrm_fake_chan_priv.h`, `nvrm_json_priv.h`, `nvrm_monitor_json_priv.h`, `nvrm_rm_chan_priv.h`, `nvrm_sem_priv.h`, `nvrm_fake_mem_priv.h`, `nvrm_rm_priv.h`, `nvrm_rm_mem_priv.h`, `nvrm_rm_ops_priv.h`). The other private headers are the contracts of one part each: `nvrm_chip.h` and `nvrm_platform.h` (the two registries), `nvrm_cs.h` and `nvrm_methods.h` (the command stream), `nvrm_barrier.h` (the memory barriers), `nvrm_rm_sys.h` (the RM backend's table of system calls, which the tests replace), `nvrm_fake.h` and `nvrm_fake_kernel.h` (the fake backend). A test program that was longer is its own `.c` file, which includes its parts in order from the directory of the same name (`tests/libnvrm/chan_test.c` includes `tests/libnvrm/chan_test/chan_test_*_cases.h`, each at most 400 lines and 25 cases); the scripted kernels `scripted_rm.h` and `scripted_mem.h` are cut the same way. The parts are the text of the program, not separate objects.
 
 The monitor (`nvrm_monitor(3)`, API minor 2.2, symbol version `NVRM_2.2`) is the same library's
 answer to "what is the GPU doing now": `nvrm_monitor_query()` fills the statistics of one GPU and
@@ -1285,6 +1303,59 @@ is told to forget the mapping it made), the unmap of a range of GPU addresses, a
 handle of an object. The calls of one client take the client's own lock, so several threads may
 use one client at the same time; the calls of a context do not.
 
+## libnvkms and nvkms-info
+
+`lib/libnvkms/` is the user-space layer of the native display seat: C, BSD-2-Clause, no
+LinuxKPI and no Linux layer. It reads the NVIDIA display through the NVKMS interface of the
+driver, on `/dev/nvidia-modeset`, and it reads only: it allocates no mode, takes no ownership of
+the display and sets no mode. `nvkms_open()` opens the display device, checks the running RM
+version and lists the GPUs through [libnvrm](#libnvrm-and-nvrm-info).
+`nvkms_device_alloc()` sends the NVKMS version it was built for (580.178.04) when it allocates
+the display device of a GPU. The driver refuses a request that carries another version.
+The real backend uses the RM device instance returned by libnvrm's attach-time lookup.
+A missing instance or one outside NVKMS's range for RM GPUs produces a per-GPU error before the
+allocation ioctl. The instance comes from `nvrm_device_rm_instance()` and must be 0 through 31
+(below `NVRM_RM_DEVICE_INSTANCE_COUNT`). NVIDIA's MIT 580.178.04 driver enforces that range in
+the NVKMS device allocation (`nvkms-rm.c` in `src/nvidia-modeset`).
+The listing's `rm_gpu_id` continues to carry the RM GPU identifier.
+The library reads the device's disps, connectors, heads, EDID bytes and the modes every
+connector offers, and `nvkms_device_free()` releases everything in the reverse order. A connector
+knows its type (DisplayPort, HDMI, DVI, VGA, LVDS, USB-C, DSI), the signal format it carries,
+whether a display is attached to it, its EDID (the manufacturer, the product code, the product
+name, the serial number, the week and the year of manufacture, all read out of the bytes the
+driver reported) and its modes; the preferred mode is the one the EDID marks, and a refresh rate
+is reported in whole hertz and in thousandths, so 59.940 Hz is not 59 Hz. Backends are
+providers: `nvkms` (the driver) and `fake` (`NVKMS_BACKEND=fake`, for tests without a GPU; its
+made-up display is test data linked into test builds only, so the installed library's fake
+backend lists no GPU). Automatic selection attempts the real backend and reports an error
+when the modeset device is unavailable. A successful query can report zero GPUs. The interface is provisional until
+the first package release. A context is not thread-safe, and a forked child must only
+`nvkms_close` it (see `nvkms(3)`). `nvkms-info [--json | --schema]` prints the result; the schema
+is `lib/libnvkms/schema/nvkms-info-2.schema.json`. The version 1 schema remains installed.
+The library embeds version 2, and the test suite
+validates the JSON listing against it. An inventory of static displays excludes dynamic
+DisplayPort MST displays. The tool shows per-connector routing capabilities and leaves active
+head routes unknown. A failed GPU query yields exit 1 and preserves the rest of the listing.
+Man pages: `nvkms(3)`, `nvkms(7)`, `nvkms-info(8)`. The build needs the NVIDIA
+headers from `scripts/fetch-sources.sh`. Run `sh tests/libnvkms_test.sh` through the build guard.
+On arm64, set `NVKMS_TEST_AMD64_SYSROOT` to an extracted amd64 FreeBSD base
+distribution to also link the libraries and tool for amd64.
+
+Source layout of `lib/libnvkms/`, by domain. The framework holds no name of a chip, a board or a
+machine; the requests of the NVKMS interface are one domain, and the fake backend another.
+
+| Domain | Files |
+|---|---|
+| core: the context, the backend registry, the names, the EDID, the JSON document and its schema | `nvkms.c`, `nvkms_registry.c`, `nvkms_names.c`, `nvkms_edid.c`, `nvkms_json.c`, `nvkms_json_schema.c`, `nvkms_text.h`; the private contract is `nvkms_backend.h` and providers are listed in `nvkms_providers.def` |
+| the NVKMS requests (the version handshake, the device, the disps, the connectors, the heads, the EDID, the modes) | `nvkms_query.c`, `nvkms_real_priv.h` |
+| the real backend (the display device, the GPUs through libnvrm) | `nvkms_real.c` |
+| the fake backend (a made-up display) | `nvkms_fake.c`, `nvkms_fake_priv.h`, `nvkms_fake_profile_none.c`; the made-up display is a test fixture, `tests/libnvkms/fixtures/nvkms_fake_profiles.c` |
+| public headers | `include/nvkms/nvkms.h`, an umbrella of `nvkms_info.h`, `nvkms_device.h` and `nvkms_json.h` |
+
+The library is the read side of the native seat: the surfaces, the flips, the ownership and the
+events of the NVKMS interface are the next slices. The display device is opened read-only by the
+tool (`NVKMS_OPEN_READONLY`).
+
 ## gpu-decide (in progress)
 
 `lib/libgpudecide/` is the vendor-free device decision core of the device decision work. It reads the
@@ -1306,7 +1377,7 @@ decisions as text, as one JSON document or as JSON Lines; the schema is
 device holds the bytes of its text line. Man pages: `gpudecide(3)`, `gpu-decide(8)`.
 Tests: `sh tests/gpu_decide_test.sh`.
 Semaphores and the OS event (`nvrm_sem(3)`, `nvrm_event(3)`, API minor 2.3, symbol version
-`NVRM_2.3`) are the user-space half of the S4 synchronisation. A semaphore pool is
+`NVRM_2.3`) are the user-space semaphore interface. A semaphore pool is
 one object of system memory with 64-bit slots, mapped for the GPU and for the CPU; it is never a
 mapping of the device's own memory, because a CPU wait reads a slot constantly. `nvrm_sem_wait()`
 spins for a bounded time and then waits on the OS event of the client: `kevent(2)` on a kqueue of
@@ -1325,7 +1396,7 @@ that was given back is a place of the pool's own table, so it is refused without
 peer's `nvrm_sem_ext` is checked against the memory it was imported with, and against the cap of a
 pool of our own, before any slot is read or written). The
 RM backend has no OS event yet: on the real device a wait reports that the backend has none, until
-the kernel half of S4 (`d_kqfilter` on the nvidia character devices, so that a waiter can use
+the kernel event notification interface (`d_kqfilter` on the nvidia character devices, so that a waiter can use
 `kevent(2)`) and the test boot land. `nvrm-info --json` reports the capabilities `semaphores` and
 `events` (schema minor 8): derived from the backend, so the fake has both and the RM backend has
 semaphores only.
@@ -1337,6 +1408,42 @@ closes and only the host-side records go after it. A fork child only forgets the
 (a local operation) and makes no device call.
 
 ## Native test boot (no Linux layer)
+
+### Recovery on GB10
+
+Keep the normal BE selected permanently and activate the test clone once.
+Use a kernel with `device sbsa_wdt`, `KDB_UNATTENDED` and `SW_WATCHDOG`.
+`check-be.sh` refuses any missing entry. The loader enables driver attachment,
+disables debugger entry, requests tracing and power cycling, and sets a
+five-second panic wait. The first eligible plain /dev swap entry in fstab
+must be suitable for dumps. A panic before that provider appears may leave
+no dump.
+
+Use a clone with /usr and /usr/local available on the root filesystem.
+The clone-only `init_rc` supervisor asks for the longest first stage the driver
+accepts before /etc/rc: it tries `watchdog -t` with 2048 seconds and halves down
+to 8 until the driver takes it (`boot_watchdog_choose` in boot-safety.sh). A frame
+with a 48-bit offset keeps 2048 seconds; a 32-bit one at 25 MHz holds 171 s, so it
+gets a 128 second request (a 137 s stage, reset after 275 s). When the stage is
+shorter than the 30-minute dead-man budget a feeder started by the supervisor
+re-arms every third of the stage, and the choice is written to
+`/var/run/nvidia_native_watchdog.plan` and copied into the run. The supervisor
+checks SBSA enable, the clock, the programmed offset and panic on the first
+interrupt. Failure requests an immediate reboot.
+`nvidia_native_watchdog` repeats the check before sysctl and fsck. After cleanvar and before FILESYSTEMS, kld,
+devmatch and LOGIN, `nvidia_native_deadman` confirms a 30-minute shutdown
+and refreshes SBSA. LOGIN verifies the same shutdown PID and refreshes once
+more. A missing timer or failed hardware check blocks driver loads. No daemon
+feeds the watchdog; only the feeder of a short stage does, and a kernel that no
+longer runs it stops it. A deliberate hold still expires.
+
+**Coverage starts in stages.** Loader panic settings work before rc. The
+driver arms at attach, but its bootstrap callout can feed a partial hang
+until the first successful hardware request. There is no guaranteed reset
+for a hard hang before attach or a stalled boot still running that callout.
+Only a live boot proves the hardware handoff, timing and return to the normal BE.
+
+### Measurements
 
 `tests/native-tools-testboot/` builds a one-shot boot environment,
 `nvidia-native-tools-test-YYYYMMDD-N`. It measures the card with native FreeBSD tools only:
@@ -1380,6 +1487,22 @@ closes and only the host-side records go after it. A fork child only forgets the
   line of the probe, or its FAIL lines with the word read, the word wanted, the channel's state and the
   QMD. `libnvrm` has `nvrm_compute_*` for it (see `nvrm_compute(3)`).
 
+`managed_probe` is the live check of the managed session (`nvrm_managed(3)`). It is not part of the kit's
+run: it needs a native `nvidia-uvm.ko` (no Linux or LinuxKPI dependency) loaded beside `nvidia.ko`. For every
+GPU it first talks to `/dev/nvidia-uvm` directly and writes down the errno of each answer,
+and the rmStatus too when the call is an ioctl (open, a request before the initialisation, unknown flags, initialize, the memory-map binding, an unknown GPU,
+an unknown request, `mmap` with the offset equal to the address and with another one). It then asks the RM, on a
+client of its own, for a second subdevice of a device that has one and records the status (expected: refused,
+0x1a), and runs the library's session: open, add the GPU without and with a channel, register and unregister the channel, map, free, close,
+and the refusals of a taken address, a second free and a second close. It touches no managed memory from the
+CPU or the GPU. Build it with `sh tests/libnvrm/build-probes.sh LIBDIR OUTDIR managed_probe`; without an
+argument it prints a line per step, with `--json` one document
+(`tests/libnvrm/schema/managed-probe-1.schema.json`). The exit status is the number of failed steps (at most
+100), 101 when no GPU was found, 102 for a bad command line. On the fake backend the direct part is not run.
+Before the steps it names the loaded `nvidia.ko` and `nvidia-uvm.ko` with the path and the SHA-256 of each file,
+and the version of `nvidia.ko` (`nvidia-uvm.ko` exposes none, and a version that could not be read is told apart). The build needs NVIDIA's RM headers: `OGKM` names
+them, by default the sources under `GB10_WORK`.
+
 The environment check fails when a loaded file other than the kernel, or a module record in such a
 file, has a Linux-layer name listed by `guard_layer_name`, or when `compat.linux` answers. Module
 records built into the kernel file are only reported. A failed environment check makes every row
@@ -1406,10 +1529,9 @@ statuses, the files and the build, check and arm commands. `sh tests/native_tool
 tests the kit without a boot.
 
 What the `nvrm-info` row expects of the board. `boot_nvrm_info.sh` requires three environment
-variables; `make-be.sh` always writes them to `rc.conf.d` from its options, whose defaults are the
-amp001 board (the 16 GiB RTX 5060 Ti; the values are in `tests/libnvrm/board-amp001.env`, the one
-place that states them). The comparison is `tests/libnvrm/boot_compare.py`, which refuses a reserve
-the boot would reject, as `make-be.sh` does:
+variables; `make-be.sh` always writes them to `rc.conf.d` from its options, whose defaults come from
+`tests/libnvrm/board-altra-rtx5060ti.env` (an Ampere Altra server with a 16 GiB RTX 5060 Ti). `tests/libnvrm/boot_compare.py`
+and `make-be.sh` reject reserves that would fail at boot.
 
 - `-V` (`BOOT_EXPECT_VRAM_BYTES`, default 17179869184): the nominal VRAM in bytes, 0 for a
   unified-memory part;
@@ -1448,7 +1570,7 @@ refused is not refused twice for two different faults. The date (`-D 20240105`, 
 numbers they are.
 
 The GPU uuid is found through the device unit whose `dev.nvidia.<unit>.pci_bus_id` is the device's
-PCI location (000d:01:00.0 on amp001; the units are not nvrm-info's indexes: a BMC display can take
+PCI location (000d:01:00.0 on the Ampere Altra test server; the units are not nvrm-info's indexes: a BMC display can take
 unit 0). When the unit was found that way (a module with the new sysctls),
 `dev.nvidia.<unit>.uuid` is required and must equal the nvrm-info uuid, as must
 `hw.nvidia.gpus.<unit>.uuid`. When it was found only through `dev.nvidia.<unit>.%location` (an older
@@ -1625,10 +1747,10 @@ chmod 600 '/usr/local/etc/app-compat/credentials'
 
 ## Native CUDA toolchain (cuda-native)
 
-`lib/cuda-native/` is the first piece of native CUDA (stage C1.1). It holds the
+`lib/cuda-native/` holds the native CUDA
 SDK tree that clang takes as `--cuda-path`. Its headers are written from the public CUDA
 references and from what clang's CUDA runtime wrapper includes by name; no file of NVIDIA's CUDA
-toolkit is used. The compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install `devel/llvm22` (`pkg install llvm22`); the SDK finds it at `/usr/local/llvm22`. A clang 21 works too.
+toolkit is used. The compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install `devel/llvm23` (`pkg install llvm23`); the SDK finds it at `/usr/local/llvm23`. The compiler must also recognize the CUDA version in the SDK headers.
 The SDK looks for its clang in this order: `CUDA_NATIVE_CLANG` (a `clang++`), `/usr/bin/clang++` when it lists the `nvptx64` target, then the clang of the ports `llvm21`, `llvm22` and `llvm23`; `sh lib/cuda-native/mksdk.sh --check-clang` and `cuda-native-clang [--json]` say which one it is, and a refusal prints the remedy. Some clang versions need help that others do not, so each fix is probed and applied only when the clang needs it: `mksdk.sh` compiles a minimal CUDA file against the tree being built, once with the fix and once without, and decides from the result, never from a version table. The fixes are `limits_header` (`cuda_runtime.h` includes `limits.h` first, for a wrapper whose math header uses `INT_MAX` without `climits`; compiled out through the generated `cuda_native_config.h` when not needed), `texture_fetch_header` (the tree's own `texture_fetch_functions.h`, installed only for a wrapper that includes it) and `unknown_cuda_version` (`-Wno-unknown-cuda-version`, passed by `nvcc` only when the clang warns; a direct `clang++` that reports `[-Wunknown-cuda-version]` gets the flag added by hand). The tree belongs to the clang that built it: a header fix that is not needed is left out, so build the tree again when the clang changes. A clang whose probe cannot decide is refused with a message, never taken as not needing the fix. `sh lib/cuda-native/mksdk.sh --check-fixes` prints the answers without building a tree. `version.json` of a tree records the clang that built it (path, version, nvptx64 data layout, the architectures it accepted, the PTX version) and a `fixes` list with each fix, whether it is needed and the evidence of its probe (schema `cuda-native-version-3`; schema 2 stays in the tree). Test: `sh tests/cuda_native_fixes_test.sh`.
 `sh lib/cuda-native/mklibs.sh obj/libs` builds the libraries the tree carries, in the order they depend on each other (libcuda, libcudart as a shared library and as `libcudart_static.a`, libcudadevrt), and `CUDA_NATIVE_LIBDIR=obj/libs sh lib/cuda-native/mksdk.sh obj/cuda-native` builds the tree and copies them into `lib64`; `mksdk.sh` refuses, with the command to run, when a library is missing. Then
 `$(cuda-native-clang) -x cuda --cuda-path=obj/cuda-native --cuda-gpu-arch=sm_121 --cuda-device-only -S -o x.ptx x.cu`
@@ -1653,6 +1775,8 @@ Man pages: `nvptxas(1)`, `nvptxas(5)`, `cuda-objdump(1)`. Test: `sh tests/cuda_n
 
 `nvvm/libdevice/libdevice.10.bc` of the SDK tree is built from `lib/cuda-native/libdevice/` (one translation unit of parts, a directory per domain: `int/`, `convert/`, `fp64/`, `fp32/`) and defines all 430 `__nv_*` functions of clang 21's `__clang_cuda_libdevice_declares.h`, so every math, integer and conversion call of a kernel resolves: the exp, log, pow, trigonometric, hyperbolic, root, norm, error-function, gamma and Bessel families in float and double, the rounded add, mul, div, sqrt, fma and conversions, the integer and SIMD intrinsics, and the approximate `__expf`, `__logf`, `__sinf`, `__powf`, `__fdividef` forms. Each function is held to the maximum error the CUDA Math API documents; double precision is evaluated in double-double arithmetic and rounded once, and a float function is its double function rounded once (accurate, and slower than a hand-tuned single precision path; the approximate forms are the fast path). `atomicAdd` is a device-scope atomic (`atom.gpu.add`), as CUDA defines it.
 
+The bitcode is built as plain C++ for `nvptx64`, not as CUDA, so it carries no `nvvm-reflect-ftz` module flag (the toolkit's carries none either). A CUDA device compile writes that flag with the merge behaviour Override, and the IR linker refuses two Override values that differ, so a flag of 0 in libdevice made every `-use_fast_math` compile (flag 1) fail at the device link. Without it the compile that links libdevice decides: `__nvvm_reflect("__CUDA_FTZ")` is 1 with `-use_fast_math` or `-fcuda-flush-denormals-to-zero` and 0 without, and both link. The libdevice functions themselves are written once and do not switch on the mode. Test: `sh tests/cuda_native_ftz_test.sh` (clang and `nvcc -ptx`, both modes).
+
 `sh tests/libdevice_test.sh` builds the same sources as host C++ (`cuda_native_host_math.h` stands in for the PTX instructions), runs `tests/cuda-native/libdevice_ulp_test.cu` per domain (`--list`, `--domain NAME`, `--help`), one row per function with its maximum error in ulp against a quad precision reference and the bound, and checks that the library defines every declared name. The device half, `tests/cuda-native/libdevice_ulp_device.cu`, runs on the GPU and is the `libdevice-ulp` row of the test boot (`sh tests/libdevice_ulp_row.sh`). Man pages: `cuda-native-libdevice(7)`, `libdevice-ulp(1)`. The constant tables are generated by `tests/data/libdevice/mkconsts.py`. The host steps need a host C++ compiler whose `long double` has 113 mantissa bits (IEEE quad, as on arm64; amd64 has the narrower x87 type): `tests/libdevice_host_probe.sh` checks it, and where it fails the suite prints one reason line and counts every host step as skipped (not passed, not failed) while the device-side steps still run; a probe that cannot compile is an error.
 
 ### nvcc, the compiler driver
@@ -1661,6 +1785,14 @@ Man pages: `nvptxas(1)`, `nvptxas(5)`, `cuda-objdump(1)`. Test: `sh tests/cuda_n
 It runs the phases `-E`, `-M`, `-MM`, `-MD`, `-c`, `-ptx`, `-cubin`, `-fatbin` and the default link (static runtime: `-lcudadevrt -lcudart_static -lrt -lpthread -ldl`; `--cudart=shared|none` change it). `-arch`, `-gencode` (repeatable) and `-code` become `--cuda-gpu-arch` and `--cuda-include-ptx`; `-arch=native` asks `cuda-native-info --json` and refuses, with the reason, when there is no device. `-dc`, `-dlink` and `-rdc=true` are refused with the way out (`-rdc=false`). The SDK is found from the real path of `nvcc`, and the compiler is the clang of `cuda-native-clang`.
 `nvcc -v` prints the record CMake parses (`#$ INCLUDES=`, `#$ SYSTEM_INCLUDES=`, `#$ LIBRARIES=`, `-arch compute_NN`, the host link line); `nvcc --version` prints the `release 13.0, V13.0.N` line PyTorch and CMake read, and `nvcc --version --json` prints the same as numbers (schema `nvcc-version-2`, with `"system":"BSD"` and `"product":"BSD Native CUDA compiler"`; line 1 reads `BSD Native CUDA compiler X` and line 2 `Compatible with: nvcc: NVIDIA (R) Cuda compiler driver`, the phrase CMake finds the vendor by). `cuda_runtime.h` gains the C++ forms of the Runtime API (`cudaMalloc<T>`, `cudaLaunchKernel<T>`, the symbol calls) from `include/cuda_native/runtime/templates.h`, and the tree gains `lib64/stubs/libcuda.so`. The tree carries the static archives `libcudadevrt.a` and `libcudart_static.a`, so a CMake project links with `-lcudadevrt -lcudart_static -lrt -lpthread -ldl` and nothing else (see [libcudart](#libcudart-native-cuda-runtime-api)); a mixed C++ and CUDA link takes `-lcudadevrt -lcudart` from the same `lib64`.
 Man page: `nvcc(1)`. Test: `sh tests/cuda_native_nvcc_test.sh` (a recording fixture clang for every option row, then the real clang and the CMake project in `tests/cuda-native/cmake-project/`).
+
+### clang++ and the offload link
+
+A CUDA compile and link in one clang command is an offload link: clang 21 and later run `clang-linker-wrapper`, which comes with the clang's LLVM package (`llvm21` for the base clang 21; the base system has none). The SDK carries `libexec/cuda-native/offload/clang-linker-wrapper`, which runs that package's wrapper and names the package when it is missing, and the clang configuration `libexec/cuda-native/offload/clang.cfg` (`-B<CFGDIR>`), which puts it on clang's program path. `bin/nvcc` names that configuration on every clang command, and the SDK's `bin/clang++` runs the clang that built the tree with it (and with `-Wno-unknown-cuda-version`, since the SDK's CUDA 13.0 is newer than a clang 21 knows). CMake users who want clang as the CUDA compiler point `CMAKE_CUDA_COMPILER` at `<sdk>/bin/clang++` (with `CUDAToolkit_ROOT=<sdk>`) and need no flag. A bare `/usr/bin/clang++` reads no SDK configuration, so it still needs `-B<sdk>/libexec/cuda-native/offload`, in `CMAKE_CUDA_FLAGS` for CMake. Nothing is installed in a system directory. Man page: `cuda-native-toolchain(7)`.
+
+### One libdevice per clang major
+
+Bitcode belongs to the LLVM that wrote it: clang 23's nvptx64 data layout adds `i256:256` to clang 21's, and a clang links another major's libdevice only with a layout error. So `mksdk.sh` builds libdevice once per clang major, each with its own clang: the clang that builds the tree, then the base clang and the llvm21 to llvm23 port clangs that exist (`CUDA_NATIVE_LIBDEVICE_CLANGS` names others, `none` only the tree's own). They are installed as `nvvm/libdevice/<major>/libdevice.10.bc`. The tree's own is also `nvvm/libdevice/libdevice.10.bc`, where clang looks under `--cuda-path=<sdk>`. Each major has a `--cuda-path` view, `libexec/cuda-native/clang/<major>`, that holds that libdevice and the tree's headers and tools. `bin/nvcc` and `bin/clang++` give the clang they run (the tree's, or `CUDA_NATIVE_CLANG`) the view of its major, so the base clang 21 and the llvm23 clang both work with one SDK. A clang of a major the SDK has no libdevice for is refused by name, with the majors the SDK has. On the device side (the side that links libdevice), a bare clang of another built major given `--cuda-path=<sdk>` gets a warning from `cuda.h` that names the view of its major. The compile goes on as before, with clang's layout warning, and under `-Werror` it stops on the named warning instead of a layout error.
 
 ### Cooperative Groups, the pipeline primitives and NVML (what ggml-cuda includes)
 
@@ -1680,6 +1812,8 @@ The SDK tree carries three more public headers, written from the public CUDA ref
 - `__dp4a`, `__dp2a_lo` and `__dp2a_hi` (in `<cuda_runtime.h>`, `cuda_native/dp4a.h`), each for `int` (every lane signed) and `unsigned int`: the sum wraps in 32 bits. From sm_61 they are the `dp4a` and `dp2a` instructions; on the host and below sm_61 they are a software sum that gives the same answers. Unlike the toolkit's, they also compile in host code, where they use the software sum, so host code that calls them does not build against a real CUDA toolkit. `CUDA_NATIVE_DP4A_SOFTWARE` makes the device take the software form. Test: `sh tests/cuda_native_ggml_sdk_test.sh` (every byte and half edge and a random sweep against a reference; the PTX at sm_60, sm_61 and sm_120). The device with the software form forced is checked in its PTX only (no dp4a or dp2a instruction, four lane multiplies in a dp4a kernel and two in a dp2a kernel); it is not run, since the host has no GPU.
 - `cudaGridDependencySynchronize()` and `cudaTriggerProgrammaticLaunchCompletion()` (device functions of `<cuda_runtime.h>`, `cuda_native/pdl.h`): programmatic dependent launch. From sm_90 they are `griddepcontrol.wait` and `griddepcontrol.launch_dependents`; below sm_90 they do nothing, so a dependent grid starts after the primary one completes (correct, not overlapped). A host function that calls one does not compile. Test: `sh tests/cuda_native_ggml_sdk_test.sh` (the PTX at sm_120, sm_90 and sm_80, and the refusal of a host caller). A grid asks for the overlap with the launch attribute `cudaLaunchAttributeProgrammaticStreamSerialization` (see `cudaLaunchKernelEx`); a grid launched without it gets no overlap, and the calls return at once.
 - `cudaLaunchConfig_t`, `cudaLaunchAttribute` (an id and a 64-byte value union), `cudaLaunchAttributeValue`, `cudaLaunchAttributeID` (the 15 ids of the Runtime API reference, 0 to 14) and `cudaLaunchKernelExC` (`<cuda_runtime_api.h>`, `<driver_types.h>`): the declarations are the ones of `lib/libcudart` on the stream and launch branch, byte for byte, so the library and the headers agree. `cudaLaunchKernelEx(config, kernel, args...)` (`<cuda_runtime.h>`, C++) converts each argument to the parameter type of the kernel and calls `cudaLaunchKernelExC`; an argument count that is not the kernel's does not compile. The driver decides which attributes it takes: a launch that carries one it refuses comes back as the error of `cudaLaunchKernelExC` (`libcudart(3)`), so check the return value and drop the attribute. Test: `sh tests/cuda_native_ggml_sdk_test.sh` (the layout of the three structures, the ids, and what the template hands to the entry point, over an entry point that records its call).
+- `cudaStreamWaitEvent(stream, event)` (the flags default to 0 in C++, as in the Runtime API reference), `cudaGraphInstantiate(&exec, graph)` (the CUDA 12 form, flags default 0) and the form with an error node and a log buffer, `cudaGraphInstantiate(&exec, graph, nullptr, nullptr, 0)` (`<cuda_runtime.h>`; no node is blamed and the log is empty), `cudaDeviceProp::sharedMemPerBlockOptin` (the driver's opt-in limit) and `cudaDeviceGetPCIBusId` (`"000f:01:00.0"`, from the three PCI attributes; libcudart defines it). `__nanosleep(ns)` (`cuda_native/nanosleep.h`, the `nanosleep.u32` instruction from sm_70; a device compile for an older architecture is refused with a message that says so) and `atomicOr` for `int`, `unsigned int` and `unsigned long long` (device scope, like `atomicAdd`).
+- Declared only (a call is a link error that names the function; the list is `tests/data/declared_only.names`): `cudaHostAlloc` with `cudaHostAllocPortable`, `cudaHostAllocMapped`, `cudaHostAllocWriteCombined` and `cudaHostAllocDefault`, `cudaMallocManaged` with the `cudaMemAttach*` flags, the graph node queries `cudaGraphGetNodes`, `cudaGraphNodeGetType` (`cudaGraphNodeType`), `cudaGraphKernelNodeGetParams`, `cudaGraphKernelNodeSetParams` (`cudaKernelNodeParams`) and `cudaGraphKernelNodeGetAttribute`, and `cudaGraphExecUpdate` with `cudaGraphExecUpdateResultInfo`, `cudaGraphExecUpdateResult` and the error `cudaErrorGraphExecUpdateFailure` (910). Test: `sh tests/cuda_native_ggml_sdk_test.sh` (signatures, values and default arguments against the reference, the PTX of the device functions, the refusal below sm_70, and one failed link per declared-only name) and `sh tests/libcudart_test.sh` (the properties and the bus id on the fake device).
 
 Building llama.cpp's CUDA backend takes the SDK's `bin/nvcc` as the CUDA compiler, since ggml-cuda adds nvcc flags to every compile (`-use_fast_math`, `-extended-lambda`, `-Xcompiler`): `cmake -DCMAKE_CUDA_COMPILER=<sdk>/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=120 -DGGML_CUDA=ON ...`; CMake identifies it as `NVIDIA 13.0.0 with host compiler Clang`, and ggml's `nvcc .c -Xcompiler --version` probe of the host compiler is answered by clang.
 With `clang++` as the CUDA compiler CMake identifies it as `Clang` (ptxas assembles the module with no kernel that CMake compiles to identify it, so the compiler identification works on a host without `nvptx-compile`), but ggml-cuda's nvcc flags stop that build.
@@ -1687,9 +1821,9 @@ Tests: `sh tests/cuda_native_sdk_headers_test.sh` (every call of the Cooperative
 
 ## libcuda (native CUDA Driver API)
 
-`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 89 device, context, stream, event, memory, virtual memory, pointer, module, kernel attribute, launch, error, entry-point and native-query calls.
+`lib/libcuda/` builds `libcuda.so.1` from NVIDIA's public API documentation, with 205 device, context, stream, event, memory, virtual memory, pointer, module, kernel attribute, launch, error, entry-point and native-query calls.
 The default `nvrm` provider is the real GPU: it loads `libnvrm.so.1` when it is first used, discovers the devices through the resource manager and answers the device queries, the contexts, the allocations, the copies and the fills with what the resource manager says.
-The copies are made by the CPU, through the mapping of the memory: there is no copy engine and no work is submitted to the GPU.
+The CPU copies data through memory mappings. `cuMemcpyPeerAsync` waits for the current context’s stream and stages the transfer between the two contexts through a host buffer before returning. It does not require direct peer access.
 `CUDA_NATIVE_BACKEND=fake` selects synthetic devices without hardware.
 `CUDA_NATIVE_FAKE_PROFILE=gb206,gb10` selects both fake profiles; `CUDA_VISIBLE_DEVICES` filters and reorders them.
 `cuda-native-info [--json | --jsonl | --schema]` reports versions and devices; its schema is under `lib/libcuda/schema/`.
@@ -1699,6 +1833,8 @@ Status: kernels run on the real GPU through the compute interface of libnvrm (`n
 `cuCtxSynchronize` returns when the thread has a context: a launch of this library is synchronous, so there is nothing queued to wait for.
 `tests/libcuda/cuda_launch_probe.c` (`cuda_launch_probe(1)`, `--json`, `--jsonl`, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-native-launch`: it compiles a saxpy kernel (1M floats) and a shared-memory kernel with `bar.sync` using the staged `nvptx-compile`, loads and launches them through `libcuda.so.1` and checks every element; `tests/libcuda/build-cuda-stage.sh STAGEDIR COMPILER` builds libcuda and the probes and adds them and the compiler to a stage with their hashes.
 `tests/libcuda/cuda_stream_vmm_probe.c` (`cuda_stream_vmm_probe(1)`, one JSON line per step, schema under `tests/libcuda/schema/`) is the probe of the test-boot row `cuda-stream-event-vmm`: it runs the same saxpy kernel on two streams ordered by an event (a dependent launch reads the output of the first stream, `cuEventElapsedTime` must be above zero), then through a mapped virtual memory range (`cuMemAddressReserve`, `cuMemCreate`, `cuMemMap`, `cuMemSetAccess`), checks every element, and unmaps, releases and frees; `build-cuda-stage.sh` stages it with the other files.
+The default plan now includes `cuda-stream-event-vmm` even without the optional MT7925 switches. The synthetic pass and incomplete runs in `tests/data/native-tools-summary-default` cover this plan. The 7beea01 captures retain their original plan.
+
 The test-boot row `cuda-stream-event-vmm` runs `cuda_stream_vmm_probe` (two streams ordered by an event, then a virtual memory mapping, through `libcuda.so.1` on the real GPU) when the staged build carries it. The row is not-available when the stage lacks the probe, fails when the stage has the probe but lacks `libcuda.so.1` or `nvptx-compile`, and otherwise passes only when no step failed or was not run (`tests/native-tools-testboot/ROWS.md`).
 Modules are PTX text or a cuda-native cubin (`nvptxas(5)`; a cubin for the chip brings the code the PTX compiler made at build time, so the helper is not asked at load): `cuModuleLoadData`, `cuModuleGetFunction`, `cuModuleGetGlobal` and `cuLaunchKernel` scan the PTX for the kernels, the layout of their `.param` lists and the module globals.
 The code of the GPU comes from a helper program, the PTX compiler of our Mesa fork (PTX to NIR to NAK): `CUDA_NATIVE_PTX_COMPILER` names it, by default `/usr/local/libexec/cuda-native/nvptx-compile`; its contract is the header comment of `lib/libcuda/cuda_compiler.c`.
@@ -1773,25 +1909,34 @@ Run `TMPDIR=/path/to/existing/scratch sh tests/libcudart_test.sh`; the directory
 instruction family, Driver and Runtime API call, cuBLAS and cuBLASLt entry point, cross-cutting feature
 and feature-per-architecture cell, with a status each. It is one JSON object per line: a header, one
 `section` per area (the public document and its version, as numbers), and one `item` per row. The
-format is `schema/native-cuda-coverage-1.schema.json`.
+format is version 3.1. The inventory uses one schema file per major version, currently
+`schema/native-cuda-coverage-3.schema.json`.
 
-The statuses are `covered-tested` (a test of ours drives it), `implemented-untested` and `missing`; an
-entry point that is exported but refuses its work is `missing`. `covered-tested` for PTX means the
-CPU evaluator of the compiler suites, never a device: no kernel from our compiler has run on a GPU yet.
-Every row names its tests as paths with a scope (this tree, the openmesa suites, an unmerged branch).
-The minimum architecture (`min_sm`) and the vLLM/PyTorch tags are taken from public references and
-not verified: `min_sm_verified` and `vllm_tag_verified` say so on every row.
+The statuses are `covered-tested` (a test of ours drives it), `covered-untested` (a test of ours drives
+it as well, but no run on a device proves it), `implemented-untested` and `missing`; an entry point that is
+exported but refuses its work is `missing`. A `covered-tested` row makes no claim about a device: the
+rows the test boot proved carry the evidence of the run and the others carry none. `covered-tested` for
+PTX means the CPU evaluator of the compiler suites, never a device. A kernel of ours has run on a GPU:
+the saxpy and the shared-memory kernel of the 2026-12-15 test boot on the RTX 5060 Ti (sm_120), and the
+rows that carry that run say so. A row is `covered-untested` when the fix of the nvrm provider of
+2026-12-15 (9323754) changed the code it names (the events and the waits of the provider, the memory
+of the virtual memory with the copies and the fills into it) and the test boot of 2026-12-15 ran before
+that fix, or when it names the NVML subset of this tree, which has never run on a device at all. The
+header lists those row IDs in `device_unproven_rows`. Every row names its tests as paths with a
+scope (this tree, the openmesa suites, an unmerged branch) and the name of the test itself; a row whose
+test lives outside this tree cannot be verified here, and the report prints how many of the covered
+rows (both `covered-tested` and `covered-untested`) it verified. The minimum architecture (`min_sm`)
+and the vLLM/PyTorch tags are taken from public references and not verified: `min_sm_verified` and
+`vllm_tag_verified` say so on every row.
 
 ```sh
 tools/coverage-report                                   # rows per area and status
 tools/coverage-report --consumer llama.cpp --status missing   # what llama.cpp still needs
-tools/coverage-report --json --area runtime_api         # for scripts (schema/coverage-report-1.schema.json)
-tools/coverage-report --check                           # the rules below; exit 1 on a violation
+tools/coverage-report --json --area runtime_api         # for scripts (schema/coverage-report-2.schema.json)
+tools/coverage-report --check                           # validate the inventory; exit 1 on a violation
 ```
 
-`--check` fails when a row has no status or an unknown one, when a `covered-tested` row names no test or
-a test of this tree that does not exist, when a test outside the tree names no branch, when a row or an
-id appears twice, or when an area has no section. Run it with
-`TMPDIR=/path/to/existing/scratch sh tests/native_cuda_coverage_test.sh`, which also plants each bad row
-and checks that exactly its rule fires. See `coverage-report(1)`. When work closes a row, change its
-status and tests in the same commit; ids are never reused.
+The checker validates statuses and device evidence, resolves repository test names, checks C API test
+bodies and external branch references, and checks for duplicate rows, duplicate IDs and missing area
+sections. See `coverage-report(1)` for each rule and the fields to update. When work
+closes a row, change its status and tests in the same commit; ids are never reused.

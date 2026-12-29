@@ -28,11 +28,23 @@ cross_check(void)
 		printf("gb10smmu: the IORT puts the SMMU at %#lx, the "
 		    "hardcoded address was %#lx: using the IORT\n",
 		    (u_long)sc.iort_base, XCHECK_BASE);
+	/*
+	 * The GPU's own stream ID against the one the first version of the
+	 * module hardcoded, and the root complex's range as a diagnostic:
+	 * that range holds every requester on the segment, and only the
+	 * GPU's own stream is translated.
+	 */
+	if (sc.gpu_sid < XCHECK_SID_LO || sc.gpu_sid > XCHECK_SID_HI)
+		printf("gb10smmu: the IORT gives the GPU the stream ID %#x, "
+		    "the hardcoded one was %#lx-%#lx: using the IORT\n",
+		    sc.gpu_sid, XCHECK_SID_LO, XCHECK_SID_HI);
 	if (sc.nsid != 1 || sc.sid[0].lo != XCHECK_SID_LO ||
 	    sc.sid[0].hi != XCHECK_SID_HI)
-		printf("gb10smmu: the IORT maps the GPU onto %d stream-ID "
-		    "range(s), the hardcoded one was %#lx-%#lx: using the "
-		    "IORT\n", sc.nsid, XCHECK_SID_LO, XCHECK_SID_HI);
+		printf("gb10smmu: the IORT root complex has %d stream-ID "
+		    "range(s), the hardcoded one was %#lx-%#lx: every "
+		    "requester on the segment is in it, and only the GPU's "
+		    "own stream is translated\n", sc.nsid, XCHECK_SID_LO,
+		    XCHECK_SID_HI);
 	for (r = 0; r < gb10smmu_board_nrmrs; r++) {
 		found = 0;
 		for (i = 0; i < (uint32_t)sc.nrmrs; i++) {

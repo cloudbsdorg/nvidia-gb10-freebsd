@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # build-native-llama.sh - try to build llama.cpp's CUDA backend against the
-# cuda-native SDK, and record what stops it (Track #2433, step 1).
+# cuda-native SDK, and record what stops it.
 #
 #   sh scripts/build-native-llama.sh SRC OUTDIR
 #
@@ -388,7 +388,7 @@ else
 	api_minor=$((api % 1000 / 10))
 	{
 		printf '#!/bin/sh\n'
-		printf '# Stand-in for nvcc in a scratch copy of the SDK (Track #2433, step 1).\n'
+		printf '# Stand-in for nvcc in a scratch copy of the SDK.\n'
 		printf '# It answers the two probes CMake makes and refuses everything else, so\n'
 		printf '# nothing is ever compiled by it.  It reads the SDK it sits in from its own\n'
 		printf '# path, so no path from the caller is written into this file.\n'

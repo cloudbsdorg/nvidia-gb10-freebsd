@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvidia_bridge.h - the compat provider KPI of nvidia.ko (Track #2363).
+ * nvidia_bridge.h - the compat provider KPI of nvidia.ko.
  *
  * nvidia.ko holds no Linux code. A provider module (nvidia_linux.ko, owned by
  * the Linuxulator) registers an ops table here and is told about every

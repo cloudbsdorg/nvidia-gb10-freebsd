@@ -4,7 +4,7 @@
  SPECTRE_V2_RETPOLINE ?= 1
  CFLAGS += -DNV_SPECTRE_V2=$(SPECTRE_V2_RETPOLINE)
  
-+# Track #2363: NVKMS_CORE_LINUX_COMPAT=yes builds the old in-core Linux bridge.
++# NVKMS_CORE_LINUX_COMPAT=yes builds the old in-core Linux bridge.
 +.if defined(NVKMS_CORE_LINUX_COMPAT) && ${NVKMS_CORE_LINUX_COMPAT} == "yes"
 +CFLAGS += -DNVKMS_CORE_LINUX_COMPAT
 +.endif
@@ -20,7 +20,7 @@
   */
 +
 +/*
-+ * Track #2363: no Linux code in the native module by default. The NVKMS
++ * no Linux code in the native module by default. The NVKMS
 + * Linux ioctl bridge is nvidia_modeset_linux.ko, owned by the Linuxulator.
 + * -DNVKMS_CORE_LINUX_COMPAT (make NVKMS_CORE_LINUX_COMPAT=yes) builds the
 + * old in-core bridge, which makes nvidia-modeset.ko depend on the Linuxulator.
@@ -37,7 +37,7 @@
  OBJS+=		${RMOBJ}
  NO_OBJ=		true
  
-+# Track #2363: the compat provider KPI (nvidia_bridge.h). nvidia_linux.ko, the
++# the compat provider KPI (nvidia_bridge.h). nvidia_linux.ko, the
 +# Linux bridge owned by the Linuxulator, takes these two symbols; arm64
 +# modules export only what EXPORT_SYMS names. NV_CORE_LINUX_COMPAT=yes builds
 +# the old in-core Linux bridge instead (it makes nvidia.ko depend on the
@@ -60,7 +60,7 @@
   */
  
 +/*
-+ * Track #2363: the core carries no Linux code by default. The Linux ioctl
++ * the core carries no Linux code by default. The Linux ioctl
 + * bridges live in nvidia_linux.ko (and nvidia_modeset_linux.ko), owned by the
 + * Linuxulator, and reach the core only through nvidia_bridge.h. Build with
 + * -DNV_CORE_LINUX_COMPAT (make NV_CORE_LINUX_COMPAT=yes) for the old

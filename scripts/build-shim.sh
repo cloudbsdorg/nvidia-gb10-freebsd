@@ -9,7 +9,7 @@
 # Usage: scripts/build-shim.sh [--module=nvidia|nvidia-modeset|nvidia-drm|nvidia-linux|nvidia-modeset-linux] [TREE] [LOG]
 #   --module the module directory to build: nvidia (the default),
 #            nvidia-modeset, nvidia-drm, nvidia-linux (nvidia_linux.ko) or
-#            nvidia-modeset-linux (nvidia_modeset_linux.ko, Track #2363). The module may also be named by
+#            nvidia-modeset-linux (nvidia_modeset_linux.ko). The module may also be named by
 #            its bare word as the first argument (nvidia-modeset), the form
 #            the README's build recipe uses.
 #   TREE      prepared working tree (from scripts/prepare-tree.sh); defaults
@@ -228,7 +228,7 @@ nvidia-drm)
 	RMOBJDEF=
 	;;
 nvidia-linux)
-	# The Linux compat provider of nvidia.ko (Track #2363): our own BSD
+	# The Linux compat provider of nvidia.ko: our own BSD
 	# module, no RM core.
 	MODDIR=nvidia-linux
 	MODKO=nvidia_linux.ko
@@ -367,13 +367,13 @@ sysver=$(awk '$1 == "#define" && $2 == "__FreeBSD_version" { print $3; exit }' \
     "$SYSDIR/sys/param.h" 2>/dev/null) || sysver=
 [ -n "$sysver" ] || sysver=unknown
 # NV_CORE_LINUX_COMPAT and NVKMS_CORE_LINUX_COMPAT (the legacy in-core Linux
-# bridge, Track #2363) choose which sources the objects are compiled from; make
+# bridge) choose which sources the objects are compiled from; make
 # reads them from the environment. They are in the stamp so that switching one
 # cleans first: without them an up-to-date native tree relinks the native objects,
 # prints "build: OK" and the module has no Linuxulator dependency.
 # (The patched Makefiles take the legacy path only for the value "yes", so an
 # unset and an empty switch are the same build and the same stamp line.)
-# RACCT (Track #2374/#2376): the kernel's resource accounting.  <sys/racct.h>
+# RACCT: the kernel's resource accounting.  <sys/racct.h>
 # turns racct_add_cred(), racct_sub_cred() and racct_get_available() into
 # inline no-ops unless the module is compiled with RACCT, and NVIDIA's own
 # opt_global.h does not carry the kernel's option set.  So the nvidia module
@@ -500,6 +500,10 @@ else
 	if [ -f "$RMOBJ" ]; then
 		cp "$RMOBJ" "$TREE/$MODDIR/$RMOBNAME"
 		echo "rm core: $RMOBJ -> $TREE/$MODDIR/$RMOBNAME sha256 $(sha256 -q "$TREE/$MODDIR/$RMOBNAME")"
+	elif [ "$ARCH" = aarch64 ] && [ "$MODULE" = nvidia ] &&
+	    [ "${GB10_SHIM_PASS:-final}" != compile ]; then
+		echo "build-shim: missing $RMOBJ. Run scripts/build-stubs.sh after the OS compile pass." >&2
+		exit 2
 	elif [ -f "$TREE/$MODDIR/$RMOBNAME" ]; then
 		echo "rm core: no $RMOBJ: linking the $RMOBNAME already in TREE, sha256 $(sha256 -q "$TREE/$MODDIR/$RMOBNAME")"
 	else

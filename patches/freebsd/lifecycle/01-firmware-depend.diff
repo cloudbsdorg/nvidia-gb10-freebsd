@@ -6,7 +6,7 @@
  #endif
 +
 +/*
-+ * Track #2417: the GSP firmware the resource manager asks firmware(9) for
++ * the GSP firmware the resource manager asks firmware(9) for
 + * lives in firmware modules, and a first open that has to LOAD one fails for
 + * every caller without PRIV_FIRMWARE_LOAD (sys/kern/subr_firmware.c,
 + * firmware_get_flags: the privilege check comes only after the lookup of an

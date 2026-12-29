@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_nodes.h - the mode and the group of the RM device nodes
- * (Track #2376), in one place.
+ * nvga_nodes.h - the mode and the group of the RM device nodes, in one place.
  *
  * nvidia.ko makes /dev/nvidiactl and /dev/nvidiaN, nvidia-modeset.ko makes
  * /dev/nvidia-modeset, and all of them must be owned by the same group and

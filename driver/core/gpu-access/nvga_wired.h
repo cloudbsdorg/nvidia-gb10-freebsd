@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_wired.inc - the wired memory accounting: charge, refuse, release
+ * nvga_wired.h - the wired memory accounting: charge, refuse, release
  *
  * Part of nvga_glue.c: it is included there, inside the one translation
  * unit, so the state stays static and the module exports the same symbols.
@@ -208,7 +208,7 @@ nvga_wired_alloc(uint64_t count, uint64_t page_size, void *private)
 	 * The rctl answer is asked for before the lock is taken: the
 	 * kernel's racct lock is never taken under ours.
 	 *
-	 * Review-open (Track #2374): the rctl rule is therefore tested before
+	 * The rctl rule is therefore tested before
 	 * the charge is made, and not in one step with it, so parallel
 	 * allocations of one subject can each pass the test and overshoot a
 	 * memorylocked rule by up to the number of allocations in flight times

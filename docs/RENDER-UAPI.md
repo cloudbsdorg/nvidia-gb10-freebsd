@@ -4,8 +4,8 @@ NVR is the ioctl interface that nvidia-drm offers to a user-space Vulkan driver:
 GPU address space the caller manages, queues and job submission. This file is the full
 semantics; the layouts and numbers are in `driver/core/render-uapi/nvidia-drm-render.h` and the
 manual page is `nvidia_drm_render(4)` (`man/nvidia_drm_render.4`). Where the header and this
-file disagree, the header's layout wins and this file is a defect to fix. Section 10 says
-which kernel work package implements which part and what each must test.
+file disagree, the header defines the layout. Section 10 lists component responsibilities
+and conformance cases.
 
 "MUST", "MUST NOT", "SHOULD" are meant as in RFC 2119. "The kernel" is nvidia-drm.
 
@@ -659,29 +659,25 @@ Fixed values and maxima: no device changes these.
 - **Signals:** an ioctl that sleeps (EXEC with a full ring, CPU_PREP, synchronous VM_BIND
   waiting for the queue) returns `EINTR` and has changed nothing; the caller retries.
 
-## 10. Conformance list (what each kernel work package must satisfy)
+## 10. Conformance list
 
-The plan this contract belongs to is `docs/NATIVE-NVIDIA-RENDERING.md` (§11 lists the work
-packages N3-N9 named below; N9 is the Mesa backend). The design study's §3.5 lists behaviours
-that only the Linux nouveau code shows; this file defines each of them for NVR, so nobody needs
-that code: VM_BIND edge cases in 6.2, EXEC ordering and errors in 6.3 and 6.4, GEM domains, tile
-mode and kinds in 4.2, device info in 2.2, GETPARAM values in 2.1. Track #2314 holds this work
-package.
+The NVR definitions cover VM_BIND edge cases in 6.2, EXEC ordering and errors in 6.3
+and 6.4, GEM domains, tile mode and kinds in 4.2, device info in 2.2 and GETPARAM
+values in 2.1.
 
-| WP | Contract points it implements |
+| Component | Contract points it implements |
 |---|---|
-| N3 | section 6.1 (one VA space per file, create and destroy, no leak) |
-| N4 | 4.2 placement, `pte_kind`, `tile_mode`, `COHERENT`, `NO_SHARE`; 6.2 page sizes; sparse range |
-| N5 | 4.1, 4.3, 4.4, 5 (the mmap attribute rule), GEM_CLOSE and PRIME `EPERM` for `NO_SHARE` |
-| N6 | 6.1, 6.2 synchronous, 6.2.1 atomicity, all overlap and unmap rules, sparse |
-| N7 | 6.2 asynchronous: bind queue order, waits, signals, no failure after accept |
-| N8a | 2 (GETPARAM, GETINFO, class list), 3 (channels, objects) |
-| N8b | 6.3 EXEC, 6.5, `drm_sched` ordering, timeouts |
-| N8c | 6.4 device loss: per-channel kill, whole-GPU loss, liveness probe |
-| N9 | the whole file, as the caller |
+| VA space | section 6.1 (one VA space per file, create and destroy, no leak) |
+| Buffer placement | 4.2 placement, `pte_kind`, `tile_mode`, `COHERENT`, `NO_SHARE`; 6.2 page sizes; sparse range |
+| Buffer mapping and sharing | 4.1, 4.3, 4.4, 5 (the mmap attribute rule), GEM_CLOSE and PRIME `EPERM` for `NO_SHARE` |
+| Synchronous VM binding | 6.1, 6.2 synchronous, 6.2.1 atomicity, all overlap and unmap rules, sparse |
+| Asynchronous VM binding | 6.2 asynchronous: bind queue order, waits, signals, no failure after accept |
+| Device queries, channels and objects | 2 (GETPARAM, GETINFO, class list), 3 (channels, objects) |
+| Execution | 6.3 EXEC, 6.5, `drm_sched` ordering, timeouts |
+| Device loss | 6.4 device loss: per-channel kill, whole-GPU loss, liveness probe |
+| Mesa backend | the whole file, as the caller |
 
-Boundary cases every owning WP's user-space test must include (each one a hole a naive
-implementation leaves):
+Boundary cases for the user-space conformance tests:
 
 - UNMAP of a range that was never bound, or has holes, succeeds; a MAP inside a sparse region over
   an already bound page succeeds and replaces it; UNMAP of the whole VA of a sparse resource with
@@ -753,10 +749,11 @@ implementation leaves):
 - a faulted job that wrote BO B, then CPU_PREP(B): `ENODEV`;
 - `VRAM|GART|COHERENT` with video memory full: the returned domain is `GART|COHERENT`.
 
-Every ioctl and every error code above has a user-space test in the owning WP; a behaviour
+Every ioctl and every error code above has a user-space test with the component of the
+table that implements it; a behaviour
 this file leaves out is undefined and a defect in this file, to be fixed by a minor version.
 
-## 11. Notes for the Mesa backend (N9)
+## 11. Notes for the Mesa backend
 
 Found by replaying NVK's real call sequences against this contract. None changes a layout.
 
@@ -770,6 +767,6 @@ Found by replaying NVK's real call sequences against this contract. None changes
 - **VRAM_USED** is per file and can be 0; do not assert it is positive.
 - **BAR_DEVICE_MEM.** Do not offer host-visible device-local memory types: applications `memcpy`
   into mapped pointers and Device-nGnRE memory faults on unaligned access.
-- **Open questions that are not decided here** (Mark's): the per-credential cap values (section
+- **Open questions that are not decided here**: the per-credential cap values (section
   8), the major-version number plan (header comment, section 1.1) and the `VRAM_FREE` privacy
   tunable (section 2.1) stay open.

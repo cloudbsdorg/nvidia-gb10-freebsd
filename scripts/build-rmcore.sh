@@ -25,6 +25,7 @@
 #   GB10_WORK work root holding sources/, build/, logs/ and tmp/; it must
 #             be an ABSOLUTE path (the build cd's into the copied tree
 #             before it writes the marker and OUT)
+#   RMCORE_JOBS  positive cap on parallel compilation (default half the CPUs).
 #   GB10_TEST_HOOKS
 #             set to 1 to let the four test hooks below be taken from the
 #             environment; without it they are ignored and the repo's own
@@ -98,6 +99,12 @@ set -eu
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
 export PATH LC_ALL
+
+case ${RMCORE_JOBS-1} in
+''|0*|*[!0-9]*)
+	echo "build-rmcore: RMCORE_JOBS must be a positive decimal integer" >&2
+	exit 1 ;;
+esac
 
 OGKMDIR=open-gpu-kernel-modules-580.178.04
 WORK=${GB10_WORK:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)/work}
@@ -394,6 +401,9 @@ JOBS=$(sysctl -n hw.ncpu)
 JOBS=$((JOBS / 2))
 if [ "$JOBS" -lt 1 ]; then
 	JOBS=1
+fi
+if [ "${RMCORE_JOBS:-$JOBS}" -lt "$JOBS" ]; then
+	JOBS=$RMCORE_JOBS
 fi
 
 cd "$BUILDDIR/$COREDIR"

@@ -4,7 +4,7 @@
  # copied here by scripts/prepare-tree.sh, kept out of NVIDIA's files.
  SRCS+=		nv_pageimport_os.c
  SRCS+=		nv_version_sysctl.c
-+# The architecture floor (Track #2457), our own BSD-licensed file
++# The architecture floor, our own BSD-licensed file
 +SRCS+=		nv_arch_floor.c
  SRCS+=		acpi_if.h bus_if.h device_if.h opt_acpi.h pci_if.h vnode_if.h
  CFLAGS+=	-I. -I../common/inc -DNV_VERSION_STRING=\"580.178.04\"
@@ -23,7 +23,7 @@
  
      name = rm_get_device_name(device, subvendor, subdevice);
  
-+    /* GA10x (RTX 30) and later only, for now (Track #2457) */
++    /* Check firmware requirements and report the architecture verdict. */
 +    if (nv_arch_floor_probe(dev, name) != 0)
 +        return ENXIO;
 +

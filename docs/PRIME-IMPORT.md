@@ -1,9 +1,5 @@
 # Cross-vendor PRIME import on FreeBSD: making an amdgpu dma-buf usable by nvidia-drm
 
-Design note for Track #2228, 2026-11-20. It was written together with the NULL-handle guard
-(`patches/freebsd/display/03-drm-os-layer.diff`, commit 18fa11d) and is kept current as the work
-items below land.
-
 In this document `ogkm/` means NVIDIA's open-gpu-kernel-modules 580.178.04 (MIT), checked out
 at `<repo>/work/sources/open-gpu-kernel-modules-580.178.04`. Line numbers refer to the pristine
 files; the functions named next to them are the stable anchors.
@@ -12,7 +8,7 @@ files; the functions named next to them are the stable anchors.
 
 The kernel panic is not a nvidia-drm bug in the sense of "a wrong check": the framebuffer
 code calls the NVKMS KAPI with a handle the RM never gave it, and the KAPI dereferences
-whatever handle it is given. The guard in `nv_drm_framebuffer_init()` (#2228) turns that panic into `-EINVAL`.
+whatever handle it is given. The guard in `nv_drm_framebuffer_init()` turns that panic into `-EINVAL`.
 
 The *import* fails for a different and much older reason: NVIDIA's FreeBSD driver has never
 had a dma-buf import. The OS layer function the RM calls for it is a stub that returns
@@ -245,14 +241,15 @@ The second is the safer one and is what this proposal recommends.
 | The table layout changes | `nvidia-drm.ko` and `nvidia-modeset.ko` each keep a copy of the KAPI table | Both are built from this tree; `nvKmsKapiGetFunctionsTable()` must be rebuilt on both sides (the version string check does not catch a layout change - a mismatched pair would call the wrong function pointer) |
 | The guard is in the way | Once the import works, the framebuffer guard must not refuse a legitimate import | The guard only refuses a NULL handle; a successful import has a handle |
 
-## 5. Test plan for amp001
+## 5. Hardware validation
 
-amp001: AMD RX 7600 (card0, amdgpu) + NVIDIA RTX 5060 Ti (card1, nvidia). Both drivers
+Example test system: an Ampere Altra server with an AMD RX 7600 (card0, amdgpu)
+and an NVIDIA RTX 5060 Ti (card1, nvidia). Both drivers
 loaded, one Wayland session (Wayfire/wlroots).
 
 ### 5.1 Before anything else: the panic must be gone
 
-With the guard of #2228, the same login that panicked must now fail *cleanly*:
+With the NULL-handle guard, the same login that panicked must now fail *cleanly*:
 
 ```
 dmesg | grep -i "NVKMS memory handle"
@@ -310,27 +307,9 @@ copies, or gives up on that output).
   regression - but it must be checked that nothing in NVIDIA's stack creates framebuffers
   from user-memory or fence-context GEMs.
 * The existing suite: `tests/drm_fault_index_test.sh` and `tests/drm_null_memory_test.sh`
-  (#2228) must both pass on the prepared tree.
+  must both pass on the prepared tree.
 
-## 6. Work items, in order
-
-1. **Done (18fa11d):** the NULL-handle guard in `nvidia-drm-fb.c`, the guards on the
-   other `isVidmem()` call sites, the dma-buf import/mmap/export guards, and
-   `tests/drm_null_memory_test.sh`.
-2. The KAPI entry `getSystemMemoryHandleFromPageArray()` (ogkm KAPI + the two identical
-   headers) and the `nvidia-drm` side that builds the page array from the scatterlist.
-3. The wiring/unwiring in the OS layer (`nv_import_pages()` / `nv_unimport_pages()`), so
-   that the RM's teardown unwires what was wired.
-4. The export ioctl served from the imported page array (replacing the SGT path on FreeBSD),
-   and a real `nv_register_sgt()`.
-5. The dma-buf fd ABI for the userspace driver (`nv_dma_import_from_fd()`), which is what
-   the NVIDIA Vulkan/EGL under the Linuxulator needs to import a foreign buffer as a
-   texture.
-6. The scan-out question of 3.4, decided with the owner: copy into NVIDIA VRAM (the
-   compositor's normal cross-device path) or teach the display engine to scan out system
-   memory (NVIDIA's own code says it does not).
-
-## 7. Implementation status (work items 2 to 4, #2228)
+## 7. Implementation and safety
 
 Items 2, 3 and 4 are implemented. The code differs from the sketches above in the places listed
 here; where the two disagree, this section is right.
@@ -340,11 +319,11 @@ here; where the two disagree, this section is right.
 | Piece | File | Tests that go red without it |
 |---|---|---|
 | The pure core: conversion, wiring, the SGT logic | `driver/core/pageimport/nv_pageimport.h` (installed as `common/inc/nv_pageimport.h`) | `tests/pageimport_test.sh` (conversion cases, busy/re-check/wire, dirty rule, exporter lifetime, SGT cases, about 35 mutants, a line-coverage gate of 100 percent with llvm-cov) |
-| KAPI entry `getSystemMemoryHandleFromPageArray()`, last member of the table, in both header copies | `patches/ogkm/modeset/01-nvkms-kapi.diff` (the header and `nvkms-kapi.c` parts), `patches/freebsd/display/01-nvkms-kapi-header.diff` | `tests/kapi_table_test.sh`, `tests/prime_import_test.sh` (K1) |
-| RM core: a kernel client may create a page-array descriptor | `patches/ogkm/memory/01-os-memdesc.diff` | `tests/prime_import_test.sh` (R1) |
-| nvidia-drm: scatter list to page array, import, export from the retained pages | `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm-gem-dma-buf.c`, `.h`) | `tests/prime_import_test.sh` (D1 to D3) |
-| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/nv_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh` (O1 to O4); `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
-| The pairing handshake: kld version 6 of `nvidia_modeset` against `MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6)`, and the layout tag `NVKMS_KAPI_CBSD_LAYOUT` ("+cbsd-kapi.6") in the table's version string, in both header copies (version 2 added the page-array import; version 3, Track #2448, appends `setConsoleOwner` for console sharing, see `docs/CONSOLE-SHARING.md` section 6; version 4, Track #2375, appends `cbsdSeatAllowed`, the seat question of the DRM module; version 5 appends `cbsdSeatWatch`, the revoke notice the DRM module registers) | `patches/patch-nvidia-modeset_nvidia-modeset-freebsd.c`, `patches/patch-nvidia-drm_nvidia-drm-freebsd-lkpi.c`, `patches/patch-nvidia-drm_nvidia-drm.c`, both KAPI header patches, `patches/ogkm/...nvkms-kapi.c` | `tests/kapi_table_handshake_test.sh` (both directions, planted mismatches) |
+| KAPI entry `getSystemMemoryHandleFromPageArray()`, last member of the table, in both header copies | `patches/ogkm/modeset/01-nvkms-kapi.diff` (the header and `nvkms-kapi.c` parts), `patches/freebsd/display/01-nvkms-kapi-header.diff` | `tests/kapi_table_test.sh`, `tests/prime_import_test.sh` |
+| RM core: a kernel client may create a page-array descriptor | `patches/ogkm/memory/01-os-memdesc.diff` | `tests/prime_import_test.sh` |
+| nvidia-drm: scatter list to page array, import, export from the retained pages | `patches/freebsd/display/03-drm-os-layer.diff` (`nvidia-drm-gem-dma-buf.c`, `.h`) | `tests/prime_import_test.sh` |
+| nvidia.ko, our own BSD-licensed file: `nv_import_pages()`, `nv_unimport_pages()`, the SGT register/unregister helpers, the guarded dirty step; the two import symbols exported (prototypes in the shared core header) | `driver/core/pageimport/nv_pageimport_os.c` (copied to `nvidia/` by `scripts/prepare-tree.sh`, added to `SRCS` by `patches/freebsd/core/01-os-layer.diff`); NVIDIA's proprietary `nvidia_subr.c` and `nvidia_os.c` only call into it (`patches/freebsd/prime/01-page-import.diff`, `patches/freebsd/core/01-os-layer.diff`) | `tests/prime_import_test.sh`; `tests/kmod_symbols_test.sh` (every symbol nvidia-drm.ko takes resolves) |
+| The pairing handshake: kld version 6 of `nvidia_modeset` against `MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6)`, and the layout tag `NVKMS_KAPI_CBSD_LAYOUT` ("+cbsd-kapi.6") in the table's version string, in both header copies (version 2 added the page-array import; version 3, appends `setConsoleOwner` for console sharing, see `docs/CONSOLE-SHARING.md` section 6; version 4, appends `cbsdSeatAllowed`, the seat question of the DRM module; version 5 appends `cbsdSeatWatch`, the revoke notice the DRM module registers) | `patches/freebsd/display/01-nvkms-kapi-header.diff`, `patches/freebsd/display/02-modeset-os-layer.diff`, `patches/freebsd/display/03-drm-os-layer.diff`, `patches/ogkm/modeset/01-nvkms-kapi.diff` | `tests/kapi_table_handshake_test.sh` (both directions, planted mismatches) |
 
 ### 7.2 Where the sketches were wrong or incomplete
 
@@ -408,13 +387,13 @@ here; where the two disagree, this section is right.
    log line. "Managed RAM" in the older text means exactly this.
 8. **A mismatched `nvidia-modeset.ko`** is refused twice over. kldload refuses it first
    (`MODULE_VERSION(nvidia_modeset, 6)` against `MODULE_DEPEND(nvidia_drm, nvidia_modeset, 6, 6, 6)`;
-   version 6 since Track #2375).
+   version 6).
    Then the table's version string carries `NVKMS_KAPI_CBSD_LAYOUT` on both sides, and
    `nvKmsKapiGetFunctionsTableInternal()` compares it before it writes any member, so a new
    nvidia-modeset never writes past an old nvidia-drm's table. Bump the tag and both versions
    whenever a member is appended. The import still checks the member for NULL.
 9. **The RM rule the ownership report relies on** (kernel callers' allocation parameters are used
-   in place) is pinned by `tests/prime_import_test.sh` (R2) against the pristine RM source, so a
+   in place) is pinned by `tests/prime_import_test.sh` against the pristine RM source, so a
    source bump that changes it goes red.
 
 ### 7.3 Refusals
@@ -447,13 +426,14 @@ overflow cases are checked before any allocation or wiring (`tests/pageimport_te
 * **Freeing from the RM's teardown.** The last GEM reference can be dropped from inside the RM's
   teardown of an exported handle (the same shape as the Linux driver).
 * **Direct scan-out** of an imported system-memory plane is still NVIDIA's rule (section 3.4):
-  `ADDFB2` succeeds, the plane has no NVKMS surface (work item 6, #2308).
+  `ADDFB2` succeeds, the plane has no NVKMS surface.
 
 ### 7.5 The hardware test
 
 `tests/prime-import-testboot/` is the kit for a one-shot test boot environment named
 `nvidia-prime-import-test-<date>-<n>`: `make-be.sh` assembles it, `prime_import_testboot` is the
-self-recording rc one-shot (results under `<repo>/work/logs/prime-import-*`), and
+self-recording rc one-shot (results in `prime-import-<stamp>/` under
+`prime_import_testboot_logroot`, which defaults to `/var/log/gpu-test/logs`), and
 `prime_import_probe` (`prime_import_probe(8)`, JSON schema `prime-import-probe/1`) does the
 create, export, import and `ADDFB2` of section 5.2. It never sets a mode and never loads or
 unloads anything on a running system; the regressions of section 5.3 run from the rc script
@@ -548,17 +528,15 @@ wiring; they move only in the tripwire scenarios.
 
 The rc script writes a `running` row and syncs the disk before each step that can panic the machine
 (the import probe, the wire loop, the reverse probe, the regressions), and ends with a `done` row, so a
-panic leaves the row it died in as the last line. `tests/prime-import-testboot/summarize.sh
-<run directory | results.jsonl>` reads a run (usage in its header; exit 0 for a complete run
-without a failure whose import passed, 1 for a failure, 2 for a usage error, 3 for a complete run that
-skipped the import and so tested nothing): a missing `done` row or a trailing `running` row is a failure that names the step.
+panic leaves the row it died in as the last line. Use the summary below to identify
+a failed or unfinished step.
 `tests/prime_import_kit_test.sh` runs the rc script itself against a fake probe, `sysctl`, `kldstat`
 and `su` and checks the rows for a good probe, a failing probe and no probe (a skip, never a pass).
 The row `wire-count-stable` says only that the wired page count did not grow; it cannot see a single
 leaked wiring of an already wired page, and the sysctl `hw.nvidia_unlock_dirty_refused` must read 0 (the row `dirty-refused`)
 after the run.
 
-### 7.7 Unloading nvidia-drm, the coverage gate, and the kit
+### 7.7 Unloading nvidia-drm and running the test kit
 
 **Unload.** An export hands the RM a descriptor whose hold and release functions are in
 `nvidia-drm.ko`; the RM file descriptor that holds it can outlive the DRM file and be closed after
@@ -598,22 +576,41 @@ functions on the guard's real order:
   holds taken on it (one object can be exported twice) and a release without a hold does nothing.
   The behaviour is modelled in `tests/pageimport_test.sh` (two holds, one release, the quiesce still
   refused; a quiesce that closes the gate; a refused hold takes nothing; two exports of one object) and
-  the wiring is checked in `tests/prime_import_test.sh` (D6).
+  the wiring is checked in `tests/prime_import_test.sh`.
 
 **Coverage.** `tests/pageimport_test.sh` gates the lines of the core header at 100 percent with
 llvm-cov and tests the gate (a header with a line that never runs must fail it). Branch coverage is
 reported and not gated, on purpose: the argument guards test several pointers on one line, and a
-branch gate would need a test for each pointer. The risk a branch gate guards against is covered by
-the mutants instead (about sixty, one for each decision of the core, each of which must make the
-tests fail).
+branch-by-branch threshold would need a test for each pointer. The mutation tests exercise
+the decisions in the core, and every mutation must cause a test failure.
 
-**Kit.** The rc one-shot stops each probe after `prime_import_testboot_probe_timeout` seconds
+**Kit.** The optional CUDA and Vulkan probes run as `prime_import_testboot_user`
+(default `gpu-test`). Configure an unprivileged account with access to the GPU.
+Set the paths in the boot environment's rc configuration. The default
+`prime_import_testboot_logroot` is `/var/log/gpu-test/logs`. The recorder creates
+missing parents and reports creation errors on the console and in the system
+log. Use a root-owned log location. If the directory is private to the test
+boot environment, use `bectl mount` to retrieve the results after the run.
+
+For the Linux probes, the default work directory is `/usr/local/share/gpu-test`.
+Set `prime_import_testboot_work`, `prime_import_testboot_builddir`,
+`prime_import_testboot_linuxroot` and `prime_import_testboot_cudarun` for a
+custom layout. The build directory defaults to `build/linux-cuda` under the
+work directory. The Linux root and CUDA launcher default to `linuxroot` and
+`run-linux-cuda.sh` under `/usr/local/share/gpu-test`. Make the Linux root,
+launcher and built smoke program available in the boot environment before
+configuring the probes. Setting the launcher, work or build directory requires
+the CUDA probe. Setting the Linux root requires the Vulkan probe. The recorder marks
+a required probe that cannot start as `not-run`. An empty launcher or Linux root
+disables its corresponding probe.
+
+The rc one-shot stops each probe after `prime_import_testboot_probe_timeout` seconds
 (120; 20 per probe of the wire loop; CUDA 300, Vulkan 120; each with `-k 5`) and records a hang as a
 fail, for the reverse probe too. It requests a dead-man restart at the start
 (`prime_import_testboot_deadman`, default 60 minutes, longer than the bounded worst case of about
 32 minutes; 0 disables), checks that the request is really pending (a fail row otherwise), and
 cancels it at the done row. A probe stuck inside the kernel cannot be killed by a signal; the
-dead-man restart is what ends that run. The kit that boots is built from `git archive <reviewed commit>` extracted into a fresh directory and run with `make-be.sh -V <commit>`: `make-be.sh` refuses a git work tree with uncommitted changes (and one whose `make-be.sh` the repository does not track), and a kit that is neither a git work tree nor a `git archive` (its `KIT-COMMIT` file carries the commit through `export-subst`); a `-V` is checked against that commit and refused when it differs (in an archive the commit is the one `KIT-COMMIT` records: a record, not a proof of the content; in a git work tree the content of every installed file is compared with the committed one). It records the commit in the boot environment, the run records it in the row `kit-version`, and the staged `nvidia-drm.ko` is read before anything is cloned: the guard must be declared after the driver module (the tool needs python3 and `readelf`, which on FreeBSD is the ELF Tool Chain one). `PRIME_MNT` sets the mount point of the clone; `PRIME_ALLOW_DIRTY=1` and `PRIME_KO_ORDER_TOOL` are test hooks. If anything fails after the clone exists, `make-be.sh` unmounts and removes the half-built boot environment (and says so, or says it could not; the snapshot the clone was made from stays on the base boot environment, see `bectl list -s`). `make-be.sh` turns off every other `*_testboot_enable` in the
+dead-man restart is what ends that run. The kit that boots is built from `git archive <commit>` extracted into a fresh directory and run with `make-be.sh -V <commit>`: `make-be.sh` refuses a git work tree with uncommitted changes (and one whose `make-be.sh` the repository does not track), and a kit that is neither a git work tree nor a `git archive` (its `KIT-COMMIT` file carries the commit through `export-subst`); a `-V` is checked against that commit and refused when it differs (in an archive the commit is the one `KIT-COMMIT` records: a record, not a proof of the content; in a git work tree the content of every installed file is compared with the committed one). It records the commit in the boot environment, the run records it in the row `kit-version`, and the staged `nvidia-drm.ko` is read before anything is cloned: the guard must be declared after the driver module (the tool needs python3 and `readelf`, which on FreeBSD is the ELF Tool Chain one). `PRIME_MNT` sets the mount point of the clone; `PRIME_ALLOW_DIRTY=1` and `PRIME_KO_ORDER_TOOL` are test hooks. If anything fails after the clone exists, `make-be.sh` unmounts and removes the half-built boot environment (and says so, or says it could not; the snapshot the clone was made from stays on the base boot environment, see `bectl list -s`). `make-be.sh` turns off every other `*_testboot_enable` in the
 clone of the base boot environment (`/etc/rc.conf`, `/etc/rc.conf.local` and every file under
 `/etc/rc.conf.d`) and removes an `nvidia-uvm.ko` the base left in
 `/boot/modules.nvtest` unless `-u` gives one. The kit runs from rc, before sddm and any user session,
@@ -622,7 +619,18 @@ unset; a second-stage Wayfire step after login is a follow-up.
 
 What to expect on the day: the machine boots into the test boot environment and the kit runs while
 the boot is held, for about 30 minutes (a hang ends in the dead-man restart after 60). After the done
-row it stays in the test boot environment until the next reboot. A missing run directory under
-`<repo>/work/logs/prime-import-<stamp>` means the boot died before the rc script. Read a run with
-`tests/prime-import-testboot/summarize.sh <run directory>`: 0 passed, 1 failed, 3 finished but the
-import or the wire measurement was skipped.
+row it stays in the test boot environment until the next reboot. Look for
+`prime-import-<stamp>/results.jsonl` under the boot environment's configured
+`prime_import_testboot_logroot` (default `/var/log/gpu-test/logs`). If the run
+directory is missing there, check the console and system log for recorder startup
+and directory creation errors.
+
+Run `tests/prime-import-testboot/summarize.sh` with the run directory or its
+`results.jsonl` file. The script returns the following statuses.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The run finished, `import`, `wire-count-stable` and `guard-order` all passed, and there were no failures or rows whose last result was `not-run`. Ordinary skips and informational rows are listed. |
+| `1` | There were no rows, a row failed at any point, a step's last result was `running`, or the `done` row was missing or its last result was anything other than `info`. |
+| `2` | The invocation supplied the wrong number of arguments or the results file is unreadable. |
+| `3` | The run finished without a failure, but `import`, `wire-count-stable` or `guard-order` was missing or did not pass, or a row's last result was `not-run`, as when a configured probe could not start. |

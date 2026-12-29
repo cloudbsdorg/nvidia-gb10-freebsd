@@ -7,7 +7,7 @@
  * The floor lives here and nowhere else; scripts/make.sh (make preflight)
  * reads the NV_ARCH_FLOOR_TABLE and NV_ARCH_FLOOR_FIRMWARE rows of this very
  * file with awk, so no second copy of the values exists.  The device
- * provider registry (Track #2455, docs/DEVICE-DECISION.md section 8.2)
+ * provider registry (docs/DEVICE-DECISION.md)
  * replaces the constant with a value generated from the provider record.
  *
  * The decision and the one-line message are pure functions of the two

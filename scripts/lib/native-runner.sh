@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # native-runner.sh - what a native llama.cpp runner requires before it runs a
-# program (Track #2433).  run-cuda-native-llama.sh and run-vulkan-native-llama.sh
+# program.  run-cuda-native-llama.sh and run-vulkan-native-llama.sh
 # source this file first; it is not a program of its own, and a runner that
 # cannot find it refuses to run anything.
 #

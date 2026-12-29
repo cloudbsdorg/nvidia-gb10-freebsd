@@ -255,24 +255,20 @@ default flash attention looks like: that default is AUTO, llama-bench writes it 
 
 ## NVIDIA
 
-No native path exists yet, so there is no native NVIDIA number:
+This repository has no measured native NVIDIA LLM run on either path:
 
-- Vulkan: NVIDIA publishes FreeBSD drivers for x86 and x86_64 only, so there is no FreeBSD
-  arm64 Vulkan ICD. Mesa NVK needs a kernel backend; nouveau is ruled out, and NVK on libnvrm
-  (RM-direct: talking to `nvidia.ko`, no nouveau) is Track
-  [#2379](https://track.cloudbsd.org/work_packages/2379).
-- CUDA: there is no FreeBSD CUDA driver or runtime. libnvrm S1 only enumerates GPUs. Native CUDA
-  is Track [#2362](https://track.cloudbsd.org/work_packages/2362).
+- **Vulkan.** The [Mesa NVK backend](../mesa/nvk-nvrm/DESIGN.md) that submits directly to
+  `nvidia.ko` through libnvrm is in development. Its design says what has been tested against a
+  simulated RM only.
+- **CUDA.** The [native CUDA SDK](../README.md#native-cuda-toolchain-cuda-native) builds CUDA
+  programs on FreeBSD; no LLM has been measured with it here.
 
-Linux-only, last resort: until then, llama.cpp runs on the NVIDIA card only as the official
-Ubuntu arm64 builds (`ubuntu-vulkan-arm64`, `ubuntu-cuda-13.5-arm64`) on NVIDIA's Linux
-libraries under the Linuxulator (see the
-[README](../README.md#vulkan-linux-icd-under-the-linuxulator)). A FreeBSD llama.cpp cannot load
-NVIDIA's Linux ICD or `libcuda`, so the whole process has to be Linux. The NVIDIA numbers (the
-README's [Numbers](../README.md#what-works) and the bench history) are
-recorded with `"path": "linuxulator"` and `"path_status": "last-resort"`, and are replaced as
-soon as a native path exists.
-The Linux CUDA path is described in the next section.
+[`native-paths.json`](native-paths.json) is the registry of what counts as native, per card.
+
+The NVIDIA measurements on this page use NVIDIA's Linux libraries.
+A Linux Vulkan or CUDA workload uses a Linux executable and carries
+`"path": "linuxulator"` in the benchmark record. The Linux fallback instructions
+follow.
 
 ## NVIDIA Vulkan through the Linuxulator (Linux-only, last resort)
 
@@ -352,6 +348,13 @@ published-median comparisons. For NVIDIA it pins only `nvk_nvrm_icd.<arch>.json`
 refused. It refuses Linux ICDs, Linux binaries and loaded Linux compatibility modules; until that
 native path exists, it exits with the "not available yet" refusal instead of running the Linux path.
 
+The benchmark calls a helper program named `hw-preflight`, which verifies the
+selected PCI device and its driver node. The helper is not part of this
+repository, and without one the benchmark refuses to run. Add the directory containing the helper to `PATH` or place
+the helper in a directory already on `PATH`, such as `/usr/local/bin`.
+Set `HW_PREFLIGHT` for a helper outside `PATH` or use `--hw-preflight PATH`
+for one invocation.
+
 Check the working Radeon path without starting a benchmark:
 
 ```sh
@@ -367,7 +370,7 @@ scripts/native-llm-bench --gpu nvidia
 ## CUDA (Linux libcuda through the Linuxulator; Linux-only, last resort)
 
 NVIDIA's Linux `libcuda.so.1` (580.178.04) runs under the Linuxulator against `nvidia.ko`
-and the clean-room `nvidia-uvm.ko` (uvm-bsd).
+and the `nvidia-uvm.ko` (uvm-bsd).
 
 What works today, checked on the RTX 5060 Ti:
 
@@ -392,7 +395,7 @@ namespace; it hands the name bytes to unix(4) as a path and `bind` fails with EN
 abstract name to a file in `SHIM_ABSTRACT_DIR` and maps it back in `getsockname`,
 `getpeername`, `accept` and `recvmsg`. It also redirects `/proc/sys/vm/mmap_min_addr` and
 `/proc/self/task/*/comm`, which `linprocfs` lacks, and `SHIM_IOCTL_LOG=1` logs ioctl
-argument blocks. Keep `SHIM_ABSTRACT_DIR` short: `sun_path` holds 103 bytes on FreeBSD. `SHIM_ABSTRACT=off` turns the emulation off and leaves abstract names to the kernel, for testing a Linuxulator that maps them itself (cloudbsd-src branch `agent/2101-linux-abstract-sockets`).
+argument blocks. Keep `SHIM_ABSTRACT_DIR` short: `sun_path` holds 103 bytes on FreeBSD. `SHIM_ABSTRACT=off` turns the emulation off and leaves abstract names to the kernel, for testing a Linuxulator that maps them itself.
 
 The real fix is abstract-namespace sockets in the Linuxulator itself (cloudbsd-src, in
 progress). The shim goes away when that lands.

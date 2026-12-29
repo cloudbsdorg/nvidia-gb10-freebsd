@@ -128,17 +128,29 @@ build_s2(void)
 
 /*
  * sid_is_gpu - is this stream ID one of the GPU's?
+ *
+ * The GPU's own stream ID is the one the IORT gives the GPU's requester
+ * ID.  In the trap mode the whole device is translated, not only the GPU
+ * function: the sibling functions of the same device (the audio function
+ * of a graphics card) are the GPU's DMA too, and the trap mode exists to
+ * contain that DMA.  The IORT maps requester IDs to stream IDs one for
+ * one, so the sibling functions of the device sit the same distance from
+ * the GPU's stream ID as they sit from the GPU's requester ID.
+ *
+ * In the identity mode only the GPU's own function is translated: the
+ * stage-2 table is an identity map, and the sibling functions keep the
+ * addresses they had.
  */
 int
 sid_is_gpu(u_long sid)
 {
-	int i;
+	uint32_t base;
 
-	for (i = 0; i < sc.nsid; i++) {
-		if (sid >= sc.sid[i].lo && sid <= sc.sid[i].hi)
-			return (1);
+	if (sc.mode == MODE_TRAP) {
+		base = sc.gpu_sid - (sc.gpu_rid & 7);
+		return (sid >= base && sid <= base + 7);
 	}
-	return (0);
+	return (sid == sc.gpu_sid);
 }
 
 void

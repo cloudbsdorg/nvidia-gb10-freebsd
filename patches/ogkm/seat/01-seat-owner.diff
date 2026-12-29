@@ -6,7 +6,7 @@
  void nvkms_unregister_backlight(struct nvkms_backlight_device *nvkms_bd);
 +
 +/*!
-+ * CloudBSD (Track #2375): may this client take modeset ownership?
++ * CloudBSD: may this client take modeset ownership?
 + *
 + * The display belongs to the seat: the seat daemon (root) owns it, and a
 + * user-space client may take it only while the seat daemon has granted it
@@ -14,13 +14,13 @@
 + * grab path asks before it changes anything, so a client that may not have
 + * the display cannot make the console owner give it up either.
 + *
-+ * isKernelClient is set for the kernel-space clients (the console owner of
-+ * Track #2448 and the native DRM module), which are always allowed.
++ * isKernelClient is set for the kernel-space clients (the console owner
++ * and the native DRM module), which are always allowed.
 + */
 +NvBool nvkms_cbsd_modeset_grab_allowed(NvBool isKernelClient);
 +
 +/*!
-+ * CloudBSD (Track #2375): may this client change what the screen shows?
++ * CloudBSD: may this client change what the screen shows?
 + *
 + * Six commands of the core write the display without taking modeset
 + * ownership: the cursor image and position, the attributes of a dpy
@@ -35,7 +35,7 @@
 +NvBool nvkms_cbsd_display_write_allowed(NvBool isKernelClient);
 +
 +/*!
-+ * CloudBSD (Track #2375): register, or with a NULL callback remove, a
++ * CloudBSD: register, or with a NULL callback remove, a
 + * watcher of the seat grant.  The OS layer calls revoked(data, epoch) once each
 + * time the seat daemon revokes the grant, from the revoking thread with the
 + * seat-watch lock held shared (the callback must not register or remove);
@@ -48,14 +48,14 @@
 +                            void *data);
  
 +/*!
-+ * CloudBSD (Track #2375): the epoch of the seat grant: it moves on every
++ * CloudBSD: the epoch of the seat grant: it moves on every
 + * grant and every revoke, and the revoke notice carries the epoch of the
 + * revoke.
 + */
 +NvU32 nvkms_cbsd_seat_epoch(void);
 +
 +/*!
-+ * CloudBSD (Track #2375): the operations the seat is asked about.
++ * CloudBSD: the operations the seat is asked about.
 + *
 + * The first two are asked by the core itself (the grab path and the display
 + * write commands, through the hooks above).  The others are asked by the
@@ -77,7 +77,7 @@
 +};
 +
 +/*!
-+ * CloudBSD (Track #2375): may the user-space caller behind the DRM module
++ * CloudBSD: may the user-space caller behind the DRM module
 + * do this?  The credential judged is the one of the calling thread, never
 + * a kernel client's: the DRM module is a kernel client of the core, and
 + * the caller of its ioctl is not.  An operation at or above

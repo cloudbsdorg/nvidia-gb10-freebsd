@@ -1,11 +1,10 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// nvidia-gb10-freebsd: the native NVIDIA stack suites (Track #2582, under
-// #2228) on a native builder of the chosen architecture.
+// nvidia-gb10-freebsd: test the native NVIDIA stack on the selected architecture.
 //
-//   ARCH   amd64 -> a freebsd-amd64 node; arm64 -> amp001 (our Ampere Altra,
-//          the native arm64 builder). There is no emulated path.
+//   ARCH   amd64 -> a freebsd-amd64 node; arm64 -> a freebsd-arm64 node
+//          (a native builder). There is no emulated path.
 //   BRANCH the branch of this repository to test (checked out here, so the
 //          suites that run are the ones on that branch, whichever branch
 //          the Jenkinsfile itself was read from).
@@ -37,7 +36,7 @@ pipeline {
     }
     parameters {
         choice(name: 'ARCH', choices: ['amd64', 'arm64'],
-               description: 'Architecture to build and test natively. amd64 runs on a freebsd-amd64 node, arm64 on amp001.')
+               description: 'Architecture to build and test natively. amd64 runs on a freebsd-amd64 node, arm64 on a freebsd-arm64 node.')
         string(name: 'BRANCH', defaultValue: 'main',
                description: 'Branch of nvidia-gb10-freebsd to test.')
         booleanParam(name: 'ALLOW_ABSENT', defaultValue: false,
@@ -46,7 +45,7 @@ pipeline {
     stages {
         stage('Suites') {
             agent {
-                label "${params.ARCH == 'arm64' ? 'amp001' : 'freebsd-amd64 && warm-objdir'}"
+                label "${params.ARCH == 'arm64' ? 'freebsd-arm64' : 'freebsd-amd64 && warm-objdir'}"
             }
             environment {
                 // Per-run scratch under the workspace: never the system /tmp.

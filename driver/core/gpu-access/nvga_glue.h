@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_glue.h - the interface of the GPU access check (Track #2374) and of
- * the wired GPU memory accounting (Track #2376).
+ * nvga_glue.h - the interface of the GPU access check and of
+ * the wired GPU memory accounting.
  *
  * The rules are in nvga_policy.h (no kernel type appears there); the
  * implementation is in nvga_glue.c, which is compiled into nvidia.ko.

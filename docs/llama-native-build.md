@@ -1,6 +1,6 @@
-# Building llama.cpp against the cuda-native SDK (Track #2433, step 1)
+# Building llama.cpp against the cuda-native SDK
 
-Track #2433 asks for llama.cpp's CUDA backend to run on amp001's RTX 5060 Ti
+asks for llama.cpp's CUDA backend to run on the Ampere Altra host's RTX 5060 Ti
 through our own CUDA: the native `nvidia.ko` with our `libcuda` and
 `libcudart`, never the Linuxulator and never a Linux library. It has three
 steps:
@@ -11,7 +11,7 @@ steps:
 3. the PTX and NAK operations such a run needs and `nvptx-compile` refuses,
    implemented red first against a reference result.
 
-What follows is step 1. Everything here was measured on amp001 (FreeBSD
+What follows is step 1. Everything here was measured on the Ampere Altra host (FreeBSD
 16.0-CURRENT arm64, 128 cores) against llama.cpp b12627 (commit `225a534`) with
 the base clang (`/usr/bin/clang`, FreeBSD clang 21.1.8) and cmake 3.31.12.
 
@@ -76,7 +76,7 @@ a link: it is the compiler's CUDA wrapper being older than the SDK it is
 asked to read. `/usr/local/llvm23/bin/clang++` (23.1.5) reads the SDK.
 
 `sm_120` is the compute capability of GB206, the chip of the RTX 5060 Ti in
-amp001; it is what the probe and both surveys are given.
+the Ampere Altra host; it is what the probe and both surveys are given.
 
 ## 2. cmake stops before it ever runs a compiler
 
@@ -147,12 +147,12 @@ the attempt uses.
    n=$#
    i=0
    while [ "$i" -lt "$n" ]; do
-   	arg=$1
-   	shift
-   	if [ "$arg" != -v ]; then
-   		set -- "$@" "$arg"
-   	fi
-   	i=$((i + 1))
+       arg=$1
+       shift
+       if [ "$arg" != -v ]; then
+           set -- "$@" "$arg"
+       fi
+       i=$((i + 1))
    done
    exec "$REAL_PTXAS" "$@"
    ```

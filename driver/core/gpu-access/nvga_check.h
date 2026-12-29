@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_check.inc - the jail stamps, the credential snapshot and the access decisions
+ * nvga_check.h - the jail stamps, the credential snapshot and the access decisions
  *
  * Part of nvga_glue.c: it is included there, inside the one translation
  * unit, so the state stays static and the module exports the same symbols.
@@ -177,7 +177,7 @@ nvga_decide(int unit, const struct ucred *cred)
  * one too: it carries the credential of the host root, and that is not the
  * credential of whoever the work is for.
  *
- * Review-open (Track #2374): memory the RM allocates for a user from one of
+ * Memory the RM allocates for a user from one of
  * its own kernel threads lands here, and is charged to the host total only,
  * not to the user or to rctl(8).  Which RM allocations run in such a
  * thread cannot be told without a run on hardware; it is audited there.

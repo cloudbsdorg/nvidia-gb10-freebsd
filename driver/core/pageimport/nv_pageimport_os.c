@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nv_pageimport_os.c - the FreeBSD side of the cross-GPU buffer import
- * (PRIME), Track #2228, docs/PRIME-IMPORT.md.  Our own file, not part of
+ * (PRIME), docs/PRIME-IMPORT.md.  Our own file, not part of
  * NVIDIA's proprietary nvidia_subr.c/nvidia_os.c, which only call the
  * functions below.  scripts/prepare-tree.sh copies it into TREE/nvidia/ and
  * the nvidia/Makefile patch adds it to SRCS.
@@ -329,7 +329,7 @@ nvpi_os_dirty(void *page, int *spin_budget)
 			    "only for pinned user memory after a truncate; if "
 			    "an imported buffer was in use, report it with the "
 			    "whole dmesg to the cloudbsdorg/nvidia-gb10-freebsd "
-			    "repository, Track #2228 (section 7.6 of "
+			    "issue tracker (section 7.6 of "
 			    "docs/PRIME-IMPORT.md there)\n");
 		break;
 	case NVPI_DIRTY_FALLBACK:

@@ -1,7 +1,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# nvidia_linux.ko: the Linux compatibility provider of nvidia.ko (Track #2363).
+# nvidia_linux.ko: the Linux compatibility provider of nvidia.ko.
 # Built beside TREE/nvidia by scripts/build-shim.sh --module=nvidia-linux.
 KMOD=		nvidia_linux
 SRCS=		nvidia_linux_mod.c

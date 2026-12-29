@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nv_drm_seat.h - the DRM ioctls of nvidia-drm.ko that need the seat grant
- * (Track #2375).
+ * nv_drm_seat.h - the DRM ioctls of nvidia-drm.ko that need the seat grant.
  *
  * nvidia-drm.ko is a kernel-space client of NVKMS: the modeset core cannot
  * see which user is behind a DRM ioctl, so every display-changing request

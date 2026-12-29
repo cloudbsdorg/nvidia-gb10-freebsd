@@ -24,7 +24,12 @@ the other architectures the platform code is not compiled in.
 They change nothing on a machine the registry does not know. In particular they do not change
 the stock LinuxKPI write-combining mapping of arm64 (`VM_MEMATTR_WRITE_COMBINING`, cacheable
 write-through) or `memcpy_toio()` on other machines: the forced mappings and the aligned
-accessors apply only where the platform asks for them.
+accessors apply only where the platform asks for them. That is true of these patches on a
+stock FreeBSD tree. The cloudbsd-src kernel differs: it follows Dave Cottlehuber's GB10 work and
+maps every arm64 write-combining mapping (`pgprot_writecombine()`, `ioremap_wc()` and
+`io_mapping_init_wc()`) as Normal non-cacheable on every platform, because the cacheable
+write-through attribute is wrong for a PCIe BAR. On that kernel the Altra workaround still
+turns the windows of the Altra into Device where the platform asks for it.
 
 They are BSD-2-Clause, written for this project. They are not part of FreeBSD.
 
@@ -302,7 +307,7 @@ uname -v
 
 ```
 /boot/kernel.patched/kernel
-FreeBSD 16.0-CURRENT #0 main-n283001-2cc3f14701c9-dirty: Sun Nov 22 07:03:20 UTC 2026     you@host:/home/you/obj/home/you/src/freebsd/arm64.aarch64/sys/GENERIC
+FreeBSD 16.0-CURRENT #0 main-n283001-2cc3f14701c9-dirty: Sun Nov 22 07:03:20 UTC 2026     you@host:/build/obj/usr/src/arm64.aarch64/sys/GENERIC
 ```
 
 `-dirty` means "built from a tree with local changes": your patches.
@@ -424,7 +429,7 @@ sh "$KP/apply.sh" -R "$SRC"      # take them out again, last one first
 A good run:
 
 ```
-apply.sh: tree /home/you/src/freebsd (__FreeBSD_version 1600031)
+apply.sh: tree /usr/src (__FreeBSD_version 1600031)
 apply.sh: platform-quirks/01-registry.diff               dry run ok
 apply.sh: pci/01-ecam-32bit-reads.diff                   dry run ok
 apply.sh: memory/01-forced-device-mappings.diff          dry run ok
@@ -446,7 +451,7 @@ apply.sh: pci/01-ecam-32bit-reads.diff                   DOES NOT APPLY
     Patching file sys/dev/pci/pci_host_generic.c using Plan A...
     Hunk #2 failed at 452.
     1 out of 2 hunks failed while patching sys/dev/pci/pci_host_generic.c
-apply.sh: stopped before changing anything in /home/you/src/freebsd.
+apply.sh: stopped before changing anything in /usr/src.
 ```
 
 It warns, but goes on, when the tree's `__FreeBSD_version` is not the running kernel's

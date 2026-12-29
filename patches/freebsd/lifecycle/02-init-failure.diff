@@ -11,7 +11,7 @@
 +     * succeeded must unwind with NV_SHUTDOWN_ADAPTER() (disable, then
 +     * shutdown), not jump here.
 +     *
-+     * Track #2417: no rm_disable_adapter() here.  Every failure exit of
++     * no rm_disable_adapter() here.  Every failure exit of
 +     * RmInitAdapter has either run RmShutdownAdapter itself (its
 +     * "shutdown:" label) or happened before any GPU object existed
 +     * (RmSetupRegisters), so pGpu of the private state is NULL on return,

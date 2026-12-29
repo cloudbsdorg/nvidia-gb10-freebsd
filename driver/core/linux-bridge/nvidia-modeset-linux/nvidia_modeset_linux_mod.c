@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * nvidia_modeset_linux.ko - the Linux compatibility provider of
- * nvidia-modeset.ko (Track #2363): the NVKMS ioctl for Linux binaries and the
+ * nvidia-modeset.ko: the NVKMS ioctl for Linux binaries and the
  * nvidia-modeset device name. It takes no symbol from nvidia-modeset.ko; it
  * depends on it only so that kldunload of nvidia-modeset is refused (EBUSY)
  * while this module is loaded. Do not load it with a nvidia-modeset built
@@ -71,6 +71,6 @@ nvmlinux_unload(void)
 
 NVBRIDGE_PROVIDER_MODULE(nvmlinux, nvidia_modeset_linux);
 MODULE_VERSION(nvidia_modeset_linux, 1);
-/* nvidia_modeset is at version 2 (the KAPI table of #2228); no symbol is used, so any of 1 to 2 serves. */
+/* nvidia_modeset is at version 2 (the page-array KAPI extension); the bridge uses no exported symbol, so versions 1 and 2 both work. */
 MODULE_DEPEND(nvidia_modeset_linux, nvidia_modeset, 1, 2, 2);
 NVBRIDGE_LINUXULATOR_DEPEND(nvidia_modeset_linux);

@@ -6,7 +6,7 @@
  };
 +
 +/*
-+ * CloudBSD (Track #2228): the layout of struct NvKmsKapiFunctionsTable.
++ * CloudBSD: the layout of struct NvKmsKapiFunctionsTable.
 + * nvidia-drm.ko and nvidia-modeset.ko keep a copy of the table; the driver's
 + * own version check (NV_VERSION_STRING) does not notice a member appended to
 + * it, and a newer nvidia-modeset.ko would write one pointer past an older
@@ -21,7 +21,7 @@
 +#define NVKMS_KAPI_CBSD_LAYOUT "+cbsd-kapi.6"
  
 +/*
-+ * CloudBSD (Track #2375): what cbsdSeatAllowed() is asked.  The native DRM
++ * CloudBSD: what cbsdSeatAllowed() is asked.  The native DRM
 + * module asks the seat about the user-space caller of its ioctl; each
 + * value is one kind of request (the OS layer maps it to its own operation
 + * and logs one word for it).  The order is part of the table's layout.
@@ -44,7 +44,7 @@
 +    );
 +
 +    /*
-+     * CloudBSD (Track #2228): import an array of wired pages as a memory
++     * CloudBSD: import an array of wired pages as a memory
 +     * handle.  nvidia-drm.ko and nvidia-modeset.ko each keep a copy of this
 +     * table and are built from this header together.
 +     *
@@ -78,7 +78,7 @@
      );
 +
 +    /*
-+     * CloudBSD (Track #2448): make this device the console owner.  The device
++     * CloudBSD: make this device the console owner.  The device
 +     * must hold modeset ownership.  When another client grabs ownership,
 +     * NVKMS calls yield(arg) and hands ownership over.  When that client
 +     * releases it, NVKMS calls reclaim(arg) instead of restoring the firmware
@@ -97,7 +97,7 @@
 +                              void *arg);
 +
 +    /*
-+     * CloudBSD (Track #2375): may the user-space caller of the current
++     * CloudBSD: may the user-space caller of the current
 +     * ioctl do this?  nvidia-drm.ko is a kernel client of NVKMS, so the
 +     * core cannot see who is behind it; the module asks here, from the
 +     * thread of the caller, before it acts for it.  The answer is the seat
@@ -110,7 +110,7 @@
 +    NvBool (*cbsdSeatAllowed)(enum NvKmsKapiCbsdSeatOp op);
 +
 +    /*
-+     * CloudBSD (Track #2375): be told when the seat grant is revoked.  The
++     * CloudBSD: be told when the seat grant is revoked.  The
 +     * display belongs to the granted session; when the seat daemon takes
 +     * the grant back, the module that holds modeset ownership for that
 +     * session must give it up at once, so the console or the next session
@@ -137,7 +137,7 @@
 +        void *data);
 +
 +    /*
-+     * CloudBSD (Track #2375): the epoch of the seat grant.  It moves on every
++     * CloudBSD: the epoch of the seat grant.  It moves on every
 +     * grant and every revoke.  A revoke notice carries the epoch of the
 +     * revoke; a module that took the display records the epoch it read right
 +     * after the grab and releases only for a notice with a greater epoch, so a

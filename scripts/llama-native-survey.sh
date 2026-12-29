@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # llama-native-survey.sh - which CUDA names ggml-cuda uses that the cuda-native
-# SDK and our two libraries do not have (Track #2433).
+# SDK and our two libraries do not have.
 #
 #   sh scripts/llama-native-survey.sh SRC SDK WORK [EXTRA_CPP_FLAGS...]
 #

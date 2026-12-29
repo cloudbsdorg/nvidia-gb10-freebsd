@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # run-vulkan-native-llama.sh - run a program of a native llama.cpp build that
-# carries the Vulkan backend (Track #2433).  The program has to be a FreeBSD
+# carries the Vulkan backend.  The program has to be a FreeBSD
 # binary for this machine, the build's Vulkan backend has to be a shared
 # object, and the Vulkan loader has to be the machine's own: nothing here
 # starts the Linuxulator, and a Linux binary is refused before it is run.

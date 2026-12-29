@@ -106,8 +106,8 @@ nv_memattr_bar(unsigned caching_class, int wc_unsafe)
 		 * there because the MTRRs make the BAR uncached anyway; arm64
 		 * has no MTRR, and on a platform with that quirk a cacheable load from a
 		 * register page is a synchronous external abort (ESR
-		 * 0x92000410 -> SIGBUS BUS_OBJERR, the vulkaninfo crash of
-		 * Track #2101).  A BAR is never cacheable on arm64: CACHED
+		 * 0x92000410 -> SIGBUS BUS_OBJERR, observed in vulkaninfo
+		 * when the quirk applies).  A BAR is never cacheable on arm64: CACHED
 		 * on a BAR is Device-nGnRE, like UNCACHED.  The other CACHED
 		 * mappings the RM can ask for (SMBIOS and ACPI tables, a
 		 * coherent-link framebuffer window) do not happen on FreeBSD
@@ -150,7 +150,7 @@ nv_memattr_bar(unsigned caching_class, int wc_unsafe)
  * managed RAM page: pmap_page_set_memattr() rewrites the page's DMAP alias
  * to match and pv_memattr outlives the mapping, so Device-nGnRE (or a
  * mismatched Normal alias) on RAM makes every later unaligned kernel access
- * to that page fault - the Track #1908 hazard.  Any class
+ * to that page fault.  Any class
  * os_map_kernel_space() rejects on x86 (NV_MEMORY_WRITEBACK 5,
  * NV_MEMORY_UNCACHED_WEAK 7, ...) is INVALID so the caller fails the
  * mapping as it does today.

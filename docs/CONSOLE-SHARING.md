@@ -1,17 +1,12 @@
 # Console sharing: the boot console on every monitor, NVIDIA included
 
-Track #2448 (part of #2381, F11). Related: #2375 (display ownership), #2362, #2422
-(hardware preflight and verify).
-
 Loading amdgpu moves the boot console onto the Radeon's monitor; loading the NVIDIA driver
 leaves its monitors dark. The goal is that the console is **shared**, not moved: with several
 monitors it shows on **all** of them by default, on every connected head of every NVIDIA GPU
 and on the outputs of other drivers too.
 
-This document is the design. Phase 1 is what branch `agent/2448-console-sharing` builds, in a
-series of commits (the NVKMS patches first, then `vt_share`, `nvidia_console`, the build and
-the test-boot kit); a path named here may land in a later commit of that series. Phase 2 is
-follow-up work filed under #2448. Each phase ends at its gate.
+This document describes the design. Phase 1 covers NVIDIA heads and the firmware output.
+Sharing outputs from drm-kmod drivers is proposed for phase 2.
 
 ## 1. Summary
 
@@ -26,9 +21,9 @@ Plus one small patch to NVKMS (in `patches/ogkm/`, MIT code we already patch): a
 owner** that NVKMS asks to yield when another client grabs the display, and calls back when
 the display is free again (section 6).
 
-Why two modules and not a part of nvidia-modeset: the fan-out is not NVIDIA's business. A
-Radeon on drm-kmod, efifb and a future Intel provider all feed the same backend, and Mark's
-provider-registry rule (11-18, 11-19) wants one registry with self-registering providers.
+The two modules separate console fan-out from NVIDIA display ownership.
+The provider registry takes NVIDIA and firmware outputs in phase 1. The
+phase 2 backend mux would let drm-kmod drivers share the same console.
 Keeping `nvidia_console` out of `nvidia-modeset.ko` also leaves NVIDIA's module with no vt(4)
 code, lets the console be unloaded and reloaded on its own (section 8), and keeps the KAPI
 client in our own source, not in a patch to NVIDIA's.
@@ -193,7 +188,7 @@ around the blit). The panic path reads the same array and takes no lock at all.
 
 ### 4.4 Stable output ids
 
-Never an index (hardware-preflight-and-verify, #2422). An id is the PCI address of the
+Device indexes can change between boots. An id is the PCI address of the
 scanning-out device in FreeBSD's `pci<domain>:<bus>:<slot>:<function>` form, a slash, and the
 connector name:
 
@@ -280,10 +275,10 @@ NVKMS restore the firmware console itself, so the display is never left with no 
 restore it.
 
 This covers every client the same way: X or a compositor through `/dev/nvidia-modeset`, our
-native DRM module (#2381) through the KAPI, and a crashed client (its close releases). The
+native DRM module through the KAPI, and a crashed client (its close releases). The
 patch does not widen who may grab: without a console owner the display has no owner, and any
 client allowed to open `/dev/nvidia-modeset` may grab it; with one, the same clients may grab
-it, and the console yields. Who may open the node at all is #2375's seat-daemon rule, which
+it, and the console yields. Who may open the node at all follows the seat daemon policy, which
 this change neither needs nor alters.
 
 A `setConsoleOwner` call that fails logs the reason at warning level in every build, as
@@ -303,7 +298,7 @@ ownership (none today) is not overdrawn.
 
 ### 6.3 In-kernel clients
 
-The native DRM module (#2381) uses the same KAPI grab, so it gets `yield` and `reclaim` for
+The native DRM module uses the same KAPI grab, so it gets `yield` and `reclaim` for
 free. No private call between the two modules is needed.
 
 The DRM module is allowed as a kernel client only for the console and for its own commits. For a
@@ -321,8 +316,7 @@ once (KAPI `cbsdSeatWatch`), which the console owner reclaims. See `nvidia(4)`, 
 - Panic and ddb output goes to **all** live outputs at once (every live output, not just one).
 - An output that is parked (a KMS client owns its head) shows the client's buffer, not ours.
   The blind path for it, a polled flip of the console surface into that head, needs an NVKMS
-  entry point that runs without its lock; it is filed as follow-up work (#2448 child, phase
-  2). Until then a panic while a compositor owns the NVIDIA display shows on every other
+  entry point that runs without its lock; this is proposed for phase 2. Until then a panic while a compositor owns the NVIDIA display shows on every other
   output (another GPU's console, the firmware output, the BMC's monitor) and on the serial
   console.
 - `kern.vt.share.panic_test` (write 1, root only, phase-1 test hook) draws a test pattern
@@ -358,7 +352,7 @@ once (KAPI `cbsdSeatWatch`), which the console owner reclaims. See `nvidia(4)`, 
 - NVIDIA on arm64: `mapMemory(KERNEL)` ends in the OS layer's kernel mapping, which applies
   `nv_memattr_bar()`: write-combining is Normal non-cacheable, **except on Ampere Altra and
   Altra Max, where it is Device-nGnRE** (`hw.nvidia.altra_device_wc`, auto-detected from the
-  MCFG table; Track #1908, `docs/RENDER-UAPI.md` section 5). Device memory takes aligned,
+  MCFG table; see `docs/RENDER-UAPI.md` section 5). Device memory takes aligned,
   non-atomic stores only, which is why the blit (section 4.2) uses only aligned 32/16-bit
   stores and never reads the output.
 - NVIDIA on amd64: the same call maps write-combining through the PAT
@@ -384,11 +378,11 @@ connector order; it decides the canvas size when `kern.vt.share.canvas = primary
 
 Verify: an output is listed `state = "live"` only after a write and read-back through the
 canvas succeeds and its first full blit returned; the JSON carries the enumeration, the
-choice and the verify result (the #2422 report shape).
+choice and the verify result.
 
 ## 11. Sharing with other drivers
 
-### 11.1 Phase 1 (this branch)
+### 11.1 Phase 1
 
 The firmware output plus every NVIDIA head. A drm-kmod driver (amdgpu, radeonkms, i915kms)
 keeps working as today: when it loads after `vt_share`, its `drmfb` (priority `GENERIC + 20`)
@@ -404,14 +398,13 @@ an `fb_info` that comes back is used. drm-kmod does not attach an `fbd(4)` child
 phase 1 captures nothing from drm-kmod and the Radeon's console is not shared yet; the
 firmware output and the NVIDIA heads are.
 
-### 11.2 Phase 2 (follow-up work, filed as children of #2448)
+### 11.2 Phase 2 (proposed)
 
 - A small cloudbsd-src change to `sys/dev/vt/vt_core.c`: a **backend mux hook**. When a mux is
   registered, `vt_allocate()` offers each new backend (`drv`, `softc`) to the mux instead of
   replacing the current one, and `vt_deallocate()` takes it back. `vt_share` becomes that mux
   and every vt backend (drmfb, vt_fb, efifb, a future one) becomes an output driven through
-  its own `vt_driver` ops on a per-output `vt_device`. Upstream-friendly, strippable, never
-  submitted without Mark's word.
+  its own `vt_driver` ops on a per-output `vt_device`. The hook is optional.
 - The aperture hand-over: drm-kmod's `vt_freeze_main_vd()` stops the firmware backend from
   writing into VRAM that amdgpu is reclaiming, by checking the backend's name. With
   `vt_share` as the backend that check misses, so the mux hook adds
@@ -441,7 +434,7 @@ firmware output and the NVIDIA heads are.
 Under `kern.vt.share`, not under `hw.console_share`: vt(4) keeps its run-time knobs under
 `kern.vt` (`kern.vt.suspendswitch`, `kern.vt.enable_bell`, `kern.vt.kbd_*`), and `vt_share`
 is a vt backend, so an operator finds them with `sysctl kern.vt`. The tunables keep the
-names Mark gave, under `hw.`, like other boot-time hardware choices (`hw.efifb.cache_attr`,
+names under `hw.`, like other boot-time hardware choices (`hw.efifb.cache_attr`,
 `hw.nvidia.*`). Each sysctl starts from its tunable.
 
 | sysctl | type | what |
@@ -465,7 +458,7 @@ and the default is kept.
 
 ### 12.3 The JSON status
 
-`sysctl -n kern.vt.share.status` prints one document; `tests/schema/vt-share-status-1.schema.json`
+`sysctl -n kern.vt.share.status` prints one document; `schema/vt-share-status-1.schema.json`
 is its schema and the tests validate every output against it:
 
 ```json
@@ -510,7 +503,7 @@ Every release ships amd64 and arm64. What differs:
   it uses only NVKMS surfaces. A non-boot NVIDIA card's legacy decode is the RM's business,
   unchanged by this work.
 - **Build.** Both modules are plain C against `sys/`, with no `#ifdef` on the CPU except the
-  panic-path store barrier. The amd64 build runs on amp001 with base clang targeting
+  panic-path store barrier. The amd64 build can use base clang targeting
   `x86_64-unknown-freebsd16.0`, base `ld.lld` and the same `SYSDIR`
   (`scripts/build-console.sh --arch amd64`), and the result is checked like the arm64 one
   (ELF machine, LLD stamp, no LinuxKPI import).
@@ -520,11 +513,11 @@ Every release ships amd64 and arm64. What differs:
   shows `VT: Replacing driver "efifb" with new "vt_share"` (or `"vga"` on a BIOS boot), the
   JSON lists every head `live`, the write test passes, and the forced-panic row (behind its
   flag) shows on every head. Until that host exists and is free, the amd64 row is the build
-  and the static checks only, and the hand-back says so.
+  and the static checks only.
 
 ## 14. Tests
 
-- **Host, red first:** the `vt_share` core (configuration parsing, id validation, output
+- **Host tests:** the `vt_share` core (configuration parsing, id validation, output
   selection for 0, 1 and several outputs, outputs not at index 0, an Apple-style layout,
   canvas sizing, integer scale and centring, pixel conversion for 16/24/32 bpp, JSON against
   the schema) as user-space C tests with the fake provider; the vendor-name lint and its
@@ -540,7 +533,7 @@ Every release ships amd64 and arm64. What differs:
   not compile), and checks that every heap allocation is freed or handed over on every way
   out of the function that made it. Its controls are the old stack request and a dropped
   free.
-- **One-shot test boot** (`tests/console-sharing-testboot/`, the native-tools kit pattern):
+- **One-shot test boot** (planned, following the native-tools kit pattern):
   no amdgpu, no Linuxulator; loads `nvidia`, `nvidia-modeset`, `nvidia_console`; records
   dmesg (vt taking over), `kern.vt.share.*` and `hw.nvidia_console.*`, the JSON, a write test
   (`panic_test` pattern plus a line written to `/dev/console`), the BMC screenshot when the
@@ -551,4 +544,4 @@ Every release ships amd64 and arm64. What differs:
 
 - No nvidia-drm and no drm-kmod change; drm-kmod sharing is phase 2.
 - No X or Wayland change; they already release ownership on VT switch.
-- No change to who may grab NVKMS from user space (#2375 does that).
+- No change to who may grab NVKMS from user space.

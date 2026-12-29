@@ -58,6 +58,8 @@ struct gb10smmu_softc {
 	uint32_t	iort_holder_type;	/* and what kind of node */
 	uint32_t	iort_rid_lo;		/* the requester IDs of it */
 	uint32_t	iort_rid_hi;
+	uint32_t	gpu_sid;		/* translated requester */
+	u_int		strtab_log2;		/* STRTAB_BASE_CFG.LOG2SIZE */
 	int		nsid;			/* the stream-ID ranges */
 	struct gb10smmu_sidrange sid[GB10SMMU_MAX_SIDRANGE];
 	struct gb10smmu_rmr	*rmrs;		/* the memory reserved for it */

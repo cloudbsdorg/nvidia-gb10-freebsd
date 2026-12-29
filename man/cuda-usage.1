@@ -1,0 +1,85 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 27, 2026
+.Dt CUDA-USAGE 1
+.Os
+.Sh NAME
+.Nm cuda-usage
+.Nd inventory CUDA references and probe PTX compilation
+.Sh SYNOPSIS
+.Nm
+.Op Fl Fl json
+.Op Fl Fl ours Ar repository
+.Op Fl Fl sdk Ar directory
+.Op Fl Fl resources Ar directory
+.Op Fl Fl library Ar shared-object
+.Op Fl Fl objects Ar build
+.Op Fl Fl required Ar list
+.Op Fl Fl refuses Ar list
+.Op Fl Fl ptx Ar output Fl Fl compiler Ar program
+.Op Fl Fl clang Ar program
+.Op Fl Fl sm Ar capability
+.Op Fl Fl jobs Ar count
+.Op Fl Fl flag Ns = Ns Ar argument
+.Ar tree
+.Sh DESCRIPTION
+.Nm
+reads C, C++ and CUDA sources below
+.Ar tree ,
+excluding test, tests and testing directories and files ending in _test
+before their extension and files beginning with test_.
+It reports CUDA spelling candidates, quoted lookup candidates, and the
+first header and test call locations.
+The default repository is the parent of the tools directory.
+The default headers are under lib/cuda-native/sdk/include.
+.Pp
+Pass an assembled toolkit with
+.Fl Fl sdk .
+Use
+.Fl Fl resources
+to include clang CUDA headers from its resource include directory.
+Repeat
+.Fl Fl library
+for each shared library whose dynamic exports should be checked with
+.Xr nm 1 .
+Use
+.Fl Fl objects
+on a production object directory to include undefined references.
+The two list files contain whitespace-separated names for a chosen workload
+and known refusals respectively.
+Without a required list, necessity is unknown.
+.Pp
+With
+.Fl Fl ptx ,
+supply a toolkit and a compiler that reads PTX on standard input and takes
+.Fl Fl sm
+and
+.Fl Fl json .
+Each .cu file is compiled separately with clang++ in device-only mode.
+The output mirrors source paths and may overwrite existing PTX.
+Defaults are compute capability 121 and one worker.
+Repeat
+.Fl Fl flag
+to add include paths, definitions and language options.
+.Pp
+.Fl Fl json
+writes version 1 with usage keyed by name, counts by status,
+devices keyed by source path, and results sorted by frequency.
+A module refusal applies to the whole translation unit.
+.Sh EXIT STATUS
+Zero means the inventory completed, including any reported refusals.
+.Sh EXAMPLES
+.Bd -literal
+tools/cuda-usage --json --sdk sdk --library sdk/lib64/libcuda.so src
+tools/cuda-usage --sdk sdk --ptx out --compiler nvptx-compile \
+    --flag=-Iinclude --flag=-std=c++20 src
+.Ed
+.Sh LIMITATIONS
+Lexical matches include inactive branches and may miss generated names,
+aliases and indirect calls.
+Only quoted names with lookup context or other source evidence are kept.
+The scanner excludes project macros beginning with CUDA_ and matches the
+last component of qualified CUB and Thrust names in their header trees.
+A test call is evidence of coverage in source only.
+A header match does not prove linkability.
+Missing exports can also be inline functions or macros.
+Inspect these candidates before drawing conclusions about runtime support.

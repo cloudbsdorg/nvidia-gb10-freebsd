@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # build-lkpi-refs.sh - build the LinuxKPI reference modules from a kernel
-# source tree, for the native-driver guards (Track #2582).  The guards
+# source tree, for the native-driver guards.  The guards
 # (tests/native-tools-testboot/guard.sh guard_lkpi_imports) compare a staged
 # nvidia.ko with the symbols the LinuxKPI modules define; on a machine whose
 # running kernel directory has none (a jail, a build node) the reference set

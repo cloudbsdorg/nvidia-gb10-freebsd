@@ -4,7 +4,7 @@
      // For UVM, they could have pre-allocated sysmem to register
      // with RM so we put in an exception for that case.
      //
-+    // CloudBSD (Track #2228): a kernel client may also pass a page array.
++    // CloudBSD: a kernel client may also pass a page array.
 +    // NVKMS is a kernel client, and the cross-GPU import hands it the
 +    // wired pages of a buffer another driver exported.  The array is an
 +    // array of kernel-owned pages, not a kernel virtual address range.

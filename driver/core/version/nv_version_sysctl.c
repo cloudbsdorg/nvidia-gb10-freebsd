@@ -282,8 +282,8 @@ static struct sysctl_oid *nv_version_sysctl_modeset_node_oid;
 static struct nv_version_sysctl_state nv_version_sysctl_modeset_state;
 
 /*
- * The context and the node of hw.nvidiamodeset, for the seat policy of
- * Track #2375, which adds its leaves to the same node.  The node is NULL
+ * The context and the node of hw.nvidiamodeset, for the seat policy,
+ * which adds its leaves to the same node.  The node is NULL
  * until the version sysctls are registered, and NULL again after they are
  * removed.
  */

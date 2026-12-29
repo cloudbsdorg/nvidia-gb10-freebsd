@@ -1,5 +1,5 @@
 From 958a1e43b2a8b745bd4e7905c2c69641e30aa196 Mon Sep 17 00:00:00 2001
-From: Mark LaPointe <mark@cloudbsd.org>
+From: Mark LaPointe
 Date: Sun, 6 Dec 2026 07:13:07 +0000
 Subject: [PATCH] arm64: platform quirk registry
 
@@ -5490,8 +5490,8 @@ index 0000000000..013e222bb5
 +}
 +
 +/*
-+ * The owner's decision: a near miss gets no quirk, whatever it is a near
-+ * miss of.  A firmware that changes its OEM revision, its OEM table id or
++ * A near miss gets no quirk. Firmware with a different
++ * OEM revision, OEM table id or
 + * its OEM id is not matched, has no flag in effect, and is named, so that
 + * the boot line can say where to look.
 + */

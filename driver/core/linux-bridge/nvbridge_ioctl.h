@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvbridge_ioctl.h - what the NVIDIA compat provider modules share (Track
- * #2363): the Linux to FreeBSD ioctl command translation, the device filter,
+ * nvbridge_ioctl.h - what the NVIDIA compat provider modules share: the Linux to FreeBSD ioctl command translation, the device filter,
  * the module event handler. Included by the provider modules only, never by
  * the native drivers.
  *

@@ -4,7 +4,7 @@
  #include <drm/drm_auth.h>
  #include <drm/drm_atomic_helper.h>
  
-+/* CloudBSD (Track #2375): the DRM ioctls that need the seat grant. */
++/* CloudBSD: the DRM ioctls that need the seat grant. */
 +#include "nv_drm_seat.h"
 +
  static int nv_drm_revoke_modeset_permission(struct drm_device *dev,
@@ -12,7 +12,7 @@
                                              NvU32 dpyId);
  static int nv_drm_revoke_sub_ownership(struct drm_device *dev);
  
-+/* CloudBSD (Track #2375): the seat revoke notice and the ownership release. */
++/* CloudBSD: the seat revoke notice and the ownership release. */
 +static void nv_drm_cbsd_seat_revoked(void *data, NvU32 epoch);
 +static void nv_drm_cbsd_release_ownership(struct nv_drm_device *nv_dev);
 +
@@ -36,7 +36,7 @@
      mutex_unlock(&nv_dev->lock);
 +
 +    /*
-+     * CloudBSD (Track #2375): be told when the seat grant is revoked, so the
++     * CloudBSD: be told when the seat grant is revoked, so the
 +     * display is given up at once.  Registered for the life of the device,
 +     * whether or not it holds the display yet; a device that cannot be told
 +     * could outlive the grant, so it does not load.
@@ -54,7 +54,7 @@
  #endif
  
 +    /*
-+     * CloudBSD (Track #2375): no more revoke notices (this returns only when
++     * CloudBSD: no more revoke notices (this returns only when
 +     * none is running), and the display is given up if this device still
 +     * holds it.
 +     */
@@ -75,7 +75,7 @@
 -{
 -    struct nv_drm_device *nv_dev = to_nv_device(dev);
 +/*
-+ * CloudBSD (Track #2375): NVKMS modeset ownership follows the seat, not DRM
++ * CloudBSD: NVKMS modeset ownership follows the seat, not DRM
 + * master.
 + *
 + * DRM master only says which file may change the modeset state; the seat
@@ -228,7 +228,7 @@
 +                               struct drm_file *file_priv, bool from_open)
 +{
 +    /*
-+     * CloudBSD (Track #2375): becoming DRM master takes no modeset ownership.
++     * CloudBSD: becoming DRM master takes no modeset ownership.
 +     * A controller may issue this for a compositor whose user the seat has
 +     * not granted the display to; the first display write the seat allows
 +     * takes it (nv_drm_cbsd_take_display).  If this device is driving a
@@ -251,7 +251,7 @@
 -         * First disable all active outputs atomically and then disable each
 -         * crtc one by one, there is not helper function available to disable
 -         * all crtcs atomically.
-+         * CloudBSD (Track #2375): the display is given up only when this
++         * CloudBSD: the display is given up only when this
 +         * module took it for a granted session.  A master that never had
 +         * the display, or whose grant was revoked already, has nothing to
 +         * disable and nothing to release.
@@ -280,7 +280,7 @@
  }
  
  /*
-+ * CloudBSD (Track #2375): two requests the seat gates by what they carry.
++ * CloudBSD: two requests the seat gates by what they carry.
 + *
 + * GETCONNECTOR with count_modes zero, from the DRM master, is a forced probe
 + * of the connector: it talks to the display, and a master whose grant was
@@ -343,7 +343,7 @@
      int objects_count = 0;
  
 +    /*
-+     * CloudBSD (Track #2375): nvidia-drm.ko is a kernel client of NVKMS, so
++     * CloudBSD: nvidia-drm.ko is a kernel client of NVKMS, so
 +     * the core never sees the user behind this ioctl.  A command that
 +     * changes what the screen shows asks the seat about the calling thread
 +     * first, and a refusal is -EPERM before drm_ioctl() looks at it.
@@ -371,7 +371,7 @@
 +
 +#if defined(CONFIG_COMPAT)
 +/*
-+ * CloudBSD (Track #2375): the 32-bit entry.  The LinuxKPI calls compat_ioctl
++ * CloudBSD: the 32-bit entry.  The LinuxKPI calls compat_ioctl
 + * for a 32-bit process, and drm_compat_ioctl() goes straight to the core: it
 + * must meet the same seat gates and take the display the same way, or a
 + * caller the seat refuses would skip every gate and a granted 32-bit master
@@ -464,7 +464,7 @@
          nv_fb->base.obj[i] = &nv_gem->base;
 +
 +        /*
-+         * CloudBSD (Track #2375): a buffer added as a framebuffer is a
++         * CloudBSD: a buffer added as a framebuffer is a
 +         * scanout buffer from now on, shown or not, so that a mapping made
 +         * after this point needs the seat and nothing is left to protect at
 +         * the first show.
@@ -490,7 +490,7 @@
 +             * has no dma-buf import (nvidia_subr.c:
 +             * nv_dma_import_dma_buf() returns NV_ERR_NOT_SUPPORTED), so
 +             * getSystemMemoryHandleFromDmaBuf() returns NULL and the
-+             * GEM object is created without a handle.  amp001,
++             * GEM object is created without a handle.  the Ampere Altra test server,
 +             * 2026-11-19: a Wayland login on a machine with an amdgpu
 +             * and an NVIDIA card panicked the kernel in IsVidmem (x0=0,
 +             * far 0x28) through drm_mode_addfb2.
@@ -1038,7 +1038,7 @@
      }
  
 +    /*
-+     * CloudBSD (Track #2375): exporting a scanned-out buffer hands its
++     * CloudBSD: exporting a scanned-out buffer hands its
 +     * pixels to the caller's own NVKMS client.
 +     */
 +    if (nv_drm_seat_scanout_refuses(nvKms, nv_dma_buf->base.cbsdScanout)) {
@@ -1119,7 +1119,7 @@
      struct sg_table *sgt;
 +
 +    /*
-+     * Cross-GPU import (Track #2228, docs/PRIME-IMPORT.md): the pages of
++     * Cross-GPU import (docs/PRIME-IMPORT.md): the pages of
 +     * the imported buffer, one per page, as vm_page pointers.  They belong
 +     * to the dma-buf attachment, which outlives the GEM object's RM handle
 +     * (see __nv_drm_gem_dma_buf_free()), and are not wired here.  NULL when
@@ -1173,7 +1173,7 @@
 + * registered for it (ttm registers its VRAM aperture; nothing did so for
 + * nvidia-drm).  So every CPU write to a video-memory dumb buffer went to
 + * anonymous RAM that died with the mapping, the GPU scanned out untouched
-+ * video memory and the monitor stayed black (amp001, 2026-11-19; DTrace:
++ * video memory and the monitor stayed black (the Ampere Altra test server, 2026-11-19; DTrace:
 + * lkpi_vmf_insert_pfn_prot_locked returned 2 for every page,
 + * linux_cdev_pager_populate 1, pmap_enter mapped RAM pages, and
 + * vm.phys_fictitious_segs listed only the other card's aperture).
@@ -1315,7 +1315,7 @@
 +     * write-combining, as Linux's drm_gem_mmap_obj() does.  On FreeBSD the
 +     * mapping kept a write-back attribute: harmless on x86, where the BAR's
 +     * MTRR makes it uncached, but on arm64 the CPU then caches the BAR, so
-+     * writes never reach video memory (amp001, 2026-11-18: a dumb buffer
++     * writes never reach video memory (the Ampere Altra test server, 2026-11-18: a dumb buffer
 +     * read back zeros through a fresh mapping; DTrace showed every page set
 +     * VM_MEMATTR_WRITE_BACK).  System-memory objects keep their attribute.
 +     */
@@ -1440,7 +1440,7 @@
      }
  
 +    /*
-+     * CloudBSD (Track #2375): exporting a scanned-out buffer hands its
++     * CloudBSD: exporting a scanned-out buffer hands its
 +     * pixels to the caller's own NVKMS client.
 +     */
 +    if (nv_drm_seat_scanout_refuses(nvKms, nv_nvkms_memory->base.cbsdScanout)) {
@@ -1534,7 +1534,7 @@
  
 +        drm_is_current_master)
 +            #
-+            # CloudBSD (Track #2375): is drm_is_current_master() declared
++            # CloudBSD: is drm_is_current_master() declared
 +            # and callable with a drm_file?  The seat check of the DRM
 +            # ioctl uses it to take display ownership only for the file
 +            # that is DRM master.
@@ -1552,7 +1552,7 @@
 +
 +        drm_gem_object_funcs_has_open)
 +            #
-+            # CloudBSD (Track #2375): does struct drm_gem_object_funcs have an
++            # CloudBSD: does struct drm_gem_object_funcs have an
 +            # open member?  The seat check of a scanout buffer hooks the
 +            # moment a handle is made for an object in a file.
 +            #
@@ -1595,7 +1595,7 @@
      NvBool hasFramebufferConsole;
  
 +    /*
-+     * CloudBSD (Track #2375): NVKMS modeset ownership follows the seat.  The
++     * CloudBSD: NVKMS modeset ownership follows the seat.  The
 +     * first display write the seat allows to a DRM master takes it, a revoke
 +     * of the grant or the drop of master gives it up; cbsdOwnLock guards the
 +     * flag and the calls that change the ownership (lock order: cbsdOwnLock,
@@ -1615,7 +1615,7 @@
  #endif
  
 +/*
-+ * CloudBSD (Track #2375): a PRIME export of a scanned-out buffer is a read
++ * CloudBSD: a PRIME export of a scanned-out buffer is a read
 + * of the session's screen.  It asks the seat first; every other buffer goes
 + * through the stock export.
 + */
@@ -1631,7 +1631,7 @@
 +
 +#if defined(NV_DRM_GEM_OBJECT_FUNCS_HAS_OPEN)
 +/*
-+ * CloudBSD (Track #2375): the core calls this whenever it makes a handle
++ * CloudBSD: the core calls this whenever it makes a handle
 + * for an object in a file (GETFB, GEM_OPEN, PRIME import).  A handle to a
 + * scanned-out buffer goes only to a caller the seat allows; the egress gates
 + * (mmap, export) hold when the member is absent.
@@ -1667,7 +1667,7 @@
  #endif
  
 +    /*
-+     * CloudBSD (Track #2375): mapping a scanned-out buffer reads, and can
++     * CloudBSD: mapping a scanned-out buffer reads, and can
 +     * write, the session's screen.
 +     */
 +    if (nv_drm_seat_scanout_refuses(nvKms, nv_gem->cbsdScanout)) {
@@ -1685,7 +1685,7 @@
      struct NvKmsKapiMemory *pMemory;
  
 +    /*
-+     * CloudBSD (Track #2375): this buffer is, or has been, or is about to be
++     * CloudBSD: this buffer is, or has been, or is about to be
 +     * scanned out.  Set when it is added as a framebuffer (the atomic update
 +     * that shows it sets it too) and never cleared: reading it back (mmap, PRIME export, the GEM export ioctls,
 +     * a handle to it) needs the seat grant, because its pixels are the
@@ -1699,7 +1699,7 @@
  #endif
  };
  
-+/* CloudBSD (Track #2375): the PRIME export that asks the seat for a scanned-out buffer. */
++/* CloudBSD: the PRIME export that asks the seat for a scanned-out buffer. */
 +struct dma_buf *nv_drm_gem_prime_export(struct drm_gem_object *gem, int flags);
 +
  static inline struct nv_drm_gem_object *to_nv_gem_object(
@@ -1709,7 +1709,7 @@
  int nv_drm_gem_identify_object_ioctl(struct drm_device *dev,
                                       void *data, struct drm_file *filep);
  
-+/* CloudBSD (Track #2375): who may read back a scanned-out buffer. */
++/* CloudBSD: who may read back a scanned-out buffer. */
 +#include "nv_drm_seat_scanout.h"
 +
  #endif /* NV_DRM_AVAILABLE */
@@ -1738,7 +1738,7 @@
  }
  
 +/*
-+ * CloudBSD (Track #2375): mark every buffer of every framebuffer of every
++ * CloudBSD: mark every buffer of every framebuffer of every
 + * new plane state as scanned out.  The mark is sticky (see cbsdScanout in
 + * nvidia-drm-gem.h) and is set before the configuration is applied, so a
 + * buffer is protected from the moment it can be seen.  It works on the DRM
@@ -1774,7 +1774,7 @@
       * expected.
       */
  
-+    /* CloudBSD (Track #2375): what is about to be shown is marked first. */
++    /* CloudBSD: what is about to be shown is marked first. */
 +    nv_drm_cbsd_mark_scanout(state);
 +
      ret = drm_atomic_helper_swap_state(state, false /* stall */);

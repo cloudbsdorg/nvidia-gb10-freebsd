@@ -3,9 +3,9 @@
 #
 # nvidia-gb10-freebsd: NVIDIA's FreeBSD driver built for arm64 and amd64
 # (nvidia.ko, nvidia-modeset.ko, nvidia-drm.ko, the GSP firmware module,
-# the optional Linux providers), libnvrm and nvrm-info, the rc.d script
-# and the manual pages.  One Makefile for GNU make and bmake (skill
-# project-makefile-contract): recipe lines start with a tab, no make
+# the optional Linux providers), libnvrm and nvrm-info, libnvkms and
+# nvkms-info, the rc.d script
+# and the manual pages.  One Makefile for GNU make and bmake: recipe lines start with a tab, no make
 # conditionals, no GNU functions, no bmake modifiers.  Every recipe hands
 # its target to scripts/make.sh, which holds the logic in sh(1).
 #
@@ -55,7 +55,7 @@ DRIVER_ENV = MK_WORK="$(WORK)" MK_PREFIX="$(PREFIX)" MK_DESTDIR="$(DESTDIR)" MK_
 help:
 	@printf '%s\n' \
 		"purpose: $(REPO_PURPOSE)" \
-		"NVIDIA's FreeBSD driver for arm64 and amd64, libnvrm and nvrm-info," \
+		"NVIDIA's FreeBSD driver for arm64 and amd64, libnvrm, nvrm-info," \
 		"for any user on a stock FreeBSD arm64 or amd64 install." \
 		"" \
 		"Targets (same names on every OS):" \
@@ -126,7 +126,7 @@ preflight:
 		$(DRIVER_ENV) $(DRIVER) preflight --purpose "$(REPO_PURPOSE)"; \
 	fi; rc=$$?; \
 	if [ "$(JSON)" != 1 ]; then \
-		printf '%s\n' "cuda-native: the compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install devel/llvm22 (pkg install llvm22); the SDK finds it at /usr/local/llvm22. A clang 21 works too: the SDK probes the clang for each fix it needs."; \
+		printf '%s\n' "cuda-native: the compiler is clang 21 or later with the NVPTX target. CloudBSD's base clang has it. On stock FreeBSD install devel/llvm23 (pkg install llvm23); the SDK finds it at /usr/local/llvm23. The SDK checks the CUDA version with clang and probes it for each fix it needs."; \
 	fi; \
 	exit $$rc
 

@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * nvga_glue.c - the GPU access check (Track #2374) and the wired GPU memory
- * accounting (Track #2376).  Our own file, compiled into nvidia.ko; the
+ * nvga_glue.c - the GPU access check and the wired GPU memory
+ * accounting.  Our own file, compiled into nvidia.ko; the
  * rules are in nvga_policy.h and the interface is in nvga_glue.h.
  *
  * The access check answers two questions:
@@ -172,7 +172,7 @@ static int nvga_log_count;
  * order, because the state above is static and shared by all of them.
  */
 #include "nvga_init.inc"
-#include "nvga_check.inc"
-#include "nvga_wired.inc"
+#include "nvga_check.h"
+#include "nvga_wired.h"
 #include "nvga_format.inc"
 #include "nvga_sysctl.inc"
