@@ -987,17 +987,30 @@ guard_undef()
 # or "fail ..." and returns 0 or 1.  A line that sets kld_list without the ${kld_list} prefix replaces the kit's list, with
 # or without export in front of it.  The modules appended are read as written: a $ or a backquote in them is an expansion
 # the guard cannot read, and a ; & or | after an assignment starts another command the guard cannot read, as unset does:
-# all are refused.
+# all are refused.  An empty assignment (kld_list=, kld_list="") replaces the list by nothing and an unset clears it: both
+# are refused, also when they are the only line of the file.
 guard_kld_fragment()
 {
-	_gk_lines=$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?kld_list=//p' "$1")
-	[ -n "$_gk_lines" ] || { echo "pass $1 sets no kld_list"; return 0; }
-	if printf '%s\n' "$_gk_lines" | grep -q '[;&|]' || grep -Eq '^[[:space:]]*unset[[:space:]]+(-[a-z]+[[:space:]]+)?kld_list' "$1"; then
-		echo "fail $1 runs more than one command around kld_list (a ; & | or an unset): the guard cannot read it"
+	_gk_unset='^[[:space:]]*unset([[:space:]].*)?kld_list'
+	_gk_set='^[[:space:]]*(export[[:space:]]+)?kld_list='
+	if grep -Eq "$_gk_unset" "$1"; then
+		echo "fail $1 runs unset: the guard cannot read what it clears"
 		return 1
 	fi
-	_gk_replace=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | grep -Ev '^\$\{?kld_list\}?[[:space:]]' || :)
-	[ -z "$_gk_replace" ] || { echo "fail $1 sets kld_list without appending to the kit's list"; return 1; }
+	grep -Eq "$_gk_set" "$1" || { echo "pass $1 sets no kld_list"; return 0; }
+	_gk_lines=$(sed -n -E "s/$_gk_set//p" "$1")
+	# one assignment per line is judged on its own: an empty value (or one that is empty once the quotes are gone) is a
+	# replacement by nothing, which a $(...) of the lines would swallow
+	while IFS= read -r _gk_line; do
+		_gk_plain=$(printf '%s' "$_gk_line" | tr -d "\"'")
+		case $_gk_plain in
+		*[\;\&\|]*) echo "fail $1 runs more than one command around kld_list (a ; & | or an unset): the guard cannot read it"; return 1 ;;
+		'$kld_list '*|'$kld_list	'*|'${kld_list} '*|'${kld_list}	'*) ;;
+		*) echo "fail $1 sets kld_list without appending to the kit's list"; return 1 ;;
+		esac
+	done <<GK_EOF
+$_gk_lines
+GK_EOF
 	_gk_exp=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | grep -F -e '$' -e '`' || :)
 	[ -z "$_gk_exp" ] || { echo "fail $1 appends text the guard cannot read (an expansion): $_gk_exp"; return 1; }
 	_gk_bad=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | tr -s ' \t' '\n\n' | sed 's|^.*/||; s|\.ko$||' | grep -Ei "$GUARD_FORBID_RE" | tr '\n' ' ' || :)

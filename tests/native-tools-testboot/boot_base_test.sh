@@ -26,6 +26,14 @@ frag exp_chain 'export kld_list="${kld_list} nmdm"; kld_list=nmdm'
 frag unset_it "$(printf 'kld_list="${kld_list} nmdm"\nunset kld_list')"
 frag expand "$(printf 'x=amdgpu\nkld_list="${kld_list} $x"')"
 frag backquote 'kld_list="${kld_list} `echo amdgpu`"'
+frag empty 'kld_list='
+frag empty_dq 'kld_list=""'
+frag empty_sq "kld_list=''"
+frag blank 'kld_list=" "'
+frag exp_empty 'export kld_list='
+frag unset_only 'unset kld_list'
+frag unset_v "$(printf '# the base clears it\nunset -v kld_list')"
+frag append_plain 'kld_list=${kld_list}\ nmdm'
 G=$kit/guard.sh
 check "a kld file that appends nmdm stays" "$(verdict "$G" "$T/append")" pass
 check "a kld file without kld_list stays" "$(verdict "$G" "$T/none")" pass
@@ -39,6 +47,13 @@ check "an exported append of amdgpu is refused" "$(verdict "$G" "$T/exp_amd")" f
 check "an exported replacement of the list is refused" "$(verdict "$G" "$T/exp_replace")" fail
 check "an exported append followed by a replacement is refused" "$(verdict "$G" "$T/exp_chain")" fail
 check "an append followed by unset is refused" "$(verdict "$G" "$T/unset_it")" fail
+check "an empty assignment clears the list and is refused" "$(verdict "$G" "$T/empty")" fail
+check "an empty assignment in double quotes is refused" "$(verdict "$G" "$T/empty_dq")" fail
+check "an empty assignment in single quotes is refused" "$(verdict "$G" "$T/empty_sq")" fail
+check "a blank assignment is refused" "$(verdict "$G" "$T/blank")" fail
+check "an exported empty assignment is refused" "$(verdict "$G" "$T/exp_empty")" fail
+check "an unset alone is refused" "$(verdict "$G" "$T/unset_only")" fail
+check "an unset with an option after a comment is refused" "$(verdict "$G" "$T/unset_v")" fail
 check "an append through a variable is refused: the guard cannot read it" "$(verdict "$G" "$T/expand")" fail
 check "an append through a command substitution is refused" "$(verdict "$G" "$T/backquote")" fail
 
