@@ -4,7 +4,8 @@
  *
  * red_probe.c - the engine of the red set (see run.sh for the format).
  *
- * usage: red_probe [--selftest] LIBDIR TABLE...
+ * usage: red_probe LIBDIR TABLE...
+ *        red_probe --selftest TABLE...
  *
  * A table entry names one function, the reason it is red today and a
  * contract: the calls a program makes and what the public documentation says
@@ -60,6 +61,9 @@ struct run {
 	enum mode mode;
 	const char *primary;
 	int primary_called, primary_seen, call_index, too_many;
+	/* set X+k = &Y: a call that gets &X writes Y through it */
+	char alias_from[MAX_VARS][NAME_BYTES], alias_to[MAX_VARS][NAME_BYTES];
+	int naliases;
 	struct var vars[MAX_VARS];
 	int nvars;
 	struct assertion asserts[MAX_ASSERTS];
@@ -87,6 +91,8 @@ static const struct { const char *name; long value; } constants[] = {
 	{ "StreamNonBlocking", 1 }, { "EventDefault", 0 },
 	{ "NULL", 0 }, { "ANY", 0 },
 };
+
+static char *next_statement(char **cursor);
 
 /* ---- small readers ------------------------------------------------------ */
 
@@ -169,9 +175,10 @@ read_value(const char **p, long *value)
 	const char *save;
 
 	skip_space(p);
+	save = *p;
 	if (read_number(p, value))
 		return (1);
-	save = *p;
+	*p = save;
 	if (read_name(p, name, sizeof(name)) > 0 && lookup_constant(name, value))
 		return (1);
 	*p = save;
@@ -311,18 +318,27 @@ note_assertion(struct run *r, const char *var, unsigned width, unsigned off,
 	a->value = value;
 }
 
-/* What a model writes into an output: right, or wrong on purpose. */
+/* A value other than v, without overflow. */
+static long
+other_than(long v)
+{
+	return (v == LONG_MAX ? v - 1 : v + 1);
+}
+
+/* What a model writes into an output: right, or wrong on purpose.  Where no
+ * wrong value exists (at least LONG_MIN) the model cannot be wrong, and the
+ * self-test says that the contract cannot tell. */
 static long
 model_value(const struct assertion *a, enum mode mode)
 {
 	if (mode == M_GOOD)
-		return (a->op == '!' ? a->value + 1 : a->value);	/* G, L, = */
+		return (a->op == '!' ? other_than(a->value) : a->value);	/* G, L, = */
 	if (a->op == '=')
-		return (a->value + 1);
+		return (other_than(a->value));
 	if (a->op == 'G')
-		return (a->value - 1);
+		return (a->value == LONG_MIN ? a->value : a->value - 1);
 	if (a->op == 'L')
-		return (a->value + 1);
+		return (a->value == LONG_MAX ? a->value : a->value + 1);
 	return (a->value);
 }
 
@@ -424,7 +440,7 @@ parse_call(struct run *r, const char *symbol, const char **p, struct call *c)
 static long
 model_call(struct run *r, const struct call *c)
 {
-	int i;
+	int i, a;
 	struct var *v;
 
 	if (r->mode == M_ZERO)
@@ -433,6 +449,10 @@ model_call(struct run *r, const struct call *c)
 		v = find_var(r, c->outs[i]);
 		if (v != NULL)
 			model_outputs(r, c->outs[i], v);
+		for (a = 0; a < r->naliases; a++)
+			if (strcmp(r->alias_from[a], c->outs[i]) == 0 &&
+			    (v = find_var(r, r->alias_to[a])) != NULL)
+				model_outputs(r, r->alias_to[a], v);
 	}
 	if (c->expect_any)
 		return (0);
@@ -501,14 +521,19 @@ run_call(struct run *r, const char *symbol, const char **p)
 		snprintf(r->why, WHY_BYTES, "%s is absent", symbol);
 		return (primary ? V_ABSENT : V_OTHER);
 	}
+	/* the function that answers not-supported is red for that, whatever
+	 * the contract expects of it (unless the contract expects exactly that) */
+	if (primary && rc == NOT_SUPPORTED_CODE && !(!c.expect_any &&
+	    !c.expect_nonzero && c.expect == NOT_SUPPORTED_CODE)) {
+		snprintf(r->why, WHY_BYTES, "%s answered not-supported", symbol);
+		return (V_NOTSUP);
+	}
 	if (rc_matches(&c, rc)) {
 		r->primary_called |= primary;
 		return (V_PASS);
 	}
 	snprintf(r->why, WHY_BYTES, "%s returned %ld, the documentation says %s%ld",
 	    symbol, rc, c.expect_nonzero ? "not " : "", c.expect);
-	if (primary && !r->primary_called && rc == NOT_SUPPORTED_CODE)
-		return (V_NOTSUP);
 	return (V_OTHER);
 }
 
@@ -589,8 +614,86 @@ run_statement(struct run *r, const char *text)
 	return (run_place(r, &p, 0));
 }
 
+/* A statement is a call when a ( follows its first name; the text of a
+ * string is not looked at. */
+static int
+is_call_statement(const char *s)
+{
+	const char *p = s;
+	char name[NAME_BYTES];
+
+	if (read_name(&p, name, sizeof(name)) == 0 || strcmp(name, "set") == 0)
+		return (0);
+	skip_space(&p);
+	return (*p == '(');
+}
+
+/* The next & outside quotes from q on, NULL when none. */
+static const char *
+next_ampersand(const char *q)
+{
+	int quoted = 0;
+
+	for (; *q != '\0'; q++) {
+		if (*q == '"')
+			quoted = !quoted;
+		else if (*q == '&' && !quoted)
+			return (q);
+	}
+	return (NULL);
+}
+
+/* A variable written through another: the call that gets the other writes it. */
+static void
+note_alias_writes(struct run *r, const char *name, int call, char last[][NAME_BYTES],
+    int *last_call, int *nlast)
+{
+	int a, i;
+
+	for (a = 0; a < r->naliases; a++) {
+		if (strcmp(r->alias_from[a], name) != 0 || *nlast >= MAX_VARS)
+			continue;
+		for (i = 0; i < *nlast && strcmp(last[i], r->alias_to[a]) != 0; i++)
+			;
+		snprintf(last[i], NAME_BYTES, "%s", r->alias_to[a]);
+		last_call[i] = call;
+		if (i == *nlast)
+			(*nlast)++;
+	}
+}
+
 /* One statement of the dry pass: a place with an operator and a value is an
  * assertion, tied to the call that wrote its variable. */
+static void
+note_alias(struct run *r, const char *from, const char *to)
+{
+	if (r->naliases == MAX_VARS)
+		return;
+	snprintf(r->alias_from[r->naliases], NAME_BYTES, "%s", from);
+	snprintf(r->alias_to[r->naliases], NAME_BYTES, "%s", to);
+	r->naliases++;
+}
+
+/* set NAME[...] = &OTHER: remember that OTHER is written through NAME. */
+static void
+collect_alias(struct run *r, const char *p)
+{
+	char name[NAME_BYTES], other[NAME_BYTES];
+	unsigned width, off;
+	const char *q;
+
+	p += 4;
+	if (!read_place(&p, name, &width, &off))
+		return;
+	skip_space(&p);
+	if (*p++ != '=')
+		return;
+	skip_space(&p);
+	q = p;
+	if (*q++ == '&' && read_name(&q, other, sizeof(other)) > 0)
+		note_alias(r, name, other);
+}
+
 static void
 collect_statement(struct run *r, const char *s, int calls, char last[][NAME_BYTES],
     int *last_call, int *nlast)
@@ -602,10 +705,10 @@ collect_statement(struct run *r, const char *s, int calls, char last[][NAME_BYTE
 	int op, i, call = -1;
 
 	skip_space(&p);
-	if (strchr(s, '(') != NULL) {
+	if (strncmp(p, "set ", 4) != 0 && is_call_statement(s)) {
 		const char *q;
 
-		for (q = strchr(s, '&'); q != NULL; q = strchr(q + 1, '&')) {
+		for (q = next_ampersand(s); q != NULL; q = next_ampersand(q + 1)) {
 			const char *n = q + 1;
 
 			if (read_name(&n, name, sizeof(name)) == 0 || *nlast >= MAX_VARS)
@@ -616,10 +719,15 @@ collect_statement(struct run *r, const char *s, int calls, char last[][NAME_BYTE
 			last_call[i] = calls - 1;
 			if (i == *nlast)
 				(*nlast)++;
+			note_alias_writes(r, name, calls - 1, last, last_call, nlast);
 		}
 		return;
 	}
-	if (strncmp(p, "set ", 4) == 0 || !read_place(&p, name, &width, &off))
+	if (strncmp(p, "set ", 4) == 0) {
+		collect_alias(r, p);
+		return;
+	}
+	if (!read_place(&p, name, &width, &off))
 		return;
 	for (i = 0; i < *nlast; i++)
 		if (strcmp(last[i], name) == 0)
@@ -633,31 +741,50 @@ collect_statement(struct run *r, const char *s, int calls, char last[][NAME_BYTE
 static void
 collect_assertions(struct run *r, const char *contract)
 {
-	char *buf = strdup(contract), *save = NULL, *s;
+	char *buf = strdup(contract), *cursor = buf, *s;
 	char last[MAX_VARS][NAME_BYTES];
 	int last_call[MAX_VARS], nlast = 0, calls = 0;
 
 	if (buf == NULL)
 		return;
-	for (s = strtok_r(buf, ";", &save); s != NULL; s = strtok_r(NULL, ";", &save)) {
-		if (strchr(s, '(') != NULL)
+	while ((s = next_statement(&cursor)) != NULL) {
+		if (is_call_statement(s))
 			calls++;
 		collect_statement(r, s, calls, last, last_call, &nlast);
 	}
 	free(buf);
 }
 
+/* The next statement of a contract: up to a ; that is not inside quotes. */
+static char *
+next_statement(char **cursor)
+{
+	char *start = *cursor, *q;
+	int quoted = 0;
+
+	if (start == NULL || *start == '\0')
+		return (NULL);
+	for (q = start; *q != '\0'; q++) {
+		if (*q == '"')
+			quoted = !quoted;
+		else if (*q == ';' && !quoted)
+			break;
+	}
+	*cursor = *q == '\0' ? q : q + 1;
+	*q = '\0';
+	return (start);
+}
+
 /* Run a contract: statements separated by ; */
 static enum verdict
 run_contract(struct run *r, const char *contract)
 {
-	char *buf = strdup(contract), *save = NULL, *s;
+	char *buf = strdup(contract), *cursor = buf, *s;
 	enum verdict v = V_PASS;
 
 	if (buf == NULL)
 		return (snprintf(r->why, WHY_BYTES, "out of memory"), V_ERROR);
-	for (s = strtok_r(buf, ";", &save); s != NULL && v == V_PASS;
-	    s = strtok_r(NULL, ";", &save)) {
+	while (v == V_PASS && (s = next_statement(&cursor)) != NULL) {
 		while (*s == ' ' || *s == '\t')
 			s++;
 		if (*s != '\0')
@@ -730,8 +857,12 @@ judge(const struct table *t, const struct entry *e, void *lib, enum mode mode,
 	char *all;
 	size_t size = strlen(t->prelude) + strlen(e->field[5]) + 2;
 
-	if (r == NULL || (all = malloc(size)) == NULL)
+	if (r == NULL)
 		return (snprintf(why, WHY_BYTES, "out of memory"), V_ERROR);
+	if ((all = malloc(size)) == NULL) {
+		free(r);
+		return (snprintf(why, WHY_BYTES, "out of memory"), V_ERROR);
+	}
 	begin_run(r, lib, mode, e->field[1]);
 	snprintf(all, size, "%s;%s", t->prelude, e->field[5]);
 	collect_assertions(r, all);
@@ -776,6 +907,8 @@ is_reason_code(const char *reason)
 	    strcmp(reason, "type-absent") == 0);
 }
 
+static int models_check(const struct table *t, const struct entry *e, char *why);
+
 /* The entry against the library. 0 fine, 1 a finding, 2 an error. */
 static int
 judge_real(const struct table *t, const struct entry *e, void *lib)
@@ -792,6 +925,12 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 		printf("error %s the reason %s is not one of symbol-absent, "
 		    "not-supported, form-refused, type-absent, no-known-path:, "
 		    "needs-hardware:\n", e->field[0], reason);
+		return (2);
+	}
+	/* a contract that cannot be read or cannot judge is an error, also for
+	 * a function that is absent */
+	if (models_check(t, e, why) != 0) {
+		printf("error %s %s\n", e->field[0], why);
 		return (2);
 	}
 	/* the function itself comes first: when it is absent nothing else
@@ -816,39 +955,49 @@ judge_real(const struct table *t, const struct entry *e, void *lib)
 	return (1);
 }
 
-/* The models: right passes, the two wrong ones fail. */
+/* The models: right passes, the two wrong ones fail.  0 fine, 2 with the
+ * reason in why. */
 static int
-judge_models(const struct table *t, const struct entry *e)
+models_check(const struct table *t, const struct entry *e, char *why)
 {
-	char why[WHY_BYTES] = "", gwhy[WHY_BYTES] = "";
+	char other[WHY_BYTES] = "";
 	enum verdict good, zero, skew;
 	struct run *probe;
 	int with_values;
 
-	if (is_exempt(e->field[2])) {
-		if (strlen(strchr(e->field[2], ':') + 1) < 3) {
-			printf("error %s an exemption needs its sentence after the colon\n",
-			    e->field[0]);
-			return (2);
-		}
-		printf("selftest-ok %s (exempt: %s)\n", e->field[0], e->field[2]);
-		return (0);
-	}
-	good = judge(t, e, NULL, M_GOOD, gwhy);
-	zero = judge(t, e, NULL, M_ZERO, why);
-	skew = judge(t, e, NULL, M_SKEW, why);
+	if (is_exempt(e->field[2]))
+		return (strlen(strchr(e->field[2], ':') + 1) < 3 ?
+		    snprintf(why, WHY_BYTES, "an exemption needs its sentence after the colon"), 2 : 0);
+	good = judge(t, e, NULL, M_GOOD, why);
+	zero = judge(t, e, NULL, M_ZERO, other);
+	skew = judge(t, e, NULL, M_SKEW, other);
 	probe = calloc(1, sizeof(*probe));
 	if (probe == NULL)
-		return (2);
+		return (snprintf(why, WHY_BYTES, "out of memory"), 2);
 	collect_assertions(probe, e->field[5]);
 	with_values = probe->nasserts > 0;
 	free(probe);
-	if (good != V_PASS || zero == V_PASS || (with_values && skew == V_PASS)) {
-		printf("error %s the contract cannot tell right from wrong (right=%d "
-		    "nothing=%d wrongvalues=%d) %s\n", e->field[0], good, zero, skew, gwhy);
+	if (good == V_PASS && zero != V_PASS && (!with_values || skew != V_PASS))
+		return (0);
+	if (good == V_PASS)
+		snprintf(why, WHY_BYTES, "the contract cannot tell right from wrong "
+		    "(nothing=%d wrongvalues=%d)", zero, skew);
+	return (2);
+}
+
+static int
+judge_models(const struct table *t, const struct entry *e)
+{
+	char why[WHY_BYTES] = "";
+
+	if (models_check(t, e, why) != 0) {
+		printf("error %s %s\n", e->field[0], why);
 		return (2);
 	}
-	printf("selftest-ok %s\n", e->field[0]);
+	if (is_exempt(e->field[2]))
+		printf("selftest-ok %s (exempt: %s)\n", e->field[0], e->field[2]);
+	else
+		printf("selftest-ok %s\n", e->field[0]);
 	return (0);
 }
 
@@ -927,17 +1076,12 @@ table_line(const struct options *o, struct table *t, char *line, const char *whe
 }
 
 static int
-run_table(const struct options *o, const char *path)
+run_table_lines(const struct options *o, struct table *t, FILE *f, char *line,
+    const char *path, void **lib, int *entries)
 {
-	struct table t;
-	char *line = malloc(LINE_BYTES), where[512];
-	int worst = 0, rc, entries = 0, lineno = 0;
-	void *lib = NULL;
-	FILE *f = fopen(path, "r");
+	char where[512];
+	int worst = 0, rc, lineno = 0;
 
-	if (f == NULL || line == NULL)
-		return (printf("error cannot read %s\n", path), 2);
-	memset(&t, 0, sizeof(t));
 	while (fgets(line, LINE_BYTES, f) != NULL) {
 		snprintf(where, sizeof(where), "%s:%d", path, ++lineno);
 		if (strlen(line) == LINE_BYTES - 1 && line[LINE_BYTES - 2] != '\n') {
@@ -945,15 +1089,33 @@ run_table(const struct options *o, const char *path)
 			return (2);
 		}
 		trim_end(line);
-		rc = table_line(o, &t, line, where, &lib, &entries);
+		rc = table_line(o, t, line, where, lib, entries);
 		if (rc == 3)
 			return (2);
 		rc = rc >= 10 ? rc - 10 : rc;
 		worst = rc > worst ? rc : worst;
 	}
+	return (worst);
+}
+
+static int
+run_table(const struct options *o, const char *path)
+{
+	struct table t;
+	char *line = malloc(LINE_BYTES);
+	int worst, entries = 0;
+	void *lib = NULL;
+	FILE *f = line != NULL ? fopen(path, "r") : NULL;
+
+	if (f == NULL) {
+		free(line);
+		return (printf("error cannot read %s\n", path), 2);
+	}
+	memset(&t, 0, sizeof(t));
+	worst = run_table_lines(o, &t, f, line, path, &lib, &entries);
 	fclose(f);
 	free(line);
-	if (entries == 0) {
+	if (worst != 2 && entries == 0) {
 		printf("error %s: the table has no entry\n", path);
 		return (2);
 	}
@@ -971,7 +1133,8 @@ main(int argc, char **argv)
 		i++;
 	}
 	if (argc - i < (o.selftest ? 1 : 2)) {
-		fprintf(stderr, "usage: red_probe [--selftest] LIBDIR TABLE...\n");
+		fprintf(stderr, "usage: red_probe LIBDIR TABLE...\n"
+		    "       red_probe --selftest TABLE...\n");
 		return (2);
 	}
 	if (!o.selftest)

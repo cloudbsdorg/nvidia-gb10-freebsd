@@ -53,7 +53,9 @@ check "a function that answers not-supported is red for not-supported" 0 "1 red 
 
 t=$(table exempt "a-3 | fakeMissing | needs-hardware: only a card shows the clock | s | the clock runs | -" \
     "a-4 | fakeMissing | no-known-path: nobody knows how to do it | s | it works | -")
-check "an exempt entry is skipped with its sentence" 0 "2 skipped" "$t"
+check "an exempt entry is skipped" 0 "2 skipped" "$t"
+check "the first exemption says why" 0 "needs-hardware: only a card shows the clock" "$t"
+check "the second exemption says why" 0 "no-known-path: nobody knows how to do it" "$t"
 
 t=$(table now "a-5 | fakeGet | symbol-absent | s | a value that is set is read back | $RIGHT")
 check "the right library: the contract passes, the entry says now passes" 1 "now-passes a-5" "$t"
@@ -136,6 +138,38 @@ else
 fi
 printf '@each K=a\nx\n' | awk -f "$HERE/expand.awk" >/dev/null 2>&1
 [ $? -ne 0 ] && ok "an @each without @end is refused" || bad "an @each without @end is refused"
+
+t=$(table suffix "b-1 | fakeGet | symbol-absent | s | x | fakeSet(7)==OK; fakeGet(&x)==123OK; x==7")
+check "a number followed by a name is not read as the name" 2 "error" "$t"
+
+t=$(table broad "b-2 | fakeUnsupported | not-supported | s | it answers not-supported | fakeUnsupported(&x)==!0; x==3")
+check "a broad expectation does not turn not-supported into now-passes" 0 "1 red for their reason" "$t"
+
+# the engine alone, without the self-test pass of the runner: an absent
+# function does not excuse a contract that cannot be read or judges nothing
+cc -std=gnu11 -o "$W/probe" "$HERE/red_probe.c" -ldl || exit 99
+t=$(table direct1 "b-3 | fakeMissing | symbol-absent | s | x | fakeMissing(&x==OK; x==5")
+"$W/probe" "$W/lib" "$t" >"$W/out" 2>&1
+[ $? -eq 2 ] && ok "direct mode: an absent function with an unreadable contract is an error" ||
+    bad "direct mode: an absent function with an unreadable contract is an error"
+t=$(table direct2 "b-4 | fakeMissing | symbol-absent | s | x | fakeMissing(1)==OK")
+"$W/probe" "$W/lib" "$t" >"$W/out" 2>&1
+[ $? -eq 2 ] && ok "direct mode: an absent function with a blunt contract is an error" ||
+    bad "direct mode: an absent function with a blunt contract is an error"
+"$W/probe" --selftest "$W/lib" "$t" >"$W/out" 2>&1
+[ $? -eq 2 ] && ok "the self-test form takes tables only" || bad "the self-test form takes tables only"
+
+t=$(table quoted "b-5 | fakeStrLen | symbol-absent | s | a string may hold ; | fakeStrLen(\"a;b\", &x)==OK; x==3")
+check "a string that holds a semicolon is one argument" 1 "now-passes b-5" "$t"
+t=$(table quoted2 "b-6 | fakeStrLen | symbol-absent | s | a string may hold & | fakeFive(&x)==OK; fakeStrLen(\"&x\", &y)==OK; x==5; y==2")
+check "an ampersand in a string does not make an output" 1 "now-passes b-6" "$t"
+
+t=$(table extreme "b-7 | fakeMissing | symbol-absent | s | the largest value | fakeMissing(&x)==OK; x==9223372036854775807")
+check "the extreme values of a long are judged without overflow" 0 "1 red for their reason" "$t"
+
+_g=$(printf '@each {V2}=a/b\n{K}|{V}|{V1}\n@end\n' | awk -f "$HERE/expand.awk")
+[ "$_g" = "{V2}|a/b|a" ] && ok "a generator does not read again what it inserted" ||
+    bad "a generator does not read again what it inserted: $_g"
 
 echo "red_set_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

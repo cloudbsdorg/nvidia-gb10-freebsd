@@ -7,22 +7,25 @@
 # Every other line is copied.  An @end without @each, an @each without @end
 # and an item without = are errors (status 1, the line named on stderr).
 function fail(msg) { print FILENAME ":" FNR ": " msg > "/dev/stderr"; bad = 1; exit 1 }
-# every occurrence of tok in line replaced by text, as plain text: no
-# character of text is special (gsub reads & and \ in a replacement)
-function rep(line, tok, text,   out, at) {
-	out = ""
-	while ((at = index(line, tok)) > 0) {
-		out = out substr(line, 1, at - 1) text
-		line = substr(line, at + length(tok))
-	}
-	return out line
-}
-function emit(line, k, v,   parts, n, out, i) {
-	out = rep(rep(line, "{K}", k), "{V}", v)
+# the line with {K}, {V}, {V1} {V2} {V3} replaced in one pass: what is
+# inserted is never read again, and no character of it is special
+function emit(line, k, v,   parts, n, out, at, tok, text, i, hit) {
 	n = split(v, parts, "/")
-	for (i = 1; i <= 3; i++)
-		out = rep(out, "{V" i "}", (i <= n ? parts[i] : ""))
-	print out
+	out = ""
+	while ((at = index(line, "{")) > 0) {
+		out = out substr(line, 1, at - 1)
+		line = substr(line, at)
+		hit = 0
+		if (substr(line, 1, 3) == "{K}") { text = k; tok = 3; hit = 1 }
+		else if (substr(line, 1, 3) == "{V}") { text = v; tok = 3; hit = 1 }
+		else for (i = 1; i <= 3; i++)
+			if (substr(line, 1, 4) == "{V" i "}") {
+				text = (i <= n ? parts[i] : ""); tok = 4; hit = 1
+			}
+		if (hit) { out = out text; line = substr(line, tok + 1) }
+		else { out = out "{"; line = substr(line, 2) }
+	}
+	print out line
 }
 /^@each / {
 	if (inside) fail("@each inside @each")

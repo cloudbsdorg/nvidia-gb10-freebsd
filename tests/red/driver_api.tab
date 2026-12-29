@@ -1,0 +1,62 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The missing rows of the driver API (docs/coverage/native-cuda.jsonl, area
+# driver_api).  Format and rules: the header of run.sh.
+# Sources: the public CUDA Driver API reference, section named per entry.
+@area driver_api
+@lib libcuda.so.1
+@prelude cuInit(0)==OK; cuDeviceGet(&d, 0)==OK; cuCtxCreate(&ctx, 0, $d)==OK
+#
+# id | symbol | reason | section | promise | contract
+
+# -- Context management
+driver_api-0045 | cuCtxGetLimit | symbol-absent | Context management | The heap limit of the current context can be read and is not zero; a limit that does not exist is refused. | cuCtxGetLimit(&v, LimitMallocHeapSize)==OK; v!=0; cuCtxGetLimit(&w, 9999)==INVALID_VALUE
+driver_api-0046 | cuCtxSetLimit | symbol-absent | Context management | A limit that is set is the limit the context then reports, rounded up at most. | cuCtxSetLimit(LimitMallocHeapSize, 16m)==OK; cuCtxGetLimit(&v, LimitMallocHeapSize)==OK; v>=16m
+
+# -- Memory management
+driver_api-0097 | cuMemAllocManaged | symbol-absent | Memory management | Managed memory is allocated with the global attach flag and freed with the ordinary free. | cuMemAllocManaged(&dp, 4096, 1)==OK; dp!=0; cuMemFree($dp)==OK
+driver_api-0100 | cuMemcpyPeer | symbol-absent | Memory management | A copy between two allocations of one context moves the bytes. | cuMemAlloc(&a, 64)==OK; cuMemAlloc(&b, 64)==OK; a!=0; b!=0; set h:8 = 0x0707070707070707; cuMemcpyHtoD($a, &h, 64)==OK; cuMemcpyPeer($b, $ctx, $a, $ctx, 8)==OK; cuMemcpyDtoH(&g, $b, 8)==OK; g:8==0x0707070707070707; cuMemFree($a)==OK; cuMemFree($b)==OK
+
+# -- Stream management
+driver_api-0205 | cuStreamBeginCapture | symbol-absent | Stream management | A stream that began a capture reports it is capturing (status active, 1). | cuStreamCreate(&s, 0)==OK; cuStreamBeginCapture($s, 0)==OK; set st:4 = 99; cuStreamIsCapturing($s, &st)==OK; st:4==1; cuStreamEndCapture($s, &g)==OK; cuGraphDestroy($g)==OK
+driver_api-0206 | cuStreamEndCapture | symbol-absent | Stream management | Ending a capture returns a graph, and the stream is not capturing afterwards. | cuStreamCreate(&s, 0)==OK; cuStreamBeginCapture($s, 0)==OK; cuStreamEndCapture($s, &g)==OK; g!=0; set st:4 = 99; cuStreamIsCapturing($s, &st)==OK; st:4==0; cuGraphDestroy($g)==OK
+
+# -- Stream memory operations
+driver_api-0229 | cuStreamWriteValue32 | symbol-absent | Stream memory operations | A 32-bit value written in a stream is in memory when the stream has completed. | cuMemAlloc(&d, 8)==OK; d!=0; cuStreamWriteValue32(0, $d, 7, 0)==OK; cuStreamSynchronize(0)==OK; set h:4 = 99; cuMemcpyDtoH(&h, $d, 4)==OK; h:4==7; cuMemFree($d)==OK
+driver_api-0230 | cuStreamWriteValue64 | symbol-absent | Stream memory operations | A 64-bit value written in a stream is in memory when the stream has completed. | cuMemAlloc(&d, 8)==OK; d!=0; cuStreamWriteValue64(0, $d, 0x1122334455, 0)==OK; cuStreamSynchronize(0)==OK; set h:8 = 99; cuMemcpyDtoH(&h, $d, 8)==OK; h:8==0x1122334455; cuMemFree($d)==OK
+driver_api-0227 | cuStreamWaitValue32 | symbol-absent | Stream memory operations | A wait for a value that is already in memory (flag equal, 1) completes. | cuMemAlloc(&d, 8)==OK; d!=0; cuStreamWriteValue32(0, $d, 7, 0)==OK; cuStreamWaitValue32(0, $d, 7, 1)==OK; cuStreamSynchronize(0)==OK; set h:4 = 99; cuMemcpyDtoH(&h, $d, 4)==OK; h:4==7; cuMemFree($d)==OK
+driver_api-0228 | cuStreamWaitValue64 | symbol-absent | Stream memory operations | A wait for a 64-bit value that is already in memory (flag equal, 1) completes. | cuMemAlloc(&d, 8)==OK; d!=0; cuStreamWriteValue64(0, $d, 0x1122334455, 0)==OK; cuStreamWaitValue64(0, $d, 0x1122334455, 1)==OK; cuStreamSynchronize(0)==OK; set h:8 = 99; cuMemcpyDtoH(&h, $d, 8)==OK; h:8==0x1122334455; cuMemFree($d)==OK
+
+# -- Stream ordered memory allocator
+@each driver_api-0167=cuMemAllocAsync driver_api-0168=cuMemFreeAsync
+{K} | {V} | symbol-absent | Stream ordered memory allocator | Memory allocated in a stream is freed in the stream. | cuMemAllocAsync(&dp, 256, 0)==OK; dp!=0; cuMemFreeAsync($dp, 0)==OK; cuStreamSynchronize(0)==OK
+@end
+@each driver_api-0160=cuMemPoolCreate driver_api-0170=cuMemPoolCreate
+{K} | {V} | symbol-absent | Stream ordered memory allocator | A pinned device pool is created from its properties and destroyed. | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; pool!=0; cuMemPoolDestroy($pool)==OK
+@end
+driver_api-0171 | cuMemPoolDestroy | symbol-absent | Stream ordered memory allocator | A pool that was created is destroyed. | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; pool!=0; cuMemPoolDestroy($pool)==OK
+driver_api-0169 | cuMemAllocFromPoolAsync | symbol-absent | Stream ordered memory allocator | Memory is allocated from a chosen pool in a stream. | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; cuMemAllocFromPoolAsync(&dp, 256, $pool, 0)==OK; dp!=0; cuMemFreeAsync($dp, 0)==OK; cuStreamSynchronize(0)==OK; cuMemPoolDestroy($pool)==OK
+driver_api-0172 | cuMemPoolTrimTo | symbol-absent | Stream ordered memory allocator | A pool with nothing allocated can be trimmed to zero and then holds no reserved memory. | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; pool!=0; cuMemPoolTrimTo($pool, 0)==OK; set cur = 99; cuMemPoolGetAttribute($pool, 5, &cur)==OK; cur==0; cuMemPoolDestroy($pool)==OK
+driver_api-0173 | cuMemPoolSetAttribute | symbol-absent | Stream ordered memory allocator | The release threshold of a pool (attribute 4) that is set is the one that is read back. | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; set t = 1m; cuMemPoolSetAttribute($pool, 4, &t)==OK; cuMemPoolGetAttribute($pool, 4, &g)==OK; g==1m; cuMemPoolDestroy($pool)==OK
+driver_api-0174 | cuMemPoolGetAttribute | symbol-absent | Stream ordered memory allocator | A new pool holds no reserved memory (attribute 5 is zero). | set props:4 = 1; set props:4+8 = 1; set props:4+12 = 0; cuMemPoolCreate(&pool, &props)==OK; pool!=0; set cur = 99; cuMemPoolGetAttribute($pool, 5, &cur)==OK; cur==0; cuMemPoolDestroy($pool)==OK
+
+# -- Coredump / green contexts / misc
+driver_api-0299 | cuGetExportTable | no-known-path: the export tables are not part of the public documentation, so nothing can be said of what they hold | Driver entry point | none | -
+driver_api-0307 | cuLinkCreate | symbol-absent | Coredump / green contexts / misc | A link state is created without options and destroyed. | cuLinkCreate(0, 0, 0, &st)==OK; st!=0; cuLinkDestroy($st)==OK
+driver_api-0311 | cuLinkDestroy | symbol-absent | Coredump / green contexts / misc | A link state that was created is destroyed. | cuLinkCreate(0, 0, 0, &st)==OK; st!=0; cuLinkDestroy($st)==OK
+
+# -- Context management
+@each driver_api-0055=cuCtxRecordEvent driver_api-0056=cuCtxWaitEvent
+{K} | {V} | symbol-absent | Context management | A live event is accepted and a null event is refused as an invalid handle. | cuEventCreate(&e, 0)==OK; {V}($ctx, $e)==OK; cuEventSynchronize($e)==OK; {V}($ctx, 0)==INVALID_HANDLE
+@end
+
+# -- Graph management
+driver_api-0258 | cuGraphInstantiate | symbol-absent | Graph management | A graph is instantiated into an executable graph that is destroyed afterwards. | cuGraphCreate(&g, 0)==OK; cuGraphAddEmptyNode(&n, $g, 0, 0)==OK; cuGraphInstantiate(&x, $g, 0)==OK; x!=0; cuGraphExecDestroy($x)==OK; cuGraphDestroy($g)==OK
+driver_api-0264 | cuGraphExecUpdate | symbol-absent | Graph management | An executable graph is updated from the graph it came from and the update succeeds (result 0). | cuGraphCreate(&g, 0)==OK; cuGraphAddEmptyNode(&n, $g, 0, 0)==OK; cuGraphInstantiate(&x, $g, 0)==OK; set info:4 = 99; cuGraphExecUpdate($x, $g, &info)==OK; info:4==0; cuGraphExecDestroy($x)==OK; cuGraphDestroy($g)==OK
+
+# -- Device management
+driver_api-0015 | cuDeviceGetDefaultMemPool | symbol-absent | Device management | Every device has a default memory pool. | cuDeviceGetDefaultMemPool(&p, $d)==OK; p!=0
+driver_api-0017 | cuDeviceGetMemPool | symbol-absent | Device management | The current pool of a device is a real pool. | cuDeviceGetMemPool(&p, $d)==OK; p!=0
+driver_api-0016 | cuDeviceSetMemPool | symbol-absent | Device management | The default pool can be made the current pool. | cuDeviceGetDefaultMemPool(&p, $d)==OK; p!=0; cuDeviceSetMemPool($d, $p)==OK; cuDeviceGetMemPool(&q, $d)==OK; q!=0
+driver_api-0020 | cuDeviceGetTexture1DLinearMaxWidth | symbol-absent | Device management | The widest linear 1-D texture of float elements is at least a million elements. | cuDeviceGetTexture1DLinearMaxWidth(&w, 0x20, 1, $d)==OK; w>=1m

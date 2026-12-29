@@ -52,3 +52,15 @@ fakeSeven(long *out)
 	*out = 7;
 	return (0);
 }
+
+/* the length of a string, written to out */
+int
+fakeStrLen(const char *text, long *out)
+{
+	long n = 0;
+
+	while (text[n] != '\0')
+		n++;
+	*out = n;
+	return (0);
+}

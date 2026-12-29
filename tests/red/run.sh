@@ -60,15 +60,26 @@
 #                   EXPECT: a number, a constant, * (any) or !0 (non-zero).
 #       check:      x == N, x != N, x >= N, x <= N   (x:4 reads 4 bytes,
 #                   x+8 starts at byte 8, x:4+8 both)
-#       set:        set x:4+8 = N
+#       set:        set x:4+8 = N, or set x+32 = &y  (the address of y in a
+#                   structure: a call that gets &x then writes y through it)
+#     Variables are separate for every contract.  An output that is expected
+#     to be zero must be set to something else first (set x = 99), or a
+#     function that does nothing would satisfy the check.  Check each output
+#     right after the call that writes it: the models answer call by call.
+#     The contract has to call the function of its entry.  A name that has a
+#     later version (cuCtxCreate_v2) is found by its first name.  Quotes
+#     keep ; and & as text.  At most eight arguments, 64 checks.
 #     The contract says what the function must return and leave once it
 #     exists.  It must be sharp: it has to fail against a model that returns
 #     success and does nothing, and against one that returns the right codes
 #     and writes wrong values.  The engine checks that (--selftest) before
-#     it looks at the library; a blunt contract is an error.
+#     it looks at the library, and again in front of every entry in the
+#     direct mode; a blunt contract is an error.
 #  2. Take the ids out of the inventory's missing rows; tools/coverage-report
-#     refuses a missing row that has no entry (tests/red/LIMIT is the number
-#     of rows allowed to lack one today; it only goes down).
+#     refuses a missing row that has no entry unless its id is in
+#     tests/red/UNCOVERED, the list of rows that have neither an entry nor a
+#     reason.  The list only loses entries against the main branch.  An
+#     entry names the row's id and the row's function (the tool compares).
 #  3. Run this script; fix what it reports; commit table and limit together.
 # GENERATORS.  Rows that are alike (the twins of a stream-ordered function,
 # the types of a library) are made by one template and a table, not by
