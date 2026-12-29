@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_nvcc_test.sh - nvcc of the cuda-native SDK (Track #2433, S2), on
+# cuda_native_nvcc_test.sh - nvcc of the cuda-native SDK, on
 # a FRESH COPY of the STAGED content (checkout-index).  Stage new files before
 # running it.
 #
@@ -114,7 +114,7 @@ if [ $rc -ne 0 ]; then
 	bad "mksdk.sh builds the SDK with bin/nvcc (rc=$rc)"
 	sed -n 1,10p "$W/mksdk.log"
 	grep -q 'no clang' "$W/mksdk.log" && {
-		skip_check "no supported clang (21 or later) with the NVPTX target (pkg install llvm22, or set CUDA_NATIVE_CLANG): nothing else can run"
+		skip_check "no supported clang (21 or later) with the NVPTX target (pkg install llvm23, or set CUDA_NATIVE_CLANG): nothing else can run"
 		printf '%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 		[ "$FAIL" -eq 0 ] && exit 77
 		[ "$FAIL" -le 76 ] || FAIL=76
@@ -150,13 +150,21 @@ export GOLDEN_IMG CUDA_NATIVE_PTX_COMPILER
 # ---- the fixture: a fake SDK, a recording clang++ and a recording fatbinary
 FIX=$W/fix
 FAKE=$W/fake
-mkdir -p "$FIX" "$FAKE/bin" "$FAKE/include" "$FAKE/lib64/stubs" "$FAKE/nvvm/libdevice"
+mkdir -p "$FIX" "$FAKE/bin" "$FAKE/include" "$FAKE/lib64/stubs" "$FAKE/nvvm/libdevice" \
+    "$FAKE/libexec/cuda-native/offload" "$FAKE/nvvm/libdevice/21" "$FAKE/libexec/cuda-native/clang/21"
+# The SDK's view for clang 21 (the fixture clang's major): the --cuda-path
+# nvcc gives clang 21, whose nvvm/libdevice is the libdevice of clang 21.
+FAKE_VIEW=$FAKE/libexec/cuda-native/clang/21
 cp "$SDK/bin/nvcc" "$FAKE/bin/nvcc"
+# The SDK's clang configuration, which nvcc names on every clang command.
+FAKE_CFG=$FAKE/libexec/cuda-native/offload/clang.cfg
+printf '%s\n' '-B<CFGDIR>' >"$FAKE_CFG"
 cat >"$FIX/clang++" <<'EOF'
 #!/bin/sh
 case $1 in
 --print-targets) echo '  nvptx64    - NVIDIA PTX 64-bit'; exit 0 ;;
 --version) echo 'clang version 21.1.8'; exit 0 ;;
+-fdriver-only) exit 0 ;;
 esac
 printf 'clang++' >>"$FIXLOG"
 for a; do printf ' %s' "$a" >>"$FIXLOG"; done
@@ -297,11 +305,13 @@ EOF
 # One check for every row, with its short and its long name.
 # Time: O(rows x run).  Space: O(1).
 set -f
+rows_done=0
 while read -r name alias kind; do
 	grep -q "^$name|" "$W/cases" || {
 		bad "row $name has no case in this test"
 		continue
 	}
+	rows_done=$((rows_done + 1))
 	grep "^$name|" "$W/cases" >"$W/row.cases"
 	for spelling in "$name" "$alias"; do
 		[ "$spelling" != - ] || continue
@@ -335,6 +345,8 @@ while read -r name alias kind; do
 	done
 done <"$W/rows"
 set +f
+[ "$rows_done" -gt 0 ] && [ "$rows_done" -eq "$(wc -l <"$W/rows" | tr -d ' ')" ]
+expect_rc "every row of the nvcc option table is translated by a case of its own" $? 0
 
 # Each row is documented in nvcc.1, under the heading of its kind.
 awk '/^\.Ss [a-z]+ options$/ { kind = $2; next }
@@ -375,11 +387,28 @@ nvc -x ptx -c t.cu
 expect_rc "-x with a type clang cannot take exits 2" $? 0
 CUDA_NATIVE_CLANG=/nonexistent/clang++ "$FAKE/bin/nvcc" -c t.cu >"$W/out" 2>"$W/err"
 rc=$?
-[ $rc -eq 2 ] && grep -q 'no clang 21' "$W/err" && grep -q 'pkg install llvm22' "$W/err"
+[ $rc -eq 2 ] && grep -q 'no clang 21' "$W/err" && grep -q 'pkg install llvm23' "$W/err"
 expect_rc "no clang: exit 2 with the remedy" $? 0
 nvc -c a.cu b.cu
 [ "$(grep -c '^clang++ ' "$FIXLOG")" -eq 2 ]
 expect_rc "-c with two inputs runs one clang per input" $? 0
+
+# ---- the SDK's clang configuration --------------------------------------------
+# nvcc names libexec/cuda-native/offload/clang.cfg on every clang command, the
+# compiles and the link, so an offload link finds the SDK's
+# clang-linker-wrapper with no flag; with the file gone nvcc says so and runs
+# nothing.
+# Time: O(run).  Space: O(1).
+nvc -o prog a.cu b.cu
+n_clang=$(grep -c '^clang++ ' "$FIXLOG")
+n_cfg=$(grep -cF -- " --config=$FAKE_CFG " "$FIXLOG")
+[ "$RC" -eq 0 ] && [ "$n_clang" -ge 3 ] && [ "$n_cfg" -eq "$n_clang" ]
+expect_rc "nvcc names the SDK's clang configuration on each of its $n_clang clang commands" $? 0
+mv "$FAKE_CFG" "$FAKE_CFG.away"
+nvc -c t.cu
+[ "$RC" -eq 1 ] && [ ! -s "$FIXLOG" ] && grep -qF "$FAKE_CFG" "$W/err" && grep -q 'missing' "$W/err"
+expect_rc "nvcc refuses a missing clang configuration, names it and runs nothing" $? 0
+mv "$FAKE_CFG.away" "$FAKE_CFG"
 
 # ---- architectures ----------------------------------------------------------
 nvc -c t.cu
@@ -494,17 +523,36 @@ nvc -c plain.cpp
 ! grep -q -- '__NVCC__\|__CUDACC_VER' "$FIXLOG"
 expect_rc "a plain C++ source gets no __NVCC__ or version macros" $? 0
 nvc -c t.cu
-has_line "-Wno-unknown-cuda-version" && has_line "--cuda-path=$FAKE" && has_line "-x cuda"
-expect_rc "clang gets -Wno-unknown-cuda-version, --cuda-path=<sdk> and -x cuda" $? 0
+has_line "-Wno-unknown-cuda-version" && has_line "--cuda-path=$FAKE_VIEW" && has_line "-x cuda"
+expect_rc "clang gets -Wno-unknown-cuda-version, --cuda-path=<the SDK's view for its major> and -x cuda" $? 0
+# A clang of a major the SDK has no libdevice for is refused by name, with
+# the majors the SDK has, and nothing runs.
+cat >"$FIX/clang22++" <<'EOF'
+#!/bin/sh
+case $1 in
+--print-targets) echo '  nvptx64    - NVIDIA PTX 64-bit'; exit 0 ;;
+--version) echo 'clang version 22.1.0'; exit 0 ;;
+-fdriver-only) exit 0 ;;
+esac
+printf 'clang22++ %s\n' "$*" >>"$FIXLOG"
+exit 0
+EOF
+chmod 755 "$FIX/clang22++"
+: >"$FIXLOG"
+CUDA_NATIVE_CLANG=$FIX/clang22++ "$FAKE/bin/nvcc" -c t.cu >"$W/out" 2>"$W/err"
+rc=$?
+[ $rc -eq 1 ] && [ ! -s "$FIXLOG" ] && grep -qF "$FIX/clang22++ is clang 22" "$W/err" &&
+    grep -q 'libdevice only for clang 21' "$W/err"
+expect_rc "nvcc refuses a clang 22 by name, with the majors the SDK has, and runs nothing" $? 0
 mkdir -p "$W/bin2"
 ln -s "$FAKE/bin/nvcc" "$W/bin2/nvcc"
 : >"$FIXLOG"
 CUDA_NATIVE_CLANG=$FIX/clang++ "$W/bin2/nvcc" -c t.cu >/dev/null 2>&1
-has_line "--cuda-path=$FAKE"
+has_line "--cuda-path=$FAKE_VIEW"
 expect_rc "the SDK is found through a symbolic link to nvcc" $? 0
 : >"$FIXLOG"
 CUDA_NATIVE_CLANG=$FIX/clang++ PATH="$FAKE/bin:$PATH" nvcc -c t.cu >/dev/null 2>&1
-has_line "--cuda-path=$FAKE"
+has_line "--cuda-path=$FAKE_VIEW"
 expect_rc "the SDK is found when nvcc is run by name from PATH" $? 0
 nvc -c -Xcompiler -fPIC -Xcompiler=-Wall t.cu
 has_line "-Xarch_host -fPIC" && has_line "-Xarch_host -Wall"
@@ -644,8 +692,11 @@ mutant() {
 in_mutant() {
 	name=$1
 	shift
-	mkdir -p "$W/mutants/$name/sdk/bin" "$W/mutants/$name/sdk/include"
+	mkdir -p "$W/mutants/$name/sdk/bin" "$W/mutants/$name/sdk/include" \
+	    "$W/mutants/$name/sdk/libexec/cuda-native/offload" \
+	    "$W/mutants/$name/sdk/nvvm/libdevice/21" "$W/mutants/$name/sdk/libexec/cuda-native/clang/21"
 	cp "$W/mutants/$name/bin/nvcc" "$W/mutants/$name/sdk/bin/nvcc"
+	cp "$FAKE_CFG" "$W/mutants/$name/sdk/libexec/cuda-native/offload/clang.cfg"
 	: >"$FIXLOG"
 	CUDA_NATIVE_CLANG=$FIX/clang++ "$W/mutants/$name/sdk/bin/nvcc" "$@" >"$W/out" 2>"$W/err"
 	RC=$?
@@ -790,11 +841,41 @@ expect_rc "CMake with nvcc and the shared runtime: the program needs libcudart.s
 # from "nvcc -v __cmake_determine_cuda".  The identification of the compiler
 # itself then compiles for sm_75 and sm_52, which the PTX compiler does not
 # take for real; ptxas assembles the module with no kernel that CMake compiles
-# without the compiler, so the compiler is identified as Clang.
+# without the compiler, so the compiler is identified as Clang.  Its link is
+# an offload link: clang runs clang-linker-wrapper, which comes with the LLVM
+# of that clang (llvm21 for the base clang 21).  The SDK's offload directory
+# holds the one for the clang the SDK was built with, and -B names it.
 cmake -S "$PROJ" -B "$W/cmake-clang" -DCMAKE_CUDA_COMPILER="$RC_CLANG" \
+    -DCMAKE_CUDA_FLAGS="-B$SDK/libexec/cuda-native/offload" \
     -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-clang.log" 2>&1
 grep -q 'The CUDA compiler identification is Clang' "$W/cmake-clang.log" &&
     ! grep -q 'Failed to find nvcc\|Could not find nvcc\|Couldn.t find CUDA library root' "$W/cmake-clang.log" &&
     grep -q 'Detecting CUDA compiler ABI info' "$W/cmake-clang.log"
 expect_rc "CMake with CMAKE_CUDA_COMPILER=clang++ CUDAToolkit_ROOT=<sdk>: the toolkit is found" $? 0
+# The SDK's clang++ is the clang that built it with the SDK's clang
+# configuration, so a plain CMake CUDA project needs no flag: it configures,
+# builds and links (the link is an offload link).
+cmake -S "$K/cmake-plain" -B "$W/cmake-plain" -DCMAKE_CUDA_COMPILER="$SDK/bin/clang++" \
+    -DCUDAToolkit_ROOT="$SDK" -DCMAKE_CUDA_ARCHITECTURES=120 >"$W/cmake-plain.log" 2>&1 &&
+    cmake --build "$W/cmake-plain" >"$W/cmake-plain-build.log" 2>&1 && [ -x "$W/cmake-plain/x" ]
+expect_rc "CMake with CMAKE_CUDA_COMPILER=<sdk>/bin/clang++ and no flags: a plain CUDA project configures, builds and links" $? 0
+[ -x "$W/cmake-plain/x" ] || { grep -m5 'rror\|posix_spawn' "$W/cmake-plain.log" "$W/cmake-plain-build.log" 2>/dev/null; }
+# Its arguments reach clang unchanged: spaces, quotes, a dollar sign, a back
+# quote and a glob, as a macro the preprocessor prints back; the run is in a
+# directory with files, so an expanded glob would show.
+mkdir -p "$W/argv" && : >"$W/argv/one" && : >"$W/argv/two"
+argv_def='V=a b "q" '"'"'r'"'"' $HOME `id` *'
+(cd "$W/argv" && printf 'V\n' | "$SDK/bin/clang++" -x c++ -E -P "-D$argv_def" -) >"$W/argv.out" 2>"$W/argv.err"
+rc=$?
+[ $rc -eq 0 ] && [ "$(sed '/^[[:space:]]*$/d' "$W/argv.out")" = 'a b "q" '"'"'r'"'"' $HOME `id` *' ]
+expect_rc "the SDK's clang++ passes an argument with spaces, quotes, \$, a back quote and * unchanged" $? 0
+[ $rc -eq 0 ] || sed -n 1,5p "$W/argv.out" "$W/argv.err"
+# Without its configuration the SDK's clang++ says which file is missing.
+mkdir -p "$W/nocfg/bin"
+cp "$SDK/bin/clang++" "$W/nocfg/bin/clang++"
+"$W/nocfg/bin/clang++" --version >"$W/nocfg.out" 2>"$W/nocfg.err"
+rc=$?
+[ $rc -eq 1 ] && [ ! -s "$W/nocfg.out" ] &&
+    grep -qF "$W/nocfg/libexec/cuda-native/offload/clang.cfg" "$W/nocfg.err" && grep -q 'missing' "$W/nocfg.err"
+expect_rc "the SDK's clang++ without its configuration fails and names the file" $? 0
 finish

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// cub_test.cu - cuda-native SDK test input (Track #2433): <cub/cub.cuh>
+// cub_test.cu - cuda-native SDK test input: <cub/cub.cuh>
 // compiled as CUDA, host side and device side.  Nothing runs: the file
 // instantiates every call of the subset the way ggml-cuda makes it, so that
 // the headers compile as C++17 with -Werror, and the device compile emits

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_bf16.h> - cuda-native SDK (Track #2433).  The bfloat16 types and
+ * <cuda_bf16.h> - cuda-native SDK.  The bfloat16 types and
  * intrinsics of the CUDA Math API.  The content lives in the parts under
  * cuda_native/bf16/, so that this header and every part stay small:
  *

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/dp4a.h> - cuda-native SDK (Track #2433).  The integer dot
+ * <cuda_native/dp4a.h> - cuda-native SDK.  The integer dot
  * products of the CUDA Math API, included by <cuda_runtime.h>, written
  * from the CUDA Programming Guide and the PTX ISA reference:
  *

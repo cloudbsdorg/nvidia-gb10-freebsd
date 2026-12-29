@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// libdevice.cu - cuda-native SDK (Track #2380, #2433).  mksdk.sh compiles
+// libdevice.cu - cuda-native SDK.  mksdk.sh compiles
 // this file with the clang that will link it into every device compile
 // (nvvm/libdevice/libdevice.10.bc, found by clang's -mlink-builtin-bitcode),
 // so the bitcode and the user's code agree on the data layout by
@@ -18,22 +18,22 @@
 #pragma clang fp contract(off)
 #include "prim.h"
 
-#include "int/bits.inc"
-#include "int/simd.inc"
-#include "convert/arith.inc"
-#include "convert/cvt.inc"
-#include "convert/bitcast.inc"
-#include "fp64/dd.inc"
+#include "int/bits.h"
+#include "int/simd.h"
+#include "convert/arith.h"
+#include "convert/cvt.h"
+#include "convert/bitcast.h"
+#include "fp64/dd.h"
 #include "fp64/tables.inc"
-#include "fp64/exp_log.inc"
-#include "fp64/trig_reduce.inc"
-#include "fp64/trig.inc"
-#include "fp64/hyper.inc"
-#include "fp64/roots.inc"
-#include "fp64/erf.inc"
-#include "fp64/gamma.inc"
-#include "fp64/bessel.inc"
-#include "fp64/basic.inc"
-#include "fp32/basic.inc"
-#include "fp32/float.inc"
-#include "fp32/fast.inc"
+#include "fp64/exp_log.h"
+#include "fp64/trig_reduce.h"
+#include "fp64/trig.h"
+#include "fp64/hyper.h"
+#include "fp64/roots.h"
+#include "fp64/erf.h"
+#include "fp64/gamma.h"
+#include "fp64/bessel.h"
+#include "fp64/basic.h"
+#include "fp32/basic.h"
+#include "fp32/float.h"
+#include "fp32/fast.h"

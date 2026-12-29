@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// launch_cfg_negative.cu - a compile that must fail (Track #2433).
+// launch_cfg_negative.cu - a compile that must fail.
 // cudaLaunchKernelEx takes the kernel's own parameter list: a call with one
 // argument too few is refused with a message that says so.  If it ever
 // compiles, the template has lost the kernel's type and would pass an

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * refs.h - the quad precision references of the special functions, shared by
- * the host suite and the device program (Track #2433, S4b): the power series
+ * the host suite and the device program : the power series
  * of the Bessel functions of order 0 and 1 and of the modified ones in quad
  * precision (x up to 40), Miller's recurrence for jn, the forward recurrence
  * for yn, and erfc without the C library's error for tiny arguments.  Beyond

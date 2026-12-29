@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/device/device_segmented_radix_sort.cuh> - cuda-native SDK (Track #2433).
+ * <cub/device/device_segmented_radix_sort.cuh> - cuda-native SDK.
  * cub::DeviceSegmentedRadixSort, the subset ggml-cuda calls: sort key-value
  * pairs within each of a set of segments of one array, ascending or
  * descending.  Segment s is the items d_begin_offsets[s] up to (not

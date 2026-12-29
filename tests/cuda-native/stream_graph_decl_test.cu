@@ -1,11 +1,12 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// stream_graph_decl_test.cu - cuda-native SDK test input (Track #2433): the
+// stream_graph_decl_test.cu - cuda-native SDK test input: the
 // declarations of the Runtime API that ggml-cuda names beyond the first
 // rounds, written from the Runtime API reference:
 //
 //   cudaStreamPerThread and cudaStreamLegacy (the handles 2 and 1),
+//   the default flags of cudaStreamWaitEvent,
 //   cudaStreamCaptureStatus and cudaStreamCaptureMode with their values,
 //   cudaGraph_t, cudaGraphExec_t and cudaGraphNode_t,
 //   cudaStreamIsCapturing, cudaStreamBeginCapture, cudaStreamEndCapture,
@@ -30,6 +31,10 @@
 /* ---- the default-stream handles ------------------------------------------ */
 static_assert(std::is_same<decltype(cudaStreamPerThread), cudaStream_t>::value,
     "cudaStreamPerThread has the type of a stream");
+
+static_assert(std::is_same<decltype(cudaStreamWaitEvent(
+    cudaStream_t{}, cudaEvent_t{})), cudaError_t>::value,
+    "cudaStreamWaitEvent(stream, event) supplies its default flags");
 
 /* ---- stream capture ------------------------------------------------------ */
 static_assert(cudaStreamCaptureStatusNone == 0 &&
@@ -61,8 +66,11 @@ static_assert(std::is_same<decltype(cudaStreamBeginCapture),
 static_assert(std::is_same<decltype(cudaStreamEndCapture),
     cudaError_t(cudaStream_t, cudaGraph_t *)>::value,
     "cudaStreamEndCapture(stream, graph *)");
-static_assert(std::is_same<decltype(cudaGraphInstantiate),
-    cudaError_t(cudaGraphExec_t *, cudaGraph_t, unsigned long long)>::value,
+/* cudaGraphInstantiate has two overloads in C++ (the form with an error node
+ * and a log buffer is the second), so the CUDA 12 form is selected by type. */
+static_assert(std::is_same<decltype(static_cast<cudaError_t (*)(
+    cudaGraphExec_t *, cudaGraph_t, unsigned long long)>(cudaGraphInstantiate)),
+    cudaError_t (*)(cudaGraphExec_t *, cudaGraph_t, unsigned long long)>::value,
     "cudaGraphInstantiate(exec *, graph, flags)");
 static_assert(std::is_same<decltype(cudaGraphLaunch),
     cudaError_t(cudaGraphExec_t, cudaStream_t)>::value,

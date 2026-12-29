@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * nvcc_fixes.c - which fixes the SDK applies for its clang (Track #2804).
+ * nvcc_fixes.c - which fixes the SDK applies for its clang.
  * mksdk.sh probes each fix and records the answer in the "fixes" list of
  * version.json; nvcc reads that list.  The reader walks the text as JSON
  * (strings with escapes, white space and the order of the members do not

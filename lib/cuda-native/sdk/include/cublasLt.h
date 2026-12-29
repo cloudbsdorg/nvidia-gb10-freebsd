@@ -2,9 +2,10 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cublasLt.h> - cuda-native libcublas (Track #2432).  The subset of the
+ * <cublasLt.h> - cuda-native libcublas.  The subset of the
  * cuBLASLt API that ggml's CUDA backend names: the handle, the matmul
- * descriptor, the matrix layout, the preference and the heuristic search.
+ * descriptor, the matrix layout, the preference and the heuristic search,
+ * and the algorithm check and configuration query basalt adds.
  * The native narrow-input paths support single column-major matmuls
  * with tensorwide FP8 or block-scaled FP4. The public attributes use the
  * reference values.
@@ -62,6 +63,16 @@ typedef enum cublasLtMatmulDescAttributes_t {
 	CUBLASLT_MATMUL_DESC_A_SCALE_MODE = 31,
 	CUBLASLT_MATMUL_DESC_B_SCALE_MODE = 32
 } cublasLtMatmulDescAttributes_t;
+
+/* The scalars alpha and beta of a matmul (CUBLASLT_MATMUL_DESC_POINTER_MODE,
+ * an int32_t); the first two are the cuBLAS modes. */
+typedef enum cublasLtPointerMode_t {
+	CUBLASLT_POINTER_MODE_HOST = CUBLAS_POINTER_MODE_HOST,
+	CUBLASLT_POINTER_MODE_DEVICE = CUBLAS_POINTER_MODE_DEVICE,
+	CUBLASLT_POINTER_MODE_DEVICE_VECTOR = 2,
+	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_ZERO = 3,
+	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_HOST = 4
+} cublasLtPointerMode_t;
 
 typedef enum cublasLtMatmulMatrixScale_t {
 	CUBLASLT_MATMUL_MATRIX_SCALE_SCALAR_32F = 0,
@@ -142,14 +153,6 @@ typedef enum cublasLtMatmulInnerShape_t {
 typedef enum cublasLtClusterShape_t {
 	CUBLASLT_CLUSTER_SHAPE_AUTO = 0
 } cublasLtClusterShape_t;
-
-typedef enum cublasLtPointerMode_t {
-	CUBLASLT_POINTER_MODE_HOST = 0,
-	CUBLASLT_POINTER_MODE_DEVICE = 1,
-	CUBLASLT_POINTER_MODE_DEVICE_VECTOR = 2,
-	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_ZERO = 3,
-	CUBLASLT_POINTER_MODE_ALPHA_DEVICE_VECTOR_BETA_HOST = 4
-} cublasLtPointerMode_t;
 
 typedef enum cublasLtMatrixTransformDescAttributes_t {
 	CUBLASLT_MATRIX_TRANSFORM_DESC_SCALE_TYPE = 0,
@@ -274,6 +277,14 @@ cublasStatus_t cublasLtMatmulAlgoGetHeuristic(cublasLtHandle_t lightHandle,
     int requestedAlgoCount,
     cublasLtMatmulHeuristicResult_t heuristicResultsArray[],
     int *returnAlgoCount);
+cublasStatus_t cublasLtMatmulAlgoCheck(cublasLtHandle_t lightHandle,
+    cublasLtMatmulDesc_t operationDesc, cublasLtMatrixLayout_t Adesc,
+    cublasLtMatrixLayout_t Bdesc, cublasLtMatrixLayout_t Cdesc,
+    cublasLtMatrixLayout_t Ddesc, const cublasLtMatmulAlgo_t *algo,
+    cublasLtMatmulHeuristicResult_t *result);
+cublasStatus_t cublasLtMatmulAlgoConfigGetAttribute(
+    const cublasLtMatmulAlgo_t *algo, cublasLtMatmulAlgoConfigAttributes_t attr,
+    void *buf, size_t sizeInBytes, size_t *sizeWritten);
 cublasStatus_t cublasLtMatmul(cublasLtHandle_t lightHandle,
     cublasLtMatmulDesc_t computeDesc, const void *alpha, const void *A,
     cublasLtMatrixLayout_t Adesc, const void *B,

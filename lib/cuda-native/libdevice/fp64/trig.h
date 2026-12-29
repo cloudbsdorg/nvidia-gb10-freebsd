@@ -2,11 +2,11 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/trig.inc - sin, cos, tan, sincos, sinpi, cospi, sincospi, and the
- * inverse functions asin, acos, atan, atan2, in double (Track #2433, S4b).
+ * fp64/trig.h - sin, cos, tan, sincos, sinpi, cospi, sincospi, and the
+ * inverse functions asin, acos, atan, atan2, in double.
  * Documented bounds (CUDA Math API): 2 ulp for all of them but sin, cos and
  * sincos (2), sinpi and cospi (2).  Method: Payne-Hanek reduction
- * (trig_reduce.inc), the sine and cosine series summed in double-double on
+ * (trig_reduce.h), the sine and cosine series summed in double-double on
  * |r| <= pi/4, and one rounding; the inverse functions reduce atan by four
  * halvings atan(t) = 2 atan(t / (1 + sqrt(1 + t^2))) and sum its series in
  * double-double.

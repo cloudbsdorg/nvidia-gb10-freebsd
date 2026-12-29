@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # cuda_native_cublas_headers_test.sh - the cuBLAS headers of the SDK tree
-# (Track #2433).  <cublas_v2.h>, <cublasLt.h> and <library_types.h> are the
-# ones of lib/libcublas (Track #2432); the SDK tree carries them so that a
+#.  <cublas_v2.h>, <cublasLt.h> and <library_types.h> are the
+# ones of lib/libcublas; the SDK tree carries them so that a
 # CMake project that asks for CUDA::cublas, and ggml-cuda's vendors/cuda.h,
 # find them next to cuda_runtime.h.  Steps:
 # - mklibs.sh and mksdk.sh build the SDK tree;

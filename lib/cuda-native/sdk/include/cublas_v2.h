@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cublas_v2.h> - cuda-native libcublas (Track #2432).  The subset of the
+ * <cublas_v2.h> - cuda-native libcublas.  The subset of the
  * cuBLAS API that ggml's CUDA backend calls, written from the public cuBLAS
  * reference: the handle and stream calls, the typed GEMM forms
  * and the extended GEMM forms with their strided and pointer-array batched
@@ -17,6 +17,9 @@
  */
 #ifndef CUBLAS_V2_H_
 #define CUBLAS_V2_H_
+
+/* FreeBSD uses the default C calling convention. */
+#define CUBLASWINAPI
 
 #include <stddef.h>
 #include <stdint.h>
@@ -36,6 +39,12 @@ extern "C" {
 #define CUBLAS_VERSION (CUBLAS_VER_MAJOR * 10000 + CUBLAS_VER_MINOR * 100 + \
     CUBLAS_VER_PATCH)
 #define CUBLAS_NATIVE_VERSION_STRING "13.0.0"
+
+/* The calling convention of the entry points, for a program that declares
+ * pointers to them; it is empty on every system the native stack runs on. */
+#ifndef CUBLASWINAPI
+#define CUBLASWINAPI
+#endif
 
 typedef enum cublasStatus_t {
 	CUBLAS_STATUS_SUCCESS = 0,

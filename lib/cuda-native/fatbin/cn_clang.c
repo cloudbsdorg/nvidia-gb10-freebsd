@@ -5,8 +5,9 @@
  * cn_clang.c - find the clang the SDK is built by and for; see cn_clang.h.
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/wait.h>
+#include <sys/sysctl.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,8 +34,8 @@ static const char *const ports_candidates[] = {
 #define CN_CLANG_EXEC_FAILED 127
 
 static const char fix_text[] =
-    "on CloudBSD the base compiler has it; on FreeBSD install "
-    "devel/llvm22 (pkg install llvm22), or set CUDA_NATIVE_CLANG to a "
+    "the compiler must recognize this SDK CUDA version; on FreeBSD install "
+    "devel/llvm23 (pkg install llvm23), or set CUDA_NATIVE_CLANG to a "
     "clang++ with the NVPTX target";
 
 const char *
@@ -43,8 +44,35 @@ cn_clang_fix(void)
 	return (fix_text);
 }
 
+/* The installed tools live in SDK/bin. Use the running executable even
+ * when invoked through a symlink. Time and space: O(PATH_MAX). */
+static void
+probe_sdk(const char *program)
+{
+	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+	char path[PATH_MAX], option[sizeof("--cuda-path=") + PATH_MAX];
+	size_t len = sizeof(path);
+	char *slash;
+
+	if (sysctl(mib, nitems(mib), path, &len, NULL, 0) != 0 || len == 0)
+		_exit(CN_CLANG_EXEC_FAILED);
+	slash = strrchr(path, '/');
+	if (slash == NULL)
+		_exit(CN_CLANG_EXEC_FAILED);
+	*slash = 0;
+	slash = strrchr(path, '/');
+	if (slash == NULL)
+		_exit(CN_CLANG_EXEC_FAILED);
+	*slash = 0;
+	snprintf(option, sizeof(option), "--cuda-path=%s", path);
+	execl(program, program, "-fdriver-only", "-Werror", "-x", "cuda",
+	    option, "-nocudalib", "--cuda-device-only", "-fsyntax-only", "/dev/null",
+	    (char *)NULL);
+	_exit(CN_CLANG_EXEC_FAILED);
+}
+
 /*
- * Run PROGRAM with one argument and read what it writes to standard
+ * Run PROGRAM with one argument (NULL probes the SDK) and read what it writes to standard
  * output, up to size-1 bytes, into buf.  No shell is involved: the path of
  * the program comes from the environment.  Returns 0 when the program ran
  * and exited with status 0.
@@ -76,6 +104,8 @@ capture(const char *program, const char *arg, char *buf, size_t size)
 		close(fds[1]);
 		if (freopen("/dev/null", "w", stderr) == NULL)
 			_exit(CN_CLANG_EXEC_FAILED);
+		if (arg == NULL)
+			probe_sdk(program);
 		execl(program, program, arg, (char *)NULL);
 		_exit(CN_CLANG_EXEC_FAILED);
 	}
@@ -162,12 +192,16 @@ privileged(void)
 static enum cn_clang_result
 accept(const char *candidate, struct cn_clang *found)
 {
+	char output[CN_CLANG_DRAIN_CHUNK];
+
 	if (strlcpy(found->path, candidate, sizeof(found->path)) >= sizeof(found->path))
 		return (CN_CLANG_NONE);
 	if (read_version(found) != 0)
 		return (CN_CLANG_UNREADABLE);
 	if (found->major < CN_CLANG_MIN_MAJOR)
 		return (CN_CLANG_TOO_OLD);
+	if (capture(candidate, NULL, output, sizeof(output)) != 0)
+		return (CN_CLANG_NONE);
 	return (CN_CLANG_OK);
 }
 
@@ -186,13 +220,14 @@ cn_clang_find(struct cn_clang *out)
 		return (accept(env, out));
 	}
 	strlcpy(out->path, CN_CLANG_BASE, sizeof(out->path));
-	if (has_nvptx(CN_CLANG_BASE))
-		return (accept(CN_CLANG_BASE, out));
+	if (has_nvptx(CN_CLANG_BASE) && accept(CN_CLANG_BASE, out) == CN_CLANG_OK)
+		return (CN_CLANG_OK);
 	for (i = 0; i < sizeof(ports_candidates) / sizeof(ports_candidates[0]);
 	    i++) {
 		strlcpy(out->path, ports_candidates[i], sizeof(out->path));
-		if (has_nvptx(ports_candidates[i]))
-			return (accept(ports_candidates[i], out));
+		if (has_nvptx(ports_candidates[i]) &&
+		    accept(ports_candidates[i], out) == CN_CLANG_OK)
+			return (CN_CLANG_OK);
 	}
 	return (CN_CLANG_NONE);
 }

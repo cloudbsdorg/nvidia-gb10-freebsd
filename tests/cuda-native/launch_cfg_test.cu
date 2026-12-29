@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// launch_cfg_test.cu - cuda-native SDK test input (Track #2433): the launch
+// launch_cfg_test.cu - cuda-native SDK test input: the launch
 // configuration of the Runtime API, cudaLaunchConfig_t, cudaLaunchAttribute
 // and cudaLaunchAttributeID, and the template cudaLaunchKernelEx.
 //

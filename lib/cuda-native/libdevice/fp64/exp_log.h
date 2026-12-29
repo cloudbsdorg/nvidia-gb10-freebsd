@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/exp_log.inc - exp, exp2, exp10, expm1, log, log2, log10, log1p, pow and
- * powi in double (Track #2433, S4b).  Documented bounds (CUDA Math API): one
+ * fp64/exp_log.h - exp, exp2, exp10, expm1, log, log2, log10, log1p, pow and
+ * powi in double.  Documented bounds (CUDA Math API): one
  * ulp for each of these except pow (2).  Method: the argument is reduced
  * exactly enough in double-double (exp: x = k ln 2 + r, |r| <= ln 2 / 2; log:
  * x = m 2^e, m in [sqrt(1/2), sqrt(2)), then the series of 2 atanh(s) with

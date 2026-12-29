@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/scan_core.cuh> - cuda-native SDK (Track #2433).  The block-wide
+ * <cub/detail/scan_core.cuh> - cuda-native SDK.  The block-wide
  * prefix sum the block primitive and the device algorithms share: one value
  * per thread of a block, in shared memory, one step per doubling of the
  * distance.

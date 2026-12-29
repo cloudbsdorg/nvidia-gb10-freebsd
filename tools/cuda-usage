@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause
+"""Inventory CUDA dependencies and probe device translation units."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import re
+import subprocess
+
+
+def diagnose(result):
+    lines = result.stderr.decode(errors='replace').splitlines()
+    return next((line for line in lines if 'error:' in line),
+                next(iter(lines), f'exit {result.returncode}'))
+
+
+def probe(args, source):
+    if not args.ptx:
+        return {'stage': 'unprobed'}
+    output = args.ptx / source.with_suffix('.ptx')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    command = [args.clang, '--cuda-path=' + str(args.sdk),
+               f'--cuda-gpu-arch=sm_{args.sm}', '--cuda-device-only',
+               '-S', *args.flag, str(args.tree / source), '-o', str(output)]
+    result = subprocess.run(command, capture_output=True)
+    if result.returncode:
+        return {'stage': 'clang', 'reason': diagnose(result)}
+    data = output.read_bytes()
+    entries = re.findall(rb'\.entry\s+([^\s(]+)', data)
+    row = {'entries': [name.decode() for name in entries]}
+    result = subprocess.run([args.compiler, '--sm', str(args.sm), '--json'],
+                            input=data, capture_output=True)
+    if result.returncode:
+        return dict(row, stage='compiler', reason=diagnose(result))
+    return dict(row, stage='accepted')
+
+
+def devices(args, paths):
+    units = sorted(p for p in paths if p.suffix == '.cu')
+    with ThreadPoolExecutor(args.jobs) as pool:
+        results = pool.map(lambda p: probe(args, p), units)
+        return dict(zip(map(str, units), results))
+
+
+SOURCE = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hpp', '.hh', '.cuh', '.cu', '.inl', '.inc', '.ipp', '.c++', '.hxx'}
+TEST = {'test', 'tests', 'testing'}
+NAME = re.compile(
+    r'\b(?:(?:cuda|cublas|cu|nvrtc|curand|cusparse|cufft|cusolver|nvtx)[A-Z]\w*|'
+    r'(?:CU(?=\w)|CUBLAS|NVRTC|NVTX|MAJOR_VERSION|MINOR_VERSION|PATCH_LEVEL)\w*|'
+    r'__(?:CUDA|cuda|NV_|nv_|align__|all_sync|any_sync|ballot|bfloat|byte_perm|'
+    r'cluster|clz|constant__|cvta|dadd|ddiv|device__|dmul|double|dp\d|dsqrt|'
+    r'exp|fadd|fdiv|ffs|float(?:s?2|_as_)|fma|fmul|forceinline__|frcp|fsqrt|fsub|funnel|'
+    r'global__|grid_|half|halves|hadd|habs|hf|hg|hi|hm|host__|hs|int|launch_bounds|ld|log|low|'
+    r'match|nanosleep|noinline__|popc|reduce|shared__|shfl|sincos|stcs|stwt|'
+    r'sync|threadfence|trap|uint|umul|ushort|vabs|vadd|vcmp|vsub)\w*|'
+    r'threadIdx|blockIdx|blockDim|gridDim|warpSize|dim3|'
+    r'(?:cooperative_groups|cub|thrust|cuda(?=::))(?:::\w+)*|libraryPropertyType|'
+    r'atomic[A-Z]\w*|make_(?:u?int|u?long|u?char|u?short|float|double)[1-4]|'
+    r'(?:u?int|u?long|u?char|u?short|float|double)[1-4])\b', re.ASCII)
+HEADER = re.compile(
+    r'#\s*include\s*[<"]((?:cu|nvtx|nvrtc|thrust|cooperative_groups|math_constants|mma(?=\.h[>\"])|'
+    r'vector_types|device_launch_parameters|driver_types|library_types)[^>"]+)[>"]',
+    re.ASCII)
+LEX = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S | re.ASCII)
+LOOKUP = re.compile(r'lookup|dlsym|GetProcAddress|driver_entry|GetDriverEntryPoint|'
+                    r'resolve|\.sym[<(]', re.ASCII | re.I)
+WORD = re.compile(r'\b\w+\b', re.ASCII)
+
+
+def sources(root):
+    for path in sorted(root.rglob('*')):
+        if path.suffix in SOURCE and path.is_file():
+            yield path.relative_to(root)
+
+
+def is_test(path):
+    return (bool(TEST.intersection(path.parts)) or path.stem.endswith('_test')
+            or path.stem.startswith('test_'))
+
+
+def clean(data):
+    def replace(match):
+        token = match.group()
+        if token.startswith('"'):
+            return token
+        return ' ' + '\n' * token.count('\n')
+    return LEX.sub(replace, data)
+
+
+def references(line):
+    header = HEADER.search(line)
+    if header:
+        yield header[1], 'header'
+        return
+    for string in LEX.findall(line):
+        if NAME.fullmatch(string[1:-1]) and re.match(r'"(?:cu|nv)\w+', string, re.ASCII):
+            kind = 'lookup' if LOOKUP.search(line) else 'quoted'
+            yield string[1:-1], kind
+    code = LEX.sub(' ', line)
+    for match in NAME.finditer(code):
+        name = match.group()
+        yield name, 'source'
+        if code[match.end():].lstrip().startswith('('):
+            yield name, 'call'
+
+
+def record(rows, name, kind, location):
+    row = rows.setdefault(name, {})
+    places = row.setdefault(kind, [])
+    if not places or places[-1] != location:
+        places.append(location)
+
+
+def macro_lookups(line):
+    if line.lstrip().startswith('X('):
+        yield from NAME.findall(line.split('(', 2)[1])
+
+
+def file_references(data):
+    stringified = re.search(r'#\s*name\b', data, re.ASCII)
+    for number, line in enumerate(data.splitlines(), 1):
+        if stringified:
+            for symbol in macro_lookups(line):
+                yield symbol, 'lookup', number
+        for name, kind in references(line):
+            yield name, kind, number
+
+
+LOCAL_MACRO = re.compile(r'^\s*#\s*define\s+(CUDA_\w+)', re.M | re.ASCII)
+
+
+def scan(root, paths):
+    rows = {}
+    local = set()
+    for path in paths:
+        data = clean((root / path).read_text(errors='replace'))
+        local.update(LOCAL_MACRO.findall(data))
+        for name, kind, number in file_references(data):
+            record(rows, name, kind, f'{path}:{number}')
+    return {name: row for name, row in rows.items()
+            if name not in local and row.keys() != {'quoted'}}
+
+
+def symbols(path, *options):
+    output = subprocess.check_output(['nm', *options, path], text=True)
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            yield fields[-1].split('@')[0], fields[-2]
+
+
+def objects(rows, root):
+    for path in sorted(root.rglob('*.o')):
+        relative = path.relative_to(root)
+        if is_test(relative.with_suffix('')) or any(
+                part.endswith('_test.dir') for part in relative.parts):
+            continue
+        for name, kind in symbols(path, '-u'):
+            if kind == 'U' and NAME.fullmatch(name):
+                record(rows, name, 'undefined', str(path.relative_to(root)))
+
+
+def evidence(root, paths, names, calls=False):
+    found = {}
+    pattern = re.compile(r'\b(\w+)\s*\(', re.ASCII) if calls else WORD
+    for path in paths:
+        data = clean((root / path).read_text(errors='replace'))
+        for number, line in enumerate(data.splitlines(), 1):
+            for name in names.intersection(pattern.findall(LEX.sub(' ', line))):
+                found.setdefault(name, f'{path}:{number}')
+    return found
+
+
+def external(name, row):
+    if name.endswith('_t'):
+        return False
+    if name in {'cudaLaunchKernelEx', 'cudaGridDependencySynchronize',
+                'cudaTriggerProgrammaticLaunchCompletion'}:
+        return False
+    if 'undefined' in row:
+        return True
+    if 'call' not in row and 'lookup' not in row:
+        return False
+    return bool(re.match(r'(?:cu[A-Z]|cuda[A-Z]|cublas[A-Z]|nvtx[A-Z])', name, re.ASCII))
+
+
+def aliases(include):
+    pattern = re.compile(r'^#define\s+(\w+)\s+(\w+)\s*$', re.ASCII | re.M)
+    pairs = {}
+    for path in sources(include):
+        pairs.update(pattern.findall((include / path).read_text(errors='replace')))
+    return pairs
+
+
+def libraries(args, rows):
+    exports = {}
+    for lib in args.library:
+        for name, kind in symbols(lib, '-D'):
+            if kind in {'T', 'W', 'D', 'B'}:
+                exports[name] = lib.name
+    include = args.sdk / 'include'
+    for alias, symbol in aliases(include).items():
+        if symbol in exports and alias in rows:
+            rows[alias]['alias'] = symbol
+            exports.setdefault(alias, exports[symbol])
+    return exports
+
+
+def classify(args, rows):
+    exports = libraries(args, rows)
+    include = args.sdk / 'include'
+    public = sorted(sources(include), key=lambda path: (len(path.parts), path))
+    declarations = evidence(include, public, set(rows))
+    namespace_headers(rows, include, public, declarations)
+    if args.resources:
+        files = sorted(path.relative_to(args.resources)
+                       for path in args.resources.glob('__clang_cuda*.h'))
+        for name, place in evidence(args.resources, files, set(rows)).items():
+            declarations.setdefault(name, place)
+    paths = (Path('tests') / p for p in sources(args.ours / 'tests')
+             if 'negative' not in p.stem and 'fake' not in p.stem)
+    tests = evidence(args.ours, paths, set(rows), True)
+    for name, row in rows.items():
+        annotate(name, row, args, exports, declarations, tests)
+
+
+def namespace_headers(rows, include, public, declarations):
+    for namespace in ('cub', 'thrust'):
+        qualified = {n.split('::')[-1]: n for n in rows if n.startswith(namespace + '::')}
+        headers = (p for p in public if p.parts[0] == namespace)
+        for name, place in evidence(include, headers, set(qualified)).items():
+            declarations[qualified[name]] = place
+
+
+def annotate(name, row, args, exports, declarations, tests):
+    if 'header' in row and (args.sdk / 'include' / name).is_file():
+        declarations[name] = name
+    row.update(declaration=declarations.get(name), library=exports.get(name),
+               test=tests.get(name) or tests.get(row.get('alias')))
+    status = 'missing'
+    if name in declarations or name in exports:
+        status = 'tested' if row['test'] else 'untested'
+    if args.library and external(name, row) and name not in exports:
+        status = 'missing'
+    row['status'] = 'refuses' if name in args.refuses else status
+    row['needed'] = name in args.required if args.required is not None else None
+
+
+def summary(units):
+    counts = Counter()
+    for unit in units.values():
+        reason = unit.get('reason', '').split('error: ')[-1]
+        reason = re.sub(r'^.*?: \d+:\d+: ', '', reason, flags=re.ASCII)
+        counts[(unit['stage'] + ' ' + reason).strip()] += 1
+    return counts.most_common()
+
+
+# Default to the compute capability of the target board.
+DEFAULT_SM = 121
+
+
+def options():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tree', type=Path)
+    parser.add_argument('--ours', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--resources', type=Path)
+    parser.add_argument('--sdk', type=Path)
+    parser.add_argument('--objects', type=Path)
+    parser.add_argument('--library', action='append', type=Path, default=[])
+    parser.add_argument('--required', type=Path)
+    parser.add_argument('--refuses', type=Path)
+    parser.add_argument('--ptx', type=Path)
+    parser.add_argument('--clang', default='clang++')
+    parser.add_argument('--compiler')
+    parser.add_argument('--sm', type=int, default=DEFAULT_SM)
+    parser.add_argument('--jobs', type=int, default=1)
+    parser.add_argument('--flag', action='append', default=[])
+    parser.add_argument('--json', action='store_true')
+    return configure(parser, parser.parse_args())
+
+
+def configure(parser, args):
+    if args.ptx and not (args.compiler and args.sdk):
+        parser.error('--ptx requires --compiler and --sdk')
+    if args.sdk and not (args.sdk / 'include').is_dir():
+        parser.error('expected an SDK with an include directory')
+    if args.resources and not args.resources.is_dir():
+        parser.error('expected a clang resource include directory')
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    if args.objects and not args.objects.is_dir():
+        parser.error('expected an object directory')
+    if not args.tree.is_dir():
+        parser.error('expected a source directory')
+    args.sdk = args.sdk or args.ours / 'lib/cuda-native/sdk'
+    args.required = set(args.required.read_text().split()) if args.required else None
+    args.refuses = set(args.refuses.read_text().split()) if args.refuses else set()
+    return args
+
+
+def main():
+    args = options()
+    paths = [p for p in sources(args.tree) if not is_test(p)]
+    rows = scan(args.tree, paths)
+    if args.objects:
+        objects(rows, args.objects)
+    classify(args, rows)
+    units = devices(args, paths)
+    counts = Counter(row['status'] for row in rows.values())
+    if args.json:
+        print(json.dumps(dict(version=1, usage=rows, devices=units, counts=counts,
+                              results=summary(units)), indent=2))
+    else:
+        for name, row in sorted(rows.items()):
+            print(name, row['status'], json.dumps(row))
+        print(dict(counts))
+        for reason, count in summary(units):
+            print(count, reason)
+
+
+if __name__ == '__main__':
+    main()

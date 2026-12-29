@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp8/types.h> - cuda-native SDK (Track #2433).  The names the
+ * <cuda_native/fp8/types.h> - cuda-native SDK.  The names the
  * CUDA Math API gives the 8-bit floating-point formats (the interpretation
  * and saturation enums and the storage types), and the description of each
  * format as data: the widths of its fields, its bias, whether it has an

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/arch.h> - cuda-native SDK (Track #2433).  One question the
+ * <cuda_native/arch.h> - cuda-native SDK.  One question the
  * headers that read <cuda_runtime.h> ask: is this a device compile for an
  * architecture of at least sm_N?
  *

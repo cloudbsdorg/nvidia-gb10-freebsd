@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native_config.h> - the fixes this tree applies for its clang (Track
- * #2804).  mksdk.sh replaces this file in a built tree with the answers of its
+ * <cuda_native_config.h> - the fixes this tree applies for its clang.  mksdk.sh replaces this file in a built tree with the answers of its
  * probes; this copy, with every fix applied, is what a header read straight
  * from the source gets.
  */

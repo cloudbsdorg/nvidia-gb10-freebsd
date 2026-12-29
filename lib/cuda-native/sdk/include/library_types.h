@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <library_types.h> - cuda-native libcublas (Track #2432).  The data types
+ * <library_types.h> - cuda-native libcublas.  The data types
  * the CUDA libraries name their matrices with.  The values are the ones the
  * public CUDA library documentation lists.
  */

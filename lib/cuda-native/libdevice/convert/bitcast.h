@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * convert/bitcast.inc - reinterpretations between floating point and integer
- * (Track #2433, S4b): the bits of a float or double as an integer and back,
+ * convert/bitcast.h - reinterpretations between floating point and integer: the bits of a float or double as an integer and back,
  * and the two 32-bit halves of a double (mov.b32 / mov.b64 in PTX).
  */
 

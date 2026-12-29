@@ -39,9 +39,10 @@ and
 the clang of the ports packages, lowest version first.
 .El
 .Pp
-The first candidate that lists the target must be clang 21 or later; an older
-one is refused.
-A later major version is accepted.
+Each candidate must be clang 21 or later.
+The driver must accept the CUDA version in the SDK headers with
+.Fl Werror .
+The automatic search continues past incompatible compilers.
 .Pp
 With
 .Fl -json
@@ -64,7 +65,7 @@ The shell tools of the SDK use the same search, in the same order
 .Bl -tag -width CUDA_NATIVE_CLANG
 .It Ev CUDA_NATIVE_CLANG
 The clang++ to use, for example
-.Pa /usr/local/llvm22/bin/clang++ .
+.Pa /usr/local/llvm23/bin/clang++ .
 .El
 .Sh EXIT STATUS
 .Ex -std
@@ -72,16 +73,16 @@ Exit status 2 means that no usable clang was found or that the usage was wrong;
 the diagnostic names the remedy: on stock
 .Fx
 install the
-.Pa devel/llvm22
+.Pa devel/llvm23
 port
-.Pq Li pkg install llvm22 ,
+.Pq Li pkg install llvm23 ,
 or set
 .Ev CUDA_NATIVE_CLANG .
 .Sh EXAMPLES
 Print the compiler of the SDK:
 .Bd -literal -offset indent
 $ cuda-native-clang
-/usr/local/llvm22/bin/clang++
+/usr/local/llvm23/bin/clang++
 .Ed
 .Sh SEE ALSO
 .Xr clang 1 ,

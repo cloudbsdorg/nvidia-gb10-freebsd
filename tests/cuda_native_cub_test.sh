@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_cub_test.sh - <cub/cub.cuh>, the CUB subset (Track #2433).
+# cuda_native_cub_test.sh - <cub/cub.cuh>, the CUB subset.
 #
 # Steps (the shared ones are in cuda_native_hdr_lib.sh):
 # - mklibs.sh builds the libraries, mksdk.sh builds the SDK tree;

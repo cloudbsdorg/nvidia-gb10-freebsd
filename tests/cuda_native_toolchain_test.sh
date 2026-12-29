@@ -2,8 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_toolchain_test.sh - the cuda-native SDK tree (Track #2380,
-# stage C1.1 #2425), on a FRESH COPY of the STAGED content (checkout-index;
+# cuda_native_toolchain_test.sh - the cuda-native SDK tree, on a FRESH COPY of the STAGED content (checkout-index;
 # after a commit that is the commit).  Stage new files before running it.
 # No GPU and no driver are needed: it checks that a clang 21 or later with the
 # NVPTX target (the CloudBSD base clang, else the llvm21 port) accepts our
@@ -419,7 +418,7 @@ expect_rc "mksdk.sh fills an existing empty directory" $? 0
 # Fixture clangs, each one a script that stands in for clang++:
 #   old19     a clang 19 that lists nvptx64 (too old);
 #   nonvptx   a clang 21 whose target list has no nvptx64 (the base clang of
-#             a CloudBSD without #2798, and the stock one);
+#             some FreeBSD base systems);
 #   nover     lists nvptx64 and prints no version;
 #   nolayout  lists nvptx64 and fails every compile for it;
 #   noarch121 the real clang, except that it rejects sm_121 and sm_121a;
@@ -443,7 +442,17 @@ fake_clang old19 19.1.7 yes 'exit 1'
 fake_clang nonvptx 21.1.8 no 'exit 1'
 fake_clang nover "" yes 'exit 1'
 fake_clang short21 21.1 yes 'exit 1'
-fake_clang nolayout 21.1.8 yes 'echo "error: unknown target triple nvptx64-nvidia-cuda" >&2; exit 1'
+fake_clang stale 23.1.0 yes 'exit 1'
+# An incompatible driver may advertise the same target and major as a usable one.
+sh -c '
+	. "$1"
+	unset CUDA_NATIVE_CLANG
+	CN_CLANG_BASE=$2
+	CN_CLANG_PORTS=$3
+	cuda_native_clang "$4" && [ "$CN_CLANG" = "$3" ]
+' sh "$CN/tools/cuda-native-clang.sh" "$W/fx/stale" "$CXX" "$CN/sdk"
+expect_rc "the default search passes over an NVPTX clang that rejects the SDK" $? 0
+fake_clang nolayout 21.1.8 yes '[ "$1" = -fdriver-only ] && exit 0; echo "error: unknown target triple nvptx64-nvidia-cuda" >&2; exit 1'
 # real_clang NAME CASEBODY: the real clang unless a case of CASEBODY matches
 # the command line.
 real_clang() {
@@ -456,6 +465,8 @@ real_clang noptx '*" -S "*empty.cu*) echo "// no version"; exit 0;;'
 real_clang badlayout '*--target=nvptx64*-emit-llvm*) echo "target datalayout = \"e-i64:64-v16:16-v32:32-n16:32:64\""; exit 0;;'
 # hook_clang NAME ACTION: the real clang; after it has compiled libdevice.cu
 # ACTION runs (it plants something where the tree is to go, or fails).
+# mksdk.sh compiles libdevice.cu once per build mode, so ACTION must give the
+# same result when it runs again.
 hook_clang() {
 	printf '#!/bin/sh\ncase "$*" in\n*libdevice.cu*) "%s" "$@" || exit 1\n%s\n;;\n*) exec "%s" "$@" ;;\nesac\n' \
 	    "$CXX" "$2" "$CXX" >"$W/fx/$1"
@@ -466,7 +477,7 @@ CUDA_NATIVE_CLANG=$W/fx/old19 sh "$CN/mksdk.sh" "$W/sdk-old" >/dev/null 2>"$W/ol
 rc=$?
 [ $rc -eq 2 ] && [ ! -e "$W/sdk-old" ] && grep -q 'old19 is version 19' "$W/old.err" &&
     grep -Fq "no clang $clang_min or later with the NVPTX target" "$W/old.err" &&
-    grep -Fq "on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$clang_pkg (pkg install llvm$clang_pkg), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target" "$W/old.err"
+    grep -Fq "the compiler must recognize this SDK CUDA version; on FreeBSD install devel/llvm$clang_pkg (pkg install llvm$clang_pkg), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target" "$W/old.err"
 expect_rc "mksdk.sh refuses a clang older than $clang_min and names the remedy" $? 0
 CUDA_NATIVE_CLANG=$W/fx/nonvptx sh "$CN/mksdk.sh" "$W/sdk-nonvptx" >/dev/null 2>"$W/nonvptx.err"
 rc=$?
@@ -574,7 +585,7 @@ expect_rc "the same directory builds on the next run" $? 0
 # Time: O(1) per case.  Space: O(tree).
 hook_clang cfile ": >\"$W/file/sdk\""
 hook_clang crace "mkdir -p \"$W/race/sdk/held\""
-hook_clang clink "mkdir -p \"$W/linked\"; ln -s \"$W/linked\" \"$W/link/sdk\""
+hook_clang clink "mkdir -p \"$W/linked\"; [ -L \"$W/link/sdk\" ] || ln -s \"$W/linked\" \"$W/link/sdk\""
 mkdir "$W/race" "$W/link"
 CUDA_NATIVE_CLANG=$W/fx/crace sh "$CN/mksdk.sh" "$W/race/sdk" >/dev/null 2>"$W/race.err"
 rc=$?
@@ -744,6 +755,149 @@ expect_rc "the device ULP program compiles for sm_120 against the SDK headers" $
 expect_rc "the device ULP program's host half compiles against the SDK headers" $? 0
 [ -s "$W/ld-ulp-host.log" ] && sed -n 1,6p "$W/ld-ulp-host.log"
 
+# Fast math links against our libdevice and gives the documented FTZ
+# behaviour.  clang writes the module flag nvvm-reflect-ftz (behaviour
+# Override) into every device module: 0 by default, 1 under
+# -fcuda-flush-denormals-to-zero, which nvcc --use_fast_math passes.  The
+# bitcode must not carry it, or linking it into a fast-math compile fails on
+# the two Override values.  With the flag gone the user's module alone sets
+# the mode, and libdevice reads it with __nvvm_reflect("__CUDA_FTZ"): each
+# __nv_ function calls its IEEE or its FTZ build (mksdk.sh).  So under
+# --use_fast_math (nvcc: it implies --ftz=true; the default is false) every
+# single-precision instruction of the kernel and of the libdevice functions
+# it calls is the .ftz form, with clang 21 and clang 23 alike, and by default
+# none is.
+# Time: O(size of libdevice.10.bc).  Space: O(1).
+"$CXX" --target=nvptx64-nvidia-cuda -x ir -S -emit-llvm -o "$W/ld-flags.ll" "$SDK/nvvm/libdevice/libdevice.10.bc" >"$W/ld-flags.log" 2>&1
+rc=$?
+[ $rc -eq 0 ] && grep -q '^!llvm.module.flags = ' "$W/ld-flags.ll" &&
+    ! grep -q '"nvvm-reflect-ftz"' "$W/ld-flags.ll"
+expect_rc "libdevice.10.bc carries module flags but not nvvm-reflect-ftz" $? 0
+grep -q 'call i32 @llvm.nvvm.reflect(' "$W/ld-flags.ll" && grep -Fq 'c"__CUDA_FTZ\00"' "$W/ld-flags.ll" &&
+    [ "$(grep -c '^define .*@__cn_ftz_' "$W/ld-flags.ll")" -eq "$(grep -c '^define .*@__cn_ieee_' "$W/ld-flags.ll")" ] &&
+    [ "$(grep -c '^define .*@__cn_ieee_' "$W/ld-flags.ll")" -gt 0 ]
+expect_rc "libdevice.10.bc holds an IEEE and an FTZ build and reflects __CUDA_FTZ to choose" $? 0
+# mksdk.sh's drop_module_flag on its own: one flag is dropped from the node
+# list and the list, a module without it is kept, and two nodes or a node the
+# list does not name are refused.
+# Time: O(1) per case.  Space: O(1).
+sed -n '/^drop_module_flag() {$/,/^}$/p' "$CN/mksdk.sh" >"$W/dmf.sh"
+printf '%s\n' '!llvm.module.flags = !{!0, !1, !2}' '!0 = !{i32 1, !"wchar_size", i32 4}' \
+    '!1 = !{i32 4, !"nvvm-reflect-ftz", i32 0}' '!2 = !{i32 7, !"frame-pointer", i32 2}' >"$W/dmf-one.ll"
+printf '%s\n' '!llvm.module.flags = !{!0}' '!0 = !{i32 1, !"wchar_size", i32 4}' >"$W/dmf-none.ll"
+cp "$W/dmf-none.ll" "$W/dmf-none.want"
+printf '%s\n' '!llvm.module.flags = !{!0, !1}' '!0 = !{i32 4, !"nvvm-reflect-ftz", i32 0}' \
+    '!1 = !{i32 4, !"nvvm-reflect-ftz", i32 1}' >"$W/dmf-two.ll"
+printf '%s\n' '!llvm.module.flags = !{!0}' '!0 = !{i32 1, !"wchar_size", i32 4}' \
+    '!1 = !{i32 4, !"nvvm-reflect-ftz", i32 0}' >"$W/dmf-unlisted.ll"
+# dmf_run CASE: drop_module_flag on dmf-CASE.ll; its status is the status.
+dmf_run() {
+	sh -c '. "$1"; drop_module_flag "$2" nvvm-reflect-ftz' sh "$W/dmf.sh" "$W/dmf-$1.ll" 2>"$W/dmf-$1.err"
+}
+dmf_run one; dmf_one=$?
+dmf_run none; dmf_none=$?
+dmf_run two; dmf_two=$?
+dmf_run unlisted; dmf_unlisted=$?
+[ -s "$W/dmf.sh" ] && [ "$dmf_one" -eq 0 ] &&
+    [ "$(sed -n 1p "$W/dmf-one.ll")" = '!llvm.module.flags = !{!0, !2}' ] &&
+    ! grep -q 'nvvm-reflect-ftz' "$W/dmf-one.ll" && [ "$(wc -l <"$W/dmf-one.ll")" -eq 3 ]
+expect_rc "mksdk.sh drops the nvvm-reflect-ftz node and its entry in !llvm.module.flags" $? 0
+[ -s "$W/dmf.sh" ] && [ "$dmf_none" -eq 0 ] && cmp -s "$W/dmf-none.ll" "$W/dmf-none.want"
+expect_rc "mksdk.sh keeps a module that carries no nvvm-reflect-ftz as it is" $? 0
+[ "$dmf_two" -eq 1 ] && [ "$dmf_unlisted" -eq 1 ] &&
+    grep -q 'cannot be dropped' "$W/dmf-two.err" && grep -q 'cannot be dropped' "$W/dmf-unlisted.err" &&
+    [ ! -e "$W/dmf-two.ll.new" ] && [ ! -e "$W/dmf-unlisted.ll.new" ]
+expect_rc "mksdk.sh refuses two nvvm-reflect-ftz nodes and a node the list does not name" $? 0
+# The offload link: clang runs clang-linker-wrapper, which comes with the
+# LLVM of the clang (llvm21 for the base clang 21, llvm23 for clang 23).  The
+# SDK's libexec/cuda-native/offload/clang-linker-wrapper runs the one beside
+# the clang, else the one of the LLVM package of its major; when neither is
+# there it fails with the package to install.  mksdk.sh's offload_wrapper on
+# its own, against a fixture LLVM root.
+# Time: O(1) per case.  Space: O(1).
+sed -n '/^offload_wrapper() {$/,/^}$/p' "$CN/mksdk.sh" >"$W/ow.sh"
+mkdir -p "$W/ow-root/llvm21/bin" "$W/ow-clang/bin" "$W/ow-own/bin" "$W/ow-out21" "$W/ow-out22" "$W/ow-outown"
+printf '#!/bin/sh\necho "llvm21 wrapper $*"\n' >"$W/ow-root/llvm21/bin/clang-linker-wrapper"
+printf '#!/bin/sh\necho "own wrapper $*"\n' >"$W/ow-own/bin/clang-linker-wrapper"
+chmod 755 "$W/ow-root/llvm21/bin/clang-linker-wrapper" "$W/ow-own/bin/clang-linker-wrapper"
+# ow_run CLANG MAJOR OUT: offload_wrapper for that clang against the fixture root.
+ow_run() {
+	sh -c '. "$1"; offload_wrapper "$2" "$3" "$4" "$5"' sh "$W/ow.sh" "$1" "$2" "$W/ow-root" "$3" 2>"$3.err"
+}
+ow_run "$W/ow-clang/bin/clang++" 21 "$W/ow-out21"; ow21=$?
+ow_run "$W/ow-clang/bin/clang++" 22 "$W/ow-out22"; ow22=$?
+ow_run "$W/ow-own/bin/clang++" 21 "$W/ow-outown"; owown=$?
+[ -s "$W/ow.sh" ] && [ "$ow21" -eq 0 ] && [ ! -L "$W/ow-out21/clang-linker-wrapper" ] &&
+    [ "$("$W/ow-out21/clang-linker-wrapper" -x 2>&1)" = "llvm21 wrapper -x" ]
+expect_rc "the offload wrapper of a clang 21 without one beside it runs the llvm21 package's" $? 0
+[ "$owown" -eq 0 ] && [ "$("$W/ow-outown/clang-linker-wrapper" -x 2>&1)" = "own wrapper -x" ]
+expect_rc "the offload wrapper runs the one beside the clang first" $? 0
+"$W/ow-out22/clang-linker-wrapper" -x >"$W/ow22-run.out" 2>"$W/ow22-run.err"
+rc=$?
+[ "$ow22" -eq 0 ] && [ $rc -eq 1 ] && [ ! -s "$W/ow22-run.out" ] &&
+    grep -Fq "pkg install llvm22" "$W/ow22-run.err" && grep -Fq "$W/ow-root/llvm22/bin/clang-linker-wrapper" "$W/ow22-run.err" &&
+    grep -Fq "pkg install llvm22" "$W/ow-out22.err"
+expect_rc "with no wrapper for clang 22 the offload link fails naming llvm22, and mksdk.sh says so" $? 0
+# The wrapper looks for the tool when it runs: installing the package after the SDK was built makes the link work.
+mkdir -p "$W/ow-root/llvm22/bin"
+printf '#!/bin/sh\necho "llvm22 wrapper $*"\n' >"$W/ow-root/llvm22/bin/clang-linker-wrapper"
+chmod 755 "$W/ow-root/llvm22/bin/clang-linker-wrapper"
+[ "$("$W/ow-out22/clang-linker-wrapper" -x 2>&1)" = "llvm22 wrapper -x" ]
+expect_rc "the offload wrapper built before llvm22 was installed runs its wrapper once it is" $? 0
+# A path with a quote is refused, not written into the script; a clang named without a directory does not bake in the build directory's wrapper.
+mkdir -p "$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin" "$W/ow-out-evil" "$W/ow-decoy" "$W/ow-out-rel"
+printf '#!/bin/sh\nexit 0\n' >"$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin/clang-linker-wrapper"
+printf '#!/bin/sh\nexit 0\n' >"$W/ow-decoy/clang-linker-wrapper"
+chmod 755 "$W/ow-evil'; touch $W/ow-pwned; '/llvm21/bin/clang-linker-wrapper" "$W/ow-decoy/clang-linker-wrapper"
+sh -c '. "$1"; offload_wrapper "$2" 21 "$3" "$4"' sh "$W/ow.sh" "$W/ow-clang/bin/clang++" "$W/ow-evil'; touch $W/ow-pwned; '" "$W/ow-out-evil" 2>/dev/null; owevil=$?
+[ -x "$W/ow-out-evil/clang-linker-wrapper" ] && "$W/ow-out-evil/clang-linker-wrapper" >/dev/null 2>&1
+[ "$owevil" -ne 0 ] && [ ! -e "$W/ow-pwned" ]
+expect_rc "the offload wrapper refuses a root path with a quote and runs nothing from it" $? 0
+(cd "$W/ow-decoy" && sh -c '. "$1"; offload_wrapper clang++ 22 "$2" "$3"' sh "$W/ow.sh" "$W/ow-none" "$W/ow-out-rel" 2>"$W/ow-rel.err"); owrel=$?
+[ "$owrel" -ne 0 ] && [ ! -e "$W/ow-out-rel/clang-linker-wrapper" ] && grep -Fq "must be absolute" "$W/ow-rel.err"
+expect_rc "the offload wrapper refuses a clang given without a directory and writes nothing" $? 0
+[ -x "$SDK/libexec/cuda-native/offload/clang-linker-wrapper" ]
+expect_rc "the SDK installs libexec/cuda-native/offload/clang-linker-wrapper" $? 0
+# f32_ops PTX: the single-precision arithmetic opcodes of the PTX, one per
+# line, sorted: the multiply and the max (an operator and libdevice's
+# __nv_fmaxf, which the compiler lowers), the square root and the rounded add
+# (__nv_sqrtf and __nv_fadd_rz, which name their instruction as a builtin).
+# Time: O(PTX size).  Space: O(opcodes).
+f32_ops() {
+	awk '$1 ~ /^(mul|max|sqrt|add)(\.r[nzmp])?(\.ftz)?\.f32$/ { print $1 }' "$1" | sort -u
+}
+# Each libdevice of the SDK, one per clang major it was built for, gives the
+# same: the checks run with the clang of every major the SDK has a libdevice
+# for, among the suite's clang and the base and port clangs.
+# Time: O(majors x compile).  Space: O(1).
+ftz_seen=
+ftz_runs=0
+for ftz_clang in "$CXX" /usr/bin/clang++ /usr/local/llvm21/bin/clang++ /usr/local/llvm22/bin/clang++ /usr/local/llvm23/bin/clang++; do
+	[ -x "$ftz_clang" ] || continue
+	ftz_major=$("$ftz_clang" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\)\..*/\1/p' | sed -n 1p)
+	[ -n "$ftz_major" ] && [ -f "$SDK/nvvm/libdevice/$ftz_major/libdevice.10.bc" ] || continue
+	case " $ftz_seen " in *" $ftz_major "*) continue ;; esac
+	ftz_seen="$ftz_seen $ftz_major"
+	ftz_runs=$((ftz_runs + 1))
+	for mode in default fast; do
+		flag=
+		[ $mode = fast ] && flag=--use_fast_math
+		CUDA_NATIVE_CLANG=$ftz_clang "$SDK/bin/nvcc" -arch=sm_121 -O3 $flag -ptx \
+		    "$K/libdevice_ftz.cu" -o "$W/ftz-$ftz_major-$mode.ptx" >"$W/ftz-$ftz_major-$mode.log" 2>&1
+		rc=$?
+		[ $rc -eq 0 ] && [ -s "$W/ftz-$ftz_major-$mode.ptx" ]
+		expect_rc "clang $ftz_major: nvcc ${flag:-without --use_fast_math} links libdevice into the FTZ test kernel" $? 0
+		[ $rc -eq 0 ] || sed -n 1,4p "$W/ftz-$ftz_major-$mode.log"
+	done
+	[ "$(f32_ops "$W/ftz-$ftz_major-default.ptx" | tr '\n' ' ')" = "add.rz.f32 max.f32 mul.f32 sqrt.rn.f32 " ]
+	expect_rc "clang $ftz_major: by default the kernel and libdevice keep subnormals (add.rz, max, mul, sqrt.rn without .ftz)" $? 0
+	[ "$(f32_ops "$W/ftz-$ftz_major-fast.ptx" | tr '\n' ' ')" = "add.rz.ftz.f32 max.ftz.f32 mul.ftz.f32 sqrt.rn.ftz.f32 " ]
+	expect_rc "clang $ftz_major: under --use_fast_math the kernel and libdevice flush subnormals (add.rz, max, mul, sqrt.rn all .ftz)" $? 0
+	echo "clang $ftz_major f32 opcodes: default: $(f32_ops "$W/ftz-$ftz_major-default.ptx" | tr '\n' ' ')fast: $(f32_ops "$W/ftz-$ftz_major-fast.ptx" | tr '\n' ' ')"
+done
+[ "$ftz_runs" -ge 1 ]
+expect_rc "the FTZ checks ran with at least one libdevice of the SDK (majors:$ftz_seen)" $? 0
+
 # Time: O(arches x kernels x PTX size).  Space: O(1) beyond the PTX files.
 for arch in sm_120 sm_121 sm_120a sm_121a; do
 	for kern in vector_add builtins; do
@@ -874,7 +1028,7 @@ cp "$M/include/host_config.h" "$M/include/never_included.h"
 includes_exactly "$M" deadstub
 expect_rc "mutant: an extra header that clang never includes is noticed" $? 1
 
-# ---- the SDK and clang 21 (Tracks #2433 and #2804) ----------------------------
+# ---- the SDK and clang 21 ----------------------------
 # The two gaps of clang 21's CUDA wrapper are absorbed by the SDK: INT_MAX
 # needs <limits.h>, and the wrapper includes texture_fetch_functions.h
 # unconditionally.  mksdk.sh probes the clang that builds the tree and applies
@@ -969,8 +1123,8 @@ expect_rc "CUDART_VERSION is 13000, the same API level as CUDA_VERSION" $? 0
 grep -qx '#define CUDA_NATIVE_LEGACY_TEXTURE_REFERENCES 0' "$CN/sdk/include/texture_fetch_functions.h"
 expect_rc "texture_fetch_functions.h states that texture references do not exist" $? 0
 
-# A clang that rejects sm_121 (the base clang before the cherry-pick of
-# Track #2798) lists sm_120 and sm_120a only; nothing is silently renamed.
+# A clang that rejects sm_121 (such as an older base clang
+# without sm_121 support) lists sm_120 and sm_120a only; nothing is silently renamed.
 CUDA_NATIVE_CLANG=$W/fx/noarch121 sh "$CN/mksdk.sh" "$W/sdk-noarch121b" >"$W/noarch121.log" 2>&1
 rc=$?
 expect_rc "mksdk.sh builds with a clang that rejects sm_121" $rc 0
@@ -1029,7 +1183,7 @@ rc=$?
 expect_rc "cuda-native-clang refuses an unknown option with usage on stderr" $? 0
 "$CNC" >"$W/cnc.out" 2>"$W/cnc.err"
 rc=$?
-sh_choice=$(sh -c '. "$1"; cuda_native_clang && printf "%s" "$CN_CLANG"' sh "$CN/tools/cuda-native-clang.sh")
+sh_choice=$(sh -c '. "$1"; cuda_native_clang "$2" && printf "%s" "$CN_CLANG"' sh "$CN/tools/cuda-native-clang.sh" "$SDK")
 [ $rc -eq 0 ] && [ "$(cat "$W/cnc.out")" = "$sh_choice" ] && [ -n "$sh_choice" ]
 expect_rc "the C helper and the shell helper choose the same clang by default ($sh_choice)" $? 0
 CUDA_NATIVE_CLANG=$CXX "$CNC" --json >"$W/cnc.json" 2>"$W/cnc-json.err"
@@ -1049,10 +1203,10 @@ assert (doc["major"], doc["minor"], doc["patch"]) == (major, minor, patch)
 PY
 expect_rc "cuda-native-clang --json names the path and the version as numbers" $? 0
 # Time: O(fixtures).  Space: O(1).
-for fx in old19 nonvptx nover missing short21; do
+for fx in old19 nonvptx nover missing short21 stale; do
 	CUDA_NATIVE_CLANG=$W/fx/$fx "$CNC" >"$W/cnc-$fx.out" 2>"$W/cnc-$fx.err"
 	rc_c=$?
-	CUDA_NATIVE_CLANG=$W/fx/$fx sh -c '. "$1"; cuda_native_clang' sh "$CN/tools/cuda-native-clang.sh" >/dev/null 2>"$W/sh-$fx.err"
+	CUDA_NATIVE_CLANG=$W/fx/$fx sh -c '. "$1"; cuda_native_clang "$2"' sh "$CN/tools/cuda-native-clang.sh" "$SDK" >/dev/null 2>"$W/sh-$fx.err"
 	rc_sh=$?
 	[ $rc_c -eq 2 ] && [ $rc_sh -eq 2 ] && [ ! -s "$W/cnc-$fx.out" ] &&
 	    grep -Fq "pkg install llvm$clang_pkg" "$W/cnc-$fx.err" &&
@@ -1060,6 +1214,9 @@ for fx in old19 nonvptx nover missing short21; do
 	    grep -Fq 'set CUDA_NATIVE_CLANG' "$W/cnc-$fx.err"
 	expect_rc "the C helper and the shell helper both refuse the fixture $fx with the remedy" $? 0
 done
+[ "$(wc -l <"$W/cnc-stale.err")" -eq 1 ] && [ "$(wc -l <"$W/sh-stale.err")" -eq 1 ] &&
+    grep -q "SDK CUDA version" "$W/cnc-stale.err" && grep -q "SDK CUDA version" "$W/sh-stale.err"
+expect_rc "both finders explain an incompatible CUDA version in one line" $? 0
 CUDA_NATIVE_CLANG=$W/fx/noarch121 "$CNC" >"$W/cnc-fx.out" 2>&1
 rc=$?
 [ $rc -eq 0 ] && [ "$(cat "$W/cnc-fx.out")" = "$W/fx/noarch121" ]
@@ -1075,7 +1232,7 @@ rc=$?
 [ $rc -eq 0 ] && [ ! -s "$W/mandoc-cnc.out" ]
 expect_rc "cuda-native-clang.1 is mandoc -T lint -W warning clean" $? 0
 
-# ---- C1.1 round B: full compile, link and launch stubs ---------------------
+# ---- Full compile, link and launch stubs ---------------------
 SCHEMAS=$SDK/share/cuda-native/schema
 native_rel=$(sed -n 's/^#define CUDA_NATIVE_VERSION \([0-9][0-9]*\)$/\1/p' "$CN/sdk/include/cuda.h")
 native_version=$(printf '%d.%d.%d' \
@@ -1116,11 +1273,12 @@ from pathlib import Path
 # its manual, its usage and every option it accepts.
 accepted = {
     "nvfatbin": ["-h", "--help", "-64", "-g", "--create", "--image3",
-                 "--version", "--json"],
+                 "--image", "--version", "--json"],
 }
 usage_forms = {
     "nvfatbin": ["[-64]", "[-g]", "--create FILE",
                  "--image3=kind=elf|ptx,sm=NNN,file=INPUT",
+                 "--image=profile=sm_NNN|compute_NNN,file=INPUT",
                  "--version [--json]", "-h|--help"],
 }
 for tool, options in accepted.items():
@@ -1152,6 +1310,7 @@ for tool, options in accepted.items():
         extra = {
             "--create": ["--create", str(output)],
             "--image3": ["--image3=kind=ptx,sm=120,file=" + str(ptx)],
+            "--image": ["--image=profile=compute_120,file=" + str(ptx)],
         }.get(option, [option])
         command = [str(Path(sys.argv[3]) / "bin" / tool)] + extra + [
             "--create", str(output), image]
@@ -1696,7 +1855,7 @@ expect_rc "ptxas reports a second input as an unexpected argument" $? 0
 "$SDK/bin/fatbinary" -64 --create "$W/stray.fatbin" stray.o \
     --image3=kind=elf,sm=120,file="$W/direct.elf" >"$W/stray.out" 2>"$W/stray.err"
 rc=$?
-[ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3=' \
+[ $rc -eq 2 ] && grep -Fqx 'fatbinary: unexpected argument stray.o; images are given with --image3= or --image=' \
     "$W/stray.err" && [ ! -e "$W/stray.fatbin" ]
 expect_rc "fatbinary reports a stray operand as an unexpected argument" $? 0
 ! grep -Eqi 'real assembler is not provided|not an assembler|placeholder' "$CN/man/nvptxas.1"

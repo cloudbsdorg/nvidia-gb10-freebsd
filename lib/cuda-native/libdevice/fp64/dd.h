@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/dd.inc - double-double arithmetic and the exponent helpers the double
- * precision parts of libdevice are built on (Track #2433, S4b).  A cn_dd is
+ * fp64/dd.h - double-double arithmetic and the exponent helpers the double
+ * precision parts of libdevice are built on.  A cn_dd is
  * an unevaluated sum hi + lo of two doubles with |lo| <= ulp(hi) / 2, about
  * 104 bits of precision.  The error-free transformations (two_sum, two_prod
  * by fma) and the add, multiply, divide and square root below are the

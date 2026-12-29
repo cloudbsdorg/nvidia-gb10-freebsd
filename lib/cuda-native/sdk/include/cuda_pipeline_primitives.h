@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_pipeline_primitives.h> - cuda-native SDK (Track #2433).  The pipeline
+ * <cuda_pipeline_primitives.h> - cuda-native SDK.  The pipeline
  * primitives of the CUDA Programming Guide, written from its public
  * description of the asynchronous copy:
  *

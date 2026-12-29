@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp8/convert.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/fp8/convert.h> - cuda-native SDK.  The
  * conversion functions of the CUDA Math API between the 8-bit formats and
  * double, float, half and bfloat16, single and in pairs:
  *

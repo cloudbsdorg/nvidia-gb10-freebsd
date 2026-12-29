@@ -2,9 +2,9 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/roots.inc - sqrt, rsqrt, cbrt, rcbrt, hypot, rhypot, the 3- and
+ * fp64/roots.h - sqrt, rsqrt, cbrt, rcbrt, hypot, rhypot, the 3- and
  * 4-dimensional norms and their reciprocals, and the n-dimensional norm, in
- * double (Track #2433, S4b).  Documented bounds (CUDA Math API): sqrt 0 (it is
+ * double.  Documented bounds (CUDA Math API): sqrt 0 (it is
  * the sqrt.rn instruction), cbrt 1, rcbrt 1, rsqrt 1, hypot 2, rhypot 1,
  * norm3d 2, norm4d 2, rnorm3d 1, rnorm4d 1; norm and rnorm have no bound
  * (the API calls them fast algorithms that lose accuracy to round-off) and

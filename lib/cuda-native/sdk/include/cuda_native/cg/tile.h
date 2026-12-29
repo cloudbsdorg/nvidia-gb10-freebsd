@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * cuda_native/cg/tile.h - cuda-native SDK (Track #2433): the partitions of the
+ * cuda_native/cg/tile.h - cuda-native SDK: the partitions of the
  * Cooperative Groups API: thread_block_tile<Size> and tiled_partition, and
  * coalesced_group and coalesced_threads.  Written from the public Cooperative
  * Groups chapter of the CUDA Programming Guide; <cooperative_groups.h> is the

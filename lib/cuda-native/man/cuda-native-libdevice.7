@@ -1,6 +1,6 @@
 .\" Copyright (c) 2026 REVYTECH, Inc.
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 13, 2026
+.Dd December 22, 2026
 .Dt CUDA-NATIVE-LIBDEVICE 7
 .Os
 .Sh NAME
@@ -25,6 +25,24 @@ from
 .Pa lib/cuda-native/libdevice/libdevice.cu ,
 one translation unit of parts, one directory per domain, with the clang that
 will link it, so the bitcode and the user's code agree on the data layout.
+It is built once per clang major the SDK supports, each by a clang of that
+major, as
+.Pa nvvm/libdevice/ Ns Ar major Ns Pa /libdevice.10.bc ;
+.Xr nvcc 1
+and the SDK's
+.Pa bin/clang++
+give each clang the one of its major (see
+.Xr cuda-native-toolchain 7 ) .
+clang marks every device module with the module flag
+.Ql nvvm-reflect-ftz ,
+whose LLVM behaviour is Override and whose value is the flush-to-zero mode
+of that compile; two modules with different values do not link.
+The build therefore drops that flag from the bitcode, so a
+.Fl fcuda-flush-denormals-to-zero
+compile
+.Pq Xr nvcc 1 Fl -use_fast_math
+links it as a default compile does, and the user's module alone sets the
+mode.
 The sources are our own, written from the CUDA Math API reference (the
 function list, the rounding of each, the documented maximum error), the PTX
 ISA (the instruction each rounded or approximate form is), and public
@@ -42,24 +60,24 @@ standing in for the instructions.
 .Ss Domains
 .Bl -tag -width "convert" -compact
 .It int
-.Pq Pa int/bits.inc , Pa int/simd.inc ,
+.Pq Pa int/bits.h , Pa int/simd.h ,
 113 functions: abs, min, max, popc, clz, ffs, brev, byte_perm, mulhi, mul24,
 the 64-bit high products, the averages, sad, and the 2 x 16 and 4 x 8 SIMD
 operations of the Math API, bit for bit.
 .It convert
-.Pq Pa convert/arith.inc , Pa convert/cvt.inc , Pa convert/bitcast.inc ,
+.Pq Pa convert/arith.h , Pa convert/cvt.h , Pa convert/bitcast.h ,
 134: add, sub, mul, div, reciprocal, square root and fma with a rounding mode
 in float and double, 1/sqrt rounded to nearest, the conversions between the
 floating point and integer types with a rounding mode, binary16, and the bit
 reinterpretations.
 .It fp64
-.Pq Pa fp64/*.inc ,
+.Pq Pa fp64/*.h , Pa fp64/tables.inc ,
 double: exp and log families, pow, the trigonometric and inverse functions with
 Payne-Hanek reduction, the hyperbolic functions, the roots and norms, the
 error function family and its inverses, gamma, the Bessel functions, and the
 exact functions (rounding to integers, fmod, remainder, scaling, nextafter).
 .It fp32
-.Pq Pa fp32/*.inc ,
+.Pq Pa fp32/*.h ,
 float: each float function is the double function of
 .Pa fp64
 evaluated on the widened argument and rounded once; the approximate forms
@@ -110,8 +128,24 @@ from their definitions
 .Xr libdevice-ulp 1 ,
 .Xr cuda-native-toolchain 7
 .Sh CAVEATS
-Subnormal arguments and results are handled as numbers, not flushed to zero;
-the approximate forms follow the PTX approximate instructions.
+Subnormal arguments and results are handled as numbers, not flushed to zero,
+in a default compile; the approximate forms follow the PTX approximate
+instructions.
+Under
+.Fl -use_fast_math
+.Pq Fl fcuda-flush-denormals-to-zero
+every single-precision instruction of the library takes its
+.Ql .ftz
+form, with every supported clang.
+The library holds two builds of its parts, one as written and one with the
+.Ql .ftz
+forms, and each
+.Fn __nv_*
+function calls one or the other on
+.Ql __nvvm_reflect("__CUDA_FTZ") ,
+which the compiler replaces by the flush-to-zero mode of the user's module.
+Inlined into an optimised compile, only the build that mode picks is left in
+the PTX; an unoptimised compile keeps both and calls the one it picks.
 .Fn norm
 and
 .Fn rnorm

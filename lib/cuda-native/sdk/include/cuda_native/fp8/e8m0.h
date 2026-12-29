@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp8/e8m0.h> - cuda-native SDK (Track #2433).  The E8M0
+ * <cuda_native/fp8/e8m0.h> - cuda-native SDK.  The E8M0
  * scale of the CUDA Math API: eight exponent bits, no sign and no mantissa,
  * the block scale of the microscaling formats.  The value of the code x is
  * 2^(x - 127), and the code 255 is NaN.

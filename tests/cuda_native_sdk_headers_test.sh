@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # cuda_native_sdk_headers_test.sh - the SDK headers ggml-cuda needs besides
-# the half types (Track #2433): <cooperative_groups.h> and
+# the half types: <cooperative_groups.h> and
 # <cooperative_groups/reduce.h> and <cuda_pipeline.h> (<nvml.h> and the
 # libnvidia-ml shim have their own suite, tests/libnvidia_ml_test.sh).
 #
@@ -88,7 +88,9 @@ rc=$?
 [ $rc -eq 0 ] || { bad "mklibs.sh builds the libraries the SDK tree carries (rc=$rc)"; sed -n 1,10p "$W/mklibs.err"; finish; }
 CUDA_NATIVE_LIBDIR=$W/libs
 export CUDA_NATIVE_LIBDIR
-sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
+# The SDK is built by the clang the suite compiles with, so the libdevice
+# at the SDK root is the one of its major (cuda-native-toolchain(7)).
+CUDA_NATIVE_CLANG=$CXX sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
 rc=$?
 expect_rc "mksdk.sh builds the SDK tree" $rc 0
 [ $rc -eq 0 ] || { sed -n 1,10p "$W/mksdk.err"; finish; }

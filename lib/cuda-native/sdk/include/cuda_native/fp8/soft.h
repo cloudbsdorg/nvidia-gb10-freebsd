@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp8/soft.h> - cuda-native SDK (Track #2433).  The software
+ * <cuda_native/fp8/soft.h> - cuda-native SDK.  The software
  * conversions of the 8-bit formats: a binary64 value to a code and a code to
  * a binary32 value, exact, in integer arithmetic on the bit patterns.  The
  * host path of every conversion is these two functions; the device path uses

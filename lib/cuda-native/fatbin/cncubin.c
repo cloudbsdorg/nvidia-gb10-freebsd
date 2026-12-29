@@ -331,9 +331,10 @@ entry_number(const char **at, unsigned long *value)
 	return 0;
 }
 
-/* "entry NAME BYTES REGISTERS SHARED LOCAL", and nothing after it. */
+/* "entry NAME BYTES REGISTERS SHARED LOCAL" (and, in version 2, the bytes of
+ * the constant data), and nothing after it. */
 static int
-entry_parse(const char *line, struct cncubin_entry *e)
+entry_parse(const char *line, int version, struct cncubin_entry *e)
 {
 	const char *p = line + sizeof(CNCUBIN_ENTRY_PREFIX) - 1, *blank;
 	size_t n;
@@ -353,10 +354,135 @@ entry_parse(const char *line, struct cncubin_entry *e)
 	if (entry_number(&p, &e->code_bytes) != 0 ||
 	    entry_number(&p, &e->gprs) != 0 ||
 	    entry_number(&p, &e->shared_bytes) != 0 ||
-	    entry_number(&p, &e->local_bytes) != 0 || *p != '\0')
+	    entry_number(&p, &e->local_bytes) != 0)
+		return -1;
+	e->const_bytes = 0;
+	if (version == 2 && entry_number(&p, &e->const_bytes) != 0)
+		return -1;
+	if (*p != '\0' || e->const_bytes > CNCUBIN_CONST_MAX)
 		return -1;
 	return e->code_bytes == 0 || e->code_bytes > CNCUBIN_CODE_MAX ||
 	    e->gprs > CNCUBIN_GPRS_MAX ? -1 : 0;
+}
+
+/* One line "WORD [NAME] N..." of the module block: single spaces, decimal
+ * digits only; the name (when asked for) has no blank.  0, or -1. */
+static int
+block_fields(const char *line, const char *word, int named,
+    unsigned long *n, unsigned count)
+{
+	const char *p = line + strlen(word);
+	unsigned i;
+
+	if (strncmp(line, word, strlen(word)) != 0 || *p != ' ')
+		return -1;
+	p++;
+	if (named) {
+		const char *blank = strchr(p, ' ');
+
+		if (blank == NULL || blank == p ||
+		    (size_t)(blank - p) > CNCUBIN_NAME_MAX)
+			return -1;
+		p = blank + 1;
+	}
+	for (i = 0; i < count; i++) {
+		const char *q = p;
+
+		if (entry_number(&q, &n[i]) != 0 || (i + 1 < count) !=
+		    (q > p && q[-1] == ' '))
+			return -1;
+		p = q;
+	}
+	return *p == '\0' ? 0 : -1;
+}
+
+/* The names of the module block seen so far: an open-addressing set of the
+ * places of the names in the answer, so that a name twice is found without
+ * a scan of all of them.  at is the byte after "var " of the line, 0 for a
+ * free slot (the first line of an answer is the magic, so no name is there). */
+struct name_set {
+	struct name_slot {
+		size_t at;
+		size_t len;
+	} *slots;
+	size_t mask;
+};
+
+/* Add the name at a place to the set; 0, or -1 when it is there already. */
+static int
+name_add(struct name_set *set, const uint8_t *a, size_t at, size_t len)
+{
+	size_t h = 14695981039346656037ULL, i;
+
+	for (i = 0; i < len; i++)
+		h = (h ^ a[at + i]) * 1099511628211ULL;
+	for (i = h & set->mask; set->slots[i].at != 0; i = (i + 1) & set->mask)
+		if (set->slots[i].len == len &&
+		    memcmp(a + set->slots[i].at, a + at, len) == 0)
+			return -1;
+	set->slots[i].at = at;
+	set->slots[i].len = len;
+	return 0;
+}
+
+/* One var line of the module block against the region: in order, inside it,
+ * of a name that is new, and with no values or all of them.  The bytes are
+ * skipped.  0, or -1. */
+static int
+var_block(const uint8_t *a, size_t size, size_t *pos, const unsigned long *m,
+    unsigned long *end, struct name_set *names)
+{
+	unsigned long v[3];
+	char line[512];
+	size_t at = *pos + sizeof("var ") - 1;
+	long len;
+
+	len = answer_line(a, size, *pos, line, sizeof(line));
+	if (len < 0 || block_fields(line, "var", 1, v, 3) != 0)
+		return -1;
+	*pos += (size_t)len;
+	if (v[1] == 0 || v[0] < *end || v[0] > m[0] || v[1] > m[0] - v[0] ||
+	    (v[2] != 0 && v[2] != v[1]))
+		return -1;
+	/* block_fields has seen the name: it ends at the next blank */
+	if (name_add(names, a, at, strcspn(line + sizeof("var ") - 1, " ")) != 0)
+		return -1;
+	*end = v[0] + v[1];
+	if (v[2] == 0)
+		return 0;
+	if (v[2] > size - *pos || size - *pos - v[2] < 1 ||
+	    a[*pos + v[2]] != '\n')
+		return -1;
+	*pos += v[2] + 1;
+	return 0;
+}
+
+/* The module data region of a version 2 answer: the module line and its var
+ * lines (a var with values is followed by that many bytes and a newline).
+ * The variables lie in order inside the region and do not overlap.  The
+ * position moves past the block; 0, or -1. */
+static int
+module_block(const uint8_t *a, size_t size, size_t *pos, const char *first)
+{
+	unsigned long m[3], end = 0, i;
+	struct name_set names;
+	int rc = 0;
+
+	if (block_fields(first, "module", 0, m, 3) != 0 || m[0] == 0 ||
+	    m[0] > CNCUBIN_MODULE_MAX || m[1] == 0 || m[1] > CNCUBIN_ALIGN_MAX ||
+	    (m[1] & (m[1] - 1)) != 0 || m[2] == 0 || m[2] > CNCUBIN_VARS_MAX)
+		return -1;
+	/* twice the variables, rounded to a power of two: never full */
+	for (names.mask = 1; names.mask < 2 * m[2]; names.mask <<= 1)
+		;
+	names.slots = calloc(names.mask, sizeof(*names.slots));
+	if (names.slots == NULL)
+		return -1;
+	names.mask--;
+	for (i = 0; rc == 0 && i < m[2]; i++)
+		rc = var_block(a, size, pos, m, &end, &names);
+	free(names.slots);
+	return rc;
 }
 
 /* Keep one entry in the list the caller asked for. */
@@ -377,6 +503,50 @@ entry_keep(struct cncubin_entry **list, size_t *count, size_t *cap,
 	return 0;
 }
 
+/* The magic line of an answer, and the module block that may follow it in
+ * version 2.  The version, or 0 when the head is not good; pos moves past
+ * what was read. */
+static int
+answer_head(const uint8_t *answer, size_t size, size_t *pos)
+{
+	char line[512];
+	long len;
+	int version;
+
+	len = answer_line(answer, size, 0, line, sizeof(line));
+	if (len < 0 || (strcmp(line, "NVPTXIMG 1") != 0 &&
+	    strcmp(line, "NVPTXIMG 2") != 0))
+		return 0;
+	version = line[sizeof("NVPTXIMG ") - 1] - '0';
+	*pos = (size_t)len;
+	if (version != 2 || *pos >= size)
+		return version;
+	len = answer_line(answer, size, *pos, line, sizeof(line));
+	if (len < 0 || strncmp(line, "module ", 7) != 0)
+		return version;
+	*pos += (size_t)len;
+	return module_block(answer, size, pos, line) == 0 ? version : 0;
+}
+
+/* The entry whose line was read, checked against the bytes after it; pos
+ * moves past its code and, in version 2, its constant data.  0, or -1. */
+static int
+entry_bytes(const uint8_t *answer, size_t size, size_t *pos, int version,
+    const struct cncubin_entry *e)
+{
+	if (e->code_bytes > size - *pos || size - *pos - e->code_bytes < 1 ||
+	    answer[*pos + e->code_bytes] != '\n')
+		return -1;
+	*pos += e->code_bytes + 1;
+	if (version != 2)
+		return 0;
+	if (e->const_bytes > size - *pos || size - *pos - e->const_bytes < 1 ||
+	    answer[*pos + e->const_bytes] != '\n')
+		return -1;
+	*pos += e->const_bytes + 1;
+	return 0;
+}
+
 /* Time: O(answer bytes).  Space: O(kernels). */
 enum cncubin_error
 cncubin_answer_entries(const uint8_t *answer, size_t size,
@@ -384,15 +554,14 @@ cncubin_answer_entries(const uint8_t *answer, size_t size,
 {
 	char line[512];
 	struct cncubin_entry e, *list = NULL;
-	size_t pos, n = 0, cap = 0;
+	size_t pos = 0, n = 0, cap = 0;
 	long len;
-	int ended = 0;
+	int ended = 0, version;
 	enum cncubin_error err = CNCUBIN_E_ANSWER;
 
-	len = answer_line(answer, size, 0, line, sizeof(line));
-	if (len < 0 || strcmp(line, "NVPTXIMG 1") != 0)
+	version = answer_head(answer, size, &pos);
+	if (version == 0)
 		goto out;
-	pos = (size_t)len;
 	while (pos < size) {
 		len = answer_line(answer, size, pos, line, sizeof(line));
 		if (len < 0)
@@ -402,11 +571,9 @@ cncubin_answer_entries(const uint8_t *answer, size_t size,
 			ended = 1;
 			break;
 		}
-		if (entry_parse(line, &e) != 0 || e.code_bytes > size - pos ||
-		    size - pos - e.code_bytes < 1 ||
-		    answer[pos + e.code_bytes] != '\n')
+		if (entry_parse(line, version, &e) != 0 ||
+		    entry_bytes(answer, size, &pos, version, &e) != 0)
 			goto out;
-		pos += e.code_bytes + 1;
 		if (entries != NULL && entry_keep(&list, &n, &cap, &e) != 0) {
 			err = CNCUBIN_E_NOMEM;
 			goto out;

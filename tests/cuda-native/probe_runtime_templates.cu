@@ -3,7 +3,7 @@
 //
 // probe_runtime_templates.cu - the C++ templates of cuda_runtime.h: the
 // typed forms of the Runtime API that ggml, PyTorch and CMake's compiler
-// probe call (Track #2433).  The file is compiled on the host only.
+// probe call.  The file is compiled on the host only.
 #include <cuda_runtime.h>
 
 __global__ void probe_kernel(int *p)

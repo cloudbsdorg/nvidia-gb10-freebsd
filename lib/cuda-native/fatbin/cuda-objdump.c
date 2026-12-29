@@ -275,6 +275,7 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
     const uint8_t **bytes, size_t *container_size, const char **source)
 {
 	size_t size = 0;
+	size_t section_size;
 	size_t offset = 0;
 	enum cntool_read_result reason;
 	enum fatbin_section_result rc;
@@ -288,11 +289,11 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 	if (looks_like_container(*owned, size) ||
 	    cncubin_has_magic(*owned, size))
 		return;
-	/* The file is not a container: the bytes we read are of no use to
-	 * us, and the section is read again. */
-	free(*owned);
-	*owned = NULL;
-	rc = read_fatbin_section(path, section, &size);
+	/* The file is not a container: the section is read from it.  The bytes
+	 * we read stay ours until the file proves to be an ELF file, so that a
+	 * file that is not one is still described by the bytes of *bytes. */
+	section_size = 0;
+	rc = read_fatbin_section(path, section, &section_size);
 	if (rc == FATBIN_SECTION_MISSING)
 		cntool_fail(TOOL_NAME, 1, "no %s section in %s", FATBIN_SECTION,
 		    path);
@@ -301,6 +302,9 @@ load_container(const char *path, uint8_t **owned, uint8_t **section,
 		 * the bytes. */
 		return;
 	}
+	free(*owned);
+	*owned = NULL;
+	size = section_size;
 	*source = "section";
 	/* The container is inside the section; it usually starts at its
 	 * first byte. */

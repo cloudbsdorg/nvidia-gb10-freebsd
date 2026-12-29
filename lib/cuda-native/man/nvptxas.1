@@ -44,6 +44,145 @@ and the PTX text itself; see
 The device code is therefore compiled when the program is built, and the PTX
 stays in the cubin so that the loader can compile it again for another chip
 or for a newer compiler.
+Before invoking the helper, the assembler expands unpredicated register
+forms of signed integer
+.Li abs ,
+.Li popc ,
+.Li clz ,
+.Li brev ,
+.Li cnot.b32
+and floating-point
+.Li copysign .
+For these expansions, load immediate operands into registers first.
+Predicated instructions pass through to the helper unchanged.
+The set comparisons eq, ne, lt, le, gt and ge support s32 and u32
+sources and s32, u32 and f32 results.
+The slct register forms select b32, s32, u32 or f32 values using
+an s32 condition.
+All six testp classifications accept f32 and f64 registers.
+The sign does not affect classification.
+The bfi.b32 and bfi.b64 register forms use the low byte of each count.
+The bmsk.b32 forms support clamp and wrap modes with register counts.
+The lop3.b32 form takes three registers and an unsigned decimal or
+hexadecimal byte literal.
+The bfind register forms support signed and unsigned words and double
+words with or without shiftamt.
+The szext register forms support clamp and wrap for s32 and u32.
+The dp2a register forms support both byte pairs and independent
+signedness for each packed input.
+The mul24 and nonsaturating mad24 register forms select low or high
+words of signed and unsigned products.
+The sad register forms support 16-bit, 32-bit and 64-bit integers.
+The vadd4, vavrg4, vabsdiff4, vmin4 and vmax4 forms accept unsigned
+register operands with the default full byte mask and no modifiers.
+The same restrictions apply to vadd2, vsub2, vavrg2, vabsdiff2,
+vmin2 and vmax2 with two halfword lanes.
+The unsigned scalar vadd, vsub, vabsdiff, vmin and vmax forms accept
+two full-word sources without selectors or secondary operations.
+The mov.u32 forms of %laneid, %lanemask_eq, %lanemask_lt, %lanemask_le,
+%lanemask_ge and %lanemask_gt use the linear thread rank within the block.
+The masks compare all warp positions, including inactive lanes.
+The register forms of neg and abs support f16, bf16 and their packed
+pairs without the flush-to-zero modifier.
+The same types support unmodified min and max.
+They select the numeric operand when only one input is NaN and order
+negative zero below positive zero.
+The cvt.rn.f16x2.f32 and cvt.rn.bf16x2.f32 register forms round each
+source to nearest even and place the first source in the high half.
+The cvt.rn.satfinite.e2m1x2.f32 register form packs two FP4 values
+into a b8 destination, with the first input in the high nibble.
+The cvt.rp.satfinite.ue8m0x2.f32 and cvt.rz.satfinite.ue8m0x2.f32
+forms pack two unsigned exponent scales into a b16 register.
+Use cvt.rn.bf16x2.ue8m0x2 to expand the scales to a bfloat pair.
+The cvt.rn.satfinite.e4m3x2.f32 and cvt.rn.satfinite.e5m2x2.f32
+register forms round to nearest even, clamp overflow to the largest
+finite magnitude and place the first source in the high byte.
+The reverse cvt.rn.f16x2 forms expand both bytes to packed half precision.
+The add, sub and mul register forms for f16, f16x2, bf16 and bf16x2
+round each lane independently to nearest even with default or explicit
+.Li .rn
+rounding.
+The add.f32.f16, add.f32.bf16, sub.f32.f16 and sub.f32.bf16 register
+forms widen the first source exactly before binary32 arithmetic with
+rounding to nearest even.
+The fma.f32.f16 and fma.f32.bf16 register forms widen both factors
+before a fused binary32 multiply-add with default or explicit .rn rounding.
+The cvt.rna.tf32.f32 register form rounds ties away from zero.
+The movmatrix.sync.aligned.m8n8.trans.b16 register form transposes
+a full warp of packed elements using two indexed shuffles.
+The stmatrix.sync.aligned.m8n8 shared b16 forms store one, two or four
+matrices with optional transpose and a simple 32-bit shared address
+register.
+Each group of eight address lanes supplies the row bases for one matrix.
+All lanes must participate in both matrix operations.
+The mma.sync.aligned forms with binary32 accumulators and BF16
+(m16n8k16, m16n8k8), TF32 (m16n8k8, m16n8k4) or FP8 (m16n8k32, E4M3 and
+E5M2 in either order) operands, the kind::f8f6f4 m16n8k32 forms, and the
+block-scaled kind::mxf8f6f4, kind::mxf4 and kind::mxf4nvf4 forms with
+immediate selectors expand to indexed shuffles and fused binary32
+multiply-adds of exactly decoded elements.
+Each element is multiplied by its scale before its product, so a scale that
+carries an element beyond the binary32 range gives infinity.
+The scale byte selector must be a multiple of the scale vector size and
+below four, thread-id-a must be 0 or 1 and thread-id-b 0 to 3.
+Any block-scaled form that breaks these limits, uses a register selector
+or pairs a scale type with a vector size its kind does not allow passes
+through unchanged for the compiler to report.
+The summation order differs from a tensor core, which the PTX ISA leaves
+unspecified.
+Half precision accumulators and the FP8 m16n8k16 shape pass through
+unchanged for the compiler to report.
+The mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 and
+mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 register forms
+use warp shuffles and integer arithmetic for signed byte products.
+Accumulation wraps at 32 bits.
+The mma.sync.aligned.m16n8k4.row.col.f32.tf32.tf32.f32 and
+mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 forms gather
+TF32 register fragments and accumulate with binary32 fused multiply-add
+in increasing depth order.
+The mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 form widens
+each packed BF16 pair and accumulates in the same order.
+The mma.sync.aligned.m16n8k32.row.col.f32 forms, with or without
+kind::f8f6f4, take e4m3 or e5m2 for either operand.
+Each packed byte is widened exactly to binary32 and accumulated in
+increasing depth order.
+Binary16 accumulators and the sparse and block scaled forms stay unsupported.
+For m16n8k8.row.col with two binary16 inputs, C and D must both use
+packed binary16 pairs or both use binary32 registers.
+The assembler widens half inputs, accumulates in binary32 and rounds
+packed results to nearest with ties to even after the last product.
+Rounding can differ from tensor hardware.
+All lanes must participate in these matrix operations.
+Funnel shifts accept register operands in both wrap and clamp modes.
+Global vector loads and stores accept v2 and v4 with b32, b64 or f32
+elements and a simple address register.
+Load destinations must be distinct and separate from the address.
+Prefetch and cache priority hints with simple register addresses emit no
+code.
+The native driver serializes launches even when the caller allows
+programmatic stream serialization.
+Unpredicated
+.Li griddepcontrol.wait
+and
+.Li griddepcontrol.launch_dependents
+therefore emit no code.
+Comments before the terminating semicolon are accepted.
+A grid control at module scope is invalid.
+The lowerer leaves it unchanged so the compiler can report the unexpected
+.Li griddepcontrol
+token.
+Move the instruction into the intended kernel or device function, or remove it.
+Byte permutation accepts a register selector and all six specialized modes.
+An unpredicated exit in a kernel lowers to ret, including when comments
+precede its semicolon.
+An exit in a device function passes through unchanged.
+Uniform global loads of 32-bit and 64-bit scalars from register addresses
+use ordinary loads under the uniform read-only address contract.
+The atom.global.inc.u32 and atom.global.dec.u32 register forms use
+compare-and-swap retries.
+Sources containing the internal label prefix __cn_retry_ pass these
+counter instructions through to avoid label collisions.
+The original PTX remains in the cubin.
 A PTX that the helper cannot lower fails the build, with the kernel and the
 instruction the helper names.
 A PTX with no
@@ -70,6 +209,10 @@ The input must contain exactly one
 line, and its architecture must equal
 .Fl -gpu-name ;
 a mismatch is refused with a diagnostic naming both.
+A line comment
+.Pq Li //
+may follow the architecture directly.
+The original PTX in the cubin retains the comment.
 It must also contain a
 .Li .version
 line, whose number goes into the header of the cubin.

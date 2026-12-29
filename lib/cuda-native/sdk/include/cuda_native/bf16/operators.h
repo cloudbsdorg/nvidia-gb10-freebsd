@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/operators.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/bf16/operators.h> - cuda-native SDK.  The C++
  * operators of __nv_bfloat16 and __nv_bfloat162, under the opt-out macros of
  * the CUDA Math API: __CUDA_NO_BFLOAT16_OPERATORS__ takes the scalar
  * operators away and __CUDA_NO_BFLOAT162_OPERATORS__ the pair ones.  The

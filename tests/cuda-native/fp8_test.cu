@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// fp8_test.cu - cuda-native SDK test input (Track #2433): cuda_fp8.h, the
+// fp8_test.cu - cuda-native SDK test input: cuda_fp8.h, the
 // two 8-bit floating-point formats of the CUDA Math API.
 //
 // Host side (clang -x cuda --cuda-host-only, linked and run): main() checks

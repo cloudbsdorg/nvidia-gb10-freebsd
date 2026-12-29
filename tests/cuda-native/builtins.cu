@@ -1,10 +1,10 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// builtins.cu - cuda-native toolchain test input (Track #2380): the builtin
+// builtins.cu - cuda-native toolchain test input: the builtin
 // variables, shared memory, a barrier, atomics and a warp shuffle.  It also
 // includes the two half-precision headers, the Cooperative Groups headers, the
-// pipeline header and nvml.h (Track #2433), so the toolchain suite compiles
+// pipeline header and nvml.h, so the toolchain suite compiles
 // every header of the SDK tree and the "clang includes exactly the headers of
 // the tree" check holds.
 
@@ -19,6 +19,7 @@
 #include <cuda_fp8.h>
 #include <cuda_pipeline.h>
 #include <library_types.h>
+#include <math_constants.h>
 #include <nvml.h>
 
 // Both spellings of noinline: the CUDA keyword and the GNU attribute that

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cooperative_groups/reduce.h> - cuda-native SDK (Track #2433).  The
+ * <cooperative_groups/reduce.h> - cuda-native SDK.  The
  * reduce() collective of the Cooperative Groups API and its operators, for a
  * thread_block_tile and a coalesced_group.  Every thread of the group gets the
  * result.  The operands are combined in an order the API leaves open, so an

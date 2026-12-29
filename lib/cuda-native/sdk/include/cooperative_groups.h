@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cooperative_groups.h> - cuda-native SDK (Track #2433).  The Cooperative
+ * <cooperative_groups.h> - cuda-native SDK.  The Cooperative
  * Groups API of the CUDA Programming Guide, as far as ggml-cuda, PyTorch and
  * the CUDA samples use it:
  *

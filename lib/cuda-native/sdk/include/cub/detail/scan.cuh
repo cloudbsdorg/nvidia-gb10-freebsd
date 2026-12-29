@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/scan.cuh> - cuda-native SDK (Track #2433).  The device-wide
+ * <cub/detail/scan.cuh> - cuda-native SDK.  The device-wide
  * prefix sum the scan, and the radix sort's offsets, are built on: three
  * kernels over tiles of SCAN_TILE items.
  *

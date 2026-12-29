@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// dp4a_test.cu - cuda-native SDK test input (Track #2433): __dp4a, __dp2a_lo
+// dp4a_test.cu - cuda-native SDK test input: __dp4a, __dp2a_lo
 // and __dp2a_hi, the integer dot products with a 32-bit accumulator.
 //
 // Host side: the functions are host and device functions, so the host run

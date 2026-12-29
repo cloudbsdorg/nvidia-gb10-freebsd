@@ -2,15 +2,31 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda.h> - cuda-native SDK: the clean-room Driver API subset implemented by
+ * <cuda.h> - cuda-native SDK: the Driver API subset implemented by
  * libcuda(3).  Numeric ABI values come from NVIDIA's public Driver API
  * reference, not from a CUDA toolkit header.
  */
 #ifndef CUDA_NATIVE_CUDA_H_
 #define CUDA_NATIVE_CUDA_H_
 
+/* FreeBSD uses the default C calling convention. */
+#define CUDAAPI
+
 #include <stddef.h>
 #include <stdint.h>
+
+/*
+ * In an SDK tree, mksdk.sh writes cuda_native_libdevice.h beside this file:
+ * it refuses a CUDA compile by a clang whose major is not the one the
+ * libdevice of this --cuda-path was built by, naming the --cuda-path to use
+ * or the majors the SDK has (cuda-native-toolchain(7)).  clang includes this
+ * header in every CUDA compile, before it links libdevice.
+ */
+#if defined(__has_include)
+#if __has_include("cuda_native_libdevice.h")
+#include "cuda_native_libdevice.h"
+#endif
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,31 +42,68 @@ extern "C" {
 typedef uint32_t cuuint32_t;
 typedef uint64_t cuuint64_t;
 
+/* One ABI table supplies both CUresult and the driver error strings. */ \
+#define CUDA_NATIVE_DRIVER_RESULTS(ENTRY) \
+	ENTRY(CUDA_SUCCESS, 0, \
+	    "The operation completed successfully.") \
+	ENTRY(CUDA_ERROR_INVALID_VALUE, 1, \
+	    "An argument or option has an invalid value.") \
+	ENTRY(CUDA_ERROR_OUT_OF_MEMORY, 2, \
+	    "The operation could not allocate enough memory.") \
+	ENTRY(CUDA_ERROR_NOT_INITIALIZED, 3, \
+	    "The driver has not been initialized with cuInit.") \
+	ENTRY(CUDA_ERROR_DEINITIALIZED, 4, \
+	    "The driver is shutting down.") \
+	ENTRY(CUDA_ERROR_NO_DEVICE, 100, \
+	    "No usable compute device is available.") \
+	ENTRY(CUDA_ERROR_INVALID_DEVICE, 101, \
+	    "The device ordinal or handle is not valid.") \
+	ENTRY(CUDA_ERROR_INVALID_IMAGE, 200, \
+	    "The module image is not valid.") \
+	ENTRY(CUDA_ERROR_INVALID_CONTEXT, 201, \
+	    "The context is absent, inactive, or not valid.") \
+	ENTRY(CUDA_ERROR_ALREADY_MAPPED, 208, \
+	    "Part of the range is mapped already.") \
+	ENTRY(CUDA_ERROR_NO_BINARY_FOR_GPU, 209, "No compatible device image was found.") \
+	ENTRY(CUDA_ERROR_NOT_MAPPED, 211, \
+	    "No memory is mapped in the range.") \
+	ENTRY(CUDA_ERROR_INVALID_PTX, 218, \
+	    "The PTX text is not valid.") \
+	ENTRY(CUDA_ERROR_JIT_COMPILER_NOT_FOUND, 221, \
+	    "The PTX compiler is not installed: install it or set CUDA_NATIVE_PTX_COMPILER.") \
+	ENTRY(CUDA_ERROR_UNSUPPORTED_EXEC_AFFINITY, 224, "Execution affinity is unavailable.") \
+	ENTRY(CUDA_ERROR_FILE_NOT_FOUND, 301, \
+	    "The requested file does not exist.") \
+	ENTRY(CUDA_ERROR_OPERATING_SYSTEM, 304, \
+	    "An operating system call failed.") \
+	ENTRY(CUDA_ERROR_INVALID_HANDLE, 400, \
+	    "The handle is not valid.") \
+	ENTRY(CUDA_ERROR_NOT_FOUND, 500, \
+	    "The requested symbol or object was not found.") \
+	ENTRY(CUDA_ERROR_NOT_READY, 600, \
+	    "The asynchronous work is not complete yet.") \
+	ENTRY(CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES, 701, \
+	    "The launch asks for more resources than the device has.") \
+	ENTRY(CUDA_ERROR_LAUNCH_TIMEOUT, 702, \
+	    "The launch did not finish in time.") \
+	ENTRY(CUDA_ERROR_PRIMARY_CONTEXT_ACTIVE, 708, \
+	    "The primary context is already active.") \
+	ENTRY(CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED, 712, \
+	    "Part of the host memory is registered already.") \
+	ENTRY(CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED, 713, \
+	    "The host memory is not registered.") \
+	ENTRY(CUDA_ERROR_LAUNCH_FAILED, 719, \
+	    "The launch failed.") \
+	ENTRY(CUDA_ERROR_NOT_SUPPORTED, 801, \
+	    "The requested operation is not supported by this provider.") \
+	ENTRY(CUDA_ERROR_UNKNOWN, 999, \
+	    "The driver reported an unknown error.")
+
+#define CUDA_NATIVE_RESULT_CODE(name, code, text) name = code,
 typedef enum CUresult_enum {
-	CUDA_SUCCESS = 0,
-	CUDA_ERROR_INVALID_VALUE = 1,
-	CUDA_ERROR_OUT_OF_MEMORY = 2,
-	CUDA_ERROR_NOT_INITIALIZED = 3,
-	CUDA_ERROR_DEINITIALIZED = 4,
-	CUDA_ERROR_NO_DEVICE = 100,
-	CUDA_ERROR_INVALID_DEVICE = 101,
-	CUDA_ERROR_INVALID_IMAGE = 200,
-	CUDA_ERROR_INVALID_CONTEXT = 201,
-	CUDA_ERROR_ALREADY_MAPPED = 208,
-	CUDA_ERROR_NOT_MAPPED = 211,
-	CUDA_ERROR_INVALID_PTX = 218,
-	CUDA_ERROR_JIT_COMPILER_NOT_FOUND = 221,
-	CUDA_ERROR_INVALID_HANDLE = 400,
-	CUDA_ERROR_NOT_FOUND = 500,
-	CUDA_ERROR_NOT_READY = 600,
-	CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES = 701,
-	CUDA_ERROR_LAUNCH_TIMEOUT = 702,
-	CUDA_ERROR_HOST_MEMORY_ALREADY_REGISTERED = 712,
-	CUDA_ERROR_HOST_MEMORY_NOT_REGISTERED = 713,
-	CUDA_ERROR_LAUNCH_FAILED = 719,
-	CUDA_ERROR_NOT_SUPPORTED = 801,
-	CUDA_ERROR_UNKNOWN = 999
+	CUDA_NATIVE_DRIVER_RESULTS(CUDA_NATIVE_RESULT_CODE)
 } CUresult;
+#undef CUDA_NATIVE_RESULT_CODE
 
 typedef int CUdevice;
 typedef struct CUctx_st *CUcontext;
@@ -60,9 +113,8 @@ typedef struct CUctx_st *CUcontext;
  * allocation; libcuda(3) says which one it is. */
 typedef unsigned long long CUdeviceptr;
 
-/* Flags of cuCtxCreate.  Only the automatic schedule is implemented: no
- * work is submitted by this library, so a schedule has nothing to
- * schedule, and a host mapping has nothing to map. */
+/* Context creation and primary context flags. The native providers
+ * currently implement the automatic scheduling policy. */
 typedef enum CUctx_flags_enum {
 	CU_CTX_SCHED_AUTO = 0x00,
 	CU_CTX_SCHED_SPIN = 0x01,
@@ -97,8 +149,10 @@ typedef enum CUdevice_attribute_enum {
 	CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID = 50,
 	CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75,
 	CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76,
+	CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS = 88,
 	CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH = 95,
 	CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN = 97,
+	CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS_USES_HOST_PAGE_TABLES = 100,
 	CU_DEVICE_ATTRIBUTE_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED = 102
 } CUdevice_attribute;
 
@@ -117,27 +171,60 @@ typedef enum CUdriverProcAddress_flags_enum {
 CUresult cuInit(unsigned int flags);
 CUresult cuDriverGetVersion(int *driverVersion);
 
+/* Public Driver API peer link attributes. */
+typedef enum CUdevice_P2PAttribute_enum {
+	CU_DEVICE_P2P_ATTRIBUTE_PERFORMANCE_RANK = 1,
+	CU_DEVICE_P2P_ATTRIBUTE_ACCESS_SUPPORTED = 2,
+	CU_DEVICE_P2P_ATTRIBUTE_NATIVE_ATOMIC_SUPPORTED = 3,
+	CU_DEVICE_P2P_ATTRIBUTE_CUDA_ARRAY_ACCESS_SUPPORTED = 4,
+	CU_DEVICE_P2P_ATTRIBUTE_ACCESS_ACCESS_SUPPORTED =
+	    CU_DEVICE_P2P_ATTRIBUTE_CUDA_ARRAY_ACCESS_SUPPORTED,
+	CU_DEVICE_P2P_ATTRIBUTE_ONLY_PARTIAL_NATIVE_ATOMIC_SUPPORTED = 5
+} CUdevice_P2PAttribute;
+
+CUresult cuDeviceGetPCIBusId(char *pciBusId, int len, CUdevice dev);
+CUresult cuDeviceGetByPCIBusId(CUdevice *device, const char *pciBusId);
+CUresult cuDeviceCanAccessPeer(int *canAccessPeer, CUdevice dev, CUdevice peerDev);
+CUresult cuDeviceGetP2PAttribute(int *value, CUdevice_P2PAttribute attrib,
+    CUdevice srcDevice, CUdevice dstDevice);
 CUresult cuDeviceGetCount(int *count);
 CUresult cuDeviceGet(CUdevice *device, int ordinal);
 CUresult cuDeviceGetName(char *name, int len, CUdevice dev);
 CUresult cuDeviceGetUuid(CUuuid *uuid, CUdevice dev);
+CUresult cuDeviceGetUuid_v2(CUuuid *uuid, CUdevice dev);
 CUresult cuDeviceTotalMem(size_t *bytes, CUdevice dev);
 CUresult cuDeviceGetAttribute(int *pi, CUdevice_attribute attrib, CUdevice dev);
 
+CUresult cuDevicePrimaryCtxSetFlags(CUdevice dev, unsigned int flags);
+CUresult cuDevicePrimaryCtxGetState(CUdevice dev, unsigned int *flags, int *active);
+CUresult cuCtxPushCurrent(CUcontext ctx);
+CUresult cuCtxPopCurrent(CUcontext *pctx);
 CUresult cuDevicePrimaryCtxRetain(CUcontext *pctx, CUdevice dev);
+CUresult cuDevicePrimaryCtxReset(CUdevice dev);
 CUresult cuDevicePrimaryCtxRelease(CUdevice dev);
 CUresult cuCtxGetCurrent(CUcontext *pctx);
 CUresult cuCtxSetCurrent(CUcontext ctx);
 CUresult cuCtxGetDevice(CUdevice *device);
+CUresult cuCtxSetFlags(unsigned int flags);
+CUresult cuCtxGetFlags(unsigned int *flags);
+CUresult cuCtxGetApiVersion(CUcontext ctx, unsigned int *version);
+CUresult cuCtxGetId(CUcontext ctx, unsigned long long *ctxId);
 CUresult cuCtxCreate(CUcontext *pctx, unsigned int flags, CUdevice dev);
 CUresult cuCtxDestroy(CUcontext ctx);
 CUresult cuCtxSynchronize(void);
 
+CUresult cuMemAllocPitch(CUdeviceptr *dptr, size_t *pPitch,
+    size_t WidthInBytes, size_t Height, unsigned int ElementSizeBytes);
 CUresult cuMemAlloc(CUdeviceptr *dptr, size_t bytesize);
 CUresult cuMemFree(CUdeviceptr dptr);
 CUresult cuMemAllocHost(void **pp, size_t bytesize);
 CUresult cuMemHostAlloc(void **pp, size_t bytesize, unsigned int flags);
 CUresult cuMemFreeHost(void *p);
+CUresult cuMemGetAddressRange(CUdeviceptr *pbase, size_t *psize,
+    CUdeviceptr dptr);
+CUresult cuMemHostGetFlags(unsigned int *pFlags, void *p);
+CUresult cuMemcpy(CUdeviceptr dst, CUdeviceptr src, size_t ByteCount);
+CUresult cuMemHostGetDevicePointer(CUdeviceptr *pdptr, void *p, unsigned int Flags);
 CUresult cuMemcpyHtoD(CUdeviceptr dstDevice, const void *srcHost,
     size_t ByteCount);
 CUresult cuMemcpyDtoH(void *dstHost, CUdeviceptr srcDevice, size_t ByteCount);
@@ -185,6 +272,32 @@ CUresult cuStreamCreateWithPriority(CUstream *phStream, unsigned int flags,
     int priority);
 CUresult cuStreamDestroy(CUstream hStream);
 CUresult cuStreamSynchronize(CUstream hStream);
+typedef enum CUstreamCaptureMode_enum {
+	CU_STREAM_CAPTURE_MODE_GLOBAL = 0,
+	CU_STREAM_CAPTURE_MODE_THREAD_LOCAL = 1,
+	CU_STREAM_CAPTURE_MODE_RELAXED = 2
+} CUstreamCaptureMode;
+
+typedef enum CUevent_record_flags_enum {
+	CU_EVENT_RECORD_DEFAULT = 0,
+	CU_EVENT_RECORD_EXTERNAL = 1
+} CUevent_record_flags;
+
+CUresult cuThreadExchangeStreamCaptureMode(CUstreamCaptureMode *mode);
+CUresult cuEventRecordWithFlags(CUevent hEvent, CUstream hStream,
+    unsigned int flags);
+
+typedef enum CUstreamCaptureStatus_enum {
+	CU_STREAM_CAPTURE_STATUS_NONE = 0,
+	CU_STREAM_CAPTURE_STATUS_ACTIVE = 1,
+	CU_STREAM_CAPTURE_STATUS_INVALIDATED = 2
+} CUstreamCaptureStatus;
+
+CUresult cuStreamGetId(CUstream hStream, unsigned long long *streamId);
+CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus);
+CUresult cuStreamGetCtx(CUstream hStream, CUcontext *pctx);
+CUresult cuStreamGetFlags(CUstream hStream, unsigned int *flags);
+CUresult cuStreamGetPriority(CUstream hStream, int *priority);
 CUresult cuStreamQuery(CUstream hStream);
 CUresult cuStreamWaitEvent(CUstream hStream, CUevent hEvent,
     unsigned int flags);
@@ -217,14 +330,24 @@ typedef enum CUjit_option_enum {
 #define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)0x01)
 #define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)0x02)
 
-CUresult cuModuleLoadData(CUmodule *module, const void *image);
-CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
-    unsigned int numOptions, CUjit_option *options, void **optionValues);
-CUresult cuModuleUnload(CUmodule hmod);
-CUresult cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod,
-    const char *name);
-CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
-    const char *name);
+/* Deprecated per-function launch state. Reconfigure after cuLaunchKernel. */
+CUresult cuParamSetSize(CUfunction f, unsigned int bytes);
+CUresult cuParamSeti(CUfunction f, int offset, unsigned int value);
+CUresult cuParamSetf(CUfunction f, int offset, float value);
+CUresult cuParamSetv(CUfunction f, int offset, void *src, unsigned int bytes);
+CUresult cuFuncSetBlockShape(CUfunction f, int x, int y, int z);
+CUresult cuFuncSetSharedSize(CUfunction f, unsigned int bytes);
+CUresult cuLaunch(CUfunction f);
+CUresult cuLaunchGrid(CUfunction f, int width, int height);
+/* The count query rejects NULL first (CUDA_ERROR_INVALID_VALUE).
+ * All three calls require cuInit (CUDA_ERROR_NOT_INITIALIZED) and a live
+ * current context (CUDA_ERROR_INVALID_CONTEXT). Wait for reset to finish.
+ * Repeated starts or stops have no effect. The current context's count
+ * saturates at ULLONG_MAX. Reset or final release clears it and stops
+ * collection. Pass writable count storage. */
+CUresult cuProfilerStart(void);
+CUresult cuProfilerStop(void);
+CUresult cudaNativeProfileLaunchCount(unsigned long long *count);
 CUresult cuLaunchKernel(CUfunction f, unsigned int gridDimX,
     unsigned int gridDimY, unsigned int gridDimZ, unsigned int blockDimX,
     unsigned int blockDimY, unsigned int blockDimZ,
@@ -243,6 +366,7 @@ CUresult cuGetProcAddress_v2(const char *symbol, void **pfn, int cudaVersion,
 #include "cuda_native/cuda_vmm.h"
 #include "cuda_native/cuda_ptr.h"
 #include "cuda_native/cuda_kernel.h"
+#include "cuda_native/cuda_graph.h"
 
 /* Why the first initialization attempt of the process failed.  The reason is
  * one of the cuda-native extensions: it tells a caller what the library could

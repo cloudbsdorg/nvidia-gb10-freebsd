@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_hdr_lib.sh - the steps the SDK header suites share (Track #2433).
+# cuda_native_hdr_lib.sh - the steps the SDK header suites share.
 # A suite sources this file, then calls its functions:
 #
 #   hdr_setup NAME      the scratch directory, the libraries, the SDK tree
@@ -12,10 +12,12 @@
 #   hdr_host NAME SRC [FLAGS]    compile SRC for the host, link, run it
 #   hdr_refused NAME SRC PATTERN [FLAGS]   a host compile of SRC must fail
 #                       with a diagnostic matching PATTERN
-#   hdr_unresolved NAME SRC SYMBOL   a host link of SRC must fail with an
-#                       undefined symbol SYMBOL (a declared entry point the
-#                       runtime does not define yet)
+#   hdr_unresolved NAME SRC SYMBOL [FLAGS]   a host link of SRC must fail
+#                       with an undefined symbol SYMBOL (a declared entry
+#                       point the runtime does not define yet)
 #   hdr_isa NAME SRC ARCH        compile SRC to PTX for ARCH; check its lines
+#   hdr_ptx_refused NAME SRC ARCH PATTERN [FLAGS]   a device compile of SRC
+#                       for ARCH must fail with a diagnostic matching PATTERN
 #   hdr_ptx NAME SRC ARCH OUT [FLAGS]   compile SRC to PTX for ARCH into OUT
 #   hdr_finish          the summary line and the exit status
 #
@@ -97,7 +99,9 @@ hdr_setup() {
 	[ $rc -eq 0 ] || { sed -n 1,10p "$W/mklibs.err" >&2; hdr_setup_failed "mklibs.sh failed (rc=$rc); it builds the libraries the SDK tree carries"; }
 	CUDA_NATIVE_LIBDIR=$W/libs
 	export CUDA_NATIVE_LIBDIR
-	sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
+	# The SDK is built by the clang the suite compiles with, so the libdevice
+	# at the SDK root is the one of its major (cuda-native-toolchain(7)).
+	CUDA_NATIVE_CLANG=$CXX sh "$CN/mksdk.sh" "$W/sdk" >"$W/mksdk.out" 2>"$W/mksdk.err"
 	rc=$?
 	[ $rc -eq 0 ] || { sed -n 1,10p "$W/mksdk.err" >&2; hdr_setup_failed "mksdk.sh failed (rc=$rc); it builds the SDK tree"; }
 	ok "mksdk.sh builds the SDK tree"
@@ -214,11 +218,12 @@ hdr_refused() {
 # obsolete, and the failure says so.
 hdr_unresolved() {
 	_un=$1 _us=$2 _uy=$3
+	shift 3
 	if [ "$HAVE_LLD" -ne 1 ]; then
 		skip_check "the $_un link check (no lld)"
 		return
 	fi
-	hdr_cxx_host -O2 "$_us" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
+	hdr_cxx_host -O2 "$@" "$_us" -L"$SDK/lib64" -Wl,-rpath,"$SDK/lib64" -lcudart \
 	    -fuse-ld=lld -o "$W/$_un.host" >"$W/$_un.log" 2>&1
 	rc=$?
 	if [ $rc -eq 0 ]; then
@@ -231,16 +236,43 @@ hdr_unresolved() {
 	fi
 }
 
+# hdr_device_cc ARCH OUT SRC [FLAGS]: the device compile to PTX that hdr_ptx
+# and hdr_ptx_refused share.
+hdr_device_cc() {
+	_ca=$1 _co=$2 _cs=$3
+	shift 3
+	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_ca" \
+	    --cuda-device-only -S "$@" -o "$_co" "$_cs"
+}
+
 # hdr_ptx NAME SRC ARCH OUT [FLAGS]: the device compile to PTX.
 hdr_ptx() {
 	_pn=$1 _ps=$2 _pa=$3 _po=$4
 	shift 4
-	"$CXX" -O2 -std=c++17 -x cuda --cuda-path="$SDK" --cuda-gpu-arch="$_pa" \
-	    --cuda-device-only -S "$@" -o "$_po" "$_ps" >"$_po.log" 2>&1
+	hdr_device_cc "$_pa" "$_po" "$_ps" "$@" >"$_po.log" 2>&1
 	rc=$?
 	expect_rc "$_pn compiles to PTX for $_pa" $rc 0
 	[ $rc -eq 0 ] || sed -n 1,20p "$_po.log"
 	return $rc
+}
+
+# hdr_ptx_refused NAME SRC ARCH PATTERN [FLAGS]: the device compile of SRC for
+# ARCH must fail with a diagnostic matching PATTERN ("it compiled" and "it
+# failed for another reason" are told apart, as in hdr_refused).
+hdr_ptx_refused() {
+	_dn=$1 _ds=$2 _da=$3 _dp=$4
+	shift 4
+	hdr_device_cc "$_da" "$W/$_dn.$_da.ptx" "$_ds" -Wno-unknown-cuda-version "$@" \
+	    >"$W/$_dn.$_da.log" 2>&1
+	rc=$?
+	if [ $rc -eq 0 ]; then
+		bad "$_dn compiled for $_da; it must be refused with /$_dp/"
+	elif grep -q "$_dp" "$W/$_dn.$_da.log"; then
+		ok "$_dn is refused for $_da with /$_dp/"
+	else
+		bad "$_dn failed for $_da for another reason (rc=$rc); wanted /$_dp/; the first lines of its log follow"
+		sed -n 1,10p "$W/$_dn.$_da.log"
+	fi
 }
 
 # hdr_kernel_ptx PTX KERNEL: the PTX of one kernel, from its .entry to the next.

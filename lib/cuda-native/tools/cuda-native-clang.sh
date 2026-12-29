@@ -18,17 +18,16 @@
 #      nvptx64 (stock FreeBSD with the ports llvm package).  The lowest major
 #      is tried first, so one host uses one compiler predictably.
 # CN_CLANG_MIN is the lowest clang major the SDK accepts; a later major is
-# accepted.
+# accepted when the driver recognizes the CUDA version of the SDK.
 
 CN_CLANG_MIN=21
-# The port named in the remedy: a stock FreeBSD installs this one; a clang 21
-# works as well, because the SDK probes the clang for each fix it needs (Track #2804).
-CN_CLANG_PKG=22
+# A ports package for the remedy. Selection uses the driver probe.
+CN_CLANG_PKG=23
 CN_CLANG_BASE=/usr/bin/clang++
 CN_CLANG_PORTS="/usr/local/llvm21/bin/clang++ /usr/local/llvm22/bin/clang++ /usr/local/llvm23/bin/clang++"
 CN_CLANG_TARGET=nvptx64-nvidia-cuda
 # The one remedy every refusal names.
-CN_CLANG_FIX="on CloudBSD the base compiler has it; on FreeBSD install devel/llvm$CN_CLANG_PKG (pkg install llvm$CN_CLANG_PKG), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target"
+CN_CLANG_FIX="the compiler must recognize this SDK CUDA version; on FreeBSD install devel/llvm$CN_CLANG_PKG (pkg install llvm$CN_CLANG_PKG), or set CUDA_NATIVE_CLANG to a clang++ with the NVPTX target"
 
 # cn_clang_privileged: true when the process is setuid or setgid.
 # Time: O(1).  Space: O(1).
@@ -44,8 +43,6 @@ cn_clang_has_nvptx() {
 	printf '%s\n' "$cn_out" | grep -q '^ *nvptx64 '
 }
 
-# cn_clang_major CLANG: print the major version, or nothing.
-# Time: O(clang start).  Space: O(1).
 # cn_clang_layout CLANG: print the nvptx64 data layout string, or nothing.
 # Time: O(clang start).  Space: O(1).
 cn_clang_layout() {
@@ -62,9 +59,18 @@ cn_clang_version() {
 	    sed -n 1p
 }
 
-# cuda_native_clang: see the top of the file.
+# cn_clang_accepts_sdk CLANG SDKROOT: run only the driver. CUDA detection
+# reads include/cuda.h before libdevice or the generated headers exist.
+# Time: O(clang start). Space: O(1).
+cn_clang_accepts_sdk() {
+	"$1" -fdriver-only -Werror -x cuda --cuda-path="$2" \
+	    -nocudalib --cuda-device-only -fsyntax-only /dev/null >/dev/null 2>&1
+}
+
+# cuda_native_clang SDKROOT: ask the driver to check the actual CUDA headers.
 # Time: O(candidates x clang start).  Space: O(1).
 cuda_native_clang() {
+	cn_sdk=$1
 	CN_CLANG=
 	CN_CLANG_MAJOR=
 	CN_CLANG_VERSION=
@@ -80,9 +86,11 @@ cuda_native_clang() {
 		cn_v=$(cn_clang_version "$cn_c")
 		cn_m=${cn_v%% *}
 		if [ -z "$cn_m" ] || [ "$cn_m" -lt "$CN_CLANG_MIN" ]; then
+			[ "$#" -eq 1 ] || continue
 			echo "${CUDA_NATIVE_TOOL:-cuda-native}: no clang $CN_CLANG_MIN or later with the NVPTX target: $cn_c is version ${cn_m:-unknown}; $CN_CLANG_FIX" >&2
 			return 2
 		fi
+		cn_clang_accepts_sdk "$cn_c" "$cn_sdk" || continue
 		CN_CLANG=$cn_c
 		CN_CLANG_MAJOR=$cn_m
 		CN_CLANG_VERSION=$cn_v
@@ -101,12 +109,12 @@ cuda_native_clang() {
 # own message.
 # Time: O(clang start).  Space: O(1).
 cn_clang_check_layout() {
-	if ! cuda_native_clang 2>/dev/null; then
+	if ! cuda_native_clang "$1" 2>/dev/null; then
 		# An explicit CUDA_NATIVE_CLANG that is unusable is refused, as
 		# mksdk.sh and cuda-native-clang refuse it; with no override and
 		# no clang found there is nothing to compare.
 		[ -n "${CUDA_NATIVE_CLANG:-}" ] && ! cn_clang_privileged || return 0
-		cuda_native_clang
+		cuda_native_clang "$1"
 		return 2
 	fi
 	cn_have=$(cn_clang_layout "$CN_CLANG")

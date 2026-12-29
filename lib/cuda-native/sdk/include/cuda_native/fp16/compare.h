@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/compare.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/fp16/compare.h> - cuda-native SDK.  The
  * comparisons, the NaN and infinity tests and the max/min functions of
  * __half and __half2, under the names the CUDA Math API gives them.
  *

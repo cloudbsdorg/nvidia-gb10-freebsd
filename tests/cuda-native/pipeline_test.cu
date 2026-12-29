@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// pipeline_test.cu - cuda-native toolchain test input (Track #2433): the
+// pipeline_test.cu - cuda-native toolchain test input: the
 // pipeline primitives of <cuda_pipeline.h> in a kernel that stages tiles of
 // global memory through shared memory, with the three sizes of the copy, the
 // zero fill, the commit and the waits.  The toolchain test greps the PTX for

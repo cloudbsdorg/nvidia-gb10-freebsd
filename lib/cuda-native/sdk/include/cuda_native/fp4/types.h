@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp4/types.h> - cuda-native SDK (Track #2433).  The names the
+ * <cuda_native/fp4/types.h> - cuda-native SDK.  The names the
  * CUDA Math API gives the 4-bit floating-point format (the interpretation
  * enum and the storage types) and the constants of the format.  The format
  * is the OCP 4-bit floating point format E2M1 (CUDA Programming Guide, PTX

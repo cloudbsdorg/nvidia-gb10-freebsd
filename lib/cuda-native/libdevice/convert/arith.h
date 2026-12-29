@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * convert/arith.inc - the IEEE operations with an explicit rounding mode
- * (Track #2433, S4b): add, sub, mul, div, reciprocal, square root, fma, in
+ * convert/arith.h - the IEEE operations with an explicit rounding mode: add, sub, mul, div, reciprocal, square root, fma, in
  * float and double, rn/rz/rd/ru.  Each is one PTX instruction
  * (add.rn.f32, mul.rz.f64, div.rm.f32, rcp.rp.f64, sqrt.rn.f32, fma.rd.f64,
  * and the others of the PTX ISA floating-point instruction chapter), reached

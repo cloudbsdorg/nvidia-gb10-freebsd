@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_fp8.h> - cuda-native SDK (Track #2433).  The 8-bit floating-point
+ * <cuda_fp8.h> - cuda-native SDK.  The 8-bit floating-point
  * types and conversions of the CUDA Math API: the E4M3 and E5M2 formats, as
  * single values, pairs and quads.  The content lives in the parts under
  * cuda_native/fp8/, so that this header and every part stay small:

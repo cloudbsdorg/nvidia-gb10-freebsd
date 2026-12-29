@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // cub_emu.h - a thread-per-lane host emulator of the CUDA names the CUB
-// subset uses (Track #2433), so that cub_host_test.cpp runs the headers' own
+// subset uses, so that cub_host_test.cpp runs the headers' own
 // kernels on the host.  Include it BEFORE any <cub/...> header, with
 // CUB_NATIVE_HOST_EMULATION defined (the test's compile line does).
 //

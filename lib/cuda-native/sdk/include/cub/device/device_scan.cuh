@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/device/device_scan.cuh> - cuda-native SDK (Track #2433).
+ * <cub/device/device_scan.cuh> - cuda-native SDK.
  * cub::DeviceScan, the subset ggml-cuda calls: the inclusive prefix sum of an
  * array on the device.
  *

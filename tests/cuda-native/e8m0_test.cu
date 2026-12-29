@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// e8m0_test.cu - cuda-native SDK test input (Track #2433):
+// e8m0_test.cu - cuda-native SDK test input:
 // __nv_cvt_e8m0_to_bf16raw of cuda_fp8.h, the conversion of an E8M0 scale
 // (the block scale of the microscaling formats: eight exponent bits, no sign,
 // no mantissa) to the raw bits of a bfloat16.

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * cuda_native/cg/base.h - cuda-native SDK (Track #2433): the groups of the
+ * cuda_native/cg/base.h - cuda-native SDK: the groups of the
  * Cooperative Groups API that are not tiles: thread_group, thread_block and
  * grid_group, the grid barrier they share, and the free functions this_grid,
  * this_thread_block, sync and wait.  Written from the public Cooperative

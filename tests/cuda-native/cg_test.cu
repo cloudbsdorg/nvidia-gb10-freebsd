@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// cg_test.cu - cuda-native toolchain test input (Track #2433): every call of
+// cg_test.cu - cuda-native toolchain test input: every call of
 // the Cooperative Groups API that ggml-cuda, PyTorch and the CUDA samples
 // make, so that a compile of it proves the headers declare them and that the
 // device code is what the API says (the toolchain test greps the PTX).

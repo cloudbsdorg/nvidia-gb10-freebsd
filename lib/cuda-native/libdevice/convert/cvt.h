@@ -2,9 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * convert/cvt.inc - conversions between float, double and the integer types
- * with an explicit rounding mode, and between float and half (Track #2433,
- * S4b).  The rounded forms are the PTX cvt instruction of the same name
+ * convert/cvt.h - conversions between float, double and the integer types
+ * with an explicit rounding mode, and between float and half.  The rounded forms are the PTX cvt instruction of the same name
  * (cvt.rz.s32.f64, cvt.rp.f32.s64, ...), through the compiler builtins: a
  * conversion to an integer saturates and turns NaN into 0, as PTX defines.
  * The half forms are plain integer arithmetic on the binary16 format.

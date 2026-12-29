@@ -22,7 +22,10 @@ enum cudaError {
 	cudaErrorMemoryAllocation = 2,
 	cudaErrorInitializationError = 3,
 	cudaErrorInvalidConfiguration = 9,
+	/* The graph update failure is the one code of the 900s here. */
+	cudaErrorGraphExecUpdateFailure = (910),
 	cudaErrorInvalidPitchValue = 12,
+	cudaErrorInvalidSymbol = 13,
 	cudaErrorInvalidMemcpyDirection = 21,
 	cudaErrorInvalidDeviceFunction = 98,
 	cudaErrorNoDevice = 100,
@@ -48,6 +51,20 @@ enum cudaError {
 };
 typedef enum cudaError cudaError_t;
 
+/* Driver symbol search modes and outcomes from the Runtime API. */
+enum cudaGetDriverEntryPointFlags {
+	cudaEnableDefault = 0,
+	cudaEnableLegacyStream = 1,
+	cudaEnablePerThreadDefaultStream = 2
+};
+
+enum cudaDriverEntryPointQueryResult {
+	cudaDriverEntryPointSuccess = 0,
+	cudaDriverEntryPointSymbolNotFound = 1,
+	cudaDriverEntryPointVersionNotSufficent = 2
+};
+typedef enum cudaDriverEntryPointQueryResult cudaDriverEntryPointQueryResult;
+
 /* The direction of a copy.  The values are the ones the public CUDA
  * Runtime API reference documents. */
 enum cudaMemcpyKind {
@@ -58,6 +75,87 @@ enum cudaMemcpyKind {
 	cudaMemcpyDefault = 4
 };
 typedef enum cudaMemcpyKind cudaMemcpyKind;
+
+/* Descriptors shared with the public Runtime 3D copy ABI. */
+typedef struct cudaArray *cudaArray_t;
+
+/* Offsets in a pitched linear volume: bytes, rows and slices. */
+typedef struct cudaPos {
+	size_t x, y, z;
+} cudaPos;
+
+/* A pitched linear region's width in bytes, height in rows and depth in slices. */
+typedef struct cudaExtent {
+	size_t width, height, depth;
+} cudaExtent;
+
+typedef struct cudaPitchedPtr {
+	void *ptr;
+	size_t pitch;	/* Byte stride between rows. */
+	size_t xsize;	/* Logical width of a row in bytes. */
+	size_t ysize;	/* Number of rows per slice. */
+} cudaPitchedPtr;
+
+typedef struct cudaMemcpy3DParms {
+	cudaArray_t srcArray;
+	struct cudaPos srcPos;
+	struct cudaPitchedPtr srcPtr;
+	cudaArray_t dstArray;
+	struct cudaPos dstPos;
+	struct cudaPitchedPtr dstPtr;
+	struct cudaExtent extent;
+	enum cudaMemcpyKind kind;
+} cudaMemcpy3DParms;
+
+/* Storage encoding of the channels in a CUDA array element.
+ * Each format family starts at its published ABI value. Keep the
+ * documented order within each family. */
+enum cudaChannelFormatKind {
+	cudaChannelFormatKindSigned = 0,
+	cudaChannelFormatKindUnsigned,
+	cudaChannelFormatKindFloat,
+	cudaChannelFormatKindNone,
+	cudaChannelFormatKindNV12,
+
+	cudaChannelFormatKindUnsignedNormalized8X1 = 5,
+	cudaChannelFormatKindUnsignedNormalized8X2,
+	cudaChannelFormatKindUnsignedNormalized8X4,
+	cudaChannelFormatKindUnsignedNormalized16X1,
+	cudaChannelFormatKindUnsignedNormalized16X2,
+	cudaChannelFormatKindUnsignedNormalized16X4,
+
+	cudaChannelFormatKindSignedNormalized8X1 = 11,
+	cudaChannelFormatKindSignedNormalized8X2,
+	cudaChannelFormatKindSignedNormalized8X4,
+	cudaChannelFormatKindSignedNormalized16X1,
+	cudaChannelFormatKindSignedNormalized16X2,
+	cudaChannelFormatKindSignedNormalized16X4,
+
+	cudaChannelFormatKindUnsignedBlockCompressed1 = 17,
+	cudaChannelFormatKindUnsignedBlockCompressed1SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed2,
+	cudaChannelFormatKindUnsignedBlockCompressed2SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed3,
+	cudaChannelFormatKindUnsignedBlockCompressed3SRGB,
+	cudaChannelFormatKindUnsignedBlockCompressed4,
+	cudaChannelFormatKindSignedBlockCompressed4,
+	cudaChannelFormatKindUnsignedBlockCompressed5,
+	cudaChannelFormatKindSignedBlockCompressed5,
+	cudaChannelFormatKindUnsignedBlockCompressed6H,
+	cudaChannelFormatKindSignedBlockCompressed6H,
+	cudaChannelFormatKindUnsignedBlockCompressed7,
+	cudaChannelFormatKindUnsignedBlockCompressed7SRGB,
+
+	cudaChannelFormatKindUnsignedNormalized1010102 = 31,
+};
+
+struct cudaChannelFormatDesc {
+	int x;
+	int y;
+	int z;
+	int w;
+	enum cudaChannelFormatKind f;
+};
 
 /* The rounding of a conversion, as the 4-bit conversion functions of the CUDA
  * Math API take it (the 8-bit ones take a saturation mode). */
@@ -78,7 +176,8 @@ typedef enum cudaStreamFlags cudaStreamFlags;
 enum cudaEventFlags {
 	cudaEventDefault = 0,
 	cudaEventBlockingSync = 1,
-	cudaEventDisableTiming = 2
+	cudaEventDisableTiming = 2,
+	cudaEventInterprocess = 4
 };
 typedef enum cudaEventFlags cudaEventFlags;
 
@@ -87,6 +186,10 @@ enum cudaEventWaitFlags {
 	cudaEventWaitDefault = 0
 };
 typedef enum cudaEventWaitFlags cudaEventWaitFlags;
+
+/* Default occupancy calculation and the opt-out from caching override. */
+#define cudaOccupancyDefault 0x00
+#define cudaOccupancyDisableCachingOverride 0x01
 
 /* The flags of cudaSetDeviceFlags: how a thread waits for the device. */
 enum cudaDeviceFlags {
@@ -98,6 +201,17 @@ enum cudaDeviceFlags {
 	cudaDeviceLmemResizeToMax = 0x10
 };
 typedef enum cudaDeviceFlags cudaDeviceFlags;
+
+/* The attach flags of cudaMallocManaged. */
+#define cudaMemAttachGlobal 0x01
+#define cudaMemAttachHost 0x02
+#define cudaMemAttachSingle 0x04
+
+/* The flags of cudaHostAlloc. */
+#define cudaHostAllocDefault 0x00
+#define cudaHostAllocPortable 0x01
+#define cudaHostAllocMapped 0x02
+#define cudaHostAllocWriteCombined 0x04
 
 /* The flags of cudaHostRegister. */
 enum cudaHostRegisterFlags {
@@ -179,6 +293,10 @@ struct cudaDeviceProp {
 	int pciBusID;
 	int pciDeviceID;
 	int pciDomainID;
+	/* The most dynamic shared memory a block can opt in to (the driver's
+	 * attribute of that name); the last field, after the reference's
+	 * order. */
+	size_t sharedMemPerBlockOptin;
 };
 
 /* What the runtime knows about one kernel. */
@@ -295,6 +413,43 @@ enum cudaStreamCaptureMode {
 	cudaStreamCaptureModeThreadLocal = 1,
 	cudaStreamCaptureModeRelaxed = 2
 };
+
+/* What a graph node is. */
+enum cudaGraphNodeType {
+	cudaGraphNodeTypeKernel = 0,
+	cudaGraphNodeTypeMemcpy = 1,
+	cudaGraphNodeTypeMemset = 2,
+	cudaGraphNodeTypeHost = 3,
+	cudaGraphNodeTypeGraph = 4,
+	cudaGraphNodeTypeEmpty = 5,
+	cudaGraphNodeTypeWaitEvent = 6,
+	cudaGraphNodeTypeEventRecord = 7,
+	cudaGraphNodeTypeExtSemaphoreSignal = 8,
+	cudaGraphNodeTypeExtSemaphoreWait = 9,
+	cudaGraphNodeTypeMemAlloc = 10,
+	cudaGraphNodeTypeMemFree = 11
+};
+
+/* What cudaGraphExecUpdate reports. */
+enum cudaGraphExecUpdateResult {
+	cudaGraphExecUpdateSuccess = 0,
+	cudaGraphExecUpdateError = 1,
+	cudaGraphExecUpdateErrorTopologyChanged = 2,
+	cudaGraphExecUpdateErrorNodeTypeChanged = 3,
+	cudaGraphExecUpdateErrorFunctionChanged = 4,
+	cudaGraphExecUpdateErrorParametersChanged = 5,
+	cudaGraphExecUpdateErrorNotSupported = 6,
+	cudaGraphExecUpdateErrorUnsupportedFunctionChange = 7,
+	cudaGraphExecUpdateErrorAttributesChanged = 8
+};
+
+/* The result of cudaGraphExecUpdate and the nodes that caused it. */
+struct cudaGraphExecUpdateResultInfo {
+	enum cudaGraphExecUpdateResult result;
+	cudaGraphNode_t errorNode;
+	cudaGraphNode_t errorFromNode;
+};
+typedef struct cudaGraphExecUpdateResultInfo cudaGraphExecUpdateResultInfo;
 
 /* Texture and surface objects are 64-bit handles. */
 typedef unsigned long long cudaTextureObject_t;

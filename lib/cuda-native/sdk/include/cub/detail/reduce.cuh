@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/reduce.cuh> - cuda-native SDK (Track #2433).  The device-wide
+ * <cub/detail/reduce.cuh> - cuda-native SDK.  The device-wide
  * sum in two kernels:
  *
  *   1. reduce_partials  each block adds up a strided share of the input

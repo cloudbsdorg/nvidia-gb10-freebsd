@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/block/block_load.cuh> - cuda-native SDK (Track #2433).  cub::BlockLoad,
+ * <cub/block/block_load.cuh> - cuda-native SDK.  cub::BlockLoad,
  * the subset ggml-cuda calls: a block of BLOCK_DIM_X threads loads a tile of
  * BLOCK_DIM_X * ITEMS_PER_THREAD consecutive items into the registers of its
  * threads in the BLOCKED arrangement: thread t holds the items from

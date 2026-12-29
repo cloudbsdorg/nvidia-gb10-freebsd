@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp8/classes.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/fp8/classes.h> - cuda-native SDK.  The C++
  * types of the CUDA Math API for the 8-bit formats:
  *
  *   __nv_fp8_e4m3    __nv_fp8x2_e4m3    __nv_fp8x4_e4m3

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <operators_optout.cu> - cuda-native SDK (Track #2433).  One expression per
+ * <operators_optout.cu> - cuda-native SDK.  One expression per
  * operator opt-out macro, selected by OPS_HALF, OPS_HALF2, OPS_BF16 or
  * OPS_BF162.  The suite compiles it twice per selector:
  *

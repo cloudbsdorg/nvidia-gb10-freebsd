@@ -1,8 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// cg_host_test.cpp - test of the arithmetic of <cooperative_groups.h> (Track
-// #2433): the headers' own code, run for one thread on the host through
+// cg_host_test.cpp - test of the arithmetic of <cooperative_groups.h>: the headers' own code, run for one thread on the host through
 // cg_host_shim.h.  Ranks, sizes and validity of the groups, the lanes a
 // coalesced group maps ranks to, the masks of a tile's ballot, the operators
 // of reduce() and the steps of its butterfly, and the grid barrier's counters.

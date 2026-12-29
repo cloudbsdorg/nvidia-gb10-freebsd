@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/compare_helpers16.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/compare_helpers16.h> - cuda-native SDK.  The
  * helpers of a 16-bit family's comparison part, written once so that the two
  * families cannot drift apart: the NaN and infinity tests, the one
  * instruction of a scalar comparison, the pair mask, and the max/min

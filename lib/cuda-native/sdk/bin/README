@@ -1,0 +1,6 @@
+# Copyright (c) 2026 REVYTECH, Inc.
+# SPDX-License-Identifier: BSD-2-Clause
+
+Clang requires both bin and include to recognize a CUDA installation.
+This directory lets --check-clang probe sdk/include/cuda.h in place
+before mksdk.sh builds the tools.

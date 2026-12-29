@@ -19,6 +19,84 @@
 extern "C" {
 #endif
 
+/* Context execution resources. */
+typedef enum CUexecAffinityType_enum {
+	CU_EXEC_AFFINITY_TYPE_SM_COUNT = 0,
+	CU_EXEC_AFFINITY_TYPE_MAX = 1
+} CUexecAffinityType;
+
+typedef struct CUexecAffinitySmCount_st {
+	unsigned int val;
+} CUexecAffinitySmCount;
+
+typedef struct CUexecAffinityParam_st {
+	CUexecAffinityType type;
+	union {
+		CUexecAffinitySmCount smCount;
+	} param;
+} CUexecAffinityParam;
+
+CUresult cuDeviceGetExecAffinitySupport(int *supported,
+    CUexecAffinityType type, CUdevice dev);
+CUresult cuCtxGetExecAffinity(CUexecAffinityParam *affinity,
+    CUexecAffinityType type);
+CUresult cuCtxCreate_v3(CUcontext *pctx, CUexecAffinityParam *params,
+    int count, unsigned int flags, CUdevice dev);
+
+/* Context and function cache partition preferences. */
+typedef enum CUfunc_cache_enum {
+	CU_FUNC_CACHE_PREFER_NONE = 0,
+	CU_FUNC_CACHE_PREFER_SHARED = 1,
+	CU_FUNC_CACHE_PREFER_L1 = 2,
+	CU_FUNC_CACHE_PREFER_EQUAL = 3
+} CUfunc_cache;
+
+/* Legacy shared memory bank preferences. */
+typedef enum CUsharedconfig_enum {
+	CU_SHARED_MEM_CONFIG_DEFAULT_BANK_SIZE = 0,
+	CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE = 1,
+	CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE = 2
+} CUsharedconfig;
+
+CUresult cuCtxGetSharedMemConfig(CUsharedconfig *pConfig);
+CUresult cuCtxSetSharedMemConfig(CUsharedconfig config);
+CUresult cuFuncSetSharedMemConfig(CUfunction hfunc, CUsharedconfig config);
+typedef enum CUmoduleLoadingMode_enum {
+	CU_MODULE_EAGER_LOADING = 1,
+	CU_MODULE_LAZY_LOADING = 2
+} CUmoduleLoadingMode;
+
+CUresult cuModuleGetLoadingMode(CUmoduleLoadingMode *mode);
+CUresult cuFuncGetName(const char **name, CUfunction func);
+CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex,
+    size_t *paramOffset, size_t *paramSize);
+CUresult cuModuleLoad(CUmodule *module, const char *fname);
+CUresult cuModuleLoadFatBinary(CUmodule *module, const void *fatCubin);
+CUresult cuModuleLoadData(CUmodule *module, const void *image);
+CUresult cuModuleLoadDataEx(CUmodule *module, const void *image,
+    unsigned int numOptions, CUjit_option *options, void **optionValues);
+CUresult cuModuleUnload(CUmodule hmod);
+CUresult cuModuleGetFunctionCount(unsigned int *count, CUmodule mod);
+CUresult cuFuncGetModule(CUmodule *module, CUfunction function);
+CUresult cuModuleGetFunction(CUfunction *hfunc, CUmodule hmod,
+    const char *name);
+CUresult cuModuleGetGlobal(CUdeviceptr *dptr, size_t *bytes, CUmodule hmod,
+    const char *name);
+/* CUDA Driver API, Execution Control, CUfunctionLoadingState. */
+typedef enum CUfunctionLoadingState_enum {
+	CU_FUNCTION_LOADING_STATE_UNLOADED = 0,
+	CU_FUNCTION_LOADING_STATE_LOADED = 1,
+	CU_FUNCTION_LOADING_STATE_MAX
+} CUfunctionLoadingState;
+
+CUresult cuModuleEnumerateFunctions(CUfunction *functions,
+    unsigned int numFunctions, CUmodule mod);
+CUresult cuFuncIsLoaded(CUfunctionLoadingState *state, CUfunction function);
+CUresult cuFuncLoad(CUfunction function);
+CUresult cuFuncSetCacheConfig(CUfunction hfunc, CUfunc_cache config);
+CUresult cuCtxGetCacheConfig(CUfunc_cache *pconfig);
+CUresult cuCtxSetCacheConfig(CUfunc_cache config);
+
 /* What cuFuncGetAttribute reports of a kernel and cuFuncSetAttribute sets. */
 typedef enum CUfunction_attribute_enum {
 	CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK = 0,
@@ -119,6 +197,8 @@ CUresult cuFuncSetAttribute(CUfunction hfunc, CUfunction_attribute attrib,
     int value);
 CUresult cuLaunchKernelEx(const CUlaunchConfig *config, CUfunction f,
     void **kernelParams, void **extra);
+CUresult cuOccupancyAvailableDynamicSMemPerBlock(size_t *dynamicSmemSize,
+    CUfunction func, int numBlocks, int blockSize);
 CUresult cuOccupancyMaxActiveBlocksPerMultiprocessor(int *numBlocks,
     CUfunction func, int blockSize, size_t dynamicSMemSize);
 CUresult cuOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(int *numBlocks,
@@ -131,6 +211,12 @@ CUresult cuOccupancyMaxPotentialBlockSizeWithFlags(int *minGridSize,
     int *blockSize, CUfunction func,
     CUoccupancyB2DSize blockSizeToDynamicSMemSize, size_t dynamicSMemSize,
     int blockSizeLimit, unsigned int flags);
+
+/* Native callback used synchronously by the Runtime's C++ occupancy wrapper. */
+typedef size_t (*cudaNativeOccupancySizeFn)(int blockSize, void *user);
+CUresult cudaNativeDriverOccupancyVariableSMem(int *minGridSize,
+    int *blockSize, CUfunction func, cudaNativeOccupancySizeFn sizeForBlock,
+    void *user, int blockSizeLimit);
 
 #ifdef __cplusplus
 }

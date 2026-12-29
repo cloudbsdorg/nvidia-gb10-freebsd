@@ -2,7 +2,7 @@
 # Copyright (c) 2026 REVYTECH, Inc.
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# cuda_native_ptxas_test.sh - ptxas of the cuda-native SDK (Track #2433, S4a),
+# cuda_native_ptxas_test.sh - ptxas of the cuda-native SDK,
 # on a FRESH COPY of the STAGED content (checkout-index; stage new files
 # before running it).  ptxas is a C program over the PTX compiler helper
 # nvptx-compile; this suite builds it, and the tools that read its cubin,
@@ -20,8 +20,9 @@
 # a corrupt cubin is refused by every reader; the C unit test of the cubin
 # reader; the manuals lint.
 #
-# Exit status: the number of failures (at most 76), 99 when the setup failed.
-# Env: TMPDIR (scratch; default /tmp).
+# Exit status: failure count capped at 76 by finish(), or 99 on setup failure.
+# Env: TMPDIR (scratch; default /tmp). Set CUDA_NATIVE_PTX_COMPILER to
+# also compare Blackwell cubin code with direct native helper output.
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/bin
 LC_ALL=C
@@ -33,6 +34,7 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/cuda-native-ptxas-test.XXXXXXXX") || exit 99
 trap 'rm -rf "$W"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+native_helper=${CUDA_NATIVE_PTX_COMPILER:-}
 unset CUDA_NATIVE_PTX_COMPILER CUDA_NATIVE_PTX_TIMEOUT_MS CUDA_NATIVE_TRACE
 
 PASS=0
@@ -95,7 +97,7 @@ expect_rc "sources.sh names the sources of ptxas and of the fatbin tools" $? 0
 for f in $PTXAS_SRCS $FATBIN_SRCS; do
 	substitute "$SRC/$f" "$B/$(basename "$f")" || exit 99
 done
-cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
+cp "$CN"/ptxas/ptxas.h "$CN"/ptxas/ptx_lower.h "$CN"/ptxas/ptx_lower_ops.h "$CN"/ptxas/ptxas_options.def "$CN"/fatbin/*.h "$B/"
 substitute "$CN/ptxas/ptxas.h" "$B/ptxas.h"
 awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "\t\"%s\\n\"\n", $0 }' \
     "$CN/schema/cuda-objdump-1.schema.json" >"$B/schema.inc"
@@ -149,7 +151,9 @@ if [ -n "${FX_REFUSE:-}" ]; then
 	printf '%s\n' "$FX_REFUSE" >&2
 	exit 1
 fi
-if [ -n "${FX_LOG:-}" ]; then
+if [ -n "${FX_CAPTURE:-}" ]; then
+	cat >"$FX_CAPTURE"
+elif [ -n "${FX_LOG:-}" ]; then
 	sha256 -q >>"$FX_LOG"
 else
 	cat >/dev/null
@@ -262,6 +266,13 @@ expect_rc "the cubin starts with the magic line CUDA-NATIVE-CUBIN 2" $? 0
 rc=$?
 [ $rc -eq 0 ] && cmp -s "$W/rt.ptx" "$W/vadd.ptx"
 expect_rc "the PTX round-trips byte for byte" $? 0
+sed 's/ret;/.reg .s32 %r; abs.s32 %r,%r; ret;/' "$W/vadd.ptx" >"$W/abs.ptx"
+FX_CAPTURE="$W/helper.ptx" "$PT" --gpu-name sm_120 -o "$W/abs.cubin" "$W/abs.ptx" &&
+    grep -Fq 'shr.s32' "$W/helper.ptx" &&
+    ! grep -Fq 'abs.s32' "$W/helper.ptx" &&
+    "$OD" --extract-ptx "$W/original.ptx" "$W/abs.cubin" &&
+    cmp -s "$W/original.ptx" "$W/abs.ptx"
+expect_rc "only the compiler sees the expanded signed absolute value" $? 0
 "$OD" --extract-code "$W/rt.code" "$W/vadd.cubin" >"$W/x2.out" 2>"$W/x2.err"
 rc=$?
 [ $rc -eq 0 ] && cmp -s "$W/rt.code" "$GOLD"
@@ -557,6 +568,48 @@ sed 's/sm_120/sm_121/' "$W/vadd.ptx" >"$W/vadd121.ptx"
 FX_LOG=$W/fxlog.7 "$PT" --gpu-name sm_121 -o "$W/s121.cubin" "$W/vadd121.ptx" >/dev/null 2>&1
 grep -Fqx 'args: --sm 121' "$W/fxlog.7"
 expect_rc "the architecture number goes to the helper as --sm 121" $? 0
+# A comment is whitespace even when adjacent to the architecture token.
+for sm in 121 100 103; do
+	cat >"$W/target.ptx" <<EOF_PTX
+.version 8.8
+.target sm_$sm// device
+.address_size 64
+.visible .entry probe(.param .u64 ptr) {
+	.reg .b64 %rd;
+	.reg .b32 %a; .reg .b32 %b; .reg .b32 %d;
+	ld.param.u64 %rd,[ptr];
+	ld.global.b32 %a,[%rd];
+	ld.global.b32 %b,[%rd+4];
+	add.u32 %d,%a,%b;
+	st.global.b32 [%rd],%d;
+	ret;
+}
+EOF_PTX
+	FX_LOG="$W/args.$sm" "$PT" --gpu-name "sm_$sm" -o "$W/$sm.cubin" "$W/target.ptx" &&
+	    grep -Fqx "args: --sm $sm" "$W/args.$sm" &&
+	    [ "$(sed -n 2p "$W/$sm.cubin")" = "arch=sm_$sm" ] &&
+	    "$OD" --extract-ptx "$W/$sm.ptx" "$W/$sm.cubin" &&
+	    cmp -s "$W/target.ptx" "$W/$sm.ptx"
+	expect_rc "sm_$sm reaches the helper and retains the adjacent comment" $? 0
+	if [ -n "$native_helper" ]; then
+		"$native_helper" --sm "$sm" <"$W/target.ptx" >"$W/$sm.expected" &&
+		    CUDA_NATIVE_PTX_COMPILER="$native_helper" "$PT" --gpu-name "sm_$sm" \
+		    -o "$W/$sm.native" "$W/target.ptx" &&
+		    "$OD" --extract-code "$W/$sm.code" "$W/$sm.native" &&
+		    grep -aq '^entry probe ' "$W/$sm.code" &&
+		    cmp -s "$W/$sm.expected" "$W/$sm.code"
+		expect_rc "sm_$sm native load/add/store image round-trips" $? 0
+	fi
+done
+for suffix in '/bad' '/' 'x// comment' 'a// comment'; do
+	sed "s|^\.target .*|.target sm_121$suffix|" "$W/target.ptx" >"$W/bad-target.ptx"
+	rm -f "$W/bad-target.cubin" || exit 99
+	"$PT" --gpu-name sm_121 -o "$W/bad-target.cubin" "$W/bad-target.ptx" \
+	    >"$W/bad-target.out" 2>"$W/bad-target.err"
+	[ "$?" -eq 1 ] && [ ! -e "$W/bad-target.cubin" ] &&
+	    grep -Fq 'does not match --gpu-name sm_121' "$W/bad-target.err"
+	expect_rc "a target suffix of $suffix still fails the architecture check" $? 0
+done
 FX_LOG=$W/fxlog.8 "$PT" --gpu-name sm_120 -o "$W/in.cubin" "$W/vadd.ptx" >/dev/null 2>&1
 [ "$(sed -n 2p "$W/fxlog.8")" = "$PTX_SHA" ]
 expect_rc "the helper reads the PTX on its standard input, unchanged" $? 0

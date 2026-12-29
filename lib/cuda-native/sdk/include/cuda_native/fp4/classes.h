@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp4/classes.h> - cuda-native SDK (Track #2433).  The C++
+ * <cuda_native/fp4/classes.h> - cuda-native SDK.  The C++
  * types of the CUDA Math API for the 4-bit format:
  *
  *   __nv_fp4_e2m1    __nv_fp4x2_e2m1    __nv_fp4x4_e2m1

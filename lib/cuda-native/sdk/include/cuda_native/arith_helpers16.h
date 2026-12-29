@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/arith_helpers16.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/arith_helpers16.h> - cuda-native SDK.  The
  * helpers of a 16-bit family's arithmetic, written once so that the two
  * families cannot drift apart: the device blocks (add/sub/mul and their
  * saturating forms, fma, division), the binary32 blocks and neg/abs.  The

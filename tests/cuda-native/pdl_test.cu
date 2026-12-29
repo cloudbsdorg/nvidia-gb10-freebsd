@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// pdl_test.cu - cuda-native SDK test input (Track #2433): the device calls
+// pdl_test.cu - cuda-native SDK test input: the device calls
 // of programmatic dependent launch, cudaGridDependencySynchronize (wait for
 // the grids this one depends on) and cudaTriggerProgrammaticLaunchCompletion
 // (let the dependent grids start).

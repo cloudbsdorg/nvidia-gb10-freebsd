@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * rows.h - the macros the case files of the libdevice suite write their rows
- * with (Track #2433, S4b).  ULP1(T, FN, REF, LO, HI, CLASSES, BOUND) checks
+ * with the macros below.  ULP1(T, FN, REF, LO, HI, CLASSES, BOUND) checks
  * FN over the classes with the long double expression REF of x against the
  * bound in ulp; the _NAMED forms take the row name as a string.
  */

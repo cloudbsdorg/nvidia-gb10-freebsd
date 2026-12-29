@@ -1,8 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// cub_host_test.cpp - the CUB subset of the SDK, run on the host (Track
-// #2433).  The headers' own kernels run over the thread emulator of
+// cub_host_test.cpp - the CUB subset of the SDK, run on the host.  The headers' own kernels run over the thread emulator of
 // cub_emu.h, and every result is compared with a reference written here with
 // the standard library: sums and scans with loops over integers (exact), the
 // sorts with std::stable_sort over the same ordered key.  It checks the

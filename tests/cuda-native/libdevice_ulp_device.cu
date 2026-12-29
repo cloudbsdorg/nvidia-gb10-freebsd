@@ -1,8 +1,8 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// libdevice_ulp_device.cu - the device half of the libdevice ULP suite (Track
-// #2433, S4b), the program behind the libdevice-ulp row of the test boot.  It
+// libdevice_ulp_device.cu - the device half of the libdevice ULP suite, the program
+// behind the libdevice-ulp row of the test boot. It
 // runs the math functions of the SDK on the GPU, over the argument classes of
 // the host suite (tests/cuda-native/libdevice_ulp_test.cu), compares with the
 // same quad precision references and prints one row per function in the same

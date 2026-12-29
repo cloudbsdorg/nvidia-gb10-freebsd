@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/int_ctors.h> - cuda-native SDK (Track #2433).  The integer
+ * <cuda_native/int_ctors.h> - cuda-native SDK.  The integer
  * constructors the 8-bit and 4-bit scalar types share: each converts through
  * double (exact for every integer up to 53 bits; a wider one rounds once to
  * double first), then through the type's double constructor.  Written once so

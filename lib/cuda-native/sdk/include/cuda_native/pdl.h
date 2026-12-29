@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/pdl.h> - cuda-native SDK (Track #2433).  The device calls of
+ * <cuda_native/pdl.h> - cuda-native SDK.  The device calls of
  * programmatic dependent launch, included by <cuda_runtime.h>, written from
  * the CUDA Programming Guide and the PTX ISA reference:
  *

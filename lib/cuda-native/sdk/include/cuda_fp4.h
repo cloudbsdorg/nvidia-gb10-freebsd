@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_fp4.h> - cuda-native SDK (Track #2433).  The 4-bit floating-point
+ * <cuda_fp4.h> - cuda-native SDK.  The 4-bit floating-point
  * type and conversions of the CUDA Math API: the E2M1 format, as single
  * values, pairs and quads.  The content lives in the parts under
  * cuda_native/fp4/, so that this header and every part stay small:

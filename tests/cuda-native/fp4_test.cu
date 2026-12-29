@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// fp4_test.cu - cuda-native SDK test input (Track #2433): cuda_fp4.h, the
+// fp4_test.cu - cuda-native SDK test input: cuda_fp4.h, the
 // 4-bit floating-point format E2M1 of the CUDA Math API.
 //
 // Host side (clang -x cuda --cuda-host-only, linked and run): main() checks

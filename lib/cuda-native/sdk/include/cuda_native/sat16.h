@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/sat16.h> - cuda-native SDK (Track #2433).  The saturating
+ * <cuda_native/sat16.h> - cuda-native SDK.  The saturating
  * machinery every 16-bit family's arithmetic shares, written once so that
  * the two families cannot drift apart: the clamp to [0.0, 1.0] on the
  * binary32 path, and the binary32 saturating add/sub/mul/fma that a format

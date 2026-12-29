@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// error_string_test.cu - cuda-native SDK test input (Track #2433): the two
+// error_string_test.cu - cuda-native SDK test input: the two
 // error queries of the Runtime API, in the form the Runtime API reference
 // documents and every CUDA program calls:
 //

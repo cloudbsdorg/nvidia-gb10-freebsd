@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp4/soft.h> - cuda-native SDK (Track #2433).  The software
+ * <cuda_native/fp4/soft.h> - cuda-native SDK.  The software
  * conversions of the 4-bit format E2M1: a binary64 value to a code in any of
  * the four rounding modes, and a code to a binary32 value, exact, in integer
  * arithmetic.  The host path of every conversion is these two functions; the

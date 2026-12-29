@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/bf16/convert.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/bf16/convert.h> - cuda-native SDK.  The
  * conversions between float and __nv_bfloat16 / __nv_bfloat162, under the
  * names the CUDA Math API gives them.
  *
@@ -24,6 +24,19 @@
 #include "soft.h"
 #include "types.h"
 #include "vector_types.h"
+
+/* Bit reinterpretation preserves even signalling NaN payloads. */
+__host__ __device__ __forceinline__ unsigned short
+__bfloat16_as_ushort(__nv_bfloat16 value)
+{
+	return value.__x;
+}
+
+__host__ __device__ __forceinline__ __nv_bfloat16
+__ushort_as_bfloat16(unsigned short bits)
+{
+	return __nv_bfloat16(__nv_bfloat16_raw{ bits });
+}
 
 namespace cuda_native {
 namespace bf16 {
@@ -216,6 +229,11 @@ CUDA_NATIVE_PAIR_API(__nv_bfloat16, __nv_bfloat162,
     __bfloat162bfloat162, __low2bfloat16, __high2bfloat16,
     __bfloat1622float2, __lows2bfloat162, __highs2bfloat162,
     cuda_native::bf16::cvt_rn_f32x2_bf16x2, __bfloat162float)
+
+__host__ __device__ __forceinline__ __nv_bfloat162 __float2bfloat162_rn(float value)
+{
+	return __floats2bfloat162_rn(value, value);
+}
 
 /* ---- the conversions the type itself offers ------------------------------ */
 #if !defined(__CUDA_NO_BFLOAT16_CONVERSIONS__)

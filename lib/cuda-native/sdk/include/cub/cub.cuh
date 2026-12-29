@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/cub.cuh> - cuda-native SDK (Track #2433).  The subset of CUB (the
+ * <cub/cub.cuh> - cuda-native SDK.  The subset of CUB (the
  * block-wide and device-wide primitives of the CUDA C++ Core Libraries) that
  * the llama.cpp CUDA backend uses, written from the public documentation:
  *

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/types.h> - cuda-native SDK (Track #2433).  The half
+ * <cuda_native/fp16/types.h> - cuda-native SDK.  The half
  * types __half, __half2 and their raw views, as the CUDA Math API names
  * them.  __half stores the IEEE 754 binary16 encoding in 16 bits; __half2
  * stores two of them, the low half (x) in the low 16 bits of the pair and

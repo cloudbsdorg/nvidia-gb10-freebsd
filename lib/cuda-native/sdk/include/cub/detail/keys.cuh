@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/keys.cuh> - cuda-native SDK (Track #2433).  How a sort key is
+ * <cub/detail/keys.cuh> - cuda-native SDK.  How a sort key is
  * read as an unsigned integer whose natural order is the order of the keys:
  * the radix sort looks at the bits of that integer, a digit at a time.
  *

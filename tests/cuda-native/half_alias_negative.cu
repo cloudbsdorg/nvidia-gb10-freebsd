@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// half_alias_negative.cu - a compile that must fail (Track #2433).  With
+// half_alias_negative.cu - a compile that must fail.  With
 // __CUDA_NO_HALF_CONVERSIONS__ defined the float constructor of __half is
 // gone, so make_half2 of two floats has no candidate; the names half and
 // half2 stay.  If it ever compiles, make_half2 has grown a float overload

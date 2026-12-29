@@ -76,12 +76,51 @@ the length of the two parts that follow the separator; the PTX is at least one
 byte and at most 256 MiB, the code at most 64 MiB.
 .El
 .Pp
-The code part is the answer of the helper, byte for byte: a line
+The code part is the answer of the helper, byte for byte.
+A module without data is answered as version 1: a line
 .Ql NVPTXIMG 1 ,
 then for each kernel a line
 .Dq entry NAME CODE_BYTES REGISTERS SHARED_BYTES LOCAL_BYTES
 followed by that many bytes of code and a newline, and a line
 .Ql end .
+A module with data is answered as version 2:
+.Bd -literal -offset indent
+NVPTXIMG 2
+module REGION_BYTES REGION_ALIGN VARS
+var NAME OFFSET SIZE INIT_BYTES
+INIT_BYTES bytes of values, a newline
+entry NAME CODE_BYTES REGISTERS SHARED_BYTES LOCAL_BYTES CONST_BYTES
+CODE_BYTES bytes of code, a newline
+CONST_BYTES bytes of constant data, a newline
+end
+.Ed
+.Pp
+The
+.Ql module
+line and its
+.Ql var
+lines stand once, before the first entry, and only when the module has
+.Li .global
+objects: they describe the module data region, one block of device memory
+that holds every such object.
+The region is 1 to 1073741824 bytes, its alignment a power of two up to 4096,
+and there are 1 to 65536 variables, in order of
+.Va OFFSET ,
+inside the region and not overlapping.
+.Va INIT_BYTES
+is 0, an object of zeros, or the
+.Va SIZE
+of the object, whose values follow the line, little endian.
+Every entry line of a version 2 answer ends with
+.Va CONST_BYTES ,
+at most 65536: the constant data of the module, the values of its
+.Li .const
+objects, which follow the code.
+The loader places the region, writes the values, gives the code its address,
+and binds the constant data as constant buffer 1; cuModuleGetGlobal finds a
+.Li .global
+object inside the region.
+The reader refuses a version it does not know.
 A cubin with no code part
 .Pq Dv code-bytes No = 0
 holds the PTX alone: ptxas writes one for

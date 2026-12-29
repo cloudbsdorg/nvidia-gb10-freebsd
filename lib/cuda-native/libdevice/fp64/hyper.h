@@ -2,10 +2,10 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/hyper.inc - sinh, cosh, tanh, asinh, acosh, atanh in double (Track
- * #2433, S4b).  Documented bounds (CUDA Math API): sinh 2, cosh 1, tanh 1,
+ * fp64/hyper.h - sinh, cosh, tanh, asinh, acosh, atanh in double.
+ * Documented bounds (CUDA Math API): sinh 2, cosh 1, tanh 1,
  * asinh 3, acosh 3, atanh 2 ulp.  Method: below 0.35 the Taylor series of
- * sinh and cosh in double-double; above, exp(|x|) from exp_log.inc as a
+ * sinh and cosh in double-double; above, exp(|x|) from exp_log.h as a
  * double-double and sinh = (E - 1/E) / 2, cosh = (E + 1/E) / 2, tanh =
  * (E^2 - 1) / (E^2 + 1); the inverse functions are logarithms of
  * double-double arguments (log1p_dd), so there is no cancellation near zero.

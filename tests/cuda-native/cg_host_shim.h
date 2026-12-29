@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // cg_host_shim.h - host stand-ins for the CUDA built-ins the Cooperative
-// Groups headers use (Track #2433), so that cg_host_test.cpp runs the
+// Groups headers use, so that cg_host_test.cpp runs the
 // headers' own code for ONE thread whose coordinates the test sets.  The
 // shuffles return their own operand and record the lane they were asked for;
 // the vote and ballot calls return what the test sets.  This checks the

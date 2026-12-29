@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/device/device_reduce.cuh> - cuda-native SDK (Track #2433).
+ * <cub/device/device_reduce.cuh> - cuda-native SDK.
  * cub::DeviceReduce, the subset ggml-cuda calls: the sum of an array on the
  * device.
  *

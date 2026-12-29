@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/radix_tile.cuh> - cuda-native SDK (Track #2433).  The block-wide
+ * <cub/detail/radix_tile.cuh> - cuda-native SDK.  The block-wide
  * steps of one pass of the least-significant-digit radix sort: a block takes
  * a chunk of up to RADIX_TILE consecutive items, each thread owning
  * RADIX_ITEMS of them in order, and either counts the digits or places the

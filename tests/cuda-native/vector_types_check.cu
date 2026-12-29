@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// vector_types_check.cu - cuda-native toolchain test input (Track #2380):
+// vector_types_check.cu - cuda-native toolchain test input:
 // the sizes and alignments of the vector types (the CUDA C++ Programming
 // Guide table: three-element types keep the element alignment, the others
 // align to their size up to 16 bytes), dim3 defaults, and make_* on both

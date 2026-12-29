@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/block/block_scan.cuh> - cuda-native SDK (Track #2433).  cub::BlockScan,
+ * <cub/block/block_scan.cuh> - cuda-native SDK.  cub::BlockScan,
  * the subset ggml-cuda calls: the inclusive prefix sum of one value per
  * thread of a block, with and without the block's total.
  *

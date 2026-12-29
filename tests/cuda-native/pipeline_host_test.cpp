@@ -1,8 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// pipeline_host_test.cpp - cuda-native test of <cuda_pipeline.h> (Track
-// #2433): the copy of the targets below sm_80 is plain C++, so it runs on the
+// pipeline_host_test.cpp - cuda-native test of <cuda_pipeline.h>: the copy of the targets below sm_80 is plain C++, so it runs on the
 // host.  The suite compiles this file as C++ with the device keywords defined
 // away, and the run checks the bytes: each of the three sizes with no zero
 // fill, a part and all of the bytes zero filled, and a zero fill above the

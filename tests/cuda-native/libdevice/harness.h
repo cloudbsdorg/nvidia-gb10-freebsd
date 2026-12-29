@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * harness.h - the ULP and equality checkers of the libdevice suite (Track
- * #2433, S4b).  A check evaluates one __nv_ function over a documented set
+ * harness.h - the ULP and equality checkers of the libdevice suite.  A check evaluates one __nv_ function over a documented set
  * of argument classes (zero, subnormal, normal, inf, nan, large) and
  * compares with a host reference computed in long double (or, for the
  * special functions, in the reference code of refs.h); the error is

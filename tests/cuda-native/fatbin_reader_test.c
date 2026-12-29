@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * fatbin_reader_test.c - the unit test for the cuda-native fatbin container
- * reader and writer (Track #2427, slice 1).
+ * reader and writer (slice 1).
  *
  * The test builds containers with the writer, reads them back with the
  * reader and checks that every refusal the reader promises happens, each

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/runtime.cuh> - cuda-native SDK (Track #2433).  What the CUB
+ * <cub/detail/runtime.cuh> - cuda-native SDK.  What the CUB
  * subset needs of the CUDA runtime, and the one place a kernel is launched.
  *
  * The subset is written from the public CUB documentation (the block-wide

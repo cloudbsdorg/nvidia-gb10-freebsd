@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * cuda_native_host_math.h - the host stand-in for the PTX instructions the
- * libdevice parts use (Track #2433, S4b).  Included by prim.h only when the
+ * libdevice parts use .  Included by prim.h only when the
  * parts are built as host C++ for the ULP suite.  Every function here has the
  * name of the compiler builtin the device build uses, and does what the PTX
  * ISA documents the instruction to do: the IEEE operations with the rounding

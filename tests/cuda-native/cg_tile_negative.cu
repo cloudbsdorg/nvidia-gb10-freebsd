@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// cg_tile_negative.cu - cuda-native toolchain test input (Track #2433): a
+// cg_tile_negative.cu - cuda-native toolchain test input: a
 // tile of 3 threads is not one the API has, and must not compile.
 // expect-error: a tile has 1, 2, 4, 8, 16 or 32 threads
 

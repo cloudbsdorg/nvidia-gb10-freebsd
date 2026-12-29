@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/convert.h> - cuda-native SDK (Track #2433).  The
+ * <cuda_native/fp16/convert.h> - cuda-native SDK.  The
  * conversions between float and __half / __half2, under the names the CUDA
  * Math API gives them.
  *
@@ -29,6 +29,19 @@
 
 #include "soft.h"
 #include "vector_types.h"
+
+/* Bit reinterpretation preserves even signalling NaN payloads. */
+__host__ __device__ __forceinline__ unsigned short
+__half_as_ushort(__half value)
+{
+	return value.__x;
+}
+
+__host__ __device__ __forceinline__ __half
+__ushort_as_half(unsigned short bits)
+{
+	return __half(__half_raw{ bits });
+}
 
 namespace cuda_native {
 namespace fp16 {
@@ -197,6 +210,11 @@ CUDA_NATIVE_PAIR_API(__half, __half2,
     __floats2half2_rn, __float22half2_rn, __halves2half2, __half2half2,
     __low2half, __high2half, __half22float2, __lows2half2, __highs2half2,
     cuda_native::fp16::cvt_rn_f32x2_f16x2, __half2float)
+
+__host__ __device__ __forceinline__ __half2 __float2half2_rn(float value)
+{
+	return __floats2half2_rn(value, value);
+}
 
 /* make_half2: the pair of x (low lane) and y (high lane), the same as
  * __halves2half2.  A float or an int argument converts by the half

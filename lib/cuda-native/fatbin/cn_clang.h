@@ -8,7 +8,7 @@
  * use: CUDA_NATIVE_CLANG unless the process is setuid or setgid, then
  * /usr/bin/clang++ when it lists the nvptx64 target, then the clang++ of the
  * ports packages llvm21, llvm22 and llvm23 (lowest major first) that lists
- * it.  The test suite compares the two.
+ * it and accepts the CUDA version in the SDK headers. The test suite compares the two.
  */
 
 #ifndef CN_CLANG_H
@@ -35,7 +35,7 @@ struct cn_clang {
  */
 enum cn_clang_result {
 	CN_CLANG_OK = 0,
-	CN_CLANG_NONE,		/* no candidate lists the nvptx64 target */
+	CN_CLANG_NONE,		/* no compatible NVPTX compiler */
 	CN_CLANG_TOO_OLD,	/* the chosen clang is older than the minimum */
 	CN_CLANG_UNREADABLE	/* the version text of the clang is not read */
 };

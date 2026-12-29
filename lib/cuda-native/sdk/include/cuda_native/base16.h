@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/base16.h> - cuda-native SDK (Track #2433).  The framework the
+ * <cuda_native/base16.h> - cuda-native SDK.  The framework the
  * two 16-bit floating-point families share: the raw views of one and of two
  * 16-bit encodings, the storage of a scalar (its bits, its size, its
  * constructors and its conversion to the raw view), the storage of a pair

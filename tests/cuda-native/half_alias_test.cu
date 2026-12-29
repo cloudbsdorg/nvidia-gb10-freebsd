@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// half_alias_test.cu - cuda-native SDK test input (Track #2433): the names
+// half_alias_test.cu - cuda-native SDK test input: the names
 // ggml-cuda uses for the half and bfloat16 types, half, half2, nv_bfloat16
 // and nv_bfloat162, and make_half2.
 //

@@ -2,8 +2,8 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/bessel.inc - j0, j1, jn, y0, y1, yn, cyl_bessel_i0 and cyl_bessel_i1 in
- * double (Track #2433, S4b).  Documented bounds (CUDA Math API, double):
+ * fp64/bessel.h - j0, j1, jn, y0, y1, yn, cyl_bessel_i0 and cyl_bessel_i1 in
+ * double.  Documented bounds (CUDA Math API, double):
  * j0, j1, y0, y1 7 ulp for |x| < 8 and an absolute error 5e-12 beyond; jn
  * and yn an absolute error 5e-12 (jn at n = 128, yn for |x| > 1.5 n);
  * cyl_bessel_i0 and i1 6 ulp.
@@ -271,6 +271,43 @@ CN_FN double __nv_yn(int n, double x)
 	return cn_dd_value(b);
 }
 
+/* jn above x = n: the forward recurrence from J0 and J1. */
+CN_INL double cn_jn_forward(int n, double x)
+{
+	cn_dd p = cn_j0_dd(x), cur = cn_j1_dd(x), xd = cn_dd_of(x);
+	for (int k = 1; k < n; k++) {
+		cn_dd nx = cn_dd_sub(cn_dd_mul(cn_dd_div(cn_dd_of(2.0 * k), xd), cur), p);
+		p = cur;
+		cur = nx;
+	}
+	return cn_dd_value(cur);
+}
+
+/* jn below x = n: Miller's backward recurrence, normalised by the sum of the even terms. */
+CN_INL double cn_jn_miller(int n, double x)
+{
+	long long m = (long long)n + CN_MILLER_PAD + (long long)__builtin_sqrt(60.0 * n) + (long long)x;
+	m += m & 1;				/* start at an even index */
+	double next = 0.0, cur = 1.0e-30, sum = 0.0, jn = 0.0;
+	for (long long k = m; k >= 1; k--) {	/* cur is J(k), next is J(k + 1) */
+		double prev = 2.0 * k / x * cur - next;
+		next = cur;
+		cur = prev;			/* now J(k - 1) */
+		if (k - 1 == n)
+			jn = cur;
+		if (((k - 1) & 1) == 0 && k - 1 > 0)
+			sum += 2.0 * cur;
+		if (__builtin_fabs(cur) > CN_MILLER_RESCALE) {
+			cur *= CN_MILLER_RESCALE_BY;
+			next *= CN_MILLER_RESCALE_BY;
+			sum *= CN_MILLER_RESCALE_BY;
+			jn *= CN_MILLER_RESCALE_BY;
+		}
+	}
+	sum += cur;				/* J(0) */
+	return jn / sum;
+}
+
 /* jn: forward while x > n, Miller's backward recurrence below. */
 CN_FN double __nv_jn(int n, double a)
 {
@@ -288,40 +325,14 @@ CN_FN double __nv_jn(int n, double a)
 		if (bits < -CN_JN_UNDERFLOW_BITS)
 			return negate ? -0.0 : 0.0;
 	}
-	if (n == 0) {
+	if (n == 0)
 		r = cn_dd_value(cn_j0_dd(x));
-	} else if (n == 1) {
+	else if (n == 1)
 		r = cn_dd_value(cn_j1_dd(x));
-	} else if (x > (double)n) {
-		cn_dd p = cn_j0_dd(x), cur = cn_j1_dd(x), xd = cn_dd_of(x);
-		for (int k = 1; k < n; k++) {
-			cn_dd nx = cn_dd_sub(cn_dd_mul(cn_dd_div(cn_dd_of(2.0 * k), xd), cur), p);
-			p = cur;
-			cur = nx;
-		}
-		r = cn_dd_value(cur);
-	} else {
-		long long m = (long long)n + CN_MILLER_PAD + (long long)__builtin_sqrt(60.0 * n) + (long long)x;
-		m += m & 1;				/* start at an even index */
-		double next = 0.0, cur = 1.0e-30, sum = 0.0, jn = 0.0;
-		for (long long k = m; k >= 1; k--) {	/* cur is J(k), next is J(k + 1) */
-			double prev = 2.0 * k / x * cur - next;
-			next = cur;
-			cur = prev;			/* now J(k - 1) */
-			if (k - 1 == n)
-				jn = cur;
-			if (((k - 1) & 1) == 0 && k - 1 > 0)
-				sum += 2.0 * cur;
-			if (__builtin_fabs(cur) > CN_MILLER_RESCALE) {
-				cur *= CN_MILLER_RESCALE_BY;
-				next *= CN_MILLER_RESCALE_BY;
-				sum *= CN_MILLER_RESCALE_BY;
-				jn *= CN_MILLER_RESCALE_BY;
-			}
-		}
-		sum += cur;				/* J(0) */
-		r = jn / sum;
-	}
+	else if (x > (double)n)
+		r = cn_jn_forward(n, x);
+	else
+		r = cn_jn_miller(n, x);
 	return negate ? -r : r;
 }
 

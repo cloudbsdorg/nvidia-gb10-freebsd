@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/detail/radix_sort.cuh> - cuda-native SDK (Track #2433).  The key-value
+ * <cub/detail/radix_sort.cuh> - cuda-native SDK.  The key-value
  * radix sorts of the device API, by passes of radix_tile.cuh, from the digit
  * at begin_bit up to the digit that ends at end_bit.  Each pass is stable, so
  * equal keys keep their input order.  The last pass writes the output array:

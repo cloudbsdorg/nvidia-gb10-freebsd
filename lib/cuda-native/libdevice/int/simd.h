@@ -2,8 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * int/simd.inc - the SIMD-in-a-word intrinsics of libdevice (Track #2433,
- * S4b): 2 x 16-bit and 4 x 8-bit lanes of a 32-bit word, from the CUDA Math
+ * int/simd.h - the SIMD-in-a-word intrinsics of libdevice: 2 x 16-bit and 4 x 8-bit lanes of a 32-bit word, from the CUDA Math
  * API (SIMD Intrinsics) and the PTX ISA video instructions.  One template
  * per shape of operation, instantiated per lane width; the entries below
  * name the lane width in the suffix (2 or 4) as the API does.
@@ -42,31 +41,48 @@ enum cn_simd1op { CN_OP_ABS, CN_OP_ABSSS, CN_OP_NEG, CN_OP_NEGSS };
 enum cn_cmpop { CN_CMP_EQ, CN_CMP_NE, CN_CMP_GES, CN_CMP_GEU, CN_CMP_GTS, CN_CMP_GTU,
     CN_CMP_LES, CN_CMP_LEU, CN_CMP_LTS, CN_CMP_LTU };
 
+/* The sums, the differences and the averages of one lane. */
+template <int W> CN_INL long long cn_simd_arith(cn_simd2op op, cn_u32 a, cn_u32 b, int i)
+{
+	typedef cn_lane<W> L;
+	long long us = L::get(a, i), vs = L::get(b, i);
+	long long s = L::gets(a, i), t = L::gets(b, i);
+	switch (op) {
+	case CN_OP_ADD: return us + vs;
+	case CN_OP_ADDSS: return cn_sat_s(s + t, L::smin(), L::smax());
+	case CN_OP_ADDUS: return cn_sat_u(us + vs, (int)L::MASK);
+	case CN_OP_SUB: return us - vs;
+	case CN_OP_SUBSS: return cn_sat_s(s - t, L::smin(), L::smax());
+	case CN_OP_SUBUS: return cn_sat_u(us - vs, (int)L::MASK);
+	case CN_OP_AVGS: return (s + t + 1) >> 1;
+	case CN_OP_AVGU: return (us + vs + 1) >> 1;
+	default: return (us + vs) >> 1;			/* CN_OP_HADDU */
+	}
+}
+
+/* The maxima, the minima and the absolute differences of one lane. */
+template <int W> CN_INL long long cn_simd_order(cn_simd2op op, cn_u32 a, cn_u32 b, int i)
+{
+	typedef cn_lane<W> L;
+	long long us = L::get(a, i), vs = L::get(b, i);
+	long long s = L::gets(a, i), t = L::gets(b, i);
+	switch (op) {
+	case CN_OP_MAXS: return s > t ? s : t;
+	case CN_OP_MAXU: return us > vs ? us : vs;
+	case CN_OP_MINS: return s < t ? s : t;
+	case CN_OP_MINU: return us < vs ? us : vs;
+	case CN_OP_ABSDIFFS: return s > t ? s - t : t - s;
+	default: return us > vs ? us - vs : vs - us;	/* CN_OP_ABSDIFFU */
+	}
+}
+
 template <int W> CN_INL int cn_simd_bin(cn_simd2op op, int xa, int xb)
 {
 	typedef cn_lane<W> L;
 	cn_u32 a = (cn_u32)xa, b = (cn_u32)xb, r = 0;
 	for (int i = 0; i < L::COUNT; i++) {
-		long long us = L::get(a, i), vs = L::get(b, i);
-		long long s = L::gets(a, i), t = L::gets(b, i);
-		long long v = 0;
-		switch (op) {
-		case CN_OP_ADD: v = us + vs; break;
-		case CN_OP_ADDSS: v = cn_sat_s(s + t, L::smin(), L::smax()); break;
-		case CN_OP_ADDUS: v = cn_sat_u(us + vs, (int)L::MASK); break;
-		case CN_OP_SUB: v = us - vs; break;
-		case CN_OP_SUBSS: v = cn_sat_s(s - t, L::smin(), L::smax()); break;
-		case CN_OP_SUBUS: v = cn_sat_u(us - vs, (int)L::MASK); break;
-		case CN_OP_AVGS: v = (s + t + 1) >> 1; break;
-		case CN_OP_AVGU: v = (us + vs + 1) >> 1; break;
-		case CN_OP_HADDU: v = (us + vs) >> 1; break;
-		case CN_OP_MAXS: v = s > t ? s : t; break;
-		case CN_OP_MAXU: v = us > vs ? us : vs; break;
-		case CN_OP_MINS: v = s < t ? s : t; break;
-		case CN_OP_MINU: v = us < vs ? us : vs; break;
-		case CN_OP_ABSDIFFS: v = s > t ? s - t : t - s; break;
-		case CN_OP_ABSDIFFU: v = us > vs ? us - vs : vs - us; break;
-		}
+		long long v = op < CN_OP_MAXS ? cn_simd_arith<W>(op, a, b, i) :
+		    cn_simd_order<W>(op, a, b, i);
 		r = L::put(r, i, (int)v);
 	}
 	return (int)r;
@@ -155,6 +171,12 @@ CN_SIMD_BIN(mins, CN_OP_MINS)
 CN_SIMD_BIN(minu, CN_OP_MINU)
 CN_SIMD_BIN(absdiffs, CN_OP_ABSDIFFS)
 CN_SIMD_BIN(absdiffu, CN_OP_ABSDIFFU)
+/* The sums of absolute differences. */
+CN_FN int __nv_vsads2(int a, int b) { return cn_simd_sad<CN_LANE16>(a, b, true); }
+CN_FN int __nv_vsads4(int a, int b) { return cn_simd_sad<CN_LANE8>(a, b, true); }
+CN_FN int __nv_vsadu2(int a, int b) { return cn_simd_sad<CN_LANE16>(a, b, false); }
+CN_FN int __nv_vsadu4(int a, int b) { return cn_simd_sad<CN_LANE8>(a, b, false); }
+
 CN_SIMD_UN(abs, CN_OP_ABS)
 CN_SIMD_UN(absss, CN_OP_ABSSS)
 CN_SIMD_UN(neg, CN_OP_NEG)
@@ -169,8 +191,3 @@ CN_SIMD_CMP(les, CN_CMP_LES)
 CN_SIMD_CMP(leu, CN_CMP_LEU)
 CN_SIMD_CMP(lts, CN_CMP_LTS)
 CN_SIMD_CMP(ltu, CN_CMP_LTU)
-
-CN_FN int __nv_vsads2(int a, int b) { return cn_simd_sad<CN_LANE16>(a, b, true); }
-CN_FN int __nv_vsads4(int a, int b) { return cn_simd_sad<CN_LANE8>(a, b, true); }
-CN_FN int __nv_vsadu2(int a, int b) { return cn_simd_sad<CN_LANE16>(a, b, false); }
-CN_FN int __nv_vsadu4(int a, int b) { return cn_simd_sad<CN_LANE8>(a, b, false); }

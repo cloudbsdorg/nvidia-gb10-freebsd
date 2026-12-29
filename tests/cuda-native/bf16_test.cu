@@ -1,7 +1,7 @@
 // Copyright (c) 2026 REVYTECH, Inc.
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// bf16_test.cu - cuda-native SDK test input (Track #2433): cuda_bf16.h, the
+// bf16_test.cu - cuda-native SDK test input: cuda_bf16.h, the
 // layout, the conversions and the first intrinsics.
 //
 // Host side (clang -x cuda --cuda-host-only, linked and run): main() checks

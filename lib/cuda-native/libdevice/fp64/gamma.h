@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * fp64/gamma.inc - lgamma and tgamma in double (Track #2433, S4b).
+ * fp64/gamma.h - lgamma and tgamma in double.
  * Documented bounds (CUDA Math API): lgamma 4 ulp outside [-23.0001, -2.2637]
  * (larger near the negative roots, where the result is a difference of
  * logarithms), tgamma 10 ulp.

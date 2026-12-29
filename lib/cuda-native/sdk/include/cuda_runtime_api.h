@@ -12,6 +12,9 @@
 #ifndef CUDA_NATIVE_CUDA_RUNTIME_API_H_
 #define CUDA_NATIVE_CUDA_RUNTIME_API_H_
 
+/* FreeBSD uses the default C calling convention. */
+#define CUDART_CB
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -70,9 +73,11 @@ extern cudaError_t cudaGetDevice(int *device);
 /* Make device the calling thread's device; its primary context is
  * retained and made current. */
 extern cudaError_t cudaSetDevice(int device);
+extern cudaError_t cudaSetValidDevices(int *device_arr, int len);
 /* The properties of a device, as the driver reports them. */
 extern cudaError_t cudaGetDeviceProperties(struct cudaDeviceProp *prop,
     int device);
+extern cudaError_t cudaChooseDevice(int *device, const struct cudaDeviceProp *prop);
 /* Release the primary context the runtime retained for the calling
  * thread's device. */
 extern cudaError_t cudaDeviceReset(void);
@@ -81,6 +86,8 @@ extern cudaError_t cudaDeviceSynchronize(void);
 /* One attribute of a device; the attribute is a cudaDeviceAttr. */
 extern cudaError_t cudaDeviceGetAttribute(int *value,
     enum cudaDeviceAttr attr, int device);
+extern cudaError_t cudaDeviceGetByPCIBusId(int *device, const char *pciBusId);
+extern cudaError_t cudaDeviceGetPCIBusId(char *pciBusId, int len, int device);
 /* How the calling thread's device is waited for; the flags are
  * cudaDeviceFlags, and the schedule is the library's own, so the call
  * records the flags and changes nothing else. */
@@ -99,10 +106,53 @@ extern cudaError_t cudaDeviceDisablePeerAccess(int peerDevice);
 
 /* ---- memory ---- */
 
+extern struct cudaChannelFormatDesc cudaCreateChannelDesc(int x, int y,
+    int z, int w, enum cudaChannelFormatKind f);
+
+static __inline__ struct cudaExtent
+make_cudaExtent(size_t width, size_t height, size_t depth)
+{
+	struct cudaExtent extent;
+
+	extent.width = width;
+	extent.height = height;
+	extent.depth = depth;
+	return (extent);
+}
+
+static __inline__ struct cudaPitchedPtr
+make_cudaPitchedPtr(void *ptr, size_t pitch, size_t xsize, size_t ysize)
+{
+	struct cudaPitchedPtr pitched;
+
+	pitched.ptr = ptr;
+	pitched.pitch = pitch;
+	pitched.xsize = xsize;
+	pitched.ysize = ysize;
+	return (pitched);
+}
+
 extern cudaError_t cudaMalloc(void **ptr, size_t size);
+extern cudaError_t cudaMallocPitch(void **devPtr, size_t *pitch, size_t width,
+    size_t height);
+extern cudaError_t cudaMalloc3D(struct cudaPitchedPtr *pitchedDevPtr,
+    struct cudaExtent extent);
 extern cudaError_t cudaFree(void *ptr);
+/* Copy to and from a __device__ or __constant__ variable by its host shadow,
+ * and query its device address or size. */
+extern cudaError_t cudaMemcpyToSymbol(const void *symbol, const void *src,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+extern cudaError_t cudaMemcpyFromSymbol(void *dst, const void *symbol,
+    size_t count, size_t offset, cudaMemcpyKind kind);
+extern cudaError_t cudaGetSymbolAddress(void **devPtr, const void *symbol);
+extern cudaError_t cudaGetSymbolSize(size_t *size, const void *symbol);
 extern cudaError_t cudaMallocHost(void **ptr, size_t size);
+extern cudaError_t cudaHostAlloc(void **ptr, size_t size, unsigned int flags);
 extern cudaError_t cudaFreeHost(void *ptr);
+/* Memory the host and the device both address.  Declared only: libcudart
+ * does not define it, so a call is a link error that names the function. */
+extern cudaError_t cudaMallocManaged(void **devPtr, size_t size,
+    unsigned int flags __dv(cudaMemAttachGlobal));
 extern cudaError_t cudaMemcpy(void *dst, const void *src,
     size_t count, cudaMemcpyKind kind);
 extern cudaError_t cudaMemcpyAsync(void *dst, const void *src,
@@ -113,6 +163,7 @@ extern cudaError_t cudaMemcpy2D(void *dst, size_t dpitch, const void *src,
 extern cudaError_t cudaMemcpy2DAsync(void *dst, size_t dpitch,
     const void *src, size_t spitch, size_t width, size_t height,
     cudaMemcpyKind kind, cudaStream_t stream);
+extern cudaError_t cudaMemcpy3D(const struct cudaMemcpy3DParms *params);
 extern cudaError_t cudaMemcpyPeer(void *dst, int dstDevice, const void *src,
     int srcDevice, size_t count);
 extern cudaError_t cudaMemcpyPeerAsync(void *dst, int dstDevice,
@@ -142,7 +193,11 @@ extern cudaError_t cudaStreamCreateWithFlags(cudaStream_t *stream,
 extern cudaError_t cudaStreamCreateWithPriority(cudaStream_t *stream,
     unsigned int flags, int priority);
 extern cudaError_t cudaStreamWaitEvent(cudaStream_t stream,
-    cudaEvent_t event, unsigned int flags);
+    cudaEvent_t event, unsigned int flags
+#ifdef __cplusplus
+    = cudaEventWaitDefault
+#endif
+    );
 extern cudaError_t cudaStreamDestroy(cudaStream_t stream);
 extern cudaError_t cudaStreamSynchronize(cudaStream_t stream);
 extern cudaError_t cudaStreamQuery(cudaStream_t stream);
@@ -156,6 +211,8 @@ extern cudaError_t cudaEventSynchronize(cudaEvent_t event);
 extern cudaError_t cudaEventQuery(cudaEvent_t event);
 extern cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start,
     cudaEvent_t end);
+extern cudaError_t cudaThreadExchangeStreamCaptureMode(
+    enum cudaStreamCaptureMode *mode);
 
 /*
  * ---- stream capture and graphs ----
@@ -169,12 +226,44 @@ extern cudaError_t cudaStreamBeginCapture(cudaStream_t stream,
     enum cudaStreamCaptureMode mode);
 extern cudaError_t cudaStreamEndCapture(cudaStream_t stream,
     cudaGraph_t *pGraph);
+/* The CUDA 12 form: the flags default to 0.  <cuda_runtime.h> adds the form
+ * with an error node and a log buffer that ggml-cuda calls. */
 extern cudaError_t cudaGraphInstantiate(cudaGraphExec_t *pGraphExec,
-    cudaGraph_t graph, unsigned long long flags);
+    cudaGraph_t graph, unsigned long long flags __dv(0));
 extern cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec,
     cudaStream_t stream);
 extern cudaError_t cudaGraphDestroy(cudaGraph_t graph);
 extern cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec);
+
+/* The parameters of a kernel node. */
+struct cudaKernelNodeParams {
+	void *func;
+	dim3 gridDim;
+	dim3 blockDim;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+};
+typedef struct cudaKernelNodeParams cudaKernelNodeParams;
+
+/* The nodes of a graph: with nodes null, numNodes is set to their number;
+ * otherwise up to *numNodes are written and *numNodes is set to the number
+ * written. */
+extern cudaError_t cudaGraphGetNodes(cudaGraph_t graph,
+    cudaGraphNode_t *nodes, size_t *numNodes);
+extern cudaError_t cudaGraphNodeGetType(cudaGraphNode_t node,
+    enum cudaGraphNodeType *pType);
+extern cudaError_t cudaGraphKernelNodeGetParams(cudaGraphNode_t node,
+    struct cudaKernelNodeParams *pNodeParams);
+extern cudaError_t cudaGraphKernelNodeSetParams(cudaGraphNode_t node,
+    const struct cudaKernelNodeParams *pNodeParams);
+extern cudaError_t cudaGraphKernelNodeGetAttribute(cudaGraphNode_t hNode,
+    cudaLaunchAttributeID attr, cudaLaunchAttributeValue *value_out);
+/* Update an executable graph from a graph of the same shape; a graph that
+ * cannot be updated is cudaErrorGraphExecUpdateFailure, with the reason in
+ * resultInfo. */
+extern cudaError_t cudaGraphExecUpdate(cudaGraphExec_t hGraphExec,
+    cudaGraph_t hGraph, cudaGraphExecUpdateResultInfo *resultInfo);
 
 /* ---- kernels ---- */
 
@@ -189,6 +278,13 @@ extern cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessorWithFlags(
     unsigned int flags);
 extern cudaError_t cudaOccupancyMaxPotentialBlockSize(int *minGridSize,
     int *blockSize, const void *func, size_t dynamicSMemSize);
+extern cudaError_t cudaOccupancyMaxPotentialBlockSizeWithFlags(
+    int *minGridSize, int *blockSize, const void *func, size_t dynamicSMemSize,
+    int blockSizeLimit, unsigned int flags);
+/* Synchronous callback bridge for the typed variable shared memory API. */
+extern cudaError_t cudaNativeRuntimeOccupancyVariableSMem(int *minGridSize,
+    int *blockSize, const void *func, size_t (*sizeForBlock)(int, void *),
+    void *user, int blockSizeLimit);
 
 /* ---- errors and versions ---- */
 
@@ -203,6 +299,21 @@ extern const char *cudaGetErrorName(cudaError_t error);
 extern const char *cudaGetErrorString(cudaError_t error);
 extern cudaError_t cudaRuntimeGetVersion(int *version);
 extern cudaError_t cudaDriverGetVersion(int *version);
+extern cudaError_t cudaGetDriverEntryPoint(const char *symbol, void **funcPtr,
+    unsigned long long flags, cudaDriverEntryPointQueryResult *driverStatus
+#ifdef __cplusplus
+    = NULL
+#endif
+    );
+
+extern cudaError_t cudaGetDriverEntryPointByVersion(const char *symbol,
+    void **funcPtr, unsigned int cudaVersion, unsigned long long flags,
+    cudaDriverEntryPointQueryResult *driverStatus
+#ifdef __cplusplus
+    = NULL
+#endif
+    );
+
 
 /* ---- the registration contract of clang's CUDA mode ---- */
 

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cuda_native/fp16/arith.h> - cuda-native SDK (Track #2433).  The arithmetic
+ * <cuda_native/fp16/arith.h> - cuda-native SDK.  The arithmetic
  * of __half and __half2, under the names the CUDA Math API gives it.
  *
  * The device path is the half instruction the name says: add.rn.f16[x2],

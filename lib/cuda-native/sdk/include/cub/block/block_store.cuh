@@ -2,7 +2,7 @@
  * Copyright (c) 2026 REVYTECH, Inc.
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * <cub/block/block_store.cuh> - cuda-native SDK (Track #2433).  cub::BlockStore,
+ * <cub/block/block_store.cuh> - cuda-native SDK.  cub::BlockStore,
  * the subset ggml-cuda calls: the inverse of BlockLoad.  A block of
  * BLOCK_DIM_X threads stores the registers of its threads, in the BLOCKED
  * arrangement (thread t holds the items from t * ITEMS_PER_THREAD on), as a
