@@ -104,7 +104,8 @@
 	X("followup", test_close_closed_message)			\
 	X("followup", test_uuid_holds_client)				\
 	X("followup", test_drain_gates_submits)				\
-	X("followup", test_queued_submit_refused)
+	X("followup", test_queued_submit_refused)			\
+	X("followup", test_holds_are_counted)
 
 T_TABLE(tests, MANAGED_TESTS);
 

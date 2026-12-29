@@ -43,7 +43,7 @@ typedef struct nvrm_managed_chan {
 	struct nvrm_managed_chan *next;
 	nvrm_chan	*ch;
 	nvrm_uvm_chan	uc;
-	int		held;		/* a drain holds the channel (nvrm_chan_hold) */
+	unsigned	held;		/* the holds of the drains of this call (nvrm_chan_hold) */
 } nvrm_managed_chan;
 
 typedef struct nvrm_managed_gpu {

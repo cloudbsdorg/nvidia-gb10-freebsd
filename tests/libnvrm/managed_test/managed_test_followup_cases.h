@@ -440,7 +440,7 @@ test_queued_submit_refused(void)
 		usleep(JOIN_POLL_US);
 	}
 	CHECK_EQ(nvrm_chan_hold(ch, &point), 1);
-	nvrm_chan_unhold(ch);
+	nvrm_chan_unhold(ch, 1);
 	(void)pthread_mutex_lock(&ch->lock);
 	nvrm_chan_queue_leave(ch, &front);
 	(void)pthread_mutex_unlock(&ch->lock);
@@ -448,5 +448,38 @@ test_queued_submit_refused(void)
 	CHECK_EQ(queued_rc, NVRM_E_BUSY);
 	CHECK_EQ(queued_accepted, 0);
 	CHECK_EQ(ch->submitted, point);
+	teardown();
+}
+
+/* Several drains of one channel count their holds, and both ways of giving
+ * them back (the end of the call, the drop of the record) give back all. */
+static void
+test_holds_are_counted(void)
+{
+	nvrm_managed *m;
+	nvrm_chan *ch;
+	nvrm_managed_chan *c;
+
+	setup(1);
+	m = session(clients[0]);
+	ch = make_chan(clients[0]);
+	CHECK_EQ(add_gpu(m, clients[0], ch), NVRM_OK);
+	c = m->gpus->chans;
+	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
+	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
+	CHECK_EQ(c->held, 2);
+	CHECK_EQ(m->nheld, 2);
+	CHECK_EQ(ch->hold, 2);
+	nvrm_managed_resume(m);
+	CHECK_EQ(c->held, 0);
+	CHECK_EQ(m->nheld, 0);
+	CHECK_EQ(ch->hold, 0);
+	/* the record goes with holds on it: the channel is free again */
+	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
+	CHECK_EQ(nvrm_managed_drain(m), NVRM_OK);
+	CHECK_EQ(nvrm_managed_chan_unregister(m, ch), NVRM_OK);
+	CHECK_EQ(m->nheld, 0);
+	CHECK_EQ(ch->hold, 0);
+	CHECK_EQ(nvrm_managed_close(m, NULL, 0), NVRM_OK);
 	teardown();
 }

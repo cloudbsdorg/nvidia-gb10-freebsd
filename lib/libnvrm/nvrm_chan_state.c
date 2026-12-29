@@ -161,10 +161,10 @@ nvrm_chan_hold(nvrm_chan *ch, uint64_t *point)
 }
 
 void
-nvrm_chan_unhold(nvrm_chan *ch)
+nvrm_chan_unhold(nvrm_chan *ch, unsigned holds)
 {
 	(void)pthread_mutex_lock(&ch->lock);
-	ch->hold--;
+	ch->hold -= holds;
 	(void)pthread_cond_broadcast(&ch->turn);
 	(void)pthread_mutex_unlock(&ch->lock);
 }

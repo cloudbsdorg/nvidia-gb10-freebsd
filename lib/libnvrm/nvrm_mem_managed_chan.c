@@ -19,9 +19,9 @@ chan_drop(nvrm_managed *m, nvrm_managed_gpu *g, nvrm_managed_chan *c)
 {
 	nvrm_managed_chan **pp;
 
-	if (c->held) {
-		nvrm_chan_unhold(c->ch);
-		m->nheld--;
+	if (c->held != 0) {
+		nvrm_chan_unhold(c->ch, c->held);
+		m->nheld -= c->held;
 	}
 	for (pp = &g->chans; *pp != c; pp = &(*pp)->next)
 		;
@@ -141,18 +141,12 @@ drain_chan(nvrm_managed *m, nvrm_managed_chan *c)
 	nvrm_chan_status st;
 
 	memset(&st, 0, sizeof(st));
-	if (!c->held) {
-		/* from here no submit is taken until the call that drains
-		 * is over: the point read is the last one */
-		if (!nvrm_chan_hold(c->ch, &st.submitted))
-			return (NVRM_OK);
-		c->held = 1;
-		m->nheld++;
-	} else {
-		(void)nvrm_chan_status_get(c->ch, &st);
-		if (st.state != NVRM_CHAN_ALIVE)
-			return (NVRM_OK);
-	}
+	/* from here no submit is taken until the call that drains is over:
+	 * the point read is the last one */
+	if (!nvrm_chan_hold(c->ch, &st.submitted))
+		return (NVRM_OK);
+	c->held++;
+	m->nheld++;
 	if (nvrm_chan_wait(c->ch, st.submitted, 0) != NVRM_OK)
 		return (nvrm_managed_fail(m, NVRM_E_BUSY, "a registered "
 		    "channel did not drain: wait for its work to finish, or "
@@ -257,9 +251,9 @@ nvrm_managed_resume(nvrm_managed *m)
 
 	for (g = m->gpus; g != NULL && m->nheld != 0; g = g->next)
 		for (c = g->chans; c != NULL; c = c->next)
-			if (c->held) {
+			if (c->held != 0) {
+				m->nheld -= c->held;
+				nvrm_chan_unhold(c->ch, c->held);
 				c->held = 0;
-				m->nheld--;
-				nvrm_chan_unhold(c->ch);
 			}
 }
