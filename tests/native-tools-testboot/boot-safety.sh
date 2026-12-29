@@ -21,6 +21,13 @@ WATCHDOG_MAX_SECONDS=86400
 SECONDS_PER_MINUTE=60
 NS_PER_SECOND=1000000000
 
+# boot_kernel_options FILE: the options of an extracted kernel configuration, one per line.  A line may carry several,
+# separated by blanks or by commas.
+boot_kernel_options()
+{
+	awk '$1 == "options" { for (i = 2; i <= NF; i++) { n = split($i, part, ","); for (j = 1; j <= n; j++) if (part[j] != "") print part[j] } }' "$1"
+}
+
 # GEOM's init_dumpdev compares a device name literally. AUTO only works in rc.
 boot_dump_device()
 {
@@ -158,7 +165,7 @@ boot_kernel_check()
 	else
 		bad "cannot find test kernel $_kernel"; return
 	fi
-	_options=$(awk '$1=="options" {print $2}' "$SCR/kernel.conf")
+	_options=$(boot_kernel_options "$SCR/kernel.conf")
 	[ -n "$_options" ] || { bad "empty test kernel configuration"; return; }
 	_kdb=no; _unattended=no; _sw=no
 	for _option in $_options; do

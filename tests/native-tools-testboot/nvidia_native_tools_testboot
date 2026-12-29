@@ -634,12 +634,18 @@ device_cuda_rows()
 # driver's results.jsonl gets only the unplanned info row ptx-card-result, never a fail, so a failed card program does
 # not fail the driver's record and a failed driver row does not fail the compiler's.  The files are measured before
 # anything runs; a file that is not in the manifest ends the step with no build.json and the programs are not started.
-# run.sh exit: 0 every program matched, 1 a program failed or ran in part, 3 none failed and some did not run.
+# run.sh exit: 0 every program matched, 1 a program failed or ran in part, 3 none failed and some did not run.  The function
+# returns the exit status of run.sh, 3 when every program matched and the record is incomplete.
 ptx_card_row()
 {
-	local f dir evid rc why
+	local f dir evid rc why record=complete
 	if [ "${PT_OK:-}" != 1 ]; then
 		row ptx-card-result info "not started: ${PT_WHY:-the deadline was not checked}"
+		return 1
+	fi
+	why=$(uvm_num_why "$nvidia_native_tools_testboot_ptx_card_timeout" nvidia_native_tools_testboot_ptx_card_timeout 1 86400)
+	if [ -n "$why" ]; then
+		row ptx-card-result info "not started: $why"
 		return 1
 	fi
 	for f in libcuda.so.1 libnvrm.so.1 nvptx-compile nvptx_card_runner ptx-card.tar compiler-manifest.json; do
@@ -698,16 +704,21 @@ run["end"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
 (target / "run.json").write_text(json.dumps(run))
 (target / "build.json").write_text((evid / "build.json").read_text())
 PYFINISH
-	) || row ptx-card-result info "no complete run.json for the compiler directory: $(printf '%s\n' "$why" | tail -n 1)"
+	) || { record=incomplete; row ptx-card-result info "no complete run.json for the compiler directory: $(printf '%s\n' "$why" | tail -n 1)"; }
 	rm -rf "$evid"
 	case $rc in
-	0) row ptx-card-result info "pass: every card program matched the host model (ptx-card.out, ptx-card/report.txt)" ;;
+	0) if [ "$record" = complete ]; then
+		row ptx-card-result info "pass: every card program matched the host model (ptx-card.out, ptx-card/report.txt)"
+	else
+		row ptx-card-result info "incomplete: every card program matched the host model, but the compiler directory has no complete run.json and cannot become a card record"
+		rc=3
+	fi ;;
 	1) row ptx-card-result info "fail: a card program failed or ran in part (ptx-card/report.txt)" ;;
 	3) row ptx-card-result info "incomplete: no card program failed and some did not run (ptx-card/report.txt)" ;;
 	124 | 137) row ptx-card-result info "fail: stopped at the deadline of $nvidia_native_tools_testboot_ptx_card_timeout seconds" ;;
 	*) row ptx-card-result info "fail: run.sh exit $rc (ptx-card.out)" ;;
 	esac
-	[ "$rc" = 0 ]
+	return "$rc"
 }
 
 # cuda_launch_row: the row cuda-native-launch.  A CUDA program, compiled by our compiler (nvptx-compile), loaded and

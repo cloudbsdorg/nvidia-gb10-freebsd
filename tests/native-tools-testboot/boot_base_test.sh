@@ -19,6 +19,13 @@ frag replace_ok 'kld_list="nmdm"'
 frag drm 'kld_list="${kld_list} /boot/modules/amdgpu.ko"'
 frag nv 'kld_list="${kld_list} nvidia"'
 frag lin 'kld_list="${kld_list} linux64"'
+frag exp_nmdm 'export kld_list="${kld_list} nmdm"'
+frag exp_amd 'export kld_list="${kld_list} amdgpu"'
+frag exp_replace 'export kld_list="amdgpu"'
+frag exp_chain 'export kld_list="${kld_list} nmdm"; kld_list=nmdm'
+frag unset_it "$(printf 'kld_list="${kld_list} nmdm"\nunset kld_list')"
+frag expand "$(printf 'x=amdgpu\nkld_list="${kld_list} $x"')"
+frag backquote 'kld_list="${kld_list} `echo amdgpu`"'
 G=$kit/guard.sh
 check "a kld file that appends nmdm stays" "$(verdict "$G" "$T/append")" pass
 check "a kld file without kld_list stays" "$(verdict "$G" "$T/none")" pass
@@ -27,6 +34,23 @@ check "a kld file that replaces the list with amdgpu is refused" "$(verdict "$G"
 check "a kld file that appends amdgpu by path is refused" "$(verdict "$G" "$T/drm")" fail
 check "a kld file that appends nvidia is refused" "$(verdict "$G" "$T/nv")" fail
 check "a kld file that appends linux64 is refused" "$(verdict "$G" "$T/lin")" fail
+check "an exported append of nmdm stays" "$(verdict "$G" "$T/exp_nmdm")" pass
+check "an exported append of amdgpu is refused" "$(verdict "$G" "$T/exp_amd")" fail
+check "an exported replacement of the list is refused" "$(verdict "$G" "$T/exp_replace")" fail
+check "an exported append followed by a replacement is refused" "$(verdict "$G" "$T/exp_chain")" fail
+check "an append followed by unset is refused" "$(verdict "$G" "$T/unset_it")" fail
+check "an append through a variable is refused: the guard cannot read it" "$(verdict "$G" "$T/expand")" fail
+check "an append through a command substitution is refused" "$(verdict "$G" "$T/backquote")" fail
+
+options() { # boot-safety.sh: the options of a kernel configuration, on one line
+	printf '%s\n' "$2" > "$T/kernel.conf"
+	( . "$1"; boot_kernel_options "$T/kernel.conf" | tr '\n' ' ' )
+}
+B=$kit/boot-safety.sh
+check "one option on a line" "$(options "$B" 'options KDB')" 'KDB '
+check "several options on one line" "$(options "$B" 'options KDB KDB_UNATTENDED SW_WATCHDOG')" 'KDB KDB_UNATTENDED SW_WATCHDOG '
+check "options joined by commas" "$(options "$B" 'options KDB,KDB_UNATTENDED, SW_WATCHDOG')" 'KDB KDB_UNATTENDED SW_WATCHDOG '
+check "a line that is no options line is not read" "$(options "$B" 'device pci')" ''
 
 drop() { # guard.sh: the loader files after guard_drop_kernel_lines
 	mkdir -p "$T/d"; printf 'kernel="kernel.rx7600"\nzfs_load="YES"\n' > "$T/d/loader.conf"; printf 'kern.maxfiles="1"\n' > "$T/d/untouched.conf"

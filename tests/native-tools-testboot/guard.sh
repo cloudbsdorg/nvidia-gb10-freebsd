@@ -984,13 +984,22 @@ guard_undef()
 
 # guard_kld_fragment <file>: an rc.conf.d/kld file of the base may stay when it only appends modules to the kld_list
 # the kit wrote into rc.conf (kld_list="${kld_list} nmdm") and none of them is a module the kit refuses.  Prints "pass ..."
-# or "fail ..." and returns 0 or 1.  A line that sets kld_list without the ${kld_list} prefix replaces the kit's list.
+# or "fail ..." and returns 0 or 1.  A line that sets kld_list without the ${kld_list} prefix replaces the kit's list, with
+# or without export in front of it.  The modules appended are read as written: a $ or a backquote in them is an expansion
+# the guard cannot read, and a ; & or | after an assignment starts another command the guard cannot read, as unset does:
+# all are refused.
 guard_kld_fragment()
 {
-	_gk_lines=$(sed -n 's/^[[:space:]]*kld_list=//p' "$1")
+	_gk_lines=$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?kld_list=//p' "$1")
 	[ -n "$_gk_lines" ] || { echo "pass $1 sets no kld_list"; return 0; }
+	if printf '%s\n' "$_gk_lines" | grep -q '[;&|]' || grep -Eq '^[[:space:]]*unset[[:space:]]+(-[a-z]+[[:space:]]+)?kld_list' "$1"; then
+		echo "fail $1 runs more than one command around kld_list (a ; & | or an unset): the guard cannot read it"
+		return 1
+	fi
 	_gk_replace=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | grep -Ev '^\$\{?kld_list\}?[[:space:]]' || :)
 	[ -z "$_gk_replace" ] || { echo "fail $1 sets kld_list without appending to the kit's list"; return 1; }
+	_gk_exp=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | grep -F -e '$' -e '`' || :)
+	[ -z "$_gk_exp" ] || { echo "fail $1 appends text the guard cannot read (an expansion): $_gk_exp"; return 1; }
 	_gk_bad=$(printf '%s\n' "$_gk_lines" | tr -d "\"'" | sed 's/^\$[{]*kld_list[}]*//' | tr -s ' \t' '\n\n' | sed 's|^.*/||; s|\.ko$||' | grep -Ei "$GUARD_FORBID_RE" | tr '\n' ' ' || :)
 	[ -z "$_gk_bad" ] || { echo "fail $1 appends a module the kit refuses: $_gk_bad"; return 1; }
 	echo "pass $1 only appends modules the kit allows"
