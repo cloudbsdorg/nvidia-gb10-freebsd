@@ -298,6 +298,61 @@ def test_exists(root, ref):
     return under_root(root, ref.get("path")) is not None
 
 
+# A condition that is an integer constant, with or without parentheses or a
+# suffix: zero in any base ("0", "00", "0x0", "(0)", "0L"), or non-zero.
+_ZERO = r"(?:0[xX]0+|0+)"
+_NONZERO = (r"(?:0[xX][0-9a-fA-F]*[1-9a-fA-F][0-9a-fA-F]*|[1-9][0-9]*"
+            r"|0[0-7]*[1-7][0-7]*)")
+
+
+def _constant_re(number):
+    return re.compile(r"#\s*(?:if|elif)\s*\(*\s*" + number +
+                      r"[uUlL]*\s*\)*\s*(?:/\*.*)?$", re.ASCII)
+
+
+COND_ZERO = _constant_re(_ZERO)
+COND_NONZERO = _constant_re(_NONZERO)
+
+
+def cond_constant(line):
+    """True for a constant non-zero condition, False for a constant zero,
+    None for anything else (a macro, an expression).
+    Time:  O(1).
+    Space: O(1).
+    """
+    if COND_ZERO.match(line):
+        return False
+    if COND_NONZERO.match(line):
+        return True
+    return None
+
+
+def cond_step(stack, line):
+    """Keep the conditional stack of blank_c: one [dead, taken] pair per
+    level: dead when the branch is never compiled, taken when an earlier
+    branch is certain to be compiled, known when a constant was seen.
+    Time:  O(1).
+    Space: O(1).
+    """
+    word = re.match(r"#\s*(\w+)", line, re.ASCII)
+    word = word.group(1) if word else ""
+    value = cond_constant(line)
+    if word in ("if", "ifdef", "ifndef"):
+        stack.append([value is False, value is True, value is not None])
+    elif word == "elif" and stack:
+        top = stack[-1]
+        top[0] = top[1] or value is False
+        top[1] = top[1] or (value is True and not top[0])
+        top[2] = top[1] or value is not None
+    elif word == "else" and stack:
+        # the other branch of a condition that is not a constant may be
+        # compiled: it is live
+        top = stack[-1]
+        top[0] = top[2] and (top[1] or not top[0])
+    elif word == "endif" and stack:
+        stack.pop()
+
+
 def blank_c(text):
     """The text of a C file with its comments and its string literals
     blanked out, one line for one line: a name in a comment or in a string
@@ -342,16 +397,11 @@ def blank_c(text):
             j = text.find("\n", i)
             j = n if j < 0 else j
             line = text[i:j].strip()
-            if re.match(r"#\s*if\b", line):
-                stack.append(bool(re.match(r"#\s*if\s+0\b", line)))
-            elif re.match(r"#\s*(else|elif)\b", line) and stack:
-                stack[-1] = not stack[-1]
-            elif re.match(r"#\s*endif\b", line) and stack:
-                stack.pop()
+            cond_step(stack, line)
             out.append(" " * (j - i))
             i = j
             continue
-        if any(stack):
+        if any(level[0] for level in stack):
             out.append(" ")
         else:
             out.append(c)
@@ -463,7 +513,10 @@ def shell_names(text):
     """
     out = set()
     for line in blank_shell(text):
-        for m in re.finditer(r"\b(?:ok|bad|skip|expect_rc|run_case|check_case)"
+        # A check is a command: it starts the line, or follows a control
+        # operator or a keyword.  Text inside quotes is not a command.
+        for m in re.finditer(r"(?:^|[;&|({]|\b(?:then|do|else|if|elif|while|until)\b|!)\s*"
+                             r"(?:ok|bad|skip|expect_rc|run_case|check_case)"
                              r"\s+\"([^\"]*)\"", line):
             out.add(m.group(1))
     return out
@@ -792,13 +845,13 @@ def count(rows, statuses):
 
 def row_symbol(rec):
     """The entry point a row names, when the row names one: the rows of the
-    driver and the runtime API name one entry point, the other rows name a
-    set of them or a form of an opcode.
+    driver, the runtime API, cuBLAS and cuBLASLt name one entry point, the
+    other rows name a set of them or a form of an opcode.
     Time:  O(1).
     Space: O(1).
     """
     item = rec.get("item", "")
-    if rec.get("area") in ("driver_api", "runtime_api") \
+    if rec.get("area") in ("driver_api", "runtime_api", "cublas", "cublas_lt") \
             and isinstance(item, str) \
             and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", item.strip()):
         return item.strip()

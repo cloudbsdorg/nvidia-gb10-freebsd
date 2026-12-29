@@ -137,6 +137,31 @@ elif mode == "test-body-inactive":
     r = first(repo_covered)
     set_repo(r, "tests/fixtures/coverage-name.c", "inactive_body_name")
     r["item"] = "cuFixtureSymbol"
+elif mode in ("test-body-elif", "test-body-elif-live", "test-body-paren",
+              "test-body-elif-taken", "test-body-hex", "test-body-octal"):
+    r = first(repo_covered)
+    name = {"test-body-elif": "elif_dead_body_name",
+            "test-body-elif-live": "elif_live_body_name",
+            "test-body-paren": "paren_dead_body_name",
+            "test-body-elif-taken": "elif_taken_body_name",
+            "test-body-hex": "hex_dead_body_name",
+            "test-body-octal": "octal_dead_body_name"}[mode]
+    set_repo(r, "tests/fixtures/coverage-name.c", name)
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-body-cublas":
+    r = first(lambda r: r["area"] == "cublas" and repo_covered(r))
+    set_repo(r, "tests/fixtures/coverage-name.c", "empty_body_name")
+    r["item"] = "cublasSgemm"
+elif mode == "test-name-shell-if":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.sh",
+             "the label of a check in a condition")
+    r["item"] = "cuFixtureSymbol"
+elif mode == "test-name-quoted-label":
+    r = first(repo_covered)
+    set_repo(r, "tests/fixtures/coverage-name.sh",
+             "the label of a quoted word")
+    r["item"] = "cuFixtureSymbol"
 elif mode == "test-name-in-heredoc":
     r = first(repo_covered)
     set_repo(r, "tests/fixtures/coverage-name.sh", "heredoc_only_name")
@@ -329,15 +354,33 @@ with open(sys.argv[2]) as symbols:
     exports = set(symbols.read().splitlines())
 if not exports:
     sys.exit("empty driver export list")
+# The library's own extensions are no rows of the CUDA interface.  The six
+# legacy entry points have no row yet: the list of them only gets shorter (an
+# export of the list that goes away or gets its row is no failure), a new
+# export without a row is refused.
+OWN_PREFIX = "cudaNative"
+NO_ROW_YET = {"cuFuncSetBlockShape", "cuFuncSetSharedSize",
+              "cuMipmappedArrayGetLevel", "cuParamSetf", "cuParamSeti",
+              "cuParamSetv"}
 stale = []
+rows = set()
 with open(sys.argv[1]) as inventory:
     for row in map(json.loads, inventory):
-        if row.get("area") != "driver_api" or row.get("item") not in exports:
+        if row.get("area") != "driver_api":
+            continue
+        rows.add(row.get("item"))
+        if row.get("item") not in exports:
             continue
         if not row["exported"] or row["status"] == "missing":
             stale.append(row["item"])
 if stale:
     sys.exit("unrecorded driver exports: " + ", ".join(stale))
+unrecorded = {e for e in exports if e not in rows and
+              not e.startswith(OWN_PREFIX)}
+if unrecorded - NO_ROW_YET:
+    sys.exit("exports with no row: " +
+             ", ".join(sorted(unrecorded - NO_ROW_YET)) +
+             " (the known ones: " + ", ".join(sorted(NO_ROW_YET)) + ")")
 PY
 then
 	ok "driver inventory reflects the library exports"
@@ -430,6 +473,13 @@ for CASE in "no-status status-missing" "unknown-status status-unknown" \
     "test-body-missing test-body-missing" \
     "test-body-in-string test-body-missing" \
     "test-body-inactive test-body-missing" \
+    "test-body-elif test-body-missing" \
+    "test-body-paren test-body-missing" \
+    "test-body-elif-taken test-body-missing" \
+    "test-body-hex test-body-missing" \
+    "test-body-octal test-body-missing" \
+    "test-body-cublas test-body-missing" \
+    "test-name-quoted-label test-name-not-found" \
     "test-body-global test-body-missing" \
     "test-name-unmatched-paren test-name-not-found" \
     "test-name-keyword test-name-not-found" \
@@ -473,7 +523,7 @@ done
 # The names a file really holds are taken: a definition of the fixture, and a
 # definition whose brace is on the line of its parameter list, are both
 # accepted, and nothing is reported.
-for CASE in "test-name-ok" "test-name-same-line-brace" "test-name-shell-ok" \
+for CASE in "test-name-ok" "test-name-same-line-brace" "test-body-elif-live" "test-name-shell-if" "test-name-shell-ok" \
     "test-name-shell-keyword" "test-name-bash-keyword" "stream-refusal-ok"; do
 	if ! python3 -I "$W/plant.py" "$CASE" "$DATA" "$W/ok-$CASE.jsonl" 2> "$W/err"; then
 		fail "(c) $CASE: could not plant the row"

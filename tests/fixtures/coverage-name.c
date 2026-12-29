@@ -44,6 +44,57 @@ inactive_body_name(void)
 }
 
 static void
+elif_dead_body_name(void)
+{
+#if 0
+#elif 0
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+elif_live_body_name(void)
+{
+#if 0
+#elif 1
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+elif_taken_body_name(void)
+{
+#if 1
+#elif 1
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+hex_dead_body_name(void)
+{
+#if 0x0
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+octal_dead_body_name(void)
+{
+#if 00
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
+paren_dead_body_name(void)
+{
+#if (0)
+	cuFixtureSymbol(0);
+#endif
+}
+
+static void
 same_line_brace(int a) {
 	cuFixtureSymbol(a);
 }

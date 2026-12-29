@@ -22,5 +22,12 @@ ok "the label of a real check"
 # of the keywords holds for the C files only.
 ok "default"
 
+if ok "the label of a check in a condition"; then
+	:
+fi
+
+# Text inside quotes is no check: this line prints a label, it checks nothing.
+echo 'ok "the label of a quoted word"'
+
 # A label the shell expands when the suite runs is no fixed label.
 ok "case $kind $spelling: the compiler gets $expected"
