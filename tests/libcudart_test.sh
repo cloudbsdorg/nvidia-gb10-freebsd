@@ -361,7 +361,7 @@ run_case "the attributes of a kernel, its occupancy and the launch with attribut
 # ---- streams, events and the calls beside them ----------------------------
 # The sources of both libraries are compiled into the test, so it holds and
 # releases the timeline of the fake backend and sets its clock.
-for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test device_order_test driver_entry_test malloc_pitch_test memcpy3d_test host_alias_test mem_info_test host_alias_copy_test host_alias_mixed_test; do
+for _st in stream_test extras_test event_creation_test event_observer_test pci_device_test choose_test device_order_test driver_entry_test malloc_pitch_test memcpy3d_test host_alias_test mem_info_test host_alias_copy_test host_alias_mixed_test pointer_kinds_test; do
 	cc $CFLAGS -DCUDA_NATIVE_TESTING -pthread -I"$O/libcuda" \
 	    -I"$SRC/lib/libcuda" -I"$SRC/lib/libnvrm/include" -I"$L" \
 	    -I"$SDKINC" -I"$CN/fatbin" "$T/$_st.c" $LIBCUDA_SRCS \
@@ -443,6 +443,9 @@ run_case "every copy that names the device address of pinned host memory" \
     env CUDA_NATIVE_BACKEND=fake "$W/bin/host_alias_copy_test"
 run_case "pinned memory made by the driver, and volume copies, through the runtime" \
     env CUDA_NATIVE_BACKEND=fake "$W/bin/host_alias_mixed_test"
+run_case "pointer attributes and copies between devices, for every kind of memory and maker" \
+    env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
+    "$W/bin/pointer_kinds_test"
 run_case "what the runtime tells of a pointer and the registration of host memory" \
     env CUDA_NATIVE_BACKEND=fake CUDA_NATIVE_FAKE_PROFILE=gb206,gb10 \
     "$EXTRAS" pointer

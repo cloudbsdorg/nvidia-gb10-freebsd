@@ -138,6 +138,29 @@ driver_holds(const void *pointer, int load)
 	return (type == CU_MEMORYTYPE_HOST && host != NULL && host != pointer);
 }
 
+/* The bytes from an address to the end of the device memory the driver knows
+ * (made by the driver itself, or the device address of pinned host memory),
+ * when the driver is loaded already; 0 for any other address.  Time:
+ * O(allocations of the driver); Space: O(1). */
+static size_t
+driver_span(const void *pointer)
+{
+	CUpointer_attribute list[2] = { CU_POINTER_ATTRIBUTE_RANGE_START_ADDR,
+	    CU_POINTER_ATTRIBUTE_RANGE_SIZE };
+	CUdeviceptr base = 0;
+	size_t size = 0, used;
+	void *data[2] = { &base, &size };
+	uintptr_t address = (uintptr_t)pointer;
+
+	if (!driver_holds(pointer, 0))
+		return (0);
+	if (cuPointerGetAttributes(2, list, data, (CUdeviceptr)address) !=
+	    CUDA_SUCCESS || address < base || address - base >= size)
+		return (0);
+	used = (size_t)(address - base);
+	return (size - used);
+}
+
 /* The bytes from an address to the end of the device allocation of the
  * runtime that holds it; 0 when no allocation holds it.  Time:
  * O(allocations); Space: O(1). */
@@ -156,7 +179,7 @@ cudart_allocation_span(const void *pointer)
 			break;
 		}
 	pthread_mutex_unlock(&allocation_lock);
-	return (span);
+	return (span != 0 ? span : driver_span(pointer));
 }
 
 void
