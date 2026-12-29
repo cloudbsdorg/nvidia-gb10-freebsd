@@ -8,7 +8,7 @@
 status, the rows a consumer needs, or the violations of its rules.
 
 Usage: coverage-report [--file FILE] [--schema FILE] [--root DIR]
-                       [--json | --jsonl] [--check]
+                       [--json | --jsonl | --missing] [--check]
                        [--consumer NAME] [--status NAME] [--area NAME]
 
 Exit status: 0 ok, 1 --check found violations, 2 usage or unreadable input.
@@ -16,16 +16,17 @@ Exit status: 0 ok, 1 --check found violations, 2 usage or unreadable input.
 import json
 import os
 import re
+import stat
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ROOT = os.path.normpath(os.path.join(HERE, ".."))
 DEFAULT_FILE = os.path.join("docs", "coverage", "native-cuda.jsonl")
-DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-1.schema.json")
+DEFAULT_SCHEMA = os.path.join("schema", "native-cuda-coverage-3.schema.json")
 
-REPORT_VERSION = {"string": "1.0.0", "major": 1, "minor": 0, "patch": 0}
+REPORT_VERSION = {"string": "2.0.0", "major": 2, "minor": 0, "patch": 0}
 USAGE = ("usage: coverage-report [--file FILE] [--schema FILE] [--root DIR] "
-         "[--json | --jsonl] [--check] [--consumer NAME] [--status NAME] "
+         "[--json | --jsonl | --missing] [--check] [--consumer NAME] [--status NAME] "
          "[--area NAME]")
 
 EXIT_OK = 0
@@ -33,19 +34,73 @@ EXIT_VIOLATIONS = 1
 EXIT_USAGE = 2
 
 STATUS_COVERED = "covered-tested"
+STATUS_COVERED_UNTESTED = "covered-untested"
+STATUS_MISSING = "missing"
+STATUS_IMPLEMENTED_UNTESTED = "implemented-untested"
+COVERED_STATUSES = (STATUS_COVERED, STATUS_COVERED_UNTESTED)
 SCOPE_REPO = "repo"
+# The names that say nothing about what a file checks.
+GENERIC_NAMES = ("main", "static_assert", "_Static_assert")
+# Reserved C identifiers cannot name test functions.
+C_KEYWORDS = (
+    "auto", "break", "case", "char", "const", "continue", "default", "do",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if",
+    "inline", "int", "long", "register", "restrict", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while",
+    # Additional reserved identifiers from C11 and C23.
+    "_Alignas", "_Alignof", "_Atomic", "_BitInt", "_Bool", "_Complex",
+    "_Generic", "_Imaginary", "_Noreturn",
+    "_Thread_local", "alignas", "alignof", "bool", "constexpr", "false",
+    "nullptr", "thread_local", "true", "typeof", "typeof_unqual",
+)
+# A name that the shell expands when the test runs names no fixed label.
+RUNTIME_NAME = re.compile(r"[$`]")
+# A note that admits that no test names the row.
+NOTE_NO_TEST = re.compile(r"\bno tests? (?:names|exercises|covers|checks)\b",
+                          re.ASCII | re.IGNORECASE)
+# A note that says a stream other than the default one is refused.
+NOTE_STREAM_REFUSED = re.compile(
+    r"\bonly the default stream\b|\b(?:other|non-default) streams? "
+    r"(?:is|are) refused\b", re.ASCII | re.IGNORECASE)
+# A test file a note names by its file name.
+NOTE_TEST_FILE = re.compile(r"[A-Za-z0-9_.-]+_test\.(?:c|cc|sh|py)\b", re.ASCII)
+# What the source does when it refuses a stream that is not the default one.
+STREAM_REFUSAL_CODE = re.compile(
+    r"\bstream\s*!=\s*(?:NULL|0)\b[^;{}]*\)\s*\{?\s*return\s*\(?\s*"
+    r"(?:cudart_fail\(\s*)?cudaErrorNotSupported", re.ASCII)
+# How much of a source tree one row's implementation is searched.
+MAX_IMPL_FILES = 256
+# How much of a test file is read: a test file is a source file, not a log.
+MAX_TEST_BYTES = 4 * 1024 * 1024
+# How many lines a definition may run over: a definition whose parameter
+# list does not close is not a definition.
+MAX_LOOKAHEAD = 50
 
 RULE_JSON = "line-not-json"
 RULE_HEADER = "header-count"
 RULE_SCHEMA = "schema-invalid"
 RULE_STATUS_MISSING = "status-missing"
 RULE_STATUS_UNKNOWN = "status-unknown"
+RULE_STATUS_UNPROVEN = "status-unproven"
+RULE_STATUS_UNLISTED = "status-unlisted"
+RULE_STATUS_LISTED_WRONG = "status-listed-wrong"
+RULE_STATUS_NO_REPO_TEST = "status-no-repo-test"
+RULE_EVIDENCE_STALE = "evidence-stale"
+RULE_ID_UNKNOWN = "id-unknown"
 RULE_TEST_MISSING = "test-missing"
 RULE_TEST_NOT_FOUND = "test-not-found"
+RULE_TEST_NAME = "test-name-not-found"
+RULE_TEST_BODY = "test-body-missing"
 RULE_TEST_BRANCH = "test-branch-missing"
 RULE_DUPLICATE_ROW = "duplicate-row"
 RULE_DUPLICATE_ID = "duplicate-id"
 RULE_SECTION = "section-missing"
+RULE_MISSING_IMPLEMENTED = "missing-implemented"
+RULE_TEST_NAME_NOT_FIXED = "test-name-not-fixed"
+RULE_NOTE_NO_TEST = "note-no-test"
+RULE_UNTESTED_HAS_TEST = "untested-has-test"
+RULE_STREAM_REFUSAL = "stream-refusal-stale"
 STATUS_RULES = (RULE_STATUS_MISSING, RULE_STATUS_UNKNOWN)
 
 TYPE_NAMES = {
@@ -87,12 +142,14 @@ def validate(value, schema, root, path="$"):
     """Return a list of "path: message" strings; the subset of JSON Schema
     this schema uses: type, enum, const, required, properties,
     additionalProperties false, items, minItems, minimum, maximum, minLength,
-    pattern, $ref.
+    pattern, allOf, uniqueItems for string arrays, $ref.
     Time:  O(size of value).
     Space: O(depth of value + errors).
     """
     schema = resolve(schema, root)
     errs = []
+    for part in schema.get("allOf", ()):
+        errs.extend(validate(value, part, root, path))
     want = schema.get("type")
     if want is not None:
         names = want if isinstance(want, list) else [want]
@@ -115,6 +172,9 @@ def validate(value, schema, root, path="$"):
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0):
             errs.append("%s: fewer than %d items" % (path, schema["minItems"]))
+        if schema.get("uniqueItems") and all(isinstance(v, str) for v in value):
+            if len(set(value)) != len(value):
+                errs.append("%s: duplicate items" % path)
         if "items" in schema:
             for i, v in enumerate(value):
                 errs += validate(v, schema["items"], root, "%s[%d]" % (path, i))
@@ -183,20 +243,283 @@ def violation(rule, row_id, line, message):
     return {"rule": rule, "id": row_id, "line": line, "message": message}
 
 
-def test_exists(root, ref):
-    """True when a repo-scope test path names something under root; an
-    absolute path or one that climbs out of root names nothing.
-    Time:  O(matches of the glob).
-    Space: O(matches of the glob).
+def under_root(root, path):
+    """The path under the root, or None when it is not there: an absolute
+    path, one that climbs out of the root, or one that is not a regular
+    file.
+    Time:  O(1).
+    Space: O(1).
     """
-    path = ref.get("path")
     if not isinstance(path, str) or not path or os.path.isabs(path) \
             or ".." in path.split("/"):
-        return False
-    return os.path.exists(os.path.join(root, path))
+        return None
+    full = os.path.realpath(os.path.join(root, path))
+    if os.path.commonpath([os.path.realpath(root), full]) \
+            != os.path.realpath(root):
+        return None
+    if not os.path.isfile(full):
+        return None
+    return full
 
 
-def check_item(n, rec, statuses, root):
+def read_test(root, path):
+    """The text of the file a test names, read once from the descriptor the
+    path names: the file cannot change under the check.  Nothing is read
+    when the path leaves the root or is not a regular file.
+    Time:  O(size of the file), bounded.
+    Space: O(size of the file).
+    """
+    full = under_root(root, path)
+    if full is None:
+        return None
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        data = os.read(fd, MAX_TEST_BYTES + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    return data[:MAX_TEST_BYTES].decode("utf-8", "replace")
+
+
+def test_exists(root, ref):
+    """True when a repo-scope test path names a file under the root; an
+    absolute path, one that climbs out of root, or one that is not a
+    regular file names nothing.
+    Time:  O(1).
+    Space: O(1).
+    """
+    return under_root(root, ref.get("path")) is not None
+
+
+def blank_c(text):
+    """The text of a C file with its comments and its string literals
+    blanked out, one line for one line: a name in a comment or in a string
+    is not a definition of the file.  A block of "#if 0" is blanked out too:
+    the code in it is never compiled.
+    Time:  O(size of the text).
+    Space: O(size of the text).
+    """
+    out = []
+    i = 0
+    n = len(text)
+    stack = []
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            out.append("\n")
+            i += 1
+            continue
+        if c == "/" and text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if c == "/" and text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+            continue
+        if c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+            continue
+        if c == "#":
+            # A block that is never compiled is not code: "#if 0" and the
+            # "#else" of one are dead, and so is a nested block inside it.
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            line = text[i:j].strip()
+            if re.match(r"#\s*if\b", line):
+                stack.append(bool(re.match(r"#\s*if\s+0\b", line)))
+            elif re.match(r"#\s*(else|elif)\b", line) and stack:
+                stack[-1] = not stack[-1]
+            elif re.match(r"#\s*endif\b", line) and stack:
+                stack.pop()
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if any(stack):
+            out.append(" ")
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def blank_shell(text):
+    """The text of a shell file with its comments blanked out, one line for
+    one line: a '#' outside the quotes starts a comment.  The body of a
+    heredoc is data, not code: it is blanked out too.
+    Time:  O(size of the text).
+    Space: O(size of the text).
+    """
+    out = []
+    heredoc = None
+    for line in text.splitlines():
+        if heredoc is not None:
+            out.append("")
+            if line.strip() == heredoc:
+                heredoc = None
+            continue
+        quote = None
+        cut = len(line)
+        for i, ch in enumerate(line):
+            if quote:
+                if ch == quote:
+                    quote = None
+                continue
+            if ch in "'\"":
+                quote = ch
+                continue
+            if ch == "#" and (i == 0 or line[i - 1].isspace()):
+                cut = i
+                break
+        m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", line[:cut])
+        if m:
+            heredoc = m.group(1)
+        out.append(line[:cut])
+    return out
+
+
+def c_names(text):
+    """The names of the functions and the kernels a C file defines, with
+    the comments and the strings blanked out, and the body of each one.
+    A call is not a definition: a definition starts at the beginning of a
+    line and its parameter list closes on that line (the brace may follow
+    it on the same line).  The body of a definition ends at the brace that
+    closes it.
+    Time:  O(size of the file).
+    Space: O(names and bodies of the file).
+    """
+    lines = blank_c(text).splitlines()
+    out = {}
+    starts = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if not line or line[0].isspace() or line.startswith("#") \
+                or not (line[0].isalpha() or line[0] == "_") \
+                or "(" not in line:
+            i += 1
+            continue
+        chunk = line
+        depth = line.count("(") - line.count(")")
+        j = i
+        while depth > 0 and j + 1 < len(lines) and j - i < MAX_LOOKAHEAD:
+            j += 1
+            chunk += " " + lines[j].strip()
+            depth += lines[j].count("(") - lines[j].count(")")
+        head = chunk.rstrip()
+        if head.endswith("{"):
+            head = head[:-1].rstrip()
+        if head.endswith(")"):
+            names = re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", head)
+            if names:
+                starts.append((names[-1], i, j))
+        i = j + 1
+    for name, first, last in starts:
+        out[name] = body_of(lines, first)
+    return out
+
+
+def body_of(lines, first):
+    """The body of the definition that starts at the line `first`: the
+    lines up to the brace that closes it.
+    Time:  O(size of the body).
+    Space: O(size of the body).
+    """
+    depth = 0
+    started = False
+    out = []
+    for i in range(first, len(lines)):
+        line = lines[i]
+        out.append(line)
+        depth += line.count("{") - line.count("}")
+        if depth > 0:
+            started = True
+        elif started:
+            break
+    return "\n".join(out)
+
+
+def shell_names(text):
+    """The labels of the checks a shell file names, with the comments
+    blanked out.
+    Time:  O(size of the file).
+    Space: O(labels of the file).
+    """
+    out = set()
+    for line in blank_shell(text):
+        for m in re.finditer(r"\b(?:ok|bad|skip|expect_rc|run_case|check_case)"
+                             r"\s+\"([^\"]*)\"", line):
+            out.add(m.group(1))
+    return out
+
+
+def is_shell_source(path, text):
+    """Recognize shell suites by suffix or interpreter."""
+    if path.endswith((".sh", ".bash")):
+        return True
+    first = text.partition("\n")[0]
+    return re.fullmatch(
+        r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?"
+        r"(?:sh|bash|dash|ksh|zsh)(?:[ \t].*)?", first
+    ) is not None
+
+
+def resolve_test(root, ref, cache):
+    """Return a repo test's source type and body, or None if it is unresolved."""
+    path = ref.get("path")
+    name = ref.get("name")
+    if not isinstance(path, str) or not isinstance(name, str) or not name:
+        return None
+    if name in GENERIC_NAMES:
+        return None
+    if path not in cache:
+        source = read_test(root, path)
+        if source is None:
+            cache[path] = (False, {})
+        elif is_shell_source(path, source):
+            cache[path] = (True, shell_names(source))
+        else:
+            cache[path] = (False, c_names(source))
+    shell, names = cache[path]
+    if name not in names or (not shell and name in C_KEYWORDS):
+        return None
+    return shell, None if shell else names[name]
+
+
+def test_body_holds(resolved, symbol):
+    """Check the entry point in a resolved C test. Shell labels have no body."""
+    shell, body = resolved
+    if shell or not symbol:
+        return True
+    return re.search(r"\b%s\b" % re.escape(symbol), body) is not None
+
+
+def repo_tests(rec):
+    """Return repo-scope references from a row's test array."""
+    tests = rec.get("tests")
+    if not isinstance(tests, list):
+        return []
+    return [ref for ref in tests
+            if isinstance(ref, dict) and ref.get("scope") == SCOPE_REPO]
+
+
+def check_item(n, rec, statuses, root, cache):
     """Violations of one item record.
     Time:  O(tests of the row).
     Space: O(violations).
@@ -214,6 +537,7 @@ def check_item(n, rec, statuses, root):
     if rec["status"] == STATUS_COVERED and not tests:
         out.append(violation(RULE_TEST_MISSING, rid, n,
                              "a covered-tested row names no test"))
+    symbol = row_symbol(rec)
     for ref in tests:
         if not isinstance(ref, dict):
             continue
@@ -221,10 +545,158 @@ def check_item(n, rec, statuses, root):
             if not test_exists(root, ref):
                 out.append(violation(RULE_TEST_NOT_FOUND, rid, n,
                                      "no such test: %s" % ref.get("path")))
+            elif ref.get("name") in GENERIC_NAMES:
+                out.append(violation(RULE_TEST_NAME, rid, n,
+                                     "\"%s\" is too generic to name a test "
+                                     "in %s: name the function or the kernel "
+                                     "that checks %s, or the label of the "
+                                     "shell case that checks it" % (
+                                         ref.get("name"), ref.get("path"),
+                                         symbol or "the entry point")))
+            elif (resolved := resolve_test(root, ref, cache)) is None:
+                out.append(violation(RULE_TEST_NAME, rid, n,
+                                     "no function, kernel or label \"%s\" is "
+                                     "defined in %s (the comments, the "
+                                     "strings and the calls do not count)"
+                                     % (ref.get("name"), ref.get("path"))))
+            elif not test_body_holds(resolved, symbol):
+                out.append(violation(RULE_TEST_BODY, rid, n,
+                                     "the body of %s in %s never names %s"
+                                     % (ref.get("name"), ref.get("path"),
+                                        symbol)))
         elif not ref.get("branch"):
             out.append(violation(RULE_TEST_BRANCH, rid, n,
                                  "a test outside this tree names no branch: %s"
                                  % ref.get("path")))
+    return out
+
+
+def impl_files(root, implementation):
+    """The C sources a row's implementation field names: a file, or the C
+    files under a directory.
+    Time:  O(files under the named directories), bounded.
+    Space: O(files).
+    """
+    out = []
+    for part in str(implementation or "").split(";"):
+        part = part.strip()
+        full = under_root(root, part) if part else None
+        if full is not None:
+            out.append(full)
+        elif part and os.path.isdir(os.path.join(root, part)):
+            for base, _dirs, names in os.walk(os.path.join(root, part)):
+                out += [os.path.join(base, n) for n in sorted(names)
+                        if n.endswith(".c")]
+        if len(out) > MAX_IMPL_FILES:
+            break
+    return out[:MAX_IMPL_FILES]
+
+
+def stream_refused_in(root, rec):
+    """True when a source of the row's implementation refuses a stream that
+    is not the default one.
+    Time:  O(size of the sources).
+    Space: O(size of one source).
+    """
+    for full in impl_files(root, rec.get("implementation")):
+        text = read_test(root, os.path.relpath(full, root))
+        if text is not None and STREAM_REFUSAL_CODE.search(blank_c(text)):
+            return True
+    return False
+
+
+def test_files_named(root, notes):
+    """The test files a note names that exist in the tests tree.
+    Time:  O(files under tests/), once per call.
+    Space: O(names).
+    """
+    wanted = set(NOTE_TEST_FILE.findall(notes))
+    found = set()
+    for _base, _dirs, names in os.walk(os.path.join(root, "tests")):
+        found |= wanted.intersection(names)
+    return sorted(found)
+
+
+def check_claims(n, rec, root):
+    """The violations of what a row says against what the row and the code
+    show: the status against the implementation and the tests, the notes
+    against the tests and against the streams.
+    Time:  O(sources of the row).
+    Space: O(violations).
+    """
+    out = []
+    rid = rec.get("id")
+    status = rec.get("status")
+    notes = rec.get("notes") if isinstance(rec.get("notes"), str) else ""
+    refs = repo_tests(rec)
+    if status == STATUS_MISSING and rec.get("exported") is True and \
+            rec.get("implementation") and refs:
+        out.append(violation(RULE_MISSING_IMPLEMENTED, rid, n,
+                             "the row is missing, and it has an exported "
+                             "implementation and a test: set the status of "
+                             "what works, and split off the part that does "
+                             "not"))
+    for ref in refs:
+        if RUNTIME_NAME.search(str(ref.get("name", ""))):
+            out.append(violation(RULE_TEST_NAME_NOT_FIXED, rid, n,
+                                 "\"%s\" is expanded when %s runs: name one "
+                                 "fixed function or label" % (
+                                     ref.get("name"), ref.get("path"))))
+    if status in COVERED_STATUSES and NOTE_NO_TEST.search(notes):
+        out.append(violation(RULE_NOTE_NO_TEST, rid, n,
+                             "the row is covered and its note says that no "
+                             "test names it: name the test or change the "
+                             "status"))
+    if status == STATUS_IMPLEMENTED_UNTESTED and not rec.get("tests"):
+        named = test_files_named(root, notes)
+        if named:
+            out.append(violation(RULE_UNTESTED_HAS_TEST, rid, n,
+                                 "the row is untested but its note names %s "
+                                 "in the tests tree: name the test in tests"
+                                 % ", ".join(named)))
+    if NOTE_STREAM_REFUSED.search(notes) and not stream_refused_in(root, rec):
+        out.append(violation(RULE_STREAM_REFUSAL, rid, n,
+                             "the note says that a stream other than the "
+                             "default one is refused, and no source of the "
+                             "implementation does so"))
+    return out
+
+
+def check_device_status(n, rec, statuses, unproven):
+    """Check the row against the header's list of device-unproven IDs."""
+    rid = rec.get("id")
+    if not isinstance(rid, str):
+        return []
+    status = rec.get("status")
+    listed = rid in unproven
+    out = []
+    if status == STATUS_COVERED and listed:
+        out.append(violation(RULE_STATUS_UNPROVEN, rid, n,
+                             "covered-tested row is listed in device_unproven_rows. "
+                             "Set status to covered-untested pending a device run, "
+                             "or remove this ID when recording device evidence"))
+    if status == STATUS_COVERED_UNTESTED:
+        if not listed:
+            out.append(violation(RULE_STATUS_UNLISTED, rid, n,
+                                 "covered-untested row is absent from device_unproven_rows. "
+                                 "Add the ID while device validation is pending"))
+        if rec.get("evidence"):
+            out.append(violation(RULE_EVIDENCE_STALE, rid, n,
+                                 "covered-untested row carries evidence. Clear evidence "
+                                 "while device validation is pending. If the evidence "
+                                 "proves the row, set status to covered-tested and "
+                                 "remove the ID from device_unproven_rows"))
+        if not repo_tests(rec):
+            out.append(violation(RULE_STATUS_NO_REPO_TEST, rid, n,
+                                 "covered-untested row has no repo-scope test. Add its "
+                                 "repo-scope reference to tests. If there is no such "
+                                 "test, reassess status and remove the ID from "
+                                 "device_unproven_rows"))
+    elif listed and status in statuses and status != STATUS_COVERED:
+        out.append(violation(RULE_STATUS_LISTED_WRONG, rid, n,
+                             "row in device_unproven_rows has status %r. Remove the "
+                             "ID or correct status to covered-untested if a repo-scope "
+                             "test exists and device validation is pending" % status))
     return out
 
 
@@ -236,12 +708,24 @@ def check(records, schema, root):
     defs = schema["$defs"]
     statuses = defs["status"]["enum"]
     out = []
+    cache = {}
     heads = [r for r in records if r[1].get("record") == "header"]
     if len(heads) != 1:
         out.append(violation(RULE_HEADER, None, None,
                              "want one header record, found %d" % len(heads)))
     sections = {r.get("area") for _, r in records
                 if r.get("record") == "section" and isinstance(r.get("area"), str)}
+    # The rows no run on a device proves are the ones the header lists: the
+    # fix of the provider of 2026-12-15 changed the code they name, or they
+    # name a library that has never run on a device.  The list and the
+    # statuses of the rows must agree.
+    head = heads[0][1] if heads else {}
+    listed = head.get("device_unproven_rows")
+    unproven = set(x for x in listed if isinstance(x, str)) \
+        if isinstance(listed, list) else set()
+    if isinstance(listed, list) and len(unproven) != sum(isinstance(x, str) for x in listed):
+        out.append(violation(RULE_SCHEMA, None, heads[0][0],
+                             "$.device_unproven_rows: an id is listed twice; list each id once"))
     seen_rows, seen_ids = {}, {}
     for n, rec in records:
         kind = rec.get("record")
@@ -250,8 +734,10 @@ def check(records, schema, root):
                                  "record is not header, section or item"))
             continue
         if kind == "item":
-            specific = check_item(n, rec, statuses, root)
+            specific = check_item(n, rec, statuses, root, cache)
             out += specific
+            out += check_claims(n, rec, root)
+            out += check_device_status(n, rec, statuses, unproven)
             # A missing or unknown status is reported by its own rule above;
             # the schema pass sees the row with a valid one so it adds no twin.
             probe = dict(rec)
@@ -280,6 +766,11 @@ def check(records, schema, root):
         else:
             for m in validate(rec, defs[kind], schema, "$"):
                 out.append(violation(RULE_SCHEMA, None, n, m))
+    ids = {r.get("id") for _, r in records
+           if r.get("record") == "item" and isinstance(r.get("id"), str)}
+    for rid in sorted(unproven - ids):
+        out.append(violation(RULE_ID_UNKNOWN, rid, None,
+                             "remove this unknown ID from device_unproven_rows"))
     return out
 
 
@@ -299,6 +790,46 @@ def count(rows, statuses):
     return by_area, total
 
 
+def row_symbol(rec):
+    """The entry point a row names, when the row names one: the rows of the
+    driver and the runtime API name one entry point, the other rows name a
+    set of them or a form of an opcode.
+    Time:  O(1).
+    Space: O(1).
+    """
+    item = rec.get("item", "")
+    if rec.get("area") in ("driver_api", "runtime_api") \
+            and isinstance(item, str) \
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", item.strip()):
+        return item.strip()
+    return ""
+
+
+def covered_split(items, root):
+    """Partition covered rows by whether this tool can verify their tests.
+    Time:  O(rows * tests).
+    Space: O(rows).
+    """
+    verified = unverified = 0
+    cache = {}
+    for r in items:
+        if r["status"] not in COVERED_STATUSES:
+            continue
+        repo = repo_tests(r)
+        if not repo:
+            unverified += 1
+            continue
+        symbol = row_symbol(r)
+        for ref in repo:
+            resolved = resolve_test(root, ref, cache)
+            if resolved is None or not test_body_holds(resolved, symbol):
+                unverified += 1
+                break
+        else:
+            verified += 1
+    return verified, unverified
+
+
 def select(items, opts):
     """The rows that match every filter given.
     Time:  O(rows).
@@ -316,7 +847,7 @@ def select(items, opts):
     return out
 
 
-def text_report(by_area, total, statuses, rows, viols):
+def text_report(by_area, total, statuses, rows, viols, split=None):
     """The human form.
     Time:  O(areas + rows + violations).
     Space: O(output).
@@ -330,6 +861,10 @@ def text_report(by_area, total, statuses, rows, viols):
     for line in [head] + table:
         lines.append("  ".join(c.rjust(w) if i else c.ljust(w)
                                for i, (c, w) in enumerate(zip(line, widths))).rstrip())
+    if split is not None:
+        lines.append("")
+        lines.append("covered rows: %d verified by this tree, %d unverified "
+                     "(external or unresolved tests)" % split)
     if rows is not None:
         lines.append("")
         for r in rows:
@@ -340,6 +875,68 @@ def text_report(by_area, total, statuses, rows, viols):
                                            v["line"] or "-", v["message"])
                   for v in viols] or ["check: ok"]
     return "\n".join(lines)
+
+
+# Order shared prerequisites before operations that consume them.
+PRIORITIES = {
+    ("driver_api", "Context management"): "device enumeration",
+    ("runtime_api", "Device management"): "driver contexts",
+    ("driver_api", "Memory management"): "driver contexts",
+    ("runtime_api", "Memory management"): "driver allocation and copy",
+    ("driver_api", "Virtual memory management"): "address reservation and physical memory",
+    ("driver_api", "Stream management"): "context queues",
+    ("runtime_api", "Stream management"): "driver streams",
+    ("runtime_api", "Event management"): "stream fences",
+    ("driver_api", "Stream ordered memory allocator"): "memory pools and stream fences",
+    ("runtime_api", "Stream ordered memory allocator"): "driver pool allocator",
+    ("driver_api", "Graph management"): "stream and event dependencies",
+    ("runtime_api", "Graph management"): "driver graphs and capture",
+}
+DEPENDENCIES = {
+    "driver_api": "device and context state",
+    "runtime_api": "matching driver operations",
+    "arch_matrix": "chip support and per-device validation",
+    "features": "SDK and runtime support",
+    "ptx": "parser, lowering and target code generation",
+    "cublas": "handle, stream and kernel dispatch",
+    "cublas_types": "GEMM dispatch and type conversion",
+    "cublas_lt": "matrix descriptors and GEMM dispatch",
+}
+
+
+def missing_groups(items):
+    groups = {}
+    for row in items:
+        if row["status"] != "missing":
+            continue
+        section = row["section"]
+        if row["area"] == "arch_matrix":
+            section = section.split()[0]
+        key = row["area"], section
+        groups.setdefault(key, []).append(row["consumers"])
+    return groups
+
+
+def missing_report(items):
+    groups = missing_groups(items)
+    order = [key for key in PRIORITIES if key in groups and
+             any("vllm-pytorch" in tags for tags in groups[key])]
+    rest = sorted(groups.keys() - set(order),
+                  key=lambda k: (-sum("vllm-pytorch" in tags for tags in groups[k]), k))
+    print("# Missing native CUDA support\n")
+    print("Generated by `tools/coverage-report --missing`. Consumer tags are estimates.")
+    print(f"The first {len(order)} groups are the proposed PyTorch and vLLM build order.")
+    print("A shared row counts once in the total and once per tagged audience.\n")
+    print("| Area | Group | Rows | llama.cpp | vLLM and PyTorch | Others | Depends on |")
+    print("|---|---|---:|---:|---:|---:|---|")
+    for key in order + rest:
+        area, section = key
+        rows = groups[key]
+        counts = [sum(tag in tags for tags in rows)
+                  for tag in ("llama.cpp", "vllm-pytorch", "general")]
+        dep = PRIORITIES.get(key, DEPENDENCIES[area])
+        print("|", area, "|", section.replace("|", r"\|"), "|", len(rows),
+              "|", " | ".join(map(str, counts)), "|", dep, "|")
 
 
 def parse_args(argv):
@@ -359,7 +956,7 @@ def parse_args(argv):
                 raise Fail("%s needs a value" % a)
             opts[valued[a]] = argv[i + 1]
             i += 2
-        elif a in ("--json", "--jsonl"):
+        elif a in ("--json", "--jsonl", "--missing"):
             opts["mode"] = a[2:]
             i += 1
         elif a == "--check":
@@ -401,6 +998,9 @@ def main(argv):
     if opts["check"]:
         viols = bad + check(records, schema, opts["root"])
     by_area, total = count(items, statuses)
+    verified, unverified = covered_split(items, opts["root"])
+    total["verified"] = verified
+    total["unverified"] = unverified
     filtered = any(opts[k] for k in ("consumer", "status", "area"))
     rows = select(items, opts) if filtered else None
     source = {"file": os.path.relpath(opts["file"], opts["root"]),
@@ -409,7 +1009,15 @@ def main(argv):
                                   ("minor", "_minor"), ("patch", "_patch"))},
               "audit_date": head.get("audit_date"),
               "repository_base": head.get("repository_base")}
-    if opts["mode"] == "json":
+    if opts["mode"] == "missing":
+        if filtered or opts["check"]:
+            print("--missing takes the full inventory without filters or --check", file=sys.stderr)
+            return EXIT_USAGE
+        if bad or check(records, schema, opts["root"]):
+            print("invalid inventory, run --check for details", file=sys.stderr)
+            return EXIT_VIOLATIONS
+        missing_report(items)
+    elif opts["mode"] == "json":
         doc = {"report_version": REPORT_VERSION, "source": source,
                "counts": {"areas": by_area, "total": total}}
         if rows is not None:
@@ -430,7 +1038,8 @@ def main(argv):
         print(json.dumps({"record": "end", "rows": len(rows or []),
                           "violations": len(viols or [])}))
     else:
-        print(text_report(by_area, total, statuses, rows, viols))
+        print(text_report(by_area, total, statuses, rows, viols,
+                          (verified, unverified)))
     return EXIT_VIOLATIONS if viols else EXIT_OK
 
 
